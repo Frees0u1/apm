@@ -1,9 +1,9 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { createContext, useCallback, useContext, useEffect, useRef, useSyncExternalStore } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { boardIssuePreview, boardIssues, boardPrPreview, boardPrs } from "../shared/contracts";
 import { applied, type IssueList, type PrList } from "./applied";
-import { scopeIssues } from "./repo-scope";
+import { issuesShown, issuesView, PREVIEW_MAX_AGE_MS, scopeIssues } from "./repo-scope";
 import { LIST_GC_MS, LIST_STALE_MS, LIVE_REFRESH_MS, REFRESH_MS } from "./refresh";
 
 export const LiveContext = createContext(false);
@@ -62,6 +62,35 @@ export function usePrs(enabled: boolean, ms: number, repo: string) {
   const { refetch } = q;
   const retry = useCallback(() => { fresh.current = true; return refetch(); }, [refetch]);
   return { ...q, retry };
+}
+
+const NO_SUPERVISORS: { repo: string; agentId: string }[] = [];
+
+// What Tasks reads: the full list drives every action. While it has not answered or a read failed, the local preview
+// (the engine's snapshot) stands in for it as cards without actions (`readOnly`). `q` has the shape of the list query; its
+// refetch is the Retry (config read again, preview read again). `snapshotAt` is the time of the preview on screen.
+// The preview expires at the snapshot limit even when no read comes in: a timer renders the screen again then.
+export function useTasksSource() {
+  const list = useIssues();
+  const repo = useContext(ReposContext)[0] ?? "";
+  const preview = useIssuePreview(repo);
+  const [now, setNow] = useState(() => Date.now());
+  const previewAt = preview.data?.preview ? Date.parse(preview.data.preview.at) : null;
+  useEffect(() => {
+    if (previewAt === null) return;
+    const left = previewAt + PREVIEW_MAX_AGE_MS - Date.now();
+    // An already old preview (read again after a long wait) must not be judged by a clock from before: take the time now.
+    const t = setTimeout(() => setNow(Date.now()), left <= 0 ? 0 : left + 1000);
+    return () => clearTimeout(t);
+  }, [previewAt]);
+  const view = issuesView({ data: list.data, failed: !!list.error, loading: list.isLoading, repo, preview: preview.data, now });
+  const previewData = view.kind === "preview" ? view.preview : null;
+  const data = useMemo(() => issuesShown(view.kind, previewData, list.data, NO_SUPERVISORS), [view.kind, previewData, list.data]);
+  const { retry } = list;
+  const { refetch } = preview;
+  const q = { ...list, isLoading: view.kind === "loading", data, refetch: () => { void refetch(); return retry(); } };
+  // Only a full, error-free list brings the actions: a failed read with no valid preview shows no card either.
+  return { q, readOnly: view.kind !== "full", snapshotAt: previewData?.at ?? null };
 }
 
 // The local preview of one repository's PRs (the engine's snapshot, no login or config), keyed by repository so a late

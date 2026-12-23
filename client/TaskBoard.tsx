@@ -1,7 +1,7 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, Markdown, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { type QueryClient, useMutation, useMutationState, useQueryClient } from "@tanstack/react-query";
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 import { boardColumns, canMoveTo, DEFAULT_STATES, columnOf, commentIssue, dropTarget, issuePrimaryAction, issueStage, keyOf, linkedPrForIssue, LIVE_RUN_STATES, closingWorkFor, issueSheetActions, pausedWorkFor, workControls, moveIssue, startWork, toggleManual, workPause, workResume, workingRunForIssue, type Issue, type Pr } from "../shared/contracts";
 import { applied } from "./applied";
@@ -21,8 +21,7 @@ import { cardTags } from "../shared/chips";
 import { boardFamilies, type Family } from "./tint";
 import { columnTitle, stateShape, type StateShape } from "./state-icon";
 import { optical, radius, space, type } from "./tokens";
-import { useIssues, useIssuePreview, HighlightContext, ReposContext } from "./board-context";
-import { issuesShown, issuesView, PREVIEW_MAX_AGE_MS } from "./repo-scope";
+import { useTasksSource, HighlightContext } from "./board-context";
 import { Board, refOf, TitleLink, ManualBadge } from "./Board";
 
 /* ---------- Tasks: columns are state labels; drag (web) or Move swaps the label ---------- */
@@ -33,32 +32,8 @@ const ISSUE_START = ["apm", "issue-start"];
 export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: string; onPick(k: string): void; openAgent?: (agentId: string) => void; prs: Pr[]; onOpenReview(pr: Pr | null): void }) {
   const toast = useToast();
   const qc = useQueryClient();
-  const list = useIssues();
-  const repo = useContext(ReposContext)[0] ?? "";
-  const preview = useIssuePreview(repo);
-  // The full list drives every action. While it has not answered or a read failed, the local preview (the engine's
-  // snapshot) stands in for it as cards without actions. It expires at the snapshot limit even when no read comes in:
-  // a timer renders the screen again then.
-  const [now, setNow] = useState(() => Date.now());
-  const previewAt = preview.data?.preview ? Date.parse(preview.data.preview.at) : null;
-  useEffect(() => {
-    if (previewAt === null) return;
-    const left = previewAt + PREVIEW_MAX_AGE_MS - Date.now();
-    // An already old preview (read again after a long wait) must not be judged by a clock from before: take the time now.
-    const t = setTimeout(() => setNow(Date.now()), left <= 0 ? 0 : left + 1000);
-    return () => clearTimeout(t);
-  }, [previewAt]);
-  const view = issuesView({ data: list.data, failed: !!list.error, loading: list.isLoading, repo, preview: preview.data, now });
-  // Only a full, error-free list brings the actions: a failed read with no valid preview shows no card either.
-  const readOnly = view.kind !== "full";
-  const { retry: retryList } = list;
-  const { refetch: refetchPreview } = preview;
-  // What Board and the rest of this component read: the list, or the preview with the list's error entries kept so its
-  // banners show over the cards. Retry reads the config again and the preview again.
-  const previewData = view.kind === "preview" ? view.preview : null;
-  const listData = list.data;
-  const data = useMemo(() => issuesShown(view.kind, previewData, listData, NO_SUPERVISORS), [view.kind, previewData, listData]);
-  const q = { ...list, isLoading: view.kind === "loading", data, refetch: () => { void refetchPreview(); return retryList(); } };
+  // The full list, or the local preview while it has not answered or a read failed (client/board-context.ts).
+  const { q, readOnly, snapshotAt } = useTasksSource();
   // Columns and the blocked label come from the repositories' own workflow files, through the server.
   // Until they load, the default states give the board its column headers and loading blocks.
   const states = useMemo(() => q.data?.states ?? DEFAULT_STATES, [q.data]);
@@ -96,7 +71,7 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
   const [blocking, setBlocking] = useState<{ repo: string; number: number; from: string | null } | null>(null);
   const [alreadyRunning, setAlreadyRunning] = useState<AlreadyRunningTarget | null>(null);
   // Back on the preview (a failed read), no sheet stays open: the preview offers no action.
-  if (readOnly && (pickingKey || detail || blocking)) { setPicking(null); setDetail(null); setBlocking(null); }
+  if (readOnly) { setPicking(null); setDetail(null); setBlocking(null); } // each is a no-op when already closed
   // Every write is recorded to the applied store (client/applied.ts) and shown over the server's list until the server
   // shows it; a refusal drops its own record, so the card is what the server says.
   const manualMut = useMutation({
@@ -200,7 +175,7 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
   return (
     <AgentsProvider items={q.data?.issues ?? NO_ISSUES} supervisors={q.data?.supervisors ?? NO_SUPERVISORS} openAgent={openAgent}>
       <View style={{ flex: 1 }}>
-      {previewData ? <PreviewNote at={previewData.at} /> : null}
+      <PreviewNote at={snapshotAt} />
       <Board
         noun="issues" width={272} query={q} picked={picked} onPick={onPick} reveal={reveal}
         empty={<Empty title="No open issues" />}
@@ -262,8 +237,9 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
   );
 }
 // The age of the local snapshot the cards come from, while the full list has not answered.
-function PreviewNote({ at }: { at: string }) {
+function PreviewNote({ at }: { at: string | null }) {
   const { c, compact } = useUi();
+  if (!at) return null;
   return (
     <Text accessibilityLabel="Issues from the local snapshot" style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted, paddingHorizontal: compact ? space[3] : space[4], paddingTop: space[2] }}>
       Local snapshot from {age(at)} ago. Actions return when GitHub answers.
