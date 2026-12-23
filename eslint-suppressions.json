@@ -914,7 +914,7 @@
   },
   "workflow/lib/engine/admit.mjs": {
     "complexity": {
-      "count": 4
+      "count": 3
     },
     "no-nested-ternary": {
       "count": 1
@@ -951,7 +951,7 @@
   },
   "workflow/lib/engine/backends/paseo.mjs": {
     "complexity": {
-      "count": 6
+      "count": 5
     },
     "max-depth": {
       "count": 1
@@ -1308,13 +1308,10 @@
   },
   "workflow/lib/engine/tick.mjs": {
     "complexity": {
-      "count": 3
-    },
-    "max-depth": {
-      "count": 19
+      "count": 2
     },
     "no-nested-ternary": {
-      "count": 5
+      "count": 4
     }
   },
   "workflow/lib/engine/upgrade.mjs": {
@@ -1333,9 +1330,6 @@
     }
   },
   "workflow/lib/engine/watch.mjs": {
-    "complexity": {
-      "count": 1
-    },
     "no-nested-ternary": {
       "count": 3
     }
