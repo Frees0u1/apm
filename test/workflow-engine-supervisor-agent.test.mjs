@@ -511,6 +511,20 @@ test("supervisor: a decided id the agent no longer lists is pruned, one it still
   assert.deepEqual(readSession(dir).permissions.seen, {});
 });
 
+test("supervisor: an id another pass decided after this pass read its list is not pruned (#1668 review)", async (t) => {
+  const { dir, engine } = setup(t);
+  claimSession(dir, { now: T0, paseoAgentId: "ag1" });
+  // While this pass answers q1, a concurrent pass decides q9, which this pass's (older) list does not hold.
+  const backend = {
+    respondToPermission: async () => {
+      editSession(dir, (cur) => ({ ...cur, permissions: { agentId: "ag1", asks: {}, ...cur.permissions, seen: { ...cur.permissions?.seen, q9: "approve" } } }), T0);
+    },
+  };
+  const q1 = { id: "q1", name: "Read", kind: "tool", input: { file_path: path.join(dir, "README.md") } };
+  await brokerSupervisor(engine, { handle: { agentId: "ag1" }, view: { labels: { "apm.role": "supervisor" }, requests: [q1] } }, backend);
+  assert.deepEqual(Object.keys(readSession(dir).permissions.seen).sort(), ["q1", "q9"]);
+});
+
 test("supervisor: an autopilot brief to an agent with no rights carries no approval duties and names the fix (#1514 AC-1)", () => {
   const base = { repo: "acme/widgets", mode: "autopilot" };
   const rightless = supervisorBrief({ ...base, authorized: false });

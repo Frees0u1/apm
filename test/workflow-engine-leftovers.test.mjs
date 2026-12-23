@@ -58,6 +58,16 @@ test("leftovers: the outbox of a cancelled, failed, no_report or lost run is rem
   assert.deepEqual(pruneRunLeftovers(engine), [], "swept once");
 });
 
+test("leftovers: a run that ended more than 2 days ago is not read or rewritten (#1668 review)", (t) => {
+  const { tmp, dir, engine } = setup(t);
+  const cwd = path.join(tmp, "wt");
+  makeRun(dir, cwd, "old", { state: "cancelled", times: { ended: new Date(NOW - 5 * DAY).toISOString() } });
+  const before = readRun(dir, "old");
+  assert.deepEqual(pruneRunLeftovers(engine), []);
+  assert.deepEqual(readRun(dir, "old"), before, "the record is not rewritten");
+  assert.ok(fs.existsSync(outboxDir(cwd, "old")));
+});
+
 test("leftovers: the backup goes only when every file equals the worktree file (#1668 AC-2)", (t) => {
   const { tmp, dir, engine } = setup(t);
   const state = { state: "cancelled" };

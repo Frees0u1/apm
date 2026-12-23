@@ -622,7 +622,8 @@ async function brokerBindingRequests(engine, b, agent, backend) {
     }
   }
   // An id the backend no longer lists is gone for good, decided or pending (it does not list an answered request again).
-  const gone = (perms) => (listed ? Object.keys(perms || {}).filter((id) => !ids.has(id)) : []);
+  // Only an id that still holds the value this pass started from: another pass may have decided it after this list was read.
+  const gone = (perms) => (listed ? Object.keys(perms || {}).filter((id) => !ids.has(id) && perms[id] === b.permissions?.[id]) : []);
   for (const id of gone(b.permissions).filter((x) => b.permissions[x] === "pending")) {
     engineState(engine).events.append({ kind: "permission.resolved", run: r.run, issue: b.issue, request: id, subject: b.asks?.[id]?.subject ?? null, waitMs: waitMsOf(b.asks?.[id], engine.now()), resolution: "paseo" }, engine.now());
   }

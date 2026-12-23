@@ -37,11 +37,14 @@ export const engineState = (engine) => {
 // accepts, recovery.mjs MAX_RESET_MS) because the failure count of a repeated rejection still reads it. Returns how many went.
 const REJECTION_GRACE_MS = 24 * 60 * 60_000;
 function pruneQuotaRejections(st, at) {
-  const doc = st.doc("quota-rejections");
-  const all = doc.get({});
-  const kept = Object.fromEntries(Object.entries(all).filter(([, v]) => !(v?.retryAt < at - REJECTION_GRACE_MS)));
-  const removed = Object.keys(all).length - Object.keys(kept).length;
-  if (removed) doc.set(kept);
+  let removed = 0;
+  // Inside the document's lock: recordQuotaRejection writes it too, and a rejection recorded meanwhile must stay.
+  st.doc("quota-rejections").update((cur) => {
+    const all = cur ?? {};
+    const kept = Object.fromEntries(Object.entries(all).filter(([, v]) => !(v?.retryAt < at - REJECTION_GRACE_MS)));
+    removed = Object.keys(all).length - Object.keys(kept).length;
+    return removed ? kept : undefined;
+  });
   return removed;
 }
 

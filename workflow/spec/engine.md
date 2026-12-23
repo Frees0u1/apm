@@ -54,15 +54,15 @@ The engine reads and writes the queue (`queue.json`), health (`engine.json`), th
 
 ### Leftovers
 
-A run leaves two folders in its worktree: the outbox `.apm/outbox/<run>/` and, in a worktree that existed before the run, the backup `.apm/tmp/backup/<run>/` of the owner's files that confinement replaced. The `prune` step of the tick (never in a dry run, and only when the repository root is known) sweeps each run once. A run is swept when its state is final (`recorded`, `failed`, `lost`, `no_report`, `cancelled`) and it no longer holds its checkout (the same `holdsCheckout` rule as the detached checkouts). A `failed` or `no_report` run that a quota recovery can still revive keeps its outbox, because collect can read it again. The sweep:
+A run leaves two folders in its worktree: the outbox `.apm/outbox/<run>/` and, in a worktree that existed before the run, the backup `.apm/tmp/backup/<run>/` of the owner's files that confinement replaced. The `prune` step of the tick (never in a dry run, and only when the repository root is known) sweeps each run once. A run is swept when its state is final (`recorded`, `failed`, `lost`, `no_report`, `cancelled`), it ended within the last 2 days (older runs are in the run archive, and the sweep does not rewrite them), and it no longer holds its checkout (the same `holdsCheckout` rule as the detached checkouts). A `failed` or `no_report` run that a quota recovery can still revive keeps its outbox, because collect can read it again. The sweep:
 
 - removes the outbox folder;
 - removes the backup folder only when every file in it is byte-equal to the file of the same relative path in the worktree. A file that is missing, different or unreadable keeps the folder, because the backup is then the only copy. The daily retention removes it after `state.keepDays`;
 - marks the run record with `leftovers` (a time), so the run is swept once.
 
-The sweep never throws. No step copies a backup back into the worktree.
+The sweep never throws: a run that fails is tried again on the next tick, and the other runs still go. No step copies a backup back into the worktree.
 
-The permission brokers prune in the same way. When the backend gives a list of requests for an agent, the broker drops every permission id that the list no longer holds, from `supervisor-session.json` and from the implementer binding, whether the id is pending or decided. Paseo does not list an answered request again. An id that is still listed keeps its answer, so the broker does not decide it twice.
+The permission brokers prune in the same way. When the backend gives a list of requests for an agent, the broker drops every permission id that the list no longer holds, from `supervisor-session.json` and from the implementer binding, whether the id is pending or decided. Paseo does not list an answered request again. An id that is still listed keeps its answer, so the broker does not decide it twice. The broker drops an id only when the stored value is the one it read at the start of the pass. A concurrent pass can decide an id after this pass read its list, and that answer stays.
 
 ### Retention
 

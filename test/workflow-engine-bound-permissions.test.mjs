@@ -120,6 +120,24 @@ test("#1668 AC-5: a decided id the backend no longer lists leaves the binding; o
   assert.equal(b.permissions["perm-routine"], "approve", "a listed decided id keeps its answer");
 });
 
+test("#1668 review: a binding id another pass decided after this pass read its list is not pruned", async (t) => {
+  const { worktree, state, engine, agents, backend } = setup(t);
+  implementers.bindAgent(state, 660, {
+    agent: { kind: "paseo", agentId: "9e73a8cf", run: "c4c1ef71a6ca", provider: "claude", model: "sonnet" },
+    provider: "claude", model: "sonnet", worktree, pr: null,
+  }, "test", engine.now());
+  const routine = { id: "perm-routine", name: "Bash", input: { command: "git status" } };
+  agents.set("9e73a8cf", { handle: { kind: "paseo", agentId: "9e73a8cf", cwd: worktree }, status: "waiting", archived: false, pendingPermissions: 1, requests: [routine] });
+  // While this pass answers the listed request, a concurrent pass decides another one this pass's list does not hold.
+  const respond = backend.respondToPermission;
+  backend.respondToPermission = async (...args) => {
+    await respond(...args);
+    implementers.editBinding(state, 660, (cur) => ({ ...cur, permissions: { ...cur.permissions, "perm-other": "approve" } }), engine.now());
+  };
+  await brokerPass(engine);
+  assert.deepEqual(Object.keys(implementers.readBinding(state, 660).permissions).sort(), ["perm-other", "perm-routine"]);
+});
+
 test("AC-3: pending requests and orphaned-live sessions surface in asks, panel, watch, and signal-expiry with deduplication", async (t) => {
   const { dir, worktree, state, config, store, engine, agents, advance } = setup(t);
   implementers.bindAgent(state, 660, {
