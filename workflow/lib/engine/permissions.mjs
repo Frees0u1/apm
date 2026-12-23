@@ -6,6 +6,7 @@
 // maintainer answers in Paseo the agent lists no request and reconcile moves the run back to `running`. The maintainer's "Always allow" calls
 // alwaysAllow(), which writes a grant into permissions.yml (applied under every profile).
 import { engineState, stateOf } from "./state/index.mjs";
+import { firstLine } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { decide, isNativeQuestion, normalize, patternFor, reportQuestion } from "../broker.mjs";
 import { normalizeDenialShape, sanitizeDenialText } from "../denial-shape.mjs";
@@ -315,7 +316,7 @@ export function parseAnswersOption(answer, raw) {
   try {
     return JSON.parse(raw);
   } catch (e) {
-    throw Object.assign(new Error(`invalid --answers JSON: ${String(e?.message || e).split("\n")[0]}`), { code: "INVALID_ANSWER" });
+    throw Object.assign(new Error(`invalid --answers JSON: ${firstLine(e)}`), { code: "INVALID_ANSWER" });
   }
 }
 
@@ -325,7 +326,7 @@ export function parseDraftOption(raw, name = "--draft") {
   try {
     return JSON.parse(raw);
   } catch (e) {
-    throw Object.assign(new Error(`invalid ${name} JSON: ${String(e?.message || e).split("\n")[0]}`), { code: "INVALID_DRAFT" });
+    throw Object.assign(new Error(`invalid ${name} JSON: ${firstLine(e)}`), { code: "INVALID_DRAFT" });
   }
 }
 
@@ -355,7 +356,7 @@ const decideFor = (engine, r, request, ctx) => {
     return decideOnce(engine, r, request, ctx);
   } catch (e) {
     const subject = request?.input?.command ?? request?.input?.file_path ?? request?.name ?? "";
-    return { decision: "pending", rule: `broker-error: ${String(e?.message || e).split("\n")[0]}`, subject, cap: null, grant: null, tier: 3, response: null };
+    return { decision: "pending", rule: `broker-error: ${firstLine(e)}`, subject, cap: null, grant: null, tier: 3, response: null };
   }
 };
 const decideOnce = (engine, r, request, ctx) => {
@@ -621,8 +622,10 @@ async function brokerBindingRequests(engine, b, agent, backend) {
       left++;
     }
   }
-  const gone = (perms) => (listed ? Object.keys(perms || {}).filter((id) => perms[id] === "pending" && !ids.has(id)) : []);
-  for (const id of gone(b.permissions)) {
+  // An id the backend no longer lists is gone for good, decided or pending (it does not list an answered request again).
+  // Only an id that still holds the value this pass started from: another pass may have decided it after this list was read.
+  const gone = (perms) => (listed ? Object.keys(perms || {}).filter((id) => !ids.has(id) && perms[id] === b.permissions?.[id]) : []);
+  for (const id of gone(b.permissions).filter((x) => b.permissions[x] === "pending")) {
     engineState(engine).events.append({ kind: "permission.resolved", run: r.run, issue: b.issue, request: id, subject: b.asks?.[id]?.subject ?? null, waitMs: waitMsOf(b.asks?.[id], engine.now()), resolution: "paseo" }, engine.now());
   }
   if (Object.keys(decided).length || Object.keys(backfill).length || gone(b.permissions).length) {
@@ -825,7 +828,7 @@ export async function answerPermission(engine, run, requestId, answer, { by, bac
       try {
         await backend.respondToPermission(r.backend, requestId, response);
       } catch (e) {
-        const message = String(e?.message || e).split("\n")[0];
+        const message = firstLine(e);
         updateRun(engineState(engine), run, (cur) => {
           if (cur.permissions?.[requestId] !== "pending" || !cur.asks?.[requestId]) return {};
           return { asks: { ...cur.asks, [requestId]: { ...cur.asks[requestId], deliveryError: { message, at: new Date(engine.now()).toISOString() } } } };
@@ -897,7 +900,7 @@ export async function answerPermission(engine, run, requestId, answer, { by, bac
       try {
         await backend.respondToPermission(handle, requestId, response);
       } catch (e) {
-        const message = String(e?.message || e).split("\n")[0];
+        const message = firstLine(e);
         editBinding(engineState(engine), b.issue, (cur, raw) => {
           if (!raw || cur.permissions?.[requestId] !== "pending" || !cur.asks?.[requestId]) return null;
           cur.asks = { ...cur.asks, [requestId]: { ...cur.asks[requestId], deliveryError: { message, at: new Date(engine.now()).toISOString() } } };

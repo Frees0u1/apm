@@ -16,9 +16,13 @@ import noSettingsPath from "./eslint/rules/no-settings-path.mjs";
 import noDirectWrite from "./eslint/rules/no-direct-write.mjs";
 import noStateFs from "./eslint/rules/no-state-fs.mjs";
 import noStyleLiteral from "./eslint/rules/no-style-literal.mjs";
+import noInlineFirstLine from "./eslint/rules/no-inline-first-line.mjs";
+import noInlineShortSha from "./eslint/rules/no-inline-short-sha.mjs";
+import noInlineUtcDay from "./eslint/rules/no-inline-utc-day.mjs";
 import tempDirCleanup from "./eslint/rules/temp-dir-cleanup.mjs";
 import timerNeedsHandle from "./eslint/rules/timer-needs-handle.mjs";
 import effectNeedsCleanup from "./eslint/rules/effect-needs-cleanup.mjs";
+import effectNeedsDeps from "./eslint/rules/effect-needs-deps.mjs";
 
 // The repository's own rules (eslint/rules/), registered as plugin `apm`.
 const apm = {
@@ -36,6 +40,10 @@ const apm = {
     "temp-dir-cleanup": tempDirCleanup,
     "timer-needs-handle": timerNeedsHandle,
     "effect-needs-cleanup": effectNeedsCleanup,
+    "effect-needs-deps": effectNeedsDeps,
+    "no-inline-first-line": noInlineFirstLine,
+    "no-inline-short-sha": noInlineShortSha,
+    "no-inline-utc-day": noInlineUtcDay,
   },
 };
 
@@ -404,6 +412,14 @@ for (const block of [
     rules: { "apm/temp-dir-cleanup": "error", "apm/timer-needs-handle": "error" },
   },
   {
+    // Shared helpers (shared/helpers.mjs) instead of the inline forms; each rule has its own ID so a suppression stays separate.
+    name: "apm: no inline first line, short sha, utc day",
+    files: ["workflow/**/*.mjs", "bin/**/*.mjs", "server/**/*.{ts,mts,mjs}", "index.server.ts", "shared/**/*.{ts,mts,mjs}", "client/**/*.{ts,tsx}", "index.client.tsx", "scripts/**/*.{mjs,ts,tsx}"],
+    ignores: ["shared/helpers.mjs"],
+    plugins: { apm },
+    rules: { "apm/no-inline-first-line": "error", "apm/no-inline-short-sha": "error", "apm/no-inline-utc-day": "error" },
+  },
+  {
     // Runtime code only: a `.catch` that just returns a fallback says why with `ignore()`. test/ and scripts/ are out of scope.
     name: "apm: no fallback catch",
     files: ["workflow/**/*.mjs", "bin/**/*.mjs", "server/**/*.{ts,mts,mjs}", "index.server.ts", "shared/**/*.{ts,mts,mjs}", "client/**/*.{ts,tsx}"],
@@ -415,6 +431,12 @@ for (const block of [
     files: ["client/**/*.{ts,tsx}", "index.client.tsx"],
     plugins: { apm },
     rules: { "apm/effect-needs-cleanup": "error" },
+  },
+  {
+    name: "apm: effect needs deps",
+    files: ["client/**/*.{ts,tsx}", "index.client.tsx"],
+    plugins: { apm },
+    rules: { "apm/effect-needs-deps": "error" },
   },
   {
     // Control flow: a branch that returns needs no `else`, an `if` alone in an `else` is an `else if`, and callbacks

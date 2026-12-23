@@ -3,6 +3,7 @@
 import type { PaseoAgent, PaseoAgentHandle } from "@getpaseo/client";
 import { FILING_TIMEOUT_MS, typeDiscrepancyOf, type RequestImage, type TypeDiscrepancy } from "../shared/contracts.ts";
 import { ignore } from "../shared/ignore.mjs";
+import { firstLine } from "../shared/helpers.mjs";
 import type { IntakeAgent } from "./intake-agent.ts";
 import { metaOf, NOT_APPLIED, type Api, type IntakeContext, type Outcome, type RequestMeta } from "./intake-context.ts";
 import type { IntakeFiling } from "./intake-filing.ts";
@@ -104,7 +105,7 @@ export function createDraftCommands(ctx: IntakeContext, agent: IntakeAgent, fili
           await h.send(feedback.trim());
         } catch (e) {
           meta.drafting = false;
-          meta.reviseError = `Couldn't send feedback: ${(e as Error).message.split("\n")[0]}`;
+          meta.reviseError = `Couldn't send feedback: ${firstLine(e)}`;
           await save(h, meta).catch((err) => ignore("the row still shows the feedback error from memory; the next save retries", err));
           setRow(meta, h.id);
           refused = meta.reviseError;
@@ -189,7 +190,7 @@ export function createDraftCommands(ctx: IntakeContext, agent: IntakeAgent, fili
         try {
           newest = newestAttempts(await agentsOf(api, row.repo), row.repo).get(id);
         } catch (e) {
-          refused = `Couldn't clear this request: ${(e as Error).message.split("\n")[0]}`;
+          refused = `Couldn't clear this request: ${firstLine(e)}`;
           return;
         }
         if (newest) {
@@ -198,17 +199,17 @@ export function createDraftCommands(ctx: IntakeContext, agent: IntakeAgent, fili
           // A create that failed on the wire may have made the issue: Clear must not hide it. Retry records it.
           if (!meta.failed) {
             const filed = await findFiled(meta).catch((e: Error) => e);
-            if (filed) { refused = filed instanceof Error ? `Couldn't check GitHub before clearing: ${filed.message.split("\n")[0]}` : `This request was filed as #${filed.number}. Retry records it.`; return; }
+            if (filed) { refused = filed instanceof Error ? `Couldn't check GitHub before clearing: ${firstLine(filed)}` : `This request was filed as #${filed.number}. Retry records it.`; return; }
           }
           const h = api.agents.ref(newest.agent);
           meta.cleared = true;
           try {
             await save(h, meta);
           } catch (e) {
-            refused = `Couldn't clear this request: ${(e as Error).message.split("\n")[0]}`;
+            refused = `Couldn't clear this request: ${firstLine(e)}`;
             return;
           }
-          cleared.set(id, meta.attempt);
+          cleared.set(id, { repo: meta.repo, attempt: meta.attempt });
           if (!newest.agent.archivedAt) await h.archive().catch((e) => log(`archive: ${(e as Error).message}`));
         }
         await deps.discard?.(id).catch((e) => log(`discard: ${(e as Error).message}`));

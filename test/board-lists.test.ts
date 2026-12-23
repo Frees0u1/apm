@@ -9,7 +9,8 @@ import { settingsSchema, GH_SIGNED_OUT, type Settings } from "../shared/contract
 import { approvePr, issuePreview, listIssues, listPrs, prPreview, requestChangesPr, selfApprovePr, warmListReads } from "../server/board.ts";
 import { useStore } from "../server/config.ts";
 import { cachedLogin } from "../server/gh.ts";
-import { clearWorkflowCache, listWorkflow, readWorkflows, repoWorkflow } from "../server/workflow.ts";
+import { clearWorkflowCache, forgetWorkflow, listWorkflow, peekWorkflow, readWorkflows, repoWorkflow } from "../server/workflow.ts";
+import { forgetFormats, repoFormats } from "../server/formats.ts";
 
 const SCRIPT = `#!/bin/sh
 D="$FAKE_GH_DIR"
@@ -516,4 +517,38 @@ test("readWorkflows: a warm read makes no gh call, a read after 60 s and a fresh
   assert.ok(stale > cold);
   await readWorkflows([t.repo], true);
   assert.ok(t.calls(/contents/).length > stale);
+});
+
+test("forgetWorkflow drops the last good config and the cache entry; a read still running does not put it back (#1665)", async () => {
+  const t = rig();
+  await repoWorkflow(t.repo);
+  assert.ok(peekWorkflow(t.repo), "the read left a last good config");
+  forgetWorkflow(t.repo);
+  assert.equal(peekWorkflow(t.repo), undefined);
+  const before = t.calls().length;
+  await repoWorkflow(t.repo);
+  assert.equal(t.calls().length, before + 1, "the cache entry went too: the next read asks GitHub");
+  forgetWorkflow(t.repo);
+  // A read that is still running when the repository is forgotten.
+  const start = t.calls().length;
+  t.hold(`hold.${start + 1}`);
+  const running = repoWorkflow(t.repo);
+  await until("the running read", () => t.calls().length === start + 1);
+  forgetWorkflow(t.repo);
+  t.release(`hold.${start + 1}`);
+  await running;
+  await pause(50);
+  assert.equal(peekWorkflow(t.repo), undefined, "the settled read left no last good config");
+});
+
+test("forgetFormats drops the cached formats of one repository (#1665)", async () => {
+  const t = rig();
+  t.put("fail", "Not Found");
+  await repoFormats(t.repo);
+  const first = t.calls().length;
+  await repoFormats(t.repo);
+  assert.equal(t.calls().length, first, "cached");
+  forgetFormats(t.repo);
+  await repoFormats(t.repo);
+  assert.equal(t.calls().length, first + 1, "read again after the forget");
 });

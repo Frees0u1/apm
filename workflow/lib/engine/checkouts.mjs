@@ -4,6 +4,7 @@
 // agent starts and removed once its run is over (spec: workflow/spec/engine.md, "Checkouts").
 import fs from "node:fs";
 import path from "node:path";
+import { firstLine } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { atomicWrite } from "../atomic-write.mjs";
 import { hasHandle, listRuns, ownsTarget, TERMINAL_STATES } from "./runs.mjs";
@@ -59,7 +60,7 @@ export function ensureCheckout(root, dir, run, { pr = null, head = null, branch 
     git(root, "worktree", "add", "--detach", target, sha);
     atomicWrite(startFile(target), `${git(target, "rev-parse", "HEAD")}\n`);
   } catch (e) {
-    const detail = String(e?.stderr || e?.message || e).trim().split("\n")[0];
+    const detail = firstLine(e?.stderr || e?.message || e);
     throw new Error(`cannot make the detached checkout for ${run}: ${detail}`);
   }
   return target;

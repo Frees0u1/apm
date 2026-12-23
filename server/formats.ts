@@ -121,6 +121,8 @@ export async function fetchFormats(repo: string, run: Fetch = (a) => gh(a)): Pro
 const TTL_MS = 60_000;
 const cache = ttlCache<RepoFormats>({ ttl: TTL_MS, max: 64 });
 export const clearFormatCache = () => cache.clear();
+// A repository left the settings: its formats go.
+export const forgetFormats = (repo: string) => { cache.delete(repo); };
 // Cached with the rest of the workflow: one minute.
 export function repoFormats(repo: string): Promise<RepoFormats> {
   return cache(repo, false, () => fetchFormats(repo));

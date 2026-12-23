@@ -25,6 +25,7 @@
 //   transient error), refused (GitHub refused this head; not tried again on it), syncing (the engine asked GitHub to merge
 //   the default branch into `from`, the head it was approved at; carries that approval and verdict, and `syncedHead` once the
 //   new head is confirmed as GitHub's clean merge)
+import { firstLine, shortSha } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { collectMemoryFile } from "../memory.mjs";
 import { hasManualLabel, isMaintainer, isRejectText, isSignalItem, issueFromBranch, marker, STATES } from "../protocol.mjs";
@@ -62,8 +63,7 @@ export const SYNC_WAIT_MS = 10 * 60_000;
 export const SYNC_ATTEMPTS = 3;
 const BACKOFF_MAX_MS = 15 * 60_000;
 const names = (x) => (x?.labels || []).map((l) => (typeof l === "string" ? l : l.name));
-const short = (sha) => String(sha ?? "").slice(0, 12);
-const firstLine = (e) => String(e?.message || e).split("\n")[0];
+const short = (sha) => shortSha(sha, 12);
 
 export const readMerges = (state) => state.merges.get({ v: 1, prs: {} }).prs || {};
 export const readMerge = (state, pr) => readMerges(state)[String(pr)] ?? null;

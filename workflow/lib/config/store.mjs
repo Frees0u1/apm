@@ -11,6 +11,7 @@ import { KIT_TEMPLATES_DIR, PROFILE_NAME, TEMPLATES_DIR, repoConfigDir, stateDir
 // A cycle with resolve.mjs, used only at call time: a profile write is checked against the effective config.
 import { resolveConfig } from "./resolve.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
+import { firstLine } from "../../../shared/helpers.mjs";
 import { atomicWrite } from "../atomic-write.mjs";
 import { appendEventLine } from "../engine/store.mjs";
 import { withFileLock } from "../mutex.mjs";
@@ -33,7 +34,7 @@ export function parseYamlFile(file, label = file) {
   try {
     raw = YAML.parse(text) ?? {};
   } catch (e) {
-    throw new Error(`${label}: not valid YAML: ${e.message.split("\n")[0]}`);
+    throw new Error(`${label}: not valid YAML: ${firstLine(e)}`);
   }
   if (!isObj(raw)) throw new Error(`${label}: the file must be a mapping`);
   return raw;
@@ -182,7 +183,7 @@ export class ConfigStore {
     try {
       raw = YAML.parse(text) ?? {};
     } catch (e) {
-      throw new Error(`profile ${name}: not valid YAML: ${e.message.split("\n")[0]}`);
+      throw new Error(`profile ${name}: not valid YAML: ${firstLine(e)}`);
     }
     if (!isObj(raw)) throw new Error(`profile ${name}: must be a mapping`);
     const { errors } = validateProfile(raw, `profile ${name}`);
@@ -256,7 +257,7 @@ export class ConfigStore {
     try {
       data = JSON.parse(text);
     } catch (e) {
-      throw new RuntimeFileError(this.runtimeFile, `not valid JSON (${e.message.split("\n")[0]})`);
+      throw new RuntimeFileError(this.runtimeFile, `not valid JSON (${firstLine(e)})`);
     }
     if (!Array.isArray(data?.entries)) throw new RuntimeFileError(this.runtimeFile, "no entries list");
     return data.entries;

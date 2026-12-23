@@ -4,12 +4,14 @@
 // merged. The v1 personal file (.github/apm.yml) is never read here; `apm-flow migrate` imports it once.
 import crypto from "node:crypto";
 import { ignore } from "../../../shared/ignore.mjs";
+import { firstLine, shortSha } from "../../../shared/helpers.mjs";
 import fs from "node:fs";
 import YAML from "yaml";
 import path from "node:path";
 import { coherence, isBelow, joinKey, kitDefaults, misplacedKeys, nodeAt, splitKey, STALE_KEYS, validateValue } from "../../../shared/config-schema.mjs";
 import { fileStamp, git, immutable, isPrimaryCheckout } from "../git-facts.mjs";
 import { stateDirOf } from "./paths.mjs";
+import { MemoMap } from "../memo-map.mjs";
 import { readRepoBase } from "./repo-base.mjs";
 import { parseYamlFile, validateProfile } from "./store.mjs";
 
@@ -94,7 +96,7 @@ export function repoLayer(root, stateDir, { fromBase = false } = {}) {
   const base = primary === true ? readRepoBase(stateDir) : null;
   // transient: the layer fell back because a git question failed, so a later read may differ with no file change.
   if (!base) return primary === null && readRepoBase(stateDir) ? { ...fromTree(), transient: true } : fromTree();
-  const label = `origin/${base.branch}@${base.sha.slice(0, 12)}:${EXAMPLE_PATH}`;
+  const label = `origin/${base.branch}@${shortSha(base.sha, 12)}:${EXAMPLE_PATH}`;
   let text;
   try {
     // The file at a commit never changes, so it is read once for each (checkout, commit); a failed read is not kept.
@@ -111,13 +113,13 @@ export function repoLayer(root, stateDir, { fromBase = false } = {}) {
     if (read.text === null) return { raw: null };
     text = read.text;
   } catch (e) {
-    return { ...fromTree(), transient: true, warning: `recorded commit ${base.sha.slice(0, 12)} of ${base.branch} cannot be read (${String(e.stderr || e.message).split("\n")[0]}); the repository config comes from the working tree` };
+    return { ...fromTree(), transient: true, warning: `recorded commit ${shortSha(base.sha, 12)} of ${base.branch} cannot be read (${firstLine(e.stderr || e.message)}); the repository config comes from the working tree` };
   }
   let raw;
   try {
     raw = YAML.parse(text) ?? {};
   } catch (e) {
-    throw new Error(`${label}: not valid YAML: ${e.message.split("\n")[0]}`);
+    throw new Error(`${label}: not valid YAML: ${firstLine(e)}`);
   }
   if (!isObj(raw)) throw new Error(`${label}: the file must be a mapping`);
   return { raw, file: label };
@@ -132,7 +134,9 @@ export function repoLayer(root, stateDir, { fromBase = false } = {}) {
 // repository file in the tree, of the active profile or template file and of runtime.json, the active profile's name, the
 // recorded base commit, and the earliest end of an applied runtime override (an override ends with no file change).
 // Each caller gets its own copy, so a caller that edits it never changes the next read.
-const resolved = new Map();
+// Bounded: an entry past its `until` leaves on the next insert, and the cap drops the oldest.
+const RESOLVED_MAX = 256;
+const resolved = new MemoMap(RESOLVED_MAX);
 
 function sourcesOf(store, active, { runtime }) {
   let profileFile = "-";
@@ -163,6 +167,7 @@ export function resolveConfig(store, opts = {}) {
   // A repository layer that fell back after a failed git question is not kept: the next read asks again.
   if (note.transient) return value;
   const ends = value.layers.filter((l) => l.layer === "runtime" && typeof l.until === "string").map((l) => Date.parse(l.until)).filter((t) => !Number.isNaN(t));
+  resolved.sweep((k, e) => k !== key && now >= e.until);
   resolved.set(key, { stamp, at: now, until: ends.length ? Math.min(...ends) : Infinity, value: structuredClone(value) });
   return value;
 }

@@ -3,6 +3,7 @@
 // what waits on the maintainer (decisions, pending permission requests, PRs without a verdict, PRs to approve), runs,
 // recent relayed instructions (relays), capacity and providers (with the usage Paseo reported, usage.json, and the quota gate admission applies). Files only:
 // no GitHub call, no Paseo connection, so the board can ask often.
+import { shortSha } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { activeSession, isEngineAgent, readSession } from "../supervisor-session.mjs";
 import { pausedWork } from "../config/runtime.mjs";
@@ -353,7 +354,7 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
       });
       return placed.readyForReview;
     })
-    .map((p) => ({ pr: p.number, title: p.title ?? null, head: p.headRefOid ? p.headRefOid.slice(0, 7) : null }));
+    .map((p) => ({ pr: p.number, title: p.title ?? null, head: shortSha(p.headRefOid) || null }));
 
   const active = activeByRole(runs);
   const capacity = [...new Set([...CAPACITY_ROLES, ...Object.keys(active)])].map((role) => ({ role, active: active[role] || 0, max: capacityFor(config, role) }));
@@ -621,7 +622,7 @@ function liveReads({ config, dir, state = filesState(dir), store = null, now = D
       });
       return placed.readyForReview;
     })
-    .map((p) => ({ pr: p.number, title: p.title ?? null, head: p.headRefOid ? p.headRefOid.slice(0, 7) : null }));
+    .map((p) => ({ pr: p.number, title: p.title ?? null, head: shortSha(p.headRefOid) || null }));
   });
   c.capacity = once(() => {
     const active = activeByRole(c.runs());
