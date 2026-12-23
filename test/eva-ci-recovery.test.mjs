@@ -5,6 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { CI_RECOVERY_VERSION, ciRecoveryCollector, COLLECTOR_ID, traceCiRecovery } from "../scripts/eva/ci-recovery.mjs";
 import { runCollectors } from "../scripts/eva/run.mjs";
+import { readSnapshot } from "../scripts/eva/snapshot.mjs";
 import { assertPublicText } from "../server/github-privacy.mjs";
 
 const SINCE = "2026-12-10T00:00:00.000Z";
@@ -409,4 +410,21 @@ test("AC-6: module is offline, imports no engine code and writes no file", () =>
   const src = fs.readFileSync(new URL("../scripts/eva/ci-recovery.mjs", import.meta.url), "utf8");
   const code = src.replace(/\/\/.*$/gm, "");
   assert.ok(!/node:(fs|net|http|https|child_process)|workflow\/lib|\bfetch\b/.test(code));
+});
+
+test("AC-4: a ci-fix run packed in runs/archive matches its ci-fix event", () => {
+  const dir = tmp();
+  const rec = runRec("rc1", 1, 101, "ci-fix", "2026-12-10T10:05:00Z");
+  fs.mkdirSync(path.join(dir, "runs/archive"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "runs/archive/2026-12-10.json"), JSON.stringify({ v: 1, day: "2026-12-10", runs: { rc1: rec } }));
+  fs.mkdirSync(path.join(dir, "events"), { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, "events/2026-12-10.jsonl"),
+    `${JSON.stringify({ at: "2026-12-10T10:00:00Z", kind: "implementer.event", event: "ci-fix", issue: 1, pr: 101, head: "aaaaaaa1", key: "ci-fix:aaaaaaa1:1001", source: "ci" })}\n`,
+  );
+  const s = readSnapshot(dir, { since: SINCE, until: UNTIL });
+  const out = traceCiRecovery({ ...s, repo: "owner/repo" });
+  assert.ok(out.coverage.runsRead > 0);
+  assert.equal(out.chains.length, 1);
+  assert.equal(out.coverage.ambiguousByReason["missing-ci-run"] ?? 0, 0);
 });

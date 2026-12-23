@@ -71,6 +71,21 @@ test("shape: version, window, cutoff, limits, unknown origin/domain/size", () =>
   assert.equal(s.merged[0].size, "unknown");
 });
 
+test("merged: origin, size and domain are kept from the event; invalid values give unknown or other and count as nulled", () => {
+  const dir = tmp();
+  putEvents(dir, "2026-12-10",
+    merged(7, "2026-12-10T08:00:00Z", { origin: "generated", size: "M", domain: "Kit" }),
+    merged(8, "2026-12-10T09:00:00Z", { origin: "human" }),
+    merged(9, "2026-12-10T10:00:00Z", { origin: "/home/x secret", size: "a b", domain: "../x" }));
+  const s = snap(dir);
+  const by = Object.fromEntries(s.merged.map((m) => [m.pr, m]));
+  assert.deepEqual([by[7].origin, by[7].size, by[7].domain], ["generated", "M", "Kit"]);
+  assert.deepEqual([by[8].origin, by[8].size, by[8].domain], ["human", "unknown", "unknown"]);
+  assert.deepEqual([by[9].origin, by[9].size, by[9].domain], ["other", "unknown", "unknown"]);
+  assert.equal(s.coverage.events.nulled, 3);
+  assert.doesNotMatch(JSON.stringify(s), /secret/);
+});
+
 test("since and until are required and nothing defaults to now", () => {
   assert.throws(() => readSnapshot(tmp(), { since: SINCE }), /required/);
   assert.throws(() => readSnapshot(tmp(), { until: UNTIL }), /required/);
@@ -400,4 +415,58 @@ test("privacy: seeded note, by, subject, answers and error never appear in snaps
   for (const [name, val] of Object.entries(seeds)) {
     assert.ok(!text.includes(val), `leaked ${name}`);
   }
+});
+
+const putArchive = (dir, day, recs) => write(dir, `runs/archive/${day}.json`, JSON.stringify({ v: 1, day, runs: Object.fromEntries(recs.map((r) => [r.run, r])) }));
+
+test("archive: packed runs read the same as day folders (AC-1)", () => {
+  const a = run("r1", "2026-12-10T07:00:00Z");
+  const b = run("r2", "2026-12-10T08:00:00Z");
+  const c = run("r3", "2026-12-11T08:00:00Z");
+  const days = tmp();
+  for (const r of [a, b, c]) putRun(days, r);
+  const packed = tmp();
+  putRun(packed, c);
+  putArchive(packed, "2026-12-10", [a, b]);
+  const s = snap(packed);
+  assert.equal(s.runs.length, 3);
+  assert.deepEqual(s.runs, snap(days).runs);
+  assert.equal(s.coverage.runs.records, 3);
+});
+
+test("archive: a run in both copies appears once; newer updated wins, a tie goes to the day file (AC-2)", () => {
+  const day = run("r1", "2026-12-10T07:00:00Z", { state: "done" });
+  const newer = run("r1", "2026-12-10T07:00:00Z", { state: "reported", times: { admitted: "2026-12-10T07:00:00Z", updated: "2026-12-10T09:00:00Z" } });
+  const tie = run("r1", "2026-12-10T07:00:00Z", { state: "reported" });
+  let dir = tmp();
+  putRun(dir, day);
+  putArchive(dir, "2026-12-10", [newer]);
+  let s = snap(dir);
+  assert.equal(s.runs.length, 1);
+  assert.equal(s.runs[0].state, "reported");
+  dir = tmp();
+  putRun(dir, day);
+  putArchive(dir, "2026-12-10", [tie]);
+  s = snap(dir);
+  assert.equal(s.runs.length, 1);
+  assert.equal(s.runs[0].state, "done");
+});
+
+test("archive: an oversize file is counted as truncated and the snapshot is incomplete (AC-3)", () => {
+  const dir = tmp();
+  putArchive(dir, "2026-12-10", [run("r1", "2026-12-10T07:00:00Z"), run("r2", "2026-12-10T08:00:00Z")]);
+  const s = snap(dir, { maxFileBytes: 10 });
+  assert.equal(s.runs.length, 0);
+  assert.equal(s.coverage.runs.truncated, 1);
+});
+
+test("archive: maxRecords applies to each archived run, and a bad envelope counts as invalid", () => {
+  const dir = tmp();
+  putArchive(dir, "2026-12-10", [run("r1", "2026-12-10T07:00:00Z"), run("r2", "2026-12-10T08:00:00Z"), run("r3", "2026-12-10T09:00:00Z")]);
+  const s = snap(dir, { maxRecords: 2 });
+  assert.equal(s.runs.length, 2);
+  assert.ok(s.coverage.runs.truncated >= 1);
+  const bad = tmp();
+  write(bad, "runs/archive/2026-12-10.json", JSON.stringify({ v: 1, day: "2026-12-10" }));
+  assert.equal(snap(bad).coverage.runs.invalid, 1);
 });
