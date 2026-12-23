@@ -19,7 +19,7 @@ import { useRequests } from "./Requests";
 import type { ShipItem, Supervisor } from "../shared/agents-line";
 import { vendorIcon } from "./vendor-icons";
 import {
-  approvalMark, type ApprovalMark as ApprovalMarkData, bandTop, CARD_H, chipDy, CHIP, CHIP_IN, chipText, HOLD_H, laneTops, markBlock, pileTop, PILE_BACK, SKIP_H, STAMP_GAP, STAMP_PR, TEXT_H, drawnCrew, escapeLeavesFull, eventAt, FACTORY, handBacks, handBackTone, hasIdleHead, holdsForYou, idleText, lanes, liveLanes, lineGeometry, logRows, mergeRuns, nearestEvent, parseIssueInput, queueCounts, reworkLoop, shipAnimates, shipBackwardAfter, skipAt, stampAt, stampStyle, stampTop, STATION_LABEL, STATIONS, taskLifeDraft, trackStops, trackTicks, visitsNow, wrapsOnShip,
+  approvalMark, type ApprovalMark as ApprovalMarkData, bandTop, CARD_H, chipBox, chipDy, chipText, STAMP_CHIP_DY, type Rect, HOLD_H, laneTops, markBlock, pileTop, PILE_BACK, SKIP_H, STAMP_GAP, STAMP_PR, TEXT_H, drawnCrew, escapeLeavesFull, eventAt, FACTORY, handBacks, handBackTone, hasIdleHead, holdsForYou, idleText, lanes, liveLanes, lineGeometry, logRows, mergeRuns, nearestEvent, parseIssueInput, queueCounts, reworkLoop, shipAnimates, shipBackwardAfter, skipAt, stampAt, stampStyle, stampTop, STATION_LABEL, STATIONS, taskLifeDraft, trackStops, trackTicks, visitsNow, wrapsOnShip,
   type Arrivals, type Crate, type EngineHead, type Geometry, type LineData, type ReplayEvent, type Stamp, type Station, type StationState, type Tone,
 } from "./agents-line";
 export { FACTORY };
@@ -438,7 +438,7 @@ function Lane({ g, crate: c, x, tread, fresh, animates, onRobot, onCrate }: { g:
     <Animated.View pointerEvents={leaving ? "none" : "box-none"} style={{ position: "absolute", left: 0, top: 0, width: g.laneW, height: seamY, zIndex: leaving ? 2 : 1, opacity, transform: [{ translateX: ax }] }}>
       {/* The head opens the same task brief as the crate. Its label holds the idle text, which the button hides from the reader. */}
       <Press accessibilityRole="button" accessibilityLabel={[[`#${c.issue}`, c.title].filter(Boolean).join(" "), idleText(c), "Open task brief"].filter(Boolean).join(". ")} onPress={onCrate} hover={false} dim={false}
-        style={{ height: g.headH, paddingHorizontal: 6, justifyContent: "center", borderRightWidth: 1, borderColor: F.edge }}>
+        style={{ height: g.headH, paddingHorizontal: 6, paddingTop: 7, justifyContent: "flex-start", borderRightWidth: 1, borderColor: F.edge }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
           {urgent ? <Lamp color={F.hazard} size={6} glow /> : null}
           <Text style={{ fontSize: g.compact ? 11 : type.meta.fontSize, fontWeight: "800", color: F.text, fontFamily: MONO, fontVariant: TABULAR }}>#{c.issue}</Text>
@@ -504,7 +504,7 @@ function StampMark({ g, stamp: t, visits, fresh }: { g: Geometry; stamp: Stamp; 
         <Icon name={style.icon} size={12} color={color} />
       </View>
       {t.pr ? <Text style={{ fontSize: 9, lineHeight: STAMP_PR, fontWeight: "700", color: F.muted, fontFamily: MONO, backgroundColor: F.floor, paddingHorizontal: 2 }}>{t.pr}</Text> : null}
-      {visits > 1 ? <Text style={{ position: "absolute", left: g.laneW / 2 + size / 2 + 2, top: 4, fontSize: 9, fontWeight: "800", color: F.muted, fontFamily: MONO }}>×{visits}</Text> : null}
+      {visits > 1 ? <Chip text={chipText("×", visits)} box={chipBox({ x: (g.laneW - size) / 2, y: 0, w: size, h: size }, "right", STAMP_CHIP_DY)} /> : null}
     </Animated.View>
   );
 }
@@ -588,6 +588,7 @@ function CrateRider({ g, crate: c, y, wrap, riders, gone, floor, freshRobots, on
     ...(holdsForYou(c) ? ["waits on you"] : []), ...(c.paused ? ["waiting for quota"] : [])].join("; ");
   const riderH = g.riderH;
   const dy = chipDy(g);
+  const anchor = { x: 0, y: riderH, w: g.crateW, h: g.crateH };
   const visits = c.station === "shipped" ? 1 : visitsNow(c);
   const body = (
     <View style={{ width: g.crateW, height: riderH + g.crateH }}>
@@ -604,11 +605,9 @@ function CrateRider({ g, crate: c, y, wrap, riders, gone, floor, freshRobots, on
         <View style={{ position: "absolute", left: 0, right: 0, top: g.crateH / 2 - 2, height: 4, backgroundColor: F.mergeEdge }} />
         <View style={{ position: "absolute", top: 0, bottom: 0, left: g.crateW / 2 - 2, width: 4, backgroundColor: F.mergeEdge }} />
       </Animated.View>
-      {hidden.length ? <Chip text={chipText("+", hidden.length)} style={{ position: "absolute", left: g.crateW - CHIP_IN, top: riderH + dy.more }} /> : null}
-      {visits > 1 ? <Chip text={chipText("×", visits)} style={{ position: "absolute", left: g.crateW - CHIP_IN, top: riderH + dy.visits }} /> : null}
-      {c.paused ? <View style={{ position: "absolute", left: CHIP_IN - CHIP, top: riderH + dy.hourglass, width: CHIP, height: CHIP, borderRadius: CHIP / 2, backgroundColor: F.panel, borderWidth: 1, borderColor: F.warn, alignItems: "center", justifyContent: "center" }}>
-        <Icon name="Hourglass" size={10} color={F.warn} />
-      </View> : null}
+      {hidden.length ? <Chip text={chipText("+", hidden.length)} box={chipBox(anchor, "right", dy.more)} /> : null}
+      {visits > 1 ? <Chip text={chipText("×", visits)} box={chipBox(anchor, "right", dy.visits)} /> : null}
+      {c.paused ? <Chip icon="Hourglass" tone={F.warn} box={chipBox(anchor, "left", dy.hourglass)} /> : null}
     </View>
   );
   return (
@@ -689,10 +688,11 @@ function HoldTag({ g, top }: { g: Geometry; top: number }) {
   );
 }
 
-function Chip({ text, style }: { text: string; style: object }) {
+// The one lane chip: a count (`×2`, `+3`) or an icon (the quota hourglass); only the tone differs. Its place comes from `chipBox`.
+function Chip({ text, icon, tone, box }: { text?: string; icon?: string; tone?: string; box: Rect }) {
   return (
-    <View style={{ height: CHIP, width: CHIP, paddingHorizontal: 0, borderRadius: 9, backgroundColor: F.plate, borderWidth: 1, borderColor: F.edge, alignItems: "center", justifyContent: "center", ...style }}>
-      <Text style={{ fontSize: 10, fontWeight: "700", color: F.text, fontVariant: TABULAR }}>{text}</Text>
+    <View style={{ position: "absolute", left: box.x, top: box.y, height: box.h, width: box.w, borderRadius: box.w / 2, backgroundColor: F.plate, borderWidth: 1, borderColor: tone ?? F.edge, alignItems: "center", justifyContent: "center" }}>
+      {icon ? <Icon name={icon} size={10} color={tone ?? F.text} /> : <Text style={{ fontSize: 10, fontWeight: "700", color: F.text, fontVariant: TABULAR }}>{text}</Text>}
     </View>
   );
 }

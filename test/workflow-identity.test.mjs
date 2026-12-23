@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { appChecks, botRecommendation, runDoctor } from "../workflow/lib/doctor.mjs";
-import { appFacts, browserPrompt, findDownloadedKey, GH_HELPER_RE, gitUsesGh, blockedWorker, hasAgentMarkers, isEngineRun, humanGhEnv, isAgentSession, resolveGhLogin, isWrapperDir, nextIdentityStep, paseoLaunchPath, permissionLines, defaultAppName, missingPermissions, newAppUrl, requiredPermissions, updatePaseoConfigWrapper, upsertShellWrapper, WRAPPER_DIR, writePathEnv } from "../workflow/lib/identity.mjs";
+import { appFacts, appDir, saveAppKeys, browserPrompt, findDownloadedKey, GH_HELPER_RE, gitUsesGh, blockedWorker, hasAgentMarkers, isEngineRun, humanGhEnv, isAgentSession, resolveGhLogin, isWrapperDir, nextIdentityStep, paseoLaunchPath, permissionLines, defaultAppName, missingPermissions, newAppUrl, requiredPermissions, updatePaseoConfigWrapper, upsertShellWrapper, WRAPPER_DIR, writePathEnv } from "../workflow/lib/identity.mjs";
 import { updateLocalSettings } from "../workflow/lib/engine/confine.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
 import { useLocalProfile } from "./profile-helper.mjs";
@@ -62,6 +62,32 @@ test("identity: the new-App link is prefilled for a user or an organization, and
   ]);
   assert.match(prompt, /Client ID/);
   assert.match(prompt, /apm-flow identity keys --slug <slug> --client-id <client-id>/);
+});
+
+test("identity: saveAppKeys swaps keys only after the check passes and never leaves the scratch copy", async (t) => {
+  const cfg = fs.mkdtempSync(path.join(os.tmpdir(), "apm-savekeys-"));
+  const saved = process.env.XDG_CONFIG_HOME;
+  process.env.XDG_CONFIG_HOME = cfg;
+  t.after(() => {
+    if (saved === undefined) delete process.env.XDG_CONFIG_HOME;
+    else process.env.XDG_CONFIG_HOME = saved;
+    fs.rmSync(cfg, { recursive: true, force: true });
+  });
+  const dir = appDir("acme/web");
+  const leftovers = () => fs.readdirSync(path.dirname(dir)).filter((n) => n !== path.basename(dir));
+  const opts = (check) => ({ clientId: "Iv1.new", key: "NEW", appSlug: "acme-bot", check });
+  const pass = async () => ({ app: { slug: "acme-bot" } });
+
+  assert.equal((await saveAppKeys("acme/web", opts(pass))).rejected, null);
+  assert.equal(fs.readFileSync(path.join(dir, "app.pem"), "utf8"), "NEW");
+
+  const other = await saveAppKeys("acme/web", { ...opts(async () => ({ app: { slug: "other" } })), key: "OTHER" });
+  assert.match(other.rejected, /belong to App other/);
+  assert.equal(fs.readFileSync(path.join(dir, "app.pem"), "utf8"), "NEW", "a rejected key keeps the working one");
+
+  await assert.rejects(saveAppKeys("acme/web", opts(async () => { throw new Error("offline"); })), /offline/);
+  assert.deepEqual(leftovers(), [], "no scratch or backup directory stays behind");
+  assert.equal(fs.readFileSync(path.join(dir, "client-id"), "utf8"), "Iv1.new\n");
 });
 
 test("identity: appFacts reports missing keys, a rejected key, not installed and installed", async () => {

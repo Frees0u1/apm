@@ -1343,3 +1343,26 @@ test("merged PR (#1120): a pre-merge snapshot admits no verifier or reviewer for
     assert.match(out.dropped[0].reason, /PR #30 was merged by the engine/, role);
   }
 });
+
+test("collect: a non-quota deliverMessage error keeps askIntent, logs collect.error, forwards tick errors, and collects later runs (#1628)", async (t) => {
+  const { readEvents } = await import("../workflow/lib/engine/store.mjs");
+  const s = setup(t);
+  const r1 = await verifierRun(s, "v1");
+  const r2 = await verifierRun(s, "v2");
+  s.mem.finish(r1.run, "no block");
+  s.mem.finish(r2.run, report({ role: "verifier", pr: 30, issue: null, run: r2.run, status: "pass", next: "maintainer", head: HEAD }));
+  const origSend = s.mem.send.bind(s.mem);
+  s.mem.send = (handle, text, opts) => {
+    if (handle.agentId === r1.backend.agentId) throw new Error("socket hang up");
+    return origSend(handle, text, opts);
+  };
+  s.advance(30_000);
+  const res = await tick(s.engine);
+  assert.equal(runs.readRun(s.dir, r1.run).state, "ended");
+  assert.ok(runs.readRun(s.dir, r1.run).delivery?.askIntent?.id, "askIntent kept on non-quota error");
+  assert.equal(runs.readRun(s.dir, r2.run).state, "reported", "later ended run is still collected in the same tick");
+  assert.ok(res.collected.some((c) => c.run === r1.run && c.error === "socket hang up"));
+  assert.ok(res.collected.some((c) => c.run === r2.run && c.to === "reported"));
+  assert.ok(res.errors.some((e) => e.step === "collect" && e.error === `run ${r1.run}: socket hang up`));
+  assert.ok(readEvents(s.dir).some((e) => e.kind === "collect.error" && e.run === r1.run && e.error === "socket hang up"));
+});
