@@ -5,6 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { shortSha } from "../../../shared/helpers.mjs";
+import { labelNames } from "../../../shared/queue-order.mjs";
 import { KIT_ROOT } from "../config.mjs";
 import { parseTarget } from "../providers.mjs";
 import { branchFor, isMaintainer } from "../protocol.mjs";
@@ -371,7 +372,7 @@ export function createLauncher(config, dir, { state = filesState(dir), backend =
         const stored = run?.startIntent?.worktree;
         wt = stored ? { key: stored.key, spec: stored.spec } : worktreeFor(job, config, { branchExists, findWorktree });
       }
-      const issueLabels = ((job.issue && snap?.issues?.find((i) => i.number === job.issue)) || item)?.labels?.map((l) => l.name) ?? [];
+      const issueLabels = labelNames((job.issue && snap?.issues?.find((i) => i.number === job.issue)) || item);
       const verify = job.role === "verifier" && job.pr ? { head: expectedHead, range: handoverRange(readBinding(state, job.issue)), reviews: reviewSummary(readReview(state, job.pr)), skills: verifierSkills(job, cwd, snap, issueLabels, expectedHead), decisions: verifierDecisions(job) } : null;
       const isDesign = issueLabels.includes("Design");
       const hints = job.role === "implementer" && provider ? skillHints({ config, provider, design: isDesign }) : null;
