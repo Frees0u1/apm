@@ -18,6 +18,23 @@ export type ReadArgs = RunsArgs | Record<string, never>;
 export const REQUEST_TIMEOUT_MS = 60_000;
 const STDERR_KEEP = 4096;
 
+// JSON from a CLI call, also when it exits non-zero after printing JSON stdout (e.g. `config --view` / `config --sources` with an invalid layer).
+export async function parseCliJson(run: () => Promise<string>): Promise<unknown> {
+  try {
+    return JSON.parse(await run());
+  } catch (e) {
+    const out = (e as { stdout?: string })?.stdout;
+    if (out) {
+      try {
+        return JSON.parse(out);
+      } catch (parseError) {
+        ignore("stdout is not JSON: the original error stands", parseError);
+      }
+    }
+    throw e;
+  }
+}
+
 // The CLI arguments that print the same JSON as the worker op: the one-shot fallback.
 export function fallbackArgs(op: WorkerOp, args: ReadArgs = {}): string[] {
   if (op === "panel-live") return ["engine", "panel", "--live", "--json"];
@@ -230,20 +247,7 @@ export function createApmWorker(deps: ApmWorkerDeps) {
           }
         }
       }
-      try {
-        return JSON.parse(await deps.fallback(checkout, fallbackArgs(op, args)));
-      } catch (e) {
-        // `config --view` exits 1 after printing its JSON when a layer is invalid.
-        const out = (e as { stdout?: string }).stdout;
-        if (out) {
-          try {
-            return JSON.parse(out);
-          } catch (parseError) {
-            ignore("stdout is not JSON: the original error stands", parseError);
-          }
-        }
-        throw e;
-      }
+      return parseCliJson(() => deps.fallback(checkout, fallbackArgs(op, args)));
     },
     // Ends every worker; a later read uses the one-shot fallback and spawns none.
     stop() {
