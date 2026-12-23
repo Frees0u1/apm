@@ -4,7 +4,7 @@
 
 import { CHECK_KINDS, checkCell, parseCorrections } from "./corrections.mjs";
 import { extractReport, trustedReport } from "./report.mjs";
-import { utcDay } from "../../shared/helpers.mjs";
+import { sameName, utcDay } from "../../shared/helpers.mjs";
 
 export const FAIL_AREAS = ["corrections", "reviewer findings", "self-review", "screenshots", "local tests", "verifier memory", "plan/AC", "maintainer comment"];
 // First match wins, most specific first. Anything else is "other".
@@ -140,7 +140,7 @@ export function readQualityInputs(gh, { since = null, limit = 200, appSlug = "" 
       const raw = c.author?.login || "";
       const name = raw.replace(/^app\//, "").replace(/\[bot\]$/, "");
       // gh lists an App's login without "[bot]" in some outputs, so the configured slug counts as the bot too.
-      const bot = raw !== name || (Boolean(appSlug) && name.toLowerCase() === appSlug.toLowerCase());
+      const bot = raw !== name || (Boolean(appSlug) && sameName(name, appSlug));
       return { body: c.body || "", at: c.createdAt || "", login: bot ? `${name}[bot]` : name, bot };
     }),
   }));

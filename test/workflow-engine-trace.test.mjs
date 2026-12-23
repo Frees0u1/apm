@@ -1,6 +1,7 @@
 // The engine run trace (scripts/trace): deterministic, and equal to its saved copy.
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -9,7 +10,7 @@ import { newId, setIdSource } from "../workflow/lib/engine/store.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SAVED = path.join(root, "test/fixtures/engine-trace.jsonl");
-const tmpBase = path.join(root, ".apm/tmp");
+const tmpBase = os.tmpdir();
 
 test("trace: two runs of the scenarios give the same bytes, and they equal the saved copy", async () => {
   fs.mkdirSync(tmpBase, { recursive: true });

@@ -2,6 +2,7 @@
 // computes Start now refusal reasons from the repository's engine panel data, and resolves linked PRs / runs.
 // No Node imports: loaded by both client and tests.
 import type { Issue, Pr } from "./contracts.ts";
+import { sameName } from "./helpers.mjs";
 import { quotaText, type EngineStatus, type Inbox, type QueuedJob, type RunRow, type RuntimeEntry } from "./panel.ts";
 
 // The kit's seven workflow states (kept in sync with DEFAULT_STATES in contracts.ts).
@@ -190,7 +191,7 @@ const PRIMARY_ACTIONS: Record<string, PrimaryRow> = {
 
 // The PR linked to an issue on the Reviews board, preferring a draft for PendingDesign and a review-column PR for PendingReview.
 export function linkedPrForIssue(prs: readonly Pr[], repo: string, issueNumber: number, preferDraft = false): Pr | null {
-  const matches = prs.filter((p) => p.repo.toLowerCase() === repo.toLowerCase() && p.issues.includes(issueNumber));
+  const matches = prs.filter((p) => sameName(p.repo, repo) && p.issues.includes(issueNumber));
   if (!matches.length) return null;
   if (preferDraft) return matches.find((p) => p.draft) ?? matches[0];
   return matches.find((p) => p.column === "review" && !p.draft) ?? matches.find((p) => p.column === "review") ?? matches[0];

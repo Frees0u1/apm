@@ -1,6 +1,7 @@
 // The merge queue record (merge-queue.json, spec: workflow/spec/merge.md): where each open PR stands and why it has not
 // merged. Split from merge.mjs, which holds the merge itself; this module reads from it and is never imported by it.
 import { firstLine, shortSha } from "../../../shared/helpers.mjs";
+import { labelNames } from "../../../shared/queue-order.mjs";
 import { isMaintainer } from "../protocol.mjs";
 import { verdictInfoFor } from "../verdict.mjs";
 import { verifierMismatchStallKey } from "./delivery.mjs";
@@ -17,7 +18,6 @@ import { verifierRefusalText } from "./store.mjs";
 import { verifierOverrideOf } from "./verifier-loop.mjs";
 import { approvalOf, implementerHoldOf, issueNumberOf, MERGE_ATTEMPTS, mergeGate, readMerge, readMerges, runningVerifier, syncOf, WAIVED_VERDICT } from "./merge.mjs";
 
-const names = (x) => (x?.labels || []).map((l) => (typeof l === "string" ? l : l.name));
 const short = (sha) => shortSha(sha, 12);
 
 // Why a PR is not merged, by a stable code: what clears the hold, and whether only the maintainer can clear it. The
@@ -298,7 +298,7 @@ function queueRow(engine, snap, pr, c) {
   const { n, issue, outside, link, linkedBy, manual, closed } = linkOf(pr, snap, config);
   const rec = c.records[String(pr.number)];
   const { sync, unconfirmed, override, approval, approvedVia } = approvalFacts(engine, pr, rec, c.supervisorEvents);
-  if (!approval && ![pr, issue, closed].some((x) => names(x).includes("PendingReview"))) return null;
+  if (!approval && ![pr, issue, closed].some((x) => labelNames(x).includes("PendingReview"))) return null;
   const prItems = items.get(pr.number) ?? pr.comments ?? [];
   const gate = mergeGate(pr, { config, snap, items: prItems, now, sync, override, askSettled: c.askSettled, askOpen: c.askOpen });
   const approvedHead = approval ? approval.sha : null;

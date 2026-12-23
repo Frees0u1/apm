@@ -11,7 +11,7 @@ import { KIT_TEMPLATES_DIR, PROFILE_NAME, TEMPLATES_DIR, repoConfigDir, stateDir
 // A cycle with resolve.mjs, used only at call time: a profile write is checked against the effective config.
 import { resolveConfig } from "./resolve.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
-import { firstLine } from "../../../shared/helpers.mjs";
+import { firstLine, sameName } from "../../../shared/helpers.mjs";
 import { atomicWrite } from "../atomic-write.mjs";
 import { appendEventLine } from "../engine/store.mjs";
 import { withFileLock } from "../mutex.mjs";
@@ -355,7 +355,7 @@ export class ConfigStore {
     const all = Array.isArray(raw.grants) ? raw.grants : [];
     if (includeExpired) return all;
     const now = this.now();
-    return all.filter((g) => (!g.until || Date.parse(g.until) > now) && (!g.scope?.repo || (!!this.slug && g.scope.repo.toLowerCase() === this.slug.toLowerCase())));
+    return all.filter((g) => (!g.until || Date.parse(g.until) > now) && (!g.scope?.repo || sameName(g.scope.repo, this.slug)));
   }
   // Drops the grants past `until` from the file, as runtime entries are pruned. Returns them.
   pruneGrants() {

@@ -8,11 +8,11 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { ESLint } from "eslint";
-import { ignore } from "../shared/ignore.mjs";
-import { MAX_LINES, MAX_LINES_PINS } from "../eslint.config.mjs";
-import { countLines } from "../eslint/rules/max-lines.mjs";
+import { ignore } from "../../shared/ignore.mjs";
+import { MAX_LINES, MAX_LINES_PINS } from "../../eslint.config.mjs";
+import { countLines } from "../../eslint/rules/max-lines.mjs";
 
-const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const eslint = new ESLint({ cwd: repo });
 
 async function messages(code, filePath) {
@@ -322,7 +322,7 @@ test("apm/no-provider-branch is silent on a non-provider literal and a single pr
   assert.deepEqual(branch(await messages('export const f = (t) => "other" in t;\n', file)), []);
 });
 
-// The function-size rules (test/lint-quality-rules.test.mjs) landed with the sites that were over their limits recorded.
+// The function-size rules (test/scans/lint-quality-rules.test.mjs) landed with the sites that were over their limits recorded.
 const SIZE_RULES = new Set(["complexity", "max-depth", "no-nested-ternary", "max-params"]);
 const recordedRules = () =>
   new Set(Object.values(JSON.parse(fs.readFileSync(path.join(repo, "eslint-suppressions.json"), "utf8"))).flatMap((r) => Object.keys(r)));

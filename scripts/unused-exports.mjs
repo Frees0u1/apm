@@ -1,5 +1,5 @@
 // Lists the exports that no other tracked source imports: `npm run unused-exports`.
-// test/unused-exports-ratchet.test.mjs pins the count so it can go down, never up.
+// test/scans/unused-exports-ratchet.test.mjs pins the count so it can go down, never up.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";

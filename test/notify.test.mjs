@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { requestDecision } from "../workflow/lib/engine/decisions.mjs";
+import { endQuiesce, startQuiesce } from "../workflow/lib/engine/quiesce.mjs";
 import { NOTIFY_WINDOW_MS, emitNotify, readNotifyLog, report, routeNotify } from "../workflow/lib/notify.mjs";
 import { notifyEmit } from "../workflow/lib/notify-command.mjs";
 import { SCHEMA, validateValue } from "../shared/config-schema.mjs";
@@ -236,4 +237,111 @@ test("notify emit: prints the channel, records the entry, and never runs the not
   assert.throws(() => notifyEmit(config, "pr.ready", { dir, vars: "{}", ref: "x:1", fail }), /--ref/);
   assert.throws(() => notifyEmit(config, "nope", { dir, vars: "{}", fail }), /unknown notify event/);
   assert.throws(() => notifyEmit(config, undefined, { dir, fail }), /notify emit/);
+});
+
+// Each reload test has a state home of its own: the machine-wide marker sits beside the repositories' state directories.
+function stopped(t, { notify = false } = {}) {
+  const home = tmp(t, "apm-notify-reload-state-");
+  const saved = process.env.XDG_STATE_HOME;
+  process.env.XDG_STATE_HOME = home;
+  t.after(() => (saved === undefined ? delete process.env.XDG_STATE_HOME : (process.env.XDG_STATE_HOME = saved)));
+  const gh = { openIssues: () => [], openPrs: () => [], issueItems: () => [], prItems: () => [], defaultBranch: () => "main", headAt: () => null, labeler: () => null };
+  const repo = (prefix) => {
+    const root = tmp(t, prefix);
+    const config = { ...base, root, ...(notify ? { notify: ["notify-test", "{title}", "{message}"] } : {}) };
+    const dir = stateDir(root);
+    return { config, dir, ticked: (at) => stateOf(dir).doc("health").set({ lastTick: new Date(at).toISOString(), intervalSeconds: 30 }) };
+  };
+  const calls = { reloads: 0 };
+  const run = (r, now, more = {}) => report(r.config, more.gh ?? gh, { now, reloadPlugin: () => { calls.reloads++; }, ...more });
+  return { repo, calls, run };
+}
+const T0 = Date.parse("2026-12-23T14:20:51Z");
+const MIN = 60_000;
+
+test("report: a stopped engine is noted on the first look and reloaded on the second, once for each stopped period", (t) => {
+  const { repo, calls, run } = stopped(t);
+  const r = repo("apm-notify-reload-");
+  assert.equal(run(r, T0), null, "an engine that never ticked is not reloaded");
+  r.ticked(T0);
+  assert.equal(run(r, T0 + 5 * MIN), null, "silent for less than 10 minutes");
+  assert.equal(run(r, T0 + 11 * MIN), null, "the first look only notes the stale tick (a machine that just woke)");
+  assert.match(run(r, T0 + 21 * MIN, { dryRun: true }), /would reload the APM plugin/);
+  assert.equal(calls.reloads, 0, "a dry run reloads nothing");
+  assert.match(run(r, T0 + 21 * MIN), /has not ticked since 2026-12-23T14:20:51.000Z: reloaded the APM plugin/);
+  assert.equal(calls.reloads, 1);
+  assert.equal(run(r, T0 + 31 * MIN), null, "the same stopped period is not reloaded again");
+  assert.equal(run(r, T0 + 90 * MIN), null);
+  assert.equal(calls.reloads, 1);
+
+  r.ticked(T0 + 100 * MIN);
+  assert.equal(run(r, T0 + 101 * MIN), null, "the engine ticks again");
+  assert.equal(run(r, T0 + 115 * MIN), null, "a new stopped period: first look");
+  const failing = () => { throw Object.assign(new Error("Command failed: paseo plugin reload apm"), { stderr: "daemon not running\nmore" }); };
+  assert.match(run(r, T0 + 125 * MIN, { reloadPlugin: failing }), /could not reload the APM plugin \(daemon not running\): run paseo plugin reload apm/);
+  assert.equal(run(r, T0 + 135 * MIN, { reloadPlugin: failing }), null, "a failed reload is also once for the period");
+});
+
+test("report: a tick between the two looks means no reload", (t) => {
+  const { repo, calls, run } = stopped(t);
+  const r = repo("apm-notify-reload-woke-");
+  r.ticked(T0);
+  assert.equal(run(r, T0 + 8 * 60 * MIN), null, "first look after a night asleep");
+  r.ticked(T0 + 8 * 60 * MIN + 30_000);
+  assert.equal(run(r, T0 + 8 * 60 * MIN + 10 * MIN), null);
+  assert.equal(calls.reloads, 0);
+});
+
+test("report: the reload does not wait for GitHub, and it has its own notification beside a summary", (t) => {
+  const { repo, calls, run } = stopped(t, { notify: true });
+  const r = repo("apm-notify-reload-gh-");
+  r.ticked(T0);
+  const down = { openIssues: () => { throw new Error("gh: could not resolve host"); } };
+  assert.throws(() => run(r, T0 + 11 * MIN, { gh: down }), /could not resolve host/);
+  assert.throws(() => run(r, T0 + 21 * MIN, { gh: down }), /could not resolve host/);
+  assert.equal(calls.reloads, 1, "reloaded before the scan failed");
+  assert.deepEqual(readNotifyLog(r.dir).map((e) => [e.event, /reloaded the APM plugin/.test(e.message)]), [["engine.stalled", true]]);
+});
+
+test("report: one plugin serves every repository, so two repositories reload it once", (t) => {
+  const { repo, calls, run } = stopped(t);
+  const [a, b] = [repo("apm-notify-reload-a-"), repo("apm-notify-reload-b-")];
+  a.ticked(T0);
+  b.ticked(T0);
+  for (const r of [a, b]) assert.equal(run(r, T0 + 11 * MIN), null);
+  assert.match(run(a, T0 + 21 * MIN), /reloaded the APM plugin/);
+  assert.equal(run(b, T0 + 21 * MIN + 5000), null, "the other repository's job finds the reload of a moment ago");
+  assert.equal(calls.reloads, 1);
+});
+
+test("report: no reload while a quiesce marker holds the engine, or with schedule.reloadStalledPlugin off", (t) => {
+  const { repo, calls, run } = stopped(t);
+  const r = repo("apm-notify-reload-off-");
+  r.ticked(T0);
+  assert.equal(run(r, T0 + 11 * MIN), null);
+  const later = T0 + 21 * MIN;
+  startQuiesce(r.dir, { now: later - MIN });
+  assert.equal(run(r, later), null);
+  endQuiesce(r.dir);
+  // The hot update has just lifted the marker and reloaded the plugin: the look before the window does not count.
+  assert.equal(run(r, later + 1000), null, "the first look after the quiet window");
+  assert.equal(run(r, later + 30_000), null, "too soon after it for the new engine to have ticked");
+  const off = { ...r, config: { ...r.config, schedule: { ...r.config.schedule, reloadStalledPlugin: false } } };
+  assert.equal(run(off, later + 10 * MIN), null);
+  assert.equal(calls.reloads, 0);
+  assert.ok(run(r, later + 10 * MIN), "still no tick ten minutes after the window: the engine is stopped");
+  assert.equal(calls.reloads, 1);
+});
+
+test("report: an engine that ticks again after a hot update is not reloaded", (t) => {
+  const { repo, calls, run } = stopped(t);
+  const r = repo("apm-notify-reload-hot-");
+  r.ticked(T0);
+  startQuiesce(r.dir, { now: T0 + MIN });
+  assert.equal(run(r, T0 + 11 * MIN), null);
+  endQuiesce(r.dir);
+  assert.equal(run(r, T0 + 12 * MIN), null);
+  r.ticked(T0 + 12 * MIN + 20_000);
+  assert.equal(run(r, T0 + 22 * MIN), null);
+  assert.equal(calls.reloads, 0);
 });

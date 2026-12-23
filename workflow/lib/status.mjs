@@ -8,8 +8,8 @@ import { verifiedFor } from "./verdict.mjs";
 import { deferredIssues } from "./config/runtime.mjs";
 import { subscriptionOf, subscriptionText } from "./engine/subscription.mjs";
 import { placePrReview } from "../../shared/review-placement.mjs";
+import { labelNames } from "../../shared/queue-order.mjs";
 
-const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.name));
 const byTime = (items) => [...items].sort((a, b) => a.at.localeCompare(b.at));
 
 export const signalOpts = (config) => ({ maintainers: config.maintainers, agents: providerNames(config), approveCommand: config.approveCommand });
@@ -69,7 +69,7 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
   let defaultBranch;
   const prs = rawPrs
     // A PR still labeled Working is the agent's (e.g. being revised), not yet the maintainer's to review.
-    .map((pr) => ({ number: pr.number, title: pr.title, handedBack: names(pr).includes("PendingReview") || (pr.closingIssuesReferences || []).some((c) => issues.some((i) => i.number === c.number && names(i).includes("PendingReview"))), isDraft: pr.isDraft, author: pr.author?.login || "", headSha: pr.headRefOid || null, headBranch: pr.headRefName, baseBranch: pr.baseRefName, crossRepository: pr.isCrossRepository, reviewDecision: pr.reviewDecision, issue: issueFromBranch(config.branchPrefix, pr.headRefName), working: (pr.labels || []).some((l) => l.name === "Working"), manual: hasManualLabel(pr), checks: { statusCheckRollup: pr.statusCheckRollup || [], checkState: pr.checkState ?? null }, conflicting: pr.mergeable === "CONFLICTING" }))
+    .map((pr) => ({ number: pr.number, title: pr.title, handedBack: labelNames(pr).includes("PendingReview") || (pr.closingIssuesReferences || []).some((c) => issues.some((i) => i.number === c.number && labelNames(i).includes("PendingReview"))), isDraft: pr.isDraft, author: pr.author?.login || "", headSha: pr.headRefOid || null, headBranch: pr.headRefName, baseBranch: pr.baseRefName, crossRepository: pr.isCrossRepository, reviewDecision: pr.reviewDecision, issue: issueFromBranch(config.branchPrefix, pr.headRefName), working: (pr.labels || []).some((l) => l.name === "Working"), manual: hasManualLabel(pr), checks: { statusCheckRollup: pr.statusCheckRollup || [], checkState: pr.checkState ?? null }, conflicting: pr.mergeable === "CONFLICTING" }))
     .filter((pr) => !pr.manual && !(pr.issue != null && manualIssues.has(pr.issue)))
     .filter((pr) => pr.issue || (pr.crossRepository === false && !pr.isDraft && !pr.working &&
       pr.reviewDecision !== "CHANGES_REQUESTED" && pr.headSha && pr.headBranch && pr.headBranch !== "main" &&
@@ -86,12 +86,12 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
     .filter((pr) => pr.issue || pr.signal?.action === "approve" || pr.handedBack || pr.approved);
   const prByIssue = new Map(prs.filter((p) => p.issue).map((p) => [p.issue, p]));
   const blocked = issues
-    .filter((i) => names(i).includes("Blocked") && !isManualIssue(i.number))
+    .filter((i) => labelNames(i).includes("Blocked") && !isManualIssue(i.number))
     .map((i) => {
       const items = gh.issueItems(i.number);
       return { number: i.number, title: i.title, breakdown: Object.keys(filedChildren(i.body)).length > 0, pr: prByIssue.get(i.number)?.number ?? null, signal: resumeSignal(items, opts), reply: blockedReply(items, opts), buried: isBuried(items, opts) };
     });
-  const pending = issues.filter((i) => names(i).includes("Ready") && !isManualIssue(i.number) && !isEpic(i) && !prByIssue.has(i.number));
+  const pending = issues.filter((i) => labelNames(i).includes("Ready") && !isManualIssue(i.number) && !isEpic(i) && !prByIssue.has(i.number));
   const queue = queueOrder(pending, { open, dependsPattern: config.dependsPattern, catalog: config.labels });
   const ready = queue.ready.map((r) => r.issue);
   const ranks = new Map(queue.ready.map((r) => [r.issue.number, { rank: r.rank, why: r.why }]));
@@ -120,7 +120,7 @@ export function epicsOf(issues) {
       const item = byNumber.get(line.number);
       if (!item) return { number: line.number, title: line.title, state: "closed", breakdown: null };
       const kids = checklist(item.body);
-      return { number: item.number, title: item.title, state: names(item).find((n) => STATES.includes(n)) ?? "open", breakdown: kids.length ? { done: kids.filter((k) => k.ticked).length, total: kids.length } : null };
+      return { number: item.number, title: item.title, state: labelNames(item).find((n) => STATES.includes(n)) ?? "open", breakdown: kids.length ? { done: kids.filter((k) => k.ticked).length, total: kids.length } : null };
     });
     return { number: epic.number, title: epic.title, done: items.filter((i) => i.state === "closed").length, total: items.length, items };
   });
@@ -189,7 +189,7 @@ export function summarize(s, { queue = null, runs = [], queued = [], bindings = 
     // Engine health alerts (engineAlerts in engine/tick.mjs); only a caller that read engine.json passes them.
     ...(engineAlerts ? { engine: { alerts: engineAlerts } } : {}),
     readyQueue: s.ready.length,
-    nextUp: s.ready.slice(0, 5).map((i) => ({ number: i.number, title: i.title, labels: names(i), ...(s.ranks?.get(i.number) ?? {}) })),
+    nextUp: s.ready.slice(0, 5).map((i) => ({ number: i.number, title: i.title, labels: labelNames(i), ...(s.ranks?.get(i.number) ?? {}) })),
     dependencyWait: s.waiting,
     dependencyWaitOn: s.waitingOn ?? s.waiting.map((number) => ({ number, on: [] })),
     backlogExcluded: s.backlogExcluded ?? [],

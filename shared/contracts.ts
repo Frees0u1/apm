@@ -2,6 +2,7 @@ import { defineRpc, defineSettings, defineSubscription } from "@getpaseo/plugin"
 import { z } from "zod";
 import { progressSchema } from "./progress.ts";
 import { AGENT_ROLES } from "./agents.ts";
+import { sameName } from "./helpers.mjs";
 import { WATCHED_EVENT_LIST } from "./webhook-events.mjs";
 import { isoTimeSchema, lineAtSchema, lineBriefSchema, lineEventsSchema } from "./agents-line.ts";
 import { askDraftSchema, attentionPageSchema, configViewSchema, engineStatusSchema, handbackCheckResultSchema, inboxSchema, intakeDraftEditSchema,mergeQueueSchema, notifyLogSchema, runsFeedSchema, runsPageSchema, runtimeFeedSchema, sourceSchema } from "./panel.ts";
@@ -103,7 +104,7 @@ const blockedSchema = z
 export const repoName = z.string().regex(/^[\w.-]+\/[\w.-]+$/, "Use owner/name");
 
 // Repository names are case-insensitive on GitHub: keep the first spelling of each.
-export const uniqRepos = (repos: string[]) => repos.filter((r, i) => repos.findIndex((x) => x.toLowerCase() === r.toLowerCase()) === i);
+export const uniqRepos = (repos: string[]) => repos.filter((r, i) => repos.findIndex((x) => sameName(x, r)) === i);
 
 // The legacy config file had a single `repo` at first; read it as `repos: [repo]`. `repos`, when present, wins.
 export function upgradeConfig(raw: unknown): unknown {
@@ -774,13 +775,13 @@ export function boardSettingsDirty(saved: BoardDraft, draft: BoardDraft): boolea
 // The `statsCheckouts` value after Stats sets (or, with an empty path, clears) the override of one repository. Keys match
 // the repository case-insensitively, like the server lookup, and the path is stored trimmed. Other repositories stay as saved.
 export function checkoutPatch(saved: Record<string, string>, repo: string, path: string): Record<string, string> {
-  const next = Object.fromEntries(Object.entries(saved).filter(([r]) => r.toLowerCase() !== repo.toLowerCase()));
+  const next = Object.fromEntries(Object.entries(saved).filter(([r]) => !sameName(r, repo)));
   const p = path.trim();
   return p ? { ...next, [repo]: p } : next;
 }
 // A choice in the repository sheet moves the board only when it names another repository (the sheet also offers the current
 // one). Only a move asks about unsaved edits; names match without regard to case, like the other repository lookups.
-export const isRepoSwitch = (name: string, current: string): boolean => name.toLowerCase() !== current.toLowerCase();
+export const isRepoSwitch = (name: string, current: string): boolean => !sameName(name, current);
 // The saved paths of the repositories that are still on the board. A Board save writes these back, so a removed repository
 // leaves nothing behind. Keys match without regard to case, like checkoutPatch and the server lookup.
 export function keepCheckouts(saved: Record<string, string>, repos: string[]): Record<string, string> {

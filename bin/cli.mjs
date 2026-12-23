@@ -639,7 +639,7 @@ async function scheduleCommand({ sub }) {
   const jobs = scheduleJobs(sub, positional(2), config);
   if (!jobs.length || jobs.some((j) => !SCHEDULE_JOBS.includes(j))) fail(`jobs: ${SCHEDULE_JOBS.join(", ")}`);
   const bin = fs.realpathSync(process.argv[1]);
-  const tools = ["git", "gh", "node", ...providerNames(config).map((p) => (config.providers[p]?.command || [p])[0])];
+  const tools = ["git", "gh", "node", "paseo", ...providerNames(config).map((p) => (config.providers[p]?.command || [p])[0])];
   const spec = (job) => ({
     name: schedule.unitName(slug, job),
     program: [process.execPath, bin, ...schedule.JOBS[job]],

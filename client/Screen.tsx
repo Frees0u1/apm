@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Animated, View } from "react-native";
 import { apmSettings, boardChanges, isRepoSwitch, DEFAULT_WINDOW, createScopeMerger, keyOf, webhookScopes, whoami, type Pr, type StatsWindow } from "../shared/contracts";
+import { sameName } from "../shared/helpers.mjs";
 import { useFocusReturn } from "./useFocusReturn";
 import { useReduceMotion, useViewEnter } from "./motion";
 import { Banner, Btn, IconButton, LoadError, msg, Tabs, UiContext, useUi, type Ui } from "./kit";
@@ -108,7 +109,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   // Choosing the repository already selected moves nothing, so it asks about no edits (the page would stay mounted with them).
   const switchRepo = (name: string) => (isRepoSwitch(name, repo) ? guard(() => { setFocusPr(null); setApmRun(null); choose(name); }) : choose(name));
   const select = (name: string | undefined) => {
-    const own = name ? repos.find((r) => r.toLowerCase() === name.toLowerCase()) : undefined;
+    const own = name ? repos.find((r) => sameName(r, name)) : undefined;
     if (own) switchRepo(own);
     return own;
   };
@@ -261,7 +262,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
       <RequestsProvider repos={repos} repo={repo} login={data.login}
         openAgent={openAgent}
         // A request filed for another repository keeps its toast but does not move the Board.
-        onFiled={(row) => { if (row.number && row.repo.toLowerCase() === repo.toLowerCase()) showIssue(row.repo, row.number); }}>
+        onFiled={(row) => { if (row.number && sameName(row.repo, repo)) showIssue(row.repo, row.number); }}>
         <RepoEnginesProvider repo={repo}>
         <OpenRequests signal={compose} />
         {full ? null : <Toolbar view={panel === "settings" || panel === "notifications" ? null : view} repos={repos} repo={repo} onRepo={switchRepo} settings={settingsOpen}
