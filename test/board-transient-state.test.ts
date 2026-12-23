@@ -104,8 +104,8 @@ test("confirmations are armed per repository and id", () => {
   assert.equal(isArmed(null, "acme/a", "d1"), false);
   const needs = src("NeedsYou.tsx");
   assert.match(needs, /\{ setConfirmDrop\(null\); setConfirmClose\(null\); setOpenMenu\(/, "every Show or Hide actions press clears both confirmations");
-  assert.match(needs, /setConfirmDrop\(null\); void send\(/, "sending clears the drop confirmation");
-  assert.match(needs, /setConfirmClose\(null\); void send\(/, "sending clears the close confirmation");
+  assert.match(needs, /setConfirmDrop\(null\); void p\.send\(/, "sending clears the drop confirmation");
+  assert.match(needs, /setConfirmClose\(null\); void p\.send\(/, "sending clears the close confirmation");
   assert.doesNotMatch(needs, /confirmDrop !== d\.id|confirmClose !== d\.id/);
 });
 
