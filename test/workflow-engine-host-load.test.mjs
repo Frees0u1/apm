@@ -43,19 +43,25 @@ test("a load over the limit writes one noNew pause with an end; recovery removes
 test("a long overload extends the pause in the second half of the hold", (t) => {
   const { engine, advance, store } = guarded(t, { ...calm, load5: 30 });
   syncHostLoadPause(engine);
+  const [first] = dispatchPauses(store);
   advance(6 * 60_000);
   assert.equal(syncHostLoadPause(engine).action, "extend");
   const all = dispatchPauses(store);
   assert.equal(all.length, 1);
+  assert.equal(all[0].id, first.id, "the same entry: a long overload is one pause, not a new one each time");
   assert.equal(all[0].until, new Date(engine.now() + 600_000).toISOString());
 });
 
 test("memory pressure at the configured level pauses; a lower level and off do not", (t) => {
-  const { engine, store, host } = guarded(t, { ...calm, memoryPressure: 2 });
+  const { engine, store, host, advance } = guarded(t, { ...calm, memoryPressure: 2 });
   assert.equal(syncHostLoadPause(engine).detail, "memory pressure warn");
   assert.equal(dispatchPauses(store).length, 1);
   host.memoryPressure = 1;
-  assert.equal(syncHostLoadPause(engine).action, "clear");
+  assert.equal(syncHostLoadPause(engine), null, "a memory pressure pause runs to its end: the level has no recovery band");
+  assert.equal(dispatchPauses(store).length, 1);
+  advance(11 * 60_000);
+  assert.equal(dispatchPauses(store).length, 0, "lapsed at its end");
+  assert.equal(syncHostLoadPause(engine), null);
   host.memoryPressure = 2;
   engine.config = { ...engine.config, engine: { ...engine.config.engine, hostLoad: { memoryPressure: "critical" } } };
   assert.equal(syncHostLoadPause(engine), null);
@@ -106,4 +112,25 @@ test("hostOverload names each limit that is passed; unreadable values pass", () 
   assert.deepEqual(hostOverload({ load5: 30, cores: 12, memoryPressure: 4 }, cfg), ["load 30.0 on 12 cores (limit 18.0)", "memory pressure critical"]);
   assert.deepEqual(hostOverload({ load5: NaN, cores: 12, memoryPressure: null }, cfg), []);
   assert.deepEqual(hostOverload(null, cfg), []);
+});
+
+test("after a resume the next tick writes the pause again while the host is overloaded", (t) => {
+  const { engine, store } = guarded(t, { ...calm, load5: 30 });
+  syncHostLoadPause(engine);
+  store.removeRuntime((e) => e.kind === "pause" && !e.provider, { by: "alice", reason: "resumed" });
+  assert.equal(syncHostLoadPause(engine).action, "pause");
+  assert.equal(dispatchPauses(store).length, 1);
+});
+
+test("the engine's quota pause replaces the host pause, and the host guard then writes none beside it", async (t) => {
+  const { engine, mem, store, advance } = guarded(t, { ...calm, load5: 30 });
+  engine.config = { ...engine.config, quota: { ...engine.config.quota, enabled: true, pausePercent: 90 } };
+  await tick(engine);
+  assert.ok(isHostLoadPause(dispatchPauses(store)[0]));
+  mem.setUsage({ fetchedAt: new Date(engine.now()).toISOString(), providers: [{ providerId: "claude", status: "available", windows: [{ id: "5h", label: "5h", usedPct: 95, resetsAt: new Date(engine.now() + 3_600_000).toISOString() }] }] });
+  advance(30_000);
+  await tick(engine);
+  const all = dispatchPauses(store);
+  assert.equal(all.length, 1);
+  assert.ok(all[0].reason.startsWith("quota:"), all[0].reason);
 });

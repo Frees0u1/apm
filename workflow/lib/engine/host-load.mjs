@@ -3,15 +3,16 @@
 // level (`engine.hostReading`, readHostLoad below). Over a limit of `engine.hostLoad`, the engine writes one
 // dispatch-wide `pause` runtime entry of its own (`by: engine`, `noNew: true`, reason `host: …`) that ends
 // `holdMinutes` later: in-flight runs, merges and cleanup go on. While the host stays over the limit the engine extends
-// the entry, and it removes the entry when the host is back under the limits (the load at 80% of its limit or less).
-// Another dispatch-wide pause (a maintainer's, the engine's quota pause) is never replaced or removed, and none is
-// written beside it. An engine without `hostReading` (a bare `engine tick`, a test) has no guard.
+// the entry, and it removes the entry when the host is back under the limits (the load at 80% of its limit or less; a
+// pause for memory pressure runs to its end). Another dispatch-wide pause (a maintainer's, the engine's quota pause) is
+// never replaced or removed, and none is written beside it. The engine's quota pause replaces a host pause (quota.mjs). An engine without `hostReading` (a bare `engine tick`, a test) has no guard.
 import { execFileSync } from "node:child_process";
 import os from "node:os";
 import { ignore } from "../../../shared/ignore.mjs";
 import { engineState } from "./state/index.mjs";
 
 const HOST_REASON = "host:";
+const MEMORY = "memory pressure";
 const PRESSURE = { warn: 2, critical: 4 };
 const PRESSURE_NAME = { 1: "normal", 2: "warn", 4: "critical" };
 // The load must fall to this share of its limit before the pause lifts, so a load at the limit does not flap.
@@ -48,7 +49,7 @@ export function hostOverload(reading, cfg, share = 1) {
     out.push(`load ${load5.toFixed(1)} on ${cores} cores (limit ${(cfg.maxLoadPerCore * cores).toFixed(1)})`);
   }
   const level = PRESSURE[cfg.memoryPressure];
-  if (level && Number.isInteger(memoryPressure) && memoryPressure >= level) out.push(`memory pressure ${PRESSURE_NAME[memoryPressure] ?? memoryPressure}`);
+  if (level && Number.isInteger(memoryPressure) && memoryPressure >= level) out.push(`${MEMORY} ${PRESSURE_NAME[memoryPressure] ?? memoryPressure}`);
   return out;
 }
 
@@ -71,8 +72,10 @@ export function syncHostLoadPause(engine, now = engine.now?.() ?? Date.now()) {
   const reading = engine.hostReading();
   const over = hostOverload(reading, cfg);
   if (!over.length) {
-    // Between the recovery threshold and the limit an existing pause stays until its end.
-    return mine && !hostOverload(reading, cfg, RECOVER_SHARE).length ? clear("host recovered") : null;
+    // Between the recovery threshold and the limit an existing pause stays until its end. So does a pause for memory
+    // pressure: the level has no band of its own, and a level that moves between warn and normal must not flap.
+    const settled = mine && !String(mine.reason).includes(MEMORY) && !hostOverload(reading, cfg, RECOVER_SHARE).length;
+    return settled ? clear("host recovered") : null;
   }
   // Another dispatch-wide pause stands: it already holds new work, and it is not the engine's to touch.
   if (!mine && entries.some((e) => !e.provider)) return null;
@@ -81,7 +84,10 @@ export function syncHostLoadPause(engine, now = engine.now?.() ?? Date.now()) {
   if (mine && typeof mine.until === "string" && Date.parse(mine.until) - now > holdMs / 2) return null;
   const detail = over.join(", ");
   const until = new Date(now + holdMs).toISOString();
-  const entry = store.addRuntime({ kind: "pause", noNew: true, until, reason: `${HOST_REASON} ${detail}`, by: "engine" }, { replace: mine ? (e) => e.id === mine.id : null, by: "engine", replaceReason: "host still overloaded" });
+  // An extend keeps the entry and its id (and the reason of the first reading), so the pause stays one signal.
+  const entry = mine
+    ? store.extendRuntime(mine.id, until, { by: "engine" })
+    : store.addRuntime({ kind: "pause", noNew: true, until, reason: `${HOST_REASON} ${detail}`, by: "engine" }, { by: "engine" });
   events.append({ kind: "engine.host_pause", pauseId: entry.id, until, ...reading }, now);
   return { action: mine ? "extend" : "pause", detail };
 }
