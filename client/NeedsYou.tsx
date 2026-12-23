@@ -433,7 +433,7 @@ export function NeedsYou(p: {
           {failure(repo, key)}
           {discussErrors[key] ? <InlineError text={`Couldn't start discussion: ${discussErrors[key]}`} /> : null}
           {actions(<>
-            {hasPanel ? <Btn kind="secondary" label={menuOpen ? "Hide actions" : "Show actions"} a11y={`${menuOpen ? "Hide" : "Show"} actions for ${d.id}`} onPress={() => { if (menuOpen) { setConfirmDrop(null); setConfirmClose(null); } setOpenMenu(menuOpen ? null : key); }} /> : null}
+            {hasPanel ? <Btn kind="secondary" label={menuOpen ? "Hide actions" : "Show actions"} a11y={`${menuOpen ? "Hide" : "Show"} actions for ${d.id}`} onPress={() => { setConfirmDrop(null); setConfirmClose(null); setOpenMenu(menuOpen ? null : key); }} /> : null}
             <Btn kind="quiet" label={detailsOpen ? "Hide details" : "Details"} a11y={`${detailsOpen ? "Hide" : "Show"} details for ${d.id}`} onPress={() => setOpenDetails((prev) => ({ ...prev, [key]: !prev[key] }))} />
             {compact ? null : discussBtn}
             {compact ? null : chatBtn}

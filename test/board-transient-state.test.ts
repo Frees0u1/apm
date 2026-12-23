@@ -44,7 +44,7 @@ test("request guard: only the newest answer counts, and nothing counts after can
   assert.match(src("ApmSettings.tsx"), /diffGuard\.current\.isCurrent\(token\)/);
 });
 
-test("keyed timers: a repeat start is ignored and clearAll stops every pending timer", (t) => {
+test("keyed timers: a repeat start is ignored and flushAll runs each pending removal once", (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const timers = createKeyedTimers();
   const fired: string[] = [];
@@ -52,9 +52,11 @@ test("keyed timers: a repeat start is ignored and clearAll stops every pending t
   assert.equal(timers.start("a", 100, () => note("a")), true);
   assert.equal(timers.start("a", 100, () => note("a2")), false, "a second remove press while it fades does nothing");
   timers.start("b", 100, () => note("b"));
-  timers.clearAll();
+  timers.flushAll();
+  assert.deepEqual(fired, ["a", "b"], "closing the sheet mid-fade still removes the image");
   t.mock.timers.tick(500);
-  assert.deepEqual(fired, [], "no remove fires after unmount");
+  assert.deepEqual(fired, ["a", "b"], "each removal runs once, not again at its old deadline");
+  fired.length = 0;
   assert.equal(timers.size(), 0);
   timers.start("c", 100, () => note("c"));
   t.mock.timers.tick(100);
@@ -101,6 +103,7 @@ test("confirmations are armed per repository and id", () => {
   assert.equal(isArmed(armed, "acme/b", "d1"), false, "the same decision id in another repository stays unarmed");
   assert.equal(isArmed(null, "acme/a", "d1"), false);
   const needs = src("NeedsYou.tsx");
+  assert.match(needs, /\{ setConfirmDrop\(null\); setConfirmClose\(null\); setOpenMenu\(/, "every Show or Hide actions press clears both confirmations");
   assert.match(needs, /setConfirmDrop\(null\); void send\(/, "sending clears the drop confirmation");
   assert.match(needs, /setConfirmClose\(null\); void send\(/, "sending clears the close confirmation");
   assert.doesNotMatch(needs, /confirmDrop !== d\.id|confirmClose !== d\.id/);

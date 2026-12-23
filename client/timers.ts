@@ -1,21 +1,18 @@
-// Timers kept by key, so a component can ignore a repeat start and cancel every pending one on unmount.
+// Timers kept by key, so a component can ignore a repeat start and settle every pending one on unmount.
 export function createKeyedTimers() {
-  const pending = new Map<string, ReturnType<typeof setTimeout>>();
+  const pending = new Map<string, { timer: ReturnType<typeof setTimeout>; fn: () => void }>();
   return {
     // Returns false and does nothing when a timer already runs for `key`.
     start(key: string, ms: number, fn: () => void): boolean {
       if (pending.has(key)) return false;
-      pending.set(key, setTimeout(() => { pending.delete(key); fn(); }, ms));
+      pending.set(key, { timer: setTimeout(() => { pending.delete(key); fn(); }, ms), fn });
       return true;
     },
-    clear(key: string) {
-      const t = pending.get(key);
-      if (t !== undefined) clearTimeout(t);
-      pending.delete(key);
-    },
-    clearAll() {
-      for (const t of pending.values()) clearTimeout(t);
+    // Runs every pending callback now, once, and stops its timer: work that must still happen when the owner goes away.
+    flushAll() {
+      const all = [...pending.values()];
       pending.clear();
+      for (const t of all) { clearTimeout(t.timer); t.fn(); }
     },
     size: () => pending.size,
   };

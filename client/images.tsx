@@ -120,8 +120,8 @@ export function Thumbnails(p: { images: readonly RequestImage[]; onRemove(index:
   const latest = useRef(p);
   useEffect(() => { latest.current = p; });
   const timers = useRef(createKeyedTimers());
-  // Pending fades never fire after unmount.
-  useEffect(() => { const t = timers.current; return () => t.clearAll(); }, []);
+  // A fade still running at unmount ends at once: the removal the user asked for is never lost with the sheet content.
+  useEffect(() => { const t = timers.current; return () => t.flushAll(); }, []);
   if (!canAttach || !p.images.length) return null;
   // A removed thumbnail fades out first; the image leaves the draft when the fade ends. A second press while it fades does nothing.
   const remove = (key: string) => {
