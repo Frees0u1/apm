@@ -318,11 +318,14 @@ test("apm/no-provider-branch is silent on a non-provider literal and a single pr
   assert.deepEqual(branch(await messages('export const f = (t) => "other" in t;\n', file)), []);
 });
 
-test("eslint-suppressions.json suppresses only apm/no-provider-branch", () => {
-  const recorded = JSON.parse(fs.readFileSync(path.join(repo, "eslint-suppressions.json"), "utf8"));
-  const rules = new Set(Object.values(recorded).flatMap((r) => Object.keys(r)));
+// The function-size rules (test/lint-quality-rules.test.mjs) landed with the sites that were over their limits recorded.
+const SIZE_RULES = new Set(["complexity", "max-depth", "no-nested-ternary", "max-params"]);
+const recordedRules = () =>
+  new Set(Object.values(JSON.parse(fs.readFileSync(path.join(repo, "eslint-suppressions.json"), "utf8"))).flatMap((r) => Object.keys(r)));
+
+test("eslint-suppressions.json suppresses only apm/no-provider-branch and the function-size rules", () => {
   // Empty once every site is fixed; the file stays so the ratchet is still configured.
-  assert.deepEqual([...rules].filter((rule) => rule !== "apm/no-provider-branch"), []);
+  assert.deepEqual([...recordedRules()].filter((rule) => rule !== "apm/no-provider-branch" && !SIZE_RULES.has(rule)), []);
 });
 
 const settingsPath = (ms) => ms.filter((m) => m.ruleId === "apm/no-settings-path");
@@ -354,7 +357,7 @@ test("apm/no-settings-path is silent in the owners, the adapters and test, and o
 });
 
 test("eslint-suppressions.json holds no apm/no-settings-path entry", () => {
-  assert.doesNotMatch(fs.readFileSync(path.join(repo, "eslint-suppressions.json"), "utf8"), /no-settings-path/);
+  assert.equal(recordedRules().has("apm/no-settings-path"), false);
 });
 
 const stateFs = (ms) => ms.filter((m) => m.ruleId === "apm/no-state-fs");
@@ -390,11 +393,11 @@ test("apm/no-state-fs is silent on worktree, outbox and .git paths and inside th
 });
 
 test("eslint-suppressions.json holds no apm/no-state-fs entry", () => {
-  assert.doesNotMatch(fs.readFileSync(path.join(repo, "eslint-suppressions.json"), "utf8"), /no-state-fs/);
+  assert.equal(recordedRules().has("apm/no-state-fs"), false);
 });
 
 test("eslint-suppressions.json holds no apm/no-style-literal entry", () => {
-  assert.doesNotMatch(fs.readFileSync(path.join(repo, "eslint-suppressions.json"), "utf8"), /no-style-literal/);
+  assert.equal(recordedRules().has("apm/no-style-literal"), false);
 });
 
 // apm/no-style-literal: client/ takes radius, font size, line height, gap, padding and margin from client/tokens.ts.

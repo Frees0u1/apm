@@ -574,15 +574,10 @@ export async function resumeSuspended(engine, snap, resumeCreate, { rateLimited 
         const rejection = quotaRejection(run.provider, error, now, now, hold.failures);
         if (!rejection) {
           // The send threw, but the message may still have been delivered (a lost response): only clear the intent
-          // when the backend confirms it was not delivered, so a phantom probe stops starving siblings on the pool
-          // while a delivered probe keeps its retry path (skip readyToSend, dedupe by message id).
-          let delivered = false;
-          try {
-            delivered = (await backend.hasMessage?.(run.backend, intent.id)) ?? false;
-          } catch (probeError) {
-            ignore("the delivery probe failed: the message counts as not delivered", probeError);
-          }
-          if (!delivered) {
+          // when deliveryOf confirms it was not delivered, so a phantom probe stops starving siblings on the pool
+          // while a delivered or unknown probe keeps its retry path (skip readyToSend, dedupe by message id).
+          const delivery = await deliveryOf(engine, { ...run, suspension: { ...hold, intent } });
+          if (delivery === "none") {
             updateRun(engineState(engine), run.run, { note: `resume send failed: ${error.message}`, suspension: { ...hold, intent: null } }, now);
           }
           throw error;

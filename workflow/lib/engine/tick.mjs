@@ -29,7 +29,10 @@ import { admit, gatherAdmitContext } from "./admit.mjs";
 import { stateFromAgent } from "./backend.mjs";
 import { buildHealth, hardOffTick, pauseSignalsFor } from "./control.mjs";
 import { askTimeouts } from "./asktimeout.mjs";
-import { confineWorktree } from "./confine.mjs";
+import { confineStale, confineWorktree, sharedFolders } from "./confine.mjs";
+import { editSession, readSession } from "../supervisor-session.mjs";
+import { ignore } from "../../../shared/ignore.mjs";
+import { parseTarget } from "../providers.mjs";
 import { denialsClause, evidenceText } from "./evidence.mjs";
 import { collect, excludeOutbox, heldRun, pendingReviewJobs, routeVerifierReconciliation, stopRedVerifiers, verifierTimeouts } from "./delivery.mjs";
 import { publish, PUBLISH_SIGNAL_AFTER } from "./publisher.mjs";
@@ -89,6 +92,47 @@ const LIVE = ["starting", "running", "waiting"];
 // A fresh run of the same role and target (a retry): admission picks its provider.
 const jobOf = (r, extra = {}) => ({ role: r.role, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, phase: r.phase, ...extra });
 
+// A deploy can change the compiled rules of a role while its session lives on; the settings file it was confined with
+// then keeps the old rules. Each tick rewrites the file of a live run when it differs from the current compile (and writes
+// nothing otherwise). A file that cannot be read stays untouched (doctor names it), and a folder two live runs share is
+// skipped, so one role never overwrites the rules of another.
+// A session reads its settings file once, at start: the rewritten file reaches only a session that starts after it. So the
+// run record (and the supervisor's session record) gets `rulesRefreshedAt`, which doctor shows until the session is replaced.
+function refreshConfinement(engine, runs, now) {
+  const shared = sharedFolders(runs);
+  for (const r of runs) {
+    if (!r.cwd || shared.has(r.cwd)) continue;
+    try {
+      if (!confineStale(engine.config, r, r.cwd)?.stale) continue;
+      const confined = confineWorktree(engine.config, r, r.cwd);
+      if (!confined) continue;
+      engineState(engine).events.append({ kind: "run.confine", run: r.run, file: confined.file, problems: confined.problems, refreshed: true }, now);
+      if (!confined.problems?.length) updateRun(engineState(engine), r.run, { rulesRefreshedAt: new Date(now).toISOString() }, now);
+    } catch (e) {
+      ignore("a refresh that fails costs only this tick's refresh: doctor names the stale file", e);
+    }
+  }
+}
+
+// The same for the supervisor the engine created, whose file sits in the primary checkout (only the rules every role shares
+// are written there, and its allow list stays). A maintainer's own claimed session and a label-fallback agent are not the
+// engine's: it never writes for them.
+async function refreshSupervisorConfinement(engine, backend, now) {
+  try {
+    const found = await findSupervisor(engine, backend, now);
+    const provider = found?.view?.provider;
+    if (!provider || found.isClaim || readSession(engine.dir)?.agent?.agentId !== found.handle.agentId) return;
+    const r = { role: "supervisor", provider: parseTarget(provider).provider };
+    if (!confineStale(engine.config, r, engine.config.root)?.stale) return;
+    const confined = confineWorktree(engine.config, r, engine.config.root, { keepAllow: true });
+    if (!confined) return;
+    engineState(engine).events.append({ kind: "supervisor.confine", file: confined.file, problems: confined.problems, refreshed: true }, now);
+    if (!confined.problems?.length) editSession(engine.dir, (cur) => (cur?.agent?.agentId === found.handle.agentId ? { ...cur, agent: { ...cur.agent, rulesRefreshedAt: new Date(now).toISOString() } } : undefined), now);
+  } catch (e) {
+    ignore("a refresh that fails costs only this tick's refresh: doctor names the stale file", e);
+  }
+}
+
 // 2. Reconcile: list every backend's agents by label and compare with the registry. Events are hints only.
 export async function reconcile(engine, runs, snap = null, { rateLimited = false, bound = true, skillsDrift = engine.skillsDrift?.() ?? [] } = {}) {
   const now = engine.now();
@@ -96,6 +140,8 @@ export async function reconcile(engine, runs, snap = null, { rateLimited = false
   for (const [kind, backend] of Object.entries(engine.backends || {})) {
     const mine = runs.filter((r) => r.backend?.kind === kind && LIVE.includes(r.state));
     const coveredAgents = new Set(mine.map((r) => r.backend?.agentId).filter(Boolean));
+    refreshConfinement(engine, mine, now);
+    await refreshSupervisorConfinement(engine, backend, now);
     if (mine.length) {
       const agents = await backend.list({ labels: { "apm.repo": engine.repo }, runs: mine });
       const byRun = new Map(agents.map((a) => [a.labels?.["apm.run"], a]));
@@ -481,6 +527,7 @@ async function tickOnce(engine) {
   result.timedOut = await step("verifier-timeout", () => verifierTimeouts(engine, listRuns(engineState(engine))), []);
   result.redStopped = await step("verifier-red", () => stopRedVerifiers(engine, snap, listRuns(engineState(engine))), []);
   result.collected = await step("collect", () => collect(engine, listRuns(engineState(engine))), []);
+  for (const c of result.collected.filter((x) => x.error)) errors.push({ step: "collect", error: `run ${c.run}: ${c.error}` });
   result.published = await step("publish", () => publish(engine, listRuns(engineState(engine))), []);
   for (const p of result.published.filter((x) => x.error)) errors.push({ step: "publish", error: `run ${p.run}: ${p.error}` });
   // Quota from the backend's usage report: cached for admission, provider pauses written and cleared (quota.mjs).

@@ -276,10 +276,15 @@ function foldLegacy(dir) {
   for (const rel of sources) {
     if (!rel.startsWith(ARCHIVE_DIR)) continue;
     const file = path.join(dir, rel);
+    const st = fs.statSync(file, { throwIfNoEntry: false });
+    if (!st) {
+      folded.delete(file);
+      continue;
+    }
     // Kept ARCHIVE_KEEP_MS after the later of its move (the number ending its name) and its last write.
     const movedAt = Number(rel.match(/\.(\d+)$/)?.[1] ?? now);
-    const age = now - Math.max(movedAt, fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? now);
-    if (age > ARCHIVE_KEEP_MS && sizes.get(rel) === fs.statSync(file).size) {
+    const age = now - Math.max(movedAt, st.mtimeMs);
+    if (age > ARCHIVE_KEEP_MS && sizes.get(rel) === st.size) {
       fs.rmSync(file, { force: true });
       folded.delete(file);
     } else folded.set(file, sizes.get(rel));

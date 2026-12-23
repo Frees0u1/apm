@@ -1,1 +1,1619 @@
-{}
+{
+  "bin/cli.mjs": {
+    "complexity": {
+      "count": 3
+    },
+    "no-nested-ternary": {
+      "count": 6
+    }
+  },
+  "client/About.tsx": {
+    "no-nested-ternary": {
+      "count": 4
+    }
+  },
+  "client/Agents.tsx": {
+    "max-params": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "client/AgentsLine.tsx": {
+    "complexity": {
+      "count": 4
+    },
+    "no-nested-ternary": {
+      "count": 9
+    }
+  },
+  "client/AgentsTab.tsx": {
+    "complexity": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 2
+    }
+  },
+  "client/AlreadyRunningDialog.tsx": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "client/ApmFeeds.tsx": {
+    "no-nested-ternary": {
+      "count": 2
+    }
+  },
+  "client/ApmSettings.tsx": {
+    "complexity": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 7
+    }
+  },
+  "client/Board.tsx": {
+    "complexity": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 4
+    }
+  },
+  "client/Docs.tsx": {
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "client/EngineBanners.tsx": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "client/EnginePanel.tsx": {
+    "complexity": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 2
+    }
+  },
+  "client/GitHubFlow.tsx": {
+    "complexity": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 2
+    }
+  },
+  "client/HandBack.tsx": {
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "client/LiveUpdates.tsx": {
+    "complexity": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 12
+    }
+  },
+  "client/MergeQueuePanel.tsx": {
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "client/NeedsYou.tsx": {
+    "complexity": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 6
+    }
+  },
+  "client/NotificationsView.tsx": {
+    "no-nested-ternary": {
+      "count": 3
+    }
+  },
+  "client/QuotaMeters.tsx": {
+    "complexity": {
+      "count": 1
+    },
+    "max-params": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 2
+    }
+  },
+  "client/Requests.tsx": {
+    "complexity": {
+      "count": 5
+    },
+    "no-nested-ternary": {
+      "count": 19
+    }
+  },
+  "client/ReviewBoard.tsx": {
+    "complexity": {
+      "count": 3
+    },
+    "no-nested-ternary": {
+      "count": 17
+    }
+  },
+  "client/RunSlots.tsx": {
+    "complexity": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 7
+    }
+  },
+  "client/Screen.tsx": {
+    "complexity": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 12
+    }
+  },
+  "client/SettingsView.tsx": {
+    "no-nested-ternary": {
+      "count": 9
+    }
+  },
+  "client/ShipBelt.tsx": {
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "client/Stats.tsx": {
+    "complexity": {
+      "count": 2
+    },
+    "no-nested-ternary": {
+      "count": 8
+    }
+  },
+  "client/TaskBoard.tsx": {
+    "complexity": {
+      "count": 2
+    },
+    "no-nested-ternary": {
+      "count": 7
+    }
+  },
+  "client/TaskBrief.tsx": {
+    "no-nested-ternary": {
+      "count": 3
+    }
+  },
+  "client/agents-line.ts": {
+    "no-nested-ternary": {
+      "count": 3
+    }
+  },
+  "client/agents-plates.ts": {
+    "complexity": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 4
+    }
+  },
+  "client/applied.ts": {
+    "no-nested-ternary": {
+      "count": 3
+    }
+  },
+  "client/engine-text.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "client/format.ts": {
+    "complexity": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 7
+    }
+  },
+  "client/kit.tsx": {
+    "complexity": {
+      "count": 2
+    },
+    "no-nested-ternary": {
+      "count": 9
+    }
+  },
+  "client/motion-tokens.ts": {
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "client/notifications.ts": {
+    "no-nested-ternary": {
+      "count": 2
+    }
+  },
+  "client/panel-kit.tsx": {
+    "no-nested-ternary": {
+      "count": 2
+    }
+  },
+  "client/run-ui.tsx": {
+    "no-nested-ternary": {
+      "count": 3
+    }
+  },
+  "client/sidebarView.ts": {
+    "no-nested-ternary": {
+      "count": 2
+    }
+  },
+  "client/startWorkFlow.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "client/stats-kpis.ts": {
+    "no-nested-ternary": {
+      "count": 3
+    }
+  },
+  "client/task-brief.ts": {
+    "complexity": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "client/tint.ts": {
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "client/tokens.ts": {
+    "no-nested-ternary": {
+      "count": 4
+    }
+  },
+  "client/useRunsPaging.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "client/vendor-icons.ts": {
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "eslint/rules/effect-needs-cleanup.mjs": {
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "eslint/rules/no-state-fs.mjs": {
+    "no-nested-ternary": {
+      "count": 2
+    }
+  },
+  "eslint/rules/no-style-literal.mjs": {
+    "complexity": {
+      "count": 1
+    },
+    "max-depth": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "eslint/rules/temp-dir-cleanup.mjs": {
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "scripts/bench-tabs/child.ts": {
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "scripts/bench-tabs/run.mjs": {
+    "max-depth": {
+      "count": 1
+    }
+  },
+  "scripts/context-experiment.mjs": {
+    "complexity": {
+      "count": 2
+    },
+    "max-params": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "scripts/eva/ci-recovery.mjs": {
+    "complexity": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "scripts/eva/compare.mjs": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "scripts/eva/coverage-gaps.mjs": {
+    "complexity": {
+      "count": 2
+    },
+    "no-nested-ternary": {
+      "count": 7
+    }
+  },
+  "scripts/eva/doc-links.mjs": {
+    "complexity": {
+      "count": 4
+    },
+    "max-depth": {
+      "count": 2
+    },
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "scripts/eva/eslint-suppressions.mjs": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "scripts/eva/failures.mjs": {
+    "complexity": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "scripts/eva/history.mjs": {
+    "complexity": {
+      "count": 2
+    },
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "scripts/eva/intervention.mjs": {
+    "complexity": {
+      "count": 7
+    },
+    "max-depth": {
+      "count": 3
+    },
+    "max-params": {
+      "count": 2
+    },
+    "no-nested-ternary": {
+      "count": 6
+    }
+  },
+  "scripts/eva/proposals.mjs": {
+    "complexity": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "scripts/eva/quality.mjs": {
+    "complexity": {
+      "count": 3
+    },
+    "no-nested-ternary": {
+      "count": 6
+    }
+  },
+  "scripts/eva/report.mjs": {
+    "complexity": {
+      "count": 3
+    },
+    "no-nested-ternary": {
+      "count": 2
+    }
+  },
+  "scripts/eva/review-outcomes.mjs": {
+    "complexity": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "scripts/eva/run.mjs": {
+    "complexity": {
+      "count": 1
+    },
+    "max-depth": {
+      "count": 3
+    }
+  },
+  "scripts/eva/sample.mjs": {
+    "complexity": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "scripts/eva/snapshot.mjs": {
+    "complexity": {
+      "count": 3
+    },
+    "no-nested-ternary": {
+      "count": 7
+    }
+  },
+  "scripts/screenshots/agents-fixtures.ts": {
+    "max-params": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 3
+    }
+  },
+  "scripts/screenshots/fixtures.ts": {
+    "complexity": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 6
+    }
+  },
+  "scripts/screenshots/run.mjs": {
+    "complexity": {
+      "count": 1
+    },
+    "max-depth": {
+      "count": 14
+    },
+    "no-nested-ternary": {
+      "count": 2
+    }
+  },
+  "scripts/unused-exports.mjs": {
+    "max-depth": {
+      "count": 2
+    },
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "server/about.ts": {
+    "complexity": {
+      "count": 2
+    },
+    "no-nested-ternary": {
+      "count": 3
+    }
+  },
+  "server/agents.ts": {
+    "complexity": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "server/apm.ts": {
+    "complexity": {
+      "count": 2
+    },
+    "max-depth": {
+      "count": 1
+    },
+    "max-params": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 2
+    }
+  },
+  "server/board.ts": {
+    "complexity": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 3
+    }
+  },
+  "server/discussion.ts": {
+    "complexity": {
+      "count": 3
+    }
+  },
+  "server/drafting-agent.ts": {
+    "no-nested-ternary": {
+      "count": 3
+    }
+  },
+  "server/engine-host.ts": {
+    "complexity": {
+      "count": 2
+    },
+    "no-nested-ternary": {
+      "count": 2
+    }
+  },
+  "server/gh-write-privacy.mjs": {
+    "complexity": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 3
+    }
+  },
+  "server/gh.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "server/intake-agent.ts": {
+    "complexity": {
+      "count": 1
+    },
+    "max-params": {
+      "count": 1
+    }
+  },
+  "server/intake-commands.ts": {
+    "complexity": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "server/intake-context.ts": {
+    "complexity": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 8
+    }
+  },
+  "server/intake-filing.ts": {
+    "complexity": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "server/intake-github.ts": {
+    "complexity": {
+      "count": 1
+    },
+    "max-depth": {
+      "count": 1
+    }
+  },
+  "server/intake-reconcile.ts": {
+    "complexity": {
+      "count": 2
+    },
+    "max-depth": {
+      "count": 2
+    }
+  },
+  "server/logic.ts": {
+    "complexity": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 2
+    }
+  },
+  "server/notices.ts": {
+    "no-nested-ternary": {
+      "count": 2
+    }
+  },
+  "server/stats.ts": {
+    "complexity": {
+      "count": 1
+    },
+    "max-params": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 2
+    }
+  },
+  "server/workflow.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "shared/agents.ts": {
+    "no-nested-ternary": {
+      "count": 2
+    }
+  },
+  "shared/burn-rate.ts": {
+    "no-nested-ternary": {
+      "count": 3
+    }
+  },
+  "shared/cards.ts": {
+    "complexity": {
+      "count": 2
+    }
+  },
+  "shared/chips.ts": {
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "shared/config-schema.mjs": {
+    "complexity": {
+      "count": 4
+    },
+    "no-nested-ternary": {
+      "count": 10
+    }
+  },
+  "shared/contracts.ts": {
+    "no-nested-ternary": {
+      "count": 3
+    }
+  },
+  "shared/intake.mjs": {
+    "complexity": {
+      "count": 3
+    },
+    "no-nested-ternary": {
+      "count": 3
+    }
+  },
+  "shared/line-history.mjs": {
+    "complexity": {
+      "count": 11
+    },
+    "no-nested-ternary": {
+      "count": 7
+    }
+  },
+  "shared/notify-events.mjs": {
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "shared/panel.ts": {
+    "complexity": {
+      "count": 4
+    },
+    "no-nested-ternary": {
+      "count": 29
+    }
+  },
+  "shared/progress.ts": {
+    "complexity": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 4
+    }
+  },
+  "shared/queue-order.mjs": {
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "shared/quota-gauge.ts": {
+    "max-params": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 2
+    }
+  },
+  "shared/request.ts": {
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "shared/review-placement.mjs": {
+    "complexity": {
+      "count": 2
+    },
+    "no-nested-ternary": {
+      "count": 4
+    }
+  },
+  "shared/stats-view.mjs": {
+    "no-nested-ternary": {
+      "count": 3
+    }
+  },
+  "workflow/lib/agysettings.mjs": {
+    "complexity": {
+      "count": 2
+    },
+    "max-depth": {
+      "count": 2
+    },
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "workflow/lib/broker-awk.mjs": {
+    "complexity": {
+      "count": 1
+    },
+    "max-depth": {
+      "count": 1
+    }
+  },
+  "workflow/lib/broker-classify.mjs": {
+    "max-params": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 2
+    }
+  },
+  "workflow/lib/broker-dirs.mjs": {
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "workflow/lib/broker-figma.mjs": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "workflow/lib/broker-local.mjs": {
+    "complexity": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 3
+    }
+  },
+  "workflow/lib/broker-npm.mjs": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "workflow/lib/broker-paths.mjs": {
+    "no-nested-ternary": {
+      "count": 5
+    }
+  },
+  "workflow/lib/broker-sed.mjs": {
+    "complexity": {
+      "count": 2
+    },
+    "max-depth": {
+      "count": 1
+    }
+  },
+  "workflow/lib/broker-text.mjs": {
+    "max-depth": {
+      "count": 1
+    }
+  },
+  "workflow/lib/broker.mjs": {
+    "complexity": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 2
+    }
+  },
+  "workflow/lib/children.mjs": {
+    "complexity": {
+      "count": 1
+    },
+    "max-params": {
+      "count": 1
+    }
+  },
+  "workflow/lib/ci.mjs": {
+    "no-nested-ternary": {
+      "count": 5
+    }
+  },
+  "workflow/lib/config-formats.mjs": {
+    "complexity": {
+      "count": 3
+    }
+  },
+  "workflow/lib/config.mjs": {
+    "complexity": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "workflow/lib/config/commands.mjs": {
+    "complexity": {
+      "count": 4
+    },
+    "no-nested-ternary": {
+      "count": 5
+    }
+  },
+  "workflow/lib/config/migrate-capacity.mjs": {
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "workflow/lib/config/migrate-ready.mjs": {
+    "complexity": {
+      "count": 1
+    },
+    "max-depth": {
+      "count": 1
+    }
+  },
+  "workflow/lib/config/migrate.mjs": {
+    "complexity": {
+      "count": 5
+    },
+    "no-nested-ternary": {
+      "count": 2
+    }
+  },
+  "workflow/lib/config/resolve.mjs": {
+    "no-nested-ternary": {
+      "count": 2
+    }
+  },
+  "workflow/lib/config/runtime.mjs": {
+    "complexity": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 11
+    }
+  },
+  "workflow/lib/config/store.mjs": {
+    "no-nested-ternary": {
+      "count": 2
+    }
+  },
+  "workflow/lib/delivery-stats.mjs": {
+    "complexity": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "workflow/lib/denial-shape.mjs": {
+    "complexity": {
+      "count": 2
+    }
+  },
+  "workflow/lib/devversion.mjs": {
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "workflow/lib/doctor.mjs": {
+    "complexity": {
+      "count": 3
+    },
+    "max-depth": {
+      "count": 2
+    },
+    "max-params": {
+      "count": 2
+    },
+    "no-nested-ternary": {
+      "count": 7
+    }
+  },
+  "workflow/lib/engine/admit.mjs": {
+    "complexity": {
+      "count": 4
+    },
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "workflow/lib/engine/approvals.mjs": {
+    "complexity": {
+      "count": 2
+    }
+  },
+  "workflow/lib/engine/asks.mjs": {
+    "complexity": {
+      "count": 3
+    },
+    "max-depth": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 2
+    }
+  },
+  "workflow/lib/engine/asktimeout.mjs": {
+    "complexity": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 2
+    }
+  },
+  "workflow/lib/engine/backend.mjs": {
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "workflow/lib/engine/backends/paseo.mjs": {
+    "complexity": {
+      "count": 6
+    },
+    "max-depth": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 3
+    }
+  },
+  "workflow/lib/engine/blocked.mjs": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "workflow/lib/engine/card-facts.mjs": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "workflow/lib/engine/checkouts.mjs": {
+    "complexity": {
+      "count": 2
+    }
+  },
+  "workflow/lib/engine/cleanup.mjs": {
+    "complexity": {
+      "count": 3
+    },
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "workflow/lib/engine/cli.mjs": {
+    "complexity": {
+      "count": 3
+    },
+    "no-nested-ternary": {
+      "count": 7
+    }
+  },
+  "workflow/lib/engine/confine.mjs": {
+    "complexity": {
+      "count": 2
+    },
+    "max-depth": {
+      "count": 1
+    },
+    "max-params": {
+      "count": 1
+    }
+  },
+  "workflow/lib/engine/control.mjs": {
+    "complexity": {
+      "count": 2
+    },
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "workflow/lib/engine/decisions.mjs": {
+    "complexity": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 5
+    }
+  },
+  "workflow/lib/engine/delivery.mjs": {
+    "complexity": {
+      "count": 8
+    },
+    "no-nested-ternary": {
+      "count": 3
+    }
+  },
+  "workflow/lib/engine/drop.mjs": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "workflow/lib/engine/evidence.mjs": {
+    "complexity": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "workflow/lib/engine/handback-check.mjs": {
+    "complexity": {
+      "count": 2
+    },
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "workflow/lib/engine/handback.mjs": {
+    "complexity": {
+      "count": 2
+    },
+    "max-params": {
+      "count": 1
+    }
+  },
+  "workflow/lib/engine/implementers.mjs": {
+    "complexity": {
+      "count": 2
+    },
+    "max-params": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 3
+    }
+  },
+  "workflow/lib/engine/launch.mjs": {
+    "complexity": {
+      "count": 2
+    },
+    "max-params": {
+      "count": 2
+    },
+    "no-nested-ternary": {
+      "count": 3
+    }
+  },
+  "workflow/lib/engine/launcher.mjs": {
+    "complexity": {
+      "count": 4
+    }
+  },
+  "workflow/lib/engine/merge-queue.mjs": {
+    "complexity": {
+      "count": 4
+    },
+    "no-nested-ternary": {
+      "count": 2
+    }
+  },
+  "workflow/lib/engine/merge.mjs": {
+    "complexity": {
+      "count": 4
+    },
+    "max-depth": {
+      "count": 5
+    },
+    "max-params": {
+      "count": 2
+    },
+    "no-nested-ternary": {
+      "count": 2
+    }
+  },
+  "workflow/lib/engine/non-blocking.mjs": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "workflow/lib/engine/panel.mjs": {
+    "complexity": {
+      "count": 5
+    },
+    "no-nested-ternary": {
+      "count": 7
+    }
+  },
+  "workflow/lib/engine/permissions.mjs": {
+    "complexity": {
+      "count": 6
+    },
+    "max-depth": {
+      "count": 1
+    },
+    "max-params": {
+      "count": 2
+    },
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "workflow/lib/engine/planning.mjs": {
+    "complexity": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 12
+    }
+  },
+  "workflow/lib/engine/post-merge.mjs": {
+    "complexity": {
+      "count": 2
+    },
+    "max-params": {
+      "count": 1
+    }
+  },
+  "workflow/lib/engine/publisher.mjs": {
+    "complexity": {
+      "count": 2
+    },
+    "max-depth": {
+      "count": 9
+    },
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "workflow/lib/engine/queue.mjs": {
+    "complexity": {
+      "count": 3
+    },
+    "max-params": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 2
+    }
+  },
+  "workflow/lib/engine/quota-waits.mjs": {
+    "complexity": {
+      "count": 2
+    }
+  },
+  "workflow/lib/engine/quota.mjs": {
+    "complexity": {
+      "count": 3
+    },
+    "no-nested-ternary": {
+      "count": 3
+    }
+  },
+  "workflow/lib/engine/reads.mjs": {
+    "complexity": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 3
+    }
+  },
+  "workflow/lib/engine/recovery.mjs": {
+    "complexity": {
+      "count": 8
+    },
+    "max-depth": {
+      "count": 6
+    },
+    "no-nested-ternary": {
+      "count": 3
+    }
+  },
+  "workflow/lib/engine/reviews.mjs": {
+    "complexity": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 2
+    }
+  },
+  "workflow/lib/engine/rule-gaps.mjs": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "workflow/lib/engine/runs.mjs": {
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "workflow/lib/engine/seed.mjs": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "workflow/lib/engine/session.mjs": {
+    "complexity": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "workflow/lib/engine/snapshot-events.mjs": {
+    "complexity": {
+      "count": 2
+    }
+  },
+  "workflow/lib/engine/snapshot.mjs": {
+    "complexity": {
+      "count": 3
+    },
+    "no-nested-ternary": {
+      "count": 5
+    }
+  },
+  "workflow/lib/engine/stage-accept.mjs": {
+    "complexity": {
+      "count": 2
+    },
+    "max-params": {
+      "count": 1
+    }
+  },
+  "workflow/lib/engine/stall-lift.mjs": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "workflow/lib/engine/stalled.mjs": {
+    "complexity": {
+      "count": 3
+    },
+    "max-params": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 5
+    }
+  },
+  "workflow/lib/engine/state/activity.mjs": {
+    "complexity": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "workflow/lib/engine/state/common.mjs": {
+    "no-nested-ternary": {
+      "count": 2
+    }
+  },
+  "workflow/lib/engine/store.mjs": {
+    "complexity": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "workflow/lib/engine/supervisor-agent.mjs": {
+    "complexity": {
+      "count": 7
+    },
+    "no-nested-ternary": {
+      "count": 3
+    }
+  },
+  "workflow/lib/engine/supervisor.mjs": {
+    "complexity": {
+      "count": 6
+    },
+    "no-nested-ternary": {
+      "count": 3
+    }
+  },
+  "workflow/lib/engine/tick.mjs": {
+    "complexity": {
+      "count": 3
+    },
+    "max-depth": {
+      "count": 19
+    },
+    "no-nested-ternary": {
+      "count": 5
+    }
+  },
+  "workflow/lib/engine/upgrade.mjs": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "workflow/lib/engine/verifier-loop.mjs": {
+    "max-params": {
+      "count": 1
+    }
+  },
+  "workflow/lib/engine/waits.mjs": {
+    "complexity": {
+      "count": 3
+    }
+  },
+  "workflow/lib/engine/watch.mjs": {
+    "complexity": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 3
+    }
+  },
+  "workflow/lib/engine/work-stops.mjs": {
+    "complexity": {
+      "count": 2
+    },
+    "max-depth": {
+      "count": 1
+    }
+  },
+  "workflow/lib/engine/work.mjs": {
+    "complexity": {
+      "count": 5
+    }
+  },
+  "workflow/lib/explain.mjs": {
+    "complexity": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 4
+    }
+  },
+  "workflow/lib/github.mjs": {
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "workflow/lib/handover-experiment.mjs": {
+    "complexity": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 3
+    }
+  },
+  "workflow/lib/hooks.mjs": {
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "workflow/lib/identity.mjs": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "workflow/lib/labels.mjs": {
+    "complexity": {
+      "count": 2
+    }
+  },
+  "workflow/lib/lint.mjs": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "workflow/lib/manifest.mjs": {
+    "max-depth": {
+      "count": 1
+    }
+  },
+  "workflow/lib/mcp-auth.mjs": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "workflow/lib/mcp.mjs": {
+    "complexity": {
+      "count": 3
+    },
+    "max-depth": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 4
+    }
+  },
+  "workflow/lib/named-commands.mjs": {
+    "max-depth": {
+      "count": 1
+    }
+  },
+  "workflow/lib/notify.mjs": {
+    "complexity": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "workflow/lib/ops.mjs": {
+    "complexity": {
+      "count": 2
+    },
+    "no-nested-ternary": {
+      "count": 3
+    }
+  },
+  "workflow/lib/orphans.mjs": {
+    "complexity": {
+      "count": 2
+    },
+    "no-nested-ternary": {
+      "count": 7
+    }
+  },
+  "workflow/lib/parse-cmd.mjs": {
+    "complexity": {
+      "count": 4
+    },
+    "max-depth": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 2
+    }
+  },
+  "workflow/lib/plan.mjs": {
+    "complexity": {
+      "count": 2
+    }
+  },
+  "workflow/lib/policy.mjs": {
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "workflow/lib/prassets.mjs": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "workflow/lib/preflight.mjs": {
+    "complexity": {
+      "count": 1
+    },
+    "max-depth": {
+      "count": 2
+    }
+  },
+  "workflow/lib/protocol.mjs": {
+    "no-nested-ternary": {
+      "count": 2
+    }
+  },
+  "workflow/lib/providers.mjs": {
+    "complexity": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "workflow/lib/providers/agy.mjs": {
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "workflow/lib/quality.mjs": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "workflow/lib/report-command.mjs": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "workflow/lib/report.mjs": {
+    "complexity": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 3
+    }
+  },
+  "workflow/lib/request.mjs": {
+    "complexity": {
+      "count": 5
+    },
+    "no-nested-ternary": {
+      "count": 2
+    }
+  },
+  "workflow/lib/rules.mjs": {
+    "complexity": {
+      "count": 2
+    },
+    "no-nested-ternary": {
+      "count": 8
+    }
+  },
+  "workflow/lib/schedule.mjs": {
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "workflow/lib/shell-loop.mjs": {
+    "complexity": {
+      "count": 4
+    },
+    "max-depth": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 6
+    }
+  },
+  "workflow/lib/skill-check.mjs": {
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "workflow/lib/skills.mjs": {
+    "no-nested-ternary": {
+      "count": 6
+    }
+  },
+  "workflow/lib/stack.mjs": {
+    "max-depth": {
+      "count": 1
+    }
+  },
+  "workflow/lib/stats.mjs": {
+    "complexity": {
+      "count": 2
+    },
+    "no-nested-ternary": {
+      "count": 4
+    }
+  },
+  "workflow/lib/status.mjs": {
+    "complexity": {
+      "count": 2
+    },
+    "no-nested-ternary": {
+      "count": 3
+    }
+  },
+  "workflow/lib/supervisor-cli.mjs": {
+    "complexity": {
+      "count": 1
+    },
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "workflow/lib/supervisor-gates.mjs": {
+    "complexity": {
+      "count": 2
+    }
+  },
+  "workflow/lib/verdict.mjs": {
+    "no-nested-ternary": {
+      "count": 1
+    }
+  },
+  "workflow/lib/webhook.mjs": {
+    "no-nested-ternary": {
+      "count": 1
+    }
+  }
+}
