@@ -109,8 +109,17 @@ function removeStale(lockPath, info, now, staleMs) {
   return false;
 }
 
-function releaseLock(dir, name, lockPath, mine, now, staleMs) {
-  const guardPath = path.join(dir, `.${name}.reclaim`);
+// Takes the guard without waiting and clears the stale lock under it. True when the lock path is free.
+function reclaimStale(guardPath, lockPath, info, now, staleMs) {
+  if (!takeGuard(guardPath, now, staleMs, 0)) return false;
+  try {
+    return removeStale(lockPath, info, now, staleMs);
+  } finally {
+    fs.rmSync(guardPath, { force: true });
+  }
+}
+
+function releaseLock(guardPath, lockPath, mine, now, staleMs) {
   if (!takeGuard(guardPath, now, staleMs, GUARD_SPIN_MS)) return;
   try {
     if (fs.readFileSync(lockPath, "utf8") === mine) fs.unlinkSync(lockPath);
@@ -129,6 +138,7 @@ export function withMutex(dir, now, fn, name, { staleMs = MUTEX_STALE_MS, mode }
   const token = crypto.randomBytes(8).toString("hex");
   const mine = `${now} ${process.pid} ${token}`;
   const tmp = path.join(dir, `.${name}.${process.pid}.${token}.tmp`);
+  const guardPath = path.join(dir, `.${name}.reclaim`);
   fs.writeFileSync(tmp, mine, mode !== undefined ? { flag: "wx", mode } : { flag: "wx" });
 
   const tryLink = () => {
@@ -149,15 +159,9 @@ export function withMutex(dir, now, fn, name, { staleMs = MUTEX_STALE_MS, mode }
       if (info.kind === "missing") {
         acquired = tryLink();
       } else if ((info.kind === "file" || info.kind === "dir") && now - info.since >= staleMs) {
-        const guardPath = path.join(dir, `.${name}.reclaim`);
-        if (takeGuard(guardPath, now, staleMs, 0)) {
-          try {
-            sweepLeftovers(dir, name, now, staleMs, path.basename(tmp));
-            if (removeStale(lockPath, info, now, staleMs)) acquired = tryLink();
-          } finally {
-            fs.rmSync(guardPath, { force: true });
-          }
-        }
+        // The path is free after the guard is gone; a racing process that links first just makes us busy.
+        if (reclaimStale(guardPath, lockPath, info, now, staleMs)) acquired = tryLink();
+        sweepLeftovers(dir, name, now, staleMs, path.basename(tmp));
       }
     }
   } finally {
@@ -168,7 +172,7 @@ export function withMutex(dir, now, fn, name, { staleMs = MUTEX_STALE_MS, mode }
   try {
     return fn();
   } finally {
-    releaseLock(dir, name, lockPath, mine, now, staleMs);
+    releaseLock(guardPath, lockPath, mine, now, staleMs);
   }
 }
 
