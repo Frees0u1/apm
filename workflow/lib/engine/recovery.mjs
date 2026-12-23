@@ -1,6 +1,6 @@
 // Recovery state is separate from a worker's report: infrastructure must never publish a verdict or Blocked label.
 import { createHash } from "node:crypto";
-import { firstLine, shortSha } from "../../../shared/helpers.mjs";
+import { shortSha } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { parseTarget } from "../providers.mjs";
 import { BYPASS_MODES, providerFor } from "../providers/index.mjs";
@@ -14,7 +14,7 @@ import { clearStall, readStalls } from "./stalls.mjs";
 import { retargetReviewer, reviewerHeadOf } from "./reviews.mjs";
 import { readQueue, samePath } from "./store.mjs";
 import { engineState, stateOf } from "./state/index.mjs";
-import { stopAgent } from "./stop.mjs";
+import { cancelByEngine, stopForCancel } from "./stop.mjs";
 import { defaultGit, externalUnusable } from "./worktrees.mjs";
 
 const EXPLICIT_QUOTA = [
@@ -428,6 +428,161 @@ function giveWayReason(engine, run, gates) {
   return null;
 }
 
+// The three cases of a suspended run, in the order resumeSuspended meets them. Each step returns true when it handled the
+// run (its outcome, if any, is already in `out`), false for "not my case". Everything else waits or resumes.
+//
+// A quota-suspended verifier or reviewer targeting an obsolete or unverifiable PR head is superseded as soon as a fresh
+// snapshot confirms the open PR's current head, even while quota is still unavailable. Never cancel on a missing
+// snapshot (a one-tick GitHub hiccup) or a missing PR (closed-PR cleanup is owned by stopClosedWork).
+async function supersededStep({ engine, snap, run, hold, now, out }) {
+  if (!(run.role === "verifier" || run.role === "reviewer") || !snap || !run.ref?.pr) return false;
+  const pr = snap.prs?.find((item) => item.number === run.ref.pr);
+  const targetHead = run.role === "reviewer" ? reviewerHeadOf(run) : (run.targetHead ?? null);
+  if (!pr?.headRefOid || (targetHead && pr.headRefOid === targetHead)) return false;
+  const backend = engine.backends?.[run.backend?.kind];
+  const headDesc = targetHead
+    ? `obsolete head ${shortSha(targetHead, 12)} (current head ${shortSha(pr.headRefOid, 12)})`
+    : `unverifiable target head (current head ${shortSha(pr.headRefOid, 12)})`;
+  const reason = `quota-suspended ${run.role} superseded: ${headDesc} (quota pool ${hold.pool})`;
+  const note = `stopped by the engine: ${reason}`;
+  const stopped = backend && hasHandle(run.backend) ? await stopForCancel(backend, run.backend, run, note) : { note };
+  cancelByEngine(engine, run, { reason, note: stopped.note, event: { targetHead: targetHead ?? null, currentHead: pr.headRefOid, pool: hold.pool }, now });
+  if (run.role === "reviewer") retargetReviewer(engine.state, pr.number, run, pr.headRefOid);
+  out.push({ run: run.run, to: "cancelled", superseded: true });
+  return true;
+}
+
+// A run whose provider is gone, or whose issue moved on, gives way even while its quota is exhausted: waiting would keep
+// the target for a provider that cannot run it. A resume message that may have arrived keeps the run.
+async function giveWayStep({ engine, run, hold, impl, now, out }, gates) {
+  const give = giveWayReason(engine, run, gates);
+  if (!give) return false;
+  const delivery = await deliveryOf(engine, run);
+  if (delivery === "delivered") {
+    // The agent has the message and works: it is running again, so its turn is collected like any other.
+    out.push(resumedRun(engine, run, hold, hold.intent, now));
+    return true;
+  }
+  if (delivery !== "none") return false;
+  const way = give.why;
+  const b = impl ? readBinding(engine.state, run.ref.issue) : null;
+  if (!impl) {
+    const backend = engine.backends?.[run.backend?.kind];
+    const gaveWay = `gave way: ${way}`;
+    const stopped = backend && hasHandle(run.backend) ? await stopForCancel(backend, run.backend, run, gaveWay) : { note: gaveWay };
+    out.push(lose(engine, run, stopped.note, now));
+  } else if (!give.moved || b?.turn?.run === run.run || !b) {
+    // A dropped provider hands the turn back also when this run is no longer the binding's current turn (an ended
+    // turn revived as suspended): nothing else would put its work in the inbox.
+    out.push(handBack(engine, run, `gave way: ${way}.`, now, { countRecovery: false }));
+    // The revival lifted this binding's stall record: a binding stall left behind would never be dispatched.
+    if (b?.stall && !readStalls(engine.state).some((x) => x.key === stallKey(run.ref.issue))) unstallBinding(engine.state, run.ref.issue, "engine", now, { keepCounts: true });
+  } else {
+    transition(engine.dir, run.run, "cancelled", { note: `quota resume: gave way: ${way}`, routed: { at: new Date(now).toISOString(), next: "none", by: "engine" } }, now);
+    out.push({ run: run.run, to: "cancelled", gaveWay: true });
+  }
+  engineState(engine).events.append({ kind: "run.gave-way", run: run.run, role: run.role, reason: way }, now);
+  return true;
+}
+
+// Resumes the run when its pool has quota and its agent can take the message; any other case leaves it suspended (or
+// gives it up) and returns.
+async function resumeStep(step, resumeCreate, { rateLimited, skillsDrift }) {
+  const { engine, snap, run, hold, giveUp, now } = step;
+  const providerStatus = recoveryProviderStatus(engine, now);
+  if (!providerStatus(hold.pool, { startWork: false, resumeRun: run.run }).available) return;
+  const backend = engine.backends?.[run.backend?.kind];
+  if (!backend) return giveUp("The original backend is unavailable.");
+  const decision = admitResume(step, providerStatus, skillsDrift);
+  if (!decision.ok) return;
+  if (!hasHandle(run.backend)) return createStep(step, backend, resumeCreate, { rateLimited });
+  const agent = await backend.status(run.backend);
+  if (!agent || agent.archived || agent.status === "closed") return giveUp("The original agent is no longer available.");
+  if (!await sessionModeMatches(backend, run, agent) && !await alignMode(engine, backend, run)) return giveUp("The original agent's permission mode could not be switched.");
+  const continuation = run.session?.job && engine.launcher ? run.session : null;
+  const intent = hold.intent ?? { id: continuation?.messageId ?? messageId(run.run, `quota:${hold.failures}`), at: new Date(now).toISOString() };
+  if (!targetPrKnown(snap, run)) return;
+  if (!await intentReady(step, backend, agent, intent)) return;
+  await sendResume(step, backend, { decision, continuation, intent });
+}
+
+// The admission decision for the run's own continuation job: the run's pool is not asked again for its own provider.
+function admitResume({ engine, snap, run, now }, providerStatus, skillsDrift) {
+  const job = { ...run.ref, role: run.role, phase: run.phase, provider: run.provider, model: run.model, effort: run.thinking, continuation: true, resumeRun: run.run, pinned: true };
+  const ctx = gatherAdmitContext(engine.config, engine.dir, { state: engine.state,
+    store: engine.store, job, now,
+    issue: snap?.issues.find((i) => i.number === job.issue),
+    openIssues: snap ? new Set(snap.issues.map((i) => i.number)) : undefined,
+    providerStatus: (target, opts) => parseTarget(target).provider === parseTarget(run.provider).provider
+      ? { available: true }
+      : providerStatus(target, { ...opts, startWork: false, resumeRun: run.run }),
+    skillsDrift,
+  });
+  return admit(job, ctx);
+}
+
+// A verifier or reviewer resumes only while the snapshot shows its PR with a head. A failed snapshot is a one-tick
+// GitHub hiccup, not a moved PR: wait for the next tick.
+function targetPrKnown(snap, run) {
+  if (run.role !== "verifier" && run.role !== "reviewer") return true;
+  const pr = snap?.prs?.find((item) => item.number === run.ref?.pr);
+  return Boolean(pr?.headRefOid);
+}
+
+// Whether the resume message may go out now: the agent takes it (a first send records the intent), or the provider
+// conversation changed since the suspension (the run is given up). False: wait or given up.
+async function intentReady({ engine, run, hold, giveUp, now }, backend, agent, intent) {
+  const changed = run.providerSessionKey && agent.sessionKey && agent.sessionKey !== run.providerSessionKey;
+  if (hold.intent) {
+    if (changed) giveUp("The provider conversation changed and cannot be safely resumed.");
+    return !changed;
+  }
+  if (!await readyToSend(backend, run.backend, agent, run.providerSessionKey)) {
+    if (agent.status === "error" || changed) giveUp("The original agent cannot accept a resume message.");
+    return false;
+  }
+  updateRun(engineState(engine), run.run, { providerSessionKey: run.providerSessionKey ?? agent.sessionKey ?? null, suspension: { ...hold, intent } }, now);
+  return true;
+}
+
+// Sends the resume message; a quota rejection suspends the run again, any other send error propagates.
+async function sendResume({ engine, run, hold, now, out }, backend, { decision, continuation, intent }) {
+  try {
+    const rebuilt = continuation ? await engine.launcher.build(continuation.job, decision, run) : null;
+    if (rebuilt) recordVersion(engine, run, rebuilt, now);
+    const message = continuation
+      ? `Continue in this issue's existing workspace. This is a new APM run. Check Git and GitHub before repeating completed actions.\n\n${rebuilt.prompt}`
+      : `Resume APM run ${run.run} after a temporary provider quota error. Continue the original task in this workspace from the current state. Check Git and GitHub for completed side effects before repeating any actions. Finish with the original apm-report for this run.`;
+    await deliverMessage(backend, run.backend, message, intent.id, Boolean(hold.intent || continuation));
+  } catch (error) {
+    const rejection = quotaRejection(run.provider, error, now, now, hold.failures);
+    if (!rejection) {
+      // The send threw, but the message may still have been delivered (a lost response): only clear the intent
+      // when deliveryOf confirms it was not delivered, so a phantom probe stops starving siblings on the pool
+      // while a delivered or unknown probe keeps its retry path (skip readyToSend, dedupe by message id).
+      const delivery = await deliveryOf(engine, { ...run, suspension: { ...hold, intent } });
+      if (delivery === "none") {
+        updateRun(engineState(engine), run.run, { note: `resume send failed: ${error.message}`, suspension: { ...hold, intent: null } }, now);
+      }
+      throw error;
+    }
+    suspendRun(engine, run, rejection, { id: hold.failedTurn });
+    out.push({ run: run.run, to: "suspended" });
+    return;
+  }
+  out.push(resumedRun(engine, run, hold, intent, now));
+}
+
+// A run with no agent session yet (it was queued to start): created again when it may start, else given up.
+async function createStep({ engine, snap, run, hold, giveUp, now, out }, backend, resumeCreate, { rateLimited }) {
+  if (!resumeCreate || !run.startIntent || engine.launcher?.backend !== backend.kind) return giveUp("This run has no recoverable agent session.");
+  // A verifier or reviewer stays suspended while the start hold applies (a red head is the verifier's own business).
+  if (heldRun(engine, snap, run, now, { rateLimited })) return;
+  const starting = transition(engineState(engine), run.run, "starting", { quotaRecoveries: hold.failures, quotaProbe: hold.pool, quotaSince: hold.since ?? hold.observedAt ?? null }, now);
+  const created = await resumeCreate(starting, backend);
+  out.push({ run: run.run, to: created.state });
+}
+
 export async function resumeSuspended(engine, snap, resumeCreate, { rateLimited = false, skillsDrift = engine.skillsDrift?.() ?? [] } = {}) {
   if (engine.dryRun) return [];
   const out = [];
@@ -438,155 +593,11 @@ export async function resumeSuspended(engine, snap, resumeCreate, { rateLimited 
     if (!hold || run.goneAt) continue;
     const impl = run.role === "implementer" && Boolean(run.ref?.issue);
     const giveUp = (reason) => out.push(impl ? handBack(engine, run, reason, now) : lose(engine, run, reason, now));
+    const step = { engine, snap, run, hold, impl, giveUp, now, out };
     try {
-      // A quota-suspended verifier or reviewer targeting an obsolete or unverifiable PR head is superseded as soon as
-      // a fresh snapshot confirms the open PR's current head, even while quota is still unavailable. Never cancel on a
-      // missing snapshot (a one-tick GitHub hiccup) or a missing PR (closed-PR cleanup is owned by stopClosedWork).
-      if ((run.role === "verifier" || run.role === "reviewer") && snap && run.ref?.pr) {
-        const pr = snap.prs?.find((item) => item.number === run.ref.pr);
-        const targetHead = run.role === "reviewer" ? reviewerHeadOf(run) : (run.targetHead ?? null);
-        if (pr?.headRefOid && (!targetHead || pr.headRefOid !== targetHead)) {
-          const backend = engine.backends?.[run.backend?.kind];
-          let archiveErr = "";
-          if (backend && hasHandle(run.backend)) {
-            try {
-              await stopAgent(backend, run.backend, run);
-            } catch (e) {
-              archiveErr = ` (archiving its agent failed: ${firstLine(e)})`;
-            }
-          }
-          const headDesc = targetHead
-            ? `obsolete head ${shortSha(targetHead, 12)} (current head ${shortSha(pr.headRefOid, 12)})`
-            : `unverifiable target head (current head ${shortSha(pr.headRefOid, 12)})`;
-          const reason = `quota-suspended ${run.role} superseded: ${headDesc} (quota pool ${hold.pool})`;
-          const note = `stopped by the engine: ${reason}${archiveErr}`;
-          transition(engineState(engine), run.run, "cancelled", {
-            note,
-            routed: { at: new Date(now).toISOString(), next: "none", by: "engine" },
-          }, now);
-          engineState(engine).events.append({
-            kind: "run.cancel", run: run.run, by: "engine", reason,
-            targetHead: targetHead ?? null, currentHead: pr.headRefOid, pool: hold.pool,
-          }, now);
-          if (run.role === "reviewer") retargetReviewer(engine.state, pr.number, run, pr.headRefOid);
-          out.push({ run: run.run, to: "cancelled", superseded: true });
-          continue;
-        }
-      }
-      // A run whose provider is gone, or whose issue moved on, gives way even while its quota is exhausted: waiting
-      // would keep the target for a provider that cannot run it. A resume message that may have arrived keeps the run.
-      const give = giveWayReason(engine, run, gates);
-      const delivery = give ? await deliveryOf(engine, run) : "none";
-      if (give && delivery === "delivered") {
-        // The agent has the message and works: it is running again, so its turn is collected like any other.
-        out.push(resumedRun(engine, run, hold, hold.intent, now));
-        continue;
-      }
-      if (give && delivery === "none") {
-        const way = give.why;
-        const b = impl ? readBinding(engine.state, run.ref.issue) : null;
-        if (!impl) {
-          const backend = engine.backends?.[run.backend?.kind];
-          let archiveErr = "";
-          if (backend && hasHandle(run.backend)) {
-            try { await stopAgent(backend, run.backend, run); } catch (e) { archiveErr = ` (archiving its agent failed: ${firstLine(e)})`; }
-          }
-          out.push(lose(engine, run, `gave way: ${way}${archiveErr}`, now));
-        } else if (!give.moved || b?.turn?.run === run.run || !b) {
-          // A dropped provider hands the turn back also when this run is no longer the binding's current turn (an ended
-          // turn revived as suspended): nothing else would put its work in the inbox.
-          out.push(handBack(engine, run, `gave way: ${way}.`, now, { countRecovery: false }));
-          // The revival lifted this binding's stall record: a binding stall left behind would never be dispatched.
-          if (b?.stall && !readStalls(engine.state).some((x) => x.key === stallKey(run.ref.issue))) unstallBinding(engine.state, run.ref.issue, "engine", now, { keepCounts: true });
-        } else {
-          transition(engine.dir, run.run, "cancelled", { note: `quota resume: gave way: ${way}`, routed: { at: new Date(now).toISOString(), next: "none", by: "engine" } }, now);
-          out.push({ run: run.run, to: "cancelled", gaveWay: true });
-        }
-        engineState(engine).events.append({ kind: "run.gave-way", run: run.run, role: run.role, reason: way }, now);
-        continue;
-      }
-      const providerStatus = recoveryProviderStatus(engine, now);
-      if (!providerStatus(hold.pool, { startWork: false, resumeRun: run.run }).available) continue;
-      const backend = engine.backends?.[run.backend?.kind];
-      if (!backend) {
-        giveUp("The original backend is unavailable.");
-        continue;
-      }
-      const job = { ...run.ref, role: run.role, phase: run.phase, provider: run.provider, model: run.model, effort: run.thinking, continuation: true, resumeRun: run.run, pinned: true };
-      const ctx = gatherAdmitContext(engine.config, engine.dir, { state: engine.state,
-        store: engine.store, job, now,
-        issue: snap?.issues.find((i) => i.number === job.issue),
-        openIssues: snap ? new Set(snap.issues.map((i) => i.number)) : undefined,
-        providerStatus: (target, opts) => parseTarget(target).provider === parseTarget(run.provider).provider
-          ? { available: true }
-          : providerStatus(target, { ...opts, startWork: false, resumeRun: run.run }),
-        skillsDrift,
-      });
-      const decision = admit(job, ctx);
-      if (!decision.ok) continue;
-      if (!hasHandle(run.backend)) {
-        if (resumeCreate && run.startIntent && engine.launcher?.backend === backend.kind) {
-          // A verifier or reviewer stays suspended while the start hold applies (a red head is the verifier's own business).
-          if (heldRun(engine, snap, run, now, { rateLimited })) continue;
-          const starting = transition(engineState(engine), run.run, "starting", { quotaRecoveries: hold.failures, quotaProbe: hold.pool, quotaSince: hold.since ?? hold.observedAt ?? null }, now);
-          const created = await resumeCreate(starting, backend);
-          out.push({ run: run.run, to: created.state });
-        } else giveUp("This run has no recoverable agent session.");
-        continue;
-      }
-      const agent = await backend.status(run.backend);
-      if (!agent || agent.archived || agent.status === "closed") {
-        giveUp("The original agent is no longer available.");
-        continue;
-      }
-      if (!await sessionModeMatches(backend, run, agent) && !await alignMode(engine, backend, run)) {
-        giveUp("The original agent's permission mode could not be switched.");
-        continue;
-      }
-      const continuation = run.session?.job && engine.launcher ? run.session : null;
-      const intent = hold.intent ?? { id: continuation?.messageId ?? messageId(run.run, `quota:${hold.failures}`), at: new Date(now).toISOString() };
-      if (run.role === "verifier" || run.role === "reviewer") {
-        // A failed snapshot is a one-tick GitHub hiccup, not a moved PR: wait for the next tick.
-        if (!snap) continue;
-        const pr = snap.prs?.find((item) => item.number === run.ref?.pr);
-        if (!pr || !pr.headRefOid) continue;
-      }
-      if (!hold.intent) {
-        if (!await readyToSend(backend, run.backend, agent, run.providerSessionKey)) {
-          if (agent.status === "error" || run.providerSessionKey && agent.sessionKey && agent.sessionKey !== run.providerSessionKey) {
-            giveUp("The original agent cannot accept a resume message.");
-          }
-          continue;
-        }
-        updateRun(engineState(engine), run.run, { providerSessionKey: run.providerSessionKey ?? agent.sessionKey ?? null, suspension: { ...hold, intent } }, now);
-      } else if (run.providerSessionKey && agent.sessionKey && agent.sessionKey !== run.providerSessionKey) {
-        giveUp("The provider conversation changed and cannot be safely resumed.");
-        continue;
-      }
-      try {
-        const rebuilt = continuation ? await engine.launcher.build(continuation.job, decision, run) : null;
-        if (rebuilt) recordVersion(engine, run, rebuilt, now);
-        const message = continuation
-          ? `Continue in this issue's existing workspace. This is a new APM run. Check Git and GitHub before repeating completed actions.\n\n${rebuilt.prompt}`
-          : `Resume APM run ${run.run} after a temporary provider quota error. Continue the original task in this workspace from the current state. Check Git and GitHub for completed side effects before repeating any actions. Finish with the original apm-report for this run.`;
-        await deliverMessage(backend, run.backend, message, intent.id, Boolean(hold.intent || continuation));
-      } catch (error) {
-        const rejection = quotaRejection(run.provider, error, now, now, hold.failures);
-        if (!rejection) {
-          // The send threw, but the message may still have been delivered (a lost response): only clear the intent
-          // when deliveryOf confirms it was not delivered, so a phantom probe stops starving siblings on the pool
-          // while a delivered or unknown probe keeps its retry path (skip readyToSend, dedupe by message id).
-          const delivery = await deliveryOf(engine, { ...run, suspension: { ...hold, intent } });
-          if (delivery === "none") {
-            updateRun(engineState(engine), run.run, { note: `resume send failed: ${error.message}`, suspension: { ...hold, intent: null } }, now);
-          }
-          throw error;
-        }
-        suspendRun(engine, run, rejection, { id: hold.failedTurn });
-        out.push({ run: run.run, to: "suspended" });
-        continue;
-      }
-      out.push(resumedRun(engine, run, hold, intent, now));
+      if (await supersededStep(step)) continue;
+      if (await giveWayStep(step, gates)) continue;
+      await resumeStep(step, resumeCreate, { rateLimited, skillsDrift });
     } catch (e) {
       // One run's backend error must not stall every later suspended run this tick. The intent is left alone
       // here: it is only cleared by the send path, which knows whether the probe was delivered.

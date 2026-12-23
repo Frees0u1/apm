@@ -14,7 +14,7 @@ import { fill } from "../workflow/lib/engine/queue.mjs";
 import { decide, markApplied, readDecision, requestDecision } from "../workflow/lib/engine/decisions.mjs";
 import { duplicateOf, prLink } from "../workflow/lib/engine/link.mjs";
 import { approvalOf, MERGE_ATTEMPTS, mergeFailure, mergeGate, mergeNow, mergeStep, readMerge, readMerges, recordMerged, retryMerge, SYNC_ATTEMPTS } from "../workflow/lib/engine/merge.mjs";
-import { formatMergeQueue, HOLDS, latestApproval, mergeQueue, queueView, readMergeQueue, RECENT_MERGES_MS, recentMerges, recordMergeQueue } from "../workflow/lib/engine/merge-queue.mjs";
+import { formatMergeQueue, HOLDS, latestApproval, mergeQueue, queueView, readMergeQueue, RECENT_MERGES_MS, recentMerges, recordMergeQueue, resolveQueueStage } from "../workflow/lib/engine/merge-queue.mjs";
 import { applyDecision, openStallDecisions } from "../workflow/lib/engine/stalled.mjs";
 import { readStalls, recordStall } from "../workflow/lib/engine/stalls.mjs";
 import { CHECKS_GRACE_MS, ciState, markHeadsSeen } from "../workflow/lib/engine/snapshot.mjs";
@@ -1826,4 +1826,79 @@ test("merge queue (#1558): the tick fills a short tail from the previous record 
   assert.equal(Math.max(...windows) <= 26 * 3600_000, true, `no scan longer than a day: ${windows}`);
   // The same merge in the window and in the previous record counts once.
   assert.deepEqual(recordMergeQueue(engine, snapOf([]), { now }).recentMerged.map((m) => m.pr), [3, 2]);
+});
+
+// resolveQueueStage is pure: each case passes the facts mergeQueue reads and the four lazy holds as stubs.
+const stageOf = (over = {}) => {
+  const reads = [];
+  const hold = (name, value = null) => () => (reads.push(name), value);
+  const { holds = {}, pr = prOf(), ...rest } = over;
+  const facts = {
+    done: undefined, onHead: null, unconfirmed: null, sync: null, gate: { ok: true, code: "ok" }, partial: false, outside: false, approvedHead: H, pause: null, held: false, now: 1000,
+    unapprovedHold: hold("unapproved", holds.unapproved), conflictHold: hold("conflict", holds.conflict),
+    implementerHoldOf: hold("implementer", holds.implementer), runningVerifier: hold("verifier", holds.verifier),
+    ...rest,
+  };
+  return { ...resolveQueueStage(pr, facts), reads };
+};
+const pick = (r) => [r.stage, r.code];
+
+test("resolveQueueStage: the merge step's own record decides first", () => {
+  assert.deepEqual(pick(stageOf({ done: { state: "merged" } })), ["merging", null]);
+  const merging = stageOf({ onHead: { state: "merging" } });
+  assert.deepEqual(merging.step, { n: 3, of: 3, doing: "merging" });
+  assert.equal(merging.why, "the merge is under way");
+  const refused = stageOf({ onHead: { state: "refused", error: "boom\nmore" } });
+  assert.deepEqual([...pick(refused), refused.why], ["refused", "refused", "boom"]);
+  assert.match(stageOf({ onHead: { state: "refused", error: "x" }, outside: true }).why, /outside APM, so nobody updates it/);
+  assert.match(stageOf({ onHead: { state: "refused", error: "merge conflict" }, outside: true }).why, /conflicts with main/);
+  const unconfirmed = stageOf({ unconfirmed: { awaiting: true } });
+  assert.deepEqual([...pick(unconfirmed), unconfirmed.step.n], ["syncing", "syncing", 1]);
+  const awaiting = stageOf({ onHead: { awaiting: true, behind: 3 } });
+  assert.deepEqual([...pick(awaiting), awaiting.step.n], ["syncing", "syncing", 1]);
+  assert.match(awaiting.why, /3 commit\(s\) behind/);
+  // A hold that is not a checks wait ends the sync request: it falls through to its own hold.
+  assert.equal(stageOf({ onHead: { awaiting: true }, gate: { ok: false, code: "checks-red", why: "red" } }).code, "checks-red");
+  const synced = stageOf({ sync: { from: H2 }, gate: { ok: false, code: "no-checks", why: "none" } });
+  assert.deepEqual([...pick(synced), synced.step.n], ["syncing", "syncing", 2]);
+  const backoff = stageOf({ onHead: { state: "waiting", until: new Date(5000).toISOString(), error: "net", attempts: 2 } });
+  assert.deepEqual([...pick(backoff), backoff.attempts, backoff.until], ["backing-off", "backoff", 2, new Date(5000).toISOString()]);
+  assert.deepEqual(pick(stageOf({ onHead: { state: "waiting", until: new Date(500).toISOString() } })), ["next", null], "an elapsed back-off is no back-off");
+  assert.deepEqual(pick(stageOf({ onHead: { freshFails: 2 } })), ["held", "freshness-unknown"]);
+});
+
+test("resolveQueueStage: partial comments, the unapproved holds, conflict and the gate", () => {
+  assert.deepEqual(pick(stageOf({ partial: true })), ["unknown", null]);
+  assert.deepEqual(pick(stageOf({ partial: true, gate: { ok: false, code: "no-approval", why: "w" } })), ["unknown", null]);
+  const noApproval = { ok: false, code: "no-approval", why: "no approval on head" };
+  assert.deepEqual(pick(stageOf({ gate: noApproval, holds: { unapproved: { code: "checks-red", why: "red" } } })), ["waiting", "checks-red"]);
+  const awaiting = stageOf({ gate: noApproval });
+  assert.deepEqual([...pick(awaiting), awaiting.why], ["awaiting-approval", "no-approval", "no approval on head"]);
+  const stale = stageOf({ gate: noApproval, approvedHead: H2 });
+  assert.deepEqual(pick(stale), ["stale-approval", "no-approval"]);
+  assert.match(stale.why, /approved older commit bbbbbbbbbbbb/);
+  assert.deepEqual(stageOf({ gate: noApproval, approvedHead: H2 }).reads, ["unapproved"]);
+  // The conflict hold is read after no-approval, and before the gate.
+  assert.deepEqual(pick(stageOf({ gate: { ok: false, code: "no-verdict", why: "w" }, holds: { conflict: { code: "conflicting", why: "conflicting" } } })), ["waiting", "conflicting"]);
+  assert.deepEqual(pick(stageOf({ gate: { ok: false, code: "checks-pending", why: "p", wait: true } })), ["waiting", "checks-pending"]);
+  assert.deepEqual(pick(stageOf({ gate: { ok: false, code: "blocked", why: "b" } })), ["held", "blocked"]);
+  // A PR outside APM with red checks and no verdict shows the red checks, which hold the verifier back.
+  const failing = prOf({ statusCheckRollup: [{ __typename: "CheckRun", name: "t", status: "COMPLETED", conclusion: "FAILURE" }] });
+  const gate = { ok: false, code: "no-verdict", why: "no verdict" };
+  assert.deepEqual(pick(stageOf({ pr: failing, gate, outside: true })), ["held", "checks-red"]);
+  assert.deepEqual(pick(stageOf({ pr: failing, gate, outside: false })), ["held", "no-verdict"]);
+});
+
+test("resolveQueueStage: an open gate ends at the implementer, verifier, hold, pause or next", () => {
+  assert.deepEqual(pick(stageOf({ holds: { implementer: { code: "implementer-turn", why: "turn" } } })), ["waiting", "implementer-turn"]);
+  const verifier = stageOf({ holds: { verifier: { run: "r" } } });
+  assert.deepEqual([...pick(verifier), verifier.reads], ["waiting", "verifier-running", ["conflict", "implementer", "verifier"]]);
+  // A passed verdict reads no verifier; a waived one does.
+  assert.deepEqual(stageOf({ gate: { ok: true, code: "ok", verdict: "pass" } }).reads, ["conflict", "implementer"]);
+  assert.deepEqual(stageOf({ gate: { ok: true, code: "ok", verdict: "approved without a verdict" }, holds: { verifier: { run: "r" } } }).reads, ["conflict", "implementer", "verifier"]);
+  assert.deepEqual(pick(stageOf({ held: true, pause: "paused" })), ["held", "runtime-hold"]);
+  const paused = stageOf({ pause: "dispatch is paused" });
+  assert.deepEqual([...pick(paused), paused.why], ["held", "paused", "dispatch is paused"]);
+  const next = stageOf();
+  assert.deepEqual([...pick(next), next.why, next.step], ["next", null, "ready: merges when its turn comes", null]);
 });
