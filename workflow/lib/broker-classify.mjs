@@ -10,7 +10,7 @@ import { npmRunScript } from "./broker-npm.mjs";
 import { READ_UNSAFE, SORT_WRITE, cdTarget, dataEnv, expands, inScratch, inTree, pathWords, readTarget, readable, sedPrint } from "./broker-paths.mjs";
 import { lookup } from "./manifest.mjs";
 import { fileReads, fileWrites, parseCommand, simples, stripGitGlobals } from "./parse-cmd.mjs";
-import { NPM_ROOT, NPM_VIEW, PASEO_READ, dryRunQuery, isQuery, providerInfoQuery } from "./read-queries.mjs";
+import { NPM_ROOT, NPM_VIEW, PASEO_READ, dryRunQuery, helpQuery, isQuery, providerInfoQuery } from "./read-queries.mjs";
 import { optionCommands, plainTiming, runs, withoutNodeProfiling, withoutWrappers } from "./rules.mjs";
 import { isInside } from "./paths.mjs";
 import { dotGlob, expandLoop, inDoubleQuotes } from "./shell-loop.mjs";
@@ -84,6 +84,7 @@ export function apmFlowCommand(cmd) {
   const m = /^(?:npx\s+)?(?:apm-flow|node\s+(?:\S*\/)?bin\/apm-flow\.mjs)(?:\s+(\S+))?(?:\s+([a-z][\w-]*))?/.exec(cmd);
   return m ? [m[1] || "help", m[2] || null] : null;
 }
+const APM_HELP = /^(?:apm-flow|node\s+(?:\S*\/)?bin\/apm-flow\.mjs)(?: [a-z][\w-]*){0,2} (?:--help|-h)$/;
 // The capability a normalized request needs, or null when the broker cannot tell. ctx: { worktree, repo, checks (config `checks`), verification (config `verification`), commands:
 // { test, setup } }. A command naming an apm-flow command answers { apm: entry } instead.
 export function classify(req, ctx = {}) {
@@ -372,6 +373,9 @@ function settledPart(part, ctx) {
   if (unsafePart(part, ctx, { treeWrites: true })) return null;
   // A listed command with `--dry-run` changes nothing: a read, as the part's own command only.
   if (dryRunQuery(part, ctx.npmScripts?.npmrcSame)) return { cap: "read" };
+  // A help or version lookup is a read before the subcommand's own class (`gh pr create --help` is no `gh-write`), on the
+  // same terms: the part's own command, no variable, substitution, brace or redirect to a file.
+  if (!part.env.length && !part.hasSubstitution && !part.hasBrace && !part.redirects.some((r) => r.target != null && r.target !== "/dev/null") && helpQuery(part.words, ctx.npmScripts?.npmrcSame)) return { cap: "read" };
   return undefined;
 }
 
@@ -479,6 +483,8 @@ function byShape(cmd, ctx, words) {
 
 function classifyWords(cmd, ctx, words = null, literal = null) {
   const apm = apmFlowCommand(cmd);
+  // `apm-flow [<cmd> [<sub>]] --help|-h` prints the usage and exits before the command runs (bin/cli.mjs checkArgs).
+  if (apm && APM_HELP.test(cmd)) return { apm: lookup("help"), name: "help" };
   if (apm) return { apm: lookup(apm[0], apm[1]), name: apm.filter(Boolean).join(" ") };
   const program = byProgram(words, literal, ctx);
   if (program !== undefined) return program;
