@@ -10,6 +10,7 @@ import path from "node:path";
 import { coherence, isBelow, joinKey, kitDefaults, misplacedKeys, nodeAt, splitKey, STALE_KEYS, validateValue } from "../../../shared/config-schema.mjs";
 import { fileStamp, git, immutable, isPrimaryCheckout } from "../git-facts.mjs";
 import { stateDirOf } from "./paths.mjs";
+import { MemoMap } from "../memo-map.mjs";
 import { readRepoBase } from "./repo-base.mjs";
 import { parseYamlFile, validateProfile } from "./store.mjs";
 
@@ -132,7 +133,9 @@ export function repoLayer(root, stateDir, { fromBase = false } = {}) {
 // repository file in the tree, of the active profile or template file and of runtime.json, the active profile's name, the
 // recorded base commit, and the earliest end of an applied runtime override (an override ends with no file change).
 // Each caller gets its own copy, so a caller that edits it never changes the next read.
-const resolved = new Map();
+// Bounded: an entry past its `until` leaves on the next insert, and the cap drops the oldest.
+const RESOLVED_MAX = 256;
+const resolved = new MemoMap(RESOLVED_MAX);
 
 function sourcesOf(store, active, { runtime }) {
   let profileFile = "-";
@@ -163,6 +166,7 @@ export function resolveConfig(store, opts = {}) {
   // A repository layer that fell back after a failed git question is not kept: the next read asks again.
   if (note.transient) return value;
   const ends = value.layers.filter((l) => l.layer === "runtime" && typeof l.until === "string").map((l) => Date.parse(l.until)).filter((t) => !Number.isNaN(t));
+  resolved.sweep((k, e) => k !== key && now >= e.until);
   resolved.set(key, { stamp, at: now, until: ends.length ? Math.min(...ends) : Infinity, value: structuredClone(value) });
   return value;
 }
