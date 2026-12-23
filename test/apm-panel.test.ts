@@ -1979,3 +1979,42 @@ test("apm server: watch and watchSidebar aborting during pending checkRepo or in
   await new Promise((r) => setImmediate(r));
   assert.equal(f2.calls.length, callsBefore, "no listener remains after abort");
 });
+
+test("apm server: forgetRepo drops the last read of a repository, whatever the case of its name (#1665)", async () => {
+  const h = held();
+  const apm = createApm(h.deps);
+  await apm.read("acme/widgets", "status", true);
+  apm.forgetRepo("ACME/Widgets");
+  h.clockAt.now += 4_000;
+  const release = h.hold();
+  const got: unknown[] = [];
+  const ctl = new AbortController();
+  void apm.watch("acme/widgets", "status", (e) => void got.push(e), ctl.signal);
+  await settle();
+  assert.equal(got.length, 0, "no last read is pushed first after the repository was forgotten");
+  release();
+  await settle();
+  ctl.abort();
+});
+
+test("apm server: a read still running when its repository is forgotten does not bring its last read back (#1665)", async () => {
+  const h = held();
+  const apm = createApm(h.deps);
+  const release = h.hold();
+  const running = apm.read("acme/widgets", "status", true);
+  await settle();
+  apm.forgetRepo("acme/widgets");
+  release();
+  await running;
+  await settle();
+  h.clockAt.now += 4_000;
+  const release2 = h.hold();
+  const got: unknown[] = [];
+  const ctl = new AbortController();
+  void apm.watch("acme/widgets", "status", (e) => void got.push(e), ctl.signal);
+  await settle();
+  assert.equal(got.length, 0, "the read that settled after the forget left no last read");
+  release2();
+  await settle();
+  ctl.abort();
+});

@@ -67,7 +67,7 @@ export function createIntakeReconcile(ctx: IntakeContext, agent: IntakeAgent, fi
           continue;
         }
         // A cleared request stays out, also when this pass listed its agents before the clear was saved.
-        if (meta.cleared || (cleared.get(meta.id) ?? 0) >= meta.attempt) continue;
+        if (meta.cleared || (cleared.get(meta.id)?.attempt ?? 0) >= meta.attempt) continue;
         seen.add(meta.id);
         if (!inflight.has(meta.id)) setRow(meta, agent.id, { archived: !!agent.archivedAt, updatedAt: agent.updatedAt });
         if (inflight.has(meta.id) || meta.failed || meta.closed || agent.archivedAt) continue;
@@ -114,6 +114,8 @@ export function createIntakeReconcile(ctx: IntakeContext, agent: IntakeAgent, fi
         synced.delete(key);
       }
     }
+    // Versions go with their issue; syncClock stays monotonic, so a key made again never matches an old snapshot.
+    for (const key of [...syncVer.keys()]) if (!liveKeys.has(key)) syncVer.delete(key);
     publish();
     await syncSubmitted();
   }
