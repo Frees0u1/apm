@@ -56,8 +56,14 @@ const labelValues = (words, flags) => words.flatMap((w, i) => {
   const v = eq ?? (flags.includes(w) ? words[i + 1] : /^-l./.test(w) && flags.includes("-l") ? w.slice(2) : null);
   return v == null ? [] : v.split(",").map((x) => x.trim().replace(/^['"]|['"]$/g, ""));
 });
+// The words after `apm-flow` or after `node <path>/bin/apm-flow.mjs`; null when the command is neither.
+function apmFlowArgs(words) {
+  if (words[0] === "apm-flow") return words.slice(1);
+  if (words[0] === "node" && /bin\/apm-flow\.mjs$/.test(words[1] || "")) return words.slice(2);
+  return null;
+}
 function approvesWork(words) {
-  const apm = words[0] === "apm-flow" ? words.slice(1) : words[0] === "node" && /bin\/apm-flow\.mjs$/.test(words[1] || "") ? words.slice(2) : null;
+  const apm = apmFlowArgs(words);
   if (apm) return apm[0] === "issue-state" && WORK_STATES.test(apm[2] || "");
   if (words[0] !== "gh") return false;
   if (words[1] === "issue" && words[2] === "create") return labelValues(words, ["--label", "-l"]).some((v) => WORK_STATES.test(v));
@@ -71,7 +77,7 @@ const APPROVE_WORK_TEXT = /\bgh\s+issue\s+(?:create|edit)\b[^\n]*(?:--label|--ad
 const BLOCKED_STATE = /^Blocked$/i;
 const API_BLOCKED_LABEL = /\blabels?\b["']?(?:\[\])?(?:\[name\])?\s*[=:]\s*\[?\s*(?:\{\s*["']?name["']?\s*:\s*["']?[\w:-]+["']?\s*\}\s*,\s*|["']?[\w:-]+["']?\s*,\s*)*(?:\{\s*["']?name["']?\s*:\s*)?["']?Blocked["']?\s*(?:[,\]}"']|$)/i;
 function setsBlocked(words) {
-  const apm = words[0] === "apm-flow" ? words.slice(1) : words[0] === "node" && /bin\/apm-flow\.mjs$/.test(words[1] || "") ? words.slice(2) : null;
+  const apm = apmFlowArgs(words);
   if (apm) return (apm[0] === "issue-state" || apm[0] === "pr-label") && BLOCKED_STATE.test(apm[2] || "");
   if (words[0] !== "gh") return false;
   if ((words[1] === "issue" || words[1] === "pr") && words[2] === "create") return labelValues(words, ["--label", "-l"]).some((v) => BLOCKED_STATE.test(v));
@@ -256,20 +262,34 @@ export function optionCommands(words, env = []) {
       }
     };
     const dropOptions = (list) => list.filter((x, k) => !list.slice(0, k + 1).every((y) => y.startsWith("-"))).join(" ");
-    if (sub === "rebase") take("--exec", "x");
-    else if (sub === "difftool") take("--extcmd", "x");
-    else if (sub === "bisect" && args[0] === "run") out.push(dropOptions(args.slice(1)));
-    else if (sub === "submodule" && args.includes("foreach")) out.push(dropOptions(args.slice(args.indexOf("foreach") + 1)));
-    else if (sub === "filter-branch") for (const f of FILTER_OPTS) take(f);
-    else if (sub === "config" && !args.some((a) => /^(--get\S*|--list|-l|--unset\S*|--remove-section|--rename-section|--edit|-e)$/.test(a))) {
-      const pos = args.filter((a) => !a.startsWith("-"));
-      if (pos[0] === "set") pos.shift();
-      if (pos.length >= 2) out.push(...configProgram(pos[0], pos[1]));
-    } else if (["fetch", "pull", "push", "clone", "ls-remote"].includes(sub)) {
+    const fetchLike = () => {
       take("--upload-pack", sub === "clone" ? "u" : null);
       take("--receive-pack");
       take("--exec");
-    }
+    };
+    const gitSubcommands = {
+      rebase: () => take("--exec", "x"),
+      difftool: () => take("--extcmd", "x"),
+      bisect: () => {
+        if (args[0] === "run") out.push(dropOptions(args.slice(1)));
+      },
+      submodule: () => {
+        if (args.includes("foreach")) out.push(dropOptions(args.slice(args.indexOf("foreach") + 1)));
+      },
+      "filter-branch": () => FILTER_OPTS.forEach((f) => take(f)),
+      config: () => {
+        if (args.some((a) => /^(--get\S*|--list|-l|--unset\S*|--remove-section|--rename-section|--edit|-e)$/.test(a))) return;
+        const pos = args.filter((a) => !a.startsWith("-"));
+        if (pos[0] === "set") pos.shift();
+        if (pos.length >= 2) out.push(...configProgram(pos[0], pos[1]));
+      },
+      fetch: fetchLike,
+      pull: fetchLike,
+      push: fetchLike,
+      clone: fetchLike,
+      "ls-remote": fetchLike,
+    };
+    if (Object.hasOwn(gitSubcommands, sub)) gitSubcommands[sub]();
   } else if (words[0] === "gh") {
     const w = words.slice(1).filter((x, i, a) => !(/^(-R.*|--repo(=.*)?)$/.test(x) || /^(-R|--repo)$/.test(a[i - 1] || "")));
     if (w[0] === "alias" && w[1] === "import") out.push(UNREADABLE_COMMAND);
@@ -316,6 +336,36 @@ function pushesDefault(words, ctx) {
   return pos.slice(1).some((spec) => isDefaultRef(spec.includes(":") ? spec.slice(spec.lastIndexOf(":") + 1) : spec, ctx));
 }
 
+// The invariants on one run's words, as [name, forbids(words, {ctx, role, text})]. The first match names the unit, so
+// the order is part of the policy.
+const WORD_INVARIANTS = [
+  ["push-default-branch", (w, { ctx }) => pushesDefault(w, ctx)],
+  // Only the engine process merges, with the App identity (docs/architecture-v3 section 12): no agent role runs
+  // `gh pr merge`, the merge API or `apm-flow merge`, whatever its policy or grants.
+  ["merge-engine-only", (w, { text }) => (w[0] === "gh" && w[1] === "pr" && w[2] === "merge")
+    || (w[0] === "gh" && w[1] === "api" && /pulls\/\d+\/merge\b/.test(text))
+    || apmFlowArgs(w)?.[0] === "merge"],
+  ["paseo-control", (w) => w[0] === "paseo" && /^(agent|agents|workspace|workspaces|daemon)$/.test(w[1] || "")],
+  ["privilege-escalation", (w) => {
+    const args = apmFlowArgs(w);
+    return Boolean(args) && /^(permissions\s+(grant|revoke|run)|runtime\s+allow|engine\s+(permission|retry|cancel)|resume\b|override\s+(?!(?:ls|list)\b)\S+)/.test(args.join(" "));
+  }],
+  ["maintainer-only-decision", (w) => {
+    const sub = apmFlowArgs(w);
+    return Boolean(sub) && sub[0] === "decide" && /^(model-\d+|wait)$/i.test(sub[2] || "");
+  }],
+  ["gh-admin-api", (w, { text }) => {
+    if (w[0] !== "gh" || w[1] !== "api") return false;
+    const mutating = /\s(-X|--method)\s*(?!GET\b)\S+|\s(-[fF]\S*|--field\b|--raw-field\b|--input\b)/.test(text);
+    return /\s(-X|--method)\s*DELETE\b/i.test(text) || (mutating && GH_ADMIN_PATH.test(text));
+  }],
+  // The engine closes a merged PR's issue; a draft becomes ready only by the maintainer.
+  ["issue-close-engine-only", (w) => w[0] === "gh" && w[1] === "issue" && w[2] === "close"],
+  ["pr-ready-maintainer-only", (w) => w[0] === "gh" && w[1] === "pr" && w[2] === "ready"],
+  ["approve-work-maintainer-only", (w, { role }) => role !== "supervisor" && approvesWork(w)],
+  ["blocked-engine-only", (w, { role }) => role !== "supervisor" && setsBlocked(w)],
+];
+
 // Tier 0. Returns the invariant's name when the unit is forbidden for the role, else null.
 //   unit: { kind, words?, cmd?, path?, paths?, server?, tool? }
 export function invariant(unit, role, ctx = {}) {
@@ -340,34 +390,8 @@ export function invariant(unit, role, ctx = {}) {
     }
     const envRuns = (unit.envCmds || []).flatMap((c) => simples(parseCommand(c)).flatMap((s) => runs(s.words)));
     for (const words of [...runs(unit.words), ...envRuns]) {
-      if (pushesDefault(words, ctx)) return "push-default-branch";
-      // Only the engine process merges, with the App identity (docs/architecture-v3 section 12): no agent role runs
-      // `gh pr merge`, the merge API or `apm-flow merge`, whatever its policy or grants.
-      if (words[0] === "gh" && words[1] === "pr" && words[2] === "merge") return "merge-engine-only";
-      if (words[0] === "gh" && words[1] === "api" && /pulls\/\d+\/merge\b/.test(text)) return "merge-engine-only";
-      if ((words[0] === "apm-flow" && words[1] === "merge") || (words[0] === "node" && /bin\/apm-flow\.mjs$/.test(words[1] || "") && words[2] === "merge")) return "merge-engine-only";
-      if (words[0] === "paseo" && /^(agent|agents|workspace|workspaces|daemon)$/.test(words[1] || "")) return "paseo-control";
-      if ((words[0] === "apm-flow" || (words[0] === "node" && /bin\/apm-flow\.mjs$/.test(words[1] || ""))) &&
-          /^(permissions\s+(grant|revoke|run)|runtime\s+allow|engine\s+(permission|retry|cancel)|resume\b|override\s+(?!(?:ls|list)\b)\S+)/.test(words.slice(words[0] === "node" ? 2 : 1).join(" "))) {
-        return "privilege-escalation";
-      }
-      if ((words[0] === "apm-flow" || (words[0] === "node" && /bin\/apm-flow\.mjs$/.test(words[1] || "")))) {
-        const sub = words.slice(words[0] === "node" ? 2 : 1);
-        if (sub[0] === "decide" && /^(model-\d+|wait)$/i.test(sub[2] || "")) {
-          return "maintainer-only-decision";
-        }
-      }
-      if (words[0] === "gh" && words[1] === "api") {
-        const mutating = /\s(-X|--method)\s*(?!GET\b)\S+|\s(-[fF]\S*|--field\b|--raw-field\b|--input\b)/.test(text);
-        if (/\s(-X|--method)\s*DELETE\b/i.test(text) || (mutating && GH_ADMIN_PATH.test(text))) {
-          return "gh-admin-api";
-        }
-      }
-      // The engine closes a merged PR's issue; a draft becomes ready only by the maintainer.
-      if (words[0] === "gh" && words[1] === "issue" && words[2] === "close") return "issue-close-engine-only";
-      if (words[0] === "gh" && words[1] === "pr" && words[2] === "ready") return "pr-ready-maintainer-only";
-      if (role !== "supervisor" && approvesWork(words)) return "approve-work-maintainer-only";
-      if (role !== "supervisor" && setsBlocked(words)) return "blocked-engine-only";
+      const hit = WORD_INVARIANTS.find(([, forbids]) => forbids(words, { ctx, role, text }));
+      if (hit) return hit[0];
     }
     if (cmdName(unit.words[0]) === "gh" && /(?:^|\s)(?:-[qt]\S*|--jq|--template)\b/.test(text) && /\benv\b|\$ENV|getenv/i.test(text)) return "gh-env-template";
   }

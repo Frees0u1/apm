@@ -842,9 +842,6 @@
     }
   },
   "workflow/lib/config.mjs": {
-    "complexity": {
-      "count": 1
-    },
     "no-nested-ternary": {
       "count": 1
     }
@@ -881,14 +878,6 @@
   "workflow/lib/config/resolve.mjs": {
     "no-nested-ternary": {
       "count": 2
-    }
-  },
-  "workflow/lib/config/runtime.mjs": {
-    "complexity": {
-      "count": 1
-    },
-    "no-nested-ternary": {
-      "count": 11
     }
   },
   "workflow/lib/config/store.mjs": {
@@ -1454,10 +1443,10 @@
   },
   "workflow/lib/orphans.mjs": {
     "complexity": {
-      "count": 2
+      "count": 1
     },
     "no-nested-ternary": {
-      "count": 7
+      "count": 3
     }
   },
   "workflow/lib/parse-cmd.mjs": {
@@ -1540,7 +1529,7 @@
       "count": 2
     },
     "no-nested-ternary": {
-      "count": 8
+      "count": 6
     }
   },
   "workflow/lib/schedule.mjs": {
