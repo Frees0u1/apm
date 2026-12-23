@@ -313,20 +313,8 @@ async function identityCommand(sub) {
     if (!/-----BEGIN (RSA )?PRIVATE KEY-----/.test(key)) fail(`${pem} is not a private key (.pem)`);
     // Check the new key in a scratch directory first, so a wrong key or slug never replaces keys that work.
     const dir = ident.appDir(slug);
-    fs.mkdirSync(path.dirname(dir), { recursive: true, mode: 0o700 });
-    const scratch = fs.mkdtempSync(`${dir}.new-`);
-    fs.writeFileSync(path.join(scratch, "client-id"), `${clientId.trim()}\n`, { mode: 0o600 });
-    fs.writeFileSync(path.join(scratch, "app.pem"), key, { mode: 0o600 });
-    const facts = await ident.appFacts(slug, { dir: scratch });
-    const reject = (msg) => {
-      fs.rmSync(scratch, { recursive: true, force: true });
-      fail(`${msg}; nothing was saved`);
-    };
-    if (facts.error === "keys") reject(facts.detail);
-    if (facts.app && facts.app.slug !== appSlug) reject(`these keys belong to App ${facts.app.slug}, not ${appSlug}`);
-    fs.rmSync(dir, { recursive: true, force: true });
-    fs.renameSync(scratch, dir);
-    fs.chmodSync(dir, 0o700);
+    const { facts, rejected } = await ident.saveAppKeys(slug, { clientId, key, appSlug });
+    if (rejected) fail(`${rejected}; nothing was saved`);
     setPersonal(root, { identity: "app", appSlug });
     console.log(`saved the App's key in ${dir} (mode 600); your active local profile now has identity: app, appSlug: ${appSlug}`);
     console.log(`delete the downloaded key: rm ${JSON.stringify(pem)}`);

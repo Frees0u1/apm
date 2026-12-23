@@ -14,7 +14,7 @@ On the maintainer's own machine, `node scripts/hot-update.mjs [--pr <number>] [-
 8. Run `apm-flow engine quiesce --off`. The script also runs this command after a failure or a SIGINT or SIGTERM signal.
 9. Run `doctor`.
 
-Running agent sessions keep the version they started with until you restart them. The update does not interrupt them. The restarted engine continues their runs from the state on disk. If the script dies, the marker expires after 15 minutes. You can also run `apm-flow engine quiesce --off`.
+Running agent sessions keep the version they started with until you restart them. The update does not interrupt them. A rule change still reaches them: on its first tick after the quiet window, the engine writes again the settings file of each live run and of the supervisor when the file differs from the new compile. If a file stays old, `doctor` shows `confine.stale` and names the session and the file. A file with invalid JSON is never overwritten: repair it, and the next tick writes it. A running session read its rules at start. After a rewrite, `doctor` asks you to restart that session in Paseo so it takes the new rules. The restarted engine continues their runs from the state on disk. If the script dies, the marker expires after 15 minutes. You can also run `apm-flow engine quiesce --off`.
 
 ## 1. Hot-Update (Paseo git-checkout plugin)
 

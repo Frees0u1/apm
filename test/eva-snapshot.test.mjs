@@ -71,6 +71,21 @@ test("shape: version, window, cutoff, limits, unknown origin/domain/size", () =>
   assert.equal(s.merged[0].size, "unknown");
 });
 
+test("merged: origin, size and domain are kept from the event; invalid values give unknown or other and count as nulled", () => {
+  const dir = tmp();
+  putEvents(dir, "2026-12-10",
+    merged(7, "2026-12-10T08:00:00Z", { origin: "generated", size: "M", domain: "Kit" }),
+    merged(8, "2026-12-10T09:00:00Z", { origin: "human" }),
+    merged(9, "2026-12-10T10:00:00Z", { origin: "/home/x secret", size: "a b", domain: "../x" }));
+  const s = snap(dir);
+  const by = Object.fromEntries(s.merged.map((m) => [m.pr, m]));
+  assert.deepEqual([by[7].origin, by[7].size, by[7].domain], ["generated", "M", "Kit"]);
+  assert.deepEqual([by[8].origin, by[8].size, by[8].domain], ["human", "unknown", "unknown"]);
+  assert.deepEqual([by[9].origin, by[9].size, by[9].domain], ["other", "unknown", "unknown"]);
+  assert.equal(s.coverage.events.nulled, 3);
+  assert.doesNotMatch(JSON.stringify(s), /secret/);
+});
+
 test("since and until are required and nothing defaults to now", () => {
   assert.throws(() => readSnapshot(tmp(), { since: SINCE }), /required/);
   assert.throws(() => readSnapshot(tmp(), { until: UNTIL }), /required/);
