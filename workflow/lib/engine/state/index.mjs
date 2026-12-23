@@ -6,6 +6,7 @@ import { MemoMap } from "../../memo-map.mjs";
 import { filesState } from "./files.mjs";
 import { reconcileActivity } from "./activity.mjs";
 import { withActivityLock } from "./activity-lock.mjs";
+import { expireBackups } from "../backups.mjs";
 import { assertStateVersion, INCOMPATIBLE_STATE_VERSION, STATE_VERSION } from "./version.mjs";
 export { filesState, assertStateVersion, INCOMPATIBLE_STATE_VERSION, STATE_VERSION };
 export { memoryState } from "./memory.mjs";
@@ -45,8 +46,23 @@ export const engineState = (engine) => {
   return state;
 };
 
+// A quota rejection is read only while its `retryAt` is ahead. It stays 24 h past that (the longest reset the engine
+// accepts, recovery.mjs MAX_RESET_MS) because the failure count of a repeated rejection still reads it. Returns how many went.
+const REJECTION_GRACE_MS = 24 * 60 * 60_000;
+function pruneQuotaRejections(st, at) {
+  let removed = 0;
+  // Inside the document's lock: recordQuotaRejection writes it too, and a rejection recorded meanwhile must stay.
+  st.doc("quota-rejections").update((cur) => {
+    const all = cur ?? {};
+    const kept = Object.fromEntries(Object.entries(all).filter(([, v]) => !(v?.retryAt < at - REJECTION_GRACE_MS)));
+    removed = Object.keys(all).length - Object.keys(kept).length;
+    return removed ? kept : undefined;
+  });
+  return removed;
+}
+
 // The tick's daily prune: drops what is older than state.keepDays (default 30), at most once per UTC day (the day is kept in
-// the retention document). A failure throws before the day is recorded, so the next tick retries it. Returns what was
+// the retention document). It also drops quota rejections long past their retry time and backup folders older than keepDays. A failure throws before the day is recorded, so the next tick retries it. Returns what was
 // removed, or null when today's prune has run.
 export function retention(engine, at) {
   const st = engineState(engine);
@@ -57,8 +73,10 @@ export function retention(engine, at) {
     if (st.doc("retention").get(null)?.day === today) return { removed: null };
     const packed = st.pack ? st.pack({ at }) : 0;
     const removed = st.prune({ keepDays, at });
+    const rejections = pruneQuotaRejections(st, at);
+    const backups = engine.config?.root ? expireBackups(engine.config.root, keepDays, at) : 0;
     const projection = line && reconcileActivity(st.dir, line);
-    if (projection !== "changed") st.doc("retention").set({ day: today, at: new Date(at).toISOString(), keepDays, packed, removed });
+    if (projection !== "changed") st.doc("retention").set({ day: today, at: new Date(at).toISOString(), keepDays, packed, removed, quotaRejections: rejections, backups });
     return { removed };
   };
   if (!st.dir) return prune().removed;
