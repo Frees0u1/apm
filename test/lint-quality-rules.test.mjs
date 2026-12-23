@@ -88,6 +88,7 @@ test("no-fallback-catch: a .catch that only returns null, undefined, [] or {} fa
     "p.catch(handler)",
     "p.catch((e) => { log(e); return null; })",
     "p.catch((e) => rethrow(e))",
+    "p.catch((e) => void log(e))",
     "p.catch(() => false)",
     "p.catch(() => null, extra)",
   ];

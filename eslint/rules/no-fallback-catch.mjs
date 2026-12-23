@@ -9,7 +9,7 @@ const isFallback = (node) =>
   node != null &&
   ((node.type === "Literal" && node.value === null && node.raw === "null") ||
     (node.type === "Identifier" && node.name === "undefined") ||
-    (node.type === "UnaryExpression" && node.operator === "void") ||
+    (node.type === "UnaryExpression" && node.operator === "void" && node.argument.type === "Literal") ||
     (node.type === "ArrayExpression" && node.elements.length === 0) ||
     (node.type === "ObjectExpression" && node.properties.length === 0));
 
