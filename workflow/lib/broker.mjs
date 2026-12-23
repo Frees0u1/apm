@@ -14,7 +14,7 @@ import { unquoted } from "./broker-text.mjs";
 import { figmaUpload } from "./broker-figma.mjs";
 import { SPAWN_IN_CODE, escapes, isLocal, outsideRead, skillRun, treeFiles } from "./broker-local.mjs";
 import { bypassesGithubPrivacyWrapper } from "./broker-privacy.mjs";
-import { SPAWN_AGENT, SPAWN_AGENT_TEXT, apmFlowCommand, classify, classifyPart, ghApiCap, prepare, unsafePart } from "./broker-classify.mjs";
+import { SPAWN_AGENT, SPAWN_AGENT_TEXT, apmFlowCommand, classify, classifyPart, ghApiCap, outputOutside, prepare, unsafePart } from "./broker-classify.mjs";
 import { cdTarget, expands, inMemoryDir, inTree, knownOutside, ownProjectDir, readTarget, readable } from "./broker-paths.mjs";
 import { sedScripts } from "./broker-sed.mjs";
 import { covers, isNativeQuestion, normalize, reportQuestion } from "./broker-request.mjs";
@@ -132,7 +132,7 @@ function commandUnit(part, partCtx, f, figma) {
     memory: !bad && !!git && !opts.length && memorySed(part, partCtx),
     kind: "command", escapes: escapes(part, partCtx), words, cmd: words.join(" "), c,
     cap: c?.cap ?? (local || files ? "write" : undefined),
-    pin: !!c?.pin, scratch: !!f.media, treeFiles: files, local, skill: f.skill, outside: f.outside,
+    pin: !!c?.pin, scratch: !!f.media, treeFiles: files, local, skill: f.skill, outside: f.outside, outputOutside: !!f.outputOutside,
     heredoc: part.redirects.some((r) => r.op === "<<"),
     envCmds: optionCommands([], part.env), envNames: part.env.map((entry) => entry.name),
     rawScan: opts.includes(UNREADABLE_COMMAND),
@@ -157,12 +157,13 @@ function unitIn(part, idx, cand, cands, env) {
   const local = isLocalPart(part, { c, media, opts }, partCtx);
   const outside = unnamed && !!git && !local && outsideRead(withoutWrappers(words), partCtx);
   const skill = local && skillRun(part, withoutWrappers(part.words), partCtx);
-  return commandUnit(part, partCtx, { c, media, opts, files, local, skill, outside, words, bad, git }, figma);
+  const outputOut = !bad && !!git && !opts.length && outputOutside(git, partCtx);
+  return commandUnit(part, partCtx, { c, media, opts, files, local, skill, outside, words, bad, git, outputOutside: outputOut }, figma);
 }
 
 const rank = (u) => (!u.c && !u.local && !u.treeFiles && !u.scratch ? 3 : u.unsafe ? 2 : u.cap === "read" ? 0 : 1);
 // `memory` (rule memory-write) holds only when it holds under every candidate directory.
-const worstUnit = (us) => us.reduce((a, b) => ({ ...(rank(b) > rank(a) ? b : a), escapes: a.escapes || b.escapes, outside: a.outside || b.outside, memory: a.memory && b.memory }));
+const worstUnit = (us) => us.reduce((a, b) => ({ ...(rank(b) > rank(a) ? b : a), escapes: a.escapes || b.escapes, outside: a.outside || b.outside, outputOutside: a.outputOutside || b.outputOutside, memory: a.memory && b.memory }));
 
 // A line of commands that ends in `echo $?` and whose other parts only read: the echo is marked `echoExitOk`.
 const isEchoExit = (u) => u.kind === "command" && u.words[0] === "echo" && !u.unsafe && u.words.some((w) => w.includes("$?")) &&
