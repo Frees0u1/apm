@@ -1370,6 +1370,11 @@ test("owners call backend.dispose() before paseo.close() on shutdown (#1666)", a
   wbOrder.length = 0;
   await assert.rejects(withPaseo(async () => ({ close: async () => wbOrder.push("close") }), () => withBackend({ dispose: () => wbOrder.push("dispose") }, async () => { throw new Error("fail"); })), /fail/);
   assert.deepEqual(wbOrder, ["dispose", "close"]);
-  const cliSrc = fs.readFileSync(new URL("../bin/cli.mjs", import.meta.url), "utf8");
-  assert.equal([...cliSrc.matchAll(/withBackend\(/g)].length, 5, "all five direct paseoBackend sites in bin/cli.mjs wrap the backend in withBackend");
+  // The five CLI sites that build a backend themselves: merge (bin/cli.mjs), broker, tick and project
+  // (workflow/lib/cli/engine.mjs), and pause/resume (workflow/lib/cli/config.mjs).
+  const sites = { "../bin/cli.mjs": 1, "../workflow/lib/cli/engine.mjs": 3, "../workflow/lib/cli/config.mjs": 1 };
+  for (const [file, count] of Object.entries(sites)) {
+    const src = fs.readFileSync(new URL(file, import.meta.url), "utf8");
+    assert.equal([...src.matchAll(/withBackend\(/g)].length, count, `${file}: every direct paseoBackend site wraps the backend in withBackend`);
+  }
 });

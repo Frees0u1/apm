@@ -41,15 +41,37 @@ test("assertKitIntact exits with the dedicated code and marker, and passes silen
   assert.ok(errs[0].startsWith(INSTALL_IN_PROGRESS_MARKER));
 });
 
+// The command handler modules bin/cli.mjs dispatches to (workflow/lib/cli/), as { name: source }.
+async function handlerSources() {
+  const { readdirSync, readFileSync } = await import("node:fs");
+  const dir = new URL("../workflow/lib/cli/", import.meta.url);
+  const names = readdirSync(dir).filter((f) => f.endsWith(".mjs"));
+  assert.ok(names.length >= 4, "the scan sees the handler modules");
+  return Object.fromEntries(names.map((f) => [f, readFileSync(new URL(f, dir), "utf8")]));
+}
+
+// The source of one top-level function: from its declaration to the next top-level declaration.
+const fnSource = (src, decl) => {
+  const start = src.indexOf(decl);
+  assert.ok(start >= 0, `${decl} is in the source`);
+  const next = src.slice(start + decl.length).search(/^(?:async function|function|const|export) /m);
+  return next < 0 ? src.slice(start) : src.slice(start, start + decl.length + next);
+};
+
 test("engine broker and tick check the kit after the backend connects and before they act", async () => {
   const { readFileSync } = await import("node:fs");
   const src = readFileSync(new URL("../bin/cli.mjs", import.meta.url), "utf8");
   // Every Paseo connect goes through paseoOrFail, which checks the kit once the backend is up.
   assert.match(src, /const paseoOrFail = async \(\) => \(await lib\("engine\/backends\/paseo"\)\)\.connectEngine\(\)\.then\(\(p\) => \(assertKitIntact\(\), p\)/);
-  const broker = src.slice(src.indexOf('if (sub === "broker")'), src.indexOf('if (sub === "tick")'));
-  assert.ok(broker.indexOf("withPaseo(paseoOrFail,") < broker.indexOf("brokerPass("));
-  const tick = src.slice(src.indexOf('if (sub === "tick")'), src.indexOf('const dir = (sub === "line"'));
-  assert.ok(tick.indexOf("paseoOrFail()") < tick.indexOf("engineTick("));
+  // The engine handlers take paseoOrFail from the handler context bin/cli.mjs builds; they define no connect of their own.
+  assert.match(src, /const handlerContext = \(\) => \(\{[^\n]*\bpaseoOrFail\b/);
+  const engine = (await handlerSources())["engine.mjs"];
+  const broker = fnSource(engine, "async function broker(");
+  assert.match(broker, /const \{ paseoOrFail \} = cli;/);
+  assert.ok(broker.indexOf("withPaseo(paseoOrFail,") >= 0 && broker.indexOf("withPaseo(paseoOrFail,") < broker.indexOf("brokerPass("));
+  const tick = fnSource(engine, "async function tick(");
+  assert.match(tick, /const \{ paseoOrFail \} = cli;/);
+  assert.ok(tick.indexOf("paseoOrFail()") >= 0 && tick.indexOf("paseoOrFail()") < tick.indexOf("engineTick("));
 });
 
 test("the permission answer path and pause --now check the kit after they connect", async () => {
@@ -57,10 +79,49 @@ test("the permission answer path and pause --now check the kit after they connec
   const src = readFileSync(new URL("../bin/cli.mjs", import.meta.url), "utf8");
   // No command opens a connection on its own: pause --now and the permission answer path connect through the guarded paseoOrFail.
   assert.equal([...src.matchAll(/connectEngine\(/g)].length, 1, "connectEngine is called only inside paseoOrFail");
-  assert.match(src, /paseo = await paseoOrFail\(\);/);
+  const handlers = await handlerSources();
+  for (const [name, handler] of Object.entries(handlers)) {
+    assert.doesNotMatch(handler, /connectEngine|paseoOrFail = /, `${name} connects only through the context's paseoOrFail`);
+  }
+  const stopLive = fnSource(handlers["config.mjs"], "async function stopLiveRuns(");
+  assert.match(stopLive, /const \{ paseoOrFail \} = cli;/);
+  assert.match(stopLive, /paseo = await paseoOrFail\(\);/);
+  assert.match(fnSource(handlers["engine.mjs"], "async function runAction("), /connect: paseoOrFail,/);
   const cliSrc = readFileSync(new URL("../workflow/lib/engine/cli.mjs", import.meta.url), "utf8");
   assert.match(cliSrc, /return await connect\(\);/);
   assert.doesNotMatch(cliSrc, /connectEngine/);
+});
+
+test("each handler module loads other modules only through its own guarded need(), and imports only the guard statically", async () => {
+  for (const [name, src] of Object.entries(await handlerSources())) {
+    const specs = [...src.matchAll(/^\s*(?:import|export)\s+(?:[^"';]*?\sfrom\s*)?["']([^"']+)["']/gm)].map((m) => m[1]);
+    assert.ok(specs.includes("../kit-intact.mjs"), `${name} imports the guard`);
+    assert.deepEqual(specs.filter((s) => !s.startsWith("node:") && s !== "../kit-intact.mjs"), [], `${name}: load every other module through need() or lib()`);
+    assert.equal([...src.matchAll(/\bimport\(/g)].length, 1, `${name} has one dynamic import`);
+    assert.match(src, /^const need = \(spec\) => loadChecked\(\(\) => import\(spec\)\);$/m, `${name}: the dynamic import is inside need()`);
+    assert.match(src, /^const lib = \(name\) => need\(`\.\.\/\$\{name\}\.mjs`\);$/m, `${name}: lib() loads through need()`);
+  }
+});
+
+test("every module a handler module loads by a relative path exists, so no command exits 75 on a wrong path", async () => {
+  const { existsSync } = await import("node:fs");
+  const dir = new URL("../workflow/lib/cli/", import.meta.url);
+  for (const [name, src] of Object.entries(await handlerSources())) {
+    const paths = [
+      ...[...src.matchAll(/\bneed\("(\.[^"]+)"\)/g)].map((m) => new URL(m[1], dir)),
+      ...[...src.matchAll(/\blib\("([^"]+)"\)/g)].map((m) => new URL(`../${m[1]}.mjs`, dir)),
+    ];
+    assert.ok(paths.length > 0, `${name}: the scan sees its loads`);
+    for (const u of paths) assert.ok(existsSync(u), `${name} loads ${u.pathname}, which does not exist`);
+  }
+});
+
+test("bin/cli.mjs dispatches every handler module through lib(), so the kit is checked after the load", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("../bin/cli.mjs", import.meta.url), "utf8");
+  assert.doesNotMatch(src, /switch \(cmd\)/);
+  const loads = [...src.matchAll(/lib\("cli\/([\w-]+)"\)/g)].map((m) => `${m[1]}.mjs`);
+  assert.deepEqual([...new Set(loads)].sort(), Object.keys(await handlerSources()).sort(), "every handler module, and only those, is loaded through lib()");
 });
 
 test("the entry loads the CLI after the guard, and a failed load exits 75 with the marker", async () => {
