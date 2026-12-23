@@ -39,9 +39,8 @@ export type Geometry = {
 const PHONE_MIN_LANE = 80;
 const PHONE_LANES = 3;
 
-// A lane with no agent adds its dispatch state and reason under the number and title: two lines of status (it wraps in a
-// lane of 80 to 100 px) and two of reason.
-export const IDLE_HEAD = 50;
+// A lane with no agent adds one single-line state label under the number and title.
+export const IDLE_HEAD = 16;
 
 // The robots' height above a crate: antenna, head, neck and body.
 const riderHeight = (robot: number) => Math.round(12 + 1.18 * robot);
@@ -53,7 +52,7 @@ export function lineGeometry(compact: boolean, width: number, idleHead = false):
   if (compact) {
     const side = 60;
     const fit = Math.max(PHONE_LANES, Math.floor((width - side) / PHONE_MIN_LANE));
-    const d = { side, laneW: Math.floor((width - side) / fit), headH: 28 + more, bandH: 68, binH: 50, crateW: 48, crateH: 29, robot: 18, track: 10, stamp: 20, ring: 18, ringGap: 1, under: 10, riderH: riderHeight(18) };
+    const d = { side, laneW: Math.floor((width - side) / fit), headH: 36 + more, bandH: 68, binH: 50, crateW: 48, crateH: 29, robot: 18, track: 10, stamp: 20, ring: 18, ringGap: 1, under: 10, riderH: riderHeight(18) };
     return { compact, ...d, height: d.headH + STATIONS.length * d.bandH + d.binH, fit };
   }
   const d = { side: 152, laneW: 100, headH: 44 + more, bandH: 96, binH: 56, crateW: 64, crateH: 36, robot: 26, track: 12, stamp: 24, ring: 24, ringGap: 2, under: 11, riderH: riderHeight(26) };
@@ -335,6 +334,8 @@ export function lanes(g: Geometry, crates: readonly Crate[], expanded: boolean):
 export const liveLanes = (g: Geometry, crates: readonly Crate[]) => lanes(g, crates, true);
 // Whether a lane in view has no agent and so needs the taller head.
 export const hasIdleHead = (crates: readonly Crate[]) => crates.some((c) => c.station !== "shipped" && !!c.idle);
+// One concise state label for a lane head: the reason when present, otherwise the status.
+export const idleLabel = (c: Crate): string | null => (c.idle ? c.idle.reason || c.idle.status : null);
 // The full text of a lane's idle head: status, then reason when there is one.
 export const idleText = (c: Crate): string | null => (c.idle ? [c.idle.status, c.idle.reason].filter(Boolean).join(": ") : null);
 
