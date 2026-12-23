@@ -4,15 +4,23 @@
 // rule-gap decision card with Allow and Ignore.
 import { grantCovers } from "../config/store.mjs";
 import { grantPatternForShape } from "../denial-shape.mjs";
+import { FORBIDDEN_UNLESS_GRANTED } from "../policy.mjs";
 import { durationMs } from "./asktimeout.mjs";
 import { allDecisions, dismissDecisions, requestDecision } from "./decisions.mjs";
 import { engineState } from "./state/index.mjs";
 
-// A denial is a rule gap only when no rule chose it on purpose: the role's policy lacks the capability (`policy:`) or
-// nothing classified the command (`needs:`). A kit or configured rule (`rule:`), the manifest (`manifest:`), a Tier 0
-// invariant (`invariant:`) and every other label chose the denial, and its message already tells the agent what to do.
-// An allowlist: a deny label added later opens no card.
-const isGapRule = (rule) => /^(?:policy|needs):/.test(String(rule ?? ""));
+// A denial is a rule gap only when no rule chose it on purpose: nothing classified the command (`needs:`), or the
+// role's policy lacks a capability that is not forbidden outright (`policy:<p>/no-<cap>`). The broker denies a cap in
+// FORBIDDEN_UNLESS_GRANTED on purpose ("clearly forbidden", broker.mjs), like a kit or configured rule (`rule:`), the
+// manifest (`manifest:`), a Tier 0 invariant (`invariant:`) and every other label. An allowlist: a deny label added
+// later opens no card. stalled.mjs refuses an Allow on a card whose rule is no gap.
+const POLICY_GAP = /^policy:[^/]+\/no-(.+)$/;
+export function isGapRule(rule) {
+  const r = String(rule ?? "");
+  if (r.startsWith("needs:")) return true;
+  const cap = POLICY_GAP.exec(r)?.[1];
+  return Boolean(cap) && !FORBIDDEN_UNLESS_GRANTED.includes(cap);
+}
 const isGapDenial = (ev) => ev?.tier !== 0 && isGapRule(ev?.rule);
 
 // The time an answer counts from: when the engine applied it, else when the maintainer gave it.

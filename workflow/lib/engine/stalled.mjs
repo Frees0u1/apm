@@ -34,6 +34,7 @@ import { readReview, retryReviewers, reviewerHeadOf, reviewerPrOf, reviewerSlotO
 import { ACTIVE_STATES, listRuns, OPEN_STATES, readRun, updateRun } from "./runs.mjs";
 import { clearStall, readStalls } from "./stalls.mjs";
 import { clearHostFault, deferHostFault, hostFaultActive, TRANSPORT_FAULT } from "./host-health.mjs";
+import { isGapRule } from "./rule-gaps.mjs";
 import { readQueue } from "./store.mjs";
 import { subscriptionOf, subscriptionText } from "./subscription.mjs";
 import { requestWork } from "./work.mjs";
@@ -346,6 +347,8 @@ export function applyDecision(engine, d, { authorized, now = engine.now() }) {
     if (!role || !safePattern || String(rule ?? "").startsWith("invariant:") || d.context?.tier === 0) {
       return done("rejected-unsafe");
     }
+    // A card a deliberate deny opened (before the gap allowlist, or answered before its dismissal) writes no grant.
+    if (!isGapRule(rule)) return done("rejected-not-a-gap");
     engine.store?.addGrant?.({ role, pattern: safePattern, by, reason: `rule-gap decision ${d.id}` });
     return done(`allow:${safePattern}`);
   }

@@ -1334,7 +1334,7 @@
             "threshold": {
               "type": "integer",
               "minimum": 1,
-              "description": "identical policy: or needs: broker denials for the same role and shape within the window before opening one rule-gap decision card",
+              "description": "identical rule-gap broker denials (needs:, or policy: of a capability not forbidden outright) for the same role and shape within the window before opening one rule-gap decision card",
               "default": 2
             },
             "window": {
@@ -1351,7 +1351,7 @@
               "default": "24h"
             }
           },
-          "description": "detect repeated identical policy: or needs: broker denials (not deliberate kit, configured or manifest denies) and raise one rule-gap decision card per (role, shape)"
+          "description": "detect repeated identical rule-gap broker denials (not deliberate forbidden-capability, kit, configured or manifest denies) and raise one rule-gap decision card per (role, shape)"
         }
       },
       "x-apm-scope": "policy"
