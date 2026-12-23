@@ -247,32 +247,37 @@ const KB = (kb) => (kb == null ? "" : kb >= 1024 ? `${(kb / 1024).toFixed(1)} MB
 const AGE = (ms) => (ms >= 86_400_000 ? `${Math.floor(ms / 86_400_000)}d` : ms >= 3_600_000 ? `${Math.floor(ms / 3_600_000)}h` : `${Math.floor(ms / 60_000)}m`);
 
 // Match a cleanup.json `kept` record's `what` string against a found orphan, using real() for paths.
-function parseKeptWhat(what) {
-  const s = String(what || "").trim();
-  if (s.startsWith("worktree ")) return { kind: "worktree", path: real(s.slice(9).trim()) };
-  if (s.startsWith("checkout ")) {
-    const rest = s.slice(9).trim();
+// The prefix of a `what` string names its kind; each parser reads the rest.
+const KEPT_PREFIXES = {
+  "worktree ": (rest) => ({ kind: "worktree", path: real(rest) }),
+  "checkout ": (rest) => {
     const m = /^(.*?)\s+\(run\s+([^)]+)\)$/.exec(rest);
     return { kind: "checkout", path: real((m ? m[1] : rest).trim()), run: m ? m[2].trim() : null };
-  }
-  if (s.startsWith("branch ")) return { kind: "branch", branch: s.slice(7).trim() };
-  if (s.startsWith("agent ")) return { kind: "agent", agentId: s.slice(6).trim().split(/\s+/)[0] };
-  if (s.startsWith("project ")) return { kind: "project", path: real(s.slice(8).trim()) };
-  return null;
+  },
+  "branch ": (rest) => ({ kind: "branch", branch: rest }),
+  "agent ": (rest) => ({ kind: "agent", agentId: rest.split(/\s+/)[0] }),
+  "project ": (rest) => ({ kind: "project", path: real(rest) }),
+};
+
+function parseKeptWhat(what) {
+  const s = String(what || "").trim();
+  const prefix = Object.keys(KEPT_PREFIXES).find((p) => s.startsWith(p));
+  return prefix ? KEPT_PREFIXES[prefix](s.slice(prefix.length).trim()) : null;
 }
 
+const samePath = (orphan, parsed) => Boolean(orphan.path) && real(orphan.path) === parsed.path;
+
+// Per parsed kind: does this orphan match it?
+const KEPT_MATCHERS = {
+  worktree: (orphan, parsed) => orphan.kind === "worktree" && samePath(orphan, parsed),
+  checkout: (orphan, parsed) => (orphan.kind === "folder" || orphan.kind === "worktree") && (samePath(orphan, parsed) || Boolean(parsed.run && orphan.run && orphan.run === parsed.run)),
+  branch: (orphan, parsed) => orphan.kind === "branch" && orphan.branch === parsed.branch,
+  agent: (orphan, parsed) => orphan.kind === "agent" && orphan.agentId === parsed.agentId,
+  project: (orphan, parsed) => orphan.kind === "project" && samePath(orphan, parsed),
+};
+
 function matchesKept(orphan, parsed) {
-  if (!parsed) return false;
-  if (parsed.kind === "worktree") return orphan.kind === "worktree" && Boolean(orphan.path) && real(orphan.path) === parsed.path;
-  if (parsed.kind === "checkout") {
-    if (orphan.kind !== "folder" && orphan.kind !== "worktree") return false;
-    if (orphan.path && real(orphan.path) === parsed.path) return true;
-    return Boolean(parsed.run && orphan.run && orphan.run === parsed.run);
-  }
-  if (parsed.kind === "branch") return orphan.kind === "branch" && orphan.branch === parsed.branch;
-  if (parsed.kind === "agent") return orphan.kind === "agent" && orphan.agentId === parsed.agentId;
-  if (parsed.kind === "project") return orphan.kind === "project" && Boolean(orphan.path) && real(orphan.path) === parsed.path;
-  return false;
+  return Boolean(parsed) && Object.hasOwn(KEPT_MATCHERS, parsed.kind) && KEPT_MATCHERS[parsed.kind](orphan, parsed);
 }
 
 // Merge cleanup.json `kept` records into matching `found.orphans` so a kept item is reported once with its reason.
@@ -294,8 +299,17 @@ export function mergeKeptOrphans(orphans, kept) {
 }
 
 // One line per item: what, where or which id, and size and age.
+const ORPHAN_LABELS = {
+  agent: (o) => `agent ${o.agentId}`,
+  branch: (o) => `branch ${o.branch}`,
+  workspace: (o) => `workspace ${o.workspaceId}`,
+  project: (o) => `project ${o.projectId}`,
+  worktree: (o) => `worktree ${o.path}`,
+  request: (o) => `request folder ${o.path}`,
+};
+
 export function describeOrphan(o) {
-  const what = o.kind === "agent" ? `agent ${o.agentId}` : o.kind === "branch" ? `branch ${o.branch}` : o.kind === "workspace" ? `workspace ${o.workspaceId}` : o.kind === "project" ? `project ${o.projectId}` : `${o.kind === "worktree" ? "worktree" : o.kind === "request" ? "request folder" : "checkout folder"} ${o.path}`;
+  const what = Object.hasOwn(ORPHAN_LABELS, o.kind) ? ORPHAN_LABELS[o.kind](o) : `checkout folder ${o.path}`;
   const path_ = o.path && (o.kind === "workspace" || o.kind === "project") ? ` ${o.path}` : "";
   const bits = [o.issue ? `#${o.issue}` : null, KB(o.sizeKb) || null, o.ageMs != null ? AGE(o.ageMs) : null, o.kind === "project" || o.kind === "workspace" ? (o.exists ? null : "folder gone") : null, o.keptWhy || null].filter(Boolean);
   return `${what}${path_}${bits.length ? ` (${bits.join(", ")})` : ""}`;
@@ -349,6 +363,55 @@ export function removeOrphans(found, { run, claims, config, dir, force = false }
   const kept = [];
   const keep = (item, why) => kept.push({ item, why });
   const roots = [real(checkoutsDir(dir)), real(found.requests ?? requestsDir())];
+  const paseo = (args) => {
+    const r = run("paseo", args);
+    if (!r.ok) throw new Error(r.out);
+  };
+  const removeFolder = (item) => {
+    // Only a folder directly inside a root APM owns, and never one git still lists as a worktree.
+    const p = real(item.path);
+    if (!roots.some((r) => path.dirname(p) === r)) return "it is outside APM's folders";
+    if (fs.existsSync(path.join(p, ".git"))) return "git still lists it as a worktree";
+    fs.rmSync(p, { recursive: true, force: true });
+    return undefined;
+  };
+  // One remover per kind: it returns why the item stays, or nothing after it removed the item. A kind with no
+  // remover is reported as removed, as before.
+  const removers = {
+    agent: (item) => {
+      if (item.running && !force) return "its agent is running (--force stops it)";
+      if (item.running) run("paseo", ["stop", item.agentId]);
+      paseo(["archive", item.agentId]);
+      return undefined;
+    },
+    // After the worktrees: Paseo may delete the folder with the workspace, so archive only once git or we removed it.
+    workspace: (item) => {
+      if (fs.existsSync(item.path)) return "its folder still exists";
+      paseo(["workspace", "archive", item.workspaceId]);
+      return undefined;
+    },
+    worktree: (item) => {
+      // A worktree whose folder is gone has nothing to lose. Never `git worktree prune`: it drops every prunable
+      // entry of the repository, the not-APM ones too.
+      const v = item.prunable ? { ok: true } : safeToRemove(git, item.path, mergedHeads(item.branch));
+      if (!v.ok && !force) return v.reason;
+      git(config.root, "worktree", "remove", ...(force ? ["--force"] : []), item.path);
+      return undefined;
+    },
+    branch: (item) => {
+      const v = safeToRemove(git, config.root, mergedHeads(item.branch), { rev: `refs/heads/${item.branch}`, worktree: false });
+      if (!v.ok && !force) return v.reason;
+      git(config.root, "branch", "-D", item.branch);
+      return undefined;
+    },
+    folder: removeFolder,
+    request: removeFolder,
+    project: (item) => {
+      if (fs.existsSync(item.path)) return "its folder still exists";
+      paseo(["project", "delete", item.projectId]);
+      return undefined;
+    },
+  };
   const sorted = [...found.orphans].sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind));
   for (const item of sorted) {
     if (isClaimed(item, claims())) {
@@ -356,57 +419,10 @@ export function removeOrphans(found, { run, claims, config, dir, force = false }
       continue;
     }
     try {
-      if (item.kind === "agent") {
-        if (item.running && !force) {
-          keep(item, "its agent is running (--force stops it)");
-          continue;
-        }
-        if (item.running) run("paseo", ["stop", item.agentId]);
-        const r = run("paseo", ["archive", item.agentId]);
-        if (!r.ok) throw new Error(r.out);
-      } else if (item.kind === "workspace") {
-        // After the worktrees: Paseo may delete the folder with the workspace, so archive only once git or we removed it.
-        if (fs.existsSync(item.path)) {
-          keep(item, "its folder still exists");
-          continue;
-        }
-        const r = run("paseo", ["workspace", "archive", item.workspaceId]);
-        if (!r.ok) throw new Error(r.out);
-      } else if (item.kind === "worktree") {
-        // A worktree whose folder is gone has nothing to lose. Never `git worktree prune`: it drops every prunable
-        // entry of the repository, the not-APM ones too.
-        const v = item.prunable ? { ok: true } : safeToRemove(git, item.path, mergedHeads(item.branch));
-        if (!v.ok && !force) {
-          keep(item, v.reason);
-          continue;
-        }
-        git(config.root, "worktree", "remove", ...(force ? ["--force"] : []), item.path);
-      } else if (item.kind === "branch") {
-        const v = safeToRemove(git, config.root, mergedHeads(item.branch), { rev: `refs/heads/${item.branch}`, worktree: false });
-        if (!v.ok && !force) {
-          keep(item, v.reason);
-          continue;
-        }
-        git(config.root, "branch", "-D", item.branch);
-      } else if (item.kind === "folder" || item.kind === "request") {
-        // Only a folder directly inside a root APM owns, and never one git still lists as a worktree.
-        const p = real(item.path);
-        if (!roots.some((r) => path.dirname(p) === r)) {
-          keep(item, "it is outside APM's folders");
-          continue;
-        }
-        if (fs.existsSync(path.join(p, ".git"))) {
-          keep(item, "git still lists it as a worktree");
-          continue;
-        }
-        fs.rmSync(p, { recursive: true, force: true });
-      } else if (item.kind === "project") {
-        if (fs.existsSync(item.path)) {
-          keep(item, "its folder still exists");
-          continue;
-        }
-        const r = run("paseo", ["project", "delete", item.projectId]);
-        if (!r.ok) throw new Error(r.out);
+      const why = removers[item.kind]?.(item);
+      if (why) {
+        keep(item, why);
+        continue;
       }
       removed.push(item);
     } catch (e) {
