@@ -60,7 +60,7 @@ const DEFAULTS = {
   designSkills: { primary: "", secondary: [] },
   docSkills: {},
   selfReview: { enabled: false },
-  schedule: { jobs: [], intervalMinutes: 10 },
+  schedule: { jobs: [], intervalMinutes: 10, reloadStalledPlugin: true },
   review: { providers: [], maxReviewers: 2, domains: DEFAULT_DOMAINS, criticalPaths: DEFAULT_CRITICAL_PATHS },
   approveCommand: "/approve",
   report: { language: "en" },

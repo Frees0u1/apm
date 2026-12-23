@@ -9,6 +9,7 @@ import { useRpc, useSubscription } from "@getpaseo/plugin/client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { lineAt, lineChanged, lineEvents } from "../shared/contracts";
+import { sameName } from "../shared/helpers.mjs";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useAct } from "./act";
 import { useMe, useRepoEngineSnapshot } from "./Apm";
@@ -145,7 +146,7 @@ function FullFlow({ repo, openAgent, full, onFull, modeSwitch }: { repo: string;
   const clockNow = useNow(5000);
   const hook = useWebhookStatus().data;
   // The live marker stays off (null) until the status is read, and when it cannot be read.
-  const live = hook ? hook.listening && hook.repos.some((r) => r.repo.toLowerCase() === repo.toLowerCase()) : null;
+  const live = hook ? hook.listening && hook.repos.some((r) => sameName(r.repo, repo)) : null;
   const { status: sStatus, inbox: sInbox, runs: sRuns, queued: sQueued, runtime: sRuntime } = snap;
   // The snapshot object is new on each render; its feeds change only on an event, so the line is rebuilt on those and on the clock.
   const shown = useMemo(

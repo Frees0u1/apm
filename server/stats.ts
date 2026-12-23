@@ -12,6 +12,7 @@ import { promisify } from "node:util";
 import type { PaseoApi } from "@getpaseo/client";
 import { deliveryStatsSchema, permissionStatsSchema, prRuns, STATS_FIRST, supervisorDaySchema, type SupervisorDay, type DeliveryStats, type PermissionStats, statsView, type AgentStats, type StatsRun, type StatsWindow } from "../shared/stats.ts";
 import type { Settings } from "../shared/contracts.ts";
+import { sameName } from "../shared/helpers.mjs";
 import { ignore } from "../shared/ignore.mjs";
 import { registryPath, stateBase } from "./apm-paths.mjs";
 import { readTextOrNull } from "./read-text.ts";
@@ -45,7 +46,6 @@ type SupervisorResult = { status: "ok"; computedAt: string; day: SupervisorDay }
 export const STATS_TTL = 2 * 60_000;
 export const SUPERVISOR_TTL = 60_000;
 const TITLE_TTL = 60 * 60_000;
-const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 // Entries kept at most per cache: well above normal use (a few checkouts and windows, a few hundred shown titles).
 const READS_MAX = 64;
@@ -90,14 +90,14 @@ export function createStats(deps: StatsDeps) {
 
   async function resolve(api: Api, repo: string, refresh: boolean): Promise<Found> {
     const { statsCheckouts } = await deps.settings();
-    const set = Object.entries(statsCheckouts).find(([r, p]) => same(r, repo) && p.trim())?.[1].trim();
+    const set = Object.entries(statsCheckouts).find(([r, p]) => sameName(r, repo) && p.trim())?.[1].trim();
     if (set) return { path: (await deps.primaryOf(set).catch((e) => { ignore("primary of the set checkout unreadable; the set path is used as given", e); return null; })) ?? set, source: "settings" };
     // The registry names the primary checkout; it counts only while that directory is still a checkout of the repository.
     const listed = (await deps.registry().catch((e): Record<string, string> => { ignore("checkout registry unreadable; it names no checkout", e); return {}; }))[repo.toLowerCase()];
     if (listed) {
       const primary = await deps.primaryOf(listed).catch((e) => { ignore("primary of the registry checkout unreadable; the entry is skipped", e); return null; });
       const remote = primary ? await deps.remoteOf(primary).catch((e) => { ignore("remote of the registry checkout unreadable; the entry is skipped", e); return null; }) : null;
-      if (primary && remote && same(remote, repo)) return { path: primary, source: "registry" };
+      if (primary && remote && sameName(remote, repo)) return { path: primary, source: "registry" };
     }
     const path = (await discover(api, refresh)).get(repo.toLowerCase());
     return path ? { path, source: "workspace" } : null;
@@ -260,7 +260,7 @@ export function createStats(deps: StatsDeps) {
         if (!path) return;
         if (!isAbsolute(path)) return void (errors[repo] = "Use an absolute path");
         const remote = await deps.remoteOf(path).catch((e) => { ignore("remote of the given path unreadable; it is reported as not a checkout", e); return null; });
-        if (!remote || !same(remote, repo)) errors[repo] = `Not a checkout of ${repo}`;
+        if (!remote || !sameName(remote, repo)) errors[repo] = `Not a checkout of ${repo}`;
       }));
       return { errors };
     },

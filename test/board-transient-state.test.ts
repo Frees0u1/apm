@@ -32,6 +32,13 @@ test("dialogs mount a keyed or conditional body instead of resetting state while
   assert.doesNotMatch(src("Requests.tsx"), /const \[wasOpen, setWasOpen\]/);
 });
 
+// A set during render always renders again, also with the same value: an unguarded one loops until React gives up.
+test("the Tasks board closes its sheets on the preview only while one is open", () => {
+  const board = src("TaskBoard.tsx");
+  assert.match(board, /if \(mustCloseSheets\(readOnly, pickingKey, detail, blocking\)\) \{ setPicking\(null\); setDetail\(null\); setBlocking\(null\); \}/);
+  assert.doesNotMatch(board, /if \(readOnly\) \{ setPicking/);
+});
+
 test("request guard: only the newest answer counts, and nothing counts after cancel", () => {
   const g = createRequestGuard();
   const a = g.begin();

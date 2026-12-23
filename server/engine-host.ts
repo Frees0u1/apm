@@ -11,6 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { ignore } from "../shared/ignore.mjs";
+import { sameName } from "../shared/helpers.mjs";
 import { skillsDriftTexts } from "../shared/skills-drift.mjs";
 import { INSTALL_IN_PROGRESS_EXIT, INSTALL_IN_PROGRESS_MARKER } from "../shared/install-marker.mjs";
 import { locateCli, locateEngineCli, moduleDir } from "./stats.ts";
@@ -281,7 +282,7 @@ export function createEngineHost(deps: EngineHostDeps) {
     // one repository inside the window share one broker pass; one arriving during a pass runs another right after.
     // Without a `broker` dependency (or a checkout) it falls back to an early tick.
     brokerNow(repo: string) {
-      const r = [...repos.values()].find((x) => x.repo.toLowerCase() === repo.toLowerCase());
+      const r = [...repos.values()].find((x) => sameName(x.repo, repo));
       if (!r || stopped) return;
       if (!deps.broker || !r.checkout) return this.nudge(repo);
       const b = brokering.get(r.repo) ?? { timer: null, again: false, running: false };

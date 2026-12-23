@@ -1,6 +1,7 @@
 import YAML from "yaml";
 import type { Format, FormatSection } from "../shared/contracts.ts";
 import { ignore } from "../shared/ignore.mjs";
+import { sameName } from "../shared/helpers.mjs";
 import { gh } from "./gh.ts";
 import { ttlCache } from "./ttl-cache.ts";
 
@@ -111,7 +112,7 @@ export async function fetchFormats(repo: string, run: Fetch = (a) => gh(a)): Pro
   for (const f of files) {
     const text = await run(["api", `repos/${repo}/contents/.github/ISSUE_TEMPLATE/${f.name}`, "-H", "Accept: application/vnd.github.raw+json"]);
     const form = parseForm(text, f.name);
-    if (form && !formats.some((x) => x.name.toLowerCase() === form.name.toLowerCase())) formats.push(form);
+    if (form && !formats.some((x) => sameName(x.name, form.name))) formats.push(form);
     else if (!form) bad.push(f.name);
   }
   const error = bad.length ? `Not usable as issue forms: ${bad.join(", ")}` : null;
@@ -121,6 +122,8 @@ export async function fetchFormats(repo: string, run: Fetch = (a) => gh(a)): Pro
 const TTL_MS = 60_000;
 const cache = ttlCache<RepoFormats>({ ttl: TTL_MS, max: 64 });
 export const clearFormatCache = () => cache.clear();
+// A repository left the settings: its formats go.
+export const forgetFormats = (repo: string) => { cache.delete(repo); };
 // Cached with the rest of the workflow: one minute.
 export function repoFormats(repo: string): Promise<RepoFormats> {
   return cache(repo, false, () => fetchFormats(repo));

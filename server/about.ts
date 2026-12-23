@@ -6,6 +6,7 @@ import {
   GH_SIGNED_OUT, liveUpdatesState, settingsSchema,
   type AboutGroup, type AboutRow, type AboutView, type RepoWorkflow, type Settings,
 } from "../shared/contracts.ts";
+import { sameName } from "../shared/helpers.mjs";
 import { privateContent } from "./github-privacy.mjs";
 import type { WebhookStatus } from "./webhook.ts";
 
@@ -110,8 +111,8 @@ export async function buildAbout(deps: AboutDeps, opts: Home = {}): Promise<Abou
     const { repos } = await settings;
     const [found, flows] = await Promise.all([deps.checkouts(), deps.workflows(repos)]);
     return repos.flatMap((repo) => {
-      const c = found.find((x) => x.repo.toLowerCase() === repo.toLowerCase());
-      const w = flows.find((x) => x.repo.toLowerCase() === repo.toLowerCase());
+      const c = found.find((x) => sameName(x.repo, repo));
+      const w = flows.find((x) => sameName(x.repo, repo));
       const via = c?.source === "settings" ? "user" : c?.source ? "detected" : null;
       return [
         row({
