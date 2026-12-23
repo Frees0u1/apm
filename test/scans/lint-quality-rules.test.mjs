@@ -8,7 +8,7 @@ import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { ESLint } from "eslint";
 
-const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const eslint = new ESLint({ cwd: repo });
 const hits = async (code, file, ruleId) => {
   const [result] = await eslint.lintText(code, { filePath: path.join(repo, file) });

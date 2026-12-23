@@ -7,11 +7,11 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { ESLint } from "eslint";
 import tseslint from "typescript-eslint";
-import { isDisableDirective, needsReason } from "../eslint/rules/disable-needs-reason.mjs";
+import { isDisableDirective, needsReason } from "../../eslint/rules/disable-needs-reason.mjs";
 
 const tsParser = tseslint.parser;
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const eslint = new ESLint({ cwd: root });
 
 // Spelled in two parts so this file holds no directive of its own.
@@ -126,6 +126,6 @@ test(`tracked sources hold at most ${BASELINE} ${DISABLE} directives`, () => {
   }
   assert.ok(
     count <= BASELINE,
-    `${count} ${DISABLE} directives, baseline ${BASELINE}: remove the new ones (lower BASELINE in test/lint-ratchet.test.mjs when you remove old ones)`,
+    `${count} ${DISABLE} directives, baseline ${BASELINE}: remove the new ones (lower BASELINE in test/scans/lint-ratchet.test.mjs when you remove old ones)`,
   );
 });

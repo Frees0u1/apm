@@ -15,7 +15,8 @@ permissions:
   issues: read
 
 jobs:
-  check:
+  # Typecheck, ESLint and the static scans of the whole repository (test/scans). The test shards below run beside it.
+  lint:
     if: github.event_name != 'schedule'
     timeout-minutes: 15
     runs-on: ubuntu-latest
@@ -38,8 +39,45 @@ jobs:
         run: npm audit --omit=dev --audit-level=moderate
       - run: npm run typecheck
       - run: npm run lint
-      - run: npm test
+      - run: npm run test:scans
       - run: npm run lint:skills
+
+  # The test files outside test/scans, split by file over the shards: together the shards run each file one time.
+  # The command is the one of `npm test` without the scans and with --test-shard.
+  test:
+    if: github.event_name != 'schedule'
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Tests, shard ${{ matrix.shard }} of 4
+        run: node --experimental-strip-types --import ./test/setup.mjs --test --test-timeout=120000 --test-shard=${{ matrix.shard }}/4 test/*.test.ts test/*.test.mjs
+
+  # One result for the lint job and every test shard, under the name the branch rules require.
+  check:
+    if: always() && github.event_name != 'schedule'
+    needs: [lint, test]
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    steps:
+      - name: The lint job and every test shard passed
+        env:
+          LINT: ${{ needs.lint.result }}
+          TEST: ${{ needs.test.result }}
+        run: |
+          echo "lint: $LINT, test: $TEST"
+          [ "$LINT" = success ] && [ "$TEST" = success ]
 
   git-install:
     if: github.event_name != 'schedule'

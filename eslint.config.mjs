@@ -53,7 +53,7 @@ const apm = {
 
 // File-size ratchet: no source file is longer than MAX_LINES. The files that were over it when the rule landed are
 // pinned at their length here. A pin may only be lowered, in the same change that shrinks the file; delete the entry
-// once the file is under MAX_LINES. test/lint-rules.test.mjs fails on a pin above the file's real length.
+// once the file is under MAX_LINES. test/scans/lint-rules.test.mjs fails on a pin above the file's real length.
 export const MAX_LINES = 1000;
 export const MAX_LINES_PINS = {
   "bin/cli.mjs": 1565,
