@@ -351,3 +351,11 @@ test("main parses the options, prints the file names and refuses a missing windo
   assert.equal(bad.complete, false);
   assert.match(out, /incomplete \(budget:maxOutputBytes\)/);
 });
+
+test("AC-5: summary.md shows the quality cohort as the number in report.json", async () => {
+  await gen();
+  const report = JSON.parse(read("report.json"));
+  const cohort = result(report, "quality").cohort;
+  assert.equal(typeof cohort, "number");
+  assert.match(read("summary.md"), new RegExp(`^- cohort: ${cohort}$`, "m"));
+});
