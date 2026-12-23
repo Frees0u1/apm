@@ -330,81 +330,79 @@ export function validateValue(value, n = SCHEMA, at = []) {
     return r.errors.length === 0;
   };
   if (value === undefined) return { errors, warnings };
-  switch (n.t) {
-    case "any":
-      break;
-    case "null":
-      if (value !== null) errors.push(`${where}: must be null`);
-      break;
-    case "string":
-      if (typeof value !== "string") errors.push(`${where}: ${typeName(n)}, not ${JSON.stringify(value)}`);
-      else if (n.min && value.length < n.min) errors.push(`${where}: must not be empty`);
-      else if (n.pattern && !new RegExp(n.pattern).test(value)) errors.push(`${where}: "${value}" does not match ${n.pattern}`);
-      break;
-    case "boolean":
-      if (typeof value !== "boolean") errors.push(`${where}: true or false`);
-      break;
-    case "integer":
-    case "number": {
-      const ok = typeof value === "number" && Number.isFinite(value) && (n.t === "number" || Number.isInteger(value));
-      if (!ok) errors.push(`${where}: ${typeName(n)}`);
-      else if (n.min !== undefined && (n.exclusiveMin ? value <= n.min : value < n.min)) errors.push(`${where}: at least ${n.exclusiveMin ? `more than ${n.min}` : n.min}`);
-      else if (n.max !== undefined && value > n.max) errors.push(`${where}: at most ${n.max}`);
-      break;
-    }
-    case "enum":
-      if (!n.values.includes(value)) errors.push(`${where}: ${typeName(n)}, not ${JSON.stringify(value)}`);
-      break;
-    case "list":
-      if (!Array.isArray(value)) errors.push(`${where}: ${typeName(n)}`);
-      else {
-        if (n.min && value.length < n.min) errors.push(`${where}: at least ${n.min} item(s)`);
-        if (n.max !== undefined && value.length > n.max) errors.push(`${where}: at most ${n.max} item(s)`);
-        value.forEach((v, i) => check(v, n.items, [...at.slice(0, -1), `${at.at(-1) ?? ""}[${i}]`]));
-      }
-      break;
-    case "object":
-      if (!isObj(value)) errors.push(`${where}: ${typeName(n)}`);
-      else {
-        for (const k of n.required || []) if (value[k] === undefined) errors.push(`${joinKey([...at, k])}: required`);
-        for (const [k, v] of Object.entries(value)) {
-          if (n.fields[k]) check(v, n.fields[k], [...at, k]);
-          else if (n.removed?.includes(k) && STALE_KEYS[joinKey([...at, k])]) errors.push(STALE_KEYS[joinKey([...at, k])]);
-          else if (!n.open) {
-            const s = suggest(k, Object.keys(n.fields));
-            warnings.push(`${joinKey([...at, k])}: unknown key${s ? ` (did you mean ${joinKey([...at, s])}?)` : ""}`);
-          }
-        }
-      }
-      break;
-    case "map":
-      if (!isObj(value)) errors.push(`${where}: ${typeName(n)}`);
-      else
-        for (const [k, v] of Object.entries(value)) {
-          if (n.keys && !n.keys.includes(k)) {
-            const s = suggest(k, n.keys);
-            errors.push(`${joinKey([...at, k])}: "${k}" is not one of ${n.keys.join(", ")}${s ? ` (did you mean ${s}?)` : ""}`);
-          }
-          if (n.keyPattern && !new RegExp(n.keyPattern).test(k)) errors.push(`${joinKey([...at, k])}: the name "${k}" must match ${n.keyPattern}`);
-          check(v, n.values, [...at, k]);
-        }
-      break;
-    case "union": {
-      const tries = n.variants.map((vn) => validateValue(value, vn, at));
-      const ok = tries.find((r) => !r.errors.length);
-      if (ok) warnings.push(...ok.warnings);
-      else {
-        const shaped = tries.find((r, i) => sameShape(value, n.variants[i]));
-        if (shaped) {
-          errors.push(...shaped.errors);
-          warnings.push(...shaped.warnings);
-        } else errors.push(`${where}: ${typeName(n)}`);
-      }
-      break;
-    }
-  }
+  CHECKS[n.t]?.(value, n, { errors, warnings, where, at, check });
   return { errors, warnings };
 }
+
+// The check of each node tag: (value, node, { errors, warnings, where, at, check }). It pushes what it finds; `check`
+// checks a child value and says whether it passed. A tag with no handler checks nothing.
+const checkString = (value, n, { errors, where }) => {
+  if (typeof value !== "string") errors.push(`${where}: ${typeName(n)}, not ${JSON.stringify(value)}`);
+  else if (n.min && value.length < n.min) errors.push(`${where}: must not be empty`);
+  else if (n.pattern && !new RegExp(n.pattern).test(value)) errors.push(`${where}: "${value}" does not match ${n.pattern}`);
+};
+const checkNumber = (value, n, { errors, where }) => {
+  const ok = typeof value === "number" && Number.isFinite(value) && (n.t === "number" || Number.isInteger(value));
+  if (!ok) errors.push(`${where}: ${typeName(n)}`);
+  else if (n.min !== undefined && (n.exclusiveMin ? value <= n.min : value < n.min)) errors.push(`${where}: at least ${n.exclusiveMin ? `more than ${n.min}` : n.min}`);
+  else if (n.max !== undefined && value > n.max) errors.push(`${where}: at most ${n.max}`);
+};
+const checkList = (value, n, { errors, where, at, check }) => {
+  if (!Array.isArray(value)) return errors.push(`${where}: ${typeName(n)}`);
+  if (n.min && value.length < n.min) errors.push(`${where}: at least ${n.min} item(s)`);
+  if (n.max !== undefined && value.length > n.max) errors.push(`${where}: at most ${n.max} item(s)`);
+  value.forEach((v, i) => check(v, n.items, [...at.slice(0, -1), `${at.at(-1) ?? ""}[${i}]`]));
+};
+const checkObject = (value, n, { errors, warnings, where, at, check }) => {
+  if (!isObj(value)) return errors.push(`${where}: ${typeName(n)}`);
+  for (const k of n.required || []) if (value[k] === undefined) errors.push(`${joinKey([...at, k])}: required`);
+  for (const [k, v] of Object.entries(value)) {
+    if (n.fields[k]) check(v, n.fields[k], [...at, k]);
+    else if (n.removed?.includes(k) && STALE_KEYS[joinKey([...at, k])]) errors.push(STALE_KEYS[joinKey([...at, k])]);
+    else if (!n.open) {
+      const s = suggest(k, Object.keys(n.fields));
+      warnings.push(`${joinKey([...at, k])}: unknown key${s ? ` (did you mean ${joinKey([...at, s])}?)` : ""}`);
+    }
+  }
+};
+const checkMap = (value, n, { errors, where, at, check }) => {
+  if (!isObj(value)) return errors.push(`${where}: ${typeName(n)}`);
+  for (const [k, v] of Object.entries(value)) {
+    if (n.keys && !n.keys.includes(k)) {
+      const s = suggest(k, n.keys);
+      errors.push(`${joinKey([...at, k])}: "${k}" is not one of ${n.keys.join(", ")}${s ? ` (did you mean ${s}?)` : ""}`);
+    }
+    if (n.keyPattern && !new RegExp(n.keyPattern).test(k)) errors.push(`${joinKey([...at, k])}: the name "${k}" must match ${n.keyPattern}`);
+    check(v, n.values, [...at, k]);
+  }
+};
+const checkUnion = (value, n, { errors, warnings, where, at }) => {
+  const tries = n.variants.map((vn) => validateValue(value, vn, at));
+  const ok = tries.find((r) => !r.errors.length);
+  if (ok) return warnings.push(...ok.warnings);
+  const shaped = tries.find((r, i) => sameShape(value, n.variants[i]));
+  if (!shaped) return errors.push(`${where}: ${typeName(n)}`);
+  errors.push(...shaped.errors);
+  warnings.push(...shaped.warnings);
+};
+const CHECKS = {
+  null: (value, n, { errors, where }) => {
+    if (value !== null) errors.push(`${where}: must be null`);
+  },
+  string: checkString,
+  boolean: (value, n, { errors, where }) => {
+    if (typeof value !== "boolean") errors.push(`${where}: true or false`);
+  },
+  integer: checkNumber,
+  number: checkNumber,
+  enum: (value, n, { errors, where }) => {
+    if (!n.values.includes(value)) errors.push(`${where}: ${typeName(n)}, not ${JSON.stringify(value)}`);
+  },
+  list: checkList,
+  object: checkObject,
+  map: checkMap,
+  union: checkUnion,
+};
 const sameShape = (v, n) => (n.t === "object" || n.t === "map" ? isObj(v) : n.t === "list" ? Array.isArray(v) : n.t === "string" ? typeof v === "string" : false);
 
 // Keys present in a layer whose scope does not belong there: repository facts in a profile, for example.
@@ -500,44 +498,32 @@ export function toJsonSchema(n = SCHEMA, top = true) {
   const meta = {};
   if (n.doc) meta.description = n.doc;
   if (n.default !== undefined) meta.default = n.default;
-  let out;
-  switch (n.t) {
-    case "any":
-      out = {};
-      break;
-    case "null":
-      out = { type: "null" };
-      break;
-    case "string":
-      out = { type: "string", ...(n.min ? { minLength: n.min } : {}), ...(n.pattern ? { pattern: n.pattern } : {}) };
-      break;
-    case "boolean":
-      out = { type: "boolean" };
-      break;
-    case "integer":
-    case "number":
-      out = { type: n.t, ...(n.min !== undefined ? (n.exclusiveMin ? { exclusiveMinimum: n.min } : { minimum: n.min }) : {}), ...(n.max !== undefined ? { maximum: n.max } : {}) };
-      break;
-    case "enum":
-      out = { enum: n.values };
-      break;
-    case "list":
-      out = { type: "array", items: toJsonSchema(n.items, false), ...(n.min ? { minItems: n.min } : {}), ...(n.max !== undefined ? { maxItems: n.max } : {}) };
-      break;
-    case "object":
-      out = { type: "object", properties: Object.fromEntries(Object.entries(n.fields).map(([k, f]) => [k, toJsonSchema(f, false)])), ...(n.required ? { required: n.required } : {}) };
-      break;
-    case "map":
-      out = { type: "object", additionalProperties: toJsonSchema(n.values, false), ...(n.keys ? { propertyNames: { enum: n.keys } } : n.keyPattern ? { propertyNames: { pattern: n.keyPattern } } : {}) };
-      break;
-    case "union":
-      out = { anyOf: n.variants.map((v) => toJsonSchema(v, false)) };
-      break;
-  }
+  const out = JSON_SCHEMAS[n.t]?.(n);
   if (n.scope) out["x-apm-scope"] = n.scope;
   const res = { ...out, ...meta };
   return top ? { $schema: "https://json-schema.org/draft/2020-12/schema", $id: "https://github.com/Frees0u1/apm/workflow/spec/config.schema.json", title: "APM configuration (one layer)", ...res } : res;
 }
+
+// The JSON Schema of each node tag (the children go through `toJsonSchema`).
+const lowerBound = (n) => (n.exclusiveMin ? { exclusiveMinimum: n.min } : { minimum: n.min });
+const numberSchema = (n) => ({ type: n.t, ...(n.min !== undefined ? lowerBound(n) : {}), ...(n.max !== undefined ? { maximum: n.max } : {}) });
+const propertyNames = (n) => {
+  if (n.keys) return { propertyNames: { enum: n.keys } };
+  return n.keyPattern ? { propertyNames: { pattern: n.keyPattern } } : {};
+};
+const JSON_SCHEMAS = {
+  any: () => ({}),
+  null: () => ({ type: "null" }),
+  string: (n) => ({ type: "string", ...(n.min ? { minLength: n.min } : {}), ...(n.pattern ? { pattern: n.pattern } : {}) }),
+  boolean: () => ({ type: "boolean" }),
+  integer: numberSchema,
+  number: numberSchema,
+  enum: (n) => ({ enum: n.values }),
+  list: (n) => ({ type: "array", items: toJsonSchema(n.items, false), ...(n.min ? { minItems: n.min } : {}), ...(n.max !== undefined ? { maxItems: n.max } : {}) }),
+  object: (n) => ({ type: "object", properties: Object.fromEntries(Object.entries(n.fields).map(([k, f]) => [k, toJsonSchema(f, false)])), ...(n.required ? { required: n.required } : {}) }),
+  map: (n) => ({ type: "object", additionalProperties: toJsonSchema(n.values, false), ...propertyNames(n) }),
+  union: (n) => ({ anyOf: n.variants.map((v) => toJsonSchema(v, false)) }),
+};
 
 // Snapshot of a live run cancelled by a hard off (`pause --now`), kept on the pause entry so `resume` can requeue it.
 export const STOPPED_RUN = obj({
