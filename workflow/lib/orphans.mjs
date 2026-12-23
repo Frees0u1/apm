@@ -298,7 +298,7 @@ export function mergeKeptOrphans(orphans, kept) {
   return { orphans: merged, unmatchedKept };
 }
 
-// One line per item: what, where or which id, and size and age.
+// The first words of an item's line, per kind; a kind with no entry is a checkout folder.
 const ORPHAN_LABELS = {
   agent: (o) => `agent ${o.agentId}`,
   branch: (o) => `branch ${o.branch}`,
@@ -308,6 +308,7 @@ const ORPHAN_LABELS = {
   request: (o) => `request folder ${o.path}`,
 };
 
+// One line per item: what, where or which id, and size and age.
 export function describeOrphan(o) {
   const what = Object.hasOwn(ORPHAN_LABELS, o.kind) ? ORPHAN_LABELS[o.kind](o) : `checkout folder ${o.path}`;
   const path_ = o.path && (o.kind === "workspace" || o.kind === "project") ? ` ${o.path}` : "";
