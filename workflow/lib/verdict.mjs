@@ -2,6 +2,7 @@
 // PR's current head, or neither. The verifier stays read-only; the workflow sets the label from its trusted report.
 import { groupOf } from "./config.mjs";
 import { VERDICT_LABELS } from "./protocol.mjs";
+import { firstLine } from "../../shared/helpers.mjs";
 import { extractReport, trustedReport } from "./report.mjs";
 
 export { VERDICT_LABELS };
@@ -103,7 +104,7 @@ export function sweepVerdicts(gh, config) {
     try {
       return { pr, result: syncVerdict(gh, config, pr) };
     } catch (e) {
-      return { pr, error: String(e.stderr || e.message || "gh failed").trim().split("\n")[0] };
+      return { pr, error: firstLine(e.stderr || e.message || "gh failed") };
     }
   });
 }

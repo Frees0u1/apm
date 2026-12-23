@@ -24,6 +24,7 @@
 //   4. archives the agent when the role's policy says so (ARCHIVE), and then removes its outbox folder.
 // The engine then records `published`. Every GitHub write goes through the injected gh layer (github.mjs shape:
 // issueItems, comment, json, gh, list); tests pass a fake.
+import { firstLine } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { pausedWork } from "../config/runtime.mjs";
 import { makeGh } from "../github.mjs";
@@ -122,7 +123,7 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
             const v = syncVerdict(g, config, pr);
             out.verdict = v ? v.label : null;
           } catch (e) {
-            out.verdictError = String(e?.stderr || e?.message || e).trim().split("\n")[0];
+            out.verdictError = firstLine(e?.stderr || e?.message || e);
           }
         }
       }
@@ -175,7 +176,7 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
               syncVerdict(g, config, pr);
             }
           } catch (e) {
-            out.stateError = String(e?.stderr || e?.message || e).trim().split("\n")[0];
+            out.stateError = firstLine(e?.stderr || e?.message || e);
           }
         }
         if (planned && issue) {
@@ -209,7 +210,7 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
           } catch (e) {
             // A failed split must be published again (the step retries; every part is idempotent): it leaves publish.
             if (splitting) throw e;
-            out.stateError = String(e?.stderr || e?.message || e).trim().split("\n")[0];
+            out.stateError = firstLine(e?.stderr || e?.message || e);
           }
         }
         if (run.role === "verifier" && pr) {
@@ -217,7 +218,7 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
             const v = syncVerdict(g, config, pr);
             out.verdict = v ? v.label : null;
           } catch (e) {
-            out.verdictError = String(e?.stderr || e?.message || e).trim().split("\n")[0];
+            out.verdictError = firstLine(e?.stderr || e?.message || e);
           }
         }
       }
@@ -231,7 +232,7 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
         out.archived = true;
         removeOutbox(run);
       } catch (e) {
-        out.archiveError = String(e?.message || e).split("\n")[0];
+        out.archiveError = firstLine(e);
       }
     }
     return out;
@@ -292,7 +293,7 @@ export async function publish(engine, runs) {
         out.push({ run: r.run, to: "published", target: res.target ?? null });
       }
     } catch (e) {
-      const error = String(e?.message || e).split("\n")[0];
+      const error = firstLine(e);
       const failures = (r.delivery?.publishFailures ?? 0) + 1;
       if (isPrivacyRefusalError(error)) {
         if (await bouncePrivacyRefusal(engine, r, error, failures, now)) {

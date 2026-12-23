@@ -21,6 +21,7 @@ import { acceptsOutputSchema, BYPASS_MODES, hasObservableSkills, paseoModeAlias,
 import { realPath } from "../../paths.mjs";
 import { toPaseo } from "../models.mjs";
 import { isTransportError } from "../../../../shared/transport.mjs";
+import { firstLine } from "../../../../shared/helpers.mjs";
 import { ignore } from "../../../../shared/ignore.mjs";
 
 export const PASEO_KIND = "paseo";
@@ -336,8 +337,8 @@ export function paseoBackend(initialApi, { client: initialClient = null, reconne
         return await read();
       } catch (e) {
         if (typeof reconnect !== "function" || !isTransportError(e) || tries >= RECONNECT_BACKOFF_MS.length) throw e;
-        log(`paseo: ${String(e?.message ?? e).split("\n")[0]}; reconnecting (try ${tries + 1} of ${RECONNECT_BACKOFF_MS.length})`);
-        await swap(seen, RECONNECT_BACKOFF_MS[tries]).catch((err) => log(`paseo: reconnect failed: ${String(err?.message ?? err).split("\n")[0]}`));
+        log(`paseo: ${firstLine(e)}; reconnecting (try ${tries + 1} of ${RECONNECT_BACKOFF_MS.length})`);
+        await swap(seen, RECONNECT_BACKOFF_MS[tries]).catch((err) => log(`paseo: reconnect failed: ${firstLine(err)}`));
       }
     }
   }

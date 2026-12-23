@@ -20,6 +20,7 @@
 // watch.json { v: 1, at, digest, facts: [{ key, kind, issue, pr, text, since }] }. `digest` changes only when the set of
 // facts changes, so the supervisor's 30-minute check wakes it only when something is new (supervisor-agent.mjs).
 import crypto from "node:crypto";
+import { shortSha } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { openDecisions } from "./decisions.mjs";
 import { listBindings } from "./implementers.mjs";
@@ -178,7 +179,7 @@ const designWaitFacts = (w, bindings) => {
 
 const conflictFact = (w, p, held) => {
   if (outsideBlock(p, w.snap, w.engine.config, held) !== "conflict") return;
-  w.add({ key: `conflict:${p.number}:${p.headRefOid}`, kind: "conflict", pr: p.number, text: `PR #${p.number} conflicts with the default branch at head ${String(p.headRefOid).slice(0, 7)}; it is outside APM, so nobody syncs it`, since: p.headSeenAt ?? null });
+  w.add({ key: `conflict:${p.number}:${p.headRefOid}`, kind: "conflict", pr: p.number, text: `PR #${p.number} conflicts with the default branch at head ${shortSha(p.headRefOid)}; it is outside APM, so nobody syncs it`, since: p.headSeenAt ?? null });
 };
 
 const ciRedFact = (w, p, bindings) => {
@@ -186,7 +187,7 @@ const ciRedFact = (w, p, bindings) => {
   const b = bindings.find((x) => x.pr === p.number);
   const busy = w.live.some((r) => r.role === "implementer" && (r.ref?.pr === p.number || (b && r.ref?.issue === b.issue))) || (b && (b.turn || b.wait || b.inbox?.length));
   if (busy) return;
-  w.add({ key: `ci-red:${p.number}:${p.headRefOid ?? ""}`, kind: "ci-red", issue: b?.issue ?? null, pr: p.number, text: `checks failed on PR #${p.number}'s head ${String(p.headRefOid ?? "").slice(0, 7)} and no implementer turn is running or queued for it`, since: p.headSeenAt ?? null });
+  w.add({ key: `ci-red:${p.number}:${p.headRefOid ?? ""}`, kind: "ci-red", issue: b?.issue ?? null, pr: p.number, text: `checks failed on PR #${p.number}'s head ${shortSha(p.headRefOid)} and no implementer turn is running or queued for it`, since: p.headSeenAt ?? null });
 };
 
 // The facts that need the GitHub snapshot: idle, design-wait, then conflict and ci-red per PR.

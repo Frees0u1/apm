@@ -31,6 +31,7 @@ import { buildHealth, hardOffTick, pauseSignalsFor } from "./control.mjs";
 import { askTimeouts } from "./asktimeout.mjs";
 import { confineStale, confineWorktree, sharedFolders } from "./confine.mjs";
 import { editSession, readSession } from "../supervisor-session.mjs";
+import { firstLine } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { parseTarget } from "../providers.mjs";
 import { denialsClause, evidenceText } from "./evidence.mjs";
@@ -568,7 +569,7 @@ async function tickOnce(engine) {
   const step = async (name, fn, fallback) => {
     try { return await timed(name, fn); } catch (e) {
       if (e?.code === INCOMPATIBLE_STATE_VERSION) throw e;
-      errors.push({ step: name, error: String(e?.message || e).split("\n")[0] });
+      errors.push({ step: name, error: firstLine(e) });
       return fallback;
     }
   };
@@ -607,7 +608,7 @@ async function tickOnce(engine) {
         errors.push({ step: "snapshot", error: `rate limited until ${until}` });
         snap = readSnapshot(engineState(engine));
       } else {
-        errors.push({ step: "snapshot", error: String(e?.message || e).split("\n")[0] });
+        errors.push({ step: "snapshot", error: firstLine(e) });
       }
     }
   }

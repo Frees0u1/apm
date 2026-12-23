@@ -2,6 +2,7 @@
 // on the one open issue it closes, or approved) and that cannot go on: it conflicts with the default branch, or its
 // checks are red. Nobody is bound to such a branch and the engine never pushes to it, so without this step it sits
 // silent. The engine opens one maintainer-only ask card per (PR, head, cause) (spec: workflow/spec/merge.md).
+import { shortSha } from "../../../shared/helpers.mjs";
 import { hasManualLabel } from "../protocol.mjs";
 import { allDecisions, dismissDecisions, openDecisions, requestDecision } from "./decisions.mjs";
 import { prLink } from "./link.mjs";
@@ -11,7 +12,7 @@ import { ciState } from "./snapshot.mjs";
 import { engineState } from "./state/index.mjs";
 
 const names = (x) => (x?.labels || []).map((l) => (typeof l === "string" ? l : l.name));
-const short = (sha) => String(sha ?? "").slice(0, 12);
+const short = (sha) => shortSha(sha, 12);
 export const OUTSIDE_ROLE = "outside-pr";
 export const outsideKey = (pr, cause) => `ask:outside:pr-${pr.number}@${short(pr.headRefOid)}:${cause}`;
 const isOutsideCard = (d) => d.kind === "ask" && d.context?.role === OUTSIDE_ROLE;
@@ -49,7 +50,7 @@ export function outsideBlockedStep(engine, snap, now = engine.now()) {
     // A refused merge or a verifier's question already asks about this PR; a new card would supersede it.
     if (openDecisions(st).some((d) => d.kind === "ask" && d.target === `pr-${pr.number}` && !isOutsideCard(d))) continue;
     const link = prLink(pr, snap, engine.config);
-    const what = cause === "conflict" ? "has a merge conflict with its base branch" : `has failing checks on head ${short(pr.headRefOid).slice(0, 7)}`;
+    const what = cause === "conflict" ? "has a merge conflict with its base branch" : `has failing checks on head ${shortSha(pr.headRefOid)}`;
     const title = pr.title ? `PR #${pr.number} "${pr.title}"` : `PR #${pr.number}`;
     const { decision, created } = requestDecision(st, {
       kind: "ask", key, target: `pr-${pr.number}`, ref: { issue: link?.via === "closes" ? link.issue : null, pr: pr.number }, maintainerOnly: true,

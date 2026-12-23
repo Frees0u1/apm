@@ -1017,7 +1017,7 @@
   },
   "workflow/lib/engine/delivery.mjs": {
     "complexity": {
-      "count": 8
+      "count": 7
     },
     "no-nested-ternary": {
       "count": 3
@@ -1168,7 +1168,7 @@
   },
   "workflow/lib/engine/quota-waits.mjs": {
     "complexity": {
-      "count": 2
+      "count": 1
     }
   },
   "workflow/lib/engine/quota.mjs": {

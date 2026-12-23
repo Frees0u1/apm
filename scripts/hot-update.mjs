@@ -19,6 +19,7 @@ import { parseArgs } from "node:util";
 import { describeRefresh, refreshRepoBase } from "../workflow/lib/config/repo-base.mjs";
 import { discoverableProviders } from "../workflow/lib/providers.mjs";
 import { treeState } from "./lib/tree-state.mjs";
+import { shortSha } from "../shared/helpers.mjs";
 
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
 const { values } = parseArgs({ options: { pr: { type: "string" }, "dry-run": { type: "boolean" } } });
@@ -83,7 +84,7 @@ if (!dry) {
   if (treeState(git).tracked.length) fail("main is not clean after the update");
 }
 const head = git("rev-parse", dry ? "origin/main" : "HEAD");
-console.log(`main at ${head.slice(0, 7)}`);
+console.log(`main at ${shortSha(head)}`);
 // The primary checkout reads the repository config (the label list, doctor) from the recorded base commit, not from the
 // working tree, so record the commit just fast-forwarded to before any later step reads it.
 if (dry) console.log("$ record origin/main as the base of the repository config");
