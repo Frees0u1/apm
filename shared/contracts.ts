@@ -521,14 +521,18 @@ export const repoWorkflowSchema = z.object({
   workflow: workflowSchema,
 });
 export type RepoWorkflow = z.infer<typeof repoWorkflowSchema>;
-export const repoWorkflows = defineRpc({ name: "apm.workflows", input: z.object({}), output: z.object({ workflows: z.array(repoWorkflowSchema) }) });
+// fresh: every repository's file is read from GitHub again; without it the server's one-minute cache answers.
+export const repoWorkflows = defineRpc({ name: "apm.workflows", input: z.object({ fresh: z.boolean().optional() }), output: z.object({ workflows: z.array(repoWorkflowSchema) }) });
 // states: every repository's state labels in order; repoStates: each repository's own (a repository whose workflow
 // file could not be read is missing); blocked: the blocked label when any repository has one.
 export const boardIssues = defineRpc({
   name: "apm.issues",
   // repo: read only that configured repository; without it, every configured repository.
-  input: z.object({ repo: z.string().optional() }),
+  // fresh: the config is read again from GitHub (a Retry), not taken from the board's config cache.
+  input: z.object({ repo: z.string().optional(), fresh: z.boolean().optional() }),
   output: z.object({
+    // The repositories the answer covers (an answer older than a newly added repository does not).
+    repos: z.array(z.string()).optional(),
     issues: z.array(issueSchema), errors: repoErrors, states: z.array(z.string()),
     repoStates: z.record(z.string(), z.array(z.string())), blocked: z.string().nullable(),
     // Every repository's blocked label, for the column colors when repositories name it differently.
@@ -536,6 +540,19 @@ export const boardIssues = defineRpc({
     // Per repository, the engine's supervisor agent (supervisor-session.json agent, 2.6.1), where a gone agent's avatar leads.
     supervisors: z.array(z.object({ repo: z.string(), agentId: z.string() })).default([]),
   }),
+});
+// A local, read-only preview of one repository's open issues for Tasks: the engine's snapshot cut to cards (no GitHub
+// call; the workflow is the last good one in memory, else the defaults). preview is null for a missing, stale or unusable
+// snapshot. Its cards carry no blocker text, so Tasks shows them without actions until the full list answers.
+const issuePreviewSchema =z.object({
+  at: z.string(), issues: z.array(issueSchema), states: z.array(z.string()), repoStates: z.record(z.string(), z.array(z.string())),
+  blocked: z.string().nullable(), blockedLabels: z.array(z.string()),
+});
+export type IssuePreview = z.infer<typeof issuePreviewSchema>;
+export const boardIssuePreview = defineRpc({
+  name: "apm.issues.preview",
+  input: z.object({ repo: z.string() }),
+  output: z.object({ repo: z.string(), preview: issuePreviewSchema.nullable() }),
 });
 // reason and needed are required when `to` is the blocked label; the server posts the blocker comment before moving.
 export const moveIssue = defineRpc({
@@ -679,7 +696,7 @@ export const requestProviders = defineRpc({
 // Each repository's issue formats, with where they come from, for the Workflow card in Settings.
 export const repoFormats = defineRpc({
   name: "apm.request.formats",
-  input: z.object({}),
+  input: z.object({ fresh: z.boolean().optional() }),
   output: z.object({ formats: z.array(z.object({ repo: z.string(), source: z.enum(["repository", "kit"]), names: z.array(z.string()), error: z.string().nullable() })) }),
 });
 // Live list of requests; each event is the whole list. The server also reconciles when a subscriber arrives.
@@ -723,7 +740,8 @@ export const aboutViewSchema = z.object({
   text: z.string(),
 });
 export type AboutView = z.infer<typeof aboutViewSchema>;
-export const aboutView = defineRpc({ name: "apm.about", input: z.object({}), output: aboutViewSchema });
+// fresh: the workflow and issue-form reads go to GitHub again (About › Refresh), not to the server's one-minute caches.
+export const aboutView = defineRpc({ name: "apm.about", input: z.object({ fresh: z.boolean().optional() }), output: aboutViewSchema });
 
 // A new random signing secret for the webhook (64 lowercase hex characters), made on the server from node:crypto.
 // Nothing is stored: the settings panel puts it in the Secret field and it applies on Save.
