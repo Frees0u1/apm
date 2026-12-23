@@ -279,7 +279,8 @@ export async function brokerSupervisor(engine, found, backend) {
   const seen = lock?.permissions?.agentId === agentId ? { ...lock.permissions.seen } : {};
   // A pending request the agent no longer lists was answered in Paseo itself, or its turn was cancelled: drop it.
   const ids = new Set(requests.map((q) => q.id));
-  const gone = Object.keys(seen).filter((id) => seen[id] === "pending" && !ids.has(id));
+  const gone = listed ? Object.keys(seen).filter((id) => !ids.has(id)) : [];
+  const readSeen = { ...seen };
   if (!requests.length && !gone.length) return found.view.pendingPermissions ?? 0;
   for (const id of gone) delete seen[id];
   // The provider the agent runs on (after a fallback it is not the configured one); unknown reads its requests by every adapter's tool names.
@@ -378,7 +379,9 @@ export async function brokerSupervisor(engine, found, backend) {
     }
     if (listed) {
       for (const id of Object.keys(nextSeen)) {
-        if (nextSeen[id] === "pending" && !ids.has(id)) {
+        // Pending or decided: an id the agent no longer lists is gone for good (Paseo does not list an answered request again).
+        // Only an id that still holds the value this pass read: another pass may have decided it after this list was read.
+        if (!ids.has(id) && readSeen[id] === nextSeen[id]) {
           delete nextSeen[id];
           delete nextAsks[id];
         }
