@@ -224,6 +224,24 @@ When the broker denies a request (`decision === "deny"`), `workflow/lib/denial-s
 When the broker denies the same role the same safe normalized shape at least `permissions.repeatedDenials.threshold` times (default `2`) within `permissions.repeatedDenials.window` (default `"24h"`, `null` disables), `workflow/lib/engine/rule-gaps.mjs` opens one deduplicated maintainer-only `rule-gap` decision card per `(role, shape)` with two options:
 
 - **Allow** (`allow`): re-verifies the derived safe grant pattern (`grantPatternForShape` in `workflow/lib/denial-shape.mjs`) and writes a permission grant via `store.addGrant` for that role and pattern (`<shape> *` for safe single-part command shapes, exact `mcp <server>/<tool>` for MCP tools).
-- **Ignore** (`ignore`): closes the card and suppresses reopening for that `(role, shape)` for the configured window.
+- **Ignore** (`ignore`): closes the card. No new card opens for that `(role, shape)` while the decision record exists. Retention removes the record after `state.keepDays` ([engine.md](engine.md)). To allow the shape later, add a grant with `apm-flow permissions grant`.
+
+Only a denial that no rule chose on purpose counts as a rule gap. The rule label of the denial tells which:
+
+| Rule label | Counts | Why |
+|---|---|---|
+| `policy:<policy>/no-<cap>`, `<cap>` not in `FORBIDDEN_UNLESS_GRANTED` | yes | the role's policy does not give the capability, and the policy does not forbid it outright |
+| `policy:<policy>/no-<cap>`, `<cap>` in `FORBIDDEN_UNLESS_GRANTED` (`write`, `git`, `push`, `gh-write`, `primary`, `test`) | no | the broker forbids the capability for the role on purpose (`workflow/lib/policy.mjs`). For example a verifier `git push`, a reviewer `npm test`, or a supervisor in copilot mode `gh issue comment` |
+| `needs:<kind>/<name>` | yes | no rule and no manifest entry classified the command |
+| `rule:<match>` | no | a kit rule or a configured rule denies the shape on purpose (for example `read-outside`, `heredoc-write outside`, `inline-script outside`, `shell-c`, `echo-exit-code`). Its deny message tells the agent what to do instead |
+| `manifest:<cmd>` | no | the `apm-flow` manifest does not let the role run the command |
+| `invariant:<name>` | no | a Tier 0 invariant |
+| any other label | no | for example `report-question` or `autopilot-unauthorized`. The list is an allowlist: a deny label added later opens no card |
+
+On each tick the engine dismisses an open `rule-gap` card whose `context.rule` does not count, with reason `not-a-gap`. An **Allow** answer on such a card writes no grant: the engine applies it as `rejected-not-a-gap` (`workflow/lib/engine/stalled.mjs`). This also holds for a card that the maintainer answered before the dismissal.
+
+The rule-gap step reads only `permission` events with decision `deny`. Today the broker never denies with a `needs:` label, or with a `policy:` label of a capability that is not forbidden. It gives these labels only to a request that waits for the maintainer. So, today, no denial opens a rule-gap card. When the maintainer denies a waiting request, the engine logs a `permission.answer` event, and the rule-gap step does not read it.
+
+An answered card counts from its answer, also before the engine applies the answer. The answer time is `answer.applied.at`, or `answer.at` when the engine did not apply the answer yet. After an answer other than Ignore, only denials later than the answer time count. `permissions.repeatedDenials.window` sets only the period in which the engine counts the denials.
 
 Tier 0 invariant denials (`tier === 0` or `rule.startsWith("invariant:")`) and non-grantable shapes (`unrecognized command (...)`, `shell redirect`, compound `&&`, `Read`, `Edit`, `Fetch`, `sub_agent`, `question`, `other`, `mcp`, `sh`, `bash`, `zsh`, `sh -c`, `bash -c`, `zsh -c`, `node`, `node -e`, `python`, `python -c`, `python3`, `python3 -c`, `ruby`, `perl`, `sudo`, `su`) never raise a grantable `Allow` card. Permission events record `tier` alongside `rule` and `subject`.
