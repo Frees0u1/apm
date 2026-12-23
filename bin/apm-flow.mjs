@@ -9,5 +9,5 @@ const cli = await import("./cli.mjs").catch(exitOnLoadFailure);
 assertKitIntact();
 await cli.main().catch((e) => {
   console.error(e.message);
-  process.exit(1);
+  process.exit(e.exitCode ?? 1);
 });
