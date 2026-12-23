@@ -193,13 +193,13 @@ Pass a snapshot from `readSnapshot` to `traceCiRecovery(snapshot)`, or run `ciRe
 
 ### Failure ranking
 
-`scripts/eva/failures.mjs` ranks recurring delivery failures from one Eva snapshot. It exports `rankFailures`, `failuresCollector`, `COLLECTOR_ID` and `FAILURES_VERSION`. It is a library and has no command. It runs offline, imports no engine code and makes no network call.
+`scripts/eva/failures.mjs` ranks recurring delivery failures from one Eva snapshot. It exports `rankFailures`, `failuresCollector`, `SUB_CAUSES`, `COLLECTOR_ID` and `FAILURES_VERSION`. It is a library and has no command. It runs offline, imports no engine code and makes no network call.
 
 `rankFailures` reuses `measureQuality`, `measureIntervention`, `extractReviewOutcomes` and `traceCiRecovery` on the same snapshot. It ranks quality failures first, repeated human intervention second and delay third. It requires three distinct issues for a recurring candidate, marks unknown causes and overlapping waits, and compares available supervisor watch signals. [Failure ranking](../workflow/spec/report.md#failure-ranking) gives the candidate shape, ranking rules and budget limits. `test/eva-failures.test.mjs` tests the module.
 
-`scripts/eva/proposals.mjs` selects local repair proposals from ranked failures and repository samples. It exports `selectProposals`, `proposalsCollector`, `proposalKey`, `evidenceFingerprint`, `COLLECTOR_ID`, `PROPOSALS_VERSION`, `PROPOSALS_KIND`, `SLOT_LIMIT`, `TEMPLATES` and `EXCLUSION_REASONS`. It is a library and has no command. It runs offline, publishes nothing, imports no engine code and writes no file.
+`scripts/eva/proposals.mjs` selects local repair proposals from ranked failures and repository samples. It exports `selectProposals`, `proposalsCollector`, `proposalKey`, `evidenceFingerprint`, `groupEvidence`, `COLLECTOR_ID`, `PROPOSALS_VERSION`, `PROPOSALS_KIND`, `SLOT_LIMIT`, `TEMPLATES`, `SUB_TEMPLATES`, `TEMPLATE_TEXT` and `EXCLUSION_REASONS`. It is a library and has no command. It runs offline, publishes nothing, imports no engine code and writes no file.
 
-`selectProposals` keys each candidate by repository, detector, class and target. It removes duplicates, open work and unchanged rejections. It simulates a two-slot `P3` budget with human work first. Each excluded candidate has a reason ID. [Repair proposals](../workflow/spec/report.md#repair-proposals) gives the key, fingerprint, qualification, template and budget rules. `test/eva-proposals.test.mjs` tests the module.
+`selectProposals` keys each candidate by repository, detector, class and target. It removes duplicates, open work and unchanged rejections. It simulates a two-slot `P3` budget with human work first. Each excluded candidate has a reason ID. A failure class with a qualifying sub-cause (`SUB_CAUSES` in `failures.mjs`) gives a `repair` proposal. A class with none gives a `diagnosis` task. `summary.md` shows each selected proposal as plain text from `TEMPLATE_TEXT`, with its affected issues. [Repair proposals](../workflow/spec/report.md#repair-proposals) gives the key, fingerprint, qualification, template and budget rules. `test/eva-proposals.test.mjs` tests the module.
 
 ### Offline report
 
