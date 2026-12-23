@@ -7,7 +7,7 @@ import { jqRead } from "./broker-jq.mjs";
 import { bareAssignment, followPlain, looseSafe, plainLine, unresolved, zshSuffix } from "./broker-vars.mjs";
 import { SPAWN_IN_CODE } from "./broker-local.mjs";
 import { npmRunScript } from "./broker-npm.mjs";
-import { READ_UNSAFE, SORT_WRITE, cdTarget, dataEnv, expands, inScratch, inTree, pathWords, readTarget, readable, sedPrint } from "./broker-paths.mjs";
+import { READ_UNSAFE, SORT_WRITE, cdTarget, dataEnv, expands, findStarts, inScratch, inTree, pathWords, readTarget, readable, sedPrint } from "./broker-paths.mjs";
 import { lookup } from "./manifest.mjs";
 import { fileReads, fileWrites, parseCommand, simples, stripGitGlobals } from "./parse-cmd.mjs";
 import { NPM_ROOT, NPM_VIEW, PASEO_READ, dryRunQuery, isQuery, providerInfoQuery } from "./read-queries.mjs";
@@ -16,7 +16,7 @@ import { isInside } from "./paths.mjs";
 import { dotGlob, expandLoop, inDoubleQuotes } from "./shell-loop.mjs";
 
 // Commands by capability, matched on the whole command line (first words). `find` is not here: -delete and -exec make
-// it a write or an execution.
+// it a write or an execution. Its listing form has a check of its own (byProgram, findStarts).
 // A nested provider CLI (an in-session agent spawn) in command position, with or without a package runner
 // (`npx`, `bunx`, `pnpm dlx`, `yarn dlx`, each with flags such as `-y`) or a path.
 const SPAWN_AGENT = /^(?:(?:npx|bunx|pnpm\s+dlx|yarn\s+dlx)(?:\s+-[^\s]+(?:\s+[^\s]+)?)*\s+)?(?:\S*\/)?(claude|codex|agy|antigravity|opencode|gemini|codebuddy|muse)(?:\s|$)/;
@@ -438,6 +438,10 @@ const awkRead = (words, literal, ctx) => awkReadOf(words, literal, (f) => readab
 function byProgram(words, literal, ctx) {
   if (!words) return undefined;
   if (/^(?:awk|gawk|mawk)$/.test(words[0])) return awkRead(words, literal, ctx) ? { cap: "read" } : null;
+  if (words[0] === "find") {
+    const starts = findStarts(words);
+    return starts && starts.every((s) => readable(s, ctx)) ? { cap: "read" } : null;
+  }
   if (words[0] === "jq") return jqRead(words, literal, (f) => readable(f, ctx)) ? { cap: "read" } : null;
   if (words[0] === "[" || words[0] === "test") return testRead(words, ctx);
   return undefined;
