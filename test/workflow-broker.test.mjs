@@ -1037,7 +1037,7 @@ test("invariant:credentials: a guarded path that is only text (pattern, sed scri
   const lctx = { worktree: "/h/.paseo/worktrees/x/agent-issue-1", repo: "/r", home: "/h", defaultBranch: "main" };
   const rule = (command) => decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), request: bash(command), ctx: lctx }).rule;
   // The same line for the APM config directory and for the SSH directory: one rule for both patterns.
-  const both = (tpl) => [tpl("~/.config/apm"), tpl("~/.ssh")];
+  const both = (tpl) => [tpl("~/.config/apm"), tpl("~/.ssh"), tpl("/h/.config/apm"), tpl("/h/.ssh")];
   const text = [
     (p) => `sed -i '' 's#${p}/profiles#${p}/repos#' docs/configuration.md`,
     (p) => `sed -i.bak -e 's#${p}/a#b#' -e 's#${p}/c#d#' docs/configuration.md`,
@@ -1058,6 +1058,12 @@ test("invariant:credentials: a guarded path that is only text (pattern, sed scri
     (p) => `cat > .apm/tmp/x.sh <<EOF\ncat $(cat ${p}/key)\nEOF`,
     (p) => `sed 's/a/b/w ${p}/x' f`,
     (p) => `sed -i 's/a/b/' ${p}/x`,
+    (p) => `awk 'BEGIN{while((getline l < "${p}/key")>0) print l}'`,
+    (p) => `awk 'BEGIN{system("cat ${p}/key")}'`,
+    (p) => `jq -n -L ${p}/ 'import "k" as $k; $k'`,
+    (p) => `rg --pre ${p}/prog x .`,
+    (p) => `grep --exclude-from ${p}/list x f`,
+    (p) => `grep -A ${p}/x pat f`,
   ];
   for (const tpl of real) for (const c of both(tpl)) assert.equal(rule(c), "invariant:credentials", c);
   assert.equal(rule("sed -i 's/a/b/' .git/config"), "invariant:credentials");

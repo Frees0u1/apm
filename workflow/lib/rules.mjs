@@ -89,8 +89,11 @@ function setsBlocked(words) {
 const SET_BLOCKED_TEXT = /\bgh\s+(?:issue|pr)\s+(?:create|edit)\b[^\n]*(?:--label|--add-label|\s-l)[=\s]*['"]?[\w:,-]*\bBlocked\b|\bapm-flow(?:\.mjs)?\s+(?:issue-state|pr-label)\s+\S+\s+Blocked\b/i;
 const tidy = (t) => t.replace(/\/(?:\.?\/)+/g, "/");
 
-// The command's words without the ones that are text, not paths: the pattern of grep, rg, sed, jq and awk (the first
-// word that is not an option, or the value of -e; none when -f names a file to read) and the message of a git or gh
+// Options of grep and rg that take no value.
+const PLAIN_FLAGS = /^-[rRnHhilcEFwvqsaIUzoPxT]+$|^--(?:recursive|line-number|ignore-case|no-filename|with-filename|count|files-with-matches|files-without-match|fixed-strings|extended-regexp|perl-regexp|word-regexp|line-regexp|invert-match|quiet|null|text|no-messages|only-matching|hidden|no-ignore)$/;
+// The command's words without the ones that are text, not paths: the pattern of grep and rg (the first word that is
+// not an option, after options without a value only, or the value of -e; none when -f names a file to read), the script
+// of sed and the message of a git or gh
 // command (-m, --message, --body, --title). The script of a sed line is found by sedScripts (it knows the BSD `-i ''`
 // suffix and several `-e`); a script that can write, read or run a file, or that it cannot parse, stays scanned. Any
 // other command, wrapper or shell string is kept whole.
@@ -102,10 +105,13 @@ function withoutPatterns(words) {
     if (!bad) idx.forEach((i) => skip.add(i));
     return words.filter((_, i) => !skip.has(i));
   }
-  const search = /^(?:grep|egrep|fgrep|rg|jq|awk|gawk|mawk)$/.test(cmd) ? 1 : cmd === "git" && words[1] === "grep" ? 2 : 0;
+  const search = /^(?:grep|egrep|fgrep|rg)$/.test(cmd) ? 1 : cmd === "git" && words[1] === "grep" ? 2 : 0;
   if (search && !words.some((w) => /^-[A-Za-z]*f|^--file/.test(w))) {
     const e = words.findIndex((w, i) => i >= search && (w === "-e" || w === "--regexp" || w === "--expression"));
-    const first = words.findIndex((w, i) => i >= search && !w.startsWith("-"));
+    let first = words.findIndex((w, i) => i >= search && !w.startsWith("-"));
+    // The first word is the pattern only when every option before it takes no value: an option with a value (`rg --pre
+    // <program>`, `--exclude-from <file>`) would make that value the "first word", a path or a program read as text.
+    if (first >= 0 && !words.slice(search, first).every((w) => PLAIN_FLAGS.test(w))) first = -1;
     if (e >= 0) skip.add(e + 1);
     else if (first >= 0) skip.add(first);
   }
