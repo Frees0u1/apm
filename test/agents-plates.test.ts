@@ -148,6 +148,23 @@ test("booth: quota pause names the provider, usage and resume time", () => {
   assert.match(b.facts[0], /^quota: claude 5h 92% · resumes \d\d:\d\d$/);
 });
 
+test("booth: the chips carry the facts as labels, with the tone for need of action", () => {
+  const holds = [{ id: "h1", kind: "hold", at: at(-9), by: "m" }];
+  const run = booth(status(), holds as never, false, NOW);
+  assert.deepEqual((run.chips ?? []).map((c) => [c.key, c.tone]), [["holds", "warn"], ["live", "warn"], ["tick", "muted"]]);
+  const keys = (run.chips ?? []).map((c) => c.key);
+  assert.equal(new Set(keys).size, keys.length);
+  const quota = booth(status({ providers: [provider({
+    pause: { id: "q", kind: "pause", at: at(-5), by: "engine", reason: "quota: 5h 92%", provider: "claude", until: at(75) },
+    status: { available: false, kind: "threshold", detail: null, pausePercent: 90, resetsAt: at(75) },
+    quota: { error: null, windows: [{ name: "5h", usedPercent: 92, resetsAt: at(75) }] },
+  })] }), [], true, NOW);
+  assert.deepEqual((quota.chips ?? []).slice(0, 2).map((c) => [c.label, c.tone]), [["claude 5h 92%", "warn"], [`Resumes ${(quota.chips ?? [])[1].label.slice(8)}`, "warn"]]);
+  const maintainer = booth(status({ pauses: [pause({ hard: true, until: at(30) })] }), [], null, NOW);
+  assert.ok((maintainer.chips ?? []).some((c) => c.key === "until" && c.tone === "warn"));
+  assert.ok((maintainer.facts[0] ?? "").startsWith("off since"), "the accessible text keeps the full line");
+});
+
 test("booth: facts are tick age, holds and live updates", () => {
   const holds = [{ id: "h1", kind: "hold", at: at(-9), by: "m" }, { id: "h2", kind: "hold", at: at(-9), by: "m", expired: true }, { id: "h3", kind: "hold", at: at(-9), by: "m" }, pause()];
   assert.deepEqual(booth(status({ panel: { health: { lastTick: new Date(NOW - 12_000).toISOString(), error: null } } }), holds as never, true, NOW).facts, ["tick 12 s ago", "2 holds", "live updates on"]);

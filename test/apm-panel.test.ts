@@ -14,6 +14,8 @@ import {
   decisionSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, MERGE_STAGE, MERGE_STAGES, ago, mergeApprover, mergeBadges, mergeEntrySchema, mergeFacts, mergeMeta, mergePanelRows, mergeRowLabel, mergeQueueSchema, mergeStepText, queuedRowsShown, mergeTitle, queueOrder, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
 } from "../shared/panel.ts";
 
+import { engineChips, parseProviderReason } from "../shared/engine-chips.ts";
+
 const NOW = Date.parse("2026-12-06T10:00:00Z");
 const iso = (msAgo: number) => new Date(NOW - msAgo).toISOString();
 
@@ -1788,4 +1790,62 @@ test("apm server: each part's cache is its own: a read of one part is not served
   const sidebar = await apm.read("acme/widgets", "sidebar");
   assert.equal(sidebar.panel, null);
   assert.equal(sidebar.side?.supervisorMode, "copilot");
+});
+
+test("engine chips: each state shows its facts as labels with the tone that says whether they need action", () => {
+  const chips = (s: EngineStatus, runtime: never[] | null = null, live: boolean | null = null) => engineChips(s, runtime, live, NOW);
+  const tones = (cs: ReturnType<typeof chips>) => Object.fromEntries(cs.map((x) => [x.key, x.tone]));
+  const unique = (cs: ReturnType<typeof chips>) => assert.equal(new Set(cs.map((x) => x.key)).size, cs.length, "no fact twice");
+  // Running: only the tick, in muted. The supervisor mode and the state word are not chips.
+  const running = chips(status());
+  assert.deepEqual(running.map((x) => [x.key, x.label, x.tone]), [["tick", "Tick 12 s ago", "muted"]]);
+  // A fact that needs action is warn: attention, slow tick, holds, live updates off.
+  const busy = chips(status({ attention: 3, alerts: [{ kind: "slow-tick", text: "last tick took 41 s (limit 60 s)" }] }), [{ id: "h", kind: "hold", at: iso(0), by: "m" }] as never, false);
+  assert.deepEqual(tones(busy), { slow: "warn", attention: "warn", holds: "warn", live: "warn", tick: "muted" });
+  unique(busy);
+  // Live updates on shows nothing.
+  assert.equal(chips(status(), [], true).some((x) => x.key === "live"), false);
+  // Error and stale.
+  const failed = chips({ ...status(), host: { checkout: "/x", running: false, lastTick: null, error: "snapshot: GitHub 502" } });
+  assert.equal(failed[0].tone, "danger");
+  assert.match(failed[0].label, /GitHub 502/);
+  assert.equal(chips(status({ stale: true })).find((x) => x.key === "stale")?.tone, "warn");
+  // Maintainer pause with an end and a reason, and a hard off.
+  const pause = { id: "pause-1", kind: "pause" as const, at: iso(0), by: "maintainer", until: new Date(NOW + 3600_000).toISOString(), reason: "freeze" };
+  const paused = chips(status({ runs: [], runtime: [pause] }));
+  assert.deepEqual(paused.map((x) => x.label).slice(0, 2), ["Maintainer", `Since ${clock(pause.at, NOW)}`]);
+  assert.deepEqual(tones(paused), { by: "warn", since: "muted", until: "warn", reason: "muted", tick: "muted" });
+  assert.ok(chips(status({ runs: [], runtime: [{ ...pause, until: undefined, hard: true }] })).some((x) => x.label === "Hard off"));
+  // Draining and no new work.
+  assert.deepEqual(chips(status({ runtime: [{ id: "p", kind: "pause", at: iso(0), by: "alice", drain: true }] })).slice(0, 2).map((x) => x.label), ["1 run left", "By alice"]);
+  const noNew = chips(status({ runtime: [{ id: "p", kind: "pause", at: iso(0), by: "alice", noNew: true }] }));
+  assert.deepEqual(noNew.map((x) => x.label).slice(0, 3), ["Finishing in-flight", "1 run active", "By alice"]);
+  // Quota: one chip per provider out, then the resume time; all warn.
+  const over = (name: string, used: number, resetsAt: string) => ({
+    name, allowed: true, running: [], pause: null, quota: { error: null, windows: [{ name: "5h", usedPercent: used, resetsAt }] },
+    status: { available: false, kind: "threshold", detail: `5h ${used}% >= 90%`, pausePercent: 90, resetsAt },
+  });
+  const quota = chips(status({ providers: [over("claude", 92, iso(-3600_000)), over("codex", 95, iso(-7200_000))] }));
+  assert.deepEqual(quota.slice(0, 3).map((x) => x.label), ["claude 5h 92%", "codex 5h 95%", `Resumes ${clock(iso(-3600_000), NOW)}`]);
+  assert.ok(quota.slice(0, 3).every((x) => x.tone === "warn"));
+  unique(quota);
+  // Supervisor missing.
+  const missing = chips(status({ supervisor: null, decisions: [{ id: "d-1", kind: "stalled", question: "q", facts: null, options: [], ref: null, run: null, at: iso(0), maintainerOnly: false, recommendation: null }] }));
+  assert.deepEqual([missing[0].label, missing[0].tone], ["1 decision waits", "warn"]);
+  // Not set up: no chips.
+  assert.deepEqual(chips({ ...status(), host: null, panel: null, error: null } as EngineStatus), []);
+});
+
+test("engine chips: the header's facts all appear, none twice", () => {
+  const until = new Date(NOW + 3600_000).toISOString();
+  const s = status({ runs: [], runtime: [{ id: "pause-1", kind: "pause", at: iso(0), by: "alice", until, reason: "freeze" }] });
+  const text = engineChips(s, null, null, NOW).map((x) => x.label).join(" ");
+  for (const fact of ["alice", "freeze", clock(until, NOW)]) assert.equal(text.split(fact).length - 1, 1, fact);
+});
+
+test("provider reason: the balancer's headroom text parses, any other text does not", () => {
+  assert.deepEqual(parseProviderReason("claude: 62% headroom, load 1"), { target: "claude", headroom: 62, load: 1 });
+  assert.deepEqual(parseProviderReason("agy:gemini: 100% headroom, load 0"), { target: "agy:gemini", headroom: 100, load: 0 });
+  assert.equal(parseProviderReason("only candidate"), null);
+  assert.equal(parseProviderReason("claude: 62% headroom"), null);
 });

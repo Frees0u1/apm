@@ -546,7 +546,7 @@ export function engineHeader(s: EngineStatus, now: number): { state: EngineState
 // reason "quota: …".
 export const isQuotaPause = (e: RuntimeEntry | null | undefined) => !!e && e.by === "engine" && (e.reason ?? "").startsWith("quota:");
 // Out for quota: the engine's quota pause, or (between ticks) over the gate admission applies.
-const quotaOut = (x: ProviderBlock) => isQuotaPause(x.pause) || (!x.pause && x.status?.available === false);
+export const quotaOut = (x: ProviderBlock) => isQuotaPause(x.pause) || (!x.pause && x.status?.available === false);
 
 // A provider out for quota, as the header and its block say it: `claude 5h 92%` (the windows at or over the
 // threshold), else the gate's or the pause's detail.

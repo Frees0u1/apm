@@ -17,6 +17,7 @@
 import { providerOf } from "../shared/agents.ts";
 import { STATIONS, type Crate, type EngineHead, type LineData, type Station, type StationState, type Supervisor, type Tone } from "../shared/agents-line.ts";
 import { hasIssueEngineWait, type RepoEngineSnapshot } from "../shared/cards.ts";
+import { engineChips } from "../shared/engine-chips.ts";
 import { ENGINE, ago, engineHeader, isQuotaPause, panelSupervisorMode, type EngineStatus, type MergeEntry, type RunRow, type RuntimeEntry } from "../shared/panel.ts";
 
 const ROLE: Record<Exclude<Station, "merge" | "approval">, string> = { plan: "planner", implement: "implementer", review: "reviewer", verify: "verifier" };
@@ -115,7 +116,8 @@ export function booth(status: EngineStatus, runtime: readonly RuntimeEntry[] | n
   const n = holds(runtime);
   if (n) facts.push(`${n} ${n === 1 ? "hold" : "holds"}`);
   if (live !== null) facts.push(`live updates ${live ? "on" : "off"}`);
-  return { word: ENGINE[head.state].word, tone: TONE[ENGINE[head.state].color], facts, running: MOVING.has(head.state) };
+  // The booth draws the chips; `facts` stays its accessible label.
+  return { word: ENGINE[head.state].word, tone: TONE[ENGINE[head.state].color], facts, chips: engineChips(status, runtime, live, now), running: MOVING.has(head.state) };
 }
 
 // The history's line with the plates and the booth of the engine now. Before the status feed's first event the history's
