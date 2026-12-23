@@ -339,3 +339,21 @@ test("ask: the board contract carries the supervisor note", () => {
   const ask = { run: "r", request: "q", role: "implementer", provider: null, model: null, ref: null, agentId: null, subject: "x", rule: null, pattern: null, at: null, supervisor: { note: "n", by: "supervisor:a", at: "t" } };
   assert.equal(askSchema.parse(ask).supervisor.note, "n");
 });
+
+test("CLI: runSupervisorCli returns exit codes for checkpoint and a refused claim and never calls process.exit (#1631)", (t) => {
+  const s = setup(t);
+  const realExit = process.exit;
+  process.exit = () => { throw new Error("process.exit was called"); };
+  t.after(() => { process.exit = realExit; });
+  const out = [];
+  const run = (sub, rest = [], paseoAgentId = AUTH) => runSupervisorCli({
+    sub, rest, root: s.root, dir: s.dir, paseoAgentId, flag: () => false, option: (name, d) => d,
+    fail: (m) => { throw new Error(`fail: ${m}`); }, ctx: () => ({ config: s.config }), configStore: () => s.store,
+    runPreflight: () => null, defaultProbe: () => null, print: (m) => { out.push(m); }, errPrint: (m) => { out.push(m); },
+  });
+  assert.equal(run("checkpoint"), 0, "no open decision");
+  assert.equal(run("claim", [], "first-session"), undefined, "the first claim succeeds");
+  assert.equal(run("claim", [], "second-session"), 1, "a second session is refused with exit code 1");
+  assert.equal(run("start", [], "third-session"), 1, "start is refused too");
+  assert.match(out.join("\n"), /another supervisor is online/);
+});
