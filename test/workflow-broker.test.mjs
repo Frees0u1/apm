@@ -204,7 +204,7 @@ test("broker: read means the worktree, the repository and the APM state, nothing
   // A plain read of a path known to be outside is denied at once.
   assert.equal(askc("verifier", bash("head ../../../etc/hosts")).rule, "rule:read-outside");
   // Read commands that write or run something are not reads.
-  for (const cmd of ["find . -delete", "find . -exec rm {} +", "find . -name x", "git log --output=/tmp/x", "git diff --no-index /etc/passwd x", "rg --pre=sh x"]) {
+  for (const cmd of ["find . -delete", "find . -exec rm {} +", "find . -name x", "git diff --no-index /etc/passwd x", "rg --pre=sh x"]) {
     assert.equal(askc("verifier", bash(cmd)).decision, "pending", cmd);
   }
   // `git diff --no-index` with two readable paths is a read; any other shape of it is not.
@@ -2206,4 +2206,33 @@ test("broker: a loop writes out body assignments and ${v%pat} / ${v#pat} trims o
   assert.notEqual(expandLoop(`for p in ${words(40)}; do gh pr view $p; done`, c), null);
   // AC-5
   assert.equal(sup(`${head}git push origin $pr; done`).decision, "deny");
+});
+
+test("git revert and a git --output file inside the worktree are writes; outside it they are denied (#1715)", () => {
+  const roles = ["implementer", "setup", "verifier", "reviewer", "planner", "supervisor"];
+  // git revert is a worktree git write, as git cherry-pick is.
+  const revert = ask("implementer", bash("git revert --no-edit HEAD"));
+  assert.deepEqual([revert.decision, revert.rule], ["approve", "rule:git-worktree"]);
+  assert.equal(ask("setup", bash("git revert --no-edit HEAD")).decision, "approve");
+  for (const role of ["verifier", "reviewer"]) assert.equal(ask(role, bash("git revert --no-edit HEAD")).decision, "deny", role);
+  // A git option that sets an editor still waits.
+  assert.notEqual(ask("implementer", bash("git -c core.editor=vim revert HEAD")).decision, "approve");
+  // --output into the worktree is a write there, in both spellings.
+  for (const cmd of ["git diff origin/main...HEAD --output=.apm/tmp/x.txt", "git diff origin/main...HEAD --output .apm/tmp/x.txt", "git log -1 --output=.apm/tmp/x.txt"]) {
+    const r = ask("implementer", bash(cmd));
+    assert.equal(r.decision, "approve", cmd);
+    for (const role of ["verifier", "planner"]) assert.equal(ask(role, bash(cmd)).decision, "pending", `${role}: ${cmd}`);
+  }
+  // A target outside the worktree, in its git directory, or that expands: a deny with the hint, for every role.
+  for (const cmd of ["git diff --output=/tmp/x.txt", "git diff --output /tmp/x.txt HEAD", "git log --output=../x.txt", "git diff --output=.git/x", "git diff --output=~/x.txt", "git diff --output=$HOME/x.txt", "git log --output=/tmp/x"]) {
+    for (const role of roles) {
+      const r = ask(role, bash(cmd));
+      assert.deepEqual([r.decision, r.rule], ["deny", "rule:git-output outside"], `${role}: ${cmd}`);
+      assert.match(r.response.message, /\.apm\/tmp/, cmd);
+    }
+  }
+  // --output with another unsafe option, or on a repository elsewhere, is still not approved.
+  for (const cmd of ["git diff --no-index --output=.apm/tmp/x a b", "git diff --ext-diff --output=.apm/tmp/x", "git diff --textconv --output=.apm/tmp/x", "git -C /elsewhere diff --output=.apm/tmp/x", "git diff --output=.apm/tmp/a --output=.apm/tmp/b"]) {
+    assert.notEqual(ask("implementer", bash(cmd)).decision, "approve", cmd);
+  }
 });

@@ -39,7 +39,7 @@ const CLASSIFIERS = [
   // One ref reads it; a second argument would set it.
   [/^git symbolic-ref( (-q|--quiet|--short))* \S+$/, "read"],
   [/^git push\b/, "push"],
-  [/^git (add|commit|fetch|pull|merge|rebase|cherry-pick|stash|checkout|switch|reset|restore|rm|mv|branch|worktree|tag)\b/, "git"],
+  [/^git (add|commit|fetch|pull|merge|rebase|cherry-pick|revert|stash|checkout|switch|reset|restore|rm|mv|branch|worktree|tag)\b/, "git"],
   [/^gh (pr|issue) (view|list|diff|checks|status)\b/, "gh-read"],
   [/^gh (run (view|list)|repo view)\b/, "gh-read"],
   [/^gh api\b/, "gh-api"],
@@ -382,9 +382,39 @@ const literalWords = (part) => part.single?.map((s, i) => s || !!part.plain?.[i]
 // commit or push would change a directory the worktree's rules never covered (a `permissions.readable` entry).
 const leavesWorktree = (git, ctx) => Boolean(ctx.leaves || (git.dir && !(ctx.worktree && inTree(git.dir, ctx))));
 
+// `git diff|log|show|diff-tree … --output=<file>` (or `--output <file>`): the words without the option and its value, and
+// the file. Null for any other command, or when the option appears more than once (the line stays unclassified).
+const GIT_OUTPUT_CMDS = new Set(["diff", "log", "show", "diff-tree"]);
+function gitOutput(words) {
+  if (words[0] !== "git" || !GIT_OUTPUT_CMDS.has(words[1]) || words.includes("--")) return null;
+  // `--no-index` has a read shape of its own (noIndexDiff): with --output it stays unclassified, like --ext-diff and --textconv.
+  if (words.some((w) => w === "--no-index" || w === "--ext-diff" || w === "--textconv")) return null;
+  const at = words.findIndex((w, i) => i > 1 && (w === "--output" || w.startsWith("--output=")));
+  if (at < 0) return null;
+  const spaced = words[at] === "--output";
+  if (spaced && at + 1 >= words.length) return null;
+  const rest = words.filter((_, i) => i !== at && !(spaced && i === at + 1));
+  return rest.some((w) => w === "--output" || w.startsWith("--output=")) ? null : { rest, target: spaced ? words[at + 1] : words[at].slice("--output=".length) };
+}
+// Whether the git read's `--output` file is allowed: a plain literal path inside the worktree, on a line that has not left it.
+const outputInTree = (target, git, ctx) => !git.dir && !ctx.leaves && !!target && inTree(target, ctx);
+// A git read whose only unsafe option is `--output`, with a file outside the worktree (or in its `.git`): refused with a hint.
+function outputOutside(git, ctx) {
+  const out = gitOutput(git.words);
+  if (!out) return false;
+  const c = classifyWords(out.rest.join(" "), { ...ctx, npmScripts: null }, out.rest, null);
+  return c?.cap === "read" && !c.redirect && !(ctx.worktree && inTree(out.target, ctx));
+}
+
 // The class of the part's words, git's safe global options removed.
 function classifyGit(part, git, ctx) {
   const same = git.words.length === part.words.length;
+  // A git read told to write its output to a file in the worktree is a write there, as a redirect would make it.
+  const out = same ? gitOutput(git.words) : null;
+  if (out) {
+    const c = classifyWords(out.rest.join(" "), { ...ctx, npmScripts: null }, out.rest, null);
+    return c?.cap === "read" && !c.redirect && outputInTree(out.target, git, ctx) ? { cap: "write", redirect: true } : null;
+  }
   // `npm run` and the paseo and npm queries are judged only as the part's own command: a wrapper (`env npm_config_…=x npm run`, `env -C`, `xargs`) is dropped by withoutWrappers.
   if (!same && isQuery(git.words.join(" "))) return null;
   const c = classifyWords(git.words.join(" "), same ? ctx : { ...ctx, npmScripts: null }, git.words, same ? literalWords(part) : null);
@@ -490,4 +520,4 @@ function classifyWords(cmd, ctx, words = null, literal = null) {
   if (/^cd(?: |$)/.test(cmd) && !cdTarget(words || cmd.split(/\s+/))) return null;
   return byShape(cmd, ctx, words);
 }
-export { CLASSIFIERS, SPAWN_AGENT, SPAWN_AGENT_TEXT, ghApiCap, classifyPart, prepare, unsafePart };
+export { CLASSIFIERS, SPAWN_AGENT, SPAWN_AGENT_TEXT, ghApiCap, classifyPart, outputOutside, prepare, unsafePart };
