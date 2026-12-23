@@ -131,7 +131,7 @@ export function brokerContext(config, { role, provider, cwd, state, request = nu
 }
 
 // The run a request belongs to: by run id, else by the agent id of its backend handle.
-export function runFor(dir, { run = null, agentId = null } = {}) {
+function runFor(dir, { run = null, agentId = null } = {}) {
   if (run) return readRun(stateOf(dir), run);
   if (agentId) return listRuns(stateOf(dir)).find((r) => r.backend?.agentId === agentId) ?? null;
   return null;
@@ -142,7 +142,7 @@ export const unattendedFor = (engine, r) => (engine.store?.runtime?.({ kind: "un
 
 export const label = (r) => (r.ref?.pr && r.role !== "implementer" ? `PR #${r.ref.pr} ${r.role}` : r.ref?.issue ? `#${r.ref.issue} ${r.role}` : r.role);
 
-export function extractQuestion(request) {
+function extractQuestion(request) {
   const input = request?.input && typeof request.input === "object" && !Array.isArray(request.input) ? request.input : {};
   const rawQuestions = Array.isArray(input.questions) ? input.questions : [];
   const questions = rawQuestions.length
@@ -528,7 +528,7 @@ export async function brokerRequests(engine, r, agent, backend) {
   return listed?.length ? left : agent?.pendingPermissions ?? 0;
 }
 
-export const PERMISSION_ANSWERS = ["deny", "once", "always"];
+const PERMISSION_ANSWERS = ["deny", "once", "always"];
 
 // Synthetic run id used when surfacing/answering a pending permission on a bound implementer whose run record is missing
 // or non-live: prefers the binding's recorded run id so CLI/board targets match real run ids when present.
@@ -566,7 +566,7 @@ export const bindingRun = (b) => ({
 // The broker's decision for a request now, with no side effects: `r` is a run record or a bindingRun().
 export const freshDecision = (engine, r, request) => decideFor(engine, r, request, { worktree: r.cwd ?? null, repo: engine.config?.root ?? null });
 
-export async function brokerBindingRequests(engine, b, agent, backend) {
+async function brokerBindingRequests(engine, b, agent, backend) {
   const handle = bindingHandle(b);
   if (!handle) return 0;
   const r = bindingRun(b);
@@ -654,7 +654,7 @@ export async function brokerBindingRequests(engine, b, agent, backend) {
 }
 
 // Clears stale pending permissions and orphaned-live state on a binding when its backend session vanishes or is archived.
-export function clearBindingPermissions(engine, issue, reason = "vanished", now = engine.now()) {
+function clearBindingPermissions(engine, issue, reason = "vanished", now = engine.now()) {
   const resolved = [];
   editBinding(engineState(engine), issue, (cur, raw) => {
     if (!raw) return null;

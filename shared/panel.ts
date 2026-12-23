@@ -800,20 +800,22 @@ export function runPill(state: string, run?: Pick<RunRow, "queueReason" | "userW
       ? { word: "queued: resume", icon: "Clock", family: "ready" }
       : { word: "suspended: waiting on you", icon: "Hand", family: "blocked" };
   }
-  switch (state) {
-    case "queued": case "starting": return { word: state, icon: "Clock", family: "ready" };
-    case "running": return { word: "running", icon: "Activity", family: "working" };
-    case "waiting": return { word: "waiting on you", icon: "Hand", family: "blocked" };
-    case "suspended": return { word: "queued: quota", icon: "Clock", family: "ready" };
-    case "lost": return { word: "lost", icon: "CircleDashed", outline: "statusDanger" };
-    case "no_report": return { word: "no report", icon: "FileX", outline: "statusDanger" };
-    case "failed": return { word: "failed", icon: "CircleX", outline: "statusDanger" };
-    case "ended": case "reported": return { word: state, icon: "Hourglass" };
-    case "published": case "recorded": return { word: state === "recorded" ? "done" : "published", icon: "Check" };
-    case "cancelled": return { word: "cancelled", icon: "Ban" };
-    default: return { word: state, icon: "Circle" };
-  }
+  const pill = Object.hasOwn(RUN_PILLS, state) ? RUN_PILLS[state]! : { icon: "Circle" };
+  return { ...pill, word: pill.word ?? state };
 }
+const RUN_PILLS: Record<string, Omit<Pill, "word"> & { word?: string }> = {
+  queued: { icon: "Clock", family: "ready" }, starting: { icon: "Clock", family: "ready" },
+  running: { word: "running", icon: "Activity", family: "working" },
+  waiting: { word: "waiting on you", icon: "Hand", family: "blocked" },
+  suspended: { word: "queued: quota", icon: "Clock", family: "ready" },
+  lost: { word: "lost", icon: "CircleDashed", outline: "statusDanger" },
+  no_report: { word: "no report", icon: "FileX", outline: "statusDanger" },
+  failed: { word: "failed", icon: "CircleX", outline: "statusDanger" },
+  ended: { icon: "Hourglass" }, reported: { icon: "Hourglass" },
+  published: { word: "published", icon: "Check" },
+  recorded: { word: "done", icon: "Check" },
+  cancelled: { word: "cancelled", icon: "Ban" },
+};
 export const startedByText = (r: RunRow, me: string | null) =>
   !r.startedBy || r.startedBy.kind === "engine" ? "engine" : r.startedBy.by && r.startedBy.by === me ? "you" : r.startedBy.kind === "overseer" || r.startedBy.kind === "supervisor" ? `supervisor${r.startedBy.by ? ` ${r.startedBy.by}` : ""}` : r.startedBy.by ?? r.startedBy.kind;
 export const canRetry = (r: RunRow) => ["failed", "lost", "no_report", "cancelled"].includes(r.state);
@@ -939,17 +941,16 @@ export function overrideUntil(choice: OverrideFor, custom: string, now: number):
 /* ---------- Runtime entries ---------- */
 
 // What an entry does, as its row's title: `capacity.implementer = 1`, `claude paused`, `#135`, `PR #110`, the rule.
-export function runtimeWhat(e: RuntimeEntry): string {
-  switch (e.kind) {
-    case "override": return `${(e.key ?? "").replace(/^dispatch\./, "")} = ${showValue(e.value)}`;
-    case "pause": return e.provider ? `${e.provider} paused` : e.hard ? "engine off (hard off)" : e.drain ? "engine draining" : "dispatch paused";
-    case "defer": return `#${e.issue}`;
-    case "hold": return e.pr ? `PR #${e.pr}` : `#${e.issue}`;
-    case "rule": return e.text ?? "";
-    case "drain": return `${e.provider} draining`;
-    case "unattended-allow": return e.run ? `unattended-allow · run ${e.run}` : e.role ? `unattended-allow · ${e.role}` : "unattended-allow";
-  }
-}
+export const runtimeWhat = (e: RuntimeEntry): string => RUNTIME_WHAT[e.kind](e);
+const RUNTIME_WHAT: Record<RuntimeEntry["kind"], (e: RuntimeEntry) => string> = {
+  override: (e) => `${(e.key ?? "").replace(/^dispatch\./, "")} = ${showValue(e.value)}`,
+  pause: (e) => (e.provider && `${e.provider} paused`) || (e.hard && "engine off (hard off)") || (e.drain && "engine draining") || "dispatch paused",
+  defer: (e) => `#${e.issue}`,
+  hold: (e) => (e.pr ? `PR #${e.pr}` : `#${e.issue}`),
+  rule: (e) => e.text ?? "",
+  drain: (e) => `${e.provider} draining`,
+  "unattended-allow": (e) => (e.run && `unattended-allow · run ${e.run}`) || (e.role && `unattended-allow · ${e.role}`) || "unattended-allow",
+};
 // The Holds section: a hold that has not expired, against the rest of the runtime entries.
 export function splitHolds(entries: RuntimeEntry[]): { holds: RuntimeEntry[]; rest: RuntimeEntry[] } {
   const isHold = (e: RuntimeEntry) => e.kind === "hold" && !e.expired;
@@ -983,14 +984,17 @@ export function rowOfRecord(r: Record<string, unknown>): RunRow | null {
   return parsed.success ? parsed.data : null;
 }
 export type RunDetail = { run: Record<string, unknown>; events: { at?: string; kind?: string; from?: string | null; to?: string; note?: string; by?: string; decision?: string; rule?: string; subject?: string; answer?: string; provider?: string | null; model?: string | null; why?: string; thresholdMinutes?: number; reason?: string }[] };
-export const eventText = (e: RunDetail["events"][number]) =>
-  e.kind === "run.created" ? `created${e.provider ? ` on ${e.provider}${e.model ? ` (${e.model})` : ""}` : ""}${e.why ? ` · ${e.why}` : ""}`
-  : e.kind === "run" ? `${e.from ? `${e.from} → ` : ""}${e.to}${e.note ? ` · ${e.note}` : ""}`
-  : e.kind === "permission" ? `permission ${e.decision}: ${e.subject}${e.decision === "deny" && e.rule ? ` (${e.rule})` : ""}`
-  : e.kind === "permission.answer" ? `${e.by} answered ${e.answer}: ${e.subject ?? ""}`
-  : e.kind === "non-blocking.suspend" ? `suspended waiting on you${e.thresholdMinutes ? ` after ${formatNonBlockingWait(e.thresholdMinutes)}` : ""} (slot released)`
-  : e.kind === "non-blocking.resume" ? `resumed after answer${e.answer ? ` (${e.answer})` : ""}`
-  : e.kind === "non-blocking.clear" ? `suspension cleared${e.reason ? ` (${e.reason})` : ""}`
-  : e.kind === "run.cancel" ? `cancelled by ${e.by}` : e.kind === "run.retry" ? `retry queued by ${e.by}` : e.kind ?? "";
+type RunEvent = RunDetail["events"][number];
+const EVENT_TEXT: Record<string, (e: RunEvent) => string> = {
+  "run.created": (e) => `created${e.provider ? ` on ${e.provider}${e.model ? ` (${e.model})` : ""}` : ""}${e.why ? ` · ${e.why}` : ""}`,
+  run: (e) => `${e.from ? `${e.from} → ` : ""}${e.to}${e.note ? ` · ${e.note}` : ""}`,
+  permission: (e) => `permission ${e.decision}: ${e.subject}${e.decision === "deny" && e.rule ? ` (${e.rule})` : ""}`,
+  "permission.answer": (e) => `${e.by} answered ${e.answer}: ${e.subject ?? ""}`,
+  "non-blocking.suspend": (e) => `suspended waiting on you${e.thresholdMinutes ? ` after ${formatNonBlockingWait(e.thresholdMinutes)}` : ""} (slot released)`,
+  "non-blocking.resume": (e) => `resumed after answer${e.answer ? ` (${e.answer})` : ""}`,
+  "non-blocking.clear": (e) => `suspension cleared${e.reason ? ` (${e.reason})` : ""}`,
+  "run.cancel": (e) => `cancelled by ${e.by}`, "run.retry": (e) => `retry queued by ${e.by}`,
+};
+export const eventText = (e: RunEvent) => (e.kind !== undefined && Object.hasOwn(EVENT_TEXT, e.kind) ? EVENT_TEXT[e.kind]!(e) : e.kind ?? "");
 // The row's action word: rules are marked done, deferrals undone, the rest released.
 export const runtimeAction = (e: RuntimeEntry) => (e.kind === "rule" ? "Done" : e.kind === "defer" ? "Undefer" : "Release");
