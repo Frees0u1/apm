@@ -316,7 +316,7 @@ export function createApm(deps: ApmDeps) {
   // A repository left the settings: drop every map entry it owns, whatever the case of its name.
   const forgetRepo = (repo: string) => {
     const want = repo.toLowerCase();
-    const mine = (key: string) => key.split("\n")[0].toLowerCase() === want;
+    const mine = (key: string) => textFirstLine(key).toLowerCase() === want;
     for (const map of [reads, lastGood, lastOut]) for (const k of [...map.keys()]) if (mine(k)) map.delete(k);
     for (const map of [writes, listeners, lineListeners]) for (const k of [...map.keys()]) if (k.toLowerCase() === want) map.delete(k);
   };
