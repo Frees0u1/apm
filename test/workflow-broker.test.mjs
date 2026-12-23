@@ -1239,6 +1239,8 @@ test("broker: a skill script and a listing find are decided the same in every ro
         "node --inspect=0.0.0.0:9229 ~/.claude/skills/s/scripts/x.mjs", "node --env-file=.env ~/.claude/skills/s/scripts/x.mjs",
         "echo /etc/hosts | xargs python3 ~/.claude/skills/s/scripts/x.py", "env -C /etc python3 ~/.claude/skills/s/scripts/x.py",
         "echo -delete | xargs find . -name '*.md'", "xargs -I{} find {} -name x", "env -C /etc find . -name x",
+        // An unquoted glob is expanded by the shell: a file named `-delete` would become a predicate.
+        "find . -name *", "find * -name x", "find ~/.claude/skills/s -name *.py",
       ]) assert.notEqual(askr(role, c).decision, "approve", `${role}: ${c}`);
     }
     // AC-4: a find that only lists names is a read in every role; any form that writes, runs, follows links or leaves is not.

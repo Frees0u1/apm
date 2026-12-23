@@ -187,7 +187,7 @@ function escapes(part, ctx) {
   const cmd = words.join(" ");
   if (isPlainRead(words, cmd)) return plainReadEscapes(words, cmd, ctx);
   // A listing `find` (findStarts) escapes by a start path outside the readable directories: the `-name` patterns are text.
-  const starts = words.length === part.words.length ? findStarts(words) : null;
+  const starts = words.length === part.words.length ? findStarts(words, part.words.map((_, i) => !!part.single?.[i] || !!part.plain?.[i])) : null;
   if (starts) return ctx.worktree ? starts.some((s) => knownOutside(s, ctx)) : starts.some((s) => !readable(s, ctx));
   // A run with no worktree (the supervisor) settles plain reads only: anything else has no tree to stay inside.
   if (!ctx.worktree) return true;

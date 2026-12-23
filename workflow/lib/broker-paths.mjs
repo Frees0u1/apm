@@ -212,8 +212,11 @@ const PLAIN_READS = /^(cat|head|tail|wc|ls|grep|rg|stat|file|diff|sort|cut|sed|s
 // a depth, `-print`, `-print0` and the operators. `-newer`, `-exec`, `-delete`, `-fprint` and the rest are not listed.
 const FIND_PATTERN = /^-(?:name|iname|path|ipath)$/;
 const FIND_FLAG = /^(?:-print0?|-not|!|-o|-a|-or|-and)$/;
-const findStarts = (words) => {
+// A word with a glob character must be quoted (`literal`): the shell expands an unquoted one into the file names of the
+// directory, and a file named `-delete` or `-exec` would then become a predicate of the `find`.
+const findStarts = (words, literal) => {
   if (words[0] !== "find") return null;
+  if (words.some((w, i) => i > 0 && /[*?[]/.test(w) && !literal?.[i])) return null;
   let i = 1;
   const starts = [];
   while (i < words.length && !words[i].startsWith("-") && words[i] !== "!" && words[i] !== "(") starts.push(words[i++]);

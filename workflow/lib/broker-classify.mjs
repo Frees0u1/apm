@@ -441,7 +441,7 @@ function byProgram(words, literal, ctx) {
   if (!words) return undefined;
   if (/^(?:awk|gawk|mawk)$/.test(words[0])) return awkRead(words, literal, ctx) ? { cap: "read" } : null;
   if (words[0] === "find") {
-    const starts = findStarts(words);
+    const starts = findStarts(words, literal);
     return starts && starts.every((s) => readable(s, ctx)) ? { cap: "read" } : null;
   }
   if (words[0] === "jq") return jqRead(words, literal, (f) => readable(f, ctx)) ? { cap: "read" } : null;
