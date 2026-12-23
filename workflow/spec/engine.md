@@ -450,10 +450,10 @@ Paseo is the only backend the engine implements. `memory` is an in-memory fake f
 - **Archived and outdated titles.** Before `archive(handle)` archives an agent, the backend refreshes its snapshot and renames it in Paseo (`updateAgent`) with `[Archived] ` (upgrading `[Outdated] ` if present). When `create(spec)` reuses a live workspace, any earlier agent in that workspace that is already archived without `[Archived] ` or ended (`idle`, `closed`, `error`) without `[Outdated] ` / `[Archived] ` is marked before the new agent is created (best-effort, never blocking `create` or `archive`).
 - **Cache eviction and dispose.** The backend removes the entries of an agent from `subscriptions`, `failures` and `history` in these cases:
   - `archive(handle)` archives the agent, or a view shows the agent as archived.
-  - `status()` gets "not found" from the daemon.
+  - `status()` gets "not found" or no agent from the daemon.
   - A `list()` succeeds, its scope covers the agent, and its result does not contain the agent. The scope covers the agent when the labels of the list are a subset of the labels of the agent. With `runs`, the `apm.run` label of the agent must also be one of the listed runs.
 
-  A `list()` does not remove an agent that the backend started to watch during that list. It does not remove an agent with unknown labels. A `list()` that fails removes nothing. A reconnect unsubscribes each timeline listener but keeps the entry, so these rules still apply to that agent. The next view of the agent subscribes again on the new connection. On each `usage()` call, `manualRefreshAt` removes entries older than 15 minutes. After a successful read of the usage reports, it also removes the report IDs that the reports do not contain. `dispose()` unsubscribes every timeline listener and clears every in-memory map.
+  A `list()` does not remove an agent that the backend started to watch during that list. It does not remove an agent with unknown labels. A `list()` that fails removes nothing. A reconnect unsubscribes each timeline listener but keeps the entry, so these rules still apply to that agent. The next view of the agent subscribes again on the new connection. On each `usage()` call, `manualRefreshAt` removes entries that are 15 minutes old or older. After a successful read of the usage reports, it also removes the report IDs that the reports do not contain. `dispose()` unsubscribes every timeline listener and clears every in-memory map.
 
 ## Launcher
 
