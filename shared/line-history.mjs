@@ -275,7 +275,7 @@ const isHoldRemoved = (e) => e.type === "runtime.remove" && e.kind === "hold";
 // A hold's target: the issue, else its PR. The brief of an issue always names that issue.
 const holdRef = (h) => (h.issue ? `#${h.issue}` : `PR ${h.pr}`);
 const holdText = (h, ref) => `${h.paused ? "paused" : "held"} ${ref}${h.reason ? `: ${h.reason}` : ""}`;
-// Runs of the hold events: the hold an `add` event made, kept by id so that the `remove` event can name it.
+// The hold an `add` event made (null for any other event), kept by id so that the later `remove` event can name it.
 function trackHold(holds, e) {
   const h = holdEntry(e);
   if (h) holds.set(h.id, h);
