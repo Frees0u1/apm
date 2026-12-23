@@ -245,7 +245,7 @@ export const GROUPS = [
   { view: "Settings", file: "SettingsView.tsx", component: "BoardSettings", controls: [["Rich sidebar", "Rich sidebar"], ["Notifications", "Notifications"], ["Open the notification events", "Open the notifications of "], ["Discard", "Discard the changes"], ["Save", "Save settings"]] },
   {
     view: "Notifications", file: "NotificationsView.tsx", component: "NotificationsView",
-    controls: [["Back", "Back from Notifications"]],
+    controls: [["Back", "Back from Notifications"], ["Channel of an event", "Channel of "]],
   },
   { view: "Notifications", file: "NotificationsView.tsx", component: "LogRow", controls: [["Show the card of an entry", "{label}"]] },
   {
