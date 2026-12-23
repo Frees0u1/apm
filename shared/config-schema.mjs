@@ -194,6 +194,12 @@ export const SCHEMA = obj({
       failures: int({ default: 3, min: 1, doc: "how many different runs must fail to start on a Paseo connection error inside the window before the engine records the host fault `paseo-transport` and opens one card for it, in place of one stalled card for each run" }),
       windowMinutes: int({ default: 10, min: 1, doc: "the window, in minutes, in which those failures count" }),
     }, { doc: "when repeated Paseo connection errors at worker start become one host fault" }),
+    hostLoad: obj({
+      enabled: bool({ default: true, doc: "false turns the host load guard off" }),
+      maxLoadPerCore: num({ default: 1.5, min: 0, exclusiveMin: true, doc: "the 5 minute load average divided by the number of cores above which the engine starts no new work" }),
+      memoryPressure: oneOf(["warn", "critical", "off"], { default: "warn", doc: "the macOS kernel memory pressure level at or above which the engine starts no new work; off ignores memory pressure" }),
+      holdMinutes: int({ default: 10, min: 1, doc: "how long the engine's host load pause lasts; the engine extends it while the host stays overloaded and removes it when the host recovers" }),
+    }, { doc: "the host load guard: no new work while the host is overloaded" }),
   }, { scope: "policy" }),
   state: obj({ keepDays: int({ default: 30, min: 1, doc: "how many UTC days of events, runs, closed decisions and logs the state directory keeps; the engine prunes older ones once a day" }) }, { scope: "policy" }),
   verifier: obj({
