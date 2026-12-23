@@ -1,12 +1,16 @@
-// A named lock file in a directory: created atomically with a hard link from a private temp file, reclaimed atomically
-// when stale via rename-and-verify, and released only when its owner token still matches. Used by engine/store.mjs,
-// config/store.mjs, repos.mjs, and supervisor-session.mjs.
+// A named lock file in a directory: created atomically with a hard link from a private temp file. A lock is only ever
+// removed under a short-lived guard file (`.<name>.reclaim`, created with `wx`): stale reclaim and release both read
+// the lock under the guard and unlink it only when its content is the one they expect, so a live lock is never moved
+// aside and no process can remove another holder's lock. Used by engine/store.mjs, config/store.mjs, repos.mjs, and
+// supervisor-session.mjs.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { ignore } from "../../shared/ignore.mjs";
 
 const MUTEX_STALE_MS = 30_000;
+const GUARD_SPIN_MS = 500;
+const GUARD_WAIT_MS = 2;
 const SLEEP_BUF = new Int32Array(new SharedArrayBuffer(4));
 
 export function sleepSync(ms) {
@@ -48,109 +52,78 @@ function inspectLock(lockPath, now) {
   }
 }
 
-function restoreLock(fromPath, lockPath, isDir) {
-  try {
-    if (isDir) fs.renameSync(fromPath, lockPath);
-    else fs.linkSync(fromPath, lockPath);
-  } catch (e) {
-    ignore("another holder already claimed the lock path while restoring", e);
+// Takes the guard file, or returns false. A guard older than staleMs (its owner died) is removed once and retaken.
+function takeGuard(guardPath, now, staleMs, spinMs) {
+  const deadline = Date.now() + spinMs;
+  for (;;) {
+    try {
+      fs.writeFileSync(guardPath, `${process.pid}`, { flag: "wx" });
+      return true;
+    } catch (e) {
+      if (e.code !== "EEXIST") {
+        ignore("guard file could not be created; treat the lock as busy", e);
+        return false;
+      }
+    }
+    const mtime = statMtime(guardPath, now);
+    if (mtime !== null && now - mtime >= staleMs) {
+      fs.rmSync(guardPath, { force: true });
+      continue;
+    }
+    if (Date.now() >= deadline) return false;
+    sleepSync(GUARD_WAIT_MS);
   }
 }
 
-function reclaimStale(dir, name, lockPath, info, now, staleMs) {
-  const stalePath = path.join(dir, `.${name}.${process.pid}.${crypto.randomBytes(8).toString("hex")}.stale`);
+// Deletes leftovers of killed processes (`.<name>.*.tmp|stale|rel`) older than staleMs.
+function sweepLeftovers(dir, name, now, staleMs, keep) {
+  const prefix = `.${name}.`;
+  let entries;
   try {
-    fs.renameSync(lockPath, stalePath);
+    entries = fs.readdirSync(dir);
   } catch (e) {
-    if (e.code === "ENOENT") return true;
-    ignore("stale lock could not be renamed aside; treat as busy", e);
-    return false;
+    ignore("directory could not be listed for the leftover sweep", e);
+    return;
   }
-  try {
-    if (info.kind === "file") {
-      let actual;
-      try {
-        actual = fs.readFileSync(stalePath, "utf8");
-      } catch (e) {
-        if (e.code === "EISDIR") {
-          const mtime = statMtime(stalePath, now);
-          if (mtime === null || now - mtime < staleMs) {
-            restoreLock(stalePath, lockPath, true);
-            return false;
-          }
-          return true;
-        }
-        ignore("renamed stale file could not be read; treat as busy", e);
-        return false;
-      }
-      if (actual !== info.content) {
-        restoreLock(stalePath, lockPath, false);
-        return false;
-      }
-      return true;
-    }
-    // Legacy directory lock.
-    let st;
-    try {
-      st = fs.lstatSync(stalePath);
-    } catch (e) {
-      ignore("renamed stale directory vanished before verification", e);
-      return true;
-    }
-    if (st.isDirectory()) {
-      if (now - st.mtimeMs < staleMs) {
-        restoreLock(stalePath, lockPath, true);
-        return false;
-      }
-      return true;
-    }
-    // Replaced by a file between inspect and rename: restore it if fresh.
-    let actual = null;
-    try {
-      actual = fs.readFileSync(stalePath, "utf8");
-    } catch (e) {
-      ignore("replaced lock file could not be read; restore it", e);
-    }
-    const since = actual !== null ? (parseLockTime(actual) ?? st.mtimeMs) : st.mtimeMs;
-    if (now - since < staleMs) {
-      restoreLock(stalePath, lockPath, false);
-      return false;
-    }
+  for (const entry of entries) {
+    if (entry === keep || !entry.startsWith(prefix) || !/\.(tmp|stale|rel)$/.test(entry)) continue;
+    const full = path.join(dir, entry);
+    const mtime = statMtime(full, null);
+    if (mtime !== null && now - mtime >= staleMs) fs.rmSync(full, { recursive: true, force: true });
+  }
+}
+
+// Under the guard: removes the lock if it is still the stale one that was inspected. True when the path is free.
+function removeStale(lockPath, info, now, staleMs) {
+  const cur = inspectLock(lockPath, now);
+  if (cur.kind === "missing") return true;
+  if (cur.kind === "file" && info.kind === "file" && cur.content === info.content && now - cur.since >= staleMs) {
+    fs.unlinkSync(lockPath);
     return true;
-  } finally {
-    fs.rmSync(stalePath, { recursive: true, force: true });
   }
+  if (cur.kind === "dir" && now - cur.since >= staleMs) {
+    // Legacy directory lock of an old-version writer that has been idle past the stale window.
+    fs.rmSync(lockPath, { recursive: true, force: true });
+    return true;
+  }
+  return false;
 }
 
-function releaseLock(dir, name, lockPath, mine) {
+function releaseLock(dir, name, lockPath, mine, now, staleMs) {
+  const guardPath = path.join(dir, `.${name}.reclaim`);
+  if (!takeGuard(guardPath, now, staleMs, GUARD_SPIN_MS)) return;
   try {
-    if (fs.readFileSync(lockPath, "utf8") !== mine) return;
+    if (fs.readFileSync(lockPath, "utf8") === mine) fs.unlinkSync(lockPath);
   } catch (e) {
     ignore("lock already gone or not readable as our lock file", e);
-    return;
-  }
-  const relPath = path.join(dir, `.${name}.${process.pid}.${crypto.randomBytes(8).toString("hex")}.rel`);
-  try {
-    fs.renameSync(lockPath, relPath);
-  } catch (e) {
-    if (e.code === "ENOENT") return;
-    ignore("lock could not be renamed for release; leave it in place", e);
-    return;
-  }
-  try {
-    const actual = fs.readFileSync(relPath, "utf8");
-    if (actual !== mine) restoreLock(relPath, lockPath, false);
-  } catch (e) {
-    if (e.code === "EISDIR") restoreLock(relPath, lockPath, true);
-    else ignore("moved release file could not be read; remove it in finally", e);
   } finally {
-    fs.rmSync(relPath, { recursive: true, force: true });
+    fs.rmSync(guardPath, { force: true });
   }
 }
 
 // Runs fn while holding the mutex file `name` (created atomically via hard link), or returns {ok: false, busy: true}
-// while another holds it. A lock older than staleMs is reclaimed atomically via rename-and-verify. The file holds
-// "<time> <pid> <token>", so a holder removes only its own lock.
+// while another holds it. A lock older than staleMs is reclaimed by one process at a time under a guard file. The file
+// holds "<time> <pid> <token>", so a holder removes only its own lock.
 export function withMutex(dir, now, fn, name, { staleMs = MUTEX_STALE_MS, mode } = {}) {
   const lockPath = path.join(dir, name);
   const token = crypto.randomBytes(8).toString("hex");
@@ -176,7 +149,15 @@ export function withMutex(dir, now, fn, name, { staleMs = MUTEX_STALE_MS, mode }
       if (info.kind === "missing") {
         acquired = tryLink();
       } else if ((info.kind === "file" || info.kind === "dir") && now - info.since >= staleMs) {
-        if (reclaimStale(dir, name, lockPath, info, now, staleMs)) acquired = tryLink();
+        const guardPath = path.join(dir, `.${name}.reclaim`);
+        if (takeGuard(guardPath, now, staleMs, 0)) {
+          try {
+            sweepLeftovers(dir, name, now, staleMs, path.basename(tmp));
+            if (removeStale(lockPath, info, now, staleMs)) acquired = tryLink();
+          } finally {
+            fs.rmSync(guardPath, { force: true });
+          }
+        }
       }
     }
   } finally {
@@ -187,7 +168,7 @@ export function withMutex(dir, now, fn, name, { staleMs = MUTEX_STALE_MS, mode }
   try {
     return fn();
   } finally {
-    releaseLock(dir, name, lockPath, mine);
+    releaseLock(dir, name, lockPath, mine, now, staleMs);
   }
 }
 

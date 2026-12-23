@@ -130,7 +130,7 @@ test("store: two concurrent reclaims of a stale lock produce one holder", async 
         const { sleepSync } = await import(${JSON.stringify(mutexUrl)});
         while (!fs.existsSync(${JSON.stringify(go)})) sleepSync(1);
         try {
-          withLock(${JSON.stringify(dir)}, () => { sleepSync(150); }, { retries: 0, waitMs: 10, staleMs: 5000 });
+          withLock(${JSON.stringify(dir)}, () => { sleepSync(1000); }, { retries: 0, waitMs: 10, staleMs: 5000 });
           process.stdout.write("won");
         } catch (e) {
           if (/locked/.test(e.message)) process.stdout.write("busy");

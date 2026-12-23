@@ -389,7 +389,7 @@ test("repos: two concurrent reclaims of a stale registry lock produce one holder
           const { sleepSync } = await import(${JSON.stringify(mutexUrl)});
           while (!fs.existsSync(${JSON.stringify(go)})) sleepSync(1);
           try {
-            withRegistryLock(${JSON.stringify(target)}, () => { sleepSync(150); }, { timeoutMs: 0, staleMs: 5000 });
+            withRegistryLock(${JSON.stringify(target)}, () => { sleepSync(1000); }, { timeoutMs: 0, staleMs: 5000 });
             process.stdout.write("won");
           } catch (e) {
             if (/timed out waiting for registry lock/.test(e.message)) process.stdout.write("busy");

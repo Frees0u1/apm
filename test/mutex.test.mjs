@@ -71,25 +71,54 @@ test("mutex: the lock is removed when fn throws", () => {
   assert.equal(fs.existsSync(lockFile(d)), false);
 });
 
-test("mutex: two holders that take over the same stale lock: if another replaced it before rename, it is restored and we are busy", (t) => {
+test("mutex: a stale lock replaced by another holder before the guarded re-read is left alone and we are busy", (t) => {
   const d = dir();
   const other = `${NOW} 2 bbbb`;
   fs.writeFileSync(lockFile(d), `${NOW - STALE} 1 aaaa`);
-  const originalRename = fs.renameSync;
+  const originalRead = fs.readFileSync;
   let swapped = false;
-  t.mock.method(fs, "renameSync", (from, to) => {
-    if (!swapped && from === lockFile(d)) {
+  t.mock.method(fs, "readFileSync", (p, ...rest) => {
+    // The second read of the lock is the re-read under the guard: another process replaced the lock just before it.
+    if (!swapped && p === lockFile(d) && fs.existsSync(path.join(d, `.${NAME}.reclaim`))) {
       swapped = true;
-      // Another process reclaimed the stale lock and linked its own fresh lock just before our rename.
       fs.writeFileSync(lockFile(d), other);
     }
-    return originalRename(from, to);
+    return originalRead(p, ...rest);
   });
   let ran = false;
   assert.deepEqual(withMutex(d, NOW, () => (ran = true), NAME), { ok: false, busy: true });
   assert.equal(ran, false);
-  assert.equal(fs.readFileSync(lockFile(d), "utf8"), other, "the other holder's lock is restored and untouched");
-  assert.deepEqual(fs.readdirSync(d), [NAME], "no temporary lock files remain");
+  assert.equal(fs.readFileSync(lockFile(d), "utf8"), other, "the other holder's lock is untouched");
+  assert.deepEqual(fs.readdirSync(d), [NAME], "no temporary lock or guard files remain");
+});
+
+test("mutex: a reclaim that finds the guard held is busy and leaves the stale lock", () => {
+  const d = dir();
+  fs.writeFileSync(lockFile(d), `${NOW - STALE} 1 aaaa`);
+  fs.writeFileSync(path.join(d, `.${NAME}.reclaim`), "99");
+  assert.deepEqual(withMutex(d, NOW, () => "ran", NAME), { ok: false, busy: true });
+  assert.equal(fs.readFileSync(lockFile(d), "utf8"), `${NOW - STALE} 1 aaaa`);
+});
+
+test("mutex: a reclaim with a clock far ahead of the file times never sweeps its own temp file", () => {
+  const d = dir();
+  const future = Date.now() + 10 * STALE;
+  fs.writeFileSync(lockFile(d), `${future - STALE} 1 aaaa`);
+  assert.equal(withMutex(d, future, () => "ran", NAME), "ran");
+  assert.deepEqual(fs.readdirSync(d), []);
+});
+
+test("mutex: a reclaim deletes leftover temp files of killed processes older than the stale time", () => {
+  const d = dir();
+  fs.writeFileSync(lockFile(d), `${NOW - STALE} 1 aaaa`);
+  const old = path.join(d, `.${NAME}.9.dead.tmp`);
+  const young = path.join(d, `.${NAME}.8.live.tmp`);
+  fs.writeFileSync(old, "x");
+  fs.writeFileSync(young, "x");
+  fs.utimesSync(old, (NOW - STALE) / 1000, (NOW - STALE) / 1000);
+  fs.utimesSync(young, (NOW - 1000) / 1000, (NOW - 1000) / 1000);
+  assert.equal(withMutex(d, NOW, () => "ran", NAME), "ran");
+  assert.deepEqual(fs.readdirSync(d), [path.basename(young)], "only the old leftover is removed");
 });
 
 test("mutex: a lock released between the failed create and the read is created on the second try", (t) => {
@@ -106,23 +135,19 @@ test("mutex: a lock released between the failed create and the read is created o
   assert.deepEqual(fs.readdirSync(d), []);
 });
 
-test("mutex: release restores another holder's lock if replaced between ownership read and rename", (t) => {
+test("mutex: release never removes or moves a lock that another holder took over, and leaves no guard", () => {
   const d = dir();
   const other = `${NOW + 1000} 2 bbbb`;
-  const originalRename = fs.renameSync;
-  let injected = false;
-  t.mock.method(fs, "renameSync", (from, to) => {
-    if (!injected && from === lockFile(d) && to.endsWith(".rel")) {
-      injected = true;
-      // Another holder took over the lock between our initial read check and renameSync.
+  assert.equal(
+    withMutex(d, NOW, () => {
+      fs.rmSync(lockFile(d));
       fs.writeFileSync(lockFile(d), other);
-    }
-    return originalRename(from, to);
-  });
-  assert.equal(withMutex(d, NOW, () => "ran", NAME), "ran");
-  assert.equal(injected, true);
+      return "ran";
+    }, NAME),
+    "ran",
+  );
   assert.equal(fs.readFileSync(lockFile(d), "utf8"), other, "the new holder's lock survived release");
-  assert.deepEqual(fs.readdirSync(d), [NAME], "no temporary release files remain");
+  assert.deepEqual(fs.readdirSync(d), [NAME], "no temporary or guard files remain");
 });
 
 test("mutex: legacy .lock directory and PID-only lock file compatibility and temp file hygiene", () => {
@@ -172,7 +197,7 @@ test("mutex: two concurrent processes reclaiming a stale lock produce exactly on
         import fs from "node:fs";
         const { withMutex, sleepSync } = await import(${JSON.stringify(mutexUrl)});
         while (!fs.existsSync(${JSON.stringify(go)})) sleepSync(1);
-        const r = withMutex(${JSON.stringify(d)}, ${NOW}, () => { sleepSync(120); return "won-" + ${id}; }, ${JSON.stringify(NAME)});
+        const r = withMutex(${JSON.stringify(d)}, ${NOW}, () => { sleepSync(1000); return "won-" + ${id}; }, ${JSON.stringify(NAME)});
         process.stdout.write(JSON.stringify(r));
       `;
       const p = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: ["ignore", "pipe", "pipe"] });
