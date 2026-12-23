@@ -19,7 +19,7 @@ import { useRepoChoice } from "./useRepoChoice";
 import { SupervisorOutbox } from "./SupervisorOutbox";
 import { OpenApmContext, OpenRunsContext, RepoEnginesContext, RepoEnginesProvider, TabEnginesProvider } from "./RepoEngines";
 import { boardGate, loginHeld, loginState, type ConfigData } from "./login";
-import { LIST_GC_MS, LIVE_REFRESH_MS, REFRESH_MS, useUserRefresh } from "./refresh";
+import { LIST_GC_MS, LIVE_REFRESH_MS, REFRESH_MS, refreshAbout, useUserRefresh } from "./refresh";
 import { AgentsTab } from "./AgentsTab";
 import { DocsView } from "./Docs";
 import { NotificationsView } from "./NotificationsView";
@@ -154,7 +154,10 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   // Bursts more than the server's coalescing window apart are merged again here into one refetch per list. A fetch
   // already running (a poll, say) is restarted, never reused: it may have read GitHub before the delivery.
   const merger = useMemo(() => createScopeMerger((scopes) => {
-    if (scopes.issues) void qc.invalidateQueries({ queryKey: ["apm", "issues"] });
+    if (scopes.issues) {
+      void qc.invalidateQueries({ queryKey: ["apm", "issues"] });
+      void qc.invalidateQueries({ queryKey: ["apm", "issues-preview"] });
+    }
     if (scopes.prs) {
       void qc.invalidateQueries({ queryKey: ["apm", "prs"] });
       void qc.invalidateQueries({ queryKey: ["apm", "summary"] });
@@ -297,6 +300,10 @@ function Toolbar(p: { view: BoardView | null; repos: string[]; repo: string; onR
   const key = ["apm", p.settings ? "workflows" : p.view === "tasks" ? "issues" : p.view === "stats" ? "stats" : p.view === "apm" ? "config" : p.view === "agents" ? "line" : p.view === "docs" ? "docs" : "prs"];
   // The button spins for its own press only, not for background refetches of the same lists.
   const press = useUserRefresh(() => {
+    // Settings and About: the workflow files and issue forms are read from GitHub again, like About › Refresh.
+    if (p.settings) return refreshAbout(qc);
+    // Tasks also reads its local preview again.
+    if (p.view === "tasks") return Promise.all([qc.invalidateQueries({ queryKey: key }), qc.invalidateQueries({ queryKey: ["apm", "issues-preview"] })]);
     // Stats asks the server for a fresh read too, past its 2-minute cache.
     if (p.view === "stats" && !p.settings) return refreshStats(qc);
     // Agents › Lite mounts no line query: Refresh reads its Runs sections again instead.

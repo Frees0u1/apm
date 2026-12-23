@@ -85,24 +85,25 @@ export function pushPrAssets({ cwd, pr, files, agent = "apm", attempts = 3, log 
   try {
     let last = "";
     for (let i = 1; i <= attempts; i++) {
-      fs.rmSync(dir, { recursive: true, force: true });
-      fs.mkdirSync(dir);
-      git(dir, ["init", "-q"]);
+      // Each attempt starts from an empty clone in a folder of its own.
+      const clone = path.join(dir, String(i));
+      fs.mkdirSync(clone);
+      git(clone, ["init", "-q"]);
       // The first push creates the branch: a failed fetch is carried on from an empty history.
-      const fetched = git(dir, ["fetch", "-q", url, "pr-assets"]);
-      if (fetched.status === 0) git(dir, ["checkout", "-q", "FETCH_HEAD"]);
-      else if (/couldn't find remote ref/i.test(fetched.stderr)) git(dir, ["checkout", "-q", "--orphan", "pr-assets"]);
+      const fetched = git(clone, ["fetch", "-q", url, "pr-assets"]);
+      if (fetched.status === 0) git(clone, ["checkout", "-q", "FETCH_HEAD"]);
+      else if (/couldn't find remote ref/i.test(fetched.stderr)) git(clone, ["checkout", "-q", "--orphan", "pr-assets"]);
       else {
         last = fetched.stderr.trim().split("\n").at(-1);
         log(`fetch attempt ${i} of ${attempts} failed: ${last}`);
         continue;
       }
-      fs.mkdirSync(path.join(dir, `pr-${pr}`), { recursive: true });
-      contents.forEach((data, k) => fs.writeFileSync(path.join(dir, `pr-${pr}`, names[k]), data));
-      git(dir, ["add", "-A"]);
-      const committed = git(dir, ["-c", "user.name=apm-flow", "-c", "user.email=apm-flow@users.noreply.github.com", "commit", "-qm", `[${agent}] Screenshots for PR #${pr}`]);
+      fs.mkdirSync(path.join(clone, `pr-${pr}`), { recursive: true });
+      contents.forEach((data, k) => fs.writeFileSync(path.join(clone, `pr-${pr}`, names[k]), data));
+      git(clone, ["add", "-A"]);
+      const committed = git(clone, ["-c", "user.name=apm-flow", "-c", "user.email=apm-flow@users.noreply.github.com", "commit", "-qm", `[${agent}] Screenshots for PR #${pr}`]);
       if (committed.status !== 0 && !/nothing to commit/.test(committed.stdout + committed.stderr)) throw new Error(`commit failed: ${(committed.stderr || committed.stdout).trim()}`);
-      const pushed = git(dir, ["push", "-q", url, "HEAD:refs/heads/pr-assets"]);
+      const pushed = git(clone, ["push", "-q", url, "HEAD:refs/heads/pr-assets"]);
       if (pushed.status === 0) return names.map((n) => `https://github.com/${slug}/blob/pr-assets/pr-${pr}/${n}?raw=true`);
       last = (pushed.stderr || pushed.stdout).trim().split("\n").at(-1);
       log(`push attempt ${i} of ${attempts} failed: ${last}`);
