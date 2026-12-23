@@ -95,7 +95,7 @@ function resolveSha(root, revision) {
   }
 }
 
-// Delivery origins come from the snapshot (`merged[].origin`). The snapshot writes `unknown` today, and so does this count:
+// Delivery origins come from the snapshot (`merged[].origin`). A merge from before the engine wrote origins is `unknown`:
 // an unknown origin is never counted as human. Repository samples are harvested by detectors and are counted apart.
 function countOrigins(merged) {
   const c = Object.fromEntries(ORIGINS.map((o) => [o, 0]));
@@ -371,9 +371,26 @@ export function renderSummary(report) {
   L.push("## Quality", "");
   L.push("Cohort:", "", `- cohort: ${q?.cohort ?? "none"}`, "", "Outcomes:", "", ...bullets(q?.outcomes), "", "Denominators:", "", ...bullets(q?.denominators), "", "Exclusions:", "", ...bullets(q?.exclusions), "");
 
+  const pct = (r) => (r == null ? "none" : `${Math.round(r * 1000) / 10}%`);
+  for (const dim of ["origin", "size", "domain"]) {
+    const g = q?.groups?.[dim];
+    if (!g) continue;
+    L.push(`Quality by ${dim} (unknown: ${g.coverage.unknown}):`, "", `| ${dim} | Cohort | First pass | Rework | Blocked | Abandoned | Regression |`, "|---|---|---|---|---|---|---|");
+    for (const [v, t] of Object.entries(g.values)) L.push(`| ${v} | ${t.cohort} | ${pct(t.rates.firstPass)} | ${pct(t.rates.rework)} | ${pct(t.rates.blocked)} | ${pct(t.rates.abandoned)} | ${pct(t.rates.regression)} |`);
+    L.push("");
+  }
+
   const iv = res("intervention");
   L.push("## Intervention", "");
-  L.push(`- admitted issues: ${iv?.decisions?.admittedIssues ?? 0}`, "", "Person required:", "", ...bullets(iv?.decisions?.personRequired), "", "Recovery:", "", ...bullets(iv?.recovery), "");
+  L.push(`- admitted issues: ${iv?.decisions?.admittedIssues ?? 0}`, "", "Person required:", "", ...bullets(iv?.decisions?.personRequired), "");
+  for (const dim of ["origin", "size", "domain"]) {
+    const g = iv?.decisions?.groups?.[dim];
+    if (!g) continue;
+    L.push(`Person required by ${dim} (unknown: ${g.coverage.unknown}):`, "", `| ${dim} | Admitted issues | Person required | Per admitted issue |`, "|---|---|---|---|");
+    for (const [v, t] of Object.entries(g.values)) L.push(`| ${v} | ${t.admittedIssues} | ${t.person} | ${t.perAdmittedIssue == null ? "none" : Math.round(t.perAdmittedIssue * 100) / 100} |`);
+    L.push("");
+  }
+  L.push("Recovery:", "", ...bullets(iv?.recovery), "");
 
   const ci = res("ci-recovery");
   L.push("## CI recovery", "", ...bullets(ci?.summary), "");

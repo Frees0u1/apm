@@ -691,6 +691,27 @@ export function measureIntervention(snapshot, { horizonMs = DEFAULT_HORIZON_MS, 
     || String(a.id ?? "").localeCompare(String(b.id ?? ""))
     || String(a.run ?? "").localeCompare(String(b.run ?? "")));
 
+  // The admitted issues grouped by the origin, size and domain of their merge. An issue with no merge, or with no known value, is "unknown".
+  const personIssues = decisionEntries.filter((e) => e.outcome === "person" && e.issue != null && admittedSet.has(e.issue)).map((e) => e.issue);
+  const valueOf = (issue, dim) => {
+    const v = rawMerged.filter((m) => m?.issue === issue).map((m) => m[dim]).find((x) => typeof x === "string" && x !== "unknown" && x !== "");
+    return v ?? "unknown";
+  };
+  const groups = {};
+  for (const dim of ["origin", "size", "domain"]) {
+    const values = {};
+    let labeled = 0;
+    for (const issue of admittedSet) {
+      const v = valueOf(issue, dim);
+      if (v !== "unknown") labeled++;
+      values[v] ??= { admittedIssues: 0, person: 0, perAdmittedIssue: null };
+      values[v].admittedIssues++;
+    }
+    for (const issue of personIssues) values[valueOf(issue, dim)].person++;
+    for (const g of Object.values(values)) g.perAdmittedIssue = rate(g.person, g.admittedIssues);
+    groups[dim] = { coverage: { labeled, unknown: admittedIssues - labeled }, values: Object.fromEntries(Object.entries(values).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) };
+  }
+
   return {
     detector: { id: DETECTOR_ID, version: DETECTOR_VERSION },
     window: { since: new Date(since).toISOString(), until: new Date(until).toISOString(), horizonMs },
@@ -705,6 +726,7 @@ export function measureIntervention(snapshot, { horizonMs = DEFAULT_HORIZON_MS, 
         outsideAdmitted: personOutsideAdmitted,
       },
       totals,
+      groups,
       decisionCards,
       permissionAsks,
       entries: decisionEntries,

@@ -140,6 +140,25 @@ const store = (name = "store") => path.join(tmp, name);
 const read = (rel, s = store()) => fs.readFileSync(path.join(s, rel), "utf8");
 const result = (report, id) => report.collectors.find((c) => c.id === id).result;
 
+test("summary: shows the quality and person-required groups with their unknown rows, from the JSON values", () => {
+  const tally = { cohort: 3, rates: { firstPass: 0.5, rework: 0.25, blocked: null, abandoned: 0, regression: null } };
+  const report = {
+    repository: REPO, window: { since: SINCE, until: UNTIL }, snapshot: "s", revision: "r", coverage: { complete: true, collectors: [] }, snapshotCoverage: {},
+    deliveries: { byOrigin: { human: 1, generated: 2, unknown: 3, other: 0, total: 6 } },
+    samples: { harvested: { bySource: {}, total: 0 } }, history: { retained: {} },
+    collectors: [
+      { id: "quality", result: { cohort: 3, groups: { origin: { coverage: { unknown: 1 }, values: { generated: tally, unknown: { ...tally, cohort: 1 } } } } } },
+      { id: "intervention", result: { decisions: { admittedIssues: 2, groups: { size: { coverage: { labeled: 1, unknown: 1 }, values: { M: { admittedIssues: 1, person: 1, perAdmittedIssue: 1 }, unknown: { admittedIssues: 1, person: 0, perAdmittedIssue: 0 } } } } } } },
+    ],
+  };
+  const s = renderSummary(report);
+  assert.match(s, /\| generated \| 3 \| 50% \| 25% \| none \| 0% \| none \|/);
+  assert.match(s, /\| unknown \| 1 \|/);
+  assert.match(s, /Person required by size \(unknown: 1\)/);
+  assert.match(s, /\| M \| 1 \| 1 \| 1 \|/);
+  assert.match(s, /\| unknown \| 1 \| 0 \| 0 \|/);
+});
+
 test("AC-1, AC-2, AC-3: one run writes report.json and summary.md with the five sources and every count in step", async () => {
   const r = await gen();
   assert.equal(r.complete, true);
