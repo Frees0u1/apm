@@ -5,6 +5,7 @@ import { missingArtifacts } from "../artifacts.mjs";
 import { hasManualLabel, issueFromBranch } from "../protocol.mjs";
 import { readPrInputs } from "../prbody.mjs";
 import { verdictFor } from "../verdict.mjs";
+import { withPaseo } from "./backends/paseo.mjs";
 import { checkExternal, suggestAgents } from "./handback.mjs";
 import { defaultGit, findIssueWorktree, sameFolder } from "./worktrees.mjs";
 import { requestWork } from "./work.mjs";
@@ -144,13 +145,7 @@ export async function handbackCli({ target: raw, flag, option, fail, ctx, dirOf,
   const dir = dirOf(config);
   const agentId = env.PASEO_AGENT_ID || null;
   const who = login();
-  const paseo = await connectPaseo();
-  let r;
-  try {
-    r = await handbackCheck(makeEngine(paseo, config, gh, dir), gh, { target: Number(target), agent, noAgent, anyway, caller: { login: who, role: env.APM_ROLE || null, agentId } });
-  } finally {
-    await paseo.close();
-  }
+  const r = await withPaseo(connectPaseo, (paseo) => handbackCheck(makeEngine(paseo, config, gh, dir), gh, { target: Number(target), agent, noAgent, anyway, caller: { login: who, role: env.APM_ROLE || null, agentId } }));
   if (check) {
     print(asJson ? JSON.stringify(r, null, 2) : formatHandback(r, { check: true }));
     return 0;

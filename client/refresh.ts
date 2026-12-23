@@ -18,12 +18,38 @@ export const SUMMARY_STALE_MS = 60_000;
 // What a pull refreshes on a phone. The toolbar Refresh does the same with one key (Screen.tsx): ["apm","config"] for APM,
 // ["apm","docs"] for Docs. The APM pull also reads the webhook status that Recent activity shows.
 export const DOCS_KEY = ["apm", "docs"] as const;
-type Invalidator = { invalidateQueries(f: { queryKey: readonly unknown[] }): Promise<unknown> };
+type Invalidator = { invalidateQueries(f: { queryKey: readonly unknown[]; exact?: boolean }): Promise<unknown> };
 export const refreshDocs = (qc: Invalidator) => qc.invalidateQueries({ queryKey: DOCS_KEY });
 export const refreshApm = (qc: Invalidator) => Promise.all([
   qc.invalidateQueries({ queryKey: ["apm", "config"] }),
   qc.invalidateQueries({ queryKey: ["apm", "webhook-status"] }),
 ]);
+
+// About (About › Refresh, and the toolbar Refresh on Settings and About). The server answers the workflow files and the
+// issue forms from a one-minute cache; a Refresh asks GitHub again. The flag lasts for the one fetch that takes it, so
+// polls and remounts stay on the cache. The workflow files are read first: the diagnostics then find them in the cache
+// that read filled, so GitHub is asked once for them.
+export const ABOUT_KEY = ["apm", "about"] as const;
+export const WORKFLOWS_KEY = ["apm", "workflows"] as const;
+export const FORMATS_KEY = ["apm", "workflows", "formats"] as const;
+const freshNext = new Set<string>();
+export const takeFresh = (name: "workflows" | "formats"): true | undefined => (freshNext.delete(name) ? true : undefined);
+export async function refreshAbout(qc: Invalidator): Promise<void> {
+  freshNext.add("workflows");
+  freshNext.add("formats");
+  try {
+    await qc.invalidateQueries({ queryKey: WORKFLOWS_KEY, exact: true });
+    await Promise.all([
+      qc.invalidateQueries({ queryKey: FORMATS_KEY }),
+      qc.invalidateQueries({ queryKey: ABOUT_KEY }),
+      qc.invalidateQueries({ queryKey: ["apm", "config"] }),
+    ]);
+  } finally {
+    // A query that is not mounted (Refresh on Settings with About closed) never took its flag: it must not wait for a later open.
+    freshNext.delete("workflows");
+    freshNext.delete("formats");
+  }
+}
 
 export type UserRefresh ={ readonly active: boolean; start(): void };
 

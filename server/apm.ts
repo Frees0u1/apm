@@ -144,6 +144,89 @@ export function sidebarHandler(repos: () => Promise<string[]>, watch: ReturnType
   };
 }
 
+type SubscribeLoopOpts = {
+  repo: string | string[];
+  listeners: Map<string, Set<() => void>>;
+  interval: number | (() => number);
+  onTick: () => void | Promise<void>;
+  onChange?: () => void;
+  onStart?: () => void | Promise<void>;
+  signal: AbortSignal;
+  setTimer: ApmDeps["setTimer"];
+  clearTimer: ApmDeps["clearTimer"];
+};
+
+export async function subscribeLoop({
+  repo,
+  listeners,
+  interval,
+  onTick,
+  onChange,
+  onStart,
+  signal,
+  setTimer,
+  clearTimer,
+}: SubscribeLoopOpts): Promise<void> {
+  if (signal.aborted) return;
+  const repos = Array.isArray(repo) ? repo : [repo];
+  const cb = onChange ?? (() => void onTick());
+  const registered: { key: string; set: Set<() => void> }[] = [];
+  for (const key of repos) {
+    let set = listeners.get(key);
+    if (!set) {
+      set = new Set();
+      listeners.set(key, set);
+    }
+    set.add(cb);
+    registered.push({ key, set });
+  }
+  let timer: unknown = null;
+  let stopped = false;
+  const cleanup = () => {
+    if (stopped) return;
+    stopped = true;
+    for (const { key, set } of registered) {
+      set.delete(cb);
+      if (set.size === 0 && listeners.get(key) === set) listeners.delete(key);
+    }
+    if (timer !== null) {
+      clearTimer(timer);
+      timer = null;
+    }
+  };
+  signal.addEventListener("abort", cleanup, { once: true });
+  if (onStart) {
+    try {
+      await onStart();
+    } catch (e) {
+      signal.removeEventListener("abort", cleanup);
+      cleanup();
+      throw e;
+    }
+  }
+  if (signal.aborted || stopped) {
+    signal.removeEventListener("abort", cleanup);
+    cleanup();
+    return;
+  }
+  const loop = () => {
+    if (signal.aborted || stopped) return;
+    const ms = typeof interval === "function" ? interval() : interval;
+    timer = setTimer(() => {
+      if (signal.aborted || stopped) return;
+      const res = onTick();
+      if (res && typeof (res as Promise<void>).finally === "function") {
+        void (res as Promise<void>).finally(() => {
+          if (!signal.aborted && !stopped) loop();
+        });
+      } else if (!signal.aborted && !stopped) {
+        loop();
+      }
+    }, ms);
+  };
+  loop();
+}
+
 export function createApm(deps: ApmDeps) {
   // One cache entry for each (repository, part): the key is `<repository>\n<part>`.
   const keyOf = (repo: string, part: ReadPart) => `${repo}\n${part}`;
@@ -219,7 +302,7 @@ export function createApm(deps: ApmDeps) {
   // A subscription: pushes the part now, every PUSH_MS (FALLBACK_MS when the engine host serves the repository), and right after a write to the repository, until aborted.
   async function watch(repo: string, part: Part, push: (event: unknown) => Promise<void> | void, signal: AbortSignal) {
     await deps.checkRepo(repo);
-    let timer: unknown = null;
+    if (signal.aborted) return;
     let last = "";
     const emit = async (r: Read, now: number) => {
       const event = partOf(repo, part, r, deps.host(repo), now);
@@ -232,22 +315,23 @@ export function createApm(deps: ApmDeps) {
       if (signal.aborted) return;
       await emit(await read(repo, part, fresh), deps.now());
     };
-    const loop = () => {
-      timer = deps.setTimer(() => void send().finally(() => { if (!signal.aborted) loop(); }), deps.host(repo) ? FALLBACK_MS : PUSH_MS);
-    };
-    const onChange = () => void send(true);
-    const set = listeners.get(repo) ?? new Set();
-    listeners.set(repo, set);
-    set.add(onChange);
-    signal.addEventListener("abort", () => {
-      set.delete(onChange);
-      if (timer) deps.clearTimer(timer);
+    await subscribeLoop({
+      repo,
+      listeners,
+      interval: () => (deps.host(repo) ? FALLBACK_MS : PUSH_MS),
+      onTick: () => send(),
+      onChange: () => void send(true),
+      onStart: async () => {
+        // The last good read first, with its own time; the fresh read follows.
+        const prior = usable(repo, part);
+        if (prior) await emit(prior.value, prior.at);
+        if (signal.aborted) return;
+        await send();
+      },
+      signal,
+      setTimer: deps.setTimer,
+      clearTimer: deps.clearTimer,
     });
-    // The last good read first, with its own time; the fresh read follows.
-    const prior = usable(repo, part);
-    if (prior) await emit(prior.value, prior.at);
-    await send();
-    loop();
   }
 
   // The line's subscription (`apm.line.changed`): one event each time the projection file changes, checked when a tick ends
@@ -259,7 +343,6 @@ export function createApm(deps: ApmDeps) {
     await deps.checkRepo(repo);
     if (signal.aborted) return;
     let last = deps.line.identityOf(repo);
-    let timer: unknown = null;
     const send = () => void Promise.resolve(push({ repo, at: new Date(deps.now()).toISOString() })).catch((e) => ignore("the subscriber is gone; the abort ends the watch", e));
     const check = () => {
       if (signal.aborted) return;
@@ -272,23 +355,23 @@ export function createApm(deps: ApmDeps) {
     // say so once, so the tab does not keep the old line until the next change.
     const served = deps.line.servedIdentity(repo);
     if (served !== undefined && served !== last) send();
-    const loop = () => {
-      timer = deps.setTimer(() => { check(); if (!signal.aborted) loop(); }, PUSH_MS);
-    };
-    const set = lineListeners.get(repo) ?? new Set();
-    lineListeners.set(repo, set);
-    set.add(check);
-    signal.addEventListener("abort", () => {
-      set.delete(check);
-      if (timer) deps.clearTimer(timer);
+    if (signal.aborted) return;
+    await subscribeLoop({
+      repo,
+      listeners: lineListeners,
+      interval: PUSH_MS,
+      onTick: check,
+      onChange: check,
+      signal,
+      setTimer: deps.setTimer,
+      clearTimer: deps.clearTimer,
     });
-    loop();
   }
 
   // The rich sidebar's subscription: the summary of the given repositories, now, every PUSH_MS and right after a write to
   // any of them. It reads through the shared panel cache and pushes only a changed summary.
   async function watchSidebar(repos: string[], dayStart: number, push: (event: SidebarSummary) => Promise<void> | void, signal: AbortSignal) {
-    let timer: unknown = null;
+    if (signal.aborted) return;
     let last = "";
     const emit = async (items: { repo: string; read: Read; host: HostState | null }[]) => {
       const event = sidebarOf(items, dayStart);
@@ -301,26 +384,24 @@ export function createApm(deps: ApmDeps) {
       if (signal.aborted) return;
       await emit(await Promise.all(repos.map(async (repo) => ({ repo, read: await read(repo, "sidebar", fresh), host: deps.host(repo) }))));
     };
-    const loop = () => {
-      timer = deps.setTimer(() => void send().finally(() => { if (!signal.aborted) loop(); }), repos.every((repo) => deps.host(repo)) ? FALLBACK_MS : PUSH_MS);
-    };
-    // changed(repo) already dropped that repository's cached read, so only it is read again.
-    const onChange = () => void send();
-    const sets = repos.map((repo) => {
-      const set = listeners.get(repo) ?? new Set();
-      listeners.set(repo, set);
-      set.add(onChange);
-      return set;
+    await subscribeLoop({
+      repo: repos,
+      listeners,
+      interval: () => (repos.every((repo) => deps.host(repo)) ? FALLBACK_MS : PUSH_MS),
+      onTick: () => send(),
+      // changed(repo) already dropped that repository's cached read, so only it is read again.
+      onChange: () => void send(),
+      onStart: async () => {
+        // The last good reads first, only when every repository has a usable one; otherwise wait for the fresh reads.
+        const priors = repos.map((repo) => ({ repo, prior: usable(repo, "sidebar") }));
+        if (priors.every((p) => p.prior)) await emit(priors.map((p) => ({ repo: p.repo, read: p.prior!.value, host: deps.host(p.repo) })));
+        if (signal.aborted) return;
+        await send();
+      },
+      signal,
+      setTimer: deps.setTimer,
+      clearTimer: deps.clearTimer,
     });
-    signal.addEventListener("abort", () => {
-      for (const set of sets) set.delete(onChange);
-      if (timer) deps.clearTimer(timer);
-    });
-    // The last good reads first, only when every repository has a usable one; otherwise wait for the fresh reads.
-    const priors = repos.map((repo) => ({ repo, prior: usable(repo, "sidebar") }));
-    if (priors.every((p) => p.prior)) await emit(priors.map((p) => ({ repo: p.repo, read: p.prior!.value, host: deps.host(p.repo) })));
-    await send();
-    loop();
   }
 
   // A write: the repository is selected, the checkout exists, and the CLI runs with the maintainer's login.

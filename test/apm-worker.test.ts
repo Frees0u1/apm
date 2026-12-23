@@ -316,6 +316,15 @@ test("apm worker: when the runtime cannot start (ENOENT), the restart and every 
   g.worker.stop();
 });
 
+test("apm worker: drop() closes the readline interface and detaches its stdout listeners (#1630)", async () => {
+  const h = harness();
+  await h.worker.read("/c", "panel-live");
+  const stdout = h.children[0].out;
+  assert.ok(stdout.listenerCount("data") > 0, "readline listens on stdout while the worker runs");
+  h.worker.stop();
+  assert.equal(stdout.listenerCount("data"), 0, "drop() closes readline and detaches stdout listeners");
+});
+
 test("parseCliJson: parses valid JSON, recovers JSON stdout on non-zero exit, and rethrows original error otherwise", async () => {
   assert.deepEqual(await parseCliJson(async () => '{"ok":true}'), { ok: true });
   const withJson = Object.assign(new Error("exit 1"), { stdout: '{"errors":["bad"]}' });
