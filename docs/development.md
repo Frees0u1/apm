@@ -55,11 +55,17 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
 - **No timers in the engine**: In `workflow/lib/engine/**`, `setTimeout`, `setInterval`, `setImmediate`, `Atomics.wait`, and `node:timers` / `node:timers/promises` imports are lint errors. Return and let `server/engine-host.ts` tick again. Only the lock retry in `locked()` (`workflow/lib/engine/store.mjs`) is exempt.
 - **No provider branch (`apm/no-provider-branch`)**: In `workflow/**/*.mjs` and `bin/**/*.mjs` (excluding `workflow/lib/providers/**` and `workflow/lib/providers.mjs`), branching on literal provider ids (`PROVIDER_IDS`) is forbidden (`===`, `!==`, `==`, `!=`, `case`, property access, `in`, `.includes`/`.has`/`.indexOf`, or object/array/Map literals with 2+ provider ids). Put provider facts in `workflow/lib/providers/` and read via `providerFor(id)`.
 - **One settings writer (`apm/no-settings-path`)**: `confineWorktree` (`workflow/lib/engine/confine.mjs`, via `updateLocalSettings`, which never overwrites invalid JSON and is also used by `apm-flow identity session`) writes `<provider>/settings.local.json`, and `workflow/lib/hooks.mjs` writes hook `settings.json`. Elsewhere in `workflow/`, `bin/`, `server/`, `shared/`, and `scripts/` (excluding `workflow/lib/providers/**` and `providers.mjs`), literal `settings.json` or `settings.local.json` path segments are forbidden (`agy-settings.json` is allowed). Read paths from the adapter (`providerFor(id).localProfile`, `resolveProvider(...).hookSettings`).
+- **Temporary state is cleaned up**: Tested by `test/lint-quality-rules.test.mjs`. None of these rules has a recorded suppression.
+  - `apm/temp-dir-cleanup` (`workflow/`, `bin/`, `server/`, `shared/`, `client/`): a `mkdtemp` / `mkdtempSync` result is bound to a name, and the next statement is a `try` whose `finally` removes that name (`rm`, `rmSync`, `rmdir`, `rmdirSync`). `scripts/` and `test/` are out of scope.
+  - `apm/timer-needs-handle` (same directories): a `setInterval` whose return value is thrown away is an error. Keep the handle and clear it on stop or dispose.
+  - `apm/effect-needs-cleanup` (`client/`): a `useEffect` / `useLayoutEffect` callback with a block body that starts a timer, `requestAnimationFrame`, a listener (`addEventListener`, `addListener`, `subscribe`), an `AbortController`, `EventSource`, `WebSocket` or an observer returns a cleanup function. A concise arrow body passes.
+- **Flat control flow**: `no-else-return` (`allowElseIf: false`), `no-lonely-if` and `max-nested-callbacks` (4) are errors in every linted file.
+- **Function size** (`quality: function size`, outside `test/`): `max-depth` 4, `complexity` 20, `no-nested-ternary` and `max-params` 5. The sites over these limits when the rules landed are recorded in `eslint-suppressions.json` (see the suppression ratchet). For a chain keyed on one value use a lookup table, for guard clauses use early returns, and for many parameters use an options object.
 - **React Hooks in `client/`**: `rules-of-hooks`, `exhaustive-deps`, `refs`, `purity`, and `set-state-in-effect` are errors. Create `Animated.Value` with `useAnimatedValue` (`client/motion.ts`), sync handler refs in `useLayoutEffect`, read the clock with `useNow(intervalMs)` (`client/useNow.ts`) and `nowMs()` in handlers, and avoid synchronous `setState` in effect bodies (timers, promises, and subscriptions are fine). The remaining `eslint-disable` lines in `client/Screen.tsx`, `client/Board.tsx` and `client/board-context.ts` carry reasons.
 
 ### Ratchets
 
-- **Suppression ratchet (`eslint-suppressions.json`)**: ESLint bulk suppressions are currently empty (`{}`). Any new violation fails lint, and any stale entry fails too (`npx eslint . --prune-suppressions` prunes entries). Never raise counts or run `--suppress-all`. Tested by `test/lint-rules.test.mjs`.
+- **Suppression ratchet (`eslint-suppressions.json`)**: ESLint bulk suppressions hold only the function-size rules (`complexity`, `max-depth`, `no-nested-ternary`, `max-params`). Their counts per file were recorded once when the rules landed. ESLint counts per file and rule, so a new violation in a file that is at its count fails lint. A stale entry fails too: after a fix, run `npx eslint . --prune-suppressions`. Never raise counts or run `--suppress-all`. Tested by `test/lint-rules.test.mjs`.
 - **File-size ratchet (`apm/max-lines`)**: Source files outside `test/` may not exceed 1000 lines (`wc -l`). Split by responsibility instead of compressing code. Legacy files over the limit are pinned in `MAX_LINES_PINS` in `eslint.config.mjs` and may not grow; lower or delete pins as files shrink. `test/lint-rules.test.mjs` fails on stale, missing, or unnecessary pins.
 - **Skill-size ratchet (`npm run lint:skills`)**: Total lines across `skills/*/SKILL.md` and `agents/*.md` may not exceed `TOTAL_LINES_LIMIT` in `workflow/lib/lint.mjs`. Keep only judgment-bearing rules in skills, cite one canonical location for shared rules, and lower the pin when shrinking text. Tested by `test/skills-line-ratchet.test.mjs`.
 - **Unused-export ratchet (`npm run unused-exports`)**: `scripts/unused-exports.mjs` lists each export that no other tracked source imports, as `file:line name`, and prints the total. A named import, a default import, a re-export, a namespace member access (`ns.x`) and a dynamic import that destructures its result or reads one member (`(await import("./x.mjs")).f`) count as uses. Any other use of a namespace or a dynamic import counts all exports of that module. A dynamic import counts when its path is a string literal, a top-level `const` string, or the argument of a one-parameter loader helper such as `lib(name)` in `bin/cli.mjs`. A dynamic import with any other computed path is not followed. A `.d.mts` value declaration whose paired `.mjs` has no export of that name is listed as stale. The plugin entry files (`index.*.ts(x)`) and `eslint.config.mjs` are never listed, because an outside host loads them. Tested by `test/unused-exports-ratchet.test.mjs`. The test fails when the total is above `BASELINE` and when it is below. Lower `BASELINE`, never raise it. Remove the unused export, or import it where it is needed.
@@ -90,6 +96,7 @@ npm run bench:tabs -- --ref origin/main
 - `--repo <owner/name>` selects the repository. The command finds its checkout in the repository registry (`apm-flow repos`). Without this option, the command uses the origin of the current checkout.
 - `--tabs <a,b>` limits the run to the named tabs: `Shell`, `For you`, `Tasks`, `Agents`, `APM`, `Stats`, `Docs`, `APM config`, `About`.
 - `--out <dir>` sets the output directory. The default is `.apm/tmp/bench-tabs`. The command writes `tabs.md` (the Markdown table) and `tabs.json` (the same data with the machine, the Node version and the commits).
+- `--identity <auto|person|app>` selects the GitHub identity that runs the reads. In an agent session, `gh` signs in as the GitHub App, and `whoami` and `boardPrs` fail with HTTP 403. The default `auto` uses the `gh` login of the person when the session would use the App wrapper and a personal login is available. If no personal login is available, `auto` uses the App. In a shell with no App wrapper, `auto` uses the person. `person` always uses the personal login. `app` always uses the App wrapper. The header of the output names the identity (`person` or `App`). `tabs.json` records it as `meta.identity`. The command never writes a login or a token.
 
 The tab time is the time until the slowest read of the tab has its first value. A subscription has its first value at its first pushed event. An RPC has its value when it resolves. The `Shell` row is the reads that stay open on every tab: the status and inbox subscriptions of `RepoEnginesProvider` (selected repository only), the sidebar and `whoami`. For you, Tasks and Agents add the runs and runtime subscriptions. `test/board-tab-reads.test.ts` checks the client source against this list.
 
@@ -214,6 +221,8 @@ npm run eva:report -- --since 2026-12-01T00:00:00Z --until 2026-12-08T00:00:00Z 
 
 A complete run writes `.apm/eva/report.json`, then `.apm/eva/summary.md`. Both files give the same counts, because the summary is made from the JSON. An incomplete run writes `.apm/eva/incomplete.json` with the reason. It keeps the last complete pair. The command exits with code 1 in that case. A run is incomplete after a cancel (Ctrl-C), an exhausted budget, a failed write or a failed history commit.
 
+The command also measures the previous window of equal length, `[since - (until - since), since)`, with the same budget. It runs CI recovery, quality, intervention and failure ranking on that window. `report.json` gets the keys `windows`, `previous` and `comparison`. The summary shows one table for each measure with the previous value, the current value and the change. A change is `unknown` when a denominator is 0 or missing in either window. It is never 0 in that case. A previous window that is incomplete makes the whole run incomplete. The sample sources run on the current window only.
+
 The merged deliveries are counted by origin: `human`, `generated`, `unknown` and `other`. The engine writes the origin, size and domain of each new `merged` event from the issue that the merge closes. `generated` means a bot author, the `apm:request` marker or a provider-id title prefix. `human` means a person as author and no such signal. Size is the `Size:*` label. Domain is the only `Area:*` label. A merge from before this change, a PR with no issue, or an issue with no such label stays `unknown`. The summary also shows the quality groups and the person-required groups by origin, size and domain, each with an `unknown` row. Harvested samples are counted apart, for each source. The summary shows this layout:
 
 ```text
@@ -236,11 +245,23 @@ The merged deliveries are counted by origin: `human`, `generated`, `unknown` and
 | eslint-suppressions | 2 | 2 |
 | doc-links | 1 | 1 |
 | all | 3 | 3 |
+
+## Comparison with the previous window
+
+- previous window: 2026-11-24T00:00:00.000Z to 2026-12-01T00:00:00.000Z
+- current window: 2026-12-01T00:00:00.000Z to 2026-12-08T00:00:00.000Z
+
+### Quality
+
+| Measure | Previous | Current | Change |
+|---|---|---|---|
+| cohort | 8 | 10 | +2 |
+| firstPass | 0/0 (unknown) | 6/9 (0.667) | unknown |
 ```
 
 The command keeps each sample in the history store. A rerun with the same window stores no sample twice. A run that stops during the history commit leaves the sources that it already committed. The next run gives the same `report.json` as a fresh run with an empty history.
 
-To clean up, delete `.apm/eva/` for everything, or delete `.apm/eva/history/` for the samples only. Git ignores both. The next run builds them again from the inputs that are available. [Offline report](../workflow/spec/report.md#offline-report) gives the file formats and the commit order. `test/eva-report.test.mjs` tests the command with fixtures in a temporary directory.
+To clean up, delete `.apm/eva/` for everything, or delete `.apm/eva/history/` for the samples only. Git ignores both. The next run builds them again from the inputs that are available. [Offline report](../workflow/spec/report.md#offline-report) gives the file formats and the commit order. `test/eva-compare.test.mjs` tests the comparison. `test/eva-report.test.mjs` tests the command with fixtures in a temporary directory.
 
 ### Layout and CI
 

@@ -315,3 +315,12 @@ test("apm worker: when the runtime cannot start (ENOENT), the restart and every 
   assert.deepEqual(g.state.bins, ["/gone/electron", "node", "node"]);
   g.worker.stop();
 });
+
+test("apm worker: drop() closes the readline interface and detaches its stdout listeners (#1630)", async () => {
+  const h = harness();
+  await h.worker.read("/c", "panel-live");
+  const stdout = h.children[0].out;
+  assert.ok(stdout.listenerCount("data") > 0, "readline listens on stdout while the worker runs");
+  h.worker.stop();
+  assert.equal(stdout.listenerCount("data"), 0, "drop() closes readline and detaches stdout listeners");
+});

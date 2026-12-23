@@ -8,6 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createBudget, resolveLimits } from "./budget.mjs";
 import { ciRecoveryCollector } from "./ci-recovery.mjs";
+import { compareWindows } from "./compare.mjs";
 import { DETECTOR_ID as COVERAGE_ID, coverageGapsCollector } from "./coverage-gaps.mjs";
 import { DETECTOR_ID as DOC_LINKS_ID, docLinksCollector } from "./doc-links.mjs";
 import { INPUT_KIND as ESLINT_INPUT_KIND, INPUT_VERSION as ESLINT_INPUT_VERSION, DETECTOR_ID as ESLINT_ID, createCollector as eslintCollector } from "./eslint-suppressions.mjs";
@@ -196,8 +197,69 @@ export async function generateReport({
       return stop(inc, reason);
     }
 
-    // Each source commits on its own (samples first, then the checkpoint), and the store drops a sample it already has.
+    // The previous window of equal length, [since - (until - since), since). It uses only the arguments, never the clock, and
+    // the same budget and completeness rule. The sample sources run on the current window only.
+    const sinceMs = parseInstant(since);
+    const prevSince = new Date(sinceMs - (untilMs - sinceMs)).toISOString();
+    const prevSnapshot = readSnapshot(stateDir, { since: prevSince, until: new Date(sinceMs).toISOString(), limits, repo: repository, budget });
+    if (signal?.aborted) return stop({ ...base, kind: "eva.incomplete", snapshot: prevSnapshot.revision, window: "previous" }, "cancelled");
+    const prevRun = await runCollectors({
+      snapshot: prevSnapshot,
+      collectors: [
+        ciRecoveryCollector({ snapshot: prevSnapshot }),
+        qualityCollector({ snapshot: prevSnapshot, evidenceFile: evidence }),
+        interventionCollector({ snapshot: prevSnapshot }),
+        failuresCollector({ snapshot: prevSnapshot, evidence: evidenceParsed, repository }),
+      ],
+      budget,
+      storeDir: store,
+      scratchRoot,
+      signal,
+      write: false,
+    });
+    const prevTruncated = ["runs", "events", "decisions"].some((k) => (prevSnapshot.coverage[k]?.truncated ?? 0) > 0);
+    let prevReason = prevRun.reason ?? null;
+    if (!prevRun.complete && !prevReason) prevReason = prevRun.collectors.find((c) => c.status !== "ok")?.reason ?? "incomplete";
+    if (prevRun.complete && prevTruncated) prevReason = "budget:truncated";
+    if (prevReason) {
+      // The file says that the previous window is the cause: its snapshot and its four collectors.
+      const inc = { ...(prevRun.incomplete ?? { ...base, kind: "eva.incomplete", coverage: { complete: false, collectors: prevRun.collectors } }), snapshot: prevSnapshot.revision, window: "previous" };
+      return stop(inc, prevReason);
+    }
+    const resultMap = (r) => Object.fromEntries(r.report.collectors.map((c) => [c.id, c.result]));
+    const comparison = compareWindows(resultMap(run), resultMap(prevRun));
+
     const results = new Map(run.report.collectors.map((c) => [c.id, c.result]));
+    const bySource = {};
+    for (const src of SAMPLE_SOURCES) bySource[src.id] = (results.get(src.id)?.samples ?? []).length;
+    const harvested = Object.values(bySource).reduce((a, b) => a + b, 0);
+    const build = (retained) => {
+      const report = {
+        ...run.report,
+        window: snapshot.window,
+        windows: { current: snapshot.window, previous: prevSnapshot.window },
+        previous: { snapshot: prevSnapshot.revision, snapshotCoverage: prevSnapshot.coverage, coverage: prevRun.report.coverage },
+        comparison,
+        repository,
+        revision: sha,
+        snapshotCoverage: snapshot.coverage,
+        deliveries: { byOrigin: countOrigins(snapshot.merged) },
+        samples: { harvested: { bySource, total: harvested } },
+        history: { retained },
+      };
+      const text = `${JSON.stringify(report, null, 2)}\n`;
+      return { report, text, summary: renderSummary(JSON.parse(text)) };
+    };
+    // The output size is checked before the history commit, so a run that is too large commits nothing. No source can retain
+    // more than it holds now plus what this run harvested, so that bound gives a size that the final report does not exceed.
+    const bound = {};
+    for (const src of SAMPLE_SOURCES) bound[src.id] = history.samples({ source: src.id }).length + bySource[src.id];
+    const sized = build(bound);
+    if (!budget.outputFits(Buffer.byteLength(sized.text)) || !budget.outputFits(Buffer.byteLength(sized.summary))) {
+      return stop({ ...base, kind: "eva.incomplete", coverage: { complete: false, collectors: run.collectors } }, "budget:maxOutputBytes");
+    }
+
+    // Each source commits on its own (samples first, then the checkpoint), and the store drops a sample it already has.
     const committed = {};
     try {
       for (const src of SAMPLE_SOURCES) {
@@ -210,26 +272,9 @@ export async function generateReport({
       throw e;
     }
 
-    const bySource = {};
-    for (const src of SAMPLE_SOURCES) bySource[src.id] = (results.get(src.id)?.samples ?? []).length;
-    const harvested = Object.values(bySource).reduce((a, b) => a + b, 0);
     const retained = {};
     for (const src of SAMPLE_SOURCES) retained[src.id] = history.samples({ source: src.id }).length;
-    const report = {
-      ...run.report,
-      window: snapshot.window,
-      repository,
-      revision: sha,
-      snapshotCoverage: snapshot.coverage,
-      deliveries: { byOrigin: countOrigins(snapshot.merged) },
-      samples: { harvested: { bySource, total: harvested } },
-      history: { retained },
-    };
-    const text = `${JSON.stringify(report, null, 2)}\n`;
-    const summary = renderSummary(JSON.parse(text));
-    if (!budget.outputFits(Buffer.byteLength(text)) || !budget.outputFits(Buffer.byteLength(summary))) {
-      return stop({ ...base, kind: "eva.incomplete", coverage: { complete: false, collectors: run.collectors } }, "budget:maxOutputBytes");
-    }
+    const { report, text, summary } = build(retained);
 
     // Commit order: report.json, then summary.md. A failed summary write puts the previous report.json back.
     const reportPath = guardWrite(store, path.join(store, "report.json"));
@@ -272,6 +317,38 @@ const bullets = (obj) => {
   const lines = flat(obj);
   return lines.length ? lines.map((l) => `- ${l}`) : ["- none"];
 };
+
+// One side of a comparison row: "numerator/denominator (value)", or the plain value, or "unknown" when there is none.
+const sideText = (s) => {
+  if (s.value == null && s.numerator == null && s.denominator == null) return "unknown";
+  const v = s.value == null ? "unknown" : s.value;
+  if (s.denominator == null) return `${v}`;
+  return s.numerator == null ? `${v} (n=${s.denominator})` : `${s.numerator}/${s.denominator} (${v})`;
+};
+const changeText = (c) => (c == null ? "unknown" : c > 0 ? `+${c}` : `${c}`);
+const comparisonTable = (title, rows) => {
+  const L = [title, "", "| Measure | Previous | Current | Change |", "|---|---|---|---|"];
+  for (const r of rows) L.push(`| ${r.measure} | ${sideText(r.previous)} | ${sideText(r.current)} | ${changeText(r.change)} |`);
+  return [...L, ""];
+};
+
+function renderComparison(report) {
+  const c = report.comparison;
+  const w = report.windows;
+  const L = ["## Comparison with the previous window", ""];
+  L.push(`- previous window: ${w.previous.since} to ${w.previous.until}`, `- current window: ${w.current.since} to ${w.current.until}`, "- change: current minus previous; unknown when a denominator is 0 or missing", "");
+  L.push(...comparisonTable("### Quality", c.quality.rows));
+  for (const [dim, values] of Object.entries(c.quality.groups)) {
+    for (const [value, rows] of Object.entries(values)) L.push(...comparisonTable(`#### Quality by ${dim}: ${value}`, rows));
+  }
+  L.push(...comparisonTable("### Intervention", c.intervention));
+  L.push(...comparisonTable("### CI recovery", c.ciRecovery));
+  L.push(...comparisonTable("### Failure ranking", c.failures));
+  L.push("### Coverage and exclusions", "");
+  for (const name of ["previous", "current"]) L.push(`- ${name}:`, ...bullets(c.coverage[name]).map((l) => `  ${l}`));
+  L.push("");
+  return L;
+}
 
 // Renders the summary only from the report JSON object, so each count equals the count in report.json.
 // One block for each selected proposal. The text comes from the fixed TEMPLATE_TEXT table; the counts come from the proposal.
@@ -358,6 +435,8 @@ export function renderSummary(report) {
     for (const c of f.candidates) L.push(`| ${c.class} | ${c.tier} | ${c.affected} | ${c.recurring} | ${c.cause} |`);
     L.push("");
   }
+
+  if (report.comparison) L.push(...renderComparison(report));
 
   const p = res("proposals");
   L.push("## Proposals", "");
