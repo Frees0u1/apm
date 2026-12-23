@@ -1,8 +1,8 @@
 // Three small helpers the code used to write inline. No Node import: client/ loads this file too.
 
-/** First non-blank line of an error (its `message`) or of any value (`String(value ?? "")`), trimmed. */
+/** First non-blank line of an error (its `message`, when that has text) or of any value (`String(value ?? "")`), trimmed. */
 export function firstLine(value) {
-  const text = typeof value?.message === "string" ? value.message : String(value ?? "");
+  const text = typeof value?.message === "string" && value.message.trim() ? value.message : String(value ?? "");
   return text.trim().split("\n")[0].trim();
 }
 

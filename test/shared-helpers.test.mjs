@@ -16,6 +16,12 @@ test("firstLine: trims, so a leading newline gives the first real line", () => {
   assert.equal(firstLine(new Error("\nreal")), "real");
 });
 
+test("firstLine: an error with an empty message gives its string form", () => {
+  assert.equal(firstLine(new TypeError()), "TypeError");
+  assert.equal(firstLine(new Error("  ")), "Error:");
+  assert.equal(firstLine(new Error("")), "Error");
+});
+
 test("firstLine: null and undefined give an empty string", () => {
   assert.equal(firstLine(null), "");
   assert.equal(firstLine(undefined), "");

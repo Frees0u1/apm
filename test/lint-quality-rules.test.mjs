@@ -93,6 +93,9 @@ test("no-inline-first-line: split on one newline then index 0 or at(0) fails; a 
   const rule = "apm/no-inline-first-line";
   assert.equal((await hits('export const f = (s) => s.trim().split("\\n")[0];\n', "workflow/lib/x.mjs", rule)).length, 1);
   assert.equal((await hits('export const f = (s) => String(s ?? "").split("\\n").at(0);\n', "server/apm.ts", rule)).length, 1);
+  assert.equal((await hits("export const f = (s) => s.split(/\\r?\\n/)[0];\n", "workflow/lib/x.mjs", rule)).length, 1, "regex \\r?\\n");
+  assert.equal((await hits("export const f = (s) => s.split(/\\n/)[0];\n", "workflow/lib/x.mjs", rule)).length, 1, "regex \\n");
+  assert.deepEqual(await hits("export const f = (s) => s.split(/\\s+/)[0];\n", "workflow/lib/x.mjs", rule), [], "another regex");
   assert.deepEqual(await hits('export const f = (s) => s.split("\\n", 1)[0];\n', "workflow/lib/x.mjs", rule), [], "marker line form");
   assert.deepEqual(await hits('export const f = (s) => s.split("\\n")[1];\n', "workflow/lib/x.mjs", rule), [], "second line");
   assert.deepEqual(await hits('export const f = (s) => s.split(",")[0];\n', "workflow/lib/x.mjs", rule), [], "another separator");
@@ -108,6 +111,9 @@ test("no-inline-short-sha: slice(0, 7|12) of a commit-named value fails; a diges
     'export const f = (c) => String(c.commit ?? "").slice(0, 7);',
     'export const f = (c) => (c.headSha || "").slice(0, 7);',
     "export const f = (c) => c?.revision?.slice(0, 7);",
+    "export const f = (pr) => (pr && pr.headRefOid).slice(0, 7);",
+    "export const f = (o, pr) => (o || pr.head).slice(0, 7);",
+    "export const f = (c) => c.commit_sha.slice(0, 12);",
   ]) {
     assert.equal((await hits(`${code}\n`, "workflow/lib/engine/x.mjs", rule)).length, 1, code);
   }
@@ -117,9 +123,17 @@ test("no-inline-short-sha: slice(0, 7|12) of a commit-named value fails; a diges
     "export const f = (runId) => runId.slice(0, 12);",
     "export const f = (sha) => sha.slice(0, 8);",
     "export const f = (sha) => sha.slice(1, 7);",
+    "export const f = (commits) => commits.slice(0, 7);",
+    "export const f = (revisions) => revisions.slice(0, 12);",
+    "export const f = (heads) => heads.slice(0, 7);",
+    "export const f = (headers) => headers.slice(0, 7);",
+    "export const f = (repoId) => repoId.slice(0, 12);",
+    "export const f = (shared) => shared.slice(0, 7);",
+    "export const f = (sha256) => sha256.slice(0, 12);",
   ]) {
     assert.deepEqual(await hits(`${code}\n`, "workflow/lib/engine/x.mjs", rule), [], code);
   }
+  assert.equal((await hits("export const f = (pr: { head: string }) => (pr.head as string).slice(0, 7);\n", "server/apm.ts", rule)).length, 1, "as cast");
   assert.deepEqual(await hits("export const f = (sha) => sha.slice(0, 7);\n", "test/x.mjs", rule), [], "test/ is out of scope");
 });
 
