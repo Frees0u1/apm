@@ -5,9 +5,9 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { findUnusedExports } from "../scripts/unused-exports.mjs";
+import { findUnusedExports } from "../../scripts/unused-exports.mjs";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 // Scans a temporary tree: `tree` maps a path to its source.
 function scan(tree) {
@@ -129,6 +129,6 @@ test(`tracked sources hold at most ${BASELINE} exports that no other file import
   );
   assert.ok(
     unused.length >= BASELINE,
-    `${unused.length} unused exports, baseline ${BASELINE}: lower BASELINE in test/unused-exports-ratchet.test.mjs to ${unused.length}`,
+    `${unused.length} unused exports, baseline ${BASELINE}: lower BASELINE in test/scans/unused-exports-ratchet.test.mjs to ${unused.length}`,
   );
 });
