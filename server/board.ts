@@ -1,5 +1,6 @@
 import { latestVerifierVerdict, type Snapshot } from "./notices.ts";
 import { blockedLabel, breakdownOf, epicItemNumbers, epicOf, EPIC_LABEL, MANUAL_LABEL, markerRegex, moveRefusal, STALE_DESIGN, STALE_HEAD, unblockTarget, type Issue, type Pr, type Repo, type RepoWorkflow, type Workflow } from "../shared/contracts.ts";
+import { ignore } from "../shared/ignore.mjs";
 import { MANUAL_LABEL_DEF } from "../shared/config-schema.mjs";
 import { BLOCKED_STATE, requestChangesPayload, requestChangesRefusal, acceptRefusal, blockerOf, bodyExcerpt, changesRequested, designMayWait, designSinceOf, type Check, checksOf, REVIEW_STATE, labelEdits, mergeRepos, orderQueueColumns, parseRepos, placePr, type PrDetail, prLinkedIssues, WORKING_STATE, renderTemplate, result, cardVerdict, trustedLogins, verdictComment } from "./logic.ts";
 import { cachedLogin, checkRepo, gh, ghJson, reposOf, whoami } from "./gh.ts";
@@ -277,12 +278,12 @@ async function repoPrs(repo: string, config: Workflow, me: string, live = false)
     ? snap
       ? snap.issues.filter((i) => i.labels.some((l) => l.name === blockedState)).map((i) => i.number)
       : await ghJson<{ number: number }[]>(["issue", "list", "-R", repo, "--state", "open", "--label", blockedState, "--limit", "100", "--json", "number"])
-        .then((l) => l.map((i) => i.number)).catch(() => [])
+        .then((l) => l.map((i) => i.number)).catch((e) => { ignore("blocked-issue list unavailable; no issue counts as blocked", e); return []; })
     : []);
   const manualIssues = new Set<number>(snap
     ? snap.issues.filter((i) => i.labels.some((l) => l.name === MANUAL_LABEL)).map((i) => i.number)
     : await ghJson<{ number: number }[]>(["issue", "list", "-R", repo, "--state", "open", "--label", MANUAL_LABEL, "--limit", "100", "--json", "number"])
-      .then((l) => l.map((i) => i.number)).catch(() => []));
+      .then((l) => l.map((i) => i.number)).catch((e) => { ignore("manual-issue list unavailable; no issue counts as manual", e); return []; }));
   const marker = markerRegex(config.blocked.markerPattern);
   const engine = engineRecordsOf(repo);
   const details = detailLoader(repo);
@@ -340,7 +341,7 @@ async function repoPrs(repo: string, config: Workflow, me: string, live = false)
       ? designSinceOf(sp?.complete
         ? sp.comments.map((c) => ({ body: c.body, createdAt: c.at, login: c.login }))
         : await (async () => (await details.get(p.number)) ?? await ghJson<{ comments: { body: string; createdAt: string; author?: { login: string } | null }[] }>(["pr", "view", String(p.number), "-R", repo, "--json", "comments"]))()
-          .then((v) => v.comments.map((c) => ({ ...c, login: c.author?.login }))).catch(() => []),
+          .then((v) => v.comments.map((c) => ({ ...c, login: c.author?.login }))).catch((e) => { ignore("PR comments unavailable; the design date falls back to no comments", e); return []; }),
       (login) => trusted(login))
       : null;
     // The Needed text comes from the blocking issue's newest blocker comment. A PR labeled Blocked whose issue is not
@@ -351,7 +352,7 @@ async function repoPrs(repo: string, config: Workflow, me: string, live = false)
       : si?.complete
         ? (blockerOf(si.items.map((c) => ({ body: c.body })), marker)?.body ?? null)
         : await (async () => (await details.get(reasonOf)) ?? await ghJson<{ comments: { body: string }[] }>(["issue", "view", String(reasonOf), "-R", repo, "--json", "comments"]))()
-          .then((v) => blockerOf(v.comments, marker)?.body ?? null).catch(() => null);
+          .then((v) => blockerOf(v.comments, marker)?.body ?? null).catch((e) => { ignore("blocker comments unavailable; the card shows no Needed text", e); return null; });
     return {
       repo, number: p.number, title: p.title, url: p.url, author: p.author.login, column,
       draft: p.isDraft, changes: changesRequested(p.reviews, me), verdict: shown, blocker,

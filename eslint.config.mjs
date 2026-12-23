@@ -9,6 +9,7 @@ import reactHooks from "eslint-plugin-react-hooks";
 import disableNeedsReason from "./eslint/rules/disable-needs-reason.mjs";
 import noIssueRefs from "./eslint/rules/no-issue-refs.mjs";
 import noSilentCatch from "./eslint/rules/no-silent-catch.mjs";
+import noFallbackCatch from "./eslint/rules/no-fallback-catch.mjs";
 import noProviderBranch from "./eslint/rules/no-provider-branch.mjs";
 import maxLines from "./eslint/rules/max-lines.mjs";
 import noSettingsPath from "./eslint/rules/no-settings-path.mjs";
@@ -24,6 +25,7 @@ const apm = {
     "no-issue-refs": noIssueRefs,
     "disable-needs-reason": disableNeedsReason,
     "no-silent-catch": noSilentCatch,
+    "no-fallback-catch": noFallbackCatch,
     "no-provider-branch": noProviderBranch,
     "max-lines": maxLines,
     "no-settings-path": noSettingsPath,
@@ -382,6 +384,13 @@ for (const block of [
     files: ["workflow/**/*.mjs", "bin/**/*.mjs", "scripts/**/*.mjs", "server/**/*.{ts,mts,mjs}", "index.server.ts", "shared/**/*.{ts,mts,mjs}", "client/**/*.{ts,tsx}"],
     plugins: { apm },
     rules: { "apm/temp-dir-cleanup": "error", "apm/timer-needs-handle": "error" },
+  },
+  {
+    // Runtime code only: a `.catch` that just returns a fallback says why with `ignore()`. test/ and scripts/ are out of scope.
+    name: "apm: no fallback catch",
+    files: ["workflow/**/*.mjs", "bin/**/*.mjs", "server/**/*.{ts,mts,mjs}", "index.server.ts", "shared/**/*.{ts,mts,mjs}", "client/**/*.{ts,tsx}"],
+    plugins: { apm },
+    rules: { "apm/no-fallback-catch": "error" },
   },
   {
     name: "apm: effect needs cleanup",
