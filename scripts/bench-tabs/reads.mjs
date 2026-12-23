@@ -39,6 +39,7 @@ export const TABS = [
   ] },
   { tab: "Tasks", reads: [
     ...TAB_ENGINE,
+    { name: "boardIssuePreview", kind: "rpc", token: "boardIssuePreview", file: "client/board-context.ts", startedBy: "client/TaskBoard.tsx" },
     { name: "boardIssues", kind: "rpc", token: "boardIssues", file: "client/board-context.ts", startedBy: "client/TaskBoard.tsx" },
     ...PRS,
   ] },
@@ -69,6 +70,11 @@ export const TABS = [
     { name: "repoWorkflows", kind: "rpc", token: "repoWorkflows", file: "client/About.tsx", startedBy: "client/SettingsView.tsx" },
   ] },
 ];
+
+// The read whose answer is the first content of a tab, by preference: the first of the list that gave a time in a run.
+// Tasks draws the local preview as soon as `boardIssuePreview` answers; a ref that lacks it draws its first cards from
+// `boardIssues`, so a `--ref` run compares the first content of each side. Every read of the tab still runs and counts.
+export const FIRST_CONTENT = { Tasks: ["boardIssuePreview", "boardIssues"] };
 
 // The reads that go through the warm worker (server/apm.ts `deps.read`). After a cold pass that ran one of them, a live
 // worker must exist; if it does not, the reads fell back to one CLI run each and the run says so.
