@@ -8,6 +8,8 @@ import os from "node:os";
 import path from "node:path";
 import { CONFIG_PATH, EXAMPLE_PATH } from "./config.mjs";
 import { registryPath } from "../../server/apm-paths.mjs";
+import { realPath } from "./paths.mjs";
+import { originSlug } from "./state.mjs";
 
 const SKIP_DIRS = new Set([
   ".git",
@@ -54,14 +56,6 @@ const isDir = (dir) => {
   }
 };
 
-const realPath = (p) => {
-  try {
-    return fs.realpathSync(p);
-  } catch {
-    return path.resolve(p);
-  }
-};
-
 const expandHome = (p, env = process.env) => {
   const home = env.HOME || os.homedir();
   if (p === "~") return home;
@@ -82,8 +76,8 @@ function gitIn(cwd, args) {
 function cleanRepoSlug(root) {
   try {
     const url = gitIn(root, ["remote", "get-url", "origin"]);
-    const m = /[/:]([^/:]+)\/([^/]+?)(?:\.git)?\/?$/.exec(url);
-    if (m) return `${m[1]}/${m[2]}`;
+    const slug = originSlug(url);
+    if (slug) return slug;
   } catch (e) {
     ignore("no origin remote: the repository is named after its folder", e);
   }
