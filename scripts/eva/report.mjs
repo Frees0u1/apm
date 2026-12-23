@@ -303,7 +303,7 @@ export function renderSummary(report) {
 
   const q = res("quality");
   L.push("## Quality", "");
-  L.push("Cohort:", "", ...bullets(q?.cohort), "", "Outcomes:", "", ...bullets(q?.outcomes), "", "Denominators:", "", ...bullets(q?.denominators), "", "Exclusions:", "", ...bullets(q?.exclusions), "");
+  L.push("Cohort:", "", `- cohort: ${q?.cohort ?? "none"}`, "", "Outcomes:", "", ...bullets(q?.outcomes), "", "Denominators:", "", ...bullets(q?.denominators), "", "Exclusions:", "", ...bullets(q?.exclusions), "");
 
   const iv = res("intervention");
   L.push("## Intervention", "");
