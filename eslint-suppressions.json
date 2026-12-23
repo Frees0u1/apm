@@ -1545,14 +1545,6 @@
       "count": 3
     }
   },
-  "workflow/lib/supervisor-cli.mjs": {
-    "complexity": {
-      "count": 1
-    },
-    "no-nested-ternary": {
-      "count": 1
-    }
-  },
   "workflow/lib/supervisor-gates.mjs": {
     "complexity": {
       "count": 2
