@@ -1,6 +1,7 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, Markdown, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useConfirm } from "./useConfirm";
 import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Animated, RefreshControl, Text, View, type ScrollView as NativeScrollView } from "react-native";
 import { acceptDesign, approvePr, requestChangesPr, keyOf, prSummary, selfApprovePr, STALE_DESIGN, STALE_HEAD, toggleManual, type Pr } from "../shared/contracts";
@@ -340,7 +341,9 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
   const handBack = useHandBack({ onFallback: () => manualMut.mutate(false) });
   const own = pr.mine;
   const design = pr.draft;
-  const [confirmSha, setConfirmSha] = useState<string | null>(null);
+  // The head commit the first press pinned (the armed id): the confirming press approves that commit, not a newer head.
+  const pin = useConfirm(null);
+  const confirmSha = pin.armed;
   // The Revise message box: open while writing; `text` is what Send submits.
   const [writing, setWriting] = useState(false);
   const [text, setText] = useState("");
@@ -377,7 +380,7 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
       if (isStale(e)) void qc.invalidateQueries({ queryKey: ["apm", "summary", pr.repo, pr.number] });
     },
     // The refetch brings the server's view; the list keeps showing the action until that view has caught up.
-    onSettled: () => { setConfirmSha(null); void qc.invalidateQueries({ queryKey: ["apm", "prs"] }); },
+    onSettled: () => { pin.clear(); void qc.invalidateQueries({ queryKey: ["apm", "prs"] }); },
   });
   // The failed action's error is read from the mutation cache, not from `mut`: the card moves columns while the action
   // is pending and remounts when it is rolled back, and a fresh useMutation there knows nothing of it. Only the newest
@@ -390,11 +393,9 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
   const canAct = (canActOn(pr) || pending) && listed;
   const confirming = canAct && confirmSha !== null;
   const confirm = approvalConfirmation(pr, activeSha);
-  useEffect(() => {
-    if (!confirming || confirm.warning || pending) return;
-    const t = setTimeout(() => setConfirmSha(null), 5000);
-    return () => clearTimeout(t);
-  }, [confirming, confirm.warning, pending]);
+  // A plain confirmation falls back after 5 s; a warning one, and one whose action runs, stays armed.
+  const { setMs } = pin;
+  useEffect(() => { setMs(confirming && !confirm.warning && !pending ? 5000 : null); }, [setMs, confirming, confirm.warning, pending]);
   const stale = failed && isStale(failed.error);
   // The message of the newest Revise, shown once in the footer while it is sent and after (not on a refusal: the error shows).
   // The message box shows only where Revise is offered: a PR that left To review while it was open closes it.
@@ -458,7 +459,7 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
                 onPress={() => { setWriting(false); mut.mutate({ kind: "revise", headSha: sha, body: text.trim() }); }} />
             </>
           ) : null}
-          {boxOpen || pending || !confirming ? null : <Btn kind="quiet" label="Cancel" a11y={design ? "Cancel accepting" : "Cancel approval"} onPress={() => setConfirmSha(null)} />}
+          {boxOpen || pending || !confirming ? null : <Btn kind="quiet" label="Cancel" a11y={design ? "Cancel accepting" : "Cancel approval"} onPress={pin.clear} />}
           {canAct && !pending && !confirming && !writing && !own ? (
             <Btn kind="secondary" icon="MessageSquare" label="Revise" a11y={`Request changes on PR #${pr.number}`}
               onPress={() => { clearActErrors(qc, actKey); setWriting(true); }} />
@@ -471,7 +472,7 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
                   : confirm.comment ? <>Comment <Text style={{ fontFamily: MONO }}>{confirm.comment}</Text></>
                   : <>{verb} <Text style={{ fontFamily: MONO }}>{confirm.sha7}</Text></>)
                 : verb}
-              onPress={() => { if (confirmSha !== null) { mut.mutate({ kind: confirm.actionKind, headSha: confirmSha }); onClose(); } else { clearActErrors(qc, actKey); setConfirmSha(sha); } }} />
+              onPress={() => { if (confirmSha !== null) { mut.mutate({ kind: confirm.actionKind, headSha: confirmSha }); onClose(); } else { clearActErrors(qc, actKey); pin.press(sha); } }} />
           ) : null}
         </View>
         ) : null}

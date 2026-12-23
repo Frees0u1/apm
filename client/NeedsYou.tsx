@@ -14,6 +14,7 @@ import { Btn, INPUT_FONT_COMPACT, InlineError, MONO, Skeleton, useUi } from "./k
 import { confirmKey, isArmed } from "./confirmKey";
 import { displayOptionLabel, groupDecisionOptions, recAttribution, type Rec } from "./recommendation";
 import { optical, radius, space, type } from "./tokens";
+import { useConfirm } from "./useConfirm";
 import { useNow } from "./useNow";
 
 // Card titles per decision kind (an ask is titled by its worker in the card); the question stays as the body sentence.
@@ -64,12 +65,12 @@ export function NeedsYou(p: {
   const decide = useRpc(decideRpc);
   const discuss = useRpc(discussDecision);
   const respond = useRpc(permissionRespond);
-  const [confirm, setConfirm] = useState<string | null>(null);
+  const confirm = useConfirm(null);
   const [more, setMore] = useState(false);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [openDetails, setOpenDetails] = useState<Record<string, boolean>>({});
-  const [confirmDrop, setConfirmDrop] = useState<string | null>(null);
-  const [confirmClose, setConfirmClose] = useState<string | null>(null);
+  const confirmDrop = useConfirm(null);
+  const confirmClose = useConfirm(null);
   const [discussErrors, setDiscussErrors] = useState<Record<string, string>>({});
   const clearDiscussError = (k: string) => setDiscussErrors((prev) => {
     if (!(k in prev)) return prev;
@@ -314,7 +315,7 @@ export function NeedsYou(p: {
           </Row>
         );
       }
-      const always = confirm === key;
+      const always = confirm.armed === key;
       return (
         <Row key={key} first={i === 0} icon="ShieldQuestion" iconColor={c.statusDanger}
           title={<>{strong(`${who} asks to run`)}{q.subject ? <Text selectable style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground, backgroundColor: c.surface2, borderRadius: radius.control - optical, paddingHorizontal: space[1] }}>{q.subject}</Text> : null}</>}
@@ -328,12 +329,11 @@ export function NeedsYou(p: {
             {q.pattern === null ? null : (
               <Btn kind={always ? "accent" : "secondary"} label={always ? `Allow ${q.pattern ?? q.subject} in all profiles` : "Always allow"} a11y={always ? `Confirm: always allow ${q.pattern} for the ${q.role} in all profiles` : `Always allow: ${q.pattern}`} disabled={!!busy}
                 onPress={() => {
-                  if (!always) return setConfirm(key);
-                  setConfirm(null);
+                  if (confirm.press(key) !== "confirm") return;
                   void send(repo, key, () => respond({ repo, run: q.run, request: q.request, answer: "always" }), `Allowed for ${q.role} in all profiles`);
                 }} />
             )}
-            {always ? <Btn kind="quiet" label="Cancel" a11y="Cancel" onPress={() => setConfirm(null)} /> : null}
+            {always ? <Btn kind="quiet" label="Cancel" a11y="Cancel" onPress={() => confirm.clear()} /> : null}
           </>)}
         </Row>
       );
@@ -433,7 +433,7 @@ export function NeedsYou(p: {
           {failure(repo, key)}
           {discussErrors[key] ? <InlineError text={`Couldn't start discussion: ${discussErrors[key]}`} /> : null}
           {actions(<>
-            {hasPanel ? <Btn kind="secondary" label={menuOpen ? "Hide actions" : "Show actions"} a11y={`${menuOpen ? "Hide" : "Show"} actions for ${d.id}`} onPress={() => { setConfirmDrop(null); setConfirmClose(null); setOpenMenu(menuOpen ? null : key); }} /> : null}
+            {hasPanel ? <Btn kind="secondary" label={menuOpen ? "Hide actions" : "Show actions"} a11y={`${menuOpen ? "Hide" : "Show"} actions for ${d.id}`} onPress={() => { confirmDrop.clear(); confirmClose.clear(); setOpenMenu(menuOpen ? null : key); }} /> : null}
             <Btn kind="quiet" label={detailsOpen ? "Hide details" : "Details"} a11y={`${detailsOpen ? "Hide" : "Show"} details for ${d.id}`} onPress={() => setOpenDetails((prev) => ({ ...prev, [key]: !prev[key] }))} />
             {compact ? null : discussBtn}
             {compact ? null : chatBtn}
@@ -454,11 +454,11 @@ export function NeedsYou(p: {
                     <View key={o.id} style={{ gap: optical }}>
                       <View style={{ flexDirection: optionRow, gap: space[2], alignItems: "flex-start" }}>
                         {optionBody(o)}
-                        {o.id === "drop" && !isArmed(confirmDrop, repo, d.id)
-                          ? <Btn kind="quiet" label={optionLabel(o)} a11y={`Answer ${d.id}: ${optionLabel(o)}, ${o.effect}`} disabled={!!busy} onPress={() => setConfirmDrop(confirmKey(repo, d.id))} />
+                        {o.id === "drop" && !isArmed(confirmDrop.armed, repo, d.id)
+                          ? <Btn kind="quiet" label={optionLabel(o)} a11y={`Answer ${d.id}: ${optionLabel(o)}, ${o.effect}`} disabled={!!busy} onPress={() => confirmDrop.press(confirmKey(repo, d.id))} />
                           : o.id === "drop"
                             ? <Btn kind="danger" label={`${optionLabel(o)}: close and release everything`} a11y={`Confirm ${d.id}: ${optionLabel(o)}`} disabled={!!busy}
-                              onPress={() => { setConfirmDrop(null); void send(repo, key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`); }} />
+                              onPress={() => { confirmDrop.clear(); void send(repo, key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`); }} />
                             : <Btn kind="secondary" label={optionLabel(o)} a11y={`Answer ${d.id}: ${optionLabel(o)}, ${o.effect}`} disabled={!!busy}
                               onPress={() => answer(o)} />}
                       </View>
@@ -471,10 +471,10 @@ export function NeedsYou(p: {
                 <View style={{ gap: optical }}>
                   <View style={{ flexDirection: optionRow, gap: space[2], alignItems: "flex-start" }}>
                     {optionBody(closeOption)}
-                    {!isArmed(confirmClose, repo, d.id)
-                      ? <Btn kind="quiet" label={optionLabel(closeOption)} a11y={`Answer ${d.id}: ${optionLabel(closeOption)}, ${closeOption.effect}`} disabled={!!busy} onPress={() => setConfirmClose(confirmKey(repo, d.id))} />
+                    {!isArmed(confirmClose.armed, repo, d.id)
+                      ? <Btn kind="quiet" label={optionLabel(closeOption)} a11y={`Answer ${d.id}: ${optionLabel(closeOption)}, ${closeOption.effect}`} disabled={!!busy} onPress={() => confirmClose.press(confirmKey(repo, d.id))} />
                       : <Btn kind="danger" label={`Confirm: ${optionLabel(closeOption)}`} a11y={`Confirm ${d.id}: ${optionLabel(closeOption)}`} disabled={!!busy}
-                        onPress={() => { setConfirmClose(null); void send(repo, key, () => decide({ repo, id: d.id, option: closeOption.id }), `${d.id}: ${closeOption.label}`); }} />}
+                        onPress={() => { confirmClose.clear(); void send(repo, key, () => decide({ repo, id: d.id, option: closeOption.id }), `${d.id}: ${closeOption.label}`); }} />}
                   </View>
                 </View>
               ) : null}

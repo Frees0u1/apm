@@ -2,6 +2,7 @@ import { useRpc } from "@getpaseo/plugin/client";
 import { copyText, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { useConfirm } from "./useConfirm";
 import { Text, View } from "react-native";
 import {
   changedLiveUpdates, checkPayloadUrl, liveUpdatesDraft, liveUpdatesState, settingsSchema, webhookNewSecret, webhookSetupCommand, withLiveUpdates,
@@ -46,7 +47,8 @@ export function LiveUpdatesFlow({ data, pad, onBack }: { data: ConfigData; pad: 
   // The text inputs are uncontrolled: a new key shows another value (a generated secret, a corrected URL).
   const [nonce, setNonce] = useState(0);
   // Replacing a saved secret breaks the GitHub webhook that still signs with the old one (its deliveries get 401): ask once, in place.
-  const [sure, setSure] = useState(false);
+  const confirm = useConfirm(null);
+  const sure = confirm.armed !== null;
   const patch = (p: Partial<LiveUpdatesDraft>) => { setDraft((d) => ({ ...d, ...p })); setSaveError(null); };
   const copy = (text: string) => void copyText(text).then(() => toast.show("Copied"), () => toast.error("Couldn't copy"));
   const changes = changedLiveUpdates(base, draft);
@@ -58,7 +60,7 @@ export function LiveUpdatesFlow({ data, pad, onBack }: { data: ConfigData; pad: 
 
   const generate = useMutation({
     mutationFn: () => newSecret({}),
-    onSuccess: ({ secret }) => { patch({ secret }); setNonce((n) => n + 1); setSure(false); },
+    onSuccess: ({ secret }) => { patch({ secret }); setNonce((n) => n + 1); confirm.clear(); },
     onError: (e) => toast.error(`Couldn't generate a secret. ${msg(e)}`),
   });
   const mut = useMutation({
@@ -90,14 +92,14 @@ export function LiveUpdatesFlow({ data, pad, onBack }: { data: ConfigData; pad: 
     setSaveError(null);
     mut.mutate(parsed.data);
   };
-  const discard = () => { const now = liveUpdatesDraft(stored); setBase(now); setDraft(now); setErrors({}); setSaveError(null); setSure(false); setNonce((n) => n + 1); mut.reset(); };
+  const discard = () => { const now = liveUpdatesDraft(stored); setBase(now); setDraft(now); setErrors({}); setSaveError(null); confirm.clear(); setNonce((n) => n + 1); mut.reset(); };
 
   const note = (t: string) => <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{t}</Text>;
   const secretActions = (
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
       <Btn kind={sure ? "warning" : "secondary"} label={generate.isPending ? "Generating…" : sure ? "Replace secret" : stored.secret ? "Replace" : "Generate"} a11y={sure ? "Replace the saved secret with a new one" : "Generate a new secret"} disabled={generate.isPending}
-        onPress={() => { if (stored.secret && !sure) return setSure(true); generate.mutate(); }} />
-      {sure ? <Btn kind="quiet" label="Cancel" a11y="Keep the saved secret" onPress={() => setSure(false)} /> : null}
+        onPress={() => { if (stored.secret && confirm.press("secret") !== "confirm") return; generate.mutate(); }} />
+      {sure ? <Btn kind="quiet" label="Cancel" a11y="Keep the saved secret" onPress={confirm.clear} /> : null}
       <Btn kind="secondary" label="Copy" a11y="Copy the secret" disabled={!draft.secret} onPress={() => copy(draft.secret)} />
     </View>
   );
