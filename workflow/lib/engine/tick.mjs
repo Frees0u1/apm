@@ -481,6 +481,7 @@ async function tickOnce(engine) {
   result.timedOut = await step("verifier-timeout", () => verifierTimeouts(engine, listRuns(engineState(engine))), []);
   result.redStopped = await step("verifier-red", () => stopRedVerifiers(engine, snap, listRuns(engineState(engine))), []);
   result.collected = await step("collect", () => collect(engine, listRuns(engineState(engine))), []);
+  for (const c of result.collected.filter((x) => x.error)) errors.push({ step: "collect", error: `run ${c.run}: ${c.error}` });
   result.published = await step("publish", () => publish(engine, listRuns(engineState(engine))), []);
   for (const p of result.published.filter((x) => x.error)) errors.push({ step: "publish", error: `run ${p.run}: ${p.error}` });
   // Quota from the backend's usage report: cached for admission, provider pauses written and cleared (quota.mjs).
