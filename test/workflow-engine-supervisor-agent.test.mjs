@@ -496,6 +496,21 @@ test("supervisor: its requests are read by the provider it runs on after a fallb
   assert.deepEqual(answers, [["q1", "allow"]]);
 });
 
+test("supervisor: a decided id the agent no longer lists is pruned, one it still lists is kept (#1668 AC-5)", async (t) => {
+  const { dir, engine } = setup(t);
+  claimSession(dir, { now: T0, paseoAgentId: "ag1" });
+  const backend = { respondToPermission: async () => {} };
+  const view = (requests) => ({ handle: { agentId: "ag1" }, view: { labels: { "apm.role": "supervisor" }, requests } });
+  const q = (id) => ({ id, name: "Read", kind: "tool", input: { file_path: path.join(dir, "README.md") } });
+  await brokerSupervisor(engine, view([q("q1"), q("q2")]), backend);
+  assert.deepEqual(Object.keys(readSession(dir).permissions.seen).sort(), ["q1", "q2"]);
+  assert.ok(Object.values(readSession(dir).permissions.seen).every((v) => v !== "pending"));
+  await brokerSupervisor(engine, view([q("q2")]), backend);
+  assert.deepEqual(Object.keys(readSession(dir).permissions.seen), ["q2"], "q1 is gone from the list: pruned; q2 is listed: kept");
+  await brokerSupervisor(engine, view([]), backend);
+  assert.deepEqual(readSession(dir).permissions.seen, {});
+});
+
 test("supervisor: an autopilot brief to an agent with no rights carries no approval duties and names the fix (#1514 AC-1)", () => {
   const base = { repo: "acme/widgets", mode: "autopilot" };
   const rightless = supervisorBrief({ ...base, authorized: false });

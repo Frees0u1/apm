@@ -100,6 +100,26 @@ test("AC-1 & AC-2: bound unarchived implementer with missing run reconciles via 
   assert.equal(b.orphanLive?.pendingPermissions, 1);
 });
 
+test("#1668 AC-5: a decided id the backend no longer lists leaves the binding; one it still lists stays", async (t) => {
+  const { worktree, state, engine, agents } = setup(t);
+  implementers.bindAgent(state, 660, {
+    agent: { kind: "paseo", agentId: "9e73a8cf", run: "c4c1ef71a6ca", provider: "claude", model: "sonnet" },
+    provider: "claude", model: "sonnet", worktree, pr: null,
+  }, "test", engine.now());
+  const routine = { id: "perm-routine", name: "Bash", input: { command: "git status" } };
+  const forbidden = { id: "perm-forbidden", name: "Bash", input: { command: "gh pr merge 1" } };
+  const human = { id: "perm-human", name: "Bash", input: { command: "curl https://example.com/hook" } };
+  agents.set("9e73a8cf", { handle: { kind: "paseo", agentId: "9e73a8cf", cwd: worktree }, status: "waiting", archived: false, pendingPermissions: 3, requests: [routine, forbidden, human] });
+  await brokerPass(engine);
+  assert.deepEqual(Object.keys(implementers.readBinding(state, 660).permissions).sort(), ["perm-forbidden", "perm-human", "perm-routine"]);
+  // The backend answered two of them and no longer lists them; it still lists the routine one (and the human one).
+  agents.get("9e73a8cf").requests = [routine, human];
+  await brokerPass(engine);
+  const b = implementers.readBinding(state, 660);
+  assert.deepEqual(Object.keys(b.permissions).sort(), ["perm-human", "perm-routine"], "the unlisted decided id is pruned");
+  assert.equal(b.permissions["perm-routine"], "approve", "a listed decided id keeps its answer");
+});
+
 test("AC-3: pending requests and orphaned-live sessions surface in asks, panel, watch, and signal-expiry with deduplication", async (t) => {
   const { dir, worktree, state, config, store, engine, agents, advance } = setup(t);
   implementers.bindAgent(state, 660, {
