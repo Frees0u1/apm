@@ -52,6 +52,7 @@ import { reviewStep } from "./reviews.mjs";
 import { applyDecision, openStallDecisions } from "./stalled.mjs";
 import { recordStall } from "./stalls.mjs";
 import { evaluateHostHealth, stallCauseOf } from "./host-health.mjs";
+import { syncHostLoadPause } from "./host-load.mjs";
 import { holdReleaseStep, waitPatch, stallRecheck, stallReplies, waitStep } from "./stall-lift.mjs";
 import { briefSupervisor, brokerSupervisor, findSupervisor } from "./supervisor-agent.mjs";
 import { updateWatch } from "./watch.mjs";
@@ -630,6 +631,8 @@ async function tickOnce(engine) {
   result.quota = await step("quota", () => refreshQuota(engine), null);
   // Its own step: it reads only the runtime entries, so a failed usage fetch above never leaves a stale engine pause.
   result.enginePause = engine.dryRun ? null : await step("engine-quota-pause", () => syncEngineQuotaPause(engine), null);
+  // The host load guard (host-load.mjs): a dispatch-wide noNew pause while the host is overloaded.
+  result.hostPause = engine.dryRun ? null : await step("host-load", () => syncHostLoadPause(engine), null);
   result.quotaReconciled = await step("quota-reconcile", () => reconcileHistoricalQuotaRuns(engine, snap, engine.now()), []);
   result.quotaProbesExpired = await step("quota-probe-timeout", () => expireQuotaProbes(engine), []);
   result.orphans = await step("orphans", () => adoptOrphans(engine, snap, listRuns(engineState(engine))), []);
