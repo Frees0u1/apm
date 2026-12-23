@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import test from "node:test";
-import { createApmWorker, fallbackArgs, type ApmWorkerDeps, type WorkerChild } from "../server/apm-worker.ts";
+import { createApmWorker, fallbackArgs, parseCliJson, type ApmWorkerDeps, type WorkerChild } from "../server/apm-worker.ts";
 import { INSTALL_IN_PROGRESS_EXIT, INSTALL_IN_PROGRESS_MARKER } from "../shared/install-marker.mjs";
 
 type Fake = WorkerChild & { ev: EventEmitter; out: PassThrough; err: PassThrough; stdin: PassThrough; written: { id: number; op: string; args: unknown }[]; killed: number; ended: boolean; exit(code: number | null, stderr?: string): void };
@@ -314,4 +314,14 @@ test("apm worker: when the runtime cannot start (ENOENT), the restart and every 
   await g.worker.read("/other", "panel-live");
   assert.deepEqual(g.state.bins, ["/gone/electron", "node", "node"]);
   g.worker.stop();
+});
+
+test("parseCliJson: parses valid JSON, recovers JSON stdout on non-zero exit, and rethrows original error otherwise", async () => {
+  assert.deepEqual(await parseCliJson(async () => '{"ok":true}'), { ok: true });
+  const withJson = Object.assign(new Error("exit 1"), { stdout: '{"errors":["bad"]}' });
+  assert.deepEqual(await parseCliJson(async () => { throw withJson; }), { errors: ["bad"] });
+  const withText = Object.assign(new Error("exit 1"), { stdout: "not json" });
+  await assert.rejects(parseCliJson(async () => { throw withText; }), (e) => e === withText);
+  const noStdout = new Error("spawn failed");
+  await assert.rejects(parseCliJson(async () => { throw noStdout; }), (e) => e === noStdout);
 });

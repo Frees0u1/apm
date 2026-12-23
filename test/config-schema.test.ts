@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { coherence, kitDefaults, misplacedKeys, nodeAt, scopeOf, SCHEMA, suggest, toJsonSchema, validateRuntimeEntry, validateValue } from "../shared/config-schema.mjs";
+import { safeRelPath } from "../shared/safe-rel-path.mjs";
 
 // The kit's CLI module has no type declarations; only parseConfig is needed here.
 const legacyModule: string = "../workflow/lib/config.mjs";
@@ -107,6 +108,21 @@ test("config schema: verification entries need paths, an artifact and one plain 
   assert.ok(validateValue({ verification: [{ artifact: "x", command: "x" }] }).errors.length, "paths are required");
   assert.ok(validateValue({ verification: [{ ...entry, paths: [] }] }).errors.length, "paths need an entry");
   for (const command of ["npm run a && rm -rf /", "x; y", "x | y", "x $(id)", "x > f"]) assert.equal(coherence({ verification: [{ ...entry, command }] }).length, 1, command);
+});
+
+test("safeRelPath: accepts repository-relative paths and rejects non-strings, empty, NUL, absolute, drive, dot-only, .. and .git", () => {
+  for (const ok of ["deps", "build/cache", "docs/README.md", ".github/apm.yml", "docs/./board.md"]) {
+    assert.equal(safeRelPath(ok), true, ok);
+  }
+  for (const bad of [
+    null, undefined, 123, {}, "", "a\0b",
+    "/abs/path", "\\abs\\path", "C:rel", "C:\\win", "d:/win",
+    ".", "./", "./.", ".\\.",
+    "..", "../outside", "a/../b", "a\\..\\b",
+    ".git", ".git/hooks", "a/.git/config", "a\\.git\\x",
+  ]) {
+    assert.equal(safeRelPath(bad), false, String(bad));
+  }
 });
 
 test("config schema: worktreeSeeds validates string and object entries and rejects unsafe paths (#792)", () => {

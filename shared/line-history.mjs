@@ -10,7 +10,7 @@
 // a time before its first day answers `truncated: true`.
 // The fold lives in shared/ so the board server reads the same projection in its own process (docs/design.md 10.12.2);
 // workflow/lib/engine/history.mjs re-exports it. It imports no Node built-in.
-import { KNOWN_PROVIDERS } from "./config-schema.mjs";
+import { providerOf } from "./provider-of.mjs";
 
 export const STATIONS = ["plan", "implement", "review", "verify", "approval", "merge"];
 const STATION_OF = { planner: "plan", implementer: "implement", verifier: "verify", reviewer: "review" };
@@ -614,11 +614,6 @@ export function lineBrief(state, { issue } = {}) {
   };
 }
 
-// The avatar family of a pool name (`agy:gemini` is agy); a provider the kit does not know is "other" (shared/agents.ts).
-const providerOf = (p) => {
-  const base = String(p ?? "").split(":")[0].trim().toLowerCase();
-  return KNOWN_PROVIDERS.includes(base) ? base : "other";
-};
 // A robot is the run's Paseo agent when it has one (`open: "self"` opens its conversation while the run is live); its name
 // says the phase or role and the issue, so the profile tells what it does.
 const agentOf = (f, t, title = null) => {

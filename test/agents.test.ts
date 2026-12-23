@@ -7,6 +7,7 @@ import {
   ADJECTIVES, AGENT_COLORS, agentLabel, agentName, cardAgents, fnv1a, issueAgents, issueCardAgents, itemAgents, namesFor, profileAction, runsLedger, providerOf, rowLabel, SURNAMES, visibleAgents,
   type PaseoAgentInfo,
 } from "../shared/agents.ts";
+import { providerOf as sharedProviderOf } from "../shared/provider-of.mjs";
 import { agentsOf, cardFactsOf, engineRecordsOf, supervisorAgent, repoAgents, stateDirOf } from "../server/agents.ts";
 
 test("names: 64 x 64 Docker-style words, stable for an id, _2 on a clash", () => {
@@ -24,12 +25,16 @@ test("names: 64 x 64 Docker-style words, stable for an id, _2 on a clash", () =>
 });
 
 test("providers: pools are cut at the colon, anything else is other", () => {
+  assert.equal(providerOf, sharedProviderOf);
   assert.equal(providerOf("claude"), "claude");
   assert.equal(providerOf("agy:gemini"), "agy");
   assert.equal(providerOf("agy:claude-gpt"), "agy");
   assert.equal(providerOf("Codex"), "codex");
+  assert.equal(providerOf("  Claude : sonnet "), "claude");
   for (const p of ["codebuddy", "opencode", "muse"]) assert.equal(providerOf(p), p);
   assert.equal(providerOf("cursor"), "other");
+  assert.equal(providerOf(""), "other");
+  assert.equal(providerOf(undefined), "other");
   assert.equal(providerOf(null), "other");
 });
 

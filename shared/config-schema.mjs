@@ -10,6 +10,7 @@
 // or `prepend` (the later layer's items come first, for ordered rules where the first match wins).
 
 import { NOTIFY_EVENT_IDS } from "./notify-events.mjs";
+import { safeRelPath } from "./safe-rel-path.mjs";
 
 export const KNOWN_PROVIDERS =["claude", "codex", "agy", "codebuddy", "opencode", "muse"];
 export const DISPATCH_ROLES = ["implementer", "planner", "verifier", "reviewer", "setup"];
@@ -466,13 +467,6 @@ export function coherence(config) {
     });
   }
   if (Array.isArray(config?.worktreeSeeds)) {
-    const safeRelPath = (p) => {
-      if (typeof p !== "string" || !p || p.includes("\0")) return false;
-      if (p.startsWith("/") || p.startsWith("\\") || /^[A-Za-z]:/.test(p)) return false;
-      const parts = p.split(/[\\/]/).filter(Boolean);
-      if (!parts.length || parts.every((seg) => seg === ".")) return false;
-      return !parts.some((seg) => seg === ".." || seg === ".git");
-    };
     config.worktreeSeeds.forEach((entry, i) => {
       if (typeof entry === "string") {
         if (!safeRelPath(entry)) errors.push(`worktreeSeeds[${i}]: "${entry}" must be a relative path inside the repository (no absolute paths, .., or .git)`);
