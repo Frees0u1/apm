@@ -83,6 +83,21 @@ test("ttl cache: an expired entry leaves the map on the next insert, and the siz
   assert.equal(c.state("c"), "fresh");
 });
 
+test("ttl cache: the size cap removes a finished entry before a load that is still running", async () => {
+  const seen: string[] = [];
+  const c = ttlCache<number>({ ttl: 1000, max: 2, onValue: (key) => { seen.push(key); } });
+  const g = gate<number>();
+  const slow = c("slow", false, () => g.promise);
+  await c("b", false, () => Promise.resolve(1));
+  await c("c", false, () => Promise.resolve(2));
+  assert.equal(c.state("slow"), "running", "the running load keeps its place");
+  assert.equal(c.state("b"), "idle", "the oldest finished entry went");
+  assert.equal(c("slow", false, () => Promise.resolve(99)), slow, "a second caller joins it");
+  g.resolve(7);
+  await slow;
+  assert.ok(seen.includes("slow"), "its value is reported");
+});
+
 test("ttl cache: the sweep keeps a load that is still running", async () => {
   const k = clock();
   const c = ttlCache<number>({ ttl: 100, max: 10, now: k.now });

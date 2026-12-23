@@ -2,7 +2,7 @@
 // dropped at once so the next request tries again. Every insert removes the entries that have expired, and a size cap
 // removes the oldest entry, so no cache grows without limit.
 type Entry<T> = { at: number; life: number; value: Promise<T>; done: boolean; result?: { v: T } };
-export type TtlCacheOptions<T> = {
+type TtlCacheOptions<T> = {
   // How long a finished entry lives, in ms: one number, or a function of the value it settled with.
   ttl: number | ((value: T) => number);
   // The most entries kept; an insert over it removes the oldest.
@@ -23,7 +23,11 @@ export function ttlCache<T>({ ttl, max, now = () => Date.now(), onValue }: TtlCa
     // A key set again moves to the end, so the oldest entry is the first one.
     map.delete(key);
     map.set(key, entry);
-    while (map.size > max) map.delete(map.keys().next().value as string);
+    // The oldest finished entry goes first: a load under way is dropped only when every entry is one.
+    while (map.size > max) {
+      const victim = [...map].find(([, e]) => e.done)?.[0] ?? (map.keys().next().value as string);
+      map.delete(victim);
+    }
   };
   const get = (key: string, refresh: boolean, load: () => Promise<T>): Promise<T> => {
     const hit = map.get(key);

@@ -557,4 +557,5 @@ test("stats server: the title cache is bounded by its size cap", async () => {
   const r = await stats.agentStats(api, { repo: "acme/widgets", window: "7d", issues: { offset: 0, limit: 1100 } });
   assert.equal(r.status === "ok" && r.byIssue.rows.length, 1100, "every row is answered");
   assert.equal(stats.cacheSizes().titles, 1000);
+  assert.ok(r.status === "ok" && r.byIssue.rows.every((x) => x.title === `Issue ${x.issue}`), "titles pushed over the cap are still answered");
 });

@@ -162,13 +162,16 @@ export function createStats(deps: StatsDeps) {
   // Titles for the issues shown, cached for an hour; one that cannot be read keeps its number only.
   async function titles(repo: string, numbers: number[]): Promise<Record<number, string>> {
     const key = (n: number) => `${repo.toLowerCase()}#${n}`;
-    const missing = numbers.filter((n) => titleCache.peek(key(n)) === undefined);
+    // Read the cached ones now: a later insert may push one over the size cap.
+    const known = new Map<number, string | null>();
+    for (const n of numbers) { const t = titleCache.peek(key(n)); if (t !== undefined) known.set(n, t); }
+    const missing = numbers.filter((n) => !known.has(n));
     if (missing.length) {
       const got = await deps.titles(repo, missing).catch(() => null);
       // A failed request caches nothing; numbers a successful one did not return are cached as unreadable.
-      if (got) for (const n of missing) titleCache.set(key(n), got[n] ?? null);
+      if (got) for (const n of missing) { known.set(n, got[n] ?? null); titleCache.set(key(n), got[n] ?? null); }
     }
-    return Object.fromEntries(numbers.flatMap((n) => { const t = titleCache.peek(key(n)); return t ? [[n, t]] : []; }));
+    return Object.fromEntries(numbers.flatMap((n) => { const t = known.get(n); return t ? [[n, t]] : []; }));
   }
 
   return {
