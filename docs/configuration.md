@@ -129,7 +129,7 @@ engine:
     holdMinutes: 10        # how long one pause lasts; the engine extends it while the overload stays
 ```
 
-Over a limit, the engine writes a pause of its own. `apm-flow runtime ls` and the board show it with a reason such as `host: load 30.0 on 12 cores (limit 18.0)`. The engine removes the pause when the load is back at 80% of the limit or less and the memory pressure is under its level. `apm-flow resume` removes it earlier, but the next tick writes it again while the overload stays: to work through an overload, raise the limits or set `enabled: false`. The engine leaves your own pause as it is. Set the keys in a local profile (policy scope).
+Over a limit, the engine writes a pause of its own. `apm-flow runtime ls` and the board show it with a reason such as `host: load 30.0 on 12 cores (limit 18.0)`. The engine removes the pause when the load is back at 80% of the limit or less. A pause for memory pressure lasts its full `holdMinutes`. `apm-flow resume` removes it earlier, but the next tick writes it again while the overload stays: to work through an overload, raise the limits or set `enabled: false`. The engine leaves your own pause as it is. Set the keys in a local profile (policy scope).
 
 ## Profiles, overrides and the runtime layer
 

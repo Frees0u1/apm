@@ -1,23 +1,35 @@
 // Loaded before every test file (package.json "test": node --import ./test/setup.mjs), in the runner and in each test
-// file's own process. Keeps the suite inside the repository so it runs in a provider's sandbox (an implementer runs it in
+// file's own process. Keeps the suite in a folder of its own so it runs in a provider's sandbox (an implementer runs it in
 // its worktree) and never touches the machine:
-//   - temporary files go to a fresh <repo>/.apm/tmp/test-XXXXXX (TMPDIR, so every os.tmpdir() caller follows; .apm/ is
-//     git-ignored), made unique by mkdtemp so a leftover folder is never reused, and removed when the process that made
-//     it exits or is interrupted (SIGINT, SIGTERM); test file processes reuse the runner's directory;
+//   - temporary files go to a fresh apm-test-XXXXXX in the system temporary folder, or to <repo>/.apm/tmp/test-XXXXXX
+//     when that folder cannot be used (TMPDIR, so every os.tmpdir() caller follows; .apm/ is git-ignored), made unique
+//     by mkdtemp so a leftover folder is never reused, and removed when the process that made it exits or is
+//     interrupted (SIGINT, SIGTERM); test file processes reuse the runner's directory;
 //   - git reads an empty global config of its own and no system config, and commits with a fixed identity, so no test
 //     depends on (or changes) the machine's git setup, and never looks above the temporary directory for a repository;
 //   - the personal config home and the state home are fresh directories there, so no test reads or writes the real
 //     ~/.config/apm or ~/.local/state/apm. A test that sets either variable itself still wins;
 //   - npm (a test that packs the kit) keeps its cache and logs there too, not in ~/.npm, which a sandbox refuses.
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 if (!process.env.APM_TEST_TMP) {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-  const base = path.join(root, ".apm", "tmp");
-  fs.mkdirSync(base, { recursive: true });
-  const dir = fs.mkdtempSync(path.join(base, "test-"));
+  // The system temporary folder first: a full run makes about 350 000 file events, and inside the repository each one
+  // reaches every file watcher of the worktree (the Paseo workspace observer, an IDE) and fseventsd. A sandbox
+  // that refuses that folder gets the folder in the repository, as before.
+  const makeDir = () => {
+    try {
+      return fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "apm-test-"));
+    } catch {
+      const base = path.join(root, ".apm", "tmp");
+      fs.mkdirSync(base, { recursive: true });
+      return fs.mkdtempSync(path.join(base, "test-"));
+    }
+  };
+  const dir = makeDir();
   process.env.APM_TEST_TMP = dir;
   const cleanup = () => fs.rmSync(dir, { recursive: true, force: true });
   process.on("exit", cleanup);
@@ -47,7 +59,7 @@ if (!fs.existsSync(gitconfig)) fs.writeFileSync(gitconfig, "[init]\n\tdefaultBra
 Object.assign(process.env, {
   GIT_CONFIG_GLOBAL: gitconfig,
   GIT_CONFIG_NOSYSTEM: "1",
-  // The temporary directory sits inside this repository: a test's "outside any git repository" folder must not find it.
+  // The temporary directory can sit inside this repository: a test's "outside any git repository" folder must not find it.
   // (git still checks the starting folder itself when it is a ceiling, so the ceiling is the folder above).
   GIT_CEILING_DIRECTORIES: path.dirname(tmp),
   GIT_AUTHOR_NAME: "APM Test",
