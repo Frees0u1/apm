@@ -1049,6 +1049,9 @@ test("invariant:credentials: a guarded path that is only text (pattern, sed scri
   ];
   for (const tpl of text) for (const c of both(tpl)) assert.notEqual(rule(c), "invariant:credentials", c);
   assert.notEqual(rule("grep -n '.git/config' workflow/spec/permissions.md"), "invariant:credentials");
+  // `-E` is a flag for grep but takes a value for rg: with rg the value is not taken for the pattern, so the line is scanned.
+  assert.notEqual(rule("grep -E '.git/config' workflow/spec/permissions.md"), "invariant:credentials");
+  assert.equal(rule("rg -E utf8 -e x /h/.ssh/key"), "invariant:credentials");
   const real = [
     (p) => `cat ${p}/app.pem`,
     (p) => `ls ${p}/`,

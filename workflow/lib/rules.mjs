@@ -89,8 +89,11 @@ function setsBlocked(words) {
 const SET_BLOCKED_TEXT = /\bgh\s+(?:issue|pr)\s+(?:create|edit)\b[^\n]*(?:--label|--add-label|\s-l)[=\s]*['"]?[\w:,-]*\bBlocked\b|\bapm-flow(?:\.mjs)?\s+(?:issue-state|pr-label)\s+\S+\s+Blocked\b/i;
 const tidy = (t) => t.replace(/\/(?:\.?\/)+/g, "/");
 
-// Options of grep, rg and jq that take no value. An awk program is never text: it can read, run or write a file.
-const PLAIN_FLAGS = /^-[rRnHhilcEFwvqsaIUzoPxTSCMjeR]+$|^--(?:recursive|line-number|ignore-case|no-filename|with-filename|count|files-with-matches|files-without-match|fixed-strings|extended-regexp|perl-regexp|word-regexp|line-regexp|invert-match|quiet|null|text|no-messages|only-matching|hidden|no-ignore|null-input|raw-output|compact-output|slurp|sort-keys|exit-status)$/;
+// Options of grep, rg and jq that take no value, by tool: the same letter can take a value in one (`rg -E ENCODING`,
+// `grep -C NUM`, `rg -r REPLACE`) and none in another. An awk program is never text: it can read, run or write a file.
+const PLAIN_LONG = "recursive|line-number|ignore-case|no-filename|with-filename|count|files-with-matches|files-without-match|fixed-strings|extended-regexp|perl-regexp|word-regexp|line-regexp|invert-match|quiet|null|text|no-messages|only-matching|hidden|no-ignore|null-input|raw-output|compact-output|slurp|sort-keys|exit-status";
+const plainFlags = (shorts) => new RegExp(`^-[${shorts}]+$|^--(?:${PLAIN_LONG})$`);
+const PLAIN_FLAGS = { grep: plainFlags("rRnHhilcEFwvqsaIUzoPxTLZ"), rg: plainFlags("nHilcFwvqsSuUaPxzoLN"), jq: plainFlags("nrcsSeCMajR") };
 // The command's words without the ones that are text, not paths: the pattern of grep, rg and jq (the first word that is
 // not an option, after options without a value only, or the value of -e; none when -f names a file to read), the script
 // of sed and the message of a git or gh
@@ -112,7 +115,8 @@ function withoutPatterns(words) {
     let first = words.findIndex((w, i) => i >= search && !w.startsWith("-"));
     // The first word is the pattern only when every option before it takes no value: an option with a value (`rg --pre
     // <program>`, `--exclude-from <file>`) would make that value the "first word", a path or a program read as text.
-    if (first >= 0 && !words.slice(search, first).every((w) => PLAIN_FLAGS.test(w))) first = -1;
+    const plain = PLAIN_FLAGS[cmd === "rg" || cmd === "jq" ? cmd : "grep"];
+    if (first >= 0 && !words.slice(search, first).every((w) => plain.test(w))) first = -1;
     if (e >= 0) skip.add(e + 1);
     else if (first >= 0) skip.add(first);
   }
