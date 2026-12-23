@@ -36,13 +36,15 @@ const TOPIC = /^\w[\w.+-]*$/; // no leading `-`: `man -P sh` runs a pager progra
 const GH_BUILTIN = new Set(["agent-task", "alias", "api", "attestation", "auth", "browse", "cache", "codespace", "completion", "config", "extension", "gist", "gpg-key", "issue", "label", "org", "pr", "project", "release", "repo", "ruleset", "run", "search", "secret", "ssh-key", "status", "variable", "workflow"]);
 // npm commands that run a script or a program: the word after them is not a help topic.
 const NPM_RUNS = new Set(["run", "run-script", "rum", "urn", "exec", "x", "start", "stop", "restart", "test", "t", "tst", "init", "create", "innit", "explore"]);
-// Programs that never take the generic `<tool> --help|--version` form: the ones with their own form, shells, wrappers and runners.
-// A provider CLI is no entry: `providerInfoQuery` settles its `--help` and `--version` before this check.
-const NOT_GENERIC = new Set(["git", "gh", "npm", "man", "node", "paseo", "apm-flow", "env", "xargs", "timeout", "nohup", "time", "exec", "eval", "sudo", "doas", "command", "builtin", "nice", "watch", "sh", "bash", "zsh", "dash", "ksh", "fish", "npx", "bunx", "pnpm", "yarn", "make", "just", "uv", "cargo", "python", "python3", "ruby", "perl", "deno", "bun", "php"]);
 const allSubs = (ws, min, max) => ws.length >= min && ws.length <= max && ws.every((w) => SUB.test(w));
 // Each form gets (rest, last, npmrcSame): the words after the program and the final word.
 const HELP_FORMS = {
-  git: (rest, last) => (rest[0] === "help" ? rest.length === 1 || allSubs(rest.slice(1), 1, 2) : HELP_FLAG.test(last) && (rest.length === 1 || allSubs(rest.slice(0, -1), 1, 2))),
+  // git turns only `git <sub> --help` (one subcommand) into `git help <sub>`; any other shape runs the subcommand (`git daemon x --help`).
+  git: (rest, last) => {
+    if (rest[0] === "help") return rest.length === 1 || allSubs(rest.slice(1), 1, 1);
+    if (rest.length === 1) return HELP_FLAG.test(last);
+    return rest.length === 2 && last === "--help" && SUB.test(rest[0]);
+  },
   gh: (rest, last) => {
     if (rest[0] === "help") return rest.length === 1 || allSubs(rest.slice(1), 1, 3);
     if (rest.length === 1) return HELP_FLAG.test(last) || last === "--version";
@@ -62,8 +64,8 @@ export const helpQuery = (words, npmrcSame) => {
   if (words.length < 2 || words.includes("--")) return false;
   const [prog, ...rest] = words;
   const last = words[words.length - 1];
-  if (Object.hasOwn(HELP_FORMS, prog)) return HELP_FORMS[prog](rest, last, npmrcSame);
-  return rest.length === 1 && /^[a-z][\w.+-]*$/.test(prog) && !NOT_GENERIC.has(prog) && (last === "--help" || last === "--version");
+  // No generic `<tool> --help`: yarn, pytest and mvn load project files from the branch before they read the flag.
+  return Object.hasOwn(HELP_FORMS, prog) && HELP_FORMS[prog](rest, last, npmrcSame);
 };
 
 // Commands checked to change nothing under `--dry-run`. Each entry is one anchored pattern over the part's own
