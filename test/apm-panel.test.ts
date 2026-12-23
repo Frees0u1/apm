@@ -2,7 +2,7 @@
 // the bundled apm-flow (server/apm.ts, with fakes), and the pure view steps the client draws from (shared/panel.ts).
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createApm, FALLBACK_MS, inboxCount, LAST_READ_MAX_MS, partOf, PUSH_MS, refusalOf, sidebarHandler, sidebarOf, type ApmDeps } from "../server/apm.ts";
+import { createApm, FALLBACK_MS, inboxCount, LAST_READ_MAX_MS, partOf, PUSH_MS, refusalOf, sidebarHandler, sidebarOf, subscribeLoop, type ApmDeps } from "../server/apm.ts";
 import { fallbackArgs } from "../server/apm-worker.ts";
 import { panelSupervisorMode, type LiveSidebar } from "../shared/panel.ts";
 import { createLineReader } from "../server/line.ts";
@@ -1788,4 +1788,134 @@ test("apm server: each part's cache is its own: a read of one part is not served
   const sidebar = await apm.read("acme/widgets", "sidebar");
   assert.equal(sidebar.panel, null);
   assert.equal(sidebar.side?.supervisorMode, "copilot");
+});
+
+test("subscribeLoop: registers { once: true }, clears timer 0, deletes empty listener sets, and cleans up on throw (#1630)", async () => {
+  const listeners = new Map<string, Set<() => void>>();
+  const cleared: unknown[] = [];
+  const added: { type: string; opts: AddEventListenerOptions | boolean | undefined }[] = [];
+  const ctl = new AbortController();
+  const signal = ctl.signal;
+  const origAdd = signal.addEventListener.bind(signal);
+  const origRemove = signal.removeEventListener.bind(signal);
+  let removed = 0;
+  signal.addEventListener = (type: string, fn: EventListenerOrEventListenerObject, opts?: AddEventListenerOptions | boolean) => {
+    added.push({ type, opts });
+    return origAdd(type, fn, opts);
+  };
+  signal.removeEventListener = (type: string, fn: EventListenerOrEventListenerObject, opts?: EventListenerOptions | boolean) => {
+    removed++;
+    return origRemove(type, fn, opts);
+  };
+
+  let handle = 0;
+  let releaseStart!: () => void;
+  const startGate = new Promise<void>((r) => { releaseStart = r; });
+  const p = subscribeLoop({
+    repo: ["acme/a", "acme/b"],
+    listeners,
+    interval: 1000,
+    onTick: () => {},
+    onStart: () => startGate,
+    signal,
+    setTimer: () => handle++,
+    clearTimer: (h) => cleared.push(h),
+  });
+  assert.equal(listeners.get("acme/a")?.size, 1);
+  assert.equal(listeners.get("acme/b")?.size, 1);
+  assert.deepEqual(added, [{ type: "abort", opts: { once: true } }]);
+
+  ctl.abort();
+  releaseStart();
+  await p;
+  assert.equal(listeners.size, 0, "empty listener sets are deleted on abort");
+  assert.equal(handle, 0, "timer is never armed after abort during onStart");
+  assert.equal(removed, 1, "abort listener is removed when exiting after early abort");
+
+  // Active timer handle 0 is cleared on abort.
+  const ctl2 = new AbortController();
+  let timerCount = 0;
+  await subscribeLoop({
+    repo: "acme/c",
+    listeners,
+    interval: 1000,
+    onTick: () => {},
+    signal: ctl2.signal,
+    setTimer: () => timerCount++,
+    clearTimer: (h) => cleared.push(h),
+  });
+  assert.equal(timerCount, 1);
+  assert.equal(listeners.get("acme/c")?.size, 1);
+  ctl2.abort();
+  assert.equal(listeners.size, 0);
+  assert.deepEqual(cleared, [0]);
+
+  // If onStart throws, listener, empty set, and abort handler are cleaned up.
+  const ctl3 = new AbortController();
+  const cleared3: unknown[] = [];
+  let removed3 = 0;
+  const origRemove3 = ctl3.signal.removeEventListener.bind(ctl3.signal);
+  ctl3.signal.removeEventListener = (type: string, fn: EventListenerOrEventListenerObject, opts?: EventListenerOptions | boolean) => {
+    removed3++;
+    return origRemove3(type, fn, opts);
+  };
+  await assert.rejects(
+    subscribeLoop({
+      repo: "acme/d",
+      listeners,
+      interval: 1000,
+      onTick: () => {},
+      onStart: async () => { throw new Error("start failed"); },
+      signal: ctl3.signal,
+      setTimer: () => 99,
+      clearTimer: (h) => cleared3.push(h),
+    }),
+    /start failed/,
+  );
+  assert.equal(listeners.size, 0);
+  assert.equal(removed3, 1);
+  assert.deepEqual(cleared3, []);
+});
+
+test("apm server: watch and watchSidebar aborting during pending checkRepo or initial read leave zero timers and zero listeners (#1630)", async () => {
+  // Abort while checkRepo is pending in watch.
+  let releaseCheck!: () => void;
+  const checkGate = new Promise<void>((r) => { releaseCheck = r; });
+  const activeTimers = new Set<number>();
+  let tid = 0;
+  const f1 = fakes({
+    checkRepo: async () => { await checkGate; return "acme/widgets"; },
+    setTimer: (fn) => { const id = ++tid; activeTimers.add(id); void fn; return id; },
+    clearTimer: (h) => { activeTimers.delete(h as number); },
+  });
+  const apm1 = createApm(f1.deps);
+  const ctl1 = new AbortController();
+  const w1 = apm1.watch("acme/widgets", "status", () => {}, ctl1.signal);
+  ctl1.abort();
+  releaseCheck();
+  await w1;
+  assert.equal(activeTimers.size, 0, "no timer left after abort during checkRepo");
+
+  // Abort while initial send/read is pending in watch and watchSidebar.
+  let releaseRead!: () => void;
+  const readGate = new Promise<void>((r) => { releaseRead = r; });
+  const f2 = fakes({
+    read: async (checkout, op, args) => { await readGate; return readVia(f2.deps.cli)(checkout, op, args); },
+    setTimer: (fn) => { const id = ++tid; activeTimers.add(id); void fn; return id; },
+    clearTimer: (h) => { activeTimers.delete(h as number); },
+  });
+  const apm2 = createApm(f2.deps);
+  const ctl2 = new AbortController();
+  const w2 = apm2.watch("acme/widgets", "status", () => {}, ctl2.signal);
+  const w3 = apm2.watchSidebar(["acme/widgets"], NOW - 3600_000, () => {}, ctl2.signal);
+  await new Promise((r) => setImmediate(r));
+  ctl2.abort();
+  releaseRead();
+  await Promise.all([w2, w3]);
+  assert.equal(activeTimers.size, 0, "no timer left after abort during initial send");
+  // Changing the repo after abort must not trigger any further reads.
+  const callsBefore = f2.calls.length;
+  apm2.changed("acme/widgets");
+  await new Promise((r) => setImmediate(r));
+  assert.equal(f2.calls.length, callsBefore, "no listener remains after abort");
 });

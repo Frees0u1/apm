@@ -76,6 +76,7 @@ export type ApmWorkerDeps = {
 type Pending = { resolve(json: unknown): void; reject(e: Error): void; timer: unknown };
 type Worker = {
   child: WorkerChild;
+  rl: readline.Interface;
   cli: string;
   version: string | null;
   pending: Map<number, Pending>;
@@ -109,6 +110,7 @@ export function createApmWorker(deps: ApmWorkerDeps) {
       p.reject(why);
     }
     w.pending.clear();
+    try { w.rl.close(); } catch (e) { ignore("readline of a gone worker", e); }
     try { w.child.stdin.end(); } catch (e) { ignore("stdin of a gone worker", e); }
     try { w.child.kill(); } catch (e) { ignore("a worker that already exited", e); }
   }
@@ -139,9 +141,9 @@ export function createApmWorker(deps: ApmWorkerDeps) {
   function start(checkout: string, cli: string): Worker {
     const env = { ...(deps.env ?? process.env), ELECTRON_RUN_AS_NODE: "1" };
     const child = deps.spawn(runtime, [cli, "engine", "serve", "--stdio"], { cwd: checkout, env });
-    const w: Worker = { child, cli, version: null, pending: new Map(), dead: false, stderr: "", hello: null };
-    workers.set(checkout, w);
     const rl = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
+    const w: Worker = { child, rl, cli, version: null, pending: new Map(), dead: false, stderr: "", hello: null };
+    workers.set(checkout, w);
     rl.on("line", (line) => {
       if (!line.trim()) return;
       let reply: { id?: unknown; ok?: boolean; json?: unknown; error?: unknown };
