@@ -217,9 +217,13 @@ test("max-lines: a new source file over the limit fails and says to split it; at
 });
 
 test("max-lines: a pinned file may not grow past its pin", async () => {
-  const pin = MAX_LINES_PINS["bin/cli.mjs"];
-  assert.equal((await sizeMessages(lines(pin + 1), "bin/cli.mjs")).length, 1);
-  assert.deepEqual(await sizeMessages(lines(pin), "bin/cli.mjs"), []);
+  // A fixture pin, set the way eslint.config.mjs sets each MAX_LINES_PINS entry: a later block for the one file.
+  const pin = MAX_LINES + 200;
+  const file = "workflow/lib/pinned-fixture.mjs";
+  const pinned = new ESLint({ cwd: repo, overrideConfig: { files: [file], rules: { "apm/max-lines": ["error", { max: pin }] } } });
+  const sizes = async (code) => (await pinned.lintText(code, { filePath: path.join(repo, file) }))[0].messages.filter((m) => m.ruleId === "apm/max-lines");
+  assert.equal((await sizes(lines(pin + 1))).length, 1);
+  assert.deepEqual(await sizes(lines(pin)), []);
 });
 
 test("max-lines: test files have no limit", async () => {
