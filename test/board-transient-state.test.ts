@@ -32,6 +32,13 @@ test("dialogs mount a keyed or conditional body instead of resetting state while
   assert.doesNotMatch(src("Requests.tsx"), /const \[wasOpen, setWasOpen\]/);
 });
 
+// A set during render always renders again, also with the same value: an unguarded one loops until React gives up.
+test("the Tasks board closes its sheets on the preview only while one is open", () => {
+  const board = src("TaskBoard.tsx");
+  assert.match(board, /if \(mustCloseSheets\(readOnly, pickingKey, detail, blocking\)\) \{ setPicking\(null\); setDetail\(null\); setBlocking\(null\); \}/);
+  assert.doesNotMatch(board, /if \(readOnly\) \{ setPicking/);
+});
+
 test("request guard: only the newest answer counts, and nothing counts after cancel", () => {
   const g = createRequestGuard();
   const a = g.begin();
@@ -103,10 +110,18 @@ test("confirmations are armed per repository and id", () => {
   assert.equal(isArmed(armed, "acme/b", "d1"), false, "the same decision id in another repository stays unarmed");
   assert.equal(isArmed(null, "acme/a", "d1"), false);
   const needs = src("NeedsYou.tsx");
-  assert.match(needs, /\{ setConfirmDrop\(null\); setConfirmClose\(null\); setOpenMenu\(/, "every Show or Hide actions press clears both confirmations");
-  assert.match(needs, /setConfirmDrop\(null\); void send\(/, "sending clears the drop confirmation");
-  assert.match(needs, /setConfirmClose\(null\); void send\(/, "sending clears the close confirmation");
+  assert.match(needs, /\{ confirmDrop\.clear\(\); confirmClose\.clear\(\); setOpenMenu\(/, "every Show or Hide actions press clears both confirmations");
+  assert.match(needs, /confirmDrop\.clear\(\); void p\.send\(/, "sending clears the drop confirmation");
+  assert.match(needs, /confirmClose\.clear\(\); void p\.send\(/, "sending clears the close confirmation");
+  assert.match(needs, /confirmDrop\.press\(confirmKey\(repo, d\.id\)\)/, "the drop confirmation arms per repository and id");
+  assert.match(needs, /confirmClose\.press\(confirmKey\(repo, d\.id\)\)/, "the close confirmation arms per repository and id");
   assert.doesNotMatch(needs, /confirmDrop !== d\.id|confirmClose !== d\.id/);
+});
+
+test("replacing a saved secret stays armed while the new one is generated, until it succeeds or is cancelled", () => {
+  const live = src("LiveUpdates.tsx");
+  assert.match(live, /if \(stored\.secret && !sure\) return void confirm\.press\("secret"\); generate\.mutate\(\);/, "the second press does not disarm before generate");
+  assert.match(live, /onSuccess: \(\{ secret \}\) => \{.*confirm\.clear\(\)/, "success clears the confirmation");
 });
 
 test("runs tracker: a deep-link answer after dispose writes nothing and consumes no nonce", async () => {

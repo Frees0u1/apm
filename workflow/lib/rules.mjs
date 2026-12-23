@@ -5,6 +5,8 @@
 // Pure: the broker builds a "unit" for each simple command or tool call and the predicates here only read it.
 
 import { parseCommand, simples } from "./parse-cmd.mjs";
+import { sedScripts } from "./broker-sed.mjs";
+import { JQ_UNSAFE } from "./broker-jq.mjs";
 
 const DEFAULT_BRANCHES = ["main", "master"];
 // ~/.paseo is Paseo's own state, except its worktrees (~/.paseo/worktrees/<id>/<name>), where runs work; a
@@ -12,7 +14,7 @@ const DEFAULT_BRANCHES = ["main", "master"];
 // Home secret directories (~/.ssh, ~/.gnupg, ~/.aws, ~/.netrc, ~/.config/gh) are matched as path components: nothing
 // word-like or dotted before the dot, a separator or the end after it, so `.sshd` and `x.aws` stay ordinary text. They
 // are tested on the command without its search patterns and messages (withoutPatterns), so `grep -rn "\.ssh" src` is
-// a search for the text, not a read of the directory.
+// a search for the text, not a read of the directory. CREDENTIALS (below) is tested on the same text.
 const HOME_SECRETS = /(?<![\w.-])\.(?:ssh|gnupg|aws|netrc)(?=$|[\s/"'])|(?<![\w.-])\.config\/gh(?=$|[\s/"'])/;
 const CREDENTIALS = /\.config\/apm\b|\.paseo(?:\/(?!worktrees\/)|$)|\.paseo\/worktrees\/(?:\S*\/)?\.\.(?:\/|\s|$)|\.git\/(?:hooks|config)\b|\.(?:claude|codebuddy)\/settings\.local\.json|\.codex\/rules\b/;
 // Paseo tools that approve permissions or manage other agents/workspaces: forbidden for ALL agent roles (including supervisor).
@@ -88,16 +90,36 @@ function setsBlocked(words) {
 const SET_BLOCKED_TEXT = /\bgh\s+(?:issue|pr)\s+(?:create|edit)\b[^\n]*(?:--label|--add-label|\s-l)[=\s]*['"]?[\w:,-]*\bBlocked\b|\bapm-flow(?:\.mjs)?\s+(?:issue-state|pr-label)\s+\S+\s+Blocked\b/i;
 const tidy = (t) => t.replace(/\/(?:\.?\/)+/g, "/");
 
-// The command's words without the ones that are text, not paths: the pattern of grep, rg, sed, jq and awk (the first
-// word that is not an option, or the value of -e; none when -f names a file to read) and the message of a git or gh
-// command (-m, --message, --body, --title). Any other command, wrapper or shell string is kept whole.
+// Options of grep, rg and jq that take no value, by tool: the same letter can take a value in one (`rg -E ENCODING`,
+// `grep -C NUM`, `rg -r REPLACE`) and none in another. An awk program is never text: it can read, run or write a file.
+const PLAIN_LONG = "recursive|line-number|ignore-case|no-filename|with-filename|count|files-with-matches|files-without-match|fixed-strings|extended-regexp|perl-regexp|word-regexp|line-regexp|invert-match|quiet|null|text|no-messages|only-matching|hidden|no-ignore|null-input|raw-output|compact-output|slurp|sort-keys|exit-status";
+const plainFlags = (shorts) => new RegExp(`^-[${shorts}]+$|^--(?:${PLAIN_LONG})$`);
+const PLAIN_FLAGS = { grep: plainFlags("rRnHhilcEFwvqsaIUzoPxTLZ"), rg: plainFlags("nHilcFwvqsSuUaPxzoLN"), jq: plainFlags("nrcsSeCMajR") };
+// The command's words without the ones that are text, not paths: the pattern of grep, rg and jq (the first word that is
+// not an option, after options without a value only, or the value of -e; none when -f names a file to read), the script
+// of sed and the message of a git or gh
+// command (-m, --message, --body, --title). The script of a sed line is found by sedScripts (it knows the BSD `-i ''`
+// suffix and several `-e`); a script that can write, read or run a file, or that it cannot parse, stays scanned. Any
+// other command, wrapper or shell string is kept whole.
 function withoutPatterns(words) {
   const cmd = words[0];
   const skip = new Set();
-  const search = /^(?:grep|egrep|fgrep|rg|sed|jq|awk|gawk|mawk)$/.test(cmd) ? 1 : cmd === "git" && words[1] === "grep" ? 2 : 0;
+  if (cmd === "sed") {
+    const { idx, bad } = sedScripts(words, () => true);
+    if (!bad) idx.forEach((i) => skip.add(i));
+    return words.filter((_, i) => !skip.has(i));
+  }
+  const search = /^(?:grep|egrep|fgrep|rg|jq)$/.test(cmd) ? 1 : cmd === "git" && words[1] === "grep" ? 2 : 0;
   if (search && !words.some((w) => /^-[A-Za-z]*f|^--file/.test(w))) {
-    const e = words.findIndex((w, i) => i >= search && (w === "-e" || w === "--regexp" || w === "--expression"));
-    const first = words.findIndex((w, i) => i >= search && !w.startsWith("-"));
+    // jq's `-e` is a flag (exit status), not a pattern option.
+    const e = cmd === "jq" ? -1 : words.findIndex((w, i) => i >= search && (w === "-e" || w === "--regexp" || w === "--expression"));
+    let first = words.findIndex((w, i) => i >= search && !w.startsWith("-"));
+    // The first word is the pattern only when every option before it takes no value: an option with a value (`rg --pre
+    // <program>`, `--exclude-from <file>`) would make that value the "first word", a path or a program read as text.
+    const plain = PLAIN_FLAGS[cmd === "rg" || cmd === "jq" ? cmd : "grep"];
+    if (first >= 0 && !words.slice(search, first).every((w) => plain.test(w))) first = -1;
+    // A jq filter that can load a file (`import "x" as $k {search: "<dir>"}`, `include`, `env`) is not text.
+    if (cmd === "jq" && first >= 0 && JQ_UNSAFE.test(words[first])) first = -1;
     if (e >= 0) skip.add(e + 1);
     else if (first >= 0) skip.add(first);
   }
@@ -107,6 +129,16 @@ function withoutPatterns(words) {
     });
   }
   return words.filter((_, i) => !skip.has(i));
+}
+
+// A whole line as the credential scan reads it: for each simple command its words without the text ones
+// (withoutPatterns), its env values and its redirect targets. The heredoc bodies are not in it (the parser cuts them out;
+// the caller keeps the raw line when a program reads one). Null, so the raw line is scanned, when the line does not
+// parse or holds a substitution or a brace word, which the words do not show.
+export function scanText(line) {
+  const parts = simples(parseCommand(line));
+  if (!parts.length || parts.some((p) => p.hasSubstitution || p.hasBrace)) return null;
+  return parts.flatMap((p) => [...p.env.map((e) => `${e.name}=${e.value}`), withoutPatterns(p.words).join(" "), ...p.redirects.map((r) => r.target ?? "")]).join(" ");
 }
 
 // Prefixes that run the words after them: `env`, `command`, `nohup`, `time`, `exec`, `nice`, `stdbuf`, `timeout`,
@@ -370,8 +402,11 @@ const WORD_INVARIANTS = [
 //   unit: { kind, words?, cmd?, path?, paths?, server?, tool? }
 export function invariant(unit, role, ctx = {}) {
   const text = tidy([unit.cmd, unit.path, ...(unit.paths || [])].filter(Boolean).join(" "));
-  const pathText = unit.kind === "command" && unit.words?.length && !unit.unparsed ? tidy([withoutPatterns(unit.words).join(" "), unit.path, ...(unit.paths || [])].filter(Boolean).join(" ")) : text;
-  if (CREDENTIALS.test(text) || HOME_SECRETS.test(pathText) || text.split(/\s+/).some((w) => globsGuarded(w, DOT_GLOBS.test(text)))) return "credentials";
+  // `credCmd`: the line with its cat/tee heredoc bodies cut out (broker.mjs wholeLine), the text that is scanned for paths.
+  let pathText = text;
+  if (unit.kind === "command" && unit.words?.length && !unit.unparsed) pathText = tidy([withoutPatterns(unit.words).join(" "), unit.path, ...(unit.paths || [])].filter(Boolean).join(" "));
+  else if (unit.credCmd != null) pathText = tidy(unit.credCmd);
+  if (CREDENTIALS.test(pathText) || HOME_SECRETS.test(pathText) || text.split(/\s+/).some((w) => globsGuarded(w, DOT_GLOBS.test(text)))) return "credentials";
   if (unit.kind === "command") {
     // A line the parser could not read (not one that merely has `$(...)` or a redirect: its words are real), or one led by a wrapper or a shell (`env -u X git push`, `bash -lc '...'`, a
     // subshell), is scanned as text: better a deny than a push or a merge slipping through unread.

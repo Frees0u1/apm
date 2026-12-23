@@ -3,6 +3,8 @@
 // Every outside call is a dependency, so tests run it with fakes.
 import { sep } from "node:path";
 import { ignore } from "../shared/ignore.mjs";
+import { sameName } from "../shared/helpers.mjs";
+import { safeRelPath } from "../shared/safe-rel-path.mjs";
 
 // A file larger than this is refused: the view renders text, and a huge file would stall the board.
 export const DOCS_MAX_BYTES = 1_000_000;
@@ -27,9 +29,8 @@ export type DocsDeps = {
 class Refusal extends Error {}
 const refuse = (path: string, why: string) => new Refusal(`Can't read ${path}: ${why}.`);
 
-// The one test of a name, for the list and for a read: a relative `.md` path with no `..`, NUL or drive prefix.
-export const safeDocPath = (p: string) =>
-  p.endsWith(".md") && !p.includes("\0") && !p.startsWith("/") && !p.startsWith("\\") && !/^[A-Za-z]:/.test(p) && !p.split(/[\\/]/).includes("..");
+// The one test of a name, for the list and for a read: a relative `.md` path with no `..`, `.git`, NUL or drive prefix.
+export const safeDocPath = (p: string) => p.endsWith(".md") && safeRelPath(p);
 
 export function createDocs(deps: DocsDeps) {
   async function list(checkout: string): Promise<string[]> {
@@ -50,7 +51,7 @@ export function createDocs(deps: DocsDeps) {
     if (!saved) return null;
     try {
       const [top, remote, real] = await Promise.all([deps.toplevel(saved), deps.remote(saved), deps.realpath(saved)]);
-      return remote?.toLowerCase() === repo.toLowerCase() && top !== null && (await deps.realpath(top)) === real ? real : null;
+      return sameName(remote, repo) && top !== null && (await deps.realpath(top)) === real ? real : null;
     } catch (e) {
       ignore("a saved path that is not a work tree is no checkout", e);
       return null;

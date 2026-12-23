@@ -295,7 +295,7 @@ test("intake edit: a draft on a non-intake ask is refused", async (t) => {
 });
 
 test("intake edit: the engine permission usage line names --draft, and the option parses to an object or INVALID_DRAFT", () => {
-  assert.match(fs.readFileSync(new URL("../bin/cli.mjs", import.meta.url), "utf8"), /permission <run\|supervisor> <request> deny\|once\|always \[--by <who>\] \[--note <text>\] \[--draft '<json>'.*\[--shown '<json>'/);
+  assert.match(fs.readFileSync(new URL("../workflow/lib/cli/engine.mjs", import.meta.url), "utf8"), /permission <run\|supervisor> <request> deny\|once\|always \[--by <who>\] \[--note <text>\] \[--draft '<json>'.*\[--shown '<json>'/);
   assert.equal(parseDraftOption(null), null);
   assert.deepEqual(parseDraftOption('{"title":"T"}'), { title: "T" });
   assert.throws(() => parseDraftOption("{"), { code: "INVALID_DRAFT" });

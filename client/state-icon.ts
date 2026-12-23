@@ -9,15 +9,12 @@ export type StateShape = "dashed" | "ring" | "half" | "threeQuarter" | "blocked"
 export function stateShape(state: string | null | undefined, blocked: readonly string[] = []): StateShape {
   if (!state) return "ring";
   if (blocked.includes(state)) return "blocked";
-  switch (state.toLowerCase()) {
-    case "triage": return "dashed";
-    case "working": case "pendingdesign": return "half";
-    case "pendingreview": return "threeQuarter";
-    case "blocked": return "blocked";
-    case "backlog": return "dotted";
-    default: return "ring";
-  }
+  return SHAPE_OF_STATE.get(state.toLowerCase()) ?? "ring";
 }
+// A Map, so a state named like an Object method ("constructor") stays a plain ring.
+const SHAPE_OF_STATE = new Map<string, StateShape>([
+  ["triage", "dashed"], ["working", "half"], ["pendingdesign", "half"], ["pendingreview", "threeQuarter"], ["blocked", "blocked"], ["backlog", "dotted"],
+]);
 
 // The plain column name of a kit state; every other state keeps its own name.
 const TITLES: Record<string, string> = { ready: "Ready", working: "In progress", pendingreview: "In review" };
@@ -26,17 +23,16 @@ export const columnTitle = (state: string): string => TITLES[state.toLowerCase()
 // Drawn in a 16 x 16 box. The colors are baked in: the host draws an inline SVG as it is.
 const RING = (color: string, extra = "") => `<circle cx="8" cy="8" r="6.25" fill="none" stroke="${color}" stroke-width="1.5"${extra}/>`;
 const PIE = (color: string, d: string) => `<path d="${d}" fill="${color}"/>`;
-function body(shape: StateShape, color: string): string {
-  switch (shape) {
-    case "dashed": return RING(color, ' stroke-dasharray="3.27 3.27"');
-    case "ring": return RING(color);
-    case "half": return RING(color) + PIE(color, "M8 8 L8 4.25 A3.75 3.75 0 0 1 8 11.75 Z");
-    case "threeQuarter": return RING(color) + PIE(color, "M8 8 L8 4.25 A3.75 3.75 0 1 1 4.25 8 Z");
-    // The bar is cut out of the disc, so it shows whatever is behind the icon (a pill's fill included).
-    case "blocked": return `<path fill-rule="evenodd" fill="${color}" d="M1 8a7 7 0 1 0 14 0A7 7 0 1 0 1 8ZM4.5 7.25v1.5h7v-1.5Z"/>`;
-    case "dotted": return `<circle cx="8" cy="8" r="6.25" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-dasharray="0 3.27"/>`;
-  }
-}
+const BODY: Record<StateShape, (color: string) => string> = {
+  dashed: (color) => RING(color, ' stroke-dasharray="3.27 3.27"'),
+  ring: (color) => RING(color),
+  half: (color) => RING(color) + PIE(color, "M8 8 L8 4.25 A3.75 3.75 0 0 1 8 11.75 Z"),
+  threeQuarter: (color) => RING(color) + PIE(color, "M8 8 L8 4.25 A3.75 3.75 0 1 1 4.25 8 Z"),
+  // The bar is cut out of the disc, so it shows whatever is behind the icon (a pill's fill included).
+  blocked: (color) => `<path fill-rule="evenodd" fill="${color}" d="M1 8a7 7 0 1 0 14 0A7 7 0 1 0 1 8ZM4.5 7.25v1.5h7v-1.5Z"/>`,
+  dotted: (color) => `<circle cx="8" cy="8" r="6.25" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-dasharray="0 3.27"/>`,
+};
+const body = (shape: StateShape, color: string): string => BODY[shape](color);
 
 const cache = new Map<string, PluginSvgIcon>();
 // The icon of a shape in a family's hue; `dark` is the theme's side (isDarkSurface). A given color wins over the family, for a

@@ -1,9 +1,11 @@
 // The one-time rename of the state `PendingPick` to `Ready`. This file and workflow/lib/config/migrate-ready.mjs
 // are the only code that knows the old name: the config check below refuses it, and the migration rewrites it.
+import { sameName } from "./helpers.mjs";
+
 export const OLD_STATE = "PendingPick";
 export const NEW_STATE = "Ready";
 
-const isOld = (name) => typeof name === "string" && name.trim().toLowerCase() === OLD_STATE.toLowerCase();
+const isOld = (name) => typeof name === "string" && sameName(name.trim(), OLD_STATE);
 
 // The messages for a config that still names the old state, in a state label or in board.unblockTo; [] when it does not.
 export function staleStateErrors({ labels, unblockTo } = {}) {

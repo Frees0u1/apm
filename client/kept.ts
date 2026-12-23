@@ -3,6 +3,9 @@
 // store even when the component is gone. The value is read by name, so a name belongs to one component.
 import { useCallback, useRef, useState } from "react";
 
+// Names are a small fixed set (test/kept.test.ts checks every caller uses a static one); the cap is a backstop that
+// drops the least recently written name if a dynamic one ever slips in.
+const KEPT_MAX = 64;
 const store = new Map<string, unknown>();
 
 export function keptRead<T>(name: string, init: T): T {
@@ -10,7 +13,9 @@ export function keptRead<T>(name: string, init: T): T {
 }
 export function keptWrite<T>(name: string, init: T, next: T | ((prev: T) => T)): T {
   const value = typeof next === "function" ? (next as (prev: T) => T)(keptRead(name, init)) : next;
+  store.delete(name);
   store.set(name, value);
+  if (store.size > KEPT_MAX) store.delete(store.keys().next().value as string);
   return value;
 }
 

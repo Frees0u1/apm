@@ -257,6 +257,11 @@
           "type": "integer",
           "minimum": 1,
           "default": 10
+        },
+        "reloadStalledPlugin": {
+          "type": "boolean",
+          "description": "the report job reloads the APM plugin (`paseo plugin reload apm`) once when the engine has not ticked for 10 minutes; false leaves the reload to the maintainer",
+          "default": true
         }
       },
       "x-apm-scope": "policy"
@@ -1095,6 +1100,38 @@
             }
           },
           "description": "when repeated Paseo connection errors at worker start become one host fault"
+        },
+        "hostLoad": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "false turns the host load guard off",
+              "default": true
+            },
+            "maxLoadPerCore": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "the 5 minute load average divided by the number of cores above which the engine starts no new work",
+              "default": 1.5
+            },
+            "memoryPressure": {
+              "enum": [
+                "warn",
+                "critical",
+                "off"
+              ],
+              "description": "the macOS kernel memory pressure level at or above which the engine starts no new work; off ignores memory pressure",
+              "default": "warn"
+            },
+            "holdMinutes": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "how long the engine's host load pause lasts; the engine extends it while the host stays overloaded and removes it when the host recovers",
+              "default": 10
+            }
+          },
+          "description": "the host load guard: no new work while the host is overloaded"
         }
       },
       "x-apm-scope": "policy"

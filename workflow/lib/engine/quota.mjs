@@ -20,6 +20,7 @@ import { requeueStoppedRuns } from "./control.mjs";
 import { paseoProviderId } from "./models.mjs";
 import { listRuns } from "./runs.mjs";
 import { allDecisions, requestDecision } from "./decisions.mjs";
+import { isHostLoadPause } from "./host-load.mjs";
 import { engineState, stateOf } from "./state/index.mjs";
 
 
@@ -230,7 +231,8 @@ export function syncEngineQuotaPause(engine, now = engine.now?.() ?? Date.now())
     if ((mine.until ?? null) === (until ?? null)) return null;
   } else {
     // Another dispatch-wide pause stands (a maintainer's): it is theirs.
-    const other = entries.some((e) => !e.provider);
+    // The engine's host load pause is not "another" pause: the quota pause below replaces it, because it holds more.
+    const other = entries.some((e) => !e.provider && !isHostLoadPause(e));
     let next = saved;
     if (saved.id) {
       // We wrote it and it is gone. A maintainer's pause replaced it: nothing to hold back. Past its end it lapsed.
@@ -244,7 +246,7 @@ export function syncEngineQuotaPause(engine, now = engine.now?.() ?? Date.now())
     if (next.suppressOpen || (next.suppressUntil && Date.parse(next.suppressUntil) > now)) return null;
   }
   const detail = `every provider of the profile is quota-paused (${providers.join(", ")})`;
-  const entry = store.addRuntime({ kind: "pause", noNew: true, until, reason: `${QUOTA_REASON} ${detail}`, by: "engine" }, { replace: mine ? (e) => e.id === mine.id : null, by: "engine", replaceReason: "quota changed" });
+  const entry = store.addRuntime({ kind: "pause", noNew: true, until, reason: `${QUOTA_REASON} ${detail}`, by: "engine" }, { replace: (e) => e.id === mine?.id || isHostLoadPause(e), by: "engine", replaceReason: "quota changed" });
   doc.set({ id: entry.id, ...(until ? { until } : {}) });
   events.append({ kind: "engine.quota_pause", pauseId: entry.id, until: until ?? null, providers }, now);
   return { action: "pause", detail };

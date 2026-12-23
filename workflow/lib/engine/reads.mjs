@@ -107,8 +107,8 @@ export function engineRead(sub, dir, { flag, option, positional }, usageLine) {
     if (bad.length || (states && !states.length)) throw fail(`unknown run state ${bad.join(", ") || "(none given)"}; valid: ${RUN_STATES.join(", ")}`);
     // --rows pages the whole registry: it ignores --all and --state. --rows --attention
     // pages the attention rows only, from the live run set (the index plus the card
-    // facts, no history read), in the same order. Each flag reads once: flag() removes
-    // what it finds, so a second read would miss it.
+    // facts, no history read), in the same order. flag() and option() are read-only
+    // views over one parse, so a second read gives the same value.
     const rows = flag("--rows");
     const attention = flag("--attention");
     if (attention && !rows) throw fail(`--attention: needs --rows`, true);
@@ -151,7 +151,6 @@ export function engineRead(sub, dir, { flag, option, positional }, usageLine) {
     const source = readOnlyState(dir);
     if (flag("--brief")) {
       if (flag("--events") || ["--at", "--since", "--since-merge"].some((n) => option(n, null) !== null)) throw fail(usageLine, true);
-      // The CLI's option() removes what it reads, so --issue is read once.
       const issue = num("--issue");
       if (issue === null) throw fail(usageLine, true);
       return { out: json(lineBrief(source, { issue })) };

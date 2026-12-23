@@ -14,8 +14,13 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const bin = fs.readFileSync(path.join(ROOT, "bin", "cli.mjs"), "utf8");
 
 test("manifest: every command bin/apm-flow.mjs dispatches has an entry, and nothing else", () => {
-  // The top-level switch's labels (four spaces in); --help, --version and -h are aliases of help and version.
-  const cases = [...bin.matchAll(/^ {4}case "([^"]+)":/gm)].map((m) => m[1]).filter((c) => !c.startsWith("-"));
+  // The keys of COMMAND_TABLE in bin/cli.mjs, one entry per line two spaces in; --help, --version and -h are aliases
+  // of help and version.
+  const table = bin.slice(bin.indexOf("const COMMAND_TABLE = {"), bin.indexOf("\n};", bin.indexOf("const COMMAND_TABLE = {")));
+  const keys = [...table.matchAll(/^ {2}(?:"([^"]+)"|([\w-]+)):/gm)].map((m) => m[1] ?? m[2]);
+  assert.ok(keys.length > 40, "the scan sees the table's entries");
+  assert.doesNotMatch(bin, /switch \(cmd\)/, "bin/cli.mjs dispatches from COMMAND_TABLE, not a switch");
+  const cases = keys.filter((c) => !c.startsWith("-"));
   const missing = cases.filter((c) => !Object.hasOwn(MANIFEST, c));
   assert.deepEqual(missing, [], `add a manifest entry (workflow/lib/manifest.mjs) for: ${missing.join(", ")}`);
   assert.deepEqual(COMMANDS.filter((c) => !cases.includes(c)), [], "a manifest entry without a command");

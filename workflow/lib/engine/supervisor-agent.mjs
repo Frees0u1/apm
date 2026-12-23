@@ -17,7 +17,7 @@
 // replacement. The answer is applied by the engine's route step (tick.mjs).
 import { firstLine } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
-import { decide, isNativeQuestion, normalize } from "../broker.mjs";
+import { decide, normalize } from "../broker.mjs";
 import { apmFlowCommand, prepare } from "../broker-classify.mjs";
 import { normalizeDenialShape } from "../denial-shape.mjs";
 import { brokerContext, buildAskRecord, denialMessage, buildQuestionResponse, isQuestionAsk, permissionSignalText, unattendedFor, validateQuestionAnswers } from "./permissions.mjs";
@@ -39,7 +39,8 @@ import { isEngineQuotaDispatchPause, profileProviders, readUsage } from "./quota
 import { activeDispatchPause } from "./work-stops.mjs";
 import { assistantQuotaRejection, deliverMessage, messageId, quotaRejection, readyToSend, recordQuotaRejection, recoveryProviderStatus } from "./recovery.mjs";
 import { ACTIVE_STATES, listRuns } from "./runs.mjs";
-import { enqueue, permissionKey } from "./signals.mjs";
+import { permissionKey } from "./signals.mjs";
+import { brokerTarget } from "./broker-target.mjs";
 
 
 export const supervisorLabels = (repo) => ({ "apm.repo": repo, "apm.role": "supervisor" });
@@ -262,6 +263,63 @@ export async function findSupervisor(engine, backend, now) {
 const AUTOPILOT_SHELL_META_MESSAGE = "APM denied this for the supervisor (rule autopilot-shell-meta). Run the gated command as its own shell call: `apm-flow supervisor approve <pr> --head <sha> [--reason <text>]` or `apm-flow supervisor answer <run> <request> allow|deny --reason <text>`, with no `cd`, `&&`, `;`, `|`, redirect or `$(...)`. The whole line, the --reason text too, must hold none of these characters: ; & | ` $ < > ( ) or a line break. Write the reason without them.";
 const AUTOPILOT_FORM_MESSAGE = "APM denied this for the supervisor (rule autopilot-form). Start the line with `apm-flow`, not `npx` or `node`: `apm-flow supervisor approve <pr> --head <sha> [--reason <text>]` or `apm-flow supervisor answer <run> <request> allow|deny --reason <text>`, as its own shell call.";
 
+const cmdOf = (req) => String(req?.input?.command ?? req?.command ?? "").trim();
+const hasShellMeta = (cmd) => /[;&|`$<>()\r\n]/.test(cmd);
+const isCopilotAllowed = (req) => {
+  const cmd = cmdOf(req);
+  return !hasShellMeta(cmd) && /^apm-flow(?:\.mjs)?\s+(?:decide\s+recommend|supervisor\s+say)\b/.test(cmd);
+};
+const isAutopilotGated = (req) => {
+  const cmd = cmdOf(req);
+  return !hasShellMeta(cmd) && /^apm-flow(?:\.mjs)?\s+supervisor\s+(?:approve|allow|answer)\b/.test(cmd);
+};
+// A line that runs a gated command as one of its commands (also after `cd x &&`, in a pipe or a substitution, and as
+// `npx apm-flow …` or `node bin/apm-flow.mjs …`): in autopilot it is refused with its own cause. The broker's own split
+// finds the commands, so a quoted mention (a grep pattern, a `--why` text) is no command and keeps its usual decision.
+function namesGated(req) {
+  const prep = prepare(cmdOf(req), {});
+  return Boolean(prep) && [...prep.parts, ...prep.extras].some((p) => {
+    const [cmd, sub] = apmFlowCommand(p.words.join(" ")) ?? [];
+    return cmd === "supervisor" && (sub === "approve" || sub === "allow" || sub === "answer");
+  });
+}
+
+function autopilotDeny(engine, { supMode, authorized, agentId }, q) {
+  if (supMode !== "autopilot" || !namesGated(q)) return null;
+  const bound = readMode(engine.dir)?.authorizedAgentId ?? null;
+  if (!authorized) {
+    const message = `APM denied this for the supervisor (rule autopilot-unauthorized). This session (agent ${agentId}) has no autopilot rights; the authorized agent is ${bound ?? "none"}. Do not run supervisor approve, allow or answer. Recommend with \`apm-flow decide recommend\` and notify the maintainer. The maintainer gives rights with Create new supervisor or Autopilot on the board, or with \`apm-flow supervisor mode autopilot --authorize\`.`;
+    return { decision: "deny", rule: "autopilot-unauthorized", subject: cmdOf(q), response: { behavior: "deny", message } };
+  }
+  const rule = hasShellMeta(cmdOf(q)) ? "autopilot-shell-meta" : "autopilot-form";
+  const message = rule === "autopilot-shell-meta" ? AUTOPILOT_SHELL_META_MESSAGE : AUTOPILOT_FORM_MESSAGE;
+  return { decision: "deny", rule, subject: cmdOf(q), response: { behavior: "deny", message } };
+}
+
+function supervisorDecider(engine, { supMode, authorized, agentId, running, provider }) {
+  const grants = engine.store ? engine.store.grants() : [];
+  const basePolicy = rolePolicy(engine.config, "supervisor");
+  const effectivePolicy = supMode === "copilot" ? { ...basePolicy, caps: basePolicy.caps.filter((c) => c === "read" || c === "gh-read") } : basePolicy;
+  return (q) => {
+    if (authorized && isAutopilotGated(q)) {
+      return { decision: "approve", rule: "autopilot-authorized", subject: cmdOf(q), response: { behavior: "allow" } };
+    }
+    const denied = autopilotDeny(engine, { supMode, authorized, agentId }, q);
+    if (denied) return denied;
+    const policy = supMode === "copilot" && isCopilotAllowed(q) ? basePolicy : effectivePolicy;
+    return decide({
+      run: { role: "supervisor", provider: running },
+      policy,
+      grants,
+      request: q,
+      ctx: {
+        ...brokerContext(engine.config, { role: "supervisor", provider, cwd: null, state: engine.dir }),
+        unattended: unattendedFor(engine, { role: "supervisor", run: null }),
+      },
+    });
+  };
+}
+
 // An supervisor agent the engine runs (labelled apm.role=supervisor) has no run record, so reconcile never brokers its
 // permission requests. They are brokered here under the supervisor policy (`read`, `gh-read`, `gh-write`, `state`), so a
 // headless supervisor can run `apm-flow decide` and `apm-flow rules add` without the maintainer approving each one; what
@@ -269,127 +327,63 @@ const AUTOPILOT_FORM_MESSAGE = "APM denied this for the supervisor (rule autopil
 // their chat. The decisions are kept in supervisor-session.json (`permissions`: { agentId, seen }) so a request is decided once.
 // Returns how many requests are still pending.
 export async function brokerSupervisor(engine, found, backend) {
-  if (supervisorModeOf(engine.config, engine.dir) === "idle") return 0;
+  const supMode = supervisorModeOf(engine.config, engine.dir);
+  if (supMode === "idle") return 0;
   const requests = (found.view.requests || []).filter((q) => q?.id);
   const listed = Array.isArray(found.view.requests);
   if (found.view.labels?.["apm.role"] !== "supervisor" || (!requests.length && !listed)) return found.view.pendingPermissions ?? 0;
   const now = engine.now();
   const agentId = found.handle.agentId;
   const lock = readSession(engine.dir);
-  const seen = lock?.permissions?.agentId === agentId ? { ...lock.permissions.seen } : {};
-  // A pending request the agent no longer lists was answered in Paseo itself, or its turn was cancelled: drop it.
-  const ids = new Set(requests.map((q) => q.id));
-  const gone = listed ? Object.keys(seen).filter((id) => !ids.has(id)) : [];
-  const readSeen = { ...seen };
-  if (!requests.length && !gone.length) return found.view.pendingPermissions ?? 0;
-  for (const id of gone) delete seen[id];
+  const initialSeen = lock?.permissions?.agentId === agentId ? { ...lock.permissions.seen } : {};
+  // With no listed request, every seen one is gone (answered, in Paseo itself or here, or its turn was cancelled).
+  if (!requests.length && !Object.keys(initialSeen).length) return found.view.pendingPermissions ?? 0;
   // The provider the agent runs on (after a fallback it is not the configured one); unknown reads its requests by every adapter's tool names.
   const running = lock?.agent?.agentId === agentId ? lock.agent.provider ?? null : null;
   const provider = running || engine.config.supervisor?.provider || supervisorChoice(engine.config).provider;
-  const grants = engine.store ? engine.store.grants() : [];
-  const decided = {};
-  const asked = {};
-  const backfill = {};
-  let left = 0;
-  const supMode = supervisorModeOf(engine.config, engine.dir);
   const authorized = supMode === "autopilot" && isAuthorizedAgent(engine.dir, agentId);
-  const basePolicy = rolePolicy(engine.config, "supervisor");
-  const effectivePolicy = supMode === "copilot" ? { ...basePolicy, caps: basePolicy.caps.filter((c) => c === "read" || c === "gh-read") } : basePolicy;
-  const cmdOf = (req) => String(req?.input?.command ?? req?.command ?? "").trim();
-  const hasShellMeta = (cmd) => /[;&|`$<>()\r\n]/.test(cmd);
-  const isCopilotAllowed = (req) => {
-    const cmd = cmdOf(req);
-    return !hasShellMeta(cmd) && /^apm-flow(?:\.mjs)?\s+(?:decide\s+recommend|supervisor\s+say)\b/.test(cmd);
-  };
-  const isAutopilotGated = (req) => {
-    const cmd = cmdOf(req);
-    return !hasShellMeta(cmd) && /^apm-flow(?:\.mjs)?\s+supervisor\s+(?:approve|allow|answer)\b/.test(cmd);
-  };
-  // A line that runs a gated command as one of its commands (also after `cd x &&`, in a pipe or a substitution, and as
-  // `npx apm-flow …` or `node bin/apm-flow.mjs …`): in autopilot it is refused with its own cause. The broker's own split
-  // finds the commands, so a quoted mention (a grep pattern, a `--why` text) is no command and keeps its usual decision.
-  const namesGated = (req) => {
-    const prep = prepare(cmdOf(req), {});
-    return Boolean(prep) && [...prep.parts, ...prep.extras].some((p) => {
-      const [cmd, sub] = apmFlowCommand(p.words.join(" ")) ?? [];
-      return cmd === "supervisor" && (sub === "approve" || sub === "allow" || sub === "answer");
-    });
-  };
-  const autopilotDeny = (q) => {
-    if (supMode !== "autopilot" || !namesGated(q)) return null;
-    const bound = readMode(engine.dir)?.authorizedAgentId ?? null;
-    if (!authorized) {
-      const message = `APM denied this for the supervisor (rule autopilot-unauthorized). This session (agent ${agentId}) has no autopilot rights; the authorized agent is ${bound ?? "none"}. Do not run supervisor approve, allow or answer. Recommend with \`apm-flow decide recommend\` and notify the maintainer. The maintainer gives rights with Create new supervisor or Autopilot on the board, or with \`apm-flow supervisor mode autopilot --authorize\`.`;
-      return { decision: "deny", rule: "autopilot-unauthorized", subject: cmdOf(q), response: { behavior: "deny", message } };
-    }
-    const rule = hasShellMeta(cmdOf(q)) ? "autopilot-shell-meta" : "autopilot-form";
-    const message = rule === "autopilot-shell-meta" ? AUTOPILOT_SHELL_META_MESSAGE : AUTOPILOT_FORM_MESSAGE;
-    return { decision: "deny", rule, subject: cmdOf(q), response: { behavior: "deny", message } };
-  };
-  for (const q of requests) {
-    // A request left pending is decided again on every pass: a grant added since, or a newer rule, may settle it.
-    const latestLock = readSession(engine.dir);
-    const latestPerms = latestLock?.permissions?.agentId === agentId ? latestLock.permissions : null;
-    const prior = latestPerms?.seen?.[q.id] ?? seen[q.id];
-    if (prior && prior !== "pending") continue;
-    const again = prior === "pending";
-    const policy = supMode === "copilot" && isCopilotAllowed(q) ? basePolicy : effectivePolicy;
-    const d = authorized && isAutopilotGated(q)
-      ? { decision: "approve", rule: "autopilot-authorized", subject: cmdOf(q), response: { behavior: "allow" } }
-      : autopilotDeny(q) ?? decide({ run: { role: "supervisor", provider: running }, policy, grants, request: q, ctx: { ...brokerContext(engine.config, { role: "supervisor", provider, cwd: null, state: engine.dir }), unattended: unattendedFor(engine, { role: "supervisor", run: null }) } });
+  const decideSup = supervisorDecider(engine, { supMode, authorized, agentId, running, provider });
+  const appendEvent = (q, d, again) => {
     const subject = d.decision === "deny" ? normalizeDenialShape(normalize(q, running), d) : d.subject;
-    if (!again || d.response) engineState(engine).events.append({ kind: "permission", run: null, role: "supervisor", provider, agentId, request: q.id, decision: d.decision, rule: d.rule, tier: d.tier ?? null, subject, ...(again ? { again: true } : {}) }, now);
-    if (again && !d.response) {
-      left++;
-      const existingAsk = latestPerms?.asks?.[q.id] ?? null;
-      if (isNativeQuestion(q) && (!existingAsk?.question || existingAsk.kind !== "question")) {
-        backfill[q.id] = buildAskRecord(q, d, running, now, existingAsk);
-      }
-      // Dedupe keeps an existing signal; one the expiry dropped meanwhile comes back.
-      enqueue(engineState(engine), { key: permissionKey("supervisor", q.id), kind: "permission", text: permissionSignalText("the supervisor", q, d), ref: null }, now);
-      continue;
-    }
-    if (d.response) {
-      try {
-        await backend.respondToPermission(found.handle, q.id, d.response);
-        decided[q.id] = d.decision;
-      } catch {
-        left++; // tried again next tick
-      }
-    } else {
-      decided[q.id] = "pending";
-      left++;
-      asked[q.id] = buildAskRecord(q, d, running, now, null, { root: engine.config?.root });
-      enqueue(engineState(engine), { key: permissionKey("supervisor", q.id), kind: "permission", text: permissionSignalText("the supervisor", q, d), ref: null }, now);
-    }
-  }
-  editSession(engine.dir, (cur) => {
-    const curPerms = cur?.permissions?.agentId === agentId ? cur.permissions : { agentId, seen: {}, asks: {} };
-    const nextSeen = { ...(curPerms.seen || {}) };
-    const nextAsks = { ...(curPerms.asks || {}) };
-    for (const [id, v] of Object.entries(decided)) {
-      if (nextSeen[id] && nextSeen[id] !== "pending") continue; // answered concurrently (answerSupervisorPermission)
-      nextSeen[id] = v;
-      if (asked[id]) nextAsks[id] = { ...asked[id], ...(nextAsks[id]?.deliveryError ? { deliveryError: nextAsks[id].deliveryError } : {}) };
-      else if (v !== "pending") delete nextAsks[id];
-    }
-    for (const [id, bf] of Object.entries(backfill)) {
-      if (nextSeen[id] !== "pending") continue;
-      nextAsks[id] = { ...(nextAsks[id] || {}), ...bf, at: nextAsks[id]?.at ?? bf.at, ...(nextAsks[id]?.deliveryError ? { deliveryError: nextAsks[id].deliveryError } : {}) };
-    }
-    if (listed) {
-      for (const id of Object.keys(nextSeen)) {
-        // Pending or decided: an id the agent no longer lists is gone for good (Paseo does not list an answered request again).
-        // Only an id that still holds the value this pass read: another pass may have decided it after this list was read.
-        if (!ids.has(id) && readSeen[id] === nextSeen[id]) {
-          delete nextSeen[id];
-          delete nextAsks[id];
-        }
-      }
-    }
-    return { ...(cur || {}), permissions: { agentId, seen: nextSeen, asks: nextAsks } };
-  }, now);
-  return left;
+    engineState(engine).events.append({ kind: "permission", run: null, role: "supervisor", provider, agentId, request: q.id, decision: d.decision, rule: d.rule, tier: d.tier ?? null, subject, ...(again ? { again: true } : {}) }, now);
+  };
+  return brokerTarget(engine, {
+    handle: found.handle,
+    askWhere: { root: engine.config?.root },
+    initial: { permissions: initialSeen, asks: null },
+    // Pending or decided: an id the agent no longer lists is gone for good (Paseo does not list an answered request again).
+    goneHeld: true,
+    alwaysMerge: true,
+    keepSupervisorOnAsk: false,
+    logAgainBeforeSend: true,
+    now: () => now,
+    signal: {
+      key: (id) => permissionKey("supervisor", id),
+      text: (q, d) => permissionSignalText("the supervisor", q, d),
+      ref: null,
+    },
+    read: () => {
+      const latestLock = readSession(engine.dir);
+      const latestPerms = latestLock?.permissions?.agentId === agentId ? latestLock.permissions : null;
+      return { permissions: { ...initialSeen, ...(latestPerms?.seen || {}) }, asks: latestPerms?.asks ?? null };
+    },
+    decide: decideSup,
+    decideFirst: (q) => {
+      const d = decideSup(q);
+      appendEvent(q, d, false);
+      return d;
+    },
+    onAgainSent: (q, d) => appendEvent(q, d, true),
+    buildAsk: (q, d, existing, where) => buildAskRecord(q, d, running, now, existing, where),
+    merge: (apply) => {
+      editSession(engine.dir, (cur) => {
+        const curPerms = cur?.permissions?.agentId === agentId ? cur.permissions : { agentId, seen: {}, asks: {} };
+        const { permissions: nextSeen, asks: nextAsks } = apply(curPerms.seen, curPerms.asks);
+        return { ...(cur || {}), permissions: { agentId, seen: nextSeen, asks: nextAsks } };
+      }, now);
+    },
+    result: (left) => left,
+  }, found.view, backend);
 }
 
 // The maintainer's answer to a request the supervisor left pending (`engine permission supervisor <request> deny|once|always`,

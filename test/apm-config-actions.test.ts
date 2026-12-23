@@ -72,6 +72,40 @@ test("createConfirm: the armed row falls back after the timeout; dispose clears 
   assert.equal(pending.size, 0);
 });
 
+test("createConfirm: a null timeout stays armed until clear; a press can override the timeout", () => {
+  const { timers, pending } = fakeTimers();
+  const seen: (string | null)[] = [];
+  const c = createConfirm(timers, (a) => seen.push(a), null);
+  assert.equal(c.press("a"), "arm");
+  assert.equal(pending.size, 0);
+  c.clear();
+  assert.equal(c.armed(), null);
+  c.clear();
+  assert.deepEqual(seen, ["a", null], "clearing an idle confirm notifies nothing");
+  assert.equal(c.press("a", 250), "arm");
+  assert.equal([...pending.values()][0]!.ms, 250);
+});
+
+test("createConfirm: setMs re-times the armed row and later presses; clear and dispose stop the timer", () => {
+  const { timers, pending } = fakeTimers();
+  const c = createConfirm(timers, () => {}, null);
+  c.setMs(5000);
+  assert.equal(pending.size, 0, "idle: nothing to time");
+  c.press("a");
+  assert.equal([...pending.values()][0]!.ms, 5000);
+  c.setMs(null);
+  assert.equal(pending.size, 0);
+  assert.equal(c.armed(), "a", "removing the timeout keeps the row armed");
+  c.setMs(1000);
+  assert.equal([...pending.values()][0]!.ms, 1000);
+  c.clear();
+  assert.equal(pending.size, 0);
+  c.press("b");
+  assert.equal(pending.size, 1);
+  c.dispose();
+  assert.equal(pending.size, 0);
+});
+
 test("focusRowControl: focuses the control named by the row key; nothing without a document or a match", () => {
   let focused = 0;
   const el: Focusable = { focus() { focused++; } };

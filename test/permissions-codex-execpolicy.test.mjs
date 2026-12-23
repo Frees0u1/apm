@@ -135,7 +135,7 @@ test("codex: the grammar check refuses each kind of bad rule", () => {
 });
 
 test("codex: the rules folder is a Tier 0 deny in the broker and in the Claude and CodeBuddy deny rules", () => {
-  for (const unit of [{ kind: "edit", path: "/r/.worktrees/issue-5/.codex/rules/apm.rules" }, { kind: "edit", path: "/r/.worktrees/issue-5/.codex/rules/zz.rules" }, { kind: "command", cmd: "echo x >> .codex/rules/apm.rules", words: ["echo", "x"] }])
+  for (const unit of [{ kind: "edit", path: "/r/.worktrees/issue-5/.codex/rules/apm.rules" }, { kind: "edit", path: "/r/.worktrees/issue-5/.codex/rules/zz.rules" }, { kind: "command", cmd: "echo x >> .codex/rules/apm.rules", words: ["echo", "x", ">>", ".codex/rules/apm.rules"] }])
     assert.equal(invariant(unit, "implementer", {}), "credentials");
   for (const provider of ["claude", "codebuddy"]) {
     const deny = compile(config, "implementer", provider, vars).settings.permissions.deny;

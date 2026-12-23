@@ -7,14 +7,17 @@ import { useState, useSyncExternalStore, type ReactNode } from "react";
 import { useKept } from "./kept";
 import { Text, View } from "react-native";
 import { actorText, ago, decideRpc, discussDecision, holdMeta, holdTitle, inboxItems, permissionRespond, refText, type Inbox, type InboxItem } from "../shared/contracts";
-import { useAct } from "./act";
+import { useAct, type Act } from "./act";
 import { forYouClear } from "./format";
 import { Group, Meta, Row, Title } from "./panel-kit";
 import { Btn, INPUT_FONT_COMPACT, InlineError, MONO, Skeleton, useUi } from "./kit";
 import { confirmKey, isArmed } from "./confirmKey";
 import { displayOptionLabel, groupDecisionOptions, recAttribution, type Rec } from "./recommendation";
 import { optical, radius, space, type } from "./tokens";
+import { useConfirm } from "./useConfirm";
 import { useNow } from "./useNow";
+
+type Confirmer = ReturnType<typeof useConfirm>;
 
 // Card titles per decision kind (an ask is titled by its worker in the card); the question stays as the body sentence.
 const KIND_TITLES: Record<string, string> = { "implementer-handoff": "Move to another model", stalled: "Stalled", quota: "Weekly quota", "quota-handoff": "Quota wait", "rule-gap": "Rule gap", "host-fault": "Paseo connection" };
@@ -47,6 +50,464 @@ const labelList = (s: string) => s.split(",").map((l) => l.trim()).filter(Boolea
 export type NeedsSource ={ repo: string; inbox: Inbox | null; error?: string | null };
 type NeedsCard = { src: NeedsSource; it: InboxItem };
 
+type Ask = Extract<InboxItem, { kind: "permission" }>["ask"];
+type Decision = Extract<InboxItem, { kind: "decision" }>["decision"];
+type Hold = Extract<InboxItem, { kind: "mergeHold" }>["entry"];
+type Setter<T> = (next: T | ((prev: T) => T)) => void;
+type Rpcs = { decide: ReturnType<typeof useDecideRpc>; discuss: ReturnType<typeof useDiscussRpc>; respond: ReturnType<typeof useRespondRpc> };
+const useDecideRpc = () => useRpc(decideRpc);
+const useDiscussRpc = () => useRpc(discussDecision);
+const useRespondRpc = () => useRpc(permissionRespond);
+
+// What every card gets from NeedsYou. The state lives in NeedsYou, not in the cards: one busy flag turns off the buttons of
+// all cards, and what the user typed outlives a tab switch (client/kept.ts). A card reads and writes it through this object.
+type CardEnv = Rpcs & {
+  repo: string;
+  // The key of the card in the inbox, `repo:item key`: the key of every kept answer and busy flag.
+  cardKey: string;
+  first: boolean;
+  now: number;
+  busy: string | null;
+  a: Act;
+  openAgent?: (agentId: string) => void;
+  canOpenReview(repo: string, pr: number): boolean;
+  onOpenReview(repo: string, pr: number): void;
+  // A card names its repository when the board lists several; every action passes its own repository explicitly.
+  tagged(meta: string): string;
+  send(repo: string, key: string, fn: () => Promise<{ message?: string }>, done: string): Promise<boolean>;
+  failure(repo: string, key: string): ReactNode;
+  strong(t: string): ReactNode;
+  actions(children: ReactNode): ReactNode;
+  qSel: Record<string, Record<string, string[]>>; setQSel: Setter<Record<string, Record<string, string[]>>>;
+  qText: Record<string, Record<string, string>>; setQText: Setter<Record<string, Record<string, string>>>;
+  qReset: Record<string, Record<string, number>>; setQReset: Setter<Record<string, Record<string, number>>>;
+  intake: Record<string, IntakeState>; setIntakeOf(key: string, patch: Partial<IntakeState> | null): void;
+  confirm: Confirmer;
+  openMenu: string | null; setOpenMenu: Setter<string | null>;
+  openDetails: Record<string, boolean>; setOpenDetails: Setter<Record<string, boolean>>;
+  confirmDrop: Confirmer;
+  confirmClose: Confirmer;
+  discussErrors: Record<string, string>; setDiscussErrors: Setter<Record<string, string>>; clearDiscussError(key: string): void;
+  noteFor: { key: string; option: string } | null; setNoteFor: Setter<{ key: string; option: string } | null>;
+  note: string; setNote: Setter<string>;
+};
+
+const waitingMeta = (q: Ask, now: number) => [q.provider, q.model, q.at ? `waiting ${ago(q.at, now).replace(" ago", "")}` : null];
+
+// A native question of a worker: one block for each question, with its options and a free-text answer.
+function QuestionCard({ p, q }: { p: CardEnv; q: Ask }) {
+  const { c, compact } = useUi();
+  const { repo, busy, qSel, qText, qReset, setQSel, setQText, setQReset } = p;
+  const key = p.cardKey;
+  const who = actorText(q.ref, q.role);
+  const questions = q.question?.questions?.length
+    ? q.question.questions
+    : [{ question: q.subject || "Question", header: null, options: [], multiSelect: false, allowFreeText: true }];
+  const sel = qSel[key] ?? {};
+  const txt = qText[key] ?? {};
+  const resets = qReset[key] ?? {};
+  const answerFor = (prompt: string, multiSelect: boolean) => {
+    const picked = sel[prompt] ?? [];
+    const custom = (txt[prompt] ?? "").trim();
+    if (multiSelect) return [...picked, ...(custom ? [custom] : [])].join(", ");
+    return custom || picked[0] || "";
+  };
+  const built: Record<string, string> = {};
+  let ready = true;
+  for (const item of questions) {
+    const val = answerFor(item.question, item.multiSelect);
+    if (!val) ready = false;
+    else built[item.question] = val;
+  }
+  const toggleOption = (prompt: string, label: string, multiSelect: boolean) => {
+    setQSel((prev) => {
+      const cur = prev[key] ?? {};
+      const list = cur[prompt] ?? [];
+      const next = multiSelect
+        ? (list.includes(label) ? list.filter((x) => x !== label) : [...list, label])
+        : [label];
+      return { ...prev, [key]: { ...cur, [prompt]: next } };
+    });
+    if (!multiSelect) {
+      setQText((prev) => ({ ...prev, [key]: { ...(prev[key] ?? {}), [prompt]: "" } }));
+      setQReset((prev) => ({ ...prev, [key]: { ...(prev[key] ?? {}), [prompt]: ((prev[key]?.[prompt] ?? 0) + 1) } }));
+    }
+  };
+  const setCustom = (prompt: string, value: string, multiSelect: boolean) => {
+    setQText((prev) => ({ ...prev, [key]: { ...(prev[key] ?? {}), [prompt]: value } }));
+    if (!multiSelect && value.trim()) {
+      setQSel((prev) => ({ ...prev, [key]: { ...(prev[key] ?? {}), [prompt]: [] } }));
+    }
+  };
+  return (
+    <Row first={p.first} icon="CircleHelp" iconColor={c.accent}
+      title={p.strong(`${who} asks`)}
+      meta={p.tagged(waitingMeta(q, p.now).filter(Boolean).join(" · "))}>
+      <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
+        {q.deliveryError ? (
+          <InlineError text={`Delivery failed (${ago(q.deliveryError.at, p.now)}): ${q.deliveryError.message}. Retry below.`} />
+        ) : null}
+        {questions.map((item) => {
+          const picked = sel[item.question] ?? [];
+          const custom = txt[item.question] ?? "";
+          return (
+            <View key={item.question} style={{ gap: space[1] }}>
+              {item.header ? <Meta text={item.header} /> : null}
+              <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{item.question}</Text>
+              {item.options.length ? (
+                <View style={{ gap: space[1] }}>
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
+                    {item.options.map((opt) => {
+                      const active = picked.includes(opt.label);
+                      return (
+                        <Btn key={opt.label} kind={active ? "accent" : "secondary"} label={item.multiSelect ? `${active ? "✓ " : ""}${opt.label}` : opt.label}
+                          a11y={`${item.multiSelect ? "Toggle" : "Select"} ${opt.label} for ${item.question}`} disabled={!!busy}
+                          onPress={() => toggleOption(item.question, opt.label, item.multiSelect)} />
+                      );
+                    })}
+                  </View>
+                  {item.options.some((o) => o.description) ? (
+                    <View style={{ gap: optical }}>
+                      {item.options.filter((o) => o.description).map((o) => (
+                        <Meta key={o.label} text={`${o.label}: ${o.description}`} />
+                      ))}
+                    </View>
+                  ) : null}
+                </View>
+              ) : null}
+              {item.allowFreeText !== false ? (
+                <TextInput
+                  key={`${key}:${item.question}:${resets[item.question] ?? 0}`}
+                  defaultValue={custom}
+                  onChangeText={(v: string) => setCustom(item.question, v, item.multiSelect)}
+                  accessibilityLabel={`Custom answer for ${item.question}`}
+                  placeholder={item.multiSelect ? "Add a custom answer (optional)" : "Or type a custom answer"}
+                  style={{ paddingHorizontal: space[2] + optical, paddingVertical: space[2], borderRadius: radius.control, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground, fontSize: compact ? INPUT_FONT_COMPACT : type.title.fontSize }}
+                />
+              ) : null}
+            </View>
+          );
+        })}
+      </View>
+      {p.failure(repo, key)}
+      {p.actions(<>
+        <Btn kind="accent" label={q.deliveryError ? "Retry sending answer" : "Send answer"} a11y={`Send answer for ${who}`} disabled={!!busy || !ready}
+          onPress={() => void p.send(repo, key, () => p.respond({ repo, run: q.run, request: q.request, answer: "answer", answers: built }), "Answer sent").then((ok) => {
+            if (ok) {
+              setQSel((prev) => { const next = { ...prev }; delete next[key]; return next; });
+              setQText((prev) => { const next = { ...prev }; delete next[key]; return next; });
+            }
+          })} />
+        {q.agentId && p.openAgent ? <Btn kind="quiet" label="Open chat" a11y={`Open chat for ${who}`} onPress={() => p.openAgent!(q.agentId!)} /> : null}
+      </>)}
+    </Row>
+  );
+}
+
+// The buttons of a held issue filing: File, Edit and Decline; the edit form's File edited and Cancel; the decline form's Send decline and Cancel.
+function IntakeButtons({ p, q, d, st, stale }: { p: CardEnv; q: Ask; d: NonNullable<Ask["draft"]>; st: IntakeState; stale: boolean }) {
+  const { repo, busy, setIntakeOf } = p;
+  const key = p.cardKey;
+  const who = actorText(q.ref, q.role);
+  const body = d.body ?? "";
+  const open = (form: "edit" | "decline") => setIntakeOf(key, form === "edit"
+    ? { form, title: d.title ?? "", labels: (d.labels ?? []).join(", "), body, seed: draftSeed(d) }
+    : { form });
+  if (st.form === "edit") {
+    const sendEdited = () => void p.send(repo, key, () => p.respond({ repo, run: q.run, request: q.request, answer: "once", shown: d, draft: { title: st.title, labels: labelList(st.labels), body: st.body } }), "Filed with your edit").then((ok) => { if (ok) setIntakeOf(key, null); });
+    return (
+      <>
+        <Btn kind="accent" label="File edited" a11y={`File ${who}'s issue with your edit`} disabled={!!busy || !st.title.trim() || stale} onPress={sendEdited} />
+        <Btn kind="quiet" label="Cancel" a11y="Cancel the edit" onPress={() => setIntakeOf(key, null)} />
+      </>
+    );
+  }
+  if (st.form === "decline") {
+    return (
+      <>
+        <Btn kind="danger" label="Send decline" a11y={`Decline ${who}'s issue`} disabled={!!busy}
+          onPress={() => void p.send(repo, key, () => p.respond({ repo, run: q.run, request: q.request, answer: "deny", ...(st.note.trim() ? { note: st.note.trim() } : {}) }), "Declined").then((ok) => { if (ok) setIntakeOf(key, null); })} />
+        <Btn kind="quiet" label="Cancel" a11y="Cancel the decline" onPress={() => setIntakeOf(key, null)} />
+      </>
+    );
+  }
+  return (
+    <>
+      <Btn kind="accent" label="File" a11y={`File ${who}'s issue as it is`} disabled={!!busy || !!d.error} onPress={() => void p.send(repo, key, () => p.respond({ repo, run: q.run, request: q.request, answer: "once", shown: d }), "Filed")} />
+      <Btn kind="secondary" label="Edit" a11y={`Edit ${who}'s issue before filing`} disabled={!!busy || !!d.error || !!d.noEdit} onPress={() => open("edit")} />
+      <Btn kind="danger" label="Decline" a11y={`Decline ${who}'s issue`} disabled={!!busy} onPress={() => open("decline")} />
+    </>
+  );
+}
+
+// A worker asks to file an issue: the draft, its edit or decline form, and the buttons for each.
+function IntakeCard({ p, q, d }: { p: CardEnv; q: Ask; d: NonNullable<Ask["draft"]> }) {
+  const { c, compact } = useUi();
+  const { setIntakeOf } = p;
+  const key = p.cardKey;
+  const who = actorText(q.ref, q.role);
+  const st = p.intake[key] ?? NO_INTAKE;
+  const body = d.body ?? "";
+  const long = body.length > BODY_PREVIEW;
+  const field = (name: string, value: string | null | undefined) => (
+    <View key={name} style={{ flexDirection: "row", gap: space[2] }}>
+      <Text style={{ width: 64, fontSize: type.meta.fontSize, lineHeight: type.body.lineHeight, color: c.foregroundMuted }}>{name}</Text>
+      <Text selectable style={{ flex: 1, fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{value || "-"}</Text>
+    </View>
+  );
+  const input = (label: string, value: string, onChange: (v: string) => void, multiline = false) => (
+    <TextInput key={`${key}:${label}`} multiline={multiline} defaultValue={value} onChangeText={onChange} accessibilityLabel={label} textAlignVertical="top"
+      style={{ paddingHorizontal: space[2] + optical, paddingVertical: space[2], borderRadius: radius.control, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground, fontSize: compact ? INPUT_FONT_COMPACT : type.title.fontSize, ...(multiline ? { minHeight: 120 } : {}) }} />
+  );
+  const stale = st.form === "edit" && st.seed !== draftSeed(d);
+  return (
+    <Row first={p.first} icon="ShieldQuestion" iconColor={c.statusDanger}
+      title={p.strong(`${who} asks to file an issue`)}
+      meta={p.tagged(waitingMeta(q, p.now).filter(Boolean).join(" · "))}>
+      <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
+        {q.supervisor ? <Meta text={`Supervisor: ${q.supervisor.note}`} /> : null}
+        {d.error ? <InlineError text={`The draft could not be read: ${d.error}`} /> : (
+          <View style={{ gap: space[1] }}>
+            {field("Repository", d.repo)}
+            {field("Title", d.title)}
+            {field("Type", d.type)}
+            {field("Labels", (d.labels ?? []).join(", "))}
+            {field("Body", st.full || !long ? body : `${body.slice(0, BODY_PREVIEW)}…`)}
+            {long ? <View style={{ flexDirection: "row" }}><Btn kind="quiet" label={st.full ? "Show less" : "Show all"} a11y={st.full ? "Show less of the body" : "Show all of the body"} expanded={st.full} onPress={() => setIntakeOf(key, { full: !st.full })} /></View> : null}
+          </View>
+        )}
+        {stale ? <InlineError text="The draft changed since you started to edit. Cancel and edit the new draft." /> : null}
+        {st.form === "edit" ? (
+          <View style={{ gap: space[2] }}>
+            {input("Title", st.title, (v) => setIntakeOf(key, { title: v }))}
+            {input("Labels, separated by commas", st.labels, (v) => setIntakeOf(key, { labels: v }))}
+            {input("Body", st.body, (v) => setIntakeOf(key, { body: v }), true)}
+          </View>
+        ) : null}
+        {st.form === "decline" ? input(`Note for the decline (optional)`, st.note, (v) => setIntakeOf(key, { note: v }), true) : null}
+        {!d.error && d.noEdit && st.form !== "decline" ? <Meta text={`Edit is off: ${d.noEdit}`} /> : null}
+      </View>
+      {p.failure(p.repo, key)}
+      {p.actions(<IntakeButtons p={p} q={q} d={d} st={st} stale={stale} />)}
+    </Row>
+  );
+}
+
+// A worker asks to run a command: Deny, Allow once and, for a command with a pattern, Always allow behind its own confirmation.
+function PermissionCard({ p, q }: { p: CardEnv; q: Ask }) {
+  const { c } = useUi();
+  const { repo, busy, confirm } = p;
+  const key = p.cardKey;
+  const who = actorText(q.ref, q.role);
+  const always = confirm.armed === key;
+  return (
+    <Row first={p.first} icon="ShieldQuestion" iconColor={c.statusDanger}
+      title={<>{p.strong(`${who} asks to run`)}{q.subject ? <Text selectable style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground, backgroundColor: c.surface2, borderRadius: radius.control - optical, paddingHorizontal: space[1] }}>{q.subject}</Text> : null}</>}
+      meta={p.tagged([q.provider, q.model, q.at ? `waiting ${ago(q.at, p.now).replace(" ago", "")}` : null, q.rule ? `rule ${q.rule}` : null].filter(Boolean).join(" · "))}>
+      {q.supervisor ? <View style={{ paddingLeft: space[7] - space[1] }}><Meta text={`Supervisor: ${q.supervisor.note}`} /></View> : null}
+      {p.failure(repo, key)}
+      {p.actions(<>
+        <Btn kind="danger" label="Deny" a11y={`Deny: ${q.subject}`} disabled={!!busy} onPress={() => void p.send(repo, key, () => p.respond({ repo, run: q.run, request: q.request, answer: "deny" }), "Denied")} />
+        <Btn kind="secondary" label="Allow once" a11y={`Allow once: ${q.subject}`} disabled={!!busy} onPress={() => void p.send(repo, key,() => p.respond({ repo, run: q.run, request: q.request, answer: "once" }), "Allowed once")} />
+        {/* A script-like command has no pattern worth remembering: only Deny and Allow once. */}
+        {q.pattern === null ? null : (
+          <Btn kind={always ? "accent" : "secondary"} label={always ? `Allow ${q.pattern ?? q.subject} in all profiles` : "Always allow"} a11y={always ? `Confirm: always allow ${q.pattern} for the ${q.role} in all profiles` : `Always allow: ${q.pattern}`} disabled={!!busy}
+            onPress={() => {
+              if (confirm.press(key) !== "confirm") return;
+              void p.send(repo, key, () => p.respond({ repo, run: q.run, request: q.request, answer: "always" }), `Allowed for ${q.role} in all profiles`);
+            }} />
+        )}
+        {always ? <Btn kind="quiet" label="Cancel" a11y="Cancel" onPress={() => confirm.clear()} /> : null}
+      </>)}
+    </Row>
+  );
+}
+
+// The title of a decision card: a hand-back and an ask name their issue or PR and the worker, any other kind its own title.
+function decisionTitle(d: Decision, refLabel: string, role: string | null): string {
+  if (d.kind === "ask" && role === "handback") return [refLabel, "Hand back"].filter(Boolean).join(" · ");
+  if (d.kind === "ask") return refLabel ? `${refLabel} · ${role ?? "worker"} asks` : `${actorText(undefined, role ?? "worker")} asks`;
+  return [KIND_TITLES[d.kind] ?? "Decision", refText(d.ref), d.title ?? null].filter(Boolean).join(" · ");
+}
+
+// A decision of the engine or an ask of a worker: the choices, then Show actions with the workflow controls and the close option.
+function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
+  const { c, compact } = useUi();
+  const { repo, busy, a, decide, discuss, openMenu, setOpenMenu, openDetails, setOpenDetails, confirmDrop, confirmClose, discussErrors, setDiscussErrors, clearDiscussError, noteFor, setNoteFor, note, setNote } = p;
+  const key = p.cardKey;
+  const f = d.facts;
+  const facts = d.kind !== "rule-gap" && d.kind !== "host-fault" && f ? [`original ${f.original ?? "-"}`, `proposed ${f.proposed ?? "-"}`, `quota ${f.quota ?? "unknown"}`].join(" · ") : null;
+  const rec = d.recommendation;
+  // Comparable choices stay open with their effect, pros and cons beside their own control. Workflow controls
+  // (Reply, Park, Give up, Use my session) sit apart under Show actions. Close issue as not planned stands
+  // alone there with its own confirmation and is never the primary choice.
+  const { choices, workflow, closeOption, primary } = groupDecisionOptions(d.options, rec?.option ?? null);
+  // The recommendation marks one rendered option and shows its reason one time under it, never on the close option.
+  const marked = rec && rec.option !== closeOption?.id && [...choices, ...workflow].some((o) => o.id === rec.option) ? rec : null;
+  const menuOpen = openMenu === key;
+  const detailsOpen = Boolean(openDetails[key]);
+  // An option that needs a note opens a note field first; Send stays off until the note has text.
+  const noting = noteFor?.key === key ? d.options.find((o) => o.id === noteFor.option) : undefined;
+  const answer = (o: (typeof d.options)[number]) => {
+    if (o.needsNote) {
+      setNote("");
+      return setNoteFor({ key, option: o.id });
+    }
+    void p.send(repo, key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`);
+  };
+  type DecisionOption = (typeof d.options)[number];
+  // One choice and its control: the identifier plus label (an A to F or number id reads as `C. label`),
+  // the effect, and the pros and cons when the record has them. An old record shows its effect only.
+  const optionLabel = (o: DecisionOption) =>
+    `${displayOptionLabel(o.id, o.label)}${o.maintainerOnly && !d.maintainerOnly ? " (yours only)" : ""}`;
+  // On compact widths the control sits below the option body instead of squeezing beside it.
+  const optionRow = compact ? "column" as const : "row" as const;
+  // On compact widths the control carries the label, so the body leaves out the bold label line.
+  const optionBody = (o: DecisionOption) => (
+    <View style={{ flex: 1, gap: optical }}>
+      {compact ? null : <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, fontWeight: "600", color: c.foreground }}>{optionLabel(o)}</Text>}
+      <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foregroundMuted }}>{o.effect}</Text>
+      {o.pros?.length ? o.pros.map((pro) => <Meta key={pro} text={`Pro: ${pro}`} />) : null}
+      {o.cons?.length ? o.cons.map((con) => <Meta key={con} text={`Con: ${con}`} />) : null}
+    </View>
+  );
+  const role = d.context?.role ?? null;
+  const refLabel = [d.ref?.pr || d.ref?.issue ? refText(d.ref, role ?? undefined) : null, d.title ?? null].filter(Boolean).join(" ");
+  const handback = d.kind === "ask" && role === "handback";
+  // The refusal shows on a line of its own (d.refused), so the question leaves out the line the panel adds to it.
+  const question = d.refused ? d.question.replace(/\nLast answer refused: [\s\S]*$/, "") : d.question;
+  // On the hand-back card, the note of "Use my session" is a Paseo agent ID.
+  const agentId = handback && noting?.id === "mine";
+  const noteLabel = agentId ? "Agent ID" : `Note for ${d.id}: ${noting?.label}`;
+  const who = decisionTitle(d, refLabel, role);
+  const idLine = [`decision ${d.id}`, d.run ? `run ${d.run}` : null].filter(Boolean).join(" · ");
+  const failureLine = f?.failure ? ["failed", f.failure.summary, f.failure.error, f.failure.run ? `run ${f.failure.run}` : null, f.failure.report].filter(Boolean).join(" · ") : null;
+  // Built once; on compact widths these two sit under Show actions, on wide widths in the action row.
+  const discussBtn = p.openAgent ? (
+    <Btn
+      kind="quiet"
+      label="Start discussion"
+      a11y={`Start discussion for ${d.id}`}
+      disabled={!!busy}
+      onPress={() => {
+        clearDiscussError(key);
+        void a.act(`${key}:discuss`, async () => {
+          const res = await discuss({ repo, id: d.id });
+          clearDiscussError(key);
+          p.openAgent!(res.agentId);
+          return {};
+        }, "Discussion opened", (m) => setDiscussErrors((prev) => ({ ...prev, [key]: m })));
+      }}
+    />
+  ) : null;
+  const chatBtn = d.agentId && p.openAgent ? <Btn kind="quiet" label="Open chat" a11y={`Open chat for ${d.id}`} onPress={() => p.openAgent!(d.agentId!)} /> : null;
+  const hasPanel = Boolean(workflow.length || closeOption || (compact && (discussBtn || chatBtn)));
+  // The control of a workflow option: Give up asks to confirm first, then closes and releases everything.
+  const workflowButton = (o: DecisionOption) => {
+    const a11y = `Answer ${d.id}: ${optionLabel(o)}, ${o.effect}`;
+    if (o.id !== "drop") return <Btn kind="secondary" label={optionLabel(o)} a11y={a11y} disabled={!!busy} onPress={() => answer(o)} />;
+    if (!isArmed(confirmDrop.armed, repo, d.id)) return <Btn kind="quiet" label={optionLabel(o)} a11y={a11y} disabled={!!busy} onPress={() => confirmDrop.press(confirmKey(repo, d.id))} />;
+    return (
+      <Btn kind="danger" label={`${optionLabel(o)}: close and release everything`} a11y={`Confirm ${d.id}: ${optionLabel(o)}`} disabled={!!busy}
+        onPress={() => { confirmDrop.clear(); void p.send(repo, key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`); }} />
+    );
+  };
+  return (
+    <Row first={p.first} icon={d.maintainerOnly ? "ShieldAlert" : "CircleHelp"} iconColor={d.maintainerOnly ? c.statusWarning : c.foreground}
+      title={p.strong(who)}
+      meta={p.tagged([d.maintainerOnly ? "maintainer only" : null, ago(d.at, p.now)].filter(Boolean).join(" · "))}>
+      <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
+        <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{question}</Text>
+        {d.refused ? <InlineError text={`Last answer refused: ${d.refused}`} /> : null}
+        {f?.failure?.denials?.length ? <Meta text={`broker denied: ${f.failure.denials.map((x) => `${x.shape} (${x.rule})`).join(", ")}`} /> : null}
+        {choices.map((o) => (
+          <View key={o.id} style={{ gap: optical }}>
+            <View style={{ flexDirection: optionRow, gap: space[2], alignItems: "flex-start" }}>
+              {optionBody(o)}
+              <Btn kind={primary?.id === o.id ? "accent" : "secondary"} label={optionLabel(o)} a11y={`Answer ${d.id}: ${optionLabel(o)}, ${o.effect}`} disabled={!!busy}
+                onPress={() => answer(o)} />
+            </View>
+            {marked ? <RecommendedMark rec={marked} marked={marked.option === o.id} /> : null}
+          </View>
+        ))}
+      </View>
+      {p.failure(repo, key)}
+      {discussErrors[key] ? <InlineError text={`Couldn't start discussion: ${discussErrors[key]}`} /> : null}
+      {p.actions(<>
+        {hasPanel ? <Btn kind="secondary" label={menuOpen ? "Hide actions" : "Show actions"} a11y={`${menuOpen ? "Hide" : "Show"} actions for ${d.id}`} onPress={() => { confirmDrop.clear(); confirmClose.clear(); setOpenMenu(menuOpen ? null : key); }} /> : null}
+        <Btn kind="quiet" label={detailsOpen ? "Hide details" : "Details"} a11y={`${detailsOpen ? "Hide" : "Show"} details for ${d.id}`} onPress={() => setOpenDetails((prev) => ({ ...prev, [key]: !prev[key] }))} />
+        {compact ? null : discussBtn}
+        {compact ? null : chatBtn}
+      </>)}
+      {detailsOpen ? (
+        <View style={{ paddingLeft: space[7] - space[1], gap: optical }}>
+          <Meta text={idLine} />
+          {facts ? <Meta text={facts} /> : null}
+          {failureLine ? <Meta text={failureLine} /> : null}
+        </View>
+      ) : null}
+      {menuOpen ? (
+        <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
+          {workflow.length ? (
+            <View style={{ gap: space[1] }}>
+              <Meta text="Workflow" />
+              {workflow.map((o) => (
+                <View key={o.id} style={{ gap: optical }}>
+                  <View style={{ flexDirection: optionRow, gap: space[2], alignItems: "flex-start" }}>
+                    {optionBody(o)}
+                    {workflowButton(o)}
+                  </View>
+                  {marked ? <RecommendedMark rec={marked} marked={marked.option === o.id} /> : null}
+                </View>
+              ))}
+            </View>
+          ) : null}
+          {closeOption ? (
+            <View style={{ gap: optical }}>
+              <View style={{ flexDirection: optionRow, gap: space[2], alignItems: "flex-start" }}>
+                {optionBody(closeOption)}
+                {!isArmed(confirmClose.armed, repo, d.id)
+                  ? <Btn kind="quiet" label={optionLabel(closeOption)} a11y={`Answer ${d.id}: ${optionLabel(closeOption)}, ${closeOption.effect}`} disabled={!!busy} onPress={() => confirmClose.press(confirmKey(repo, d.id))} />
+                  : <Btn kind="danger" label={`Confirm: ${optionLabel(closeOption)}`} a11y={`Confirm ${d.id}: ${optionLabel(closeOption)}`} disabled={!!busy}
+                    onPress={() => { confirmClose.clear(); void p.send(repo, key, () => decide({ repo, id: d.id, option: closeOption.id }), `${d.id}: ${closeOption.label}`); }} />}
+              </View>
+            </View>
+          ) : null}
+          {compact && (discussBtn || chatBtn) ? <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>{discussBtn}{chatBtn}</View> : null}
+        </View>
+      ) : null}
+      {noting ? (
+        <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
+          <TextInput key={`${key}:${noting.id}`} multiline autoFocus defaultValue={note} onChangeText={setNote} accessibilityLabel={noteLabel} placeholder={agentId ? "Agent ID" : `${noting.label}: your answer`} textAlignVertical="top"
+            style={{ minHeight: 64, padding: space[2] + optical, borderRadius: radius.control, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground, fontSize: compact ? INPUT_FONT_COMPACT : type.title.fontSize }} />
+          {p.actions(<>
+            <Btn kind="accent" label="Send" a11y={`Send ${noting.label} for ${d.id}`} disabled={!!busy || !note.trim()}
+              onPress={() => void p.send(repo, key, () => decide({ repo, id: d.id, option: noting.id, note: note.trim() }), `${d.id}: ${noting.label}`).then((ok) => { if (ok) { setNoteFor(null); setNote(""); } })} />
+            <Btn kind="quiet" label="Cancel" a11y={`Cancel the note for ${d.id}`} onPress={() => { setNoteFor(null); setNote(""); }} />
+          </>)}
+        </View>
+      ) : null}
+    </Row>
+  );
+}
+
+// A PR that waits on a merge hold: its title and a button that opens its review.
+function MergeHoldCard({ p, e }: { p: CardEnv; e: Hold }) {
+  const { c } = useUi();
+  const open = <Btn kind="quiet" label="Open review" a11y={`Open review of PR #${e.pr}`} disabled={!p.canOpenReview(p.repo, e.pr)} onPress={() => p.onOpenReview(p.repo, e.pr)} />;
+  return <Row first={p.first} icon="GitMerge" iconColor={c.statusWarning} title={p.strong(holdTitle(e))} meta={p.tagged(holdMeta(e))} right={open} />;
+}
+
+// The one card of an inbox item: a worker's question, a held issue filing or a command to run, a decision, or a merge hold.
+function NeedsCardView({ p, it }: { p: CardEnv; it: InboxItem }) {
+  if (it.kind === "decision") return <DecisionCard p={p} d={it.decision} />;
+  if (it.kind !== "permission") return <MergeHoldCard p={p} e={it.entry} />;
+  const q = it.ask;
+  if (q.kind === "question" || q.rule === "question" || Boolean(q.question?.questions?.length)) return <QuestionCard p={p} q={q} />;
+  if (q.held === "intake-file" && q.draft) return <IntakeCard p={p} q={q} d={q.draft} />;
+  return <PermissionCard p={p} q={q} />;
+}
+
 // Every row has an icon, one sentence and its action. The Needs you heading always shows; All clear shows below it
 // only when both inbox and PR list loaded with no error and nothing waits in Needs you or To review.
 export function NeedsYou(p: {
@@ -61,15 +522,15 @@ export function NeedsYou(p: {
   const { c, compact } = useUi();
   const toast = useToast();
   const a = useAct(toast);
-  const decide = useRpc(decideRpc);
-  const discuss = useRpc(discussDecision);
-  const respond = useRpc(permissionRespond);
-  const [confirm, setConfirm] = useState<string | null>(null);
+  const decide = useDecideRpc();
+  const discuss = useDiscussRpc();
+  const respond = useRespondRpc();
+  const confirm = useConfirm(null);
   const [more, setMore] = useState(false);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [openDetails, setOpenDetails] = useState<Record<string, boolean>>({});
-  const [confirmDrop, setConfirmDrop] = useState<string | null>(null);
-  const [confirmClose, setConfirmClose] = useState<string | null>(null);
+  const confirmDrop = useConfirm(null);
+  const confirmClose = useConfirm(null);
   const [discussErrors, setDiscussErrors] = useState<Record<string, string>>({});
   const clearDiscussError = (k: string) => setDiscussErrors((prev) => {
     if (!(k in prev)) return prev;
@@ -133,373 +594,19 @@ export function NeedsYou(p: {
   const failure = (repo: string, key: string) => { const m = answered.failure(repo, key.slice(repo.length + 1)); return m ? <InlineError text={`Not sent: ${m}`} /> : null; };
   const strong = (t: string) => <Text style={{ fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: c.foreground }}>{t}</Text>;
   const actions = (children: ReactNode) => <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2], paddingLeft: space[7] - space[1] }}>{children}</View>;
+  // The one busy flag, the kept answers and their setters go to every card; the card brings its own repository and key.
+  const shared = {
+    decide, discuss, respond, now, busy, a, openAgent: p.openAgent, canOpenReview: p.canOpenReview, onOpenReview: p.onOpenReview,
+    send, failure, strong, actions,
+    qSel, setQSel, qText, setQText, qReset, setQReset, intake, setIntakeOf, confirm,
+    openMenu, setOpenMenu, openDetails, setOpenDetails, confirmDrop, confirmClose,
+    discussErrors, setDiscussErrors, clearDiscussError, noteFor, setNoteFor, note, setNote,
+  };
   const row = ({ src, it }: NeedsCard, i: number) => {
     const repo = src.repo;
-    const key = `${repo}:${it.key}`;
-    // A card names its repository when the board lists several; every action passes its own repository explicitly.
-    const tagged = (meta: string) => (multi ? [repo, meta].filter(Boolean).join(" · ") : meta);
-    if (it.kind === "permission") {
-      const q = it.ask;
-      const who = actorText(q.ref, q.role);
-      if (q.kind === "question" || q.rule === "question" || Boolean(q.question?.questions?.length)) {
-        const questions = q.question?.questions?.length
-          ? q.question.questions
-          : [{ question: q.subject || "Question", header: null, options: [], multiSelect: false, allowFreeText: true }];
-        const sel = qSel[key] ?? {};
-        const txt = qText[key] ?? {};
-        const resets = qReset[key] ?? {};
-        const answerFor = (prompt: string, multiSelect: boolean) => {
-          const picked = sel[prompt] ?? [];
-          const custom = (txt[prompt] ?? "").trim();
-          if (multiSelect) return [...picked, ...(custom ? [custom] : [])].join(", ");
-          return custom || picked[0] || "";
-        };
-        const built: Record<string, string> = {};
-        let ready = true;
-        for (const item of questions) {
-          const val = answerFor(item.question, item.multiSelect);
-          if (!val) ready = false;
-          else built[item.question] = val;
-        }
-        const toggleOption = (prompt: string, label: string, multiSelect: boolean) => {
-          setQSel((prev) => {
-            const cur = prev[key] ?? {};
-            const list = cur[prompt] ?? [];
-            const next = multiSelect
-              ? (list.includes(label) ? list.filter((x) => x !== label) : [...list, label])
-              : [label];
-            return { ...prev, [key]: { ...cur, [prompt]: next } };
-          });
-          if (!multiSelect) {
-            setQText((prev) => ({ ...prev, [key]: { ...(prev[key] ?? {}), [prompt]: "" } }));
-            setQReset((prev) => ({ ...prev, [key]: { ...(prev[key] ?? {}), [prompt]: ((prev[key]?.[prompt] ?? 0) + 1) } }));
-          }
-        };
-        const setCustom = (prompt: string, value: string, multiSelect: boolean) => {
-          setQText((prev) => ({ ...prev, [key]: { ...(prev[key] ?? {}), [prompt]: value } }));
-          if (!multiSelect && value.trim()) {
-            setQSel((prev) => ({ ...prev, [key]: { ...(prev[key] ?? {}), [prompt]: [] } }));
-          }
-        };
-        return (
-          <Row key={key} first={i === 0} icon="CircleHelp" iconColor={c.accent}
-            title={strong(`${who} asks`)}
-            meta={tagged([q.provider, q.model, q.at ? `waiting ${ago(q.at, now).replace(" ago", "")}` : null].filter(Boolean).join(" · "))}>
-            <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
-              {q.deliveryError ? (
-                <InlineError text={`Delivery failed (${ago(q.deliveryError.at, now)}): ${q.deliveryError.message}. Retry below.`} />
-              ) : null}
-              {questions.map((item) => {
-                const picked = sel[item.question] ?? [];
-                const custom = txt[item.question] ?? "";
-                return (
-                  <View key={item.question} style={{ gap: space[1] }}>
-                    {item.header ? <Meta text={item.header} /> : null}
-                    <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{item.question}</Text>
-                    {item.options.length ? (
-                      <View style={{ gap: space[1] }}>
-                        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
-                          {item.options.map((opt) => {
-                            const active = picked.includes(opt.label);
-                            return (
-                              <Btn key={opt.label} kind={active ? "accent" : "secondary"} label={item.multiSelect ? `${active ? "✓ " : ""}${opt.label}` : opt.label}
-                                a11y={`${item.multiSelect ? "Toggle" : "Select"} ${opt.label} for ${item.question}`} disabled={!!busy}
-                                onPress={() => toggleOption(item.question, opt.label, item.multiSelect)} />
-                            );
-                          })}
-                        </View>
-                        {item.options.some((o) => o.description) ? (
-                          <View style={{ gap: optical }}>
-                            {item.options.filter((o) => o.description).map((o) => (
-                              <Meta key={o.label} text={`${o.label}: ${o.description}`} />
-                            ))}
-                          </View>
-                        ) : null}
-                      </View>
-                    ) : null}
-                    {item.allowFreeText !== false ? (
-                      <TextInput
-                        key={`${key}:${item.question}:${resets[item.question] ?? 0}`}
-                        defaultValue={custom}
-                        onChangeText={(v: string) => setCustom(item.question, v, item.multiSelect)}
-                        accessibilityLabel={`Custom answer for ${item.question}`}
-                        placeholder={item.multiSelect ? "Add a custom answer (optional)" : "Or type a custom answer"}
-                        style={{ paddingHorizontal: space[2] + optical, paddingVertical: space[2], borderRadius: radius.control, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground, fontSize: compact ? INPUT_FONT_COMPACT : type.title.fontSize }}
-                      />
-                    ) : null}
-                  </View>
-                );
-              })}
-            </View>
-            {failure(repo, key)}
-            {actions(<>
-              <Btn kind="accent" label={q.deliveryError ? "Retry sending answer" : "Send answer"} a11y={`Send answer for ${who}`} disabled={!!busy || !ready}
-                onPress={() => void send(repo, key, () => respond({ repo, run: q.run, request: q.request, answer: "answer", answers: built }), "Answer sent").then((ok) => {
-                  if (ok) {
-                    setQSel((prev) => { const next = { ...prev }; delete next[key]; return next; });
-                    setQText((prev) => { const next = { ...prev }; delete next[key]; return next; });
-                  }
-                })} />
-              {q.agentId && p.openAgent ? <Btn kind="quiet" label="Open chat" a11y={`Open chat for ${who}`} onPress={() => p.openAgent!(q.agentId!)} /> : null}
-            </>)}
-          </Row>
-        );
-      }
-      if (q.held === "intake-file" && q.draft) {
-        const d = q.draft;
-        const st = intake[key] ?? NO_INTAKE;
-        const body = d.body ?? "";
-        const long = body.length > BODY_PREVIEW;
-        const field = (name: string, value: string | null | undefined) => (
-          <View key={name} style={{ flexDirection: "row", gap: space[2] }}>
-            <Text style={{ width: 64, fontSize: type.meta.fontSize, lineHeight: type.body.lineHeight, color: c.foregroundMuted }}>{name}</Text>
-            <Text selectable style={{ flex: 1, fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{value || "-"}</Text>
-          </View>
-        );
-        const input = (label: string, value: string, onChange: (v: string) => void, multiline = false) => (
-          <TextInput key={`${key}:${label}`} multiline={multiline} defaultValue={value} onChangeText={onChange} accessibilityLabel={label} textAlignVertical="top"
-            style={{ paddingHorizontal: space[2] + optical, paddingVertical: space[2], borderRadius: radius.control, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground, fontSize: compact ? INPUT_FONT_COMPACT : type.title.fontSize, ...(multiline ? { minHeight: 120 } : {}) }} />
-        );
-        const open = (form: "edit" | "decline") => setIntakeOf(key, form === "edit"
-          ? { form, title: d.title ?? "", labels: (d.labels ?? []).join(", "), body, seed: draftSeed(d) }
-          : { form });
-        const stale = st.form === "edit" && st.seed !== draftSeed(d);
-        const sendEdited = () => void send(repo, key, () => respond({ repo, run: q.run, request: q.request, answer: "once", shown: d, draft: { title: st.title, labels: labelList(st.labels), body: st.body } }), "Filed with your edit").then((ok) => { if (ok) setIntakeOf(key, null); });
-        return (
-          <Row key={key} first={i === 0} icon="ShieldQuestion" iconColor={c.statusDanger}
-            title={strong(`${who} asks to file an issue`)}
-            meta={tagged([q.provider, q.model, q.at ? `waiting ${ago(q.at, now).replace(" ago", "")}` : null].filter(Boolean).join(" · "))}>
-            <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
-              {q.supervisor ? <Meta text={`Supervisor: ${q.supervisor.note}`} /> : null}
-              {d.error ? <InlineError text={`The draft could not be read: ${d.error}`} /> : (
-                <View style={{ gap: space[1] }}>
-                  {field("Repository", d.repo)}
-                  {field("Title", d.title)}
-                  {field("Type", d.type)}
-                  {field("Labels", (d.labels ?? []).join(", "))}
-                  {field("Body", st.full || !long ? body : `${body.slice(0, BODY_PREVIEW)}…`)}
-                  {long ? <View style={{ flexDirection: "row" }}><Btn kind="quiet" label={st.full ? "Show less" : "Show all"} a11y={st.full ? "Show less of the body" : "Show all of the body"} expanded={st.full} onPress={() => setIntakeOf(key, { full: !st.full })} /></View> : null}
-                </View>
-              )}
-              {stale ? <InlineError text="The draft changed since you started to edit. Cancel and edit the new draft." /> : null}
-              {st.form === "edit" ? (
-                <View style={{ gap: space[2] }}>
-                  {input("Title", st.title, (v) => setIntakeOf(key, { title: v }))}
-                  {input("Labels, separated by commas", st.labels, (v) => setIntakeOf(key, { labels: v }))}
-                  {input("Body", st.body, (v) => setIntakeOf(key, { body: v }), true)}
-                </View>
-              ) : null}
-              {st.form === "decline" ? input(`Note for the decline (optional)`, st.note, (v) => setIntakeOf(key, { note: v }), true) : null}
-              {!d.error && d.noEdit && st.form !== "decline" ? <Meta text={`Edit is off: ${d.noEdit}`} /> : null}
-            </View>
-            {failure(repo, key)}
-            {actions(st.form === "edit" ? (
-              <>
-                <Btn kind="accent" label="File edited" a11y={`File ${who}'s issue with your edit`} disabled={!!busy || !st.title.trim() || stale} onPress={sendEdited} />
-                <Btn kind="quiet" label="Cancel" a11y="Cancel the edit" onPress={() => setIntakeOf(key, null)} />
-              </>
-            ) : st.form === "decline" ? (
-              <>
-                <Btn kind="danger" label="Send decline" a11y={`Decline ${who}'s issue`} disabled={!!busy}
-                  onPress={() => void send(repo, key, () => respond({ repo, run: q.run, request: q.request, answer: "deny", ...(st.note.trim() ? { note: st.note.trim() } : {}) }), "Declined").then((ok) => { if (ok) setIntakeOf(key, null); })} />
-                <Btn kind="quiet" label="Cancel" a11y="Cancel the decline" onPress={() => setIntakeOf(key, null)} />
-              </>
-            ) : (
-              <>
-                <Btn kind="accent" label="File" a11y={`File ${who}'s issue as it is`} disabled={!!busy || !!d.error} onPress={() => void send(repo, key, () => respond({ repo, run: q.run, request: q.request, answer: "once", shown: d }), "Filed")} />
-                <Btn kind="secondary" label="Edit" a11y={`Edit ${who}'s issue before filing`} disabled={!!busy || !!d.error || !!d.noEdit} onPress={() => open("edit")} />
-                <Btn kind="danger" label="Decline" a11y={`Decline ${who}'s issue`} disabled={!!busy} onPress={() => open("decline")} />
-              </>
-            ))}
-          </Row>
-        );
-      }
-      const always = confirm === key;
-      return (
-        <Row key={key} first={i === 0} icon="ShieldQuestion" iconColor={c.statusDanger}
-          title={<>{strong(`${who} asks to run`)}{q.subject ? <Text selectable style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground, backgroundColor: c.surface2, borderRadius: radius.control - optical, paddingHorizontal: space[1] }}>{q.subject}</Text> : null}</>}
-          meta={tagged([q.provider, q.model, q.at ? `waiting ${ago(q.at, now).replace(" ago", "")}` : null, q.rule ? `rule ${q.rule}` : null].filter(Boolean).join(" · "))}>
-          {q.supervisor ? <View style={{ paddingLeft: space[7] - space[1] }}><Meta text={`Supervisor: ${q.supervisor.note}`} /></View> : null}
-          {failure(repo, key)}
-          {actions(<>
-            <Btn kind="danger" label="Deny" a11y={`Deny: ${q.subject}`} disabled={!!busy} onPress={() => void send(repo, key, () => respond({ repo, run: q.run, request: q.request, answer: "deny" }), "Denied")} />
-            <Btn kind="secondary" label="Allow once" a11y={`Allow once: ${q.subject}`} disabled={!!busy} onPress={() => void send(repo, key,() => respond({ repo, run: q.run, request: q.request, answer: "once" }), "Allowed once")} />
-            {/* A script-like command has no pattern worth remembering: only Deny and Allow once. */}
-            {q.pattern === null ? null : (
-              <Btn kind={always ? "accent" : "secondary"} label={always ? `Allow ${q.pattern ?? q.subject} in all profiles` : "Always allow"} a11y={always ? `Confirm: always allow ${q.pattern} for the ${q.role} in all profiles` : `Always allow: ${q.pattern}`} disabled={!!busy}
-                onPress={() => {
-                  if (!always) return setConfirm(key);
-                  setConfirm(null);
-                  void send(repo, key, () => respond({ repo, run: q.run, request: q.request, answer: "always" }), `Allowed for ${q.role} in all profiles`);
-                }} />
-            )}
-            {always ? <Btn kind="quiet" label="Cancel" a11y="Cancel" onPress={() => setConfirm(null)} /> : null}
-          </>)}
-        </Row>
-      );
-    }
-    if (it.kind === "decision") {
-      const d = it.decision;
-      const f = d.facts;
-      const facts = d.kind !== "rule-gap" && d.kind !== "host-fault" && f ? [`original ${f.original ?? "-"}`, `proposed ${f.proposed ?? "-"}`, `quota ${f.quota ?? "unknown"}`].join(" · ") : null;
-      const rec = d.recommendation;
-      // Comparable choices stay open with their effect, pros and cons beside their own control. Workflow controls
-      // (Reply, Park, Give up, Use my session) sit apart under Show actions. Close issue as not planned stands
-      // alone there with its own confirmation and is never the primary choice.
-      const { choices, workflow, closeOption, primary } = groupDecisionOptions(d.options, rec?.option ?? null);
-      // The recommendation marks one rendered option and shows its reason one time under it, never on the close option.
-      const marked = rec && rec.option !== closeOption?.id && [...choices, ...workflow].some((o) => o.id === rec.option) ? rec : null;
-      const menuOpen = openMenu === key;
-      const detailsOpen = Boolean(openDetails[key]);
-      // An option that needs a note opens a note field first; Send stays off until the note has text.
-      const noting = noteFor?.key === key ? d.options.find((o) => o.id === noteFor.option) : undefined;
-      const answer = (o: (typeof d.options)[number]) => {
-        if (o.needsNote) {
-          setNote("");
-          return setNoteFor({ key, option: o.id });
-        }
-        void send(repo, key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`);
-      };
-      type DecisionOption = (typeof d.options)[number];
-      // One choice and its control: the identifier plus label (an A to F or number id reads as `C. label`),
-      // the effect, and the pros and cons when the record has them. An old record shows its effect only.
-      const optionLabel = (o: DecisionOption) =>
-        `${displayOptionLabel(o.id, o.label)}${o.maintainerOnly && !d.maintainerOnly ? " (yours only)" : ""}`;
-      // On compact widths the control sits below the option body instead of squeezing beside it.
-      const optionRow = compact ? "column" as const : "row" as const;
-      // On compact widths the control carries the label, so the body leaves out the bold label line.
-      const optionBody = (o: DecisionOption) => (
-        <View style={{ flex: 1, gap: optical }}>
-          {compact ? null : <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, fontWeight: "600", color: c.foreground }}>{optionLabel(o)}</Text>}
-          <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foregroundMuted }}>{o.effect}</Text>
-          {o.pros?.length ? o.pros.map((pro) => <Meta key={pro} text={`Pro: ${pro}`} />) : null}
-          {o.cons?.length ? o.cons.map((con) => <Meta key={con} text={`Con: ${con}`} />) : null}
-        </View>
-      );
-      const role = d.context?.role ?? null;
-      const refLabel = [d.ref?.pr || d.ref?.issue ? refText(d.ref, role ?? undefined) : null, d.title ?? null].filter(Boolean).join(" ");
-      const handback = d.kind === "ask" && role === "handback";
-      // The refusal shows on a line of its own (d.refused), so the question leaves out the line the panel adds to it.
-      const question = d.refused ? d.question.replace(/\nLast answer refused: [\s\S]*$/, "") : d.question;
-      // On the hand-back card, the note of "Use my session" is a Paseo agent ID.
-      const agentId = handback && noting?.id === "mine";
-      const noteLabel = agentId ? "Agent ID" : `Note for ${d.id}: ${noting?.label}`;
-      const who = handback
-        ? [refLabel, "Hand back"].filter(Boolean).join(" · ")
-        : d.kind === "ask"
-        ? (refLabel ? `${refLabel} · ${role ?? "worker"} asks` : `${actorText(undefined, role ?? "worker")} asks`)
-        : [KIND_TITLES[d.kind] ?? "Decision", refText(d.ref), d.title ?? null].filter(Boolean).join(" · ");
-      const idLine = [`decision ${d.id}`, d.run ? `run ${d.run}` : null].filter(Boolean).join(" · ");
-      const failureLine = f?.failure ? ["failed", f.failure.summary, f.failure.error, f.failure.run ? `run ${f.failure.run}` : null, f.failure.report].filter(Boolean).join(" · ") : null;
-      // Built once; on compact widths these two sit under Show actions, on wide widths in the action row.
-      const discussBtn = p.openAgent ? (
-        <Btn
-          kind="quiet"
-          label="Start discussion"
-          a11y={`Start discussion for ${d.id}`}
-          disabled={!!busy}
-          onPress={() => {
-            clearDiscussError(key);
-            void a.act(`${key}:discuss`, async () => {
-              const res = await discuss({ repo, id: d.id });
-              clearDiscussError(key);
-              p.openAgent!(res.agentId);
-              return {};
-            }, "Discussion opened", (m) => setDiscussErrors((prev) => ({ ...prev, [key]: m })));
-          }}
-        />
-      ) : null;
-      const chatBtn = d.agentId && p.openAgent ? <Btn kind="quiet" label="Open chat" a11y={`Open chat for ${d.id}`} onPress={() => p.openAgent!(d.agentId!)} /> : null;
-      const hasPanel = Boolean(workflow.length || closeOption || (compact && (discussBtn || chatBtn)));
-      return (
-        <Row key={key} first={i === 0} icon={d.maintainerOnly ? "ShieldAlert" : "CircleHelp"} iconColor={d.maintainerOnly ? c.statusWarning : c.foreground}
-          title={strong(who)}
-          meta={tagged([d.maintainerOnly ? "maintainer only" : null, ago(d.at, now)].filter(Boolean).join(" · "))}>
-          <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
-            <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{question}</Text>
-            {d.refused ? <InlineError text={`Last answer refused: ${d.refused}`} /> : null}
-            {f?.failure?.denials?.length ? <Meta text={`broker denied: ${f.failure.denials.map((x) => `${x.shape} (${x.rule})`).join(", ")}`} /> : null}
-            {choices.map((o) => (
-              <View key={o.id} style={{ gap: optical }}>
-                <View style={{ flexDirection: optionRow, gap: space[2], alignItems: "flex-start" }}>
-                  {optionBody(o)}
-                  <Btn kind={primary?.id === o.id ? "accent" : "secondary"} label={optionLabel(o)} a11y={`Answer ${d.id}: ${optionLabel(o)}, ${o.effect}`} disabled={!!busy}
-                    onPress={() => answer(o)} />
-                </View>
-                {marked ? <RecommendedMark rec={marked} marked={marked.option === o.id} /> : null}
-              </View>
-            ))}
-          </View>
-          {failure(repo, key)}
-          {discussErrors[key] ? <InlineError text={`Couldn't start discussion: ${discussErrors[key]}`} /> : null}
-          {actions(<>
-            {hasPanel ? <Btn kind="secondary" label={menuOpen ? "Hide actions" : "Show actions"} a11y={`${menuOpen ? "Hide" : "Show"} actions for ${d.id}`} onPress={() => { setConfirmDrop(null); setConfirmClose(null); setOpenMenu(menuOpen ? null : key); }} /> : null}
-            <Btn kind="quiet" label={detailsOpen ? "Hide details" : "Details"} a11y={`${detailsOpen ? "Hide" : "Show"} details for ${d.id}`} onPress={() => setOpenDetails((prev) => ({ ...prev, [key]: !prev[key] }))} />
-            {compact ? null : discussBtn}
-            {compact ? null : chatBtn}
-          </>)}
-          {detailsOpen ? (
-            <View style={{ paddingLeft: space[7] - space[1], gap: optical }}>
-              <Meta text={idLine} />
-              {facts ? <Meta text={facts} /> : null}
-              {failureLine ? <Meta text={failureLine} /> : null}
-            </View>
-          ) : null}
-          {menuOpen ? (
-            <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
-              {workflow.length ? (
-                <View style={{ gap: space[1] }}>
-                  <Meta text="Workflow" />
-                  {workflow.map((o) => (
-                    <View key={o.id} style={{ gap: optical }}>
-                      <View style={{ flexDirection: optionRow, gap: space[2], alignItems: "flex-start" }}>
-                        {optionBody(o)}
-                        {o.id === "drop" && !isArmed(confirmDrop, repo, d.id)
-                          ? <Btn kind="quiet" label={optionLabel(o)} a11y={`Answer ${d.id}: ${optionLabel(o)}, ${o.effect}`} disabled={!!busy} onPress={() => setConfirmDrop(confirmKey(repo, d.id))} />
-                          : o.id === "drop"
-                            ? <Btn kind="danger" label={`${optionLabel(o)}: close and release everything`} a11y={`Confirm ${d.id}: ${optionLabel(o)}`} disabled={!!busy}
-                              onPress={() => { setConfirmDrop(null); void send(repo, key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`); }} />
-                            : <Btn kind="secondary" label={optionLabel(o)} a11y={`Answer ${d.id}: ${optionLabel(o)}, ${o.effect}`} disabled={!!busy}
-                              onPress={() => answer(o)} />}
-                      </View>
-                      {marked ? <RecommendedMark rec={marked} marked={marked.option === o.id} /> : null}
-                    </View>
-                  ))}
-                </View>
-              ) : null}
-              {closeOption ? (
-                <View style={{ gap: optical }}>
-                  <View style={{ flexDirection: optionRow, gap: space[2], alignItems: "flex-start" }}>
-                    {optionBody(closeOption)}
-                    {!isArmed(confirmClose, repo, d.id)
-                      ? <Btn kind="quiet" label={optionLabel(closeOption)} a11y={`Answer ${d.id}: ${optionLabel(closeOption)}, ${closeOption.effect}`} disabled={!!busy} onPress={() => setConfirmClose(confirmKey(repo, d.id))} />
-                      : <Btn kind="danger" label={`Confirm: ${optionLabel(closeOption)}`} a11y={`Confirm ${d.id}: ${optionLabel(closeOption)}`} disabled={!!busy}
-                        onPress={() => { setConfirmClose(null); void send(repo, key, () => decide({ repo, id: d.id, option: closeOption.id }), `${d.id}: ${closeOption.label}`); }} />}
-                  </View>
-                </View>
-              ) : null}
-              {compact && (discussBtn || chatBtn) ? <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>{discussBtn}{chatBtn}</View> : null}
-            </View>
-          ) : null}
-          {noting ? (
-            <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
-              <TextInput key={`${key}:${noting.id}`} multiline autoFocus defaultValue={note} onChangeText={setNote} accessibilityLabel={noteLabel} placeholder={agentId ? "Agent ID" : `${noting.label}: your answer`} textAlignVertical="top"
-                style={{ minHeight: 64, padding: space[2] + optical, borderRadius: radius.control, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground, fontSize: compact ? INPUT_FONT_COMPACT : type.title.fontSize }} />
-              {actions(<>
-                <Btn kind="accent" label="Send" a11y={`Send ${noting.label} for ${d.id}`} disabled={!!busy || !note.trim()}
-                  onPress={() => void send(repo, key, () => decide({ repo, id: d.id, option: noting.id, note: note.trim() }), `${d.id}: ${noting.label}`).then((ok) => { if (ok) { setNoteFor(null); setNote(""); } })} />
-                <Btn kind="quiet" label="Cancel" a11y={`Cancel the note for ${d.id}`} onPress={() => { setNoteFor(null); setNote(""); }} />
-              </>)}
-            </View>
-          ) : null}
-        </Row>
-      );
-    }
-    const e = it.entry;
-    const open = <Btn kind="quiet" label="Open review" a11y={`Open review of PR #${e.pr}`} disabled={!p.canOpenReview(repo, e.pr)} onPress={() => p.onOpenReview(repo, e.pr)} />;
-    return (
-      <Row key={key} first={i === 0} icon="GitMerge" iconColor={c.statusWarning} title={strong(holdTitle(e))} meta={tagged(holdMeta(e))} right={open} />
-    );
+    const cardKey = `${repo}:${it.key}`;
+    const env: CardEnv = { ...shared, repo, cardKey, first: i === 0, tagged: (meta) => (multi ? [repo, meta].filter(Boolean).join(" · ") : meta) };
+    return <NeedsCardView key={cardKey} p={env} it={it} />;
   };
   return (
     <View style={{ gap: space[2] }}>

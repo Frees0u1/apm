@@ -14,6 +14,7 @@
 import crypto from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { shortSha } from "../../../shared/helpers.mjs";
+import { labelNames } from "../../../shared/queue-order.mjs";
 import { pausedWork } from "../config/runtime.mjs";
 import { emitNotify } from "../notify.mjs";
 import { VERDICT_LABELS } from "../protocol.mjs";
@@ -53,7 +54,6 @@ export function deliveryOf(config) {
 const safeId = (x) => (typeof x === "string" && SAFE_ID.test(x) ? x : null);
 const sha = (x) => (typeof x === "string" && FULL_SHA.test(x) ? x : null);
 const hash = (x) => crypto.createHash("sha256").update(String(x)).digest("hex").slice(0, 24);
-const labelNames = (item) => (item?.labels ?? []).map((x) => (typeof x === "string" ? x : x?.name)).filter(Boolean);
 
 // Safe, structured permission identity extracted from a pending ask (never passes raw shell strings as commands).
 export function permissionFact(ask) {
