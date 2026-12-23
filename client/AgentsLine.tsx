@@ -348,6 +348,9 @@ function StationColumn({ g, stations, loading, shipped }: { g: Geometry; station
             <Text numberOfLines={1} style={{ fontSize: 9, lineHeight: 11, color: F.muted, fontFamily: MONO, fontVariant: TABULAR }}>{st.slots}</Text>
           </View>
         ) : null;
+        const shortBadge = badge ? <View style={{ alignSelf: "flex-start" }}>{badge}</View> : null;
+        const detail = loading ? <View style={{ width: "80%" }}><Skeleton h={8} r={2} /></View>
+          : <Text numberOfLines={1} style={{ fontSize: type.caption.fontSize, lineHeight: type.caption.lineHeight, fontWeight: attn ? "700" : "500", color: attn ? toneText(tone) : F.muted }}>{st?.word ?? "—"}</Text>;
         return (
           <View key={s} accessibilityLabel={loading ? STATION_LABEL[s] : `${STATION_LABEL[s]}, ${st?.word ?? "no state"}${st?.slots ? `, ${st.slots}` : ""}`} style={{ height: g.bandH, paddingHorizontal: short ? 4 : space[2], paddingVertical: short ? 4 : space[2], justifyContent: "center", gap: short ? 3 : 4, borderTopWidth: 1, borderColor: F.edge }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: short ? 3 : 4 }}>
@@ -355,9 +358,7 @@ function StationColumn({ g, stations, loading, shipped }: { g: Geometry; station
               <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, fontSize: g.compact ? (short ? 9 : 10) : type.caption.fontSize, fontWeight: "800", color: s === "merge" ? F.merge : F.text, letterSpacing: g.compact ? 0 : 0.2 }}>{(short ? SHORT_LABEL[s] : STATION_LABEL[s]).toUpperCase()}</Text>
               {short ? null : badge}
             </View>
-            {loading ? <View style={{ width: "80%" }}><Skeleton h={8} r={2} /></View>
-              : short ? (badge ? <View style={{ alignSelf: "flex-start" }}>{badge}</View> : null)
-              : <Text numberOfLines={1} style={{ fontSize: type.caption.fontSize, lineHeight: type.caption.lineHeight, fontWeight: attn ? "700" : "500", color: attn ? toneText(tone) : F.muted }}>{st?.word ?? "—"}</Text>}
+            {short && !loading ? shortBadge : detail}
           </View>
         );
       })}
