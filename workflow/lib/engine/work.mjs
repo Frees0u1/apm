@@ -11,7 +11,9 @@
 // PendingReview (when that was its state) or Ready, and the hold goes last. A verifier, reviewer or planner that
 // was stopped starts again from its own step once the hold is gone. Every step is safe to repeat: a request that fails
 // stays pending with its error and is tried again next tick.
+import { firstLine as lineOf } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
+import { labelNames } from "../../../shared/queue-order.mjs";
 import { realPath as real } from "../paths.mjs";
 import { hasManualLabel, issueFromBranch, marker, STATES } from "../protocol.mjs";
 import { verdictFor } from "../verdict.mjs";
@@ -121,7 +123,6 @@ export function workCommand(store, dir, { sub, issue, by, reason = null, waitFor
   return { out: `#${n}: resume recorded; the engine continues it at its next tick` };
 }
 
-const names = (i) => (i?.labels || []).map((l) => (typeof l === "string" ? l : l?.name));
 const prOf = (engine, snap, issue) => snap?.prs.find((p) => engine.config?.branchPrefix && issueFromBranch(engine.config.branchPrefix, p.headRefName ?? "") === issue)?.number ?? null;
 
 // Puts the hold up and stops everything on the issue and its PR (the first half of pause and close). Returns the entry.
@@ -136,7 +137,7 @@ async function holdAndStop(engine, snap, req) {
   if (!entry) {
     const pr = prOf(engine, snap, req.issue) ?? binding?.pr ?? null;
     // The state to return to: only PendingReview is restored (a PR waiting for the maintainer's approval).
-    const state = names(issueObj).includes("PendingReview") ? "PendingReview" : undefined;
+    const state = labelNames(issueObj).includes("PendingReview") ? "PendingReview" : undefined;
     // Added beside any plain hold the maintainer set: resume removes only the pause.
     entry = store.addRuntime({ kind: "hold", issue: req.issue, ...(pr ? { pr } : {}), paused: true, reason: req.reason, by: req.by, ...(state ? { state } : {}), ...(waitFor ? { waitFor } : {}), stopped: [] });
   } else if (entry.waitFor?.length && !waitFor) {
@@ -241,7 +242,7 @@ async function resume(engine, snap, req, opts) {
   return resumePausedWork(engine, snap, { ...req, source: "maintainer" }, opts);
 }
 
-const firstLine = (e) => String(e?.stderr || e?.message || e).trim().split("\n")[0];
+const firstLine = (e) => lineOf(e?.stderr || e?.message || e);
 
 // Removes the first of `candidates` that git lists as a linked worktree of the repository at `root` (never the primary
 // checkout, never a path git does not name), discarding its uncommitted changes. Returns the removed path or null.
@@ -364,7 +365,7 @@ async function handback(engine, snap, req, { rateLimited }) {
       }, "external", now);
     }
   }
-  const labels = names(issueObj);
+  const labels = labelNames(issueObj);
   if (prObj) {
     const head = prObj.headRefOid ?? null;
     // A fail only for evidence stays on the head: the verifier looks at it again, and its own report replaces the fail.
@@ -373,7 +374,7 @@ async function handback(engine, snap, req, { rateLimited }) {
       dropStale(state, issue, stale, now);
       enqueueJobs(state, [{ role: "verifier", issue, pr: prObj.number, cause: `handback:${issue}@${head}` }], now);
     }
-    if (!prObj.isDraft && !(labels.includes("PendingReview") && names(prObj).includes("PendingReview"))) {
+    if (!prObj.isDraft && !(labels.includes("PendingReview") && labelNames(prObj).includes("PendingReview"))) {
       gh.setState(issue, STATES, "PendingReview"); // lifecycle: work-handback
       gh.setState(prObj.number, STATES, "PendingReview"); // lifecycle: work-handback-pr
     }
@@ -405,7 +406,7 @@ export async function workStep(engine, snap, { rateLimited = false } = {}) {
   try {
     handBlockedStep(engine, snap); // a person's Blocked on live work becomes a pause request, carried out below
   } catch (e) {
-    out.push({ action: "hand-blocked", done: false, error: String(e?.message || e).split("\n")[0] }); // never stops the requests
+    out.push({ action: "hand-blocked", done: false, error: lineOf(e) }); // never stops the requests
   }
   for (const req of readWorks(engineState(engine))) {
     try {
@@ -417,7 +418,7 @@ export async function workStep(engine, snap, { rateLimited = false } = {}) {
       }
       out.push({ issue: req.issue, action: req.action, done });
     } catch (e) {
-      const error = String(e?.message || e).split("\n")[0];
+      const error = lineOf(e);
       if (e?.drop) {
         // A refused request changes nothing and is not tried again (the refusal is in the event log).
         edit(engineState(engine), (all) => all.filter((x) => x.issue !== req.issue || x.at !== req.at));

@@ -13,10 +13,12 @@
 //   stalls.json       stall facts the engine recorded (stalls.mjs)
 //   merges.json       the engine's merges in flight: intent, backoff, a head GitHub refused (merge.mjs)
 import crypto from "node:crypto";
+import { utcDay } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { syncDir } from "../fs-sync.mjs";
+import { MemoMap } from "../memo-map.mjs";
 import { withFileLock } from "../mutex.mjs";
 import { readJson, writeJson } from "../state.mjs";
 import { stateOf } from "./state/index.mjs";
@@ -83,7 +85,7 @@ export function readRecords(dir, sub) {
 export const LEGACY_EVENTS = ["events.1.jsonl", "events.jsonl"];
 const DAY_FILE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/;
 const isEventDayFile = (name, first) => DAY_FILE.test(name) && (first == null || name.slice(0, 10) >= first);
-export const eventDay = (ms) => new Date(ms).toISOString().slice(0, 10);
+export const eventDay = utcDay;
 
 // The day files in dir/events, oldest first; with `since` (ms) only those of its UTC day or later.
 export function listSourceDir(dir, strict = false) {
@@ -121,13 +123,19 @@ export function* eventLines(text, seen = null) {
 // the end), so a read costs a stat per archived file, not a read of it.
 const ARCHIVE_DIR = "events-migrated";
 const ARCHIVE_KEEP_MS = 24 * 3600_000;
-const folded = new Map();
+// An entry whose file is gone leaves at the next listing of its directory; the cap bounds the rest.
+const folded = new MemoMap(4096);
 const archives = (dir) => {
+  let names = [];
   try {
-    return fs.readdirSync(path.join(dir, ARCHIVE_DIR)).sort().map((n) => path.join(ARCHIVE_DIR, n));
-  } catch {
-    return [];
+    names = fs.readdirSync(path.join(dir, ARCHIVE_DIR)).sort();
+  } catch (e) {
+    ignore("no archive directory: every entry of this directory is stale", e);
   }
+  const prefix = path.join(dir, ARCHIVE_DIR) + path.sep;
+  const live = new Set(names.map((n) => prefix + n));
+  folded.sweep((file) => file.startsWith(prefix) && !live.has(file));
+  return names.map((n) => path.join(ARCHIVE_DIR, n));
 };
 const signature = (dir, rel) => {
   const s = fs.statSync(path.join(dir, rel), { throwIfNoEntry: false });

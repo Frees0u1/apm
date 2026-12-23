@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import { Animated, Platform, Text, View, type TextInput as NativeTextInput } from "react-native";
 import { boardSettingsDirty, draftingChoice, keepCheckouts, isAutomatic, checkRepos, listRepos, repoName, requestProviders, settingsSchema, type Settings } from "../shared/contracts";
+import { sameName } from "../shared/helpers.mjs";
 import { useFocusReturn } from "./useFocusReturn";
 import { useEnter } from "./motion";
 import { Banner, Btn, GhBanner, INPUT_FONT_COMPACT, InlineError, msg, PickRow, SettingGroup, SettingRow, Sheet, signedOut, Switch, TABULAR, useUi, Press, Skeleton } from "./kit";
@@ -307,7 +308,6 @@ function RepoField({ value, invalid, tall, onChange }: { value: string[]; invali
 }
 
 const PICKER_ROWS = 50;
-const sameRepo = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 // Multi-select. Changes apply only on Done; dismissing the sheet keeps the previous selection.
 // The body mounts only while the sheet is open, so each open starts from `selected` with an empty search.
@@ -332,7 +332,7 @@ function RepoPickerOpen({ selected, onClose, onDone }: RepoPickerProps) {
   const extra = sel.filter((n) => !repos.some((r) => r.name === n) && matchesRepo(n, typed));
   const hits = repos.filter((r) => matchesRepo(r.name, typed));
   const shown = hits.slice(0, PICKER_ROWS);
-  const known = (n: string) => repos.some((r) => sameRepo(r.name, n)) || sel.some((x) => sameRepo(x, n));
+  const known = (n: string) => repos.some((r) => sameName(r.name, n)) || sel.some((x) => sameName(x, n));
   const manual = typed !== "" && repoName.safeParse(typed).success && !known(typed);
   const add = (name: string) => {
     setSel((s) => (s.includes(name) ? s : [...s, name]));

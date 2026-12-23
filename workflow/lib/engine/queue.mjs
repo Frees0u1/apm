@@ -1,5 +1,6 @@
 // The durable job queue and fill (moved from tick.mjs): enqueue jobs, check their target against the snapshot, start
 // admitted jobs, dispatch bound implementer turns, and promote Backlog issues.
+import { labelNames } from "../../../shared/queue-order.mjs";
 import { conditionMet } from "../config/runtime.mjs";
 import { backlogCandidates, issueFromBranch, marker, STATES } from "../protocol.mjs";
 import { parseTarget, roleProviders } from "../providers.mjs";
@@ -21,7 +22,6 @@ import { readQueue } from "./store.mjs";
 import { engineState, stateOf } from "./state/index.mjs";
 import { launch } from "./launch.mjs";
 
-const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.name));
 
 // The durable job queue: jobs routing made (a verifier to start, a retry) survive a refusal (capacity, quota, a hold)
 // and are tried again every tick. A job refused because the same run is already live is dropped.
@@ -86,7 +86,7 @@ function deferredOf(engine, snap) {
   const byNumber = new Map(snap.issues.map((i) => [i.number, i]));
   for (const e of engine.store.runtime({ kind: "defer" })) {
     const iss = byNumber.get(e.issue);
-    if (iss && conditionMet(e.until, names(iss))) continue;
+    if (iss && conditionMet(e.until, labelNames(iss))) continue;
     deferred.add(e.issue);
   }
   return deferred;
@@ -97,7 +97,7 @@ function backlogSkip(engine, snap, runs, gates) {
   const held = heldOf(gates);
   const deferred = deferredOf(engine, snap);
   const snapAt = Date.parse(snap.at) || 0;
-  const backlogNums = new Set(snap.issues.filter((i) => names(i).includes("Backlog")).map((i) => i.number));
+  const backlogNums = new Set(snap.issues.filter((i) => labelNames(i).includes("Backlog")).map((i) => i.number));
   const justPromoted = new Set(
     engineState(engine).events.read({ kind: "backlog.promote" })
       .filter((e) => e.issue && backlogNums.has(e.issue) && Date.parse(e.at) >= snapAt)

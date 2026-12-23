@@ -75,6 +75,18 @@ test("tick: the broker answers an agent's permission requests; a pending one wai
   assert.equal(runs.readRun(dir, run).state, "running");
 });
 
+test("tick: the prune step removes the outbox of a run that is over (#1668)", async (t) => {
+  const { dir, engine } = setup(t, { issues: [] });
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "apm-tick-leftovers-"));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  engine.config.root = cwd;
+  runs.createRun(dir, { ...runs.newRun({ run: "gone1", role: "implementer", issue: 12 }, engine.now()), cwd, state: "cancelled" }, engine.now());
+  fs.mkdirSync(path.join(cwd, ".apm", "outbox", "gone1"), { recursive: true });
+  fs.writeFileSync(path.join(cwd, ".apm", "outbox", "gone1", "report.md"), "x");
+  await tick(engine);
+  assert.ok(!fs.existsSync(path.join(cwd, ".apm", "outbox", "gone1")));
+});
+
 test("tick: ready work starts on a free slot, ends with a report, and routing starts the verifier (A2)", async (t) => {
   const { dir, mem, engine, built, advance } = setup(t, { issues: [issue(12, ["Ready"]), issue(13, ["Backlog"])] });
   const t1 = await tick(engine);

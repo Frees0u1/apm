@@ -9,6 +9,7 @@
 // clears by itself (a quota refusal, a pause that is the engine's quota pause or has an end time) and notes[] what the
 // caller should know without refusing (a fallback provider, a thinking level mapped down).
 import { ignore } from "../../../shared/ignore.mjs";
+import { labelNames } from "../../../shared/queue-order.mjs";
 import { hasManualLabel, isEpic, issueDependencies, issueFromBranch, modelChoice, modelForRole, effortForRole } from "../protocol.mjs";
 import { modeFor, rolePolicy } from "../policy.mjs";
 import { allParticipatingProviders, resolveProvider, roleProviders, parseTarget } from "../providers.mjs";
@@ -51,34 +52,10 @@ export function jobProblems(job) {
 // The issue numbers an issue depends on (an issue: native "blocked by" first, then its body; a string: a body), without itself.
 export const dependenciesOf = (issue, pattern, self = null) => issueDependencies(issue, pattern, self);
 
-export function admit(job, ctx) {
-  const { config } = ctx;
-  const reasons = [];
-  // The refusals that clear by themselves: decided from the pause records and the quota status, never from the text.
-  const clearing = [];
-  const refuse = (text, clears = false) => {
-    reasons.push(text);
-    if (clears) clearing.push(text);
-  };
-  const notes = [];
-  const problems = jobProblems(job);
-  if (problems.length) return { ok: false, provider: null, model: null, thinking: null, permission: null, reasons: problems, selfClearing: false, notes, paseo: null, job };
+// Whether a live run of the same role already covers the job's target. A reviewer is told apart by PR, slot and head.
+function duplicateRun(job, ctx, ref) {
   const role = job.role;
-  const force = Boolean(job.force);
-
-  // 1. A dispatch-wide pause (or no-new-work drain for new issue starts).
-  if (ctx.paused?.all) refuse(`paused: ${ctx.paused.all}`, Boolean(ctx.paused.clears?.all));
-  else if (ctx.paused?.noNew && isNewWork(job)) refuse(`paused (no new work): ${ctx.paused.noNew}`, Boolean(ctx.paused.clears?.noNew));
-
-  // 1b. Skills/CLI version drift (hot-update window): hold non-setup runs until skills match the CLI version.
-  if (role !== "setup" && ctx.skillsDrift?.length) {
-    const items = ctx.skillsDrift.map((d) => (typeof d === "string" ? d : d.detail || `${d.provider} (${d.installed} != ${d.cli})`));
-    refuse(`skills drift: ${items.join("; ")}`, true);
-  }
-
-  // 2. One live run per role and target.
-  const ref = refOf({ ref: { issue: job.issue ?? null, pr: job.pr ?? null } });
-  const dup = (ctx.activeRuns || []).find((r) => {
+  return (ctx.activeRuns || []).find((r) => {
     if (r.role !== role || r.run === job.resumeRun) return false;
     if (role !== "reviewer") return r.ref === ref;
     if (job.cause && (r.cause ?? r.startedBy?.cause) === job.cause) return true;
@@ -93,11 +70,12 @@ export function admit(job, ctx) {
     const runHead = reviewerHeadOf(r);
     return !jobHead || !runHead || runHead === jobHead;
   });
-  if (dup) reasons.push(`already running: ${ref} ${role}${dup.run ? ` (run ${dup.run})` : ""}`);
+}
 
-  // 4. Dependencies, deferrals, holds.
-  if (STARTS_WORK.includes(role) && job.issue) {
-    const deps = job.dependsOn ?? dependenciesOf(ctx.issue, config.dependsPattern, job.issue);
+// 4. Dependencies, deferrals and holds of the target.
+function dependencyGates(job, ctx, reasons) {
+  if (STARTS_WORK.includes(job.role) && job.issue) {
+    const deps = job.dependsOn ?? dependenciesOf(ctx.issue, ctx.config.dependsPattern, job.issue);
     const open = ctx.openIssues ? deps.filter((n) => ctx.openIssues.has(n)) : [];
     if (open.length) reasons.push(`depends on open ${open.map((n) => `#${n}`).join(", ")}`);
     const d = ctx.deferred?.get(job.issue);
@@ -107,45 +85,58 @@ export function admit(job, ctx) {
     // Issues and PRs share one number sequence on GitHub, so a hold's number names one of them either way.
     if ([h.issue, h.pr].some((n) => n && (n === job.issue || n === job.pr))) reasons.push(`held: ${h.pr ? `PR #${h.pr}` : `#${h.issue}`} (${h.reason || "no reason"})`);
   }
-  // 4b. The plan gate (docs/architecture-v3 section 4): a new implementer starts only on the issue's valid plan, and
-  // never on a tracker (a plan of the largest size: its child issues are the work). A bound implementer's turns are
-  // not new work: its plan is frozen.
-  if (role === "implementer" && isNewWork(job)) {
-    const labeledSize = issueSize(ctx.issue, config);
-    if (!ctx.plan?.ok) reasons.push(`plan: ${ctx.plan?.reason ?? `#${job.issue} has no checked plan`}`);
-    else if (ctx.plan.split) reasons.push(`plan: #${job.issue} is planned ${ctx.plan.size}, a tracker: its child issues are the work`);
-    else if (labeledSize && ctx.plan.size && labeledSize !== ctx.plan.size) reasons.push(`plan: #${job.issue} size label is ${labeledSize}, but its plan is ${ctx.plan.size}`);
-  }
-  if (!force) {
-    if (hasManualLabel(ctx.issue)) reasons.push(`manual: #${ctx.issue.number ?? job.issue} is managed manually`);
-    else if (hasManualLabel(ctx.pr)) reasons.push(`manual: #${ctx.pr.number ?? job.pr} is managed manually`);
-    if (STARTS_WORK.includes(role) && isEpic(ctx.issue)) reasons.push(`epic: #${ctx.issue.number ?? job.issue} is an epic: its items are the work`);
-    if (isNewWork(job) && job.issue && ctx.openDecision) reasons.push(`waiting on maintainer: decision ${ctx.openDecision.id} (${ctx.openDecision.kind})`);
-    if (STARTS_WORK.includes(role) && job.issue && ctx.pendingPause) reasons.push(`pause pending: #${job.issue}`);
-  }
+}
 
-  // 4c. Capacity per role. Listed after the plan and decision reasons, so a line that shows a plan problem and a full
-  // pool names the plan problem first.
+// 4b. The plan gate (docs/architecture-v3 section 4): a new implementer starts only on the issue's valid plan, and
+// never on a tracker (a plan of the largest size: its child issues are the work). A bound implementer's turns are
+// not new work: its plan is frozen.
+function planGate(job, ctx, reasons) {
+  if (job.role !== "implementer" || !isNewWork(job)) return;
+  const labeledSize = issueSize(ctx.issue, ctx.config);
+  if (!ctx.plan?.ok) reasons.push(`plan: ${ctx.plan?.reason ?? `#${job.issue} has no checked plan`}`);
+  else if (ctx.plan.split) reasons.push(`plan: #${job.issue} is planned ${ctx.plan.size}, a tracker: its child issues are the work`);
+  else if (labeledSize && ctx.plan.size && labeledSize !== ctx.plan.size) reasons.push(`plan: #${job.issue} size label is ${labeledSize}, but its plan is ${ctx.plan.size}`);
+}
+
+// The gates --force skips: manual and epic labels, an open decision, a pending pause.
+function unforcedGates(job, ctx, reasons) {
+  const startsWork = STARTS_WORK.includes(job.role);
+  if (hasManualLabel(ctx.issue)) reasons.push(`manual: #${ctx.issue.number ?? job.issue} is managed manually`);
+  else if (hasManualLabel(ctx.pr)) reasons.push(`manual: #${ctx.pr.number ?? job.pr} is managed manually`);
+  if (startsWork && isEpic(ctx.issue)) reasons.push(`epic: #${ctx.issue.number ?? job.issue} is an epic: its items are the work`);
+  if (isNewWork(job) && job.issue && ctx.openDecision) reasons.push(`waiting on maintainer: decision ${ctx.openDecision.id} (${ctx.openDecision.kind})`);
+  if (startsWork && job.issue && ctx.pendingPause) reasons.push(`pause pending: #${job.issue}`);
+}
+
+// 4 to 4b: what the work itself must satisfy, in the order the reasons list them.
+function workGates(job, ctx, reasons) {
+  dependencyGates(job, ctx, reasons);
+  planGate(job, ctx, reasons);
+  if (!job.force) unforcedGates(job, ctx, reasons);
+}
+
+// 4c. Capacity per role. Listed after the plan and decision reasons, so a line that shows a plan problem and a full
+// pool names the plan problem first. 4d. Open issues: a new implementer binding only while fewer than
+// dispatch.maxOpenIssues bindings are in the active queue; a binding that waits (stalled, needing the maintainer,
+// failed, waiting for quota) takes no slot.
+function capacityGates(job, ctx, reasons) {
+  const { config } = ctx;
+  const role = job.role;
   const cap = ctx.capacity?.[role] ?? capacityFor(config, role);
   const busy = ctx.active?.[role] ?? 0;
   if (busy >= cap) reasons.push(`capacity: ${busy} of ${cap} ${role} slots busy`);
-  // 4d. Open issues: a new implementer binding only while fewer than dispatch.maxOpenIssues bindings are in the active
-  // queue; a binding that waits (stalled, needing the maintainer, failed, waiting for quota) takes no slot.
   if (role === "implementer" && isNewWork(job) && ctx.bound && !ctx.bound.has(job.issue)) {
     const open = maxOpenIssuesFor(config);
-    const busy = ctx.activeBound?.size ?? ctx.bound.size;
-    if (busy >= open) reasons.push(`open issues: ${busy} of ${open} issues hold an active implementer`);
+    const held = ctx.activeBound?.size ?? ctx.bound.size;
+    if (held >= open) reasons.push(`open issues: ${held} of ${open} issues hold an active implementer`);
   }
+}
 
-  // 5. Provider policy and availability: a provider pause (a rate-limit cooldown is one), and quota when the caller
-  // passes providerStatus. A named provider must be one the role allows (unless forced, or pinned: a bound implementer
-  // or a suspended run keeps the model it started with, as long as the active profile still uses its provider for some
-  // role, or a drain entry lets that provider finish its remaining work; otherwise the pinned work waits in place until
-  // the profile uses the provider again, a drain entry names it, or the maintainer hands it off) and is never swapped; without one, the first available in the role's list wins. --force
-  // ignores quota, never a pause.
-  const allowed = roleProviders(config, role);
-  // Every pause that applies to a target: its own and its base provider's. All of them show in the reason, and the
-  // target clears by itself only when every one of them does (a maintainer's untimed pause beside a quota pause holds it).
+// What a target's provider pauses and quota say. Every pause that applies to a target: its own and its base provider's.
+// All of them show in the reason, and the target clears by itself only when every one of them does (a maintainer's
+// untimed pause beside a quota pause holds it).
+function providerProbe(job, ctx) {
+  const role = job.role;
   const pausesOf = (t) => [...new Set([t, parseTarget(t).provider])].filter((k) => ctx.paused?.providers?.[k] !== undefined);
   const pauseOf = (t) => {
     const keys = pausesOf(t);
@@ -154,75 +145,136 @@ export function admit(job, ctx) {
   const pauseClears = (t) => pausesOf(t).every((k) => ctx.paused?.clears?.providers?.[k]);
   const statusOf = (t) => {
     const status = ctx.providerStatus?.(t, { role, startWork: role === "implementer" && isNewWork(job) });
-    return force && !status?.hard ? { available: true } : status ?? { available: true };
+    return job.force && !status?.hard ? { available: true } : status ?? { available: true };
   };
-  let provider = null;
-  // Why the engine chose the provider (a balancer pick, a fallback, a reviewer kept apart); null for a named or pinned one.
-  let providerReason = null;
+  return { pauseOf, pauseClears, statusOf };
+}
+
+// A provider the job names: it must be one the role allows (unless forced or pinned), and is never swapped.
+function namedProvider(job, ctx, { reasons, refuse }) {
+  const { config } = ctx;
+  const force = Boolean(job.force);
+  const allowed = roleProviders(config, job.role);
+  const { pauseOf, pauseClears, statusOf } = providerProbe(job, ctx);
   let pinWait = null;
-  if (job.provider) {
-    if (!allowed.includes(job.provider) && !force && !job.pinned) reasons.push(`provider policy: ${job.provider} is not among ${role}'s providers (${allowed.join(", ")})`);
-    else if (job.pinned && !force && !providerEnabled(config, ctx, job.provider)) reasons.push(`provider policy: ${parseTarget(job.provider).provider} is not in the active profile; its remaining work waits until it is, or until the maintainer lets it finish (apm-flow profile drain ${parseTarget(job.provider).provider}) or hands it off`);
-    // A pinned turn refused for its own provider's pause or quota waits in place; pinWait lets the queue time the wait
-    // (a quota-handoff card opens after a while).
-    if (pauseOf(job.provider)) {
-      refuse(`paused: ${job.provider} (${pauseOf(job.provider)})`, pauseClears(job.provider));
-      if (job.pinned) pinWait = { provider: job.provider };
-    }
-    const st = statusOf(job.provider);
-    if (!st.available) {
-      refuse(`quota: ${job.provider} unavailable (${st.detail})`, true);
-      if (job.pinned) pinWait = { provider: job.provider };
-    }
-    provider = job.provider;
+  if (!allowed.includes(job.provider) && !force && !job.pinned) reasons.push(`provider policy: ${job.provider} is not among ${job.role}'s providers (${allowed.join(", ")})`);
+  else if (job.pinned && !force && !providerEnabled(config, ctx, job.provider)) reasons.push(`provider policy: ${parseTarget(job.provider).provider} is not in the active profile; its remaining work waits until it is, or until the maintainer lets it finish (apm-flow profile drain ${parseTarget(job.provider).provider}) or hands it off`);
+  // A pinned turn refused for its own provider's pause or quota waits in place; pinWait lets the queue time the wait
+  // (a quota-handoff card opens after a while).
+  if (pauseOf(job.provider)) {
+    refuse(`paused: ${job.provider} (${pauseOf(job.provider)})`, pauseClears(job.provider));
+    if (job.pinned) pinWait = { provider: job.provider };
+  }
+  const st = statusOf(job.provider);
+  if (!st.available) {
+    refuse(`quota: ${job.provider} unavailable (${st.detail})`, true);
+    if (job.pinned) pinWait = { provider: job.provider };
+  }
+  return { provider: job.provider, providerReason: null, pinWait };
+}
+
+// No provider named: the first available in the role's list wins, or the balancer's pick.
+function pickedProvider(job, ctx, { refuse, notes }) {
+  const { config } = ctx;
+  const role = job.role;
+  const { pauseOf, pauseClears, statusOf } = providerProbe(job, ctx);
+  const checked = roleProviders(config, role).map((t) => ({ t, st: pauseOf(t) ? { available: false, detail: `paused (${pauseOf(t)})`, clears: pauseClears(t) } : { ...statusOf(t), clears: true } }));
+  // A reviewer first tries a provider other than the implementer's (job.avoid), and only when none is available any of
+  // them. Then balancer.enabled picks the one with the most headroom and least load; otherwise the first wins.
+  const live = checked.filter((c) => c.st.available);
+  const apart = role === "reviewer" && job.avoid ? live.filter((c) => c.t !== job.avoid) : [];
+  const pool = apart.length ? apart : live;
+  const startWork = role === "implementer" && isNewWork(job);
+  const picked = balancing(config, role) && pool.length > 1
+    ? pickProvider({ config, usage: ctx.usage ?? null, now: ctx.now, candidates: pool.map((c) => c.t), load: loadOf(ctx.runs), startWork })
+    : null;
+  const hit = picked?.target ? pool.find((c) => c.t === picked.target) : pool[0];
+  if (!hit) {
+    refuse(`no ${role} provider available (${checked.map((c) => `${c.t} ${c.st.detail}`).join("; ")})`, checked.length > 0 && checked.every((c) => c.st.clears));
+    return { provider: null, providerReason: null, pinWait: null };
+  }
+  const why = [];
+  if (picked?.target) why.push(`balancer: ${picked.reason}`);
+  if (apart.length) why.push(`reviewer apart from ${job.avoid}`);
+  if (!picked?.target && !apart.length && hit !== checked[0]) why.push(`fallback to ${hit.t}: ${checked.slice(0, checked.indexOf(hit)).map((c) => `${c.t} ${c.st.detail}`).join("; ")}`);
+  notes.push(...why);
+  return { provider: hit.t, providerReason: why.length ? why.join("; ") : null, pinWait: null };
+}
+
+// 5. Provider policy and availability: a provider pause (a rate-limit cooldown is one), and quota when the caller
+// passes providerStatus. A named provider must be one the role allows (unless forced, or pinned: a bound implementer
+// or a suspended run keeps the model it started with, as long as the active profile still uses its provider for some
+// role, or a drain entry lets that provider finish its remaining work; otherwise the pinned work waits in place until
+// the profile uses the provider again, a drain entry names it, or the maintainer hands it off) and is never swapped;
+// without one, the first available in the role's list wins. --force ignores quota, never a pause.
+// Returns the provider, why the engine chose it (a balancer pick, a fallback, a reviewer kept apart; null for a named
+// or pinned one) and the pin wait.
+function chooseProvider(job, ctx, sinks) {
+  return job.provider ? namedProvider(job, ctx, sinks) : pickedProvider(job, ctx, sinks);
+}
+
+// 6. Model, thinking and the Paseo form for the chosen provider.
+function modelFor(job, ctx, provider, { reasons, notes }) {
+  const none = { model: null, thinking: null, paseo: null };
+  if (!provider) return none;
+  const { config } = ctx;
+  let p;
+  try {
+    p = resolveProvider(config, provider);
+  } catch (e) {
+    reasons.push(`provider: ${e.message}`);
+    return none;
+  }
+  let model;
+  let thinking;
+  if (job.role === "implementer") {
+    const choice = modelChoice(ctx.issue || {}, p, config.labels || [], job.effort ?? "");
+    model = job.model ?? choice.model ?? "";
+    thinking = choice.effort || "";
   } else {
-    const checked = allowed.map((t) => ({ t, st: pauseOf(t) ? { available: false, detail: `paused (${pauseOf(t)})`, clears: pauseClears(t) } : { ...statusOf(t), clears: true } }));
-    // A reviewer first tries a provider other than the implementer's (job.avoid), and only when none is available any of
-    // them. Then balancer.enabled picks the one with the most headroom and least load; otherwise the first wins.
-    const live = checked.filter((c) => c.st.available);
-    const apart = role === "reviewer" && job.avoid ? live.filter((c) => c.t !== job.avoid) : [];
-    const pool = apart.length ? apart : live;
-    const startWork = role === "implementer" && isNewWork(job);
-    const picked = balancing(config, role) && pool.length > 1
-      ? pickProvider({ config, usage: ctx.usage ?? null, now: ctx.now, candidates: pool.map((c) => c.t), load: loadOf(ctx.runs), startWork })
-      : null;
-    const hit = picked?.target ? pool.find((c) => c.t === picked.target) : pool[0];
-    const why = [];
-    if (picked?.target) why.push(`balancer: ${picked.reason}`);
-    if (apart.length && hit) why.push(`reviewer apart from ${job.avoid}`);
-    if (hit) {
-      provider = hit.t;
-      if (!picked?.target && !apart.length && hit !== checked[0]) why.push(`fallback to ${hit.t}: ${checked.slice(0, checked.indexOf(hit)).map((c) => `${c.t} ${c.st.detail}`).join("; ")}`);
-      notes.push(...why);
-      providerReason = why.length ? why.join("; ") : null;
-    } else refuse(`no ${role} provider available (${checked.map((c) => `${c.t} ${c.st.detail}`).join("; ")})`, checked.length > 0 && checked.every((c) => c.st.clears));
+    model = job.model ?? modelForRole(p, job.role);
+    thinking = effortForRole(p, job.role, job.effort ?? "");
+  }
+  if (job.effort) thinking = job.effort;
+  const paseo = toPaseo(provider, model, thinking, { explicitEffort: Boolean(job.effort) });
+  notes.push(...paseo.notes);
+  return { model, thinking, paseo };
+}
+
+export function admit(job, ctx) {
+  const { config } = ctx;
+  const reasons = [];
+  // The refusals that clear by themselves: decided from the pause records and the quota status, never from the text.
+  const clearing = [];
+  const refuse = (text, clears = false) => {
+    reasons.push(text);
+    if (clears) clearing.push(text);
+  };
+  const notes = [];
+  const problems = jobProblems(job);
+  if (problems.length) return { ok: false, provider: null, model: null, thinking: null, permission: null, reasons: problems, selfClearing: false, notes, paseo: null, job };
+  const role = job.role;
+
+  // 1. A dispatch-wide pause (or no-new-work drain for new issue starts).
+  if (ctx.paused?.all) refuse(`paused: ${ctx.paused.all}`, Boolean(ctx.paused.clears?.all));
+  else if (ctx.paused?.noNew && isNewWork(job)) refuse(`paused (no new work): ${ctx.paused.noNew}`, Boolean(ctx.paused.clears?.noNew));
+
+  // 1b. Skills/CLI version drift (hot-update window): hold non-setup runs until skills match the CLI version.
+  if (role !== "setup" && ctx.skillsDrift?.length) {
+    const items = ctx.skillsDrift.map((d) => (typeof d === "string" ? d : d.detail || `${d.provider} (${d.installed} != ${d.cli})`));
+    refuse(`skills drift: ${items.join("; ")}`, true);
   }
 
-  // 6. Model, thinking and permission for the chosen provider.
-  let model = null;
-  let thinking = null;
-  let paseo = null;
-  if (provider) {
-    let p;
-    try {
-      p = resolveProvider(config, provider);
-    } catch (e) {
-      reasons.push(`provider: ${e.message}`);
-    }
-    if (p) {
-      if (role === "implementer") {
-        const choice = modelChoice(ctx.issue || {}, p, config.labels || [], job.effort ?? "");
-        model = job.model ?? choice.model ?? "";
-        thinking = choice.effort || "";
-      } else {
-        model = job.model ?? modelForRole(p, role);
-        thinking = effortForRole(p, role, job.effort ?? "");
-      }
-      if (job.effort) thinking = job.effort;
-      paseo = toPaseo(provider, model, thinking, { explicitEffort: Boolean(job.effort) });
-      notes.push(...paseo.notes);
-    }
-  }
+  // 2. One live run per role and target.
+  const ref = refOf({ ref: { issue: job.issue ?? null, pr: job.pr ?? null } });
+  const dup = duplicateRun(job, ctx, ref);
+  if (dup) reasons.push(`already running: ${ref} ${role}${dup.run ? ` (run ${dup.run})` : ""}`);
+
+  workGates(job, ctx, reasons);
+  capacityGates(job, ctx, reasons);
+
+  const { provider, providerReason, pinWait } = chooseProvider(job, ctx, { reasons, refuse, notes });
+  const { model, thinking, paseo } = modelFor(job, ctx, provider, { reasons, notes });
   // The role's policy (with the profile's override); the mode comes from the policy compiler.
   const rp = rolePolicy(config, role);
   const permission = { policy: rp.policy, caps: rp.caps, mode: modeFor(rp.caps) };
@@ -284,7 +336,7 @@ export function runtimeGates(store, { issue = null } = {}) {
     else if (e.kind === "drain") out.draining.add(e.provider);
     else if (e.kind === "hold") out.held.push({ issue: e.issue ?? null, pr: e.pr ?? null, reason: why(e), ...(e.paused ? { paused: true } : {}) });
     else if (e.kind === "defer") {
-      const labels = issue?.number === e.issue ? (issue.labels || []).map((l) => (typeof l === "string" ? l : l?.name)) : [];
+      const labels = issue?.number === e.issue ? labelNames(issue) : [];
       if (!conditionMet(e.until, labels)) out.deferred.set(e.issue, why(e));
     }
   }

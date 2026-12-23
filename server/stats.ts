@@ -12,9 +12,11 @@ import { promisify } from "node:util";
 import type { PaseoApi } from "@getpaseo/client";
 import { deliveryStatsSchema, permissionStatsSchema, prRuns, STATS_FIRST, supervisorDaySchema, type SupervisorDay, type DeliveryStats, type PermissionStats, statsView, type AgentStats, type StatsRun, type StatsWindow } from "../shared/stats.ts";
 import type { Settings } from "../shared/contracts.ts";
+import { sameName } from "../shared/helpers.mjs";
 import { ignore } from "../shared/ignore.mjs";
 import { registryPath, stateBase } from "./apm-paths.mjs";
 import { readTextOrNull } from "./read-text.ts";
+import { ttlCache } from "./ttl-cache.ts";
 
 type Api = Pick<PaseoApi, "workspaces">;
 export type StatsDeps = {
@@ -44,29 +46,10 @@ type SupervisorResult = { status: "ok"; computedAt: string; day: SupervisorDay }
 export const STATS_TTL = 2 * 60_000;
 export const SUPERVISOR_TTL = 60_000;
 const TITLE_TTL = 60 * 60_000;
-const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
-// A cache whose entries are promises: one read per key at a time (a second caller waits for it), and a failed read is
-// dropped at once so the next request tries again.
-function cache<T>(ttl: number, now: () => number) {
-  const map = new Map<string, { at: number; value: Promise<T>; done: boolean }>();
-  const get = (key: string, refresh: boolean, load: () => Promise<T>): Promise<T> => {
-    const hit = map.get(key);
-    // A refresh skips a finished read, but joins one still running rather than starting a second.
-    if (hit && (!hit.done || (!refresh && now() - hit.at < ttl))) return hit.value;
-    const entry = { at: now(), value: load(), done: false };
-    map.set(key, entry);
-    // The age counts from when the read finished, so a slow All read is not already stale when it lands.
-    entry.value.then(() => { entry.done = true; entry.at = now(); }, () => { if (map.get(key) === entry) map.delete(key); });
-    return entry.value;
-  };
-  // fresh: a finished read inside the TTL; running: a read under way; idle: none, or one that has expired.
-  const state = (key: string): "fresh" | "running" | "idle" => {
-    const hit = map.get(key);
-    return !hit ? "idle" : !hit.done ? "running" : now() - hit.at < ttl ? "fresh" : "idle";
-  };
-  return Object.assign(get, { state });
-}
+// Entries kept at most per cache: well above normal use (a few checkouts and windows, a few hundred shown titles).
+const READS_MAX = 64;
+const TITLES_MAX = 1000;
 
 // The last finished read of each checkout and window, kept on disk so a board server that has just started can show it
 // at once. The value is whatever the server wrote; the reader checks it before use.
@@ -76,13 +59,13 @@ type SavedReads = {
 };
 
 export function createStats(deps: StatsDeps) {
-  const reads = cache<Read>(STATS_TTL, deps.now);
+  const reads = ttlCache<Read>({ ttl: STATS_TTL, max: READS_MAX, now: deps.now });
   const backgroundFailed = new Map<string, Error>();
-  const supervisorReads = cache<{ computedAt: string; day: SupervisorDay }>(SUPERVISOR_TTL, deps.now);
-  const discovered = cache<Map<string, string>>(STATS_TTL, deps.now);
-  const closing = cache<number[]>(STATS_TTL, deps.now);
-  // title null: GitHub had no such issue or PR; remembered for STATS_TTL so each request does not ask again.
-  const titleCache = new Map<string, { at: number; title: string | null }>();
+  const supervisorReads = ttlCache<{ computedAt: string; day: SupervisorDay }>({ ttl: SUPERVISOR_TTL, max: READS_MAX, now: deps.now });
+  const discovered = ttlCache<Map<string, string>>({ ttl: STATS_TTL, max: 1, now: deps.now });
+  const closing = ttlCache<number[]>({ ttl: STATS_TTL, max: TITLES_MAX, now: deps.now });
+  // null: GitHub had no such issue or PR; remembered for STATS_TTL so each request does not ask again.
+  const titleCache = ttlCache<string | null>({ ttl: (title) => (title === null ? STATS_TTL : TITLE_TTL), max: TITLES_MAX, now: deps.now });
 
   // Each board repository with a checkout among the Paseo workspaces on this host: lower-cased owner/name -> primary
   // checkout. Directories are probed once each; the first match per repository wins.
@@ -97,9 +80,9 @@ export function createStats(deps: StatsDeps) {
     }
     const map = new Map<string, string>();
     await Promise.all([...dirs].map(async (dir) => {
-      const remote = await deps.remoteOf(dir).catch(() => null);
+      const remote = await deps.remoteOf(dir).catch((e) => { ignore("remote of a workspace directory unreadable; it is skipped", e); return null; });
       if (!remote || map.has(remote.toLowerCase())) return;
-      const primary = await deps.primaryOf(dir).catch(() => null);
+      const primary = await deps.primaryOf(dir).catch((e) => { ignore("primary checkout of a workspace directory unreadable; it is skipped", e); return null; });
       if (primary && !map.has(remote.toLowerCase())) map.set(remote.toLowerCase(), primary);
     }));
     return map;
@@ -107,14 +90,14 @@ export function createStats(deps: StatsDeps) {
 
   async function resolve(api: Api, repo: string, refresh: boolean): Promise<Found> {
     const { statsCheckouts } = await deps.settings();
-    const set = Object.entries(statsCheckouts).find(([r, p]) => same(r, repo) && p.trim())?.[1].trim();
-    if (set) return { path: (await deps.primaryOf(set).catch(() => null)) ?? set, source: "settings" };
+    const set = Object.entries(statsCheckouts).find(([r, p]) => sameName(r, repo) && p.trim())?.[1].trim();
+    if (set) return { path: (await deps.primaryOf(set).catch((e) => { ignore("primary of the set checkout unreadable; the set path is used as given", e); return null; })) ?? set, source: "settings" };
     // The registry names the primary checkout; it counts only while that directory is still a checkout of the repository.
-    const listed = (await deps.registry().catch((): Record<string, string> => ({})))[repo.toLowerCase()];
+    const listed = (await deps.registry().catch((e): Record<string, string> => { ignore("checkout registry unreadable; it names no checkout", e); return {}; }))[repo.toLowerCase()];
     if (listed) {
-      const primary = await deps.primaryOf(listed).catch(() => null);
-      const remote = primary ? await deps.remoteOf(primary).catch(() => null) : null;
-      if (primary && remote && same(remote, repo)) return { path: primary, source: "registry" };
+      const primary = await deps.primaryOf(listed).catch((e) => { ignore("primary of the registry checkout unreadable; the entry is skipped", e); return null; });
+      const remote = primary ? await deps.remoteOf(primary).catch((e) => { ignore("remote of the registry checkout unreadable; the entry is skipped", e); return null; }) : null;
+      if (primary && remote && sameName(remote, repo)) return { path: primary, source: "registry" };
     }
     const path = (await discover(api, refresh)).get(repo.toLowerCase());
     return path ? { path, source: "workspace" } : null;
@@ -124,7 +107,7 @@ export function createStats(deps: StatsDeps) {
   // and window. Nothing unchecked is served.
   async function savedRead(key: string, checkout: string, window: StatsWindow): Promise<Read | null> {
     if (!deps.saved) return null;
-    const file = await deps.saved.load(key).catch(() => null) as { checkout?: unknown; window?: unknown; read?: Partial<Read> | null } | null;
+    const file = await deps.saved.load(key).catch((e) => { ignore("saved read unreadable; the stats are read again", e); return null; }) as { checkout?: unknown; window?: unknown; read?: Partial<Read> | null } | null;
     const r = file?.read;
     if (!file || file.checkout !== checkout || file.window !== window || !r || r.checkout !== checkout) return null;
     if (typeof r.computedAt !== "string" || !Array.isArray(r.runs) || !(r.since === null || typeof r.since === "string")) return null;
@@ -179,20 +162,21 @@ export function createStats(deps: StatsDeps) {
   // Titles for the issues shown, cached for an hour; one that cannot be read keeps its number only.
   async function titles(repo: string, numbers: number[]): Promise<Record<number, string>> {
     const key = (n: number) => `${repo.toLowerCase()}#${n}`;
-    const fresh = (n: number) => {
-      const t = titleCache.get(key(n));
-      return t && deps.now() - t.at < (t.title === null ? STATS_TTL : TITLE_TTL) ? t : null;
-    };
-    const missing = numbers.filter((n) => !fresh(n));
+    // Read the cached ones now: a later insert may push one over the size cap.
+    const known = new Map<number, string | null>();
+    for (const n of numbers) { const t = titleCache.peek(key(n)); if (t !== undefined) known.set(n, t); }
+    const missing = numbers.filter((n) => !known.has(n));
     if (missing.length) {
-      const got = await deps.titles(repo, missing).catch(() => null);
+      const got = await deps.titles(repo, missing).catch((e) => { ignore("title request failed; nothing is cached", e); return null; });
       // A failed request caches nothing; numbers a successful one did not return are cached as unreadable.
-      if (got) for (const n of missing) titleCache.set(key(n), { at: deps.now(), title: got[n] ?? null });
+      if (got) for (const n of missing) { known.set(n, got[n] ?? null); titleCache.set(key(n), got[n] ?? null); }
     }
-    return Object.fromEntries(numbers.flatMap((n) => { const t = fresh(n); return t?.title ? [[n, t.title]] : []; }));
+    return Object.fromEntries(numbers.flatMap((n) => { const t = known.get(n); return t ? [[n, t]] : []; }));
   }
 
   return {
+    // How many entries each cache holds, for tests.
+    cacheSizes: () => ({ reads: reads.size(), supervisorReads: supervisorReads.size(), closing: closing.size(), titles: titleCache.size() }),
     // The repository's primary checkout on this host (the statsCheckouts setting, else a Paseo workspace), or null.
     // The engine host runs each repository's engine in it.
     async checkout(api: Api, repo: string): Promise<string | null> {
@@ -264,7 +248,7 @@ export function createStats(deps: StatsDeps) {
     // For Settings: where each board repository's statistics come from now.
     async checkouts(api: Api) {
       const { repos } = await deps.settings();
-      const found = await Promise.all(repos.map((repo) => resolve(api, repo, true).catch(() => null)));
+      const found = await Promise.all(repos.map((repo) => resolve(api, repo, true).catch((e) => { ignore("checkout of a repository could not be resolved; it shows none", e); return null; })));
       return { checkouts: repos.map((repo, i) => ({ repo, path: found[i]?.path ?? null, source: found[i]?.source ?? null })) };
     },
 
@@ -275,8 +259,8 @@ export function createStats(deps: StatsDeps) {
         const path = raw.trim();
         if (!path) return;
         if (!isAbsolute(path)) return void (errors[repo] = "Use an absolute path");
-        const remote = await deps.remoteOf(path).catch(() => null);
-        if (!remote || !same(remote, repo)) errors[repo] = `Not a checkout of ${repo}`;
+        const remote = await deps.remoteOf(path).catch((e) => { ignore("remote of the given path unreadable; it is reported as not a checkout", e); return null; });
+        if (!remote || !sameName(remote, repo)) errors[repo] = `Not a checkout of ${repo}`;
       }));
       return { errors };
     },
@@ -329,7 +313,7 @@ export async function locateCli(opts: { url?: unknown; pluginDir?: () => Promise
   const local = here ? bundledCli(here) : null;
   if (local) return local;
   if (found && existsSync(found)) return found;
-  const dir = await pluginDir().catch(() => null);
+  const dir = await pluginDir().catch((e) => { ignore("plugin directory unavailable; no bundled engine CLI", e); return null; });
   found = dir ? bundledCli(dir) : null;
   return found;
 }
@@ -374,7 +358,7 @@ export async function locateEngineCli(opts: { npmRoot?: () => Promise<string | n
   let cli: string | null;
   if (override && override !== "bundled") cli = exists(override) ? override : null;
   else {
-    const root = override === "bundled" ? null : await (opts.npmRoot ?? globalNpmRoot)().catch(() => null);
+    const root = override === "bundled" ? null : await (opts.npmRoot ?? globalNpmRoot)().catch((e) => { ignore("global npm root unavailable; no global engine CLI", e); return null; });
     const global = root ? join(root, "apm", "bin", "apm-flow.mjs") : null;
     cli = global && exists(global) && speaksProtocol((opts.read ?? readTextOrNull)(join(root!, "apm", "package.json"))) ? global : await bundled();
   }

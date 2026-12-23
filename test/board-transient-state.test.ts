@@ -32,6 +32,13 @@ test("dialogs mount a keyed or conditional body instead of resetting state while
   assert.doesNotMatch(src("Requests.tsx"), /const \[wasOpen, setWasOpen\]/);
 });
 
+// A set during render always renders again, also with the same value: an unguarded one loops until React gives up.
+test("the Tasks board closes its sheets on the preview only while one is open", () => {
+  const board = src("TaskBoard.tsx");
+  assert.match(board, /if \(mustCloseSheets\(readOnly, pickingKey, detail, blocking\)\) \{ setPicking\(null\); setDetail\(null\); setBlocking\(null\); \}/);
+  assert.doesNotMatch(board, /if \(readOnly\) \{ setPicking/);
+});
+
 test("request guard: only the newest answer counts, and nothing counts after cancel", () => {
   const g = createRequestGuard();
   const a = g.begin();
@@ -104,8 +111,8 @@ test("confirmations are armed per repository and id", () => {
   assert.equal(isArmed(null, "acme/a", "d1"), false);
   const needs = src("NeedsYou.tsx");
   assert.match(needs, /\{ setConfirmDrop\(null\); setConfirmClose\(null\); setOpenMenu\(/, "every Show or Hide actions press clears both confirmations");
-  assert.match(needs, /setConfirmDrop\(null\); void send\(/, "sending clears the drop confirmation");
-  assert.match(needs, /setConfirmClose\(null\); void send\(/, "sending clears the close confirmation");
+  assert.match(needs, /setConfirmDrop\(null\); void p\.send\(/, "sending clears the drop confirmation");
+  assert.match(needs, /setConfirmClose\(null\); void p\.send\(/, "sending clears the close confirmation");
   assert.doesNotMatch(needs, /confirmDrop !== d\.id|confirmClose !== d\.id/);
 });
 
@@ -136,6 +143,8 @@ test("hooks read current RPC callers and open rows from effects", () => {
   const paging = src("useRunsPaging.ts");
   assert.match(paging, /useLayoutEffect\(\(\) => \{ rpc\.page = page;/, "the tracker reads the newest RPC callers");
   assert.doesNotMatch(paging, /\n {2}if \(pending && wanted\)/, "onRow is never called while rendering");
+  assert.match(paging, /tracker\.select\(repo, filter, base, liveIds\); \}, \[tracker, repo, filter, base, liveIds, snap\]\)/, "a section dropped after an answer under an old key is read again");
+  assert.match(src("motion.ts"), /\}, \[slide, layout, items, render\]\)/, "a web card measures again when its parent renders");
   assert.match(src("motion.ts"), /useEffect\(\(\) => \(\) => \{ stopRef\.current\?\.\(\); \}, \[\]\)/, "useFlowScroll stops its spring on unmount");
-  assert.match(src("TaskBoard.tsx"), /useEffect\(\(\) => \{ if \(!mutPendingRef\.current\) resetMut\(\); \}, \[forKey, closed, resetMut\]\)/, "BlockedSheet drops a stale reply error");
+  assert.match(src("TaskBoard.tsx"), /useEffect\(\(\) => \{ if \(!mutPendingRef\.current\) resetMut\(\); \}, \[forKey, closed, resetMut, mutPendingRef\]\)/, "BlockedSheet drops a stale reply error");
 });

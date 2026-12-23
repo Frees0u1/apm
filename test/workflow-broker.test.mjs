@@ -1348,6 +1348,28 @@ test("broker: safe brace words are judged as the paths they expand to; a read ou
   for (const role of ["setup", "supervisor"]) assert.equal(d(role, sh(`cat ${bad}`)).decision, "pending", role);
 });
 
+test("broker: the task output directory under the Paseo workspace root name and Claude's full sanitizer (#1713)", () => {
+  const wt = "/h/.paseo/worktrees/x/agent-issue-1";
+  const base = { worktree: wt, repo: "/r", home: "/h", defaultBranch: "main", uid: 501, tmp: ["/tmp"], realpath: (p) => p };
+  const d = (command, extra = {}) => decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), grants: [], request: { id: "p1", provider: "claude", name: "Bash", kind: "tool", input: { command } }, ctx: { ...base, unattended: true, ...extra } });
+  const file = (dir) => `/tmp/claude-501/${dir}/s1/tasks/b1.output`;
+  const lines = (f) => [`until grep -qE "^ℹ fail" ${f} 2>/dev/null; do sleep 5; done`, `grep -n fail ${f}`];
+  // AC-1: the worktree name and the Paseo workspace root name are both readable.
+  for (const dir of ["-h--paseo-worktrees-x-agent-issue-1", "-h--paseo-worktrees-x"]) for (const cmd of lines(file(dir))) assert.equal(d(cmd).decision, "approve", cmd);
+  // AC-2: every character that is not a letter or a digit becomes `-` (`_`, space).
+  for (const name of ["agent_issue_1", "agent issue_1"]) assert.equal(d(`grep fail ${file("-h--paseo-worktrees-x-agent-issue-1")}`, { worktree: `/h/.paseo/worktrees/x/${name}` }).decision, "approve", name);
+  // AC-3: a sibling worktree, another directory and the parent of a non-Paseo worktree stay closed.
+  for (const cmd of [`grep fail ${file("-h--paseo-worktrees-x-agent-issue-2")}`, `grep fail ${file("-h--paseo-worktrees")}`, `grep fail ${file("-h--paseo-worktrees-y")}`]) assert.equal(d(cmd).decision === "approve", false, cmd);
+  const plain = { worktree: "/h/r/.worktrees/issue-1" };
+  assert.equal(d(`grep fail ${file("-h-r--worktrees")}`, plain).decision === "approve", false);
+  assert.equal(d(`grep fail ${file("-h-r--worktrees-issue-1")}`, plain).decision, "approve");
+  // AC-4: a planted symlink, `..`, a write and `rm` stay refused for the parent name too.
+  const parentFile = file("-h--paseo-worktrees-x");
+  const real = (at) => (p) => (p === at || p.startsWith(`${at}/`) ? p.replace(at, "/h/secrets") : p);
+  for (const at of ["/tmp/claude-501", "/tmp/claude-501/-h--paseo-worktrees-x"]) assert.equal(d(`cat ${parentFile}`, { realpath: real(at) }).decision === "approve", false, at);
+  for (const cmd of [`grep fail ${parentFile}/../../../../x`, `echo x > ${parentFile}`, `rm ${parentFile}`, `until grep -q x ${parentFile} 2>${parentFile}; do sleep 5; done`, `until grep -q x ${parentFile} 2>/tmp/x; do sleep 5; done`]) assert.equal(d(cmd).decision === "approve", false, cmd);
+});
+
 test("broker: the run's own Claude background task output is read-only readable, nothing else in the temporary directory (#1068)", () => {
   const wt = "/h/.paseo/worktrees/x/agent-issue-1";
   const task = "/tmp/claude-501/-h--paseo-worktrees-x-agent-issue-1/s1/tasks/b1.output";

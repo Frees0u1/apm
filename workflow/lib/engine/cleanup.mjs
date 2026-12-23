@@ -9,7 +9,9 @@
 // State lives in `cleanup.json` in the engine dir: { cleaned, goneAt, archived, kept } keyed by issue number.
 import fs from "node:fs";
 import path from "node:path";
+import { firstLine, sameName } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
+import { labelNames } from "../../../shared/queue-order.mjs";
 import { isInside, realPath as real } from "../paths.mjs";
 import { hasManualLabel, issueFromBranch } from "../protocol.mjs";
 import { runtimeGates } from "./admit.mjs";
@@ -25,8 +27,6 @@ import { engineState, stateOf } from "./state/index.mjs";
 const MAX_READS = 10;
 const LEGACY_BRANCH = /^agent-issue-(\d+)$/;
 
-const firstLine = (e) => String(e?.message || e).split("\n")[0];
-
 // GitHub's answer about issue `n`: { state: "open"|"closed", labels } or null (no number, no gh client, a read that
 // failed, or an answer about another repository: a transferred issue redirects to its new one).
 export async function readIssue(engine, n) {
@@ -35,7 +35,7 @@ export async function readIssue(engine, n) {
     const got = await engine.gh.json("api", `repos/{owner}/{repo}/issues/${n}`);
     if (!engine.repo || got?.number !== n || String(got.repository_url ?? "").toLowerCase().split("/repos/").at(-1) !== engine.repo.toLowerCase()) return null;
     if (got.state !== "open" && got.state !== "closed") return null;
-    return { state: got.state, stateReason: got.state_reason ?? null, isPr: Boolean(got.pull_request), labels: (got.labels || []).map((l) => (typeof l === "string" ? l : l?.name)).filter(Boolean) };
+    return { state: got.state, stateReason: got.state_reason ?? null, isPr: Boolean(got.pull_request), labels: labelNames(got) };
   } catch {
     return null;
   }
@@ -48,7 +48,7 @@ export async function readPr(engine, n) {
     const got = await engine.gh.json("api", `repos/{owner}/{repo}/pulls/${n}`);
     if (got?.number !== n) return null;
     const repo = got.base?.repo?.full_name ?? (got.url ? String(got.url).split("/repos/").at(-1)?.split("/pulls/")[0] : null);
-    if (repo && engine.repo && repo.toLowerCase() !== engine.repo.toLowerCase()) return null;
+    if (repo && engine.repo && !sameName(repo, engine.repo)) return null;
     if (got.state !== "open" && got.state !== "closed") return null;
     return { open: got.state === "open", merged: Boolean(got.merged_at), head: got.head?.sha ?? null };
   } catch {

@@ -5,14 +5,17 @@
 // message), and every write refuses until the file is fixed (ConfigStore.readRuntime).
 import path from "node:path";
 import { repoSlug } from "../state.mjs";
+import { labelNames } from "../../../shared/queue-order.mjs";
 import { ConfigStore } from "./store.mjs";
+import { MemoMap } from "../memo-map.mjs";
 
 export const storeFor = (root, opts = {}) => new ConfigStore({ root, slug: repoSlug(root), ...opts });
 
-const warned = new Set();
+// Bounded: a message the cap dropped can warn one more time.
+const warned = new MemoMap(256);
 export function warnOnce(message, write = (m) => process.stderr.write(m)) {
   if (warned.has(message)) return;
-  warned.add(message);
+  warned.set(message, true);
   write(`apm-flow: warning: ${message}\n`);
 }
 
@@ -32,7 +35,6 @@ export const dispatchPause = (root, { warn, ...opts } = {}) => safe(() => storeF
 export const conditionMet = (until, labels = []) =>
   Boolean(until && typeof until === "object" && until.labelled && labels.some((l) => path.matchesGlob(String(l).replace(/\//g, "∕"), until.labelled.replace(/\//g, "∕"))));
 
-const labelNames = (issue) => (issue?.labels || []).map((l) => (typeof l === "string" ? l : l?.name)).filter(Boolean);
 
 // Issue numbers deferred in the runtime layer. With issues (from GitHub), a deferral whose label condition is met no
 // longer counts, so stale deferrals clear themselves.
@@ -54,18 +56,43 @@ export function deferredIssues(root, { issues = null, warn, ...opts } = {}) {
 export const pausedWork = (store) =>
   safe(() => store.runtime({ kind: "hold" }), [], undefined).filter((e) => e.paused).map((e) => ({ issue: e.issue, pr: e.pr ?? null, by: e.by, at: e.at, reason: e.reason ?? "", ...(e.waitFor?.length ? { waitFor: e.waitFor } : {}), stopped: (e.stopped ?? []).length }));
 
+const describeUntil = (until) => {
+  if (until == null) return "";
+  return typeof until === "string" ? ` until ${until}` : ` until labelled ${until.labelled}`;
+};
+
+// The first matching state of a pause entry names it, from the most to the least specific.
+function describePause(e) {
+  if (e.provider) return `dispatch on ${e.provider} paused`;
+  if (e.hard) return `dispatch off (hard off${e.stopped?.length ? `, ${e.stopped.length} stopped` : ""})`;
+  if (e.noNew) return "dispatch finishing in-flight (no new work)";
+  return e.drain ? "dispatch draining" : "dispatch paused";
+}
+
+function describePausedHold(e) {
+  const pr = e.pr ? ` and PR #${e.pr}` : "";
+  const waiting = e.waitFor?.length ? ` waiting for ${e.waitFor.map((n) => `#${n}`).join(", ")} to complete` : "";
+  const stopped = e.stopped?.length ? ` (${e.stopped.length} run${e.stopped.length === 1 ? "" : "s"} stopped)` : "";
+  return `#${e.issue}${pr} paused${waiting}${stopped}`;
+}
+
+function describeHeldWork(e) {
+  const release = e.release ? ` until ${e.release.signal}${e.release.target ? ` #${e.release.target}` : ""}` : "";
+  return `${e.pr ? `PR #${e.pr}` : `#${e.issue}`} held${release}`;
+}
+
+const ENTRY_TEXT = {
+  override: (e) => `${e.key} = ${JSON.stringify(e.value)}`,
+  pause: describePause,
+  defer: (e) => `#${e.issue} deferred`,
+  hold: (e) => (e.paused ? describePausedHold(e) : describeHeldWork(e)),
+  rule: (e) => `rule: ${e.text}`,
+  drain: (e) => `${e.provider} draining: finishes its remaining work outside the profile, takes no new work`,
+  "unattended-allow": (e) => `unattended-allow for ${e.run ? `run ${e.run}` : `every ${e.role}`} (the broker approves what is not denied)`,
+};
+
 // One line per entry, for runtime ls and the kind-specific lists.
 export function describeEntry(e) {
-  const until = e.until == null ? "" : typeof e.until === "string" ? ` until ${e.until}` : ` until labelled ${e.until.labelled}`;
-  const what =
-    e.kind === "override" ? `${e.key} = ${JSON.stringify(e.value)}`
-    : e.kind === "pause" ? (e.provider ? `dispatch on ${e.provider} paused` : e.hard ? `dispatch off (hard off${e.stopped?.length ? `, ${e.stopped.length} stopped` : ""})` : e.noNew ? "dispatch finishing in-flight (no new work)" : e.drain ? "dispatch draining" : "dispatch paused")
-    : e.kind === "defer" ? `#${e.issue} deferred`
-    : e.kind === "hold" && e.paused ? `#${e.issue}${e.pr ? ` and PR #${e.pr}` : ""} paused${e.waitFor?.length ? ` waiting for ${e.waitFor.map((n) => `#${n}`).join(", ")} to complete` : ""}${e.stopped?.length ? ` (${e.stopped.length} run${e.stopped.length === 1 ? "" : "s"} stopped)` : ""}`
-    : e.kind === "hold" ? `${e.pr ? `PR #${e.pr}` : `#${e.issue}`} held${e.release ? ` until ${e.release.signal}${e.release.target ? ` #${e.release.target}` : ""}` : ""}`
-    : e.kind === "rule" ? `rule: ${e.text}`
-    : e.kind === "drain" ? `${e.provider} draining: finishes its remaining work outside the profile, takes no new work`
-    : e.kind === "unattended-allow" ? `unattended-allow for ${e.run ? `run ${e.run}` : `every ${e.role}`} (the broker approves what is not denied)`
-    : e.kind;
-  return `${e.id}  ${what}${until}  (${e.by}${e.reason ? `: ${e.reason}` : ""})`;
+  const what = Object.hasOwn(ENTRY_TEXT, e.kind) ? ENTRY_TEXT[e.kind](e) : e.kind;
+  return `${e.id}  ${what}${describeUntil(e.until)}  (${e.by}${e.reason ? `: ${e.reason}` : ""})`;
 }

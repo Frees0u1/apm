@@ -2,6 +2,7 @@
 // Polls, webhook invalidations, focus refetches and refetches after a change update the data silently, so the
 // indicator is local state set by the user's own pull or press, never the query's fetching state.
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useLatest } from "./useLatest.ts";
 
 export const REFRESH_MS = 60_000;
 // While the webhook listener is up the lists are refetched on each delivery; polling only catches a missed one.
@@ -76,14 +77,13 @@ export function createUserRefresh(run: () => Promise<unknown> | unknown, onChang
 // `refreshing` is true only while a refresh started by `start` runs. `run` is read at press time.
 export function useUserRefresh(run: () => Promise<unknown> | unknown): { refreshing: boolean; start(): void } {
   const [refreshing, setRefreshing] = useState(false);
-  const latest = useRef(run);
-  useEffect(() => { latest.current = run; });
+  const latest = useLatest(run);
   const core = useRef<ReturnType<typeof createUserRefresh> | null>(null);
   useEffect(() => {
     const c = createUserRefresh(() => latest.current(), setRefreshing);
     core.current = c;
     return () => { c.dispose(); core.current = null; };
-  }, []);
+  }, [latest]);
   const start = useCallback(() => core.current?.start(), []);
   return { refreshing, start };
 }

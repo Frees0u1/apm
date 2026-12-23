@@ -5,6 +5,7 @@
 // stall; a run that owns it or whose report is still being delivered; a turn or event waiting in its bound session or a
 // queued job; a pause; or a quota cause (ops.mjs restores it).
 import { isSignalItem, isTrustedActor, issueDependencies, issueFromBranch, phaseOf, STATES } from "../protocol.mjs";
+import { labelNames } from "../../../shared/queue-order.mjs";
 import { providerNames } from "../providers.mjs";
 import { pausedWork } from "../config/runtime.mjs";
 import { engineBlockedNow, quotaBlocked } from "../ops.mjs";
@@ -23,7 +24,6 @@ import { requestWork } from "./work.mjs";
 // changed on GitHub during that tick (an answer's unblock, a drop, a reply that is about to start a run) is not in it.
 // A card opens only for an issue still unexplained in the next tick's fresh snapshot.
 
-const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.name));
 const KEY = (n) => `blocked:${n}`;
 const OWN = (d) => String(d.key ?? "").startsWith("blocked:");
 const BLOCKER_NOTE = /<!--\s*apm:blocked\s*-->/;
@@ -89,7 +89,7 @@ export function blockedFacts({ config, issues, prs = [], dir, state = filesState
   const out = [];
   const openNumbers = new Set(issues.map((x) => x.number));
   for (const i of issues) {
-    const labels = names(i);
+    const labels = labelNames(i);
     if (!labels.includes("Blocked") || labels.includes("Manual") || labels.includes("Epic")) continue;
     const pr = prs.find((p) => issueFromBranch(config.branchPrefix, p.headRefName) === i.number)?.number ?? null;
     const mine = (x) => x.issue === i.number || (pr != null && x.pr === pr);
@@ -134,7 +134,7 @@ function known(config, i, prs) {
   const note = list[newestNote(list)];
   const first = note ? String(note.body).replace(BLOCKER_NOTE, "").split("\n").map((l) => l.trim()).find(Boolean) : null;
   return [
-    `labels ${names(i).join(", ") || "none"}`,
+    `labels ${labelNames(i).join(", ") || "none"}`,
     pr ? `PR #${pr.number}` : "no PR",
     first ? `its blocker note says "${first.slice(0, 200)}"` : "no blocker note",
   ].join("; ");

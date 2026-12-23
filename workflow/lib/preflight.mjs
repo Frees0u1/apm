@@ -10,6 +10,7 @@
 import fs from "node:fs";
 import { ignore } from "../../shared/ignore.mjs";
 import { skillsDriftTexts } from "../../shared/skills-drift.mjs";
+import { firstLine } from "../../shared/helpers.mjs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -178,7 +179,7 @@ export function orphansCheck(config, dir, run, opts = {}) {
   try {
     found = findOrphans({ config, dir, run, ...opts });
   } catch (e) {
-    return check("orphans", false, `could not look for orphans: ${String(e.message).split("\n")[0]}`, "apm-flow cleanup --orphans after fixing the error", "warn");
+    return check("orphans", false, `could not look for orphans: ${firstLine(e)}`, "apm-flow cleanup --orphans after fixing the error", "warn");
   }
   if (!found) return check("orphans", true, `not checked: ${snapshotProblem(dir, opts.now)}`);
   const { orphans, notApm, kept, unavailable } = found;

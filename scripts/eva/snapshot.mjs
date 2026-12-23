@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createBudget, DEFAULT_LIMITS, resolveLimits } from "./budget.mjs";
+import { utcDay as dayOf } from "../../shared/helpers.mjs";
 
 export const SNAPSHOT_VERSION = 1;
 export { DEFAULT_LIMITS };
@@ -53,7 +54,6 @@ export function parseInstant(v) {
   const ms = Date.parse(v);
   return Number.isFinite(ms) ? ms : null;
 }
-const dayOf = (ms) => new Date(ms).toISOString().slice(0, 10);
 const list = (dir) => {
   try {
     return fs.readdirSync(dir).sort();
