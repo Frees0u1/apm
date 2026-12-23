@@ -218,7 +218,7 @@ const inTree = (w, ctx) => {
   return isInside(file, ctx.worktree) && !inGitDir(file, ctx);
 };
 
-export { ARITH, FOLLOW_LINKS, PLAIN_READS, READ_UNSAFE, SORT_WRITE, cdTarget, dataEnv, expands, inGitDir, inScratch, inTree, knownOutside, readable, readTarget, sedPrint, withPwd };
+export { ARITH, FOLLOW_LINKS, PLAIN_READS, READ_UNSAFE, SORT_WRITE, cdTarget, dataEnv, expands, inGitDir, inScratch, inTree, knownOutside, physicalPath, readable, readTarget, sedPrint, withPwd };
 // Whether a `NAME=value` in front of a command only sets data. A harmless editor (`GIT_EDITOR=true`) is data. NODE_PATH
 // is data when every `:`-separated entry is a readable directory (not a read-only one: node loads code from it). Any
 // other value may not expand, except `$PWD`, and a value that is a path (starts with `/` or `.`, has a `..` segment or a

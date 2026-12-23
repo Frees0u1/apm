@@ -12,7 +12,7 @@ import path from "node:path";
 import { trackDirs } from "./broker-dirs.mjs";
 import { unquoted } from "./broker-text.mjs";
 import { figmaUpload } from "./broker-figma.mjs";
-import { SPAWN_IN_CODE, escapes, isLocal, outsideRead, treeFiles } from "./broker-local.mjs";
+import { SPAWN_IN_CODE, escapes, isLocal, outsideRead, ownProcess, treeFiles, treeLink } from "./broker-local.mjs";
 import { bypassesGithubPrivacyWrapper } from "./broker-privacy.mjs";
 import { SPAWN_AGENT, SPAWN_AGENT_TEXT, apmFlowCommand, classify, classifyPart, ghApiCap, prepare, unsafePart } from "./broker-classify.mjs";
 import { cdTarget, expands, inMemoryDir, inTree, knownOutside, ownProjectDir, readTarget, readable } from "./broker-paths.mjs";
@@ -127,12 +127,12 @@ function memorySed(part, partCtx) {
 // only. cap, unsafe and escapes stay as computed, so no other rule (a configured `command curl *`) and no other role
 // gets more than today's decision; decide() lets `figma-upload` alone past `unsafe`.
 function commandUnit(part, partCtx, f, figma) {
-  const { c, local, files, words, opts, bad, git } = f;
+  const { c, local, files, proc, link, words, opts, bad, git } = f;
   return {
     memory: !bad && !!git && !opts.length && memorySed(part, partCtx),
     kind: "command", escapes: escapes(part, partCtx), words, cmd: words.join(" "), c,
-    cap: c?.cap ?? (local || files ? "write" : undefined),
-    pin: !!c?.pin, scratch: !!f.media, treeFiles: files, local, outside: f.outside,
+    cap: c?.cap ?? (local || files || proc || link ? "write" : undefined),
+    pin: !!c?.pin, scratch: !!f.media, treeFiles: files, ownProcess: proc, treeLink: link, local, outside: f.outside,
     heredoc: part.redirects.some((r) => r.op === "<<"),
     envCmds: optionCommands([], part.env), envNames: part.env.map((entry) => entry.name),
     rawScan: opts.includes(UNREADABLE_COMMAND),
@@ -153,13 +153,16 @@ function unitIn(part, idx, cand, cands, env) {
   const opts = optionCommands(withoutWrappers(part.words), part.env);
   // The whole-line text scans below read the raw line, which does not show the words a brace word expands to.
   const unnamed = !bad && !c && !media && !opts.length;
-  const files = unnamed && !partCtx.leaves && treeFiles(words, partCtx);
+  const tree = unnamed && !partCtx.leaves;
+  const files = tree && treeFiles(words, partCtx);
+  const proc = tree && ownProcess(words, partCtx);
+  const link = tree && treeLink(part, words, partCtx);
   const local = isLocalPart(part, { c, media, opts }, partCtx);
   const outside = unnamed && !!git && !local && outsideRead(withoutWrappers(words), partCtx);
-  return commandUnit(part, partCtx, { c, media, opts, files, local, outside, words, bad, git }, figma);
+  return commandUnit(part, partCtx, { c, media, opts, files, proc, link, local, outside, words, bad, git }, figma);
 }
 
-const rank = (u) => (!u.c && !u.local && !u.treeFiles && !u.scratch ? 3 : u.unsafe ? 2 : u.cap === "read" ? 0 : 1);
+const rank = (u) => (!u.c && !u.local && !u.treeFiles && !u.ownProcess && !u.treeLink && !u.scratch ? 3 : u.unsafe ? 2 : u.cap === "read" ? 0 : 1);
 // `memory` (rule memory-write) holds only when it holds under every candidate directory.
 const worstUnit = (us) => us.reduce((a, b) => ({ ...(rank(b) > rank(a) ? b : a), escapes: a.escapes || b.escapes, outside: a.outside || b.outside, memory: a.memory && b.memory }));
 
