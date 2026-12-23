@@ -11,16 +11,10 @@ import { KIT_TEMPLATES_DIR, PROFILE_NAME, TEMPLATES_DIR, repoConfigDir, stateDir
 // A cycle with resolve.mjs, used only at call time: a profile write is checked against the effective config.
 import { resolveConfig } from "./resolve.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
+import { atomicWrite } from "../atomic-write.mjs";
 import { appendEventLine } from "../engine/store.mjs";
 
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
-
-export function atomicWrite(file, text, mode) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
-  fs.writeFileSync(tmp, text, mode ? { mode } : undefined);
-  fs.renameSync(tmp, file);
-}
 
 // A lock directory next to the files: mkdir is atomic. A lock older than staleMs is taken over.
 export function withLock(dir, fn, { retries = 100, waitMs = 20, staleMs = 10_000 } = {}) {

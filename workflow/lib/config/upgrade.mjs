@@ -5,7 +5,7 @@ import fs from "node:fs";
 import YAML from "yaml";
 import { splitKey, validateValue } from "../../../shared/config-schema.mjs";
 import { migrateLegacyMode } from "../supervisor-mode.mjs";
-import { atomicWrite } from "./store.mjs";
+import { atomicWrite } from "../atomic-write.mjs";
 
 // Map keys and fields v3 removed: the lander role (and its `land` policy), the agent-creation gate, and the quota
 // wait limit (a quota wait is never a stall; only the maintainer hands it off).

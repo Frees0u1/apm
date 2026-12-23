@@ -7,6 +7,7 @@ import fs from "node:fs";
 import { ignore } from "../../shared/ignore.mjs";
 import path from "node:path";
 import YAML from "yaml";
+import { atomicWrite } from "./atomic-write.mjs";
 import { KIT_ROOT } from "./config.mjs";
 import { buildCommit } from "./devversion.mjs";
 import { STATE_VERSION } from "./engine/state/version.mjs";
@@ -340,11 +341,59 @@ export function install(config, providerName, scope, root, { force = false } = {
       const retained = existingOwners.filter((p) => p !== providerName && providerEntrySet(config, p, scope, root, entryCache).has(resolvedEntry));
       owners = normalizeProviders([...retained, providerName]);
     }
-    fs.rmSync(u.remove, { recursive: true, force: true }); // drop files that were removed upstream
-    for (const f of u.files) {
-      fs.mkdirSync(path.dirname(f.path), { recursive: true });
-      if (f.copyFrom) fs.copyFileSync(f.copyFrom, f.path);
-      else fs.writeFileSync(f.path, f.path === u.entry ? u.render(owners) : f.text);
+    if (u.remove === u.entry) {
+      atomicWrite(u.entry, u.render(owners));
+      continue;
+    }
+    const parent = path.dirname(u.remove);
+    const base = path.basename(u.remove);
+    fs.mkdirSync(parent, { recursive: true });
+    const token = `${process.pid}.${crypto.randomBytes(6).toString("hex")}`;
+    const stage = path.join(parent, `.${base}.stage.${token}`);
+    const backup = path.join(parent, `.${base}.bak.${token}`);
+    let backedUp = false;
+    try {
+      fs.mkdirSync(stage, { recursive: true });
+      for (const f of u.files) {
+        const staged = path.join(stage, path.relative(u.remove, f.path));
+        fs.mkdirSync(path.dirname(staged), { recursive: true });
+        if (f.copyFrom) fs.copyFileSync(f.copyFrom, staged);
+        else atomicWrite(staged, f.path === u.entry ? u.render(owners) : f.text);
+      }
+      let hadExisting = false;
+      try {
+        fs.lstatSync(u.remove);
+        hadExisting = true;
+      } catch (e) {
+        if (e.code !== "ENOENT") throw e;
+        ignore("no existing skill directory to back up before swap", e);
+      }
+      if (hadExisting) {
+        fs.renameSync(u.remove, backup);
+        backedUp = true;
+      }
+      fs.renameSync(stage, u.remove);
+      if (backedUp) {
+        try {
+          fs.rmSync(backup, { recursive: true, force: true });
+        } catch (cleanErr) {
+          ignore("failed to remove backup directory after skill install swap", cleanErr);
+        }
+      }
+    } catch (err) {
+      if (backedUp) {
+        try {
+          if (!fs.existsSync(u.remove)) fs.renameSync(backup, u.remove);
+        } catch (restoreErr) {
+          ignore("failed to restore previous skill directory after install swap error", restoreErr);
+        }
+      }
+      try {
+        fs.rmSync(stage, { recursive: true, force: true });
+      } catch (cleanErr) {
+        ignore("failed to remove staging directory after skill install error", cleanErr);
+      }
+      throw err;
     }
   }
   return units.map((u) => u.entry);
@@ -360,7 +409,7 @@ export function uninstallDetailed(config, providerName, scope, root) {
     if (existingOwners.length > 0 && !existingOwners.includes(providerName)) continue;
     const remaining = existingOwners.filter((p) => p !== providerName);
     if (remaining.length > 0) {
-      fs.writeFileSync(u.entry, u.render(remaining));
+      atomicWrite(u.entry, u.render(remaining));
       updated.push(u.entry);
     } else {
       fs.rmSync(u.remove, { recursive: true, force: true });

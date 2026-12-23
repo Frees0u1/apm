@@ -2,10 +2,10 @@
 // directory scan fallback. Stores only slug, canonical primary checkout path and lastSeen timestamp — never secrets.
 import { execFileSync } from "node:child_process";
 import { ignore } from "../../shared/ignore.mjs";
-import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { atomicWrite } from "./atomic-write.mjs";
 import { CONFIG_PATH, EXAMPLE_PATH } from "./config.mjs";
 import { registryPath } from "../../server/apm-paths.mjs";
 
@@ -121,7 +121,7 @@ function withRegistryLock(target, fn) {
     }
   }
   try {
-    fs.writeFileSync(fd, `${process.pid}\n`);
+    fs.writeSync(fd, `${process.pid}\n`);
     return fn();
   } finally {
     try {
@@ -169,16 +169,8 @@ export function readRegistry({ file, env = process.env } = {}) {
 
 export function writeRegistry(data, { file, env = process.env } = {}) {
   const target = file || registryPath(env);
-  fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
-  const tmp = `${target}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
   const payload = { version: 1, repos: Array.isArray(data?.repos) ? data.repos : [] };
-  try {
-    fs.writeFileSync(tmp, `${JSON.stringify(payload, null, 2)}\n`, { mode: 0o600 });
-    fs.renameSync(tmp, target);
-  } catch (e) {
-    fs.rmSync(tmp, { force: true });
-    throw e;
-  }
+  atomicWrite(target, `${JSON.stringify(payload, null, 2)}\n`, { mode: 0o600, dirMode: 0o700 });
   return target;
 }
 

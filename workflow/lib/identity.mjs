@@ -8,6 +8,7 @@ import { createSign } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { atomicWrite } from "./atomic-write.mjs";
 import { KIT_ROOT } from "./config.mjs";
 import { PROVIDER_IDS, providerFor } from "./providers/index.mjs";
 import { updateLocalSettings } from "./engine/confine.mjs";
@@ -103,8 +104,7 @@ export function upsertShellWrapper(file, wrapperDir = WRAPPER_DIR) {
     filtered.push(line);
   }
   const next = `${filtered.join("\n")}\n`;
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, next);
+  atomicWrite(file, next);
   return { file, changed: next !== prev };
 }
 
@@ -160,7 +160,7 @@ export function updatePaseoConfigWrapper(file = path.join(home(), ".paseo", "con
       updated.push(id);
     }
   }
-  if (updated.length) fs.writeFileSync(file, `${JSON.stringify(cfg, null, 2)}\n`);
+  if (updated.length) atomicWrite(file, `${JSON.stringify(cfg, null, 2)}\n`);
   return { file, updated };
 }
 
@@ -252,8 +252,7 @@ export async function token(slug) {
   if (!tokenIsFresh(cached)) {
     const dir = appDir(slug);
     cached = await installationToken({ clientId: fs.readFileSync(path.join(dir, "client-id"), "utf8").trim(), privateKey: fs.readFileSync(path.join(dir, "app.pem"), "utf8"), repo: slug });
-    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-    fs.writeFileSync(file, JSON.stringify(cached), { mode: 0o600 });
+    atomicWrite(file, JSON.stringify(cached), { mode: 0o600, dirMode: 0o700 });
   }
   return cached.token;
 }

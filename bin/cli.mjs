@@ -233,7 +233,7 @@ async function setupCommand() {
 // Guided bot-identity setup (apm-setup step 9). Writes only this repository's key directory, the maintainer's
 // active local profile and the provider's local session settings; everything on GitHub stays with the maintainer.
 async function identityCommand(sub) {
-  const [{ repoRoot, repoSlug, loadRepoConfig, setPersonal, ensureIgnored, isTracked, ignore }, ident] = await Promise.all([kit(), lib("identity")]);
+  const [{ repoRoot, repoSlug, loadRepoConfig, setPersonal, ensureIgnored, isTracked, ignore }, ident, { atomicWrite }] = await Promise.all([kit(), lib("identity"), lib("atomic-write")]);
   const { WRAPPER_DIR } = ident;
   const root = repoRoot();
   const slug = repoSlug(root);
@@ -315,8 +315,8 @@ async function identityCommand(sub) {
     const dir = ident.appDir(slug);
     fs.mkdirSync(path.dirname(dir), { recursive: true, mode: 0o700 });
     const scratch = fs.mkdtempSync(`${dir}.new-`);
-    fs.writeFileSync(path.join(scratch, "client-id"), `${clientId.trim()}\n`, { mode: 0o600 });
-    fs.writeFileSync(path.join(scratch, "app.pem"), key, { mode: 0o600 });
+    atomicWrite(path.join(scratch, "client-id"), `${clientId.trim()}\n`, { mode: 0o600 });
+    atomicWrite(path.join(scratch, "app.pem"), key, { mode: 0o600 });
     const facts = await ident.appFacts(slug, { dir: scratch });
     const reject = (msg) => {
       fs.rmSync(scratch, { recursive: true, force: true });
@@ -396,7 +396,7 @@ async function main() {
       return setupCommand();
 
     case "init": {
-      const [{ repoRoot, EXAMPLE_PATH, CONFIG_PATH, KIT_ROOT, activeProfile, configStore, actor, isTracked, ensureIgnored, loadConfig, repos }, { TEMPLATE: MEMORY_TEMPLATE }, { formatProposal, proposeBaseline }, { default: YAML }] = await Promise.all([kit(), lib("memory"), lib("stack"), need("yaml")]);
+      const [{ repoRoot, EXAMPLE_PATH, CONFIG_PATH, KIT_ROOT, activeProfile, configStore, actor, isTracked, ensureIgnored, loadConfig, repos }, { TEMPLATE: MEMORY_TEMPLATE }, { formatProposal, proposeBaseline }, { atomicWrite }, { default: YAML }] = await Promise.all([kit(), lib("memory"), lib("stack"), lib("atomic-write"), need("yaml")]);
       const root = repoRoot();
       const force = flag("--force");
       const example = path.join(root, EXAMPLE_PATH);
@@ -418,7 +418,7 @@ async function main() {
           else if (!Object.keys(p.checks).length) console.log("No checks to propose.");
           else {
             doc.set("checks", doc.createNode(p.checks));
-            fs.writeFileSync(example, doc.toString());
+            atomicWrite(example, doc.toString());
             console.log(`wrote checks to ${EXAMPLE_PATH}: ${Object.keys(p.checks).join(", ")} (commit it by PR)`);
           }
         }
@@ -426,8 +426,7 @@ async function main() {
           const ciFile = path.join(root, p.ci.path);
           if (fs.existsSync(ciFile) && !force) console.log(`${p.ci.path} exists, kept (use --force to replace)`);
           else {
-            fs.mkdirSync(path.dirname(ciFile), { recursive: true });
-            fs.writeFileSync(ciFile, p.ci.text);
+            atomicWrite(ciFile, p.ci.text);
             console.log(`wrote ${p.ci.path} (commit it by PR)`);
           }
         }
@@ -446,9 +445,8 @@ async function main() {
             fail("Could not read your GitHub login. Pass --maintainer <login>.");
           }
         }
-        fs.mkdirSync(path.dirname(example), { recursive: true });
         const tpl = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
-        fs.writeFileSync(example, tpl.replace("maintainers: [octocat]", `maintainers: [${maintainer}]`));
+        atomicWrite(example, tpl.replace("maintainers: [octocat]", `maintainers: [${maintainer}]`));
         console.log(`wrote ${EXAMPLE_PATH} (shared: commit it)`);
       }
       if (!legacy && !activeProfile(root)) {
@@ -481,8 +479,7 @@ async function main() {
       }
       const memory = path.join(root, memoryRel);
       if (!fs.existsSync(memory)) {
-        fs.mkdirSync(path.dirname(memory), { recursive: true });
-        fs.writeFileSync(memory, MEMORY_TEMPLATE);
+        atomicWrite(memory, MEMORY_TEMPLATE);
         console.log(`wrote ${memoryRel} (empty; the apm-setup skill fills it in)`);
       }
       // Local to this checkout: lessons are collected without a PR. A repository that already tracks it keeps that.
@@ -1613,7 +1610,7 @@ async function main() {
     }
 
     case "memory": {
-      const [{ repoRoot, loadRepoConfig, memoryFile, isTracked, ctx }, { addEntry, checkMemory, collectProposals, verifierProposals }] = await Promise.all([kit(), lib("memory")]);
+      const [{ repoRoot, loadRepoConfig, memoryFile, isTracked, ctx }, { addEntry, checkMemory, collectProposals, verifierProposals }, { atomicWrite }] = await Promise.all([kit(), lib("memory"), lib("atomic-write")]);
       const root = repoRoot();
       const rel = loadRepoConfig(root).verifierMemory;
       // In a linked worktree a git-ignored memory is the primary checkout's file.
@@ -1631,7 +1628,7 @@ async function main() {
         if (!/^\d+$/.test(n || "")) fail("memory collect --pr <n>|--issue <n>");
         const { config, gh } = ctx();
         const { text: next, added } = collectProposals(text, verifierProposals(gh.issueItems(Number(n)), config));
-        if (added.length) fs.writeFileSync(file, next);
+        if (added.length) atomicWrite(file, next);
         console.log(added.length ? `added ${added.length} to ${rel}${isTracked(root, rel) ? "; land it in a PR" : ""}` : "nothing new to add");
         return process.exit(checkMemory(next).length ? 1 : 0);
       }
@@ -1640,7 +1637,7 @@ async function main() {
       const entry = positional(2).join(" ");
       const out = addEntry(text, section, entry);
       if (!out.added) return console.log("An equivalent entry exists; nothing added.");
-      fs.writeFileSync(file, out.text);
+      atomicWrite(file, out.text);
       const problems = checkMemory(out.text);
       console.log(`added to ${rel}${problems.length ? `\nnow over the limit, prune it: ${problems.join("; ")}` : ""}`);
       return process.exit(problems.length ? 1 : 0);
