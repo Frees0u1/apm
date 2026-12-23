@@ -6,6 +6,7 @@ import {
   ago, boardChanges, holdRelease, holdWho, runtimeAction, runtimeExtend, runtimeRelease, runtimeWhat, splitHolds, untilText,
   type RuntimeEntry,
 } from "../shared/contracts";
+import { sameName } from "../shared/helpers.mjs";
 import { answered } from "./answered";
 import type { Act } from "./act";
 import { Btn, InlineError, open, Skeleton, TABULAR, useUi } from "./kit";
@@ -71,10 +72,10 @@ export function Runtime({ repo, entries: serverEntries, error, a }: { repo: stri
 export function RecentActivity({ repo }: { repo: string }) {
   const { c } = useUi();
   const q = useWebhookStatus();
-  useSubscription(boardChanges, {}, (e) => { if (!e.repo || e.repo.toLowerCase() === repo.toLowerCase()) void q.refetch(); });
+  useSubscription(boardChanges, {}, (e) => { if (!e.repo || sameName(e.repo, repo)) void q.refetch(); });
   const now = useNow(1000);
   if (!q.data?.listening) return null;
-  const rows = q.data.recent.filter((r) => r.repo.toLowerCase() === repo.toLowerCase());
+  const rows = q.data.recent.filter((r) => sameName(r.repo, repo));
   return (
     <View style={{ gap: space[2] }}>
       <Title text="Recent activity" count={rows.length} />

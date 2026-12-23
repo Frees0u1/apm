@@ -270,7 +270,8 @@ export function createApm(deps: ApmDeps) {
     void entry.value.then((r) => {
       entry.done = true;
       entry.at = deps.now();
-      if (!r.error && (writes.get(repo) ?? 0) === before) lastGood.set(key, { at: entry.at, value: r });
+      // Only the entry that is still current: a repository forgotten while this read ran must not come back.
+      if (!r.error && (writes.get(repo) ?? 0) === before && reads.get(key) === entry) lastGood.set(key, { at: entry.at, value: r });
     });
     return entry.value;
   }
@@ -291,7 +292,8 @@ export function createApm(deps: ApmDeps) {
       if (prior?.out === out) return { ...prior.read, checkout };
       const parsed = PART_SCHEMAS[part].parse(json);
       const result: Read = part === "sidebar" ? { checkout, panel: null, side: parsed as LiveSidebar, error: null } : { checkout, panel: parsed as PartPanel, error: null };
-      lastOut.set(key, { out, read: result });
+      // Only while a read of this key is current: a repository forgotten (or written to) while this read ran must not come back.
+      if (reads.has(key)) lastOut.set(key, { out, read: result });
       return result;
     } catch (e) {
       return { checkout, panel: null, side: null, error: firstLine(e) };
@@ -310,6 +312,15 @@ export function createApm(deps: ApmDeps) {
       drop(k);
       for (const fn of listeners.get(k) ?? []) fn();
     }
+  };
+
+  // A repository left the settings: drop every map entry it owns, whatever the case of its name.
+  const forgetRepo = (repo: string) => {
+    const want = repo.toLowerCase();
+    const mine = (key: string) => textFirstLine(key).toLowerCase() === want;
+    for (const map of [reads, lastGood, lastOut]) for (const k of [...map.keys()]) if (mine(k)) map.delete(k);
+    for (const map of [writes, listeners, lineListeners]) for (const k of [...map.keys()]) if (k.toLowerCase() === want) map.delete(k);
+    deps.line.forgetRepo(repo);
   };
 
   // A subscription: pushes the part now, every PUSH_MS (FALLBACK_MS when the engine host serves the repository), and right after a write to the repository, until aborted.
@@ -457,6 +468,7 @@ export function createApm(deps: ApmDeps) {
     watch,
     watchSidebar,
     changed,
+    forgetRepo,
     read,
     async config(repo: string): Promise<ConfigView> {
       const view = (await pollRead(repo, "config-view")) as { sources: unknown; profiles: unknown; grants: unknown };

@@ -12,6 +12,7 @@
 // quota now) and what each option does; it is answered with `apm-flow decide <id> <option> [--note ...]`, and the
 // supervisor may store a recommendation on it (`apm-flow decide recommend <id> <option> --why ...`). The engine applies
 // the answer (tick.mjs route); it never guesses.
+import { sameName } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { isMaintainer } from "../protocol.mjs";
 import { supervisorModeOf } from "../supervisor-mode.mjs";
@@ -122,7 +123,7 @@ export function describeDecision(d) {
 }
 
 const optionOf = (d, option) => {
-  const o = d.options.find((x) => x.id.toLowerCase() === String(option || "").toLowerCase());
+  const o = d.options.find((x) => sameName(x.id, String(option || "")));
   if (!o) throw err(`decision ${d.id} offers ${d.options.map((x) => x.id).join(", ")}, not ${option}`, "BAD_OPTION");
   return o;
 };

@@ -10,6 +10,7 @@ import {
   canSendRequest, confirmRequest, discardRequest, firstLineOf, MAX_IMAGES, paginate, partitionRequests, refreshRequests, requestChips, withEditedImages, withEditedWords, newRequestId, reopenRequest, requestProviders, requestsFeed, retryRequest, clearRequest, reviseRequest, setRequestType, setTypeSuccessMessage, submitRequest, SUBMITTED_PAGE_SIZE, undoRequest,
   type IssueCard, type RequestChip, type RequestImage, type RequestRow,
 } from "../shared/contracts";
+import { sameName } from "../shared/helpers.mjs";
 import { withoutImage } from "./draftImages";
 import { createSlotTimer } from "./timers";
 import { canAttach,ImageTarget, pickImages, readImages, Thumbnails } from "./images";
@@ -83,7 +84,7 @@ export function RequestsProvider(p: {
   const refresh = useRpc(refreshRequests);
   const listProviders = useRpc(requestProviders);
   const [allRows, setRows] = useState<RequestRow[]>([]);
-  const rows = useMemo(() => allRows.filter((r) => r.repo.toLowerCase() === p.repo.toLowerCase()), [allRows, p.repo]);
+  const rows = useMemo(() => allRows.filter((r) => sameName(r.repo, p.repo)), [allRows, p.repo]);
   // `opened` counts compose() calls, so the form reloads the draft even when it is already open (Edit on a failed request).
   const [sheet, setSheet] = useState<{ open: boolean; repo: string | null; opened: number }>({ open: false, repo: null, opened: 0 });
   const sheetOpen = useRef(false);

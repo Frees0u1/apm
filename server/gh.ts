@@ -16,14 +16,26 @@ const cleanEnv = (): NodeJS.ProcessEnv => {
   return env;
 };
 
+type TokenRun = (path: string, args: string[], opts: { env: NodeJS.ProcessEnv }) => Promise<{ stdout: string }>;
+let tokenRun: TokenRun = (path, args, opts) => run(path, args, opts);
+// For tests: replaces the `gh auth token` process. Returns the function that puts the old one back.
+export function useRun(f: TokenRun): () => void {
+  const old = tokenRun;
+  tokenRun = f;
+  return () => { tokenRun = old; };
+}
+export const tokenKeys = (): string[] => [...tokens.keys()];
 const tokens = new Map<string, Promise<string>>();
 // Empty ghUser returns undefined so gh uses its active account.
 function userToken(c: Pick<Settings, "ghUser" | "ghPath">): Promise<string> | undefined {
   if (!c.ghUser) return undefined;
   const key = `${c.ghPath}\0${c.ghUser}`;
+  // A changed account or path leaves the old tokens behind: only the current key stays.
+  for (const k of [...tokens.keys()]) if (k !== key) tokens.delete(k);
   if (!tokens.has(key)) {
-    tokens.set(key, run(c.ghPath, ["auth", "token", "--user", c.ghUser], { env: cleanEnv() }).then((r) => r.stdout.trim()));
-    tokens.get(key)!.catch(() => tokens.delete(key));
+    const p = tokenRun(c.ghPath, ["auth", "token", "--user", c.ghUser], { env: cleanEnv() }).then((r) => r.stdout.trim());
+    tokens.set(key, p);
+    p.catch(() => { if (tokens.get(key) === p) tokens.delete(key); });
   }
   return tokens.get(key);
 }
