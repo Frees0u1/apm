@@ -1,63 +1,91 @@
 // The engine's facts as chips (docs/design.md 9.3 Engine panel, 10.4 booth), from the status the header reads. Pure: no React
 // and no RPC. `engineHeader().line` (panel.ts) stays the accessible text of the same facts.
-import { ago, clock, engineHeader, quotaOut, quotaText, untilText, type EngineStatus, type RuntimeEntry } from "./panel.ts";
+import type { EngineHead } from "./agents-line.ts";
+import { ago, clock, engineHeader, quotaOut, quotaText, untilText, type EngineState, type EngineStatus, type RuntimeEntry } from "./panel.ts";
 
 // One engine fact as a short label. `tone`: `warn` needs action, `danger` is an error, `ok` is good, `muted` is background.
 // The state word is the pill (`ENGINE`), so no chip repeats it, and the supervisor mode is the mode switch's, not a chip.
 export type EngineChipTone = "ok" | "warn" | "danger" | "muted";
 export type EngineChip = { key: string; label: string; icon?: string; tone: EngineChipTone };
 
+const chip = (key: string, label: string, tone: EngineChipTone, icon?: string): EngineChip => ({ key, label, tone, ...(icon ? { icon } : null) });
+const runs = (n: number) => `${n} ${n === 1 ? "run" : "runs"}`;
+
 // The facts of `engineHeader`'s line as chips, plus the holds, the live-updates state and the last tick. `runtime`: the
 // runtime entries (null: not read, no holds chip). `live`: the webhook listener covers the repository (null: not read, no
 // chip; on is the normal case and shows nothing).
 export function engineChips(s: EngineStatus, runtime: readonly RuntimeEntry[] | null, live: boolean | null, now: number): EngineChip[] {
   const { state } = engineHeader(s, now);
-  const p = s.panel;
-  const out: EngineChip[] = [];
-  const add = (key: string, label: string, tone: EngineChipTone, icon?: string) => out.push({ key, label, tone, ...(icon ? { icon } : null) });
-  const runs = (n: number) => `${n} ${n === 1 ? "run" : "runs"}`;
-  const lastTick = p?.health?.lastTick;
-  if (state === "unset") return out;
-  if (state === "error") {
-    const failed = s.host?.error || p?.health?.error || s.error;
-    if (failed) add("error", `Tick failed: ${failed}`, "danger", "AlertCircle");
-    if (lastTick) add("stale", `Stale since ${clock(lastTick, now)}`, "warn", "Clock");
-    else if (!failed) add("stale", "No tick for three intervals", "warn", "Clock");
-    return out;
-  }
+  if (state === "unset") return [];
+  if (state === "error") return errorChips(s, now);
+  const lastTick = s.panel?.health?.lastTick;
+  const holds = (runtime ?? []).filter((e) => e.kind === "hold" && !e.expired).length;
+  return [
+    ...stateChips(state, s, now),
+    ...(holds ? [chip("holds", `${holds} ${holds === 1 ? "hold" : "holds"}`, "warn", "CirclePause")] : []),
+    ...(live === false ? [chip("live", "Live updates off", "warn", "WifiOff")] : []),
+    ...(lastTick ? [chip("tick", `Tick ${ago(lastTick, now)}`, "muted")] : []),
+  ];
+}
+
+// What the booth draws: the live line's chips, else (replay, or a state with no chip) its string facts as muted chips.
+export function boothChips(head: Pick<EngineHead, "facts" | "chips"> | null): EngineChip[] {
+  if (head?.chips?.length) return head.chips;
+  return (head?.facts ?? []).map((label, i) => chip(`fact:${i}`, label, "muted"));
+}
+
+function errorChips(s: EngineStatus, now: number): EngineChip[] {
+  const lastTick = s.panel?.health?.lastTick;
+  const failed = s.host?.error || s.panel?.health?.error || s.error;
+  // A stale panel with no failure and no tick has nothing else to say, so it names the missed ticks.
+  const stale = lastTick ? `Stale since ${clock(lastTick, now)}` : "No tick for three intervals";
+  return [
+    ...(failed ? [chip("error", `Tick failed: ${failed}`, "danger", "AlertCircle")] : []),
+    ...(lastTick || !failed ? [chip("stale", stale, "warn", "Clock")] : []),
+  ];
+}
+
+// The chips that belong to the state itself (its reason, its end, the providers behind it).
+function stateChips(state: EngineState, s: EngineStatus, now: number): EngineChip[] {
   const all = s.pauses.find((e) => !e.provider && !e.expired);
-  if (all && (state === "no-new" || state === "draining" || state === "paused" || state === "stopped")) {
-    if (state === "no-new") add("mode", "Finishing in-flight", "warn", "CirclePause");
-    if (state === "draining") add("left", `${runs(s.counts.runs)} left`, "warn");
-    if (state === "no-new" && s.counts.runs > 0) add("active", `${runs(s.counts.runs)} active`, "muted");
-    add("by", all.by === "maintainer" ? "Maintainer" : `By ${all.by}`, "warn", "User");
-    if (all.hard) add("hard", "Hard off", "warn");
-    if (state === "paused" || state === "stopped") add("since", `Since ${clock(all.at, now)}`, "muted");
-    if (typeof all.until === "string") add("until", `Until ${clock(all.until, now)}`, "warn", "Clock");
-    if (all.reason) add("reason", all.reason, "muted");
-    const stopped = all.stopped?.length ?? 0;
-    if (stopped && state === "stopped") add("stopped", `${stopped} stopped ${stopped === 1 ? "run" : "runs"}`, "muted");
-  } else if (state === "paused") {
-    for (const x of (p?.providers ?? []).filter((y) => y.allowed && y.pause)) add(`provider:${x.name}`, `${x.name} ${untilText(x.pause!.until, now)}`, "warn");
-    const reason = (p?.providers ?? []).find((y) => y.allowed && y.pause)?.pause?.reason;
-    if (reason) add("reason", reason, "muted");
-  } else if (state === "quota") {
-    const outOfQuota = (p?.providers ?? []).filter((x) => x.allowed && quotaOut(x));
-    for (const x of outOfQuota) add(`quota:${x.name}`, quotaText(x), "warn", "Gauge");
-    const resumes = outOfQuota.map((x) => (x.pause && typeof x.pause.until === "string" ? x.pause.until : x.status?.resetsAt)).filter((t): t is string => !!t).sort()[0];
-    if (resumes) add("resumes", `Resumes ${clock(resumes, now)}`, "warn", "Clock");
-  } else if (state === "supervisor-missing") {
-    add("supervisor", supervisorMissingDetail(s), "warn", "UserX");
-  } else {
-    const slow = p?.alerts?.find((a) => a.kind === "slow-tick")?.text;
-    if (slow) add("slow", slow, "warn", "Clock");
-    if ((p?.attention ?? 0) > 0) add("attention", `${p!.attention} need attention`, "warn", "TriangleAlert");
-  }
-  const n = (runtime ?? []).filter((e) => e.kind === "hold" && !e.expired).length;
-  if (n) add("holds", `${n} ${n === 1 ? "hold" : "holds"}`, "warn", "CirclePause");
-  if (live === false) add("live", "Live updates off", "warn", "WifiOff");
-  if (lastTick) add("tick", `Tick ${ago(lastTick, now)}`, "muted");
-  return out;
+  if (all && (state === "no-new" || state === "draining" || state === "paused" || state === "stopped")) return pauseChips(state, s, all, now);
+  if (state === "paused") return providerPauseChips(s, now);
+  if (state === "quota") return quotaChips(s, now);
+  if (state === "supervisor-missing") return [chip("supervisor", supervisorMissingDetail(s), "warn", "UserX")];
+  const slow = s.panel?.alerts?.find((a) => a.kind === "slow-tick")?.text;
+  const attention = s.panel?.attention ?? 0;
+  return [...(slow ? [chip("slow", slow, "warn", "Clock")] : []), ...(attention > 0 ? [chip("attention", `${attention} need attention`, "warn", "TriangleAlert")] : [])];
+}
+
+// An engine-wide pause: who, since when, until when, why.
+function pauseChips(state: EngineState, s: EngineStatus, all: EngineStatus["pauses"][number], now: number): EngineChip[] {
+  const off = state === "paused" || state === "stopped";
+  const stopped = all.stopped?.length ?? 0;
+  return [
+    ...(state === "no-new" ? [chip("mode", "Finishing in-flight", "warn", "CirclePause")] : []),
+    ...(state === "draining" ? [chip("left", `${runs(s.counts.runs)} left`, "warn")] : []),
+    ...(state === "no-new" && s.counts.runs > 0 ? [chip("active", `${runs(s.counts.runs)} active`, "muted")] : []),
+    chip("by", all.by === "maintainer" ? "Maintainer" : `By ${all.by}`, "warn", "User"),
+    ...(all.hard ? [chip("hard", "Hard off", "warn")] : []),
+    ...(off ? [chip("since", `Since ${clock(all.at, now)}`, "muted")] : []),
+    ...(typeof all.until === "string" ? [chip("until", `Until ${clock(all.until, now)}`, "warn", "Clock")] : []),
+    ...(all.reason ? [chip("reason", all.reason, "muted")] : []),
+    ...(stopped && state === "stopped" ? [chip("stopped", `${stopped} stopped ${stopped === 1 ? "run" : "runs"}`, "muted")] : []),
+  ];
+}
+
+// Every allowed provider paused by someone: each provider with its end, then the first reason.
+function providerPauseChips(s: EngineStatus, now: number): EngineChip[] {
+  const paused = (s.panel?.providers ?? []).filter((x) => x.allowed && x.pause);
+  const reason = paused[0]?.pause?.reason;
+  return [...paused.map((x) => chip(`provider:${x.name}`, `${x.name} ${untilText(x.pause!.until, now)}`, "warn")), ...(reason ? [chip("reason", reason, "muted")] : [])];
+}
+
+// Every allowed provider out for quota: each provider's usage, then the earliest resume time.
+function quotaChips(s: EngineStatus, now: number): EngineChip[] {
+  const out = (s.panel?.providers ?? []).filter((x) => x.allowed && quotaOut(x));
+  const resumes = out.map((x) => (x.pause && typeof x.pause.until === "string" ? x.pause.until : x.status?.resetsAt)).filter((t): t is string => !!t).sort()[0];
+  return [...out.map((x) => chip(`quota:${x.name}`, quotaText(x), "warn", "Gauge")), ...(resumes ? [chip("resumes", `Resumes ${clock(resumes, now)}`, "warn", "Clock")] : [])];
 }
 
 // The detail of the missing-supervisor state, as `engineHeader` words it.

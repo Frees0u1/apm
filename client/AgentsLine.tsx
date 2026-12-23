@@ -9,7 +9,7 @@ import { Icon, ScrollView, type ToastApi } from "@getpaseo/plugin/client/ui";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Animated, Easing, PanResponder, Platform, Text, View } from "react-native";
 import { AGENT_COLORS, agentWho, ROLE_ICON, stateWord, visibleAgents, type CardAgent } from "../shared/agents";
-import type { EngineChip, RunRow, RuntimeEntry } from "../shared/contracts";
+import { boothChips, type RunRow, type RuntimeEntry } from "../shared/contracts";
 import { EngineChips } from "./EngineChips";
 import type { Act } from "./act";
 import { AgentProfile, Face, providerRadius, VendorMark } from "./Agents";
@@ -222,8 +222,7 @@ function Booth({ head, repo, supervisor, profile, onProfile, openAgent, onRobot,
   const tone: Tone = error ? "danger" : head?.tone ?? "muted";
   const word = error ? "No records" : loading ? "Loading" : head?.word ?? "Idle";
   const facts = head?.facts.join(" · ") ?? "";
-  // The live line carries chips; a replayed line carries string facts, which show as muted chips.
-  const chips: EngineChip[] = head?.chips?.length ? head.chips : (head?.facts ?? []).map((label, i) => ({ key: `fact:${i}`, label, tone: "muted" as const }));
+  const chips = boothChips(head);
   return (
     <View accessibilityLabel={`Engine, ${word}${facts ? `, ${facts}` : ""}`} style={{ marginHorizontal: space[4], marginBottom: space[2], paddingVertical: compact ? space[1] : space[2], paddingHorizontal: space[3], borderRadius: radius.card, backgroundColor: F.panel, borderWidth: 1, borderColor: F.edge,
       flexDirection: "row", alignItems: "center", gap: space[3] }}>
