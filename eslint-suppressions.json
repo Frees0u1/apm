@@ -247,11 +247,6 @@
       "count": 2
     }
   },
-  "client/panel-kit.tsx": {
-    "no-nested-ternary": {
-      "count": 2
-    }
-  },
   "client/run-ui.tsx": {
     "no-nested-ternary": {
       "count": 3
