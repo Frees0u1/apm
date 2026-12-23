@@ -32,7 +32,7 @@ export function denialMessage(by, ask, tail, { supervisor = false, reason = null
   return `${base} It needed the capability \`${m[1]}\`.${pattern} Name this capability in your report and do not send a similar request.`;
 }
 
-export function validateQuestionAnswers(ask, answers) {
+function validateQuestionAnswers(ask, answers) {
   if (!answers || typeof answers !== "object" || Array.isArray(answers)) throw invalid("native questions require a structured answers object");
   const cleaned = {};
   for (const [k, v] of Object.entries(answers)) {
@@ -48,7 +48,7 @@ export function validateQuestionAnswers(ask, answers) {
   return cleaned;
 }
 
-export function buildQuestionResponse(ask, answers) {
+function buildQuestionResponse(ask, answers) {
   const originalInput = ask?.question?.input && typeof ask.question.input === "object" && !Array.isArray(ask.question.input)
     ? ask.question.input
     : {};

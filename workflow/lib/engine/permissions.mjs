@@ -31,7 +31,7 @@ import { enqueue, permissionKey } from "./signals.mjs";
 import { brokerTarget } from "./broker-target.mjs";
 import { answerTarget, checkAnswer } from "./answer-target.mjs";
 
-export { buildQuestionResponse, denialMessage, isQuestionAsk, validateQuestionAnswers } from "./answer-target.mjs";
+export { denialMessage, isQuestionAsk } from "./answer-target.mjs";
 
 
 const defaultBranches = new Map();
@@ -432,7 +432,7 @@ export async function brokerRequests(engine, r, agent, backend) {
 
 // Synthetic run id used when surfacing/answering a pending permission on a bound implementer whose run record is missing
 // or non-live: prefers the binding's recorded run id so CLI/board targets match real run ids when present.
-export const bindingRunId = (b) => b?.turn?.run ?? b?.agent?.run ?? `binding:${b.issue}`;
+const bindingRunId = (b) => b?.turn?.run ?? b?.agent?.run ?? `binding:${b.issue}`;
 
 const pendingIds = (permissions) => Object.entries(permissions || {}).filter(([, v]) => v === "pending").map(([id]) => id);
 
