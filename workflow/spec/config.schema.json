@@ -257,6 +257,11 @@
           "type": "integer",
           "minimum": 1,
           "default": 10
+        },
+        "reloadStalledPlugin": {
+          "type": "boolean",
+          "description": "the report job reloads the APM plugin (`paseo plugin reload apm`) once when the engine has not ticked for 10 minutes; false leaves the reload to the maintainer",
+          "default": true
         }
       },
       "x-apm-scope": "policy"
