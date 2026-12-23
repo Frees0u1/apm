@@ -25,7 +25,7 @@
       "count": 4
     },
     "no-nested-ternary": {
-      "count": 9
+      "count": 8
     }
   },
   "client/AgentsTab.tsx": {
@@ -1453,9 +1453,6 @@
     "complexity": {
       "count": 4
     },
-    "max-depth": {
-      "count": 1
-    },
     "no-nested-ternary": {
       "count": 2
     }
@@ -1543,9 +1540,6 @@
   "workflow/lib/shell-loop.mjs": {
     "complexity": {
       "count": 4
-    },
-    "max-depth": {
-      "count": 1
     },
     "no-nested-ternary": {
       "count": 6

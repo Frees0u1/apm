@@ -17,7 +17,7 @@ import { readKept, safeToRemove } from "./engine/cleanup.mjs";
 import { listRuns } from "./engine/runs.mjs";
 import { fileKey } from "./engine/store.mjs";
 import { readSnapshot, snapshotAge } from "./engine/snapshot.mjs";
-import { isInside } from "./paths.mjs";
+import { isInside, realPath } from "./paths.mjs";
 import { issueFromBranch } from "./protocol.mjs";
 import { repoSlug } from "./state.mjs";
 
@@ -44,14 +44,7 @@ function listing(run, args, keys) {
 // The real path, also for a path that is gone: its nearest existing parent is resolved (macOS /var -> /private/var).
 // The Paseo CLI prints folders under the home as `~/...`.
 const expand = (p) => (p === "~" || p.startsWith("~/") ? path.join(os.homedir(), p.slice(1)) : p);
-const real = (p) => {
-  const abs = path.resolve(expand(p));
-  try {
-    return fs.realpathSync(abs);
-  } catch {
-    return abs === path.dirname(abs) ? abs : path.join(real(path.dirname(abs)), path.basename(abs));
-  }
-};
+const real = (p) => realPath(expand(p));
 const dirOf = (o) => {
   const d = o?.workspaceDirectory ?? o?.directory ?? o?.path ?? o?.cwd ?? o?.rootPath ?? o?.root ?? null;
   return d && expand(d);
