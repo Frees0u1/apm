@@ -139,6 +139,8 @@ export function createLineReader(deps: LineDeps) {
   return {
     // The identity of the projection file now; the push compares it with the last one it saw.
     identityOf,
+    // A repository left the settings: its served projection goes.
+    forgetRepo: (repo: string) => { entries.delete(repo); },
     // The identity of the projection file the last read served (undefined before the first read of the repository).
     servedIdentity: (repo: string) => entries.get(repo)?.projection,
     lineAt: (repo: string, at: string) => serve(repo, (s) => lineAt(s, at), ["engine", "line", "--at", at]),

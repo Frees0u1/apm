@@ -14,12 +14,13 @@ import {
 import * as board from "./server/board";
 import { readLegacy, readSettings, useStore } from "./server/config";
 import { cachedLogin, checkRepo, gh, listAccounts, whoami as ghWhoami } from "./server/gh";
-import { readWorkflows, repoWorkflow } from "./server/workflow";
-import { clearFormatCache, repoFormats as formatsOf } from "./server/formats";
+import { forgetWorkflow, readWorkflows, repoWorkflow } from "./server/workflow";
+import { clearFormatCache, forgetFormats, repoFormats as formatsOf } from "./server/formats";
+import { forgetRemoved } from "./server/forget-repo";
 import { loadImages, saveImages } from "./server/images";
 import { createIntake } from "./server/intake";
 import { createDiscussion } from "./server/discussion";
-import { boardStateFingerprint, repoAgents, repoSnapshot } from "./server/agents";
+import { boardStateFingerprint, forgetRepo as forgetAgents, repoAgents, repoSnapshot } from "./server/agents";
 import { createBoardHooks } from "./server/board-hooks";
 import { ignore } from "./shared/ignore.mjs";
 import { remoteRepo } from "./server/logic";
@@ -253,6 +254,24 @@ export default function contribute(server: PluginServerContext) {
     brokerNow: (repo) => engines.brokerNow(repo),
   });
   onEngineTick = hooks.onTick;
+  // A repository removed from the settings leaves no key in any per-repo map. The last list is kept here; one change at a time.
+  let knownRepos: Promise<string[]> = readSettings().then((s) => s.repos, (e: Error) => {
+    console.warn(`forget removed repos: ${e.message}`);
+    return [];
+  });
+  const forgetters = [apm.forgetRepo, forgetAgents, forgetWorkflow, forgetFormats, intake.forgetRepo, hooks.forgetRepo];
+  const stopForget = settingsStore.subscribe(() => {
+    knownRepos = knownRepos.then(async (prev) => {
+      try {
+        const next = (await readSettings()).repos;
+        forgetRemoved(prev, next, forgetters);
+        return next;
+      } catch (e) {
+        console.warn(`forget removed repos: ${(e as Error).message}`);
+        return prev;
+      }
+    });
+  });
   const watchPart = (part: Part) => ({ repo }: { repo: string }, { push, signal }: { push(e: unknown): Promise<void>; signal: AbortSignal }) => {
     void apm.watch(repo, part, push, signal).catch((e) => console.warn(`apm ${part} ${repo}: ${(e as Error).message}`));
   };
@@ -495,6 +514,7 @@ export default function contribute(server: PluginServerContext) {
     stopClose();
     stopPermission();
     void stopWarm();
+    void stopForget();
     worker.stop();
     watchers.clear();
     notices.clear();
