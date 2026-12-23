@@ -6,7 +6,7 @@ import { Text, View } from "react-native";
 import { configGet, notifyLog, profileSave, type NotifyLogEntry } from "../shared/contracts";
 import { age } from "./format";
 import { Banner, Btn, InlineError, msg, Press, Segmented, SettingGroup, SettingRow, Skeleton, useUi } from "./kit";
-import { CHANNELS, channelChange, channelOf, hasModeRule, historyPane, NOTIFY_ROWS, shownChannel, type NotifyChannel } from "./notifications";
+import { CHANNELS, channelOf, hasModeRule, historyPane, NOTIFY_ROWS, rowStep, shownChannel, writeRequest, type NotifyChannel, type RowEvent, type RowState } from "./notifications";
 import { optical, radius, space, type } from "./tokens";
 
 const CONFIG_KEY = (repo: string) => ["apm", "config", repo];
@@ -25,23 +25,29 @@ export function NotificationsView({ repo, onBack, onShowIssue }: { repo: string;
   const view = config.data;
   const qc = useQueryClient();
   const save = useRpc(profileSave);
-  const [pending, setPending] = useState<Record<string, NotifyChannel | undefined>>({});
-  const [errors, setErrors] = useState<Record<string, string | undefined>>({});
-  const [retry, setRetry] = useState<Record<string, NotifyChannel | undefined>>({});
-  // One event's channel to the active profile. A refusal clears the pending value (the row shows the read channel again) and keeps the value for Retry.
-  const write = async (id: string, channel: NotifyChannel) => {
-    if (!view?.profile || pending[id]) return;
-    setPending((p) => ({ ...p, [id]: channel }));
-    setErrors((e) => ({ ...e, [id]: undefined }));
+  const [rows, setRows] = useState<Record<string, RowState | undefined>>({});
+  const step = (id: string, e: RowEvent) => setRows((r) => ({ ...r, [id]: rowStep(r[id] ?? {}, e) }));
+  // Read the settings again after a write. A failed read keeps the saved channel on the row, with a note and a Retry that reads again.
+  const reread = async (id: string) => {
     try {
-      await save({ repo, name: view.profile, changes: channelChange(id, channel) });
-      await qc.invalidateQueries({ queryKey: CONFIG_KEY(repo) });
-    } catch (e) {
-      setErrors((x) => ({ ...x, [id]: msg(e) }));
-      setRetry((r) => ({ ...r, [id]: channel }));
-    } finally {
-      setPending((p) => ({ ...p, [id]: undefined }));
+      await qc.refetchQueries({ queryKey: CONFIG_KEY(repo) }, { throwOnError: true });
+      step(id, { type: "done" });
+    } catch {
+      step(id, { type: "unread" });
     }
+  };
+  // One event's channel to the active profile. A refusal shows the read channel again and keeps the value for Retry.
+  const write = async (id: string, channel: NotifyChannel) => {
+    const changes = view?.profile ? writeRequest(view.profile, id, channelOf(view.config, id), rows[id], channel) : null;
+    if (!view?.profile || !changes) return;
+    step(id, { type: "start", channel });
+    try {
+      await save({ repo, name: view.profile, changes });
+    } catch (e) {
+      step(id, { type: "refused", error: msg(e) });
+      return;
+    }
+    await reread(id);
   };
   const muted = { fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted } as const;
   return (
@@ -58,18 +64,19 @@ export function NotificationsView({ repo, onBack, onShowIssue }: { repo: string;
               : [
                 !view.profile ? <View key="no-profile" style={{ padding: space[3] }}><Text style={muted}>No active profile: pick one in Settings to change a channel.</Text></View> : null,
                 ...NOTIFY_ROWS.map((row) => {
-                const err = errors[row.id];
+                const s = rows[row.id];
                 const note = (
                   <>
                     {hasModeRule(view.config, row.id) ? <Text style={muted}>A mode rule can win over this</Text> : null}
-                    {err ? <InlineError text={`Couldn't save ${row.id}: ${err}`} onRetry={() => void write(row.id, retry[row.id]!)} retryLabel={`Retry ${row.id}`} /> : null}
+                    {s?.error && s.retry ? <InlineError text={`Couldn't save ${row.id}: ${s.error}`} onRetry={() => void write(row.id, s.retry!)} retryLabel={`Retry ${row.id}`} /> : null}
+                    {s?.saved ? <InlineError text={`Saved ${row.id}, but couldn't read the settings again.`} onRetry={() => void reread(row.id)} retryLabel={`Read settings again for ${row.id}`} /> : null}
                   </>
                 );
                 return (
                   <SettingRow key={row.id} label={row.id} inline mono wrapLabel note={note}>
-                    <View style={{ width: compact ? 168 : 216, opacity: pending[row.id] ? 0.6 : 1 }} pointerEvents={view.profile && !pending[row.id] ? "auto" : "none"}>
-                      <Segmented options={CHANNELS} a11y={`Channel of ${row.id}`}
-                        value={shownChannel(channelOf(view.config, row.id), pending[row.id])} onChange={(ch) => void write(row.id, ch)} />
+                    <View style={{ width: compact ? 168 : 216, opacity: s?.pending ? 0.6 : 1 }}>
+                      <Segmented options={CHANNELS} a11y={`Channel of ${row.id}`} disabled={!view.profile || !!s?.pending}
+                        value={shownChannel(channelOf(view.config, row.id), s)} onChange={(ch) => void write(row.id, ch)} />
                     </View>
                   </SettingRow>
                 );

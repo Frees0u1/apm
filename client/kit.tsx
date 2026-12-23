@@ -287,7 +287,7 @@ export function Chip(p: { label: string; dot?: string; check?: boolean; count?: 
 export const Pill = Chip;
 
 // One choice of a few, side by side. The indicator slides to the chosen segment on `snap`. Segments are equal width.
-export function Segmented<T extends string>(p: { options: { value: T; label: string }[]; value: T; onChange(value: T): void; a11y: string }) {
+export function Segmented<T extends string>(p: { options: { value: T; label: string }[]; value: T; onChange(value: T): void; a11y: string; disabled?: boolean }) {
   const { c, touch, reduceMotion } = useUi();
   const [width, setWidth] = useState(0);
   const index = Math.max(0, p.options.findIndex((o) => o.value === p.value));
@@ -305,7 +305,7 @@ export function Segmented<T extends string>(p: { options: { value: T; label: str
       style={{ flexDirection: "row", padding: optical, borderRadius: radius.control, backgroundColor: c.surface2 }}>
       <Animated.View pointerEvents="none" style={{ position: "absolute", top: 2, bottom: 2, left: 2, width: seg, borderRadius: radius.control - optical, backgroundColor: c.surface0, transform: [{ translateX: x }] }} />
       {p.options.map((o) => (
-        <Press key={o.value} accessibilityRole="tab" accessibilityLabel={o.label} accessibilityState={{ selected: o.value === p.value }} hover={false} hitSlop={touch ? { top: 8, bottom: 8 } : undefined}
+        <Press key={o.value} accessibilityRole="tab" accessibilityLabel={o.label} accessibilityState={{ selected: o.value === p.value }} disabled={p.disabled} hover={false} hitSlop={touch ? { top: 8, bottom: 8 } : undefined}
           onPress={() => p.onChange(o.value)} style={{ flex: 1, minHeight: 28, alignItems: "center", justifyContent: "center", borderRadius: radius.control - optical }}>
           <Text style={{ fontSize: type.body.fontSize, fontWeight: "500", color: o.value === p.value ? c.foreground : c.foregroundMuted }}>{o.label}</Text>
         </Press>

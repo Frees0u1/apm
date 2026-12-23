@@ -21,8 +21,27 @@ export const channelKey = (id: string): string => joinKey(["notifications", "eve
 // The `changes` of one profile save: only the channel of one event; a per-mode rule of the event stays as it is.
 export const channelChange = (id: string, channel: NotifyChannel): Record<string, NotifyChannel> => ({ [channelKey(id)]: channel });
 
-// The channel a row shows: the one being written, else the one read. A refused write clears the pending value, so the row falls back to the read one.
-export const shownChannel = (read: NotifyChannel, pending: NotifyChannel | undefined): NotifyChannel => pending ?? read;
+// The write state of one event row. `pending`: the channel being written. `saved`: written, but the settings read after it failed.
+// `error` and `retry`: the write was refused, and the channel Retry sends again.
+export type RowState = { pending?: NotifyChannel; saved?: NotifyChannel; error?: string; retry?: NotifyChannel };
+export type RowEvent = { type: "start"; channel: NotifyChannel } | { type: "refused"; error: string } | { type: "unread" } | { type: "done" };
+
+// The next state of a row. Each end of a write (refused, unread, done) clears `pending`, so a refused write shows the read channel again.
+export function rowStep(s: RowState, e: RowEvent): RowState {
+  switch (e.type) {
+    case "start": return { pending: e.channel };
+    case "refused": return { error: e.error, retry: s.pending };
+    case "unread": return { saved: s.pending };
+    case "done": return {};
+  }
+}
+
+// The channel a row shows: the one being written, else the one saved but not yet read back, else the one read.
+export const shownChannel = (read: NotifyChannel, s: RowState | undefined): NotifyChannel => s?.pending ?? s?.saved ?? read;
+
+// The `changes` to save for a pick, or null when nothing must be sent: no active profile, a write already running, or the channel the row already shows.
+export const writeRequest = (profile: string | null | undefined, id: string, read: NotifyChannel, s: RowState | undefined, channel: NotifyChannel): Record<string, NotifyChannel> | null =>
+  !profile || s?.pending || channel === shownChannel(read, s) ? null : channelChange(id, channel);
 
 // What the History group draws. The read error replaces the list only when no entries were read: a failed background
 // refetch keeps the entries that are already on screen (the query holds the old data beside the error).

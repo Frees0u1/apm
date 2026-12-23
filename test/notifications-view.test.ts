@@ -4,7 +4,7 @@ import test from "node:test";
 import { NOTIFY_EVENT_IDS } from "../shared/notify-events.mjs";
 import { changeErrors } from "../shared/panel.ts";
 import { splitKey } from "../shared/config-schema.mjs";
-import { channelChange, channelKey, channelOf, hasModeRule, historyPane, NOTIFY_ROWS, shownChannel } from "../client/notifications.ts";
+import { channelChange, channelKey, channelOf, hasModeRule, historyPane, NOTIFY_ROWS, rowStep, shownChannel, writeRequest } from "../client/notifications.ts";
 
 test("NOTIFY_ROWS: one row for every catalog event", () => {
   assert.deepEqual(NOTIFY_ROWS.map((r) => r.id), NOTIFY_EVENT_IDS);
@@ -35,9 +35,32 @@ test("channelChange: the board save check accepts the key of every event and eac
   assert.notDeepEqual(changeErrors(channelKey("pr.ready"), "loud"), []);
 });
 
-test("shownChannel: the pending value while a write runs, the read value after a refusal", () => {
-  assert.equal(shownChannel("push", "off"), "off");
-  assert.equal(shownChannel("push", undefined), "push");
+test("rowStep: a refusal shows the read channel again and keeps the value for Retry; a new write clears the error", () => {
+  let s = rowStep({}, { type: "start", channel: "off" });
+  assert.equal(shownChannel("push", s), "off");
+  s = rowStep(s, { type: "refused", error: "locked" });
+  assert.equal(shownChannel("push", s), "push");
+  assert.deepEqual(s, { error: "locked", retry: "off" });
+  assert.deepEqual(writeRequest("p", "pr.ready", "push", s, s.retry!), channelChange("pr.ready", "off"));
+  s = rowStep(s, { type: "start", channel: "off" });
+  assert.deepEqual(s, { pending: "off" });
+  assert.deepEqual(rowStep(s, { type: "done" }), {});
+});
+
+test("rowStep: a saved channel stays on the row when the settings read after it fails", () => {
+  const s = rowStep(rowStep({}, { type: "start", channel: "inbox" }), { type: "unread" });
+  assert.deepEqual(s, { saved: "inbox" });
+  assert.equal(shownChannel("push", s), "inbox");
+  assert.equal(shownChannel("push", rowStep(s, { type: "done" })), "push");
+});
+
+test("writeRequest: nothing is sent with no profile, while a write runs, or for the channel the row shows", () => {
+  assert.equal(writeRequest(null, "pr.ready", "push", undefined, "off"), null);
+  assert.equal(writeRequest(undefined, "pr.ready", "push", undefined, "off"), null);
+  assert.equal(writeRequest("p", "pr.ready", "push", { pending: "inbox" }, "off"), null);
+  assert.equal(writeRequest("p", "pr.ready", "inbox", undefined, "inbox"), null);
+  assert.equal(writeRequest("p", "pr.ready", "push", { saved: "inbox" }, "inbox"), null);
+  assert.deepEqual(writeRequest("p", "pr.ready", "push", undefined, "inbox"), { 'notifications.events["pr.ready"].channel': "inbox" });
 });
 
 test("historyPane: a failed refetch keeps the entries on screen; the error shows only when nothing was read", () => {
