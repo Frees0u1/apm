@@ -62,12 +62,12 @@ const readOnlyPrograms = (cmd) => {
   return !!tree && simples(tree).every((s) => (!s.hasSubstitution || s.subsReadable) && (!s.words.length || LIST_PROGRAMS.has(s.words[0])) && s.subs.every((sub) => readOnlyPrograms(sub.text)));
 };
 // A `until`/`while` loop is read only as a wait: its condition and body are read-only programs (as LIST_PROGRAMS, plus
-// `grep`, `sleep N`, and a `[ … ]` / `test …` condition) with no substitution, redirect or leading assignment, so
+// `grep`, `sleep N`, and a `[ … ]` / `test …` condition) with no substitution, redirect (but `2>/dev/null`) or leading assignment, so
 // repeating them runs nothing new. The broker judges each emitted `[`/`test` itself: its file operand must be readable.
 const WAIT_PROGRAMS = new Set([...LIST_PROGRAMS, "grep", "sleep", "[", "test"]);
 const waitOnly = (cmd) => {
   const tree = parseCommand(cmd);
-  return !!tree && simples(tree).every((s) => s.words.length && !s.hasSubstitution && !s.redirects.length && !s.env.length && WAIT_PROGRAMS.has(s.words[0]) && (s.words[0] !== "sleep" || (s.words.length === 2 && /^\d+$/.test(s.words[1]))) && (s.words[0] !== "[" || s.words.at(-1) === "]"));
+  return !!tree && simples(tree).every((s) => s.words.length && !s.hasSubstitution && s.redirects.every((r) => r.op === "2>" && r.target === "/dev/null") && !s.env.length && WAIT_PROGRAMS.has(s.words[0]) && (s.words[0] !== "sleep" || (s.words.length === 2 && /^\d+$/.test(s.words[1]))) && (s.words[0] !== "[" || s.words.at(-1) === "]"));
 };
 // The references to `$NAME` in a command: { at, quoted, whole }. `whole`: a word of its own, not glued to other text
 // (`../$f/x` would make the written-out path `<dir>/ls-item` normalize somewhere the shell does not go).
