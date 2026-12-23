@@ -1,18 +1,16 @@
 // Agent avatars on PR and issue cards (docs/design.md 2.6): who works or worked on a card, as the engine's run registry and Paseo see it.
 // Pure, so the server (ledger), the client (Paseo snapshots) and the tests share one definition.
 import { sameName } from "./helpers.mjs";
+import { providerOf } from "./provider-of.mjs";
 
-export const AGENT_ROLES =["planner", "implementer", "reviewer", "verifier", "setup"] as const;
+export const AGENT_ROLES = ["planner", "implementer", "reviewer", "verifier", "setup"] as const;
 export type AgentRole = (typeof AGENT_ROLES)[number];
 export const isAgentRole = (s: string): s is AgentRole => (AGENT_ROLES as readonly string[]).includes(s);
 
 export const AGENT_PROVIDERS = ["claude", "codex", "agy", "codebuddy", "opencode", "muse"] as const;
 export type AgentProvider = (typeof AGENT_PROVIDERS)[number] | "other";
 // A pool name is cut at the colon (agy:gemini is agy); anything else is "other", which draws the neutral avatar.
-export const providerOf = (p: string | null | undefined): AgentProvider => {
-  const base = String(p ?? "").split(":")[0].trim().toLowerCase();
-  return (AGENT_PROVIDERS as readonly string[]).includes(base) ? (base as AgentProvider) : "other";
-};
+export { providerOf };
 
 // One family per provider (its hue), one shade per role. Every shade is >= 3.1:1 against surface1 in both bundled
 // themes (`#fafafa`, `#1E2120`); white features on it are >= 3.5:1. Identity data like label colors: a deliberate

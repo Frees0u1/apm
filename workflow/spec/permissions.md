@@ -183,6 +183,7 @@ A pending request marks the run `waiting` with `waitReason: "permission"` and qu
 | `paseo.version` | the Paseo CLI is older than `requirements.paseo` in `paseo-plugin.json` (a warning when it is not callable) |
 | `hooks.paths` | a hook command in the Claude Code or CodeBuddy settings (user or repository) names a file that does not exist |
 | `policies` | a role's policy does not compile for a participating provider; compiled against a sample Paseo worktree (`~/.paseo/worktrees/x/agent-issue-0`) and a sample local one (`<worktreeDir>/issue-0`), so a deny rule covering either fails |
+| `host.dns` | this process cannot resolve `api.github.com`, so no GitHub call can work. On macOS a Paseo daemon that survived a restart of the login session has no name resolution: the fix is to start Paseo again from the current login session. Not run with `--offline` |
 | `github.quota` | the GitHub GraphQL budget is low, or the engine backs off after a rate limit (warning) |
 | `orphans` | an agent or worktree that APM made has no owner (warning; fix: `apm-flow cleanup --orphans`) |
 | `engine` | `engine.json` is stale (Paseo does not restart a crashed plugin); a warning when the engine never ticked, and a warning when the last tick took longer than `engine.slowTickSeconds` |
