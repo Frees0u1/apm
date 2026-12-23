@@ -334,7 +334,7 @@ export function applyDecision(engine, d, { authorized, now = engine.now() }) {
   }
   // A quota wait's hand-off: a maintainer's answer is carried out by the quota-waits step (quota-waits.mjs); any other is reopened.
   if (d.kind === "quota-handoff") return authorized ? [] : reject();
-  // A repeated-denial rule gap: `allow` writes a safe grant, `ignore` suppresses reopening for the window.
+  // A repeated-denial rule gap: `allow` writes a safe grant, `ignore` stops new cards for its key (rule-gaps.mjs).
   if (d.kind === "rule-gap") {
     if (!authorized) return reject();
     if (opt === "ignore") return done("ignore");
