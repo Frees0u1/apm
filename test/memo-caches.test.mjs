@@ -70,6 +70,15 @@ test("byDir: a state that holds a lock or an open run-cache scope is not evicted
   assert.equal(stateOf(dir), s);
 });
 
+test("byDir: a state built with options is never evicted, by the sweep or by the cap", (t) => {
+  const root = tmp(t);
+  const missing = path.join(root, "not-made-yet");
+  const engineState = stateOf(missing, { now: () => 1 });
+  const dirs = mkdirs(root, 300);
+  for (const d of dirs) stateOf(d);
+  assert.equal(stateOf(missing), engineState);
+});
+
 test("folded: the entry of a removed archive file leaves", (t) => {
   const dir = tmp(t);
   const line = `${JSON.stringify({ at: new Date().toISOString(), kind: "x" })}\n`;

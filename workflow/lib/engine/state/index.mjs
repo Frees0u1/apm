@@ -14,9 +14,12 @@ export { memoryState } from "./memory.mjs";
 // is re-entrant only within one object, so two objects on one directory would block each other. With options (the
 // engine's store and clock) a new state is built and replaces the cached one.
 // The cache is bounded: a new directory first drops the states of directories that are gone, and the cap drops the
-// oldest. A state that is busy (a lock held or a run-cache scope open) is never dropped.
+// oldest. A state is never dropped while it is busy (a lock held or a run-cache scope open) or pinned (built with options:
+// the engine holds it as `engine.state` and later string calls expect that same object).
 const BY_DIR_MAX = 256;
-const byDir = new MemoMap(BY_DIR_MAX, { keep: (_dir, s) => s.busy?.() });
+const pinned = new WeakSet();
+const inUse = (s) => pinned.has(s) || s.busy?.();
+const byDir = new MemoMap(BY_DIR_MAX, { keep: (_dir, s) => inUse(s) });
 export function stateOf(dirOrState, opts = null) {
   if (typeof dirOrState !== "string") {
     dirOrState?.checkVersion?.();
@@ -26,8 +29,9 @@ export function stateOf(dirOrState, opts = null) {
   if (opts?.maxVersion != null && opts.maxVersion !== STATE_VERSION) return filesState(dirOrState, opts);
   let state = opts ? null : byDir.get(dirOrState);
   if (!state) {
-    byDir.sweep((dir, s) => dir !== dirOrState && !fs.existsSync(dir) && !s.busy?.());
+    byDir.sweep((dir, s) => dir !== dirOrState && !fs.existsSync(dir) && !inUse(s));
     byDir.set(dirOrState, (state = filesState(dirOrState, opts ?? {})));
+    if (opts) pinned.add(state);
   }
   return state;
 }
