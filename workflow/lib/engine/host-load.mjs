@@ -11,7 +11,7 @@ import os from "node:os";
 import { ignore } from "../../../shared/ignore.mjs";
 import { engineState } from "./state/index.mjs";
 
-export const HOST_REASON = "host:";
+const HOST_REASON = "host:";
 const PRESSURE = { warn: 2, critical: 4 };
 const PRESSURE_NAME = { 1: "normal", 2: "warn", 4: "critical" };
 // The load must fall to this share of its limit before the pause lifts, so a load at the limit does not flap.
