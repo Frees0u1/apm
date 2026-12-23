@@ -1,4 +1,4 @@
-// Transient UI state (#1633): dialogs drop their form state when they close or switch target, timers stop on replacement or
+// Transient UI state: dialogs drop their form state when they close or switch target, timers stop on replacement or
 // unmount, destructive confirmations are scoped per repository, and late async answers write nothing. The logic that can run
 // in node is tested directly; the dialogs are React components, so their structure is checked in the source.
 import assert from "node:assert/strict";
@@ -48,14 +48,15 @@ test("keyed timers: a repeat start is ignored and clearAll stops every pending t
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const timers = createKeyedTimers();
   const fired: string[] = [];
-  assert.equal(timers.start("a", 100, () => void fired.push("a")), true);
-  assert.equal(timers.start("a", 100, () => void fired.push("a2")), false, "a second remove press while it fades does nothing");
-  timers.start("b", 100, () => void fired.push("b"));
+  const note = (s: string) => void fired.push(s);
+  assert.equal(timers.start("a", 100, () => note("a")), true);
+  assert.equal(timers.start("a", 100, () => note("a2")), false, "a second remove press while it fades does nothing");
+  timers.start("b", 100, () => note("b"));
   timers.clearAll();
   t.mock.timers.tick(500);
   assert.deepEqual(fired, [], "no remove fires after unmount");
   assert.equal(timers.size(), 0);
-  timers.start("c", 100, () => void fired.push("c"));
+  timers.start("c", 100, () => note("c"));
   t.mock.timers.tick(100);
   assert.deepEqual(fired, ["c"]);
   assert.equal(timers.size(), 0, "a fired timer leaves the map");
@@ -65,14 +66,15 @@ test("slot timer: a new timer replaces the old one, so request A never clears re
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const slot = createSlotTimer();
   const fired: string[] = [];
-  slot.set(1000, () => void fired.push("A"));
+  const note = (s: string) => void fired.push(s);
+  slot.set(1000, () => note("A"));
   t.mock.timers.tick(600);
-  slot.set(1000, () => void fired.push("B"));
+  slot.set(1000, () => note("B"));
   t.mock.timers.tick(600);
   assert.deepEqual(fired, [], "A's timer did not fire at its old deadline");
   t.mock.timers.tick(400);
   assert.deepEqual(fired, ["B"]);
-  slot.set(1000, () => void fired.push("C"));
+  slot.set(1000, () => note("C"));
   slot.clear();
   t.mock.timers.tick(2000);
   assert.deepEqual(fired, ["B"], "clear on unmount stops the pending timer");
@@ -130,7 +132,7 @@ test("runs tracker: a deep-link answer after dispose writes nothing and consumes
 test("hooks read current RPC callers and open rows from effects", () => {
   const paging = src("useRunsPaging.ts");
   assert.match(paging, /useLayoutEffect\(\(\) => \{ rpc\.page = page;/, "the tracker reads the newest RPC callers");
-  assert.doesNotMatch(paging, /\n  if \(pending && wanted\)/, "onRow is never called while rendering");
+  assert.doesNotMatch(paging, /\n {2}if \(pending && wanted\)/, "onRow is never called while rendering");
   assert.match(src("motion.ts"), /useEffect\(\(\) => \(\) => \{ stopRef\.current\?\.\(\); \}, \[\]\)/, "useFlowScroll stops its spring on unmount");
   assert.match(src("TaskBoard.tsx"), /useEffect\(\(\) => \{ if \(!mutPendingRef\.current\) resetMut\(\); \}, \[forKey, closed, resetMut\]\)/, "BlockedSheet drops a stale reply error");
 });
