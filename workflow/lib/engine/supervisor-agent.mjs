@@ -624,6 +624,18 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
     found = null;
   }
   if (found) found.view = { ...found.view, pendingPermissions: await brokerSupervisor(engine, found, backend) };
+  // The queue holds one brief per send: each failed brief is retried on its own without blocking the briefs after
+  // it. An older engine stored one briefIntent: read it once into the queue, then drop the field.
+  if (briefIntentOf(lock)) {
+    if (!stored((cur) => ({ ...cur, briefIntent: null, briefQueue: migratedQueue(cur, now) }))) return { waiting: found?.handle.agentId ?? null };
+    lock = readSession(engine.dir);
+  }
+  // Drop queued entries whose sessionKey no longer matches the supervisor session before evaluating rotation or queue state.
+  const supersededSession = (q) => Boolean(found?.view?.sessionKey) && q.agentId === found.handle.agentId && Boolean(q.sessionKey) && q.sessionKey !== found.view.sessionKey;
+  if (found?.view?.sessionKey && briefQueueOf(lock).some(supersededSession)) {
+    if (!stored((cur) => ({ ...cur, briefQueue: briefQueueOf(cur).filter((q) => !supersededSession(q)) }))) return { waiting: found.handle.agentId };
+    lock = readSession(engine.dir);
+  }
   // Rotation: the engine's own idle agent, over a limit, is replaced by a fresh one when a brief is due. A maintainer's
   // claiming session, a busy agent and an unavailable provider keep the agent as it is. In autopilot only the bound agent
   // rotates: an unbound one has no rights to hand on, and the engine creates no agent there without the maintainer's click.
@@ -677,12 +689,6 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
     ? { usage: readUsage(engineState(engine)), load: loadOf(listRuns(engineState(engine))), now }
     : null;
   const choice = !found && !keepsPrevious && (balance || !available(pinned.provider)) ? supervisorChoice(engine.config, { available, balance }) : pinned;
-  // The queue holds one brief per send: each failed brief is retried on its own without blocking the briefs after
-  // it. An older engine stored one briefIntent: read it once into the queue, then drop the field.
-  if (briefIntentOf(lock)) {
-    if (!stored((cur) => ({ ...cur, briefIntent: null, briefQueue: migratedQueue(cur, now) }))) return { waiting: found?.handle.agentId ?? null };
-    lock = readSession(engine.dir);
-  }
   const queue = briefQueueOf(lock);
   const queueForAgent = found ? queue.filter((q) => q.agentId === found.handle.agentId) : [];
   const dueQueue = found ? queueForAgent.filter((q) => q.nextAt == null || now >= Date.parse(q.nextAt)) : [];
@@ -733,6 +739,23 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
     if (!q.some((e) => e.id === id)) return cur;
     return { ...cur, briefQueue: q.filter((e) => e.id !== id) };
   });
+  // Removes a delivered entry and persists rotation count, watch marker and lastDeliveredAt in one locked write.
+  // Returns false when the session lock is busy so the caller waits without recording success or double-counting.
+  const completeQueued = (entry) => {
+    const at = new Date(now).toISOString();
+    return stored((cur) => {
+      const q = briefQueueOf(cur);
+      if (!q.some((e) => e.id === entry.id)) return cur;
+      const counted = cur?.agent?.agentId === agentId ? { agent: { ...cur.agent, briefs: (cur.agent.briefs ?? 0) + 1 } } : {};
+      return {
+        ...cur,
+        briefQueue: q.filter((e) => e.id !== entry.id),
+        ...counted,
+        ...(entry.watch ? { watch: entry.watch } : {}),
+        lastDeliveredAt: at,
+      };
+    });
+  };
   // Records a failed try on its own brief. Returns false when the session lock is busy: nothing is recorded, so the
   // caller waits and the next tick retries the same try with the backoff unchanged.
   const failQueued = (entry, error) => {
@@ -765,8 +788,6 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
   if (found) {
     agentId = found.handle.agentId;
     for (const entry of dueQueue) {
-      // An entry keyed to a rotated session stays queued but never blocks the briefs after it.
-      if (entry.sessionKey && found.view.sessionKey && entry.sessionKey !== found.view.sessionKey) continue;
       try {
         // A retry sends the text of the first attempt: the same key then always names the same request.
         await deliverMessage(backend, found.handle, entry.text, entry.id, true);
@@ -776,9 +797,9 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
         const conflict = isRequestKeyConflict(error);
         const rejected = !conflict && currentProvider && quotaRejection(currentProvider, error, now, now, quota?.failures);
         if (conflict) {
+          if (!completeQueued(entry)) return { waiting: agentId, ...(deliveryErrors.length ? { deliveryErrors } : {}) };
           engineState(engine).events.append({ kind: "supervisor.brief-key-conflict", agentId, id: entry.id }, now);
           recordSuccess(entry);
-          removeQueued(entry.id);
           continue;
         }
         if (rejected) {
@@ -792,8 +813,8 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
         if (!failQueued(entry, error)) return { waiting: agentId, ...(deliveryErrors.length ? { deliveryErrors } : {}) };
         continue;
       }
+      if (!completeQueued(entry)) return { waiting: agentId, ...(deliveryErrors.length ? { deliveryErrors } : {}) };
       recordSuccess(entry);
-      removeQueued(entry.id);
     }
     // Decisions and events that no queued brief carries make a new brief, tried in the same tick.
     const newIds = pending.map((d) => d.id);
@@ -809,17 +830,17 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
         text, sessionKey: found.view.sessionKey ?? null, createdAt: now, attempts: 0, deliveries: [], nextAt: null, lastError: null,
       };
       if (!stored((cur) => ({ ...cur, briefQueue: [...briefQueueOf(cur), entry] }))) return { waiting: agentId, ...(deliveryErrors.length ? { deliveryErrors } : {}) };
+      let delivered = false;
       try {
         await deliverMessage(backend, found.handle, entry.text, entry.id, false);
-        recordSuccess(entry);
-        removeQueued(entry.id);
+        delivered = true;
       } catch (error) {
         const conflict = isRequestKeyConflict(error);
         const rejected = !conflict && currentProvider && quotaRejection(currentProvider, error, now, now, quota?.failures);
         if (conflict) {
+          if (!completeQueued(entry)) return { waiting: agentId, ...(deliveryErrors.length ? { deliveryErrors } : {}) };
           engineState(engine).events.append({ kind: "supervisor.brief-key-conflict", agentId, id: entry.id }, now);
           recordSuccess(entry);
-          removeQueued(entry.id);
         } else if (rejected) {
           recordQuotaRejection(engine.dir, rejected, now);
           quota = { ...rejected, turn: entry.id, agentId, observedAt: new Date(now).toISOString() };
@@ -830,6 +851,10 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
         } else if (!failQueued(entry, error)) {
           return { waiting: agentId, ...(deliveryErrors.length ? { deliveryErrors } : {}) };
         }
+      }
+      if (delivered) {
+        if (!completeQueued(entry)) return { waiting: agentId, ...(deliveryErrors.length ? { deliveryErrors } : {}) };
+        recordSuccess(entry);
       }
     }
     if (!briefedIds.length && !sentEventKeys.length && !sentWatch && !deliveredCount && !deliveryErrors.length) {
@@ -897,10 +922,6 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
     if (watchMark && !stored((cur) => ({ ...cur, watch: watchMark }))) return { waiting: agentId };
     return { agentId, briefed, created, ...(watchMark ? { watch: watchMark.digest } : {}), ...(sentEvents.length ? { events: sentEvents.map((x) => x.key) } : {}), ...(handoff ? { handoff } : {}) };
   }
-  // A brief delivered to the engine's own agent counts toward its rotation.
-  const counted = (cur) => (found && cur?.agent?.agentId === agentId && deliveredCount ? { agent: { ...cur.agent, briefs: (cur.agent.briefs ?? 0) + deliveredCount } } : {});
-  const at = new Date(now).toISOString();
-  if (!stored((cur) => ({ ...cur, ...counted(cur), ...(sentWatch ? { watch: sentWatch } : {}), ...(deliveredCount ? { lastDeliveredAt: at } : {}) }))) return { waiting: agentId, ...(deliveryErrors.length ? { deliveryErrors } : {}) };
   return { agentId, briefed: briefedIds, created, ...(sentWatch ? { watch: sentWatch.digest } : {}), ...(sentEventKeys.length ? { events: sentEventKeys } : {}), ...(deliveryErrors.length ? { deliveryErrors } : {}) };
 }
 
