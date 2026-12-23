@@ -32,6 +32,7 @@ import { signalOpts } from "../status.mjs";
 import { verdictInfoFor } from "../verdict.mjs";
 import { verifierOverrideOf } from "./verifier-loop.mjs";
 import { runtimeGates } from "./admit.mjs";
+import { deliveryFacts } from "./delivery-facts.mjs";
 import { postEvent, readBinding, refusalText, syncMainText, unbind } from "./implementers.mjs";
 import { closesOpenIssue } from "./link.mjs";
 
@@ -419,10 +420,12 @@ export async function retireBinding(engine, issue, pr, why) {
 // the only hook for anything that follows a merge (a deploy); nothing in the kit consumes it. `mergedAt` is GitHub's
 // merge time when the facts carry it, else null; the line fold uses it for the Ship item and keeps the event time for
 // legacy readers.
-export function recordMerged(engine, { pr, issue, facts }) {
+// `delivery` ({ origin, size, domain } from deliveryFacts) adds those fields; a value that is "unknown" is left out.
+export function recordMerged(engine, { pr, issue, facts, delivery = null }) {
   const now = engine.now();
   if (engine.state.events.read({ kind: "merged" }).some((e) => e.pr === pr && e.sha === facts.sha)) return false;
-  engine.state.events.append({ kind: "merged", repo: engine.repo ?? null, pr, issue, title: facts.title ?? null, base: facts.base, sha: facts.sha, files: facts.files || [], mergedAt: facts.mergedAt ?? null }, now);
+  const known = Object.fromEntries(Object.entries(delivery ?? {}).filter(([k, v]) => ["origin", "size", "domain"].includes(k) && typeof v === "string" && v !== "unknown"));
+  engine.state.events.append({ kind: "merged", repo: engine.repo ?? null, pr, issue, title: facts.title ?? null, base: facts.base, sha: facts.sha, files: facts.files || [], mergedAt: facts.mergedAt ?? null, ...known }, now);
   const mqDoc = engine.state.doc("merge-queue");
   const mq = mqDoc.get(null);
   if (mq) {
@@ -458,9 +461,11 @@ async function cleanUp(engine, gh, rec, facts) {
       }
     });
   }
+  let issue = null;
   if (rec.issue) {
     await step(`close issue #${rec.issue}`, () => {
       const i = gh.json("api", `repos/{owner}/{repo}/issues/${rec.issue}`);
+      issue = i ?? null;
       if (i?.state === "open") {
         gh.comment(rec.issue, `${marker("done")}\nMerged in PR #${rec.pr} at ${facts.sha ?? "(unknown)"} by the APM engine.`);
         gh.gh("issue", "close", String(rec.issue));
@@ -491,7 +496,7 @@ async function cleanUp(engine, gh, rec, facts) {
     cleaned = r.done;
     for (const l of r.left) leftovers.push(`${l.what}: ${l.why}`);
   });
-  return { leftovers, memory, archived, cleaned };
+  return { leftovers, memory, archived, cleaned, issue };
 }
 
 // Finishes a merge GitHub reports done (or may: the outcome of `merging` is checked): the cleanup, the event, the
@@ -515,8 +520,14 @@ async function finish(engine, gh, rec) {
     }
     editMerge(engine.state, rec.pr, (r) => ({ ...(r ?? rec), state: "merged", facts }));
   }
-  const { leftovers, memory, archived, cleaned } = await cleanUp(engine, gh, rec, facts);
-  recordMerged(engine, { pr: rec.pr, issue: rec.issue ?? null, facts });
+  const { leftovers, memory, archived, cleaned, issue } = await cleanUp(engine, gh, rec, facts);
+  let delivery = null;
+  try {
+    delivery = deliveryFacts(issue, engine.config);
+  } catch (e) {
+    ignore("the delivery facts never block the merge event: without them the fields stay out and Eva reads unknown", e);
+  }
+  recordMerged(engine, { pr: rec.pr, issue: rec.issue ?? null, facts, delivery });
   engine.state.events.append({ kind: "merge.done", pr: rec.pr, issue: rec.issue ?? null, head: rec.head ?? null, sha: facts.sha, leftovers, memory, archived, cleaned: Boolean(cleaned) }, now);
   if (leftovers.length) enqueue(engine.dir, { key: `merge:pr-${rec.pr}:leftovers`, kind: "engine", text: `PR #${rec.pr} merged; cleanup left: ${leftovers.join("; ")}`, ref: { issue: rec.issue ?? null, pr: rec.pr } }, now);
   editMerge(engine.state, rec.pr, () => null);
