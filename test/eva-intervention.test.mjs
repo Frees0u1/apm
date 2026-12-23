@@ -119,6 +119,31 @@ test("decisions: person per admitted issue, separate classes and buckets, pr-N m
   assert.equal(m.decisions.personRequired.outsideAdmitted, 1);
 });
 
+test("groups: person-required entries and admitted issues by origin, size and domain, with unknown", () => {
+  const person = (id, issue) => ({ id, kind: "ask", key: `ask:${id}`, target: `issue-${issue}`, ref: { issue, pr: null }, status: "answered", at: "2026-12-10T05:00:00Z", closedAt: null, answer: { option: "A", at: "2026-12-10T05:05:00Z", actor: "person" } });
+  const snap = emptySnap({
+    runs: [mkRun("r1", 10, "2026-12-10T01:00:00Z"), mkRun("r2", 20, "2026-12-10T02:00:00Z"), mkRun("r3", 30, "2026-12-10T03:00:00Z")],
+    merged: [
+      { pr: 1, issue: 10, at: "2026-12-10T06:00:00Z", origin: "generated", size: "M", domain: "Kit" },
+      { pr: 2, issue: 20, at: "2026-12-10T06:00:00Z", origin: "human", size: "unknown", domain: "unknown" },
+    ],
+    decisions: [person("d-1", 10), person("d-2", 30)],
+  });
+  const m = measureIntervention(snap, { horizonMs: 6 * HOUR });
+  const g = m.decisions.groups;
+  assert.deepEqual(g.origin.coverage, { labeled: 2, unknown: 1 });
+  assert.deepEqual(g.origin.values.generated, { admittedIssues: 1, person: 1, perAdmittedIssue: 1 });
+  assert.deepEqual(g.origin.values.human, { admittedIssues: 1, person: 0, perAdmittedIssue: 0 });
+  assert.deepEqual(g.origin.values.unknown, { admittedIssues: 1, person: 1, perAdmittedIssue: 1 });
+  assert.deepEqual(g.size.coverage, { labeled: 1, unknown: 2 });
+  assert.equal(g.domain.values.Kit.admittedIssues, 1);
+  for (const dim of ["origin", "size", "domain"]) {
+    const vs = Object.values(g[dim].values);
+    assert.equal(vs.reduce((a, v) => a + v.admittedIssues, 0), m.decisions.admittedIssues);
+    assert.equal(vs.reduce((a, v) => a + v.person, 0), m.decisions.personRequired.count);
+  }
+});
+
 test("dedupe: duplicate event lines, supersede chains with distinct keys, reopened and reused-key cards", () => {
   const dupPerm = { kind: "permission.answer", at: "2026-12-10T09:00:00Z", id: "p-1", run: "r1", option: "once", resolutionClass: "maintainer" };
   const snap = emptySnap({
