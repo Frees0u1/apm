@@ -11,10 +11,15 @@ import path from "node:path";
 
 // owner/name from the origin remote (https or ssh), without a network call. The remote is asked once for each checkout
 // and again when its git config file changes (git-facts.mjs).
+export function originSlug(url) {
+  const m = /[/:]([^/:]+)\/([^/]+?)(?:\.git)?\/?$/.exec(url ?? "");
+  return m ? `${m[1]}/${m[2]}` : null;
+}
+
 export function repoSlug(root) {
   try {
-    const m = /[/:]([^/:]+)\/([^/]+?)(?:\.git)?\/?$/.exec(originUrl(root) ?? "");
-    if (m) return `${m[1]}/${m[2]}`;
+    const slug = originSlug(originUrl(root));
+    if (slug) return slug;
   } catch (e) {
     ignore("no origin remote: the repository is named after its folder", e);
   }
