@@ -393,6 +393,34 @@ test("broker: named commands are approved with --dry-run and keep their decision
   }
 });
 
+test("broker: a help or version lookup is a read for every role (#1709)", () => {
+  const roles = ["implementer", "planner", "reviewer", "verifier", "setup", "supervisor"];
+  const npmc = { ...ctx, npmScripts: { tree: {}, base: {}, npmrcSame: true } };
+  const askc = (role, cmd, c = npmc) => decide({ run: { role, provider: "codebuddy" }, policy: rolePolicy({}, role), grants: [], request: bash(cmd), ctx: c }).decision;
+  const helps = ["apm-flow --help", "apm-flow help", "apm-flow engine --help", "git help log", "git log --help", "npm help run", "gh pr create --help", "man ls", "node --help", "paseo --help",
+    "apm-flow -h", "git --help", "git help", "gh help pr", "gh --version", "gh issue --help", "gh api --help","npm --version", "npm install --help", "man 1 ls", "node --version",
+    "gh pr create --help 2>&1", "gh pr create --help > /dev/null", "node bin/apm-flow.mjs engine --help"];
+  for (const role of roles) for (const cmd of helps) assert.equal(askc(role, cmd), "approve", `${role}: ${cmd}`);
+  // A joined line: each unit keeps its own decision.
+  for (const role of ["planner", "reviewer", "verifier"]) {
+    assert.notEqual(askc(role, "gh pr create --help && gh pr create -t x"), "approve", role);
+    assert.equal(askc(role, "gh pr create --help && git log --help"), "approve", role);
+  }
+  // Not a help form: a flag before the help flag, a script, a path, a runner, a target, an extension, an option of man, a wrapper, a redirect to a file, a substitution.
+  const not = ["gh pr create --title --help", "gh myext --help", "gh pr create -t x --help", "node x.mjs --help", "./tool --help", "/opt/x/tool --help","npx foo --help", "make deploy --help", "make --help",
+    "man -P sh ls", "man ./ls", "man -H ls", "npm run build --help", "npm exec --help", "npm help run extra", "env gh pr create --help", "xargs gh --help", "sh --help", "python3 --help", "sudo --help",
+    "gh pr create --help > out.txt", "gh pr create --help > .apm/tmp/o.txt", "$(echo gh) --help", "gh $(echo pr) --help", "FOO=1 gh pr create --help", "gh pr create -- --help",
+    "gh pr create --help extra",
+    // A tool that loads project files of the branch before it reads the flag, and git shapes that run the subcommand.
+    "yarnpkg --version", "pytest --help", "mvn --version", "python --version", "git daemon x --help", "git daemon x -h", "git commit -h", "git daemon -h", "git help daemon x"];
+  for (const role of ["planner", "reviewer", "verifier"]) for (const cmd of not) assert.notEqual(askc(role, cmd), "approve", `${role}: ${cmd}`);
+  // npm asks the registry of the worktree's .npmrc for its update check: no help form while that is changed or unknown.
+  for (const npmScripts of [{ tree: {}, base: {}, npmrcSame: false }, null]) for (const role of roles) assert.notEqual(askc(role, "npm help run", { ...ctx, npmScripts }), "approve", `${role}: npm`);
+  // Tier 0 and the provider and Paseo rules still win.
+  for (const role of roles) assert.equal(askc(role, "apm-flow merge --help"), "deny", role);
+  assert.notEqual(askc("reviewer", "codex exec --help"), "approve");
+});
+
 test("broker: commands the maintainer was asked about and the broker can read (#356)", () => {
   const ok = [
     // A search pattern is text: its slashes, brackets and `$` are not paths.
