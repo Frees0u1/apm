@@ -189,16 +189,25 @@ export const HOLD_H = 20;
 export const SKIP_H = 18;
 // A chip holds one or two characters (`×2`, `+3`, `9+`); `chipText` caps a count at `9+`, so no chip is wider than CHIP.
 export const CHIP = 18;
-export const CHIP_IN = 3;
+const CHIP_IN = 3;
 export const chipText = (prefix: string, n: number) => (n > 9 ? "9+" : `${prefix}${n}`);
 // The `×N` chip's foot stands this far below the crate, the most room a centered crate keeps under it in its row.
 export const CHIP_FOOT = 2;
 // Where the crate's chips stand against its top: `+N` on the right edge, `×N` on the right edge with its foot `CHIP_FOOT` px
 // below the crate, the quota hourglass on the left edge at the crate's middle, clear of the robots above.
 export const chipDy = (g: Geometry) => ({ more: -10, visits: g.crateH - CHIP + CHIP_FOOT, hourglass: Math.round((g.crateH - CHIP) / 2) });
+export type Rect = { x: number; y: number; w: number; h: number };
+// The one anchor rule of every lane chip (`×N`, `+N`, the quota hourglass): against its anchor's box (a crate or a stamp ring),
+// `CHIP_IN` px of the chip sit on the anchor's edge and the rest stands outside it, on the right or the left; `dy` is the
+// chip's top against the anchor's top. The view and `laneBoxes` both place chips with this.
+export const chipBox = (anchor: Rect, side: "left" | "right", dy: number): Rect => ({
+  x: side === "right" ? anchor.x + anchor.w - CHIP_IN : anchor.x - (CHIP - CHIP_IN), y: anchor.y + dy, w: CHIP, h: CHIP,
+});
+// The stamp's `×N` chip stands on the ring's right edge, level with the ring's top.
+export const STAMP_CHIP_DY = 0;
 export const FLAG_GAP = 1;
 // The widest text each label can take (px), so the boxes of a lane hold the real text.
-export const LABEL_W = { stampPr: 32, visits: 16, skip: 36, hold: 48, card: 66, rework: 40 } as const;
+export const LABEL_W = { stampPr: 32, skip: 36, hold: 48, card: 66, rework: 40 } as const;
 
 export const stampBlock = (g: Geometry) => g.stamp + STAMP_GAP + STAMP_PR;
 // The Approval mark: its ring, and under a decision the line with the approver.
@@ -274,7 +283,7 @@ export function laneBoxes(g: Geometry, d: LaneDraw): LaneBox[] {
     const y = stampTop(g, s.station);
     out.push({ item: "stamp", x: mid(g.stamp), y, w: g.stamp, h: g.stamp });
     out.push({ item: "stamp-pr", x: mid(LABEL_W.stampPr), y: y + g.stamp + STAMP_GAP, w: LABEL_W.stampPr, h: STAMP_PR });
-    if (s.visits > 1) out.push({ item: "stamp-visits", x: g.laneW / 2 + g.stamp / 2 + 2, y: y + 4, w: LABEL_W.visits, h: STAMP_PR });
+    if (s.visits > 1) out.push({ item: "stamp-visits", ...chipBox({ x: mid(g.stamp), y, w: g.stamp, h: g.stamp }, "right", STAMP_CHIP_DY) });
   }
   const t = laneTops(g, d.station, d.robots > 0, { approval: d.approval ? markBlock(g, d.approval.under) : null, hold: d.hold && own("approval"), skip: d.skip, card: d.merging && own("merge"), rework: d.rework }, !!d.approval?.under);
   if (d.skip) out.push({ item: "skip", x: mid(LABEL_W.skip), y: t.skip, w: LABEL_W.skip, h: SKIP_H });
@@ -291,9 +300,10 @@ export function laneBoxes(g: Geometry, d: LaneDraw): LaneBox[] {
     if (d.robots) { const w = d.robots * g.robot + 6; out.push({ item: "robots", x: mid(w), y: top - g.riderH, w, h: g.riderH }); }
     out.push({ item: "crate", x: left, y: top, w: g.crateW, h: g.crateH });
     const dy = chipDy(g);
-    if (d.more) out.push({ item: "chip-more", x: left + g.crateW - CHIP_IN, y: top + dy.more, w: CHIP, h: CHIP });
-    if (d.visits > 1) out.push({ item: "chip-visits", x: left + g.crateW - CHIP_IN, y: top + dy.visits, w: CHIP, h: CHIP });
-    if (d.paused) out.push({ item: "hourglass", x: left - (CHIP - CHIP_IN), y: top + dy.hourglass, w: CHIP, h: CHIP });
+    const anchor = { x: left, y: top, w: g.crateW, h: g.crateH };
+    if (d.more) out.push({ item: "chip-more", ...chipBox(anchor, "right", dy.more) });
+    if (d.visits > 1) out.push({ item: "chip-visits", ...chipBox(anchor, "right", dy.visits) });
+    if (d.paused) out.push({ item: "hourglass", ...chipBox(anchor, "left", dy.hourglass) });
   }
   return out;
 }

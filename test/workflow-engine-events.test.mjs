@@ -169,3 +169,47 @@ test("events: an append while another process holds the migration lock is still 
   assert.equal(migrateEvents(dir), 2);
   assert.deepEqual(readEvents(dir).map((e) => e.n), [1, 1, 2]);
 });
+
+test("events: a concurrent archive removal during foldLegacy does not throw and clears folded state (#1628)", (t) => {
+  const dir = tmp(t);
+  fs.writeFileSync(path.join(dir, "events.jsonl"), `${line("2026-12-08T10:00:00Z", { n: 1 })}\n`);
+  migrateEvents(dir);
+  const arch = path.join(dir, "events-migrated");
+  const orig = path.join(arch, fs.readdirSync(arch)[0]);
+  const old = new Date(Date.now() - 2 * 86_400_000);
+  fs.utimesSync(orig, old, old);
+  const aged = `${orig.replace(/\.\d+$/, "")}.${old.getTime()}`;
+  fs.renameSync(orig, aged);
+  // Remove the archived file right after the cleanup loop's statSync: a second statSync without throwIfNoEntry would throw ENOENT.
+  let stats = 0;
+  const origStatSync = fs.statSync;
+  t.mock.method(fs, "statSync", (p, opts) => {
+    const res = origStatSync(p, opts);
+    if (p === aged && ++stats === 3) fs.rmSync(aged, { force: true });
+    return res;
+  });
+  assert.doesNotThrow(() => migrateEvents(dir));
+  assert.equal(stats, 3, "archive cleanup loop calls statSync only once");
+  assert.deepEqual(readEvents(dir).map((e) => e.n), [1]);
+  t.mock.restoreAll();
+
+  // Also remove the archived file between the stability check and the cleanup loop: missing file is deleted from folded without throwing.
+  const dir2 = tmp(t);
+  fs.writeFileSync(path.join(dir2, "events.jsonl"), `${line("2026-12-08T10:00:00Z", { n: 2 })}\n`);
+  migrateEvents(dir2);
+  const arch2 = path.join(dir2, "events-migrated");
+  const file2 = path.join(arch2, fs.readdirSync(arch2)[0]);
+  fs.appendFileSync(file2, `${line("2026-12-08T10:01:00Z", { n: 3 })}\n`);
+  let stats2 = 0;
+  t.mock.method(fs, "statSync", (p, opts) => {
+    if (p === file2 && ++stats2 === 3) fs.rmSync(file2, { force: true });
+    return origStatSync(p, opts);
+  });
+  assert.doesNotThrow(() => migrateEvents(dir2));
+  t.mock.restoreAll();
+  // Recreating a same-sized file at the same path must be folded again (not skipped due to a stale folded entry).
+  fs.mkdirSync(arch2, { recursive: true });
+  fs.writeFileSync(file2, `${line("2026-12-08T10:02:00Z", { n: 4 })}\n${line("2026-12-08T10:03:00Z", { n: 5 })}\n`);
+  assert.equal(migrateEvents(dir2), 2);
+  assert.deepEqual(readEvents(dir2).map((e) => e.n), [2, 3, 4, 5]);
+});

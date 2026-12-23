@@ -1,9 +1,9 @@
 import { latestVerifierVerdict, type Snapshot } from "./notices.ts";
-import { blockedLabel, breakdownOf, epicItemNumbers, epicOf, EPIC_LABEL, MANUAL_LABEL, markerRegex, moveRefusal, STALE_DESIGN, STALE_HEAD, unblockTarget, type Issue, type Pr, type Repo, type RepoWorkflow, type Workflow } from "../shared/contracts.ts";
+import { blockedLabel, breakdownOf, epicItemNumbers, epicOf, EPIC_LABEL, MANUAL_LABEL, markerRegex, moveRefusal, STALE_DESIGN, STALE_HEAD, unblockTarget, DEFAULT_WORKFLOW, type Issue, type IssuePreview, type Pr, type Repo, type RepoWorkflow, type Workflow } from "../shared/contracts.ts";
 import { MANUAL_LABEL_DEF } from "../shared/config-schema.mjs";
 import { BLOCKED_STATE, requestChangesPayload, requestChangesRefusal, acceptRefusal, blockerOf, bodyExcerpt, changesRequested, designMayWait, designSinceOf, type Check, checksOf, REVIEW_STATE, labelEdits, mergeRepos, orderQueueColumns, parseRepos, placePr, type PrDetail, prLinkedIssues, WORKING_STATE, renderTemplate, result, cardVerdict, trustedLogins, verdictComment } from "./logic.ts";
 import { cachedLogin, checkRepo, gh, ghJson, reposOf, whoami } from "./gh.ts";
-import { clearWorkflowCache, forgetWorkflow, listWorkflow, repoWorkflow } from "./workflow.ts";
+import { clearWorkflowCache, forgetWorkflow, listWorkflow, peekWorkflow, repoWorkflow } from "./workflow.ts";
 import { issueChips } from "../shared/chips.ts";
 import { agentsOf, dispatchOrderOf, engineRecordsOf, repoAgents, repoSnapshot } from "./agents.ts";
 import { progressOf } from "../shared/progress.ts";
@@ -49,9 +49,14 @@ async function scopeRepos(repo?: string): Promise<string[]> {
   return repo === undefined ? all : all.filter((r) => r.toLowerCase() === repo.toLowerCase());
 }
 
-export async function listIssues(repo?: string) {
+export async function listIssues(repo?: string, fresh = false) {
+  // A Retry reads each config again; a config that still fails is forgotten, so the next ordinary list reports it too
+  // (the same as listPrs).
+  if (fresh) clearWorkflowCache();
+  const readWorkflow = fresh ? repoWorkflow : listWorkflow;
   const repos = await scopeRepos(repo);
-  const workflows = await Promise.allSettled(repos.map(listWorkflow));
+  const workflows = await Promise.allSettled(repos.map(readWorkflow));
+  if (fresh) repos.forEach((r, i) => { if (workflows[i].status === "rejected") forgetWorkflow(r); });
   const merged = mergeRepos(repos, await Promise.allSettled(repos.map(async (repo, i) => {
     const w = workflows[i];
     if (w.status === "rejected") throw w.reason;
@@ -71,7 +76,27 @@ export async function listIssues(repo?: string) {
     if (r.supervisor) supervisors.push({ repo, agentId: r.supervisor });
     for (const i of merged.items) if (i.repo === repo) i.agents = agentsOf(r, i.number);
   }
-  return { ...merged, errors: [...merged.errors, ...configErrors(workflows)], states, repoStates, blocked, blockedLabels, supervisors };
+  // repos: the repositories this answer covers, so the client never reads "not in the answer" as "no issues".
+  return { ...merged, repos, errors: [...merged.errors, ...configErrors(workflows)], states, repoStates, blocked, blockedLabels, supervisors };
+}
+
+// The Tasks preview: the engine's fresh snapshot of a configured repository as cards, with no GitHub call. The workflow is
+// the last good one in memory, else the defaults. Blocked cards carry no blocker text (that needs the full list). Null when
+// there is no usable snapshot.
+export async function issuePreview(repo: string): Promise<{ repo: string; preview: IssuePreview | null }> {
+  await checkRepo(repo);
+  const snap = repoSnapshot(repo);
+  // A snapshot entry that lacks a number, a title or labels makes the whole preview unusable, not the RPC fail.
+  const usable = snap && snap.issues.every((i) => !!i && Number.isInteger(i.number) && typeof i.title === "string" && typeof i.updated_at === "string" && Array.isArray(i.labels) && i.labels.every((l) => !!l && typeof l.name === "string"));
+  if (!snap || !usable) return { repo, preview: null };
+  const config = peekWorkflow(repo)?.workflow ?? DEFAULT_WORKFLOW;
+  const issues = inDispatchOrder(repo, config, snap.issues).map((i) => toIssue(repo, config, {
+    number: i.number, title: i.title, url: `https://github.com/${repo}/issues/${i.number}`, labels: i.labels, updatedAt: i.updated_at, issueType: i.type ?? null,
+  }));
+  const r = repoAgents(repo);
+  for (const i of issues) i.agents = agentsOf(r, i.number);
+  const blocked = blockedLabel(config);
+  return { repo, preview: { at: snap.at, issues, states: config.stateLabels, repoStates: { [repo]: config.stateLabels }, blocked, blockedLabels: blocked ? [blocked] : [] } };
 }
 
 // The Ready and Backlog issues in the order the engine takes them (the engine's dispatch-order.json), the rest of each

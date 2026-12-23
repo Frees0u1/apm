@@ -14,6 +14,9 @@ import maxLines from "./eslint/rules/max-lines.mjs";
 import noSettingsPath from "./eslint/rules/no-settings-path.mjs";
 import noStateFs from "./eslint/rules/no-state-fs.mjs";
 import noStyleLiteral from "./eslint/rules/no-style-literal.mjs";
+import tempDirCleanup from "./eslint/rules/temp-dir-cleanup.mjs";
+import timerNeedsHandle from "./eslint/rules/timer-needs-handle.mjs";
+import effectNeedsCleanup from "./eslint/rules/effect-needs-cleanup.mjs";
 
 // The repository's own rules (eslint/rules/), registered as plugin `apm`.
 const apm = {
@@ -26,6 +29,9 @@ const apm = {
     "no-settings-path": noSettingsPath,
     "no-state-fs": noStateFs,
     "no-style-literal": noStyleLiteral,
+    "temp-dir-cleanup": tempDirCleanup,
+    "timer-needs-handle": timerNeedsHandle,
+    "effect-needs-cleanup": effectNeedsCleanup,
   },
 };
 
@@ -34,7 +40,7 @@ const apm = {
 // once the file is under MAX_LINES. test/lint-rules.test.mjs fails on a pin above the file's real length.
 export const MAX_LINES = 1000;
 export const MAX_LINES_PINS = {
-  "bin/cli.mjs": 1665,
+  "bin/cli.mjs": 1592,
 };
 
 const TS = "**/*.{ts,tsx,mts}";
@@ -368,6 +374,46 @@ for (const block of [
     ignores: ["client/tokens.ts"],
     plugins: { apm },
     rules: { "apm/no-style-literal": "error" },
+  },
+  {
+    // Temporary state is cleaned up on every path. Runtime code and scripts/ (a script that needs a signal
+    // handler keeps it next to the try); test/ fixtures clean up in their own after hooks.
+    name: "apm: temp dir cleanup, timer needs handle",
+    files: ["workflow/**/*.mjs", "bin/**/*.mjs", "scripts/**/*.mjs", "server/**/*.{ts,mts,mjs}", "index.server.ts", "shared/**/*.{ts,mts,mjs}", "client/**/*.{ts,tsx}"],
+    plugins: { apm },
+    rules: { "apm/temp-dir-cleanup": "error", "apm/timer-needs-handle": "error" },
+  },
+  {
+    name: "apm: effect needs cleanup",
+    files: ["client/**/*.{ts,tsx}", "index.client.tsx"],
+    plugins: { apm },
+    rules: { "apm/effect-needs-cleanup": "error" },
+  },
+  {
+    // Control flow: a branch that returns needs no `else`, an `if` alone in an `else` is an `else if`, and callbacks
+    // nest at most four deep. Today's code has no violation of these three.
+    name: "quality: flat control flow",
+    files: ["**/*.{js,mjs,cjs,ts,tsx,mts}"],
+    rules: {
+      "no-else-return": ["error", { allowElseIf: false }],
+      "no-lonely-if": "error",
+      "max-nested-callbacks": ["error", 4],
+    },
+  },
+  {
+    // Size of one function: nesting depth, branch count, nested ternaries and parameter count. Tests are exempt.
+    // The sites that were over these limits when the rules landed are recorded in eslint-suppressions.json; that
+    // count per file only goes down (`npx eslint . --prune-suppressions` after a fix). Split by job: a lookup table
+    // for a chain keyed on one value, early returns for guard clauses, an options object for many parameters.
+    name: "quality: function size",
+    files: ["**/*.{js,mjs,cjs,ts,tsx,mts}"],
+    ignores: ["test/**"],
+    rules: {
+      "max-depth": ["error", 4],
+      complexity: ["error", 20],
+      "no-nested-ternary": "error",
+      "max-params": ["error", 5],
+    },
   },
   {
     // Every linted source file except tests; the pins below come after and override the limit per file.

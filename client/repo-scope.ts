@@ -66,3 +66,33 @@ export function prsView(a: { data: { errors: { message: string }[]; repos?: stri
   if (p && (a.now ?? Date.now()) - Date.parse(p.at) <= PREVIEW_MAX_AGE_MS) return { kind: "preview", preview: p };
   return (a.loading || (!!a.data && !covered)) && !failed ? { kind: "loading" } : { kind: "none" };
 }
+
+// The data Tasks draws for an issuesView kind. full: the list. preview: the snapshot cards with the list's error entries
+// (so the banners show over them). loading: nothing. none (a failed read, no usable preview): the rows retained from an
+// older read do not stand in for the failed one, only the error entries stay, or nothing without any.
+export function issuesShown<P extends object, L extends { errors: { repo: string; message: string }[]; issues: unknown[]; repos?: string[] }, S>(
+  kind: "full" | "preview" | "loading" | "none", preview: P | null, list: L | undefined, supervisors: S,
+) {
+  if (kind === "preview" && preview) return { ...preview, errors: list?.errors ?? [], supervisors, repos: list?.repos };
+  if (kind === "none") return list?.errors.length ? { ...list, issues: [] } : undefined;
+  return kind === "loading" ? undefined : list;
+}
+
+type IssuePreviewRead = { repo: string; preview: (Pick<IssueData, "issues" | "states" | "repoStates" | "blocked" | "blockedLabels"> & { at: string }) | null };
+type IssuesView<P> =
+  | { kind: "full" }
+  | { kind: "preview"; preview: P }
+  | { kind: "loading" }
+  | { kind: "none" };
+
+// What Tasks draws for the selected repository, by the same rules as prsView: the full list shows only while nothing
+// failed; a read error or an error entry puts the local preview (without actions) in its place; a successful full read
+// replaces it; a preview of another repository or older than PREVIEW_MAX_AGE_MS never shows.
+export function issuesView(a: { data: { errors: { message: string }[]; repos?: string[] } | undefined; failed: boolean; loading: boolean; repo: string; preview: IssuePreviewRead | undefined; now?: number }): IssuesView<NonNullable<IssuePreviewRead["preview"]>> {
+  const covered = !!a.data && (!a.data.repos || a.data.repos.some((r) => same(r, a.repo)));
+  const failed = a.failed || !!a.data?.errors.length;
+  if (covered && !failed) return { kind: "full" };
+  const p = a.preview && same(a.preview.repo, a.repo) ? a.preview.preview : null;
+  if (p && (a.now ?? Date.now()) - Date.parse(p.at) <= PREVIEW_MAX_AGE_MS) return { kind: "preview", preview: p };
+  return (a.loading || (!!a.data && !covered)) && !failed ? { kind: "loading" } : { kind: "none" };
+}

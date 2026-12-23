@@ -103,8 +103,8 @@ test("a bare directive counts only in a block comment", () => {
 });
 
 // Lower BASELINE when a directive is removed; never raise it. Fix the cause instead of adding a directive.
-// The 22nd is the one disable block around the drawn factory scene in client/AgentsLine.tsx (apm/no-style-literal, with its reason).
-const BASELINE = 22;
+// The 21st is the one disable block around the drawn factory scene in client/AgentsLine.tsx (apm/no-style-literal, with its reason).
+const BASELINE = 21;
 
 test(`tracked sources hold at most ${BASELINE} ${DISABLE} directives`, () => {
   const files = execFileSync("git", ["ls-files", "--", "*.js", "*.mjs", "*.cjs", "*.ts", "*.tsx", "*.mts"], {

@@ -9,6 +9,7 @@ import { ackSupervisorEvents } from "./engine/supervisor.mjs";
 import { stateOf } from "./engine/state/index.mjs";
 import { parseSince, supervisorDay, SUPERVISOR_LOOKBACK_MS } from "./stats.mjs";
 import { readEvents } from "./engine/store.mjs";
+import { withPaseo } from "./engine/backends/paseo.mjs";
 import { readNarrative, readWatch, writeNarrative } from "./engine/watch.mjs";
 
 function readConfigSafe(ctx) {
@@ -73,28 +74,27 @@ export function runSupervisorCli({ sub, rest, root, dir, paseoAgentId, env = pro
     // Async: the answer goes to the agent over the engine's Paseo connection, always closed afterwards.
     return (async () => {
       const [run, request, answer] = rest.filter((a, i) => !a.startsWith("--") && rest[i - 1] !== "--reason");
-      let paseo = null;
       try {
-        paseo = await connectPaseo();
-        const res = await answerPermissionGated({ dir, config: ctx().config, store: configStore(root), run, request, answer, reason: option("--reason", ""), paseoAgentId, backend: paseoBackendOf(paseo) });
-        if (res.answer === "ask") return print(`noted request ${res.request} of ${run} for the maintainer`);
-        return print(`${res.answer === "deny" ? "denied" : "allowed once"} request ${res.request} of ${run}`);
+        return await withPaseo(connectPaseo, async (paseo) => {
+          const res = await answerPermissionGated({ dir, config: ctx().config, store: configStore(root), run, request, answer, reason: option("--reason", ""), paseoAgentId, backend: paseoBackendOf(paseo) });
+          if (res.answer === "ask") return print(`noted request ${res.request} of ${run} for the maintainer`);
+          return print(`${res.answer === "deny" ? "denied" : "allowed once"} request ${res.request} of ${run}`);
+        });
       } catch (e) {
         return fail(e.message);
-      } finally {
-        await paseo?.close();
       }
     })();
   }
+  // A refused claim: the exit code 1 to return, or the busy refusal through fail().
   const refused = (r) => {
     if (r.busy) fail("another supervisor is claiming right now; run apm-flow supervisor status");
     errPrint(`another supervisor is online: ${sessionLock.describe(r.other)}. Stop, or take over with --force if the maintainer says so.`);
-    process.exit(1);
+    return 1;
   };
   if (sub === "start") {
     const { config, gh } = ctx();
     const r = sessionLock.claimSession(dir, { force: flag("--force"), paseoAgentId });
-    if (!r.ok) refused(r);
+    if (!r.ok) return refused(r);
     let pre = null;
     try {
       pre = runPreflight({ config, root, dir, probe: defaultProbe(root) });
@@ -106,11 +106,11 @@ export function runSupervisorCli({ sub, rest, root, dir, paseoAgentId, env = pro
   if (sub === "checkpoint") {
     const c = checkpoint(dir);
     print(c.out);
-    return process.exit(c.ok ? 0 : 1);
+    return c.ok ? 0 : 1;
   }
   if (sub === "claim") {
     const r = sessionLock.claimSession(dir, { force: flag("--force"), mine: option("--id", null), paseoAgentId });
-    if (!r.ok) refused(r);
+    if (!r.ok) return refused(r);
     if (r.resumed) return print(`supervisor ${r.lock.id} online (claim refreshed)`);
     if (r.other) print(`took over from ${sessionLock.describe(r.other)}`);
     return print(`supervisor ${r.lock.id} online; release it with: apm-flow supervisor release ${r.lock.id}`);

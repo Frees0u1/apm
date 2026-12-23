@@ -267,3 +267,26 @@ test("apm.line.changed refuses a repository that is not selected", async () => {
   const apm = createApm({ checkRepo: async () => { throw new Error("not one of the configured repositories"); }, line: { identityOf: () => null, servedIdentity: () => undefined }, setTimer: () => 1, clearTimer: () => {}, now: () => 0 } as unknown as ApmDeps);
   await assert.rejects(apm.watchLine("evil/repo", () => {}, w.ctrl.signal), /not one of/);
 });
+
+test("apm.line.changed: aborting during pending checkRepo leaves zero timers and zero listeners (#1630)", async () => {
+  let releaseCheck!: () => void;
+  const checkGate = new Promise<void>((r) => { releaseCheck = r; });
+  const activeTimers = new Set<number>();
+  let tid = 0;
+  let idReads = 0;
+  const apm = createApm({
+    checkRepo: async () => { await checkGate; return REPO; },
+    line: { identityOf: () => { idReads++; return "a"; }, servedIdentity: () => undefined },
+    now: () => min(0),
+    setTimer: () => { const id = ++tid; activeTimers.add(id); return id; },
+    clearTimer: (h: unknown) => { activeTimers.delete(h as number); },
+  } as unknown as ApmDeps);
+  const ctrl = new AbortController();
+  const p = apm.watchLine(REPO, () => {}, ctrl.signal);
+  ctrl.abort();
+  releaseCheck();
+  await p;
+  assert.equal(activeTimers.size, 0);
+  apm.lineTicked(REPO);
+  assert.equal(idReads, 0, "no line listener remains after abort during checkRepo");
+});
