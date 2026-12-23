@@ -1105,10 +1105,7 @@
   },
   "workflow/lib/engine/permissions.mjs": {
     "complexity": {
-      "count": 6
-    },
-    "max-depth": {
-      "count": 1
+      "count": 2
     },
     "max-params": {
       "count": 2
@@ -1275,7 +1272,7 @@
   },
   "workflow/lib/engine/supervisor-agent.mjs": {
     "complexity": {
-      "count": 7
+      "count": 6
     },
     "no-nested-ternary": {
       "count": 3

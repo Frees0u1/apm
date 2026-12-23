@@ -76,6 +76,15 @@ export async function withPaseo(connect, fn) {
   }
 }
 
+// Runs fn(backend) and disposes the backend on every exit, return or throw. Null backend is a no-op.
+export async function withBackend(backend, fn) {
+  try {
+    return await fn(backend);
+  } finally {
+    backend?.dispose?.();
+  }
+}
+
 // An agent snapshot in the shape backend.list() returns.
 export function agentView(agent, lastFailure = undefined) {
   const sessionId = agent.persistence?.sessionId ?? agent.runtimeInfo?.sessionId;
@@ -309,6 +318,7 @@ export function paseoBackend(initialApi, { client: initialClient = null, reconne
   // costs no timeline read on the next list/status.
   const history = new Map();
   const subscriptions = new Map();
+  let watchSeq = 0;
   // One swap at a time: reads that fail together (reconcile lists runs in parallel) share one reconnect.
   let generation = 0;
   let swapping = null;
@@ -317,9 +327,12 @@ export function paseoBackend(initialApi, { client: initialClient = null, reconne
     swapping ??= (async () => {
       try {
         const next = await reconnect(delayMs);
-        // Timeline subscriptions belong to the old API: drop them so `watch` subscribes again on the new one.
-        for (const off of subscriptions.values()) { try { off?.(); } catch (e) { ignore("the old connection is gone", e); } }
-        subscriptions.clear();
+        // Timeline subscriptions belong to the old API: unsubscribe so `watch` subscribes again on the new one. The entry
+        // (labels, sequence) stays, so a complete list and `forget` still cover the agents watched before the reconnect.
+        for (const sub of subscriptions.values()) {
+          try { sub.off?.(); } catch (e) { ignore("the old connection is gone", e); }
+          sub.off = null;
+        }
         api = next.api;
         client = next.client ?? client;
         generation++;
@@ -367,23 +380,34 @@ export function paseoBackend(initialApi, { client: initialClient = null, reconne
     if (!project) throw new Error("Paseo has no project for the repository's primary checkout; open the repository in Paseo once");
     return project.projectId;
   };
-  const watch = (agentId) => {
-    if (subscriptions.has(agentId)) return;
+  const forget = (agentId) => {
+    const sub = subscriptions.get(agentId);
+    subscriptions.delete(agentId);
+    if (sub) {
+      try { sub.off?.(); } catch (e) { ignore("unsubscribe failed during eviction", e); }
+    }
+    failures.delete(agentId);
+    history.delete(agentId);
+  };
+  // An entry with `off: null` lost its subscription in a reconnect (swap): it subscribes again on the current API and
+  // keeps its sequence number, because the agent existed before any list that started since.
+  const watch = (agentId, labels = null) => {
+    const existing = subscriptions.get(agentId);
+    if (existing && labels && typeof labels === "object") existing.labels = { ...labels };
+    if (existing && existing.off !== null) return;
     const timeline = api.agents.ref(agentId).timeline;
     if (typeof timeline?.subscribe !== "function") return;
-    subscriptions.set(agentId, timeline.subscribe(({ event }) => {
+    const off = timeline.subscribe(({ event }) => {
       if (event?.type === "turn_failed") {
         failures.set(agentId, { provider: event.provider, code: event.code ?? null, error: event.error, diagnostic: event.diagnostic ?? null, turnId: event.turnId ?? null });
       } else if (event?.type === "turn_completed") failures.set(agentId, null);
-    }));
+    });
+    if (existing) existing.off = off;
+    else subscriptions.set(agentId, { off, labels: labels && typeof labels === "object" ? { ...labels } : null, subscribedSeq: ++watchSeq });
   };
   const view = (agent) => {
-    if (agent.archivedAt) {
-      subscriptions.get(agent.id)?.();
-      subscriptions.delete(agent.id);
-      failures.delete(agent.id);
-      history.delete(agent.id);
-    } else watch(agent.id);
+    if (agent.archivedAt) forget(agent.id);
+    else watch(agent.id, agent.labels ?? {});
     return agentView(agent, failures.has(agent.id) ? failures.get(agent.id) : undefined);
   };
   const viewWithHistoricalFailure = async (agent) => {
@@ -662,7 +686,7 @@ export function paseoBackend(initialApi, { client: initialClient = null, reconne
       const handle = workspaceId
         ? await api.workspaces.ref(workspaceId).agents.create(options)
         : await api.agents.create({ ...options, cwd: spec.cwd, ...(spec.worktree ? { worktree: spec.worktree } : {}) });
-      watch(handle.id);
+      watch(handle.id, options.labels);
       return createResult(spec, handle, workspaceId, titleable);
     },
     // Archives a workspace (Paseo keeps a worktree with uncommitted changes).
@@ -684,9 +708,21 @@ export function paseoBackend(initialApi, { client: initialClient = null, reconne
     // With runs (the engine's reconcile), only those runs' agents, by their apm.run label: a few small lists however
     // many agents the repository has had.
     async list({ labels = {}, runs = null } = {}) {
+      const beforeSeq = watchSeq;
       const raw = !runs
         ? await listAgents(labels)
         : [...new Map((await Promise.all(runs.map((r) => listAgents({ ...labels, "apm.run": r.session?.originRun ?? r.run })))).flat().map((agent) => [agent.id, agent])).values()];
+      const seen = new Set(raw.map((a) => a.id));
+      const labelEntries = Object.entries(labels ?? {});
+      const runIds = runs ? new Set(runs.map((r) => r.session?.originRun ?? r.run)) : null;
+      for (const [agentId, sub] of [...subscriptions]) {
+        if (seen.has(agentId)) continue;
+        if (sub.subscribedSeq > beforeSeq) continue;
+        if (!sub.labels) continue;
+        if (!labelEntries.every(([k, v]) => sub.labels[k] === v)) continue;
+        if (runIds && !runIds.has(sub.labels["apm.run"])) continue;
+        forget(agentId);
+      }
       const views = await Promise.all(raw.map(viewWithHistoricalFailure));
       return views.sort((a, b) => agentRank(a) - agentRank(b));
     },
@@ -697,10 +733,17 @@ export function paseoBackend(initialApi, { client: initialClient = null, reconne
         r = await withReconnect(() => api.agents.ref(handle.agentId).refresh());
       } catch (e) {
         // The daemon answers a deleted agent with an error: that is "no such agent" (null); every other error stays an error.
-        if (/agent\b.*\bnot found|no such agent|unknown agent/i.test(String(e?.message ?? e))) return null;
+        if (/agent\b.*\bnot found|no such agent|unknown agent/i.test(String(e?.message ?? e))) {
+          forget(handle.agentId);
+          return null;
+        }
         throw e;
       }
-      return r?.agent ? viewWithHistoricalFailure(r.agent) : null;
+      if (!r?.agent) {
+        forget(handle.agentId);
+        return null;
+      }
+      return viewWithHistoricalFailure(r.agent);
     },
     async lastTurn(handle) {
       const page = await api.agents.ref(handle.agentId).timeline.refetch({ direction: "tail", limit: 1, wholeTurns: true });
@@ -754,9 +797,7 @@ export function paseoBackend(initialApi, { client: initialClient = null, reconne
         }
       }
       await api.agents.ref(handle.agentId).archive();
-      subscriptions.get(handle.agentId)?.();
-      subscriptions.delete(handle.agentId);
-      failures.delete(handle.agentId);
+      forget(handle.agentId);
     },
     // Builds a text/plain handoff attachment from an earlier agent's conversation via Paseo's fork context RPC, or
     // returns null when unavailable (older daemon, no client, or missing agent). Never blocks launching a replacement.
@@ -779,54 +820,72 @@ export function paseoBackend(initialApi, { client: initialClient = null, reconne
       // A daemon without the usage RPC (null) still gets the CLI windows of a provider that has a probe.
       return withCliUsage(result, Array.isArray(opts?.providers) ? new Set(opts.providers) : null, opts?.cliUsage);
     },
+    dispose() {
+      for (const sub of subscriptions.values()) {
+        try { sub.off?.(); } catch (e) { ignore("unsubscribe failed during dispose", e); }
+      }
+      subscriptions.clear();
+      failures.clear();
+      history.clear();
+      manualRefreshAt.clear();
+      models.clear();
+      modes.clear();
+      cliCache.clear();
+    },
   };
 
   async function paseoUsage(opts) {
-    {
-      if (client && typeof client.listUsageReports === "function") {
-        try {
-          const payload = await client.listUsageReports({});
-          const currentNow = now();
-          const reports = Array.isArray(payload?.reports) ? payload.reports : [];
-          const allowed = Array.isArray(opts?.providers) ? new Set(opts.providers) : null;
-          const priorRefresh = opts?.lastManualRefreshAt && typeof opts.lastManualRefreshAt === "object" ? opts.lastManualRefreshAt : {};
-          const mergedRefresh = { ...priorRefresh };
-          for (const [id, ts] of manualRefreshAt) mergedRefresh[id] = Math.max(Number(mergedRefresh[id] ?? -Infinity), ts);
-          const staleIds = reports.filter((r) => {
-            if (r?.refresh !== "manual" || typeof r.id !== "string" || !r.id) return false;
-            if (allowed && !allowed.has(r.sourceId)) return false;
-            const last = Number(mergedRefresh[r.id] ?? -Infinity);
-            if (Number.isFinite(last) && currentNow - last < MANUAL_USAGE_REFRESH_MS) return false;
-            const at = Date.parse(r.successfulAt ?? r.fetchedAt ?? "");
-            if (!Number.isFinite(at) || currentNow - at >= MANUAL_USAGE_REFRESH_MS) return true;
-            return (r.report?.windows || []).some((w) => w?.resetsAt && Date.parse(w.resetsAt) <= currentNow);
-          }).map((r) => r.id);
-          let outPayload = payload;
-          if (staleIds.length) {
-            for (const id of staleIds) {
-              manualRefreshAt.set(id, currentNow);
-              mergedRefresh[id] = currentNow;
-            }
-            try {
-              const refreshed = await client.listUsageReports({ forceRefresh: true, reportIds: staleIds });
-              const byId = new Map((refreshed?.reports || []).filter((r) => r?.id).map((r) => [r.id, r]));
-              if (byId.size) outPayload = { ...payload, reports: reports.map((r) => byId.get(r.id) ?? r) };
-            } catch (e) {
-              log(`usage manual refresh: ${e.message}; keeping cached reports`);
-            }
-          }
-          const result = usageFromReports(outPayload);
-          return Object.keys(mergedRefresh).length ? { ...result, manualRefreshAt: mergedRefresh } : result;
-        } catch (e) {
-          log(`usage reports: ${e.message}; using the provider list`);
-        }
-      }
+    const beforeNow = now();
+    for (const [id, ts] of manualRefreshAt) {
+      if (beforeNow - ts >= MANUAL_USAGE_REFRESH_MS) manualRefreshAt.delete(id);
+    }
+    if (client && typeof client.listUsageReports === "function") {
       try {
-        return await api.providers.listUsage();
+        const payload = await client.listUsageReports({});
+        const currentNow = now();
+        const reports = Array.isArray(payload?.reports) ? payload.reports : [];
+        const reportIds = new Set(reports.map((r) => r?.id).filter((id) => typeof id === "string" && id));
+        for (const [id, ts] of manualRefreshAt) {
+          if (currentNow - ts >= MANUAL_USAGE_REFRESH_MS || !reportIds.has(id)) manualRefreshAt.delete(id);
+        }
+        const allowed = Array.isArray(opts?.providers) ? new Set(opts.providers) : null;
+        const priorRefresh = opts?.lastManualRefreshAt && typeof opts.lastManualRefreshAt === "object" ? opts.lastManualRefreshAt : {};
+        const mergedRefresh = { ...priorRefresh };
+        for (const [id, ts] of manualRefreshAt) mergedRefresh[id] = Math.max(Number(mergedRefresh[id] ?? -Infinity), ts);
+        const staleIds = reports.filter((r) => {
+          if (r?.refresh !== "manual" || typeof r.id !== "string" || !r.id) return false;
+          if (allowed && !allowed.has(r.sourceId)) return false;
+          const last = Number(mergedRefresh[r.id] ?? -Infinity);
+          if (Number.isFinite(last) && currentNow - last < MANUAL_USAGE_REFRESH_MS) return false;
+          const at = Date.parse(r.successfulAt ?? r.fetchedAt ?? "");
+          if (!Number.isFinite(at) || currentNow - at >= MANUAL_USAGE_REFRESH_MS) return true;
+          return (r.report?.windows || []).some((w) => w?.resetsAt && Date.parse(w.resetsAt) <= currentNow);
+        }).map((r) => r.id);
+        let outPayload = payload;
+        if (staleIds.length) {
+          for (const id of staleIds) {
+            manualRefreshAt.set(id, currentNow);
+            mergedRefresh[id] = currentNow;
+          }
+          try {
+            const refreshed = await client.listUsageReports({ forceRefresh: true, reportIds: staleIds });
+            const byId = new Map((refreshed?.reports || []).filter((r) => r?.id).map((r) => [r.id, r]));
+            if (byId.size) outPayload = { ...payload, reports: reports.map((r) => byId.get(r.id) ?? r) };
+          } catch (e) {
+            log(`usage manual refresh: ${e.message}; keeping cached reports`);
+          }
+        }
+        const result = usageFromReports(outPayload);
+        return Object.keys(mergedRefresh).length ? { ...result, manualRefreshAt: mergedRefresh } : result;
       } catch (e) {
-        if (/^Update the host/.test(String(e?.message))) return null;
-        throw e;
+        log(`usage reports: ${e.message}; using the provider list`);
       }
+    }
+    try {
+      return await api.providers.listUsage();
+    } catch (e) {
+      if (/^Update the host/.test(String(e?.message))) return null;
+      throw e;
     }
   }
 }

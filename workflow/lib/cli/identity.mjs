@@ -50,7 +50,8 @@ async function token(cli, { k, ident }) {
 }
 
 // One answer to "who do agents write as": doctor's identity checks only. Exit 1 on a failed check.
-function check(cli, { k, doctor }) {
+async function check(cli, { k }) {
+  const doctor = await lib("doctor");
   const root = k.repoRoot();
   const results = doctor.identityChecks(k.loadConfig(root), doctor.defaultProbe(root), { offline: cli.flag("--offline"), root });
   const bad = doctor.failures(results).length;
@@ -232,8 +233,9 @@ const GUIDED = {
 
 export async function identity(cli) {
   const { sub } = cli;
-  const [k, ident, doctor] = await Promise.all([cli.kit(), lib("identity"), lib("doctor")]);
-  if (Object.hasOwn(STANDALONE, sub)) return STANDALONE[sub](cli, { k, ident, doctor });
+  // The doctor module is large, and `identity token` runs for each gh and git call of an agent: only `check` loads it.
+  const [k, ident] = await Promise.all([cli.kit(), lib("identity")]);
+  if (Object.hasOwn(STANDALONE, sub)) return STANDALONE[sub](cli, { k, ident });
   const root = k.repoRoot();
   const slug = k.repoSlug(root);
   const hasWorkflows = fs.existsSync(path.join(root, ".github", "workflows"));
