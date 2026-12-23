@@ -271,7 +271,7 @@ export const GROUPS = [
     view: "Request settings", file: "SettingsView.tsx", component: "RequestSettings", sheets: [["Drafting choice sheet", "{picking === \"model\" ? \"Model\" : \"Drafting agent\"}"]],
     controls: [["Automatic", "Automatic"], ["Drafting agent", "Choose the drafting agent"], ["Drafting model", "Choose the drafting model"], ["Agent choice", "{x.label}"], ["Provider default", "Provider default"], ["Model choice", "{m.label}"]],
   },
-  { view: "About", file: "About.tsx", component: "About", controls: [["Back", "Back to Settings"], ["Copy diagnostics", "Copy diagnostics"]] },
+  { view: "About", file: "About.tsx", component: "About", controls: [["Back", "Back to Settings"], ["Refresh", "Refresh About"], ["Copy diagnostics", "Copy diagnostics"]] },
   { view: "About line", file: "About.tsx", component: "AboutLine", controls: [["Repair", "{fix.a11y}"]] },
   { view: "Workflows", file: "About.tsx", component: "Workflows", controls: [["Open workflow", "Open "]] },
   { view: "Repository field", file: "SettingsView.tsx", component: "RepoField", controls: [["Repositories", "{value.length ? `Repositories: ${value.join(\", \")}. Change` : \"Choose repositories\"}"]] },

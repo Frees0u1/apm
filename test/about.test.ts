@@ -4,6 +4,7 @@ import test from "node:test";
 import { aboutViewSchema, GH_SIGNED_OUT, settingsSchema, type Settings } from "../shared/contracts.ts";
 import { privateContent } from "../server/github-privacy.mjs";
 import { buildAbout, diagnosticsText, redact, type AboutDeps } from "../server/about.ts";
+import { refreshAbout, takeFresh } from "../client/refresh.ts";
 
 const HOME = { home: "/Users/alice", hostname: "alices-mac" };
 const SECRET = "s3cr3t-signing-value-91f2";
@@ -143,4 +144,34 @@ test("each row names its source, and a problem row has one repair", async () => 
   const delivery = repair.live.rows.find((r) => r.label === "Delivery")!;
   assert.equal(delivery.repair, "live");
   assert.ok(delivery.problem && !delivery.problem.includes("9000"));
+});
+
+test("About › Refresh reads the workflow files first and asks GitHub once, for the next fetch of each only (AC-5)", async () => {
+  const keys: string[] = [];
+  const taken: unknown[] = [];
+  // A mounted query takes its flag when it fetches; the fake does the same for the workflow files and the forms.
+  const qc = { invalidateQueries: (f: { queryKey: readonly unknown[]; exact?: boolean }) => {
+    const key = `${f.queryKey.join("/")}${f.exact ? " exact" : ""}`;
+    keys.push(key);
+    if (key === "apm/workflows exact") taken.push(takeFresh("workflows"));
+    if (key === "apm/workflows/formats") taken.push(takeFresh("formats"));
+    return Promise.resolve();
+  } };
+  assert.equal(takeFresh("workflows"), undefined);
+  await refreshAbout(qc);
+  // The workflow files go first and alone; the diagnostics, the forms and the config follow.
+  assert.equal(keys[0], "apm/workflows exact");
+  assert.deepEqual(keys.slice(1).sort(), ["apm/about", "apm/config", "apm/workflows/formats"]);
+  // The flag is taken by the one fetch.
+  assert.deepEqual(taken, [true, true]);
+});
+
+test("About › Refresh with About closed leaves no flag behind, so a later normal open reads the cache (AC-5)", async () => {
+  // No query is mounted: nothing takes a flag during the refresh.
+  await refreshAbout({ invalidateQueries: () => Promise.resolve() });
+  assert.equal(takeFresh("workflows"), undefined);
+  assert.equal(takeFresh("formats"), undefined);
+  // A failed invalidation clears them too.
+  await assert.rejects(refreshAbout({ invalidateQueries: () => Promise.reject(new Error("gone")) }), /gone/);
+  assert.equal(takeFresh("workflows"), undefined);
 });

@@ -271,15 +271,16 @@ export function InlineError({ text, onRetry, retryLabel }: { text: string; onRet
 
 // A small label with a count, a state dot or a check: tags, filters, status. `selected` fills it.
 // `icon` (an icon name) and `tone` (a status color) make a result chip: the icon and the word carry the meaning, the color only backs it.
-export function Chip(p: { label: string; dot?: string; check?: boolean; count?: number; selected?: boolean; icon?: string; tone?: string }) {
+export function Chip(p: { label: string; dot?: string; check?: boolean; count?: number; selected?: boolean; icon?: string; tone?: string; oneLine?: boolean }) {
   const { c } = useUi();
   const fg = p.selected ? c.surface0 : p.tone ?? c.foreground;
+  // `oneLine`: free text (a reason, an error) shrinks to the width of its row and ends in an ellipsis.
   return (
-    <View style={{ height: 20, flexDirection: "row", alignItems: "center", gap: space[1], paddingHorizontal: space[2], borderRadius: radius.pill, borderWidth: 1, borderColor: p.selected ? "transparent" : c.border, backgroundColor: p.selected ? c.foreground : c.surface2 }}>
+    <View style={{ height: 20, ...(p.oneLine ? { maxWidth: "100%", flexShrink: 1 } : null), flexDirection: "row", alignItems: "center", gap: space[1], paddingHorizontal: space[2], borderRadius: radius.pill, borderWidth: 1, borderColor: p.selected ? "transparent" : c.border, backgroundColor: p.selected ? c.foreground : c.surface2 }}>
       {p.dot ? <View style={{ width: 6, height: 6, borderRadius: radius.control, backgroundColor: p.dot }} /> : null}
       {p.check ? <Icon name="Check" size={11} color={fg} /> : null}
       {p.icon ? <Icon name={p.icon} size={11} color={fg} /> : null}
-      <Text style={{ fontSize: type.caption.fontSize, fontWeight: type.caption.fontWeight, color: fg }}>{p.label}</Text>
+      <Text numberOfLines={p.oneLine ? 1 : undefined} style={{ ...(p.oneLine ? { flexShrink: 1 } : null), fontSize: type.caption.fontSize, fontWeight: type.caption.fontWeight, color: fg }}>{p.label}</Text>
       {p.count !== undefined ? <Text style={{ fontSize: type.caption.fontSize, fontWeight: type.caption.fontWeight, color: p.selected ? fg : c.foregroundMuted, fontVariant: TABULAR }}>{p.count}</Text> : null}
     </View>
   );

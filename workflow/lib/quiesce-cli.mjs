@@ -9,12 +9,12 @@ import { durationMs } from "./engine/asktimeout.mjs";
 import { LEASE, LEASE_MS } from "./engine/lease.mjs";
 import { DEFAULT_QUIESCE_MS, endQuiesce, startQuiesce } from "./engine/quiesce.mjs";
 import { stateOf } from "./engine/state/index.mjs";
+import { sleepSync } from "./mutex.mjs";
 import { pidAlive } from "./report.mjs";
 
 // How long `--wait` waits for a running tick: the engine host's tick timeout.
 export const DEFAULT_WAIT_MS = LEASE_MS;
 const fail = (message, usage = false) => Object.assign(new Error(message), { usage });
-const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const isDir = (p) => {
   try {
     return fs.statSync(p).isDirectory();
