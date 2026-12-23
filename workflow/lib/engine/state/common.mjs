@@ -350,6 +350,8 @@ export function buildState(p, { store = null, now = () => Date.now() } = {}) {
   });
 
   return {
+    // True while a lock is held or a run-cache scope is open: the state cannot be dropped from stateOf's cache then.
+    busy: () => held.size > 0 || scopes > 0,
     runs, events, signals, decisions, pack, prune, range, deadLetters,
     bindings: keyed("implementers"),
     reviews: keyed("reviews"),

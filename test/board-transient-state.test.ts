@@ -104,8 +104,8 @@ test("confirmations are armed per repository and id", () => {
   assert.equal(isArmed(null, "acme/a", "d1"), false);
   const needs = src("NeedsYou.tsx");
   assert.match(needs, /\{ confirmDrop\.clear\(\); confirmClose\.clear\(\); setOpenMenu\(/, "every Show or Hide actions press clears both confirmations");
-  assert.match(needs, /confirmDrop\.clear\(\); void send\(/, "sending clears the drop confirmation");
-  assert.match(needs, /confirmClose\.clear\(\); void send\(/, "sending clears the close confirmation");
+  assert.match(needs, /confirmDrop\.clear\(\); void p\.send\(/, "sending clears the drop confirmation");
+  assert.match(needs, /confirmClose\.clear\(\); void p\.send\(/, "sending clears the close confirmation");
   assert.match(needs, /confirmDrop\.press\(confirmKey\(repo, d\.id\)\)/, "the drop confirmation arms per repository and id");
   assert.match(needs, /confirmClose\.press\(confirmKey\(repo, d\.id\)\)/, "the close confirmation arms per repository and id");
   assert.doesNotMatch(needs, /confirmDrop !== d\.id|confirmClose !== d\.id/);
@@ -138,6 +138,8 @@ test("hooks read current RPC callers and open rows from effects", () => {
   const paging = src("useRunsPaging.ts");
   assert.match(paging, /useLayoutEffect\(\(\) => \{ rpc\.page = page;/, "the tracker reads the newest RPC callers");
   assert.doesNotMatch(paging, /\n {2}if \(pending && wanted\)/, "onRow is never called while rendering");
+  assert.match(paging, /tracker\.select\(repo, filter, base, liveIds\); \}, \[tracker, repo, filter, base, liveIds, snap\]\)/, "a section dropped after an answer under an old key is read again");
+  assert.match(src("motion.ts"), /\}, \[slide, layout, items, render\]\)/, "a web card measures again when its parent renders");
   assert.match(src("motion.ts"), /useEffect\(\(\) => \(\) => \{ stopRef\.current\?\.\(\); \}, \[\]\)/, "useFlowScroll stops its spring on unmount");
-  assert.match(src("TaskBoard.tsx"), /useEffect\(\(\) => \{ if \(!mutPendingRef\.current\) resetMut\(\); \}, \[forKey, closed, resetMut\]\)/, "BlockedSheet drops a stale reply error");
+  assert.match(src("TaskBoard.tsx"), /useEffect\(\(\) => \{ if \(!mutPendingRef\.current\) resetMut\(\); \}, \[forKey, closed, resetMut, mutPendingRef\]\)/, "BlockedSheet drops a stale reply error");
 });

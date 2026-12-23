@@ -6,6 +6,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { MemoMap } from "./memo-map.mjs";
 
 const defaultRunner = (cwd, args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 let runner = defaultRunner;
@@ -18,8 +19,15 @@ export function setGitRunner(next = defaultRunner) {
   return prev;
 }
 
-const facts = new Map();
+// Bounded: blob keys grow with each commit, so the oldest answers go past the cap (they are asked again on a miss).
+const FACTS_MAX = 2048;
+const facts = new MemoMap(FACTS_MAX);
 export const clearGitFacts = () => facts.clear();
+
+// Forgets the answers about a folder that is gone.
+const forgetGitFacts = (dir) => {
+  for (const kind of ["root", "common", "origin", "primary"]) facts.delete(`${kind}\0${dir}`);
+};
 
 // The cached answer of `ask()` under `key`; a throw is not cached.
 function once(key, ask) {
@@ -64,6 +72,8 @@ export function fileStamp(file) {
 export function originUrl(root) {
   const key = `origin\0${root}`;
   const stamp = fileStamp(path.join(gitCommonDir(root), "config"));
+  // No git config file: the checkout is gone (or broken), so nothing kept about it can be trusted.
+  if (stamp === "-") forgetGitFacts(root);
   const hit = facts.get(key);
   if (hit && hit.stamp === stamp) return hit.url;
   let url = null;

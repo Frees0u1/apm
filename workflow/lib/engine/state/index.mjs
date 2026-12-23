@@ -1,6 +1,8 @@
 // The engine's state interface (workflow/lib/engine/state/): one accessor per record kind, two backends with the same
 // semantics. `filesState(dir, { store })` runs over today's layout, `memoryState({ store })` serves tests.
+import fs from "node:fs";
 import { utcDay } from "../../../../shared/helpers.mjs";
+import { MemoMap } from "../../memo-map.mjs";
 import { filesState } from "./files.mjs";
 import { reconcileActivity } from "./activity.mjs";
 import { withActivityLock } from "./activity-lock.mjs";
@@ -13,7 +15,13 @@ export { memoryState } from "./memory.mjs";
 // backend, until every caller holds the state and the directory branch goes. A directory keeps one state object: a lock
 // is re-entrant only within one object, so two objects on one directory would block each other. With options (the
 // engine's store and clock) a new state is built and replaces the cached one.
-const byDir = new Map();
+// The cache is bounded: a new directory first drops the states of directories that are gone, and the cap drops the
+// oldest. A state is never dropped while it is busy (a lock held or a run-cache scope open) or pinned (built with options:
+// the engine holds it as `engine.state` and later string calls expect that same object).
+const BY_DIR_MAX = 256;
+const pinned = new WeakSet();
+const inUse = (s) => pinned.has(s) || s.busy?.();
+const byDir = new MemoMap(BY_DIR_MAX, { keep: (_dir, s) => inUse(s) });
 export function stateOf(dirOrState, opts = null) {
   if (typeof dirOrState !== "string") {
     dirOrState?.checkVersion?.();
@@ -22,7 +30,11 @@ export function stateOf(dirOrState, opts = null) {
   assertStateVersion(dirOrState, { maxVersion: opts?.maxVersion ?? STATE_VERSION });
   if (opts?.maxVersion != null && opts.maxVersion !== STATE_VERSION) return filesState(dirOrState, opts);
   let state = opts ? null : byDir.get(dirOrState);
-  if (!state) byDir.set(dirOrState, (state = filesState(dirOrState, opts ?? {})));
+  if (!state) {
+    byDir.sweep((dir, s) => dir !== dirOrState && !fs.existsSync(dir) && !inUse(s));
+    byDir.set(dirOrState, (state = filesState(dirOrState, opts ?? {})));
+    if (opts) pinned.add(state);
+  }
   return state;
 }
 
