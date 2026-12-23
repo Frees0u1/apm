@@ -80,7 +80,10 @@ export type Crate = z.infer<typeof crateSchema>;
 // What the engine does at a station, in two or three words, and its slots (`2 of 3`).
 export const stationStateSchema = z.object({ station: stationSchema, word: z.string(), tone: toneSchema, slots: z.string().nullable() });
 export type StationState = z.infer<typeof stationStateSchema>;
-export const engineHeadSchema = z.object({ word: z.string(), tone: toneSchema, facts: z.array(z.string()), running: z.boolean() });
+// `facts`: the booth's text (the accessible label, and the replay's string facts); `chips`: the live engine's facts as labels
+// (shared/panel.ts `engineChips`). A line with chips draws them; a line with none (replay) draws its facts as muted chips.
+const engineChipSchema = z.object({ key: z.string(), label: z.string(), icon: z.string().optional(), tone: toneSchema });
+export const engineHeadSchema = z.object({ word: z.string(), tone: toneSchema, facts: z.array(z.string()), chips: z.array(engineChipSchema).optional(), running: z.boolean() });
 export type EngineHead = z.infer<typeof engineHeadSchema>;
 
 // The repository's supervisor, drawn in the control booth: its Paseo agent (null for no agent id), provider, mode and, live,
