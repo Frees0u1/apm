@@ -22,6 +22,7 @@ import { validateConfig } from "../config.mjs";
 import { createRun, newRun, readRun, RUN_ROLES } from "../engine/runs.mjs";
 import { unitName } from "../schedule.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
+import { firstLine } from "../../../shared/helpers.mjs";
 
 // The errors the config would have once the profile is active: the repository config and the profile, checked as
 // loadConfig checks them. A repository from before the split keeps its facts (maintainers, labels, ...) only in
@@ -63,7 +64,7 @@ export function runtimeFromState(legacyDir, existing, now) {
   const notes = [];
   const has = (pred) => existing.some(pred) || entries.some(pred);
   const paused = readText(path.join(legacyDir, "PAUSED_DISPATCH"));
-  if (paused !== null && !has((e) => e.kind === "pause" && !e.provider)) entries.push({ kind: "pause", reason: `migrated from PAUSED_DISPATCH: ${paused.trim().split("\n")[0] || "set by hand"}`.slice(0, 300) });
+  if (paused !== null && !has((e) => e.kind === "pause" && !e.provider)) entries.push({ kind: "pause", reason: `migrated from PAUSED_DISPATCH: ${firstLine(paused) || "set by hand"}`.slice(0, 300) });
   const quotaPause = readText(path.join(legacyDir, "PAUSED"));
   if (quotaPause !== null) {
     // The quota guard writes "<written at> <why>", the why naming each provider's reset time; it cleared itself once a

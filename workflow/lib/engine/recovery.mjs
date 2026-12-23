@@ -1,5 +1,6 @@
 // Recovery state is separate from a worker's report: infrastructure must never publish a verdict or Blocked label.
 import { createHash } from "node:crypto";
+import { firstLine, shortSha } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { execFileSync } from "node:child_process";
 import { parseTarget } from "../providers.mjs";
@@ -452,12 +453,12 @@ export async function resumeSuspended(engine, snap, resumeCreate, { rateLimited 
             try {
               await stopAgent(backend, run.backend, run);
             } catch (e) {
-              archiveErr = ` (archiving its agent failed: ${String(e?.message || e).split("\n")[0]})`;
+              archiveErr = ` (archiving its agent failed: ${firstLine(e)})`;
             }
           }
           const headDesc = targetHead
-            ? `obsolete head ${String(targetHead).slice(0, 12)} (current head ${String(pr.headRefOid).slice(0, 12)})`
-            : `unverifiable target head (current head ${String(pr.headRefOid).slice(0, 12)})`;
+            ? `obsolete head ${shortSha(targetHead, 12)} (current head ${shortSha(pr.headRefOid, 12)})`
+            : `unverifiable target head (current head ${shortSha(pr.headRefOid, 12)})`;
           const reason = `quota-suspended ${run.role} superseded: ${headDesc} (quota pool ${hold.pool})`;
           const note = `stopped by the engine: ${reason}${archiveErr}`;
           transition(engineState(engine), run.run, "cancelled", {
@@ -489,7 +490,7 @@ export async function resumeSuspended(engine, snap, resumeCreate, { rateLimited 
           const backend = engine.backends?.[run.backend?.kind];
           let archiveErr = "";
           if (backend && hasHandle(run.backend)) {
-            try { await stopAgent(backend, run.backend, run); } catch (e) { archiveErr = ` (archiving its agent failed: ${String(e?.message || e).split("\n")[0]})`; }
+            try { await stopAgent(backend, run.backend, run); } catch (e) { archiveErr = ` (archiving its agent failed: ${firstLine(e)})`; }
           }
           out.push(lose(engine, run, `gave way: ${way}${archiveErr}`, now));
         } else if (!give.moved || b?.turn?.run === run.run || !b) {

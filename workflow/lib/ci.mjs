@@ -1,6 +1,7 @@
 // `apm-flow ci <pr>`: wait for the checks on the PR's current head commit and say pass, fail, none or timeout.
 // Maintainers run it by hand; in-flow agents read `gh pr checks` instead and never run it.
 // Read only: it never reruns or changes anything.
+import { shortSha } from "../../shared/helpers.mjs";
 
 // Check-run conclusions that block. neutral and skipped do not.
 const FAILED = new Set(["failure", "timed_out", "cancelled", "action_required", "startup_failure", "stale"]);
@@ -75,8 +76,8 @@ export const ciExit = (state) => ({ pass: 0, none: 0, fail: 1 })[state] ?? 3;
 export function formatCi(v) {
   const n = (b) => v.checks.filter((c) => c.bucket === b).length;
   const lines = v.checks.filter((c) => c.bucket === "fail" || c.bucket === "pending").map((c) => `${c.bucket.padEnd(7)} ${c.name}${c.url ? `  ${c.url}` : ""}`);
-  const head = `ci ${v.state} on ${v.sha.slice(0, 7)}`;
-  if (v.expected) return `${head}: the PR's head is still ${v.sha.slice(0, 7)}, not ${v.expected.slice(0, 7)} (your HEAD, or --head). Push it, or pull if the PR moved on, then run apm-flow ci again.`;
+  const head = `ci ${v.state} on ${shortSha(v.sha)}`;
+  if (v.expected) return `${head}: the PR's head is still ${shortSha(v.sha)}, not ${shortSha(v.expected)} (your HEAD, or --head). Push it, or pull if the PR moved on, then run apm-flow ci again.`;
   const tail = {
     pass: `${n("pass")} passed${n("skip") ? `, ${n("skip")} skipped` : ""}`,
     none: "no checks reported; nothing to wait for",

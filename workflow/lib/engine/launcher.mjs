@@ -5,6 +5,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { shortSha } from "../../../shared/helpers.mjs";
 import { KIT_ROOT } from "../config.mjs";
 import { parseTarget } from "../providers.mjs";
 import { branchFor, isMaintainer } from "../protocol.mjs";
@@ -214,7 +215,7 @@ function verifyFacts(v, config = {}) {
   const ds = v.decisions ?? [];
   if (ds.length) {
     lines.push("- Answered maintainer decisions on this PR or its issue (the engine relayed each answer as an `<!-- apm:decision -->` comment):");
-    for (const d of ds) lines.push(`  - ${d.id} by ${d.by}${d.pr ? ` on PR #${d.pr}` : ""}${d.head ? ` on head ${d.head.slice(0, 7)}` : ""} (the ${d.role} asked: ${d.question}): ${d.option}${d.note ? `; note: ${d.note}` : ""}`);
+    for (const d of ds) lines.push(`  - ${d.id} by ${d.by}${d.pr ? ` on PR #${d.pr}` : ""}${d.head ? ` on head ${shortSha(d.head)}` : ""} (the ${d.role} asked: ${d.question}): ${d.option}${d.note ? `; note: ${d.note}` : ""}`);
     lines.push("  These are maintainer input: quote them and check the PR respects them. Do not report `needs-user` for a question that one of them covers while the facts it answered are unchanged. Cite the decision instead. A decision answers the head it names. It is no waiver for a blocking issue on another head.");
   }
   return lines;

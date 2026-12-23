@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { appendEvent, eventDayFiles, fileKey, listSourceDir, locked, migrateEvents, readEvents, readJson, readMigratedEvents, readRecords, writeJson } from "../store.mjs";
+import { utcDay } from "../../../../shared/helpers.mjs";
 import { ignore } from "../../../../shared/ignore.mjs";
 import { activitySource } from "./activity.mjs";
 import { buildState, byAdmitted, indexed, packable, runDay } from "./common.mjs";
@@ -196,7 +197,7 @@ export function runsStore(dir, { now = () => Date.now(), lockTries = 40 } = {}) 
           fs.mkdirSync(path.join(root, UNMIGRATED), { recursive: true });
           fs.renameSync(file, path.join(root, UNMIGRATED, n));          continue;
         }
-        const day = runDay(rec) ?? new Date(fs.statSync(file).mtimeMs).toISOString().slice(0, 10);
+        const day = runDay(rec) ?? utcDay(fs.statSync(file).mtimeMs);
         const target = dayFile(day, rec.run);
         fs.mkdirSync(path.dirname(target), { recursive: true });
         // A day file written meanwhile by a run update is newer than this record: create it only when absent (a hard link
@@ -258,7 +259,7 @@ export function runsStore(dir, { now = () => Date.now(), lockTries = 40 } = {}) 
         const old = find(id);
         const oldDay = old ? path.basename(path.dirname(old)) : null;
         const archHit = findArchive(id);
-        const day = DAY.test(oldDay ?? "") ? oldDay : archHit?.day ?? runDay(rec) ?? new Date(now()).toISOString().slice(0, 10);
+        const day = DAY.test(oldDay ?? "") ? oldDay : archHit?.day ?? runDay(rec) ?? utcDay(now());
         const file = dayFile(day, id);
         if (indexed(rec)) {
           idx[id] = day;
@@ -295,7 +296,7 @@ export function runsStore(dir, { now = () => Date.now(), lockTries = 40 } = {}) 
     // The index plus the day folders (and optionally archive files) from the UTC day of `ms` on.
     from: (ms, { archives = true } = {}) => {
       quietly();
-      const first = new Date(ms).toISOString().slice(0, 10);
+      const first = utcDay(ms);
       const files = new Set(days().filter((d) => d >= first).flatMap(dayRecords));
       for (const [id, d] of Object.entries(index())) if (d < first) files.add(dayFile(d, id));
       const archived = archives ? archiveDays().filter((d) => d >= first).flatMap(archiveRecords) : [];
@@ -454,7 +455,7 @@ export function readOnlyState(dir) {
     reviewOf,
     range: () => {
       const days = [...eventDayFiles(dir).map((n) => n.slice(0, 10)), ...runs.peek().map(runDay)].filter((d) => DAY.test(d ?? "")).sort();
-      return { from: days[0] ?? null, to: new Date().toISOString().slice(0, 10) };
+      return { from: days[0] ?? null, to: utcDay(Date.now()) };
     },
   };
 }

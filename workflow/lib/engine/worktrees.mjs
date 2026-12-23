@@ -3,6 +3,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { firstLine } from "../../../shared/helpers.mjs";
 import { branchFor } from "../protocol.mjs";
 
 export const defaultGit = (cwd, ...args) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
@@ -67,7 +68,7 @@ export function worktreeLeftovers(git, dir) {
     const commits = git(dir, "log", "--format=%h %s", "HEAD", "--not", "--remotes").split("\n").filter(Boolean);
     return { files, commits };
   } catch (e) {
-    return { error: String(e?.message || e).split("\n")[0] };
+    return { error: firstLine(e) };
   }
 }
 

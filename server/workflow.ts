@@ -2,6 +2,7 @@ import YAML from "yaml";
 import { BLOCKED_TEMPLATE, DEFAULT_WORKFLOW, INTAKE_STATES, LABEL_GROUPS, LANGUAGE_TAG, unblockProblem, workflowSchema, type RepoWorkflow, type Workflow } from "../shared/contracts.ts";
 import { staleStateErrors } from "../shared/state-rename.mjs";
 import { ignore } from "../shared/ignore.mjs";
+import { firstLine } from "../shared/helpers.mjs";
 import { gh } from "./gh.ts";
 
 // The workflow kit's shared file, read from each repository's default branch (workflow/spec/config.md). Each
@@ -24,7 +25,7 @@ export function resolveWorkflow(text: string | null): { workflow: Workflow; erro
     doc = obj(YAML.parse(text) ?? {});
     if (!doc) throw new Error("not a mapping");
   } catch (e) {
-    return { workflow: DEFAULT_WORKFLOW, error: `${WORKFLOW_FILE} is not valid YAML (${(e as Error).message.split("\n")[0]}); using defaults` };
+    return { workflow: DEFAULT_WORKFLOW, error: `${WORKFLOW_FILE} is not valid YAML (${firstLine(e)}); using defaults` };
   }
   const board = obj(doc.board) ?? {};
   // The same rules as the CLI's validator (workflow/lib/config.mjs), checked before the schema: a test keeps them aligned.

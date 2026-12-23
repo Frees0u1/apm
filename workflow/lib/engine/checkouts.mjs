@@ -5,6 +5,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { firstLine } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { hasHandle, listRuns, ownsTarget, TERMINAL_STATES } from "./runs.mjs";
 import { stateOf } from "./state/index.mjs";
@@ -58,7 +59,7 @@ export function ensureCheckout(root, dir, run, { pr = null, head = null, branch 
     git(root, "worktree", "add", "--detach", target, sha);
     fs.writeFileSync(startFile(target), `${git(target, "rev-parse", "HEAD")}\n`);
   } catch (e) {
-    const detail = String(e?.stderr || e?.message || e).trim().split("\n")[0];
+    const detail = firstLine(e?.stderr || e?.message || e);
     throw new Error(`cannot make the detached checkout for ${run}: ${detail}`);
   }
   return target;

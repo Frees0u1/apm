@@ -88,3 +88,46 @@ test("function size: depth over 4, nested ternary and more than 5 parameters fai
     assert.deepEqual(await hits(deep + ternary.replace("f =", "g =") + params.replace("f =", "h ="), "test/x.mjs", rule), [], `${rule} in test/`);
   }
 });
+
+test("no-inline-first-line: split on one newline then index 0 or at(0) fails; a two-argument split and a file in test/ pass", async () => {
+  const rule = "apm/no-inline-first-line";
+  assert.equal((await hits('export const f = (s) => s.trim().split("\\n")[0];\n', "workflow/lib/x.mjs", rule)).length, 1);
+  assert.equal((await hits('export const f = (s) => String(s ?? "").split("\\n").at(0);\n', "server/apm.ts", rule)).length, 1);
+  assert.deepEqual(await hits('export const f = (s) => s.split("\\n", 1)[0];\n', "workflow/lib/x.mjs", rule), [], "marker line form");
+  assert.deepEqual(await hits('export const f = (s) => s.split("\\n")[1];\n', "workflow/lib/x.mjs", rule), [], "second line");
+  assert.deepEqual(await hits('export const f = (s) => s.split(",")[0];\n', "workflow/lib/x.mjs", rule), [], "another separator");
+  assert.deepEqual(await hits('export const f = (s) => s.split("\\n")[0];\n', "test/x.mjs", rule), [], "test/ is out of scope");
+  assert.deepEqual(await hits('export const f = (s) => s.split("\\n")[0];\n', "shared/helpers.mjs", rule), [], "the helper itself");
+});
+
+test("no-inline-short-sha: slice(0, 7|12) of a commit-named value fails; a digest, an array and other lengths pass", async () => {
+  const rule = "apm/no-inline-short-sha";
+  for (const code of [
+    "export const f = (sha) => sha.slice(0, 7);",
+    "export const f = (pr) => pr.headRefOid.slice(0, 12);",
+    'export const f = (c) => String(c.commit ?? "").slice(0, 7);',
+    'export const f = (c) => (c.headSha || "").slice(0, 7);',
+    "export const f = (c) => c?.revision?.slice(0, 7);",
+  ]) {
+    assert.equal((await hits(`${code}\n`, "workflow/lib/engine/x.mjs", rule)).length, 1, code);
+  }
+  for (const code of [
+    'export const f = (h) => h.update("x").digest("hex").slice(0, 12);',
+    "export const f = (items) => items.slice(0, 7);",
+    "export const f = (runId) => runId.slice(0, 12);",
+    "export const f = (sha) => sha.slice(0, 8);",
+    "export const f = (sha) => sha.slice(1, 7);",
+  ]) {
+    assert.deepEqual(await hits(`${code}\n`, "workflow/lib/engine/x.mjs", rule), [], code);
+  }
+  assert.deepEqual(await hits("export const f = (sha) => sha.slice(0, 7);\n", "test/x.mjs", rule), [], "test/ is out of scope");
+});
+
+test("no-inline-utc-day: toISOString().slice(0, 10) fails; other slices pass", async () => {
+  const rule = "apm/no-inline-utc-day";
+  assert.equal((await hits("export const f = (d) => d.toISOString().slice(0, 10);\n", "shared/x.mjs", rule)).length, 1);
+  assert.equal((await hits("export const f = (t) => new Date(t).toISOString().slice(0, 10);\n", "client/format.ts", rule)).length, 1);
+  assert.deepEqual(await hits("export const f = (d) => d.toISOString().slice(0, 16);\n", "shared/x.mjs", rule), [], "minute precision");
+  assert.deepEqual(await hits("export const f = (d) => d.toISOString();\n", "shared/x.mjs", rule), []);
+  assert.deepEqual(await hits("export const f = (s) => s.slice(0, 10);\n", "shared/x.mjs", rule), [], "not an ISO string");
+});

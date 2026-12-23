@@ -10,6 +10,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { firstLine } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { isInside } from "../paths.mjs";
 import { hasManualLabel, issueFromBranch } from "../protocol.mjs";
@@ -26,7 +27,6 @@ const MAX_READS = 10;
 const LEGACY_BRANCH = /^agent-issue-(\d+)$/;
 
 const defaultGit = (cwd, ...args) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-const firstLine = (e) => String(e?.message || e).split("\n")[0];
 
 // GitHub's answer about issue `n`: { state: "open"|"closed", labels } or null (no number, no gh client, a read that
 // failed, or an answer about another repository: a transferred issue redirects to its new one).

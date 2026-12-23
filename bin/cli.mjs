@@ -11,12 +11,12 @@ import { COMMANDS } from "../workflow/lib/manifest.mjs";
 // exits 75 with the install marker, and the kit is checked after each load, before the command acts.
 const need = (spec) => loadChecked(() => import(spec));
 const lib = (name) => need(`../workflow/lib/${name}.mjs`);
+const { firstLine } = await need("../shared/helpers.mjs");
 const usage = async (cmd) => (await lib("help")).usage(cmd);
 // The config, repository, GitHub and state helpers most commands share, loaded once. ctx, v2ctx and byLogin stay
 // synchronous: the callbacks other modules call take them.
 let kitLoad;
 const kit = () => (kitLoad ??= lib("cli-kit").then((m) => m.loadKit({ option, fail })));
-
 const argv = process.argv.slice(2);
 // Flags and options are looked up only before `--`; everything after it is positional.
 const flagIndex = (name) => {
@@ -83,7 +83,7 @@ async function checkArgs(cmd, args) {
 }
 
 // The engine's own Paseo connection, or the command ends with why there is none.
-const paseoOrFail = async () => (await lib("engine/backends/paseo")).connectEngine().then((p) => (assertKitIntact(), p), (e) => fail(e?.code === "NO_SDK" ? e.message : `could not connect to the Paseo daemon: ${String(e?.message || e).split("\n")[0]}`));
+const paseoOrFail = async () => (await lib("engine/backends/paseo")).connectEngine().then((p) => (assertKitIntact(), p), (e) => fail(e?.code === "NO_SDK" ? e.message : `could not connect to the Paseo daemon: ${firstLine(e?.message || e)}`));
 async function emit(cmd, run) {
   let r;
   try {
@@ -151,7 +151,7 @@ async function setupCommand() {
   const slug = repoSlug(root);
   if (slug.startsWith("local/")) stop("this repository has no GitHub remote", "its origin must be a GitHub repository. Check with: git remote -v. To add one: git remote add origin https://github.com/<owner>/<repo>.git");
   const repo = spawnSync("gh", ["api", `repos/${slug}`, "--jq", ".permissions.push"], { encoding: "utf8" });
-  if (repo.status !== 0) stop(`GitHub does not show ${slug} to ${me}`, `${(repo.stderr || "").trim().split("\n")[0]}\nCheck the remote (git remote -v), or sign in with the account that has access: gh auth login`);
+  if (repo.status !== 0) stop(`GitHub does not show ${slug} to ${me}`, `${firstLine(repo.stderr)}\nCheck the remote (git remote -v), or sign in with the account that has access: gh auth login`);
   if (repo.stdout.trim() !== "true") stop(`${me} cannot push to ${slug}`, "ask an owner of the repository for write access, or sign in with another account: gh auth login");
   ok(`repository ${slug}`);
 
@@ -205,7 +205,7 @@ async function setupCommand() {
 
   // 6b. The Paseo project of the engine's role checkouts; without a daemon the engine makes it on its first run.
   const projects = self(["engine", "project"]);
-  ok("Paseo project for the agents' checkouts", projects.status === 0 ? projects.stdout.trim() : `not made now (${(projects.stderr || projects.stdout).trim().split("\n")[0]}); the engine makes it on its first run`);
+  ok("Paseo project for the agents' checkouts", projects.status === 0 ? projects.stdout.trim() : `not made now (${firstLine(projects.stderr || projects.stdout)}); the engine makes it on its first run`);
 
   // 7. Doctor.
   const results = runDoctor({ cwd: root });
@@ -674,7 +674,7 @@ async function main() {
         try {
           quotaTargets.push(...overQuotaTargets(ctx().config, readUsage(dir)), ...heldQuotaTargets(dir, store));
         } catch (e) {
-          console.error(`warning: quota auto-resume not armed: ${String(e.message).split("\n")[0]}`);
+          console.error(`warning: quota auto-resume not armed: ${firstLine(e)}`);
         }
       }
       const scopedTargets = provider ? quotaTargets.filter((t) => t === provider || t.startsWith(`${provider}:`)) : quotaTargets;
@@ -1142,7 +1142,7 @@ async function main() {
             readGh = await botGh(config);
             readIdentity = "app";
           } catch (e) {
-            console.error(`warning: could not mint GitHub App token for engine reads (${String(e?.message || e).split("\n")[0]}); falling back to user gh`);
+            console.error(`warning: could not mint GitHub App token for engine reads (${firstLine(e)}); falling back to user gh`);
           }
         }
         const dir = stateDir(primaryRoot(config.root));

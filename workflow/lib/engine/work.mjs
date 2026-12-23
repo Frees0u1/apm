@@ -14,6 +14,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { firstLine as lineOf } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { hasManualLabel, issueFromBranch, marker, STATES } from "../protocol.mjs";
 import { verdictFor } from "../verdict.mjs";
@@ -242,7 +243,7 @@ async function resume(engine, snap, req, opts) {
   return resumePausedWork(engine, snap, { ...req, source: "maintainer" }, opts);
 }
 
-const firstLine = (e) => String(e?.stderr || e?.message || e).trim().split("\n")[0];
+const firstLine = (e) => lineOf(e?.stderr || e?.message || e);
 const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 const real = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
 
@@ -408,7 +409,7 @@ export async function workStep(engine, snap, { rateLimited = false } = {}) {
   try {
     handBlockedStep(engine, snap); // a person's Blocked on live work becomes a pause request, carried out below
   } catch (e) {
-    out.push({ action: "hand-blocked", done: false, error: String(e?.message || e).split("\n")[0] }); // never stops the requests
+    out.push({ action: "hand-blocked", done: false, error: lineOf(e) }); // never stops the requests
   }
   for (const req of readWorks(engineState(engine))) {
     try {
@@ -420,7 +421,7 @@ export async function workStep(engine, snap, { rateLimited = false } = {}) {
       }
       out.push({ issue: req.issue, action: req.action, done });
     } catch (e) {
-      const error = String(e?.message || e).split("\n")[0];
+      const error = lineOf(e);
       if (e?.drop) {
         // A refused request changes nothing and is not tried again (the refusal is in the event log).
         edit(engineState(engine), (all) => all.filter((x) => x.issue !== req.issue || x.at !== req.at));

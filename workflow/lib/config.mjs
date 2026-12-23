@@ -9,6 +9,7 @@ import { repoSlug, statePath } from "./state.mjs";
 import { DEFAULT_DOMAINS } from "./review.mjs";
 import { DEFAULT_CRITICAL_PATHS, KNOWN_PROVIDERS, STALE_KEYS } from "../../shared/config-schema.mjs";
 import { staleStateErrors } from "../../shared/state-rename.mjs";
+import { firstLine } from "../../shared/helpers.mjs";
 import { resolveConfig } from "./config/resolve.mjs";
 import { ConfigStore } from "./config/store.mjs";
 import { upgradeProfiles } from "./config/upgrade.mjs";
@@ -93,7 +94,7 @@ export function readYaml(text, name) {
   try {
     raw = YAML.parse(text) ?? {};
   } catch (e) {
-    throw new Error(`${name}: not valid YAML: ${e.message.split("\n")[0]}`);
+    throw new Error(`${name}: not valid YAML: ${firstLine(e)}`);
   }
   if (!isObj(raw)) throw new Error(`${name}: the file must be a mapping`);
   return raw;

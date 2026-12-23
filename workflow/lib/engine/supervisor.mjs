@@ -13,6 +13,7 @@
 //   `targetHead`.
 import crypto from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import { shortSha } from "../../../shared/helpers.mjs";
 import { pausedWork } from "../config/runtime.mjs";
 import { emitNotify } from "../notify.mjs";
 import { VERDICT_LABELS } from "../protocol.mjs";
@@ -470,7 +471,7 @@ export function buildSupervisorPanel(engine, snap, now = engine.now()) {
       const verdict = p.complete === false ? (labelNames(p).includes(VERDICT_LABELS.pass) ? "pass" : null) : verifiedFor(p.comments || [], p.headRefOid, engine.config);
       return awaitsMaintainer({ isDraft: false, verdict, ci: ciState(p), conflicting: p.mergeable === "CONFLICTING", approved: (p.reviewItems || []).some((r) => r.approved && r.commit === p.headRefOid) });
     })
-    .map((p) => ({ pr: p.number, title: p.title ?? null, head: p.headRefOid ? p.headRefOid.slice(0, 7) : null }));
+    .map((p) => ({ pr: p.number, title: p.title ?? null, head: shortSha(p.headRefOid) || null }));
   const active = activeByRole(runs);
   const capacity = ["implementer", "planner", "reviewer", "verifier"].map((role) => ({ role, active: active[role] || 0, max: capacityFor(engine.config, role) }));
   return {

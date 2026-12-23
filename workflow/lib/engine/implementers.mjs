@@ -24,6 +24,7 @@
 // event about a head that is no longer the PR's head is dropped; the model is pinned (work on a provider the profile
 // drops waits: admit.mjs providerEnabled; other profile changes affect new issues only); every loop is bounded
 // (LIMITS): past a budget the binding stalls, a recorded fact (stalls.mjs) that the maintainer's next comment lifts.
+import { shortSha } from "../../../shared/helpers.mjs";
 import { clearStall, recordStall } from "./stalls.mjs";
 import { listRuns, transition } from "./runs.mjs";
 import { SIGNALS, checkedSubscription, subscriptionOf } from "./subscription.mjs";
@@ -251,7 +252,7 @@ export function planTurn(b, head) {
 export function overBudget(b, { events, head }) {
   const c = { ...emptyCounts(), ...(b.counts || {}) };
   if (c.turns + 1 > LIMITS.turns) return `turn budget spent (${LIMITS.turns} turns on this issue)`;
-  if (events.some((e) => e.kind === "ci-fix") && (c.ciFix[head ?? "-"] ?? 0) + 1 > LIMITS.ciFixPerHead) return `CI fix budget spent (${LIMITS.ciFixPerHead} fixes for head ${String(head).slice(0, 12)})`;
+  if (events.some((e) => e.kind === "ci-fix") && (c.ciFix[head ?? "-"] ?? 0) + 1 > LIMITS.ciFixPerHead) return `CI fix budget spent (${LIMITS.ciFixPerHead} fixes for head ${shortSha(head, 12)})`;
   if (events.some((e) => e.kind === "sync-main") && c.syncMain + 1 > LIMITS.syncMain) return `merge sync budget spent (${LIMITS.syncMain} syncs with the default branch)`;
   return null;
 }
@@ -529,7 +530,7 @@ export function unbind(state, issue, now = Date.now(), why = null) {
   state.events.append({ kind: "implementer.unbind", issue, ...(why ? { why } : {}) }, now);
 }
 
-const short = (sha) => (sha ? String(sha).slice(0, 12) : null);
+const short = (sha) => shortSha(sha, 12) || null;
 
 // What a turn's message says (the launcher puts it in the prompt): the current head, what to handle, and the head of the
 // previous handover, where the next incremental self-review starts.

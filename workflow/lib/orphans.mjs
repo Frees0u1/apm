@@ -12,6 +12,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { ignore } from "../../shared/ignore.mjs";
+import { firstLine } from "../../shared/helpers.mjs";
 import { checkoutDir, checkoutsDir, holdsCheckout } from "./engine/checkouts.mjs";
 import { readKept, safeToRemove } from "./engine/cleanup.mjs";
 import { listRuns } from "./engine/runs.mjs";
@@ -24,7 +25,6 @@ import { repoSlug } from "./state.mjs";
 export const ORPHAN_GRACE_MS = 10 * 60_000;
 const SNAPSHOT_MAX_AGE_MS = 10 * 60_000;
 const LEGACY = /^agent-issue-(\d+)$/;
-const firstLine = (e) => String(e?.message || e).split("\n")[0];
 export const requestsDir = (home = os.homedir()) => path.join(home, ".cache", "apm", "requests");
 
 // A listing the CLI printed as JSON: an array, or an object holding one. null when the call or the parse failed.
