@@ -127,8 +127,47 @@ export const readNotifyLog = (dir) => (stateOf(dir).doc("notify").get(null)?.log
 const RELOAD_AFTER_MS = 10 * 60_000;
 const paseoReload = () => execFileSync("paseo", ["plugin", "reload", "apm"], { stdio: "pipe", encoding: "utf8", timeout: 60_000 });
 
+// A stopped plugin: Paseo does not restart it, so the report job reloads it. Returns the line it told the maintainer, or
+// null. plugin-reload.json in the repository's state directory holds { seen, reloadFor }, both a last tick:
+//   - two looks: the first run that sees a stale tick only notes it (`seen`), and the next run reloads when the tick is
+//     still the same. A machine that woke from sleep, or a hot update that just ended, has an old tick for a moment;
+//   - once for each stopped period: `reloadFor` names the tick, and a plugin that stays stopped needs the maintainer;
+//   - once for the machine: one plugin serves every repository, so plugin-reload.json beside the state directories holds
+//     the time of the last reload, and no job reloads again inside RELOAD_AFTER_MS.
+// Not while a quiesce marker explains the silence, and not for an engine that never ticked.
+function reloadStalledPlugin(config, dir, { now, dryRun, reloadPlugin }) {
+  if (config.schedule?.reloadStalledPlugin === false) return null;
+  const health = readHealth(dir);
+  const tick = health?.lastTick;
+  if (!tick || !(now - Date.parse(tick) > RELOAD_AFTER_MS) || !engineStale(health, now) || quiesced(dir, now)) return null;
+  const file = path.join(dir, "plugin-reload.json");
+  const last = readJson(file, {});
+  if (last.reloadFor === tick) return null;
+  if (last.seen !== tick) {
+    if (!dryRun) writeJson(file, { ...last, seen: tick });
+    return null;
+  }
+  const shared = path.join(path.dirname(dir), "plugin-reload.json");
+  if (now - (readJson(shared, {}).at || 0) < RELOAD_AFTER_MS) return null;
+  if (dryRun) return `The engine has not ticked since ${tick}: would reload the APM plugin.`;
+  writeJson(shared, { at: now });
+  let outcome;
+  try {
+    reloadPlugin();
+    outcome = "reloaded the APM plugin (paseo plugin reload apm). If it does not tick again, restart Paseo from the current login session and run apm-flow doctor";
+  } catch (e) {
+    outcome = `could not reload the APM plugin (${(firstLine(e.stderr) || firstLine(e.message)).slice(0, 200)}): run paseo plugin reload apm and apm-flow doctor`;
+  }
+  writeJson(file, { seen: tick, reloadFor: tick });
+  const line = `The engine has not ticked since ${tick}: ${outcome}.`;
+  emitNotify(config, "engine.stalled", { summary: line, needs: true }, { dir, now, windowMs: 0, repo: repoSlug(config.root) });
+  return line;
+}
+
 export function report(config, gh, { force = false, dryRun = false, now = Date.now(), reloadPlugin = paseoReload } = {}) {
   const dir = stateDir(config.root);
+  // First, and with its own notification: it needs no GitHub call, and a stopped engine is often a host without one.
+  const reloaded = reloadStalledPlugin(config, dir, { now, dryRun, reloadPlugin });
   const file = path.join(dir, "report.json");
   const last = readJson(file, { key: "", at: 0 });
   const state = filesState(dir);
@@ -144,30 +183,13 @@ export function report(config, gh, { force = false, dryRun = false, now = Date.n
   const health = readHealth(dir);
   const stalled = sum.readyQueue > 0 && engineStale(health, now);
   if (stalled && now - (last.stallAt || 0) > 3 * 3600_000) lines.push(`The engine has not ticked ${health?.lastTick ? `since ${health.lastTick}` : "yet"} with ${sum.readyQueue} issue(s) ready: open the APM board in Paseo (apm-flow doctor names the fix).`);
-  // A stopped plugin: Paseo does not restart it, so the job reloads it, once for each stopped period (the last tick
-  // names the period). Not while a quiesce marker explains the silence, and not for an engine that never ticked.
-  const stoppedFor = health?.lastTick ? now - Date.parse(health.lastTick) : 0;
-  const reloadDue = config.schedule?.reloadStalledPlugin !== false && stoppedFor > RELOAD_AFTER_MS && engineStale(health, now) && !quiesced(dir, now) && last.reloadFor !== health.lastTick;
-  if (reloadDue) {
-    let outcome = "would reload the APM plugin";
-    if (!dryRun) {
-      try {
-        reloadPlugin();
-        outcome = "reloaded the APM plugin (paseo plugin reload apm). If it does not tick again, restart Paseo from the current login session and run apm-flow doctor";
-      } catch (e) {
-        outcome = `could not reload the APM plugin (${firstLine(e.message).slice(0, 200)}): run paseo plugin reload apm and apm-flow doctor`;
-      }
-    }
-    lines.push(`The engine has not ticked since ${health.lastTick}: ${outcome}.`);
-  }
-  const reloadFor = reloadDue ? health.lastTick : last.reloadFor;
-  if (!lines.length) return null;
+  if (!lines.length) return reloaded;
   const message = lines.join("\n");
   if (!dryRun) {
     const needs = needsUser(sum);
     const eventId = !sentSummary ? "engine.stalled" : needs ? "report.needs-you" : "report.status";
     emitNotify(config, eventId, { summary: message.split("\n").slice(0, sum.decisions.length ? 4 : 3).join(" / "), needs }, { dir, now, windowMs: 0, repo: repoSlug(config.root) });
-    writeJson(file, { key, at: now, stallAt: stalled ? now : last.stallAt || 0, ...(reloadFor ? { reloadFor } : {}) });
+    writeJson(file, { key, at: now, stallAt: stalled ? now : last.stallAt || 0 });
   }
-  return message;
+  return reloaded ? `${reloaded}\n${message}` : message;
 }

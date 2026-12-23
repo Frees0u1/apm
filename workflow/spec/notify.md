@@ -8,7 +8,7 @@ The kit sends every push notification through one function, `emitNotify` (`workf
 |---|---|---|---|---|
 | `report.needs-you` | report, when the maintainer must act | report | high | true |
 | `report.status` | report, in all other cases | report | info | false |
-| `engine.stalled` | report, when the stall line or the reload line (Stopped engine) is the only line | engine | high | true |
+| `engine.stalled` | report, when the stall line is the only line, and for each plugin reload (Stopped engine) | engine | high | true |
 | `permission.waiting` | permission wait reaches `permissions.askTimeout` | permission | normal | true |
 | `permission.still-waiting` | permission wait reaches `permissions.askTimeoutFatal` | permission | high | true |
 | `supervisor.escalate` | autopilot supervisor escalates a stuck item | supervisor | high | true |
@@ -52,12 +52,14 @@ The title of `engine.stalled` is "APM needs you" when `needs` is true, and "APM 
 
 ### Stopped engine
 
-Paseo does not restart a plugin that stopped. The `report` job (`report()` in `workflow/lib/notify.mjs`) reloads it from outside Paseo:
+Paseo does not restart a plugin that stopped. The `report` job (`reloadStalledPlugin` in `workflow/lib/notify.mjs`) reloads it from outside Paseo. This step runs first in `report()`, before the GitHub scan, so a host that cannot reach GitHub still gets the reload.
 
 - **When.** `engine.json` has a `lastTick`, that tick is more than 10 minutes old (`RELOAD_AFTER_MS`), the engine is stale (`engineStale`), no quiesce marker is active and `schedule.reloadStalledPlugin` is not `false`. A hard pause does not count: its ticks still write `engine.json`.
-- **What.** The job runs `paseo plugin reload apm` (60 second limit) and adds the line `The engine has not ticked since <lastTick>: reloaded the APM plugin …` to its message. When the command fails, the line gives the first line of the error and the command to run by hand. The line goes out as `engine.stalled` when it is the only line.
-- **Once.** `report.json` records the `lastTick` as `reloadFor`. The job does not reload again for the same `lastTick`: a plugin that stays stopped after one reload needs the maintainer. A new tick starts a new period.
-- **Dry run.** `apm-flow report --dry-run` prints `would reload the APM plugin` and runs nothing.
+- **Two looks.** The first run that sees the stale tick only records it (`seen` in `plugin-reload.json` in the repository's state directory). The next run reloads when the tick is still the same. A computer that woke from sleep, or a hot update that just ended, has an old tick for a moment, and one run must not reload a plugin that works. With the default `schedule.intervalMinutes` the reload comes 20 to 30 minutes after the last tick.
+- **What.** The job runs `paseo plugin reload apm` (60 second limit) and sends `engine.stalled` with the line `The engine has not ticked since <lastTick>: reloaded the APM plugin …`. This notification is separate from the summary, so the summary cannot cut it. When the command fails, the line gives the first line of the command's error output and the command to run by hand.
+- **Once for a stopped period.** `plugin-reload.json` records the tick as `reloadFor`, after a reload that worked and after one that failed. The job does not reload again for the same tick: a plugin that stays stopped needs the maintainer. A new tick starts a new period.
+- **Once for the computer.** One plugin serves every repository. A second `plugin-reload.json`, beside the repositories' state directories, holds the time of the last reload (`at`). No job reloads inside 10 minutes of that time; a job that is held back this way looks again on its next run.
+- **Dry run.** `apm-flow report --dry-run` prints `would reload the APM plugin` on the second look and runs and records nothing.
 - **PATH.** `apm-flow schedule install` adds the directory of `paseo` to the job's `PATH`.
 
 The titles of the board events are "Ready for approval", "Merged" and "Blocked". The message is the ref text and `subject`. For `issue.blocked`, the message is the ref text and `needed` when `needed` is set.
