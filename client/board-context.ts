@@ -9,7 +9,7 @@ import { LIST_GC_MS, LIST_STALE_MS, LIVE_REFRESH_MS, REFRESH_MS } from "./refres
 export const LiveContext = createContext(false);
 const useRefreshMs = () => (useContext(LiveContext) ? LIVE_REFRESH_MS : REFRESH_MS);
 
-export function useIssues() {
+function useIssues() {
   const list = useRpc(boardIssues);
   const ms = useRefreshMs();
   // What the user just did is laid over the server's list until the server shows it (client/applied.ts).
@@ -37,7 +37,7 @@ export function useIssues() {
 
 // The local preview of one repository's issues (the engine's snapshot, no config read), keyed by repository so a late
 // answer for another repository lands in its own entry.
-export function useIssuePreview(repo: string) {
+function useIssuePreview(repo: string) {
   const read = useRpc(boardIssuePreview);
   return useQuery({ queryKey: ["apm", "issues-preview", repo], queryFn: () => read({ repo }), enabled: !!repo, staleTime: LIST_STALE_MS, gcTime: LIST_GC_MS });
 }
