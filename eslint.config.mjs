@@ -18,6 +18,7 @@ import noStyleLiteral from "./eslint/rules/no-style-literal.mjs";
 import tempDirCleanup from "./eslint/rules/temp-dir-cleanup.mjs";
 import timerNeedsHandle from "./eslint/rules/timer-needs-handle.mjs";
 import effectNeedsCleanup from "./eslint/rules/effect-needs-cleanup.mjs";
+import effectNeedsDeps from "./eslint/rules/effect-needs-deps.mjs";
 
 // The repository's own rules (eslint/rules/), registered as plugin `apm`.
 const apm = {
@@ -34,6 +35,7 @@ const apm = {
     "temp-dir-cleanup": tempDirCleanup,
     "timer-needs-handle": timerNeedsHandle,
     "effect-needs-cleanup": effectNeedsCleanup,
+    "effect-needs-deps": effectNeedsDeps,
   },
 };
 
@@ -397,6 +399,12 @@ for (const block of [
     files: ["client/**/*.{ts,tsx}", "index.client.tsx"],
     plugins: { apm },
     rules: { "apm/effect-needs-cleanup": "error" },
+  },
+  {
+    name: "apm: effect needs deps",
+    files: ["client/**/*.{ts,tsx}", "index.client.tsx"],
+    plugins: { apm },
+    rules: { "apm/effect-needs-deps": "error" },
   },
   {
     // Control flow: a branch that returns needs no `else`, an `if` alone in an `else` is an `else if`, and callbacks
