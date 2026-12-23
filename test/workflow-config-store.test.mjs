@@ -107,7 +107,98 @@ test("store: the lock serializes writers and a stale lock is taken over", () => 
   const old = new Date(Date.now() - 60_000);
   fs.utimesSync(path.join(dir, ".lock"), old, old);
   assert.equal(withLock(dir, () => 42), 42);
-  assert.equal(fs.existsSync(path.join(dir, ".lock")), false);
+  assert.deepEqual(fs.readdirSync(dir), []);
+});
+
+test("store: two concurrent reclaims of a stale lock produce one holder", async () => {
+  const { spawn } = await import("node:child_process");
+  const { sleepSync } = await import("../workflow/lib/mutex.mjs");
+  const dir = tmp("apm-v2-lock-race-");
+  const go = path.join(tmp("apm-v2-lock-sync-"), "go");
+  // Pre-seed a stale legacy .lock directory.
+  const lock = path.join(dir, ".lock");
+  fs.mkdirSync(lock);
+  const old = new Date(Date.now() - 60_000);
+  fs.utimesSync(lock, old, old);
+  const storeUrl = new URL("../workflow/lib/config/store.mjs", import.meta.url).href;
+  const mutexUrl = new URL("../workflow/lib/mutex.mjs", import.meta.url).href;
+  const worker = () =>
+    new Promise((resolve, reject) => {
+      const code = `
+        import fs from "node:fs";
+        const { withLock } = await import(${JSON.stringify(storeUrl)});
+        const { sleepSync } = await import(${JSON.stringify(mutexUrl)});
+        while (!fs.existsSync(${JSON.stringify(go)})) sleepSync(1);
+        try {
+          withLock(${JSON.stringify(dir)}, () => { sleepSync(150); }, { retries: 0, waitMs: 10, staleMs: 5000 });
+          process.stdout.write("won");
+        } catch (e) {
+          if (/locked/.test(e.message)) process.stdout.write("busy");
+          else throw e;
+        }
+      `;
+      const p = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: ["ignore", "pipe", "pipe"] });
+      let out = "";
+      let err = "";
+      p.stdout.on("data", (d) => (out += d));
+      p.stderr.on("data", (d) => (err += d));
+      p.on("exit", (c) => (c === 0 ? resolve(out) : reject(new Error(err || `exit ${c}`))));
+    });
+  const p1 = worker();
+  const p2 = worker();
+  sleepSync(50);
+  fs.writeFileSync(go, "go");
+  const results = await Promise.all([p1, p2]);
+  assert.deepEqual(results.sort(), ["busy", "won"]);
+  assert.deepEqual(fs.readdirSync(dir), []);
+});
+
+test("store: a holder outliving staleMs does not delete the new holder's lock on release", async () => {
+  const { spawn } = await import("node:child_process");
+  const { sleepSync } = await import("../workflow/lib/mutex.mjs");
+  const dir = tmp("apm-v2-lock-outlive-");
+  const syncDir = tmp("apm-v2-lock-outlive-sync-");
+  const bAcquired = path.join(syncDir, "b-acquired");
+  const aReleased = path.join(syncDir, "a-released");
+  const storeUrl = new URL("../workflow/lib/config/store.mjs", import.meta.url).href;
+  const mutexUrl = new URL("../workflow/lib/mutex.mjs", import.meta.url).href;
+  let child;
+  const childDone = new Promise((resolve, reject) => {
+    const code = `
+      import fs from "node:fs";
+      import path from "node:path";
+      const { withLock } = await import(${JSON.stringify(storeUrl)});
+      const { sleepSync } = await import(${JSON.stringify(mutexUrl)});
+      const lock = path.join(${JSON.stringify(dir)}, ".lock");
+      // Wait until holder A has acquired and outlived staleMs.
+      while (!fs.existsSync(lock)) sleepSync(5);
+      sleepSync(80);
+      withLock(${JSON.stringify(dir)}, () => {
+        const mine = fs.readFileSync(lock, "utf8");
+        fs.writeFileSync(${JSON.stringify(bAcquired)}, mine);
+        while (!fs.existsSync(${JSON.stringify(aReleased)})) sleepSync(5);
+        const stillThere = fs.existsSync(lock) ? fs.readFileSync(lock, "utf8") : null;
+        if (stillThere !== mine) {
+          process.stderr.write("lock was deleted or changed by old holder: " + JSON.stringify(stillThere));
+          process.exit(2);
+        }
+      }, { retries: 0, waitMs: 5, staleMs: 50 });
+    `;
+    child = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: ["ignore", "ignore", "pipe"] });
+    let err = "";
+    child.stderr.on("data", (d) => (err += d));
+    child.on("exit", (c) => (c === 0 ? resolve() : reject(new Error(err || `exit ${c}`))));
+  });
+  withLock(dir, () => {
+    const deadline = Date.now() + 5000;
+    while (!fs.existsSync(bAcquired)) {
+      if (Date.now() > deadline) throw new Error("timed out waiting for second holder to reclaim stale lock");
+      sleepSync(5);
+    }
+  }, { retries: 0, waitMs: 5, staleMs: 50 });
+  fs.writeFileSync(aReleased, "done");
+  await childDone;
+  assert.deepEqual(fs.readdirSync(dir), []);
 });
 
 test("resolve: permissions.readable is additive across the repository config and a local profile",() => {
