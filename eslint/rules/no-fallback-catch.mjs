@@ -5,18 +5,26 @@
 const MESSAGE =
   '.catch only returns a fallback: handle the error, or call ignore("why", e) from shared/ignore.mjs before the fallback.';
 
-const isFallback = (node) =>
-  node != null &&
-  ((node.type === "Literal" && node.value === null && node.raw === "null") ||
-    (node.type === "Identifier" && node.name === "undefined") ||
-    (node.type === "UnaryExpression" && node.operator === "void" && node.argument.type === "Literal") ||
-    (node.type === "ArrayExpression" && node.elements.length === 0) ||
-    (node.type === "ObjectExpression" && node.properties.length === 0));
+// `x as T`, `x satisfies T` and `<T>x` only change the type, so look through them.
+const unwrap = (node) => (node && ["TSAsExpression", "TSSatisfiesExpression", "TSTypeAssertion"].includes(node.type) ? unwrap(node.expression) : node);
+
+const isFallback = (raw) => {
+  const node = unwrap(raw);
+  return (
+    node != null &&
+    ((node.type === "Literal" && node.value === null && node.raw === "null") ||
+      (node.type === "Identifier" && node.name === "undefined") ||
+      (node.type === "UnaryExpression" && node.operator === "void" && node.argument.type === "Literal") ||
+      (node.type === "ArrayExpression" && node.elements.length === 0) ||
+      (node.type === "ObjectExpression" && node.properties.length === 0))
+  );
+};
 
 const onlyFallback = (fn) => {
   if (fn.body.type !== "BlockStatement") return isFallback(fn.body);
   const [only, ...rest] = fn.body.body;
-  return rest.length === 0 && only?.type === "ReturnStatement" && isFallback(only.argument);
+  // A bare `return;` gives `undefined`, the same fallback.
+  return rest.length === 0 && only?.type === "ReturnStatement" && (only.argument === null || isFallback(only.argument));
 };
 
 export default {

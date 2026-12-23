@@ -80,8 +80,14 @@ test("no-fallback-catch: a .catch that only returns null, undefined, [] or {} fa
     "p.catch((e) => null)",
     "p.catch(() => { return null; })",
     "p.catch(function () { return []; })",
+    "p.catch(() => { return; })",
+    "p.catch(function () { return; })",
   ];
   for (const call of bad) assert.equal((await hits(`export const r = ${call};\n`, file, rule)).length, 1, call);
+  // Type assertions only change the type: the fallback is still silent. A TypeScript file must exist for the project service.
+  for (const call of ["p.catch(() => [] as string[])", "p.catch(() => ({}) as Record<string, string>)", "p.catch(() => null as string | null)", "p.catch(() => null satisfies string | null)", "p.catch(() => <string[]>[])"]) {
+    assert.equal((await hits(`export const r = ${call};\n`, "server/gh.ts", rule)).length, 1, call);
+  }
 
   const ok = [
     'p.catch((e) => { ignore("why", e); return null; })',
