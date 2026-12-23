@@ -182,8 +182,9 @@ const cmdName = (word = "") => {
   return base === "apm-flow.mjs" ? "apm-flow" : base;
 };
 
-// An `ln` that makes a symbolic link: a short option cluster with `s`, or `--symbolic`.
-export const symbolicLn = (words) => cmdName(words[0]) === "ln" && words.slice(1).some((w) => /^-[A-Za-z]*s/.test(w) || w === "--symbolic");
+// An `ln` that makes a symbolic link: a short option cluster with `s`, or `--symbolic` or a GNU abbreviation of it
+// (`--sy`, `--sym`, …; `--s` is ambiguous with `--suffix`).
+export const symbolicLn = (words) => cmdName(words[0]) === "ln" && words.slice(1).some((w) => /^-[A-Za-z]*s/.test(w) || (w.length >= 4 && "--symbolic".startsWith(w)));
 
 export function withoutWrappers(words) {
   let w = words;
@@ -579,7 +580,7 @@ export const DENY_HINTS = {
   "inline-script outside": "Only `node -e '<code>'` (or `--input-type=module -e`) inside your worktree is allowed, with no URL, network or child_process, `~`, absolute or `..` path in the code. Other inline scripts (`python3 -`, `perl -e`, `node -`) are not: edit files with the Edit or Write tool, and run a script you wrote to a file under .apm/tmp.",
   "heredoc-write outside": "A `cat`/`tee` heredoc is allowed only when every target is inside your worktree (not `.git`, not `~`, `..` or an absolute path outside it). Use the Write tool for anything else.",
   "read-outside": "That path is outside every directory you may read. Say so in your report if you need a file outside.",
-  "pkill outside": "Only `pkill -f '<your worktree name>/.apm/tmp/<name>'` is allowed, with at most one signal word and no redirect to a file: start the processes you need to stop from a script under .apm/tmp, and stop them by that path. Do not stop other processes.",
+  "pkill outside": "Only `pkill -f '<your worktree name>/.apm/tmp/<name>'` is allowed, with at most one signal word before `-f` (`pkill -TERM -f …`), no word after the pattern and no redirect to a file: start the processes you need to stop from a script under .apm/tmp, and stop them by that path. Do not stop other processes.",
   "ln outside": "A symbolic link is allowed only when the link and the real path of its target are both inside your worktree and outside .git, and the link does not name an existing directory. Copy the file with `cp` instead, or say in your report why you need a link to a path outside.",
   "blocked-engine-only": "Never set Blocked yourself. Keep the current phase label and hand back a needs-user report so the engine opens a decision card.",
 };

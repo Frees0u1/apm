@@ -1703,6 +1703,7 @@ test("broker: own-process pkill and tree-link ln -s for the implementer (#1716)"
     for (const d of ["node_modules", ".apm/tmp/base", ".apm/tmp/a", ".git/hooks", "docs", "a/b"]) fs.mkdirSync(path.join(wt, d), { recursive: true });
     fs.mkdirSync(outside);
     fs.symlinkSync(outside, path.join(wt, "out"));
+    fs.writeFileSync(path.join(wt, "docs", "f.md"), "");
     const orNull = (f) => (p) => { try { return f(p); } catch { return null; } };
     const c = {
       worktree: wt, repo: wt, home: "/h", defaultBranch: "main",
@@ -1714,13 +1715,13 @@ test("broker: own-process pkill and tree-link ln -s for the implementer (#1716)"
     const nm = "ln -s ../../../node_modules .apm/tmp/base/node_modules";
     assert.deepEqual([decision(own).decision, decision(own).rule], ["approve", "rule:own-process"]);
     assert.deepEqual([decision(nm).decision, decision(nm).rule], ["approve", "rule:tree-link"]);
-    for (const cmd of [`pkill -9 -f '${wt}/.apm/tmp/srv.mjs'`, "pkill -f agent-issue-1350/.apm/tmp/x -TERM", 'pkill -f "agent-issue-1350/.apm/tmp/x" 2>/dev/null']) {
+    for (const cmd of [`pkill -9 -f '${wt}/.apm/tmp/srv.mjs'`, "pkill -TERM -f agent-issue-1350/.apm/tmp/x", 'pkill -f "agent-issue-1350/.apm/tmp/x" 2>/dev/null']) {
       assert.equal(decision(cmd).rule, "rule:own-process", cmd);
     }
     // A dangling link to a path inside, a link at the top, after a cd, with -f/-n/-v, and an absolute target inside.
     for (const cmd of ["ln -s docs/a.md docs/b.md", "ln -sfn node_modules nm", "cd docs && ln -s ../node_modules nm", "ln -s -v ../node_modules docs/nm", `ln -s ${wt}/node_modules .apm/tmp/a/nm`,
-      // a parent the same line creates first: judged before the mkdir runs
-      "mkdir -p .apm/tmp/new/deep && ln -s ../../../../node_modules .apm/tmp/new/deep/nm"]) {
+      // a parent the same line creates first (judged before the mkdir runs), with no `..` after the missing name
+      "mkdir -p .apm/tmp/new/deep && ln -s nm.txt .apm/tmp/new/deep/nm"]) {
       assert.equal(decision(cmd).decision, "approve", cmd);
       assert.match(decision(cmd).rule, /(?:^| \+ )rule:tree-link$/, cmd);
     }
@@ -1728,7 +1729,9 @@ test("broker: own-process pkill and tree-link ln -s for the implementer (#1716)"
     for (const cmd of ["pkill -f node", 'pkill -f "agent-issue-9999/.apm/tmp/x"', 'pkill -f "a|agent-issue-1350/.apm/tmp/"', 'pkill -f "agent-issue-1350/src"',
       'pkill -u me -f "agent-issue-1350/.apm/tmp/x"', "killall node", 'pkill -f "agent-issue-1350/.apm/tmp/(x|y)"', 'pkill -f "agent-issue-1350/.apm/tmp/x+"', 'pkill -f "^agent-issue-1350/.apm/tmp/x"', "pkill node",
       'pkill -f "agent-issue-1350/.apm/tmp/x" "agent-issue-1350/.apm/tmp/y"', "pkill -f -f agent-issue-1350/.apm/tmp/x", "pkill -f agent-issue-1350/.apm/tmp/$X",
-      "timeout 5 pkill -f node", 'pkill -f "agent-issue-1350/.apm/tmp/x" > .apm/tmp/log']) {
+      "timeout 5 pkill -f node", 'pkill -f "agent-issue-1350/.apm/tmp/x" > .apm/tmp/log',
+      // a word after the pattern is one more pattern for BSD pkill (`-9` matches any command line with `-9`), and the signal comes first
+      "pkill -f agent-issue-1350/.apm/tmp/x -9", "pkill -f agent-issue-1350/.apm/tmp/x -TERM", "pkill -f -9 agent-issue-1350/.apm/tmp/x", "pkill -9 -TERM -f agent-issue-1350/.apm/tmp/x"]) {
       const r = decision(cmd);
       assert.deepEqual([r.decision, r.rule], ["deny", "rule:pkill outside"], cmd);
       assert.match(r.response.message, /Only `pkill -f/, cmd);
@@ -1742,7 +1745,11 @@ test("broker: own-process pkill and tree-link ln -s for the implementer (#1716)"
       // after a cd: from the cwd the target is inside, from the link's directory it is not
       "cd a/b && ln -s ../../x ../../l",
       // an existing directory as the link (ln would put the link inside it), another option, a third word
-      "ln -s ../../../node_modules .apm/tmp/base", "ln -s -t docs node_modules", "ln --symbolic node_modules nm", "ln -s node_modules nm extra", "ln -s $HOME nm"]) {
+      "ln -s ../../../node_modules .apm/tmp/base", "ln -s -t docs node_modules", "ln --symbolic node_modules nm", "ln -s node_modules nm extra", "ln -s $HOME nm",
+      // an option after the operands is a third operand (a directory) for BSD ln; a GNU abbreviation of --symbolic
+      "ln -s ../../x a/b/l -v", "ln node_modules nm -s", "ln --sym node_modules nm", "ln --sy /etc/hosts nm",
+      // a `..` after a name that is no existing directory now: an earlier part of the line may make it a symlink first
+      "ln -s .. docs/up && ln -s up/.. docs/z", "ln -s x docs/up/../l", "mkdir -p .apm/tmp/new/deep && ln -s ../../../../node_modules .apm/tmp/new/deep/nm", "ln -s f.md/../x docs/l"]) {
       const r = decision(cmd);
       assert.deepEqual([r.decision, r.rule], ["deny", "rule:ln outside"], cmd);
       assert.match(r.response.message, /symbolic link is allowed only/, cmd);
@@ -1761,8 +1768,9 @@ test("broker: own-process pkill and tree-link ln -s for the implementer (#1716)"
         assert.doesNotMatch(decision(cmd, role).rule, /own-process|tree-link|pkill outside|ln outside/, `${role}: ${cmd}`);
       }
     }
-    // The cwd hole: for the setup agent the line passed as a local command on the base.
+    // The cwd hole: for the setup agent the line passed as a local command on the base, also with a GNU abbreviation.
     assert.notEqual(decision("cd a/b && ln -s ../../x ../../l", "setup").decision, "approve");
+    assert.notEqual(decision("cd a/b && ln --sym ../../x ../../l", "setup").decision, "approve");
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
