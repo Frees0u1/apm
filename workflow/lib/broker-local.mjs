@@ -145,12 +145,14 @@ function isLocal(part, all, ctx) {
 // A local command (isLocal) that runs an interpreter's script in a skills directory (kitScript): the `skill-script` rule of
 // every role with a worktree. The part writes no file through a redirect, so a read role cannot use it to write.
 function skillRun(part, all, ctx) {
-  if (fileWrites(part).length) return false;
+  // The part's own command: a wrapper (`xargs`, `env`) adds arguments from stdin or changes the directory, and neither
+  // isLocal nor kitScript sees them. The script is the word right after the interpreter: an option before it
+  // (`python3 -i`, `node --import=./x.mjs`, `--inspect=`) can run other code or open a port.
+  if (fileWrites(part).length || all.length !== part.words.length) return false;
   if (!isLocal(part, all, ctx)) return false;
   const program = localProgram(all, ctx);
-  if (!program || !INTERPRETER.test(path.basename(program[0]))) return false;
-  const script = program.slice(1).find((w) => !w.startsWith("-"));
-  return script != null && kitScript(script, ctx);
+  if (!program || program.length !== all.length || !INTERPRETER.test(path.basename(program[0]))) return false;
+  return kitScript(program[1] ?? "", ctx);
 }
 // A plain read (not git) whose path words include one known to lie outside every readable directory. Option words are
 // not paths here: only the words that do not start with `-`.
@@ -185,7 +187,7 @@ function escapes(part, ctx) {
   const cmd = words.join(" ");
   if (isPlainRead(words, cmd)) return plainReadEscapes(words, cmd, ctx);
   // A listing `find` (findStarts) escapes by a start path outside the readable directories: the `-name` patterns are text.
-  const starts = findStarts(words);
+  const starts = words.length === part.words.length ? findStarts(words) : null;
   if (starts) return ctx.worktree ? starts.some((s) => knownOutside(s, ctx)) : starts.some((s) => !readable(s, ctx));
   // A run with no worktree (the supervisor) settles plain reads only: anything else has no tree to stay inside.
   if (!ctx.worktree) return true;

@@ -1193,6 +1193,11 @@ test("broker: a skill script and a listing find are decided the same in every ro
         "python3 ~/elsewhere/c.py", "python3 ~/.claude/skills/link/c.py", "python3 ~/.claude/skills/s/../link/c.py",
         "python3 ~/.claude/skills/$X/scripts/x.py", `${py} > .apm/tmp/out.txt`, `${py} >> x.md`, "python3 -c 'print(1)'",
         "python3 ~/.claude/skills/s/scripts/x.py ~/elsewhere/c.py",
+        // An option before the script, and a wrapper that adds arguments or changes the directory.
+        "python3 -i ~/.claude/skills/s/scripts/x.py x.md", "node --import=./evil.mjs ~/.claude/skills/s/scripts/x.mjs",
+        "node --inspect=0.0.0.0:9229 ~/.claude/skills/s/scripts/x.mjs", "node --env-file=.env ~/.claude/skills/s/scripts/x.mjs",
+        "echo /etc/hosts | xargs python3 ~/.claude/skills/s/scripts/x.py", "env -C /etc python3 ~/.claude/skills/s/scripts/x.py",
+        "echo -delete | xargs find . -name '*.md'", "xargs -I{} find {} -name x", "env -C /etc find . -name x",
       ]) assert.notEqual(askr(role, c).decision, "approve", `${role}: ${c}`);
     }
     // AC-4: a find that only lists names is a read in every role; any form that writes, runs, follows links or leaves is not.

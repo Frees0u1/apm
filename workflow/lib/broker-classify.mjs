@@ -387,6 +387,8 @@ function classifyGit(part, git, ctx) {
   const same = git.words.length === part.words.length;
   // `npm run` and the paseo and npm queries are judged only as the part's own command: a wrapper (`env npm_config_…=x npm run`, `env -C`, `xargs`) is dropped by withoutWrappers.
   if (!same && isQuery(git.words.join(" "))) return null;
+  // The listing `find` is the part's own command too: `xargs` adds words from stdin (`-delete`, `-exec`, a path) and `env -C` changes the directory.
+  if (!same && git.words[0] === "find") return null;
   const c = classifyWords(git.words.join(" "), same ? ctx : { ...ctx, npmScripts: null }, git.words, same ? literalWords(part) : null);
   return c && ["git", "push"].includes(c.cap) && leavesWorktree(git, ctx) ? null : c;
 }
