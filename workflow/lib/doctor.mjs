@@ -297,8 +297,20 @@ function statMode(f) {
 }
 
 // probe is injectable for tests: { run(cmd, args) -> {ok,out}, which(cmd) -> path|"", exists(path) -> bool, read?(path) -> text|null }.
+// Whether this process can resolve a host name. A child process asks, because doctor does not wait on a promise; the
+// child has the same login session as this process, so it gives the same answer.
+const resolvesName = (host) => spawnSync(process.execPath, ["-e", "require('node:dns').lookup(process.argv[1], (e) => process.exit(e ? 1 : 0))", host], { timeout: 10_000 }).status === 0;
+
+// host.dns: a process with no name resolution cannot reach GitHub, and every GitHub check after it would only say
+// "fetch failed". The usual cause on macOS is a Paseo daemon (and the engine and agents under it) that survived a
+// restart of the login session: it runs on, with no DNS configuration.
+const GITHUB_HOST = "api.github.com";
+function dnsCheck(resolves) {
+  return check("host.dns", resolves, resolves ? `${GITHUB_HOST} resolves` : `this process cannot resolve ${GITHUB_HOST}: no GitHub call can work`, "check the network. If other programs resolve names, this process is in an old login session: quit Paseo, start it again from the current login session, and run apm-flow doctor in a new terminal");
+}
+
 // The probe doctor and the preflight use on this machine.
-export const defaultProbe = (cwd = process.cwd()) => ({ run: (c, a) => probeRun(c, a, cwd), which: (c) => firstLine(probeRun("sh", ["-c", 'command -v "$1"', "_", c]).out), exists: fs.existsSync, mtime: statMtime, whichAll: (c) => (spawnSync("sh", ["-c", 'which -a "$1"', "_", c], { encoding: "utf8" }).stdout || "").split("\n") });
+export const defaultProbe = (cwd = process.cwd()) => ({ run: (c, a) => probeRun(c, a, cwd), which: (c) => firstLine(probeRun("sh", ["-c", 'command -v "$1"', "_", c]).out), exists: fs.existsSync, mtime: statMtime, resolves: resolvesName, whichAll: (c) => (spawnSync("sh", ["-c", 'which -a "$1"', "_", c], { encoding: "utf8" }).stdout || "").split("\n") });
 
 // runDoctor runs the groups below in this order. Each group returns its check results; a null result is dropped.
 // A failed config load stops doctor after the tool checks and the config check.
@@ -321,6 +333,8 @@ function toolChecks(p, { offline }) {
   if (!offline) {
     const plugins = p.which?.("paseo") ? p.run("paseo", ["plugin", "ls", "--json"]) : { ok: false, out: "" };
     if (plugins.ok) add(pluginPinCheck(plugins.out, COMMIT));
+    // A test probe without `resolves` skips it.
+    if (p.resolves) add(dnsCheck(p.resolves(GITHUB_HOST)));
   }
   const git = p.run("git", ["--version"]);
   add(check("git", git.ok, git.ok ? git.out : "git not found", "install git"));

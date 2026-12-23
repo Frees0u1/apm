@@ -1,8 +1,8 @@
 // The Paseo backend: the launcher interface (../backend.mjs) over the
 // @getpaseo/client PaseoApi. The only backend implemented.
 //
-// - Connection: the engine's own daemon connection (connectEngine), authenticated with ~/.paseo/local-credential, read
-//   again on every connect because the daemon rewrites it at start. It does not wait for a hook to hand it an API.
+// - Connection: the engine's own daemon connection (connectEngine): the daemon's owner socket, or for an older daemon
+//   TCP with ~/.paseo/local-credential, read again on every connect because the daemon rewrites it at start. It does not wait for a hook to hand it an API.
 // - create: labels apm.repo / apm.issue / apm.pr / apm.role / apm.run (and apm.worktree), metadata { "apm.run", "apm.repo" } (the board's hooks nudge only that repository),
 //   idempotencyKey = run id, never autoArchive (the engine archives after publishing). Returns the agent's cwd (its
 //   worktree), where the engine reads the outbox. One worktree per issue: an
@@ -56,8 +56,8 @@ const agentRank =(a) => (a.archived ? 2 : a.status === "running" || a.status ===
 export async function connectEngine(opts = {}, load = (name) => import(name)) {
   let sdk;
   try {
-    const [{ DaemonClient }, { createPaseoApi }] = await Promise.all([load("@getpaseo/client/internal/daemon-client"), load("@getpaseo/client")]);
-    sdk = { DaemonClient, createPaseoApi };
+    const [{ DaemonClient }, { createPaseoApi }, { createHostClient }] = await Promise.all([load("@getpaseo/client/internal/daemon-client"), load("@getpaseo/client"), load("@getpaseo/client/node")]);
+    sdk = { DaemonClient, createPaseoApi, createHostClient };
   } catch (e) {
     if (e?.code !== "ERR_MODULE_NOT_FOUND") throw e;
     throw Object.assign(new Error("@getpaseo/client is not installed: reinstall apm-flow (npm install -g github:Frees0u1/apm)"), { code: "NO_SDK" });

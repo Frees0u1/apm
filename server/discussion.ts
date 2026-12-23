@@ -6,7 +6,7 @@ import type { PaseoApi } from "@getpaseo/client";
 import type { Decision, Settings } from "../shared/contracts.ts";
 import { ignore } from "../shared/ignore.mjs";
 import type { CachedSnapshot } from "./agents.ts";
-import { lightChoice, models, providers, type LightSpec } from "./drafting-agent.ts";
+import { createLightAgent, type LightSpec } from "./drafting-agent.ts";
 
 type Api = Pick<PaseoApi, "agents" | "providers">;
 
@@ -130,40 +130,24 @@ export function createDiscussion(deps: DiscussionDeps) {
       const prompt = buildDiscussionPrompt({ repo, decision, issueTitle, prTitle });
 
       const settings = await deps.settings();
-      const pinned = settings.requests.provider || undefined;
-      const { options, current, ranked } = await providers(api, pinned);
-      if (!current) throw new Error("No agent on this host can start a discussion in safe or planning mode.");
-      const tries = pinned && current === pinned ? [current] : ranked;
-      const lights = (await deps.lightModels?.()) ?? new Map<string, LightSpec>();
-
-      let lastError: unknown = null;
-      for (const target of tries) {
-        const mode = options.find((o) => o.id === target)?.mode;
-        const listed = await models(api, target);
-        const light = lightChoice(listed, lights.get(target));
-        const model = (settings.requests.provider === target && settings.requests.model) || light.model?.id;
-        if (!mode || !model) {
-          lastError = new Error(`${target} lists no models on this host`);
-          continue;
-        }
-        const thinking = model === light.model?.id ? light.thinking : null;
-        try {
-          const titleSuffix = decision.title ? `: ${decision.title.slice(0, 60)}` : "";
-          const handle = await api.agents.create({
-            idempotencyKey: discussionIdempotencyKey(repo, decision.id),
-            config: { provider: `${target}/${model}`, modeId: mode, ...(thinking ? { thinkingOptionId: thinking } : {}) },
-            cwd: checkout,
-            prompt,
-            title: `Discussion ${decision.id}${titleSuffix}`,
-            labels: { [DISCUSSION_META_KEY]: repo },
-            metadata: { [DISCUSSION_META_KEY]: { repo, decisionId: decision.id } },
-          });
-          return { ok: true as const, agentId: handle.id };
-        } catch (e) {
-          lastError = e;
-        }
-      }
-      throw lastError instanceof Error ? lastError : new Error("No agent on this host could start the discussion.");
+      const titleSuffix = decision.title ? `: ${decision.title.slice(0, 60)}` : "";
+      const handle = await createLightAgent({
+        api,
+        pinnedProvider: settings.requests.provider || undefined,
+        pinnedModel: { provider: settings.requests.provider, model: settings.requests.model },
+        lightModels: deps.lightModels,
+        noProviderError: "No agent on this host can start a discussion in safe or planning mode.",
+        startFailedError: "No agent on this host could start the discussion.",
+        create: {
+          idempotencyKey: discussionIdempotencyKey(repo, decision.id),
+          cwd: checkout,
+          prompt,
+          title: `Discussion ${decision.id}${titleSuffix}`,
+          labels: { [DISCUSSION_META_KEY]: repo },
+          metadata: { [DISCUSSION_META_KEY]: { repo, decisionId: decision.id } },
+        },
+      });
+      return { ok: true as const, agentId: handle.id };
     },
   };
 }

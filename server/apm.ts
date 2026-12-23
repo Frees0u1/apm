@@ -13,7 +13,7 @@ import { ignore } from "../shared/ignore.mjs";
 import { firstLine as textFirstLine } from "../shared/helpers.mjs";
 import type { LineChanged, SidebarSummary } from "../shared/contracts.ts";
 import type { createLineReader } from "./line.ts";
-import type { ReadArgs, WorkerOp } from "./apm-worker.ts";
+import { parseCliJson, type ReadArgs, type WorkerOp } from "./apm-worker.ts";
 import { lineAtSchema, lineBriefSchema, lineEventsSchema } from "../shared/agents-line.ts";
 import { attentionPageSchema, changeErrors, configViewSchema, handbackCheckSchema, inboxItems, liveInboxSchema, liveRunsSchema, liveRuntimeSchema, liveSidebarSchema, liveStatusSchema, mergeQueueSchema, notifyLogSchema, panelSupervisorMode, parseNonBlockingWait, RUNS_PAGE, runsPageSchema, type ConfigView, type EngineStatus, type AskDraft, type HostState, type Inbox, type IntakeDraftEdit, type LiveSidebar, type Panel } from "../shared/panel.ts";
 
@@ -71,20 +71,8 @@ const firstLine = (e: unknown) => {
 };
 
 // JSON from the CLI, also when it exits 1 after printing it (config --sources with an invalid layer).
-async function cliJson(deps: ApmDeps, checkout: string, args: string[]): Promise<unknown> {
-  try {
-    return JSON.parse(await deps.cli(checkout, args));
-  } catch (e) {
-    const out = (e as { stdout?: string }).stdout;
-    if (out) {
-      try {
-        return JSON.parse(out);
-      } catch (parseError) {
-        ignore("stdout is not JSON: fall through to the original error", parseError);
-      }
-    }
-    throw e;
-  }
+function cliJson(deps: ApmDeps, checkout: string, args: string[]): Promise<unknown> {
+  return parseCliJson(() => deps.cli(checkout, args));
 }
 
 // Why `work handback` refused: its `refused:`, `state:` and `missing:` lines (the CLI prints them to stderr), else the error's own message.

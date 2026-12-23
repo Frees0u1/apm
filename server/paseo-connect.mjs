@@ -1,7 +1,10 @@
 // The engine's own Paseo daemon connection, shared by the CLI's engine tick
-// (workflow/lib/engine/backends/paseo.mjs) and the board's server (server/paseo-connection.ts). It authenticates with
-// the local credential the daemon writes at start, read again on every connect because a daemon restart rewrites it.
+// (workflow/lib/engine/backends/paseo.mjs) and the board's server (server/paseo-connection.ts). It uses the daemon's
+// owner socket (Paseo 0.21.4 and later: a Unix socket only this user can open, no secret) when the socket is there.
+// An older daemon has no socket: the connection then uses TCP and the local credential that daemon writes at start,
+// read again on every connect because a daemon restart rewrites it.
 // The SDK comes in as an argument: the board imports it statically (its bundle), the CLI loads it on demand.
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -23,17 +26,30 @@ export function readCredential(home = paseoHome()) {
   }
 }
 
-// sdk: { DaemonClient, createPaseoApi } from @getpaseo/client. Returns { api, client, close, reconnect }.
+// The daemon's owner socket, or null when there is none (an older daemon, Windows). The path is the daemon's own rule:
+// owner-<first 16 hex of sha256(home)>.sock in $XDG_RUNTIME_DIR/paseo, or in <temporary folder>/paseo-<uid>, or in
+// /tmp/paseo-<uid> when that path is too long for a socket. A daemon with a password refuses a TCP client that has
+// neither the password nor the old credential, and Paseo 0.22 writes no credential file: the socket is the way in.
+export function ownerSocket(home = paseoHome(), { env = process.env, uid = process.getuid?.(), tmp = os.tmpdir(), exists = fs.existsSync } = {}) {
+  if (typeof uid !== "number") return null;
+  const name = `owner-${createHash("sha256").update(path.resolve(home)).digest("hex").slice(0, 16)}.sock`;
+  const xdg = env.XDG_RUNTIME_DIR?.trim();
+  const dirs = [xdg && path.isAbsolute(xdg) ? path.join(xdg, "paseo") : path.join(tmp, `paseo-${uid}`), path.join("/tmp", `paseo-${uid}`)];
+  return dirs.map((d) => path.join(d, name)).find((f) => exists(f)) ?? null;
+}
+
+// sdk: { DaemonClient, createPaseoApi, createHostClient? } from @getpaseo/client (createHostClient: @getpaseo/client/node). Returns { api, client, close, reconnect }.
 // `reconnect(delayMs)` waits, then makes a new client and API (a closed SDK client cannot connect again; the credential is read again),
 // closes the old pair and returns { api, client }. `api`, `client` and `close` follow the newest pair.
 export async function connectPaseo(sdk, { env = process.env, clientId = "apm-engine", reconnect = false } = {}) {
   const home = paseoHome(env);
   const open = async () => {
-    const client = new sdk.DaemonClient({
-      url: paseoUrl(env), clientId, clientType: "cli",
-      localCredential: () => readCredential(home),
-      reconnect: { enabled: reconnect, baseDelayMs: 1000, maxDelayMs: 30_000 },
-    });
+    const options = { clientId, clientType: "cli", reconnect: { enabled: reconnect, baseDelayMs: 1000, maxDelayMs: 30_000 } };
+    // Looked up on every connect: a daemon that restarts makes its socket again.
+    const socket = sdk.createHostClient ? ownerSocket(home, { env }) : null;
+    const client = socket
+      ? sdk.createHostClient(`unix://${socket}`, options)
+      : new sdk.DaemonClient({ url: paseoUrl(env), ...options, localCredential: () => readCredential(home) });
     try {
       await client.connect();
     } catch (e) {
