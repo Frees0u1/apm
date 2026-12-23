@@ -9,6 +9,7 @@
 //                              approve  the maintainer's override is recorded (maintainer only); mergeGate reads it
 //                              hold     the issue is paused (the same as `block`)
 //   verifierOverrideOf       the override for one PR head, or null
+import { shortSha } from "../../../shared/helpers.mjs";
 import { marker } from "../protocol.mjs";
 import { verifierLoopApproval } from "./approvals.mjs";
 import { engineState } from "./state/index.mjs";
@@ -27,7 +28,7 @@ const MAX_REPORT_CHARS = 1500;
 export const isVerifierLoopCard = (d) => d?.kind === "ask" && d.context?.role === VERIFIER_LOOP_ROLE;
 const isLoopOn = (d, pr) => isVerifierLoopCard(d) && d.ref?.pr === pr;
 const timeOf = (r) => String(r.times?.reported ?? r.times?.admitted ?? "");
-const short = (sha) => String(sha ?? "").slice(0, 12);
+const short = (sha) => shortSha(sha, 12);
 
 // The time of the newest Rework answer on this PR, or null. Fails reported before it do not count.
 function reworkedAt(st, pr) {
@@ -87,7 +88,7 @@ export function verifierFailJob(engine, run, res, now = engine.now()) {
   const issue = run.ref?.issue ?? res.issue;
   const job = {
     role: "implementer", phase: "revise", issue, pr, cause: run.run, head: res.head ?? null, source: "verifier",
-    text: `The verifier failed head ${res.head ? res.head.slice(0, 12) : "(unknown)"}: ${res.summary}. Fix every blocking item and nit in its report on the PR.`,
+    text: `The verifier failed head ${shortSha(res.head, 12) || "(unknown)"}: ${res.summary}. Fix every blocking item and nit in its report on the PR.`,
   };
   const tolerated = engine.config?.verifier?.failsTolerated ?? DEFAULT_FAILS_TOLERATED;
   const fails = failStreak(listRuns(engineState(engine), { role: "verifier", uncached: true }), pr, reworkedAt(engineState(engine), pr));

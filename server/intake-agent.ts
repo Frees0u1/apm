@@ -5,6 +5,8 @@ import {
   changeLine, createLabels, draftPrompt, firstLineOf, issueTypeOf, labelConflictProblem, parseAnswer, stripMarkers, SUGGESTED_GROUPS, answerJsonSchema,
   type Answer,
 } from "../shared/contracts.ts";
+import { firstLine } from "../shared/helpers.mjs";
+import { ignore } from "../shared/ignore.mjs";
 import { lightChoice, models, providers, type LightSpec } from "./drafting-agent.ts";
 import { META_KEY, metaOf, USED_TOOL, type Api, type Entry, type IntakeContext, type RequestMeta } from "./intake-context.ts";
 
@@ -102,7 +104,7 @@ export function createIntakeAgent(ctx: IntakeContext) {
   async function follow(h: PaseoAgentHandle, meta: RequestMeta, budget: number) {
     const deadline = deps.now() + budget;
     // A failed turn is recorded by id, so neither the turn hook nor a reconcile handles it a second time.
-    const failTurn = async (reason: string) => fail(h, meta, reason, (await readTurn(h, null).catch(() => null))?.turnId ?? null);
+    const failTurn = async (reason: string) => fail(h, meta, reason, (await readTurn(h, null).catch((e) => { ignore("turn unreadable while failing the request; the failure carries no turn id", e); return null; }))?.turnId ?? null);
     let plan = "";
     let res = await h.waitForFinish(Math.max(1, budget));
     if (res.status === "permission") {
@@ -190,7 +192,7 @@ export function createIntakeAgent(ctx: IntakeContext) {
       await work();
     } catch (e) {
       log(`${meta.id}: ${(e as Error).message}`);
-      if (!meta.filed && !meta.closed && !meta.failed && !meta.fileError) await fail(h, meta, `The board stopped: ${(e as Error).message.split("\n")[0]}`);
+      if (!meta.filed && !meta.closed && !meta.failed && !meta.fileError) await fail(h, meta, `The board stopped: ${firstLine(e)}`);
     }
   };
 

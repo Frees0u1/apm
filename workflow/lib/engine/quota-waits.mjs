@@ -19,6 +19,7 @@ import { listBindings, moveImplementer, readBinding, refusalOf } from "./impleme
 import { isActive, listRuns, readRun } from "./runs.mjs";
 import { engineState } from "./state/index.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
+import { firstLine } from "../../../shared/helpers.mjs";
 
 export const QUOTA_HANDOFF_AFTER_MS = 2 * 60 * 60 * 1000;
 export const QUOTA_HANDOFF = "quota-handoff";
@@ -146,7 +147,7 @@ async function applyAnswers(engine, now) {
       // failure leaves the card answered, and the next tick tries again.
       if (!["NOT_WAITING", "NO_RUN", "NO_TARGET", "SUPERSEDED"].includes(e.code)) {
         // One bad answer must not block the others or the cards that are due.
-        engineState(engine).events.append({ kind: "quota-handoff.error", decision: d.id, run: d.run, error: String(e?.message || e).split("\n")[0] }, now);
+        engineState(engine).events.append({ kind: "quota-handoff.error", decision: d.id, run: d.run, error: firstLine(e) }, now);
         continue;
       }
       ignore("the quota hand-off answer is moot", e);

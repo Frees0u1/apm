@@ -242,11 +242,6 @@
       "count": 2
     }
   },
-  "client/panel-kit.tsx": {
-    "no-nested-ternary": {
-      "count": 2
-    }
-  },
   "client/run-ui.tsx": {
     "no-nested-ternary": {
       "count": 3
@@ -636,9 +631,6 @@
     },
     "max-params": {
       "count": 1
-    },
-    "no-nested-ternary": {
-      "count": 2
     }
   },
   "server/workflow.ts": {
@@ -1025,7 +1017,7 @@
   },
   "workflow/lib/engine/delivery.mjs": {
     "complexity": {
-      "count": 8
+      "count": 7
     },
     "no-nested-ternary": {
       "count": 3
@@ -1176,7 +1168,7 @@
   },
   "workflow/lib/engine/quota-waits.mjs": {
     "complexity": {
-      "count": 2
+      "count": 1
     }
   },
   "workflow/lib/engine/quota.mjs": {

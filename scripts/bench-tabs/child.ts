@@ -6,13 +6,12 @@
 import { performance } from "node:perf_hooks";
 import { Missing, openSession, type Target } from "./harness.ts";
 import { readsOfTab, SHELL } from "./reads.mjs";
+import { firstLine as first } from "../../shared/helpers.mjs";
 
 type Result = { ms: number } | { skipped: string } | { na: string } | { error: string };
 
 // What the machine cannot reach: no network, no GitHub sign-in. These reads are skipped, not failed (AC-5).
 const OFFLINE = /ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENETUNREACH|fetch failed|could not resolve host|error connecting|network|offline|not logged in|gh auth login|sign(ed)?[ -]?out|GH_TOKEN|HTTP 401|bad credentials|not accessible by integration/i;
-
-const first = (e: unknown) => String((e as Error)?.message ?? e).split("\n")[0];
 
 async function pass(reads: Record<string, () => Promise<void>>, names: string[]): Promise<Record<string, Result>> {
   const out: Record<string, Result> = {};

@@ -1,5 +1,6 @@
 // The engine's state interface (workflow/lib/engine/state/): one accessor per record kind, two backends with the same
 // semantics. `filesState(dir, { store })` runs over today's layout, `memoryState({ store })` serves tests.
+import { utcDay } from "../../../../shared/helpers.mjs";
 import { filesState } from "./files.mjs";
 import { reconcileActivity } from "./activity.mjs";
 import { withActivityLock } from "./activity-lock.mjs";
@@ -53,7 +54,7 @@ function pruneQuotaRejections(st, at) {
 // removed, or null when today's prune has run.
 export function retention(engine, at) {
   const st = engineState(engine);
-  const today = new Date(at).toISOString().slice(0, 10);
+  const today = utcDay(at);
   if (st.doc("retention").get(null)?.day === today) return null;
   const keepDays = engine.config?.state?.keepDays ?? 30;
   const prune = (line = null) => {
