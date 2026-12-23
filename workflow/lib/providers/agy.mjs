@@ -68,7 +68,7 @@ export const AGY_RULES = {
   ],
   write: ["write_file({worktree})"],
   git: [
-    ...["add", "commit", "fetch", "pull", "merge", "rebase", "cherry-pick", "stash", "checkout", "switch", "reset", "restore", "rm", "mv", "branch", "worktree"].map((c) => `command(git ${c})`),
+    ...["add", "commit", "fetch", "pull", "merge", "rebase", "cherry-pick", "revert", "stash", "checkout", "switch", "reset", "restore", "rm", "mv", "branch", "worktree"].map((c) => `command(git ${c})`),
     // A linked worktree's own git directory and the shared objects, refs and logs; never the shared config or hooks.
     "write_file({gitdir})", "write_file({gitcommon}/objects)", "write_file({gitcommon}/refs)", "write_file({gitcommon}/logs)", "write_file({gitcommon}/packed-refs)",
   ],

@@ -6,12 +6,14 @@ import { describe, it } from "node:test";
 import { kitDefaults, validateValue } from "../shared/config-schema.mjs";
 import { ConfigStore, grantCovers } from "../workflow/lib/config/store.mjs";
 import { grantPatternForShape } from "../workflow/lib/denial-shape.mjs";
-import { decide, describeDecision, openDecisions } from "../workflow/lib/engine/decisions.mjs";
+import { decide, describeDecision, openDecisions, readDecision, requestDecision } from "../workflow/lib/engine/decisions.mjs";
 import { openRuleGapDecisions } from "../workflow/lib/engine/rule-gaps.mjs";
 import { applyDecision } from "../workflow/lib/engine/stalled.mjs";
 import { stateOf } from "../workflow/lib/engine/state/index.mjs";
 
 const HOUR = 3600_000;
+// A policy denial of a capability that is not forbidden outright: a rule gap.
+const GAP = "policy:read/no-admin";
 
 function makeEngine({ threshold = 2, window = "24h", now = Date.parse("2026-12-15T12:00:00Z") } = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "apm-rule-gaps-"));
@@ -84,12 +86,12 @@ describe("openRuleGapDecisions & applyDecision", () => {
     try {
       const t0 = engine.now();
       // Same (run, request) logged twice should count as 1 denial.
-      engine.state.events.append({ kind: "permission", run: "r1", role: "implementer", request: "q1", decision: "deny", rule: "policy:default-deny", tier: 2, subject: "git fetch" }, t0 - 2000);
-      engine.state.events.append({ kind: "permission", run: "r1", role: "implementer", request: "q1", decision: "deny", rule: "policy:default-deny", tier: 2, subject: "git fetch" }, t0 - 1500);
+      engine.state.events.append({ kind: "permission", run: "r1", role: "implementer", request: "q1", decision: "deny", rule: GAP, tier: 2, subject: "git fetch" }, t0 - 2000);
+      engine.state.events.append({ kind: "permission", run: "r1", role: "implementer", request: "q1", decision: "deny", rule: GAP, tier: 2, subject: "git fetch" }, t0 - 1500);
       assert.deepEqual(openRuleGapDecisions(engine), []);
 
       // A second distinct request reaches threshold 2 -> opens 1 card.
-      engine.state.events.append({ kind: "permission", run: "r2", role: "implementer", request: "q2", decision: "deny", rule: "policy:default-deny", tier: 2, subject: "git fetch" }, t0 - 1000);
+      engine.state.events.append({ kind: "permission", run: "r2", role: "implementer", request: "q2", decision: "deny", rule: GAP, tier: 2, subject: "git fetch" }, t0 - 1000);
       const opened = openRuleGapDecisions(engine);
       assert.equal(opened.length, 1);
       const [card] = openDecisions(engine.state);
@@ -103,7 +105,7 @@ describe("openRuleGapDecisions & applyDecision", () => {
       assert.ok(!describeDecision(card).includes("Facts:"));
 
       // A third denial does not open a duplicate card.
-      engine.state.events.append({ kind: "permission", run: "r3", role: "implementer", request: "q3", decision: "deny", rule: "policy:default-deny", tier: 2, subject: "git fetch" }, t0 - 500);
+      engine.state.events.append({ kind: "permission", run: "r3", role: "implementer", request: "q3", decision: "deny", rule: GAP, tier: 2, subject: "git fetch" }, t0 - 500);
       assert.deepEqual(openRuleGapDecisions(engine), []);
       assert.equal(openDecisions(engine.state).length, 1);
     } finally {
@@ -120,10 +122,10 @@ describe("openRuleGapDecisions & applyDecision", () => {
         { rule: "invariant:no-force-push", tier: 0, subject: "git push --force" },
         { rule: "invariant:no-reset", tier: null, subject: "git reset --hard" },
         { rule: "invariant:no-reset", tier: null, subject: "git reset --hard" },
-        { rule: "policy:default-deny", tier: 2, subject: "sh -c" },
-        { rule: "policy:default-deny", tier: 2, subject: "sh -c" },
-        { rule: "policy:default-deny", tier: 2, subject: "unrecognized command (unknown)" },
-        { rule: "policy:default-deny", tier: 2, subject: "unrecognized command (unknown)" },
+        { rule: GAP, tier: 2, subject: "sh -c" },
+        { rule: GAP, tier: 2, subject: "sh -c" },
+        { rule: GAP, tier: 2, subject: "unrecognized command (unknown)" },
+        { rule: GAP, tier: 2, subject: "unrecognized command (unknown)" },
       ].entries()) {
         engine.state.events.append({ kind: "permission", run: `r${i}`, role: "implementer", request: `q${i}`, decision: "deny", ...ev }, t0 - 1000 + i);
       }
@@ -134,12 +136,12 @@ describe("openRuleGapDecisions & applyDecision", () => {
     }
   });
 
-  it("Allow writes a grant and covers subsequent matching commands; Ignore suppresses reopening for the window", () => {
+  it("Allow writes a grant and covers subsequent matching commands; Ignore stops new cards past the window", () => {
     const engine = makeEngine({ threshold: 2, window: "24h" });
     try {
       const t0 = engine.now();
-      engine.state.events.append({ kind: "permission", run: "r1", role: "implementer", request: "q1", decision: "deny", rule: "policy:default-deny", tier: 2, subject: "git fetch" }, t0 - 2000);
-      engine.state.events.append({ kind: "permission", run: "r2", role: "implementer", request: "q2", decision: "deny", rule: "policy:default-deny", tier: 2, subject: "git fetch" }, t0 - 1000);
+      engine.state.events.append({ kind: "permission", run: "r1", role: "implementer", request: "q1", decision: "deny", rule: GAP, tier: 2, subject: "git fetch" }, t0 - 2000);
+      engine.state.events.append({ kind: "permission", run: "r2", role: "implementer", request: "q2", decision: "deny", rule: GAP, tier: 2, subject: "git fetch" }, t0 - 1000);
       const [id1] = openRuleGapDecisions(engine);
       const d1 = decide(engine.state, id1, "allow", { by: "alice", maintainers: ["alice"], now: t0 });
       applyDecision(engine, d1, { authorized: true, now: t0 });
@@ -151,25 +153,25 @@ describe("openRuleGapDecisions & applyDecision", () => {
       assert.equal(grantCovers(grants[0], "implementer", "git fetch"), true);
       assert.equal(grantCovers(grants[0], "implementer", "git fetch origin"), true);
 
-      // Ignore suppresses reopening within window, then allows reopening after window expires.
-      engine.state.events.append({ kind: "permission", run: "r3", role: "reviewer", request: "q3", decision: "deny", rule: "policy:default-deny", tier: 2, subject: "npm view" }, t0 - 2000);
-      engine.state.events.append({ kind: "permission", run: "r4", role: "reviewer", request: "q4", decision: "deny", rule: "policy:default-deny", tier: 2, subject: "npm view" }, t0 - 1000);
+      // Ignore suppresses reopening within the window and after it.
+      engine.state.events.append({ kind: "permission", run: "r3", role: "reviewer", request: "q3", decision: "deny", rule: GAP, tier: 2, subject: "npm view" }, t0 - 2000);
+      engine.state.events.append({ kind: "permission", run: "r4", role: "reviewer", request: "q4", decision: "deny", rule: GAP, tier: 2, subject: "npm view" }, t0 - 1000);
       const [id2] = openRuleGapDecisions(engine);
       const d2 = decide(engine.state, id2, "ignore", { by: "alice", maintainers: ["alice"], now: t0 });
       applyDecision(engine, d2, { authorized: true, now: t0 });
 
       // More denials 1 hour later are still suppressed.
       engine.setNow(t0 + HOUR);
-      engine.state.events.append({ kind: "permission", run: "r5", role: "reviewer", request: "q5", decision: "deny", rule: "policy:default-deny", tier: 2, subject: "npm view" }, t0 + HOUR - 2000);
-      engine.state.events.append({ kind: "permission", run: "r6", role: "reviewer", request: "q6", decision: "deny", rule: "policy:default-deny", tier: 2, subject: "npm view" }, t0 + HOUR - 1000);
+      engine.state.events.append({ kind: "permission", run: "r5", role: "reviewer", request: "q5", decision: "deny", rule: GAP, tier: 2, subject: "npm view" }, t0 + HOUR - 2000);
+      engine.state.events.append({ kind: "permission", run: "r6", role: "reviewer", request: "q6", decision: "deny", rule: GAP, tier: 2, subject: "npm view" }, t0 + HOUR - 1000);
       assert.deepEqual(openRuleGapDecisions(engine), []);
 
-      // Denials after 24h window reopen a new card.
+      // Denials after the 24h window open no new card either: Ignore holds for its key.
       engine.setNow(t0 + 25 * HOUR);
-      engine.state.events.append({ kind: "permission", run: "r7", role: "reviewer", request: "q7", decision: "deny", rule: "policy:default-deny", tier: 2, subject: "npm view" }, t0 + 25 * HOUR - 2000);
-      engine.state.events.append({ kind: "permission", run: "r8", role: "reviewer", request: "q8", decision: "deny", rule: "policy:default-deny", tier: 2, subject: "npm view" }, t0 + 25 * HOUR - 1000);
-      const reopened = openRuleGapDecisions(engine);
-      assert.equal(reopened.length, 1);
+      engine.state.events.append({ kind: "permission", run: "r7", role: "reviewer", request: "q7", decision: "deny", rule: GAP, tier: 2, subject: "npm view" }, t0 + 25 * HOUR - 2000);
+      engine.state.events.append({ kind: "permission", run: "r8", role: "reviewer", request: "q8", decision: "deny", rule: GAP, tier: 2, subject: "npm view" }, t0 + 25 * HOUR - 1000);
+      assert.deepEqual(openRuleGapDecisions(engine), []);
+      assert.equal(openDecisions(engine.state).length, 0);
     } finally {
       engine.cleanup();
     }
@@ -178,7 +180,7 @@ describe("openRuleGapDecisions & applyDecision", () => {
   it("disables detection when window is null", () => {
     const engine = makeEngine({ threshold: 1, window: null });
     try {
-      engine.state.events.append({ kind: "permission", run: "r1", role: "implementer", request: "q1", decision: "deny", rule: "policy:default-deny", tier: 2, subject: "git fetch" }, engine.now() - 1000);
+      engine.state.events.append({ kind: "permission", run: "r1", role: "implementer", request: "q1", decision: "deny", rule: GAP, tier: 2, subject: "git fetch" }, engine.now() - 1000);
       assert.deepEqual(openRuleGapDecisions(engine), []);
     } finally {
       engine.cleanup();
@@ -190,13 +192,172 @@ describe("openRuleGapDecisions & applyDecision", () => {
     try {
       const t0 = engine.now();
       engine.store.addGrant({ role: "implementer", pattern: "git fetch *", provider: "claude", by: "alice", reason: "claude only" });
-      engine.state.events.append({ kind: "permission", run: "r1", role: "implementer", provider: "agy", request: "q1", decision: "deny", rule: "policy:default-deny", tier: 2, subject: "git fetch" }, t0 - 2000);
-      engine.state.events.append({ kind: "permission", run: "r2", role: "implementer", provider: "agy", request: "q2", decision: "deny", rule: "policy:default-deny", tier: 2, subject: "git fetch" }, t0 - 1000);
+      engine.state.events.append({ kind: "permission", run: "r1", role: "implementer", provider: "agy", request: "q1", decision: "deny", rule: GAP, tier: 2, subject: "git fetch" }, t0 - 2000);
+      engine.state.events.append({ kind: "permission", run: "r2", role: "implementer", provider: "agy", request: "q2", decision: "deny", rule: GAP, tier: 2, subject: "git fetch" }, t0 - 1000);
       const opened = openRuleGapDecisions(engine);
       assert.equal(opened.length, 1);
       // Re-running does not dismiss the open card because the grant is claude-only.
       assert.deepEqual(openRuleGapDecisions(engine), []);
       assert.equal(openDecisions(engine.state).length, 1);
+    } finally {
+      engine.cleanup();
+    }
+  });
+});
+
+// Only denials that no rule chose on purpose count, and one Ignore answer holds from its answer time.
+describe("rule gaps: deliberate denials and Ignore", () => {
+  let seq = 0;
+  const deny = (engine, role, rule, subject, at, extra = {}) => {
+    seq += 1;
+    engine.state.events.append({ kind: "permission", run: `r${seq}`, role, request: `q${seq}`, decision: "deny", rule, tier: 2, subject, ...extra }, at);
+  };
+  const cards = (engine) => openDecisions(engine.state).filter((d) => d.kind === "rule-gap");
+
+  it("opens no card for repeated kit, configured or manifest denials", () => {
+    const engine = makeEngine({ threshold: 2, window: "24h" });
+    try {
+      const t0 = engine.now();
+      for (let i = 0; i < 10; i += 1) {
+        deny(engine, "implementer", "rule:read-outside", "grep", t0 - 10_000 + i);
+        deny(engine, "implementer", "rule:heredoc-write outside", "cat", t0 - 9_000 + i);
+        deny(engine, "implementer", "rule:inline-script outside", "node", t0 - 8_000 + i);
+        deny(engine, "supervisor", "manifest:supervisor approve", "apm-flow supervisor approve", t0 - 7_000 + i);
+        deny(engine, "implementer", "rule:no-curl", "curl", t0 - 6_000 + i, { tier: 1 });
+      }
+      assert.deepEqual(openRuleGapDecisions(engine), []);
+      assert.equal(cards(engine).length, 0);
+    } finally {
+      engine.cleanup();
+    }
+  });
+
+  it("opens no card for a policy denial of a capability the broker forbids outright", () => {
+    const engine = makeEngine({ threshold: 2, window: "24h" });
+    try {
+      const t0 = engine.now();
+      for (let i = 0; i < 3; i += 1) {
+        deny(engine, "verifier", "policy:review/no-push", "git push", t0 - 5_000 + i);
+        deny(engine, "reviewer", "policy:review/no-test", "npm test", t0 - 4_000 + i);
+        deny(engine, "supervisor", "policy:supervisor/no-gh-write", "gh issue comment", t0 - 3_000 + i);
+        deny(engine, "planner", "policy:read/no-write", "npm pkg", t0 - 2_000 + i);
+      }
+      assert.deepEqual(openRuleGapDecisions(engine), []);
+      assert.equal(cards(engine).length, 0);
+    } finally {
+      engine.cleanup();
+    }
+  });
+
+  it("an Allow answer on a card that a deliberate deny opened writes no grant", () => {
+    const engine = makeEngine({ threshold: 2, window: "24h" });
+    try {
+      const t0 = engine.now();
+      const { decision } = requestDecision(engine.state, {
+        kind: "rule-gap", target: "rule-gap:implementer:cat", key: "rule-gap:implementer:cat", maintainerOnly: true,
+        title: "implementer: cat", question: "Denied 3 times in the last 24h (rule:heredoc-write outside). Allow `cat *`?",
+        options: [{ id: "allow", label: "Allow", effect: "Add this permission grant" }, { id: "ignore", label: "Ignore", effect: "Close" }],
+        context: { role: "implementer", shape: "cat", pattern: "cat *", count: 3, rule: "rule:heredoc-write outside", windowMs: 24 * HOUR },
+      }, t0 - HOUR);
+      const answered = decide(engine.state, decision.id, "allow", { by: "alice", maintainers: ["alice"], now: t0 });
+      applyDecision(engine, answered, { authorized: true, now: t0 });
+      assert.deepEqual(engine.store.grants(), []);
+      assert.equal(readDecision(engine.state, decision.id).answer.applied.what, "rejected-not-a-gap");
+    } finally {
+      engine.cleanup();
+    }
+  });
+
+  it("still opens one card with Allow and Ignore for repeated needs: and policy: denials", () => {
+    const engine = makeEngine({ threshold: 2, window: "24h" });
+    try {
+      const t0 = engine.now();
+      for (let i = 0; i < 3; i += 1) {
+        deny(engine, "implementer", "needs:command/gh", "gh api", t0 - 5_000 + i);
+        deny(engine, "reviewer", "policy:review/no-state", "npm view", t0 - 4_000 + i);
+      }
+      assert.equal(openRuleGapDecisions(engine).length, 2);
+      const open = cards(engine);
+      assert.deepEqual(open.map((d) => d.title).sort(), ["implementer: gh api", "reviewer: npm view"]);
+      for (const d of open) assert.deepEqual(d.options.map((o) => o.id), ["allow", "ignore"]);
+      assert.deepEqual(openRuleGapDecisions(engine), [], "a second tick opens no duplicate");
+    } finally {
+      engine.cleanup();
+    }
+  });
+
+  it("an Ignore answered but not yet applied stops a second card for the same key", () => {
+    const engine = makeEngine({ threshold: 2, window: "24h" });
+    try {
+      const t0 = engine.now();
+      deny(engine, "implementer", GAP, "git fetch", t0 - 2000);
+      deny(engine, "implementer", GAP, "git fetch", t0 - 1000);
+      const [id] = openRuleGapDecisions(engine);
+      const answered = decide(engine.state, id, "ignore", { by: "alice", maintainers: ["alice"], now: t0 + 1000 });
+      assert.equal(answered.status, "answered");
+      engine.setNow(t0 + 2000);
+      deny(engine, "implementer", GAP, "git fetch", t0 + 1500);
+      deny(engine, "implementer", GAP, "git fetch", t0 + 1600);
+      assert.deepEqual(openRuleGapDecisions(engine), []);
+      assert.equal(cards(engine).length, 0);
+    } finally {
+      engine.cleanup();
+    }
+  });
+
+  it("counts denials from the answer time (answer.applied.at, else answer.at), not from the card's open time", () => {
+    const engine = makeEngine({ threshold: 2, window: "24h" });
+    try {
+      const t0 = engine.now();
+      // Card A opens at t0, is answered Allow and applied at t0+2h; the grant is revoked at t0+3h.
+      deny(engine, "implementer", GAP, "git fetch", t0 - 2000);
+      deny(engine, "implementer", GAP, "git fetch", t0 - 1000);
+      const [idA] = openRuleGapDecisions(engine);
+      engine.setNow(t0 + 2 * HOUR);
+      const dA = decide(engine.state, idA, "allow", { by: "alice", maintainers: ["alice"], now: t0 + 2 * HOUR - 60_000 });
+      applyDecision(engine, dA, { authorized: true, now: t0 + 2 * HOUR });
+      engine.setNow(t0 + 3 * HOUR);
+      for (const g of engine.store.grants()) engine.store.revokeGrant(g.id, { by: "alice" });
+      // Two denials after the open time but before the answer: they do not count.
+      deny(engine, "implementer", GAP, "git fetch", t0 + HOUR);
+      deny(engine, "implementer", GAP, "git fetch", t0 + HOUR + 1000);
+      assert.deepEqual(openRuleGapDecisions(engine), []);
+      // Two denials after the applied time do.
+      engine.setNow(t0 + 4 * HOUR);
+      deny(engine, "implementer", GAP, "git fetch", t0 + 4 * HOUR - 2000);
+      deny(engine, "implementer", GAP, "git fetch", t0 + 4 * HOUR - 1000);
+      assert.equal(openRuleGapDecisions(engine).length, 1);
+
+      // Card B (another key) is answered Allow and not yet applied: answer.at is the time.
+      deny(engine, "reviewer", GAP, "npm view", t0 + 4 * HOUR - 2000);
+      deny(engine, "reviewer", GAP, "npm view", t0 + 4 * HOUR - 1000);
+      const [idB] = openRuleGapDecisions(engine);
+      decide(engine.state, idB, "allow", { by: "alice", maintainers: ["alice"], now: t0 + 6 * HOUR });
+      engine.setNow(t0 + 7 * HOUR);
+      deny(engine, "reviewer", GAP, "npm view", t0 + 5 * HOUR);
+      deny(engine, "reviewer", GAP, "npm view", t0 + 5 * HOUR + 1000);
+      assert.deepEqual(openRuleGapDecisions(engine), []);
+    } finally {
+      engine.cleanup();
+    }
+  });
+
+  it("dismisses an open card that a deliberate deny opened before this rule", () => {
+    const engine = makeEngine({ threshold: 2, window: "24h" });
+    try {
+      const t0 = engine.now();
+      const { decision } = requestDecision(engine.state, {
+        kind: "rule-gap", target: "rule-gap:implementer:cat", key: "rule-gap:implementer:cat", maintainerOnly: true,
+        title: "implementer: cat", question: "Denied 3 times in the last 24h (rule:heredoc-write outside). Allow `cat *`?",
+        options: [{ id: "allow", label: "Allow", effect: "Add this permission grant" }, { id: "ignore", label: "Ignore", effect: "Close" }],
+        context: { role: "implementer", shape: "cat", pattern: "cat *", count: 3, rule: "rule:heredoc-write outside", windowMs: 24 * HOUR },
+      }, t0 - HOUR);
+      assert.equal(cards(engine).length, 1);
+      openRuleGapDecisions(engine);
+      assert.equal(cards(engine).length, 0);
+      const closed = readDecision(engine.state, decision.id);
+      assert.equal(closed.status, "dismissed");
+      assert.equal(closed.dismissed.reason, "not-a-gap");
     } finally {
       engine.cleanup();
     }

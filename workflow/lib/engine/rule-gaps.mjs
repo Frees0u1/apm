@@ -4,11 +4,28 @@
 // rule-gap decision card with Allow and Ignore.
 import { grantCovers } from "../config/store.mjs";
 import { grantPatternForShape } from "../denial-shape.mjs";
+import { FORBIDDEN_UNLESS_GRANTED } from "../policy.mjs";
 import { durationMs } from "./asktimeout.mjs";
 import { allDecisions, dismissDecisions, requestDecision } from "./decisions.mjs";
 import { engineState } from "./state/index.mjs";
 
-const isTier0Denial = (ev) => ev?.tier === 0 || String(ev?.rule ?? "").startsWith("invariant:");
+// A denial is a rule gap only when no rule chose it on purpose: nothing classified the command (`needs:`), or the
+// role's policy lacks a capability that is not forbidden outright (`policy:<p>/no-<cap>`). The broker denies a cap in
+// FORBIDDEN_UNLESS_GRANTED on purpose ("clearly forbidden", broker.mjs), like a kit or configured rule (`rule:`), the
+// manifest (`manifest:`), a Tier 0 invariant (`invariant:`) and every other label. An allowlist: a deny label added
+// later opens no card. stalled.mjs refuses an Allow on a card whose rule is no gap.
+const POLICY_GAP = /^policy:[^/]+\/no-(.+)$/;
+export function isGapRule(rule) {
+  const r = String(rule ?? "");
+  if (r.startsWith("needs:")) return true;
+  const cap = POLICY_GAP.exec(r)?.[1];
+  return Boolean(cap) && !FORBIDDEN_UNLESS_GRANTED.includes(cap);
+}
+const isGapDenial = (ev) => ev?.tier !== 0 && isGapRule(ev?.rule);
+
+// The time an answer counts from: when the engine applied it, else when the maintainer gave it.
+const answerMs = (d) => Date.parse(d.answer?.applied?.at || d.answer?.at || "") || 0;
+const isIgnore = (d) => [d.answer?.option, d.answer?.applied?.what].some((v) => String(v ?? "").toLowerCase() === "ignore");
 
 export function openRuleGapDecisions(engine, now = engine.now()) {
   const cfg = engine.config?.permissions?.repeatedDenials ?? {};
@@ -31,6 +48,8 @@ export function openRuleGapDecisions(engine, now = engine.now()) {
     "grant-added",
     now,
   );
+  // Dismiss any open card a deliberate deny opened before this rule (for example `rule:read-outside`).
+  dismissDecisions(state, (d) => d.kind === "rule-gap" && !isGapRule(d.context?.rule), "not-a-gap", now);
 
   const since = now - windowMs;
   const events = state.events.read({ kind: "permission", since });
@@ -45,7 +64,7 @@ export function openRuleGapDecisions(engine, now = engine.now()) {
       seenReq.add(reqKey);
     }
     if (!e.role || !e.subject) continue;
-    if (isTier0Denial(e)) continue;
+    if (!isGapDenial(e)) continue;
     const pattern = grantPatternForShape(e.subject);
     if (!pattern) continue;
     const pairKey = `${e.role}\0${e.subject}`;
@@ -57,10 +76,11 @@ export function openRuleGapDecisions(engine, now = engine.now()) {
     g.events.push(e);
   }
 
+  // The latest answer per key, applied or not yet applied (a tick between the answer and the apply must not reopen it).
   const priorByKey = new Map();
   for (const d of allDecisions(state)) {
-    if (d.kind !== "rule-gap" || d.status !== "applied") continue;
-    const ms = Date.parse(d.appliedAt || d.closedAt || d.at || "") || 0;
+    if (d.kind !== "rule-gap" || (d.status !== "answered" && d.status !== "applied")) continue;
+    const ms = answerMs(d);
     const prev = priorByKey.get(d.key);
     if (!prev || ms > prev.ms) priorByKey.set(d.key, { ms, decision: d });
   }
@@ -70,10 +90,8 @@ export function openRuleGapDecisions(engine, now = engine.now()) {
     if (coveredUnscoped(role, shape)) continue;
     const key = `rule-gap:${role}:${shape}`;
     const prior = priorByKey.get(key);
-    if (prior) {
-      const wasIgnore = prior.decision.applied === "ignore" || prior.decision.answer?.option?.toLowerCase() === "ignore";
-      if (wasIgnore && now - prior.ms < windowMs) continue;
-    }
+    // Ignore holds while its decision record exists (retention prunes it after state.keepDays).
+    if (prior && isIgnore(prior.decision)) continue;
     const afterMs = prior?.ms ?? 0;
     const eligible = groupEvents.filter((e) => (Date.parse(e.at || "") || 0) > afterMs && !coveredForEvent(role, shape, e.provider));
     if (eligible.length < threshold) continue;
@@ -87,7 +105,7 @@ export function openRuleGapDecisions(engine, now = engine.now()) {
       question: `Denied ${eligible.length} times in the last ${windowSpec} (${latestRule}). Allow \`${pattern}\`?`,
       options: [
         { id: "allow", label: "Allow", effect: "Add this permission grant" },
-        { id: "ignore", label: "Ignore", effect: `Close and suppress reopening for ${windowSpec}` },
+        { id: "ignore", label: "Ignore", effect: "Close; do not ask again for this shape" },
       ],
       context: { role, shape, pattern, count: eligible.length, rule: latestRule, windowMs },
     }, now);
