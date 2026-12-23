@@ -15,7 +15,11 @@ type Feed = { runs: RunRow[]; runsMore: number; runsCursor: string | null; error
 // One section's rows for the view: `null` is a section never read for its key.
 export type Section = { rows: RunRow[] | null; loading: boolean; error: string | null; more: number };
 
-export function useRunsPaging(repo: string, feed: Feed | null, filter: RunFilter, openRun: { run: string; nonce: number } | null | undefined, onRow: (r: RunRow) => void, onConsume?: () => void) {
+// An open-run request (`request`) opens its run through `onRow`, then `onConsume` tells the parent it was handled.
+type OpenRun ={ request: { run: string; nonce: number } | null | undefined; onRow(r: RunRow): void; onConsume?(): void };
+
+export function useRunsPaging(repo: string, feed: Feed | null, filter: RunFilter, open: OpenRun) {
+  const { request: openRun, onRow, onConsume } = open;
   const page = useRpc(runsPage);
   const attentionCall = useRpc(attentionPage);
   const get = useRpc(runGet);
