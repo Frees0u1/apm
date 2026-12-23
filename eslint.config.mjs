@@ -376,10 +376,10 @@ for (const block of [
     rules: { "apm/no-style-literal": "error" },
   },
   {
-    // Temporary state is cleaned up on every path. Runtime code only: scripts/ are dev tools with their own
-    // signal handlers, and test/ fixtures clean up in their own after hooks.
+    // Temporary state is cleaned up on every path. Runtime code and scripts/ (a script that needs a signal
+    // handler keeps it next to the try); test/ fixtures clean up in their own after hooks.
     name: "apm: temp dir cleanup, timer needs handle",
-    files: ["workflow/**/*.mjs", "bin/**/*.mjs", "server/**/*.{ts,mts,mjs}", "index.server.ts", "shared/**/*.{ts,mts,mjs}", "client/**/*.{ts,tsx}"],
+    files: ["workflow/**/*.mjs", "bin/**/*.mjs", "scripts/**/*.mjs", "server/**/*.{ts,mts,mjs}", "index.server.ts", "shared/**/*.{ts,mts,mjs}", "client/**/*.{ts,tsx}"],
     plugins: { apm },
     rules: { "apm/temp-dir-cleanup": "error", "apm/timer-needs-handle": "error" },
   },

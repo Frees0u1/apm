@@ -75,7 +75,7 @@ test("pack-main: stamps a copy of HEAD and leaves the working tree and package.j
     assert.equal(JSON.parse(packed).version, `0.5.0-ci.128.g${hash}`);
     git("tag", ci.tag);
   } finally {
-    fs.rmSync(path.dirname(path.dirname(ci.archive)), { recursive: true, force: true });
+    fs.rmSync(ci.archive, { force: true });
   }
   const tgz = pack();
   try {
@@ -84,7 +84,7 @@ test("pack-main: stamps a copy of HEAD and leaves the working tree and package.j
     assert.equal(JSON.parse(fs.readFileSync(path.join(repo, "package.json"), "utf8")).version, "0.5.0");
     assert.equal(git("status", "--porcelain"), "");
   } finally {
-    fs.rmSync(path.dirname(path.dirname(tgz)), { recursive: true, force: true });
+    fs.rmSync(tgz, { force: true });
   }
   git("tag", "v0.5.0-preview");
   git("checkout", "v0.5.0");
@@ -92,7 +92,7 @@ test("pack-main: stamps a copy of HEAD and leaves the working tree and package.j
   try {
     assert.equal(path.basename(release), "demo-0.5.0.tgz");
   } finally {
-    fs.rmSync(path.dirname(path.dirname(release)), { recursive: true, force: true });
+    fs.rmSync(release, { force: true });
   }
 });
 
