@@ -8,7 +8,7 @@ The kit sends every push notification through one function, `emitNotify` (`workf
 |---|---|---|---|---|
 | `report.needs-you` | report, when the maintainer must act | report | high | true |
 | `report.status` | report, in all other cases | report | info | false |
-| `engine.stalled` | report, when the stall line is the only line | engine | high | true |
+| `engine.stalled` | report, when the stall line or the reload line (Stopped engine) is the only line | engine | high | true |
 | `permission.waiting` | permission wait reaches `permissions.askTimeout` | permission | normal | true |
 | `permission.still-waiting` | permission wait reaches `permissions.askTimeoutFatal` | permission | high | true |
 | `supervisor.escalate` | autopilot supervisor escalates a stuck item | supervisor | high | true |
@@ -49,6 +49,16 @@ Each event in `NOTIFY_EVENTS` has a `template` function. The function takes the 
 | `issue.blocked` | `subject` (the issue title), `needed` (the first line of what the issue needs, optional) |
 
 The title of `engine.stalled` is "APM needs you" when `needs` is true, and "APM status" in all other cases.
+
+### Stopped engine
+
+Paseo does not restart a plugin that stopped. The `report` job (`report()` in `workflow/lib/notify.mjs`) reloads it from outside Paseo:
+
+- **When.** `engine.json` has a `lastTick`, that tick is more than 10 minutes old (`RELOAD_AFTER_MS`), the engine is stale (`engineStale`), no quiesce marker is active and `schedule.reloadStalledPlugin` is not `false`. A hard pause does not count: its ticks still write `engine.json`.
+- **What.** The job runs `paseo plugin reload apm` (60 second limit) and adds the line `The engine has not ticked since <lastTick>: reloaded the APM plugin …` to its message. When the command fails, the line gives the first line of the error and the command to run by hand. The line goes out as `engine.stalled` when it is the only line.
+- **Once.** `report.json` records the `lastTick` as `reloadFor`. The job does not reload again for the same `lastTick`: a plugin that stays stopped after one reload needs the maintainer. A new tick starts a new period.
+- **Dry run.** `apm-flow report --dry-run` prints `would reload the APM plugin` and runs nothing.
+- **PATH.** `apm-flow schedule install` adds the directory of `paseo` to the job's `PATH`.
 
 The titles of the board events are "Ready for approval", "Merged" and "Blocked". The message is the ref text and `subject`. For `issue.blocked`, the message is the ref text and `needed` when `needed` is set.
 

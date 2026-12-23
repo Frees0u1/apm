@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { requestDecision } from "../workflow/lib/engine/decisions.mjs";
+import { endQuiesce, startQuiesce } from "../workflow/lib/engine/quiesce.mjs";
 import { NOTIFY_WINDOW_MS, emitNotify, readNotifyLog, report, routeNotify } from "../workflow/lib/notify.mjs";
 import { notifyEmit } from "../workflow/lib/notify-command.mjs";
 import { SCHEMA, validateValue } from "../shared/config-schema.mjs";
@@ -236,4 +237,48 @@ test("notify emit: prints the channel, records the entry, and never runs the not
   assert.throws(() => notifyEmit(config, "pr.ready", { dir, vars: "{}", ref: "x:1", fail }), /--ref/);
   assert.throws(() => notifyEmit(config, "nope", { dir, vars: "{}", fail }), /unknown notify event/);
   assert.throws(() => notifyEmit(config, undefined, { dir, fail }), /notify emit/);
+});
+
+test("report: an engine silent for 10 minutes gets one plugin reload for each stopped period", (t) => {
+  const root = tmp(t, "apm-notify-reload-");
+  const config = { ...base, root };
+  const gh = { openIssues: () => [], openPrs: () => [], issueItems: () => [], prItems: () => [], defaultBranch: () => "main", headAt: () => null, labeler: () => null };
+  const dir = stateDir(root);
+  const T0 = Date.parse("2026-12-23T14:20:51Z");
+  const ticked = (at) => stateOf(dir).doc("health").set({ lastTick: new Date(at).toISOString(), intervalSeconds: 30 });
+  let reloads = 0;
+  const run = (now, more = {}) => report(config, gh, { now, reloadPlugin: () => { reloads++; }, ...more });
+
+  assert.equal(run(T0), null, "an engine that never ticked is not reloaded");
+  ticked(T0);
+  assert.equal(run(T0 + 5 * 60_000), null, "silent for less than 10 minutes");
+  assert.match(run(T0 + 11 * 60_000, { dryRun: true }), /would reload the APM plugin/);
+  assert.equal(reloads, 0, "a dry run reloads nothing");
+  assert.match(run(T0 + 11 * 60_000), /has not ticked since 2026-12-23T14:20:51.000Z: reloaded the APM plugin/);
+  assert.equal(reloads, 1);
+  assert.equal(run(T0 + 30 * 60_000), null, "the same stopped period is not reloaded again");
+  assert.equal(reloads, 1);
+
+  ticked(T0 + 40 * 60_000);
+  assert.equal(run(T0 + 41 * 60_000), null, "the engine ticks again");
+  assert.match(run(T0 + 55 * 60_000, { reloadPlugin: () => { throw new Error("paseo: not found\nmore"); } }), /could not reload the APM plugin \(paseo: not found\): run paseo plugin reload apm/);
+});
+
+test("report: no reload while a quiesce marker holds the engine, or with schedule.reloadStalledPlugin off", (t) => {
+  const root = tmp(t, "apm-notify-reload-off-");
+  const config = { ...base, root };
+  const gh = { openIssues: () => [], openPrs: () => [], issueItems: () => [], prItems: () => [], defaultBranch: () => "main", headAt: () => null, labeler: () => null };
+  const dir = stateDir(root);
+  const T0 = Date.parse("2026-12-23T14:20:51Z");
+  stateOf(dir).doc("health").set({ lastTick: new Date(T0).toISOString(), intervalSeconds: 30 });
+  let reloads = 0;
+  const reloadPlugin = () => { reloads++; };
+  const later = T0 + 12 * 60_000;
+  startQuiesce(dir, { now: later - 60_000 });
+  assert.equal(report(config, gh, { now: later, reloadPlugin }), null);
+  endQuiesce(dir);
+  assert.equal(report({ ...config, schedule: { ...config.schedule, reloadStalledPlugin: false } }, gh, { now: later, reloadPlugin }), null);
+  assert.equal(reloads, 0);
+  assert.ok(report(config, gh, { now: later, reloadPlugin }));
+  assert.equal(reloads, 1);
 });

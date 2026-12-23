@@ -6,11 +6,13 @@ import path from "node:path";
 import { openDecisions } from "./engine/decisions.mjs";
 import { readMergeQueue } from "./engine/merge-queue.mjs";
 import { filesState, stateOf } from "./engine/state/index.mjs";
+import { firstLine } from "../../shared/helpers.mjs";
 import { notifyEvent } from "../../shared/notify-events.mjs";
 import { engineStale, readHealth, readQueue } from "./engine/tick.mjs";
 import { listBindings } from "./engine/implementers.mjs";
 import { readReview } from "./engine/reviews.mjs";
 import { listRuns } from "./engine/runs.mjs";
+import { quiesced } from "./engine/quiesce.mjs";
 import { durationMs } from "./engine/asktimeout.mjs";
 import { expandCommand } from "./providers.mjs";
 import { readJson, repoSlug, stateDir, writeJson } from "./state.mjs";
@@ -121,7 +123,11 @@ function route(config, eventId, vars, { dir, key, windowMs, now, repo, ref, need
 // The notification log, newest first. An entry from before `repo` and `ref` existed reads with both null.
 export const readNotifyLog = (dir) => (stateOf(dir).doc("notify").get(null)?.log ?? []).map((e) => ({ ...e, repo: e.repo ?? null, ref: e.ref ?? null })).reverse();
 
-export function report(config, gh, { force = false, dryRun = false, now = Date.now() } = {}) {
+// The engine must be silent this long before the report job reloads the plugin: longer than a slow tick or a hot update's reload.
+const RELOAD_AFTER_MS = 10 * 60_000;
+const paseoReload = () => execFileSync("paseo", ["plugin", "reload", "apm"], { stdio: "pipe", encoding: "utf8", timeout: 60_000 });
+
+export function report(config, gh, { force = false, dryRun = false, now = Date.now(), reloadPlugin = paseoReload } = {}) {
   const dir = stateDir(config.root);
   const file = path.join(dir, "report.json");
   const last = readJson(file, { key: "", at: 0 });
@@ -138,13 +144,30 @@ export function report(config, gh, { force = false, dryRun = false, now = Date.n
   const health = readHealth(dir);
   const stalled = sum.readyQueue > 0 && engineStale(health, now);
   if (stalled && now - (last.stallAt || 0) > 3 * 3600_000) lines.push(`The engine has not ticked ${health?.lastTick ? `since ${health.lastTick}` : "yet"} with ${sum.readyQueue} issue(s) ready: open the APM board in Paseo (apm-flow doctor names the fix).`);
+  // A stopped plugin: Paseo does not restart it, so the job reloads it, once for each stopped period (the last tick
+  // names the period). Not while a quiesce marker explains the silence, and not for an engine that never ticked.
+  const stoppedFor = health?.lastTick ? now - Date.parse(health.lastTick) : 0;
+  const reloadDue = config.schedule?.reloadStalledPlugin !== false && stoppedFor > RELOAD_AFTER_MS && engineStale(health, now) && !quiesced(dir, now) && last.reloadFor !== health.lastTick;
+  if (reloadDue) {
+    let outcome = "would reload the APM plugin";
+    if (!dryRun) {
+      try {
+        reloadPlugin();
+        outcome = "reloaded the APM plugin (paseo plugin reload apm). If it does not tick again, restart Paseo from the current login session and run apm-flow doctor";
+      } catch (e) {
+        outcome = `could not reload the APM plugin (${firstLine(e.message).slice(0, 200)}): run paseo plugin reload apm and apm-flow doctor`;
+      }
+    }
+    lines.push(`The engine has not ticked since ${health.lastTick}: ${outcome}.`);
+  }
+  const reloadFor = reloadDue ? health.lastTick : last.reloadFor;
   if (!lines.length) return null;
   const message = lines.join("\n");
   if (!dryRun) {
     const needs = needsUser(sum);
     const eventId = !sentSummary ? "engine.stalled" : needs ? "report.needs-you" : "report.status";
     emitNotify(config, eventId, { summary: message.split("\n").slice(0, sum.decisions.length ? 4 : 3).join(" / "), needs }, { dir, now, windowMs: 0, repo: repoSlug(config.root) });
-    writeJson(file, { key, at: now, stallAt: stalled ? now : last.stallAt || 0 });
+    writeJson(file, { key, at: now, stallAt: stalled ? now : last.stallAt || 0, ...(reloadFor ? { reloadFor } : {}) });
   }
   return message;
 }
