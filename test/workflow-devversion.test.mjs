@@ -49,8 +49,11 @@ test("dev version: bad input is an error, not a wrong version", () => {
   assert.throws(() => devVersion({ tag: "v0.5.0", packageVersion: "0.5.0", count: 1, hash: "xyz" }), /short git hash/);
 });
 
-test("pack-main: stamps a copy of HEAD and leaves the working tree and package.json untouched", () => {
+test("pack-main: stamps a copy of HEAD and leaves the working tree and package.json untouched", (t) => {
   const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "apm-packmain-")));
+  // The archives go to a folder of this test, so parallel test runs never share a file.
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-packout-"));
+  t.after(() => fs.rmSync(outDir, { recursive: true, force: true }));
   const git = (...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
   git("init", "-q");
   fs.writeFileSync(path.join(repo, "package.json"), JSON.stringify({ name: "demo", version: "0.5.0", files: ["a.txt"] }));
@@ -64,12 +67,13 @@ test("pack-main: stamps a copy of HEAD and leaves the working tree and package.j
   git("commit", "-qam", "three");
   const hash = git("rev-parse", "--short=7", "HEAD");
   const script = path.resolve(import.meta.dirname, "..", "scripts", "pack-main.mjs");
-  const pack = (...args) => execFileSync(process.execPath, [script, ...args], {
+  const pack = (...args) => execFileSync(process.execPath, [script, "--out", outDir, ...args], {
     cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
   }).trim();
   const ci = JSON.parse(pack("--run-number", "128"));
   try {
     assert.equal(ci.tag, `v0.5.0.128.${hash}`);
+    assert.equal(path.dirname(ci.archive), outDir, "--out decides where the archive goes");
     assert.equal(path.basename(ci.archive), `demo-0.5.0-ci.128.g${hash}.tgz`);
     const packed = execFileSync("tar", ["-xOf", ci.archive, "package/package.json"], { encoding: "utf8" });
     assert.equal(JSON.parse(packed).version, `0.5.0-ci.128.g${hash}`);

@@ -31,7 +31,7 @@ function localVersion(packageVersion, hash) {
   return version;
 }
 
-const { values } = parseArgs({ options: { "run-number": { type: "string" } } });
+const { values } = parseArgs({ options: { "run-number": { type: "string" }, out: { type: "string" } } });
 const hash = git("rev-parse", "--short=7", "HEAD");
 const pkg = JSON.parse(git("show", "HEAD:package.json"));
 const ci = values["run-number"] === undefined ? null : ciVersion({
@@ -40,8 +40,8 @@ const ci = values["run-number"] === undefined ? null : ciVersion({
 const version = ci?.version ?? localVersion(pkg.version, hash);
 
 // The archive outlives the script (CI uploads it, hot-update installs it), so it goes to a
-// fixed folder. The staging directory below is removed on every path.
-const out = path.join(os.tmpdir(), "apm-pack");
+// folder (--out, default <tmpdir>/apm-pack). The staging directory below is removed on every path.
+const out = path.resolve(values.out ?? path.join(os.tmpdir(), "apm-pack"));
 fs.mkdirSync(out, { recursive: true });
 let tgz;
 const work = fs.mkdtempSync(path.join(os.tmpdir(), "apm-pack-"));
