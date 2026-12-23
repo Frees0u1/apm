@@ -2387,7 +2387,8 @@ test("git revert and a git --output file inside the worktree are writes; outside
     assert.notEqual(ask("implementer", bash(cmd)).decision, "approve", cmd);
   }
   // Where git runs is not known after -C: a relative file waits as before, a file outside wherever git runs is denied.
-  for (const cmd of ["git -C sub diff --output=../x.txt", "git -C sub diff --output=x.txt"]) {
+  // The same after a `cd` to a directory the broker cannot read (a variable) or out of the worktree.
+  for (const cmd of ["git -C sub diff --output=../x.txt", "git -C sub diff --output=x.txt", "cd $SOMEWHERE && git diff --output=x.txt", "cd /elsewhere && git diff --output=x.txt"]) {
     for (const role of ["implementer", "verifier"]) assert.equal(ask(role, bash(cmd)).decision, "pending", `${role}: ${cmd}`);
   }
   for (const cmd of ["git -C sub diff --output=/tmp/x.txt", "git -C sub diff --output=~/x.txt", "git -C sub diff --output=$HOME/x.txt"]) {
