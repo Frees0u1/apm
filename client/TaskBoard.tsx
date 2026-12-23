@@ -21,7 +21,7 @@ import { cardTags } from "../shared/chips";
 import { boardFamilies, type Family } from "./tint";
 import { columnTitle, stateShape, type StateShape } from "./state-icon";
 import { optical, radius, space, type } from "./tokens";
-import { useIssues, HighlightContext } from "./board-context";
+import { useTasksSource, HighlightContext } from "./board-context";
 import { Board, refOf, TitleLink, ManualBadge } from "./Board";
 
 /* ---------- Tasks: columns are state labels; drag (web) or Move swaps the label ---------- */
@@ -32,7 +32,8 @@ const ISSUE_START = ["apm", "issue-start"];
 export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: string; onPick(k: string): void; openAgent?: (agentId: string) => void; prs: Pr[]; onOpenReview(pr: Pr | null): void }) {
   const toast = useToast();
   const qc = useQueryClient();
-  const q = useIssues();
+  // The full list, or the local preview while it has not answered or a read failed (client/board-context.ts).
+  const { q, readOnly, snapshotAt } = useTasksSource();
   // Columns and the blocked label come from the repositories' own workflow files, through the server.
   // Until they load, the default states give the board its column headers and loading blocks.
   const states = useMemo(() => q.data?.states ?? DEFAULT_STATES, [q.data]);
@@ -65,11 +66,12 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
     ? issueSheetActions(workControls(picking, statesOf(picking), engines.get(picking.repo.toLowerCase()) ?? null, linkedPrForIssue(prs, picking.repo, picking.number) !== null), !!picking.manual)
     : [];
   // An issue gone from a refresh closes the sheet for good, so it does not reopen when the issue comes back.
-  if (pickingKey && q.data && !q.data.issues.some((i) => keyOf(i) === pickingKey)) setPicking(null);
-  const [reveal, setReveal] = useState<{ col: string } | undefined>();
+  if (pickingKey && q.data && !q.data.issues.some((i) => keyOf(i) === pickingKey)) setPicking(null);  const [reveal, setReveal] = useState<{ col: string } | undefined>();
   const [detail, setDetail] = useState<string | null>(null); // key of the blocked issue whose sheet is open
   const [blocking, setBlocking] = useState<{ repo: string; number: number; from: string | null } | null>(null);
   const [alreadyRunning, setAlreadyRunning] = useState<AlreadyRunningTarget | null>(null);
+  // Back on the preview (a failed read), no sheet stays open: the preview offers no action.
+  if (readOnly) { setPicking(null); setDetail(null); setBlocking(null); } // each is a no-op when already closed
   // Every write is recorded to the applied store (client/applied.ts) and shown over the server's list until the server
   // shows it; a refusal drops its own record, so the card is what the server says.
   const manualMut = useMutation({
@@ -160,6 +162,7 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
   const moveTo = (k: string, to: string) => {
     setDrag(null);
     setHover(null);
+    if (readOnly) return;
     const cur = q.data?.issues.find((i) => keyOf(i) === k);
     if (!cur || !canMoveTo(cur.state, to, statesOf(cur)) || moving.includes(k)) return;
     const v = { repo: cur.repo, number: cur.number, from: cur.state };
@@ -171,6 +174,8 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
 
   return (
     <AgentsProvider items={q.data?.issues ?? NO_ISSUES} supervisors={q.data?.supervisors ?? NO_SUPERVISORS} openAgent={openAgent}>
+      <View style={{ flex: 1 }}>
+      <PreviewNote at={snapshotAt} />
       <Board
         noun="issues" width={272} query={q} picked={picked} onPick={onPick} reveal={reveal}
         empty={<Empty title="No open issues" />}
@@ -194,7 +199,7 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
           },
         }))}
         render={(i: Issue) => (
-          <IssueCard issue={i} icon={{ shape: stateShape(i.state === null ? null : columnOf(i.state, statesOf(i)), blockedLabels), family: i.state === null ? null : families.get(columnOf(i.state, statesOf(i))) ?? null, label: i.state === null ? "No state" : columnTitle(columnOf(i.state, statesOf(i))) }} states={statesOf(i)} stage={issueStage(i.state, statesOf(i))} working={i.state !== null && columnOf(i.state, statesOf(i)) === "Working"} blocked={!!blocked && i.state === blocked}
+          <IssueCard issue={i} icon={{ shape: stateShape(i.state === null ? null : columnOf(i.state, statesOf(i)), blockedLabels), family: i.state === null ? null : families.get(columnOf(i.state, statesOf(i))) ?? null, label: i.state === null ? "No state" : columnTitle(columnOf(i.state, statesOf(i))) }} states={statesOf(i)} stage={issueStage(i.state, statesOf(i))} working={i.state !== null && columnOf(i.state, statesOf(i)) === "Working"} blocked={!readOnly && !!blocked && i.state === blocked} readOnly={readOnly}
             pausing={pausing.includes(keyOf(i))} onResume={() => workWrite(i, "Resume")}
             moving={moving.includes(keyOf(i))} starting={starting.includes(keyOf(i))} prs={prs} openAgent={openAgent}
             onMove={() => setPicking(keyOf(i))} onReady={() => moveTo(keyOf(i), "Ready")} onStart={() => startMut.mutate({ repo: i.repo, issue: i.number, from: i.state })}
@@ -202,6 +207,7 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
             onDragStart={() => setDrag({ key: keyOf(i), repo: i.repo, from: i.state, states: statesOf(i) })} onDragEnd={() => { setDrag(null); setHover(null); }} />
         )}
       />
+      </View>
       <Sheet title={picking ? `#${picking.number}` : "Move"} open={!!pickingKey} onOpenChange={(o) => { if (!o) setPicking(null); }} contentContainerStyle={{ padding: space[2], gap: 0 }}>
           {/* Every column in board order; the card's state is checked, and steps the state machine forbids are disabled. */}
           {picking ? cols.map((s) => (
@@ -228,6 +234,16 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
       <CloseWorkDialog target={closing} onClose={() => setClosing(null)} onDone={(m) => { toast.show(m, { variant: "success" }); void qc.invalidateQueries({ queryKey: ["apm", "issues"] }); }} />
       <AlreadyRunningDialog target={alreadyRunning} openAgent={openAgent} onClose={() => setAlreadyRunning(null)} />{handBack.sheet}
     </AgentsProvider>
+  );
+}
+// The age of the local snapshot the cards come from, while the full list has not answered.
+function PreviewNote({ at }: { at: string | null }) {
+  const { c, compact } = useUi();
+  if (!at) return null;
+  return (
+    <Text accessibilityLabel="Issues from the local snapshot" style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted, paddingHorizontal: compact ? space[3] : space[4], paddingTop: space[2] }}>
+      Local snapshot from {age(at)} ago. Actions return when GitHub answers.
+    </Text>
   );
 }
 const NO_ISSUES: Issue[] = [];
@@ -298,6 +314,8 @@ export function Multiline({ label, initial, onChange, hideLabel, mono, minHeight
 function IssueCard(p: {
   issue: Issue; icon: { shape: StateShape; family: Family | null; label: string }; states: string[]; stage: string | null; working: boolean; blocked: boolean; moving: boolean; starting: boolean;
   prs: Pr[]; openAgent?: (agentId: string) => void; pausing: boolean;
+  // The card comes from the local preview: no drag, Move or primary action; the title link still opens GitHub.
+  readOnly: boolean;
   onResume(): void;
   onMove(): void; onReady(): void; onStart(): void; onOpenBlocked(): void; onOpenReview(pr: Pr | null): void; onDragStart(): void; onDragEnd(): void;
 }) {
@@ -308,7 +326,7 @@ function IssueCard(p: {
   const openRuns = useContext(OpenRunsContext);
   const engine = useContext(RepoEnginesContext).get(issue.repo.toLowerCase()) ?? null;
   const liveAgentId = useLiveAgentId(issue);
-  const action = issuePrimaryAction(issue, p.states, engine);
+  const action = p.readOnly ? null : issuePrimaryAction(issue, p.states, engine);
   const paused = pausedWorkFor(engine?.runtime, issue.number) ?? closingWorkFor(engine?.runtime, issue.number);
   const disabledReason = action?.kind === "start" ? action.disabledReason : null;
   const waiting = useIssueWaiting(issue, paused, disabledReason, p.blocked);
@@ -358,7 +376,7 @@ function IssueCard(p: {
   // 32 high on compact. The gap between footer controls is at least 8, so Move and the primary action use hitSlop 4 (2 on compact) and their hit areas never overlap.
   const quiet = { height: compact ? 32 : 24, paddingHorizontal: space[2], borderRadius: radius.control, flexDirection: "row", alignItems: "center", gap: space[1] } as const;
   return (
-    <Draggable id={keyOf(issue)} onStart={p.onDragStart} onEnd={p.onDragEnd}>
+    <Draggable id={keyOf(issue)} disabled={p.readOnly} onStart={p.onDragStart} onEnd={p.onDragEnd}>
       <Card board outlined={highlight === keyOf(issue)}>
         <View style={{ flexDirection: "row", alignItems: "flex-start", gap: space[2] }}>
           <View style={{ paddingTop: optical }}><StateMark shape={p.icon.shape} family={p.icon.family} label={p.icon.label} /></View>
@@ -372,12 +390,14 @@ function IssueCard(p: {
           <WaitingChip waiting={waiting} />
           <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: compact ? space[2] + optical : space[2], marginLeft: "auto" }}>
             <AgentRow item={issue} refText={refOf(issue, multi)} activeOnly={!p.working} />
-            <Press accessibilityRole="button" accessibilityLabel={`Move #${issue.number}`} disabled={p.moving} onPress={p.onMove}
-              hitSlop={compact ? 2 : 4}
-              style={{ ...quiet, gap: optical }}>
-              <StableLabel idle="Move" busy="Moving…" isBusy={p.moving} />
-              <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
-            </Press>
+            {p.readOnly ? null : (
+              <Press accessibilityRole="button" accessibilityLabel={`Move #${issue.number}`} disabled={p.moving} onPress={p.onMove}
+                hitSlop={compact ? 2 : 4}
+                style={{ ...quiet, gap: optical }}>
+                <StableLabel idle="Move" busy="Moving…" isBusy={p.moving} />
+                <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
+              </Press>
+            )}
             {action && primaryLabel ? (
               <Press accessibilityRole="button" accessibilityLabel={primaryA11y} accessibilityState={{ disabled: primaryDisabled }}
                 disabled={primaryDisabled} onPress={onPrimary} hitSlop={compact ? 2 : 4}

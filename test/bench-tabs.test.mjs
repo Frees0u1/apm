@@ -2,12 +2,14 @@
 // network here; the script itself is run by hand (docs/development.md "Tab open benchmark").
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { median, renderHeader, renderNotes, renderTable, summarize } from "../scripts/bench-tabs/format.mjs";
+import { Missing, openSession } from "../scripts/bench-tabs/harness.ts";
+import { median, renderFirst, renderHeader, renderNotes, renderTable, summarize } from "../scripts/bench-tabs/format.mjs";
 import { resolveBenchIdentity } from "../scripts/bench-tabs/identity.mjs";
-import { NOT_TIMED, SHELL, TAB_NAMES, TABS } from "../scripts/bench-tabs/reads.mjs";
+import { FIRST_CONTENT, NOT_TIMED, SHELL, TAB_NAMES, TABS } from "../scripts/bench-tabs/reads.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -65,6 +67,32 @@ test("renderNotes: every skipped, n/a and failed read and every warning has a li
   ].join("\n"));
 });
 
+test("summarize: the first content is the first preferred read that gave a time, so a ref without the preview is timed by the list (AC-6)", () => {
+  const first = ["p", "l"];
+  const tree = [{ cold: { p: { ms: 20 }, l: { ms: 900 } }, warm: { p: { ms: 1 }, l: { ms: 5 } } }, { cold: { p: { ms: 40 }, l: { ms: 800 } }, warm: {} }];
+  const after = summarize(tree, ["p", "l"], [], first);
+  assert.deepEqual(after.first, { ms: 30, read: "p" });
+  assert.equal(after.cold, 850); // the tab time is still its slowest read
+  const ref = summarize([{ cold: { p: { na: "no preview" }, l: { ms: 700 } }, warm: {} }], ["p", "l"], [], first);
+  assert.deepEqual(ref.first, { ms: 700, read: "l" });
+  assert.equal(summarize(tree, ["p", "l"]).first, null);
+  assert.deepEqual(summarize([{ cold: { p: { skipped: "offline" } }, warm: {} }], ["p", "l"], [], first).first, { ms: null, read: null });
+});
+
+test("renderFirst: one line per tab with a first content, the ref's beside the tree's", () => {
+  const a = { first: { ms: 30, read: "p" } }, b = { first: { ms: 700.4, read: "l" } };
+  assert.equal(renderFirst(["Docs", "Tasks"], { Docs: {}, Tasks: a }, null), "- Tasks first content (cold): 30 ms (p)");
+  assert.equal(renderFirst(["Tasks"], { Tasks: a }, { Tasks: b }), "- Tasks first content (cold): 700 ms (l) before, 30 ms (p) after");
+  assert.equal(renderFirst(["Tasks"], { Tasks: a }, {}), "- Tasks first content (cold): n/a before, 30 ms (p) after");
+  assert.equal(renderFirst(["Docs"], { Docs: {} }, null), "");
+});
+
+test("read list: Tasks first content names reads of the tab, the preview first", () => {
+  assert.deepEqual(FIRST_CONTENT.Tasks, ["boardIssuePreview", "boardIssues"]);
+  const names = TABS.find((t) => t.tab === "Tasks").reads.map((r) => r.name);
+  for (const n of FIRST_CONTENT.Tasks) assert.ok(names.includes(n), n);
+});
+
 test("summarize: warnings pass through and mark the cell, so a dropped run is never silent", () => {
   const s = summarize([{ cold: { x: { ms: 5 } }, warm: { x: { ms: 2 } } }], ["x"], ["run 2 failed: timeout"]);
   assert.deepEqual(s.warnings, ["run 2 failed: timeout"]);
@@ -88,6 +116,53 @@ test("read list: each client file exists and names the RPC or subscription it ci
     }
   }
   for (const n of NOT_TIMED) assert.match(read(n.file), new RegExp(`\\b${n.name}\\b`), `${n.name} is named in ${n.file}`);
+});
+
+// A ref that lacks a method of a server object, or an export of a module, gives n/a for that read, not a failed run.
+// The roots are stub modules in a temporary directory: nothing is spawned and no port is opened.
+const stubRoot = (files) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bench-tabs-"));
+  fs.writeFileSync(path.join(dir, "package.json"), '{"type":"module"}');
+  const all = {
+    "server/config.ts": "export const useStore = () => {}; export const readSettings = async () => ({});",
+    "shared/contracts.ts": "export const settingsSchema = { parse: (x) => x };",
+    "server/gh.ts": "", "server/board.ts": "", "server/stats.ts": "export const createStats = () => ({});",
+    "server/docs.ts": "export const createDocs = () => ({});",
+    "server/apm.ts": "export const createApm = () => ({});",
+    "server/apm-worker.ts": "export const createApmWorker = () => ({});",
+    "server/line.ts": "export const createLineReader = () => ({}); export const fsLineDeps = () => ({});",
+    "server/engine-host.ts": "", "server/logic.ts": "", "server/workflow.ts": "",
+    ...files,
+  };
+  for (const [file, text] of Object.entries(all)) {
+    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    fs.writeFileSync(path.join(dir, file), text);
+  }
+  return dir;
+};
+
+test("openSession: every read of a ref without its method or export rejects with Missing", async () => {
+  const dir = stubRoot({});
+  try {
+    const s = await openSession({ root: dir, cli: "none", repo: "o/r", checkout: dir });
+    const names = Object.keys(s.readsOf);
+    assert.ok(names.includes("supervisorSummary") && names.includes("docsList"));
+    for (const name of names) await assert.rejects(s.readsOf[name](), Missing, `${name} is n/a`);
+    s.stop();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("openSession: one missing method makes only its own read n/a", async () => {
+  const dir = stubRoot({ "server/apm.ts": "export const createApm = () => ({ mergeQueue: async () => 1 });" });
+  try {
+    const s = await openSession({ root: dir, cli: "none", repo: "o/r", checkout: dir });
+    await s.readsOf.mergeQueueGet();
+    await assert.rejects(s.readsOf.attentionPage(), Missing);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 const WRAP = "/kit/workflow/identity/bin";

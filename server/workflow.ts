@@ -133,8 +133,17 @@ export const clearWorkflowCache = () => cache.clear();
 // Drops the last good config of one repository, so the list reads it again and reports a failure instead of the old value.
 export const forgetWorkflow = (repo: string) => { lastGood.delete(repo); };
 
+// The last good config of a repository, at once and with no read; undefined before the first good read.
+export const peekWorkflow = (repo: string): RepoWorkflow | undefined => lastGood.get(repo);
+
+// For Settings and About: the configs from the one-minute cache; with fresh, every file is read from GitHub again.
+export function readWorkflows(repos: string[], fresh = false): Promise<RepoWorkflow[]> {
+  if (fresh) clearWorkflowCache();
+  return allWorkflows(repos);
+}
+
 // For Settings: one repository that cannot be read shows its error with defaults, without hiding the others.
-export async function allWorkflows(repos: string[]): Promise<RepoWorkflow[]> {
+async function allWorkflows(repos: string[]): Promise<RepoWorkflow[]> {
   const results = await Promise.allSettled(repos.map(repoWorkflow));
   return results.map((r, i) => (r.status === "fulfilled" ? r.value : {
     repo: repos[i], source: "defaults", file: null, url: `https://github.com/${repos[i]}`, workflow: DEFAULT_WORKFLOW,

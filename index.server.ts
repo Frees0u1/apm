@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
-  aboutView, acceptDesign, agentStats, supervisorSummary,docsList, docsRead, apmSettings, apmView, approvePr, requestChangesPr, boardChanges, boardIssues, boardPrs, boardPrPreview, checkCheckouts, checkRepos, ghAccounts, commentIssue, clearRequest, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
+  aboutView, acceptDesign, agentStats, supervisorSummary,docsList, docsRead, apmSettings, apmView, approvePr, requestChangesPr, boardChanges, boardIssues, boardIssuePreview, boardPrs, boardPrPreview, checkCheckouts, checkRepos, ghAccounts, commentIssue, clearRequest, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
   reopenRequest, refreshRequests, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, reviseRequest, selfApprovePr, setRequestType, statsCheckouts, submitRequest, toggleManual, undoRequest, whoami,
   sidebarSummary, configExplain, configGet, decideRpc, discussDecision, engineStatus, engineTickNow, grantRevoke, inbox, nonBlockingSet, notifyLog, overrideAdd, supervisorStart, supervisorBindClaim, supervisorMode, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
   profileUse, providerPause, runCancel, lineAt, lineBrief, lineChanged, lineEvents, mergeQueueGet, runGet, runHandoff, runRetry, runsFeed, runsPage, attentionPage, runtimeExtend, runtimeFeed, runtimeRelease, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume, webhookNewSecret, webhookStatus,
@@ -14,7 +14,7 @@ import {
 import * as board from "./server/board";
 import { readLegacy, readSettings, useStore } from "./server/config";
 import { cachedLogin, checkRepo, gh, listAccounts, whoami as ghWhoami } from "./server/gh";
-import { allWorkflows, clearWorkflowCache, repoWorkflow } from "./server/workflow";
+import { readWorkflows, repoWorkflow } from "./server/workflow";
 import { clearFormatCache, repoFormats as formatsOf } from "./server/formats";
 import { loadImages, saveImages } from "./server/images";
 import { createIntake } from "./server/intake";
@@ -56,7 +56,7 @@ async function issueTitles(repo: string, numbers: number[]): Promise<Record<numb
     return await titleBatch(repo, numbers);
   } catch (e) {
     if (numbers.length === 1) throw e;
-    const each = await Promise.all(numbers.map((n) => titleBatch(repo, [n]).catch(() => ({}))));
+    const each = await Promise.all(numbers.map((n) => titleBatch(repo, [n]).catch((err) => { ignore("title read failed for one item; it has no title", err); return {}; })));
     return Object.assign({}, ...each);
   }
 }
@@ -349,9 +349,9 @@ export default function contribute(server: PluginServerContext) {
   server.handle(reopenRequest, ({ requestId }, { paseo }) => intake.reopen(paseo, requestId));
   server.handle(setRequestType, ({ requestId }, { paseo }) => intake.setType(paseo, requestId));
   server.handle(requestProviders, ({ provider }, { paseo }) => intake.providers(paseo, provider));
-  server.handle(repoFormats, async () => {
+  server.handle(repoFormats, async ({ fresh }) => {
     const { repos } = await readSettings();
-    clearFormatCache();
+    if (fresh) clearFormatCache();
     const results = await Promise.allSettled(repos.map(formatsOf));
     return {
       formats: results.map((r, i) => (r.status === "fulfilled"
@@ -399,28 +399,26 @@ export default function contribute(server: PluginServerContext) {
     return { missing: failed.filter((r): r is string => !!r) };
   });
   server.handle(legacyConfig, () => readLegacy());
-  server.handle(repoWorkflows, async () => {
+  // The configs come from the one-minute cache; fresh (a Refresh) reads every file from GitHub again.
+  server.handle(repoWorkflows, async ({ fresh }) => {
     const { repos } = await readSettings();
-    clearWorkflowCache();
-    return { workflows: await allWorkflows(repos) };
+    return { workflows: await readWorkflows(repos, fresh) };
   });
   // Read-only: the effective settings with their sources, and the redacted diagnostics text (server/about.ts).
-  server.handle(aboutView, (_input, { paseo }) => buildAbout({
+  server.handle(aboutView, ({ fresh }, { paseo }) => buildAbout({
     settings: readSettings,
     login: cachedLogin,
     webhook: () => webhook.status(),
     checkouts: async () => (await stats.checkouts(paseo)).checkouts,
-    workflows: (repos) => {
-      clearWorkflowCache();
-      return allWorkflows(repos);
-    },
+    workflows: (repos) => readWorkflows(repos, fresh),
     version: () => pluginVersion,
   }));
   server.handle(listRepos, async () =>({ repos: await board.listRepos() }));
-  server.handle(boardIssues, async ({ repo }) => {
-    const { items, errors, states, repoStates, blocked, blockedLabels, supervisors } = await board.listIssues(repo);
-    return { issues: items, errors, states, repoStates, blocked, blockedLabels, supervisors };
+  server.handle(boardIssues, async ({ repo, fresh }) => {
+    const { items, errors, states, repoStates, blocked, blockedLabels, supervisors, repos } = await board.listIssues(repo, fresh);
+    return { issues: items, repos, errors, states, repoStates, blocked, blockedLabels, supervisors };
   });
+  server.handle(boardIssuePreview, ({ repo }) => board.issuePreview(repo));
   server.handle(moveIssue, ({ repo, number, to, reason, needed }) => board.moveIssue(repo, number, to, { reason, needed }));
   server.handle(commentIssue, async ({ repo, number, body, unblock }) => ({
     movedTo: await board.replyBlocked(repo, number, body, !!unblock),

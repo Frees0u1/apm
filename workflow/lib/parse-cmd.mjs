@@ -30,6 +30,32 @@ function arithEnd(src, i) {
   return -1;
 }
 
+// The index of the quote that closes the single or double quote opening at src[i], or -1 when none closes it or the broker
+// cannot read what is inside (a backtick, or a `$` the mode below refuses). Backslash escapes are respected. The text of
+// a double quote may hold `$(..)`; `dollar` says how a `$` there is read:
+//   "sub"      `$(..)` is read to its end with subEnd (`$((` is plain text); one the broker cannot read gives -1
+//   "sub-all"  like "sub", and `$((` gives -1 too
+//   "paren"    any `$(` gives -1 (a `$` before another character is plain text)
+//   "any"      any `$` gives -1
+export function quoteEnd(src, i, dollar = "sub") {
+  if (src[i] === "'") return src.indexOf("'", i + 1);
+  let j = i + 1;
+  for (; j < src.length && src[j] !== '"'; j++) {
+    const c = src[j];
+    if (c === "\\") j++;
+    else if (c === "`") return -1;
+    else if (c === "$") {
+      if (dollar === "any") return -1;
+      if (src[j + 1] !== "(") continue;
+      if (dollar === "paren") return -1;
+      if (dollar === "sub" && src[j + 2] === "(") continue;
+      j = subEnd(src, j);
+      if (j < 0) return -1;
+    }
+  }
+  return j < src.length ? j : -1;
+}
+
 // The end index (of the closing `)`) of a command substitution `$(` starting at i, or -1 when the broker cannot read
 // it: backticks, a `#` comment or a heredoc inside could hide the real end, and an unterminated quote or paren has none.
 export function subEnd(src, i) {
@@ -38,15 +64,8 @@ export function subEnd(src, i) {
   for (let j = i + 2; j < src.length; j++) {
     const c = src[j];
     if (c === "\\") j++;
-    else if (c === "'") { j = src.indexOf("'", j + 1); if (j < 0) return -1; }
-    else if (c === '"') {
-      for (j++; j < src.length && src[j] !== '"'; j++) {
-        if (src[j] === "\\") j++;
-        else if (src[j] === "`") return -1;
-        else if (src[j] === "$" && src[j + 1] === "(") { const e = subEnd(src, j); if (e < 0) return -1; j = e; }
-      }
-      if (j >= src.length) return -1;
-    } else if (c === "`" || (c === "<" && src[j + 1] === "<") || (c === "#" && /\s/.test(src[j - 1] ?? " "))) return -1;
+    else if (c === "'" || c === '"') { j = quoteEnd(src, j, "sub-all"); if (j < 0) return -1; }
+    else if (c === "`" || (c === "<" && src[j + 1] === "<") || (c === "#" && /\s/.test(src[j - 1] ?? " "))) return -1;
     else if (c === "$" && src[j + 1] === "(" && src[j + 2] !== "(") { const e = subEnd(src, j); if (e < 0) return -1; j = e; }
     else if (c === "(") depth++;
     else if (c === ")" && --depth === 0) return j;

@@ -1,9 +1,10 @@
 import { latestVerifierVerdict, type Snapshot } from "./notices.ts";
-import { blockedLabel, breakdownOf, epicItemNumbers, epicOf, EPIC_LABEL, MANUAL_LABEL, markerRegex, moveRefusal, STALE_DESIGN, STALE_HEAD, unblockTarget, type Issue, type Pr, type Repo, type RepoWorkflow, type Workflow } from "../shared/contracts.ts";
+import { ignore } from "../shared/ignore.mjs";
+import { blockedLabel, breakdownOf, epicItemNumbers, epicOf, EPIC_LABEL, MANUAL_LABEL, markerRegex, moveRefusal, STALE_DESIGN, STALE_HEAD, unblockTarget, DEFAULT_WORKFLOW, type Issue, type IssuePreview, type Pr, type Repo, type RepoWorkflow, type Workflow } from "../shared/contracts.ts";
 import { MANUAL_LABEL_DEF } from "../shared/config-schema.mjs";
 import { BLOCKED_STATE, requestChangesPayload, requestChangesRefusal, acceptRefusal, blockerOf, bodyExcerpt, changesRequested, designMayWait, designSinceOf, type Check, checksOf, REVIEW_STATE, labelEdits, mergeRepos, orderQueueColumns, parseRepos, placePr, type PrDetail, prLinkedIssues, WORKING_STATE, renderTemplate, result, cardVerdict, trustedLogins, verdictComment } from "./logic.ts";
 import { cachedLogin, checkRepo, gh, ghJson, reposOf, whoami } from "./gh.ts";
-import { clearWorkflowCache, forgetWorkflow, listWorkflow, repoWorkflow } from "./workflow.ts";
+import { clearWorkflowCache, forgetWorkflow, listWorkflow, peekWorkflow, repoWorkflow } from "./workflow.ts";
 import { issueChips } from "../shared/chips.ts";
 import { agentsOf, dispatchOrderOf, engineRecordsOf, repoAgents, repoSnapshot } from "./agents.ts";
 import { progressOf } from "../shared/progress.ts";
@@ -49,9 +50,14 @@ async function scopeRepos(repo?: string): Promise<string[]> {
   return repo === undefined ? all : all.filter((r) => r.toLowerCase() === repo.toLowerCase());
 }
 
-export async function listIssues(repo?: string) {
+export async function listIssues(repo?: string, fresh = false) {
+  // A Retry reads each config again; a config that still fails is forgotten, so the next ordinary list reports it too
+  // (the same as listPrs).
+  if (fresh) clearWorkflowCache();
+  const readWorkflow = fresh ? repoWorkflow : listWorkflow;
   const repos = await scopeRepos(repo);
-  const workflows = await Promise.allSettled(repos.map(listWorkflow));
+  const workflows = await Promise.allSettled(repos.map(readWorkflow));
+  if (fresh) repos.forEach((r, i) => { if (workflows[i].status === "rejected") forgetWorkflow(r); });
   const merged = mergeRepos(repos, await Promise.allSettled(repos.map(async (repo, i) => {
     const w = workflows[i];
     if (w.status === "rejected") throw w.reason;
@@ -71,7 +77,27 @@ export async function listIssues(repo?: string) {
     if (r.supervisor) supervisors.push({ repo, agentId: r.supervisor });
     for (const i of merged.items) if (i.repo === repo) i.agents = agentsOf(r, i.number);
   }
-  return { ...merged, errors: [...merged.errors, ...configErrors(workflows)], states, repoStates, blocked, blockedLabels, supervisors };
+  // repos: the repositories this answer covers, so the client never reads "not in the answer" as "no issues".
+  return { ...merged, repos, errors: [...merged.errors, ...configErrors(workflows)], states, repoStates, blocked, blockedLabels, supervisors };
+}
+
+// The Tasks preview: the engine's fresh snapshot of a configured repository as cards, with no GitHub call. The workflow is
+// the last good one in memory, else the defaults. Blocked cards carry no blocker text (that needs the full list). Null when
+// there is no usable snapshot.
+export async function issuePreview(repo: string): Promise<{ repo: string; preview: IssuePreview | null }> {
+  await checkRepo(repo);
+  const snap = repoSnapshot(repo);
+  // A snapshot entry that lacks a number, a title or labels makes the whole preview unusable, not the RPC fail.
+  const usable = snap && snap.issues.every((i) => !!i && Number.isInteger(i.number) && typeof i.title === "string" && typeof i.updated_at === "string" && Array.isArray(i.labels) && i.labels.every((l) => !!l && typeof l.name === "string"));
+  if (!snap || !usable) return { repo, preview: null };
+  const config = peekWorkflow(repo)?.workflow ?? DEFAULT_WORKFLOW;
+  const issues = inDispatchOrder(repo, config, snap.issues).map((i) => toIssue(repo, config, {
+    number: i.number, title: i.title, url: `https://github.com/${repo}/issues/${i.number}`, labels: i.labels, updatedAt: i.updated_at, issueType: i.type ?? null,
+  }));
+  const r = repoAgents(repo);
+  for (const i of issues) i.agents = agentsOf(r, i.number);
+  const blocked = blockedLabel(config);
+  return { repo, preview: { at: snap.at, issues, states: config.stateLabels, repoStates: { [repo]: config.stateLabels }, blocked, blockedLabels: blocked ? [blocked] : [] } };
 }
 
 // The Ready and Backlog issues in the order the engine takes them (the engine's dispatch-order.json), the rest of each
@@ -277,12 +303,12 @@ async function repoPrs(repo: string, config: Workflow, me: string, live = false)
     ? snap
       ? snap.issues.filter((i) => i.labels.some((l) => l.name === blockedState)).map((i) => i.number)
       : await ghJson<{ number: number }[]>(["issue", "list", "-R", repo, "--state", "open", "--label", blockedState, "--limit", "100", "--json", "number"])
-        .then((l) => l.map((i) => i.number)).catch(() => [])
+        .then((l) => l.map((i) => i.number)).catch((e) => { ignore("blocked-issue list unavailable; no issue counts as blocked", e); return []; })
     : []);
   const manualIssues = new Set<number>(snap
     ? snap.issues.filter((i) => i.labels.some((l) => l.name === MANUAL_LABEL)).map((i) => i.number)
     : await ghJson<{ number: number }[]>(["issue", "list", "-R", repo, "--state", "open", "--label", MANUAL_LABEL, "--limit", "100", "--json", "number"])
-      .then((l) => l.map((i) => i.number)).catch(() => []));
+      .then((l) => l.map((i) => i.number)).catch((e) => { ignore("manual-issue list unavailable; no issue counts as manual", e); return []; }));
   const marker = markerRegex(config.blocked.markerPattern);
   const engine = engineRecordsOf(repo);
   const details = detailLoader(repo);
@@ -340,7 +366,7 @@ async function repoPrs(repo: string, config: Workflow, me: string, live = false)
       ? designSinceOf(sp?.complete
         ? sp.comments.map((c) => ({ body: c.body, createdAt: c.at, login: c.login }))
         : await (async () => (await details.get(p.number)) ?? await ghJson<{ comments: { body: string; createdAt: string; author?: { login: string } | null }[] }>(["pr", "view", String(p.number), "-R", repo, "--json", "comments"]))()
-          .then((v) => v.comments.map((c) => ({ ...c, login: c.author?.login }))).catch(() => []),
+          .then((v) => v.comments.map((c) => ({ ...c, login: c.author?.login }))).catch((e) => { ignore("PR comments unavailable; the design date falls back to no comments", e); return []; }),
       (login) => trusted(login))
       : null;
     // The Needed text comes from the blocking issue's newest blocker comment. A PR labeled Blocked whose issue is not
@@ -351,7 +377,7 @@ async function repoPrs(repo: string, config: Workflow, me: string, live = false)
       : si?.complete
         ? (blockerOf(si.items.map((c) => ({ body: c.body })), marker)?.body ?? null)
         : await (async () => (await details.get(reasonOf)) ?? await ghJson<{ comments: { body: string }[] }>(["issue", "view", String(reasonOf), "-R", repo, "--json", "comments"]))()
-          .then((v) => blockerOf(v.comments, marker)?.body ?? null).catch(() => null);
+          .then((v) => blockerOf(v.comments, marker)?.body ?? null).catch((e) => { ignore("blocker comments unavailable; the card shows no Needed text", e); return null; });
     return {
       repo, number: p.number, title: p.title, url: p.url, author: p.author.login, column,
       draft: p.isDraft, changes: changesRequested(p.reviews, me), verdict: shown, blocker,

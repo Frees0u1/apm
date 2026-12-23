@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import YAML from "yaml";
+import { atomicWrite } from "./atomic-write.mjs";
 import { DISPATCH_ROLES, EFFORT_LEVELS, MODEL_ROLES, PERMISSION_MODES, STATES, VERDICT_LABELS } from "./protocol.mjs";
 import { gitCommonDir, repoRoot as factsRepoRoot } from "./git-facts.mjs";
 import { repoSlug, statePath } from "./state.mjs";
@@ -119,6 +120,48 @@ export function validateConfig(raw) {
   c.dispatch.capacity = { ...DEFAULTS.dispatch.capacity, ...(isObj(raw.dispatch?.capacity) ? raw.dispatch.capacity : {}) };
   c.quota.providers = isObj(raw.quota?.providers) ? { ...raw.quota.providers } : {};
   const errors = [];
+  const targets = providerTargets(c);
+  for (const check of SECTION_CHECKS) check(c, raw, errors, targets);
+  return { config: c, errors };
+}
+
+// A provider target is "name" or "name:pool"; it is known when the kit or providers.<name> defines it.
+function providerTargets(c) {
+  const knownTarget = (t) => {
+    if (typeof t !== "string" || !t) return false;
+    const i = t.indexOf(":");
+    const p = i < 0 ? t : t.slice(0, i);
+    const pool = i < 0 ? null : t.slice(i + 1);
+    const baseOk = KNOWN_PROVIDERS.includes(p) || Boolean(c.providers?.[p]);
+    if (!baseOk) return false;
+    if (pool === null) return true;
+    return Boolean(pool) && ((BUILTIN_POOLS[p] || []).includes(pool) || Boolean(c.providers?.[p]?.pools?.[pool]));
+  };
+  // A retired provider name gets one clear error instead of "needs providers.<name>".
+  const targetError = (t, generic) => {
+    const p = typeof t === "string" ? t.split(":")[0] : "";
+    return RETIRED_PROVIDERS[p] && !Array.isArray(c.providers?.[p]?.command) ? `${p}: ${RETIRED_PROVIDERS[p]}` : generic;
+  };
+  return { knownTarget, targetError };
+}
+
+// Each section pushes its problems onto `errors`; the order is the order of the messages.
+const SECTION_CHECKS = [
+  checkScalars,
+  checkProviders,
+  checkDispatchLimits,
+  checkQuota,
+  checkScheduleAndMode,
+  checkDispatchTargets,
+  checkReview,
+  checkStats,
+  checkReportAndMemory,
+  checkSkills,
+  checkBoardAndIntake,
+  checkLabels,
+];
+
+function checkScalars(c, raw, errors) {
   if (!strList(c.maintainers) || !c.maintainers.length) errors.push("maintainers: list at least one GitHub login");
   if (typeof c.handoverPreflight !== "boolean") errors.push("handoverPreflight: use true or false");
   if (typeof c.skillPreflight !== "boolean") errors.push("skillPreflight: use true or false");
@@ -135,6 +178,9 @@ export function validateConfig(raw) {
   }
   if (!strList(c.issueTypes)) errors.push("issueTypes: a list of type names");
   if (!strList(c.notify)) errors.push("notify: a command as a list of strings");
+}
+
+function checkProviders(c, raw, errors) {
   if (!isObj(c.providers)) errors.push("providers: a mapping of provider name to overrides");
   else {
     const strMap = (v) => v == null || (isObj(v) && Object.values(v).every((x) => typeof x === "string"));
@@ -154,81 +200,111 @@ export function validateConfig(raw) {
       if (!isObj(pv)) continue;
       if (RETIRED_PROVIDERS[name] && !Array.isArray(pv.command)) errors.push(`providers.${name}: ${RETIRED_PROVIDERS[name]}`);
       checkProviderBlock(`providers.${name}`, pv);
-      if (pv.pools !== undefined && pv.pools !== null) {
-        if (!isObj(pv.pools)) errors.push(`providers.${name}.pools: a mapping of pool name to {quotaGroup, tiers, models, roles, efforts}`);
-        else for (const [poolName, poolCfg] of Object.entries(pv.pools)) checkProviderBlock(`providers.${name}.pools.${poolName}`, poolCfg);
-      }
+      checkPools(name, pv, checkProviderBlock, errors);
     }
   }
+}
+
+function checkPools(name, pv, checkProviderBlock, errors) {
+  if (pv.pools === undefined || pv.pools === null) return;
+  if (!isObj(pv.pools)) {
+    errors.push(`providers.${name}.pools: a mapping of pool name to {quotaGroup, tiers, models, roles, efforts}`);
+    return;
+  }
+  for (const [poolName, poolCfg] of Object.entries(pv.pools)) checkProviderBlock(`providers.${name}.pools.${poolName}`, poolCfg);
+}
+
+function checkDispatchLimits(c, raw, errors) {
   if (raw.dispatch?.maxImplementers !== undefined) errors.push(STALE_KEYS["dispatch.maxImplementers"]);
   const cap = c.dispatch.capacity;
   if (!isObj(cap) || Object.values(cap).some((n) => !Number.isInteger(n) || n < 0)) errors.push("dispatch.capacity: a mapping of role to a whole number of at least 0");
   const open = c.dispatch.maxOpenIssues;
   if (open != null && (!Number.isInteger(open) || open < 1)) errors.push("dispatch.maxOpenIssues: a whole number of at least 1, or null for twice the implementer cap");
+  checkBacklog(c, errors);
+  checkNonBlocking(c, errors);
+}
+
+function checkBacklog(c, errors) {
   const b = c.dispatch.backlog;
   if (typeof b.enabled !== "boolean") errors.push("dispatch.backlog.enabled: true or false");
   if (typeof b.quotaPercent !== "number" || b.quotaPercent <= 0 || b.quotaPercent > 100) errors.push("dispatch.backlog.quotaPercent: 1 to 100");
   if (b.maxPerRun !== null && (!Number.isInteger(b.maxPerRun) || b.maxPerRun < 1)) errors.push("dispatch.backlog.maxPerRun: a whole number of at least 1, or null for the cap");
   if (!strList(b.exclude)) errors.push("dispatch.backlog.exclude: a list of label names");
   else if (Array.isArray(c.labels)) for (const x of b.exclude.filter((x) => !c.labels.some((l) => l?.name === x))) errors.push(`dispatch.backlog.exclude: "${x}" is not in labels; list the repository's own labels there with group custom or area`);
+}
+
+function checkNonBlocking(c, errors) {
   const nb = c.dispatch.nonBlocking;
   if (typeof nb.enabled !== "boolean") errors.push("dispatch.nonBlocking.enabled: true or false");
   if (!Number.isInteger(nb.waitMinutes) || nb.waitMinutes < 1 || nb.waitMinutes > 300) errors.push("dispatch.nonBlocking.waitMinutes: a whole number from 1 to 300");
-  const knownTarget = (t) => {
-    if (typeof t !== "string" || !t) return false;
-    const i = t.indexOf(":");
-    const p = i < 0 ? t : t.slice(0, i);
-    const pool = i < 0 ? null : t.slice(i + 1);
-    const baseOk = KNOWN_PROVIDERS.includes(p) || Boolean(c.providers?.[p]);
-    if (!baseOk) return false;
-    if (pool === null) return true;
-    return Boolean(pool) && ((BUILTIN_POOLS[p] || []).includes(pool) || Boolean(c.providers?.[p]?.pools?.[pool]));
-  };
-  // A retired provider name gets one clear error instead of "needs providers.<name>".
-  const targetError = (t, generic) => {
-    const p = typeof t === "string" ? t.split(":")[0] : "";
-    return RETIRED_PROVIDERS[p] && !Array.isArray(c.providers?.[p]?.command) ? `${p}: ${RETIRED_PROVIDERS[p]}` : generic;
-  };
+}
+
+function checkQuota(c, raw, errors, { knownTarget, targetError }) {
   if (typeof c.quota.pausePercent !== "number" || c.quota.pausePercent <= 0 || c.quota.pausePercent > 100) errors.push("quota.pausePercent: 1 to 100");
   const startWorkPercent = c.quota.startWorkPercent;
   if (startWorkPercent !== null && (!Number.isFinite(startWorkPercent) || startWorkPercent < 1 || startWorkPercent > 100)) errors.push("quota.startWorkPercent: 1 to 100, or null to use the general threshold");
   if (typeof c.quota.weeklyAskPercent !== "number" || c.quota.weeklyAskPercent <= 0 || c.quota.weeklyAskPercent > 100) errors.push("quota.weeklyAskPercent: 1 to 100");
-  if (raw.quota?.providers !== undefined && !isObj(raw.quota.providers)) errors.push("quota.providers: a mapping of provider name to {enabled, pausePercent}");
-  else
-    for (const [pname, pq] of Object.entries(c.quota.providers)) {
-      if (!knownTarget(pname)) errors.push(targetError(pname, `quota.providers.${pname}: needs providers.${pname}`));
-      if (!isObj(pq)) {
-        errors.push(`quota.providers.${pname}: a mapping of {enabled, pausePercent}`);
-        continue;
-      }
-      if (pq.enabled !== undefined && typeof pq.enabled !== "boolean") errors.push(`quota.providers.${pname}.enabled: true or false`);
-      if (pq.pausePercent !== undefined && (typeof pq.pausePercent !== "number" || pq.pausePercent <= 0 || pq.pausePercent > 100)) errors.push(`quota.providers.${pname}.pausePercent: 1 to 100`);
+  checkQuotaProviders(c, raw, errors, { knownTarget, targetError });
+}
+
+function checkQuotaProviders(c, raw, errors, { knownTarget, targetError }) {
+  if (raw.quota?.providers !== undefined && !isObj(raw.quota.providers)) {
+    errors.push("quota.providers: a mapping of provider name to {enabled, pausePercent}");
+    return;
+  }
+  for (const [pname, pq] of Object.entries(c.quota.providers)) {
+    if (!knownTarget(pname)) errors.push(targetError(pname, `quota.providers.${pname}: needs providers.${pname}`));
+    if (!isObj(pq)) {
+      errors.push(`quota.providers.${pname}: a mapping of {enabled, pausePercent}`);
+      continue;
     }
+    if (pq.enabled !== undefined && typeof pq.enabled !== "boolean") errors.push(`quota.providers.${pname}.enabled: true or false`);
+    if (pq.pausePercent !== undefined && (typeof pq.pausePercent !== "number" || pq.pausePercent <= 0 || pq.pausePercent > 100)) errors.push(`quota.providers.${pname}.pausePercent: 1 to 100`);
+  }
+}
+
+function checkScheduleAndMode(c, raw, errors) {
   if (!strList(c.schedule.jobs) || c.schedule.jobs.some((j) => !SCHEDULE_JOBS.includes(j))) errors.push(`schedule.jobs: any of ${SCHEDULE_JOBS.join(", ")}`);
   if (!Number.isInteger(c.schedule.intervalMinutes) || c.schedule.intervalMinutes < 1) errors.push("schedule.intervalMinutes: a whole number of minutes");
   if (!PERMISSION_MODES.includes(c.dispatch.permissionMode)) errors.push(`dispatch.permissionMode: one of ${PERMISSION_MODES.join(", ")}`);
+}
+
+function checkDispatchTargets(c, raw, errors, { knownTarget, targetError }) {
   if (isObj(c.providers) && !knownTarget(c.dispatch.provider)) errors.push(targetError(c.dispatch.provider, `dispatch.provider: "${c.dispatch.provider}" needs providers.${c.dispatch.provider}.command`));
   const supProvider = c.supervisor?.provider;
   if (supProvider && !knownTarget(supProvider)) errors.push(targetError(supProvider, `supervisor.provider: "${supProvider}" needs providers.${supProvider}`));
   if (!strList(c.dispatch.providers)) errors.push("dispatch.providers: a list of provider names");
   else for (const p of c.dispatch.providers) if (!knownTarget(p)) errors.push(targetError(p, `dispatch.providers: "${p}" needs providers.${p}`));
-  if (raw.dispatch?.roles !== undefined && !isObj(raw.dispatch.roles)) errors.push(`dispatch.roles: a mapping of ${DISPATCH_ROLES.join(", ")} to provider name(s)`);
-  else
-    for (const [role, val] of Object.entries(c.dispatch.roles)) {
-      if (!DISPATCH_ROLES.includes(role)) errors.push(`dispatch.roles: "${role}" is not one of ${DISPATCH_ROLES.join(", ")}`);
-      const list = typeof val === "string" ? [val] : strList(val) ? val : null;
-      if (!list || !list.length) errors.push(`dispatch.roles.${role}: a provider name or non-empty list of provider names`);
-      else {
-        c.dispatch.roles[role] = list;
-        for (const p of list) if (!knownTarget(p)) errors.push(targetError(p, `dispatch.roles.${role}: "${p}" needs providers.${p}`));
-      }
+  checkDispatchRoles(c, raw, errors, { knownTarget, targetError });
+}
+
+function checkDispatchRoles(c, raw, errors, { knownTarget, targetError }) {
+  if (raw.dispatch?.roles !== undefined && !isObj(raw.dispatch.roles)) {
+    errors.push(`dispatch.roles: a mapping of ${DISPATCH_ROLES.join(", ")} to provider name(s)`);
+    return;
+  }
+  for (const [role, val] of Object.entries(c.dispatch.roles)) {
+    if (!DISPATCH_ROLES.includes(role)) errors.push(`dispatch.roles: "${role}" is not one of ${DISPATCH_ROLES.join(", ")}`);
+    const list = typeof val === "string" ? [val] : strList(val) ? val : null;
+    if (!list || !list.length) {
+      errors.push(`dispatch.roles.${role}: a provider name or non-empty list of provider names`);
+      continue;
     }
+    c.dispatch.roles[role] = list;
+    for (const p of list) if (!knownTarget(p)) errors.push(targetError(p, `dispatch.roles.${role}: "${p}" needs providers.${p}`));
+  }
+}
+
+function checkReview(c, raw, errors, { knownTarget, targetError }) {
   const r = c.review;
   if (!strList(r.providers)) errors.push("review.providers: a list of provider names");
   else for (const p of r.providers) if (!knownTarget(p)) errors.push(targetError(p, `review.providers: "${p}" needs providers.${p}`));
   if (!Number.isInteger(r.maxReviewers) || r.maxReviewers < 1) errors.push("review.maxReviewers: a whole number of at least 1");
   if (!strList(r.criticalPaths)) errors.push("review.criticalPaths: a list of globs");
   if (!Array.isArray(r.domains) || r.domains.some((d) => !isObj(d) || typeof d.name !== "string" || !strList(d.paths) || !d.paths.length)) errors.push("review.domains: a list of {name, paths: [globs], focus}");
+}
+
+function checkStats(c, raw, errors) {
   if (raw.stats !== undefined && raw.stats !== null && !isObj(raw.stats)) errors.push("stats: a mapping with prices");
   else if (!isObj(c.stats.prices)) errors.push("stats.prices: a mapping of model id to {input, output, cacheRead, cacheWrite, cacheWrite1h} in USD per million tokens");
   else
@@ -237,9 +313,15 @@ export function validateConfig(raw) {
       if (!isObj(p) || !num(p.input) || !num(p.output) || ["cacheRead", "cacheWrite", "cacheWrite1h"].some((k) => p[k] !== undefined && !num(p[k])) || Object.keys(p).some((k) => !["input", "output", "cacheRead", "cacheWrite", "cacheWrite1h"].includes(k)))
         errors.push(`stats.prices.${model}: {input, output} and optionally cacheRead, cacheWrite, cacheWrite1h, each a number of USD per million tokens`);
     }
+}
+
+function checkReportAndMemory(c, raw, errors) {
   if (typeof c.report.language !== "string" || !/^[a-z]{2,3}(-[A-Za-z0-9]+)*$/.test(c.report.language)) errors.push("report.language: a language tag such as en or zh-CN");
   if (typeof c.approveCommand !== "string" || !/^\S+$/.test(c.approveCommand)) errors.push("approveCommand: one word, e.g. /approve");
   if (typeof c.verifierMemory !== "string" || !insideRepo(c.verifierMemory)) errors.push("verifierMemory: a path inside the repository");
+}
+
+function checkSkills(c, raw, errors) {
   const ds = c.designSkills;
   const skillName = (s) => typeof s === "string" && /^[\w.-]+(:[\w.-]+)?$/.test(s);
   if (!(ds.primary === "" || skillName(ds.primary))) errors.push("designSkills.primary: a skill name such as oil-ui, or \"\" for none");
@@ -255,6 +337,21 @@ export function validateConfig(raw) {
     }
   if (raw.selfReview !== undefined && !isObj(raw.selfReview)) errors.push("selfReview: a mapping with {enabled: true|false}");
   else if (typeof c.selfReview.enabled !== "boolean") errors.push("selfReview.enabled: use true or false");
+}
+
+// The board checks intake with the same rules and messages (server/workflow.ts); a test keeps them aligned.
+function checkIntake(c, raw, errors, states) {
+  if (raw.intake !== undefined && raw.intake !== null && !isObj(raw.intake)) {
+    errors.push("intake: a mapping of state, language and guidance");
+    return;
+  }
+  const known = states.length ? states : STATES;
+  if (!["Triage", "Backlog"].includes(c.intake.state) || !known.includes(c.intake.state)) errors.push("intake.state: Triage or Backlog, and one of the state labels");
+  if (typeof c.intake.language !== "string" || (c.intake.language !== "" && !/^[a-z]{2,3}(-[A-Za-z0-9]+)*$/.test(c.intake.language))) errors.push("intake.language: empty, or a language tag such as en or zh-CN");
+  if (typeof c.intake.guidance !== "string") errors.push("intake.guidance: a string");
+}
+
+function checkBoardAndIntake(c, raw, errors) {
   // The board applies the same rules to approveCommand and board.* (server/workflow.ts); a test keeps them aligned.
   const states = Array.isArray(c.labels) ? c.labels.filter((l) => isObj(l) && l.group === "state").map((l) => l.name) : [];
   // A config that still names the renamed state is an error that names the migration, never a silent fallback.
@@ -265,15 +362,11 @@ export function validateConfig(raw) {
   } catch {
     errors.push("board.verdictPattern: a regular expression");
   }
-  // The board checks intake with the same rules and messages (server/workflow.ts); a test keeps them aligned.
-  if (raw.intake !== undefined && raw.intake !== null && !isObj(raw.intake)) errors.push("intake: a mapping of state, language and guidance");
-  else {
-    const known = states.length ? states : STATES;
-    if (!["Triage", "Backlog"].includes(c.intake.state) || !known.includes(c.intake.state)) errors.push("intake.state: Triage or Backlog, and one of the state labels");
-    if (typeof c.intake.language !== "string" || (c.intake.language !== "" && !/^[a-z]{2,3}(-[A-Za-z0-9]+)*$/.test(c.intake.language))) errors.push("intake.language: empty, or a language tag such as en or zh-CN");
-    if (typeof c.intake.guidance !== "string") errors.push("intake.guidance: a string");
-  }
+  checkIntake(c, raw, errors, states);
   if (c.board.blockedTemplate !== "" && (typeof c.board.blockedTemplate !== "string" || !c.board.blockedTemplate.startsWith("<!-- apm:blocked -->") || !/\{reason\}/.test(c.board.blockedTemplate) || !/\{needed\}/.test(c.board.blockedTemplate))) errors.push("board.blockedTemplate: starts with <!-- apm:blocked --> and contains {reason} and {needed}");
+}
+
+function checkLabels(c, raw, errors) {
   if (!Array.isArray(c.labels)) errors.push("labels: a list");
   else {
     const seen = new Set();
@@ -293,7 +386,6 @@ export function validateConfig(raw) {
     const missing = STATES.filter((s) => !states.includes(s));
     if (missing.length) errors.push(`labels: the protocol needs these state labels: ${missing.join(", ")}`);
   }
-  return { config: c, errors };
 }
 
 // The writing skill for one language tag: an exact entry wins, else the base language (en-US -> en). An empty
@@ -372,7 +464,7 @@ export function ensureIgnored(root, rel) {
   const text = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
   const want = rel.split(path.sep).join("/");
   if (text.split(/\r?\n/).some((l) => [want, `/${want}`].includes(l.trim()))) return false;
-  fs.writeFileSync(file, `${text}${text && !text.endsWith("\n") ? "\n" : ""}/${want}\n`);
+  atomicWrite(file, `${text}${text && !text.endsWith("\n") ? "\n" : ""}/${want}\n`);
   return true;
 }
 

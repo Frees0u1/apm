@@ -4,17 +4,22 @@
 // entries live in the config directory instead (workflow/spec/config.md).
 import { ignore } from "../../shared/ignore.mjs";
 import { originUrl } from "./git-facts.mjs";
+import { atomicWrite } from "./atomic-write.mjs";
 import { stateDirOf } from "../../server/apm-paths.mjs";
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
 // owner/name from the origin remote (https or ssh), without a network call. The remote is asked once for each checkout
 // and again when its git config file changes (git-facts.mjs).
+export function originSlug(url) {
+  const m = /[/:]([^/:]+)\/([^/]+?)(?:\.git)?\/?$/.exec(url ?? "");
+  return m ? `${m[1]}/${m[2]}` : null;
+}
+
 export function repoSlug(root) {
   try {
-    const m = /[/:]([^/:]+)\/([^/]+?)(?:\.git)?\/?$/.exec(originUrl(root) ?? "");
-    if (m) return `${m[1]}/${m[2]}`;
+    const slug = originSlug(originUrl(root));
+    if (slug) return slug;
   } catch (e) {
     ignore("no origin remote: the repository is named after its folder", e);
   }
@@ -40,8 +45,4 @@ export const readJson = (file, fallback) => {
   }
 };
 // Atomic: a temp file of its own per writer, then rename, so concurrent writers never collide on the temp file.
-export const writeJson = (file, value) => {
-  const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(value, null, 2));
-  fs.renameSync(tmp, file);
-};
+export const writeJson = (file, value) => atomicWrite(file, JSON.stringify(value, null, 2));

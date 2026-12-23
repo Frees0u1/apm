@@ -1,12 +1,13 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { copyText, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { Text, View } from "react-native";
 import { aboutView, configGet, configRows, repoFormats, repoWorkflows, showValue, unblockTarget, type AboutGroup, type AboutRepair, type AboutRow, type AboutSource } from "../shared/contracts";
 import { REPOSITORY_GROUP, SourceBadge } from "./ApmSettings";
 import { Btn, LoadError, MONO, open, SettingGroup, SettingRow, Skeleton, useUi } from "./kit";
 import { radius, space, type } from "./tokens";
+import { ABOUT_KEY, FORMATS_KEY, refreshAbout, takeFresh, useUserRefresh, WORKFLOWS_KEY } from "./refresh";
 
 // About (docs/design.md 2.4.2): one step from Settings, read-only. What is in effect on this host, where each value comes
 // from, what is wrong and which flow repairs it. Settings keeps its form mounted behind this view, so Back returns to an
@@ -16,7 +17,10 @@ export function About({ onBack, onFixGitHub, onLive, onStats, pad, repo }: { onB
   const onRepair = (to: AboutRepair) => (to === "github" ? onFixGitHub() : to === "live" ? onLive() : onStats());
   const toast = useToast();
   const fetch = useRpc(aboutView);
-  const q = useQuery({ queryKey: ["apm", "about"], queryFn: () => fetch({}) });
+  const q = useQuery({ queryKey: ABOUT_KEY, queryFn: () => fetch({}) });
+  const qc = useQueryClient();
+  // Refresh asks GitHub again for the workflow files and the issue forms; opening About reuses the server's cache.
+  const refresh = useUserRefresh(() => refreshAbout(qc));
   const copy = () => {
     if (q.data) void copyText(q.data.text).then(() => toast.show("Copied the diagnostics"), () => toast.error("Couldn't copy"));
   };
@@ -27,6 +31,7 @@ export function About({ onBack, onFixGitHub, onLive, onStats, pad, repo }: { onB
           <View style={{ flexDirection: "row", alignItems: "center", gap: space[3] }}>
             <Btn kind="quiet" icon="ChevronLeft" label="Settings" a11y="Back to Settings" onPress={onBack} />
             <Text accessibilityRole="header" style={{ flex: 1, fontSize: type.heading.fontSize, lineHeight: type.heading.lineHeight, fontWeight: type.heading.fontWeight, color: c.foreground }}>About</Text>
+            <Btn kind="secondary" icon="RefreshCw" label={refresh.refreshing ? "Refreshing…" : "Refresh"} a11y="Refresh About" disabled={refresh.refreshing} onPress={refresh.start} />
             <Btn kind="secondary" icon="Copy" label={compact ? "Copy" : "Copy diagnostics"} a11y="Copy diagnostics" disabled={!q.data} onPress={copy} />
           </View>
           {q.isLoading ? <Skeleton h={56} />
@@ -109,8 +114,8 @@ function Workflows() {
   const { c } = useUi();
   const fetch = useRpc(repoWorkflows);
   const fetchFormats = useRpc(repoFormats);
-  const q = useQuery({ queryKey: ["apm", "workflows"], queryFn: () => fetch({}) });
-  const formats = useQuery({ queryKey: ["apm", "workflows", "formats"], queryFn: () => fetchFormats({}) });
+  const q = useQuery({ queryKey: WORKFLOWS_KEY, queryFn: () => fetch({ fresh: takeFresh("workflows") }) });
+  const formats = useQuery({ queryKey: FORMATS_KEY, queryFn: () => fetchFormats({ fresh: takeFresh("formats") }) });
   const value = (text: string) => <Text selectable style={{ flexShrink: 1, fontSize: type.body.fontSize, color: c.foreground, fontFamily: MONO }}>{text}</Text>;
   const note = (t: string) => <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{t}</Text>;
   if (q.isLoading) return <Skeleton h={56} />;
