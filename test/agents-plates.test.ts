@@ -165,6 +165,11 @@ test("booth: the chips carry the facts as labels, with the tone for need of acti
   assert.ok((maintainer.facts[0] ?? "").startsWith("off since"), "the accessible text keeps the full line");
 });
 
+test("booth: a running engine's accessible facts include the slow tick and the attention count", () => {
+  const b = booth(status({ panel: { attention: 2, alerts: [{ kind: "slow-tick", text: "last tick took 41 s (limit 60 s)" }] } }), [], null, NOW);
+  assert.deepEqual(b.facts.slice(0, 2), ["last tick took 41 s (limit 60 s)", "2 need attention"]);
+});
+
 test("booth: facts are tick age, holds and live updates", () => {
   const holds = [{ id: "h1", kind: "hold", at: at(-9), by: "m" }, { id: "h2", kind: "hold", at: at(-9), by: "m", expired: true }, { id: "h3", kind: "hold", at: at(-9), by: "m" }, pause()];
   assert.deepEqual(booth(status({ panel: { health: { lastTick: new Date(NOW - 12_000).toISOString(), error: null } } }), holds as never, true, NOW).facts, ["tick 12 s ago", "2 holds", "live updates on"]);
