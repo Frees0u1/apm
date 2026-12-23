@@ -18,6 +18,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { ignore } from "../../shared/ignore.mjs";
+import { firstLine } from "../../shared/helpers.mjs";
 
 // A click or scroll that only opens a view's extra state: when the control is not there, the shot shows the view as it is.
 const optionalStep = (e) => ignore("optional UI step; the shot shows the view as it is when the control is missing", e);
@@ -164,7 +165,7 @@ try {
   }
   browser = await chromium.launch({ executablePath: chrome });
   if (FRAMES.length) {
-    for (const name of FRAMES) for (const size of wanted) for (const theme of name === "agents" ? themes.slice(0, 1) : themes) await recordFrames(browser, tmp, name, size, theme).catch((e) => { failures.push(`${name} ${size} ${theme}: ${e.message.split("\n")[0]}`); });
+    for (const name of FRAMES) for (const size of wanted) for (const theme of name === "agents" ? themes.slice(0, 1) : themes) await recordFrames(browser, tmp, name, size, theme).catch((e) => { failures.push(`${name} ${size} ${theme}: ${firstLine(e)}`); });
   } else for (const scenario of boardViews.length ? (scenarios.length ? scenarios : [""]) : []) for (const size of wanted) for (const theme of themes) {
     const s = sizes[size];
     const page = await browser.newPage({ viewport: { width: s.width, height: height ?? s.height }, deviceScaleFactor: 1, reducedMotion: reduce ? "reduce" : "no-preference" });

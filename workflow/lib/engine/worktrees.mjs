@@ -2,6 +2,7 @@
 // instead of asking Paseo for a second checkout of the same branch. Read-only: nothing here changes a repository.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import { firstLine } from "../../../shared/helpers.mjs";
 import { realPath } from "../paths.mjs";
 import { branchFor } from "../protocol.mjs";
 
@@ -60,7 +61,7 @@ export function worktreeLeftovers(git, dir) {
     const commits = git(dir, "log", "--format=%h %s", "HEAD", "--not", "--remotes").split("\n").filter(Boolean);
     return { files, commits };
   } catch (e) {
-    return { error: String(e?.message || e).split("\n")[0] };
+    return { error: firstLine(e) };
   }
 }
 

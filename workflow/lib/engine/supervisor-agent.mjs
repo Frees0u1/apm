@@ -15,6 +15,7 @@
 // and the `apm-flow decide` line to answer it. It is sent while the agent is idle (a busy agent gets it on a later
 // tick), and each open decision is sent once to each agent: one briefed to an agent that is gone goes to its
 // replacement. The answer is applied by the engine's route step (tick.mjs).
+import { firstLine } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { decide, isNativeQuestion, normalize } from "../broker.mjs";
 import { apmFlowCommand, prepare } from "../broker-classify.mjs";
@@ -406,7 +407,7 @@ export async function answerSupervisorPermission(engine, requestId, answer, { by
     try {
       await backend.respondToPermission({ kind: backend.kind, agentId: perms.agentId }, requestId, response);
     } catch (e) {
-      const message = String(e?.message || e).split("\n")[0];
+      const message = firstLine(e);
       editSession(engine.dir, (cur) => {
         if (!cur?.permissions?.asks?.[requestId]) return cur;
         return { ...cur, permissions: { ...cur.permissions, asks: { ...cur.permissions.asks, [requestId]: { ...cur.permissions.asks[requestId], deliveryError: { message, at: new Date(engine.now()).toISOString() } } } } };
@@ -759,7 +760,7 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
   // Records a failed try on its own brief. Returns false when the session lock is busy: nothing is recorded, so the
   // caller waits and the next tick retries the same try with the backoff unchanged.
   const failQueued = (entry, error) => {
-    const message = String(error?.message ?? error).split("\n")[0];
+    const message = firstLine(error);
     const attempts = (entry.attempts ?? 0) + 1;
     const at = new Date(now).toISOString();
     if (attempts >= BRIEF_RETRY_MAX) {

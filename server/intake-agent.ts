@@ -5,6 +5,7 @@ import {
   changeLine, createLabels, draftPrompt, firstLineOf, issueTypeOf, labelConflictProblem, parseAnswer, stripMarkers, SUGGESTED_GROUPS, answerJsonSchema,
   type Answer,
 } from "../shared/contracts.ts";
+import { firstLine } from "../shared/helpers.mjs";
 import { ignore } from "../shared/ignore.mjs";
 import { lightChoice, models, providers, type LightSpec } from "./drafting-agent.ts";
 import { META_KEY, metaOf, USED_TOOL, type Api, type Entry, type IntakeContext, type RequestMeta } from "./intake-context.ts";
@@ -191,7 +192,7 @@ export function createIntakeAgent(ctx: IntakeContext) {
       await work();
     } catch (e) {
       log(`${meta.id}: ${(e as Error).message}`);
-      if (!meta.filed && !meta.closed && !meta.failed && !meta.fileError) await fail(h, meta, `The board stopped: ${(e as Error).message.split("\n")[0]}`);
+      if (!meta.filed && !meta.closed && !meta.failed && !meta.fileError) await fail(h, meta, `The board stopped: ${firstLine(e)}`);
     }
   };
 

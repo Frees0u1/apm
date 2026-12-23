@@ -12,6 +12,7 @@
 // State: reviews/pr-<n>.json
 //   { v: 1, pr, issue, h0, at, planned, why, sent, released: { by, at } | null,
 //     slots: [{ i, focus, paths, status: pending|queued|running|returned|missing|skipped, attempts, budget?, providers: [], run, findings, summary, by }] }
+import { shortSha } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { extractPlan, latestPlanItem, planOptions } from "../plan.mjs";
 import { hasManualLabel, issueFromBranch } from "../protocol.mjs";
@@ -251,7 +252,7 @@ export function findingsText(rec) {
   const rows = findings(rec);
   const skipped = rec.slots.filter((s) => s.status === "skipped");
   return [
-    `The reviewers of PR #${rec.pr} reported on head ${[...new Set(rec.slots.filter((s) => s.status === "returned").map((s) => s.reviewed || rec.h0))].map((h) => String(h).slice(0, 12)).join(", ") || String(rec.h0).slice(0, 12)} (${rec.slots.filter((s) => s.status === "returned").length} of ${rec.planned}${skipped.length ? `; ${skipped.length} skipped by ${skipped[0].by}` : ""}). Address every finding: fix it, or, only when its scenario is factually wrong, say why with evidence in the PR body. Their full reports are on the PR.`,
+    `The reviewers of PR #${rec.pr} reported on head ${[...new Set(rec.slots.filter((s) => s.status === "returned").map((s) => s.reviewed || rec.h0))].map((h) => shortSha(h, 12)).join(", ") || shortSha(rec.h0, 12)} (${rec.slots.filter((s) => s.status === "returned").length} of ${rec.planned}${skipped.length ? `; ${skipped.length} skipped by ${skipped[0].by}` : ""}). Address every finding: fix it, or, only when its scenario is factually wrong, say why with evidence in the PR body. Their full reports are on the PR.`,
     ...rows.map((f, k) => `${k + 1}. [${f.focus}] ${f.file}${f.line ? `:${f.line}` : ""}: ${f.scenario} Suggestion: ${f.suggestion}`),
   ].join("\n");
 }
@@ -325,12 +326,12 @@ export async function reviewStep(engine, snap, runs = listRuns(engineState(engin
       const fresh = missing.filter((s) => (s.failedHead ?? rec.h0) !== pr.headRefOid);
       for (const slot of fresh) Object.assign(slot, { status: "pending", budget: slot.attempts + REVIEWER_ATTEMPTS, run: null, head: pr.headRefOid, failedHead: null });
       if (fresh.length) {
-        if (fresh.length === missing.length) clearStall(state, stallKeyOf(rec.pr), now, `a new head ${pr.headRefOid.slice(0, 12)}: the reviewer starts again`);
+        if (fresh.length === missing.length) clearStall(state, stallKeyOf(rec.pr), now, `a new head ${shortSha(pr.headRefOid, 12)}: the reviewer starts again`);
         changed = true;
       } else if (stallNeeded(state, rec.pr)) {
         const slot = missing[0];
         const last = runs.find((r) => r.run === slot.run);
-        recordStall(state, { key: stallKeyOf(rec.pr), kind: "reviewer", issue: rec.issue, pr: rec.pr, run: slot.run ?? null, provider: slot.providers.at(-1) ?? null, model: last?.model ?? null, reason: `reviewer "${slot.focus}" is still missing on head ${pr.headRefOid.slice(0, 12)}; approve the current head to skip it` }, now);
+        recordStall(state, { key: stallKeyOf(rec.pr), kind: "reviewer", issue: rec.issue, pr: rec.pr, run: slot.run ?? null, provider: slot.providers.at(-1) ?? null, model: last?.model ?? null, reason: `reviewer "${slot.focus}" is still missing on head ${shortSha(pr.headRefOid, 12)}; approve the current head to skip it` }, now);
         out.stalled.push(rec.pr);
       }
     }

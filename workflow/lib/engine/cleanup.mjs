@@ -9,6 +9,7 @@
 // State lives in `cleanup.json` in the engine dir: { cleaned, goneAt, archived, kept } keyed by issue number.
 import fs from "node:fs";
 import path from "node:path";
+import { firstLine } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { isInside, realPath as real } from "../paths.mjs";
 import { hasManualLabel, issueFromBranch } from "../protocol.mjs";
@@ -24,8 +25,6 @@ import { engineState, stateOf } from "./state/index.mjs";
 
 const MAX_READS = 10;
 const LEGACY_BRANCH = /^agent-issue-(\d+)$/;
-
-const firstLine = (e) => String(e?.message || e).split("\n")[0];
 
 // GitHub's answer about issue `n`: { state: "open"|"closed", labels } or null (no number, no gh client, a read that
 // failed, or an answer about another repository: a transferred issue redirects to its new one).

@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import YAML from "yaml";
 import { joinKey, nodeAt, splitKey, toJsonSchema } from "../../../shared/config-schema.mjs";
+import { firstLine, utcDay } from "../../../shared/helpers.mjs";
 import { applyMigration, formatMigration, planMigration } from "./migrate.mjs";
 import { makeGh } from "../github.mjs";
 import { readRegistry } from "../repos.mjs";
@@ -276,7 +277,7 @@ export function profileNew(store, name, { from, force = false, by } = {}) {
   if (from) {
     const src = store.readRef(from);
     const body = fs.readFileSync(src.file, "utf8");
-    text = src.kind === "template" ? `# Local profile ${name}, copied from the template ${from} on ${new Date(store.now()).toISOString().slice(0, 10)}.\n${body}` : body;
+    text = src.kind === "template" ? `# Local profile ${name}, copied from the template ${from} on ${utcDay(store.now())}.\n${body}` : body;
   }
   const file = store.writeProfileText(name, text, { by, replace: force, event: "profile.new" });
   return { out: `wrote ${file}${store.active() ? "" : `\nactivate it with apm-flow profile use ${name}`}` };
@@ -516,7 +517,7 @@ export function migrate(store, { apply = false, force = false, name = "default",
     try {
       return { ctx, root: t.root, plan: planReady(ctx) };
     } catch (e) {
-      return { ctx, root: t.root, plan: { repo: t.store.slug, label: null, items: [], markers: [], state: [], config: [], version: null, notes: [], blockers: [String(e.message).split("\n")[0]] } };
+      return { ctx, root: t.root, plan: { repo: t.store.slug, label: null, items: [], markers: [], state: [], config: [], version: null, notes: [], blockers: [firstLine(e)] } };
     }
   });
   // The implementer cap key (migrate-capacity.mjs): config files and runtime overrides, no pause or lease needed.

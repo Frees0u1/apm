@@ -2,6 +2,7 @@
 // It files children under a parent in order and keeps the parent's tracker checklist, so a run that stops halfway
 // resumes without filing twice. `g` has the github.mjs shape: json(...args) and gh(...args).
 import { ignore } from "../../shared/ignore.mjs";
+import { firstLine } from "../../shared/helpers.mjs";
 import { sizeLabel, sizesOf } from "./plan.mjs";
 
 const labelsOf = (i) => (i?.labels || []).map((l) => l.name ?? l);
@@ -50,13 +51,13 @@ export function fileChildren(g, config, parent, number, children, state, { trail
     try {
       g.gh("api", "-X", "POST", `repos/{owner}/{repo}/issues/${number}/sub_issues`, "-F", `sub_issue_id=${idOf(made.number)}`);
     } catch (e) {
-      relations.push(`sub-issue: ${String(e?.stderr || e?.message || e).split("\n")[0]}`);
+      relations.push(`sub-issue: ${firstLine(e?.stderr || e?.message || e)}`);
     }
     for (const d of deps) {
       try {
         g.gh("api", "-X", "POST", `repos/{owner}/{repo}/issues/${made.number}/dependencies/blocked_by`, "-F", `issue_id=${idOf(d)}`);
       } catch (e) {
-        relations.push(`blocked by #${d}: ${String(e?.stderr || e?.message || e).split("\n")[0]}`);
+        relations.push(`blocked by #${d}: ${firstLine(e?.stderr || e?.message || e)}`);
       }
     }
     if (c.type) {

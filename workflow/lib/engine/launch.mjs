@@ -1,5 +1,6 @@
 // Launch: start one admitted job on the launcher's backend (moved from tick.mjs). An implementer job is a turn of
 // the issue's bound session; createAgent survives a lost reply and a daemon restart.
+import { firstLine } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { typeOf } from "../protocol.mjs";
 import { runLabels, runTitle } from "./backend.mjs";
@@ -28,7 +29,7 @@ export const isTransientStartError = isTransportError;
 // try such a run stays `starting` with `startSettling`; reconcile adopts a listed agent or fails the run (failSettled)
 // once the host answered and shows none, so a failed run never leaves a live agent behind.
 export function startFailure(engine, run, error, at, { created = false } = {}) {
-  const message = String(error?.message ?? error).split("\n")[0];
+  const message = firstLine(error);
   const current = readRun(engineState(engine), run.run) ?? run;
   const { count = 2, delaysSeconds = [30, 120] } = engine.config?.engine?.startRetry ?? {};
   const tries = [...(current.startRetries ?? []), { at, error: message }];
@@ -92,7 +93,7 @@ export async function launch(engine, job, decision, snap = null, { rateLimited =
   } catch (e) {
     const current = readRun(engineState(engine), record.run);
     if (current?.session?.job) {
-      return updateRun(engineState(engine), record.run, { note: `continuation pending: ${String(e.message).split("\n")[0]}` }, engine.now());
+      return updateRun(engineState(engine), record.run, { note: `continuation pending: ${firstLine(e)}` }, engine.now());
     }
     if (isRateLimitError(e)) {
       return updateRun(engineState(engine), record.run, { note: "waiting: GitHub rate limited" }, engine.now());

@@ -1,5 +1,6 @@
 // Implementer events the engine derives from the snapshot of a bound issue's PR: a red CI (ci-fix) and a conflict with
 // the default branch (sync-main). Both go through postEvent, whose keys keep each from being sent twice.
+import { shortSha } from "../../../shared/helpers.mjs";
 import { hasManualLabel, issueFromBranch } from "../protocol.mjs";
 import { postEvent, listBindings, stallBinding, setWait, clearWait, syncMainText } from "./implementers.mjs";
 import { ciState, failedChecks, redChecks } from "./snapshot.mjs";
@@ -59,14 +60,14 @@ export function ciRedEvents(engine, snap) {
     const key = `ci-fix:${pr.headRefOid}:${listed.length ? redChecks(pr).map(failureId).sort().join(",") : `rollup-${String(pr.checkState ?? "red").toLowerCase()}`}`;
     const { added } = postEvent(engine.state, b.issue, {
       key, kind: "ci-fix", head: pr.headRefOid, source: "ci", pr: pr.number,
-      text: `CI failed on head ${pr.headRefOid.slice(0, 12)} (${failed.join(", ")}): read the failing logs (gh pr checks ${pr.number}, gh run view <id> --log-failed) and fix them; a cancelled or stale check is re-run (gh run rerun <id>).`,
+      text: `CI failed on head ${shortSha(pr.headRefOid, 12)} (${failed.join(", ")}): read the failing logs (gh pr checks ${pr.number}, gh run view <id> --log-failed) and fix them; a cancelled or stale check is re-run (gh run rerun <id>).`,
     }, engine.now());
     if (added) out.push({ issue: b.issue, pr: pr.number, head: pr.headRefOid, failed });
     // The same failures were already sent in a ci-fix turn that ended without a push or a re-run (seen in a snapshot
     // taken after the turn ended): the head stays red with nobody on it, a stall (unless the session asked the
     // maintainer something, or a turn is already waiting, such as the maintainer's reply that lifted this stall).
     else if (!b.turn && !b.stall && !b.paused && !b.wait && !b.inbox.length && (b.seen || []).includes(key) && stillRedAfterTurn(b, snap)) {
-      stallBinding(engine.state, b.issue, `CI is still red on head ${pr.headRefOid.slice(0, 12)} (${failed.join(", ")}) after a ci-fix turn`, engine.now());
+      stallBinding(engine.state, b.issue, `CI is still red on head ${shortSha(pr.headRefOid, 12)} (${failed.join(", ")}) after a ci-fix turn`, engine.now());
       out.push({ issue: b.issue, pr: pr.number, head: pr.headRefOid, failed, stalled: true });
     }
   }
@@ -94,7 +95,7 @@ export function conflictEvents(engine, snap) {
     if ((end && Date.parse(end.at) >= Date.parse(snap.at)) || (b.seen || []).includes(`sync-main:${pr.headRefOid}`)) continue;
     const { added } = postEvent(engine.state, b.issue, {
       key: `sync-main:conflict:${pr.headRefOid}:${snap.defaultBranchOid ?? ""}`, kind: "sync-main", head: pr.headRefOid, source: "engine", pr: pr.number, reason: "conflict",
-      text: syncMainText(`PR #${pr.number} conflicts with ${base} at head ${pr.headRefOid.slice(0, 12)}, so GitHub runs no CI on it.`, base),
+      text: syncMainText(`PR #${pr.number} conflicts with ${base} at head ${shortSha(pr.headRefOid, 12)}, so GitHub runs no CI on it.`, base),
     }, engine.now());
     if (added) out.push({ issue: b.issue, pr: pr.number, head: pr.headRefOid });
   }
