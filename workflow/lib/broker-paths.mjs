@@ -7,6 +7,7 @@ import { LOADER_ENV } from "./broker-vars.mjs";
 import { HARMLESS_EDITOR, PROGRAM_ENV } from "./rules.mjs";
 import { ownTaskDirs, ownTaskIn } from "./task-dir.mjs";
 import { isInside } from "./paths.mjs";
+import { MemoMap } from "./memo-map.mjs";
 import { dotGlob } from "./shell-loop.mjs";
 
 // sort writes with -o / --output, runs a program with --compress-program and writes temporary files with -T. Short flags
@@ -89,10 +90,12 @@ const absoluteOf = (full, ctx) => {
 const inReadOnly = (file, p, ctx) => readableIn(file, p, ctx) || skillsIn(file, p, ctx) || ownTaskIn(file, p, ctx);
 // Real paths of the readable root directories, cached per realpath function: the roots do not change during a run. A
 // root that does not resolve is not cached (it may be created later).
+// The inner map is capped: the realpath function is module-level in the engine, so the WeakMap frees nothing.
+const ROOT_CACHE_MAX = 256;
 const rootCache = new WeakMap();
 const realRoot = (d, ctx) => {
   let m = rootCache.get(ctx.realpath);
-  if (!m) rootCache.set(ctx.realpath, (m = new Map()));
+  if (!m) rootCache.set(ctx.realpath, (m = new MemoMap(ROOT_CACHE_MAX)));
   if (m.has(d)) return m.get(d);
   const r = ctx.realpath(d);
   if (r !== null) m.set(d, r);

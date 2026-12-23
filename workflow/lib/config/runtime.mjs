@@ -6,13 +6,15 @@
 import path from "node:path";
 import { repoSlug } from "../state.mjs";
 import { ConfigStore } from "./store.mjs";
+import { MemoMap } from "../memo-map.mjs";
 
 export const storeFor = (root, opts = {}) => new ConfigStore({ root, slug: repoSlug(root), ...opts });
 
-const warned = new Set();
+// Bounded: a message the cap dropped can warn one more time.
+const warned = new MemoMap(256);
 export function warnOnce(message, write = (m) => process.stderr.write(m)) {
   if (warned.has(message)) return;
-  warned.add(message);
+  warned.set(message, true);
   write(`apm-flow: warning: ${message}\n`);
 }
 

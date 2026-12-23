@@ -1017,7 +1017,7 @@
   },
   "workflow/lib/engine/delivery.mjs": {
     "complexity": {
-      "count": 7
+      "count": 6
     },
     "no-nested-ternary": {
       "count": 3
@@ -1081,7 +1081,7 @@
   },
   "workflow/lib/engine/merge-queue.mjs": {
     "complexity": {
-      "count": 4
+      "count": 3
     },
     "no-nested-ternary": {
       "count": 2
@@ -1189,10 +1189,7 @@
   },
   "workflow/lib/engine/recovery.mjs": {
     "complexity": {
-      "count": 8
-    },
-    "max-depth": {
-      "count": 6
+      "count": 7
     },
     "no-nested-ternary": {
       "count": 3
