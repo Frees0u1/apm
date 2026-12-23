@@ -5,8 +5,8 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { median, renderNotes, renderTable, summarize } from "../scripts/bench-tabs/format.mjs";
-import { NOT_TIMED, SHELL, TAB_NAMES, TABS } from "../scripts/bench-tabs/reads.mjs";
+import { median, renderFirst, renderNotes, renderTable, summarize } from "../scripts/bench-tabs/format.mjs";
+import { FIRST_CONTENT, NOT_TIMED, SHELL, TAB_NAMES, TABS } from "../scripts/bench-tabs/reads.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -62,6 +62,32 @@ test("renderNotes: every skipped, n/a and failed read and every warning has a li
     "- tree Docs › c: failed (boom)",
     "- tree Docs: run 2 failed: timeout",
   ].join("\n"));
+});
+
+test("summarize: the first content is the first preferred read that gave a time, so a ref without the preview is timed by the list (AC-6)", () => {
+  const first = ["p", "l"];
+  const tree = [{ cold: { p: { ms: 20 }, l: { ms: 900 } }, warm: { p: { ms: 1 }, l: { ms: 5 } } }, { cold: { p: { ms: 40 }, l: { ms: 800 } }, warm: {} }];
+  const after = summarize(tree, ["p", "l"], [], first);
+  assert.deepEqual(after.first, { ms: 30, read: "p" });
+  assert.equal(after.cold, 850); // the tab time is still its slowest read
+  const ref = summarize([{ cold: { p: { na: "no preview" }, l: { ms: 700 } }, warm: {} }], ["p", "l"], [], first);
+  assert.deepEqual(ref.first, { ms: 700, read: "l" });
+  assert.equal(summarize(tree, ["p", "l"]).first, null);
+  assert.deepEqual(summarize([{ cold: { p: { skipped: "offline" } }, warm: {} }], ["p", "l"], [], first).first, { ms: null, read: null });
+});
+
+test("renderFirst: one line per tab with a first content, the ref's beside the tree's", () => {
+  const a = { first: { ms: 30, read: "p" } }, b = { first: { ms: 700.4, read: "l" } };
+  assert.equal(renderFirst(["Docs", "Tasks"], { Docs: {}, Tasks: a }, null), "- Tasks first content (cold): 30 ms (p)");
+  assert.equal(renderFirst(["Tasks"], { Tasks: a }, { Tasks: b }), "- Tasks first content (cold): 700 ms (l) before, 30 ms (p) after");
+  assert.equal(renderFirst(["Tasks"], { Tasks: a }, {}), "- Tasks first content (cold): n/a before, 30 ms (p) after");
+  assert.equal(renderFirst(["Docs"], { Docs: {} }, null), "");
+});
+
+test("read list: Tasks first content names reads of the tab, the preview first", () => {
+  assert.deepEqual(FIRST_CONTENT.Tasks, ["boardIssuePreview", "boardIssues"]);
+  const names = TABS.find((t) => t.tab === "Tasks").reads.map((r) => r.name);
+  for (const n of FIRST_CONTENT.Tasks) assert.ok(names.includes(n), n);
 });
 
 test("summarize: warnings pass through and mark the cell, so a dropped run is never silent", () => {

@@ -1,7 +1,7 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useRef, useSyncExternalStore } from "react";
-import { boardIssues, boardPrPreview, boardPrs } from "../shared/contracts";
+import { boardIssuePreview, boardIssues, boardPrPreview, boardPrs } from "../shared/contracts";
 import { applied, type IssueList, type PrList } from "./applied";
 import { scopeIssues } from "./repo-scope";
 import { LIST_GC_MS, LIST_STALE_MS, LIVE_REFRESH_MS, REFRESH_MS } from "./refresh";
@@ -18,13 +18,28 @@ export function useIssues() {
   // Scoped to the selected repository after the overlay, so a pending change of another repository never shows here.
   const select = useCallback(<T extends IssueList & Parameters<typeof scopeIssues>[0]>(d: T) => { void version; return scopeIssues(applied.overlayIssues(d), repo); }, [version, repo]); // a new select re-runs when a record is added or dropped or the repository changes
   // Keyed by repository: the server reads only the selected one, and each repository keeps its own cache entry.
-  const q = useQuery({ queryKey: ["apm", "issues", repo], queryFn: () => list({ repo }), refetchInterval: ms, staleTime: LIST_STALE_MS, gcTime: LIST_GC_MS, select });
+  // A Retry reads the config again on the server; the flag lasts for that one fetch.
+  const fresh = useRef(false);
+  const q = useQuery({
+    queryKey: ["apm", "issues", repo],
+    queryFn: () => { const f = fresh.current; fresh.current = false; return list(f ? { fresh: true, repo } : { repo }); },
+    refetchInterval: ms, staleTime: LIST_STALE_MS, gcTime: LIST_GC_MS, select,
+  });
   const qc = useQueryClient();
   useEffect(() => {
     const raw = qc.getQueryData<IssueList>(["apm", "issues", repo]);
     if (raw) applied.settleIssues(raw, Date.now(), [repo]);
   }, [qc, repo, q.dataUpdatedAt]);
-  return q;
+  const { refetch } = q;
+  const retry = useCallback(() => { fresh.current = true; return refetch(); }, [refetch]);
+  return { ...q, retry };
+}
+
+// The local preview of one repository's issues (the engine's snapshot, no config read), keyed by repository so a late
+// answer for another repository lands in its own entry.
+export function useIssuePreview(repo: string) {
+  const read = useRpc(boardIssuePreview);
+  return useQuery({ queryKey: ["apm", "issues-preview", repo], queryFn: () => read({ repo }), enabled: !!repo, staleTime: LIST_STALE_MS, gcTime: LIST_GC_MS });
 }
 // ApmScreen sits outside LiveContext, so it passes the interval (the same one useIssues reads from the context).
 export function usePrs(enabled: boolean, ms: number, repo: string) {

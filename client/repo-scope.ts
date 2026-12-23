@@ -66,3 +66,22 @@ export function prsView(a: { data: { errors: { message: string }[]; repos?: stri
   if (p && (a.now ?? Date.now()) - Date.parse(p.at) <= PREVIEW_MAX_AGE_MS) return { kind: "preview", preview: p };
   return (a.loading || (!!a.data && !covered)) && !failed ? { kind: "loading" } : { kind: "none" };
 }
+
+type IssuePreviewRead = { repo: string; preview: (Pick<IssueData, "issues" | "states" | "repoStates" | "blocked" | "blockedLabels"> & { at: string }) | null };
+type IssuesView<P> =
+  | { kind: "full" }
+  | { kind: "preview"; preview: P }
+  | { kind: "loading" }
+  | { kind: "none" };
+
+// What Tasks draws for the selected repository, by the same rules as prsView: the full list shows only while nothing
+// failed; a read error or an error entry puts the local preview (without actions) in its place; a successful full read
+// replaces it; a preview of another repository or older than PREVIEW_MAX_AGE_MS never shows.
+export function issuesView(a: { data: { errors: { message: string }[]; repos?: string[] } | undefined; failed: boolean; loading: boolean; repo: string; preview: IssuePreviewRead | undefined; now?: number }): IssuesView<NonNullable<IssuePreviewRead["preview"]>> {
+  const covered = !!a.data && (!a.data.repos || a.data.repos.some((r) => same(r, a.repo)));
+  const failed = a.failed || !!a.data?.errors.length;
+  if (covered && !failed) return { kind: "full" };
+  const p = a.preview && same(a.preview.repo, a.repo) ? a.preview.preview : null;
+  if (p && (a.now ?? Date.now()) - Date.parse(p.at) <= PREVIEW_MAX_AGE_MS) return { kind: "preview", preview: p };
+  return (a.loading || (!!a.data && !covered)) && !failed ? { kind: "loading" } : { kind: "none" };
+}

@@ -6,10 +6,10 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, mock, test } from "node:test";
 import { settingsSchema, GH_SIGNED_OUT, type Settings } from "../shared/contracts.ts";
-import { approvePr, listIssues, listPrs, prPreview, requestChangesPr, selfApprovePr, warmListReads } from "../server/board.ts";
+import { approvePr, issuePreview, listIssues, listPrs, prPreview, requestChangesPr, selfApprovePr, warmListReads } from "../server/board.ts";
 import { useStore } from "../server/config.ts";
 import { cachedLogin } from "../server/gh.ts";
-import { clearWorkflowCache, listWorkflow, repoWorkflow } from "../server/workflow.ts";
+import { clearWorkflowCache, listWorkflow, readWorkflows, repoWorkflow } from "../server/workflow.ts";
 
 const SCRIPT = `#!/bin/sh
 D="$FAKE_GH_DIR"
@@ -439,4 +439,75 @@ test("incomplete design drafts in the PR list are read with one batched GraphQL 
   assert.equal(items.length, 2);
   assert.equal(t.calls(/^api graphql/).length, 1);
   assert.equal(t.calls(/^pr view/).length, 0);
+});
+
+test("the issue preview returns the snapshot cards with no gh call, using the default workflow before a config was read (AC-1)", async () => {
+  const t = rig({ snapshot: true });
+  t.hold("hold"); // a held gh would block any login or config read
+  const { repo, preview } = await within(issuePreview(t.repo));
+  t.release();
+  assert.equal(repo, t.repo);
+  assert.deepEqual(preview?.issues.map((i) => [i.number, i.title, i.state, i.url, i.blocker]), [[5, "An issue", "Working", `https://github.com/${t.repo}/issues/5`, null]]);
+  assert.deepEqual(preview?.repoStates[t.repo], preview?.states);
+  assert.equal(t.calls().length, 0);
+});
+
+test("the issue preview uses the last good workflow of the repository when one was read (AC-1)", async () => {
+  const t = rig({ snapshot: true });
+  t.put("contents", `${CONFIG("boss")}labels: []\n`);
+  await listIssues();
+  const calls = t.calls().length;
+  const { preview } = await issuePreview(t.repo);
+  assert.equal(preview?.issues.length, 1);
+  assert.equal(t.calls().length, calls);
+});
+
+test("the issue preview is null for a missing, stale, other-repository or malformed snapshot, and refuses an unconfigured repository (AC-1)", async () => {
+  const t = rig({ snapshot: true });
+  const file = path.join(t.dir, "state", "apm", t.repo.replace("/", "-"), "snapshot.json");
+  const good = JSON.parse(fs.readFileSync(file, "utf8"));
+  fs.writeFileSync(file, JSON.stringify({ ...good, at: new Date(Date.now() - 3_600_000).toISOString() }));
+  assert.equal((await issuePreview(t.repo)).preview, null);
+  fs.writeFileSync(file, JSON.stringify({ ...good, repo: "acme/other" }));
+  assert.equal((await issuePreview(t.repo)).preview, null);
+  fs.writeFileSync(file, JSON.stringify({ ...good, issues: [null, ...good.issues] }));
+  assert.equal((await issuePreview(t.repo)).preview, null);
+  fs.writeFileSync(file, JSON.stringify({ ...good, issues: [{ ...good.issues[0], title: undefined }] }));
+  assert.equal((await issuePreview(t.repo)).preview, null);
+  fs.rmSync(file);
+  assert.equal((await issuePreview(t.repo)).preview, null);
+  await assert.rejects(issuePreview("acme/not-configured"), /not one of the configured repositories/);
+});
+
+test("a fresh issue list (Retry) reads the config again, a plain one does not, and a failed Retry forgets the old config (AC-3)", async () => {
+  const t = rig({ snapshot: true });
+  await listIssues();
+  const cold = t.calls(/contents/).length;
+  await listIssues();
+  assert.equal(t.calls(/contents/).length, cold);
+  assert.deepEqual((await listIssues(undefined, true)).repos, [t.repo]);
+  assert.ok(t.calls(/contents/).length > cold);
+  t.put("fail", "HTTP 502");
+  await assert.rejects(listIssues(undefined, true), /502/);
+  await assert.rejects(listIssues(), /502/);
+  fs.rmSync(path.join(t.dir, "fail"));
+  assert.equal((await listIssues()).items.length, 1);
+});
+
+test("readWorkflows: a warm read makes no gh call, a read after 60 s and a fresh read ask GitHub again (AC-4)", async () => {
+  const t = rig();
+  clock();
+  await readWorkflows([t.repo]);
+  const cold = t.calls(/contents/).length;
+  assert.ok(cold > 0);
+  await readWorkflows([t.repo]);
+  later(30_000);
+  await readWorkflows([t.repo]);
+  assert.equal(t.calls(/contents/).length, cold);
+  later(31_000);
+  await readWorkflows([t.repo]);
+  const stale = t.calls(/contents/).length;
+  assert.ok(stale > cold);
+  await readWorkflows([t.repo], true);
+  assert.ok(t.calls(/contents/).length > stale);
 });

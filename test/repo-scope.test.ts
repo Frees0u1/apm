@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { pickRepo, prsView, scopeIssues, scopePrs } from "../client/repo-scope.ts";
+import { issuesView, pickRepo, prsView, scopeIssues, scopePrs } from "../client/repo-scope.ts";
 import { viewSchema, type Issue, type Pr } from "../shared/contracts.ts";
 
 const issue = (repo: string, number: number) => ({ repo, number }) as Issue;
@@ -108,4 +108,35 @@ test("prsView: an answer that does not cover the selected repository is no answe
   assert.equal(prsView({ ...base, failed: true, data: undefined, preview: old }).kind, "none");
   assert.equal(prsView({ ...base, failed: true, data: undefined, now: Date.parse(at) + 15 * 60_000 }).kind, "preview");
   assert.equal(prsView({ ...base, failed: true, data: undefined, now: Date.parse(at) + 15 * 60_000 + 1 }).kind, "none");
+});
+
+const issuePreviewOf = (repo: string, at = new Date().toISOString()) => ({ repo, preview: { at, issues: [issue(repo, 1)], states: ["Working"], repoStates: { [repo]: ["Working"] }, blocked: null, blockedLabels: [] } });
+
+test("issuesView: a preview shows while the full list has not answered or failed; a successful full read replaces it, empty included (AC-2)", () => {
+  const base = { failed: false, loading: true, repo: "a/one", preview: issuePreviewOf("a/one") };
+  assert.equal(issuesView({ ...base, data: undefined }).kind, "preview");
+  assert.equal(issuesView({ ...base, data: undefined, preview: undefined }).kind, "loading");
+  assert.equal(issuesView({ ...base, data: okData, loading: false }).kind, "full");
+  assert.equal(issuesView({ ...base, data: okData, loading: false, preview: undefined }).kind, "full");
+});
+
+test("issuesView: a read failure and an error of the repository keep the preview over retained rows (AC-3)", () => {
+  const base = { loading: false, repo: "a/one", preview: issuePreviewOf("a/one") };
+  assert.equal(issuesView({ ...base, data: okData, failed: true }).kind, "preview");
+  assert.equal(issuesView({ ...base, data: { errors: [{ message: "bad config" }] }, failed: false }).kind, "preview");
+  assert.equal(issuesView({ ...base, data: undefined, failed: true, preview: undefined }).kind, "none");
+  assert.equal(issuesView({ ...base, data: undefined, failed: true, preview: { repo: "a/one", preview: null } }).kind, "none");
+});
+
+test("issuesView: a preview of another repository, an answer that does not cover the repository and an old preview never show (AC-3)", () => {
+  assert.equal(issuesView({ data: undefined, failed: false, loading: true, repo: "b/two", preview: issuePreviewOf("a/one") }).kind, "loading");
+  assert.equal(issuesView({ data: undefined, failed: true, loading: false, repo: "A/One", preview: issuePreviewOf("a/one") }).kind, "preview");
+  const at = new Date(Date.now() - 60_000).toISOString();
+  const base = { failed: false, loading: false, repo: "b/two", preview: issuePreviewOf("b/two", at) };
+  assert.equal(issuesView({ ...base, data: { errors: [], repos: ["a/one"] } }).kind, "preview");
+  assert.equal(issuesView({ ...base, data: { errors: [], repos: ["B/Two"] } }).kind, "full");
+  const old = issuePreviewOf("b/two", new Date(Date.now() - 16 * 60_000).toISOString());
+  assert.equal(issuesView({ ...base, failed: true, data: undefined, preview: old }).kind, "none");
+  assert.equal(issuesView({ ...base, failed: true, data: undefined, now: Date.parse(at) + 15 * 60_000 }).kind, "preview");
+  assert.equal(issuesView({ ...base, failed: true, data: undefined, now: Date.parse(at) + 15 * 60_000 + 1 }).kind, "none");
 });

@@ -11,8 +11,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { ignore } from "../../shared/ignore.mjs";
-import { renderNotes, renderTable, summarize } from "./format.mjs";
-import { readsOfTab, TAB_NAMES, WORKER_READS } from "./reads.mjs";
+import { renderFirst, renderNotes, renderTable, summarize } from "./format.mjs";
+import { FIRST_CONTENT, readsOfTab, TAB_NAMES, WORKER_READS } from "./reads.mjs";
 import { remoteRepo } from "../../server/logic.ts";
 import { primaryOf, readRepoRegistry } from "../../server/stats.ts";
 
@@ -103,7 +103,7 @@ async function measure(sides, target) {
       // A worker read that left no live worker went through the one-run CLI fallback: warm is then not a warm worker.
       const noWorker = runs[s].filter((r) => r.workers === 0);
       if (usesWorker && noWorker.length) warnings.push(`no warm worker served the reads in ${noWorker.length} of ${runs[s].length} runs${noWorker[0].log?.[0] ? ` (${noWorker[0].log[0]})` : ""}`);
-      outs[s][tab] = summarize(runs[s], names, warnings);
+      outs[s][tab] = summarize(runs[s], names, warnings, FIRST_CONTENT[tab]);
     }
   }
   return outs;
@@ -156,12 +156,14 @@ const meta = {
 };
 
 const table = renderTable(tabs, tree, base);
+const first = renderFirst(tabs, tree, base);
 const notes = renderNotes(tabs, [["tree", tree], ...(base ? [["ref", base]] : [])]);
 const md = [
   `Tab open time, median of ${args.runs} runs (cold: new process; warm: second open in the same process). "–" means no read of the tab finished; * marks a tab with a skipped, n/a or failed read, a failed run or another warning.`,
   `Repository ${meta.repo}; machine ${meta.machine}; Node ${meta.node}; tree ${meta.tree.commit.slice(0, 8)} (apm-flow ${meta.tree.version ?? "unknown"})${meta.ref ? `; ref ${meta.ref.commit.slice(0, 8)} (apm-flow ${meta.ref.version ?? "unknown"})` : ""}.`,
   "",
   table,
+  ...(first ? ["", first] : []),
   ...(notes ? ["", notes] : []),
   "",
 ].join("\n");

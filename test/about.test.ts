@@ -4,6 +4,7 @@ import test from "node:test";
 import { aboutViewSchema, GH_SIGNED_OUT, settingsSchema, type Settings } from "../shared/contracts.ts";
 import { privateContent } from "../server/github-privacy.mjs";
 import { buildAbout, diagnosticsText, redact, type AboutDeps } from "../server/about.ts";
+import { refreshAbout, takeFresh } from "../client/refresh.ts";
 
 const HOME = { home: "/Users/alice", hostname: "alices-mac" };
 const SECRET = "s3cr3t-signing-value-91f2";
@@ -143,4 +144,19 @@ test("each row names its source, and a problem row has one repair", async () => 
   const delivery = repair.live.rows.find((r) => r.label === "Delivery")!;
   assert.equal(delivery.repair, "live");
   assert.ok(delivery.problem && !delivery.problem.includes("9000"));
+});
+
+test("About › Refresh reads the workflow files first and asks GitHub once, for the next fetch of each only (AC-5)", async () => {
+  const keys: string[] = [];
+  const qc = { invalidateQueries: (f: { queryKey: readonly unknown[]; exact?: boolean }) => { keys.push(`${f.queryKey.join("/")}${f.exact ? " exact" : ""}`); return Promise.resolve(); } };
+  assert.equal(takeFresh("workflows"), undefined);
+  await refreshAbout(qc);
+  // The workflow files go first and alone; the diagnostics, the forms and the config follow.
+  assert.equal(keys[0], "apm/workflows exact");
+  assert.deepEqual(keys.slice(1).sort(), ["apm/about", "apm/config", "apm/workflows/formats"]);
+  // The flag is taken by the one fetch; a later fetch (a poll, a remount) reads the server's cache.
+  assert.equal(takeFresh("workflows"), true);
+  assert.equal(takeFresh("workflows"), undefined);
+  assert.equal(takeFresh("formats"), true);
+  assert.equal(takeFresh("formats"), undefined);
 });
