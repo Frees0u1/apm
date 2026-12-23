@@ -10,6 +10,7 @@ import { intakeSchema, labelSchema, MAX_IMAGES, requestIdPattern, requestImageSc
 export * from "./request.ts";
 export * from "./stats.ts";
 export * from "./panel.ts";
+export * from "./engine-chips.ts";
 export * from "./cards.ts";
 export * from "./waiting.ts";
 
