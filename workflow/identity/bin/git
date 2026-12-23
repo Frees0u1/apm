@@ -19,15 +19,9 @@ if [ "$APM_IDENTITY" != "human" ] && { [ "$APM_IDENTITY" = "app" ] || [ -n "$APM
   done
   case "$sub" in
     push|fetch|pull|clone|ls-remote)
-      # Fail closed: when the token cannot be minted, stop; never reach the remote with the person's own login.
-      tok=$(APM_IDENTITY=human APM_IDENTITY_FORCED=$APM_IDENTITY node "$kit/bin/apm-flow.mjs" identity token --optional) || { echo "apm-flow: git $sub not run: no GitHub App token (see apm-flow's message above, if any)" >&2; exit 1; }
-      if [ -n "$tok" ]; then
-        GH_TOKEN=$tok
-        export GH_TOKEN
-      elif [ "$APM_IDENTITY" = "app" ]; then
-        echo "apm-flow: git $sub not run: APM_IDENTITY=app but no GitHub App token was minted" >&2
-        exit 1
-      fi ;;
+      what="git $sub"
+      apm_git=$real
+      . "$kit/workflow/identity/token.sh" ;;
   esac
 fi
 exec "$real" "$@"

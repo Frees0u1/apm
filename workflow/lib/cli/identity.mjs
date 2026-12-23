@@ -42,11 +42,21 @@ async function token(cli, { k, ident }) {
     }
     if (!forced && settings?.identity !== "app") return;
   }
+  let info;
   try {
-    return process.stdout.write(await ident.token(k.repoSlug(root)));
+    info = await ident.tokenInfo(k.repoSlug(root));
   } catch (e) {
     return stop(`could not mint a GitHub App token: ${e.message}`);
   }
+  // The wrappers ask with --optional: their next calls in this checkout read the quick file and start no Node process.
+  if (optional) {
+    try {
+      ident.writeQuickToken(root, info);
+    } catch (e) {
+      k.ignore("the quick token file is only a shortcut: without it the wrapper asks this command again", e);
+    }
+  }
+  return process.stdout.write(info.token);
 }
 
 // One answer to "who do agents write as": doctor's identity checks only. Exit 1 on a failed check.
