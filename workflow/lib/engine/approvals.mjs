@@ -9,6 +9,7 @@
 // to recordMergeQueue and reuses the trust rules of merge.mjs (maintainers
 // only, head-bound, /approve only after headSeenAt). Each decision is written
 // once: the dedupe key is pr + head + source identity.
+import { sameName } from "../../../shared/helpers.mjs";
 import { isMaintainer, isRejectText, isSignalItem } from "../protocol.mjs";
 import { signalOpts } from "../status.mjs";
 import { approvalOf } from "./merge.mjs";
@@ -60,7 +61,7 @@ export function matchesSupervisorApprove(review, head, approvalRecord) {
   }
   return (
     review.commit === head &&
-    String(review.login ?? "").toLowerCase() === String(approvalRecord.by ?? "").toLowerCase() &&
+    sameName(String(review.login ?? ""), String(approvalRecord.by ?? "")) &&
     String(review.body ?? "").includes(`automated review: verified head ${head}`)
   );
 }
@@ -72,7 +73,7 @@ export function matchesSupervisorApprove(review, head, approvalRecord) {
 export function approvedViaOf(events, pr, approval) {
   if (!approval) return null;
   const review = (pr?.reviewItems || []).find(
-    (r) => r.approved && r.commit === approval.sha && r.at === approval.at && String(r.login ?? "").toLowerCase() === String(approval.by ?? "").toLowerCase(),
+    (r) => r.approved && r.commit === approval.sha && r.at === approval.at && sameName(String(r.login ?? ""), String(approval.by ?? "")),
   );
   if (!review) return "maintainer";
   const sup = events.some((e) => e.pr === pr.number && e.head === approval.sha && matchesSupervisorApprove(review, approval.sha, e));
@@ -152,11 +153,11 @@ export function recordApprovals(engine, snap, { now = engine.now() } = {}) {
       const opts = signalOpts(config);
       const approveText = (config.approveCommand || "/approve").toLowerCase();
       const review = (pr.reviewItems || [])
-        .filter((r) => r.approved && r.commit === head && String(r.login ?? "").toLowerCase() === String(approval.by ?? "").toLowerCase() && isSignalItem(r, opts))
+        .filter((r) => r.approved && r.commit === head && sameName(String(r.login ?? ""), String(approval.by ?? "")) && isSignalItem(r, opts))
         .sort(byAt)
         .at(-1);
       const said = (pr.comments || [])
-        .filter((c) => String(c.body || "").trim().toLowerCase() === approveText && String(c.login ?? "").toLowerCase() === String(approval.by ?? "").toLowerCase() && isSignalItem(c, opts))
+        .filter((c) => String(c.body || "").trim().toLowerCase() === approveText && sameName(String(c.login ?? ""), String(approval.by ?? "")) && isSignalItem(c, opts))
         .sort(byAt)
         .at(-1);
       if (!review && !said) continue;

@@ -1,6 +1,8 @@
 // `apm-flow work handback`: every check the CLI runs before it records anything (the engine's work step runs the agent
 // check again and carries the request out: engine/work.mjs). The result is one plain object, which `--check --json` prints
 // for the board: { ok, agent, refused, missing, state, actions, suggestions }.
+import { firstLine } from "../../../shared/helpers.mjs";
+import { labelNames } from "../../../shared/queue-order.mjs";
 import { missingArtifacts } from "../artifacts.mjs";
 import { hasManualLabel, issueFromBranch } from "../protocol.mjs";
 import { readPrInputs } from "../prbody.mjs";
@@ -10,8 +12,6 @@ import { checkExternal, suggestAgents } from "./handback.mjs";
 import { defaultGit, findIssueWorktree, sameFolder } from "./worktrees.mjs";
 import { requestWork } from "./work.mjs";
 
-const names = (x) => (x?.labels || []).map((l) => (typeof l === "string" ? l : l?.name));
-const firstLine = (e) => String(e?.message || e).split("\n")[0];
 
 // Who may hand work back, and to whom: `caller` is { login, role, agentId } (the gh login, APM_ROLE, PASEO_AGENT_ID).
 // Returns { agent } (the agent ID to bind, or null for none) or { reason }.
@@ -52,7 +52,7 @@ export function resolveTarget(gh, config, n) {
   }
   const issue = issueNo === n && !item.pull_request ? item : gh.json("api", `repos/{owner}/{repo}/issues/${issueNo}`);
   if (!issue) throw new Error(`#${issueNo} was not found`);
-  return { issue: { number: issueNo, state: issue.state, labels: names(issue) }, pr: pr ? { ...pr, labels: names(pr) } : null };
+  return { issue: { number: issueNo, state: issue.state, labels: labelNames(issue) }, pr: pr ? { ...pr, labels: labelNames(pr) } : null };
 }
 
 // What the engine will do, from the facts (the same decisions as work.mjs `handback`).

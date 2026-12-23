@@ -3,6 +3,8 @@
 // what waits on the maintainer (decisions, pending permission requests, PRs without a verdict, PRs to approve), runs,
 // recent relayed instructions (relays), capacity and providers (with the usage Paseo reported, usage.json, and the quota gate admission applies). Files only:
 // no GitHub call, no Paseo connection, so the board can ask often.
+import { shortSha } from "../../../shared/helpers.mjs";
+import { labelNames } from "../../../shared/queue-order.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { activeSession, isEngineAgent, readSession } from "../supervisor-session.mjs";
 import { pausedWork } from "../config/runtime.mjs";
@@ -48,7 +50,6 @@ export const PANEL_RUNS = 50;
 export const EXPIRED_SHOWN_MS = 10 * 60_000;
 // The roles the Capacity line always shows; others only while one runs.
 const CAPACITY_ROLES = ["implementer", "verifier", "reviewer"];
-const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.name));
 
 // The title of the issue or PR a run works on (from the snapshot; null without one). An implementer works on the issue,
 // other roles on the PR.
@@ -325,7 +326,7 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
   const bindingByIssue = new Map(bindings.map((b) => [b.issue, b]));
   const toApprove = (snap?.prs || [])
     .filter((p) => {
-      const labels = names(p);
+      const labels = labelNames(p);
       if (p.isDraft || labels.includes("Working")) return false;
       const issue = issueFromBranch(config.branchPrefix, p.headRefName || "");
       const verdict = p.complete === false
@@ -353,7 +354,7 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
       });
       return placed.readyForReview;
     })
-    .map((p) => ({ pr: p.number, title: p.title ?? null, head: p.headRefOid ? p.headRefOid.slice(0, 7) : null }));
+    .map((p) => ({ pr: p.number, title: p.title ?? null, head: shortSha(p.headRefOid) || null }));
 
   const active = activeByRole(runs);
   const capacity = [...new Set([...CAPACITY_ROLES, ...Object.keys(active)])].map((role) => ({ role, active: active[role] || 0, max: capacityFor(config, role) }));
@@ -593,7 +594,7 @@ function liveReads({ config, dir, state = filesState(dir), store = null, now = D
     const bindingByIssue = new Map(c.bindings().map((b) => [b.issue, b]));
     return (snap?.prs || [])
     .filter((p) => {
-      const labels = names(p);
+      const labels = labelNames(p);
       if (p.isDraft || labels.includes("Working")) return false;
       const issue = issueFromBranch(config.branchPrefix, p.headRefName || "");
       const verdict = p.complete === false
@@ -621,7 +622,7 @@ function liveReads({ config, dir, state = filesState(dir), store = null, now = D
       });
       return placed.readyForReview;
     })
-    .map((p) => ({ pr: p.number, title: p.title ?? null, head: p.headRefOid ? p.headRefOid.slice(0, 7) : null }));
+    .map((p) => ({ pr: p.number, title: p.title ?? null, head: shortSha(p.headRefOid) || null }));
   });
   c.capacity = once(() => {
     const active = activeByRole(c.runs());

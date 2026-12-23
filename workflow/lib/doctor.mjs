@@ -36,6 +36,8 @@ import { confineStale, sharedFolders } from "./engine/confine.mjs";
 import { readSession } from "./supervisor-session.mjs";
 import { hotUpdateNote, preflight, providerCapabilitiesCheck } from "./preflight.mjs";
 import { ignore } from "../../shared/ignore.mjs";
+import { firstLine, shortSha } from "../../shared/helpers.mjs";
+import { labelNames } from "../../shared/queue-order.mjs";
 import { repoSlug, stateDir } from "./state.mjs";
 
 const SETUP = "run the apm-setup skill";
@@ -259,7 +261,7 @@ export function pluginPinCheck(listJson, commit) {
   const revision = plugin?.commit || plugin?.installation?.currentRevision;
   if (!revision) return null;
   const ok = revision.startsWith(commit);
-  return check("plugin.pin", ok, ok ? `the APM plugin is at the CLI's commit ${commit}` : `the APM plugin (the board) is at ${revision.slice(0, 7)}, the CLI at ${commit}`, `paseo plugin update apm --ref ${commit}, then paseo plugin reload apm`, "warn");
+  return check("plugin.pin", ok, ok ? `the APM plugin is at the CLI's commit ${commit}` : `the APM plugin (the board) is at ${shortSha(revision)}, the CLI at ${commit}`, `paseo plugin update apm --ref ${commit}, then paseo plugin reload apm`, "warn");
 }
 
 // GitHub's answers about the App, from the async identity library, in a child process so doctor stays synchronous.
@@ -271,7 +273,7 @@ function defaultAppFacts(slug) {
   } catch (e) {
     ignore("identity facts output is not JSON: report a network error below", e);
   }
-  return { error: "network", detail: (r.error?.message || r.stderr || "no answer from GitHub").trim().split("\n")[0] };
+  return { error: "network", detail: firstLine(r.error?.message || r.stderr || "no answer from GitHub") };
 }
 
 // The modification time of a file in ms, or null when it cannot be read.
@@ -296,7 +298,7 @@ function statMode(f) {
 
 // probe is injectable for tests: { run(cmd, args) -> {ok,out}, which(cmd) -> path|"", exists(path) -> bool, read?(path) -> text|null }.
 // The probe doctor and the preflight use on this machine.
-export const defaultProbe = (cwd = process.cwd()) => ({ run: (c, a) => probeRun(c, a, cwd), which: (c) => probeRun("sh", ["-c", 'command -v "$1"', "_", c]).out.split("\n")[0], exists: fs.existsSync, mtime: statMtime, whichAll: (c) => (spawnSync("sh", ["-c", 'which -a "$1"', "_", c], { encoding: "utf8" }).stdout || "").split("\n") });
+export const defaultProbe = (cwd = process.cwd()) => ({ run: (c, a) => probeRun(c, a, cwd), which: (c) => firstLine(probeRun("sh", ["-c", 'command -v "$1"', "_", c]).out), exists: fs.existsSync, mtime: statMtime, whichAll: (c) => (spawnSync("sh", ["-c", 'which -a "$1"', "_", c], { encoding: "utf8" }).stdout || "").split("\n") });
 
 // runDoctor runs the groups below in this order. Each group returns its check results; a null result is dropped.
 // A failed config load stops doctor after the tool checks and the config check.
@@ -323,7 +325,7 @@ function toolChecks(p, { offline }) {
   const git = p.run("git", ["--version"]);
   add(check("git", git.ok, git.ok ? git.out : "git not found", "install git"));
   const ghv = p.run("gh", ["--version"]);
-  add(check("gh", ghv.ok && atLeast(parseVersion(ghv.out), [2, 48, 0]), ghv.ok ? ghv.out.split("\n")[0] : "gh not found", "install the GitHub CLI 2.48 or newer (https://cli.github.com)"));
+  add(check("gh", ghv.ok && atLeast(parseVersion(ghv.out), [2, 48, 0]), ghv.ok ? firstLine(ghv.out) : "gh not found", "install the GitHub CLI 2.48 or newer (https://cli.github.com)"));
   return results;
 }
 
@@ -366,7 +368,7 @@ function repoChecks(config, p, { offline, root, slug, read, dir, now }) {
   if (!offline) {
     const repo = p.run("gh", ["api", "repos/{owner}/{repo}", "--jq", "[.full_name, (.permissions.push // \"app\")] | @tsv"]);
     const [name, push] = repo.out.split("\t");
-    add(check("repo.access", repo.ok && push !== "false", repo.ok ? `${name}, ${push === "app" ? "App installation" : "write access"}` : repo.out.split("\n")[0] || "cannot read the repository", "check gh auth and that the acting identity can push to the repository"));
+    add(check("repo.access", repo.ok && push !== "false", repo.ok ? `${name}, ${push === "app" ? "App installation" : "write access"}` : firstLine(repo.out) || "cannot read the repository", "check gh auth and that the acting identity can push to the repository"));
     if (repo.ok) {
       const live = p.run("gh", ["api", "repos/{owner}/{repo}/labels?per_page=100", "--paginate", "--slurp"]);
       const drift = live.ok ? labelDrift(JSON.parse(live.out).flat(), config.labels) : ["cannot list labels"];
@@ -399,7 +401,7 @@ function providerChecks(config, p, { root, read, dir, now }) {
     add(r);
     const cmd = resolveProvider(config, name).command[0];
     const cli = p.run(cmd, ["--version"]);
-    add(check(`provider.${name}`, cli.ok, cli.ok ? `${cmd} ${cli.out.split("\n")[0]}` : `${cmd} is not callable`, `install the ${name} CLI or set providers.${name}.command`));
+    add(check(`provider.${name}`, cli.ok, cli.ok ? `${cmd} ${firstLine(cli.out)}` : `${cmd} is not callable`, `install the ${name} CLI or set providers.${name}.command`));
     const legacy = PROVIDERS[name]?.legacySkillsDir?.();
     if (legacy && ["apm-work-issue", "apm-supervisor", "apm-overseer"].some((s) => p.exists(path.join(legacy, s)))) {
       add(check(`skills.${name}.legacy`, false, `old copies in ${legacy} can show up twice`, `delete ${legacy}/apm-* (the current location is ~/.agents/skills)`, "warn"));
@@ -580,7 +582,7 @@ function rulesChecks(config, { root, slug, dir }) {
     add(providerConfineCheck(config, { runs: live, entries: store.runtime() }));
     add(confineStaleCheck(config, { runs: live, supervisor: readSession(dir)?.agent ?? null, root }));
   } catch (e) {
-    add(check("rules.gaps", false, `could not evaluate the rules: ${String(e.message).split("\n")[0]}`, "apm-flow config check", "warn"));
+    add(check("rules.gaps", false, `could not evaluate the rules: ${firstLine(e)}`, "apm-flow config check", "warn"));
   }
   return results;
 }
@@ -603,7 +605,7 @@ function toolingChecks(config, p, { root, read, dir, now }) {
 // the snapshot's `items`) and its native "blocked by" numbers. A failed read leaves that part unknown: no comments, and
 // dependencies from the body only.
 function withBlockedEvidence(p, issue) {
-  const names = (issue.labels || []).map((l) => (typeof l === "string" ? l : l.name));
+  const names = labelNames(issue);
   if (!names.includes("Blocked") || names.includes("Manual")) return issue;
   const out = { ...issue };
   const read = (path) => {
@@ -635,7 +637,7 @@ export function trackerDepthCheck(p) {
     const found = trackerProblems(JSON.parse(issues.out).flat().filter((i) => !i.pull_request));
     return check(id, !found.length, found.length ? found.slice(0, 3).join("; ") : "trackers are at most two levels deep", "file the items under one epic and one split level; no epic inside an epic", "warn");
   } catch (e) {
-    return check(id, true, `not checked: ${String(e.message).split("\n")[0]}`);
+    return check(id, true, `not checked: ${firstLine(e)}`);
   }
 }
 
@@ -652,7 +654,7 @@ export function blockedCheck(config, p, { dir, root, slug, now = Date.now(), sto
     const found = unexplainedBlocked({ config, issues: open, prs: prs.ok ? JSON.parse(prs.out || "[]") : [], dir, store, now });
     return check(id, !found.length, found.length ? `${found.map((i) => `#${i.number}`).join(", ")} Blocked with no record in the engine` : "every Blocked issue has a reason on record", fix, "warn");
   } catch (e) {
-    return check(id, true, `not checked: ${String(e.message).split("\n")[0]}`);
+    return check(id, true, `not checked: ${firstLine(e)}`);
   }
 }
 

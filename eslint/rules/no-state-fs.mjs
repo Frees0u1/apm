@@ -1,5 +1,5 @@
 // The engine state directory is read and written only through the state interface (workflow/lib/engine/state/): the files
-// backend is the one place that builds a path under it. Anywhere else, an fs call (or readJson/writeJson from state.mjs)
+// backend is the one place that builds a path under it. Anywhere else, an fs call (or readJson/writeJson/atomicWrite)
 // whose path argument is built from the state directory is a second reader in the making: take the accessor from the
 // state (`stateOf(dir).doc(name)`, `state.runs`, ...) instead. A path is built from the state directory when it
 //   - is `stateDir(...)` or a `stateDir` binding, or
@@ -8,7 +8,7 @@
 // A generic name such as queue.json or version.json on its own (a worktree or fixture file) does not match.
 // Worktree, outbox (.apm/outbox), .apm/tmp and .git paths do not match. Syntactic: it follows the names, not the values.
 const FS_CALL = /^(readFileSync|writeFileSync|appendFileSync|readdirSync|existsSync|statSync|lstatSync|mkdirSync|rmSync|unlinkSync|renameSync|copyFileSync|openSync|utimesSync|readFile|writeFile|appendFile|readdir|stat|mkdir|rm|unlink|rename|access)$/;
-const STATE_JSON = new Set(["readJson", "writeJson"]);
+const STATE_JSON = new Set(["readJson", "writeJson", "atomicWrite"]);
 const ROOT = /^(dir|stateDir)$/;
 // Names only the state directory has.
 const DISTINCT = new Set(["events.jsonl", "events.1.jsonl", "engine.lease", "quota-rejections.json", "merge-queue.json", "repo-base.json", "blocked-seen.json", "merge-lock.json", "implementers", "agents.md"]);
@@ -52,7 +52,7 @@ export default {
       const c = node.callee;
       const name = c.type === "Identifier" ? c.name : c.type === "MemberExpression" ? c.property.name : null;
       if (!name) return;
-      // `fs.readFileSync(...)`, a named import `readFileSync(...)` and `readJson`/`writeJson`.
+      // `fs.readFileSync(...)`, a named import `readFileSync(...)` and `readJson`/`writeJson`/`atomicWrite`.
       if (!FS_CALL.test(name) && !(c.type === "Identifier" && STATE_JSON.has(name))) return;
       if (node.arguments.some((a) => fromState(a))) context.report({ node, messageId: "stateFs" });
     },

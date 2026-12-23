@@ -11,48 +11,24 @@ import { COMMANDS } from "../workflow/lib/manifest.mjs";
 // exits 75 with the install marker, and the kit is checked after each load, before the command acts.
 const need = (spec) => loadChecked(() => import(spec));
 const lib = (name) => need(`../workflow/lib/${name}.mjs`);
+const { firstLine } = await need("../shared/helpers.mjs");
 const usage = async (cmd) => (await lib("help")).usage(cmd);
 // The config, repository, GitHub and state helpers most commands share, loaded once. ctx, v2ctx and byLogin stay
 // synchronous: the callbacks other modules call take them.
 let kitLoad;
 const kit = () => (kitLoad ??= lib("cli-kit").then((m) => m.loadKit({ option, fail })));
-
 const argv = process.argv.slice(2);
-// Flags and options are looked up only before `--`; everything after it is positional.
-const flagIndex = (name) => {
-  const i = argv.indexOf(name);
-  const end = argv.indexOf("--");
-  return end >= 0 && i > end ? -1 : i;
-};
-// Positional arguments from index `from`, without the `--` separator.
-const positional = (from) => {
-  const a = argv.slice(from);
-  const i = a.indexOf("--");
-  if (i >= 0) a.splice(i, 1);
-  return a;
-};
-const flag = (name) => {
-  const i = flagIndex(name);
-  if (i < 0) return false;
-  argv.splice(i, 1);
-  return true;
-};
-const option = (name, fallback) => {
-  const i = flagIndex(name);
-  if (i < 0) return fallback;
-  const v = argv[i + 1];
-  argv.splice(i, 2);
-  return v;
-};
-// Every value of a repeatable option (`--scan a --scan b`), removed from argv.
-const options = (name) => {
-  const out = [];
-  for (let i = flagIndex(name); i >= 0; i = flagIndex(name)) {
-    out.push(argv[i + 1]);
-    argv.splice(i, 2);
-  }
-  return out;
-};
+// argv is parsed once, at the start of main; these are read-only views over that result and never change argv.
+// Flags and options count only before `--`; everything after it is positional.
+let parsed;
+// Positional arguments from index `from` (0 is the command, 1 the sub-command), without the `--` separator.
+const positional = (from) => parsed.positional.slice(from);
+const arg = (n) => parsed.positional[n];
+const flag = (name) => parsed.flags.has(name);
+// The first value of an option; a repeated option keeps its first value.
+const option = (name, fallback) => parsed.values.get(name)?.[0] ?? fallback;
+// Every value of a repeatable option (`--scan a --scan b`).
+const options = (name) => parsed.values.get(name) ?? [];
 // A usage error: thrown, so every `finally` (a Paseo connection's close) runs; bin/apm-flow.mjs prints it and exits 2.
 const fail = (msg) => {
   throw Object.assign(new Error(msg), { exitCode: 2 });
@@ -83,7 +59,7 @@ async function checkArgs(cmd, args) {
 }
 
 // The engine's own Paseo connection, or the command ends with why there is none.
-const paseoOrFail = async () => (await lib("engine/backends/paseo")).connectEngine().then((p) => (assertKitIntact(), p), (e) => fail(e?.code === "NO_SDK" ? e.message : `could not connect to the Paseo daemon: ${String(e?.message || e).split("\n")[0]}`));
+const paseoOrFail = async () => (await lib("engine/backends/paseo")).connectEngine().then((p) => (assertKitIntact(), p), (e) => fail(e?.code === "NO_SDK" ? e.message : `could not connect to the Paseo daemon: ${firstLine(e?.message || e)}`));
 async function emit(cmd, run) {
   let r;
   try {
@@ -151,7 +127,7 @@ async function setupCommand() {
   const slug = repoSlug(root);
   if (slug.startsWith("local/")) stop("this repository has no GitHub remote", "its origin must be a GitHub repository. Check with: git remote -v. To add one: git remote add origin https://github.com/<owner>/<repo>.git");
   const repo = spawnSync("gh", ["api", `repos/${slug}`, "--jq", ".permissions.push"], { encoding: "utf8" });
-  if (repo.status !== 0) stop(`GitHub does not show ${slug} to ${me}`, `${(repo.stderr || "").trim().split("\n")[0]}\nCheck the remote (git remote -v), or sign in with the account that has access: gh auth login`);
+  if (repo.status !== 0) stop(`GitHub does not show ${slug} to ${me}`, `${firstLine(repo.stderr)}\nCheck the remote (git remote -v), or sign in with the account that has access: gh auth login`);
   if (repo.stdout.trim() !== "true") stop(`${me} cannot push to ${slug}`, "ask an owner of the repository for write access, or sign in with another account: gh auth login");
   ok(`repository ${slug}`);
 
@@ -205,7 +181,7 @@ async function setupCommand() {
 
   // 6b. The Paseo project of the engine's role checkouts; without a daemon the engine makes it on its first run.
   const projects = self(["engine", "project"]);
-  ok("Paseo project for the agents' checkouts", projects.status === 0 ? projects.stdout.trim() : `not made now (${(projects.stderr || projects.stdout).trim().split("\n")[0]}); the engine makes it on its first run`);
+  ok("Paseo project for the agents' checkouts", projects.status === 0 ? projects.stdout.trim() : `not made now (${firstLine(projects.stderr || projects.stdout)}); the engine makes it on its first run`);
 
   // 7. Doctor.
   const results = runDoctor({ cwd: root });
@@ -369,7 +345,8 @@ const readStdin = () => fs.readFileSync(0, "utf8");
 
 async function main() {
   if (COMMANDS.includes(argv[0]) && !["help", "version"].includes(argv[0])) await checkArgs(argv[0], argv.slice(1));
-  const [cmd, sub, ...rest] = argv;
+  parsed = (await lib("cli-args")).parseArgs(argv, (await lib("cli-flags")).FLAGS);
+  const { cmd, sub, rest } = parsed;
   switch (cmd) {
     case undefined:
     case "help":
@@ -384,7 +361,7 @@ async function main() {
       return setupCommand();
 
     case "init": {
-      const [{ repoRoot, EXAMPLE_PATH, CONFIG_PATH, KIT_ROOT, activeProfile, configStore, actor, isTracked, ensureIgnored, loadConfig, repos }, { TEMPLATE: MEMORY_TEMPLATE }, { formatProposal, proposeBaseline }, { default: YAML }] = await Promise.all([kit(), lib("memory"), lib("stack"), need("yaml")]);
+      const [{ repoRoot, EXAMPLE_PATH, CONFIG_PATH, KIT_ROOT, activeProfile, configStore, actor, isTracked, ensureIgnored, loadConfig, repos }, { TEMPLATE: MEMORY_TEMPLATE }, { formatProposal, proposeBaseline }, { atomicWrite }, { default: YAML }] = await Promise.all([kit(), lib("memory"), lib("stack"), lib("atomic-write"), need("yaml")]);
       const root = repoRoot();
       const force = flag("--force");
       const example = path.join(root, EXAMPLE_PATH);
@@ -406,7 +383,7 @@ async function main() {
           else if (!Object.keys(p.checks).length) console.log("No checks to propose.");
           else {
             doc.set("checks", doc.createNode(p.checks));
-            fs.writeFileSync(example, doc.toString());
+            atomicWrite(example, doc.toString());
             console.log(`wrote checks to ${EXAMPLE_PATH}: ${Object.keys(p.checks).join(", ")} (commit it by PR)`);
           }
         }
@@ -414,8 +391,7 @@ async function main() {
           const ciFile = path.join(root, p.ci.path);
           if (fs.existsSync(ciFile) && !force) console.log(`${p.ci.path} exists, kept (use --force to replace)`);
           else {
-            fs.mkdirSync(path.dirname(ciFile), { recursive: true });
-            fs.writeFileSync(ciFile, p.ci.text);
+            atomicWrite(ciFile, p.ci.text);
             console.log(`wrote ${p.ci.path} (commit it by PR)`);
           }
         }
@@ -434,9 +410,8 @@ async function main() {
             fail("Could not read your GitHub login. Pass --maintainer <login>.");
           }
         }
-        fs.mkdirSync(path.dirname(example), { recursive: true });
         const tpl = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
-        fs.writeFileSync(example, tpl.replace("maintainers: [octocat]", `maintainers: [${maintainer}]`));
+        atomicWrite(example, tpl.replace("maintainers: [octocat]", `maintainers: [${maintainer}]`));
         console.log(`wrote ${EXAMPLE_PATH} (shared: commit it)`);
       }
       if (!legacy && !activeProfile(root)) {
@@ -469,8 +444,7 @@ async function main() {
       }
       const memory = path.join(root, memoryRel);
       if (!fs.existsSync(memory)) {
-        fs.mkdirSync(path.dirname(memory), { recursive: true });
-        fs.writeFileSync(memory, MEMORY_TEMPLATE);
+        atomicWrite(memory, MEMORY_TEMPLATE);
         console.log(`wrote ${memoryRel} (empty; the apm-setup skill fills it in)`);
       }
       // Local to this checkout: lessons are collected without a PR. A repository that already tracks it keeps that.
@@ -488,7 +462,7 @@ async function main() {
         const json = flag("--json");
         if (sub === "schema") return emit(cmd, () => v2.configSchema());
         if (sub === "check") return emit(cmd, () => v2.configCheck(store, { json, primary, load: () => loadConfig(root) }));
-        return emit(cmd, () => (sub === "get" ? v2.configGet : v2.configExplain)(store, argv[2], { json, primary }));
+        return emit(cmd, () => (sub === "get" ? v2.configGet : v2.configExplain)(store, arg(2), { json, primary }));
       }
       if (sub && !sub.startsWith("-")) fail(await usage(cmd));
       const view = flag("--view");
@@ -583,11 +557,11 @@ async function main() {
         const { store, root } = v2ctx();
         if (sub === "ls" || sub === "list") return emit(cmd, () => v2.grantsList(store, { json: flag("--json") }));
         const by = byLogin(root);
-        if (sub === "revoke") return emit(cmd, () => v2.grantRevoke(store, argv[2], { by }));
+        if (sub === "revoke") return emit(cmd, () => v2.grantRevoke(store, arg(2), { by }));
         return emit(cmd, () => v2.grantAdd(store, { role: option("--role"), pattern: option("--pattern"), reason: option("--reason"), provider: option("--provider"), by, for: option("--for"), until: option("--until") }));
       }
       const example = sub === "init" && flag("--example");
-      const args = sub === "init" ? argv.slice(2) : rest;
+      const args = sub === "init" ? positional(2) : rest;
       const [provider, separator, ...nativeArgs] = args;
       if (sub === "run" && permissionRunHint(provider)) fail(permissionRunHint(provider));
       if (!PERMISSION_PROVIDERS.includes(provider) || !["init", "path", "run"].includes(sub) ||
@@ -608,7 +582,7 @@ async function main() {
       const [{ v2ctx, byLogin, primaryRoot, statePath }, v2, { pinnedTo }] = await Promise.all([kit(), lib("config/commands"), lib("engine/control")]);
       const { store, primary, root } = v2ctx();
       const opts = { json: flag("--json"), force: flag("--force"), from: option("--from"), changes: option("--changes"), drain: flag("--drain"), yes: flag("--yes"), by: byLogin(root), primary, pinned: (dropped) => pinnedTo(statePath(primaryRoot(root)), dropped) };
-      return emit(cmd, () => v2.profileCommand(store, sub, argv.slice(2), opts));
+      return emit(cmd, () => v2.profileCommand(store, sub, positional(2), opts));
     }
 
     case "override": {
@@ -617,8 +591,8 @@ async function main() {
       const json = flag("--json");
       const opts = { ...timing(), reason: option("--reason"), by: byLogin(root) };
       if (sub === "ls" || sub === "list") return emit(cmd, () => v2.runtimeList(store, { json, kind: "override" }));
-      if (sub === "rm") return emit(cmd, () => v2.runtimeRemove(store, argv[2], { kind: "override", by: opts.by }));
-      const [key, value] = sub === "add" ? argv.slice(2) : argv.slice(1);
+      if (sub === "rm") return emit(cmd, () => v2.runtimeRemove(store, arg(2), { kind: "override", by: opts.by }));
+      const [key, value] = sub === "add" ? positional(2) : positional(1);
       return emit(cmd, () => v2.overrideAdd(store, key, value, opts));
     }
 
@@ -674,7 +648,7 @@ async function main() {
         try {
           quotaTargets.push(...overQuotaTargets(ctx().config, readUsage(dir)), ...heldQuotaTargets(dir, store));
         } catch (e) {
-          console.error(`warning: quota auto-resume not armed: ${String(e.message).split("\n")[0]}`);
+          console.error(`warning: quota auto-resume not armed: ${firstLine(e)}`);
         }
       }
       const scopedTargets = provider ? quotaTargets.filter((t) => t === provider || t.startsWith(`${provider}:`)) : quotaTargets;
@@ -719,7 +693,7 @@ async function main() {
       const [{ v2ctx, byLogin }, v2] = await Promise.all([kit(), lib("config/commands")]);
       const { store, root } = v2ctx();
       const opts = { ...timing(), reason: option("--reason"), by: byLogin(root) };
-      return emit(cmd, () => (cmd === "defer" ? v2.defer(store, argv[1], opts) : v2.undefer(store, argv[1], opts)));
+      return emit(cmd, () => (cmd === "defer" ? v2.defer(store, arg(1), opts) : v2.undefer(store, arg(1), opts)));
     }
 
     case "rules": {
@@ -728,7 +702,7 @@ async function main() {
       const json = flag("--json");
       const opts = { ...timing(), scope: option("--scope"), reason: option("--reason"), by: byLogin(root) };
       if (sub === "ls" || sub === "list") return emit(cmd, () => v2.runtimeList(store, { json, kind: "rule" }));
-      if (sub === "rm" || sub === "done") return emit(cmd, () => v2.runtimeRemove(store, argv[2], { kind: "rule", by: opts.by }));
+      if (sub === "rm" || sub === "done") return emit(cmd, () => v2.runtimeRemove(store, arg(2), { kind: "rule", by: opts.by }));
       if (sub === "add") return emit(cmd, () => v2.ruleAdd(store, positional(2).join(" "), opts));
       return fail(await usage(cmd));
     }
@@ -737,9 +711,9 @@ async function main() {
       const [{ v2ctx, byLogin }, v2] = await Promise.all([kit(), lib("config/commands")]);
       const { store, root } = v2ctx();
       if (sub === "prune") return emit(cmd, () => ({ out: `${store.pruneRuntime().length} expired entr(ies) and ${store.pruneGrants().length} expired grant(s) dropped` }));
-      if (sub === "rm") return emit(cmd, () => v2.runtimeRemove(store, argv[2], { by: byLogin(root) }));
+      if (sub === "rm") return emit(cmd, () => v2.runtimeRemove(store, arg(2), { by: byLogin(root) }));
       if (sub === "allow") return emit(cmd, () => v2.unattendedAllow(store, { ...timing(), run: option("--run"), role: option("--role"), reason: option("--reason"), by: byLogin(root) }));
-      if (sub === "extend") return emit(cmd, () => v2.runtimeExtend(store, argv[2], { ...timing(), by: byLogin(root) }));
+      if (sub === "extend") return emit(cmd, () => v2.runtimeExtend(store, arg(2),{ ...timing(), by: byLogin(root) }));
       if (sub && sub !== "ls" && sub !== "list" && !sub.startsWith("-")) fail(await usage(cmd));
       const json = flag("--json");
       const all = flag("--all");
@@ -833,7 +807,7 @@ async function main() {
         ignore("not inside a repository: doctor runs without registering one", e);
       }
       const results = runDoctor({ offline: flag("--offline") });
-      console.log(argv.includes("--json") ? JSON.stringify({ ok: !failures(results).length, version: skills.VERSION, checks: results }, null, 2) : formatDoctor(results));
+      console.log(flag("--json") ? JSON.stringify({ ok: !failures(results).length, version: skills.VERSION, checks: results }, null, 2) : formatDoctor(results));
       return process.exit(failures(results).length ? 1 : 0);
     }
 
@@ -923,7 +897,7 @@ async function main() {
       const usageLine = `start <${START_ROLES.join("|")}> <n> [--issue <n>] [--pr <n>] [--phase <p>] [--provider <p>] [--model <m>] [--effort <level>] [--force] [--json]`;
       try {
         const fromAgent = Boolean(process.env.PASEO_AGENT_ID);
-        // option() takes the flag out of argv, so each is read once, before the agent-session check.
+        // Read before the agent-session check.
         const provider = option("--provider", null), model = option("--model", null), force = flag("--force");
         if (fromAgent) {
           if (force) fail("--force is maintainer-only and cannot be used from an agent session");
@@ -1012,13 +986,13 @@ async function main() {
       const { store, root } = v2ctx();
       if (sub === "ls" || sub === "list") return emit(cmd, () => v2.runtimeList(store, { json: flag("--json"), kind: "hold" }));
       const by = byLogin(root);
-      if (sub === "release") return emit(cmd, () => v2.unhold(store, argv[2], { by }));
+      if (sub === "release") return emit(cmd, () => v2.unhold(store, arg(2), { by }));
       return emit(cmd, () => v2.hold(store, sub, { ...timing(), reason: option("--reason"), by }));
     }
     case "work": {
       const [{ v2ctx, byLogin, ctx, stateDir, primaryRoot, repoRoot, configStore }, { handbackCli }, { workCommand }, { cliEngine }, { paseoBackend }, ident] = await Promise.all([kit(), lib("engine/handback-check"), lib("engine/work"), lib("engine/cli"), lib("engine/backends/paseo"), lib("identity")]);
       const { store, root } = v2ctx();
-      return sub === "handback" ? process.exit(await handbackCli({ target: argv[2], flag, option, fail, ctx, dirOf: (config) => stateDir(primaryRoot(config.root)), env: process.env, login: () => ident.resolveGhLogin({ cwd: repoRoot() }), connectPaseo: paseoOrFail, print: console.log, errPrint: console.error, makeEngine: (paseo, config, gh, dir) => cliEngine(config, gh, dir, { store: configStore(config.root), refresh: false, backend: paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) }) })) : emit(cmd, () => workCommand(store, stateDir(primaryRoot(root)), { sub, issue: argv[2], by: byLogin(root), reason: option("--reason"), waitFor: option("--wait-for") }));
+      return sub === "handback" ? process.exit(await handbackCli({ target: arg(2), flag, option, fail, ctx, dirOf: (config) => stateDir(primaryRoot(config.root)), env: process.env, login: () => ident.resolveGhLogin({ cwd: repoRoot() }), connectPaseo: paseoOrFail, print: console.log, errPrint: console.error, makeEngine: (paseo, config, gh, dir) => cliEngine(config, gh, dir, { store: configStore(config.root), refresh: false, backend: paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) }) })) : emit(cmd, () => workCommand(store, stateDir(primaryRoot(root)), { sub, issue: arg(2), by: byLogin(root), reason: option("--reason"), waitFor: option("--wait-for") }));
     }
     case "verdict": {
       const [{ ctx }, { describeVerdict, sweepVerdicts, syncVerdict }] = await Promise.all([kit(), lib("verdict")]);
@@ -1142,7 +1116,7 @@ async function main() {
             readGh = await botGh(config);
             readIdentity = "app";
           } catch (e) {
-            console.error(`warning: could not mint GitHub App token for engine reads (${String(e?.message || e).split("\n")[0]}); falling back to user gh`);
+            console.error(`warning: could not mint GitHub App token for engine reads (${firstLine(e)}); falling back to user gh`);
           }
         }
         const dir = stateDir(primaryRoot(config.root));
@@ -1185,7 +1159,7 @@ async function main() {
           throw e;
         }
       }
-      if (sub === "handoff" && (flagIndex("--issue") >= 0 || flagIndex("--from") >= 0)) return console.log(await (await lib("engine/cli")).runHandoffCli({ issue: option("--issue", null), from: option("--from", null), to: option("--to", null), yes: flag("--yes"), json: flag("--json"), runId: positional(2)[0], engine: { dir, config: loadConfig(repoRoot()), store: configStore(repoRoot()), now: () => Date.now() }, by: (await kit()).byLogin(repoRoot()), fail }));
+      if (sub === "handoff" && (parsed.values.has("--issue") || parsed.values.has("--from"))) return console.log(await (await lib("engine/cli")).runHandoffCli({ issue: option("--issue", null), from: option("--from", null), to: option("--to", null), yes: flag("--yes"), json: flag("--json"), runId: positional(2)[0], engine: { dir, config: loadConfig(repoRoot()), store: configStore(repoRoot()), now: () => Date.now() }, by: (await kit()).byLogin(repoRoot()), fail }));
       if (sub === "cancel" || sub === "permission" || sub === "handoff") {
         // Both act on the run's agent, over the engine's own Paseo connection.
         const [{ byLogin }, { runEngineActionCli }] = await Promise.all([kit(), lib("engine/cli")]);
@@ -1450,11 +1424,11 @@ async function main() {
       const { config } = ctx();
       const slug = repoSlug(config.root);
       const kind = option("--format", schedule.platformKind());
-      const named = argv.slice(2);
+      const named = positional(2);
       const jobs = sub === "print" ? named.slice(0, 1) : named.length ? named : config.schedule.jobs;
       if (!jobs.length || jobs.some((j) => !SCHEDULE_JOBS.includes(j))) fail(`jobs: ${SCHEDULE_JOBS.join(", ")}`);
       const bin = fs.realpathSync(process.argv[1]);
-      const tools = ["git", "gh", "node", ...providerNames(config).map((p) => (config.providers[p]?.command || [p])[0])];
+      const tools = ["git", "gh", "node", "paseo", ...providerNames(config).map((p) => (config.providers[p]?.command || [p])[0])];
       const spec = (job) => ({
         name: schedule.unitName(slug, job),
         program: [process.execPath, bin, ...schedule.JOBS[job]],
@@ -1540,7 +1514,7 @@ async function main() {
     }
 
     case "memory": {
-      const [{ repoRoot, loadRepoConfig, memoryFile, isTracked, ctx }, { addEntry, checkMemory, collectProposals, verifierProposals }] = await Promise.all([kit(), lib("memory")]);
+      const [{ repoRoot, loadRepoConfig, memoryFile, isTracked, ctx }, { addEntry, checkMemory, collectProposals, verifierProposals }, { atomicWrite }] = await Promise.all([kit(), lib("memory"), lib("atomic-write")]);
       const root = repoRoot();
       const rel = loadRepoConfig(root).verifierMemory;
       // In a linked worktree a git-ignored memory is the primary checkout's file.
@@ -1558,7 +1532,7 @@ async function main() {
         if (!/^\d+$/.test(n || "")) fail("memory collect --pr <n>|--issue <n>");
         const { config, gh } = ctx();
         const { text: next, added } = collectProposals(text, verifierProposals(gh.issueItems(Number(n)), config));
-        if (added.length) fs.writeFileSync(file, next);
+        if (added.length) atomicWrite(file, next);
         console.log(added.length ? `added ${added.length} to ${rel}${isTracked(root, rel) ? "; land it in a PR" : ""}` : "nothing new to add");
         return process.exit(checkMemory(next).length ? 1 : 0);
       }
@@ -1567,7 +1541,7 @@ async function main() {
       const entry = positional(2).join(" ");
       const out = addEntry(text, section, entry);
       if (!out.added) return console.log("An equivalent entry exists; nothing added.");
-      fs.writeFileSync(file, out.text);
+      atomicWrite(file, out.text);
       const problems = checkMemory(out.text);
       console.log(`added to ${rel}${problems.length ? `\nnow over the limit, prune it: ${problems.join("; ")}` : ""}`);
       return process.exit(problems.length ? 1 : 0);

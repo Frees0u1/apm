@@ -15,6 +15,7 @@
 // and the `apm-flow decide` line to answer it. It is sent while the agent is idle (a busy agent gets it on a later
 // tick), and each open decision is sent once to each agent: one briefed to an agent that is gone goes to its
 // replacement. The answer is applied by the engine's route step (tick.mjs).
+import { firstLine } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { decide, normalize } from "../broker.mjs";
 import { apmFlowCommand, prepare } from "../broker-classify.mjs";
@@ -335,8 +336,8 @@ export async function brokerSupervisor(engine, found, backend) {
   const agentId = found.handle.agentId;
   const lock = readSession(engine.dir);
   const initialSeen = lock?.permissions?.agentId === agentId ? { ...lock.permissions.seen } : {};
-  // With no listed request, every pending one is gone (answered in Paseo itself, or its turn was cancelled).
-  if (!requests.length && !Object.values(initialSeen).includes("pending")) return found.view.pendingPermissions ?? 0;
+  // With no listed request, every seen one is gone (answered, in Paseo itself or here, or its turn was cancelled).
+  if (!requests.length && !Object.keys(initialSeen).length) return found.view.pendingPermissions ?? 0;
   // The provider the agent runs on (after a fallback it is not the configured one); unknown reads its requests by every adapter's tool names.
   const running = lock?.agent?.agentId === agentId ? lock.agent.provider ?? null : null;
   const provider = running || engine.config.supervisor?.provider || supervisorChoice(engine.config).provider;
@@ -350,6 +351,8 @@ export async function brokerSupervisor(engine, found, backend) {
     handle: found.handle,
     askWhere: { root: engine.config?.root },
     initial: { permissions: initialSeen, asks: null },
+    // Pending or decided: an id the agent no longer lists is gone for good (Paseo does not list an answered request again).
+    goneHeld: true,
     alwaysMerge: true,
     keepSupervisorOnAsk: false,
     logAgainBeforeSend: true,
@@ -401,7 +404,7 @@ export async function answerSupervisorPermission(engine, requestId, answer, { by
     try {
       await backend.respondToPermission({ kind: backend.kind, agentId: perms.agentId }, requestId, response);
     } catch (e) {
-      const message = String(e?.message || e).split("\n")[0];
+      const message = firstLine(e);
       editSession(engine.dir, (cur) => {
         if (!cur?.permissions?.asks?.[requestId]) return cur;
         return { ...cur, permissions: { ...cur.permissions, asks: { ...cur.permissions.asks, [requestId]: { ...cur.permissions.asks[requestId], deliveryError: { message, at: new Date(engine.now()).toISOString() } } } } };
@@ -754,7 +757,7 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
   // Records a failed try on its own brief. Returns false when the session lock is busy: nothing is recorded, so the
   // caller waits and the next tick retries the same try with the backoff unchanged.
   const failQueued = (entry, error) => {
-    const message = String(error?.message ?? error).split("\n")[0];
+    const message = firstLine(error);
     const attempts = (entry.attempts ?? 0) + 1;
     const at = new Date(now).toISOString();
     if (attempts >= BRIEF_RETRY_MAX) {

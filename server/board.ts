@@ -1,4 +1,7 @@
 import { latestVerifierVerdict, type Snapshot } from "./notices.ts";
+import { ignore } from "../shared/ignore.mjs";
+import { sameName } from "../shared/helpers.mjs";
+import { labelNames } from "../shared/queue-order.mjs";
 import { blockedLabel, breakdownOf, epicItemNumbers, epicOf, EPIC_LABEL, MANUAL_LABEL, markerRegex, moveRefusal, STALE_DESIGN, STALE_HEAD, unblockTarget, DEFAULT_WORKFLOW, type Issue, type IssuePreview, type Pr, type Repo, type RepoWorkflow, type Workflow } from "../shared/contracts.ts";
 import { MANUAL_LABEL_DEF } from "../shared/config-schema.mjs";
 import { BLOCKED_STATE, requestChangesPayload, requestChangesRefusal, acceptRefusal, blockerOf, bodyExcerpt, changesRequested, designMayWait, designSinceOf, type Check, checksOf, REVIEW_STATE, labelEdits, mergeRepos, orderQueueColumns, parseRepos, placePr, type PrDetail, prLinkedIssues, WORKING_STATE, renderTemplate, result, cardVerdict, trustedLogins, verdictComment } from "./logic.ts";
@@ -31,7 +34,7 @@ const toIssue = (repo: string, config: Workflow, i: RawIssue): Issue => {
   return {
     repo, number: i.number, title: i.title, url: i.url, state, updatedAt: i.updatedAt, blocker: null, context: null, unblockTo: null, breakdown: null, epic: null, agents: [],
     // The stage chip of a PendingDesign card says "Design" (client Screen.tsx): a mode label of that name would repeat it.
-    chips: issueChips(i.labels.map((l) => l.name), type, config.labels, state?.toLowerCase() === "pendingdesign" ? "Design" : null),
+    chips: issueChips(labelNames(i), type, config.labels, state?.toLowerCase() === "pendingdesign" ? "Design" : null),
     manual: i.labels.some((l) => l.name === MANUAL_LABEL),
   };
 };
@@ -46,7 +49,7 @@ const configErrors = (workflows: PromiseSettledResult<RepoWorkflow>[]) =>
 // in the configured spelling). A repository that is not configured is not read: the answer covers none.
 async function scopeRepos(repo?: string): Promise<string[]> {
   const all = await reposOf();
-  return repo === undefined ? all : all.filter((r) => r.toLowerCase() === repo.toLowerCase());
+  return repo === undefined ? all : all.filter((r) => sameName(r, repo));
 }
 
 export async function listIssues(repo?: string, fresh = false) {
@@ -189,7 +192,7 @@ export async function replyBlocked(repo: string, number: number, body: string, u
   await checkRepo(repo);
   const config = (await repoWorkflow(repo)).workflow;
   const blocked = blockedLabel(config);
-  const have = (await ghJson<{ labels: Label[] }>(["issue", "view", String(number), "-R", repo, "--json", "labels"])).labels.map((l) => l.name);
+  const have = labelNames(await ghJson<{ labels: Label[] }>(["issue", "view", String(number), "-R", repo, "--json", "labels"]));
   if (!blocked || !have.includes(blocked)) throw new Error(`#${number} is not blocked any more, so the reply was not sent. Refresh the board.`);
   const to = unblock ? unblockTarget(config) : null;
   if (unblock && !to) throw new Error(`No state to unblock to. Set board.unblockTo in ${repo}'s .github/apm.yml.`);
@@ -209,7 +212,7 @@ export async function moveIssue(repo: string, number: number, to: string, note?:
   const { stateLabels } = config;
   if (!stateLabels.includes(to)) throw new Error(`"${to}" is not a state in ${repo}'s workflow.`);
   const view = () => ghIssues<RawIssue>(["issue", "view", String(number), "-R", repo]);
-  const have = (await view()).labels.map((l) => l.name);
+  const have = labelNames(await view());
   // Checked on the fresh labels, so a board that is behind cannot skip a step of the state machine.
   const refusal = moveRefusal(stateLabels, have, to);
   if (refusal) throw new Error(refusal);
@@ -302,17 +305,17 @@ async function repoPrs(repo: string, config: Workflow, me: string, live = false)
     ? snap
       ? snap.issues.filter((i) => i.labels.some((l) => l.name === blockedState)).map((i) => i.number)
       : await ghJson<{ number: number }[]>(["issue", "list", "-R", repo, "--state", "open", "--label", blockedState, "--limit", "100", "--json", "number"])
-        .then((l) => l.map((i) => i.number)).catch(() => [])
+        .then((l) => l.map((i) => i.number)).catch((e) => { ignore("blocked-issue list unavailable; no issue counts as blocked", e); return []; })
     : []);
   const manualIssues = new Set<number>(snap
     ? snap.issues.filter((i) => i.labels.some((l) => l.name === MANUAL_LABEL)).map((i) => i.number)
     : await ghJson<{ number: number }[]>(["issue", "list", "-R", repo, "--state", "open", "--label", MANUAL_LABEL, "--limit", "100", "--json", "number"])
-      .then((l) => l.map((i) => i.number)).catch(() => []));
+      .then((l) => l.map((i) => i.number)).catch((e) => { ignore("manual-issue list unavailable; no issue counts as manual", e); return []; }));
   const marker = markerRegex(config.blocked.markerPattern);
   const engine = engineRecordsOf(repo);
   const details = detailLoader(repo);
   return Promise.all(raw.map(async (p): Promise<Pr> => {
-    const mine = p.author.login.toLowerCase() === me.toLowerCase();
+    const mine = sameName(p.author.login, me);
     const issues = prLinkedIssues(repo, p.headRefName ?? "", mine || trusted(p.author.login) ? p.body ?? "" : "", branchPrefix);
     const blockingIssue = issues.find((n) => blockedIssues.has(n));
     const isBlocked = !!blockedState && (p.labels.some((l) => l.name === blockedState) || blockingIssue !== undefined);
@@ -320,13 +323,13 @@ async function repoPrs(repo: string, config: Workflow, me: string, live = false)
     // Columns read the kit's PendingReview/PendingDesign labels; a workflow without PendingReview is placed as unlabeled.
     const states = stateLabels.includes(REVIEW_STATE) ? stateLabels.filter((s) => p.labels.some((l) => l.name === s)) : [];
     if (isBlocked && !states.includes(BLOCKED_STATE)) states.push(BLOCKED_STATE);
-    const shown = cardVerdict(config.labels, p.labels.map((l) => l.name));
+    const shown = cardVerdict(config.labels, labelNames(p));
     const sp = snapPrs?.get(p.number);
     const implIssue = issues.find((n) => engine.bindings.has(n)) ?? issues[0];
     const binding = implIssue !== undefined ? engine.bindings.get(implIssue) : undefined;
     const isManual = p.labels.some((l) => l.name === MANUAL_LABEL) || issues.some((n) => manualIssues.has(n));
     const checks = checksOf(p.statusCheckRollup);
-    const designWaits = designMayWait({ isDraft: p.isDraft, blocked: isBlocked, labels: p.labels.map((l) => l.name), pr: p.number, issues, runs: engine.runs, queued: engine.queued, binding });
+    const designWaits = designMayWait({ isDraft: p.isDraft, blocked: isBlocked, labels: labelNames(p), pr: p.number, issues, runs: engine.runs, queued: engine.queued, binding });
     // Register what this card may read before any await, so the first read sends one request for every card.
     if (!sp?.complete && ((mine && !!selfApprove && !p.isDraft) || designWaits)) details.want(p.number);
     if (blockingIssue !== undefined && !snapIssues?.get(blockingIssue)?.complete) details.want(blockingIssue);
@@ -365,7 +368,7 @@ async function repoPrs(repo: string, config: Workflow, me: string, live = false)
       ? designSinceOf(sp?.complete
         ? sp.comments.map((c) => ({ body: c.body, createdAt: c.at, login: c.login }))
         : await (async () => (await details.get(p.number)) ?? await ghJson<{ comments: { body: string; createdAt: string; author?: { login: string } | null }[] }>(["pr", "view", String(p.number), "-R", repo, "--json", "comments"]))()
-          .then((v) => v.comments.map((c) => ({ ...c, login: c.author?.login }))).catch(() => []),
+          .then((v) => v.comments.map((c) => ({ ...c, login: c.author?.login }))).catch((e) => { ignore("PR comments unavailable; the design date falls back to no comments", e); return []; }),
       (login) => trusted(login))
       : null;
     // The Needed text comes from the blocking issue's newest blocker comment. A PR labeled Blocked whose issue is not
@@ -376,7 +379,7 @@ async function repoPrs(repo: string, config: Workflow, me: string, live = false)
       : si?.complete
         ? (blockerOf(si.items.map((c) => ({ body: c.body })), marker)?.body ?? null)
         : await (async () => (await details.get(reasonOf)) ?? await ghJson<{ comments: { body: string }[] }>(["issue", "view", String(reasonOf), "-R", repo, "--json", "comments"]))()
-          .then((v) => blockerOf(v.comments, marker)?.body ?? null).catch(() => null);
+          .then((v) => blockerOf(v.comments, marker)?.body ?? null).catch((e) => { ignore("blocker comments unavailable; the card shows no Needed text", e); return null; });
     return {
       repo, number: p.number, title: p.title, url: p.url, author: p.author.login, column,
       draft: p.isDraft, changes: changesRequested(p.reviews, me), verdict: shown, blocker,
@@ -412,7 +415,7 @@ export async function selfApprovePr(repo: string, number: number, headSha: strin
     ghJson<{ head: { sha: string }; user: { login: string }; state: string }>(["api", `repos/${repo}/pulls/${number}`]),
     whoami(),
   ]);
-  if (pr.user.login.toLowerCase() !== me.toLowerCase()) throw new Error("Only your own pull requests are approved with a comment.");
+  if (!sameName(pr.user.login, me)) throw new Error("Only your own pull requests are approved with a comment.");
   if (pr.state.toLowerCase() !== "open") throw new Error(`#${number} is no longer open.`);
   if (pr.head.sha !== headSha) throw new Error(STALE_HEAD);
   await gh(["pr", "comment", String(number), "-R", repo, "--body-file", "-"], selfApprove);
@@ -426,7 +429,7 @@ export async function approvePr(repo: string, number: number, headSha: string): 
     ghJson<{ head: { sha: string }; user: { login: string } }>(["api", `repos/${repo}/pulls/${number}`]),
     whoami(),
   ]);
-  if (pr.user.login.toLowerCase() === me.toLowerCase()) throw new Error("You can't approve your own pull request.");
+  if (sameName(pr.user.login, me)) throw new Error("You can't approve your own pull request.");
   const head = pr.head.sha;
   if (head !== headSha) throw new Error(STALE_HEAD);
   await gh(["api", "-X", "POST", `repos/${repo}/pulls/${number}/reviews`, "--input", "-"], JSON.stringify({ commit_id: head, event: "APPROVE" }));
@@ -458,7 +461,7 @@ export async function acceptDesign(repo: string, number: number, headSha: string
   type View = { headRefOid: string; isDraft: boolean; state: string; labels: Label[]; comments: { body: string }[] };
   const view = () => ghJson<View>(["pr", "view", String(number), "-R", repo, "--json", "headRefOid,isDraft,state,labels,comments"]);
   const pr = await view();
-  const refused = acceptRefusal({ ...pr, number, labels: pr.labels.map((l) => l.name) }, headSha);
+  const refused = acceptRefusal({ ...pr, number, labels: labelNames(pr) }, headSha);
   if (refused) throw new Error(refused);
   if (pr.isDraft) {
     await gh(["pr", "ready", String(number), "-R", repo]);
@@ -473,7 +476,7 @@ export async function acceptDesign(repo: string, number: number, headSha: string
   }
   // An accepted design is implemented next (states.md: PendingDesign -> Working), so it leaves To review now rather
   // than showing as a code review while still labeled PendingDesign or PendingReview.
-  const edits = stateLabels.includes(WORKING_STATE) ? labelEdits(stateLabels, pr.labels.map((l) => l.name), WORKING_STATE) : [];
+  const edits = stateLabels.includes(WORKING_STATE) ? labelEdits(stateLabels, labelNames(pr), WORKING_STATE) : [];
   if (edits.length) {
     const move = () => gh(["pr", "edit", String(number), "-R", repo, ...edits]);
     try {
@@ -507,7 +510,7 @@ export async function summarize(repo: string, number: number) {
     stats: `+${d.additions} −${d.deletions} · ${d.changedFiles} ${d.changedFiles === 1 ? "file" : "files"}`,
     checks: d.statusCheckRollup.map((c) => `${c.name ?? c.context ?? "check"}: ${result(c).toLowerCase()}`),
     files: d.files.map((f) => f.path),
-    verdict: verdictComment(d.comments, d.headRefOid, d.labels.map((l) => l.name), re, trustedLogins([me, ...maintainers.map((m) => (m === "@owner" ? owner : m))], appSlug)),
+    verdict: verdictComment(d.comments, d.headRefOid, labelNames(d), re, trustedLogins([me, ...maintainers.map((m) => (m === "@owner" ? owner : m))], appSlug)),
     body: d.body.slice(0, 1500),
   };
 }
@@ -530,7 +533,7 @@ export async function setManual(repo: string, kind: "issue" | "pr", number: numb
     }
   };
   const removeLabel = async (itemKind: "issue" | "pr", n: number) => {
-    const have = (await ghJson<{ labels: Label[] }>([itemKind, "view", String(n), "-R", repo, "--json", "labels"])).labels.map((l) => l.name);
+    const have = labelNames(await ghJson<{ labels: Label[] }>([itemKind, "view", String(n), "-R", repo, "--json", "labels"]));
     if (have.includes(MANUAL_LABEL)) await gh([itemKind, "edit", String(n), "-R", repo, "--remove-label", MANUAL_LABEL]);
   };
   if (kind === "issue") {

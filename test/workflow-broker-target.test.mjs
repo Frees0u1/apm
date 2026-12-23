@@ -318,12 +318,12 @@ const bindingCases = [
     },
   },
   {
-    name: "gone covers pending only (not queued) and permission.resolved carries issue",
+    name: "gone covers every unlisted id, pending or decided (#1710); permission.resolved only for pending, with issue",
     async run(env) {
       makeBinding(env, {
         issue: 53,
         agentId: "ag-53",
-        permissions: { "q-p": "pending", "q-q": "queued" },
+        permissions: { "q-p": "pending", "q-q": "queued", "q-a": "approve" },
         asks: { "q-p": { subject: "curl x", at: new Date(T0).toISOString() } },
       });
       env.agents.set("ag-53", { status: "idle", archived: false, requests: [], pendingPermissions: 0 });
@@ -331,7 +331,8 @@ const bindingCases = [
       await reconcileBoundSessions(env.engine, "paseo", env.backend, new Set(), { now: env.now() });
       const b = implementers.readBinding(env.state, 53);
       assert.equal(b.permissions["q-p"], undefined);
-      assert.equal(b.permissions["q-q"], "queued");
+      assert.equal(b.permissions["q-q"], undefined);
+      assert.equal(b.permissions["q-a"], undefined);
       const resolved = env.events().filter((e) => e.kind === "permission.resolved");
       assert.equal(resolved.length, 1);
       assert.equal(resolved[0].request, "q-p");
@@ -460,11 +461,11 @@ const supervisorCases = [
   {
     name: "seen map keyed by agentId, again event only when response goes out with no waitMs/resolution, no stale-approval or permission.resolved, no supervisor key on asks",
     async run(env) {
-      // Seed session for sup-a with pending q-pend, pending q-gone, approve q-stale, and supervisor key on ask
+      // Seed session for sup-a with pending q-pend, pending q-gone, decided q-done, approve q-stale, and supervisor key on ask
       editSession(env.dir, () => ({
         permissions: {
           agentId: "sup-a",
-          seen: { "q-pend": "pending", "q-gone": "pending", "q-stale": "approve" },
+          seen: { "q-pend": "pending", "q-gone": "pending", "q-done": "deny", "q-stale": "approve" },
           asks: {
             "q-pend": { subject: "curl x", at: new Date(T0).toISOString(), deliveryError: { message: "err" }, supervisor: { note: "drop" } },
             "q-gone": { subject: "curl y", at: new Date(T0).toISOString() },
@@ -478,6 +479,8 @@ const supervisorCases = [
       assert.equal(env.events().filter((e) => e.kind === "permission").length, 0);
       assert.equal(env.events().filter((e) => e.kind === "permission.resolved").length, 0);
       assert.equal(readSession(env.dir).permissions.seen["q-gone"], undefined);
+      // A decided id the agent no longer lists is gone too.
+      assert.equal(readSession(env.dir).permissions.seen["q-done"], undefined);
       assert.equal(readSession(env.dir).permissions.seen["q-stale"], "approve");
 
       // Pass 2: q-pend now gets a response (grant added) -> again event written with NO waitMs and NO resolution

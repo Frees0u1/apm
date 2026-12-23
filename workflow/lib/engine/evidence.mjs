@@ -2,6 +2,7 @@
 // an empty session) from a task failure before deciding: how long after its message the turn ended, the start of its
 // last message, and the backend's error. Recorded on the run (delivery.evidence, the last 3 turns) whenever a turn ends
 // without a report, and quoted in the stall's reason.
+import { firstLine } from "../../../shared/helpers.mjs";
 import { formatDenials } from "../denial-shape.mjs";
 
 const MAX_TEXT = 300;
@@ -15,7 +16,7 @@ export function turnEvidence(r, turn, now) {
     at: new Date(now).toISOString(),
     seconds: Number.isFinite(from) ? Math.max(0, Math.round((to - from) / 1000)) : null,
     text: text || null,
-    error: r.delivery?.backendError ? String(r.delivery.backendError).split("\n")[0].slice(0, MAX_TEXT) : null,
+    error: r.delivery?.backendError ? firstLine(r.delivery.backendError).slice(0, MAX_TEXT) : null,
   };
 }
 

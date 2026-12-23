@@ -1,9 +1,11 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, Markdown, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useConfirm } from "./useConfirm";
 import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Animated, RefreshControl, Text, View, type ScrollView as NativeScrollView } from "react-native";
 import { acceptDesign, approvePr, requestChangesPr, keyOf, prSummary, selfApprovePr, STALE_DESIGN, STALE_HEAD, toggleManual, type Pr } from "../shared/contracts";
+import { sameName } from "../shared/helpers.mjs";
 import { APPLIED_TTL_MS, applied, prActKey, type PrAct } from "./applied";
 import { clearActErrors, isStale, usePrAct } from "./usePrAct";
 import { reduced, springTo, useAnimatedValue, useEnter } from "./motion";
@@ -90,7 +92,7 @@ export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent
   const sections = reviewSections(prs, engines, panelQueues);
   const reviewCount = sections.find((s) => s.key === "waits")?.items.length ?? 0;
   const open = (pr: Pr) => setSel({ key: keyOf(pr), snapshot: pr });
-  const prOf = (repo: string, n: number) => prs.find((x) => x.number === n && x.repo.toLowerCase() === repo.toLowerCase());
+  const prOf = (repo: string, n: number) => prs.find((x) => x.number === n && sameName(x.repo, repo));
   const needs = useContext(OpenNeedsContext);
   const scroller = useRef<NativeScrollView | null>(null);
   const needsY = useRef(0);
@@ -309,6 +311,24 @@ function ReviewRowBody({ pr, onOpen, openAgent }: { pr: ReviewPr; onOpen(): void
   );
 }
 
+// What each action says once it is done, when it fails and while it runs; `own` comments the repository's approve text.
+const ACT_DONE: Record<PrAct["kind"], (n: number, selfApprove: string) => string> = {
+  accept: (n) => `Accepted #${n}, now ready for review`,
+  own: (n, selfApprove) => `Commented ${selfApprove} on #${n}`,
+  approve: (n) => `Approved #${n}`,
+  // A revise shows its result in the footer, never as a toast.
+  revise: (n) => `Approved #${n}`,
+};
+const ACT_VERB: Record<PrAct["kind"], string> = { accept: "accept", own: "comment on", approve: "approve", revise: "approve" };
+const ACT_PENDING: Record<PrAct["kind"], string> = { accept: "Accepting…", own: "Commenting…", approve: "Approving…", revise: "Sending…" };
+// A refusal for an old head: an accepted design needs its own words.
+const staleMessage = (kind: PrAct["kind"]) => kind === "accept" ? STALE_DESIGN : STALE_HEAD;
+function confirmLabel(confirm: ReturnType<typeof approvalConfirmation>, verb: string): ReactNode {
+  if (confirm.warning) return confirm.confirmLabel;
+  const sha = <Text style={{ fontFamily: MONO }}>{confirm.comment ?? confirm.sha7}</Text>;
+  return <>{confirm.comment ? "Comment" : verb} {sha}</>;
+}
+
 // The review sheet holds the one action, in two steps and pinned to the head commit: Approve on a code review, or
 // Accept on a design review (marks the draft Ready for review). On your own PRs (GitHub forbids self-approval)
 // Approve posts the repository's approve comment instead. Hooks stay out here, in the component that renders the Sheet.
@@ -340,7 +360,9 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
   const handBack = useHandBack({ onFallback: () => manualMut.mutate(false) });
   const own = pr.mine;
   const design = pr.draft;
-  const [confirmSha, setConfirmSha] = useState<string | null>(null);
+  // The head commit the first press pinned (the armed id): the confirming press approves that commit, not a newer head.
+  const pin = useConfirm(null);
+  const confirmSha = pin.armed;
   // The Revise message box: open while writing; `text` is what Send submits.
   const [writing, setWriting] = useState(false);
   const [text, setText] = useState("");
@@ -364,8 +386,7 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
     // A revise keeps its sheet open and shows the sent message and a refusal in the footer instead.
     onSuccess: (_, { kind }) => {
       if (kind === "revise") { setText(""); return; } // the text stays until it is sent: a refused Send reopens the box with it
-      const text =kind === "accept" ? `Accepted #${pr.number}, now ready for review` : kind === "own" ? `Commented ${selfApprove} on #${pr.number}` : `Approved #${pr.number}`;
-      toast.show(text, { variant: "success" });
+      toast.show(ACT_DONE[kind](pr.number, selfApprove), { variant: "success" });
     },
     onError: (e, { kind }, id) => {
       applied.drop(id);
@@ -373,11 +394,11 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
         if (isStale(e)) void qc.invalidateQueries({ queryKey: ["apm", "summary", pr.repo, pr.number] });
         return;
       }
-      toast.error(`Couldn't ${kind === "accept" ? "accept" : kind === "own" ? "comment on" : "approve"} #${pr.number}. ${isStale(e) ? (kind === "accept" ? STALE_DESIGN : STALE_HEAD) : msg(e)} Open it in To review to retry.`);
+      toast.error(`Couldn't ${ACT_VERB[kind]} #${pr.number}. ${isStale(e) ? staleMessage(kind) : msg(e)} Open it in To review to retry.`);
       if (isStale(e)) void qc.invalidateQueries({ queryKey: ["apm", "summary", pr.repo, pr.number] });
     },
     // The refetch brings the server's view; the list keeps showing the action until that view has caught up.
-    onSettled: () => { setConfirmSha(null); void qc.invalidateQueries({ queryKey: ["apm", "prs"] }); },
+    onSettled: () => { pin.clear(); void qc.invalidateQueries({ queryKey: ["apm", "prs"] }); },
   });
   // The failed action's error is read from the mutation cache, not from `mut`: the card moves columns while the action
   // is pending and remounts when it is rolled back, and a fresh useMutation there knows nothing of it. Only the newest
@@ -390,11 +411,9 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
   const canAct = (canActOn(pr) || pending) && listed;
   const confirming = canAct && confirmSha !== null;
   const confirm = approvalConfirmation(pr, activeSha);
-  useEffect(() => {
-    if (!confirming || confirm.warning || pending) return;
-    const t = setTimeout(() => setConfirmSha(null), 5000);
-    return () => clearTimeout(t);
-  }, [confirming, confirm.warning, pending]);
+  // A plain confirmation falls back after 5 s; a warning one, and one whose action runs, stays armed.
+  const { setMs } = pin;
+  useEffect(() => { setMs(confirming && !confirm.warning && !pending ? 5000 : null); }, [setMs, confirming, confirm.warning, pending]);
   const stale = failed && isStale(failed.error);
   // The message of the newest Revise, shown once in the footer while it is sent and after (not on a refusal: the error shows).
   // The message box shows only where Revise is offered: a PR that left To review while it was open closes it.
@@ -422,7 +441,7 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
   // and retrying never need a scroll.
   const footer = (
     <>
-      {failed ? <InlineError text={stale ? (failed.variables.kind === "accept" ? STALE_DESIGN : STALE_HEAD) : msg(failed.error)} onRetry={canRetryAct(!!stale, listed) ? () => { mut.mutate(failed.variables); if (failed.variables.kind !== "revise") onClose(); } : undefined} /> : null}
+      {failed ? <InlineError text={stale ? staleMessage(failed.variables.kind) : msg(failed.error)} onRetry={canRetryAct(!!stale, listed) ? () => { mut.mutate(failed.variables); if (failed.variables.kind !== "revise") onClose(); } : undefined} /> : null}
       {sent ? <Text accessibilityLabel="Sent message" style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{sent}</Text> : null}
       {boxOpen ? <Multiline label="Message" hideLabel autoFocus initial={text} onChange={setText} /> : null}
       {notice.mounted && confirm.warning ? (
@@ -458,7 +477,7 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
                 onPress={() => { setWriting(false); mut.mutate({ kind: "revise", headSha: sha, body: text.trim() }); }} />
             </>
           ) : null}
-          {boxOpen || pending || !confirming ? null : <Btn kind="quiet" label="Cancel" a11y={design ? "Cancel accepting" : "Cancel approval"} onPress={() => setConfirmSha(null)} />}
+          {boxOpen || pending || !confirming ? null : <Btn kind="quiet" label="Cancel" a11y={design ? "Cancel accepting" : "Cancel approval"} onPress={pin.clear} />}
           {canAct && !pending && !confirming && !writing && !own ? (
             <Btn kind="secondary" icon="MessageSquare" label="Revise" a11y={`Request changes on PR #${pr.number}`}
               onPress={() => { clearActErrors(qc, actKey); setWriting(true); }} />
@@ -466,18 +485,21 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
           {canAct && !boxOpen ? (
             <Btn kind={confirming || pending ? confirm.confirmKind : own ? "primary" : "secondary"} icon={confirming || pending ? undefined : "Check"} disabled={pending} shrink
               a11y={confirming ? confirm.confirmA11y : design ? `Accept design PR #${pr.number}` : `Approve PR #${pr.number}`}
-              label={pending ? { accept: "Accepting…", own: "Commenting…", approve: "Approving…", revise: "Sending…" }[last!.variables!.kind]
-                : confirming ? (confirm.warning ? confirm.confirmLabel
-                  : confirm.comment ? <>Comment <Text style={{ fontFamily: MONO }}>{confirm.comment}</Text></>
-                  : <>{verb} <Text style={{ fontFamily: MONO }}>{confirm.sha7}</Text></>)
-                : verb}
-              onPress={() => { if (confirmSha !== null) { mut.mutate({ kind: confirm.actionKind, headSha: confirmSha }); onClose(); } else { clearActErrors(qc, actKey); setConfirmSha(sha); } }} />
+              label={pending ? ACT_PENDING[last!.variables!.kind] : confirming ? confirmLabel(confirm, verb) : verb}
+              onPress={() => { if (confirmSha !== null) { mut.mutate({ kind: confirm.actionKind, headSha: confirmSha }); onClose(); } else { clearActErrors(qc, actKey); pin.press(sha); } }} />
           ) : null}
         </View>
         ) : null}
       </View>
     </>
   );
+
+  // The summary, its error with a retry, or a skeleton while it loads.
+  const summaryArea = (): ReactNode => {
+    if (sum.data) return <Summary pr={pr} data={sum.data} agents={<PrAgents data={agents.data} />} />;
+    if (sum.error) return <InlineError text="Couldn't load summary" onRetry={() => void sum.refetch()} />;
+    return <View style={{ gap: space[2] }}><Skeleton h={56} /><Skeleton h={56} /></View>;
+  };
 
   return (
     <Sheet title={`${pr.title} ${refOf(pr, multi)}`} open onOpenChange={(o) => { if (!o) onClose(); }} contentContainerStyle={{ gap: space[4] }} footer={footer}>
@@ -509,9 +531,7 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
           </View>
         ))}
       </View>
-      {sum.data ? <Summary pr={pr} data={sum.data} agents={<PrAgents data={agents.data} />} />
-        : sum.error ? <InlineError text="Couldn't load summary" onRetry={() => void sum.refetch()} />
-        : <View style={{ gap: space[2] }}><Skeleton h={56} /><Skeleton h={56} /></View>}
+      {summaryArea()}
     </>
     </Sheet>
   );

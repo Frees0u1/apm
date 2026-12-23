@@ -6,6 +6,7 @@
 // read starts no git process and never answers from a stale copy. Nothing here exits the process except
 // the kit check, which runs before each request.
 import readline from "node:readline";
+import { firstLine } from "../../../shared/helpers.mjs";
 import { configStore, loadConfig, primaryRoot } from "../config.mjs";
 import { configView } from "../config/commands.mjs";
 import { assertKitIntact } from "../kit-intact.mjs";
@@ -86,7 +87,7 @@ export function handleRequest(line, { root, deps = {} }) {
     if (req.op !== "runs" && Object.keys(args).length) throw bad(`${req.op}: unknown arg ${Object.keys(args).join(", ")}`);
     return { id, ok: true, json: OPS[req.op](args, { d, root }) };
   } catch (e) {
-    return { id, ok: false, error: String(e?.message || e).split("\n")[0] };
+    return { id, ok: false, error: firstLine(e) };
   }
 }
 

@@ -7,8 +7,14 @@ import { isNativeQuestion } from "../broker.mjs";
 import { engineState } from "./state/index.mjs";
 import { enqueue } from "./signals.mjs";
 
-const findGone = (perms, ids, goneStates) =>
-  Object.keys(perms || {}).filter((id) => goneStates.includes(perms[id]) && !ids.has(id));
+// The ids in `perms` the agent no longer lists. With `goneHeld`, every such id that still holds the value this pass
+// started from (another pass may have decided it after the list was read); else only those in `goneStates`.
+const goneFinder = (target, ids) => {
+  const start = target.initial?.permissions || {};
+  const goneStates = target.goneStates ?? ["pending"];
+  const isGone = target.goneHeld ? (perms, id) => perms[id] === start[id] : (perms, id) => goneStates.includes(perms[id]);
+  return (perms) => Object.keys(perms || {}).filter((id) => !ids.has(id) && isGone(perms, id));
+};
 const hasChanges = (state) => Object.keys(state.decided).length > 0 || Object.keys(state.backfill).length > 0;
 
 function enqueueSignal(engine, target, q, d, at) {
@@ -28,7 +34,8 @@ function mergeAsk(nextAsk, prevAsk, keepSupervisor) {
   };
 }
 
-function applyMerge(state, { curPerms, curAsks, listed, ids, goneStates, keepSupervisor }) {
+// `findGone` is null without a request list (a backend that only counts them): then nothing is known to be gone.
+function applyMerge(state, { curPerms, curAsks, findGone, keepSupervisor }) {
   const permissions = { ...(curPerms || {}) };
   const asks = { ...(curAsks || {}) };
   for (const [id, v] of Object.entries(state.decided)) {
@@ -47,7 +54,7 @@ function applyMerge(state, { curPerms, curAsks, listed, ids, goneStates, keepSup
       ...(asks[id]?.deliveryError ? { deliveryError: asks[id].deliveryError } : {}),
     };
   }
-  const goneIds = listed ? findGone(permissions, ids, goneStates) : [];
+  const goneIds = findGone ? findGone(permissions) : [];
   for (const id of goneIds) {
     delete permissions[id];
     delete asks[id];
@@ -131,17 +138,16 @@ async function brokerOne(ctx, q) {
 // - read(): the current record { permissions, asks, raw? }, read again for each request;
 //   merge(apply): runs apply(curPerms, curAsks) -> { permissions, asks, goneIds } inside the record's lock.
 // - handle, decide(q, { again }), decideFirst(q, at)?, buildAsk(q, d, existing, where, at), askWhere, signal { key, text, ref }.
-// - Hooks with defaults: skip(q, cur, prior) -> "skip" | "left" | null, staleApprovals(q), goneStates (["pending"]),
+// - Hooks with defaults: skip(q, cur, prior) -> "skip" | "left" | null, staleApprovals(q), goneStates (["pending"]), goneHeld,
 //   onAgainDecided(q, d, cur) -> true when it took the request, onAgainSent(q, d, at), logAgainBeforeSend,
 //   enqueueOnFirstPending (true), onGone(ids, at), alwaysMerge, keepSupervisorOnAsk (true), now, result(left, listed).
 // Returns how many listed requests are still open (the target's result() can change that).
 export async function brokerTarget(engine, target, agent, backend) {
   const listed = Array.isArray(agent?.requests) ? agent.requests.filter((q) => q?.id) : null;
-  const ids = new Set((listed ?? []).map((q) => q.id));
-  const goneStates = target.goneStates ?? ["pending"];
   // Without a request list (a backend that only counts them) nothing is known to be gone. A pending request the agent
   // no longer lists was answered in Paseo itself, or its turn was cancelled.
-  const gone = listed ? findGone(target.initial?.permissions, ids, goneStates) : [];
+  const findGone = listed ? goneFinder(target, new Set(listed.map((q) => q.id))) : null;
+  const gone = findGone ? findGone(target.initial?.permissions) : [];
   const now = target.now ?? (() => engine.now());
   const state = { decided: {}, asked: {}, backfill: {}, staleApprovals: new Set() };
   const ctx = { engine, target, backend, state, now };
@@ -150,7 +156,7 @@ export async function brokerTarget(engine, target, agent, backend) {
   if (gone.length) target.onGone?.(gone, now());
   if (target.alwaysMerge || gone.length || hasChanges(state)) {
     const keepSupervisor = target.keepSupervisorOnAsk !== false;
-    target.merge((curPerms, curAsks) => applyMerge(state, { curPerms, curAsks, listed, ids, goneStates, keepSupervisor }));
+    target.merge((curPerms, curAsks) => applyMerge(state, { curPerms, curAsks, findGone, keepSupervisor }));
   }
   if (target.result) return target.result(left, listed);
   return listed?.length ? left : agent?.pendingPermissions ?? 0;

@@ -5,14 +5,17 @@
 // message), and every write refuses until the file is fixed (ConfigStore.readRuntime).
 import path from "node:path";
 import { repoSlug } from "../state.mjs";
+import { labelNames } from "../../../shared/queue-order.mjs";
 import { ConfigStore } from "./store.mjs";
+import { MemoMap } from "../memo-map.mjs";
 
 export const storeFor = (root, opts = {}) => new ConfigStore({ root, slug: repoSlug(root), ...opts });
 
-const warned = new Set();
+// Bounded: a message the cap dropped can warn one more time.
+const warned = new MemoMap(256);
 export function warnOnce(message, write = (m) => process.stderr.write(m)) {
   if (warned.has(message)) return;
-  warned.add(message);
+  warned.set(message, true);
   write(`apm-flow: warning: ${message}\n`);
 }
 
@@ -32,7 +35,6 @@ export const dispatchPause = (root, { warn, ...opts } = {}) => safe(() => storeF
 export const conditionMet = (until, labels = []) =>
   Boolean(until && typeof until === "object" && until.labelled && labels.some((l) => path.matchesGlob(String(l).replace(/\//g, "∕"), until.labelled.replace(/\//g, "∕"))));
 
-const labelNames = (issue) => (issue?.labels || []).map((l) => (typeof l === "string" ? l : l?.name)).filter(Boolean);
 
 // Issue numbers deferred in the runtime layer. With issues (from GitHub), a deferral whose label condition is met no
 // longer counts, so stale deferrals clear themselves.

@@ -8,11 +8,11 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { ESLint } from "eslint";
-import { ignore } from "../shared/ignore.mjs";
-import { MAX_LINES, MAX_LINES_PINS } from "../eslint.config.mjs";
-import { countLines } from "../eslint/rules/max-lines.mjs";
+import { ignore } from "../../shared/ignore.mjs";
+import { MAX_LINES, MAX_LINES_PINS } from "../../eslint.config.mjs";
+import { countLines } from "../../eslint/rules/max-lines.mjs";
 
-const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const eslint = new ESLint({ cwd: repo });
 
 async function messages(code, filePath) {
@@ -318,7 +318,7 @@ test("apm/no-provider-branch is silent on a non-provider literal and a single pr
   assert.deepEqual(branch(await messages('export const f = (t) => "other" in t;\n', file)), []);
 });
 
-// The function-size rules (test/lint-quality-rules.test.mjs) landed with the sites that were over their limits recorded.
+// The function-size rules (test/scans/lint-quality-rules.test.mjs) landed with the sites that were over their limits recorded.
 const SIZE_RULES = new Set(["complexity", "max-depth", "no-nested-ternary", "max-params"]);
 const recordedRules = () =>
   new Set(Object.values(JSON.parse(fs.readFileSync(path.join(repo, "eslint-suppressions.json"), "utf8"))).flatMap((r) => Object.keys(r)));
@@ -366,6 +366,7 @@ const STATE_FS_BAD = {
   "stateDir binding": 'import fs from "node:fs";\nexport const f = (stateDir) => fs.existsSync(stateDir);\n',
   "state file name": 'import fs from "node:fs";\nexport const f = (d) => fs.readFileSync(path.join(d, "quota-rejections.json"), "utf8");\n',
   "readJson": 'export const f = (stateDir) => readJson(path.join(stateDir, "usage.json"), {});\n',
+  "atomicWrite": 'export const f = (stateDir) => atomicWrite(path.join(stateDir, "usage.json"), "{}");\n',
   "named import": 'import { readFileSync } from "node:fs";\nexport const f = (root) => readFileSync(path.join(stateDir(root), "x"), "utf8");\n',
   "events log under dir": 'import fs from "node:fs";\nexport const f = (d) => fs.readFileSync(path.join(d, "events.jsonl"), "utf8");\n',
   "layout dir under dir": 'import fs from "node:fs";\nexport const f = (dir) => fs.readdirSync(path.join(dir, "runs"));\n',
@@ -394,6 +395,48 @@ test("apm/no-state-fs is silent on worktree, outbox and .git paths and inside th
 
 test("eslint-suppressions.json holds no apm/no-state-fs entry", () => {
   assert.equal(recordedRules().has("apm/no-state-fs"), false);
+});
+
+const directWrite = (ms) => ms.filter((m) => m.ruleId === "apm/no-direct-write");
+const DIRECT_WRITE_SHAPES = {
+  "fs.writeFileSync": 'import fs from "node:fs";\nexport const f = (p, t) => fs.writeFileSync(p, t);\n',
+  "computed fs['writeFileSync']": 'import fs from "node:fs";\nexport const f = (p, t) => fs["writeFileSync"](p, t);\n',
+  "named writeFileSync": 'import { writeFileSync } from "node:fs";\nexport const f = (p, t) => writeFileSync(p, t);\n',
+  "aliased writeFileSync": 'import { writeFileSync as w } from "node:fs";\nexport const f = (p, t) => w(p, t);\n',
+};
+
+test("apm/no-direct-write fires on writeFileSync in workflow/ and bin/", async () => {
+  for (const file of ["workflow/lib/x.mjs", "bin/x.mjs"]) {
+    for (const [name, code] of Object.entries(DIRECT_WRITE_SHAPES)) {
+      const ms = directWrite(await messages(code, file));
+      assert.ok(ms.length >= 1, `${file}: ${name}`);
+      assert.match(ms[0].message, /atomicWrite/);
+    }
+  }
+});
+
+test("apm/no-direct-write is silent in atomic-write.mjs, the allowlist, and outside workflow/ and bin/", async () => {
+  const exempt = [
+    "workflow/lib/atomic-write.mjs",
+    "workflow/lib/mutex.mjs",
+    "workflow/lib/permissions.mjs",
+    "workflow/lib/github.mjs",
+    "workflow/lib/prassets.mjs",
+    "workflow/lib/engine/state/activity.mjs",
+    "workflow/lib/engine/state/files.mjs",
+    "server/x.mjs",
+    "scripts/x.mjs",
+    "test/x.mjs",
+  ];
+  for (const file of exempt) {
+    for (const [name, code] of Object.entries(DIRECT_WRITE_SHAPES)) {
+      assert.deepEqual(directWrite(await messages(code, file)), [], `${file}: ${name}`);
+    }
+  }
+});
+
+test("eslint-suppressions.json holds no apm/no-direct-write entry", () => {
+  assert.doesNotMatch(fs.readFileSync(path.join(repo, "eslint-suppressions.json"), "utf8"), /no-direct-write/);
 });
 
 test("eslint-suppressions.json holds no apm/no-style-literal entry", () => {

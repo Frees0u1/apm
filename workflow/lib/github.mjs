@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { assertPublicText, privateContent } from "../../server/github-privacy.mjs";
 import { checkGhWrite } from "../../server/gh-write-privacy.mjs";
+import { labelNames } from "../../shared/queue-order.mjs";
 
 // Every GitHub call goes through the gh CLI from PATH, run inside the repository so {owner}/{repo} resolve.
 // Identity is whatever gh is signed in as (or GH_TOKEN, e.g. from the app-identity wrappers). `env` replaces the
@@ -74,7 +75,7 @@ export function makeGh(root, { env } = {}) {
   // Leaves exactly `to` (or none) of `states` on issue or PR n; other labels are kept. Adds before removing,
   // so a failure halfway never leaves an open issue without a state.
   const setState = (n, states, to) => {
-    const have = json("api", `repos/{owner}/{repo}/issues/${n}`).labels.map((l) => l.name);
+    const have = labelNames(json("api", `repos/{owner}/{repo}/issues/${n}`));
     if (to && !have.includes(to)) gh("api", "-X", "POST", `repos/{owner}/{repo}/issues/${n}/labels`, "-f", `labels[]=${to}`);
     for (const l of have.filter((l) => states.includes(l) && l !== to)) gh("api", "-X", "DELETE", `repos/{owner}/{repo}/issues/${n}/labels/${encodeURIComponent(l)}`);
   };

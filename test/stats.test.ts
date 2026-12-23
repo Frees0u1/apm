@@ -541,3 +541,21 @@ test("supervisor summary: no checkout, a failed run and a shape the schema refus
   assert.deepEqual(t, { status: "error", message: "apm-flow supervisor summary printed no JSON." });
   await assert.rejects(() => bad.stats.supervisorSummary(bad.api, { repo: "other/repo" }), /not one of the configured/);
 });
+
+test("supervisor summary: one entry per day does not pile up; expired days leave the cache", async () => {
+  const { stats, api, tick } = fake();
+  for (let d = 0; d < 10; d++) {
+    await stats.supervisorSummary(api, { repo: "acme/widgets" });
+    tick(24 * 3_600_000);
+  }
+  assert.equal(stats.cacheSizes().supervisorReads, 1, "each day's read replaces the expired one of the day before");
+});
+
+test("stats server: the title cache is bounded by its size cap", async () => {
+  const runs = Array.from({ length: 1100 }, (_, i) => run({ issue: i + 1 }));
+  const { stats, api } = fake({ run: async () => JSON.stringify({ since: null, runs }) });
+  const r = await stats.agentStats(api, { repo: "acme/widgets", window: "7d", issues: { offset: 0, limit: 1100 } });
+  assert.equal(r.status === "ok" && r.byIssue.rows.length, 1100, "every row is answered");
+  assert.equal(stats.cacheSizes().titles, 1000);
+  assert.ok(r.status === "ok" && r.byIssue.rows.every((x) => x.title === `Issue ${x.issue}`), "titles pushed over the cap are still answered");
+});

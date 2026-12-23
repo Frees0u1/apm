@@ -11,6 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { ignore } from "../shared/ignore.mjs";
+import { sameName } from "../shared/helpers.mjs";
 import { skillsDriftTexts } from "../shared/skills-drift.mjs";
 import { INSTALL_IN_PROGRESS_EXIT, INSTALL_IN_PROGRESS_MARKER } from "../shared/install-marker.mjs";
 import { locateCli, locateEngineCli, moduleDir } from "./stats.ts";
@@ -281,7 +282,7 @@ export function createEngineHost(deps: EngineHostDeps) {
     // one repository inside the window share one broker pass; one arriving during a pass runs another right after.
     // Without a `broker` dependency (or a checkout) it falls back to an early tick.
     brokerNow(repo: string) {
-      const r = [...repos.values()].find((x) => x.repo.toLowerCase() === repo.toLowerCase());
+      const r = [...repos.values()].find((x) => sameName(x.repo, repo));
       if (!r || stopped) return;
       if (!deps.broker || !r.checkout) return this.nudge(repo);
       const b = brokering.get(r.repo) ?? { timer: null, again: false, running: false };
@@ -353,7 +354,7 @@ export async function runCli(checkout: string, args: string[], { cli: given = nu
     try {
       return await run(cli);
     } catch (e) {
-      const fallback = given || env.APM_ENGINE_CLI || !isLoadFailure(e as Record<string, never>) ? null : await bundled().catch(() => null);
+      const fallback = given || env.APM_ENGINE_CLI || !isLoadFailure(e as Record<string, never>) ? null : await bundled().catch((err) => { ignore("bundled engine CLI unavailable; the first load error is thrown", err); return null; });
       if (!fallback || fallback === cli) throw e;
       log(`engine host: apm-flow global copy is being reinstalled; used the bundled copy for \`${args.slice(0, 2).join(" ")}\``);
       return await run(fallback);

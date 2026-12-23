@@ -3,12 +3,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import YAML from "yaml";
+import { atomicWrite } from "./atomic-write.mjs";
 import { DISPATCH_ROLES, EFFORT_LEVELS, MODEL_ROLES, PERMISSION_MODES, STATES, VERDICT_LABELS } from "./protocol.mjs";
 import { gitCommonDir, repoRoot as factsRepoRoot } from "./git-facts.mjs";
 import { repoSlug, statePath } from "./state.mjs";
 import { DEFAULT_DOMAINS } from "./review.mjs";
 import { DEFAULT_CRITICAL_PATHS, KNOWN_PROVIDERS, STALE_KEYS } from "../../shared/config-schema.mjs";
 import { staleStateErrors } from "../../shared/state-rename.mjs";
+import { firstLine } from "../../shared/helpers.mjs";
 import { resolveConfig } from "./config/resolve.mjs";
 import { ConfigStore } from "./config/store.mjs";
 import { upgradeProfiles } from "./config/upgrade.mjs";
@@ -58,7 +60,7 @@ const DEFAULTS = {
   designSkills: { primary: "", secondary: [] },
   docSkills: {},
   selfReview: { enabled: false },
-  schedule: { jobs: [], intervalMinutes: 10 },
+  schedule: { jobs: [], intervalMinutes: 10, reloadStalledPlugin: true },
   review: { providers: [], maxReviewers: 2, domains: DEFAULT_DOMAINS, criticalPaths: DEFAULT_CRITICAL_PATHS },
   approveCommand: "/approve",
   report: { language: "en" },
@@ -93,7 +95,7 @@ export function readYaml(text, name) {
   try {
     raw = YAML.parse(text) ?? {};
   } catch (e) {
-    throw new Error(`${name}: not valid YAML: ${e.message.split("\n")[0]}`);
+    throw new Error(`${name}: not valid YAML: ${firstLine(e)}`);
   }
   if (!isObj(raw)) throw new Error(`${name}: the file must be a mapping`);
   return raw;
@@ -463,7 +465,7 @@ export function ensureIgnored(root, rel) {
   const text = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
   const want = rel.split(path.sep).join("/");
   if (text.split(/\r?\n/).some((l) => [want, `/${want}`].includes(l.trim()))) return false;
-  fs.writeFileSync(file, `${text}${text && !text.endsWith("\n") ? "\n" : ""}/${want}\n`);
+  atomicWrite(file, `${text}${text && !text.endsWith("\n") ? "\n" : ""}/${want}\n`);
   return true;
 }
 

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLatest } from "./useLatest";
 import { AccessibilityInfo, Animated, Easing, Platform, type LayoutChangeEvent, type View } from "react-native";
-import { EXIT_BEZIER, PRESS_SCALE, VIEW_SHIFT, countPops, dropLeaving, settle, enterStart, exitMs, meterShouldAnimate, mergePresence, reduced, slideFrom, spring, staggerDelay, viewDirection, type Entry, type Feel } from "./motion-tokens";
+import { EXIT_BEZIER, PRESS_SCALE, createTravels, VIEW_SHIFT, countPops, dropLeaving, settle, enterStart, exitMs, meterShouldAnimate, mergePresence, reduced, slideFrom, spring, staggerDelay, viewDirection, type Entry, type Feel } from "./motion-tokens";
 
 export * from "./motion-tokens";
 
@@ -147,24 +148,17 @@ export function useCountPop(value: number, reduceMotion = false) {
 
 // Where a card was when a move started, kept by key until the card shows up in its new place (a Move-sheet move, a primary
 // button, a rollback). x and y are window coordinates, missing when the card was off screen; dir is the move's direction.
-type Travel = { dir: number; at: number; x?: number; y?: number };
-const TRAVEL_TTL = 4000;
 const TRAVEL_SHIFT = 24; // px a card slides when it exits or enters in the move's direction
 const cardViews = new Map<string, View>();
-const travels = new Map<string, Travel>();
+const travels = createTravels();
 
 export function recordTravel(key: string, dir: number) {
-  const t: Travel = { dir, at: Date.now() };
-  travels.set(key, t);
+  const t = travels.record(key, dir);
   cardViews.get(key)?.measureInWindow((x, y, w, h) => {
     if (w > 0 && h > 0) { t.x = x; t.y = y; }
   });
 }
-function peekTravel(key: string) {
-  const t = travels.get(key);
-  if (t && Date.now() - t.at > TRAVEL_TTL) { travels.delete(key); return undefined; }
-  return t;
-}
+const peekTravel = (key: string) => travels.peek(key);
 
 // The cards of one list with presence: cards a refresh removes stay (leaving) until `gone(key)`, cards it adds are fresh,
 // and nothing animates on the first load (while `loading`, and for the update that brings the first data). A new `scope` (another column
@@ -192,18 +186,15 @@ export function usePresence<T>(items: T[], keyOf: (t: T) => string, loading: boo
 export function useRowMotion(o: { leaving: boolean; fresh: boolean; reduceMotion: boolean; onGone(): void; onSettled(): void }) {
   const { leaving, fresh, reduceMotion, onGone, onSettled } = o;
   const progress = useAnimatedValue(fresh ? 0 : 1);
-  const latest = useRef({ onGone, onSettled });
-  useEffect(() => {
-    latest.current = { onGone, onSettled };
-  });
+  const latest = useLatest({ onGone, onSettled });
   useEffect(() => {
     if (fresh) latest.current.onSettled();
-  }, [fresh]);
+  }, [fresh, latest]);
   useEffect(() => {
     if (leaving) exitTo(progress, 0, "glide", () => latest.current.onGone());
     else springTo(progress, 1, "glide");
     return () => progress.stopAnimation();
-  }, [leaving, progress]);
+  }, [leaving, progress, latest]);
   const dy = reduced("translate", reduceMotion) ? 0 : 8;
   return useMemo(
     () => ({ opacity: progress, transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [dy, 0] }) }] }),
@@ -213,8 +204,8 @@ export function useRowMotion(o: { leaving: boolean; fresh: boolean; reduceMotion
 
 // Everything one card does: enter (from where it was, or from the move's direction, or a small rise), exit, and slide when
 // the cards around it change places. Put `style` and `onLayout` on an Animated.View, and `ref` on the same view.
-export function useCardMotion(o: { id: string; leaving: boolean; fresh: boolean; order: number; wide: boolean; reduceMotion: boolean; onGone(): void; onSettled(): void; onFly(on: boolean): void }) {
-  const { id, leaving, fresh, order, wide, reduceMotion, onGone, onSettled, onFly } = o;
+export function useCardMotion(o: { id: string; leaving: boolean; fresh: boolean; order: number; wide: boolean; reduceMotion: boolean; onGone(): void; onSettled(): void; onFly(on: boolean): void; layout: string; items: unknown; render: unknown }) {
+  const { id, leaving, fresh, order, wide, reduceMotion, onGone, onSettled, onFly, layout, items, render } = o;
   const opacity = useAnimatedValue(fresh ? 0 : 1);
   const dx = useAnimatedValue(0);
   const dy = useAnimatedValue(0);
@@ -300,14 +291,14 @@ export function useCardMotion(o: { id: string; leaving: boolean; fresh: boolean;
     });
   }, [dy, noTranslate]);
   // Native fires onLayout when a view only moves. react-native-web does not (its ResizeObserver fires on size changes), so
-  // on web the card reads its own offsetTop after every render, and the list renders again whenever a card or the slot
-  // above it comes or goes.
+  // on web the card reads its own offsetTop whenever the list's `layout` token changes: a card or the slot above it comes
+  // or goes, or the items change.
   const onLayout = useCallback((e: LayoutChangeEvent) => { if (!isWeb) slide(e.nativeEvent.layout.y); }, [slide]);
   useLayoutEffect(() => {
     if (!isWeb) return;
     const top = (node.current as unknown as { offsetTop?: number } | null)?.offsetTop;
     if (typeof top === "number") slide(top);
-  });
+  }, [slide, layout, items, render]); // these change when the list may have moved this card (`render` is new on each parent render, so a card above that changes height is covered); on web nothing else reports a move
 
   const style = useMemo(() => ({ opacity, zIndex: flying ? 30 : 0, transform: [{ translateX: dx }, { translateY: dy }] }), [opacity, dx, dy, flying]);
   return { bind: ref, onLayout, style };

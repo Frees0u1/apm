@@ -5,6 +5,7 @@ import { ignore } from "../../shared/ignore.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { atomicWrite } from "./atomic-write.mjs";
 
 export const JOBS = { report: ["report"], audit: ["audit"] };
 
@@ -108,8 +109,7 @@ const run = (cmd, args) => execFileSync(cmd, args, { stdio: "ignore" });
 export function install(kind, spec) {
   const files = unitFiles(kind, spec.name);
   if (kind === "launchd") {
-    fs.mkdirSync(path.dirname(files[0]), { recursive: true });
-    fs.writeFileSync(files[0], renderLaunchd(spec));
+    atomicWrite(files[0], renderLaunchd(spec));
     const domain = `gui/${process.getuid()}`;
     try {
       run("launchctl", ["bootout", domain, files[0]]);
@@ -119,9 +119,8 @@ export function install(kind, spec) {
     run("launchctl", ["bootstrap", domain, files[0]]);
   } else if (kind === "systemd") {
     const { service, timer } = renderSystemd(spec);
-    fs.mkdirSync(path.dirname(files[0]), { recursive: true });
-    fs.writeFileSync(files[0], service);
-    fs.writeFileSync(files[1], timer);
+    atomicWrite(files[0], service);
+    atomicWrite(files[1], timer);
     run("systemctl", ["--user", "daemon-reload"]);
     run("systemctl", ["--user", "enable", "--now", `${spec.name}.timer`]);
   }
