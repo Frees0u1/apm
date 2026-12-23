@@ -95,6 +95,16 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
 
 Paths and process ids are normalized for deterministic output. `test/workflow-engine-trace.test.mjs` asserts determinism and equality against `test/fixtures/engine-trace.jsonl`. Run `npm run trace -- --update` when engine behavior changes intentionally, and `npm run trace -- --ref origin/main [--out <dir>]` to generate `trace.base.jsonl` and `trace.diff` for PR verification on `workflow/lib/engine/**` or `workflow/lib/broker*.mjs`. `--ref` extracts every folder that the engine reads (`TRACE_PATHS` in `scripts/trace/scenarios.mjs`, `skills/` included), so a tree and its ref with the same engine code give the same trace.
 
+### Screenshots
+
+`npm run screenshots` renders the board client in Chrome on fixture data and writes PNG files to `.apm/tmp/shots`. The header of `scripts/screenshots/run.mjs` lists the options. Use `--ref <git ref>` to make Before images from a base commit, with no second checkout:
+
+```sh
+npm run screenshots -- --views agents --ref origin/main --out .apm/tmp/before
+```
+
+`--ref` works for every view. The board views use `client/` and `shared/` of the ref with the harness and fixtures of this checkout. The Agents page (`--views agents` and `--frames agents`) uses `client/`, `shared/` and `scripts/screenshots/` of the ref, so the ref's client gets the fixtures that fit it. A `--states` value that the ref does not know exits with code 1. The default list skips such states and prints one line for them. A ref with no `agents-harness.tsx` exits with code 1.
+
 ### Tab open benchmark
 
 `npm run bench:tabs` measures how long each board tab takes to get the data for its first content. The command runs the board server read path against a real local checkout and its engine state. The read path is `createApm` with the warm worker, `board.ts`, `createStats`, `createDocs` and the line reader. The command does not use Paseo or the client. The script imports nothing from `@getpaseo/plugin`. The server modules that it loads can import that package.
