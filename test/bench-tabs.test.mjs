@@ -7,7 +7,8 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { Missing, openSession } from "../scripts/bench-tabs/harness.ts";
-import { median, renderNotes, renderTable, summarize } from "../scripts/bench-tabs/format.mjs";
+import { median, renderHeader, renderNotes, renderTable, summarize } from "../scripts/bench-tabs/format.mjs";
+import { resolveBenchIdentity } from "../scripts/bench-tabs/identity.mjs";
 import { NOT_TIMED, SHELL, TAB_NAMES, TABS } from "../scripts/bench-tabs/reads.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -136,4 +137,44 @@ test("openSession: one missing method makes only its own read n/a", async () => 
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+const WRAP = "/kit/workflow/identity/bin";
+const never = () => { throw new Error("must not be called"); };
+
+test("resolveBenchIdentity: auto in a human shell runs as the person with no probe", () => {
+  const r = resolveBenchIdentity({ mode: "auto", env: { PATH: "/usr/bin" }, probeLogin: never, repoUsesApp: never, wrapperDir: WRAP });
+  assert.equal(r.identity, "person");
+  assert.equal(r.env.APM_IDENTITY, "human");
+});
+
+test("resolveBenchIdentity: auto in an App session uses the person's login when there is one, else the App", () => {
+  const env = { APM_IDENTITY: "app", PATH: `${WRAP}:/usr/bin`, GH_TOKEN: "bot" };
+  const person = resolveBenchIdentity({ mode: "auto", env, probeLogin: () => "someone", repoUsesApp: never, wrapperDir: WRAP });
+  assert.equal(person.identity, "person");
+  assert.equal(person.env.GH_TOKEN, undefined);
+  const app = resolveBenchIdentity({ mode: "auto", env, probeLogin: () => null, repoUsesApp: never, wrapperDir: WRAP });
+  assert.equal(app.identity, "app");
+  assert.equal(app.env.GH_TOKEN, "bot");
+});
+
+test("resolveBenchIdentity: auto with an agent marker and the wrapper on PATH needs identity: app in the repository", () => {
+  const env = { CLAUDECODE: "1", PATH: `${WRAP}:/usr/bin` };
+  assert.equal(resolveBenchIdentity({ mode: "auto", env, probeLogin: never, repoUsesApp: () => false, wrapperDir: WRAP }).identity, "person");
+  assert.equal(resolveBenchIdentity({ mode: "auto", env, probeLogin: () => null, repoUsesApp: () => true, wrapperDir: WRAP }).identity, "app");
+});
+
+test("resolveBenchIdentity: person and app are explicit and never probe", () => {
+  const person = resolveBenchIdentity({ mode: "person", env: { GH_TOKEN: "bot", GITHUB_TOKEN: "bot" }, probeLogin: never, repoUsesApp: never, wrapperDir: WRAP });
+  assert.deepEqual(person, { identity: "person", env: { APM_IDENTITY: "human" } });
+  const app = resolveBenchIdentity({ mode: "app", env: { PATH: `/a:${WRAP}:/usr/bin` }, probeLogin: never, repoUsesApp: never, wrapperDir: WRAP });
+  assert.equal(app.identity, "app");
+  assert.equal(app.env.APM_IDENTITY, "app");
+  assert.equal(app.env.PATH, `${WRAP}:/a:/usr/bin`);
+});
+
+test("renderHeader names the GitHub identity", () => {
+  const meta = { runs: 5, repo: "o/r", machine: "m", node: "v1", tree: { commit: "0123456789abcdef", version: "1.0.0" }, ref: null };
+  assert.match(renderHeader({ ...meta, identity: "person" })[1], /GitHub identity person;/);
+  assert.match(renderHeader({ ...meta, identity: "app" })[1], /GitHub identity App;/);
 });
