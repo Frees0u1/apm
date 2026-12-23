@@ -1,0 +1,149 @@
+// The maintainer's (or the Autopilot supervisor's) answer to a request the broker left pending, for a live run, a bound
+// implementer or the engine's supervisor (spec: workflow/spec/permissions.md section 4). Each target supplies a plain
+// adapter; the validation, the grant write, the deny message, the suspension queue, the send with its retryable
+// `deliveryError`, the record merge and the `permission.answer` event live here once.
+import { firstLine } from "../../../shared/helpers.mjs";
+import { waitMsOf } from "./asktimeout.mjs";
+import { engineState } from "./state/index.mjs";
+
+const PERMISSION_ANSWERS = ["deny", "once", "always"];
+const invalid = (message) => Object.assign(new Error(message), { code: "INVALID_ANSWER" });
+
+export function isQuestionAsk(ask) {
+  return ask?.kind === "question" || ask?.rule === "question" || Boolean(ask?.question);
+}
+
+// The text a maintainer Deny sends the agent. A request no rule matched (`needs:<capability>`) also names the capability
+// and the grant pattern, and tells the agent to report it instead of sending a similar request.
+// `supervisor` (a reason) names the Autopilot supervisor and its reason instead of the maintainer.
+// A declined filing (`apm-flow request file`) is not a failure: the message gives the maintainer's note and tells the
+// agent to go on with its work. `note`: what the maintainer wrote with the decline.
+export function denialMessage(by, ask, tail, { supervisor = false, reason = null, note = null } = {}) {
+  if (ask?.held === "intake-file") {
+    const who = supervisor ? `The Autopilot supervisor (${by})` : `The maintainer (${by})`;
+    return `${who} declined filing this issue.${note ? ` Note: ${note}` : ""} Continue your work and do not run \`apm-flow request file\` again for this draft.`;
+  }
+  const base = supervisor ? `The Autopilot supervisor (${by}) denied this. Reason: ${reason}. ${tail}` : `The maintainer (${by}) denied this. ${tail}`;
+  const m = /^needs:([\w./+-]{1,120})$/.exec(String(ask?.rule ?? ""));
+  if (!m) return base;
+  // A request of kind `other` (needs:tool) has no grant: the broker never matches one, so no pattern is offered.
+  const grantable = !/^tool(\/|$)/.test(m[1]);
+  const pattern = grantable && typeof ask?.pattern === "string" && ask.pattern ? ` A grant for it would use the pattern \`${ask.pattern}\`.` : "";
+  return `${base} It needed the capability \`${m[1]}\`.${pattern} Name this capability in your report and do not send a similar request.`;
+}
+
+export function validateQuestionAnswers(ask, answers) {
+  if (!answers || typeof answers !== "object" || Array.isArray(answers)) throw invalid("native questions require a structured answers object");
+  const cleaned = {};
+  for (const [k, v] of Object.entries(answers)) {
+    if (typeof k !== "string" || !k.trim()) continue;
+    if (typeof v !== "string" || !v.trim()) continue;
+    cleaned[k] = v.trim();
+  }
+  if (!Object.keys(cleaned).length) throw invalid("native questions require at least one non-empty answer");
+  const questions = ask?.question?.questions ?? [];
+  for (const q of questions) {
+    if (!cleaned[q.question]) throw invalid(`missing answer for question: ${q.question}`);
+  }
+  return cleaned;
+}
+
+export function buildQuestionResponse(ask, answers) {
+  const originalInput = ask?.question?.input && typeof ask.question.input === "object" && !Array.isArray(ask.question.input)
+    ? ask.question.input
+    : {};
+  return { behavior: "allow", updatedInput: { ...originalInput, answers } };
+}
+
+// The answer word, checked before the target is looked up. `resolutionBy` "supervisor" (the Autopilot supervisor) never
+// writes a grant, so only deny and once are accepted from it.
+export function checkAnswer(answer, resolutionBy = "maintainer") {
+  if (!PERMISSION_ANSWERS.includes(answer) && answer !== "answer") throw new Error(`answer is one of ${PERMISSION_ANSWERS.join(", ")}, answer`);
+  if (resolutionBy === "supervisor" && answer !== "deny" && answer !== "once") throw invalid("the supervisor may only answer deny or once, never always or a question");
+}
+
+// The cleaned answers of a question, or null for an ordinary request. A question takes only `answer`; an ordinary
+// request takes only deny, once or always.
+function answersFor(ask, answer, answers) {
+  if (isQuestionAsk(ask)) {
+    if (answer !== "answer") throw invalid("native questions require structured answers, not deny, once, or always");
+    return validateQuestionAnswers(ask, answers);
+  }
+  if (answer === "answer") throw invalid("ordinary permission requests only accept deny, once, or always");
+  return null;
+}
+
+// A patch to the ask of a request that is still pending, or null when it was answered or dropped meanwhile.
+const askPatch = (rec, id, fn) => (rec.permissions?.[id] === "pending" && rec.asks?.[id] ? { asks: { ...rec.asks, [id]: fn(rec.asks[id]) } } : null);
+const patchAsk = (target, id, fn) => target.merge((rec) => askPatch(rec, id, fn));
+
+// The patch that settles a request: its decision recorded, its ask removed.
+function settlePatch(rec, id, value) {
+  const { [id]: _answered, ...asks } = rec.asks || {};
+  return { permissions: { ...(rec.permissions || {}), [id]: value }, asks };
+}
+
+function responseFor(target, ask, a) {
+  if (a.cleaned) return buildQuestionResponse(ask, a.cleaned);
+  if (a.answer !== "deny") return { behavior: "allow" };
+  return { behavior: "deny", message: denialMessage(a.by, ask, target.denyTail, { supervisor: a.resolutionBy === "supervisor", reason: a.reason, note: a.note }) };
+}
+
+// Sends the response. A send that fails keeps the request pending and records `deliveryError { message, at }` on its ask
+// (the board's question card shows it), so the maintainer can answer again. The error is then thrown on.
+async function send(engine, target, id, response, backend) {
+  try {
+    await backend.respondToPermission(target.handle, id, response);
+  } catch (e) {
+    const deliveryError = { message: firstLine(e), at: new Date(engine.now()).toISOString() };
+    patchAsk(target, id, (ask) => ({ ...ask, deliveryError }));
+    throw e;
+  }
+}
+
+// The reason and the grant id an answer records, when it has them.
+const answerTail = (a, grant) => ({ ...(a.reason ? { reason: a.reason } : {}), ...(grant ? { grant: grant.id } : {}) });
+const answersOf = (a) => (a.cleaned ? { answers: a.cleaned } : {});
+
+// Logs the `permission.answer` event and returns the answer's result.
+function recordAnswer(engine, target, a, grant, queued) {
+  const at = engine.now();
+  const timing = target.timed === false ? {} : { waitMs: waitMsOf(target.ask, at), resolution: `${a.resolutionBy}:${a.answer}` };
+  engineState(engine).events.append({ kind: "permission.answer", ...target.event, request: a.id, answer: a.answer, ...answersOf(a), by: a.by, subject: target.ask?.subject ?? null, ...timing, ...(queued ? { queued: true } : {}), ...answerTail(a, grant) }, at);
+  return { ...target.result, request: a.id, answer: a.answer, ...answersOf(a), grant, ...(queued ? { queued: true } : {}) };
+}
+
+// Keeps the answer on the run as its `pendingResume`; nothing is sent until a role slot is free.
+function queueAnswer(engine, target, a, { decision, response, grant }) {
+  target.queue.write({ requestId: a.id, answer: a.answer, decision, response, ...answersOf(a), by: a.by, at: new Date(engine.now()).toISOString(), ...answerTail(a, grant) });
+  return recordAnswer(engine, target, a, grant, true);
+}
+
+// Answers one pending request on `target`, an adapter with:
+// - ask (the request's ask record), handle (the backend handle), merge(fn): runs fn({ permissions, asks, raw }) inside
+//   the record's lock and writes the patch it returns ({ permissions?, asks?, ...extra }; null writes nothing).
+// - event (fields after `kind` in the `permission.answer` event), result (fields before `request` in the result),
+//   denyTail (the last sentence of a deny message), grant(ask, by) (writes the "always" grant, or returns null).
+// - Optional: grantAfterSend (the grant is written after a good send, else before it), intake(answer, draft, shown,
+//   refresh) (a held filing), queue { due(), write(resume) } (a user-wait-suspended run), settleExtra(raw) (more
+//   fields for the settling patch), timed (false: the event has no waitMs and no resolution).
+// opts: { by, backend, answers, reason, note, draft, shown, resolutionBy }.
+export async function answerTarget(engine, target, id, answer, opts) {
+  const { by, backend, answers = null, note = null, draft = null, shown = null, resolutionBy = "maintainer" } = opts;
+  const { ask } = target;
+  const cleaned = answersFor(ask, answer, answers);
+  if (!cleaned) target.intake?.(answer, draft, shown, (fresh) => patchAsk(target, id, (cur) => ({ ...cur, draft: fresh })));
+  // A question has no reason; a script-like command has no pattern (patternFor returns null): "always" is answered once.
+  const reason = cleaned ? null : opts.reason ?? null;
+  const wantsGrant = !cleaned && answer === "always" && ask?.pattern !== null;
+  let grant = wantsGrant && !target.grantAfterSend ? target.grant(ask, by) : null;
+  const a = { id, answer, cleaned, by, reason, note, resolutionBy };
+  const response = responseFor(target, ask, a);
+  const decision = answer === "deny" ? "deny" : "approve";
+  if (target.queue?.due()) return queueAnswer(engine, target, a, { decision, response, grant });
+  await send(engine, target, id, response, backend);
+  if (wantsGrant && target.grantAfterSend) grant = target.grant(ask, by);
+  // Merged inside the record's lock: a broker tick writing other requests meanwhile keeps them, and this answer.
+  target.merge((rec) => ({ ...settlePatch(rec, id, decision), ...target.settleExtra?.(rec.raw) }));
+  return recordAnswer(engine, target, a, grant, false);
+}

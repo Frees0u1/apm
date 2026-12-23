@@ -29,6 +29,9 @@ import { editBinding, listBindings, readBinding } from "./implementers.mjs";
 import { stateFromAgent } from "./backend.mjs";
 import { enqueue, permissionKey } from "./signals.mjs";
 import { brokerTarget } from "./broker-target.mjs";
+import { answerTarget, checkAnswer } from "./answer-target.mjs";
+
+export { buildQuestionResponse, denialMessage, isQuestionAsk, validateQuestionAnswers } from "./answer-target.mjs";
 
 
 const defaultBranches = new Map();
@@ -172,29 +175,6 @@ function extractQuestion(request) {
   return { questions, input };
 }
 
-export function isQuestionAsk(ask) {
-  return ask?.kind === "question" || ask?.rule === "question" || Boolean(ask?.question);
-}
-
-// The text a maintainer Deny sends the agent. A request no rule matched (`needs:<capability>`) also names the capability
-// and the grant pattern, and tells the agent to report it instead of sending a similar request.
-// `supervisor` (a reason) names the Autopilot supervisor and its reason instead of the maintainer.
-// A declined filing (`apm-flow request file`) is not a failure: the message gives the maintainer's note and tells the
-// agent to go on with its work. `note`: what the maintainer wrote with the decline.
-export function denialMessage(by, ask, tail, { supervisor = false, reason = null, note = null } = {}) {
-  if (ask?.held === "intake-file") {
-    const who = supervisor ? `The Autopilot supervisor (${by})` : `The maintainer (${by})`;
-    return `${who} declined filing this issue.${note ? ` Note: ${note}` : ""} Continue your work and do not run \`apm-flow request file\` again for this draft.`;
-  }
-  const base = supervisor ? `The Autopilot supervisor (${by}) denied this. Reason: ${reason}. ${tail}` : `The maintainer (${by}) denied this. ${tail}`;
-  const m = /^needs:([\w./+-]{1,120})$/.exec(String(ask?.rule ?? ""));
-  if (!m) return base;
-  // A request of kind `other` (needs:tool) has no grant: the broker never matches one, so no pattern is offered.
-  const grantable = !/^tool(\/|$)/.test(m[1]);
-  const pattern = grantable && typeof ask?.pattern === "string" && ask.pattern ?` A grant for it would use the pattern \`${ask.pattern}\`.` : "";
-  return `${base} It needed the capability \`${m[1]}\`.${pattern} Name this capability in your report and do not send a similar request.`;
-}
-
 // The draft a held `apm-flow request file` would file, for the card: read from the draft file the command names, in the
 // run's working directory. `root`: the repository the engine runs for (this repository unless --upstream).
 // Also `file` (the draft file the line names) and `noEdit` (why the maintainer cannot edit it, or null).
@@ -289,28 +269,6 @@ export function permissionSignalText(who, q, d) {
   return `${who} asks to run \`${d.subject}\` (${d.rule}); approve once or always`;
 }
 
-export function validateQuestionAnswers(ask, answers) {
-  if (!answers || typeof answers !== "object" || Array.isArray(answers)) {
-    throw Object.assign(new Error("native questions require a structured answers object"), { code: "INVALID_ANSWER" });
-  }
-  const cleaned = {};
-  for (const [k, v] of Object.entries(answers)) {
-    if (typeof k !== "string" || !k.trim()) continue;
-    if (typeof v !== "string" || !v.trim()) continue;
-    cleaned[k] = v.trim();
-  }
-  if (!Object.keys(cleaned).length) {
-    throw Object.assign(new Error("native questions require at least one non-empty answer"), { code: "INVALID_ANSWER" });
-  }
-  const questions = ask?.question?.questions ?? [];
-  for (const q of questions) {
-    if (!cleaned[q.question]) {
-      throw Object.assign(new Error(`missing answer for question: ${q.question}`), { code: "INVALID_ANSWER" });
-    }
-  }
-  return cleaned;
-}
-
 export function parseAnswersOption(answer, raw) {
   if (answer !== "answer") return null;
   if (!raw) throw Object.assign(new Error("engine permission <run|supervisor> <request> answer requires --answers '<json>'"), { code: "INVALID_ANSWER" });
@@ -335,13 +293,6 @@ export function formatPermissionAnswer(res, target) {
   if (res.answer === "answer") return `answered question ${res.request} of ${target}`;
   const grantRole = res.grant ? (res.grant.role ?? "supervisor") : null;
   return `${res.answer === "deny" ? "denied" : "allowed"} request ${res.request} of ${target}${res.grant ? `; grant ${res.grant.id} (${grantRole}: ${res.grant.pattern}) applies under every profile` : ""}`;
-}
-
-export function buildQuestionResponse(ask, answers) {
-  const originalInput = ask?.question?.input && typeof ask.question.input === "object" && !Array.isArray(ask.question.input)
-    ? ask.question.input
-    : {};
-  return { behavior: "allow", updatedInput: { ...originalInput, answers } };
 }
 
 // engine: { dir, config, store?, now() }; target: { run } or { agentId }; request: the Paseo AgentPermissionRequest;
@@ -403,26 +354,20 @@ export function alwaysAllow(engine, target, request, { by, reason = null, patter
   return engine.store.addGrant({ role: r.role, pattern: pattern || patternFor(request, r.provider), by, reason: reason || `always allowed from run ${r.run}` });
 }
 
+// The run patch that queues an answer on a user-wait-suspended run: the request is `queued`, its ask removed, and the
+// answer kept as the run's `pendingResume` until a role slot is free.
+function queuedPatch(cur, requestId, pendingResume) {
+  const { [requestId]: _queued, ...asks } = cur.asks || {};
+  return { permissions: { ...(cur.permissions || {}), [requestId]: "queued" }, asks, userWaitSuspended: { ...(cur.userWaitSuspended || {}), pendingResume } };
+}
+
+// Whether an answer to run record `rec` must wait: the run is suspended on a user wait and no `role` slot is free.
+const mustQueue = (engine, rec, role) => Boolean(rec.userWaitSuspended) && !hasFreeRoleSlot(listRuns(engineState(engine)), role, engine.config);
+
 // Queues a broker re-decision on a user-wait-suspended run when no role slot is free.
 function queueSuspendedResume(engine, r, q, again) {
-  updateRun(engineState(engine), r.run, (cur) => {
-    const { [q.id]: _a, ...asks } = cur.asks || {};
-    return {
-      permissions: { ...(cur.permissions || {}), [q.id]: "queued" },
-      asks,
-      userWaitSuspended: {
-        ...(cur.userWaitSuspended || {}),
-        pendingResume: {
-          requestId: q.id,
-          answer: again.decision === "deny" ? "deny" : "once",
-          decision: again.decision,
-          response: again.response,
-          by: "broker",
-          at: new Date(engine.now()).toISOString(),
-        },
-      },
-    };
-  }, engine.now());
+  const pendingResume = { requestId: q.id, answer: again.decision === "deny" ? "deny" : "once", decision: again.decision, response: again.response, by: "broker", at: new Date(engine.now()).toISOString() };
+  updateRun(engineState(engine), r.run, (cur) => queuedPatch(cur, q.id, pendingResume), engine.now());
 }
 
 // The requests an agent lists for run `r` (backend list()/status() shape: `requests`, Paseo AgentPermissionRequest
@@ -455,7 +400,7 @@ export async function brokerRequests(engine, r, agent, backend) {
     decideFirst: (q) => onPermission(engine, { run: r.run }, q, ctx),
     buildAsk: (q, d, existing, where, at) => buildAskRecord(q, d, r.provider, at, existing, where),
     onAgainDecided: (q, again, cur) => {
-      if (!cur.raw.userWaitSuspended || hasFreeRoleSlot(listRuns(engineState(engine)), r.role, engine.config)) return false;
+      if (!mustQueue(engine, cur.raw, r.role)) return false;
       queueSuspendedResume(engine, r, q, again);
       return true;
     },
@@ -485,11 +430,38 @@ export async function brokerRequests(engine, r, agent, backend) {
   }, agent, backend);
 }
 
-const PERMISSION_ANSWERS = ["deny", "once", "always"];
-
 // Synthetic run id used when surfacing/answering a pending permission on a bound implementer whose run record is missing
 // or non-live: prefers the binding's recorded run id so CLI/board targets match real run ids when present.
 export const bindingRunId = (b) => b?.turn?.run ?? b?.agent?.run ?? `binding:${b.issue}`;
+
+const pendingIds = (permissions) => Object.entries(permissions || {}).filter(([, v]) => v === "pending").map(([id]) => id);
+
+// The pending requests of `runs` (the caller passes the active runs), then those of the bound implementer sessions
+// `bindings` that no run shows: [{ r, run, request, ask }] for a run, [{ b, run, request, ask }] for a binding (`run` is
+// bindingRunId). A binding's request is left out when a run or an earlier binding has the same agent and request; with
+// `byRun`, also when one has the same run id and request. A binding without an agent has no requests here.
+export function pendingAsks(runs, bindings = [], { byRun = false } = {}) {
+  const out = [];
+  const seen = new Set();
+  const keysOf = (agentId, run, request) => [...(agentId ? [`agent:${agentId}:${request}`] : []), ...(byRun ? [`run:${run}:${request}`] : [])];
+  for (const r of runs) {
+    for (const request of pendingIds(r.permissions)) {
+      for (const k of keysOf(r.backend?.agentId, r.run, request)) seen.add(k);
+      out.push({ r, run: r.run, request, ask: r.asks?.[request] ?? null });
+    }
+  }
+  for (const b of bindings || []) {
+    if (!b?.agent?.agentId) continue;
+    const run = bindingRunId(b);
+    for (const request of pendingIds(b.permissions)) {
+      const keys = keysOf(b.agent.agentId, run, request);
+      if (keys.some((k) => seen.has(k))) continue;
+      for (const k of keys) seen.add(k);
+      out.push({ b, run, request, ask: b.asks?.[request] ?? null });
+    }
+  }
+  return out;
+}
 
 export const bindingHandle = (b) => (b?.agent?.agentId
   ? { kind: b.agent.kind, agentId: b.agent.agentId, ...(b.agent.workspaceId ? { workspaceId: b.agent.workspaceId } : {}), ...(b.worktree ? { cwd: b.worktree } : {}) }
@@ -703,165 +675,67 @@ export function notePermission(engine, run, requestId, { by, note }) {
 // `shown`: the draft facts the board showed for a held filing; the answer is refused with DRAFT_CHANGED when the file no longer holds them.
 // `draft`: the maintainer's edit of a held filing ({ title, type, labels, body }); written into the run's draft file
 // before the allow goes out (see applyIntakeAnswer).
-export async function answerPermission(engine, run, requestId, answer, { by, backend, answers = null, reason = null, note = null, draft = null, shown = null, resolutionBy = "maintainer" }) {
-  if (!PERMISSION_ANSWERS.includes(answer) && answer !== "answer") throw new Error(`answer is one of ${PERMISSION_ANSWERS.join(", ")}, answer`);
-  if (resolutionBy === "supervisor" && answer !== "deny" && answer !== "once") {
-    throw Object.assign(new Error("the supervisor may only answer deny or once, never always or a question"), { code: "INVALID_ANSWER" });
-  }
-  const r = readRun(engineState(engine), run);
-  if (r && r.permissions?.[requestId] === "pending") {
-    const ask = r.asks?.[requestId] ?? null;
-    if (isQuestionAsk(ask)) {
-      if (answer !== "answer") {
-        throw Object.assign(new Error("native questions require structured answers, not deny, once, or always"), { code: "INVALID_ANSWER" });
-      }
-      const cleaned = validateQuestionAnswers(ask, answers);
-      const response = buildQuestionResponse(ask, cleaned);
-      const suspended = Boolean(r.userWaitSuspended);
-      if (suspended && !hasFreeRoleSlot(listRuns(engineState(engine)), r.role, engine.config)) {
-        updateRun(engineState(engine), run, (cur) => {
-          const { [requestId]: _answered, ...asks } = cur.asks || {};
-          return {
-            permissions: { ...(cur.permissions || {}), [requestId]: "queued" },
-            asks,
-            userWaitSuspended: {
-              ...(cur.userWaitSuspended || {}),
-              pendingResume: {
-                requestId,
-                answer: "answer",
-                decision: "approve",
-                response,
-                answers: cleaned,
-                by,
-                at: new Date(engine.now()).toISOString(),
-              },
-            },
-          };
-        }, engine.now());
-        engineState(engine).events.append({ kind: "permission.answer", run, request: requestId, answer: "answer", answers: cleaned, by, subject: ask?.subject ?? null, waitMs: waitMsOf(ask, engine.now()), resolution: "maintainer:answer", queued: true }, engine.now());
-        return { run, request: requestId, answer: "answer", answers: cleaned, grant: null, queued: true };
-      }
-      try {
-        await backend.respondToPermission(r.backend, requestId, response);
-      } catch (e) {
-        const message = firstLine(e);
-        updateRun(engineState(engine), run, (cur) => {
-          if (cur.permissions?.[requestId] !== "pending" || !cur.asks?.[requestId]) return {};
-          return { asks: { ...cur.asks, [requestId]: { ...cur.asks[requestId], deliveryError: { message, at: new Date(engine.now()).toISOString() } } } };
-        }, engine.now());
-        throw e;
-      }
-      updateRun(engineState(engine), run, (cur) => {
-        const { [requestId]: _answered, ...asks } = cur.asks || {};
-        return { permissions: { ...(cur.permissions || {}), [requestId]: "approve" }, asks, ...(cur.userWaitSuspended ? { userWaitSuspended: null } : {}) };
-      }, engine.now());
-      engineState(engine).events.append({ kind: "permission.answer", run, request: requestId, answer: "answer", answers: cleaned, by, subject: ask?.subject ?? null, waitMs: waitMsOf(ask, engine.now()), resolution: "maintainer:answer" }, engine.now());
-      return { run, request: requestId, answer: "answer", answers: cleaned, grant: null };
-    }
-    if (answer === "answer") {
-      throw Object.assign(new Error("ordinary permission requests only accept deny, once, or always"), { code: "INVALID_ANSWER" });
-    }
-    applyIntakeAnswer(ask, answer, draft, shown, { cwd: r.cwd ?? null, root: engine.config?.root ?? null }, (fresh) => {
-      updateRun(engineState(engine), run, (cur) => (cur.permissions?.[requestId] === "pending" && cur.asks?.[requestId] ? { asks: { ...cur.asks, [requestId]: { ...cur.asks[requestId], draft: fresh } } } : {}), engine.now());
-    });
-    // A script-like command has no pattern (patternFor returns null): "always" is answered once and no grant is written.
-    const grant = answer === "always" && ask?.pattern !== null ? alwaysAllow(engine, { run }, { id: requestId }, { by, pattern: ask?.pattern ?? null }) : null;
-    const response = answer === "deny" ? { behavior: "deny", message: denialMessage(by, ask, "Say so in your report instead of working around it.", { supervisor: resolutionBy === "supervisor", reason, note }) } : { behavior: "allow" };
-    const decision = answer === "deny" ? "deny" : "approve";
-    const suspended = Boolean(r.userWaitSuspended);
-    if (suspended && !hasFreeRoleSlot(listRuns(engineState(engine)), r.role, engine.config)) {
-      updateRun(engineState(engine), run, (cur) => {
-        const { [requestId]: _answered, ...asks } = cur.asks || {};
-        return {
-          permissions: { ...(cur.permissions || {}), [requestId]: "queued" },
-          asks,
-          userWaitSuspended: {
-            ...(cur.userWaitSuspended || {}),
-            pendingResume: {
-              requestId,
-              answer,
-              decision,
-              response,
-              by,
-              at: new Date(engine.now()).toISOString(),
-              ...(reason ? { reason } : {}),
-              ...(grant ? { grant: grant.id } : {}),
-            },
-          },
-        };
-      }, engine.now());
-      engineState(engine).events.append({ kind: "permission.answer", run, request: requestId, answer, by, subject: ask?.subject ?? null, waitMs: waitMsOf(ask, engine.now()), resolution: `${resolutionBy}:${answer}`, queued: true, ...(reason ? { reason } : {}), ...(grant ? { grant: grant.id } : {}) }, engine.now());
-      return { run, request: requestId, answer, grant, queued: true };
-    }
-    await backend.respondToPermission(r.backend, requestId, response);
-    // Merged inside the run's mutex: a broker tick writing other requests meanwhile keeps them, and this answer.
-    updateRun(engineState(engine), run, (cur) => {
-      const { [requestId]: _answered, ...asks } = cur.asks || {};
-      return { permissions: { ...(cur.permissions || {}), [requestId]: decision }, asks, ...(cur.userWaitSuspended ? { userWaitSuspended: null } : {}) };
-    }, engine.now());
-    engineState(engine).events.append({ kind: "permission.answer", run, request: requestId, answer, by, subject: ask?.subject ?? null, waitMs: waitMsOf(ask, engine.now()), resolution: `${resolutionBy}:${answer}`, ...(reason ? { reason } : {}), ...(grant ? { grant: grant.id } : {}) }, engine.now());
-    return { run, request: requestId, answer, grant };
-  }
-  const b = findBindingForPermission(engineState(engine), run, requestId);
+export async function answerPermission(engine, run, requestId, answer, opts) {
+  checkAnswer(answer, opts.resolutionBy);
+  const st = engineState(engine);
+  const r = readRun(st, run);
+  if (r && r.permissions?.[requestId] === "pending") return answerTarget(engine, runAnswerTarget(engine, r, requestId), requestId, answer, opts);
+  const b = findBindingForPermission(st, run, requestId);
   if (b && b.permissions?.[requestId] === "pending") {
     const handle = bindingHandle(b);
     if (!handle) throw Object.assign(new Error(`bound issue #${b.issue} has no backend agent`), { code: "NO_RUN" });
-    const ask = b.asks?.[requestId] ?? null;
-    if (isQuestionAsk(ask)) {
-      if (answer !== "answer") {
-        throw Object.assign(new Error("native questions require structured answers, not deny, once, or always"), { code: "INVALID_ANSWER" });
-      }
-      const cleaned = validateQuestionAnswers(ask, answers);
-      const response = buildQuestionResponse(ask, cleaned);
-      try {
-        await backend.respondToPermission(handle, requestId, response);
-      } catch (e) {
-        const message = firstLine(e);
-        editBinding(engineState(engine), b.issue, (cur, raw) => {
-          if (!raw || cur.permissions?.[requestId] !== "pending" || !cur.asks?.[requestId]) return null;
-          cur.asks = { ...cur.asks, [requestId]: { ...cur.asks[requestId], deliveryError: { message, at: new Date(engine.now()).toISOString() } } };
-          return cur;
-        }, engine.now());
-        throw e;
-      }
-      editBinding(engineState(engine), b.issue, (cur, raw) => {
-        if (!raw) return null;
-        const { [requestId]: _answered, ...asks } = cur.asks || {};
-        cur.permissions = { ...(cur.permissions || {}), [requestId]: "approve" };
-        cur.asks = asks;
-        return cur;
-      }, engine.now());
-      engineState(engine).events.append({ kind: "permission.answer", run, issue: b.issue, request: requestId, answer: "answer", answers: cleaned, by, subject: ask?.subject ?? null, waitMs: waitMsOf(ask, engine.now()), resolution: "maintainer:answer" }, engine.now());
-      return { run, request: requestId, answer: "answer", answers: cleaned, grant: null, issue: b.issue };
-    }
-    if (answer === "answer") {
-      throw Object.assign(new Error("ordinary permission requests only accept deny, once, or always"), { code: "INVALID_ANSWER" });
-    }
-    applyIntakeAnswer(ask, answer, draft, shown, { cwd: b.worktree ?? null, root: engine.config?.root ?? null }, (fresh) => {
-      editBinding(engineState(engine), b.issue, (cur, raw) => {
-        if (!raw || cur.permissions?.[requestId] !== "pending" || !cur.asks?.[requestId]) return null;
-        cur.asks = { ...cur.asks, [requestId]: { ...cur.asks[requestId], draft: fresh } };
-        return cur;
-      }, engine.now());
-    });
-    let grant = null;
-    if (answer === "always" && ask?.pattern !== null) {
-      if (!engine.store) throw new Error("no config store to write the grant to");
-      const pattern = ask?.pattern || patternFor({ id: requestId }, b.provider ?? b.agent?.provider ?? null);
-      grant = engine.store.addGrant({ role: "implementer", pattern, by, reason: `always allowed from bound issue #${b.issue}` });
-    }
-    const response = answer === "deny" ? { behavior: "deny", message: denialMessage(by, ask, "Say so in your report instead of working around it.", { supervisor: resolutionBy === "supervisor", reason, note }) } : { behavior: "allow" };
-    await backend.respondToPermission(handle, requestId, response);
-    editBinding(engineState(engine), b.issue, (cur, raw) => {
-      if (!raw) return null;
-      const { [requestId]: _answered, ...asks } = cur.asks || {};
-      cur.permissions = { ...(cur.permissions || {}), [requestId]: answer === "deny" ? "deny" : "approve" };
-      cur.asks = asks;
-      return cur;
-    }, engine.now());
-    engineState(engine).events.append({ kind: "permission.answer", run, issue: b.issue, request: requestId, answer, by, subject: ask?.subject ?? null, waitMs: waitMsOf(ask, engine.now()), resolution: `${resolutionBy}:${answer}`, ...(reason ? { reason } : {}), ...(grant ? { grant: grant.id } : {}) }, engine.now());
-    return { run, request: requestId, answer, grant, issue: b.issue };
+    return answerTarget(engine, bindingAnswerTarget(engine, b, run, handle, requestId), requestId, answer, opts);
   }
   if (!r && !b) throw Object.assign(new Error(`no run ${run}`), { code: "NO_RUN" });
   throw Object.assign(new Error(`run ${run} has no pending request ${requestId}`), { code: "NOT_PENDING" });
+}
+
+const REPORT_TAIL = "Say so in your report instead of working around it.";
+// The held-filing step of an answer (applyIntakeAnswer), with the run's own working directory.
+const intakeOf = (engine, ask, cwd) => (answer, draft, shown, refresh) => applyIntakeAnswer(ask, answer, draft, shown, { cwd: cwd ?? null, root: engine.config?.root ?? null }, refresh);
+
+// The answerTarget() adapter of a live run: "always" writes a grant for the run's role before the send (alwaysAllow); an
+// answer to a user-wait-suspended run with no free role slot is queued; settling also ends the user-wait suspension.
+function runAnswerTarget(engine, r, requestId) {
+  const st = engineState(engine);
+  const ask = r.asks?.[requestId] ?? null;
+  return {
+    ask,
+    handle: r.backend,
+    event: { run: r.run },
+    result: { run: r.run },
+    denyTail: REPORT_TAIL,
+    intake: intakeOf(engine, ask, r.cwd),
+    grant: (a, by) => alwaysAllow(engine, { run: r.run }, { id: requestId }, { by, pattern: a?.pattern ?? null }),
+    queue: {
+      due: () => mustQueue(engine, r, r.role),
+      write: (resume) => updateRun(st, r.run, (cur) => queuedPatch(cur, requestId, resume), engine.now()),
+    },
+    merge: (fn) => updateRun(st, r.run, (cur) => fn({ permissions: cur.permissions, asks: cur.asks, raw: cur }) ?? {}, engine.now()),
+    settleExtra: (cur) => (cur.userWaitSuspended ? { userWaitSuspended: null } : {}),
+  };
+}
+
+// The answerTarget() adapter of a bound implementer with no live run: `run` is the id the answer named; "always" writes
+// an implementer grant before the send.
+function bindingAnswerTarget(engine, b, run, handle, requestId) {
+  const st = engineState(engine);
+  const ask = b.asks?.[requestId] ?? null;
+  return {
+    ask,
+    handle,
+    event: { run, issue: b.issue },
+    result: { run, issue: b.issue },
+    denyTail: REPORT_TAIL,
+    intake: intakeOf(engine, ask, b.worktree),
+    grant: (a, by) => {
+      if (!engine.store) throw new Error("no config store to write the grant to");
+      const pattern = a?.pattern || patternFor({ id: requestId }, b.provider ?? b.agent?.provider ?? null);
+      return engine.store.addGrant({ role: "implementer", pattern, by, reason: `always allowed from bound issue #${b.issue}` });
+    },
+    merge: (fn) => editBinding(st, b.issue, (cur, raw) => {
+      const patch = raw ? fn({ permissions: cur.permissions, asks: cur.asks, raw: cur }) : null;
+      return patch ? Object.assign(cur, patch) : null;
+    }, engine.now()),
+  };
 }
