@@ -98,7 +98,7 @@ export function LiveUpdatesFlow({ data, pad, onBack }: { data: ConfigData; pad: 
   const secretActions = (
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
       <Btn kind={sure ? "warning" : "secondary"} label={generate.isPending ? "Generating…" : sure ? "Replace secret" : stored.secret ? "Replace" : "Generate"} a11y={sure ? "Replace the saved secret with a new one" : "Generate a new secret"} disabled={generate.isPending}
-        onPress={() => { if (stored.secret && confirm.press("secret") !== "confirm") return; generate.mutate(); }} />
+        onPress={() => { if (stored.secret && !sure) return void confirm.press("secret"); generate.mutate(); }} />
       {sure ? <Btn kind="quiet" label="Cancel" a11y="Keep the saved secret" onPress={confirm.clear} /> : null}
       <Btn kind="secondary" label="Copy" a11y="Copy the secret" disabled={!draft.secret} onPress={() => copy(draft.secret)} />
     </View>

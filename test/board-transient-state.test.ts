@@ -111,6 +111,12 @@ test("confirmations are armed per repository and id", () => {
   assert.doesNotMatch(needs, /confirmDrop !== d\.id|confirmClose !== d\.id/);
 });
 
+test("replacing a saved secret stays armed while the new one is generated, until it succeeds or is cancelled", () => {
+  const live = src("LiveUpdates.tsx");
+  assert.match(live, /if \(stored\.secret && !sure\) return void confirm\.press\("secret"\); generate\.mutate\(\);/, "the second press does not disarm before generate");
+  assert.match(live, /onSuccess: \(\{ secret \}\) => \{.*confirm\.clear\(\)/, "success clears the confirmation");
+});
+
 test("runs tracker: a deep-link answer after dispose writes nothing and consumes no nonce", async () => {
   const answers: { resolve(v: unknown): void; reject(e: unknown): void }[] = [];
   const fetch: FetchRunsSections = {
