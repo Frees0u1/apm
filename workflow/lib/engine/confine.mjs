@@ -96,6 +96,42 @@ function profileOwner(config, provider, cwd, own, linked) {
 // so only a new session takes them). A session whose binding records none (created before they were recorded) is not judged.
 export const launchChanged = (agent, confined) => Boolean(agent && "launch" in agent && confined && !confined.problems?.length && JSON.stringify(agent.launch ?? null) !== JSON.stringify(confined.launch ?? null));
 
+// Whether the settings file of run `r` in `cwd` differs from what `confineWorktree` would write now (a rule change since
+// the last write). Writes nothing. Returns null when the provider has no settings file or the worktree has no git, else
+// { stale, file, detail, problem }: `detail` names what differs; `problem` is set (and `stale` false) when the file or the
+// compile cannot be read, so no caller overwrites it.
+export function confineStale(config, r, cwd) {
+  const base = parseTarget(r.provider ?? "").provider;
+  const rel = providerFor(base)?.localProfile.worktreeFile;
+  if (!rel || !cwd || !fs.existsSync(path.join(cwd, ".git"))) return null;
+  const file = path.join(cwd, rel);
+  try {
+    const out = compile(config, r.role, base, placeholderValues(config, cwd));
+    if (out.problems?.length || !out.settings) return { stale: false, file, problem: out.problems?.join("; ") || `${r.provider} produced no local settings` };
+    let cur = {};
+    try {
+      const text = fs.readFileSync(file, "utf8");
+      if (text.trim()) cur = JSON.parse(text);
+      if (cur === null || typeof cur !== "object" || Array.isArray(cur)) throw new Error("not a JSON object");
+    } catch (e) {
+      if (e?.code !== "ENOENT") return { stale: false, file, problem: `cannot read ${rel}: ${e?.message || e}` };
+      ignore("no settings file yet: it differs from the compile", e);
+      return { stale: true, file, detail: `${rel} is missing` };
+    }
+    const deny = isLinkedWorktree(cwd) ? out.settings.permissions.deny : sharedDeny(config, base, out.settings.permissions.deny, cwd);
+    const have = cur.permissions ?? {};
+    const diffs = [];
+    const same = (a, b) => JSON.stringify(a ?? []) === JSON.stringify(b ?? []);
+    if (!same(have.allow, out.settings.permissions.allow)) diffs.push("allow differs from the current compile");
+    for (const rule of (have.deny ?? []).filter((x) => !deny.includes(x))) diffs.push(`deny holds ${rule}; the current compile does not deny it${(out.settings.permissions.ask ?? []).includes(rule) ? " (it is under ask)" : ""}`);
+    for (const rule of deny.filter((x) => !(have.deny ?? []).includes(x))) diffs.push(`deny lacks ${rule}`);
+    for (const rule of (out.settings.permissions.ask ?? []).filter((x) => !(have.ask ?? []).includes(x))) diffs.push(`ask lacks ${rule}`);
+    return diffs.length ? { stale: true, file, detail: `${rel}: ${diffs.join("; ")}` } : { stale: false, file };
+  } catch (e) {
+    return { stale: false, file, problem: String(e?.message || e) };
+  }
+}
+
 // Delivers the compiled policy of run `r` through the provider's channels: its settings file in the worktree (the
 // adapter's localProfile.worktreeFile) and its Paseo create options (the adapter's `launchOptions`). Returns
 // { file, launch, problems } or null when the provider has neither channel or the worktree has no git. Never throws: a

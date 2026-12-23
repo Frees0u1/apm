@@ -29,6 +29,8 @@ The engine pre-confines newly created agents (`confineWorktree`) **before** thei
 
 If post-create confinement fails, the engine archives the agent instead of leaving it running. If archiving also fails, the run's note and a `run.archive-failed` event warn that the agent may still be running. A settings file with invalid JSON is never overwritten; the launch fails and names the file.
 
+A deploy can change the compiled rules of a role while its session is still live. On each tick, the engine compares the settings file of each live run, and the file of the supervisor in the primary checkout, with the current compile. If a file differs, the engine writes it again. The `run.confine` or `supervisor.confine` event then has `refreshed: true`. The engine writes no file that is already current. It skips a folder that two live runs share. It never overwrites a file that is not valid JSON. `apm-flow doctor` shows `confine.stale` for each live session whose file differs, or cannot be read, and names the session, the file and the fix.
+
 Agents run in verified non-bypass modes (`BYPASS_MODES` are refused; read-only roles prefer `plan`, `read-only`, or `safe`) and enforce Tier 0 invariants across **all** roles including `supervisor`:
 
 - No `PASEO_CONTROL` tools or `~/.paseo/**` access (other than Paseo worktrees under `~/.paseo/worktrees`).
