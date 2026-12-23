@@ -187,7 +187,7 @@ export async function listAccounts(ghPath: string, detect: () => Promise<string 
   }
 }
 async function withoutJson(detect: () => Promise<string | null>): Promise<GhAccountsResult> {
-  const login = await detect().catch(() => null);
+  const login = await detect().catch((e) => { ignore("gh login detection failed; no account is listed", e); return null; });
   return { accounts: login ? [{ login, active: true }] : [], json: false, missing: false, error: null };
 }
 
