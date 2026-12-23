@@ -86,7 +86,7 @@ test("read returns the text of a tracked file", async () => {
 
 test("read refuses a path outside the repository, a non-Markdown path and an untracked file", async () => {
   for (const [path, why] of [
-    ["../x.md", /relative/], ["docs/../../x.md", /relative/], ["/etc/passwd.md", /relative/], ["C:\\x.md", /relative/], ["docs\\..\\x.md", /relative/], ["a\0b.md", /relative/],
+    ["../x.md", /relative/], ["docs/../../x.md", /relative/], ["/etc/passwd.md", /relative/], ["C:\\x.md", /relative/], ["docs\\..\\x.md", /relative/], ["a\0b.md", /relative/], [".git/notes.md", /relative/], ["a/.git/notes.md", /relative/],
     ["package.json", /not a Markdown/], ["README.md.txt", /not a Markdown/],
     ["docs/untracked.md", /not a tracked/],
   ] as const) {
