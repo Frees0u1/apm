@@ -30,6 +30,9 @@ import { Board, refOf, TitleLink, ManualBadge } from "./Board";
 const NONE = "__none__";
 const ISSUE_START = ["apm", "issue-start"];
 
+// On the preview, a sheet still open must close. Each sheet holds null while closed.
+const mustCloseSheets = (readOnly: boolean, ...sheets: unknown[]) => readOnly && sheets.some((s) => s !== null);
+
 export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: string; onPick(k: string): void; openAgent?: (agentId: string) => void; prs: Pr[]; onOpenReview(pr: Pr | null): void }) {
   const toast = useToast();
   const qc = useQueryClient();
@@ -72,7 +75,8 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
   const [blocking, setBlocking] = useState<{ repo: string; number: number; from: string | null } | null>(null);
   const [alreadyRunning, setAlreadyRunning] = useState<AlreadyRunningTarget | null>(null);
   // Back on the preview (a failed read), no sheet stays open: the preview offers no action.
-  if (readOnly) { setPicking(null); setDetail(null); setBlocking(null); } // each is a no-op when already closed
+  // A render-phase set always renders again, even with the same value: set only a sheet that is still open.
+  if (mustCloseSheets(readOnly, pickingKey, detail, blocking)) { setPicking(null); setDetail(null); setBlocking(null); }
   // Every write is recorded to the applied store (client/applied.ts) and shown over the server's list until the server
   // shows it; a refusal drops its own record, so the card is what the server says.
   const manualMut = useMutation({

@@ -1,5 +1,6 @@
 // The Paseo backend over a fake PaseoApi: no daemon, no real agents (docs/architecture-v2/02 spikes S1, S3, S4, S5).
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -7,7 +8,7 @@ import test from "node:test";
 import { ignore } from "../shared/ignore.mjs";
 import { assertBackend } from "../workflow/lib/engine/backend.mjs";
 import { agentView, connectEngine, finalTurn, markAgentTitle, paseoBackend, pickMode, usageFromMuseCli, withPaseo } from "../workflow/lib/engine/backends/paseo.mjs";
-import { connectPaseo, paseoUrl, readCredential } from "../server/paseo-connect.mjs";
+import { connectPaseo, ownerSocket, paseoUrl, readCredential } from "../server/paseo-connect.mjs";
 
 // A fake PaseoApi with the calls the backend makes, recording them.
 function fakeApi({ agents = [], workspaces = {}, models = { claude: [{ id: "claude-haiku-5-5" }, { id: "claude-sonnet-5-5", isDefault: true }] }, modes = { claude: [{ id: "default" }, { id: "acceptEdits" }] } } = {}) {
@@ -472,6 +473,37 @@ test("paseo connection: the local credential is read on every connect and never 
   fs.writeFileSync(path.join(home, "local-credential"), next);
   assert.equal(config.localCredential(), next);
   await c.close();
+});
+
+test("paseo connection: the owner socket of the daemon is used when it exists, and the credential path when it does not", async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-paseo-home-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const name = `owner-${createHash("sha256").update(path.resolve(home)).digest("hex").slice(0, 16)}.sock`;
+  const here = (...found) => ({ exists: (f) => found.includes(f) });
+  assert.equal(ownerSocket(home, { env: {}, uid: 501, tmp: "/t", ...here() }), null, "an older daemon has no socket");
+  assert.equal(ownerSocket(home, { env: {}, uid: 501, tmp: "/t", ...here(`/t/paseo-501/${name}`) }), `/t/paseo-501/${name}`);
+  assert.equal(ownerSocket(home, { env: {}, uid: 501, tmp: "/t", ...here(`/tmp/paseo-501/${name}`) }), `/tmp/paseo-501/${name}`, "the short folder the daemon uses for a long path");
+  assert.equal(ownerSocket(home, { env: { XDG_RUNTIME_DIR: "/run/u" }, uid: 501, tmp: "/t", ...here(`/run/u/paseo/${name}`, `/t/paseo-501/${name}`) }), `/run/u/paseo/${name}`);
+  assert.equal(ownerSocket(home, { env: {}, uid: null, tmp: "/t", ...here(`/t/paseo-501/${name}`) }), null, "no user id (Windows)");
+  // The connection: a file stands in for the socket (nothing connects), and the SDK is a fake.
+  const run = path.join(home, "run");
+  fs.mkdirSync(path.join(run, "paseo"), { recursive: true });
+  const made = [];
+  const client = { connect: async () => {}, close: async () => {} };
+  const sdk = {
+    DaemonClient: class { constructor(c) { made.push(["tcp", c.url]); } async connect() {} async close() {} },
+    createHostClient: (target, c) => { made.push([target, c.clientId, "localCredential" in c]); return client; },
+    createPaseoApi: () => ({ dispose: async () => {} }),
+  };
+  const env = { PASEO_HOME: home, XDG_RUNTIME_DIR: run };
+  await (await connectPaseo(sdk, { env })).close();
+  fs.writeFileSync(path.join(run, "paseo", name), "");
+  const c = await connectPaseo(sdk, { env });
+  await c.reconnect();
+  await c.close();
+  await (await connectPaseo({ ...sdk, createHostClient: undefined }, { env })).close();
+  const unix = `unix://${path.join(run, "paseo", name)}`;
+  assert.deepEqual(made, [["tcp", "ws://127.0.0.1:6767/ws"], [unix, "apm-engine", false], [unix, "apm-engine", false], ["tcp", "ws://127.0.0.1:6767/ws"]]);
 });
 
 test("paseo: the workspace is named after the issue on every create, a name that fails costs only the name, and a workspace can be archived (#194)", async () => {
