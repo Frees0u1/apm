@@ -8,15 +8,14 @@ import { capacityFor } from "./engine/admit.mjs";
 import { quotaRejection,strictQuotaRejection } from "./engine/recovery.mjs";
 import { listRuns } from "./engine/runs.mjs";
 import { appendEvent } from "./engine/store.mjs";
-import { firstLine } from "../../shared/helpers.mjs";
-
-const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.name));
+import { firstLine, sameName } from "../../shared/helpers.mjs";
+import { labelNames } from "../../shared/queue-order.mjs";
 
 export function labelsSync(config, gh, { prune = false, dryRun = false } = {}) {
   const live = gh.list("repos/{owner}/{repo}/labels?per_page=100");
   const usage = new Map();
   if (prune) {
-    for (const i of gh.list("repos/{owner}/{repo}/issues?state=all&per_page=100")) for (const n of names(i)) usage.set(n.toLowerCase(), (usage.get(n.toLowerCase()) || 0) + 1);
+    for (const i of gh.list("repos/{owner}/{repo}/issues?state=all&per_page=100")) for (const n of labelNames(i)) usage.set(n.toLowerCase(), (usage.get(n.toLowerCase()) || 0) + 1);
   }
   const { steps, warnings } = planSync(live, config.labels, { prune, usage });
   for (const s of steps) {
@@ -34,7 +33,7 @@ export function labelsCheck(config, gh) {
   const live = gh.list("repos/{owner}/{repo}/labels?per_page=100");
   const { warnings } = planSync(live, config.labels);
   const all = gh.list("repos/{owner}/{repo}/issues?state=all&per_page=100");
-  const hasBlockedPr = all.some((i) => i.pull_request && i.state === "open" && names(i).includes("Blocked"));
+  const hasBlockedPr = all.some((i) => i.pull_request && i.state === "open" && labelNames(i).includes("Blocked"));
   const issueOfPr = new Map(
     hasBlockedPr
       ? (gh.openPrs() || [])
@@ -46,7 +45,7 @@ export function labelsCheck(config, gh) {
   const items = all
     .filter((i) => !i.pull_request || i.state === "open")
     .map((i) => {
-      const labels = names(i);
+      const labels = labelNames(i);
       const blocked = !i.pull_request && i.state === "open" && labels.includes("Blocked");
       return {
         number: i.number,
@@ -79,7 +78,7 @@ export function syncNativeStatus(config, gh, issues) {
   const out = [];
   for (const i of issues) {
     const prStates = (gh.json("pr", "list", "--state", "all", "--head", branchFor(config.branchPrefix, i.number), "--json", "state") || []).map((p) => p.state);
-    const want = nativeStatusFor(names(i), prStates);
+    const want = nativeStatusFor(labelNames(i), prStates);
     if (!want || !idOf.has(want)) continue;
     gh.gh("api", "graphql", "-f", "query=mutation($i:ID!,$s:ID!){setIssueStatus(input:{issueId:$i,statusId:$s}){issue{number}}}", "-f", `i=${i.node_id}`, "-f", `s=${idOf.get(want)}`);
     out.push(`issue #${i.number} -> ${want}`);
@@ -137,7 +136,7 @@ export function reconcileQuotaBlockedIssues(config, gh, dir, { dryRun = false, f
   const open = issues ?? gh.openIssues?.() ?? [];
   const openPrs = prs ?? gh.openPrs?.() ?? [];
   for (const i of open) {
-    if (!names(i).includes("Blocked")) continue;
+    if (!labelNames(i).includes("Blocked")) continue;
     const issueRuns = allRuns.filter((r) => r.ref?.issue === i.number);
     const cause = blockCause(issueRuns, now);
     if (!cause || !quotaCaused(cause, now)) continue;
@@ -200,7 +199,7 @@ export const sizeMark = (issue, catalog) => {
   const group = (g) => new Set((catalog || []).filter((l) => l.group === g).map((l) => l.name));
   const sizes = group("size");
   const decided = new Set([...sizes, ...group("mode")]);
-  return sizes.size && !names(issue).some((n) => decided.has(n)) ? " [no Size label]" : "";
+  return sizes.size && !labelNames(issue).some((n) => decided.has(n)) ? " [no Size label]" : "";
 };
 
 // What the supervisor may dispatch: Ready issues not yet dispatched or deferred, then, with capacity left over
@@ -209,8 +208,8 @@ export function pool(config, gh, budget) {
   const issues = gh.openIssues();
   // Deferrals are runtime entries (apm-flow defer); a deferral whose label condition is met no longer counts.
   const skip = new Set(deferredIssues(config.root, { issues }));
-  const epics = issues.filter((i) => names(i).includes("Ready") && isEpic(i));
-  const pending = issues.filter((i) => names(i).includes("Ready") && !isEpic(i) && !skip.has(i.number));
+  const epics = issues.filter((i) => labelNames(i).includes("Ready") && isEpic(i));
+  const pending = issues.filter((i) => labelNames(i).includes("Ready") && !isEpic(i) && !skip.has(i.number));
   // Queue order (priority, then lowest number); issues waiting on an open issue come last, marked.
   // Only dispatchable Ready issues hold capacity; one waiting on an open issue does not keep Backlog out.
   const open = new Set(issues.map((i) => i.number));
@@ -219,7 +218,7 @@ export function pool(config, gh, budget) {
   const picks = [...queue.ready.map((r) => line(r.issue)), ...queue.waiting.map((w) => line(w.issue, ` (waiting on ${w.on.map((n) => `#${n}`).join(", ")})`))];
   const ready = queue.ready.length;
   const cap = capacityFor(config, "implementer");
-  const working = issues.filter((i) => names(i).includes("Working")).length;
+  const working = issues.filter((i) => labelNames(i).includes("Working")).length;
   const free = Math.max(0, cap - working);
   const notes = [`capacity: ${free} of ${cap} free (${working} Working)`];
   for (const e of epics) notes.push(`Ready skipped: #${e.number}: epic`);
@@ -270,7 +269,7 @@ export function prLabel(gh, pr, want, config, { worker = false } = {}) {
   } catch (e) {
     note = ` (verdict label not synced: ${firstLine(e.stderr || e.message || "gh failed")})`;
   }
-  return names(gh.json("api", `repos/{owner}/{repo}/issues/${pr}`)).join(", ") + note;
+  return labelNames(gh.json("api", `repos/{owner}/{repo}/issues/${pr}`)).join(", ") + note;
 }
 
 // Moves an issue to one state label and drops its other state labels (setState adds first, so it is never left without).
@@ -296,21 +295,21 @@ export function issueState(gh, issue, to, { held = null, worker = false } = {}) 
   if (!STATES.includes(to)) throw new Error(`Use one of ${STATES.join(", ")}`);
   if (to === "Working") {
     if (held) throw new Error(`#${issue} is held (${held}); the maintainer releases it (apm-flow work resume ${issue}, or hold release). Labels left unchanged.`);
-    const labels = names(gh.json("api", `repos/{owner}/{repo}/issues/${issue}`));
+    const labels = labelNames(gh.json("api", `repos/{owner}/{repo}/issues/${issue}`));
     const items = labels.includes("Blocked") && typeof gh.issueItems === "function" ? gh.issueItems(issue) : [];
     if (labels.includes("Blocked") && !engineBlockedNow(items)) {
       throw new Error(`#${issue} is Blocked by a person; only the maintainer lifts it. Labels left unchanged.`);
     }
   }
   gh.setState(issue, STATES, to); // lifecycle: cli-issue-state, cli-issue-state-handover, cli-issue-state-ready, cli-issue-state-reject, cli-issue-state-block
-  return names(gh.json("api", `repos/{owner}/{repo}/issues/${issue}`)).join(", ");
+  return labelNames(gh.json("api", `repos/{owner}/{repo}/issues/${issue}`)).join(", ");
 }
 
 // First configured maintainer if eligible to review this PR (GitHub forbids requesting review from the PR author).
 export function intendedReviewer(maintainers, prAuthor) {
   const reviewer = Array.isArray(maintainers) ? maintainers.find((m) => typeof m === "string" && m.trim())?.trim() || null : null;
   if (!reviewer) return { reviewer: null, eligible: false, reason: "no maintainer configured" };
-  if (prAuthor && prAuthor.toLowerCase() === reviewer.toLowerCase()) {
+  if (sameName(prAuthor, reviewer)) {
     return { reviewer, eligible: false, reason: `PR author ${prAuthor} is the first configured maintainer; GitHub forbids requesting review from the PR author` };
   }
   return { reviewer, eligible: true, reason: null };

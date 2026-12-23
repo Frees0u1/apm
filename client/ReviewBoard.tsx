@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Animated, RefreshControl, Text, View, type ScrollView as NativeScrollView } from "react-native";
 import { acceptDesign, approvePr, requestChangesPr, keyOf, prSummary, selfApprovePr, STALE_DESIGN, STALE_HEAD, toggleManual, type Pr } from "../shared/contracts";
+import { sameName } from "../shared/helpers.mjs";
 import { APPLIED_TTL_MS, applied, prActKey, type PrAct } from "./applied";
 import { clearActErrors, isStale, usePrAct } from "./usePrAct";
 import { reduced, springTo, useAnimatedValue, useEnter } from "./motion";
@@ -90,7 +91,7 @@ export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent
   const sections = reviewSections(prs, engines, panelQueues);
   const reviewCount = sections.find((s) => s.key === "waits")?.items.length ?? 0;
   const open = (pr: Pr) => setSel({ key: keyOf(pr), snapshot: pr });
-  const prOf = (repo: string, n: number) => prs.find((x) => x.number === n && x.repo.toLowerCase() === repo.toLowerCase());
+  const prOf = (repo: string, n: number) => prs.find((x) => x.number === n && sameName(x.repo, repo));
   const needs = useContext(OpenNeedsContext);
   const scroller = useRef<NativeScrollView | null>(null);
   const needsY = useRef(0);

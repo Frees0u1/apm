@@ -7,6 +7,7 @@ import {
 } from "../shared/contracts.ts";
 import { ignore } from "../shared/ignore.mjs";
 import { firstLine } from "../shared/helpers.mjs";
+import { labelNames } from "../shared/queue-order.mjs";
 import type { IntakeAgent } from "./intake-agent.ts";
 import { NOT_APPLIED, USED_TOOL, type IntakeContext, type Outcome, type RequestMeta } from "./intake-context.ts";
 import type { FiledIssue } from "./intake-github.ts";
@@ -103,7 +104,7 @@ export function createIntakeFiling(ctx: IntakeContext, agent: IntakeAgent) {
     };
     if (outcome.kind !== "completed" || !turnId) return skip(NOT_APPLIED);
     const [issue, workflow, formats] = await Promise.all([getIssue(meta.repo, meta.filed), deps.workflow(meta.repo), deps.formats(meta.repo)]);
-    const current = issue.labels.map((l) => l.name);
+    const current = labelNames(issue);
     const state = current.find((l) => workflow.stateLabels.includes(l)) ?? null;
     const ghState: "open" | "closed" = issue.state.toLowerCase() === "closed" ? "closed" : "open";
     setSynced(meta.repo, meta.filed, { title: issue.title, issueType: issue.type?.name ?? null, githubState: ghState, state });

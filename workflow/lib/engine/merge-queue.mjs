@@ -1,6 +1,7 @@
 // The merge queue record (merge-queue.json, spec: workflow/spec/merge.md): where each open PR stands and why it has not
 // merged. Split from merge.mjs, which holds the merge itself; this module reads from it and is never imported by it.
 import { firstLine, shortSha } from "../../../shared/helpers.mjs";
+import { labelNames } from "../../../shared/queue-order.mjs";
 import { isMaintainer } from "../protocol.mjs";
 import { verdictInfoFor } from "../verdict.mjs";
 import { verifierMismatchStallKey } from "./delivery.mjs";
@@ -17,7 +18,6 @@ import { verifierRefusalText } from "./store.mjs";
 import { verifierOverrideOf } from "./verifier-loop.mjs";
 import { approvalOf, implementerHoldOf, issueNumberOf, MERGE_ATTEMPTS, mergeGate, readMerge, readMerges, runningVerifier, syncOf, WAIVED_VERDICT } from "./merge.mjs";
 
-const names = (x) => (x?.labels || []).map((l) => (typeof l === "string" ? l : l.name));
 const short = (sha) => shortSha(sha, 12);
 
 // Why a PR is not merged, by a stable code: what clears the hold, and whether only the maintainer can clear it. The
@@ -165,7 +165,7 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
     // Display only: the carried approval keeps the head it was given on, so a sync does not turn it into a maintainer's.
     const approvedVia = overrideApproval ? "maintainer" : approvedViaOf(supervisorEvents, pr, carriedApproval ? carried.approval : latest);
     const closed = linkedBy ? (snap.issues || []).find((i) => i.number === link.issue) : null;
-    if (!approval && !names(pr).includes("PendingReview") && !names(issue).includes("PendingReview") && !names(closed).includes("PendingReview")) continue;
+    if (!approval && !labelNames(pr).includes("PendingReview") && !labelNames(issue).includes("PendingReview") && !labelNames(closed).includes("PendingReview")) continue;
     const gate = mergeGate(pr, { config, snap, items: items.get(pr.number) ?? pr.comments ?? [], now, sync, override, askSettled, askOpen });
     const partial = pr.complete === false && !items.has(pr.number);
     const onHead = rec?.head === pr.headRefOid ? rec : null;

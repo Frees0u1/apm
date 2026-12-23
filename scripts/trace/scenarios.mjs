@@ -8,6 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { labelNames } from "../../shared/queue-order.mjs";
 
 // Every path under the package root that the traced engine code reads. `npm run trace -- --ref` extracts these from the
 // ref; a test traces a copy that holds only these, so a path the engine reads but the list lacks fails there.
@@ -169,7 +170,7 @@ export async function runScenarios(root, { tmpBase = os.tmpdir() } = {}) {
           scenario: scenario.name,
           tick: n,
           at: new Date(clock).toISOString(),
-          in: { step: step.label, snapshot: { issues: issues.map((i) => ({ number: i.number, labels: i.labels.map((l) => l.name) })) }, agents: before.mem },
+          in: { step: step.label, snapshot: { issues: issues.map((i) => ({ number: i.number, labels: labelNames(i) })) }, agents: before.mem },
           state: {
             runs: readAll("runs"), bindings: readAll("implementers"), queue: readFile("queue.json"), decisions: readAll("decisions"), signals: readAll("signals"), stalls: readFile("stalls.json"),
           },

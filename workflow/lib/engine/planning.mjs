@@ -10,6 +10,7 @@
 // jobs as there are free planner slots are added per tick, so the queue never fills with the whole Backlog. A planner
 // run admitted after the issue's last relevant change covers it: its report (or its failure, which routing turns into
 // a decision) is awaited instead of starting another planner.
+import { labelNames } from "../../../shared/queue-order.mjs";
 import { engineState } from "./state/index.mjs";
 import { conditionMet } from "../config/runtime.mjs";
 import { backlogCandidates, hasManualLabel, isEpic, issueFromBranch, queueOrder, STATES, typeOf } from "../protocol.mjs";
@@ -20,7 +21,6 @@ import { activeByRole, isActive, listRuns } from "./runs.mjs";
 import { allDecisions, openDecisions } from "./decisions.mjs";
 import { readWorks } from "./work.mjs";
 
-const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.name));
 
 // When a maintainer last answered a planner's question about the issue (the engine's own record: an `ask` decision of
 // a planner run): from then on the issue asks for a plan again, so the planner run that asked (admitted before the
@@ -76,7 +76,7 @@ export function readyFromSnapshot(snap, config, runsList = [], { waiting = new S
     const st = planState(i, config);
     return st.ok && isSplit(st.plan, config);
   };
-  const pending = snap.issues.filter((i) => names(i).includes("Ready") && !hasManualLabel(i) && !isEpic(i) && !linked.has(i.number) && !taken(i) && !tracker(i) && !waiting.has(i.number));
+  const pending = snap.issues.filter((i) => labelNames(i).includes("Ready") && !hasManualLabel(i) && !isEpic(i) && !linked.has(i.number) && !taken(i) && !tracker(i) && !waiting.has(i.number));
   return queueOrder(pending, { open, dependsPattern: config.dependsPattern, catalog: config.labels || [] }).ready.map((r) => r.issue);
 }
 
@@ -109,7 +109,7 @@ export const readySkipped = (engine, snap, ready, queuedJobs = []) => {
   const open = new Set(snap.issues.map((i) => i.number));
   const linked = new Set(snap.prs.map((p) => issueFromBranch(engine.config.branchPrefix, p.headRefName)).filter(Boolean));
   const inReady = new Set(ready.map((i) => i.number));
-  for (const i of snap.issues.filter((x) => names(x).includes("Ready") && !inReady.has(x.number))) {
+  for (const i of snap.issues.filter((x) => labelNames(x).includes("Ready") && !inReady.has(x.number))) {
     const st = planState(i, engine.config);
     const dep = dependenciesOf(i, engine.config.dependsPattern, i.number).find((n) => open.has(n));
     const reason = hasManualLabel(i) ? "Manual" : isEpic(i) ? "epic" : linked.has(i.number) ? "a PR is open" : st.ok && isSplit(st.plan, engine.config) ? "split tracker" : dep ? `waiting on #${dep}` : null;
@@ -130,7 +130,7 @@ export function planJobs(engine, snap, runsList = listRuns(engineState(engine)),
     const byNumber = new Map(snap.issues.map((i) => [i.number, i]));
     for (const e of engine.store.runtime({ kind: "defer" })) {
       const iss = byNumber.get(e.issue);
-      if (!(iss && conditionMet(e.until, names(iss)))) deferred.add(e.issue);
+      if (!(iss && conditionMet(e.until, labelNames(iss)))) deferred.add(e.issue);
     }
   }
   const open = new Set(snap.issues.map((i) => i.number));
@@ -143,7 +143,7 @@ export function planJobs(engine, snap, runsList = listRuns(engineState(engine)),
   const skip = (i) => hasManualLabel(i) || isEpic(i) || held.has(i.number) || deferred.has(i.number) || bound.has(i.number) || linked.has(i.number) || waiting.has(i.number) || parked.has(i.number) ||
     dependenciesOf(i, config.dependsPattern, i.number).some((n) => open.has(n));
 
-  const order = queueOrder(snap.issues.filter((i) => names(i).includes("Ready") && !skip(i)), { open, dependsPattern: config.dependsPattern, catalog: config.labels || [] }).ready.map((r) => r.issue);
+  const order = queueOrder(snap.issues.filter((i) => labelNames(i).includes("Ready") && !skip(i)), { open, dependsPattern: config.dependsPattern, catalog: config.labels || [] }).ready.map((r) => r.issue);
   order.push(...backlogCandidates(snap.issues, {
     open, skip: new Set(snap.issues.filter(skip).map((i) => i.number)), linked, dependsPattern: config.dependsPattern, catalog: config.labels || [],
     issueTypes: config.issueTypes, exclude: config.dispatch?.backlog?.exclude ?? [], trust: config, labeler: () => null,
@@ -180,7 +180,7 @@ export async function sizeFromPlans(engine, snap) {
   if (!(engine.config.labels || []).some((l) => l.group === "size")) return [];
   const out = [];
   for (const i of snap.issues) {
-    if (issueSize(i, engine.config) || hasManualLabel(i) || isEpic(i) || !names(i).some((n) => STATES.includes(n))) continue;
+    if (issueSize(i, engine.config) || hasManualLabel(i) || isEpic(i) || !labelNames(i).some((n) => STATES.includes(n))) continue;
     const st = planState(i, engine.config);
     const label = st.ok ? sizeLabel(st.plan.size, sizes) : null;
     if (!label) continue;

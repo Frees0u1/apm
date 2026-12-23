@@ -13,6 +13,7 @@
 import { engineState } from "./state/index.mjs";
 import { firstLine, shortSha } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
+import { labelNames } from "../../../shared/queue-order.mjs";
 import { pausedWork } from "../config/runtime.mjs";
 import { isInside } from "../paths.mjs";
 import { retargetReviewer, reviewerHeadOf, reviewGate } from "./reviews.mjs";
@@ -333,7 +334,6 @@ export async function verifierTimeouts(engine, runs) {
   return out;
 }
 
-const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.name));
 
 // Why a verifier or reviewer may not start for `job` ({ role, pr }) now (docs/architecture-v3 section 3), or null. One hold
 // for every start path (fill, the reconcile re-create, resume). Both roles wait while the PR's implementer is in a turn
@@ -598,7 +598,7 @@ export function pendingReviewJobs(engine, snap, runs, pending = []) {
     if (hasManualLabel(pr) || (issue && hasManualLabel(issue)) || (linked && hasManualLabel(linked))) continue;
     const held = engine.store ? runtimeGates(engine.store).held : [];
     if (held.some((h) => (h.pr && h.pr === pr.number) || (n && h.issue === n) || (linked && h.issue === linked.number))) continue;
-    const inReview = names(pr).includes("PendingReview") || (issue && names(issue).includes("PendingReview")) || (linked && names(linked).includes("PendingReview"));
+    const inReview = labelNames(pr).includes("PendingReview") || (issue && labelNames(issue).includes("PendingReview")) || (linked && labelNames(linked).includes("PendingReview"));
     if (!inReview && !(linked && latestApproval(pr, engine.config))) continue;
     const mine = runs.filter((r) => r.role === "verifier" && r.ref?.pr === pr.number);
     // A verifier subscribed (waits.mjs): it starts again when its signal holds. A new head gets its own verifier, which ends the wait.

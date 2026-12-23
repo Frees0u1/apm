@@ -9,6 +9,7 @@
 // clears by itself (a quota refusal, a pause that is the engine's quota pause or has an end time) and notes[] what the
 // caller should know without refusing (a fallback provider, a thinking level mapped down).
 import { ignore } from "../../../shared/ignore.mjs";
+import { labelNames } from "../../../shared/queue-order.mjs";
 import { hasManualLabel, isEpic, issueDependencies, issueFromBranch, modelChoice, modelForRole, effortForRole } from "../protocol.mjs";
 import { modeFor, rolePolicy } from "../policy.mjs";
 import { allParticipatingProviders, resolveProvider, roleProviders, parseTarget } from "../providers.mjs";
@@ -284,7 +285,7 @@ export function runtimeGates(store, { issue = null } = {}) {
     else if (e.kind === "drain") out.draining.add(e.provider);
     else if (e.kind === "hold") out.held.push({ issue: e.issue ?? null, pr: e.pr ?? null, reason: why(e), ...(e.paused ? { paused: true } : {}) });
     else if (e.kind === "defer") {
-      const labels = issue?.number === e.issue ? (issue.labels || []).map((l) => (typeof l === "string" ? l : l?.name)) : [];
+      const labels = issue?.number === e.issue ? labelNames(issue) : [];
       if (!conditionMet(e.until, labels)) out.deferred.set(e.issue, why(e));
     }
   }

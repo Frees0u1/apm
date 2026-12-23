@@ -173,7 +173,57 @@ test("no-inline-short-sha: slice(0, 7|12) of a commit-named value fails; a diges
   assert.deepEqual(await hits("export const f = (sha) => sha.slice(0, 7);\n", "test/x.mjs", rule), [], "test/ is out of scope");
 });
 
-test("no-inline-utc-day: toISOString().slice(0, 10) fails; other slices pass", async () => {
+test("no-inline-same-name: two lowered sides fail; one lowered side and helper file pass", async () => {
+  const rule = "apm/no-inline-same-name";
+  for (const code of [
+    "export const f = (a, b) => a.toLowerCase() === b.toLowerCase();",
+    "export const f = (a, b) => a.toLowerCase() !== b.toLowerCase();",
+    "export const f = (a, b) => a.toLowerCase() == b.toLowerCase();",
+    "export const f = (a, b) => a.toLowerCase() != b.toLowerCase();",
+    "export const f = (a, b) => a?.toLowerCase() === b.toLowerCase();",
+    "export const f = (a, b) => a.x.toLowerCase() === b?.y?.toLowerCase();",
+  ]) {
+    assert.equal((await hits(`${code}\n`, "workflow/lib/x.mjs", rule)).length, 1, code);
+  }
+  for (const code of [
+    "export const f = (body, cmd) => body.trim().toLowerCase() === cmd;",
+    "export const f = (a) => a.toLowerCase() === 'x';",
+    "export const f = (a, b) => a.toUpperCase() === b.toUpperCase();",
+    "export const f = (a, b) => a.toLowerCase(1) === b.toLowerCase(1);",
+    "export const f = (a, b) => a.toLowerCase() < b.toLowerCase();",
+  ]) {
+    assert.deepEqual(await hits(`${code}\n`, "workflow/lib/x.mjs", rule), [], code);
+  }
+  assert.deepEqual(await hits("export const f = (a, b) => a.toLowerCase() === b.toLowerCase();\n", "shared/helpers.mjs", rule), [], "the helper itself");
+});
+
+test("no-inline-label-names: a map that returns only the label name fails; other maps and the helper file pass", async () => {
+  const rule = "apm/no-inline-label-names";
+  for (const code of [
+    "export const f = (i) => i.labels.map((l) => l.name);",
+    "export const f = (i) => i?.labels?.map((l) => l?.name);",
+    "export const f = (i) => (i.labels || []).map((l) => l.name);",
+    "export const f = (i) => (i?.labels ?? []).map((l) => l.name ?? l);",
+    'export const f = (i) => i.labels.map((l) => (typeof l === "string" ? l : l.name));',
+    'export const f = (i) => (i.labels || []).map((l) => (typeof l === "string" ? l : l?.name));',
+    "export const f = (i) => i.labels.map(function (l) { return l.name; });",
+  ]) {
+    assert.equal((await hits(`${code}\n`, "workflow/lib/x.mjs", rule)).length, 1, code);
+  }
+  for (const code of [
+    "export const f = (c) => c.labels.map((l) => [l.name, l.group]);",
+    "export const f = (c) => c.labels.map((l) => ({ name: l.name }));",
+    "export const f = (c) => c.labels.map((l) => l.color);",
+    "export const f = (labels) => labels.map((l) => l.name);",
+    "export const f = (c) => c.items.map((l) => l.name);",
+    "export const f = (c) => c.labels.filter((l) => l.name);",
+  ]) {
+    assert.deepEqual(await hits(`${code}\n`, "workflow/lib/x.mjs", rule), [], code);
+  }
+  assert.deepEqual(await hits("export const f = (i) => i.labels.map((l) => l.name);\n", "shared/queue-order.mjs", rule), [], "the helper itself");
+});
+
+test("no-inline-utc-day:toISOString().slice(0, 10) fails; other slices pass", async () => {
   const rule = "apm/no-inline-utc-day";
   assert.equal((await hits("export const f = (d) => d.toISOString().slice(0, 10);\n", "shared/x.mjs", rule)).length, 1);
   assert.equal((await hits("export const f = (t) => new Date(t).toISOString().slice(0, 10);\n", "client/format.ts", rule)).length, 1);

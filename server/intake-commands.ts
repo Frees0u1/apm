@@ -3,7 +3,8 @@
 import type { PaseoAgent, PaseoAgentHandle } from "@getpaseo/client";
 import { FILING_TIMEOUT_MS, typeDiscrepancyOf, type RequestImage, type TypeDiscrepancy } from "../shared/contracts.ts";
 import { ignore } from "../shared/ignore.mjs";
-import { firstLine } from "../shared/helpers.mjs";
+import { firstLine, sameName } from "../shared/helpers.mjs";
+import { labelNames } from "../shared/queue-order.mjs";
 import type { IntakeAgent } from "./intake-agent.ts";
 import { metaOf, NOT_APPLIED, type Api, type IntakeContext, type Outcome, type RequestMeta } from "./intake-context.ts";
 import type { IntakeFiling } from "./intake-filing.ts";
@@ -19,7 +20,7 @@ export function createDraftCommands(ctx: IntakeContext, agent: IntakeAgent, fili
   async function repoOf(input: { repo?: string; cwd?: string }): Promise<string> {
     const { repos } = await deps.settings();
     const want = input.repo ?? (input.cwd ? await deps.remoteOf(input.cwd) : null);
-    const repo = want ? repos.find((r) => r.toLowerCase() === want.toLowerCase()) : undefined;
+    const repo = want ? repos.find((r) => sameName(r, want)) : undefined;
     if (!repo) throw new Error(input.repo || !input.cwd ? `${want ?? "That repository"} is not on the board` : "This workspace is not a checkout of a repository on the APM board");
     return repo;
   }
@@ -242,7 +243,7 @@ export function createFiledCommands(ctx: IntakeContext, agent: IntakeAgent, fili
         number = meta.filed;
         // Only while the issue is still where the board filed it: an issue an agent picked up is changed on GitHub.
         const [issue, workflow] = await Promise.all([getIssue(meta.repo, meta.filed), deps.workflow(meta.repo)]);
-        const state = issue.labels.map((l) => l.name).find((l) => workflow.stateLabels.includes(l)) ?? null;
+        const state = labelNames(issue).find((l) => workflow.stateLabels.includes(l)) ?? null;
         const ghState: "open" | "closed" = issue.state.toLowerCase() === "closed" ? "closed" : "open";
         setSynced(meta.repo, meta.filed, { title: issue.title, issueType: issue.type?.name ?? null, githubState: ghState, state });
         if (issue.state === "closed" || state !== meta.state) {
@@ -274,7 +275,7 @@ export function createFiledCommands(ctx: IntakeContext, agent: IntakeAgent, fili
       await hold(id, async () => {
         const [issue, workflow] = await Promise.all([getIssue(row.repo, number), deps.workflow(row.repo)]);
         if (issue.state !== "closed") return;
-        const labels = [...issue.labels.map((l) => l.name).filter((l) => !workflow.stateLabels.includes(l)), workflow.intake.state];
+        const labels = [...labelNames(issue).filter((l) => !workflow.stateLabels.includes(l)), workflow.intake.state];
         await patch(row.repo, number, { state: "open", labels });
         const { h, meta } = await fresh(api, row.agentId!);
         setSynced(row.repo, number, { title: issue.title, issueType: issue.type?.name ?? null, githubState: "open", state: workflow.intake.state });
@@ -305,7 +306,7 @@ export function createFiledCommands(ctx: IntakeContext, agent: IntakeAgent, fili
           return;
         }
         const [issue, workflow] = await Promise.all([getIssue(meta.repo, meta.filed), deps.workflow(meta.repo)]);
-        const currentLabels = issue.labels.map((l) => l.name);
+        const currentLabels = labelNames(issue);
         const state = currentLabels.find((l) => workflow.stateLabels.includes(l)) ?? null;
         const ghState: "open" | "closed" = issue.state.toLowerCase() === "closed" ? "closed" : "open";
         if (ghState === "closed") {

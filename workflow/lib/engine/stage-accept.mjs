@@ -2,6 +2,8 @@
 // outside branchPrefix) and the issue waits in PendingReview with no PR and nothing running: nobody acts on it. The
 // engine opens one maintainer-only ask card per (issue, merged PR) with accept (next stage), wait and close; asks.mjs
 // carries the answer out (spec: workflow/spec/states.md section 1.2, workflow/spec/merge.md).
+import { sameName } from "../../../shared/helpers.mjs";
+import { labelNames } from "../../../shared/queue-order.mjs";
 import { hasManualLabel, issueFromBranch, marker, STATES } from "../protocol.mjs";
 import { allDecisions, dismissDecisions, markApplied, markStep, openDecisions, readDecision, requestDecision } from "./decisions.mjs";
 import { readBinding } from "./implementers.mjs";
@@ -19,7 +21,6 @@ export const isStageCard = (d) => d.kind === "ask" && d.context?.role === STAGE_
 export const READ_AFTER_MS = 10 * 60 * 1000;
 export const WAIT_MS = 7 * 24 * 60 * 60 * 1000;
 
-const names = (x) => (x?.labels || []).map((l) => (typeof l === "string" ? l : l.name));
 const SEEN = "stage-seen";
 
 // Whether a PR's title or body refers to the issue without closing it: `Refs #n`, `References #n`, `Part of #n`,
@@ -40,7 +41,7 @@ export function stageCandidates(engine, snap) {
   const decisions = [...openDecisions(engineState(engine)), ...allDecisions(engineState(engine)).filter((d) => d.status === "answered")].filter((d) => !isStageCard(d));
   const prefix = engine.config?.branchPrefix;
   return (snap.issues || []).filter((i) => {
-    if (!names(i).includes("PendingReview") || hasManualLabel(i) || held.has(i.number)) return false;
+    if (!labelNames(i).includes("PendingReview") || hasManualLabel(i) || held.has(i.number)) return false;
     if (Object.keys(filedChildren(i.body)).length) return false;
     const pr = (snap.prs || []).find((p) => prefix && issueFromBranch(prefix, p.headRefName) === i.number)?.number ?? null;
     const prs = (snap.prs || []).filter((p) => (prefix && issueFromBranch(prefix, p.headRefName) === i.number) || (p.closes || []).includes(i.number) || refersTo(p.body, i.number, { title: p.title }));
@@ -58,7 +59,7 @@ export function mergedStagePr(gh, repo, n) {
   if (!/^[\w.-]+$/.test(owner ?? "") || !/^[\w.-]+$/.test(name ?? "")) return null;
   const res = gh.json("api", "graphql", "-f", `query=${QUERY(owner, name, n)}`);
   const nodes = res?.data?.repository?.issue?.timelineItems?.nodes ?? [];
-  const hits = nodes.map((x) => x?.source).filter((s) => s?.__typename === "PullRequest" && s.merged && s.repository?.nameWithOwner?.toLowerCase() === String(repo).toLowerCase() && refersTo(s.body, n, { title: s.title }));
+  const hits = nodes.map((x) => x?.source).filter((s) => s?.__typename === "PullRequest" && s.merged && sameName(s.repository?.nameWithOwner, String(repo)) && refersTo(s.body, n, { title: s.title }));
   hits.sort((a, b) => String(b.mergedAt).localeCompare(String(a.mergedAt)));
   return hits[0] ? { number: hits[0].number, title: hits[0].title ?? null } : null;
 }

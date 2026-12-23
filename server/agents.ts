@@ -7,6 +7,7 @@ import path from "node:path";
 import { stateBase } from "./apm-paths.mjs";
 import { itemAgents, runsLedger, type LedgerAgent } from "../shared/agents.ts";
 import { ignore } from "../shared/ignore.mjs";
+import { sameName } from "../shared/helpers.mjs";
 import { STATE_VERSION } from "../shared/state-version.mjs";
 import { readTextOrNull } from "./read-text.ts";
 import { CARD_FACTS_MAX_AGE_MS, CARD_FACTS_VERSION } from "../shared/card-facts.mjs";
@@ -256,7 +257,7 @@ export function repoSnapshot(repo: string, maxAgeMs = 15 * 60_000, base = stateB
   if (!dir) return null;
   const s = recordOf(keptOf(`${dir}\0snapshot`), path.join(dir, "snapshot.json")) as CachedSnapshot | null;
   if (!s || s.v !== 1 || !Array.isArray(s.issues) || !Array.isArray(s.prs)) return null;
-  if (typeof s.repo !== "string" || s.repo.toLowerCase() !== repo.toLowerCase()) return null;
+  if (!sameName(s.repo, repo)) return null;
   const age = now - Date.parse(s.at);
   return age >= 0 && age <= maxAgeMs ? s : null;
 }
