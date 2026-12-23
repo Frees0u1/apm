@@ -1,12 +1,4 @@
 {
-  "bin/cli.mjs": {
-    "complexity": {
-      "count": 3
-    },
-    "no-nested-ternary": {
-      "count": 6
-    }
-  },
   "client/About.tsx": {
     "no-nested-ternary": {
       "count": 4
@@ -535,7 +527,7 @@
   },
   "server/discussion.ts": {
     "complexity": {
-      "count": 3
+      "count": 2
     }
   },
   "server/drafting-agent.ts": {
@@ -565,9 +557,6 @@
     }
   },
   "server/intake-agent.ts": {
-    "complexity": {
-      "count": 1
-    },
     "max-params": {
       "count": 1
     }
