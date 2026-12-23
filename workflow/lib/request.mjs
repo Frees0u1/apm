@@ -170,18 +170,17 @@ function swapLabel(repo, number, observed, wanted) {
 
 // The commands that repair one difference between the requested and the observed issue.
 export function recoveryActionsFor(differences, { repo, number, requested }) {
-  const actions = [];
-  for (const d of differences) {
-    if (d.field === "type") actions.push(`gh api -X PATCH repos/${repo}/issues/${number} -f ${shq(`type=${requested.type}`)}`);
-    else if (d.field === "state") actions.push(...swapLabel(repo, number, d.observed, requested.state));
-    else if (d.field === "priority" && d.requested) actions.push(...swapLabel(repo, number, d.observed, d.requested));
-    else if (d.field === "label") actions.push(`gh api -X POST repos/${repo}/issues/${number}/labels -f ${shq(`labels[]=${d.requested}`)}`);
-    else if (d.field === "parent") actions.push(`gh api -X POST repos/${repo}/issues/${d.requested}/sub_issues -F sub_issue_id=$(gh api repos/${repo}/issues/${number} --jq .id)`);
-    else if (d.field === "dependencies") {
-      for (const dep of d.requested.filter((x) => !d.observed.includes(x))) actions.push(`add the line 'Depends on #${dep}' to the body of issue #${number} by hand`);
-    } else actions.push(`check ${d.field} of issue #${number} by hand`);
-  }
-  return actions;
+  const byHand = (d) => [`check ${d.field} of issue #${number} by hand`];
+  // One handler per field; a field with no handler, or a priority with nothing requested, is checked by hand.
+  const handlers = {
+    type: () => [`gh api -X PATCH repos/${repo}/issues/${number} -f ${shq(`type=${requested.type}`)}`],
+    state: (d) => swapLabel(repo, number, d.observed, requested.state),
+    priority: (d) => (d.requested ? swapLabel(repo, number, d.observed, d.requested) : byHand(d)),
+    label: (d) => [`gh api -X POST repos/${repo}/issues/${number}/labels -f ${shq(`labels[]=${d.requested}`)}`],
+    parent: (d) => [`gh api -X POST repos/${repo}/issues/${d.requested}/sub_issues -F sub_issue_id=$(gh api repos/${repo}/issues/${number} --jq .id)`],
+    dependencies: (d) => d.requested.filter((x) => !d.observed.includes(x)).map((dep) => `add the line 'Depends on #${dep}' to the body of issue #${number} by hand`),
+  };
+  return differences.flatMap((d) => (Object.hasOwn(handlers, d.field) ? handlers[d.field] : byHand)(d));
 }
 
 // The HTTP status in a gh error message, or null when it has none (a timeout, a dropped connection).

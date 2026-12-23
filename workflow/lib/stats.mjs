@@ -51,6 +51,15 @@ export function priceFor(model, overrides = {}) {
 
 export const costOf = (t, p) => (t.input * p.input + t.output * p.output + t.cacheRead * p.cacheRead + t.cacheWrite * p.cacheWrite + t.cacheWrite1h * p.cacheWrite1h) / 1e6;
 
+// Role from prompt text when no phase names it, as [role, patterns]; the first role with a match wins.
+const ROLE_MATCHERS = [
+  ["lander", [/\bland (?:PR|pull request|it)\b/i]],
+  ["implementer", [/\b(?:implement|design draft for|fix) issue\b/i, /\brevise (?:PR|issue)\b/i]],
+  ["verifier", [/apm-verifier|\bverify (?:PR|pull request)\b|\bverifier\b/i]],
+  ["reviewer", [/code-review|review the changes|\breview(?:er)? slice|\breview round|\bround[ -]\d (?:code[ -])?review/i]],
+  ["planner", [/\bplanner\b/i]],
+];
+
 // Role, phase and numbers from a prompt. null when the text says nothing about an APM role.
 export function classify(text) {
   const s = String(text || "");
@@ -62,11 +71,7 @@ export function classify(text) {
   let role = null;
   // The specific verbs come first: a call-back such as `the verifier passed PR #45, land it` is a lander's.
   if (phase) role = phase.toLowerCase() === "land" ? "lander" : "implementer";
-  else if (/\bland (?:PR|pull request|it)\b/i.test(s)) role = "lander";
-  else if (/\b(?:implement|design draft for|fix) issue\b/i.test(s) || /\brevise (?:PR|issue)\b/i.test(s)) role = "implementer";
-  else if (/apm-verifier|\bverify (?:PR|pull request)\b|\bverifier\b/i.test(s)) role = "verifier";
-  else if (/code-review|review the changes|\breview(?:er)? slice|\breview round|\bround[ -]\d (?:code[ -])?review/i.test(s)) role = "reviewer";
-  else if (/\bplanner\b/i.test(s)) role = "planner";
+  else role = ROLE_MATCHERS.find(([, patterns]) => patterns.some((re) => re.test(s)))?.[0] ?? null;
   return role ? { role, phase: phase ? phase.toLowerCase() : null, issue, pr } : null;
 }
 

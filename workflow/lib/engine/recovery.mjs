@@ -675,7 +675,7 @@ export async function liveSession(engine, b, backend) {
 export async function alignMode(engine, backend, run) {
   const expected = await expectedModeId(backend, run);
   if (!expected || BYPASS_MODES.has(expected) || typeof backend.setMode !== "function") return null;
-  const view = await Promise.resolve(backend.setMode(run.backend, expected)).catch(() => null);
+  const view = await Promise.resolve(backend.setMode(run.backend, expected)).catch((e) => { ignore("mode reset refused by the backend; the session keeps its mode", e); return null; });
   if (!view || !await sessionModeMatches(backend, run, view)) return null;
   engineState(engine).events.append({ kind: "run.mode", run: run.run, agentId: run.backend?.agentId ?? null, mode: expected }, engine.now());
   return view;

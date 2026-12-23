@@ -6,6 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { firstLine } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
+import { atomicWrite } from "../atomic-write.mjs";
 import { hasHandle, listRuns, ownsTarget, TERMINAL_STATES } from "./runs.mjs";
 import { stateOf } from "./state/index.mjs";
 import { fileKey, unfileKey } from "./store.mjs";
@@ -57,7 +58,7 @@ export function ensureCheckout(root, dir, run, { pr = null, head = null, branch 
       git(root, "worktree", "prune");
     }
     git(root, "worktree", "add", "--detach", target, sha);
-    fs.writeFileSync(startFile(target), `${git(target, "rev-parse", "HEAD")}\n`);
+    atomicWrite(startFile(target), `${git(target, "rev-parse", "HEAD")}\n`);
   } catch (e) {
     const detail = firstLine(e?.stderr || e?.message || e);
     throw new Error(`cannot make the detached checkout for ${run}: ${detail}`);
