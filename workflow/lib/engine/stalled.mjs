@@ -34,6 +34,7 @@ import { readReview, retryReviewers, reviewerHeadOf, reviewerPrOf, reviewerSlotO
 import { ACTIVE_STATES, listRuns, OPEN_STATES, readRun, updateRun } from "./runs.mjs";
 import { clearStall, readStalls } from "./stalls.mjs";
 import { clearHostFault, deferHostFault, hostFaultActive, TRANSPORT_FAULT } from "./host-health.mjs";
+import { isGapRule } from "./rule-gaps.mjs";
 import { readQueue } from "./store.mjs";
 import { subscriptionOf, subscriptionText } from "./subscription.mjs";
 import { requestWork } from "./work.mjs";
@@ -334,7 +335,7 @@ export function applyDecision(engine, d, { authorized, now = engine.now() }) {
   }
   // A quota wait's hand-off: a maintainer's answer is carried out by the quota-waits step (quota-waits.mjs); any other is reopened.
   if (d.kind === "quota-handoff") return authorized ? [] : reject();
-  // A repeated-denial rule gap: `allow` writes a safe grant, `ignore` suppresses reopening for the window.
+  // A repeated-denial rule gap: `allow` writes a safe grant, `ignore` stops new cards for its key (rule-gaps.mjs).
   if (d.kind === "rule-gap") {
     if (!authorized) return reject();
     if (opt === "ignore") return done("ignore");
@@ -346,6 +347,8 @@ export function applyDecision(engine, d, { authorized, now = engine.now() }) {
     if (!role || !safePattern || String(rule ?? "").startsWith("invariant:") || d.context?.tier === 0) {
       return done("rejected-unsafe");
     }
+    // A card a deliberate deny opened (before the gap allowlist, or answered before its dismissal) writes no grant.
+    if (!isGapRule(rule)) return done("rejected-not-a-gap");
     engine.store?.addGrant?.({ role, pattern: safePattern, by, reason: `rule-gap decision ${d.id}` });
     return done(`allow:${safePattern}`);
   }
