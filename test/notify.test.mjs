@@ -323,9 +323,25 @@ test("report: no reload while a quiesce marker holds the engine, or with schedul
   startQuiesce(r.dir, { now: later - MIN });
   assert.equal(run(r, later), null);
   endQuiesce(r.dir);
+  // The hot update has just lifted the marker and reloaded the plugin: the look before the window does not count.
+  assert.equal(run(r, later + 1000), null, "the first look after the quiet window");
+  assert.equal(run(r, later + 30_000), null, "too soon after it for the new engine to have ticked");
   const off = { ...r, config: { ...r.config, schedule: { ...r.config.schedule, reloadStalledPlugin: false } } };
-  assert.equal(run(off, later), null);
+  assert.equal(run(off, later + 10 * MIN), null);
   assert.equal(calls.reloads, 0);
-  assert.ok(run(r, later));
+  assert.ok(run(r, later + 10 * MIN), "still no tick ten minutes after the window: the engine is stopped");
   assert.equal(calls.reloads, 1);
+});
+
+test("report: an engine that ticks again after a hot update is not reloaded", (t) => {
+  const { repo, calls, run } = stopped(t);
+  const r = repo("apm-notify-reload-hot-");
+  r.ticked(T0);
+  startQuiesce(r.dir, { now: T0 + MIN });
+  assert.equal(run(r, T0 + 11 * MIN), null);
+  endQuiesce(r.dir);
+  assert.equal(run(r, T0 + 12 * MIN), null);
+  r.ticked(T0 + 12 * MIN + 20_000);
+  assert.equal(run(r, T0 + 22 * MIN), null);
+  assert.equal(calls.reloads, 0);
 });

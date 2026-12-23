@@ -135,18 +135,27 @@ const paseoReload = () => execFileSync("paseo", ["plugin", "reload", "apm"], { s
 //   - once for the machine: one plugin serves every repository, so plugin-reload.json beside the state directories holds
 //     the time of the last reload, and no job reloads again inside RELOAD_AFTER_MS.
 // Not while a quiesce marker explains the silence, and not for an engine that never ticked.
+// The second look comes at least this long after the first: an engine that a hot update just started again ticks in that time.
+const SECOND_LOOK_MS = 2 * 60_000;
 function reloadStalledPlugin(config, dir, { now, dryRun, reloadPlugin }) {
   if (config.schedule?.reloadStalledPlugin === false) return null;
   const health = readHealth(dir);
   const tick = health?.lastTick;
-  if (!tick || !(now - Date.parse(tick) > RELOAD_AFTER_MS) || !engineStale(health, now) || quiesced(dir, now)) return null;
+  if (!tick || !(now - Date.parse(tick) > RELOAD_AFTER_MS) || !engineStale(health, now)) return null;
   const file = path.join(dir, "plugin-reload.json");
   const last = readJson(file, {});
-  if (last.reloadFor === tick) return null;
-  if (last.seen !== tick) {
-    if (!dryRun) writeJson(file, { ...last, seen: tick });
+  // A hot update stops the ticks on purpose and reloads the plugin itself. A look in its quiet window does not count,
+  // and it drops the look before it: the two looks must both come after the window, with time for a tick between them.
+  if (quiesced(dir, now)) {
+    if (!dryRun && last.seen) writeJson(file, { reloadFor: last.reloadFor });
     return null;
   }
+  if (last.reloadFor === tick) return null;
+  if (last.seen !== tick) {
+    if (!dryRun) writeJson(file, { ...last, seen: tick, seenAt: now });
+    return null;
+  }
+  if (now - (last.seenAt || 0) < SECOND_LOOK_MS) return null;
   const shared = path.join(path.dirname(dir), "plugin-reload.json");
   if (now - (readJson(shared, {}).at || 0) < RELOAD_AFTER_MS) return null;
   if (dryRun) return `The engine has not ticked since ${tick}: would reload the APM plugin.`;
