@@ -214,7 +214,7 @@ npm run eva:report -- --since 2026-12-01T00:00:00Z --until 2026-12-08T00:00:00Z 
 
 A complete run writes `.apm/eva/report.json`, then `.apm/eva/summary.md`. Both files give the same counts, because the summary is made from the JSON. An incomplete run writes `.apm/eva/incomplete.json` with the reason. It keeps the last complete pair. The command exits with code 1 in that case. A run is incomplete after a cancel (Ctrl-C), an exhausted budget, a failed write or a failed history commit.
 
-The merged deliveries are counted by origin: `human`, `generated`, `unknown` and `other`. The snapshot writes `unknown` today, and the summary shows it as `unknown`. Harvested samples are counted apart, for each source. The summary shows this layout:
+The merged deliveries are counted by origin: `human`, `generated`, `unknown` and `other`. The engine writes the origin, size and domain of each new `merged` event from the issue that the merge closes. `generated` means a bot author, the `apm:request` marker or a provider-id title prefix. `human` means a person as author and no such signal. Size is the `Size:*` label. Domain is the only `Area:*` label. A merge from before this change, a PR with no issue, or an issue with no such label stays `unknown`. The summary also shows the quality groups and the person-required groups by origin, size and domain, each with an `unknown` row. Harvested samples are counted apart, for each source. The summary shows this layout:
 
 ```text
 # Eva offline report

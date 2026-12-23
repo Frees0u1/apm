@@ -163,6 +163,36 @@ test("merge step: merges the approved green head pinned to it, cleans up, retire
   assert.equal(readEvents(dir, { kind: "merged" }).length, 1);
 });
 
+test("merge step: the merged event carries the origin, size and domain of the closed issue", async (t) => {
+  const gh = fakeGh();
+  gh.issue.user = { type: "Bot" };
+  gh.issue.title = "[claude] secret title";
+  gh.issue.labels = [{ name: "Size:M" }, { name: "Area:Kit" }];
+  const withArea = { ...config, labels: [...config.labels, { name: "Area:Kit", group: "area" }] };
+  const { dir, engine } = engineFor(t, gh, { config: withArea });
+  await mergeStep(engine, snapOf([prOf()]));
+  const [m] = readEvents(dir, { kind: "merged" });
+  assert.deepEqual([m.origin, m.size, m.domain], ["generated", "M", "Kit"]);
+  assert.doesNotMatch(JSON.stringify(m), /secret/);
+});
+
+test("merge step: a failed issue read still completes the merge and the event, with no delivery fields", async (t) => {
+  const gh = fakeGh();
+  const read = gh.json;
+  gh.json = (...args) => {
+    if (args[0] === "api" && /issues\/\d+$/.test(args[1])) throw new Error("boom");
+    return read(...args);
+  };
+  const { dir, engine } = engineFor(t, gh);
+  const out = await mergeStep(engine, snapOf([prOf()]));
+  assert.equal(out[0].state, "merged");
+  const [m] = readEvents(dir, { kind: "merged" });
+  assert.equal(m.pr, 30);
+  assert.equal("origin" in m, false);
+  assert.equal("size" in m, false);
+  assert.equal("domain" in m, false);
+});
+
 test("merge step: pending checks wait, a red head or a missing approval never calls gh pr merge", async (t) => {
   const gh = fakeGh();
   const { engine } = engineFor(t, gh);

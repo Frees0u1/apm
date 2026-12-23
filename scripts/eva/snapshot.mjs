@@ -112,6 +112,16 @@ function projectRun(rec, cov) {
   };
 }
 
+// A size or domain label: kept when it is a short ID, "unknown" when it is missing, and "unknown" plus a nulled count when invalid.
+const label = (cov, v) => field(cov, v, ID) ?? "unknown";
+// An origin: human or generated is kept, a missing value is unknown, any other value is "other" and counts as nulled.
+function originOf(v, cov) {
+  if (v == null || v === "unknown") return "unknown";
+  if (v === "human" || v === "generated") return v;
+  cov.nulled++;
+  return "other";
+}
+
 function projectMerged(rec, cov) {
   const at = parseInstant(rec.at);
   const pr = posInt(rec.pr);
@@ -134,9 +144,9 @@ function projectMerged(rec, cov) {
       base: field(cov, rec.base, MODEL),
       at: new Date(at).toISOString(),
       files: files.sort(),
-      origin: "unknown",
-      domain: "unknown",
-      size: "unknown",
+      origin: originOf(rec.origin, cov),
+      domain: label(cov, rec.domain),
+      size: label(cov, rec.size),
     },
   };
 }
