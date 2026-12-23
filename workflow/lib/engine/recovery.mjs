@@ -2,7 +2,6 @@
 import { createHash } from "node:crypto";
 import { firstLine, shortSha } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
-import { execFileSync } from "node:child_process";
 import { parseTarget } from "../providers.mjs";
 import { BYPASS_MODES, providerFor } from "../providers/index.mjs";
 import { admit, gatherAdmitContext, providerDropped, runtimeGates } from "./admit.mjs";
@@ -608,7 +607,7 @@ export function sessionPolicy(config, decision, role) {
   });
 }
 
-const git = (cwd, args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+const git = (cwd, args) => defaultGit(cwd, ...args).trim();
 
 // A worktree detached at the tip of the issue's branch, with a clean tree and the branch free in every other worktree,
 // holds nothing a switch could lose (an agent detached it to review the pushed head): put it back on the branch.
@@ -657,7 +656,7 @@ export async function liveSession(engine, b, backend) {
     const want = `${engine.config.branchPrefix}${b.issue}`;
     let branch = null;
     try {
-      branch = execFileSync("git", ["symbolic-ref", "--quiet", "--short", "HEAD"], { cwd: b.worktree, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+      branch = git(b.worktree, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
     } catch (e) {
       ignore("the worktree has no readable branch: reported as not on a branch below", e);
     }

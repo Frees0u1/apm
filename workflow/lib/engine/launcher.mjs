@@ -2,7 +2,6 @@
 // chooses the worktree and the title; launch.mjs launch() hands that to the backend's create(). And
 // `apm-flow start`: a maintainer's request, written to the engine's job queue; the engine admits and starts it on its
 // next tick, so every start goes through admit() and this launcher.
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { shortSha } from "../../../shared/helpers.mjs";
@@ -95,7 +94,7 @@ export function worktreeFor(job, config, { branchExists = () => false, findWorkt
 // Whether the branch exists here or on origin (git in the primary checkout).
 export function gitBranchExists(root) {
   return (branch) => {
-    const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    const git = (...args) => defaultGit(root, ...args).trim();
     try {
       if (git("branch", "--list", branch)) return true;
       return Boolean(git("ls-remote", "--heads", "origin", branch));
@@ -107,7 +106,7 @@ export function gitBranchExists(root) {
 
 // The files a PR changes: git diff base...head in the detached checkout.
 export function gitChangedFiles(cwd, base, head) {
-  const out = execFileSync("git", ["diff", "--name-only", `${base}...${head}`], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const out = defaultGit(cwd, "diff", "--name-only", `${base}...${head}`);
   return out.split("\n").filter(Boolean);
 }
 

@@ -5,7 +5,7 @@
 // they stay on screen while a section loads, fails and retries. The request lifecycle runs in
 // client/runsSections.ts, so node tests can drive its orderings; this hook only wires it to React.
 import { useRpc } from "@getpaseo/plugin/client";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { attentionPage, filterRuns, runGet, runsPage, type AttentionPage, type RunDetail, type RunFilter, type RunRow, type RunsPage } from "../shared/contracts";
 import { msg } from "./kit";
 import { createRunsTracker, type SectionsSnap } from "./runsSections.ts";
@@ -15,30 +15,38 @@ type Feed = { runs: RunRow[]; runsMore: number; runsCursor: string | null; error
 // One section's rows for the view: `null` is a section never read for its key.
 export type Section = { rows: RunRow[] | null; loading: boolean; error: string | null; more: number };
 
-export function useRunsPaging(repo: string, feed: Feed | null, filter: RunFilter, openRun: { run: string; nonce: number } | null | undefined, onRow: (r: RunRow) => void) {
+// An open-run request (`request`) opens its run through `onRow`, then `onConsume` tells the parent it was handled.
+type OpenRun ={ request: { run: string; nonce: number } | null | undefined; onRow(r: RunRow): void; onConsume?(): void };
+
+export function useRunsPaging(repo: string, feed: Feed | null, filter: RunFilter, open: OpenRun) {
+  const { request: openRun, onRow, onConsume } = open;
   const page = useRpc(runsPage);
   const attentionCall = useRpc(attentionPage);
   const get = useRpc(runGet);
+  // The tracker outlives renders, so it reads the newest RPC callers through this ref instead of the ones from its first render.
+  // A plain holder object, so handing it to the tracker's factory is not a ref read during render.
+  const [rpc] = useState(() => ({ page, attentionCall, get }));
+  useLayoutEffect(() => { rpc.page = page; rpc.attentionCall = attentionCall; rpc.get = get; });
+  const consume = useRef(onConsume);
+  useLayoutEffect(() => { consume.current = onConsume; });
   const live = feed?.runs ?? null;
   const liveIds = useMemo(() => new Set((live ?? []).map((r) => r.run)), [live]);
   const base = useMemo(() => (live ? filterRuns(live, "attention").map((r) => r.run).sort().join(",") : ""), [live]);
   const [snap, setSnap] = useState<SectionsSnap>({ attention: null, history: null });
-  const [openedNonce, setOpenedNonce] = useState(0);
+  // The nonce of the last open-run request this hook answered, so a request opens its sheet once.
+  const handledNonce = useRef(0);
   // The tracker starts the reads; the guards inside it drop late answers. It stays for the life of this hook.
-  const trackerRef = useRef<ReturnType<typeof createRunsTracker> | null>(null);
-  if (trackerRef.current === null) {
-    trackerRef.current = createRunsTracker(
-      {
-        attentionPage: (r) => attentionCall({ repo: r }) as Promise<AttentionPage>,
-        runsPage: (r, before) => (before === undefined ? page({ repo: r }) : page({ repo: r, before })) as Promise<RunsPage>,
-        runRecord: (r, run) => get({ repo: r, run }).then((d) => (d as RunDetail).run),
-      },
-      setSnap,
-      msg,
-    );
-  }
-  useEffect(() => { trackerRef.current?.select(repo, filter, base, liveIds); });
-  useEffect(() => () => { trackerRef.current?.dispose(); }, []);
+  const [tracker] = useState(() => createRunsTracker(
+    {
+      attentionPage: (r) => rpc.attentionCall({ repo: r }) as Promise<AttentionPage>,
+      runsPage: (r, before) => (before === undefined ? rpc.page({ repo: r }) : rpc.page({ repo: r, before })) as Promise<RunsPage>,
+      runRecord: (r, run) => rpc.get({ repo: r, run }).then((d) => (d as RunDetail).run),
+    },
+    setSnap,
+    msg,
+  ));
+  useEffect(() => { tracker.select(repo, filter, base, liveIds); });
+  useEffect(() => () => { tracker.dispose(); }, [tracker]);
 
   // Every row the sheet can open: the live rows and both sections' rows. A run outside them is read with runGet.
   const all = useMemo(() => {
@@ -48,27 +56,29 @@ export function useRunsPaging(repo: string, feed: Feed | null, filter: RunFilter
     return [...live, ...extra];
   }, [live, snap]);
   // An open-run request (a nonce) opens its run's sheet once the run is in the list.
-  const pending = openRun && openRun.nonce !== openedNonce ? openRun : null;
-  const wanted = pending && all ? all.find((r) => r.run === pending.run) : undefined;
-  if (pending && wanted) {
-    setOpenedNonce(pending.nonce);
-    onRow(wanted);
-  }
-  const outsideRun = pending && all && !wanted ? pending.run : null;
-  const outsideNonce = pending && all && !wanted ? pending.nonce : null;
+  // The sheet opens from an effect, never during render. A run outside the lists is read once per request.
+  const run = openRun?.run ?? null;
+  const nonce = openRun?.nonce ?? null;
+  const wanted = useMemo(() => (run !== null && all ? all.find((r) => r.run === run) : undefined), [run, all]);
+  const listed = all !== null;
   useEffect(() => {
-    if (outsideRun === null || outsideNonce === null) return;
-    trackerRef.current?.deepLink(repo, outsideRun, outsideNonce, onRow, setOpenedNonce);
-  }, [repo, onRow, outsideRun, outsideNonce]);
+    if (run === null || nonce === null || !listed || nonce === handledNonce.current) return;
+    const settle = (n: number) => { handledNonce.current = n; consume.current?.(); };
+    if (wanted) {
+      onRow(wanted);
+      settle(nonce);
+      return;
+    }
+    tracker.deepLink(repo, run, nonce, onRow, settle);
+  }, [tracker, repo, onRow, run, nonce, listed, wanted]);
 
   // Retry the visible section: drop its rows so the next select reads them again.
-  const retry = () => { trackerRef.current?.retry(); };
+  const retry = () => { tracker.retry(); };
   const attention = snap.attention;
   const history = snap.history;
   return {
     live,
     all,
-    openedNonce,
     retry,
     attention: {
       rows: attention?.runs ?? null,
@@ -79,6 +89,6 @@ export function useRunsPaging(repo: string, feed: Feed | null, filter: RunFilter
     },
     historyRows: history?.runs ?? null,
     historyLoading: filter === "all" && history === null,
-    more: { count: history?.more ?? 0, loading: history?.loading ?? false, error: history?.error ?? null, onPress: () => { trackerRef.current?.showMore(); } },
+    more: { count: history?.more ?? 0, loading: history?.loading ?? false, error: history?.error ?? null, onPress: () => { tracker.showMore(); } },
   };
 }

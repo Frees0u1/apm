@@ -18,7 +18,7 @@ import { ignore } from "../../../shared/ignore.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { syncDir } from "../fs-sync.mjs";
-import { withMutex } from "../mutex.mjs";
+import { withFileLock } from "../mutex.mjs";
 import { readJson, writeJson } from "../state.mjs";
 import { stateOf } from "./state/index.mjs";
 
@@ -383,15 +383,12 @@ export function readMigratedEvents(dir, { since = null, kinds }) {
 // Runs fn under a named mutex in dir, retrying briefly while another writer holds it. Throws when it stays busy, so a
 // caller never writes without the lock.
 export function locked(dir, name, fn, { now = () => Date.now(), tries = 40, waitMs = 50 } = {}) {
-  fs.mkdirSync(dir, { recursive: true });
-  for (let i = 0; i < tries; i++) {
-    const r = withMutex(dir, now(), () => ({ ok: true, value: fn() }), name);
-    if (!r?.busy) return r.value;
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, waitMs);
-  }
-  const e = new Error(`${name} is held by another apm-flow; try again`);
-  e.code = "BUSY";
-  throw e;
+  return withFileLock(dir, name, fn, {
+    now,
+    tries,
+    waitMs,
+    onTimeout: () => Object.assign(new Error(`${name} is held by another apm-flow; try again`), { code: "BUSY" }),
+  });
 }
 
 // An id source: only the run trace (scripts/trace) sets one, so its run ids repeat; production leaves it null.

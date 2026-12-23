@@ -13,6 +13,7 @@ import { resolveConfig } from "./resolve.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { firstLine } from "../../../shared/helpers.mjs";
 import { appendEventLine } from "../engine/store.mjs";
+import { withFileLock } from "../mutex.mjs";
 
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
@@ -23,33 +24,14 @@ export function atomicWrite(file, text, mode) {
   fs.renameSync(tmp, file);
 }
 
-// A lock directory next to the files: mkdir is atomic. A lock older than staleMs is taken over.
+// A lock file next to the config files; stale locks (including legacy .lock directories) are reclaimed atomically.
 export function withLock(dir, fn, { retries = 100, waitMs = 20, staleMs = 10_000 } = {}) {
-  fs.mkdirSync(dir, { recursive: true });
-  const lock = path.join(dir, ".lock");
-  for (let i = 0; ; i++) {
-    try {
-      fs.mkdirSync(lock);
-      break;
-    } catch (e) {
-      if (e.code !== "EEXIST") throw e;
-      try {
-        if (Date.now() - fs.statSync(lock).mtimeMs > staleMs) {
-          fs.rmSync(lock, { recursive: true, force: true });
-          continue;
-        }
-      } catch (e) {
-        ignore("the lock vanished between the failed mkdir and the stat: retry", e);
-      }
-      if (i >= retries) throw new Error(`${dir} is locked by another apm-flow; try again`);
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, waitMs);
-    }
-  }
-  try {
-    return fn();
-  } finally {
-    fs.rmSync(lock, { recursive: true, force: true });
-  }
+  return withFileLock(dir, ".lock", fn, {
+    tries: retries + 1,
+    waitMs,
+    staleMs,
+    onTimeout: () => new Error(`${dir} is locked by another apm-flow; try again`),
+  });
 }
 
 export function parseYamlFile(file, label = file) {

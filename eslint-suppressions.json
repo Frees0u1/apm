@@ -193,11 +193,6 @@
       "count": 3
     }
   },
-  "client/WorkClose.tsx": {
-    "no-nested-ternary": {
-      "count": 1
-    }
-  },
   "client/agents-line.ts": {
     "no-nested-ternary": {
       "count": 3
@@ -1469,9 +1464,6 @@
     "complexity": {
       "count": 4
     },
-    "max-depth": {
-      "count": 1
-    },
     "no-nested-ternary": {
       "count": 2
     }
@@ -1559,9 +1551,6 @@
   "workflow/lib/shell-loop.mjs": {
     "complexity": {
       "count": 4
-    },
-    "max-depth": {
-      "count": 1
     },
     "no-nested-ternary": {
       "count": 6
