@@ -295,13 +295,14 @@ export const token = async (slug) => (await tokenInfo(slug)).token;
 // until which the wrapper may use it (seconds since 1970) and the token. With it, a wrapper call starts no Node process.
 // It holds the answer of `identity token --optional` for that checkout, so it is good for QUICK_TOKEN_MS only (a
 // changed `identity` setting is seen after that time) and never past the token's own freshness. The name is the
-// checkout path with each character that is not a letter or a digit as `-`: the wrapper makes the same name with `tr`.
+// checkout path with each byte that is not a letter or a digit as `-`: the wrapper makes the same name with `tr`.
+// Two paths can have one name, so line 3 of the file is the path, and the wrapper uses the file only for that path.
 export const QUICK_TOKEN_MS = 10 * 60_000;
-export const quickTokenFile = (root, env = process.env) => path.join(cacheDir(env), "quick", root.replace(/[^A-Za-z0-9]/g, "-"));
+export const quickTokenFile = (root, env = process.env) => path.join(cacheDir(env), "quick", Buffer.from(root).toString("latin1").replace(/[^A-Za-z0-9]/g, "-"));
 export function writeQuickToken(root, info, now = Date.now(), env = process.env) {
   const until = Math.min(now + QUICK_TOKEN_MS, Date.parse(info.expires_at) - 5 * 60_000);
   if (!(until > now)) return false;
-  atomicWrite(quickTokenFile(root, env), `${Math.floor(until / 1000)}\n${info.token}\n`, { mode: 0o600, dirMode: 0o700 });
+  atomicWrite(quickTokenFile(root, env), `${Math.floor(until / 1000)}\n${info.token}\n${root}\n`, { mode: 0o600, dirMode: 0o700 });
   return true;
 }
 

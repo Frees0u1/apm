@@ -15,6 +15,8 @@ if [ "$APM_IDENTITY" != "human" ] && { [ "$APM_IDENTITY" = "app" ] || [ -n "$APM
     --version|version|--help|help|completion) exec "$real" "$@" ;;
   esac
   what=gh
+  # token.sh runs $apm_git when set: never a value from the environment.
+  apm_git=
   . "$kit/workflow/identity/token.sh"
 fi
 exec "$real" "$@"

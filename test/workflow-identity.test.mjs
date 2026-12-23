@@ -526,20 +526,21 @@ test("identity wrapper: a good quick token file gives the token with no Node pro
   const file = quickTokenFile(root, env);
   assert.equal(path.basename(file), "-work-acme-web-checkout-1", "the name the wrapper makes with tr");
   assert.equal(writeQuickToken(root, { token: "ghs_quick", expires_at: new Date(now + 3600_000).toISOString() }, now, env), true);
-  assert.equal(fs.readFileSync(file, "utf8"), `${Math.floor((now + QUICK_TOKEN_MS) / 1000)}\nghs_quick\n`);
+  assert.equal(fs.readFileSync(file, "utf8"), `${Math.floor((now + QUICK_TOKEN_MS) / 1000)}\nghs_quick\n${root}\n`);
   assert.equal(fs.statSync(file).mode & 0o777, 0o600);
   const quick = run();
   assert.equal(quick.stdout.trim(), "REAL_GIT token=ghs_quick", quick.stderr);
   assert.doesNotMatch(quick.stderr, /NODE STARTED/);
   // Local git commands need no token and read no file.
   assert.equal(spawnSync(path.join(WRAPPER_DIR, "git"), ["status"], { cwd: home, encoding: "utf8", env }).stdout.trim(), "REAL_GIT token=none");
-  for (const [text, why] of [[`${Math.floor(now / 1000) - 1}\nghs_old\n`, "past its time"], ["soon\nghs_bad\n", "no time on line 1"], [`${Math.floor(now / 1000) + 600}\n`, "no token"]]) {
+  for (const [text, why] of [[`${Math.floor(now / 1000) - 1}\nghs_old\n`, "past its time"], ["soon\nghs_bad\n", "no time on line 1"], [`${Math.floor(now / 1000) + 600}\n`, "no token"], [`${Math.floor(now / 1000) + 600}\nghs_other\n/work/acme-web/checkout-1\n`, "the file of another checkout with the same name"]]) {
     fs.writeFileSync(file, text);
     const r = run();
     assert.match(r.stderr, /NODE STARTED/, why);
     assert.equal(r.status, 1, "fail closed: apm-flow gave no token, so git does not run");
     assert.doesNotMatch(r.stdout, /REAL_GIT/, why);
   }
+  assert.equal(path.basename(quickTokenFile("/work/刘/a", env)), "-work-----a", "one - for each byte, as tr in the C locale");
   // A token near its end is not written: the file is good at most until 5 minutes before the token ends.
   assert.equal(writeQuickToken(root, { token: "t", expires_at: new Date(now + 4 * 60_000).toISOString() }, now, env), false);
   writeQuickToken(root, { token: "t", expires_at: new Date(now + 8 * 60_000).toISOString() }, now, env);
