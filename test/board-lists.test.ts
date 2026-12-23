@@ -474,6 +474,12 @@ test("the issue preview is null for a missing, stale, other-repository or malfor
   assert.equal((await issuePreview(t.repo)).preview, null);
   fs.writeFileSync(file, JSON.stringify({ ...good, issues: [{ ...good.issues[0], title: undefined }] }));
   assert.equal((await issuePreview(t.repo)).preview, null);
+  fs.writeFileSync(file, JSON.stringify({ ...good, issues: [{ ...good.issues[0], updated_at: undefined }] }));
+  assert.equal((await issuePreview(t.repo)).preview, null);
+  fs.writeFileSync(file, JSON.stringify({ ...good, issues: [{ ...good.issues[0], labels: [null] }] }));
+  assert.equal((await issuePreview(t.repo)).preview, null);
+  fs.writeFileSync(file, JSON.stringify({ ...good, issues: [{ ...good.issues[0], labels: ["Working"] }] }));
+  assert.equal((await issuePreview(t.repo)).preview, null);
   fs.rmSync(file);
   assert.equal((await issuePreview(t.repo)).preview, null);
   await assert.rejects(issuePreview("acme/not-configured"), /not one of the configured repositories/);

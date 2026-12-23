@@ -22,7 +22,7 @@ import { boardFamilies, type Family } from "./tint";
 import { columnTitle, stateShape, type StateShape } from "./state-icon";
 import { optical, radius, space, type } from "./tokens";
 import { useIssues, useIssuePreview, HighlightContext, ReposContext } from "./board-context";
-import { issuesView, PREVIEW_MAX_AGE_MS } from "./repo-scope";
+import { issuesShown, issuesView, PREVIEW_MAX_AGE_MS } from "./repo-scope";
 import { Board, refOf, TitleLink, ManualBadge } from "./Board";
 
 /* ---------- Tasks: columns are state labels; drag (web) or Move swaps the label ---------- */
@@ -49,17 +49,15 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
     return () => clearTimeout(t);
   }, [previewAt]);
   const view = issuesView({ data: list.data, failed: !!list.error, loading: list.isLoading, repo, preview: preview.data, now });
-  const readOnly = view.kind === "preview";
+  // Only a full, error-free list brings the actions: a failed read with no valid preview shows no card either.
+  const readOnly = view.kind !== "full";
   const { retry: retryList } = list;
   const { refetch: refetchPreview } = preview;
   // What Board and the rest of this component read: the list, or the preview with the list's error entries kept so its
   // banners show over the cards. Retry reads the config again and the preview again.
   const previewData = view.kind === "preview" ? view.preview : null;
   const listData = list.data;
-  const data = useMemo(
-    () => (previewData ? { ...previewData, errors: listData?.errors ?? [], supervisors: NO_SUPERVISORS, repos: listData?.repos } : view.kind === "loading" ? undefined : listData),
-    [previewData, listData, view.kind],
-  );
+  const data = useMemo(() => issuesShown(view.kind, previewData, listData, NO_SUPERVISORS), [view.kind, previewData, listData]);
   const q = { ...list, isLoading: view.kind === "loading", data, refetch: () => { void refetchPreview(); return retryList(); } };
   // Columns and the blocked label come from the repositories' own workflow files, through the server.
   // Until they load, the default states give the board its column headers and loading blocks.

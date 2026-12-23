@@ -37,12 +37,18 @@ export const takeFresh = (name: "workflows" | "formats"): true | undefined => (f
 export async function refreshAbout(qc: Invalidator): Promise<void> {
   freshNext.add("workflows");
   freshNext.add("formats");
-  await qc.invalidateQueries({ queryKey: WORKFLOWS_KEY, exact: true });
-  await Promise.all([
-    qc.invalidateQueries({ queryKey: FORMATS_KEY }),
-    qc.invalidateQueries({ queryKey: ABOUT_KEY }),
-    qc.invalidateQueries({ queryKey: ["apm", "config"] }),
-  ]);
+  try {
+    await qc.invalidateQueries({ queryKey: WORKFLOWS_KEY, exact: true });
+    await Promise.all([
+      qc.invalidateQueries({ queryKey: FORMATS_KEY }),
+      qc.invalidateQueries({ queryKey: ABOUT_KEY }),
+      qc.invalidateQueries({ queryKey: ["apm", "config"] }),
+    ]);
+  } finally {
+    // A query that is not mounted (Refresh on Settings with About closed) never took its flag: it must not wait for a later open.
+    freshNext.delete("workflows");
+    freshNext.delete("formats");
+  }
 }
 
 export type UserRefresh ={ readonly active: boolean; start(): void };

@@ -87,7 +87,7 @@ export async function issuePreview(repo: string): Promise<{ repo: string; previe
   await checkRepo(repo);
   const snap = repoSnapshot(repo);
   // A snapshot entry that lacks a number, a title or labels makes the whole preview unusable, not the RPC fail.
-  const usable = snap && snap.issues.every((i) => !!i && Number.isInteger(i.number) && typeof i.title === "string" && Array.isArray(i.labels));
+  const usable = snap && snap.issues.every((i) => !!i && Number.isInteger(i.number) && typeof i.title === "string" && typeof i.updated_at === "string" && Array.isArray(i.labels) && i.labels.every((l) => !!l && typeof l.name === "string"));
   if (!snap || !usable) return { repo, preview: null };
   const config = peekWorkflow(repo)?.workflow ?? DEFAULT_WORKFLOW;
   const issues = inDispatchOrder(repo, config, snap.issues).map((i) => toIssue(repo, config, {

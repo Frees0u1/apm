@@ -148,15 +148,30 @@ test("each row names its source, and a problem row has one repair", async () => 
 
 test("About › Refresh reads the workflow files first and asks GitHub once, for the next fetch of each only (AC-5)", async () => {
   const keys: string[] = [];
-  const qc = { invalidateQueries: (f: { queryKey: readonly unknown[]; exact?: boolean }) => { keys.push(`${f.queryKey.join("/")}${f.exact ? " exact" : ""}`); return Promise.resolve(); } };
+  const taken: unknown[] = [];
+  // A mounted query takes its flag when it fetches; the fake does the same for the workflow files and the forms.
+  const qc = { invalidateQueries: (f: { queryKey: readonly unknown[]; exact?: boolean }) => {
+    const key = `${f.queryKey.join("/")}${f.exact ? " exact" : ""}`;
+    keys.push(key);
+    if (key === "apm/workflows exact") taken.push(takeFresh("workflows"));
+    if (key === "apm/workflows/formats") taken.push(takeFresh("formats"));
+    return Promise.resolve();
+  } };
   assert.equal(takeFresh("workflows"), undefined);
   await refreshAbout(qc);
   // The workflow files go first and alone; the diagnostics, the forms and the config follow.
   assert.equal(keys[0], "apm/workflows exact");
   assert.deepEqual(keys.slice(1).sort(), ["apm/about", "apm/config", "apm/workflows/formats"]);
-  // The flag is taken by the one fetch; a later fetch (a poll, a remount) reads the server's cache.
-  assert.equal(takeFresh("workflows"), true);
+  // The flag is taken by the one fetch.
+  assert.deepEqual(taken, [true, true]);
+});
+
+test("About › Refresh with About closed leaves no flag behind, so a later normal open reads the cache (AC-5)", async () => {
+  // No query is mounted: nothing takes a flag during the refresh.
+  await refreshAbout({ invalidateQueries: () => Promise.resolve() });
   assert.equal(takeFresh("workflows"), undefined);
-  assert.equal(takeFresh("formats"), true);
   assert.equal(takeFresh("formats"), undefined);
+  // A failed invalidation clears them too.
+  await assert.rejects(refreshAbout({ invalidateQueries: () => Promise.reject(new Error("gone")) }), /gone/);
+  assert.equal(takeFresh("workflows"), undefined);
 });

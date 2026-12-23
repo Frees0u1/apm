@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { issuesView, pickRepo, prsView, scopeIssues, scopePrs } from "../client/repo-scope.ts";
+import { issuesShown, issuesView, pickRepo, prsView, scopeIssues, scopePrs } from "../client/repo-scope.ts";
 import { viewSchema, type Issue, type Pr } from "../shared/contracts.ts";
 
 const issue = (repo: string, number: number) => ({ repo, number }) as Issue;
@@ -126,6 +126,22 @@ test("issuesView: a read failure and an error of the repository keep the preview
   assert.equal(issuesView({ ...base, data: { errors: [{ message: "bad config" }] }, failed: false }).kind, "preview");
   assert.equal(issuesView({ ...base, data: undefined, failed: true, preview: undefined }).kind, "none");
   assert.equal(issuesView({ ...base, data: undefined, failed: true, preview: { repo: "a/one", preview: null } }).kind, "none");
+});
+
+test("issuesShown: a failed read with no usable preview shows no retained card, only the error entries (AC-3)", () => {
+  const list = { issues: [issue("a/one", 1)], errors: [] as { repo: string; message: string }[], repos: ["a/one"] };
+  const withError = { ...list, errors: [{ repo: "a/one", message: "boom" }] };
+  const pv = { issues: [issue("a/one", 2)] };
+  assert.equal(issuesShown("full", null, list, []), list);
+  assert.equal(issuesShown("loading", null, list, []), undefined);
+  // none: a retained full list from before the failure must not draw its cards (and so enable their actions).
+  assert.equal(issuesShown("none", null, list, []), undefined);
+  assert.deepEqual((issuesShown("none", null, withError, []) as { issues: unknown[] }).issues, []);
+  assert.deepEqual(issuesShown("none", null, withError, [])?.errors, withError.errors);
+  // preview: the snapshot cards with the list's error entries.
+  const shown = issuesShown("preview", pv, withError, []);
+  assert.deepEqual((shown as { issues: unknown[] }).issues, pv.issues);
+  assert.deepEqual(shown?.errors, withError.errors);
 });
 
 test("issuesView: a preview of another repository, an answer that does not cover the repository and an old preview never show (AC-3)", () => {

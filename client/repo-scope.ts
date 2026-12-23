@@ -67,6 +67,17 @@ export function prsView(a: { data: { errors: { message: string }[]; repos?: stri
   return (a.loading || (!!a.data && !covered)) && !failed ? { kind: "loading" } : { kind: "none" };
 }
 
+// The data Tasks draws for an issuesView kind. full: the list. preview: the snapshot cards with the list's error entries
+// (so the banners show over them). loading: nothing. none (a failed read, no usable preview): the rows retained from an
+// older read do not stand in for the failed one, only the error entries stay, or nothing without any.
+export function issuesShown<P extends object, L extends { errors: { repo: string; message: string }[]; issues: unknown[]; repos?: string[] }, S>(
+  kind: "full" | "preview" | "loading" | "none", preview: P | null, list: L | undefined, supervisors: S,
+) {
+  if (kind === "preview" && preview) return { ...preview, errors: list?.errors ?? [], supervisors, repos: list?.repos };
+  if (kind === "none") return list?.errors.length ? { ...list, issues: [] } : undefined;
+  return kind === "loading" ? undefined : list;
+}
+
 type IssuePreviewRead = { repo: string; preview: (Pick<IssueData, "issues" | "states" | "repoStates" | "blocked" | "blockedLabels"> & { at: string }) | null };
 type IssuesView<P> =
   | { kind: "full" }
