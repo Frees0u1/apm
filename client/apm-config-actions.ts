@@ -27,24 +27,38 @@ export function createFlight(): Flight {
 }
 
 // Confirm revoke: the first press arms one row, a press on the same row confirms, a press on another row re-arms there,
-// and the armed row falls back after `ms`. `timers` is injected, so tests use mock timers.
+// and the armed row falls back after `ms` (`null`: it stays armed until `clear()`). `press(id, timeoutMs)` overrides `ms` for that press,
+// and `setMs` changes the timeout of the armed row and of later presses. `timers` is injected, so tests use mock timers.
 export const REVOKE_CONFIRM_MS = 4000;
 export type Timers = { set(fn: () => void, ms: number): unknown; clear(handle: unknown): void };
-export type Confirm = { armed(): string | null; press(id: string): "arm" | "confirm"; dispose(): void };
-export function createConfirm(timers: Timers, onChange: (armed: string | null) => void, ms = REVOKE_CONFIRM_MS): Confirm {
+type Confirm = {
+  armed(): string | null;
+  press(id: string, timeoutMs?: number | null): "arm" | "confirm";
+  clear(): void;
+  setMs(ms: number | null): void;
+  dispose(): void;
+};
+export function createConfirm(timers: Timers, onChange: (armed: string | null) => void, initialMs: number | null = REVOKE_CONFIRM_MS): Confirm {
   let armed: string | null = null;
   let handle: unknown = null;
+  let ms = initialMs;
   const stop = () => { if (handle !== null) timers.clear(handle); handle = null; };
   const set = (id: string | null) => { armed = id; onChange(id); };
+  const start = (after: number | null) => {
+    stop();
+    if (after !== null) handle = timers.set(() => { handle = null; set(null); }, after);
+  };
   return {
     armed: () => armed,
-    press(id) {
+    press(id, timeoutMs = ms) {
       stop();
       if (armed === id) { set(null); return "confirm"; }
       set(id);
-      handle = timers.set(() => { handle = null; set(null); }, ms);
+      start(timeoutMs);
       return "arm";
     },
+    clear() { stop(); if (armed !== null) set(null); },
+    setMs(next) { ms = next; if (armed !== null) start(next); },
     dispose: stop,
   };
 }
