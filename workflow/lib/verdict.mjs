@@ -2,6 +2,8 @@
 // PR's current head, or neither. The verifier stays read-only; the workflow sets the label from its trusted report.
 import { groupOf } from "./config.mjs";
 import { VERDICT_LABELS } from "./protocol.mjs";
+import { firstLine } from "../../shared/helpers.mjs";
+import { labelNames } from "../../shared/queue-order.mjs";
 import { extractReport, trustedReport } from "./report.mjs";
 
 export { VERDICT_LABELS };
@@ -67,7 +69,7 @@ export function syncVerdict(gh, config, pr, retries = 2) {
     // Only when a label would be set: the newest time the PR left draft, which older reports predate.
     if (verdict) verdict = verdictFor(items, view.headRefOid, config, readySince(gh, pr));
   }
-  const { want, add, remove } = verdictEdits((view.labels || []).map((l) => l.name), verdict, listed);
+  const { want, add, remove } = verdictEdits(labelNames(view), verdict, listed);
   if (add) {
     // A push can land between the read above and this write, and its own sync may already have cleared the label:
     // read the head once more and add only while it is still the one the verdict was derived for.
@@ -103,7 +105,7 @@ export function sweepVerdicts(gh, config) {
     try {
       return { pr, result: syncVerdict(gh, config, pr) };
     } catch (e) {
-      return { pr, error: String(e.stderr || e.message || "gh failed").trim().split("\n")[0] };
+      return { pr, error: firstLine(e.stderr || e.message || "gh failed") };
     }
   });
 }

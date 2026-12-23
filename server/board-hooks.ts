@@ -64,6 +64,9 @@ export function createBoardHooks(deps: BoardHooksDeps) {
   }
 
   return {
+    // A repository left the settings: its last fingerprint goes.
+    forgetRepo(repo: string) { lastFingerprints.delete(repo); },
+
     async onTurnAfter(agent: HookAgent) {
       if (isRunAgent(agent)) {
         deps.nudge(stringField(agent.metadata, "apm.repo"));

@@ -11,10 +11,13 @@ import type { Vendor } from "./vendor-icons";
 // A panel title; a numeric count eases to its new value and never animates on mount.
 export function Title({ text, count, beside, right }: { text: string; count?: number | string; beside?: ReactNode; right?: ReactNode }) {
   const { c } = useUi();
+  let countEl: ReactNode = null;
+  if (typeof count === "number") countEl = <CountText value={count} />;
+  else if (count !== undefined) countEl = <Text style={{ fontSize: type.body.fontSize, fontWeight: "500", color: c.foregroundMuted, fontVariant: TABULAR }}>{count}</Text>;
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], minHeight: 28 }}>
       <Text accessibilityRole="header" style={{ fontSize: type.section.fontSize, lineHeight: type.section.lineHeight, fontWeight: type.section.fontWeight, color: c.foreground }}>{text}</Text>
-      {typeof count === "number" ? <CountText value={count} /> : count !== undefined ? <Text style={{ fontSize: type.body.fontSize, fontWeight: "500", color: c.foregroundMuted, fontVariant: TABULAR }}>{count}</Text> : null}
+      {countEl}
       {beside}
       <View style={{ flex: 1 }} />
       {right}
@@ -32,20 +35,56 @@ export function Group({ children, outline }: { children: ReactNode; outline?: st
 }
 
 type RowProps = {
-  children?: ReactNode; first?: boolean; highlight?: boolean; onPress?(): void; label?: string; role?: "button" | "checkbox"; checked?: boolean; expanded?: boolean;
+  children?: ReactNode; first?: boolean; dense?: boolean; highlight?: boolean; onPress?(): void; label?: string; role?: "button" | "checkbox"; checked?: boolean; expanded?: boolean;
   icon?: string; vendor?: Vendor | null; iconColor?: string; title?: ReactNode; strike?: boolean; tag?: string; tagColor?: string; meta?: string; metaColor?: string; right?: ReactNode;
 };
 
+function rowMinHeight(dense: boolean | undefined, pressable: boolean, compact: boolean) {
+  if (!dense) return compact ? 48 : 44;
+  if (!pressable) return 34;
+  return compact ? 44 : 36;
+}
+
+function rowState(checked: boolean | undefined, expanded: boolean | undefined) {
+  if (checked !== undefined) return { checked };
+  if (expanded !== undefined) return { expanded };
+  return undefined;
+}
+
+function rowHeader(p: RowProps) {
+  if (p.dense) return p.icon || p.title !== undefined || p.meta !== undefined || p.right ? <DenseRowLine {...p} /> : null;
+  return p.icon || p.title !== undefined || p.right ? <RowLine {...p} /> : null;
+}
+
 // The one row anatomy of every panel: icon, then title (with a tag) and meta on the left, actions on the right (under the text
 // on compact). `children` is extra content under the line (a meter, a body); a row without icon or title is just a padded box.
+// `dense` renders a compact one-line key-value row for secondary static facts.
 export function Row(p: RowProps) {
   const { c, compact } = useUi();
-  const style = { paddingHorizontal: space[4], paddingVertical: space[3], gap: space[2], borderTopWidth: p.first ? 0 : 1, borderColor: c.border, minHeight: compact ? 48 : 44, ...(p.highlight ? { backgroundColor: c.surface2 } : null) } as const;
-  const body = <>{p.icon || p.title !== undefined || p.right ? <RowLine {...p} /> : null}{p.children}</>;
+  const minHeight = rowMinHeight(p.dense, Boolean(p.onPress), compact);
+  const style = { paddingHorizontal: space[4], paddingVertical: p.dense ? space[2] : space[3], gap: space[2], borderTopWidth: p.first ? 0 : 1, borderColor: c.border, minHeight, justifyContent: p.dense ? "center" : undefined, ...(p.highlight ? { backgroundColor: c.surface2 } : null) } as const;
+  const body = <>{rowHeader(p)}{p.children}</>;
   if (!p.onPress) return <View style={style}>{body}</View>;
-  const { checked, expanded } = p;
-  const state = checked !== undefined ? { checked } : expanded !== undefined ? { expanded } : undefined;
-  return <Press accessibilityRole={p.role ?? "button"} accessibilityLabel={p.label} accessibilityState={state} onPress={p.onPress} style={style}>{body}</Press>;
+  return <Press accessibilityRole={p.role ?? "button"} accessibilityLabel={p.label} accessibilityState={rowState(p.checked, p.expanded)} onPress={p.onPress} style={style}>{body}</Press>;
+}
+
+function DenseRowLine(p: RowProps) {
+  const { c } = useUi();
+  let iconEl: ReactNode = null;
+  if (p.icon) iconEl = p.vendor ? <VendorMark vendor={p.vendor} size={14} /> : <Icon name={p.icon} size={14} color={p.iconColor ?? c.foregroundMuted} />;
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space[3] }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], flexShrink: 0 }}>
+        {iconEl}
+        {typeof p.title === "string"
+          ? <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, fontWeight: "500", color: c.foregroundMuted }}>{p.title}</Text>
+          : p.title}
+      </View>
+      {p.meta ? <Text style={{ flex: 1, minWidth: 0, textAlign: "right", fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: p.metaColor ?? c.foreground }}>{p.meta}</Text> : <View style={{ flex: 1 }} />}
+      {p.right}
+      {p.onPress && p.expanded === undefined ? <Icon name="ChevronRight" size={14} color={c.foregroundMuted} /> : null}
+    </View>
+  );
 }
 
 function RowLine(p: RowProps) {
@@ -57,7 +96,7 @@ function RowLine(p: RowProps) {
         {p.icon ? <RowIcon icon={p.icon} vendor={p.vendor} color={p.iconColor} /> : null}
         <RowText {...p} />
       </View>
-      {p.right ? <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2], paddingLeft: compact && p.icon ? space[7] - space[1] : 0 }}>{p.right}</View> : null}
+      {p.right ? <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2], flexShrink: 1, minWidth: 0, maxWidth: stacked ? undefined : "75%", paddingLeft: compact && p.icon ? space[7] - space[1] : 0 }}>{p.right}</View> : null}
     </View>
   );
 }

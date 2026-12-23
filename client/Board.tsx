@@ -133,7 +133,7 @@ export function Board<T extends { repo: string; number: number }>(p: {
                 </UiContext.Provider>
               );
             }
-            const body = r.entry ? <MotionCard entry={r.entry} wide={false} gone={compactCards.gone} settled={compactCards.settled} onFly={NOOP} render={p.render} />
+            const body = r.entry ? <MotionCard entry={r.entry} wide={false} layout="" items={rows} gone={compactCards.gone} settled={compactCards.settled} onFly={NOOP} render={p.render} />
               : r.errors ? <View style={{ gap: space[2] }}>{r.errors}</View>
               : r.note === "" ? <View style={{ gap: space[2] }}><Skeleton /><Skeleton h={56} /></View>
               : <Text style={{ fontSize: type.body.fontSize, color: muted, paddingVertical: space[1] }}>{r.note}</Text>;
@@ -327,10 +327,12 @@ function CardList<T extends { repo: string; number: number }>(p: {
   // The drop slot opens on `glide`; the empty column's own slot shows when no drop is offered.
   const slot = useEnter(p.target, { feel: "glide", reduceMotion });
   const empty = !p.loading && !p.items.length;
+  // The cards may change places when the slot opens or closes, the column width changes, or a card comes, goes or starts to leave.
+  const layout = `${slot.mounted ? 1 : 0}|${p.wide ? 1 : 0}|${shown.map((e) => `${e.key}${e.leaving ? "-" : ""}`).join("\0")}`;
   return (
     <>
       {slot.mounted ? <Animated.View style={slot.style}><Slot color={p.accent} height={40} /></Animated.View> : empty ? <Slot color={p.muted} height={40} /> : null}
-      {shown.map((e) => <MotionCard key={e.key} entry={e} wide={p.wide} gone={gone} settled={settled} onFly={p.onFly} render={p.render} />)}
+      {shown.map((e) => <MotionCard key={e.key} entry={e} wide={p.wide} layout={layout} items={p.items} gone={gone} settled={settled} onFly={p.onFly} render={p.render} />)}
     </>
   );
 }
@@ -338,10 +340,10 @@ const NOOP = () => {};
 const NO_CARDS: { repo: string; number: number }[] = [];
 
 // One card of a board, with its enter, exit and slide (useCardMotion). A leaving card takes no input.
-function MotionCard<T extends { repo: string; number: number }>(p: { entry: Entry<T>; wide: boolean; gone(key: string): void; settled(key: string): void; onFly(on: boolean): void; render(t: T): ReactNode }) {
+function MotionCard<T extends { repo: string; number: number }>(p: { entry: Entry<T>; wide: boolean; layout: string; items: unknown; gone(key: string): void; settled(key: string): void; onFly(on: boolean): void; render(t: T): ReactNode }) {
   const { reduceMotion } = useUi();
   const { entry: e } = p;
-  const { bind, onLayout, style } = useCardMotion({ id: e.key, leaving: e.leaving, fresh: e.fresh, order: e.order, wide: p.wide, reduceMotion, onGone: () => p.gone(e.key), onSettled: () => p.settled(e.key), onFly: p.onFly });
+  const { bind, onLayout, style } = useCardMotion({ id: e.key, leaving: e.leaving, fresh: e.fresh, order: e.order, wide: p.wide, layout: p.layout, items: p.items, render: p.render, reduceMotion, onGone: () => p.gone(e.key), onSettled: () => p.settled(e.key), onFly: p.onFly });
   return (
     <Animated.View ref={bind as never} onLayout={onLayout} style={style} pointerEvents={e.leaving ? "none" : "auto"}>
       {p.render(e.item)}

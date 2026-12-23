@@ -5,6 +5,7 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer as httpServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { WEBHOOK_EVENTS, type Settings } from "../shared/contracts.ts";
 import { ignore } from "../shared/ignore.mjs";
+import { sameName } from "../shared/helpers.mjs";
 
 // Events that can change a card, a column or a PR summary. Everything else is acknowledged and ignored.
 export const WATCHED_EVENTS = new Set<string>(WEBHOOK_EVENTS);
@@ -224,7 +225,7 @@ export function createWebhook(deps: WebhookDeps) {
     const repo = String((payload as { repository?: { full_name?: unknown } }).repository?.full_name ?? "");
     const boards = (await deps.settings()).repos;
     lastRepos = boards;
-    const known = boards.find((r) => r.toLowerCase() === repo.toLowerCase());
+    const known = boards.find((r) => sameName(r, repo));
     if (!known) return reply(res, 202, "Not a board repository");
     if (born !== epoch) return reply(res, 202, "Listener closed"); // stop() or a settings change ran while this was read
     // Recorded per delivery; the change itself waits for the rest of the burst (below).
@@ -288,7 +289,7 @@ export function createWebhook(deps: WebhookDeps) {
       }
       // A repository taken off the board keeps no pending hint behind.
       for (const [repo, entry] of pending) {
-        if (!lastRepos.some((r) => r.toLowerCase() === repo.toLowerCase())) {
+        if (!lastRepos.some((r) => sameName(r, repo))) {
           clearTimer(entry.timer);
           pending.delete(repo);
         }

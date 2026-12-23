@@ -109,6 +109,8 @@ function stripTomlComment(line) {
   return line;
 }
 
+const ESCAPES = { '"': '"', "\\": "\\", n: "\n", r: "\r", t: "\t", b: "\b", f: "\f" };
+
 function unescapeBasicString(raw) {
   let out = "";
   for (let i = 0; i < raw.length; i++) {
@@ -117,13 +119,7 @@ function unescapeBasicString(raw) {
       continue;
     }
     const next = raw[++i];
-    if (next === '"') out += '"';
-    else if (next === "\\") out += "\\";
-    else if (next === "n") out += "\n";
-    else if (next === "r") out += "\r";
-    else if (next === "t") out += "\t";
-    else if (next === "b") out += "\b";
-    else if (next === "f") out += "\f";
+    if (Object.hasOwn(ESCAPES, next)) out += ESCAPES[next];
     else if (next === "u" && i + 4 < raw.length) {
       const hex = raw.slice(i + 1, i + 5);
       if (/^[0-9a-fA-F]{4}$/.test(hex)) {

@@ -2,6 +2,7 @@
 // Renders client/ (the real ApmScreen on react-native-web, fixture data, no Paseo) in the installed Chrome and writes one
 // PNG per view, size and theme to <dir> (default .apm/tmp/shots), named <view>-<size>-<theme>.png. With --ref <git ref> the
 // client and shared code come from that commit (for the Before images) and this checkout's script and fixtures render it.
+// The agents page (--views agents, --frames agents) is built from the ref's own client, shared, harness, fixtures and shims.
 // Views: tasks, reviews, apm, stats, docs, stats-checkout (Stats with the checkout editor open), apm-config (the APM configuration page), settings, settings-about, settings-live (the Live updates flow), settings-notifications (the notifications page), request (the New request sheet), review-sheet*, agents, sidebar.
 // --motion reduce opens every page with the system "reduce motion" setting on (Playwright reducedMotion, the media query the client's
 // useReduceMotion reads), so translate and scale must land at once and only fades remain. Without it motion is as shipped.
@@ -18,6 +19,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { ignore } from "../../shared/ignore.mjs";
+import { firstLine } from "../../shared/helpers.mjs";
+import { missingHarnessMessage, parseAgentStates, resolveAgentStates } from "./ref-agents.mjs";
 
 // A click or scroll that only opens a view's extra state: when the control is not there, the shot shows the view as it is.
 const optionalStep = (e) => ignore("optional UI step; the shot shows the view as it is when the control is missing", e);
@@ -44,9 +47,9 @@ const scenarios = list(args.scenarios, "");
 // all), named agents-<state>-<size>.png (the line has one theme of its own). It is a page of its own; the board's other
 // views show the tab in their tab bar.
 const AGENT_STATES = ["live", "engine", "warnings", "backoff", "crowded", "many", "empty", "loading", "error", "stale", "replay", "replay-log", "busy", "lite"];
-const agentStates = views.includes("agents") ? list(args.states, AGENT_STATES.join(",")) : [];
+// With --ref the states are checked against the ref's own AGENT_STATES once its tree is extracted (see below).
+let agentStates = views.includes("agents") ? list(args.states, AGENT_STATES.join(",")) : [];
 const boardViews = views.filter((v) => v !== "agents" && v !== "sidebar");
-if (agentStates.length && args.ref) { console.error("--views agents renders this checkout only; leave out --ref."); process.exit(1); }
 const LABEL = { tasks: "Tasks", reviews: "For you", apm: "APM", stats: "Stats", docs: "Docs" };
 // settings opens the gear; apm-config and stats-checkout open from the APM and Stats views. Before a ref that predates them,
 // each falls back to where the same thing lived (the gear's APM pane, the Agent statistics group), so Before and After show one subject.
@@ -125,6 +128,27 @@ async function recordFrames(browser, tmp, name, size, theme) {
   console.log(`${base}-NN.png (${i} frames)`);
   await page.close();
 }
+// The ref's tree for the Agents page: its client, shared code and scripts/screenshots. It also limits agentStates to the states
+// that the ref knows. Returns the ref's scripts/screenshots folder; a ref that cannot render the page stops the run.
+function extractAgentsRef(work) {
+  const exists = (p) => { try { execFileSync("git", ["cat-file", "-e", `${args.ref}:${p}`], { cwd: root, stdio: "ignore" }); return true; } catch { return false; } };
+  const stop = (message) => { console.error(message); fs.rmSync(work, { recursive: true, force: true }); process.exit(1); };
+  if (!exists("scripts/screenshots/agents-harness.tsx")) stop(missingHarnessMessage(args.ref));
+  const dir = path.join(work, "ref-agents");
+  fs.mkdirSync(dir);
+  const tar = execFileSync("git", ["archive", args.ref, "client", "shared", "scripts/screenshots"], { cwd: root, maxBuffer: 1 << 28 });
+  execFileSync("tar", ["-x", "-C", dir], { input: tar });
+  fs.symlinkSync(path.join(root, "node_modules"), path.join(dir, "node_modules"));
+  const shots = path.join(dir, "scripts/screenshots");
+  if (!agentStates.length) return shots;
+  try {
+    const refStates = parseAgentStates(fs.readFileSync(path.join(shots, "agents-fixtures.ts"), "utf8"), args.ref);
+    const r = resolveAgentStates({ requested: args.states ? agentStates : null, defaults: agentStates, refStates, ref: args.ref });
+    agentStates = r.states;
+    if (r.skipped.length) console.log(`${args.ref} does not know the Agents state ${r.skipped.join(", ")}: skipped.`);
+  } catch (e) { stop(firstLine(e)); }
+  return shots;
+}
 fs.mkdirSync(path.join(root, ".apm/tmp"), { recursive: true });
 fs.mkdirSync(out, { recursive: true });
 let browser;
@@ -144,13 +168,17 @@ try {
     src = refDir;
   }
   const here = path.join(src, "scripts/screenshots");
-  const bundle = (entry, outfile) => build({
-    entryPoints: [path.join(here, entry)], bundle: true, outfile: path.join(tmp, outfile), format: "iife", jsx: "automatic", logLevel: "error",
+  // The Agents page of a ref builds from the ref's own client, shared code, harness, fixtures and shims: this checkout's
+  // fixtures follow this checkout's client types, so they would not fit the ref's client.
+  const wantsAgents = agentStates.length || FRAMES.includes("agents");
+  const agentsHere = args.ref && wantsAgents ? extractAgentsRef(work) : here;
+  const bundle = (entry, outfile, dir = here) => build({
+    entryPoints: [path.join(dir, entry)], bundle: true, outfile: path.join(tmp, outfile), format: "iife", jsx: "automatic", logLevel: "error",
     define: { "process.env.NODE_ENV": '"development"', __DEV__: "true", global: "window" },
     alias: {
       "react-native": "react-native-web",
-      "@getpaseo/plugin/client/ui": path.join(here, "shim-ui.tsx"),
-      "@getpaseo/plugin/client": path.join(here, "shim-client.tsx"),
+      "@getpaseo/plugin/client/ui": path.join(dir, "shim-ui.tsx"),
+      "@getpaseo/plugin/client": path.join(dir, "shim-client.tsx"),
     },
     resolveExtensions: [".web.tsx", ".web.ts", ".tsx", ".ts", ".web.js", ".mjs", ".js", ".json"],
     loader: { ".ttf": "dataurl", ".png": "dataurl", ".svg": "dataurl" },
@@ -158,13 +186,13 @@ try {
   const html = (name, script) => fs.writeFileSync(path.join(tmp, name), `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><div id="root"></div><script src="${script}"></script>`);
   await bundle("harness.tsx", "app.js");
   html("index.html", "app.js");
-  if (agentStates.length || FRAMES.includes("agents")) {
-    await bundle("agents-harness.tsx", "agents.js");
+  if (wantsAgents) {
+    await bundle("agents-harness.tsx", "agents.js", agentsHere);
     html("agents.html", "agents.js");
   }
   browser = await chromium.launch({ executablePath: chrome });
   if (FRAMES.length) {
-    for (const name of FRAMES) for (const size of wanted) for (const theme of name === "agents" ? themes.slice(0, 1) : themes) await recordFrames(browser, tmp, name, size, theme).catch((e) => { failures.push(`${name} ${size} ${theme}: ${e.message.split("\n")[0]}`); });
+    for (const name of FRAMES) for (const size of wanted) for (const theme of name === "agents" ? themes.slice(0, 1) : themes) await recordFrames(browser, tmp, name, size, theme).catch((e) => { failures.push(`${name} ${size} ${theme}: ${firstLine(e)}`); });
   } else for (const scenario of boardViews.length ? (scenarios.length ? scenarios : [""]) : []) for (const size of wanted) for (const theme of themes) {
     const s = sizes[size];
     const page = await browser.newPage({ viewport: { width: s.width, height: height ?? s.height }, deviceScaleFactor: 1, reducedMotion: reduce ? "reduce" : "no-preference" });

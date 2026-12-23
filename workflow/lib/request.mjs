@@ -5,6 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { EPIC_ITEM_LABEL, INTAKE_STATES, REQUEST_ID, appendRequestMarker, markerOf, requestMarker, validateEpicDraft, validateIntakeDraft, verifyIntakeIssue } from "../../shared/intake.mjs";
+import { sameName } from "../../shared/helpers.mjs";
+import { labelNames } from "../../shared/queue-order.mjs";
 import { fileChildren, filedChildren } from "./children.mjs";
 import { EXAMPLE_PATH, loadConfig, parseConfig } from "./config.mjs";
 
@@ -164,24 +166,23 @@ const shq = (v) => (/^[A-Za-z0-9_.:/=@%-]+$/.test(String(v)) ? String(v) : `'${S
 function swapLabel(repo, number, observed, wanted) {
   const labels = `repos/${repo}/issues/${number}/labels`;
   const del = (name) => `gh api -X DELETE ${shq(`${labels}/${encodeURIComponent(name)}`)}`;
-  const drop = (Array.isArray(observed) ? observed : observed ? [observed] : []).filter((o) => o.toLowerCase() !== wanted.toLowerCase());
+  const drop = (Array.isArray(observed) ? observed : observed ? [observed] : []).filter((o) => !sameName(o, wanted));
   return [...drop.map(del), `gh api -X POST ${labels} -f ${shq(`labels[]=${wanted}`)}`];
 }
 
 // The commands that repair one difference between the requested and the observed issue.
 export function recoveryActionsFor(differences, { repo, number, requested }) {
-  const actions = [];
-  for (const d of differences) {
-    if (d.field === "type") actions.push(`gh api -X PATCH repos/${repo}/issues/${number} -f ${shq(`type=${requested.type}`)}`);
-    else if (d.field === "state") actions.push(...swapLabel(repo, number, d.observed, requested.state));
-    else if (d.field === "priority" && d.requested) actions.push(...swapLabel(repo, number, d.observed, d.requested));
-    else if (d.field === "label") actions.push(`gh api -X POST repos/${repo}/issues/${number}/labels -f ${shq(`labels[]=${d.requested}`)}`);
-    else if (d.field === "parent") actions.push(`gh api -X POST repos/${repo}/issues/${d.requested}/sub_issues -F sub_issue_id=$(gh api repos/${repo}/issues/${number} --jq .id)`);
-    else if (d.field === "dependencies") {
-      for (const dep of d.requested.filter((x) => !d.observed.includes(x))) actions.push(`add the line 'Depends on #${dep}' to the body of issue #${number} by hand`);
-    } else actions.push(`check ${d.field} of issue #${number} by hand`);
-  }
-  return actions;
+  const byHand = (d) => [`check ${d.field} of issue #${number} by hand`];
+  // One handler per field; a field with no handler, or a priority with nothing requested, is checked by hand.
+  const handlers = {
+    type: () => [`gh api -X PATCH repos/${repo}/issues/${number} -f ${shq(`type=${requested.type}`)}`],
+    state: (d) => swapLabel(repo, number, d.observed, requested.state),
+    priority: (d) => (d.requested ? swapLabel(repo, number, d.observed, d.requested) : byHand(d)),
+    label: (d) => [`gh api -X POST repos/${repo}/issues/${number}/labels -f ${shq(`labels[]=${d.requested}`)}`],
+    parent: (d) => [`gh api -X POST repos/${repo}/issues/${d.requested}/sub_issues -F sub_issue_id=$(gh api repos/${repo}/issues/${number} --jq .id)`],
+    dependencies: (d) => d.requested.filter((x) => !d.observed.includes(x)).map((dep) => `add the line 'Depends on #${dep}' to the body of issue #${number} by hand`),
+  };
+  return differences.flatMap((d) => (Object.hasOwn(handlers, d.field) ? handlers[d.field] : byHand)(d));
 }
 
 // The HTTP status in a gh error message, or null when it has none (a timeout, a dropped connection).
@@ -242,9 +243,9 @@ function readBackIssue(number, requested, { gh, config, repo, created, wantLabel
     const retry = ["apm-flow request verify", number, ...(requested.type ? ["--type", shq(requested.type)] : []), "--state", shq(requested.state), ...(requested.priority ? ["--priority", shq(requested.priority)] : [])].join(" ");
     return { number, ok: false, errors: [`readback failed: ${e.message}`], retry };
   }
-  const moved = !created && verify.observed.state && !INTAKE_STATES.some((s) => s.toLowerCase() === verify.observed.state.toLowerCase());
+  const moved = !created && verify.observed.state && !INTAKE_STATES.some((s) => sameName(s, verify.observed.state));
   const differences = moved ? verify.differences.filter((d) => d.field !== "state") : [...verify.differences];
-  if (wantLabel && !verify.labels.some((l) => l.toLowerCase() === wantLabel.toLowerCase())) {
+  if (wantLabel && !verify.labels.some((l) => sameName(l, wantLabel))) {
     differences.push({ field: "label", requested: wantLabel, observed: null, message: `label: requested "${wantLabel}", observed none` });
   }
   const recovery = recoveryActionsFor(differences, { repo, number, requested });
@@ -264,7 +265,7 @@ function fileEpic(draft, { gh, config, repo, requestId, since }) {
   let epic;
   let created = false;
   if (hit) {
-    epic = { number: hit.number, url: hit.html_url ?? null, body: hit.body ?? "", labels: (hit.labels ?? []).map((l) => l.name ?? l) };
+    epic = { number: hit.number, url: hit.html_url ?? null, body: hit.body ?? "", labels: labelNames(hit) };
   } else {
     const payload = { title: n.title, body: appendRequestMarker(n.body, id), labels: [...n.createLabels, EPIC_ITEM_LABEL], ...(n.type ? { type: n.type } : {}) };
     const r = createIssue(payload, { gh, repo, id });
@@ -359,7 +360,7 @@ export function fileRequest(draft, { gh, config, repo, requestId, since, upstrea
   if (upstream) return { ...base, ok: true, stage: "readback", upstream: true, observed: verify.observed, differences: verify.differences, recovery: [], ...(refusedNote ? { note: refusedNote } : {}) };
   // An issue found by its marker may have moved on (the engine set Ready). Its state is no longer the intake
   // state, and that is no difference to repair: report it as found and never suggest moving it back.
-  const moved = !created && verify.observed.state && !INTAKE_STATES.some((s) => s.toLowerCase() === verify.observed.state.toLowerCase());
+  const moved = !created && verify.observed.state && !INTAKE_STATES.some((s) => sameName(s, verify.observed.state));
   const differences = moved ? verify.differences.filter((d) => d.field !== "state") : verify.differences;
   const recovery = recoveryActionsFor(typeRefused ? differences.filter((d) => d.field !== "type") : differences, { repo, number: found.number, requested });
   const movedNote = moved ? `the issue is already in state ${verify.observed.state}; the state was left as it is` : "";

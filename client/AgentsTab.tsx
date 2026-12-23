@@ -9,6 +9,7 @@ import { useRpc, useSubscription } from "@getpaseo/plugin/client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { lineAt, lineChanged, lineEvents } from "../shared/contracts";
+import { sameName } from "../shared/helpers.mjs";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useAct } from "./act";
 import { useMe, useRepoEngineSnapshot } from "./Apm";
@@ -18,6 +19,7 @@ import { Segmented } from "./kit";
 import { keptRead, keptWrite, useKept } from "./kept";
 import { AGENTS_MODES, AGENTS_MODE_KEY, DEFAULT_AGENTS_MODE, effectiveMode, type AgentsMode, arrivals, frameScheduler, lineRefresher, nextEventAt, nextSpeed, pendingEnterKey, PRESET_RANGES, rangeQuery, readSpeed, replayEvents, shouldEnterReplay, stepMs, validRangeKey, writeSpeed, type FrameScheduler, type LineData } from "./agents-line";
 import { liveLine } from "./agents-plates";
+import { useLatest } from "./useLatest";
 import { useNow } from "./useNow";
 import { useWebhookStatus } from "./useWebhookStatus";
 
@@ -96,14 +98,13 @@ function FullFlow({ repo, openAgent, full, onFull, modeSwitch }: { repo: string;
   // The decisions (read now, keep the push, read once more, skip the first live) are `lineRefresher` of client/agents-line.ts.
   // It asks the query cache whether a read runs, not this component's render, so no push falls between the two.
   const qc = useQueryClient();
-  const refresh = useRef(readAgain);
-  useEffect(() => { refresh.current = readAgain; });
+  const refresh = useLatest(readAgain);
   const refresher = useRef<ReturnType<typeof lineRefresher> | null>(null);
   useEffect(() => {
     const r = lineRefresher(qc, [...LINE_KEY, repo], () => refresh.current());
     refresher.current = r;
     return () => { r.stop(); refresher.current = null; };
-  }, [qc, repo]);
+  }, [qc, repo, refresh]);
   const onChange = useCallback(() => refresher.current?.push(), []);
   const feed = useSubscription(lineChanged as never, { repo }, onChange);
   useEffect(() => {
@@ -111,8 +112,7 @@ function FullFlow({ repo, openAgent, full, onFull, modeSwitch }: { repo: string;
   }, [feed.status]);
 
   // The frame scheduler of the replay. The read goes through a ref: the rpc function is new every render.
-  const readLine = useRef(fetchLine);
-  useEffect(() => { readLine.current = fetchLine; });
+  const readLine = useLatest(fetchLine);
   const sched = useRef<FrameScheduler | null>(null);
   useEffect(() => {
     const s = frameScheduler(
@@ -123,7 +123,7 @@ function FullFlow({ repo, openAgent, full, onFull, modeSwitch }: { repo: string;
     );
     sched.current = s;
     return () => s.stop();
-  }, [repo]);
+  }, [repo, readLine]);
   // The scheduler follows `at`: a time to read the frame for, or null to drop what it wants.
   // A scrub waits for a newer time (the debounce); Play, Next and a range pick read at once.
   const scrubbed = useRef(false);
@@ -146,7 +146,7 @@ function FullFlow({ repo, openAgent, full, onFull, modeSwitch }: { repo: string;
   const clockNow = useNow(5000);
   const hook = useWebhookStatus().data;
   // The live marker stays off (null) until the status is read, and when it cannot be read.
-  const live = hook ? hook.listening && hook.repos.some((r) => r.repo.toLowerCase() === repo.toLowerCase()) : null;
+  const live = hook ? hook.listening && hook.repos.some((r) => sameName(r.repo, repo)) : null;
   const { status: sStatus, inbox: sInbox, runs: sRuns, queued: sQueued, runtime: sRuntime } = snap;
   // The snapshot object is new on each render; its feeds change only on an event, so the line is rebuilt on those and on the clock.
   const shown = useMemo(

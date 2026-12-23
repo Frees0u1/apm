@@ -5,6 +5,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { ignore } from "../../../shared/ignore.mjs";
+import { atomicWrite } from "../atomic-write.mjs";
 import { isInside } from "../paths.mjs";
 import { confineWorktree } from "./confine.mjs";
 import { excludeOutbox } from "./delivery.mjs";
@@ -187,8 +188,7 @@ export function seedWorktree(primaryRoot, targetDir, seeds, opts = {}) {
   };
   try {
     const apmDir = path.join(target, ".apm");
-    fs.mkdirSync(apmDir, { recursive: true });
-    fs.writeFileSync(path.join(apmDir, "seed.json"), JSON.stringify(record, null, 2) + "\n");
+    atomicWrite(path.join(apmDir, "seed.json"), JSON.stringify(record, null, 2) + "\n");
   } catch (err) {
     ignore("seed.json could not be written; implementer falls back to commands.setup", err);
   }

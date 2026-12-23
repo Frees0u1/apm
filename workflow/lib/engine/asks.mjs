@@ -14,6 +14,7 @@
 //                    so a retry after a failure repeats none. A plain maintainer reply (after the asking turn started: the
 //                    same reference as the reply wake-up in stall-lift.mjs), a closed issue, or a newer report of a
 //                    worker on the issue (settleAsks) dismisses an open card.
+import { firstLine } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { engineState } from "./state/index.mjs";
 import { isMaintainer, isSignalItem, marker, STATES } from "../protocol.mjs";
@@ -312,7 +313,7 @@ export async function askStep(engine, snap) {
       markApplied(engineState(engine), d.id, o.id, now);
     } catch (e) {
       // The steps done stay recorded; the rest is tried again next tick.
-      engineState(engine).events.append({ kind: "decision.apply-error", id: d.id, error: String(e?.message || e).split("\n")[0] }, now);
+      engineState(engine).events.append({ kind: "decision.apply-error", id: d.id, error: firstLine(e) }, now);
     }
   }
   return jobs;

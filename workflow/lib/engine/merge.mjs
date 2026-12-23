@@ -25,7 +25,9 @@
 //   transient error), refused (GitHub refused this head; not tried again on it), syncing (the engine asked GitHub to merge
 //   the default branch into `from`, the head it was approved at; carries that approval and verdict, and `syncedHead` once the
 //   new head is confirmed as GitHub's clean merge)
+import { firstLine, shortSha } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
+import { labelNames } from "../../../shared/queue-order.mjs";
 import { collectMemoryFile } from "../memory.mjs";
 import { hasManualLabel, isMaintainer, isRejectText, isSignalItem, issueFromBranch, marker, STATES } from "../protocol.mjs";
 import { signalOpts } from "../status.mjs";
@@ -61,9 +63,7 @@ export const SYNC_WAIT_MS = 10 * 60_000;
 // Update-branch requests in a row that GitHub never acted on before the merge is recorded as a stall.
 export const SYNC_ATTEMPTS = 3;
 const BACKOFF_MAX_MS = 15 * 60_000;
-const names = (x) => (x?.labels || []).map((l) => (typeof l === "string" ? l : l.name));
-const short = (sha) => String(sha ?? "").slice(0, 12);
-const firstLine = (e) => String(e?.message || e).split("\n")[0];
+const short = (sha) => shortSha(sha, 12);
 
 export const readMerges = (state) => state.merges.get({ v: 1, prs: {} }).prs || {};
 export const readMerge = (state, pr) => readMerges(state)[String(pr)] ?? null;
@@ -133,8 +133,8 @@ export function mergeGate(pr, { config, snap = null, items = pr?.comments || [],
   if (snap?.defaultBranch && pr.baseRefName && pr.baseRefName !== snap.defaultBranch) return no("base", `targets ${pr.baseRefName}, not ${snap.defaultBranch}`);
   const n = issueNumberOf(pr, config);
   const issue = n ? (snap?.issues || []).find((i) => i.number === n) ?? null : null;
-  if (names(pr).includes("Blocked") || names(issue).includes("Blocked")) return no("blocked", "Blocked");
-  if (names(pr).includes("Working") || names(issue).includes("Working")) return no("working", "still Working");
+  if (labelNames(pr).includes("Blocked") || labelNames(issue).includes("Blocked")) return no("blocked", "Blocked");
+  if (labelNames(pr).includes("Working") || labelNames(issue).includes("Working")) return no("working", "still Working");
   // The override counts for the exact head it was given on, and it is also the maintainer's approval of that head.
   const overridden = override && override.head === pr.headRefOid ? override : null;
   const approval = approvalOf(pr, config) ?? sync?.approval ?? (overridden ? { by: overridden.by, sha: pr.headRefOid, at: overridden.at } : null);
