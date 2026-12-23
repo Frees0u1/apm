@@ -1463,7 +1463,7 @@ test("supervisor brief queue: a busy session lock records no try and keeps the b
   assert.equal(retried.deliveryErrors[0].attempts, 2);
 });
 
-test("supervisor brief queue: a stale sessionKey never blocks the briefs after it (review 4)", async (t) => {
+test("supervisor brief queue: a stale sessionKey is dropped and its open decisions go in a fresh brief (#1628)", async (t) => {
   const { dir, mem, engine, advance } = setup(t);
   ask(dir, "run:r0:seed");
   await briefSupervisor(engine);
@@ -1475,18 +1475,91 @@ test("supervisor brief queue: a stale sessionKey never blocks the briefs after i
   mem.hasMessage = () => false;
   const failedA = await briefSupervisor(engine);
   assert.equal(failedA.deliveryErrors?.length, 1);
-  // The backend session rotates: the queued entry keeps the old key.
+  const oldId = readSession(dir).briefQueue[0].id;
+  // The backend session rotates: the queued entry keyed to the old session is dropped.
   mem.agents.get(agentId).sessionKey = "rotated-session";
   advance(BRIEF_RETRY_BASE_MS + 1000);
   idle(mem, agentId);
   const dB = ask(dir, "run:rB:no_report");
   const both = await briefSupervisor(engine);
-  const bId = (readSession(dir).briefQueue ?? []).find((q) => (q.ids ?? []).includes(dB.id))?.id;
-  assert.equal(both.deliveryErrors?.length, 1, "the stale entry is skipped and the next brief is tried");
-  assert.equal(both.deliveryErrors[0].id, bId, "the error belongs to the new brief, not the stale one");
-  assert.ok(!(both.briefed ?? []).includes(dA.id), "the stale brief is not delivered under the new session");
-  const aEntry = (readSession(dir).briefQueue ?? []).find((q) => (q.ids ?? []).includes(dA.id));
-  assert.equal(aEntry?.attempts, 1, "the skipped try is not counted again");
+  const queue = readSession(dir).briefQueue ?? [];
+  assert.equal(queue.some((q) => q.id === oldId), false, "the superseded sessionKey entry is removed");
+  assert.equal(queue.length, 1, "one fresh brief holds both open decisions");
+  assert.equal(queue[0].sessionKey, "rotated-session");
+  assert.deepEqual(queue[0].ids, [dA.id, dB.id]);
+  assert.equal(both.deliveryErrors?.length, 1);
+  assert.equal(both.deliveryErrors[0].id, queue[0].id);
+});
+
+test("supervisor brief queue: dropping a superseded sessionKey unblocks rotation and waits on a busy lock (#1628)", async (t) => {
+  const { dir, mem, engine, advance } = setup(t);
+  withSupervisor(engine, { rotateAfterBriefs: 2, rotateAfterHours: 0 });
+  ask(dir, "run:r0:seed");
+  await briefSupervisor(engine);
+  const agentId = readSession(dir).agent.agentId;
+  idle(mem, agentId);
+  mem.agents.get(agentId).sessionKey = "first-session";
+  const dA = ask(dir, "run:rA:lost");
+  const origSend = mem.send.bind(mem);
+  mem.send = () => { throw new Error("brief down"); };
+  mem.hasMessage = () => false;
+  await briefSupervisor(engine);
+  editSession(dir, (cur) => ({ ...cur, agent: { ...cur.agent, briefs: 2 } }), engine.now());
+  mem.agents.get(agentId).sessionKey = "rotated-session";
+  mem.send = origSend;
+  advance(BRIEF_RETRY_BASE_MS + 1000);
+  idle(mem, agentId);
+  // Busy lock while pruning waits without rotating.
+  const mutex = path.join(dir, "supervisor.claiming");
+  fs.writeFileSync(mutex, `${engine.now()} 1 busy`);
+  const busy = await briefSupervisor(engine);
+  fs.rmSync(mutex);
+  assert.deepEqual(busy, { waiting: agentId });
+  assert.equal(readSession(dir).agent.agentId, agentId, "no rotation while lock is busy");
+  assert.equal(readSession(dir).briefQueue.length, 1);
+  // Once free, the superseded entry is dropped and rotation replaces the agent.
+  const rotated = await briefSupervisor(engine);
+  assert.equal(rotated.created, true, "rotation unblocked after superseded entry is dropped");
+  assert.notEqual(rotated.agentId, agentId);
+  assert.ok(rotated.briefed.includes(dA.id), "open decision is briefed to the replacement agent");
+});
+
+test("supervisor brief queue: busy lock on delivery success or key conflict waits without counting delivery twice (#1628)", async (t) => {
+  for (const mode of ["success", "conflict"]) {
+    const { dir, mem, engine } = setup(t);
+    ask(dir, "run:r0:seed");
+    await briefSupervisor(engine);
+    const agentId = readSession(dir).agent.agentId;
+    idle(mem, agentId);
+    const d1 = ask(dir, `run:r1:${mode}`);
+    const mutex = path.join(dir, "supervisor.claiming");
+    const origSend = mem.send.bind(mem);
+    let holdLock = true;
+    mem.send = (handle, text, opts) => {
+      if (holdLock) fs.writeFileSync(mutex, `${engine.now()} 1 busy`);
+      if (mode === "conflict") throw new Error("agent_request_key_conflict");
+      return origSend(handle, text, opts);
+    };
+    const busy = await briefSupervisor(engine);
+    fs.rmSync(mutex);
+    assert.deepEqual(busy, { waiting: agentId }, `${mode}: returns waiting on busy lock`);
+    assert.equal(readSession(dir).agent.briefs, 1, `${mode}: briefs not incremented on busy lock`);
+    assert.equal(readSession(dir).briefQueue.length, 1, `${mode}: queue entry remains for retry`);
+    assert.equal(decisions.readDecision(dir, d1.id).briefed ?? null, null, `${mode}: decision not marked briefed before commit`);
+    if (mode === "conflict") {
+      assert.equal(engine.state.events.read().filter((e) => e.kind === "supervisor.brief-key-conflict").length, 0, "conflict event not appended on busy lock");
+    }
+    holdLock = false;
+    idle(mem, agentId);
+    const done = await briefSupervisor(engine);
+    assert.deepEqual(done.briefed, [d1.id], `${mode}: retry delivers once`);
+    assert.deepEqual(readSession(dir).briefQueue ?? [], [], `${mode}: queue cleared`);
+    assert.equal(readSession(dir).agent.briefs, 2, `${mode}: briefs counted once`);
+    assert.ok(readSession(dir).lastDeliveredAt, `${mode}: lastDeliveredAt persisted`);
+    if (mode === "conflict") {
+      assert.equal(engine.state.events.read().filter((e) => e.kind === "supervisor.brief-key-conflict").length, 1, "conflict event appended once");
+    }
+  }
 });
 
 test("supervisor: a chat bound with --bind-claim is briefed and never recorded, rotated or archived by the engine (#1537 AC-6)", async (t) => {

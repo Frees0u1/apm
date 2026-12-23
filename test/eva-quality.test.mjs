@@ -178,6 +178,21 @@ test("an empty cohort gives null rates, never 0 or NaN", () => {
   assert.deepEqual(q.groups.origin.values, {});
 });
 
+test("the merged fields of the snapshot label the issues: human, generated and an old event with unknown", () => {
+  const runs = [run(1), run(2), run(5)];
+  const merged = [
+    merge(1, 11, at(UNTIL, -10), { origin: "human", size: "S", domain: "Kit" }),
+    merge(2, 22, at(UNTIL, -9), { origin: "generated", size: "M" }),
+    merge(5, 55, at(UNTIL, -2)),
+  ];
+  const q = measureQuality({ snapshot: snap(runs, merged) });
+  assert.deepEqual(Object.keys(q.groups.origin.values).sort(), ["generated", "human", "unknown"]);
+  assert.deepEqual(q.groups.origin.coverage, { labeled: 2, unknown: 1, invalid: 0 });
+  assert.equal(q.groups.size.values.M.cohort, 1);
+  assert.equal(q.groups.domain.values.Kit.cohort, 1);
+  assert.equal(q.groups.domain.values.unknown.cohort, 2);
+});
+
 test("missing labels go to unknown and are counted; a labels map groups", () => {
   const none = measureQuality({ snapshot: base() });
   assert.deepEqual(Object.keys(none.groups.size.values), ["unknown"]);
