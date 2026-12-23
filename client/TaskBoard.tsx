@@ -1,7 +1,7 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, Markdown, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { type QueryClient, useMutation, useMutationState, useQueryClient } from "@tanstack/react-query";
-import { useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 import { boardColumns, canMoveTo, DEFAULT_STATES, columnOf, commentIssue, dropTarget, issuePrimaryAction, issueStage, keyOf, linkedPrForIssue, LIVE_RUN_STATES, closingWorkFor, issueSheetActions, pausedWorkFor, workControls, moveIssue, startWork, toggleManual, workPause, workResume, workingRunForIssue, type Issue, type Pr } from "../shared/contracts";
 import { applied } from "./applied";
@@ -244,25 +244,21 @@ const refetchAfterLastWrite = (qc: QueryClient) =>
 type MoveVars = { repo: string; number: number; to: string; from: string | null; reason?: string; needed?: string; inDialog?: boolean };
 
 // Stays open while submitting and on failure, so typed text is never lost; errors show inline instead of a toast.
+// The body mounts only while a target is set and remounts per target, so each open starts with empty fields.
 function BlockDialog({ target, onClose, submit }: {
   target: { repo: string; number: number } | null; onClose(): void; submit(reason: string, needed: string): Promise<unknown>;
 }) {
+  return target ? <BlockBody key={`${target.repo}#${target.number}`} target={target} onClose={onClose} submit={submit} /> : null;
+}
+
+function BlockBody({ target, onClose, submit }: {
+  target: { repo: string; number: number }; onClose(): void; submit(reason: string, needed: string): Promise<unknown>;
+}) {
   const { multi } = useUi();
-  const number = target?.number ?? null;
   const [reason, setReason] = useState("");
   const [needed, setNeeded] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [resets, setResets] = useState(0);
-  // Closing the sheet clears it (adjusted during render when `number` becomes null).
-  const [seenNumber, setSeenNumber] = useState(number);
-  if (seenNumber !== number) {
-    setSeenNumber(number);
-    if (number === null) {
-      setReason(""); setNeeded(""); setBusy(false); setError(null);
-      setResets((n) => n + 1); // remount the uncontrolled fields empty for the next open
-    }
-  }
   const go = () => {
     if (!reason.trim() || !needed.trim()) return setError("Fill in both fields");
     setBusy(true);
@@ -270,13 +266,13 @@ function BlockDialog({ target, onClose, submit }: {
     submit(reason, needed).then(onClose, (e) => { setBusy(false); setError(msg(e)); });
   };
   return (
-    <Sheet title={target ? `Block ${refOf(target, multi)}` : "Block"} open={number !== null} onOpenChange={(o) => { if (!o && !busy) onClose(); }} contentContainerStyle={{ gap: space[4] }}>
-        <Multiline key={`reason-${resets}`} label="Reason" onChange={setReason} />
-        <Multiline key={`needed-${resets}`} label="Needed" onChange={setNeeded} />
+    <Sheet title={`Block ${refOf(target, multi)}`} open onOpenChange={(o) => { if (!o && !busy) onClose(); }} contentContainerStyle={{ gap: space[4] }}>
+        <Multiline label="Reason" onChange={setReason} />
+        <Multiline label="Needed" onChange={setNeeded} />
         {error ? <InlineError text={error} /> : null}
         <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2] }}>
           <Btn kind="secondary" label="Cancel" a11y="Cancel" disabled={busy} onPress={onClose} />
-          <Btn kind="accent" label={busy ? "Blocking…" : "Block"} a11y={target ? `Block issue ${refOf(target, multi)}` : "Block"} disabled={busy} onPress={go} />
+          <Btn kind="accent" label={busy ? "Blocking…" : "Block"} a11y={`Block issue ${refOf(target, multi)}`} disabled={busy} onPress={go} />
         </View>
     </Sheet>
   );
@@ -494,6 +490,11 @@ function BlockedSheet({ issue, onClose }: {
     },
     onSettled: () => refetchAfterLastWrite(qc),
   });
+  // A refused reply keeps its error on `mut`: drop it when another issue opens or the sheet closes, so it never shows on the wrong issue.
+  const { reset: resetMut, isPending: mutPending } = mut;
+  const mutPendingRef = useRef(mutPending);
+  useLayoutEffect(() => { mutPendingRef.current = mutPending; });
+  useEffect(() => { if (!mutPendingRef.current) resetMut(); }, [forKey, closed, resetMut]);
   const send = (unblock: boolean) => issue && mut.mutate({ repo: issue.repo, number: issue.number, body: draft.current, unblock, from: issue.state });
   const b = issue?.blocker;
   const long = !!issue?.context && (issue.context.length > 320 || issue.context.split("\n").length > 6);

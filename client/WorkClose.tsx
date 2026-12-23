@@ -27,26 +27,24 @@ export function RunWorkButtons({ repo, issue, state, runtime, a, toast, onClose 
 }
 
 // Close is for good (the PR closes, its branch goes, the issue closes), so it asks for a reason and stays disabled until one is typed.
-// The field is uncontrolled and remounted by `resets` (see Multiline in TaskBoard.tsx for why).
+// The body mounts only while a target is set and remounts per target, so each open starts with an empty form.
 export function CloseWorkDialog({ target, onClose, onDone }: {
   target: { repo: string; issue: number } | null; onClose(): void; onDone(message: string): void;
+}) {
+  return target ? <CloseWorkBody key={`${target.repo}#${target.issue}`} target={target} onClose={onClose} onDone={onDone} /> : null;
+}
+
+function CloseWorkBody({ target, onClose, onDone }: {
+  target: { repo: string; issue: number }; onClose(): void; onDone(message: string): void;
 }) {
   const { c, compact } = useUi();
   const close = useRpc(workClose);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [resets, setResets] = useState(0);
-  const key = target ? `${target.repo}#${target.issue}` : null;
-  const [seen, setSeen] = useState(key);
-  if (seen !== key) {
-    setSeen(key);
-    setReason(""); setBusy(false); setError(null);
-    setResets((n) => n + 1);
-  }
   const ready = reason.trim().length > 0;
   const go = () => {
-    if (!target || !ready || busy) return;
+    if (!ready || busy) return;
     setBusy(true);
     setError(null);
     close({ repo: target.repo, issue: target.issue, reason: reason.trim() }).then(
@@ -55,16 +53,16 @@ export function CloseWorkDialog({ target, onClose, onDone }: {
     );
   };
   return (
-    <Sheet title={target ? `Close #${target.issue}` : "Close"} open={!!target} onOpenChange={(o) => { if (!o && !busy) onClose(); }} contentContainerStyle={{ gap: space[4] }}>
+    <Sheet title={`Close #${target.issue}`} open onOpenChange={(o) => { if (!o && !busy) onClose(); }} contentContainerStyle={{ gap: space[4] }}>
       <View style={{ gap: space[1] + optical, alignSelf: "stretch" }}>
         <Text style={{ fontSize: type.body.fontSize, fontWeight: "500", color: c.foreground }}>Reason</Text>
-        <TextInput key={resets} multiline onChangeText={setReason} scrollEnabled accessibilityLabel="Reason" textAlignVertical="top" autoFocus
+        <TextInput multiline onChangeText={setReason} scrollEnabled accessibilityLabel="Reason" textAlignVertical="top" autoFocus
           style={{ minHeight: 88, padding: space[3], borderRadius: radius.control, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground, fontSize: compact ? INPUT_FONT_COMPACT : type.title.fontSize }} />
       </View>
       {error ? <InlineError text={error} /> : null}
       <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2] }}>
         <Btn kind="secondary" label="Cancel" a11y="Cancel" disabled={busy} onPress={onClose} />
-        <Btn kind="danger" label={busy ? "Closing…" : target ? `Close #${target.issue} for good` : "Close"} a11y={target ? `Close #${target.issue} for good` : "Close"} disabled={!ready || busy} onPress={go} />
+        <Btn kind="danger" label={busy ? "Closing…" : `Close #${target.issue} for good`} a11y={`Close #${target.issue} for good`} disabled={!ready || busy} onPress={go} />
       </View>
     </Sheet>
   );

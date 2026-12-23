@@ -12,39 +12,32 @@ import { space, type } from "./tokens";
 export function AlreadyRunningDialog({ target, openAgent, onClose }: {
   target: AlreadyRunningTarget | null; openAgent?: (agentId: string) => void; onClose(): void;
 }) {
+  // The body mounts per target: a new target starts clean and the unmount aborts a pending wait.
+  return target ? <AlreadyRunningBody key={`${target.repo}\0${target.issue}\0${target.run ?? ""}`} target={target} openAgent={openAgent} onClose={onClose} /> : null;
+}
+
+function AlreadyRunningBody({ target, openAgent, onClose }: {
+  target: AlreadyRunningTarget; openAgent?: (agentId: string) => void; onClose(): void;
+}) {
   const { c } = useUi();
   const openRuns = useContext(OpenRunsContext);
-  const engine = useContext(RepoEnginesContext).get(target?.repo.toLowerCase() ?? "") ?? null;
+  const engine = useContext(RepoEnginesContext).get(target.repo.toLowerCase()) ?? null;
   const getRun = useRpc(runGet);
-  const liveRun = target
-    ? (target.run ? engine?.runs?.find((r) => r.run === target.run) : null) ?? activeImplementerRun(engine?.runs, target.issue)
-    : null;
-  const resolvedRun = liveRun?.run ?? target?.run ?? null;
-  const resolvedState = liveRun?.state ?? target?.state ?? null;
-  const resolvedAgentId = liveRun?.agentId ?? target?.agentId ?? null;
+  const liveRun = (target.run ? engine?.runs?.find((r) => r.run === target.run) : null) ?? activeImplementerRun(engine?.runs, target.issue);
+  const resolvedRun = liveRun?.run ?? target.run ?? null;
+  const resolvedState = liveRun?.state ?? target.state ?? null;
+  const resolvedAgentId = liveRun?.agentId ?? target.agentId ?? null;
   const [waiting, setWaiting] = useState(false);
   const [fallbackNote, setFallbackNote] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
-  const targetKey = target ? `${target.repo}\0${target.issue}\0${target.run ?? ""}` : null;
 
-  // A new target starts clean (adjusted during render).
-  const [seenTarget, setSeenTarget] = useState(targetKey);
-  if (seenTarget !== targetKey) {
-    setSeenTarget(targetKey);
-    setWaiting(false);
-    setFallbackNote(null);
-  }
-  useEffect(() => {
+  useEffect(() => () => {
     abortRef.current?.abort();
     abortRef.current = null;
-    return () => {
-      abortRef.current?.abort();
-      abortRef.current = null;
-    };
-  }, [targetKey]);
+  }, []);
 
   useEffect(() => {
-    if (!target || !waiting || !resolvedAgentId) return;
+    if (!waiting || !resolvedAgentId) return;
     abortRef.current?.abort();
     abortRef.current = null;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- reacts to the engine snapshot delivering the agent id: waiting must clear in the same pass that navigates away
@@ -62,13 +55,12 @@ export function AlreadyRunningDialog({ target, openAgent, onClose }: {
   };
 
   const openInApm = () => {
-    if (!target) return;
     cancel();
     openRuns(target.repo, resolvedRun ?? undefined);
   };
 
   const confirm = () => {
-    if (!target || waiting) return;
+    if (waiting) return;
     if (resolvedAgentId) {
       cancel();
       if (openAgent) openAgent(resolvedAgentId);
@@ -107,9 +99,8 @@ export function AlreadyRunningDialog({ target, openAgent, onClose }: {
   };
 
   return (
-    <Sheet title="Implementer already running" open={!!target} onOpenChange={(o) => { if (!o) cancel(); }} contentContainerStyle={{ gap: space[4] }}>
-      {target ? (
-        <>
+    <Sheet title="Implementer already running" open onOpenChange={(o) => { if (!o) cancel(); }} contentContainerStyle={{ gap: space[4] }}>
+      <>
           <Text style={{ fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, color: c.foreground }}>
             {alreadyRunningDescription(target.issue, resolvedState, resolvedRun)}
           </Text>
@@ -130,8 +121,7 @@ export function AlreadyRunningDialog({ target, openAgent, onClose }: {
               <Btn kind="primary" label={waiting ? "Opening…" : "Open agent"} a11y={`Open agent for #${target.issue}`} disabled={waiting} onPress={confirm} />
             )}
           </View>
-        </>
-      ) : null}
+      </>
     </Sheet>
   );
 }

@@ -31,10 +31,7 @@ export function AgentsLite(p: Props) {
   // The Runs filter opens on Active, from the live feed alone. Attention and history read on demand.
   const [filter, setFilter] = useState<RunFilter>("active");
   // The open-run request (a nonce) opens its run's sheet, then tells the parent it was consumed.
-  const { live, openedNonce, attention, historyRows, historyLoading, more, retry } = useRunsPaging(p.repo, feed.data, filter, p.openRun, setSheet);
-  useEffect(() => {
-    if (p.openRun && p.openRun.nonce === openedNonce) p.onConsumeOpenRun?.();
-  }, [p.openRun, openedNonce, p.onConsumeOpenRun]); // eslint-disable-line react-hooks/exhaustive-deps -- p itself changes every render; its used fields are listed
+  const { live, attention, historyRows, historyLoading, more, retry } = useRunsPaging(p.repo, feed.data, filter, p.openRun, setSheet, p.onConsumeOpenRun);
   useEffect(() => { setLiteRetry(retry); return () => setLiteRetry(null); });
   // A phone pull reads again the Runs section on screen (the feeds are live).
   const pull = useUserRefresh(() => { retry(); return Promise.resolve(); });

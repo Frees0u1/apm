@@ -11,6 +11,7 @@ import { useAct } from "./act";
 import { forYouClear } from "./format";
 import { Group, Meta, Row, Title } from "./panel-kit";
 import { Btn, INPUT_FONT_COMPACT, InlineError, MONO, Skeleton, useUi } from "./kit";
+import { confirmKey, isArmed } from "./confirmKey";
 import { displayOptionLabel, groupDecisionOptions, recAttribution, type Rec } from "./recommendation";
 import { optical, radius, space, type } from "./tokens";
 import { useNow } from "./useNow";
@@ -432,7 +433,7 @@ export function NeedsYou(p: {
           {failure(repo, key)}
           {discussErrors[key] ? <InlineError text={`Couldn't start discussion: ${discussErrors[key]}`} /> : null}
           {actions(<>
-            {hasPanel ? <Btn kind="secondary" label={menuOpen ? "Hide actions" : "Show actions"} a11y={`${menuOpen ? "Hide" : "Show"} actions for ${d.id}`} onPress={() => setOpenMenu(menuOpen ? null : key)} /> : null}
+            {hasPanel ? <Btn kind="secondary" label={menuOpen ? "Hide actions" : "Show actions"} a11y={`${menuOpen ? "Hide" : "Show"} actions for ${d.id}`} onPress={() => { if (menuOpen) { setConfirmDrop(null); setConfirmClose(null); } setOpenMenu(menuOpen ? null : key); }} /> : null}
             <Btn kind="quiet" label={detailsOpen ? "Hide details" : "Details"} a11y={`${detailsOpen ? "Hide" : "Show"} details for ${d.id}`} onPress={() => setOpenDetails((prev) => ({ ...prev, [key]: !prev[key] }))} />
             {compact ? null : discussBtn}
             {compact ? null : chatBtn}
@@ -453,11 +454,11 @@ export function NeedsYou(p: {
                     <View key={o.id} style={{ gap: optical }}>
                       <View style={{ flexDirection: optionRow, gap: space[2], alignItems: "flex-start" }}>
                         {optionBody(o)}
-                        {o.id === "drop" && confirmDrop !== d.id
-                          ? <Btn kind="quiet" label={optionLabel(o)} a11y={`Answer ${d.id}: ${optionLabel(o)}, ${o.effect}`} disabled={!!busy} onPress={() => setConfirmDrop(d.id)} />
+                        {o.id === "drop" && !isArmed(confirmDrop, repo, d.id)
+                          ? <Btn kind="quiet" label={optionLabel(o)} a11y={`Answer ${d.id}: ${optionLabel(o)}, ${o.effect}`} disabled={!!busy} onPress={() => setConfirmDrop(confirmKey(repo, d.id))} />
                           : o.id === "drop"
                             ? <Btn kind="danger" label={`${optionLabel(o)}: close and release everything`} a11y={`Confirm ${d.id}: ${optionLabel(o)}`} disabled={!!busy}
-                              onPress={() => void send(repo, key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`)} />
+                              onPress={() => { setConfirmDrop(null); void send(repo, key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`); }} />
                             : <Btn kind="secondary" label={optionLabel(o)} a11y={`Answer ${d.id}: ${optionLabel(o)}, ${o.effect}`} disabled={!!busy}
                               onPress={() => answer(o)} />}
                       </View>
@@ -470,10 +471,10 @@ export function NeedsYou(p: {
                 <View style={{ gap: optical }}>
                   <View style={{ flexDirection: optionRow, gap: space[2], alignItems: "flex-start" }}>
                     {optionBody(closeOption)}
-                    {confirmClose !== d.id
-                      ? <Btn kind="quiet" label={optionLabel(closeOption)} a11y={`Answer ${d.id}: ${optionLabel(closeOption)}, ${closeOption.effect}`} disabled={!!busy} onPress={() => setConfirmClose(d.id)} />
+                    {!isArmed(confirmClose, repo, d.id)
+                      ? <Btn kind="quiet" label={optionLabel(closeOption)} a11y={`Answer ${d.id}: ${optionLabel(closeOption)}, ${closeOption.effect}`} disabled={!!busy} onPress={() => setConfirmClose(confirmKey(repo, d.id))} />
                       : <Btn kind="danger" label={`Confirm: ${optionLabel(closeOption)}`} a11y={`Confirm ${d.id}: ${optionLabel(closeOption)}`} disabled={!!busy}
-                        onPress={() => void send(repo, key, () => decide({ repo, id: d.id, option: closeOption.id }), `${d.id}: ${closeOption.label}`)} />}
+                        onPress={() => { setConfirmClose(null); void send(repo, key, () => decide({ repo, id: d.id, option: closeOption.id }), `${d.id}: ${closeOption.label}`); }} />}
                   </View>
                 </View>
               ) : null}

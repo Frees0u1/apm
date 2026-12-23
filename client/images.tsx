@@ -6,6 +6,7 @@ import { createElement, useEffect, useRef, useState, type ComponentType, type Re
 import { Animated, Platform, View } from "react-native";
 import { IMAGE_TYPES, imageProblem, imageTypeOf, MAX_IMAGES, type RequestImage } from "../shared/contracts";
 import { useUi, Press } from "./kit";
+import { createKeyedTimers } from "./timers";
 import { exitMs, useEnter } from "./motion";
 import { radius, space } from "./tokens";
 
@@ -118,15 +119,18 @@ export function Thumbnails(p: { images: readonly RequestImage[]; onRemove(index:
   const [leaving, setLeaving] = useState<ReadonlySet<string>>(new Set());
   const latest = useRef(p);
   useEffect(() => { latest.current = p; });
+  const timers = useRef(createKeyedTimers());
+  // Pending fades never fire after unmount.
+  useEffect(() => { const t = timers.current; return () => t.clearAll(); }, []);
   if (!canAttach || !p.images.length) return null;
-  // A removed thumbnail fades out first; the image leaves the draft when the fade ends.
+  // A removed thumbnail fades out first; the image leaves the draft when the fade ends. A second press while it fades does nothing.
   const remove = (key: string) => {
-    setLeaving((s) => new Set(s).add(key));
-    setTimeout(() => {
+    const started = timers.current.start(key, exitMs("glide"), () => {
       setLeaving((s) => { const n = new Set(s); n.delete(key); return n; });
       const at = latest.current.images.findIndex((img) => thumbKey(img) === key);
       if (at >= 0) latest.current.onRemove(at);
-    }, exitMs("glide"));
+    });
+    if (started) setLeaving((s) => new Set(s).add(key));
   };
   return (
     <View accessibilityLabel={`${p.images.length} of ${MAX_IMAGES} images`} style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>

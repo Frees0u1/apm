@@ -335,6 +335,8 @@ export function useFlowScroll(reduceMotion: boolean) {
     // Animated.spring on the JS driver: scrollTo needs every frame on the JS thread.
     Animated.spring(pos, { toValue: x, ...spring("flow"), useNativeDriver: false }).start(() => stop());
   }, [pos, reduceMotion]);
+  // A spring still running at unmount would keep calling scrollTo on a view that is gone.
+  useEffect(() => () => { stopRef.current?.(); }, []);
   const notify = useCallback((x: number) => {
     if (stopRef.current && !written.current.some((w) => Math.abs(w.v - x) <= 2)) stopRef.current();
   }, []);
