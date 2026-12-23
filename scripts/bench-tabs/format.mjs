@@ -76,6 +76,15 @@ export function renderFirst(tabs, tree, base) {
     : `- ${t} first content (cold): ${one(tree[t])}`)).join("\n");
 }
 
+/** The two header lines of the Markdown output. meta.identity names who ran the GitHub reads: "person" or "app". */
+export function renderHeader(meta) {
+  const who = meta.identity === "app" ? "App" : "person";
+  return [
+    `Tab open time, median of ${meta.runs} runs (cold: new process; warm: second open in the same process). "–" means no read of the tab finished; * marks a tab with a skipped, n/a or failed read, a failed run or another warning.`,
+    `Repository ${meta.repo}; GitHub identity ${who}; machine ${meta.machine}; Node ${meta.node}; tree ${meta.tree.commit.slice(0, 8)} (apm-flow ${meta.tree.version ?? "unknown"})${meta.ref ? `; ref ${meta.ref.commit.slice(0, 8)} (apm-flow ${meta.ref.version ?? "unknown"})` : ""}.`,
+  ];
+}
+
 /** The lines under the table: each skipped, n/a or failed read and each warning, so a `*` in the table has its reason. */
 export function renderNotes(tabs, sides) {
   const out = [];

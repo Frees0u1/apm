@@ -11,16 +11,19 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { ignore } from "../../shared/ignore.mjs";
-import { renderFirst, renderNotes, renderTable, summarize } from "./format.mjs";
+import { identitySettings } from "../../workflow/lib/config.mjs";
+import { resolveGhLogin, WRAPPER_DIR } from "../../workflow/lib/identity.mjs";
+import { renderFirst, renderHeader, renderNotes, renderTable, summarize } from "./format.mjs";
+import { IDENTITY_MODES, resolveBenchIdentity } from "./identity.mjs";
 import { FIRST_CONTENT, readsOfTab, TAB_NAMES, WORKER_READS } from "./reads.mjs";
 import { remoteRepo } from "../../server/logic.ts";
 import { primaryOf, readRepoRegistry } from "../../server/stats.ts";
 
 const exec = promisify(execFile);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const USAGE = "usage: npm run bench:tabs [-- --runs N] [-- --ref <git ref>] [-- --repo <owner/name>] [-- --tabs <a,b>] [-- --out <dir>]";
+const USAGE = "usage: npm run bench:tabs [-- --runs N] [-- --ref <git ref>] [-- --repo <owner/name>] [-- --tabs <a,b>] [-- --out <dir>] [-- --identity <auto|person|app>]";
 
-const args = { runs: 5 };
+const args = { runs: 5, identity: "auto" };
 const argv = process.argv.slice(2);
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i], v = argv[i + 1];
@@ -29,6 +32,7 @@ for (let i = 0; i < argv.length; i++) {
   else if (a === "--repo" && /^[\w.-]+\/[\w.-]+$/.test(v ?? "")) { args.repo = v; i++; }
   else if (a === "--tabs" && v) { args.tabs = v.split(",").map((s) => s.trim()).filter(Boolean); i++; }
   else if (a === "--out" && v) { args.out = v; i++; }
+  else if (a === "--identity" && IDENTITY_MODES.includes(v)) { args.identity = v; i++; }
   else { console.error(`unknown or incomplete argument ${a}\n${USAGE}`); process.exit(2); }
 }
 const tabs = args.tabs ?? TAB_NAMES;
@@ -62,7 +66,7 @@ const versionOf = (dir) => {
 const children = new Set();
 async function childRun(side, target, tab) {
   const payload = JSON.stringify({ root: side.root, cli: path.join(side.root, "bin/apm-flow.mjs"), repo: target.repo, checkout: target.checkout, tab });
-  const p = exec(process.execPath, ["--experimental-strip-types", "--no-warnings", path.join(root, "scripts/bench-tabs/child.ts"), payload], { cwd: root, timeout: 5 * 60_000, maxBuffer: 16 * 1024 * 1024 });
+  const p = exec(process.execPath, ["--experimental-strip-types", "--no-warnings", path.join(root, "scripts/bench-tabs/child.ts"), payload], { cwd: root, env: childEnv, timeout: 5 * 60_000, maxBuffer: 16 * 1024 * 1024 });
   children.add(p.child);
   try {
     return JSON.parse((await p).stdout.trim().split("\n").at(-1));
@@ -123,6 +127,13 @@ function cleanup() {
 for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => { cleanup(); process.exit(130); });
 
 const target = await resolveTarget();
+const { identity, env: childEnv } = resolveBenchIdentity({
+  mode: args.identity,
+  env: process.env,
+  probeLogin: () => resolveGhLogin({ cwd: root }),
+  repoUsesApp: () => { try { return identitySettings(root)?.identity === "app"; } catch { return false; } },
+  wrapperDir: WRAPPER_DIR,
+});
 const out = path.resolve(root, args.out ?? ".apm/tmp/bench-tabs");
 fs.mkdirSync(out, { recursive: true });
 
@@ -151,6 +162,7 @@ const meta = {
   runs: args.runs,
   machine: `${os.cpus()[0]?.model ?? "unknown cpu"} x${os.cpus().length}, ${os.platform()} ${os.arch()}, ${Math.round(os.totalmem() / 2 ** 30)} GiB`,
   node: process.version,
+  identity,
   tree: { commit: git(root, "rev-parse", "HEAD"), cli: "bin/apm-flow.mjs", version: versionOf(root) },
   ref: args.ref ? { ref: args.ref, commit: refSha, cli: "bin/apm-flow.mjs", version: refVersion() } : null,
 };
@@ -159,8 +171,7 @@ const table = renderTable(tabs, tree, base);
 const first = renderFirst(tabs, tree, base);
 const notes = renderNotes(tabs, [["tree", tree], ...(base ? [["ref", base]] : [])]);
 const md = [
-  `Tab open time, median of ${args.runs} runs (cold: new process; warm: second open in the same process). "–" means no read of the tab finished; * marks a tab with a skipped, n/a or failed read, a failed run or another warning.`,
-  `Repository ${meta.repo}; machine ${meta.machine}; Node ${meta.node}; tree ${meta.tree.commit.slice(0, 8)} (apm-flow ${meta.tree.version ?? "unknown"})${meta.ref ? `; ref ${meta.ref.commit.slice(0, 8)} (apm-flow ${meta.ref.version ?? "unknown"})` : ""}.`,
+  ...renderHeader(meta),
   "",
   table,
   ...(first ? ["", first] : []),
