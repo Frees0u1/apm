@@ -94,3 +94,11 @@ test("override add and rm read their positionals after a leading option", () => 
   assert.equal(rm.status, 0, `${rm.stdout}\n${rm.stderr}`);
   assert.deepEqual(JSON.parse(cli(root, "override", "ls", "--json").stdout), []);
 });
+
+test("hold release reads its issue number after a leading --by", () => {
+  const held = cli(root, "hold", "#41", "--by", "alice", "--reason", "t", "--for", "2h");
+  assert.equal(held.status, 0, `${held.stdout}\n${held.stderr}`);
+  const rel = cli(root, "hold", "release", "--by", "alice", "#41");
+  assert.equal(rel.status, 0, `${rel.stdout}\n${rel.stderr}`);
+  assert.match(rel.stdout, /#41 no longer held/);
+});
