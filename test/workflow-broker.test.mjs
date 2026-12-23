@@ -2323,7 +2323,16 @@ test("git revert and a git --output file inside the worktree are writes; outside
     }
   }
   // --output with another unsafe option, or on a repository elsewhere, is still not approved.
-  for (const cmd of ["git diff --no-index --output=.apm/tmp/x a b", "git diff --ext-diff --output=.apm/tmp/x", "git diff --textconv --output=.apm/tmp/x", "git -C /elsewhere diff --output=.apm/tmp/x", "git diff --output=.apm/tmp/a --output=.apm/tmp/b"]) {
+  for (const cmd of ["git diff --no-index --output=.apm/tmp/x a b", "git diff --ext-diff --output=.apm/tmp/x", "git diff --textconv --output=.apm/tmp/x", "git -C /elsewhere diff --output=.apm/tmp/x", "git diff --output=.apm/tmp/a --output=.apm/tmp/b",
+    // A bare --output can be the value of the option before it, so the second one still writes.
+    "git log --author --output --output=/tmp/x", "git diff -S --output --output=/tmp/x", "git diff --output --output=.apm/tmp/x", "git diff --output -x"]) {
     assert.notEqual(ask("implementer", bash(cmd)).decision, "approve", cmd);
+  }
+  // Where git runs is not known after -C: a relative file waits as before, a file outside wherever git runs is denied.
+  for (const cmd of ["git -C sub diff --output=../x.txt", "git -C sub diff --output=x.txt"]) {
+    for (const role of ["implementer", "verifier"]) assert.equal(ask(role, bash(cmd)).decision, "pending", `${role}: ${cmd}`);
+  }
+  for (const cmd of ["git -C sub diff --output=/tmp/x.txt", "git -C sub diff --output=~/x.txt", "git -C sub diff --output=$HOME/x.txt"]) {
+    assert.deepEqual([ask("implementer", bash(cmd)).decision, ask("implementer", bash(cmd)).rule], ["deny", "rule:git-output outside"], cmd);
   }
 });

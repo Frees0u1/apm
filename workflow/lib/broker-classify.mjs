@@ -397,8 +397,13 @@ function gitOutput(words) {
   if (at < 0) return null;
   const spaced = words[at] === "--output";
   if (spaced && at + 1 >= words.length) return null;
+  // A value that starts with `-` may be taken by git as an option's value or as another option: not classified.
+  if (spaced && words[at + 1].startsWith("-")) return null;
+  // Exactly one `--output` over all the words, the value word too: git may take a bare `--output` as the value of an
+  // option before it (`git log --author --output --output=/x`) and still write the second one.
+  if (words.filter((w) => w === "--output" || w.startsWith("--output=")).length !== 1) return null;
   const rest = words.filter((_, i) => i !== at && !(spaced && i === at + 1));
-  return rest.some((w) => w === "--output" || w.startsWith("--output=")) ? null : { rest, target: spaced ? words[at + 1] : words[at].slice("--output=".length) };
+  return { rest, target: spaced ? words[at + 1] : words[at].slice("--output=".length) };
 }
 // Whether the git read's `--output` file is allowed: a plain literal path inside the worktree, on a line that has not left it.
 const outputInTree = (target, git, ctx) => !git.dir && !ctx.leaves && !!target && inTree(target, ctx);
@@ -407,7 +412,14 @@ function outputOutside(git, ctx) {
   const out = gitOutput(git.words);
   if (!out) return false;
   const c = classifyWords(out.rest.join(" "), { ...ctx, npmScripts: null }, out.rest, null);
-  return c?.cap === "read" && !c.redirect && !(ctx.worktree && inTree(out.target, ctx));
+  if (c?.cap !== "read" || c.redirect) return false;
+  // Where git runs is not known (`git -C <dir>`, after a `cd` out, an unknown directory): a relative file keeps today's wait.
+  // Only a file that is outside wherever git runs is denied: absolute, home-relative or expanding.
+  if (git.dir || ctx.leaves || ("cwd" in ctx && !ctx.cwd)) {
+    const t = out.target;
+    return t.includes("~") || expands(t) || (t.startsWith("/") && !inTree(t, { ...ctx, cwd: ctx.worktree }));
+  }
+  return !(ctx.worktree && inTree(out.target, ctx));
 }
 
 // The class of the part's words, git's safe global options removed.
