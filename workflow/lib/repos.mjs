@@ -7,6 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { CONFIG_PATH, EXAMPLE_PATH } from "./config.mjs";
+import { withFileLock } from "./mutex.mjs";
 import { registryPath } from "../../server/apm-paths.mjs";
 
 const SKIP_DIRS = new Set([
@@ -32,11 +33,6 @@ const SKIP_DIRS = new Set([
 const DEFAULT_MAX_DEPTH = 6;
 const LOCK_STALE_MS = 30_000;
 const LOCK_TIMEOUT_MS = 2_000;
-const SLEEP_BUF = new Int32Array(new SharedArrayBuffer(4));
-
-const sleepSync = (ms) => {
-  Atomics.wait(SLEEP_BUF, 0, 0, ms);
-};
 
 const isFile = (file) => {
   try {
@@ -98,39 +94,17 @@ function cleanGitRoots(dir) {
 }
 
 // Exclusive lockfile around read-modify-write of repositories.json so concurrent CLI runs never drop each other's updates.
-function withRegistryLock(target, fn) {
-  fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+export function withRegistryLock(target, fn, opts = {}) {
   const lock = `${target}.lock`;
-  const deadline = Date.now() + LOCK_TIMEOUT_MS;
-  let fd = null;
-  while (fd === null) {
-    try {
-      fd = fs.openSync(lock, "wx", 0o600);
-    } catch (e) {
-      if (e.code !== "EEXIST") throw e;
-      try {
-        if (Date.now() - fs.statSync(lock).mtimeMs > LOCK_STALE_MS) {
-          fs.rmSync(lock, { force: true });
-          continue;
-        }
-      } catch (e) {
-        ignore("the lock vanished between the failed open and the stat: retry", e);
-      }
-      if (Date.now() >= deadline) throw new Error(`timed out waiting for registry lock ${lock}`);
-      sleepSync(15);
-    }
-  }
-  try {
-    fs.writeFileSync(fd, `${process.pid}\n`);
-    return fn();
-  } finally {
-    try {
-      fs.closeSync(fd);
-    } catch (e) {
-      ignore("a lock descriptor that cannot be closed is released with the process; the lock file is removed next", e);
-    }
-    fs.rmSync(lock, { force: true });
-  }
+  return withFileLock(path.dirname(target), `${path.basename(target)}.lock`, fn, {
+    dirMode: 0o700,
+    mode: 0o600,
+    staleMs: LOCK_STALE_MS,
+    timeoutMs: LOCK_TIMEOUT_MS,
+    waitMs: 15,
+    onTimeout: () => new Error(`timed out waiting for registry lock ${lock}`),
+    ...opts,
+  });
 }
 
 // Registry file in APM's config home, beside the per-repository profiles (server/apm-paths.mjs).
