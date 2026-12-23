@@ -9,7 +9,7 @@ import { listRuns, TERMINAL_STATES, updateRun } from "./runs.mjs";
 import { stateOf } from "./state/index.mjs";
 
 // Removes the outbox of run `r` and, when it is safe, its backup. Never throws.
-export function removeRunLeftovers(r) {
+function removeRunLeftovers(r) {
   if (!r?.cwd || !r.run) return;
   removeOutbox(r);
   removeRestoredBackup(r.cwd, r.run);

@@ -21,7 +21,7 @@ function filesUnder(dir, rel = "") {
 
 // Whether every backed-up file equals the worktree file of the same relative path. A missing file, a different one or
 // one that cannot be read gives false: the backup is then the only copy.
-export function backupIsRestored(cwd, run) {
+function backupIsRestored(cwd, run) {
   const dir = backupDir(cwd, run);
   try {
     return filesUnder(dir).every((rel) => fs.readFileSync(path.join(dir, rel)).equals(fs.readFileSync(path.join(cwd, rel))));
