@@ -53,9 +53,9 @@ const options = (name) => {
   }
   return out;
 };
+// A usage error: thrown, so every `finally` (a Paseo connection's close) runs; bin/apm-flow.mjs prints it and exits 2.
 const fail = (msg) => {
-  console.error(msg);
-  process.exit(2);
+  throw Object.assign(new Error(msg), { exitCode: 2 });
 };
 
 // --help/-h prints the command's usage and exits 0; an unknown flag exits 2. Both before anything runs.
@@ -624,7 +624,7 @@ async function main() {
 
     case "pause":
     case "resume": {
-      const [{ v2ctx, byLogin, ctx, stateDir, ignore }, v2, { refreshRepoBase }, { requeueStoppedRuns, stopRunsForHardOff }, { ACTIVE_STATES, listRuns: listEngineRuns }, { overQuotaTargets, heldQuotaTargets, readUsage }, { connectEngine, paseoBackend }] = await Promise.all([kit(), lib("config/commands"), lib("config/repo-base"), lib("engine/control"), lib("engine/runs"), lib("engine/quota"), lib("engine/backends/paseo")]);
+      const [{ v2ctx, byLogin, ctx, stateDir, ignore }, v2, { refreshRepoBase }, { requeueStoppedRuns, stopRunsForHardOff }, { ACTIVE_STATES, listRuns: listEngineRuns }, { overQuotaTargets, heldQuotaTargets, readUsage }, { paseoBackend, withPaseo }] = await Promise.all([kit(), lib("config/commands"), lib("config/repo-base"), lib("engine/control"), lib("engine/runs"), lib("engine/quota"), lib("engine/backends/paseo")]);
       const { store, root, primary } = v2ctx();
       if (sub && !sub.startsWith("-")) fail(await usage(cmd));
       const provider = option("--provider");
@@ -694,14 +694,13 @@ async function main() {
       let paseo = null;
       if (live.some((r) => r.backend?.kind === "paseo" && r.backend.agentId)) {
         try {
-          paseo = await connectEngine();
-          assertKitIntact(); // live agents must not be stopped through a partly installed client
+          paseo = await paseoOrFail(); // checks the kit too: live agents must not be stopped through a partly installed client
         } catch (e) {
           ignore("no Paseo daemon reachable: the pause is recorded without touching live agents", e);
         }
       }
-      const backend = paseo ? paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) : null;
-      try {
+      await withPaseo(() => paseo, async () => {
+        const backend = paseo ? paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) : null;
         const { stopped, deferred } = await stopRunsForHardOff(
           { dir, now: () => Date.now() },
           res.entry,
@@ -711,9 +710,7 @@ async function main() {
         if (stopped.length) lines.push(`stopped ${stopped.length} live ${stopped.length === 1 ? "run" : "runs"}: ${stopped.map((s) => `${s.run} (${s.role} ${s.pr ? `PR #${s.pr}` : `#${s.issue}`})`).join(", ")}`);
         if (deferred.length) lines.push(`${deferred.length} live Paseo ${deferred.length === 1 ? "run" : "runs"} will be stopped on the next engine tick (Paseo daemon unreachable from CLI)`);
         console.log(lines.join("\n"));
-      } finally {
-        await paseo?.close();
-      }
+      });
       return;
     }
 
@@ -893,23 +890,21 @@ async function main() {
       const [{ repoRoot, primaryRoot, stateDir, configStore, ctx }, { runSupervisorCli }, { preflight: runPreflight }, { defaultProbe }, { paseoBackend }] = await Promise.all([kit(), lib("supervisor-cli"), lib("preflight"), lib("doctor"), lib("engine/backends/paseo")]);
       const root = repoRoot();
       const dir = stateDir(primaryRoot(root));
-      return runSupervisorCli({ sub, rest, root, dir, paseoAgentId: process.env.PASEO_AGENT_ID || null, flag, option, fail, ctx, configStore, runPreflight, defaultProbe, print: console.log, errPrint: console.error, connectPaseo: paseoOrFail, paseoBackendOf: (paseo) => paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) });
+      const code = await runSupervisorCli({ sub, rest, root, dir, paseoAgentId: process.env.PASEO_AGENT_ID || null, flag, option, fail, ctx, configStore, runPreflight, defaultProbe, print: console.log, errPrint: console.error, connectPaseo: paseoOrFail, paseoBackendOf: (paseo) => paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) });
+      if (typeof code === "number" && code) process.exitCode = code;
+      return;
     }
     case "merge": {
       // The engine's merge for one PR, by hand (workflow/spec/merge.md): the same gate (the maintainer approved the
       // head, no Fail verdict on it, green checks) and the same merge and cleanup, with the bot identity.
       if (!/^\d+$/.test(sub || "")) fail("merge <pr> [--paseo] [--json]");
-      const [{ ctx, primaryRoot, stateDir, configStore }, { cliEngine }, { botGh }, { describeMerge, mergeNow }, { paseoBackend }] = await Promise.all([kit(), lib("engine/cli"), lib("engine/publisher"), lib("engine/merge"), lib("engine/backends/paseo")]);
+      const [{ ctx, primaryRoot, stateDir, configStore }, { cliEngine }, { botGh }, { describeMerge, mergeNow }, { paseoBackend, withPaseo }] = await Promise.all([kit(), lib("engine/cli"), lib("engine/publisher"), lib("engine/merge"), lib("engine/backends/paseo")]);
       const { config, gh } = ctx();
       const dir = stateDir(primaryRoot(config.root));
-      const paseo = flag("--paseo") ? await paseoOrFail() : null;
-      let r;
-      try {
+      const r = await withPaseo(() => (flag("--paseo") ? paseoOrFail() : null), async (paseo) => {
         const engine = cliEngine(config, gh, dir, { store: configStore(config.root), refresh: false, backend: paseo ? paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) : null });
-        r = await mergeNow(engine, Number(sub), { gh: await botGh(config), read: gh });
-      } finally {
-        await paseo?.close();
-      }
+        return mergeNow(engine, Number(sub), { gh: await botGh(config), read: gh });
+      });
       if (flag("--json")) console.log(JSON.stringify(r, null, 2));
       else console.log(describeMerge(r));
       return process.exit(r.state === "merged" ? 0 : r.state === "not-ready" ? 3 : 1);
@@ -928,17 +923,18 @@ async function main() {
       const usageLine = `start <${START_ROLES.join("|")}> <n> [--issue <n>] [--pr <n>] [--phase <p>] [--provider <p>] [--model <m>] [--effort <level>] [--force] [--json]`;
       try {
         const fromAgent = Boolean(process.env.PASEO_AGENT_ID);
+        // option() takes the flag out of argv, so each is read once, before the agent-session check.
+        const provider = option("--provider", null), model = option("--model", null), force = flag("--force");
         if (fromAgent) {
-          if (flag("--force")) fail("--force is maintainer-only and cannot be used from an agent session");
-          const reqProvider = option("--provider", null);
-          if (reqProvider && !roleProviders(config, sub).includes(reqProvider)) {
-            fail(`provider "${reqProvider}" is not allowed for role ${sub} in the active profile`);
+          if (force) fail("--force is maintainer-only and cannot be used from an agent session");
+          if (provider && !roleProviders(config, sub).includes(provider)) {
+            fail(`provider "${provider}" is not allowed for role ${sub} in the active profile`);
           }
-          if (option("--model", null)) fail("--model override is maintainer-only from an agent session");
+          if (model) fail("--model override is maintainer-only from an agent session");
         }
         const job = startJob({
           role: sub, target: rest[0] ?? null, issue: num("--issue"), pr: num("--pr"), phase: option("--phase", null),
-          provider: option("--provider", null), model: option("--model", null), effort, force: flag("--force"),
+          provider, model, effort, force,
           // An agent's start is the agent's own: its cause names the session, so it never lifts a stall.
           by: fromAgent ? `agent:${process.env.PASEO_AGENT_ID.slice(0, 8)}` : option("--by", os.userInfo().username),
           snapshot: readSnapshot(dir),
@@ -1116,22 +1112,19 @@ async function main() {
       if (sub === "broker") {
         // The fast path: answer pending permission requests from local state, no GitHub call (design 7.3).
         if (!flag("--paseo")) fail("engine broker --paseo [--agent <id>] [--json]");
-        const [{ ctx }, { cliEngine }, { paseoBackend }, { brokerPass }] = await Promise.all([kit(), lib("engine/cli"), lib("engine/backends/paseo"), lib("engine/tick")]);
+        const [{ ctx }, { cliEngine }, { paseoBackend, withPaseo }, { brokerPass }] = await Promise.all([kit(), lib("engine/cli"), lib("engine/backends/paseo"), lib("engine/tick")]);
         const { config } = ctx();
         const dir = stateDir(primaryRoot(config.root));
-        const paseo = await paseoOrFail();
-        try {
+        await withPaseo(paseoOrFail, async (paseo) => {
           const engine = cliEngine(config, null, dir, { store: configStore(config.root), refresh: false, backend: paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) });
           const r = await brokerPass(engine, { agent: option("--agent", null) });
           if (flag("--json")) console.log(JSON.stringify(r));
           else console.log(`broker: ${r.runs} ${r.runs === 1 ? "run" : "runs"} checked, ${r.pending} waiting for you`);
-        } finally {
-          await paseo.close();
-        }
+        });
         return process.exit(0);
       }
       if (sub === "tick") {
-        const [{ ctx }, { cliEngine }, { paseoBackend, cliUsageRunner }, { tick: engineTick }, { botGh }] = await Promise.all([kit(), lib("engine/cli"), lib("engine/backends/paseo"), lib("engine/tick"), lib("engine/publisher")]);
+        const [{ ctx }, { cliEngine }, { paseoBackend, cliUsageRunner, withPaseo }, { tick: engineTick }, { botGh }] = await Promise.all([kit(), lib("engine/cli"), lib("engine/backends/paseo"), lib("engine/tick"), lib("engine/publisher")]);
         const rawMaxAge = option("--snapshot-max-age");
         let snapshotMaxAgeMs = 0;
         if (rawMaxAge !== null && rawMaxAge !== undefined) {
@@ -1155,13 +1148,7 @@ async function main() {
         const dir = stateDir(primaryRoot(config.root));
         // --paseo: start admitted work as Paseo agents over the engine's own daemon connection (the board's engine
         // host runs every tick this way); without it the tick starts nothing.
-        const paseo = flag("--paseo") ? await paseoOrFail() : null;
-        let r;
-        try {
-          r = await engineTick(cliEngine(config, readGh, dir, { store: configStore(config.root), refresh: !flag("--no-refresh"), snapshotMaxAgeMs, readIdentity, backend: paseo ? paseoBackend(paseo.api, { client: paseo.client, reconnect: paseo.reconnect, log: (m) => console.error(m), cliUsage: cliUsageRunner() }) : null }));
-        } finally {
-          await paseo?.close();
-        }
+        const r = await withPaseo(() => (flag("--paseo") ? paseoOrFail() : null), (paseo) => engineTick(cliEngine(config, readGh, dir, { store: configStore(config.root), refresh: !flag("--no-refresh"), snapshotMaxAgeMs, readIdentity, backend: paseo ? paseoBackend(paseo.api, { client: paseo.client, reconnect: paseo.reconnect, log: (m) => console.error(m), cliUsage: cliUsageRunner() }) : null })));
         if (flag("--json")) console.log(JSON.stringify(r, null, 2));
         else if (r.skipped) console.log(r.skipped === "quiesced" ? `tick skipped: the engine is quiesced until ${r.until}${r.reason ? ` (${r.reason})` : ""}` : `tick skipped: another engine holds the lease (${r.holder.host} pid ${r.holder.pid} since ${r.holder.at})`);
         else {
@@ -1201,68 +1188,20 @@ async function main() {
       if (sub === "handoff" && (flagIndex("--issue") >= 0 || flagIndex("--from") >= 0)) return console.log(await (await lib("engine/cli")).runHandoffCli({ issue: option("--issue", null), from: option("--from", null), to: option("--to", null), yes: flag("--yes"), json: flag("--json"), runId: positional(2)[0], engine: { dir, config: loadConfig(repoRoot()), store: configStore(repoRoot()), now: () => Date.now() }, by: (await kit()).byLogin(repoRoot()), fail }));
       if (sub === "cancel" || sub === "permission" || sub === "handoff") {
         // Both act on the run's agent, over the engine's own Paseo connection.
-        const [{ byLogin }, { cancelRun, handOffRun }, { paseoBackend, connectEngine }, { answerSupervisorPermission }, { answerPermission, formatPermissionAnswer, parseAnswersOption, parseDraftOption, resolvePermissionTarget }, { readRun }] = await Promise.all([kit(), lib("engine/control"), lib("engine/backends/paseo"), lib("engine/supervisor-agent"), lib("engine/permissions"), lib("engine/runs")]);
-        const root = repoRoot(), by = byLogin(root);
+        const [{ byLogin }, { runEngineActionCli }] = await Promise.all([kit(), lib("engine/cli")]);
+        const root = repoRoot();
         const [id, request, answer] = positional(2);
         if (!id || (sub === "permission" && (!request || !answer))) fail(usageLine);
-        if (sub === "permission" && (id === "supervisor" || id === "overseer")) {
-          const paseo = await paseoOrFail();
-          try {
-            const engine = { dir, config: loadConfig(root), store: configStore(root), now: () => Date.now() };
-            const res = await answerSupervisorPermission(engine, request, answer, { by, backend: paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }), answers: parseAnswersOption(answer, option("--answers", "")), note: option("--note", null) });
-            return console.log(formatPermissionAnswer(res, "the supervisor"));
-          } catch (e) {
-            if (["NOT_PENDING", "INVALID_ANSWER"].includes(e.code)) fail(e.message);
-            throw e;
-          } finally {
-            await paseo?.close();
-          }
-        }
-        const r = sub === "permission" ? resolvePermissionTarget(dir, id, request) : readRun(dir, id);
-        if (!r) fail(`no run ${id}`);
-        let paseo = null;
-        if (r.backend?.kind === "paseo" && r.backend.agentId) {
-          try {
-            paseo = await connectEngine();
-            assertKitIntact(); // the permission answer must not come from a partly installed client
-          } catch (e) {
-            if (sub === "permission") fail(e?.code === "NO_SDK" ? e.message : `could not connect to the Paseo daemon: ${String(e?.message || e).split("\n")[0]}`);
-          }
-        }
-        const backend = paseo ? paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) : null;
-        const config = loadConfig(root);
-        const engine = { dir, config, store: configStore(root), now: () => Date.now() };
-        try {
-          if (sub === "handoff") {
-            const res = await handOffRun(engine, id, { to: option("--to") || null, by, backend });
-            if (flag("--json")) return console.log(JSON.stringify(res));
-            return console.log(`run ${id} handed off to ${res.to}${res.available ? "" : " (it has no quota yet either; the work waits there)"}`);
-          }
-          if (sub === "cancel") {
-            const next = await cancelRun(engine, id, { by, backend });
-            return console.log(`run ${id} cancelled${next.note && next.note.includes("failed") ? ` (${next.note})` : ""}`);
-          }
-          if (!backend) fail(`run ${id} has no Paseo agent to answer`);
-          const res = await answerPermission(engine, id, request, answer, { by, backend, answers: parseAnswersOption(answer, option("--answers", "")), note: option("--note", null), draft: parseDraftOption(option("--draft", null)), shown: parseDraftOption(option("--shown", null), "--shown") });
-          return console.log(formatPermissionAnswer(res, `run ${id}`));
-        } catch (e) {
-          if (["NO_RUN", "ENDED", "NOT_PENDING", "NOT_WAITING", "NO_TARGET", "INVALID_ANSWER", "DRAFT_CHANGED", "NO_EDIT", "INVALID_DRAFT"].includes(e.code)) fail(e.message);
-          throw e;
-        } finally {
-          await paseo?.close();
-        }
+        return console.log(await runEngineActionCli({ sub, id, request, answer, dir, root, by: byLogin(root), option, flag, fail, connect: paseoOrFail, loadConfig, store: configStore(root) }));
       }
       if (sub === "project") {
         // The repository's Paseo project for the engine's role checkouts (`<repo>/agents`), made if missing; setup runs this.
-        const [{ agentProject }, { paseoBackend }, { repoSlug }] = await Promise.all([lib("engine/agent-projects"), lib("engine/backends/paseo"), lib("state")]);
-        const paseo = await paseoOrFail();
-        try {
+        const [{ agentProject }, { paseoBackend, withPaseo }, { repoSlug }] = await Promise.all([lib("engine/agent-projects"), lib("engine/backends/paseo"), lib("state")]);
+        return withPaseo(paseoOrFail, async (paseo) => {
           const project = agentProject(dir, repoSlug(repoRoot()));
           await paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }).ensureProject(project);
           return console.log(`Paseo project ready: ${project.name}`);
-        } finally {
-          await paseo.close();
-        }
+        });
       }
       if (sub === "ack") {
         const engineSignals = await lib("engine/signals");

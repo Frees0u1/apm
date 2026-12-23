@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { ignore } from "../shared/ignore.mjs";
 import { assertBackend } from "../workflow/lib/engine/backend.mjs";
-import { agentView, connectEngine, finalTurn, markAgentTitle, paseoBackend, pickMode, usageFromMuseCli } from "../workflow/lib/engine/backends/paseo.mjs";
+import { agentView, connectEngine, finalTurn, markAgentTitle, paseoBackend, pickMode, usageFromMuseCli, withPaseo } from "../workflow/lib/engine/backends/paseo.mjs";
 import { connectPaseo, paseoUrl, readCredential } from "../server/paseo-connect.mjs";
 
 // A fake PaseoApi with the calls the backend makes, recording them.
@@ -956,4 +956,16 @@ test("paseo skillsLoaded: returns null for unsupported/unobservable providers an
   assert.equal(await b.skillsLoaded({ agentId: "a1" }, { since: "2026-12-21T10:00:00Z", provider: "custom-cli" }), null);
   assert.deepEqual(await b.skillsLoaded({ agentId: "a1" }, { since: "2026-12-21T10:00:00Z", provider: "agy:gemini" }), { skills: [], truncated: false });
   assert.deepEqual(await b.skillsLoaded({ agentId: "a1" }, { since: "2026-12-21T10:00:00Z", provider: "muse" }), { skills: [], truncated: false });
+});
+
+test("withPaseo closes the connection on a return and on a throw, and skips close when there is none (#1631)", async () => {
+  let closed = 0;
+  const connect = async () => ({ close: async () => { closed++; } });
+  assert.equal(await withPaseo(connect, async () => "done"), "done");
+  assert.equal(closed, 1);
+  await assert.rejects(withPaseo(connect, async () => { throw new Error("boom"); }), /boom/);
+  assert.equal(closed, 2);
+  assert.equal(await withPaseo(async () => null, async (p) => p), null, "no connection, nothing to close");
+  await assert.rejects(withPaseo(async () => { throw new Error("no daemon"); }, async () => "never"), /no daemon/);
+  assert.equal(closed, 2);
 });
