@@ -539,7 +539,7 @@ async function brokerBindingRequests(engine, b, agent, backend) {
     },
     read: () => {
       const cur = readBinding(engineState(engine), b.issue) ?? b;
-      return { permissions: cur.permissions, asks: cur.asks, raw: cur };
+      return { permissions: cur.permissions, asks: cur.asks };
     },
     skip: (q) => (agent?.status === "idle" && reportQuestion(r, q) ? "skip" : null),
     staleApprovals: (q) => reportQuestion(r, q),

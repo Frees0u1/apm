@@ -82,7 +82,7 @@ async function sendAgain(ctx, q, again) {
 // may settle it without the maintainer. Returns 1 while it stays open.
 async function processAgain(ctx, q, cur) {
   const { engine, target, state, now } = ctx;
-  const again = target.decide(q, { again: true });
+  const again = target.decide(q);
   if (again.response) {
     if (target.onAgainDecided?.(q, again, cur)) return 1;
     if (await sendAgain(ctx, q, again)) return 0;
@@ -103,7 +103,7 @@ async function processAgain(ctx, q, cur) {
 
 async function processFirst(ctx, q) {
   const { engine, target, backend, state, now } = ctx;
-  const d = target.decideFirst ? target.decideFirst(q, now()) : target.decide(q, { again: false });
+  const d = target.decideFirst(q, now());
   if (d.response) {
     try {
       await backend.respondToPermission(target.handle, q.id, d.response);
@@ -137,7 +137,7 @@ async function brokerOne(ctx, q) {
 // Brokers the requests `agent` lists for one target. The adapter `target` holds:
 // - read(): the current record { permissions, asks, raw? }, read again for each request;
 //   merge(apply): runs apply(curPerms, curAsks) -> { permissions, asks, goneIds } inside the record's lock.
-// - handle, decide(q, { again }), decideFirst(q, at)?, buildAsk(q, d, existing, where, at), askWhere, signal { key, text, ref }.
+// - handle, decide(q) (a repeated pass), decideFirst(q, at) (a first pass, with its event), buildAsk(q, d, existing, where, at), askWhere, signal { key, text, ref }.
 // - Hooks with defaults: skip(q, cur, prior) -> "skip" | "left" | null, staleApprovals(q), goneStates (["pending"]), goneHeld,
 //   onAgainDecided(q, d, cur) -> true when it took the request, onAgainSent(q, d, at), logAgainBeforeSend,
 //   enqueueOnFirstPending (true), onGone(ids, at), alwaysMerge, keepSupervisorOnAsk (true), now, result(left, listed).
