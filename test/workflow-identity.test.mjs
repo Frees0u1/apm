@@ -504,3 +504,10 @@ test("isEngineRun and blockedWorker tell an engine run from a person's agent ses
   assert.equal(blockedWorker({ PASEO_AGENT_ID: "a1", APM_ROLE: "supervisor" }, read), false);
   assert.equal(blockedWorker({ PASEO_AGENT_ID: "a1" }, () => { throw new Error("unreadable"); }), true, "fails closed");
 });
+
+test("identity token: the command each gh and git call of an agent runs does not load the doctor module", () => {
+  // Each agent gh or git call starts this command in a new process. The doctor module was about half of its start time.
+  const src = fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "lib", "cli", "identity.mjs"), "utf8");
+  assert.deepEqual([...src.matchAll(/lib\("doctor"\)/g)].length, 1, "one load of the doctor module");
+  assert.match(src, /async function check\(cli, \{ k \}\) \{\n {2}const doctor = await lib\("doctor"\);/, "and only `identity check` makes it");
+});

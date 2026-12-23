@@ -13,6 +13,7 @@ import path from "node:path";
 import { DEFAULT_CRITICAL_PATHS } from "../../shared/config-schema.mjs";
 import { hasMarker } from "../../shared/markers.mjs";
 import { isMaintainer, isSignalItem, isTrustedActor, marker } from "./protocol.mjs";
+import { labelNames } from "../../shared/queue-order.mjs";
 import { providerNames } from "./providers.mjs";
 
 export const PLAN_FENCE = "apm-plan";
@@ -24,7 +25,6 @@ const CHECK_FORMAT = /^(lint|type|test|doctor|api|none):\s*\S/;
 const CHECK_HELP = "`<lint|type|test|doctor|api>: <what it checks>` or `none: <reason>`";
 const CHILD_KEYS = ["key", "title", "body", "size", "dependsOn", "type"];
 
-const labelNames = (issue) => (issue?.labels || []).map((l) => (typeof l === "string" ? l : l?.name));
 // The size labels of the repository, smallest first (the catalog's `size` group); the kit's three without one.
 export const sizesOf = (config) => {
   const sizes = (config?.labels || []).filter((l) => l.group === "size").map((l) => l.name);

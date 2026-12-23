@@ -10,6 +10,7 @@
 // or `prepend` (the later layer's items come first, for ordered rules where the first match wins).
 
 import { NOTIFY_EVENT_IDS } from "./notify-events.mjs";
+import { safeRelPath } from "./safe-rel-path.mjs";
 
 export const KNOWN_PROVIDERS =["claude", "codex", "agy", "codebuddy", "opencode", "muse"];
 export const DISPATCH_ROLES = ["implementer", "planner", "verifier", "reviewer", "setup"];
@@ -107,7 +108,7 @@ export const SCHEMA = obj({
   designSkills: obj({ primary: str({ default: "" }), secondary: list(str(), { default: [], max: 2 }) }, { scope: "any" }),
   docSkills: map(str(), { scope: "any", default: {}, keyPattern: "^[a-z]{2,3}(-[A-Za-z0-9]+)*$", doc: "language tag (en, zh-CN) to the writing skill for text in that language; an empty value turns that language off" }),
   selfReview: obj({ enabled: bool({ default: false }) }, { scope: "any", doc: "when true, the implementer runs ponytail-review before handover and records a Self-review entry, and the verifier checks both the entry and the ponytail-review skill-load evidence" }),
-  schedule: obj({ jobs: list(oneOf(SCHEDULE_JOBS), { default: [] }), intervalMinutes: int({ default: 10, min: 1 }) }, { scope: "policy" }),
+  schedule: obj({ jobs: list(oneOf(SCHEDULE_JOBS), { default: [] }), intervalMinutes: int({ default: 10, min: 1 }), reloadStalledPlugin: bool({ default: true, doc: "the report job reloads the APM plugin (`paseo plugin reload apm`) once when the engine has not ticked for 10 minutes; false leaves the reload to the maintainer" }) }, { scope: "policy" }),
   review: obj(
     {
       providers: list(str({ min: 1 }), { default: [], scope: "policy" }),
@@ -194,6 +195,12 @@ export const SCHEMA = obj({
       failures: int({ default: 3, min: 1, doc: "how many different runs must fail to start on a Paseo connection error inside the window before the engine records the host fault `paseo-transport` and opens one card for it, in place of one stalled card for each run" }),
       windowMinutes: int({ default: 10, min: 1, doc: "the window, in minutes, in which those failures count" }),
     }, { doc: "when repeated Paseo connection errors at worker start become one host fault" }),
+    hostLoad: obj({
+      enabled: bool({ default: true, doc: "false turns the host load guard off" }),
+      maxLoadPerCore: num({ default: 1.5, min: 0, exclusiveMin: true, doc: "the 5 minute load average divided by the number of cores above which the engine starts no new work" }),
+      memoryPressure: oneOf(["warn", "critical", "off"], { default: "warn", doc: "the macOS kernel memory pressure level at or above which the engine starts no new work; off ignores memory pressure" }),
+      holdMinutes: int({ default: 10, min: 1, doc: "how long the engine's host load pause lasts; the engine extends it while the host stays overloaded and removes it when the host recovers" }),
+    }, { doc: "the host load guard: no new work while the host is overloaded" }),
   }, { scope: "policy" }),
   state: obj({ keepDays: int({ default: 30, min: 1, doc: "how many UTC days of events, runs, closed decisions and logs the state directory keeps; the engine prunes older ones once a day" }) }, { scope: "policy" }),
   verifier: obj({
@@ -464,13 +471,6 @@ export function coherence(config) {
     });
   }
   if (Array.isArray(config?.worktreeSeeds)) {
-    const safeRelPath = (p) => {
-      if (typeof p !== "string" || !p || p.includes("\0")) return false;
-      if (p.startsWith("/") || p.startsWith("\\") || /^[A-Za-z]:/.test(p)) return false;
-      const parts = p.split(/[\\/]/).filter(Boolean);
-      if (!parts.length || parts.every((seg) => seg === ".")) return false;
-      return !parts.some((seg) => seg === ".." || seg === ".git");
-    };
     config.worktreeSeeds.forEach((entry, i) => {
       if (typeof entry === "string") {
         if (!safeRelPath(entry)) errors.push(`worktreeSeeds[${i}]: "${entry}" must be a relative path inside the repository (no absolute paths, .., or .git)`);

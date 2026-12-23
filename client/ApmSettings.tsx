@@ -12,7 +12,8 @@ import {
   type ConfigRow, type ConfigView, type OverrideFor, type RuntimeEntry, type Source,
 } from "../shared/contracts";
 import { AnchoredMenu, Banner, Btn, IconButton, InlineError, MONO, msg, PickRow, Press, SettingGroup, SettingInput, SettingRow, Sheet, Skeleton, Switch, useUi } from "./kit";
-import { createConfirm, createFlight, focusRowControl, profileChoice, type Confirm, type Flight } from "./apm-config-actions";
+import { createFlight, focusRowControl, profileChoice, REVOKE_CONFIRM_MS, type Flight } from "./apm-config-actions";
+import { useConfirm } from "./useConfirm";
 import { cssEscaper, type FocusDoc } from "./focus-opener";
 import { optical, radius, space, type } from "./tokens";
 import { useRequests } from "./Requests";
@@ -512,9 +513,8 @@ function Grants({ repo, view, toast, onChanged }: { repo: string; view: ConfigVi
   const { c } = useUi();
   const revoke = useRpc(grantRevoke);
   const flight = useFlight();
-  const [sure, setSure] = useState<string | null>(null);
-  const [confirm] = useState<Confirm>(() => createConfirm({ set: (fn, ms) => setTimeout(fn, ms), clear: (h) => clearTimeout(h as ReturnType<typeof setTimeout>) }, setSure));
-  useEffect(() => () => confirm.dispose(), [confirm]);
+  const confirm = useConfirm(REVOKE_CONFIRM_MS);
+  const sure = confirm.armed;
   if (!view.grants.length) return <SettingRow label="Grants"><Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>None</Text></SettingRow>;
   return (
     <>

@@ -67,7 +67,11 @@ test("cli: after `--` everything is positional, so an entry may start with a das
 });
 
 test("cli: every flag the commands read is in FLAGS", () => {
-  const source = fs.readFileSync(path.join(PACKAGE_ROOT, "bin", "cli.mjs"), "utf8");
+  // bin/cli.mjs and the handler modules it dispatches to (workflow/lib/cli/).
+  const handlers = path.join(PACKAGE_ROOT, "workflow", "lib", "cli");
+  const files = [path.join(PACKAGE_ROOT, "bin", "cli.mjs"), ...fs.readdirSync(handlers).filter((f) => f.endsWith(".mjs")).map((f) => path.join(handlers, f))];
+  assert.ok(files.length >= 5, "the scan reads bin/cli.mjs and the handler modules");
+  const source = files.map((f) => fs.readFileSync(f, "utf8")).join("\n");
   const flagsSource = fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "lib", "cli-flags.mjs"), "utf8");
   const table = flagsSource.slice(flagsSource.indexOf("export const FLAGS = {"));
   const used = new Set([...source.matchAll(/\b(?:option|flag)\("(--[a-z-]+)"/g), ...source.matchAll(/argv\.includes\("(--[a-z-]+)"\)/g)].map((m) => m[1]));

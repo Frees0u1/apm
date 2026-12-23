@@ -8,6 +8,7 @@ import { useEffect, useLayoutEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Animated, Text, View } from "react-native";
 import { ago, MERGE_STAGE, mergeBadges, mergeApprover, mergeFacts, mergePanelRows, mergeRowLabel, mergeStepText, mergeTitle, mergeQueueGet, queuedRowsShown, shortSha, type MergeBadge, type MergeEntry, type MergeQueue } from "../shared/contracts";
+import { sameName } from "../shared/helpers.mjs";
 import { Group, Row, Title } from "./panel-kit";
 import { RunPresence } from "./run-ui";
 import { InlineError, msg, open, Skeleton, TABULAR, useUi } from "./kit";
@@ -197,6 +198,6 @@ export function MergeQueuePanel({ repo }: { repo: string }) {
   if (!queue) return null;
   // Live updates is on when the listener is up; with no delivery for this repository yet the engine keeps its normal snapshot.
   const d = hookQuery.data;
-  const hook = d?.listening ? (d.repos.find((r) => r.repo.toLowerCase() === repo.toLowerCase())?.lastDelivery ? "Live updates on" : "Live updates on · no delivery yet") : d ? "Live updates off" : null;
+  const hook = d?.listening ? (d.repos.find((r) => sameName(r.repo, repo))?.lastDelivery ? "Live updates on" : "Live updates on · no delivery yet") : d ? "Live updates off" : null;
   return <Queue repo={repo} queue={queue} hook={hook} />;
 }

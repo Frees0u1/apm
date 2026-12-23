@@ -226,3 +226,19 @@ test("pluginPinCheck: the plugin must be at the CLI's commit; unknown commit or 
   assert.equal(pluginPinCheck("not json", "57bf59e"), null);
   assert.equal(pluginPinCheck(JSON.stringify([{ id: "other" }]), "57bf59e"), null);
 });
+
+test("host.dns: doctor names a process with no name resolution and its fix; --offline and a resolving host do not", (t) => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "apm-doctor-dns-"));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  const asked = [];
+  const probe = (answer) => ({ run: () => ({ ok: false, out: "" }), which: () => "", resolves: (host) => (asked.push(host), answer) });
+  const dns = (opts) => runDoctor({ cwd, ...opts }).find((r) => r.id === "host.dns");
+  const down = dns({ probe: probe(false) });
+  assert.equal(down.ok, false);
+  assert.match(down.detail, /cannot resolve api\.github\.com/);
+  assert.match(down.fix, /start it again from the current login session/);
+  assert.equal(dns({ probe: probe(true) }).ok, true);
+  assert.deepEqual(asked, ["api.github.com", "api.github.com"]);
+  assert.equal(dns({ probe: probe(false), offline: true }), undefined);
+  assert.equal(dns({ probe: { run: () => ({ ok: false, out: "" }), which: () => "" } }), undefined, "a probe without the resolver skips the check");
+});

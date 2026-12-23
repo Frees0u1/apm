@@ -54,7 +54,11 @@ export const AGY_RULES = {
   read: [
     "read_file({repo})", "read_file({worktree})", "read_file({state})", "read_file({skills})",
     `command(regex:git (diff|show|log|diff-tree)( (--|${WORD}|-${WORD}|--[A-Za-np-z0-9_./:@~%=+-][A-Za-z0-9_./:@~%=+-]*|--o[A-Za-tv-z0-9_./:@~%+-][A-Za-z0-9_./:@~%=+-]*|--ou[A-Za-su-z0-9_./:@~%=+-][A-Za-z0-9_./:@~%=+-]*))*)`,
-    "command(git status)", "command(git rev-parse)", "command(git merge-base)", "command(git ls-files)", "command(git ls-remote)",
+    // The help rule's fixed forms (the broker's helpQuery): plain lowercase words only, the help flag last, and for git
+    // only `git <sub> --help` with one subcommand (any other shape runs the subcommand). The gh
+    // built-in list and the npm and node forms stay with the broker (a read-only role has no node or npm rule).
+    "command(regex:git help( [a-z][a-z0-9-]*)?)", "command(regex:git (--help|-h|[a-z][a-z0-9-]* --help))",
+    "command(regex:man( [0-9][a-z0-9]*)? [A-Za-z0-9][A-Za-z0-9._+-]*)",    "command(git status)", "command(git rev-parse)", "command(git merge-base)", "command(git ls-files)", "command(git ls-remote)",
   ],
   // agy matches word by word (`lint:skills` is not the word `lint`) and a headless run cannot ask, so the broker's test
   // classifiers are regex rules here, every word limited to plain characters (no shell operators, quotes or globs).

@@ -26,7 +26,7 @@ import { unwrapShellC, expandLoop } from "./shell-loop.mjs";
 import { FORBIDDEN_UNLESS_GRANTED } from "./policy.mjs";
 import { providerInfoQuery } from "./read-queries.mjs";
 import { needsRule } from "./needs-rule.mjs";
-import { DENY_HINTS, KIT_RULES, UNREADABLE_COMMAND, firstRule, invariant, optionCommands, plainTiming, runs, withoutWrappers } from "./rules.mjs";
+import { DENY_HINTS, KIT_RULES, UNREADABLE_COMMAND, firstRule, invariant, optionCommands, plainTiming, runs, scanText, withoutWrappers } from "./rules.mjs";
 
 export { expandLoop };
 export { MAX_GRANT_PATTERN, covers, isNativeQuestion, normalize, patternFor, reportQuestion, tooSpecific } from "./broker-request.mjs";
@@ -271,6 +271,11 @@ function unwrapped(env, req, out) {
 function wholeLine(req, units, run, ctx) {
   if (req.kind !== "command" || !units.some((u) => u.local || u.heredoc)) return { credentials: false, invariantText: false };
   const whole = { kind: "command", words: req.command.split(/\s+/), cmd: req.command, unparsed: true };
+  // The credential scan reads the line without its text words (search patterns, sed scripts, messages: scanText) and
+  // without the body of a `cat`/`tee` heredoc, which lands in a file as text. A body read by anything else (a shell, an
+  // interpreter, a pipe) stays in the scan: the whole raw line. So does a line with a substitution or one that does not parse.
+  const heredocs = units.filter((u) => u.heredoc);
+  if (!heredocs.length || units.every((u) => u.heredoc && u.kind === "command" && /^(?:cat|tee)$/.test(u.words?.[0]))) whole.credCmd = scanText(req.command);
   const inv = invariant(whole, run.role, ctx);
   if (inv === "credentials") return { credentials: true, invariantText: false };
   if (inv || spawnText(req.command, units)) for (const u of units) if (u.local || u.heredoc) Object.assign(u, { local: false, cap: u.local ? u.c?.cap : undefined, unsafe: true });

@@ -6,7 +6,7 @@
 
 const JQ_FLAGS = /^-[rcesnSMja]+$/;
 const JQ_LONG = new Set(["--raw-output", "--compact-output", "--exit-status", "--slurp", "--null-input", "--sort-keys", "--monochrome-output", "--join-output", "--ascii-output", "--tab"]);
-const JQ_UNSAFE = /\benv\b|\$ENV\b|\bimport\b|\binclude\b|\bmodulemeta\b|\bget_search_list\b|\binput_filename\b|\$__prog_args\b|\$__loc__/;
+export const JQ_UNSAFE =/\benv\b|\$ENV\b|\bimport\b|\binclude\b|\bmodulemeta\b|\bget_search_list\b|\binput_filename\b|\$__prog_args\b|\$__loc__/;
 
 export function jqRead(words, literal, isReadable) {
   if (words[0] !== "jq" || !literal) return false;

@@ -10,8 +10,10 @@ import {
   canSendRequest, confirmRequest, discardRequest, firstLineOf, MAX_IMAGES, paginate, partitionRequests, refreshRequests, requestChips, withEditedImages, withEditedWords, newRequestId, reopenRequest, requestProviders, requestsFeed, retryRequest, clearRequest, reviseRequest, setRequestType, setTypeSuccessMessage, submitRequest, SUBMITTED_PAGE_SIZE, undoRequest,
   type IssueCard, type RequestChip, type RequestImage, type RequestRow,
 } from "../shared/contracts";
+import { sameName } from "../shared/helpers.mjs";
 import { withoutImage } from "./draftImages";
 import { createSlotTimer } from "./timers";
+import { createRequestSeen } from "./request-seen";
 import { canAttach,ImageTarget, pickImages, readImages, Thumbnails } from "./images";
 import { useNow } from "./useNow";
 import type { LoginState } from "./login";
@@ -83,7 +85,7 @@ export function RequestsProvider(p: {
   const refresh = useRpc(refreshRequests);
   const listProviders = useRpc(requestProviders);
   const [allRows, setRows] = useState<RequestRow[]>([]);
-  const rows = useMemo(() => allRows.filter((r) => r.repo.toLowerCase() === p.repo.toLowerCase()), [allRows, p.repo]);
+  const rows = useMemo(() => allRows.filter((r) => sameName(r.repo, p.repo)), [allRows, p.repo]);
   // `opened` counts compose() calls, so the form reloads the draft even when it is already open (Edit on a failed request).
   const [sheet, setSheet] = useState<{ open: boolean; repo: string | null; opened: number }>({ open: false, repo: null, opened: 0 });
   const sheetOpen = useRef(false);
@@ -119,29 +121,26 @@ export function RequestsProvider(p: {
   const [shownToast, setShownToast] = useState<Toast | null>(null);
   if (toast && shownToast !== toast) setShownToast(toast);
   const [busy, setBusy] = useState<string | null>(null);
-  const mine = useRef(new Set<string>());
-  const seen = useRef(new Map<string, RequestRow["status"]>());
+  const tracker = useRef(createRequestSeen());
   const providers = useQuery({ queryKey: ["apm", "request-providers"], queryFn: () => listProviders({}), enabled: sheet.open, staleTime: 30_000 });
 
   useSubscription(requestsFeed, {}, (event) => {
-    for (const row of event.requests) {
-      const before = seen.current.get(row.id);
-      const ours = before === "drafting" || before === "filing" || (mine.current.has(row.id) && before !== row.status);
-      if (ours && row.status === "preview" && before !== "preview") {
+    for (const { id, to } of tracker.current.observe(event.requests)) {
+      const row = event.requests.find((r) => r.id === id)!;
+      if (to === "preview") {
         if (!sheetOpen.current && !listOpenRef.current && !previewIdRef.current) {
           setToast(null);
           setPreviewId(row.id);
         } else if (previewIdRef.current !== row.id) {
           setToast({ kind: "preview", row });
         }
-      } else if (ours && row.status === "filed" && before !== "filed") {
+      } else if (to === "filed") {
         if (previewIdRef.current === row.id) finishPreview(row.id);
         setToast({ kind: "filed", row });
         p.onFiled(row);
-      } else if (ours && row.status === "failed" && before !== "failed") {
+      } else {
         setToast({ kind: "failed", text: `Couldn't file your request: ${row.error ?? "unknown error"}. Your words are kept.`, row });
       }
-      seen.current.set(row.id, row.status);
     }
     setRows(event.requests);
   });
@@ -173,7 +172,7 @@ export function RequestsProvider(p: {
     const key = imagesKey(images);
     const requestId = prev && prev.text === text && prev.images === key ? prev.id : newRequestId();
     unsent.set(repo, { text, images: key, id: requestId });
-    mine.current.add(requestId);
+    const rollback = tracker.current.begin(requestId, "drafting");
     // Sent words and images leave the draft at once, so a form opened while drafting does not offer them again.
     draft.sends++;
     if (draft.text.trim() === text) draft.text = "";
@@ -184,6 +183,7 @@ export function RequestsProvider(p: {
       await submit({ repo, text, requestId, ...(images.length ? { images } : {}), ...(provider ? { provider } : {}) });
       unsent.delete(repo);
     } catch (e) {
+      rollback();
       // An open form owns the draft and would overwrite them; then the toast's Edit brings the words back.
       if (!sheetOpen.current) {
         draft.text = withEditedWords(draft.text, text);
@@ -214,28 +214,24 @@ export function RequestsProvider(p: {
     }
   };
   const confirmNow = (row: RequestRow) => act(row.id, "confirm", async () => {
-    mine.current.add(row.id);
-    const before = seen.current.get(row.id);
-    seen.current.set(row.id, "filing");
+    const rollback = tracker.current.begin(row.id, "filing");
     setToast({ kind: "filing", repo: row.repo });
     try {
       await confirm({ requestId: row.id });
     } catch (e) {
       setToast((t) => (t?.kind === "filing" ? null : t));
       // Put the status back, so the next feed event is not mistaken for a new transition (a "ready" toast or sheet).
-      if (before) seen.current.set(row.id, before);
+      rollback();
       throw e;
     }
     finishPreview(row.id);
   });
   const doRevise = (row: RequestRow, feedback: string) => act(row.id, "revise", async () => {
-    mine.current.add(row.id);
-    const before = seen.current.get(row.id);
-    seen.current.set(row.id, "drafting");
+    const rollback = tracker.current.begin(row.id, "drafting");
     try {
       await revise({ requestId: row.id, feedback });
     } catch (e) {
-      if (before) seen.current.set(row.id, before);
+      rollback();
       throw e;
     }
   });
@@ -265,9 +261,13 @@ export function RequestsProvider(p: {
     }
   });
   const doRetry = (row: RequestRow) => act(row.id, "retry", async () => {
-    mine.current.add(row.id);
-    seen.current.set(row.id, row.retry === "github" ? "filing" : "drafting");
-    await retry({ requestId: row.id });
+    const rollback = tracker.current.begin(row.id, row.retry === "github" ? "filing" : "drafting");
+    try {
+      await retry({ requestId: row.id });
+    } catch (e) {
+      rollback();
+      throw e;
+    }
   });
   // `busy` holds one action at a time, and Clear and Retry both disable while either runs. A refusal keeps the row and toasts the reason.
   const doClear = (row: RequestRow) => act(row.id, "clear", async () => {

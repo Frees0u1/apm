@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BATCH_MS, DRAG_SCALE, EXIT_EASING, EXIT_RATIO, FEELS, PRESS_SCALE, STAGGER_MS, VIEW_SHIFT, countPops, dropLeaving, enterStart, exitMs, meterFraction, meterShouldAnimate, mergePresence, moveDirection, reduced, settle, slideFrom, spring, staggerDelay, viewDirection, type Feel } from "../client/motion-tokens.ts";
+import { TRAVEL_TTL, createTravels, BATCH_MS, DRAG_SCALE, EXIT_EASING, EXIT_RATIO, FEELS, PRESS_SCALE, STAGGER_MS, VIEW_SHIFT, countPops, dropLeaving, enterStart, exitMs, meterFraction, meterShouldAnimate, mergePresence, moveDirection, reduced, settle, slideFrom, spring, staggerDelay, viewDirection, type Feel } from "../client/motion-tokens.ts";
 
 const ALL: Feel[] = ["snap", "glide", "flow", "pop"];
 
@@ -135,4 +135,21 @@ test("a meter animates only when its fraction really changed", () => {
   assert.equal(meterShouldAnimate(0.5, 0.5), false);
   assert.equal(meterShouldAnimate(0.5, 0.75), true);
   assert.equal(meterShouldAnimate(0, 0), false);
+});
+
+test("a travel older than TRAVEL_TTL is dropped by the next write, an unexpired one stays", () => {
+  let now = 1000;
+  const t = createTravels(() => now);
+  t.record("a", 1);
+  now += TRAVEL_TTL;
+  t.record("b", -1);
+  assert.equal(t.size(), 2); // "a" is exactly TRAVEL_TTL old: still there
+  now += 1;
+  t.record("c", 1);
+  assert.equal(t.size(), 2); // "a" aged out on this write
+  assert.equal(t.peek("a"), undefined);
+  assert.equal(t.peek("b")?.dir, -1);
+  now += TRAVEL_TTL + 1;
+  assert.equal(t.peek("b"), undefined);
+  assert.equal(t.size(), 1);
 });

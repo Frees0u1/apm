@@ -1,9 +1,12 @@
 // Which agent drafts a New request: suggested over every provider of the host (never the profile), the light model with
 // low thinking. The listing of providers and models and the pure helpers live here; intake-agent.ts holds the rest of the Paseo calls.
-import type { PaseoApi } from "@getpaseo/client";
+import type { PaseoAgentHandle, PaseoApi } from "@getpaseo/client";
 import { ignore } from "../shared/ignore.mjs";
+import { sameName } from "../shared/helpers.mjs";
 
 type Api = Pick<PaseoApi, "providers">;
+type AgentApi = Pick<PaseoApi, "agents" | "providers">;
+type LightAgentCreateParams = Omit<Parameters<PaseoApi["agents"]["create"]>[0], "config">;
 const PLANNING = "planning";
 const SAFE = "safe";
 
@@ -44,7 +47,7 @@ export function lightChoice<M extends Model>(listed: M[], configured?: LightSpec
   const options = model?.thinkingOptions ?? [];
   const want = configured ? configured.thinking : "low";
   const thinking = !want ? null
-    : options.length ? (options.find((t) => t.id.toLowerCase() === want.toLowerCase() || t.label.toLowerCase() === want.toLowerCase())?.id ?? null)
+    : options.length ? (options.find((t) => sameName(t.id, want) || sameName(t.label, want))?.id ?? null)
     : (configured ? configured.thinking : null);
   return { model, thinking };
 }
@@ -87,5 +90,42 @@ export async function models(api: Api, provider: string) {
     ignore("a provider that cannot list models offers none", e);
     return [];
   }
+}
+
+// Picks a usable safe/planning provider (pinned or ranked by headroom), selects its pinned or light model + thinking,
+// and calls `api.agents.create`. Caller-provided `create` may be a lazy factory so missing providers fail early.
+export async function createLightAgent(opts: {
+  api: AgentApi;
+  pinnedProvider?: string;
+  pinnedModel?: { provider?: string; model?: string };
+  lightModels?: () => Promise<Map<string, LightSpec>>;
+  noProviderError: string;
+  startFailedError: string;
+  create: LightAgentCreateParams | (() => LightAgentCreateParams | Promise<LightAgentCreateParams>);
+}): Promise<PaseoAgentHandle> {
+  const { api, pinnedProvider, pinnedModel, lightModels, noProviderError, startFailedError } = opts;
+  const { options, current, ranked } = await providers(api, pinnedProvider);
+  if (!current) throw new Error(noProviderError);
+  // A provider the user chose is tried alone; otherwise every usable one in ranked order, so one out of quota does not stop creation.
+  const tries = pinnedProvider && current === pinnedProvider ? [current] : ranked;
+  const createParams = typeof opts.create === "function" ? await opts.create() : opts.create;
+  const lights = (await lightModels?.()) ?? new Map<string, LightSpec>();
+  let lastError: unknown = null;
+  for (const target of tries) {
+    const mode = options.find((o) => o.id === target)?.mode;
+    const listed = await models(api, target);
+    const light = lightChoice(listed, lights.get(target));
+    // The SDK takes one "provider/model" string, so a model is always named: a model pinned in Settings, else the light one.
+    const model = (pinnedModel?.provider === target && pinnedModel.model) || light.model?.id;
+    if (!mode || !model) { lastError = new Error(`${target} lists no models on this host`); continue; }
+    const thinking = model === light.model?.id ? light.thinking : null;
+    try {
+      return await api.agents.create({
+        ...createParams,
+        config: { provider: `${target}/${model}`, modeId: mode, ...(thinking ? { thinkingOptionId: thinking } : {}) },
+      });
+    } catch (e) { lastError = e; }
+  }
+  throw lastError instanceof Error ? lastError : new Error(startFailedError);
 }
 
