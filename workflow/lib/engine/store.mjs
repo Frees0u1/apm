@@ -13,6 +13,7 @@
 //   stalls.json       stall facts the engine recorded (stalls.mjs)
 //   merges.json       the engine's merges in flight: intent, backoff, a head GitHub refused (merge.mjs)
 import crypto from "node:crypto";
+import { utcDay } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import fs from "node:fs";
 import path from "node:path";
@@ -83,7 +84,7 @@ export function readRecords(dir, sub) {
 export const LEGACY_EVENTS = ["events.1.jsonl", "events.jsonl"];
 const DAY_FILE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/;
 const isEventDayFile = (name, first) => DAY_FILE.test(name) && (first == null || name.slice(0, 10) >= first);
-export const eventDay = (ms) => new Date(ms).toISOString().slice(0, 10);
+export const eventDay = utcDay;
 
 // The day files in dir/events, oldest first; with `since` (ms) only those of its UTC day or later.
 export function listSourceDir(dir, strict = false) {

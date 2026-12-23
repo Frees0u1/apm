@@ -2,8 +2,10 @@
 // Rules for adding and pruning: workflow/spec/memory.md.
 import fs from "node:fs";
 import path from "node:path";
+import { atomicWrite } from "./atomic-write.mjs";
 import { isTracked, memoryFile } from "./config.mjs";
 import { extractReport, reportDetails, selectReportItem } from "./report.mjs";
+import { utcDay } from "../../shared/helpers.mjs";
 
 export const SECTIONS = {
   invariants: "Invariants",
@@ -25,7 +27,7 @@ ${Object.values(SECTIONS).map((t) => `## ${t}\n`).join("\n")}`;
 const norm = (s) => s.toLowerCase().replace(/^\d{4}-\d{2}-\d{2}:\s*/, "").replace(/\s*\([^)]*\)[.\s]*$/, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
 // Appends "- YYYY-MM-DD: entry" under the section unless an equivalent entry exists anywhere. Returns { text, added }.
-export function addEntry(text, section, entry, date = new Date().toISOString().slice(0, 10)) {
+export function addEntry(text, section, entry, date = utcDay(Date.now())) {
   const title = SECTIONS[section];
   if (!title) throw new Error(`section must be one of ${Object.keys(SECTIONS).join(", ")}`);
   const line = entry.replace(/\s+/g, " ").trim();
@@ -106,6 +108,6 @@ export function collectMemoryFile(config, items) {
   if (!fs.existsSync(target)) return { added: 0, skipped: "no verifier memory file" };
   if (target === path.join(root, rel) && isTracked(root, rel)) return { added: 0, skipped: "the memory is tracked: it changes through a PR" };
   const { text, added } = collectProposals(fs.readFileSync(target, "utf8"), verifierProposals(items, config));
-  if (added.length) fs.writeFileSync(target, text);
+  if (added.length) atomicWrite(target, text);
   return { added: added.length };
 }

@@ -1,6 +1,7 @@
 // Delivery numbers for `apm-flow stats --json` (`delivery`): merged PRs, median cycle time, first-pass verifier rate and
 // reviewer findings per PR, for a window and the window before it. Pure: it takes the engine's run records and `merged`
 // events, reads no file and no GitHub. Definitions: workflow/spec/report.md, "Delivery metrics".
+import { utcDay as dayOf } from "../../shared/helpers.mjs";
 
 const DAY = 864e5;
 const ms = (iso) => (iso ? Date.parse(iso) : NaN);
@@ -10,7 +11,6 @@ const median = (xs) => {
   return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
 };
 const ratio = (a, b) => (b ? Number((a / b).toFixed(3)) : null);
-const dayOf = (t) => new Date(t).toISOString().slice(0, 10);
 
 // The PR's runs: matched by ref.pr, or by ref.issue for a run that has no PR yet (as askStats does).
 const runsOf = (runs, e) => runs.filter((r) => (e.pr != null && r.ref?.pr === e.pr) || (e.issue && r.ref?.issue === e.issue && r.ref?.pr == null));

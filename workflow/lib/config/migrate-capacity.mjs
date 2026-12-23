@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import YAML from "yaml";
 import { staleBranches } from "./stale-branches.mjs";
-import { atomicWrite } from "./store.mjs";
+import { atomicWrite } from "../atomic-write.mjs";
 
 const OLD = "maxImplementers";
 const OLD_KEY = "dispatch.maxImplementers";

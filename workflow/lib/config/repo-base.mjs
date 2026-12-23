@@ -3,6 +3,7 @@
 // git directory every linked worktree shares, so an implementer's `git fetch . HEAD:refs/remotes/origin/main` could
 // move one and make its own branch the trusted config. The state directory is not writable from a worktree.
 import { execFileSync } from "node:child_process";
+import { firstLine, shortSha } from "../../../shared/helpers.mjs";
 import { stateOf } from "../engine/state/index.mjs";
 import { makeGh } from "../github.mjs";
 import { repoSlug, stateDir } from "../state.mjs";
@@ -40,8 +41,8 @@ export function refreshRepoBase(root, dirOrState = stateDir(root), { gh = repoSl
     writeRepoBase(dirOrState, { branch, sha });
     return { branch, sha };
   } catch (e) {
-    return { error: String(e?.stderr || e?.message || e).trim().split("\n")[0] };
+    return { error: firstLine(e?.stderr || e?.message || e) };
   }
 }
 
-export const describeRefresh = (r) => (r.error ? `warning: the default branch could not be recorded (${r.error}); the engine keeps the previous record` : `recorded origin/${r.branch}@${r.sha.slice(0, 12)} as the base of the repository config`);
+export const describeRefresh = (r) => (r.error ? `warning: the default branch could not be recorded (${r.error}); the engine keeps the previous record` : `recorded origin/${r.branch}@${shortSha(r.sha, 12)} as the base of the repository config`);

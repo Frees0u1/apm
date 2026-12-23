@@ -10,6 +10,7 @@
 //   appendLine(name, record)  readLines(name) -> [record]   (an append-only line file that prune does not touch)
 //   eventDays() -> ["YYYY-MM-DD"] (days that hold events)   prune({ first, ms }) -> counts (optional: events and logs older than day `first`)
 // Spaces: "runs", "signals", "decisions", the keyed documents (KEYED) and the single documents (SINGLE, key null).
+import { utcDay } from "../../../../shared/helpers.mjs";
 import { ACTIVE_STATES, OWNING_STATES, TERMINAL_STATES } from "../runs.mjs";
 import { SIGNAL_KINDS, validKey } from "../signals.mjs";
 import { fileKey } from "../store.mjs";
@@ -43,11 +44,11 @@ const pendingQuotaCheck = (r) =>
 export const indexed = (r) => !TERMINAL_STATES.includes(r.state) || !r.routed || Boolean(r.wait) || pendingQuotaCheck(r);
 export const runDay = (r) => {
   const t = Date.parse(r?.times?.admitted ?? "");
-  return Number.isFinite(t) ? new Date(t).toISOString().slice(0, 10) : null;
+  return Number.isFinite(t) ? utcDay(t) : null;
 };
 const updatedDay = (r) => {
   const t = Date.parse(r?.times?.updated ?? "");
-  return Number.isFinite(t) ? new Date(t).toISOString().slice(0, 10) : null;
+  return Number.isFinite(t) ? utcDay(t) : null;
 };
 export const packable = (r, bound, firstRecent) => {
   if (!r?.run || indexed(r) || bound.has(r.run)) return false;
@@ -67,7 +68,7 @@ const TERMINAL_DECISIONS = ["applied", "superseded", "dismissed"];
 // The UTC day a closed decision was last touched: the newest of its closing times, else when it was opened.
 const closedDay = (d) => {
   const t = Math.max(...[d.at, d.closedAt, d.answer?.at, d.answer?.applied?.at, d.dismissed?.at].map((x) => Date.parse(x ?? "")).filter(Number.isFinite));
-  return Number.isFinite(t) ? new Date(t).toISOString().slice(0, 10) : null;
+  return Number.isFinite(t) ? utcDay(t) : null;
 };
 export const byAdmitted = (a, b) => String(a.times?.admitted).localeCompare(String(b.times?.admitted)) || a.run.localeCompare(b.run);
 
@@ -130,7 +131,7 @@ export function buildState(p, { store = null, now = () => Date.now() } = {}) {
   const loadRecent = () => {
     const ms = recentMs();
     if (p.runsFrom) return p.runsFrom(ms, { archives: false });
-    const first = new Date(ms).toISOString().slice(0, 10);
+    const first = utcDay(ms);
     return p.all("runs").filter((r) => indexed(r) || (runDay(r) ?? "") >= first);
   };
   const cached = () => {
@@ -146,12 +147,12 @@ export function buildState(p, { store = null, now = () => Date.now() } = {}) {
     if (scopes && !uncached) {
       const all = cached();
       if (since == null) return all;
-      const first = new Date(toMs(since)).toISOString().slice(0, 10);
+      const first = utcDay(toMs(since));
       return all.filter((r) => indexed(r) || (runDay(r) ?? "") >= first);
     }
     if (since == null) return p.all("runs");
     if (p.runsFrom) return p.runsFrom(toMs(since));
-    const first = new Date(toMs(since)).toISOString().slice(0, 10);
+    const first = utcDay(toMs(since));
     return p.all("runs").filter((r) => indexed(r) || (runDay(r) ?? "") >= first);
   };
   const runs = {
@@ -291,7 +292,7 @@ export function buildState(p, { store = null, now = () => Date.now() } = {}) {
 
   // Packs ended, routed, unbound runs older than RECENT_DAYS UTC days into one archive file per day (files backend).
   const pack = ({ at = now() } = {}) => {
-    const firstRecent = new Date(toMs(at) - (RECENT_DAYS - 1) * 86400000).toISOString().slice(0, 10);
+    const firstRecent = utcDay(toMs(at) - (RECENT_DAYS - 1) * 86400000);
     const bound = boundRunIds(p);
     const packed = p.pack?.({ bound, firstRecent }) ?? 0;
     if (packed) cache = null;
@@ -301,7 +302,7 @@ export function buildState(p, { store = null, now = () => Date.now() } = {}) {
   // Removes what is older than `keepDays` UTC days (today counts as one): event days, run records, closed decisions and
   // logs. Never an indexed run (live or not yet routed) and never an open or answered decision. `day` is the first day kept.
   const prune = ({ keepDays, at = now() }) => {
-    const first = new Date(toMs(at) - (keepDays - 1) * 86400000).toISOString().slice(0, 10);
+    const first = utcDay(toMs(at) - (keepDays - 1) * 86400000);
     const removed = { first, runs: 0, decisions: 0, events: 0, logs: 0 };
     const boundRuns = boundRunIds(p);
     removed.runs += p.pruneArchives?.({ first, bound: boundRuns }) ?? 0;
@@ -336,7 +337,7 @@ export function buildState(p, { store = null, now = () => Date.now() } = {}) {
       ...p.all("runs").map(runDay),
       ...p.all("decisions").map((d) => String(d.at).slice(0, 10)),
     ].filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d ?? "")).sort();
-    return { from: days[0] ?? null, to: new Date(now()).toISOString().slice(0, 10) };
+    return { from: days[0] ?? null, to: utcDay(now()) };
   };
 
   const single = (name) => docOf(p, guard, name);
