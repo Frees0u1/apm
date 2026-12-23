@@ -2,9 +2,11 @@
 // network here; the script itself is run by hand (docs/development.md "Tab open benchmark").
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { Missing, openSession } from "../scripts/bench-tabs/harness.ts";
 import { median, renderFirst, renderHeader, renderNotes, renderTable, summarize } from "../scripts/bench-tabs/format.mjs";
 import { resolveBenchIdentity } from "../scripts/bench-tabs/identity.mjs";
 import { FIRST_CONTENT, NOT_TIMED, SHELL, TAB_NAMES, TABS } from "../scripts/bench-tabs/reads.mjs";
@@ -114,6 +116,53 @@ test("read list: each client file exists and names the RPC or subscription it ci
     }
   }
   for (const n of NOT_TIMED) assert.match(read(n.file), new RegExp(`\\b${n.name}\\b`), `${n.name} is named in ${n.file}`);
+});
+
+// A ref that lacks a method of a server object, or an export of a module, gives n/a for that read, not a failed run.
+// The roots are stub modules in a temporary directory: nothing is spawned and no port is opened.
+const stubRoot = (files) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bench-tabs-"));
+  fs.writeFileSync(path.join(dir, "package.json"), '{"type":"module"}');
+  const all = {
+    "server/config.ts": "export const useStore = () => {}; export const readSettings = async () => ({});",
+    "shared/contracts.ts": "export const settingsSchema = { parse: (x) => x };",
+    "server/gh.ts": "", "server/board.ts": "", "server/stats.ts": "export const createStats = () => ({});",
+    "server/docs.ts": "export const createDocs = () => ({});",
+    "server/apm.ts": "export const createApm = () => ({});",
+    "server/apm-worker.ts": "export const createApmWorker = () => ({});",
+    "server/line.ts": "export const createLineReader = () => ({}); export const fsLineDeps = () => ({});",
+    "server/engine-host.ts": "", "server/logic.ts": "", "server/workflow.ts": "",
+    ...files,
+  };
+  for (const [file, text] of Object.entries(all)) {
+    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    fs.writeFileSync(path.join(dir, file), text);
+  }
+  return dir;
+};
+
+test("openSession: every read of a ref without its method or export rejects with Missing", async () => {
+  const dir = stubRoot({});
+  try {
+    const s = await openSession({ root: dir, cli: "none", repo: "o/r", checkout: dir });
+    const names = Object.keys(s.readsOf);
+    assert.ok(names.includes("supervisorSummary") && names.includes("docsList"));
+    for (const name of names) await assert.rejects(s.readsOf[name](), Missing, `${name} is n/a`);
+    s.stop();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("openSession: one missing method makes only its own read n/a", async () => {
+  const dir = stubRoot({ "server/apm.ts": "export const createApm = () => ({ mergeQueue: async () => 1 });" });
+  try {
+    const s = await openSession({ root: dir, cli: "none", repo: "o/r", checkout: dir });
+    await s.readsOf.mergeQueueGet();
+    await assert.rejects(s.readsOf.attentionPage(), Missing);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 const WRAP = "/kit/workflow/identity/bin";

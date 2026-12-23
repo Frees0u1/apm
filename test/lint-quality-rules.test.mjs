@@ -18,7 +18,7 @@ const hits = async (code, file, ruleId) => {
 test("no new rule of this file is recorded in eslint-suppressions.json except the function-size rules", () => {
   const recorded = JSON.parse(fs.readFileSync(path.join(repo, "eslint-suppressions.json"), "utf8"));
   const rules = new Set(Object.values(recorded).flatMap((r) => Object.keys(r)));
-  for (const rule of ["apm/temp-dir-cleanup", "apm/timer-needs-handle", "apm/effect-needs-cleanup", "no-else-return", "no-lonely-if", "max-nested-callbacks"]) {
+  for (const rule of ["apm/temp-dir-cleanup", "apm/timer-needs-handle", "apm/effect-needs-cleanup", "apm/effect-needs-deps", "no-else-return", "no-lonely-if", "max-nested-callbacks", "apm/no-fallback-catch"]) {
     assert.equal(rules.has(rule), false, rule);
   }
 });
@@ -68,6 +68,64 @@ test("effect-needs-cleanup: an effect that starts a timer, listener or controlle
   for (const [name, code] of Object.entries(ok)) assert.deepEqual(await hits(code, file, rule), [], name);
 });
 
+test("effect-needs-deps: an effect with no dependency array fails, except inside useLatest", async () => {
+  const rule = "apm/effect-needs-deps";
+  const file = "client/Agents.tsx";
+  const head = 'import { useEffect, useLayoutEffect, useRef } from "react";\n';
+  const bad = {
+    useEffect: `${head}export function A() {\n  useEffect(() => { document.title = "x"; });\n  return null;\n}\n`,
+    useLayoutEffect: `${head}export function A() {\n  useLayoutEffect(() => { document.title = "x"; });\n  return null;\n}\n`,
+    "member call": `import * as React from "react";\nexport function A() {\n  React.useEffect(() => { document.title = "x"; });\n  return null;\n}\n`,
+    "literal undefined": `${head}export function A() {\n  useEffect(() => { document.title = "x"; }, undefined);\n  return null;\n}\n`,
+    "another hook": `${head}export function useOther(v: number) {\n  const r = useRef(v);\n  useLayoutEffect(() => { r.current = v; });\n  return r;\n}\n`,
+  };
+  for (const [name, code] of Object.entries(bad)) assert.equal((await hits(code, file, rule)).length, 1, name);
+
+  const ok = {
+    "dependency array": `${head}export function A() {\n  useEffect(() => { document.title = "x"; }, []);\n  return null;\n}\n`,
+    "layout effect with deps": `${head}export function A(p: { v: number }) {\n  useLayoutEffect(() => { document.title = String(p.v); }, [p.v]);\n  return null;\n}\n`,
+    useLatest: `${head}export function useLatest<T>(value: T) {\n  const ref = useRef(value);\n  useLayoutEffect(() => { ref.current = value; });\n  return ref;\n}\n`,
+  };
+  for (const [name, code] of Object.entries(ok)) assert.deepEqual(await hits(code, file, rule), [], name);
+  assert.deepEqual(await hits(bad.useEffect, "server/x.mjs", rule), [], "only client code is in scope");
+});
+
+test("no-fallback-catch: a .catch that only returns null, undefined, [] or {} fails in runtime code", async () => {
+  const rule = "apm/no-fallback-catch";
+  const file = "server/x.mjs";
+  const bad = [
+    "p.catch(() => null)",
+    "p.catch(() => undefined)",
+    "p.catch(() => void 0)",
+    "p.catch(() => [])",
+    "p.catch(() => ({}))",
+    "p.catch((e) => null)",
+    "p.catch(() => { return null; })",
+    "p.catch(function () { return []; })",
+    "p.catch(() => { return; })",
+    "p.catch(function () { return; })",
+  ];
+  for (const call of bad) assert.equal((await hits(`export const r = ${call};\n`, file, rule)).length, 1, call);
+  // Type assertions only change the type: the fallback is still silent. A TypeScript file must exist for the project service.
+  for (const call of ["p.catch(() => [] as string[])", "p.catch(() => ({}) as Record<string, string>)", "p.catch(() => null as string | null)", "p.catch(() => null satisfies string | null)", "p.catch(() => <string[]>[])"]) {
+    assert.equal((await hits(`export const r = ${call};\n`, "server/gh.ts", rule)).length, 1, call);
+  }
+
+  const ok = [
+    'p.catch((e) => { ignore("why", e); return null; })',
+    "p.catch(handler)",
+    "p.catch((e) => { log(e); return null; })",
+    "p.catch((e) => rethrow(e))",
+    "p.catch((e) => void log(e))",
+    "p.catch(() => false)",
+    "p.catch(() => null, extra)",
+  ];
+  for (const call of ok) assert.deepEqual(await hits(`export const r = ${call};\n`, file, rule), [], call);
+  for (const out of ["test/x.mjs", "scripts/x.mjs"]) {
+    assert.deepEqual(await hits("export const r = p.catch(() => null);\n", out, rule), [], `${out} is out of scope`);
+  }
+});
+
 test("flat control flow: no else after return, no lonely if", async () => {
   const elseReturn = "export const f = (a) => {\n  if (a) {\n    return 1;\n  } else {\n    return 2;\n  }\n};\n";
   assert.equal((await hits(elseReturn, "workflow/lib/x.mjs", "no-else-return")).length, 1);
@@ -87,4 +145,61 @@ test("function size: depth over 4, nested ternary and more than 5 parameters fai
   for (const rule of ["max-depth", "no-nested-ternary", "max-params"]) {
     assert.deepEqual(await hits(deep + ternary.replace("f =", "g =") + params.replace("f =", "h ="), "test/x.mjs", rule), [], `${rule} in test/`);
   }
+});
+
+test("no-inline-first-line: split on one newline then index 0 or at(0) fails; a two-argument split and a file in test/ pass", async () => {
+  const rule = "apm/no-inline-first-line";
+  assert.equal((await hits('export const f = (s) => s.trim().split("\\n")[0];\n', "workflow/lib/x.mjs", rule)).length, 1);
+  assert.equal((await hits('export const f = (s) => String(s ?? "").split("\\n").at(0);\n', "server/apm.ts", rule)).length, 1);
+  assert.equal((await hits("export const f = (s) => s.split(/\\r?\\n/)[0];\n", "workflow/lib/x.mjs", rule)).length, 1, "regex \\r?\\n");
+  assert.equal((await hits("export const f = (s) => s.split(/\\n/)[0];\n", "workflow/lib/x.mjs", rule)).length, 1, "regex \\n");
+  assert.deepEqual(await hits("export const f = (s) => s.split(/\\s+/)[0];\n", "workflow/lib/x.mjs", rule), [], "another regex");
+  assert.deepEqual(await hits('export const f = (s) => s.split("\\n", 1)[0];\n', "workflow/lib/x.mjs", rule), [], "marker line form");
+  assert.deepEqual(await hits('export const f = (s) => s.split("\\n")[1];\n', "workflow/lib/x.mjs", rule), [], "second line");
+  assert.deepEqual(await hits('export const f = (s) => s.split(",")[0];\n', "workflow/lib/x.mjs", rule), [], "another separator");
+  assert.deepEqual(await hits('export const f = (s) => s.split("\\n")[0];\n', "test/x.mjs", rule), [], "test/ is out of scope");
+  assert.deepEqual(await hits('export const f = (s) => s.split("\\n")[0];\n', "shared/helpers.mjs", rule), [], "the helper itself");
+});
+
+test("no-inline-short-sha: slice(0, 7|12) of a commit-named value fails; a digest, an array and other lengths pass", async () => {
+  const rule = "apm/no-inline-short-sha";
+  for (const code of [
+    "export const f = (sha) => sha.slice(0, 7);",
+    "export const f = (pr) => pr.headRefOid.slice(0, 12);",
+    'export const f = (c) => String(c.commit ?? "").slice(0, 7);',
+    'export const f = (c) => (c.headSha || "").slice(0, 7);',
+    "export const f = (c) => c?.revision?.slice(0, 7);",
+    "export const f = (pr) => (pr && pr.headRefOid).slice(0, 7);",
+    "export const f = (o, pr) => (o || pr.head).slice(0, 7);",
+    "export const f = (c) => c.commit_sha.slice(0, 12);",
+  ]) {
+    assert.equal((await hits(`${code}\n`, "workflow/lib/engine/x.mjs", rule)).length, 1, code);
+  }
+  for (const code of [
+    'export const f = (h) => h.update("x").digest("hex").slice(0, 12);',
+    "export const f = (items) => items.slice(0, 7);",
+    "export const f = (runId) => runId.slice(0, 12);",
+    "export const f = (sha) => sha.slice(0, 8);",
+    "export const f = (sha) => sha.slice(1, 7);",
+    "export const f = (commits) => commits.slice(0, 7);",
+    "export const f = (revisions) => revisions.slice(0, 12);",
+    "export const f = (heads) => heads.slice(0, 7);",
+    "export const f = (headers) => headers.slice(0, 7);",
+    "export const f = (repoId) => repoId.slice(0, 12);",
+    "export const f = (shared) => shared.slice(0, 7);",
+    "export const f = (sha256) => sha256.slice(0, 12);",
+  ]) {
+    assert.deepEqual(await hits(`${code}\n`, "workflow/lib/engine/x.mjs", rule), [], code);
+  }
+  assert.equal((await hits("export const f = (pr: { head: string }) => (pr.head as string).slice(0, 7);\n", "server/apm.ts", rule)).length, 1, "as cast");
+  assert.deepEqual(await hits("export const f = (sha) => sha.slice(0, 7);\n", "test/x.mjs", rule), [], "test/ is out of scope");
+});
+
+test("no-inline-utc-day: toISOString().slice(0, 10) fails; other slices pass", async () => {
+  const rule = "apm/no-inline-utc-day";
+  assert.equal((await hits("export const f = (d) => d.toISOString().slice(0, 10);\n", "shared/x.mjs", rule)).length, 1);
+  assert.equal((await hits("export const f = (t) => new Date(t).toISOString().slice(0, 10);\n", "client/format.ts", rule)).length, 1);
+  assert.deepEqual(await hits("export const f = (d) => d.toISOString().slice(0, 16);\n", "shared/x.mjs", rule), [], "minute precision");
+  assert.deepEqual(await hits("export const f = (d) => d.toISOString();\n", "shared/x.mjs", rule), []);
+  assert.deepEqual(await hits("export const f = (s) => s.slice(0, 10);\n", "shared/x.mjs", rule), [], "not an ISO string");
 });

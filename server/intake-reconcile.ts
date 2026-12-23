@@ -78,7 +78,7 @@ export function createIntakeReconcile(ctx: IntakeContext, agent: IntakeAgent, fi
           if (meta.filing) {
             // The server stopped mid-confirm: check whether GitHub created it, otherwise return to preview.
             void hold(meta.id, guarded(h, meta, async () => {
-              const existing = await findFiled(meta).catch(() => null);
+              const existing = await findFiled(meta).catch((e) => { ignore("filed-issue lookup failed; the request returns to preview", e); return null; });
               if (existing && meta.draft) return file(h, meta, meta.draft, meta.draftTurnId ?? null);
               meta.filing = false;
               await save(h, meta);
@@ -89,7 +89,7 @@ export function createIntakeReconcile(ctx: IntakeContext, agent: IntakeAgent, fi
           if (meta.draft && !meta.drafting) {
             // Waiting in preview; if a follow-up turn finished while the server was down, update the draft (never auto-file).
             if (agent.status === "idle") {
-              const turn = await readTurn(h, null).catch(() => null);
+              const turn = await readTurn(h, null).catch((e) => { ignore("turn unreadable after a restart; the draft stays as it is", e); return null; });
               if (turn?.turnId && turn.turnId !== meta.draftTurnId) void hold(meta.id, guarded(h, meta, () => settle(h, meta, turn)));
             }
             continue;
@@ -102,7 +102,7 @@ export function createIntakeReconcile(ctx: IntakeContext, agent: IntakeAgent, fi
         } else if (!meta.closed && agent.status === "idle") {
           // A change turn that ended while the server was down. shortcut: its outcome is not kept after a restart, so
           // it is taken as completed; a cancelled turn rarely holds a whole answer, and parseAnswer refuses partial JSON.
-          const turn = await readTurn(h, null).catch(() => null);
+          const turn = await readTurn(h, null).catch((e) => { ignore("turn unreadable after a restart; no change turn is applied", e); return null; });
           if (turn?.turnId && turn.turnId !== meta.appliedTurnId) void hold(meta.id, () => apply(h, meta, turn.turnId, { kind: "completed" }));
         }
       }

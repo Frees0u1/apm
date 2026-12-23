@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { discoverRepos, formatRepos, readRegistry, registerRepo, registryPath, scanRepos, tryRegisterRepo, writeRegistry } from "../workflow/lib/repos.mjs";
+import { discoverRepos, formatRepos, readRegistry, registerRepo, registryPath, scanRepos, tryRegisterRepo, withRegistryLock, writeRegistry } from "../workflow/lib/repos.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
 
 const CLI = path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs");
@@ -342,6 +342,124 @@ test("repos: concurrent registerRepo calls preserve all entries under the regist
       reg.repos.map((r) => r.slug),
       ["Acme/ConcA", "Acme/ConcB"],
     );
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("repos: registry lock keeps 0o600 mode and treats fresh legacy PID-only lock as busy", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "apm-repos-pid-"));
+  const target = path.join(tmp, "cfg", "repositories.json");
+  const lock = `${target}.lock`;
+  try {
+    fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(lock, `${process.pid}\n`, { mode: 0o600 });
+    assert.throws(() => withRegistryLock(target, () => "ran", { timeoutMs: 20, waitMs: 5 }), /timed out waiting for registry lock/);
+    assert.equal(fs.readFileSync(lock, "utf8"), `${process.pid}\n`);
+
+    const old = new Date(Date.now() - 60_000);
+    fs.utimesSync(lock, old, old);
+    const mode = withRegistryLock(target, () => fs.statSync(lock).mode & 0o777);
+    assert.equal(mode, 0o600);
+    assert.deepEqual(fs.readdirSync(path.dirname(target)), []);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("repos: two concurrent reclaims of a stale registry lock produce one holder", async () => {
+  const { spawn } = await import("node:child_process");
+  const { sleepSync } = await import("../workflow/lib/mutex.mjs");
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "apm-repos-race-"));
+  const target = path.join(tmp, "cfg", "repositories.json");
+  const lock = `${target}.lock`;
+  const go = path.join(tmp, "go");
+  try {
+    fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(lock, "99999\n", { mode: 0o600 });
+    const old = new Date(Date.now() - 60_000);
+    fs.utimesSync(lock, old, old);
+    const reposUrl = new URL("../workflow/lib/repos.mjs", import.meta.url).href;
+    const mutexUrl = new URL("../workflow/lib/mutex.mjs", import.meta.url).href;
+    const worker = () =>
+      new Promise((resolve, reject) => {
+        const code = `
+          import fs from "node:fs";
+          const { withRegistryLock } = await import(${JSON.stringify(reposUrl)});
+          const { sleepSync } = await import(${JSON.stringify(mutexUrl)});
+          while (!fs.existsSync(${JSON.stringify(go)})) sleepSync(1);
+          try {
+            withRegistryLock(${JSON.stringify(target)}, () => { sleepSync(1000); }, { timeoutMs: 0, staleMs: 5000 });
+            process.stdout.write("won");
+          } catch (e) {
+            if (/timed out waiting for registry lock/.test(e.message)) process.stdout.write("busy");
+            else throw e;
+          }
+        `;
+        const p = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: ["ignore", "pipe", "pipe"] });
+        let out = "";
+        let err = "";
+        p.stdout.on("data", (d) => (out += d));
+        p.stderr.on("data", (d) => (err += d));
+        p.on("exit", (c) => (c === 0 ? resolve(out) : reject(new Error(err || `exit ${c}`))));
+      });
+    const p1 = worker();
+    const p2 = worker();
+    sleepSync(50);
+    fs.writeFileSync(go, "go");
+    const results = await Promise.all([p1, p2]);
+    assert.deepEqual(results.sort(), ["busy", "won"]);
+    assert.deepEqual(fs.readdirSync(path.dirname(target)), []);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("repos: a registry lock holder outliving staleMs does not delete the new holder's lock on release", async () => {
+  const { spawn } = await import("node:child_process");
+  const { sleepSync } = await import("../workflow/lib/mutex.mjs");
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "apm-repos-outlive-"));
+  const target = path.join(tmp, "cfg", "repositories.json");
+  const lock = `${target}.lock`;
+  const bAcquired = path.join(tmp, "b-acquired");
+  const aReleased = path.join(tmp, "a-released");
+  const reposUrl = new URL("../workflow/lib/repos.mjs", import.meta.url).href;
+  const mutexUrl = new URL("../workflow/lib/mutex.mjs", import.meta.url).href;
+  try {
+    const childDone = new Promise((resolve, reject) => {
+      const code = `
+        import fs from "node:fs";
+        const { withRegistryLock } = await import(${JSON.stringify(reposUrl)});
+        const { sleepSync } = await import(${JSON.stringify(mutexUrl)});
+        const lock = ${JSON.stringify(lock)};
+        while (!fs.existsSync(lock)) sleepSync(5);
+        sleepSync(80);
+        withRegistryLock(${JSON.stringify(target)}, () => {
+          const mine = fs.readFileSync(lock, "utf8");
+          fs.writeFileSync(${JSON.stringify(bAcquired)}, mine);
+          while (!fs.existsSync(${JSON.stringify(aReleased)})) sleepSync(5);
+          const stillThere = fs.existsSync(lock) ? fs.readFileSync(lock, "utf8") : null;
+          if (stillThere !== mine) {
+            process.stderr.write("lock was deleted or changed by old holder: " + JSON.stringify(stillThere));
+            process.exit(2);
+          }
+        }, { timeoutMs: 0, staleMs: 50 });
+      `;
+      const p = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: ["ignore", "ignore", "pipe"] });
+      let err = "";
+      p.stderr.on("data", (d) => (err += d));
+      p.on("exit", (c) => (c === 0 ? resolve() : reject(new Error(err || `exit ${c}`))));
+    });
+    withRegistryLock(target, () => {
+      const deadline = Date.now() + 5000;
+      while (!fs.existsSync(bAcquired)) {
+        if (Date.now() > deadline) throw new Error("timed out waiting for second holder to reclaim stale lock");
+        sleepSync(5);
+      }
+    }, { timeoutMs: 0, staleMs: 50 });
+    fs.writeFileSync(aReleased, "done");
+    await childDone;
+    assert.deepEqual(fs.readdirSync(path.dirname(target)), []);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

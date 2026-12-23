@@ -5,10 +5,11 @@
 // they stay on screen while a section loads, fails and retries. The request lifecycle runs in
 // client/runsSections.ts, so node tests can drive its orderings; this hook only wires it to React.
 import { useRpc } from "@getpaseo/plugin/client";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { attentionPage, filterRuns, runGet, runsPage, type AttentionPage, type RunDetail, type RunFilter, type RunRow, type RunsPage } from "../shared/contracts";
 import { msg } from "./kit";
 import { createRunsTracker, type SectionsSnap } from "./runsSections.ts";
+import { useLatest } from "./useLatest";
 
 type Feed = { runs: RunRow[]; runsMore: number; runsCursor: string | null; error: string | null };
 
@@ -26,9 +27,8 @@ export function useRunsPaging(repo: string, feed: Feed | null, filter: RunFilter
   // The tracker outlives renders, so it reads the newest RPC callers through this ref instead of the ones from its first render.
   // A plain holder object, so handing it to the tracker's factory is not a ref read during render.
   const [rpc] = useState(() => ({ page, attentionCall, get }));
-  useLayoutEffect(() => { rpc.page = page; rpc.attentionCall = attentionCall; rpc.get = get; });
-  const consume = useRef(onConsume);
-  useLayoutEffect(() => { consume.current = onConsume; });
+  useLayoutEffect(() => { rpc.page = page; rpc.attentionCall = attentionCall; rpc.get = get; }, [rpc, page, attentionCall, get]);
+  const consume = useLatest(onConsume);
   const live = feed?.runs ?? null;
   const liveIds = useMemo(() => new Set((live ?? []).map((r) => r.run)), [live]);
   const base = useMemo(() => (live ? filterRuns(live, "attention").map((r) => r.run).sort().join(",") : ""), [live]);
@@ -45,7 +45,9 @@ export function useRunsPaging(repo: string, feed: Feed | null, filter: RunFilter
     setSnap,
     msg,
   ));
-  useEffect(() => { tracker.select(repo, filter, base, liveIds); });
+  // `snap` is a dependency too: the tracker drops a section whose answer arrived under an old key (`dropAttention`,
+  // `dropHistory`) and pushes, and the next select reads it again under the current key. Select is idempotent.
+  useEffect(() => { tracker.select(repo, filter, base, liveIds); }, [tracker, repo, filter, base, liveIds, snap]);
   useEffect(() => () => { tracker.dispose(); }, [tracker]);
 
   // Every row the sheet can open: the live rows and both sections' rows. A run outside them is read with runGet.
@@ -70,10 +72,12 @@ export function useRunsPaging(repo: string, feed: Feed | null, filter: RunFilter
       return;
     }
     tracker.deepLink(repo, run, nonce, onRow, settle);
-  }, [tracker, repo, onRow, run, nonce, listed, wanted]);
+  }, [tracker, repo, onRow, run, nonce, listed, wanted, consume]);
 
   // Retry the visible section: drop its rows so the next select reads them again.
-  const retry = () => { tracker.retry(); };
+  // The reference stays the same until the view changes, so a consumer registers it once. It selects again itself:
+  // dropping the rows alone renders nothing, and the select effect no longer runs on every render.
+  const retry = useCallback(() => { tracker.retry(); tracker.select(repo, filter, base, liveIds); }, [tracker, repo, filter, base, liveIds]);
   const attention = snap.attention;
   const history = snap.history;
   return {

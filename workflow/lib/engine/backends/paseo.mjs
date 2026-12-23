@@ -18,10 +18,11 @@ import fs from "node:fs";
 import os from "node:os";
 import { connectPaseo } from "../../../../server/paseo-connect.mjs";
 import { acceptsOutputSchema, BYPASS_MODES, hasObservableSkills, paseoModeAlias, PROVIDER_IDS, providerFor } from "../../providers/index.mjs";
+import { realPath } from "../../paths.mjs";
 import { toPaseo } from "../models.mjs";
 import { isTransportError } from "../../../../shared/transport.mjs";
+import { firstLine } from "../../../../shared/helpers.mjs";
 import { ignore } from "../../../../shared/ignore.mjs";
-import path from "node:path";
 
 export const PASEO_KIND = "paseo";
 export const MANUAL_USAGE_REFRESH_MS = 15 * 60_000;
@@ -45,14 +46,7 @@ export function markAgentTitle(title, tag = ARCHIVED_TAG) {
 
 // Whether two folders are the same one (real paths: macOS spells /var and /private/var both).
 function sameFolder(a, b) {
-  const real = (p) => {
-    try {
-      return fs.realpathSync.native(p);
-    } catch {
-      return path.resolve(p);
-    }
-  };
-  return real(a) === real(b);
+  return realPath(a) === realPath(b);
 }
 
 const agentRank =(a) => (a.archived ? 2 : a.status === "running" || a.status === "initializing" || a.pendingPermissions > 0 ? 0 : 1);
@@ -343,8 +337,8 @@ export function paseoBackend(initialApi, { client: initialClient = null, reconne
         return await read();
       } catch (e) {
         if (typeof reconnect !== "function" || !isTransportError(e) || tries >= RECONNECT_BACKOFF_MS.length) throw e;
-        log(`paseo: ${String(e?.message ?? e).split("\n")[0]}; reconnecting (try ${tries + 1} of ${RECONNECT_BACKOFF_MS.length})`);
-        await swap(seen, RECONNECT_BACKOFF_MS[tries]).catch((err) => log(`paseo: reconnect failed: ${String(err?.message ?? err).split("\n")[0]}`));
+        log(`paseo: ${firstLine(e)}; reconnecting (try ${tries + 1} of ${RECONNECT_BACKOFF_MS.length})`);
+        await swap(seen, RECONNECT_BACKOFF_MS[tries]).catch((err) => log(`paseo: reconnect failed: ${firstLine(err)}`));
       }
     }
   }
@@ -502,6 +496,139 @@ export function paseoBackend(initialApi, { client: initialClient = null, reconne
     throw new Error(`Paseo lists more than ${MAX_PAGES * PAGE} workspaces`);
   }
 
+  // The agent's create options; refuses a provider that would launch in a bypass permission mode.
+  async function buildOptions(spec) {
+    const model = await modelOf(spec.provider, spec.model);
+    const { modeId, defaultModeId } = await modeOf(spec.provider, spec.mode);
+    if (modeId && BYPASS_MODES.has(modeId)) {
+      throw new Error(`refusing to launch ${spec.provider} in bypass permission mode "${modeId}"`);
+    }
+    if (!modeId && defaultModeId && BYPASS_MODES.has(defaultModeId)) {
+      throw new Error(`refusing to launch ${spec.provider} with default bypass permission mode "${defaultModeId}"`);
+    }
+    const labels = { ...spec.labels, ...(spec.worktreeKey ? { "apm.worktree": spec.worktreeKey } : {}) };
+    return {
+      idempotencyKey: spec.idempotencyKey,
+      config: { provider: `${spec.provider}/${model}`, ...(modeId ? { modeId } : {}), ...(spec.preapproved?.length ? { toolPolicy: { preapproved: spec.preapproved } } : {}), ...(spec.thinking ? { thinkingOptionId: spec.thinking } : {}) },
+      prompt: spec.prompt,
+      ...(spec.attachments?.length ? { attachments: spec.attachments } : {}),
+      title: spec.title,
+      labels,
+      metadata: spec.metadata,
+      // Only a provider that enforces a schema gets one (Antigravity fails on one, the others ignore it).
+      ...(spec.outputSchema && acceptsOutputSchema(spec.provider) ? { outputSchema: spec.outputSchema } : {}),
+    };
+  }
+
+  // A role's own checkout (planner, reviewer, verifier) is attached to the repository's agents project as a workspace,
+  // so Paseo makes no project of its own for the directory. Without a daemon client this would silently bring the
+  // project per run back, so it refuses. Returns the workspace fields it changes ({} when it does not apply).
+  async function projectWorkspace(spec, { workspaceId }) {
+    if (workspaceId || spec.worktree || !spec.project) return {};
+    if (typeof ensureProject !== "function") throw new Error(`cannot attach the checkout to ${spec.project.name}: the backend has no daemon client`);
+    const preTargetDir = providerFor(spec.provider)?.requiresCanonicalCheckout ? fs.realpathSync.native(spec.cwd) : spec.cwd;
+    const projectId = await ensureProject(spec.project);
+    const ws = await api.workspaces.create({
+      source: { kind: "directory", path: preTargetDir, projectId },
+      ...(spec.idempotencyKey ? { idempotencyKey: `${spec.idempotencyKey}:workspace` } : {}),
+    });
+    const id = ws?.id ?? ws?.workspaceId ?? null;
+    if (!id) throw new Error(`Paseo made no workspace for the checkout in ${spec.project.name}`);
+    return { workspaceId: id, preTargetDir };
+  }
+
+  // The supervisor's own workspace: the repository root as a directory workspace of the project that already has it as
+  // its root (never one made here). Only a workspace made here is named: one Paseo already had on that folder (the
+  // maintainer's own) keeps its name.
+  async function supervisorWorkspace(spec, { workspaceId }) {
+    if (workspaceId || spec.worktree || spec.project || !spec.primaryProject || typeof api.workspaces?.create !== "function") return {};
+    // No Paseo project with that root (the repository was never opened in Paseo, or its project was removed): start
+    // the supervisor in the folder as before, with no workspace made here.
+    const projectId = await primaryProjectIdOf(spec.cwd).catch((e) => (log(`supervisor: no workspace made: ${e.message}`), null));
+    if (!projectId) return {};
+    // A list that cannot be read leaves the workspace unnamed.
+    const listed = await listAllWorkspaces().catch((e) => { ignore("workspace list unreadable; the workspace stays unnamed", e); return null; });
+    const before = new Set((listed ?? []).filter((w) => w.directory && sameFolder(w.directory, spec.cwd)).map((w) => w.id));
+    const ws = await api.workspaces.create({
+      source: { kind: "directory", path: spec.cwd, projectId },
+      ...(spec.idempotencyKey ? { idempotencyKey: `${spec.idempotencyKey}:workspace` } : {}),
+    });
+    const id = ws?.id ?? ws?.workspaceId ?? null;
+    if (!id) throw new Error("Paseo made no workspace for the supervisor");
+    return { workspaceId: id, titleable: Boolean(listed) && !before.has(id) };
+  }
+
+  // The repository's agents project holds the implementer's workspace; without a project in the spec (a backend
+  // call that names none) it falls back to the primary project, as before.
+  async function agentsProjectId(spec) {
+    if (!spec.project) return null;
+    if (typeof ensureProject !== "function") throw new Error(`cannot place the worktree in ${spec.project.name}: the backend has no daemon client`);
+    return ensureProject(spec.project);
+  }
+
+  // Make the worktree's workspace from `source`. The daemon may not accept a project for a new worktree (the agents
+  // project's root is no git repository): the worktree is then made without it, as before this placement, and the log says so.
+  async function createWorktreeWorkspace(spec, source, { agentsId, existing }) {
+    const key = spec.idempotencyKey ? `${spec.idempotencyKey}:workspace` : null;
+    try {
+      return await api.workspaces.create({ source, ...(key ? { idempotencyKey: key } : {}) });
+    } catch (e) {
+      if (!agentsId || existing) throw e;
+      log(`workspace for ${spec.worktreeKey ?? "the worktree"}: not made in the agents project (${e.message}); made without it`);
+      return api.workspaces.create({ source: workspaceSource(spec.worktree, spec.cwd), idempotencyKey: `${key ?? spec.run ?? spec.worktreeKey}:plain` });
+    }
+  }
+
+  // A new worktree must exist before the agent starts, so preConfine can write its deny list before the first turn.
+  // Paseo's workspace creation makes the worktree (branch-off / checkout-branch / checkout-pr); the agent is then
+  // started in that workspace, never with the worktree option that would create it in the same call.
+  async function worktreeWorkspace(spec, { preTargetDir }, existing) {
+    if (preTargetDir || !spec.worktree) return {};
+    if (typeof api.workspaces?.create !== "function") throw new Error("Paseo cannot create a workspace before the agent; refusing an unconfined first turn");
+    const agentsId = await agentsProjectId(spec);
+    const source = existing
+      ? { kind: "directory", path: existing.path, projectId: agentsId ?? (await primaryProjectIdOf(spec.cwd)) }
+      : { ...workspaceSource(spec.worktree, spec.cwd), ...(agentsId ? { projectId: agentsId } : {}) };
+    const ws = await createWorktreeWorkspace(spec, source, { agentsId, existing });
+    return worktreeFields(ws, existing);
+  }
+
+  // The workspace id and directory a created worktree workspace answers with.
+  async function worktreeFields(ws, existing) {
+    const workspaceId = ws?.id ?? ws?.workspaceId ?? null;
+    const dir = ws?.directory ?? (await ws?.refresh?.())?.workspaceDirectory ?? (existing ? existing.path : null);
+    if (!workspaceId || !dir) throw new Error("Paseo created no workspace directory for the new worktree");
+    return { workspaceId, preTargetDir: dir };
+  }
+
+  // The agents of a reused workspace that are archived or finished are tagged, so the list shows which is current.
+  async function retagEarlier(spec, reused) {
+    if (!reused || !client || typeof client.updateAgent !== "function") return;
+    for (const a of reused.earlier) {
+      if (spec.run && a.labels?.["apm.run"] === spec.run) continue;
+      if (a.archivedAt) await renameAgent(a.id, a.title ?? null, ARCHIVED_TAG);
+      else if (a.status === "idle" || a.status === "closed" || a.status === "error") await renameAgent(a.id, a.title ?? null, OUTDATED_TAG);
+    }
+  }
+
+  // The hash of the provider session id the handle (or its refreshed agent) names, or null.
+  function sessionKeyOf(handle, agent) {
+    const rawSessionId = handle.persistence?.sessionId ?? handle.runtimeInfo?.sessionId ?? agent?.persistence?.sessionId ?? agent?.runtimeInfo?.sessionId ?? null;
+    return rawSessionId ? createHash("sha256").update(rawSessionId).digest("hex") : null;
+  }
+
+  // The handle a created agent answers with, and its workspace named after the issue.
+  async function createResult(spec, handle, workspaceId, titleable) {
+    const refreshed = handle.cwd ? null : await handle.refresh?.().catch((e) => { ignore("handle refresh failed; the working directory stays unknown", e); return null; });
+    const cwd = handle.cwd ?? refreshed?.agent?.cwd ?? null;
+    const wsId = handle.workspaceId ?? workspaceId ?? null;
+    const sessionKey = sessionKeyOf(handle, refreshed?.agent);
+    // One workspace per issue, named after it (`APM/Supervisor` for the supervisor). Set on every create, so a renamed issue
+    // renames its workspace; a failure only costs the name.
+    if (wsId && spec.workspaceTitle && titleable) await api.workspaces.ref(wsId).setTitle(spec.workspaceTitle).catch((e) => log(`workspace ${wsId}: could not set its title: ${e.message}`));
+    return { kind: PASEO_KIND, agentId: handle.id, workspaceId: wsId, cwd, ...(sessionKey ? { sessionKey } : {}) };
+  }
+
   return {
     kind: PASEO_KIND,
     async sessionModeId(target, mode) {
@@ -512,125 +639,31 @@ export function paseoBackend(initialApi, { client: initialClient = null, reconne
     async setMode(handle, modeId) {
       if (!client || typeof client.setAgentMode !== "function" || !handle?.agentId || !modeId) return null;
       await client.setAgentMode(handle.agentId, modeId);
-      const r = await api.agents.ref(handle.agentId).refresh().catch(() => null);
+      const r = await api.agents.ref(handle.agentId).refresh().catch((e) => { ignore("agent refresh failed; no view is returned", e); return null; });
       return r?.agent ? view(r.agent) : null;
     },
     async create(spec) {
-      const model = await modelOf(spec.provider, spec.model);
-      const { modeId, defaultModeId } = await modeOf(spec.provider, spec.mode);
-      if (modeId && BYPASS_MODES.has(modeId)) {
-        throw new Error(`refusing to launch ${spec.provider} in bypass permission mode "${modeId}"`);
-      }
-      if (!modeId && defaultModeId && BYPASS_MODES.has(defaultModeId)) {
-        throw new Error(`refusing to launch ${spec.provider} with default bypass permission mode "${defaultModeId}"`);
-      }
-      const labels = { ...spec.labels, ...(spec.worktreeKey ? { "apm.worktree": spec.worktreeKey } : {}) };
-      const options = {
-        idempotencyKey: spec.idempotencyKey,
-        config: { provider: `${spec.provider}/${model}`, ...(modeId ? { modeId } : {}), ...(spec.preapproved?.length ? { toolPolicy: { preapproved: spec.preapproved } } : {}), ...(spec.thinking ? { thinkingOptionId: spec.thinking } : {}) },
-        prompt: spec.prompt,
-        ...(spec.attachments?.length ? { attachments: spec.attachments } : {}),
-        title: spec.title,
-        labels,
-        metadata: spec.metadata,
-        // Only a provider that enforces a schema gets one (Antigravity fails on one, the others ignore it).
-        ...(spec.outputSchema && acceptsOutputSchema(spec.provider) ? { outputSchema: spec.outputSchema } : {}),
-      };
+      const options = await buildOptions(spec);
       // An existing worktree (one that already holds the branch): a labelled live workspace is reused only when it is that
       // same folder; no checkout is requested, the folder is opened as a workspace of the repository's agents project.
       const existing = spec.worktree?.mode === "existing" ? spec.worktree : null;
       let reused = await reusableWorkspace(spec.labels?.["apm.repo"], spec.worktreeKey);
       if (existing && reused && !sameFolder(reused.workspaceDirectory, existing.path)) reused = null;
-      let workspaceId = reused?.workspaceId ?? null;
-      let preTargetDir = reused?.workspaceDirectory ?? (!spec.worktree ? spec.cwd : null);
-      // A new worktree must exist before the agent starts, so preConfine can write its deny list before the first turn.
-      // Paseo's workspace creation makes the worktree (branch-off / checkout-branch / checkout-pr); the agent is then
-      // started in that workspace, never with the worktree option that would create it in the same call.
-      // A role's own checkout (planner, reviewer, verifier) is attached to the repository's agents project as a workspace,
-      // so Paseo makes no project of its own for the directory. Without a daemon client this would silently bring the
-      // project per run back, so it refuses.
-      if (!workspaceId && !spec.worktree && spec.project) {
-        if (typeof ensureProject !== "function") throw new Error(`cannot attach the checkout to ${spec.project.name}: the backend has no daemon client`);
-        if (providerFor(spec.provider)?.requiresCanonicalCheckout) preTargetDir = fs.realpathSync.native(spec.cwd);
-        const projectId = await ensureProject(spec.project);
-        const ws = await api.workspaces.create({
-          source: { kind: "directory", path: preTargetDir, projectId },
-          ...(spec.idempotencyKey ? { idempotencyKey: `${spec.idempotencyKey}:workspace` } : {}),
-        });
-        workspaceId = ws?.id ?? ws?.workspaceId ?? null;
-        if (!workspaceId) throw new Error(`Paseo made no workspace for the checkout in ${spec.project.name}`);
-      }
-      // The supervisor's own workspace: the repository root as a directory workspace of the project that already has it as
-      // its root (never one made here).
-      // Only a workspace made here is named: one Paseo already had on that folder (the maintainer's own) keeps its name.
-      let titleable = !spec.primaryProject;
-      if (!workspaceId && !spec.worktree && !spec.project && spec.primaryProject && typeof api.workspaces?.create === "function") {
-        // No Paseo project with that root (the repository was never opened in Paseo, or its project was removed): start
-        // the supervisor in the folder as before, with no workspace made here.
-        const projectId = await primaryProjectIdOf(spec.cwd).catch((e) => (log(`supervisor: no workspace made: ${e.message}`), null));
-        if (projectId) {
-          // A list that cannot be read leaves the workspace unnamed.
-          const listed = await listAllWorkspaces().catch(() => null);
-          const before = new Set((listed ?? []).filter((w) => w.directory && sameFolder(w.directory, spec.cwd)).map((w) => w.id));
-          const ws = await api.workspaces.create({
-            source: { kind: "directory", path: spec.cwd, projectId },
-            ...(spec.idempotencyKey ? { idempotencyKey: `${spec.idempotencyKey}:workspace` } : {}),
-          });
-          workspaceId = ws?.id ?? ws?.workspaceId ?? null;
-          if (!workspaceId) throw new Error("Paseo made no workspace for the supervisor");
-          titleable = Boolean(listed) && !before.has(workspaceId);
-        }
-      }
-      if (!preTargetDir && spec.worktree) {
-        if (typeof api.workspaces?.create !== "function") throw new Error("Paseo cannot create a workspace before the agent; refusing an unconfined first turn");
-        let source;
-        // The repository's agents project holds the implementer's workspace; without a project in the spec (a backend
-        // call that names none) it falls back to the primary project, as before.
-        const agentsId = spec.project ? await (typeof ensureProject === "function" ? ensureProject(spec.project) : Promise.reject(new Error(`cannot place the worktree in ${spec.project.name}: the backend has no daemon client`))) : null;
-        if (existing) source = { kind: "directory", path: existing.path, projectId: agentsId ?? (await primaryProjectIdOf(spec.cwd)) };
-        else source = { ...workspaceSource(spec.worktree, spec.cwd), ...(agentsId ? { projectId: agentsId } : {}) };
-        const key = spec.idempotencyKey ? `${spec.idempotencyKey}:workspace` : null;
-        let ws;
-        try {
-          ws = await api.workspaces.create({ source, ...(key ? { idempotencyKey: key } : {}) });
-        } catch (e) {
-          // The daemon may not accept a project for a new worktree (the agents project's root is no git repository):
-          // make the worktree without it, as before this placement, and say so.
-          if (!agentsId || existing) throw e;
-          log(`workspace for ${spec.worktreeKey ?? "the worktree"}: not made in the agents project (${e.message}); made without it`);
-          ws = await api.workspaces.create({ source: workspaceSource(spec.worktree, spec.cwd), idempotencyKey: `${key ?? spec.run ?? spec.worktreeKey}:plain` });
-        }
-        workspaceId = ws?.id ?? ws?.workspaceId ?? null;
-        preTargetDir = ws?.directory ?? (await ws?.refresh?.())?.workspaceDirectory ?? (existing ? existing.path : null);
-        if (!workspaceId || !preTargetDir) throw new Error("Paseo created no workspace directory for the new worktree");
-      }
+      const place = { workspaceId: reused?.workspaceId ?? null, preTargetDir: reused?.workspaceDirectory ?? (!spec.worktree ? spec.cwd : null), titleable: !spec.primaryProject };
+      Object.assign(place, await projectWorkspace(spec, place));
+      Object.assign(place, await supervisorWorkspace(spec, place));
+      Object.assign(place, await worktreeWorkspace(spec, place, existing));
+      const { workspaceId, preTargetDir, titleable } = place;
       if (preTargetDir && typeof spec.preConfine === "function") {
         const launch = await spec.preConfine(preTargetDir);
         if (launch) options.config.providerOptions = launch;
       }
-      if (reused && client && typeof client.updateAgent === "function") {
-        for (const a of reused.earlier) {
-          if (spec.run && a.labels?.["apm.run"] === spec.run) continue;
-          if (a.archivedAt) {
-            await renameAgent(a.id, a.title ?? null, ARCHIVED_TAG);
-          } else if (a.status === "idle" || a.status === "closed" || a.status === "error") {
-            await renameAgent(a.id, a.title ?? null, OUTDATED_TAG);
-          }
-        }
-      }
+      await retagEarlier(spec, reused);
       const handle = workspaceId
         ? await api.workspaces.ref(workspaceId).agents.create(options)
         : await api.agents.create({ ...options, cwd: spec.cwd, ...(spec.worktree ? { worktree: spec.worktree } : {}) });
       watch(handle.id);
-      const refreshed = handle.cwd ? null : await handle.refresh?.().catch(() => null);
-      const cwd = handle.cwd ?? refreshed?.agent?.cwd ?? null;
-      const wsId = handle.workspaceId ?? workspaceId ?? null;
-      const rawSessionId = handle.persistence?.sessionId ?? handle.runtimeInfo?.sessionId ?? refreshed?.agent?.persistence?.sessionId ?? refreshed?.agent?.runtimeInfo?.sessionId ?? null;
-      const sessionKey = rawSessionId ? createHash("sha256").update(rawSessionId).digest("hex") : null;
-      // One workspace per issue, named after it (`APM/Supervisor` for the supervisor). Set on every create, so a renamed issue
-      // renames its workspace; a failure only costs the name.
-      if (wsId && spec.workspaceTitle && titleable) await api.workspaces.ref(wsId).setTitle(spec.workspaceTitle).catch((e) => log(`workspace ${wsId}: could not set its title: ${e.message}`));
-      return { kind: PASEO_KIND, agentId: handle.id, workspaceId: wsId, cwd, ...(sessionKey ? { sessionKey } : {}) };
+      return createResult(spec, handle, workspaceId, titleable);
     },
     // Archives a workspace (Paseo keeps a worktree with uncommitted changes).
     async archiveWorkspace(workspaceId) {

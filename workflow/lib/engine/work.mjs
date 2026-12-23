@@ -11,10 +11,9 @@
 // PendingReview (when that was its state) or Ready, and the hold goes last. A verifier, reviewer or planner that
 // was stopped starts again from its own step once the hold is gone. Every step is safe to repeat: a request that fails
 // stays pending with its error and is tried again next tick.
-import { execFileSync } from "node:child_process";
-import fs from "node:fs";
-import path from "node:path";
+import { firstLine as lineOf } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
+import { realPath as real } from "../paths.mjs";
 import { hasManualLabel, issueFromBranch, marker, STATES } from "../protocol.mjs";
 import { verdictFor } from "../verdict.mjs";
 import { handBlockedStep } from "./blocked.mjs";
@@ -29,6 +28,7 @@ import { listRuns, ownsTarget, updateRun } from "./runs.mjs";
 import { externalLive } from "./stop.mjs";
 import { clearStall, readStalls } from "./stalls.mjs";
 import { engineState, stateOf } from "./state/index.mjs";
+import { defaultGit as git } from "./worktrees.mjs";
 
 import { editQueue, enqueueJobs } from "./queue.mjs";
 
@@ -242,9 +242,7 @@ async function resume(engine, snap, req, opts) {
   return resumePausedWork(engine, snap, { ...req, source: "maintainer" }, opts);
 }
 
-const firstLine = (e) => String(e?.stderr || e?.message || e).trim().split("\n")[0];
-const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-const real = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+const firstLine = (e) => lineOf(e?.stderr || e?.message || e);
 
 // Removes the first of `candidates` that git lists as a linked worktree of the repository at `root` (never the primary
 // checkout, never a path git does not name), discarding its uncommitted changes. Returns the removed path or null.
@@ -408,7 +406,7 @@ export async function workStep(engine, snap, { rateLimited = false } = {}) {
   try {
     handBlockedStep(engine, snap); // a person's Blocked on live work becomes a pause request, carried out below
   } catch (e) {
-    out.push({ action: "hand-blocked", done: false, error: String(e?.message || e).split("\n")[0] }); // never stops the requests
+    out.push({ action: "hand-blocked", done: false, error: lineOf(e) }); // never stops the requests
   }
   for (const req of readWorks(engineState(engine))) {
     try {
@@ -420,7 +418,7 @@ export async function workStep(engine, snap, { rateLimited = false } = {}) {
       }
       out.push({ issue: req.issue, action: req.action, done });
     } catch (e) {
-      const error = String(e?.message || e).split("\n")[0];
+      const error = lineOf(e);
       if (e?.drop) {
         // A refused request changes nothing and is not tried again (the refusal is in the event log).
         edit(engineState(engine), (all) => all.filter((x) => x.issue !== req.issue || x.at !== req.at));

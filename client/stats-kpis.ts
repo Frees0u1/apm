@@ -44,31 +44,22 @@ export function kpis(d: DeliveryStats): Kpi[] {
   });
 }
 
-const DOT = 0.75;
-
 // The age line: "Updated just now" under one minute, else "Updated 2m ago".
 export const updatedText = (iso: string, now = Date.now()) => (now - Date.parse(iso) < 60_000 ? "Updated just now" : `Updated ${age(iso, now)} ago`);
 
-// The trend as an SVG path in a w×h box. Days with null are skipped: the line breaks there, it never dips to 0. A lone
-// point is a dot. An empty or flat series is "" (nothing drawn) or a middle line.
+// The trend as an SVG path in a w×h box. Non-null observations connect at their day x-positions into one continuous
+// line across null gaps without dipping to 0. Fewer than two non-null points return "" so no isolated dot renders.
 export function trendPath(points: (number | null)[], w: number, h: number): string {
-  const vals = points.filter((v): v is number => v !== null);
-  if (!vals.length) return "";
+  const observed: { i: number; v: number }[] = [];
+  points.forEach((v, i) => { if (v !== null) observed.push({ i, v }); });
+  if (observed.length < 2) return "";
+  const vals = observed.map((p) => p.v);
   const lo = Math.min(...vals), hi = Math.max(...vals);
   const pad = 2;
-  const x = (i: number) => (points.length === 1 ? w / 2 : pad + (i * (w - 2 * pad)) / (points.length - 1));
+  const x = (i: number) => pad + (i * (w - 2 * pad)) / (points.length - 1);
   const y = (v: number) => (hi === lo ? h / 2 : h - pad - ((v - lo) * (h - 2 * pad)) / (hi - lo));
   const f = (n: number) => Number(n.toFixed(2));
-  let out = "";
-  let pen = false;
-  points.forEach((v, i) => {
-    if (v === null) { pen = false; return; }
-    const alone = (points[i - 1] ?? null) === null && (points[i + 1] ?? null) === null;
-    // A lone day is a closed circle of radius DOT. With the 1.5 round stroke it fills to a dot about 3 px across.
-    out += alone ? `M${f(x(i) - DOT)} ${f(y(v))} a${DOT} ${DOT} 0 1 0 ${2 * DOT} 0 a${DOT} ${DOT} 0 1 0 ${-2 * DOT} 0 ` : `${pen ? "L" : "M"}${f(x(i))} ${f(y(v))} `;
-    pen = true;
-  });
-  return out.trim();
+  return observed.map((p, idx) => `${idx === 0 ? "M" : "L"}${f(x(p.i))} ${f(y(p.v))}`).join(" ");
 }
 
 export type StatsState = "ready" | "empty" | "all-time" | "no-delivery";

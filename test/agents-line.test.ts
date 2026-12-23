@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { QueryClient } from "@tanstack/react-query";
-import { CHIP, chipBox, chipDy, STAMP_CHIP_DY, logRows, handBackTone, stampStyle, hasIdleHead, IDLE_HEAD, idleText, liveLanes, approvalMark, holdsForYou, laneBoxes, FACTORY, lineRefresher, agentsFullOn, agentsFullPlace, escapeLeavesFull, DEFAULT_SPEED, nextSpeed, readSpeed, refreshGate, reworkLoop, SHIP_BELT_GAP, SHIP_BELT_LIMIT, SHIP_BELT_PAD, SHIP_OVERFLOW_W, shipAnimates, shipBackwardAfter, shipBeltWidth, shipBeltWindow, shipCrateSettleTargets, shipCrateSize, shipLabel, shipSlotX, SPEEDS, stepMs, STATIONS, writeSpeed, arrivals, bandTop, crateTop, laneTops, markBlock, markTop, mergeRuns, pileTop, PILE_BACK, wrapsOnShip, drawnCrew, eventAt, frameScheduler, handBacks, laneOrder, lanes, lineGeometry, nearestEvent, nextEventAt, parseIssueInput, pendingEnterKey, PRESET_RANGES, queueCounts, rangeQuery, replayEvents, shouldEnterReplay, skipAt, stampAt, taskLifeDraft, trackStops, trackTicks, validRangeKey, visitsNow, type Crate, type LaneBox, type LaneDraw, type LineData, type OwnMarks, type ShipItem, type Stamp, type Station } from "../client/agents-line.ts";
+import { CHIP, chipBox, chipDy, STAMP_CHIP_DY, logRows, handBackTone, stampStyle, hasIdleHead, IDLE_HEAD, idleLabel, idleText, liveLanes, approvalMark, holdsForYou, laneBoxes, FACTORY, lineRefresher, agentsFullOn, agentsFullPlace, escapeLeavesFull, DEFAULT_SPEED, nextSpeed, readSpeed, refreshGate, reworkLoop, SHIP_BELT_GAP, SHIP_BELT_LIMIT, SHIP_BELT_PAD, SHIP_OVERFLOW_W, shipAnimates, shipBackwardAfter, shipBeltWidth, shipBeltWindow, shipCrateSettleTargets, shipCrateSize, shipLabel, shipSlotX, SPEEDS, stepMs, STATIONS, writeSpeed, arrivals, bandTop, crateTop, laneTops, markBlock, markTop, mergeRuns, pileTop, PILE_BACK, wrapsOnShip, drawnCrew, eventAt, frameScheduler, handBacks, laneOrder, lanes, lineGeometry, nearestEvent, nextEventAt, parseIssueInput, pendingEnterKey, PRESET_RANGES, queueCounts, rangeQuery, replayEvents, shouldEnterReplay, skipAt, stampAt, taskLifeDraft, trackStops, trackTicks, validRangeKey, visitsNow, type Crate, type LaneBox, type LaneDraw, type LineData, type OwnMarks, type ShipItem, type Stamp, type Station } from "../client/agents-line.ts";
 import { contrast, parse } from "../client/tint.ts";
 import { shipBrief } from "../client/task-brief.ts";
 import { dropLeaving, mergePresence } from "../client/motion-tokens.ts";
@@ -18,8 +18,8 @@ const line = (crates: Crate[]): LineData => ({ crates, stations: [], engine: { w
 
 test("the line is six station rows under the lane heads and above the Shipped row; it fits a phone", () => {
   const g = lineGeometry(true, 390);
-  assert.deepEqual([bandTop(g, 0), bandTop(g, 5), bandTop(g, 6), g.height], [28, 368, 436, 486]);
-  assert.ok(g.headH <= 28 && g.bandH <= 68 && g.binH === 50);
+  assert.deepEqual([bandTop(g, 0), bandTop(g, 5), bandTop(g, 6), g.height], [36, 376, 444, 494]);
+  assert.ok(g.headH <= 36 && g.bandH <= 68 && g.binH === 50);
   // The crate holds its stencil (line 13), a 1 px gap and the PR sticker (line 11) inside its 2 px border.
   assert.ok(g.crateH - 4 >= 13 + 1 + 11);
   const w = lineGeometry(false, 964);
@@ -37,7 +37,8 @@ test("live lanes never fold, a lane with no agent grows the head, and replay kee
   assert.equal(hasIdleHead(many), true);
   assert.equal(hasIdleHead([crate(1, "plan", 0, [agent("a")])]), false);
   assert.equal(hasIdleHead([{ ...many[0], station: "shipped" }]), false);
-  // The head grows by IDLE_HEAD on both layouts; every band moves with it and the default stays as it was.
+  // The head grows by one single-line IDLE_HEAD on both layouts; every band moves with it and the default stays as it was.
+  assert.equal(IDLE_HEAD, 16);
   for (const compact of [true, false]) {
     const base = lineGeometry(compact, 964);
     const tall = lineGeometry(compact, 964, true);
@@ -46,6 +47,10 @@ test("live lanes never fold, a lane with no agent grows the head, and replay kee
     assert.equal(bandTop(tall, 0), tall.headH);
     assert.deepEqual([tall.bandH, tall.binH, tall.laneW], [base.bandH, base.binH, base.laneW]);
   }
+  assert.equal(idleLabel(many[0]), "Waiting for dispatch");
+  assert.equal(idleLabel({ ...many[0], idle: { status: "Waiting for dispatch", reason: "", tone: "muted" } }), "Waiting for dispatch");
+  assert.equal(idleLabel({ ...many[0], idle: { status: "Waiting for dispatch", reason: "Waits on you", tone: "warn" } }), "Waits on you");
+  assert.equal(idleLabel(crate(1, "plan", 0)), null);
   assert.equal(idleText(many[0]), "Waiting for dispatch");
   assert.equal(idleText({ ...many[0], idle: { status: "Waiting for dispatch", reason: "Held: freeze", tone: "warn" } }), "Waiting for dispatch: Held: freeze");
   assert.equal(idleText(crate(1, "plan", 0)), null);
@@ -63,9 +68,9 @@ test("on a phone at least three lanes show in full and they share the width: no 
 
 test("a station row's crate group (the crate and its robots) and its mark are centered in the row; shipped, in the bin", () => {
   const g = lineGeometry(true, 390);
-  assert.equal(crateTop(g, "plan"), 28 + 20);
-  assert.equal(crateTop(g, "merge"), 368 + 20);
-  assert.equal(crateTop(g, "shipped"), 436 + 10.5);
+  assert.equal(crateTop(g, "plan"), 36 + 20);
+  assert.equal(crateTop(g, "merge"), 376 + 20);
+  assert.equal(crateTop(g, "shipped"), 444 + 10.5);
   for (const compact of [true, false]) {
     const w = lineGeometry(compact, 390);
     STATIONS.forEach((s, i) => {

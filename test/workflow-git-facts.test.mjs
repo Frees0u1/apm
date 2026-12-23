@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { gitCommonDir, primaryRoot, repoRoot } from "../workflow/lib/config.mjs";
 import { clearResolvedConfig, isPrimaryCheckout, resolveConfig } from "../workflow/lib/config/resolve.mjs";
+import { MemoMap } from "../workflow/lib/memo-map.mjs";
 import { clearGitFacts, setGitRunner } from "../workflow/lib/git-facts.mjs";
 import { handleRequest } from "../workflow/lib/engine/serve.mjs";
 import { repoSlug } from "../workflow/lib/state.mjs";
@@ -258,4 +259,32 @@ test("git facts: clearGitFacts forgets every answer", (t) => {
   clearGitFacts();
   repoRoot(repo);
   assert.equal(calls.length, n + 1);
+});
+
+test("config cache: an entry past its end leaves on the next insert, and the map is capped", (t) => {
+  const { repo } = scratch(t);
+  clearResolvedConfig();
+  const removed = [];
+  const sweep = MemoMap.prototype.sweep;
+  t.mock.method(MemoMap.prototype, "sweep", function (pred) {
+    const n = sweep.call(this, pred);
+    removed.push(n);
+    return n;
+  });
+  let now = Date.parse("2026-01-01T00:00:00Z");
+  const s = store(t, repo, { now: () => now });
+  fs.writeFileSync(s.runtimeFile, JSON.stringify({ version: 1, entries: [{ id: "o1", kind: "override", key: "report.language", value: "ja", by: "test", until: "2026-01-01T01:00:00Z" }] }));
+  resolveConfig(s, { includeKit: false });
+  now += 2 * 3600 * 1000;
+  resolveConfig(s, { includeKit: false, fromBase: true });
+  assert.ok(removed.includes(1), "the ended entry left");
+  const reads = [];
+  const readRef = s.readRef.bind(s);
+  s.readRef = (name) => (reads.push(name), readRef(name));
+  for (let i = 0; i < 300; i += 1) resolveConfig(s, { includeKit: false, profile: `p${i}` });
+  const n = reads.length;
+  resolveConfig(s, { includeKit: false, profile: "p299" });
+  assert.equal(reads.length, n, "a recent entry is still cached");
+  resolveConfig(s, { includeKit: false, profile: "p0" });
+  assert.ok(reads.length > n, "the oldest entry was dropped by the cap");
 });

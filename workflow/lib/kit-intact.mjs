@@ -6,6 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { INSTALL_IN_PROGRESS_EXIT, INSTALL_IN_PROGRESS_MARKER } from "../../shared/install-marker.mjs";
+import { firstLine } from "../../shared/helpers.mjs";
 
 export { INSTALL_IN_PROGRESS_EXIT, INSTALL_IN_PROGRESS_MARKER };
 
@@ -55,7 +56,7 @@ export function assertKitIntact({ start = recorded ??= recordKitIdentity(), stat
 
 // The CLI's main module failed to load: no command ran yet, so the host can retry with another copy.
 export function exitOnLoadFailure(e, { exit = process.exit, err = console.error } = {}) {
-  err(`${INSTALL_IN_PROGRESS_MARKER} (the CLI failed to load: ${String(e?.message || e).split("\n")[0]})`);
+  err(`${INSTALL_IN_PROGRESS_MARKER} (the CLI failed to load: ${firstLine(e)})`);
   return exit(INSTALL_IN_PROGRESS_EXIT);
 }
 

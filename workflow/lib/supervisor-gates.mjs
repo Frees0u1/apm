@@ -4,6 +4,7 @@
 // maintainer explicitly clicked Autopilot / Start supervisor in Paseo. Engine auto-created agents have no such binding
 // and are hard-refused here and by the permission broker.
 import { execFileSync } from "node:child_process";
+import { firstLine, shortSha } from "../../shared/helpers.mjs";
 import { unattendedAllow } from "./config/commands.mjs";
 import { durationMs } from "./engine/asktimeout.mjs";
 import { listRuns, readRun } from "./engine/runs.mjs";
@@ -47,7 +48,7 @@ function approvedOnHead(prNum, slug, head, maintainers, ghExec) {
   try {
     out = ghExec(["api", `repos/${slug}/pulls/${prNum}/reviews`, "--paginate", "--jq", '.[] | [.user.login, .state, .commit_id] | @tsv']);
   } catch (e) {
-    throw new Error(`PR #${prNum} reviews could not be read: ${String(e?.message || e).split("\n")[0]}`, { cause: e });
+    throw new Error(`PR #${prNum} reviews could not be read: ${firstLine(e)}`, { cause: e });
   }
   const mine = String(out || "").split("\n").map((l) => l.split("\t")).filter(([login, state, commit]) => commit === head && ["APPROVED", "CHANGES_REQUESTED"].includes(state) && isMaintainer(login, maintainers));
   return mine.at(-1)?.[1] === "APPROVED";
@@ -65,7 +66,7 @@ export function approvePrGated({ dir, root, pr, head, maintainers = null, reason
   const st = stateOf(dir);
   const proof = prApprovalProof(prNum, head, listRuns(st));
   if (!proof.verified) {
-    throw new Error(`PR #${prNum} at ${head.slice(0, 7)} failed verifier proof (recorded=${proof.recorded}, verdict=${proof.verdict}, live=${proof.live}, newer=${proof.newer})`);
+    throw new Error(`PR #${prNum} at ${shortSha(head)} failed verifier proof (recorded=${proof.recorded}, verdict=${proof.verdict}, live=${proof.live}, newer=${proof.newer})`);
   }
 
   const rawLogin = String(ghExec(["api", "user", "--jq", ".login"]) || "").trim();
@@ -92,7 +93,7 @@ export function approvePrGated({ dir, root, pr, head, maintainers = null, reason
   if (view.mergeable !== "MERGEABLE") throw new Error(`PR #${prNum} is not MERGEABLE (${view.mergeable})`);
   if (view.reviewDecision === "CHANGES_REQUESTED") throw new Error(`PR #${prNum} has unresolved change requests`);
   // `reviewDecision` keeps an older commit's approval after a push, so the head's own reviews decide (as the merge gate does).
-  if (approvedOnHead(prNum, slug, head, maintainers, ghExec)) throw new Error(`PR #${prNum} is already APPROVED on head ${head.slice(0, 7)}`);
+  if (approvedOnHead(prNum, slug, head, maintainers, ghExec)) throw new Error(`PR #${prNum} is already APPROVED on head ${shortSha(head)}`);
   if (!view.author?.login) throw new Error(`PR #${prNum} author could not be verified`);
   if (view.author.login.toLowerCase() === login.toLowerCase()) {
     throw new Error(`maintainer account ${login} authored PR #${prNum}; cannot self-approve`);
@@ -102,7 +103,7 @@ export function approvePrGated({ dir, root, pr, head, maintainers = null, reason
   try {
     checks = JSON.parse(ghExec(["pr", "checks", String(prNum), "-R", slug, "--json", "name,bucket,state"]));
   } catch (e) {
-    throw new Error(`PR #${prNum} checks could not be verified: ${String(e?.message || e).split("\n")[0]}`, { cause: e });
+    throw new Error(`PR #${prNum} checks could not be verified: ${firstLine(e)}`, { cause: e });
   }
   const badChecks = (checks || []).filter((c) => !["pass", "skipping"].includes(String(c.bucket || "").toLowerCase()));
   if (badChecks.length) {

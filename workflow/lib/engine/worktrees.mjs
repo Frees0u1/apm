@@ -2,7 +2,8 @@
 // instead of asking Paseo for a second checkout of the same branch. Read-only: nothing here changes a repository.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
-import path from "node:path";
+import { firstLine } from "../../../shared/helpers.mjs";
+import { realPath } from "../paths.mjs";
 import { branchFor } from "../protocol.mjs";
 
 export const defaultGit = (cwd, ...args) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
@@ -40,15 +41,8 @@ export function findIssueWorktree(git, root, prefix, issue) {
   return null;
 }
 
-const real = (p) => {
-  try {
-    return fs.realpathSync.native(p);
-  } catch {
-    return path.resolve(p);
-  }
-};
 // Whether two folders are the same one, and whether `dir` is `root` or below it (real paths: /var and /private/var).
-export const sameFolder = (a, b) => Boolean(a && b) && real(a) === real(b);
+export const sameFolder = (a, b) => Boolean(a && b) && realPath(a) === realPath(b);
 
 // Why a bound external session cannot take a turn: it works in the primary checkout, or its folder is not the linked
 // worktree that holds the issue's branch. Null when it can.
@@ -67,7 +61,7 @@ export function worktreeLeftovers(git, dir) {
     const commits = git(dir, "log", "--format=%h %s", "HEAD", "--not", "--remotes").split("\n").filter(Boolean);
     return { files, commits };
   } catch (e) {
-    return { error: String(e?.message || e).split("\n")[0] };
+    return { error: firstLine(e) };
   }
 }
 

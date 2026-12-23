@@ -7,26 +7,24 @@
 // collects them. What it cannot remove (local changes, unpushed commits, a failed archive) is a leftover: it is recorded
 // in `cleanup.json` and queued once as a board signal, and the issue is not done until it is resolved.
 // State lives in `cleanup.json` in the engine dir: { cleaned, goneAt, archived, kept } keyed by issue number.
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { firstLine } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
-import { isInside } from "../paths.mjs";
+import { isInside, realPath as real } from "../paths.mjs";
 import { hasManualLabel, issueFromBranch } from "../protocol.mjs";
 import { runtimeGates } from "./admit.mjs";
 import { checkoutDir, checkoutsDir, checkoutState } from "./checkouts.mjs";
 import { archiveAgents } from "./merge.mjs";
 import { listRuns, ownsTarget, TERMINAL_STATES } from "./runs.mjs";
 import { listBindings } from "./implementers.mjs";
+import { defaultGit } from "./worktrees.mjs";
 import { enqueue } from "./signals.mjs";
 
 import { engineState, stateOf } from "./state/index.mjs";
 
 const MAX_READS = 10;
 const LEGACY_BRANCH = /^agent-issue-(\d+)$/;
-
-const defaultGit = (cwd, ...args) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-const firstLine = (e) => String(e?.message || e).split("\n")[0];
 
 // GitHub's answer about issue `n`: { state: "open"|"closed", labels } or null (no number, no gh client, a read that
 // failed, or an answer about another repository: a transferred issue redirects to its new one).
@@ -108,21 +106,6 @@ export function safeToRemove(git, cwd, mergedHeads = () => [], { rev = "HEAD", w
     return { ok: false, reason: "it has commits on no remote branch and in no merged PR" };
   } catch (e) {
     return { ok: false, reason: `its state could not be read (${firstLine(e)})` };
-  }
-}
-
-// The absolute path with symlinks resolved, also when the folder is gone (the nearest existing parent is resolved): git,
-// Paseo and the engine dir may spell one folder differently (macOS /var and /private/var).
-function real(p) {
-  const abs = path.resolve(p);
-  const rest = [];
-  for (let cur = abs; ; cur = path.dirname(cur)) {
-    try {
-      return path.join(fs.realpathSync.native(cur), ...rest);
-    } catch {
-      if (path.dirname(cur) === cur) return abs;
-      rest.unshift(path.basename(cur));
-    }
   }
 }
 
