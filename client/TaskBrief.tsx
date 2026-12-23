@@ -18,6 +18,7 @@ import { RunDiagnostics } from "./RunDenials";
 import { RunAvatar, runAge, runTitle, StatePill } from "./run-ui";
 import { briefActions, briefView, handOffText, headlineText, type BriefRow, type BriefTarget } from "./task-brief";
 import { optical, radius, space, type } from "./tokens";
+import { useConfirm } from "./useConfirm";
 import { useNow } from "./useNow";
 import { RunWorkButtons } from "./WorkClose";
 
@@ -48,24 +49,19 @@ type Props = {
 export function TaskBrief(p: Props) {
   const t = p.target;
   const now = useNow(1000);
-  // "Sure" (the cancel confirmation) belongs to one run in one state.
-  const [sure, setSure] = useState(false);
-  const sureKey = t ? readKey(t) : null;
-  const [seen, setSeen] = useState(sureKey);
-  if (seen !== sureKey) { setSeen(sureKey); setSure(false); }
   return (
     <Sheet title={t?.title ?? "Run"} open={!!t} onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ gap: space[3] }}>
       {t ? (
         <>
           {t.row ? <RunHeadline r={t.row} me={p.me} now={now} /> : t.sub ? <Note text={t.sub} /> : null}
-          {t.issue !== null ? <BriefBody {...p} t={t} issue={t.issue} now={now} sure={sure} onSure={() => setSure(true)} onUnsure={() => setSure(false)} /> : <SingleRun {...p} t={t} now={now} sure={sure} onSure={() => setSure(true)} onUnsure={() => setSure(false)} />}
+          {t.issue !== null ? <BriefBody {...p} t={t} issue={t.issue} now={now} /> : <SingleRun {...p} t={t} now={now} />}
         </>
       ) : null}
     </Sheet>
   );
 }
 
-type Body = Props & { t: BriefTarget; now: number; sure: boolean; onSure(): void; onUnsure(): void };
+type Body = Props & { t: BriefTarget; now: number };
 
 // The item's timeline, then the selected run's own details and actions. The brief read decides only the timeline: the
 // details and actions are drawn once, here, whatever the read does (loading, error or data). Without a row there are none.
@@ -129,7 +125,7 @@ function Selected(p: Body) {
       <RunDiagnostics evidence={r.delivery?.evidence} denials={r.denials} />
       {act.handOff ? <HandOff {...p} r={r} /> : null}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
-        <RunButtons {...p} r={r} act={act} />
+        <RunButtons key={readKey(p.t)} {...p} r={r} act={act} />
         {p.readOnly || p.t.run !== r.run ? null : <RunWorkButtons repo={p.repo} issue={r.ref?.issue ?? null} state={r.state} runtime={p.runtime} a={p.a} toast={p.toast} onClose={p.onClose} />}
       </View>
     </>
@@ -254,14 +250,17 @@ function RunButtons(p: Body & { r: RunRow; act: ReturnType<typeof briefActions> 
   const cancel = useRpc(runCancel);
   const { r, act } = p;
   const busy = !!p.a.busy;
+  // The cancel confirmation belongs to one run in one state: the parent keys this component on both.
+  const confirm = useConfirm(null);
+  const sure = confirm.armed !== null;
   const then = (call: () => Promise<{ message?: string }>) => () => void p.a.act(r.run, call).then((ok) => ok && p.onClose());
   return (
     <>
       {act.retry ? <Btn kind="accent" label="Retry" a11y={`Retry ${runTitle(r)}`} disabled={busy} onPress={then(() => retry({ repo: p.repo, run: r.run }))} /> : null}
       {act.open && p.openAgent ? <Btn kind="secondary" label="Open conversation" a11y="Open the agent's conversation" onPress={() => { p.onClose(); p.openAgent!(r.agentId!); }} /> : null}
-      {act.cancel && p.sure ? <Btn kind="danger" label="Yes, cancel" a11y="Confirm cancel" disabled={busy} onPress={then(() => cancel({ repo: p.repo, run: r.run }))} /> : null}
-      {act.cancel && p.sure ? <Btn kind="quiet" label="Keep" a11y="Keep the run" onPress={p.onUnsure} /> : null}
-      {act.cancel && !p.sure ? <Btn kind="quiet" label="Cancel run" a11y={`Cancel ${runTitle(r)}`} onPress={p.onSure} /> : null}
+      {act.cancel && sure ? <Btn kind="danger" label="Yes, cancel" a11y="Confirm cancel" disabled={busy} onPress={then(() => cancel({ repo: p.repo, run: r.run }))} /> : null}
+      {act.cancel && sure ? <Btn kind="quiet" label="Keep" a11y="Keep the run" onPress={confirm.clear} /> : null}
+      {act.cancel && !sure ? <Btn kind="quiet" label="Cancel run" a11y={`Cancel ${runTitle(r)}`} onPress={() => confirm.press(r.run)} /> : null}
     </>
   );
 }
