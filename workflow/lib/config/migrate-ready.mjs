@@ -21,7 +21,7 @@ import { upgradeState } from "../engine/upgrade.mjs";
 import { stateOf } from "../engine/state/index.mjs";
 import { readJson, writeJson } from "../state.mjs";
 import { staleBranches } from "./stale-branches.mjs";
-import { atomicWrite } from "./store.mjs";
+import { atomicWrite } from "../atomic-write.mjs";
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const SINGLE_DOCS = ["queue.json", "works.json", "stalls.json", "snapshot.json", "drops.json", "merge-queue.json"];

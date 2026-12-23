@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import YAML from "yaml";
+import { atomicWrite } from "./atomic-write.mjs";
 import { DISPATCH_ROLES, EFFORT_LEVELS, MODEL_ROLES, PERMISSION_MODES, STATES, VERDICT_LABELS } from "./protocol.mjs";
 import { gitCommonDir, repoRoot as factsRepoRoot } from "./git-facts.mjs";
 import { repoSlug, statePath } from "./state.mjs";
@@ -463,7 +464,7 @@ export function ensureIgnored(root, rel) {
   const text = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
   const want = rel.split(path.sep).join("/");
   if (text.split(/\r?\n/).some((l) => [want, `/${want}`].includes(l.trim()))) return false;
-  fs.writeFileSync(file, `${text}${text && !text.endsWith("\n") ? "\n" : ""}/${want}\n`);
+  atomicWrite(file, `${text}${text && !text.endsWith("\n") ? "\n" : ""}/${want}\n`);
   return true;
 }
 

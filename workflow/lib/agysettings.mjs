@@ -15,6 +15,7 @@ import path from "node:path";
 // config.mjs imports review.mjs, which imports this module: take only functions from it, used after loading.
 import { primaryRoot } from "./config.mjs";
 import { AGY_LOCAL_ROLES, readPermissions } from "./permissions.mjs";
+import { atomicWrite } from "./atomic-write.mjs";
 import { apmFlowCommand } from "./broker.mjs";
 import { allows, lookup } from "./manifest.mjs";
 import { agyKitSpec, POLICY_ROLES } from "./policy.mjs";
@@ -263,9 +264,8 @@ export function writeRoleSettings(config, role, cwd = process.cwd()) {
   const profile = AGY_LOCAL_ROLES.includes(role) ? readPermissions(root, "agy") : null;
   const { allow, deny } = renderEffectiveRules(spec, role, vars, profile);
   const dir = path.join(stateDir(root), "agy-settings");
-  fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `${role}-${dirKey(vars.worktree)}.json`);
-  fs.writeFileSync(file, `${JSON.stringify({ permissions: { allow, ...(deny.length ? { deny } : {}) } }, null, 2)}\n`);
+  atomicWrite(file, `${JSON.stringify({ permissions: { allow, ...(deny.length ? { deny } : {}) } }, null, 2)}\n`);
   return file;
 }
 
