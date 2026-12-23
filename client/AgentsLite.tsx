@@ -32,7 +32,7 @@ export function AgentsLite(p: Props) {
   const [filter, setFilter] = useState<RunFilter>("active");
   // The open-run request (a nonce) opens its run's sheet, then tells the parent it was consumed.
   const { live, attention, historyRows, historyLoading, more, retry } = useRunsPaging(p.repo, feed.data, filter, { request: p.openRun, onRow: setSheet, onConsume: p.onConsumeOpenRun });
-  useEffect(() => { setLiteRetry(retry); return () => setLiteRetry(null); });
+  useEffect(() => { setLiteRetry(retry); return () => setLiteRetry(null); }, [retry]);
   // A phone pull reads again the Runs section on screen (the feeds are live).
   const pull = useUserRefresh(() => { retry(); return Promise.resolve(); });
   return (

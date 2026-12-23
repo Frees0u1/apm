@@ -18,7 +18,7 @@ const hits = async (code, file, ruleId) => {
 test("no new rule of this file is recorded in eslint-suppressions.json except the function-size rules", () => {
   const recorded = JSON.parse(fs.readFileSync(path.join(repo, "eslint-suppressions.json"), "utf8"));
   const rules = new Set(Object.values(recorded).flatMap((r) => Object.keys(r)));
-  for (const rule of ["apm/temp-dir-cleanup", "apm/timer-needs-handle", "apm/effect-needs-cleanup", "no-else-return", "no-lonely-if", "max-nested-callbacks", "apm/no-fallback-catch"]) {
+  for (const rule of ["apm/temp-dir-cleanup", "apm/timer-needs-handle", "apm/effect-needs-cleanup", "apm/effect-needs-deps", "no-else-return", "no-lonely-if", "max-nested-callbacks", "apm/no-fallback-catch"]) {
     assert.equal(rules.has(rule), false, rule);
   }
 });
@@ -66,6 +66,28 @@ test("effect-needs-cleanup: an effect that starts a timer, listener or controlle
     "nothing started": `${head}export function A() {\n  useEffect(() => {\n    document.title = "x";\n  }, []);\n  return null;\n}\n`,
   };
   for (const [name, code] of Object.entries(ok)) assert.deepEqual(await hits(code, file, rule), [], name);
+});
+
+test("effect-needs-deps: an effect with no dependency array fails, except inside useLatest", async () => {
+  const rule = "apm/effect-needs-deps";
+  const file = "client/Agents.tsx";
+  const head = 'import { useEffect, useLayoutEffect, useRef } from "react";\n';
+  const bad = {
+    useEffect: `${head}export function A() {\n  useEffect(() => { document.title = "x"; });\n  return null;\n}\n`,
+    useLayoutEffect: `${head}export function A() {\n  useLayoutEffect(() => { document.title = "x"; });\n  return null;\n}\n`,
+    "member call": `import * as React from "react";\nexport function A() {\n  React.useEffect(() => { document.title = "x"; });\n  return null;\n}\n`,
+    "literal undefined": `${head}export function A() {\n  useEffect(() => { document.title = "x"; }, undefined);\n  return null;\n}\n`,
+    "another hook": `${head}export function useOther(v: number) {\n  const r = useRef(v);\n  useLayoutEffect(() => { r.current = v; });\n  return r;\n}\n`,
+  };
+  for (const [name, code] of Object.entries(bad)) assert.equal((await hits(code, file, rule)).length, 1, name);
+
+  const ok = {
+    "dependency array": `${head}export function A() {\n  useEffect(() => { document.title = "x"; }, []);\n  return null;\n}\n`,
+    "layout effect with deps": `${head}export function A(p: { v: number }) {\n  useLayoutEffect(() => { document.title = String(p.v); }, [p.v]);\n  return null;\n}\n`,
+    useLatest: `${head}export function useLatest<T>(value: T) {\n  const ref = useRef(value);\n  useLayoutEffect(() => { ref.current = value; });\n  return ref;\n}\n`,
+  };
+  for (const [name, code] of Object.entries(ok)) assert.deepEqual(await hits(code, file, rule), [], name);
+  assert.deepEqual(await hits(bad.useEffect, "server/x.mjs", rule), [], "only client code is in scope");
 });
 
 test("no-fallback-catch: a .catch that only returns null, undefined, [] or {} fails in runtime code", async () => {
@@ -173,7 +195,57 @@ test("no-inline-short-sha: slice(0, 7|12) of a commit-named value fails; a diges
   assert.deepEqual(await hits("export const f = (sha) => sha.slice(0, 7);\n", "test/x.mjs", rule), [], "test/ is out of scope");
 });
 
-test("no-inline-utc-day: toISOString().slice(0, 10) fails; other slices pass", async () => {
+test("no-inline-same-name: two lowered sides fail; one lowered side and helper file pass", async () => {
+  const rule = "apm/no-inline-same-name";
+  for (const code of [
+    "export const f = (a, b) => a.toLowerCase() === b.toLowerCase();",
+    "export const f = (a, b) => a.toLowerCase() !== b.toLowerCase();",
+    "export const f = (a, b) => a.toLowerCase() == b.toLowerCase();",
+    "export const f = (a, b) => a.toLowerCase() != b.toLowerCase();",
+    "export const f = (a, b) => a?.toLowerCase() === b.toLowerCase();",
+    "export const f = (a, b) => a.x.toLowerCase() === b?.y?.toLowerCase();",
+  ]) {
+    assert.equal((await hits(`${code}\n`, "workflow/lib/x.mjs", rule)).length, 1, code);
+  }
+  for (const code of [
+    "export const f = (body, cmd) => body.trim().toLowerCase() === cmd;",
+    "export const f = (a) => a.toLowerCase() === 'x';",
+    "export const f = (a, b) => a.toUpperCase() === b.toUpperCase();",
+    "export const f = (a, b) => a.toLowerCase(1) === b.toLowerCase(1);",
+    "export const f = (a, b) => a.toLowerCase() < b.toLowerCase();",
+  ]) {
+    assert.deepEqual(await hits(`${code}\n`, "workflow/lib/x.mjs", rule), [], code);
+  }
+  assert.deepEqual(await hits("export const f = (a, b) => a.toLowerCase() === b.toLowerCase();\n", "shared/helpers.mjs", rule), [], "the helper itself");
+});
+
+test("no-inline-label-names: a map that returns only the label name fails; other maps and the helper file pass", async () => {
+  const rule = "apm/no-inline-label-names";
+  for (const code of [
+    "export const f = (i) => i.labels.map((l) => l.name);",
+    "export const f = (i) => i?.labels?.map((l) => l?.name);",
+    "export const f = (i) => (i.labels || []).map((l) => l.name);",
+    "export const f = (i) => (i?.labels ?? []).map((l) => l.name ?? l);",
+    'export const f = (i) => i.labels.map((l) => (typeof l === "string" ? l : l.name));',
+    'export const f = (i) => (i.labels || []).map((l) => (typeof l === "string" ? l : l?.name));',
+    "export const f = (i) => i.labels.map(function (l) { return l.name; });",
+  ]) {
+    assert.equal((await hits(`${code}\n`, "workflow/lib/x.mjs", rule)).length, 1, code);
+  }
+  for (const code of [
+    "export const f = (c) => c.labels.map((l) => [l.name, l.group]);",
+    "export const f = (c) => c.labels.map((l) => ({ name: l.name }));",
+    "export const f = (c) => c.labels.map((l) => l.color);",
+    "export const f = (labels) => labels.map((l) => l.name);",
+    "export const f = (c) => c.items.map((l) => l.name);",
+    "export const f = (c) => c.labels.filter((l) => l.name);",
+  ]) {
+    assert.deepEqual(await hits(`${code}\n`, "workflow/lib/x.mjs", rule), [], code);
+  }
+  assert.deepEqual(await hits("export const f = (i) => i.labels.map((l) => l.name);\n", "shared/queue-order.mjs", rule), [], "the helper itself");
+});
+
+test("no-inline-utc-day:toISOString().slice(0, 10) fails; other slices pass", async () => {
   const rule = "apm/no-inline-utc-day";
   assert.equal((await hits("export const f = (d) => d.toISOString().slice(0, 10);\n", "shared/x.mjs", rule)).length, 1);
   assert.equal((await hits("export const f = (t) => new Date(t).toISOString().slice(0, 10);\n", "client/format.ts", rule)).length, 1);

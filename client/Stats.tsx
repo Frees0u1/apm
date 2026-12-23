@@ -12,6 +12,7 @@ import {
 import { useUserRefresh } from "./refresh";
 import { cssEscaper, refocusIfLost, type FocusDoc } from "./focus-opener";
 import { useFocusReturn } from "./useFocusReturn";
+import { sameName } from "../shared/helpers.mjs";
 import { human, minutes, money } from "../shared/stats-view.mjs";
 import { Banner, Btn, Empty, InlineError, MONO, msg, SettingInput, Segmented, Skeleton, TABULAR, useUi } from "./kit";
 import { useAnimatedNumber } from "./motion";
@@ -414,7 +415,7 @@ function CheckoutRow({ repo, editing, onEditing }: { repo: string; editing: bool
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const saved = store.status === "ready" ? Object.entries(store.values.statsCheckouts).find(([r]) => r.toLowerCase() === repo.toLowerCase())?.[1] ?? "" : "";
+  const saved = store.status === "ready" ? Object.entries(store.values.statsCheckouts).find(([r]) => sameName(r, repo))?.[1] ?? "" : "";
   const open = () => { setText(saved); setError(null); onEditing(true); };
   const close = () => { setError(null); onEditing(false); };
   const save = async (path: string) => {

@@ -4,6 +4,7 @@
 import type { PaseoAgent } from "@getpaseo/client";
 import { FILING_TIMEOUT_MS, reconcileTypeDiscrepancy, REQUEST_TTL_MS } from "../shared/contracts.ts";
 import { ignore } from "../shared/ignore.mjs";
+import { sameName } from "../shared/helpers.mjs";
 import type { IntakeAgent } from "./intake-agent.ts";
 import { META_KEY, metaOf, type Api, type IntakeContext, type RequestMeta } from "./intake-context.ts";
 import type { IntakeFiling } from "./intake-filing.ts";
@@ -33,7 +34,7 @@ export function createIntakeReconcile(ctx: IntakeContext, agent: IntakeAgent, fi
     const latest = new Map<string, { agent: PaseoAgent; meta: RequestMeta }>();
     for (const agent of agents) {
       const meta = metaOf(agent.metadata);
-      if (!meta || meta.repo.toLowerCase() !== repo.toLowerCase()) continue;
+      if (!meta || !sameName(meta.repo, repo)) continue;
       const prev = latest.get(meta.id);
       if (!prev || meta.attempt > prev.meta.attempt) latest.set(meta.id, { agent, meta });
     }
@@ -51,7 +52,7 @@ export function createIntakeReconcile(ctx: IntakeContext, agent: IntakeAgent, fi
       } catch (e) {
         log(`list ${repo}: ${(e as Error).message}`);
         // Keep what the list showed for this repository until a listing works again.
-        for (const r of rows.values()) if (r.repo.toLowerCase() === repo.toLowerCase()) seen.add(r.id);
+        for (const r of rows.values()) if (sameName(r.repo, repo)) seen.add(r.id);
         continue;
       }
       const latest = newestAttempts(agents, repo);
@@ -67,7 +68,7 @@ export function createIntakeReconcile(ctx: IntakeContext, agent: IntakeAgent, fi
           continue;
         }
         // A cleared request stays out, also when this pass listed its agents before the clear was saved.
-        if (meta.cleared || (cleared.get(meta.id) ?? 0) >= meta.attempt) continue;
+        if (meta.cleared || (cleared.get(meta.id)?.attempt ?? 0) >= meta.attempt) continue;
         seen.add(meta.id);
         if (!inflight.has(meta.id)) setRow(meta, agent.id, { archived: !!agent.archivedAt, updatedAt: agent.updatedAt });
         if (inflight.has(meta.id) || meta.failed || meta.closed || agent.archivedAt) continue;
@@ -107,13 +108,18 @@ export function createIntakeReconcile(ctx: IntakeContext, agent: IntakeAgent, fi
         }
       }
     }
-    for (const id of [...rows.keys()]) if (!seen.has(id) && !inflight.has(id)) rows.delete(id);
+    // A repository removed while this pass listed agents, or while a held worker ran, leaves nothing behind.
+    const listed = new Set((await deps.settings()).repos.map((r) => r.toLowerCase()));
+    for (const [id, r] of [...rows]) if (!listed.has(r.repo.toLowerCase()) || (!seen.has(id) && !inflight.has(id))) rows.delete(id);
+    for (const [id, c] of [...cleared]) if (!listed.has(c.repo.toLowerCase())) cleared.delete(id);
     const liveKeys = new Set([...rows.values()].filter((r) => r.number != null).map((r) => issueKey(r.repo, r.number!)));
     for (const key of [...synced.keys()]) {
       if (!liveKeys.has(key)) {
         synced.delete(key);
       }
     }
+    // Versions go with their issue; syncClock stays monotonic, so a key made again never matches an old snapshot.
+    for (const key of [...syncVer.keys()]) if (!liveKeys.has(key)) syncVer.delete(key);
     publish();
     await syncSubmitted();
   }

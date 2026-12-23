@@ -22,6 +22,7 @@
 import crypto from "node:crypto";
 import { shortSha } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
+import { labelNames } from "../../../shared/queue-order.mjs";
 import { openDecisions } from "./decisions.mjs";
 import { listBindings } from "./implementers.mjs";
 import { runtimeGates } from "./admit.mjs";
@@ -38,7 +39,6 @@ const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 export const WATCH_LIMITS = { turnHours: 2, quotaHours: 1, idleHours: 24, decisionHours: 1, designHours: 1 };
 const WATCHED_LABELS = ["Working", "PendingReview"];
-const labelsOf = (x) => (x?.labels || []).map((l) => (typeof l === "string" ? l : l.name));
 const ago = (ms) => (ms >= DAY ? `${Math.round(ms / DAY)} d` : ms >= HOUR ? `${Math.round(ms / HOUR)} h` : `${Math.max(1, Math.round(ms / 60_000))} min`);
 const target = (ref) => (ref?.pr ? `PR #${ref.pr}` : ref?.issue ? `#${ref.issue}` : "the engine");
 
@@ -61,114 +61,172 @@ export function reportRates(runs, now = Date.now(), windowMs = 7 * DAY) {
   return [...rows.values()].map((r) => ({ ...r, rate: Math.round((r.noReport / r.runs) * 100) / 100 })).sort((a, b) => b.rate - a.rate || b.runs - a.runs);
 }
 
+// The collectors below each add the facts of one kind to `w.add`, in the order computeWatch calls them (the narrative
+// and the board read the facts in that order). w: { engine, dir, snap, now, runs, live, add }.
+const ageOf = (w, at) => w.now - Date.parse(at);
+
+const stallFacts = (w) => {
+  for (const s of readStalls(w.engine.state)) w.add({ key: `stall:${s.key}`, kind: "stall", issue: s.issue, pr: s.pr, text: `${target(s)} stalled: ${s.reason}`, since: s.at });
+};
+
+const slowTurnFacts = (w) => {
+  for (const r of w.live) {
+    const since = Date.parse(r.times?.started ?? r.times?.admitted ?? "");
+    if (since && w.now - since >= WATCH_LIMITS.turnHours * HOUR) w.add({ key: `slow-turn:${r.run}`, kind: "slow-turn", issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, text: `the ${r.role} of ${target(r.ref)} has been running for ${ago(w.now - since)} (run ${r.run})`, since: new Date(since).toISOString() });
+  }
+};
+
+const quotaWaitFacts = (w) => {
+  for (const r of w.runs.filter((x) => x.state === "suspended")) {
+    const since = Date.parse(r.suspension?.at ?? r.times?.updated ?? "");
+    if (since && w.now - since >= WATCH_LIMITS.quotaHours * HOUR) w.add({ key: `quota-wait:${r.run}`, kind: "quota-wait", issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, text: `the ${r.role} of ${target(r.ref)} has waited ${ago(w.now - since)} for ${r.provider ?? "its provider"}'s quota (run ${r.run}); it resumes by itself when the quota returns, or the maintainer can hand it off on the board (Hand off on the run)`, since: new Date(since).toISOString() });
+  }
+};
+
+const decisionFacts = (w) => {
+  for (const d of openDecisions(stateOf(w.dir))) {
+    const since = Date.parse(d.at);
+    if (w.now - since >= WATCH_LIMITS.decisionHours * HOUR) w.add({ key: `decision:${d.id}`, kind: "decision", issue: d.ref?.issue ?? null, pr: d.ref?.pr ?? null, text: `decision ${d.id} about ${target(d.ref)} has waited ${ago(w.now - since)} for an answer${d.maintainerOnly ? " from the maintainer" : ""}`, since: d.at });
+  }
+};
+
+// The permission requests live runs wait on. `seen` collects `agent:request` so a bound session's copy of one is not told twice.
+const runPermissionFacts = (w, seen) => {
+  for (const r of w.live) {
+    for (const [request, state] of Object.entries(r.permissions || {})) {
+      if (state !== "pending") continue;
+      if (r.backend?.agentId) seen.add(`${r.backend.agentId}:${request}`);
+      const at = r.asks?.[request]?.at ?? r.times?.updated;
+      if (at && ageOf(w, at) >= WATCH_LIMITS.decisionHours * HOUR) w.add({ key: `permission:${r.run}:${request}`, kind: "permission", issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, text: `the ${r.role} of ${target(r.ref)} has waited ${ago(ageOf(w, at))} for permission to run ${r.asks?.[request]?.subject ?? request}`, since: at });
+    }
+  }
+};
+
+// The requests a bound implementer session waits on that no live run shows.
+const bindingPermissionFacts = (w, b, seen) => {
+  const run = bindingRunId(b);
+  const ref = { issue: b.issue, pr: b.pr ?? null };
+  for (const [request, state] of Object.entries(b.permissions || {})) {
+    if (state !== "pending") continue;
+    if (seen.has(`${b.agent.agentId}:${request}`)) continue;
+    seen.add(`${b.agent.agentId}:${request}`);
+    const at = b.asks?.[request]?.at ?? b.orphanLive?.at;
+    if (at && ageOf(w, at) >= WATCH_LIMITS.decisionHours * HOUR) w.add({ key: `permission:${run}:${request}`, kind: "permission", issue: b.issue, pr: b.pr ?? null, text: `the implementer of ${target(ref)} (agent ${b.agent.agentId}) has waited ${ago(ageOf(w, at))} for permission to run ${b.asks?.[request]?.subject ?? request}`, since: at });
+  }
+};
+
+const orphanedSessionFact = (w, b, liveAgentIds) => {
+  if (!b.orphanLive || liveAgentIds.has(b.agent.agentId)) return;
+  const ref = { issue: b.issue, pr: b.pr ?? null };
+  w.add({ key: `orphaned-session:${b.issue}:${b.agent.agentId}`, kind: "orphaned-session", issue: b.issue, pr: b.pr ?? null, text: `bound implementer session ${b.agent.agentId} for ${target(ref)} is ${b.orphanLive.status ?? "live"} in the backend with no live engine run${b.orphanLive.pendingPermissions ? ` (${b.orphanLive.pendingPermissions} pending permission)` : ""}`, since: b.orphanLive.at ?? null });
+};
+
+const permissionFacts = (w) => {
+  const seen = new Set();
+  runPermissionFacts(w, seen);
+  const liveAgentIds = new Set(w.live.map((r) => r.backend?.agentId).filter(Boolean));
+  for (const b of listBindings(w.engine.state)) {
+    if (!b?.agent?.agentId) continue;
+    bindingPermissionFacts(w, b, seen);
+    orphanedSessionFact(w, b, liveAgentIds);
+  }
+};
+
+// A live run covers an issue or PR.
+const covered = (w, issue, pr) => w.live.some((r) => (issue && r.ref?.issue === issue) || (pr && r.ref?.pr === pr));
+
+const idleFacts = (w, bindings) => {
+  const { snap } = w;
+  const prOf = (issue) => snap.prs.find((p) => bindings.find((b) => b.issue === issue)?.pr === p.number) ?? null;
+  for (const item of [...snap.issues.map((i) => ({ i, pr: prOf(i.number) })), ...snap.prs.map((p) => ({ p }))]) {
+    const x = item.i ?? item.p;
+    if (!WATCHED_LABELS.some((l) => labelNames(x).includes(l))) continue;
+    const since = Date.parse(x.updated_at ?? x.updatedAt ?? "");
+    const ref = item.i ? { issue: x.number, pr: item.pr?.number ?? null } : { issue: null, pr: x.number };
+    if (!since || w.now - since < WATCH_LIMITS.idleHours * HOUR || covered(w, ref.issue, ref.pr)) continue;
+    w.add({ key: `idle:${item.i ? "issue" : "pr"}-${x.number}`, kind: "idle", ...ref, text: `${item.i ? `#${x.number}` : `PR #${x.number}`} has been ${labelNames(x).find((l) => WATCHED_LABELS.includes(l))} for ${ago(w.now - since)} with nothing running on it`, since: new Date(since).toISOString() });
+  }
+};
+
+// The time a design draft has waited for the maintainer, as the marker time, or null: only a draft in PendingDesign
+// whose newest phase marker is design-review, that nobody covers or answered (a revised draft gives a new key; an
+// accepted or non-draft PR gives none). The marker time is the only clock: no marker among the comments read (a cut
+// list, or none) gives no fact, so the key never follows updated_at.
+function designWaitAt(w, p, bindings) {
+  if (!p.isDraft || !labelNames(p).includes("PendingDesign") || covered(w, null, p.number)) return null;
+  const comments = p.comments || [];
+  const mark = comments.filter((c) => phaseOf(c.body)).at(-1);
+  if (!mark || phaseOf(mark.body) !== "design-review") return null;
+  const at = Date.parse(mark.at);
+  if (!at || w.now - at < WATCH_LIMITS.designHours * HOUR) return null;
+  // The maintainer already answered (a comment after the marker), or the bound implementer has work for it.
+  if (comments.some((c) => c.at > mark.at && isMaintainer(c.login, w.engine.config.maintainers))) return null;
+  const b = bindings.find((x) => x.pr === p.number);
+  if (b && (b.turn || b.wait || b.inbox?.length)) return null;
+  if (w.runs.some((r) => r.state === "suspended" && r.ref?.pr === p.number)) return null;
+  return at;
+}
+
+const designWaitFacts = (w, bindings) => {
+  for (const p of w.snap.prs) {
+    const at = designWaitAt(w, p, bindings);
+    if (at === null) continue;
+    const issue = bindings.find((x) => x.pr === p.number)?.issue ?? null;
+    const title = issue ? w.snap.issues.find((i) => i.number === issue)?.title : p.title;
+    w.add({ key: `design-wait:${p.number}:${new Date(at).toISOString()}`, kind: "design-wait", issue, pr: p.number, text: `the design draft PR #${p.number}${issue ? ` (#${issue}${title ? ` ${title}` : ""})` : title ? ` (${title})` : ""} has waited ${ago(w.now - at)} for the maintainer: convert the draft to Ready for review to accept, or comment to change it`, since: new Date(at).toISOString() });
+  }
+};
+
+const conflictFact = (w, p, held) => {
+  if (outsideBlock(p, w.snap, w.engine.config, held) !== "conflict") return;
+  w.add({ key: `conflict:${p.number}:${p.headRefOid}`, kind: "conflict", pr: p.number, text: `PR #${p.number} conflicts with the default branch at head ${shortSha(p.headRefOid)}; it is outside APM, so nobody syncs it`, since: p.headSeenAt ?? null });
+};
+
+const ciRedFact = (w, p, bindings) => {
+  if (ciState(p) !== "red") return;
+  const b = bindings.find((x) => x.pr === p.number);
+  const busy = w.live.some((r) => r.role === "implementer" && (r.ref?.pr === p.number || (b && r.ref?.issue === b.issue))) || (b && (b.turn || b.wait || b.inbox?.length));
+  if (busy) return;
+  w.add({ key: `ci-red:${p.number}:${p.headRefOid ?? ""}`, kind: "ci-red", issue: b?.issue ?? null, pr: p.number, text: `checks failed on PR #${p.number}'s head ${shortSha(p.headRefOid)} and no implementer turn is running or queued for it`, since: p.headSeenAt ?? null });
+};
+
+// The facts that need the GitHub snapshot: idle, design-wait, then conflict and ci-red per PR.
+const snapshotFacts = (w) => {
+  if (!w.snap) return;
+  const bindings = listBindings(w.engine.state);
+  idleFacts(w, bindings);
+  designWaitFacts(w, bindings);
+  const held = w.engine.store ? runtimeGates(w.engine.store).held : [];
+  for (const p of w.snap.prs) {
+    conflictFact(w, p, held);
+    ciRedFact(w, p, bindings);
+  }
+};
+
+const noReportFacts = (w) => {
+  for (const r of reportRates(w.runs, w.now)) {
+    if (r.runs < 4 || r.rate < 1 / 3) continue;
+    w.add({ key: `no-report:${r.role}:${r.provider}:${r.model ?? ""}`, kind: "no-report", text: `${r.role} runs on ${r.provider}${r.model ? `/${r.model}` : ""} ended without a report ${r.noReport} of ${r.runs} times in 7 days`, since: null });
+  }
+};
+
+const eventFacts = (w) => {
+  for (const e of stateOf(w.dir).events.read({ kind: "merged", since: new Date(w.now - HOUR).toISOString() })) {
+    w.add({ key: `merged:${e.pr}:${e.sha}`, kind: "merged", issue: e.issue ?? null, pr: e.pr, text: `PR #${e.pr}${e.issue ? ` (#${e.issue})` : ""} was merged`, since: e.at ?? null });
+  }
+  for (const e of stateOf(w.dir).events.read({ kind: "upgrade", since: new Date(w.now - DAY).toISOString() }).filter((x) => x.changes?.length)) {
+    const what = e.changes.join("; ");
+    w.add({ key: `upgraded:v${e.to}:${e.at}`, kind: "upgraded", text: `APM upgraded its state to v${e.to}: ${what}`, since: e.at ?? null });
+  }
+};
+
 // The facts now. engine: { dir, config }; snap: the GitHub snapshot (null: the GitHub facts are left out).
 export function computeWatch(engine, snap, now = engine.now()) {
   const dir = engine.dir;
-  const lim = WATCH_LIMITS;
   const runs = listRuns(stateOf(dir));
-  const live = runs.filter((r) => ACTIVE_STATES.includes(r.state));
   const facts = [];
-  const add = (f) => facts.push({ issue: null, pr: null, ...f });
-
-  for (const s of readStalls(engine.state)) add({ key: `stall:${s.key}`, kind: "stall", issue: s.issue, pr: s.pr, text: `${target(s)} stalled: ${s.reason}`, since: s.at });
-
-  for (const r of live) {
-    const since = Date.parse(r.times?.started ?? r.times?.admitted ?? "");
-    if (since && now - since >= lim.turnHours * HOUR) add({ key: `slow-turn:${r.run}`, kind: "slow-turn", issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, text: `the ${r.role} of ${target(r.ref)} has been running for ${ago(now - since)} (run ${r.run})`, since: new Date(since).toISOString() });
-  }
-  for (const r of runs.filter((x) => x.state === "suspended")) {
-    const since = Date.parse(r.suspension?.at ?? r.times?.updated ?? "");
-    if (since && now - since >= lim.quotaHours * HOUR) add({ key: `quota-wait:${r.run}`, kind: "quota-wait", issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, text: `the ${r.role} of ${target(r.ref)} has waited ${ago(now - since)} for ${r.provider ?? "its provider"}'s quota (run ${r.run}); it resumes by itself when the quota returns, or the maintainer can hand it off on the board (Hand off on the run)`, since: new Date(since).toISOString() });
-  }
-
-  for (const d of openDecisions(stateOf(dir))) {
-    const since = Date.parse(d.at);
-    if (now - since >= lim.decisionHours * HOUR) add({ key: `decision:${d.id}`, kind: "decision", issue: d.ref?.issue ?? null, pr: d.ref?.pr ?? null, text: `decision ${d.id} about ${target(d.ref)} has waited ${ago(now - since)} for an answer${d.maintainerOnly ? " from the maintainer" : ""}`, since: d.at });
-  }
-  const seenPermAgentReq = new Set();
-  for (const r of live) {
-    for (const [request, state] of Object.entries(r.permissions || {})) {
-      if (state !== "pending") continue;
-      if (r.backend?.agentId) seenPermAgentReq.add(`${r.backend.agentId}:${request}`);
-      const at = r.asks?.[request]?.at ?? r.times?.updated;
-      if (at && now - Date.parse(at) >= lim.decisionHours * HOUR) add({ key: `permission:${r.run}:${request}`, kind: "permission", issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, text: `the ${r.role} of ${target(r.ref)} has waited ${ago(now - Date.parse(at))} for permission to run ${r.asks?.[request]?.subject ?? request}`, since: at });
-    }
-  }
-  const allBindings = listBindings(engine.state);
-  const liveAgentIds = new Set(live.map((r) => r.backend?.agentId).filter(Boolean));
-  for (const b of allBindings) {
-    if (!b?.agent?.agentId) continue;
-    const run = bindingRunId(b);
-    const ref = { issue: b.issue, pr: b.pr ?? null };
-    for (const [request, state] of Object.entries(b.permissions || {})) {
-      if (state !== "pending") continue;
-      if (seenPermAgentReq.has(`${b.agent.agentId}:${request}`)) continue;
-      seenPermAgentReq.add(`${b.agent.agentId}:${request}`);
-      const at = b.asks?.[request]?.at ?? b.orphanLive?.at;
-      if (at && now - Date.parse(at) >= lim.decisionHours * HOUR) add({ key: `permission:${run}:${request}`, kind: "permission", issue: b.issue, pr: b.pr ?? null, text: `the implementer of ${target(ref)} (agent ${b.agent.agentId}) has waited ${ago(now - Date.parse(at))} for permission to run ${b.asks?.[request]?.subject ?? request}`, since: at });
-    }
-    if (b.orphanLive && !liveAgentIds.has(b.agent.agentId)) {
-      add({ key: `orphaned-session:${b.issue}:${b.agent.agentId}`, kind: "orphaned-session", issue: b.issue, pr: b.pr ?? null, text: `bound implementer session ${b.agent.agentId} for ${target(ref)} is ${b.orphanLive.status ?? "live"} in the backend with no live engine run${b.orphanLive.pendingPermissions ? ` (${b.orphanLive.pendingPermissions} pending permission)` : ""}`, since: b.orphanLive.at ?? null });
-    }
-  }
-
-  if (snap) {
-    const covered = (issue, pr) => live.some((r) => (issue && r.ref?.issue === issue) || (pr && r.ref?.pr === pr));
-    const bindings = listBindings(engine.state);
-    const prOf = (issue) => snap.prs.find((p) => bindings.find((b) => b.issue === issue)?.pr === p.number) ?? null;
-    for (const item of [...snap.issues.map((i) => ({ i, pr: prOf(i.number) })), ...snap.prs.map((p) => ({ p }))]) {
-      const x = item.i ?? item.p;
-      if (!WATCHED_LABELS.some((l) => labelsOf(x).includes(l))) continue;
-      const since = Date.parse(x.updated_at ?? x.updatedAt ?? "");
-      const ref = item.i ? { issue: x.number, pr: item.pr?.number ?? null } : { issue: null, pr: x.number };
-      if (!since || now - since < lim.idleHours * HOUR || covered(ref.issue, ref.pr)) continue;
-      add({ key: `idle:${item.i ? "issue" : "pr"}-${x.number}`, kind: "idle", ...ref, text: `${item.i ? `#${x.number}` : `PR #${x.number}`} has been ${labelsOf(x).find((l) => WATCHED_LABELS.includes(l))} for ${ago(now - since)} with nothing running on it`, since: new Date(since).toISOString() });
-    }
-    // A design draft waits for the maintainer to convert it to Ready: only a draft in PendingDesign whose newest phase
-    // marker is design-review (a revised draft gives a new key; an accepted or non-draft PR gives none).
-    for (const p of snap.prs) {
-      if (!p.isDraft || !labelsOf(p).includes("PendingDesign") || covered(null, p.number)) continue;
-      // The marker time is the only clock: no marker among the comments read (a cut list, or none) gives no fact, so the
-      // key never follows updated_at.
-      const comments = p.comments || [];
-      const mark = comments.filter((c) => phaseOf(c.body)).at(-1);
-      if (!mark || phaseOf(mark.body) !== "design-review") continue;
-      const at = Date.parse(mark.at);
-      if (!at || now - at < lim.designHours * HOUR) continue;
-      // The maintainer already answered (a comment after the marker), or the bound implementer has work for it.
-      if (comments.some((c) => c.at > mark.at && isMaintainer(c.login, engine.config.maintainers))) continue;
-      const b = bindings.find((x) => x.pr === p.number);
-      if (b && (b.turn || b.wait || b.inbox?.length)) continue;
-      if (runs.some((r) => r.state === "suspended" && r.ref?.pr === p.number)) continue;
-      const issue = b?.issue ?? null;
-      const title = issue ? snap.issues.find((i) => i.number === issue)?.title : p.title;
-      add({ key: `design-wait:${p.number}:${new Date(at).toISOString()}`, kind: "design-wait", issue, pr: p.number, text: `the design draft PR #${p.number}${issue ? ` (#${issue}${title ? ` ${title}` : ""})` : title ? ` (${title})` : ""} has waited ${ago(now - at)} for the maintainer: convert the draft to Ready for review to accept, or comment to change it`, since: new Date(at).toISOString() });
-    }
-    const held = engine.store ? runtimeGates(engine.store).held : [];
-    for (const p of snap.prs) {
-      if (outsideBlock(p, snap, engine.config, held) === "conflict") {
-        add({ key: `conflict:${p.number}:${p.headRefOid}`, kind: "conflict", pr: p.number, text: `PR #${p.number} conflicts with the default branch at head ${shortSha(p.headRefOid)}; it is outside APM, so nobody syncs it`, since: p.headSeenAt ?? null });
-      }
-      if (ciState(p) !== "red") continue;
-      const b = bindings.find((x) => x.pr === p.number);
-      const busy = live.some((r) => r.role === "implementer" && (r.ref?.pr === p.number || (b && r.ref?.issue === b.issue))) || (b && (b.turn || b.wait || b.inbox?.length));
-      if (busy) continue;
-      add({ key: `ci-red:${p.number}:${p.headRefOid ?? ""}`, kind: "ci-red", issue: b?.issue ?? null, pr: p.number, text: `checks failed on PR #${p.number}'s head ${shortSha(p.headRefOid)} and no implementer turn is running or queued for it`, since: p.headSeenAt ?? null });
-    }
-  }
-
-  for (const r of reportRates(runs, now)) {
-    if (r.runs < 4 || r.rate < 1 / 3) continue;
-    add({ key: `no-report:${r.role}:${r.provider}:${r.model ?? ""}`, kind: "no-report", text: `${r.role} runs on ${r.provider}${r.model ? `/${r.model}` : ""} ended without a report ${r.noReport} of ${r.runs} times in 7 days`, since: null });
-  }
-
-  for (const e of stateOf(dir).events.read({ kind: "merged", since: new Date(now - HOUR).toISOString() })) {
-    add({ key: `merged:${e.pr}:${e.sha}`, kind: "merged", issue: e.issue ?? null, pr: e.pr, text: `PR #${e.pr}${e.issue ? ` (#${e.issue})` : ""} was merged`, since: e.at ?? null });
-  }
-  for (const e of stateOf(dir).events.read({ kind: "upgrade", since: new Date(now - DAY).toISOString() }).filter((x) => x.changes?.length)) {
-    const what = e.changes.join("; ");
-    add({ key: `upgraded:v${e.to}:${e.at}`, kind: "upgraded", text: `APM upgraded its state to v${e.to}: ${what}`, since: e.at ?? null });
-  }
+  const w = { engine, dir, snap, now, runs, live: runs.filter((r) => ACTIVE_STATES.includes(r.state)), add: (f) => facts.push({ issue: null, pr: null, ...f }) };
+  for (const collect of [stallFacts, slowTurnFacts, quotaWaitFacts, decisionFacts, permissionFacts, snapshotFacts, noReportFacts, eventFacts]) collect(w);
   return facts;
 }
 

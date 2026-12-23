@@ -1,4 +1,5 @@
 import { ignore } from "../shared/ignore.mjs";
+import { sameName } from "../shared/helpers.mjs";
 import { hasMarker, phaseOf, reportBlockOf } from "../shared/markers.mjs";
 import { type Pr, type Repo, STALE_DESIGN, STALE_HEAD, VERDICT_LABELS } from "../shared/contracts.ts";
 import { placePrReview, type PrPlacementEngine } from "../shared/review-placement.mjs";
@@ -76,7 +77,7 @@ export function prLinkedIssues(repo: string, headRefName: string, body: string, 
 
 type Review = { author: { login: string } | null; state: string; commit?: { oid: string } | null };
 const myVerdict = (reviews: Review[], me: string) =>
-  reviews.filter((r) => r.author?.login.toLowerCase() === me.toLowerCase() && (r.state === "APPROVED" || r.state === "CHANGES_REQUESTED")).at(-1);
+  reviews.filter((r) => sameName(r.author?.login, me) && (r.state === "APPROVED" || r.state === "CHANGES_REQUESTED")).at(-1);
 
 // My latest verdict is Changes requested (comments are not verdicts).
 export const changesRequested = (reviews: Review[], me: string) => myVerdict(reviews, me)?.state === "CHANGES_REQUESTED";
@@ -260,7 +261,7 @@ export function selfApproved(
 ): boolean {
   const cmd = command.trim().toLowerCase();
   if (!cmd) return false;
-  const mine = comments.filter((c) => c.author?.login.toLowerCase() === me.toLowerCase() && c.body.trim().toLowerCase() === cmd);
+  const mine = comments.filter((c) => sameName(c.author?.login, me) && c.body.trim().toLowerCase() === cmd);
   const last = mine.at(-1);
   return !!last && Date.parse(last.createdAt) > Date.parse(headDate);
 }
@@ -359,7 +360,7 @@ export function acceptRefusal(
 export function requestChangesRefusal(pr: { number: number; state: string; author: string; me: string; head: string }, headSha: string, body: string): string | null {
   if (!body.trim()) return "Write what to change.";
   if (pr.state.toLowerCase() !== "open") return `#${pr.number} is no longer open.`;
-  if (pr.author.toLowerCase() === pr.me.toLowerCase()) return "You can't request changes on your own pull request.";
+  if (sameName(pr.author, pr.me)) return "You can't request changes on your own pull request.";
   if (pr.head !== headSha) return STALE_HEAD;
   return null;
 }

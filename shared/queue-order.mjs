@@ -1,7 +1,13 @@
 // The one queue order, shared by the engine (workflow/lib/protocol.mjs) and the board server: highest priority first
 // (catalog order, no label last), then lowest issue number. Normative text: workflow/spec/states.md section 1.1.
 
-export const labelNames = (issue) => (issue.labels || []).map((l) => (typeof l === "string" ? l : l.name));
+// The label names of an issue or PR. Null-safe: no item or no labels gives []; an entry is a string or `{ name }`, and an
+// entry with no string name is dropped.
+export const labelNames = (item) => {
+  const labels = item?.labels;
+  if (!Array.isArray(labels)) return [];
+  return labels.map((l) => (typeof l === "string" ? l : l?.name)).filter((n) => typeof n === "string");
+};
 
 // Labels are known by their group in .github/apm.yml (catalog: config.labels), never by name; only state names are fixed.
 export const inGroup = (issue, catalog, group) => {

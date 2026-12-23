@@ -1,5 +1,6 @@
 // Shared intake validation and discrepancy rules for the board (shared/request.ts, server/intake.ts)
 // and the CLI (workflow/lib/request.mjs). Dependency-free ESM so both Node CLI and the board bundle load it cleanly.
+import { sameName } from "./helpers.mjs";
 
 // Where new issues may start (workflow/spec/states.md section 1), and the language tag rule the CLI uses.
 export const INTAKE_STATES = ["Triage", "Backlog"];
@@ -37,12 +38,12 @@ export function checkLabels(labels, catalog) {
   const stale = [];
   const byGroup = new Map();
   for (const label of labels) {
-    const entry = allowed.find((l) => l.name.toLowerCase() === label.toLowerCase());
+    const entry = allowed.find((l) => sameName(l.name, label));
     if (!entry) {
-      if (!stale.some((s) => s.toLowerCase() === label.toLowerCase())) stale.push(label);
+      if (!stale.some((s) => sameName(s, label))) stale.push(label);
       continue;
     }
-    if (kept.some((k) => k.toLowerCase() === entry.name.toLowerCase())) continue;
+    if (kept.some((k) => sameName(k, entry.name))) continue;
     kept.push(entry.name);
     if (SINGLE_VALUE_GROUPS.includes(entry.group)) {
       byGroup.set(entry.group, [...(byGroup.get(entry.group) ?? []), entry.name]);
@@ -100,28 +101,28 @@ export function patchLabels(current, states, allowed, answer) {
   const st = lower(states);
   const al = lower(allowed);
   const keep = current.filter((l) => st.has(l.toLowerCase()) || !al.has(l.toLowerCase()));
-  return [...keep, ...answer.filter((l) => !keep.some((k) => k.toLowerCase() === l.toLowerCase()))];
+  return [...keep, ...answer.filter((l) => !keep.some((k) => sameName(k, l)))];
 }
 
 // The native type a create sends when issueTypes is not empty: the agent's if listed, else the form's, else the
 // first, because a non-empty issueTypes means every issue has a type (workflow/spec/config.md). null when empty.
 export function issueTypeOf(issueTypes, answer, formType) {
   if (!issueTypes.length) return null;
-  const pick = (t) => (t ? issueTypes.find((x) => x.toLowerCase() === t.toLowerCase()) : undefined);
+  const pick = (t) => (t ? issueTypes.find((x) => sameName(x, t)) : undefined);
   return pick(answer) ?? pick(formType) ?? issueTypes[0];
 }
 
 // Returns null when the repository has no issueTypes, no type was requested, or observed matches requested.
 export function typeDiscrepancyOf(issueTypes, requested, observed) {
   if (!issueTypes.length || !requested) return null;
-  if (observed && observed.toLowerCase() === requested.toLowerCase()) return null;
+  if (observed && sameName(observed, requested)) return null;
   return { requested, observed: observed ?? null };
 }
 
 // Reconciles a stored discrepancy against live GitHub state: clears it when closed or when observed matches requested.
 export function reconcileTypeDiscrepancy(discrepancy, observed, githubState) {
   if (!discrepancy || githubState === "closed") return null;
-  if (observed && observed.toLowerCase() === discrepancy.requested.toLowerCase()) return null;
+  if (observed && sameName(observed, discrepancy.requested)) return null;
   return { requested: discrepancy.requested, observed };
 }
 
@@ -143,13 +144,13 @@ export function validateIntakeDraft(draft, config) {
   const rawState = draft?.state != null && String(draft.state).trim() !== ""
     ? String(draft.state).trim()
     : (config?.intake?.state || "Triage");
-  const matchedIntakeState = INTAKE_STATES.find((s) => s.toLowerCase() === rawState.toLowerCase()) ?? null;
+  const matchedIntakeState = INTAKE_STATES.find((s) => sameName(s, rawState)) ?? null;
   const stateCatalog = catalog.filter((l) => l.group === "state");
   let normalizedState = matchedIntakeState ?? rawState;
   if (!matchedIntakeState) {
     errors.push(`state "${rawState}" is not an intake state (allowed: ${INTAKE_STATES.join(", ")})`);
   } else if (stateCatalog.length > 0) {
-    const catalogEntry = stateCatalog.find((l) => l.name.toLowerCase() === matchedIntakeState.toLowerCase());
+    const catalogEntry = stateCatalog.find((l) => sameName(l.name, matchedIntakeState));
     if (!catalogEntry) {
       errors.push(`state "${matchedIntakeState}" is not configured as a state label in the catalog`);
     } else {
@@ -164,7 +165,7 @@ export function validateIntakeDraft(draft, config) {
     if (!rawType) {
       errors.push(`native type is required (allowed: ${issueTypes.join(", ")})`);
     } else {
-      const matched = issueTypes.find((t) => t.toLowerCase() === rawType.toLowerCase());
+      const matched = issueTypes.find((t) => sameName(t, rawType));
       if (!matched) errors.push(`unknown native type "${rawType}" (allowed: ${issueTypes.join(", ")})`);
       else normalizedType = matched;
     }
@@ -209,8 +210,8 @@ export function validateEpicDraft(draft, config) {
   const issueTypes = Array.isArray(config?.issueTypes) ? config.issueTypes : [];
   const sizes = catalog.filter((l) => l.group === "size").map((l) => l.name);
   const sizeNames = sizes.length ? sizes : ["Size:S", "Size:M", "Size:L"];
-  if (!catalog.some((l) => l.name.toLowerCase() === EPIC_ITEM_LABEL.toLowerCase())) errors.push(`the ${EPIC_ITEM_LABEL} label is not in the label catalog`);
-  if (draft?.epic === true || (Array.isArray(draft?.labels) && draft.labels.some((l) => String(l).toLowerCase() === EPIC_ITEM_LABEL.toLowerCase()))) {
+  if (!catalog.some((l) => sameName(l.name, EPIC_ITEM_LABEL))) errors.push(`the ${EPIC_ITEM_LABEL} label is not in the label catalog`);
+  if (draft?.epic === true || (Array.isArray(draft?.labels) && draft.labels.some((l) => sameName(String(l), EPIC_ITEM_LABEL)))) {
     errors.push(`the ${EPIC_ITEM_LABEL} label is set by the command: remove it from the draft`);
   }
   const raw = draft?.items;
@@ -226,7 +227,7 @@ export function validateEpicDraft(draft, config) {
       if (!ITEM_KEY.test(key)) errors.push(`${at}: key must use letters, digits and hyphens only`);
       else if (seen.includes(key)) errors.push(`${at}: duplicate key "${key}"`);
       const name = key ? `${at} (${key})` : at;
-      if (it.epic === true || it.items !== undefined || (Array.isArray(it.labels) && it.labels.some((l) => String(l).toLowerCase() === EPIC_ITEM_LABEL.toLowerCase()))) {
+      if (it.epic === true || it.items !== undefined || (Array.isArray(it.labels) && it.labels.some((l) => sameName(String(l), EPIC_ITEM_LABEL)))) {
         errors.push(`${name}: an item cannot be an epic; epics do not nest`);
       } else if (it.labels !== undefined) {
         errors.push(`${name}: items take no labels; they inherit the priority and area of the epic`);
@@ -237,7 +238,7 @@ export function validateEpicDraft(draft, config) {
       const body = typeof it.body === "string" ? stripMarkers(it.body).trim() : "";
       let type = head.normalized.type;
       if (it.type != null && String(it.type).trim() !== "") {
-        const matched = issueTypes.find((t) => t.toLowerCase() === String(it.type).trim().toLowerCase());
+        const matched = issueTypes.find((t) => sameName(t, String(it.type).trim()));
         if (!issueTypes.length) errors.push(`${name}: native type "${it.type}" is not allowed when issueTypes is empty`);
         else if (!matched) errors.push(`${name}: unknown native type "${it.type}" (allowed: ${issueTypes.join(", ")})`);
         else type = matched;
@@ -274,9 +275,9 @@ export function verifyIntakeIssue(requested, observed, config) {
   const observedType = observed?.type ? String(observed.type) : null;
   const observedState = observed?.state !== undefined
     ? (observed.state ? String(observed.state) : null)
-    : (obsLabels.find((l) => stateNames.some((s) => s.toLowerCase() === l.toLowerCase())) ?? null);
+    : (obsLabels.find((l) => stateNames.some((s) => sameName(s, l))) ?? null);
   const observedPriorities = obsLabels.length > 0
-    ? obsLabels.filter((l) => priorityNames.some((p) => p.toLowerCase() === l.toLowerCase()))
+    ? obsLabels.filter((l) => priorityNames.some((p) => sameName(p, l)))
     : (observed?.priority ? [String(observed.priority)] : []);
   const observedPriority = observedPriorities[0] ?? null;
   const observedParent = typeof observed?.parent === "number" ? observed.parent : null;
@@ -299,7 +300,7 @@ export function verifyIntakeIssue(requested, observed, config) {
       });
     }
   } else if (reqType && issueTypes.length === 0) {
-    if (!observedType || observedType.toLowerCase() !== reqType.toLowerCase()) {
+    if (!observedType || !sameName(observedType, reqType)) {
       differences.push({
         field: "type",
         requested: reqType,
@@ -312,7 +313,7 @@ export function verifyIntakeIssue(requested, observed, config) {
   // State
   const reqState = requested?.state ? String(requested.state) : null;
   if (reqState) {
-    if (!observedState || observedState.toLowerCase() !== reqState.toLowerCase()) {
+    if (!observedState || !sameName(observedState, reqState)) {
       differences.push({
         field: "state",
         requested: reqState,
@@ -326,7 +327,7 @@ export function verifyIntakeIssue(requested, observed, config) {
   const reqLabels = Array.isArray(requested?.labels) ? requested.labels : [];
   const reqPriority = requested?.priority
     ? String(requested.priority)
-    : (reqLabels.find((l) => priorityNames.some((p) => p.toLowerCase() === l.toLowerCase())) ?? null);
+    : (reqLabels.find((l) => priorityNames.some((p) => sameName(p, l))) ?? null);
   if (observedPriorities.length > 1) {
     differences.push({
       field: "priority",
@@ -335,7 +336,7 @@ export function verifyIntakeIssue(requested, observed, config) {
       message: `priority: observed multiple priority labels (${observedPriorities.join(", ")})`,
     });
   } else if (reqPriority) {
-    if (!observedPriority || observedPriority.toLowerCase() !== reqPriority.toLowerCase()) {
+    if (!observedPriority || !sameName(observedPriority, reqPriority)) {
       differences.push({
         field: "priority",
         requested: reqPriority,
@@ -360,7 +361,7 @@ export function verifyIntakeIssue(requested, observed, config) {
 
   if (requested?.milestone != null && requested.milestone !== "") {
     const reqMs = requested.milestone;
-    if (observedMilestone == null || String(observedMilestone).toLowerCase() !== String(reqMs).toLowerCase()) {
+    if (observedMilestone == null || !sameName(String(observedMilestone), String(reqMs))) {
       differences.push({
         field: "milestone",
         requested: reqMs,
@@ -371,7 +372,7 @@ export function verifyIntakeIssue(requested, observed, config) {
   }
 
   if (Array.isArray(requested?.projects) && requested.projects.length > 0) {
-    const missing = requested.projects.filter((p) => !observedProjects.some((o) => o.toLowerCase() === String(p).toLowerCase()));
+    const missing = requested.projects.filter((p) => !observedProjects.some((o) => sameName(o, String(p))));
     if (missing.length > 0) {
       differences.push({
         field: "projects",
