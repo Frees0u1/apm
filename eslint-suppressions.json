@@ -355,6 +355,11 @@
       "count": 1
     }
   },
+  "scripts/eva/compare.mjs": {
+    "complexity": {
+      "count": 1
+    }
+  },
   "scripts/eva/coverage-gaps.mjs": {
     "complexity": {
       "count": 2
@@ -406,7 +411,7 @@
       "count": 2
     },
     "no-nested-ternary": {
-      "count": 5
+      "count": 6
     }
   },
   "scripts/eva/proposals.mjs": {
@@ -430,7 +435,7 @@
       "count": 3
     },
     "no-nested-ternary": {
-      "count": 1
+      "count": 2
     }
   },
   "scripts/eva/review-outcomes.mjs": {
@@ -916,7 +921,7 @@
   },
   "workflow/lib/doctor.mjs": {
     "complexity": {
-      "count": 2
+      "count": 3
     },
     "max-depth": {
       "count": 2
@@ -1009,9 +1014,12 @@
   },
   "workflow/lib/engine/confine.mjs": {
     "complexity": {
-      "count": 1
+      "count": 2
     },
     "max-depth": {
+      "count": 1
+    },
+    "max-params": {
       "count": 1
     }
   },
