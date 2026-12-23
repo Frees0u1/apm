@@ -40,6 +40,13 @@ const keys = (a, b) => [...new Set([...Object.keys(a ?? {}), ...Object.keys(b ??
 
 const QUALITY_RATES = { firstPass: (r) => r.outcomes?.firstPass, rework: (r) => r.outcomes?.rework, blocked: (r) => r.outcomes?.blocked, abandoned: (r) => r.outcomes?.abandoned, regression: (r) => r.regressions?.confirmed };
 const DIMENSIONS = ["origin", "size", "domain"];
+const ZERO_TALLY = {
+  cohort: 0,
+  outcomes: { firstPass: 0, rework: 0, blocked: 0, abandoned: 0 },
+  regressions: { confirmed: 0 },
+  rates: { firstPass: null, rework: null, blocked: null, abandoned: null, regression: null },
+  denominators: { firstPass: 0, rework: 0, blocked: 0, abandoned: 0, regression: 0 },
+};
 
 function qualitySide(q, rate) {
   if (!q) return EMPTY;
@@ -55,8 +62,9 @@ function qualityRows(prev, cur) {
   for (const d of DIMENSIONS) {
     groups[d] = {};
     for (const v of keys(prev?.groups?.[d]?.values, cur?.groups?.[d]?.values)) {
-      const p = prev?.groups?.[d]?.values?.[v];
-      const c = cur?.groups?.[d]?.values?.[v];
+      // A label that a measured window does not have is a known empty tally there, not a missing result.
+      const p = prev?.groups?.[d]?.values?.[v] ?? (prev ? ZERO_TALLY : undefined);
+      const c = cur?.groups?.[d]?.values?.[v] ?? (cur ? ZERO_TALLY : undefined);
       groups[d][v] = [cohort(p, c), ...rates(p, c)];
     }
   }

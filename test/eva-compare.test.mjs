@@ -54,6 +54,14 @@ test("quality groups keep unknown as its own row and a label of one window has a
   const human = find(c.quality.groups.origin.human, "firstPass");
   assert.equal(human.previous.value, null);
   assert.equal(human.change, null);
+  // The label cohort of a measured window is a known 0, so its change is known.
+  const cohort = find(c.quality.groups.origin.human, "cohort");
+  assert.deepEqual(cohort.previous, { numerator: 0, denominator: null, value: 0 });
+  assert.equal(cohort.change, 2);
+  assert.equal(find(c.quality.groups.origin.unknown, "cohort").change, -2);
+  // A window with no quality result stays unknown.
+  const missing = compareWindows(window(quality(2, 1, 2, "human")), {});
+  assert.equal(find(missing.quality.groups.origin.human, "cohort").change, null);
 });
 
 test("the comparison is pure: the same inputs give the same output", () => {

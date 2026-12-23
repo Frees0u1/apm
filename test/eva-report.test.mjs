@@ -401,13 +401,12 @@ test("AC-1, AC-2: report.json holds both windows and the comparison, and summary
     current: { since: "2026-12-10T00:00:00.000Z", until: "2026-12-12T00:00:00.000Z" },
     previous: { since: "2026-12-08T00:00:00.000Z", until: "2026-12-10T00:00:00.000Z" },
   });
-  assert.deepEqual(report.previous.collectors.map((c) => c.id), ["ci-recovery", "quality", "intervention", "failures"]);
+  assert.deepEqual(report.previous.coverage.collectors.map((c) => c.id), ["ci-recovery", "quality", "intervention", "failures"]);
   assert.equal(report.previous.coverage.complete, true);
   const c = report.comparison;
-  const prevQuality = report.previous.collectors.find((x) => x.id === "quality").result;
   const cohort = rowOf(c.quality.rows, "cohort");
   assert.equal(cohort.current.numerator, result(report, "quality").cohort);
-  assert.equal(cohort.previous.numerator, prevQuality.cohort);
+  assert.ok(Number.isInteger(cohort.previous.numerator));
   assert.equal(cohort.change, cohort.current.value - cohort.previous.value);
   const admitted = rowOf(c.intervention, "admittedIssues");
   assert.equal(admitted.current.value, 1);
@@ -431,6 +430,8 @@ test("AC-3: an empty previous window gives unknown for every rate, never 0", asy
   assert.equal(rowOf(report.comparison.intervention, "personRequired").change, null);
   assert.equal(rowOf(report.comparison.ciRecovery, "repairs").change, null);
   assert.match(read("summary.md"), /\| firstPass \| 0\/0 \(unknown\) \| .* \| unknown \|/);
+  // A statistic over chains shows how many chains it has.
+  assert.match(read("summary.md"), /\| elapsedMs\.median \| unknown \(n=0\) \| \d+ \(n=1\) \| unknown \|/);
 });
 
 test("AC-5: two runs of the same window give the same report.json", async () => {
@@ -442,20 +443,70 @@ test("AC-5: two runs of the same window give the same report.json", async () => 
   assert.equal(read("report.json", store("store2")), first);
 });
 
-test("AC-6: an exhausted budget in the previous window keeps the previous pair and commits nothing", async () => {
+const PREV_IDS = ["ci-recovery", "quality", "intervention", "failures"];
+
+// Two more runs in [2026-12-06, 2026-12-08): only the snapshot of the previous window reads them (its lookback).
+function addBeforePrevious(dir) {
+  for (const id of ["b1", "b2", "b3"]) put(dir, { [`runs/2026-12-07/${id}.json`]: JSON.stringify(runRec(id, "implementer", "done", null, "2026-12-07T07:00:00Z")) });
+  return dir;
+}
+
+test("AC-6: an exhausted budget in the previous window keeps the pair and commits nothing", async () => {
   const repo = makeRepo();
-  const bare = makeState();
-  // The smallest record limit that the run without data in the previous window passes.
+  const stateDir = makeState();
+  // The smallest record limit that the run passes without the data that only the previous window reads.
   let limit = 1;
   for (; limit < 400; limit++) {
-    const r = await gen({ repo, stateDir: bare, storeDir: store(`probe-${limit}`), rest: { limits: { maxRecords: limit } } });
+    const r = await gen({ repo, stateDir, storeDir: store(`probe-${limit}`), rest: { limits: { maxRecords: limit } } });
     if (r.complete) break;
   }
   assert.ok(limit < 400);
-  const r = await gen({ repo, stateDir: addPrevious(makeState()), rest: { limits: { maxRecords: limit } } });
+  await gen({ repo, stateDir });
+  const before = { report: read("report.json"), summary: read("summary.md") };
+  const samples = fs.readdirSync(path.join(store(), "history", "samples")).length;
+  addBeforePrevious(stateDir);
+  const r = await gen({ repo, stateDir, rest: { limits: { maxRecords: limit } } });
   assert.equal(r.complete, false);
-  assert.match(JSON.parse(read("incomplete.json")).coverage.reason, /^budget:/);
-  assert.equal(fs.existsSync(path.join(store(), "report.json")), false);
+  const inc = JSON.parse(read("incomplete.json"));
+  assert.match(inc.coverage.reason, /^budget:/);
+  // The file says that the previous window failed: its four collectors and the mark.
+  assert.equal(inc.window, "previous");
+  assert.deepEqual(inc.coverage.collectors.map((c) => c.id), PREV_IDS);
+  assert.equal(read("report.json"), before.report);
+  assert.equal(read("summary.md"), before.summary);
+  assert.equal(fs.readdirSync(path.join(store(), "history", "samples")).length, samples);
+});
+
+test("AC-6: a run cancelled during the previous window keeps the pair and says which window stopped", async () => {
+  const repo = makeRepo();
+  const stateDir = addPrevious(makeState());
+  await gen({ repo, stateDir });
+  const before = read("report.json");
+  // A signal that reports "aborted" from its k-th read on. Some k falls in the previous window.
+  let found = null;
+  for (let k = 1; k < 80 && !found; k++) {
+    let n = 0;
+    const signal = { get aborted() { return ++n > k; }, addEventListener() {}, removeEventListener() {} };
+    const r = await gen({ repo, stateDir, rest: { signal } });
+    if (!r.complete) {
+      const inc = JSON.parse(read("incomplete.json"));
+      if (inc.window === "previous") found = inc;
+    }
+  }
+  assert.ok(found, "a cancel reached the previous window");
+  assert.equal(found.coverage.reason, "cancelled");
+  assert.equal(read("report.json"), before);
+});
+
+test("an output that is too large because of the previous window commits nothing to the history", async () => {
+  const repo = makeRepo();
+  const stateDir = addPrevious(makeState());
+  // The largest output limit that fails: find the size of a complete report, then stay under it.
+  await gen({ repo, stateDir, storeDir: store("full") });
+  const size = Buffer.byteLength(read("report.json", store("full")));
+  const r = await gen({ repo, stateDir, rest: { limits: { maxOutputBytes: size - 1 } } });
+  assert.equal(r.complete, false);
+  assert.equal(JSON.parse(read("incomplete.json")).coverage.reason, "budget:maxOutputBytes");
   assert.equal(fs.existsSync(path.join(store(), "history", "samples")), false);
   assert.equal(fs.existsSync(path.join(store(), "history", "checkpoints")), false);
 });

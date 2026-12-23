@@ -202,7 +202,7 @@ export async function generateReport({
     const sinceMs = parseInstant(since);
     const prevSince = new Date(sinceMs - (untilMs - sinceMs)).toISOString();
     const prevSnapshot = readSnapshot(stateDir, { since: prevSince, until: new Date(sinceMs).toISOString(), limits, repo: repository, budget });
-    if (signal?.aborted) return stop({ ...base, kind: "eva.incomplete" }, "cancelled");
+    if (signal?.aborted) return stop({ ...base, kind: "eva.incomplete", snapshot: prevSnapshot.revision, window: "previous" }, "cancelled");
     const prevRun = await runCollectors({
       snapshot: prevSnapshot,
       collectors: [
@@ -222,14 +222,44 @@ export async function generateReport({
     if (!prevRun.complete && !prevReason) prevReason = prevRun.collectors.find((c) => c.status !== "ok")?.reason ?? "incomplete";
     if (prevRun.complete && prevTruncated) prevReason = "budget:truncated";
     if (prevReason) {
-      const inc = prevRun.incomplete ?? { ...base, kind: "eva.incomplete", coverage: { complete: false, collectors: prevRun.collectors } };
+      // The file says that the previous window is the cause: its snapshot and its four collectors.
+      const inc = { ...(prevRun.incomplete ?? { ...base, kind: "eva.incomplete", coverage: { complete: false, collectors: prevRun.collectors } }), snapshot: prevSnapshot.revision, window: "previous" };
       return stop(inc, prevReason);
     }
     const resultMap = (r) => Object.fromEntries(r.report.collectors.map((c) => [c.id, c.result]));
     const comparison = compareWindows(resultMap(run), resultMap(prevRun));
 
-    // Each source commits on its own (samples first, then the checkpoint), and the store drops a sample it already has.
     const results = new Map(run.report.collectors.map((c) => [c.id, c.result]));
+    const bySource = {};
+    for (const src of SAMPLE_SOURCES) bySource[src.id] = (results.get(src.id)?.samples ?? []).length;
+    const harvested = Object.values(bySource).reduce((a, b) => a + b, 0);
+    const build = (retained) => {
+      const report = {
+        ...run.report,
+        window: snapshot.window,
+        windows: { current: snapshot.window, previous: prevSnapshot.window },
+        previous: { snapshot: prevSnapshot.revision, snapshotCoverage: prevSnapshot.coverage, coverage: prevRun.report.coverage },
+        comparison,
+        repository,
+        revision: sha,
+        snapshotCoverage: snapshot.coverage,
+        deliveries: { byOrigin: countOrigins(snapshot.merged) },
+        samples: { harvested: { bySource, total: harvested } },
+        history: { retained },
+      };
+      const text = `${JSON.stringify(report, null, 2)}\n`;
+      return { report, text, summary: renderSummary(JSON.parse(text)) };
+    };
+    // The output size is checked before the history commit, so a run that is too large commits nothing. No source can retain
+    // more than it holds now plus what this run harvested, so that bound gives a size that the final report does not exceed.
+    const bound = {};
+    for (const src of SAMPLE_SOURCES) bound[src.id] = history.samples({ source: src.id }).length + bySource[src.id];
+    const sized = build(bound);
+    if (!budget.outputFits(Buffer.byteLength(sized.text)) || !budget.outputFits(Buffer.byteLength(sized.summary))) {
+      return stop({ ...base, kind: "eva.incomplete", coverage: { complete: false, collectors: run.collectors } }, "budget:maxOutputBytes");
+    }
+
+    // Each source commits on its own (samples first, then the checkpoint), and the store drops a sample it already has.
     const committed = {};
     try {
       for (const src of SAMPLE_SOURCES) {
@@ -242,29 +272,9 @@ export async function generateReport({
       throw e;
     }
 
-    const bySource = {};
-    for (const src of SAMPLE_SOURCES) bySource[src.id] = (results.get(src.id)?.samples ?? []).length;
-    const harvested = Object.values(bySource).reduce((a, b) => a + b, 0);
     const retained = {};
     for (const src of SAMPLE_SOURCES) retained[src.id] = history.samples({ source: src.id }).length;
-    const report = {
-      ...run.report,
-      window: snapshot.window,
-      windows: { current: snapshot.window, previous: prevSnapshot.window },
-      previous: { snapshot: prevSnapshot.revision, snapshotCoverage: prevSnapshot.coverage, coverage: prevRun.report.coverage, collectors: prevRun.report.collectors },
-      comparison,
-      repository,
-      revision: sha,
-      snapshotCoverage: snapshot.coverage,
-      deliveries: { byOrigin: countOrigins(snapshot.merged) },
-      samples: { harvested: { bySource, total: harvested } },
-      history: { retained },
-    };
-    const text = `${JSON.stringify(report, null, 2)}\n`;
-    const summary = renderSummary(JSON.parse(text));
-    if (!budget.outputFits(Buffer.byteLength(text)) || !budget.outputFits(Buffer.byteLength(summary))) {
-      return stop({ ...base, kind: "eva.incomplete", coverage: { complete: false, collectors: run.collectors } }, "budget:maxOutputBytes");
-    }
+    const { report, text, summary } = build(retained);
 
     // Commit order: report.json, then summary.md. A failed summary write puts the previous report.json back.
     const reportPath = guardWrite(store, path.join(store, "report.json"));
@@ -310,9 +320,10 @@ const bullets = (obj) => {
 
 // One side of a comparison row: "numerator/denominator (value)", or the plain value, or "unknown" when there is none.
 const sideText = (s) => {
-  if (s.value == null && s.numerator == null) return "unknown";
+  if (s.value == null && s.numerator == null && s.denominator == null) return "unknown";
   const v = s.value == null ? "unknown" : s.value;
-  return s.denominator == null || s.numerator == null ? `${v}` : `${s.numerator}/${s.denominator} (${v})`;
+  if (s.denominator == null) return `${v}`;
+  return s.numerator == null ? `${v} (n=${s.denominator})` : `${s.numerator}/${s.denominator} (${v})`;
 };
 const changeText = (c) => (c == null ? "unknown" : c > 0 ? `+${c}` : `${c}`);
 const comparisonTable = (title, rows) => {
