@@ -31,7 +31,7 @@ export function NonBlockingControl({ state, disabled, onToggle, onSaveWait }: Pr
   const error = !parsed.ok ? parsed.error : null;
 
   return (
-    <View style={{ gap: space[1], maxWidth: "100%" }}>
+    <View style={{ gap: space[1], flexShrink: 1, maxWidth: "100%" }}>
       <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space[2] }}>
         <Switch value={enabled} disabled={disabled} label="Toggle Non-blocking mode" onValueChange={onToggle} />
         <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: enabled ? c.statusSuccess : c.foregroundMuted }}>

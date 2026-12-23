@@ -42,7 +42,7 @@ type RowProps = {
 export function Row(p: RowProps) {
   const { c, compact } = useUi();
   const minHeight = p.dense ? (p.onPress ? (compact ? 44 : 36) : 34) : (compact ? 48 : 44);
-  const style = { paddingHorizontal: space[4], paddingVertical: p.dense ? space[2] : space[3], gap: space[2], borderTopWidth: p.first ? 0 : 1, borderColor: c.border, minHeight, ...(p.highlight ? { backgroundColor: c.surface2 } : null) } as const;
+  const style = { paddingHorizontal: space[4], paddingVertical: p.dense ? space[2] : space[3], gap: space[2], borderTopWidth: p.first ? 0 : 1, borderColor: c.border, minHeight, justifyContent: p.dense ? "center" : undefined, ...(p.highlight ? { backgroundColor: c.surface2 } : null) } as const;
   const body = p.dense
     ? <>{p.icon || p.title !== undefined || p.meta !== undefined || p.right ? <DenseRowLine {...p} /> : null}{p.children}</>
     : <>{p.icon || p.title !== undefined || p.right ? <RowLine {...p} /> : null}{p.children}</>;
@@ -78,7 +78,7 @@ function RowLine(p: RowProps) {
         {p.icon ? <RowIcon icon={p.icon} vendor={p.vendor} color={p.iconColor} /> : null}
         <RowText {...p} />
       </View>
-      {p.right ? <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2], paddingLeft: compact && p.icon ? space[7] - space[1] : 0 }}>{p.right}</View> : null}
+      {p.right ? <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2], flexShrink: 1, minWidth: 0, maxWidth: stacked ? undefined : "75%", paddingLeft: compact && p.icon ? space[7] - space[1] : 0 }}>{p.right}</View> : null}
     </View>
   );
 }
