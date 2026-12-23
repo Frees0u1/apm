@@ -1,7 +1,8 @@
 // Agent avatars on PR and issue cards (docs/design.md 2.6): who works or worked on a card, as the engine's run registry and Paseo see it.
 // Pure, so the server (ledger), the client (Paseo snapshots) and the tests share one definition.
+import { sameName } from "./helpers.mjs";
 
-export const AGENT_ROLES = ["planner", "implementer", "reviewer", "verifier", "setup"] as const;
+export const AGENT_ROLES =["planner", "implementer", "reviewer", "verifier", "setup"] as const;
 export type AgentRole = (typeof AGENT_ROLES)[number];
 export const isAgentRole = (s: string): s is AgentRole => (AGENT_ROLES as readonly string[]).includes(s);
 
@@ -173,7 +174,7 @@ export function cardAgents(p: {
   const keys = new Set(refs.map(String));
   for (const s of p.snapshots.values()) {
     const role = s.labels["apm.role"];
-    const mine = (s.labels["apm.repo"] ?? "").toLowerCase() === p.repo.toLowerCase();
+    const mine = sameName(s.labels["apm.repo"] ?? "", p.repo);
     if (!mine || (!keys.has(s.labels["apm.issue"] ?? "") && !keys.has(s.labels["apm.pr"] ?? "")) || !role || !isAgentRole(role) || byId.has(s.id)) continue;
     byId.set(s.id, { id: s.id, role, provider: providerOf(s.provider), model: s.model, status: statusOfSnapshot(s), since: s.createdAt, open: "self" });
   }

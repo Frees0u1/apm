@@ -132,7 +132,8 @@ const cache = ttlCache<RepoWorkflow>({ ttl: TTL_MS, max: 64, onValue: (repo, v) 
 // Settings asks for fresh values, so an edited .github/apm.yml shows at once there.
 export const clearWorkflowCache = () => cache.clear();
 // Drops the last good config of one repository, so the list reads it again and reports a failure instead of the old value.
-export const forgetWorkflow = (repo: string) => { lastGood.delete(repo); };
+// The cache entry goes too: its load, still running, would otherwise put the last good value back.
+export const forgetWorkflow = (repo: string) => { lastGood.delete(repo); cache.delete(repo); };
 
 // The last good config of a repository, at once and with no read; undefined before the first good read.
 export const peekWorkflow = (repo: string): RepoWorkflow | undefined => lastGood.get(repo);

@@ -19,9 +19,12 @@ import noStyleLiteral from "./eslint/rules/no-style-literal.mjs";
 import noInlineFirstLine from "./eslint/rules/no-inline-first-line.mjs";
 import noInlineShortSha from "./eslint/rules/no-inline-short-sha.mjs";
 import noInlineUtcDay from "./eslint/rules/no-inline-utc-day.mjs";
+import noInlineSameName from "./eslint/rules/no-inline-same-name.mjs";
+import noInlineLabelNames from "./eslint/rules/no-inline-label-names.mjs";
 import tempDirCleanup from "./eslint/rules/temp-dir-cleanup.mjs";
 import timerNeedsHandle from "./eslint/rules/timer-needs-handle.mjs";
 import effectNeedsCleanup from "./eslint/rules/effect-needs-cleanup.mjs";
+import effectNeedsDeps from "./eslint/rules/effect-needs-deps.mjs";
 
 // The repository's own rules (eslint/rules/), registered as plugin `apm`.
 const apm = {
@@ -39,9 +42,12 @@ const apm = {
     "temp-dir-cleanup": tempDirCleanup,
     "timer-needs-handle": timerNeedsHandle,
     "effect-needs-cleanup": effectNeedsCleanup,
+    "effect-needs-deps": effectNeedsDeps,
     "no-inline-first-line": noInlineFirstLine,
     "no-inline-short-sha": noInlineShortSha,
     "no-inline-utc-day": noInlineUtcDay,
+    "no-inline-same-name": noInlineSameName,
+    "no-inline-label-names": noInlineLabelNames,
   },
 };
 
@@ -50,7 +56,7 @@ const apm = {
 // once the file is under MAX_LINES. test/lint-rules.test.mjs fails on a pin above the file's real length.
 export const MAX_LINES = 1000;
 export const MAX_LINES_PINS = {
-  "bin/cli.mjs": 1589,
+  "bin/cli.mjs": 1566,
 };
 
 const TS = "**/*.{ts,tsx,mts}";
@@ -415,7 +421,14 @@ for (const block of [
     files: ["workflow/**/*.mjs", "bin/**/*.mjs", "server/**/*.{ts,mts,mjs}", "index.server.ts", "shared/**/*.{ts,mts,mjs}", "client/**/*.{ts,tsx}", "index.client.tsx", "scripts/**/*.{mjs,ts,tsx}"],
     ignores: ["shared/helpers.mjs"],
     plugins: { apm },
-    rules: { "apm/no-inline-first-line": "error", "apm/no-inline-short-sha": "error", "apm/no-inline-utc-day": "error" },
+    rules: { "apm/no-inline-first-line": "error", "apm/no-inline-short-sha": "error", "apm/no-inline-utc-day": "error", "apm/no-inline-same-name": "error" },
+  },
+  {
+    name: "apm: no inline label names",
+    files: ["workflow/**/*.mjs", "bin/**/*.mjs", "server/**/*.{ts,mts,mjs}", "index.server.ts", "shared/**/*.{ts,mts,mjs}", "client/**/*.{ts,tsx}", "index.client.tsx", "scripts/**/*.{mjs,ts,tsx}"],
+    ignores: ["shared/queue-order.mjs"],
+    plugins: { apm },
+    rules: { "apm/no-inline-label-names": "error" },
   },
   {
     // Runtime code only: a `.catch` that just returns a fallback says why with `ignore()`. test/ and scripts/ are out of scope.
@@ -429,6 +442,12 @@ for (const block of [
     files: ["client/**/*.{ts,tsx}", "index.client.tsx"],
     plugins: { apm },
     rules: { "apm/effect-needs-cleanup": "error" },
+  },
+  {
+    name: "apm: effect needs deps",
+    files: ["client/**/*.{ts,tsx}", "index.client.tsx"],
+    plugins: { apm },
+    rules: { "apm/effect-needs-deps": "error" },
   },
   {
     // Control flow: a branch that returns needs no `else`, an `if` alone in an `else` is an `else if`, and callbacks

@@ -11,6 +11,11 @@ export function shortSha(sha, length = 7) {
   return sha ? String(sha).slice(0, length) : "";
 }
 
+/** Whether two names are the same text without case. Only strings match: `null` or `undefined` on either side is `false`. */
+export function sameName(a, b) {
+  return typeof a === "string" && typeof b === "string" && a.toLowerCase() === b.toLowerCase();
+}
+
 /** The UTC calendar day (`YYYY-MM-DD`) of a time: milliseconds, a Date or an ISO string. Throws on an invalid time, as `toISOString` does. */
 export function utcDay(time) {
   return new Date(time).toISOString().slice(0, 10);

@@ -1,6 +1,7 @@
 // GitHub issue reads, writes, marker lookup, and GraphQL status sync for New request (used by server/intake-context.ts).
 import { findSimilar, markerOf, type Workflow } from "../shared/contracts.ts";
 import { ignore } from "../shared/ignore.mjs";
+import { labelNames } from "../shared/queue-order.mjs";
 
 export type FiledIssue = { number: number; html_url: string; title: string; state?: string; labels?: { name: string }[]; type?: { name: string } | null };
 export type GhIssue = { number: number; state: string; title: string; body: string | null; html_url: string; labels: { name: string }[]; type?: { name: string } | null };
@@ -43,7 +44,7 @@ export function createIntakeGitHub(deps: IntakeGitHubDeps) {
   // Close as not planned and remove the state label (closed issues carry none, states.md section 1).
   async function closeIssue(repo: string, n: number) {
     const [issue, workflow] = await Promise.all([getIssue(repo, n), deps.workflow(repo)]);
-    const labels = issue.labels.map((l) => l.name).filter((l) => !workflow.stateLabels.includes(l));
+    const labels = labelNames(issue).filter((l) => !workflow.stateLabels.includes(l));
     await patch(repo, n, { state: "closed", state_reason: "not_planned", labels });
   }
 

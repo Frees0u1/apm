@@ -7,6 +7,7 @@
 // started before the write can finish after a newer one), so it keeps its overlay for SETTLED_GRACE_MS, then goes. When a
 // record settles, the older records of the same item go with it: their result was skipped or overtaken.
 import type { Inbox, RuntimeEntry } from "../shared/panel.ts";
+import { sameName } from "../shared/helpers.mjs";
 import { APPLIED_TTL_MS } from "./applied.ts";
 
 // Longer than the server's push interval (server/apm.ts), so one late push cannot undo a settled answer.
@@ -19,7 +20,6 @@ type Rec =
   | { id: number; at: number; repo: string; kind: "extend"; key: string; to: string; settledAt?: number };
 type NewRec = Rec extends infer R ? (R extends Rec ? Omit<R, "id" | "at" | "settledAt"> : never) : never;
 
-const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 // The keys `inboxItems` gives a card (shared/panel.ts).
 const decisionKey = (id: string) => `d:${id}`;
 const askKey = (a: { run: string; request: string }) => `p:${a.run}:${a.request}`;
@@ -44,7 +44,7 @@ export function createAnswered(timer: (f: () => void, ms: number) => void = (f, 
     changed();
     return id;
   };
-  const of = <K extends Rec["kind"]>(kind: K, repo: string, now: number) => recs.filter((r): r is Extract<Rec, { kind: K }> => r.kind === kind && same(r.repo, repo) && visible(r, now));
+  const of = <K extends Rec["kind"]>(kind: K, repo: string, now: number) => recs.filter((r): r is Extract<Rec, { kind: K }> => r.kind === kind && sameName(r.repo, repo) && visible(r, now));
   const paused = (repo: string, provider: string, server: boolean, now = Date.now()): boolean => {
     const r = of("pause", repo, now).filter((x) => x.key === provider).at(-1);
     return r ? r.to : server;
@@ -104,15 +104,15 @@ export function createAnswered(timer: (f: () => void, ms: number) => void = (f, 
     settleInbox(repo: string, inbox: Pick<Inbox, "decisions" | "permissions"> & { error?: string | null }, now = Date.now()) {
       if (inbox.error) return;
       const have = new Set([...inbox.decisions.map((d) => decisionKey(d.id)), ...inbox.permissions.map(askKey)]);
-      settle((r) => r.kind === "inbox" && same(r.repo, repo) && !have.has(r.key), now);
+      settle((r) => r.kind === "inbox" && sameName(r.repo, repo) && !have.has(r.key), now);
     },
     settlePauses(repo: string, pauses: ReadonlyMap<string, RuntimeEntry>, now = Date.now()) {
-      settle((r) => r.kind === "pause" && same(r.repo, repo) && pauses.has(r.key) === r.to, now);
+      settle((r) => r.kind === "pause" && sameName(r.repo, repo) && pauses.has(r.key) === r.to, now);
     },
     settleRuntime(repo: string, entries: RuntimeEntry[], error: string | null = null, now = Date.now()) {
       if (error) return;
       const byId = new Map(entries.map((e) => [e.id, e]));
-      settle((r) => same(r.repo, repo) && ((r.kind === "release" && !byId.has(r.key)) || (r.kind === "extend" && (!byId.has(r.key) || byId.get(r.key)!.until === r.to))), now);
+      settle((r) => sameName(r.repo, repo) && ((r.kind === "release" && !byId.has(r.key)) || (r.kind === "extend" && (!byId.has(r.key) || byId.get(r.key)!.until === r.to))), now);
     },
   };
 }

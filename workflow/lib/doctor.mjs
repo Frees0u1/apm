@@ -37,6 +37,7 @@ import { readSession } from "./supervisor-session.mjs";
 import { hotUpdateNote, preflight, providerCapabilitiesCheck } from "./preflight.mjs";
 import { ignore } from "../../shared/ignore.mjs";
 import { firstLine, shortSha } from "../../shared/helpers.mjs";
+import { labelNames } from "../../shared/queue-order.mjs";
 import { repoSlug, stateDir } from "./state.mjs";
 
 const SETUP = "run the apm-setup skill";
@@ -604,7 +605,7 @@ function toolingChecks(config, p, { root, read, dir, now }) {
 // the snapshot's `items`) and its native "blocked by" numbers. A failed read leaves that part unknown: no comments, and
 // dependencies from the body only.
 function withBlockedEvidence(p, issue) {
-  const names = (issue.labels || []).map((l) => (typeof l === "string" ? l : l.name));
+  const names = labelNames(issue);
   if (!names.includes("Blocked") || names.includes("Manual")) return issue;
   const out = { ...issue };
   const read = (path) => {

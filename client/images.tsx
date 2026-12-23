@@ -6,6 +6,7 @@ import { createElement, useEffect, useRef, useState, type ComponentType, type Re
 import { Animated, Platform, View } from "react-native";
 import { IMAGE_TYPES, imageProblem, imageTypeOf, MAX_IMAGES, type RequestImage } from "../shared/contracts";
 import { useUi, Press } from "./kit";
+import { useLatest } from "./useLatest";
 import { createKeyedTimers } from "./timers";
 import { exitMs, useEnter } from "./motion";
 import { radius, space } from "./tokens";
@@ -117,8 +118,7 @@ export function pickImages(onFiles: (files: FileListLike) => void) {
 // Thumbnails of the images with the request, each with a remove button.
 export function Thumbnails(p: { images: readonly RequestImage[]; onRemove(index: number): void }) {
   const [leaving, setLeaving] = useState<ReadonlySet<string>>(new Set());
-  const latest = useRef(p);
-  useEffect(() => { latest.current = p; });
+  const latest = useLatest(p);
   const timers = useRef(createKeyedTimers());
   // A fade still running at unmount ends at once: the removal the user asked for is never lost with the sheet content.
   useEffect(() => { const t = timers.current; return () => t.flushAll(); }, []);
