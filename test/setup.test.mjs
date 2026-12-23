@@ -1,4 +1,4 @@
-// test/setup.mjs keeps the suite inside the repository (a provider's sandbox) and off the machine's git setup. CI does not
+// test/setup.mjs keeps the suite in a folder of its own (a provider's sandbox) and off the machine's git setup. CI does not
 // run in a sandbox, so this file is what notices when it breaks.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -12,7 +12,8 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const TMP_BASE = path.join(ROOT, ".apm", "tmp") + path.sep;
 
 // The run's folder: in the system temporary folder (apm-test-*), or in the repository (test-*) when that is refused.
-const inRepo = (dir) => dir.startsWith(TMP_BASE) && path.basename(dir).startsWith("test-");
+// A TMPDIR that is itself inside <repo>/.apm/tmp gives the apm-test- name there.
+const inRepo = (dir) => dir.startsWith(TMP_BASE) && /^(apm-)?test-/.test(path.basename(dir));
 const ownFolder = (dir) => inRepo(dir) || (!dir.startsWith(ROOT + path.sep) && path.basename(dir).startsWith("apm-test-"));
 
 test("test setup: temporary files, git config and the APM homes are in the run's own folder", () => {
