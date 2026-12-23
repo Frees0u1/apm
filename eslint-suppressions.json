@@ -1,12 +1,4 @@
 {
-  "bin/cli.mjs": {
-    "complexity": {
-      "count": 3
-    },
-    "no-nested-ternary": {
-      "count": 6
-    }
-  },
   "client/About.tsx": {
     "no-nested-ternary": {
       "count": 4

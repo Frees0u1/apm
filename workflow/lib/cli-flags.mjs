@@ -1,6 +1,7 @@
 // The flags each command accepts (true: takes a value), keyed by "command sub" or "command". Anything else is a usage
 // error before the command runs, so an unsupported flag never reaches a command that writes (`labels sync --help`
-// once ran the sync). Kept apart from bin/cli.mjs so a test can import it without loading the CLI.
+// once ran the sync). Kept apart from the command handlers (bin/cli.mjs and workflow/lib/cli/) so a test can import it
+// without loading the CLI.
 export const FLAGS = {
   init: { "--maintainer": true, "--force": false, "--propose": false, "--json": false, "--checks": false, "--ci": false },
   doctor: { "--json": false, "--offline": false },

@@ -51,9 +51,7 @@ const apm = {
 // pinned at their length here. A pin may only be lowered, in the same change that shrinks the file; delete the entry
 // once the file is under MAX_LINES. test/lint-rules.test.mjs fails on a pin above the file's real length.
 export const MAX_LINES = 1000;
-export const MAX_LINES_PINS = {
-  "bin/cli.mjs": 1566,
-};
+export const MAX_LINES_PINS = {};
 
 const TS = "**/*.{ts,tsx,mts}";
 const JS = "**/*.{js,mjs,cjs}";
