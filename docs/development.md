@@ -215,6 +215,8 @@ npm run eva:report -- --since 2026-12-01T00:00:00Z --until 2026-12-08T00:00:00Z 
 
 A complete run writes `.apm/eva/report.json`, then `.apm/eva/summary.md`. Both files give the same counts, because the summary is made from the JSON. An incomplete run writes `.apm/eva/incomplete.json` with the reason. It keeps the last complete pair. The command exits with code 1 in that case. A run is incomplete after a cancel (Ctrl-C), an exhausted budget, a failed write or a failed history commit.
 
+The command also measures the previous window of equal length, `[since - (until - since), since)`, with the same budget. It runs CI recovery, quality, intervention and failure ranking on that window. `report.json` gets the keys `windows`, `previous` and `comparison`. The summary shows one table for each measure with the previous value, the current value and the change. A change is `unknown` when a denominator is 0 or missing in either window. It is never 0 in that case. A previous window that is incomplete makes the whole run incomplete. The sample sources run on the current window only.
+
 The merged deliveries are counted by origin: `human`, `generated`, `unknown` and `other`. The engine writes the origin, size and domain of each new `merged` event from the issue that the merge closes. `generated` means a bot author, the `apm:request` marker or a provider-id title prefix. `human` means a person as author and no such signal. Size is the `Size:*` label. Domain is the only `Area:*` label. A merge from before this change, a PR with no issue, or an issue with no such label stays `unknown`. The summary also shows the quality groups and the person-required groups by origin, size and domain, each with an `unknown` row. Harvested samples are counted apart, for each source. The summary shows this layout:
 
 ```text
@@ -237,11 +239,23 @@ The merged deliveries are counted by origin: `human`, `generated`, `unknown` and
 | eslint-suppressions | 2 | 2 |
 | doc-links | 1 | 1 |
 | all | 3 | 3 |
+
+## Comparison with the previous window
+
+- previous window: 2026-11-24T00:00:00.000Z to 2026-12-01T00:00:00.000Z
+- current window: 2026-12-01T00:00:00.000Z to 2026-12-08T00:00:00.000Z
+
+### Quality
+
+| Measure | Previous | Current | Change |
+|---|---|---|---|
+| cohort | 8 | 10 | +2 |
+| firstPass | 0/0 (unknown) | 6/9 (0.667) | unknown |
 ```
 
 The command keeps each sample in the history store. A rerun with the same window stores no sample twice. A run that stops during the history commit leaves the sources that it already committed. The next run gives the same `report.json` as a fresh run with an empty history.
 
-To clean up, delete `.apm/eva/` for everything, or delete `.apm/eva/history/` for the samples only. Git ignores both. The next run builds them again from the inputs that are available. [Offline report](../workflow/spec/report.md#offline-report) gives the file formats and the commit order. `test/eva-report.test.mjs` tests the command with fixtures in a temporary directory.
+To clean up, delete `.apm/eva/` for everything, or delete `.apm/eva/history/` for the samples only. Git ignores both. The next run builds them again from the inputs that are available. [Offline report](../workflow/spec/report.md#offline-report) gives the file formats and the commit order. `test/eva-compare.test.mjs` tests the comparison. `test/eva-report.test.mjs` tests the command with fixtures in a temporary directory.
 
 ### Layout and CI
 
