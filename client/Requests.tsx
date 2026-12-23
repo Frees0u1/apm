@@ -592,64 +592,63 @@ function PreviewBody(p: {
 
 /* ---------- Toasts with real buttons (6.7) ---------- */
 
-function RequestToast(p: {
+type ToastProps = {
   toast: Toast; visible: boolean; busy: string | null; canChange: boolean; onDismiss(): void;
   onPreview(r: RequestRow): void; onDiscard(r: RequestRow): void;
   onChange(r: RequestRow): void; onUndo(r: RequestRow): void; onReopen(r: RequestRow): void;
   onEdit(w: Words): void; onOpenList(): void;
-}) {
-  const { c, compact, reduceMotion } = useUi();
-  // Glides in from below (the Requests indicator side) and back out; the toast takes no touches once it leaves.
-  const enter = useEnter(p.visible, { feel: "glide", distance: 16, reduceMotion });
-  const t = p.toast;
-  const button = (label: string, a11y: string, onPress: () => void, busy?: boolean) => (
-    <Btn key={label} kind="secondary" label={busy ? "…" : label} a11y={a11y} disabled={busy} onPress={onPress} />
-  );
-  let icon: ReactNode;
-  let title: string;
-  let sub: string | null = null;
-  let actions: ReactNode[] = [];
-  if (t.kind === "drafting") {
-    icon = reduceMotion ? <Icon name="LoaderCircle" size={16} color={c.foregroundMuted} /> : <ActivityIndicator size="small" color={c.foregroundMuted} />;
-    title = "Drafting your request…";
-    sub = `in ${t.repo}`;
-  } else if (t.kind === "preview") {
-    const r = t.row;
-    icon = <Icon name="FileText" size={16} color={c.accent} />;
-    title = "Draft ready to review";
-    sub = r.draft?.title ?? r.title ?? firstLineOf(r.text);
-    actions = [
+};
+type ToastParts = { icon: ReactNode; title: string; sub?: string | null; actions?: ReactNode[] };
+type ToastEnv = { c: C; reduceMotion: boolean; button(label: string, a11y: string, onPress: () => void, busy?: boolean): ReactNode; p: ToastProps };
+const spinnerIcon = ({ c, reduceMotion }: ToastEnv) => reduceMotion ? <Icon name="LoaderCircle" size={16} color={c.foregroundMuted} /> : <ActivityIndicator size="small" color={c.foregroundMuted} />;
+// One helper for each toast kind: what the toast shows and which buttons it offers.
+const TOAST_PARTS: { [K in Toast["kind"]]: (t: Extract<Toast, { kind: K }>, x: ToastEnv) => ToastParts } = {
+  drafting: (t, x) => ({ icon: spinnerIcon(x), title: "Drafting your request…", sub: `in ${t.repo}` }),
+  preview: ({ row: r }, { c, button, p }) => ({
+    icon: <Icon name="FileText" size={16} color={c.accent} />,
+    title: "Draft ready to review",
+    sub: r.draft?.title ?? r.title ?? firstLineOf(r.text),
+    actions: [
       button("Discard", "Discard draft", () => p.onDiscard(r), p.busy === `${r.id}:discard`),
       button("Preview", "Preview draft before filing", () => p.onPreview(r)),
-    ];
-  } else if (t.kind === "filing") {
-    icon = reduceMotion ? <Icon name="LoaderCircle" size={16} color={c.foregroundMuted} /> : <ActivityIndicator size="small" color={c.foregroundMuted} />;
-    title = "Filing your request…";
-    sub = `in ${t.repo}`;
-  } else if (t.kind === "filed") {
-    const r = t.row;
-    icon = <Icon name={r.typeDiscrepancy ? "AlertCircle" : "CircleCheck"} size={16} color={r.typeDiscrepancy ? c.statusDanger : c.statusSuccess} />;
-    title = `Filed #${r.number} in ${r.state ?? "Triage"}`;
-    sub = r.typeDiscrepancy
+    ],
+  }),
+  filing: (t, x) => ({ icon: spinnerIcon(x), title: "Filing your request…", sub: `in ${t.repo}` }),
+  filed: ({ row: r }, { c, button, p }) => ({
+    icon: <Icon name={r.typeDiscrepancy ? "AlertCircle" : "CircleCheck"} size={16} color={r.typeDiscrepancy ? c.statusDanger : c.statusSuccess} />,
+    title: `Filed #${r.number} in ${r.state ?? "Triage"}`,
+    sub: r.typeDiscrepancy
       ? `${r.title ? `${r.title} · ` : ""}Type mismatch: requested ${r.typeDiscrepancy.requested}, GitHub has ${r.typeDiscrepancy.observed ?? "none"}`
-      : r.title;
-    actions = [
+      : r.title,
+    actions: [
       r.url ? button("Open", `Open #${r.number} on GitHub`, () => open(r.url!)) : null,
       p.canChange && r.agentId ? button("Change", `Change #${r.number} in the agent's chat`, () => p.onChange(r)) : null,
       button("Undo", `Undo: close #${r.number} as not planned`, () => p.onUndo(r), p.busy === `${r.id}:close`),
-    ];
-  } else if (t.kind === "closed") {
-    icon = <Icon name="CircleCheck" size={16} color={c.foregroundMuted} />;
-    title = t.row.number ? `Closed #${t.row.number} as not planned` : "Draft discarded";
-    actions = t.row.number ? [button("Reopen", `Reopen #${t.row.number}`, () => p.onReopen(t.row), p.busy === `${t.row.id}:reopen`)] : [];
-  } else {
-    icon = <Icon name="AlertCircle" size={16} color={c.statusDanger} />;
-    title = t.text;
-    actions = [
+    ],
+  }),
+  closed: ({ row: r }, { c, button, p }) => ({
+    icon: <Icon name="CircleCheck" size={16} color={c.foregroundMuted} />,
+    title: r.number ? `Closed #${r.number} as not planned` : "Draft discarded",
+    actions: r.number ? [button("Reopen", `Reopen #${r.number}`, () => p.onReopen(r), p.busy === `${r.id}:reopen`)] : [],
+  }),
+  failed: (t, { c, button, p }) => ({
+    icon: <Icon name="AlertCircle" size={16} color={c.statusDanger} />,
+    title: t.text,
+    actions: [
       t.words ? button("Edit", "Edit the request", () => p.onEdit(t.words!)) : null,
       t.row ? button("Requests", "Open the Requests list", p.onOpenList) : null,
-    ];
-  }
+    ],
+  }),
+};
+
+function RequestToast(p: ToastProps) {
+  const { c, compact, reduceMotion } = useUi();
+  // Glides in from below (the Requests indicator side) and back out; the toast takes no touches once it leaves.
+  const enter = useEnter(p.visible, { feel: "glide", distance: 16, reduceMotion });
+  const button = (label: string, a11y: string, onPress: () => void, busy?: boolean) => (
+    <Btn key={label} kind="secondary" label={busy ? "…" : label} a11y={a11y} disabled={busy} onPress={onPress} />
+  );
+  const { icon, title, sub = null, actions = [] } = (TOAST_PARTS[p.toast.kind] as (t: Toast, x: ToastEnv) => ToastParts)(p.toast, { c, reduceMotion, button, p });
   if (!enter.mounted) return null;
   return (
     <Animated.View pointerEvents={p.visible ? "box-none" : "none"}
@@ -788,62 +787,17 @@ function RequestChipBadge({ chip }: { chip: RequestChip }) {
   );
 }
 
-function RequestRowCard(p: {
+type RowProps = {
   row: RequestRow; busy: string | null; canChange: boolean; now: number;
   onPreview(r: RequestRow): void; onDiscard(r: RequestRow): void;
   onChange(r: RequestRow): void; onCloseIssue(r: RequestRow): void; onRetry(r: RequestRow): void; onClear(r: RequestRow): void; onEdit(r: RequestRow): void; onSetType(r: RequestRow): void;
-}) {
+};
+
+function RequestRowCard(p: RowProps) {
   const { c, multi } = useUi();
   const r = p.row;
-  // Clear and Retry both act on the newest attempt: while either runs, neither can start.
-  const working = p.busy === `${r.id}:retry` || p.busy === `${r.id}:clear`;
-  const where = multi ? ` · ${r.repo}` : "";
   const chips = requestChips(r);
-  let line: ReactNode;
-  let actions: ReactNode[] = [];
-  if (r.status === "drafting") {
-    line = <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{r.draft ? "Regenerating" : "Drafting"} · {clock(p.now - Date.parse(r.startedAt))}{where}</Text>;
-    if (r.draft) actions = [<Btn key="preview" kind="secondary" label="Preview" a11y="Open draft preview" onPress={() => p.onPreview(r)} />];
-  } else if (r.status === "preview") {
-    // A draft waiting for the user's confirmation is unfinished work: it sits with the pending items, never in the collapsed Submitted section.
-    line = <Text style={{ fontSize: type.meta.fontSize, color: c.accent }}>Draft ready · {r.draft?.type ? `${r.draft.type} · ` : ""}{r.draft?.state ?? "Triage"}{where}</Text>;
-    actions = [
-      <Btn key="discard" kind="quiet" label={p.busy === `${r.id}:discard` ? "Discarding…" : "Discard"} a11y="Discard draft" disabled={p.busy === `${r.id}:discard`} onPress={() => p.onDiscard(r)} />,
-      <Btn key="preview" kind="accent" label="Preview" a11y="Preview draft before filing" onPress={() => p.onPreview(r)} />,
-    ];
-  } else if (r.status === "filing") {
-    line = <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>Filing · {clock(p.now - Date.parse(r.startedAt))}{where}</Text>;
-  } else if (r.status === "filed") {
-    line = (
-      <View style={{ gap: space[1] }}>
-        <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>#{r.number}{r.similar.length ? ` · similar: ${r.similar.map((n) => `#${n}`).join(", ")}` : ""}{where}</Text>
-        {r.typeDiscrepancy ? (
-          <InlineError text={`Type mismatch: requested ${r.typeDiscrepancy.requested}, GitHub has ${r.typeDiscrepancy.observed ?? "none"}.`} />
-        ) : null}
-      </View>
-    );
-    if (!r.archived && r.githubState !== "closed") actions = [
-      p.canChange && r.agentId ? <Btn key="change" kind="secondary" label="Change" a11y={`Change #${r.number} in the agent's chat`} onPress={() => p.onChange(r)} /> : null,
-      <Btn key="close" kind="secondary" label={p.busy === `${r.id}:close` ? "Closing…" : "Close"} a11y={`Close #${r.number} as not planned`} disabled={p.busy === `${r.id}:close`} onPress={() => p.onCloseIssue(r)} />,
-    ];
-    if (r.typeDiscrepancy && r.githubState !== "closed") {
-      actions.unshift(
-        <Btn key="set-type" kind="secondary" label={p.busy === `${r.id}:set-type` ? "Setting type…" : "Set type"}
-          a11y={`Set #${r.number} type to ${r.typeDiscrepancy.requested}`} disabled={p.busy === `${r.id}:set-type`} onPress={() => p.onSetType(r)} />,
-      );
-    }
-    if (r.url) actions.unshift(<Btn key="open" kind="quiet" label="Open" a11y={`Open #${r.number} on GitHub`} onPress={() => open(r.url!)} />);
-  } else if (r.status === "closed") {
-    line = <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{r.number ? `Closed #${r.number} as not planned` : "Draft discarded"}{where}</Text>;
-    if (r.url) actions = [<Btn key="open" kind="quiet" label="Open" a11y={`Open #${r.number} on GitHub`} onPress={() => open(r.url!)} />];
-  } else {
-    line = <InlineError text={r.error ?? "Couldn't file this request"} />;
-    actions = [
-      <Btn key="clear" kind="quiet" label={p.busy === `${r.id}:clear` ? "Clearing…" : "Clear"} a11y="Clear the failed request" disabled={working} onPress={() => p.onClear(r)} />,
-      <Btn key="edit" kind="quiet" label="Edit" a11y="Edit the request" onPress={() => p.onEdit(r)} />,
-      <Btn key="retry" kind="secondary" label={p.busy === `${r.id}:retry` ? "Retrying…" : "Retry"} a11y="Retry the request" disabled={working} onPress={() => p.onRetry(r)} />,
-    ];
-  }
+  const { line, actions } = ROW_PARTS[r.status](r, { c, where: multi ? ` · ${r.repo}` : "", p });
   return (
     <View style={{ borderWidth: 1, borderColor: c.border, borderRadius: radius.card, padding: space[3], gap: space[1] + optical, backgroundColor: c.surface1 }}>
       <Text numberOfLines={2} style={{ fontSize: type.title.fontSize, fontWeight: "500", color: c.foreground }}>{r.draft?.title ?? r.title ?? firstLineOf(r.text)}</Text>
@@ -857,6 +811,75 @@ function RequestRowCard(p: {
     </View>
   );
 }
+
+// The line and buttons of each status come from the tables below. They stay after RequestRowCard: the feature map
+// (scripts/feature-map) names a control by the last component before it.
+type RowEnv = { c: C; where: string; p: RowProps };
+type RowParts = { line: ReactNode; actions: ReactNode[] };
+const timer = (r: RequestRow, now: number) => clock(now - Date.parse(r.startedAt));
+// The buttons of a filed request: Open and Set type lead, Change and Close follow, none once the issue is closed or archived.
+function filedActions(r: RequestRow, p: RowProps): ReactNode[] {
+  const open_ = r.githubState !== "closed";
+  const actions: ReactNode[] = [];
+  if (r.url) actions.push(<Btn key="open" kind="quiet" label="Open" a11y={`Open #${r.number} on GitHub`} onPress={() => open(r.url!)} />);
+  if (r.typeDiscrepancy && open_) {
+    actions.push(
+      <Btn key="set-type" kind="secondary" label={p.busy === `${r.id}:set-type` ? "Setting type…" : "Set type"}
+        a11y={`Set #${r.number} type to ${r.typeDiscrepancy.requested}`} disabled={p.busy === `${r.id}:set-type`} onPress={() => p.onSetType(r)} />,
+    );
+  }
+  if (!r.archived && open_) actions.push(
+    p.canChange && r.agentId ? <Btn key="change" kind="secondary" label="Change" a11y={`Change #${r.number} in the agent's chat`} onPress={() => p.onChange(r)} /> : null,
+    <Btn key="close" kind="secondary" label={p.busy === `${r.id}:close` ? "Closing…" : "Close"} a11y={`Close #${r.number} as not planned`} disabled={p.busy === `${r.id}:close`} onPress={() => p.onCloseIssue(r)} />,
+  );
+  return actions;
+}
+// One helper for each request status: the line under the title and the buttons.
+const ROW_PARTS: Record<RequestRow["status"], (r: RequestRow, x: RowEnv) => RowParts> = {
+  drafting: (r, { c, where, p }) => ({
+    line: <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{r.draft ? "Regenerating" : "Drafting"} · {timer(r, p.now)}{where}</Text>,
+    actions: r.draft ? [<Btn key="preview" kind="secondary" label="Preview" a11y="Open draft preview" onPress={() => p.onPreview(r)} />] : [],
+  }),
+  // A draft waiting for the user's confirmation is unfinished work: it sits with the pending items, never in the collapsed Submitted section.
+  preview: (r, { c, where, p }) => ({
+    line: <Text style={{ fontSize: type.meta.fontSize, color: c.accent }}>Draft ready · {r.draft?.type ? `${r.draft.type} · ` : ""}{r.draft?.state ?? "Triage"}{where}</Text>,
+    actions: [
+      <Btn key="discard" kind="quiet" label={p.busy === `${r.id}:discard` ? "Discarding…" : "Discard"} a11y="Discard draft" disabled={p.busy === `${r.id}:discard`} onPress={() => p.onDiscard(r)} />,
+      <Btn key="preview" kind="accent" label="Preview" a11y="Preview draft before filing" onPress={() => p.onPreview(r)} />,
+    ],
+  }),
+  filing: (r, { c, where, p }) => ({
+    line: <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>Filing · {timer(r, p.now)}{where}</Text>,
+    actions: [],
+  }),
+  filed: (r, { c, where, p }) => ({
+    line: (
+      <View style={{ gap: space[1] }}>
+        <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>#{r.number}{r.similar.length ? ` · similar: ${r.similar.map((n) => `#${n}`).join(", ")}` : ""}{where}</Text>
+        {r.typeDiscrepancy ? (
+          <InlineError text={`Type mismatch: requested ${r.typeDiscrepancy.requested}, GitHub has ${r.typeDiscrepancy.observed ?? "none"}.`} />
+        ) : null}
+      </View>
+    ),
+    actions: filedActions(r, p),
+  }),
+  closed: (r, { c, where }) => ({
+    line: <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{r.number ? `Closed #${r.number} as not planned` : "Draft discarded"}{where}</Text>,
+    actions: r.url ? [<Btn key="open" kind="quiet" label="Open" a11y={`Open #${r.number} on GitHub`} onPress={() => open(r.url!)} />] : [],
+  }),
+  failed: (r, { p }) => {
+    // Clear and Retry both act on the newest attempt: while either runs, neither can start.
+    const working = p.busy === `${r.id}:retry` || p.busy === `${r.id}:clear`;
+    return {
+      line: <InlineError text={r.error ?? "Couldn't file this request"} />,
+      actions: [
+        <Btn key="clear" kind="quiet" label={p.busy === `${r.id}:clear` ? "Clearing…" : "Clear"} a11y="Clear the failed request" disabled={working} onPress={() => p.onClear(r)} />,
+        <Btn key="edit" kind="quiet" label="Edit" a11y="Edit the request" onPress={() => p.onEdit(r)} />,
+        <Btn key="retry" kind="secondary" label={p.busy === `${r.id}:retry` ? "Retrying…" : "Retry"} a11y="Retry the request" disabled={working} onPress={() => p.onRetry(r)} />,
+      ],
+    };
+  },
+};
 
 function RequestsListBody(p: {
   rows: RequestRow[]; busy: string | null; refreshing: boolean; canChange: boolean; now: number;

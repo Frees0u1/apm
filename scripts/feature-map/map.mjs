@@ -73,20 +73,43 @@ export const GROUPS = [
   { view: "Column tabs", file: "Board.tsx", component: "Pills", controls: [["Column tab", "(no label)"]] },
 
   // ── Needs you ────────────────────────────────────────────────
+  // One group for each card kind (client/NeedsYou.tsx); a name stays unique inside the view.
+  { view: "Needs you", file: "NeedsYou.tsx", component: "MergeHoldCard", controls: [["Open review", "Open review of PR #"]] },
   {
-    view: "Needs you", file: "NeedsYou.tsx", component: "NeedsYou",
+    view: "Needs you", file: "NeedsYou.tsx", component: "PermissionCard",
     controls: [
-      ["Open review", "Open review of PR #"], ["Deny", "Deny: "], ["Allow once", "Allow once: "],
+      ["Deny", "Deny: "], ["Allow once", "Allow once: "],
       ["Always allow", "{always ? `Confirm: always allow ${q.pattern} for the ${q.role} in all profiles` : `Always allow: ${q.pattern}`}"],
-      ["Cancel", "Cancel"], ["Answer", "Answer ", 4], ["Show or hide actions", "{`${menuOpen ? \"Hide\" : \"Show\"} actions for ${d.id}`}"], ["Details", "{`${detailsOpen ? \"Hide\" : \"Show\"} details for ${d.id}`}"], ["Start discussion", "Start discussion for "], ["Open chat", "Open chat for ", 2], ["Confirm", "Confirm ", 2],
+      ["Cancel", "Cancel"],
+    ],
+  },
+  {
+    view: "Needs you", file: "NeedsYou.tsx", component: "DecisionCard",
+    controls: [
+      ["Answer", "Answer ", 2], ["Workflow answer", "{a11y}", 2], ["Show or hide actions", "{`${menuOpen ? \"Hide\" : \"Show\"} actions for ${d.id}`}"], ["Details", "{`${detailsOpen ? \"Hide\" : \"Show\"} details for ${d.id}`}"],
+      ["Start discussion", "Start discussion for "], ["Open chat", "Open chat for "], ["Confirm", "Confirm ", 2],
       ["Note", "{noteLabel}"], ["Send note", "Send "], ["Cancel note", "Cancel the note for "],
+    ],
+  },
+  {
+    view: "Needs you", file: "NeedsYou.tsx", component: "QuestionCard",
+    controls: [
       ["Question option", "{`${item.multiSelect ? \"Toggle\" : \"Select\"} ${opt.label} for ${item.question}`}"],
       ["Custom answer", "Custom answer for "],
       ["Send answer", "Send answer for "],
-      ["Show or hide body", "{st.full ? \"Show less of the body\" : \"Show all of the body\"}"],
-      ["File issue", "File ", 2], ["Edit issue", "Edit "], ["Edit field", "{label}"], ["Cancel edit", "Cancel the edit"],
+      ["Open question chat", "Open chat for "],
+    ],
+  },
+  {
+    view: "Needs you", file: "NeedsYou.tsx", component: "IntakeButtons",
+    controls: [
+      ["File issue", "File ", 2], ["Edit issue", "Edit "], ["Cancel edit", "Cancel the edit"],
       ["Decline issue", "Decline ", 2], ["Cancel decline", "Cancel the decline"],
     ],
+  },
+  {
+    view: "Needs you", file: "NeedsYou.tsx", component: "IntakeCard",
+    controls: [["Show or hide body", "{st.full ? \"Show less of the body\" : \"Show all of the body\"}"], ["Edit field", "{label}"]],
   },
 
   // ── Requests ─────────────────────────────────────────────────
