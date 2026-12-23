@@ -1656,7 +1656,9 @@ test("broker: own-process pkill and tree-link ln -s for the implementer (#1716)"
     const nm = "ln -s ../../../node_modules .apm/tmp/base/node_modules";
     assert.deepEqual([decision(own).decision, decision(own).rule], ["approve", "rule:own-process"]);
     assert.deepEqual([decision(nm).decision, decision(nm).rule], ["approve", "rule:tree-link"]);
-    for (const cmd of [`pkill -9 -f '${wt}/.apm/tmp/srv.mjs'`, "pkill -f agent-issue-1350/.apm/tmp/x -TERM"]) assert.equal(decision(cmd).rule, "rule:own-process", cmd);
+    for (const cmd of [`pkill -9 -f '${wt}/.apm/tmp/srv.mjs'`, "pkill -f agent-issue-1350/.apm/tmp/x -TERM", 'pkill -f "agent-issue-1350/.apm/tmp/x" 2>/dev/null']) {
+      assert.equal(decision(cmd).rule, "rule:own-process", cmd);
+    }
     // A dangling link to a path inside, a link at the top, after a cd, with -f/-n/-v, and an absolute target inside.
     for (const cmd of ["ln -s docs/a.md docs/b.md", "ln -sfn node_modules nm", "cd docs && ln -s ../node_modules nm", "ln -s -v ../node_modules docs/nm", `ln -s ${wt}/node_modules .apm/tmp/a/nm`,
       // a parent the same line creates first: judged before the mkdir runs
@@ -1668,7 +1670,7 @@ test("broker: own-process pkill and tree-link ln -s for the implementer (#1716)"
     for (const cmd of ["pkill -f node", 'pkill -f "agent-issue-9999/.apm/tmp/x"', 'pkill -f "a|agent-issue-1350/.apm/tmp/"', 'pkill -f "agent-issue-1350/src"',
       'pkill -u me -f "agent-issue-1350/.apm/tmp/x"', "killall node", 'pkill -f "agent-issue-1350/.apm/tmp/(x|y)"', 'pkill -f "agent-issue-1350/.apm/tmp/x+"', 'pkill -f "^agent-issue-1350/.apm/tmp/x"', "pkill node",
       'pkill -f "agent-issue-1350/.apm/tmp/x" "agent-issue-1350/.apm/tmp/y"', "pkill -f -f agent-issue-1350/.apm/tmp/x", "pkill -f agent-issue-1350/.apm/tmp/$X",
-      "timeout 5 pkill -f node"]) {
+      "timeout 5 pkill -f node", 'pkill -f "agent-issue-1350/.apm/tmp/x" > .apm/tmp/log']) {
       const r = decision(cmd);
       assert.deepEqual([r.decision, r.rule], ["deny", "rule:pkill outside"], cmd);
       assert.match(r.response.message, /Only `pkill -f/, cmd);
