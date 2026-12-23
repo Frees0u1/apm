@@ -7,12 +7,16 @@ import {
   COLLECTOR_ID,
   EXCLUSION_REASONS,
   evidenceFingerprint,
+  groupEvidence,
   PROPOSALS_KIND,
   PROPOSALS_VERSION,
   proposalKey,
   proposalsCollector,
   SLOT_LIMIT,
+  SUB_TEMPLATES,
   selectProposals,
+  TEMPLATE_TEXT,
+  TEMPLATES,
 } from "../scripts/eva/proposals.mjs";
 import { runCollectors } from "../scripts/eva/run.mjs";
 import { sampleId } from "../scripts/eva/sample.mjs";
@@ -126,13 +130,57 @@ test("AC-3: each proposal has all fields; each exclusion has a known reason; cou
   });
   for (const p of out.proposals) {
     for (const f of ["hypothesis", "acceptance", "risk", "rollback", "fingerprint"]) assert.ok(typeof p[f] === "string" && p[f].length > 0 && ID.test(p[f]), f);
-    assert.ok(p.evidence.length > 0);
+    assert.ok(p.evidence.issues.length + p.evidence.prs.length + p.evidence.runs.length + p.evidence.other.length > 0);
+    assert.ok(["repair", "diagnosis"].includes(p.kind));
   }
   for (const e of out.exclusions) assert.ok(EXCLUSION_REASONS.includes(e.reason));
   assert.equal(out.counts.byReason["no-template"], 1);
   assert.equal(out.counts.byReason["unknown-evidence"], 1); // no evidence wins over no template
   assert.equal(out.counts.byReason["not-recurring"], 1);
   assert.ok(reconciles(out));
+});
+
+test("a sub-cause makes a repair; a class with none is a diagnosis with the same key as before", () => {
+  const sub = [{ id: "revise-without-verify-fail", issues: [1, 2, 3] }];
+  const out = selectProposals({
+    repository: REPO,
+    slots: 5,
+    failures: failures(
+      failure("rework", { issues: [1, 2, 3, 4], subCauses: sub, evidence: ["issue-1", "pr-10", "run:r1", "attempt-2", "findings-3", "sha:abc"] }),
+      failure("verify-fail", { issues: [5, 6, 7], subCauses: [], evidence: ["issue-5", "attempt-1"] }),
+    ),
+  });
+  const [repair, diag] = out.proposals;
+  assert.equal(repair.kind, "repair");
+  assert.equal(repair.target.symbol, "rework:revise-without-verify-fail");
+  assert.deepEqual(repair.issues, [1, 2, 3]);
+  assert.equal(repair.affected, 3);
+  assert.equal(repair.hypothesis, "hyp-rework-revise-without-verify-fail");
+  assert.deepEqual(repair.evidence, { issues: ["issue-1"], prs: ["pr-10"], runs: ["run:r1"], other: ["sha:abc"] });
+  assert.equal(diag.kind, "diagnosis");
+  assert.equal(diag.target.symbol, "verify-fail");
+  assert.equal(diag.affected, 3);
+  // A whole-class proposal keeps the key it had; a sub-cause has its own stable key.
+  assert.equal(diag.key, proposalKey({ repository: REPO, detector: "failures", class: "verify-fail", symbol: "verify-fail" }));
+  assert.equal(repair.key, proposalKey({ repository: REPO, detector: "failures", class: "rework", symbol: "rework:revise-without-verify-fail" }));
+  // Dedupe and rejection still work on the new keys.
+  const again = selectProposals({
+    repository: REPO,
+    failures: failures(failure("verify-fail", { issues: [5, 6, 7], evidence: ["issue-5", "attempt-9"] })),
+    openWork: [],
+    decisions: [{ key: diag.key, fingerprint: diag.fingerprint }],
+  });
+  assert.equal(again.counts.byReason["rejected-unchanged"], 1);
+  const open = selectProposals({ repository: REPO, failures: failures(failure("verify-fail")), openWork: [{ key: diag.key, origin: "human", priority: "P3" }] });
+  assert.equal(open.counts.byReason["open-work"], 1);
+});
+
+test("every template ID has plain text and no ID list holds a counter", () => {
+  const ids = new Set(["risk-low", "risk-medium", "revert-change"]);
+  for (const t of [...Object.values(TEMPLATES), ...Object.values(SUB_TEMPLATES)]) for (const f of ["hypothesis", "acceptance", "risk", "rollback"]) ids.add(t[f]);
+  for (const id of ids) assert.ok(typeof TEMPLATE_TEXT[id] === "string" && TEMPLATE_TEXT[id].length > 0, id);
+  const g = groupEvidence(["attempt-1", "findings-2", "issue-3", "pr-4", "run:x"]);
+  assert.deepEqual(g, { issues: ["issue-3"], prs: ["pr-4"], runs: ["run:x"], other: [] });
 });
 
 test("AC-4: budget gives slots to human work, then generated work, then new proposals", () => {

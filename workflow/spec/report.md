@@ -441,17 +441,25 @@ Each sample passes `validateSample`. `source` and `detector.id` are `"eslint-sup
 
 ## Failure ranking
 
-[`scripts/eva/failures.mjs`](../../scripts/eva/failures.mjs) ranks recurring delivery failures with traceable evidence from one [delivery snapshot](#delivery-snapshot). It exports `rankFailures(snapshot, options)`, `failuresCollector(options)`, `COLLECTOR_ID`, `FAILURES_VERSION`, `FAILURES_KIND`, `MAX_EVIDENCE` and `RECURRING_MIN_ISSUES`. The module is pure and offline. It makes no network call, imports no engine code and writes no file. It does not change supervisor authority, dispatch, the engine tick or `watch.json`.
+[`scripts/eva/failures.mjs`](../../scripts/eva/failures.mjs) ranks recurring delivery failures with traceable evidence from one [delivery snapshot](#delivery-snapshot). It exports `rankFailures(snapshot, options)`, `failuresCollector(options)`, `COLLECTOR_ID`, `FAILURES_VERSION`, `FAILURES_KIND`, `MAX_EVIDENCE`, `RECURRING_MIN_ISSUES` and `SUB_CAUSES`. The module is pure and offline. It makes no network call, imports no engine code and writes no file. It does not change supervisor authority, dispatch, the engine tick or `watch.json`.
 
 **Sources.** `rankFailures` reuses `measureQuality`, `measureIntervention`, `extractReviewOutcomes` and `traceCiRecovery` on the same snapshot. Every incident collapses to one `(issue, class)` key. Retries, duplicate events and repeated runs on the same issue and class add evidence IDs but never add a second affected issue. Top-level `affectedIssues` counts distinct issues across all classes, so one incident with multiple signals counts once.
 
-**Candidates and tiers.** Each candidate is `{ class, tier, affected, exposed, rate: { count, denominator, rate }, recurring, cause, evidence, overlaps }`.
+**Candidates and tiers.** Each candidate is `{ class, tier, affected, exposed, rate: { count, denominator, rate }, recurring, cause, issues, subCauses, evidence, overlaps }`. `issues` lists the affected issue numbers in ascending order.
 
 - `quality` tier: `regression`, `verify-fail`, `review-findings`, `rework`, `report-missing`, `verify-failed` and `review-failed`.
 - `intervention` tier: `human-intervention`, `intervention-unknown-actor`, `unrecovered-failure`, `repeated-failure` and `unknown-failure-outcome`.
 - `delay` tier: `ci-unresolved`, `ci-repeated`, `ci-rerun`, `stall-delay` and `open-decision-wait`.
 
 `exposed` is the number of issues that could show the class (evaluated regression issues, merged cohort issues, reviewed or verified issues, admitted issues or CI-exposed issues). A missing or zero denominator gives `rate.rate: null`, never `0` or `NaN`. `recurring` is `true` only when `affected >= 3` (`RECURRING_MIN_ISSUES`). Evidence IDs are deduplicated, sorted and capped at `100` (`MAX_EVIDENCE`).
+
+**Sub-causes.** `SUB_CAUSES` is a fixed table of rules. Each rule reads only the count of verifier fail runs that the snapshot records for one issue. No rule reads fail-reason text, because the snapshot has none. `subCauses` is `[{ id, issues }]`, sorted by `id`. A sub-cause is listed only when it covers at least `RECURRING_MIN_ISSUES` issues.
+
+| Class | Sub-cause | Rule for one issue |
+|---|---|---|
+| `rework` | `verify-fail-first` | The verifier failed the PR at least once. |
+| `rework` | `revise-without-verify-fail` | The issue had revise rounds and no verifier fail. The cause is maintainer feedback or CI. |
+| `verify-fail` | `repeat-fail` | The verifier failed the issue on two or more runs. |
 
 **Ranking order.** Candidates sort by tier (`quality`, then `intervention`, then `delay`), then `recurring` (`true` first), then `affected` descending, then `rate.rate` descending (with `null` last) and finally `class` ascending. Two calls on the same snapshot produce byte-identical output.
 
@@ -463,7 +471,7 @@ Each sample passes `validateSample`. `source` and `detector.id` are `"eslint-sup
 
 ## Repair proposals
 
-[`scripts/eva/proposals.mjs`](../../scripts/eva/proposals.mjs) selects local repair proposals from [ranked failures](#failure-ranking) and from repository samples. It exports `selectProposals(input)`, `proposalsCollector(options)`, `proposalKey`, `evidenceFingerprint`, `COLLECTOR_ID`, `PROPOSALS_VERSION`, `PROPOSALS_KIND` (`"eva.proposals"`), `SLOT_LIMIT` (2), `TEMPLATES` and `EXCLUSION_REASONS`. The module is pure and offline. It publishes nothing, makes no network call, imports no engine code and writes no file. It does not change supervisor authority, dispatch, the engine tick or `watch.json`.
+[`scripts/eva/proposals.mjs`](../../scripts/eva/proposals.mjs) selects local repair proposals from [ranked failures](#failure-ranking) and from repository samples. It exports `selectProposals(input)`, `proposalsCollector(options)`, `proposalKey`, `evidenceFingerprint`, `groupEvidence`, `COLLECTOR_ID`, `PROPOSALS_VERSION` (2), `PROPOSALS_KIND` (`"eva.proposals"`), `SLOT_LIMIT` (2), `TEMPLATES`, `SUB_TEMPLATES`, `TEMPLATE_TEXT` and `EXCLUSION_REASONS`. The module is pure and offline. It publishes nothing, makes no network call, imports no engine code and writes no file. It does not change supervisor authority, dispatch, the engine tick or `watch.json`.
 
 **Input.** `{ repository, failures, sources, openWork, decisions, slots }`.
 
@@ -472,9 +480,9 @@ Each sample passes `validateSample`. `source` and `detector.id` are `"eslint-sup
 - `openWork` is a local list of `{ key, origin: "human" | "generated", priority }`.
 - `decisions` is a local list of earlier rejections `{ key, fingerprint }`.
 
-**Key.** The key is a hash of `repository`, `detector.id`, `class`, `target.path` and `target.symbol`. For a sample it equals `sampleId`. For a failure candidate, the detector is `failures` and the target symbol is the failure class. The key holds no revision, no time and no line number. When several records have the same key, the first record in the fixed order is the candidate. Each other record is excluded as `duplicate`, and its evidence IDs join the candidate.
+**Key.** The key is a hash of `repository`, `detector.id`, `class`, `target.path` and `target.symbol`. For a sample it equals `sampleId`. For a failure candidate, the detector is `failures`. The target symbol is the failure class, or `<class>:<sub-cause>` when the candidate has a qualifying sub-cause. A whole-class proposal keeps the key that it had before sub-causes. The key holds no revision, no time and no line number. When several records have the same key, the first record in the fixed order is the candidate. Each other record is excluded as `duplicate`, and its evidence IDs join the candidate.
 
-**Fingerprint.** The fingerprint is a hash of the sorted, unique evidence IDs of the candidate. Evidence IDs that hash the revision are removed: `sha:` (failures), `check:` (doc-links) and `chk-` (ESLint suppressions). A new revision alone does not change the fingerprint. A rejection suppresses a candidate when the key and the fingerprint are the same. Changed evidence makes the candidate eligible again.
+**Fingerprint.** The fingerprint is a hash of the sorted, unique evidence IDs of the candidate, taken as the four lists `issues`, `prs`, `runs` and `other`. The counters `attempt-<n>` and `findings-<n>` are not evidence and are removed. Evidence IDs that hash the revision are removed: `sha:` (failures), `check:` (doc-links) and `chk-` (ESLint suppressions). A new revision alone does not change the fingerprint. Version 2 removes the counters, so one earlier rejection of a failure-class proposal can come back once. A rejection suppresses a candidate when the key and the fingerprint are the same. Changed evidence makes the candidate eligible again.
 
 **Qualification.** A failure candidate qualifies only when `recurring` is `true`. A repository sample qualifies on its own, because it is a reproducible check with a clean control. A candidate that fails a check gets the first reason in this list:
 
@@ -487,13 +495,17 @@ Each sample passes `validateSample`. `source` and `detector.id` are `"eslint-sup
 7. `rejected-unchanged`: `decisions` has the key with the same fingerprint.
 8. `capacity`: the candidate qualifies, but no free slot is left.
 
-**Template table.** `TEMPLATES` gives `hypothesis`, `acceptance`, `risk` and `rollback` as fixed ID strings for each class. It holds no free text and no repository text. The classes are `missing-local-target`, `active-violation`, `obsolete-suppression`, `complex-uncovered-branch` and the failure classes that have an attributed cause: `regression`, `rework`, `verify-fail`, `review-findings`, `human-intervention`, `unrecovered-failure`, `repeated-failure`, `stall-delay`, `open-decision-wait`, `ci-unresolved`, `ci-repeated` and `ci-rerun`.
+**Template table.** `TEMPLATES` gives `hypothesis`, `acceptance`, `risk` and `rollback` as fixed ID strings for each class. It holds no free text and no repository text. The classes are `missing-local-target`, `active-violation`, `obsolete-suppression`, `complex-uncovered-branch` and the failure classes that have an attributed cause: `regression`, `rework`, `verify-fail`, `review-findings`, `human-intervention`, `unrecovered-failure`, `repeated-failure`, `stall-delay`, `open-decision-wait`, `ci-unresolved`, `ci-repeated` and `ci-rerun`. A failure class row holds diagnosis IDs (`hyp-diagnose-<class>`, `ac-diagnose-<class>`). `SUB_TEMPLATES` has one repair row for each sub-cause, keyed `<class>:<sub-cause>`.
+
+**Repair or diagnosis.** A repository sample is a `repair`. A failure candidate with a qualifying sub-cause is a `repair`. Its `target.symbol` is `<class>:<sub-cause>`, and its `issues` are the issues of the largest sub-cause. A failure candidate with no qualifying sub-cause is a `diagnosis`: the task is to find what the issues share, not to change code. Its `target.symbol` is the class.
+
+**Plain text.** `TEMPLATE_TEXT` maps each template ID to one fixed English sentence. The summary reads this table. `report.json` keeps the IDs only.
 
 **Budget.** `slots` is 2 by default. Open `P3` work takes slots first: human work, then generated work. Work with another priority takes no slot. The free slots go to the eligible candidates in a fixed order: failure candidates in ranking order, then samples by class and key. The other eligible candidates are excluded as `capacity`. With full capacity, no proposal is selected. `budget` is `{ slots, human, generated, free, selected }`.
 
 **Output.** `{ v, kind, repository, budget, proposals, exclusions, counts, coverage }`.
 
-- A proposal is `{ key, detector, class, target, revision, evidence, fingerprint, hypothesis, acceptance, risk, rollback }`.
+- A proposal is `{ key, detector, class, kind, target, revision, affected, issues, evidence, fingerprint, hypothesis, acceptance, risk, rollback }`. `kind` is `repair` or `diagnosis`. `affected` is the length of `issues`. `evidence` is `{ issues, prs, runs, other }`, and no list holds an `attempt-` or `findings-` counter.
 - An exclusion is `{ key, reason, class, detector }`. Each reason is in `EXCLUSION_REASONS`.
 - `counts` is `{ candidates, selected, excluded, byReason, invalid }`. It reconciles: `candidates` equals `selected` plus `excluded`, and `excluded` equals the sum of `byReason`.
 - The output holds only IDs, numbers, SHAs, safe relative paths from validated samples and UTC timestamps. Every list has a fixed sort, so the same input gives byte-identical output.
@@ -510,6 +522,18 @@ Each sample passes `validateSample`. `source` and `detector.id` are `"eslint-sup
 
 - `report.json` is the harness report plus `window`, `repository`, `revision` (the scanned commit), `snapshotCoverage`, `deliveries`, `samples` and `history`. `deliveries.byOrigin` counts the `merged` entries of the snapshot as `human`, `generated`, `unknown` and `other`. The snapshot writes `unknown`, and the report keeps `unknown`: it never counts an unknown origin as human. `samples.harvested.bySource` counts the samples of each source apart from the deliveries. `history.retained` is the number of samples that the history store holds for each source.
 - `summary.md` is made only from the parsed `report.json`. It shows the window, the coverage of each collector, the deliveries by origin, the harvested samples, the quality and intervention counts (cohort, outcomes, denominators, exclusions), the CI recovery summary, the failure candidates, and the proposals with the exclusions by reason. Every count is the same number as in the JSON. A list is shown by its length.
+  Each selected proposal has one block: its kind (`Repair` or `Diagnosis task`), its target, the affected issue count with up to five issue numbers, and the change or task, the test, the risk and the rollback as `TEMPLATE_TEXT` sentences. A sample block:
+
+  ```markdown
+  ### Repair: rework:revise-without-verify-fail
+
+  - class: rework (failures)
+  - affected issues: 7 (#1, #2, #3, #4, #5 and 2 more)
+  - change: These pull requests needed revise rounds with no verifier fail. The cause is maintainer feedback or CI. Find the common request and put it in the implementer instructions or a check.
+  - test: In the next window, fewer merged pull requests of this kind need a revise round.
+  - risk: Medium risk: the change can alter how delivery runs behave.
+  - rollback: Revert the change.
+  ```
 - `incomplete.json` is `{ v, kind: "eva.incomplete", snapshot, coverage }`. `coverage.reason` is one of `cancelled`, `budget:<limit>`, `budget:truncated`, `budget:maxOutputBytes`, `write:failed` or `history:failed`, or the reason of the first collector that did not end `ok`. A snapshot with truncated input is `budget:truncated` too.
 
 **Commit order.** A run is complete when every collector ended `ok` and the snapshot is not truncated. Then the command does these steps in this order:

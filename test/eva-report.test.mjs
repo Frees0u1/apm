@@ -7,7 +7,7 @@ import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { privateContent } from "../server/github-privacy.mjs";
-import { ORIGINS, generateReport, main, renderSummary } from "../scripts/eva/report.mjs";
+import { ORIGINS, generateReport, main, renderProposals, renderSummary } from "../scripts/eva/report.mjs";
 
 const SINCE = "2026-12-10T00:00:00Z";
 const UNTIL = "2026-12-12T00:00:00Z";
@@ -350,6 +350,23 @@ test("main parses the options, prints the file names and refuses a missing windo
   const bad = await main([...args, "--max-output-bytes", "10"], { out: sink });
   assert.equal(bad.complete, false);
   assert.match(out, /incomplete \(budget:maxOutputBytes\)/);
+});
+
+test("summary.md writes each proposal as readable text with counts from the proposal", () => {
+  const mk = (kind, symbol, hypothesis, issues) => ({
+    class: "rework", detector: "failures", kind, target: { path: null, symbol }, affected: issues.length, issues,
+    hypothesis, acceptance: "ac-diagnose-rework", risk: "risk-medium", rollback: "revert-change",
+  });
+  const proposals = [
+    mk("repair", "rework:revise-without-verify-fail", "hyp-rework-revise-without-verify-fail", [1, 2, 3, 4, 5, 6, 7]),
+    mk("diagnosis", "verify-fail", "hyp-diagnose-verify-fail", [8, 9, 10]),
+  ];
+  const text = renderProposals(proposals);
+  assert.match(text, /### Repair: rework:revise-without-verify-fail/);
+  assert.match(text, /- affected issues: 7 \(#1, #2, #3, #4, #5 and 2 more\)/);
+  assert.match(text, /- change: These pull requests needed revise rounds/);
+  assert.match(text, /### Diagnosis task: verify-fail/);
+  assert.match(text, /- task: No recorded sub-cause explains/);
 });
 
 test("AC-5: summary.md shows the quality cohort as the number in report.json", async () => {

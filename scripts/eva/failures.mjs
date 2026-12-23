@@ -14,6 +14,13 @@ export const FAILURES_KIND = "eva.failures";
 export const MAX_EVIDENCE = 100;
 export const RECURRING_MIN_ISSUES = 3;
 
+// Fixed sub-cause rules. Each maps the count of verifier fail runs of one issue to a sub-cause ID, or null.
+// A sub-cause qualifies when it covers at least RECURRING_MIN_ISSUES issues. Only recorded run fields are used.
+export const SUB_CAUSES = {
+  rework: (fails) => (fails > 0 ? "verify-fail-first" : "revise-without-verify-fail"),
+  "verify-fail": (fails) => (fails >= 2 ? "repeat-fail" : null),
+};
+
 const TIER_ORDER = { quality: 0, intervention: 1, delay: 2 };
 const CI_DELAY_CLASSES = new Set(["ci-unresolved", "ci-repeated", "ci-rerun"]);
 const MISSING_REPORT_STATES = new Set(["no_report", "lost"]);
@@ -432,6 +439,27 @@ export function rankFailures(
     mergedDelayMs += intervalDuration(mergeIntervals(allForIssue));
   }
 
+  // Verifier fail runs for each issue, for the sub-cause rules.
+  const verifierFails = new Map();
+  for (const r of Array.isArray(snapshot.runs) ? snapshot.runs : []) {
+    if (!isObject(r) || r.role !== "verifier" || r.result?.status !== "fail") continue;
+    const issue = posInt(r.ref?.issue) ?? (posInt(r.ref?.pr) ? prToIssue.get(r.ref.pr) ?? null : null);
+    if (issue) verifierFails.set(issue, (verifierFails.get(issue) ?? 0) + 1);
+  }
+  const subCausesOf = (cls, issues) => {
+    const rule = SUB_CAUSES[cls];
+    if (!rule) return [];
+    const groups = new Map();
+    for (const issue of issues) {
+      const id = rule(verifierFails.get(issue) ?? 0);
+      if (id) groups.set(id, [...(groups.get(id) ?? []), issue]);
+    }
+    return [...groups]
+      .filter(([, list]) => list.length >= RECURRING_MIN_ISSUES)
+      .map(([id, list]) => ({ id, issues: list.sort((a, b) => a - b) }))
+      .sort((a, b) => cmpStr(a.id, b.id));
+  };
+
   const allAffectedIssues = new Set();
   let evidenceTruncated = 0;
   const candidates = [];
@@ -454,6 +482,8 @@ export function rankFailures(
       rate: makeRate(affected, exposed),
       recurring: affected >= RECURRING_MIN_ISSUES,
       cause: entry.cause,
+      issues: [...entry.issues].sort((a, b) => a - b),
+      subCauses: subCausesOf(entry.class, entry.issues),
       evidence: allEv.slice(0, MAX_EVIDENCE),
       overlaps,
     });
