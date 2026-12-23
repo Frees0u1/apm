@@ -136,6 +136,8 @@ test("hooks read current RPC callers and open rows from effects", () => {
   const paging = src("useRunsPaging.ts");
   assert.match(paging, /useLayoutEffect\(\(\) => \{ rpc\.page = page;/, "the tracker reads the newest RPC callers");
   assert.doesNotMatch(paging, /\n {2}if \(pending && wanted\)/, "onRow is never called while rendering");
+  assert.match(paging, /tracker\.select\(repo, filter, base, liveIds\); \}, \[tracker, repo, filter, base, liveIds, snap\]\)/, "a section dropped after an answer under an old key is read again");
+  assert.match(src("motion.ts"), /\}, \[slide, layout, items, render\]\)/, "a web card measures again when its parent renders");
   assert.match(src("motion.ts"), /useEffect\(\(\) => \(\) => \{ stopRef\.current\?\.\(\); \}, \[\]\)/, "useFlowScroll stops its spring on unmount");
   assert.match(src("TaskBoard.tsx"), /useEffect\(\(\) => \{ if \(!mutPendingRef\.current\) resetMut\(\); \}, \[forKey, closed, resetMut, mutPendingRef\]\)/, "BlockedSheet drops a stale reply error");
 });

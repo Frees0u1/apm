@@ -211,8 +211,8 @@ export function useRowMotion(o: { leaving: boolean; fresh: boolean; reduceMotion
 
 // Everything one card does: enter (from where it was, or from the move's direction, or a small rise), exit, and slide when
 // the cards around it change places. Put `style` and `onLayout` on an Animated.View, and `ref` on the same view.
-export function useCardMotion(o: { id: string; leaving: boolean; fresh: boolean; order: number; wide: boolean; reduceMotion: boolean; onGone(): void; onSettled(): void; onFly(on: boolean): void; layout: string; items: unknown }) {
-  const { id, leaving, fresh, order, wide, reduceMotion, onGone, onSettled, onFly, layout, items } = o;
+export function useCardMotion(o: { id: string; leaving: boolean; fresh: boolean; order: number; wide: boolean; reduceMotion: boolean; onGone(): void; onSettled(): void; onFly(on: boolean): void; layout: string; items: unknown; render: unknown }) {
+  const { id, leaving, fresh, order, wide, reduceMotion, onGone, onSettled, onFly, layout, items, render } = o;
   const opacity = useAnimatedValue(fresh ? 0 : 1);
   const dx = useAnimatedValue(0);
   const dy = useAnimatedValue(0);
@@ -305,7 +305,7 @@ export function useCardMotion(o: { id: string; leaving: boolean; fresh: boolean;
     if (!isWeb) return;
     const top = (node.current as unknown as { offsetTop?: number } | null)?.offsetTop;
     if (typeof top === "number") slide(top);
-  }, [slide, layout, items]); // `layout` and `items` change when the list may have moved this card; on web nothing else reports a move
+  }, [slide, layout, items, render]); // these change when the list may have moved this card (`render` is new on each parent render, so a card above that changes height is covered); on web nothing else reports a move
 
   const style = useMemo(() => ({ opacity, zIndex: flying ? 30 : 0, transform: [{ translateX: dx }, { translateY: dy }] }), [opacity, dx, dy, flying]);
   return { bind: ref, onLayout, style };

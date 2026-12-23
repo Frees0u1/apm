@@ -45,7 +45,9 @@ export function useRunsPaging(repo: string, feed: Feed | null, filter: RunFilter
     setSnap,
     msg,
   ));
-  useEffect(() => { tracker.select(repo, filter, base, liveIds); }, [tracker, repo, filter, base, liveIds]);
+  // `snap` is a dependency too: the tracker drops a section whose answer arrived under an old key (`dropAttention`,
+  // `dropHistory`) and pushes, and the next select reads it again under the current key. Select is idempotent.
+  useEffect(() => { tracker.select(repo, filter, base, liveIds); }, [tracker, repo, filter, base, liveIds, snap]);
   useEffect(() => () => { tracker.dispose(); }, [tracker]);
 
   // Every row the sheet can open: the live rows and both sections' rows. A run outside them is read with runGet.

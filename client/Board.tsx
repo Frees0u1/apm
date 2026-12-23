@@ -343,7 +343,7 @@ const NO_CARDS: { repo: string; number: number }[] = [];
 function MotionCard<T extends { repo: string; number: number }>(p: { entry: Entry<T>; wide: boolean; layout: string; items: unknown; gone(key: string): void; settled(key: string): void; onFly(on: boolean): void; render(t: T): ReactNode }) {
   const { reduceMotion } = useUi();
   const { entry: e } = p;
-  const { bind, onLayout, style } = useCardMotion({ id: e.key, leaving: e.leaving, fresh: e.fresh, order: e.order, wide: p.wide, layout: p.layout, items: p.items, reduceMotion, onGone: () => p.gone(e.key), onSettled: () => p.settled(e.key), onFly: p.onFly });
+  const { bind, onLayout, style } = useCardMotion({ id: e.key, leaving: e.leaving, fresh: e.fresh, order: e.order, wide: p.wide, layout: p.layout, items: p.items, render: p.render, reduceMotion, onGone: () => p.gone(e.key), onSettled: () => p.settled(e.key), onFly: p.onFly });
   return (
     <Animated.View ref={bind as never} onLayout={onLayout} style={style} pointerEvents={e.leaving ? "none" : "auto"}>
       {p.render(e.item)}
