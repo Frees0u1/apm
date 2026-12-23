@@ -24,10 +24,14 @@ test("broker: the motion check with its script path and page in variables needs 
       assert.match(r.rule, /local-command/, cmd);
     }
   }
-  // The direct form, and a verifier still asks.
+  // The direct form, and a read role decides the variable form as it decides the direct form.
   assert.equal(d(`node ~/.claude/skills/${SKILL} "file://$PWD/.apm/tmp/x/index.html?theme=light" --out .apm/tmp/m`).decision, "approve");
-  assert.equal(d(`M=~/.claude/skills/${SKILL}; node $M --out .apm/tmp/m`, "verifier").decision, "pending");
-  assert.equal(d(`M=~/.claude/skills/${SKILL}; node $M --out .apm/tmp/m`, "planner").decision, "pending");
+  for (const role of ["verifier", "planner"]) {
+    const direct = d(`node ~/.claude/skills/${SKILL} --out .apm/tmp/m`, role);
+    const viaVar = d(`M=~/.claude/skills/${SKILL}; node $M --out .apm/tmp/m`, role);
+    assert.equal(viaVar.decision, direct.decision, role);
+    assert.match(viaVar.rule, /skill-script/, role);
+  }
 });
 
 test("broker: a skill script's target is a page in the worktree, never a network or outside URL", () => {

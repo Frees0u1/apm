@@ -22,15 +22,15 @@ async function nonBlocking(cli, { primaryRoot, stateDir }) {
 async function broker(cli, { primaryRoot, configStore, stateDir }) {
   const { paseoOrFail } = cli;
   if (!cli.flag("--paseo")) cli.fail("engine broker --paseo [--agent <id>] [--json]");
-  const [{ ctx }, { cliEngine }, { paseoBackend, withPaseo }, { brokerPass }] = await Promise.all([cli.kit(), lib("engine/cli"), lib("engine/backends/paseo"), lib("engine/tick")]);
+  const [{ ctx }, { cliEngine }, { paseoBackend, withBackend, withPaseo }, { brokerPass }] = await Promise.all([cli.kit(), lib("engine/cli"), lib("engine/backends/paseo"), lib("engine/tick")]);
   const { config } = ctx();
   const dir = stateDir(primaryRoot(config.root));
-  await withPaseo(paseoOrFail, async (paseo) => {
-    const engine = cliEngine(config, null, dir, { store: configStore(config.root), refresh: false, backend: backendOf(cli, paseo, { paseoBackend }) });
+  await withPaseo(paseoOrFail, (paseo) => withBackend(backendOf(cli, paseo, { paseoBackend }), async (backend) => {
+    const engine = cliEngine(config, null, dir, { store: configStore(config.root), refresh: false, backend });
     const r = await brokerPass(engine, { agent: cli.option("--agent", null) });
     if (cli.flag("--json")) cli.print(JSON.stringify(r));
     else cli.print(`broker: ${r.runs} ${r.runs === 1 ? "run" : "runs"} checked, ${r.pending} waiting for you`);
-  });
+  }));
   return process.exit(0);
 }
 
@@ -65,14 +65,14 @@ function printTick(cli, r) {
 
 async function tick(cli, { primaryRoot, configStore, stateDir }) {
   const { paseoOrFail } = cli;
-  const [{ ctx }, { cliEngine }, { paseoBackend, cliUsageRunner, withPaseo }, { tick: engineTick }, { botGh }, { firstLine }] = await Promise.all([cli.kit(), lib("engine/cli"), lib("engine/backends/paseo"), lib("engine/tick"), lib("engine/publisher"), need("../../../shared/helpers.mjs")]);
+  const [{ ctx }, { cliEngine }, { paseoBackend, cliUsageRunner, withBackend, withPaseo }, { tick: engineTick }, { botGh }, { firstLine }] = await Promise.all([cli.kit(), lib("engine/cli"), lib("engine/backends/paseo"), lib("engine/tick"), lib("engine/publisher"), need("../../../shared/helpers.mjs")]);
   const snapshotMaxAgeMs = snapshotMaxAge(cli);
   const { config, gh } = ctx();
   const { readGh, readIdentity } = await readsAs(cli, { config, gh, botGh, firstLine });
   const dir = stateDir(primaryRoot(config.root));
   // --paseo: start admitted work as Paseo agents over the engine's own daemon connection (the board's engine
   // host runs every tick this way); without it the tick starts nothing.
-  const r = await withPaseo(() => (cli.flag("--paseo") ? paseoOrFail() : null), (paseo) => engineTick(cliEngine(config, readGh, dir, { store: configStore(config.root), refresh: !cli.flag("--no-refresh"), snapshotMaxAgeMs, readIdentity, backend: paseo ? backendOf(cli, paseo, { paseoBackend, reconnect: paseo.reconnect, cliUsage: cliUsageRunner() }) : null })));
+  const r = await withPaseo(() => (cli.flag("--paseo") ? paseoOrFail() : null), (paseo) => withBackend(paseo ? backendOf(cli, paseo, { paseoBackend, reconnect: paseo.reconnect, cliUsage: cliUsageRunner() }) : null, (backend) => engineTick(cliEngine(config, readGh, dir, { store: configStore(config.root), refresh: !cli.flag("--no-refresh"), snapshotMaxAgeMs, readIdentity, backend }))));
   printTick(cli, r);
   return process.exit(r.errors.length ? 1 : 0);
 }
@@ -125,12 +125,12 @@ async function handoff(cli, base, dir) {
 // The repository's Paseo project for the engine's role checkouts (`<repo>/agents`), made if missing; setup runs this.
 async function project(cli, { repoRoot }, dir) {
   const { paseoOrFail } = cli;
-  const [{ agentProject }, { paseoBackend, withPaseo }, { repoSlug }] = await Promise.all([lib("engine/agent-projects"), lib("engine/backends/paseo"), lib("state")]);
-  return withPaseo(paseoOrFail, async (paseo) => {
+  const [{ agentProject }, { paseoBackend, withBackend, withPaseo }, { repoSlug }] = await Promise.all([lib("engine/agent-projects"), lib("engine/backends/paseo"), lib("state")]);
+  return withPaseo(paseoOrFail, (paseo) => withBackend(backendOf(cli, paseo, { paseoBackend }), async (backend) => {
     const p = agentProject(dir, repoSlug(repoRoot()));
-    await backendOf(cli, paseo, { paseoBackend }).ensureProject(p);
+    await backend.ensureProject(p);
     return cli.print(`Paseo project ready: ${p.name}`);
-  });
+  }));
 }
 
 async function ack(cli, _base, dir) {

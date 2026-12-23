@@ -210,13 +210,13 @@ const MERGE_EXIT = { merged: 0, "not-ready": 3 };
 // head, no Fail verdict on it, green checks) and the same merge and cleanup, with the bot identity.
 async function mergeCommand({ sub }) {
   if (!/^\d+$/.test(sub || "")) fail("merge <pr> [--paseo] [--json]");
-  const [{ ctx, primaryRoot, stateDir, configStore }, { cliEngine }, { botGh }, { describeMerge, mergeNow }, { paseoBackend, withPaseo }] = await Promise.all([kit(), lib("engine/cli"), lib("engine/publisher"), lib("engine/merge"), lib("engine/backends/paseo")]);
+  const [{ ctx, primaryRoot, stateDir, configStore }, { cliEngine }, { botGh }, { describeMerge, mergeNow }, { paseoBackend, withBackend, withPaseo }] = await Promise.all([kit(), lib("engine/cli"), lib("engine/publisher"), lib("engine/merge"), lib("engine/backends/paseo")]);
   const { config, gh } = ctx();
   const dir = stateDir(primaryRoot(config.root));
-  const r = await withPaseo(() => (flag("--paseo") ? paseoOrFail() : null), async (paseo) => {
-    const engine = cliEngine(config, gh, dir, { store: configStore(config.root), refresh: false, backend: paseo ? paseoBackendOf(paseoBackend, paseo) : null });
+  const r = await withPaseo(() => (flag("--paseo") ? paseoOrFail() : null), (paseo) => withBackend(paseo ? paseoBackendOf(paseoBackend, paseo) : null, async (backend) => {
+    const engine = cliEngine(config, gh, dir, { store: configStore(config.root), refresh: false, backend });
     return mergeNow(engine, Number(sub), { gh: await botGh(config), read: gh });
-  });
+  }));
   if (flag("--json")) console.log(JSON.stringify(r, null, 2));
   else console.log(describeMerge(r));
   return process.exit(Object.hasOwn(MERGE_EXIT, r.state) ? MERGE_EXIT[r.state] : 1);

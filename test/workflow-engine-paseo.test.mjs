@@ -7,7 +7,7 @@ import path from "node:path";
 import test from "node:test";
 import { ignore } from "../shared/ignore.mjs";
 import { assertBackend } from "../workflow/lib/engine/backend.mjs";
-import { agentView, connectEngine, finalTurn, markAgentTitle, paseoBackend, pickMode, usageFromMuseCli, withPaseo } from "../workflow/lib/engine/backends/paseo.mjs";
+import { agentView, connectEngine, finalTurn, MANUAL_USAGE_REFRESH_MS, markAgentTitle, paseoBackend, pickMode, usageFromMuseCli, withBackend, withPaseo } from "../workflow/lib/engine/backends/paseo.mjs";
 import { connectPaseo, ownerSocket, paseoUrl, readCredential } from "../server/paseo-connect.mjs";
 
 // A fake PaseoApi with the calls the backend makes, recording them.
@@ -1000,4 +1000,381 @@ test("withPaseo closes the connection on a return and on a throw, and skips clos
   assert.equal(await withPaseo(async () => null, async (p) => p), null, "no connection, nothing to close");
   await assert.rejects(withPaseo(async () => { throw new Error("no daemon"); }, async () => "never"), /no daemon/);
   assert.equal(closed, 2);
+});
+
+test("paseo eviction: status() not-found and archive() forget subscriptions, failures and history (#1666)", async () => {
+  let unsubCount = 0;
+  let notFound = false;
+  const agents = [
+    { id: "a1", labels: { "apm.repo": "acme/widgets", "apm.run": "r1" }, status: "error", pendingPermissions: [], archivedAt: null, updatedAt: "2026-12-23T10:00:00Z" },
+    { id: "a2", labels: { "apm.repo": "acme/widgets", "apm.run": "r2" }, status: "error", pendingPermissions: [], archivedAt: null, updatedAt: "2026-12-23T10:00:00Z" },
+  ];
+  const base = fakeApi({ agents });
+  const origRef = base.agents.ref;
+  base.agents.ref = (id) => {
+    const r = origRef(id);
+    return {
+      ...r,
+      refresh: async () => {
+        if (id === "a1" && notFound) throw new Error("Agent not found: a1");
+        return r.refresh();
+      },
+      timeline: {
+        ...r.timeline,
+        subscribe: (handler) => {
+          const off = r.timeline.subscribe(handler);
+          return () => { unsubCount++; off(); };
+        },
+      },
+    };
+  };
+  base.setTimeline("a1", [{ turnId: "t1", item: { type: "error", message: "boom-1" }, timestamp: "T1" }]);
+  base.setTimeline("a2", [{ turnId: "t1", item: { type: "error", message: "boom-2" }, timestamp: "T1" }]);
+  const b = paseoBackend(base);
+
+  // Populate subscriptions + history for a1 (no live failure yet, so history caches the timeline error).
+  assert.equal((await b.status({ agentId: "a1" })).lastFailure.error, "boom-1");
+  assert.equal(base.calls.filter((c) => c[0] === "timeline" && c[1] === "a1").length, 1);
+  // Second status uses history cache (no new timeline fetch).
+  assert.equal((await b.status({ agentId: "a1" })).lastFailure.error, "boom-1");
+  assert.equal(base.calls.filter((c) => c[0] === "timeline" && c[1] === "a1").length, 1);
+  // Also populate failures map via live turn_failed.
+  base.emitTimeline("a1", { type: "turn_failed", provider: "claude", error: "live-err", turnId: "t2" });
+  assert.equal((await b.status({ agentId: "a1" })).lastFailure.error, "live-err");
+
+  // Delete a1 -> status() gets not-found -> unsubscribes and forgets failures + history.
+  notFound = true;
+  assert.equal(await b.status({ agentId: "a1" }), null);
+  assert.equal(unsubCount, 1);
+  assert.equal(base.timelineHandlers.has("a1"), false);
+
+  // Re-appearing with same updatedAt and clean timeline must re-fetch timeline (history gone) and show no stale live failure.
+  notFound = false;
+  base.setTimeline("a1", [{ turnId: "t3", item: { type: "assistant_message", text: "ok" }, timestamp: "T3" }]);
+  assert.equal((await b.status({ agentId: "a1" })).lastFailure, null);
+  assert.equal(base.calls.filter((c) => c[0] === "timeline" && c[1] === "a1").length, 2);
+
+  // archive() also forgets subscriptions, failures and history.
+  assert.equal((await b.status({ agentId: "a2" })).lastFailure.error, "boom-2");
+  base.emitTimeline("a2", { type: "turn_failed", provider: "claude", error: "live-err-2", turnId: "t2" });
+  await b.archive({ agentId: "a2" });
+  assert.equal(base.timelineHandlers.has("a2"), false);
+  base.setTimeline("a2", [{ turnId: "t3", item: { type: "assistant_message", text: "ok" }, timestamp: "T3" }]);
+  assert.equal((await b.status({ agentId: "a2" })).lastFailure, null);
+  assert.equal(base.calls.filter((c) => c[0] === "timeline" && c[1] === "a2").length, 2);
+});
+
+test("paseo eviction: complete list() forgets missing in-scope agents and keeps out-of-scope or unknown-label agents (#1666)", async () => {
+  const agents = [
+    { id: "a-in", labels: { "apm.repo": "acme/widgets", "apm.run": "r1" }, status: "running", pendingPermissions: [], archivedAt: null },
+    { id: "a-other-run", labels: { "apm.repo": "acme/widgets", "apm.run": "r2" }, status: "running", pendingPermissions: [], archivedAt: null },
+    { id: "a-other-repo", labels: { "apm.repo": "other/repo", "apm.run": "r1" }, status: "running", pendingPermissions: [], archivedAt: null },
+  ];
+  const api = fakeApi({ agents });
+  const b = paseoBackend(api);
+
+  // Watch all three with known labels via list({}).
+  await b.list({ labels: {} });
+  assert.deepEqual([...api.timelineHandlers.keys()].sort(), ["a-in", "a-other-repo", "a-other-run"]);
+
+  // Watch a fourth agent with unknown labels (status() throws a transient error before view() learns its labels).
+  const origRef = api.agents.ref;
+  api.agents.ref = (id) => {
+    const r = origRef(id);
+    if (id !== "a-unknown") return r;
+    return { ...r, refresh: async () => { throw new Error("transient timeout"); } };
+  };
+  await assert.rejects(b.status({ agentId: "a-unknown" }), /transient timeout/);
+  assert.equal(api.timelineHandlers.has("a-unknown"), true);
+
+  // Remove a-in, a-other-run, and a-other-repo from the daemon, then list only repo=acme/widgets with runs=[{ session: { originRun: "r1" } }].
+  agents.length = 0;
+  await b.list({ labels: { "apm.repo": "acme/widgets" }, runs: [{ run: "r1-child", session: { originRun: "r1" } }] });
+  assert.equal(api.timelineHandlers.has("a-in"), false, "in-scope missing agent is forgotten");
+  assert.equal(api.timelineHandlers.has("a-other-run"), true, "agent from another run stays watched");
+  assert.equal(api.timelineHandlers.has("a-other-repo"), true, "agent from another repo stays watched");
+  assert.equal(api.timelineHandlers.has("a-unknown"), true, "agent with unknown labels is never forgotten by a list");
+
+  // List repo=acme/widgets without runs -> a-other-run is now in scope and forgotten; a-other-repo stays.
+  await b.list({ labels: { "apm.repo": "acme/widgets" } });
+  assert.equal(api.timelineHandlers.has("a-other-run"), false);
+  assert.equal(api.timelineHandlers.has("a-other-repo"), true);
+
+  // List with empty labels ({}) covers every watched agent with known labels -> a-other-repo is forgotten; a-unknown stays.
+  await b.list({ labels: {} });
+  assert.equal(api.timelineHandlers.has("a-other-repo"), false);
+  assert.equal(api.timelineHandlers.has("a-unknown"), true);
+});
+
+test("paseo eviction: failed/partial list forgets nothing, and create() during a list keeps its subscription (#1666)", async () => {
+  const agents = [
+    { id: "a1", labels: { "apm.repo": "acme/widgets", "apm.run": "r1" }, status: "running", pendingPermissions: [], archivedAt: null },
+  ];
+  const api = fakeApi({ agents });
+  let mode = "ok";
+  let releaseList;
+  const origList = api.agents.list;
+  api.agents.list = async (o) => {
+    if (mode === "transport") throw new Error("socket closed");
+    if (mode === "max-pages") return { entries: [], pageInfo: { hasMore: true, nextCursor: "next" } };
+    if (mode === "partial-page2") {
+      if (!o.page?.cursor) return { entries: [], pageInfo: { hasMore: true, nextCursor: "p2" } };
+      throw new Error("page 2 failed");
+    }
+    if (mode === "pause") {
+      await new Promise((resolve) => { releaseList = resolve; });
+      return { entries: [], pageInfo: { hasMore: false } };
+    }
+    return origList(o);
+  };
+  // Frozen clock proves the list-vs-create guard does not depend on wall-clock ticks.
+  const b = paseoBackend(api, { now: () => 1_700_000_000_000 });
+  await b.list({ labels: { "apm.repo": "acme/widgets" } });
+  api.emitTimeline("a1", { type: "turn_failed", provider: "claude", error: "keep-me", turnId: "t1" });
+  agents.length = 0;
+
+  mode = "transport";
+  await assert.rejects(b.list({ labels: { "apm.repo": "acme/widgets" } }), /socket closed/);
+  assert.equal(api.timelineHandlers.has("a1"), true);
+
+  mode = "max-pages";
+  await assert.rejects(b.list({ labels: { "apm.repo": "acme/widgets" } }), /more than 5000 agents/);
+  assert.equal(api.timelineHandlers.has("a1"), true);
+
+  mode = "partial-page2";
+  await assert.rejects(b.list({ labels: { "apm.repo": "acme/widgets" } }), /page 2 failed/);
+  assert.equal(api.timelineHandlers.has("a1"), true);
+
+  // Confirm failure entry survived all failed/partial lists.
+  agents.push({ id: "a1", labels: { "apm.repo": "acme/widgets", "apm.run": "r1" }, status: "idle", pendingPermissions: [], archivedAt: null });
+  assert.equal((await b.status({ agentId: "a1" })).lastFailure.error, "keep-me");
+
+  // Start a list(), then create() a new agent while the list is in flight; when the list finishes without the new agent,
+  // a1 (subscribed before the list) is forgotten, while the newly created agent keeps its subscription.
+  agents.length = 0;
+  mode = "pause";
+  const pendingList = b.list({ labels: { "apm.repo": "acme/widgets" } });
+  // create() calls reusableWorkspace -> listAgents; temporarily let non-paused calls through by switching mode after pause starts.
+  mode = "ok";
+  const created = await b.create(spec({ run: "r-new", idempotencyKey: "r-new", labels: { "apm.repo": "acme/widgets", "apm.role": "implementer", "apm.run": "r-new" } }));
+  releaseList();
+  await pendingList;
+  assert.equal(api.timelineHandlers.has("a1"), false, "older missing agent is forgotten");
+  assert.equal(api.timelineHandlers.has(created.agentId), true, "agent created during list keeps its subscription");
+});
+
+test("paseo eviction: manualRefreshAt drops expired and absent report ids while keeping the 15-minute throttle (#1666)", async () => {
+  let currentNow = Date.parse("2026-12-23T12:00:00Z");
+  const refreshCalls = [];
+  let reports = [
+    { id: "rep-a", sourceId: "agy", refresh: "manual", fetchedAt: "2026-12-23T11:00:00Z", report: { status: "available", windows: [] } },
+    { id: "rep-b", sourceId: "agy", refresh: "manual", fetchedAt: "2026-12-23T11:00:00Z", report: { status: "available", windows: [] } },
+  ];
+  const client = {
+    listUsageReports: async (opts) => {
+      if (opts?.forceRefresh) {
+        refreshCalls.push(opts.reportIds);
+        return { reports };
+      }
+      return { reports };
+    },
+  };
+  const b = paseoBackend(fakeApi(), { client, now: () => currentNow });
+
+  // First call: both stale reports are force-refreshed and recorded in manualRefreshAt.
+  const u1 = await b.usage();
+  assert.deepEqual(refreshCalls, [["rep-a", "rep-b"]]);
+  assert.deepEqual(u1.manualRefreshAt, { "rep-a": currentNow, "rep-b": currentNow });
+
+  // 5 minutes later: rep-b disappeared from the payload; rep-a is still within the 15-minute throttle window.
+  currentNow += 5 * 60_000;
+  reports = [
+    { id: "rep-a", sourceId: "agy", refresh: "manual", fetchedAt: "2026-12-23T11:00:00Z", report: { status: "available", windows: [] } },
+  ];
+  const u2 = await b.usage();
+  assert.equal(refreshCalls.length, 1, "throttle still blocks force-refreshing rep-a within 15 minutes");
+  assert.deepEqual(Object.keys(u2.manualRefreshAt), ["rep-a"], "rep-b absent from payload was evicted");
+
+  // At 15 minutes (MANUAL_USAGE_REFRESH_MS): rep-a is now fresh in the payload, and its expired entry is dropped.
+  currentNow = Date.parse("2026-12-23T12:00:00Z") + MANUAL_USAGE_REFRESH_MS;
+  reports = [
+    { id: "rep-a", sourceId: "agy", refresh: "manual", fetchedAt: new Date(currentNow).toISOString(), report: { status: "available", windows: [] } },
+  ];
+  const u3 = await b.usage();
+  assert.equal(refreshCalls.length, 1, "fresh report needs no force-refresh");
+  assert.equal(u3.manualRefreshAt, undefined, "expired entry was evicted, leaving manualRefreshAt empty");
+
+  // A stale report after MANUAL_USAGE_REFRESH_MS is force-refreshed again.
+  reports = [
+    { id: "rep-a", sourceId: "agy", refresh: "manual", fetchedAt: "2026-12-23T11:00:00Z", report: { status: "available", windows: [] } },
+  ];
+  const u4 = await b.usage();
+  assert.equal(refreshCalls.length, 2);
+  assert.deepEqual(u4.manualRefreshAt, { "rep-a": currentNow });
+});
+
+test("paseo dispose(): unsubscribes all timelines (ignoring throws), clears every map, and is idempotent (#1666)", async () => {
+  const unsubCalls = [];
+  let cliRuns = 0;
+  let currentNow = Date.parse("2026-12-23T12:00:00Z");
+  const agents = [
+    { id: "a1", labels: { "apm.repo": "acme/widgets", "apm.run": "r1" }, status: "error", pendingPermissions: [], archivedAt: null, updatedAt: "2026-12-23T10:00:00Z" },
+    { id: "a2", labels: { "apm.repo": "acme/widgets", "apm.run": "r2" }, status: "running", pendingPermissions: [], archivedAt: null, updatedAt: "2026-12-23T10:00:00Z" },
+  ];
+  const api = fakeApi({ agents });
+  const origRef = api.agents.ref;
+  api.agents.ref = (id) => {
+    const r = origRef(id);
+    return {
+      ...r,
+      timeline: {
+        ...r.timeline,
+        subscribe: (handler) => {
+          const off = r.timeline.subscribe(handler);
+          return () => {
+            unsubCalls.push(id);
+            off();
+            if (id === "a1") throw new Error("unsubscribe boom");
+          };
+        },
+      },
+    };
+  };
+  let modeListCalls = 0;
+  const origListModes = api.providers.listModes;
+  api.providers.listModes = async (p) => { modeListCalls++; return origListModes(p); };
+  api.setTimeline("a1", [{ turnId: "t1", item: { type: "error", message: "hist-err" }, timestamp: "T1" }]);
+  const client = {
+    listUsageReports: async () => ({
+      reports: [{ id: "rep-1", sourceId: "agy", refresh: "manual", fetchedAt: "2026-12-23T11:00:00Z", report: { status: "available", windows: [] } }],
+    }),
+  };
+  const b = paseoBackend(api, {
+    client,
+    now: () => currentNow,
+    cliUsage: async () => { cliRuns++; return MUSE_USAGE; },
+  });
+
+  // Populate subscriptions, history, failures, models, modes, manualRefreshAt, cliCache.
+  await b.list({ labels: { "apm.repo": "acme/widgets" } });
+  api.emitTimeline("a1", { type: "turn_failed", provider: "claude", error: "live-err", turnId: "t2" });
+  await b.create(spec({ run: "r3", idempotencyKey: "r3" }));
+  await b.usage();
+  assert.equal(api.timelineHandlers.size, 3);
+  assert.equal(api.calls.filter((c) => c[0] === "models").length, 1);
+  assert.equal(modeListCalls, 1);
+  assert.equal(cliRuns, 1);
+
+  // Dispose once: all 3 unsubscribes run even though a1's throws.
+  b.dispose();
+  assert.deepEqual(unsubCalls.sort(), ["a1", "a2", "agent-1"]);
+  assert.equal(api.timelineHandlers.size, 0);
+
+  // Dispose a second time: idempotent, no unsubscribe runs again.
+  b.dispose();
+  assert.equal(unsubCalls.length, 3);
+
+  // Verify every map was cleared: failures, history, models, modes, manualRefreshAt, cliCache.
+  api.setTimeline("a1", [{ turnId: "t3", item: { type: "assistant_message", text: "clean" }, timestamp: "T3" }]);
+  assert.equal((await b.status({ agentId: "a1" })).lastFailure, null);
+  assert.equal(api.calls.filter((c) => c[0] === "timeline" && c[1] === "a1").length, 2, "history cache was cleared");
+  await b.create(spec({ run: "r4", idempotencyKey: "r4" }));
+  assert.equal(api.calls.filter((c) => c[0] === "models").length, 2, "models cache was cleared");
+  assert.equal(modeListCalls, 2, "modes cache was cleared");
+  const uAfter = await b.usage();
+  assert.equal(cliRuns, 2, "cliCache was cleared");
+  assert.deepEqual(uAfter.manualRefreshAt, { "rep-1": currentNow }, "manualRefreshAt was cleared and re-populated");
+});
+
+test("owners call backend.dispose() before paseo.close() on shutdown (#1666)", async () => {
+  const { runSupervisorCli } = await import("../workflow/lib/supervisor-cli.mjs");
+  const { handbackCli } = await import("../workflow/lib/engine/handback-check.mjs");
+  const { runEngineActionCli } = await import("../workflow/lib/engine/cli.mjs");
+
+  // 1. supervisor-cli.mjs: answer
+  const supOrder = [];
+  await runSupervisorCli({
+    sub: "answer",
+    rest: ["r1", "req1", "allow", "--reason", "ok"],
+    root: "/tmp/no-repo",
+    dir: "/tmp/no-dir",
+    paseoAgentId: null,
+    flag: () => false,
+    option: () => "",
+    fail: () => 1,
+    ctx: () => ({ config: {} }),
+    configStore: () => ({}),
+    print: () => {},
+    errPrint: () => {},
+    connectPaseo: async () => ({ api: {}, client: {}, close: async () => supOrder.push("close") }),
+    paseoBackendOf: () => ({ dispose: () => supOrder.push("dispose") }),
+  });
+  assert.deepEqual(supOrder, ["dispose", "close"]);
+
+  // 2. handback-check.mjs: handbackCli
+  const hbOrder = [];
+  await handbackCli({
+    target: "12",
+    flag: (k) => k === "--check",
+    option: () => null,
+    fail: (m) => { throw new Error(m); },
+    ctx: () => ({ config: { root: "/tmp/no-repo", maintainers: [] }, gh: {} }),
+    dirOf: () => "/tmp/no-dir",
+    login: () => "stranger",
+    env: {},
+    connectPaseo: async () => ({ api: {}, client: {}, close: async () => hbOrder.push("close") }),
+    makeEngine: () => ({ config: { root: "/tmp/no-repo", maintainers: [] }, backends: { paseo: { dispose: () => hbOrder.push("dispose") } } }),
+    print: () => {},
+    errPrint: () => {},
+  });
+  assert.deepEqual(hbOrder, ["dispose", "close"]);
+
+  // 3. workflow/lib/engine/cli.mjs: runEngineActionCli disposes the backend before close on both withPaseo paths.
+  const cliOrder = [];
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-paseo-cli-"));
+  try {
+    const { filesState } = await import("../workflow/lib/engine/state/index.mjs");
+    const { createRun } = await import("../workflow/lib/engine/runs.mjs");
+    const state = filesState(tmpDir);
+    createRun(state, {
+      v: 2, run: "r-dispose", role: "implementer", provider: "claude", state: "waiting",
+      ref: { issue: 1 }, cwd: tmpDir, backend: { kind: "paseo", agentId: "a-dispose" },
+      times: { admitted: "2026-12-23T12:00:00Z" },
+      permissions: { req1: "pending" },
+      asks: { req1: { subject: "x", rule: "r", at: "2026-12-23T12:00:00Z" } },
+    });
+    const out = await runEngineActionCli({
+      sub: "cancel",
+      id: "r-dispose",
+      dir: tmpDir,
+      root: tmpDir,
+      by: "alice",
+      option: (_k, def = null) => def,
+      flag: () => false,
+      fail: (m) => { throw new Error(m); },
+      connect: async () => ({ api: {}, client: {}, close: async () => cliOrder.push("close") }),
+      backendOf: () => ({ archive: async () => {}, dispose: () => cliOrder.push("dispose") }),
+      loadConfig: () => ({ root: tmpDir }),
+      store: {},
+    });
+    assert.match(out, /run r-dispose cancelled/);
+    assert.deepEqual(cliOrder, ["dispose", "close"]);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 4. withBackend disposes before withPaseo closes on both return and throw, and all 5 direct sites in bin/cli.mjs use it.
+  const wbOrder = [];
+  await withPaseo(async () => ({ close: async () => wbOrder.push("close") }), () => withBackend({ dispose: () => wbOrder.push("dispose") }, async () => "ok"));
+  assert.deepEqual(wbOrder, ["dispose", "close"]);
+  wbOrder.length = 0;
+  await assert.rejects(withPaseo(async () => ({ close: async () => wbOrder.push("close") }), () => withBackend({ dispose: () => wbOrder.push("dispose") }, async () => { throw new Error("fail"); })), /fail/);
+  assert.deepEqual(wbOrder, ["dispose", "close"]);
+  // The five CLI sites that build a backend themselves: merge (bin/cli.mjs), broker, tick and project
+  // (workflow/lib/cli/engine.mjs), and pause/resume (workflow/lib/cli/config.mjs).
+  const sites = { "../bin/cli.mjs": 1, "../workflow/lib/cli/engine.mjs": 3, "../workflow/lib/cli/config.mjs": 1 };
+  for (const [file, count] of Object.entries(sites)) {
+    const src = fs.readFileSync(new URL(file, import.meta.url), "utf8");
+    assert.equal([...src.matchAll(/withBackend\(/g)].length, count, `${file}: every direct paseoBackend site wraps the backend in withBackend`);
+  }
 });
