@@ -209,6 +209,16 @@ function splitSegments(text) {
   return segs.filter((s) => s.text || s.sep === "&&");
 }
 
+// A shell keyword counts only where a command starts: the first word of the text, or the first word after `|`, `||`,
+// `|&`, `&`, `(`, `{` or `!` (the text is cut at each of them), also behind `time`. An argument (`echo done`,
+// `grep -q done f`) is plain text. Any other word that is a keyword is still refused, so a keyword hidden behind an
+// operator in one segment (`a || for ...`) cannot pass.
+const keywordInCommandPosition = (t) =>
+  t.split(/[|&(){!]/).some((piece) => {
+    const w = piece.trim().split(/\s+/);
+    return SHELL_KEYWORDS.has(w[0]) || (w[0] === "time" && w.slice(1).some((x) => x !== "-p" && x !== "--" && SHELL_KEYWORDS.has(x)));
+  });
+
 // Written out: a `for NAME in <literal words>; do <body>; done` line, once per word, with `$NAME` replaced by the word, so
 // each command is judged as the shell will run it. The body may hold more loops, at any depth, and the line may hold
 // commands and loops in sequence (split at `;`, `&&` and newlines outside quotes). Null for anything else (a word that
@@ -263,7 +273,7 @@ export function writeOut(command, ctx = {}, opts = {}) {
   };
   // A command of the text: a plain top-level `cd <dir>` moves `cwd`; any other mention of cd, pushd or popd loses it.
   const command1 = (t, inLoop) => {
-    if (!t || t.split(/\s+/).some((w) => SHELL_KEYWORDS.has(w))) fail();
+    if (!t || keywordInCommandPosition(t)) fail();
     const cd = /^cd +(\S+)$/.exec(t);
     if (cd && !inLoop && DIR_WORD.test(cd[1])) cwd = dirOf(cd[1]);
     else if (/(?:^|[^\w-])(?:cd|pushd|popd)(?![\w-])/.test(t)) cwd = null;

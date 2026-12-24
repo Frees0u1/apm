@@ -1582,6 +1582,21 @@ test("broker: a wait on the run's own task output with the path in a shell varia
   for (const cmd of off.slice(3, 7)) assert.equal(writeOut(cmd)?.waitsOnly ?? false, false, cmd);
 });
 
+test("broker: a shell keyword that is only an argument does not make a wait loop unreadable (#1874)", () => {
+  const wt = "/h/.paseo/worktrees/x/agent-issue-1";
+  const task = "/tmp/claude-501/-h--paseo-worktrees-x-agent-issue-1/s1/tasks/b1.output";
+  const base = { worktree: wt, repo: "/r", home: "/h", defaultBranch: "main", uid: 501, tmp: ["/tmp"], realpath: (p) => p };
+  const d = (command) => decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), grants: [], request: { id: "p1", provider: "claude", name: "Bash", kind: "tool", input: { command } }, ctx: { ...base, unattended: true } });
+  const log = `${wt}/.apm/tmp/after.log`;
+  // AC-1, AC-2: `done` as an argument is text.
+  for (const cmd of [`until grep -q "tests 1" ${log} 2>/dev/null; do sleep 20; done; echo done`, `until grep -q "tests 1" ${task} 2>/dev/null; do sleep 20; done; echo done`, `until grep -q done .apm/tmp/x; do sleep 5; done`, `for x in a b; do echo done; done`]) assert.equal(d(cmd).decision, "approve", cmd);
+  // AC-3: a file outside the worktree and a second command in the loop are not approved.
+  for (const cmd of [`until grep -q x /etc/hosts; do sleep 20; done; echo done`, `until grep -q x ${log}; do sleep 20; rm ${log}; done; echo done`]) assert.notEqual(d(cmd).decision, "approve", cmd);
+  // AC-4: a keyword in command position, inside one segment, is still refused.
+  for (const op of ["||", "|", "&", "!", "(", "{"]) assert.notEqual(d(`true ${op} for x in a; do rm x; done`).decision, "approve", op);
+  for (const cmd of [`echo a | for x in a; do rm x; done`, `true || time for x in a; do rm x; done`, `true||for x in a; do rm x; done`]) assert.notEqual(d(cmd).decision, "approve", cmd);
+});
+
 test("broker: the run's own Claude background task output is read-only readable, nothing else in the temporary directory (#1068)", () => {
   const wt = "/h/.paseo/worktrees/x/agent-issue-1";
   const task = "/tmp/claude-501/-h--paseo-worktrees-x-agent-issue-1/s1/tasks/b1.output";
