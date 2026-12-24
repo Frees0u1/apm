@@ -36,7 +36,7 @@ const cPlanned = [
 // The issues list of the Agents tab: the Tasks dispatch order of the planned issues (Ready first: 228 goes before 226 and 227,
 // whatever their numbers), a tracker (230, a split parent: it has a crate but no lane) and the issues of the Implement lanes.
 export const dispatchIssues = [
-  { number: 228, state: "Ready" }, { number: 227, state: "Ready" }, { number: 226, state: "Backlog" },
+  { number: 214, state: "Ready" }, { number: 228, state: "Ready" }, { number: 227, state: "Ready" }, { number: 226, state: "Backlog" },
   { number: 230, state: "Blocked", breakdown: { done: 1, total: 3 } }, { number: 231, state: "Working" }, { number: 225, state: "Working" }, { number: 219, state: "Working" }, { number: 216, state: "Working" },
 ];
 const trail209 = [ok("plan", t(5, 0)), ok("implement", t(5, 40), 233), ok("review", t(6, 20), 233), ok("verify", t(7, 10), 233)];

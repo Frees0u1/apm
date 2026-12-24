@@ -201,6 +201,7 @@ export const SCHEMA = obj({
       maxLoadPerCore: num({ default: 4, min: 0, exclusiveMin: true, doc: "the 5 minute load average divided by the number of cores above which the engine starts no new work; a coarse second limit, because many short processes raise the load average on a CPU that is not full" }),
       memoryPressure: oneOf(["warn", "critical", "off"], { default: "warn", doc: "the macOS kernel memory pressure level at or above which the engine starts no new work; off ignores memory pressure" }),
       holdMinutes: int({ default: 10, min: 1, doc: "how long the engine's host load pause lasts; the engine extends it while the host stays overloaded and removes it when the host recovers" }),
+      testSlots: union([int({ min: 0 }), node("null")], { default: null, doc: "how many `apm-flow test` runs (the full test of an implementer) execute at one time on the host; 0 turns the slot off; null gives one slot for each 6 cores, at least 1" }),
     }, { doc: "the host load guard: no new work while the host is overloaded" }),
   }, { scope: "policy" }),
   state: obj({ keepDays: int({ default: 30, min: 1, doc: "how many UTC days of events, runs, closed decisions and logs the state directory keeps; the engine prunes older ones once a day" }) }, { scope: "policy" }),

@@ -94,6 +94,15 @@ test("test setup: NODE_COMPILE_CACHE is the folder in the system temporary folde
   assert.equal(fs.statSync(value).mode & 0o777, 0o700);
 });
 
+test("test setup: the compile cache is on in the process that loads the setup, not only in its children", () => {
+  const sys = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "cache-on-")));
+  const env = { ...process.env, APM_TEST_REPO_TMP: path.join(sys, "repo-tmp"), TMPDIR: sys };
+  for (const v of ["APM_TEST_TMP", "TMP", "TEMP", "NODE_COMPILE_CACHE"]) delete env[v];
+  const r = spawnSync(process.execPath, ["--import", path.join(ROOT, "test", "setup.mjs"), "-e", "console.log(require('node:module').getCompileCacheDir?.() ?? '')"], { cwd: ROOT, env, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(r.stdout.trim().startsWith(path.join(sys, cacheName) + path.sep), "Node adds a folder for its version below the cache folder");
+});
+
 test("test setup: a NODE_COMPILE_CACHE that is already set is kept; a cache folder that cannot be used leaves it unset", () => {
   assert.equal(cacheRun({ NODE_COMPILE_CACHE: "/given/cache" }).value, "/given/cache");
   const sys = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "cache-link-")));

@@ -746,6 +746,8 @@ Component `Lane` in `client/AgentsLine.tsx`.
 
 Component `PlannedToggle` in `client/AgentsLine.tsx`.
 
+A lane that finishes Plan fades out and moves to the toggle (area collapsed) or glides to its slot (area open). With reduced motion, it changes place at once.
+
 | Name | Kind |
 |---|---|
 | Planned area › Planned toggle | control |
@@ -753,6 +755,8 @@ Component `PlannedToggle` in `client/AgentsLine.tsx`.
 ## Ship belt
 
 Component `ShipCrate` in `client/ShipBelt.tsx`.
+
+When a crate ships and its drop ends, the belt adds a purple crate. At the same time, the shipped lane moves left and fades out, and the lanes to its right close the gap. With reduced motion, each exit is a plain state change.
 
 | Name | Kind |
 |---|---|
