@@ -602,9 +602,6 @@
     }
   },
   "server/logic.ts": {
-    "complexity": {
-      "count": 1
-    },
     "no-nested-ternary": {
       "count": 2
     }
@@ -1536,10 +1533,10 @@
   },
   "workflow/lib/status.mjs": {
     "complexity": {
-      "count": 2
+      "count": 1
     },
     "no-nested-ternary": {
-      "count": 3
+      "count": 1
     }
   },
   "workflow/lib/supervisor-gates.mjs": {

@@ -341,7 +341,7 @@ async function repoPrs(repo: string, config: Workflow, me: string, live = false)
       review: engine.reviews.get(p.number) ?? null,
       issues,
     };
-    const column = await placePr(
+    const { column, approved } = await placePr(
       {
         ...p,
         states,
@@ -381,7 +381,7 @@ async function repoPrs(repo: string, config: Workflow, me: string, live = false)
         : await (async () => (await details.get(reasonOf)) ?? await ghJson<{ comments: { body: string }[] }>(["issue", "view", String(reasonOf), "-R", repo, "--json", "comments"]))()
           .then((v) => blockerOf(v.comments, marker)?.body ?? null).catch((e) => { ignore("blocker comments unavailable; the card shows no Needed text", e); return null; });
     return {
-      repo, number: p.number, title: p.title, url: p.url, author: p.author.login, column,
+      repo, number: p.number, title: p.title, url: p.url, author: p.author.login, column, approved,
       draft: p.isDraft, changes: changesRequested(p.reviews, me), verdict: shown, blocker,
       progress: (() => {
         const issue = implIssue;
