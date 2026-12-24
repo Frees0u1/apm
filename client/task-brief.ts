@@ -36,6 +36,7 @@ const KIND_BADGE: Record<string, Badge> = {
   fail: { color: OTHER.planner, icon: "CircleX", role: "fail" },
   merged: { color: FACTORY.merge, icon: "GitMerge", role: "merge" },
 };
+const REJECT_BADGE: Badge = { color: OTHER.verifier, icon: "CircleX", role: "approval" };
 const FALLBACK_BADGE: Badge = { color: OTHER.setup, icon: "Info", role: "event" };
 
 export type BriefRow =
@@ -87,11 +88,14 @@ const STATUS_TITLE: Record<string, (e: RunEntry, who: string) => string> = {
 };
 const ANY_STATUS_TITLE: Record<string, string> = { "needs-user": "asks you", failed: "failed" };
 
+// A failed or asking run says so before it says what it fixes. A fix run with no status that has not ended is still fixing.
 function briefTitle(e: RunEntry, reason: string | null): string {
   const who = isAgentRole(e.role) ? ROLE_LABEL[e.role as AgentRole] : capital(e.role);
-  if (e.cause === "rework") return `${who} fixed ${(reason && FIX_REASON[reason]) || "the merge problem"}`;
-  if (e.cause) return `${who} fixed ${FIX_CAUSE[e.cause]}`;
   if (e.status && ANY_STATUS_TITLE[e.status]) return `${who} ${ANY_STATUS_TITLE[e.status]}`;
+  if (e.cause) {
+    const target = e.cause === "rework" ? (reason && FIX_REASON[reason]) || "the merge problem" : FIX_CAUSE[e.cause];
+    return `${who} ${e.status || e.ended ? "fixed" : "is fixing"} ${target}`;
+  }
   const named = STATUS_TITLE[`${e.role}:${e.status}`];
   if (named) return named(e, who);
   if (e.status) return `${who} ${e.status}`;
@@ -141,17 +145,33 @@ function runNode(e: RunEntry, i: number, c: { now: number; me: string | null; se
   const time = clock(e.at, c.now);
   return {
     kind: "node", key: `${i}:${e.run}`, at: e.at, time, badge: badgeOf(e.role, e.provider), title, detail: runDetail(e),
-    label: [time, title, e.stale ? "read an older head" : null, ...waits.map((w) => w.label)].filter(Boolean).join(", "),
+    label: [time, title, e.stale ? `read an older head${e.head ? ` ${shortSha(e.head)}` : ""}` : null, ...waits.map((w) => w.label)].filter(Boolean).join(", "),
     fail: e.status === "fail" || (e.role === "reviewer" && (e.findings ?? 0) > 0), run: e.run, selected: e.run === c.selected, waits,
   };
+}
+
+function eventBadge(e: Exclude<Entry, RunEntry>): Badge {
+  if (e.kind === "approval" && e.outcome === "rejected") return REJECT_BADGE;
+  if (e.actor === "engine" && e.kind !== "merged") return ENGINE_BADGE;
+  return KIND_BADGE[e.kind] ?? FALLBACK_BADGE;
 }
 
 // An item event: the engine's steps wear the engine badge (a merged PR the merge purple), the rest their kind's badge.
 function eventNode(e: Exclude<Entry, RunEntry>, i: number, now: number): BriefRow {
   const time = clock(e.at, now);
   const title = capital(e.text);
-  const badge = e.actor === "engine" && e.kind !== "merged" ? ENGINE_BADGE : KIND_BADGE[e.kind] ?? FALLBACK_BADGE;
-  return { kind: "node", key: `${i}:${e.kind}`, at: e.at, time, badge, title, detail: null, label: `${time}, ${title}`, fail: e.kind === "fail", run: null, selected: false, waits: [] };
+  return { kind: "node", key: `${i}:${e.kind}`, at: e.at, time, badge: eventBadge(e), title, detail: null, label: `${time}, ${title}`, fail: e.kind === "fail", run: null, selected: false, waits: [] };
+}
+
+// The maintainer waits that ended at or before `at` and are not drawn yet: one gap row each (marked done).
+function closedWaits(spans: { why: string; to: string | null; ms: number | null; done: boolean }[], at: string): BriefRow[] {
+  const rows: BriefRow[] = [];
+  for (const s of spans) {
+    if (s.done || s.to === null || Date.parse(s.to) > Date.parse(at)) continue;
+    s.done = true;
+    rows.push({ kind: "gap", text: `${s.why === "pass" ? "Waited for your approval" : "Waited for your answer"}${s.ms != null ? ` · ${span(s.ms)}` : ""}` });
+  }
+  return rows;
 }
 
 // `me`: the maintainer's login, so an answer by them reads `you`.
@@ -164,25 +184,20 @@ export function briefView(brief: LineBrief, pressed: string | null, now: number,
   let prevEnd: number | null = null;
   let reason: string | null = null; // the reason of the newest rework entry so far
   for (const [i, e] of brief.entries.entries()) {
-    let explained = false;
-    for (const s of spans) {
-      if (!s.done && s.to !== null && Date.parse(s.to) <= Date.parse(e.at)) {
-        s.done = true;
-        explained = true;
-        rows.push({ kind: "gap", text: `${s.why === "pass" ? "Waited for your approval" : "Waited for your answer"}${s.ms != null ? ` · ${span(s.ms)}` : ""}` });
-      }
-    }
+    const waited = closedWaits(spans, e.at);
+    rows.push(...waited);
+    const explained = waited.length > 0;
     if (round !== null && e.round !== round) rows.push({ kind: "round", round: e.round });
     round = e.round;
     if (isRun(e)) {
       const wait = runGap(e, explained, prevEnd);
       if (wait) rows.push(wait);
       rows.push(runNode(e, i, { now, me, selected, reason }));
-      prevEnd = Date.parse(e.ended ?? e.reported ?? e.at);
+      prevEnd = Math.max(prevEnd ?? -Infinity, Date.parse(e.ended ?? e.reported ?? e.at));
     } else {
       rows.push(eventNode(e, i, now));
       if (e.kind === "rework" && e.reason) reason = e.reason;
-      prevEnd = Date.parse(e.at);
+      prevEnd = Math.max(prevEnd ?? -Infinity, Date.parse(e.at));
     }
   }
   for (const s of spans) if (!s.done && s.to === null) rows.push({ kind: "gap", text: `Waiting for you · since ${clock(s.from, now)}` });

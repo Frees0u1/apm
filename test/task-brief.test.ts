@@ -86,9 +86,9 @@ test("a rework entry is one engine row with its reason and count; a fix run says
   assert.deepEqual(re.badge, { color: FACTORY.steel, icon: "Cog", role: "engine" });
   assert.equal(n.filter((x) => x.title.includes("conflicts")).length, 1);
   assert.equal(n.find((x) => x.run === "r3")!.title, "Implementer fixed the conflict");
-  const refused = brief([{ ...rework, reason: "merge-refused" }, run("r1", "implementer", 70, { cause: "rework" })]);
+  const refused = brief([{ ...rework, reason: "merge-refused" }, run("r1", "implementer", 70, { cause: "rework", status: "awaiting-approval" })]);
   assert.equal(nodes(briefView(refused, null, NOW).rows)[1].title, "Implementer fixed the refused merge");
-  const causes = brief([run("a", "implementer", 0, { cause: "review-fix" }), run("b", "implementer", 1, { cause: "verify-fix" })]);
+  const causes = brief([run("a", "implementer", 0, { cause: "review-fix", ended: iso(1) }), run("b", "implementer", 1, { cause: "verify-fix", ended: iso(2) })]);
   assert.deepEqual(nodes(briefView(causes, null, NOW).rows).map((x) => x.title), ["Implementer fixed the review findings", "Implementer fixed the verify fail"]);
 });
 
@@ -142,7 +142,7 @@ test("a stale review says it read an older head in its detail line and its label
   const n = nodes(briefView(shaped, null, NOW).rows).find((x) => x.run === "r4")!;
   assert.equal(n.title, "Reviewer: 1 finding");
   assert.equal(n.detail, "claude · m · PR 9 · Older head 1234567");
-  assert.match(n.label, /read an older head/);
+  assert.match(n.label, /read an older head 1234567/, "a screen reader hears which head");
   assert.doesNotMatch(nodes(briefView(shaped, null, NOW).rows).find((x) => x.run === "r2")!.detail ?? "", /Older head/);
 });
 
@@ -154,6 +154,31 @@ test("a permission wait is one short line; the maintainer reads `you`; the comma
   assert.equal(nodes(briefView(by("alice", "once"), null, NOW, "alice").rows)[0].waits[0].text, "Permission · 1m · you allowed once");
   assert.equal(nodes(briefView(by("supervisor", "deny"), null, NOW, "alice").rows)[0].waits[0].text, "Permission · 1m · supervisor denied");
   assert.equal(nodes(briefView(by("bob", "always"), null, NOW).rows)[0].waits[0].text, "Permission · 1m · bob always allowed");
+});
+
+test("the gap clock keeps the latest end: an event or a shorter parallel run inside a long run does not move it back", () => {
+  const gaps = (entries: unknown[]) => briefView(brief(entries), null, NOW).rows.filter((r) => r.kind === "gap");
+  const event = { kind: "supervisor.allow", at: iso(5), sinceMs: null, round: 1, issue: 7, text: "supervisor allowed implementer for a while" };
+  assert.deepEqual(gaps([run("r1", "implementer", 0, { ended: iso(60) }), event, run("r2", "reviewer", 62)]), [], "2 min after the run ended");
+  const parallel = [run("r1", "implementer", 0, { ended: iso(60) }), run("r2", "reviewer", 1, { ended: iso(10) }), run("r3", "verifier", 62)];
+  assert.deepEqual(gaps(parallel), [], "the shorter run ended earlier, the longer one sets the clock");
+  assert.deepEqual(gaps([run("r1", "implementer", 0, { ended: iso(60) }), event, run("r2", "reviewer", 80)]), [{ kind: "gap", text: "Waited 20m" }]);
+});
+
+test("a fix run that asks, fails or is still working says so before what it fixes", () => {
+  const title = (over: Record<string, unknown>) => nodes(briefView(brief([run("a", "implementer", 0, { cause: "review-fix", ...over })]), null, NOW).rows)[0].title;
+  assert.equal(title({ status: "needs-user" }), "Implementer asks you");
+  assert.equal(title({ status: "failed" }), "Implementer failed");
+  assert.equal(title({}), "Implementer is fixing the review findings");
+  assert.equal(title({ ended: iso(5) }), "Implementer fixed the review findings");
+  assert.equal(title({ status: "awaiting-approval" }), "Implementer fixed the review findings");
+});
+
+test("a rejected approval has a cross, not a check", () => {
+  const approval = (outcome: string) => ({ kind: "approval", at: iso(0), sinceMs: null, round: 1, issue: 7, pr: 9, role: "human", outcome, text: `human ${outcome} PR 9` });
+  const icon = (o: string) => nodes(briefView(brief([approval(o)]), null, NOW).rows)[0].badge.icon;
+  assert.equal(icon("approved"), "Check");
+  assert.equal(icon("rejected"), "CircleX");
 });
 
 test("a payload without the new fields still parses and draws", () => {
