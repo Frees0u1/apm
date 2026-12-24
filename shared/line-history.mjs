@@ -491,7 +491,7 @@ function briefRunEntry(f, i, { mine, log, issue, push, firstMove, endAts, runWai
   const w = waitsOf(f, log);
   runWaits.set(r.run, w);
   const started = f.line.find((x) => x.to === "running")?.at ?? null;
-  const reportedAt = f.line.find((x) => REPORTED.includes(x.to))?.at ?? null;
+  const reportedAt = reportOf(f);
   const endAt = endAts.get(f);
   live.push({ role: r.role, from: f.start, to: endAt ?? Infinity });
   runEntries.set(f, push(f.start, {
