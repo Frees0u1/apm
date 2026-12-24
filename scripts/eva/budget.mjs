@@ -4,10 +4,10 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 
 export const DEFAULT_LIMITS = {
-  maxBytes: 64 * 1024 * 1024,
+  maxBytes: 256 * 1024 * 1024,
   maxFileBytes: 8 * 1024 * 1024,
   maxRecords: 100_000,
-  maxElapsedMs: 60_000,
+  maxElapsedMs: 300_000,
   maxConcurrency: 4,
   maxOutputBytes: 8 * 1024 * 1024,
 };
