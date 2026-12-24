@@ -15,13 +15,13 @@ const { memoryState } = await load("../workflow/lib/engine/state/index.mjs");
 
 const keys = <T extends object>(k: Record<keyof T, true>) => Object.keys(k).sort();
 const LINE = keys<LineData>({ crates: true, stations: true, engine: true, shipped: true, shipItems: true, repo: true, supervisor: true });
-const CRATE = keys<Crate>({ issue: true, title: true, prs: true, station: true, agents: true, since: true, trail: true, waitsOnYou: true, paused: true, approval: true, rework: true, reviewSkip: true, merge: true, idle: true, queue: true });
+const CRATE = keys<Crate>({ issue: true, title: true, prs: true, station: true, agents: true, since: true, trail: true, waitsOnYou: true, paused: true, planOnly: true, approval: true, rework: true, reviewSkip: true, merge: true, idle: true, queue: true });
 const STAMP = keys<Stamp>({ station: true, outcome: true, at: true, pr: true });
 const STATION = keys<StationState>({ station: true, word: true, tone: true, slots: true });
 // The folded engine carries string facts only; `chips` belongs to the live booth.
 const HEAD = keys<Omit<EngineHead, "chips">>({ word: true, tone: true, facts: true, running: true });
 const AGENT = keys<CardAgent>({ id: true, run: true, name: true, role: true, provider: true, model: true, status: true, since: true, open: true });
-const OPTIONAL = ["waitsOnYou", "paused", "approval", "rework", "reviewSkip", "merge", "idle", "queue"];
+const OPTIONAL = ["waitsOnYou", "paused", "planOnly", "approval", "rework", "reviewSkip", "merge", "idle", "queue"];
 const min = (n: number) => Date.parse("2026-12-10T10:00:00Z") + n * 60_000;
 
 function walk(state: unknown, run: string, role: string, steps: [string, number, object?][]) {

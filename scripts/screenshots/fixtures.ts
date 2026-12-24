@@ -159,7 +159,7 @@ const out = {
   [boardIssues.name]: {
     issues: [
       issue(41, "Export the board as CSV", "Backlog"), issue(42, "Dark theme contrast on cards", "Triage"),
-      issue(43, "Retry a failed webhook delivery", "Ready", { chips: { shown: [{ kind: "priority", text: "P2", emphasis: null }, { kind: "size", text: "Size M", emphasis: null }], more: [] } }),
+      issue(43, "Retry a failed webhook delivery", "Ready", { planned: true, chips: { shown: [{ kind: "priority", text: "P2", emphasis: null }, { kind: "size", text: "Size M", emphasis: null }], more: [] } }),
       issue(44, "Cards flicker when the list refreshes", "Working", { chips: { shown: [{ kind: "priority", text: "P0", emphasis: 0 }, { kind: "size", text: "Size S", emphasis: null }], more: [] },
         // 4 agents of 4 providers: the card shows 2 avatars and the `+2` chip, which opens the agents list (views agents-sheet, agent-profile).
         agents: [{ id: "a4", role: "planner", status: "idle", since: at, provider: "claude" }, { id: "a5", role: "implementer", status: "running", since: at, provider: "codebuddy" },

@@ -72,11 +72,12 @@ export type CrateIdle = z.infer<typeof crateIdleSchema>;
 const crateQueueSchema = z.object({ position: z.number().nullable(), first: z.boolean(), merging: z.boolean() });
 
 // One item on the line. `prs` oldest first; `since` is when it reached its station (epoch ms); `trail` its stamps, oldest
-// first; `waitsOnYou` marks a crate held for the maintainer; `paused`, its run waits for quota.
+// first; `waitsOnYou` marks a crate held for the maintainer; `paused`, its run waits for quota; `planOnly`, every run it had
+// up to the frame time is a planner's (the live line hides it while nothing is dispatched).
 export const crateSchema = z.object({
   issue: z.number(), title: z.string(), prs: z.array(z.number()), station: z.union([stationSchema, z.literal("shipped")]),
   agents: z.array(cardAgentSchema), since: z.number(), trail: z.array(stampSchema), waitsOnYou: z.boolean().optional(), paused: z.boolean().optional(),
-  idle: crateIdleSchema.optional(),
+  planOnly: z.boolean().optional(), idle: crateIdleSchema.optional(),
   approval: approvalSchema.optional(), rework: reworkSchema.optional(),
   reviewSkip: reviewSkipSchema.optional(), merge: mergeStateSchema.optional(), queue: crateQueueSchema.optional(),
 });

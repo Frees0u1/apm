@@ -126,9 +126,24 @@ export function booth(status: EngineStatus, runtime: readonly RuntimeEntry[] | n
 // The history's line with the plates and the booth of the engine now. Before the status feed's first event the history's
 // words stay, so a slow feed never blanks the plates.
 export function liveLine(data: LineData, snap: RepoEngineSnapshot, live: boolean | null, now: number): LineData {
-  if (!snap.status) return data;
+  const crates = withoutPlanOnly(data.crates, snap);
+  if (!snap.status) return crates.length === data.crates.length ? data : { ...data, crates };
   const stations = plates(snap, now);
-  return { ...data, crates: idleCrates(queuedCrates(data.crates, snap), snap, stations, now), stations, engine: booth(snap.status, snap.runtime, live, now), supervisor: supervisorNow(snap.status, data.supervisor) };
+  return { ...data, crates: idleCrates(queuedCrates(crates, snap), snap, stations, now), stations, engine: booth(snap.status, snap.runtime, live, now), supervisor: supervisorNow(snap.status, data.supervisor) };
+}
+
+/* ---------- Plan-only crates ---------- */
+
+// A crate whose runs were all a planner's, with no agent now, is not dispatched work: the live line leaves it out until
+// an implementer is queued or starts (then its run makes the crate no longer plan-only, or a queued job names it), or the
+// engine holds or defers it (`idleCrates` then shows why it does not start). The check runs before the status feed
+// speaks too, so a crate never shows for a moment and then goes. The history (Replay) keeps every crate.
+function withoutPlanOnly(crates: readonly Crate[], snap: RepoEngineSnapshot): Crate[] {
+  const queued = new Set((snap.queued ?? []).flatMap((j) => (j.issue != null ? [j.issue] : [])));
+  const held = (snap.runtime ?? []).filter((e) => (e.kind === "hold" || e.kind === "defer") && !e.expired);
+  const dispatched = (c: Crate) => queued.has(c.issue) || held.some((e) => e.issue === c.issue || (e.pr != null && c.prs.includes(e.pr)));
+  const out = crates.filter((c) => !(c.planOnly && !c.agents.length && c.station !== "shipped" && !dispatched(c)));
+  return out.length === crates.length ? (crates as Crate[]) : out;
 }
 
 /* ---------- The merge queue on the crates ---------- */
