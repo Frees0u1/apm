@@ -77,8 +77,9 @@ test("launcher: the prompt names the role's work and carries the report contract
   assert.match(rv, /Read only/);
   assert.match(rv, /"role": "reviewer"/);
   // Rules 1 and 2 of the process rules: a guard PR needs the two tests, a speed figure names the load and the runs.
-  assert.match(rv, /Rule 1:.*guard that stops or holds work.*lifts by itself.*source of the realistic values/);
-  assert.match(rv, /Rule 2:.*host load and the number of runs.*same load/);
+  assert.match(rv, /Rule 1:.*guard that pauses, holds or limits work on a measured host or runtime reading.*lifts by itself.*source of the realistic values.*A fixed cap or a mutex is no trigger/);
+  // The trigger of rule 2 is a measured figure in the diff or the PR body, never a set value, and the PR body is named as a place to read.
+  assert.match(rv, /Rule 2: a measured time or speed-up.*in the diff.*gh pr view <pr> --json body.*host load and the number of runs.*same load.*timeout or an interval, is no trigger/);
   // A problem outside the PR is filed inline (a reviewer writes no file) and a decline is no failure.
   assert.match(rv, /apm-flow request file.*--title.*--body.*--type.*--state Triage.*Write no draft file/);
   assert.match(rv, /single quotes/);
