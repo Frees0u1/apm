@@ -244,7 +244,8 @@ export async function saveAppKeys(slug, { clientId, key, appSlug, check = appFac
     fs.rmSync(scratch, { recursive: true, force: true });
   }
 }
-const cacheFile = (slug) => path.join(process.env.XDG_CACHE_HOME || path.join(home(), ".cache"), "apm", "app", `${slug.replace("/", "-")}.json`);
+const cacheDir = (env = process.env) => path.join(env.XDG_CACHE_HOME || path.join(home(), ".cache"), "apm", "app");
+const cacheFile = (slug) => path.join(cacheDir(), `${slug.replace("/", "-")}.json`);
 
 const b64url = (v) => Buffer.from(JSON.stringify(v)).toString("base64url");
 export function appJwt(clientId, privateKey, now = Date.now()) {
@@ -272,7 +273,8 @@ export async function installationToken({ clientId, privateKey, repo }, fetchImp
 export const tokenIsFresh = (c, now = Date.now()) => Boolean(c?.token) && Date.parse(c.expires_at) - now > 5 * 60_000;
 
 // Cached per repository because every gh/git call is a new process; cache and keys are private to the user.
-export async function token(slug) {
+// Returns { token, expires_at }.
+export async function tokenInfo(slug) {
   const file = cacheFile(slug);
   let cached;
   try {
@@ -285,7 +287,23 @@ export async function token(slug) {
     cached = await installationToken({ clientId: fs.readFileSync(path.join(dir, "client-id"), "utf8").trim(), privateKey: fs.readFileSync(path.join(dir, "app.pem"), "utf8"), repo: slug });
     atomicWrite(file, JSON.stringify(cached), { mode: 0o600, dirMode: 0o700 });
   }
-  return cached.token;
+  return cached;
+}
+export const token = async (slug) => (await tokenInfo(slug)).token;
+
+// The quick token file of one checkout, for the gh and git wrappers (workflow/identity/token.sh): two lines, the time
+// until which the wrapper may use it (seconds since 1970) and the token. With it, a wrapper call starts no Node process.
+// It holds the answer of `identity token --optional` for that checkout, so it is good for QUICK_TOKEN_MS only (a
+// changed `identity` setting is seen after that time) and never past the token's own freshness. The name is the
+// checkout path with each byte that is not a letter or a digit as `-`: the wrapper makes the same name with `tr`.
+// Two paths can have one name, so line 3 of the file is the path, and the wrapper uses the file only for that path.
+export const QUICK_TOKEN_MS = 10 * 60_000;
+export const quickTokenFile = (root, env = process.env) => path.join(cacheDir(env), "quick", Buffer.from(root).toString("latin1").replace(/[^A-Za-z0-9]/g, "-"));
+export function writeQuickToken(root, info, now = Date.now(), env = process.env) {
+  const until = Math.min(now + QUICK_TOKEN_MS, Date.parse(info.expires_at) - 5 * 60_000);
+  if (!(until > now)) return false;
+  atomicWrite(quickTokenFile(root, env), `${Math.floor(until / 1000)}\n${info.token}\n${root}\n`, { mode: 0o600, dirMode: 0o700 });
+  return true;
 }
 
 // ---- Setting up and checking a bot identity (apm-setup step 9, apm-flow doctor) ----

@@ -1363,16 +1363,16 @@ test("owners call backend.dispose() before paseo.close() on shutdown (#1666)", a
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 
-  // 4. withBackend disposes before withPaseo closes on both return and throw, and all 5 direct sites in bin/cli.mjs use it.
+  // 4. withBackend disposes before withPaseo closes on both return and throw, and all 5 direct CLI sites use it.
   const wbOrder = [];
   await withPaseo(async () => ({ close: async () => wbOrder.push("close") }), () => withBackend({ dispose: () => wbOrder.push("dispose") }, async () => "ok"));
   assert.deepEqual(wbOrder, ["dispose", "close"]);
   wbOrder.length = 0;
   await assert.rejects(withPaseo(async () => ({ close: async () => wbOrder.push("close") }), () => withBackend({ dispose: () => wbOrder.push("dispose") }, async () => { throw new Error("fail"); })), /fail/);
   assert.deepEqual(wbOrder, ["dispose", "close"]);
-  // The five CLI sites that build a backend themselves: merge (bin/cli.mjs), broker, tick and project
+  // The five CLI sites that build a backend themselves: merge (workflow/lib/cli/work.mjs), broker, tick and project
   // (workflow/lib/cli/engine.mjs), and pause/resume (workflow/lib/cli/config.mjs).
-  const sites = { "../bin/cli.mjs": 1, "../workflow/lib/cli/engine.mjs": 3, "../workflow/lib/cli/config.mjs": 1 };
+  const sites = { "../workflow/lib/cli/work.mjs": 1, "../workflow/lib/cli/engine.mjs": 3, "../workflow/lib/cli/config.mjs": 1 };
   for (const [file, count] of Object.entries(sites)) {
     const src = fs.readFileSync(new URL(file, import.meta.url), "utf8");
     assert.equal([...src.matchAll(/withBackend\(/g)].length, count, `${file}: every direct paseoBackend site wraps the backend in withBackend`);

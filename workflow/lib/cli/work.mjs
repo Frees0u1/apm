@@ -1,0 +1,265 @@
+// The work commands: `apm-flow supervisor`, `merge`, `start`, `say`, `status`, `pool`, `promote`, `hold`, `work`,
+// `verdict`, `admit` and `decide`. bin/cli.mjs dispatches here from its COMMAND_TABLE and passes the handler context
+// (the parsed command line, fail, kit, paseoOrFail, print and the other shared helpers).
+import { loadChecked } from "../kit-intact.mjs";
+import os from "node:os";
+
+// Every module loads through `need`: a failed load exits 75 with the install marker, and the kit is checked after each
+// load, before the command acts (workflow/spec/engine.md, Kit guard).
+const need = (spec) => loadChecked(() => import(spec));
+const lib = (name) => need(`../${name}.mjs`);
+
+const paseoBackendOf = (cli, paseoBackend, paseo) => paseoBackend(paseo.api, { client: paseo.client, log: (m) => cli.errPrint(m) });
+
+export async function supervisor(cli) {
+  const { sub, rest, flag, option, fail, kit, paseoOrFail, print, errPrint } = cli;
+  const [{ repoRoot, primaryRoot, stateDir, configStore, ctx }, { runSupervisorCli }, { preflight: runPreflight }, { defaultProbe }, { paseoBackend }] = await Promise.all([kit(), lib("supervisor-cli"), lib("preflight"), lib("doctor"), lib("engine/backends/paseo")]);
+  const root = repoRoot();
+  const dir = stateDir(primaryRoot(root));
+  const code = await runSupervisorCli({ sub, rest, root, dir, paseoAgentId: process.env.PASEO_AGENT_ID || null, flag, option, fail, ctx, configStore, runPreflight, defaultProbe, print, errPrint, connectPaseo: paseoOrFail, paseoBackendOf: (paseo) => paseoBackendOf(cli, paseoBackend, paseo) });
+  if (typeof code === "number" && code) process.exitCode = code;
+}
+
+const MERGE_EXIT = { merged: 0, "not-ready": 3 };
+
+// The engine's merge for one PR, by hand (workflow/spec/merge.md): the same gate (the maintainer approved the
+// head, no Fail verdict on it, green checks) and the same merge and cleanup, with the bot identity.
+export async function merge(cli) {
+  const { sub, flag, fail, kit, paseoOrFail, print } = cli;
+  if (!/^\d+$/.test(sub || "")) fail("merge <pr> [--paseo] [--json]");
+  const [{ ctx, primaryRoot, stateDir, configStore }, { cliEngine }, { botGh }, { describeMerge, mergeNow }, { paseoBackend, withBackend, withPaseo }] = await Promise.all([kit(), lib("engine/cli"), lib("engine/publisher"), lib("engine/merge"), lib("engine/backends/paseo")]);
+  const { config, gh } = ctx();
+  const dir = stateDir(primaryRoot(config.root));
+  const r = await withPaseo(() => (flag("--paseo") ? paseoOrFail() : null), (paseo) => withBackend(paseo ? paseoBackendOf(cli, paseoBackend, paseo) : null, async (backend) => {
+    const engine = cliEngine(config, gh, dir, { store: configStore(config.root), refresh: false, backend });
+    return mergeNow(engine, Number(sub), { gh: await botGh(config), read: gh });
+  }));
+  if (flag("--json")) print(JSON.stringify(r, null, 2));
+  else print(describeMerge(r));
+  return process.exit(Object.hasOwn(MERGE_EXIT, r.state) ? MERGE_EXIT[r.state] : 1);
+}
+
+export async function start(cli) {
+  const { sub, rest, flag, option, fail, kit, print } = cli;
+  const [{ ctx, primaryRoot, stateDir }, { EFFORT_LEVELS }, { roleProviders }, { describeJob, queueStart, START_ROLES, startJob }, { readSnapshot }] = await Promise.all([kit(), lib("protocol"), lib("providers"), lib("engine/launcher"), lib("engine/snapshot")]);
+  const { config } = ctx();
+  const dir = stateDir(primaryRoot(config.root));
+  const num = (name) => {
+    const v = option(name, null);
+    if (v != null && !/^#?\d+$/.test(v)) fail(`${name} takes a number`);
+    return v == null ? null : Number(v.replace("#", ""));
+  };
+  const effort = option("--effort", null);
+  if (effort != null && !EFFORT_LEVELS.includes(effort)) fail(`--effort is one of ${EFFORT_LEVELS.join(", ")}`);
+  const usageLine = `start <${START_ROLES.join("|")}> <n> [--issue <n>] [--pr <n>] [--phase <p>] [--provider <p>] [--model <m>] [--effort <level>] [--force] [--json]`;
+  try {
+    const fromAgent = Boolean(process.env.PASEO_AGENT_ID);
+    // Read before the agent-session check.
+    const provider = option("--provider", null), model = option("--model", null), force = flag("--force");
+    if (fromAgent) {
+      if (force) fail("--force is maintainer-only and cannot be used from an agent session");
+      if (provider && !roleProviders(config, sub).includes(provider)) {
+        fail(`provider "${provider}" is not allowed for role ${sub} in the active profile`);
+      }
+      if (model) fail("--model override is maintainer-only from an agent session");
+    }
+    const job = startJob({
+      role: sub, target: rest[0] ?? null, issue: num("--issue"), pr: num("--pr"), phase: option("--phase", null),
+      provider, model, effort, force,
+      // An agent's start is the agent's own: its cause names the session, so it never lifts a stall.
+      by: fromAgent ? `agent:${process.env.PASEO_AGENT_ID.slice(0, 8)}` : option("--by", os.userInfo().username),
+      snapshot: readSnapshot(dir),
+    });
+    const queued = queueStart(dir, job);
+    if (flag("--json")) return print(JSON.stringify(queued, null, 2));
+    return print(queued.added
+      ? `queued ${describeJob(job)}; the engine admits and starts it on its next tick (apm-flow engine status)`
+      : `already queued: ${describeJob(job)}`);
+  } catch (e) {
+    if (e.code === "USAGE") fail(`${e.message}\n${usageLine}`);
+    throw e;
+  }
+}
+
+// The maintainer's instruction to the implementer bound to an issue (workflow/lib/engine/relay.mjs).
+export async function say(cli) {
+  const { sub, option, positional, fail, kit, print } = cli;
+  const [{ ctx, primaryRoot, stateDir, repoRoot }, { sayCommand: relaySay }, { filesState }, { botGh }, { readSnapshot }, sessionLock, ident] = await Promise.all([kit(), lib("engine/relay"), lib("engine/cli"), lib("engine/publisher"), lib("engine/snapshot"), lib("supervisor-session"), lib("identity")]);
+  const { config } = ctx();
+  const dir = stateDir(primaryRoot(config.root));
+  const label = option("--by", null);
+  const words = positional(2);
+  if (!/^#?\d+$/.test(sub || "") || !words.length) fail("say <issue|pr> <text> [--by <label>]");
+  const loginOf = () => ident.resolveGhLogin({ cwd: repoRoot() });
+  const r = await relaySay(filesState(dir), { config, target: Number(sub.replace("#", "")), text: words.join(" "), label, claim: sessionLock.readSession(dir), snapshot: readSnapshot(dir), loginOf, botGh });
+  if (!r.ok) fail(r.message);
+  return print(r.message);
+}
+
+export async function status(cli) {
+  const { flag, kit, print } = cli;
+  const [{ ctx, stateDir, repoSlug, configStore }, { freshSnapshot, snapshotAge, snapshotGh }, { listRuns: listEngineRuns, ACTIVE_STATES }, { readQueue, readHealth, engineAlerts }, { queuedList, filesState, listWaits, attentionRuns, dispatchStatus, formatStatusSections, recentPromotions }, { formatSummary, needsUser, scan, summarize }, { readMergeQueue, queueView, formatMergeQueue }, { listBindings }, { readReview }, { pausedWork }, engineDecisions, { runtimeGates }] = await Promise.all([kit(), lib("engine/snapshot"), lib("engine/runs"), lib("engine/tick"), lib("engine/cli"), lib("status"), lib("engine/merge-queue"), lib("engine/implementers"), lib("engine/reviews"), lib("config/runtime"), lib("engine/decisions"), lib("engine/admit")]);
+  const { config, gh: liveGh } = ctx();
+  const fast = flag("--fast");
+  const dir = stateDir(config.root);
+  // The engine's snapshot while it is fresh (engine/snapshot.mjs): one GraphQL read instead of a scan per item.
+  const snap = freshSnapshot(dir, { repo: repoSlug(config.root) });
+  const gh = snap ? snapshotGh(liveGh, snap) : liveGh;
+  const runs = listEngineRuns(dir);
+  const rawQueued = readQueue(dir);
+  const queued = queuedList(dir);
+  const sum = summarize(scan(config, gh, { withUnanswered: !fast }), { queue: readMergeQueue(filesState(dir)), runs, queued: rawQueued, bindings: listBindings(filesState(dir)), reviews: (pr) => readReview(filesState(dir), pr) ?? null, paused: pausedWork(configStore(config.root)), decisions: engineDecisions.showDecisions(engineDecisions.openDecisions(dir), engineDecisions.configuredSupervisorMode(() => config, dir)), waits: listWaits(dir), supervisorMode: engineDecisions.configuredSupervisorMode(() => config, dir), engineAlerts: engineAlerts(readHealth(dir)) });
+  // Runs come from the run registry only (engine/runs.mjs): live runs, and runs lost, failed or ended without a
+  // report. Pauses and holds come from the runtime layer; decisions from the engine.
+  const live = runs.filter((r) => ACTIVE_STATES.includes(r.state) || r.state === "suspended");
+  const attention = attentionRuns(runs);
+  const store = configStore(config.root);
+  const gates = runtimeGates(store);
+  const { off, dispatchLine } = dispatchStatus(store, gates, live);
+  const pauses = [...(dispatchLine ? [dispatchLine] : []), ...Object.entries(gates.paused.providers).map(([p, why]) => `${p}: ${why}`)];
+  const openDecisions = engineDecisions.showDecisions(engineDecisions.openDecisions(dir), sum.supervisorMode);
+  const promotions = recentPromotions(dir);
+  const { driftText, liveText, runsText, queuedText, pausedText, stoppedText, heldText, promotedText } = formatStatusSections({ dir, live, attention, queued, pauses, stoppedRuns: off.stopped || [], held: gates.held, promotions });
+  const mergeQueue = queueView(filesState(dir));
+  const snapText = snap ? `\nSnapshot     ${Math.round(snapshotAge(snap) / 1000)}s old (apm-flow engine tick refreshes it)` : "";
+  // `decisions` in --json is the full open records on purpose, over the summary's short cards.
+  print(flag("--json") ? JSON.stringify({ ...sum, runs: live, attention, queued, off, paused: gates.paused, held: gates.held, decisions: openDecisions, promotions, snapshot: snap ? { at: snap.at } : null, mergeQueue, needsUser: needsUser(sum) }, null, 2) : `${formatSummary(sum)}${snapText}${driftText}${liveText}${runsText}${queuedText}${pausedText}${stoppedText}${heldText}${mergeQueue ? `\n\n${formatMergeQueue(mergeQueue)}` : ""}${promotedText}`);
+  return process.exit(needsUser(sum) ? 1 : 0);
+}
+
+export async function pool(cli) {
+  const { kit, print } = cli;
+  const [{ ctx, configStore, stateDir, primaryRoot }, { pool: listPool }, { runtimeGates }, { backlogBudget, readUsage }] = await Promise.all([kit(), lib("ops"), lib("engine/admit"), lib("engine/quota")]);
+  const { config, gh } = ctx();
+  const gates = runtimeGates(configStore(config.root));
+  const { items, notes } = listPool(config, gh, backlogBudget(config, readUsage(stateDir(primaryRoot(config.root))), Date.now(), { pausedProviders: gates.paused.providers }));
+  return [...items, ...notes].forEach((l) => print(l));
+}
+
+export async function promote(cli) {
+  const { sub, option, fail, kit, print } = cli;
+  const [{ ctx }, { promote: promoteIssue }, { resolveProvider }] = await Promise.all([kit(), lib("ops"), lib("providers")]);
+  const { config, gh } = ctx();
+  if (!/^\d+$/.test(sub || "")) fail("promote <issue> [--provider <name>]");
+  const prefix = config.agentPrefix ? `${resolveProvider(config, option("--provider", config.dispatch.provider)).prefix} ` : "";
+  const c = promoteIssue(config, gh, Number(sub), prefix);
+  return print(`#${sub} Backlog -> Ready (${c.why})`);
+}
+
+// A runtime hold entry (workflow/spec/config.md): the engine's admission refuses work on that issue or PR.
+export async function hold(cli) {
+  const { cmd, sub, flag, option, arg, emit, kit, timing } = cli;
+  const [{ v2ctx, byLogin }, v2] = await Promise.all([kit(), lib("config/commands")]);
+  const { store, root } = v2ctx();
+  if (sub === "ls" || sub === "list") return emit(cmd, () => v2.runtimeList(store, { json: flag("--json"), kind: "hold" }));
+  const by = byLogin(root);
+  if (sub === "release") return emit(cmd, () => v2.unhold(store, arg(2), { by }));
+  return emit(cmd, () => v2.hold(store, sub, { ...timing(), reason: option("--reason"), by }));
+}
+
+export async function work(cli) {
+  const { cmd, sub, flag, option, arg, fail, emit, kit, paseoOrFail, print, errPrint } = cli;
+  const [{ v2ctx, byLogin, ctx, stateDir, primaryRoot, repoRoot, configStore }, { handbackCli }, { workCommand: runWork }, { cliEngine }, { paseoBackend }, ident] = await Promise.all([kit(), lib("engine/handback-check"), lib("engine/work"), lib("engine/cli"), lib("engine/backends/paseo"), lib("identity")]);
+  const { store, root } = v2ctx();
+  return sub === "handback" ? process.exit(await handbackCli({ target: arg(2), flag, option, fail, ctx, dirOf: (config) => stateDir(primaryRoot(config.root)), env: process.env, login: () => ident.resolveGhLogin({ cwd: repoRoot() }), connectPaseo: paseoOrFail, print, errPrint, makeEngine: (paseo, config, gh, dir) => cliEngine(config, gh, dir, { store: configStore(config.root), refresh: false, backend: paseoBackendOf(cli, paseoBackend, paseo) }) })) : emit(cmd, () => runWork(store, stateDir(primaryRoot(root)), { sub, issue: arg(2), by: byLogin(root), reason: option("--reason"), waitFor: option("--wait-for") }));
+}
+
+export async function verdict(cli) {
+  const { sub, fail, kit, print } = cli;
+  const [{ ctx }, { describeVerdict, sweepVerdicts, syncVerdict }] = await Promise.all([kit(), lib("verdict")]);
+  const { gh, config } = ctx();
+  if (sub === undefined) {
+    // Every open PR that carries a verdict label (what the dispatcher does at the start of each run).
+    const all = sweepVerdicts(gh, config);
+    for (const r of all) print(r.error ? `PR #${r.pr}: not synced: ${r.error}` : describeVerdict(r.pr, r.result ?? { verdict: null, label: null }));
+    if (all.some((r) => r.error)) process.exitCode = 1;
+    return all.length ? undefined : print("no open PR carries a verdict label");
+  }
+  if (!/^\d+$/.test(sub)) fail("verdict [<pr>]");
+  const r = syncVerdict(gh, config, Number(sub));
+  return print(r ? describeVerdict(Number(sub), r) : `PR #${sub}: skipped (not open, or no verdict labels listed in labels)`);
+}
+
+export async function admit(cli) {
+  const { flag, option, fail, kit, print } = cli;
+  const [{ ctx, stateDir, primaryRoot, configStore }, { admit: admitJob, formatAdmit, gatherAdmitContext }, { RUN_ROLES }, { EFFORT_LEVELS }, { recoveryProviderStatus }, { skillsDrift }] = await Promise.all([kit(), lib("engine/admit"), lib("engine/runs"), lib("protocol"), lib("engine/recovery"), lib("doctor")]);
+  const { config, gh } = ctx();
+  const num = (name) => {
+    const v = option(name, null);
+    if (v != null && !/^\d+$/.test(v)) fail(`${name} takes a number`);
+    return v == null ? null : Number(v);
+  };
+  const role = option("--role", null);
+  if (!RUN_ROLES.includes(role)) fail(`admit --role <${RUN_ROLES.join("|")}> [--issue <n>] [--pr <n>] ...`);
+  const effort = option("--effort", null);
+  if (effort != null && !EFFORT_LEVELS.includes(effort)) fail(`--effort is one of ${EFFORT_LEVELS.join(", ")}`);
+  flag("--dry-run"); // admit never starts anything; accepted so a dry run can be asked for explicitly
+  const job = {
+    role, issue: num("--issue"), pr: num("--pr"), phase: option("--phase", undefined), provider: option("--provider", null), model: option("--model", null),
+    effort, force: flag("--force"), continuation: flag("--continue"),
+  };
+  const dir = stateDir(primaryRoot(config.root));
+  // Quota from the engine's cached Paseo usage report, as the engine's own admission reads it.
+  const d = admitJob(job, gatherAdmitContext(config, dir, { store: configStore(config.root), gh, job, providerStatus: recoveryProviderStatus({ config, dir }), skillsDrift: skillsDrift(config, config.root) }));
+  print(flag("--json") ? JSON.stringify(d, null, 2) : formatAdmit(d));
+  return process.exit(d.ok ? 0 : 3);
+}
+
+// decide list: the open decisions, or every decision with --all (and the event range with --all --range --json).
+function listDecisions(cli, { stateOf, formatDecisions, engineDecisions }, dir) {
+  const { flag, print } = cli;
+  const all = flag("--all");
+  if (!flag("--json")) return print(formatDecisions(dir, { all }));
+  if (!all) return print(JSON.stringify(engineDecisions.openDecisions(dir), null, 2));
+  return print(JSON.stringify(flag("--range") ? { range: stateOf(dir).range(), decisions: engineDecisions.allDecisions(dir) } : engineDecisions.allDecisions(dir), null, 2));
+}
+
+function recommendDecision(cli, { engineDecisions, ctx }, { dir, by, fromAgent }) {
+  const { option, positional, fail, print } = cli;
+  const [id, choice] = positional(2);
+  const why = option("--why", null);
+  if (!id || !choice || !why) fail("decide recommend <id> <option> --why <text>");
+  try {
+    const d = engineDecisions.recommend(dir, id, choice, { why, by, supervisorMode: fromAgent ? engineDecisions.configuredSupervisorMode(() => ctx().config, dir) : "autopilot" });
+    return print(`${d.id}: recommended ${d.recommendation.option}; ${d.maintainerOnly ? "the maintainer confirms it" : "answer it with apm-flow decide"}`);
+  } catch (e) {
+    if (["NO_DECISION", "ANSWERED", "BAD_OPTION", "NO_WHY", "SUPERVISOR_MODE"].includes(e.code)) fail(e.message);
+    throw e;
+  }
+}
+
+function answerDecision(cli, { engineDecisions, ctx, ignore }, { dir, by, fromAgent }) {
+  const { option, positional, fail, print } = cli;
+  const note = option("--note", null);
+  const [id, choice] = positional(1);
+  if (!id || !choice) fail("decide <id> <option> [--note <text>] [--on <signal>[:<number>]] | decide recommend <id> <option> --why <text> | decide list [--all] [--json]");
+  let maintainers = [];
+  try {
+    maintainers = ctx().config?.maintainers ?? [];
+  } catch (e) {
+    ignore("no readable config: no one is a maintainer, so maintainer-only answers are refused", e);
+  }
+  try {
+    const d = engineDecisions.decide(dir, id, choice, { note, by, fromAgent, on: option("--on", null), supervisorMode: engineDecisions.configuredSupervisorMode(() => ctx().config, dir), maintainers });
+    return print(`${d.id}: ${d.answer.option}${d.answer.on ? ` until ${d.answer.on.signal}${d.answer.on.target ? ` #${d.answer.on.target}` : ""}` : ""}${d.answer.note ? ` (${d.answer.note})` : ""}; the engine applies it on its next tick`);
+  } catch (e) {
+    if (["NO_DECISION", "ANSWERED", "BAD_OPTION", "MAINTAINER_ONLY", "NOTE_REQUIRED", "BAD_ON", "SUPERVISOR_MODE"].includes(e.code)) fail(e.message);
+    throw e;
+  }
+}
+
+export async function decide(cli) {
+  const { sub, flag, positional, fail, emit, kit } = cli;
+  const [{ ctx, stateDir, primaryRoot, repoRoot, ignore }, { stateOf, formatDecisions }, { showDecision }, engineDecisions, ident] = await Promise.all([kit(), lib("engine/cli"), lib("engine/reads"), lib("engine/decisions"), lib("identity")]);
+  const dir = stateDir(primaryRoot(repoRoot()));
+  if (sub === "list") return listDecisions(cli, { stateOf, formatDecisions, engineDecisions }, dir);
+  if (sub === "show") return emit("decide show", () => showDecision(dir, positional(2)[0], flag("--json")));
+  const fromAgent = ident.hasAgentMarkers(process.env);
+  // Who answered: an agent session (the supervisor), else the login gh is signed in as. --by is accepted for
+  // old callers (the board) but never says who answered: only gh does.
+  const role = process.env.APM_ROLE;
+  if (fromAgent && role && role !== "supervisor") fail(`decisions are answered by the supervisor or a maintainer, not by a session with role ${role}`);
+  const by = fromAgent ? `${role || process.env.PASEO_AGENT_ID ? "supervisor" : "agent"}:${(process.env.PASEO_AGENT_ID || "session").slice(0, 8)}` : ident.resolveGhLogin({ cwd: repoRoot() });
+  if (sub === "recommend") return recommendDecision(cli, { engineDecisions, ctx }, { dir, by, fromAgent });
+  return answerDecision(cli, { engineDecisions, ctx, ignore }, { dir, by, fromAgent });
+}
