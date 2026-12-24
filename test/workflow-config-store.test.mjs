@@ -249,6 +249,19 @@ test("resolve: .github/apm.yml is never read; without an active profile only the
   assert.equal(resolveConfig(store).config.dispatch.capacity.implementer, 3);
 });
 
+test("resolve: the kit default of skillPreflight follows handoverPreflight, as validateConfig does", () => {
+  const resolve = (keys) => resolveConfig(setup({ example: `maintainers: [alice]\nlabels: []\n${keys}` }).store);
+  assert.equal(resolve("").config.skillPreflight, true, "the kit default");
+  const off = resolve("handoverPreflight: false\n");
+  assert.deepEqual(off.errors, []);
+  assert.equal(off.config.skillPreflight, false);
+  assert.deepEqual(explain(off, "skillPreflight").chain.map((s) => [s.layer, s.value]), [["kit", false]]);
+  assert.equal(resolve("handoverPreflight: false\nskillPreflight: false\n").config.skillPreflight, false);
+  // A value the repository sets is not changed here: validateConfig reports an explicit true without handoverPreflight.
+  assert.equal(resolve("handoverPreflight: false\nskillPreflight: true\n").config.skillPreflight, true);
+  assert.equal(resolve("skillPreflight: false\n").config.skillPreflight, false);
+});
+
 test("resolve: a profile with extends (from before v2) and an incoherent profile are errors", () => {
   const { store } = setup();
   store.writeProfileText("a", "dispatch: {}\n", { by: "x" });
