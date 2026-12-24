@@ -55,6 +55,21 @@ export const countPops = (prev: number | null, next: number, reduceMotion: boole
 // How far a view slides in from the side of the chosen tab.
 export const VIEW_SHIFT = 16;
 
+// The robots of the Agents tab (docs/design.md 10.7): a robot that arrives drops RIDER_DROP px onto its crate in
+// RIDER_DROP_MS; the crate's chips then scale in from 0, from CHIP_IN_DELAY to CHIP_IN_DELAY + CHIP_IN_MS after the
+// arrival; a working robot bobs one cycle per BOB_MS.
+export const RIDER_DROP = 16;
+export const RIDER_DROP_MS = 250;
+export const CHIP_IN_DELAY = 250;
+export const CHIP_IN_MS = 350;
+export const BOB_MS = 1100;
+// The bob as an interpolation of a 0..1 loop: a sine of `amp` px each way, shifted by `phase` (0..1) of a cycle, in
+// `steps` straight pieces. A negative value moves the robot up.
+export function bobCurve(amp: number, phase: number, steps = 12) {
+  const inputRange = Array.from({ length: steps + 1 }, (_, i) => i / steps);
+  return { inputRange, outputRange: inputRange.map((t) => -amp * Math.sin(2 * Math.PI * (t + phase))) };
+}
+
 // A batch of cards that enter or leave together is staggered 60 ms apart (inside the 40-80 ms band), and the whole
 // batch, its last entry included, finishes within 800 ms: the delay is capped so delay + entry time stays under it.
 export const STAGGER_MS = 60;

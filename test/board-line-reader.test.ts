@@ -214,7 +214,8 @@ test("the projection source builds its unfiltered events and runs once", async (
 function watcher(served?: string | null) {
   let id: string | null = "a";
   const timers: (() => void)[] = [];
-  const pushed: { repo: string; at: string }[] = [];
+  // The heartbeat timer is never fired here, so only line events arrive; the type follows watchLine's push.
+  const pushed: unknown[] = [];
   const ctrl = new AbortController();
   const deps = {
     checkRepo: async () => REPO,

@@ -29,6 +29,7 @@ import { createStats, fileSavedReads, locateEngineCli, primaryOf, readRepoRegist
 import { createApmWorker, installedVersionOf } from "./server/apm-worker";
 import { createEngineHost, LIVE_SNAPSHOT_MAX_AGE_SEC, readOnDiskVersion, runCli, runEngineBroker, runEngineTick } from "./server/engine-host";
 import { createApm, sidebarHandler, type Part } from "./server/apm";
+import { boardChangesHandler, requestsFeedHandler, type BoardChange } from "./server/feeds";
 import { createLineReader, fsLineDeps } from "./server/line";
 import { connectBoard } from "./server/paseo-connection";
 import { createWebhook, newWebhookSecret } from "./server/webhook";
@@ -156,7 +157,6 @@ export default function contribute(server: PluginServerContext) {
   // GitHub webhooks: a burst of deliveries for a board repository nudges only that repository's engine (forcing a
   // fresh snapshot) and tells every open board to refetch the lists those events can change. While listening, a repository
   // that has had a verified delivery gets routine 30 s ticks that reuse the cached snapshot up to 2 min.
-  type BoardChange = { version: number; live: boolean; repo: string | null; events: string[] };
   const watchers = new Set<(event: BoardChange) => void>();
   let version = 0;
   const notifyBoard = (repo: string | null, events: string[]) => {
@@ -386,16 +386,9 @@ export default function contribute(server: PluginServerContext) {
         : { repo: repos[i], source: "kit" as const, names: [], error: `Could not read the issue forms: ${r.reason instanceof Error ? r.reason.message : String(r.reason)}` })),
     };
   });
-  server.handle(requestsFeed, (_input, { push, signal, paseo }) => {
-    intake.subscribe(paseo, (requests) => void push({ requests }).catch((e) => ignore("the subscriber is gone; the next push or the abort ends it", e)), signal);
-  });
-  server.handle(boardChanges, (_input, { push, signal }) => {
-    if (signal.aborted) return;
-    const send = (event: BoardChange) => void push(event).catch((e) => ignore("the subscriber is gone; the next push or the abort ends it", e));
-    watchers.add(send);
-    signal.addEventListener("abort", () => watchers.delete(send), { once: true });
-    send({ version, live: webhook.status().listening, repo: null, events: [] });
-  });
+  const feedTimers = { setTimer: (fn: () => void, ms: number) => setTimeout(fn, ms), clearTimer: (h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>) };
+  server.handle(requestsFeed, requestsFeedHandler(intake.subscribe, feedTimers));
+  server.handle(boardChanges, boardChangesHandler(watchers, () => ({ version, live: webhook.status().listening, repo: null, events: [] }), feedTimers));
   server.handle(webhookStatus, () => webhook.status());
   server.handle(webhookNewSecret, () => ({ secret: newWebhookSecret() }));
   server.handle(refreshRequests, async (_input, { paseo }) => {

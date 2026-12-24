@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createApm, PR_LIST_MS, PUSH_MS, type ApmDeps } from "../server/apm.ts";
 import { forYouPr } from "../server/for-you.ts";
+import { HEARTBEAT_MS, isHeartbeat } from "../shared/heartbeat.ts";
 import { forYouFeed, prSchema, type Decision, type ForYouFeed, type Pr, type RunRow } from "../shared/contracts.ts";
 
 const REPO = "acme/widgets";
@@ -27,7 +28,7 @@ const ask = (id: string): Decision => ({
 });
 
 // Fakes: the engine parts, the PR list and the clock are mutable; `prsCalls` counts the PR list reads, `timers` holds
-// the timers. A PR list read takes the list (or the error) when it starts, like a read of the snapshot of that time,
+// the read timers (a heartbeat timer is never armed: test/board-heartbeat.test.ts covers it). A PR list read takes the list (or the error) when it starts, like a read of the snapshot of that time,
 // and waits for `hold` before it answers.
 function fakes(over: Partial<ApmDeps> = {}) {
   const state = { decisions: [] as Decision[], runs: [] as RunRow[], prs: [pr()] as Pr[], prsError: null as string | null, clock: Date.parse(AT), hold: null as Promise<void> | null };
@@ -49,7 +50,7 @@ function fakes(over: Partial<ApmDeps> = {}) {
     login: async () => "alice",
     nudge: () => {},
     now: () => state.clock,
-    setTimer: (fn: () => void) => (timers.push(fn), timers.length),
+    setTimer: (fn: () => void, ms: number) => (ms === HEARTBEAT_MS ? 0 : (timers.push(fn), timers.length)),
     clearTimer: () => {},
     line: { forgetRepo: () => {} },
     prs: async () => {
@@ -71,7 +72,8 @@ async function subscribe(f: ReturnType<typeof fakes>) {
   const apm = createApm(f.deps);
   const pushed: ForYouFeed[] = [];
   const ctl = new AbortController();
-  await apm.watchForYou(REPO, (e) => void pushed.push(e), ctl.signal);
+  // Heartbeats are covered in test/board-heartbeat.test.ts: here only the model events count.
+  await apm.watchForYou(REPO, (e) => void (isHeartbeat(e) || pushed.push(e)), ctl.signal);
   return { apm, pushed, ctl };
 }
 
@@ -218,7 +220,7 @@ test("for-you server: subscriptions of one repository share the PR list read; a 
   const f = fakes();
   const { apm, pushed, ctl } = await subscribe(f);
   const second: ForYouFeed[] = [];
-  await apm.watchForYou(REPO, (e) => void second.push(e), ctl.signal);
+  await apm.watchForYou(REPO, (e) => void (isHeartbeat(e) || second.push(e)), ctl.signal);
   assert.equal(f.prsCalls(), 1, "the second subscription uses the kept list");
   assert.equal(second.length, 1);
   // Both timers after PR_LIST_MS: one read, shared.
