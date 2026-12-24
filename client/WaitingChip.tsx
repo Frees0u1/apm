@@ -9,6 +9,7 @@ import { age } from "./format";
 import { Chip, useUi } from "./kit";
 import { useEnter } from "./motion";
 import { RepoEnginesContext } from "./RepoEngines";
+import { edgeOn } from "./tint";
 import { radius, space, type } from "./tokens";
 
 const TONE = { danger: "statusDanger", warning: "statusWarning", muted: "foregroundMuted" } as const;
@@ -63,7 +64,8 @@ export function EpicLine({ epic }: { epic: NonNullable<Issue["epic"]> }) {
         {pct === null ? null : (
           <>
             <Text style={text}>{epic.done}/{epic.total} · {pct}%</Text>
-            <View style={{ width: 64, height: 4, borderRadius: radius.pill, backgroundColor: c.border, overflow: "hidden" }}>
+            {/* The theme's border is near the card color: move the track until it reads at 3:1 on the card (WCAG 1.4.11). */}
+            <View style={{ width: 64, height: 4, borderRadius: radius.pill, backgroundColor: edgeOn(c.border, c.foregroundMuted, [c.surface1]), overflow: "hidden" }}>
               <View style={{ width: `${pct}%`, height: "100%", backgroundColor: c.statusSuccess }} />
             </View>
           </>
