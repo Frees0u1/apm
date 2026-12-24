@@ -11,7 +11,7 @@ import { answerPermission, brokerRequests, buildAskRecord, denialMessage, parseD
 import { createRun, newRun, readRun, transition } from "../workflow/lib/engine/runs.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
 import { rolePolicy, compile, POLICY_ROLES } from "../workflow/lib/policy.mjs";
-import { draftFacts, fileRequest } from "../workflow/lib/request.mjs";
+import { draftFacts, draftNoEdit, fileRequest } from "../workflow/lib/request.mjs";
 
 const ROLES = ["implementer", "setup", "verifier", "reviewer", "planner", "supervisor"];
 const WAIT_ROLES = ["implementer", "setup", "verifier", "reviewer", "supervisor"];
@@ -234,6 +234,29 @@ test("intake ask: a decline without a note, and the draft that cannot be read", 
     assert.match(facts('apm-flow request file --title "$(cat t)"').error, /shell expansion/);
     assert.deepEqual(facts("apm-flow request file --upstream --title T --body B"), { repo: "kit/apm", title: "T", type: null, labels: [], body: "B" });
     assert.equal(facts("apm-flow request file --title T").repo, "acme/widgets");
+    // --body-file: the text is the body; the same guards as --file apply.
+    fs.writeFileSync(path.join(work, "body.md"), "# Body\n\ntext");
+    assert.deepEqual(facts("apm-flow request file --title T --body-file body.md --type Bug"), { repo: "acme/widgets", title: "T", type: "Bug", labels: [], body: "# Body\n\ntext" });
+    // A real file outside the work folder, and a symlink inside it that points there: both are refused as outside.
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "apm-intake-outside-"));
+    try {
+      fs.writeFileSync(path.join(outside, "o.md"), "secret");
+      fs.symlinkSync(path.join(outside, "o.md"), path.join(work, "link.md"));
+      assert.match(facts(`apm-flow request file --title T --body-file ${path.join(outside, "o.md")}`).error, /outside/);
+      assert.match(facts("apm-flow request file --title T --body-file link.md").error, /outside/);
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+    // A directory is not a regular file (a FIFO is refused by the same check, and a test cannot make one without a process).
+    fs.mkdirSync(path.join(work, "adir"));
+    assert.match(facts("apm-flow request file --title T --body-file adir").error, /not a regular file/);
+    assert.match(facts("apm-flow request file --file adir").error, /not a regular file/);
+    assert.match(facts("apm-flow request file --title T --body-file -").error, /stdin/);
+    assert.match(facts("apm-flow request file --title T --body B --body-file body.md").error, /together/);
+    assert.match(facts("apm-flow request file --title T --body-file missing.md").error, /ENOENT/);
+    assert.match(draftNoEdit("apm-flow request file --title T --body-file body.md".split(" "), { cwd: work }), /--body-file/);
+    fs.writeFileSync(path.join(work, "big.md"), "x".repeat(256 * 1024 + 1));
+    assert.match(facts("apm-flow request file --title T --body-file big.md").error, /too large/);
   } finally {
     fs.rmSync(work, { recursive: true, force: true });
   }

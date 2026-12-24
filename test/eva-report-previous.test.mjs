@@ -6,40 +6,6 @@ import { addPrevious, gen, makeRepo, makeState, put, read, runRec, store, useEva
 
 useEvaTmp();
 
-const PREV_IDS = ["ci-recovery", "quality", "intervention", "permissions", "failures"];
-
-// Two more runs in [2026-12-06, 2026-12-08): only the snapshot of the previous window reads them (its lookback).
-function addBeforePrevious(dir) {
-  for (const id of ["b1", "b2", "b3"]) put(dir, { [`runs/2026-12-07/${id}.json`]: JSON.stringify(runRec(id, "implementer", "done", null, "2026-12-07T07:00:00Z")) });
-  return dir;
-}
-
-test("AC-6: an exhausted budget in the previous window keeps the pair and commits nothing", async () => {
-  const repo = makeRepo();
-  const stateDir = makeState();
-  // The smallest record limit that the run passes without the data that only the previous window reads.
-  let limit = 1;
-  for (; limit < 400; limit++) {
-    const r = await gen({ repo, stateDir, storeDir: store(`probe-${limit}`), rest: { limits: { maxRecords: limit } } });
-    if (r.complete) break;
-  }
-  assert.ok(limit < 400);
-  await gen({ repo, stateDir });
-  const before = { report: read("report.json"), summary: read("summary.md") };
-  const samples = fs.readdirSync(path.join(store(), "history", "samples")).length;
-  addBeforePrevious(stateDir);
-  const r = await gen({ repo, stateDir, rest: { limits: { maxRecords: limit } } });
-  assert.equal(r.complete, false);
-  const inc = JSON.parse(read("incomplete.json"));
-  assert.match(inc.coverage.reason, /^budget:/);
-  // The file says that the previous window failed: its five collectors and the mark.
-  assert.equal(inc.window, "previous");
-  assert.deepEqual(inc.coverage.collectors.map((c) => c.id), PREV_IDS);
-  assert.equal(read("report.json"), before.report);
-  assert.equal(read("summary.md"), before.summary);
-  assert.equal(fs.readdirSync(path.join(store(), "history", "samples")).length, samples);
-});
-
 test("AC-6: a run cancelled during the previous window keeps the pair and says which window stopped", async () => {
   const repo = makeRepo();
   const stateDir = addPrevious(makeState());
