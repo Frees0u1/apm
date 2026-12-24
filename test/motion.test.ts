@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { TRAVEL_TTL, createTravels, BATCH_MS, DRAG_SCALE, EXIT_EASING, EXIT_RATIO, FEELS, PRESS_SCALE, STAGGER_MS, VIEW_SHIFT, countPops, dropLeaving, enterStart, exitMs, meterFraction, meterShouldAnimate, mergePresence, moveDirection, reduced, settle, slideFrom, spring, staggerDelay, viewDirection, type Feel } from "../client/motion-tokens.ts";
+import { ASK_PULSE_MIN, ASK_PULSE_MS, ASK_RING_MS, BLINK_CLOSED_MS, BLINK_MS, BLINK_SCALE, PAUSED_EYE, PAUSED_OPACITY, ROBOT_CLOCK_MS, blinkCurve, createClockRegistry, pulseCurve, spinCurve } from "../client/motion-tokens.ts";
+import { TRAVEL_TTL, createTravels,BATCH_MS, DRAG_SCALE, EXIT_EASING, EXIT_RATIO, FEELS, PRESS_SCALE, STAGGER_MS, VIEW_SHIFT, countPops, dropLeaving, enterStart, exitMs, meterFraction, meterShouldAnimate, mergePresence, moveDirection, reduced, settle, slideFrom, spring, staggerDelay, viewDirection, type Feel } from "../client/motion-tokens.ts";
 
 const ALL: Feel[] = ["snap", "glide", "flow", "pop"];
 
@@ -152,4 +153,110 @@ test("a travel older than TRAVEL_TTL is dropped by the next write, an unexpired 
   now += TRAVEL_TTL + 1;
   assert.equal(t.peek("b"), undefined);
   assert.equal(t.size(), 1);
+});
+
+/* ---------- The robot's shared clocks and state curves ---------- */
+
+// A clock registry with a fake board visibility; `log` records every start and stop in order.
+function clocks(visibleAtStart = true) {
+  const log: string[] = [];
+  let visible = visibleAtStart;
+  let listener: ((v: boolean) => void) | null = null;
+  let listens = 0;
+  const reg = createClockRegistry<string>({
+    start: (n) => log.push(`start ${n}`),
+    stop: (n) => log.push(`stop ${n}`),
+    visibility: {
+      visible: () => visible,
+      listen(on) { listens++; listener = on; return () => { listener = null; }; },
+    },
+  });
+  const setVisible = (v: boolean) => { visible = v; listener?.(v); };
+  return { reg, log, setVisible, listening: () => listener !== null, listens: () => listens };
+}
+
+test("a shared clock starts once for N subscribers and stops when the last one leaves", () => {
+  const { reg, log, listening } = clocks();
+  const offs = Array.from({ length: 50 }, () => reg.subscribe("bob"));
+  assert.deepEqual(log, ["start bob"]);
+  assert.equal(reg.running("bob"), true);
+  offs.slice(1).forEach((off) => off());
+  assert.deepEqual(log, ["start bob"], "the clock runs while one subscriber is left");
+  offs[0]();
+  offs[0](); // a second unsubscribe does nothing
+  assert.deepEqual(log, ["start bob", "stop bob"]);
+  assert.equal(reg.running("bob"), false);
+  assert.equal(listening(), false, "the visibility listener goes with the last subscriber");
+  // Each clock is its own: a blink subscriber does not start the bob.
+  const off = reg.subscribe("blink");
+  assert.deepEqual(log.slice(2), ["start blink"]);
+  off();
+});
+
+test("a hidden board stops every clock, and they start again when it shows", () => {
+  const { reg, log, setVisible, listens } = clocks();
+  const a = reg.subscribe("bob");
+  const b = reg.subscribe("pulse");
+  reg.subscribe("pulse");
+  assert.equal(listens(), 1, "one visibility listener for all clocks");
+  setVisible(false);
+  assert.deepEqual(log, ["start bob", "start pulse", "stop bob", "stop pulse"]);
+  // A subscriber that comes while the board is hidden starts nothing.
+  const c = reg.subscribe("spin");
+  assert.equal(reg.running("spin"), false);
+  a();
+  setVisible(true);
+  assert.deepEqual(log.slice(4), ["start pulse", "start spin"], "only the clocks with subscribers start again");
+  b();
+  c();
+  assert.equal(reg.running("pulse"), true);
+});
+
+test("a board hidden at the first subscribe starts no clock until it shows", () => {
+  const { reg, log, setVisible } = clocks(false);
+  const off = reg.subscribe("blink");
+  assert.deepEqual(log, []);
+  setVisible(true);
+  assert.deepEqual(log, ["start blink"]);
+  off();
+  assert.deepEqual(log, ["start blink", "stop blink"]);
+});
+
+// The value of an interpolation at loop value t (straight between points).
+const valueAt = (c: { inputRange: number[]; outputRange: number[] }, t: number) => {
+  for (let i = 1; i < c.inputRange.length; i++) {
+    const [x0, x1] = [c.inputRange[i - 1], c.inputRange[i]];
+    if (t <= x1) return c.outputRange[i - 1] + ((c.outputRange[i] - c.outputRange[i - 1]) * (t - x0)) / (x1 - x0);
+  }
+  return c.outputRange[c.outputRange.length - 1];
+};
+
+test("the blink and pulse curves are valid interpolations, shifted by the phase", () => {
+  for (const phase of [0, 0.1, 0.37, 0.5, 0.9, 0.99]) {
+    for (const c of [blinkCurve(phase), pulseCurve(phase)]) {
+      assert.equal(c.inputRange[0], 0);
+      assert.equal(c.inputRange[c.inputRange.length - 1], 1);
+      for (let i = 1; i < c.inputRange.length; i++) assert.ok(c.inputRange[i] > c.inputRange[i - 1], `phase ${phase}: inputRange rises`);
+      assert.equal(c.outputRange[0], c.outputRange[c.outputRange.length - 1], `phase ${phase}: the loop has no jump`);
+    }
+    // Shifted: at loop value t the curve shows the unshifted curve at t + phase.
+    for (let t = 0; t < 1; t += 0.0125) {
+      for (const curve of [pulseCurve, blinkCurve]) {
+        assert.ok(Math.abs(valueAt(curve(phase), t) - valueAt(curve(0), (t + phase) % 1)) < 1e-9, `${curve.name} phase ${phase} at ${t}`);
+      }
+    }
+  }
+  // The blink: open most of the cycle, closed to BLINK_SCALE for a short window.
+  const blink = blinkCurve(0);
+  assert.equal(Math.min(...blink.outputRange), BLINK_SCALE);
+  const closed = Array.from({ length: 4000 }, (_, i) => valueAt(blink, i / 4000)).filter((v) => v < 1).length;
+  assert.ok(closed <= BLINK_CLOSED_MS + 1, `the eyes close for ${closed} ms of ${BLINK_MS}`);
+  // The pulse: full, down to ASK_PULSE_MIN, full again.
+  assert.deepEqual(pulseCurve(0), { inputRange: [0, 0.5, 1], outputRange: [1, ASK_PULSE_MIN, 1] });
+  assert.deepEqual(spinCurve(0.25), { inputRange: [0, 1], outputRange: ["90deg", "450deg"] });
+});
+
+test("the robot's motion values: bob, blink, lamp pulse, ring turn, paused opacity and eye", () => {
+  assert.deepEqual(ROBOT_CLOCK_MS, { bob: 1100, blink: BLINK_MS, pulse: ASK_PULSE_MS, spin: ASK_RING_MS });
+  assert.deepEqual([BLINK_MS, BLINK_CLOSED_MS, ASK_PULSE_MS, ASK_RING_MS, PAUSED_OPACITY, PAUSED_EYE], [4000, 150, 1200, 12000, 0.55, 0.5]);
 });
