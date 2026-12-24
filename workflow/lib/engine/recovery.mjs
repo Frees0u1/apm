@@ -284,7 +284,7 @@ export async function deliverMessage(backend, handle, text, id, reconcile) {
 export function doctorRetryJob(engine, r, res, skillsDrift = engine.skillsDrift?.() ?? [], jobs = null) {
   if (res?.subscribe || r.role !== "verifier") return null;
   if (!/\bapm-flow doctor\b.*\bfailed\b|\bdoctor --offline\b.*\bfailed\b/i.test(String(res.summary || ""))) return null;
-  if (String(r.startedBy?.cause || "").startsWith("doctor-retry:")) return null;
+  if (/^(quota|doctor)-retry:/.test(String(r.startedBy?.cause || ""))) return null;
   if (!skillsDrift.length && !engine.offlineDoctorOk?.()) return null;
   const job = { role: r.role, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, phase: r.phase, attempt: (r.attempt ?? 1) + 1, cause: `doctor-retry:${r.run}` };
   if (jobs) jobs.push(job);
@@ -465,7 +465,7 @@ function lose(engine, run, reason, now, lostCause = null) {
 // Returns the job (pushed to `jobs`), or null when the run does not qualify.
 export function quotaRetryJob(engine, r, jobs = null) {
   if (r.state !== "lost" || r.lostCause !== QUOTA_RESUME_GONE || !["planner", "verifier"].includes(r.role)) return null;
-  if (String(r.startedBy?.cause || "").startsWith("quota-retry:")) return null;
+  if (/^(quota|doctor)-retry:/.test(String(r.startedBy?.cause || ""))) return null; // an automatic retry is never retried again
   const job = { role: r.role, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, phase: r.phase, attempt: (r.attempt ?? 1) + 1, cause: `quota-retry:${r.run}` };
   if (jobs) jobs.push(job);
   engineState(engine).events.append({ kind: "run.quota-retry", run: r.run, role: r.role, issue: job.issue, pr: job.pr, reason: r.note ?? null, cause: job.cause }, engine.now());

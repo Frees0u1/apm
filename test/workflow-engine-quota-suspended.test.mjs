@@ -5,6 +5,7 @@ import { handOffRun, handoffTargets } from "../workflow/lib/engine/control.mjs";
 import * as decisions from "../workflow/lib/engine/decisions.mjs";
 import { setMode } from "../workflow/lib/supervisor-mode.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
+import { doctorRetryJob } from "../workflow/lib/engine/recovery.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
 import * as implementers from "../workflow/lib/engine/implementers.mjs";
 import { readStalls } from "../workflow/lib/engine/stalls.mjs";
@@ -304,6 +305,28 @@ test("a suspended planner whose create was interrupted is recreated from its sta
   assert.equal(mem.agents.size, 1);
   assert.deepEqual(resumed.resumed.filter((x) => x.run === r.run), [{ run: r.run, to: "running" }]);
   assert.deepEqual(decisions.openDecisions(dir), []);
+});
+
+test("a doctor-retry verifier lost at quota resume stalls: automatic retries never chain", async (t) => {
+  const { dir, mem, engine, advance, verifier } = await suspendedVerifier(t);
+  runs.updateRun(dir, verifier, { startedBy: { kind: "engine", cause: "doctor-retry:earlier" } }, engine.now());
+  mem.byRun(verifier).archived = true;
+  advance(61_000);
+  const t2 = await tick(engine);
+  assert.equal(runs.readRun(dir, verifier).state, "lost");
+  assert.equal(runs.readRun(dir, verifier).routed.next, "stall");
+  assert.ok(!t2.started.some((s) => s.job.role === "verifier"));
+  assert.equal(stalledDecisions(dir).length, 1);
+  assert.equal(quotaRetryEvents(dir).length, 0);
+});
+
+test("a quota-retry verifier that reports a doctor failure gets no doctor retry", () => {
+  const engine = { offlineDoctorOk: () => true, skillsDrift: () => [] };
+  const res = { summary: "apm-flow doctor failed" };
+  const run = (cause) => ({ role: "verifier", ref: { issue: 12, pr: 55 }, attempt: 2, startedBy: { cause } });
+  assert.equal(doctorRetryJob(engine, run("quota-retry:x"), res, [], []), null);
+  assert.equal(doctorRetryJob(engine, run("doctor-retry:x"), res, [], []), null);
+  assert.ok(doctorRetryJob(engine, run("r-1"), res, [], []), "a first doctor failure still retries");
 });
 
 test("a suspended planner whose session is gone is lost and gets one fresh planner, with no stalled card; lost again it stalls", async (t) => {
