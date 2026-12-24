@@ -34,7 +34,7 @@ const cPlanned = [
   crate(228, "Docs: board map", "implement", t(13, 34), [], [], [ok("plan", t(12, 30))]),
 ];
 // The Tasks dispatch order of those issues (Ready first): 228 goes before 226 and 227, whatever their numbers.
-export const dispatchIssues = [{ number: 228, state: "Ready" }, { number: 227, state: "Ready" }, { number: 226, state: "Backlog" }];
+export const dispatchIssues = [{ number: 214, state: "Ready" }, { number: 228, state: "Ready" }, { number: 227, state: "Ready" }, { number: 226, state: "Backlog" }];
 const trail209 = [ok("plan", t(5, 0)), ok("implement", t(5, 40), 233), ok("review", t(6, 20), 233), ok("verify", t(7, 10), 233)];
 
 const liveCrates: Crate[] = [

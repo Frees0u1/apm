@@ -18,7 +18,7 @@ export function renderMap() {
     `${GROUPS.length} views, ${FEATURES.reduce((n, f) => n + f.count, 0)} sites.`,
   ];
   for (const g of GROUPS) {
-    out.push("", `## ${g.view}`, "", `Component \`${g.component}\` in \`client/${g.file}\`.`, "", "| Name | Kind |", "|---|---|");
+    out.push("", `## ${g.view}`, "", `Component \`${g.component}\` in \`client/${g.file}\`.`, ...(g.note ? ["", g.note] : []), "", "| Name | Kind |", "|---|---|");
     for (const f of FEATURES.filter((x) => x.view === g.view && x.component === g.component)) {
       out.push(`| ${cell(f.name)}${f.count > 1 ? ` (×${f.count})` : ""} | ${f.kind} |`);
     }

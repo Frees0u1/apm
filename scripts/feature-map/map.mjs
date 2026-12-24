@@ -202,8 +202,8 @@ export const GROUPS = [
   { view: "Crate rider", file: "AgentsLine.tsx", component: "CrateRider", controls: [["Open", "{`${label}. Open`}"]] },
   { view: "Crate rider", file: "AgentsLine.tsx", component: "Rider", controls: [["Open robot", "{label}"]] },
   { view: "Lane head", file: "AgentsLine.tsx", component: "Lane", controls: [["Open task brief", "{[[`#${c.issue}`, c.title].filter(Boolean).join(\" \"), idleText(c), \"Open task brief\"].filter(Boolean).join(\". \")}"]] },
-  { view: "Planned area", file: "AgentsLine.tsx", component: "PlannedToggle", controls: [["Planned toggle", "Planned, "]] },
-  { view: "Ship belt", file: "ShipBelt.tsx", component: "ShipCrate", controls: [["Open shipped crate", "{`${label}. Open`}"]] },
+  { view: "Planned area", file: "AgentsLine.tsx", component: "PlannedToggle", controls: [["Planned toggle", "Planned, "]], note: "A lane that finishes Plan fades out and moves to the toggle (area collapsed) or glides to its slot (area open). With reduced motion, it changes place at once." },
+  { view: "Ship belt", file: "ShipBelt.tsx", component: "ShipCrate", controls: [["Open shipped crate", "{`${label}. Open`}"]], note: "When a crate ships and its drop ends, the belt adds a purple crate. At the same time, the shipped lane moves left and fades out, and the lanes to its right close the gap. With reduced motion, each exit is a plain state change." },
   { view: "Agents footer", file: "AgentsLine.tsx", component: "HistoryFooter", controls: [["Issue history issue number", "Issue history issue number"], ["Open issue history", "Open issue history"]] },
   {
     view: "Already-running dialog", file: "AlreadyRunningDialog.tsx", component: "AlreadyRunningBody", sheets: [["Already-running dialog", "Implementer already running"]],

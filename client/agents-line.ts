@@ -8,6 +8,7 @@ import type { QueryClient, QueryKey } from "@tanstack/react-query";
 import { STATIONS, type Crate, type LineData, type ShipItem, type Station, type Stamp } from "../shared/agents-line.ts";
 import { visibleAgents } from "../shared/agents.ts";
 import { robotBox } from "./robot-geometry.ts";
+import { FEELS } from "./motion-tokens.ts";
 
 // The line's data types and their schemas live in shared/agents-line.ts (the board RPCs parse with them).
 export { STATIONS };
@@ -497,13 +498,14 @@ export function shipBeltWidth(shownCount: number, overflow: number, compact: boo
 
 /* ---------- Changes between two frames ---------- */
 
-export type Arrivals = { crates: Set<number>; robots: Set<string>; stamps: Set<string>; left: Set<number>; ships: Set<number> };
+export type Arrivals = { crates: Set<number>; robots: Set<string>; stamps: Set<string>; left: Set<number>; ships: Set<number>; planned: Set<number> };
 
 // What is new against the earlier frame: crates new on the line, robots that just stepped onto a crate (`issue/agent`),
-// stamps just set (`issue/index` in the trail), crates that just shipped (their lane leaves), and PRs newly added to
-// `shipItems`. Nothing is new on the first frame.
-export function arrivals(prev: LineData | null, next: LineData): Arrivals {
-  if (!prev) return { crates: new Set(), robots: new Set(), stamps: new Set(), left: new Set(), ships: new Set() };
+// stamps just set (`issue/index` in the trail), crates that just shipped (their lane leaves), PRs newly added to
+// `shipItems`, and crates that just finished Plan into the planned group (`planned`, by the `rank` of `laneGroups`).
+// Nothing is new on the first frame.
+export function arrivals(prev: LineData | null, next: LineData, rank?: ReadonlyMap<number, number>): Arrivals {
+  if (!prev) return { crates: new Set(), robots: new Set(), stamps: new Set(), left: new Set(), ships: new Set(), planned: new Set() };
   const was = new Map(prev.crates.map((c) => [c.issue, c]));
   const rode = new Set(prev.crates.flatMap((c) => c.agents.map((a) => `${c.issue}/${a.id}`)));
   const prevShips = new Set((prev.shipItems ?? []).map((s) => s.pr));
@@ -513,8 +515,33 @@ export function arrivals(prev: LineData | null, next: LineData): Arrivals {
     stamps: new Set(next.crates.flatMap((c) => c.trail.map((_, i) => `${c.issue}/${i}`).slice(was.get(c.issue)?.trail.length ?? c.trail.length))),
     left: new Set(next.crates.filter((c) => c.station === "shipped" && was.has(c.issue) && was.get(c.issue)!.station !== "shipped").map((c) => c.issue)),
     ships: new Set((next.shipItems ?? []).filter((s) => !prevShips.has(s.pr)).map((s) => s.pr)),
+    planned: new Set(next.crates.filter((c) => was.get(c.issue)?.station === "plan" && isPlanned(c, rank)).map((c) => c.issue)),
   };
 }
+
+/* ---------- Lane exits ---------- */
+
+// A shipping crate wraps (`snap`), then drops (`flow`, the slowest drop). The belt crate enters, the lane exits and the lanes to its
+// right start to close the gap when that time is over.
+export const SHIP_DROP_MS = FEELS.snap.ms + FEELS.flow.ms;
+// The time of a crate's drop to its new row: `flow` for more than one row, else `glide`. A shipping crate always takes `flow`,
+// so its drop ends at SHIP_DROP_MS whatever the distance, and the lane exit, the gap close and the belt crate share one clock.
+export const dropMs = (farther: boolean, ships: boolean): number => FEELS[farther || ships ? "flow" : "glide"].ms;
+// How far a shipped lane moves left while it fades out.
+export const SHIP_EXIT_SHIFT = 28;
+
+// Where a lane that leaves the line goes, as the `x` it ends at and its `opacity`; null: no exit, the lane is gone at once (or,
+// for a planned lane in an open area, it is drawn there and glides to its slot). A shipped lane moves left and fades. A lane that
+// finished Plan moves to the planned toggle and fades while the area is collapsed. Reduced motion: no exit at all.
+export function laneExit(kind: "ship" | "planned", fromX: number, o: { toggleX: number | null; open: boolean; reduceMotion: boolean }): { x: number; opacity: number } | null {
+  if (o.reduceMotion) return null;
+  if (kind === "ship") return { x: fromX - SHIP_EXIT_SHIFT, opacity: 0 };
+  return o.open || o.toggleX === null ? null : { x: o.toggleX, opacity: 0 };
+}
+
+// How long a lane at `x` holds its glide in a frame where lanes ship from the `leaveXs`: the lanes right of a shipping lane wait
+// for the drop, so the gap closes together with the exit. Other reorders do not wait.
+export const shiftHoldMs = (x: number, leaveXs: readonly number[]): number => (leaveXs.some((l) => x >= l) ? SHIP_DROP_MS : 0);
 
 // The robots drawn on a crate: presence runs on the whole crew, and of it a robot is drawn when it is among the `shown`
 // ones (the first two from 4 agents) or is leaving (its exit fade). A robot that only moved into the +N chip is not drawn

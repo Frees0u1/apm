@@ -15,6 +15,7 @@ import { FACTORY } from "../../client/AgentsLine.tsx";
 import { UiContext, type Ui } from "../../client/kit.tsx";
 import { keptWrite } from "../../client/kept.ts";
 import { AGENT_STATES, agentsFixture, dispatchIssues, engineFeeds, NOW, type AgentsState } from "./agents-fixtures.ts";
+import type { LineData } from "../../client/agents-line.ts";
 
 const q = new URLSearchParams(location.search);
 const compact = q.get("compact") === "1";
@@ -67,6 +68,13 @@ const brief = {
     { kind: "review.skip", at: iso(m(187)), sinceMs: 47 * 60_000, round: 2, issue: 219, pr: 241, text: "Review skipped: implementer self-review is enough" },
   ],
 };
+// ?then=ship|plan: `window.__next()` (run.mjs --frames exit-ship, exit-plan) moves the line one step and reads it again: crate 223
+// ships (its lane leaves and the belt takes a crate), or crate 214 finishes Plan (it joins the planned group).
+let moved = false;
+const after = (data: LineData): LineData => q.get("then") === "ship"
+  ? { ...data, shipped: data.shipped + 1, shipItems: [{ pr: 244, issue: 223, title: "Agents: merge progress", at: iso(NOW) }, ...(data.shipItems ?? [])],
+      crates: data.crates.map((c) => (c.issue === 223 ? { ...c, station: "shipped" as const, trail: [...c.trail, { station: "merge" as const, outcome: "done" as const, at: NOW, pr: 244 }] } : c)) }
+  : { ...data, crates: data.crates.map((c) => (c.issue === 214 ? { ...c, station: "implement" as const, agents: [], trail: [{ station: "plan" as const, outcome: "done" as const, at: NOW, pr: null }] } : c)) };
 const invoke = async (method: string) => {
   if (method === "apm.line.brief") return brief;
   if (method === "apm.issues") return { issues: dispatchIssues };
@@ -75,7 +83,7 @@ const invoke = async (method: string) => {
   reads++;
   if (state === "loading") return await new Promise(() => {});
   if (state === "error" || (state === "stale" && reads > 1)) throw new Error("engine panel exited 1");
-  return { ...fixture.data!, at: iso(Date.now()), range, truncated: false };
+  return { ...(moved ? after(fixture.data!) : fixture.data!), at: iso(Date.now()), range, truncated: false };
 };
 const feeds = engineFeeds(state);
 const subscribe = ((name: string, _input: unknown, h: { event(e: unknown): void }) => {
@@ -85,6 +93,7 @@ const subscribe = ((name: string, _input: unknown, h: { event(e: unknown): void 
   return Object.assign(() => { live = false; timers.forEach(clearTimeout); }, { ready: Promise.resolve() });
 }) as never;
 const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+(window as unknown as { __next(): void }).__next = () => { moved = true; void client.refetchQueries(); };
 
 // The Board screen owns the full screen flag (it hides its toolbar); this page has no toolbar, so the flag only moves the control.
 function Page() {
