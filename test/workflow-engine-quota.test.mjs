@@ -1022,12 +1022,12 @@ test("quota-suspended verifier on changed or unverifiable head is superseded eve
 // A suspended implementer on agy:gemini (quota out for 5 hours) in a profile that also has claude. By default the
 // provider states no reset: the 2-hour rule applies, and the test sets a 5-hour retryAt (on the suspension and the
 // recorded rejection) so that no probe resumes the run while the clock runs. `banner` sets the provider's message
-// instead, a stated reset included; `prepare` runs before the suspending tick.
+// instead, a stated reset included; `prepare` runs before the suspending tick; `provider` is the run's target.
 const NO_RESET = "⚠ Individual quota reached. Please upgrade your subscription to increase your limits.";
-async function mixedSuspended(t, { banner = null, prepare = null } = {}) {
+async function mixedSuspended(t, { banner = null, prepare = null, provider = "agy:gemini" } = {}) {
   const ctx = setup(t, { issues: [issue(12, ["Ready"])] });
   const { dir, mem, engine } = ctx;
-  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini", "claude"], roles: {} } };
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider, providers: [provider, "claude"], roles: {} } };
   const run = (await tick(engine)).started[0].run;
   prepare?.(ctx);
   mem.fail(run, banner ?? NO_RESET);
@@ -1260,6 +1260,23 @@ test("a run whose stated reset is under an hour away gets no early card and resu
   }
 });
 
+test("a run on a bare provider reads only the reset of the pool it waits on, not a far reset of a sibling pool (#1813)", async (t) => {
+  // The banner names agy:gemini (45 minutes). A recorded agy:claude-gpt rejection resets in 4 hours.
+  const { dir, engine, advance, run } = await mixedSuspended(t, {
+    banner: NEAR,
+    provider: "agy",
+    prepare: ({ dir: d, engine: e }) => recordQuotaRejection(d, { pool: "agy:claude-gpt", retryAt: e.now() + 4 * 3600_000, resetsAt: isoIn(e, 4 * 3600_000), failures: 1 }, e.now()),
+  });
+  assert.equal(runs.readRun(dir, run).provider, "agy");
+  assert.equal(runs.readRun(dir, run).suspension.pool, "agy:gemini");
+  assert.deepEqual(handoffCards(dir), [], "the run waits on agy:gemini, whose reset is near");
+  advance(30 * 60_000);
+  await tick(engine);
+  assert.deepEqual(handoffCards(dir), []);
+  advance(16 * 60_000);
+  assert.deepEqual((await tick(engine)).resumed, [{ run, to: "running" }], "it resumes at the agy:gemini reset");
+});
+
 test("a known reset of the usage window over the threshold counts as the run's reset (#1813)", async (t) => {
   const { dir, run } = await mixedSuspended(t, {
     banner: NO_RESET,
@@ -1454,6 +1471,20 @@ test("a near reset of the pinned provider keeps the 2-hour rule for the issue ca
   ctx.advance(11 * 60_000);
   await tick(ctx.engine);
   assert.equal(handoffCards(ctx.dir).length, 1, "after 2 hours");
+});
+
+test("a near reset of the pinned provider opens no issue card, before or after 2 hours, while every other provider is paused (#1813)", async (t) => {
+  const ctx = await pausedPin(t);
+  ctx.store.addRuntime({ kind: "pause", provider: "claude", reason: "away", by: "alice" });
+  rejectPin(ctx, 30 * 60_000);
+  await tick(ctx.engine);
+  ctx.advance(20 * 60_000);
+  await tick(ctx.engine);
+  assert.deepEqual(handoffCards(ctx.dir), [], "the reset is near");
+  ctx.advance(101 * 60_000);
+  await tick(ctx.engine);
+  await tick(ctx.engine);
+  assert.deepEqual(handoffCards(ctx.dir), [], "after 2 hours: no other provider can take the turn");
 });
 
 test("a far reset of the pinned provider opens no issue card while every other provider is paused (#1813)", async (t) => {

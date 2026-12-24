@@ -72,7 +72,8 @@ async function openDue(engine, snap, now, resetOf) {
     if (!hold || run.goneAt || known.has(keyOf(run.run))) continue;
     if (await deliveryOf(engine, run) === "delivered") continue; // its agent has the resume message and works
     const since = Date.parse(hold.since ?? hold.observedAt ?? "");
-    const reset = resetOf([hold.pool, run.provider], hold.resetsAt);
+    // Only the pool that resume waits on (resumeStep checks hold.pool): a bare provider target would match every pool.
+    const reset = resetOf([hold.pool ?? run.provider], hold.resetsAt);
     if (!Number.isFinite(since) || !handoffDue(since, reset, now)) continue;
     const targets = handoffTargets(engine, run, now).filter((t) => t.available).slice(0, 8);
     if (!targets.length) continue;
