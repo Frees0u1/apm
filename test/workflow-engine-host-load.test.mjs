@@ -2,7 +2,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { pause } from "../workflow/lib/config/commands.mjs";
-import { cpuWindow, hostOverload, hostLoadConfig, isHostLoadPause, syncHostLoadPause } from "../workflow/lib/engine/host-load.mjs";
+import { admit, gatherAdmitContext } from "../workflow/lib/engine/admit.mjs";
+import { cpuWindow, hostOverload, hostLoadConfig, hostThrottle, isHostLoadPause, startBudget, syncHostLoadPause } from "../workflow/lib/engine/host-load.mjs";
+import { liveStatusPart } from "../workflow/lib/engine/panel.mjs";
 import { tick } from "../workflow/lib/engine/tick.mjs";
 import { readNotifyLog } from "../workflow/lib/notify.mjs";
 import { attachStore, issue, setup } from "./engine-tick-helper.mjs";
@@ -209,6 +211,121 @@ test("a pause that holds for 30 minutes tells the maintainer one time", (t) => {
   assert.equal(dispatchPauses(store).length, 1);
   assert.equal(sent().length, 1);
   assert.match(sent()[0].message, /CPU 95% busy \(limit 85%\)/);
+});
+
+// The start budget: a host with little CPU headroom takes one new start in five minutes.
+const MIN = 60_000;
+const withCapacity = (engine, n) => { engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, capacity: { ...engine.config.dispatch.capacity, implementer: n } } }; };
+const startedIssues = (r) => r.started.map((s) => s.job.issue);
+const threeReady = { issues: [issue(7, ["Ready"]), issue(8, ["Ready"]), issue(9, ["Ready"])] };
+
+test("startBudget: no limit for an unknown share or one at 80% of the limit or less; one start in the window above it", () => {
+  const cfg = hostLoadConfig({});
+  assert.equal(startBudget(null, cfg), null, "an unknown share");
+  assert.equal(startBudget(NaN, cfg), null);
+  assert.equal(startBudget(30, cfg), null, "much headroom");
+  assert.equal(startBudget(68, cfg), null, "at 80% of the limit (68 of 85): much headroom");
+  assert.deepEqual(startBudget(68.5, cfg), { left: 1, reason: "host: CPU 69% busy (limit 85%), one new start per 5 minutes" });
+  assert.equal(startBudget(78, cfg, 1).left, 0, "a start in the window uses the budget");
+  assert.equal(startBudget(78, cfg, 3).left, 0, "never below zero");
+  assert.equal(startBudget(85, cfg).left, 1, "at the limit: still the budget (over it, the pause)");
+  assert.equal(startBudget(80, hostLoadConfig({ engine: { hostLoad: { maxCpuPercent: 100 } } })), null, "the band follows maxCpuPercent");
+});
+
+test("much CPU headroom: one tick starts new runs up to the capacity", async (t) => {
+  const { engine } = guarded(t, { ...calm, cpuPercent: 30 }, threeReady);
+  withCapacity(engine, 3);
+  const r = await tick(engine);
+  assert.deepEqual(startedIssues(r).sort(), [7, 8, 9]);
+  assert.equal(r.hostPause, null);
+  assert.equal(hostThrottle(engine.state, engine.now()), null, "no budget in the much-headroom band");
+});
+
+test("little CPU headroom: at most one new start per tick, none again inside five minutes, one after", async (t) => {
+  const { engine, advance, store } = guarded(t, { ...calm, cpuPercent: 78 }, threeReady);
+  withCapacity(engine, 3);
+  const first = await tick(engine);
+  assert.equal(first.started.length, 1, "one new run");
+  assert.equal(first.hostPause, null, "no pause under the limit");
+  const reason = "host: CPU 78% busy (limit 85%), one new start per 5 minutes";
+  assert.equal(first.refused.filter((x) => x.reasons.includes(reason)).length, 2, "the other two wait for the budget");
+  const throttle = hostThrottle(engine.state, engine.now());
+  assert.deepEqual({ left: throttle.left, reason: throttle.reason, cpuPercent: throttle.cpuPercent, limit: throttle.limit }, { left: 0, reason, cpuPercent: 78, limit: 85 });
+  assert.deepEqual(liveStatusPart({ config: engine.config, dir: engine.dir, state: engine.state, store, now: engine.now() }).hostThrottle, throttle, "the board's status part carries it");
+  advance(2 * MIN);
+  assert.equal((await tick(engine)).started.length, 0, "the start of two minutes ago still counts");
+  advance(3 * MIN);
+  const later = await tick(engine);
+  assert.equal(later.started.length, 1, "five minutes after the start: one more");
+  assert.notDeepEqual(startedIssues(later), startedIssues(first));
+});
+
+test("a burst while the host had much headroom counts against the budget when the share rises", async (t) => {
+  const { engine, advance, host } = guarded(t, { ...calm, cpuPercent: 30 }, threeReady);
+  withCapacity(engine, 2);
+  assert.equal((await tick(engine)).started.length, 2);
+  withCapacity(engine, 3);
+  host.cpuPercent = 78;
+  advance(MIN);
+  assert.equal((await tick(engine)).started.length, 0, "the two starts of a minute ago use the budget");
+  advance(5 * MIN);
+  assert.equal((await tick(engine)).started.length, 1);
+});
+
+test("over the CPU limit the engine writes the pause as before and starts nothing", async (t) => {
+  const { engine, store } = guarded(t, { ...calm, cpuPercent: 95 }, threeReady);
+  withCapacity(engine, 3);
+  const r = await tick(engine);
+  assert.equal(r.hostPause.action, "pause");
+  assert.equal(r.started.length, 0);
+  assert.ok(isHostLoadPause(dispatchPauses(store)[0]));
+});
+
+test("an engine without a host reading records no start and has no budget: it starts work as before", async (t) => {
+  const s = setup(t, threeReady);
+  attachStore(t, s.engine);
+  withCapacity(s.engine, 3);
+  // A host-load doc from an earlier engine with a reading: without hostReading the engine does not read it.
+  s.engine.state.doc("host-load").set({ throttle: { at: new Date(s.engine.now()).toISOString(), cpuPercent: 80, limit: 85 }, starts: [s.engine.now()] });
+  assert.equal((await tick(s.engine)).started.length, 3);
+  assert.deepEqual(s.engine.state.doc("host-load").get(null).starts, [s.engine.now()], "no start recorded");
+});
+
+test("the budget limits only new work: turns, verifiers, reviewers and a maintainer's start are not limited", (t) => {
+  const { engine } = guarded(t, calm);
+  const reason = "host: CPU 78% busy (limit 85%), one new start per 5 minutes";
+  const refusedBy = (job) => {
+    const ctx = gatherAdmitContext(engine.config, engine.dir, { state: engine.state, job, now: engine.now() });
+    ctx.hostStarts = { left: 0, reason };
+    const d = admit(job, ctx);
+    return { host: d.reasons.includes(reason), d };
+  };
+  assert.equal(refusedBy({ role: "implementer", issue: 7, pr: 12, phase: "revise", turn: { kind: "revise", head: null, events: [] } }).host, false, "a bound implementer's turn");
+  assert.equal(refusedBy({ role: "implementer", issue: 7, phase: "implement", turn: { kind: "implement", head: null, events: [] } }).host, false, "a first turn of a bound implementer");
+  assert.equal(refusedBy({ role: "verifier", issue: 7, pr: 12 }).host, false, "a verifier");
+  assert.equal(refusedBy({ role: "reviewer", issue: 7, pr: 12 }).host, false, "a reviewer");
+  assert.equal(refusedBy({ role: "planner", issue: 8, phase: "plan", cause: "start:alice@2026-12-06T10:00:00.000Z" }).host, false, "a maintainer's apm-flow start");
+  const planner = refusedBy({ role: "planner", issue: 8, phase: "plan", cause: "plan:missing@-" });
+  assert.equal(planner.host, true, "a planner is new work");
+  assert.equal(refusedBy({ role: "planner", issue: 8, phase: "plan", cause: "signal:resume@2026-12-06T10:00:00.000Z" }).host, true, "a re-plan after a maintainer's reply is the engine's work");
+  assert.equal(refusedBy({ role: "planner", issue: 8, phase: "plan", cause: "start:agent:abcd1234@2026-12-06T10:00:00.000Z" }).host, true, "an agent's apm-flow start is limited");
+  assert.equal(refusedBy({ role: "planner", issue: 8, phase: "plan", force: true }).host, false, "--force is not limited");
+  const fresh = refusedBy({ role: "implementer", issue: 9, phase: "implement" });
+  assert.equal(fresh.host, true, "a new implementer is new work");
+  const left = gatherAdmitContext(engine.config, engine.dir, { state: engine.state, job: { role: "planner", issue: 8, phase: "plan" }, now: engine.now() });
+  left.hostStarts = { left: 1, reason };
+  assert.equal(admit({ role: "planner", issue: 8, phase: "plan" }, left).reasons.includes(reason), false, "a start left: no refusal");
+});
+
+test("the start throttle of a stopped engine is no limit after five minutes", (t) => {
+  const { engine, advance, host } = guarded(t, { ...calm, cpuPercent: 68.3 });
+  syncHostLoadPause(engine);
+  assert.deepEqual([hostThrottle(engine.state, engine.now()).left, hostThrottle(engine.state, engine.now()).cpuPercent], [1, 68], "just above 80% of the limit: the stored share keeps its band");
+  host.cpuPercent = 78;
+  syncHostLoadPause(engine);
+  assert.equal(hostThrottle(engine.state, engine.now()).left, 1);
+  advance(5 * MIN);
+  assert.equal(hostThrottle(engine.state, engine.now()), null);
 });
 
 test("a pause of 30 minutes on a host that is calm again sends nothing", (t) => {
