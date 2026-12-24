@@ -28,7 +28,7 @@ import { listBindings } from "./implementers.mjs";
 import { runtimeGates } from "./admit.mjs";
 import { isMaintainer, phaseOf } from "../protocol.mjs";
 import { outsideBlock } from "./outside-blocked.mjs";
-import { bindingRunId } from "./permissions.mjs";
+import { pendingAsks } from "./permissions.mjs";
 import { ACTIVE_STATES, listRuns } from "./runs.mjs";
 import { ciState } from "./snapshot.mjs";
 import { engineState, stateOf } from "./state/index.mjs";
@@ -90,29 +90,17 @@ const decisionFacts = (w) => {
   }
 };
 
-// The permission requests live runs wait on. `seen` collects `agent:request` so a bound session's copy of one is not told twice.
-const runPermissionFacts = (w, seen) => {
-  for (const r of w.live) {
-    for (const [request, state] of Object.entries(r.permissions || {})) {
-      if (state !== "pending") continue;
-      if (r.backend?.agentId) seen.add(`${r.backend.agentId}:${request}`);
-      const at = r.asks?.[request]?.at ?? r.times?.updated;
-      if (at && ageOf(w, at) >= WATCH_LIMITS.decisionHours * HOUR) w.add({ key: `permission:${r.run}:${request}`, kind: "permission", issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, text: `the ${r.role} of ${target(r.ref)} has waited ${ago(ageOf(w, at))} for permission to run ${r.asks?.[request]?.subject ?? request}`, since: at });
-    }
-  }
+// A permission request a live run waits on.
+const runPermissionFact = (w, { r, request, ask }) => {
+  const at = ask?.at ?? r.times?.updated;
+  if (at && ageOf(w, at) >= WATCH_LIMITS.decisionHours * HOUR) w.add({ key: `permission:${r.run}:${request}`, kind: "permission", issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, text: `the ${r.role} of ${target(r.ref)} has waited ${ago(ageOf(w, at))} for permission to run ${ask?.subject ?? request}`, since: at });
 };
 
-// The requests a bound implementer session waits on that no live run shows.
-const bindingPermissionFacts = (w, b, seen) => {
-  const run = bindingRunId(b);
+// A permission request a bound implementer session waits on that no live run shows.
+const bindingPermissionFact = (w, { b, run, request, ask }) => {
   const ref = { issue: b.issue, pr: b.pr ?? null };
-  for (const [request, state] of Object.entries(b.permissions || {})) {
-    if (state !== "pending") continue;
-    if (seen.has(`${b.agent.agentId}:${request}`)) continue;
-    seen.add(`${b.agent.agentId}:${request}`);
-    const at = b.asks?.[request]?.at ?? b.orphanLive?.at;
-    if (at && ageOf(w, at) >= WATCH_LIMITS.decisionHours * HOUR) w.add({ key: `permission:${run}:${request}`, kind: "permission", issue: b.issue, pr: b.pr ?? null, text: `the implementer of ${target(ref)} (agent ${b.agent.agentId}) has waited ${ago(ageOf(w, at))} for permission to run ${b.asks?.[request]?.subject ?? request}`, since: at });
-  }
+  const at = ask?.at ?? b.orphanLive?.at;
+  if (at && ageOf(w, at) >= WATCH_LIMITS.decisionHours * HOUR) w.add({ key: `permission:${run}:${request}`, kind: "permission", issue: b.issue, pr: b.pr ?? null, text: `the implementer of ${target(ref)} (agent ${b.agent.agentId}) has waited ${ago(ageOf(w, at))} for permission to run ${ask?.subject ?? request}`, since: at });
 };
 
 const orphanedSessionFact = (w, b, liveAgentIds) => {
@@ -121,13 +109,14 @@ const orphanedSessionFact = (w, b, liveAgentIds) => {
   w.add({ key: `orphaned-session:${b.issue}:${b.agent.agentId}`, kind: "orphaned-session", issue: b.issue, pr: b.pr ?? null, text: `bound implementer session ${b.agent.agentId} for ${target(ref)} is ${b.orphanLive.status ?? "live"} in the backend with no live engine run${b.orphanLive.pendingPermissions ? ` (${b.orphanLive.pendingPermissions} pending permission)` : ""}`, since: b.orphanLive.at ?? null });
 };
 
+// The facts keep their order: the requests of the live runs, then for each binding its requests and its orphaned session.
 const permissionFacts = (w) => {
-  const seen = new Set();
-  runPermissionFacts(w, seen);
+  const bindings = listBindings(w.engine.state).filter((b) => b?.agent?.agentId);
+  const asks = pendingAsks(w.live, bindings);
+  for (const a of asks) if (a.r) runPermissionFact(w, a);
   const liveAgentIds = new Set(w.live.map((r) => r.backend?.agentId).filter(Boolean));
-  for (const b of listBindings(w.engine.state)) {
-    if (!b?.agent?.agentId) continue;
-    bindingPermissionFacts(w, b, seen);
+  for (const b of bindings) {
+    for (const a of asks) if (a.b === b) bindingPermissionFact(w, a);
     orphanedSessionFact(w, b, liveAgentIds);
   }
 };

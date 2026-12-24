@@ -25,7 +25,7 @@ import { capacityFor } from "./admit.mjs";
 import { openDecisions } from "./decisions.mjs";
 import { listBindings } from "./implementers.mjs";
 import { readMergeQueue } from "./merge-queue.mjs";
-import { bindingRunId } from "./permissions.mjs";
+import { pendingAsks } from "./permissions.mjs";
 import { quotaCheck, quotaSettingsFor, readUsage, usageFor } from "./quota.mjs";
 import { ACTIVE_STATES, activeByRole, listRuns } from "./runs.mjs";
 import { ciState } from "./snapshot.mjs";
@@ -443,25 +443,9 @@ export function buildSupervisorPanel(engine, snap, now = engine.now()) {
     const status = quotaCheck(q, settings, now);
     return { name, quota: q, status };
   });
-  const permissions = [];
-  const seenPerm = new Set();
-  for (const r of runs) {
-    if (!ACTIVE_STATES.includes(r.state)) continue;
-    for (const [request, state] of Object.entries(r.permissions || {})) {
-      if (state !== "pending") continue;
-      if (r.backend?.agentId) seenPerm.add(`${r.backend.agentId}:${request}`);
-      permissions.push({ run: r.run, request, ref: r.ref ?? null, at: r.asks?.[request]?.at ?? r.times?.updated ?? new Date(now).toISOString() });
-    }
-  }
-  for (const b of listBindings(st)) {
-    if (!b?.agent?.agentId) continue;
-    const run = bindingRunId(b);
-    for (const [request, state] of Object.entries(b.permissions || {})) {
-      if (state !== "pending" || seenPerm.has(`${b.agent.agentId}:${request}`)) continue;
-      seenPerm.add(`${b.agent.agentId}:${request}`);
-      permissions.push({ run, request, ref: { issue: b.issue, pr: b.pr ?? null }, at: b.asks?.[request]?.at ?? b.orphanLive?.at ?? new Date(now).toISOString() });
-    }
-  }
+  const permissions = pendingAsks(runs.filter((r) => ACTIVE_STATES.includes(r.state)), listBindings(st)).map(({ r, b, run, request, ask }) => (r
+    ? { run, request, ref: r.ref ?? null, at: ask?.at ?? r.times?.updated ?? new Date(now).toISOString() }
+    : { run, request, ref: { issue: b.issue, pr: b.pr ?? null }, at: ask?.at ?? b.orphanLive?.at ?? new Date(now).toISOString() }));
   const mqEntries = new Map([...(mergeQueue?.prs || []), ...(mergeQueue?.holds || [])].map((e) => [e.pr, e]));
   const toApprove = (snap?.prs || [])
     .filter((p) => {
