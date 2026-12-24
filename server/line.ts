@@ -1,8 +1,11 @@
-// The Agents line's reads in the board server's own process (docs/design.md section 10.12.2). The engine writes the activity
-// projection (`line/activity.json`, workflow/lib/engine/state/activity.mjs) at the end of each tick. This reader parses it
-// once per file identity and folds it with the same pure fold the CLI uses (shared/line-history.mjs), so a refresh starts no
-// CLI process. It falls back to one `apm-flow engine line` call per read when the projection is missing, invalid or newer,
-// when the state directory is of a newer layout than this build reads, or when the fold throws on the file.
+// The Agents line's reads in the board server's own process (docs/design.md section 10.12.2). The engine writes two activity
+// projections at the end of each tick (workflow/lib/engine/state/activity.mjs): the full one (`line/activity.json`) and
+// the hot one (`line/hot.json`, the rows of the last day and of the open issues). The live line (`lineAt`) and the push
+// identity come from the hot file. The brief and the events come from the full file, which is parsed only when one of
+// them is read. This reader parses each file once per file identity and folds it with the same pure fold the CLI uses
+// (shared/line-history.mjs), so a refresh starts no CLI process. It falls back to one `apm-flow engine line` call per read
+// when the file is missing, invalid or newer, when the state directory is of a newer layout than this build reads, or
+// when the fold throws on the file.
 // It serves the projection as of the last tick: it does not check the source files, because that check would fold the whole
 // source on the plugin's event loop after each write. Dependencies are injected so test/board-line-reader.test.ts uses fakes.
 import { createHash } from "node:crypto";
@@ -28,7 +31,8 @@ export type LineDeps = {
 
 export type LineFilter = { since?: string; issue?: number; sinceMerge?: number };
 
-const FILE = "line/activity.json";
+const FULL = "line/activity.json";
+const HOT = "line/hot.json";
 const digest = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
 
 // The parsed projection, or why it is not usable: the check the CLI applies (shared/line-history.mjs `checkProjection`).
@@ -48,14 +52,16 @@ export function parseProjection(text: string): { cache: LineProjection } | { why
 type Entry = { id: string; projection: string | null; source: LineSource | null };
 
 export function createLineReader(deps: LineDeps) {
+  // One entry for each repository and projection file (HOT or FULL), keyed `<repo>\0<file>`.
   const entries = new Map<string, Entry>();
+  const keyOf = (repo: string, name: string) => `${repo}\0${name}`;
   const fileOf = (repo: string, name: string) => {
     const dir = deps.stateDir(repo);
     return dir ? `${dir}/${name}` : null;
   };
-  // The identity of the repository's projection file now, or null (no state directory or no file).
-  const identityOf = (repo: string) => {
-    const file = fileOf(repo, FILE);
+  // The identity of a projection file of the repository now, or null (no state directory or no file).
+  const fileIdentity = (repo: string, name: string) => {
+    const file = fileOf(repo, name);
     return file ? deps.identity(file) : null;
   };
   // The state directory's version, or null when it is not stamped or not readable.
@@ -70,21 +76,22 @@ export function createLineReader(deps: LineDeps) {
       return null;
     }
   };
-  // The entry for the files' current identity (projection and state.json): built once, then reused until one changes.
-  function entryOf(repo: string): Entry {
-    const projection = identityOf(repo);
+  // The entry for the files' current identity (the projection file `name` and state.json): built once, then reused until
+  // one changes. A file is read and parsed only here, so the full file is parsed only when a read needs it.
+  function entryOf(repo: string, name: string): Entry {
+    const projection = fileIdentity(repo, name);
     const state = fileOf(repo, "state.json");
     const id = `${projection ?? "none"}|${(state && deps.identity(state)) ?? "none"}`;
-    const hit = entries.get(repo);
+    const hit = entries.get(keyOf(repo, name));
     if (hit && hit.id === id) return hit;
     let source: LineSource | null = null;
-    const file = fileOf(repo, FILE);
+    const file = fileOf(repo, name);
     const text = projection === null || !file ? null : deps.read(file);
     const version = stateVersion(repo);
     if (version !== null && version > STATE_VERSION) {
       deps.log(`line ${repo}: the state directory is at version ${version}, this build reads up to ${STATE_VERSION}; reading through the CLI`);
     } else if (text === null) {
-      if (projection !== null) deps.log(`line ${repo}: ${FILE} is unreadable; reading through the CLI`);
+      if (projection !== null) deps.log(`line ${repo}: ${name} is unreadable; reading through the CLI`);
     } else {
       const parsed = parseProjection(text);
       if ("cache" in parsed) {
@@ -112,24 +119,24 @@ export function createLineReader(deps: LineDeps) {
         };
         source = { ...projectionSource(parsed.cache), snapshot: () => deps.snapshot(repo), reviewOf };
       } else {
-        deps.log(`line ${repo}: ${FILE} is ${parsed.why}; reading through the CLI`);
+        deps.log(`line ${repo}: ${name} is ${parsed.why}; reading through the CLI`);
       }
     }
     const entry: Entry = { id, projection, source };
-    entries.set(repo, entry);
+    entries.set(keyOf(repo, name), entry);
     return entry;
   }
   // One read: the fold over the projection, else one CLI call (its answer is not kept: a live read asks for a new time each
   // time). A fold that throws on the file is not the caller's mistake: the entry falls back to the CLI until the file changes.
   // A usage error (a bad filter) is the caller's, so it is thrown.
-  async function serve(repo: string, fold: (source: LineSource) => unknown, args: string[]): Promise<unknown> {
-    const entry = entryOf(repo);
+  async function serve(repo: string, name: string, fold: (source: LineSource) => unknown, args: string[]): Promise<unknown> {
+    const entry = entryOf(repo, name);
     if (entry.source) {
       try {
         return fold(entry.source);
       } catch (e) {
         if ((e as { usage?: boolean }).usage) throw e;
-        deps.log(`line ${repo}: folding ${FILE} failed (${(e as Error).message}); reading through the CLI`);
+        deps.log(`line ${repo}: folding ${name} failed (${(e as Error).message}); reading through the CLI`);
         entry.source = null;
       }
     }
@@ -137,18 +144,18 @@ export function createLineReader(deps: LineDeps) {
   }
 
   return {
-    // The identity of the projection file now; the push compares it with the last one it saw.
-    identityOf,
-    // A repository left the settings: its served projection goes.
-    forgetRepo: (repo: string) => { entries.delete(repo); },
-    // The identity of the projection file the last read served (undefined before the first read of the repository).
-    servedIdentity: (repo: string) => entries.get(repo)?.projection,
-    lineAt: (repo: string, at: string) => serve(repo, (s) => lineAt(s, at), ["engine", "line", "--at", at]),
-    lineEvents: (repo: string, f: LineFilter) => serve(repo, (s) => lineEvents(s, { since: f.since ?? null, issue: f.issue ?? null, sinceMerge: f.sinceMerge ?? null }), [
+    // The identity of the hot projection file now; the push compares it with the last one it saw.
+    identityOf: (repo: string) => fileIdentity(repo, HOT),
+    // A repository left the settings: its served projections go.
+    forgetRepo: (repo: string) => { entries.delete(keyOf(repo, HOT)); entries.delete(keyOf(repo, FULL)); },
+    // The identity of the hot projection file the last live read served (undefined before the first one).
+    servedIdentity: (repo: string) => entries.get(keyOf(repo, HOT))?.projection,
+    lineAt: (repo: string, at: string) => serve(repo, HOT, (s) => lineAt(s, at), ["engine", "line", "--at", at]),
+    lineEvents: (repo: string, f: LineFilter) => serve(repo, FULL, (s) => lineEvents(s, { since: f.since ?? null, issue: f.issue ?? null, sinceMerge: f.sinceMerge ?? null }), [
       "engine", "line", "--events",
       ...(f.since ? ["--since", f.since] : []), ...(f.issue ? ["--issue", String(f.issue)] : []), ...(f.sinceMerge ? ["--since-merge", String(f.sinceMerge)] : []),
     ]),
-    lineBrief: (repo: string, issue: number) => serve(repo, (s) => lineBrief(s, { issue }), ["engine", "line", "--brief", "--issue", String(issue)]),
+    lineBrief: (repo: string, issue: number) => serve(repo, FULL, (s) => lineBrief(s, { issue }), ["engine", "line", "--brief", "--issue", String(issue)]),
   };
 }
 

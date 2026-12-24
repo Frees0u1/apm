@@ -479,7 +479,8 @@ export function createApm(deps: ApmDeps) {
     }
   };
 
-  // The line's subscription (`apm.line.changed`): one event each time the projection file changes, checked when a tick ends
+  // The line's subscription (`apm.line.changed`): one event each time the hot projection file (`line/hot.json`, the file
+  // the live line reads; server/line.ts) changes, checked when a tick ends
   // (`lineTicked`) and every PUSH_MS (a projection that `engine rebuild-line` wrote between ticks). It sends nothing at
   // open, unless the last read served an older projection than the file holds: the tab reads once on its own. The event
   // says the line moved; the tab reads it with `apm.line.*`.
