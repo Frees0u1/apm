@@ -492,3 +492,14 @@ test("no-style-literal covers the logical corners and the block and inline varia
   }
   assert.deepEqual(await styleLiteral("export const a = { width: 10, paddingInline: 0 };\n"), []);
 });
+
+test("client refuses direct useSubscription imports outside client/board-subscription.ts", async () => {
+  const restricted = (ms) => ms.filter((m) => m.ruleId === "@typescript-eslint/no-restricted-imports");
+  const bad = 'import { useSubscription } from "@getpaseo/plugin/client";\nexport const x = useSubscription;\n';
+  const hit = restricted(await messages(bad, "client/Agents.tsx"));
+  assert.equal(hit.length, 1);
+  assert.match(hit[0].message, /useBoardSubscription/);
+  assert.deepEqual(restricted(await messages(bad, "client/board-subscription.ts")), []);
+  const ok = 'import { useRpc } from "@getpaseo/plugin/client";\nexport const x = useRpc;\n';
+  assert.deepEqual(restricted(await messages(ok, "client/Agents.tsx")), []);
+});

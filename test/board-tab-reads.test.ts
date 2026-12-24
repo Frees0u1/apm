@@ -28,7 +28,7 @@ test("For you, Tasks and Agents open the runs and runtime feeds; Stats, Docs and
 
 test("the engine feeds are subscribed in client/Apm.tsx (and the APM view's own two) and nowhere else", () => {
   for (const f of clientFiles) {
-    const subscribes = /\b(engineStatus|inbox|runsFeed|runtimeFeed)\b\s+as never|useSubscription\(\s*(engineStatus|inbox|runsFeed|runtimeFeed)\b/.test(src(f));
+    const subscribes = /\b(engineStatus|inbox|runsFeed|runtimeFeed)\b\s+as never|use(?:Board)?Subscription\(\s*(engineStatus|inbox|runsFeed|runtimeFeed)\b/.test(src(f));
     assert.equal(subscribes, f === "client/Apm.tsx", `${f} subscribes to an engine feed`);
   }
 });
