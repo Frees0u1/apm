@@ -8,41 +8,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ZodType, input as ZodInput, output as ZodOutput } from "zod";
 import { isHeartbeat, type HeartbeatEvent } from "../shared/heartbeat.ts";
 import {
-  BACKOFF_BASE_MS,
-  BACKOFF_CAP_MS,
-  createBoardSubscriptionDriver,
   feedWatch,
   initialFeedWatch,
-  LIVENESS_MS,
-  STALL_MS,
-  type DriverClock,
-  type DriverObserver,
   type FeedWatchAction,
   type FeedWatchInput,
   type FeedWatchState,
-  type FeedWatchStep,
   type SubscriptionStatus,
 } from "./feed-watch.ts";
 import { useLatest } from "./useLatest";
 
-export {
-  BACKOFF_BASE_MS,
-  BACKOFF_CAP_MS,
-  createBoardSubscriptionDriver,
-  feedWatch,
-  initialFeedWatch,
-  LIVENESS_MS,
-  STALL_MS,
-  type DriverClock,
-  type DriverObserver,
-  type FeedWatchAction,
-  type FeedWatchInput,
-  type FeedWatchState,
-  type FeedWatchStep,
-  type SubscriptionStatus,
-};
-
-export type BoardSubscriptionState = {
+type BoardSubscriptionState = {
   status: SubscriptionStatus;
   error: Error | null;
   stalled: boolean;

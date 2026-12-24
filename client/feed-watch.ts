@@ -38,7 +38,7 @@ export type FeedWatchAction =
   | { type: "set-timer"; ms: number }
   | { type: "clear-timer" };
 
-export type FeedWatchStep = {
+type FeedWatchStep = {
   state: FeedWatchState;
   actions: FeedWatchAction[];
 };

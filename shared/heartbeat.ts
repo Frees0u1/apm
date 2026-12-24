@@ -4,7 +4,7 @@ import { z, type ZodType } from "zod";
 
 export const HEARTBEAT_MS = 15_000;
 
-export const heartbeatSchema = z.object({ __heartbeat: z.literal(true) });
+const heartbeatSchema = z.object({ __heartbeat: z.literal(true) });
 export type HeartbeatEvent = z.infer<typeof heartbeatSchema>;
 
 export function heartbeatEvent(): HeartbeatEvent {
