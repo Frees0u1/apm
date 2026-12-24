@@ -46,8 +46,10 @@ function zoneOffset(zone, ts) {
   return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second) - Math.floor(ts / 1_000) * 1_000;
 }
 
-// The instant of a Claude banner's `resets 2:30pm (Asia/Singapore)`: the first such wall-clock time in that zone after
-// `from`. NaN when the text has no such form, the time is not a clock time or the zone is unknown.
+// The instant of a Claude banner's `resets 2:30pm (Asia/Singapore)`: the instant with that wall-clock time in that zone
+// that is nearest to `from`, the time the engine saw the banner (a provider window is shorter than 12 hours). NaN when that time is not
+// after `from` (the engine saw the banner late: the reset is past), the text has no such form, the time is not a clock
+// time or the zone is unknown.
 function clockReset(text, from) {
   const m = CLOCK_RESET.exec(String(text ?? ""));
   if (!m || !Number.isFinite(from)) return NaN;
@@ -56,15 +58,14 @@ function clockReset(text, from) {
   if (hour12 < 1 || hour12 > 12 || minute > 59) return NaN;
   const hour = (hour12 % 12) + (m[3].toLowerCase() === "p" ? 12 : 0);
   try {
-    // The zone's calendar date at `from`, then that date (or the next one) at the banner's time, converted back to UTC.
-    // The second offset read corrects the first across a daylight saving change.
+    // The zone's calendar date at `from`, then the day before, that date and the next one at the banner's time, converted
+    // back to UTC. The second offset read corrects the first across a daylight saving change.
     const local = new Date(from + zoneOffset(m[4], from));
-    for (const day of [0, 1]) {
+    const nearest = [-1, 0, 1].map((day) => {
       const wall = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate() + day, hour, minute);
-      const guess = wall - zoneOffset(m[4], wall);
-      const ts = wall - zoneOffset(m[4], guess);
-      if (ts > from) return ts;
-    }
+      return wall - zoneOffset(m[4], wall - zoneOffset(m[4], wall));
+    }).sort((a, b) => Math.abs(a - from) - Math.abs(b - from))[0];
+    return nearest > from ? nearest : NaN;
   } catch (e) {
     ignore(`unknown time zone ${m[4]} in a quota banner: no reset time`, e);
   }
@@ -763,7 +764,9 @@ export async function dispatchContinuation(engine, run, backend, { skillsDrift =
   if (!retry) {
     if (!await readyToSend(backend, run.backend, agent, run.providerSessionKey)) return run;
     const last = await backend.lastTurn(run.backend);
-    Object.assign(session, { previousTurn: last?.id ?? last?.at ?? null, dispatchedAt: new Date(now).toISOString() });
+    // The agent's error from before this turn is not the turn's own (recovery.mjs resumedDelivery, tick.mjs endedDelivery).
+    const staleError = agent.lastFailure?.error ?? agent.lastError ?? null;
+    Object.assign(session, { previousTurn: last?.id ?? last?.at ?? null, dispatchedAt: new Date(now).toISOString(), staleError });
     run = updateRun(engineState(engine), run.run, { providerSessionKey: run.providerSessionKey ?? agent.sessionKey ?? null, session }, now);
   } else if (run.providerSessionKey && agent.sessionKey && agent.sessionKey !== run.providerSessionKey) {
     return run;
@@ -779,7 +782,7 @@ export async function dispatchContinuation(engine, run, backend, { skillsDrift =
   }
   const next = transition(engineState(engine), run.run, "running", {
     session: { ...session, job: null },
-    delivery: { previousTurn: session.previousTurn, dispatchedAt: session.dispatchedAt },
+    delivery: { previousTurn: session.previousTurn, dispatchedAt: session.dispatchedAt, staleError: session.staleError ?? null },
   }, now);
   engineState(engine).events.append({ kind: "run.reused", run: run.run, from: session.previousRun, role: run.role, provider: run.provider, model: run.model, messageId: session.messageId }, now);
   return next;

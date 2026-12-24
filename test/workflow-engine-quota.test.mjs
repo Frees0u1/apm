@@ -69,6 +69,11 @@ test("quota rejection reads the reset of a Claude banner as a clock time in its 
   assert.equal(unknown.resetsAt, null);
   assert.equal(unknown.retryAt, Date.parse("2026-12-24T02:23:29Z"));
   assert.equal(resetsAt(banner("13:30pm", "Asia/Singapore"), "2026-12-24T02:22:29Z"), null);
+  // The engine saw the banner late (15:00 in Singapore, the reset was 14:30): the nearest 2:30pm is past, so no reset and
+  // the backoff, not tomorrow's 2:30pm.
+  const late = quotaRejection("claude", banner("2:30pm", "Asia/Singapore"), Date.parse("2026-12-24T07:00:00Z"), Date.parse("2026-12-24T07:00:00Z"));
+  assert.equal(late.resetsAt, null);
+  assert.equal(late.retryAt, Date.parse("2026-12-24T07:01:00Z"));
   // A weekly banner with a date is past the 24-hour cap and is not read as a clock time.
   assert.equal(resetsAt("You've hit your weekly limit · resets Dec 27, 9am (Asia/Singapore)", "2026-12-24T02:22:29Z"), null);
 });
@@ -108,6 +113,33 @@ test("a resumed quota probe drops its old backend error; the same error still sh
   mem.fail(run, old);
   assert.deepEqual((await tick(engine)).collected, [{ run, to: "suspended", pool: "claude" }]);
   assert.equal(runs.readRun(dir, run).delivery.backendError, old);
+});
+
+test("a continued run on an agent that still shows an old quota error is asked for its report, not suspended (#1789)", async (t) => {
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])], prs: [bare(55, 12)] });
+  const old = "You've hit your usage limit";
+  const build = engine.launcher.build;
+  engine.launcher.build = (...args) => ({ ...build(...args), worktreeKey: "issue-12" });
+  enqueueJobs(dir, [{ role: "implementer", issue: 12, phase: "implement" }], engine.now());
+  const first = (await tick(engine)).started[0].run;
+  mem.finish(first, report({ role: "implementer", run: first, issue: 12, pr: 55, status: "design-review", next: "maintainer" }), new Date(engine.now()).toISOString());
+  // Paseo still shows an old quota banner as the agent's error, with no turn id.
+  const agent = () => Object.assign(mem.byRun(first), { lastError: old, lastFailure: { error: old } });
+  agent();
+  await tick(engine);
+
+  // The next turn of the issue continues on the same agent: the error from before the dispatch is stale.
+  enqueueJobs(dir, [{ role: "implementer", issue: 12, pr: 55, phase: "revise" }], engine.now());
+  const next = (await tick(engine)).started[0].run;
+  assert.notEqual(next, first);
+  assert.equal(runs.readRun(dir, next).state, "running");
+  assert.equal(runs.readRun(dir, next).delivery.staleError, old);
+
+  // Its turn ends with no error and no report, and the agent still shows the old error.
+  advance(1_000);
+  mem.finish(first, "Working on it", new Date(engine.now()).toISOString());
+  agent();
+  assert.deepEqual((await tick(engine)).collected, [{ run: next, to: "running", reask: 1 }]);
 });
 
 test("quota: a fresh usage report clears a quota rejection early, before its retry time", async (t) => {
