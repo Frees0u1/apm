@@ -499,7 +499,7 @@ export function identitySettings(root = repoRoot(), env = process.env) {
 // The effective config: the repository config, the active local profile, then runtime overrides
 // (workflow/spec/config.md). Without an active profile it refuses and says to run apm-flow migrate. The v2 details
 // (profile, revision, warnings) are on the non-enumerable `v2` property.
-// fromBase: read the repository layer from the recorded default-branch commit even in a linked worktree (doctor only).
+// fromBase: read the repository layer from the recorded default-branch commit even in a linked worktree (doctor and `apm-flow test`).
 export function loadConfig(root = repoRoot(), { fromBase = false, env = process.env } = {}) {
   const files = configFiles(root);
   const profile = activeProfile(root, env);

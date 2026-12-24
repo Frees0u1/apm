@@ -1,0 +1,137 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
+import { BY, HOMES, cli, config, lib, loadConfig, ok, profile, repo, runtimeGates, stateDirOf, stateOf, storeFor } from "./config-v2-cli-helper.mjs";
+
+test("cli v2: profile new --from a template copies it once; use, set, diff against the template, override, explain and sources", () => {
+  const root = repo("profiles");
+  assert.match(ok(cli(root, "profile", "ls")), /no local profiles[\s\S]*templates[\s\S]*repo:balanced[\s\S]*repo:codebuddy-only/);
+  const noLocal = cli(root, "profile", "use", "claude-only");
+  assert.equal(noLocal.status, 1);
+  assert.match(noLocal.stderr, /copy the template first: apm-flow profile new claude-only --from repo:claude-only/);
+  assert.match(ok(profile(root, "new", ["claude-only"], { from: "repo:claude-only" })), /wrote .*claude-only\.yml/);
+  assert.match(ok(profile(root, "use", ["claude-only"])), /active profile: claude-only/);
+  ok(profile(root, "set", ["claude-only", "dispatch.capacity.implementer", "3"]));
+  const stale = profile(root, "set", ["claude-only", "dispatch.maxImplementers", "3"]);
+  assert.equal(stale.status, 1);
+  assert.match(stale.stderr, /apm-flow migrate/);
+  const staleOverride = lib(root, "overrideAdd", "dispatch.maxImplementers", "1", { for: "2h", reason: "x", by: BY });
+  assert.equal(staleOverride.status, 1);
+  assert.match(staleOverride.stderr, /apm-flow migrate/);
+  const text = fs.readFileSync(path.join(HOMES.APM_CONFIG_HOME, "repos", "acme", "profiles", "profiles", "claude-only.yml"), "utf8");
+  assert.match(text, /copied from the template repo:claude-only[\s\S]*implementer: 3/);
+  assert.doesNotMatch(text, /extends/);
+  const refused = cli(root, "profile", "set", "claude-only", "labels", "[]");
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /labels is a repository fact/);
+  // A later repo override of the template does not flow into the copy; diff shows it.
+  fs.mkdirSync(path.join(root, ".github", "apm", "profiles"), { recursive: true });
+  fs.writeFileSync(path.join(root, ".github", "apm", "profiles", "claude-only.yml"), fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "profiles", "claude-only.yml"), "utf8") + "\nnotify: [say, hi]\n");
+  assert.deepEqual(loadConfig(root).notify, []);
+  const diff = ok(profile(root, "diff", ["claude-only", "repo:claude-only"]));
+  assert.match(diff, /dispatch\.capacity\.implementer: 3 -> 2/);
+  assert.match(diff, /notify: \[\] -> \["say","hi"\]/);
+  assert.match(ok(cli(root, "override", "add", "dispatch.capacity.implementer", "1", "--for", "2h", "--reason", "land one at a time")), /override override-\w+: dispatch\.capacity\.implementer = 1 until/);
+  assert.equal(loadConfig(root).dispatch.capacity.implementer, 1);
+  const explained = ok(config(root, "explain", "dispatch.capacity.implementer"));
+  assert.match(explained, /kit\s+5[\s\S]*profile:claude-only\s+3[\s\S]*\* runtime\s+1 .* by alice until .*: land one at a time/);
+  assert.match(explained, /layers: kit -> repo -> profile -> runtime/);
+  assert.match(ok(config(root, "sources")), /dispatch\.capacity\.implementer\s+1\s+override until/);
+  assert.equal(ok(config(root, "get", "dispatch.providers", { json: true })).trim().replace(/\s/g, ""), '["claude"]');
+  const id = JSON.parse(ok(lib(root, "runtimeList", { json: true, kind: "override" })))[0].id;
+  ok(lib(root, "runtimeRemove", id, { kind: "override", by: BY }));
+  assert.equal(loadConfig(root).dispatch.capacity.implementer, 3);
+  assert.match(ok(profile(root, "export", ["claude-only"])), /^# Profile template claude-only[\s\S]*implementer: 3/);
+  ok(profile(root, "save", ["snapshot"]));
+  assert.match(ok(profile(root, "show", ["snapshot"])), /implementer: 3/);
+  assert.match(ok(config(root, "check")), /config ok \(profile claude-only/);
+  const schema = JSON.parse(ok(config(root, "schema")));
+  assert.equal(schema.$schema, "https://json-schema.org/draft/2020-12/schema");
+  assert.equal(schema.properties.postMerge, undefined);
+  assert.deepEqual(Object.keys(schema.properties.permissions.properties), ["rules", "askTimeout", "askTimeoutFatal", "readable", "policies", "repeatedDenials"]);
+});
+
+test("cli v2: every template makes a valid profile, and codebuddy-only routes no role to another provider (A8)", () => {
+  const root = repo("recommended");
+  for (const name of ["agy-only", "balanced", "claude-only", "codebuddy-only", "frugal", "muse-only"]) {
+    ok(profile(root, "new", [name], { from: `repo:${name}` }));
+    ok(profile(root, "use", [name]));
+    const c = loadConfig(root);
+    assert.equal(c.v2.profile.name, name);
+    assert.ok(c.dispatch.providers.length, name);
+  }
+  ok(profile(root, "use", ["agy-only"]));
+  const agyCfg = loadConfig(root);
+  const agyRoles = Object.values(agyCfg.dispatch.roles).flat();
+  assert.deepEqual([...new Set([agyCfg.dispatch.provider, ...agyCfg.dispatch.providers, ...agyRoles, ...agyCfg.review.providers])].sort(), ["agy:claude-gpt", "agy:gemini"]);
+  ok(profile(root, "use", ["codebuddy-only"]));
+  const c = loadConfig(root);
+  const roles = Object.values(c.dispatch.roles).flat();
+  assert.deepEqual([...new Set([c.dispatch.provider, ...c.dispatch.providers, ...roles, ...c.review.providers])], ["codebuddy"]);
+  // A role on another provider is refused by the schema's coherence rule before it is written.
+  const r = profile(root, "set", ["codebuddy-only", "dispatch.roles.verifier", "[claude]"]);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /not in dispatch\.providers/);
+  // Kit templates are available directly without copying them into the repository; a repo template of the same name overrides the kit's.
+  assert.equal(fs.existsSync(path.join(root, ".github", "apm", "profiles")), false, "no repo templates directory needed");
+  fs.mkdirSync(path.join(root, ".github", "apm", "profiles"), { recursive: true });
+  fs.writeFileSync(path.join(root, ".github", "apm", "profiles", "frugal.yml"), "dispatch:\n  provider: codex\n  providers: [codex]\n  capacity: {implementer: 1}\n");
+  ok(profile(root, "new", ["frugal-override"], { from: "repo:frugal" }));
+  ok(profile(root, "use", ["frugal-override"]));
+  assert.equal(loadConfig(root).dispatch.provider, "codex");
+});
+
+const CODEX_ONLY = JSON.stringify({ "dispatch.provider": "codex", "dispatch.providers": ["codex"], "review.providers": ["codex"] });
+
+test("cli v2: profile use turns off the providers it drops; --drain and profile drain --yes let one finish its remaining work", () => {
+  const root = repo("drain");
+  ok(profile(root, "new", ["codex-only"], { from: "repo:codebuddy-only" }));
+  ok(profile(root, "edit", ["codex-only"], { changes: CODEX_ONLY }));
+  ok(profile(root, "new", ["claude-only"], { from: "repo:claude-only" }));
+  ok(profile(root, "use", ["codex-only"]));
+  assert.match(ok(profile(root, "use", ["claude-only"])), /codex turned off: its remaining work waits/);
+  const store = storeFor(root);
+  assert.equal(runtimeGates(store).draining.size, 0, "off by default");
+  assert.match(ok(profile(root, "drain", ["codex"])), /codex only finishes its remaining work[\s\S]*--yes to confirm/);
+  assert.equal(runtimeGates(storeFor(root)).draining.size, 0, "the first step only says what it would do");
+  assert.match(ok(profile(root, "drain", ["codex"], { yes: true })), /codex only finishes its remaining work/);
+  assert.deepEqual([...runtimeGates(storeFor(root)).draining], ["codex"]);
+  assert.match(ok(profile(root, "drain", ["claude"], { yes: true })), /claude is in the active profile/);
+  // Switching to a profile that uses codex again ends its drain; --drain on the way out starts one.
+  ok(profile(root, "use", ["codex-only"]));
+  assert.equal(runtimeGates(storeFor(root)).draining.size, 0);
+  assert.match(ok(profile(root, "use", ["claude-only"], { drain: true })), /codex finishes the remaining work and takes no new work/);
+  assert.deepEqual([...runtimeGates(storeFor(root)).draining], ["codex"]);
+  assert.match(ok(lib(root, "runtimeList", {})), /codex draining/);
+});
+
+test("cli v2: profile use names the issues pinned to a dropped provider, read-only, and only those", () => {
+  const root = repo("pinned");
+  ok(profile(root, "new", ["codex-only"], { from: "repo:codebuddy-only" }));
+  ok(profile(root, "edit", ["codex-only"], { changes: CODEX_ONLY }));
+  ok(profile(root, "new", ["claude-only"], { from: "repo:claude-only" }));
+  ok(profile(root, "use", ["codex-only"]));
+  // No binding: the output is the one before this change.
+  const dir = stateDirOf("acme/pinned");
+  const plain = ok(profile(root, "use", ["claude-only"]));
+  assert.doesNotMatch(plain, /pinned/);
+  ok(profile(root, "use", ["codex-only"]));
+  const state = stateOf(dir);
+  const bind = (issue, provider, extra = {}) => state.bindings.update(issue, () => ({ v: 1, issue, provider, ...extra }));
+  bind(12, "codex");
+  bind(34, "codex:gpt-5");
+  bind(56, "claude");
+  bind(78, "codex", { split: { at: "2026-01-01T00:00:00Z" } });
+  const before = JSON.stringify(state.bindings.list());
+  const out = ok(profile(root, "use", ["claude-only"]));
+  assert.match(out, /codex: #12, #34 stay pinned to it \(apm-flow engine handoff --from codex moves them; apm-flow profile drain codex --yes lets it finish them\)/);
+  assert.doesNotMatch(out, /#56|#78/);
+  assert.equal(JSON.stringify(stateOf(dir).bindings.list()), before, "bindings are unchanged");
+  // With --drain only the handoff command is named; a provider the new profile keeps lists nothing.
+  ok(profile(root, "use", ["codex-only"]));
+  const drained = ok(profile(root, "use", ["claude-only"], { drain: true }));
+  assert.match(drained, /codex: #12, #34 stay pinned to it \(apm-flow engine handoff --from codex moves them\)/);
+  assert.doesNotMatch(drained, /profile drain codex --yes/);
+});

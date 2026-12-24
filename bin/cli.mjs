@@ -95,7 +95,7 @@ function handlerContext({ parsed, env, cwd, stdout, stderr }) {
   }
   const timing = () => ({ for: option("--for"), until: option("--until"), untilLabel: option("--until-label") });
   const readStdin = () => fs.readFileSync(0, "utf8");
-  return { cmd: parsed.cmd, sub: parsed.sub, rest: parsed.rest, parsed, flag, option, options, positional, arg, fail, usage, emit, kit, timing, readStdin, paseoOrFail, print, errPrint, write, stdout, env, cwd, exit, bin: BIN };
+  return { cmd: parsed.cmd, sub: parsed.sub, rest: parsed.rest, parsed, flag, option, options, positional, arg, fail, usage, emit, kit, timing, readStdin, paseoOrFail, print, errPrint, write, stdout, stderr, env, cwd, exit, bin: BIN };
 }
 
 async function helpCommand(cli) {
@@ -132,6 +132,7 @@ const COMMAND_TABLE = {
   migrate: async (cli) => (await lib("cli/local")).migrate(cli),
   model: async (cli) => (await lib("cli/config")).model(cli),
   doctor: async (cli) => (await lib("cli/local")).doctor(cli),
+  test: async (cli) => (await lib("cli/local")).test(cli),
   cleanup: async (cli) => (await lib("cli/local")).cleanup(cli),
   skills: async (cli) => (await lib("cli/local")).skills(cli),
   labels: async (cli) => (await lib("cli/local")).labels(cli),

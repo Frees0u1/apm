@@ -68,6 +68,22 @@ export async function doctor(cli) {
   return failures(results).length ? 1 : 0;
 }
 
+// `apm-flow test`: runs `commands.test` of the default branch in the checkout root, inside a host-wide test slot. The
+// default-branch read keeps a PR from choosing or emptying the command it runs (the implementer's `test` is pre-allowed).
+export async function test(cli) {
+  const { kit, fail, positional } = cli;
+  if (positional(1).length) fail("test (no arguments: it runs commands.test)");
+  const [{ loadConfig, repoRoot, primaryRoot }, { runTest }] = await Promise.all([kit(), lib("test-slot")]);
+  const root = repoRoot();
+  const config = loadConfig(root, { fromBase: true });
+  for (const w of config.v2.warnings) cli.errPrint(`warning: ${w}`);
+  // In a linked worktree the config file of the working tree is the PR's own copy. It is the source only when no base
+  // commit is recorded or the recorded one cannot be read: the command then could be one the branch chose.
+  const example = config.files.example;
+  if (primaryRoot(root) !== root && example && path.isAbsolute(example)) fail(`apm-flow test: no readable default-branch config is recorded for this repository, so it will not run ${path.relative(root, example)} of this branch. Wait for the engine to record the default branch, or ask a maintainer to run the tests.`);
+  return runTest({ command: config.commands.test, cwd: root, testSlots: config.engine?.hostLoad?.testSlots ?? null, env: cli.env, stderr: cli.stderr });
+}
+
 export async function cleanup(cli) {
   const { flag, fail, usage, kit, print } = cli;
   const [{ loadRepoConfig, primaryRoot, stateDir }, { defaultProbe }, { cleanupOrphans }] = await Promise.all([kit(), lib("doctor"), lib("orphans")]);
@@ -132,7 +148,7 @@ export async function agySettings(cli) {
   // The rules, the paths and the commands all come from the primary checkout of <dir>'s repository, never from a
   // PR branch's own config, which could widen what its verifier may read.
   try {
-    return print(agy.writeRoleSettings(loadConfig(primaryRoot(cwd)), role, cwd));
+    return print(agy.writeRoleSettings(loadConfig(primaryRoot(cwd)), role, cwd, cli.env));
   } catch (e) {
     return fail(e.message);
   }

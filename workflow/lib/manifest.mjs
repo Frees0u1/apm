@@ -34,6 +34,8 @@ export const MANIFEST = {
   migrate: admin,
   model: read,
   doctor: e(["read", "gh-read"], ALL),
+  // The full test run of the implementer: `commands.test` of the default branch, inside a host-wide test slot.
+  test: e(["test"], ["implementer"]),
   // Removes worktrees, branches, folders and Paseo items: only the maintainer runs it.
   cleanup: admin,
   permissions: e(["read"], ALL, { init: admin, grant: admin, revoke: admin, run: admin, explain: read, replay: read }),
