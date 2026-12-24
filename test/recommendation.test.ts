@@ -1,6 +1,36 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { displayOptionLabel, groupDecisionOptions, recAttribution } from "../client/recommendation.ts";
+import { readFileSync } from "node:fs";
+import { decisionOptionParts, displayOptionLabel, groupDecisionOptions, recAttribution } from "../client/recommendation.ts";
+
+const THREE = [{ id: "A" }, { id: "B" }, { id: "C" }];
+
+test("compact: each option has a heading, its own mark before its control, and a divider before B and C only", () => {
+  const parts = decisionOptionParts(THREE, "A", true);
+  assert.deepEqual(parts.map((p) => p.id), ["A", "B", "C"]);
+  assert.deepEqual(parts[0].parts, ["heading", "mark", "body", "control"]);
+  assert.deepEqual(parts[1].parts, ["divider", "heading", "body", "control"]);
+  assert.deepEqual(parts[2].parts, ["divider", "heading", "body", "control"]);
+});
+
+test("wide: today's order, no heading, no divider, the mark after the marked option", () => {
+  const parts = decisionOptionParts(THREE, "B", false);
+  assert.deepEqual(parts[0].parts, ["body", "control"]);
+  assert.deepEqual(parts[1].parts, ["body", "control", "mark"]);
+  assert.deepEqual(parts[2].parts, ["body", "control"]);
+});
+
+test("no recommendation: no option carries a mark", () => {
+  for (const compact of [true, false]) assert.ok(decisionOptionParts(THREE, null, compact).every((p) => !p.parts.includes("mark")));
+});
+
+test("DecisionCard renders its choices and its Workflow list through decisionOptionParts, and the body keeps no compact label gap", () => {
+  const src = readFileSync(new URL("../client/NeedsYou.tsx", import.meta.url), "utf8");
+  assert.match(src, /renderOptions\(choices,/);
+  assert.match(src, /renderOptions\(workflow,/);
+  assert.match(src, /decisionOptionParts\(/);
+  assert.doesNotMatch(src, /On compact widths the control carries the label/);
+});
 
 test("attribution names the supervisor, another role, or nobody", () => {
   assert.equal(recAttribution("supervisor"), "Supervisor recommends");
