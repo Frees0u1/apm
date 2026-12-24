@@ -626,6 +626,23 @@ test("permissionEvents: a line costs one take, truncation is counted, and a late
   assert.equal(snap(tmp()).coverage.permissionEvents.missing, 1);
 });
 
+test("permissionEvents: when the record limit stops a file, both coverages count the unread rest as truncated", () => {
+  // A routine approve takes the last record: the merge after it is lost, and coverage.events says so.
+  const a = tmp();
+  putEvents(a, "2026-12-11", merged(1, "2026-12-11T01:00:00Z"), perm("2026-12-11T02:00:00Z"), perm("2026-12-11T03:00:00Z", { request: "p-2" }), merged(2, "2026-12-11T04:00:00Z"));
+  const sa = snap(a, { maxRecords: 2 });
+  assert.deepEqual([sa.merged.length, sa.permissionEvents.length], [1, 1]);
+  assert.equal(sa.coverage.events.truncated, 1);
+  assert.equal(sa.coverage.permissionEvents.truncated, 1);
+  // A merge hits the limit: the permission line after it is lost, and coverage.permissionEvents says so.
+  const b = tmp();
+  putEvents(b, "2026-12-11", merged(1, "2026-12-11T01:00:00Z"), merged(2, "2026-12-11T02:00:00Z"), perm("2026-12-11T03:00:00Z"));
+  const sb = snap(b, { maxRecords: 1 });
+  assert.deepEqual([sb.merged.length, sb.permissionEvents.length], [1, 0]);
+  assert.equal(sb.coverage.events.truncated, 1);
+  assert.equal(sb.coverage.permissionEvents.truncated, 1);
+});
+
 test("permissionEvents: revision changes when only a routine approve event changes", () => {
   const a = tmp();
   putEvents(a, "2026-12-10", perm("2026-12-10T01:00:00Z"));

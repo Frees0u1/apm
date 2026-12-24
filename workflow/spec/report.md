@@ -138,7 +138,7 @@ The current window starts at `--since` (default `30d`) and ends at the current t
 - `afterCutoff`: records at or after the cutoff.
 - `nulled`: fields set to `null` because their value failed the pattern for the field.
 
-`coverage.permissionEvents` counts the permission lines. Its `files` and `bytes` stay `0`, because `coverage.events` counts the event files. A permission line that also goes to `events` counts in `coverage.events` too, so `coverage.events` does not change. An event file that a limit leaves unread counts as `truncated` in both.
+`coverage.permissionEvents` counts the permission lines. Its `files` and `bytes` stay `0`, because `coverage.events` counts the event files. A permission line that also goes to `events` counts in `coverage.events` too, so `coverage.events` does not change. An event file that a limit leaves unread counts as `truncated` in both. When the record limit stops an event file partway, the rest of the file counts as `truncated` in both.
 
 **Origin, size and domain.** The engine writes `origin`, `size` and `domain` on each `merged` event. It derives them from the issue that the merge closes. It uses the issue that the merge cleanup already read, so it makes no extra GitHub call. A PR with no issue, or a failed issue read, gives no fields, and the merge and its event still complete. The event holds short values only: never a title, a body or a login.
 

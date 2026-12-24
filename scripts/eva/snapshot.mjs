@@ -525,13 +525,9 @@ function readDecisions(dir, win, b, cov) {
 
 // Takes one record for a permission line, before the line goes to either array, and adds its projection to `permBy`.
 // False when the record limit is reached.
-function addPermission(ev, toEvents, { win, b, cov, permCov, permBy }) {
-  const took = b.take(permCov);
-  if (toEvents) {
-    if (took) cov.records++;
-    else cov.truncated++;
-  }
-  if (!took) return false;
+function addPermission(ev, toEvents, { win, take, cov, permCov, permBy }) {
+  if (!take(permCov)) return false;
+  if (toEvents) cov.records++;
   const p = projectPermissionEvent(ev, permCov);
   if (!p) permCov.invalid++;
   else if (p.atMs >= win.until) permCov.afterCutoff++;
@@ -571,6 +567,13 @@ function readEvents(dir, win, b, cov, permCov) {
   const ciBy = new Map();
   const impBy = new Map();
   const permBy = new Map();
+  // When the record limit stops a file, the rest of the file is unread for both arrays: the other coverage counts it
+  // as truncated too.
+  const take = (c) => {
+    if (b.take(c)) return true;
+    (c === cov ? permCov : cov).truncated++;
+    return false;
+  };
   outer: for (const file of files) {
     const cut = cov.truncated;
     const text = b.read(file, cov);
@@ -594,7 +597,7 @@ function readEvents(dir, win, b, cov, permCov) {
       }
       if (ev.kind === "merged") {
         // At the limit the rest of this file is left; each later file is counted as truncated by the budget.
-        if (!b.take(cov)) continue outer;
+        if (!take(cov)) continue outer;
         const p = projectMerged(ev, cov);
         if (!p) {
           cov.invalid++;
@@ -607,7 +610,7 @@ function readEvents(dir, win, b, cov, permCov) {
         if (p.atMs < win.since) continue;
         byMerged.set(`${p.out.pr}\0${p.out.sha}`, p);
       } else if (ev.kind === "implementer.event" && ev.event === "ci-fix") {
-        if (!b.take(cov)) continue outer;
+        if (!take(cov)) continue outer;
         const p = projectCiEvent(ev, cov);
         if (!p) {
           cov.invalid++;
@@ -622,7 +625,7 @@ function readEvents(dir, win, b, cov, permCov) {
         const old = ciBy.get(k);
         if (!old || p.atMs < old.atMs) ciBy.set(k, p);
       } else if (ev.kind === "implementer.event") {
-        if (!b.take(cov)) continue outer;
+        if (!take(cov)) continue outer;
         const p = projectImplementerEvent(ev, cov);
         if (!p) {
           cov.invalid++;
@@ -637,7 +640,7 @@ function readEvents(dir, win, b, cov, permCov) {
       } else if (INTERVENTION_EVENT_SET.has(ev.kind)) {
         // Routine broker auto-approve/deny permission events stay out of `events`; keep pending asks and broker resolutions.
         const toEvents = !(ev.kind === "permission" && ev.decision !== "pending" && ev.resolution !== "broker");
-        const took = PERMISSION_EVENT_SET.has(ev.kind) ? addPermission(ev, toEvents, { win, b, cov, permCov, permBy }) : b.take(cov);
+        const took = PERMISSION_EVENT_SET.has(ev.kind) ? addPermission(ev, toEvents, { win, take, cov, permCov, permBy }) : take(cov);
         if (!took) continue outer;
         if (!toEvents) continue;
         const p = projectEvent(ev, cov);
