@@ -101,11 +101,20 @@ A worktree often has `node_modules` as a link to the dependencies of the main ch
 
 **Results.** After #1754, one test run made no file events under the observed worktrees, and `fseventsd` used about 16 MB. After #1768, a host with a load average of 15 and a CPU that was 23% busy was not paused. After #1769, a `gh api` call through the wrapper took 1.05 seconds the first time and 0.48 seconds after that.
 
-## Still open
+## Action items
 
-- #1777: in an agent session, the `git` calls that tests make on temporary repositories still go through the wrapper. Each one starts Node, because each temporary repository is a new checkout.
-- #1780: a limit on how many full test runs go at one time on one host.
-- #1781: start new work by the CPU headroom, not only stop at the limit.
+| # | Action item | Kind | Tracking | Status |
+|---|---|---|---|---|
+| 1 | The engine holds new work on an overloaded host, lifts the hold when the CPU recovers, and tells the maintainer after 30 minutes. | Code | #1765 | Done |
+| 2 | A check outside the plugin finds a stopped engine. The report job loads the plugin again and tells the maintainer. | Code | #1751 | Done |
+| 3 | A test fails when a commit tracks `node_modules`. | Code | #1773 | Done |
+| 4 | Limit how many full test runs go at one time on one host. | Code | #1780 | Open |
+| 5 | Start new work by the CPU headroom, not only stop at the limit. | Code | #1781 | Open |
+| 6 | The `git` calls of tests on temporary repositories do not go through the identity wrapper. Now each one starts Node, because each temporary repository is a new checkout. | Code | #1777 | Open |
+| 7 | Make a formal release, so that users of the released version get #1758 and #1754. Without #1758, an upgrade of Paseo gives `Password required`. | Release | Maintainer | Planned for 2026-12-24, after the work of the day |
+| 8 | A PR that adds a guard that stops work has a test with realistic readings and a recovery test. | Process | #1802 | Open |
+| 9 | A performance figure names the load at the time of the measurement. Before and after use the same load. | Process | #1802 | Open |
+| 10 | A hotfix merges after the author fixes its review findings. An earlier merge needs a follow-up issue that lists the open findings. | Process | #1802 | Open |
 
 ## What went wrong in the response
 
