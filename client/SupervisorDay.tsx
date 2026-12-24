@@ -1,6 +1,6 @@
 // The For you tab's Supervisor today (docs/design.md section 9): what the supervisor did on the board machine's local day, from
 // `apm-flow supervisor summary`. Six counts in one pressable card; a press opens a popup with the process-defect issues it filed.
-// It reads on its own (`apm.supervisor.summary`), so it never holds back Needs you or the Merge queue.
+// It reads on its own (`apm.supervisor.summary`), so it never holds back Needs you or In flight.
 import { useRpc } from "@getpaseo/plugin/client";
 import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";

@@ -77,11 +77,6 @@
       "count": 12
     }
   },
-  "client/MergeQueuePanel.tsx": {
-    "no-nested-ternary": {
-      "count": 1
-    }
-  },
   "client/NeedsYou.tsx": {
     "complexity": {
       "count": 1
@@ -116,10 +111,10 @@
   },
   "client/ReviewBoard.tsx": {
     "complexity": {
-      "count": 3
+      "count": 2
     },
     "no-nested-ternary": {
-      "count": 10
+      "count": 5
     }
   },
   "client/RunSlots.tsx": {
@@ -444,7 +439,7 @@
       "count": 1
     },
     "no-nested-ternary": {
-      "count": 6
+      "count": 5
     }
   },
   "scripts/screenshots/run.mjs": {
@@ -670,7 +665,7 @@
       "count": 3
     },
     "no-nested-ternary": {
-      "count": 17
+      "count": 15
     }
   },
   "shared/progress.ts": {

@@ -9,7 +9,7 @@ import {
   aboutView, acceptDesign, agentStats, supervisorSummary,docsList, docsRead, apmSettings, apmView, approvePr, requestChangesPr, boardChanges, boardIssues, boardIssuePreview, boardPrs, boardPrPreview, checkCheckouts, checkRepos, ghAccounts, commentIssue, clearRequest, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
   reopenRequest, refreshRequests, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, reviseRequest, selfApprovePr, setRequestType, statsCheckouts, submitRequest, toggleManual, undoRequest, whoami,
   sidebarSummary, configExplain, configGet, decideRpc, discussDecision, engineStatus, engineTickNow, forYouFeed, grantRevoke, inbox, nonBlockingSet, notifyLog, overrideAdd, supervisorStart, supervisorBindClaim, supervisorMode, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
-  profileUse, providerPause, runCancel, lineAt, lineBrief, lineChanged, mergeQueueGet, runGet, runHandoff, runRetry, runsFeed, runsPage, attentionPage, runtimeExtend, runtimeFeed, runtimeRelease, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume, webhookNewSecret, webhookStatus,
+  profileUse, providerPause, runCancel, lineAt, lineBrief, lineChanged, runGet, runHandoff, runRetry, runsFeed, runsPage, attentionPage, runtimeExtend, runtimeFeed, runtimeRelease, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume, webhookNewSecret, webhookStatus,
 } from "./shared/contracts";
 import * as board from "./server/board";
 import { readLegacy, readSettings, useStore } from "./server/config";
@@ -294,7 +294,6 @@ export default function contribute(server: PluginServerContext) {
   server.handle(runGet,({ repo, run }) => apm.run(repo, run));
   server.handle(runsPage, ({ repo, before }) => apm.runsPage(repo, before));
   server.handle(attentionPage, ({ repo, before, limit }) => apm.attentionPage(repo, before, limit));
-  server.handle(mergeQueueGet, ({ repo }) => apm.mergeQueue(repo));
   server.handle(lineChanged, ({ repo }, { push, signal }) => {
     void apm.watchLine(repo, push, signal).catch((e) => console.warn(`apm line ${repo}: ${(e as Error).message}`));
   });

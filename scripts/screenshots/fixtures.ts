@@ -80,8 +80,7 @@ function statsFixture() {
 // issues-slow (only the full issue list answers after LOGIN_DELAY_MS: Tasks shows the local issue preview first), issues-error (the issue list fails; the preview stays under the error and Retry),
 // repos (two repositories: the title is a picker; the engine feeds answer the same for both),
 // gh-several, gh-stale, gh-signedout, gh-missing (the GitHub group of Settings; use with --views settings),
-// repos also gives the second repository its own queue (the first answers late: isolation on a switch),
-// queue-held (the engine feeds never answer, the Merge queue still shows), queue-error (its first read fails; Retry recovers), queue-empty (no record: no section), queue-paused (a long pause reason and a held row), providers-none (no provider tile: the empty line),
+// queue-paused (the merge queue is paused with a long reason: its In flight rows say so), providers-none (no provider tile: the empty line),
 // supervisor-empty (a quiet day: the popup shows its empty line), supervisor-error (the first Supervisor today read fails; Retry recovers),
 // feeds-down (harness.tsx refuses every subscription: each view that waits on one shows its error with Retry).
 export const scenario = new URLSearchParams(globalThis.location?.search ?? "").get("scenario") ?? "";
@@ -215,7 +214,8 @@ if (scenario === "repos") {
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 const minute = 60_000;
 const entry = (pr: number, stage: string, why: string, over: object = {}) =>
-  ({ pr, issue: pr * 10, title: `Change ${pr}`, head: `${pr}a1b2c3d4e5f`, approvedHead: `${pr}a1b2c3d4e5f`, approvedBy: "maintainer", approvedVia: "maintainer", stage, why, clears: null, needsYou: false, attempts: null, until: null, ...over });
+  // The head is the fixture PR's head (pr() above), so the For you model matches a queued PR to its entry.
+  ({ pr, issue: pr * 10, title: `Change ${pr}`, head: `abc${pr}00`, approvedHead: `abc${pr}00`, approvedBy: "maintainer", approvedVia: "maintainer", stage, why, clears: null, needsYou: false, attempts: null, until: null, ...over });
 const mergeQueue = {
   v: 2, at: ago(5_000), snapshotAt: ago(40_000), paused: null,
   prs: [
@@ -354,7 +354,8 @@ const inboxAll = inboxSchema.parse(scenario === "quiet" || scenario.startsWith("
   noVerdict: [{ pr: 66, issue: 660, title: "Change 66", since: ago(10 * minute) }],
   // The base client still reads this field when the screenshot runner uses --ref.
   toApprove: [{ pr: 51, title: "Board: keep the card moved after Approve", head: "abc5100" }, { pr: 67, title: "Docs: clarify reviewer access", head: "abc6700" }],
-  mergeQueue,
+  // queue-paused: the queue is paused with a long reason, and its In flight rows say so.
+  mergeQueue: scenario === "queue-paused" ? { ...mergeQueue, paused: "main is red: the Release workflow failed on the last merge; fix main, then resume the queue" } : mergeQueue,
 });
 // The scenario "decision-card": one decision card with all four actions (Show actions, Details, Start discussion, Open chat) and no other card.
 const inbox = scenario === "decision-card"
@@ -592,13 +593,6 @@ const docText = (path: string) => [
   ]),
 ].join("\n");
 
-// The Merge queue's own local read (`apm.merge-queue.get`; a string name so a `--ref` run still builds against a base without it).
-// queue-held: the full panel never answers, the queue still shows. queue-error: the first read fails, Retry recovers.
-// queue-paused: the queue is paused with a long reason and one held row.
-const pausedQueue = { ...mergeQueue, paused: "main is red: the Release workflow failed on the last merge; fix main, then resume the queue", prs: [entry(67, "held", "a runtime hold on the PR or its issue", { position: 1, enqueuedAt: ago(4 * minute), clears: "the maintainer lifts the hold" })] };
-out["apm.merge-queue.get"] = { mergeQueue: scenario === "queue-empty" ? null : scenario === "queue-paused" ? pausedQueue : mergeQueue };
-let queueReads = 0;
-
 // Supervisor today (`apm.supervisor.summary`, a string name for the same reason). supervisor-empty: a quiet day with no defect (the
 // popup's empty line). supervisor-error: the first read fails, Retry recovers.
 const defect = (issue: number, title: string, hours: number) => ({ issue, title, at: ago(hours * 60 * minute) });
@@ -613,19 +607,12 @@ let supervisorReads = 0;
 
 export const fixtureFor = (method: string, input?: unknown): unknown => {
   if (method === "apm.supervisor.summary" && scenario === "supervisor-error" && supervisorReads++ === 0) throw new Error("apm-flow supervisor summary exited 1");
-  if (method === "apm.merge-queue.get" && scenario === "queue-error" && queueReads++ === 0) throw new Error("engine merge-queue exited 1");
-  // repos: each repository has its own queue, and the first one answers late, so a switch made before it answers must
-  // never show its rows under the second repository.
-  if (method === "apm.merge-queue.get" && scenario === "repos") {
-    if ((input as { repo?: string } | undefined)?.repo === REPO2) return { mergeQueue: { ...mergeQueue, prs: [entry(91, "next", "every gate passes; merges when its turn comes", { position: 1, enqueuedAt: ago(minute) })], holds: [], merged: [] } };
-    return new Promise((resolve) => setTimeout(() => resolve(out[method]), 1200));
-  }
   // Docs states: no checkout on this host, and a checkout with no tracked Markdown file.
   if (method === "apm.docs.list" && scenario === "docs-nocheckout") return { status: "no-checkout" };
   if (method === "apm.docs.list" && scenario === "docs-empty") return { status: "ok", files: [] };
   if (method === "apm.docs.read") { const path = String((input as { path?: string } | undefined)?.path ?? ""); return { path, text: docText(path) }; }
   // The on-demand Runs sections read one page at a time: attention from the live feed's waiting runs, history from
-  // the ended rows. The names stay strings (as `apm.merge-queue.get` above does): a --ref run bundles the base's
+  // the ended rows. The names stay strings (as `apm.supervisor.summary` above does): a --ref run bundles the base's
   // contracts, which may not export these RPCs yet.
   if (method === "apm.attention.page") {
     const live = (apmEvents["apm.runs"] as { runs: { run: string; state: string }[] } | undefined)?.runs ?? [];
@@ -658,7 +645,7 @@ export const fixtureFor = (method: string, input?: unknown): unknown => {
   return out[method];
 };
 // What a subscription pushes once on subscribing; undefined for the ones the screenshots leave quiet.
-export const eventFor = (name: string): unknown => (scenario === "queue-held" && ["apm.inbox", "apm.engine.status", "apm.runs", "apm.runtime", "apm.for-you"].includes(name) ? undefined : apmEvents[name]);
+export const eventFor = (name: string): unknown => apmEvents[name];
 
 // Calls that change what the board shows. A moved card stays in its new state and answering a decision drops it from the inbox,
 // so a frame sequence of the interaction shows the real result. Method names are strings, not imports, so --ref runs still build

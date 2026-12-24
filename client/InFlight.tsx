@@ -1,0 +1,136 @@
+// For you › In flight (docs/design.md 2.3): every PR that moves toward merge and does not need the maintainer, as one
+// group in the server's order (shared/for-you.mjs). A row is one line: the queue position on a `next` row, `#n title`,
+// the merge facts, and the stage chip. A press opens the live agent, else the review sheet, else the PR on GitHub.
+import { Icon } from "@getpaseo/plugin/client/ui";
+import { useEffect, useState } from "react";
+import { Animated, Text, View } from "react-native";
+import type { Pr } from "../shared/contracts";
+import { useLiveAgentId } from "./Agents";
+import { inFlightFacts, type InFlightItem, type InFlightStage } from "./in-flight";
+import { open as openUrl, Press, TABULAR, useUi } from "./kit";
+import { reduced, springTo, useAnimatedValue, useEnter } from "./motion";
+import { Group, Title } from "./panel-kit";
+import { edgeOn } from "./tint";
+import { radius, space, type } from "./tokens";
+import { useNow } from "./useNow";
+
+type Tone = "statusSuccess" | "statusWarning" | "statusDanger" | "foregroundMuted";
+// The chip of each stage: its word, a Lucide icon and a tone. The merge-queue stages keep the old Merge queue panel's
+// icons and tones. Work by an agent is muted, a hold or rework is warning, and a failure or block is danger.
+const IN_FLIGHT_STAGE: Record<InFlightStage, { word: string; icon: string; tone: Tone }> = {
+  merging: { word: "Merging", icon: "GitMerge", tone: "statusSuccess" },
+  syncing: { word: "Syncing", icon: "RefreshCw", tone: "statusSuccess" },
+  next: { word: "Next", icon: "ArrowRight", tone: "statusSuccess" },
+  "backing-off": { word: "Backing off", icon: "RotateCw", tone: "statusWarning" },
+  held: { word: "Held", icon: "CirclePause", tone: "statusWarning" },
+  approved: { word: "Approved", icon: "Check", tone: "statusSuccess" },
+  verifying: { word: "Verifying", icon: "ShieldEllipsis", tone: "foregroundMuted" },
+  "pending-ci": { word: "CI running", icon: "Hourglass", tone: "foregroundMuted" },
+  queued: { word: "Queued", icon: "Clock", tone: "foregroundMuted" },
+  reviewing: { word: "Reviewing", icon: "Eye", tone: "foregroundMuted" },
+  coding: { word: "Coding", icon: "Code", tone: "foregroundMuted" },
+  conflict: { word: "Conflict", icon: "TriangleAlert", tone: "statusWarning" },
+  "ci-failed": { word: "CI failed", icon: "CircleX", tone: "statusDanger" },
+  "verify-failed": { word: "Verify failed", icon: "ShieldX", tone: "statusDanger" },
+  "changes-requested": { word: "Changes requested", icon: "MessageSquare", tone: "statusWarning" },
+  designing: { word: "Designing", icon: "PenTool", tone: "foregroundMuted" },
+  blocked: { word: "Blocked", icon: "OctagonAlert", tone: "statusDanger" },
+};
+
+// The group: a heading with the count, and a chevron button on the right that folds the rows on `glide`; left out when empty.
+export function InFlight({ items, prOf, onOpenReview, openAgent }: {
+  items: InFlightItem[]; prOf(repo: string, n: number): Pr | undefined; onOpenReview(pr: Pr): void; openAgent?: (agentId: string) => void;
+}) {
+  const { c, reduceMotion } = useUi();
+  const [shown, setShown] = useState(true);
+  const enter = useEnter(shown, { reduceMotion });
+  const turn = useAnimatedValue(shown ? 1 : 0);
+  useEffect(() => {
+    if (reduced("translate", reduceMotion)) turn.setValue(shown ? 1 : 0);
+    else springTo(turn, shown ? 1 : 0, "snap");
+  }, [shown, reduceMotion, turn]);
+  const now = useNow(30_000);
+  if (!items.length) return null;
+  return (
+    <View style={{ gap: space[2], marginTop: space[3] }}>
+      {/* The title stays a heading outside the button, so a screen reader can jump to it; the chevron is the toggle. */}
+      <Title text="In flight" count={items.length} right={(
+        <Press accessibilityRole="button" aria-expanded={shown} accessibilityState={{ expanded: shown }} accessibilityLabel={shown ? "Collapse In flight" : "Expand In flight"}
+          onPress={() => setShown(!shown)} style={{ width: 44, height: 44, borderRadius: radius.control, alignItems: "center", justifyContent: "center" }}>
+          <Animated.View style={{ transform: [{ rotate: turn.interpolate({ inputRange: [0, 1], outputRange: ["-90deg", "0deg"] }) }] }}>
+            <Icon name="ChevronDown" size={16} color={c.foregroundMuted} />
+          </Animated.View>
+        </Press>
+      )} />
+      {enter.mounted ? (
+        <Animated.View style={enter.style}>
+          <Group>
+            {items.map((x, i) => (
+              <InFlightRowView key={`${x.repo.toLowerCase()}#${x.row.pr}`} item={x} first={i === 0} now={now} pr={prOf(x.repo, x.row.pr)} onOpenReview={onOpenReview} openAgent={openAgent} />
+            ))}
+          </Group>
+        </Animated.View>
+      ) : null}
+    </View>
+  );
+}
+
+// The press target: the agent that works on the PR now, else the review sheet, else GitHub when the list lacks the PR.
+function pressTarget(p: { repo: string; n: number; liveAgentId: string | null; openAgent?: (agentId: string) => void; pr: Pr | undefined; onOpenReview(pr: Pr): void }) {
+  const { liveAgentId, openAgent, pr } = p;
+  if (liveAgentId && openAgent) return { verb: "Open the agent on", go: () => openAgent(liveAgentId) };
+  if (pr) return { verb: "Open review of", go: () => p.onOpenReview(pr) };
+  return { verb: "Open on GitHub", go: () => openUrl(`https://github.com/${p.repo}/pull/${p.n}`) };
+}
+
+function InFlightRowView({ item, first, now, pr, onOpenReview, openAgent }: {
+  item: InFlightItem; first: boolean; now: number; pr: Pr | undefined; onOpenReview(pr: Pr): void; openAgent?: (agentId: string) => void;
+}) {
+  const { c } = useUi();
+  const { repo, row } = item;
+  const liveAgentId = useLiveAgentId({ repo, number: row.pr, issues: row.issues, agents: pr?.agents ?? [] });
+  const look = IN_FLIGHT_STAGE[row.stage];
+  const facts = inFlightFacts(row.stage, row.merge, now);
+  const position = row.stage === "next" ? row.merge?.position ?? null : null;
+  const title = row.title ?? pr?.title ?? "";
+  const target = pressTarget({ repo, n: row.pr, liveAgentId, openAgent, pr, onOpenReview });
+  const label = [`${target.verb} PR #${row.pr}${title ? ` ${title}` : ""}`, look.word, position ? `position ${position}` : null, ...facts].filter(Boolean).join(", ");
+  const small = { fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight } as const;
+  return (
+    <Press accessibilityRole="button" accessibilityLabel={label} onPress={target.go}
+      style={{ minHeight: 44, paddingHorizontal: space[4], paddingVertical: space[2], borderTopWidth: first ? 0 : 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: space[2] }}>
+      {position ? <Position n={position} /> : null}
+      <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: c.foreground }}>
+        <Text style={{ color: c.foregroundMuted, fontVariant: TABULAR }}>#{row.pr}</Text>{title ? ` ${title}` : ""}
+      </Text>
+      {facts.length ? <Text numberOfLines={1} style={{ ...small, flexShrink: 2, minWidth: 0, color: c.foregroundMuted, fontVariant: TABULAR }}>{facts.join(" · ")}</Text> : null}
+      <View style={{ flex: 1 }} />
+      <StageChip stage={row.stage} />
+    </Press>
+  );
+}
+
+// The stage chip: the stage word and icon in the stage tone on a thin outline.
+function StageChip({ stage }: { stage: InFlightStage }) {
+  const { c } = useUi();
+  const look = IN_FLIGHT_STAGE[stage];
+  const color = c[look.tone];
+  return (
+    <View style={{ flexShrink: 0, flexDirection: "row", alignItems: "center", gap: space[1], height: 24, paddingHorizontal: space[2], borderRadius: radius.control - space[1], borderWidth: 1, borderColor: color }}>
+      <Icon name={look.icon} size={12} color={color} />
+      <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, fontWeight: "600", color }}>{look.word}</Text>
+    </View>
+  );
+}
+
+// The queue position as a small outlined box with a bare tabular number, so it is not mistaken for the PR number.
+function Position({ n }: { n: number }) {
+  const { c } = useUi();
+  // The theme's border is near the card color in dark mode: move it until it reads at 3:1 on the row.
+  const edge = edgeOn(c.border, c.foregroundMuted, [c.surface1]);
+  return (
+    <View style={{ flexShrink: 0, minWidth: 24, alignItems: "center", paddingHorizontal: space[1], borderRadius: radius.control, borderWidth: 1, borderColor: edge }}>
+      <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, fontWeight: "600", color: c.foregroundMuted, fontVariant: TABULAR }}>{n}</Text>
+    </View>
+  );
+}

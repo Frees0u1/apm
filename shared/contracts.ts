@@ -6,7 +6,7 @@ import { AGENT_ROLES } from "./agents.ts";
 import { sameName } from "./helpers.mjs";
 import { WATCHED_EVENT_LIST } from "./webhook-events.mjs";
 import { isoTimeSchema, lineAtSchema, lineBriefSchema } from "./agents-line.ts";
-import { askDraftSchema, attentionPageSchema, configViewSchema, engineStatusSchema, forYouFeedSchema, handbackCheckResultSchema, inboxSchema, intakeDraftEditSchema,mergeQueueSchema, notifyLogSchema, runsFeedSchema, runsPageSchema, runtimeFeedSchema, sourceSchema } from "./panel.ts";
+import { askDraftSchema, attentionPageSchema, configViewSchema, engineStatusSchema, forYouFeedSchema, handbackCheckResultSchema, inboxSchema, intakeDraftEditSchema, notifyLogSchema, runsFeedSchema, runsPageSchema, runtimeFeedSchema, sourceSchema } from "./panel.ts";
 import { intakeSchema, labelSchema, MAX_IMAGES, requestIdPattern, requestImageSchema, requestRowSchema, typeDiscrepancySchema } from "./request.ts";
 
 export * from "./request.ts";
@@ -214,9 +214,6 @@ export const runsPage = defineRpc({ name: "apm.runs.page", input: repoIn.extend(
 // The attention rows of the live run set, newest first (`engine runs --rows --attention`): the runs `attentionRuns`
 // selects, as the board server reads them. `before` pages and restarts like `apm.runs.page`.
 export const attentionPage = defineRpc({ name: "apm.attention.page", input: repoIn.extend({ before: z.string().optional(), limit: z.number().int().positive().optional() }), output: attentionPageSchema });
-// The For you Merge Queue (docs/design.md section 9), read from the local record on its own: the panel's feed is not waited on.
-// `mergeQueue` is null when the repository has no record yet.
-export const mergeQueueGet = defineRpc({ name: "apm.merge-queue.get", input: repoIn, output: z.object({ mergeQueue: mergeQueueSchema.nullable() }) });
 // The Agents line (docs/design.md section 10): the live line now. The board has no replay, so the read takes no time.
 export const lineAt = defineRpc({ name: "apm.line.at", input: repoIn, output: lineAtSchema });
 // The line moved: the server sends one event when the activity projection changed (after a tick, or a rebuild). The tab
