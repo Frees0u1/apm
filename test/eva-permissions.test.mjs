@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { createBudget } from "../scripts/eva/budget.mjs";
-import { BLIND_SPOT, DETECTOR_ID, DIMENSIONS, measurePermissions, permissionsCollector, TOP_N } from "../scripts/eva/permissions.mjs";
+import { BLIND_SPOT, DETECTOR_ID, DETECTOR_VERSION, DIMENSIONS, measurePermissions, permissionsCollector, TOP_N } from "../scripts/eva/permissions.mjs";
 import { runCollectors } from "../scripts/eva/run.mjs";
 
 const SINCE = "2026-12-10T00:00:00.000Z";
@@ -272,6 +272,7 @@ test("collector runs under runCollectors and stops at the shared budget", async 
   });
   assert.equal(res.complete, true);
   assert.equal(res.collectors[0].id, DETECTOR_ID);
+  assert.equal(res.collectors[0].version, DETECTOR_VERSION);
   assert.equal(res.collectors[0].status, "ok");
   const report = JSON.parse(fs.readFileSync(path.join(dir, "store", "report.json"), "utf8"));
   assert.equal(report.collectors[0].result.measures.volume.numerator, 15);
