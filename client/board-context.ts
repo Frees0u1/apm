@@ -37,13 +37,13 @@ function useIssues() {
 }
 
 // The Tasks dispatch order for the Agents line: the issue to place map of the Ready and Backlog queue columns, read from the same
-// `["apm","issues",repo]` query Tasks uses (one cache, one RPC). Empty while the list loads or when it failed, so the planned lanes
-// then sort by issue number.
-export function useDispatchRank(repo: string): Map<number, number> {
+// `["apm","issues",repo]` query Tasks uses (one cache, one RPC). Undefined while the list has not answered (loading, or failed), so
+// the lanes then decide from their own marks and the planned lanes sort by issue number. A list with no Ready or Backlog issue gives an empty map.
+export function useDispatchRank(repo: string): Map<number, number> | undefined {
   const list = useRpc(boardIssues);
   const ms = useRefreshMs();
   const q = useQuery({ queryKey: ["apm", "issues", repo], queryFn: () => list({ repo }), refetchInterval: ms, staleTime: LIST_STALE_MS, gcTime: LIST_GC_MS, enabled: !!repo });
-  return useMemo(() => dispatchRank(q.data?.issues), [q.data]);
+  return useMemo(() => (q.data ? dispatchRank(q.data.issues) : undefined), [q.data]);
 }
 
 // The local preview of one repository's issues (the engine's snapshot, no config read), keyed by repository so a late

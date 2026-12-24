@@ -201,9 +201,11 @@ test("planned detection: a crate with the marks of a planned one but an issue ou
   const waiting = crate(2, "implement", 0);
   const g = laneGroups([stalled, waiting], new Map([[2, 0]]));
   assert.deepEqual([issues(g.planned), issues(g.progress)], [[2], [1]]);
-  // The issues list has not answered (empty rank): both are planned.
-  assert.deepEqual(issues(laneGroups([stalled, waiting], new Map()).planned), [1, 2]);
+  // The issues list has not answered (no rank): the marks decide, so both are planned.
   assert.deepEqual(issues(laneGroups([stalled, waiting]).planned), [1, 2]);
+  // The list answered with no Ready or Backlog issue (an empty rank): nothing waits for dispatch, so both stay in progress.
+  const none = laneGroups([stalled, waiting], new Map());
+  assert.deepEqual([issues(none.planned), issues(none.progress)], [[], [1, 2]]);
 });
 
 test("planned detection: a crate at Implement with an implement stamp, an implementer or a PR stays in progress", () => {

@@ -322,15 +322,15 @@ const step = (c: Crate) => {
 // A planned crate waits for dispatch: it stands at Implement and nothing has started there (no implement stamp, no implementer, no PR),
 // and its issue is in a queue column (it has a place in `rank`: Ready or Backlog). A crate whose first run ended with no stamp
 // (needs-user, failed, no report) has the same marks, but its issue is Working or Blocked, so it stays a progress lane. While
-// `rank` is empty (the issues list loads or failed), the marks alone decide.
+// `rank` is undefined (the issues list has not answered), the marks alone decide. An empty `rank` is an answer: no issue is queued.
 const isPlanned = (c: Crate, rank?: ReadonlyMap<number, number>) =>
-  c.station === "implement" && !c.prs.length && !c.agents.some((a) => a.role === "implementer") && !c.trail.some((t) => t.station === "implement") && (!rank?.size || rank.has(c.issue));
+  c.station === "implement" && !c.prs.length && !c.agents.some((a) => a.role === "implementer") && !c.trail.some((t) => t.station === "implement") && (!rank || rank.has(c.issue));
 
 // The lanes in three groups, left to right: `progress` (Implement and after: the furthest step first, the lower issue number
 // first among equals), `plan` (at Plan, by issue number) and `planned` (waiting for dispatch, in the Tasks dispatch order
 // `rank`: issue to place, then by issue number when the places are unknown). Needing you no longer sets the order (the hold tag and
 // the raised hand stay on the lane). Shipped crates have no lane.
-// The place of a planned crate while `rank` is empty: every crate has the same place, so the issue number orders them.
+// The place of a planned crate while `rank` is undefined: every crate has the same place, so the issue number orders them.
 const MAX_PLACE = Number.MAX_SAFE_INTEGER;
 type LaneGroups = { progress: Crate[]; plan: Crate[]; planned: Crate[] };
 export function laneGroups(crates: readonly Crate[], rank?: ReadonlyMap<number, number>): LaneGroups {
