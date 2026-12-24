@@ -140,7 +140,7 @@ A read that needs GitHub and fails because of the network or the sign-in is `ski
 
 ### Delivery snapshot
 
-`npm run eva:snapshot` reads the engine state directory and prints one JSON snapshot to stdout. The command is offline and read-only. It reads the run records, the decision records, the `merged` events, the `implementer.event` records and the allowlisted intervention events of one fixed UTC window. It makes no GitHub call. It never migrates or writes the state directory. Later Eva scripts read the snapshot and do not read the engine state.
+`npm run eva:snapshot` reads the engine state directory and prints one JSON snapshot to stdout. The command is offline and read-only. It reads the run records, the decision records, the `merged` events, the `implementer.event` records, the allowlisted intervention events and the broker permission events of one fixed UTC window. The permission events go to `permissionEvents`, without command text, file paths or free-text rules ([spec](../workflow/spec/report.md#delivery-snapshot)). It makes no GitHub call. It never migrates or writes the state directory. Later Eva scripts read the snapshot and do not read the engine state.
 
 ```sh
 npm run eva:snapshot -- --since 2026-12-01T00:00:00Z --until 2026-12-08T00:00:00Z > .apm/tmp/snapshot.json

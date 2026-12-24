@@ -1,5 +1,6 @@
 // Eva delivery snapshot: an offline, read-only, bounded read of the engine's run records, decision records,
-// `merged` events, `implementer.event` records and allowlisted intervention events for one fixed UTC window,
+// `merged` events, `implementer.event` records, allowlisted intervention events and privacy-safe broker permission
+// facts for one fixed UTC window,
 // written as one versioned JSON document (workflow/spec/report.md, "Delivery snapshot").
 // It imports no engine code: it never migrates, locks or writes the state directory.
 import crypto from "node:crypto";
@@ -42,6 +43,26 @@ export const INTERVENTION_EVENT_KINDS = [
   "run.retry",
 ];
 const INTERVENTION_EVENT_SET = new Set(INTERVENTION_EVENT_KINDS);
+export const PERMISSION_EVENT_KINDS = ["permission", "permission.answer", "permission.resolved", "permission.timeout"];
+const PERMISSION_EVENT_SET = new Set(PERMISSION_EVENT_KINDS);
+// A broker rule is kept only as `<class>:<id>`: the id is words joined by one space or one slash, so no word starts
+// with `/` or `~` and no `..` or `:/` appears. A configured rule with a glob (`command npm view *`) does not match.
+const RULE = /^(invariant|rule|manifest|policy|needs|kit):((?!.*\.\.)(?!.*:\/)[\w.:@-]+(?:[ /][\w.:@-]+)*)$/;
+const MAX_RULE_LENGTH = 120;
+// A rule from the maintainer's config is `rule:command <words>` or `rule:mcp <server>/<tool>` (workflow/lib/rules.mjs,
+// matches()). Its text can name hosts or paths, so it becomes the fixed `rule:configured`. A kit rule keeps its name.
+const CONFIGURED_RULE = /^rule:(?:command|mcp) /;
+// A deny shape (workflow/lib/denial-shape.mjs) is kept only when it follows the grammar of the normalizer: one
+// `mcp <server>/<tool>`, or at most 4 parts joined by ` && `. A part is `unrecognized command (<cap>)`,
+// `shell redirect`, or a program word and at most 2 lower-case subcommand or flag words (`git push --force`). A word
+// has no dot and no slash and starts with a letter after any dashes. The pattern is local: the snapshot imports no
+// engine module.
+const MCP_SHAPE = /^mcp [\w.-]{1,64}\/[\w.-]{1,64}$/;
+const SHAPE_FIXED = /^(?:unrecognized command \([a-z-]{1,24}\)|shell redirect)$/;
+const SHAPE_HEAD = /^[A-Za-z][\w-]{0,23}$/;
+const SHAPE_ARG = /^-{0,2}[a-z][a-z0-9-]{0,23}$/;
+const MAX_SHAPE_PARTS = 4;
+const MAX_SHAPE_LENGTH = 120;
 const RESOLUTION_EXACT = new Set(["broker", "paseo", "waiting", "vanished", "archived", "covered"]);
 const DECISION_STATUSES = new Set(["open", "answered", "applied", "dismissed", "superseded"]);
 
@@ -358,6 +379,76 @@ function projectEvent(rec, cov) {
   };
 }
 
+function safePart(p) {
+  if (SHAPE_FIXED.test(p)) return true;
+  const words = p.split(" ");
+  return words.length <= 3 && SHAPE_HEAD.test(words[0]) && words.slice(1).every((w) => SHAPE_ARG.test(w));
+}
+
+function safeShape(v) {
+  if (typeof v !== "string" || !v || v.length > MAX_SHAPE_LENGTH || v.includes("..")) return false;
+  if (MCP_SHAPE.test(v)) return true;
+  const parts = v.split(" && ");
+  return parts.length <= MAX_SHAPE_PARTS && parts.every(safePart);
+}
+
+// The rule of a permission event as { key, class }: one of the six classes, else "other" (counted as nulled).
+function ruleOf(v, cov) {
+  if (v == null) return { key: null, class: null };
+  if (typeof v === "string" && CONFIGURED_RULE.test(v)) return { key: "rule:configured", class: "rule" };
+  const m = typeof v === "string" && v.length <= MAX_RULE_LENGTH ? RULE.exec(v) : null;
+  if (m) return { key: v, class: m[1] };
+  cov.nulled++;
+  return { key: "other", class: "other" };
+}
+
+// A bounded field: kept when `ok(v)`, null when missing, and null plus a nulled count otherwise.
+const checked = (cov, v, ok) => {
+  if (v == null) return null;
+  if (ok(v)) return v;
+  cov.nulled++;
+  return null;
+};
+
+const isTier = (t) => Number.isSafeInteger(t) && t >= 0 && t <= 3;
+
+// A broker permission fact. It never reads `subject`: only a `permission` deny keeps its normalized `shape`, and only
+// when the shape matches the safe pattern and the event has a tier. Older engines wrote the raw command on deny events
+// and added `tier` only after they normalized the subject, so a deny event with no tier can hold a raw command.
+function projectPermissionEvent(rec, cov) {
+  const at = parseInstant(rec.at);
+  if (at == null || !PERMISSION_EVENT_SET.has(rec.kind)) return null;
+  const rule = ruleOf(rec.rule, cov);
+  const deny = rec.kind === "permission" && rec.decision === "deny";
+  let shape = null;
+  if (deny && rec.subject != null) {
+    if (isTier(rec.tier) && safeShape(rec.subject)) shape = rec.subject;
+    else cov.nulled++;
+  }
+  return {
+    atMs: at,
+    out: {
+      at: new Date(at).toISOString(),
+      kind: rec.kind,
+      run: field(cov, rec.run, ID),
+      role: field(cov, rec.role, ID),
+      provider: field(cov, rec.provider, MODEL),
+      issue: posInt(rec.issue),
+      request: field(cov, rec.request ?? rec.id, ID),
+      decision: field(cov, rec.decision, ID),
+      answer: field(cov, rec.answer, ID),
+      ruleKey: rule.key,
+      ruleClass: rule.class,
+      tier: checked(cov, rec.tier, isTier),
+      again: rec.again === true,
+      waitMs: checked(cov, rec.waitMs, (w) => Number.isSafeInteger(w) && w >= 0),
+      resolutionClass: classifyResolution(rec.resolution),
+      grant: (typeof rec.grant === "string" && rec.grant !== "") || (typeof rec.rule === "string" && /^grant:[\w.:-]+$/.test(rec.rule)),
+      shape,
+    },
+  };
+}
+
 function projectDecision(rec, win, cov) {
   const id = typeof rec.id === "string" && ID.test(rec.id) ? rec.id : null;
   const at = parseInstant(rec.at);
@@ -452,14 +543,36 @@ function readDecisions(dir, win, b, cov) {
     .map((p) => p.out);
 }
 
-function readEvents(dir, win, b, cov) {
+// Takes one record for a permission line, before the line goes to either array, and adds its projection to `permBy`.
+// False when the record limit is reached.
+function addPermission(ev, toEvents, { win, take, cov, permCov, permBy }) {
+  if (!take(permCov)) return false;
+  if (toEvents) cov.records++;
+  const p = projectPermissionEvent(ev, permCov);
+  if (!p) permCov.invalid++;
+  else if (p.atMs >= win.until) permCov.afterCutoff++;
+  else if (p.atMs >= win.since) {
+    const key = JSON.stringify(p.out);
+    permBy.set(key, { atMs: p.atMs, key, out: p.out });
+  }
+  return true;
+}
+
+// Sorts by `at`, then by the canonical JSON.
+const byAtKey = (x, y) => x.atMs - y.atMs || (x.key < y.key ? -1 : x.key > y.key ? 1 : 0);
+
+// A permission line goes to `permissionEvents` and, unless it is a routine broker approve or deny, to `events` too.
+// `cov` counts every other line, `permCov` every permission line; a permission line that also goes to `events` is
+// counted in `cov` as well, so the coverage of `events` stays as it was.
+function readEvents(dir, win, b, cov, permCov) {
   const root = path.join(dir, "events");
   const names = list(root);
   // The pre-day layout files are read in place, never migrated; dedupe covers a line that is in both layouts.
   const legacy = LEGACY_EVENTS.filter((n) => fs.existsSync(path.join(dir, n)));
   if (!names && !legacy.length) {
     cov.missing++;
-    return { merged: [], events: [], ciEvents: [], implementerEvents: [] };
+    permCov.missing++;
+    return { merged: [], events: [], ciEvents: [], implementerEvents: [], permissionEvents: [] };
   }
   const lookbackSince = win.since - (win.until - win.since);
   const lo = dayOf(lookbackSince);
@@ -473,9 +586,22 @@ function readEvents(dir, win, b, cov) {
   const byEvent = new Map();
   const ciBy = new Map();
   const impBy = new Map();
+  const permBy = new Map();
+  // When the record limit stops a file, the rest of the file is unread for both arrays: the other coverage counts it
+  // as truncated too.
+  const take = (c) => {
+    if (b.take(c)) return true;
+    (c === cov ? permCov : cov).truncated++;
+    return false;
+  };
   outer: for (const file of files) {
+    const cut = cov.truncated;
     const text = b.read(file, cov);
-    if (text == null) continue;
+    if (text == null) {
+      // A file the limits leave unread can hold permission lines too.
+      if (cov.truncated > cut) permCov.truncated++;
+      continue;
+    }
     for (const line of text.split("\n")) {
       if (!line.trim()) continue;
       let ev;
@@ -491,7 +617,7 @@ function readEvents(dir, win, b, cov) {
       }
       if (ev.kind === "merged") {
         // At the limit the rest of this file is left; each later file is counted as truncated by the budget.
-        if (!b.take(cov)) continue outer;
+        if (!take(cov)) continue outer;
         const p = projectMerged(ev, cov);
         if (!p) {
           cov.invalid++;
@@ -504,7 +630,7 @@ function readEvents(dir, win, b, cov) {
         if (p.atMs < win.since) continue;
         byMerged.set(`${p.out.pr}\0${p.out.sha}`, p);
       } else if (ev.kind === "implementer.event" && ev.event === "ci-fix") {
-        if (!b.take(cov)) continue outer;
+        if (!take(cov)) continue outer;
         const p = projectCiEvent(ev, cov);
         if (!p) {
           cov.invalid++;
@@ -519,7 +645,7 @@ function readEvents(dir, win, b, cov) {
         const old = ciBy.get(k);
         if (!old || p.atMs < old.atMs) ciBy.set(k, p);
       } else if (ev.kind === "implementer.event") {
-        if (!b.take(cov)) continue outer;
+        if (!take(cov)) continue outer;
         const p = projectImplementerEvent(ev, cov);
         if (!p) {
           cov.invalid++;
@@ -532,9 +658,11 @@ function readEvents(dir, win, b, cov) {
         if (p.atMs < lookbackSince) continue;
         impBy.set(`${p.out.issue}\0${p.out.event}\0${p.out.at}`, p);
       } else if (INTERVENTION_EVENT_SET.has(ev.kind)) {
-        // Routine broker auto-approve/deny permission events are skipped; keep pending asks and broker resolutions.
-        if (ev.kind === "permission" && ev.decision !== "pending" && ev.resolution !== "broker") continue;
-        if (!b.take(cov)) continue outer;
+        // Routine broker auto-approve/deny permission events stay out of `events`; keep pending asks and broker resolutions.
+        const toEvents = !(ev.kind === "permission" && ev.decision !== "pending" && ev.resolution !== "broker");
+        const took = PERMISSION_EVENT_SET.has(ev.kind) ? addPermission(ev, toEvents, { win, take, cov, permCov, permBy }) : take(cov);
+        if (!took) continue outer;
+        if (!toEvents) continue;
         const p = projectEvent(ev, cov);
         if (!p) {
           cov.invalid++;
@@ -553,9 +681,7 @@ function readEvents(dir, win, b, cov) {
   const merged = [...byMerged.values()]
     .sort((x, y) => x.atMs - y.atMs || x.out.pr - y.out.pr || String(x.out.sha).localeCompare(String(y.out.sha)))
     .map((p) => p.out);
-  const events = [...byEvent.values()]
-    .sort((x, y) => x.atMs - y.atMs || (x.key < y.key ? -1 : x.key > y.key ? 1 : 0))
-    .map((p) => p.out);
+  const events = [...byEvent.values()].sort(byAtKey).map((p) => p.out);
   const ciEvents = [...ciBy.values()]
     .sort(
       (x, y) =>
@@ -573,7 +699,8 @@ function readEvents(dir, win, b, cov) {
         (x.out.event < y.out.event ? -1 : x.out.event > y.out.event ? 1 : 0),
     )
     .map((p) => p.out);
-  return { merged, events, ciEvents, implementerEvents };
+  const permissionEvents = [...permBy.values()].sort(byAtKey).map((p) => p.out);
+  return { merged, events, ciEvents, implementerEvents, permissionEvents };
 }
 
 // Reads `dir` (the engine state directory) and returns the snapshot. `since` and `until` are ISO instants or ms; both
@@ -591,8 +718,9 @@ export function readSnapshot(dir, { since, until, limits = {}, repo = null, budg
   const runCov = newCoverage();
   const eventCov = newCoverage();
   const decCov = newCoverage();
+  const permCov = newCoverage();
   const runs = readRuns(dir, win, b, runCov);
-  const { merged, events, ciEvents, implementerEvents } = readEvents(dir, win, b, eventCov);
+  const { merged, events, ciEvents, implementerEvents, permissionEvents } = readEvents(dir, win, b, eventCov, permCov);
   const decisions = readDecisions(dir, win, b, decCov);
   const snapshot = {
     v: SNAPSHOT_VERSION,
@@ -606,17 +734,19 @@ export function readSnapshot(dir, { since, until, limits = {}, repo = null, budg
       runs: { recordVersion: 2 },
       events: { kinds: ["merged", "implementer.event", ...INTERVENTION_EVENT_KINDS] },
       decisions: { recordVersion: 1 },
+      permissionEvents: { kinds: PERMISSION_EVENT_KINDS },
     },
-    coverage: { runs: runCov, events: eventCov, decisions: decCov },
+    coverage: { runs: runCov, events: eventCov, decisions: decCov, permissionEvents: permCov },
     runs,
     merged,
     events,
     decisions,
     ciEvents,
     implementerEvents,
+    permissionEvents,
   };
   // The revision names the content: the same input always gives the same revision.
-  snapshot.revision = crypto.createHash("sha256").update(JSON.stringify([snapshot.window, runs, merged, events, decisions, ciEvents, implementerEvents])).digest("hex").slice(0, 16);
+  snapshot.revision = crypto.createHash("sha256").update(JSON.stringify([snapshot.window, runs, merged, events, decisions, ciEvents, implementerEvents, permissionEvents])).digest("hex").slice(0, 16);
   return snapshot;
 }
 
