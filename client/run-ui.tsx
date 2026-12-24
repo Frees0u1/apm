@@ -63,7 +63,7 @@ export function StatePill({ state, run }: { state: string; run?: RunRow | null }
   );
 }
 
-// The run's provider as the shared avatar (2.6), the robot in the run's role shade: no role badge (the row title has the
+// The run's provider as the shared avatar (2.6), the robot in the provider's color: no role badge (the row title has the
 // role), no outline of its own; the state pill names the state, the robot shows it with its lamp, its eyes and its bob.
 export function RunAvatar({ r }: { r: RunRow }) {
   return (
