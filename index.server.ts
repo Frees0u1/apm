@@ -453,22 +453,16 @@ export default function contribute(server: PluginServerContext) {
     return { prs: items, repos, errors, supervisors };
   });
   server.handle(boardPrPreview, ({ repo }) => board.prPreview(repo));
-  server.handle(approvePr, async ({ repo, number, headSha }) => {
-    await board.approvePr(repo, number, headSha);
+  // A PR act moves the PR in the For you model: its PR list is read again at once, not after PR_LIST_MS.
+  const prAct = async (repo: string, act: Promise<void>) => {
+    await act;
+    apm.prsChanged(repo);
     return { ok: true as const };
-  });
-  server.handle(requestChangesPr, async ({ repo, number, headSha, body }) => {
-    await board.requestChangesPr(repo, number, headSha, body);
-    return { ok: true as const };
-  });
-  server.handle(selfApprovePr, async ({ repo, number, headSha }) => {
-    await board.selfApprovePr(repo, number, headSha);
-    return { ok: true as const };
-  });
-  server.handle(acceptDesign, async ({ repo, number, headSha }) => {
-    await board.acceptDesign(repo, number, headSha);
-    return { ok: true as const };
-  });
+  };
+  server.handle(approvePr, ({ repo, number, headSha }) => prAct(repo, board.approvePr(repo, number, headSha)));
+  server.handle(requestChangesPr, ({ repo, number, headSha, body }) => prAct(repo, board.requestChangesPr(repo, number, headSha, body)));
+  server.handle(selfApprovePr, ({ repo, number, headSha }) => prAct(repo, board.selfApprovePr(repo, number, headSha)));
+  server.handle(acceptDesign, ({ repo, number, headSha }) => prAct(repo, board.acceptDesign(repo, number, headSha)));
   server.handle(prSummary, ({ repo, number }) => board.summarize(repo, number));
   server.handle(agentStats, (input, { paseo }) => stats.agentStats(paseo, input));
   server.handle(supervisorSummary, (input, { paseo }) => stats.supervisorSummary(paseo, input));
