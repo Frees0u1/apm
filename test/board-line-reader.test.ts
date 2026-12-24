@@ -9,7 +9,7 @@ import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { createHash } from "node:crypto";
 import { createApm, PUSH_MS, type ApmDeps } from "../server/apm.ts";
-import { createLineReader, fsLineDeps, parseProjection } from "../server/line.ts";
+import { createLineReader, fsLineDeps, parseProjection, type LineDeps } from "../server/line.ts";
 import { checkProjection, PROJECTION_VERSION, projectionSource } from "../shared/line-history.mjs";
 
 // The engine is plain JavaScript with no declarations: its modules come in as `any`.
@@ -45,10 +45,14 @@ function fixture(t: TestContext) {
   return { base, dir, state };
 }
 
-function reader(base: string, cli: (args: string[]) => unknown = () => { throw new Error("no CLI call expected"); }) {
+// The reader's dependencies over the real files, with the clock at `now` (by default two hours after T0, so the frames of
+// the base fixture are within the last day and read the hot file).
+const pinned = (cli: LineDeps["cli"], log: LineDeps["log"], base: string, now = min(120)): LineDeps => ({ ...fsLineDeps(cli, log, base), now: () => now });
+
+function reader(base: string, cli: (args: string[]) => unknown = () => { throw new Error("no CLI call expected"); }, now = min(120)) {
   const calls: string[][] = [];
   const logs: string[] = [];
-  const line = createLineReader(fsLineDeps(async (_repo, args) => { calls.push(args); return cli(args); }, (m) => logs.push(m), base));
+  const line = createLineReader(pinned(async (_repo, args) => { calls.push(args); return cli(args); }, (m) => logs.push(m), base, now));
   return { line, calls, logs };
 }
 
@@ -106,7 +110,7 @@ test("an unchanged projection is read and folded once for all line reads, a chan
   const { base, dir, state } = fixture(t);
   const file = path.join(dir, "line", "activity.json");
   const reads: string[] = [];
-  const real = fsLineDeps(async () => { throw new Error("no CLI call expected"); }, () => {}, base);
+  const real = pinned(async () => { throw new Error("no CLI call expected"); }, () => {}, base);
   const line = createLineReader({ ...real, read: (f) => { reads.push(f); return real.read(f); } });
   const source = readOnlyState(dir);
   await line.lineAt(REPO, iso(min(40)));
@@ -191,7 +195,7 @@ test("a state directory of a newer version, a v1 file with an unknown key, and a
   fs.writeFileSync(file, good);
   const calls: string[][] = [];
   const logs: string[] = [];
-  const base2 = fsLineDeps(async (_r, args) => { calls.push(args); return answer; }, (m) => logs.push(m), base);
+  const base2 = pinned(async (_r, args) => { calls.push(args); return answer; }, (m) => logs.push(m), base);
   const line = createLineReader({ ...base2, snapshot: () => { throw new Error("boom"); } });
   assert.deepEqual(await line.lineAt(REPO, iso(min(40))), answer);
   assert.match(logs.at(-1) ?? "", /folding line\/hot.json failed \(boom\)/);
@@ -283,7 +287,7 @@ test("the hot projection drops the old rows of a closed issue and keeps the last
 
 test("the live line from the hot projection equals the full fold at now for each crate it shows and for the stations, engine, repository lane and supervisor", async (t) => {
   const { base, dir } = hotFixture(t);
-  const { line, calls } = reader(base);
+  const { line, calls } = reader(base, undefined, NOW);
   const at = iso(NOW);
   const hot = jsonOf(await line.lineAt(REPO, at));
   const full = jsonOf(lineAt(readOnlyState(dir), at));
@@ -333,7 +337,7 @@ test("the live line reads only the hot file and keys the push on it; the full fi
   const fullFile = path.join(dir, "line", "activity.json");
   const hotFile = path.join(dir, "line", "hot.json");
   const reads: string[] = [];
-  const real = fsLineDeps(async () => { throw new Error("no CLI call expected"); }, () => {}, base);
+  const real = pinned(async () => { throw new Error("no CLI call expected"); }, () => {}, base, NOW);
   const line = createLineReader({ ...real, read: (f) => { reads.push(f); return real.read(f); } });
   assert.equal(line.servedIdentity(REPO), undefined);
   assert.equal(line.identityOf(REPO), real.identity(hotFile));
@@ -353,6 +357,29 @@ test("the live line reads only the hot file and keys the push on it; the full fi
   // A repository that leaves the settings drops both entries.
   line.forgetRepo(REPO);
   assert.equal(line.servedIdentity(REPO), undefined);
+});
+
+test("a replay frame from before the last day folds the full file and keeps the crate and shipment of a closed issue", async (t) => {
+  const { base, dir } = hotFixture(t);
+  const fullFile = path.join(dir, "line", "activity.json");
+  const hotFile = path.join(dir, "line", "hot.json");
+  const reads: string[] = [];
+  const real = pinned(async () => { throw new Error("no CLI call expected"); }, () => {}, base, NOW);
+  const line = createLineReader({ ...real, read: (f) => { reads.push(f); return real.read(f); } });
+  const source = readOnlyState(dir);
+  // Issue 7 closed on the first day, more than a day before NOW: the hot file has none of its rows.
+  const at = iso(min(80));
+  const frame = jsonOf(await line.lineAt(REPO, at));
+  assert.deepEqual(frame, jsonOf(lineAt(source, at)));
+  assert.deepEqual(frame.crates.find((c: { issue: number }) => c.issue === 7)?.station, "shipped");
+  assert.deepEqual(frame.shipItems.map((s: { pr: number }) => s.pr), [30]);
+  assert.deepEqual(reads.filter((f) => f === hotFile), [], "the frame does not parse the hot file");
+  assert.equal(reads.filter((f) => f === fullFile).length, 1);
+  assert.equal(line.servedIdentity(REPO), undefined, "a replay frame is not the live read the push compares with");
+  // A frame within the last day folds the hot file.
+  const recent = iso(NOW - DAY + 60_000);
+  assert.deepEqual(jsonOf(await line.lineAt(REPO, recent)).crates.map((c: { issue: number }) => c.issue), [8, 9, 11]);
+  assert.equal(reads.filter((f) => f === hotFile).length, 1);
 });
 
 // A watcher with a fake clock: the projection's identity is a variable.

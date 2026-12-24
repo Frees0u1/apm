@@ -83,7 +83,7 @@ function fakes(over: Partial<ApmDeps> = {}) {
     setTimer: (fn) => (timers.push(fn), timers.length),
     clearTimer: () => {},
     // No state directory: the line reader answers through the CLI (the fallback).
-    line: createLineReader({ stateDir: () => null, read: () => null, identity: () => null, snapshot: () => null, log: () => {}, cli: async (repo, args) => JSON.parse(await deps.cli((await deps.checkoutOf(repo))!, args)) }),
+    line: createLineReader({ stateDir: () => null, read: () => null, identity: () => null, snapshot: () => null, log: () => {}, cli: async (repo, args) => JSON.parse(await deps.cli((await deps.checkoutOf(repo))!, args)), now: () => Date.now() }),
     prs: async () => [],
     records: () => ({ bindings: new Map(), reviews: new Map() }),
     ...over,
@@ -2040,7 +2040,7 @@ test("apm server: a read still running when its repository is forgotten leaves n
 });
 
 test("apm server: forgetRepo also drops the line reader's entry of the repository (#1665)", async () => {
-  const line = createLineReader({ stateDir: () => null, read: () => null, identity: () => null, snapshot: () => null, log: () => {}, cli: async () => ({}) });
+  const line = createLineReader({ stateDir: () => null, read: () => null, identity: () => null, snapshot: () => null, log: () => {}, cli: async () => ({}), now: () => Date.parse("2026-12-10T00:00:00Z") });
   const f = fakes({ line });
   const apm = createApm(f.deps);
   // The served identity is the one of the live line's file (`lineAt`).

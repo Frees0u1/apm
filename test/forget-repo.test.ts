@@ -64,7 +64,7 @@ test("agents: forgetRepo drops the parsed files of the repository's state direct
 });
 
 test("line: forgetRepo drops the served entry of the repository only (AC-1)", async () => {
-  const reader = createLineReader({ stateDir: () => null, read: () => null, identity: () => null, snapshot: () => null, log: () => {}, cli: async () => ({}) });
+  const reader = createLineReader({ stateDir: () => null, read: () => null, identity: () => null, snapshot: () => null, log: () => {}, cli: async () => ({}), now: () => Date.parse("2026-12-10T00:00:00Z") });
   // The served identity is the one of the live line's file (`lineAt`).
   await reader.lineAt("acme/one", "2026-12-10T00:00:00Z");
   await reader.lineAt("acme/two", "2026-12-10T00:00:00Z");

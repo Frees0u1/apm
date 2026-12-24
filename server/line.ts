@@ -1,8 +1,8 @@
 // The Agents line's reads in the board server's own process (docs/design.md section 10.12.2). The engine writes two activity
 // projections at the end of each tick (workflow/lib/engine/state/activity.mjs): the full one (`line/activity.json`) and
-// the hot one (`line/hot.json`, the rows of the last day and of the open issues). The live line (`lineAt`) and the push
-// identity come from the hot file. The brief and the events come from the full file, which is parsed only when one of
-// them is read. This reader parses each file once per file identity and folds it with the same pure fold the CLI uses
+// the hot one (`line/hot.json`, the rows of the last day and of the open issues). The live line (`lineAt` within the last
+// day) and the push identity come from the hot file. The brief, the events and a replay frame from before the last day
+// come from the full file, which is parsed only when one of them is read. This reader parses each file once per file identity and folds it with the same pure fold the CLI uses
 // (shared/line-history.mjs), so a refresh starts no CLI process. It falls back to one `apm-flow engine line` call per read
 // when the file is missing, invalid or newer, when the state directory is of a newer layout than this build reads, or
 // when the fold throws on the file.
@@ -27,12 +27,16 @@ export type LineDeps = {
   // The snapshot of open issues and PRs (`snapshot.json`), or null.
   snapshot(repo: string): ReturnType<NonNullable<LineSource["snapshot"]>>;
   log(message: string): void;
+  // The time now (ms): a line time more than HOT_MS before it is a replay frame, read from the full file.
+  now(): number;
 };
 
 export type LineFilter = { since?: string; issue?: number; sinceMerge?: number };
 
 const FULL = "line/activity.json";
 const HOT = "line/hot.json";
+// The hot file holds every row of the last day (workflow/lib/engine/state/activity.mjs `hotBody`).
+const HOT_MS = 24 * 60 * 60 * 1000;
 const digest = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
 
 // The parsed projection, or why it is not usable: the check the CLI applies (shared/line-history.mjs `checkProjection`).
@@ -150,7 +154,10 @@ export function createLineReader(deps: LineDeps) {
     forgetRepo: (repo: string) => { entries.delete(keyOf(repo, HOT)); entries.delete(keyOf(repo, FULL)); },
     // The identity of the hot projection file the last live read served (undefined before the first one).
     servedIdentity: (repo: string) => entries.get(keyOf(repo, HOT))?.projection,
-    lineAt: (repo: string, at: string) => serve(repo, HOT, (s) => lineAt(s, at), ["engine", "line", "--at", at]),
+    // The live line and the frames of the last day fold the hot file. An older replay frame folds the full file, so it
+    // keeps the crates and shipments of the issues that closed before the last day. A time that does not parse goes to
+    // the hot file, whose fold refuses it as the caller's mistake.
+    lineAt: (repo: string, at: string) => serve(repo, Date.parse(at) < deps.now() - HOT_MS ? FULL : HOT, (s) => lineAt(s, at), ["engine", "line", "--at", at]),
     lineEvents: (repo: string, f: LineFilter) => serve(repo, FULL, (s) => lineEvents(s, { since: f.since ?? null, issue: f.issue ?? null, sinceMerge: f.sinceMerge ?? null }), [
       "engine", "line", "--events",
       ...(f.since ? ["--since", f.since] : []), ...(f.issue ? ["--issue", String(f.issue)] : []), ...(f.sinceMerge ? ["--since-merge", String(f.sinceMerge)] : []),
@@ -193,5 +200,6 @@ export function fsLineDeps(cli: LineDeps["cli"], log: LineDeps["log"], base = st
       }
     },
     log,
+    now: () => Date.now(),
   };
 }
