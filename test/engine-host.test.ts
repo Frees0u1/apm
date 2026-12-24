@@ -567,6 +567,13 @@ test("runCli does not retry a CLI path it was given, nor when the bundled copy i
   assert.equal(b.calls.length, 1);
 });
 
+test("runCli gives the first stderr line for a usage error (exit 2) and the last line for other exits", async () => {
+  const stderr = "apm-flow engine: unknown flag --note (try: apm-flow help)\nusage:\n  engine ack <key>... [--by <who>]  ack queued signals\n";
+  const run = (code: number) => runCli("/repo", ["engine", "permission"], { cli: "/given.mjs", exec: fakeExec([{ code, stderr, message: "failed" }]).exec });
+  await assert.rejects(run(2), { message: "apm-flow engine: unknown flag --note (try: apm-flow help)" });
+  await assert.rejects(run(1), { message: "  engine ack <key>... [--by <who>]  ack queued signals" });
+});
+
 test("runCli does not retry when APM_ENGINE_CLI forces the copy", async () => {
   const { calls, exec } = fakeExec([loadExit, "{}"]);
   await assert.rejects(runCli("/repo", ["engine", "broker"], { exec, bundled: async () => "/b.mjs", log: () => {}, env: { APM_ENGINE_CLI: "/wt/bin/apm-flow.mjs" }, locate: async () => "/wt/bin/apm-flow.mjs" }));

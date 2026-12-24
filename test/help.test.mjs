@@ -37,5 +37,6 @@ test("HELP lists codebuddy for permissions path and run", () => {
 test("HELP names the flags that FLAGS accepts but had no help", () => {
   assert.match(HELP, /supervisor mode [^\n]*--authorize/);
   assert.match(HELP, /\n {2}pause [^\n]*--auto-resume \| --no-auto-resume/);
+  assert.match(HELP, /\n {2}engine permission <run\|supervisor> <request> deny\|once\|always\|answer [^\n]*--note <text>[^\n]*--answers[^\n]*--draft[^\n]*--shown/);
   assert.match(HELP, /\n {2}decide <id> <option> [^\n]*--on <signal>\[:<n>\]/);
 });
