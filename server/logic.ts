@@ -426,11 +426,11 @@ export function hasCurrentPlan(issue: PlanIssue, config: Pick<Workflow, "maintai
   const newer = items.some((i) => i.at > item.at && (i.body || "").trim()
     && ((isMaintainer(i.login) && !agentText(i)) || (hasMarker(i.body, "stage-accepted") && trusted(i.login, i.bot))));
   if (newer) return false;
-  const split = (plan.size === sizeNames.at(-1)) || (typeof plan.size === "string" && sizeNames.at(-1)!.split(":").pop() === plan.size);
+  const planned = sizeNames.find((s) => s === plan.size || s.split(":").pop() === plan.size);
+  const split = planned === sizeNames.at(-1);
   const edited = !!issue.lastEditedAt && issue.lastEditedAt > item.at
     && (!issue.editor || isMaintainer(issue.editor) || (!split && trusted(issue.editor, !!issue.editorBot)));
   if (edited) return false;
-  const planned = sizeNames.find((s) => s === plan.size || s.split(":").pop() === plan.size);
   const labeled = labelNames(issue).find((n) => sizeNames.includes(n));
   return !labeled || labeled === planned;
 }
