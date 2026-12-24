@@ -80,7 +80,7 @@ const riderHeight = (robot: number) => Math.round(12 + 1.18 * robot);
 // tag, the `Merging` card, the Rework or `SKIP` pill). Every other cell group (a stamp block, with the Rework pill under it
 // at Merge) is lower.
 type Sizes = { crateH: number; riderH: number; ring: number; ringGap: number; under: number };
-export const bandHeight = (d: Sizes) => 2 * ROW_PAD + d.crateH + d.riderH + FLAG_GAP + Math.max(d.ring + d.ringGap + d.under, HOLD_H, CARD_H, SKIP_H);
+const bandHeight = (d: Sizes) => 2 * ROW_PAD + d.crateH + d.riderH + FLAG_GAP + Math.max(d.ring + d.ringGap + d.under, HOLD_H, CARD_H, SKIP_H);
 
 // `idleHead`: a lane in view has no agent (Crate.idle), so every lane's head grows by IDLE_HEAD.
 export function lineGeometry(compact: boolean, width: number, idleHead = false): Geometry {
@@ -192,14 +192,14 @@ export const bandTop = (g: Geometry, i: number) => g.headH + i * g.bandH;
 // `bandHeight` makes every row tall enough for its tallest group.
 export const rowGroupTop = (g: Geometry, i: number, h: number) => bandTop(g, i) + Math.round((g.bandH - h) / 2);
 // The tops of a stack of marks (`hs`, top to bottom, FLAG_GAP between two) centered in row `i`.
-export function cellStack(g: Geometry, i: number, hs: readonly number[]): number[] {
+function cellStack(g: Geometry, i: number, hs: readonly number[]): number[] {
   let y = rowGroupTop(g, i, hs.reduce((a, h) => a + h, 0) + FLAG_GAP * (hs.length - 1));
   return hs.map((h) => { const top = y; y += h + FLAG_GAP; return top; });
 }
 // The group a crate makes in its row: its robots (when it has any) stand directly above it.
 const crateGroupH = (g: Geometry, riders: boolean) => g.crateH + (riders ? g.riderH : 0);
 // Where a shipped crate's top stands: in the middle of the bin. A crate at a station takes its top from `laneTops`.
-export const shippedTop = (g: Geometry) => bandTop(g, STATIONS.length) + (g.binH - g.crateH) / 2;
+const shippedTop =(g: Geometry) => bandTop(g, STATIONS.length) + (g.binH - g.crateH) / 2;
 
 // Whether the Merging pill shows: only for a crate at Merge with an active merge attempt. A crate that only waits at Merge
 // shows none.
@@ -260,7 +260,7 @@ export type LaneDraw = {
   station: Station | "shipped"; stamps: readonly { station: Station; pr: boolean; visits: number }[]; skip: boolean; approval: { under: boolean } | null;
   hold: boolean; merging: boolean; rework: boolean; robots: number; more: boolean; visits: number; paused: boolean;
 };
-export type LaneTops = { crate: number; stamps: Partial<Record<Station, number>>; skip: number | null; approval: number | null; hold: number | null; card: number | null; rework: number | null };
+type LaneTops ={ crate: number; stamps: Partial<Record<Station, number>>; skip: number | null; approval: number | null; hold: number | null; card: number | null; rework: number | null };
 type OwnKey = "approval" | "hold" | "skip" | "rework" | "card";
 const rowOf = (s: Station) => STATIONS.indexOf(s);
 
