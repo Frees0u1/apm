@@ -5,7 +5,7 @@ import { AGENT_ROLES } from "./agents.ts";
 import { sameName } from "./helpers.mjs";
 import { WATCHED_EVENT_LIST } from "./webhook-events.mjs";
 import { isoTimeSchema, lineAtSchema, lineBriefSchema, lineEventsSchema } from "./agents-line.ts";
-import { askDraftSchema, attentionPageSchema, configViewSchema, engineStatusSchema, handbackCheckResultSchema, inboxSchema, intakeDraftEditSchema,mergeQueueSchema, notifyLogSchema, runsFeedSchema, runsPageSchema, runtimeFeedSchema, sourceSchema } from "./panel.ts";
+import { askDraftSchema, attentionPageSchema, configViewSchema, engineStatusSchema, forYouFeedSchema, handbackCheckResultSchema, inboxSchema, intakeDraftEditSchema,mergeQueueSchema, notifyLogSchema, runsFeedSchema, runsPageSchema, runtimeFeedSchema, sourceSchema } from "./panel.ts";
 import { intakeSchema, labelSchema, MAX_IMAGES, requestIdPattern, requestImageSchema, requestRowSchema, typeDiscrepancySchema } from "./request.ts";
 
 export * from "./request.ts";
@@ -186,6 +186,9 @@ export const engineStatus = defineSubscription({ name: "apm.engine.status", inpu
 export const inbox = defineSubscription({ name: "apm.inbox", input: repoIn, event: inboxSchema });
 export const runsFeed = defineSubscription({ name: "apm.runs", input: repoIn, event: runsFeedSchema });
 export const runtimeFeed = defineSubscription({ name: "apm.runtime", input: repoIn, event: runtimeFeedSchema });
+// The For you model (Needs you and In flight) of one repository: the PR list joined with the inbox and runs parts. An
+// engine change pushes it again from the kept PR list; only its timer and a board change read the PR list again.
+export const forYouFeed = defineSubscription({ name: "apm.for-you", input: repoIn, event: forYouFeedSchema });
 // The rich sidebar (docs/board.md "Sidebar"): the board repositories' panels, totalled. dayStart: the client's local midnight (epoch ms).
 export const sidebarSummarySchema = z.object({
   repos: z.number(),
@@ -446,6 +449,9 @@ export const prSchema = z.object({
   url: z.string(),
   author: z.string(),
   column: z.enum(PR_COLUMNS),
+  // Approved at the head commit: my Approve review on it, or my approve comment on my own PR. The column loses this fact
+  // when live engine work moves the PR, so the For you model (server/for-you.ts) places the PR from it.
+  approved: z.boolean().default(false),
   // A draft PR: under review it is a design review (Accept), while working it is still being designed.
   draft: z.boolean(),
   // My latest verdict on it is Changes requested.

@@ -66,7 +66,7 @@ Because the verifier does not write to GitHub, the workflow manages verdict labe
 
 `apm-flow pr-label` runs the same sync on every push/handover, clearing stale verdicts when the head moves. Only labels in group `verdict` are touched; closed PRs are left alone. `apm-flow verdict` with no PR argument re-syncs every open PR carrying a verdict label.
 
-The board trusts the verdict label on GitHub (`apm-flow verdict <pr>` repairs manual edits). When verdicts are enabled and a code PR in **To review** has no verdict label, the board warns ("No verifier verdict for this commit") and requires an explicit **Approve anyway** confirmation pinned to the head commit (including for `/approve` self-approval). PRs with `Verdict:Pass`, repositories with verdicts disabled, and draft design **Accept** actions use the standard confirmation.
+The board trusts the verdict label on GitHub (`apm-flow verdict <pr>` repairs manual edits). When verdicts are enabled and a code PR that is a PR item in **Needs you** (the For you model, [merge.md](merge.md#3b-the-for-you-model)) has no verdict label, the board warns ("No verifier verdict for this commit") and requires an explicit **Approve anyway** confirmation pinned to the head commit (including for `/approve` self-approval). PRs with `Verdict:Pass`, repositories with verdicts disabled, and draft design **Accept** actions use the standard confirmation.
 
 ## PR body tables
 

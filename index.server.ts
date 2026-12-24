@@ -8,7 +8,7 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
   aboutView, acceptDesign, agentStats, supervisorSummary,docsList, docsRead, apmSettings, apmView, approvePr, requestChangesPr, boardChanges, boardIssues, boardIssuePreview, boardPrs, boardPrPreview, checkCheckouts, checkRepos, ghAccounts, commentIssue, clearRequest, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
   reopenRequest, refreshRequests, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, reviseRequest, selfApprovePr, setRequestType, statsCheckouts, submitRequest, toggleManual, undoRequest, whoami,
-  sidebarSummary, configExplain, configGet, decideRpc, discussDecision, engineStatus, engineTickNow, grantRevoke, inbox, nonBlockingSet, notifyLog, overrideAdd, supervisorStart, supervisorBindClaim, supervisorMode, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
+  sidebarSummary, configExplain, configGet, decideRpc, discussDecision, engineStatus, engineTickNow, forYouFeed, grantRevoke, inbox, nonBlockingSet, notifyLog, overrideAdd, supervisorStart, supervisorBindClaim, supervisorMode, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
   profileUse, providerPause, runCancel, lineAt, lineBrief, lineChanged, lineEvents, mergeQueueGet, runGet, runHandoff, runRetry, runsFeed, runsPage, attentionPage, runtimeExtend, runtimeFeed, runtimeRelease, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume, webhookNewSecret, webhookStatus,
 } from "./shared/contracts";
 import * as board from "./server/board";
@@ -20,7 +20,7 @@ import { forgetRemoved } from "./server/forget-repo";
 import { loadImages, saveImages } from "./server/images";
 import { createIntake } from "./server/intake";
 import { createDiscussion } from "./server/discussion";
-import { boardStateFingerprint, forgetRepo as forgetAgents, repoAgents, repoSnapshot } from "./server/agents";
+import { boardStateFingerprint, engineRecordsOf, forgetRepo as forgetAgents, repoAgents, repoSnapshot } from "./server/agents";
 import { createBoardHooks } from "./server/board-hooks";
 import { ignore } from "./shared/ignore.mjs";
 import { remoteRepo } from "./server/logic";
@@ -242,7 +242,12 @@ export default function contribute(server: PluginServerContext) {
       },
       (m) => console.warn(m),
     )),
+    // The For you model's PR list: the board's own list read for that repository, and the engine records on this host.
+    prs: async (repo) => (await board.listPrs(false, repo)).items,
+    records: (repo) => engineRecordsOf(repo),
   });
+  // A board change (a webhook burst, a new board state after a tick) reads the For you PR list again.
+  watchers.add((e) => { if (e.repo) apm.prsChanged(e.repo); });
   const hooks = createBoardHooks({
     repos: async () => (await readSettings()).repos,
     supervisorOf: (repo) => repoAgents(repo).supervisor,
@@ -279,6 +284,9 @@ export default function contribute(server: PluginServerContext) {
   server.handle(inbox, watchPart("inbox"));
   server.handle(runsFeed, watchPart("runs"));
   server.handle(runtimeFeed, watchPart("runtime"));
+  server.handle(forYouFeed, ({ repo }, { push, signal }) => {
+    void apm.watchForYou(repo, push, signal).catch((e) => console.warn(`apm for-you ${repo}: ${(e as Error).message}`));
+  });
   server.handle(sidebarSummary, sidebarHandler(async () => (await readSettings()).repos, apm.watchSidebar));
   server.handle(configGet, ({ repo }) => apm.config(repo));
   server.handle(configExplain, ({ repo, key }) => apm.explain(repo, key));

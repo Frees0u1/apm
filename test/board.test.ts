@@ -423,18 +423,23 @@ test("Reviews placement: a failed read of a PR's comments leaves the card where 
   const ctx = { me: "me", mine: true, selfApprove: "/approve" };
   const p = (states: string[], isDraft = false, verdict: "pass" | "fail" | null = null) => ({ isDraft, headRefOid: "h1", reviews: [], states, verdict });
   // My own PR: the self-approve read fails, both for a PR in review and one labeled Working.
-  assert.equal(await placePr(p(["PendingReview"]), ctx, fail), "review");
-  assert.equal(await placePr(p(["Working"]), ctx, fail), "working");
-  assert.equal(await placePr(p(["Working"], false, "fail"), ctx, fail), "revise");
+  assert.deepEqual(await placePr(p(["PendingReview"]), ctx, fail), { column: "review", approved: false });
+  assert.equal((await placePr(p(["Working"]), ctx, fail)).column, "working");
+  assert.equal((await placePr(p(["Working"], false, "fail"), ctx, fail)).column, "revise");
   // The read still places the card when it succeeds.
   const at = (createdAt: string, body: string, login = "me") => ({ author: { login }, body, createdAt });
   const detail = (comments: ReturnType<typeof at>[]) => async () => ({ comments, commits: [{ oid: "h1", committedDate: "2026-12-04T10:00:00Z" }] });
-  assert.equal(await placePr(p(["PendingReview"]), ctx, detail([at("2026-12-04T11:00:00Z", "/approve")])), "merge");
-  assert.equal(await placePr(p(["PendingReview"], false, "fail"), ctx, detail([at("2026-12-04T11:00:00Z", "/approve")])), "revise");
+  assert.deepEqual(await placePr(p(["PendingReview"]), ctx, detail([at("2026-12-04T11:00:00Z", "/approve")])), { column: "merge", approved: true });
+  // A red verdict moves the card to Agents revising, and the approval stays a fact of its own.
+  assert.deepEqual(await placePr(p(["PendingReview"], false, "fail"), ctx, detail([at("2026-12-04T11:00:00Z", "/approve")])), { column: "revise", approved: true });
+  // My Approve review on the head commit is an approval; one on an older commit is not.
+  const reviewed = (oid: string) => ({ ...p(["PendingReview"]), reviews: [{ author: { login: "me" }, state: "APPROVED", commit: { oid } }] });
+  assert.equal((await placePr(reviewed("h1"), { ...ctx, mine: false }, fail)).approved, true);
+  assert.equal((await placePr(reviewed("h0"), { ...ctx, mine: false }, fail)).approved, false);
   // The verdict is the label: someone else's PR needs no read at all, nor does a draft.
   let reads = 0;
   const counted = async () => { reads++; return { comments: [], commits: [] }; };
-  assert.equal(await placePr(p(["Working"], false, "pass"), { ...ctx, mine: false }, counted), "review");
+  assert.equal((await placePr(p(["Working"], false, "pass"), { ...ctx, mine: false }, counted)).column, "review");
   await placePr(p(["Working"]), { ...ctx, mine: false }, counted);
   await placePr(p(["PendingDesign"], true), ctx, counted);
   await placePr(p(["PendingReview"]), { ...ctx, mine: false }, counted);
@@ -679,7 +684,7 @@ test("Tasks card primary button: state-to-button table, custom states, Blocked w
 test("Tasks card helpers: linkedPrForIssue, workingRunForIssue, and action row layout order", () => {
   const mkPr = (over: Partial<Pr>): Pr => ({
     repo: "acme/widgets", number: 10, title: "PR", url: "https://github.com/acme/widgets/pull/10", author: "bot",
-    column: "review", draft: false, changes: false, verdict: "pass", checks: "pass", state: "PendingReview",
+    column: "review", approved: false, draft: false, changes: false, verdict: "pass", checks: "pass", state: "PendingReview",
     blocked: false, headSha: "abc1234", updatedAt: "2026-12-06T12:00:00Z", mine: false, selfApprove: null,
     issues: [191], blocker: null, progress: null, agents: [], manual: false, conflicting: false, designSince: null, ...over,
   });

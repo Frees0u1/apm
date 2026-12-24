@@ -8,6 +8,7 @@ import { verifiedFor } from "./verdict.mjs";
 import { deferredIssues } from "./config/runtime.mjs";
 import { subscriptionOf, subscriptionText } from "./engine/subscription.mjs";
 import { placePrReview } from "../../shared/review-placement.mjs";
+import { classifyForYou } from "../../shared/for-you.mjs";
 import { labelNames } from "../../shared/queue-order.mjs";
 
 const byTime = (items) => [...items].sort((a, b) => a.at.localeCompare(b.at));
@@ -126,9 +127,24 @@ export function epicsOf(issues) {
   });
 }
 
-// The supervisor's summary: what needs whom. queue: the merge queue record (engine/merge-queue.mjs); with it, a PR is under
-// "Your review" only when its entry waits on the maintainer (approval, or an answer), not on the verifier, CI or the
-// implementer. A PR without a usable entry (none, another head, unknown) is judged by awaitsMaintainer.
+// The For you classifier's input for the scanned PRs (shared/for-you.mjs): the same placement facts the board passes.
+const forYouPrsOf = (prs) => prs.map((p) => ({
+  pr: p.number,
+  title: p.title ?? null,
+  headSha: p.headSha ?? null,
+  isDraft: Boolean(p.isDraft),
+  phase: p.phase ?? null,
+  checks: p.ci ?? "none",
+  conflicting: Boolean(p.conflicting),
+  verdict: p.verdict ?? "none",
+  approved: Boolean(p.approved),
+  issues: p.issue != null ? [p.issue] : [],
+}));
+
+// The supervisor's summary: what needs whom. "Your review" is the PR items of the For you model's Needs you
+// (classifyForYou, shared with the board's `apm.for-you`), for the scanned PRs with no signal that are not labeled
+// Working, in scan order. queue: the merge queue record (engine/merge-queue.mjs); runs, queued, bindings and reviews: the
+// engine's live work on the PRs. A merge hold of a PR that the scan left out (Manual, filtered) stays out.
 // decisions: the open decision cards (engine/decisions.mjs). An issue that waits on one is listed under it, not as a
 // revise signal, Blocked or Unanswered: the card is the question, and answering it moves the work on. Left out (the
 // engine's own signal scan), the output is what it was before.
@@ -137,47 +153,15 @@ export function summarize(s, { queue = null, runs = [], queued = [], bindings = 
   const pausedIssues = new Set([...paused, ...waits].map((p) => p.issue));
   const waiting = new Set(decisions.map((d) => d.ref?.issue).filter(Boolean));
   const cards = decisions.map((d) => ({ id: d.id, kind: d.kind, issue: d.ref?.issue ?? null, pr: d.ref?.pr ?? null, question: d.question, role: d.context?.role ?? null, maintainerOnly: Boolean(d.maintainerOnly) }));
-  const bindingByIssue = new Map(bindings.map((b) => [b.issue, b]));
-  const reviewFor = typeof reviews === "function" ? reviews
-    : reviews instanceof Map ? (pr) => reviews.get(pr) ?? null
-    : Array.isArray(reviews) ? (pr) => reviews.find((r) => r?.pr === pr) ?? null
-    : () => null;
-  const entries = new Map([...(queue?.prs || []), ...(queue?.holds || [])].map((e) => [e.pr, e]));
-  const yours = (p) => {
-    const engine = {
-      mergeQueue: queue,
-      runs,
-      queued,
-      binding: p.issue != null ? bindingByIssue.get(p.issue) ?? null : null,
-      review: reviewFor(p.number),
-      issues: p.issue != null ? [p.issue] : [],
-    };
-    const placed = placePrReview({
-      pr: p.number,
-      headSha: p.headSha ?? null,
-      isDraft: Boolean(p.isDraft),
-      phase: p.phase ?? null,
-      checks: p.ci ?? "none",
-      conflicting: Boolean(p.conflicting),
-      verdict: p.verdict ?? "none",
-      approved: Boolean(p.approved),
-      engine,
-    });
-    if (placed.readyForReview) return true;
-    // Preserve needsYou hold visibility in CLI summary when no active/queued rework is running.
-    const e = entries.get(p.number);
-    const headOk = !p.headSha || (Boolean(e?.head) && e.head === p.headSha);
-    // An outside-APM PR has no implementer to do the rework: its hold waits on the maintainer.
-    const activeRework = placed.column === "revise" && !placed.reason.startsWith("Held") && !e?.outside;
-    return Boolean(e && e.stage !== "unknown" && headOk && e.needsYou && placed.column !== "merge" && !activeRework);
-  };
+  const forYou = classifyForYou({ prs: forYouPrsOf(s.prs), mergeQueue: queue, runs, queued, bindings, reviews });
+  const yours = new Set(forYou.needsYou.items.filter((i) => i.category === "pr").map((i) => i.pr));
   const toAct = [
     ...s.prs.filter((p) => p.signal).map((p) => ({ kind: "pr", number: p.number, issue: p.issue, signal: p.signal.action, at: p.signal.at })),
     ...s.blocked.filter((b) => (b.signal || b.reply) && !waiting.has(b.number)).map((b) => ({ kind: "issue", number: b.number, issue: b.number, signal: b.signal?.action || "unblock", at: b.signal?.at || b.reply })),
   ];
   return {
     toAct,
-    awaitingReview: s.prs.filter((p) => !p.signal && !p.working && yours(p)).map((p) => ({ number: p.number, issue: p.issue, title: p.title, draft: p.isDraft })),
+    awaitingReview: s.prs.filter((p) => !p.signal && !p.working && yours.has(p.number)).map((p) => ({ number: p.number, issue: p.issue, title: p.title, draft: p.isDraft })),
     // Paused work is Blocked on GitHub, but it waits for a resume, not an answer: listed apart.
     // A split parent (task breakdown) waits on its children; a reply or signal on it still goes to toAct.
     blocked: s.blocked.filter((b) => !b.signal && !b.reply && !b.breakdown && !pausedIssues.has(b.number) && !waiting.has(b.number)).map((b) => ({ number: b.number, title: b.title, buried: b.buried })),

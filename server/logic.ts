@@ -145,6 +145,14 @@ export function enginePreparing(b: { turn?: { kind?: string } | null; inbox?: { 
 }
 export const columnWhileTurn = (column: Pr["column"], turnActive: boolean): Pr["column"] => (column === "review" && turnActive ? "revise" : column);
 
+// The PR is approved at its head: my Approve review on the head commit (or one without a commit field, older data), or
+// my approve comment on my own PR (selfOk).
+export function approvedAtHead(p: { reviews: Review[]; headRefOid?: string }, me: string, selfOk = false): boolean {
+  const mine = myVerdict(p.reviews, me);
+  const current = !p.headRefOid || mine?.commit === undefined || mine.commit?.oid === p.headRefOid;
+  return selfOk || (mine?.state === "APPROVED" && current);
+}
+
 export function prColumn(
   p: {
     number?: number;
@@ -163,8 +171,7 @@ export function prColumn(
 ): Pr["column"] {
   const states = p.states ?? [];
   const mine = myVerdict(p.reviews, me);
-  const current = !p.headRefOid || mine?.commit === undefined || mine.commit?.oid === p.headRefOid;
-  const approved = selfOk || (mine?.state === "APPROVED" && current);
+  const approved = approvedAtHead(p, me, selfOk);
   const unrevised = mine?.state === "CHANGES_REQUESTED" && (!p.headRefOid || !mine.commit || mine.commit.oid === p.headRefOid);
   const managed = p.managed ?? (states.length > 0 || Boolean(p.engine));
   return placePrReview({
@@ -269,9 +276,10 @@ export function selfApproved(
 type Comment = { author: { login: string } | null; body: string; createdAt: string };
 export type PrDetail = { comments: Comment[]; commits: { oid: string; committedDate: string }[] };
 
-// A PR's Reviews column (repoPrs). Comments and commits are read only where they can move the card: my own PRs,
-// placed by my self-approve comment. The verdict comes from the PR's labels, so it needs no read. A failed read
-// leaves the card where its labels and reviews put it, not the repository's board empty.
+// A PR's Reviews column (repoPrs) and whether it is approved at its head (Pr.approved, the For you placement input).
+// Comments and commits are read only where they can move the card: my own PRs, placed by my self-approve comment. The
+// verdict comes from the PR's labels, so it needs no read. A failed read leaves the card where its labels and reviews
+// put it, not the repository's board empty.
 export async function placePr(
   p: {
     number?: number;
@@ -289,14 +297,14 @@ export async function placePr(
   },
   { me, mine, selfApprove }: { me: string; mine: boolean; selfApprove: string | null },
   read: () => Promise<PrDetail>,
-): Promise<Pr["column"]> {
+): Promise<{ column: Pr["column"]; approved: boolean }> {
   let selfOk = false;
   if (mine && !!selfApprove && !p.isDraft) {
     const d = await read().catch((e) => { ignore("PR detail unreadable; the PR is not treated as self-approved", e); return null; });
     const head = d && (d.commits.find((c) => c.oid === p.headRefOid) ?? d.commits.at(-1));
     if (d && head) selfOk = selfApproved(d.comments, me, selfApprove, head.committedDate);
   }
-  return prColumn(p, me, selfOk, p.verdict);
+  return { column: prColumn(p, me, selfOk, p.verdict), approved: approvedAtHead(p, me, selfOk) };
 }
 
 // The newest phase marker on a PR says which phase it is in; the phase list and the reading of a comment's leading
