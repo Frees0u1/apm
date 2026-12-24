@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { compileCacheDir, GRACE_MS, makeRunDir, OWNER, OWNERLESS_GRACE_MS, recordRunChild, REPO_PATTERN, SYSTEM_PATTERN, sweepRunDirs } from "../scripts/test-tmp.mjs";
+import { compileCacheDir, GRACE_MS, makeRunDir, OWNER, OWNERLESS_GRACE_MS, REPO_PATTERN, SYSTEM_PATTERN, sweepRunDirs } from "../scripts/test-tmp.mjs";
 
 const NOW = 1_700_000_000_000;
 const base = () => fs.mkdtempSync(path.join(os.tmpdir(), "sweep-base-"));
@@ -22,14 +22,12 @@ const aged = (dir, ms) => fs.utimesSync(dir, new Date(NOW - ms), new Date(NOW - 
 const alive = (...pids) => (pid) => pids.includes(pid);
 const sweep = (b, live = alive(), extra = {}) => sweepRunDirs({ bases: bases(b), alive: live, now: NOW, ...extra });
 
-test("makeRunDir: makes an apm-test-XXXXXX folder with a whole owner record; recordRunChild adds the command", () => {
+test("makeRunDir: makes an apm-test-XXXXXX folder with a whole owner record", () => {
   const b = base();
   const dir = makeRunDir(b, "apm-test-", { pid: 11, now: () => NOW });
   assert.match(path.basename(dir), SYSTEM_PATTERN);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, OWNER), "utf8")), { pid: 11, child: null, startedAt: NOW });
   assert.deepEqual(fs.readdirSync(dir), [OWNER], "no temporary file is left");
-  recordRunChild(dir, 22);
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, OWNER), "utf8")), { pid: 11, child: 22, startedAt: NOW });
   assert.match(path.basename(makeRunDir(b, "test-")), REPO_PATTERN);
 });
 

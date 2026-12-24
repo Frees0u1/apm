@@ -3,9 +3,8 @@
 // implementer runs it in its worktree) and never touches the machine:
 //   - temporary files go to a fresh apm-test-XXXXXX in the system temporary folder, or to <repo>/.apm/tmp/test-XXXXXX
 //     when that folder cannot be used (TMPDIR, so every os.tmpdir() caller follows; .apm/ is git-ignored), made unique
-//     by mkdtemp so a leftover folder is never reused. A full `npm test` makes the folder in scripts/test-slot.mjs
-//     (APM_TEST_TMP): every file process shares it and the wrapper removes it. A direct run makes its own folder here, and
-//     removes it when the process exits or is interrupted (SIGINT, SIGTERM, SIGHUP). Each folder holds an owner record,
+//     by mkdtemp so a leftover folder is never reused. Each test file process makes its own folder here (a caller that sets
+//     APM_TEST_TMP shares one), and removes it when the process exits or is interrupted (SIGINT, SIGTERM, SIGHUP). Each folder holds an owner record,
 //     and a run first removes the folders of dead runs (scripts/test-tmp.mjs), so a run killed with SIGKILL leaves a
 //     folder only until the next run;
 //   - git reads an empty global config of its own and no system config, and commits with a fixed identity, so no test
@@ -15,6 +14,7 @@
 //     ~/.config/apm or ~/.local/state/apm. A test that sets either variable itself still wins;
 //   - npm (a test that packs the kit) keeps its cache and logs there too, not in ~/.npm, which a sandbox refuses.
 import fs from "node:fs";
+import nodeModule from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,7 +24,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 // Engine state must never land in the repository root (an empty state folder once made a test write there). Note which of
 // these files exist now; a new one at exit fails the run and is named. A developer's old leftover does not. Every test file's
 // process gets here (the runner does not load this file), so a leak fails the file that sees it at exit. It runs when
-// scripts/test-slot.mjs gave the run its folder too.
+// a caller gave the run its folder too.
 const LEAKS = ["engine.json", "engine.lease", "queue.json"];
 const before = new Set(LEAKS.filter((f) => fs.existsSync(path.join(root, f))));
 process.on("exit", () => {
@@ -34,14 +34,16 @@ process.on("exit", () => {
   process.exitCode = 1;
 });
 // A compile cache that stays between runs, for the processes this file starts (mostly `node bin/apm-flow.mjs`). It comes
-// from the real system temporary folder, before TMPDIR changes below. The wrapper sets it for the file processes too.
+// from the real system temporary folder, before TMPDIR changes below. The variable is read at start-up, so for this process
+// itself the cache is turned on here too: the test file and its imports load after this file.
 // No usable folder: no cache. A value that is already set wins.
 if (!process.env.NODE_COMPILE_CACHE) {
   const cache = compileCacheDir();
   if (cache) process.env.NODE_COMPILE_CACHE = cache;
 }
+if (process.env.NODE_COMPILE_CACHE) nodeModule.enableCompileCache?.(process.env.NODE_COMPILE_CACHE);
 if (!process.env.APM_TEST_TMP) {
-  // A direct `node --test` run (no wrapper): first remove the folders of dead runs, then make one with an owner record.
+  // No folder given by a caller: first remove the folders of dead runs, then make one with an owner record.
   // The system temporary folder first: a full run makes about 350 000 file events, and inside the repository each one
   // reaches every file watcher of the worktree (the Paseo workspace observer, an IDE) and fseventsd. A sandbox
   // that refuses that folder gets the folder in the repository, as before.
@@ -64,7 +66,7 @@ if (!process.env.APM_TEST_TMP) {
   };
   const dir = makeDir();
   process.env.APM_TEST_TMP = dir;
-  // The folder of a run made here goes when the process that made it ends. A folder from the wrapper is the wrapper's.
+  // The folder of a run made here goes when the process that made it ends. A folder from the caller is the caller's.
   const cleanup = () => fs.rmSync(dir, { recursive: true, force: true });
   process.on("exit", cleanup);
   // Node skips "exit" handlers when a signal kills the process: clean up, then die of the same signal.
@@ -74,7 +76,7 @@ if (!process.env.APM_TEST_TMP) {
       process.kill(process.pid, signal);
     });
 }
-// The run folder can be shared by every test file process of a run (scripts/test-slot.mjs), and files run in parallel. Each
+// The run folder can be shared by every test file process of a run (a caller that sets APM_TEST_TMP), and files run in parallel. Each
 // process works in a folder of its own inside it, so one file never sees the folders, config or state another file made
 // (a test that lists the siblings of its fixture folder would find them).
 const run = process.env.APM_TEST_TMP;
