@@ -50,6 +50,100 @@ test("quota rejection recognizes structured and explicit provider limits, but no
   assert.equal(quotaRejection("codex", "ECONNRESET", now, now), null);
 });
 
+test("quota rejection reads the reset of a Claude banner as a clock time in its zone (#1789)", () => {
+  const banner = (time, zone) => `You've hit your 5-hour limit · resets ${time} (${zone})`;
+  const resetsAt = (text, at) => quotaRejection("claude", text, Date.parse(at), Date.parse(at) + 9_000).resetsAt;
+  // 02:22:29Z is 10:22 in Singapore (UTC+8): 2:30pm is the same day, 06:30Z.
+  const live = quotaRejection("claude", banner("2:30pm", "Asia/Singapore"), Date.parse("2026-12-24T02:22:29Z"), Date.parse("2026-12-24T02:22:38Z"));
+  assert.equal(live.resetsAt, "2026-12-24T06:30:00.000Z");
+  assert.equal(live.retryAt, Date.parse("2026-12-24T06:30:00Z"));
+  // 23:00 in Singapore: 1:15am is after midnight, on the next day there.
+  assert.equal(resetsAt(banner("1:15am", "Asia/Singapore"), "2026-12-24T15:00:00Z"), "2026-12-24T17:15:00.000Z");
+  // 12am is midnight, 12pm is noon; a time without minutes counts as :00.
+  assert.equal(resetsAt(banner("12am", "Asia/Singapore"), "2026-12-24T15:00:00Z"), "2026-12-24T16:00:00.000Z");
+  assert.equal(resetsAt(banner("12pm", "Asia/Singapore"), "2026-12-24T02:00:00Z"), "2026-12-24T04:00:00.000Z");
+  // New York moves from EST (UTC-5) to EDT (UTC-4) at 2am on 2026-03-08: 3:30am that day is 07:30Z, not 08:30Z.
+  assert.equal(resetsAt(banner("3:30am", "America/New_York"), "2026-03-08T05:00:00Z"), "2026-03-08T07:30:00.000Z");
+  // And back to EST at 2am on 2026-11-01: 9am that day is 14:00Z.
+  assert.equal(resetsAt(banner("9am", "America/New_York"), "2026-11-01T04:30:00Z"), "2026-11-01T14:00:00.000Z");
+  // An unknown zone or a time that is not a clock time gives no reset: the run waits on the backoff.
+  const unknown = quotaRejection("claude", banner("2:30pm", "Mars/Olympus_Mons"), Date.parse("2026-12-24T02:22:29Z"), Date.parse("2026-12-24T02:22:29Z"));
+  assert.equal(unknown.resetsAt, null);
+  assert.equal(unknown.retryAt, Date.parse("2026-12-24T02:23:29Z"));
+  assert.equal(resetsAt(banner("13:30pm", "Asia/Singapore"), "2026-12-24T02:22:29Z"), null);
+  // The engine saw the banner late (15:00 in Singapore, the reset was 14:30): the nearest 2:30pm is past, so no reset and
+  // the backoff, not tomorrow's 2:30pm.
+  const late = quotaRejection("claude", banner("2:30pm", "Asia/Singapore"), Date.parse("2026-12-24T07:00:00Z"), Date.parse("2026-12-24T07:00:00Z"));
+  assert.equal(late.resetsAt, null);
+  assert.equal(late.retryAt, Date.parse("2026-12-24T07:01:00Z"));
+  // A weekly banner with a date is past the 24-hour cap and is not read as a clock time.
+  assert.equal(resetsAt("You've hit your weekly limit · resets Dec 27, 9am (Asia/Singapore)", "2026-12-24T02:22:29Z"), null);
+});
+
+test("a resumed quota probe drops its old backend error; the same error still shown with no turn id does not suspend it again (#1789)", async (t) => {
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
+  const old = "You've hit your usage limit";
+  const run = (await tick(engine)).started[0].run;
+  mem.fail(run, old);
+  await tick(engine);
+  assert.equal(runs.readRun(dir, run).state, "suspended");
+  assert.equal(runs.readRun(dir, run).delivery.backendError, old);
+
+  advance(61_000);
+  assert.deepEqual((await tick(engine)).resumed, [{ run, to: "running" }]);
+  const resumed = runs.readRun(dir, run);
+  assert.equal(resumed.quotaProbe, "claude");
+  assert.equal(resumed.delivery.backendError, undefined);
+  assert.equal(resumed.delivery.backendFailure, undefined);
+  assert.equal(resumed.delivery.staleError, old);
+
+  // The new turn ends with no error and no report. The backend still shows the old error, with no turn id (Paseo's
+  // fallback from the agent's lastError).
+  advance(1_000);
+  mem.finish(run, "Working on it", new Date(engine.now()).toISOString());
+  Object.assign(mem.byRun(run), { lastError: old, lastFailure: { error: old } });
+  const collected = (await tick(engine)).collected;
+  assert.deepEqual(collected, [{ run, to: "running", reask: 1 }]);
+  const asked = runs.readRun(dir, run);
+  assert.equal(asked.state, "running");
+  assert.equal(asked.delivery.backendError, null);
+  assert.equal(asked.quotaProbe, null);
+
+  // The same error with no turn id on an agent in error is a turn that failed again: it is captured and suspends the run.
+  advance(1_000);
+  mem.finish(run, "Still no report", new Date(engine.now()).toISOString());
+  mem.fail(run, old);
+  assert.deepEqual((await tick(engine)).collected, [{ run, to: "suspended", pool: "claude" }]);
+  assert.equal(runs.readRun(dir, run).delivery.backendError, old);
+});
+
+test("a continued run on an agent that still shows an old quota error is asked for its report, not suspended (#1789)", async (t) => {
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])], prs: [bare(55, 12)] });
+  const old = "You've hit your usage limit";
+  const build = engine.launcher.build;
+  engine.launcher.build = (...args) => ({ ...build(...args), worktreeKey: "issue-12" });
+  enqueueJobs(dir, [{ role: "implementer", issue: 12, phase: "implement" }], engine.now());
+  const first = (await tick(engine)).started[0].run;
+  mem.finish(first, report({ role: "implementer", run: first, issue: 12, pr: 55, status: "design-review", next: "maintainer" }), new Date(engine.now()).toISOString());
+  // Paseo still shows an old quota banner as the agent's error, with no turn id.
+  const agent = () => Object.assign(mem.byRun(first), { lastError: old, lastFailure: { error: old } });
+  agent();
+  await tick(engine);
+
+  // The next turn of the issue continues on the same agent: the error from before the dispatch is stale.
+  enqueueJobs(dir, [{ role: "implementer", issue: 12, pr: 55, phase: "revise" }], engine.now());
+  const next = (await tick(engine)).started[0].run;
+  assert.notEqual(next, first);
+  assert.equal(runs.readRun(dir, next).state, "running");
+  assert.equal(runs.readRun(dir, next).delivery.staleError, old);
+
+  // Its turn ends with no error and no report, and the agent still shows the old error.
+  advance(1_000);
+  mem.finish(first, "Working on it", new Date(engine.now()).toISOString());
+  agent();
+  assert.deepEqual((await tick(engine)).collected, [{ run: next, to: "running", reask: 1 }]);
+});
+
 test("quota: a fresh usage report clears a quota rejection early, before its retry time", async (t) => {
   const { normalizeUsage, writeUsage } = await import("../workflow/lib/engine/quota.mjs");
   const { recordQuotaRejection, recoveryProviderStatus } = await import("../workflow/lib/engine/recovery.mjs");
@@ -497,6 +591,8 @@ test("a quota rejection while sending a reused continuation suspends and auto-re
   const originalAgent = runs.readRun(dir, first).backend.agentId;
   mem.finish(first, report({ role: "implementer", run: first, issue: 12, pr: 55, status: "design-review", next: "maintainer" }), new Date(engine.now()).toISOString());
   await tick(engine);
+  // The agent still shows an old error from before the next turn.
+  Object.assign(mem.byRun(first), { lastError: "old banner", lastFailure: { error: "old banner" } });
   enqueueJobs(dir, [{ role: "implementer", issue: 12, pr: 55, phase: "revise" }], engine.now());
   const send = mem.send;
   const refused = [];
@@ -515,6 +611,8 @@ test("a quota rejection while sending a reused continuation suspends and auto-re
   assert.deepEqual((await tick(engine)).resumed, [{ run: resumed.run, to: "running" }]);
   assert.equal(runs.readRun(dir, resumed.run).backend.agentId, originalAgent);
   assert.equal(mem.agents.size, 1);
+  // The error from before the first dispatch stays stale after the resume.
+  assert.equal(runs.readRun(dir, resumed.run).delivery.staleError, "old banner");
   // The session's first prompt carries the full schema; the continued turn (dispatchContinuation) and its quota resume
   // (sendResume) carry only the envelope line, the outbox rule and a pointer to the spec.
   const schema = JSON.stringify(reportSchema());
