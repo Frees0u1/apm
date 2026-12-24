@@ -593,6 +593,36 @@ test("verifier timeout: a verifier past verifier.timeoutMinutes is archived and 
   assert.equal((await verifierTimeouts(s.engine, [runs.readRun(s.dir, v2.run)])).length, 1);
 });
 
+test("verifier timeout: time in waiting does not count, and the run continues after the answer", async (t) => {
+  const s = setup(t);
+  s.engine.config = { ...config, verifier: { timeoutMinutes: 5 } };
+  const r = await verifierRun(s);
+  s.advance(3 * 60_000);
+  runs.transition(s.dir, r.run, "waiting", { waitReason: "permission" }, s.engine.now());
+  s.advance(30 * 60_000);
+  assert.deepEqual(await verifierTimeouts(s.engine, runs.listRuns(s.dir)), [], "a waiting verifier is never timed out");
+  runs.transition(s.dir, r.run, "running", {}, s.engine.now());
+  assert.equal(runs.readRun(s.dir, r.run).waitedMs, 30 * 60_000);
+  s.advance(60_000);
+  assert.deepEqual(await verifierTimeouts(s.engine, runs.listRuns(s.dir)), [], "4 min of work: the wait is subtracted");
+  s.advance(60_000);
+  assert.equal((await verifierTimeouts(s.engine, runs.listRuns(s.dir))).length, 1, "5 min of work: lost");
+});
+
+test("a run that ends closes its open asks and logs permission.resolved", async (t) => {
+  const s = setup(t);
+  const r = await verifierRun(s);
+  runs.updateRun(s.dir, r.run, { permissions: { "perm-1": "pending", "perm-2": "allow" }, asks: { "perm-1": { at: new Date(s.engine.now()).toISOString(), subject: "x" } }, userWaitSuspended: { at: "t" } }, s.engine.now());
+  s.advance(1000);
+  runs.transition(s.dir, r.run, "lost", { note: "timed out" }, s.engine.now());
+  const got = runs.readRun(s.dir, r.run);
+  assert.deepEqual(got.permissions, { "perm-2": "allow" });
+  assert.deepEqual(got.asks, {});
+  assert.equal(got.userWaitSuspended, undefined);
+  const ev = filesState(s.dir).events.read({ kind: "permission.resolved" });
+  assert.deepEqual(ev.map((e) => [e.request, e.resolution, e.waitMs, e.subject]), [["perm-1", "run-lost", 1000, "x"]]);
+});
+
 test("PendingReview rule: a PR without a verdict for its head or a live verifier gets one queued, subject to admit", async (t) => {
   const s = setup(t, { prs: [openPr()], issues: [] });
   s.engine.launcher = null;

@@ -117,8 +117,10 @@ export function transition(st, run, to, patch = {}, now = Date.now()) {
   const state = stateOf(st);
   return state.runLock(run, () => {
     let cur = null;
+    let closed = [];
     const next = state.runs.update(run, (r) => {
       cur = r;
+      closed = [];
       if (r.state !== to && !canTransition(r.state, to)) throw Object.assign(new Error(`run ${run}: ${r.state} -> ${to} is not allowed`), { code: "BAD_TRANSITION" });
       const out = { ...r, ...patch, times: { ...r.times, ...(patch.times || {}) } };
       out.state = to;
@@ -127,11 +129,39 @@ export function transition(st, run, to, patch = {}, now = Date.now()) {
       const at = new Date(now).toISOString();
       if (r.state !== to && TIME_OF[to] && !out.times[TIME_OF[to]]) out.times[TIME_OF[to]] = at;
       out.times.updated = at;
+      trackWait(r, out, now);
+      closed = isTerminal(out) ? closeAsks(r, out, now) : [];
       return out;
     });
     if (cur.state !== to) state.events.append({ kind: "run", run, from: cur.state, to, role: cur.role, ref: cur.ref, ...(patch.note ? { note: patch.note } : {}) }, now);
+    for (const c of closed) state.events.append({ kind: "permission.resolved", run, request: c.request, subject: c.subject, waitMs: c.waitMs, resolution: `run-${to}` }, now);
     return next;
   });
+}
+
+// Time spent in `waiting` is not work time: `times.waiting` marks the start of a wait and `waitedMs` adds up the waits
+// that ended. The verifier timeout subtracts waitedMs (verifierTimeouts).
+function trackWait(r, out, now) {
+  if (r.state !== out.state && out.state === "waiting") out.times.waiting = out.times.updated;
+  if (r.state === "waiting" && out.state !== "waiting") {
+    const since = Date.parse(r.times?.waiting);
+    if (Number.isFinite(since)) out.waitedMs = (r.waitedMs ?? 0) + Math.max(0, now - since);
+    out.times.waiting = null;
+  }
+}
+
+// A run that ends closes its open asks (pending and queued): nobody can answer them any more. Edits `out` and returns the
+// closed requests, for the permission.resolved events.
+function closeAsks(r, out, now) {
+  const open = (v) => v === "pending" || v === "queued";
+  const closed = Object.entries(r.permissions || {}).filter(([, v]) => open(v)).map(([id]) => {
+    const askedAt = Date.parse(r.asks?.[id]?.at);
+    return { request: id, subject: r.asks?.[id]?.subject ?? null, waitMs: Number.isFinite(askedAt) ? Math.max(0, now - askedAt) : null };
+  });
+  if (r.permissions) out.permissions = Object.fromEntries(Object.entries(r.permissions).filter(([, v]) => !open(v)));
+  if (r.asks) out.asks = Object.fromEntries(Object.entries(r.asks).filter(([id]) => !closed.some((c) => c.request === id)));
+  delete out.userWaitSuspended;
+  return closed;
 }
 
 // Changes fields without a state change (e.g. the backend handle once known). Logged as kind "run.update".
