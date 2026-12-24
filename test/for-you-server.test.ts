@@ -28,8 +28,8 @@ const ask = (id: string): Decision => ({
 });
 
 // Fakes: the engine parts, the PR list and the clock are mutable; `prsCalls` counts the PR list reads, `timers` holds
-// the read timers (a heartbeat timer is never armed: test/board-heartbeat.test.ts covers it). A PR list read takes the list (or the error) when it starts, like a read of the snapshot of that time,
-// and waits for `hold` before it answers.
+// the read timers (a heartbeat timer is never armed: test/board-heartbeat.test.ts covers it). A PR list read takes the
+// list (or the error) when it starts, like a read of the snapshot of that time, and waits for `hold` before it answers.
 function fakes(over: Partial<ApmDeps> = {}) {
   const state = { decisions: [] as Decision[], runs: [] as RunRow[], prs: [pr()] as Pr[], prsError: null as string | null, clock: Date.parse(AT), hold: null as Promise<void> | null };
   let prsCalls = 0;
