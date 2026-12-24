@@ -4,6 +4,7 @@ import { useMemo, useRef, useState } from "react";
 import { Text, View } from "react-native";
 import { ago, attentionLabelCount, capacityOverride, cellPlan, endedRuns, formatNonBlockingWait, needsAttention, refText, RUN_FILTERS, runCaption, runPill, runSlots, runsEmpty, slotRuns, slotWhere, startedByText, userWaitSuspendedRuns, type EngineStatus, type FeedGateState, type RoleSlots, type RunFilter, type RunRow } from "../shared/contracts";
 import { FeedGate } from "./FeedGate";
+import { noPanelText } from "./feed-gate";
 import { Group, Row, Title } from "./panel-kit";
 import { RunAvatar, RunPresence, StatePill, runAge } from "./run-ui";
 import { AnchoredMenu, Btn, InlineError, Press, Segmented, Sheet, Skeleton, TABULAR, useUi } from "./kit";
@@ -39,6 +40,9 @@ export function RunSlotsPanel(p: Props) {
   const slots = useMemo(() => (p.data && p.status?.panel ? runSlots(p.status.panel.capacity, p.data) : null), [p.data, p.status?.panel]);
   // The card follows its run's newest row, and shows no more when the feed no longer lists the run.
   const live = shown ? p.data?.find((r) => r.run === shown.run.run) ?? null : null;
+  // A status with no panel never fills the cells: say why, and no skeleton.
+  const noPanel = noPanelText(p.status);
+  if (noPanel) return <View style={{ gap: space[2] }}><Title text="Runs" /><InlineError text={`Couldn't show the runs: ${noPanel}`} /></View>;
   if (!p.data || !slots || !p.status?.panel) return <View style={{ gap: space[2] }}><Title text="Runs" /><FeedGate gate={p.gate} what="the runs" skeleton={<Skeleton h={132} r={radius.panel} />} /></View>;
   const holding = slotRuns(slots);
   // Before the attention rows arrive, when their read fails, and while rows past the one page stay unread, the live

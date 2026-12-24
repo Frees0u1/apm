@@ -3,7 +3,7 @@
 // resubscribe driver with a fake subscribe and a fake clock.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { feedGate, mergeGates, STALLED_TEXT } from "../client/feed-gate.ts";
+import { feedGate, mergeGates, noPanelText, STALLED_TEXT } from "../client/feed-gate.ts";
 import { createBoardSubscriptionDriver, STALL_MS, type DriverClock, type DriverObserver } from "../client/feed-watch.ts";
 import type { FeedGateState } from "../shared/cards.ts";
 
@@ -84,6 +84,19 @@ test("an error or a close with no data is failed; existing data wins over both",
   assert.deepEqual(feedGate({ status: "closed", error: null, stalled: false }, false), { state: "failed", error: "The connection closed" });
   assert.deepEqual(feedGate({ status: "error", error: new Error("x"), stalled: true }, true), { state: "data", error: null });
   assert.deepEqual(feedGate({ status: "connecting", error: null, stalled: true }, true), { state: "data", error: null });
+});
+
+test("a transport error shows only its reason, as msg() did before the gate (reviewer finding 1)", () => {
+  const wrapped = new Error("Request failed: the board server did not answer requestType=apm.inbox code=500");
+  assert.deepEqual(feedGate({ status: "error", error: wrapped, stalled: false }, false), { state: "failed", error: "the board server did not answer" });
+  assert.deepEqual(feedGate({ status: "error", error: new Error(""), stalled: false }, false), { state: "failed", error: "The connection closed" });
+});
+
+test("a status with no panel says why in place of the Runs skeleton (reviewer finding 2)", () => {
+  assert.equal(noPanelText(null), null, "no status yet: the feed gate decides");
+  assert.equal(noPanelText({ repo: "o/r", panel: {} as never, error: null }), null, "a panel: the cells render");
+  assert.equal(noPanelText({ repo: "o/r", panel: null, error: "Request failed: apm-flow exited 1 requestType=x" }), "apm-flow exited 1");
+  assert.equal(noPanelText({ repo: "o/r", panel: null, error: null }), "This host has no checkout of o/r");
 });
 
 test("mergeGates: failed wins, then loading; its Retry retries every feed without data", () => {

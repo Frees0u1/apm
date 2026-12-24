@@ -96,7 +96,7 @@ The views and their feeds:
 | Sidebar | `apm.sidebar` |
 | Requests list | `apm.requests` |
 
-Tasks shows one error row with **Retry** above the columns, and the board stays usable. The Agents line shows `Live updates stopped` with **Retry** and keeps the line on screen. The rich sidebar shows **Unavailable** and a **Retry** row.
+Tasks shows one error row with **Retry** above the columns, and the board stays usable. The Agents line shows `Live updates stopped` with **Retry** and keeps the line on screen. The rich sidebar shows **Unavailable** and a **Retry** row. Runs needs the engine panel in the status event. When the panel read failed, or this host has no checkout of the repository, Runs shows `Couldn't show the runs:` and the reason, with no skeleton. An error text shows only the reason, without the transport wrapper (`Request failed: … requestType=…`).
 
 The toolbar shows the **Outbox** for that repository. It has no status for live updates, quota or the engine; the engine state is in the APM panel, and what waits on you is in the For you badge. Press **Outbox** (an icon on a phone) to open a sheet with the messages the supervisor sent you with `apm-flow supervisor say`, newest first. Each message shows its age, who sent it and its **Now**, **Stuck** and **Needs you** parts in full. The engine keeps the newest 50. With no message the sheet says `No messages from the supervisor`. The outbox has no unread count, and a message opens nothing.
 
