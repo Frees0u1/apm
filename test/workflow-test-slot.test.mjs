@@ -9,6 +9,7 @@ import { EXAMPLE_PATH } from "../workflow/lib/config.mjs";
 import { stateDirOf } from "../workflow/lib/config/paths.mjs";
 import { writeRepoBase } from "../workflow/lib/config/repo-base.mjs";
 import { validateValue } from "../shared/config-schema.mjs";
+import { MANIFEST } from "../workflow/lib/manifest.mjs";
 import {
   acquireSlot, commandArgv, CORES_PER_RUN, isAlive, recordChild, releaseSlot, runTest, SKIP_LINE, slotCount, waitReporter,
 } from "../workflow/lib/test-slot.mjs";
@@ -334,6 +335,11 @@ test("runTest: a slot folder that cannot be made gives one warning line and the 
   assert.equal(r.stderr.trim().split("\n").length, 1, r.stderr);
   assert.match(r.stderr, /^test-slot: .* cannot be used \(.*\); running without a slot\n$/);
   assert.equal(events(t.log).length, 2);
+});
+
+test("manifest: apm-flow test needs the test capability and only the implementer may call it", () => {
+  assert.deepEqual(MANIFEST.test.caps, ["test"], "it runs repository code, so the broker must not treat it as a read");
+  assert.deepEqual(MANIFEST.test.roles, ["implementer"]);
 });
 
 test("package.json: npm test runs the node test runner directly; no script or CI step uses a slot wrapper", () => {
