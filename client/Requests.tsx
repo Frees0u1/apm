@@ -1,7 +1,7 @@
 // New request (docs/design.md section 6): tap Request, say it, Send. The sheet closes at once; the board's server
 // drafts and files the issue and this file only shows what happens: toasts, the Requests indicator and list.
 import type { PluginTimelineItemProps } from "@getpaseo/plugin/client";
-import { useRpc, useSubscription } from "@getpaseo/plugin/client";
+import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, Markdown, TextInput, useToast, type ToastApi } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -12,6 +12,7 @@ import {
 } from "../shared/contracts";
 import { sameName } from "../shared/helpers.mjs";
 import { withoutImage } from "./draftImages";
+import { useBoardSubscription } from "./board-subscription";
 import { createSlotTimer } from "./timers";
 import { createRequestSeen } from "./request-seen";
 import { canAttach,ImageTarget, pickImages, readImages, Thumbnails } from "./images";
@@ -124,7 +125,7 @@ export function RequestsProvider(p: {
   const tracker = useRef(createRequestSeen());
   const providers = useQuery({ queryKey: ["apm", "request-providers"], queryFn: () => listProviders({}), enabled: sheet.open, staleTime: 30_000 });
 
-  useSubscription(requestsFeed, {}, (event) => {
+  useBoardSubscription(requestsFeed, {}, (event) => {
     for (const { id, to } of tracker.current.observe(event.requests)) {
       const row = event.requests.find((r) => r.id === id)!;
       if (to === "preview") {

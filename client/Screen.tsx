@@ -1,5 +1,5 @@
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
-import { useRpc, useSettings, useSubscription } from "@getpaseo/plugin/client";
+import { useRpc, useSettings } from "@getpaseo/plugin/client";
 import { Loading } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -28,6 +28,7 @@ import { refreshStats, StatsView } from "./Stats";
 import { OpenRequests, RequestsIndicator, RequestsProvider } from "./Requests";
 import { reviewBadge } from "./format";
 import { space } from "./tokens";
+import { useBoardSubscription } from "./board-subscription";
 import { usePrs, usePrPreview, HighlightContext, LiveContext, ReposContext, FocusPrContext, OpenNeedsContext } from "./board-context";
 import { Onboarding, SettingsView } from "./SettingsView";
 import { TaskBoard, NO_PRS } from "./TaskBoard";
@@ -166,7 +167,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
     }
   }), [qc]);
   useEffect(() => () => merger.cancel(), [merger]);
-  useSubscription(boardChanges, {}, (event) => {
+  useBoardSubscription(boardChanges, {}, (event) => {
     setLive(event.live);
     if (lastChangeVersion.current !== null && event.version > lastChangeVersion.current) merger.push(webhookScopes(event.events));
     lastChangeVersion.current = event.version;

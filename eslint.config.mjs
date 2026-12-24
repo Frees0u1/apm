@@ -250,6 +250,16 @@ const clientBans = bans(
   ["child_process", "net", "http", "https", "dgram", "tls"],
   "The client runs in a browser or React Native: no network or process modules.",
 );
+const clientSubscriptionBan = {
+  paths: [
+    {
+      name: "@getpaseo/plugin/client",
+      importNames: ["useSubscription"],
+      message: "Use useBoardSubscription from ./board-subscription instead of useSubscription directly.",
+    },
+  ],
+  patterns: [],
+};
 // Tests must not open real sockets; `import type` is fine.
 // allowTypeImports goes on the node: forms only: typescript-eslint skips the whole check for a type import whose
 // source is in that set, which would let `import type … from "http"` past the node: prefix rule in bareImports.
@@ -555,6 +565,15 @@ for (const block of [
   {
     name: "constraints: client",
     files: ["client/**/*.{ts,tsx}", "index.client.tsx"],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": imports(clientBans, clientSubscriptionBan),
+      "no-restricted-syntax": syntax(noConsoleLog, noImportMetaPath, noPressOpacity),
+    },
+  },
+  {
+    // After the client block: client/board-subscription.ts is the one wrapper allowed to import useSubscription.
+    name: "constraints: client board subscription",
+    files: ["client/board-subscription.ts"],
     rules: {
       "@typescript-eslint/no-restricted-imports": imports(clientBans),
       "no-restricted-syntax": syntax(noConsoleLog, noImportMetaPath, noPressOpacity),
