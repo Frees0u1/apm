@@ -7,6 +7,7 @@
 //     interrupted (SIGINT, SIGTERM); test file processes reuse the runner's directory;
 //   - git reads an empty global config of its own and no system config, and commits with a fixed identity, so no test
 //     depends on (or changes) the machine's git setup, and never looks above the temporary directory for a repository;
+//   - APM_IDENTITY=human, so the git calls of the fixtures never go through the identity wrappers of an agent session;
 //   - the personal config home and the state home are fresh directories there, so no test reads or writes the real
 //     ~/.config/apm or ~/.local/state/apm. A test that sets either variable itself still wins;
 //   - npm (a test that packs the kit) keeps its cache and logs there too, not in ~/.npm, which a sandbox refuses.
@@ -66,6 +67,10 @@ Object.assign(process.env, {
   GIT_AUTHOR_EMAIL: "apm-test@example.invalid",
   GIT_COMMITTER_NAME: "APM Test",
   GIT_COMMITTER_EMAIL: "apm-test@example.invalid",
+  // An agent session puts the identity wrappers first on PATH. Without this, each remote git call of a fixture (clone,
+  // ls-remote, push to a temporary remote) starts an `apm-flow identity token` Node process. Set, not defaulted:
+  // `apm-flow identity run` sets app. A test that needs app or an agent session sets it in the child's own env.
+  APM_IDENTITY: "human",
 });
 
 process.env.APM_CONFIG_HOME ??= path.join(tmp, "config");
