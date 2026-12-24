@@ -314,8 +314,8 @@ export function paseoBackend(initialApi, { client: initialClient = null, reconne
   const modes = new Map();
   const failures = new Map();
   const manualRefreshAt = new Map();
-  // The durable failure of an idle agent's newest turn, per agent id and updatedAt: an idle agent that did not change
-  // costs no timeline read on the next list/status.
+  // The durable failure of the newest turn of an idle, closed or errored agent (archived ones included), per agent id and
+  // updatedAt: an agent that did not change costs no timeline read on the next list/status.
   const history = new Map();
   const subscriptions = new Map();
   let watchSeq = 0;
@@ -380,13 +380,17 @@ export function paseoBackend(initialApi, { client: initialClient = null, reconne
     if (!project) throw new Error("Paseo has no project for the repository's primary checkout; open the repository in Paseo once");
     return project.projectId;
   };
-  const forget = (agentId) => {
+  // Stops the live timeline of an agent and drops its live failure; its failure history stays (see view).
+  const unwatch = (agentId) => {
     const sub = subscriptions.get(agentId);
     subscriptions.delete(agentId);
     if (sub) {
       try { sub.off?.(); } catch (e) { ignore("unsubscribe failed during eviction", e); }
     }
     failures.delete(agentId);
+  };
+  const forget = (agentId) => {
+    unwatch(agentId);
     history.delete(agentId);
   };
   // An entry with `off: null` lost its subscription in a reconnect (swap): it subscribes again on the current API and
@@ -405,8 +409,9 @@ export function paseoBackend(initialApi, { client: initialClient = null, reconne
     if (existing) existing.off = off;
     else subscriptions.set(agentId, { off, labels: labels && typeof labels === "object" ? { ...labels } : null, subscribedSeq: ++watchSeq });
   };
+  // An archived agent keeps its failure history: forget would delete it, and the next list would read the timeline again.
   const view = (agent) => {
-    if (agent.archivedAt) forget(agent.id);
+    if (agent.archivedAt) unwatch(agent.id);
     else watch(agent.id, agent.labels ?? {});
     return agentView(agent, failures.has(agent.id) ? failures.get(agent.id) : undefined);
   };
