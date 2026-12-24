@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLatest } from "./useLatest";
-import { AccessibilityInfo, Animated, Easing, Platform, type LayoutChangeEvent, type View } from "react-native";
-import { BOB_MS, bobCurve, EXIT_BEZIER, PRESS_SCALE, RIDER_DROP, RIDER_DROP_MS, createTravels, VIEW_SHIFT, countPops, dropLeaving, settle, enterStart, exitMs, meterShouldAnimate, mergePresence, reduced, slideFrom, spring, staggerDelay, viewDirection, type Entry, type Feel } from "./motion-tokens";
+import { AccessibilityInfo, Animated, AppState, Easing, Platform, type LayoutChangeEvent, type View } from "react-native";
+import { EXIT_BEZIER, PRESS_SCALE, RIDER_DROP, RIDER_DROP_MS, ROBOT_CLOCK_MS, ROBOT_LOOPS, createClockRegistry, createTravels, VIEW_SHIFT, countPops, dropLeaving, settle, enterStart, exitMs, meterShouldAnimate, mergePresence, reduced, slideFrom, spring, staggerDelay, viewDirection, type Entry, type Feel, type RobotLoop, type Visibility } from "./motion-tokens";
 
 export * from "./motion-tokens";
 
@@ -222,23 +222,52 @@ export function useRiderMotion(o: { leaving: boolean; fresh: boolean; reduceMoti
   );
 }
 
-// A robot's bob (docs/design.md 10.7): while `on`, a loop of BOB_MS moves it `amp` px up and down, shifted by `phase`
-// (0..1). The loop starts and stops only when `on`, the phase or reduce motion change, so a render never restarts it, and
-// it stops on unmount. Reduce motion keeps the robot still. Put the returned style on the drawing, not on its press target.
-export function useBob(on: boolean, amp: number, phase: number, reduceMotion = false) {
-  const t = useAnimatedValue(0);
-  const run = on && !reduced("translate", reduceMotion);
-  useEffect(() => {
-    if (!run) { t.stopAnimation(); t.setValue(0); return; }
-    const loop = Animated.loop(Animated.timing(t, { toValue: 1, duration: BOB_MS, easing: Easing.linear, useNativeDriver }));
+// The robots' shared clocks (docs/design.md 10.7): one Animated.Value and one linear 0..1 loop per motion (bob, blink,
+// pulse, spin) for every robot on the board, on the native driver off web. Each robot only interpolates the shared value
+// with its own phase. Only its own loop drives a clock's value; the value goes back to 0 after the loop stops, never while
+// it runs. The board is hidden while the web page is hidden (`visibilitychange`) or the app is not active (`AppState`).
+const webDoc = () => (isWeb ? (globalThis as { document?: { visibilityState?: string; addEventListener(t: string, f: () => void): void; removeEventListener(t: string, f: () => void): void } }).document : undefined);
+const boardVisibility: Visibility = {
+  visible() {
+    if (isWeb) return webDoc()?.visibilityState !== "hidden";
+    return AppState.currentState !== "background" && AppState.currentState !== "inactive";
+  },
+  listen(on) {
+    if (isWeb) {
+      const doc = webDoc();
+      if (!doc) return () => {};
+      const fn = () => on(doc.visibilityState !== "hidden");
+      doc.addEventListener("visibilitychange", fn);
+      return () => doc.removeEventListener("visibilitychange", fn);
+    }
+    const sub = AppState.addEventListener("change", (s) => on(s !== "background" && s !== "inactive"));
+    return () => sub.remove();
+  },
+};
+const clockValues = Object.fromEntries(ROBOT_LOOPS.map((n) => [n, new Animated.Value(0)])) as Record<RobotLoop, Animated.Value>;
+const clockLoops = new Map<RobotLoop, Animated.CompositeAnimation>();
+// A clock is ambient, not an interaction: on web Animated.timing defaults `isInteraction` to true (no native driver), and
+// a loop that never ends would hold InteractionManager.runAfterInteractions (a FlatList's next batch) for as long as any
+// robot shows.
+const robotClocks = createClockRegistry<RobotLoop>({
+  start(name) {
+    const loop = Animated.loop(Animated.timing(clockValues[name], { toValue: 1, duration: ROBOT_CLOCK_MS[name], easing: Easing.linear, useNativeDriver, isInteraction: false }));
+    clockLoops.set(name, loop);
     loop.start();
-    return () => loop.stop();
-  }, [run, t]);
-  return useMemo(() => {
-    const curve = bobCurve(amp, phase);
-    // At rest (t = 0) the curve's first value would shift a still robot; a still robot stands at 0.
-    return run ? { transform: [{ translateY: t.interpolate(curve) }] } : null;
-  }, [run, amp, phase, t]);
+  },
+  stop(name) {
+    clockLoops.get(name)?.stop();
+    clockLoops.delete(name);
+    clockValues[name].setValue(0);
+  },
+  visibility: boardVisibility,
+});
+
+// One shared robot clock: while `on`, this component subscribes to it (the first subscriber starts it, the last one stops
+// it). The subscription changes only when `on` changes, so a render never restarts the loop. Returns the clock's 0..1 value.
+export function useRobotClock(name: RobotLoop, on: boolean) {
+  useEffect(() => (on ? robotClocks.subscribe(name) : undefined), [name, on]);
+  return clockValues[name];
 }
 
 // Everything one card does: enter (from where it was, or from the move's direction, or a small rise), exit, and slide when

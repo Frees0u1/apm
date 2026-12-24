@@ -470,7 +470,7 @@ test("the factory text reads at 4.5:1 on every surface it is drawn on", () => {
     assert.ok(ratio(FACTORY.crateInk, FACTORY[s]) >= 4.5, `crateInk on ${s}: ${ratio(FACTORY.crateInk, FACTORY[s]).toFixed(2)}`);
   }
   // The merged crate's label, and the "You" tag and kit accent text on the hazard fill.
-  assert.ok(ratio(FACTORY.crateInk, FACTORY.merge) >= 4.5, "crateInk on merge");
+  assert.ok(ratio(FACTORY.mergeInk, FACTORY.merge) >= 4.5, `mergeInk on merge: ${ratio(FACTORY.mergeInk, FACTORY.merge).toFixed(2)}`);
   assert.ok(ratio(FACTORY.floor, FACTORY.hazard) >= 4.5, "floor on hazard");
 });
 
