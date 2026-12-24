@@ -739,7 +739,7 @@ test("Move sheet work actions: rows follow workControls and manual, and call the
   for (const gone of ["Pause #", "Close #", "manualTitle", "onToggleManual", "onCloseWork", "onPause"]) assert.ok(!card.includes(gone), `the card no longer has ${gone}`);
   const sheet = src.match(/<Sheet title=\{picking \? `#\$\{picking\.number\}`[\s\S]*?<\/Sheet>/)?.[0];
   assert.ok(sheet, "the Move sheet is titled #n");
-  for (const call of ['workWrite(picking, "Pause")', 'workWrite(picking, "Resume")', "setClosing({ repo: picking.repo, issue: picking.number })",
+  for (const call of ['workWrite(picking, "Pause")', 'workWrite(picking, "Resume")', 'dispatch({ type: "askClose", target: { repo: picking.repo, issue: picking.number } })',
     'handBack.begin({ repo: picking.repo, number: picking.number, kind: "issue" })', "manualMut.mutate({ repo: picking.repo, number: picking.number, manual: true })"]) {
     assert.ok(sheet.includes(call), `the sheet calls ${call}`);
   }
