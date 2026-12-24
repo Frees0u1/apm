@@ -44,7 +44,15 @@ export type ApmDeps = {
   records(repo: string): ForYouRecords;
 };
 
-const EMPTY_FOR_YOU: ForYou = { needsYou: { items: [], counts: { question: 0, approval: 0, run: 0, pr: 0 }, total: 0 }, inFlight: [] };
+// The For you PR list of one repository: the last good list (null before the first good read), the error of the
+// newest stored read, when that read ended (null before the first read ended), the number of that read, and the read
+// that runs now.
+type PrList = { prs: Pr[] | null; error: string | null; at: number | null; stored: number; running: Promise<void> | null };
+// A For you timer reads the PR list again only when the kept list is this old: the board's own PR list cadence
+// (REFRESH_MS in client/refresh.ts).
+export const PR_LIST_MS = 60_000;
+
+const EMPTY_FOR_YOU: ForYou ={ needsYou: { items: [], counts: { question: 0, approval: 0, run: 0, pr: 0 }, total: 0 }, inFlight: [] };
 
 // What one part read holds: the fields of the live panel that part carries (`panel`, for status, inbox, runs and runtime;
 // the status part adds `liveRuns`), or the sidebar's totals (`side`).
@@ -314,7 +322,7 @@ export function createApm(deps: ApmDeps) {
     const want = repo.toLowerCase();
     const mine = (key: string) => textFirstLine(key).toLowerCase() === want;
     for (const map of [reads, lastGood, lastOut]) for (const k of [...map.keys()]) if (mine(k)) map.delete(k);
-    for (const map of [writes, listeners, lineListeners, forYouPrs, prsListeners]) for (const k of [...map.keys()]) if (k.toLowerCase() === want) map.delete(k);
+    for (const map of [writes, listeners, lineListeners, prLists, prsListeners]) for (const k of [...map.keys()]) if (k.toLowerCase() === want) map.delete(k);
     deps.line.forgetRepo(repo);
   };
 
@@ -355,37 +363,56 @@ export function createApm(deps: ApmDeps) {
 
   // The For you subscription (`apm.for-you`): the repository's For you model (server/for-you.ts), now, every PUSH_MS
   // (FALLBACK_MS when the engine host serves the repository), right after an engine change and right after a board change,
-  // until aborted. The inbox and runs parts come through the shared part cache. The PR list is kept per repository: an
-  // engine change (`changed`: a tick, a write, a hook) classifies again from the kept list with no PR list read, so a new
-  // decision card shows at once. Only the timer and a board change (`prsChanged`) read the PR list again. It pushes only a
-  // changed model.
-  const forYouPrs = new Map<string, Pr[]>();
+  // until aborted. The inbox and runs parts come through the shared part cache. The PR list is kept per repository and
+  // shared by its subscriptions (`prLists`): an engine change (`changed`: a tick, a write, a hook) classifies again from
+  // the kept list with no PR list read, so a new decision card shows at once. A timer reads the list again only when the
+  // kept list is PR_LIST_MS old. A board change (`prsChanged`) reads it again at once. It pushes only a changed model.
+  const prLists = new Map<string, PrList>();
+  let prReads = 0;
+  // One PR list read for the repository. A read already running is shared. Without `force`, a list younger than
+  // PR_LIST_MS is kept. A read stores its result only when no read that started later stored one first, so a slow
+  // read never replaces a newer list. A failed read keeps the last good list, records its error and its end time:
+  // an engine change does not read a failing list again.
+  function readPrList(repo: string, force: boolean): Promise<void> {
+    let entry = prLists.get(repo);
+    if (!entry) prLists.set(repo, (entry = { prs: null, error: null, at: null, stored: 0, running: null }));
+    const e = entry;
+    if (!force && e.running) return e.running;
+    if (!force && e.at !== null && deps.now() - e.at < PR_LIST_MS) return Promise.resolve();
+    const n = ++prReads;
+    const run: Promise<void> = deps.prs(repo)
+      .then((prs) => ({ prs, error: null }), (err: unknown) => ({ prs: null, error: firstLine(err) }))
+      .then((r) => {
+        if (n < e.stored || prLists.get(repo) !== e) return;
+        e.stored = n;
+        e.at = deps.now();
+        e.error = r.error;
+        if (r.prs) e.prs = r.prs;
+      })
+      .finally(() => {
+        if (e.running === run) e.running = null;
+      });
+    e.running = run;
+    return run;
+  }
   const prsListeners = new Map<string, Set<() => void>>();
   async function watchForYou(repo: string, push: (event: ForYouFeed) => Promise<void> | void, signal: AbortSignal) {
     await deps.checkRepo(repo);
     if (signal.aborted) return;
     let last = "";
-    let prsError: string | null = null;
-    const readPrs = async () => {
-      try {
-        forYouPrs.set(repo, await deps.prs(repo));
-        prsError = null;
-      } catch (e) {
-        prsError = firstLine(e);
-      }
-    };
     const send = async ({ fresh = false, list = false } = {}) => {
       if (signal.aborted) return;
       // The PR list first, the parts after it: a slow list read must not push parts older than a push that went out
-      // while it ran (an engine change in between).
-      if (list || !forYouPrs.has(repo)) await readPrs();
+      // while it ran (an engine change in between). A list that no read has stored yet is read (or its read awaited).
+      if (list || (prLists.get(repo)?.at ?? null) === null) await readPrList(repo, false);
       if (signal.aborted) return;
       const [inboxRead, runsRead] = await Promise.all([read(repo, "inbox", fresh), read(repo, "runs", fresh)]);
       if (signal.aborted) return;
+      const kept = prLists.get(repo);
       let event: ForYouFeed;
       try {
-        const forYou = forYouOf(forYouPrs.get(repo) ?? [], inboxRead.panel, runsRead.panel, deps.records(repo));
-        event = { repo, forYou, error: prsError ?? inboxRead.error ?? runsRead.error };
+        const forYou = forYouOf(kept?.prs ?? [], inboxRead.panel, runsRead.panel, deps.records(repo));
+        event = { repo, forYou, error: kept?.error ?? inboxRead.error ?? runsRead.error };
       } catch (e) {
         event = { repo, forYou: EMPTY_FOR_YOU, error: firstLine(e) };
       }
@@ -417,9 +444,14 @@ export function createApm(deps: ApmDeps) {
       if (mine.size === 0 && prsListeners.get(repo) === mine) prsListeners.delete(repo);
     }, { once: true });
   }
+  // A board change: one new PR list read for the repository, then each subscription pushes from it.
   const prsChanged = (repo: string) => {
     const want = repo.toLowerCase();
-    for (const [k, set] of [...prsListeners]) if (k.toLowerCase() === want) for (const fn of [...set]) fn();
+    for (const [k, set] of [...prsListeners]) {
+      if (k.toLowerCase() !== want) continue;
+      void readPrList(k, true);
+      for (const fn of [...set]) fn();
+    }
   };
 
   // The line's subscription (`apm.line.changed`): one event each time the projection file changes, checked when a tick ends

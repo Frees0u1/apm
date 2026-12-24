@@ -4,11 +4,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { forYouOf } from "../server/for-you.ts";
+import { placePr } from "../server/logic.ts";
 import { mergeQueueSchema, prSchema, type Pr, type RunRow } from "../shared/contracts.ts";
 
 // The CLI module has no type declarations: a string path keeps the type checker out of it.
 const statusModule: string = "../workflow/lib/status.mjs";
-const { summarize } = (await import(statusModule)) as { summarize: (s: object, opts: object) => { awaitingReview: { number: number }[] } };
+const { summarize, scan } = (await import(statusModule)) as {
+  summarize: (s: object, opts: object) => { awaitingReview: { number: number }[] };
+  scan: (config: object, gh: object) => { prs: { number: number; approved: boolean }[] };
+};
 
 const REPO = "acme/widgets";
 const AT = "2026-12-24T10:00:00.000Z";
@@ -72,4 +76,32 @@ test("for-you parity: a needsYou hold of a PR the status scan left out stays out
   assert.ok(model.needsYou.items.some((i) => i.category === "pr" && i.pr === 99), "the board shows the hold");
   const status = summarize(scanned, { queue: withOrphan, runs, queued: [], bindings: [binding] }).awaitingReview.map((p) => p.number);
   assert.deepEqual(status, [10, 12, 15, 17]);
+});
+
+test("for-you parity: the scan and the board read the same approval from the same reviews", async () => {
+  // The maintainer "m" is the board user. "x" is another account.
+  type R = { login: string; state: "APPROVED" | "CHANGES_REQUESTED"; commit: string; at: string };
+  const review = (login: string, state: R["state"], commit: string, minute: number): R => ({ login, state, commit, at: `2026-12-24T10:${String(minute).padStart(2, "0")}:00Z` });
+  const cases: [string, R[], boolean][] = [
+    ["a maintainer Approve on the head", [review("m", "APPROVED", "h1", 1)], true],
+    ["an Approve by another account on the head", [review("x", "APPROVED", "h1", 1)], false],
+    ["a maintainer Approve, then Request changes on the head", [review("m", "APPROVED", "h1", 1), review("m", "CHANGES_REQUESTED", "h1", 2)], false],
+    ["a maintainer Approve on an older commit", [review("m", "APPROVED", "h0", 1)], false],
+    ["another account's Approve after the maintainer's Request changes", [review("m", "CHANGES_REQUESTED", "h1", 1), review("x", "APPROVED", "h1", 2)], false],
+  ];
+  const config = { maintainers: ["m"], branchPrefix: "agent/issue-", dependsPattern: "Depends on #(\\d+)", labels: [] };
+  for (const [name, reviews, want] of cases) {
+    const items = reviews.map((r) => ({ body: "", at: r.at, login: r.login, bot: false, approved: r.state === "APPROVED", changes: r.state === "CHANGES_REQUESTED", commit: r.commit }));
+    const gh = {
+      openIssues: () => [],
+      openPrs: () => [{ number: 40, title: "PR 40", headRefName: "agent/issue-39", headRefOid: "h1", isDraft: false, author: { login: "bot" }, labels: [] }],
+      prItems: () => items,
+      issueItems: () => [],
+    };
+    const cli = scan(config, gh).prs.find((p) => p.number === 40)?.approved;
+    const boardReviews = reviews.map((r) => ({ author: { login: r.login }, state: r.state, commit: { oid: r.commit } }));
+    const board = (await placePr({ isDraft: false, headRefOid: "h1", reviews: boardReviews, states: ["PendingReview"], verdict: "pass" }, { me: "m", mine: false, selfApprove: "/approve" }, () => Promise.reject(new Error("no read")))).approved;
+    assert.equal(cli, want, `scan: ${name}`);
+    assert.equal(board, want, `board: ${name}`);
+  }
 });

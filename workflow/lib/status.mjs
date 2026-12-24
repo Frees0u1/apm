@@ -81,7 +81,10 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
       const headAt = isMaintainer(pr.author, config.maintainers) ? gh.headAt(pr.number) : null;
       const phased = byTime(items).filter((i) => phaseOf(i.body));
       const { checks, ...rest } = pr;
-      return { ...rest, signal: prSignal(items, { ...pr, headAt }, opts), phase: phased.length ? phaseOf(phased.at(-1).body) : null, verdict: verifiedFor(items, pr.headSha, config), approved: items.some((i) => i.approved && i.commit === pr.headSha), ci: ciState(checks) };
+      // Approved: the newest maintainer Approve or Request changes on the head is an Approve. This is the review rule of
+      // approvalOf in engine/merge.mjs, which imports this module.
+      const verdictAtHead = byTime(items).filter((i) => (i.approved || i.changes) && i.commit === pr.headSha && isMaintainer(i.login, config.maintainers)).at(-1);
+      return { ...rest, signal: prSignal(items, { ...pr, headAt }, opts), phase: phased.length ? phaseOf(phased.at(-1).body) : null, verdict: verifiedFor(items, pr.headSha, config), approved: Boolean(verdictAtHead?.approved), ci: ciState(checks) };
     })
     // An outside PR a maintainer handed back (PendingReview, or approved) stays: its conflict or red checks wait on them.
     .filter((pr) => pr.issue || pr.signal?.action === "approve" || pr.handedBack || pr.approved);
