@@ -16,7 +16,7 @@ import { HEARTBEAT_MS, heartbeatEvent, type HeartbeatEvent } from "../shared/hea
 import type { createLineReader } from "./line.ts";
 import { parseCliJson, type ReadArgs, type WorkerOp } from "./apm-worker.ts";
 import { forYouOf, type ForYouRecords } from "./for-you.ts";
-import { lineAtSchema, lineBriefSchema, lineEventsSchema } from "../shared/agents-line.ts";
+import { lineAtSchema, lineBriefSchema } from "../shared/agents-line.ts";
 import { attentionPageSchema, changeErrors, configViewSchema, handbackCheckSchema, inboxItems, liveInboxSchema, liveRunsSchema, liveRuntimeSchema, liveSidebarSchema, liveStatusSchema, mergeQueueSchema, notifyLogSchema, panelSupervisorMode, parseNonBlockingWait, RUNS_PAGE, runsPageSchema, type ConfigView, type EngineStatus, type AskDraft, type ForYou, type ForYouFeed, type HostState, type Inbox, type IntakeDraftEdit, type LiveSidebar, type Panel } from "../shared/panel.ts";
 
 export type ApmDeps = {
@@ -618,11 +618,7 @@ export function createApm(deps: ApmDeps) {
     mergeQueue: async (repo: string) => ({ mergeQueue: mergeQueueSchema.nullable().parse(await pollRead(repo, "merge-queue")) }),
     watchLine,
     lineTicked: (repo: string) => { for (const fn of lineListeners.get(repo) ?? []) fn(); },
-    lineAt: async (repo: string, at: string) => { await deps.checkRepo(repo); return lineAtSchema.parse(await deps.line.lineAt(repo, at)); },
-    lineEvents: async (repo: string, f: { since?: string; issue?: number; sinceMerge?: number }) => {
-      await deps.checkRepo(repo);
-      return lineEventsSchema.parse(await deps.line.lineEvents(repo, f));
-    },
+    lineAt: async (repo: string) => { await deps.checkRepo(repo); return lineAtSchema.parse(await deps.line.lineAt(repo)); },
     lineBrief: async (repo: string, issue: number) => { await deps.checkRepo(repo); return lineBriefSchema.parse(await deps.line.lineBrief(repo, issue)); },
     run: async (repo: string, run: string) => (await readOnly(repo, ["engine", "run", run, "--json"])).json as { run: Record<string, unknown>; events: Record<string, unknown>[] },
     diff: async (repo: string, a: string, b?: string) => (await readOnly(repo, ["profile", "diff", a, ...(b ? [b] : []), "--json"])).json as { a: string; b: string; diff: { key: string; a?: unknown; b?: unknown }[] },
