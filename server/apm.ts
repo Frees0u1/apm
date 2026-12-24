@@ -52,7 +52,7 @@ type PrList = { prs: Pr[] | null; error: string | null; at: number | null; store
 // (REFRESH_MS in client/refresh.ts).
 export const PR_LIST_MS = 60_000;
 
-const EMPTY_FOR_YOU: ForYou ={ needsYou: { items: [], counts: { question: 0, approval: 0, run: 0, pr: 0 }, total: 0 }, inFlight: [] };
+const EMPTY_FOR_YOU: ForYou = {needsYou: { items: [], counts: { question: 0, approval: 0, run: 0, pr: 0 }, total: 0 }, inFlight: [] };
 
 // What one part read holds: the fields of the live panel that part carries (`panel`, for status, inbox, runs and runtime;
 // the status part adds `liveRuns`), or the sidebar's totals (`side`).
