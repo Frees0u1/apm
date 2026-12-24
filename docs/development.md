@@ -148,7 +148,7 @@ npm run eva:snapshot -- --since 2026-12-01T00:00:00Z --until 2026-12-08T00:00:00
 
 - `--since` and `--until` are required ISO instants with a time zone. The window is half open: `[since, until)`. `--until` is the cutoff. The command never uses the current time.
 - `--state-dir` names the state directory. The default is the state directory of the current repository. The command does not create it.
-- `--max-bytes`, `--max-file-bytes` and `--max-records` set the read limits. The reader checks the size of a file before it reads the file.
+- `--max-bytes` (default 256 MiB), `--max-file-bytes` (default 8 MiB) and `--max-records` (default 100,000) set the read limits. The reader checks the size of a file before it reads the file.
 - `--repo <owner/name>` sets the `repo` field. The default is `null`.
 
 The command reads runs from `runs/<YYYY-MM-DD>/*.json` and from `runs/archive/<YYYY-MM-DD>.json` for the days of the window and lookback. The engine packs old ended runs into the archive files. Each archived run uses one unit of the record budget. When a run is in a day file and in an archive, the record with the newer `times.updated` stays. On equal `times.updated`, the day file stays.
@@ -157,7 +157,16 @@ The `coverage` object counts `missing`, `invalid`, `truncated` and `afterCutoff`
 
 ### Run budget
 
-`scripts/eva/run.mjs` exports `runCollectors`. It runs in-process Eva collectors under one budget. The budget limits time (`maxElapsedMs`), concurrency (`maxConcurrency`), bytes, records and output size (`maxOutputBytes`). Pass the same budget to `readSnapshot` and to `runCollectors` to share it. The harness checks the budget before it starts each worker. It aborts only the workers it started. It writes only to `.apm/eva/` and to `.apm/tmp/eva/<run>/`. It removes the scratch directory at the end.
+`scripts/eva/run.mjs` exports `runCollectors`. It runs in-process Eva collectors under one budget. The defaults are:
+
+- `maxBytes`: 256 MiB (`268435456` bytes) across all files.
+- `maxFileBytes`: 8 MiB (`8388608` bytes) for one file.
+- `maxRecords`: 100,000 records.
+- `maxElapsedMs`: 300,000 ms (5 minutes).
+- `maxConcurrency`: 4 collectors at once.
+- `maxOutputBytes`: 8 MiB (`8388608` bytes) for `report.json`.
+
+Pass the same budget to `readSnapshot` and to `runCollectors` to share it. The harness checks the budget before it starts each worker. It aborts only the workers it started. It writes only to `.apm/eva/` and to `.apm/tmp/eva/<run>/`. It removes the scratch directory at the end.
 
 A complete run replaces `.apm/eva/report.json` in one atomic rename. An incomplete run keeps the old `report.json` and writes `.apm/eva/incomplete.json` with `coverage.complete: false` and a reason for each collector. A collector can list `dependsOn` ids of earlier collectors. It starts after they end and reads their results in `ctx.results`. The run is offline and has no command of its own: [Offline report](#offline-report) uses it. [Run budget](../workflow/spec/report.md#run-budget) gives the details. `test/eva-run.test.mjs` tests the harness with fixtures in a temporary directory.
 
@@ -244,7 +253,7 @@ npm run eva:report -- --since 2026-12-01T00:00:00Z --until 2026-12-08T00:00:00Z 
 - `--evidence <file>` is a regression evidence file for quality and failure ranking.
 - `--open-work <file>` and `--decisions <file>` are local JSON arrays for repair proposals. Their shapes are in [Repair proposals](../workflow/spec/report.md#repair-proposals).
 - `--store-dir <dir>` is the output directory. The default is `.apm/eva/`. The sample history is in its `history/` directory.
-- `--max-bytes`, `--max-file-bytes`, `--max-records`, `--max-elapsed-ms`, `--max-concurrency` and `--max-output-bytes` set the shared budget.
+- `--max-bytes` (default 256 MiB), `--max-file-bytes` (default 8 MiB), `--max-records` (default 100,000), `--max-elapsed-ms` (default 300,000 ms), `--max-concurrency` (default 4) and `--max-output-bytes` (default 8 MiB) set the shared budget.
 
 A complete run writes `.apm/eva/report.json`, then `.apm/eva/summary.md`. Both files give the same counts, because the summary is made from the JSON. An incomplete run writes `.apm/eva/incomplete.json` with the reason. It keeps the last complete pair. The command exits with code 1 in that case. A run is incomplete after a cancel (Ctrl-C), an exhausted budget, a failed write or a failed history commit.
 
