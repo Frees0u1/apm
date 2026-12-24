@@ -365,6 +365,33 @@ test("AC-4: all 17 In flight stages ordered by distance to merge, FIFO next posi
   assert.deepEqual(merging.merge?.step, { n: 2, of: 3, doing: "squash merge" });
 });
 
+test("AC-4 regression: sortInFlight stays transitive when a stage mixes queued and non-queued entries", () => {
+  const result = classifyForYou({
+    prs: [
+      { pr: 10, title: "Held in queue pos 2", headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "pass", approved: true },
+      { pr: 20, title: "Held outside queue", headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "pass", approved: true },
+      { pr: 5, title: "Held in queue pos 1", headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "pass", approved: true },
+    ],
+    mergeQueue: {
+      paused: null,
+      prs: [
+        makeMergeEntry({ pr: 10, stage: "held", position: 2, why: "paused" }),
+        makeMergeEntry({ pr: 5, stage: "held", position: 1, why: "paused" }),
+      ],
+      holds: [
+        makeMergeEntry({ pr: 20, stage: "waiting", why: "waiting for check", needsYou: false }),
+      ],
+    },
+  });
+
+  assert.deepEqual(result.inFlight.map((r) => [r.pr, r.stage, r.merge?.position]), [
+    [5, "held", 1],
+    [10, "held", 2],
+    [20, "held", null],
+  ]);
+  assert.deepEqual(result.inFlight.map((r) => r.position), [0, 1, 2]);
+});
+
 test("AC-5: PR moves from In flight -> Needs you -> In flight across lifecycle transitions", () => {
   const basePr: ForYouPrInput = {
     pr: 500,

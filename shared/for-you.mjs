@@ -280,6 +280,9 @@ function sortInFlight(entries) {
     const stageDiff = (STAGE_RANK.get(a.row.stage) ?? IN_FLIGHT_STAGES.length)
       - (STAGE_RANK.get(b.row.stage) ?? IN_FLIGHT_STAGES.length);
     if (stageDiff !== 0) return stageDiff;
+    if (Boolean(a.queueEntry) !== Boolean(b.queueEntry)) {
+      return a.queueEntry ? -1 : 1;
+    }
     if (a.queueEntry && b.queueEntry) {
       const qDiff = queueCompare(a.queueEntry, b.queueEntry);
       if (qDiff !== 0) return qDiff;
