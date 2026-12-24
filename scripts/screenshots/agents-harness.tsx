@@ -5,7 +5,7 @@
 // `history`: run.mjs types 219 in the footer's Issue history and opens it, so the picture shows the task brief of issue 219.
 // `history-invalid`: run.mjs types 0 and presses Open, so the picture shows the footer's error.
 // `stale`: the first read works, the engine then pushes twice and the reads after it fail (the line stays under the banner).
-// One theme: the line draws its own (FACTORY), whatever the host's.
+// The line draws its own theme (FACTORY), whatever the host's; ?theme=light|dark only sets the host tokens of the task brief sheet.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -27,8 +27,12 @@ const state: AgentsState = lite || asked === "planned" || asked === "planned-shu
 if (lite) keptWrite("agents.mode", "full", "lite");
 if (planned) keptWrite("agents.planned", false, true);
 
-// light, as the stand-in Sheet is: the task brief the line opens is drawn in the host's tokens, outside the factory theme.
-const host = { surface0: "#ffffff", surface1: "#f4f4f5", surface2: "#e4e4e7", border: "#d4d4d8", foreground: "#18181b", foregroundMuted: "#71717a", accent: "#2563eb", accentForeground: "#ffffff", statusSuccess: "#059669", statusWarning: "#d97706", statusDanger: "#dc2626" };
+// The task brief the line opens is drawn in the host's tokens, outside the factory theme: ?theme=light (the default) or dark.
+const dark = q.get("theme") === "dark";
+const hostLight = { surface0: "#ffffff", surface1: "#f4f4f5", surface2: "#e4e4e7", border: "#d4d4d8", foreground: "#18181b", foregroundMuted: "#71717a", accent: "#2563eb", accentForeground: "#ffffff", statusSuccess: "#059669", statusWarning: "#d97706", statusDanger: "#dc2626" };
+const hostDark = { surface0: "#181b1a", surface1: "#1e2120", surface2: "#2a2e2d", border: "#3a3f3e", foreground: "#e8eae9", foregroundMuted: "#9aa19f", accent: "#4d8dff", accentForeground: "#ffffff", statusSuccess: "#34d399", statusWarning: "#fbbf24", statusDanger: "#f87171" };
+const host = dark ? hostDark : hostLight;
+(window as unknown as { __shotColors: typeof host }).__shotColors = host; // the stand-in Sheet draws on the host tokens
 document.body.style.background = lite ? host.surface0 : FACTORY.floor; // Lite draws in the host's tokens, as the board does
 document.body.style.margin = "0";
 const ui: Ui = { c: host as Ui["c"], base: host as Ui["c"], compact, touch: compact, reduceMotion: q.get("motion") === "reduce" || window.matchMedia("(prefers-reduced-motion: reduce)").matches, multi: false };
@@ -42,12 +46,26 @@ const briefRun = (run: string, role: string, at: number, over: object) => ({
   kind: "run", at: iso(at), sinceMs: null, round: 1, issue: 219, run, role, station: null, provider: "codex", model: "gpt-5", attempt: 1, pr: null,
   queued: iso(at), started: iso(at), ended: null, reported: null, status: null, findings: null, head: null, note: null, quotaWaits: [], permissionWaits: [], ...over,
 });
+// Shaped like a real item: a planner, a slot wait with six busy items, the implementer opening PR 241, one engine rework entry
+// (conflict, twice) and the fix run, a permission wait the maintainer allowed once, then a reviewer that read an older head.
+const m = (min: number) => NOW - (200 - min) * 60_000;
 const brief = {
   issue: 219, truncated: false, range, durations: { rounds: [], maintainerWait: { totalMs: 0, spans: [] } },
-  entries: [briefRun("run-p219", "planner", NOW - 90 * 60_000, { provider: "claude", model: "opus", status: "planned", ended: iso(NOW - 80 * 60_000) }),
-    briefRun("run-i219", "implementer", NOW - 60 * 60_000, { sinceMs: 30 * 60_000, pr: 241 }),
-    // The plan for PR 241 names no reviewer: the Review station is skipped, with the plan's reason.
-    { kind: "review.skip", at: iso(NOW - 13 * 60_000), sinceMs: 47 * 60_000, round: 1, issue: 219, pr: 241, text: "Review skipped: implementer self-review is enough" }],
+  entries: [
+    briefRun("run-p219", "planner", m(0), { provider: "claude", model: "opus", status: "planned", ended: iso(m(8)), reported: iso(m(8)) }),
+    briefRun("run-i219", "implementer", m(50), {
+      sinceMs: 50 * 60_000, status: "awaiting-approval", pr: 241, head: "9f3c2a1b7d", ended: iso(m(75)), reported: iso(m(75)),
+      slotWait: { ms: 31 * 60_000, busy: [1678, 1697, 1730, 1731, 1732, 1733] },
+    }),
+    { kind: "rework", at: iso(m(80)), sinceMs: 5 * 60_000, round: 2, issue: 219, pr: 241, head: "9f3c2a1b7d", actor: "engine", reason: "conflict", count: 2, text: "PR 241 conflicts with the default branch: sent back ×2" },
+    briefRun("run-f219", "implementer", m(82), {
+      sinceMs: 2 * 60_000, round: 2, cause: "rework", pr: 241, status: "awaiting-approval", head: "c41d8e0a55", ended: iso(m(120)), reported: iso(m(120)),
+      permissionWaits: [{ from: iso(m(90)), to: iso(m(112)), request: "q1", subject: "git push origin agent/issue-219", decision: "allow", answer: "once", by: "maintainer", waitMs: 22 * 60_000 }],
+    }),
+    briefRun("run-r219", "reviewer", m(122), { sinceMs: 40 * 60_000, round: 2, status: "reviewed", findings: 1, pr: 241, head: "9f3c2a1b7d", stale: true, ended: iso(m(140)), reported: iso(m(140)) }),
+    // The plan for PR 241 names no reviewer for the next head: the Review station is skipped, with the plan's reason.
+    { kind: "review.skip", at: iso(m(187)), sinceMs: 47 * 60_000, round: 2, issue: 219, pr: 241, text: "Review skipped: implementer self-review is enough" },
+  ],
 };
 const invoke = async (method: string) => {
   if (method === "apm.line.brief") return brief;
