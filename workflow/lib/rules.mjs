@@ -182,6 +182,10 @@ const cmdName = (word = "") => {
   return base === "apm-flow.mjs" ? "apm-flow" : base;
 };
 
+// An `ln` that makes a symbolic link: a short option cluster with `s`, or `--symbolic` or a GNU abbreviation of it
+// (`--sy`, `--sym`, …; `--s` is ambiguous with `--suffix`).
+export const symbolicLn = (words) => cmdName(words[0]) === "ln" && words.slice(1).some((w) => /^-[A-Za-z]*s/.test(w) || (w.length >= 4 && "--symbolic".startsWith(w)));
+
 export function withoutWrappers(words) {
   let w = words;
   if (!w.length) return w;
@@ -512,6 +516,12 @@ const NAMED = {
   "git-output outside": (u) => u.kind === "command" && !!u.outputOutside,
   "scratch-media": (u) => u.kind === "command" && !!u.scratch,
   "tree-files": (u) => u.kind === "command" && !!u.treeFiles,
+  // `pkill -f '<worktree basename>/.apm/tmp/…'` and `ln -s` inside the worktree (broker-local.mjs ownProcess, treeLink).
+  "own-process": (u) => u.kind === "command" && !!u.ownProcess,
+  "tree-link": (u) => u.kind === "command" && !!u.treeLink,
+  // Every other `pkill` or `killall`, and every other `ln -s`, also behind a wrapper: denied with a hint, never asked.
+  "pkill outside": (u) => u.kind === "command" && !u.ownProcess && /^(?:pkill|killall)$/.test(withoutWrappers(u.words)[0] || ""),
+  "ln outside": (u) => u.kind === "command" && !u.treeLink && symbolicLn(withoutWrappers(u.words)),
   "local-command": (u) => u.kind === "command" && !!u.local,
   // A skill's own script (`python3 ~/.claude/skills/<skill>/scripts/x.py <file>`): the broker marks `skill` (broker-local.mjs
   // skillRun) only for a local command whose script word passes kitScript and that writes no file through a redirect.
@@ -572,6 +582,8 @@ export const DENY_HINTS = {
   "heredoc-write outside": "A `cat`/`tee` heredoc is allowed only when every target is inside your worktree (not `.git`, not `~`, `..` or an absolute path outside it). Use the Write tool for anything else.",
   "git-output outside": "A git `--output` file must lie inside your worktree (not `.git`, not `~`, `..` or an absolute path outside it, no variable). Write it under .apm/tmp, for example `--output=.apm/tmp/x.txt`.",
   "read-outside": "That path is outside every directory you may read. Say so in your report if you need a file outside.",
+  "pkill outside": "Only `pkill -f '<your worktree name>/.apm/tmp/<name>'` is allowed, with at most one signal word before `-f` (`pkill -TERM -f …`), no word after the pattern and no redirect to a file: start the processes you need to stop from a script under .apm/tmp, and stop them by that path. Do not stop other processes.",
+  "ln outside": "A symbolic link is allowed only when the link and the real path of its target are both inside your worktree and outside .git, and the link does not name an existing directory. Copy the file with `cp` instead, or say in your report why you need a link to a path outside.",
   "blocked-engine-only": "Never set Blocked yourself. Keep the current phase label and hand back a needs-user report so the engine opens a decision card.",
 };
 const allow = (...m) => m.map((match) => ({ match, decision: "allow" }));
@@ -584,7 +596,7 @@ const FIGMA_FREE = ["whoami", "generate_figma_design", "send_code_to_figma", "cr
 // The read-only Paseo MCP tools. `capture_terminal` is not among them: it can show terminal content.
 const PASEO_READ = ["list_*", "get_*", "inspect_*"].map((t) => `mcp paseo/${t}`);
 export const KIT_RULES = {
-  implementer: [...deny("echo-exit-code", "inline-script outside", "shell-c", "heredoc-write outside", "git-output outside"), INTAKE_ASK, ...allow(...READ, "write worktree", "scratch-media", "figma-upload", "local-command", "skill-script", "tree-files", "git-worktree", "git-push agent-branch", "gh-write", ...FIGMA_FREE), { match: "spawn-agent", decision: "ask" }, { match: "install", decision: "ask" }, ...deny("write outside-worktree", "read-outside")],
+  implementer: [...deny("echo-exit-code", "inline-script outside", "shell-c", "heredoc-write outside", "git-output outside"), INTAKE_ASK, ...allow(...READ, "write worktree", "scratch-media", "figma-upload", "local-command", "skill-script", "tree-files", "own-process", "tree-link", "git-worktree", "git-push agent-branch", "gh-write", ...FIGMA_FREE), { match: "spawn-agent", decision: "ask" }, { match: "install", decision: "ask" }, ...deny("write outside-worktree", "read-outside", "pkill outside", "ln outside")],
   setup: [...deny(...BAD_FORMS), INTAKE_ASK, ...allow(...READ, "write worktree", "scratch-media", "local-command", "skill-script", "git-worktree", "git-push agent-branch", "gh-write"), { match: "spawn-agent", decision: "ask" }, { match: "install", decision: "ask" }, ...deny("write outside-worktree")],
   verifier: [...deny(...BAD_FORMS), INTAKE_ASK, ...allow(...READ, "skill-script", "git-pin-head", "scratch-media"), ...deny("write worktree", "write outside-worktree", "git-worktree", "gh-write", "spawn-agent", "read-outside")],
   reviewer: [...deny(...BAD_FORMS), INTAKE_ASK, ...allow(...READ, "skill-script", "git-pin-head"), ...deny("write worktree", "write outside-worktree", "git-worktree", "spawn-agent", "read-outside")],

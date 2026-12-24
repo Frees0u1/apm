@@ -177,7 +177,7 @@
       "count": 2
     },
     "no-nested-ternary": {
-      "count": 7
+      "count": 6
     }
   },
   "client/TaskBrief.tsx": {
@@ -1105,7 +1105,7 @@
   },
   "workflow/lib/engine/permissions.mjs": {
     "complexity": {
-      "count": 2
+      "count": 1
     },
     "max-params": {
       "count": 2
@@ -1272,7 +1272,7 @@
   },
   "workflow/lib/engine/supervisor-agent.mjs": {
     "complexity": {
-      "count": 6
+      "count": 5
     },
     "no-nested-ternary": {
       "count": 3
@@ -1280,7 +1280,7 @@
   },
   "workflow/lib/engine/supervisor.mjs": {
     "complexity": {
-      "count": 6
+      "count": 5
     },
     "no-nested-ternary": {
       "count": 3
