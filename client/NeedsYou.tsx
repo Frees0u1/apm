@@ -1,17 +1,20 @@
 // Needs you (docs/design.md 9.3.1): the cards at the top of the For you tab. It reads nothing itself: the For you tab hands it
-// one inbox and engine status per repository, and every action is an RPC that names the card's own repository.
+// the server's Needs you model per repository (`apm.for-you`, with the answered cards left out), and every action is an
+// RPC that names the card's own repository. The items, their order and their categories are the server's.
 import { useRpc } from "@getpaseo/plugin/client";
 import { answered } from "./answered";
 import { Icon, TextInput, useToast } from "@getpaseo/plugin/client/ui";
-import { useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useKept } from "./kept";
 import { Text, View } from "react-native";
-import { actorText, ago, decideRpc, discussDecision, holdMeta, holdTitle, inboxItems, permissionRespond, refText, type Inbox, type InboxItem } from "../shared/contracts";
+import { actorText, ago, decideRpc, discussDecision, holdMeta, holdTitle, permissionRespond, refText } from "../shared/contracts";
+import type { ForYouItem } from "../shared/panel.ts";
 import { useAct, type Act } from "./act";
 import { FeedRetry } from "./FeedGate";
-import { forYouClear } from "./format";
+import { CATEGORY_TAG, filterNeeds, needsFilter, sumCounts, type NeedsFilter } from "./needs-you";
+import type { ForYouShown } from "./RepoEngines";
 import { Group, Meta, Row, Title } from "./panel-kit";
-import { Btn, INPUT_FONT_COMPACT, InlineError, MONO, Skeleton, useUi } from "./kit";
+import { Btn, Chip, INPUT_FONT_COMPACT, InlineError, MONO, Press, Skeleton, useUi } from "./kit";
 import { confirmKey, isArmed } from "./confirmKey";
 import { displayOptionLabel, groupDecisionOptions, recAttribution, type Rec } from "./recommendation";
 import { optical, radius, space, type } from "./tokens";
@@ -48,13 +51,15 @@ const draftSeed = (d: { title?: string | null; type?: string | null; labels?: st
 const BODY_PREVIEW = 280;
 const labelList = (s: string) => s.split(",").map((l) => l.trim()).filter(Boolean);
 
-// `error` is why the inbox subscription failed or stalled before its first event; `retry` opens a new subscription.
-export type NeedsSource ={ repo: string; inbox: Inbox | null; error?: string | null; retry?: () => void };
-type NeedsCard = { src: NeedsSource; it: InboxItem };
+// One repository's Needs you model (client/RepoEngines.tsx ForYouContext): `needsYou` is null before the first push,
+// `error` is the push's own error, `feedError` why the subscription failed before its first push, `retry` opens it again.
+export type NeedsSource = ForYouShown & { repo: string };
+type NeedsCard = { src: NeedsSource; it: ForYouItem };
 
-type Ask = Extract<InboxItem, { kind: "permission" }>["ask"];
-type Decision = Extract<InboxItem, { kind: "decision" }>["decision"];
-type Hold = Extract<InboxItem, { kind: "mergeHold" }>["entry"];
+type Ask = Extract<ForYouItem, { kind: "permission" }>["ask"];
+type Decision = Extract<ForYouItem, { kind: "decision" }>["decision"];
+type Hold = Extract<ForYouItem, { kind: "mergeHold" }>["entry"];
+type PrItem = Extract<ForYouItem, { kind: "pr" }>;
 type Setter<T> = (next: T | ((prev: T) => T)) => void;
 type Rpcs = { decide: ReturnType<typeof useDecideRpc>; discuss: ReturnType<typeof useDiscussRpc>; respond: ReturnType<typeof useRespondRpc> };
 const useDecideRpc = () => useRpc(decideRpc);
@@ -67,6 +72,8 @@ type CardEnv = Rpcs & {
   repo: string;
   // The key of the card in the inbox, `repo:item key`: the key of every kept answer and busy flag.
   cardKey: string;
+  // The card's category tag (PR, Question, Approval or Run), from the server's category of the item.
+  tag: string;
   first: boolean;
   now: number;
   busy: string | null;
@@ -142,7 +149,7 @@ function QuestionCard({ p, q }: { p: CardEnv; q: Ask }) {
     }
   };
   return (
-    <Row first={p.first} icon="CircleHelp" iconColor={c.accent}
+    <Row first={p.first} icon="CircleHelp" iconColor={c.accent} tag={p.tag}
       title={p.strong(`${who} asks`)}
       meta={p.tagged(waitingMeta(q, p.now).filter(Boolean).join(" · "))}>
       <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
@@ -263,7 +270,7 @@ function IntakeCard({ p, q, d }: { p: CardEnv; q: Ask; d: NonNullable<Ask["draft
   );
   const stale = st.form === "edit" && st.seed !== draftSeed(d);
   return (
-    <Row first={p.first} icon="ShieldQuestion" iconColor={c.statusDanger}
+    <Row first={p.first} icon="ShieldQuestion" iconColor={c.statusDanger} tag={p.tag}
       title={p.strong(`${who} asks to file an issue`)}
       meta={p.tagged(waitingMeta(q, p.now).filter(Boolean).join(" · "))}>
       <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
@@ -303,7 +310,7 @@ function PermissionCard({ p, q }: { p: CardEnv; q: Ask }) {
   const who = actorText(q.ref, q.role);
   const always = confirm.armed === key;
   return (
-    <Row first={p.first} icon="ShieldQuestion" iconColor={c.statusDanger}
+    <Row first={p.first} icon="ShieldQuestion" iconColor={c.statusDanger} tag={p.tag}
       title={<>{p.strong(`${who} asks to run`)}{q.subject ? <Text selectable style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground, backgroundColor: c.surface2, borderRadius: radius.control - optical, paddingHorizontal: space[1] }}>{q.subject}</Text> : null}</>}
       meta={p.tagged([q.provider, q.model, q.at ? `waiting ${ago(q.at, p.now).replace(" ago", "")}` : null, q.rule ? `rule ${q.rule}` : null].filter(Boolean).join(" · "))}>
       {q.supervisor ? <View style={{ paddingLeft: space[7] - space[1] }}><Meta text={`Supervisor: ${q.supervisor.note}`} /></View> : null}
@@ -415,7 +422,7 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
     );
   };
   return (
-    <Row first={p.first} icon={d.maintainerOnly ? "ShieldAlert" : "CircleHelp"} iconColor={d.maintainerOnly ? c.statusWarning : c.foreground}
+    <Row first={p.first} icon={d.maintainerOnly ? "ShieldAlert" : "CircleHelp"} iconColor={d.maintainerOnly ? c.statusWarning : c.foreground} tag={p.tag}
       title={p.strong(who)}
       meta={p.tagged([d.maintainerOnly ? "maintainer only" : null, ago(d.at, p.now)].filter(Boolean).join(" · "))}>
       <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
@@ -497,26 +504,54 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
 function MergeHoldCard({ p, e }: { p: CardEnv; e: Hold }) {
   const { c } = useUi();
   const open = <Btn kind="quiet" label="Open review" a11y={`Open review of PR #${e.pr}`} disabled={!p.canOpenReview(p.repo, e.pr)} onPress={() => p.onOpenReview(p.repo, e.pr)} />;
-  return <Row first={p.first} icon="GitMerge" iconColor={c.statusWarning} title={p.strong(holdTitle(e))} meta={p.tagged(holdMeta(e))} right={open} />;
+  return <Row first={p.first} icon="GitMerge" iconColor={c.statusWarning} tag={p.tag} title={p.strong(holdTitle(e))} meta={p.tagged(holdMeta(e))} right={open} />;
 }
 
-// The one card of an inbox item: a worker's question, a held issue filing or a command to run, a decision, or a merge hold.
-function NeedsCardView({ p, it }: { p: CardEnv; it: InboxItem }) {
+// A PR that waits on the maintainer's review: `#n title`, the server's reason (and the hold, when one is on it) and Review.
+function PrCard({ p, it }: { p: CardEnv; it: PrItem }) {
+  const { c } = useUi();
+  const review = <Btn kind="secondary" label="Review" a11y={`Review PR #${it.pr}`} disabled={!p.canOpenReview(p.repo, it.pr)} onPress={() => p.onOpenReview(p.repo, it.pr)} />;
+  const meta = [it.reason, it.hold ? holdMeta(it.hold) : null].filter(Boolean).join(" · ");
+  return <Row first={p.first} icon="GitPullRequest" iconColor={c.statusSuccess} tag={p.tag} title={p.strong(`#${it.pr}${it.title ? ` ${it.title}` : ""}`)} meta={p.tagged(meta)} right={review} />;
+}
+
+// The one card of a Needs you item: a worker's question, a held issue filing or a command to run, a decision, a merge
+// hold, or a PR to review.
+function NeedsCardView({ p, it }: { p: CardEnv; it: ForYouItem }) {
   if (it.kind === "decision") return <DecisionCard p={p} d={it.decision} />;
-  if (it.kind !== "permission") return <MergeHoldCard p={p} e={it.entry} />;
+  if (it.kind === "mergeHold") return <MergeHoldCard p={p} e={it.entry} />;
+  if (it.kind === "pr") return <PrCard p={p} it={it} />;
   const q = it.ask;
   if (q.kind === "question" || q.rule === "question" || Boolean(q.question?.questions?.length)) return <QuestionCard p={p} q={q} />;
   if (q.held === "intake-file" && q.draft) return <IntakeCard p={p} q={q} d={q.draft} />;
   return <PermissionCard p={p} q={q} />;
 }
 
-// Every row has an icon, one sentence and its action. The Needs you heading always shows; All clear shows below it
-// only when both inbox and PR list loaded with no error and nothing waits in Needs you or To review.
+// The short name of an item in the "N more" row of a compact list.
+function itemName(it: ForYouItem): string {
+  if (it.kind === "mergeHold") return `PR #${it.pr} held`;
+  if (it.kind === "pr") return `PR #${it.pr}`;
+  if (it.kind === "decision") return it.decision.id;
+  return "permission";
+}
+
+// The filter row: All, then one chip per category that has items, each with its count (client/needs-you.ts).
+function FilterRow({ chips, active, onPick }: { chips: { key: NeedsFilter; label: string; count: number }[]; active: NeedsFilter; onPick(key: NeedsFilter): void }) {
+  return (
+    <View accessibilityRole="tablist" accessibilityLabel="Filter Needs you" style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
+      {chips.map((chip) => (
+        <Press key={chip.key} accessibilityRole="tab" accessibilityLabel={`${chip.label}, ${chip.count}`} accessibilityState={{ selected: active === chip.key }} aria-selected={active === chip.key}
+          hover={false} hitSlop={6} onPress={() => onPick(chip.key)}>
+          <Chip label={chip.label} count={chip.count} selected={active === chip.key} />
+        </Press>
+      ))}
+    </View>
+  );
+}
+
+// Every row has an icon, one sentence, its category tag and its action. With nothing to show, the group is one line.
 export function NeedsYou(p: {
   sources: NeedsSource[];
-  prsLoaded: boolean;
-  prsError: boolean;
-  reviewCount: number;
   openAgent?: (agentId: string) => void;
   canOpenReview(repo: string, pr: number): boolean;
   onOpenReview(repo: string, pr: number): void;
@@ -558,31 +593,27 @@ export function NeedsYou(p: {
   const [qText, setQText] = useKept<Record<string, Record<string, string>>>("needs:qText", {});
   const [qReset, setQReset] = useKept<Record<string, Record<string, number>>>("needs:qReset", {});
   const now = useNow(1000);
+  // The selected category lives for the session only (client/kept.ts), never in the settings.
+  const [selected, setSelected] = useKept<NeedsFilter>("needs:filter", "all");
   const multi = p.sources.length > 1;
-  const items: NeedsCard[] = p.sources.flatMap((src) => (src.inbox ? inboxItems(src.inbox) : []).map((it) => ({ src, it })));
-  // A source that failed to read: its inbox says so, or its subscription failed before the first event.
-  // Only a feed with no inbox yet gets Retry: an inbox that reports its own read error is the engine's answer.
-  const errors = p.sources.map((s) => ({ repo: s.repo, error: s.inbox?.error ?? (s.inbox ? null : s.error ?? null), retry: s.inbox ? undefined : s.retry })).filter((s) => s.error);
-  const inboxLoaded = p.sources.every((s) => !!s.inbox);
-  const clear = forYouClear({
-    inboxLoaded,
-    inboxError: errors.length > 0,
-    inboxCount: items.length,
-    prsLoaded: p.prsLoaded,
-    prsError: p.prsError,
-    reviewCount: p.reviewCount,
-  });
-  if (!items.length && !errors.length && !inboxLoaded) return <View style={{ gap: space[2] }}><Title text="Needs you" /><Skeleton h={88} r={radius.panel} /></View>;
-  if (!items.length && !errors.length) {
+  const all: NeedsCard[] = p.sources.flatMap((src) => (src.needsYou?.items ?? []).map((it) => ({ src, it })));
+  const total = p.sources.reduce((n, s) => n + (s.needsYou?.total ?? 0), 0);
+  const loaded = p.sources.every((s) => !!s.needsYou);
+  const filter = needsFilter(sumCounts(p.sources.flatMap((s) => (s.needsYou ? [s.needsYou.counts] : []))), selected);
+  // A selected category that has no item left goes back to All (only on a loaded model: no data yet says nothing).
+  useEffect(() => {
+    if (loaded && filter.active !== selected) setSelected(filter.active);
+  }, [loaded, filter.active, selected, setSelected]);
+  const items = filterNeeds(all, filter.active, (card) => card.it.category);
+  // A source that failed to read: its push names the source the server could not read, or its subscription failed
+  // before the first push. Only a feed with no model yet gets Retry: a push that reports its own error is the server's answer.
+  const errors = p.sources.map((s) => ({ repo: s.repo, error: s.error ?? (s.needsYou ? null : s.feedError ?? null), retry: s.needsYou ? undefined : s.retry })).filter((s) => s.error);
+  if (!all.length && !errors.length && !loaded) return <View style={{ gap: space[2] }}><Title text="Needs you" /><Skeleton h={88} r={radius.panel} /></View>;
+  if (!all.length && !errors.length) {
     return (
-      <View style={{ gap: space[2] }}>
-        <Title text="Needs you" />
-        {clear ? (
-          <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], paddingVertical: space[2], paddingHorizontal: space[1] }}>
-            <Icon name="CircleCheck" size={16} color={c.statusSuccess} />
-            <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foregroundMuted }}>All clear</Text>
-          </View>
-        ) : null}
+      <View accessible accessibilityLabel="Nothing needs you" style={{ flexDirection: "row", alignItems: "center", gap: space[2], minHeight: 28 }}>
+        <Icon name="Check" size={16} color={c.statusSuccess} />
+        <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foregroundMuted }}>Nothing needs you</Text>
       </View>
     );
   }
@@ -608,12 +639,13 @@ export function NeedsYou(p: {
   const row = ({ src, it }: NeedsCard, i: number) => {
     const repo = src.repo;
     const cardKey = `${repo}:${it.key}`;
-    const env: CardEnv = { ...shared, repo, cardKey, first: i === 0, tagged: (meta) => (multi ? [repo, meta].filter(Boolean).join(" · ") : meta) };
+    const env: CardEnv = { ...shared, repo, cardKey, tag: CATEGORY_TAG[it.category], first: i === 0, tagged: (meta) => (multi ? [repo, meta].filter(Boolean).join(" · ") : meta) };
     return <NeedsCardView key={cardKey} p={env} it={it} />;
   };
   return (
     <View style={{ gap: space[2] }}>
-      <Title text="Needs you" count={items.length} />
+      <Title text="Needs you" count={total} />
+      {filter.chips.length ? <FilterRow chips={filter.chips} active={filter.active} onPick={setSelected} /> : null}
       {errors.map((s) => {
         const text = `Couldn't read what waits${multi ? ` in ${s.repo}` : ""}: ${s.error}`;
         return s.retry ? <FeedRetry key={s.repo} text={text} what={`what waits in ${s.repo}`} onRetry={s.retry} /> : <InlineError key={s.repo} text={text} />;
@@ -623,7 +655,7 @@ export function NeedsYou(p: {
           {shown.map(row)}
           {shown.length < items.length ? (
             <Row onPress={() => setMore(true)} label="Show every item">
-              <Meta text={`${items.length - shown.length} more · ${items.slice(shown.length).map(({ it: x }) => (x.kind === "mergeHold" ? `PR #${x.entry.pr} held` : x.kind === "decision" ? x.decision.id : "permission")).join(", ")}`} />
+              <Meta text={`${items.length - shown.length} more · ${items.slice(shown.length).map(({ it }) => itemName(it)).join(", ")}`} />
             </Row>
           ) : null}
         </Group>

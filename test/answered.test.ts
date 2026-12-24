@@ -4,9 +4,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { APPLIED_TTL_MS } from "../client/applied.ts";
 import { createAnswered, SETTLED_GRACE_MS } from "../client/answered.ts";
-import { reviewBadge } from "../client/format.ts";
 import { keptRead, keptWrite } from "../client/kept.ts";
-import type { RuntimeEntry } from "../shared/panel.ts";
+import { classifyForYou } from "../shared/for-you.mjs";
+import { inboxItems, type ForYou, type RuntimeEntry } from "../shared/panel.ts";
 
 const T = 1_000_000;
 const inbox = (decisions: string[], asks: [string, string][] = []) =>
@@ -15,16 +15,55 @@ const ids = (i: { decisions: { id: string }[] }) => i.decisions.map((d) => d.id)
 const entry = (id: string, until: string | null = null): RuntimeEntry => ({ id, kind: "pause", at: "", by: "me", until }) as RuntimeEntry;
 const untilOf = (a: ReturnType<typeof createAnswered>, list: RuntimeEntry[], now: number) => a.overlayRuntime("o/r", list, now).map((e) => [e.id, e.until]);
 
-test("a decision answer hides the card at once, lowers the badge, and a snapshot that still lists it keeps it hidden", () => {
+test("a decision answer hides the card at once, and a snapshot that still lists it keeps it hidden", () => {
   const a = createAnswered();
   const live = inbox(["d1", "d2"]);
-  assert.equal(reviewBadge([live as never]), 2);
+  assert.equal(inboxItems(live).length, 2);
   a.answer("o/r", "d:d1", T);
   const shown = a.overlayInbox("o/r", live, T + 10);
   assert.deepEqual(ids(shown), ["d2"]);
-  assert.equal(reviewBadge([shown as never]), 1);
+  assert.equal(inboxItems(shown).length, 1);
   a.settleInbox("o/r", live, T + 20); // a snapshot that still lists d1 settles nothing
   assert.deepEqual(ids(a.overlayInbox("o/r", live, T + 30)), ["d2"]);
+});
+
+// The server's Needs you model (shared/for-you.mjs) of two decisions (one ask: a question; one engine decision: a
+// run), one permission (an approval) and one PR to review.
+const needsYouOf = (): ForYou["needsYou"] => classifyForYou({
+  decisions: [
+    { id: "d1", kind: "ask", question: "q", at: "2026-12-12T00:00:02Z" },
+    { id: "d2", kind: "stalled", question: "q", at: "2026-12-12T00:00:01Z" },
+  ],
+  permissions: [{ run: "r1", request: "q1", at: "2026-12-12T00:00:00Z" }],
+  prs: [{ repo: "o/r", pr: 7, title: "t", headSha: "aaa", isDraft: false, states: ["PendingReview"], managed: true, checks: "pass", verdict: "pass", issues: [] }],
+} as never).needsYou as ForYou["needsYou"];
+
+test("overlayNeedsYou: an answered card leaves the model, and the counts and the total go down by its server category", () => {
+  const a = createAnswered();
+  const model = needsYouOf();
+  assert.deepEqual(model.items.map((i) => [i.key, i.category]), [["d:d1", "question"], ["p:r1:q1", "approval"], ["d:d2", "run"], ["pr:7", "pr"]]);
+  assert.equal(a.overlayNeedsYou("o/r", model, T), model, "no pending answer: the same model");
+  a.answer("o/r", "d:d1", T);
+  a.answer("o/r", "p:r1:q1", T);
+  const shown = a.overlayNeedsYou("o/r", model, T + 1);
+  assert.deepEqual(shown.items.map((i) => i.key), ["d:d2", "pr:7"]);
+  assert.deepEqual(shown.counts, { question: 0, approval: 0, run: 1, pr: 1 });
+  assert.equal(shown.total, 2);
+  // Another repository's answers and an expired record change nothing.
+  assert.equal(a.overlayNeedsYou("o/other", model, T + 1), model);
+  assert.equal(a.overlayNeedsYou("o/r", model, T + APPLIED_TTL_MS).total, 4);
+});
+
+test("overlayNeedsYou: the inbox snapshot settles the answer for the model too, and a refusal brings the card back", () => {
+  const a = createAnswered();
+  const model = needsYouOf();
+  const id = a.answer("o/r", "d:d2", T);
+  assert.equal(a.overlayNeedsYou("o/r", model, T + 1).counts.run, 0);
+  a.drop(id);
+  assert.equal(a.overlayNeedsYou("o/r", model, T + 2).counts.run, 1);
+  a.answer("o/r", "d:d2", T + 3);
+  a.settleInbox("o/r", inbox(["d1"]), T + 4); // the engine dropped d2
+  assert.deepEqual(a.overlayNeedsYou("o/r", model, T + 5).items.map((i) => i.key), ["d:d1", "p:r1:q1", "pr:7"], "a late model that still lists d2 keeps it hidden");
 });
 
 test("permission and question answers hide by run and request", () => {

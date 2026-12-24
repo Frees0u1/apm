@@ -1,12 +1,14 @@
 // The engine snapshot of the selected repository (status, inbox, runs, runtime), split by who needs it:
-// the shell keeps the status (Supervisor outbox) and the inbox (For you badge, Needs you) on every tab;
+// the shell keeps the status (Supervisor outbox) and the inbox (the engine chip, the Tasks cards and the answered overlay) on every tab;
 // For you and Tasks add the live runs and the runtime holds while they are open (TabEnginesProvider).
 // Tasks cards (Start now refusal reasons, Working run lookup, Blocked engine waits) read both parts.
 // It shares the same cached `engine panel --live --json` read as EngineChip on the server (server/apm.ts).
+// The shell also keeps the For you model (`apm.for-you`) of the selected repository: Needs you and the For you badge read it.
 import { createContext, useContext, useEffect, useMemo, useSyncExternalStore, type ReactNode } from "react";
 import { inboxItems, type EngineStatus, type RepoEngineSnapshot } from "../shared/contracts";
-import { useShellEngine, useTabEngine } from "./Apm";
+import { useForYouFeed, useShellEngine, useTabEngine } from "./Apm";
 import { answered } from "./answered";
+import type { NeedsYouModel } from "./needs-you";
 
 // Opens the APM panel on a repository, optionally opening a specific run's sheet (docs/design.md 9.2).
 export const OpenApmContext = createContext<(repo: string) => void>(() => {});
@@ -14,6 +16,12 @@ export const OpenApmContext = createContext<(repo: string) => void>(() => {});
 export const OpenRunsContext = createContext<(repo: string, runId?: string) => void>(() => {});
 
 export const RepoEnginesContext = createContext<Map<string, RepoEngineSnapshot>>(new Map());
+
+// The Needs you part of the For you model, by lowercase repository, with the `answered` overlay applied. `needsYou` is
+// null until the first push. `error` is the push's own error (a source the server could not read; the model holds what
+// the other sources gave). `feedError` is why the subscription failed or stalled before its first push; `retry` opens it again.
+export type ForYouShown = { needsYou: NeedsYouModel | null; error: string | null; feedError: string | null; retry?: () => void };
+export const ForYouContext = createContext<Map<string, ForYouShown>>(new Map());
 
 // The cards shown in Needs you: the overlaid inbox once it is loaded, so an answered card leaves the chip at once too.
 export function useEngineWaits(repo: string, data: EngineStatus | null): number {
@@ -27,7 +35,7 @@ export function RepoEnginesProvider({ repo, children }: { repo: string; children
   useEffect(() => {
     if (snap.inbox) answered.settleInbox(repo, snap.inbox); // ignores a failed read: its empty lists say nothing about the cards
   }, [repo, snap.inbox]);
-  // The cards the user just answered stay out of every inbox reader (Needs you, the For you badge) until the engine drops them (client/answered.ts).
+  // The cards the user just answered stay out of every inbox reader, and out of the For you model below, until the engine drops them (client/answered.ts).
   const version = useSyncExternalStore(answered.subscribe, answered.version);
   const shown = useMemo(() => {
     void version;
@@ -36,7 +44,25 @@ export function RepoEnginesProvider({ repo, children }: { repo: string; children
     const feeds = { status: snap.gates.status, inbox: snap.gates.inbox };
     return new Map<string, RepoEngineSnapshot>([[k, { status: snap.status, inbox, inboxError: snap.inboxError, runs: null, queued: null, runtime: null, runtimeError: null, feeds }]]);
   }, [repo, snap.status, snap.inbox, snap.inboxError, snap.gates.status, snap.gates.inbox, version]);
-  return <RepoEnginesContext.Provider value={shown}>{children}</RepoEnginesContext.Provider>;
+  // One For you subscription, for the selected repository. The inbox feed above settles the answered cards for it too.
+  const forYou = useForYouFeed(repo);
+  const forYouShown = useMemo(() => {
+    void version;
+    const k = repo.toLowerCase();
+    const feed = forYou.data;
+    const value: ForYouShown = {
+      needsYou: feed ? answered.overlayNeedsYou(k, feed.forYou.needsYou) : null,
+      error: feed?.error ?? null,
+      feedError: forYou.gate.state === "failed" ? forYou.gate.error : null,
+      retry: forYou.gate.retry,
+    };
+    return new Map<string, ForYouShown>([[k, value]]);
+  }, [repo, forYou.data, forYou.gate, version]);
+  return (
+    <RepoEnginesContext.Provider value={shown}>
+      <ForYouContext.Provider value={forYouShown}>{children}</ForYouContext.Provider>
+    </RepoEnginesContext.Provider>
+  );
 }
 
 // The tab part: mounted around For you and Tasks, so the runs and runtime feeds open with the tab and close when it leaves.

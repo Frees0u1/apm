@@ -3,7 +3,8 @@ import test from "node:test";
 import { placePrReview, type PrPlacementInput } from "../shared/review-placement.mjs";
 import { inboxSchema, runsFeedSchema } from "../shared/panel.ts";
 import { createApplied } from "../client/applied.ts";
-import { reconcileReviews, reviewBadge, reviewSections } from "../client/format.ts";
+import { reconcileReviews, reviewSections } from "../client/format.ts";
+import { classifyForYou } from "../shared/for-you.mjs";
 
 const H1 = "bdb9585d00000000000000000000000000000001";
 const H2 = "10bd02ea00000000000000000000000000000002";
@@ -271,7 +272,9 @@ test("AC-3 lifecycle transition: red CI -> repair -> verify -> Pass -> approve -
       holds: [{ pr: 681, head: H1, approvedHead: H1, stage: "waiting", why: "CI failed", needsYou: false }],
     },
   });
-  assert.equal(reviewBadge([quietInbox]), 0);
+  // The badge is the For you model's Needs you total (shared/for-you.mjs).
+  const badge = (i: typeof quietInbox) => classifyForYou({ decisions: i.decisions, permissions: i.permissions, noVerdict: i.noVerdict, mergeQueue: i.mergeQueue } as never).needsYou.total;
+  assert.equal(badge(quietInbox), 0);
 
   const actionableInbox = inboxSchema.parse({
     repo: "o/r", decisions: [], permissions: [], noVerdict: [], error: null,
@@ -280,7 +283,7 @@ test("AC-3 lifecycle transition: red CI -> repair -> verify -> Pass -> approve -
       holds: [{ pr: 681, head: H1, approvedHead: H1, stage: "refused", why: "branch protection", needsYou: true }],
     },
   });
-  assert.equal(reviewBadge([actionableInbox]), 1);
+  assert.equal(badge(actionableInbox), 1);
 });
 
 test("AC-4 fallbacks: mixed repos, missing engine data, Manual, standalone, verdicts off, stale client snapshot", () => {

@@ -1,7 +1,7 @@
 import { type RepoEngineSnapshot } from "../shared/cards.ts";
 import type { Pr } from "../shared/contracts";
 import type { PrActKind } from "./applied.ts";
-import { inboxItems, MERGE_STAGES, type Inbox } from "../shared/panel.ts";
+import { MERGE_STAGES } from "../shared/panel.ts";
 import { placePrReview } from "../shared/review-placement.mjs";
 import { shortSha } from "../shared/helpers.mjs";
 
@@ -126,24 +126,6 @@ export function reviewSections<T extends Pick<Pr, "column" | "repo" | "number"> 
     .filter((s) => s.items.length > 0);
 }
 
-// The For you empty state: true only when both the inbox and PR list loaded with no error, and neither Needs you nor
-// To review has an item. Agents revising and Merge queue rows do not suppress All clear.
-export function forYouClear(input: {
-  inboxLoaded: boolean;
-  inboxError: boolean;
-  inboxCount: number;
-  prsLoaded: boolean;
-  prsError: boolean;
-  reviewCount: number;
-}): boolean {
-  return input.inboxLoaded
-    && !input.inboxError
-    && input.prsLoaded
-    && !input.prsError
-    && input.inboxCount === 0
-    && input.reviewCount === 0;
-}
-
 // What a transitional row says: Approving while the GitHub request runs, then who merges next. Managed PRs wait on the
 // engine; a Manual or unmanaged PR waits on a person to merge it on GitHub.
 export function approvalTransitionStatus(
@@ -156,10 +138,6 @@ export function approvalTransitionStatus(
   const managed = states.length > 0 || (pr.issues?.length ?? 0) > 0 || (pr.verdict ?? null) !== null;
   if (!managed) return "Approved · Maintainer merges on GitHub";
   return "Approved · Waiting for engine";
-}
-
-export function reviewBadge(inboxes: readonly (Inbox | null | undefined)[]): number {
-  return inboxes.reduce((count, inbox) => count + (inbox ? inboxItems(inbox).length : 0), 0);
 }
 
 // Reconcile the server's PR list with live engine feeds (mergeQueue, runs, queued, noVerdict) via the shared

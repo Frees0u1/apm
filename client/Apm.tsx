@@ -8,9 +8,10 @@ import { useEffect, useMemo, useState } from "react";
 import { RefreshControl, View } from "react-native";
 import { ignore } from "../shared/ignore.mjs";
 import {
-  engineStatus, inbox, runsFeed, runtimeFeed, supervisorBindClaim, supervisorStart, whoami,
+  engineStatus, forYouFeed, inbox, runsFeed, runtimeFeed, supervisorBindClaim, supervisorStart, whoami,
   type EngineStatus, type FeedGateState, type Inbox, type QueuedJob, type RepoEngineSnapshot, type RunRow, type RuntimeEntry,
 } from "../shared/contracts";
+import type { ForYouFeed } from "../shared/panel.ts";
 import { feedGate } from "./feed-gate";
 import { useAct, type Act } from "./act";
 import { useBoardSubscription } from "./board-subscription";
@@ -38,6 +39,8 @@ function useFeed<T>(sub: Parameters<typeof useBoardSubscription>[0], repo: strin
 export const useRunsFeed = (repo: string) => useFeed<{ runs: RunRow[]; runsMore: number; runsCursor: string | null; error: string | null }>(runsFeed as never, repo);
 export const useRuntimeFeed = (repo: string) => useFeed<{ entries: RuntimeEntry[]; error: string | null }>(runtimeFeed as never, repo);
 export const useEngineStatus = (repo: string) => useFeed<EngineStatus>(engineStatus as never, repo);
+// The For you model of the repository (`apm.for-you`, server/for-you.ts): Needs you and the For you badge read it.
+export const useForYouFeed = (repo: string) => useFeed<ForYouFeed>(forYouFeed as never, repo);
 // The shell's part: the status (Supervisor outbox) and the inbox (For you badge).
 type ShellEngine =Pick<RepoEngineSnapshot, "status" | "inbox" | "inboxError"> & { gates: { status: FeedGateState; inbox: FeedGateState } };
 export function useShellEngine(repo: string): ShellEngine {
