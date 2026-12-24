@@ -7,6 +7,7 @@ import test from "node:test";
 import { invariant } from "../workflow/lib/rules.mjs";
 import { parseCommand } from "../workflow/lib/parse-cmd.mjs";
 import { apmFlowCommand, classify, decide, expandLoop, normalize, patternFor, tooSpecific } from "../workflow/lib/broker.mjs";
+import { writeOut } from "../workflow/lib/shell-loop.mjs";
 import { treeLink } from "../workflow/lib/broker-local.mjs";
 import { grantsCheck } from "../workflow/lib/doctor.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
@@ -1502,6 +1503,51 @@ test("broker: the task output directory under the Paseo workspace root name and 
   const real = (at) => (p) => (p === at || p.startsWith(`${at}/`) ? p.replace(at, "/h/secrets") : p);
   for (const at of ["/tmp/claude-501", "/tmp/claude-501/-h--paseo-worktrees-x"]) assert.equal(d(`cat ${parentFile}`, { realpath: real(at) }).decision === "approve", false, at);
   for (const cmd of [`grep fail ${parentFile}/../../../../x`, `echo x > ${parentFile}`, `rm ${parentFile}`, `until grep -q x ${parentFile} 2>${parentFile}; do sleep 5; done`, `until grep -q x ${parentFile} 2>/tmp/x; do sleep 5; done`]) assert.equal(d(cmd).decision === "approve", false, cmd);
+});
+
+test("broker: a wait on the run's own task output with the path in a shell variable, for Bash and Monitor (#1795)", () => {
+  const wt = "/h/.paseo/worktrees/x/agent-issue-1";
+  const base = { worktree: wt, repo: "/r", home: "/h", defaultBranch: "main", uid: 501, tmp: ["/tmp"], realpath: (p) => p };
+  const d = (command, name = "Bash") => decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), grants: [], request: { id: "p1", provider: "claude", name, kind: "tool", input: { command, description: "wait" } }, ctx: { ...base, unattended: true } });
+  const file = (dir, uid = 501) => `/tmp/claude-${uid}/${dir}/s1/tasks/b1.output`;
+  const wait = (f) => `f=${f}; until grep -q "^ℹ fail" $f; do sleep 10; done; grep -E "^ℹ (tests|pass|fail)|^✖ " $f`;
+  const own = "-h--paseo-worktrees-x-agent-issue-1";
+  // AC-1: the issue's command, as Monitor and as Bash, under the worktree name and the Paseo workspace root name.
+  for (const dir of [own, "-h--paseo-worktrees-x"]) for (const name of ["Monitor", "Bash"]) {
+    assert.equal(d(wait(file(dir)), name).decision, "approve", `${name} ${dir}`);
+  }
+  for (const cmd of [`f=${file(own)}\nuntil grep -q "^ℹ fail" "$f"; do sleep 10; done\ntail -n 20 "$f"`, `f=${file(own)}; while grep -q running $f; do sleep 5; done; wc -l $f`, `f="${file(own)}"; until grep -q "^ℹ fail" "$f"; do sleep 5; done; cat "$f"`]) assert.equal(d(cmd, "Monitor").decision, "approve", cmd);
+  // AC-2: another worktree, another uid, the bare parent and `..` stay closed.
+  for (const f of [file("-h--paseo-worktrees-x-agent-issue-2"), file(own, 502), file("-h--paseo-worktrees"), `${file(own)}/../../../../x`]) {
+    for (const name of ["Monitor", "Bash"]) assert.notEqual(d(wait(f), name).decision, "approve", `${name} ${f}`);
+  }
+  // AC-3: a write through the followed path is still a write outside the worktree.
+  const f = file(own);
+  for (const cmd of [`${wait(f)}; echo x > $f`, `${wait(f)}; rm $f`, `${wait(f)}; rm -rf "$f"`, `f=${f}; until grep -q x $f 2>$f; do sleep 5; done`, `f=${f}; until grep -q x $f > $f; do sleep 5; done`,
+    `f=${f}; until grep -q x $f; do sleep 5; done; cp .apm/tmp/a $f`, `f=${f}; until grep -q x $f; do sleep 5; done; tee $f < README.md`]) {
+    for (const name of ["Monitor", "Bash"]) assert.notEqual(d(cmd, name).decision, "approve", `${name} ${cmd}`);
+  }
+  // AC-4: a line with a `for`, a `case`, an inline function, `&&`, `||`, `&` or a pipe at the top level, or a name
+  // assigned twice or after its use, follows no assignment: `$f` stays unknown and the line waits. With plain `;`
+  // separators and only a wait loop, the same line is followed and approved.
+  const tail = `until grep -q y $f; do sleep 1; done; cat "$f"`;
+  assert.equal(d(`f=.apm/tmp/x; ${tail}`).decision, "approve");
+  assert.equal(writeOut(`f=.apm/tmp/x; ${tail}`).waitsOnly, true);
+  const off = [
+    `test -f a && f=.apm/tmp/x; ${tail}`,
+    `f=/out/x; test -f a && f=.apm/tmp/x; ${tail}`,
+    `f=/out/x; f=.apm/tmp/x; ${tail}`,
+    `f=.apm/tmp/x; for a in b; do cat $a; done; ${tail}`,
+    `f=.apm/tmp/x; case b in b) cat b;; esac; ${tail}`,
+    `g(){ cat $1; }; f=.apm/tmp/x; g b; ${tail}`,
+    `f=.apm/tmp/x; until grep -q y $f; do sleep 1; done && cat "$f"`,
+    `f=.apm/tmp/x; until grep -q y $f; do sleep 1; done; true || cat "$f"`,
+    `f=.apm/tmp/x & ${tail}`,
+    `f=.apm/tmp/x | cat; ${tail}`,
+    `until grep -q y $f; do sleep 1; done; f=.apm/tmp/x; cat "$f"`,
+  ];
+  for (const cmd of off) assert.notEqual(d(cmd).decision, "approve", cmd);
+  for (const cmd of off.slice(3, 7)) assert.equal(writeOut(cmd)?.waitsOnly ?? false, false, cmd);
 });
 
 test("broker: the run's own Claude background task output is read-only readable, nothing else in the temporary directory (#1068)", () => {
