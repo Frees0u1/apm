@@ -19,7 +19,7 @@ import { TaskBrief } from "./TaskBrief";
 import { useRequests } from "./Requests";
 import type { ShipItem, Supervisor } from "../shared/agents-line";
 import {
-  approvalMark, type ApprovalMark as ApprovalMarkData, bandTop, BOOTH_ROBOT_H, CARD_H, chipBox, chipDy, chipText, STAMP_CHIP_DY, type Rect, HOLD_H, handBackLoop, laneBoxes, laneDraw, laneTops, type Loop, loopChevron, reworkW, UNDER_X, SKIP_H, STAMP_GAP, STAMP_PR, TEXT_H, drawnCrew, escapeLeavesFull, FACTORY, handBacks, handBackTone, hasIdleHead, holdsForYou, idleLabel, idleText, dropMs, laneExit, laneGroups, laneSlots, PLANNED_W, lineGeometry, parseIssueInput, reworkLoop, shiftHoldMs, shipAnimates, skipAt, stampAt, stampStyle, STATION_LABEL, STATIONS, visitsNow, wrapsOnShip,
+  approvalMark, type ApprovalMark as ApprovalMarkData, bandTop, BOOTH_ROBOT_H, CARD_H, chipBox, chipDy, chipText, STAMP_CHIP_DY, type Rect, HOLD_H, handBackLoop, laneBoxes, laneDraw, laneTops, type Loop, loopChevron, reworkW, UNDER_X, SKIP_H, STAMP_GAP, STAMP_PR, TEXT_H, drawnCrew, escapeLeavesFull, FACTORY, handBacks, handBackTone, hasIdleHead, holdsForYou, idleLabel, idleText, dropMs, laneExit, laneGroups, type LaneIssue, laneSlots, PLANNED_W, lineGeometry, parseIssueInput, reworkLoop, shiftHoldMs, shipAnimates, skipAt, stampAt, stampStyle, STATION_LABEL, STATIONS, visitsNow, wrapsOnShip,
   type Arrivals, type Crate, type EngineHead, type Geometry, type LaneDraw, type LineData, type Stamp, type Station, type StationState, type Tone,
 } from "./agents-line";
 export { FACTORY };
@@ -55,7 +55,7 @@ const REST = { restDisplacementThreshold: 0.5, restSpeedThreshold: 0.5 };
 // runtime, who the maintainer is, and the action runner.
 export type BriefEnv = { repo: string; runs: RunRow[] | null; runtime: RuntimeEntry[] | null; me: string | null; a: Act; toast: ToastApi };
 // `push`: the line's push feed (apm.line.changed) failed or stalled, so the line no longer follows the engine until Retry.
-type LineProps = { data: LineData | null; rank?: ReadonlyMap<number, number>; loading: boolean; error: string | null; onRetry(): void; push?: { error: string | null; retry(): void } | null; fresh: Arrivals; brief: BriefEnv; openAgent?: (agentId: string) => void; full?: boolean; onFull?(next: boolean): void; modeSwitch?: ReactNode };
+type LineProps = { data: LineData | null; issues?: ReadonlyMap<number, LaneIssue>; loading: boolean; error: string | null; onRetry(): void; push?: { error: string | null; retry(): void } | null; fresh: Arrivals; brief: BriefEnv; openAgent?: (agentId: string) => void; full?: boolean; onFull?(next: boolean): void; modeSwitch?: ReactNode };
 
 export function AgentsLine(p: LineProps) {
   const ui = useUi();
@@ -120,7 +120,7 @@ function Line(p: LineProps & { onRobot(a: CardAgent, c: Crate | null): void; onC
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: space[2] }}>
         <View style={{ paddingHorizontal: compact ? 0 : space[4] }}>
           <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
-            {g ? <Floor g={g} data={p.data} rank={p.rank} loading={p.loading} tread={tread} fresh={p.fresh} onRobot={onRobot} onCrate={onCrate} onShip={onShip} /> : null}
+            {g ? <Floor g={g} data={p.data} issues={p.issues} loading={p.loading} tread={tread} fresh={p.fresh} onRobot={onRobot} onCrate={onCrate} onShip={onShip} /> : null}
           </View>
         </View>
       </ScrollView>
@@ -226,13 +226,13 @@ function Booth({ head, repo, supervisor, profile, onProfile, openAgent, onRobot,
 /* eslint-disable apm/no-style-literal -- the drawn factory scene (floor, lanes, crates, robots): its shapes are sized to the drawing, not to the UI scale */
 // Memoized: the footer's typing and the booth's profile sheet do not render every lane.
 const Floor = memo(FloorView);
-function FloorView({ g, data, rank, loading, tread, fresh, onRobot, onCrate, onShip }: { g: Geometry; data: LineData | null; rank?: ReadonlyMap<number, number>; loading: boolean; tread: Animated.Value; fresh: Arrivals; onRobot(a: CardAgent, c: Crate | null): void; onCrate(c: Crate): void; onShip(item: ShipItem): void }) {
+function FloorView({ g, data, issues, loading, tread, fresh, onRobot, onCrate, onShip }: { g: Geometry; data: LineData | null; issues?: ReadonlyMap<number, LaneIssue>; loading: boolean; tread: Animated.Value; fresh: Arrivals; onRobot(a: CardAgent, c: Crate | null): void; onCrate(c: Crate): void; onShip(item: ShipItem): void }) {
   const { reduceMotion } = useUi();
   const animates = shipAnimates({ reduceMotion });
   const crates = useMemo(() => data?.crates ?? [], [data]);
   // No lane folds: a lane with no agent states why it waits. The planned lanes wait in a collapsible area at the right end.
   const [plannedOpen, setPlannedOpen] = useKept("agents.planned", false);
-  const groups = useMemo(() => laneGroups(crates, rank), [crates, rank]);
+  const groups = useMemo(() => laneGroups(crates, issues), [crates, issues]);
   const { lanes: shown, x, toggleX, width: contentW } = laneSlots(groups, g.laneW, plannedOpen);
   // A crate that just shipped keeps the lane it had until it lands in the bin, then the lane moves left and fades out. A crate that
   // just finished Plan, with the planned area collapsed, keeps its lane and moves to the planned toggle as it fades out. Reduced

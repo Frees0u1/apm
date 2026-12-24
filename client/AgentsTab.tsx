@@ -11,7 +11,7 @@ import { sameName } from "../shared/helpers.mjs";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useAct } from "./act";
 import { useBoardSubscription } from "./board-subscription";
-import { useDispatchRank } from "./board-context";
+import { useLaneIssues } from "./board-context";
 import { feedGate } from "./feed-gate";
 import { useMe, useRepoEngineSnapshot } from "./Apm";
 import { AgentsLite } from "./AgentsLite";
@@ -57,8 +57,8 @@ function FullFlow({ repo, openAgent, full, onFull, modeSwitch }: { repo: string;
   const fetchLine = useRpc(lineAt);
   const line = useQuery({ queryKey: [...LINE_KEY, repo, "at"], queryFn: () => fetchLine({ repo }), staleTime: 0 });
   const snap = useRepoEngineSnapshot(repo);
-  // The Tasks dispatch order, for the planned lanes (the issues query is shared with Tasks).
-  const rank = useDispatchRank(repo);
+  // The issue states and the Tasks dispatch order, for the lane groups (the issues query is shared with Tasks).
+  const issues = useLaneIssues(repo);
   const toast = useToast();
   const a = useAct(toast);
   const me = useMe();
@@ -98,16 +98,16 @@ function FullFlow({ repo, openAgent, full, onFull, modeSwitch }: { repo: string;
   const { status: sStatus, inbox: sInbox, runs: sRuns, queued: sQueued, runtime: sRuntime } = snap;
   // The snapshot object is new on each render; its feeds change only on an event, so the line is rebuilt on those and on the clock.
   const shown = useMemo(
-    () => (frames.cur ? liveLine(frames.cur, { status: sStatus, inbox: sInbox, runs: sRuns, queued: sQueued, runtime: sRuntime }, live, clockNow) : null),
-    [frames.cur, sStatus, sInbox, sRuns, sQueued, sRuntime, live, clockNow],
+    () => (frames.cur ? liveLine(frames.cur, { status: sStatus, inbox: sInbox, runs: sRuns, queued: sQueued, runtime: sRuntime }, live, clockNow, issues) : null),
+    [frames.cur, sStatus, sInbox, sRuns, sQueued, sRuntime, live, clockNow, issues],
   );
-  const fresh = useMemo(() => arrivals(frames.prev, shown ?? NO_DATA, rank), [frames.prev, shown, rank]);
+  const fresh = useMemo(() => arrivals(frames.prev, shown ?? NO_DATA, issues), [frames.prev, shown, issues]);
 
   // The push feed has no data of its own: it fails when it errored, closed or never opened within STALL_MS.
   const pushGate = feedGate(feed, false);
   const push = pushGate.state === "failed" ? { error: pushGate.error, retry: feed.retry } : null;
   return (
-    <AgentsLine data={shown} rank={rank} loading={!shown && line.isLoading} error={line.error ? message(line.error) : null} onRetry={() => void line.refetch()} push={push} fresh={fresh} openAgent={openAgent} full={full} onFull={onFull} modeSwitch={modeSwitch}
+    <AgentsLine data={shown} issues={issues} loading={!shown && line.isLoading} error={line.error ? message(line.error) : null} onRetry={() => void line.refetch()} push={push} fresh={fresh} openAgent={openAgent} full={full} onFull={onFull} modeSwitch={modeSwitch}
       brief={{ repo, runs: snap.runs, runtime: snap.runtime, me, a, toast }} />
   );
 }

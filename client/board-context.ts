@@ -4,7 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { boardIssuePreview, boardIssues, boardPrPreview, boardPrs } from "../shared/contracts";
 import { applied, type IssueList, type PrList } from "./applied";
 import { issuesShown, issuesView, PREVIEW_MAX_AGE_MS, scopeIssues } from "./repo-scope";
-import { dispatchRank } from "./agents-line";
+import { laneIssues, type LaneIssue } from "./agents-line";
 import { LIST_GC_MS, LIST_STALE_MS, LIVE_REFRESH_MS, REFRESH_MS } from "./refresh";
 
 export const LiveContext = createContext(false);
@@ -36,14 +36,14 @@ function useIssues() {
   return { ...q, retry };
 }
 
-// The Tasks dispatch order for the Agents line: the issue to place map of the Ready and Backlog queue columns, read from the same
-// `["apm","issues",repo]` query Tasks uses (one cache, one RPC). Undefined while the list has not answered (loading, or failed), so
-// the lanes then decide from their own marks and the planned lanes sort by issue number. A list with no Ready or Backlog issue gives an empty map.
-export function useDispatchRank(repo: string): Map<number, number> | undefined {
+// What the Agents line reads of the issues: per issue its state, its tracker mark and its place in the Tasks dispatch order
+// (`laneIssues`), read from the same `["apm","issues",repo]` query Tasks uses (one cache, one RPC). Undefined while the list has
+// not answered (loading, or failed), so the lanes then decide from their own marks and the planned lanes sort by issue number.
+export function useLaneIssues(repo: string): Map<number, LaneIssue> | undefined {
   const list = useRpc(boardIssues);
   const ms = useRefreshMs();
   const q = useQuery({ queryKey: ["apm", "issues", repo], queryFn: () => list({ repo }), refetchInterval: ms, staleTime: LIST_STALE_MS, gcTime: LIST_GC_MS, enabled: !!repo });
-  return useMemo(() => (q.data ? dispatchRank(q.data.issues) : undefined), [q.data]);
+  return useMemo(() => (q.data ? laneIssues(q.data.issues) : undefined), [q.data]);
 }
 
 // The local preview of one repository's issues (the engine's snapshot, no config read), keyed by repository so a late
