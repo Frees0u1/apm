@@ -11,7 +11,7 @@ import { generateReport } from "../scripts/eva/report.mjs";
 export const SINCE = "2026-12-10T00:00:00Z";
 export const UNTIL = "2026-12-12T00:00:00Z";
 export const REPO = "owner/fixture";
-export const HEAD40 = "a".repeat(40);
+const HEAD40 = "a".repeat(40);
 export const SCRIPTS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "scripts", "eva");
 
 // `eva.tmp` is the tmp folder of the running test. It changes for each test, so it is a property, not an exported binding.
