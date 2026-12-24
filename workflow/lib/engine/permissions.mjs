@@ -24,15 +24,12 @@ import { globalNpmRoot, kitReadPaths, PACKAGE_ROOT, readableDirs } from "../skil
 import { npmScriptsContext } from "./npm-scripts.mjs";
 import { BYPASS_MODES, providerFor } from "../providers/index.mjs";
 import { isTerminal, listRuns, readRun, transition, updateRun } from "./runs.mjs";
-
-// The refusal for a request of a run that ended: the engine closed it when the run ended (see transition()).
-const endedError = (r, requestId) => Object.assign(new Error(`run ${r.run} ended (${r.state}); its request ${requestId} is closed and was not answered`), { code: "ENDED" });
 import { hasFreeRoleSlot } from "./non-blocking.mjs";
 import { editBinding, listBindings, readBinding } from "./implementers.mjs";
 import { stateFromAgent } from "./backend.mjs";
 import { enqueue, permissionKey } from "./signals.mjs";
 import { brokerTarget } from "./broker-target.mjs";
-import { answerTarget, checkAnswer } from "./answer-target.mjs";
+import { answerTarget, checkAnswer, endedError } from "./answer-target.mjs";
 
 export { denialMessage, isQuestionAsk } from "./answer-target.mjs";
 
@@ -370,7 +367,7 @@ const mustQueue = (engine, rec, role) => Boolean(rec.userWaitSuspended) && !hasF
 // Queues a broker re-decision on a user-wait-suspended run when no role slot is free.
 function queueSuspendedResume(engine, r, q, again) {
   const pendingResume = { requestId: q.id, answer: again.decision === "deny" ? "deny" : "once", decision: again.decision, response: again.response, by: "broker", at: new Date(engine.now()).toISOString() };
-  updateRun(engineState(engine), r.run, (cur) => queuedPatch(cur, q.id, pendingResume), engine.now());
+  updateRun(engineState(engine), r.run, (cur) => (isTerminal(cur) ? null : queuedPatch(cur, q.id, pendingResume)), engine.now());
 }
 
 // The requests an agent lists for run `r` (backend list()/status() shape: `requests`, Paseo AgentPermissionRequest
@@ -704,6 +701,14 @@ const intakeOf = (engine, ask, cwd) => (answer, draft, shown, refresh) => applyI
 function runAnswerTarget(engine, r, requestId) {
   const st = engineState(engine);
   const ask = r.asks?.[requestId] ?? null;
+  // The run record when the run ended while the answer was on its way: the writes below then leave it as it is, because
+  // the end closed every ask of the run (transition()). answerTarget() reads it through `ended()`.
+  let endedRec = null;
+  const live = (cur, patch) => {
+    if (!isTerminal(cur)) return patch();
+    endedRec = cur;
+    return null;
+  };
   return {
     ask,
     handle: r.backend,
@@ -714,10 +719,11 @@ function runAnswerTarget(engine, r, requestId) {
     grant: (a, by) => alwaysAllow(engine, { run: r.run }, { id: requestId }, { by, pattern: a?.pattern ?? null }),
     queue: {
       due: () => mustQueue(engine, r, r.role),
-      write: (resume) => updateRun(st, r.run, (cur) => queuedPatch(cur, requestId, resume), engine.now()),
+      write: (resume) => updateRun(st, r.run, (cur) => live(cur, () => queuedPatch(cur, requestId, resume)), engine.now()),
     },
     // A null patch reaches updateRun as is, so it writes nothing (an empty patch would still bump times.updated).
-    merge: (fn) => updateRun(st, r.run, (cur) => fn({ permissions: cur.permissions, asks: cur.asks, raw: cur }), engine.now()),
+    merge: (fn) => updateRun(st, r.run, (cur) => live(cur, () => fn({ permissions: cur.permissions, asks: cur.asks, raw: cur })), engine.now()),
+    ended: () => endedRec,
     settleExtra: (cur) => (cur.userWaitSuspended ? { userWaitSuspended: null } : {}),
   };
 }

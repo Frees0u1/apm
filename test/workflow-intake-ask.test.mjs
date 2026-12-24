@@ -186,6 +186,19 @@ test("a request of an ended run is closed: the answer fails with ENDED and nothi
   assert.throws(() => notePermission(engine, run, "perm-old", { by: "supervisor", note: "n" }), { code: "ENDED" });
 });
 
+test("a run that ends while its answer is sent records no answer and no permission.answer event (#1744)", async (t) => {
+  const { dir, engine, run, backend } = setup(t);
+  await brokerRequests(engine, readRun(dir, run), { requests: [bash(FILE, "perm-race")] }, backend);
+  const racing = { ...backend, async respondToPermission() { transition(dir, run, "lost", { note: "timed out after 20 min" }, engine.now()); } };
+  await assert.rejects(answerPermission(engine, run, "perm-race", "once", { by: "alice", backend: racing }), { code: "ENDED" });
+  const got = readRun(dir, run);
+  assert.equal(got.state, "lost");
+  assert.equal(got.permissions["perm-race"], undefined, "the end closed the ask and the answer wrote nothing");
+  assert.equal(got.asks["perm-race"], undefined);
+  assert.equal(filesState(dir).events.read({ kind: "permission.answer" }).length, 0);
+  assert.deepEqual(filesState(dir).events.read({ kind: "permission.resolved" }).map((e) => e.resolution), ["run-lost"]);
+});
+
 test("intake ask: Always allow answers once and writes no grant", async (t) => {
   const { dir, engine, run, responses, backend } = setup(t);
   await brokerRequests(engine, readRun(dir, run), { requests: [bash(FILE, "perm-2")] }, backend);
