@@ -646,10 +646,18 @@
   },
   "shared/line-history.mjs": {
     "complexity": {
-      "count": 10
+      "count": 8
     },
     "no-nested-ternary": {
-      "count": 5
+      "count": 4
+    }
+  },
+  "shared/line-projection.mjs": {
+    "complexity": {
+      "count": 2
+    },
+    "no-nested-ternary": {
+      "count": 1
     }
   },
   "shared/notify-events.mjs": {
