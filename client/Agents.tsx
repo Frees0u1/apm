@@ -114,11 +114,11 @@ function AttentionRing({ radius }: { radius: number }) {
 // keep the spacing of a square avatar. The robot draws the state (lamp, eyes, ring) and, with `badge`, the role badge cut
 // out of `cut`. With a `bobKey` a running robot bobs in that key's phase; without one it stands still.
 export function ProviderAvatar({ provider, state, size, role, badge = false, cut, bobKey }: {
-  provider: AgentProvider; state: "running" | "attention" | "idle"; size: number; role?: CardAgent["role"]; badge?: boolean; cut?: string; bobKey?: string;
+  provider: AgentProvider; state: "running" | "attention" | "idle"; size: number; role: CardAgent["role"]; badge?: boolean; cut?: string; bobKey?: string;
 }) {
   return (
     <View style={{ width: size, height: size, alignItems: "center" }}>
-      <Robot provider={provider} role={role ?? "implementer"} state={state} h={size} badge={badge} cut={cut} phase={bobKey === undefined ? null : bobPhase(bobKey)} />
+      <Robot provider={provider} role={role} state={state} h={size} badge={badge} cut={cut} phase={bobKey === undefined ? null : bobPhase(bobKey)} />
     </View>
   );
 }
