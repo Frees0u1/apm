@@ -1594,6 +1594,11 @@ test("broker: a shell keyword that is only an argument does not make a wait loop
   for (const cmd of [`until grep -q x /etc/hosts; do sleep 20; done; echo done`, `until grep -q x ${log}; do sleep 20; rm ${log}; done; echo done`]) assert.notEqual(d(cmd).decision, "approve", cmd);
   // AC-4: a keyword in command position, inside one segment, is still refused.
   for (const op of ["||", "|", "&", "!", "(", "{"]) assert.notEqual(d(`true ${op} for x in a; do rm x; done`).decision, "approve", op);
+  // Reviewer finding 1: a keyword after `;` or a newline inside `$(...)` (splitSegments does not cut there) is refused.
+  for (const cmd of [`for x in a; do echo "$(true; for x in /etc/passwd; do cat $x; done)"; done`, `for x in a; do echo "$(true\nfor x in /etc/passwd; do cat $x; done)"; done`]) assert.notEqual(d(cmd).decision, "approve", cmd);
+  // Reviewer finding 2: behind `time`, the first command word is judged, not `time` itself.
+  for (const cmd of [`until grep -q x .apm/tmp/x; do sleep 5; done; time grep -q done .apm/tmp/x`, `for x in a; do time grep -q done $x; done`]) assert.equal(d(cmd).decision, "approve", cmd);
+  for (const cmd of [`for x in a; do time time grep x $x; done`, `time -p for x in a; do rm x; done`, `time(){ rm x; }; for x in a; do echo $x; done`]) assert.notEqual(d(cmd).decision, "approve", cmd);
   for (const cmd of [`echo a | for x in a; do rm x; done`, `true || time for x in a; do rm x; done`, `true||for x in a; do rm x; done`]) assert.notEqual(d(cmd).decision, "approve", cmd);
 });
 

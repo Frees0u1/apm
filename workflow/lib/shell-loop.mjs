@@ -210,14 +210,18 @@ function splitSegments(text) {
 }
 
 // A shell keyword counts only where a command starts: the first word of the text, or the first word after `|`, `||`,
-// `|&`, `&`, `(`, `{` or `!` (the text is cut at each of them), also behind `time`. An argument (`echo done`,
-// `grep -q done f`) is plain text. Any other word that is a keyword is still refused, so a keyword hidden behind an
-// operator in one segment (`a || for ...`) cannot pass.
+// `|&`, `&`, `(`, `{`, `!`, `;` or a newline (the text is cut at each of them; a `;` or newline can stay inside
+// `$(...)`, where splitSegments does not cut), and the first word after `time` and its options. An argument (`echo
+// done`, `grep -q done f`) is plain text. Any other word that is a keyword is still refused, so a keyword hidden behind
+// an operator in one segment (`a || for ...`) cannot pass. `time time ...` stays refused.
 const keywordInCommandPosition = (t) =>
-  t.split(/[|&(){!]/).some((piece) => {
+  t.split(/[|&(){!;\n]/).some((piece) => {
     const w = piece.trim().split(/\s+/);
-    if (SHELL_KEYWORDS.has(w[0])) return true;
-    return w[0] === "time" && SHELL_KEYWORDS.has(w.slice(1).find((x) => x !== "-p" && x !== "--"));
+    if (w[0] === "time") {
+      const next = w.slice(1).find((x) => x !== "-p" && x !== "--");
+      return next === undefined || SHELL_KEYWORDS.has(next); // a bare `time` (`time(){ ... }`) stays refused
+    }
+    return SHELL_KEYWORDS.has(w[0]);
   });
 
 // Written out: a `for NAME in <literal words>; do <body>; done` line, once per word, with `$NAME` replaced by the word, so
