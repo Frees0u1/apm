@@ -17,7 +17,7 @@ This repository's `verification` list has four entries:
 
 - `screenshots` (`client/**`): before and after screenshots (`npm run screenshots`).
 - `engine-trace` (`workflow/lib/engine/**`, `workflow/lib/broker*.mjs`): engine run trace and diff (`npm run trace -- --ref origin/main --out .apm/tmp/trace`).
-- `policy-diff` (`workflow/lib/permissions.mjs`, `workflow/lib/policy.mjs`, `workflow/lib/rules.mjs`, `workflow/lib/providers/**`): compiled permission policy diff across every role and provider (`npm run policy-diff -- --ref origin/main --out .apm/tmp/policy`, writing `policy.diff`).
+- `policy-diff` (`workflow/lib/permissions.mjs`, `workflow/lib/policy.mjs`, `workflow/lib/rules.mjs`, `workflow/lib/providers/**`): compiled permission policy diff across every role and provider (`npm run policy-diff -- --ref origin/main --out .apm/tmp/policy`, writing `policy.diff`). `--ref` extracts every folder that the compiler reads (`POLICY_PATHS` in `scripts/policy-paths.mjs`, `skills/` included). A tree and its ref with the same code give the same policy.
 - `state-chart` (`workflow/spec/states.md`, `shared/contracts.ts`, `workflow/lib/lifecycle.mjs`): regenerated lifecycle chart (`npm run state-chart`).
 
 ```yaml
@@ -277,7 +277,7 @@ The [notification spec](../workflow/spec/notify.md) gives the rule order and the
 
 `apm-flow init` and `apm-flow setup` record the repository slug, canonical primary checkout path, and last-seen timestamp in `${APM_CONFIG_HOME:-${XDG_CONFIG_HOME:-~/.config}/apm}/repositories.json` (no secrets). A relative `XDG_CONFIG_HOME` or `XDG_STATE_HOME` resolves against the current directory. APM does not ignore it. One exception applies: the location of the local permission profile ignores a relative `XDG_CONFIG_HOME`. Repo-scoped CLI commands refresh the entry on use, and linked worktrees normalize to their primary checkout path.
 
-Run `apm-flow repos [list] [--json] [--scan <dir>]...` from any directory to list every APM repository on the machine. It combines the registry with an optional read-only scan of one or more root directories (repeat `--scan <dir>` for multiple roots) for checkouts containing `.github/apm.example.yml` or `.github/apm.yml`, deduplicated by slug (registry wins over scan). Missing, moved, non-git, or unconfigured checkouts are reported as skipped, and discovered repositories are never modified.
+Run `apm-flow repos [list] [--json] [--scan <dir>]...` from any directory to list every APM repository on the machine. It combines the registry with an optional read-only scan of one or more root directories (repeat `--scan <dir>` for multiple roots) for checkouts containing `.github/apm.example.yml` or `.github/apm.yml`, deduplicated by slug (registry wins over scan). Missing, moved, non-git, or unconfigured checkouts are reported as skipped. A checkout where git cannot run is also skipped, with the reason `git could not run (<code>)`. Git is tried again one time first when the host is out of processes or memory. The scan never modifies a discovered repository.
 
 ### Design, writing, and self-review skills
 

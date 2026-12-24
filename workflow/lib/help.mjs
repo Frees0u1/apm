@@ -116,9 +116,10 @@ Setup
   permissions explain <role> '<command>' | <role> --tool <name> [--input <json>] [--provider <name>] [--cwd <dir>] [--json]
                                             what the broker would do with a request, without running it: the
                                             decision, the tier and rule behind it, how it parses and which capability
-  permissions replay [--since <time>] [--cwd <dir>] [--json]
+  permissions replay [--since <time>] [--json]
                                             the requests that waited for you (the event log) again under today's rules
-                                            and grants: what is now allowed, denied, or would still ask
+                                            and grants, each in its run's recorded worktree: what is now allowed,
+                                            denied, or would still ask; requests with no worktree are counted apart
   permissions ls [--json]                   permission grants ("always allow"), applied under every profile
   permissions grant --role <role|*> --pattern <glob> [--for <dur>|--until <time>] [--reason <text>]
                                             record a grant
@@ -128,12 +129,12 @@ Setup
   skills install|update|uninstall|list --provider <name> [--scope user|project] [--force]
   labels sync [--prune] [--dry-run]         make GitHub labels match the config
   labels check [--json]                     labels and every issue against the rules
-  request check [--file <path|->] [--title <t>] [--body <b>] [--type <t>] [--state <s>] [--label <l>]... [--upstream [--no-env]] [--json]
+  request check [--file <path|->] [--title <t>] [--body <b> | --body-file <path|->] [--type <t>] [--state <s>] [--label <l>]... [--upstream [--no-env]] [--json]
                                             validate an intake draft against the repository config (--upstream: the
                                             config of apm-flow's own repository); exits 1 on errors. Only Triage or
                                             Backlog, priority and area labels pass. A draft with "items"
                                             (key, title, body, type?, size?, dependsOn) is an epic draft
-  request file [--file <path|->] [--title <t>] [--body <b>] [--type <t>] [--state <s>] [--label <l>]... [--request-id <id>] [--since <ISO>] [--upstream [--no-env]] [--json]
+  request file [--file <path|->] [--title <t>] [--body <b> | --body-file <path|->] [--type <t>] [--state <s>] [--label <l>]... [--request-id <id>] [--since <ISO>] [--upstream [--no-env]] [--json]
                                             validate, create the intake issue once (a retry with the same
                                             --request-id finds it by its marker), read it back; exits 1 on any
                                             error or difference and prints the recovery actions. --upstream files on

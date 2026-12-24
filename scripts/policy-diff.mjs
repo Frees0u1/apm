@@ -1,12 +1,14 @@
 // npm run policy-diff [-- --ref origin/main --out .apm/tmp/policy]
 // Compiles the permission policy of every role for every compiled provider, once from a base ref and once from this tree, and
 // writes <out>/base/<provider>.json, <out>/tree/<provider>.json and <out>/policy.diff. Both sides run from this repository's root
-// with the same config and placeholder values, so the diff shows only what the code change did.
+// with the same config and placeholder values, so the diff shows only what the code change did. The base code is the POLICY_PATHS
+// folders of the ref (scripts/policy-paths.mjs).
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { COMPILED_PROVIDERS } from "../workflow/lib/policy.mjs";
+import { POLICY_PATHS } from "./policy-paths.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const argv = process.argv.slice(2);
@@ -17,7 +19,7 @@ const out = path.resolve(root, args.out ?? ".apm/tmp/policy");
 fs.mkdirSync(path.join(root, ".apm/tmp"), { recursive: true });
 const refDir = fs.mkdtempSync(path.join(root, ".apm/tmp/policy-ref-"));
 try {
-  const tar = execFileSync("git", ["archive", ref, "bin", "workflow", "shared", "server", "package.json"], { cwd: root, maxBuffer: 1 << 28 });
+  const tar = execFileSync("git", ["archive", ref, ...POLICY_PATHS], { cwd: root, maxBuffer: 1 << 28 });
   execFileSync("tar", ["-x", "-C", refDir], { input: tar });
   fs.symlinkSync(path.join(root, "node_modules"), path.join(refDir, "node_modules"));
 

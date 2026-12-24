@@ -66,7 +66,7 @@ import { reconcileQuotaBlockedIssues } from "../ops.mjs";
 import { brokerRequests, noteBypass, reconcileBoundSessions } from "./permissions.mjs";
 export { noteBypass };
 import { isEngineQuotaDispatchPause, refreshQuota, syncEngineQuotaPause } from "./quota.mjs";
-import { dispatchContinuation, doctorRetryJob, expireQuotaProbes, reconcileHistoricalQuotaRuns, recoveryProviderStatus, resumeSuspended, sessionPolicy, settleQuotaProbes } from "./recovery.mjs";
+import { dispatchContinuation, doctorRetryJob, expireQuotaProbes, quotaRetryJob, reconcileHistoricalQuotaRuns, recoveryProviderStatus, resumeSuspended, sessionPolicy, settleQuotaProbes } from "./recovery.mjs";
 import { pruneCheckouts } from "./checkouts.mjs";
 import { pruneRunLeftovers } from "./leftovers.mjs";
 import { ACTIVE_STATES, listRuns, readRun, transition, updateRun } from "./runs.mjs";
@@ -333,7 +333,8 @@ export async function brokerPass(engine, { agent = null } = {}) {
 
 
 // A verifier or planner run that was lost, ended without a report or failed: a stall at once (a `stalled` decision).
-// The engine starts no new agent by itself: a fresh run of the role is the maintainer's `retry`. The stall's reason
+// The one exception is a run lost at quota resume because its agent is gone (quotaRetryJob): it gets one fresh run first.
+// Otherwise the engine starts no new agent by itself: a fresh run of the role is the maintainer's `retry`. The stall's reason
 // carries what the run left behind (evidenceText), so a provider failure can be told from a task failure.
 function retryOrStall(engine, r, what, _jobs, now) {
   const job = jobOf(r, { attempt: (r.attempt ?? 1) + 1, cause: r.run });
@@ -463,13 +464,13 @@ function routeEnded(ctx, r) {
     next = "stall";
   } else if (r.role === "implementer" && r.ref?.issue) next = endedImplementerNext(ctx, r, what);
   else if (r.role === "reviewer") next = "review"; // reviews.mjs records it missing: a stall
-  else next = retryOrStall(engine, r, what, jobs, now);
+  else next = quotaRetryJob(engine, r, jobs) ? "retry" : retryOrStall(engine, r, what, jobs, now);
   updateRun(engineState(engine), r.run, { routed: { at: new Date(now).toISOString(), next }, ...(closedRuns?.has(r.run) ? { note: `settled without stalling: ${closedRuns.get(r.run)}` } : {}) }, now);
   routed.push({ run: r.run, next });
 }
 
-// 3. Route: apply the routing table to reported results; a lost, no_report or failed run is retried once, then stalls
-// (stalled.mjs opens the decision). Each run is routed once (`routed`). Then answered decisions are applied. Returns
+// 3. Route: apply the routing table to reported results; a lost, no_report or failed run stalls (stalled.mjs opens the
+// decision), except a planner or verifier lost at quota resume, which gets one fresh run first. Each run is routed once (`routed`). Then answered decisions are applied. Returns
 // { routed, jobs, signals }.
 // An implementer run is a turn of the issue's bound session (implementers.mjs): its end ends the turn; awaiting-approval
 // records the handover head; a lost or failed turn goes back to the inbox (the recovery order sends it again, on the same
