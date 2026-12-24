@@ -18,7 +18,7 @@ import { providerOf } from "../shared/agents.ts";
 import { STATIONS, type Crate, type EngineHead, type LineData, type Station, type StationState, type Supervisor, type Tone } from "../shared/agents-line.ts";
 import { hasIssueEngineWait, type RepoEngineSnapshot } from "../shared/cards.ts";
 import { engineChips } from "../shared/engine-chips.ts";
-import { ENGINE, ago, engineHeader, isQuotaPause, panelSupervisorMode, type EngineStatus, type MergeEntry, type RunRow, type RuntimeEntry } from "../shared/panel.ts";
+import { ENGINE, MERGE_STAGES, ago, engineHeader, isQuotaPause, panelSupervisorMode, type EngineStatus, type MergeEntry, type RunRow, type RuntimeEntry } from "../shared/panel.ts";
 
 const ROLE: Record<Exclude<Station, "merge" | "approval">, string> = { plan: "planner", implement: "implementer", review: "reviewer", verify: "verifier" };
 const LIVE_RUN = new Set(["starting", "running", "waiting"]);
@@ -128,7 +128,26 @@ export function booth(status: EngineStatus, runtime: readonly RuntimeEntry[] | n
 export function liveLine(data: LineData, snap: RepoEngineSnapshot, live: boolean | null, now: number): LineData {
   if (!snap.status) return data;
   const stations = plates(snap, now);
-  return { ...data, crates: idleCrates(data.crates, snap, stations, now), stations, engine: booth(snap.status, snap.runtime, live, now), supervisor: supervisorNow(snap.status, data.supervisor) };
+  return { ...data, crates: idleCrates(queuedCrates(data.crates, snap), snap, stations, now), stations, engine: booth(snap.status, snap.runtime, live, now), supervisor: supervisorNow(snap.status, data.supervisor) };
+}
+
+/* ---------- The merge queue on the crates ---------- */
+
+// Each crate joined by its `prs` with the live merge queue (`Crate.queue`): its place, whether it is the first of the queue, and
+// whether its entry merges or syncs now (the stages that make the Merge plate read Running). Entries outside APM are skipped,
+// so a foreign PR never takes the first place of a crate. Only the merge stages count: an old record may list the hold stages
+// (awaiting-approval, waiting, refused, stale-approval, unknown) in `prs`, and a crate still before Merge must not get a queue place.
+// With no inbox or an empty queue the crates stay as they are, and
+// the lane falls back to `Crate.merge`.
+function queuedCrates(crates: readonly Crate[], snap: RepoEngineSnapshot): Crate[] {
+  const entries = mergeEntries(snap).filter((e) => !e.outside && (MERGE_STAGES as readonly string[]).includes(e.stage));
+  if (!entries.length) return [...crates];
+  // A held entry is queued but not next (the Merge plate never reads it as `Next`), so it never takes the first place.
+  const first = entries.find((e) => e.stage !== "held");
+  return crates.map((c) => {
+    const e = entries.find((x) => c.prs.includes(x.pr));
+    return e ? { ...c, queue: { position: e.position ?? null, first: e === first, merging: e.stage === "merging" || e.stage === "syncing" } } : c;
+  });
 }
 
 /* ---------- Lanes with no agent ---------- */
