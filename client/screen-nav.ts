@@ -1,0 +1,74 @@
+// Where the Board screen is (client/Screen.tsx): the view, the page that replaces it, and the one-shot requests the views
+// consume (a Review focus, a run to open, a Lite request, a Needs you request, a card to outline). These change
+// together, so one reducer holds them. Each action is one thing the user asked for. Pure: no React here, so node tests it.
+
+export type BoardView = "tasks" | "reviews" | "stats" | "apm" | "agents" | "docs";
+type Panel ="settings" | "apm-config" | "notifications";
+
+export type NavState = {
+  view: BoardView;
+  // Settings, the notifications page and the APM configuration page replace the view while open; null when closed.
+  panel: Panel | null;
+  // What the configuration page scrolls to when it opens.
+  configFocus: "profile" | undefined;
+  // The run the Runs panel opens. The nonce makes a second request for the same run fire again.
+  apmRun: { run: string; nonce: number } | null;
+  // A request to show Agents in Lite (a nonce).
+  liteRequest: number;
+  // The pull request For you scrolls to (a nonce, so the same PR can be asked for again).
+  focusPr: { key: string; nonce: number } | null;
+  // A request to open Needs you (a nonce).
+  needsNonce: number;
+  // The card outlined for a moment.
+  highlight: string | null;
+};
+
+export type NavAction =
+  | { type: "showView"; view: BoardView }
+  | { type: "openPanel"; panel: Panel; focus?: "profile" }
+  | { type: "closePanel" }
+  | { type: "openReview"; key?: string }
+  | { type: "openApm" }
+  | { type: "openRuns"; run?: string }
+  | { type: "showIssue"; key: string }
+  | { type: "openNeeds" }
+  | { type: "switchRepo" }
+  | { type: "consumeFocus" }
+  | { type: "consumeRun" }
+  | { type: "clearHighlight" };
+
+export const initialNav: NavState = {
+  view: "reviews", panel: null, configFocus: undefined, apmRun: null, liteRequest: 0, focusPr: null, needsNonce: 0, highlight: null,
+};
+
+// One transition per action type.
+const transitions: { [K in NavAction["type"]]: (s: NavState, a: Extract<NavAction, { type: K }>) => NavState } = {
+  // A view shows in place of any open page.
+  showView: (s, a) => ({ ...s, view: a.view, panel: null }),
+  // The configuration page opens with the focus it was asked for; the other pages keep the last one.
+  openPanel: (s, a) => ({ ...s, panel: a.panel, configFocus: a.panel === "apm-config" ? a.focus : s.configFocus }),
+  closePanel: (s) => ({ ...s, panel: null }),
+  // For you; with a pull request, its card is outlined and focused.
+  openReview: (s, a) => (a.key === undefined
+    ? { ...s, view: "reviews", panel: null }
+    : { ...s, view: "reviews", panel: null, highlight: a.key, focusPr: { key: a.key, nonce: (s.focusPr?.nonce ?? 0) + 1 } }),
+  // The APM view opens with no run to open.
+  openApm: (s) => ({ ...s, view: "apm", panel: null, apmRun: null }),
+  // Agents in Lite: with a run its task brief opens, without one the Runs list.
+  openRuns: (s, a) => ({
+    ...s, view: "agents", panel: null, liteRequest: s.liteRequest + 1,
+    apmRun: a.run ? { run: a.run, nonce: (s.apmRun?.nonce ?? 0) + 1 } : null,
+  }),
+  showIssue: (s, a) => ({ ...s, view: "tasks", panel: null, highlight: a.key }),
+  openNeeds: (s) => ({ ...s, view: "reviews", panel: null, needsNonce: s.needsNonce + 1 }),
+  // A repository switch drops the requests aimed at the old repository, so they cannot fire when it is chosen again.
+  // These clears return the same state when there is nothing to clear, so React renders nothing again.
+  switchRepo: (s) => (s.focusPr === null && s.apmRun === null ? s : { ...s, focusPr: null, apmRun: null }),
+  consumeFocus: (s) => (s.focusPr === null ? s : { ...s, focusPr: null }),
+  consumeRun: (s) => (s.apmRun === null ? s : { ...s, apmRun: null }),
+  clearHighlight: (s) => (s.highlight === null ? s : { ...s, highlight: null }),
+};
+
+export function navReducer(s: NavState, a: NavAction): NavState {
+  return (transitions[a.type] as (s: NavState, a: NavAction) => NavState)(s, a);
+}

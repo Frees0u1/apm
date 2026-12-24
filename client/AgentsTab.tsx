@@ -7,7 +7,7 @@
 // The view mounts only while its tab is shown, so nothing is read or subscribed otherwise.
 import { useRpc, useSubscription } from "@getpaseo/plugin/client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { lineAt, lineChanged, lineEvents } from "../shared/contracts";
 import { sameName } from "../shared/helpers.mjs";
 import { useToast } from "@getpaseo/plugin/client/ui";
@@ -17,8 +17,9 @@ import { AgentsLite } from "./AgentsLite";
 import { AgentsLine, type RangeChoice, type ReplayProps } from "./AgentsLine";
 import { Segmented } from "./kit";
 import { keptRead, keptWrite, useKept } from "./kept";
-import { AGENTS_MODES, AGENTS_MODE_KEY, DEFAULT_AGENTS_MODE, effectiveMode, type AgentsMode, arrivals, frameScheduler, lineRefresher, nextEventAt, nextSpeed, pendingEnterKey, PRESET_RANGES, rangeQuery, readSpeed, replayEvents, shouldEnterReplay, stepMs, validRangeKey, writeSpeed, type FrameScheduler, type LineData } from "./agents-line";
+import { AGENTS_MODES, AGENTS_MODE_KEY, DEFAULT_AGENTS_MODE, effectiveMode, type AgentsMode, arrivals, frameScheduler, lineRefresher, nextEventAt, nextSpeed, PRESET_RANGES, rangeQuery, readSpeed, replayEvents, shouldEnterReplay, stepMs, validRangeKey, writeSpeed, type FrameScheduler, type LineData } from "./agents-line";
 import { liveLine } from "./agents-plates";
+import { initialReplay, replayReducer } from "./replay-state";
 import { useLatest } from "./useLatest";
 import { useNow } from "./useNow";
 import { useWebhookStatus } from "./useWebhookStatus";
@@ -63,14 +64,11 @@ export function AgentsTab({ repo, openAgent, full, onFull, openRun, liteRequest,
 function FullFlow({ repo, openAgent, full, onFull, modeSwitch }: { repo: string; openAgent?: (agentId: string) => void; full: boolean; onFull(next: boolean): void; modeSwitch: ReactNode }) {
   const fetchLine = useRpc(lineAt);
   const fetchEvents = useRpc(lineEvents);
-  const [rangeKey, setRangeKey] = useState("day");
-  const [rangeOpen, setRangeOpen] = useState(false);
-  // `at` is the replayed time (epoch ms), null when live.
-  const [at, setAt] = useState<number | null>(null);
-  const [playing, setPlaying] = useState(false);
+  // The range, the replayed time (`at`, epoch ms, null when live), Play, the frame read for `at` and the pending
+  // auto-enter (client/replay-state.ts).
+  const [replayState, dispatch] = useReducer(replayReducer, initialReplay);
+  const { rangeKey, rangeOpen, at, playing, frame, frameError, enterKey } = replayState;
   const [speed, setSpeed] = useState(readSpeed);
-  const [frame, setFrame] = useState<{ at: number; data: LineData } | null>(null);
-  const [frameError, setFrameError] = useState<string | null>(null);
   const line = useQuery({ queryKey: [...LINE_KEY, repo, "at"], queryFn: () => fetchLine({ repo, at: new Date().toISOString() }), staleTime: 0 });
   // One active event query keyed by repository and range. The `since` time is computed when the query runs,
   // so a cached day does not freeze the window.
@@ -117,8 +115,8 @@ function FullFlow({ repo, openAgent, full, onFull, modeSwitch }: { repo: string;
   useEffect(() => {
     const s = frameScheduler(
       (t: number) => readLine.current({ repo, at: new Date(t).toISOString() }),
-      (t, data) => { setFrame({ at: t, data }); setFrameError(null); },
-      (e) => setFrameError(message(e)),
+      (t, data) => dispatch({ type: "frameLoaded", at: t, data }),
+      (e) => dispatch({ type: "frameFailed", error: message(e) }),
       { debounceMs: SCRUB_DEBOUNCE_MS },
     );
     sched.current = s;
@@ -132,9 +130,7 @@ function FullFlow({ repo, openAgent, full, onFull, modeSwitch }: { repo: string;
     sched.current?.want(at, scrubbed.current);
     scrubbed.current = false;
   }, [at]);
-  const go = setAt;
-  // `idle` here, not only in the effect above: a read that ends before that effect runs must not set a frame.
-  const goLive = useCallback(() => { sched.current?.idle(); setAt(null); setPlaying(false); setFrame(null); setFrameError(null); }, []);
+  // Each way back to live calls `idle` first, not only the effect above: a read that ends before that effect runs must not set a frame.
 
   const replaying = at !== null;
   // The line before the one shown, so what is new between the two (a crate, a robot, a stamp, a shipped item) animates.
@@ -162,11 +158,8 @@ function FullFlow({ repo, openAgent, full, onFull, modeSwitch }: { repo: string;
   // A range that was just picked enters the replay at its first event once its fresh events arrive. The key
   // is kept so a late response from a previous selection cannot move the replay position or replace the message;
   // a cached response still fetching, or a failed read, does not enter.
-  const [enterKey, setEnterKey] = useState<string | null>(null);
-  if (shouldEnterReplay(enterKey, rangeKey, !!events.data, events.isFetching, !!events.error)) {
-    setEnterKey(pendingEnterKey({ kind: "clear" }));
-    if (list.length) go(list[0].at);
-  }
+  // The dispatch clears `enterKey`, so the next render does not enter again.
+  if (shouldEnterReplay(enterKey, rangeKey, !!events.data, events.isFetching, !!events.error)) dispatch({ type: "enterReplay", at: list[0]?.at ?? null });
 
   // The active range's message: an empty range names what was asked for, and a truncated response always says
   // earlier history is missing, even with no events. A failed read shows nothing here; the banner offers Retry.
@@ -184,45 +177,33 @@ function FullFlow({ repo, openAgent, full, onFull, modeSwitch }: { repo: string;
   useEffect(() => {
     if (!playing || at === null) return;
     const id = setTimeout(() => {
-      const t = nextEventAt(list, at);
-      if (t !== null) go(t);
-      else if (rangeKey === "day") goLive();
-      else setPlaying(false);
+      // After the last event on Last day the step goes live.
+      if (rangeKey === "day" && nextEventAt(list, at) === null) sched.current?.idle();
+      dispatch({ type: "stepEnd", events: list });
     }, stepMs(speed));
     return () => clearTimeout(id);
-  }, [playing, at, speed, list, rangeKey, go, goLive]);
+  }, [playing, at, speed, list, rangeKey]);
 
   const choices = useMemo<RangeChoice[]>(() => (PRESET_RANGES as readonly { key: string; label: string }[]).map((p) => ({ key: p.key, group: "Range", label: p.label })), []);
   const replay: ReplayProps = {
     range: rangeLabel(rangeKey), rangeKey, choices, rangeOpen, events: list, now, at: at ?? now, live: !replaying, playing, speed, notice: rangeMessage,
     // A manual move takes over from a pending auto-enter: only an untouched pick jumps to its first event.
-    onScrub: (t) => { setEnterKey(pendingEnterKey({ kind: "clear" })); scrubbed.current = t !== at; go(t); },
-    onPlay: () => {
-      if (playing) { setPlaying(false); return; }
-      if (!list.length) return;
-      if (at === null || nextEventAt(list, at) === null) go(list[0].at);
-      setPlaying(true);
-    },
+    onScrub: (t) => { scrubbed.current = t !== at; dispatch({ type: "scrub", at: t }); },
+    onPlay: () => dispatch(playing ? { type: "pause" } : { type: "play", events: list }),
     onSpeed: () => { const s = nextSpeed(speed); writeSpeed(s); setSpeed(s); },
-    onNext: () => {
-      setEnterKey(pendingEnterKey({ kind: "clear" }));
-      const t = at === null ? list[0]?.at ?? null : nextEventAt(list, at);
-      if (t !== null) go(t);
-    },
-    onNow: () => { setEnterKey(pendingEnterKey({ kind: "clear" })); goLive(); },
-    onRangeOpen: setRangeOpen,
+    onNext: () => dispatch({ type: "next", events: list }),
+    onNow: () => { sched.current?.idle(); dispatch({ type: "goLive" }); },
+    onRangeOpen: (open) => dispatch({ type: "setRangeOpen", open }),
+    // Another range goes live; the same range only closes the sheet.
     onPick: (key) => {
-      setRangeOpen(false);
-      if (key === rangeKey) return;
-      goLive();
-      setRangeKey(key);
-      setEnterKey(pendingEnterKey({ kind: "pick", key }));
+      if (key !== rangeKey) sched.current?.idle();
+      dispatch({ type: "pickRange", key });
     },
   };
   const failed = frameError ?? line.error ?? events.error;
   const retry = () => {
     void line.refetch(); void events.refetch();
-    if (at !== null) { setFrameError(null); sched.current?.want(at); }
+    if (at !== null) { dispatch({ type: "retry" }); sched.current?.want(at); }
   };
   return (
     <AgentsLine data={shown} loading={!shown && (replaying ? !failed : line.isLoading)} error={failed ? message(failed) : null} onRetry={retry} fresh={fresh} replay={replay} openAgent={openAgent} full={full} onFull={onFull} modeSwitch={modeSwitch}
