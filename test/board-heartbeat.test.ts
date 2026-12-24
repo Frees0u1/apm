@@ -2,6 +2,7 @@
 // (server/apm.ts `heartbeat`), each of the 8 subscription handlers with fake timers, and every subscription contract
 // in shared/contracts.ts accepting the heartbeat. No real timer, socket or port.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import type { PluginSubscriptionContract } from "@getpaseo/plugin";
 import * as contracts from "../shared/contracts.ts";
@@ -236,15 +237,25 @@ test("apm.board.changes: an aborted signal adds no watcher and arms no heartbeat
   assert.equal(timers.live.size, 0);
 });
 
-// Every defineSubscription export: a subscription contract has `event` (an RPC has `output`, settings have `schema`).
-const subscriptions = Object.entries(contracts).filter(([, v]) => typeof v === "object" && v !== null && "name" in v && "input" in v && "event" in v) as [string, PluginSubscriptionContract][];
+// Every subscription contract, by member access: a generic walk of the namespace would count every export of
+// shared/contracts.ts as used (test/scans/unused-exports-ratchet.test.mjs). The source scan below keeps this list whole.
+const SUBSCRIPTIONS: Record<string, PluginSubscriptionContract> = {
+  engineStatus: contracts.engineStatus,
+  inbox: contracts.inbox,
+  runsFeed: contracts.runsFeed,
+  runtimeFeed: contracts.runtimeFeed,
+  sidebarSummary: contracts.sidebarSummary,
+  lineChanged: contracts.lineChanged,
+  requestsFeed: contracts.requestsFeed,
+  boardChanges: contracts.boardChanges,
+};
 
 test("contracts: every subscription's event schema accepts heartbeatEvent() and keeps it a heartbeat", () => {
-  const names = subscriptions.map(([, c]) => c.name).sort();
-  for (const name of ["apm.board.changes", "apm.engine.status", "apm.inbox", "apm.line.changed", "apm.requests", "apm.runs", "apm.runtime", "apm.sidebar"]) {
-    assert.ok(names.includes(name), `${name} is found as a subscription export`);
-  }
-  for (const [key, contract] of subscriptions) {
+  const source = readFileSync(new URL("../shared/contracts.ts", import.meta.url), "utf8");
+  const defined = [...source.matchAll(/export const (\w+)\s*=\s*defineSubscription\(/g)].map((m) => m[1]).sort();
+  assert.equal(defined.length, (source.match(/defineSubscription\(/g) ?? []).length, "every defineSubscription call is an `export const <name> = defineSubscription(` line");
+  assert.deepEqual(Object.keys(SUBSCRIPTIONS).sort(), defined, "a new subscription in shared/contracts.ts goes in SUBSCRIPTIONS here");
+  for (const [key, contract] of Object.entries(SUBSCRIPTIONS)) {
     const parsed = contract.event.safeParse(heartbeatEvent());
     assert.ok(parsed.success, `${key} (${contract.name}): wrap its event schema with withHeartbeat`);
     assert.equal(isHeartbeat(parsed.data), true, `${key} (${contract.name}): the parsed heartbeat must stay a heartbeat, not match the data schema`);
