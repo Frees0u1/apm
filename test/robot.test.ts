@@ -1,0 +1,96 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { BOOTH_ROBOT_H, FACTORY, lineGeometry } from "../client/agents-line.ts";
+import { BADGE, bobPhase, ROBOT, ROBOT_INK, robotBadge, robotBox, VISOR } from "../client/robot.ts";
+import { contrast, parse } from "../client/tint.ts";
+import { avatar } from "../client/tokens.ts";
+import { AGENT_COLORS } from "../shared/agents.ts";
+
+const ratio = (a: string, b: string) => contrast(parse(a)!, parse(b)!);
+
+// Every size the board draws the robot at: the riders row on a phone and on wide, the booth, the card avatars and the
+// 28 px run avatar (client/run-ui.tsx).
+const SIZES: [string, number][] = [
+  ["phone rider", lineGeometry(true, 390).riderH],
+  ["wide rider", lineGeometry(false, 1280).riderH],
+  ["booth", BOOTH_ROBOT_H],
+  ["avatar.sm", avatar.sm],
+  ["avatar.md", avatar.md],
+  ["avatar.lg", avatar.lg],
+  ["run avatar", 28],
+];
+
+test("at every board size the robot, its ring and its bob range fit inside its box, and the bob is 4% of its height", () => {
+  const { ring } = ROBOT;
+  for (const [name, h] of SIZES) {
+    const b = robotBox(h);
+    for (const dy of [-b.bob, 0, b.bob]) {
+      const top = b.top + dy;
+      // The ring at its top and bottom, the antenna lamp (y 0) and the body's foot (y 46).
+      assert.ok(top + (ring.cy - ring.r - ring.stroke / 2) * b.u >= -1e-9, `${name}: the ring leaves the box at the top (bob ${dy})`);
+      assert.ok(top + (ring.cy + ring.r + ring.stroke / 2) * b.u <= h + 1e-9, `${name}: the ring leaves the box at the bottom (bob ${dy})`);
+      assert.ok(top >= 0 && top + ROBOT.h * b.u <= h + 1e-9, `${name}: the robot leaves the box (bob ${dy})`);
+    }
+    assert.ok(Math.abs(b.ringW - (2 * ring.r + ring.stroke) * b.u) < 1e-9, `${name}: ringW is the ring's width`);
+    assert.ok(b.ringW <= h + 1e-9, `${name}: the ring is ${b.ringW.toFixed(2)} px wide in a ${h} px box`);
+    assert.ok(Math.abs(b.bob - 0.04 * ROBOT.h * b.u) < 1e-9, `${name}: the bob is 4% of the robot's height`);
+  }
+  // On the line the robot stays readable: at least 20 px tall in the riders rows and the booth.
+  for (const [name, h] of SIZES.slice(0, 3)) assert.ok(ROBOT.h * robotBox(h).u >= 20, `${name}: the robot is at least 20 px tall`);
+});
+
+test("the role badge is one rule: its centre is the drawing's bottom-right corner, it never shrinks, holds its icon and keeps off the visor", () => {
+  const sorted = [...SIZES].sort((a, b) => a[1] - b[1]);
+  let last = 0;
+  for (const [name, h] of sorted) {
+    const { u } = robotBox(h);
+    const g = robotBadge(h);
+    // The same point of the drawing at every size.
+    assert.ok(Math.abs(g.x / u - BADGE.cx) < 1e-9 && Math.abs(g.y / u - BADGE.cy) < 1e-9, `${name}: the badge centre moved on the drawing`);
+    assert.ok(g.d >= last, `${name}: the badge shrank from ${last} to ${g.d} px`);
+    last = g.d;
+    assert.ok(g.d >= BADGE.min && g.icon >= BADGE.iconMin && g.icon < g.d, `${name}: a ${g.d} px badge with a ${g.icon} px icon`);
+    // The badge with its cut ring stays off the visor: the distance from its centre to the visor's rectangle is at least its radius.
+    const r = g.d / 2 + BADGE.cut;
+    const vx = [VISOR.x * u, (VISOR.x + VISOR.w) * u];
+    const vy = [VISOR.y * u, (VISOR.y + VISOR.h) * u];
+    const dx = Math.max(vx[0] - g.x, 0, g.x - vx[1]);
+    const dy = Math.max(vy[0] - g.y, 0, g.y - vy[1]);
+    assert.ok(Math.hypot(dx, dy) >= r, `${name}: the badge (radius ${r} px) covers the visor`);
+  }
+  // Between the sizes too: the diameter never drops as the box grows.
+  for (let h = 10; h < 80; h++) assert.ok(robotBadge(h + 1).d >= robotBadge(h).d, `badge at ${h + 1} px`);
+});
+
+test("the robot's inks: the eyes read on the visor at 4.5:1, warning eyes at 3:1 in the factory and host themes, the visor on every fill at 3:1", () => {
+  assert.ok(ratio(ROBOT_INK.eye, ROBOT_INK.visor) >= 4.5, `eye on visor: ${ratio(ROBOT_INK.eye, ROBOT_INK.visor).toFixed(2)}`);
+  // The warning color of the factory floor and of Paseo's light and dark themes (docs/design.md 1.1, test/tint.test.ts).
+  for (const warn of [FACTORY.warn, "#7b5d39", "#c09664"]) {
+    assert.ok(ratio(warn, ROBOT_INK.visor) >= 3, `warning ${warn} on visor: ${ratio(warn, ROBOT_INK.visor).toFixed(2)}`);
+  }
+  for (const [provider, roles] of Object.entries(AGENT_COLORS)) for (const [role, fill] of Object.entries(roles)) {
+    assert.ok(ratio(ROBOT_INK.visor, fill) >= 3, `visor on ${provider} ${role}: ${ratio(ROBOT_INK.visor, fill).toFixed(2)}`);
+  }
+  // The inks keep the factory values the Agents tab drew before the robot was shared, so the tab does not change.
+  assert.deepEqual([ROBOT_INK.visor, ROBOT_INK.eye, ROBOT_INK.off], ["#0e1114", "#e8f1ff", FACTORY.roller]);
+});
+
+test("the shared robot draws no color of its own: its inks come from ROBOT_INK and its state colors from the theme", () => {
+  const source = readFileSync(new URL("../client/Robot.tsx", import.meta.url), "utf8");
+  assert.deepEqual(source.match(/#[0-9a-fA-F]{3,8}\b|rgba?\(/g), null, "client/Robot.tsx draws a color that is not in ROBOT_INK or the theme");
+  assert.doesNotMatch(source, /FACTORY|agents-line/, "client/Robot.tsx depends on the factory palette");
+  assert.doesNotMatch(readFileSync(new URL("../client/robot.ts", import.meta.url), "utf8"), /FACTORY|agents-line/, "client/robot.ts depends on the factory palette");
+});
+
+test("each lane bobs in its own phase: neighbouring issues are far apart on the cycle, and a phase is always the same", () => {
+  const gap = (a: number, b: number) => { const d = Math.abs(a - b); return Math.min(d, 1 - d); };
+  for (let n = 1; n < 2000; n++) {
+    const p = bobPhase(n);
+    assert.ok(p >= 0 && p < 1, `phase of ${n}`);
+    assert.ok(gap(p, bobPhase(n + 1)) >= 0.3, `#${n} and #${n + 1}: ${gap(p, bobPhase(n + 1)).toFixed(2)}`);
+  }
+  assert.equal(bobPhase(1702), bobPhase(1702));
+  assert.equal(bobPhase("agent-a"), bobPhase("agent-a"));
+  assert.notEqual(bobPhase("agent-a"), bobPhase("agent-b"));
+});

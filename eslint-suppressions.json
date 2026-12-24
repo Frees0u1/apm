@@ -17,7 +17,7 @@
       "count": 4
     },
     "no-nested-ternary": {
-      "count": 8
+      "count": 7
     }
   },
   "client/AgentsTab.tsx": {
