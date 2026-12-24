@@ -93,25 +93,22 @@ function QueueRow({ repo, e, first, head, now, paused }: { repo: string; e: Merg
   const word = (MERGE_STAGE[e.stage as keyof typeof MERGE_STAGE] ?? MERGE_STAGE.held).word;
   const small = { fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight } as const;
   const stale = !!e.approvedHead && e.approvedHead !== e.head;
-  const meta = chip || step || badges.length || approver || facts.length;
   return (
     <Row first={first} highlight={head} onPress={() => open(gh(repo, e.pr))}
       label={mergeRowLabel(e, word, step)}
       title={<View style={{ flexShrink: 1, flexDirection: "row", alignItems: "center", gap: space[2] }}>{e.position ? <Position n={e.position} /> : null}<Name text={mergeTitle(e)} /></View>}>
-      {meta ? (
-        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: space[3], rowGap: space[1], minWidth: 0 }}>
-          {chip ? <MergeStagePill stage={e.stage} /> : null}
-          {step ? <Text style={{ ...small, color: c.foreground }}>{step}</Text> : null}
-          {badges.map((b) => <Badge key={b.key} b={b} />)}
-          {approver ? (
-            <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ flexDirection: "row", alignItems: "center", gap: space[1], flexShrink: 0 }}>
-              <Icon name="Check" size={14} color={c.statusSuccess} />
-              <Text numberOfLines={1} style={{ ...small, color: c.foregroundMuted }}>{approver.name}</Text>
-            </View>
-          ) : null}
-          {facts.map((f) => <Text key={f} style={{ ...small, color: stale && f.startsWith("approved") ? c.statusWarning : c.foregroundMuted, fontVariant: TABULAR }}>{f}</Text>)}
-        </View>
-      ) : null}
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: space[3], rowGap: space[1], minWidth: 0 }}>
+        {chip ? <MergeStagePill stage={e.stage} /> : null}
+        {step ? <Text style={{ ...small, color: c.foreground }}>{step}</Text> : null}
+        {badges.map((b) => <Badge key={b.key} b={b} />)}
+        {approver ? (
+          <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ flexDirection: "row", alignItems: "center", gap: space[1], flexShrink: 0 }}>
+            <Icon name="Check" size={14} color={c.statusSuccess} />
+            <Text numberOfLines={1} style={{ ...small, color: c.foregroundMuted }}>{approver.name}</Text>
+          </View>
+        ) : null}
+        {facts.map((f) => <Text key={f} style={{ ...small, color: stale && f.startsWith("approved") ? c.statusWarning : c.foregroundMuted, fontVariant: TABULAR }}>{f}</Text>)}
+      </View>
     </Row>
   );
 }
