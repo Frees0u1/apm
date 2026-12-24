@@ -129,8 +129,9 @@ export function approvePrGated({ dir, root, pr, head, maintainers = null, reason
 const refuse = (message, code = "REFUSED") => Object.assign(new Error(message), { code });
 
 // Answers one pending worker permission request once (allow or deny) with a reason, as the authorized Autopilot agent.
-// Never writes a grant. Refuses a question, a Tier 0 or rule deny (the broker decides again now), the supervisor's own
-// requests and any caller but the bound authorized agent. `backend` is the engine's Paseo backend.
+// Never writes a grant. Refuses a question, a Tier 0 or rule deny (the broker decides again now), `allow` on a held or
+// broker-error wait, any answer on a filing, the supervisor's own requests and any caller but the bound authorized
+// agent. `backend` is the engine's Paseo backend.
 export async function answerPermissionGated({ dir, config, store, run, request, answer, reason = "", paseoAgentId = null, backend, now = Date.now() }) {
   if (!paseoAgentId || !isAuthorizedAgent(dir, paseoAgentId)) throw refuse(NOT_AUTHORIZED, "NOT_AUTHORIZED");
   if (supervisorModeOf(config, dir) !== "autopilot") throw refuse("supervisor answer needs autopilot mode");
@@ -161,10 +162,17 @@ export async function answerPermissionGated({ dir, config, store, run, request, 
   if (isNativeQuestion(listed)) throw refuse("supervisor answer cannot answer a question; the maintainer does");
   const d = freshDecision(engine, target.r, listed);
   if (d.decision === "deny") throw refuse(`the broker denies this request now (${d.rule}); it cannot be allowed or answered here`);
-  // A request the broker could not judge, or one no standing allowance may settle (the line names a Tier 0 invariant,
-  // spawns an agent, or leaves the worktree), stays with the maintainer.
-  if (String(d.rule).startsWith("broker-error")) throw refuse(`the broker could not judge this request (${d.rule}); the maintainer answers it`);
-  if (d.held) throw refuse(`this request waits for the maintainer (${d.held}); the supervisor cannot answer it`);
+  // Only the maintainer may allow a request the broker could not judge, or one no standing allowance may settle (the
+  // line names a Tier 0 invariant, spawns an agent, or leaves the worktree). A deny gives no rights, so the supervisor
+  // may deny those. A filing stays with the maintainer for both answers: a deny drops the finding. A decision that
+  // throws (`broker-error`) carries no `held`, so the stored ask, or else the command text, also marks a filing.
+  const brokerError = String(d.rule).startsWith("broker-error");
+  const filing = d.held === "intake-file" || target.ask?.held === "intake-file" || (brokerError && /\brequest\s+file\b/.test(String(d.subject ?? "")));
+  if (filing) throw refuse("this request waits for the maintainer (intake-file); the supervisor cannot answer it");
+  if (answer === "allow") {
+    if (brokerError) throw refuse(`the broker could not judge this request (${d.rule}); only the maintainer can allow it`);
+    if (d.held) throw refuse(`this request waits for the maintainer (${d.held}); the supervisor can deny it but cannot allow it`);
+  }
 
   const by = `supervisor:${paseoAgentId.slice(0, 8)}`;
   return answerPermission(engine, run, request, answer === "allow" ? "once" : "deny", { by, backend, reason: why, resolutionBy: "supervisor" });

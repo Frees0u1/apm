@@ -238,19 +238,64 @@ test("CLI: `supervisor answer` parses its arguments, answers, and always closes 
   assert.equal(answers(s.dir).length, 1);
 });
 
-test("review: waits that no allowance may settle are refused (invariant text, outside the worktree, broker error)", async (t) => {
+// Waits that no standing allowance may settle. The first read of `input` in `p-err` throws, so the broker fails to judge
+// it and returns `broker-error: ...`; a fresh object per call keeps that first read in each test.
+const heldCases = () => [
+  [{ id: "p-inv", name: "Bash", input: { command: "node ./ship.mjs 'echo gh pr merge 992'" } }, /invariant-text/],
+  [{ id: "p-out", name: "Bash", input: { command: "touch /elsewhere/file" } }, /escapes-worktree/],
+  [{ id: "p-spawn", name: "Agent", input: { subagent_type: "general-purpose", description: "look around" } }, /agent-spawn/],
+  [{ id: "p-err", name: "Bash", get input() { if (this.reads++ === 0) throw new Error("boom"); return { command: "git status" }; }, reads: 0 }, /could not judge/],
+];
+// A filing is the maintainer's whatever the role and whatever the answer.
+const FILE = { id: "p-file", name: "Bash", input: { command: "apm-flow request file --file .apm/tmp/draft.json" } };
+
+test("review: allow on a wait that no allowance may settle is refused (invariant text, outside the worktree, agent spawn, broker error, filing)", async (t) => {
   const s = setup(t);
-  const cases = [
-    [{ id: "p-inv", name: "Bash", input: { command: "node ./ship.mjs 'echo gh pr merge 992'" } }, /invariant-text/],
-    [{ id: "p-out", name: "Bash", input: { command: "touch /elsewhere/file" } }, /escapes-worktree/],
-    // A filing is the maintainer's whatever the role.
-    [{ id: "p-file", name: "Bash", input: { command: "apm-flow request file --file .apm/tmp/draft.json" } }, /intake-file/],
-    // The first read of `input` throws, so the broker fails to judge it and returns `broker-error: ...`.
-    [{ id: "p-err", name: "Bash", get input() { if (this.reads++ === 0) throw new Error("boom"); return { command: "git status" }; }, reads: 0 }, /could not judge/],
-  ];
+  const cases = [...heldCases(), [FILE, /intake-file/]];
   s.seedRun(cases.map(([q]) => q));
   for (const [q, re] of cases) await assert.rejects(s.call({ request: q.id }), re, q.id);
   assert.equal(s.responses.length, 0);
+  assert.equal(answers(s.dir).length, 0);
+});
+
+test("#1809: deny answers a held or broker-error wait with the reason; deny on a filing is still refused", async (t) => {
+  const s = setup(t);
+  const cases = heldCases();
+  s.seedRun([...cases.map(([q]) => q), FILE]);
+  const reason = "quote the pattern with single quotes";
+  for (const [q] of cases) await s.call({ request: q.id, answer: "deny", reason });
+  assert.deepEqual(s.responses.map((r) => r.requestId), cases.map(([q]) => q.id));
+  for (const r of s.responses) {
+    assert.equal(r.response.behavior, "deny");
+    assert.match(r.response.message, /Autopilot supervisor/);
+    assert.match(r.response.message, /quote the pattern with single quotes/);
+  }
+  assert.deepEqual(answers(s.dir).map((e) => [e.request, e.resolution]), cases.map(([q]) => [q.id, "supervisor:deny"]));
+  await assert.rejects(s.call({ request: FILE.id, answer: "deny", reason }), /intake-file/);
+  assert.equal(s.responses.length, cases.length, "nothing was sent for the filing");
+  assert.equal(readRun(filesState(s.dir), "run-1").permissions[FILE.id], "pending");
+});
+
+test("#1809 review: a stored filing whose fresh decision is a broker error still refuses deny and allow", async (t) => {
+  const s = setup(t);
+  // The ask was stored as a held filing; the first read of `input` now throws, so the fresh decision is `broker-error`.
+  const q = { id: "p-file-err", name: "Bash", get input() { if (this.reads++ === 0) throw new Error("boom"); return FILE.input; }, reads: 0 };
+  s.seedRun([q], { ask: { rule: "rule:intake-file", held: "intake-file" } });
+  await assert.rejects(s.call({ request: q.id, answer: "deny", reason: "no" }), /intake-file/);
+  await assert.rejects(s.call({ request: q.id }), /intake-file/);
+  assert.equal(s.responses.length, 0);
+  assert.equal(answers(s.dir).length, 0);
+  assert.equal(readRun(filesState(s.dir), "run-1").permissions[q.id], "pending");
+});
+
+test("#1809 review: a filing the broker could not judge at arrival either still refuses deny (by its command text)", async (t) => {
+  const s = setup(t);
+  // The stored ask has no `held` (the broker failed at arrival too); the fresh decision fails again.
+  const q = { id: "p-file-err2", name: "Bash", get input() { if (this.reads++ === 0) throw new Error("boom"); return FILE.input; }, reads: 0 };
+  s.seedRun([q], { ask: { rule: "broker-error: boom" } });
+  await assert.rejects(s.call({ request: q.id, answer: "deny", reason: "no" }), /intake-file/);
+  assert.equal(s.responses.length, 0);
+  assert.equal(answers(s.dir).length, 0);
 });
 
 test("ask: records a note on a run request, keeps it pending, sends nothing and logs permission.note", async (t) => {
