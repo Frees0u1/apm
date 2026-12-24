@@ -1,0 +1,54 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
+import { CLI, scratch } from "./engine-cli-helper.mjs";
+
+// `apm-flow start` keeps its real starts: the exit codes, the refusals and the agent-session markers are those of
+// bin/apm-flow.mjs and its handler.
+
+test("cli: start queues a job for the engine and starts nothing; usage errors exit 2", (t) => {
+  const { dir, run } = scratch(t);
+  writeSnapshot(dir, { v: 1, repo: "acme/widgets", at: new Date().toISOString(), defaultBranch: "main", issues: [], prs: [{ number: 30, headRefName: "agent/issue-12", labels: [] }] });
+  const r = run("start", "verifier", "30");
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^queued verifier for PR #30 \(issue #12\); the engine admits and starts it on its next tick/);
+  assert.equal(r.calls, "");
+  assert.match(run("start", "verifier", "30").stdout, /^already queued/);
+  const queue = JSON.parse(fs.readFileSync(path.join(dir, "queue.json"), "utf8")).jobs;
+  assert.equal(queue.length, 1);
+  assert.deepEqual([queue[0].job.role, queue[0].job.issue, queue[0].job.pr], ["verifier", 12, 30]);
+  const rev = JSON.parse(run("start", "implementer", "12", "--pr", "30", "--provider", "codex", "--json").stdout);
+  assert.deepEqual([rev.added, rev.job.phase, rev.job.provider], [true, "revise", "codex"]);
+  assert.equal(fs.existsSync(path.join(dir, "runs")), false);
+  assert.equal(run("start", "wizard", "1").status, 2);
+  assert.equal(run("start", "lander").status, 2);
+  assert.equal(run("start", "implementer", "12", "--phase", "land").status, 2);
+});
+
+test("cli: start from an agent session queues the job as the agent's own; --force and --model are refused", (t) => {
+  const { repo, dir, env } = scratch(t);
+  writeSnapshot(dir, { v: 1, repo: "acme/widgets", at: new Date().toISOString(), defaultBranch: "main", issues: [], prs: [{ number: 30, headRefName: "agent/issue-12", labels: [] }] });
+  const agent = (...args) => spawnSync(process.execPath, [CLI, "start", ...args], { cwd: repo, encoding: "utf8", env: { ...env, PASEO_AGENT_ID: "paseo-agent-12345678" } });
+  const r = agent("verifier", "30");
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^queued verifier for PR #30/);
+  const queue = JSON.parse(fs.readFileSync(path.join(dir, "queue.json"), "utf8")).jobs;
+  assert.match(queue[0].job.cause, /^start:agent:paseo-ag@/, "the cause names the agent");
+  assert.equal(agent("implementer", "12", "--pr", "30", "--force").status, 2);
+  assert.equal(agent("implementer", "12", "--pr", "30", "--model", "x").status, 2);
+});
+
+test("cli: start from an agent session keeps an allowed --provider and refuses one the role does not allow (#1631)", (t) => {
+  const { repo, dir, env } = scratch(t);
+  writeSnapshot(dir, { v: 1, repo: "acme/widgets", at: new Date().toISOString(), defaultBranch: "main", issues: [], prs: [{ number: 30, headRefName: "agent/issue-12", labels: [] }] });
+  const agent = (...args) => spawnSync(process.execPath, [CLI, "start", ...args], { cwd: repo, encoding: "utf8", env: { ...env, PASEO_AGENT_ID: "paseo-agent-12345678" } });
+  const ok = agent("implementer", "12", "--pr", "30", "--provider", "claude", "--json");
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.equal(JSON.parse(ok.stdout).job.provider, "claude", "the provider reaches the queued job");
+  const bad = agent("implementer", "12", "--pr", "30", "--provider", "nope");
+  assert.equal(bad.status, 2);
+  assert.match(bad.stderr, /provider "nope" is not allowed for role implementer/);
+});
