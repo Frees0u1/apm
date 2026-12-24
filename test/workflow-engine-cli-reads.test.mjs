@@ -59,6 +59,10 @@ test("cli: engine merge-queue reads the local record alone, changes nothing and 
   fs.writeFileSync(path.join(dir, "events.jsonl"), legacy);
   const before = fs.readdirSync(dir).sort();
   const view = JSON.parse(readOut("merge-queue", dir, { flags: ["--json"] }));
+  const viaCli = run("engine", "merge-queue", "--json");
+  assert.equal(viaCli.status, 0, viaCli.stderr);
+  assert.deepEqual(JSON.parse(viaCli.stdout), view, "the CLI prints the view the library returns");
+  assert.equal(viaCli.calls, "", "the queue read calls no GitHub");
   assert.deepEqual(view.prs.map((e) => [e.pr, e.position]), [[6, 1], [7, 2]]);
   assert.deepEqual(view.merged.map((m) => m.pr), [5]);
   assert.deepEqual(fs.readdirSync(dir).sort(), before);
@@ -85,6 +89,10 @@ test("cli: engine panel --live reads the live set with no run history; engine ru
   const full = run("engine", "panel", "--json");
   assert.equal(full.status, 0, full.stderr);
   assert.equal(JSON.parse(full.stdout).live, undefined);
+  // The flag parsing of --rows --attention is the CLI's: one real start with the same arguments.
+  const attentionCli = run("engine", "runs", "--rows", "--attention", "--json");
+  assert.equal(attentionCli.status, 0, attentionCli.stderr);
+  assert.deepEqual(JSON.parse(attentionCli.stdout), { runs: [], more: 0, cursor: null, restarted: false });
   const rows = (options = {}, flags = []) => JSON.parse(readOut("runs", dir, { flags: ["--rows", "--json", ...flags], options }));
   assert.deepEqual(rows({}, ["--attention"]), { runs: [], more: 0, cursor: null, restarted: false });
   assert.equal(rows({ "--before": "nope" }).restarted, true);
