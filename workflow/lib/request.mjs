@@ -453,7 +453,9 @@ function resolveDraftFile(opts, cwd, option = "--file") {
   const abs = fs.realpathSync(path.resolve(cwd || ".", file));
   const root = fs.realpathSync(path.resolve(cwd || "."));
   if (abs !== root && !abs.startsWith(root + path.sep)) throw new Error(`the ${what} file is outside the working directory`);
-  if (fs.statSync(abs).size > MAX_DRAFT_FILE) throw new Error(`the ${what} file is too large`);
+  const st = fs.statSync(abs);
+  if (!st.isFile()) throw new Error(`the ${what} file is not a regular file`);
+  if (st.size > MAX_DRAFT_FILE) throw new Error(`the ${what} file is too large`);
   return abs;
 }
 
