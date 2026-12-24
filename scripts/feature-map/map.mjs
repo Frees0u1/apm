@@ -48,7 +48,7 @@ export const GROUPS = [
   },
 
   // ── For you (view id "reviews") ──────────────────────────────────────────────────
-  { view: "In flight", file: "InFlight.tsx", component: "InFlight", controls: [["Collapse or expand", "In flight, "]] },
+  { view: "In flight", file: "InFlight.tsx", component: "InFlight", controls: [["Collapse or expand", "{shown ? \"Collapse In flight\" : \"Expand In flight\"}"]] },
   { view: "In flight row", file: "InFlight.tsx", component: "InFlightRowView", controls: [["Open agent, review or GitHub", "{label}"]] },
   { view: "PR preview", file: "ReviewBoard.tsx", component: "PrPreviewList", controls: [["Open PR on GitHub", "Open PR #"]] },
   { view: "For you", file: "ProvidersPanel.tsx", component: "ProvidersPanel", controls: [["Active profile", "Profile "], ["Providers", '{inherited ? `Resume ${target} for ${key}` : `${verb} ${key}`}']] },

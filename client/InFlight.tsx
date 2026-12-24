@@ -37,7 +37,7 @@ const IN_FLIGHT_STAGE: Record<InFlightStage, { word: string; icon: string; tone:
   blocked: { word: "Blocked", icon: "OctagonAlert", tone: "statusDanger" },
 };
 
-// The group: a header with the count and a chevron on the right that folds the rows on `glide`; left out when empty.
+// The group: a heading with the count, and a chevron button on the right that folds the rows on `glide`; left out when empty.
 export function InFlight({ items, prOf, onOpenReview, openAgent }: {
   items: InFlightItem[]; prOf(repo: string, n: number): Pr | undefined; onOpenReview(pr: Pr): void; openAgent?: (agentId: string) => void;
 }) {
@@ -53,14 +53,15 @@ export function InFlight({ items, prOf, onOpenReview, openAgent }: {
   if (!items.length) return null;
   return (
     <View style={{ gap: space[2], marginTop: space[3] }}>
-      <Press accessibilityRole="button" aria-expanded={shown} accessibilityState={{ expanded: shown }} accessibilityLabel={`In flight, ${items.length}, ${shown ? "collapse" : "expand"}`}
-        onPress={() => setShown(!shown)} hover={false} style={{ minHeight: 44, justifyContent: "center" }}>
-        <Title text="In flight" count={items.length} right={(
+      {/* The title stays a heading outside the button, so a screen reader can jump to it; the chevron is the toggle. */}
+      <Title text="In flight" count={items.length} right={(
+        <Press accessibilityRole="button" aria-expanded={shown} accessibilityState={{ expanded: shown }} accessibilityLabel={shown ? "Collapse In flight" : "Expand In flight"}
+          onPress={() => setShown(!shown)} style={{ width: 44, height: 44, borderRadius: radius.control, alignItems: "center", justifyContent: "center" }}>
           <Animated.View style={{ transform: [{ rotate: turn.interpolate({ inputRange: [0, 1], outputRange: ["-90deg", "0deg"] }) }] }}>
             <Icon name="ChevronDown" size={16} color={c.foregroundMuted} />
           </Animated.View>
-        )} />
-      </Press>
+        </Press>
+      )} />
       {enter.mounted ? (
         <Animated.View style={enter.style}>
           <Group>

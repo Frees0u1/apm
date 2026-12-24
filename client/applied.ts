@@ -132,15 +132,17 @@ export function createApplied() {
       return false;
     },
     // The PRs of one repository with a PR action still shown over the server list (Approve, own approval, Accept, Request
-    // changes): the For you model leaves their review cards out until the PR list settles the record (client/RepoEngines.tsx).
+    // changes), each with the kind of its newest live action: the For you model leaves their review cards out until the PR
+    // list settles the record, and In flight shows them at the action's stage meanwhile (client/RepoEngines.tsx).
     // shortcut: no head check here (a For you item has no head); settlePrs drops a record whose head moved.
-    actedPrs(repo: string, now = Date.now()): Set<number> {
-      const out = new Set<number>();
+    actedPrs(repo: string, now = Date.now()): Map<number, PrActKind> {
+      const out = new Map<number, PrActKind>();
       const want = repo.toLowerCase();
       for (const s of stacks.values()) {
-        if (s.on !== "pr" || s.field !== "act" || !s.recs.some((r) => now - r.at < APPLIED_TTL_MS)) continue;
+        const live = s.on === "pr" && s.field === "act" ? s.recs.filter((r) => now - r.at < APPLIED_TTL_MS) : [];
+        if (!live.length) continue;
         const at = s.item.lastIndexOf("#");
-        if (s.item.slice(0, at).toLowerCase() === want) out.add(Number(s.item.slice(at + 1)));
+        if (s.item.slice(0, at).toLowerCase() === want) out.set(Number(s.item.slice(at + 1)), live.at(-1)!.kind!);
       }
       return out;
     },

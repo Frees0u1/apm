@@ -1,8 +1,9 @@
 // For you › In flight as the client shows it (client/in-flight.ts): pure, no network.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
-import { inFlightFacts, inFlightShown } from "../client/in-flight.ts";
-import { needsPrKeys } from "../client/needs-you.ts";
+import { actedCards, inFlightFacts, inFlightShown, type InFlightActed } from "../client/in-flight.ts";
+import { dropNeeds, needsPrKeys, type NeedsYouModel } from "../client/needs-you.ts";
 import { classifyForYou } from "../shared/for-you.mjs";
 import type { InFlightRow } from "../shared/panel.ts";
 
@@ -25,7 +26,7 @@ test("AC-4: In flight keeps the server order, and a PR in Needs you is never an 
     mergeQueue: { prs: [{ pr: 3, head: H, stage: "next", position: 1, why: "ready", needsYou: false }], holds: [], merged: [] },
   } as unknown as Parameters<typeof classifyForYou>[0]);
   const sources = [{ repo: REPO, needsYou: forYou.needsYou, inFlight: forYou.inFlight }];
-  const shown = inFlightShown(sources, needsPrKeys(sources), []);
+  const shown = inFlightShown(sources, needsPrKeys(sources));
   assert.deepEqual(prs(shown), forYou.inFlight.map((r) => r.pr), "the rows are the server's, in its order");
   assert.equal(prs(shown)[0], 3, "the queued PR leads: it is closest to merge");
   const needs = needsPrKeys(sources);
@@ -35,30 +36,54 @@ test("AC-4: In flight keeps the server order, and a PR in Needs you is never an 
 
 test("inFlightShown: a row that Needs you also shows is left out (no PR in two places)", () => {
   const sources = [{ repo: REPO, inFlight: [row(1, "merging"), row(2, "coding")] }];
-  assert.deepEqual(prs(inFlightShown(sources, new Set([`${REPO}#2`]), [])), [1]);
+  assert.deepEqual(prs(inFlightShown(sources, new Set([`${REPO}#2`]))), [1]);
 });
 
+const acted9 = (act: InFlightActed["act"] = "approve"): InFlightActed => ({ pr: 9, title: "Fix it", issues: [], updatedAt: null, act });
+
 test("inFlightShown: a PR the user just approved shows as Approved at its stage's place until a push places it", () => {
-  const sources = [{ repo: REPO, inFlight: [row(1, "merging"), row(2, "next"), row(5, "coding")] }];
-  const acted = [{ repo: REPO, number: 9, title: "Fix it", optimistic: "approve" as const }];
-  const shown = inFlightShown(sources, new Set(), acted);
+  const rows = [row(1, "merging"), row(2, "next"), row(5, "coding")];
+  const shown = inFlightShown([{ repo: REPO, inFlight: rows, acted: [acted9()] }], new Set());
   assert.deepEqual(prs(shown), [1, 2, 9, 5], "after the queue, before the agent work");
   assert.equal(shown[2].row.stage, "approved");
   assert.equal(shown[2].row.title, "Fix it");
   // A push that placed the PR wins: the PR shows once, at the server's place.
-  const placed = inFlightShown([{ repo: REPO, inFlight: [row(9, "next"), row(5, "coding")] }], new Set(), acted);
+  const placed = inFlightShown([{ repo: REPO, inFlight: [row(9, "next"), row(5, "coding")], acted: [acted9()] }], new Set());
   assert.deepEqual(prs(placed), [9, 5]);
   assert.equal(placed[0].row.stage, "next");
-  // A revise request goes back to its agent; a PR without an act, or one Needs you still shows, adds nothing.
-  assert.equal(inFlightShown(sources, new Set(), [{ ...acted[0], optimistic: "revise" as const }]).find((x) => x.row.pr === 9)?.row.stage, "changes-requested");
-  assert.deepEqual(prs(inFlightShown(sources, new Set(), [{ repo: REPO, number: 9, title: "Fix it" }])), [1, 2, 5]);
-  assert.deepEqual(prs(inFlightShown(sources, new Set([`${REPO}#9`]), acted)), [1, 2, 5]);
+  // A revise request goes back to its agent; an accepted design is coded; a card Needs you still shows adds nothing.
+  assert.equal(inFlightShown([{ repo: REPO, inFlight: rows, acted: [acted9("revise")] }], new Set()).find((x) => x.row.pr === 9)?.row.stage, "changes-requested");
+  assert.equal(inFlightShown([{ repo: REPO, inFlight: rows, acted: [acted9("accept")] }], new Set()).find((x) => x.row.pr === 9)?.row.stage, "coding");
+  assert.deepEqual(prs(inFlightShown([{ repo: REPO, inFlight: rows, acted: [acted9()] }], new Set([`${REPO}#9`]))), [1, 2, 5]);
 });
 
-test("inFlightShown: no rows before the first push, even for a just-acted PR; the repository match is case-blind", () => {
-  const acted = [{ repo: REPO, number: 9, title: "Fix it", optimistic: "approve" as const }];
-  assert.deepEqual(inFlightShown([{ repo: REPO, inFlight: null }], new Set(), acted), []);
-  assert.deepEqual(prs(inFlightShown([{ repo: REPO, inFlight: [] }], new Set(), [{ ...acted[0], repo: "ACME/Widgets" }])), [9], "the repository name is case-blind");
+// The PR list is empty while its read fails, so a stand-in from it would leave an approved PR in neither group.
+// The stand-in comes from the Needs you card the act overlay drops, with no PR list at all.
+test("a card the PR act overlay drops from Needs you is an In flight stand-in, with no PR list", () => {
+  const card = { key: "pr:9", category: "pr", kind: "pr", pr: 9, title: "Fix it", reason: "Passed", code: "ready", draft: false, issues: [4], updatedAt: null, hold: null } as const;
+  const hold = { key: "pr:7", category: "pr", kind: "mergeHold", pr: 7, title: "Held", reason: "held", entry: {} } as const;
+  const model = { items: [card, hold], counts: { pr: 2, question: 0, approval: 0, run: 0 }, total: 2 } as unknown as NeedsYouModel;
+  const actedMap = new Map([[9, "approve" as const], [7, "approve" as const]]);
+  const needsYou = dropNeeds(model, (it) => it.kind === "pr" && actedMap.has(it.pr));
+  const acted = actedCards(model, actedMap);
+  assert.deepEqual(acted, [{ pr: 9, title: "Fix it", issues: [4], updatedAt: null, act: "approve" }], "only the dropped PR card, never a merge hold");
+  const sources = [{ repo: REPO, needsYou, inFlight: [row(5, "coding")], acted }];
+  const shown = inFlightShown(sources, needsPrKeys(sources));
+  assert.deepEqual(prs(shown), [9, 5], "PR 9 left Needs you and shows here");
+  assert.ok(!needsPrKeys(sources).has(`${REPO}#9`));
+  assert.ok(needsPrKeys(sources).has(`${REPO}#7`), "the merge hold stays in Needs you and is no stand-in");
+  assert.deepEqual(actedCards(null, actedMap), [], "no model, no stand-in");
+});
+
+// A button around the title hides its heading role from screen readers. The title stays a heading (Title in client/panel-kit.tsx), and only the chevron is the toggle, with its expanded state.
+test("the In flight title is a heading outside the toggle; the chevron button carries the expanded state", () => {
+  const src = readFileSync(new URL("../client/InFlight.tsx", import.meta.url), "utf8");
+  assert.match(src, /<Title text="In flight" count=\{items\.length\} right=\{\(\s*<Press accessibilityRole="button" aria-expanded=\{shown\} accessibilityState=\{\{ expanded: shown \}\}/);
+  assert.doesNotMatch(src, /<Press[^>]*>\s*<Title/, "no button wraps the title");
+});
+
+test("inFlightShown: no rows before the first push", () => {
+  assert.deepEqual(inFlightShown([{ repo: REPO, inFlight: null }], new Set()), []);
 });
 
 test("AC-5: a merge-queue row shows its step, retry, reason, attempts and the queue's pause once each", () => {

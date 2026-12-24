@@ -38,7 +38,7 @@ import { useTone, refOf, ManualBadge } from "./Board";
 const canActOn = (pr: Pr) => pr.column === "review" && (pr.draft || !pr.mine || !!pr.selfApprove);
 
 // A repository the shell has no For you model for yet.
-const NO_FOR_YOU: ForYouShown = { needsYou: null, inFlight: null, error: null, feedError: null };
+const NO_FOR_YOU: ForYouShown = { needsYou: null, inFlight: null, acted: [], error: null, feedError: null };
 
 export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent, onOpenProfile }: {
   q: ReturnType<typeof usePrs>; repo: string; preview: PreviewRead | undefined; loginFailed: boolean; retrying: boolean;
@@ -82,8 +82,9 @@ export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent
   const forYou = useContext(ForYouContext);
   // Needs you: one source per repository, the server's For you model the shell keeps open. The engine chip scrolls to it.
   const sources = repos.map((repo) => ({ repo, ...(forYou.get(repo.toLowerCase()) ?? NO_FOR_YOU) }));
-  // In flight: the server's rows, less the PRs that Needs you shows, plus a PR just acted on that no push placed yet.
-  const inFlight = inFlightShown(sources, needsPrKeys(sources), prs);
+  // In flight: the server's rows, less the PRs that Needs you shows, plus a PR card just acted on that no push placed yet
+  // (also while the PR list read fails: the stand-in comes from the For you model, not from the list).
+  const inFlight = inFlightShown(sources, needsPrKeys(sources));
   const open = (pr: Pr) => setSel({ key: keyOf(pr), snapshot: pr });
   const prOf = (repo: string, n: number) => prs.find((x) => x.number === n && sameName(x.repo, repo));
   const needs = useContext(OpenNeedsContext);

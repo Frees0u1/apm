@@ -9,6 +9,7 @@ import { inboxItems, type EngineStatus, type InFlightRow, type RepoEngineSnapsho
 import { useForYouFeed, useShellEngine, useTabEngine } from "./Apm";
 import { answered } from "./answered";
 import { applied } from "./applied";
+import { actedCards, type InFlightActed } from "./in-flight";
 import { dropNeeds, type NeedsYouModel } from "./needs-you";
 
 // Opens the APM panel on a repository, optionally opening a specific run's sheet (docs/design.md 9.2).
@@ -19,10 +20,13 @@ export const OpenRunsContext = createContext<(repo: string, runId?: string) => v
 export const RepoEnginesContext = createContext<Map<string, RepoEngineSnapshot>>(new Map());
 
 // The For you model, by lowercase repository: Needs you with the `answered` and PR act overlays applied, and the In flight
-// rows as the server sent them. `needsYou` and `inFlight` are null until the first push. `error` is the push's own error
+// rows as the server sent them. `acted` holds the PR cards the PR act overlay took out of Needs you, so In flight shows
+// them until a push places them. `needsYou` and `inFlight` are null until the first push. `error` is the push's own error
 // (a source the server could not read; the model holds what the other sources gave). `feedError` is why the subscription
 // failed or stalled before its first push; `retry` opens it again.
-export type ForYouShown = { needsYou: NeedsYouModel | null; inFlight: InFlightRow[] | null; error: string | null; feedError: string | null; retry?: () => void };
+export type ForYouShown = {
+  needsYou: NeedsYouModel | null; inFlight: InFlightRow[] | null; acted: InFlightActed[]; error: string | null; feedError: string | null; retry?: () => void;
+};
 export const ForYouContext = createContext<Map<string, ForYouShown>>(new Map());
 
 // The cards shown in Needs you: the overlaid inbox once it is loaded, so an answered card leaves the chip at once too.
@@ -57,9 +61,11 @@ export function RepoEnginesProvider({ repo, children }: { repo: string; children
     const k = repo.toLowerCase();
     const feed = forYou.data;
     const acted = applied.actedPrs(k);
+    const needs = feed ? answered.overlayNeedsYou(k, feed.forYou.needsYou) : null;
     const value: ForYouShown = {
-      needsYou: feed ? dropNeeds(answered.overlayNeedsYou(k, feed.forYou.needsYou), (it) => it.kind === "pr" && acted.has(it.pr)) : null,
+      needsYou: needs ? dropNeeds(needs, (it) => it.kind === "pr" && acted.has(it.pr)) : null,
       inFlight: feed?.forYou.inFlight ?? null,
+      acted: actedCards(needs, acted),
       error: feed?.error ?? null,
       feedError: forYou.gate.state === "failed" ? forYou.gate.error : null,
       retry: forYou.gate.retry,
