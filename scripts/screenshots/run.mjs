@@ -318,7 +318,7 @@ try {
   // One theme: the line draws its own, so --themes does not apply.
   for (const state of FRAMES.length ? [] : agentStates) for (const size of wanted) {
     const s = sizes[size];
-    const page = await browser.newPage({ viewport: { width: s.width, height: s.height }, deviceScaleFactor: 1 });
+    const page = await browser.newPage({ viewport: { width: s.width, height: height ?? s.height }, deviceScaleFactor: 1 });
     page.on("pageerror", (e) => failures.push(e.stack || String(e)));
     await page.goto(`file://${path.join(tmp, "agents.html")}?state=${state}${s.compact ? "&compact=1" : ""}`);
     await page.waitForTimeout(800);

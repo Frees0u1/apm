@@ -6,6 +6,7 @@
 // the replay track, so the view only animates between places this module computes, and the tests cover them.
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
 import { STATIONS, type Crate, type LineData, type LineEvent, type ReplayEvent, type ShipItem, type Station, type Stamp } from "../shared/agents-line.ts";
+import { visibleAgents } from "../shared/agents.ts";
 
 // The line's data types and their schemas live in shared/agents-line.ts (the board RPCs parse with them).
 export { STATIONS };
@@ -53,8 +54,8 @@ export function bobPhase(key: number | string): number {
 /* ---------- Geometry ---------- */
 
 // `side`: the station column on the left; `laneW`: one item's lane; `headH`: the lane's head (number and title); `bandH`:
-// one station row; `binH`: the Shipped row at the bottom; `track`: the conveyor's width; `fit`: how many lanes show
-// side by side in `width`.
+// one station row, as tall as the tallest cell group needs (`bandHeight`); `binH`: the Shipped row at the bottom; `track`:
+// the conveyor's width; `fit`: how many lanes show side by side in `width`.
 // `stamp`: a stamp ring; `ring`: the Approval mark's ring with `ringGap` and `under` (the line under it); `riderH`: the
 // robots' height above a crate (12 + 1.18 robots); the robot's drawing scales to fit it (`robotBox`). The marks and labels in a lane take their sizes from here (`laneBoxes`).
 export type Geometry = {
@@ -74,17 +75,25 @@ export const IDLE_HEAD = 16;
 // The robots' height above a crate: the robot, its ring and its bob range (`robotBox`).
 const riderHeight = (robot: number) => Math.round(12 + 1.18 * robot);
 
+// The height of a station row: the tallest group a cell can hold, with ROW_PAD above and below it. That group is a crate
+// with robots and, over them, the tallest mark of the crate's own station (the Approval mark with its line, the `You` hold
+// tag, the `Merging` card, the Rework or `SKIP` pill). Every other cell group (a stamp block, with the Rework pill under it
+// at Merge) is lower.
+type Sizes = { crateH: number; riderH: number; ring: number; ringGap: number; under: number };
+const bandHeight = (d: Sizes) => 2 * ROW_PAD + d.crateH + d.riderH + FLAG_GAP + Math.max(d.ring + d.ringGap + d.under, HOLD_H, CARD_H, SKIP_H);
+
 // `idleHead`: a lane in view has no agent (Crate.idle), so every lane's head grows by IDLE_HEAD.
 export function lineGeometry(compact: boolean, width: number, idleHead = false): Geometry {
-  // Sized so the whole line fits a 390 x 844 phone (or 1280 x 800) between the booth and the replay console.
   const more = idleHead ? IDLE_HEAD : 0;
   if (compact) {
     const side = 60;
     const fit = Math.max(PHONE_LANES, Math.floor((width - side) / PHONE_MIN_LANE));
-    const d = { side, laneW: Math.floor((width - side) / fit), headH: 36 + more, bandH: 68, binH: 50, crateW: 48, crateH: 29, robot: 18, track: 10, stamp: 20, ring: 18, ringGap: 1, under: 10, riderH: riderHeight(18) };
+    const s = { crateH: 29, riderH: riderHeight(18), ring: 18, ringGap: 1, under: 10 };
+    const d = { side, laneW: Math.floor((width - side) / fit), headH: 36 + more, bandH: bandHeight(s), binH: 50, crateW: 48, robot: 18, track: 10, stamp: 20, ...s };
     return { compact, ...d, height: d.headH + STATIONS.length * d.bandH + d.binH, fit };
   }
-  const d = { side: 152, laneW: 100, headH: 44 + more, bandH: 96, binH: 56, crateW: 64, crateH: 36, robot: 26, track: 12, stamp: 24, ring: 24, ringGap: 2, under: 11, riderH: riderHeight(26) };
+  const s = { crateH: 36, riderH: riderHeight(26), ring: 24, ringGap: 2, under: 11 };
+  const d = { side: 152, laneW: 100, headH: 44 + more, bandH: bandHeight(s), binH: 56, crateW: 64, robot: 26, track: 12, stamp: 24, ...s };
   return { compact, ...d, height: d.headH + STATIONS.length * d.bandH + d.binH, fit: Math.max(1, Math.floor((width - d.side) / d.laneW)) };
 }
 
@@ -178,25 +187,19 @@ export const writeSpeed = (s: number) => { sessionSpeed = s; };
 
 // The top of station row `i` (STATIONS.length is the Shipped row).
 export const bandTop = (g: Geometry, i: number) => g.headH + i * g.bandH;
-// Where a station's stamp sits in a lane: in the upper part of its row (the crate stands in the lower part). On a phone it
-// starts near the top, so the flag zone under it (see `flagTops`) has room for the Approval mark and its line, with 1 px
-// between the stamp's PR label and the zone.
-export const stampTop = (g: Geometry, s: Station) => bandTop(g, STATIONS.indexOf(s)) + (g.compact ? 4 : 20);
-// The top of a group of height `h` whose middle is the middle of station row `i`. A group taller than the row starts at the
-// row's top, so it never leaves the row upward.
-// `foot`: room kept free at the row's foot (the flag zone of the next station, see `flagTops`); the group centers above it.
-export const rowGroupTop = (g: Geometry, i: number, h: number, foot = 0) => bandTop(g, i) + Math.max(0, Math.round((g.bandH - foot - h) / 2));
+// The cell rule: every mark of a lane stands inside its own cell (the lane crossed with one station row), and the marks of
+// one cell are one group whose middle is the middle of the cell. `rowGroupTop`: the top of a group `h` px tall in row `i`.
+// `bandHeight` makes every row tall enough for its tallest group.
+export const rowGroupTop = (g: Geometry, i: number, h: number) => bandTop(g, i) + Math.round((g.bandH - h) / 2);
+// The tops of a stack of marks (`hs`, top to bottom, FLAG_GAP between two) centered in row `i`.
+function cellStack(g: Geometry, i: number, hs: readonly number[]): number[] {
+  let y = rowGroupTop(g, i, hs.reduce((a, h) => a + h, 0) + FLAG_GAP * (hs.length - 1));
+  return hs.map((h) => { const top = y; y += h + FLAG_GAP; return top; });
+}
 // The group a crate makes in its row: its robots (when it has any) stand directly above it.
 const crateGroupH = (g: Geometry, riders: boolean) => g.crateH + (riders ? g.riderH : 0);
-// Where the Approval mark sits when the crate is not at Approval: its middle is the middle of its row, or of the room above
-// the Merge flags (`foot`) when a crate with robots is at Merge.
-export const markTop = (g: Geometry, s: Station, under = false, foot = 0) => rowGroupTop(g, STATIONS.indexOf(s), markBlock(g, under), foot);
-// Where a crate's top stands in its lane: the crate and its robots (`riders`) are one group, centered in the station's row;
-// in the bin when shipped.
-export const crateTop = (g: Geometry, station: Station | "shipped", riders = false) =>
-  station === "shipped"
-    ? bandTop(g, STATIONS.length) + (g.binH - g.crateH) / 2
-    : rowGroupTop(g, STATIONS.indexOf(station), crateGroupH(g, riders)) + (riders ? g.riderH : 0);
+// Where a shipped crate's top stands: in the middle of the bin. A crate at a station takes its top from `laneTops`.
+const shippedTop =(g: Geometry) => bandTop(g, STATIONS.length) + (g.binH - g.crateH) / 2;
 
 // Whether the Merging pill shows: only for a crate at Merge with an active merge attempt. A crate that only waits at Merge
 // shows none.
@@ -219,8 +222,10 @@ export const SKIP_H = 18;
 export const CHIP = 18;
 const CHIP_IN = 3;
 export const chipText = (prefix: string, n: number) => (n > 9 ? "9+" : `${prefix}${n}`);
-// The `×N` chip's foot stands this far below the crate, the most room a centered crate keeps under it in its row.
+// The `×N` chip's foot stands this far below the crate.
 export const CHIP_FOOT = 2;
+// The room a row keeps above and below its tallest cell group: the `×N` chip's foot stays in the row.
+export const ROW_PAD = CHIP_FOOT;
 // Where the crate's chips stand against its top: `+N` on the right edge, `×N` on the right edge with its foot `CHIP_FOOT` px
 // below the crate, the quota hourglass on the left edge at the crate's middle, clear of the robots above.
 export const chipDy = (g: Geometry) => ({ more: -10, visits: g.crateH - CHIP + CHIP_FOOT, hourglass: Math.round((g.crateH - CHIP) / 2) });
@@ -233,11 +238,15 @@ export const chipBox = (anchor: Rect, side: "left" | "right", dy: number): Rect 
 });
 // The stamp's `×N` chip stands on the ring's right edge, level with the ring's top.
 export const STAMP_CHIP_DY = 0;
+// The space between two marks of one cell group.
 export const FLAG_GAP = 1;
 // The widest text each label can take (px), so the boxes of a lane hold the real text.
-export const LABEL_W = { stampPr: 32, skip: 36, hold: 48, card: 66, rework: 40 } as const;
+const LABEL_W = { stampPr: 32, skip: 36, hold: 48, card: 66 } as const;
+// The Rework pill is drawn this wide: narrower on a phone, so an 80 px lane keeps room for the loop arm left of it.
+export const reworkW = (g: Geometry) => (g.compact ? 60 : 66);
 
-export const stampBlock = (g: Geometry) => g.stamp + STAMP_GAP + STAMP_PR;
+// A stamp block: the ring, and under it the PR it handled when it has one.
+export const stampBlock = (g: Geometry, pr: boolean) => g.stamp + (pr ? STAMP_GAP + STAMP_PR : 0);
 // The Approval mark: its ring, and under a decision the line with the approver.
 export const markBlock = (g: Geometry, under: boolean) => g.ring + (under ? g.ringGap + g.under : 0);
 
@@ -246,94 +255,141 @@ export const PILE_BACK = 6;
 // Where a queue pile's front crate stands: the pile (front crate and back plates) is one group, centered in its row.
 export const pileTop = (g: Geometry, s: Station) => rowGroupTop(g, STATIONS.indexOf(s), g.crateH + PILE_BACK) + PILE_BACK;
 
-// The marks of the crate's own station. Without robots, they stand in a stack directly above the crate, and the stack and the
-// crate are one group, centered in the crate's row. With robots the group does not fit the row (on a phone the robots and the
-// crate fill 62 of 68 px), so the stack stands in a flag zone at the foot of the row above, just over the robots, stacked
-// from the bottom up.
-export type OwnMarks = { approval: number | null; hold: boolean; skip: boolean; card: boolean; rework: boolean };
+// What a lane draws, as the view reads it from a crate (`laneDraw`): the stamps (with their PR and how often the crate
+// passed), the Skip pill, the Approval mark, the hold tag, the Merging card, the Rework pill, and the crate with its robots
+// and chips.
+export type LaneDraw = {
+  station: Station | "shipped"; stamps: readonly { station: Station; pr: boolean; visits: number }[]; skip: boolean; approval: { under: boolean } | null;
+  hold: boolean; merging: boolean; rework: boolean; robots: number; more: boolean; visits: number; paused: boolean;
+};
+type LaneTops ={ crate: number; stamps: Partial<Record<Station, number>>; skip: number | null; approval: number | null; hold: number | null; card: number | null; rework: number | null };
 type OwnKey = "approval" | "hold" | "skip" | "rework" | "card";
-function ownItems(s: Station, o: OwnMarks): { key: OwnKey; h: number }[] {
-  if (s === "approval") return o.approval !== null ? [{ key: "approval", h: o.approval }] : o.hold ? [{ key: "hold", h: HOLD_H }] : [];
-  if (s === "review") return o.skip ? [{ key: "skip", h: SKIP_H }] : [];
-  if (s === "merge") return [...(o.rework ? [{ key: "rework" as const, h: TEXT_H }] : []), ...(o.card ? [{ key: "card" as const, h: CARD_H }] : [])];
+const rowOf = (s: Station) => STATIONS.indexOf(s);
+
+// Every top a lane draws (null for a mark the lane does not draw), by the cell rule (`rowGroupTop`):
+// - At the crate's station (`station`), the marks of that station stand in a stack over the crate and its robots, and the
+//   stack, the robots and the crate are one group: the Approval mark or the `You` hold tag at Approval, the `SKIP` pill at
+//   Review, the Rework pill or the `Merging` card at Merge.
+// - In any other cell the group is the stamp block, the `SKIP` pill (it replaces the Review stamp) or the Approval mark; at
+//   Merge, the Rework pill under the stamp block when there is one.
+// `laneDraw` leaves out the stamp of the station the crate is at, so the lane draws no stamp there. The Merging card and the Rework pill never show
+// together: the engine records the merge failure before the hand-back, and a later merge attempt clears the Rework mark,
+// so while a merge runs the cell shows the card.
+type Marks = Omit<LaneDraw, "station" | "robots" | "more" | "visits" | "paused">;
+export function laneTops(g: Geometry, station: Station | "shipped", riders: boolean, d: Marks): LaneTops {
+  const rework = d.rework && !(station === "merge" && d.merging);
+  const t: LaneTops = { crate: shippedTop(g), stamps: {}, skip: null, approval: null, hold: null, card: null, rework: null };
+  if (station !== "shipped") {
+    const own = ownStack(g, station, d, rework);
+    const ys = cellStack(g, rowOf(station), [...own.map(([, h]) => h), crateGroupH(g, riders)]);
+    own.forEach(([k], n) => { t[k] = ys[n]; });
+    t.crate = ys[own.length] + (riders ? g.riderH : 0);
+  }
+  if (d.approval && station !== "approval") t.approval = cellStack(g, rowOf("approval"), [markBlock(g, d.approval.under)])[0];
+  if (d.skip && station !== "review") t.skip = cellStack(g, rowOf("review"), [SKIP_H])[0];
+  stampTops(g, d, rework && station !== "merge", t);
+  return t;
+}
+// The marks of the crate's own station, top to bottom.
+function ownStack(g: Geometry, station: Station, d: Marks, rework: boolean): [OwnKey, number][] {
+  if (station === "approval") return d.approval ? [["approval", markBlock(g, d.approval.under)]] : d.hold ? [["hold", HOLD_H]] : [];
+  if (station === "review") return d.skip ? [["skip", SKIP_H]] : [];
+  if (station === "merge") return d.merging ? [["card", CARD_H]] : rework ? [["rework", SKIP_H]] : [];
   return [];
 }
-// The room the own marks of a crate at `s` take at the foot of the row above, in the flag zone (with robots only).
-const flagZoneH = (hs: readonly number[]) => (hs.length ? FLAG_GAP + hs.reduce((a, h) => a + h, 0) + FLAG_GAP * (hs.length - 1) : 0);
-export function ownPlace(g: Geometry, s: Station, riders: boolean, o: OwnMarks): { crate: number; tops: Partial<Record<OwnKey, number>> } {
-  const items = ownItems(s, o);
-  const i = STATIONS.indexOf(s);
-  const tops: Partial<Record<OwnKey, number>> = {};
-  if (riders || !items.length) {
-    let y = bandTop(g, i) - flagZoneH(items.map((x) => x.h));
-    if (riders) items.forEach((x) => { tops[x.key] = y; y += x.h + FLAG_GAP; });
-    return { crate: crateTop(g, s, riders), tops };
+// The stamp blocks (the `SKIP` pill replaces the Review stamp), and the Rework pill under the Merge stamp block when it stands
+// in the Merge cell without the crate (`reworkBelow`).
+function stampTops(g: Geometry, d: Marks, reworkBelow: boolean, t: LaneTops) {
+  for (const s of d.stamps) {
+    if (s.station === "review" && d.skip) continue;
+    const below = s.station === "merge" && reworkBelow;
+    const ys = cellStack(g, rowOf(s.station), below ? [stampBlock(g, s.pr), SKIP_H] : [stampBlock(g, s.pr)]);
+    t.stamps[s.station] = ys[0];
+    if (below) t.rework = ys[1];
   }
-  const stackH = items.reduce((a, x) => a + x.h, 0) + FLAG_GAP * (items.length - 1);
-  let y = rowGroupTop(g, i, stackH + FLAG_GAP + g.crateH);
-  items.forEach((x) => { tops[x.key] = y; y += x.h + FLAG_GAP; });
-  return { crate: y, tops };
-}
-// The room the Merge flags take in the Approval row's foot: only a crate at Merge with robots keeps them there.
-const mergeFlagsH = (s: Station | "shipped", riders: boolean, o: OwnMarks) => (s === "merge" && riders ? flagZoneH(ownItems("merge", o).map((x) => x.h)) : 0);
-
-// Every top a lane draws from the crate's station: the crate, and the marks that depend on where the crate stands (null when
-// the lane draws none of it). A mark of a station where the crate does not stand keeps its place in its own row: the
-// Approval mark in the middle of the room above the Merge flags, the Skip pill at the stamp place, the Rework text under the
-// stamp place of Merge.
-export function laneTops(g: Geometry, station: Station | "shipped", riders: boolean, o: OwnMarks, under: boolean): { crate: number; approval: number | null; hold: number | null; skip: number; card: number | null; rework: number | null } {
-  const own = station === "shipped" ? { crate: crateTop(g, "shipped"), tops: {} as Partial<Record<OwnKey, number>> } : ownPlace(g, station, riders, o);
-  return {
-    crate: own.crate,
-    approval: station === "approval" ? own.tops.approval ?? null : markTop(g, "approval", under, mergeFlagsH(station, riders, o)),
-    hold: own.tops.hold ?? null,
-    skip: station === "review" ? own.tops.skip ?? stampTop(g, "review") : stampTop(g, "review"),
-    card: own.tops.card ?? null,
-    rework: station === "merge" ? own.tops.rework ?? null : o.rework ? stampTop(g, "merge") + stampBlock(g) + FLAG_GAP : null,
-  };
+  if (reworkBelow && t.rework === null) t.rework = cellStack(g, rowOf("merge"), [SKIP_H])[0];
 }
 
 export type LaneItem = "stamp" | "stamp-pr" | "stamp-visits" | "skip" | "approval" | "approval-under" | "hold" | "merging" | "rework" | "robots" | "crate" | "chip-more" | "chip-visits" | "hourglass";
-export type LaneBox = { item: LaneItem; x: number; y: number; w: number; h: number };
-// What a lane draws, as the view reads it from a crate.
-export type LaneDraw = {
-  station: Station | "shipped"; stamps: readonly { station: Station; visits: number }[]; skip: boolean; approval: { under: boolean } | null;
-  hold: boolean; merging: boolean; rework: boolean; robots: number; more: boolean; visits: number; paused: boolean;
-};
+// `cell`: the station row the box belongs to (the Shipped row for a shipped crate).
+export type LaneBox = { item: LaneItem; cell: Station | "shipped"; x: number; y: number; w: number; h: number };
 // The rectangle of every mark and label in one lane (x from the lane's left, y from the top of the line), the same
-// numbers the view draws with. The tests check that no two of them overlap and that each stays inside the lane.
+// numbers the view draws with. The tests check that no two of them overlap, that each stays inside its own cell, and that
+// the group of each cell is centered in it.
 export function laneBoxes(g: Geometry, d: LaneDraw): LaneBox[] {
   const out: LaneBox[] = [];
   const mid = (w: number) => (g.laneW - w) / 2;
-  const own = (s: Station) => d.station === s;
+  const t = laneTops(g, d.station, d.robots > 0, d);
   for (const s of d.stamps) {
-    if (own(s.station)) continue;
-    const y = stampTop(g, s.station);
-    out.push({ item: "stamp", x: mid(g.stamp), y, w: g.stamp, h: g.stamp });
-    out.push({ item: "stamp-pr", x: mid(LABEL_W.stampPr), y: y + g.stamp + STAMP_GAP, w: LABEL_W.stampPr, h: STAMP_PR });
-    if (s.visits > 1) out.push({ item: "stamp-visits", ...chipBox({ x: mid(g.stamp), y, w: g.stamp, h: g.stamp }, "right", STAMP_CHIP_DY) });
+    const y = t.stamps[s.station];
+    if (y === undefined) continue;
+    const cell = s.station;
+    out.push({ item: "stamp", cell, x: mid(g.stamp), y, w: g.stamp, h: g.stamp });
+    if (s.pr) out.push({ item: "stamp-pr", cell, x: mid(LABEL_W.stampPr), y: y + g.stamp + STAMP_GAP, w: LABEL_W.stampPr, h: STAMP_PR });
+    if (s.visits > 1) out.push({ item: "stamp-visits", cell, ...chipBox({ x: mid(g.stamp), y, w: g.stamp, h: g.stamp }, "right", STAMP_CHIP_DY) });
   }
-  const t = laneTops(g, d.station, d.robots > 0, { approval: d.approval ? markBlock(g, d.approval.under) : null, hold: d.hold && own("approval"), skip: d.skip, card: d.merging && own("merge"), rework: d.rework }, !!d.approval?.under);
-  if (d.skip) out.push({ item: "skip", x: mid(LABEL_W.skip), y: t.skip, w: LABEL_W.skip, h: SKIP_H });
+  if (t.skip !== null) out.push({ item: "skip", cell: "review", x: mid(LABEL_W.skip), y: t.skip, w: LABEL_W.skip, h: SKIP_H });
   if (d.approval && t.approval !== null) {
-    out.push({ item: "approval", x: mid(g.ring), y: t.approval, w: g.ring, h: g.ring });
-    if (d.approval.under) out.push({ item: "approval-under", x: 2, y: t.approval + g.ring + g.ringGap, w: g.laneW - 4, h: g.under });
+    out.push({ item: "approval", cell: "approval", x: mid(g.ring), y: t.approval, w: g.ring, h: g.ring });
+    if (d.approval.under) out.push({ item: "approval-under", cell: "approval", x: UNDER_X, y: t.approval + g.ring + g.ringGap, w: g.laneW - 2 * UNDER_X, h: g.under });
   }
-  if (t.hold !== null) out.push({ item: "hold", x: mid(LABEL_W.hold), y: t.hold, w: LABEL_W.hold, h: HOLD_H });
-  if (t.card !== null) out.push({ item: "merging", x: mid(LABEL_W.card), y: t.card, w: LABEL_W.card, h: CARD_H });
-  if (t.rework !== null) out.push({ item: "rework", x: mid(LABEL_W.rework), y: t.rework, w: LABEL_W.rework, h: TEXT_H });
+  if (t.hold !== null) out.push({ item: "hold", cell: "approval", x: mid(LABEL_W.hold), y: t.hold, w: LABEL_W.hold, h: HOLD_H });
+  if (t.card !== null) out.push({ item: "merging", cell: "merge", x: mid(LABEL_W.card), y: t.card, w: LABEL_W.card, h: CARD_H });
+  if (t.rework !== null) out.push({ item: "rework", cell: "merge", x: mid(reworkW(g)), y: t.rework, w: reworkW(g), h: SKIP_H });
   if (d.station !== "shipped") {
+    const cell = d.station;
     const top = t.crate;
     const left = (g.laneW - g.crateW) / 2;
-    if (d.robots) { const w = robotsW(g.riderH, d.robots); out.push({ item: "robots", x: mid(w), y: top - g.riderH, w, h: g.riderH }); }
-    out.push({ item: "crate", x: left, y: top, w: g.crateW, h: g.crateH });
+    if (d.robots) { const w = robotsW(g.riderH, d.robots); out.push({ item: "robots", cell, x: mid(w), y: top - g.riderH, w, h: g.riderH }); }
+    out.push({ item: "crate", cell, x: left, y: top, w: g.crateW, h: g.crateH });
     const dy = chipDy(g);
     const anchor = { x: left, y: top, w: g.crateW, h: g.crateH };
-    if (d.more) out.push({ item: "chip-more", ...chipBox(anchor, "right", dy.more) });
-    if (d.visits > 1) out.push({ item: "chip-visits", ...chipBox(anchor, "right", dy.visits) });
-    if (d.paused) out.push({ item: "hourglass", ...chipBox(anchor, "left", dy.hourglass) });
+    if (d.more) out.push({ item: "chip-more", cell, ...chipBox(anchor, "right", dy.more) });
+    if (d.visits > 1) out.push({ item: "chip-visits", cell, ...chipBox(anchor, "right", dy.visits) });
+    if (d.paused) out.push({ item: "hourglass", cell, ...chipBox(anchor, "left", dy.hourglass) });
   }
   return out;
+}
+
+// What a lane draws for crate `c` with its marks placed for the crate at `station` (the view places the marks of the
+// crate's own station where the crate settled) and `robots` robots drawn on it. The stamps leave out the station the
+// crate is at (`c.station`), also while the crate glides there from `station`: the one stamp set the view draws and the
+// loops reach.
+export function laneDraw(c: Crate, station: Station | "shipped", robots: number): LaneDraw {
+  const approval = approvalMark(c);
+  return {
+    station,
+    stamps: STATIONS.flatMap((s) => { const st = s === c.station ? null : stampAt(c, s); return st ? [{ station: s, pr: !!st.stamp.pr, visits: st.visits }] : []; }),
+    skip: !!skipAt(c), approval: approval ? { under: !!approval.under } : null, hold: holdsForYou(c) && !approval, merging: mergeRuns(c), rework: !!reworkLoop(c),
+    robots, more: visibleAgents(c.agents).hidden.length > 0, visits: c.station === "shipped" ? 1 : visitsNow(c), paused: !!c.paused,
+  };
+}
+
+// A hand-back loop on the lane's left, the one drawing that crosses cells: from the mark that sent the crate back up to
+// the station it went back to. `x`: the loop's left; `bottom`, `top`: the y of its two arms; `bottomEnd`, `topEnd`: where
+// each arm stops (the left edge of the box it reaches, never left of `x`).
+export type Loop = { x: number; top: number; bottom: number; topEnd: number; bottomEnd: number };
+// The loop line is 2 px wide (x LOOP_X to LOOP_X + 2). Its chevron, a CHEVRON px disc centered on the line halfway up,
+// stays inside the lane. The approver line under the Approval mark keeps clear of the loop line (UNDER_X).
+export const LOOP_X = 4;
+const CHEVRON = 10;
+export const UNDER_X = LOOP_X + 3;
+export const loopChevron = (l: Loop): Rect => ({ x: l.x + 1 - CHEVRON / 2, y: (l.top + l.bottom) / 2 - CHEVRON / 2, w: CHEVRON, h: CHEVRON });
+const union = (bs: readonly Rect[]): Rect | null => {
+  if (!bs.length) return null;
+  const x = Math.min(...bs.map((b) => b.x)), y = Math.min(...bs.map((b) => b.y));
+  return { x, y, w: Math.max(...bs.map((b) => b.x + b.w)) - x, h: Math.max(...bs.map((b) => b.y + b.h)) - y };
+};
+// The loop starts at the failed stamp of `from` (the Rework loop at the Rework pill, or at the failed Merge stamp when there
+// is one). It ends at the crate at `to`. A cell without that mark gives the crate (with its hourglass) when it stands
+// there, else the middle of the cell's group, else the middle of that row on the conveyor.
+export function handBackLoop(g: Geometry, boxes: readonly LaneBox[], from: Station, to: Station, rework = false): Loop {
+  const of = (s: Station, items: readonly LaneItem[]) => boxes.filter((b) => b.cell === s && items.includes(b.item));
+  const cell = (s: Station): Rect => union(of(s, ["crate", "hourglass"])) ?? union(of(s, ["stamp", "stamp-pr", "skip", "approval", "hold", "merging", "rework"]))
+    ?? { x: (g.laneW - g.track) / 2, y: bandTop(g, rowOf(s)) + g.bandH / 2, w: 0, h: 0 };
+  const start = of(from, ["stamp"])[0] ?? (rework ? of("merge", ["rework"])[0] : undefined) ?? cell(from);
+  const end = cell(to);
+  return { x: LOOP_X, top: end.y + end.h / 2, topEnd: Math.max(LOOP_X, end.x), bottom: start.y + start.h / 2, bottomEnd: Math.max(LOOP_X, start.x) };
 }
 
 /* ---------- Lanes ---------- */
@@ -431,9 +487,9 @@ export function approvalMark(c: Crate): ApprovalMark | null {
 // sets `waitsOnYou` at Merge (the engine merges, nobody holds the crate), and the lane order still reads that flag.
 export const holdsForYou = (c: Crate): boolean => !!c.waitsOnYou && c.station === "approval";
 
-// The rework loop for a crate with a recorded merge hand-back: drawn as a red
-// loop from Merge to Implement with the text `Rework`. A crate without
-// `rework` has no loop.
+// The rework loop for a crate with a recorded merge hand-back: the Rework pill
+// in the Merge cell and a red loop from it to Implement (`handBackLoop`). A
+// crate without `rework` has no loop.
 export function reworkLoop(c: Crate): { from: Station; to: Station; text: string } | null {
   return c.rework ? { from: "merge", to: "implement", text: "Rework" } : null;
 }
