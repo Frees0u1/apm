@@ -409,7 +409,7 @@ function handoverPr({ engine, snap }, r, res) {
   const issue = r.ref?.issue;
   if (r.role !== "implementer" || !issue || r.ref.pr || !HANDOVERS.has(res.status)) return null;
   const prefix = engine.config?.branchPrefix || "";
-  const onBranch = prefix ? snap?.prs?.find((p) => issueFromBranch(prefix, p.headRefName) === issue) : null;
+  const onBranch = prefix ? snap?.prs?.find((p) => !p.isCrossRepository && issueFromBranch(prefix, p.headRefName) === issue) : null;
   return res.pr || readBinding(engine.state, issue)?.pr || onBranch?.number || null;
 }
 

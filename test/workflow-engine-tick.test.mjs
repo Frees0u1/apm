@@ -61,7 +61,9 @@ async function handover(t, { reportPr = null, binding = null, prs = [] } = {}) {
 const branchPr = (number, issueNo) => ({ number, title: `PR ${number}`, isDraft: false, author: { login: "bot" }, headRefName: `agent/issue-${issueNo}`, baseRefName: "main", isCrossRepository: false, headRefOid: "b".repeat(40), labels: [], comments: [], reviewItems: [], headAt: "2026-12-06T08:00:00Z", complete: true });
 
 test("tick: routing an implementer hand-over records the open PR on its branch as the run's ref.pr (#1884)", async (t) => {
-  const { done } = await handover(t, { prs: [branchPr(31, 13), branchPr(30, 12)] });
+  // A newer PR from a fork on the same branch name is not the issue's PR.
+  const fork = { ...branchPr(32, 12), isCrossRepository: true };
+  const { done } = await handover(t, { prs: [fork, branchPr(31, 13), branchPr(30, 12)] });
   assert.equal(done.routed.next, "verify");
   assert.deepEqual(done.ref, { issue: 12, pr: 30 });
 });
