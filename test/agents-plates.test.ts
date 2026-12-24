@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { booth, liveLine, plates } from "../client/agents-plates.ts";
 import type { LineData } from "../shared/agents-line.ts";
-import type { LaneIssue } from "../client/agents-line.ts";
+import { laneGroups, type LaneIssue } from "../client/agents-line.ts";
 
 const NOW = Date.parse("2026-12-11T14:05:00Z");
 const at = (min: number) => new Date(NOW + min * 60_000).toISOString();
@@ -281,6 +281,16 @@ test("liveLine: the head word follows the lane state: Waiting for dispatch, Queu
   // With no issue map the marks decide: a crate at Implement that has not started is planned, one at Review is Idle.
   const bare = liveLine(line([ic(1), ic(3, { station: "review" })]), snap(), null, NOW);
   assert.deepEqual([idleOf(bare, 1)?.status, idleOf(bare, 3)?.status], ["Waiting for dispatch", "Idle"]);
+});
+
+test("liveLine: a queued job is a wait for a resource (tier 2) also when a wait on you wins the reason (#1877)", () => {
+  const issues = new Map([[1, li("Working")], [2, li("Working")], [3, li("Working")]]);
+  const crates = [ic(1, { station: "review", waitsOnYou: true }), ic(2, { station: "review" }), ic(3, { station: "review", waitsOnYou: true })];
+  const out = liveLine(line(crates), snap({ queued: [{ role: "reviewer", issue: 1, reasons: [] }, { role: "reviewer", issue: 2, reasons: [] }] }), null, NOW, issues);
+  assert.deepEqual([1, 2, 3].map((n) => [idleOf(out, n)?.status, idleOf(out, n)?.queued]), [["Queued", true], ["Queued", true], ["Waits on you", false]]);
+  assert.equal(idleOf(out, 1)?.reason, "Waits on you");
+  // Both queued lanes sort before the lane that only waits on you.
+  assert.deepEqual(laneGroups(out.crates, issues).progress.map((c) => c.issue), [1, 2, 3]);
 });
 
 test("liveLine: a tracker, and a crate whose merge runs now, get no head word (#1877)", () => {

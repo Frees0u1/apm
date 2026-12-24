@@ -1509,17 +1509,17 @@ The roles are rows and the items are lanes because the maintainer reads two thin
   4. **The crate station** decides the step. Rework with no merge attempt and no queue place counts as Implement, and so does a hand-back from Review, Verify or Merge. Merging and the merge queue are one step (Merge). A paused crate keeps its step.
   5. **The runtime facts** decide the tier: agents, `paused`, the merge, the queue place, queued jobs, holds, pauses, deferrals and the pause of the plate.
 
-  | # | Issue state and runtime | Group | Step | Head word (lane with no agent) |
-  |---|---|---|---|---|
-  | R1 | Crate shipped | none | none | none |
-  | R2 | Tracker, no live agent | none | none | none |
-  | R3 | Crate at Plan, or a live planner | Plan | Plan | the tier word |
-  | R4 | `Ready` or `Backlog`, no agent, no PR, no implement stamp | Planned | Implement | `Waiting for dispatch`, with the reason (Held, Admitted, …) |
-  | R5 | `Ready` or `Backlog` with a PR, an implement stamp or an agent | Progress | the station | the tier word |
-  | R6 | `Working`, `PendingReview`, `PendingDesign` or `Blocked` (not a tracker) | Progress | the station | the tier word |
-  | R7 | Issue state unknown | the crate marks | the station | the tier word |
+  | # | Issue state and runtime | Group | Step | Tier | Head word (lane with no agent) |
+  |---|---|---|---|---|---|
+  | R1 | Crate shipped | none | none | none | none |
+  | R2 | Tracker, no live agent | none | none | none | none |
+  | R3 | Crate at Plan, or a live planner | Plan | Plan | the tier rule | the tier word |
+  | R4 | `Ready` or `Backlog`, no agent, no PR, no implement stamp | Planned | Implement | none (the dispatch order sorts it) | `Waiting for dispatch`, with the reason (Held, Admitted, …) |
+  | R5 | `Ready` or `Backlog` with a PR, an implement stamp or an agent | Progress | the station | the tier rule | the tier word |
+  | R6 | `Working`, `PendingReview`, `PendingDesign` or `Blocked` (not a tracker) | Progress | the station | the tier rule | the tier word |
+  | R7 | Issue state unknown | the crate marks | the station | the tier rule | the tier word |
 
-  **Tiers.** Inside one step the lanes sort by tier, then by the lower issue number. **Tier 1, working:** an agent that is not paused, or a merge that runs now. The head has no word, because the robot shows the state. **Tier 2, waiting for a resource:** a run that waits for quota (`paused`), a queued job (admitted or refused), a hold, pause or deferral, a pause, quota wait or back-off of the plate, or a queue place that does not merge now. The head word is `Queued`, with the reason. **Tier 3, nothing to do now:** none of these. The head word is `Blocked` for a Blocked issue, `Waits on you` for a wait on the maintainer (`waitsOnYou`, or an open decision or permission of the issue), else `Idle`.
+  **Tiers.** Inside one step the lanes sort by tier, then by the lower issue number. **Tier 1, working:** an agent that is not paused, or a merge that runs now. The head has no word, because the robot shows the state. **Tier 2, waiting for a resource:** a run that waits for quota (`paused`), a queued job (admitted or refused), a hold, pause or deferral, a pause, quota wait or back-off of the plate, or a queue place that does not merge now. These facts count also when a wait on the maintainer shows as the reason: a crate with a queued job and a wait on you is tier 2. The head word is `Queued`, with the reason. **Tier 3, nothing to do now:** none of these. The head word is `Blocked` for a Blocked issue, `Waits on you` for a wait on the maintainer (`waitsOnYou`, or an open decision or permission of the issue), else `Idle`.
 
   **Order.** Progress: the furthest step first, then the tier, then the issue number. Plan: the tier, then the issue number. Planned: the Tasks dispatch order (Ready, then Backlog, as the issues list gives them), then the issue number. A planned crate with no place goes last.
 - **Stamps are the hand-offs.** Every station the item passed keeps an inspection stamp in its lane: a green ring with a check when the role handed it on, a red ring with a cross when the verifier failed it, a yellow ring with a warning triangle when the reviewers found problems (the accessible label is `Review findings`), with the PR it handled under it. A `×2` chip stands on the ring's right edge when the item came through that station twice. It is the same chip as the crate's `×N` chip (see Chips below). The crate's own `×2` chip says it is on its second visit to its current station. The lit belt above the crate is the way it has come.

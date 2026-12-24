@@ -200,14 +200,18 @@ export function idleCrates(crates: readonly Crate[], snap: RepoEngineSnapshot, s
     else if (c.waitsOnYou || hasIssueEngineWait(snap.inbox, c.issue)) reason = "Waits on you";
     else if (job) { reason = "Admitted, starts at the next tick"; tone = "ok"; }
     else tone = "muted";
-    return withHead(c, reason, tone, issues?.get(c.issue));
+    return withHead(c, { reason, tone, queued: waitsForResource(entry, job, plate) }, issues?.get(c.issue));
   });
 }
 
+// A hold, pause or deferral on the crate, a queued job or a pause of the plate at its station: the second tier of the lane order.
+const waitsForResource = (entry: unknown, job: unknown, plate: StationState | undefined): boolean => !!entry || !!job || (!!plate && PLATE_PAUSE.test(plate.word));
+
 // The crate with its `idle`: the head word is the label of its lane state, and a lane with no word (a tracker, a merge that
-// runs now) gets no `idle`. `queued` marks a reason that is a wait for a resource (tier 2), not a wait on the maintainer.
-function withHead(c: Crate, reason: string | null, tone: Tone, issue: LaneIssue | undefined): Crate {
-  const idle = { status: "", reason, tone, queued: reason !== null && reason !== "Waits on you" };
+// runs now) gets no `idle`. `queued` is a fact, not the shown reason: a hold, pause or deferral, a queued job (admitted or
+// refused) or a pause of the plate is a wait for a resource (tier 2), also when a wait on the maintainer wins the reason.
+function withHead(c: Crate, idle0: { reason: string | null; tone: Tone; queued: boolean }, issue: LaneIssue | undefined): Crate {
+  const idle = { status: "", ...idle0 };
   const label = laneState({ ...c, idle }, issue).label;
   return label ? { ...c, idle: { ...idle, status: label } } : c;
 }
