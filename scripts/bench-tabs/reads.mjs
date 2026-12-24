@@ -13,6 +13,8 @@
 export const SHELL = [
   { name: "engineStatus", kind: "sub", token: "engineStatus", file: "client/Apm.tsx", startedBy: "client/RepoEngines.tsx" },
   { name: "inbox", kind: "sub", token: "inbox", file: "client/Apm.tsx", startedBy: "client/RepoEngines.tsx" },
+  // The For you model: Needs you and the For you badge, which shows on every tab.
+  { name: "forYouFeed", kind: "sub", token: "forYouFeed", file: "client/Apm.tsx", startedBy: "client/RepoEngines.tsx" },
   { name: "sidebarSummary", kind: "sub", token: "sidebarSummary", file: "client/Sidebar.tsx" },
   { name: "whoami", kind: "rpc", token: "whoami", file: "client/Screen.tsx" },
 ];
@@ -78,7 +80,7 @@ export const FIRST_CONTENT = { Tasks: ["boardIssuePreview", "boardIssues"] };
 
 // The reads that go through the warm worker (server/apm.ts `deps.read`). After a cold pass that ran one of them, a live
 // worker must exist; if it does not, the reads fell back to one CLI run each and the run says so.
-export const WORKER_READS = new Set(["engineStatus", "inbox", "runsFeed", "runtimeFeed", "sidebarSummary", "mergeQueueGet", "attentionPage", "runsPage", "configGet"]);
+export const WORKER_READS = new Set(["engineStatus", "inbox", "forYouFeed", "runsFeed", "runtimeFeed", "sidebarSummary", "mergeQueueGet", "attentionPage", "runsPage", "configGet"]);
 
 // Reads that a tab starts and the script does not time, each with its reason. They are listed so the list stays whole.
 export const NOT_TIMED = [

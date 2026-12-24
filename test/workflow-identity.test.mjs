@@ -512,6 +512,24 @@ test("identity token: the command each gh and git call of an agent runs does not
   assert.match(src, /async function check\(cli, \{ k \}\) \{\n {2}const doctor = await lib\("doctor"\);/, "and only `identity check` makes it");
 });
 
+test("test setup: a fixture's remote git call in an agent session starts no identity token process (#1777)", (t) => {
+  assert.equal(process.env.APM_IDENTITY, "human", "test/setup.mjs sets it for every test process and its children");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-fixture-git-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const bin = path.join(dir, "bin");
+  fs.mkdirSync(bin);
+  // The wrapper would start `node … identity token`: this node fails, so a start shows in stderr and the exit code.
+  fs.writeFileSync(path.join(bin, "node"), '#!/bin/sh\necho "NODE STARTED" >&2\nexit 9\n', { mode: 0o755 });
+  const remote = path.join(dir, "remote.git");
+  const init = spawnSync("git", ["init", "--bare", "-q", remote], { encoding: "utf8" });
+  assert.equal(init.status, 0, init.stderr);
+  // The environment of a fixture's git child: the setup's, with the wrappers first on PATH and agent markers, as in a session.
+  const env = { ...process.env, PATH: `${WRAPPER_DIR}${path.delimiter}${bin}${path.delimiter}${process.env.PATH}`, CLAUDECODE: "1", PASEO_AGENT_ID: "a1" };
+  const r = spawnSync(path.join(WRAPPER_DIR, "git"), ["ls-remote", remote], { cwd: dir, encoding: "utf8", env });
+  assert.equal(r.status, 0, r.stderr);
+  assert.doesNotMatch(r.stderr, /NODE STARTED/);
+});
+
 test("identity wrapper: a good quick token file gives the token with no Node process; an old or damaged one asks apm-flow", (t) => {
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), "apm-quick-bin-"));
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-quick-home-"));

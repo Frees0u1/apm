@@ -116,7 +116,8 @@ function classifyInbox(permissions, decisions) {
   const runItems = [];
 
   for (const ask of permissions) {
-    const isQuestion = ask.kind === "question" || ask.question != null;
+    // Same test as isQuestionAsk (workflow/lib/engine/answer-target.mjs): an older ask carries only rule "question".
+    const isQuestion = ask.kind === "question" || ask.rule === "question" || Boolean(ask.question);
     const category = isQuestion ? "question" : "approval";
     const item = { key: `p:${ask.run}:${ask.request}`, category, kind: "permission", ask };
     if (isQuestion) questionItems.push(item);

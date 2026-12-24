@@ -14,8 +14,29 @@ const clientFiles = fs.readdirSync(path.join(root, "client")).filter((f) => /\.t
 const names = (reads: { name: string }[]) => reads.map((r) => r.name).sort();
 const tab = (t: string) => names(TABS.find((x) => x.tab === t)!.reads);
 
-test("the shell keeps the status and the inbox, and no runs or runtime feed", () => {
-  assert.deepEqual(names(SHELL).filter((n) => /Feed$|^engineStatus$|^inbox$/.test(n)), ["engineStatus", "inbox"]);
+test("the shell keeps the status, the inbox and the For you model, and no runs or runtime feed", () => {
+  assert.deepEqual(names(SHELL).filter((n) => /Feed$|^engineStatus$|^inbox$/.test(n)), ["engineStatus", "forYouFeed", "inbox"]);
+});
+
+test("the For you model is one shell subscription, for the selected repository, and the badge and Needs you read it", () => {
+  const engines = src("client/RepoEngines.tsx");
+  assert.equal(engines.match(/useForYouFeed\(/g)?.length, 1);
+  assert.match(engines, /useForYouFeed\(repo\)/);
+  const users = clientFiles.filter((f) => /\buseForYouFeed\(/.test(src(f)) && f !== "client/Apm.tsx");
+  assert.deepEqual(users, ["client/RepoEngines.tsx"]);
+  assert.match(src("client/Screen.tsx"), /useContext\(ForYouContext\)/);
+  assert.match(src("client/ReviewBoard.tsx"), /useContext\(ForYouContext\)/);
+  // Needs you and the badge build no list of their own from the inbox.
+  for (const f of ["client/NeedsYou.tsx", "client/ReviewBoard.tsx", "client/Screen.tsx"]) assert.doesNotMatch(src(f), /\binboxItems\b|forYouClear|reviewBadge/, f);
+});
+
+test("each PR act reads the For you PR list again at once, and the shown model leaves out a PR with a live act", () => {
+  const server = src("index.server.ts");
+  assert.match(server, /const prAct = async[^]*?apm\.prsChanged\(repo\)/);
+  for (const rpc of ["approvePr", "requestChangesPr", "selfApprovePr", "acceptDesign"]) {
+    assert.match(server, new RegExp(`server\\.handle\\(${rpc}, [^\\n]*prAct\\(repo, board\\.${rpc}\\(`), rpc);
+  }
+  assert.match(src("client/RepoEngines.tsx"), /applied\.actedPrs\(k\)/);
 });
 
 test("For you, Tasks and Agents open the runs and runtime feeds; Stats, Docs and the settings pages list none", () => {
@@ -28,7 +49,7 @@ test("For you, Tasks and Agents open the runs and runtime feeds; Stats, Docs and
 
 test("the engine feeds are subscribed in client/Apm.tsx (and the APM view's own two) and nowhere else", () => {
   for (const f of clientFiles) {
-    const subscribes = /\b(engineStatus|inbox|runsFeed|runtimeFeed)\b\s+as never|use(?:Board)?Subscription\(\s*(engineStatus|inbox|runsFeed|runtimeFeed)\b/.test(src(f));
+    const subscribes = /\b(engineStatus|inbox|runsFeed|runtimeFeed|forYouFeed)\b\s+as never|use(?:Board)?Subscription\(\s*(engineStatus|inbox|runsFeed|runtimeFeed|forYouFeed)\b/.test(src(f));
     assert.equal(subscribes, f === "client/Apm.tsx", `${f} subscribes to an engine feed`);
   }
 });
