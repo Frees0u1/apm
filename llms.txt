@@ -1,0 +1,26 @@
+# APM (Agent Program Manager)
+
+> APM is an open-source orchestrator for AI coding agents such as Claude Code, Codex, CodeBuddy Code, Antigravity CLI, OpenCode and Muse. It takes GitHub issues through plan, code, test, review, verify and merge. One maintainer sets priorities, answers questions and approves merges. APM runs as a Paseo plugin and is in early development. MIT License.
+
+Key facts:
+
+- Many agents work at the same time, each in its own Git worktree. Work moves to another account when one account reaches its quota.
+- Built-in quality gates: a plan with acceptance criteria first, independent reviewers, a verifier, test and CI evidence in the PR, corrections that become checks, and a merge of only the approved commit.
+- Configurable gates in `.github/apm.yml`: checks, required proof, critical paths, cross-model review, self-review and team skills.
+- Agents cannot push to `main` or merge. GitHub labels and comments are the record of the work.
+
+## Docs
+
+- [README](https://github.com/Frees0u1/apm/blob/main/README.md): overview and quick start
+- [FAQ](https://github.com/Frees0u1/apm/blob/main/docs/faq.md): short answers to common questions
+- [Setup](https://github.com/Frees0u1/apm/blob/main/docs/setup.md): install and upgrade
+- [Workflow](https://github.com/Frees0u1/apm/blob/main/docs/workflow.md): issue states, review and merge
+- [Configuration](https://github.com/Frees0u1/apm/blob/main/docs/configuration.md): models, quota, profiles and quality gates
+- [Board](https://github.com/Frees0u1/apm/blob/main/docs/board.md): the board in Paseo
+
+## Optional
+
+- [Running the agents](https://github.com/Frees0u1/apm/blob/main/docs/running-agents.md): engine and roles
+- [Supervisor](https://github.com/Frees0u1/apm/blob/main/docs/supervisor.md): the supervisor agent
+- [Headless permissions](https://github.com/Frees0u1/apm/blob/main/docs/headless-permissions.md): permission rules
+- [Contributing](https://github.com/Frees0u1/apm/blob/main/CONTRIBUTING.md): how to contribute
