@@ -1,5 +1,5 @@
-// Eva offline report: one local command that runs the Phase 1 chain (snapshot, five sample sources, quality and
-// intervention measures, failure ranking and repair proposals) and writes a JSON report and a readable summary
+// Eva offline report: one local command that runs the Phase 1 chain (snapshot, five sample sources, quality,
+// intervention and permission measures, failure ranking and repair proposals) and writes a JSON report and a readable summary
 // (workflow/spec/report.md, "Offline report"). Offline: it makes no network call, imports no engine code, writes nothing
 // to the engine state directory and publishes nothing.
 import { execFileSync } from "node:child_process";
@@ -16,6 +16,7 @@ import { failuresCollector } from "./failures.mjs";
 import { atomicWrite, guardWrite } from "./fsutil.mjs";
 import { openHistory } from "./history.mjs";
 import { interventionCollector } from "./intervention.mjs";
+import { permissionsCollector } from "./permissions.mjs";
 import { PROPOSALS_VERSION, COLLECTOR_ID as PROPOSALS_ID, TEMPLATE_TEXT, proposalsCollector } from "./proposals.mjs";
 import { parseRegressionEvidence, qualityCollector } from "./quality.mjs";
 import { INPUT as REVIEW_INPUT, DETECTOR_ID as REVIEW_ID, reviewOutcomesCollector } from "./review-outcomes.mjs";
@@ -181,6 +182,7 @@ export async function generateReport({
       ciRecoveryCollector({ snapshot }),
       qualityCollector({ snapshot, evidenceFile: evidence }),
       interventionCollector({ snapshot }),
+      permissionsCollector({ snapshot }),
       failuresCollector({ snapshot, evidence: evidenceParsed, repository }),
       dependentProposals({ repository, openWork, decisions }),
     ];
@@ -209,6 +211,7 @@ export async function generateReport({
         ciRecoveryCollector({ snapshot: prevSnapshot }),
         qualityCollector({ snapshot: prevSnapshot, evidenceFile: evidence }),
         interventionCollector({ snapshot: prevSnapshot }),
+        permissionsCollector({ snapshot: prevSnapshot }),
         failuresCollector({ snapshot: prevSnapshot, evidence: evidenceParsed, repository }),
       ],
       budget,
@@ -222,7 +225,7 @@ export async function generateReport({
     if (!prevRun.complete && !prevReason) prevReason = prevRun.collectors.find((c) => c.status !== "ok")?.reason ?? "incomplete";
     if (prevRun.complete && prevTruncated) prevReason = "budget:truncated";
     if (prevReason) {
-      // The file says that the previous window is the cause: its snapshot and its four collectors.
+      // The file says that the previous window is the cause: its snapshot and its five collectors.
       const inc = { ...(prevRun.incomplete ?? { ...base, kind: "eva.incomplete", coverage: { complete: false, collectors: prevRun.collectors } }), snapshot: prevSnapshot.revision, window: "previous" };
       return stop(inc, prevReason);
     }
@@ -332,6 +335,62 @@ const comparisonTable = (title, rows) => {
   return [...L, ""];
 };
 
+const pct = (r) => (r == null ? "none" : `${Math.round(r * 1000) / 10}%`);
+const num = (v) => (v == null ? "none" : `${v}`);
+const withPct = (n, r) => `${num(n)} (${pct(r)})`;
+
+// The permission section: one table for each measure, with a row for all records and a row for each value of each dimension.
+// Every figure comes from the permissions result in report.json. A null figure shows "none", never 0.
+function renderPermissions(pm) {
+  const m = pm.measures ?? {};
+  const slices = (node) => [["all", node ?? {}], ...(pm.dimensions ?? []).flatMap((dim) => Object.entries(node?.by?.[dim] ?? {}).map(([v, n]) => [`${dim}: ${v}`, n]))];
+  const table = (head, node, cells) => {
+    const T = [`| Slice | ${head.join(" | ")} |`, `|${"---|".repeat(head.length + 1)}`];
+    for (const [label, n] of slices(node)) T.push(`| ${label} | ${cells(n).join(" | ")} |`);
+    return [...T, ""];
+  };
+  const classes = (node) => Object.keys(node?.numerator ?? {});
+  const L = ["## Permissions", ""];
+  L.push(`- blind spot: ${pm.blindSpot}`);
+  L.push("- denominator: broker decisions per run admitted in the window, and per admitted issue for all records. Calls that compiled rules allow never reach the broker, so no per-call denominator exists.");
+  L.push(...flat(pm.counts).map((l) => `- ${l}`), "");
+
+  const v = m.volume;
+  const pai = v?.perAdmittedIssue;
+  L.push("Volume:", "", `- per admitted issue: ${num(pai?.numerator)}/${num(pai?.denominator)} (${pai?.rate == null ? "none" : Math.round(pai.rate * 100) / 100})`, "");
+  L.push(
+    ...table(["Decisions", "Counted", "Runs", "Per run", "No run", "Run outside window", "Again"], v, (n) => [
+      num(n.decisions), num(n.numerator), num(n.denominator), n.perRun == null ? "none" : `${Math.round(n.perRun * 100) / 100}`,
+      num(n.exclusions?.noRun), num(n.exclusions?.runNotInWindow), num(n.exclusions?.again),
+    ]),
+  );
+  const o = m.outcomes;
+  L.push("Outcomes:", "", ...table(["Decisions", ...classes(o)], o, (n) => [num(n.denominator), ...classes(o).map((k) => withPct(n.numerator?.[k], n.rates?.[k]))]));
+  const a = m.asks;
+  const ms = (x) => (x == null ? "none" : `${Math.round(x)}`);
+  L.push(
+    "Asks (settled by):", "",
+    ...table(["Asks", ...classes(a), "Wait median ms", "Wait p90 ms", "Waiting share"], a, (n) => [
+      num(n.coverage?.records), ...classes(a).map((k) => withPct(n.numerator?.[k], n.rates?.[k])), ms(n.waitMs?.median), ms(n.waitMs?.p90), pct(n.waitingShare?.rate),
+    ]),
+  );
+  const d = m.denials;
+  L.push("Denials by class:", "", ...table(["Denials", ...classes(d)], d, (n) => [num(n.coverage?.records),...classes(d).map((k) => withPct(n.numerator?.[k], n.rates?.[k]))]));
+  L.push("Deny compliance:", "", ...table(["Eligible denials", "Repeated", "Repeat rate", "Compliance"], m.compliance, (n) => [num(n.denominator), num(n.numerator), pct(n.rate), pct(n.compliance)]));
+  const g = m.grants;
+  const gaps = ["allow", "ignore", "dismissed", "open", "other"];
+  L.push(
+    "Grants and rule gaps:", "",
+    ...table(["Answers", "Grants", "Rule gaps", ...gaps.map((k) => `Rule gap ${k}`), "Rule gaps answered"], g, (n) => [
+      num(n.denominator?.answers), withPct(n.numerator?.grants, n.rates?.grants), num(n.denominator?.ruleGaps), ...gaps.map((k) => num(n.numerator?.[k])), pct(n.rates?.ruleGapsAnswered),
+    ]),
+  );
+  const top = m.topShapes;
+  const list = (items, field) => (items?.length ? items.map((x) => `- \`${x[field]}\`: ${x.count}`) : ["- none"]);
+  L.push("Most asked rule keys:", "", ...list(top?.asked, "ruleKey"), "", "Most denied shapes:", "", ...list(top?.denied, "shape"), "");
+  return L;
+}
+
 function renderComparison(report) {
   const c = report.comparison;
   const w = report.windows;
@@ -344,6 +403,12 @@ function renderComparison(report) {
   L.push(...comparisonTable("### Intervention", c.intervention));
   L.push(...comparisonTable("### CI recovery", c.ciRecovery));
   L.push(...comparisonTable("### Failure ranking", c.failures));
+  if (c.permissions) {
+    L.push(...comparisonTable("### Permissions", c.permissions.rows));
+    for (const [dim, values] of Object.entries(c.permissions.groups)) {
+      for (const [value, rows] of Object.entries(values)) L.push(...comparisonTable(`#### Permissions by ${dim}: ${value}`, rows));
+    }
+  }
   L.push("### Coverage and exclusions", "");
   for (const name of ["previous", "current"]) L.push(`- ${name}:`, ...bullets(c.coverage[name]).map((l) => `  ${l}`));
   L.push("");
@@ -403,7 +468,6 @@ export function renderSummary(report) {
   L.push("## Quality", "");
   L.push("Cohort:", "", `- cohort: ${q?.cohort ?? "none"}`, "", "Outcomes:", "", ...bullets(q?.outcomes), "", "Denominators:", "", ...bullets(q?.denominators), "", "Exclusions:", "", ...bullets(q?.exclusions), "");
 
-  const pct = (r) => (r == null ? "none" : `${Math.round(r * 1000) / 10}%`);
   for (const dim of ["origin", "size", "domain"]) {
     const g = q?.groups?.[dim];
     if (!g) continue;
@@ -423,6 +487,9 @@ export function renderSummary(report) {
     L.push("");
   }
   L.push("Recovery:", "", ...bullets(iv?.recovery), "");
+
+  const pm = res("permissions");
+  if (pm) L.push(...renderPermissions(pm));
 
   const ci = res("ci-recovery");
   L.push("## CI recovery", "", ...bullets(ci?.summary), "");
