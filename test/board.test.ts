@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { acceptRefusal, requestChangesPayload, requestChangesRefusal, newestPhase, designSinceOf, designMayWait, blockerOf, bodyExcerpt, changesRequested, checksOf, cardVerdict, trustedLogins, verdictComment, verdictOf, ghErrorText, selfApproved, labelEdits, mergeRepos, parseRepos, placePr, prColumn, prLinkedIssues, renderTemplate, signedOut } from "../server/logic.ts";
-import { BLOCKED_TEMPLATE, breakdownOf, epicOf, activeImplementerRun, boardColumns, canMove, canMoveTo, columnOf, DEFAULT_STATES, DEFAULT_WORKFLOW, dropTarget, requestChangesPr, STALE_HEAD, ISSUE_CARD_ACTIONS_ORDER, issuePrimaryAction, issueStage, linkedPrForIssue, moveRefusal, importLegacy, closingWorkFor, issueSheetActions, pausedLine, pausedWorkFor, runWorkControls, workControls, markerRegex, settingsSchema, STALE_DESIGN, startWorkRefusal, unblockProblem, unblockTarget, uniqRepos, upgradeConfig, workflowSchema, workingRunForIssue, type EngineStatus, type Inbox, type Pr, type RepoEngineSnapshot, type RunRow, type RuntimeEntry } from "../shared/contracts.ts";
+import { BLOCKED_TEMPLATE, breakdownOf, epicOf, activeImplementerRun, boardColumns, canMove, canMoveTo, columnOf, DEFAULT_STATES, DEFAULT_WORKFLOW, dropTarget, requestChangesPr, STALE_HEAD, ISSUE_CARD_ACTIONS_ORDER, issuePrimaryAction, issueStage, linkedPrForIssue, moveRefusal, importLegacy, closingWorkFor, issueSheetActions, pausedLine, pausedWorkFor, progressPercent, runWorkControls, workControls, markerRegex, settingsSchema, STALE_DESIGN, startWorkRefusal, unblockProblem, unblockTarget, uniqRepos, upgradeConfig, workflowSchema, workingRunForIssue, type EngineStatus, type Inbox, type Pr, type RepoEngineSnapshot, type RunRow, type RuntimeEntry } from "../shared/contracts.ts";
 import { alreadyRunningDescription, waitForRunAgent } from "../client/startWorkFlow.ts";
 import { parseLegacy } from "../server/config.ts";
 import { resolveWorkflow } from "../server/workflow.ts";
@@ -641,6 +641,8 @@ test("Tasks card primary button: state-to-button table, custom states, Blocked w
   assert.deepEqual(epicOf("No checklist.", open), { done: 0, total: 0, items: [] });
   assert.deepEqual(epicOf(null, open), { done: 0, total: 0, items: [] });
   assert.equal(issuePrimaryAction({ ...issue("Backlog"), epic: epicOf("No checklist.", open) }, K, engine()), null);
+  // The epic card's percent: rounded, and none for an epic with no items.
+  assert.deepEqual([[0, 3], [1, 3], [2, 3], [3, 3], [0, 0]].map(([d, t]) => progressPercent(d, t)), [0, 33, 67, 100, null]);
 
   // Paused work: Resume is the primary action, ahead of Blocked's Answer and Ready; the hold entry's words show on the card.
   const pausedHold: RuntimeEntry = { id: "h2", kind: "hold", at: "2026-12-06T11:00:00Z", by: "alice", reason: "release freeze", issue: 191, paused: true };

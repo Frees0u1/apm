@@ -1,6 +1,30 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { lift, optical, radius, space, tabStep, type } from "../client/tokens.ts";
+import { contentWidth, lift, optical, radius, space, tabStep, type } from "../client/tokens.ts";
+
+const src = (f: string) => readFileSync(new URL(`../client/${f}`, import.meta.url), "utf8");
+
+// docs/board.md "Content width": boards are full width, panels and forms one centred column, the Docs reader a prose measure.
+test("tokens: one centred panel width and the Docs reader width", () => {
+  assert.deepEqual({ ...contentWidth }, { panel: 960, reader: 760 });
+});
+
+test("content width: every panel and form view takes its column from contentWidth.panel, with no width literal left", () => {
+  const panels = ["Apm.tsx", "AgentsLite.tsx", "Stats.tsx", "Docs.tsx", "SettingsView.tsx", "About.tsx", "LiveUpdates.tsx", "NotificationsView.tsx", "ApmSettings.tsx"];
+  for (const f of panels) {
+    const s = src(f);
+    assert.ok(s.includes("maxWidth: contentWidth.panel"), `${f} uses contentWidth.panel`);
+    assert.doesNotMatch(s, /maxWidth: (760|960|1120)\b/, `${f} has no width literal`);
+  }
+  assert.ok(src("Docs.tsx").includes("maxWidth: contentWidth.reader"), "the Docs split view keeps the reader measure");
+});
+
+test("content width: boards stay full width (no centred column)", () => {
+  for (const f of ["Board.tsx", "ReviewBoard.tsx"]) assert.ok(!src(f).includes("contentWidth"), `${f} is full width`);
+  // The Full flow title row is the shared full-width row, not a centred column.
+  assert.ok(!src("AgentsLine.tsx").includes("contentWidth"));
+});
 
 // docs/design.md "Design direction" and 1.2.
 test("tokens: spacing is a 4-point scale", () => {

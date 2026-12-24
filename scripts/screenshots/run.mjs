@@ -36,7 +36,8 @@ const sizes = { wide: { width: 1280, height: 800, compact: false }, phone: { wid
   "phone-320": { width: 320, height: 640, compact: true }, "phone-360": { width: 360, height: 800, compact: true }, "phone-375": { width: 375, height: 812, compact: true } };
 const wanted = list(args.sizes, "wide,phone");
 // --height <px> renders taller than the default so a lower panel is in the picture; --open <text> clicks the first control whose
-// accessible name contains the text (a row that opens a sheet) and the files get a -open suffix; "a > b" presses a, then b.
+// accessible name contains the text (a row that opens a sheet), else the first element whose text is exactly it (a phone's
+// column tab, "Blocked"), and the files get a -open suffix; "a > b" presses a, then b.
 const height = args.height ? Number(args.height) : null;
 const openText = args.open ?? null;
 // --scroll-to Providers,Runtime scrolls to Providers or falls back to Runtime.
@@ -277,7 +278,13 @@ try {
         if (view === "settings-notifications") { await page.getByLabel(/^Open the notifications of /).first().click({ timeout: 3000 }).catch(optionalStep); await page.waitForTimeout(600); }
         if (view === "settings-about") { await page.getByLabel("Open About").first().click({ timeout: 3000 }); await page.waitForTimeout(400); }
       } else await page.getByText(LABEL[view], { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
-      for (const text of openText ? openText.split(">") : []) { await page.getByLabel(text.trim()).first().click({ timeout: 3000 }); await page.waitForTimeout(400); }
+      for (const text of openText ? openText.split(">") : []) {
+        // The label keeps its 3 s wait for a control that renders late; only then does the exact text count.
+        const byLabel = page.getByLabel(text.trim()).first();
+        const target = await byLabel.waitFor({ timeout: 3000 }).then(() => byLabel, () => page.getByText(text.trim(), { exact: true }).first());
+        await target.click({ timeout: 3000 });
+        await page.waitForTimeout(400);
+      }
       await page.waitForTimeout(600);
       if (scrollTargets.length) {
         let found = false;

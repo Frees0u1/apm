@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-115 views, 331 sites.
+116 views, 331 sites.
 
 ## Board
 
@@ -78,6 +78,13 @@ Component `IssueCard` in `client/TaskBoard.tsx`.
 |---|---|
 | Task card › Move | control |
 | Task card › Primary action | control |
+
+## Epic line
+
+Component `EpicLine` in `client/WaitingChip.tsx`.
+
+| Name | Kind |
+|---|---|
 
 ## Blocked preview
 

@@ -534,3 +534,27 @@ test("an output that is too large because of the previous window commits nothing
   assert.equal(fs.existsSync(path.join(store(), "history", "samples")), false);
   assert.equal(fs.existsSync(path.join(store(), "history", "checkpoints")), false);
 });
+
+test("default limits complete a two-window run whose snapshots read more than 64 MiB", async () => {
+  const repo = makeRepo();
+  const stateDir = addPrevious(makeState());
+  const pad = "x".repeat(6 * 1024 * 1024);
+  const archive = (id, at) => JSON.stringify({ v: 1, day: at.slice(0, 10), runs: { [id]: { ...runRec(id, "implementer", "done", null, at), pad } } });
+  const eventLine = `${JSON.stringify({ kind: "noop", pad })}\n`;
+  // Each archive and event file is ~6 MiB (under maxFileBytes = 8 MiB).
+  // Current window [2026-12-10, 2026-12-12) reads lookback [2026-12-08, 2026-12-12): ~48 MiB.
+  // Previous window [2026-12-08, 2026-12-10) reads lookback [2026-12-06, 2026-12-10): ~48 MiB.
+  // Together the two snapshots read ~96 MiB (> 64 MiB) while each window stays under 64 MiB.
+  for (const day of ["2026-12-06", "2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11"]) {
+    put(stateDir, { [`runs/archive/${day}.json`]: archive(`arch-${day}`, `${day}T05:00:00Z`) });
+    fs.appendFileSync(path.join(stateDir, "events", `${day}.jsonl`), eventLine);
+  }
+  const r = await gen({ repo, stateDir });
+  assert.equal(r.complete, true);
+  const report = JSON.parse(read("report.json"));
+  const snapBytes = (s) => s.runs.bytes + s.events.bytes + s.decisions.bytes;
+  const currentBytes = snapBytes(report.snapshotCoverage);
+  const previousBytes = snapBytes(report.previous.snapshotCoverage);
+  assert.ok(currentBytes < 64 * 1024 * 1024, `current window stays under 64 MiB: ${currentBytes}`);
+  assert.ok(currentBytes + previousBytes > 64 * 1024 * 1024, `both windows exceed 64 MiB: ${currentBytes + previousBytes}`);
+});
