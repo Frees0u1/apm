@@ -128,7 +128,23 @@ export function booth(status: EngineStatus, runtime: readonly RuntimeEntry[] | n
 export function liveLine(data: LineData, snap: RepoEngineSnapshot, live: boolean | null, now: number): LineData {
   if (!snap.status) return data;
   const stations = plates(snap, now);
-  return { ...data, crates: idleCrates(data.crates, snap, stations, now), stations, engine: booth(snap.status, snap.runtime, live, now), supervisor: supervisorNow(snap.status, data.supervisor) };
+  return { ...data, crates: idleCrates(queuedCrates(data.crates, snap), snap, stations, now), stations, engine: booth(snap.status, snap.runtime, live, now), supervisor: supervisorNow(snap.status, data.supervisor) };
+}
+
+/* ---------- The merge queue on the crates ---------- */
+
+// Each crate joined by its `prs` with the live merge queue (`Crate.queue`): its place, whether it is the first of the queue, and
+// whether its entry merges or syncs now (the stages that make the Merge plate read Running). Entries outside APM are skipped,
+// so a foreign PR never takes the first place of a crate. With no inbox or an empty queue the crates stay as they are, and
+// the lane falls back to `Crate.merge`.
+function queuedCrates(crates: readonly Crate[], snap: RepoEngineSnapshot): Crate[] {
+  const entries = mergeEntries(snap).filter((e) => !e.outside);
+  if (!entries.length) return [...crates];
+  const first = entries[0];
+  return crates.map((c) => {
+    const e = entries.find((x) => c.prs.includes(x.pr));
+    return e ? { ...c, queue: { position: e.position ?? null, first: e === first, merging: e.stage === "merging" || e.stage === "syncing" } } : c;
+  });
 }
 
 /* ---------- Lanes with no agent ---------- */

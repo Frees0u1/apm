@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { boardIssuePreview, boardIssues, boardPrPreview, boardPrs } from "../shared/contracts";
 import { applied, type IssueList, type PrList } from "./applied";
 import { issuesShown, issuesView, PREVIEW_MAX_AGE_MS, scopeIssues } from "./repo-scope";
+import { dispatchRank } from "./agents-line";
 import { LIST_GC_MS, LIST_STALE_MS, LIVE_REFRESH_MS, REFRESH_MS } from "./refresh";
 
 export const LiveContext = createContext(false);
@@ -33,6 +34,16 @@ function useIssues() {
   const { refetch } = q;
   const retry = useCallback(() => { fresh.current = true; return refetch(); }, [refetch]);
   return { ...q, retry };
+}
+
+// The Tasks dispatch order for the Agents line: the issue to place map of the Ready and Backlog queue columns, read from the same
+// `["apm","issues",repo]` query Tasks uses (one cache, one RPC). Empty while the list loads or when it failed, so the planned lanes
+// then sort by issue number.
+export function useDispatchRank(repo: string): Map<number, number> {
+  const list = useRpc(boardIssues);
+  const ms = useRefreshMs();
+  const q = useQuery({ queryKey: ["apm", "issues", repo], queryFn: () => list({ repo }), refetchInterval: ms, staleTime: LIST_STALE_MS, gcTime: LIST_GC_MS, enabled: !!repo });
+  return useMemo(() => dispatchRank(q.data?.issues), [q.data]);
 }
 
 // The local preview of one repository's issues (the engine's snapshot, no config read), keyed by repository so a late

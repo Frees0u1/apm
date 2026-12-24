@@ -111,9 +111,11 @@ const crateGroupH = (g: Geometry, riders: boolean) => g.crateH + (riders ? g.rid
 // Where a shipped crate's top stands: in the middle of the bin. A crate at a station takes its top from `laneTops`.
 const shippedTop =(g: Geometry) => bandTop(g, STATIONS.length) + (g.binH - g.crateH) / 2;
 
-// Whether the Merging pill shows: only for a crate at Merge with an active merge attempt. A crate that only waits at Merge
-// shows none.
-export const mergeRuns = (c: Pick<Crate, "merge" | "station">): boolean => !!c.merge && c.station === "merge";
+// Whether the merge card (the loading mark) shows: a crate at Merge with an active merge attempt (`Crate.merge`) or a place
+// in the live merge queue (`Crate.queue`, merging or not). A crate that only waits at Merge, in no queue, shows none.
+export const mergeRuns = (c: Pick<Crate, "merge" | "station"> & Partial<Pick<Crate, "queue">>): boolean => (!!c.merge || !!c.queue) && c.station === "merge";
+// Whether the card says `Merging` (an attempt runs or the queue entry merges now); else it says `Queued`.
+export const mergesNow = (c: Pick<Crate, "merge" | "queue">): boolean => !!c.merge || !!c.queue?.merging;
 // Whether a crate that left the line wraps up and drops into the ship belt: only a crate that just shipped, and not under
 // reduced motion (`shipAnimates`), which places it at once.
 export const wrapsOnShip = (leaving: boolean, animates: boolean): boolean => leaving && animates;
@@ -138,7 +140,9 @@ export const CHIP_FOOT = 2;
 export const ROW_PAD = CHIP_FOOT;
 // Where the crate's chips stand against its top: `+N` on the right edge, `×N` on the right edge with its foot `CHIP_FOOT` px
 // below the crate, the quota hourglass on the left edge at the crate's middle, clear of the robots above.
-export const chipDy = (g: Geometry) => ({ more: -10, visits: g.crateH - CHIP + CHIP_FOOT, hourglass: Math.round((g.crateH - CHIP) / 2) });
+// The queue place `#N` stands on the left edge at the foot, where `×N` stands on the right (a crate at Merge has no run, so no
+// quota hourglass beside it).
+export const chipDy = (g: Geometry) => ({ more: -10, visits: g.crateH - CHIP + CHIP_FOOT, queue: g.crateH - CHIP + CHIP_FOOT, hourglass: Math.round((g.crateH - CHIP) / 2) });
 export type Rect = { x: number; y: number; w: number; h: number };
 // The one anchor rule of every lane chip (`×N`, `+N`, the quota hourglass): against its anchor's box (a crate or a stamp ring),
 // `CHIP_IN` px of the chip sit on the anchor's edge and the rest stands outside it, on the right or the left; `dy` is the
@@ -166,6 +170,9 @@ export const markBlock = (g: Geometry, under: boolean) => g.ring + (under ? g.ri
 export type LaneDraw = {
   station: Station | "shipped"; stamps: readonly { station: Station; pr: boolean; visits: number }[]; skip: boolean; approval: { under: boolean } | null;
   hold: boolean; merging: boolean; rework: boolean; robots: number; more: boolean; visits: number; paused: boolean;
+  // The merge card: `now` says `Merging` (else `Queued`), `strong` is the first crate of the queue; `place` is the queue place
+  // for the `#N` chip (null: none). Absent: the card of a crate with only `Crate.merge`, drawn plain.
+  mergeCard?: { now: boolean; strong: boolean; place: number | null };
 };
 type LaneTops ={ crate: number; stamps: Partial<Record<Station, number>>; skip: number | null; approval: number | null; hold: number | null; card: number | null; rework: number | null };
 type OwnKey = "approval" | "hold" | "skip" | "rework" | "card";
@@ -180,7 +187,7 @@ const rowOf = (s: Station) => STATIONS.indexOf(s);
 // `laneDraw` leaves out the stamp of the station the crate is at, so the lane draws no stamp there. The Merging card and the Rework pill never show
 // together: the engine records the merge failure before the hand-back, and a later merge attempt clears the Rework mark,
 // so while a merge runs the cell shows the card.
-type Marks = Omit<LaneDraw, "station" | "robots" | "more" | "visits" | "paused">;
+type Marks = Omit<LaneDraw, "station" | "robots" | "more" | "visits" | "paused" | "mergeCard">;
 export function laneTops(g: Geometry, station: Station | "shipped", riders: boolean, d: Marks): LaneTops {
   const rework = d.rework && !(station === "merge" && d.merging);
   const t: LaneTops = { crate: shippedTop(g), stamps: {}, skip: null, approval: null, hold: null, card: null, rework: null };
@@ -215,7 +222,7 @@ function stampTops(g: Geometry, d: Marks, reworkBelow: boolean, t: LaneTops) {
   if (reworkBelow && t.rework === null) t.rework = cellStack(g, rowOf("merge"), [SKIP_H])[0];
 }
 
-export type LaneItem = "stamp" | "stamp-pr" | "stamp-visits" | "skip" | "approval" | "approval-under" | "hold" | "merging" | "rework" | "robots" | "crate" | "chip-more" | "chip-visits" | "hourglass";
+export type LaneItem = "stamp" | "stamp-pr" | "stamp-visits" | "skip" | "approval" | "approval-under" | "hold" | "merging" | "rework" | "robots" | "crate" | "chip-more" | "chip-visits" | "chip-queue" | "hourglass";
 // `cell`: the station row the box belongs to (the Shipped row for a shipped crate).
 export type LaneBox = { item: LaneItem; cell: Station | "shipped"; x: number; y: number; w: number; h: number };
 // The rectangle of every mark and label in one lane (x from the lane's left, y from the top of the line), the same
@@ -251,6 +258,7 @@ export function laneBoxes(g: Geometry, d: LaneDraw): LaneBox[] {
     const anchor = { x: left, y: top, w: g.crateW, h: g.crateH };
     if (d.more) out.push({ item: "chip-more", cell, ...chipBox(anchor, "right", dy.more) });
     if (d.visits > 1) out.push({ item: "chip-visits", cell, ...chipBox(anchor, "right", dy.visits) });
+    if (d.mergeCard?.place != null) out.push({ item: "chip-queue", cell, ...chipBox(anchor, "left", dy.queue) });
     if (d.paused) out.push({ item: "hourglass", cell, ...chipBox(anchor, "left", dy.hourglass) });
   }
   return out;
@@ -262,11 +270,13 @@ export function laneBoxes(g: Geometry, d: LaneDraw): LaneBox[] {
 // loops reach.
 export function laneDraw(c: Crate, station: Station | "shipped", robots: number): LaneDraw {
   const approval = approvalMark(c);
+  const merging = mergeRuns(c);
   return {
     station,
     stamps: STATIONS.flatMap((s) => { const st = s === c.station ? null : stampAt(c, s); return st ? [{ station: s, pr: !!st.stamp.pr, visits: st.visits }] : []; }),
-    skip: !!skipAt(c), approval: approval ? { under: !!approval.under } : null, hold: holdsForYou(c) && !approval, merging: mergeRuns(c), rework: !!reworkLoop(c),
+    skip: !!skipAt(c), approval: approval ? { under: !!approval.under } : null, hold: holdsForYou(c) && !approval, merging, rework: !!reworkLoop(c),
     robots, more: visibleAgents(c.agents).hidden.length > 0, visits: c.station === "shipped" ? 1 : visitsNow(c), paused: !!c.paused,
+    ...(merging ? { mergeCard: { now: mergesNow(c), strong: !!c.queue?.first, place: c.queue?.position ?? null } } : null),
   };
 }
 
@@ -286,11 +296,11 @@ const union = (bs: readonly Rect[]): Rect | null => {
   return { x, y, w: Math.max(...bs.map((b) => b.x + b.w)) - x, h: Math.max(...bs.map((b) => b.y + b.h)) - y };
 };
 // The loop starts at the failed stamp of `from` (the Rework loop at the Rework pill, or at the failed Merge stamp when there
-// is one). It ends at the crate at `to`. A cell without that mark gives the crate (with its hourglass) when it stands
-// there, else the middle of the cell's group, else the middle of that row on the conveyor.
+// is one). It ends at the crate at `to`. A cell without that mark gives the crate (with its hourglass or queue chip, which
+// stand out of its left edge) when it stands there, else the middle of the cell's group, else the middle of that row on the conveyor.
 export function handBackLoop(g: Geometry, boxes: readonly LaneBox[], from: Station, to: Station, rework = false): Loop {
   const of = (s: Station, items: readonly LaneItem[]) => boxes.filter((b) => b.cell === s && items.includes(b.item));
-  const cell = (s: Station): Rect => union(of(s, ["crate", "hourglass"])) ?? union(of(s, ["stamp", "stamp-pr", "skip", "approval", "hold", "merging", "rework"]))
+  const cell = (s: Station): Rect => union(of(s, ["crate", "hourglass", "chip-queue"])) ?? union(of(s, ["stamp", "stamp-pr", "skip", "approval", "hold", "merging", "rework"]))
     ?? { x: (g.laneW - g.track) / 2, y: bandTop(g, rowOf(s)) + g.bandH / 2, w: 0, h: 0 };
   const start = of(from, ["stamp"])[0] ?? (rework ? of("merge", ["rework"])[0] : undefined) ?? cell(from);
   const end = cell(to);
@@ -299,19 +309,65 @@ export function handBackLoop(g: Geometry, boxes: readonly LaneBox[], from: Stati
 
 /* ---------- Lanes ---------- */
 
-const step = (c: Crate) => (c.station === "shipped" ? STATIONS.length : STATIONS.indexOf(c.station));
-const urgent = (c: Crate) => (c.waitsOnYou || c.agents.some((a) => a.status === "attention") ? 0 : 1);
+// How far along a crate is, for the order of the lanes. Merging and the merge queue are one step (Merge). A crate with a
+// recorded merge hand-back (`rework`) and no merge attempt or queue place counts as Implement; a crate that a hand-back from
+// Review, Verify or Merge sent back already stands at Implement. A paused or idle crate keeps its step.
+const MERGE_STEP = STATIONS.indexOf("merge");
+const IMPLEMENT_STEP = STATIONS.indexOf("implement");
+const step = (c: Crate) => {
+  if (c.station === "shipped") return STATIONS.length;
+  if (c.rework && !c.merge && !c.queue) return IMPLEMENT_STEP;
+  return c.station === "merge" || c.queue ? MERGE_STEP : STATIONS.indexOf(c.station);
+};
+// A planned crate waits for dispatch: it stands at Implement and nothing has started there (no implement stamp, no implementer, no PR).
+const isPlanned = (c: Crate) => c.station === "implement" && !c.prs.length && !c.agents.some((a) => a.role === "implementer") && !c.trail.some((t) => t.station === "implement");
 
-// Needs you first (a robot asking, or the crate held for you), then the crates a robot works on (newest first), then the
-// rest: the furthest along, then the longest waiting there. Furthest first makes the quiet lanes a staircase.
-export const laneOrder = (list: readonly Crate[]) => [...list].sort((a, b) => {
-  const live = (c: Crate) => (urgent(c) === 0 || !c.agents.length ? 1 : 0);
-  return urgent(a) - urgent(b) || live(a) - live(b) || (!live(a) ? b.since - a.since : step(b) - step(a) || a.since - b.since) || a.issue - b.issue;
-});
+// The lanes in three groups, left to right: `progress` (Implement and after: the furthest step first, the lower issue number
+// first among equals), `plan` (at Plan, by issue number) and `planned` (waiting for dispatch, in the Tasks dispatch order
+// `rank`: issue to place; a crate with no place goes last, by issue number). Needing you no longer sets the order (the hold tag and
+// the raised hand stay on the lane). Shipped crates have no lane.
+// The place of a planned crate the Tasks order does not know: after every known place. A finite number, so two such crates compare equal.
+const MAX_PLACE = Number.MAX_SAFE_INTEGER;
+type LaneGroups = { progress: Crate[]; plan: Crate[]; planned: Crate[] };
+export function laneGroups(crates: readonly Crate[], rank?: ReadonlyMap<number, number>): LaneGroups {
+  const live = crates.filter((c) => c.station !== "shipped");
+  const planned = live.filter(isPlanned);
+  const plan = live.filter((c) => c.station === "plan");
+  const progress = live.filter((c) => !isPlanned(c) && c.station !== "plan");
+  const place = (c: Crate) => rank?.get(c.issue) ?? MAX_PLACE;
+  return {
+    progress: progress.sort((a, b) => step(b) - step(a) || a.issue - b.issue),
+    plan: plan.sort((a, b) => a.issue - b.issue),
+    planned: planned.sort((a, b) => place(a) - place(b) || a.issue - b.issue),
+  };
+}
 
-// The lanes of the live line: one per item on the line, in laneOrder. Every item stays a lane (the strip scrolls
-// sideways), so a lane with no agent shows its dispatch state and reason in its head. Shipped crates have no lane.
-export const liveLanes = (crates: readonly Crate[]): Crate[] => laneOrder(crates.filter((c) => c.station !== "shipped"));
+// The Tasks dispatch order as a place per issue: the Ready issues, then the Backlog ones, each in the order the issues list
+// already has (the server puts both queue columns in dispatch order, `orderQueueColumns`). Other states have no place.
+export const dispatchRank = (issues: readonly { number: number; state: string | null }[] | undefined): Map<number, number> => {
+  const rank = new Map<number, number>();
+  for (const state of ["Ready", "Backlog"]) for (const i of issues ?? []) if (i.state === state) rank.set(i.number, rank.size);
+  return rank;
+};
+
+// Where the lanes of the strip stand (x from the strip's left). The progress and Plan lanes come first, one `laneW` each. The
+// planned area follows at the right end: its toggle is PLANNED_W wide (it holds the count and is a 40 px touch target), and the
+// planned lanes stand after it only while the area is open, so a collapsed area takes no lane width. `lanes`: the lanes drawn,
+// in order; `toggleX`: the toggle's left (null: no planned crate, no area); `width`: the strip's content width.
+export const PLANNED_W = 40;
+export function laneSlots(groups: LaneGroups, laneW: number, open: boolean): { lanes: Crate[]; x: Map<number, number>; toggleX: number | null; width: number } {
+  const head = [...groups.progress, ...groups.plan];
+  const toggleX = groups.planned.length ? head.length * laneW : null;
+  const lanes = open && toggleX !== null ? [...head, ...groups.planned] : head;
+  const x = new Map<number, number>(head.map((c, i) => [c.issue, i * laneW]));
+  if (open && toggleX !== null) groups.planned.forEach((c, i) => x.set(c.issue, toggleX + PLANNED_W + i * laneW));
+  const end = toggleX === null ? head.length * laneW : toggleX + PLANNED_W + (open ? groups.planned.length * laneW : 0);
+  return { lanes, x, toggleX, width: Math.max(end, laneW) };
+}
+
+// The lanes of the live line: one per item on the line, the three groups of `laneGroups` in order. Every item stays a lane (the
+// strip scrolls sideways), so a lane with no agent shows its dispatch state and reason in its head. Shipped crates have no lane.
+export const liveLanes = (crates: readonly Crate[], rank?: ReadonlyMap<number, number>): Crate[] => { const g = laneGroups(crates, rank); return [...g.progress, ...g.plan, ...g.planned]; };
 // Whether a lane in view has no agent and so needs the taller head.
 export const hasIdleHead = (crates: readonly Crate[]) => crates.some((c) => c.station !== "shipped" && !!c.idle);
 // One concise state label for a lane head: the reason when present, otherwise the status.
@@ -518,7 +574,7 @@ export const AGENTS_MODES: readonly { value: AgentsMode; label: string }[] = [{ 
 // What each mode reads, by the name of the read: the line queries and push, or the runs feeds and their pages. Only the mounted body opens its reads.
 export const modeReads = (mode: AgentsMode): readonly string[] =>
   mode === "full"
-    ? ["apm.line.at", "apm.line.changed", "apm.engine.status", "apm.runs", "apm.runtime"]
+    ? ["apm.line.at", "apm.line.changed", "apm.engine.status", "apm.runs", "apm.runtime", "apm.issues"]
     : ["apm.engine.status", "apm.runs", "apm.runtime", "apm.runs.page", "apm.attention.page", "apm.run.get"];
 // An open-run request shows its brief, and the brief is Lite's: the shell shows Lite while one waits.
 export const effectiveMode = (mode: AgentsMode, openRun: unknown): AgentsMode => (openRun ? "lite" : mode);
