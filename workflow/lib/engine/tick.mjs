@@ -21,7 +21,7 @@
 // Delivery (collect, the verifier timeout, the PendingReview rule) lives in delivery.mjs.
 // }
 import os from "node:os";
-import { hasManualLabel } from "../protocol.mjs";
+import { hasManualLabel, issueFromBranch } from "../protocol.mjs";
 import { formatLine, routeOf } from "../report.mjs";
 import { acquireLease, LEASE, LEASE_MS, quiescedTick, releaseLease } from "./lease.mjs";
 import { scan, signalKeys, summarize } from "../status.mjs";
@@ -403,6 +403,17 @@ function retryNext(ctx, r, res, bound) {
   return doctorRetryJob(engine, r, res, skillsDrift, jobs) ? "retry" : res.subscribe ? "wait" : retryOrStall(engine, r, `reported failed: ${res.summary || "no summary"}`, jobs, now);
 }
 
+// The PR an implementer's hand-over names, for a run that has none on its record yet (the first turn is created with
+// ref.pr null): the report's PR, the binding's PR, or the open PR on the issue's branch in the snapshot. Null: no change.
+const HANDOVERS = new Set(["awaiting-approval", "design-review", "split"]);
+function handoverPr({ engine, snap }, r, res) {
+  const issue = r.ref?.issue;
+  if (r.role !== "implementer" || !issue || r.ref.pr || !HANDOVERS.has(res.status)) return null;
+  const prefix = engine.config?.branchPrefix || "";
+  const onBranch = prefix ? snap?.prs?.find((p) => !p.isCrossRepository && issueFromBranch(prefix, p.headRefName) === issue) : null;
+  return res.pr || readBinding(engine.state, issue)?.pr || onBranch?.number || null;
+}
+
 // A run with a result: reconcile a verifier pass, or settle the turn and pick the next step.
 function routeReported(ctx, r) {
   const { engine, runs, snap, closedRuns, jobs, sigs, routed, now } = ctx;
@@ -425,7 +436,8 @@ function routeReported(ctx, r) {
   settleReportedTurn(engine, r, res, bound, now);
   settleAsks(engine, r, res, now);
   const next = reportedNext(ctx, r, res, rt, bound);
-  finishRun(engine, r, { routed: { at: new Date(now).toISOString(), next }, ...(closedRuns?.has(r.run) ? { note: `settled without stalling: ${closedRuns.get(r.run)}` } : {}), ...waitPatch(r, res, now) }, now);
+  const pr = handoverPr(ctx, r, res);
+  finishRun(engine, r, { routed: { at: new Date(now).toISOString(), next }, ...(pr ? { ref: { ...r.ref, pr } } : {}), ...(closedRuns?.has(r.run) ? { note: `settled without stalling: ${closedRuns.get(r.run)}` } : {}), ...waitPatch(r, res, now) }, now);
   routed.push({ run: r.run, next });
 }
 
