@@ -10,7 +10,7 @@ import { firstLine } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { decide, isNativeQuestion, normalize, patternFor, reportQuestion } from "../broker.mjs";
 import { normalizeDenialShape, sanitizeDenialText } from "../denial-shape.mjs";
-import { parseCommand, simples } from "../parse-cmd.mjs";
+import { expandsInWords, parseCommand, simples } from "../parse-cmd.mjs";
 import { draftFacts, draftNoEdit, kitRepo, readPackage, writeIntakeDraft } from "../request.mjs";
 import { repoSlug } from "../state.mjs";
 import { spawnSync } from "node:child_process";
@@ -23,13 +23,13 @@ import { configuredSkills } from "../skill-names.mjs";
 import { globalNpmRoot, kitReadPaths, PACKAGE_ROOT, readableDirs } from "../skills.mjs";
 import { npmScriptsContext } from "./npm-scripts.mjs";
 import { BYPASS_MODES, providerFor } from "../providers/index.mjs";
-import { listRuns, readRun, transition, updateRun } from "./runs.mjs";
+import { isTerminal, listRuns, readRun, transition, updateRun } from "./runs.mjs";
 import { hasFreeRoleSlot } from "./non-blocking.mjs";
 import { editBinding, listBindings, readBinding } from "./implementers.mjs";
 import { stateFromAgent } from "./backend.mjs";
 import { enqueue, permissionKey } from "./signals.mjs";
 import { brokerTarget } from "./broker-target.mjs";
-import { answerTarget, checkAnswer } from "./answer-target.mjs";
+import { answerTarget, checkAnswer, endedError } from "./answer-target.mjs";
 
 export { denialMessage, isQuestionAsk } from "./answer-target.mjs";
 
@@ -183,11 +183,15 @@ function extractQuestion(request) {
 const NO_CWD_REASON = "the run has no working directory, so its draft cannot be edited";
 function intakeLine(command) {
   const units = simples(parseCommand(command));
-  const at = units.findIndex((s) => s.words.includes("request") && s.words.includes("file"));
-  if (at < 0) return { words: command.split(/\s+/), moved: false };
-  return { words: units[at].words, moved: units.slice(0, at).some((s) => ["cd", "pushd", "popd"].includes(s.words[0])) };
+  const named = units.flatMap((s, i) => (s.words.includes("request") && s.words.includes("file") ? [i] : []));
+  const at = named[0] ?? -1;
+  // A line that does not parse has no `expansion`: the draft check then falls back to any `$` or backtick in a word.
+  if (at < 0) return { words: command.split(/\s+/), moved: false, expansion: undefined };
+  // Two units that name `request file` (`echo request file && apm-flow request file ...`): the engine cannot tell which one
+  // files, so the card refuses the draft and shows the raw command.
+  const expansion = named.length > 1 || expandsInWords(units[at]);
+  return { words: units[at].words, moved: units.slice(0, at).some((s) => ["cd", "pushd", "popd"].includes(s.words[0])), expansion };
 }
-const intakeWords = (command) => intakeLine(command).words;
 
 function intakeDraft(q, provider, where = {}) {
   return intakeFacts(normalize(q, provider).command ?? "", where);
@@ -195,7 +199,7 @@ function intakeDraft(q, provider, where = {}) {
 
 // `cwd`: the run's own working directory; `root`: the repository, a fallback to read from only, never to write in.
 function intakeFacts(command, { cwd = null, root = null }) {
-  const { words, moved } = intakeLine(command);
+  const { words, moved, expansion } = intakeLine(command);
   let kitRepoName = null;
   try {
     kitRepoName = kitRepo(readPackage(PACKAGE_ROOT));
@@ -210,7 +214,7 @@ function intakeFacts(command, { cwd = null, root = null }) {
     return { repo: words.includes("--upstream") ? kitRepoName : repo, error, file, noEdit: error };
   }
   const read = cwd ?? root;
-  return { ...draftFacts(words, { cwd: read, repo, kitRepoName }), file, noEdit: cwd ? draftNoEdit(words, { cwd }) : NO_CWD_REASON };
+  return { ...draftFacts(words, { cwd: read, repo, kitRepoName, expansion }), file, noEdit: cwd ? draftNoEdit(words, { cwd, expansion }) : NO_CWD_REASON };
 }
 
 // How two draft facts are compared: the fields the card shows, in a fixed order.
@@ -236,7 +240,8 @@ function applyIntakeAnswer(ask, answer, draft, shown, where, refresh) {
   if (draft != null) {
     // Without the run's own working directory the draft would be read from the repository checkout: never write there.
     if (fresh.noEdit) throw Object.assign(new Error(fresh.noEdit), { code: "NO_EDIT" });
-    writeIntakeDraft(intakeWords(command), { cwd: where.cwd }, draft);
+    const line = intakeLine(command);
+    writeIntakeDraft(line.words, { cwd: where.cwd, expansion: line.expansion }, draft);
     // The card shows the file as it is now, so a retry after a failed delivery is not taken for a change by the agent.
     refresh(intakeFacts(command, where));
   }
@@ -367,7 +372,7 @@ const mustQueue = (engine, rec, role) => Boolean(rec.userWaitSuspended) && !hasF
 // Queues a broker re-decision on a user-wait-suspended run when no role slot is free.
 function queueSuspendedResume(engine, r, q, again) {
   const pendingResume = { requestId: q.id, answer: again.decision === "deny" ? "deny" : "once", decision: again.decision, response: again.response, by: "broker", at: new Date(engine.now()).toISOString() };
-  updateRun(engineState(engine), r.run, (cur) => queuedPatch(cur, q.id, pendingResume), engine.now());
+  updateRun(engineState(engine), r.run, (cur) => (isTerminal(cur) ? null : queuedPatch(cur, q.id, pendingResume)), engine.now());
 }
 
 // The requests an agent lists for run `r` (backend list()/status() shape: `requests`, Paseo AgentPermissionRequest
@@ -648,9 +653,9 @@ export function notePermission(engine, run, requestId, { by, note }) {
   let issue = null;
   let done = false;
   const r = readRun(st, run);
-  if (r && r.permissions?.[requestId] === "pending") {
+  if (r && !isTerminal(r) && r.permissions?.[requestId] === "pending") {
     updateRun(st, run, (cur) => {
-      if (cur.permissions?.[requestId] !== "pending" || !cur.asks?.[requestId]) return {};
+      if (isTerminal(cur) || cur.permissions?.[requestId] !== "pending" || !cur.asks?.[requestId]) return {};
       done = true;
       return { asks: { ...cur.asks, [requestId]: { ...cur.asks[requestId], supervisor } } };
     }, engine.now());
@@ -666,6 +671,7 @@ export function notePermission(engine, run, requestId, { by, note }) {
       }, engine.now());
     }
   }
+  if (!done && r && isTerminal(r)) throw endedError(r, requestId);
   if (!done) throw Object.assign(new Error(`run ${run} has no pending request ${requestId}`), { code: "NOT_PENDING" });
   const subject = (readRun(st, run)?.asks?.[requestId] ?? findBindingForPermission(st, run, requestId)?.asks?.[requestId])?.subject ?? null;
   st.events.append({ kind: "permission.note", run, ...(issue ? { issue } : {}), request: requestId, by, note, subject }, engine.now());
@@ -679,13 +685,14 @@ export async function answerPermission(engine, run, requestId, answer, opts) {
   checkAnswer(answer, opts.resolutionBy);
   const st = engineState(engine);
   const r = readRun(st, run);
-  if (r && r.permissions?.[requestId] === "pending") return answerTarget(engine, runAnswerTarget(engine, r, requestId), requestId, answer, opts);
+  if (r && !isTerminal(r) && r.permissions?.[requestId] === "pending") return answerTarget(engine, runAnswerTarget(engine, r, requestId), requestId, answer, opts);
   const b = findBindingForPermission(st, run, requestId);
   if (b && b.permissions?.[requestId] === "pending") {
     const handle = bindingHandle(b);
     if (!handle) throw Object.assign(new Error(`bound issue #${b.issue} has no backend agent`), { code: "NO_RUN" });
     return answerTarget(engine, bindingAnswerTarget(engine, b, run, handle, requestId), requestId, answer, opts);
   }
+  if (r && isTerminal(r)) throw endedError(r, requestId);
   if (!r && !b) throw Object.assign(new Error(`no run ${run}`), { code: "NO_RUN" });
   throw Object.assign(new Error(`run ${run} has no pending request ${requestId}`), { code: "NOT_PENDING" });
 }
@@ -699,6 +706,14 @@ const intakeOf = (engine, ask, cwd) => (answer, draft, shown, refresh) => applyI
 function runAnswerTarget(engine, r, requestId) {
   const st = engineState(engine);
   const ask = r.asks?.[requestId] ?? null;
+  // The run record when the run ended while the answer was on its way: the writes below then leave it as it is, because
+  // the end closed every ask of the run (transition()). answerTarget() reads it through `ended()`.
+  let endedRec = null;
+  const live = (cur, patch) => {
+    if (!isTerminal(cur)) return patch();
+    endedRec = cur;
+    return null;
+  };
   return {
     ask,
     handle: r.backend,
@@ -709,10 +724,11 @@ function runAnswerTarget(engine, r, requestId) {
     grant: (a, by) => alwaysAllow(engine, { run: r.run }, { id: requestId }, { by, pattern: a?.pattern ?? null }),
     queue: {
       due: () => mustQueue(engine, r, r.role),
-      write: (resume) => updateRun(st, r.run, (cur) => queuedPatch(cur, requestId, resume), engine.now()),
+      write: (resume) => updateRun(st, r.run, (cur) => live(cur, () => queuedPatch(cur, requestId, resume)), engine.now()),
     },
     // A null patch reaches updateRun as is, so it writes nothing (an empty patch would still bump times.updated).
-    merge: (fn) => updateRun(st, r.run, (cur) => fn({ permissions: cur.permissions, asks: cur.asks, raw: cur }), engine.now()),
+    merge: (fn) => updateRun(st, r.run, (cur) => live(cur, () => fn({ permissions: cur.permissions, asks: cur.asks, raw: cur })), engine.now()),
+    ended: () => endedRec,
     settleExtra: (cur) => (cur.userWaitSuspended ? { userWaitSuspended: null } : {}),
   };
 }

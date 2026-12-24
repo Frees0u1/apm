@@ -362,7 +362,9 @@ export async function runCli(checkout: string, args: string[], { cli: given = nu
   } catch (e) {
     const err = e as { killed?: boolean; stdout?: string; stderr?: string; message: string };
     if (err.killed) throw Object.assign(new Error(`apm-flow ${args[0]} timed out after ${Math.round(timeout / 1000)} s`), { stdout: err.stdout ?? "" });
-    const line = (err.stderr || err.message).trim().split("\n").filter(Boolean).at(-1) ?? err.message;
+    // Exit 2 is a usage error: its message is the first line, and the usage text follows. Other exits keep the last line.
+    const lines = (err.stderr || err.message).trim().split("\n").filter(Boolean);
+    const line = ((err as { code?: unknown }).code === 2 ? lines[0] : lines.at(-1)) ?? err.message;
     throw Object.assign(new Error(line.replace(/^apm-flow:\s*/, "")), { stdout: err.stdout ?? "", stderr: err.stderr ?? "" });
   }
 }

@@ -312,8 +312,8 @@ export async function collect(engine, runs) {
   return out;
 }
 
-// The verifier timeout: a live verifier run (starting, running, waiting) older than verifier.timeoutMinutes since it
-// started is archived on its backend and marked `lost` ("timed out"), so routing retries it within the budget or asks.
+// The verifier timeout: a live verifier run (starting, running; a waiting one is skipped) older than verifier.timeoutMinutes since it
+// started, not counting the time it waited (waitedMs), is archived on its backend and marked `lost` ("timed out"), so routing retries it within the budget or asks.
 export async function verifierTimeouts(engine, runs) {
   const minutes = engine.config?.verifier?.timeoutMinutes ?? DEFAULT_VERIFIER_TIMEOUT_MINUTES;
   const now = engine.now();
@@ -321,8 +321,10 @@ export async function verifierTimeouts(engine, runs) {
   for (const r of runs.filter((x) => x.role === "verifier" && ["starting", "running", "waiting"].includes(x.state))) {
     // A verifier waiting on the start hold has not started: its wait is not verifier time.
     if (r.state === "starting" && r.startIntent && String(r.note ?? "").startsWith("waiting: ")) continue;
+    // A verifier waiting on a maintainer answer is not working: its wait does not count, and an earlier wait is subtracted.
+    if (r.state === "waiting") continue;
     const since = Date.parse(r.times?.started || r.times?.starting || r.times?.admitted);
-    if (!(now - since >= minutes * 60_000)) continue;
+    if (!(now - since - (r.waitedMs ?? 0) >= minutes * 60_000)) continue;
     let note = `timed out after ${minutes} min`;
     const backend = engine.backends?.[r.backend?.kind];
     try {

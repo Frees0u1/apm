@@ -391,6 +391,17 @@ export function parseCommand(src) {
 // The simple commands of a tree, in order.
 export const simples = (tree) => (!tree ? [] : tree.kind === "simple" ? [tree] : tree.parts.flatMap(simples));
 
+// The quote marks of the part's words that a word check may read as literal text.
+export const literalWords = (part) => part.single?.map((s, i) => s || !!part.plain?.[i]) ?? null;
+
+// Whether the shell expands something in the part's words: a substitution, or a `$` or backtick in a word that is not
+// literal text (single-quoted, or double-quoted with nothing that expands).
+export function expandsInWords(part) {
+  if (part.hasSubstitution) return true;
+  const literal = literalWords(part);
+  return part.words.some((w, i) => !literal?.[i] && /[$`]/.test(w));
+}
+
 // A redirection that writes to a file other than /dev/null (an fd duplicate such as 2>&1 writes nothing).
 export const fileWrites = (s) => s.redirects.filter((r) => r.target != null && />/.test(r.op) && r.target !== "/dev/null");
 export const fileReads = (s) => s.redirects.filter((r) => r.target != null && r.op === "<");
