@@ -4,12 +4,12 @@
 import type { ForYou, ForYouItem } from "../shared/panel.ts";
 
 export type NeedsYouModel = ForYou["needsYou"];
-export type NeedsCategory = ForYouItem["category"];
+type NeedsCategory = ForYouItem["category"];
 export type NeedsFilter = "all" | NeedsCategory;
-export type NeedsCounts = Record<NeedsCategory, number>;
+type NeedsCounts = Record<NeedsCategory, number>;
 
 // The chips after All, in their order, and the short tag each card shows.
-export const NEEDS_CHIPS: readonly { key: NeedsCategory; label: string }[] = [
+const NEEDS_CHIPS: readonly { key: NeedsCategory; label: string }[] = [
   { key: "pr", label: "PRs" },
   { key: "question", label: "Questions" },
   { key: "approval", label: "Approvals" },
