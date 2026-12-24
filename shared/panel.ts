@@ -674,9 +674,9 @@ export function inboxItems(i: Pick<Inbox, "decisions" | "permissions"> & { merge
   ];
 }
 
-/* ---------- Merge queue ---------- */
+/* ---------- Merge holds ---------- */
 
-export const shortSha = (s: string | null | undefined) => rawShortSha(s) || "-";
+const shortSha = (s: string | null | undefined) => rawShortSha(s) || "-";
 // The hold card's title and meta. "approved" only when the approval covers the current head: a Blocked hold is
 // checked before any approval, so the entry can carry an older approval or none.
 export const holdTitle = (e: MergeEntry) => `PR #${e.pr} ${e.approvedHead && e.approvedHead === e.head ? "approved, held" : "held"}: ${e.why}`;

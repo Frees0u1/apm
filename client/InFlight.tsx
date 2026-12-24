@@ -17,7 +17,7 @@ import { useNow } from "./useNow";
 type Tone = "statusSuccess" | "statusWarning" | "statusDanger" | "foregroundMuted";
 // The chip of each stage: its word, a Lucide icon and a tone. The merge-queue stages keep the old Merge queue panel's
 // icons and tones. Work by an agent is muted, a hold or rework is warning, and a failure or block is danger.
-export const IN_FLIGHT_STAGE: Record<InFlightStage, { word: string; icon: string; tone: Tone }> = {
+const IN_FLIGHT_STAGE: Record<InFlightStage, { word: string; icon: string; tone: Tone }> = {
   merging: { word: "Merging", icon: "GitMerge", tone: "statusSuccess" },
   syncing: { word: "Syncing", icon: "RefreshCw", tone: "statusSuccess" },
   next: { word: "Next", icon: "ArrowRight", tone: "statusSuccess" },
