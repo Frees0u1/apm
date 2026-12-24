@@ -585,6 +585,79 @@ test("supervisor: gated commands are approved for the bound agent in plain form 
   }
 });
 
+test("supervisor: inline intake filing is approved with autopilot-intake for bound autopilot only; copilot, idle, unbound and excluded forms keep the card (#1697 AC-3, AC-5)", async (t) => {
+  const { dir, engine } = setup(t);
+  setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
+  bindAuthorizedAgent(dir, "bound", { now: T0 });
+  let n = 0;
+  const run = async (agentId, command) => {
+    const out = [];
+    const backend = { respondToPermission: async (h, id, response) => out.push(response) };
+    const request = { id: `qi${n++}`, name: "Bash", kind: "tool", input: { command } };
+    const left = await brokerSupervisor(engine, { handle: { agentId }, view: { labels: { "apm.role": "supervisor" }, requests: [request] } }, backend);
+    const ev = engine.state.events.read({ kind: "permission" }).find((e) => e.request === request.id);
+    const ask = readSession(dir)?.permissions?.asks?.[request.id];
+    return { left, response: out[0] ?? null, ev, ask };
+  };
+  const inline = "apm-flow request file --title 'Stalled loop' --body 'Details' --type Bug --state Triage";
+  const inlineNode = "node bin/apm-flow.mjs request file --title 'Stalled loop' --body 'Details' --type Bug --state Triage";
+
+  // Bound autopilot approves inline forms and appends a permission event.
+  for (const command of [inline, inlineNode]) {
+    const ok = await run("bound", command);
+    assert.equal(ok.left, 0, command);
+    assert.equal(ok.response?.behavior, "allow", command);
+    assert.ok(ok.ev, command);
+    assert.equal(ok.ev.run, null, command);
+    assert.equal(ok.ev.role, "supervisor", command);
+    assert.equal(ok.ev.agentId, "bound", command);
+    assert.equal(ok.ev.decision, "approve", command);
+    assert.equal(ok.ev.rule, "autopilot-intake", command);
+    assert.equal(ok.ev.subject, command, command);
+  }
+
+  // Excluded forms still wait on the intake-file card for the bound autopilot agent.
+  for (const command of [
+    "apm-flow request file --file .apm/tmp/draft.json",
+    "apm-flow request file --upstream --title T --body B --type Bug --state Triage",
+    "apm-flow request file --title T --body B --type Task --state Triage --label Epic",
+    'apm-flow request file --title "$(cat notes.md)" --body B --type Bug --state Triage',
+  ]) {
+    const held = await run("bound", command);
+    assert.equal(held.left, 1, command);
+    assert.equal(held.response, null, command);
+    assert.equal(held.ev?.decision, "pending", command);
+    assert.equal(held.ev?.rule, "rule:intake-file", command);
+    assert.equal(held.ask?.held, "intake-file", command);
+  }
+
+  // A chained forbidden command is never approved as autopilot-intake.
+  const chained = await run("bound", `${inline} && gh pr merge 5`);
+  assert.equal(chained.response?.behavior, "deny");
+
+  // Unbound session in autopilot keeps the intake-file card.
+  const unbound = await run("other", inline);
+  assert.equal(unbound.left, 1);
+  assert.equal(unbound.response, null);
+  assert.equal(unbound.ev?.decision, "pending");
+  assert.equal(unbound.ev?.rule, "rule:intake-file");
+  assert.equal(unbound.ask?.held, "intake-file");
+
+  // Live switch to copilot brings the intake-file card back immediately for the same agent.
+  setMode(dir, "copilot", { by: "alice", now: T0 + 1000 });
+  const copilot = await run("bound", inline);
+  assert.equal(copilot.left, 1);
+  assert.equal(copilot.response, null);
+  assert.equal(copilot.ev?.decision, "pending");
+  assert.equal(copilot.ev?.rule, "rule:intake-file");
+  assert.equal(copilot.ask?.held, "intake-file");
+
+  // Idle mode does not approve the filing.
+  setMode(dir, "idle", { by: "alice", now: T0 + 2000 });
+  const idleRes = await run("bound", inline);
+  assert.equal(idleRes.response, null);
+});
+
 test("quotaRejection: parses resetsAtMs and ISO resets-at timestamp from 429 errors", async () => {
   const { quotaRejection } = await import("../workflow/lib/engine/recovery.mjs");
   const now = Date.parse("2026-12-14T10:50:00Z");

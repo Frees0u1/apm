@@ -479,6 +479,42 @@ const nodeInlineLocal = (u) => {
   if (u.words.filter((w) => NODE_EVAL.test(w)).length > 1) return false;
   return !NODE_CODE_BAD.some((re) => re.test(u.words[i + 1]));
 };
+const INTAKE_VALUE_OPTS = new Set(["--title", "--body", "--type", "--state", "--label", "--request-id", "--since"]);
+const INTAKE_BOOL_OPTS = new Set(["--no-env", "--json"]);
+const hasEpicLabel = (val) => val.split(",").some((v) => /^epic$/i.test(v.trim().replace(/^['"]|['"]$/g, "")));
+const isIntakeFile = (u) => {
+  if (u.kind !== "command") return false;
+  if (u.c?.apm?.key === "request file") return true;
+  const args = apmFlowArgs(withoutWrappers(u.words));
+  return Boolean(args) && args[0] === "request" && args[1] === "file";
+};
+// Check one option token of an inline `apm-flow request file`; returns the next index, or -1 if disallowed.
+function stepIntakeOpt(rest, i) {
+  const w = rest[i];
+  const eq = w.indexOf("=");
+  if (eq >= 0) {
+    const flag = w.slice(0, eq);
+    if (flag === "--label" && hasEpicLabel(w.slice(eq + 1))) return -1;
+    return INTAKE_VALUE_OPTS.has(flag) || INTAKE_BOOL_OPTS.has(flag) ? i + 1 : -1;
+  }
+  if (INTAKE_BOOL_OPTS.has(w)) return i + 1;
+  if (!INTAKE_VALUE_OPTS.has(w) || i + 1 >= rest.length) return -1;
+  if (w === "--label" && hasEpicLabel(rest[i + 1])) return -1;
+  return i + 2;
+}
+// An ordinary inline `apm-flow request file` on this repository: readable by the broker (not unsafe, no redirect),
+// with no `--file`, no `--upstream`, no `Epic` label and no unknown option. Every other form falls through to `intake-file`.
+function isInlineIntakeFile(u) {
+  if (u.kind !== "command" || u.unsafe || u.c?.apm?.key !== "request file" || u.c?.redirect) return false;
+  const args = apmFlowArgs(withoutWrappers(u.words));
+  if (!args || args[0] !== "request" || args[1] !== "file") return false;
+  for (let i = 2; i < args.length;) {
+    if (args[i] === "--") return i === args.length - 1;
+    i = stepIntakeOpt(args, i);
+    if (i < 0) return false;
+  }
+  return true;
+}
 const NAMED = {
   "read-search": (u) => (u.kind === "command" ? u.cap === "read" && u.words[0] !== "git" : (u.kind === "read" || u.kind === "search") && !!u.readable),
   "read-outside": (u) => (u.kind === "command" || u.kind === "read") && !!u.outside,
@@ -501,7 +537,8 @@ const NAMED = {
   "gh-write": (u) => u.kind === "command" && u.cap === "gh-write",
   // `apm-flow request file`: the maintainer answers a card that shows the draft (the manifest marks it `ask`).
   // A line with a substitution is not classified (no `c.apm`), so its words name the command too: it is asked, not left to `needs:command/apm-flow`.
-  "intake-file": (u) => u.kind === "command" && (u.c?.apm?.key === "request file" || (cmdName(u.words[0]) === "apm-flow" && u.words[1] === "request" && u.words[2] === "file")),
+  "intake-file": isIntakeFile,
+  "intake-file inline": isInlineIntakeFile,
   // A web search (a query, no URL: Claude `WebSearch`, agy `search_web`); a page fetch carries a URL and matches no rule.
   "web-search": (u) => u.kind === "fetch" && !u.url && !!u.query,
   // A skill load by exact name from the configured list (broker decide sets u.configured from ctx.skills).
@@ -600,8 +637,8 @@ export const KIT_RULES = {
   setup: [...deny(...BAD_FORMS), INTAKE_ASK, ...allow(...READ, "write worktree", "scratch-media", "local-command", "skill-script", "git-worktree", "git-push agent-branch", "gh-write"), { match: "spawn-agent", decision: "ask" }, { match: "install", decision: "ask" }, ...deny("write outside-worktree")],
   verifier: [...deny(...BAD_FORMS), INTAKE_ASK, ...allow(...READ, "skill-script", "git-pin-head", "scratch-media"), ...deny("write worktree", "write outside-worktree", "git-worktree", "gh-write", "spawn-agent", "read-outside")],
   reviewer: [...deny(...BAD_FORMS), INTAKE_ASK, ...allow(...READ, "skill-script", "git-pin-head"), ...deny("write worktree", "write outside-worktree", "git-worktree", "spawn-agent", "read-outside")],
-  // The planner only reads: the engine files a split's children from its plan (publisher.mjs).
-  planner: [...deny(...BAD_FORMS), INTAKE_ASK, ...allow(...READ, "skill-script"), ...deny("gh-write", "write worktree", "write outside-worktree", "spawn-agent", "read-outside")],
+  // The planner only reads, except an ordinary inline intake filing on this repository (`beyondPolicy` because planner has no `gh-write`); the engine files a split's children from its plan (publisher.mjs).
+  planner: [...deny(...BAD_FORMS), { match: "intake-file inline", decision: "allow", beyondPolicy: true }, INTAKE_ASK, ...allow(...READ, "skill-script"), ...deny("gh-write", "write worktree", "write outside-worktree", "spawn-agent", "read-outside")],
   // The supervisor also reads Paseo state (list_*, get_*, inspect_*); control and write tools keep their decision.
   supervisor: [...deny(...BAD_FORMS), INTAKE_ASK, ...allow(...READ, "gh-write"), { match: "git-sync", decision: "allow", beyondPolicy: true }, ...PASEO_READ.map((match) => ({ match, decision: "allow", beyondPolicy: true })), { match: "memory-write", decision: "allow", beyondPolicy: true }, ...deny("write worktree", "write outside-worktree", "spawn-agent")],
 };

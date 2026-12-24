@@ -17,8 +17,9 @@
 // replacement. The answer is applied by the engine's route step (tick.mjs).
 import { firstLine } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
-import { decide, normalize } from "../broker.mjs";
+import { decide, normalize, unitsOf } from "../broker.mjs";
 import { apmFlowCommand, prepare } from "../broker-classify.mjs";
+import { invariant, matches } from "../rules.mjs";
 import { normalizeDenialShape } from "../denial-shape.mjs";
 import { brokerContext, buildAskRecord, permissionSignalText, unattendedFor } from "./permissions.mjs";
 import { answerTarget, checkAnswer } from "./answer-target.mjs";
@@ -297,26 +298,43 @@ function autopilotDeny(engine, { supMode, authorized, agentId }, q) {
   return { decision: "deny", rule, subject: cmdOf(q), response: { behavior: "deny", message } };
 }
 
+const allowResponse = (request) => {
+  const a = (request?.actions || []).find((x) => x.behavior === "allow" && !/always/i.test(x.id));
+  return a ? { behavior: "allow", selectedActionId: a.id } : { behavior: "allow" };
+};
+function autopilotIntake(q, provider, ctx) {
+  const req = normalize(q, provider);
+  if (req.kind !== "command") return null;
+  const units = unitsOf(req, ctx);
+  if (units.length !== 1 || invariant(units[0], "supervisor", ctx) || !matches("intake-file inline", units[0])) return null;
+  return { decision: "approve", rule: "autopilot-intake", subject: req.subject, response: allowResponse(q) };
+}
+
 function supervisorDecider(engine, { supMode, authorized, agentId, running, provider }) {
   const grants = engine.store ? engine.store.grants() : [];
   const basePolicy = rolePolicy(engine.config, "supervisor");
   const effectivePolicy = supMode === "copilot" ? { ...basePolicy, caps: basePolicy.caps.filter((c) => c === "read" || c === "gh-read") } : basePolicy;
+  const ctx = {
+    ...brokerContext(engine.config, { role: "supervisor", provider, cwd: null, state: engine.dir }),
+    unattended: unattendedFor(engine, { role: "supervisor", run: null }),
+  };
   return (q) => {
     if (authorized && isAutopilotGated(q)) {
       return { decision: "approve", rule: "autopilot-authorized", subject: cmdOf(q), response: { behavior: "allow" } };
     }
     const denied = autopilotDeny(engine, { supMode, authorized, agentId }, q);
     if (denied) return denied;
+    if (authorized) {
+      const intake = autopilotIntake(q, running, ctx);
+      if (intake) return intake;
+    }
     const policy = supMode === "copilot" && isCopilotAllowed(q) ? basePolicy : effectivePolicy;
     return decide({
       run: { role: "supervisor", provider: running },
       policy,
       grants,
       request: q,
-      ctx: {
-        ...brokerContext(engine.config, { role: "supervisor", provider, cwd: null, state: engine.dir }),
-        unattended: unattendedFor(engine, { role: "supervisor", run: null }),
-      },
+      ctx,
     });
   };
 }
