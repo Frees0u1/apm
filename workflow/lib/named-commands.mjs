@@ -134,8 +134,14 @@ export function promptCommandDrift({ root, config, rolePrompt, explain, grants =
       provider: "claude",
       ...(role === "verifier" ? { verify: { head: "abc123", range: "origin/main...HEAD", reviews: [] } } : {}),
     });
+    // Case-only skill text lives in references/*.md: the commands named there are mandated too.
+    const references = (skill) => {
+      try {
+        return fs.readdirSync(path.join(root, "skills", skill, "references")).filter((f) => f.endsWith(".md")).sort().map((f) => read(`skills/${skill}/references/${f}`));
+      } catch { return []; }
+    };
     return {
-      implementer: [rolePrompt(jobFor("implementer"), "r1", config), read("skills/apm-work-issue/SKILL.md")],
+      implementer: [rolePrompt(jobFor("implementer"), "r1", config), read("skills/apm-work-issue/SKILL.md"), ...references("apm-work-issue")],
       planner: [rolePrompt(jobFor("planner"), "r1", config), read("skills/apm-plan-issue/SKILL.md")],
       reviewer: [rolePrompt(jobFor("reviewer"), "r1", config)],
       verifier: [rolePrompt(jobFor("verifier"), "r1", config)],

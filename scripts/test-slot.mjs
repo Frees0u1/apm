@@ -10,9 +10,16 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { ignore } from "../shared/ignore.mjs";
 import { withFileLock } from "../workflow/lib/mutex.mjs";
+import { isAlive, makeRunDir, recordRunChild, REPO_PATTERN, repoBase, SYSTEM_PATTERN, sweepRunDirs } from "./test-tmp.mjs";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const sweepBases = (env) => [
+  { dir: fs.realpathSync(os.tmpdir()), pattern: SYSTEM_PATTERN },
+  { dir: repoBase(ROOT, env), pattern: REPO_PATTERN },
+];
 
 // Cores given to one full `npm test`: it keeps about 3.6 busy on average, with peaks above, and the rest of the host
 // stays for the engine and the agents (the measurement is in docs/development.md, "Test slots").
@@ -49,15 +56,7 @@ function prepareDir(dir) {
   if (typeof process.getuid === "function" && st.uid !== process.getuid()) throw new Error(`${dir} belongs to another user`);
 }
 
-export function isAlive(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return e.code === "EPERM";
-  }
-}
+export { isAlive };
 
 const slotPath = (dir, pid) => path.join(dir, `slot-${pid}.json`);
 
@@ -177,10 +176,22 @@ async function main(argv, env = process.env) {
   if (warning) process.stderr.write(`test-slot: ${warning}\n`);
   const dir = slotDir(env);
   let held = false;
+  let runDir = null;
   const release = () => {
-    if (!held) return;
-    held = false;
-    releaseSlot(dir, process.pid);
+    // The slot goes first, and the run folder never decides the exit code: a process that outlives the tests (a daemon, an
+    // orphan file process) can still write in the folder, and the remove then fails (ENOTEMPTY). The next run sweeps it.
+    if (held) {
+      held = false;
+      releaseSlot(dir, process.pid);
+    }
+    if (!runDir) return;
+    const d = runDir;
+    runDir = null;
+    try {
+      fs.rmSync(d, { recursive: true, force: true, maxRetries: 3 });
+    } catch (e) {
+      ignore("the run folder stays until the next run sweeps it; the exit code does not depend on it", e);
+    }
   };
   let child = null;
   let pending = null;
@@ -206,7 +217,24 @@ async function main(argv, env = process.env) {
     }
   }
 
-  child = spawn(command[0], command.slice(1), { stdio: "inherit" });
+  // One folder for the whole run: the runner does not load test/setup.mjs, so without this each test file makes its own.
+  const childEnv = { ...env };
+  if (!env.APM_TEST_TMP)
+    try {
+      sweepRunDirs({ bases: sweepBases(env) });
+      runDir = makeRunDir(fs.realpathSync(os.tmpdir()), "apm-test-");
+      childEnv.APM_TEST_TMP = runDir;
+    } catch (e) {
+      process.stderr.write(`test-slot: no run folder (${e.message}); the tests make their own\n`);
+    }
+
+  child = spawn(command[0], command.slice(1), { stdio: "inherit", env: childEnv });
+  if (runDir && child.pid)
+    try {
+      recordRunChild(runDir, child.pid);
+    } catch (e) {
+      ignore("the folder keeps only the wrapper pid; it is swept when the wrapper ends", e);
+    }
   if (held && child.pid)
     try {
       recordChild(dir, process.pid, child.pid);
