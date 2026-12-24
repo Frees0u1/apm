@@ -10,7 +10,7 @@
 // A bound implementer's turn that waits in the inbox (no run: nothing suspended) because its pinned provider is paused or
 // out of quota gets the same card on the same timing, targeted at the issue and keyed by issue and provider; a `Move`
 // answer re-pins the binding like an implementer-handoff answer. The card is dismissed when the turn no longer waits.
-import { handOffRun, handoffTargets } from "./control.mjs";
+import { handOffRun, handoffTargets, pausesOn } from "./control.mjs";
 import { allDecisions, answeredDecisions, dismissDecisions, markApplied, requestDecision } from "./decisions.mjs";
 import { authorizedMaintainer } from "./asks.mjs";
 import { runtimeGates } from "./admit.mjs";
@@ -64,11 +64,12 @@ const modelOf = (r) => `${r.provider ?? "unknown"}${r.model ? `/${r.model}` : ""
 // suspend again, so its card and a maintainer's answer wait for the outcome.
 const settling = (r) => Boolean(r?.quotaProbe) && (isActive(r) || r.state === "ended");
 
-// True when the maintainer paused the target, by its own pause or its base provider's. A dispatch-wide pause with an
-// unreadable runtime entry (`paused.all`) filters nothing. Both cards share it: a paused target would not take the work.
+// True when a pause names the target, its own or its base provider's (`pausesOn`, the check of a hand-off). A dispatch-wide
+// pause or unreadable runtime entries do not change it: only a provider pause counts, so a target that stays paused when the
+// dispatch-wide pause ends is never offered. Both cards share it.
 function pausedFilter(engine) {
   const gates = runtimeGates(engine.store ?? null);
-  return (t) => !gates.paused.all && [t, parseTarget(t).provider].some((k) => gates.paused.providers[k] !== undefined);
+  return (t) => pausesOn(gates, t) !== "";
 }
 
 async function openDue(engine, snap, now, resetOf) {
