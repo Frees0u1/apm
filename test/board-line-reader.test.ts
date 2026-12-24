@@ -14,7 +14,7 @@ import { checkProjection, PROJECTION_VERSION, projectionSource } from "../shared
 
 // The engine is plain JavaScript with no declarations: its modules come in as `any`.
 const load = async (file: string) => import(file);
-const { lineAt, lineBrief, lineEvents } = await load("../workflow/lib/engine/history.mjs");
+const { lineAt, lineBrief } = await load("../workflow/lib/engine/history.mjs");
 const { createRun, newRun, transition } = await load("../workflow/lib/engine/runs.mjs");
 const { updateActivity } = await load("../workflow/lib/engine/state/activity.mjs");
 const { filesState, readOnlyState } = await load("../workflow/lib/engine/state/files.mjs");
@@ -45,8 +45,9 @@ function fixture(t: TestContext) {
   return { base, dir, state };
 }
 
-// The reader's dependencies over the real files, with the clock at `now` (by default two hours after T0, so the frames of
-// the base fixture are within the last day and read the hot file).
+// The reader's dependencies over the real files, with the clock at `now` (by default two hours after T0, after every row
+// of the base fixture). The live line is folded at that clock.
+const LIVE = iso(min(120));
 const pinned = (cli: LineDeps["cli"], log: LineDeps["log"], base: string, now = min(120)): LineDeps => ({ ...fsLineDeps(cli, log, base), now: () => now });
 
 function reader(base: string, cli: (args: string[]) => unknown = () => { throw new Error("no CLI call expected"); }, now = min(120)) {
@@ -63,11 +64,7 @@ test("with a valid projection the reader starts no CLI process and equals the CL
   const { line, calls } = reader(base);
   const source = readOnlyState(dir);
   assert.equal(source.projection, true);
-  const at = iso(min(40));
-  assert.deepEqual(jsonOf(await line.lineAt(REPO, at)), jsonOf(lineAt(source, at)));
-  assert.deepEqual(jsonOf(await line.lineEvents(REPO, {})), jsonOf(lineEvents(source, {})));
-  assert.deepEqual(jsonOf(await line.lineEvents(REPO, { issue: 7, since: iso(min(5)) })), jsonOf(lineEvents(source, { issue: 7, since: iso(min(5)) })));
-  assert.deepEqual(jsonOf(await line.lineEvents(REPO, { sinceMerge: 30 })), jsonOf(lineEvents(source, { sinceMerge: 30 })));
+  assert.deepEqual(jsonOf(await line.lineAt(REPO)), jsonOf(lineAt(source, LIVE)));
   assert.deepEqual(jsonOf(await line.lineBrief(REPO, 7)), jsonOf(lineBrief(source, { issue: 7 })));
   assert.deepEqual(calls, []);
 });
@@ -82,11 +79,10 @@ test("the reader serves a recorded zero-reviewer skip from the retained review r
   assert.equal(updateActivity(dir), "published");
   const { line, calls } = reader(base);
   const source = readOnlyState(dir);
-  const at = iso(min(40));
-  assert.deepEqual(jsonOf(await line.lineAt(REPO, at)), jsonOf(lineAt(source, at)));
+  assert.deepEqual(jsonOf(await line.lineAt(REPO)), jsonOf(lineAt(source, LIVE)));
   assert.deepEqual(jsonOf(await line.lineBrief(REPO, 7)), jsonOf(lineBrief(source, { issue: 7 })));
   assert.deepEqual(calls, [], "no CLI call while the projection is usable");
-  const crate = jsonOf(await line.lineAt(REPO, at)).crates.find((c: { issue: number }) => c.issue === 7);
+  const crate = jsonOf(await line.lineAt(REPO)).crates.find((c: { issue: number }) => c.issue === 7);
   assert.deepEqual(crate.reviewSkip, { pr: 30, at: min(15), reason: "self-review is enough" });
   const skip = jsonOf(await line.lineBrief(REPO, 7)).entries.filter((e: { kind: string }) => e.kind === "review.skip");
   assert.deepEqual(skip.map((e: { pr: number; text: string }) => [e.pr, e.text]), [[30, "Review skipped: self-review is enough"]]);
@@ -95,41 +91,36 @@ test("the reader serves a recorded zero-reviewer skip from the retained review r
 test("a changed projection file is read again, with no CLI call", async (t) => {
   const { base, dir, state } = fixture(t);
   const { line, calls } = reader(base);
-  const before = jsonOf(await line.lineEvents(REPO, {}));
+  const before = jsonOf(await line.lineBrief(REPO, 7));
   const id = line.identityOf(REPO);
   assert.equal(line.identityOf(REPO), id);
   walk(state, "v1", "verifier", 20, { status: "pass" });
   assert.equal(updateActivity(dir), "published");
   assert.notEqual(line.identityOf(REPO), id);
-  const after = jsonOf(await line.lineEvents(REPO, {}));
-  assert.ok(after.events.length > before.events.length);
+  const after = jsonOf(await line.lineBrief(REPO, 7));
+  assert.ok(after.entries.length > before.entries.length);
+  assert.deepEqual(jsonOf(await line.lineAt(REPO)), jsonOf(lineAt(readOnlyState(dir), LIVE)));
   assert.deepEqual(calls, []);
 });
 
-test("an unchanged projection is read and folded once for all line reads, a changed one again", async (t) => {
+test("an unchanged projection is read once for all line reads, a changed one again", async (t) => {
   const { base, dir, state } = fixture(t);
   const file = path.join(dir, "line", "activity.json");
+  const hot = path.join(dir, "line", "hot.json");
   const reads: string[] = [];
   const real = pinned(async () => { throw new Error("no CLI call expected"); }, () => {}, base);
   const line = createLineReader({ ...real, read: (f) => { reads.push(f); return real.read(f); } });
-  const source = readOnlyState(dir);
-  await line.lineAt(REPO, iso(min(40)));
-  await line.lineEvents(REPO, { since: iso(min(5)) });
-  await line.lineEvents(REPO, { issue: 7 });
+  await line.lineAt(REPO);
+  await line.lineAt(REPO);
   await line.lineBrief(REPO, 7);
-  assert.equal(reads.filter((f) => f === file).length, 1, "the file is parsed once");
-  // The fold is kept on the entry's source: two reads return the same line event objects, built by one fold. A source that
-  // folded at each read would build new ones.
-  const one = (await line.lineEvents(REPO, {}) as { events: object[] }).events;
-  const two = (await line.lineEvents(REPO, { issue: 7 }) as { events: object[] }).events;
-  assert.ok(one.length > 0 && two.length > 0);
-  assert.ok(two.every((e) => one.includes(e)), "the second read reuses the events of the first fold");
-  assert.deepEqual(jsonOf(await line.lineEvents(REPO, { since: iso(min(5)) })), jsonOf(lineEvents(source, { since: iso(min(5)) })));
+  await line.lineBrief(REPO, 7);
+  assert.equal(reads.filter((f) => f === hot).length, 1, "the hot file is parsed once");
+  assert.equal(reads.filter((f) => f === file).length, 1, "the full file is parsed once");
   walk(state, "v1", "verifier", 20, { status: "pass" });
   assert.equal(updateActivity(dir), "published");
-  const after = jsonOf(await line.lineEvents(REPO, {}));
+  const after = jsonOf(await line.lineBrief(REPO, 7));
   assert.equal(reads.filter((f) => f === file).length, 2, "a changed projection is parsed again");
-  assert.ok(after.events.some((e: { run: string }) => e.run === "v1"));
+  assert.ok(after.entries.some((e: { run?: string }) => e.run === "v1"));
 });
 
 test("a missing, invalid or newer projection takes one CLI call per read, and says why", async (t) => {
@@ -139,14 +130,15 @@ test("a missing, invalid or newer projection takes one CLI call per read, and sa
   const good = fs.readFileSync(file, "utf8");
   // Without a snapshot the hot projection keeps every row: the two files hold the same text.
   assert.equal(fs.readFileSync(hot, "utf8"), good);
-  const answer = { events: [], range: { from: null, to: "2026-12-10" }, truncated: false };
+  const answer = { answer: "from the CLI" };
   const { line, calls, logs } = reader(base, () => answer);
   const bad = (text: string | null) => { for (const f of [file, hot]) if (text === null) fs.rmSync(f); else fs.writeFileSync(f, text); };
 
   bad(null);
-  assert.deepEqual(await line.lineEvents(REPO, { issue: 7 }), answer);
-  assert.deepEqual(await line.lineEvents(REPO, { issue: 7 }), answer);
-  assert.deepEqual(calls, [["engine", "line", "--events", "--issue", "7"], ["engine", "line", "--events", "--issue", "7"]]);
+  assert.deepEqual(await line.lineAt(REPO), answer);
+  assert.deepEqual(await line.lineAt(REPO), answer);
+  // The live line asks the CLI for the reader's clock.
+  assert.deepEqual(calls, [["engine", "line", "--at", LIVE], ["engine", "line", "--at", LIVE]]);
   assert.deepEqual(logs, []);
 
   bad(good.replace('"checksum":"', '"checksum":"0'));
@@ -155,12 +147,12 @@ test("a missing, invalid or newer projection takes one CLI call per read, and sa
   assert.match(logs.at(-1) ?? "", /is invalid/);
 
   bad(JSON.stringify({ ...JSON.parse(good), meta: { v: PROJECTION_VERSION + 1, files: [] } }));
-  await line.lineAt(REPO, iso(min(1)));
-  assert.deepEqual(calls.at(-1), ["engine", "line", "--at", iso(min(1))]);
+  await line.lineAt(REPO);
+  assert.deepEqual(calls.at(-1), ["engine", "line", "--at", LIVE]);
   assert.match(logs.at(-1) ?? "", /newer format/);
 
   bad("{");
-  await line.lineAt(REPO, iso(min(2)));
+  await line.lineAt(REPO);
   assert.match(logs.at(-1) ?? "", /not JSON/);
   assert.equal(calls.length, 5);
   assert.ok("cache" in parseProjection(good));
@@ -168,14 +160,14 @@ test("a missing, invalid or newer projection takes one CLI call per read, and sa
 
 test("a state directory of a newer version, a v1 file with an unknown key, and a fold that throws all read through the CLI", async (t) => {
   const { base, dir } = fixture(t);
-  const answer = { events: [], range: { from: null, to: "2026-12-10" }, truncated: false };
+  const answer = { answer: "from the CLI" };
   const file = path.join(dir, "line", "activity.json");
   const good = fs.readFileSync(file, "utf8");
 
   // A state.json above the version this build reads (the CLI refuses it with "Incompatible APM state format").
   fs.writeFileSync(path.join(dir, "state.json"), JSON.stringify({ v: 99 }));
   const newer = reader(base, () => answer);
-  await newer.line.lineEvents(REPO, {});
+  await newer.line.lineAt(REPO);
   assert.equal(newer.calls.length, 1);
   assert.match(newer.logs.at(-1) ?? "", /state directory is at version 99/);
   fs.rmSync(path.join(dir, "state.json"));
@@ -186,7 +178,7 @@ test("a state directory of a newer version, a v1 file with an unknown key, and a
   const { checksum: _drop, ...body } = cache;
   fs.writeFileSync(file, JSON.stringify({ ...body, checksum: createHash("sha256").update(JSON.stringify({ meta: body.meta, runs: body.runs, events: body.events }), "utf8").digest("hex") }));
   const strict = reader(base, () => answer);
-  await strict.line.lineEvents(REPO, {});
+  await strict.line.lineBrief(REPO, 7);
   assert.equal(strict.calls.length, 1);
   assert.match(strict.logs.at(-1) ?? "", /invalid/);
   assert.equal(readOnlyState(dir).projection, false, "the CLI reads the source for it too");
@@ -197,17 +189,17 @@ test("a state directory of a newer version, a v1 file with an unknown key, and a
   const logs: string[] = [];
   const base2 = pinned(async (_r, args) => { calls.push(args); return answer; }, (m) => logs.push(m), base);
   const line = createLineReader({ ...base2, snapshot: () => { throw new Error("boom"); } });
-  assert.deepEqual(await line.lineAt(REPO, iso(min(40))), answer);
+  assert.deepEqual(await line.lineAt(REPO), answer);
   assert.match(logs.at(-1) ?? "", /folding line\/hot.json failed \(boom\)/);
-  assert.deepEqual(await line.lineAt(REPO, iso(min(41))), answer);
+  assert.deepEqual(await line.lineAt(REPO), answer);
   assert.equal(calls.length, 2, "the hot entry keeps reading through the CLI");
   // The brief folds the full file, which has an entry of its own and reads no snapshot.
   assert.equal(jsonOf(await line.lineBrief(REPO, 7)).issue, 7);
   assert.equal(calls.length, 2);
 
-  // A bad filter is the caller's: it is thrown and starts no CLI call.
+  // A bad issue number is the caller's: it is thrown and starts no CLI call.
   const plain = reader(base);
-  await assert.rejects(plain.line.lineEvents(REPO, { sinceMerge: 999 }), /no merge of PR 999/);
+  await assert.rejects(plain.line.lineBrief(REPO, 0), /not a positive integer/);
   assert.deepEqual(plain.calls, []);
 });
 
@@ -289,9 +281,10 @@ test("the live line from the hot projection equals the full fold at now for each
   const { base, dir } = hotFixture(t);
   const { line, calls } = reader(base, undefined, NOW);
   const at = iso(NOW);
-  const hot = jsonOf(await line.lineAt(REPO, at));
+  const hot = jsonOf(await line.lineAt(REPO));
   const full = jsonOf(lineAt(readOnlyState(dir), at));
   assert.deepEqual(calls, []);
+  assert.equal(hot.at, at, "the live line is folded at the reader's clock");
   assert.deepEqual(full.crates.map((c: { issue: number }) => c.issue), [7, 8, 9, 11]);
   assert.deepEqual(hot.crates.map((c: { issue: number }) => c.issue), [8, 9, 11]);
   for (const crate of hot.crates) assert.deepEqual(crate, full.crates.find((c: { issue: number }) => c.issue === crate.issue));
@@ -332,7 +325,7 @@ test("the writer rewrites the hot projection only when its text changes, also wh
   assert.equal(fs.readFileSync(file, "utf8"), fs.readFileSync(path.join(dir, "line", "activity.json"), "utf8"));
 });
 
-test("the live line reads only the hot file and keys the push on it; the full file is parsed once, only for a brief or the events", async (t) => {
+test("the live line reads only the hot file and keys the push on it; the full file is parsed once, only for a brief", async (t) => {
   const { base, dir } = hotFixture(t);
   const fullFile = path.join(dir, "line", "activity.json");
   const hotFile = path.join(dir, "line", "hot.json");
@@ -341,15 +334,18 @@ test("the live line reads only the hot file and keys the push on it; the full fi
   const line = createLineReader({ ...real, read: (f) => { reads.push(f); return real.read(f); } });
   assert.equal(line.servedIdentity(REPO), undefined);
   assert.equal(line.identityOf(REPO), real.identity(hotFile));
-  await line.lineAt(REPO, iso(NOW));
-  await line.lineAt(REPO, iso(NOW - 60_000));
+  await line.lineAt(REPO);
+  await line.lineAt(REPO);
   assert.equal(line.servedIdentity(REPO), real.identity(hotFile));
   assert.equal(reads.filter((f) => f === hotFile).length, 1);
   assert.deepEqual(reads.filter((f) => f === fullFile), [], "the live line does not parse the full file");
   const source = readOnlyState(dir);
+  // Issue 7 closed more than a day before NOW: the hot file has none of its rows, and the footer's Issue history still opens
+  // its brief from the full file.
+  assert.ok(!jsonOf(await line.lineAt(REPO)).crates.some((c: { issue: number }) => c.issue === 7));
   assert.deepEqual(jsonOf(await line.lineBrief(REPO, 7)), jsonOf(lineBrief(source, { issue: 7 })), "a closed issue's brief comes from the full file");
-  assert.deepEqual(jsonOf(await line.lineEvents(REPO, { issue: 7 })), jsonOf(lineEvents(source, { issue: 7 })));
-  assert.equal(reads.filter((f) => f === fullFile).length, 1, "the full file is parsed once for the brief and the events");
+  assert.deepEqual(jsonOf(await line.lineBrief(REPO, 8)), jsonOf(lineBrief(source, { issue: 8 })));
+  assert.equal(reads.filter((f) => f === fullFile).length, 1, "the full file is parsed once for every brief");
   // A write of the full file alone does not move the push identity.
   const id = line.identityOf(REPO);
   fs.writeFileSync(fullFile, fs.readFileSync(fullFile, "utf8"));
@@ -357,29 +353,6 @@ test("the live line reads only the hot file and keys the push on it; the full fi
   // A repository that leaves the settings drops both entries.
   line.forgetRepo(REPO);
   assert.equal(line.servedIdentity(REPO), undefined);
-});
-
-test("a replay frame from before the last day folds the full file and keeps the crate and shipment of a closed issue", async (t) => {
-  const { base, dir } = hotFixture(t);
-  const fullFile = path.join(dir, "line", "activity.json");
-  const hotFile = path.join(dir, "line", "hot.json");
-  const reads: string[] = [];
-  const real = pinned(async () => { throw new Error("no CLI call expected"); }, () => {}, base, NOW);
-  const line = createLineReader({ ...real, read: (f) => { reads.push(f); return real.read(f); } });
-  const source = readOnlyState(dir);
-  // Issue 7 closed on the first day, more than a day before NOW: the hot file has none of its rows.
-  const at = iso(min(80));
-  const frame = jsonOf(await line.lineAt(REPO, at));
-  assert.deepEqual(frame, jsonOf(lineAt(source, at)));
-  assert.deepEqual(frame.crates.find((c: { issue: number }) => c.issue === 7)?.station, "shipped");
-  assert.deepEqual(frame.shipItems.map((s: { pr: number }) => s.pr), [30]);
-  assert.deepEqual(reads.filter((f) => f === hotFile), [], "the frame does not parse the hot file");
-  assert.equal(reads.filter((f) => f === fullFile).length, 1);
-  assert.equal(line.servedIdentity(REPO), undefined, "a replay frame is not the live read the push compares with");
-  // A frame within the last day folds the hot file.
-  const recent = iso(NOW - DAY + 60_000);
-  assert.deepEqual(jsonOf(await line.lineAt(REPO, recent)).crates.map((c: { issue: number }) => c.issue), [8, 9, 11]);
-  assert.equal(reads.filter((f) => f === hotFile).length, 1);
 });
 
 // A watcher with a fake clock: the projection's identity is a variable.

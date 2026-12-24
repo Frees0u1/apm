@@ -1,8 +1,8 @@
 // The task brief (docs/design.md 10.11): one item's whole timeline from `apm.line.brief`, the pressed run selected, and the
 // selected run's delivery sources and Retry / Hand off / Cancel / Open conversation. Hand off is the only way a run waiting
 // for quota moves to another provider: the engine itself waits in place. A run with no issue (setup) has no item: the sheet
-// shows that run's own events. The Runs row, an Agents robot and an Agents crate open it (a `BriefTarget`); a run the runs
-// feed does not hold has no action. `readOnly` (replay) hides every action.
+// shows that run's own events. The Runs row, an Agents robot, an Agents crate and the Agents footer's Issue history open it
+// (a `BriefTarget`); a run the runs feed does not hold has no action.
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, type ToastApi } from "@getpaseo/plugin/client/ui";
 import { useEffect, useState } from "react";
@@ -42,7 +42,7 @@ function useKeyedRead<T>(key: string | null, read: () => Promise<T>): Shown<T> |
 const readKey = (t: BriefTarget) => (t.row ? `${t.row.run}:${t.row.state}` : `${t.issue}:${t.run}`);
 
 type Props = {
-  repo: string; target: BriefTarget | null; readOnly?: boolean; runtime: RuntimeEntry[] | null; me: string | null; a: Act; toast: ToastApi;
+  repo: string; target: BriefTarget | null; runtime: RuntimeEntry[] | null; me: string | null; a: Act; toast: ToastApi;
   openAgent?: (agentId: string) => void; onClose(): void;
 };
 
@@ -117,7 +117,7 @@ function SingleRun(p: Body) {
 function Selected(p: Body) {
   const r = p.t.row;
   if (!r) return null;
-  const act = briefActions(r, p.t.run, p.readOnly);
+  const act = briefActions(r, p.t.run);
   return (
     <>
       {r.userWaitSuspended ? <UserWaitSuspendedCallout r={r} now={p.now} /> : null}
@@ -126,7 +126,7 @@ function Selected(p: Body) {
       {act.handOff ? <HandOff {...p} r={r} /> : null}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
         <RunButtons key={readKey(p.t)} {...p} r={r} act={act} />
-        {p.readOnly || p.t.run !== r.run ? null : <RunWorkButtons repo={p.repo} issue={r.ref?.issue ?? null} state={r.state} runtime={p.runtime} a={p.a} toast={p.toast} onClose={p.onClose} />}
+        {p.t.run !== r.run ? null : <RunWorkButtons repo={p.repo} issue={r.ref?.issue ?? null} state={r.state} runtime={p.runtime} a={p.a} toast={p.toast} onClose={p.onClose} />}
       </View>
     </>
   );
