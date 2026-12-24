@@ -214,7 +214,7 @@ test("a continued turn's prompt has the short report contract in both layouts; a
     assert.ok(!continued.includes(schema), "a continued turn has no schema block");
     assert.match(continued, /Set "run": "run-c1", "role": "implementer", "issue": 12, "pr": 30; status is one of awaiting-approval/);
     assert.match(continued, /\.apm\/outbox\/run-c1\/report\.md/);
-    assert.match(continued, /workflow\/spec\/report\.schema\.json/);
+    assert.match(continued, /apm-flow report template --role implementer --status <status>/);
     assert.ok(first.length - continued.length > 5000, "the schema text is gone");
   }
   // build() without the flag (a first turn, a new or replacement session, a retried create) keeps the schema; the

@@ -526,7 +526,7 @@ test("a quota rejection while sending a reused continuation suspends and auto-re
     assert.ok(!text.includes(schema), "no full schema on a continued turn");
     assert.match(text, new RegExp(`Set "run": "${resumed.run}", "role": "implementer", "issue": 12, "pr": 55; status is one of awaiting-approval`));
     assert.ok(text.includes(`.apm/outbox/${resumed.run}/report.md`));
-    assert.match(text, /workflow\/spec\/report\.schema\.json/);
+    assert.match(text, /apm-flow report template --role implementer --status <status>/);
   }
 });
 
