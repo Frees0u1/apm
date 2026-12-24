@@ -15,6 +15,7 @@ import {
 } from "../shared/panel.ts";
 
 import { engineChips, parseProviderReason } from "../shared/engine-chips.ts";
+import { HEARTBEAT_MS } from "../shared/heartbeat.ts";
 
 const NOW = Date.parse("2026-12-06T10:00:00Z");
 const iso = (msAgo: number) => new Date(NOW - msAgo).toISOString();
@@ -1193,7 +1194,8 @@ test("watchSidebar: reads only the sidebar part, never the whole live panel, pus
   await apm.watchSidebar(["acme/widgets"], DAY, (e) => void pushed.push(e), ctl.signal);
   assert.deepEqual(f.calls.map((c) => c.args.join(" ")), ["engine panel --live --part status --json", "engine panel --live --part sidebar --json"], "each reads only its own part");
   assert.equal(pushed.length, 1);
-  f.timers[f.timers.length - 1]();
+  // The sidebar's read timer: the last timer is its heartbeat, armed after it.
+  f.timers[f.timers.length - 2]();
   await new Promise((res) => setTimeout(res, 10));
   assert.equal(pushed.length, 1, "an unchanged summary is not pushed again");
   f.outputs["engine panel --live --json"] = panel({ live: true, decisions: [decision("d-9")] });
@@ -1707,12 +1709,13 @@ test("apm server: a repository the engine host serves waits FALLBACK_MS between 
   const ctl = new AbortController();
   await apm.watch("acme/widgets", "status", () => {}, ctl.signal);
   await apm.watch("acme/empty", "status", () => {}, ctl.signal);
-  assert.deepEqual(delays, [FALLBACK_MS, PUSH_MS]);
+  // Each read timer is followed by the subscription's heartbeat timer (HEARTBEAT_MS, the same with or without a host).
+  assert.deepEqual(delays, [FALLBACK_MS, HEARTBEAT_MS, PUSH_MS, HEARTBEAT_MS]);
   // The sidebar uses the slow timer only when every repository it watches has a host.
   delays.length = 0;
   await apm.watchSidebar(["acme/widgets"], NOW - 3600_000, () => {}, ctl.signal);
   await apm.watchSidebar(["acme/widgets", "acme/empty"], NOW - 3600_000, () => {}, ctl.signal);
-  assert.deepEqual(delays, [FALLBACK_MS, PUSH_MS]);
+  assert.deepEqual(delays, [FALLBACK_MS, HEARTBEAT_MS, PUSH_MS, HEARTBEAT_MS]);
   // changed(repo) still pushes at once, with no timer fired.
   const events: unknown[] = [];
   await apm.watch("acme/widgets", "status", (e) => void events.push(e), ctl.signal);

@@ -12,6 +12,7 @@ import { LIVE_RUN_STATES } from "../shared/cards.ts";
 import { ignore } from "../shared/ignore.mjs";
 import { firstLine as textFirstLine } from "../shared/helpers.mjs";
 import type { LineChanged, SidebarSummary } from "../shared/contracts.ts";
+import { HEARTBEAT_MS, heartbeatEvent, type HeartbeatEvent } from "../shared/heartbeat.ts";
 import type { createLineReader } from "./line.ts";
 import { parseCliJson, type ReadArgs, type WorkerOp } from "./apm-worker.ts";
 import { lineAtSchema, lineBriefSchema, lineEventsSchema } from "../shared/agents-line.ts";
@@ -136,13 +137,34 @@ export function sidebarOf(items: { repo: string; read: Read; host: HostState | n
 // The rich sidebar's subscription handler. Paseo closes a subscription when the promise its handler returned settles, so
 // this one stays pending until the subscriber leaves. A failure rejects it: the client then hears the error.
 export function sidebarHandler(repos: () => Promise<string[]>, watch: ReturnType<typeof createApm>["watchSidebar"]) {
-  return async ({ dayStart }: { dayStart: number }, { push, signal }: { push(event: SidebarSummary): Promise<void>; signal: AbortSignal }): Promise<void> => {
+  return async ({ dayStart }: { dayStart: number }, { push, signal }: { push(event: SidebarSummary | HeartbeatEvent): Promise<void>; signal: AbortSignal }): Promise<void> => {
     const list = await repos();
     // An aborted signal fires no more event: a watch started now would never be cleaned up.
     if (signal.aborted) return;
     await watch(list, dayStart, push, signal);
     if (!signal.aborted) await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
   };
+}
+
+// The liveness signal of an open subscription (docs/board.md "Subscription heartbeat"): one `heartbeatEvent()` every
+// HEARTBEAT_MS, also when the data did not change, until the signal aborts. The client then can tell a quiet feed from a
+// dead one. A heartbeat is no data event: it never touches a feed's dedupe key. Start it only after the feed opened.
+export function heartbeat(push: (event: HeartbeatEvent) => Promise<void> | void, signal: AbortSignal, setTimer: ApmDeps["setTimer"], clearTimer: ApmDeps["clearTimer"]): void {
+  if (signal.aborted) return;
+  let timer: unknown = null;
+  const arm = () => {
+    timer = setTimer(() => {
+      timer = null;
+      if (signal.aborted) return;
+      void Promise.resolve(push(heartbeatEvent())).catch((e) => ignore("the subscriber is gone; the abort ends the heartbeat", e));
+      if (!signal.aborted) arm();
+    }, HEARTBEAT_MS);
+  };
+  signal.addEventListener("abort", () => {
+    if (timer !== null) clearTimer(timer);
+    timer = null;
+  }, { once: true });
+  arm();
 }
 
 type SubscribeLoopOpts = {
@@ -312,6 +334,7 @@ export function createApm(deps: ApmDeps) {
   };
 
   // A subscription: pushes the part now, every PUSH_MS (FALLBACK_MS when the engine host serves the repository), and right after a write to the repository, until aborted.
+  // Every subscription here also sends a heartbeat every HEARTBEAT_MS once it is open (`heartbeat`).
   async function watch(repo: string, part: Part, push: (event: unknown) => Promise<void> | void, signal: AbortSignal) {
     await deps.checkRepo(repo);
     if (signal.aborted) return;
@@ -344,6 +367,7 @@ export function createApm(deps: ApmDeps) {
       setTimer: deps.setTimer,
       clearTimer: deps.clearTimer,
     });
+    heartbeat(push, signal, deps.setTimer, deps.clearTimer);
   }
 
   // The line's subscription (`apm.line.changed`): one event each time the projection file changes, checked when a tick ends
@@ -351,7 +375,7 @@ export function createApm(deps: ApmDeps) {
   // open, unless the last read served an older projection than the file holds: the tab reads once on its own. The event
   // says the line moved; the tab reads it with `apm.line.*`.
   const lineListeners = new Map<string, Set<() => void>>();
-  async function watchLine(repo: string, push: (event: LineChanged) => Promise<void> | void, signal: AbortSignal) {
+  async function watchLine(repo: string, push: (event: LineChanged | HeartbeatEvent) => Promise<void> | void, signal: AbortSignal) {
     await deps.checkRepo(repo);
     if (signal.aborted) return;
     let last = deps.line.identityOf(repo);
@@ -378,11 +402,12 @@ export function createApm(deps: ApmDeps) {
       setTimer: deps.setTimer,
       clearTimer: deps.clearTimer,
     });
+    heartbeat(push, signal, deps.setTimer, deps.clearTimer);
   }
 
   // The rich sidebar's subscription: the summary of the given repositories, now, every PUSH_MS and right after a write to
   // any of them. It reads through the shared panel cache and pushes only a changed summary.
-  async function watchSidebar(repos: string[], dayStart: number, push: (event: SidebarSummary) => Promise<void> | void, signal: AbortSignal) {
+  async function watchSidebar(repos: string[], dayStart: number, push: (event: SidebarSummary | HeartbeatEvent) => Promise<void> | void, signal: AbortSignal) {
     if (signal.aborted) return;
     let last = "";
     const emit = async (items: { repo: string; read: Read; host: HostState | null }[]) => {
@@ -414,6 +439,7 @@ export function createApm(deps: ApmDeps) {
       setTimer: deps.setTimer,
       clearTimer: deps.clearTimer,
     });
+    heartbeat(push, signal, deps.setTimer, deps.clearTimer);
   }
 
   // A write: the repository is selected, the checkout exists, and the CLI runs with the maintainer's login.
