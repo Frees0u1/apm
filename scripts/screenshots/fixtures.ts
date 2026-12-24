@@ -306,6 +306,15 @@ const inboxAll = inboxSchema.parse(scenario === "quiet" || scenario.startsWith("
       body: "The Stats tab lists each day but never adds them up.\n\nSteps\n1. Open Stats.\n2. Read the last column.\n\nExpected: a weekly total row. Seen: no total. The total is easy to compute from the same runs the tab already reads, so no new data is needed. Please add one row under the table and cover it with a test.",
       file: ".apm/tmp/draft.json", noEdit: null,
     },
+  }, {
+    // A held `apm-flow request file` whose draft the engine could not read: the card shows the error and the raw command.
+    run: "r4", request: "q-file-error", role: "verifier", provider: "claude", model: "claude-sonnet",
+    ref: { issue: 713, pr: 714 }, agentId: "a5", subject: "apm-flow request file --title 'Fix parser' --body 'Use `npm test`, not $x' --type Bug --state Triage", rule: "rule:intake-file", pattern: null, at: ago(1 * minute),
+    held: "intake-file",
+    draft: {
+      repo: REPO, error: "the command uses a shell expansion, so the draft is what the shell makes of it when the command runs",
+      file: null, noEdit: "the command has no --file, so there is no draft file to edit",
+    },
   }],
   error: null,
   decisions: [{
