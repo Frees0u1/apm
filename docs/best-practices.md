@@ -1,3 +1,7 @@
+<p align="center">
+  <strong>English</strong> | <a href="best-practices.zh-CN.md">简体中文</a>
+</p>
+
 # Best practices for repositories that use the APM kit
 
 This page lists changes that you can make to your repository. The changes help APM agents in three ways: fewer merge conflicts, fewer failed handovers and lower token cost. Each practice gives its reason, its evidence and a check that you can run.
