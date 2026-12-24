@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { CLI_COMMANDS, lintAll, TOTAL_LINES_LIMIT } from "../workflow/lib/lint.mjs";
+import { CLI_COMMANDS, lintAll, lintText, TOTAL_LINES_LIMIT } from "../workflow/lib/lint.mjs";
 import * as skills from "../workflow/lib/skills.mjs";
 
 const body = (name, lines) => `---\nname: ${name}\ndescription: Does a thing when asked.\n---\n${"a line\n".repeat(lines)}`;
@@ -29,4 +29,25 @@ test("skills line ratchet: a total over the pinned limit fails lint, at the limi
 test("skills line ratchet: the shipped skills and agents sit within the pin", () => {
   assert.deepEqual(lintAll(skills.SKILLS_SRC, skills.AGENTS_SRC, CLI_COMMANDS), []);
   assert.ok(TOTAL_LINES_LIMIT > 0);
+});
+
+test("skill references: linted for links and commands, with no frontmatter check, no line limit and no share of the pin", () => {
+  const { skillsDir, agentsDir } = fixture();
+  const refs = path.join(skillsDir, "one", "references");
+  fs.mkdirSync(refs);
+  fs.writeFileSync(path.join(refs, "r.md"), `# Ref\n${"a line\n".repeat(600)}See [gone](missing.md) and \`apm-flow nope\`.\n`);
+  const problems = lintAll(skillsDir, agentsDir, CLI_COMMANDS);
+  assert.ok(problems.some((p) => /references\/r\.md: broken link: missing\.md/.test(p)), problems.join("\n"));
+  assert.ok(problems.some((p) => /references\/r\.md: mentions unknown command: apm-flow nope/.test(p)));
+  assert.ok(!problems.some((p) => /frontmatter|lines; keep it under|total/.test(p)));
+  fs.writeFileSync(path.join(refs, "r.md"), "# Ref\n");
+  assert.deepEqual(lintAll(skillsDir, agentsDir, CLI_COMMANDS, 30), []);
+});
+
+test("skill references: a reference of apm-work-issue may not set Blocked", () => {
+  const opts = { kind: "reference", dirName: "apm-work-issue", commands: CLI_COMMANDS };
+  assert.deepEqual(lintText("Run `apm-flow issue-state 5 Working`.\n", opts), []);
+  const problems = lintText("Run `apm-flow issue-state 5 Blocked`.\n", opts);
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /sets Blocked itself/);
 });
