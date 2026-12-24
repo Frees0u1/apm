@@ -66,6 +66,11 @@ export type ShipItem = z.infer<typeof shipItemSchema>;
 export const crateIdleSchema = z.object({ status: z.string(), reason: z.string().nullable(), tone: toneSchema });
 export type CrateIdle = z.infer<typeof crateIdleSchema>;
 
+// A crate's place in the live merge queue, joined by the client (client/agents-plates.ts `liveLine`); the engine never writes
+// it, so old payloads parse. `position`: the queue place (null when the entry has none); `first`: the first entry of the queue
+// (merging now, or next to merge); `merging`: the entry merges or syncs now.
+const crateQueueSchema = z.object({ position: z.number().nullable(), first: z.boolean(), merging: z.boolean() });
+
 // One item on the line. `prs` oldest first; `since` is when it reached its station (epoch ms); `trail` its stamps, oldest
 // first; `waitsOnYou` marks a crate held for the maintainer; `paused`, its run waits for quota.
 export const crateSchema = z.object({
@@ -73,7 +78,7 @@ export const crateSchema = z.object({
   agents: z.array(cardAgentSchema), since: z.number(), trail: z.array(stampSchema), waitsOnYou: z.boolean().optional(), paused: z.boolean().optional(),
   idle: crateIdleSchema.optional(),
   approval: approvalSchema.optional(), rework: reworkSchema.optional(),
-  reviewSkip: reviewSkipSchema.optional(), merge: mergeStateSchema.optional(),
+  reviewSkip: reviewSkipSchema.optional(), merge: mergeStateSchema.optional(), queue: crateQueueSchema.optional(),
 });
 export type Crate = z.infer<typeof crateSchema>;
 

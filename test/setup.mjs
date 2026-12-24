@@ -18,7 +18,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { makeRunDir, REPO_PATTERN, repoBase, SYSTEM_PATTERN, sweepRunDirs } from "../scripts/test-tmp.mjs";
+import { compileCacheDir, makeRunDir, REPO_PATTERN, repoBase, SYSTEM_PATTERN, sweepRunDirs } from "../scripts/test-tmp.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 // Engine state must never land in the repository root (an empty state folder once made a test write there). Note which of
@@ -33,6 +33,13 @@ process.on("exit", () => {
   console.error(`test guard: the run left engine state in the repository root: ${leaked.join(", ")} (a test wrote to the working folder; #1124)`);
   process.exitCode = 1;
 });
+// A compile cache that stays between runs, for the processes this file starts (mostly `node bin/apm-flow.mjs`). It comes
+// from the real system temporary folder, before TMPDIR changes below. The wrapper sets it for the file processes too.
+// No usable folder: no cache. A value that is already set wins.
+if (!process.env.NODE_COMPILE_CACHE) {
+  const cache = compileCacheDir();
+  if (cache) process.env.NODE_COMPILE_CACHE = cache;
+}
 if (!process.env.APM_TEST_TMP) {
   // A direct `node --test` run (no wrapper): first remove the folders of dead runs, then make one with an owner record.
   // The system temporary folder first: a full run makes about 350 000 file events, and inside the repository each one

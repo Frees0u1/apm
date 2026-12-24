@@ -51,7 +51,7 @@ const scenarios = list(args.scenarios, "");
 // The agents view is the Agents tab container (agents-harness.tsx) on fake RPCs, one picture per --states entry (default
 // all), named agents-<state>-<size>.png (the line has one theme of its own). It is a page of its own; the board's other
 // views show the tab in their tab bar.
-const AGENT_STATES = ["live", "engine", "warnings", "backoff", "crowded", "many", "empty", "loading", "error", "stale", "history", "history-invalid", "lite"];
+const AGENT_STATES = ["live", "engine", "warnings", "backoff", "crowded", "many", "empty", "loading", "error", "stale", "history", "history-invalid", "lite", "planned", "planned-shut"];
 // With --ref the states are checked against the ref's own AGENT_STATES once its tree is extracted (see below).
 let agentStates = views.includes("agents") ? list(args.states, AGENT_STATES.join(",")) : [];
 const boardViews = views.filter((v) => v !== "agents" && v !== "sidebar");

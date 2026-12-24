@@ -13,7 +13,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { ignore } from "../shared/ignore.mjs";
 import { withFileLock } from "../workflow/lib/mutex.mjs";
-import { isAlive, makeRunDir, recordRunChild, REPO_PATTERN, repoBase, SYSTEM_PATTERN, sweepRunDirs } from "./test-tmp.mjs";
+import { compileCacheDir, isAlive, makeRunDir, recordRunChild, REPO_PATTERN, repoBase, SYSTEM_PATTERN, sweepRunDirs } from "./test-tmp.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const sweepBases = (env) => [
@@ -227,6 +227,12 @@ async function main(argv, env = process.env) {
     } catch (e) {
       process.stderr.write(`test-slot: no run folder (${e.message}); the tests make their own\n`);
     }
+
+  // The compile cache must be set before the runner and the file processes start: test/setup.mjs is too late for them.
+  if (!env.NODE_COMPILE_CACHE) {
+    const cache = compileCacheDir();
+    if (cache) childEnv.NODE_COMPILE_CACHE = cache;
+  }
 
   child = spawn(command[0], command.slice(1), { stdio: "inherit", env: childEnv });
   if (runDir && child.pid)

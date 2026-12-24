@@ -19,6 +19,9 @@ test("agents mode: Lite opens no line read and Full flow opens no runs history r
     assert.ok(!lite.includes(line), `lite does not read ${line}`);
   }
   assert.ok(!full.includes("apm.line.events"), "full flow is live only: no replay read");
+  // The planned lanes follow the Tasks dispatch order, read from the issues query Tasks shares; Lite has no lanes.
+  assert.ok(full.includes("apm.issues"), "full flow reads the issues for the dispatch order");
+  assert.ok(!lite.includes("apm.issues"), "lite does not read the issues");
   for (const page of ["apm.runs.page", "apm.attention.page", "apm.run.get"]) {
     assert.ok(lite.includes(page), `lite reads ${page}`);
     assert.ok(!full.includes(page), `full flow does not read ${page}`);
