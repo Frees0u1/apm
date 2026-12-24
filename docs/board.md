@@ -329,6 +329,8 @@ The line is live only. It has no replay, no range and no event log. The **Issue 
 - A value that is not a positive whole number shows `Enter a positive issue number.` below the field. The footer then reads nothing.
 - An issue with no recorded activity opens a brief that shows `No history yet`.
 
+The task brief is one timeline of the issue, with the time of each step on one line. Each title is in words, for example **Implementer opened PR 1816**, **Reviewer: 1 finding** or **Verifier failed PR 1816**. A fix run says what it fixes, for example **Implementer fixed the conflict**. A review of an older head says **Older head** and the commit. A step of the engine has a cog icon, and its title gives the reason (a conflict that sent the PR back shows once, with the count, for example **×2**). Every step has an icon, and no step shows an empty circle. A wait is one short line. **Waited 31m for an implementer slot: #1678, #1697, #1730 +3** shows a wait for a free slot and the first items that held the slots. **Permission · 22m · you allowed once** shows a permission wait. The full command is in the accessible label, not on the line.
+
 The tab has one factory color set (`FACTORY` in `client/agents-line.ts`) in the light and the dark host theme. Text and tones keep a contrast that a test checks. `npm run screenshots -- --frames agents` records the Issue history footer as it opens a task brief, as numbered frames.
 
 The pictures for the live, empty and error states are `design/agents-live-wide.png`, `design/agents-empty-wide.png` and `design/agents-error-wide.png`, each also in `-phone`. `npm run screenshots -- --views agents` makes them.

@@ -24,7 +24,7 @@ import { RunWorkButtons } from "./WorkClose";
 
 type Shown<T> = { key: string; data?: T; error?: string };
 const FAILED_STATES = ["lost", "no_report", "failed"];
-const TIME_W = 52; // the time column; a wait's dashed segment lines up with the text after it, so the lane mark's column is not counted
+const TIME_W = 68; // the time column; a wait's dashed segment lines up with the text after it, so the lane mark's column is not counted
 
 // A read that belongs to one key (a run in one state, or an item and the run it selects): a change of it shows the loading
 // block again, and the read runs again.
@@ -80,7 +80,7 @@ function BriefTimeline(p: Body & { issue: number }) {
   if (shown?.error) return <InlineError text={`Couldn't read the brief: ${shown.error}`} />;
   if (!shown?.data) return <Skeleton h={120} />;
   const brief = shown.data;
-  const { rows } = briefView(brief, p.t.run, p.now);
+  const { rows } = briefView(brief, p.t.run, p.now, p.me);
   return (
     <>
       {brief.truncated ? <Note text="Earlier history is cut off" /> : null}
@@ -144,21 +144,17 @@ function Timeline({ rows }: { rows: BriefRow[] }) {
     <View style={{ gap: space[2] }}>
       {rows.map((row, i) => {
         if (row.kind === "round") return <Text key={`r${i}`} style={{ marginTop: space[2], fontSize: type.meta.fontSize, fontWeight: "600", color: c.foregroundMuted }}>{`↩ Round ${row.round}`}</Text>;
-        if (row.kind === "gap") return <Dashed key={`g${i}`} text={row.text} />;
-        const color = row.badge?.color ?? c.foregroundMuted;
+        if (row.kind === "gap") return <Dashed key={`g${i}`} text={row.text} label={row.label} />;
         return (
-          <View key={row.key} accessible accessibilityLabel={`${row.time} ${row.title}`} style={{ flexDirection: "row", gap: space[3], opacity: row.selected || row.run === null ? 1 : 0.85 }}>
-            <View style={{ width: TIME_W }}>
-              <Text style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{row.time}</Text>
-              {row.since ? <Text style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{`+${row.since}`}</Text> : null}
-            </View>
-            <View style={{ width: 20, height: 20, borderRadius: radius.pill, backgroundColor: color, alignItems: "center", justifyContent: "center", borderWidth: row.selected ? 2 : 0, borderColor: c.foreground }}>
-              {row.badge?.icon ? <Icon name={row.badge.icon} size={11} color="#fff" /> : null}
+          <View key={row.key} accessible accessibilityLabel={row.label} style={{ flexDirection: "row", gap: space[3], opacity: row.selected || row.run === null ? 1 : 0.85 }}>
+            <Text style={{ width: TIME_W, fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{row.time}</Text>
+            <View style={{ width: 20, height: 20, borderRadius: radius.pill, backgroundColor: row.badge.color, alignItems: "center", justifyContent: "center", borderWidth: row.selected ? 2 : 0, borderColor: c.foreground }}>
+              <Icon name={row.badge.icon} size={11} color="#fff" />
             </View>
             <View style={{ flex: 1, gap: optical }}>
               <Text selectable style={{ fontSize: type.body.fontSize, fontWeight: row.selected ? "600" : "400", color: row.fail ? c.statusDanger : c.foreground }}>{`${row.fail ? "✕ " : ""}${row.title}`}</Text>
               {row.detail ? <Text selectable style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{row.detail}</Text> : null}
-              {row.waits.map((w, j) => <Dashed key={j} text={w.text} />)}
+              {row.waits.map((w, j) => <Dashed key={j} text={w.text} label={w.label} />)}
             </View>
           </View>
         );
@@ -167,11 +163,11 @@ function Timeline({ rows }: { rows: BriefRow[] }) {
   );
 }
 
-// A wait: a dashed segment with its length.
-function Dashed({ text }: { text: string }) {
+// A wait: a dashed segment with its length, one short line. `label` is the full text for a screen reader (a permission's whole command).
+function Dashed({ text, label }: { text: string; label?: string }) {
   const { c } = useUi();
   return (
-    <View style={{ marginLeft: TIME_W + space[3], borderLeftWidth: 2, borderStyle: "dashed", borderColor: c.border, paddingLeft: space[2] }}>
+    <View accessible accessibilityLabel={label ?? text} style={{ marginLeft: TIME_W + space[3], borderLeftWidth: 2, borderStyle: "dashed", borderColor: c.border, paddingLeft: space[2] }}>
       <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{text}</Text>
     </View>
   );
