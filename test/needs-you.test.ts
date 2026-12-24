@@ -84,7 +84,7 @@ test("actedPrs names the PRs of one repository with a live PR act; a refusal or 
   const pr = { repo: "O/R", number: 7, column: "review", draft: false, headSha: "aaa" };
   a.prAct(pr as never, { kind: "approve", headSha: "aaa" }, 1000);
   a.prAct({ ...pr, repo: "o/other", number: 8 } as never, { kind: "approve", headSha: "aaa" }, 1000);
-  assert.deepEqual([...a.actedPrs("o/r", 2000)], [7]);
+  assert.deepEqual([...a.actedPrs("o/r", 2000)], [[7, "approve"]], "each PR with the kind of its newest act");
   assert.deepEqual([...a.actedPrs("o/r", 1000 + APPLIED_TTL_MS)], [], "an expired act no longer counts");
   a.settlePrs({ prs: [{ ...pr, column: "merge" } as never], repos: ["O/R"] }, 2000);
   assert.deepEqual([...a.actedPrs("o/r", 2000)], [], "the server shows the merge column");

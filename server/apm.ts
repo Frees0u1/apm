@@ -17,7 +17,7 @@ import type { createLineReader } from "./line.ts";
 import { parseCliJson, type ReadArgs, type WorkerOp } from "./apm-worker.ts";
 import { forYouOf, type ForYouRecords } from "./for-you.ts";
 import { lineAtSchema, lineBriefSchema } from "../shared/agents-line.ts";
-import { attentionPageSchema, changeErrors, configViewSchema, handbackCheckSchema, inboxItems, liveInboxSchema, liveRunsSchema, liveRuntimeSchema, liveSidebarSchema, liveStatusSchema, mergeQueueSchema, notifyLogSchema, panelSupervisorMode, parseNonBlockingWait, RUNS_PAGE, runsPageSchema, type ConfigView, type EngineStatus, type AskDraft, type ForYou, type ForYouFeed, type HostState, type Inbox, type IntakeDraftEdit, type LiveSidebar, type Panel } from "../shared/panel.ts";
+import { attentionPageSchema, changeErrors, configViewSchema, handbackCheckSchema, inboxItems, liveInboxSchema, liveRunsSchema, liveRuntimeSchema, liveSidebarSchema, liveStatusSchema, notifyLogSchema, panelSupervisorMode, parseNonBlockingWait, RUNS_PAGE, runsPageSchema, type ConfigView, type EngineStatus, type AskDraft, type ForYou, type ForYouFeed, type HostState, type Inbox, type IntakeDraftEdit, type LiveSidebar, type Panel } from "../shared/panel.ts";
 
 export type ApmDeps = {
   // The repository's checkout on this host, or null.
@@ -613,9 +613,6 @@ export function createApm(deps: ApmDeps) {
     runsPage: async (repo: string, before?: string) => runsPageSchema.parse(await pollRead(repo, "runs", { all: true, since: "24h", ...(before ? { before } : {}), limit: RUNS_PAGE })),
     // The attention rows of the live run set, newest first (`engine runs --rows --attention`): no history read.
     attentionPage: async (repo: string, before?: string, limit?: number) => attentionPageSchema.parse(await pollRead(repo, "runs", { attention: true, ...(before ? { before } : {}), limit: limit ?? RUNS_PAGE })),
-    // The Merge Queue alone, from the local record (`engine merge-queue --json`): it never waits for the full panel read. JSON
-    // `null` is no record; a failed CLI run or a body that does not parse rejects, so the section shows an error and Retry.
-    mergeQueue: async (repo: string) => ({ mergeQueue: mergeQueueSchema.nullable().parse(await pollRead(repo, "merge-queue")) }),
     watchLine,
     lineTicked: (repo: string) => { for (const fn of lineListeners.get(repo) ?? []) fn(); },
     lineAt: async (repo: string) => { await deps.checkRepo(repo); return lineAtSchema.parse(await deps.line.lineAt(repo)); },

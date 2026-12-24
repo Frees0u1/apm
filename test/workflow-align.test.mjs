@@ -231,6 +231,18 @@ test("planner and verifier rules: repository rules override plan non-goals acros
   assert.match(read("docs/workflow.md"), /unless a maintainer comment explicitly waived it/, "docs/workflow.md mirrors maintainer waiver exception");
 });
 
+test("empty commands.test: the skill and the verifier use one skip line and judge the default branch's value", () => {
+  const repoRoot = path.dirname(KIT_ROOT);
+  const read = (rel) => fs.readFileSync(path.join(repoRoot, rel), "utf8");
+  const line = "`Full test: not configured (commands.test is empty), skipped with a warning`";
+  for (const rel of ["skills/apm-work-issue/SKILL.md", "agents/apm-verifier.md", "workflow/spec/config.md", "workflow/spec/permissions.md"]) assert.ok(read(rel).includes(line), `${rel} names the skip line`);
+  // A PR's own config must not switch off its own full test: the verifier reads the base copy and blocks the change.
+  const verifier = read("agents/apm-verifier.md");
+  assert.ok(verifier.includes("`git show origin/<default branch>:.github/apm.example.yml`. Never use the PR's own copy."), "verifier reads commands.test from the default branch");
+  assert.match(verifier, /A diff can empty or change `commands\.test` without a maintainer request\. Mark that diff as blocking/, "verifier blocks an unrequested change to commands.test");
+  assert.match(read("skills/apm-work-issue/SKILL.md"), /The skip applies only when `commands\.test` is empty on the default branch\./, "implementer judges the default branch's value");
+});
+
 test("verifier reads individual config fields and checks recorded merge evidence", () => {
   const instructions = fs.readFileSync(path.join(KIT_ROOT, "..", "agents", "apm-verifier.md"), "utf8");
   for (const field of ["maintainers", "verifierMemory", "docSkills"]) {

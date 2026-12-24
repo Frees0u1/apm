@@ -1,0 +1,62 @@
+// For you › In flight as the client shows it (docs/design.md 2.3). The server orders and stages the rows
+// (shared/for-you.mjs); these helpers decide no group. They only lay the user's own just-sent acts over the rows.
+import { IN_FLIGHT_STAGES } from "../shared/for-you.mjs";
+import { MERGE_ATTEMPTS, type InFlightMerge, type InFlightRow } from "../shared/panel.ts";
+import type { PrActKind } from "./applied.ts";
+import { prKey, type NeedsYouModel } from "./needs-you.ts";
+
+export type InFlightStage = InFlightRow["stage"];
+export type InFlightItem = { repo: string; row: InFlightRow };
+// A PR card that Needs you left out because the user just acted on it (client/RepoEngines.tsx), with the act's kind.
+export type InFlightActed = { pr: number; title: string | null; issues: number[]; updatedAt: string | null; act: PrActKind };
+
+// The stage a PR act puts a PR in until the server places it: an approval waits for the engine, an accepted design
+// is worked on, and a revise request goes back to its agent.
+const ACT_STAGE: Record<PrActKind, InFlightStage> = { approve: "approved", own: "approved", accept: "coding", revise: "changes-requested" };
+const rank = (s: InFlightStage) => (IN_FLIGHT_STAGES as readonly string[]).indexOf(s);
+
+// The rows of every source, in the server order. A row whose PR Needs you shows is left out, so no PR shows two times.
+// A PR card the user just acted on leaves Needs you at once (`acted`), before the next push places the PR. Until then
+// it shows here, at the place of its act's stage, so it never shows in neither group. The stand-in comes from the dropped
+// card itself, not from the PR list, so it holds also while the list read fails.
+export function inFlightShown(
+  sources: readonly { repo: string; inFlight: readonly InFlightRow[] | null; acted?: readonly InFlightActed[] }[],
+  needs: ReadonlySet<string>,
+): InFlightItem[] {
+  const out: InFlightItem[] = sources.flatMap((s) => (s.inFlight ?? []).filter((r) => !needs.has(prKey(s.repo, r.pr))).map((row) => ({ repo: s.repo, row })));
+  const shown = new Set(out.map((x) => prKey(x.repo, x.row.pr)));
+  for (const s of sources) {
+    for (const a of s.acted ?? []) {
+      const key = prKey(s.repo, a.pr);
+      if (shown.has(key) || needs.has(key)) continue;
+      shown.add(key);
+      const stage = ACT_STAGE[a.act];
+      const row: InFlightRow = { pr: a.pr, title: a.title, stage, reason: "", position: 0, merge: null, issues: a.issues, updatedAt: a.updatedAt };
+      const at = out.findIndex((x) => rank(x.row.stage) > rank(stage));
+      out.splice(at < 0 ? out.length : at, 0, { repo: s.repo, row });
+    }
+  }
+  return out;
+}
+
+// The PR cards of a Needs you model that a live PR act leaves out, as In flight stand-ins: the same cards `dropNeeds`
+// drops in client/RepoEngines.tsx, so every card that leaves Needs you this way has a stand-in.
+export function actedCards(model: NeedsYouModel | null, acted: ReadonlyMap<number, PrActKind>): InFlightActed[] {
+  return (model?.items ?? []).flatMap((it) => {
+    const act = it.kind === "pr" ? acted.get(it.pr) : undefined;
+    return it.kind === "pr" && act ? [{ pr: it.pr, title: it.title, issues: it.issues, updatedAt: it.updatedAt, act }] : [];
+  });
+}
+
+// The merge facts of a merge-queue row, as short parts of one line: the engine's step (or when a back-off retries),
+// the reason of a hold or a back-off, the attempt count, and the queue's pause. A part that repeats another is left out.
+export function inFlightFacts(stage: InFlightStage, merge: InFlightMerge | null, now: number): string[] {
+  if (!merge) return [];
+  const out: string[] = [];
+  if (merge.step) out.push(`${merge.step.n}/${merge.step.of} ${merge.step.doing}`);
+  else if (stage === "backing-off" && merge.until) out.push(`retry in ${Math.max(1, Math.ceil((Date.parse(merge.until) - now) / 60_000))} m`);
+  if ((stage === "held" || stage === "backing-off") && merge.why) out.push(merge.why);
+  if (merge.attempts) out.push(`attempt ${merge.attempts} of ${MERGE_ATTEMPTS}`);
+  if (merge.paused && !out.includes(merge.paused)) out.push(`paused: ${merge.paused}`);
+  return out;
+}
