@@ -227,7 +227,8 @@ test("cli: permissions policy prints a role's compiled policy; merge-lock is gon
   spawnSync("git", ["init", "-q"], { cwd: repo });
   fs.mkdirSync(path.join(repo, ".github"));
   const template = fs.readFileSync(path.join(ROOT, "workflow", "templates", "apm.example.yml"), "utf8");
-  fs.writeFileSync(path.join(repo, ".github", "apm.example.yml"), template.replace("[octocat]", "[alice]"));
+  // The template sets no test command, so the fixture sets one to see where the test rule goes.
+  fs.writeFileSync(path.join(repo, ".github", "apm.example.yml"), template.replace("[octocat]", "[alice]").replace('  test: ""', "  test: npm test"));
   useLocalProfile(repo, { text: "permissions:\n  policies:\n    review: [read, gh-read, test]\n" });
   const cli = (...args) => spawnSync(process.execPath, [path.join(ROOT, "bin", "apm-flow.mjs"), ...args], { cwd: repo, encoding: "utf8" });
   const one = cli("permissions", "policy", "verifier", "--provider", "codebuddy", "--json");

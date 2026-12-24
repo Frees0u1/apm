@@ -173,7 +173,6 @@ export async function openSession(t: Target): Promise<Session> {
     boardPrPreview: async () => { await need<(repo: string) => Promise<unknown>>(board, "prPreview", "server/board.ts")(t.repo); },
     boardIssuePreview: async () => { await need<(repo: string) => Promise<unknown>>(board, "issuePreview", "server/board.ts")(t.repo); },
     boardIssues: async () => { await need<(repo?: string) => Promise<unknown>>(board, "listIssues", "server/board.ts")(t.repo); },
-    mergeQueueGet: async () => { await aw("mergeQueue")(t.repo); },
     attentionPage: async () => { await aw("attentionPage")(t.repo); },
     runsPage: async () => { await aw("runsPage")(t.repo); },
     lineAt: async () => { await aw("lineAt")(t.repo); },

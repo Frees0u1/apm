@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { age, approvalConfirmation, approvalTransitionStatus, enterChoice, errorText, firstLine, isMergeQueued, matchesRepo, neededPreview, reviewSections, reviewsWhileVerifying, stageOf } from "../client/format.ts";
+import { age, approvalConfirmation, enterChoice, errorText, firstLine, matchesRepo, neededPreview, reviewsWhileVerifying, stageOf } from "../client/format.ts";
 import { bodyExcerpt } from "../server/logic.ts";
 import { inboxSchema, runsFeedSchema } from "../shared/panel.ts";
 
@@ -147,12 +147,6 @@ test("approvalConfirmation: passing verdict, verdicts disabled, and draft design
   });
 });
 
-test("Reviews keeps passed and failed PR rows", () => {
-  const passed = { repo: "o/r", number: 1, column: "review" as const, draft: false, verdict: "pass" as const, mine: false };
-  const failed = { ...passed, number: 2, column: "revise" as const, verdict: "fail" as const };
-  assert.deepEqual(reviewSections([passed, failed]).map((s) => s.items), [[passed], [failed]]);
-});
-
 test("Reviews places routine verification in Working and keeps completed verdicts and manual reviews in place", () => {
   const pr = (number: number) => ({ repo: "O/R", number, column: "review" as const, draft: false, verdict: "none" as const, manual: false });
   const pending = { pr: 1, issue: null, title: null, since: null };
@@ -166,24 +160,11 @@ test("Reviews places routine verification in Working and keeps completed verdict
   const manual = { ...pr(5), manual: true };
   const noVerdictsRepo = { ...pr(6), verdict: null };
   const prs = [pr(1), pr(2), pr(3), passed, manual, noVerdictsRepo];
-  const sections = reviewSections(reviewsWhileVerifying(prs, new Map([["o/r", { inbox, runs, queued }]])));
-  assert.deepEqual(sections.map((s) => [s.title, s.items.map((p) => p.number)]), [["To review", [4, 5, 6]], ["Agents revising", [1, 2, 3]]]);
+  const reconciled = reviewsWhileVerifying(prs, new Map([["o/r", { inbox, runs, queued }]]));
+  assert.deepEqual(reconciled.map((p) => [p.number, p.column]), [[1, "working"], [2, "working"], [3, "working"], [4, "review"], [5, "review"], [6, "review"]]);
 });
 
-test("For you sections: To review first, transitional approval next, revise before working, empty sections left out", () => {
-  const pr = (id: number, column: "review" | "revise" | "working" | "merge") => ({ id, column, repo: "o/r", number: id });
-  const all = [pr(1, "merge"), pr(2, "working"), pr(3, "review"), pr(4, "revise"), pr(5, "review")];
-  const sections = reviewSections(all);
-  assert.deepEqual(sections.map((s) => s.title), ["To review", "Approved · Waiting for engine", "Agents revising"]);
-  assert.deepEqual(sections[0].items.map((p) => p.id), [3, 5]);
-  assert.deepEqual(sections[1].items.map((p) => p.id), [1]);
-  assert.deepEqual(sections[2].items.map((p) => p.id), [4, 2]);
-  assert.deepEqual(reviewSections([pr(1, "merge")]).map((s) => s.key), ["approving"], "a merge-column PR sits in the transitional section");
-  assert.deepEqual(reviewSections([pr(1, "working")]).map((s) => s.key), ["revising"]);
-  assert.deepEqual(reviewSections([]), []);
-});
-
-test("AC-6 regression: a merge-column PR with only an awaiting-approval hold for its head stays in For you", () => {
+test("AC-6 regression: a merge-column PR with only an awaiting-approval hold for its head stays in the merge column", () => {
   const inbox = inboxSchema.parse({
     repo: "o/r", decisions: [], permissions: [], noVerdict: [], error: null,
     mergeQueue: { snapshotAt: null, prs: [], merged: [], holds: [{ pr: 7, head: "aaa", approvedHead: null, stage: "awaiting-approval", why: "w", needsYou: false }] },
@@ -192,42 +173,4 @@ test("AC-6 regression: a merge-column PR with only an awaiting-approval hold for
   const prs = [{ repo: "o/r", number: 7, column: "merge" as const, draft: false, verdict: "pass" as const, manual: false, headSha: "aaa", checks: "pass" as const, state: "PendingReview" }];
   const reconciled = reviewsWhileVerifying(prs, engines);
   assert.equal(reconciled[0].column, "merge");
-  const sections = reviewSections(reconciled, engines);
-  assert.equal(sections.length, 1);
-  assert.equal(sections[0].key, "approving");
-  assert.deepEqual(sections[0].items.map((p) => p.number), [7]);
-});
-
-test("Transitional section hides a merge-column PR the engine already queues, and labels who merges next", () => {
-  const queued = new Map([["o/r", { inbox: { mergeQueue: { prs: [{ pr: 1, head: "aaa", stage: "next" }] } } }]]);
-  assert.equal(isMergeQueued({ repo: "o/r", number: 1, headSha: "aaa" }, queued), true);
-  assert.equal(isMergeQueued({ repo: "o/r", number: 1, headSha: "bbb" }, queued), false);
-  assert.deepEqual(reviewSections([{ column: "merge", repo: "o/r", number: 1, headSha: "aaa" }], queued), [], "a queued merge shows only in the Merge queue panel");
-  assert.equal(approvalTransitionStatus({ manual: false, state: "PendingReview", issues: [], verdict: "pass" }, true), "Approving…");
-  assert.equal(approvalTransitionStatus({ manual: false, state: "PendingReview", issues: [], verdict: "pass" }, false), "Approved · Waiting for engine");
-  assert.equal(approvalTransitionStatus({ manual: true }, false), "Approved · You merge on GitHub");
-  assert.equal(approvalTransitionStatus({ manual: false, verdict: null }, false), "Approved · Maintainer merges on GitHub");
-});
-
-test("A hold-stage entry in prs is not a queued row, and a merged PR leaves the transitional section", () => {
-  // An old record can store a hold (awaiting-approval, refused, ...) inside prs; the panel shows no queued row for it.
-  const holdInPrs = new Map([["o/r", { inbox: { mergeQueue: { prs: [{ pr: 1, head: "aaa", stage: "awaiting-approval" }] } } }]]);
-  assert.equal(isMergeQueued({ repo: "o/r", number: 1, headSha: "aaa" }, holdInPrs), false);
-  assert.deepEqual(reviewSections([{ column: "merge", repo: "o/r", number: 1, headSha: "aaa" }], holdInPrs).map((s) => s.key), ["approving"]);
-  // A same-tick merge lists the PR under merged while the open-PR list lags: no duplicate row.
-  const merged = new Map([["o/r", { inbox: { mergeQueue: { prs: [], merged: [{ pr: 1, sha: "aaa", at: 1 }] } } }]]);
-  assert.equal(isMergeQueued({ repo: "o/r", number: 1, headSha: "aaa" }, merged), true);
-  assert.equal(isMergeQueued({ repo: "o/r", number: 1, headSha: "bbb" }, merged), false, "a merged sha for another head hides nothing");
-  assert.deepEqual(reviewSections([{ column: "merge", repo: "o/r", number: 1, headSha: "aaa" }], merged), [], "a merged PR shows only under Recently merged");
-});
-
-test("The panel's own queue read decides the handoff once it answers", () => {
-  const inboxQueued = new Map([["o/r", { inbox: { mergeQueue: { prs: [{ pr: 1, head: "aaa", stage: "next" }] } } }]]);
-  const row = { column: "merge" as const, repo: "o/r", number: 1, headSha: "aaa" };
-  // The panel has not answered yet: the inbox snapshot hides the transitional row.
-  assert.deepEqual(reviewSections([row], inboxQueued, new Map()), [], "inbox fallback hides a queued merge");
-  // The panel answered and already lists the head: one row, in the panel only.
-  assert.deepEqual(reviewSections([row], inboxQueued, new Map([["o/r", { prs: [{ pr: 1, head: "aaa", stage: "next" }], merged: [] }]])), [], "panel data hides a queued merge");
-  // The panel answered but its record predates the queue entry: the transitional row stays until the next poll.
-  assert.deepEqual(reviewSections([row], inboxQueued, new Map([["o/r", { prs: [], merged: [] }]])).map((s) => s.key), ["approving"], "no duplicate and no gap while the panel catches up");
 });

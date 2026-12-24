@@ -21,6 +21,10 @@ import { chromium } from "playwright-core";
 import { ignore } from "../../shared/ignore.mjs";
 import { firstLine } from "../../shared/helpers.mjs";
 import { missingHarnessMessage, parseAgentStates, resolveAgentStates } from "./ref-agents.mjs";
+import { readPage, waitForSettled } from "./settle.mjs";
+
+// An Agents shot waits until every crate, lane, robot box, stamp and mark has stopped moving (only the robot bob differs).
+const settle = (page) => waitForSettled(() => page.evaluate(readPage));
 
 // A click or scroll that only opens a view's extra state: when the control is not there, the shot shows the view as it is.
 const optionalStep = (e) => ignore("optional UI step; the shot shows the view as it is when the control is missing", e);
@@ -94,6 +98,7 @@ async function recordFrames(browser, tmp, name, size, theme) {
   page.on("pageerror", (e) => failures.push(e.stack || String(e)));
   await page.goto(line ? `file://${path.join(tmp, "agents.html")}?state=live${s.compact ? "&compact=1" : ""}` : `file://${path.join(tmp, "index.html")}?theme=${theme}${s.compact ? "&compact=1" : ""}`);
   await page.waitForTimeout(1200);
+  if (line) await settle(page);
   const click = (n) => page.getByRole("button", { name: n }).first().click({ timeout: 3000 });
   const tab = (n) => page.getByText(n, { exact: true }).first().click({ timeout: 3000 });
   const base = path.join(out, `${name}${name === "view" ? "-" + (args.to ?? "Stats").toLowerCase() : ""}-${size}${line ? "" : `-${theme}`}${reduce ? "-reduce" : ""}`);
@@ -353,6 +358,7 @@ try {
       await page.getByRole("button", { name: state === "brief-robot" ? /implementer.*Open$/i : /^#219 .*Open$/ }).first().click();
       await page.waitForTimeout(1200);
     }
+    await settle(page);
     const file = path.join(out, `agents-${state}-${size}${openText ? "-open" : ""}.png`);
     await page.screenshot({ path: file });
     console.log(file);

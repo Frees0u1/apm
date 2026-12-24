@@ -11,6 +11,8 @@ APM reads configuration from two sources and layers them together:
 
 Run `apm-flow config` to print the effective result. `apm-flow init` creates the `default` profile and makes it active. For stack-specific `checks` and CI proposals, see [setup.md](setup.md#manual-setup-and-stack-checks).
 
+`commands.test` has no default, and `apm-flow init` writes no test command. The repository sets its own full test command. When `commands.test` is empty on the default branch, the implementer skips the full-test step before each handover and writes a warning line in the PR body. The verifier accepts that line. The verifier reads the default branch's value, never the PR's copy. A PR that empties or changes `commands.test` needs a maintainer request. `apm-flow doctor` warns until you set the command. A repository that relied on the old `npm test` default sets `commands.test: npm test`. See [config.md](../workflow/spec/config.md).
+
 This repository's `verification` list has four entries:
 
 - `screenshots` (`client/**`): before and after screenshots (`npm run screenshots`).
@@ -22,7 +24,7 @@ This repository's `verification` list has four entries:
 # .github/apm.example.yml (committed)
 maintainers: ["@owner"]           # "@owner" is the repository owner
 commands:
-  test: npm test
+  test: npm test                  # no default: set your own full test command (go test ./..., mvn -B verify)
   setup: npm ci
 checks:                           # your own check commands, one plain command each; pre-allowed for the implementer
   typecheck: npm run typecheck    # a Go repository: go vet ./...

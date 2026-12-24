@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { blockedCheck, checksCheck, depsCheck, depsState, pluginPinCheck, runDoctor } from "../workflow/lib/doctor.mjs";
+import { blockedCheck, checksCheck, commandsTestCheck, depsCheck, depsState, pluginPinCheck, runDoctor } from "../workflow/lib/doctor.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
 import { useLocalProfile } from "./profile-helper.mjs";
 
@@ -28,6 +28,17 @@ test("depsCheck: a missing or stale npm install is a warning naming the setup co
   assert.match(stale.detail, /changed after the last install/);
   assert.equal(depsState({ commands: { test: "go test ./..." }, checks: {} }, files(all)), null, "a repository that never runs npm is not judged");
   assert.deepEqual(depsCheck({ commands: { test: "go test ./..." }, checks: {} }, files(new Set([]))), [], "no package.json: nothing to judge");
+});
+
+test("commandsTestCheck: an empty or blank commands.test is one warning with the fix; a set one is ok (#1850)", () => {
+  for (const cfg of [{}, { commands: {} }, { commands: { test: "" } }, { commands: { test: "   " } }]) {
+    const r = commandsTestCheck(cfg);
+    assert.deepEqual([r.id, r.ok, r.level], ["commands.test", false, "warn"], JSON.stringify(cfg));
+    assert.match(r.fix, /set commands\.test in the repository config/);
+  }
+  const set = commandsTestCheck({ commands: { test: "go test ./..." } });
+  assert.deepEqual([set.ok, set.level, set.fix], [true, "warn", null]);
+  assert.match(set.detail, /go test \.\/\.\.\./);
 });
 
 test("checksCheck: a program that does not resolve is a warning naming the check", () => {

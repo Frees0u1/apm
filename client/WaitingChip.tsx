@@ -1,10 +1,10 @@
-// The one chip that says why nothing runs on an issue card or PR row (shared/waiting.ts): icon + short label in the status
+// The one chip that says why nothing runs on an issue card (shared/waiting.ts): icon + short label in the status
 // color, never color alone; the full reasons are in its tooltip and accessibility label. It springs in when a wait begins,
 // fades out when it ends, and plays the entry again when the reason changes.
 import { useContext, useState } from "react";
 import { Animated, Text, View } from "react-native";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { issueWaiting, pausedLine, progressPercent, prWaiting, queuedJobsFor, type Issue, type Pr, type Waiting } from "../shared/contracts";
+import { issueWaiting, pausedLine, progressPercent, queuedJobsFor, type Issue, type Waiting } from "../shared/contracts";
 import { age } from "./format";
 import { Chip, useUi } from "./kit";
 import { useEnter } from "./motion";
@@ -42,12 +42,6 @@ export function useIssueWaiting(
   const jobs = queuedJobsFor(useContext(RepoEnginesContext).get(issue.repo.toLowerCase())?.queued, { issue: issue.number });
   if (blocked && !paused) return null;
   return issueWaiting({ paused: paused ? { closing: paused.closing, text: pausedLine(paused, age(paused.at)) } : null, jobs, refusal });
-}
-
-// A PR row's wait: its conflict, queued engine jobs and CI (shared/waiting.ts).
-export function usePrWaiting(pr: Pick<Pr, "repo" | "number" | "checks" | "conflicting" | "designSince">): Waiting | null {
-  const jobs = queuedJobsFor(useContext(RepoEnginesContext).get(pr.repo.toLowerCase())?.queued, { pr: pr.number });
-  return prWaiting({ conflicting: pr.conflicting, checks: pr.checks, jobs, designAge: pr.designSince ? age(pr.designSince) : null });
 }
 
 // An epic's card block: the "Epic" chip with how many items are closed, their percent and a progress bar, then one row
