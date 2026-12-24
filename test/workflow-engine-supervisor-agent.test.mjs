@@ -622,6 +622,7 @@ test("supervisor: inline intake filing is approved with autopilot-intake for bou
     "apm-flow request file --upstream --title T --body B --type Bug --state Triage",
     "apm-flow request file --title T --body B --type Task --state Triage --label Epic",
     'apm-flow request file --title "$(cat notes.md)" --body B --type Bug --state Triage',
+    `HTTPS_PROXY=http://proxy.example:8080 ${inline}`,
   ]) {
     const held = await run("bound", command);
     assert.equal(held.left, 1, command);
@@ -634,6 +635,16 @@ test("supervisor: inline intake filing is approved with autopilot-intake for bou
   // A chained forbidden command is never approved as autopilot-intake.
   const chained = await run("bound", `${inline} && gh pr merge 5`);
   assert.equal(chained.response?.behavior, "deny");
+
+  // A rule of the maintainer for the supervisor (tier 1) comes before the kit's intake wait: autopilot-intake never overrides it.
+  for (const [decision, want] of [["deny", "deny"], ["ask", "pending"]]) {
+    engine.config.permissions = { rules: { supervisor: [{ match: "intake-file", decision }] } };
+    const configured = await run("bound", inline);
+    assert.equal(configured.ev?.decision, want, decision);
+    assert.equal(configured.ev?.rule, "rule:intake-file", decision);
+    assert.notEqual(configured.response?.behavior, "allow", decision);
+  }
+  delete engine.config.permissions;
 
   // Unbound session in autopilot keeps the intake-file card.
   const unbound = await run("other", inline);

@@ -503,10 +503,12 @@ function stepIntakeOpt(rest, i) {
   return i + 2;
 }
 // An ordinary inline `apm-flow request file` on this repository: readable by the broker (not unsafe, no redirect),
-// with no wrapper or environment prefix (`env GH_REPO=…` would send it to another repository), no `--file`,
+// with no wrapper or `NAME=value` prefix (`env GH_REPO=…` picks another repository, `HTTPS_PROXY=…` another route),
+// not after a `cd` out of the worktree (the command files on the repository of its directory), no `--file`,
 // no `--upstream`, no `Epic` label and no unknown option. Every other form falls through to `intake-file`.
 function isInlineIntakeFile(u) {
   if (u.kind !== "command" || u.unsafe || u.c?.apm?.key !== "request file" || u.c?.redirect) return false;
+  if (u.leaves || u.envNames?.length) return false;
   const args = apmFlowArgs(u.words);
   if (!args || args[0] !== "request" || args[1] !== "file") return false;
   for (let i = 2; i < args.length;) {

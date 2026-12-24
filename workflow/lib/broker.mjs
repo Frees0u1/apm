@@ -134,6 +134,8 @@ function commandUnit(part, partCtx, f, figma) {
     cap: c?.cap ?? (local || files || proc || link ? "write" : undefined),
     pin: !!c?.pin, scratch: !!f.media, treeFiles: files, ownProcess: proc, treeLink: link, local, skill: f.skill, outside: f.outside, outputOutside: !!f.outputOutside,
     heredoc: part.redirects.some((r) => r.op === "<<"),
+    // The part may run after a directory change that left the worktree (or, with no worktree, after any `cd`).
+    leaves: !!partCtx.leaves,
     envCmds: optionCommands([], part.env), envNames: part.env.map((entry) => entry.name),
     rawScan: opts.includes(UNREADABLE_COMMAND),
     unsafe: (bad || !git || opts.length > 0) && !local, figma,
@@ -166,7 +168,7 @@ function unitIn(part, idx, cand, cands, env) {
 
 const rank = (u) => (!u.c && !u.local && !u.treeFiles && !u.ownProcess && !u.treeLink && !u.scratch ? 3 : u.unsafe ? 2 : u.cap === "read" ? 0 : 1);
 // `memory` (rule memory-write) holds only when it holds under every candidate directory.
-const worstUnit = (us) => us.reduce((a, b) => ({ ...(rank(b) > rank(a) ? b : a), escapes: a.escapes || b.escapes, outside: a.outside || b.outside, outputOutside: a.outputOutside || b.outputOutside, memory: a.memory && b.memory }));
+const worstUnit = (us) => us.reduce((a, b) => ({ ...(rank(b) > rank(a) ? b : a), escapes: a.escapes || b.escapes, outside: a.outside || b.outside, outputOutside: a.outputOutside || b.outputOutside, leaves: a.leaves || b.leaves, memory: a.memory && b.memory }));
 
 // A line of commands that ends in `echo $?` and whose other parts only read: the echo is marked `echoExitOk`.
 const isEchoExit = (u) => u.kind === "command" && u.words[0] === "echo" && !u.unsafe && u.words.some((w) => w.includes("$?")) &&

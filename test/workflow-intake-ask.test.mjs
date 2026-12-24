@@ -71,6 +71,9 @@ test("intake ask: planner keeps the intake-file card for --file, --upstream, Epi
     "env GH_TOKEN=x apm-flow request file --title t --body b --type Bug --state Triage",
     "timeout 30 apm-flow request file --title t --body b --type Bug --state Triage",
     "apm-flow request file --repo other/repo --title t --body b --type Bug --state Triage",
+    // A data prefix is not a loader name, so the unit stays readable, but it still changes how the filing runs.
+    "HTTPS_PROXY=http://proxy.example:8080 apm-flow request file --title t --body b --type Bug --state Triage",
+    "CI=1 apm-flow request file --title t --body b --type Bug --state Triage",
   ];
   for (const command of heldCases) {
     const d = decideFor("planner", command);
@@ -78,6 +81,17 @@ test("intake ask: planner keeps the intake-file card for --file, --upstream, Epi
     const unattended = decideFor("planner", command, { unattended: true });
     assert.deepEqual([unattended.decision, unattended.held], ["pending", "intake-file"], `unattended: ${command}`);
   }
+  // `request file` files on the repository of its directory: after a `cd` or `pushd` out of the worktree (the primary
+  // checkout, a readable kit clone, anywhere) the filing waits on the card. Each line also waits unattended.
+  const tail = "apm-flow request file --title t --body b --type Bug --state Triage";
+  for (const command of [`cd /r && ${tail}`, `cd .. && ${tail}`, `cd /opt/kit; ${tail}`, `pushd /opt/kit && ${tail}`, `cd ~ && ${tail}`]) {
+    for (const extra of [{}, { unattended: true }]) {
+      const d = decideFor("planner", command, extra);
+      assert.deepEqual([d.decision, d.held], ["pending", "intake-file"], `${JSON.stringify(extra)} ${command}`);
+    }
+  }
+  // A `cd` that stays inside the worktree files on the same repository.
+  assert.equal(decideFor("planner", `cd .apm/tmp && ${tail}`).decision, "approve");
 });
 
 test("intake ask: a maintainer's grant or a deny elsewhere on the line still decides as before", () => {

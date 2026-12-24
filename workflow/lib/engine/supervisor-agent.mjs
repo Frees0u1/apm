@@ -18,7 +18,7 @@
 import { ignore } from "../../../shared/ignore.mjs";
 import { actionFor, decide, normalize, unitsOf } from "../broker.mjs";
 import { apmFlowCommand, prepare } from "../broker-classify.mjs";
-import { invariant, matches } from "../rules.mjs";
+import { matches } from "../rules.mjs";
 import { normalizeDenialShape } from "../denial-shape.mjs";
 import { brokerContext, buildAskRecord, permissionSignalText, unattendedFor } from "./permissions.mjs";
 import { answerTarget, checkAnswer } from "./answer-target.mjs";
@@ -300,14 +300,15 @@ function autopilotDeny(engine, { supMode, authorized, agentId }, q) {
   return { decision: "deny", rule, subject: cmdOf(q), response: { behavior: "deny", message } };
 }
 
-// The bound autopilot supervisor files an ordinary inline intake issue with no maintainer card. Only a single-unit
-// line that passes Tier 0 and the `intake-file inline` match: every other form goes to the broker and its card.
-function autopilotIntake(q, provider, ctx) {
+// The bound autopilot supervisor files an ordinary inline intake issue with no maintainer card. The broker decides
+// first, so Tier 0, the whole-line checks, grants and the maintainer's configured rules (tier 1) still win. Only the
+// kit's own intake-file wait (tier 2) on a single-unit line that matches `intake-file inline` becomes an approval.
+function autopilotIntake(d, q, provider, ctx) {
+  if (d.decision !== "pending" || d.rule !== "rule:intake-file" || d.held !== "intake-file" || d.tier !== 2) return d;
   const req = normalize(q, provider);
-  if (req.kind !== "command") return null;
-  const units = unitsOf(req, ctx);
-  if (units.length !== 1 || invariant(units[0], "supervisor", ctx) || !matches("intake-file inline", units[0])) return null;
-  return { decision: "approve", rule: "autopilot-intake", subject: req.subject, response: { behavior: "allow", ...actionFor(q, "allow") } };
+  const units = req.kind === "command" ? unitsOf(req, ctx) : [];
+  if (units.length !== 1 || !matches("intake-file inline", units[0])) return d;
+  return { decision: "approve", rule: "autopilot-intake", subject: d.subject, response: { behavior: "allow", ...actionFor(q, "allow") } };
 }
 
 function supervisorDecider(engine, { supMode, authorized, agentId, running, provider }) {
@@ -324,18 +325,15 @@ function supervisorDecider(engine, { supMode, authorized, agentId, running, prov
     }
     const denied = autopilotDeny(engine, { supMode, authorized, agentId }, q);
     if (denied) return denied;
-    if (authorized) {
-      const intake = autopilotIntake(q, running, ctx);
-      if (intake) return intake;
-    }
     const policy = supMode === "copilot" && isCopilotAllowed(q) ? basePolicy : effectivePolicy;
-    return decide({
+    const d = decide({
       run: { role: "supervisor", provider: running },
       policy,
       grants,
       request: q,
       ctx,
     });
+    return authorized ? autopilotIntake(d, q, running, ctx) : d;
   };
 }
 
