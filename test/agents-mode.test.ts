@@ -106,8 +106,14 @@ test("agents mode: Full flow and Lite draw one shared title row, outside Lite's 
 
 test("agents mode: on a narrow phone the right-end controls wrap below instead of overlapping, and Lite never wraps", () => {
   const row = src("AgentsTitleRow.tsx");
-  // A single line stays centred as without wrapping (alignContent), so the heading keeps its height in both modes.
-  assert.match(row, /flexDirection: "row", flexWrap: "wrap", alignItems: "center", alignContent: "center"/);
+  // The first line starts at the top padding and the heading and switch group fills the row's inner height, so the first
+  // line has one height and one place with one line (Lite) or two (Full flow wrapped): the heading does not move.
+  assert.match(row, /flexDirection: "row", flexWrap: "wrap", alignItems: "center", alignContent: "flex-start"/);
+  assert.match(row, /const AGENTS_TITLE_LINE_HEIGHT = \{ compact: AGENTS_TITLE_ROW_HEIGHT\.compact - 2 \* space\[1\], wide: AGENTS_TITLE_ROW_HEIGHT\.wide - 2 \* space\[1\] \}/);
+  assert.match(row, /paddingVertical: space\[1\]/, "the line height subtracts the row's vertical padding");
+  const group = row.indexOf("minHeight: compact ? AGENTS_TITLE_LINE_HEIGHT.compact : AGENTS_TITLE_LINE_HEIGHT.wide }}>");
+  assert.ok(group > 0 && group < row.indexOf(">Agents</Text>") && row.indexOf("{modeSwitch}") < row.indexOf("{children}"), "the heading and the switch are in the full-height group");
+  assert.ok(row.indexOf("</View>", row.indexOf("{modeSwitch}</View>") + 1) < row.indexOf("{children"), "the group closes before the controls");
   // The controls take at least their fixed parts on the first line: the tag frame (about 50), the gap (8) and the 40 px touch button.
   const min = Number(row.match(/const CONTROLS_MIN = (\d+);/)?.[1]);
   assert.ok(min >= 50 + 8 + 40, `CONTROLS_MIN ${min} holds the tag frame, the gap and the button`);
