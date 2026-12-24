@@ -66,7 +66,8 @@ test("local provider profiles are shared by worktrees and isolated from other cl
   for (const rule of ["Bash(git push:*)", "Bash(gh pr comment:*)", "Bash(apm-flow pr-assets:*)"]) assert.ok(claude.permissions.allow.includes(rule), rule);
   for (const rule of ["Bash(gh pr create:*)", "Bash(gh pr edit:*)", "Bash(apm-flow pr-label:*)"]) assert.ok(!claude.permissions.allow.includes(rule), `broker-judged: ${rule}`);
   assert.ok(!claude.permissions.allow.includes("Bash(gh pr merge:*)"));
-  assert.ok(claude.permissions.allow.includes("Bash(npm test:*)"), "the implement policy includes test");
+  // This repository has no config, so commands.test is empty: the example has no test rule and no npm guess.
+  assert.ok(!claude.permissions.allow.includes("Bash(npm test:*)"), "no default test command, no test rule");
   assert.equal(JSON.parse(fs.readFileSync(apm(repo, "init", "codex", "--example"))).networkAccess, true);
   // Muse's example profile is compiled from the implement policy too: network on, sandbox off (its .git is read-only).
   assert.deepEqual(JSON.parse(fs.readFileSync(apm(other, "init", "muse", "--example"))), { sandboxNetwork: "enabled", disableSandbox: true });

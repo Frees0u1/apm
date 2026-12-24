@@ -4,6 +4,7 @@ import { loadChecked } from "../kit-intact.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
+import { ignore } from "../../../shared/ignore.mjs";
 
 // Every module loads through `need`: a failed load exits 75 with the install marker, and the kit is checked after each
 // load, before the command acts (workflow/spec/engine.md, Kit guard).
@@ -197,13 +198,14 @@ function initProposals(cli, { root, example, force, EXAMPLE_PATH }, { formatProp
 
 // The kit has no default test command and init writes none: a stack guess can be worse than what the repository
 // wants. When the example leaves commands.test empty and a stack is found, name that stack's test command as a hint.
-export function testCommandHint(baseline, example, YAML) {
+function testCommandHint(baseline, example, YAML) {
   const tests = Object.entries(baseline.checks).filter(([name]) => name === "test" || name.endsWith("-test")).map(([, cmd]) => cmd);
   if (!tests.length || !fs.existsSync(example)) return null;
   let current;
   try {
     current = YAML.parse(fs.readFileSync(example, "utf8"))?.commands?.test;
-  } catch {
+  } catch (e) {
+    ignore("the example is not YAML: config check reports it, and the test command hint is left out", e);
     return null;
   }
   if (typeof current === "string" && current.trim()) return null;
