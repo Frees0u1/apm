@@ -41,7 +41,7 @@ Skills and the verifier agent are installed into other people's agents. Users pi
 
 ## Release
 
-**CI prereleases**: Every passing merge to `main` publishes a GitHub prerelease. Tag and archive naming: [merge](workflow/spec/merge.md#6-ci-prereleases). Installation and local packing: [docs/development.md](docs/development.md#release).
+**Local prereleases**: CI publishes no GitHub prerelease. Make a prerelease build on your computer with `node scripts/pack-main.mjs`. Version naming: [merge](workflow/spec/merge.md#6-local-prereleases). Installation: [docs/development.md](docs/development.md#release).
 
 **Formal releases**: The policy (version choice, release PR, publish, retry) is in [merge](workflow/spec/merge.md#5-formal-releases). Steps for the release PR:
 
