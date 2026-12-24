@@ -435,11 +435,13 @@ export function paseoBackend(initialApi, { client: initialClient = null, reconne
       const turnEntries = tailId ? entries.filter((item) => item.turnId === tailId) : entries;
       const entry = [...turnEntries].reverse().find((item) => item.item?.type === "error" || (item.item?.type === "notification" && item.item.level === "error"));
       if (entry) failure = { provider: agent.runtimeInfo?.provider ?? null, error: entry.item.message, diagnostic: null, turnId: entry.turnId ?? null };
+      // Only a read that succeeded is cached: a failed read would hide the timeline failure for as long as the snapshot
+      // stays the same, which for an archived agent is for good.
+      history.set(agent.id, { key, failure });
+      if (history.size > 500) history.delete(history.keys().next().value);
     } catch (e) {
       log(`failure history ${agent.id}: ${e.message}`);
     }
-    history.set(agent.id, { key, failure });
-    if (history.size > 500) history.delete(history.keys().next().value);
     if (failure) result.lastFailure = failure;
     return result;
   };

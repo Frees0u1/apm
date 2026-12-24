@@ -662,6 +662,34 @@ test("paseo: an archived agent in error whose snapshot did not change costs one 
   assert.equal(reads(), 2, "a new archived snapshot is read again exactly once");
 });
 
+test("paseo: a failure-history read that throws is not cached, so the next list reads the timeline again (#1761)", async () => {
+  const api = fakeApi({ agents: [{ id: "a-arch", labels: { "apm.repo": "acme/widgets" }, status: "error", lastError: "Provider request failed", archivedAt: "2026-12-06T09:00:00Z", updatedAt: "2026-12-06T10:00:00Z", runtimeInfo: { provider: "claude" } }] });
+  api.setTimeline("a-arch", [
+    { turnId: "t3", item: { type: "error", message: 'request failed: {"statusCode":429,"category":"quota"}' }, timestamp: "T3" },
+  ]);
+  let throws = 1;
+  const ref = api.agents.ref;
+  api.agents.ref = (id) => {
+    const r = ref(id);
+    const refetch = r.timeline.refetch;
+    r.timeline.refetch = async (o) => {
+      if (throws-- > 0) throw new Error("socket closed");
+      return refetch(o);
+    };
+    return r;
+  };
+  const b = paseoBackend(api, { log: () => {} });
+  const reads = () => api.calls.filter((c) => c[0] === "timeline" && c[1] === "a-arch").length;
+  const first = (await b.list({ labels: { "apm.repo": "acme/widgets" } })).find((a) => a.handle.agentId === "a-arch");
+  assert.deepEqual(first.lastFailure, { error: "Provider request failed" }, "a failed read falls back to the snapshot error");
+  const second = (await b.list({ labels: { "apm.repo": "acme/widgets" } })).find((a) => a.handle.agentId === "a-arch");
+  assert.equal(reads(), 1, "the second list reads the timeline again");
+  assert.match(second.lastFailure.error, /quota/);
+  assert.equal(second.lastFailure.turnId, "t3");
+  await b.list({ labels: { "apm.repo": "acme/widgets" } });
+  assert.equal(reads(), 1, "a successful read is cached");
+});
+
 test("paseo: refuses BYPASS_MODES and pre-confines a new worktree before the first agent", async () => {
   const api = fakeApi({ modes: { claude: [{ id: "bypassPermissions", isDefault: true }] } });
   const b = paseoBackend(api);
