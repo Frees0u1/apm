@@ -13,6 +13,10 @@ export const optical = 2;
 // pill: tags, chips, the engine badge. sheetTop: the top corners of the compact sheet.
 export const radius = { control: 6, card: 8, panel: 12, pill: 999, sheetTop: 16 } as const;
 
+// Content widths (docs/board.md "Content width"). Boards and split views are full width; panel is the one centred column
+// of the panels and forms (APM, Agents › Lite, Stats, Settings and its pages); reader is the Docs prose measure in the split view.
+export const contentWidth = { panel: 960, reader: 760 } as const;
+
 // Agent avatar sizes (Agents.tsx): sm on compact cards, md on touch cards and in the agents list, lg in the profile.
 export const avatar = { sm: 24, md: 28, lg: 40 } as const;
 
