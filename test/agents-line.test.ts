@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { QueryClient } from "@tanstack/react-query";
-import { BOOTH_ROBOT_H, robotsW, CHIP, chipBox, chipDy, STAMP_CHIP_DY, handBackTone, stampStyle, hasIdleHead, IDLE_HEAD, idleLabel, idleText, liveLanes, laneGroups, laneSlots, PLANNED_W, dispatchRank, mergesNow, approvalMark, holdsForYou, laneBoxes, FACTORY, lineRefresher, agentsFullOn, agentsFullPlace, escapeLeavesFull, refreshGate, reworkLoop, SHIP_BELT_GAP, SHIP_BELT_LIMIT, SHIP_BELT_PAD, SHIP_OVERFLOW_W, shipAnimates, shipBeltWidth, shipBeltWindow, shipCrateSettleTargets, shipCrateSize, shipLabel, shipSlotX, STATIONS, arrivals, bandTop, FLAG_GAP, handBackLoop, laneDraw, laneTops, LOOP_X, loopChevron, mergeRuns, ROW_PAD, wrapsOnShip, drawnCrew, handBacks, lineGeometry, parseIssueInput, skipAt, stampAt, visitsNow, type Crate, type LaneBox, type LaneDraw, type LineData, type Rect, type ShipItem, type Stamp, type Station } from "../client/agents-line.ts";
+import { BOOTH_ROBOT_H, robotsW, CHIP, chipBox, chipDy, STAMP_CHIP_DY, handBackTone, stampStyle, hasIdleHead, IDLE_HEAD, idleLabel, idleText, liveLanes, laneGroups, laneSlots, PLANNED_W, dispatchRank, mergesNow, approvalMark, holdsForYou, laneBoxes, FACTORY, lineRefresher, agentsFullOn, agentsFullPlace, escapeLeavesFull, refreshGate, reworkLoop, SHIP_BELT_GAP, SHIP_BELT_LIMIT, SHIP_BELT_PAD, SHIP_OVERFLOW_W, shipAnimates, shipBeltWidth, shipBeltWindow, shipCrateSettleTargets, shipCrateSize, shipLabel, shipSlotX, STATIONS, arrivals, bandTop, dropMs, laneExit, SHIP_DROP_MS, SHIP_EXIT_SHIFT, shiftHoldMs, FLAG_GAP, handBackLoop, laneDraw, laneTops, LOOP_X, loopChevron, mergeRuns, ROW_PAD, wrapsOnShip, drawnCrew, handBacks, lineGeometry, parseIssueInput, skipAt, stampAt, visitsNow, type Crate, type LaneBox, type LaneDraw, type LineData, type Rect, type ShipItem, type Stamp, type Station } from "../client/agents-line.ts";
 import { ROBOT, robotBox } from "../client/robot-geometry.ts";
 import { contrast, parse } from "../client/tint.ts";
 import { shipBrief } from "../client/task-brief.ts";
-import { BOB_MS, bobCurve, CHIP_IN_DELAY, CHIP_IN_MS, dropLeaving, mergePresence, RIDER_DROP, RIDER_DROP_MS } from "../client/motion-tokens.ts";
+import { BOB_MS, bobCurve, FEELS, CHIP_IN_DELAY, CHIP_IN_MS, dropLeaving, mergePresence, RIDER_DROP, RIDER_DROP_MS } from "../client/motion-tokens.ts";
 import { visibleAgents, type AgentStatus, type CardAgent } from "../shared/agents.ts";
 
 const agent = (id: string, status: AgentStatus = "running"): CardAgent =>
@@ -279,14 +279,52 @@ test("review findings are a yellow warning (stamp and hand-back); a failed verif
 
 test("new crates, robots and stamps and the crates that just shipped count only against an earlier frame", () => {
   const before = line([crate(1, "plan", 0, [agent("a")]), crate(9, "merge", 0)]);
-  const none = { crates: new Set(), robots: new Set(), stamps: new Set(), left: new Set(), ships: new Set() };
+  const none = { crates: new Set(), robots: new Set(), stamps: new Set(), left: new Set(), ships: new Set(), planned: new Set() };
   assert.deepEqual(arrivals(null, before), none);
   const after: LineData = {
     ...line([crate(1, "implement", 0, [agent("b")], [ok("plan")]), crate(2, "plan", 5), crate(9, "shipped", 0, [], [ok("merge")])]),
     shipItems: [{ pr: 90, issue: 9, title: "t9", at: "2026-12-11T10:00:00.000Z" }],
   };
-  assert.deepEqual(arrivals(before, after), { crates: new Set([2]), robots: new Set(["1/b"]), stamps: new Set(["1/0", "9/0"]), left: new Set([9]), ships: new Set([90]) });
+  assert.deepEqual(arrivals(before, after), { crates: new Set([2]), robots: new Set(["1/b"]), stamps: new Set(["1/0", "9/0"]), left: new Set([9]), ships: new Set([90]), planned: new Set() });
   assert.deepEqual(arrivals(after, after), none);
+});
+
+test("arrivals().planned: a crate that went from Plan to the planned group counts; one that went on to progress, or was already planned, does not", () => {
+  const before = line([crate(1, "plan", 0), crate(2, "plan", 0), crate(3, "implement", 0)]);
+  // Crate 1 finished Plan and waits in the queue; crate 2 started work (an implementer); crate 3 was planned already.
+  const after = line([crate(1, "implement", 0), crate(2, "implement", 0, [{ ...agent("a"), role: "implementer" }]), crate(3, "implement", 0)]);
+  const rank = new Map([[1, 0], [3, 1]]);
+  assert.deepEqual(arrivals(before, after, rank).planned, new Set([1]));
+  assert.deepEqual(arrivals(null, after, rank).planned, new Set(), "nothing is new on the first frame");
+  // No rank (the issues list has not answered): the marks decide.
+  assert.deepEqual(arrivals(before, after, undefined).planned, new Set([1]));
+  // An issue outside the queue columns stays a progress lane, so it is no planned arrival.
+  assert.deepEqual(arrivals(before, after, new Map([[3, 0]])).planned, new Set());
+});
+
+test("laneExit: a shipped lane moves left and fades; a lane that finished Plan goes to the toggle when the area is collapsed; reduced motion has no exit", () => {
+  const o = { toggleX: 300, open: false, reduceMotion: false };
+  assert.deepEqual(laneExit("ship", 120, o), { x: 120 - SHIP_EXIT_SHIFT, opacity: 0 });
+  assert.deepEqual(laneExit("ship", 120, { ...o, open: true }), { x: 120 - SHIP_EXIT_SHIFT, opacity: 0 });
+  assert.deepEqual(laneExit("planned", 120, o), { x: 300, opacity: 0 });
+  assert.equal(laneExit("planned", 120, { ...o, open: true }), null, "an open area draws the lane there: it glides to its slot");
+  assert.equal(laneExit("planned", 120, { ...o, toggleX: null }), null);
+  assert.equal(laneExit("ship", 120, { ...o, reduceMotion: true }), null);
+  assert.equal(laneExit("planned", 120, { ...o, reduceMotion: true }), null);
+});
+
+test("the ship drop time is the wrap plus the slowest drop; the lanes right of a shipping lane hold their glide for it, others do not", () => {
+  assert.equal(SHIP_DROP_MS, FEELS.snap.ms + FEELS.flow.ms);
+  // A shipping crate drops on `flow` even for a short fall (Merge to Shipped is under one row), so the drop ends at SHIP_DROP_MS.
+  assert.equal(FEELS.snap.ms + dropMs(false, true), SHIP_DROP_MS);
+  assert.equal(dropMs(false, false), FEELS.glide.ms);
+  assert.equal(dropMs(true, false), FEELS.flow.ms);
+  assert.equal(shiftHoldMs(200, [120]), SHIP_DROP_MS);
+  assert.equal(shiftHoldMs(120, [120]), SHIP_DROP_MS, "the lane that takes the gap");
+  assert.equal(shiftHoldMs(60, [120]), 0, "a lane to its left");
+  assert.equal(shiftHoldMs(200, []), 0, "no lane ships in this frame");
+  // The belt delay (client/ShipBelt.tsx) is this same constant.
+  assert.match(readFileSync(new URL("../client/ShipBelt.tsx", import.meta.url), "utf8"), /handoff\.has\(s\.issue\)\) \? SHIP_DROP_MS/);
 });
 
 test("a push while a read runs is kept, and exactly one more read follows when the reads end (#1169)", () => {

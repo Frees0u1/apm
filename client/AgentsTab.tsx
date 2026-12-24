@@ -101,7 +101,7 @@ function FullFlow({ repo, openAgent, full, onFull, modeSwitch }: { repo: string;
     () => (frames.cur ? liveLine(frames.cur, { status: sStatus, inbox: sInbox, runs: sRuns, queued: sQueued, runtime: sRuntime }, live, clockNow) : null),
     [frames.cur, sStatus, sInbox, sRuns, sQueued, sRuntime, live, clockNow],
   );
-  const fresh = useMemo(() => arrivals(frames.prev, shown ?? NO_DATA), [frames.prev, shown]);
+  const fresh = useMemo(() => arrivals(frames.prev, shown ?? NO_DATA, rank), [frames.prev, shown, rank]);
 
   // The push feed has no data of its own: it fails when it errored, closed or never opened within STALL_MS.
   const pushGate = feedGate(feed, false);

@@ -5,18 +5,15 @@ import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useEffect, useState } from "react";
 import { Animated, Text, View } from "react-native";
 import {
-  FACTORY, SHIP_OVERFLOW_W, shipAnimates, shipBeltWidth, shipBeltWindow, shipCrateSettleTargets, shipCrateSize, shipLabel, shipSlotX,
+  FACTORY, SHIP_DROP_MS, SHIP_OVERFLOW_W, shipAnimates, shipBeltWidth, shipBeltWindow, shipCrateSettleTargets, shipCrateSize, shipLabel, shipSlotX,
   type Geometry, type ShipItem,
 } from "./agents-line";
 import { MONO, Press, TABULAR, useUi } from "./kit";
-import { exitMs, FEELS, reduced, springTo, useAnimatedValue } from "./motion";
+import { reduced, springTo, useAnimatedValue } from "./motion";
 
 const F = FACTORY;
 const SLAT = 10;
 const SHIP_ENTER_DELAY_MS = 100;
-// A belt crate whose lane hands it off enters after the lane's crate has wrapped (`snap`), dropped (`flow`, the slowest drop:
-// a crate that ships from more than one row up) and faded out (the exit of `glide`).
-const SHIP_HANDOFF_MS = FEELS.snap.ms + FEELS.flow.ms + exitMs("glide");
 
 /* eslint-disable apm/no-style-literal -- the drawn factory scene (belt slats, sealed kraft crates): sized to the drawing, not to the UI scale */
 
@@ -34,7 +31,7 @@ export function ShipBelt({
   const trackW = Math.max(beltW, viewW);
   const landAtOnce = !shipAnimates({ reduceMotion }) || reduced("translate", reduceMotion);
   const slat = tread.interpolate({ inputRange: [0, 1], outputRange: [0, SLAT] });
-  const delayMs = ships.some((s) => freshShips.has(s.pr) && s.issue != null && handoff.has(s.issue)) ? SHIP_HANDOFF_MS : freshShips.size > 0 ? SHIP_ENTER_DELAY_MS : 0;
+  const delayMs = ships.some((s) => freshShips.has(s.pr) && s.issue != null && handoff.has(s.issue)) ? SHIP_DROP_MS : freshShips.size > 0 ? SHIP_ENTER_DELAY_MS : 0;
   const size = shipCrateSize(g.compact);
   const crateTop = Math.max(2, Math.round((g.binH - 2 - size.h) / 2));
 
