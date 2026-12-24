@@ -164,8 +164,9 @@ export async function answerPermissionGated({ dir, config, store, run, request, 
   if (d.decision === "deny") throw refuse(`the broker denies this request now (${d.rule}); it cannot be allowed or answered here`);
   // Only the maintainer may allow a request the broker could not judge, or one no standing allowance may settle (the
   // line names a Tier 0 invariant, spawns an agent, or leaves the worktree). A deny gives no rights, so the supervisor
-  // may deny those. A filing stays with the maintainer for both answers: a deny drops the finding.
-  if (d.held === "intake-file") throw refuse(`this request waits for the maintainer (${d.held}); the supervisor cannot answer it`);
+  // may deny those. A filing stays with the maintainer for both answers: a deny drops the finding. The stored ask also
+  // marks a filing, because a fresh decision that throws (`broker-error`) carries no `held`.
+  if (d.held === "intake-file" || target.ask?.held === "intake-file") throw refuse("this request waits for the maintainer (intake-file); the supervisor cannot answer it");
   if (answer === "allow") {
     if (String(d.rule).startsWith("broker-error")) throw refuse(`the broker could not judge this request (${d.rule}); only the maintainer can allow it`);
     if (d.held) throw refuse(`this request waits for the maintainer (${d.held}); the supervisor can deny it but cannot allow it`);
