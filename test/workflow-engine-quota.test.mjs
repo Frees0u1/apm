@@ -588,6 +588,8 @@ test("a quota rejection while sending a reused continuation suspends and auto-re
   const originalAgent = runs.readRun(dir, first).backend.agentId;
   mem.finish(first, report({ role: "implementer", run: first, issue: 12, pr: 55, status: "design-review", next: "maintainer" }), new Date(engine.now()).toISOString());
   await tick(engine);
+  // The agent still shows an old error from before the next turn.
+  Object.assign(mem.byRun(first), { lastError: "old banner", lastFailure: { error: "old banner" } });
   enqueueJobs(dir, [{ role: "implementer", issue: 12, pr: 55, phase: "revise" }], engine.now());
   const send = mem.send;
   mem.send = (...args) => {
@@ -604,6 +606,8 @@ test("a quota rejection while sending a reused continuation suspends and auto-re
   assert.deepEqual((await tick(engine)).resumed, [{ run: resumed.run, to: "running" }]);
   assert.equal(runs.readRun(dir, resumed.run).backend.agentId, originalAgent);
   assert.equal(mem.agents.size, 1);
+  // The error from before the first dispatch stays stale after the resume.
+  assert.equal(runs.readRun(dir, resumed.run).delivery.staleError, "old banner");
 });
 
 test("a quota rejection while re-asking for a report suspends the existing run", async (t) => {

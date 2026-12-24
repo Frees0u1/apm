@@ -47,9 +47,9 @@ function zoneOffset(zone, ts) {
 }
 
 // The instant of a Claude banner's `resets 2:30pm (Asia/Singapore)`: the instant with that wall-clock time in that zone
-// that is nearest to `from`, the time the engine saw the banner (a provider window is shorter than 12 hours). NaN when that time is not
-// after `from` (the engine saw the banner late: the reset is past), the text has no such form, the time is not a clock
-// time or the zone is unknown.
+// that is nearest to `from`, the time the engine saw the banner (a provider window is shorter than 12 hours). NaN when
+// that time is not after `from` (the engine saw the banner late: the reset is past), the text has no such form, the
+// time is not a clock time or the zone is unknown.
 function clockReset(text, from) {
   const m = CLOCK_RESET.exec(String(text ?? ""));
   if (!m || !Number.isFinite(from)) return NaN;
@@ -440,17 +440,18 @@ export async function deliveryOf(engine, run) {
 
 // The delivery of a run that leaves its quota wait. The backend error of the turn that suspended it is not the new turn's:
 // it goes, and its text stays as `staleError`, so a backend that still shows it with no turn id (tick.mjs endedDelivery)
-// does not suspend the run again.
-function resumedDelivery(delivery) {
+// does not suspend the run again. A continued turn suspended at its send has no delivery yet: its session keeps the
+// agent's error from before the dispatch (dispatchContinuation).
+function resumedDelivery(delivery, session) {
   const { backendError, backendFailure, ...rest } = delivery ?? {};
-  return { ...rest, staleError: backendError ?? backendFailure?.error ?? rest.staleError ?? null };
+  return { ...rest, staleError: backendError ?? backendFailure?.error ?? rest.staleError ?? session?.staleError ?? null };
 }
 
 // The run is running again after its resume message was sent (or is confirmed to have arrived).
 function resumedRun(engine, run, hold, intent, now) {
   transition(engineState(engine), run.run, "running", {
     note: null, suspension: null, queueReason: null, quotaRecoveries: hold.failures, quotaProbe: hold.pool, quotaSince: hold.since ?? hold.observedAt ?? null,
-    delivery: { ...resumedDelivery(run.delivery), previousTurn: hold.failedTurn, dispatchedAt: intent.at, idleObservedAt: null },
+    delivery: { ...resumedDelivery(run.delivery, run.session), previousTurn: hold.failedTurn, dispatchedAt: intent.at, idleObservedAt: null },
     times: { started: new Date(now).toISOString(), ended: null },
   }, now);
   engineState(engine).events.append({ kind: "run.resumed", run: run.run, pool: hold.pool, messageId: intent.id }, now);
