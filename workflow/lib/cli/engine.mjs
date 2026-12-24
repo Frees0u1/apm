@@ -31,7 +31,7 @@ async function broker(cli, { primaryRoot, configStore, stateDir }) {
     if (cli.flag("--json")) cli.print(JSON.stringify(r));
     else cli.print(`broker: ${r.runs} ${r.runs === 1 ? "run" : "runs"} checked, ${r.pending} waiting for you`);
   }));
-  return process.exit(0);
+  return 0;
 }
 
 function snapshotMaxAge(cli) {
@@ -74,13 +74,13 @@ async function tick(cli, { primaryRoot, configStore, stateDir }) {
   // host runs every tick this way); without it the tick starts nothing.
   const r = await withPaseo(() => (cli.flag("--paseo") ? paseoOrFail() : null), (paseo) => withBackend(paseo ? backendOf(cli, paseo, { paseoBackend, reconnect: paseo.reconnect, cliUsage: cliUsageRunner() }) : null, (backend) => engineTick(cliEngine(config, readGh, dir, { store: configStore(config.root), refresh: !cli.flag("--no-refresh"), snapshotMaxAgeMs, readIdentity, backend }))));
   printTick(cli, r);
-  return process.exit(r.errors.length ? 1 : 0);
+  return r.errors.length ? 1 : 0;
 }
 
 async function serve(cli, { repoRoot }) {
   if (!cli.flag("--stdio")) cli.fail("engine serve --stdio");
   const [{ serve: serveStdio }, { VERSION }] = await Promise.all([lib("engine/serve"), lib("skills")]);
-  return serveStdio({ input: process.stdin, output: process.stdout, root: repoRoot(), deps: { version: VERSION } });
+  return serveStdio({ input: process.stdin, output: cli.stdout, root: repoRoot(), deps: { version: VERSION } });
 }
 
 async function panel(cli, { repoRoot, primaryRoot, loadConfig, configStore, stateDir }) {
@@ -119,7 +119,9 @@ async function handoff(cli, base, dir) {
   const { repoRoot, loadConfig, configStore } = base;
   if (!cli.parsed.values.has("--issue") && !cli.parsed.values.has("--from")) return runAction(cli, base, dir);
   const { option, flag } = cli;
-  return cli.print(await (await lib("engine/cli")).runHandoffCli({ issue: option("--issue", null), from: option("--from", null), to: option("--to", null), yes: flag("--yes"), json: flag("--json"), runId: cli.positional(2)[0], engine: { dir, config: loadConfig(repoRoot()), store: configStore(repoRoot()), now: () => Date.now() }, by: (await cli.kit()).byLogin(repoRoot()), fail: cli.fail }));
+  const { text, code } = (await lib("engine/cli")).runHandoffCli({ issue: option("--issue", null), from: option("--from", null), to: option("--to", null), yes: flag("--yes"), json: flag("--json"), runId: cli.positional(2)[0], engine: { dir, config: loadConfig(repoRoot()), store: configStore(repoRoot()), now: () => Date.now() }, by: (await cli.kit()).byLogin(repoRoot()), fail: cli.fail });
+  cli.print(text);
+  return code;
 }
 
 // The repository's Paseo project for the engine's role checkouts (`<repo>/agents`), made if missing; setup runs this.
@@ -135,13 +137,14 @@ async function project(cli, { repoRoot }, dir) {
 
 async function ack(cli, _base, dir) {
   const engineSignals = await lib("engine/signals");
-  const by = cli.option("--by", process.env.PASEO_AGENT_ID ? `supervisor:${process.env.PASEO_AGENT_ID.slice(0, 8)}` : os.userInfo().username);
+  const agentId = cli.env.PASEO_AGENT_ID;
+  const by = cli.option("--by", agentId ? `supervisor:${agentId.slice(0, 8)}` : os.userInfo().username);
   const keys = cli.positional(2);
   if (!keys.length) cli.fail(USAGE);
   const r = engineSignals.ackSignals(dir, keys, { by });
   if (r.missing.length) cli.errPrint(`not queued: ${r.missing.join(", ")}`);
   if (r.acked.length) cli.print(`acked ${r.acked.join(", ")}`);
-  return process.exit(r.missing.length ? 1 : 0);
+  return r.missing.length ? 1 : 0;
 }
 
 // Sub-commands that find their own state directory.
@@ -152,7 +155,7 @@ const ON_STATE = { panel, retry, handoff, cancel: runAction, permission: runActi
 export async function engine(cli) {
   const { sub } = cli;
   // Reads load only the config and state helpers; a sub-command that does more loads the rest in its own handler.
-  const [{ repoRoot, primaryRoot, loadConfig, configStore }, { stateDir, statePath }] = await Promise.all([lib("config"), lib("state")]);
+  const { repoRoot, primaryRoot, loadConfig, configStore, stateDir, statePath } = await cli.kit();
   const base = { repoRoot, primaryRoot, loadConfig, configStore, stateDir };
   if (Object.hasOwn(OWN_STATE, sub)) return OWN_STATE[sub](cli, base);
   const dir = (["line", "rebuild-line", "merge-queue"].includes(sub) ? statePath : stateDir)(primaryRoot(repoRoot()));

@@ -119,6 +119,7 @@ export type InFlightRow = {
  * `pr` item in `needsYou.items` or as a row in `inFlight`, never both and never neither.
  * Note that a `question`, `approval`, or `run` card may still reference a PR that is also in `inFlight`:
  * that card is the agent's question or run problem, not the PR row itself.
+ * One exception: a PR that the record lists as merged (`recentlyMerged`) is left out of `inFlight`.
  */
 export type ForYouModel = {
   needsYou: {
@@ -127,6 +128,8 @@ export type ForYouModel = {
     total: number;
   };
   inFlight: InFlightRow[];
+  /** The 2 newest merges of `mergeQueue.merged`, newest first; `at` is an ISO time. A PR in this list is not in `inFlight`. */
+  recentlyMerged: { pr: number; title: string | null; sha: string | null; at: string }[];
 };
 
 export declare const FOR_YOU_CATEGORIES: readonly ForYouCategory[];

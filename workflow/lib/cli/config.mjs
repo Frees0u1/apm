@@ -41,7 +41,7 @@ function permissionsPolicy(cli, { repoRoot, loadConfig, policy, agy, parseTarget
   const repoConfig = loadConfig(root);
   const provider = parseTarget(cli.option("--provider", repoConfig.dispatch.provider)).provider;
   const cwd = path.resolve(cli.option("--cwd", root));
-  const vars = { ...agy.placeholderValues(repoConfig, cwd) };
+  const vars = { ...agy.placeholderValues(repoConfig, cwd, cli.env) };
   const role = cli.positional(2)[0];
   if (role && !policy.POLICY_ROLES.includes(role)) cli.fail(`role is one of ${policy.POLICY_ROLES.join(", ")}`);
   const out = (role ? [role] : policy.POLICY_ROLES).map((r) => policy.compile(repoConfig, r, provider, vars));
@@ -50,14 +50,14 @@ function permissionsPolicy(cli, { repoRoot, loadConfig, policy, agy, parseTarget
     cli.print(`${c.role}: policy ${c.policy} (${c.caps.join(", ")}) on ${provider}, mode ${c.mode}${c.problems.length ? `\n  problems: ${c.problems.join("; ")}` : ""}`);
     if (role) cli.print(c.args ? `  args: ${c.args.join(" ")}${c.rules ? `\n  rules (execpolicy, written to the worktree's .codex/rules/apm.rules):\n${c.rules.replace(/^(?=.)/gm, "    ")}` : ""}` : JSON.stringify(c.settings, null, 2));
   }
-  return process.exit(out.some((c) => c.problems.length) ? 1 : 0);
+  return out.some((c) => c.problems.length) ? 1 : 0;
 }
 
 // What the broker does with the requests it saw before (design 7.5).
-function permissionsReplay(cli, { config: repoConfig, store, dir, root, permExplain }) {
+function permissionsReplay(cli, { config: repoConfig, store, dir, permExplain }) {
   const since = cli.option("--since", null);
-  const r = permExplain.replay({ config: repoConfig, grants: store.grants(), dir, since, cwd: path.resolve(cli.option("--cwd", root)) });
-  if (cli.flag("--json")) return cli.print(JSON.stringify({ ...r, allowed: [...r.allowed], denied: [...r.denied], granted: [...r.granted] }, null, 2));
+  const r = permExplain.replay({ config: repoConfig, grants: store.grants(), dir, since });
+  if (cli.flag("--json")) return cli.print(JSON.stringify({ ...r, allowed: [...r.allowed], denied: [...r.denied], granted: [...r.granted], unjudged: [...r.unjudged] }, null, 2));
   return cli.print(permExplain.formatReplay(r, { profile: store.active() ?? "default", since }));
 }
 
@@ -69,7 +69,7 @@ function permissionsExplain(cli, k, m) {
   const repoConfig = loadConfig(root);
   const store = configStore(root);
   const dir = stateDir(primaryRoot(root));
-  if (cli.sub === "replay") return permissionsReplay(cli, { config: repoConfig, store, dir, root, permExplain });
+  if (cli.sub === "replay") return permissionsReplay(cli, { config: repoConfig, store, dir, permExplain });
   const [tool, rawInput, providerOpt, cwdOpt, asJson] = [cli.option("--tool", null), cli.option("--input", "{}"), cli.option("--provider", null), cli.option("--cwd", root), cli.flag("--json")]; // options first: positional would take `--tool <name>` for the command
   const [role, command] = cli.positional(2);
   if (!role || !policy.POLICY_ROLES.includes(role) || (command == null) === (tool == null)) cli.fail(`permissions explain <role> '<command>' | <role> --tool <name> [--input <json>] [--provider <name>] [--cwd <dir>] [--json]  (roles: ${policy.POLICY_ROLES.join(", ")})`);
@@ -108,9 +108,9 @@ async function permissionsNative(cli, { repoRoot }, perms) {
   const command = [provider, ...nativeArgs];
   const profile = perms.supportsLocalPermissions(command, provider) ? perms.readPermissions(root, provider) : null;
   const [exe, ...launchArgs] = perms.applyLocalPermissions(command, provider, profile);
-  const result = spawnSync(exe, launchArgs, { stdio: "inherit" });
+  const result = spawnSync(exe, launchArgs, { stdio: "inherit", env: cli.env, cwd: cli.cwd });
   if (result.error) throw result.error;
-  process.exitCode = result.status ?? (128 + (os.constants.signals[result.signal] ?? 0));
+  return result.status ?? (128 + (os.constants.signals[result.signal] ?? 0));
 }
 
 export async function permissions(cli) {
@@ -149,7 +149,7 @@ async function runtimeCall(cli, call) {
   } catch (e) {
     if (e.usage) cli.fail(`apm-flow ${cli.cmd}: ${e.message}\n${await cli.usage(cli.cmd)}`);
     cli.errPrint(e.message);
-    process.exit(1);
+    return cli.exit(1);
   }
 }
 
@@ -360,7 +360,7 @@ function issueModel(cli, { ctx, p, repoConfig, effortOver }, m, what) {
     issue = gh.json("api", `repos/{owner}/{repo}/issues/${what}`);
   } catch {
     cli.errPrint(`issue #${what} not found, or GitHub could not be read (gh auth status)`);
-    process.exit(1);
+    cli.exit(1);
   }
   if (issue?.pull_request) cli.fail(`#${what} is a pull request; give its issue's number`);
   const choice = m.modelChoice(issue || {}, p, repoConfig.labels, effortOver);

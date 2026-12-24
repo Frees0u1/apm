@@ -554,6 +554,8 @@ out["apm.line.brief"] = lineBriefSchema.parse({
     briefRun("v1", "verifier", 110, { round: 2, sinceMs: 25 * minute, status: "fail", pr: 71, permissionWaits: [{ from: bt(112), to: bt(118), request: "q1", subject: "gh pr checks", decision: "allow", answer: null, by: "maintainer", waitMs: 6 * minute }] }),
     briefRun("r1", "implementer", 140, { round: 3, sinceMs: 30 * minute, pr: 71 }),
     briefRun("v2", "verifier", 170, { round: 3, sinceMs: 30 * minute, status: "pass", pr: 71 }),
+    { kind: "approval", at: bt(180), sinceMs: 10 * minute, round: 3, issue: 70, pr: 71, by: "octocat", role: "human", outcome: "approved", text: "human approved PR 71" },
+    { kind: "approval", at: bt(185), sinceMs: 5 * minute, round: 3, issue: 70, pr: 71, by: "frees0u1", role: "supervisor", outcome: "approved", text: "supervisor approved PR 71" },
     { kind: "merge", at: bt(195), sinceMs: 25 * minute, round: 3, issue: 70, text: "PR 71 merged", pr: 71 },
   ],
   durations: { rounds: [], maintainerWait: { totalMs: 15 * minute, spans: [{ why: "pass", from: bt(175), to: bt(190), ms: 15 * minute }] } },

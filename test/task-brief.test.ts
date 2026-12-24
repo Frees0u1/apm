@@ -181,6 +181,26 @@ test("a rejected approval has a cross, not a check", () => {
   assert.equal(icon("rejected"), "CircleX");
 });
 
+test("an approval row names who decided: you, a login with its avatar, or the supervisor (also on the shared login)", () => {
+  const approval = (over: Record<string, unknown>) => ({ kind: "approval", at: iso(0), sinceMs: null, round: 1, issue: 7, pr: 9, role: "human", outcome: "approved", by: "Frees0u1", text: "human approved PR 9", ...over });
+  const node = (over: Record<string, unknown>, me: string | null = "Frees0u1") => nodes(briefView(brief([approval(over)]), null, NOW, me).rows)[0];
+  const mine = node({});
+  assert.deepEqual([mine.title, mine.avatar], ["You approved PR 9", null]);
+  assert.equal(node({ by: "maintainer" }).title, "You approved PR 9");
+  const other = node({ by: "octocat" });
+  assert.deepEqual([other.title, other.avatar, other.badge.icon], ["octocat approved PR 9", "octocat", "Check"]);
+  assert.equal(node({ by: "octocat" }, null).title, "octocat approved PR 9");
+  const sup = node({ role: "supervisor" });
+  assert.deepEqual([sup.title, sup.avatar, sup.badge.icon], ["Supervisor approved PR 9", null, "Eye"]);
+  assert.equal(node({ by: null }).title, "Someone approved PR 9");
+  assert.deepEqual([node({ outcome: "rejected" }).title, node({ outcome: "rejected" }).badge.icon], ["You rejected PR 9", "CircleX"]);
+  const rejected = node({ outcome: "rejected", by: "octocat" });
+  assert.deepEqual([rejected.title, rejected.avatar], ["octocat rejected PR 9", "octocat"]);
+  const supRejected = node({ outcome: "rejected", role: "supervisor" });
+  assert.deepEqual([supRejected.title, supRejected.badge.icon], ["Supervisor rejected PR 9", "CircleX"]);
+  assert.match(mine.label, /You approved PR 9$/);
+});
+
 test("a payload without the new fields still parses and draws", () => {
   const n = nodes(briefView(ended, null, NOW).rows);
   assert.equal(n.length, 7);

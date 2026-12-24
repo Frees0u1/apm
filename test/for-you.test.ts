@@ -76,6 +76,7 @@ test("AC-1: shared/for-you.mjs has zero Node imports and handles empty input", (
       total: 0,
     },
     inFlight: [],
+    recentlyMerged: [],
   });
   assert.deepEqual(forYouSchema.parse(empty), empty);
 });
@@ -491,4 +492,19 @@ test("AC-6: placePrReview results include structured code, and queueCompare orde
   };
 
   assert.deepEqual([...queue.prs].sort(queueCompare).map((e) => e.pr), [10, 20, 40]);
+});
+
+test("AC-2 (#1882): classifyForYou returns the 2 newest merges, newest first, and no merged PR is an In flight row", () => {
+  const H = "a".repeat(40);
+  const merged = (pr: number, at: string) => ({ pr, issue: null, title: `Change ${pr}`, sha: `${pr}`.repeat(7).slice(0, 40), at });
+  const out = classifyForYou({
+    prs: [{ pr: 1, headSha: H, states: ["Working"], managed: true, checks: "pending", verdict: "none" }, { pr: 2, headSha: H, states: ["Working"], managed: true, checks: "pending", verdict: "none" }],
+    mergeQueue: { prs: [], holds: [], merged: [merged(2, "2026-12-24T09:00:00Z"), merged(7, "2026-12-24T09:30:00Z"), merged(6, "2026-12-24T08:00:00Z")] },
+  } as unknown as Parameters<typeof classifyForYou>[0]);
+  assert.deepEqual(out.recentlyMerged.map((m) => m.pr), [7, 2], "at most 2, newest first");
+  assert.deepEqual(out.recentlyMerged[0], { pr: 7, title: "Change 7", sha: out.recentlyMerged[0].sha, at: "2026-12-24T09:30:00Z" });
+  assert.deepEqual(out.inFlight.map((r) => r.pr), [1], "PR 2 merged, so it is no In flight row");
+  assert.deepEqual(forYouSchema.parse(out).recentlyMerged, out.recentlyMerged);
+  assert.deepEqual(classifyForYou({}).recentlyMerged, [], "no merge gives an empty list");
+  assert.deepEqual(forYouSchema.parse({ needsYou: { items: [], counts: { question: 0, approval: 0, run: 0, pr: 0 }, total: 0 }, inFlight: [] }).recentlyMerged, [], "an older model has no field");
 });

@@ -15,6 +15,8 @@ import { NeedsYou } from "./NeedsYou";
 import { needsPrKeys } from "./needs-you";
 import { InFlight } from "./InFlight";
 import { inFlightShown } from "./in-flight";
+import { RecentlyMerged } from "./RecentlyMerged";
+import type { MergedRow } from "../shared/panel.ts";
 import { ForYouContext, RepoEnginesContext, type ForYouShown } from "./RepoEngines";
 import { AgentRow, AgentsProvider } from "./Agents";
 import { useHandBack } from "./HandBack";
@@ -37,8 +39,9 @@ import { useTone, refOf, ManualBadge } from "./Board";
 // The maintainer can act on it: any design review, and code reviews except their own PRs in a repository that does not approve them with a comment.
 const canActOn = (pr: Pr) => pr.column === "review" && (pr.draft || !pr.mine || !!pr.selfApprove);
 
+const NO_MERGED_ROWS: MergedRow[] = [];
 // A repository the shell has no For you model for yet.
-const NO_FOR_YOU: ForYouShown = { needsYou: null, inFlight: null, acted: [], error: null, feedError: null };
+const NO_FOR_YOU: ForYouShown = { needsYou: null, inFlight: null, recentlyMerged: [], acted: [], error: null, feedError: null };
 
 export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent, onOpenProfile }: {
   q: ReturnType<typeof usePrs>; repo: string; preview: PreviewRead | undefined; loginFailed: boolean; retrying: boolean;
@@ -116,6 +119,7 @@ export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent
           />
         </View>
         {body}
+        {view.kind === "preview" ? null : <RecentlyMerged repo={repo} model={forYou.get(repo.toLowerCase())?.recentlyMerged ?? NO_MERGED_ROWS} />}
         {sources[0] ? <ProvidersPanel key={sources[0].repo} repo={sources[0].repo} snapshot={engines.get(sources[0].repo.toLowerCase())} onOpenProfile={onOpenProfile} /> : null}
         {sources[0] ? <SupervisorDay repo={sources[0].repo} /> : null}
       </ScrollView>

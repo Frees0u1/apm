@@ -448,8 +448,15 @@ const BRIEF_ROWS = byKind({
   },
   approval: (e, at, bc, add) => {
     if (!ofIssue(e, bc)) return;
-    const actor = approvalActor(e, bc.supervisorApproves);
-    add(at, { kind: "approval", pr: e.pr ?? null, by: e.by ?? null, head: e.head ?? null, role: actor, outcome: e.decision ?? null, text: approvalText(actor, e) });
+    // One row per GitHub review: the engine writes a second `approval` for the same review after a head sync. The repeat
+    // adds no row, but still ends the maintainer wait like the first.
+    const id = reviewIdOfEvent(e);
+    const repeat = id !== null && bc.reviews.has(`${e.pr ?? ""}:${id}`);
+    if (id !== null) bc.reviews.add(`${e.pr ?? ""}:${id}`);
+    if (!repeat) {
+      const actor = approvalActor(e, bc.supervisorApproves);
+      add(at, { kind: "approval", pr: e.pr ?? null, by: e.by ?? null, head: e.head ?? null, role: actor, outcome: e.decision ?? null, text: approvalText(actor, e) });
+    }
     if (e.decision === "approved") bc.mark.push({ at, kind: e.kind });
   },
   "supervisor.escalate": (e, at, bc, add) => {
@@ -647,7 +654,7 @@ export function lineBrief(state, { issue } = {}) {
   const merged = log.some((e) => e.kind === "merged" && issueOf(e) === issue);
   const holds = new Map();
   const mark = [];
-  const bc = { issue, issueOfPr, issueOf, skips, supervisorApproves, live, mark, merged, rework: new Map(), reworkAts: [] };
+  const bc = { issue, issueOfPr, issueOf, skips, supervisorApproves, live, mark, merged, rework: new Map(), reworkAts: [], reviews: new Set() };
   for (const [i, e] of log.entries()) {
     const at = ms(e.at);
     const add = (t, x) => push(t, x, i);
