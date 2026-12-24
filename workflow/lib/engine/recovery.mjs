@@ -162,7 +162,8 @@ export function expireQuotaProbes(engine, now = engine.now()) {
 export async function settleQuotaProbes(engine, now = engine.now()) {
   if (engine.dryRun) return [];
   const out = [];
-  for (const r of listRuns(engineState(engine))) {
+  // A running probe is always indexed: no day folder is read.
+  for (const r of engineState(engine).runs.indexed()) {
     if (!r.quotaProbe || !["running", "waiting"].includes(r.state) || !hasHandle(r.backend)) continue;
     const backend = engine.backends?.[r.backend.kind];
     if (typeof backend?.lastTurn !== "function") continue;
