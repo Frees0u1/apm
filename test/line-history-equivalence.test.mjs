@@ -94,6 +94,16 @@ function sourceOf(h, immutable) {
 }
 
 const json = (v) => JSON.parse(JSON.stringify(v));
+// The brief without what came after the frozen copy: the why fields and the rework text. The rest must match.
+const NEW_BRIEF_KEYS = ["actor", "reason", "count", "slotWait", "cause", "stale"];
+const briefJson = (brief) => {
+  const out = json(brief);
+  for (const entry of out.entries) {
+    for (const key of NEW_BRIEF_KEYS) delete entry[key];
+    if (entry.kind === "rework") delete entry.text;
+  }
+  return out;
+};
 const times = (h) => {
   const last = Date.parse(h.end) / MIN - T0 / MIN;
   return [-100, 0, 7, 40, 120, 333, 500, 777, 1000, last / 2, last, last + 500].map(iso).concat([iso(0)]);
@@ -111,7 +121,7 @@ for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
       if (mergedPr) filters.push({ sinceMerge: mergedPr });
       for (const f of filters) assert.deepEqual(json(after.lineEvents(source, f)), json(before.lineEvents(old, f)), `events ${JSON.stringify(f)}`);
       for (const t of times(h)) assert.deepEqual(json(after.lineAt(source, t)), json(before.lineAt(old, t)), `at ${t}`);
-      for (const issue of [1, 3, 7, 14]) assert.deepEqual(json(after.lineBrief(source, { issue })), json(before.lineBrief(old, { issue })), `brief ${issue}`);
+      for (const issue of [1, 3, 7, 14]) assert.deepEqual(briefJson(after.lineBrief(source, { issue })), briefJson(before.lineBrief(old, { issue })), `brief ${issue}`);
       // Again, in the other order, from the kept fold.
       for (const t of times(h).toReversed()) assert.deepEqual(json(after.lineAt(source, t)), json(before.lineAt(old, t)), `again at ${t}`);
       for (const f of filters) assert.deepEqual(json(after.lineEvents(source, f)), json(before.lineEvents(old, f)), `again events ${JSON.stringify(f)}`);

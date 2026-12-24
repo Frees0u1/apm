@@ -641,10 +641,18 @@
   },
   "shared/line-history.mjs": {
     "complexity": {
-      "count": 10
+      "count": 8
     },
     "no-nested-ternary": {
-      "count": 5
+      "count": 4
+    }
+  },
+  "shared/line-projection.mjs": {
+    "complexity": {
+      "count": 2
+    },
+    "no-nested-ternary": {
+      "count": 1
     }
   },
   "shared/notify-events.mjs": {
@@ -855,9 +863,6 @@
   "workflow/lib/doctor.mjs": {
     "complexity": {
       "count": 3
-    },
-    "max-depth": {
-      "count": 2
     },
     "max-params": {
       "count": 2
