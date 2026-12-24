@@ -21,16 +21,22 @@ export type PrimaryAction =
   | { kind: "review"; label: "Review" }
   | { kind: "answer"; label: "Answer"; target: "blocked" | "apm" };
 
+// The loading state of one board subscription (client/feed-gate.ts): "data" once it delivered, "failed" when it has
+// no data and errored, closed or stalled (no first event in STALL_MS), else "loading". `retry` opens a new subscription.
+export type FeedGateState = { state: "data" | "loading" | "failed"; error: string | null; retry(): void };
+
 export type RepoEngineSnapshot = {
   status: EngineStatus | null;
   inbox: Inbox | null;
-  // Why the inbox subscription failed before its first event; null while it is loading or once it has data.
+  // Why the inbox subscription failed (or stalled) before its first event; null while it is loading or once it has data.
   inboxError?: string | null;
   runs: RunRow[] | null;
   // Jobs waiting in the engine's queue.json, with admission's refusal reasons.
   queued?: QueuedJob[] | null;
   runtime: RuntimeEntry[] | null;
   runtimeError?: string | null;
+  // The loading state of each feed behind the snapshot, so a view can show an error with Retry in place of a skeleton.
+  feeds?: { status?: FeedGateState; inbox?: FeedGateState; runs?: FeedGateState; runtime?: FeedGateState };
 };
 
 // The queued engine jobs of one card: a PR row matches by `pr`, an issue card by `issue`.

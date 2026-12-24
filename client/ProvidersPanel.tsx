@@ -7,6 +7,8 @@ import { providerPauses, providerTiles } from "../shared/panel";
 import { useAct } from "./act";
 import { VendorMark } from "./Agents";
 import { answered } from "./answered";
+import { mergeGates } from "./feed-gate";
+import { FeedGate } from "./FeedGate";
 import { Press, Skeleton, useUi } from "./kit";
 import { Title } from "./panel-kit";
 import { QuotaMeters } from "./QuotaMeters";
@@ -26,7 +28,12 @@ export function ProvidersPanel({ snapshot, repo, onOpenProfile }: { snapshot?: R
   useEffect(() => {
     if (live && entries) answered.settlePauses(repo, live);
   }, [repo, entries, live]);
-  if (!panel || !live) return snapshot?.status ? null : <View style={{ gap: space[2] }}><Title text="Providers" /><Skeleton h={96} r={radius.panel} /></View>;
+  if (!panel || !live) {
+    // The tiles wait on the status and the runtime feeds; one that failed or stalled shows its error with Retry.
+    const gate = mergeGates(snapshot?.feeds?.status, snapshot?.feeds?.runtime);
+    if (snapshot?.status && gate?.state !== "failed") return null;
+    return <View style={{ gap: space[2] }}><Title text="Providers" /><FeedGate gate={gate} what="the providers" skeleton={<Skeleton h={96} r={radius.panel} />} /></View>;
+  }
 
   const profile = panel.profile.name;
   const tiles = providerTiles(panel.providers, live, (name) =>

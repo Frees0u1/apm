@@ -8,6 +8,8 @@ import { applied } from "./applied";
 import { dragReducer, mustCloseSheets, noDrag, noOverlays, overlaysReducer } from "./task-overlays";
 import { AlreadyRunningDialog } from "./AlreadyRunningDialog";
 import { Draggable, DropZone } from "./dnd";
+import { mergeGates } from "./feed-gate";
+import { FeedGate } from "./FeedGate";
 import { moveDirection, recordTravel } from "./motion";
 import { Btn, Chip, INPUT_FONT_COMPACT, InlineError, MONO, msg, open, PickRow, Sheet, useLastValue, useUi, Press, Card, Empty } from "./kit";
 import { useLatest } from "./useLatest";
@@ -175,6 +177,11 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
     <AgentsProvider items={q.data?.issues ?? NO_ISSUES} supervisors={q.data?.supervisors ?? NO_SUPERVISORS} openAgent={openAgent}>
       <View style={{ flex: 1 }}>
       <PreviewNote at={snapshotAt} />
+      {/* The cards read the runs and runtime feeds for their actions; one that failed or stalled shows one row with Retry and does not block the board. */}
+      {[...engines].map(([k, e]) => {
+        const gate = mergeGates(e.feeds?.runs, e.feeds?.runtime);
+        return gate?.state === "failed" ? <FeedRow key={k}><FeedGate gate={gate} what="the runs and holds" /></FeedRow> : null;
+      })}
       <Board
         noun="issues" width={272} query={q} picked={picked} onPick={onPick} reveal={reveal}
         empty={<Empty title="No open issues" />}
@@ -244,6 +251,10 @@ function PreviewNote({ at }: { at: string | null }) {
       Local snapshot from {age(at)} ago. Actions return when GitHub answers.
     </Text>
   );
+}
+function FeedRow({ children }: { children: ReactNode }) {
+  const { compact } = useUi();
+  return <View style={{ paddingHorizontal: compact ? space[3] : space[4], paddingTop: space[2] }}>{children}</View>;
 }
 const NO_ISSUES: Issue[] = [];
 export const NO_PRS: Pr[] = [];
