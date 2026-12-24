@@ -1,23 +1,25 @@
-// Agent avatars on PR and issue cards (docs/design.md 2.6): one avatar per current or past agent, the provider's own
-// shape and face (or its official mark alone, no tile), the role's shade of that provider's family on its badge, a
-// Docker-style name. Active agents pulse with one breathing ring in the provider's logo color; past agents have no ring. Pressing opens the agent's profile, whose button opens it in Paseo.
+// Agent avatars on PR and issue cards (docs/design.md 2.6): one avatar per current or past agent, the shared robot
+// (client/Robot.tsx) in the role's shade of its provider's family, with the role badge, and a Docker-style name. The robot
+// shows the state: a lit lamp and a bob while it runs, amber eyes and a dashed ring while it asks, a dark lamp while idle.
+// Pressing opens the agent's profile, whose button opens it in Paseo.
 import { useAgents, type Group, type AgentRef } from "@getpaseo/plugin/client";
 import type { PluginAgentSnapshot } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { Animated, Easing, Platform, Text, View, type ViewStyle } from "react-native";
+import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
+import { Text, View } from "react-native";
 import {
-  AGENT_COLORS, AGENT_ROLES, agentLabel, agentWho, cardAgents, issueCardAgents, profileAction, ROLE_ICON, ROLE_LABEL, rowLabel, stateWord, statusRank, time, visibleAgents,
+  AGENT_ROLES, agentLabel, agentWho, cardAgents, issueCardAgents, profileAction, ROLE_LABEL, rowLabel, stateWord, statusRank, time, visibleAgents,
   type AgentProvider, type CardAgent, type PaseoAgentInfo,
 } from "../shared/agents";
 import type { LedgerAgentView } from "../shared/contracts";
 import { ignore } from "../shared/ignore.mjs";
 import { age } from "./format";
 import { Btn, PickRow, Sheet, TABULAR, useUi, Press } from "./kit";
-import { useAnimatedValue } from "./motion";
+import { Robot } from "./Robot";
+import { bobPhase } from "./robot-geometry";
 import { isDarkSurface } from "./tint";
 import { avatar, optical, space, type } from "./tokens";
-import { ringColor, vendorIcon, type Vendor } from "./vendor-icons";
+import { vendorIcon, type Vendor } from "./vendor-icons";
 
 type AgentsCtx = { snapshots: Map<string, PaseoAgentInfo>; supervisors: Map<string, string>; openAgent?: (agentId: string) => void };
 const AgentsContext = createContext<AgentsCtx | null>(null);
@@ -87,170 +89,36 @@ export function useLiveAgentId(item: AgentCardTarget): string | null {
 
 /* ---------- The avatar ---------- */
 
-type Shape = { radius: (s: number) => Pick<ViewStyle, "borderTopLeftRadius" | "borderTopRightRadius" | "borderBottomLeftRadius" | "borderBottomRightRadius"> };
-const corners = (top: number, bottom: number) => ({ borderTopLeftRadius: top, borderTopRightRadius: top, borderBottomLeftRadius: bottom, borderBottomRightRadius: bottom });
-const SHAPES: Record<AgentProvider, Shape> = {
-  claude: { radius: (s) => corners(s / 2, s / 2) },
-  codex: { radius: (s) => corners(s * 0.22, s * 0.22) },
-  agy: { radius: (s) => corners(s / 2, s * 0.18) },
-  codebuddy: { radius: (s) => corners(s * 0.36, s * 0.36) },
-  opencode: { radius: (s) => corners(s / 2, s * 0.1) },
-  muse: { radius: (s) => corners(s * 0.36, s / 2) },
-  other: { radius: (s) => corners(s / 2, s / 2) },
-};
-const grow = (r: ReturnType<Shape["radius"]>, by: number) =>
-  Object.fromEntries(Object.entries(r).map(([k, v]) => [k, (v as number) + by])) as ReturnType<Shape["radius"]>;
-
-// A white feature at fractions of the size.
-const dot = (s: number, x: number, y: number, w: number, h: number, radius: number, color = "#fff"): ViewStyle =>
-  ({ position: "absolute", left: x * s, top: y * s, width: w * s, height: h * s, borderRadius: radius * s, backgroundColor: color });
-
-function Face({ provider, size: s, fill }: { provider: AgentProvider; size: number; fill: string }) {
-  switch (provider) {
-    case "claude": // dot eyes and a smile: the bottom half of a ring
-      return (
-        <>
-          <View style={dot(s, 0.25, 0.32, 0.17, 0.17, 0.085)} />
-          <View style={dot(s, 0.58, 0.32, 0.17, 0.17, 0.085)} />
-          <View style={{ position: "absolute", left: 0.3 * s, top: 0.56 * s, width: 0.4 * s, height: 0.18 * s, borderWidth: Math.max(1.5, 0.07 * s), borderTopWidth: 0,
-            borderColor: "#fff", borderBottomLeftRadius: 0.22 * s, borderBottomRightRadius: 0.22 * s }} />
-        </>
-      );
-    case "codex": // square eyes and a terminal cursor
-      return (
-        <>
-          <View style={dot(s, 0.24, 0.3, 0.17, 0.17, 0.03)} />
-          <View style={dot(s, 0.59, 0.3, 0.17, 0.17, 0.03)} />
-          <View style={dot(s, 0.24, 0.66, 0.24, 0.08, 0.02)} />
-        </>
-      );
-    case "agy": // a visor, with the eyes showing through it
-      return (
-        <>
-          <View style={dot(s, 0.15, 0.32, 0.7, 0.28, 0.14)} />
-          <View style={dot(s, 0.3, 0.39, 0.14, 0.14, 0.07, fill)} />
-          <View style={dot(s, 0.56, 0.39, 0.14, 0.14, 0.07, fill)} />
-        </>
-      );
-    case "codebuddy": // tall pill eyes and a flat mouth: a chat bubble's calm face
-      return (
-        <>
-          <View style={dot(s, 0.28, 0.28, 0.14, 0.26, 0.07)} />
-          <View style={dot(s, 0.58, 0.28, 0.14, 0.26, 0.07)} />
-          <View style={dot(s, 0.34, 0.68, 0.32, 0.07, 0.035)} />
-        </>
-      );
-    case "opencode": // angle brackets `< >`: two slanted strokes each, as in code
-      return (
-        <>
-          {[[0.2, 0.34, 40], [0.2, 0.5, -40], [0.62, 0.34, -40], [0.62, 0.5, 40]].map(([x, y, deg], i) => (
-            <View key={i} style={{ ...dot(s, x, y, 0.2, 0.07, 0.035), transform: [{ rotate: `${deg}deg` }] }} />
-          ))}
-        </>
-      );
-    case "muse": // dot eyes and a diamond spark: a flash of inspiration
-      return (
-        <>
-          <View style={dot(s, 0.25, 0.3, 0.16, 0.16, 0.08)} />
-          <View style={dot(s, 0.59, 0.3, 0.16, 0.16, 0.08)} />
-          <View style={{ ...dot(s, 0.44, 0.6, 0.12, 0.12, 0.02), transform: [{ rotate: "45deg" }] }} />
-        </>
-      );
-    default:
-      return (
-        <>
-          <View style={dot(s, 0.27, 0.4, 0.17, 0.17, 0.085)} />
-          <View style={dot(s, 0.56, 0.4, 0.17, 0.17, 0.085)} />
-        </>
-      );
-  }
-}
-
-// One half of a breath. The first version (0.4-1 opacity, 1.04 scale) was too faint to notice at a glance, so the
-// ring keeps a visible floor and a clear swing; this period is calmer than 1 s.
-const BREATH_MS = 1600;
-
-// Breathing glow around an active (running) avatar, matched to its color scheme.
-// Respects reduceMotion (the shared useReduceMotion of ./motion, through useUi) by rendering a static solid ring.
-export function RunningRing({ size, radius, color }: { size: number; radius: ReturnType<Shape["radius"]>; color: string }) {
-  const { reduceMotion } = useUi();
-  const breath = useAnimatedValue(0);
-  useEffect(() => {
-    if (reduceMotion) {
-      breath.setValue(1);
-      return;
-    }
-    breath.setValue(0);
-    const useNativeDriver = Platform.OS !== "web";
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(breath, { toValue: 1, duration: BREATH_MS, easing: Easing.inOut(Easing.sin), useNativeDriver }),
-        Animated.timing(breath, { toValue: 0, duration: BREATH_MS, easing: Easing.inOut(Easing.sin), useNativeDriver }),
-      ]),
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [breath, reduceMotion]);
-
-  if (reduceMotion) {
-    return (
-      <View pointerEvents="none" style={{ position: "absolute", left: -4, top: -4, width: size + 8, height: size + 8, borderWidth: 2, borderStyle: "solid", borderColor: color, ...grow(radius, 4) }} />
-    );
-  }
-  const ringOpacity = breath.interpolate({ inputRange: [0, 1], outputRange: [0.35, 1] });
-  const ringScale = breath.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1.1] });
-  return (
-    <Animated.View pointerEvents="none" style={{ position: "absolute", left: -4, top: -4, width: size + 8, height: size + 8, borderWidth: 2, borderStyle: "solid", borderColor: color,
-      ...grow(radius, 4), opacity: ringOpacity, transform: [{ scale: ringScale }] }} />
-  );
-}
-
-// The vendor's official mark at `size`, or null when the vendor has none (the caller draws its fallback).
+// The vendor's official mark at `size`, or null when the vendor has none (the caller draws its fallback). Provider rows
+// use it (client/ProvidersPanel.tsx, client/panel-kit.tsx); it is not an agent avatar.
 export function VendorMark({ vendor, size, dark }: { vendor: Vendor; size: number; dark?: boolean }) {
   const { base } = useUi();
   const icon = vendorIcon(vendor, dark ?? isDarkSurface(base.surface0));
   return icon ? <View style={{ width: size, height: size }}><Icon icon={icon} size={size} /></View> : null;
 }
 
-// The face (or the provider's official mark, alone on a transparent base), the ring for its state and the role badge.
+// A card agent's avatar: the robot in its role's shade with the role badge, bobbing in its own phase while it runs.
 // `cut` is the surface the badge is cut out of.
 export function AgentAvatar({ agent, size, cut }: { agent: CardAgent; size: number; cut: string }) {
-  return <ProviderAvatar provider={agent.provider} state={agent.status} size={size} role={agent.role} cut={cut} />;
+  return <ProviderAvatar provider={agent.provider} state={agent.status} size={size} role={agent.role} badge cut={cut} bobKey={agent.id} />;
 }
 
-// The dashed ring of an agent that needs you: around an avatar (`radius` is its largest corner) or the `+N` chip.
+// The dashed ring of the `+N` chip when a hidden agent needs you. A robot draws its own ring.
 // A dashed border renders only with a single radius on native, so the ring takes one radius.
 function AttentionRing({ radius }: { radius: number }) {
   const { c } = useUi();
   return <View pointerEvents="none" style={{ position: "absolute", left: -4, top: -4, right: -4, bottom: -4, borderWidth: 2, borderRadius: radius + space[1], borderStyle: "dashed", borderColor: c.statusWarning }} />;
 }
 
-// The one avatar of a provider with a state (docs/design.md 2.6): its mark or face, the state's ring and, with a role, the role badge.
-// `cut` is the surface the badge is cut out of.
-export function ProviderAvatar({ provider, state, size, role, cut }: { provider: AgentProvider; state: "running" | "attention" | "idle"; size: number; role?: CardAgent["role"]; cut?: string }) {
-  const { base } = useUi();
-  const fill = AGENT_COLORS[provider][role ?? "implementer"];
-  const radius = SHAPES[provider].radius(size);
-  const badge = size >= 28 ? 16 : 14;
-  const hasMark = !!vendorIcon(provider, false);
+// The one avatar of a provider with a state (docs/design.md 2.6): the shared robot, centred in a `size` x `size` box so rows
+// keep the spacing of a square avatar. The robot draws the state (lamp, eyes, ring) and, with `badge`, the role badge cut
+// out of `cut`. With a `bobKey` a running robot bobs in that key's phase; without one it stands still.
+export function ProviderAvatar({ provider, state, size, role, badge = false, cut, bobKey }: {
+  provider: AgentProvider; state: "running" | "attention" | "idle"; size: number; role: CardAgent["role"]; badge?: boolean; cut?: string; bobKey?: string;
+}) {
   return (
-    <View style={{ width: size, height: size }}>
-      {state === "idle" ? null
-        : state === "attention" ? <AttentionRing radius={Math.max(...Object.values(radius).map(Number))} />
-        : <RunningRing size={size} radius={radius} color={ringColor(provider, isDarkSurface(base.surface0))} />}
-      {hasMark ? (
-        <VendorMark vendor={provider} size={size} />
-      ) : (
-        <View style={{ width: size, height: size, overflow: "hidden", backgroundColor: fill, ...radius }}>
-          <Face provider={provider} size={size} fill={fill} />
-        </View>
-      )}
-      {role ? (
-        <View style={{ position: "absolute", right: -6, bottom: -6, width: badge + 4, height: badge + 4, borderRadius: (badge + 4) / 2, borderWidth: 2, borderColor: cut,
-          backgroundColor: fill, alignItems: "center", justifyContent: "center" }}>
-          <Icon name={ROLE_ICON[role]} size={size >= 28 ? 11 : 10} color="#fff" />
-        </View>
-      ) : null}
+    <View style={{ width: size, height: size, alignItems: "center" }}>
+      <Robot provider={provider} role={role} state={state} h={size} badge={badge} cut={cut} phase={bobKey === undefined ? null : bobPhase(bobKey)} />
     </View>
   );
 }

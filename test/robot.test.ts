@@ -11,7 +11,9 @@ import { AGENT_COLORS } from "../shared/agents.ts";
 const ratio = (a: string, b: string) => contrast(parse(a)!, parse(b)!);
 
 // Every size the board draws the robot at: the riders row on a phone and on wide, the booth, the card avatars and the
-// 28 px run avatar (client/run-ui.tsx).
+// run avatar (client/run-ui.tsx), whose size is read from its source.
+const runUi = readFileSync(new URL("../client/run-ui.tsx", import.meta.url), "utf8");
+const runAvatarSize = /function RunAvatar[\s\S]*?size=\{avatar\.(sm|md|lg)\}/.exec(runUi)?.[1] as keyof typeof avatar | undefined;
 const SIZES: [string, number][] = [
   ["phone rider", lineGeometry(true, 390).riderH],
   ["wide rider", lineGeometry(false, 1280).riderH],
@@ -19,8 +21,12 @@ const SIZES: [string, number][] = [
   ["avatar.sm", avatar.sm],
   ["avatar.md", avatar.md],
   ["avatar.lg", avatar.lg],
-  ["run avatar", 28],
+  ["run avatar", runAvatarSize ? avatar[runAvatarSize] : NaN],
 ];
+
+test("the run avatar draws at a token size, avatar.md", () => {
+  assert.equal(runAvatarSize, "md", "RunAvatar passes size={avatar.md} to ProviderAvatar");
+});
 
 test("at every board size the robot, its ring and its bob range fit inside its box, and the bob is 4% of its height", () => {
   const { ring } = ROBOT;

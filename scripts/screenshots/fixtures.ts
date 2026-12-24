@@ -161,7 +161,10 @@ const out = {
     issues: [
       issue(41, "Export the board as CSV", "Backlog"), issue(42, "Dark theme contrast on cards", "Triage"),
       issue(43, "Retry a failed webhook delivery", "Ready", { chips: { shown: [{ kind: "priority", text: "P2", emphasis: null }, { kind: "size", text: "Size M", emphasis: null }], more: [] } }),
-      issue(44, "Cards flicker when the list refreshes", "Working", { chips: { shown: [{ kind: "priority", text: "P0", emphasis: 0 }, { kind: "size", text: "Size S", emphasis: null }], more: [] } }),
+      issue(44, "Cards flicker when the list refreshes", "Working", { chips: { shown: [{ kind: "priority", text: "P0", emphasis: 0 }, { kind: "size", text: "Size S", emphasis: null }], more: [] },
+        // 4 agents of 4 providers: the card shows 2 avatars and the `+2` chip, which opens the agents list (views agents-sheet, agent-profile).
+        agents: [{ id: "a4", role: "planner", status: "idle", since: at, provider: "claude" }, { id: "a5", role: "implementer", status: "running", since: at, provider: "codebuddy" },
+          { id: "a6", role: "reviewer", status: "idle", since: at, provider: "agy" }, { id: "a10", role: "verifier", status: "idle", since: at, provider: "codex" }] }),
       issue(45, "Review list shows stale approvals", "PendingReview"), issue(49, "Group agents by repository", "Working", { manual: true }),
       issue(47, "Webhook retries during the release freeze", "Blocked"),
       issue(48, "Rework the notification settings", "Blocked", { breakdown: { done: 1, total: 3 } }),
@@ -176,8 +179,11 @@ const out = {
   },
   [boardPrs.name]: {
     prs: [
-      pr(51, "Board: keep the card moved after Approve", "review", { agents: [{ id: "a1", role: "implementer", status: "idle", since: at, provider: "claude" }, { id: "a2", role: "reviewer", status: "running", since: at, provider: "claude" }, { id: "a3", role: "verifier", status: "idle", since: at, provider: "claude" }] }), pr(52, "Design: Reviews board layout", "review", { draft: true, verdict: "none", state: "PendingDesign", designSince: at }),
-      pr(53, "Engine: coalesce webhook refreshes", "revise", { verdict: "fail", checks: "fail" }), pr(54, "Client: settings sheet", "working", { state: "Working", verdict: "none", checks: "pending" }),
+      // 4 agents of 3 providers: its review sheet shows 2 avatars and the `+2` chip.
+      pr(51, "Board: keep the card moved after Approve", "review", { agents: [{ id: "a0", role: "planner", status: "idle", since: at, provider: "codex" }, { id: "a1", role: "implementer", status: "idle", since: at, provider: "claude" }, { id: "a2", role: "reviewer", status: "running", since: at, provider: "agy" }, { id: "a3", role: "verifier", status: "idle", since: at, provider: "claude" }] }), pr(52,"Design: Reviews board layout", "review", { draft: true, verdict: "none", state: "PendingDesign", designSince: at }),
+      // A review row with agents (PRs in Needs you show none): the Agent column of the table.
+      pr(53, "Engine: coalesce webhook refreshes", "revise", { verdict: "fail", checks: "fail",
+        agents: [{ id: "a11", role: "implementer", status: "running", since: at, provider: "opencode" }, { id: "a12", role: "verifier", status: "idle", since: at, provider: "claude" }] }), pr(54, "Client: settings sheet", "working", { state: "Working", verdict: "none", checks: "pending" }),
       pr(55, "Docs: refresh the install guide", "revise", { state: "Working", verdict: "none", conflicting: true }),
       pr(63, "Broker: retry a refused merge", "merge"), pr(61, "Broker: allow arithmetic expansion", "merge"), pr(62, "Docs: describe the merge queue", "merge"),
       pr(66, "Tests: cover queued verification", "review", { verdict: "none" }), pr(68, "Docs: tidy the install steps", "review", { manual: true }),
