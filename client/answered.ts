@@ -6,9 +6,10 @@
 // A record that the engine data has caught up with is not forgotten at once: snapshots can arrive out of order (a read that
 // started before the write can finish after a newer one), so it keeps its overlay for SETTLED_GRACE_MS, then goes. When a
 // record settles, the older records of the same item go with it: their result was skipped or overtaken.
-import type { Inbox, RuntimeEntry } from "../shared/panel.ts";
+import type { ForYou, Inbox, RuntimeEntry } from "../shared/panel.ts";
 import { sameName } from "../shared/helpers.mjs";
 import { APPLIED_TTL_MS } from "./applied.ts";
+import { dropNeeds } from "./needs-you.ts";
 
 // Longer than the server's push interval (server/apm.ts), so one late push cannot undo a settled answer.
 export const SETTLED_GRACE_MS = 30_000;
@@ -108,6 +109,12 @@ export function createAnswered(timer: Timer = defaultTimer, clock: () => number 
       const keys = new Set(of("inbox", repo, now).map((r) => r.key));
       if (!keys.size) return inbox;
       return { ...inbox, decisions: inbox.decisions.filter((d) => !keys.has(decisionKey(d.id))), permissions: inbox.permissions.filter((a) => !keys.has(askKey(a))) };
+    },
+    // The server's Needs you model (`apm.for-you`) without the cards that have a pending answer. The item keys are the
+    // same `d:` and `p:` keys. The counts and the total are counted again from the server `category` of the items left.
+    overlayNeedsYou(repo: string, needsYou: ForYou["needsYou"], now = Date.now()): ForYou["needsYou"] {
+      const keys = new Set(of("inbox", repo, now).map((r) => r.key));
+      return keys.size ? dropNeeds(needsYou, (it) => keys.has(it.key)) : needsYou;
     },
     // Whether the provider shows as paused: the pending request wins while the server has not caught up.
     paused,

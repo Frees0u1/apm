@@ -79,6 +79,8 @@ export const GROUPS = [
 
   // ── Needs you ────────────────────────────────────────────────
   // One group for each card kind (client/NeedsYou.tsx); a name stays unique inside the view.
+  { view: "Needs you", file: "NeedsYou.tsx", component: "FilterRow", controls: [["Filter chip", "{`${chip.label}, ${chip.count}`}"]] },
+  { view: "Needs you", file: "NeedsYou.tsx", component: "PrCard", controls: [["Review PR", "Review PR #"]] },
   { view: "Needs you", file: "NeedsYou.tsx", component: "MergeHoldCard", controls: [["Open review", "Open review of PR #"]] },
   {
     view: "Needs you", file: "NeedsYou.tsx", component: "PermissionCard",

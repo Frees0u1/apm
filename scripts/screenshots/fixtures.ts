@@ -1,6 +1,8 @@
 // What the board shows in a screenshot: a small, fixed set of cards, checked against the real contracts so the data
 // cannot drift from what the server sends.
-import { acceptDesign, approvePr, requestChangesPr, boardIssues, boardPrs, prSummary, selfApprovePr, configGet, DEFAULT_STATES, DEFAULT_WORKFLOW, engineStatusSchema, inboxSchema, legacyConfig, listRepos, repoFormats, repoWorkflows, requestProviders, runsFeedSchema, runtimeFeedSchema, settingsSchema, webhookStatus, whoami } from "../../shared/contracts.ts";
+import { acceptDesign, approvePr, requestChangesPr, boardIssues, boardPrs, prSummary, selfApprovePr, configGet, DEFAULT_STATES, DEFAULT_WORKFLOW, engineStatusSchema, inboxSchema, legacyConfig, listRepos, prSchema, repoFormats, repoWorkflows, requestProviders, runsFeedSchema, runtimeFeedSchema, settingsSchema, webhookStatus, whoami } from "../../shared/contracts.ts";
+// The shared classifier, not server/for-you.ts: a --ref run copies only client/ and shared/ of the base.
+import { classifyForYou } from "../../shared/for-you.mjs";
 // The GitHub group of Settings. Method names are strings, so a --ref run still builds against a base without the RPC.
 const GH_ACCOUNTS = "apm.gh.accounts";
 import { lineBriefSchema } from "../../shared/agents-line.ts";
@@ -477,6 +479,29 @@ if (scenario === "supervisor-stale") {
     status.panel.health = { ...(status.panel.health as Record<string, unknown>), error: "supervisor brief b1: connection reset (try 2 of 5)" };
   }
 }
+// The For you model (`apm.for-you`): the shared classifier over the fixture PRs, the inbox and the runs, with the PR
+// input that server/for-you.ts `forYouPr` builds. A merge-column PR is approved (the server reads that from GitHub).
+// The engine records come from the Paseo agents, which the screenshots do not have.
+const forYouEvent = () => {
+  const listed = scenario === "empty" ? [] : (out[boardPrs.name] as { prs: { column: string }[] }).prs;
+  const prs = listed.map((raw) => {
+    const p = prSchema.parse({ ...raw, approved: raw.column === "merge" });
+    const states = p.state ? [p.state] : [];
+    return {
+      repo: p.repo, pr: p.number, title: p.title, headSha: p.headSha, isDraft: p.draft, states, blocked: p.blocked, manual: p.manual,
+      managed: !p.manual && (states.length > 0 || p.issues.length > 0 || p.verdict !== null), checks: p.checks, conflicting: p.conflicting,
+      verdict: p.verdict, approved: p.approved, changesRequested: p.changes, issues: p.issues, updatedAt: p.updatedAt,
+    };
+  });
+  const box = apmEvents["apm.inbox"] as typeof inbox;
+  const runs = apmEvents["apm.runs"] as { runs: unknown[]; queued?: unknown[] };
+  const forYou = classifyForYou({
+    prs, decisions: box.decisions, permissions: box.permissions, noVerdict: box.noVerdict, mergeQueue: box.mergeQueue,
+    runs: runs.runs, queued: runs.queued ?? [], bindings: new Map(), reviews: new Map(),
+  } as Parameters<typeof classifyForYou>[0]);
+  return { repo: REPO, forYou, error: null };
+};
+apmEvents["apm.for-you"] = forYouEvent();
 // The on-demand Runs sections (client/useRunsPaging.ts): the attention page holds the live feed's waiting run, and
 // the history pages the ended runs the live feed no longer carries. The first page reads with no `before`; a page
 // with a `before` reads older than it, and an unknown one restarts at the first page.
@@ -627,7 +652,7 @@ export const fixtureFor = (method: string, input?: unknown): unknown => {
   return out[method];
 };
 // What a subscription pushes once on subscribing; undefined for the ones the screenshots leave quiet.
-export const eventFor = (name: string): unknown => (scenario === "queue-held" && ["apm.inbox", "apm.engine.status", "apm.runs", "apm.runtime"].includes(name) ? undefined : apmEvents[name]);
+export const eventFor = (name: string): unknown => (scenario === "queue-held" && ["apm.inbox", "apm.engine.status", "apm.runs", "apm.runtime", "apm.for-you"].includes(name) ? undefined : apmEvents[name]);
 
 // Calls that change what the board shows. A moved card stays in its new state and answering a decision drops it from the inbox,
 // so a frame sequence of the interaction shows the real result. Method names are strings, not imports, so --ref runs still build
@@ -660,7 +685,9 @@ export function act(method: string, input: Record<string, unknown>): { result: u
     const inboxNow = apmEvents["apm.inbox"] as { decisions: { id: string }[] };
     const next = { ...inboxNow, decisions: inboxNow.decisions.filter((d) => d.id !== input.id) };
     apmEvents["apm.inbox"] = next;
-    return { result: { ok: true, message: "answered" }, push: [["apm.inbox", next]] };
+    // The For you model is classified again without the answered decision, as the server pushes it after an engine change.
+    apmEvents["apm.for-you"] = forYouEvent();
+    return { result: { ok: true, message: "answered" }, push: [["apm.inbox", next], ["apm.for-you", apmEvents["apm.for-you"]]] };
   }
   return null;
 }

@@ -16,7 +16,7 @@ import { handoffTargets } from "./control.mjs";
 import { openDecisions, showDecisions } from "./decisions.mjs";
 import { supervisorModeOf, readMode } from "../supervisor-mode.mjs";
 import { supervisorAvailability, supervisorCandidates } from "./supervisor-agent.mjs";
-import { readMerges } from "./merge.mjs";
+import { approvalOf, readMerges } from "./merge.mjs";
 import { queueView, readMergeQueue } from "./merge-queue.mjs";
 import { filesState } from "./state/index.mjs";
 import { readStalls } from "./stalls.mjs";
@@ -321,7 +321,9 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
       const verdict = p.complete === false
         ? (labels.includes(VERDICT_LABELS.pass) ? "pass" : labels.includes(VERDICT_LABELS.fail) ? "fail" : "none")
         : (verifiedFor(p.comments || [], p.headRefOid, config) ?? "none");
-      const approved = (p.reviewItems || []).some((r) => r.approved && r.commit === p.headRefOid);
+      // The engine's own approval rule (a maintainer's newest review or approve command on the head): an approved PR
+      // leaves toApprove even while its hold still says awaiting-approval (shared/review-placement.mjs).
+      const approved = Boolean(approvalOf(p, config));
       const stateLabels = labels.filter((l) => l === REVIEW_STATE || l === DESIGN_STATE || l === WORKING_STATE || l === BLOCKED_STATE);
       const placed = placePrReview({
         pr: p.number,
@@ -589,7 +591,7 @@ function liveReads({ config, dir, state = filesState(dir), store = null, now = D
       const verdict = p.complete === false
         ? (labels.includes(VERDICT_LABELS.pass) ? "pass" : labels.includes(VERDICT_LABELS.fail) ? "fail" : "none")
         : (verifiedFor(p.comments || [], p.headRefOid, config) ?? "none");
-      const approved = (p.reviewItems || []).some((r) => r.approved && r.commit === p.headRefOid);
+      const approved = Boolean(approvalOf(p, config));
       const stateLabels = labels.filter((l) => l === REVIEW_STATE || l === DESIGN_STATE || l === WORKING_STATE || l === BLOCKED_STATE);
       const placed = placePrReview({
         pr: p.number,

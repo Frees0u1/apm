@@ -18,7 +18,7 @@ import { RepoTitle } from "./RepoTitle";
 import { scopePrs } from "./repo-scope";
 import { useRepoChoice } from "./useRepoChoice";
 import { SupervisorOutbox } from "./SupervisorOutbox";
-import { OpenApmContext, OpenRunsContext, RepoEnginesContext, RepoEnginesProvider, TabEnginesProvider } from "./RepoEngines";
+import { ForYouContext, OpenApmContext, OpenRunsContext, RepoEnginesProvider, TabEnginesProvider } from "./RepoEngines";
 import { boardGate, loginHeld, loginState, type ConfigData } from "./login";
 import { LIST_GC_MS, LIVE_REFRESH_MS, REFRESH_MS, refreshAbout, useUserRefresh } from "./refresh";
 import { AgentsTab } from "./AgentsTab";
@@ -26,7 +26,6 @@ import { DocsView } from "./Docs";
 import { NotificationsView } from "./NotificationsView";
 import { refreshStats, StatsView } from "./Stats";
 import { OpenRequests, RequestsIndicator, RequestsProvider } from "./Requests";
-import { reviewBadge } from "./format";
 import { space } from "./tokens";
 import { useBoardSubscription } from "./board-subscription";
 import { usePrs, usePrPreview, HighlightContext, LiveContext, ReposContext, FocusPrContext, OpenNeedsContext } from "./board-context";
@@ -282,9 +281,10 @@ const REFRESH_KEY: Record<BoardView, string> = { tasks: "issues", stats: "stats"
 
 function Toolbar(p: { view: BoardView | null; repos: string[]; repo: string; onRepo(repo: string): void; settings: boolean; onView(v: BoardView): void; onSettings(): void }) {
   const { c, compact } = useUi();
-  const engines = useContext(RepoEnginesContext);
-  // The For you count is the selected repository's; the shell reads no other repository.
-  const badge = reviewBadge([engines.get(p.repo.toLowerCase())?.inbox]);
+  const forYou = useContext(ForYouContext);
+  // The For you count is the Needs you total of the selected repository's model, less the answered cards; the shell
+  // reads no other repository.
+  const badge = forYou.get(p.repo.toLowerCase())?.needsYou?.total ?? 0;
   const qc = useQueryClient();
   const key = ["apm", p.settings ? "workflows" : p.view ? REFRESH_KEY[p.view] : "prs"];
   // The button spins for its own press only, not for background refetches of the same lists.
