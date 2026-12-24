@@ -19,7 +19,7 @@ export const DIMENSIONS = [
   { id: "providerRole", key: (a) => `${a.provider}/${a.role}` },
 ];
 
-const SETTLERS = ["maintainer", "supervisor", "grant", "paseo", "dismissed", "other", "open"];
+const SETTLERS = ["maintainer", "supervisor", "grant", "broker", "paseo", "dismissed", "other", "open"];
 const DENIAL_CLASSES = ["invariant", "rule", "manifest", "policy", "needs", "other"];
 const RULE_GAP_OUTCOMES = ["allow", "ignore", "dismissed", "open", "other"];
 const DISMISSED = new Set(["vanished", "archived", "covered"]);
@@ -74,9 +74,15 @@ function denialClass(ev) {
   return DENIAL_CLASSES.includes(ev.ruleClass) ? ev.ruleClass : "other";
 }
 
+// Who settled an ask. The engine logs the maintainer's answer to a supervisor ask with no run and no resolution (the
+// supervisor target takes only maintainer answers). An `again` approve follows a grant added later; an `again` deny is a
+// later broker pass that now denies the request.
 function settlerOf(ev) {
-  if (ev.kind === "permission.answer") return ev.resolutionClass === "maintainer" || ev.resolutionClass === "supervisor" ? ev.resolutionClass : "other";
-  if (ev.kind === "permission" && ev.again) return "grant";
+  if (ev.kind === "permission.answer") {
+    if (ev.resolutionClass === "maintainer" || ev.resolutionClass === "supervisor") return ev.resolutionClass;
+    return ev.run == null && ev.resolutionClass == null ? "maintainer" : "other";
+  }
+  if (ev.kind === "permission" && ev.again) return ev.decision === "approve" ? "grant" : "broker";
   if (ev.kind === "permission.resolved") {
     if (ev.resolutionClass === "paseo") return "paseo";
     return DISMISSED.has(ev.resolutionClass) ? "dismissed" : "other";
@@ -130,9 +136,9 @@ function prepare(snapshot, take) {
     const key = askKey(ev);
     if (isDecision(ev) && ev.decision === "pending" && key && !firstPending.has(key)) firstPending.set(key, ev);
   }
-  const facts = events.map(({ ev }) => {
+  const facts = events.map(({ ev, atMs }) => {
     const run = ev.run != null ? runsById.get(ev.run) : null;
-    return { ev, issue: posInt(ev.issue) ?? posInt(run?.ref?.issue), attr: attributionOf(ev, run, firstPending.get(askKey(ev))) };
+    return { ev, atMs, issue: posInt(ev.issue) ?? posInt(run?.ref?.issue), attr: attributionOf(ev, run, firstPending.get(askKey(ev))) };
   });
   const decs = facts.filter((f) => isDecision(f.ev));
   return {
@@ -198,7 +204,8 @@ function outcomesOf(c) {
   });
 }
 
-// The asks of the window, each with who settled it first and its wait. A timeout alone leaves an ask open.
+// The asks of the window, each with who settled it first and its wait. A timeout alone leaves an ask open. A settlement
+// with no `waitMs` (the maintainer's answer to a supervisor ask) waited from the ask's event to the settling event.
 function collectAsks(facts) {
   const asks = new Map();
   const noRequest = [];
@@ -207,14 +214,14 @@ function collectAsks(facts) {
     const key = askKey(f.ev);
     if (isDecision(f.ev) && f.ev.decision === "pending") {
       if (!key) noRequest.push(f);
-      else if (!asks.has(key)) asks.set(key, { attr: f.attr, run: f.ev.run, settledBy: null, waitMs: null });
+      else if (!asks.has(key)) asks.set(key, { attr: f.attr, run: f.ev.run, atMs: f.atMs, settledBy: null, waitMs: null });
       continue;
     }
     const settler = settlerOf(f.ev);
     if (!settler) continue;
     const ask = key ? asks.get(key) : null;
     if (!ask) unmatched.push(f);
-    else if (!ask.settledBy) Object.assign(ask, { settledBy: settler, waitMs: f.ev.waitMs ?? null });
+    else if (!ask.settledBy) Object.assign(ask, { settledBy: settler, waitMs: f.ev.waitMs ?? f.atMs - ask.atMs });
   }
   return { asks: [...asks.values()], noRequest, unmatched };
 }
@@ -279,17 +286,19 @@ function denialsOf(c) {
   });
 }
 
-// 5. Deny compliance: the share of denials that the same run repeats later with the same shape.
+// 5. Deny compliance: the share of denials that the same run repeats later with the same shape. Every deny the agent
+// receives counts, so an `again` deny (a later broker pass that denies a pending request) is a denial here too.
 function complianceOf(c) {
+  const denials = c.facts.filter((f) => f.ev.kind === "permission" && f.ev.decision === "deny");
   const eligible = (f) => f.ev.run != null && f.ev.shape != null;
   const repeatKey = (f) => `${f.ev.run}\0${f.ev.shape}`;
   const lastIndex = new Map();
-  c.denials.forEach((f, i) => {
+  denials.forEach((f, i) => {
     if (eligible(f)) lastIndex.set(repeatKey(f), i);
   });
-  const repeated = new Set(c.denials.filter((f, i) => eligible(f) && lastIndex.get(repeatKey(f)) > i));
-  return sliced(attrsOf(c.denials), (sel) => {
-    const d = pick(c.denials, sel);
+  const repeated = new Set(denials.filter((f, i) => eligible(f) && lastIndex.get(repeatKey(f)) > i));
+  return sliced(attrsOf(denials), (sel) => {
+    const d = pick(denials, sel);
     const e = d.filter(eligible);
     const numerator = count(e, (f) => repeated.has(f));
     const denominator = den(e.length);
@@ -299,7 +308,7 @@ function complianceOf(c) {
       denominator,
       rate: repeatRate,
       compliance: repeatRate == null ? null : 1 - repeatRate,
-      coverage: coverageOf(d),
+      coverage: { ...coverageOf(d), again: count(d, (f) => f.ev.again) },
       exclusions: { nullShape: count(d, (f) => f.ev.shape == null), noRun: count(d, (f) => f.ev.run == null && f.ev.shape != null) },
     };
   });

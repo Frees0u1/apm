@@ -69,7 +69,8 @@ function fixture() {
       ev("05:10:00", "permission", { ...r4, request: "a9", decision: "approve", ruleKey: "policy:implementer/read", ruleClass: "policy", tier: 1 }),
       ev("06:00:00", "permission", { ...sup, request: "s1", decision: "approve", ruleKey: "policy:supervisor/read", ruleClass: "policy", tier: 1 }),
       pending("06:10:00", sup, "s2", "needs:network"),
-      ev("06:20:00", "permission.answer", { run: null, request: "s2", answer: "once", resolutionClass: "maintainer", waitMs: 600000 }),
+      // The engine logs a maintainer answer to a supervisor ask with no resolution and no waitMs (timed: false).
+      ev("06:20:00", "permission.answer", { run: null, role: "supervisor", request: "s2", answer: "once" }),
       ev("07:00:00", "permission", { ...r0, request: "a0", decision: "approve", ruleKey: "policy:implementer/read", ruleClass: "policy", tier: 1 }),
       ev("07:05:00", "permission.answer", { run: "r9", request: "zz", answer: "once", resolutionClass: "supervisor", waitMs: 5000 }),
       // Outside the window: not counted.
@@ -143,7 +144,7 @@ test("outcome rates: the share approved, denied and pending, again decisions exc
 
 test("asks: each settler, joined by run and request id; a timeout alone leaves the ask open", () => {
   const { asks } = measurePermissions(fixture()).measures;
-  assert.deepEqual(asks.numerator, { maintainer: 2, supervisor: 0, grant: 1, paseo: 1, dismissed: 1, other: 0, open: 1 });
+  assert.deepEqual(asks.numerator, { maintainer: 2, supervisor: 0, grant: 1, broker: 0, paseo: 1, dismissed: 1, other: 0, open: 1 });
   assert.equal(asks.denominator, 6);
   assert.equal(asks.rates.open, 1 / 6);
   assert.deepEqual(asks.waitMs, { count: 5, median: 120000, p90: 600000 });
@@ -151,14 +152,41 @@ test("asks: each settler, joined by run and request id; a timeout alone leaves t
   assert.deepEqual(asks.exclusions, { noRequest: 0, unmatchedSettlements: 1, noWaitMs: 1 });
 
   // r1's p1 (maintainer) and r2's p1 (paseo) share a request id but stay two asks.
-  assert.deepEqual(asks.by.provider.claude.numerator, { maintainer: 2, supervisor: 0, grant: 1, paseo: 0, dismissed: 0, other: 0, open: 1 });
-  assert.deepEqual(asks.by.provider.agy.numerator, { maintainer: 0, supervisor: 0, grant: 0, paseo: 1, dismissed: 1, other: 0, open: 0 });
+  assert.deepEqual(asks.by.provider.claude.numerator, { maintainer: 2, supervisor: 0, grant: 1, broker: 0, paseo: 0, dismissed: 0, other: 0, open: 1 });
+  assert.deepEqual(asks.by.provider.agy.numerator, { maintainer: 0, supervisor: 0, grant: 0, broker: 0, paseo: 1, dismissed: 1, other: 0, open: 0 });
   // The unmatched answer has no run record and no ask: its role and provider are unknown.
   assert.equal(asks.by.role.unknown.denominator, null);
   assert.equal(asks.by.role.unknown.exclusions.unmatchedSettlements, 1);
   // A supervisor ask waits outside any run, so it is not in the waiting share.
   assert.equal(asks.by.role.supervisor.waitingShare.denominator, null);
+  // The maintainer's answer to the supervisor ask has no resolution and no waitMs: it settles as maintainer, and its wait
+  // runs from the ask's event (06:10) to the answer (06:20).
+  assert.equal(asks.by.role.supervisor.numerator.maintainer, 1);
   assert.equal(asks.by.role.supervisor.waitMs.median, 600000);
+});
+
+test("an again deny settles an ask as broker, not grant, and counts as an earlier denial for compliance", () => {
+  const m = measurePermissions(snap({
+    permissionEvents: [
+      pending("01:00:00", r1, "q1", "needs:network"),
+      ev("01:05:00", "permission", { ...r1, request: "q1", decision: "deny", ruleKey: "rule:configured", ruleClass: "rule", tier: 1, again: true, waitMs: 300000, resolutionClass: "broker", shape: "curl" }),
+      deny("01:10:00", r1, "q2", "rule:configured", "rule", 1, "curl"),
+      // An answer with no resolution inside a run is not the supervisor's: it settles as other.
+      pending("01:20:00", r1, "q3", "needs:fs"),
+      ev("01:21:00", "permission.answer", { run: "r1", request: "q3", answer: "once" }),
+    ],
+  }));
+  const { asks, compliance, denials } = m.measures;
+  assert.equal(asks.numerator.broker, 1);
+  assert.equal(asks.numerator.grant, 0);
+  assert.equal(asks.numerator.other, 1);
+  // The again deny is repeated by the later deny of the same run and shape.
+  assert.equal(compliance.numerator, 1);
+  assert.equal(compliance.denominator, 2);
+  assert.equal(compliance.coverage.again, 1);
+  // The denials measure still counts only first decisions and lists the again deny as an exclusion.
+  assert.equal(denials.denominator, 1);
+  assert.deepEqual(denials.exclusions, { again: 1 });
 });
 
 test("a supervisor answer settles as supervisor; an unknown resolution settles as other", () => {
