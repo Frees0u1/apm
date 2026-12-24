@@ -686,7 +686,7 @@
       "count": 3
     },
     "no-nested-ternary": {
-      "count": 18
+      "count": 17
     }
   },
   "shared/progress.ts": {
@@ -718,9 +718,6 @@
   "shared/review-placement.mjs": {
     "complexity": {
       "count": 2
-    },
-    "no-nested-ternary": {
-      "count": 4
     }
   },
   "shared/stats-view.mjs": {

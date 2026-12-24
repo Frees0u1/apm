@@ -2,9 +2,15 @@
 // `apm-flow engine panel --json` and `apm-flow config --sources --json`, and the pure steps the panel draws from them.
 // No Node imports: the client loads it. The RPC contracts are in contracts.ts.
 import { z } from "zod";
-import { DISPATCH_ROLES, nodeAt, notAKey, splitKey, validateValue } from "./config-schema.mjs";
 import { poolName } from "./burn-rate.ts";
 import { shortSha as rawShortSha } from "./helpers.mjs";
+import { FOR_YOU_CATEGORIES, IN_FLIGHT_STAGES, queueCompare } from "./for-you.mjs";
+export { queueCompare } from "./for-you.mjs";
+import { showValue } from "./panel-settings.ts";
+export {
+  CONFIG_GROUPS, capacityRows, canStepDown, changeErrors, configRows, groupOf, isStepperKey, parseValue, showValue, stepMin, stepText, stepValue, valueAt,
+  type ConfigGroup, type ConfigRow,
+} from "./panel-settings.ts";
 import { formatNonBlockingWait, nonBlockingSchema, userWaitSuspendedSchema } from "./non-blocking.ts";
 export {
   formatNonBlockingWait, NON_BLOCKING_DEFAULT_MINUTES, NON_BLOCKING_MAX_MINUTES, NON_BLOCKING_MIN_MINUTES,
@@ -404,6 +410,79 @@ export type LivePanel = z.infer<typeof livePanelSchema>;
 // of `livePanelState` that one subscription reads. `liveRuns` counts the live runs (the status part carries no run rows).
 export const liveStatusSchema = panelSchema.pick({ at: true, health: true, stale: true, alerts: true, supervisorMode: true, supervisorDeadLetters: true, supervisor: true, nonBlocking: true, preflight: true, profile: true, runtime: true, narrative: true, outbox: true, watch: true, models: true, decisions: true, permissions: true, mergeQueue: true, attention: true, capacity: true, providers: true, queue: true }).extend({ liveRuns: z.number() });
 export const liveInboxSchema = panelSchema.pick({ at: true, decisions: true, permissions: true, noVerdict: true, mergeQueue: true });
+export const forYouCategorySchema = z.enum(FOR_YOU_CATEGORIES as [typeof FOR_YOU_CATEGORIES[number], ...typeof FOR_YOU_CATEGORIES[number][]]);
+export const inFlightStageSchema = z.enum(IN_FLIGHT_STAGES as [typeof IN_FLIGHT_STAGES[number], ...typeof IN_FLIGHT_STAGES[number][]]);
+export const forYouItemSchema = z.discriminatedUnion("kind", [
+  z.object({
+    key: z.string(),
+    category: z.enum(["question", "approval"]),
+    kind: z.literal("permission"),
+    ask: askSchema,
+  }),
+  z.object({
+    key: z.string(),
+    category: z.enum(["question", "run"]),
+    kind: z.literal("decision"),
+    decision: decisionSchema,
+  }),
+  z.object({
+    key: z.string(),
+    category: z.literal("pr"),
+    kind: z.literal("pr"),
+    pr: z.number(),
+    title: z.string().nullable(),
+    reason: z.string(),
+    code: z.string(),
+    draft: z.boolean(),
+    issues: z.array(z.number()),
+    updatedAt: z.string().nullable(),
+    hold: mergeEntrySchema.nullable(),
+  }),
+  z.object({
+    key: z.string(),
+    category: z.literal("pr"),
+    kind: z.literal("mergeHold"),
+    pr: z.number(),
+    title: z.string().nullable(),
+    reason: z.string(),
+    entry: mergeEntrySchema,
+  }),
+]);
+export type ForYouItem = z.infer<typeof forYouItemSchema>;
+export const inFlightMergeSchema = z.object({
+  why: z.string().nullable(),
+  until: z.string().nullable(),
+  step: z.object({ n: z.number(), of: z.number(), doing: z.string() }).nullable(),
+  attempts: z.number().nullable(),
+  position: z.number().nullable(),
+  paused: z.string().nullable(),
+});
+export type InFlightMerge = z.infer<typeof inFlightMergeSchema>;
+export const inFlightRowSchema = z.object({
+  pr: z.number(),
+  title: z.string().nullable(),
+  stage: inFlightStageSchema,
+  reason: z.string(),
+  position: z.number(),
+  merge: inFlightMergeSchema.nullable(),
+  issues: z.array(z.number()),
+  updatedAt: z.string().nullable(),
+});
+export type InFlightRow = z.infer<typeof inFlightRowSchema>;
+export const forYouSchema = z.object({
+  needsYou: z.object({
+    items: z.array(forYouItemSchema),
+    counts: z.object({
+      question: z.number(),
+      approval: z.number(),
+      run: z.number(),
+      pr: z.number(),
+    }),
+    total: z.number(),
+  }),
+  inFlight: z.array(inFlightRowSchema),
+});
+export type ForYou = z.infer<typeof forYouSchema>;
 export const liveRunsSchema = panelSchema.pick({ at: true, runs: true, runsTotal: true, runsMore: true, runsCursor: true, queued: true });
 export const liveRuntimeSchema = panelSchema.pick({ at: true, runtime: true, runtimeError: true });
 // What the sidebar totals for one repository. `paused`: an unexpired all-provider pause. `supervisorDecisions`: the open
@@ -671,9 +750,7 @@ export const MERGED_SHOWN = 2;
 // order. Only the queue's own stages are listed: an old record may also hold the hold-only stages (refused,
 // awaiting-approval, ...) in `prs`, and those are not queued.
 export function queueOrder(q: Pick<MergeQueue, "prs"> | null | undefined): MergeEntry[] {
-  const at = (e: MergeEntry) => (e.enqueuedAt ? Date.parse(e.enqueuedAt) : NaN);
-  return (q?.prs ?? []).filter((e) => (MERGE_STAGES as readonly string[]).includes(e.stage)).sort((a, b) =>
-    (a.position ?? Infinity) - (b.position ?? Infinity) || (Number.isFinite(at(a)) && Number.isFinite(at(b)) ? at(a) - at(b) : 0) || a.pr - b.pr);
+  return (q?.prs ?? []).filter((e) => (MERGE_STAGES as readonly string[]).includes(e.stage)).sort(queueCompare);
 }
 // The APM tab's Merge queue reads as one sequence: the queued PRs tail first with the head (the next to merge) last,
 // then the merges newest first. `head` is the PR number of the queue head, or null with no queued PR.
@@ -826,71 +903,6 @@ export const canCancel = (r: RunRow) => ["queued", "starting", "running", "waiti
 
 /* ---------- Settings: effective config with sources ---------- */
 
-export const CONFIG_GROUPS = ["Providers and policy", "Roles and models", "Capacity", "Quota", "Review", "Permissions", "Engine and notify", "From the repository"] as const;
-export type ConfigGroup = (typeof CONFIG_GROUPS)[number];
-export type ConfigRow = { key: string; value: unknown; source: Source; editable: boolean; doc: string | null };
-
-const GROUP_OF: [RegExp, ConfigGroup][] = [
-  [/^dispatch\.(provider|providers)$|^providers\./, "Providers and policy"],
-  [/^dispatch\.roles\.|^supervisor\./, "Roles and models"],
-  [/^dispatch\.(capacity|backlog|maxOpenIssues$)/, "Capacity"],
-  [/^quota\./, "Quota"],
-  [/^review\./, "Review"],
-  [/^permissions\.|^dispatch\.permissionMode$/, "Permissions"],
-];
-export function groupOf(key: string): ConfigGroup {
-  if (nodeAt(key)?.scope === "repo") return "From the repository";
-  return GROUP_OF.find(([re]) => re.test(key))?.[1] ?? "Engine and notify";
-}
-// Every value with its winning source, grouped; repository facts are read-only.
-export function configRows(view: Pick<ConfigView, "config" | "sources">): Map<ConfigGroup, ConfigRow[]> {
-  const out = new Map<ConfigGroup, ConfigRow[]>(CONFIG_GROUPS.map((g) => [g, []]));
-  for (const key of Object.keys(view.sources).sort()) {
-    const n = nodeAt(key);
-    const row = { key, value: valueAt(view.config, key), source: view.sources[key], editable: !!n && n.scope !== "repo", doc: n?.doc ?? null };
-    out.get(groupOf(key))!.push(row);
-  }
-  return out;
-}
-// The Capacity group (docs/design.md 9.4.2): the keys with a stepper come first (each role's capacity in DISPATCH_ROLES
-// order, then maxOpenIssues); the rest stay generic rows. The two lists never share a key.
-export const isStepperKey = (key: string) => key === "dispatch.maxOpenIssues" || /^dispatch\.capacity\.[^.]+$/.test(key);
-export function capacityRows(rows: ConfigRow[]): { steppers: ConfigRow[]; rest: ConfigRow[] } {
-  const rank = (k: string) => {
-    const i = k === "dispatch.maxOpenIssues" ? DISPATCH_ROLES.length : DISPATCH_ROLES.indexOf(k.slice("dispatch.capacity.".length));
-    return i < 0 ? DISPATCH_ROLES.length + 1 : i;
-  };
-  const steppers = rows.filter((r) => r.editable && isStepperKey(r.key)).sort((a, b) => rank(a.key) - rank(b.key) || a.key.localeCompare(b.key));
-  return { steppers, rest: rows.filter((r) => !steppers.includes(r)) };
-}
-// The smallest value a stepper key takes, from its schema node (a union takes its integer variant's minimum).
-export function stepMin(key: string): number {
-  const n = nodeAt(key) as { t?: string; min?: number; variants?: { t: string; min?: number }[] } | null;
-  const m = n?.t === "union" ? n.variants?.find((v) => v.t === "integer")?.min : n?.min;
-  return m ?? 0;
-}
-// A stepper's value as shown: maxOpenIssues at null reads `auto`.
-export const stepText = (v: unknown) => (v === null || v === undefined ? "auto" : String(v));
-// One press: +1 or -1. maxOpenIssues: + on null gives its minimum, - on its minimum gives null (auto). Elsewhere never below the minimum.
-export function stepValue(key: string, v: unknown, dir: 1 | -1): unknown {
-  const min = stepMin(key);
-  const nullable = key === "dispatch.maxOpenIssues";
-  if (v === null || v === undefined) return dir > 0 ? min : null;
-  const n = typeof v === "number" ? v : Number(v);
-  if (!Number.isFinite(n)) return v;
-  if (dir < 0 && n <= min) return nullable ? null : min;
-  return n + dir;
-}
-// A press at the minimum does nothing for a capacity role; maxOpenIssues steps down to null, then stays.
-export const canStepDown = (key: string, v: unknown) => (key === "dispatch.maxOpenIssues" ? v !== null && v !== undefined : typeof v === "number" && v > stepMin(key));
-export function valueAt(obj: unknown, key: string): unknown {
-  let o: unknown = obj;
-  for (const p of splitKey(key)) {
-    if (!o || typeof o !== "object") return undefined;
-    o = (o as Record<string, unknown>)[p];
-  }
-  return o;
-}
 // The source badge: kit, repo, profile: <name>, grant · all profiles, override · until 18:00.
 export type Badge = { text: string; kind: "kit" | "repo" | "profile" | "grant" | "override" };
 export function sourceBadge(s: Source | "grant", now: number): Badge {
@@ -898,30 +910,6 @@ export function sourceBadge(s: Source | "grant", now: number): Badge {
   if (s.layer === "runtime") return { text: `override · ${s.until ? untilText(s.until, now).replace(/^until /, "until ") : "no expiry"}`, kind: "override" };
   if (s.layer === "profile") return { text: `profile: ${s.profile ?? "?"}`, kind: "profile" };
   return { text: s.layer, kind: s.layer };
-}
-
-// A value as the row's text field shows it, and the text read back for the key's schema node.
-export const showValue = (v: unknown) => (v === undefined ? "" : typeof v === "string" ? v : JSON.stringify(v));
-export function parseValue(text: string, key: string): unknown {
-  const t = nodeAt(key)?.t;
-  const s = text.trim();
-  if (t === "string" || t === "enum") return text;
-  if (s === "") return t === "list" ? [] : null;
-  try {
-    return JSON.parse(s);
-  } catch {
-    // A bare list of words: "codebuddy, claude".
-    if (t === "list") return s.split(",").map((x) => x.trim()).filter(Boolean);
-    return text;
-  }
-}
-// The schema's errors for setting key to value (the confirm dialog shows them inline; the server checks again).
-export function changeErrors(key: string, value: unknown): string[] {
-  const n = nodeAt(key);
-  if (!n) return [notAKey(key)];
-  if (n.scope === "repo") return [`${key} is a repository fact; change it by PR`];
-  if (value === null) return [];
-  return validateValue(value, n, splitKey(key)).errors;
 }
 
 /* ---------- Override for a while ---------- */
