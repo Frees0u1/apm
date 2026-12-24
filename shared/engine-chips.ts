@@ -54,7 +54,13 @@ function stateChips(state: EngineState, s: EngineStatus, now: number): EngineChi
   if (state === "supervisor-missing") return [chip("supervisor", supervisorMissingDetail(s), "warn", "UserX")];
   const slow = s.panel?.alerts?.find((a) => a.kind === "slow-tick")?.text;
   const attention = s.panel?.attention ?? 0;
-  return [...(slow ? [chip("slow", slow, "warn", "Clock")] : []), ...(attention > 0 ? [chip("attention", `${attention} need attention`, "warn", "TriangleAlert")] : [])];
+  // The host start budget (workflow/lib/engine/host-load.mjs): little CPU headroom, so new work starts slowly.
+  const throttle = s.panel?.hostThrottle;
+  return [
+    ...(throttle ? [chip("host", `CPU ${throttle.cpuPercent}%: slow starts`, "warn", "Gauge")] : []),
+    ...(slow ? [chip("slow", slow, "warn", "Clock")] : []),
+    ...(attention > 0 ? [chip("attention", `${attention} need attention`, "warn", "TriangleAlert")] : []),
+  ];
 }
 
 // An engine-wide pause: who, since when, until when, why.

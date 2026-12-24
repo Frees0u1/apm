@@ -70,6 +70,121 @@ export function bobCurve(amp: number, phase: number, steps = 12) {
   return { inputRange, outputRange: inputRange.map((t) => -amp * Math.sin(2 * Math.PI * (t + phase))) };
 }
 
+/* ---------- The robot's state motion (docs/design.md 10.3, 10.7) ---------- */
+
+// An idle robot blinks both eyes once per BLINK_MS: they close to BLINK_SCALE of their height for BLINK_CLOSED_MS.
+export const BLINK_MS = 4000;
+export const BLINK_CLOSED_MS = 150;
+export const BLINK_SCALE = 0.1;
+// An asking robot's lamp pulses from ASK_PULSE_MIN to full opacity and back once per ASK_PULSE_MS, and its dashed ring
+// turns once per ASK_RING_MS.
+export const ASK_PULSE_MS = 1200;
+export const ASK_PULSE_MIN = 0.4;
+export const ASK_RING_MS = 12000;
+// A paused robot (a quota wait) is drawn at PAUSED_OPACITY with its eyes open to PAUSED_EYE of their height (the lid down).
+export const PAUSED_OPACITY = 0.55;
+export const PAUSED_EYE = 0.5;
+
+export type RobotMode = "running" | "idle" | "asking" | "paused";
+export type RobotLoop = "bob" | "blink" | "pulse" | "spin";
+export const ROBOT_LOOPS: readonly RobotLoop[] = ["bob", "blink", "pulse", "spin"];
+// One cycle of each shared robot clock.
+export const ROBOT_CLOCK_MS: Record<RobotLoop, number> = { bob: BOB_MS, blink: BLINK_MS, pulse: ASK_PULSE_MS, spin: ASK_RING_MS };
+
+// The robot's state from the agent's state and the quota pause. An asking robot does not dim: asking wins over paused.
+// Paused wins over running and idle.
+export function robotMode(state: "running" | "idle" | "attention", paused: boolean): RobotMode {
+  if (state === "attention") return "asking";
+  return paused ? "paused" : state;
+}
+
+// What a still robot shows in each state: the lamp's tone and its glow, the eyes' ink and how far they are open (1 open,
+// PAUSED_EYE half), the dashed ring and the opacity. Reduce motion draws only this.
+export type RobotLook = { lamp: "success" | "warning" | "off"; glow: boolean; eyeInk: "light" | "warning"; eyeOpen: number; ring: boolean; opacity: number };
+export const ROBOT_MOTION: Record<RobotMode, { loops: readonly RobotLoop[]; still: RobotLook }> = {
+  running: { loops: ["bob"], still: { lamp: "success", glow: true, eyeInk: "light", eyeOpen: 1, ring: false, opacity: 1 } },
+  idle: { loops: ["blink"], still: { lamp: "off", glow: false, eyeInk: "light", eyeOpen: 1, ring: false, opacity: 1 } },
+  asking: { loops: ["pulse", "spin"], still: { lamp: "warning", glow: true, eyeInk: "warning", eyeOpen: 1, ring: true, opacity: 1 } },
+  paused: { loops: [], still: { lamp: "off", glow: false, eyeInk: "light", eyeOpen: PAUSED_EYE, ring: false, opacity: PAUSED_OPACITY } },
+};
+
+// The loops a robot runs: its state's loops, none under reduce motion. The arrays are constants, so a caller can memoize on them.
+const NO_LOOPS: readonly RobotLoop[] = [];
+export const robotLoops = (mode: RobotMode, reduceMotion: boolean): readonly RobotLoop[] => (reduceMotion ? NO_LOOPS : ROBOT_MOTION[mode].loops);
+
+// A curve given by key points [t, value] over one 0..1 cycle (t from 0 to 1, straight between them), as an interpolation
+// of the loop's 0..1 value shifted by `phase` (0..1) of a cycle: at loop value t it gives the curve's value at t + phase.
+export function cycleCurve(keys: readonly (readonly [number, number])[], phase: number) {
+  const p = ((phase % 1) + 1) % 1;
+  const at = (x: number) => {
+    for (let i = 1; i < keys.length; i++) {
+      const [x0, y0] = keys[i - 1];
+      const [x1, y1] = keys[i];
+      if (x <= x1) return x1 === x0 ? y1 : y0 + ((y1 - y0) * (x - x0)) / (x1 - x0);
+    }
+    return keys[keys.length - 1][1];
+  };
+  const points = new Map<number, number>([[0, at(p)], [1, at(p)]]);
+  for (const [x, y] of keys) {
+    const t = (((x - p) % 1) + 1) % 1;
+    if (t > 0 && t < 1) points.set(t, y);
+  }
+  const sorted = [...points].sort((a, b) => a[0] - b[0]);
+  return { inputRange: sorted.map(([t]) => t), outputRange: sorted.map(([, y]) => y) };
+}
+
+// The blink as the eyes' scaleY: open (1) for most of the cycle, closed to BLINK_SCALE in the middle of a BLINK_CLOSED_MS
+// window at the end of the cycle.
+export const blinkCurve = (phase: number) => {
+  const w = BLINK_CLOSED_MS / BLINK_MS;
+  return cycleCurve([[0, 1], [1 - w, 1], [1 - w / 2, BLINK_SCALE], [1, 1]], phase);
+};
+// The lamp's pulse as its opacity: full, down to ASK_PULSE_MIN at half the cycle, full again.
+export const pulseCurve = (phase: number) => cycleCurve([[0, 1], [0.5, ASK_PULSE_MIN], [1, 1]], phase);
+// The ring's turn: one full turn per cycle, starting at `phase` of a turn.
+export const spinCurve = (phase: number) => ({ inputRange: [0, 1], outputRange: [`${phase * 360}deg`, `${phase * 360 + 360}deg`] });
+
+// Shared clocks, one per name: every subscriber of a name reads the same loop, so many robots on the board run one timer
+// per motion and not one per robot. A clock runs while it has a subscriber and the board is visible: the first subscriber
+// starts it, the last one to leave stops it, and a hidden board stops every clock until it shows again. The board's
+// visibility is read and listened to only while any clock has a subscriber. `start`, `stop` and `visibility` are injected.
+export type Visibility = { visible(): boolean; listen(on: (visible: boolean) => void): () => void };
+export function createClockRegistry<N extends string>(o: { start(name: N): void; stop(name: N): void; visibility: Visibility }) {
+  const counts = new Map<N, number>();
+  const running = new Set<N>();
+  let visible = true;
+  let unlisten: (() => void) | null = null;
+  const sync = (name: N) => {
+    const want = visible && (counts.get(name) ?? 0) > 0;
+    if (want && !running.has(name)) { running.add(name); o.start(name); }
+    else if (!want && running.has(name)) { running.delete(name); o.stop(name); }
+  };
+  return {
+    // Subscribe to one clock; the returned function unsubscribes (a second call does nothing).
+    subscribe(name: N): () => void {
+      if (counts.size === 0) {
+        visible = o.visibility.visible();
+        unlisten = o.visibility.listen((v) => {
+          visible = v;
+          for (const n of counts.keys()) sync(n);
+        });
+      }
+      counts.set(name, (counts.get(name) ?? 0) + 1);
+      sync(name);
+      let done = false;
+      return () => {
+        if (done) return;
+        done = true;
+        const n = (counts.get(name) ?? 1) - 1;
+        if (n > 0) counts.set(name, n); else counts.delete(name);
+        sync(name);
+        if (counts.size === 0) { unlisten?.(); unlisten = null; }
+      };
+    },
+    running: (name: N) => running.has(name),
+  };
+}
+
 // A batch of cards that enter or leave together is staggered 60 ms apart (inside the 40-80 ms band), and the whole
 // batch, its last entry included, finishes within 800 ms: the delay is capped so delay + entry time stays under it.
 export const STAGGER_MS = 60;
