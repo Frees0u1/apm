@@ -43,7 +43,7 @@ export type BriefRow =
   | { kind: "round"; round: number }
   | { kind: "gap"; text: string; label?: string }
   | {
-    kind: "node"; key: string; at: string; time: string; badge: Badge; title: string; detail: string | null; label: string;
+    kind: "node"; key: string; at: string; time: string; badge: Badge; avatar: string | null; title: string; detail: string | null; label: string;
     fail: boolean; run: string | null; selected: boolean; waits: BriefWait[];
   };
 
@@ -144,7 +144,7 @@ function runNode(e: RunEntry, i: number, c: { now: number; me: string | null; se
   const title = briefTitle(e, c.reason);
   const time = clock(e.at, c.now);
   return {
-    kind: "node", key: `${i}:${e.run}`, at: e.at, time, badge: badgeOf(e.role, e.provider), title, detail: runDetail(e),
+    kind: "node", key: `${i}:${e.run}`, at: e.at, time, badge: badgeOf(e.role, e.provider), avatar: null, title, detail: runDetail(e),
     label: [time, title, e.stale ? `read an older head${e.head ? ` ${shortSha(e.head)}` : ""}` : null, ...waits.map((w) => w.label)].filter(Boolean).join(", "),
     fail: e.status === "fail" || (e.role === "reviewer" && (e.findings ?? 0) > 0), run: e.run, selected: e.run === c.selected, waits,
   };
@@ -152,15 +152,30 @@ function runNode(e: RunEntry, i: number, c: { now: number; me: string | null; se
 
 function eventBadge(e: Exclude<Entry, RunEntry>): Badge {
   if (e.kind === "approval" && e.outcome === "rejected") return REJECT_BADGE;
+  if (e.kind === "approval" && e.role === "supervisor") return KIND_BADGE["supervisor.approve"];
   if (e.actor === "engine" && e.kind !== "merged") return ENGINE_BADGE;
   return KIND_BADGE[e.kind] ?? FALLBACK_BADGE;
 }
 
+// An approval row names who decided: the supervisor (by the actor, before any login, since the supervisor can share the
+// maintainer's login), else `you` for the signed-in maintainer, else the login. `avatar` is that login, set only for a person
+// who is not `you`; the row then draws their GitHub avatar.
+function approvalWords(e: Exclude<Entry, RunEntry>, me: string | null): { title: string; avatar: string | null } {
+  const verb = e.outcome === "rejected" ? "rejected" : "approved";
+  const pr = e.pr ? `PR ${e.pr}` : "the PR";
+  if (e.role === "supervisor") return { title: `Supervisor ${verb} ${pr}`, avatar: null };
+  const who = whoText(e.by ?? null, me);
+  if (!who) return { title: `Someone ${verb} ${pr}`, avatar: null };
+  // A login keeps its own case.
+  return who === "you" ? { title: `You ${verb} ${pr}`, avatar: null } : { title: `${who} ${verb} ${pr}`, avatar: who };
+}
+
 // An item event: the engine's steps wear the engine badge (a merged PR the merge purple), the rest their kind's badge.
-function eventNode(e: Exclude<Entry, RunEntry>, i: number, now: number): BriefRow {
+function eventNode(e: Exclude<Entry, RunEntry>, i: number, now: number, me: string | null): BriefRow {
   const time = clock(e.at, now);
-  const title = capital(e.text);
-  return { kind: "node", key: `${i}:${e.kind}`, at: e.at, time, badge: eventBadge(e), title, detail: null, label: `${time}, ${title}`, fail: e.kind === "fail", run: null, selected: false, waits: [] };
+  const words = e.kind === "approval" ? approvalWords(e, me) : null;
+  const title = words?.title ?? capital(e.text);
+  return { kind: "node", key: `${i}:${e.kind}`, at: e.at, time, badge: eventBadge(e), avatar: words?.avatar ?? null, title, detail: null, label: `${time}, ${title}`, fail: e.kind === "fail", run: null, selected: false, waits: [] };
 }
 
 // The maintainer waits that ended at or before `at` and are not drawn yet: one gap row each (marked done).
@@ -195,7 +210,7 @@ export function briefView(brief: LineBrief, pressed: string | null, now: number,
       rows.push(runNode(e, i, { now, me, selected, reason }));
       prevEnd = Math.max(prevEnd ?? -Infinity, Date.parse(e.ended ?? e.reported ?? e.at));
     } else {
-      rows.push(eventNode(e, i, now));
+      rows.push(eventNode(e, i, now, me));
       if (e.kind === "rework" && e.reason) reason = e.reason;
       prevEnd = Math.max(prevEnd ?? -Infinity, Date.parse(e.at));
     }
