@@ -18,7 +18,7 @@ import { toPaseo } from "./models.mjs";
 import { balancing, loadOf, pickProvider } from "./balancer.mjs";
 import { readUsage } from "./quota.mjs";
 import { activeByRole, listRuns, ownsTarget, refOf, ROLE_PHASE, RUN_ROLES } from "./runs.mjs";
-import { activeBindings, listBindings } from "./implementers.mjs";
+import { activeBindings, listBindings, sourceOf } from "./implementers.mjs";
 import { openDecisions } from "./decisions.mjs";
 import { readWorks } from "./work.mjs";
 import { parseReviewCause, reviewerHeadOf, reviewerPrOf, reviewerSlotOf } from "./reviews.mjs";
@@ -241,6 +241,19 @@ function modelFor(job, ctx, provider, { reasons, notes }) {
   return { model, thinking, paseo };
 }
 
+// A person's `apm-flow start` (cause `start…`, not an agent's `start:agent:…`). A maintainer's signal (`signal:…`) is
+// the engine's own work.
+const personStart = (job) => String(job.cause ?? "").startsWith("start") && sourceOf(job) === "maintainer";
+
+// 1. A dispatch-wide pause (or no-new-work drain for new issue starts). 1a. The host start budget (host-load.mjs): no
+// new start left on a host with little CPU headroom. A person's `apm-flow start` and --force are not limited.
+function dispatchGates(job, ctx, refuse) {
+  if (ctx.paused?.all) return refuse(`paused: ${ctx.paused.all}`, Boolean(ctx.paused.clears?.all));
+  if (!isNewWork(job)) return;
+  if (ctx.paused?.noNew) refuse(`paused (no new work): ${ctx.paused.noNew}`, Boolean(ctx.paused.clears?.noNew));
+  else if (ctx.hostStarts?.left <= 0 && !job.force && !personStart(job)) refuse(ctx.hostStarts.reason, true);
+}
+
 export function admit(job, ctx) {
   const { config } = ctx;
   const reasons = [];
@@ -255,9 +268,7 @@ export function admit(job, ctx) {
   if (problems.length) return { ok: false, provider: null, model: null, thinking: null, permission: null, reasons: problems, selfClearing: false, notes, paseo: null, job };
   const role = job.role;
 
-  // 1. A dispatch-wide pause (or no-new-work drain for new issue starts).
-  if (ctx.paused?.all) refuse(`paused: ${ctx.paused.all}`, Boolean(ctx.paused.clears?.all));
-  else if (ctx.paused?.noNew && isNewWork(job)) refuse(`paused (no new work): ${ctx.paused.noNew}`, Boolean(ctx.paused.clears?.noNew));
+  dispatchGates(job, ctx, refuse);
 
   // 1b. Skills/CLI version drift (hot-update window): hold non-setup runs until skills match the CLI version.
   if (role !== "setup" && ctx.skillsDrift?.length) {

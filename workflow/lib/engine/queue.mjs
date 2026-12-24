@@ -4,7 +4,8 @@ import { labelNames } from "../../../shared/queue-order.mjs";
 import { conditionMet } from "../config/runtime.mjs";
 import { backlogCandidates, issueFromBranch, marker, STATES } from "../protocol.mjs";
 import { parseTarget, roleProviders } from "../providers.mjs";
-import { admit, capacityFor, pinnedStallReason, gatherAdmitContext, maxOpenIssuesFor, runtimeGates } from "./admit.mjs";
+import { admit, capacityFor, isNewWork, pinnedStallReason, gatherAdmitContext, maxOpenIssuesFor, runtimeGates } from "./admit.mjs";
+import { hostStartsLeft, recordHostStart } from "./host-load.mjs";
 import { checkVerifierStartHead, startHold } from "./delivery.mjs";
 import { openDecisions } from "./decisions.mjs";
 import { mergedChecker } from "./merge.mjs";
@@ -184,6 +185,9 @@ export async function fill(engine, jobs, snap, { rateLimited = false, skillsDrif
   const ready = work.fresh.map((i) => ({ role: "implementer", issue: i.number, phase: "implement", ready: true }));
   // Turns of bound implementers first: work in flight before new work.
   await dispatchTurns(engine, snap, out, extra, open, { skillsDrift });
+  // The host start budget (host-load.mjs), read once for the tick: each new start or admission uses one.
+  const hostStarts = hostStartsLeft(engine, now);
+  let newStarts = 0;
   for (const entry of [...queued, ...ready.map((j) => ({ key: null, job: j }))]) {
     const { key } = entry;
     const providerStatus = recoveryProviderStatus(engine);
@@ -233,6 +237,7 @@ export async function fill(engine, jobs, snap, { rateLimited = false, skillsDrif
     const issue = snap && issueNum ? snap.issues.find((i) => i.number === issueNum) ?? null : undefined;
     const ctx = gatherAdmitContext(engine.config, engine.dir, { state: engine.state, store: engine.store ?? null, job, now: engine.now(), issue, pr, openIssues: open, providerStatus, skillsDrift });
     for (const [role, n] of Object.entries(extra)) ctx.active[role] = (ctx.active[role] || 0) + n;
+    if (hostStarts) ctx.hostStarts = { ...hostStarts, left: hostStarts.left - newStarts };
     const d = admit(job, ctx);
     if (key) why.set(key, { reasons: d.reasons, selfClearing: d.selfClearing }); // an admitted job that stays queued (no launcher) keeps no stale refusal
     if (!d.ok) {
@@ -240,8 +245,10 @@ export async function fill(engine, jobs, snap, { rateLimited = false, skillsDrif
       if (key && d.reasons.some((r) => r.startsWith("already running") || r.startsWith("manual:"))) done.add(key);
       continue;
     }
+    if (isNewWork(job)) newStarts += 1;
     if (engine.launcher && !engine.dryRun) {
       if (key) done.add(key);
+      if (isNewWork(job)) recordHostStart(engine, now);
       const run = await launch(engine, job, d, snap, { rateLimited });
       out.started.push({ job, run: run.run, state: run.state });
     } else {

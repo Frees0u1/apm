@@ -11,7 +11,7 @@ import { createRunsTracker, type FetchRunsSections, type PageResult, type Sectio
 import { configExplain, notifyLog, profileDiff, queuedJobsFor, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume } from "../shared/contracts.ts";
 import {
   canCancel, canStepDown, capacityOverride, capacityRows, stepMin, stepText, stepValue, eventText, changeErrors, attentionLabelCount, clock, configRows, engineHeader, filterRuns, formatNonBlockingWait, isCurrent, joinPage, livePanelSchema, needsAttention, panelSchema, parseNonBlockingWait, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeEntrySchema, runtimeWhat, holdRelease, holdWho, splitHolds, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, runSlots, slotRuns, endedRuns, runCaption, slotWhere, cellPlan, runsEmpty, sourceBadge, userWaitSuspendedRuns,
-  decisionSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, MERGE_STAGE, MERGE_STAGES, ago, mergeApprover, mergeBadges, mergeChipShown, mergeEntrySchema, mergeFacts, mergeMeta, mergePanelRows, mergeRowLabel, mergeQueueSchema, mergeStepText, queuedRowsShown, mergeTitle, queueOrder, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
+  decisionSchema, engineStatusSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, MERGE_STAGE, MERGE_STAGES, ago, mergeApprover, mergeBadges, mergeChipShown, mergeEntrySchema, mergeFacts, mergeMeta, mergePanelRows, mergeRowLabel, mergeQueueSchema, mergeStepText, queuedRowsShown, mergeTitle, queueOrder, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
 } from "../shared/panel.ts";
 
 import { engineChips, parseProviderReason } from "../shared/engine-chips.ts";
@@ -836,12 +836,12 @@ test("RPC contracts: profileDiff and configExplain accept JSON-omitted undefined
 test("apm server: startWork checks admit before queueing start implementer, surfaces refusal reasons and missing checkout", async () => {
   // Admitted: runs admit then start implementer <n> --by <login>, then nudges.
   const f = fakes();
-  f.outputs["admit --role implementer --issue 191 --json"] = { ok: true, reasons: [] };
+  f.outputs["admit --role implementer --issue 191 --start --json"] = { ok: true, reasons: [] };
   const apm = createApm(f.deps);
   const res = await apm.startWork("acme/widgets", 191);
   assert.deepEqual(startWork.output.parse(res), { ok: true, message: "done" });
   assert.deepEqual(f.calls.map((c) => [c.checkout, c.args.join(" ")]), [
-    ["/src/widgets", "admit --role implementer --issue 191 --json"],
+    ["/src/widgets", "admit --role implementer --issue 191 --start --json"],
     ["/src/widgets", "start implementer 191 --by alice"],
   ]);
   assert.equal(f.nudges(), 1);
@@ -860,7 +860,7 @@ test("apm server: startWork checks admit before queueing start implementer, surf
     createApm(fRefused.deps).startWork("acme/widgets", 191),
     /paused: maintenance; capacity: 2 of 2 implementer slots busy/,
   );
-  assert.deepEqual(refusedCalls, ["admit --role implementer --issue 191 --json"]);
+  assert.deepEqual(refusedCalls, ["admit --role implementer --issue 191 --start --json"]);
   assert.equal(fRefused.nudges(), 0);
 
   // No checkout / unconfigured repo.
@@ -876,7 +876,7 @@ test("apm server: startWork returns alreadyRunning metadata when admit refuses s
     cli: async (_checkout, args) => {
       f.calls.push({ checkout: _checkout, args });
       const cmd = args.join(" ");
-      if (cmd === "admit --role implementer --issue 191 --json") {
+      if (cmd === "admit --role implementer --issue 191 --start --json") {
         runActive = true;
         throw Object.assign(new Error("exit 3"), {
           stdout: JSON.stringify({ ok: false, reasons: ["already running: #191 implementer (run r9)"] }),
@@ -911,7 +911,7 @@ test("apm server: startWork returns alreadyRunning metadata when admit refuses s
   const fFallback = fakes({
     cli: async (_checkout, args) => {
       const cmd = args.join(" ");
-      if (cmd === "admit --role implementer --issue 191 --json") {
+      if (cmd === "admit --role implementer --issue 191 --start --json") {
         throw Object.assign(new Error("exit 3"), {
           stdout: JSON.stringify({ ok: false, reasons: ["already running: #191 implementer (run r10)"] }),
         });
@@ -1849,6 +1849,15 @@ test("engine chips: each state shows its facts as labels with the tone that says
   assert.deepEqual([missing[0].label, missing[0].tone], ["1 decision waits", "warn"]);
   // Not set up: no chips.
   assert.deepEqual(chips({ ...status(), host: null, panel: null, error: null } as EngineStatus), []);
+});
+
+test("engine chips: the host start budget shows one warn chip while the engine runs (#1781)", () => {
+  const s = status();
+  const hostThrottle = { at: iso(0), cpuPercent: 78, limit: 85, left: 0, reason: "host: CPU 78% busy (limit 85%), one new start per 5 minutes" };
+  const throttled = engineChips({ ...s, panel: { ...s.panel!, hostThrottle } }, null, null, NOW);
+  assert.deepEqual(throttled.map((x) => [x.key, x.label, x.tone]), [["host", "CPU 78%: slow starts", "warn"], ["tick", "Tick 12 s ago", "muted"]]);
+  assert.equal(engineChips({ ...s, panel: { ...s.panel!, hostThrottle: null } }, null, null, NOW).some((x) => x.key === "host"), false, "no budget: no chip");
+  assert.ok(engineStatusSchema.parse({ ...s, panel: { ...s.panel!, hostThrottle } }).panel?.hostThrottle, "the status contract keeps the field");
 });
 
 test("engine chips: the header's facts all appear, none twice", () => {

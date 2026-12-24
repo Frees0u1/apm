@@ -10,6 +10,7 @@ import * as signals from "../workflow/lib/engine/signals.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { appendEvent } from "../workflow/lib/engine/store.mjs";
 import { readOnlyState } from "../workflow/lib/engine/state/files.mjs";
+import { stateOf } from "../workflow/lib/engine/state/index.mjs";
 import { formatEngineStatus, formatQueuedJob, formatStatusSections, normalizeQueued, runEngineActionCli } from "../workflow/lib/engine/cli.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
 import { useLocalProfile } from "./profile-helper.mjs";
@@ -144,6 +145,23 @@ test("cli: admit prints the decision and exits 3 when refused; it writes nothing
   assert.equal(d.permission.policy, "review");
   assert.equal(run("admit", "--role", "wizard", "--issue", "1").status, 2);
   assert.equal(fs.existsSync(path.join(dir, "runs")), false);
+});
+
+test("cli: admit and status read the host start budget the engine host wrote; a person's start and a pause are apart from it", (t) => {
+  const { dir, run } = scratch(t);
+  const reason = "host: CPU 78% busy (limit 85%), one new start per 5 minutes";
+  stateOf(dir).doc("host-load").set({ throttle: { at: new Date().toISOString(), cpuPercent: 78, limit: 85 }, starts: [Date.now()] });
+  const engineJob = JSON.parse(run("admit", "--role", "planner", "--issue", "12", "--json").stdout);
+  assert.ok(engineJob.reasons.includes(reason), "the engine's own start waits for the budget, as fill() would refuse it");
+  const personStart = JSON.parse(run("admit", "--role", "planner", "--issue", "12", "--start", "--json").stdout);
+  assert.equal(personStart.reasons.includes(reason), false, "--start checks a person's apm-flow start: no budget");
+  const continued = JSON.parse(run("admit", "--role", "implementer", "--issue", "12", "--continue", "--json").stdout);
+  assert.equal(continued.reasons.includes(reason), false, "work in flight is not new work");
+  assert.equal(JSON.parse(run("status", "--fast", "--json").stdout).hostThrottle.left, 0);
+  assert.match(run("status", "--fast").stdout, /host: CPU 78% busy \(limit 85%\), one new start per 5 minutes \(0 left\)/);
+  assert.equal(run("pause", "--no-new", "--reason", "host: CPU 93% busy (limit 85%)", "--by", "alice").status, 0);
+  assert.equal(JSON.parse(run("status", "--fast", "--json").stdout).hostThrottle, null, "a dispatch-wide pause holds all new work: no budget line");
+  assert.doesNotMatch(run("status", "--fast").stdout, /one new start per 5 minutes/);
 });
 
 const stalled = (dir, key, question, extra = {}) => decisions.requestDecision(dir, {
