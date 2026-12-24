@@ -108,6 +108,8 @@ npm run screenshots -- --views agents --ref origin/main --out .apm/tmp/before
 
 `--ref` works for every view. The board views use `client/` and `shared/` of the ref with the harness and fixtures of this checkout. The Agents page (`--views agents` and `--frames agents`) uses `client/`, `shared/` and `scripts/screenshots/` of the ref, so the ref's client gets the fixtures that fit it. A `--states` value that the ref does not know exits with code 1. The default list skips such states and prints one line for them. A ref with no `agents-harness.tsx` exits with code 1.
 
+`--frames exit-ship` and `--frames exit-plan` film the two lane exits of the Agents line as numbered frames. The page moves the line one step after the first frame: crate 223 ships, or crate 214 finishes Plan (the page states `live` and `planned-shut`). Add `--motion reduce` to film the plain state change.
+
 An Agents shot waits until the line has settled: it reads every labelled element every 150 ms and takes the shot after three equal readings in a row (`scripts/screenshots/settle.mjs`). Two runs of the same tree thus give the same crate places. Only the bob of a robot can differ. A line that does not settle in 8 seconds stops the run with an error that names the entries that still change.
 
 ### Tab open benchmark

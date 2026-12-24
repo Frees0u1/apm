@@ -6,6 +6,7 @@
 // The shell also keeps the For you model (`apm.for-you`) of the selected repository: Needs you, In flight and the For you badge read it.
 import { createContext, useContext, useEffect, useMemo, useSyncExternalStore, type ReactNode } from "react";
 import { inboxItems, type EngineStatus, type InFlightRow, type RepoEngineSnapshot } from "../shared/contracts";
+import type { MergedRow } from "../shared/panel.ts";
 import { useForYouFeed, useShellEngine, useTabEngine } from "./Apm";
 import { answered } from "./answered";
 import { applied } from "./applied";
@@ -25,7 +26,7 @@ export const RepoEnginesContext = createContext<Map<string, RepoEngineSnapshot>>
 // (a source the server could not read; the model holds what the other sources gave). `feedError` is why the subscription
 // failed or stalled before its first push; `retry` opens it again.
 export type ForYouShown = {
-  needsYou: NeedsYouModel | null; inFlight: InFlightRow[] | null; acted: InFlightActed[]; error: string | null; feedError: string | null; retry?: () => void;
+  needsYou: NeedsYouModel | null; inFlight: InFlightRow[] | null; recentlyMerged: MergedRow[]; acted: InFlightActed[]; error: string | null; feedError: string | null; retry?: () => void;
 };
 export const ForYouContext = createContext<Map<string, ForYouShown>>(new Map());
 
@@ -65,6 +66,7 @@ export function RepoEnginesProvider({ repo, children }: { repo: string; children
     const value: ForYouShown = {
       needsYou: needs ? dropNeeds(needs, (it) => it.kind === "pr" && acted.has(it.pr)) : null,
       inFlight: feed?.forYou.inFlight ?? null,
+      recentlyMerged: feed?.forYou.recentlyMerged ?? [],
       acted: actedCards(needs, acted),
       error: feed?.error ?? null,
       feedError: forYou.gate.state === "failed" ? forYou.gate.error : null,

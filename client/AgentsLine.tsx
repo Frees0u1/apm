@@ -19,7 +19,7 @@ import { TaskBrief } from "./TaskBrief";
 import { useRequests } from "./Requests";
 import type { ShipItem, Supervisor } from "../shared/agents-line";
 import {
-  approvalMark, type ApprovalMark as ApprovalMarkData, bandTop, BOOTH_ROBOT_H, CARD_H, chipBox, chipDy, chipText, STAMP_CHIP_DY, type Rect, HOLD_H, handBackLoop, laneBoxes, laneDraw, laneTops, type Loop, loopChevron, reworkW, UNDER_X, SKIP_H, STAMP_GAP, STAMP_PR, TEXT_H, drawnCrew, escapeLeavesFull, FACTORY, handBacks, handBackTone, hasIdleHead, holdsForYou, idleLabel, idleText, laneGroups, laneSlots, PLANNED_W, lineGeometry, parseIssueInput, reworkLoop, shipAnimates, skipAt, stampAt, stampStyle, STATION_LABEL, STATIONS, visitsNow, wrapsOnShip,
+  approvalMark, type ApprovalMark as ApprovalMarkData, bandTop, BOOTH_ROBOT_H, CARD_H, chipBox, chipDy, chipText, STAMP_CHIP_DY, type Rect, HOLD_H, handBackLoop, laneBoxes, laneDraw, laneTops, type Loop, loopChevron, reworkW, UNDER_X, SKIP_H, STAMP_GAP, STAMP_PR, TEXT_H, drawnCrew, escapeLeavesFull, FACTORY, handBacks, handBackTone, hasIdleHead, holdsForYou, idleLabel, idleText, dropMs, laneExit, laneGroups, laneSlots, PLANNED_W, lineGeometry, parseIssueInput, reworkLoop, shiftHoldMs, shipAnimates, skipAt, stampAt, stampStyle, STATION_LABEL, STATIONS, visitsNow, wrapsOnShip,
   type Arrivals, type Crate, type EngineHead, type Geometry, type LaneDraw, type LineData, type Stamp, type Station, type StationState, type Tone,
 } from "./agents-line";
 export { FACTORY };
@@ -29,7 +29,7 @@ import { bobPhase, robotBox } from "./robot-geometry";
 import { ShipBelt } from "./ShipBelt";
 import { AgentsTitleRow } from "./AgentsTitleRow";
 import { Banner, Btn, IconButton, MONO, Press, SettingInput, Skeleton, TABULAR, UiContext, useUi, type C } from "./kit";
-import { CHIP_IN_DELAY, CHIP_IN_MS, exitTo, FEELS, reduced, spring, springTo, useAnimatedValue, useCountPop, usePresence, useRiderMotion } from "./motion";
+import { CHIP_IN_DELAY, CHIP_IN_MS, exitTo, reduced, spring, springTo, useAnimatedValue, useCountPop, usePresence, useRiderMotion } from "./motion";
 import { optical, radius, space, type } from "./tokens";
 
 // The kit's tokens take the nearest factory part, so buttons, banners and the profile sheet are drawn in the same theme.
@@ -234,13 +234,25 @@ function FloorView({ g, data, rank, loading, tread, fresh, onRobot, onCrate, onS
   const [plannedOpen, setPlannedOpen] = useKept("agents.planned", false);
   const groups = useMemo(() => laneGroups(crates, rank), [crates, rank]);
   const { lanes: shown, x, toggleX, width: contentW } = laneSlots(groups, g.laneW, plannedOpen);
-  // A crate that just shipped keeps the lane it had until it lands in the bin and the lane fades out.
+  // A crate that just shipped keeps the lane it had until it lands in the bin, then the lane moves left and fades out. A crate that
+  // just finished Plan, with the planned area collapsed, keeps its lane and moves to the planned toggle as it fades out. Reduced
+  // motion: neither lane stays (`laneExit` is null).
   const key = `${g.laneW}/${g.fit}`;
   const [seen, setSeen] = useState({ data, key, x });
-  const leaving = crates.filter((c) => fresh.left.has(c.issue) && seen.x.has(c.issue));
+  const exits = new Map<number, number>();
+  for (const c of crates) {
+    const from = seen.x.get(c.issue);
+    const kind = fresh.left.has(c.issue) ? "ship" : "planned";
+    const canExit = from !== undefined && (kind === "ship" || fresh.planned.has(c.issue));
+    const to = canExit ? laneExit(kind, from, { toggleX, open: plannedOpen, reduceMotion }) : null;
+    if (to) exits.set(c.issue, to.x);
+  }
+  const leaving = crates.filter((c) => exits.has(c.issue));
   const leaveX = new Map(leaving.map((c) => [c.issue, seen.x.get(c.issue)!]));
-  // The lanes that wrap and drop their crate: the belt crate of the same issue enters after them.
+  // The lanes that wrap and drop their crate: the belt crate of the same issue enters after them, and the lanes to their right
+  // hold their glide until the drop is over.
   const handoff = new Set(leaving.filter((c) => wrapsOnShip(fresh.left.has(c.issue), animates)).map((c) => c.issue));
+  const shipXs = leaving.filter((c) => handoff.has(c.issue)).map((c) => leaveX.get(c.issue)!);
   if (seen.data !== data || seen.key !== key) setSeen({ data, key, x: new Map([...x, ...leaveX]) });
   const stations = new Map((data?.stations ?? []).map((s) => [s.station, s]));
   const ships = useMemo(() => data?.shipItems ?? [], [data]);
@@ -253,7 +265,7 @@ function FloorView({ g, data, rank, loading, tread, fresh, onRobot, onCrate, onS
         <ScrollView horizontal style={{ height: seamY }} showsHorizontalScrollIndicator={false}>
           <View style={{ width: contentW, height: seamY }}>
             {[...shown, ...leaving].map((c) => (
-              <Lane key={c.issue} g={g} crate={c} x={x.get(c.issue) ?? leaveX.get(c.issue) ?? null} tread={tread} fresh={fresh} animates={animates} onRobot={(a) => onRobot(a, c)} onCrate={() => onCrate(c)} />
+              <Lane key={c.issue} g={g} crate={c} x={x.get(c.issue) ?? leaveX.get(c.issue) ?? null} exitX={exits.get(c.issue) ?? null} hold={exits.has(c.issue) || x.get(c.issue) === undefined ? 0 : shiftHoldMs(x.get(c.issue)!, shipXs)} tread={tread} fresh={fresh} animates={animates} onRobot={(a) => onRobot(a, c)} onCrate={() => onCrate(c)} />
             ))}
             {toggleX !== null ? <PlannedToggle g={g} x={toggleX} count={groups.planned.length} open={plannedOpen} onToggle={() => setPlannedOpen((o) => !o)} /> : null}
           </View>
@@ -364,13 +376,15 @@ function StationColumn({ g, stations, loading, shipped }: { g: Geometry; station
 // travelled lit, a stamp at every station it passed, a loop up the lane for each hand-back, and the crate with its
 // robots at its station. The crate rides to a new station on translateY with an ease-in-out curve in the time of `glide`
 // for one row and of `flow` for more, interruptible; the lane slides sideways when the order changes; a new lane fades in with its crate dropping in;
-// a shipped crate drops into the bin and the lane fades out on the exit curve.
-function Lane({ g, crate: c, x, tread, fresh, animates, onRobot, onCrate }: { g: Geometry; crate: Crate; x: number | null; tread: Animated.Value; fresh: Arrivals; animates: boolean; onRobot(a: CardAgent): void; onCrate(): void }) {
+// a shipped crate drops into the bin, then the lane moves left and fades out on the exit curve (`exitX`: where it ends), while the
+// lanes to its right wait `hold` ms for the drop and then close the gap; a lane that finished Plan fades out at once, moving to the
+// planned toggle.
+function Lane({ g, crate: c, x, exitX, hold, tread, fresh, animates, onRobot, onCrate }: { g: Geometry; crate: Crate; x: number | null; exitX: number | null; hold: number; tread: Animated.Value; fresh: Arrivals; animates: boolean; onRobot(a: CardAgent): void; onCrate(): void }) {
   const { reduceMotion } = useUi();
   const noMove = reduced("translate", reduceMotion);
   const isNew = fresh.crates.has(c.issue);
-  const leaving = fresh.left.has(c.issue);
-  const wraps = wrapsOnShip(leaving, animates);
+  const leaving = exitX !== null;
+  const wraps = wrapsOnShip(leaving && fresh.left.has(c.issue), animates);
   // A robot that left the crate stays on it until its fade-out ends; nothing leaves on the first render. Presence follows
   // the crate's whole crew: a robot that only moved into the +N chip is not drawn, and does not fade.
   const { shown: crew, gone } = usePresence(c.agents, (a) => a.id, false);
@@ -387,26 +401,36 @@ function Lane({ g, crate: c, x, tread, fresh, animates, onRobot, onCrate }: { g:
   const lastTop = useRef(isNew ? top - 24 : top);
 
   useEffect(() => { if (isNew) springTo(opacity, 1, "glide"); }, [isNew, opacity]);
+  // An exit that ends while the lane stays mounted (the planned area opened during a plan-done exit): the lane is shown again.
+  const exiting = useRef(false);
+  useEffect(() => {
+    if (exitX === null && exiting.current) springTo(opacity, 1, "glide");
+    exiting.current = exitX !== null;
+  }, [exitX, opacity]);
   useEffect(() => {
     if (x === null) return;
-    if (noMove) ax.setValue(x);
-    else springTo(ax, x, "glide");
-  }, [x, noMove, ax]);
+    if (noMove) { ax.setValue(x); return; }
+    if (!hold) { springTo(ax, x, "glide"); return; }
+    const t = setTimeout(() => springTo(ax, x, "glide"), hold);
+    return () => clearTimeout(t);
+  }, [x, noMove, hold, ax]);
   const [arrived, setArrived] = useState(c.station);
   const rest = noMove ? c.station : arrived;
   const station = c.station;
   useEffect(() => {
     const from = lastTop.current;
     lastTop.current = top;
-    const out = () => { if (leaving) exitTo(opacity, 0, "glide"); };
+    // The exit: the lane fades and moves to `exitX`. A shipped lane exits after its drop, a lane that finished Plan at once.
+    const out = () => { if (exitX !== null) { exitTo(opacity, 0, "glide"); exitTo(ax, exitX, "glide"); } };
     if (from === top) { out(); return; }
     if (noMove) { y.setValue(top); out(); return; }
-    const drop = () => Animated.timing(y, { toValue: top, duration: FEELS[Math.abs(top - from) > g.bandH ? "flow" : "glide"].ms, easing: Easing.inOut(Easing.cubic), useNativeDriver })
-      .start(({ finished }) => { if (finished) { setArrived(station); out(); } });
+    if (exitX !== null && !wraps) out();
+    const drop = () => Animated.timing(y, { toValue: top, duration: dropMs(Math.abs(top - from) > g.bandH, wraps), easing: Easing.inOut(Easing.cubic), useNativeDriver })
+      .start(({ finished }) => { if (finished) { setArrived(station); if (wraps) out(); } });
     // An interrupted wrap (a newer frame, an unmounted lane) never starts the drop.
     if (wraps) Animated.spring(wrap, { toValue: 1, ...spring("snap"), ...REST, useNativeDriver }).start(({ finished }) => { if (finished) drop(); });
     else drop();
-  }, [top, station, leaving, wraps, noMove, g.bandH, y, opacity, wrap]);
+  }, [top, station, exitX, wraps, noMove, g.bandH, y, ax, opacity, wrap]);
   useEffect(() => () => { ax.stopAnimation(); y.stopAnimation(); opacity.stopAnimation(); wrap.stopAnimation(); }, [ax, y, opacity, wrap]);
   // The marks of the crate's own station follow the crate once it has settled, not while it glides, so a robot never passes
   // over them on its way: they are drawn where the crate stood (`rest`). Every top below comes from `laneTops`, and the
