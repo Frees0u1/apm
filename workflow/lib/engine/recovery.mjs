@@ -9,7 +9,7 @@ import { stateFromAgent } from "./backend.mjs";
 import { heldRun, turnKey } from "./delivery.mjs";
 import { requeueStoppedRuns, stoppedSnapshot } from "./control.mjs";
 import { providerFetchedAt, readUsage, usageProviderStatus } from "./quota.mjs";
-import { hasHandle, isActive, listRuns, ownsTarget, transition, updateRun } from "./runs.mjs";
+import { hasHandle, isActive, listRuns, ownsTarget, QUOTA_RESUME_GONE, transition, updateRun } from "./runs.mjs";
 import { readBinding, requeueTurn, stallKey, unstallBinding } from "./implementers.mjs";
 import { clearStall, readStalls } from "./stalls.mjs";
 import { retargetReviewer, reviewerHeadOf } from "./reviews.mjs";
@@ -284,7 +284,7 @@ export async function deliverMessage(backend, handle, text, id, reconcile) {
 export function doctorRetryJob(engine, r, res, skillsDrift = engine.skillsDrift?.() ?? [], jobs = null) {
   if (res?.subscribe || r.role !== "verifier") return null;
   if (!/\bapm-flow doctor\b.*\bfailed\b|\bdoctor --offline\b.*\bfailed\b/i.test(String(res.summary || ""))) return null;
-  if (String(r.startedBy?.cause || "").startsWith("doctor-retry:")) return null;
+  if (/^(quota|doctor)-retry:/.test(String(r.startedBy?.cause || ""))) return null;
   if (!skillsDrift.length && !engine.offlineDoctorOk?.()) return null;
   const job = { role: r.role, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, phase: r.phase, attempt: (r.attempt ?? 1) + 1, cause: `doctor-retry:${r.run}` };
   if (jobs) jobs.push(job);
@@ -452,11 +452,24 @@ function handBack(engine, run, reason, now, opts = {}) {
   return { run: run.run, to: "cancelled", requeued: true };
 }
 
-// Another role's suspended run whose session cannot resume is lost: routing starts a fresh run of the role once, then
-// stalls (tick.mjs route).
-function lose(engine, run, reason, now) {
-  transition(engineState(engine), run.run, "lost", { note: `quota resume: ${reason}` }, now);
+// Another role's suspended run whose session cannot resume is lost. `lostCause` marks a loss at quota resume because the
+// agent or backend is gone (QUOTA_RESUME_GONE): routing starts one fresh run of the role for it (quotaRetryJob, and the
+// reviewer slot rule in reviews.mjs). A loss with no mark stalls at once (tick.mjs route).
+function lose(engine, run, reason, now, lostCause = null) {
+  transition(engineState(engine), run.run, "lost", { note: `quota resume: ${reason}`, ...(lostCause ? { lostCause } : {}) }, now);
   return { run: run.run, to: "lost" };
+}
+
+// A planner or verifier run lost at quota resume because its agent or backend is gone gets one fresh run of the same role
+// on the same target, with no stall. The fresh run carries the `quota-retry:` cause: lost again, it stalls as usual.
+// Returns the job (pushed to `jobs`), or null when the run does not qualify.
+export function quotaRetryJob(engine, r, jobs = null) {
+  if (r.state !== "lost" || r.lostCause !== QUOTA_RESUME_GONE || !["planner", "verifier"].includes(r.role)) return null;
+  if (/^(quota|doctor)-retry:/.test(String(r.startedBy?.cause || ""))) return null; // an automatic retry is never retried again
+  const job = { role: r.role, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, phase: r.phase, attempt: (r.attempt ?? 1) + 1, cause: `quota-retry:${r.run}` };
+  if (jobs) jobs.push(job);
+  engineState(engine).events.append({ kind: "run.quota-retry", run: r.run, role: r.role, issue: job.issue, pr: job.pr, reason: r.note ?? null, cause: job.cause }, engine.now());
+  return job;
 }
 
 // Resume with the same backend handle once the pool has quota. A persisted id lets the backend deduplicate a resend
@@ -578,12 +591,12 @@ async function resumeStep(step, resumeCreate, { rateLimited, skillsDrift }) {
   const providerStatus = recoveryProviderStatus(engine, now);
   if (!providerStatus(hold.pool, { startWork: false, resumeRun: run.run }).available) return;
   const backend = engine.backends?.[run.backend?.kind];
-  if (!backend) return giveUp("The original backend is unavailable.");
+  if (!backend) return giveUp("The original backend is unavailable.", QUOTA_RESUME_GONE);
   const decision = admitResume(step, providerStatus, skillsDrift);
   if (!decision.ok) return;
   if (!hasHandle(run.backend)) return createStep(step, backend, resumeCreate, { rateLimited });
   const agent = await backend.status(run.backend);
-  if (!agent || agent.archived || agent.status === "closed") return giveUp("The original agent is no longer available.");
+  if (!agent || agent.archived || agent.status === "closed") return giveUp("The original agent is no longer available.", QUOTA_RESUME_GONE);
   if (!await sessionModeMatches(backend, run, agent) && !await alignMode(engine, backend, run)) return giveUp("The original agent's permission mode could not be switched.");
   const continuation = run.session?.job && engine.launcher ? run.session : null;
   const intent = hold.intent ?? { id: continuation?.messageId ?? messageId(run.run, `quota:${hold.failures}`), at: new Date(now).toISOString() };
@@ -683,7 +696,7 @@ export async function resumeSuspended(engine, snap, resumeCreate, { rateLimited 
     const hold = run.suspension;
     if (!hold || run.goneAt) continue;
     const impl = run.role === "implementer" && Boolean(run.ref?.issue);
-    const giveUp = (reason) => out.push(impl ? handBack(engine, run, reason, now) : lose(engine, run, reason, now));
+    const giveUp = (reason, cause = null) => out.push(impl ? handBack(engine, run, reason, now) : lose(engine, run, reason, now, cause));
     const step = { engine, snap, run, hold, impl, giveUp, now, out };
     try {
       if (await supersededStep(step)) continue;
