@@ -102,7 +102,7 @@ function Line(p: LineProps & { onRobot(a: CardAgent, c: Crate | null): void; onC
   const tread = useAnimatedValue(0);
   useEffect(() => {
     if (!running || reduced("translate", reduceMotion)) { tread.stopAnimation(); return; }
-    const loop = Animated.loop(Animated.timing(tread, { toValue: 1, duration: 600, easing: Easing.linear, useNativeDriver }));
+    const loop = Animated.loop(Animated.timing(tread, { toValue: 1, duration: 600, easing: Easing.linear, useNativeDriver, isInteraction: false }));
     loop.start();
     return () => loop.stop();
   }, [running, reduceMotion, tread]);
