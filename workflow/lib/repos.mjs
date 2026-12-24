@@ -66,8 +66,20 @@ function gitIn(cwd, args) {
   delete env.GIT_WORK_TREE;
   delete env.GIT_INDEX_FILE;
   delete env.GIT_COMMON_DIR;
-  return execFileSync("git", args, { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  const run = () => execFileSync("git", args, { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  try {
+    return run();
+  } catch (e) {
+    // A busy host can fail to start git. Retry once for that, never for a git exit status.
+    if (!isSpawnPressure(e)) throw e;
+    return run();
+  }
 }
+
+const SPAWN_PRESSURE_CODES = new Set(["EAGAIN", "ENOMEM", "EMFILE", "ENFILE"]);
+const isSpawnPressure = (e) => typeof e?.code === "string" && SPAWN_PRESSURE_CODES.has(e.code);
+// A spawn error has a string `code`. A git exit status has a numeric `status` and no string code.
+const isSpawnError = (e) => typeof e?.code === "string";
 
 function cleanRepoSlug(root) {
   try {
@@ -183,7 +195,8 @@ export function inspectCheckout(dir, { allowWorktree = false } = {}) {
   let roots;
   try {
     roots = cleanGitRoots(resolved);
-  } catch {
+  } catch (e) {
+    if (isSpawnError(e)) return { ok: false, reason: `git could not run (${e.code})` };
     return { ok: false, reason: "not a git checkout" };
   }
   if (roots.toplevel !== resolved) {

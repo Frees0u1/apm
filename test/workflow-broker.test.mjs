@@ -906,6 +906,16 @@ test("rules: only exact allowed MCP tools are preapproved in Paseo's tool policy
   assert.deepEqual(preapprovedTools(undefined), []);
 });
 
+// A state directory with one run whose recorded worktree is a real temporary directory.
+function replaySetup(t, role) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-replay-"));
+  const wt = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "apm-replay-wt-")));
+  t.after(() => [dir, wt].forEach((d) => fs.rmSync(d, { recursive: true, force: true })));
+  const r = { ...newRun({ run: "run-a", repo: "acme/widgets", role, provider: "claude", backend: { kind: "memory" } }), cwd: wt };
+  createRun(dir, r);
+  return { dir, wt, run: r.run };
+}
+
 test("permissions explain and replay: the same decision as the broker, tier and rule named; replay groups old asks by what settles them now", async (t) => {
   const { explain, formatExplain, replay, formatReplay } = await import("../workflow/lib/explain.mjs");
   const config = { commands: { test: "npm test" }, dispatch: {}, root: "/r" };
@@ -924,38 +934,60 @@ test("permissions explain and replay: the same decision as the broker, tier and 
   assert.equal(explain({ ...base, command: "git reflog --oneline -20" }).decision, "allow");
   assert.equal(explain({ ...base, command: "git reflog expire --all" }).decision, "ask");
   // Replay: events.jsonl asks that waited, decided again under today's rules.
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-replay-"));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const ev = (request, subject, decision = "pending", rule = "unknown") => JSON.stringify({ at: "2026-12-06T10:00:00Z", kind: "permission", run: null, role: "implementer", provider: "claude", request, subject, decision, rule });
+  const { dir, run } = replaySetup(t, "implementer");
+  const ev = (request, subject, decision = "pending", rule = "unknown") => JSON.stringify({ at: "2026-12-06T10:00:00Z", kind: "permission", run, role: "implementer", provider: "claude", request, subject, decision, rule });
   fs.writeFileSync(path.join(dir, "events.jsonl"), [ev("a", 'rg "x|y" src/'), ev("a", 'rg "x|y" src/'), ev("b", "npm pack react"), ev("c", "git push origin main"), ev("d", "npm test", "approve", "policy:implement/test")].join("\n") + "\n");
-  const r = replay({ config, dir, cwd: "/r/.worktrees/issue-1" });
+  const r = replay({ config, dir });
   assert.deepEqual([r.total, r.pending, r.allowed.get("rule:read-search"), r.denied.get("invariant:push-default-branch"), r.asks.length], [4, 3, 1, 1, 1]);
   assert.match(formatReplay(r), /Now allowed by rules \(1\):[\s\S]*Would still ask \(1\):\n {2}#1 {2}implementer {2}npm pack react/);
 });
 
 test("permissions replay: a Read or Edit subject is rebuilt provider-neutrally, so it reads the same for every provider", async (t) => {
   const { replay } = await import("../workflow/lib/explain.mjs");
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-replay-neutral-"));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const ev = (request, provider, subject) => JSON.stringify({ at: "2026-12-06T10:00:00Z", kind: "permission", run: null, role: "implementer", provider, request, subject, decision: "pending", rule: "unknown" });
-  fs.writeFileSync(path.join(dir, "events.jsonl"), [ev("a", "codex", "Edit /r/.worktrees/issue-1/a.js"), ev("b", "codex", "Read /r/.worktrees/issue-1/a.js"), ev("c", "agy", "Edit /r/.worktrees/issue-1/b.js")].join("\n") + "\n");
-  const r = replay({ config: { commands: { test: "npm test" }, dispatch: {}, root: "/r" }, dir, cwd: "/r/.worktrees/issue-1" });
+  const { dir, run, wt } = replaySetup(t, "implementer");
+  const ev = (request, provider, subject) => JSON.stringify({ at: "2026-12-06T10:00:00Z", kind: "permission", run, role: "implementer", provider, request, subject, decision: "pending", rule: "unknown" });
+  fs.writeFileSync(path.join(dir, "events.jsonl"), [ev("a", "codex", `Edit ${wt}/a.js`), ev("b", "codex", `Read ${wt}/a.js`), ev("c", "agy", `Edit ${wt}/b.js`)].join("\n") + "\n");
+  const r = replay({ config: { commands: { test: "npm test" }, dispatch: {}, root: "/r" }, dir });
   assert.equal(r.asks.length, 0);
   assert.equal([...r.allowed.values()].reduce((a, b) => a + b, 0), 3);
 });
 
 test("permissions replay: old unknown events and new needs: events are both read; only commands are rebuilt", async (t) => {
   const { replay } = await import("../workflow/lib/explain.mjs");
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-replay-needs-"));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const ev = (request, subject, rule) => JSON.stringify({ at: "2026-12-06T10:00:00Z", kind: "permission", run: null, role: "implementer", provider: "claude", request, subject, decision: "pending", rule });
+  const { dir, run } = replaySetup(t, "implementer");
+  const ev = (request, subject, rule) => JSON.stringify({ at: "2026-12-06T10:00:00Z", kind: "permission", run, role: "implementer", provider: "claude", request, subject, decision: "pending", rule });
   fs.writeFileSync(path.join(dir, "events.jsonl"), [
     ev("a", "npm pack react", "unknown"), ev("b", "npm pack vue", "needs:command/npm"),
     ev("c", "WebFetch https://x.dev", "needs:fetch"), ev("d", "mcp figma/whoami", "needs:mcp/figma/whoami"),
     ev("e", "Frobnicate", "needs:tool/Frobnicate"), ev("f", "plan: Other", "unknown"),
   ].join("\n") + "\n");
-  const r = replay({ config: { commands: { test: "npm test" }, dispatch: {}, root: "/r" }, dir, cwd: "/r/.worktrees/issue-1" });
+  const r = replay({ config: { commands: { test: "npm test" }, dispatch: {}, root: "/r" }, dir });
   assert.deepEqual([r.total, r.asks.length], [2, 2]);
+});
+
+test("permissions replay: each request is judged in its own run's worktree; a missing or gone worktree is counted apart; the supervisor has none", async (t) => {
+  const { replay, formatReplay } = await import("../workflow/lib/explain.mjs");
+  const a = replaySetup(t, "implementer");
+  const dir = a.dir;
+  const b = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "apm-replay-wt-b-")));
+  const gone = path.join(os.tmpdir(), "apm-replay-wt-gone-never-created");
+  t.after(() => fs.rmSync(b, { recursive: true, force: true }));
+  const add = (run, cwd, role = "implementer") => createRun(dir, { ...newRun({ run, repo: "acme/widgets", role, provider: "claude", backend: { kind: "memory" } }), ...(cwd ? { cwd } : {}) });
+  add("run-b", b);
+  add("run-gone", gone);
+  add("run-none", null);
+  const ev = (run, request, subject, role = "implementer") => JSON.stringify({ at: "2026-12-06T10:00:00Z", kind: "permission", run, role, provider: "claude", request, subject, decision: "pending", rule: "unknown" });
+  const file = `${a.wt}/a.js`;
+  fs.writeFileSync(path.join(dir, "events.jsonl"), [
+    ev(a.run, "1", `Edit ${file}`), ev("run-b", "1", `Edit ${file}`), ev("run-gone", "1", `Edit ${file}`), ev("run-none", "1", `Edit ${file}`),
+    ev(null, "s", "git push origin main", "supervisor"),
+  ].join("\n") + "\n");
+  const r = replay({ config: { commands: { test: "npm test" }, dispatch: {}, root: "/r" }, dir });
+  assert.equal([...r.allowed.values()].reduce((x, y) => x + y, 0), 1, "only run A's own worktree holds the file");
+  assert.equal(r.denied.get("rule:write outside-worktree"), 1, "run B edits a file outside its own worktree");
+  assert.deepEqual([...r.unjudged], [["worktree gone", 1], ["no worktree recorded", 1]]);
+  assert.equal(r.denied.get("invariant:push-default-branch"), 1, "the supervisor is judged with no worktree check");
+  assert.match(formatReplay(r), /Not judged, worktree unknown or gone \(2\): worktree gone \(1\), no worktree recorded \(1\)/);
 });
 
 test("grants v2: scoped to the repository, expiring, listed with the config sources, and pruned (design 7.7)", (t) => {

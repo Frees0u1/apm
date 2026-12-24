@@ -54,10 +54,10 @@ function permissionsPolicy(cli, { repoRoot, loadConfig, policy, agy, parseTarget
 }
 
 // What the broker does with the requests it saw before (design 7.5).
-function permissionsReplay(cli, { config: repoConfig, store, dir, root, permExplain }) {
+function permissionsReplay(cli, { config: repoConfig, store, dir, permExplain }) {
   const since = cli.option("--since", null);
-  const r = permExplain.replay({ config: repoConfig, grants: store.grants(), dir, since, cwd: path.resolve(cli.option("--cwd", root)) });
-  if (cli.flag("--json")) return cli.print(JSON.stringify({ ...r, allowed: [...r.allowed], denied: [...r.denied], granted: [...r.granted] }, null, 2));
+  const r = permExplain.replay({ config: repoConfig, grants: store.grants(), dir, since });
+  if (cli.flag("--json")) return cli.print(JSON.stringify({ ...r, allowed: [...r.allowed], denied: [...r.denied], granted: [...r.granted], unjudged: [...r.unjudged] }, null, 2));
   return cli.print(permExplain.formatReplay(r, { profile: store.active() ?? "default", since }));
 }
 
@@ -69,7 +69,7 @@ function permissionsExplain(cli, k, m) {
   const repoConfig = loadConfig(root);
   const store = configStore(root);
   const dir = stateDir(primaryRoot(root));
-  if (cli.sub === "replay") return permissionsReplay(cli, { config: repoConfig, store, dir, root, permExplain });
+  if (cli.sub === "replay") return permissionsReplay(cli, { config: repoConfig, store, dir, permExplain });
   const [tool, rawInput, providerOpt, cwdOpt, asJson] = [cli.option("--tool", null), cli.option("--input", "{}"), cli.option("--provider", null), cli.option("--cwd", root), cli.flag("--json")]; // options first: positional would take `--tool <name>` for the command
   const [role, command] = cli.positional(2);
   if (!role || !policy.POLICY_ROLES.includes(role) || (command == null) === (tool == null)) cli.fail(`permissions explain <role> '<command>' | <role> --tool <name> [--input <json>] [--provider <name>] [--cwd <dir>] [--json]  (roles: ${policy.POLICY_ROLES.join(", ")})`);

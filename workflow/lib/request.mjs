@@ -445,16 +445,19 @@ function fileOptions(words) {
 // larger than MAX_DRAFT_FILE. Throws with the reason. The engine does not run the shell, so a line with an expansion is
 // refused. `expansion` is the parse's answer (see expandsInWords): text in single quotes is not an expansion. Without it
 // (a line that did not parse) any `$` or backtick in a word counts.
-function resolveDraftFile(opts, cwd, expansion) {
+function resolveDraftFile(opts, cwd, expansion, option = "--file") {
   if (expansion ?? opts.some((w) => /[$`]/.test(w))) throw new Error("the command uses a shell expansion, so the draft is what the shell makes of it when the command runs");
-  const i = opts.indexOf("--file");
+  const i = opts.indexOf(option);
   const file = i >= 0 && i + 1 < opts.length ? opts[i + 1] : undefined;
   if (file === undefined) return null;
-  if (file === "-") throw new Error("the draft comes from stdin");
+  const what = option === "--file" ? "draft" : "body";
+  if (file === "-") throw new Error(`the ${what} comes from stdin`);
   const abs = fs.realpathSync(path.resolve(cwd || ".", file));
   const root = fs.realpathSync(path.resolve(cwd || "."));
-  if (abs !== root && !abs.startsWith(root + path.sep)) throw new Error("the draft file is outside the working directory");
-  if (fs.statSync(abs).size > MAX_DRAFT_FILE) throw new Error("the draft file is too large");
+  if (abs !== root && !abs.startsWith(root + path.sep)) throw new Error(`the ${what} file is outside the working directory`);
+  const st = fs.statSync(abs);
+  if (!st.isFile()) throw new Error(`the ${what} file is not a regular file`);
+  if (st.size > MAX_DRAFT_FILE) throw new Error(`the ${what} file is too large`);
   return abs;
 }
 
@@ -468,6 +471,7 @@ function readDraftObject(abs) {
 // a `--file` and carry no option that is put over the file (--title, --body, --type, --label), so an edit of the file is
 // what gets filed. Reads the file as `draftFacts` does, so an unreadable draft is not editable either.
 function commandNoEdit(opts) {
+  if (opts.includes("--body-file")) return "the command sets --body-file, which is put over the draft file; edit the file instead";
   if (!opts.includes("--file")) return "the command has no --file, so there is no draft file to edit";
   const over = ["--title", "--body", "--type", "--label"].find((o) => opts.includes(o));
   if (over) return `the command sets ${over}, which is put over the draft file; edit the file instead`;
@@ -549,7 +553,10 @@ export function draftFacts(words, { cwd, repo = null, kitRepoName = null, expans
   try {
     const abs = resolveDraftFile(opts, cwd, expansion);
     const base = abs ? readDraftObject(abs) : {};
-    const d = mergeDraft(base, { title: first("--title"), body: first("--body"), type: first("--type"), state: first("--state"), labels: values("--label") });
+    if (opts.includes("--body") && opts.includes("--body-file")) throw new Error("--body and --body-file cannot be used together");
+    const bodyAbs = resolveDraftFile(opts, cwd, expansion, "--body-file");
+    const body = bodyAbs ? fs.readFileSync(bodyAbs, "utf8") : first("--body");
+    const d = mergeDraft(base, { title: first("--title"), body, type: first("--type"), state: first("--state"), labels: values("--label") });
     return { repo: target, title: d.title ?? null, type: d.type ?? null, labels: Array.isArray(d.labels) ? d.labels : [], body: d.body ?? null };
   } catch (e) {
     return { repo: target, error: String(e?.message || e) };
@@ -602,7 +609,22 @@ export function runRequestCli({ sub, rootFor, kit, flag, option, options, positi
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("expected a JSON object");
       return parsed;
     } catch (e) {
-      fail(`apm-flow request ${sub}: cannot read --file ${p}: ${e.message}`);
+      const hint = e instanceof SyntaxError ? " (a Markdown body goes in --body-file)" : "";
+      fail(`apm-flow request ${sub}: cannot read --file ${p}: ${e.message}${hint}`);
+    }
+  };
+  // The text of --body-file (a path, or - for stdin), or undefined; --body-file replaces the body of the draft.
+  const bodyFile = option("--body-file", "");
+  if (bodyFile && sub !== "verify") {
+    if (option("--body", undefined) !== undefined) fail(`apm-flow request ${sub}: --body and --body-file cannot be used together`);
+    if (bodyFile === "-" && filePath === "-") fail(`apm-flow request ${sub}: --file - and --body-file - both read stdin; only one can`);
+  }
+  const readBodyFile = () => {
+    if (!bodyFile) return option("--body", undefined);
+    try {
+      return bodyFile === "-" ? fs.readFileSync(0, "utf8") : fs.readFileSync(path.resolve(cwd, bodyFile), "utf8");
+    } catch (e) {
+      fail(`apm-flow request ${sub}: cannot read --body-file ${bodyFile}: ${e.message}`);
     }
   };
   // The environment lines of --upstream: versions only, left out with --no-env.
@@ -610,7 +632,7 @@ export function runRequestCli({ sub, rootFor, kit, flag, option, options, positi
   if (sub === "file") {
     const base = readJsonFile(filePath);
     const title = option("--title", undefined);
-    const body = option("--body", undefined);
+    const body = readBodyFile();
     const type = option("--type", undefined);
     const state = option("--state", undefined);
     const draft = mergeDraft(base, { title, body, type, state, labels: options("--label") });
@@ -626,7 +648,7 @@ export function runRequestCli({ sub, rootFor, kit, flag, option, options, positi
   if (sub === "check") {
     const base = readJsonFile(filePath);
     const title = option("--title", undefined);
-    const body = option("--body", undefined);
+    const body = readBodyFile();
     const type = option("--type", undefined);
     const state = option("--state", undefined);
     const draft = mergeDraft(base, { title, body, type, state, labels: options("--label") });
