@@ -51,7 +51,7 @@ const scenarios = list(args.scenarios, "");
 // The agents view is the Agents tab container (agents-harness.tsx) on fake RPCs, one picture per --states entry (default
 // all), named agents-<state>-<size>.png (the line has one theme of its own). It is a page of its own; the board's other
 // views show the tab in their tab bar.
-const AGENT_STATES = ["live", "engine", "warnings", "backoff", "crowded", "many", "empty", "loading", "error", "stale", "history", "history-invalid", "lite"];
+const AGENT_STATES = ["live", "engine", "warnings", "backoff", "crowded", "many", "empty", "loading", "error", "stale", "history", "history-invalid", "lite", "planned", "planned-shut"];
 // With --ref the states are checked against the ref's own AGENT_STATES once its tree is extracted (see below).
 let agentStates = views.includes("agents") ? list(args.states, AGENT_STATES.join(",")) : [];
 const boardViews = views.filter((v) => v !== "agents" && v !== "sidebar");
@@ -338,12 +338,13 @@ try {
     console.log(file);
     await page.close();
   }
-  // One theme: the line draws its own, so --themes does not apply.
-  for (const state of FRAMES.length ? [] : agentStates) for (const size of wanted) {
+  // The line draws its own theme, so --themes applies only to the states that open the task brief (brief-*, history): the
+  // sheet is drawn in the host's tokens. Those files end in -<theme>; the other states make one file.
+  for (const state of FRAMES.length ? [] : agentStates) for (const size of wanted) for (const theme of state.startsWith("brief") || state === "history" ? themes : [null]) {
     const s = sizes[size];
     const page = await browser.newPage({ viewport: { width: s.width, height: height ?? s.height }, deviceScaleFactor: 1 });
     page.on("pageerror", (e) => failures.push(e.stack || String(e)));
-    await page.goto(`file://${path.join(tmp, "agents.html")}?state=${state}${s.compact ? "&compact=1" : ""}`);
+    await page.goto(`file://${path.join(tmp, "agents.html")}?state=${state}${s.compact ? "&compact=1" : ""}${theme ? `&theme=${theme}` : ""}`);
     await page.waitForTimeout(800);
     for (const text of openText ? openText.split(">") : []) { await page.getByLabel(text.trim()).first().click({ timeout: 3000 }); await page.waitForTimeout(600); }
     // history: type 219 in the footer's Issue history and open it, so the picture shows the task brief of issue 219.
@@ -359,7 +360,7 @@ try {
       await page.waitForTimeout(1200);
     }
     await settle(page);
-    const file = path.join(out, `agents-${state}-${size}${openText ? "-open" : ""}.png`);
+    const file = path.join(out, `agents-${state}-${size}${theme ? `-${theme}` : ""}${openText ? "-open" : ""}.png`);
     await page.screenshot({ path: file });
     console.log(file);
     await page.close();

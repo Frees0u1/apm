@@ -3,7 +3,7 @@
 import { agentName, type AgentProvider, type AgentRole, type AgentStatus, type CardAgent } from "../../shared/agents.ts";
 import { STATIONS, type Crate, type EngineHead, type LineData, type Stamp, type Station, type StationState, type Tone } from "../../client/agents-line.ts";
 
-export const AGENT_STATES = ["live", "engine", "warnings", "backoff", "crowded", "many", "empty", "loading", "error", "stopped", "stale", "brief-crate", "brief-robot", "history", "history-invalid", "lite"] as const;
+export const AGENT_STATES = ["live", "engine", "warnings", "backoff", "crowded", "many", "empty", "loading", "error", "stopped", "stale", "brief-crate", "brief-robot", "history", "history-invalid", "lite", "planned", "planned-shut"] as const;
 export type AgentsState = (typeof AGENT_STATES)[number];
 
 // A fixed day, so every screenshot reads the same times.
@@ -27,6 +27,14 @@ const c220 = crate(220, "Docs: setup guide", "approval", t(7, 55), [], [240], [o
 const c222 = crate(222, "Agents: approval states", "merge", t(7, 58), [], [243], [ok("plan", t(6, 12)), ok("implement", t(6, 52), 243), ok("review", t(7, 22), 243), ok("verify", t(7, 42), 243)], { waitsOnYou: true, approval: { state: "Human approved", by: "octocat", actor: "human", pr: 243, head: "b", at: new Date(t(7, 50)).toISOString() } });
 const c223 = crate(223, "Agents: merge progress", "merge", t(8, 5), [], [244], [ok("plan", t(6, 15)), ok("implement", t(6, 55), 244), ok("review", t(7, 25), 244), ok("verify", t(7, 45), 244)], { approval: { state: "Supervisor approved", by: "bot", actor: "supervisor", pr: 244, head: "c", at: new Date(t(7, 55)).toISOString() }, merge: { pr: 244, head: "c", since: t(8, 5) } });
 const c224 = crate(224, "Agents: rework loop", "approval", t(8, 10), [], [245], [ok("plan", t(6, 18)), ok("implement", t(6, 58), 245), ok("review", t(7, 28), 245), ok("verify", t(7, 48), 245)], { waitsOnYou: true, approval: { state: "Human rejected", by: "octocat", actor: "human", pr: 245, head: "d", at: new Date(t(7, 58)).toISOString() }, rework: { pr: 245, at: t(8, 8) } });
+// Work that waits for dispatch (Implement, no implement stamp, no implementer, no PR): the planned area at the right end.
+const cPlanned = [
+  crate(226, "Agents: planned lanes", "implement", t(13, 30), [], [], [ok("plan", t(12, 20))]),
+  crate(227, "Board: queue chip", "implement", t(13, 32), [], [], [ok("plan", t(12, 25))]),
+  crate(228, "Docs: board map", "implement", t(13, 34), [], [], [ok("plan", t(12, 30))]),
+];
+// The Tasks dispatch order of those issues (Ready first): 228 goes before 226 and 227, whatever their numbers.
+export const dispatchIssues = [{ number: 228, state: "Ready" }, { number: 227, state: "Ready" }, { number: 226, state: "Backlog" }];
 const trail209 = [ok("plan", t(5, 0)), ok("implement", t(5, 40), 233), ok("review", t(6, 20), 233), ok("verify", t(7, 10), 233)];
 
 const liveCrates: Crate[] = [
@@ -43,6 +51,7 @@ const liveCrates: Crate[] = [
   c222,
   c223,
   c224,
+  ...cPlanned,
   crate(209, "Logs: rotate files", "shipped", t(10, 5), [], [233], [...trail209, ok("merge", t(10, 5), 233)]),
 ];
 const liveStations: StationState[] = [
@@ -94,7 +103,10 @@ export function engineFeeds(state: AgentsState, now: number = Date.now()): Recor
   };
   const entry = (over: object) => ({ pr: 240, issue: 220, title: "Docs: setup guide", head: "a", approvedHead: null, stage: "waiting", why: "", needsYou: false, ...over });
   // The engine queues a PR it can merge and writes one that waits on the maintainer to `holds`.
-  const mergeQueue = { snapshotAt: null, prs: quota ? [entry({ stage: "next", position: 1 })] : [], holds: quota ? [] : [entry({ needsYou: true, stage: "awaiting-approval" })], merged: [] };
+  // In `live` two approved crates stand at Merge: PR 244 merges now (first in the queue), PR 243 waits (second).
+  const queueLive = [entry({ pr: 244, issue: 223, title: "Agents: merge progress", stage: "merging", position: 1 }), entry({ pr: 243, issue: 222, title: "Agents: approval states", stage: "waiting", position: 2 })];
+  const queued = state === "live" ? queueLive : [];
+  const mergeQueue = { snapshotAt: null, prs: quota ? [entry({ stage: "next", position: 1 })] : queued, holds: quota ? [] : [entry({ needsYou: true, stage: "awaiting-approval" })], merged: [] };
   const permission = { run: "r-rev", request: "q1", role: "reviewer", provider: "claude", model: null, ref: { pr: 242 }, agentId: null, subject: "git fetch", rule: null, pattern: null, at: iso(now - 3 * min) };
   const run = (role: string, runState: string, over: object = {}) => ({ run: `r-${role}-${runState}`, role, state: runState, attempt: 1, ref: { issue: 219 }, provider: "claude", model: null, startedBy: null, times: {}, note: null, agentId: null, result: null, delivery: null, routed: null, ...over });
   const quotaReason = { substate: "queued: quota", kind: "quota", pool: "claude", provider: "claude", retryAt: iso(now + 10 * min) };
@@ -149,6 +161,13 @@ export function agentsFixture(state: AgentsState): { data: LineData | null; load
         crate(305, "No agent yet", "verify", t(13, 9), [], [256], trail(ok("implement", t(7, 0), 256)), { idle: { status: "Waiting for dispatch", reason: "Runtime hold: release freeze", tone: "warn" } }),
       ];
       return { data: { ...live, crates: stopped }, loading: false, error: null };
+    }
+    // The planned area: the crates that fit one wide screen (two approved crates at Merge, one merging and one queued), then the
+    // Plan lane and the area at the right end, open (`planned`) or collapsed to its count (`planned-shut`).
+    case "planned":
+    case "planned-shut": {
+      const shown = new Set([222, 223, 220, 215, 212, 225, 214, 226, 227, 228]);
+      return { data: { ...live, crates: live.crates.filter((c) => shown.has(c.issue)) }, loading: false, error: null };
     }
     case "many": {
       // 26 backlog items nobody works on yet: they fold into the queue lane.

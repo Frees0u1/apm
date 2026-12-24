@@ -233,14 +233,6 @@
       "count": 3
     }
   },
-  "client/task-brief.ts": {
-    "complexity": {
-      "count": 1
-    },
-    "no-nested-ternary": {
-      "count": 1
-    }
-  },
   "client/tint.ts": {
     "no-nested-ternary": {
       "count": 1

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { QueryClient } from "@tanstack/react-query";
-import { BOOTH_ROBOT_H, robotsW, CHIP, chipBox, chipDy, STAMP_CHIP_DY, handBackTone, stampStyle, hasIdleHead, IDLE_HEAD, idleLabel, idleText, liveLanes, approvalMark, holdsForYou, laneBoxes, FACTORY, lineRefresher, agentsFullOn, agentsFullPlace, escapeLeavesFull, refreshGate, reworkLoop, SHIP_BELT_GAP, SHIP_BELT_LIMIT, SHIP_BELT_PAD, SHIP_OVERFLOW_W, shipAnimates, shipBeltWidth, shipBeltWindow, shipCrateSettleTargets, shipCrateSize, shipLabel, shipSlotX, STATIONS, arrivals, bandTop, FLAG_GAP, handBackLoop, laneDraw, laneTops, LOOP_X, loopChevron, mergeRuns, ROW_PAD, wrapsOnShip, drawnCrew, handBacks, laneOrder, lineGeometry, parseIssueInput, skipAt, stampAt, visitsNow, type Crate, type LaneBox, type LaneDraw, type LineData, type Rect, type ShipItem, type Stamp, type Station } from "../client/agents-line.ts";
+import { BOOTH_ROBOT_H, robotsW, CHIP, chipBox, chipDy, STAMP_CHIP_DY, handBackTone, stampStyle, hasIdleHead, IDLE_HEAD, idleLabel, idleText, liveLanes, laneGroups, laneSlots, PLANNED_W, dispatchRank, mergesNow, approvalMark, holdsForYou, laneBoxes, FACTORY, lineRefresher, agentsFullOn, agentsFullPlace, escapeLeavesFull, refreshGate, reworkLoop, SHIP_BELT_GAP, SHIP_BELT_LIMIT, SHIP_BELT_PAD, SHIP_OVERFLOW_W, shipAnimates, shipBeltWidth, shipBeltWindow, shipCrateSettleTargets, shipCrateSize, shipLabel, shipSlotX, STATIONS, arrivals, bandTop, FLAG_GAP, handBackLoop, laneDraw, laneTops, LOOP_X, loopChevron, mergeRuns, ROW_PAD, wrapsOnShip, drawnCrew, handBacks, lineGeometry, parseIssueInput, skipAt, stampAt, visitsNow, type Crate, type LaneBox, type LaneDraw, type LineData, type Rect, type ShipItem, type Stamp, type Station } from "../client/agents-line.ts";
 import { ROBOT, robotBox } from "../client/robot-geometry.ts";
 import { contrast, parse } from "../client/tint.ts";
 import { shipBrief } from "../client/task-brief.ts";
@@ -136,26 +136,110 @@ test("the Merging pill is for a crate with an active merge at Merge only; only a
   assert.equal(mergeRuns({ merge, station: "merge" }), true);
   assert.equal(mergeRuns({ merge: undefined, station: "merge" }), false);
   assert.equal(mergeRuns({ merge, station: "approval" }), false);
+  // A place in the live merge queue also shows the card, merging or not, and only at Merge.
+  const place = { position: 2, first: false, merging: false };
+  assert.equal(mergeRuns({ merge: undefined, queue: place, station: "merge" }), true);
+  assert.equal(mergeRuns({ merge: undefined, queue: place, station: "approval" }), false);
+  assert.equal(mergesNow({ merge: undefined, queue: place }), false);
+  assert.equal(mergesNow({ merge: undefined, queue: { ...place, merging: true } }), true);
+  assert.equal(mergesNow({ merge, queue: undefined }), true);
   assert.equal(wrapsOnShip(true, true), true);
   assert.equal(wrapsOnShip(false, true), false);
   assert.equal(wrapsOnShip(true, shipAnimates({ reduceMotion: false })), true);
   assert.equal(wrapsOnShip(true, shipAnimates({ reduceMotion: true })), false);
 });
 
-test("lanes: needs you first, then the crates with a robot (newest first), then the furthest along and longest waiting", () => {
-  const order = laneOrder([
-    crate(1, "plan", 10, [agent("a")]), crate(2, "review", 50, [agent("b")]), crate(3, "implement", 90, [agent("c", "attention")]),
-    crate(4, "merge", 70, [], [], true), crate(5, "review", 20, [agent("d")]),
-  ]).map((c) => c.issue);
-  assert.deepEqual(order, [4, 3, 2, 5, 1]);
-  const quiet = laneOrder([crate(6, "plan", 5), crate(7, "merge", 9), crate(8, "merge", 3), crate(9, "implement", 99, [agent("e")])]).map((c) => c.issue);
-  assert.deepEqual(quiet, [9, 8, 7, 6]);
+const issues = (cs: readonly Crate[]) => cs.map((c) => c.issue);
+const queued = (c: Crate, queue: NonNullable<Crate["queue"]>): Crate => ({ ...c, queue });
+
+test("lanes: the progress lanes go furthest step first, the lower issue number breaks a tie; needing you and age do not order them", () => {
+  const g = laneGroups([
+    crate(1, "implement", 10, [agent("a")]), crate(2, "review", 50, [agent("b")], [ok("implement", 9)]), crate(3, "implement", 90, [agent("c", "attention")], [ok("implement", 9)]),
+    crate(4, "merge", 70, [], [], true), crate(5, "review", 20, [agent("d")], [ok("implement", 9)]), crate(6, "verify", 1),
+  ]);
+  assert.deepEqual(issues(g.progress), [4, 6, 2, 5, 1, 3]);
+  assert.deepEqual([g.plan.length, g.planned.length], [0, 0]);
 });
 
-test("every crate on the line has a lane in laneOrder, also when the lanes do not fit side by side; shipped ones never do", () => {
+test("lanes: merging and the merge queue are one step; a paused crate keeps its step", () => {
+  const merging = { pr: 7, head: "h", since: 0 };
+  const g = laneGroups([
+    crate(1, "verify", 0, [agent("v")]), { ...crate(2, "merge", 0), merge: merging }, queued(crate(3, "merge", 0), { position: 2, first: false, merging: false }),
+    queued(crate(4, "merge", 0), { position: 1, first: true, merging: true }), { ...crate(5, "approval", 0), paused: true },
+  ]);
+  assert.deepEqual(issues(g.progress), [2, 3, 4, 5, 1]);
+});
+
+test("lanes: rework counts as Implement; a hand-back to Implement from Review, Verify or Merge does too", () => {
+  const stamps = [ok("implement", 9), ok("review", 9), fail("verify", 9)];
+  const g = laneGroups([
+    { ...crate(1, "merge", 0, [], [ok("implement", 9)]), rework: { pr: 9, at: 0 } },
+    crate(2, "implement", 0, [agent("i")], stamps), crate(3, "review", 0, [agent("r")], [ok("implement", 9)]),
+    { ...crate(4, "merge", 0), rework: { pr: 9, at: 0 }, merge: { pr: 9, head: "h", since: 0 } },
+  ]);
+  // The merge attempt on crate 4 keeps it at Merge; the rework crate at Merge with no attempt (crate 1) is at Implement and goes after Review.
+  assert.deepEqual(issues(g.progress), [4, 3, 1, 2]);
+});
+
+test("lanes: Plan lanes follow the progress lanes by issue number; planned lanes come last in the Tasks dispatch order", () => {
+  const crates = [
+    crate(9, "implement", 0), crate(7, "plan", 0, [agent("p")]), crate(8, "implement", 0), crate(3, "review", 0, [agent("r")], [ok("implement", 4)]),
+    crate(6, "plan", 0), crate(10, "implement", 0), crate(11, "shipped", 0),
+  ];
+  const rank = new Map([[9, 0], [8, 1]]);
+  const g = laneGroups(crates, rank);
+  // Crate 10 has the marks of a planned crate but no place in the Tasks queue columns, so it is a progress lane.
+  assert.deepEqual([issues(g.progress), issues(g.plan), issues(g.planned)], [[3, 10], [6, 7], [9, 8]]);
+  assert.deepEqual(issues(liveLanes(crates, rank)), [3, 10, 6, 7, 9, 8]);
+  // No rank (the issues list has not answered): planned lanes sort by issue number.
+  assert.deepEqual(issues(laneGroups(crates).planned), [8, 9, 10]);
+});
+
+test("planned detection: a crate with the marks of a planned one but an issue outside Ready and Backlog stays in progress; with no rank the marks decide", () => {
+  // A first run that ended with no stamp (needs-user, failed, no report): the issue is Working or Blocked, not in the queue columns.
+  const stalled = crate(1, "implement", 0);
+  const waiting = crate(2, "implement", 0);
+  const g = laneGroups([stalled, waiting], new Map([[2, 0]]));
+  assert.deepEqual([issues(g.planned), issues(g.progress)], [[2], [1]]);
+  // The issues list has not answered (no rank): the marks decide, so both are planned.
+  assert.deepEqual(issues(laneGroups([stalled, waiting]).planned), [1, 2]);
+  // The list answered with no Ready or Backlog issue (an empty rank): nothing waits for dispatch, so both stay in progress.
+  const none = laneGroups([stalled, waiting], new Map());
+  assert.deepEqual([issues(none.planned), issues(none.progress)], [[], [1, 2]]);
+});
+
+test("planned detection: a crate at Implement with an implement stamp, an implementer or a PR stays in progress", () => {
+  const planned = crate(1, "implement", 0);
+  const g = laneGroups([
+    planned, crate(2, "implement", 0, [agent("i")]), crate(3, "implement", 0, [], [ok("implement", 4)]), { ...crate(4, "implement", 0), prs: [44] },
+    { ...crate(5, "implement", 0, [], [ok("implement", 5), fail("verify", 5)]), rework: { pr: 5, at: 0 } }, crate(6, "implement", 0, [{ ...agent("r"), role: "reviewer" }]),
+  ]);
+  assert.deepEqual([issues(g.planned), issues(g.progress)], [[1, 6], [2, 3, 4, 5]]);
+});
+
+test("every crate on the line has a lane, also when the lanes do not fit side by side; shipped ones never do", () => {
   const crates = [crate(1, "plan", 0, [agent("a")]), crate(2, "plan", 1), crate(3, "implement", 2), crate(4, "verify", 3, [], [], true), crate(5, "shipped", 4)];
-  assert.deepEqual(liveLanes(crates).map((c) => c.issue), [4, 1, 3, 2]);
-  assert.deepEqual(liveLanes(crates.slice(0, 3)), laneOrder(crates.slice(0, 3)));
+  assert.deepEqual(issues(liveLanes(crates)), [4, 1, 2, 3]);
+});
+
+test("the dispatch rank is the Ready issues, then the Backlog ones, in the list's order; other states have no place", () => {
+  const rank = dispatchRank([{ number: 5, state: "Backlog" }, { number: 9, state: "Ready" }, { number: 2, state: "Working" }, { number: 7, state: "Ready" }, { number: 1, state: null }, { number: 4, state: "Backlog" }]);
+  assert.deepEqual([...rank], [[9, 0], [7, 1], [5, 2], [4, 3]]);
+  assert.equal(dispatchRank(undefined).size, 0);
+});
+
+test("the planned area: collapsed it takes no lane width (only its toggle); open, the planned lanes follow the toggle", () => {
+  const g = laneGroups([crate(1, "review", 0, [agent("a")]), crate(2, "plan", 0), crate(3, "implement", 0), crate(4, "implement", 0)]);
+  const shut = laneSlots(g, 100, false);
+  assert.deepEqual([issues(shut.lanes), shut.toggleX, shut.width], [[1, 2], 200, 200 + PLANNED_W]);
+  const open = laneSlots(g, 100, true);
+  assert.deepEqual(issues(open.lanes), [1, 2, 3, 4]);
+  assert.deepEqual([open.x.get(3), open.x.get(4), open.width], [200 + PLANNED_W, 300 + PLANNED_W, 400 + PLANNED_W]);
+  assert.ok(PLANNED_W >= 40);
+  // No planned crate: no area, no toggle.
+  const none = laneSlots(laneGroups([crate(1, "plan", 0)]), 100, true);
+  assert.deepEqual([none.toggleX, none.width], [null, 100]);
+  assert.equal(laneSlots(laneGroups([]), 100, false).width, 100);
 });
 
 test("the stations run plan, implement, review, verify, approval, merge: review comes before verify", () => {
@@ -346,13 +430,15 @@ test("the marks and labels of one lane never overlap, each stays inside its own 
           draws.push({ ...base, station, stamps: before.map((s) => ({ ...s, pr: !under })), hold: true, merging: !under, rework: true, robots, more, visits: 2, paused: true });
           // `laneDraw` gives no stamp at the crate's own station.
           draws.push({ ...base, station, stamps: STATIONS.filter((s) => s !== "approval" && s !== station).map((s) => ({ station: s, pr: !more, visits: 1 })), approval: { under }, rework: !more, robots, more, visits: 1, paused: false });
+          // The merge card with the queue place chip (a crate at Merge has no run, so it is never paused).
+          draws.push({ ...base, station, stamps: before.map((s) => ({ ...s, pr: !under })), approval: { under }, merging: true, mergeCard: { now: !under, strong: under, place: 2 }, robots, more, visits: 2, paused: false });
         }
       }
     }
   }
   const overlap = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
   // A chip and the hourglass sit on the crate's edge by design.
-  const edge = new Set(["chip-more", "chip-visits", "hourglass", "stamp-visits"]);
+  const edge = new Set(["chip-more", "chip-visits", "chip-queue", "hourglass", "stamp-visits"]);
   const touch = new Set([...edge, "crate", "stamp"]);
   // Every chip comes from the one anchor rule against its crate or its stamp ring.
   const anchorOf = (b: LaneBox, boxes: LaneBox[]) => b.item === "stamp-visits"
@@ -389,7 +475,7 @@ test("the marks and labels of one lane never overlap, each stays inside its own 
             if (edge.has(b.item)) {
               assert.deepEqual([b.w, b.h], [CHIP, CHIP], `${what}: ${b.item} is one chip size`);
               const dy = chipDy(g);
-              const rule = { "chip-more": ["right", dy.more], "chip-visits": ["right", dy.visits], hourglass: ["left", dy.hourglass], "stamp-visits": ["right", STAMP_CHIP_DY] } as const;
+              const rule = { "chip-more": ["right", dy.more], "chip-visits": ["right", dy.visits], "chip-queue": ["left", dy.queue], hourglass: ["left", dy.hourglass], "stamp-visits": ["right", STAMP_CHIP_DY] } as const;
               const [side, off] = rule[b.item as keyof typeof rule];
               assert.ok(anchorOf(b, boxes).some((a) => { const want = chipBox(a, side, off); return want.x === b.x && want.y === b.y; }), `${what}: ${b.item} follows the shared anchor rule`);
             }
@@ -425,7 +511,7 @@ test("the marks and labels of one lane never overlap, each stays inside its own 
             const chevron = loopChevron(l);
             assert.ok(chevron.x >= 0 && chevron.x + chevron.w <= g.laneW, `${how}: the chevron stays in the lane`);
             for (const b of boxes) {
-              if (b.item === "hourglass") continue;
+              if (b.item === "hourglass" || b.item === "chip-queue") continue;
               assert.ok(!overlap(line, b), `${how}: the loop line crosses ${b.item}`);
               assert.ok(!overlap(chevron, b), `${how}: the chevron crosses ${b.item}`);
             }
@@ -560,3 +646,25 @@ test("ship belt labels, animation guards, windowing, slot positions, and brief t
   assert.deepEqual(shipCrateSettleTargets(98), { x: 98, opacity: 1, sealScale: 1 });
 });
 
+
+test("the merge card: every queued crate at Merge draws it, the first strongly; the place chip stands on the crate and clears the card (#1859)", () => {
+  const g = lineGeometry(false, 964);
+  const at = (queue: NonNullable<Crate["queue"]>) => laneDraw(queued(crate(1, "merge", 0), queue), "merge", 0);
+  assert.deepEqual(at({ position: 1, first: true, merging: true }).mergeCard, { now: true, strong: true, place: 1 });
+  assert.deepEqual(at({ position: 1, first: true, merging: false }).mergeCard, { now: false, strong: true, place: 1 });
+  assert.deepEqual(at({ position: 2, first: false, merging: true }).mergeCard, { now: true, strong: false, place: 2 });
+  assert.deepEqual(at({ position: 3, first: false, merging: false }).mergeCard, { now: false, strong: false, place: 3 });
+  // With no queue data the card is the plain `Merging` one of `Crate.merge`; a crate that is in no queue draws none.
+  const plain = laneDraw({ ...crate(2, "merge", 0), merge: { pr: 7, head: "h", since: 0 } }, "merge", 0);
+  assert.deepEqual(plain.mergeCard, { now: true, strong: false, place: null });
+  assert.equal(laneDraw(crate(3, "merge", 0), "merge", 0).mergeCard, undefined);
+  assert.equal(laneDraw(queued(crate(4, "approval", 0), { position: 1, first: true, merging: false }), "approval", 0).mergeCard, undefined);
+  // The chip box exists only with a place, stands left at the foot of the crate, and meets no other box.
+  const boxes = laneBoxes(g, at({ position: 2, first: false, merging: false }));
+  const chip = boxes.find((b) => b.item === "chip-queue")!;
+  const crateBox = boxes.find((b) => b.item === "crate")!;
+  assert.deepEqual(chip, { item: "chip-queue", cell: "merge", ...chipBox(crateBox, "left", chipDy(g).queue) });
+  assert.ok(boxes.some((b) => b.item === "merging"));
+  assert.equal(laneBoxes(g, laneDraw({ ...crate(2, "merge", 0), merge: { pr: 7, head: "h", since: 0 } }, "merge", 0)).some((b) => b.item === "chip-queue"), false);
+  assert.equal(laneBoxes(g, at({ position: null as never, first: true, merging: true })).some((b) => b.item === "chip-queue"), false);
+});
