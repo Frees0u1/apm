@@ -75,7 +75,7 @@ export function retention(engine, at) {
     const removed = st.prune({ keepDays, at });
     const rejections = pruneQuotaRejections(st, at);
     const backups = engine.config?.root ? expireBackups(engine.config.root, keepDays, at) : 0;
-    const projection = line && reconcileActivity(st.dir, line);
+    const projection = line && reconcileActivity(st.dir, line, { now: at });
     if (projection !== "changed") st.doc("retention").set({ day: today, at: new Date(at).toISOString(), keepDays, packed, removed, quotaRejections: rejections, backups });
     return { removed };
   };
