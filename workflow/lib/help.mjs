@@ -128,12 +128,12 @@ Setup
   skills install|update|uninstall|list --provider <name> [--scope user|project] [--force]
   labels sync [--prune] [--dry-run]         make GitHub labels match the config
   labels check [--json]                     labels and every issue against the rules
-  request check [--file <path|->] [--title <t>] [--body <b>] [--type <t>] [--state <s>] [--label <l>]... [--upstream [--no-env]] [--json]
+  request check [--file <path|->] [--title <t>] [--body <b> | --body-file <path|->] [--type <t>] [--state <s>] [--label <l>]... [--upstream [--no-env]] [--json]
                                             validate an intake draft against the repository config (--upstream: the
                                             config of apm-flow's own repository); exits 1 on errors. Only Triage or
                                             Backlog, priority and area labels pass. A draft with "items"
                                             (key, title, body, type?, size?, dependsOn) is an epic draft
-  request file [--file <path|->] [--title <t>] [--body <b>] [--type <t>] [--state <s>] [--label <l>]... [--request-id <id>] [--since <ISO>] [--upstream [--no-env]] [--json]
+  request file [--file <path|->] [--title <t>] [--body <b> | --body-file <path|->] [--type <t>] [--state <s>] [--label <l>]... [--request-id <id>] [--since <ISO>] [--upstream [--no-env]] [--json]
                                             validate, create the intake issue once (a retry with the same
                                             --request-id finds it by its marker), read it back; exits 1 on any
                                             error or difference and prints the recovery actions. --upstream files on

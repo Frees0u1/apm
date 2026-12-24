@@ -104,7 +104,7 @@ export const FLAGS = {
   "quota set": { "--enabled": true, "--pause": true, "--backlog": true, "--provider": true, "--json": false },
   corrections: { "--body-file": true, "--base": true },
   artifacts: { "--body-file": true, "--base": true, "--design": false },
-  "request check": { "--file": true, "--title": true, "--body": true, "--type": true, "--state": true, "--label": true, "--upstream": false, "--no-env": false, "--json": false }, "request file": { "--file": true, "--title": true, "--body": true, "--type": true, "--state": true, "--label": true, "--request-id": true, "--since": true, "--upstream": false, "--no-env": false, "--json": false },
+  "request check": { "--file": true, "--title": true, "--body": true, "--body-file": true, "--type": true, "--state": true, "--label": true, "--upstream": false, "--no-env": false, "--json": false }, "request file": { "--file": true, "--title": true, "--body": true, "--body-file": true, "--type": true, "--state": true, "--label": true, "--request-id": true, "--since": true, "--upstream": false, "--no-env": false, "--json": false },
   "request verify": { "--file": true, "--type": true, "--state": true, "--priority": true, "--parent": true, "--milestone": true, "--project": true, "--depends-on": true, "--json": false },
   review: { "--base": true, "--json": false },
   "agy-settings": { "--role": true, "--cwd": true },

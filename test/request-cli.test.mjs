@@ -246,6 +246,50 @@ describe("apm-flow request check CLI", () => {
     assert.equal(bad.ok, false);
     assert.ok(bad.errors.length >= 2);
   });
+
+  describe("--body-file", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-body-file-"));
+    const body = path.join(dir, "body.md");
+    const json = path.join(dir, "draft.json");
+    fs.writeFileSync(body, "# Heading\n\nText `code` and $(not run)\n");
+    fs.writeFileSync(json, JSON.stringify({ title: "From JSON", body: "old", type: "Task", labels: ["Priority:P2"] }));
+    const run = (args, input) => spawnSync(process.execPath, [CLI, "request", "check", ...args, "--json"], { cwd: ROOT, encoding: "utf8", input });
+
+    it("uses the file text as the body (AC-1)", () => {
+      const r = run(["--title", "T", "--body-file", body, "--type", "Bug"]);
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(JSON.parse(r.stdout).normalized.body.startsWith("# Heading\n\nText `code` and $(not run)"), true);
+    });
+
+    it("reads stdin with - (AC-1)", () => {
+      const r = run(["--title", "T", "--body-file", "-", "--type", "Bug"], "From stdin\n");
+      assert.equal(r.status, 0, r.stderr);
+      assert.match(JSON.parse(r.stdout).normalized.body, /^From stdin/);
+    });
+
+    it("refuses --body with --body-file, and two stdin readers (AC-2)", () => {
+      const both = run(["--title", "T", "--body", "B", "--body-file", body, "--type", "Bug"]);
+      assert.equal(both.status, 2);
+      assert.match(both.stderr, /--body and --body-file/);
+      const stdin = run(["--file", "-", "--body-file", "-"], "{}");
+      assert.equal(stdin.status, 2);
+      assert.match(stdin.stderr, /--file - and --body-file -/);
+    });
+
+    it("replaces only the body of the JSON draft (AC-3)", () => {
+      const r = run(["--file", json, "--body-file", body]);
+      assert.equal(r.status, 0, r.stderr);
+      const n = JSON.parse(r.stdout).normalized;
+      assert.equal(n.title, "From JSON");
+      assert.match(n.body, /^# Heading/);
+    });
+
+    it("names --body-file when --file is not JSON (AC-4)", () => {
+      const r = run(["--file", body, "--title", "T"]);
+      assert.equal(r.status, 2);
+      assert.match(r.stderr, /--body-file/);
+    });
+  });
 });
 
 // A fake gh over an in-memory repository: no real network. `failCreate` makes POST throw after the issue is stored,
