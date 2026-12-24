@@ -316,6 +316,27 @@ Who runs which local checks is defined in [AGENTS.md](../AGENTS.md). `test/setup
 
 CI runs an `npm audit --omit=dev --audit-level=moderate` check of production dependencies (dev-only advisories are an accepted risk, see [CONTRIBUTING.md](../CONTRIBUTING.md#develop)), typecheck, tests, lint, and a Git-source board install check (`.github/scripts/plugin-git-install.sh`, installing into a throwaway Paseo daemon and asserting `apm` reaches `running`) on every PR and push to `main`. `apm-flow labels check` audits live issues and labels on `main` daily and on demand; its findings are warnings and do not fail PR CI. Every CI job has a `timeout-minutes` limit (`lint`, `test` and `git-install` 15, `issues` 10, `check` 5, and the `release` job in `release.yml` 20), so GitHub ends a hung job as timed out and the engine counts it as red CI. `npm test` passes `--test-timeout=120000`, so one stuck test fails with its name and does not hang the suite. CI splits this work over parallel jobs: the `lint` job runs the audit, typecheck, ESLint, the static scans of the whole repository (`test/scans/`, `npm run test:scans`) and the skills lint, and four `test` jobs each run one shard of the other test files (`--test-shard=<i>/4`, each file in one shard). A last `check` job passes only when the `lint` job and every shard passed. `npm test` on your computer runs all of them in one command.
 
+### Run the CLI in a test
+
+`bin/cli.mjs` exports `run({ argv, env, cwd, stdout, stderr })` (#1875). It runs one command in the same process and returns the exit code. One call reads only its own argv, env and cwd. It writes only to the streams it receives. It never ends the process. `bin/apm-flow.mjs` calls `run` with the `process` values and then calls `process.exit` with the result.
+
+A handler ends a command in one of two ways. It returns a number, or it calls `cli.exit(code)`, which throws a `CliExit` (`workflow/lib/cli-exit.mjs`). A `catch` that can catch the signal rethrows it with `if (isCliExit(e)) throw e`. A usage error (`cli.fail`) gives exit code 2. Any other error writes its message to stderr and gives exit code 1. A handler and the library code that it calls on the CLI path do not read `process.env`, `process.cwd()` or `process.argv`, and do not set `process.exitCode`. They read `cli.env`, `cli.cwd` and `cli.bin`, and they return their exit code.
+
+To call the CLI in a test, import `runCli` from `test/cli-run-helper.mjs`:
+
+```js
+const { code, stdout, stderr } = await runCli(["state"], { env, cwd });
+```
+
+`env` and `cwd` default to the values of the test process. Give a call its own `APM_CONFIG_HOME` and `XDG_STATE_HOME` to keep its files out of the folders of the test process. See `test/cli-run.test.mjs`.
+
+Start the real CLI (`spawnSync` of `bin/apm-flow.mjs`) when the test must cover one of these:
+
+- The kit-intact guard and the exit-75 load path, which are in `bin/apm-flow.mjs`.
+- `readStdin`, which reads file descriptor 0.
+- Process signals.
+- A command that starts apm-flow again (`setup`, `schedule`) or a provider process (`permissions run`, `identity run`).
+
 ### Test slots
 
 A full `npm test` takes a host-wide slot before its tests start (`scripts/test-slot.mjs`, #1780). The slot limits how many full runs go at one time on one host, so the test runs of several agents do not overload the CPU.

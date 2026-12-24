@@ -568,7 +568,7 @@ export function loadRequestConfig(root) {
 
 // `kit` is { packageRoot, version } of the installed CLI. `rootFor(upstream)` gives the directory gh runs in: the
 // repository root, or (with --upstream, which needs no local repository) the current directory outside one.
-export function runRequestCli({ sub, rootFor, kit, flag, option, options, positional, fail, makeGh, repoSlug, log }) {
+export function runRequestCli({ sub, rootFor, kit, flag, option, options, positional, fail, makeGh, repoSlug, log, cwd = process.cwd() }) {
   const upstream = flag("--upstream");
   if (upstream && sub === "verify") fail("apm-flow request verify: --upstream applies to 'request check' and 'request file' only");
   let root;
@@ -595,7 +595,7 @@ export function runRequestCli({ sub, rootFor, kit, flag, option, options, positi
   const readJsonFile = (p) => {
     if (!p) return {};
     try {
-      const text = p === "-" ? fs.readFileSync(0, "utf8") : fs.readFileSync(p, "utf8");
+      const text = p === "-" ? fs.readFileSync(0, "utf8") : fs.readFileSync(path.resolve(cwd, p), "utf8");
       const parsed = JSON.parse(text);
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("expected a JSON object");
       return parsed;
@@ -619,8 +619,7 @@ export function runRequestCli({ sub, rootFor, kit, flag, option, options, positi
       fail(`apm-flow request file: ${e.message}`);
     }
     log(jsonOut ? JSON.stringify(result, null, 2) : formatFile(result));
-    process.exitCode = result.ok ? 0 : 1;
-    return;
+    return result.ok ? 0 : 1;
   }
   if (sub === "check") {
     const base = readJsonFile(filePath);
@@ -631,8 +630,7 @@ export function runRequestCli({ sub, rootFor, kit, flag, option, options, positi
     const draft = mergeDraft(base, { title, body, type, state, labels: options("--label") });
     const result = checkRequest(withEnv(draft), config);
     log(jsonOut ? JSON.stringify(result, null, 2) : formatCheck(result));
-    process.exitCode = result.ok ? 0 : 1;
-    return;
+    return result.ok ? 0 : 1;
   }
   if (sub === "verify") {
     const base = readJsonFile(filePath);
@@ -665,8 +663,7 @@ export function runRequestCli({ sub, rootFor, kit, flag, option, options, positi
       fail(`apm-flow request verify: ${e.message}`);
     }
     log(jsonOut ? JSON.stringify(result, null, 2) : formatVerify(result));
-    process.exitCode = result.ok ? 0 : 1;
-    return;
+    return result.ok ? 0 : 1;
   }
   fail("apm-flow request: use 'request check', 'request verify <n>' or 'request file'");
 }

@@ -472,12 +472,12 @@ export function ensureIgnored(root, rel) {
 }
 
 // The config store of a checkout (workflow/lib/config/store.mjs): local profiles, runtime layer, grants.
-export const configStore = (root) => new ConfigStore({ root, slug: repoSlug(root) });
+export const configStore = (root, env = process.env) => new ConfigStore({ root, slug: repoSlug(root), env });
 
 // The active local profile's name, or null. Never throws.
-export function activeProfile(root) {
+export function activeProfile(root, env = process.env) {
   try {
-    return configStore(root).active();
+    return configStore(root, env).active();
   } catch {
     return null;
   }
@@ -489,9 +489,9 @@ export const NO_PROFILE = `no active local profile for this repository: run apm-
 // Only the identity setting, read straight from the layers: no schema validation, so a newer or older config (an
 // unknown key or label group) never keeps a token from being minted. null when there is neither a repository config
 // nor an active profile; throws when a file is not valid YAML.
-export function identitySettings(root = repoRoot()) {
-  if (!activeProfile(root) && !configFiles(root).example) return null;
-  const raw = resolveConfig(configStore(root), { includeKit: false, runtime: false }).config;
+export function identitySettings(root = repoRoot(), env = process.env) {
+  if (!activeProfile(root, env) && !configFiles(root).example) return null;
+  const raw = resolveConfig(configStore(root, env), { includeKit: false, runtime: false }).config;
   if (raw.identity !== undefined && !["human", "app"].includes(raw.identity)) throw new Error(`identity must be human or app, not ${JSON.stringify(raw.identity)}`);
   return { identity: raw.identity ?? "human" };
 }
@@ -500,13 +500,13 @@ export function identitySettings(root = repoRoot()) {
 // (workflow/spec/config.md). Without an active profile it refuses and says to run apm-flow migrate. The v2 details
 // (profile, revision, warnings) are on the non-enumerable `v2` property.
 // fromBase: read the repository layer from the recorded default-branch commit even in a linked worktree (doctor only).
-export function loadConfig(root = repoRoot(), { fromBase = false } = {}) {
+export function loadConfig(root = repoRoot(), { fromBase = false, env = process.env } = {}) {
   const files = configFiles(root);
-  const profile = activeProfile(root);
+  const profile = activeProfile(root, env);
   if (!profile) throw Object.assign(new Error(NO_PROFILE), { code: "NO_PROFILE" });
-  const store = configStore(root);
+  const store = configStore(root, env);
   // Upgrade on restart: migrate supervisor -> supervisor and drop retired keys from local profiles.
-  upgradeProfiles(store, Date.now(), { stateDir: statePath(root) });
+  upgradeProfiles(store, Date.now(), { stateDir: statePath(root, env) });
   const r = resolveConfig(store, { includeKit: false, fromBase });
   const repoSrc = r.layers.find((l) => l.layer === "repo")?.file;
   if (repoSrc && !path.isAbsolute(repoSrc)) files.example = repoSrc;

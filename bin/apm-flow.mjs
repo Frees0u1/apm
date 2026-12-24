@@ -7,7 +7,5 @@ import { assertKitIntact, exitOnLoadFailure } from "../workflow/lib/kit-intact.m
 
 const cli = await import("./cli.mjs").catch(exitOnLoadFailure);
 assertKitIntact();
-await cli.main().catch((e) => {
-  console.error(e.message);
-  process.exit(e.exitCode ?? 1);
-});
+const code = await cli.run({ argv: process.argv.slice(2), env: process.env, cwd: process.cwd(), stdout: process.stdout, stderr: process.stderr });
+process.exit(code);

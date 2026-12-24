@@ -279,8 +279,14 @@ export function runNonBlockingCli({ on, off, wait, by, json, loadCtx, stateDirOf
 
 // `engine handoff --issue <n> | --from <provider> [--to <provider>] [--yes] [--json]`: lists the issues pinned to a provider
 // that cannot take work, or with `yes` re-pins them. It moves bindings only (no agent is archived), so it needs no Paseo
-// connection. Returns the text to print; a failed move sets the exit code.
-export function runHandoffCli({ issue, from, to, yes, json, runId, engine, by, fail }) {
+// connection. Returns the text to print and the exit code: a failed move gives 1.
+export function runHandoffCli(args) {
+  const code = { value: 0 };
+  const text = handoffText(args, code);
+  return { text, code: code.value };
+}
+
+function handoffText({ issue, from, to, yes, json, runId, engine, by, fail }, code) {
   if ((issue ? 1 : 0) + (from ? 1 : 0) + (runId ? 1 : 0) !== 1) fail("engine handoff takes exactly one of <run>, --issue <n> and --from <provider>");
   const n = issue ? Number(issue) : null;
   if (issue && !(Number.isInteger(n) && n > 0)) fail(`--issue takes an issue number, not "${issue}"`);
@@ -288,7 +294,7 @@ export function runHandoffCli({ issue, from, to, yes, json, runId, engine, by, f
   try {
     if (yes) {
       const res = handOffIssues(engine, { issue: n, from, to, by });
-      if (res.some((r) => r.error)) process.exitCode = 1;
+      if (res.some((r) => r.error)) code.value = 1;
       if (json) return JSON.stringify(res);
       if (!res.length) return none;
       return res.map((r) => r.error ? `#${r.issue}: not moved (${r.error})` : `#${r.issue}: ${r.from} -> ${r.to}${r.available ? "" : " (it cannot take work yet either; the work waits there)"}`).join("\n");

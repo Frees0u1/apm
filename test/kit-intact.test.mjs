@@ -64,7 +64,7 @@ test("engine broker and tick check the kit after the backend connects and before
   // Every Paseo connect goes through paseoOrFail, which checks the kit once the backend is up.
   assert.match(src, /const paseoOrFail = async \(\) => \(await lib\("engine\/backends\/paseo"\)\)\.connectEngine\(\)\.then\(\(p\) => \(assertKitIntact\(\), p\)/);
   // The engine handlers take paseoOrFail from the handler context bin/cli.mjs builds; they define no connect of their own.
-  assert.match(src, /const handlerContext = \(\) => \(\{[^\n]*\bpaseoOrFail\b/);
+  assert.match(src, /function handlerContext\([^)]*\) \{[\s\S]*?return \{[^\n]*\bpaseoOrFail\b/);
   const engine = (await handlerSources())["engine.mjs"];
   const broker = fnSource(engine, "async function broker(");
   assert.match(broker, /const \{ paseoOrFail \} = cli;/);
@@ -189,11 +189,11 @@ test("the real entry exits 75 with the marker when the CLI module cannot load, a
   copyFileSync(here("shared/install-marker.mjs"), path.join(dir, "shared/install-marker.mjs"));
   copyFileSync(here("shared/helpers.mjs"), path.join(dir, "shared/helpers.mjs"));
   const run = () => spawnSync(process.execPath, [path.join(dir, "bin/apm-flow.mjs")], { encoding: "utf8" });
-  writeFileSync(path.join(dir, "bin/cli.mjs"), 'import "./missing.mjs";\nexport const main = async () => {};\n');
+  writeFileSync(path.join(dir, "bin/cli.mjs"), 'import "./missing.mjs";\nexport const run = async () => 0;\n');
   const broken = run();
   assert.equal(broken.status, INSTALL_IN_PROGRESS_EXIT);
   assert.ok(broken.stderr.startsWith(INSTALL_IN_PROGRESS_MARKER));
-  writeFileSync(path.join(dir, "bin/cli.mjs"), 'export const main = async () => { console.log("ran"); };\n');
+  writeFileSync(path.join(dir, "bin/cli.mjs"), 'export const run = async ({ stdout }) => { stdout.write("ran\\n"); return 0; };\n');
   const ok = run();
   assert.equal(ok.status, 0);
   assert.equal(ok.stdout.trim(), "ran");

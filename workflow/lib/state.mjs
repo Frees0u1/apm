@@ -27,12 +27,12 @@ export function repoSlug(root) {
 }
 
 // The directory's path, without creating it (for readers such as `apm-flow stats`).
-export function statePath(root) {
-  return stateDirOf(repoSlug(root));
+export function statePath(root, env = process.env) {
+  return stateDirOf(repoSlug(root), env);
 }
 
-export function stateDir(root) {
-  const dir = statePath(root);
+export function stateDir(root, env = process.env) {
+  const dir = statePath(root, env);
   fs.mkdirSync(path.join(dir, "logs"), { recursive: true });
   return dir;
 }
