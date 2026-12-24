@@ -17,8 +17,8 @@ export function FeedRetry({ text, what, onRetry }: { text: string; what: string;
 }
 
 // The skeleton (or nothing) until the gate fails, then the error with Retry. A view renders its data itself; this
-// stands where its skeleton stood. `text` replaces the default "Couldn't load <what>: <error>".
-export function FeedGate({ gate, what, skeleton = null, text }: { gate: FeedGateState | null | undefined; what: string; skeleton?: ReactNode; text?: string }) {
+// stands where its skeleton stood.
+export function FeedGate({ gate, what, skeleton = null }: { gate: FeedGateState | null | undefined; what: string; skeleton?: ReactNode }) {
   if (gate?.state !== "failed") return <>{skeleton}</>;
-  return <FeedRetry text={text ?? `Couldn't load ${what}: ${gate.error}`} what={what} onRetry={gate.retry} />;
+  return <FeedRetry text={`Couldn't load ${what}: ${gate.error}`} what={what} onRetry={gate.retry} />;
 }
