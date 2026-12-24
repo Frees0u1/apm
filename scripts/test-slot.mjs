@@ -13,12 +13,12 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { ignore } from "../shared/ignore.mjs";
 import { withFileLock } from "../workflow/lib/mutex.mjs";
-import { isAlive, makeRunDir, recordRunChild, REPO_PATTERN, SYSTEM_PATTERN, sweepRunDirs } from "./test-tmp.mjs";
+import { isAlive, makeRunDir, recordRunChild, REPO_PATTERN, repoBase, SYSTEM_PATTERN, sweepRunDirs } from "./test-tmp.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const sweepBases = () => [
+const sweepBases = (env) => [
   { dir: fs.realpathSync(os.tmpdir()), pattern: SYSTEM_PATTERN },
-  { dir: path.join(ROOT, ".apm", "tmp"), pattern: REPO_PATTERN },
+  { dir: repoBase(ROOT, env), pattern: REPO_PATTERN },
 ];
 
 // Cores given to one full `npm test`: it keeps about 3.6 busy on average, with peaks above, and the rest of the host
@@ -178,14 +178,20 @@ async function main(argv, env = process.env) {
   let held = false;
   let runDir = null;
   const release = () => {
-    if (runDir) {
-      const d = runDir;
-      runDir = null;
-      fs.rmSync(d, { recursive: true, force: true });
+    // The slot goes first, and the run folder never decides the exit code: a process that outlives the tests (a daemon, an
+    // orphan file process) can still write in the folder, and the remove then fails (ENOTEMPTY). The next run sweeps it.
+    if (held) {
+      held = false;
+      releaseSlot(dir, process.pid);
     }
-    if (!held) return;
-    held = false;
-    releaseSlot(dir, process.pid);
+    if (!runDir) return;
+    const d = runDir;
+    runDir = null;
+    try {
+      fs.rmSync(d, { recursive: true, force: true, maxRetries: 3 });
+    } catch (e) {
+      ignore("the run folder stays until the next run sweeps it; the exit code does not depend on it", e);
+    }
   };
   let child = null;
   let pending = null;
@@ -215,7 +221,7 @@ async function main(argv, env = process.env) {
   const childEnv = { ...env };
   if (!env.APM_TEST_TMP)
     try {
-      sweepRunDirs({ bases: sweepBases() });
+      sweepRunDirs({ bases: sweepBases(env) });
       runDir = makeRunDir(fs.realpathSync(os.tmpdir()), "apm-test-");
       childEnv.APM_TEST_TMP = runDir;
     } catch (e) {

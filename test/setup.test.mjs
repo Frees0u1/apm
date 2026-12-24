@@ -19,7 +19,7 @@ const ownFolder = (dir) => inRepo(dir) || (!dir.startsWith(ROOT + path.sep) && p
 test("test setup: temporary files, git config and the APM homes are in the run's own folder", () => {
   const tmp = os.tmpdir();
   // Each process works in p<pid> inside the run folder, so files that run in parallel never see each other's folders.
-  assert.equal(path.basename(tmp), `p${process.pid}`);
+  assert.match(path.basename(tmp), /^p[A-Za-z0-9]{6}$/);
   assert.ok(ownFolder(path.dirname(tmp)), tmp);
   assert.equal(process.env.APM_TEST_TMP, path.dirname(tmp));
   for (const v of ["TMPDIR", "TMP", "TEMP"]) assert.equal(process.env[v], tmp, v);
@@ -43,7 +43,7 @@ test("test setup: git commits with the fixed identity and finds no repository ab
 // run's folder and never the host's system temporary folder.
 for (const signal of ["SIGTERM", "SIGHUP"])
 test(`test setup: each run gets a folder of its own, removed when the run is interrupted (${signal})`, () => {
-  const env = { ...process.env };
+  const env = { ...process.env, APM_TEST_REPO_TMP: path.join(os.tmpdir(), "repo-tmp") };
   for (const v of ["APM_TEST_TMP", "TMP", "TEMP", "APM_CONFIG_HOME", "XDG_STATE_HOME"]) delete env[v];
   const script = `console.log(process.env.APM_TEST_TMP); process.kill(process.pid, '${signal}'); setTimeout(() => {}, 5000);`;
   const runs = [0, 1].map(() => spawnSync(process.execPath, ["--import", path.join(ROOT, "test", "setup.mjs"), "-e", script], { cwd: ROOT, env, encoding: "utf8" }));
@@ -61,7 +61,7 @@ test("test setup: a given APM_TEST_TMP is used as it is: no sweep, no cleanup, a
   const dead = path.join(own, "apm-test-dead00");
   fs.mkdirSync(dead);
   fs.writeFileSync(path.join(dead, "owner.json"), JSON.stringify({ pid: 2_000_000_000, child: null, startedAt: 0 })); // no such process
-  const env = { ...process.env, APM_TEST_TMP: own, TMPDIR: own };
+  const env = { ...process.env, APM_TEST_TMP: own, TMPDIR: own, APM_TEST_REPO_TMP: path.join(own, "repo-tmp") };
   const script = "console.log(process.env.APM_TEST_TMP, process.listenerCount('exit'));";
   const run = () => spawnSync(process.execPath, ["--import", path.join(ROOT, "test", "setup.mjs"), "-e", script], { cwd: ROOT, env, encoding: "utf8" });
   const r = run();
@@ -77,12 +77,15 @@ test("test setup: a given APM_TEST_TMP is used as it is: no sweep, no cleanup, a
 });
 
 test("test setup: a system temporary folder that cannot be used leaves the run in <repo>/.apm/tmp", () => {
-  const env = { ...process.env };
+  const base = path.join(os.tmpdir(), "repo-tmp");
+  const env = { ...process.env, APM_TEST_REPO_TMP: base };
   for (const v of ["APM_TEST_TMP", "TMP", "TEMP", "APM_CONFIG_HOME", "XDG_STATE_HOME"]) delete env[v];
   env.TMPDIR = path.join(os.tmpdir(), "no-such-folder");
   const r = spawnSync(process.execPath, ["--import", path.join(ROOT, "test", "setup.mjs"), "-e", "console.log(process.env.APM_TEST_TMP)"], { cwd: ROOT, env, encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr);
   const dir = r.stdout.trim();
-  assert.ok(inRepo(dir), dir);
+  // The repository base is the redirected one here, so the test never touches the checkout's real .apm/tmp.
+  assert.equal(path.dirname(dir), base);
+  assert.match(path.basename(dir), /^test-[A-Za-z0-9]{6}$/);
   assert.ok(!fs.existsSync(dir), `${dir} is left behind`);
 });

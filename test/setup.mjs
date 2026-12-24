@@ -18,7 +18,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { makeRunDir, REPO_PATTERN, SYSTEM_PATTERN, sweepRunDirs } from "../scripts/test-tmp.mjs";
+import { makeRunDir, REPO_PATTERN, repoBase, SYSTEM_PATTERN, sweepRunDirs } from "../scripts/test-tmp.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 // Engine state must never land in the repository root (an empty state folder once made a test write there). Note which of
@@ -45,14 +45,14 @@ if (!process.env.APM_TEST_TMP) {
       return null;
     }
   })();
-  const repoBase = path.join(root, ".apm", "tmp");
-  sweepRunDirs({ bases: [...(system ? [{ dir: system, pattern: SYSTEM_PATTERN }] : []), { dir: repoBase, pattern: REPO_PATTERN }] });
+  const inRepo = repoBase(root);
+  sweepRunDirs({ bases: [...(system ? [{ dir: system, pattern: SYSTEM_PATTERN }] : []), { dir: inRepo, pattern: REPO_PATTERN }] });
   const makeDir = () => {
     try {
       return makeRunDir(fs.realpathSync(os.tmpdir()), "apm-test-");
     } catch {
-      fs.mkdirSync(repoBase, { recursive: true });
-      return makeRunDir(repoBase, "test-");
+      fs.mkdirSync(inRepo, { recursive: true });
+      return makeRunDir(inRepo, "test-");
     }
   };
   const dir = makeDir();
@@ -71,8 +71,8 @@ if (!process.env.APM_TEST_TMP) {
 // process works in a folder of its own inside it, so one file never sees the folders, config or state another file made
 // (a test that lists the siblings of its fixture folder would find them).
 const run = process.env.APM_TEST_TMP;
-const tmp = path.join(run, `p${process.pid}`);
-fs.mkdirSync(tmp, { recursive: true });
+// mkdtemp, not a pid name: the pids wrap during a long run, and a process must never reuse a finished process's folder.
+const tmp = fs.mkdtempSync(path.join(run, "p"));
 process.env.TMPDIR = process.env.TMP = process.env.TEMP = tmp;
 
 const gitconfig = path.join(tmp, "gitconfig");

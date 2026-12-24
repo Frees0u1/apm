@@ -16,6 +16,10 @@ export const OWNERLESS_GRACE_MS = 24 * 60 * 60 * 1000;
 export const SYSTEM_PATTERN = /^apm-test-[A-Za-z0-9]{6}$/;
 export const REPO_PATTERN = /^test-[A-Za-z0-9]{6}$/;
 
+// The base in the repository (`<repo>/.apm/tmp`). `APM_TEST_REPO_TMP` redirects it: a test of the sweep or of a run
+// sets it to a folder of its own, so the sweep never lists the checkout's real folder.
+export const repoBase = (root, env = process.env) => env.APM_TEST_REPO_TMP || path.join(root, ".apm", "tmp");
+
 export function isAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
