@@ -22,6 +22,7 @@ import { attentionRunRows, readQueueView, runRows } from "../workflow/lib/engine
 import { formatPromotion, recentPromotions } from "../workflow/lib/engine/cli.mjs";
 import { appendEvent, readEvents, writeJson } from "../workflow/lib/engine/store.mjs";
 import { readQueue } from "../workflow/lib/engine/tick.mjs";
+import { queueView } from "../workflow/lib/engine/merge-queue.mjs";
 import { postEvent, setRefusal, stallBinding } from "../workflow/lib/engine/implementers.mjs";
 import { filesState, memoryState } from "../workflow/lib/engine/state/index.mjs";
 
@@ -1088,6 +1089,26 @@ test("live panel: day.merged comes from merge-queue.json dayMerged without readi
   const p = livePanelState({ config, dir, store, now: T0 });
   assert.deepEqual(p.day.merged, [fresh], "only finite timestamps within LOCAL_DAY_MS are returned");
   assert.equal("dayMerged" in (p.mergeQueue ?? {}), false, "dayMerged stays internal to merge-queue.json");
+});
+
+test("live panel: mergeQueue carries the merged tail and the filtered prs of queueView, without dayMerged or recentMerged (#1882)", (t) => {
+  const { dir, store, config, engine } = setup(t);
+  const merged = (pr, at) => ({ pr, issue: null, title: `PR ${pr}`, sha: "d".repeat(40), at: new Date(at).toISOString() });
+  engine.state.doc("merge-queue").set({
+    v: 2, at: new Date(T0).toISOString(), snapshotAt: null, paused: null, holds: [],
+    prs: [{ pr: 30, stage: "next" }, { pr: 28, stage: "merging" }],
+    dayMerged: [T0 - 1000],
+    recentMerged: [merged(28, T0 - 60_000), merged(27, T0 - 40 * 60_000), merged(26, T0 - 50 * 60_000)],
+  });
+  const live = livePanelState({ config, dir, store, now: T0 }).mergeQueue;
+  assert.deepEqual(live.merged.map((m) => m.pr), [28, 27], "the 2 newest merges, newest first");
+  assert.deepEqual(live.prs.map((e) => e.pr), [30], "a PR merged in the last 15 minutes leaves prs");
+  assert.equal("recentMerged" in live, false);
+  assert.equal("dayMerged" in live, false);
+  const full = { ...queueView(engine.state, T0) };
+  delete full.dayMerged;
+  assert.deepEqual(JSON.parse(JSON.stringify(live)), JSON.parse(JSON.stringify(full)), "the live view is queueView without dayMerged");
+  assert.deepEqual(livePanelState({ config, dir, store, now: T0 }).mergeQueue, liveInboxPart({ config, dir, store, now: T0 }).mergeQueue, "the inbox part carries the same view");
 });
 
 test("live panel and merge-queue read: no run archive, no ended-run day folder and no event log is opened (#1558)", (t) => {
