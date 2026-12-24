@@ -4,14 +4,6 @@
       "count": 4
     }
   },
-  "client/Agents.tsx": {
-    "max-params": {
-      "count": 1
-    },
-    "no-nested-ternary": {
-      "count": 1
-    }
-  },
   "client/AgentsLine.tsx": {
     "complexity": {
       "count": 3
@@ -266,11 +258,6 @@
   },
   "client/useRunsPaging.ts": {
     "complexity": {
-      "count": 1
-    }
-  },
-  "client/vendor-icons.ts": {
-    "no-nested-ternary": {
       "count": 1
     }
   },
