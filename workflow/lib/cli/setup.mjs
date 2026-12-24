@@ -195,6 +195,22 @@ function initProposals(cli, { root, example, force, EXAMPLE_PATH }, { formatProp
   }
 }
 
+// The kit has no default test command and init writes none: a stack guess can be worse than what the repository
+// wants. When the example leaves commands.test empty and a stack is found, name that stack's test command as a hint.
+function testCommandHint(baseline, example, YAML) {
+  const tests = Object.entries(baseline.checks).filter(([name]) => name === "test" || name.endsWith("-test")).map(([, cmd]) => cmd);
+  if (!tests.length || !fs.existsSync(example)) return null;
+  let current;
+  try {
+    current = YAML.parse(fs.readFileSync(example, "utf8"))?.commands?.test;
+  } catch {
+    // The example is not YAML: apm-flow config check reports that. The hint is only left out.
+    return null;
+  }
+  if (typeof current === "string" && current.trim()) return null;
+  return `commands.test is empty in the example: set it to the repository's full test command (the found stack runs ${tests.map((t) => `\`${t}\``).join(" or ")}). apm-flow init writes no test command.`;
+}
+
 // The shared example from the kit's template. Returns whether the repository still commits a pre-split .github/apm.yml.
 function writeExample(cli, k, { root, example, force, atomicWrite }) {
   const { EXAMPLE_PATH, CONFIG_PATH, KIT_ROOT, isTracked } = k;
@@ -270,8 +286,11 @@ export async function init(cli) {
   const legacy = writeExample(cli, k, { root, example, force, atomicWrite });
   if (!legacy && !k.activeProfile(root)) writeProfile(cli, k, root);
   writeTemplates(cli, k.KIT_ROOT, { root, force });
-  const detected = proposeBaseline(root).stacks;
+  const baseline = proposeBaseline(root);
+  const detected = baseline.stacks;
   if (detected.length) cli.print(`detected ${detected.map((s) => s.stack).join(", ")}: \`apm-flow init --propose\` shows proposed checks, a CI workflow and lint presets (nothing is written unless you choose)`);
+  const hint = testCommandHint(baseline, example, YAML);
+  if (hint) cli.print(hint);
   if (!writeMemory(cli, k, { root, memoryTemplate, atomicWrite })) return cli.print("Next: apm-flow migrate, then apm-flow init again for anything still missing.");
   k.repos.tryRegisterRepo(root);
   return cli.print("Next: review the files, then `apm-flow labels sync` and `apm-flow skills install --provider <name>`.");

@@ -49,9 +49,11 @@ intake:
 nativeStatus: false
 
 commands:
-  # The full test command. GitHub CI runs it, and the implementer runs it in its worktree before each handover (with the
-  # typecheck and related tests before each push); every other agent reads the PR's check status instead.
-  test: npm test
+  # The full test command, for example npm test, go test ./... or mvn -B verify. The kit has no default: set it here.
+  # The implementer runs it in its worktree before each handover (with the typecheck and related tests before each
+  # push); every other agent reads the PR's check status instead. Empty means the implementer skips the full-test step
+  # with a warning line in the PR body, and apm-flow doctor warns.
+  test: ""
   # Run once in a fresh checkout, e.g. npm ci: by a human, CI, or the implementer before its first local test run.
   # No other agent runs it. Empty means nothing.
   setup: ""

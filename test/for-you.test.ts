@@ -10,9 +10,6 @@ import {
 } from "../shared/for-you.mjs";
 import {
   forYouSchema,
-  mergePanelRows,
-  queueOrder,
-  queueCompare as panelQueueCompare,
   type Ask,
   type Decision,
   type MergeEntry,
@@ -473,9 +470,7 @@ test("AC-5: mixed fixture invariant — every input PR is in exactly one group, 
   assert.equal(result.needsYou.items.some((i) => i.category === "question" && i.key === "d:d-603"), true);
 });
 
-test("AC-6: placePrReview results include structured code, and queueOrder/mergePanelRows share queueCompare", () => {
-  assert.equal(panelQueueCompare, queueCompare);
-
+test("AC-6: placePrReview results include structured code, and queueCompare orders the queue FIFO", () => {
   assert.equal(placePrReview({ pr: 1, headSha: H1, checks: "fail", verdict: "pass", states: ["PendingReview"] }).code, "ci-failed");
   assert.equal(placePrReview({ pr: 2, headSha: H1, conflicting: true, checks: "pass", verdict: "pass", states: ["PendingReview"] }).code, "conflict");
   assert.equal(
@@ -492,18 +487,8 @@ test("AC-6: placePrReview results include structured code, and queueOrder/mergeP
       makeMergeEntry({ pr: 40, stage: "next", enqueuedAt: "2026-12-24T00:03:00.000Z" }),
       makeMergeEntry({ pr: 10, stage: "merging", position: 1, enqueuedAt: "2026-12-24T00:01:00.000Z" }),
       makeMergeEntry({ pr: 20, stage: "next", enqueuedAt: "2026-12-24T00:02:00.000Z" }),
-      makeMergeEntry({ pr: 50, stage: "refused", needsYou: true }),
-    ],
-    merged: [
-      { pr: 1, at: "2026-12-24T00:00:00.000Z" },
-      { pr: 2, at: "2026-12-24T00:05:00.000Z" },
-      { pr: 3, at: "2026-12-24T00:02:00.000Z" },
     ],
   };
 
-  assert.deepEqual(queueOrder(queue).map((e) => e.pr), [10, 20, 40]);
-  const panel = mergePanelRows(queue);
-  assert.equal(panel.head, 10);
-  assert.deepEqual(panel.queued.map((e) => e.pr), [40, 20, 10]);
-  assert.deepEqual(panel.merged.map((m) => m.pr), [2, 3]);
+  assert.deepEqual([...queue.prs].sort(queueCompare).map((e) => e.pr), [10, 20, 40]);
 });

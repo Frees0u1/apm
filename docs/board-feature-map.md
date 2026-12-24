@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-114 views, 322 sites.
+114 views, 319 sites.
 
 ## Board
 
@@ -138,13 +138,21 @@ Component `HandBackBody` in `client/HandBack.tsx`.
 | Hand back sheet › Cancel | control |
 | Hand back sheet › Hand back | control |
 
-## Review section
+## In flight
 
-Component `ReviewSection` in `client/ReviewBoard.tsx`.
+Component `InFlight` in `client/InFlight.tsx`.
 
 | Name | Kind |
 |---|---|
-| Review section › Collapse or expand | control |
+| In flight › Collapse or expand | control |
+
+## In flight row
+
+Component `InFlightRowView` in `client/InFlight.tsx`.
+
+| Name | Kind |
+|---|---|
+| In flight row › Open agent, review or GitHub | control |
 
 ## PR preview
 
@@ -187,17 +195,6 @@ Component `QuotaMeters` in `client/QuotaMeters.tsx`.
 | Name | Kind |
 |---|---|
 | For you › Speed gauge | control |
-
-## Review row
-
-Component `ReviewRowBody` in `client/ReviewBoard.tsx`.
-
-| Name | Kind |
-|---|---|
-| Review row › Review | control |
-| Review row › Open agent | control |
-| Review row › Open PR | control |
-| Review row › Open review | control |
 
 ## Review sheet
 
