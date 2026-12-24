@@ -18,7 +18,7 @@ export async function repos(cli) {
   const argsLeft = positional(1);
   const action = argsLeft[0] || "list";
   if (action !== "list" || argsLeft.length > 1) fail("repos [list] [--json] [--scan <dir>]...");
-  const result = r.discoverRepos({ scanDirs });
+  const result = r.discoverRepos({ scanDirs, env: cli.env });
   return print(json ? JSON.stringify(result, null, 2) : r.formatRepos(result));
 }
 
@@ -59,13 +59,13 @@ export async function doctor(cli) {
   const { flag, kit, print } = cli;
   const [{ repoRoot, repos: knownRepos, ignore }, { failures, formatDoctor, runDoctor }, skills] = await Promise.all([kit(), lib("doctor"), lib("skills")]);
   try {
-    knownRepos.tryRegisterRepo(repoRoot());
+    knownRepos.tryRegisterRepo(repoRoot(), { env: cli.env });
   } catch (e) {
     ignore("not inside a repository: doctor runs without registering one", e);
   }
   const results = runDoctor({ offline: flag("--offline") });
   print(flag("--json") ? JSON.stringify({ ok: !failures(results).length, version: skills.VERSION, checks: results }, null, 2) : formatDoctor(results));
-  return process.exit(failures(results).length ? 1 : 0);
+  return failures(results).length ? 1 : 0;
 }
 
 // `apm-flow test`: runs `commands.test` of the default branch in the checkout root, inside a host-wide test slot. The
@@ -76,13 +76,12 @@ export async function test(cli) {
   const [{ loadConfig, repoRoot, primaryRoot }, { runTest }] = await Promise.all([kit(), lib("test-slot")]);
   const root = repoRoot();
   const config = loadConfig(root, { fromBase: true });
-  for (const w of config.v2.warnings) process.stderr.write(`warning: ${w}\n`);
+  for (const w of config.v2.warnings) cli.errPrint(`warning: ${w}`);
   // In a linked worktree the config file of the working tree is the PR's own copy. It is the source only when no base
   // commit is recorded or the recorded one cannot be read: the command then could be one the branch chose.
   const example = config.files.example;
   if (primaryRoot(root) !== root && example && path.isAbsolute(example)) fail(`apm-flow test: no readable default-branch config is recorded for this repository, so it will not run ${path.relative(root, example)} of this branch. Wait for the engine to record the default branch, or ask a maintainer to run the tests.`);
-  const code = await runTest({ command: config.commands.test, cwd: root, testSlots: config.engine?.hostLoad?.testSlots ?? null });
-  return process.exit(code);
+  return runTest({ command: config.commands.test, cwd: root, testSlots: config.engine?.hostLoad?.testSlots ?? null, env: cli.env, stderr: cli.stderr });
 }
 
 export async function cleanup(cli) {
@@ -92,7 +91,7 @@ export async function cleanup(cli) {
   const config = loadRepoConfig();
   const out = cleanupOrphans({ config, dir: stateDir(primaryRoot(config.root)), run: defaultProbe().run, force: flag("--force"), json: flag("--json") });
   print(out.text);
-  return process.exit(out.code);
+  return out.code;
 }
 
 export async function skills(cli) {
@@ -111,7 +110,7 @@ export async function skills(cli) {
     // Installing at user scope works outside a configured repository.
     if (scope === "project") throw new Error(`Project scope needs ${CONFIG_PATH}; run apm-flow init first.`);
     config = { providers: {} };
-    root = process.cwd();
+    root = cli.cwd;
   }
   if (!provider) fail(`--provider is required: ${providerNames(config).join(", ")}`);
   if (sub === "install" || sub === "update") return kitSkills.install(config, provider, scope, root, { force }).forEach((e) => print(`installed ${e}`));
@@ -134,7 +133,7 @@ export async function labels(cli) {
     const r = labelsCheck(config, gh);
     if (flag("--json")) print(JSON.stringify(r, null, 2));
     else [...r.problems, ...r.warnings.map((w) => `warning: ${w}`)].forEach((l) => print(l));
-    return process.exit(r.problems.length ? 1 : 0);
+    return r.problems.length ? 1 : 0;
   }
   return fail("labels sync|check");
 }
@@ -144,12 +143,12 @@ export async function agySettings(cli) {
   const { option, fail, print } = cli;
   const role = option("--role", "");
   if (!role) fail("agy-settings --role <role> [--cwd <dir>]");
-  const [{ loadConfig, primaryRoot }, agy] = await Promise.all([lib("config"), lib("agysettings")]);
-  const cwd = path.resolve(option("--cwd", process.cwd()));
+  const [{ loadConfig, primaryRoot }, agy] = await Promise.all([cli.kit(), lib("agysettings")]);
+  const cwd = path.resolve(cli.cwd, option("--cwd", cli.cwd));
   // The rules, the paths and the commands all come from the primary checkout of <dir>'s repository, never from a
   // PR branch's own config, which could widen what its verifier may read.
   try {
-    return print(agy.writeRoleSettings(loadConfig(primaryRoot(cwd)), role, cwd));
+    return print(agy.writeRoleSettings(loadConfig(primaryRoot(cwd)), role, cwd, cli.env));
   } catch (e) {
     return fail(e.message);
   }
@@ -157,7 +156,7 @@ export async function agySettings(cli) {
 
 export async function state(cli) {
   const { sub, print } = cli;
-  const [{ repoRoot, primaryRoot, configStore }, { stateDir }, { exportState }] = await Promise.all([lib("config"), lib("state"), lib("engine/cli")]);
+  const [{ repoRoot, primaryRoot, configStore, stateDir }, { exportState }] = await Promise.all([cli.kit(), lib("engine/cli")]);
   return print(sub === "export" ? exportState(stateDir(primaryRoot(repoRoot())), configStore(repoRoot())) : stateDir(repoRoot()));
 }
 
@@ -201,7 +200,7 @@ export async function schedule(cli) {
   const kind = option("--format", units.platformKind());
   const jobs = scheduleJobs(sub, positional(2), config);
   if (!jobs.length || jobs.some((j) => !SCHEDULE_JOBS.includes(j))) fail(`jobs: ${SCHEDULE_JOBS.join(", ")}`);
-  const bin = fs.realpathSync(process.argv[1]);
+  const bin = cli.bin;
   const tools = ["git", "gh", "node", "paseo", ...providerNames(config).map((p) => (config.providers[p]?.command || [p])[0])];
   const spec = (job) => ({
     name: units.unitName(slug, job),
@@ -250,7 +249,7 @@ export async function memory(cli) {
   if (sub === "check") {
     const problems = checkMemory(text);
     print(problems.length ? problems.map((p) => `- ${p}`).join("\n") : `${rel}: ok`);
-    return process.exit(problems.length ? 1 : 0);
+    return problems.length ? 1 : 0;
   }
   if (sub === "collect") {
     const n = option("--pr") || option("--issue");
@@ -259,7 +258,7 @@ export async function memory(cli) {
     const { text: next, added } = collectProposals(text, verifierProposals(gh.issueItems(Number(n)), config));
     if (added.length) atomicWrite(file, next);
     print(added.length ? `added ${added.length} to ${rel}${isTracked(root, rel) ? "; land it in a PR" : ""}` : "nothing new to add");
-    return process.exit(checkMemory(next).length ? 1 : 0);
+    return checkMemory(next).length ? 1 : 0;
   }
   if (sub !== "add") fail("memory path|check|add|collect");
   const section = option("--section");
@@ -269,7 +268,7 @@ export async function memory(cli) {
   atomicWrite(file, out.text);
   const problems = checkMemory(out.text);
   print(`added to ${rel}${problems.length ? `\nnow over the limit, prune it: ${problems.join("; ")}` : ""}`);
-  return process.exit(problems.length ? 1 : 0);
+  return problems.length ? 1 : 0;
 }
 
 export async function lint(cli) {
@@ -278,5 +277,5 @@ export async function lint(cli) {
   const problems = lintAll(kitSkills.SKILLS_SRC, kitSkills.AGENTS_SRC, COMMANDS);
   problems.forEach((p) => print(p));
   print(problems.length ? `${problems.length} problem(s)` : "skills and agents pass");
-  return process.exit(problems.length ? 1 : 0);
+  return problems.length ? 1 : 0;
 }

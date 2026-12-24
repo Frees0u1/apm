@@ -42,14 +42,14 @@ test("the CLI lists both pinned issues with the pause reason and changes nothing
   await tick(engine);
   for (const n of ISSUES) assert.equal(bindingOf(dir, n).provider, "agy:gemini");
   const before = JSON.stringify(ISSUES.map((n) => bindingOf(dir, n)));
-  const text = runHandoffCli(base);
+  const { text } = runHandoffCli(base);
   for (const n of ISSUES) assert.match(text, new RegExp(`#${n} on agy:gemini: paused: weekly quota`));
   assert.match(text, /Would move to claude/);
   assert.match(text, /Nothing changed/);
   assert.equal(JSON.stringify(ISSUES.map((n) => bindingOf(dir, n))), before, "listing changed no state");
   assert.deepEqual(handoffCards(dir), [], "no card opens by the listing");
 
-  const moved = runHandoffCli({ ...base, yes: true });
+  const { text: moved } = runHandoffCli({ ...base, yes: true });
   for (const n of ISSUES) assert.match(moved, new RegExp(`#${n}: agy:gemini -> claude`));
   for (const n of ISSUES) assert.equal(bindingOf(dir, n).provider, "claude");
   const started = [];

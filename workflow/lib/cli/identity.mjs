@@ -16,11 +16,11 @@ const USAGE = "identity guide|prompt|keys|session|run|path|token";
 // APM_IDENTITY=app is a promise to write as the App: every problem is an error, never an empty token.
 // The wrappers run this with APM_IDENTITY=human (so apm-flow's own gh/git skip them) and pass the caller's value on.
 async function token(cli, { k, ident }) {
-  const forced = process.env.APM_IDENTITY === "app" || process.env.APM_IDENTITY_FORCED === "app";
+  const forced = cli.env.APM_IDENTITY === "app" || cli.env.APM_IDENTITY_FORCED === "app";
   const optional = cli.flag("--optional");
   const stop = (why) => {
     cli.errPrint(`apm-flow identity: ${why}\nRefusing to fall back to your own GitHub login. Fix the App setup (apm-flow doctor, apm-flow identity guide), or run with APM_IDENTITY=human to write as yourself.`);
-    process.exit(1);
+    cli.exit(1);
   };
   let root;
   try {
@@ -60,7 +60,7 @@ async function token(cli, { k, ident }) {
       k.ignore("the quick token file is only a shortcut: without it the wrapper asks this command again", e);
     }
   }
-  return process.stdout.write(info.token);
+  return cli.write(info.token);
 }
 
 // One answer to "who do agents write as": doctor's identity checks only. Exit 1 on a failed check.
@@ -70,7 +70,7 @@ async function check(cli, { k }) {
   const results = doctor.identityChecks(k.loadConfig(root), doctor.defaultProbe(root), { offline: cli.flag("--offline"), root });
   const bad = doctor.failures(results).length;
   cli.print(cli.flag("--json") ? JSON.stringify({ ok: !bad, checks: results }, null, 2) : doctor.formatDoctor(results));
-  return process.exit(bad ? 1 : 0);
+  return bad ? 1 : 0;
 }
 
 const keyNote = (keys, facts) => {
@@ -81,13 +81,14 @@ const keyNote = (keys, facts) => {
 
 // The state of each setup step, read from this machine and from GitHub.
 async function guideFacts({ k, ident, repo }) {
+  const env = k.env;
   const { root, slug } = repo;
   const config = k.loadRepoConfig(root);
   const dir = ident.appDir(slug);
   const keys = ["client-id", "app.pem"].every((f) => fs.existsSync(path.join(dir, f)));
   const facts = keys ? await ident.appFacts(slug) : null;
   const first = (p) => (p || "").split(path.delimiter)[0] === ident.WRAPPER_DIR;
-  const ghFirst = first(process.env.PATH) || ident.localWrapperFiles(root).length > 0 || ident.shellHasWrapper();
+  const ghFirst = first(env.PATH) || ident.localWrapperFiles(root).length > 0 || ident.shellHasWrapper();
   const perms = facts?.installation ? ident.missingPermissions(facts.installation.permissions, ident.requiredPermissions({ hasWorkflows: repo.hasWorkflows })) : null;
   const gitViaGh = ident.gitUsesGh(root);
   const provider = config.dispatch?.provider || "claude";
@@ -219,13 +220,14 @@ function run(cli, { ident }) {
   const { WRAPPER_DIR } = ident;
   const cmd = cli.positional(2);
   if (!cmd.length) cli.fail("identity run -- <command...>");
-  const rest = (process.env.PATH || "").split(path.delimiter).filter((d) => d && d !== WRAPPER_DIR && !ident.isWrapperDir(d));
+  const rest = (cli.env.PATH || "").split(path.delimiter).filter((d) => d && d !== WRAPPER_DIR && !ident.isWrapperDir(d));
   const r = spawnSync(cmd[0], cmd.slice(1), {
     stdio: "inherit",
-    env: { ...process.env, PATH: [WRAPPER_DIR, ...rest].join(path.delimiter), APM_IDENTITY: "app" },
+    env: { ...cli.env, PATH: [WRAPPER_DIR, ...rest].join(path.delimiter), APM_IDENTITY: "app" },
+    cwd: cli.cwd,
   });
   if (r.error) cli.fail(`${cmd[0]}: ${r.error.message}`);
-  process.exit(r.status ?? 1);
+  return r.status ?? 1;
 }
 
 // Sub-commands that need no repository context first.

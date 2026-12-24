@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-115 views, 320 sites.
+118 views, 323 sites.
 
 ## Board
 
@@ -153,6 +153,30 @@ Component `InFlightRowView` in `client/InFlight.tsx`.
 | Name | Kind |
 |---|---|
 | In flight row › Open agent, review or GitHub | control |
+
+## Recently merged
+
+Component `RecentlyMerged` in `client/RecentlyMerged.tsx`.
+
+| Name | Kind |
+|---|---|
+| Recently merged › Collapse or expand | control |
+
+## Recently merged pager
+
+Component `Pager` in `client/RecentlyMerged.tsx`.
+
+| Name | Kind |
+|---|---|
+| Recently merged pager › Newer or older merges | control |
+
+## Recently merged row
+
+Component `MergedRowView` in `client/RecentlyMerged.tsx`.
+
+| Name | Kind |
+|---|---|
+| Recently merged row › Open merged PR on GitHub | control |
 
 ## PR preview
 
@@ -746,6 +770,8 @@ Component `Lane` in `client/AgentsLine.tsx`.
 
 Component `PlannedToggle` in `client/AgentsLine.tsx`.
 
+A lane that finishes Plan fades out and moves to the toggle (area collapsed) or glides to its slot (area open). With reduced motion, it changes place at once.
+
 | Name | Kind |
 |---|---|
 | Planned area › Planned toggle | control |
@@ -753,6 +779,8 @@ Component `PlannedToggle` in `client/AgentsLine.tsx`.
 ## Ship belt
 
 Component `ShipCrate` in `client/ShipBelt.tsx`.
+
+When a crate ships and its drop ends, the belt adds a purple crate. At the same time, the shipped lane moves left and fades out, and the lanes to its right close the gap. With reduced motion, each exit is a plain state change.
 
 | Name | Kind |
 |---|---|

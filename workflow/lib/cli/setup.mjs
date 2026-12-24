@@ -10,7 +10,8 @@ import { execFileSync, spawnSync } from "node:child_process";
 const need = (spec) => loadChecked(() => import(spec));
 const lib = (name) => need(`../${name}.mjs`);
 
-const self = (args) => spawnSync(process.execPath, [process.argv[1], ...args], { encoding: "utf8" });
+// Each step runs the same apm-flow command a person would: a child process of the real CLI, with this call's env and cwd.
+const selfOf = (cli) => (args) => spawnSync(process.execPath, [cli.bin, ...args], { encoding: "utf8", env: cli.env, cwd: cli.cwd });
 const indent = (t) => (t || "").trim().split("\n").filter(Boolean).map((l) => `       ${l}`).join("\n");
 // A version only from a command that ran and succeeded: a stub that fails (macOS's git without developer tools)
 // counts as missing.
@@ -21,11 +22,11 @@ const version = (cmd, args) => {
 };
 
 // ok prints a step that is done; stop ends the run at the first step that needs a person.
-function reporter(print) {
+function reporter(print, exit) {
   const ok = (title, detail) => print(`ok   ${title}${detail ? `\n${indent(detail)}` : ""}`);
   const stop = (title, todo) => {
     print(`STOP ${title}\n${indent(todo)}\n\nDo that, then run apm-flow setup again: what it already did is kept.`);
-    process.exit(1);
+    exit(1);
   };
   return { ok, stop };
 }
@@ -69,7 +70,7 @@ function checkGitHub({ ok, stop }, { repoRoot, repoSlug }, firstLine) {
 }
 
 // 4. Config and repository files. Returns whether the shared example was missing before this run.
-function writeConfig({ ok, stop }, { EXAMPLE_PATH, CONFIG_PATH, loadConfig, setPersonal }, { root, providers, dryRun, parseTarget }) {
+function writeConfig({ ok, stop }, { EXAMPLE_PATH, CONFIG_PATH, loadConfig, setPersonal }, { root, providers, dryRun, parseTarget, self }) {
   const freshExample = !fs.existsSync(path.join(root, EXAMPLE_PATH));
   if (dryRun) ok("config", freshExample ? `would run apm-flow init: writes ${EXAMPLE_PATH}, ${CONFIG_PATH}, issue forms and a PR template` : `${EXAMPLE_PATH} exists; would run apm-flow init for anything missing`);
   else {
@@ -90,7 +91,7 @@ function writeConfig({ ok, stop }, { EXAMPLE_PATH, CONFIG_PATH, loadConfig, setP
 }
 
 // 5. Labels (a dry run cannot preview them before init wrote the label list). Returns the unlisted labels it kept.
-function syncLabels({ ok, stop }, { dryRun, pruneLabels }) {
+function syncLabels({ ok, stop }, { dryRun, pruneLabels, self }) {
   const syncArgs = ["labels", "sync", ...(pruneLabels ? ["--prune"] : []), ...(dryRun ? ["--dry-run"] : [])];
   const r = self(syncArgs);
   if (r.status !== 0) stop("apm-flow labels sync failed", r.stderr || r.stdout);
@@ -103,7 +104,7 @@ function syncLabels({ ok, stop }, { dryRun, pruneLabels }) {
 }
 
 // 6. Skills for each agent CLI.
-function installSkills({ ok, stop }, providers, dryRun) {
+function installSkills({ ok, stop }, providers, dryRun, self) {
   for (const name of providers) {
     if (dryRun) {
       ok(`skills for ${name}`, `would run apm-flow skills install --provider ${name}`);
@@ -136,18 +137,19 @@ function whatIsLeft(config, { root, providers, deps, freshExample, keptLabels, w
 // skill, the bot identity). Each step runs the same apm-flow command a person would.
 export async function setup(cli) {
   const [k, doctor, { discoverableProviders, parseTarget }, { TEMPLATE: memoryTemplate }, { firstLine }] = await Promise.all([cli.kit(), lib("doctor"), lib("providers"), lib("memory"), need("../../../shared/helpers.mjs")]);
-  const r = reporter(cli.print);
+  const r = reporter(cli.print, cli.exit);
+  const self = selfOf(cli);
   const dryRun = cli.flag("--dry-run");
   const pruneLabels = cli.flag("--prune-labels");
   const providers = checkTools(r, doctor, { discoverableProviders, wanted: cli.option("--provider", null) });
   const root = checkGitHub(r, k, firstLine);
-  const freshExample = writeConfig(r, k, { root, providers, dryRun, parseTarget });
+  const freshExample = writeConfig(r, k, { root, providers, dryRun, parseTarget, self });
   const deps = doctor.setupDependencies(root, { dryRun, run: (c) => spawnSync(c, { shell: true, cwd: root, encoding: "utf8" }) });
   if (deps.failed) r.stop(deps.failed.title, deps.failed.todo); else if (deps.print) r.ok("dependencies", deps.print);
-  const keptLabels = !dryRun || !freshExample ? syncLabels(r, { dryRun, pruneLabels }) : [];
-  installSkills(r, providers, dryRun);
+  const keptLabels = !dryRun || !freshExample ? syncLabels(r, { dryRun, pruneLabels, self }) : [];
+  installSkills(r, providers, dryRun, self);
   if (dryRun) return cli.print("\nDry run: nothing was written. The checks and \"What is left\" come with the real run: apm-flow setup.");
-  k.repos.tryRegisterRepo(root);
+  k.repos.tryRegisterRepo(root, { env: cli.env });
 
   // 6b. The Paseo project of the engine's role checkouts; without a daemon the engine makes it on its first run.
   const projects = self(["engine", "project"]);
@@ -239,8 +241,8 @@ function writeExample(cli, k, { root, example, force, atomicWrite }) {
 function writeProfile(cli, { CONFIG_PATH, KIT_ROOT, configStore, actor }, root) {
   if (fs.existsSync(path.join(root, CONFIG_PATH))) return cli.print(`${CONFIG_PATH} found: import it into your local profile with apm-flow migrate (dry run first, then --apply)`);
   const store = configStore(root);
-  if (!store.hasProfile("default")) store.writeProfileText("default", fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.personal.yml"), "utf8"), { by: actor({ env: process.env }), event: "profile.new" });
-  store.use("default", actor({ env: process.env }));
+  if (!store.hasProfile("default")) store.writeProfileText("default", fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.personal.yml"), "utf8"), { by: actor(), event: "profile.new" });
+  store.use("default", actor());
   cli.print(`wrote local profile default (${store.profileFile("default")}) and made it active (yours: outside the checkout)`);
 }
 
@@ -292,6 +294,6 @@ export async function init(cli) {
   const hint = testCommandHint(baseline, example, YAML);
   if (hint) cli.print(hint);
   if (!writeMemory(cli, k, { root, memoryTemplate, atomicWrite })) return cli.print("Next: apm-flow migrate, then apm-flow init again for anything still missing.");
-  k.repos.tryRegisterRepo(root);
+  k.repos.tryRegisterRepo(root, { env: cli.env });
   return cli.print("Next: review the files, then `apm-flow labels sync` and `apm-flow skills install --provider <name>`.");
 }

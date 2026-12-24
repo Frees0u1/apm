@@ -61,7 +61,9 @@ const LABEL = { tasks: "Tasks", reviews: "For you", apm: "APM", stats: "Stats", 
 // review-sheet: the sheet of the first PR to review; -confirm: after one press of Approve; -approved: right after confirming.
 // -revise: the Revise message box with a message typed.
 const FRAMES = list(args.frames, "");
-const MOTIONS = ["normal", "reduce"], FRAME_NAMES = ["press", "view", "sheet", "move", "move-sheet", "count", "settings", "agents"];
+// The page states of the exit frames (agents-harness.tsx, ?then=).
+const EXIT_STATE = { "exit-ship": "live&then=ship", "exit-plan": "planned-shut&then=plan" };
+const MOTIONS = ["normal", "reduce"], FRAME_NAMES = ["press", "view", "sheet", "move", "move-sheet", "count", "settings", "agents", "exit-ship", "exit-plan"];
 if (args.motion && !MOTIONS.includes(args.motion)) { console.error(`--motion takes ${MOTIONS.join(" or ")}, not "${args.motion}".`); process.exit(1); }
 const badFrames = FRAMES.filter((n) => !FRAME_NAMES.includes(n));
 if (badFrames.length) { console.error(`Unknown --frames ${badFrames.join(",")}; use ${FRAME_NAMES.join(",")}.`); process.exit(1); }
@@ -93,10 +95,10 @@ async function openAgents(page, view, compact) {
 // One interaction as numbered frames. Each step is [action, number of frames to take after it]; the clock starts at the first action.
 async function recordFrames(browser, tmp, name, size, theme) {
   const s = sizes[size];
-  const line = name === "agents"; // the Agents tab page: one theme of its own, so its files carry no theme
+  const line = name === "agents" || name.startsWith("exit-"); // the Agents tab page: one theme of its own, so its files carry no theme
   const page = await browser.newPage({ viewport: { width: s.width, height: s.height }, deviceScaleFactor: 1, reducedMotion: reduce ? "reduce" : "no-preference" });
   page.on("pageerror", (e) => failures.push(e.stack || String(e)));
-  await page.goto(line ? `file://${path.join(tmp, "agents.html")}?state=live${s.compact ? "&compact=1" : ""}` : `file://${path.join(tmp, "index.html")}?theme=${theme}${s.compact ? "&compact=1" : ""}`);
+  await page.goto(line ? `file://${path.join(tmp, "agents.html")}?state=${EXIT_STATE[name] ?? "live"}${s.compact ? "&compact=1" : ""}` : `file://${path.join(tmp, "index.html")}?theme=${theme}${s.compact ? "&compact=1" : ""}`);
   await page.waitForTimeout(1200);
   if (line) await settle(page);
   const click = (n) => page.getByRole("button", { name: n }).first().click({ timeout: 3000 });
@@ -137,6 +139,9 @@ async function recordFrames(browser, tmp, name, size, theme) {
     await shoot(1); // the card footer
     await click(/^Move #\d+/); await page.waitForTimeout(700);
     await shoot(1); // the open sheet with its action rows
+  } else if (name === "exit-ship" || name === "exit-plan") {
+    // The line moves one step (harness ?then=): crate 223 ships, or crate 214 finishes Plan. The frames film the exit.
+    await shoot(1); await page.evaluate("window.__next()"); await shoot(60);
   } else if (name === "agents") {
     // Issue history: type 219 in the footer, then Open: the task brief of issue 219 opens.
     await page.getByLabel("Issue history issue number").first().fill("219", { timeout: 3000 });
@@ -192,7 +197,7 @@ try {
   const here = path.join(src, "scripts/screenshots");
   // The Agents page of a ref builds from the ref's own client, shared code, harness, fixtures and shims: this checkout's
   // fixtures follow this checkout's client types, so they would not fit the ref's client.
-  const wantsAgents = agentStates.length || FRAMES.includes("agents");
+  const wantsAgents = agentStates.length || FRAMES.some((f) => f === "agents" || f.startsWith("exit-"));
   const agentsHere = args.ref && wantsAgents ? extractAgentsRef(work) : here;
   const bundle = (entry, outfile, dir = here) => build({
     entryPoints: [path.join(dir, entry)], bundle: true, outfile: path.join(tmp, outfile), format: "iife", jsx: "automatic", logLevel: "error",
@@ -214,7 +219,7 @@ try {
   }
   browser = await chromium.launch({ executablePath: chrome });
   if (FRAMES.length) {
-    for (const name of FRAMES) for (const size of wanted) for (const theme of name === "agents" ? themes.slice(0, 1) : themes) await recordFrames(browser, tmp, name, size, theme).catch((e) => { failures.push(`${name} ${size} ${theme}: ${firstLine(e)}`); });
+    for (const name of FRAMES) for (const size of wanted) for (const theme of name === "agents" || name.startsWith("exit-") ? themes.slice(0, 1) : themes) await recordFrames(browser, tmp, name, size, theme).catch((e) => { failures.push(`${name} ${size} ${theme}: ${firstLine(e)}`); });
   } else for (const scenario of boardViews.length ? (scenarios.length ? scenarios : [""]) : []) for (const size of wanted) for (const theme of themes) {
     const s = sizes[size];
     const page = await browser.newPage({ viewport: { width: s.width, height: height ?? s.height }, deviceScaleFactor: 1, reducedMotion: reduce ? "reduce" : "no-preference" });

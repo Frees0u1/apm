@@ -108,6 +108,8 @@ npm run screenshots -- --views agents --ref origin/main --out .apm/tmp/before
 
 `--ref` works for every view. The board views use `client/` and `shared/` of the ref with the harness and fixtures of this checkout. The Agents page (`--views agents` and `--frames agents`) uses `client/`, `shared/` and `scripts/screenshots/` of the ref, so the ref's client gets the fixtures that fit it. A `--states` value that the ref does not know exits with code 1. The default list skips such states and prints one line for them. A ref with no `agents-harness.tsx` exits with code 1.
 
+`--frames exit-ship` and `--frames exit-plan` film the two lane exits of the Agents line as numbered frames. The page moves the line one step after the first frame: crate 223 ships, or crate 214 finishes Plan (the page states `live` and `planned-shut`). Add `--motion reduce` to film the plain state change.
+
 An Agents shot waits until the line has settled: it reads every labelled element every 150 ms and takes the shot after three equal readings in a row (`scripts/screenshots/settle.mjs`). Two runs of the same tree thus give the same crate places. Only the bob of a robot can differ. A line that does not settle in 8 seconds stops the run with an error that names the entries that still change.
 
 ### Tab open benchmark
@@ -315,6 +317,27 @@ Repository layout:
 Who runs which local checks is defined in [AGENTS.md](../AGENTS.md). `test/setup.mjs` keeps tests sandbox-safe using a folder of its own for each run (`apm-test-*` in the system temporary folder, or `.apm/tmp/test-*` in the worktree when a sandbox refuses that folder; each test file process makes its folder and removes it when the process ends, and the [sweep](#test-slots) removes the folders of dead runs), an empty git config, isolated APM config/state homes, and `APM_IDENTITY=human`, so the git calls of test fixtures do not go through the identity wrappers of an agent session ([permissions.md](../workflow/spec/permissions.md) section 1a). `test/setup.mjs` also sets `NODE_COMPILE_CACHE`, so the processes that a test starts (mostly `node bin/apm-flow.mjs`) reuse compiled code between runs ([Test slots](#test-slots), Compile cache).
 
 CI runs an `npm audit --omit=dev --audit-level=moderate` check of production dependencies (dev-only advisories are an accepted risk, see [CONTRIBUTING.md](../CONTRIBUTING.md#develop)), typecheck, tests, lint, and a Git-source board install check (`.github/scripts/plugin-git-install.sh`, installing into a throwaway Paseo daemon and asserting `apm` reaches `running`) on every PR and push to `main`. `apm-flow labels check` audits live issues and labels on `main` daily and on demand; its findings are warnings and do not fail PR CI. Every CI job has a `timeout-minutes` limit (`lint`, `test` and `git-install` 15, `issues` 10, `check` 5, and the `release` job in `release.yml` 20), so GitHub ends a hung job as timed out and the engine counts it as red CI. `npm test` passes `--test-timeout=120000`, so one stuck test fails with its name and does not hang the suite. CI splits this work over parallel jobs: the `lint` job runs the audit, typecheck, ESLint, the static scans of the whole repository (`test/scans/`, `npm run test:scans`) and the skills lint, and four `test` jobs each run one shard of the other test files (`--test-shard=<i>/4`, each file in one shard). A last `check` job passes only when the `lint` job and every shard passed. `npm test` on your computer runs all of them in one command.
+
+### Run the CLI in a test
+
+`bin/cli.mjs` exports `run({ argv, env, cwd, stdout, stderr })` (#1875). It runs one command in the same process and returns the exit code. One call reads only its own argv, env and cwd. It writes only to the streams it receives. It never ends the process. `bin/apm-flow.mjs` calls `run` with the `process` values and then calls `process.exit` with the result.
+
+A handler ends a command in one of two ways. It returns a number, or it calls `cli.exit(code)`, which throws a `CliExit` (`workflow/lib/cli-exit.mjs`). A `catch` that can catch the signal rethrows it with `if (isCliExit(e)) throw e`. A usage error (`cli.fail`) gives exit code 2. Any other error writes its message to stderr and gives exit code 1. A handler and the library code that it calls on the CLI path do not read `process.env`, `process.cwd()` or `process.argv`, and do not set `process.exitCode`. They read `cli.env`, `cli.cwd` and `cli.bin`, and they return their exit code.
+
+To call the CLI in a test, import `runCli` from `test/cli-run-helper.mjs`:
+
+```js
+const { code, stdout, stderr } = await runCli(["state"], { env, cwd });
+```
+
+`env` and `cwd` default to the values of the test process. Give a call its own `APM_CONFIG_HOME` and `XDG_STATE_HOME` to keep its files out of the folders of the test process. See `test/cli-run.test.mjs`.
+
+Start the real CLI (`spawnSync` of `bin/apm-flow.mjs`) when the test must cover one of these:
+
+- The kit-intact guard and the exit-75 load path, which are in `bin/apm-flow.mjs`.
+- `readStdin`, which reads file descriptor 0.
+- Process signals.
+- A command that starts apm-flow again (`setup`, `schedule`) or a provider process (`permissions run`, `identity run`).
 
 ### Test slots
 
