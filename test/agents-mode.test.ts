@@ -104,6 +104,29 @@ test("agents mode: Full flow and Lite draw one shared title row, outside Lite's 
   assert.match(line.slice(line.indexOf("function Line(")), /label=\{p\.full \? "Exit full screen" : "Full screen"\}/);
 });
 
+test("agents mode: on a narrow phone the right-end controls wrap below instead of overlapping, and Lite never wraps", () => {
+  const row = src("AgentsTitleRow.tsx");
+  // A single line stays centred as without wrapping (alignContent), so the heading keeps its height in both modes.
+  assert.match(row, /flexDirection: "row", flexWrap: "wrap", alignItems: "center", alignContent: "center"/);
+  // The controls take at least their fixed parts on the first line: the tag frame (about 50), the gap (8) and the 40 px touch button.
+  const min = Number(row.match(/const CONTROLS_MIN = (\d+);/)?.[1]);
+  assert.ok(min >= 50 + 8 + 40, `CONTROLS_MIN ${min} holds the tag frame, the gap and the button`);
+  assert.match(row, /flexGrow: 1, flexShrink: 1, flexBasis: CONTROLS_MIN, minWidth: 0/);
+  // Lite passes no controls, so it renders no right-end box that could wrap.
+  assert.match(row, /\{children \? <View /);
+  // The tag shrinks its label rather than pushing past the button.
+  const tag = src("AgentsLine.tsx").slice(src("AgentsLine.tsx").indexOf("function ModeTag("));
+  assert.match(tag, /<Text numberOfLines=\{1\} style=\{\{ flexShrink: 1,/);
+  assert.match(tag, /flexShrink: 1, minWidth: 0, flexDirection: "row"/);
+});
+
+test("agents mode: the Full flow body keeps the title row's edge, 16 px wide and 12 px on a phone", () => {
+  const line = src("AgentsLine.tsx");
+  assert.match(line, /p\.error \? <View style=\{\{ paddingHorizontal: compact \? space\[3\] : space\[4\],/, "the error banner");
+  assert.match(line, /style=\{\{ marginHorizontal: compact \? space\[3\] : space\[4\], marginBottom: space\[2\]/, "the booth");
+  assert.match(line, /backgroundColor: F\.panel, paddingHorizontal: compact \? space\[3\] : space\[4\], paddingTop: space\[2\]/, "the replay console");
+});
+
 test("agents mode: the switch keeps one single-line height", () => {
   const kit = src("kit.tsx");
   const seg = kit.slice(kit.indexOf("export function Segmented"), kit.indexOf("export function Segmented") + 2000);

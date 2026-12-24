@@ -137,7 +137,7 @@ function Line(p: LineProps & { onRobot(a: CardAgent, c: Crate | null): void; onC
         {p.onFull ? <IconButton icon={p.full ? "Minimize2" : "Maximize2"} label={p.full ? "Exit full screen" : "Full screen"} onPress={() => p.onFull?.(!p.full)} /> : null}
       </AgentsTitleRow>
       <Booth head={p.data?.engine ?? null} repo={p.data?.repo ?? []} supervisor={p.data?.supervisor ?? null} profile={p.profile} onProfile={p.onProfile} openAgent={live ? p.openAgent : undefined} onRobot={onRobot} loading={p.loading} error={!!p.error && !p.data} />
-      {p.error ? <View style={{ paddingHorizontal: space[4], paddingBottom: space[2] }}><Banner text="Couldn't read the engine's records" detail={p.error} onRetry={p.onRetry} /></View> : null}
+      {p.error ? <View style={{ paddingHorizontal: compact ? space[3] : space[4], paddingBottom: space[2] }}><Banner text="Couldn't read the engine's records" detail={p.error} onRetry={p.onRetry} /></View> : null}
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: space[2] }}>
         <View style={{ flexDirection: "row", gap: space[4], paddingHorizontal: compact ? 0 : space[4] }}>
           <View style={{ flex: 1, minWidth: 0 }} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
@@ -225,7 +225,7 @@ function Booth({ head, repo, supervisor, profile, onProfile, openAgent, onRobot,
   const facts = head?.facts.join(" · ") ?? "";
   const chips = boothChips(head);
   return (
-    <View accessibilityLabel={`Engine, ${word}${facts ? `, ${facts}` : ""}`} style={{ marginHorizontal: space[4], marginBottom: space[2], paddingVertical: compact ? space[1] : space[2], paddingHorizontal: space[3], borderRadius: radius.card, backgroundColor: F.panel, borderWidth: 1, borderColor: F.edge,
+    <View accessibilityLabel={`Engine, ${word}${facts ? `, ${facts}` : ""}`} style={{ marginHorizontal: compact ? space[3] : space[4], marginBottom: space[2], paddingVertical: compact ? space[1] : space[2], paddingHorizontal: space[3], borderRadius: radius.card, backgroundColor: F.panel, borderWidth: 1, borderColor: F.edge,
       flexDirection: "row", alignItems: "center", gap: space[3] }}>
       <Rivets />
       <View style={{ flex: 1, minWidth: 0, gap: optical, flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "center", columnGap: space[3] }}>
@@ -839,7 +839,7 @@ function ReplayBar(p: ReplayProps & { logOpen: boolean; onLogOpen(open: boolean)
   });
   useEffect(() => { Object.assign(pan.g, { x, width, events: p.events, onScrub: p.onScrub }); }, [pan, x, width, p.events, p.onScrub]);
   return (
-    <View style={{ borderTopWidth: 1, borderColor: F.edge, backgroundColor: F.panel, paddingHorizontal: space[4], paddingTop: space[2], paddingBottom: space[3], gap: space[2] }}>
+    <View style={{ borderTopWidth: 1, borderColor: F.edge, backgroundColor: F.panel, paddingHorizontal: compact ? space[3] : space[4], paddingTop: space[2], paddingBottom: space[3], gap: space[2] }}>
       <RangeSheet {...p} />
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
         <Btn kind="secondary" label={p.range} iconRight="ChevronDown" a11y={`Range: ${p.range}`} onPress={() => p.onRangeOpen(true)} />

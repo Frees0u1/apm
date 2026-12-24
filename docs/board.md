@@ -59,12 +59,12 @@ The board uses two content widths. Each width has one left edge rule. The values
 
 | Width | Left edge | Tabs and pages |
 |---|---|---|
-| Full width | The toolbar edge: 16 px on wide screens, 12 px on a phone | For you, Tasks, Agents › Full flow, the Docs split view, and the Agents title row in both modes |
+| Full width | The toolbar edge: 16 px on wide screens, 12 px on a phone | For you, Tasks, Agents › Full flow (the title row, the control booth, the error banner and the replay console), the Docs split view, and the Agents title row in both modes. On a phone the production line itself uses the full screen width, with the station column at the left side of the screen. |
 | One centred column, at most 960 px | Centred. At 1280 px wide the column starts at 160 px | APM, Agents › Lite (the Runs panel), Stats, the Docs loading and empty states, Settings, About, Live updates, Notifications, and the APM configuration page |
 
 The headers, the sticky save bars, and the loading and error states of the centred pages use the same 960 px column. In the Docs split view, the file text has a reading width of at most 760 px. Some small parts keep their own limits. The first-run card and the setting fields are at most 420 px wide. The error banner of a Tasks lane is at most 720 px wide.
 
-The Agents title row is the same in **Full flow** and **Lite**. The row is full width. The **Agents** heading is at the toolbar edge, and the mode switch is immediately to its right. The row has the same padding and minimum height in the two modes, and the switch has one height. Thus a mode change does not move the heading or the switch. In Full flow the right end of the row shows the **Live** or **Replay** tag and the **Full screen** button. On a phone the replay tag reads `Replay ×`. The event label of the console shows the time.
+The Agents title row is the same in **Full flow** and **Lite**. The row is full width. The **Agents** heading is at the toolbar edge, and the mode switch is immediately to its right. The row has the same padding and minimum height in the two modes, and the switch has one height. Thus a mode change does not move the heading or the switch. In Full flow the right end of the row shows the **Live** or **Replay** tag and the **Full screen** button. On a phone the replay tag reads `Replay ×`. The event label of the console shows the time. On a phone narrower than about 385 px, the tag label can become shorter, with an ellipsis. On a phone narrower than about 340 px, the tag and the **Full screen** button move to a second line below the heading and the switch.
 
 ### Supervisor outbox and APM panel
 
