@@ -241,14 +241,21 @@ function asksOf(c) {
     const spans = spansAll.filter((s) => sel(runAttr(s.r)));
     const ended = spans.filter((s) => s.ms != null);
     const endedIds = new Set(ended.map((s) => s.r.run));
-    const waited = sum(a.filter((x) => x.waitMs != null && endedIds.has(x.run)).map((x) => x.waitMs));
+    const inEnded = a.filter((x) => x.waitMs != null && endedIds.has(x.run));
+    const waited = sum(inEnded.map((x) => x.waitMs));
     const runMs = den(sum(ended.map((s) => s.ms)));
     return {
       numerator,
       denominator,
       rates: ratesOf(numerator, denominator),
       waitMs: { count: waits.length, median: median(waits), p90: p90(waits) },
-      waitingShare: { numerator: waited, denominator: runMs, rate: rate(waited, runMs), exclusions: { runsWithoutEnd: spans.length - ended.length } },
+      waitingShare: {
+        numerator: waited,
+        denominator: runMs,
+        rate: rate(waited, runMs),
+        // An ask with a wait whose run is not an ended run of the window (or that has no run) is left out and counted.
+        exclusions: { runsWithoutEnd: spans.length - ended.length, asksOutsideEndedRuns: waits.length - inEnded.length },
+      },
       coverage: coverageOf(a),
       exclusions: { noRequest: pick(noRequest, sel).length, unmatchedSettlements: pick(unmatched, sel).length, noWaitMs: a.length - waits.length },
     };
@@ -302,11 +309,15 @@ function complianceOf(c) {
 // A rule-gap card names its role in its key (`rule-gap:<role>:<shape>`) and has no provider.
 function grantsOf(c) {
   const answers = c.facts.filter((f) => f.ev.kind === "permission.answer");
-  const ruleGapCards = c.decisions.filter((d) => d.kind === "rule-gap");
-  const cards = ruleGapCards
-    .filter((d) => c.inWindow(parseInstant(d.at)))
-    .map((d) => ({ outcome: ruleGapOutcome(d), attr: { provider: UNKNOWN, role: /^rule-gap:([\w.-]+):/.exec(d.key ?? "")?.[1] ?? UNKNOWN } }));
-  const grants = sliced(attrsOf(answers, cards), (sel) => {
+  const allCards = c.decisions
+    .filter((d) => d.kind === "rule-gap")
+    .map((d) => ({
+      inWindow: c.inWindow(parseInstant(d.at)),
+      outcome: ruleGapOutcome(d),
+      attr: { provider: UNKNOWN, role: /^rule-gap:([\w.-]+):/.exec(d.key ?? "")?.[1] ?? UNKNOWN },
+    }));
+  const cards = allCards.filter((x) => x.inWindow);
+  return sliced(attrsOf(answers, cards), (sel) => {
     const a = pick(answers, sel);
     const g = pick(cards, sel);
     const outcomes = zeros(RULE_GAP_OUTCOMES);
@@ -318,11 +329,9 @@ function grantsOf(c) {
       denominator,
       rates: { grants: rate(granted, denominator.answers), ruleGapsAnswered: rate(outcomes.allow + outcomes.ignore, denominator.ruleGaps) },
       coverage: { ...coverageOf(a), ruleGaps: g.length, ruleGapsUnknownRole: count(g, (x) => x.attr.role === UNKNOWN) },
-      exclusions: {},
+      exclusions: { ruleGapsOutsideWindow: count(pick(allCards, sel), (x) => !x.inWindow) },
     };
   });
-  grants.exclusions = { ruleGapsOutsideWindow: ruleGapCards.length - cards.length };
-  return grants;
 }
 
 // 7. Top shapes: the most asked rule keys and the most denied shapes, top TOP_N, shapes and rule keys only.

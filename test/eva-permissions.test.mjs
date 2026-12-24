@@ -147,7 +147,7 @@ test("asks: each settler, joined by run and request id; a timeout alone leaves t
   assert.equal(asks.denominator, 6);
   assert.equal(asks.rates.open, 1 / 6);
   assert.deepEqual(asks.waitMs, { count: 5, median: 120000, p90: 600000 });
-  assert.deepEqual(asks.waitingShare, { numerator: 510000, denominator: 4 * HOUR, rate: 510000 / (4 * HOUR), exclusions: { runsWithoutEnd: 1 } });
+  assert.deepEqual(asks.waitingShare, { numerator: 510000, denominator: 4 * HOUR, rate: 510000 / (4 * HOUR), exclusions: { runsWithoutEnd: 1, asksOutsideEndedRuns: 1 } });
   assert.deepEqual(asks.exclusions, { noRequest: 0, unmatchedSettlements: 1, noWaitMs: 1 });
 
   // r1's p1 (maintainer) and r2's p1 (paseo) share a request id but stay two asks.
@@ -209,6 +209,8 @@ test("grants and rule gaps: answers with a grant, rule-gap cards opened in the w
   assert.deepEqual(grants.exclusions, { ruleGapsOutsideWindow: 1 });
   // A rule-gap card names its role in its key; it has no provider.
   assert.deepEqual(grants.by.role.verifier.numerator, { grants: 0, allow: 0, ignore: 1, dismissed: 0, open: 1, other: 0 });
+  assert.deepEqual(grants.by.role.verifier.exclusions, { ruleGapsOutsideWindow: 1 });
+  assert.deepEqual(grants.by.role.implementer.exclusions, { ruleGapsOutsideWindow: 0 });
   assert.equal(grants.by.provider.unknown.denominator.ruleGaps, 3);
 });
 
@@ -243,7 +245,7 @@ test("an empty window has unknown denominators and rates, never 0", () => {
   assert.deepEqual(outcomes.rates, { approve: null, deny: null, pending: null });
   assert.equal(asks.denominator, null);
   assert.deepEqual(asks.waitMs, { count: 0, median: null, p90: null });
-  assert.deepEqual(asks.waitingShare, { numerator: 0, denominator: null, rate: null, exclusions: { runsWithoutEnd: 0 } });
+  assert.deepEqual(asks.waitingShare, { numerator: 0, denominator: null, rate: null, exclusions: { runsWithoutEnd: 0, asksOutsideEndedRuns: 0 } });
   assert.equal(denials.denominator, null);
   assert.equal(compliance.denominator, null);
   assert.equal(compliance.compliance, null);
