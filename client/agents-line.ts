@@ -524,6 +524,9 @@ export function arrivals(prev: LineData | null, next: LineData, rank?: ReadonlyM
 // A shipping crate wraps (`snap`), then drops (`flow`, the slowest drop). The belt crate enters, the lane exits and the lanes to its
 // right start to close the gap when that time is over.
 export const SHIP_DROP_MS = FEELS.snap.ms + FEELS.flow.ms;
+// The time of a crate's drop to its new row: `flow` for more than one row, else `glide`. A shipping crate always takes `flow`,
+// so its drop ends at SHIP_DROP_MS whatever the distance, and the lane exit, the gap close and the belt crate share one clock.
+export const dropMs = (farther: boolean, ships: boolean): number => FEELS[farther || ships ? "flow" : "glide"].ms;
 // How far a shipped lane moves left while it fades out.
 export const SHIP_EXIT_SHIFT = 28;
 

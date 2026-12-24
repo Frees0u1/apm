@@ -19,7 +19,7 @@ import { TaskBrief } from "./TaskBrief";
 import { useRequests } from "./Requests";
 import type { ShipItem, Supervisor } from "../shared/agents-line";
 import {
-  approvalMark, type ApprovalMark as ApprovalMarkData, bandTop, BOOTH_ROBOT_H, CARD_H, chipBox, chipDy, chipText, STAMP_CHIP_DY, type Rect, HOLD_H, handBackLoop, laneBoxes, laneDraw, laneTops, type Loop, loopChevron, reworkW, UNDER_X, SKIP_H, STAMP_GAP, STAMP_PR, TEXT_H, drawnCrew, escapeLeavesFull, FACTORY, handBacks, handBackTone, hasIdleHead, holdsForYou, idleLabel, idleText, laneExit, laneGroups, laneSlots, PLANNED_W, lineGeometry, parseIssueInput, reworkLoop, shiftHoldMs, shipAnimates, skipAt, stampAt, stampStyle, STATION_LABEL, STATIONS, visitsNow, wrapsOnShip,
+  approvalMark, type ApprovalMark as ApprovalMarkData, bandTop, BOOTH_ROBOT_H, CARD_H, chipBox, chipDy, chipText, STAMP_CHIP_DY, type Rect, HOLD_H, handBackLoop, laneBoxes, laneDraw, laneTops, type Loop, loopChevron, reworkW, UNDER_X, SKIP_H, STAMP_GAP, STAMP_PR, TEXT_H, drawnCrew, escapeLeavesFull, FACTORY, handBacks, handBackTone, hasIdleHead, holdsForYou, idleLabel, idleText, dropMs, laneExit, laneGroups, laneSlots, PLANNED_W, lineGeometry, parseIssueInput, reworkLoop, shiftHoldMs, shipAnimates, skipAt, stampAt, stampStyle, STATION_LABEL, STATIONS, visitsNow, wrapsOnShip,
   type Arrivals, type Crate, type EngineHead, type Geometry, type LaneDraw, type LineData, type Stamp, type Station, type StationState, type Tone,
 } from "./agents-line";
 export { FACTORY };
@@ -29,7 +29,7 @@ import { bobPhase, robotBox } from "./robot-geometry";
 import { ShipBelt } from "./ShipBelt";
 import { AgentsTitleRow } from "./AgentsTitleRow";
 import { Banner, Btn, IconButton, MONO, Press, SettingInput, Skeleton, TABULAR, UiContext, useUi, type C } from "./kit";
-import { CHIP_IN_DELAY, CHIP_IN_MS, exitTo, FEELS, reduced, spring, springTo, useAnimatedValue, useCountPop, usePresence, useRiderMotion } from "./motion";
+import { CHIP_IN_DELAY, CHIP_IN_MS, exitTo, reduced, spring, springTo, useAnimatedValue, useCountPop, usePresence, useRiderMotion } from "./motion";
 import { optical, radius, space, type } from "./tokens";
 
 // The kit's tokens take the nearest factory part, so buttons, banners and the profile sheet are drawn in the same theme.
@@ -401,6 +401,12 @@ function Lane({ g, crate: c, x, exitX, hold, tread, fresh, animates, onRobot, on
   const lastTop = useRef(isNew ? top - 24 : top);
 
   useEffect(() => { if (isNew) springTo(opacity, 1, "glide"); }, [isNew, opacity]);
+  // An exit that ends while the lane stays mounted (the planned area opened during a plan-done exit): the lane is shown again.
+  const exiting = useRef(false);
+  useEffect(() => {
+    if (exitX === null && exiting.current) springTo(opacity, 1, "glide");
+    exiting.current = exitX !== null;
+  }, [exitX, opacity]);
   useEffect(() => {
     if (x === null) return;
     if (noMove) { ax.setValue(x); return; }
@@ -419,7 +425,7 @@ function Lane({ g, crate: c, x, exitX, hold, tread, fresh, animates, onRobot, on
     if (from === top) { out(); return; }
     if (noMove) { y.setValue(top); out(); return; }
     if (exitX !== null && !wraps) out();
-    const drop = () => Animated.timing(y, { toValue: top, duration: FEELS[Math.abs(top - from) > g.bandH ? "flow" : "glide"].ms, easing: Easing.inOut(Easing.cubic), useNativeDriver })
+    const drop = () => Animated.timing(y, { toValue: top, duration: dropMs(Math.abs(top - from) > g.bandH, wraps), easing: Easing.inOut(Easing.cubic), useNativeDriver })
       .start(({ finished }) => { if (finished) { setArrived(station); if (wraps) out(); } });
     // An interrupted wrap (a newer frame, an unmounted lane) never starts the drop.
     if (wraps) Animated.spring(wrap, { toValue: 1, ...spring("snap"), ...REST, useNativeDriver }).start(({ finished }) => { if (finished) drop(); });

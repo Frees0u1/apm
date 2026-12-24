@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { QueryClient } from "@tanstack/react-query";
-import { BOOTH_ROBOT_H, robotsW, CHIP, chipBox, chipDy, STAMP_CHIP_DY, handBackTone, stampStyle, hasIdleHead, IDLE_HEAD, idleLabel, idleText, liveLanes, laneGroups, laneSlots, PLANNED_W, dispatchRank, mergesNow, approvalMark, holdsForYou, laneBoxes, FACTORY, lineRefresher, agentsFullOn, agentsFullPlace, escapeLeavesFull, refreshGate, reworkLoop, SHIP_BELT_GAP, SHIP_BELT_LIMIT, SHIP_BELT_PAD, SHIP_OVERFLOW_W, shipAnimates, shipBeltWidth, shipBeltWindow, shipCrateSettleTargets, shipCrateSize, shipLabel, shipSlotX, STATIONS, arrivals, bandTop, laneExit, SHIP_DROP_MS, SHIP_EXIT_SHIFT, shiftHoldMs, FLAG_GAP, handBackLoop, laneDraw, laneTops, LOOP_X, loopChevron, mergeRuns, ROW_PAD, wrapsOnShip, drawnCrew, handBacks, lineGeometry, parseIssueInput, skipAt, stampAt, visitsNow, type Crate, type LaneBox, type LaneDraw, type LineData, type Rect, type ShipItem, type Stamp, type Station } from "../client/agents-line.ts";
+import { BOOTH_ROBOT_H, robotsW, CHIP, chipBox, chipDy, STAMP_CHIP_DY, handBackTone, stampStyle, hasIdleHead, IDLE_HEAD, idleLabel, idleText, liveLanes, laneGroups, laneSlots, PLANNED_W, dispatchRank, mergesNow, approvalMark, holdsForYou, laneBoxes, FACTORY, lineRefresher, agentsFullOn, agentsFullPlace, escapeLeavesFull, refreshGate, reworkLoop, SHIP_BELT_GAP, SHIP_BELT_LIMIT, SHIP_BELT_PAD, SHIP_OVERFLOW_W, shipAnimates, shipBeltWidth, shipBeltWindow, shipCrateSettleTargets, shipCrateSize, shipLabel, shipSlotX, STATIONS, arrivals, bandTop, dropMs, laneExit, SHIP_DROP_MS, SHIP_EXIT_SHIFT, shiftHoldMs, FLAG_GAP, handBackLoop, laneDraw, laneTops, LOOP_X, loopChevron, mergeRuns, ROW_PAD, wrapsOnShip, drawnCrew, handBacks, lineGeometry, parseIssueInput, skipAt, stampAt, visitsNow, type Crate, type LaneBox, type LaneDraw, type LineData, type Rect, type ShipItem, type Stamp, type Station } from "../client/agents-line.ts";
 import { ROBOT, robotBox } from "../client/robot-geometry.ts";
 import { contrast, parse } from "../client/tint.ts";
 import { shipBrief } from "../client/task-brief.ts";
@@ -315,6 +315,10 @@ test("laneExit: a shipped lane moves left and fades; a lane that finished Plan g
 
 test("the ship drop time is the wrap plus the slowest drop; the lanes right of a shipping lane hold their glide for it, others do not", () => {
   assert.equal(SHIP_DROP_MS, FEELS.snap.ms + FEELS.flow.ms);
+  // A shipping crate drops on `flow` even for a short fall (Merge to Shipped is under one row), so the drop ends at SHIP_DROP_MS.
+  assert.equal(FEELS.snap.ms + dropMs(false, true), SHIP_DROP_MS);
+  assert.equal(dropMs(false, false), FEELS.glide.ms);
+  assert.equal(dropMs(true, false), FEELS.flow.ms);
   assert.equal(shiftHoldMs(200, [120]), SHIP_DROP_MS);
   assert.equal(shiftHoldMs(120, [120]), SHIP_DROP_MS, "the lane that takes the gap");
   assert.equal(shiftHoldMs(60, [120]), 0, "a lane to its left");
