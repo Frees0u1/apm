@@ -252,11 +252,27 @@ test("repos: scanRepos ignores non-existent dirs and respects maxDepth", () => {
   try {
     const deep = makeRepo(path.join(tmp, "a", "b", "c", "deep-repo"), { remote: "https://github.com/Acme/Deep.git" });
     const shallow = scanRepos([tmp], { maxDepth: 2 });
-    assert.equal(shallow.repos.length, 0);
+    assert.equal(shallow.repos.length, 0, JSON.stringify(shallow.skipped));
     const deeper = scanRepos([tmp], { maxDepth: 5 });
-    assert.equal(deeper.repos.length, 1);
+    assert.equal(deeper.repos.length, 1, JSON.stringify(deeper.skipped));
     assert.equal(deeper.repos[0].path, deep);
   } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("repos: a checkout where git cannot run is skipped with its own reason", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "apm-repos-nogit-"));
+  const savedPath = process.env.PATH;
+  try {
+    const repo = makeRepo(path.join(tmp, "repo"), { remote: "https://github.com/Acme/NoGit.git" });
+    process.env.PATH = path.join(tmp, "empty-bin");
+    const scan = scanRepos([tmp], { maxDepth: 3 });
+    assert.equal(scan.repos.length, 0);
+    const entry = scan.skipped.find((s) => s.path === repo);
+    assert.match(entry?.reason ?? "", /git could not run \(ENOENT\)/, JSON.stringify(scan.skipped));
+  } finally {
+    process.env.PATH = savedPath;
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
