@@ -602,7 +602,8 @@ async function syncBranch(engine, gh, pr, gate, behind, old) {
   try {
     gh.gh("api", "-X", "PUT", `repos/{owner}/{repo}/pulls/${pr.number}/update-branch`, "-f", `expected_head_sha=${pr.headRefOid}`);
   } catch (error) {
-    return failed(engine, gh, rec, error);
+    // The snapshot can predate a merge: the branch is gone and update-branch fails on it.
+    return (await mergedAfterFailure(engine, gh, rec)) ?? failed(engine, gh, rec, error);
   }
   const requests = (old?.from === pr.headRefOid ? old.requests ?? 0 : 0) + 1;
   const syncedHead = syncOf(old, pr) ? pr.headRefOid : null;
@@ -685,19 +686,29 @@ export async function mergePr(engine, pr, { gh = null } = {}) {
     gh.gh("pr", "merge", String(rec.pr), "--squash", "--match-head-commit", rec.head);
   } catch (error) {
     // gh may fail after GitHub merged (a local step, a lost reply): the PR's state decides.
-    let merged = null;
-    try {
-      merged = await factsOf(engine, gh, rec.pr);
-    } catch (e) {
-      ignore("the PR's facts cannot be read: treat the merge as not done", e);
-    }
-    if (merged?.merged) {
-      editMerge(engine.state, rec.pr, (r) => ({ ...(r ?? rec), state: "merged", facts: merged }));
-      return finish(engine, gh, { ...rec, facts: merged });
-    }
-    return failed(engine, gh, rec, error);
+    return (await mergedAfterFailure(engine, gh, rec)) ?? failed(engine, gh, rec, error);
   }
   return finish(engine, gh, rec);
+}
+
+// After a failed merge or update-branch call, the PR's state on GitHub decides: a merged PR is a success, not a
+// refusal. A PR the engine has already recorded as merged only loses its record (no second cleanup); any other merged PR
+// is finished as a merge. Returns the outcome, or null when the PR is not merged or its facts cannot be read (the
+// failure takes its usual route).
+async function mergedAfterFailure(engine, gh, rec) {
+  let facts = null;
+  try {
+    facts = await factsOf(engine, gh, rec.pr);
+  } catch (e) {
+    ignore("the PR's facts cannot be read: treat the merge as not done", e);
+  }
+  if (!facts?.merged) return null;
+  if (engine.state.events.read({ kind: "merged" }).some((e) => e.pr === rec.pr)) {
+    editMerge(engine.state, rec.pr, () => null);
+    return { pr: rec.pr, issue: rec.issue ?? null, state: "merged", sha: facts.sha, leftovers: [], archived: [] };
+  }
+  editMerge(engine.state, rec.pr, () => ({ ...rec, state: "merged", facts }));
+  return finish(engine, gh, { ...rec, facts });
 }
 
 const openImplementerAsk = (engine, issue) =>
@@ -756,7 +767,10 @@ export async function mergeStep(engine, snap, { items: seen = null } = {}) {
     return Number.isNaN(t) ? Infinity : t;
   };
   const ordered = snap.prs.map((pr) => [pr, keyOf(pr)]).sort(([a, x], [b, y]) => (x === y ? a.number - b.number : x < y ? -1 : 1)).map(([pr]) => pr);
+  // The snapshot can predate a merge of this engine and still list the PR open: nothing is left to sync or merge.
+  const mergedByEngine = mergedChecker(engine.state, now);
   for (const pr of ordered) {
+    if (mergedByEngine(pr.number)) continue;
     if (held.has(pr.number) || held.has(issueNumberOf(pr, engine.config))) continue;
     const items = pr.complete === false && engine.gh?.issueItems ? engine.gh.issueItems(pr.number) : pr.comments || [];
     seen?.set(pr.number, items);

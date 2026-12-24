@@ -11,7 +11,7 @@ import * as impl from "../workflow/lib/engine/implementers.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { pendingReviewJobs } from "../workflow/lib/engine/delivery.mjs";
 import { fill } from "../workflow/lib/engine/queue.mjs";
-import { decide, markApplied, readDecision, requestDecision } from "../workflow/lib/engine/decisions.mjs";
+import { decide, markApplied, openDecisions, readDecision, requestDecision } from "../workflow/lib/engine/decisions.mjs";
 import { duplicateOf, prLink } from "../workflow/lib/engine/link.mjs";
 import { approvalOf, MERGE_ATTEMPTS, mergeFailure, mergeGate, mergeNow, mergeStep, readMerge, readMerges, recordMerged, retryMerge, SYNC_ATTEMPTS } from "../workflow/lib/engine/merge.mjs";
 import { formatMergeQueue, HOLDS, latestApproval, mergeQueue, queueView, readMergeQueue, RECENT_MERGES_MS, recentMerges, recordMergeQueue, resolveQueueStage } from "../workflow/lib/engine/merge-queue.mjs";
@@ -1084,8 +1084,8 @@ test("merge queue: an outside PR is marked, a refusal names the cause and who ac
 });
 
 // A gh layer for the freshness check: `behind` commits behind main for any head, none for MAIN's own commit, and the
-// commit API answers `commits[sha]`.
-function syncGh({ behind = 2, commits = {}, updateFails = null, noCompare = false } = {}) {
+// commit API answers `commits[sha]`. The PR reads as merged after its `gh pr merge`, or always with `merged: true`.
+function syncGh({ behind = 2, commits = {}, updateFails = null, noCompare = false, merged = false } = {}) {
   const g = fakeGh();
   const baseJson = g.json;
   const baseGh = g.gh;
@@ -1104,6 +1104,7 @@ function syncGh({ behind = 2, commits = {}, updateFails = null, noCompare = fals
     if (compare) return compare[1] === MAIN ? { status: "behind", behind_by: 0 } : { behind_by: typeof behind === "function" ? behind(compare[1]) : compare[1] === Y ? 0 : behind };
     const commit = /commits\/(\w+)$/.exec(url);
     if (commit) return commits[commit[1]] ?? null;
+    if (args[0] === "pr" && args[1] === "view") return { ...baseJson(...args), state: merged || g.calls.some((c) => c.startsWith("pr merge")) ? "MERGED" : "OPEN" };
     return baseJson(...args);
   };
   return g;
@@ -1260,6 +1261,66 @@ test("freshness (#624): a conflict refusal from update-branch takes the merge's 
   const [b] = await mergeStep(e2.engine, snapOf([prOf({ number: 44, headRefName: "fix-typo" })], []));
   assert.deepEqual([b.state, b.routed], ["refused", "blocked"]);
   assert.ok(gh2.states.some(([n, to]) => n === 44 && to === "Blocked"));
+});
+
+const GONE = "gh: head ref does not exist (HTTP 422)";
+const standalone = () => snapOf([prOf({ number: 44, headRefName: "fix-typo" })], []);
+
+test("merged (#1810): a tick on the pre-merge snapshot skips the PR the engine merged: no update-branch, no refusal, no card", async (t) => {
+  // The merge lands on main, so the snapshot's head is now behind it and its branch is gone.
+  const gh = syncGh({ behind: () => (gh.calls.some((c) => c.startsWith("pr merge")) ? 1 : 0), updateFails: () => (gh.calls.some((c) => c.startsWith("pr merge")) ? GONE : null) });
+  const { dir, engine } = engineFor(t, gh);
+  const [m] = await mergeStep(engine, standalone());
+  assert.equal(m.state, "merged");
+  const before = { calls: gh.calls.length, states: gh.states.length, comments: gh.comments.length };
+  assert.deepEqual(await mergeStep(engine, standalone()), []);
+  assert.ok(!gh.calls.some((c) => c.includes("update-branch")), gh.calls.join("\n"));
+  assert.deepEqual({ calls: gh.calls.length, states: gh.states.length, comments: gh.comments.length }, before);
+  assert.deepEqual(readEvents(dir, { kind: "merge.failed" }), []);
+  assert.deepEqual(openDecisions(dir), []);
+  assert.ok(!gh.states.some(([, to]) => to === "Blocked"));
+  assert.equal(readEvents(dir, { kind: "merged" }).length, 1);
+});
+
+test("merged (#1810): an update-branch that fails on a PR GitHub shows merged records the merge once: no card, no Blocked, no sync-main", async (t) => {
+  // An issue PR with a bound implementer: no sync-main turn.
+  const gh = syncGh({ updateFails: GONE, merged: true });
+  const { dir, engine } = engineFor(t, gh);
+  impl.bindAgent(filesState(dir), 12, { agent: { kind: "memory", agentId: "impl-12" }, provider: "claude", pr: 30 }, "test", engine.now());
+  const [o] = await mergeStep(engine, snapOf([prOf()]));
+  assert.equal(o.state, "merged");
+  assert.equal(readEvents(dir, { kind: "merged" }).length, 1);
+  assert.equal(readEvents(dir, { kind: "merge.done" }).length, 1);
+  assert.deepEqual(readEvents(dir, { kind: "merge.failed" }), []);
+  assert.equal(readMerge(filesState(dir), 30), null);
+  assert.ok(!(impl.readBinding(filesState(dir), 12)?.inbox ?? []).some((e) => e.kind === "sync-main"));
+  assert.ok(!gh.calls.some((c) => c.startsWith("pr merge")));
+  // A stand-alone PR: no Blocked label, no blocker comment, no ask card.
+  const gh2 = syncGh({ updateFails: GONE, merged: true });
+  const e2 = engineFor(t, gh2);
+  const [b] = await mergeStep(e2.engine, standalone());
+  assert.equal(b.state, "merged");
+  assert.equal(readEvents(e2.dir, { kind: "merged" }).length, 1);
+  assert.deepEqual(openDecisions(e2.dir), []);
+  assert.ok(!gh2.states.some(([, to]) => to === "Blocked"));
+  assert.ok(!gh2.comments.some(([, body]) => /apm:blocked/.test(body)));
+  // A merged event the engine already holds (older than the skip's look-back): the record goes, nothing is cleaned twice.
+  appendEvent(e2.dir, { kind: "merged", pr: 45, issue: null, sha: "c".repeat(40) }, e2.engine.now() - 2 * 60 * 60_000);
+  const calls = gh2.calls.length;
+  const [again] = await mergeStep(e2.engine, snapOf([prOf({ number: 45, headRefName: "fix-docs" })], []));
+  assert.equal(again.state, "merged");
+  assert.equal(readEvents(e2.dir, { kind: "merged" }).filter((e) => e.pr === 45).length, 1);
+  assert.equal(readEvents(e2.dir, { kind: "merge.done" }).filter((e) => e.pr === 45).length, 0, "no second cleanup");
+  assert.equal(readMerge(filesState(e2.dir), 45), null);
+  assert.ok(!gh2.calls.slice(calls).some((c) => c.includes("refs/heads")), "the branch is not deleted again");
+});
+
+test("merged (#1810): an update-branch failure whose PR facts cannot be read keeps the refusal route", async (t) => {
+  const gh = syncGh({ updateFails: GONE, merged: true });
+  const { engine } = engineFor(t, gh, { mergedFacts: () => { throw new Error("HTTP 502"); } });
+  const [b] = await mergeStep(engine, standalone());
+  assert.deepEqual([b.state, b.routed], ["refused", "blocked"]);
+  assert.ok(gh.states.some(([n, to]) => n === 44 && to === "Blocked"));
 });
 
 test("freshness (#624): apm-flow merge applies the same check and answers not-ready syncing for a PR that is behind", async (t) => {
