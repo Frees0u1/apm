@@ -15,7 +15,7 @@ npm run state-chart            # issue lifecycle chart: workflow/spec/states.md 
 
 - **Dependency audit**: CI runs `npm audit --omit=dev --audit-level=moderate`, so only production dependencies block a PR. The full `npm audit` still reports 11 moderate warnings. All come from one advisory, GHSA-c6wh-w8c3-cv3g (glob ≤14.0.5), reached through the dev dependency `react-native` 0.81.5. This repository never runs those code paths, so the maintainers accepted the risk. A maintainer looks at it again when the Paseo host (`@getpaseo/plugin`) supports a `react-native` release with the fix. Until then, do not add an `overrides` entry for glob or upgrade `react-native` and `react` to clear it.
 - **Local setup**: Install the board with `paseo plugin install ./` and reload after edits with `paseo plugin reload apm`. Run the kit with `node bin/apm-flow.mjs <command>`, or install globally with `npm install -g .`.
-- **Tests**: Add a test for non-trivial logic. `test/setup.mjs` isolates temporary files in a folder of its own for each run (in the system temporary folder, or under `.apm/tmp/test-*` when a sandbox refuses it) with an empty git config so tests run inside provider sandboxes. A full `npm test` waits for a host-wide test slot (`APM_TEST_SLOTS`, see [Test slots](docs/development.md#test-slots)). A single-file run takes no slot. Never open a real port/socket or reach the network in tests—inject and fake the boundary (for example, webhook tests pass a fake `createServer`).
+- **Tests**: Add a test for non-trivial logic. `test/setup.mjs` isolates temporary files in a folder of its own for each run (in the system temporary folder, or under `.apm/tmp/test-*` when a sandbox refuses it) with an empty git config so tests run inside provider sandboxes. A full `npm test` waits for a host-wide test slot (`APM_TEST_SLOTS`, see [Test slots](docs/development.md#test-slots)), makes one run folder with an owner record, and each run removes the folders of dead runs (a killed run leaves its folder only until the next run). A single-file run takes no slot. Never open a real port/socket or reach the network in tests—inject and fake the boundary (for example, webhook tests pass a fake `createServer`).
 - **Privacy**: Keep personal data out of code, docs, and tests; use placeholders such as `acme/widgets` and `octocat`.
 - **Rules and ratchets**: See [docs/development.md](docs/development.md#develop) for repository lint rules, module boundaries, ratchets, and run traces. See [AGENTS.md](AGENTS.md) for who runs which checks in the workflow.
 
@@ -26,6 +26,20 @@ This repository uses its own workflow ([.github/apm.example.yml](.github/apm.exa
 - Open an issue from a form. It receives a type and `Triage`. A maintainer moves it to `Backlog` or `Ready`.
 - A pull request closes its issue (`Closes #n`) and states how it was verified.
 - Only maintainers give signals. Which signals count: [states](workflow/spec/states.md#3-maintainers-and-signals).
+
+## Process rules
+
+These three rules come from the host overload incident of 2026-12-23 ([report](docs/reports/host-overload-2026-12-23.md)). Each rule closes a gap that let a mistake through.
+
+1. **A guard that stops or holds work has two tests.** A guard is a pause, a hold or a limit that acts on a measured host or runtime reading (load, memory, quota, rate). A fixed cap or a mutex has no such reading and is no guard here. A PR that adds or changes a guard has these tests:
+   - One test uses readings that match real work on a normal host. The guard must not stop work.
+   - One test shows that the guard lifts by itself when the cause is gone.
+
+   The PR body names the source of the realistic values. Example: a guard on the load average must not use readings that are only over or under the limit. Normal work can keep the load average over the limit while the CPU is mostly idle.
+2. **A time or a speed-up names the load.** A PR, issue or report that gives a measured time or speed-up as evidence (a set value, such as a timeout or an interval, is not one) states the host load at the time of the measurement. It gives the load average and the CPU busy share. It also gives the number of runs. A before and after comparison uses the same load. If the loads differ, the text says so and claims no saving.
+3. **A hotfix merges after its review findings are fixed.** If the maintainer merges earlier on purpose, a follow-up issue lists each open finding before the merge. The PR links that issue. The engine already holds the merge of an engine PR while its reviewer findings are open. This rule covers a PR that the maintainer merges by hand.
+
+The verifier and the reviewers check rules 1 and 2 on the PRs they apply to ([apm-verifier](agents/apm-verifier.md)).
 
 ## Changing a skill safely
 
