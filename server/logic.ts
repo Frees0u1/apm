@@ -147,7 +147,7 @@ export const columnWhileTurn = (column: Pr["column"], turnActive: boolean): Pr["
 
 // The PR is approved at its head: my Approve review on the head commit (or one without a commit field, older data), or
 // my approve comment on my own PR (selfOk).
-export function approvedAtHead(p: { reviews: Review[]; headRefOid?: string }, me: string, selfOk = false): boolean {
+function approvedAtHead(p: { reviews: Review[]; headRefOid?: string }, me: string, selfOk = false): boolean {
   const mine = myVerdict(p.reviews, me);
   const current = !p.headRefOid || mine?.commit === undefined || mine.commit?.oid === p.headRefOid;
   return selfOk || (mine?.state === "APPROVED" && current);
