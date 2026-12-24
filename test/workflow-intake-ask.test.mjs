@@ -290,6 +290,16 @@ test("intake ask: a real expansion still gives the shell expansion error (#1738 
   }
 });
 
+test("intake ask: a line with two units that name request file shows the error and the raw command, not an empty draft (#1738 review)", () => {
+  for (const cmd of [
+    `echo request file && apm-flow request file --title "$(id)" --type Bug --state Triage`,
+    "echo request file && apm-flow request file --title T --type Bug --state Triage",
+  ]) {
+    assert.match(heldDraft(cmd).error ?? "", /shell expansion/, cmd);
+  }
+  assert.equal(heldDraft("echo hi && apm-flow request file --title T --type Bug --state Triage").title, "T");
+});
+
 test("intake ask: a line that does not parse keeps the any-$-or-backtick refusal (#1738 AC-3)", () => {
   assert.match(heldDraft("apm-flow request file --title 'open $x").error ?? "", /shell expansion/);
   const facts = draftFacts(["apm-flow", "request", "file", "--title", "a`b"], { cwd: os.tmpdir() });

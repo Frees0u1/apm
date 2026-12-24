@@ -183,10 +183,14 @@ function extractQuestion(request) {
 const NO_CWD_REASON = "the run has no working directory, so its draft cannot be edited";
 function intakeLine(command) {
   const units = simples(parseCommand(command));
-  const at = units.findIndex((s) => s.words.includes("request") && s.words.includes("file"));
+  const named = units.flatMap((s, i) => (s.words.includes("request") && s.words.includes("file") ? [i] : []));
+  const at = named[0] ?? -1;
   // A line that does not parse has no `expansion`: the draft check then falls back to any `$` or backtick in a word.
   if (at < 0) return { words: command.split(/\s+/), moved: false, expansion: undefined };
-  return { words: units[at].words, moved: units.slice(0, at).some((s) => ["cd", "pushd", "popd"].includes(s.words[0])), expansion: expandsInWords(units[at]) };
+  // Two units that name `request file` (`echo request file && apm-flow request file ...`): the engine cannot tell which one
+  // files, so the card refuses the draft and shows the raw command.
+  const expansion = named.length > 1 || expandsInWords(units[at]);
+  return { words: units[at].words, moved: units.slice(0, at).some((s) => ["cd", "pushd", "popd"].includes(s.words[0])), expansion };
 }
 
 function intakeDraft(q, provider, where = {}) {
