@@ -55,6 +55,19 @@ function buildQuestionResponse(ask, answers) {
   return { behavior: "allow", updatedInput: { ...originalInput, answers } };
 }
 
+// The refusal for a request of a run that ended: the engine closed it when the run ended (see transition()). `sent`: the
+// run ended while the answer was on its way to the agent, so the agent got it but the engine records nothing.
+export const endedError = (r, requestId, sent = false) => Object.assign(new Error(sent
+  ? `run ${r.run} ended (${r.state}) while its answer to request ${requestId} was sent; the answer is not recorded`
+  : `run ${r.run} ended (${r.state}); its request ${requestId} is closed and was not answered`), { code: "ENDED" });
+
+// A target whose run ended while the answer was written reports it through `ended()` (the run record): its write left
+// the record as it was, so the answer is neither recorded nor logged.
+function refuseIfEnded(target, id, sent) {
+  const ended = target.ended?.();
+  if (ended) throw endedError(ended, id, sent);
+}
+
 // The answer word, checked before the target is looked up. `resolutionBy` "supervisor" (the Autopilot supervisor) never
 // writes a grant, so only deny and once are accepted from it.
 export function checkAnswer(answer, resolutionBy = "maintainer") {
@@ -116,6 +129,8 @@ function recordAnswer(engine, target, a, grant, queued) {
 // Keeps the answer on the run as its `pendingResume`; nothing is sent until a role slot is free.
 function queueAnswer(engine, target, a, { decision, response, grant }) {
   target.queue.write({ requestId: a.id, answer: a.answer, decision, response, ...answersOf(a), by: a.by, at: new Date(engine.now()).toISOString(), ...answerTail(a, grant) });
+  // The run ended before the write: it wrote nothing (the end closed the ask), so no answer is recorded.
+  refuseIfEnded(target, a.id);
   return recordAnswer(engine, target, a, grant, true);
 }
 
@@ -145,5 +160,7 @@ export async function answerTarget(engine, target, id, answer, opts) {
   if (wantsGrant && target.grantAfterSend) grant = target.grant(ask, by);
   // Merged inside the record's lock: a broker tick writing other requests meanwhile keeps them, and this answer.
   target.merge((rec) => ({ ...settlePatch(rec, id, decision), ...target.settleExtra?.(rec.raw) }));
+  // The run ended while the answer was sent: the merge wrote nothing, so the record holds no answer and the log none.
+  refuseIfEnded(target, id, true);
   return recordAnswer(engine, target, a, grant, false);
 }
