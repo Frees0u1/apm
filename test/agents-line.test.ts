@@ -188,10 +188,22 @@ test("lanes: Plan lanes follow the progress lanes by issue number; planned lanes
   ];
   const rank = new Map([[9, 0], [8, 1]]);
   const g = laneGroups(crates, rank);
-  assert.deepEqual([issues(g.progress), issues(g.plan), issues(g.planned)], [[3], [6, 7], [9, 8, 10]]);
-  assert.deepEqual(issues(liveLanes(crates, rank)), [3, 6, 7, 9, 8, 10]);
+  // Crate 10 has the marks of a planned crate but no place in the Tasks queue columns, so it is a progress lane.
+  assert.deepEqual([issues(g.progress), issues(g.plan), issues(g.planned)], [[3, 10], [6, 7], [9, 8]]);
+  assert.deepEqual(issues(liveLanes(crates, rank)), [3, 10, 6, 7, 9, 8]);
   // No rank (the issues list has not answered): planned lanes sort by issue number.
   assert.deepEqual(issues(laneGroups(crates).planned), [8, 9, 10]);
+});
+
+test("planned detection: a crate with the marks of a planned one but an issue outside Ready and Backlog stays in progress; with no rank the marks decide", () => {
+  // A first run that ended with no stamp (needs-user, failed, no report): the issue is Working or Blocked, not in the queue columns.
+  const stalled = crate(1, "implement", 0);
+  const waiting = crate(2, "implement", 0);
+  const g = laneGroups([stalled, waiting], new Map([[2, 0]]));
+  assert.deepEqual([issues(g.planned), issues(g.progress)], [[2], [1]]);
+  // The issues list has not answered (empty rank): both are planned.
+  assert.deepEqual(issues(laneGroups([stalled, waiting], new Map()).planned), [1, 2]);
+  assert.deepEqual(issues(laneGroups([stalled, waiting]).planned), [1, 2]);
 });
 
 test("planned detection: a crate at Implement with an implement stamp, an implementer or a PR stays in progress", () => {

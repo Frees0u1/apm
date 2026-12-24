@@ -300,7 +300,7 @@ const queueOf = (data: LineData, issue: number) => data.crates.find((c) => c.iss
 
 test("liveLine: a crate whose PR is in the merge queue gets its place, whether the entry merges or waits (#1859)", () => {
   const out = liveLine(line([ic(1, { station: "merge", prs: [30] }), ic(2, { station: "merge", prs: [31] }), ic(3, { station: "merge", prs: [32] }), ic(4, { prs: [33] })]), snap({
-    inbox: queue(entry({ pr: 32, stage: "waiting", position: 3 }), entry({ pr: 30, stage: "merging", position: 1 }), entry({ pr: 31, stage: "next", position: 2 })),
+    inbox: queue(entry({ pr: 32, stage: "next", position: 3 }), entry({ pr: 30, stage: "merging", position: 1 }), entry({ pr: 31, stage: "next", position: 2 })),
   }), null, NOW);
   // The queue is read in position order: PR 30 is first and merges now; PR 31 is next but does not merge yet; PR 32 waits.
   assert.deepEqual(queueOf(out, 1), { position: 1, first: true, merging: true });
@@ -319,7 +319,7 @@ test("liveLine: the first crate of the queue that has not started merging still 
 
 test("liveLine: an entry outside APM is skipped and never takes the first place of a crate (#1859)", () => {
   const out = liveLine(line([ic(1, { station: "merge", prs: [30] }), ic(2, { station: "merge", prs: [31] })]), snap({
-    inbox: queue(entry({ pr: 99, outside: true, stage: "merging", position: 1 }), entry({ pr: 30, position: 2 }), entry({ pr: 31, position: 3 })),
+    inbox: queue(entry({ pr: 99, outside: true, stage: "merging", position: 1 }), entry({ pr: 30, stage: "next", position: 2 }), entry({ pr: 31, stage: "next", position: 3 })),
   }), null, NOW);
   assert.deepEqual(queueOf(out, 1), { position: 2, first: true, merging: false });
   assert.equal(queueOf(out, 2)?.first, false);
@@ -333,15 +333,15 @@ test("liveLine: no inbox, no queue or an empty queue leaves the crates without a
   assert.equal(queueOf(liveLine(crates(), snap({ inbox: null }), null, NOW), 1), undefined);
   assert.equal(queueOf(liveLine(crates(), snap({ inbox: inbox() }), null, NOW), 1), undefined);
   assert.equal(queueOf(liveLine(crates(), snap({ inbox: queue() }), null, NOW), 1), undefined);
-  assert.deepEqual(queueOf(liveLine(crates(), snap({ inbox: queue(entry({ pr: 31, position: 1 })) }), null, NOW), 1), { position: 1, first: true, merging: false });
+  assert.deepEqual(queueOf(liveLine(crates(), snap({ inbox: queue(entry({ pr: 31, stage: "next", position: 1 })) }), null, NOW), 1), { position: 1, first: true, merging: false });
   // An entry with no position has a null place.
-  assert.equal(queueOf(liveLine(crates(), snap({ inbox: queue(entry({ pr: 30 })) }), null, NOW), 1)?.position, null);
+  assert.equal(queueOf(liveLine(crates(), snap({ inbox: queue(entry({ pr: 30, stage: "next" })) }), null, NOW), 1)?.position, null);
 });
 
 test("liveLine: the fixture of two approved crates at Merge, one merging and one queued (#1859)", () => {
   const approved = { state: "Supervisor approved", actor: "supervisor", by: null };
   const out = liveLine(line([ic(1, { station: "merge", prs: [30], approval: approved }), ic(2, { station: "merge", prs: [31], approval: approved })]), snap({
-    inbox: queue(entry({ pr: 30, stage: "merging", position: 1 }), entry({ pr: 31, stage: "waiting", position: 2 })),
+    inbox: queue(entry({ pr: 30, stage: "merging", position: 1 }), entry({ pr: 31, stage: "next", position: 2 })),
   }), null, NOW);
   assert.deepEqual([queueOf(out, 1)?.merging, queueOf(out, 2)?.merging, queueOf(out, 1)?.first, queueOf(out, 2)?.first], [true, false, true, false]);
 });
@@ -351,4 +351,15 @@ test("liveLine: a held entry in the queue is queued but never the first crate (#
     inbox: queue(entry({ pr: 30, stage: "held", position: 1 }), entry({ pr: 31, stage: "next", position: 2 })),
   }), null, NOW);
   assert.deepEqual([queueOf(out, 1)?.first, queueOf(out, 2)?.first], [false, true]);
+});
+
+test("liveLine: an old record that lists a hold stage in prs gives its crate no queue place and no first place (#1859)", () => {
+  for (const stage of ["awaiting-approval", "stale-approval", "waiting", "refused", "unknown"]) {
+    const out = liveLine(line([ic(1, { station: "approval", prs: [30] }), ic(2, { station: "merge", prs: [31] })]), snap({
+      inbox: queue(entry({ pr: 30, stage, position: 1 }), entry({ pr: 31, stage: "next", position: 2 })),
+    }), null, NOW);
+    assert.equal(queueOf(out, 1), undefined, stage);
+    // The crate at Merge takes the first place that the held-back PR did not take.
+    assert.deepEqual(queueOf(out, 2), { position: 2, first: true, merging: false }, stage);
+  }
 });
