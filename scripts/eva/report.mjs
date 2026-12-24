@@ -375,7 +375,7 @@ function renderPermissions(pm) {
     ]),
   );
   const d = m.denials;
-  L.push("Denials by class:", "", ...table(["Denials", ...classes(d)], d, (n) => [num(n.coverage?.records),...classes(d).map((k) => withPct(n.numerator?.[k], n.rates?.[k]))]));
+  L.push("Denials by class:", "", ...table(["Denials", ...classes(d)], d, (n) => [num(n.coverage?.records), ...classes(d).map((k) => withPct(n.numerator?.[k], n.rates?.[k]))]));
   L.push("Deny compliance:", "", ...table(["Eligible denials", "Repeated", "Repeat rate", "Compliance"], m.compliance, (n) => [num(n.denominator), num(n.numerator), pct(n.rate), pct(n.compliance)]));
   const g = m.grants;
   const gaps = ["allow", "ignore", "dismissed", "open", "other"];
