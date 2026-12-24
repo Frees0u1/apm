@@ -17,9 +17,38 @@ export const FACTORY = {
   floor: "#13151a", floorAlt: "#171a20", panel: "#1d2127", plate: "#282d35", edge: "#3b414b", text: "#eef0f3", muted: "#a3aab4",
   belt: "#0a0b0d", tread: "#343a42", roller: "#4c525c", steel: "#6e7580",
   hazard: "#f2b705", ok: "#3ddc84", warn: "#ffb020", danger: "#ff6a5f", merge: "#b794ff", mergeEdge: "#6a42c0",
-  crate: "#b8854e", crateEdge: "#7a5330", crateInk: "#2a1d10", sticker: "#efe6d2", visor: "#0e1114",
-  robotEdge: "rgba(0,0,0,0.35)", robotInk: "#ffffff",
+  crate: "#b8854e", crateEdge: "#7a5330", crateInk: "#2a1d10", sticker: "#efe6d2", visor: "#0e1114", eye: "#e8f1ff",
 };
+
+/* ---------- The robot ---------- */
+
+// The robot of the promo video (docs/design.md 10.3), in drawing units: a 40 x 46 box with the antenna and its lamp, a
+// rounded head, a dark visor with two eyes, and the body. While the agent waits on you a dashed ring (radius 26 around
+// 20,22) surrounds it, and while it works it bobs up and down by `bob` of its height.
+export const ROBOT = { w: 40, h: 46, headW: 32, ring: { cx: 20, cy: 22, r: 26, stroke: 1.6 }, bob: 0.04 } as const;
+// The robot in a box `h` px tall: `u` is px per drawing unit, the largest that keeps the ring and the bob range inside the
+// box. `top`: the drawing's top at rest. `bob`: the px it moves each way. `w`: the drawing's width (the ring stands out of it
+// at the sides). `step`: how far the next robot on a crate starts, so the heads stand side by side.
+export function robotBox(h: number) {
+  const { ring } = ROBOT;
+  const bob = ROBOT.bob * ROBOT.h;
+  const above = ring.r + ring.stroke / 2 - ring.cy + bob;
+  const below = ring.cy + ring.r + ring.stroke / 2 - ROBOT.h + bob;
+  const u = h / (above + ROBOT.h + below);
+  return { u, h, w: ROBOT.w * u, top: above * u, bob: bob * u, step: ROBOT.headW * u };
+}
+// The width of `n` robots side by side on a crate whose riders row is `h` px tall.
+export const robotsW = (h: number, n: number) => { const b = robotBox(h); return n > 0 ? b.w + (n - 1) * b.step : 0; };
+// The height of a robot box in the control booth (the booth row keeps its height).
+export const BOOTH_ROBOT_H = 38;
+// The phase (0..1) of a robot's bob: one per lane (the issue number) or per booth robot (its agent id), so robots do not
+// move in step. The golden ratio puts neighbouring numbers far apart on the cycle.
+export function bobPhase(key: number | string): number {
+  let n = typeof key === "number" ? key : 0;
+  if (typeof key === "string") for (let i = 0; i < key.length; i++) n = (n * 31 + key.charCodeAt(i)) >>> 0;
+  const f = (n * 0.6180339887) % 1;
+  return f < 0 ? f + 1 : f;
+}
 
 /* ---------- Geometry ---------- */
 
@@ -27,7 +56,7 @@ export const FACTORY = {
 // one station row; `binH`: the Shipped row at the bottom; `track`: the conveyor's width; `fit`: how many lanes show
 // side by side in `width`.
 // `stamp`: a stamp ring; `ring`: the Approval mark's ring with `ringGap` and `under` (the line under it); `riderH`: the
-// robots' height above a crate (12 + 1.18 robots). The marks and labels in a lane take their sizes from here (`laneBoxes`).
+// robots' height above a crate (12 + 1.18 robots); the robot's drawing scales to fit it (`robotBox`). The marks and labels in a lane take their sizes from here (`laneBoxes`).
 export type Geometry = {
   compact: boolean; side: number; laneW: number; headH: number; bandH: number; binH: number; height: number;
   crateW: number; crateH: number; robot: number; track: number; fit: number;
@@ -42,7 +71,7 @@ const PHONE_LANES = 3;
 // A lane with no agent adds one single-line state label under the number and title.
 export const IDLE_HEAD = 16;
 
-// The robots' height above a crate: antenna, head, neck and body.
+// The robots' height above a crate: the robot, its ring and its bob range (`robotBox`).
 const riderHeight = (robot: number) => Math.round(12 + 1.18 * robot);
 
 // `idleHead`: a lane in view has no agent (Crate.idle), so every lane's head grows by IDLE_HEAD.
@@ -296,7 +325,7 @@ export function laneBoxes(g: Geometry, d: LaneDraw): LaneBox[] {
   if (d.station !== "shipped") {
     const top = t.crate;
     const left = (g.laneW - g.crateW) / 2;
-    if (d.robots) { const w = d.robots * g.robot + 6; out.push({ item: "robots", x: mid(w), y: top - g.riderH, w, h: g.riderH }); }
+    if (d.robots) { const w = robotsW(g.riderH, d.robots); out.push({ item: "robots", x: mid(w), y: top - g.riderH, w, h: g.riderH }); }
     out.push({ item: "crate", x: left, y: top, w: g.crateW, h: g.crateH });
     const dy = chipDy(g);
     const anchor = { x: left, y: top, w: g.crateW, h: g.crateH };
