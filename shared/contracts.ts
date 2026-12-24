@@ -1,6 +1,7 @@
 import { defineRpc, defineSettings, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
 import { progressSchema } from "./progress.ts";
+import { withHeartbeat } from "./heartbeat.ts";
 import { AGENT_ROLES } from "./agents.ts";
 import { sameName } from "./helpers.mjs";
 import { WATCHED_EVENT_LIST } from "./webhook-events.mjs";
@@ -182,10 +183,12 @@ export const startWorkResultSchema = z.union([
 ]);
 export type StartWorkResult = z.infer<typeof startWorkResultSchema>;
 // Reads: one subscription per part, each pushed again after a write and every few seconds while the panel is open.
-export const engineStatus = defineSubscription({ name: "apm.engine.status", input: repoIn, event: engineStatusSchema });
-export const inbox = defineSubscription({ name: "apm.inbox", input: repoIn, event: inboxSchema });
-export const runsFeed = defineSubscription({ name: "apm.runs", input: repoIn, event: runsFeedSchema });
-export const runtimeFeed = defineSubscription({ name: "apm.runtime", input: repoIn, event: runtimeFeedSchema });
+// Every subscription's event schema accepts the heartbeat too (`withHeartbeat`, docs/board.md "Subscription heartbeat"):
+// the server sends one every HEARTBEAT_MS and test/board-heartbeat.test.ts refuses a subscription without it.
+export const engineStatus = defineSubscription({ name: "apm.engine.status", input: repoIn, event: withHeartbeat(engineStatusSchema) });
+export const inbox = defineSubscription({ name: "apm.inbox", input: repoIn, event: withHeartbeat(inboxSchema) });
+export const runsFeed = defineSubscription({ name: "apm.runs", input: repoIn, event: withHeartbeat(runsFeedSchema) });
+export const runtimeFeed = defineSubscription({ name: "apm.runtime", input: repoIn, event: withHeartbeat(runtimeFeedSchema) });
 // The rich sidebar (docs/board.md "Sidebar"): the board repositories' panels, totalled. dayStart: the client's local midnight (epoch ms).
 export const sidebarSummarySchema = z.object({
   repos: z.number(),
@@ -196,7 +199,7 @@ export const sidebarSummarySchema = z.object({
   errors: z.array(z.object({ repo: z.string(), message: z.string() })),
 });
 export type SidebarSummary = z.infer<typeof sidebarSummarySchema>;
-export const sidebarSummary = defineSubscription({ name: "apm.sidebar", input: z.object({ dayStart: z.number() }), event: sidebarSummarySchema });
+export const sidebarSummary = defineSubscription({ name: "apm.sidebar", input: z.object({ dayStart: z.number() }), event: withHeartbeat(sidebarSummarySchema) });
 export const configGet = defineRpc({ name: "apm.config.get", input: repoIn, output: configViewSchema });
 export const configExplain = defineRpc({ name: "apm.config.explain", input: repoIn.extend({ key: z.string().min(1) }), output: z.object({ key: z.string(), value: z.unknown().optional(), chain: z.array(sourceSchema).optional(), leaves: z.record(z.string(), z.array(sourceSchema)).optional() }) });
 export const notifyLog = defineRpc({ name: "apm.notify.log", input: repoIn, output: z.object({ entries: notifyLogSchema }) });
@@ -224,7 +227,7 @@ export const lineEvents = defineRpc({
 // reads the line again on it and does not poll. Nothing is sent when the feed opens.
 export const lineChangedSchema = z.object({ repo: z.string(), at: isoTimeSchema });
 export type LineChanged = z.infer<typeof lineChangedSchema>;
-export const lineChanged = defineSubscription({ name: "apm.line.changed", input: repoIn, event: lineChangedSchema });
+export const lineChanged = defineSubscription({ name: "apm.line.changed", input: repoIn, event: withHeartbeat(lineChangedSchema) });
 // One item's brief: its runs, waits and events as one ordered list with rounds and durations (`engine line --brief`).
 export const lineBrief = defineRpc({ name: "apm.line.brief", input: repoIn.extend({ issue: z.number().int().positive() }), output: lineBriefSchema });
 export const profileDiff =defineRpc({ name: "apm.profile.diff", input: repoIn.extend({ a: z.string().min(1), b: z.string().optional() }), output: z.object({ a: z.string(), b: z.string(), diff: z.array(z.object({ key: z.string(), a: z.unknown().optional(), b: z.unknown().optional() })) }) });
@@ -703,12 +706,12 @@ export const repoFormats = defineRpc({
   output: z.object({ formats: z.array(z.object({ repo: z.string(), source: z.enum(["repository", "kit"]), names: z.array(z.string()), error: z.string().nullable() })) }),
 });
 // Live list of requests; each event is the whole list. The server also reconciles when a subscriber arrives.
-export const requestsFeed = defineSubscription({ name: "apm.requests", input: z.object({}), event: z.object({ requests: z.array(requestRowSchema) }) });
+export const requestsFeed = defineSubscription({ name: "apm.requests", input: z.object({}), event: withHeartbeat(z.object({ requests: z.array(requestRowSchema) })) });
 // GitHub webhook deliveries (server/webhook.ts). One event on subscribing (version 0, no repo) and one per coalesced
 // burst for a board repository; the board refetches its lists then. live: the listener is up, so polling can slow
 // down. repo/events name the burst, one `event.action` entry per distinct delivery kind (`event` alone when the payload
 // has no action), so the client refetches only the lists those can change (webhookScopes).
-export const boardChanges = defineSubscription({ name: "apm.board.changes", input: z.object({}), event: z.object({ version: z.number(), live: z.boolean(), repo: z.string().nullable(), events: z.array(z.string()) }) });
+export const boardChanges = defineSubscription({ name: "apm.board.changes", input: z.object({}), event: withHeartbeat(z.object({ version: z.number(), live: z.boolean(), repo: z.string().nullable(), events: z.array(z.string()) })) });
 // What the settings panel shows under the webhook fields: whether the listener is up, when GitHub last reached it,
 // each board repository's delivery health, and the newest verified deliveries (newest first).
 export const webhookStatus = defineRpc({
