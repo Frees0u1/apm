@@ -7,7 +7,7 @@ import path from "node:path";
 import test from "node:test";
 import { decide } from "../workflow/lib/broker.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
-import { answerPermission, brokerRequests, buildAskRecord, denialMessage, parseDraftOption } from "../workflow/lib/engine/permissions.mjs";
+import { answerPermission, brokerRequests, buildAskRecord, denialMessage, notePermission, parseDraftOption } from "../workflow/lib/engine/permissions.mjs";
 import { createRun, newRun, readRun, transition, updateRun } from "../workflow/lib/engine/runs.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
 import { rolePolicy, compile, POLICY_ROLES } from "../workflow/lib/policy.mjs";
@@ -183,6 +183,7 @@ test("a request of an ended run is closed: the answer fails with ENDED and nothi
   await assert.rejects(answerPermission(engine, run, "perm-old", "once", { by: "alice", backend }), { code: "ENDED" });
   assert.deepEqual(responses, []);
   assert.equal(readRun(dir, run).permissions["perm-old"], "pending", "nothing is recorded");
+  assert.throws(() => notePermission(engine, run, "perm-old", { by: "supervisor", note: "n" }), { code: "ENDED" });
 });
 
 test("intake ask: Always allow answers once and writes no grant", async (t) => {

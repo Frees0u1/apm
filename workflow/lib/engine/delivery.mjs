@@ -312,7 +312,7 @@ export async function collect(engine, runs) {
   return out;
 }
 
-// The verifier timeout: a live verifier run (starting, running) older than verifier.timeoutMinutes since it
+// The verifier timeout: a live verifier run (starting, running; a waiting one is skipped) older than verifier.timeoutMinutes since it
 // started, not counting the time it waited (waitedMs), is archived on its backend and marked `lost` ("timed out"), so routing retries it within the budget or asks.
 export async function verifierTimeouts(engine, runs) {
   const minutes = engine.config?.verifier?.timeoutMinutes ?? DEFAULT_VERIFIER_TIMEOUT_MINUTES;
