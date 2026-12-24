@@ -88,7 +88,7 @@ export { isPrimaryCheckout };
 // not a ref: agents can move refs/remotes/origin/* (shared by every worktree), never the state directory. The working
 // tree is read instead in a linked worktree (an implementer's branch may change the config in its PR), in a primary
 // checkout where nothing is recorded yet, and, with a warning, when the recorded commit cannot be read.
-// fromBase (doctor only) reads the recorded commit in a linked worktree too, so a PR's own config never judges the machine.
+// fromBase (doctor and `apm-flow test`) reads the recorded commit in a linked worktree too, so a PR's own config never judges the machine.
 export function repoLayer(root, stateDir, { fromBase = false } = {}) {
   const file = path.join(root, EXAMPLE_PATH);
   const fromTree = () => (fs.existsSync(file) ? { raw: parseYamlFile(file, EXAMPLE_PATH), file } : { raw: null });

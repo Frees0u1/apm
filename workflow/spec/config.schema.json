@@ -135,8 +135,8 @@
       "properties": {
         "test": {
           "type": "string",
-          "default": "",
-          "description": "the full test command (for example npm test or go test ./...). The kit has no default: the repository sets it. When it is empty, the implementer skips the full-test step before a handover with a warning, and apm-flow doctor warns"
+          "description": "the full test command (for example npm test or go test ./...). The kit has no default: the repository sets it. When it is empty, the implementer skips the full-test step before a handover with a warning, and apm-flow doctor warns",
+          "default": ""
         },
         "setup": {
           "type": "string",
@@ -1138,6 +1138,19 @@
               "minimum": 1,
               "description": "how long the engine's host load pause lasts; the engine extends it while the host stays overloaded and removes it when the host recovers",
               "default": 10
+            },
+            "testSlots": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "how many `apm-flow test` runs (the full test of an implementer) execute at one time on the host; 0 turns the slot off; null gives one slot for each 6 cores, at least 1",
+              "default": null
             }
           },
           "description": "the host load guard: no new work while the host is overloaded"

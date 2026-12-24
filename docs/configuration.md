@@ -130,7 +130,10 @@ engine:
     maxLoadPerCore: 4      # 5 minute load average divided by the number of cores; a coarse second limit
     memoryPressure: warn   # macOS memory pressure level: warn, critical, or off
     holdMinutes: 10        # how long one pause lasts; the engine extends it while the overload stays
+    testSlots: null        # how many `apm-flow test` runs go at one time on the host; 0 = no limit; null = 1 per 6 cores
 ```
+
+`testSlots` does not affect the guard. It limits the full test runs of the implementers: `apm-flow test` runs `commands.test` in the checkout root, and it first waits for a free slot that all checkouts of the host share. Use a whole number of 0 or more. `0` turns the slot off. `null` gives one slot for each 6 cores, and at least 1. `CI` set also turns the slot off. When `commands.test` is empty, `apm-flow test` prints a warning, takes no slot and exits 0. See [Test slots](development.md#test-slots).
 
 Over a limit, the engine writes a pause of its own. `apm-flow runtime ls` and the board show it with a reason such as `host: CPU 93% busy (limit 85%)`. The engine removes the pause when the CPU share and the load are back at 80% of their limits or less. The CPU share is the main limit: a test run starts many short processes, and they raise the load average far above the number of cores on a CPU that is not full. When the pause has held for 30 minutes, the engine tells you one time (`engine.host-overloaded`). A pause for memory pressure lasts its full `holdMinutes`. `apm-flow resume` removes it earlier, but the next tick writes it again while the overload stays: to work through an overload, raise the limits or set `enabled: false`. The engine leaves your own pause as it is. Set the keys in a local profile (policy scope).
 

@@ -6,6 +6,7 @@ import YAML from "yaml";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { memoryCheck } from "../workflow/lib/doctor.mjs";
 import { cronTimes, renderCron } from "../workflow/lib/schedule.mjs";
+import { SKIP_LINE } from "../workflow/lib/test-slot.mjs";
 import { resolveWorkflow } from "../server/workflow.ts";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
@@ -232,6 +233,8 @@ test("empty commands.test: the skill and the verifier use one skip line and judg
   const read = (rel) => fs.readFileSync(path.join(repoRoot, rel), "utf8");
   const line = "`Full test: not configured (commands.test is empty), skipped with a warning`";
   for (const rel of ["skills/apm-work-issue/SKILL.md", "agents/apm-verifier.md", "workflow/spec/config.md", "workflow/spec/permissions.md"]) assert.ok(read(rel).includes(line), `${rel} names the skip line`);
+  assert.equal(`\`${SKIP_LINE}\``, line, "the line `apm-flow test` prints is the line of the skill");
+  assert.ok(read("docs/development.md").includes(SKIP_LINE), "docs/development.md names the line `apm-flow test` prints");
   // A PR's own config must not switch off its own full test: the verifier reads the base copy and blocks the change.
   const verifier = read("agents/apm-verifier.md");
   assert.ok(verifier.includes("`git show origin/<default branch>:.github/apm.example.yml`. Never use the PR's own copy."), "verifier reads commands.test from the default branch");

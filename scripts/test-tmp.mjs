@@ -1,5 +1,5 @@
 // Run folders of the test suite: one folder for each run, with an owner record, and a sweep of the folders of dead runs.
-// `scripts/test-slot.mjs` (a full `npm test`) and `test/setup.mjs` (a direct `node --test` run) make the folder with
+// `test/setup.mjs` (each test file process of `npm test`, or a direct `node --test` run) makes the folder with
 // makeRunDir; each run starts with sweepRunDirs, so a run that was killed (SIGKILL, a crash, a power loss) leaves a folder
 // only until the next run. The sweep deletes in a folder that every user of the host shares, so it removes an entry only
 // when all of these hold: the name is exactly the name makeRunDir gives (`apm-test-` or `test-` and 6 characters), the entry
@@ -20,7 +20,7 @@ export const REPO_PATTERN = /^test-[A-Za-z0-9]{6}$/;
 // sets it to a folder of its own, so the sweep never lists the checkout's real folder.
 export const repoBase = (root, env = process.env) => env.APM_TEST_REPO_TMP || path.join(root, ".apm", "tmp");
 
-export function isAlive(pid) {
+function isAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);
@@ -58,12 +58,6 @@ export function makeRunDir(base, prefix, { pid = process.pid, child = null, now 
     if (!made) fs.rmSync(dir, { recursive: true, force: true });
   }
   return dir;
-}
-
-// Records the pid of the command, so the folder of a wrapper killed with SIGKILL stays while its tests run.
-export function recordRunChild(dir, child) {
-  const owner = readOwner(dir);
-  if (owner) writeOwner(dir, { ...owner, child });
 }
 
 function removable(dir, st, { alive, now, graceMs, ownerlessGraceMs }) {

@@ -68,6 +68,18 @@ export async function doctor(cli) {
   return process.exit(failures(results).length ? 1 : 0);
 }
 
+// `apm-flow test`: runs `commands.test` of the default branch in the checkout root, inside a host-wide test slot. The
+// default-branch read keeps a PR from choosing or emptying the command it runs (the implementer's `test` is pre-allowed).
+export async function test(cli) {
+  const { kit, fail, positional } = cli;
+  if (positional(1).length) fail("test (no arguments: it runs commands.test)");
+  const [{ loadConfig, repoRoot }, { runTest }] = await Promise.all([kit(), lib("test-slot")]);
+  const root = repoRoot();
+  const config = loadConfig(root, { fromBase: true });
+  const code = await runTest({ command: config.commands.test, cwd: root, testSlots: config.engine?.hostLoad?.testSlots ?? null });
+  return process.exit(code);
+}
+
 export async function cleanup(cli) {
   const { flag, fail, usage, kit, print } = cli;
   const [{ loadRepoConfig, primaryRoot, stateDir }, { defaultProbe }, { cleanupOrphans }] = await Promise.all([kit(), lib("doctor"), lib("orphans")]);
