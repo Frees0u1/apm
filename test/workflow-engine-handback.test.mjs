@@ -19,6 +19,8 @@ import { liveSession } from "../workflow/lib/engine/recovery.mjs";
 import { readStalls } from "../workflow/lib/engine/stalls.mjs";
 import { panelState } from "../workflow/lib/engine/panel.mjs";
 import { planItem } from "./plan-helper.mjs";
+import { reportContract } from "../workflow/lib/engine/launcher.mjs";
+import { reportSchema } from "../workflow/lib/report.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
@@ -261,9 +263,15 @@ const answerMine = async (s, note) => {
 
 test("handback: a valid agent ID in the note binds it as external and the waiting turn goes to it (AC-1)", async (t) => {
   const s = ownSetup(t);
+  // The stub prompt plus the real report contract of the job the engine builds.
+  const build = s.engine.launcher.build;
+  s.engine.launcher.build = (job, d, run) => { const b = build(job, d, run); return { ...b, prompt: [b.prompt, reportContract(job, run.run)].join("\n") }; };
   const agent = own(s.mem, { cwd: s.wt });
   await tick(s.engine);
   const { d, tick: t2 } = await answerMine(s, agent.agentId);
+  // APM never sent the external session a first prompt, so its first APM turn carries the full report schema.
+  const turn = s.mem.sent.find((m) => m.agentId === agent.agentId && /Continue in this issue's existing workspace/.test(m.text ?? ""));
+  assert.ok(turn?.text.includes(JSON.stringify(reportSchema())), "the external session's turn carries the full schema");
   assert.equal(decisions.readDecision(s.dir, d.id).status, "applied");
   const b = impl.readBinding(s.state, 12);
   assert.equal(b.agent.agentId, agent.agentId);

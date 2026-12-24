@@ -20,6 +20,13 @@ test("config schema: kit defaults equal the defaults the old validator fills in"
   assert.deepEqual((kit.engine as { startRetry: unknown }).startRetry, { count: 2, delaysSeconds: [30, 120] });
 });
 
+test("config schema: commands.test has no default; a config without commands gives an empty test command (#1850)", () => {
+  assert.equal((kitDefaults().commands as { test: string }).test, "");
+  assert.equal((parseConfig("maintainers: [alice]\nlabels: []\n").config.commands as { test: string }).test, "");
+  const tpl = fs.readFileSync(path.join(ROOT, "workflow", "templates", "apm.example.yml"), "utf8");
+  assert.match(tpl, /^ {2}test: ""$/m, "the template writes no test command");
+});
+
 test("config schema: unknown keys are warnings with a suggestion, wrong types are errors", () => {
   const r = validateValue({ dispatch: { maxOpenIssue: 2, capacity: { implementer: "2" } }, quota: { pausePercent: 120 }, reprot: {} });
   assert.ok(r.warnings.includes("dispatch.maxOpenIssue: unknown key (did you mean dispatch.maxOpenIssues?)"), r.warnings.join());

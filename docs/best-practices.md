@@ -75,7 +75,7 @@ An implementer hands a PR to the maintainer. The verifier then checks the handov
 **Practices.**
 
 1. **Configure `checks`.** Set the keys `typecheck`, `lint` and the like in `.github/apm.example.yml`. The implementer runs each one before each push and lists the result in the PR body. Run `apm-flow init --propose` to get a proposal for your stack ([setup.md](setup.md#manual-setup-and-stack-checks)).
-2. **Set `commands.test`.** The implementer runs the full suite before each handover. CI runs it too.
+2. **Set `commands.test`.** The implementer runs the full suite before each handover. CI runs it too. The kit has no default for this command. When it is empty, the implementer skips the full suite with a warning, and `apm-flow doctor` warns until you set it.
 3. **Set `commands.setup`** (for example `npm ci`). A fresh worktree then installs its dependencies before the first test.
 4. **Configure `verification` entries** for paths that need an artifact. Each entry names the paths, the artifact and the command that makes it. `apm-flow artifacts <pr>` lists the artifacts that a PR lacks.
 5. **Know the merge-handover rules.** After a `sync-main` turn, the PR body needs three items. First, a Self-review entry whose range ends at the merge head, with the `git show --remerge-diff` result. Second, the full suite on the merge head. Third, Verification artifacts for that head ([workflow/spec/merge.md](../workflow/spec/merge.md#2-the-merge)).
