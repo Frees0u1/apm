@@ -1,7 +1,7 @@
 // A run waiting for quota in a mixed profile, and the maintainer's way out of the wait. A suspended run keeps its target
 // (the engine never steals it, so no work is done twice when its quota returns). After QUOTA_HANDOFF_AFTER_MS of waiting,
 // or at once when the known quota reset is QUOTA_HANDOFF_FAR_RESET_MS away or more, when another provider of the run's
-// role has quota now, one maintainer-only `quota-handoff` card opens for the run:
+// role has quota now and is not paused, one maintainer-only `quota-handoff` card opens for the run:
 // `Move to <provider>` per target (the same as `apm-flow engine handoff <run> --to <provider>`) or `Wait for <provider>`.
 //   quotaWaitStep   a tick step, after the asks step. It dismisses the cards of runs that left `suspended`, opens the
 //                   cards that are due, and carries out each answered card. Async like askStep: handOffRun is async and
@@ -10,7 +10,7 @@
 // A bound implementer's turn that waits in the inbox (no run: nothing suspended) because its pinned provider is paused or
 // out of quota gets the same card on the same timing, targeted at the issue and keyed by issue and provider; a `Move`
 // answer re-pins the binding like an implementer-handoff answer. The card is dismissed when the turn no longer waits.
-import { handOffRun, handoffTargets } from "./control.mjs";
+import { handOffRun, handoffTargets, pausesOn } from "./control.mjs";
 import { allDecisions, answeredDecisions, dismissDecisions, markApplied, requestDecision } from "./decisions.mjs";
 import { authorizedMaintainer } from "./asks.mjs";
 import { runtimeGates } from "./admit.mjs";
@@ -64,8 +64,17 @@ const modelOf = (r) => `${r.provider ?? "unknown"}${r.model ? `/${r.model}` : ""
 // suspend again, so its card and a maintainer's answer wait for the outcome.
 const settling = (r) => Boolean(r?.quotaProbe) && (isActive(r) || r.state === "ended");
 
+// True when a pause names the target, its own or its base provider's (`pausesOn`, the check of a hand-off). A dispatch-wide
+// pause or unreadable runtime entries do not change it: only a provider pause counts, so a target that stays paused when the
+// dispatch-wide pause ends is never offered. Both cards share it.
+function pausedFilter(engine) {
+  const gates = runtimeGates(engine.store ?? null);
+  return (t) => pausesOn(gates, t) !== "";
+}
+
 async function openDue(engine, snap, now, resetOf) {
   const opened = [];
+  const paused = pausedFilter(engine);
   const known = new Set(allDecisions(engineState(engine)).map((d) => d.key));
   for (const run of listRuns(engineState(engine), { state: "suspended" })) {
     const hold = run.suspension;
@@ -75,7 +84,7 @@ async function openDue(engine, snap, now, resetOf) {
     // Only the pool that resume waits on (resumeStep checks hold.pool): a bare provider target would match every pool.
     const reset = resetOf([hold.pool ?? run.provider], hold.resetsAt);
     if (!Number.isFinite(since) || !handoffDue(since, reset, now)) continue;
-    const targets = handoffTargets(engine, run, now).filter((t) => t.available).slice(0, 8);
+    const targets = handoffTargets(engine, run, now).filter((t) => t.available && !paused(t.target)).slice(0, 8);
     if (!targets.length) continue;
     const issue = run.ref?.issue ?? null;
     const pr = run.ref?.pr ?? null;
@@ -112,8 +121,7 @@ function openDueBindings(engine, snap, now, resetOf) {
   const known = new Set(allDecisions(st).map((d) => d.key));
   // A suspended implementer run of the issue has its own run card (openDue); a paused target would not take the turn.
   const suspended = new Set(listRuns(st, { state: "suspended" }).filter((r) => r.role === "implementer").map((r) => r.ref?.issue));
-  const gates = runtimeGates(engine.store ?? null);
-  const paused = (t) => !gates.paused.all && [t, parseTarget(t).provider].some((k) => gates.paused.providers[k] !== undefined);
+  const paused = pausedFilter(engine);
   for (const b of listBindings(st)) {
     const wait = pinWaitOf(b);
     if (!wait || wait.provider !== b.provider || suspended.has(b.issue) || known.has(issueKeyOf(b.issue, wait))) continue;
