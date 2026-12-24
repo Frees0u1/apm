@@ -41,7 +41,7 @@ function permissionsPolicy(cli, { repoRoot, loadConfig, policy, agy, parseTarget
   const repoConfig = loadConfig(root);
   const provider = parseTarget(cli.option("--provider", repoConfig.dispatch.provider)).provider;
   const cwd = path.resolve(cli.option("--cwd", root));
-  const vars = { ...agy.placeholderValues(repoConfig, cwd) };
+  const vars = { ...agy.placeholderValues(repoConfig, cwd, cli.env) };
   const role = cli.positional(2)[0];
   if (role && !policy.POLICY_ROLES.includes(role)) cli.fail(`role is one of ${policy.POLICY_ROLES.join(", ")}`);
   const out = (role ? [role] : policy.POLICY_ROLES).map((r) => policy.compile(repoConfig, r, provider, vars));

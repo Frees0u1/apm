@@ -37,6 +37,10 @@ test("run: config and state go to the env it was given, never to the env of the 
   assert.ok(fs.existsSync(profileFile(env, "iso")), "the profile file is in the given config home");
   const used = await runCli(["profile", "use", "alt"], { env, cwd: root });
   assert.equal(used.code, 0, used.stderr);
+  // A command that loads the repository config also registers the repository in the config home of its env.
+  const checked = await runCli(["config"], { env, cwd: root });
+  assert.equal(checked.code, 0, checked.stdout + checked.stderr);
+  assert.ok(fs.existsSync(path.join(configHome(env), "repositories.json")), "the repository list is in the given config home");
   const state = await runCli(["state"], { env, cwd: root });
   assert.equal(state.code, 0, state.stderr);
   assert.equal(state.stdout.trim(), stateDirOf("acme/iso", env), "the state folder is in the given state home");

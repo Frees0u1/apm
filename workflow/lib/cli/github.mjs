@@ -105,7 +105,7 @@ export async function report(cli) {
   if (sub && !sub.startsWith("-")) fail(await usage(cmd));
   const [{ ctx }, { report: statusReport }] = await Promise.all([kit(), lib("notify")]);
   const { config, gh } = ctx();
-  const msg = statusReport(config, gh, { force: flag("--force"), dryRun: flag("--dry-run") });
+  const msg = statusReport(config, gh, { force: flag("--force"), dryRun: flag("--dry-run"), env: cli.env });
   return msg && print(msg);
 }
 
@@ -144,7 +144,7 @@ export async function request(cli) {
       return cli.cwd;
     }
   };
-  return requestCli.runRequestCli({ sub, rootFor, kit: { packageRoot: skills.PACKAGE_ROOT, version: skills.VERSION }, flag, option, options, positional, fail, makeGh, repoSlug, log: print, cwd: cli.cwd });
+  return requestCli.runRequestCli({ sub, rootFor, kit: { packageRoot: skills.PACKAGE_ROOT, version: skills.VERSION }, flag, option, options, positional, fail, makeGh, repoSlug, log: print, cwd: cli.cwd, env: cli.env });
 }
 
 export async function review(cli) {

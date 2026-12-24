@@ -554,9 +554,9 @@ export function draftFacts(words, { cwd, repo = null, kitRepoName = null }) {
   }
 }
 
-export function loadRequestConfig(root) {
+export function loadRequestConfig(root, env = process.env) {
   try {
-    return loadConfig(root);
+    return loadConfig(root, { env });
   } catch {
     const exampleFile = path.join(root, EXAMPLE_PATH);
     if (!fs.existsSync(exampleFile)) throw new Error(`missing ${EXAMPLE_PATH}`);
@@ -568,7 +568,7 @@ export function loadRequestConfig(root) {
 
 // `kit` is { packageRoot, version } of the installed CLI. `rootFor(upstream)` gives the directory gh runs in: the
 // repository root, or (with --upstream, which needs no local repository) the current directory outside one.
-export function runRequestCli({ sub, rootFor, kit, flag, option, options, positional, fail, makeGh, repoSlug, log, cwd = process.cwd() }) {
+export function runRequestCli({ sub, rootFor, kit, flag, option, options, positional, fail, makeGh, repoSlug, log, cwd = process.cwd(), env = process.env }) {
   const upstream = flag("--upstream");
   if (upstream && sub === "verify") fail("apm-flow request verify: --upstream applies to 'request check' and 'request file' only");
   let root;
@@ -581,10 +581,10 @@ export function runRequestCli({ sub, rootFor, kit, flag, option, options, positi
   try {
     root = rootFor(upstream);
     if (upstream) {
-      repo = kitRepo(readPackage(kit.packageRoot));
+      repo = kitRepo(readPackage(kit.packageRoot), env);
       config = loadUpstreamConfig(runner(), repo, root);
     } else {
-      config = loadRequestConfig(root);
+      config = loadRequestConfig(root, env);
       repo = sub === "check" ? undefined : repoSlug(config.root);
     }
   } catch (e) {
