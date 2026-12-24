@@ -103,7 +103,28 @@ For the options, see [development.md](development.md#measuring-claude-implemente
 
 **Find the hot spots.** A high share of PRs with a `sync-main` turn points to the hot spots in sections 1 and 2. Run `apm-flow stats --flow --since <date>`. It reports implementer turns by kind for each PR, including `sync-main`.
 
-## 6. Self-check list
+## 6. The host of the engine
+
+The engine, its agents and their test runs share one computer. An overloaded host makes every run slow, and it can stop the engine. These practices come from the [incident report of 2026-12-23](reports/host-overload-2026-12-23.md).
+
+**Practices.**
+
+1. **Keep high-volume writes out of observed folders.** Paseo observes each worktree for file changes. Tests, builds and caches that write many files must write outside the worktree, for example in the system temporary folder. The APM test setup does this (`test/setup.mjs`). Reason: one test run inside a worktree made about 345,000 file events, and the system file event service grew to 15.9 GB.
+2. **Keep the host load guard on.** Leave `engine.hostLoad.enabled` on. The main limit is the CPU busy share (`maxCpuPercent`, default 85). The load average is only a coarse second limit. Do not set `maxLoadPerCore` low: a test run starts many short processes and raises the load average on a CPU that is not full. See [configuration.md](configuration.md).
+3. **Make every guard recover by itself, and let it tell you.** A guard that stops work must lift when the cause is gone, and it must tell the maintainer when it holds for a long time. Test it with a realistic reading before you turn it on.
+4. **Install the report job.** `schedule.jobs: [report]` checks the engine from outside the plugin. When the engine has not ticked for 10 minutes, it loads the plugin again and tells you.
+5. **Rotate the logs of the agent host.** A daemon log that grows with repeated lines fills the disk and hides the useful lines.
+6. **Check the engine after each upgrade of the agent host.** Run `apm-flow doctor` and look at the time of the last tick. A new version can change how clients connect.
+7. **Measure before and after, under the same load.** On a loaded host, one process start can take ten times longer than on a quiet one. Compare two measurements only when the load is the same.
+8. **In a worktree with linked dependencies, add files by name.** Do not use `git add -A`. The repository `.gitignore` must ignore a link named `node_modules` too: the form `node_modules/` ignores a folder only.
+
+**Checks you can run.**
+
+- `apm-flow doctor`: the `engine` check gives the time of the last tick. `host.dns` fails when the daemon has no name resolution.
+- `apm-flow runtime ls`: a `host:` pause gives its reason and the measured values.
+- `git ls-files node_modules`: the output must be empty.
+
+## 7. Self-check list
 
 | # | Question | Command or metric |
 |---|---|---|
@@ -117,3 +138,5 @@ For the options, see [development.md](development.md#measuring-claude-implemente
 | 8 | Does a PR lack artifacts or corrections rows? | `apm-flow artifacts <pr>` and `apm-flow corrections <pr>` |
 | 9 | Why do verifier runs fail? | `apm-flow stats --quality` |
 | 10 | Are the concurrency limits right for your conflict rate? | `dispatch.capacity` and `dispatch.maxOpenIssues` in `apm-flow config`, against the `sync-main` count from `apm-flow stats --flow --since <date>` |
+| 11 | Does the engine tick, and is the host under its limits? | `apm-flow doctor` (`engine`), `apm-flow runtime ls` (a `host:` pause) |
+| 12 | Is `node_modules` tracked? | `git ls-files node_modules` (must be empty) |
