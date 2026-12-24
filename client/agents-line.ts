@@ -310,49 +310,93 @@ export function handBackLoop(g: Geometry, boxes: readonly LaneBox[], from: Stati
 
 /* ---------- Lanes ---------- */
 
-// How far along a crate is, for the order of the lanes. Merging and the merge queue are one step (Merge). A crate with a
-// recorded merge hand-back (`rework`) and no merge attempt or queue place counts as Implement; a crate that a hand-back from
-// Review, Verify or Merge sent back already stands at Implement. A paused or idle crate keeps its step.
+// What the issues list says of an issue, for the lane state: its state label, whether it is a tracker (a split parent with a
+// `breakdown`, or an epic: its children carry the work) and its place in the Tasks dispatch order (Ready and Backlog only).
+export type LaneIssue = { state: string | null; tracker: boolean; place: number | null };
+type LaneGroup = "progress" | "plan" | "planned";
+type LaneTier = 1 | 2 | 3;
+type LaneStateOf = { group: LaneGroup | null; step: number; tier: LaneTier; label: string | null };
+
 const MERGE_STEP = STATIONS.indexOf("merge");
 const IMPLEMENT_STEP = STATIONS.indexOf("implement");
-const step = (c: Crate) => {
+// The head word of a planned lane. The head of a lane with no agent says it in place of the tier word.
+export const WAITING_FOR_DISPATCH = "Waiting for dispatch";
+
+// The one state model of a lane (docs/design.md 10.3). The facts, and the one that wins when two disagree:
+//   1. a shipped crate has no lane (it wins over all);
+//   2. a live agent on the crate: the item is work now, so a tracker with a live agent stays a lane;
+//   3. the issue state and the tracker mark (`issue`) decide the group; while `issue` is undefined (the issues list has not
+//      answered, or the issue is not in it) the crate's marks decide;
+//   4. the crate's station decides the step: rework with no merge attempt and no queue place counts as Implement, and the merge
+//      queue counts as Merge;
+//   5. the runtime facts decide the tier: 1 working (an agent that is not paused, or a merge that runs now), 2 waiting for a
+//      resource (a paused run, a queue place that does not merge now, or an idle `queued` reason), 3 nothing to do now.
+// `label` is the head word of a lane with no agent (null with an agent or at tier 1: the robot shows the state).
+const stepOf = (c: Crate): number => {
   if (c.station === "shipped") return STATIONS.length;
   if (c.rework && !c.merge && !c.queue) return IMPLEMENT_STEP;
   return c.station === "merge" || c.queue ? MERGE_STEP : STATIONS.indexOf(c.station);
 };
-// A planned crate waits for dispatch: it stands at Implement and nothing has started there (no implement stamp, no implementer, no PR),
-// and its issue is in a queue column (it has a place in `rank`: Ready or Backlog). A crate whose first run ended with no stamp
-// (needs-user, failed, no report) has the same marks, but its issue is Working or Blocked, so it stays a progress lane. While
-// `rank` is undefined (the issues list has not answered), the marks alone decide. An empty `rank` is an answer: no issue is queued.
-const isPlanned = (c: Crate, rank?: ReadonlyMap<number, number>) =>
-  c.station === "implement" && !c.prs.length && !c.agents.some((a) => a.role === "implementer") && !c.trail.some((t) => t.station === "implement") && (!rank || rank.has(c.issue));
-
-// The lanes in three groups, left to right: `progress` (Implement and after: the furthest step first, the lower issue number
-// first among equals), `plan` (at Plan, by issue number) and `planned` (waiting for dispatch, in the Tasks dispatch order
-// `rank`: issue to place, then by issue number when the places are unknown). Needing you no longer sets the order (the hold tag and
-// the raised hand stay on the lane). Shipped crates have no lane.
-// The place of a planned crate while `rank` is undefined: every crate has the same place, so the issue number orders them.
-const MAX_PLACE = Number.MAX_SAFE_INTEGER;
-type LaneGroups = { progress: Crate[]; plan: Crate[]; planned: Crate[] };
-export function laneGroups(crates: readonly Crate[], rank?: ReadonlyMap<number, number>): LaneGroups {
-  const live = crates.filter((c) => c.station !== "shipped");
-  const planned = live.filter((c) => isPlanned(c, rank));
-  const plan = live.filter((c) => c.station === "plan");
-  const progress = live.filter((c) => !isPlanned(c, rank) && c.station !== "plan");
-  const place = (c: Crate) => rank?.get(c.issue) ?? MAX_PLACE;
-  return {
-    progress: progress.sort((a, b) => step(b) - step(a) || a.issue - b.issue),
-    plan: plan.sort((a, b) => a.issue - b.issue),
-    planned: planned.sort((a, b) => place(a) - place(b) || a.issue - b.issue),
-  };
+const tierOf = (c: Crate): LaneTier => {
+  if ((c.agents.length && !c.paused) || mergesNow(c)) return 1;
+  return c.paused || (c.queue && !c.queue.merging) || c.idle?.queued ? 2 : 3;
+};
+// Nothing has started at Implement: no implement stamp, no agent, no PR. With the issue known it must also wait in a queue column.
+const isPlanned = (c: Crate, issue?: LaneIssue): boolean => {
+  const unstarted = c.station === "implement" && !c.prs.length && !c.agents.length && !c.trail.some((t) => t.station === "implement");
+  return unstarted && (!issue || issue.state === "Ready" || issue.state === "Backlog");
+};
+const tierWord = (c: Crate, issue: LaneIssue | undefined, tier: LaneTier): string => {
+  if (tier === 2) return "Queued";
+  if (issue?.state === "Blocked") return "Blocked";
+  return c.waitsOnYou || c.idle?.reason === "Waits on you" ? "Waits on you" : "Idle";
+};
+export function laneState(c: Crate, issue?: LaneIssue): LaneStateOf {
+  const step = stepOf(c);
+  const tier = tierOf(c);
+  const none = { group: null, step, tier, label: null };
+  if (c.station === "shipped" || (issue?.tracker && !c.agents.length)) return none;
+  let group: LaneGroup = "progress";
+  if (c.station === "plan") group = "plan";
+  else if (isPlanned(c, issue)) group = "planned";
+  let label: string | null = null;
+  if (!c.agents.length && group === "planned") label = WAITING_FOR_DISPATCH;
+  else if (!c.agents.length && tier !== 1) label = tierWord(c, issue, tier);
+  return { group, step, tier, label };
 }
 
-// The Tasks dispatch order as a place per issue: the Ready issues, then the Backlog ones, each in the order the issues list
-// already has (the server puts both queue columns in dispatch order, `orderQueueColumns`). Other states have no place.
-export const dispatchRank = (issues: readonly { number: number; state: string | null }[] | undefined): Map<number, number> => {
-  const rank = new Map<number, number>();
-  for (const state of ["Ready", "Backlog"]) for (const i of issues ?? []) if (i.state === state) rank.set(i.number, rank.size);
-  return rank;
+// The lanes in three groups, left to right: `progress` (Implement and after: the furthest step first, then the tier, then the
+// lower issue number), `plan` (at Plan: the tier, then the issue number) and `planned` (waiting for dispatch, in the Tasks
+// dispatch order: the place of the issue, then the issue number when the places are unknown). Needing you does not set the order
+// (the hold tag and the raised hand stay on the lane). Shipped crates and trackers have no lane.
+// The place of a planned crate while its issue has none: every crate has the same place, so the issue number orders them.
+const MAX_PLACE = Number.MAX_SAFE_INTEGER;
+type LaneGroups = { progress: Crate[]; plan: Crate[]; planned: Crate[] };
+export function laneGroups(crates: readonly Crate[], issues?: ReadonlyMap<number, LaneIssue>): LaneGroups {
+  const out: LaneGroups = { progress: [], plan: [], planned: [] };
+  const state = new Map<Crate, LaneStateOf>();
+  for (const c of crates) {
+    const s = laneState(c, issues?.get(c.issue));
+    state.set(c, s);
+    if (s.group) out[s.group].push(c);
+  }
+  const of = (c: Crate) => state.get(c)!;
+  const place = (c: Crate) => issues?.get(c.issue)?.place ?? MAX_PLACE;
+  out.progress.sort((a, b) => of(b).step - of(a).step || of(a).tier - of(b).tier || a.issue - b.issue);
+  out.plan.sort((a, b) => of(a).tier - of(b).tier || a.issue - b.issue);
+  out.planned.sort((a, b) => place(a) - place(b) || a.issue - b.issue);
+  return out;
+}
+
+// What the lanes read of the issues list: per issue its state, its tracker mark and, for the Ready issues, then the Backlog ones,
+// the place in the Tasks dispatch order (the order the list already has; the server puts both queue columns in dispatch order,
+// `orderQueueColumns`). Other states have no place.
+export const laneIssues = (issues: readonly { number: number; state: string | null; breakdown?: unknown; epic?: unknown }[] | undefined): Map<number, LaneIssue> => {
+  const out = new Map<number, LaneIssue>();
+  let place = 0;
+  for (const state of ["Ready", "Backlog"]) for (const i of issues ?? []) if (i.state === state) out.set(i.number, { state, tracker: !!i.breakdown || !!i.epic, place: place++ });
+  for (const i of issues ?? []) if (!out.has(i.number)) out.set(i.number, { state: i.state, tracker: !!i.breakdown || !!i.epic, place: null });
+  return out;
 };
 
 // Where the lanes of the strip stand (x from the strip's left). The progress and Plan lanes come first, one `laneW` each. The
@@ -372,7 +416,7 @@ export function laneSlots(groups: LaneGroups, laneW: number, open: boolean): { l
 
 // The lanes of the live line: one per item on the line, the three groups of `laneGroups` in order. Every item stays a lane (the
 // strip scrolls sideways), so a lane with no agent shows its dispatch state and reason in its head. Shipped crates have no lane.
-export const liveLanes = (crates: readonly Crate[], rank?: ReadonlyMap<number, number>): Crate[] => { const g = laneGroups(crates, rank); return [...g.progress, ...g.plan, ...g.planned]; };
+export const liveLanes = (crates: readonly Crate[], issues?: ReadonlyMap<number, LaneIssue>): Crate[] => { const g = laneGroups(crates, issues); return [...g.progress, ...g.plan, ...g.planned]; };
 // Whether a lane in view has no agent and so needs the taller head.
 export const hasIdleHead = (crates: readonly Crate[]) => crates.some((c) => c.station !== "shipped" && !!c.idle);
 // One concise state label for a lane head: the reason when present, otherwise the status.
@@ -437,7 +481,7 @@ export function approvalMark(c: Crate): ApprovalMark | null {
 }
 
 // Whether the crate shows the raised hand: held for the maintainer only while it waits at Approval. The projection also
-// sets `waitsOnYou` at Merge (the engine merges, nobody holds the crate), and the lane order still reads that flag.
+// sets `waitsOnYou` at Merge (the engine merges, nobody holds the crate).
 export const holdsForYou = (c: Crate): boolean => !!c.waitsOnYou && c.station === "approval";
 
 // The rework loop for a crate with a recorded merge hand-back: the Rework pill
@@ -502,9 +546,9 @@ export type Arrivals = { crates: Set<number>; robots: Set<string>; stamps: Set<s
 
 // What is new against the earlier frame: crates new on the line, robots that just stepped onto a crate (`issue/agent`),
 // stamps just set (`issue/index` in the trail), crates that just shipped (their lane leaves), PRs newly added to
-// `shipItems`, and crates that just finished Plan into the planned group (`planned`, by the `rank` of `laneGroups`).
+// `shipItems`, and crates that just finished Plan into the planned group (`planned`, by the lane state of `laneGroups`).
 // Nothing is new on the first frame.
-export function arrivals(prev: LineData | null, next: LineData, rank?: ReadonlyMap<number, number>): Arrivals {
+export function arrivals(prev: LineData | null, next: LineData, issues?: ReadonlyMap<number, LaneIssue>): Arrivals {
   if (!prev) return { crates: new Set(), robots: new Set(), stamps: new Set(), left: new Set(), ships: new Set(), planned: new Set() };
   const was = new Map(prev.crates.map((c) => [c.issue, c]));
   const rode = new Set(prev.crates.flatMap((c) => c.agents.map((a) => `${c.issue}/${a.id}`)));
@@ -515,7 +559,7 @@ export function arrivals(prev: LineData | null, next: LineData, rank?: ReadonlyM
     stamps: new Set(next.crates.flatMap((c) => c.trail.map((_, i) => `${c.issue}/${i}`).slice(was.get(c.issue)?.trail.length ?? c.trail.length))),
     left: new Set(next.crates.filter((c) => c.station === "shipped" && was.has(c.issue) && was.get(c.issue)!.station !== "shipped").map((c) => c.issue)),
     ships: new Set((next.shipItems ?? []).filter((s) => !prevShips.has(s.pr)).map((s) => s.pr)),
-    planned: new Set(next.crates.filter((c) => was.get(c.issue)?.station === "plan" && isPlanned(c, rank)).map((c) => c.issue)),
+    planned: new Set(next.crates.filter((c) => was.get(c.issue)?.station === "plan" && laneState(c, issues?.get(c.issue)).group === "planned").map((c) => c.issue)),
   };
 }
 
