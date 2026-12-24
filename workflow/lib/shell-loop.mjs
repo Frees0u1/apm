@@ -216,7 +216,8 @@ function splitSegments(text) {
 const keywordInCommandPosition = (t) =>
   t.split(/[|&(){!]/).some((piece) => {
     const w = piece.trim().split(/\s+/);
-    return SHELL_KEYWORDS.has(w[0]) || (w[0] === "time" && w.slice(1).some((x) => x !== "-p" && x !== "--" && SHELL_KEYWORDS.has(x)));
+    if (SHELL_KEYWORDS.has(w[0])) return true;
+    return w[0] === "time" && SHELL_KEYWORDS.has(w.slice(1).find((x) => x !== "-p" && x !== "--"));
   });
 
 // Written out: a `for NAME in <literal words>; do <body>; done` line, once per word, with `$NAME` replaced by the word, so
