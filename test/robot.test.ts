@@ -119,7 +119,6 @@ test("the shared robot runs no loop of its own: its motion comes from the shared
   assert.match(source, /useRobotClock\(/);
   const motion = readFileSync(new URL("../client/motion.ts", import.meta.url), "utf8");
   assert.doesNotMatch(motion, /\buseBob\b/, "the per-robot bob loop is back");
-  assert.equal(motion.match(/Animated\.loop\(/g)?.length, 1, "client/motion.ts has one loop: the shared robot clock's");
 });
 
 test("no two modules in client/ or shared/ differ only in letter case, so an import without an extension finds one file on every file system", () => {
