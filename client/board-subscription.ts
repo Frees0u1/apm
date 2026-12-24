@@ -12,6 +12,7 @@ import {
   initialFeedWatch,
   type FeedWatchAction,
   type FeedWatchInput,
+  type FeedWatchOptions,
   type FeedWatchState,
   type SubscriptionStatus,
 } from "./feed-watch.ts";
@@ -49,14 +50,16 @@ export function useBoardSubscription<InputSchema extends ZodType, EventSchema ex
   contract: PluginSubscriptionContract<InputSchema, EventSchema>,
   input: WireInput<ZodInput<InputSchema>>,
   onEvent: (event: Exclude<ZodOutput<EventSchema>, HeartbeatEvent>) => void,
+  options?: FeedWatchOptions,
 ): BoardSubscriptionState {
   const onEventRef = useLatest(onEvent);
+  const notifyOnly = Boolean(options?.notifyOnly);
 
   // Keep a stable reference for caller input so shallow-equal object literals do not reset the watcher.
-  const [target, setTarget] = useState({ contract, input });
+  const [target, setTarget] = useState({ contract, input, notifyOnly });
   const [view, setView] = useState<ViewState>({ attempt: 0, status: "connecting", error: null, stalled: false });
-  if (target.contract !== contract || !shallowEqualRecord(target.input, input)) {
-    setTarget({ contract, input });
+  if (target.contract !== contract || target.notifyOnly !== notifyOnly || !shallowEqualRecord(target.input, input)) {
+    setTarget({ contract, input, notifyOnly });
     setView({ attempt: 0, status: "connecting", error: null, stalled: false });
   }
   const stableInput = target.input;
@@ -92,7 +95,7 @@ export function useBoardSubscription<InputSchema extends ZodType, EventSchema ex
     (event: FeedWatchInput) => {
       if (unmountedRef.current) return;
       const now = Date.now();
-      const prev = stateRef.current ?? initialFeedWatch(now).state;
+      const prev = stateRef.current ?? initialFeedWatch(now, { notifyOnly: target.notifyOnly }).state;
       const step = feedWatch(prev, event, now);
       stateRef.current = step.state;
       applyTimer(step.actions, dispatch);
@@ -105,19 +108,19 @@ export function useBoardSubscription<InputSchema extends ZodType, EventSchema ex
         setView(toView(step.state));
       }
     },
-    [applyTimer],
+    [applyTimer, target.notifyOnly],
   );
 
   // Arm the initial stall timer on mount and reset when contract or caller input changes.
   useEffect(() => {
     unmountedRef.current = false;
-    const reset = initialFeedWatch(Date.now());
+    const reset = initialFeedWatch(Date.now(), { notifyOnly: target.notifyOnly });
     stateRef.current = reset.state;
     applyTimer(reset.actions, dispatch);
     return () => {
       clearTimer();
     };
-  }, [target.contract, stableInput, applyTimer, clearTimer, dispatch]);
+  }, [target.contract, target.notifyOnly, stableInput, applyTimer, clearTimer, dispatch]);
 
   useEffect(() => {
     unmountedRef.current = false;

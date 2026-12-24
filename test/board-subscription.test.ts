@@ -126,7 +126,7 @@ test("close without error resubscribes with backoff and delivers again without r
   assert.equal(transport.handles.length, 2);
   assert.equal(transport.handles[0].closed, true);
   assert.equal(transport.openCount(), 1);
-  assert.equal(driver.getState().status, "connecting");
+  assert.equal(driver.getState().status, "closed");
 
   transport.current().observer.opened();
   transport.current().observer.event({ n: 2 });
@@ -306,4 +306,85 @@ test("stall still fires when heartbeats arrive before any real event, with at mo
   assert.equal(atStall.state.attempt, 0);
   assert.equal(atStall.state.timerAt, 5_000 + LIVENESS_MS);
   assert.deepEqual(atStall.actions, [{ type: "set-timer", ms: 5_000 + LIVENESS_MS - STALL_MS }]);
+});
+
+test("timer firing 1 ms early during backoff re-arms the remaining deadline instead of wedging", () => {
+  const init = initialFeedWatch(1_000);
+  const opened = feedWatch(init.state, { type: "opened" }, 1_000);
+  const delivered = feedWatch(opened.state, { type: "event" }, 1_000);
+  const closed = feedWatch(delivered.state, { type: "closed" }, 1_000);
+  assert.equal(closed.state.backoffAt, 2_000);
+  assert.equal(closed.state.timerAt, 2_000);
+
+  // Timer fires 1 ms early (clock stepped back or early setTimeout).
+  const early = feedWatch(closed.state, { type: "timer" }, 1_999);
+  assert.equal(early.state.attempt, 0);
+  assert.equal(early.state.timerAt, 2_000);
+  assert.deepEqual(early.actions, [{ type: "set-timer", ms: 1 }]);
+
+  // When the re-armed timer fires at the deadline, resubscribe proceeds.
+  const due = feedWatch(early.state, { type: "timer" }, 2_000);
+  assert.equal(due.state.attempt, 1);
+  assert.deepEqual(due.actions, [{ type: "subscribe", attempt: 1 }]);
+});
+
+test("error status and error object stay set across backoff retries until the feed opens again", () => {
+  const fc = createFakeClock();
+  const transport = createFakeTransport();
+  const seenStatuses: string[] = [];
+  const err = new Error("schema mismatch");
+
+  const driver = createBoardSubscriptionDriver({
+    subscribe: transport.subscribe,
+    onEvent: () => {},
+    onState: (s) => seenStatuses.push(s.status),
+    clock: fc.clock,
+  });
+
+  transport.current().observer.closed(err);
+  assert.equal(driver.getState().status, "error");
+  assert.equal(driver.getState().error, err);
+
+  // Backoff retry opens attempt 1 without blinking status back to connecting or clearing error.
+  seenStatuses.length = 0;
+  fc.advance(BACKOFF_BASE_MS);
+  assert.equal(transport.handles.length, 2);
+  assert.equal(driver.getState().status, "error");
+  assert.equal(driver.getState().error, err);
+  assert.deepEqual(seenStatuses, ["error"]);
+
+  // Once the retried subscription opens, status becomes live and error clears.
+  transport.current().observer.opened();
+  assert.equal(driver.getState().status, "live");
+  assert.equal(driver.getState().error, null);
+  driver.stop();
+});
+
+test("notification-only feed clears stalled on open and never stalls while live and quiet", () => {
+  const fc = createFakeClock();
+  const transport = createFakeTransport();
+
+  const driver = createBoardSubscriptionDriver({
+    subscribe: transport.subscribe,
+    onEvent: () => {},
+    clock: fc.clock,
+    notifyOnly: true,
+  });
+
+  transport.current().observer.opened();
+  fc.advance(10 * STALL_MS);
+  assert.equal(driver.getState().status, "live");
+  assert.equal(driver.getState().stalled, false);
+  assert.equal(transport.handles.length, 1);
+
+  // If retry() hangs before opening, stall still fires after STALL_MS and clears once it opens.
+  driver.retry();
+  assert.equal(transport.handles.length, 2);
+  fc.advance(STALL_MS);
+  assert.equal(driver.getState().stalled, true);
+
+  transport.current().observer.opened();
+  assert.equal(driver.getState().stalled, false);
+  assert.equal(driver.getState().status, "live");
+  driver.stop();
 });

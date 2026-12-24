@@ -9,12 +9,17 @@ export const LIVENESS_MS = 2 * HEARTBEAT_MS;
 
 export type SubscriptionStatus = "connecting" | "live" | "closed" | "error";
 
+export type FeedWatchOptions = {
+  notifyOnly?: boolean;
+};
+
 export type FeedWatchState = {
   attempt: number;
   status: SubscriptionStatus;
   error: Error | null;
   hasEvent: boolean;
   stalled: boolean;
+  notifyOnly: boolean;
   seenHeartbeat: boolean;
   failures: number;
   stallAt: number | null;
@@ -51,13 +56,22 @@ function nextDeadline(s: Pick<FeedWatchState, "stallAt" | "backoffAt" | "livenes
   return earliest;
 }
 
-function finalize(prev: FeedWatchState, next: FeedWatchState, now: number, actions: FeedWatchAction[]): FeedWatchStep {
+function finalize(
+  prev: FeedWatchState,
+  next: FeedWatchState,
+  now: number,
+  actions: FeedWatchAction[],
+  timerFired: boolean,
+): FeedWatchStep {
   const deadline = nextDeadline(next);
+  // When a timer input just fired, the caller has already cleared its handle; treat the previous timer as gone
+  // so an early wake (clock step back or early setTimeout) always re-arms the remaining deadline.
+  const armedAt = timerFired ? null : prev.timerAt;
   if (deadline === null) {
-    if (prev.timerAt !== null) actions.push({ type: "clear-timer" });
+    if (armedAt !== null) actions.push({ type: "clear-timer" });
     return { state: { ...next, timerAt: null }, actions };
   }
-  if (deadline !== prev.timerAt) {
+  if (deadline !== armedAt) {
     actions.push({ type: "set-timer", ms: Math.max(0, deadline - now) });
   }
   return { state: { ...next, timerAt: deadline }, actions };
@@ -67,7 +81,7 @@ function backoffMs(failures: number): number {
   return Math.min(BACKOFF_CAP_MS, BACKOFF_BASE_MS * 2 ** Math.min(failures, 10));
 }
 
-export function initialFeedWatch(now: number): FeedWatchStep {
+export function initialFeedWatch(now: number, opts?: FeedWatchOptions): FeedWatchStep {
   const stallAt = now + STALL_MS;
   const state: FeedWatchState = {
     attempt: 0,
@@ -75,6 +89,7 @@ export function initialFeedWatch(now: number): FeedWatchStep {
     error: null,
     hasEvent: false,
     stalled: false,
+    notifyOnly: Boolean(opts?.notifyOnly),
     seenHeartbeat: false,
     failures: 0,
     stallAt,
@@ -103,11 +118,14 @@ function stepTimer(state: FeedWatchState, now: number, actions: FeedWatchAction[
   }
   const attempt = state.attempt + 1;
   actions.push({ type: "subscribe", attempt });
+  // Keep error/closed status across backoff retries so error banners and offline indicators do not blink until
+  // the new subscription opens or delivers; lost-heartbeat retries clear any error (AC-2).
+  const keepStatus = backoffDue && !livenessDue;
   return {
     ...state,
     attempt,
-    status: "connecting",
-    error: null,
+    status: keepStatus ? state.status : "connecting",
+    error: keepStatus ? state.error : null,
     stalled,
     stallAt,
     backoffAt: null,
@@ -142,7 +160,15 @@ export function feedWatch(state: FeedWatchState, input: FeedWatchInput, now: num
 
   switch (input.type) {
     case "opened":
-      next = { ...state, status: "live", error: null, backoffAt: null, livenessAt: liveness };
+      next = {
+        ...state,
+        status: "live",
+        error: null,
+        stalled: state.notifyOnly ? false : state.stalled,
+        stallAt: state.notifyOnly ? null : state.stallAt,
+        backoffAt: null,
+        livenessAt: liveness,
+      };
       break;
     case "event":
       next = { ...state, status: "live", error: null, hasEvent: true, stalled: false, failures: 0, stallAt: null, backoffAt: null, livenessAt: liveness };
@@ -172,7 +198,7 @@ export function feedWatch(state: FeedWatchState, input: FeedWatchInput, now: num
       break;
   }
 
-  return finalize(state, next, now, actions);
+  return finalize(state, next, now, actions, input.type === "timer");
 }
 
 export type DriverClock = {
@@ -193,6 +219,7 @@ export function createBoardSubscriptionDriver(opts: {
   onEvent(event: unknown): void;
   onState?(state: FeedWatchState): void;
   clock: DriverClock;
+  notifyOnly?: boolean;
 }) {
   let stopped = false;
   let timer: unknown = null;
@@ -212,7 +239,7 @@ export function createBoardSubscriptionDriver(opts: {
     if (close) close();
   };
 
-  const init = initialFeedWatch(opts.clock.now());
+  const init = initialFeedWatch(opts.clock.now(), { notifyOnly: opts.notifyOnly });
   let state = init.state;
 
   const applyActions = (actions: FeedWatchAction[]) => {

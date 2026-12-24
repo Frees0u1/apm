@@ -107,7 +107,7 @@ function FullFlow({ repo, openAgent, full, onFull, modeSwitch }: { repo: string;
     return () => { r.stop(); refresher.current = null; };
   }, [qc, repo, refresh]);
   const onChange = useCallback(() => refresher.current?.push(), []);
-  const feed = useBoardSubscription(lineChanged as never, { repo }, onChange);
+  const feed = useBoardSubscription(lineChanged as never, { repo }, onChange, { notifyOnly: true });
   useEffect(() => {
     if (feed.status === "live") refresher.current?.live();
   }, [feed.status]);
