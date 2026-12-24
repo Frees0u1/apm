@@ -240,8 +240,10 @@ export const chipBox = (anchor: Rect, side: "left" | "right", dy: number): Rect 
 export const STAMP_CHIP_DY = 0;
 // The space between two marks of one cell group.
 export const FLAG_GAP = 1;
-// The widest text each label can take (px), so the boxes of a lane hold the real text. The Rework pill is drawn this wide.
-export const LABEL_W = { stampPr: 32, skip: 36, hold: 48, card: 66, rework: 66 } as const;
+// The widest text each label can take (px), so the boxes of a lane hold the real text.
+const LABEL_W = { stampPr: 32, skip: 36, hold: 48, card: 66 } as const;
+// The Rework pill is drawn this wide: narrower on a phone, so an 80 px lane keeps room for the loop arm left of it.
+export const reworkW = (g: Geometry) => (g.compact ? 60 : 66);
 
 // A stamp block: the ring, and under it the PR it handled when it has one.
 export const stampBlock = (g: Geometry, pr: boolean) => g.stamp + (pr ? STAMP_GAP + STAMP_PR : 0);
@@ -270,7 +272,7 @@ const rowOf = (s: Station) => STATIONS.indexOf(s);
 //   Review, the Rework pill or the `Merging` card at Merge.
 // - In any other cell the group is the stamp block, the `SKIP` pill (it replaces the Review stamp) or the Approval mark; at
 //   Merge, the Rework pill under the stamp block when there is one.
-// A stamp has a top also at the crate's station (the view hides it there). The Merging card and the Rework pill never show
+// `laneDraw` leaves out the stamp of the station the crate is at, so the lane draws no stamp there. The Merging card and the Rework pill never show
 // together: the engine records the merge failure before the hand-back, and a later merge attempt clears the Rework mark,
 // so while a merge runs the cell shows the card.
 type Marks = Omit<LaneDraw, "station" | "robots" | "more" | "visits" | "paused">;
@@ -320,7 +322,7 @@ export function laneBoxes(g: Geometry, d: LaneDraw): LaneBox[] {
   const t = laneTops(g, d.station, d.robots > 0, d);
   for (const s of d.stamps) {
     const y = t.stamps[s.station];
-    if (y === undefined || s.station === d.station) continue;
+    if (y === undefined) continue;
     const cell = s.station;
     out.push({ item: "stamp", cell, x: mid(g.stamp), y, w: g.stamp, h: g.stamp });
     if (s.pr) out.push({ item: "stamp-pr", cell, x: mid(LABEL_W.stampPr), y: y + g.stamp + STAMP_GAP, w: LABEL_W.stampPr, h: STAMP_PR });
@@ -329,11 +331,11 @@ export function laneBoxes(g: Geometry, d: LaneDraw): LaneBox[] {
   if (t.skip !== null) out.push({ item: "skip", cell: "review", x: mid(LABEL_W.skip), y: t.skip, w: LABEL_W.skip, h: SKIP_H });
   if (d.approval && t.approval !== null) {
     out.push({ item: "approval", cell: "approval", x: mid(g.ring), y: t.approval, w: g.ring, h: g.ring });
-    if (d.approval.under) out.push({ item: "approval-under", cell: "approval", x: 2, y: t.approval + g.ring + g.ringGap, w: g.laneW - 4, h: g.under });
+    if (d.approval.under) out.push({ item: "approval-under", cell: "approval", x: UNDER_X, y: t.approval + g.ring + g.ringGap, w: g.laneW - 2 * UNDER_X, h: g.under });
   }
   if (t.hold !== null) out.push({ item: "hold", cell: "approval", x: mid(LABEL_W.hold), y: t.hold, w: LABEL_W.hold, h: HOLD_H });
   if (t.card !== null) out.push({ item: "merging", cell: "merge", x: mid(LABEL_W.card), y: t.card, w: LABEL_W.card, h: CARD_H });
-  if (t.rework !== null) out.push({ item: "rework", cell: "merge", x: mid(LABEL_W.rework), y: t.rework, w: LABEL_W.rework, h: SKIP_H });
+  if (t.rework !== null) out.push({ item: "rework", cell: "merge", x: mid(reworkW(g)), y: t.rework, w: reworkW(g), h: SKIP_H });
   if (d.station !== "shipped") {
     const cell = d.station;
     const top = t.crate;
@@ -350,12 +352,14 @@ export function laneBoxes(g: Geometry, d: LaneDraw): LaneBox[] {
 }
 
 // What a lane draws for crate `c` with its marks placed for the crate at `station` (the view places the marks of the
-// crate's own station where the crate settled) and `robots` robots drawn on it.
+// crate's own station where the crate settled) and `robots` robots drawn on it. The stamps leave out the station the
+// crate is at (`c.station`), also while the crate glides there from `station`: the one stamp set the view draws and the
+// loops reach.
 export function laneDraw(c: Crate, station: Station | "shipped", robots: number): LaneDraw {
   const approval = approvalMark(c);
   return {
     station,
-    stamps: STATIONS.flatMap((s) => { const st = stampAt(c, s); return st ? [{ station: s, pr: !!st.stamp.pr, visits: st.visits }] : []; }),
+    stamps: STATIONS.flatMap((s) => { const st = s === c.station ? null : stampAt(c, s); return st ? [{ station: s, pr: !!st.stamp.pr, visits: st.visits }] : []; }),
     skip: !!skipAt(c), approval: approval ? { under: !!approval.under } : null, hold: holdsForYou(c) && !approval, merging: mergeRuns(c), rework: !!reworkLoop(c),
     robots, more: visibleAgents(c.agents).hidden.length > 0, visits: c.station === "shipped" ? 1 : visitsNow(c), paused: !!c.paused,
   };
@@ -365,7 +369,12 @@ export function laneDraw(c: Crate, station: Station | "shipped", robots: number)
 // the station it went back to. `x`: the loop's left; `bottom`, `top`: the y of its two arms; `bottomEnd`, `topEnd`: where
 // each arm stops (the left edge of the box it reaches, never left of `x`).
 export type Loop = { x: number; top: number; bottom: number; topEnd: number; bottomEnd: number };
-export const LOOP_X = 2;
+// The loop line is 2 px wide (x LOOP_X to LOOP_X + 2). Its chevron, a CHEVRON px disc centered on the line halfway up,
+// stays inside the lane. The approver line under the Approval mark keeps clear of the loop line (UNDER_X).
+export const LOOP_X = 4;
+const CHEVRON = 10;
+export const UNDER_X = LOOP_X + 3;
+export const loopChevron = (l: Loop): Rect => ({ x: l.x + 1 - CHEVRON / 2, y: (l.top + l.bottom) / 2 - CHEVRON / 2, w: CHEVRON, h: CHEVRON });
 const union = (bs: readonly Rect[]): Rect | null => {
   if (!bs.length) return null;
   const x = Math.min(...bs.map((b) => b.x)), y = Math.min(...bs.map((b) => b.y));

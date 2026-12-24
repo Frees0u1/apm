@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { QueryClient } from "@tanstack/react-query";
-import { bobPhase, BOOTH_ROBOT_H, ROBOT, robotBox, robotsW, CHIP, chipBox, chipDy, STAMP_CHIP_DY, logRows, handBackTone, stampStyle, hasIdleHead, IDLE_HEAD, idleLabel, idleText, liveLanes, approvalMark, holdsForYou, laneBoxes, FACTORY, lineRefresher, agentsFullOn, agentsFullPlace, escapeLeavesFull, DEFAULT_SPEED, nextSpeed, readSpeed, refreshGate, reworkLoop, SHIP_BELT_GAP, SHIP_BELT_LIMIT, SHIP_BELT_PAD, SHIP_OVERFLOW_W, shipAnimates, shipBackwardAfter, shipBeltWidth, shipBeltWindow, shipCrateSettleTargets, shipCrateSize, shipLabel, shipSlotX, SPEEDS, stepMs, STATIONS, writeSpeed, arrivals, bandTop, FLAG_GAP, handBackLoop, laneDraw, laneTops, LOOP_X, mergeRuns, ROW_PAD, pileTop, PILE_BACK, wrapsOnShip, drawnCrew, eventAt, frameScheduler, handBacks, laneOrder, lanes, lineGeometry, nearestEvent, nextEventAt, parseIssueInput, pendingEnterKey, PRESET_RANGES, queueCounts, rangeQuery, replayEvents, shouldEnterReplay, skipAt, stampAt, taskLifeDraft, trackStops, trackTicks, validRangeKey, visitsNow, type Crate, type LaneBox, type LaneDraw, type LineData, type Rect, type ShipItem, type Stamp, type Station } from "../client/agents-line.ts";
+import { bobPhase, BOOTH_ROBOT_H, ROBOT, robotBox, robotsW, CHIP, chipBox, chipDy, STAMP_CHIP_DY, logRows, handBackTone, stampStyle, hasIdleHead, IDLE_HEAD, idleLabel, idleText, liveLanes, approvalMark, holdsForYou, laneBoxes, FACTORY, lineRefresher, agentsFullOn, agentsFullPlace, escapeLeavesFull, DEFAULT_SPEED, nextSpeed, readSpeed, refreshGate, reworkLoop, SHIP_BELT_GAP, SHIP_BELT_LIMIT, SHIP_BELT_PAD, SHIP_OVERFLOW_W, shipAnimates, shipBackwardAfter, shipBeltWidth, shipBeltWindow, shipCrateSettleTargets, shipCrateSize, shipLabel, shipSlotX, SPEEDS, stepMs, STATIONS, writeSpeed, arrivals, bandTop, FLAG_GAP, handBackLoop, laneDraw, laneTops, LOOP_X, loopChevron, mergeRuns, ROW_PAD, pileTop, PILE_BACK, wrapsOnShip, drawnCrew, eventAt, frameScheduler, handBacks, laneOrder, lanes, lineGeometry, nearestEvent, nextEventAt, parseIssueInput, pendingEnterKey, PRESET_RANGES, queueCounts, rangeQuery, replayEvents, shouldEnterReplay, skipAt, stampAt, taskLifeDraft, trackStops, trackTicks, validRangeKey, visitsNow, type Crate, type LaneBox, type LaneDraw, type LineData, type Rect, type ShipItem, type Stamp, type Station } from "../client/agents-line.ts";
 import { contrast, parse } from "../client/tint.ts";
 import { shipBrief } from "../client/task-brief.ts";
 import { BOB_MS, bobCurve, CHIP_IN_DELAY, CHIP_IN_MS, dropLeaving, mergePresence, RIDER_DROP, RIDER_DROP_MS } from "../client/motion-tokens.ts";
@@ -114,6 +114,26 @@ test("laneDraw reads a crate's marks: the PR of each stamp, the hold only withou
   assert.equal(d.visits, 1);
   const at = new Date(0).toISOString();
   assert.equal(laneDraw({ ...c, approval: { state: "Awaiting approval", by: null, actor: null, pr: 230, head: "h", at } }, "approval", 0).hold, false);
+});
+
+test("mid-glide, the lane draws one stamp set and the hand-back loop starts and ends at marks it draws", () => {
+  // Verify failed: the crate is back at Implement but still glides from Verify, where its marks stay until it settles.
+  const c = crate(8, "implement", 0, [], [ok("plan"), ok("implement", 230), ok("review", 230), fail("verify", 230)]);
+  assert.deepEqual(handBacks(c).map((h) => [h.from, h.to]), [["verify", "implement"]]);
+  for (const compact of [true, false]) {
+    const g = lineGeometry(compact, compact ? 380 : 1280);
+    // The stamp of the station the crate is at stays out of the lane, mid-glide (`rest` is Verify) and settled.
+    const d = laneDraw(c, "verify", 0);
+    assert.deepEqual(d.stamps.map((s) => s.station), ["plan", "review", "verify"]);
+    assert.deepEqual(laneDraw(c, "implement", 0).stamps.map((s) => s.station), ["plan", "review", "verify"]);
+    const boxes = laneBoxes(g, d);
+    const l = handBackLoop(g, boxes, "verify", "implement");
+    // The loop starts at the failed Verify stamp, which the lane draws, and ends on the conveyor of the empty Implement cell.
+    const stamp = boxes.find((b) => b.item === "stamp" && b.cell === "verify")!;
+    assert.deepEqual([l.bottomEnd, l.bottom], [stamp.x, stamp.y + stamp.h / 2]);
+    assert.equal(boxes.some((b) => b.cell === "implement"), false);
+    assert.deepEqual([l.topEnd, l.top], [(g.laneW - g.track) / 2, bandTop(g, STATIONS.indexOf("implement")) + g.bandH / 2]);
+  }
 });
 
 test("the Merging pill is for a crate with an active merge at Merge only; only a crate that just shipped wraps, and only when it animates", () => {
@@ -551,7 +571,8 @@ test("the marks and labels of one lane never overlap, each stays inside its own 
           // A skipped review has no review stamp, and the hold tag shows only without an Approval mark.
           draws.push({ ...base, station, stamps: before.filter((s) => s.station !== "review"), skip: true, approval: { under }, merging: true, rework: true, robots, more, visits: 2, paused: true });
           draws.push({ ...base, station, stamps: before.map((s) => ({ ...s, pr: !under })), hold: true, merging: !under, rework: true, robots, more, visits: 2, paused: true });
-          draws.push({ ...base, station, stamps: STATIONS.filter((s) => s !== "approval").map((s) => ({ station: s, pr: !more, visits: 1 })), approval: { under }, rework: !more, robots, more, visits: 1, paused: false });
+          // `laneDraw` gives no stamp at the crate's own station.
+          draws.push({ ...base, station, stamps: STATIONS.filter((s) => s !== "approval" && s !== station).map((s) => ({ station: s, pr: !more, visits: 1 })), approval: { under }, rework: !more, robots, more, visits: 1, paused: false });
         }
       }
     }
@@ -624,6 +645,16 @@ test("the marks and labels of one lane never overlap, each stays inside its own 
               const arm = { x: l.x, y: y - 1, w: end - l.x, h: 2 };
               // An arm with no length (the hourglass stands out of the crate to the loop's left) crosses nothing.
               if (arm.w > 0) for (const b of boxes) assert.ok(!overlap(arm, b), `${how}: the ${s} arm crosses ${b.item}`);
+            }
+            // The vertical line (2 px wide) and the chevron stay in the lane and cross no box of the rows they pass. Only the
+            // hourglass may cover the line: it stands out of the crate's left edge (x 1 on a phone), drawn over the loop.
+            const line = { x: l.x, y: l.top, w: 2, h: l.bottom - l.top };
+            const chevron = loopChevron(l);
+            assert.ok(chevron.x >= 0 && chevron.x + chevron.w <= g.laneW, `${how}: the chevron stays in the lane`);
+            for (const b of boxes) {
+              if (b.item === "hourglass") continue;
+              assert.ok(!overlap(line, b), `${how}: the loop line crosses ${b.item}`);
+              assert.ok(!overlap(chevron, b), `${how}: the chevron crosses ${b.item}`);
             }
           }
           // The Rework loop starts at the Rework pill (when the Merge cell has no stamp), with an arm that shows in an 80 px lane.

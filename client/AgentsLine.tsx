@@ -19,7 +19,7 @@ import { TaskBrief } from "./TaskBrief";
 import { useRequests } from "./Requests";
 import type { ShipItem, Supervisor } from "../shared/agents-line";
 import {
-  approvalMark, type ApprovalMark as ApprovalMarkData, bandTop, bobPhase, BOOTH_ROBOT_H, ROBOT, robotBox, CARD_H, chipBox, chipDy, chipText, STAMP_CHIP_DY, type Rect, HOLD_H, handBackLoop, LABEL_W, laneBoxes, laneDraw, laneTops, type Loop, pileTop, PILE_BACK, SKIP_H, STAMP_GAP, STAMP_PR, TEXT_H, drawnCrew, escapeLeavesFull, eventAt, FACTORY, handBacks, handBackTone, hasIdleHead, holdsForYou, idleLabel, idleText, lanes, liveLanes, lineGeometry, logRows, nearestEvent, parseIssueInput, queueCounts, reworkLoop, shipAnimates, shipBackwardAfter, skipAt, stampAt, stampStyle, STATION_LABEL, STATIONS, taskLifeDraft, trackStops, trackTicks, visitsNow, wrapsOnShip,
+  approvalMark, type ApprovalMark as ApprovalMarkData, bandTop, bobPhase, BOOTH_ROBOT_H, ROBOT, robotBox, CARD_H, chipBox, chipDy, chipText, STAMP_CHIP_DY, type Rect, HOLD_H, handBackLoop, laneBoxes, laneDraw, laneTops, type Loop, loopChevron, pileTop, reworkW, UNDER_X, PILE_BACK, SKIP_H, STAMP_GAP, STAMP_PR, TEXT_H, drawnCrew, escapeLeavesFull, eventAt, FACTORY, handBacks, handBackTone, hasIdleHead, holdsForYou, idleLabel, idleText, lanes, liveLanes, lineGeometry, logRows, nearestEvent, parseIssueInput, queueCounts, reworkLoop, shipAnimates, shipBackwardAfter, skipAt, stampAt, stampStyle, STATION_LABEL, STATIONS, taskLifeDraft, trackStops, trackTicks, visitsNow, wrapsOnShip,
   type Arrivals, type Crate, type EngineHead, type Geometry, type LineData, type ReplayEvent, type Stamp, type Station, type StationState, type Tone,
 } from "./agents-line";
 export { FACTORY };
@@ -480,8 +480,9 @@ function Lane({ g, crate: c, x, tread, fresh, animates, onRobot, onCrate }: { g:
         if (s === "approval") {
           return approval && place.approval !== null ? <ApprovalMark key={s} g={g} mark={approval} top={place.approval} /> : null;
         }
-        const at = s === c.station ? null : stampAt(c, s);
+        // `place.stamps` holds the stamps of `laneDraw` (none at the crate's station): the set the loops reach.
         const y = place.stamps[s];
+        const at = y === undefined ? null : stampAt(c, s);
         return at && y !== undefined ? <StampMark key={s} g={g} stamp={at.stamp} visits={at.visits} top={y} fresh={fresh.stamps.has(`${c.issue}/${at.index}`)} /> : null;
       })}
       {place.hold !== null ? <HoldTag key="hold" g={g} top={place.hold} /> : null}
@@ -542,20 +543,20 @@ function ApprovalMark({ g, mark, top }: { g: Geometry; mark: ApprovalMarkData; t
       <View style={{ width: size, height: size, borderRadius: size / 2, borderWidth: 2, borderColor: color, backgroundColor: F.floor, alignItems: "center", justifyContent: "center" }}>
         <Icon name={mark.icon} size={12} color={color} />
       </View>
-      {mark.under ? <Text numberOfLines={1} style={{ maxWidth: g.laneW - 4, textAlign: "center", fontSize: 9, lineHeight: g.under, fontWeight: "700", color: F.muted, backgroundColor: F.floor, paddingHorizontal: 2 }}>{mark.under}</Text> : null}
+      {mark.under ? <Text numberOfLines={1} style={{ maxWidth: g.laneW - 2 * UNDER_X, textAlign: "center", fontSize: 9, lineHeight: g.under, fontWeight: "700", color: F.muted, backgroundColor: F.floor, paddingHorizontal: 2 }}>{mark.under}</Text> : null}
     </View>
   );
 }
 
 // The Rework mark of a recorded merge hand-back, in the Merge cell: a counter-clockwise arrow and `Rework` in a pill with
-// the SKIP pill's height, border and radius, in the danger tone, drawn LABEL_W.rework wide. Its side padding is 4 px (the
+// the SKIP pill's height, border and radius, in the danger tone, drawn `reworkW` wide. Its side padding is 4 px (the
 // SKIP pill has 8), so the icon and the word fit that width, and an 80 px lane keeps room for the red loop (`HandBack`),
 // which starts at the pill's left edge.
 function ReworkMark({ g, top, text }: { g: Geometry; top: number; text: string }) {
   return (
     <View pointerEvents="none" accessibilityLabel={text}
       style={{ position: "absolute", left: 0, width: g.laneW, top, alignItems: "center" }}>
-      <View style={{ width: LABEL_W.rework, height: SKIP_H, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 3, paddingHorizontal: 4, borderRadius: 8, borderWidth: 1, borderColor: F.danger, backgroundColor: F.floor }}>
+      <View style={{ width: reworkW(g), height: SKIP_H, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 3, paddingHorizontal: 4, borderRadius: 8, borderWidth: 1, borderColor: F.danger, backgroundColor: F.floor }}>
         <Icon name="RotateCcw" size={10} color={F.danger} />
         <Text numberOfLines={1} style={{ fontSize: g.compact ? 9 : 10, lineHeight: TEXT_H, fontWeight: "800", color: F.danger }}>{text}</Text>
       </View>
@@ -579,18 +580,19 @@ function MergeMark({ g, top }: { g: Geometry; top: number }) {
 }
 
 // A hand-back: a loop on the lane's left from the mark that sent the item back up to the station it went back to
-// (`handBackLoop`). Each arm is 2 px thick and centered on its y, and stops at the box it reaches. Red for a failure,
-// amber for review findings.
+// (`handBackLoop`). Each arm is 2 px thick and centered on its y, and stops at the box it reaches. The chevron box comes
+// from `loopChevron` and stays inside the lane. Red for a failure, amber for review findings.
 function HandBack({ loop: l, tone = "danger" }: { loop: Loop; tone?: "warn" | "danger" }) {
   const color = toneColor(tone);
   const half = (l.bottom - l.top) / 2;
   const arm = { position: "absolute", left: 0, height: half + 1, borderLeftWidth: 2, borderColor: color } as const;
+  const chev = loopChevron(l);
   return (
     <View pointerEvents="none" style={{ position: "absolute", left: l.x, top: l.top - 1, width: Math.max(l.topEnd, l.bottomEnd) - l.x, height: l.bottom - l.top + 2 }}>
       <View style={{ ...arm, top: 0, width: l.topEnd - l.x, borderTopWidth: 2, borderTopLeftRadius: 4 }} />
       <View style={{ ...arm, bottom: 0, width: l.bottomEnd - l.x, borderBottomWidth: 2, borderBottomLeftRadius: 4 }} />
-      <View style={{ position: "absolute", left: -7, top: half + 1 - 6, width: 12, height: 12, borderRadius: 6, backgroundColor: F.floor, alignItems: "center", justifyContent: "center" }}>
-        <Icon name="ChevronUp" size={10} color={color} />
+      <View style={{ position: "absolute", left: chev.x - l.x, top: chev.y - (l.top - 1), width: chev.w, height: chev.h, borderRadius: chev.w / 2, backgroundColor: F.floor, alignItems: "center", justifyContent: "center" }}>
+        <Icon name="ChevronUp" size={chev.w} color={color} />
       </View>
     </View>
   );
