@@ -376,7 +376,11 @@ export function createApm(deps: ApmDeps) {
     };
     const send = async ({ fresh = false, list = false } = {}) => {
       if (signal.aborted) return;
-      const [inboxRead, runsRead] = await Promise.all([read(repo, "inbox", fresh), read(repo, "runs", fresh), list || !forYouPrs.has(repo) ? readPrs() : null]);
+      // The PR list first, the parts after it: a slow list read must not push parts older than a push that went out
+      // while it ran (an engine change in between).
+      if (list || !forYouPrs.has(repo)) await readPrs();
+      if (signal.aborted) return;
+      const [inboxRead, runsRead] = await Promise.all([read(repo, "inbox", fresh), read(repo, "runs", fresh)]);
       if (signal.aborted) return;
       let event: ForYouFeed;
       try {

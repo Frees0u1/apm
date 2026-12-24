@@ -158,6 +158,28 @@ test("for-you server: only the timer and a board change read the PR list again",
   assert.equal(pushed.length, count);
 });
 
+test("for-you server: a slow PR list read never pushes engine parts older than a push that went out while it ran", async () => {
+  const f = fakes();
+  const { apm, pushed, ctl } = await subscribe(f);
+  // The timer's PR list read is held.
+  let release: () => void = () => {};
+  const held = new Promise<void>((r) => { release = r; });
+  const prs = f.deps.prs;
+  f.deps.prs = async (repo) => { await held; return prs(repo); };
+  f.timers[0]();
+  await settle();
+  // An engine change while the list read is held pushes the new card.
+  f.state.decisions = [ask("d-3")];
+  apm.changed(REPO);
+  await settle();
+  assert.deepEqual(pushed.at(-1)!.forYou.needsYou.items.map((i) => i.key), ["d:d-3", "pr:10"]);
+  // The held read ends: the last push still has the card.
+  release();
+  await settle();
+  assert.deepEqual(pushed.at(-1)!.forYou.needsYou.items.map((i) => i.key), ["d:d-3", "pr:10"]);
+  ctl.abort();
+});
+
 test("for-you server: forgetRepo drops the kept PR list and the board-change listener", async () => {
   const f = fakes();
   const { apm, ctl } = await subscribe(f);
