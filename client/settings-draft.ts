@@ -3,7 +3,7 @@
 // Pure: no React here, so node tests it.
 import type { Settings } from "../shared/contracts.ts";
 
-export type DraftValues = {
+type DraftValues = {
   ghUser: string;
   ghPath: string;
   repos: string[];
@@ -12,7 +12,7 @@ export type DraftValues = {
   notify: boolean;
   sidebar: Settings["sidebar"];
 };
-export type DraftErrors = Partial<Record<"repos" | "ghUser" | "ghPath" | "other", string>>;
+type DraftErrors =Partial<Record<"repos" | "ghUser" | "ghPath" | "other", string>>;
 export type Draft = DraftValues & {
   // Bumped by each load: the text fields are uncontrolled, so a new key shows the loaded values.
   gen: number;

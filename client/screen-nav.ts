@@ -3,7 +3,7 @@
 // together, so one reducer holds them. Each action is one thing the user asked for. Pure: no React here, so node tests it.
 
 export type BoardView = "tasks" | "reviews" | "stats" | "apm" | "agents" | "docs";
-export type Panel = "settings" | "apm-config" | "notifications";
+type Panel ="settings" | "apm-config" | "notifications";
 
 export type NavState = {
   view: BoardView;

@@ -13,7 +13,7 @@ export type Overlays = {
   closing: { repo: string; issue: number } | null;
   alreadyRunning: AlreadyRunningTarget | null;
 };
-export type Overlay = keyof Overlays;
+type Overlay = keyof Overlays;
 
 export type OverlaysAction =
   | { type: "openMove"; key: string }
@@ -55,12 +55,12 @@ export function overlaysReducer(s: Overlays, a: OverlaysAction): Overlays {
 }
 
 // A card moves only inside its own repository's lane, so the drag and the hovered cell carry the repository.
-export type Drag = {
+type Drag = {
   drag: { key: string; repo: string; from: string | null; states: string[] } | null;
   hover: string | null; // `${repo}\0${state}`
 };
 
-export type DragAction =
+type DragAction =
   | { type: "dragStart"; drag: NonNullable<Drag["drag"]> }
   | { type: "hover"; cell: string; on: boolean }
   // The drag ended: dropped, cancelled, or a move began some other way.
