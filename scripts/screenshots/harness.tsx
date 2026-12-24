@@ -7,7 +7,7 @@ import { createRoot } from "react-dom/client";
 import { PluginRpcProvider } from "../../node_modules/@getpaseo/plugin/dist/client/rpc-context.js";
 import { ApmScreen } from "../../client/Screen.tsx";
 import { RichSidebar } from "../../client/Sidebar.tsx";
-import { ACTS, act, eventFor, fixtureFor } from "./fixtures.ts";
+import { ACTS, act, eventFor, fixtureFor, scenario } from "./fixtures.ts";
 
 const q = new URLSearchParams(location.search);
 const dark = q.get("theme") === "dark";
@@ -32,7 +32,9 @@ const invoke = async (method: string, input?: unknown) => {
   return done.result;
 };
 // A subscription pushes its fixture event once (the APM view's four feeds); the others stay quiet.
+// The scenario "feeds-down" refuses every subscription, so each view shows its error with Retry (docs/board.md, Loading).
 const subscribe = ((name: string, _input: unknown, h: { event(e: unknown): void }) => {
+  if (scenario === "feeds-down") throw new Error("the board server did not answer");
   const e = eventFor(name);
   let live = true;
   const push = (x: unknown) => live && h.event(x);

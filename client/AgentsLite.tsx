@@ -9,6 +9,7 @@ import { useAct } from "./act";
 import { useEngineStatus, useMe, useRunsFeed, useRuntimeFeed } from "./Apm";
 import { setLiteRetry } from "./agents-line";
 import { AgentsTitleRow } from "./AgentsTitleRow";
+import { mergeGates } from "./feed-gate";
 import { useUi } from "./kit";
 import { useUserRefresh } from "./refresh";
 import { runTitle } from "./run-ui";
@@ -42,7 +43,7 @@ export function AgentsLite(p: Props) {
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: compact ? space[3] : space[6], paddingTop: space[2], paddingBottom: space[7] }}
         refreshControl={compact ? <RefreshControl refreshing={pull.refreshing} onRefresh={pull.start} tintColor={c.foregroundMuted} /> : undefined}>
         <View style={{ width: "100%", maxWidth: contentWidth.panel, alignSelf: "center", gap: compact ? space[4] : space[5] }}>
-          <RunSlotsPanel data={live} status={status.data} me={me} more={more} filter={filter} onFilter={setFilter}
+          <RunSlotsPanel data={live} status={status.data} gate={mergeGates(feed.gate, status.gate)} me={me} more={more} filter={filter} onFilter={setFilter}
             attention={{ ...attention, onRetry: retry }} history={{ rows: historyRows, loading: historyLoading, error: more.error, onRetry: retry }}
             onOpen={setSheet} openAgent={p.openAgent} onSettings={p.onSettings ?? (() => {})} />
         </View>

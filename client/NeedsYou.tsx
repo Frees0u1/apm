@@ -8,6 +8,7 @@ import { useKept } from "./kept";
 import { Text, View } from "react-native";
 import { actorText, ago, decideRpc, discussDecision, holdMeta, holdTitle, inboxItems, permissionRespond, refText, type Inbox, type InboxItem } from "../shared/contracts";
 import { useAct, type Act } from "./act";
+import { FeedRetry } from "./FeedGate";
 import { forYouClear } from "./format";
 import { Group, Meta, Row, Title } from "./panel-kit";
 import { Btn, INPUT_FONT_COMPACT, InlineError, MONO, Skeleton, useUi } from "./kit";
@@ -47,7 +48,8 @@ const draftSeed = (d: { title?: string | null; type?: string | null; labels?: st
 const BODY_PREVIEW = 280;
 const labelList = (s: string) => s.split(",").map((l) => l.trim()).filter(Boolean);
 
-export type NeedsSource ={ repo: string; inbox: Inbox | null; error?: string | null };
+// `error` is why the inbox subscription failed or stalled before its first event; `retry` opens a new subscription.
+export type NeedsSource ={ repo: string; inbox: Inbox | null; error?: string | null; retry?: () => void };
 type NeedsCard = { src: NeedsSource; it: InboxItem };
 
 type Ask = Extract<InboxItem, { kind: "permission" }>["ask"];
@@ -559,7 +561,8 @@ export function NeedsYou(p: {
   const multi = p.sources.length > 1;
   const items: NeedsCard[] = p.sources.flatMap((src) => (src.inbox ? inboxItems(src.inbox) : []).map((it) => ({ src, it })));
   // A source that failed to read: its inbox says so, or its subscription failed before the first event.
-  const errors = p.sources.map((s) => ({ repo: s.repo, error: s.inbox?.error ?? (s.inbox ? null : s.error ?? null) })).filter((s) => s.error);
+  // Only a feed with no inbox yet gets Retry: an inbox that reports its own read error is the engine's answer.
+  const errors = p.sources.map((s) => ({ repo: s.repo, error: s.inbox?.error ?? (s.inbox ? null : s.error ?? null), retry: s.inbox ? undefined : s.retry })).filter((s) => s.error);
   const inboxLoaded = p.sources.every((s) => !!s.inbox);
   const clear = forYouClear({
     inboxLoaded,
@@ -611,7 +614,10 @@ export function NeedsYou(p: {
   return (
     <View style={{ gap: space[2] }}>
       <Title text="Needs you" count={items.length} />
-      {errors.map((s) => <InlineError key={s.repo} text={`Couldn't read what waits${multi ? ` in ${s.repo}` : ""}: ${s.error}`} />)}
+      {errors.map((s) => {
+        const text = `Couldn't read what waits${multi ? ` in ${s.repo}` : ""}: ${s.error}`;
+        return s.retry ? <FeedRetry key={s.repo} text={text} what={`what waits in ${s.repo}`} onRetry={s.retry} /> : <InlineError key={s.repo} text={text} />;
+      })}
       {items.length ? (
         <Group>
           {shown.map(row)}
