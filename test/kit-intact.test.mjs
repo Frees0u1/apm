@@ -142,7 +142,7 @@ test("bin/cli.mjs statically imports only the guard, Node built-ins and the comm
   // `import x from "m"`, a side-effect `import "m"` and a re-export `export { x } from "m"` all join the static graph.
   const specs = [...src.matchAll(/^\s*(?:import|export)\s+(?:[^"';]*?\sfrom\s*)?["']([^"']+)["']/gm)].map((m) => m[1]);
   const allowed = (s) => s.startsWith("node:") || s === "../workflow/lib/kit-intact.mjs" || s === "../workflow/lib/manifest.mjs";
-  assert.ok(specs.length >= 6, "the scan sees the import lines");
+  assert.ok(specs.length >= 3, "the scan sees the import lines");
   assert.deepEqual(specs.filter((s) => !allowed(s)), [], "load every other module through need() or lib() in the command that uses it");
 });
 

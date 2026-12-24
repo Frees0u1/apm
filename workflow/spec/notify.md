@@ -9,6 +9,7 @@ The kit sends every push notification through one function, `emitNotify` (`workf
 | `report.needs-you` | report, when the maintainer must act | report | high | true |
 | `report.status` | report, in all other cases | report | info | false |
 | `engine.stalled` | report, when the stall line is the only line, and for each plugin reload (Stopped engine) | engine | high | true |
+| `engine.host-overloaded` | engine, when it extends a host load pause that has held for 30 minutes, one time in 24 hours for each pause ([engine.md](engine.md), Host load guard) | engine | high | true |
 | `permission.waiting` | permission wait reaches `permissions.askTimeout` | permission | normal | true |
 | `permission.still-waiting` | permission wait reaches `permissions.askTimeoutFatal` | permission | high | true |
 | `supervisor.escalate` | autopilot supervisor escalates a stuck item | supervisor | high | true |
@@ -42,6 +43,7 @@ Each event in `NOTIFY_EVENTS` has a `template` function. The function takes the 
 |---|---|
 | `report.needs-you`, `report.status` | `summary` |
 | `engine.stalled` | `summary`, `needs` |
+| `engine.host-overloaded` | `repo`, `minutes`, `reason` |
 | `permission.waiting`, `permission.still-waiting` | `run`, `role`, `waitMin`, `subject` |
 | `supervisor.escalate` | `what`, `why`, `msg` |
 | `supervisor.reauth-needed` | none |

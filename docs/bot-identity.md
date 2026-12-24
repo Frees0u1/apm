@@ -39,6 +39,7 @@ In an agent session on an `identity: app` repository, `gh` and remote git comman
 - Without `APM_IDENTITY=app`, an unreadable config warns and runs as you.
 - Setting `APM_IDENTITY=human` explicitly runs as yourself.
 - Local git commands (`status`, `diff`, `commit`, `log`, `worktree`, …) and `gh --version`/`gh --help` (as the first argument) need no token and always work.
+- The wrappers keep the token of each checkout in a quick file in your cache directory (`apm/app/quick/`, readable only by you) for 10 minutes at most. While it is good, a `gh` or remote git call starts no extra Node process for the token. A change of `identity` reaches a running agent after 10 minutes at most.
 - Token minting reads only `identity` from the config, so unknown keys from a newer `apm-flow` cannot break it.
 - Wrappers work through renamed or symlinked checkouts and linked worktrees, and `apm-flow doctor` accepts any copy of `.../workflow/identity/bin`.
 
