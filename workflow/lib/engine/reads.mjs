@@ -5,6 +5,7 @@ import { readSession } from "../supervisor-session.mjs";
 import { quiesceCommand } from "../quiesce-cli.mjs";
 import { attentionRuns, formatAsks, formatDecision, formatEngineStatus, formatRun, queuedList } from "./cli.mjs";
 import * as decisions from "./decisions.mjs";
+import { heldFilings } from "./filings.mjs";
 import { isPinned, liveRunSet, newestFirst, pendingPermissions, slimRun } from "./panel.mjs";
 import { listRuns, readRun, RUN_STATES } from "./runs.mjs";
 import { listBindings } from "./implementers.mjs";
@@ -123,7 +124,7 @@ export function engineRead(sub, dir, { flag, option, positional }, usageLine) {
     return { out: range ? `${text}\n${formatRange(range)}` : text };
   }
   if (sub === "asks") {
-    const asks = pendingPermissions(listRuns(stateOf(dir)), readSession(dir), listBindings(stateOf(dir))).sort((a, b) => String(b.at ?? "").localeCompare(String(a.at ?? "")));
+    const asks = pendingPermissions(listRuns(stateOf(dir)), readSession(dir), listBindings(stateOf(dir)), heldFilings(stateOf(dir))).sort((a, b) => String(b.at ?? "").localeCompare(String(a.at ?? "")));
     return { out: flag("--json") ? json(asks) : formatAsks(asks) };
   }
   if (sub === "run") {

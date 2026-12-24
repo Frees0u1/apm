@@ -9,6 +9,7 @@ import { cancelRun, handOffIssues, handOffRun, pickHandoffTarget, pinnedHandoffs
 import { paseoBackend, withPaseo } from "./backends/paseo.mjs";
 import { answerSupervisorPermission } from "./supervisor-agent.mjs";
 import { answerPermission, formatPermissionAnswer, parseAnswersOption, parseDraftOption, resolvePermissionTarget } from "./permissions.mjs";
+import { readFiling } from "./filings.mjs";
 import { allDecisions, decisionTarget, describeDecision, openDecisions } from "./decisions.mjs";
 import { ACTIVE_STATES, readRun } from "./runs.mjs";
 
@@ -334,6 +335,16 @@ export async function runEngineActionCli({ sub, id, request, answer, dir, root, 
       }
     });
   }
+  // A held filing is answered by the engine alone: no agent, and its run may be gone.
+  if (sub === "permission" && readFiling(stateOf(dir), id, request)) {
+    try {
+      const res = await answerPermission(engineOf(), id, request, answer, { by, note: option("--note", null), draft: parseDraftOption(option("--draft", null)) });
+      return formatPermissionAnswer(res, `run ${id}`);
+    } catch (e) {
+      if (["NOT_PENDING", "INVALID_ANSWER", "INVALID_DRAFT", "FILING_FAILED"].includes(e.code)) fail(e.message);
+      throw e;
+    }
+  }
   const r = sub === "permission" ? resolvePermissionTarget(dir, id, request) : readRun(dir, id);
   if (!r) fail(`no run ${id}`);
   const wantsPaseo = r.backend?.kind === "paseo" && r.backend.agentId;
@@ -360,7 +371,7 @@ export async function runEngineActionCli({ sub, id, request, answer, dir, root, 
         return `run ${id} cancelled${next.note && next.note.includes("failed") ? ` (${next.note})` : ""}`;
       }
       if (!backend) fail(`run ${id} has no Paseo agent to answer`);
-      const res = await answerPermission(engine, id, request, answer, { by, backend, answers: parseAnswersOption(answer, option("--answers", "")), note: option("--note", null), draft: parseDraftOption(option("--draft", null)), shown: parseDraftOption(option("--shown", null), "--shown") });
+      const res = await answerPermission(engine, id, request, answer, { by, backend, answers: parseAnswersOption(answer, option("--answers", "")), note: option("--note", null), draft: parseDraftOption(option("--draft", null)) });
       return formatPermissionAnswer(res, `run ${id}`);
     } catch (e) {
       if (["NO_RUN", "ENDED", "NOT_PENDING", "NOT_WAITING", "NO_TARGET", "INVALID_ANSWER", "DRAFT_CHANGED", "NO_EDIT", "INVALID_DRAFT"].includes(e.code)) fail(e.message);

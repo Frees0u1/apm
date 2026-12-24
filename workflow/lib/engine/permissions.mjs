@@ -11,8 +11,9 @@ import { ignore } from "../../../shared/ignore.mjs";
 import { decide, isNativeQuestion, normalize, patternFor, reportQuestion } from "../broker.mjs";
 import { normalizeDenialShape, sanitizeDenialText } from "../denial-shape.mjs";
 import { expandsInWords, parseCommand, simples } from "../parse-cmd.mjs";
-import { draftFacts, draftNoEdit, kitRepo, readPackage, writeIntakeDraft } from "../request.mjs";
+import { draftFacts, draftOf, fileFlags, kitRepo, readPackage } from "../request.mjs";
 import { repoSlug } from "../state.mjs";
+import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -30,6 +31,7 @@ import { stateFromAgent } from "./backend.mjs";
 import { enqueue, permissionKey } from "./signals.mjs";
 import { brokerTarget } from "./broker-target.mjs";
 import { answerTarget, checkAnswer, endedError } from "./answer-target.mjs";
+import { answerFiling, heldResponse, holdFiling, readFiling, unreadableResponse } from "./filings.mjs";
 
 export { denialMessage, isQuestionAsk } from "./answer-target.mjs";
 
@@ -180,7 +182,7 @@ function extractQuestion(request) {
 // Also `file` (the draft file the line names) and `noEdit` (why the maintainer cannot edit it, or null).
 // The `request file` unit of a line, and whether a `cd`, `pushd` or `popd` comes before it: then `--file` names a file in
 // another directory than the one the engine reads.
-const NO_CWD_REASON = "the run has no working directory, so its draft cannot be edited";
+const NO_CWD_REASON = "the run has no working directory to read its draft from";
 function intakeLine(command) {
   const units = simples(parseCommand(command));
   const named = units.flatMap((s, i) => (s.words.includes("request") && s.words.includes("file") ? [i] : []));
@@ -197,55 +199,59 @@ function intakeDraft(q, provider, where = {}) {
   return intakeFacts(normalize(q, provider).command ?? "", where);
 }
 
-// `cwd`: the run's own working directory; `root`: the repository, a fallback to read from only, never to write in.
-function intakeFacts(command, { cwd = null, root = null }) {
-  const { words, moved, expansion } = intakeLine(command);
-  let kitRepoName = null;
+const kitRepoNameOrNull = () => {
   try {
-    kitRepoName = kitRepo(readPackage(PACKAGE_ROOT));
+    return kitRepo(readPackage(PACKAGE_ROOT));
   } catch (e) {
     ignore("the kit's repository is unknown: an --upstream draft shows no repository", e);
+    return null;
   }
+};
+const MOVED = "the command changes directory before it files, so its --file is not the file the engine can read";
+
+// `cwd`: the run's own working directory; `root`: the repository, a fallback to read from.
+function intakeFacts(command, { cwd = null, root = null }) {
+  const { words, moved, expansion } = intakeLine(command);
+  const kitRepoName = kitRepoNameOrNull();
   const repo = root ? repoSlug(root) : null;
-  const at = words.indexOf("--file");
-  const file = at >= 0 && at + 1 < words.length ? words[at + 1] : null;
-  if (moved) {
-    const error = "the command changes directory before it files, so its --file is not the file the engine can read";
-    return { repo: words.includes("--upstream") ? kitRepoName : repo, error, file, noEdit: error };
-  }
-  const read = cwd ?? root;
-  return { ...draftFacts(words, { cwd: read, repo, kitRepoName, expansion }), file, noEdit: cwd ? draftNoEdit(words, { cwd, expansion }) : NO_CWD_REASON };
+  if (moved) return { repo: words.includes("--upstream") ? kitRepoName : repo, error: MOVED };
+  return draftFacts(words, { cwd: cwd ?? root, repo, kitRepoName, expansion });
 }
 
-// How two draft facts are compared: the fields the card shows, in a fixed order.
-const canonDraft = (d) => JSON.stringify(["repo", "title", "type", "labels", "body", "error", "file", "noEdit"].map((k) => d?.[k] ?? null));
+// The repository a `request file` of this run files into: the kit's with --upstream, else the engine's own.
+function filingRepo(flags, root) {
+  if (flags.upstream) return kitRepoNameOrNull();
+  return root ? repoSlug(root) : null;
+}
 
-// The answer of a held filing: an edit is written into the draft file first, and the card must still show what the
-// file holds now. Throws DRAFT_CHANGED (the card is stale) or INVALID_ANSWER, before anything is sent to the agent.
-// `where`: { cwd, root } of the run. `shown`: the draft the maintainer saw (the board sends it); the ask's own copy
-// stands in for it (the CLI), but the ask's copy moves on after a refusal, so only `shown` pins what the maintainer read.
-// `refresh(facts)` stores the draft the file holds now on the ask.
-function applyIntakeAnswer(ask, answer, draft, shown, where, refresh) {
-  const intake = ask?.held === "intake-file";
-  if (draft != null && (!intake || answer !== "once")) {
-    throw Object.assign(new Error("an edited draft goes only with once, on a held filing"), { code: "INVALID_ANSWER" });
-  }
-  if (!intake || answer === "deny") return;
-  const command = String(ask.subject ?? "");
-  const fresh = intakeFacts(command, where);
-  if (canonDraft(fresh) !== canonDraft(shown ?? ask.draft)) {
-    refresh(fresh);
-    throw Object.assign(new Error("the draft changed since the card was drawn; review it again"), { code: "DRAFT_CHANGED" });
-  }
-  if (draft != null) {
-    // Without the run's own working directory the draft would be read from the repository checkout: never write there.
-    if (fresh.noEdit) throw Object.assign(new Error(fresh.noEdit), { code: "NO_EDIT" });
-    const line = intakeLine(command);
-    writeIntakeDraft(line.words, { cwd: where.cwd, expansion: line.expansion }, draft);
-    // The card shows the file as it is now, so a retry after a failed delivery is not taken for a change by the agent.
-    refresh(intakeFacts(command, where));
+// { draft } of a `request file` line read in the run's working directory, or { error } with the reason it cannot be.
+function readIntake({ words, moved, expansion }, cwd, repo) {
+  if (moved) return { error: MOVED };
+  if (!cwd) return { error: NO_CWD_REASON };
+  if (!repo) return { error: "the repository to file into is unknown" };
+  try {
+    return { draft: draftOf(words, { cwd, expansion }) };
+  } catch (e) {
+    return { error: String(e?.message || e) };
   }
 }
+
+// A `request file` the broker holds for the maintainer, on a worker run or a bound implementer: the engine keeps a copy of
+// the draft (filings.mjs), and answers the agent at once, so the run neither waits nor loses its verdict to a timeout.
+// A draft the engine cannot read is denied at once with the reason, and nothing is held. Returns the decision to send.
+function holdIntake(engine, r, q, d, now) {
+  const line = intakeLine(normalize(q, r.provider).command ?? "");
+  const flags = fileFlags(line.words);
+  const repo = filingRepo(flags, engine.config?.root ?? null);
+  const { draft, error } = readIntake(line, r.cwd, repo);
+  if (error) return { ...d, decision: "deny", rule: "filing-unreadable", filing: "unreadable", response: unreadableResponse(error) };
+  const st = engineState(engine);
+  const requestId = flags.requestId ?? readFiling(st, r.run, q.id)?.requestId ?? randomUUID();
+  holdFiling(st, { run: r.run, request: q.id, role: r.role, provider: r.provider ?? null, model: r.model ?? null, ref: r.ref ?? null, subject: d.subject, rule: d.rule, repo, upstream: flags.upstream, noEnv: flags.noEnv, requestId, since: flags.since ?? null, draft }, now);
+  enqueue(st, { key: permissionKey(r.run, q.id), kind: "permission", text: permissionSignalText(label(r), q, d), ref: r.ref ?? null }, now);
+  return { ...d, decision: "deny", rule: "filing-held", filing: "held", response: heldResponse };
+}
+const holdsFiling = (d) => d.decision === "pending" && d.held === "intake-file";
 
 // `where`: { cwd, root } of the run, to read the draft of a held `request file` (see intakeDraft).
 export function buildAskRecord(q, d, provider, now, existing = null, where = {}) {
@@ -284,7 +290,7 @@ export function parseAnswersOption(answer, raw) {
   }
 }
 
-// `--draft '<json>'` (the edited draft of a held filing) and `--shown '<json>'` (the draft the board showed), or null.
+// `--draft '<json>'` (the edited draft of a held filing), or null. The CLI still accepts `--shown` from the board and ignores it.
 export function parseDraftOption(raw, name = "--draft") {
   if (raw == null) return null;
   try {
@@ -295,6 +301,7 @@ export function parseDraftOption(raw, name = "--draft") {
 }
 
 export function formatPermissionAnswer(res, target) {
+  if (res.filing) return res.answer === "deny" ? `declined the filing ${res.request} of ${target}` : `filed #${res.number}${res.again ? " (it was already filed)" : ""} for request ${res.request} of ${target}`;
   if (res.answer === "answer") return `answered question ${res.request} of ${target}`;
   const grantRole = res.grant ? (res.grant.role ?? "supervisor") : null;
   return `${res.answer === "deny" ? "denied" : "allowed"} request ${res.request} of ${target}${res.grant ? `; grant ${res.grant.id} (${grantRole}: ${res.grant.pattern}) applies under every profile` : ""}`;
@@ -323,7 +330,7 @@ const decideOnce = (engine, r, request, ctx) => {
 
 const MAX_RUN_DENIALS = 20;
 const deniedSubject = (request, provider, d) => normalizeDenialShape(normalize(request, provider), d);
-const eventSubject = (request, provider, d) => (d.decision === "deny" ? deniedSubject(request, provider, d) : d.subject);
+const eventSubject = (request, provider, d) => (d.decision === "deny" && !d.filing ? deniedSubject(request, provider, d) : d.subject);
 const mergeDenial = (existing, shape, rule) => {
   const list = Array.isArray(existing) ? existing : [];
   const safeRule = sanitizeDenialText(String(rule ?? "unknown"), "unknown");
@@ -335,10 +342,12 @@ export function onPermission(engine, target, request, ctx = {}) {
   const now = engine.now ? engine.now() : Date.now();
   const r = runFor(engine.dir, target);
   if (!r) return { decision: "pending", rule: "no-run", subject: normalize(request, null).subject, response: null };
-  const d = decideFor(engine, r, request, ctx);
+  const decided = decideFor(engine, r, request, ctx);
+  // A held filing is answered at once; the run does not wait (see holdIntake).
+  const d = holdsFiling(decided) ? holdIntake(engine, r, request, decided, now) : decided;
   const subject = eventSubject(request, r.provider, d);
   engineState(engine).events.append({ kind: "permission", run: r.run, role: r.role, provider: r.provider ?? null, request: request.id ?? null, decision: d.decision, rule: d.rule, tier: d.tier ?? null, subject }, now);
-  if (d.decision === "deny") {
+  if (d.decision === "deny" && !d.filing) {
     updateRun(engineState(engine), r.run, (cur) => ({ denials: mergeDenial(cur.denials, subject, d.rule) }), now);
   }
   if (d.decision === "pending") {
@@ -522,7 +531,8 @@ async function brokerBindingRequests(engine, b, agent, backend) {
     staleApprovals: (q) => reportQuestion(r, q),
     decide: (q) => decideFor(engine, r, q, ctx),
     decideFirst: (q, at) => {
-      const d = decideFor(engine, r, q, ctx);
+      const decided = decideFor(engine, r, q, ctx);
+      const d = holdsFiling(decided) ? holdIntake(engine, r, q, decided, at) : decided;
       engineState(engine).events.append({ kind: "permission", run: r.run, issue: b.issue, role: r.role, provider: r.provider, request: q.id, decision: d.decision, rule: d.rule, tier: d.tier ?? null, subject: eventSubject(q, r.provider, d) }, at);
       return d;
     },
@@ -678,12 +688,15 @@ export function notePermission(engine, run, requestId, { by, note }) {
   return { run, request: requestId, note, issue };
 }
 
-// `shown`: the draft facts the board showed for a held filing; the answer is refused with DRAFT_CHANGED when the file no longer holds them.
-// `draft`: the maintainer's edit of a held filing ({ title, type, labels, body }); written into the run's draft file
-// before the allow goes out (see applyIntakeAnswer).
+// `draft`: the maintainer's edit of a held filing ({ title, type, labels, body }), put over the engine's copy of the draft.
+// A held filing (filings.mjs) is answered by the engine alone, whether or not its run is still live.
 export async function answerPermission(engine, run, requestId, answer, opts) {
   checkAnswer(answer, opts.resolutionBy);
   const st = engineState(engine);
+  const filing = readFiling(st, run, requestId);
+  if (filing && opts.resolutionBy === "supervisor") throw Object.assign(new Error("a filing waits for the maintainer; the supervisor cannot answer it"), { code: "INVALID_ANSWER" });
+  if (filing) return answerFiling(engine, filing, answer, { by: opts.by, note: opts.note ?? null, draft: opts.draft ?? null });
+  if (opts.draft != null) throw Object.assign(new Error("an edited draft goes only with once, on a held filing"), { code: "INVALID_ANSWER" });
   const r = readRun(st, run);
   if (r && !isTerminal(r) && r.permissions?.[requestId] === "pending") return answerTarget(engine, runAnswerTarget(engine, r, requestId), requestId, answer, opts);
   const b = findBindingForPermission(st, run, requestId);
@@ -698,9 +711,6 @@ export async function answerPermission(engine, run, requestId, answer, opts) {
 }
 
 const REPORT_TAIL = "Say so in your report instead of working around it.";
-// The held-filing step of an answer (applyIntakeAnswer), with the run's own working directory.
-const intakeOf = (engine, ask, cwd) => (answer, draft, shown, refresh) => applyIntakeAnswer(ask, answer, draft, shown, { cwd: cwd ?? null, root: engine.config?.root ?? null }, refresh);
-
 // The answerTarget() adapter of a live run: "always" writes a grant for the run's role before the send (alwaysAllow); an
 // answer to a user-wait-suspended run with no free role slot is queued; settling also ends the user-wait suspension.
 function runAnswerTarget(engine, r, requestId) {
@@ -720,7 +730,6 @@ function runAnswerTarget(engine, r, requestId) {
     event: { run: r.run },
     result: { run: r.run },
     denyTail: REPORT_TAIL,
-    intake: intakeOf(engine, ask, r.cwd),
     grant: (a, by) => alwaysAllow(engine, { run: r.run }, { id: requestId }, { by, pattern: a?.pattern ?? null }),
     queue: {
       due: () => mustQueue(engine, r, r.role),
@@ -744,7 +753,6 @@ function bindingAnswerTarget(engine, b, run, handle, requestId) {
     event: { run, issue: b.issue },
     result: { run, issue: b.issue },
     denyTail: REPORT_TAIL,
-    intake: intakeOf(engine, ask, b.worktree),
     grant: (a, by) => {
       if (!engine.store) throw new Error("no config store to write the grant to");
       const pattern = a?.pattern || patternFor({ id: requestId }, b.provider ?? b.agent?.provider ?? null);

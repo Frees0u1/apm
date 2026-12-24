@@ -26,6 +26,7 @@ import { recoveryProviderStatus } from "./recovery.mjs";
 import { activeByRole, holdsSlot, isActive, listRuns, ownsTarget } from "./runs.mjs";
 import { listBindings } from "./implementers.mjs";
 import { pendingAsks } from "./permissions.mjs";
+import { filingAsk, heldFilings } from "./filings.mjs";
 import { paseoProviderId } from "./models.mjs";
 import { pendingSignals } from "./signals.mjs";
 import { ciState, LOCAL_DAY_MS, readSnapshot } from "./snapshot.mjs";
@@ -188,7 +189,8 @@ function providers(config, dir, runs, pauses, now) {
 // Permission requests nobody answered yet: those of the active runs, the engine's supervisor
 // (supervisor-session.json permissions.asks), and bound unarchived implementer sessions without a live run (deduplicated by
 // (agentId, request) and (run, request)). The panel and `apm-flow engine asks` read the same list.
-export function pendingPermissions(runs, lock, bindings = []) {
+// The held filings (filings.mjs) are listed too, in the same shape, whether or not their run is still live.
+export function pendingPermissions(runs, lock, bindings = [], filings = []) {
   const asks = pendingAsks(runs.filter(isActive), bindings, { byRun: true });
   const noAsk = (at) => ({ subject: null, rule: null, pattern: null, at });
   const permissions = asks.filter((p) => p.r).map(({ r, request, ask }) => ({ run: r.run, request, role: r.role, provider: r.provider, model: r.model, ref: r.ref, cwd: r.cwd ?? null, agentId: r.backend?.agentId ?? null, ...(ask ?? noAsk(r.times?.updated ?? null)) }));
@@ -205,6 +207,7 @@ export function pendingPermissions(runs, lock, bindings = []) {
       ...(ask ?? noAsk(b.orphanLive?.at ?? null)),
     });
   }
+  for (const f of filings) permissions.push(filingAsk(f));
   return permissions;
 }
 
@@ -301,7 +304,7 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
   }));
 
   const bindings = listBindings(state);
-  const permissions = pendingPermissions(runs, lock, bindings);
+  const permissions = pendingPermissions(runs, lock, bindings, heldFilings(state));
 
   // A PR whose verifier job waits in the queue (a quota pause, no free slot) stays listed, with why it waits.
   const noVerdict = pendingReviewJobs({ config, gh: null, merges: readMerges(state) }, snap, runs, []).map((j) => {
@@ -562,7 +565,7 @@ function liveReads({ config, dir, state = filesState(dir), store = null, now = D
     }));
   });
   c.bindings = once(() => listBindings(st));
-  c.permissions = once(() => pendingPermissions(c.runs(), c.lock(), c.bindings()));
+  c.permissions = once(() => pendingPermissions(c.runs(), c.lock(), c.bindings(), heldFilings(st)));
   c.noVerdict = once(() => pendingReviewJobs({ config, gh: null, merges: readMerges(st) }, c.snap(), c.runs(), []).map((j) => {
     const pr = c.snap()?.prs?.find((p) => p.number === j.pr);
     const gate = reviewHold(st, j.pr, j.issue ?? null);
