@@ -177,7 +177,7 @@
       "count": 2
     },
     "no-nested-ternary": {
-      "count": 7
+      "count": 6
     }
   },
   "client/TaskBrief.tsx": {

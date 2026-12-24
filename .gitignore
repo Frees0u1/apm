@@ -1,4 +1,4 @@
-node_modules/
+node_modules
 .worktrees/
 /.github/apm/verifier-memory.md
 /.github/apm.yml

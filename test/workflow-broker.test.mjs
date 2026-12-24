@@ -7,6 +7,7 @@ import test from "node:test";
 import { invariant } from "../workflow/lib/rules.mjs";
 import { parseCommand } from "../workflow/lib/parse-cmd.mjs";
 import { apmFlowCommand, classify, decide, expandLoop, normalize, patternFor, tooSpecific } from "../workflow/lib/broker.mjs";
+import { treeLink } from "../workflow/lib/broker-local.mjs";
 import { grantsCheck } from "../workflow/lib/doctor.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { alwaysAllow, onPermission } from "../workflow/lib/engine/permissions.mjs";
@@ -76,6 +77,10 @@ test("broker: apm-flow commands follow the command manifest", () => {
   assert.equal(ask("verifier", bash("apm-flow status --json")).decision, "approve");
   assert.equal(ask("supervisor", bash("apm-flow profile use frugal")).decision, "deny");
   assert.equal(ask("verifier", bash("apm-flow frobnicate")).decision, "pending");
+  // `notify log` is a read for the implementer; `notify emit` stays the maintainer's, and other roles may not read it.
+  assert.deepEqual([ask("implementer", bash("node bin/apm-flow.mjs notify log --json")).decision, ask("implementer", bash("node bin/apm-flow.mjs notify log --json")).rule], ["approve", "manifest:notify log"]);
+  assert.deepEqual([ask("implementer", bash("apm-flow notify emit pr.ready")).decision, ask("implementer", bash("apm-flow notify emit pr.ready")).rule], ["deny", "manifest:notify emit"]);
+  assert.deepEqual([ask("verifier", bash("node bin/apm-flow.mjs notify log --json")).decision, ask("verifier", bash("node bin/apm-flow.mjs notify log --json")).rule], ["deny", "manifest:notify log"]);
 });
 
 test("broker: a grant approves what it covers, for its role (or *) and provider; grants come first", () => {
@@ -1671,8 +1676,9 @@ test("broker: nested and sequential for-loops, tree-files, single-quoted text an
     "for a in x; do for b in y; do cp .apm/tmp/f ../$a$b; done; done", "for a in x; do for b in y; do cp .apm/tmp/f .git/$a$b; done; done",
     `for a in "'"; do echo $a; cp .apm/tmp/f /tmp/x; echo $a; done`, "for IFS in a; do for b in xa..; do rm -rf $b; done; done"]) assert.notEqual(decision(cmd).decision, "approve", cmd);
   // tree-files: a copy from a readable directory into the worktree, for the implementer only.
+  // (`ln -s` is the rule tree-link, which needs ctx.realpath: see the own-process and tree-link test below.)
   for (const cmd of ["cp /h/.claude/skills/x/SKILL.md docs/x.md", "cp ~/.claude/skills/x/SKILL.md docs/x.md", "cp -fp /h/.claude/skills/x/SKILL.md docs/x.md",
-    "mv docs/a.md docs/b.md", "touch docs/a.md", "mkdir -p docs/new", "ln -s docs/a.md docs/b.md"]) assert.equal(decision(cmd).decision, "approve", cmd);
+    "mv docs/a.md docs/b.md", "touch docs/a.md", "mkdir -p docs/new"]) assert.equal(decision(cmd).decision, "approve", cmd);
   assert.equal(decision("cp ~/.claude/skills/x/SKILL.md docs/x.md").rule, "rule:tree-files");
   for (const cmd of [`cp ${key} docs/x`, "cp /etc/hosts docs/x", "cp ~/.claude/skills/x/SKILL.md /tmp/x", "cp ~/.claude/skills/x/SKILL.md ../x", "cp -t /r docs/x", "cp ~/.claude/skills/x/SKILL.md .git/hooks/x",
     "cp ~/.claude/skills/x/SKILL.md $HOME/x", "ln -s ~/.claude/skills/x/SKILL.md /tmp/x", "ln -s /r docs/primary", "ln -s ~/.claude/skills/x docs/skill", "mv /r/README.md docs/x", "rm -rf .git", "touch .git/x", "mkdir -p .git/x",
@@ -1690,6 +1696,88 @@ test("broker: nested and sequential for-loops, tree-files, single-quoted text an
     "rm -rf .[g]it", "sed -i '' s/x/y/ .gi*", "cd .git && rm -rf hooks", "cd .git; echo x > hooks/pre-commit", "cd .GIT && rm -rf hooks", "cd .gi? && rm -rf hooks", "pushd .git && rm -rf hooks"]) assert.notEqual(decision(cmd).decision, "approve", cmd);
   assert.equal(decision("cat .git/HEAD").decision, "approve");
   assert.equal(decision("sed -i '' s/x/y/ .gitignore").rule, "rule:local-command");
+});
+
+test("broker: own-process pkill and tree-link ln -s for the implementer (#1716)", () => {
+  // A real directory tree: the symlink checks read the disk (ctx.realpath, ctx.lexists, ctx.isDir).
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "apm-link-")));
+  try {
+    const wt = path.join(tmp, "agent-issue-1350");
+    const outside = path.join(tmp, "outside");
+    for (const d of ["node_modules", ".apm/tmp/base", ".apm/tmp/a", ".git/hooks", "docs", "a/b"]) fs.mkdirSync(path.join(wt, d), { recursive: true });
+    fs.mkdirSync(outside);
+    fs.symlinkSync(outside, path.join(wt, "out"));
+    fs.writeFileSync(path.join(wt, "docs", "f.md"), "");
+    const orNull = (f) => (p) => { try { return f(p); } catch { return null; } };
+    const c = {
+      worktree: wt, repo: wt, home: "/h", defaultBranch: "main",
+      realpath: orNull(fs.realpathSync), lexists: (p) => orNull(fs.lstatSync)(p) !== null, isDir: (p) => orNull(fs.statSync)(p)?.isDirectory() ?? false,
+    };
+    const decision = (cmd, role = "implementer") => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request: bash(cmd), ctx: { ...c, unattended: false } });
+    // AC-1, AC-2: the two example lines that waited for the maintainer.
+    const own = 'pkill -f "agent-issue-1350/.apm/tmp/test-"';
+    const nm = "ln -s ../../../node_modules .apm/tmp/base/node_modules";
+    assert.deepEqual([decision(own).decision, decision(own).rule], ["approve", "rule:own-process"]);
+    assert.deepEqual([decision(nm).decision, decision(nm).rule], ["approve", "rule:tree-link"]);
+    for (const cmd of [`pkill -9 -f '${wt}/.apm/tmp/srv.mjs'`, "pkill -TERM -f agent-issue-1350/.apm/tmp/x", 'pkill -f "agent-issue-1350/.apm/tmp/x" 2>/dev/null']) {
+      assert.equal(decision(cmd).rule, "rule:own-process", cmd);
+    }
+    // A dangling link to a path inside, a link at the top, after a cd, with -f/-n/-v, and an absolute target inside.
+    for (const cmd of ["ln -s docs/a.md docs/b.md", "ln -sfn node_modules nm", "cd docs && ln -s ../node_modules nm", "ln -s -v ../node_modules docs/nm", `ln -s ${wt}/node_modules .apm/tmp/a/nm`,
+      // a parent the same line creates first (judged before the mkdir runs), with no `..` after the missing name
+      "mkdir -p .apm/tmp/new/deep && ln -s nm.txt .apm/tmp/new/deep/nm"]) {
+      assert.equal(decision(cmd).decision, "approve", cmd);
+      assert.match(decision(cmd).rule, /(?:^| \+ )rule:tree-link$/, cmd);
+    }
+    // AC-3: any other pkill or killall is denied with the hint, never asked.
+    for (const cmd of ["pkill -f node", 'pkill -f "agent-issue-9999/.apm/tmp/x"', 'pkill -f "a|agent-issue-1350/.apm/tmp/"', 'pkill -f "agent-issue-1350/src"',
+      'pkill -u me -f "agent-issue-1350/.apm/tmp/x"', "killall node", 'pkill -f "agent-issue-1350/.apm/tmp/(x|y)"', 'pkill -f "agent-issue-1350/.apm/tmp/x+"', 'pkill -f "^agent-issue-1350/.apm/tmp/x"', "pkill node",
+      'pkill -f "agent-issue-1350/.apm/tmp/x" "agent-issue-1350/.apm/tmp/y"', "pkill -f -f agent-issue-1350/.apm/tmp/x", "pkill -f agent-issue-1350/.apm/tmp/$X",
+      "timeout 5 pkill -f node", 'pkill -f "agent-issue-1350/.apm/tmp/x" > .apm/tmp/log',
+      // a word after the pattern is one more pattern for BSD pkill (`-9` matches any command line with `-9`), and the signal comes first
+      "pkill -f agent-issue-1350/.apm/tmp/x -9", "pkill -f agent-issue-1350/.apm/tmp/x -TERM", "pkill -f -9 agent-issue-1350/.apm/tmp/x", "pkill -9 -TERM -f agent-issue-1350/.apm/tmp/x"]) {
+      const r = decision(cmd);
+      assert.deepEqual([r.decision, r.rule], ["deny", "rule:pkill outside"], cmd);
+      assert.match(r.response.message, /Only `pkill -f/, cmd);
+    }
+    // AC-4: an ln -s that leaves the worktree or touches .git is denied with the hint, never asked.
+    for (const cmd of ["ln -s /etc/hosts .apm/tmp/x", "ln -s ../../../.. .apm/tmp/a/x", "ln -s ~/.claude/skills/x docs/skill", "ln -s .git/info docs/i", "ln -s ../.git/info docs/i", "ln -s docs/a.md .git/x",
+      // through a worktree symlink to a directory outside, and a link placed through it
+      "ln -s ../out/x docs/y", "ln -s ../node_modules out/nm", "ln -s ../node_modules out/new/nm",
+      // a `..` after that symlink goes to the parent of its target, outside: in the target (absolute or relative) and in the link
+      "ln -s ../out/../x docs/z", "ln -s node_modules out/../docs/l",
+      // after a cd: from the cwd the target is inside, from the link's directory it is not
+      "cd a/b && ln -s ../../x ../../l",
+      // an existing directory as the link (ln would put the link inside it), another option, a third word
+      "ln -s ../../../node_modules .apm/tmp/base", "ln -s -t docs node_modules", "ln --symbolic node_modules nm", "ln -s node_modules nm extra", "ln -s $HOME nm",
+      // an option after the operands is a third operand (a directory) for BSD ln; a GNU abbreviation of --symbolic
+      "ln -s ../../x a/b/l -v", "ln node_modules nm -s", "ln --sym node_modules nm", "ln --sy /etc/hosts nm",
+      // a `..` after a name that is no existing directory now: an earlier part of the line may make it a symlink first
+      "ln -s .. docs/up && ln -s up/.. docs/z", "ln -s x docs/up/../l", "mkdir -p .apm/tmp/new/deep && ln -s ../../../../node_modules .apm/tmp/new/deep/nm", "ln -s f.md/../x docs/l"]) {
+      const r = decision(cmd);
+      assert.deepEqual([r.decision, r.rule], ["deny", "rule:ln outside"], cmd);
+      assert.match(r.response.message, /symbolic link is allowed only/, cmd);
+    }
+    // The same for an absolute target, checked on the matcher itself: Tier 0 may deny the absolute line first, by its temporary path.
+    assert.equal(treeLink({}, ["ln", "-s", `${wt}/node_modules`, "docs/z"], c), true);
+    assert.equal(treeLink({}, ["ln", "-s", `${wt}/out/../x`, "docs/z"], c), false);
+    // A link to `.git/hooks` is denied earlier still, at Tier 0.
+    assert.deepEqual([decision("ln -s .git/hooks docs/h").decision, decision("ln -s .git/hooks docs/h").tier], ["deny", 0]);
+    // Without a disk check nothing passes.
+    assert.equal(decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), request: bash(nm), ctx: { ...c, realpath: undefined } }).rule, "rule:ln outside");
+    // AC-5: a hard link stays a local command; no other role gets the new rules.
+    assert.equal(decision("ln docs/a.md docs/c.md").rule, "rule:local-command");
+    for (const role of ["setup", "verifier", "reviewer", "planner"]) {
+      for (const cmd of [own, nm, "pkill -f node", "ln -s /etc/hosts .apm/tmp/x"]) {
+        assert.doesNotMatch(decision(cmd, role).rule, /own-process|tree-link|pkill outside|ln outside/, `${role}: ${cmd}`);
+      }
+    }
+    // The cwd hole: for the setup agent the line passed as a local command on the base, also with a GNU abbreviation.
+    assert.notEqual(decision("cd a/b && ln -s ../../x ../../l", "setup").decision, "approve");
+    assert.notEqual(decision("cd a/b && ln --sym ../../x ../../l", "setup").decision, "approve");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 test("broker: xargs sh -c over worktree paths with an all-read script is a local command for a writer; [ and test are reads (#509)", () => {
