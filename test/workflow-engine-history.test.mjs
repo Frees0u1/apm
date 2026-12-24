@@ -505,6 +505,22 @@ test("lineBrief: queue and merge failure steps come by issue or PR; a pass waits
   assert.throws(() => lineBrief(s, { issue: 0 }), (e) => e.usage === true);
 });
 
+// The engine writes a second `approval` for the same GitHub review after a head sync.
+test("lineBrief: two approval events of one review are one entry; other ids, and none, stay one each", () => {
+  const s = memoryState();
+  walk(s, finish("va", "verifier", 12, 70, 0, { status: "pass" }));
+  const approval = (id, minute, extra = {}) => s.events.append({ kind: "approval", pr: 70, issue: 12, decision: "approved", role: "human", by: "Frees0u1", head: "c".repeat(40), ...(id ? { id } : {}), ...extra }, min(minute));
+  approval("review:9", 20);
+  approval("review:9", 25);
+  approval("review:10", 30);
+  approval(null, 31);
+  approval(null, 32);
+  s.events.append({ kind: "approval", pr: 71, issue: 12, decision: "approved", role: "human", by: "Frees0u1", id: "review:9" }, min(33));
+  const approvals = lineBrief(s, { issue: 12 }).entries.filter((e) => e.kind === "approval");
+  assert.equal(approvals.length, 5, "review:9 once on PR 70, review:10, two with no id, review:9 on PR 71");
+  assert.deepEqual(approvals.map((e) => e.at), [min(20), min(30), min(31), min(32), min(33)].map((t) => new Date(t).toISOString()));
+});
+
 // Why each step happened. PR 30 conflicts with the default branch twice on one head, because the default branch moved
 // between the two checks, so the engine accepted two sync-main hand-backs.
 test("lineBrief: two sync-main conflicts on one PR head are one rework entry with its reason and count; engine steps name the engine", () => {
