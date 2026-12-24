@@ -5,8 +5,8 @@
 import type { FeedGateState } from "../shared/cards.ts";
 import type { SubscriptionStatus } from "./feed-watch.ts";
 
-export type FeedWatchView = { status: SubscriptionStatus; error: Error | null; stalled: boolean };
-export type FeedGateResult = Omit<FeedGateState, "retry">;
+type FeedWatchView = { status: SubscriptionStatus; error: Error | null; stalled: boolean };
+type FeedGateResult = Omit<FeedGateState, "retry">;
 
 // What a stalled feed says: the view is still waiting, and Retry opens a new subscription.
 export const STALLED_TEXT = "No answer yet";

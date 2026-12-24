@@ -39,7 +39,7 @@ export const useRunsFeed = (repo: string) => useFeed<{ runs: RunRow[]; runsMore:
 export const useRuntimeFeed = (repo: string) => useFeed<{ entries: RuntimeEntry[]; error: string | null }>(runtimeFeed as never, repo);
 export const useEngineStatus = (repo: string) => useFeed<EngineStatus>(engineStatus as never, repo);
 // The shell's part: the status (Supervisor outbox) and the inbox (For you badge).
-export type ShellEngine = Pick<RepoEngineSnapshot, "status" | "inbox" | "inboxError"> & { gates: { status: FeedGateState; inbox: FeedGateState } };
+type ShellEngine =Pick<RepoEngineSnapshot, "status" | "inbox" | "inboxError"> & { gates: { status: FeedGateState; inbox: FeedGateState } };
 export function useShellEngine(repo: string): ShellEngine {
   const status = useEngineStatus(repo);
   const box = useFeed<Inbox>(inbox as never, repo);
@@ -52,7 +52,7 @@ export function useShellEngine(repo: string): ShellEngine {
   };
 }
 // The part that For you, Tasks and Agents open: the live runs, the queued jobs and the runtime holds.
-export type TabEngine = Pick<RepoEngineSnapshot, "runs" | "queued" | "runtime" | "runtimeError"> & { gates: { runs: FeedGateState; runtime: FeedGateState } };
+type TabEngine =Pick<RepoEngineSnapshot, "runs" | "queued" | "runtime" | "runtimeError"> & { gates: { runs: FeedGateState; runtime: FeedGateState } };
 export function useTabEngine(repo: string): TabEngine {
   const runs = useFeed<{ runs: RunRow[]; queued?: QueuedJob[]; error: string | null }>(runsFeed as never, repo);
   const runtime = useFeed<{ entries: RuntimeEntry[]; error: string | null }>(runtimeFeed as never, repo);
