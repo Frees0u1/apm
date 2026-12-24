@@ -22,7 +22,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { hasManualLabel, issueFromBranch } from "../protocol.mjs";
 import { WORKTREE_SETTINGS } from "../providers/index.mjs";
-import { extractReport, FENCE, reportText } from "../report.mjs";
+import { extractReport, FENCE, reportSchema, reportText } from "../report.mjs";
 import { commentBody } from "./comment-body.mjs";
 import { assertPublicText } from "../../../server/github-privacy.mjs";
 import { extractPlan, PLAN_FENCE, planOptions } from "../plan.mjs";
@@ -56,13 +56,15 @@ export const DEFAULT_VERIFIER_TIMEOUT_MINUTES = 20;
 // A planner's `planned` report whose plan is missing or invalid is asked again with the plan's problems: its whole
 // report (the plan, then the block) is what has to come back.
 // A report block that was there but rejected (a summary too long, a missing field) is named, so the agent fixes it
-// instead of sending the same block again.
+// instead of sending the same block again. The missing or rejected block's re-ask carries the full JSON Schema: a
+// continued turn's instructions only point to it (launcher.mjs reportContract).
+const schemaText = () => `\n\nThe block follows this JSON Schema:\n\n\`\`\`json\n${JSON.stringify(reportSchema())}\n\`\`\``;
 export const reask = (run, planProblem = null, rejected = null, role = null) =>
   planProblem
     ? `Your plan was not accepted: ${planProblem}. Respond again with your whole report: the plan with its corrected \`\`\`${PLAN_FENCE} block, then the \`\`\`${FENCE} block, nothing after it. If it is too long for a message, write it to ${outboxRel(run)} in your worktree and still end with the block.`
     : role === "verifier"
-      ? `Your run ended without a valid apm-report block${rejected ? ` (yours was rejected: ${rejected})` : ""}. Respond again with only your final report directly in your message: one \`\`\`${FENCE} fenced JSON block as the report contract in your instructions describes, nothing else. Do not write any report file.`
-      : `Your run ended without a valid apm-report block${rejected ? ` (yours was rejected: ${rejected})` : ""}. Respond again with only your final report: one \`\`\`${FENCE} fenced JSON block as the report contract in your instructions describes, nothing else. If the details are too long for a message, write the whole report to ${outboxRel(run)} in your worktree and still end with the block.`;
+      ? `Your run ended without a valid apm-report block${rejected ? ` (yours was rejected: ${rejected})` : ""}. Respond again with only your final report directly in your message: one \`\`\`${FENCE} fenced JSON block as the report contract in your instructions describes, nothing else. Do not write any report file.${schemaText()}`
+      : `Your run ended without a valid apm-report block${rejected ? ` (yours was rejected: ${rejected})` : ""}. Respond again with only your final report: one \`\`\`${FENCE} fenced JSON block as the report contract in your instructions describes, nothing else. If the details are too long for a message, write the whole report to ${outboxRel(run)} in your worktree and still end with the block.${schemaText()}`;
 
 // An implementer's `design-review` report on a PR that is no longer a draft: the design is accepted already, so the
 // handover is refused and asked again (null when it stands). Any gh failure lets the report stand.

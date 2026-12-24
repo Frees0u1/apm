@@ -243,7 +243,9 @@ export function maintainerDecisions(all, job, maintainers) {
 
 // The report contract: the schema in the prompt for every provider, the run id and the
 // outbox. The engine reads the last apm-report block of the final message, then the outbox file, and re-asks when
-// neither holds a valid report.
+// neither holds a valid report (the re-ask carries the schema again).
+// A continued turn in a live session (`job.continued`) got the schema in the session's first prompt, so one pointer
+// line replaces the schema; the envelope line (run id, statuses) and the outbox rule stay.
 export function reportContract(job, run, stablePrefix = false) {
   if (!ROUTES[job.role]) throw new Error(`the engine has no report envelope for the ${job.role} role`);
   const intro = [
@@ -256,14 +258,9 @@ export function reportContract(job, run, stablePrefix = false) {
     `Your final message ends with exactly one \`\`\`apm-report fenced JSON block, nothing after it (workflow/spec/report.md). Set "run": "${run}", "role": "${job.role}", "issue": ${job.issue ?? "null"}, "pr": ${job.pr ?? "null"}; status is one of ${Object.keys(ROUTES[job.role]).join(", ")}. Text above the block is the details for the GitHub trail.`,
     ...(OPTION_ROLES.includes(job.role) ? ["For a maintainer decision, end with a needs-user report containing the question and any options. Do not also open a native question widget. The engine delivers the answer in a later turn."] : []),
   ];
-  const schema = [
-    "The block follows this JSON Schema:",
-    "",
-    "```json",
-    JSON.stringify(reportSchema()),
-    "```",
-    "",
-  ];
+  const schema = job.continued
+    ? ["The block follows the JSON Schema of this session's first prompt (workflow/spec/report.schema.json, described in workflow/spec/report.md).", ""]
+    : ["The block follows this JSON Schema:", "", "```json", JSON.stringify(reportSchema()), "```", ""];
   const outbox = [
     job.role === "verifier"
       ? "Return the complete report (details above the block, then the block) directly in your final message. Do not write any report file."

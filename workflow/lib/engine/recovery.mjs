@@ -548,7 +548,8 @@ async function intentReady({ engine, run, hold, giveUp, now }, backend, agent, i
 // Sends the resume message; a quota rejection suspends the run again, any other send error propagates.
 async function sendResume({ engine, run, hold, now, out }, backend, { decision, continuation, intent }) {
   try {
-    const rebuilt = continuation ? await engine.launcher.build(continuation.job, decision, run) : null;
+    // The live session got the report schema in its first prompt: the continued turn carries the short contract.
+    const rebuilt = continuation ? await engine.launcher.build({ ...continuation.job, continued: true }, decision, run) : null;
     if (rebuilt) recordVersion(engine, run, rebuilt, now);
     const message = continuation
       ? `Continue in this issue's existing workspace. This is a new APM run. Check Git and GitHub before repeating completed actions.\n\n${rebuilt.prompt}`
@@ -726,7 +727,8 @@ export async function dispatchContinuation(engine, run, backend, { skillsDrift =
   } else if (run.providerSessionKey && agent.sessionKey && agent.sessionKey !== run.providerSessionKey) {
     return run;
   }
-  const built = await engine.launcher.build(session.job, decision, run);
+  // The live session got the report schema in its first prompt: the continued turn carries the short contract.
+  const built = await engine.launcher.build({ ...session.job, continued: true }, decision, run);
   run = recordVersion(engine, run, built, now);
   try {
     await deliverMessage(backend, run.backend, `Continue in this issue's existing workspace. This is a new APM run. Check Git and GitHub before repeating completed actions.\n\n${built.prompt}`, session.messageId, retry);

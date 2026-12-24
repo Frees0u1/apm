@@ -204,6 +204,32 @@ test("stable-prefix layout moves the same instructions and report data behind a 
   assert.match(treatment, /Set "run": "abcabcabcabc", "role": "implementer", "issue": 12, "pr": 30/);
 });
 
+test("a continued turn's prompt has the short report contract in both layouts; a first turn and build() keep the schema", () => {
+  const schema = JSON.stringify(reportSchema());
+  const job = { role: "implementer", issue: 12, pr: 30, provider: "claude", phase: "revise" };
+  for (const stablePromptPrefix of [false, true]) {
+    const first = rolePrompt({ ...job, stablePromptPrefix }, "run-c1", config);
+    const continued = rolePrompt({ ...job, stablePromptPrefix, continued: true }, "run-c1", config);
+    assert.ok(first.includes(schema), "a first turn carries the full schema");
+    assert.ok(!continued.includes(schema), "a continued turn has no schema block");
+    assert.match(continued, /Set "run": "run-c1", "role": "implementer", "issue": 12, "pr": 30; status is one of awaiting-approval/);
+    assert.match(continued, /\.apm\/outbox\/run-c1\/report\.md/);
+    assert.match(continued, /workflow\/spec\/report\.schema\.json/);
+    assert.ok(first.length - continued.length > 5000, "the schema text is gone");
+  }
+  // build() without the flag (a first turn, a new or replacement session, a retried create) keeps the schema; the
+  // Codex outputSchema is the same with or without the flag.
+  const l = createLauncher(config, "/state", { backend: "paseo", branchExists: () => false, snapshot: () => snap(), checkout: () => "/tmp/c" });
+  const decision = { provider: "claude", paseo: { provider: "claude" }, job: { phase: "revise" } };
+  const fresh = l.build(job, decision, { run: "run-c2" });
+  const cont = l.build({ ...job, continued: true }, decision, { run: "run-c2" });
+  assert.ok(fresh.prompt.includes(schema));
+  assert.ok(!cont.prompt.includes(schema));
+  assert.deepEqual(cont.outputSchema, fresh.outputSchema);
+  assert.deepEqual(codexOutputSchema({ ...job, continued: true }, "run-c2"), codexOutputSchema(job, "run-c2"));
+  assert.deepEqual(cont.experimentVersion, fresh.experimentVersion, "the experiment hashes use the first-turn prompt");
+});
+
 test("the prompt hashes ignore task content and differ between the arms (AC-2)", () => {
   const base = promptHashes(config);
   assert.match(base.template, /^[0-9a-f]{16}$/);

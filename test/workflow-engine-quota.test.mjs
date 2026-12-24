@@ -14,6 +14,8 @@ import * as implementers from "../workflow/lib/engine/implementers.mjs";
 import { readStalls, recordStall } from "../workflow/lib/engine/stalls.mjs";
 import { readQueue, tick } from "../workflow/lib/engine/tick.mjs";
 import { enqueueJobs } from "../workflow/lib/engine/queue.mjs";
+import { reportSchema } from "../workflow/lib/report.mjs";
+import { rolePrompt } from "../workflow/lib/engine/launcher.mjs";
 import { attachStore, bare, issue, report, setup, stalledDecisions } from "./engine-tick-helper.mjs";
 
 test("quota: muse CLI windows pause over the threshold and clear once the window drops or resets", () => {
@@ -488,7 +490,8 @@ test("a quota rejection while sending a reused continuation suspends and auto-re
   const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])], prs: [bare(55, 12)] });
   engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {} } };
   const build = engine.launcher.build;
-  engine.launcher.build = (...args) => ({ ...build(...args), worktreeKey: "issue-12" });
+  // The real prompt of the job the engine builds, so the test sees which builds carry the report schema.
+  engine.launcher.build = (...args) => ({ ...build(...args), prompt: rolePrompt(args[0], args[2].run, engine.config), worktreeKey: "issue-12" });
   enqueueJobs(dir, [{ role: "implementer", issue: 12, phase: "implement" }], engine.now());
   const first = (await tick(engine)).started[0].run;
   const originalAgent = runs.readRun(dir, first).backend.agentId;
@@ -496,8 +499,10 @@ test("a quota rejection while sending a reused continuation suspends and auto-re
   await tick(engine);
   enqueueJobs(dir, [{ role: "implementer", issue: 12, pr: 55, phase: "revise" }], engine.now());
   const send = mem.send;
+  const refused = [];
   mem.send = (...args) => {
     if (args[1].includes("Continue in this issue's existing workspace")) {
+      refused.push(args[1]);
       throw new Error("⚠ Individual quota reached. Please upgrade your subscription to increase your limits.");
     }
     return send(...args);
@@ -510,6 +515,19 @@ test("a quota rejection while sending a reused continuation suspends and auto-re
   assert.deepEqual((await tick(engine)).resumed, [{ run: resumed.run, to: "running" }]);
   assert.equal(runs.readRun(dir, resumed.run).backend.agentId, originalAgent);
   assert.equal(mem.agents.size, 1);
+  // The session's first prompt carries the full schema; the continued turn (dispatchContinuation) and its quota resume
+  // (sendResume) carry only the envelope line, the outbox rule and a pointer to the spec.
+  const schema = JSON.stringify(reportSchema());
+  assert.ok(mem.agents.get(originalAgent).spec.prompt.includes(schema));
+  const resumeText = mem.sent.filter((s) => s.text?.includes("Continue in this issue's existing workspace")).map((s) => s.text);
+  assert.equal(refused.length, 1);
+  assert.equal(resumeText.length, 1);
+  for (const text of [...refused, ...resumeText]) {
+    assert.ok(!text.includes(schema), "no full schema on a continued turn");
+    assert.match(text, new RegExp(`Set "run": "${resumed.run}", "role": "implementer", "issue": 12, "pr": 55; status is one of awaiting-approval`));
+    assert.ok(text.includes(`.apm/outbox/${resumed.run}/report.md`));
+    assert.match(text, /workflow\/spec\/report\.schema\.json/);
+  }
 });
 
 test("a quota rejection while re-asking for a report suspends the existing run", async (t) => {
