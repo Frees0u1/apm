@@ -318,9 +318,9 @@ Work
   engine handoff --issue <n> | --from <provider> [--to <provider>] [--yes] [--json] [--by <login>]
                                             list the issues pinned to a provider that cannot take work and why; with
                                             --yes, re-pin them to another provider of the profile
-  engine permission <run> <request> deny|once|always [--by <login>]
+  engine permission <run|supervisor> <request> deny|once|always|answer [--note <text>] [--answers '<json>'] [--draft '<json>'] [--shown '<json>'] [--by <login>]
                                             answer a permission request the broker left to the maintainer; always
-                                            writes a grant applied under every profile
+                                            writes a grant applied under every profile; --note gives the reason of a deny
   engine ack <key>... [--by <who>]          ack queued signals
   pr-assets push <pr> <file...> [--agent <name>]
                                             put image files (png, jpg, gif, webp, svg) from inside the worktree on

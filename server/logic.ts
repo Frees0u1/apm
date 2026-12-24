@@ -4,6 +4,7 @@ import { hasMarker, phaseOf, planBlockOf, reportBlockOf } from "../shared/marker
 import { type Pr, type Repo, STALE_DESIGN, STALE_HEAD, VERDICT_LABELS, type Workflow } from "../shared/contracts.ts";
 import { placePrReview, type PrPlacementEngine } from "../shared/review-placement.mjs";
 import { compareQueue, labelNames } from "../shared/queue-order.mjs";
+import { KNOWN_PROVIDERS } from "../shared/config-schema.mjs";
 
 // The columns the engine takes work from, in the order it takes it (workflow/spec/states.md 1.1).
 const QUEUE_STATES = { Ready: "ready", Backlog: "backlog" } as const;
@@ -422,7 +423,9 @@ export function hasCurrentPlan(issue: PlanIssue, config: Pick<Workflow, "maintai
   const plan = planBlockOf(item.body);
   if (!plan || !planShapeOk(plan, sizeNames)) return false;
   // A maintainer's own words (not an agent's text under their login), or the engine's record of an accepted stage.
-  const agentText = (i: { body: string; bot: boolean }) => i.bot || /^\s*<!-- [\w-]+:[\w-]+/.test(i.body);
+  // Under `identity: human` an agent writes under the maintainer's login with a `[provider]` prefix (isAgentItem in workflow/lib/protocol.mjs).
+  const agentText = (i: { body: string; bot: boolean }) => i.bot || /^\s*<!-- [\w-]+:[\w-]+/.test(i.body)
+    || KNOWN_PROVIDERS.some((p) => i.body.trimStart().toLowerCase().startsWith(`[${p}]`));
   const newer = items.some((i) => i.at > item.at && (i.body || "").trim()
     && ((isMaintainer(i.login) && !agentText(i)) || (hasMarker(i.body, "stage-accepted") && trusted(i.login, i.bot))));
   if (newer) return false;

@@ -14,6 +14,28 @@ export function displayOptionLabel(id: string, label: string): string {
   return /^[A-F]$/.test(id) || /^\d+$/.test(id) ? `${id}. ${label}` : label;
 }
 
+export type OptionPart = "divider" | "heading" | "mark" | "body" | "control";
+
+// The parts of each decision option, in render order. On compact widths an option starts with a divider (all but the
+// first), then its heading, then its own recommendation mark, then the effect with pros and cons, then its control.
+// On wide widths the order stays as it was: body, control, mark, with no divider and no heading (the body has the label).
+export function decisionOptionParts(
+  options: readonly { id: string }[],
+  markedOption: string | null,
+  compact: boolean,
+): { id: string; parts: OptionPart[] }[] {
+  return options.map((o, i) => {
+    const marked = o.id === markedOption;
+    if (!compact) return { id: o.id, parts: marked ? ["body", "control", "mark"] : ["body", "control"] };
+    const parts: OptionPart[] = [];
+    if (i > 0) parts.push("divider");
+    parts.push("heading");
+    if (marked) parts.push("mark");
+    parts.push("body", "control");
+    return { id: o.id, parts };
+  });
+}
+
 const WORKFLOW_OPTION_IDS = new Set(["reply", "block", "park", "hold", "wait", "drop", "mine"]);
 
 // How the decision card groups its options: the comparable choices stay open, the workflow controls (Reply, Park,

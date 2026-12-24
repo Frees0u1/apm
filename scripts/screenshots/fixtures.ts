@@ -309,6 +309,18 @@ const inboxAll = inboxSchema.parse(scenario === "quiet" || scenario.startsWith("
   }],
   error: null,
   decisions: [{
+    id: "d-11", kind: "ask", title: "Settings: merge the two theme stores", question: "Both stores hold the theme. Which one stays?",
+    facts: null, ref: { issue: 73, pr: null }, run: "r4", agentId: "a2", at: ago(2 * minute), maintainerOnly: true, context: { role: "planner" },
+    options: [
+      { id: "A", label: "Keep the new store", effect: "the old store is removed and its callers move to the new one",
+        pros: ["one source of truth"], cons: ["touches six files"] },
+      { id: "B", label: "Keep both", effect: "the stores stay and a sync step copies the theme between them",
+        pros: ["no caller changes"], cons: ["two stores can drift apart"] },
+      { id: "C", label: "Keep the old store", effect: "the new store is removed and its callers move back",
+        pros: ["smallest risk now"], cons: ["the new features need a rewrite"] },
+    ],
+    recommendation: { option: "A", why: "one store removes the drift risk for good", by: "supervisor", at: ago(1 * minute) },
+  }, {
     id: "d-6", kind: "ask", title: "Board: show held PRs in their own section", question: "Who takes #930? Waiting: verifier fail on the head (verifier)",
     refused: "agent a9 is archived", facts: null, ref: { issue: 930, pr: 931 }, run: null, agentId: null, at: ago(4 * minute), maintainerOnly: true, context: { role: "handback" },
     options: [

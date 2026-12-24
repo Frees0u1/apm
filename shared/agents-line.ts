@@ -60,10 +60,11 @@ export type MergeState = z.infer<typeof mergeStateSchema>;
 export const shipItemSchema = z.object({ pr: z.number(), issue: z.number().nullable(), title: z.string(), at: z.string() });
 export type ShipItem = z.infer<typeof shipItemSchema>;
 
-// Why a crate with no agent stands still, on the live line only (client/agents-plates.ts): `status` is the dispatch state
-// (`Waiting for dispatch`), `reason` the pause or the admission refusal behind it (null when nothing holds it back), `tone`
-// its color. Optional, so the engine's output parses unchanged.
-export const crateIdleSchema = z.object({ status: z.string(), reason: z.string().nullable(), tone: toneSchema });
+// Why a crate with no agent stands still, on the live line only (client/agents-plates.ts): `status` is the head word
+// (client/agents-line.ts `laneState` decides it), `reason` the pause or the admission refusal behind it (null when nothing
+// holds it back), `tone` its color. `queued`: the reason is a wait for a resource (a hold, a refused or admitted job, an
+// engine pause), the second tier of the lane order; a wait on the maintainer is not. Optional, so the engine's output parses unchanged.
+export const crateIdleSchema = z.object({ status: z.string(), reason: z.string().nullable(), tone: toneSchema, queued: z.boolean().optional() });
 export type CrateIdle = z.infer<typeof crateIdleSchema>;
 
 // A crate's place in the live merge queue, joined by the client (client/agents-plates.ts `liveLine`); the engine never writes

@@ -159,6 +159,37 @@ test("reviewers: a failed reviewer is missing at once: a stall; only the maintai
   assert.deepEqual((await reviewStep(engine, snap(), [...runs, run(j2, "lost")])).stalled, [30], "one attempt per retry");
 });
 
+test("reviewers: a run lost at quota resume because its agent is gone gets one more attempt on that head, with no stall; lost again it is missing", async (t) => {
+  const { dir, engine, snap } = setup(t, { ...PLAN, review: { reviewers: [{ focus: "lease", paths: ["src/a.mjs"] }], why: "one" } });
+  const [j1] = (await reviewStep(engine, snap(), [])).jobs;
+  const gone = { ...run(j1, "lost"), lostCause: "quota-resume-gone", note: "quota resume: The original agent is no longer available." };
+  const out = await reviewStep(engine, snap(), [gone]);
+  assert.deepEqual(out.stalled, [], "no stall");
+  assert.deepEqual(readStalls(filesState(dir)), []);
+  assert.equal(out.jobs.length, 1, "exactly one new reviewer run");
+  const [j2] = out.jobs;
+  assert.deepEqual([j2.attempt, j2.cause], [2, "review:pr-30:0:1"]);
+  assert.equal(readReview(filesState(dir), 30).slots[0].quotaRetry.run, gone.run);
+  const [ev] = filesState(dir).events.read({ kind: "run.quota-retry" });
+  assert.deepEqual([ev.run, ev.role, ev.pr], [gone.run, "reviewer", 30]);
+  assert.match(ev.reason, /no longer available/);
+  // Lost the same way again on the same head: the normal path, missing and a stall.
+  const again = await reviewStep(engine, snap(), [gone, { ...run(j2, "lost"), lostCause: "quota-resume-gone" }]);
+  assert.deepEqual(again.stalled, [30]);
+  assert.deepEqual(again.jobs, []);
+  assert.equal(readReview(filesState(dir), 30).slots[0].status, "missing");
+  assert.equal(filesState(dir).events.read({ kind: "run.quota-retry" }).length, 1);
+});
+
+test("reviewers: a run that is lost for another reason is missing at once, with no quota retry", async (t) => {
+  const { dir, engine, snap } = setup(t, { ...PLAN, review: { reviewers: [{ focus: "lease", paths: ["src/a.mjs"] }], why: "one" } });
+  const [j1] = (await reviewStep(engine, snap(), [])).jobs;
+  const out = await reviewStep(engine, snap(), [run(j1, "lost")]);
+  assert.deepEqual(out.stalled, [30]);
+  assert.deepEqual(out.jobs, []);
+  assert.deepEqual(filesState(dir).events.read({ kind: "run.quota-retry" }), []);
+});
+
 test("reviewers: the maintainer's approval of the current head skips the open reviewers and lifts the stall", async (t) => {
   const { dir, engine, snap } = setup(t);
   const { jobs } = await reviewStep(engine, snap(), []);

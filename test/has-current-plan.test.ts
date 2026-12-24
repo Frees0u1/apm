@@ -44,6 +44,9 @@ test("a later maintainer comment, stage-accepted record or body edit makes the p
   assert.equal(yes(issue({ items: [plan, item("2026-12-01T11:00:00Z", { body: "  " })] })), true);
   assert.equal(yes(issue({ items: [plan, item("2026-12-01T11:00:00Z", { login: "stranger" })] })), true);
   assert.equal(yes(issue({ items: [plan, item("2026-12-01T11:00:00Z", { body: "<!-- apm:note -->\nagent text", login: "boss" })] })), true);
+  // Under `identity: human` an agent writes under the maintainer's login with a `[provider]` prefix: not the maintainer's words.
+  assert.equal(yes(issue({ items: [plan, item("2026-12-01T11:00:00Z", { body: "  [Claude] Revised the draft", login: "boss" })] })), true);
+  assert.equal(yes(issue({ items: [plan, item("2026-12-01T11:00:00Z", { body: "[unknown] hello", login: "boss" })] })), false);
   assert.equal(yes(issue({ items: [plan, item("2026-12-01T11:00:00Z", { body: "<!-- apm:stage-accepted -->", login: "apm-bot[bot]", bot: true })] })), false);
   assert.equal(yes(issue({ items: [item("2026-12-01T09:00:00Z"), plan] })), true); // older comment
   assert.equal(yes(issue({ lastEditedAt: "2026-12-01T11:00:00Z", editor: "boss" })), false);

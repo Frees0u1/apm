@@ -47,6 +47,37 @@ test("backend: the interface is checked; labels, title and agent status mapping"
   assert.equal(stateFromAgent({ status: "initializing", pendingPermissions: 0 }), "running");
 });
 
+// An implementer's first turn has no PR on its record: routing its hand-over records the PR.
+async function handover(t, { reportPr = null, binding = null, prs = [] } = {}) {
+  const { dir, mem, engine, advance, snapshot } = setup(t, { issues: [issue(12, ["Ready"])] });
+  const run = (await tick(engine)).started[0].run;
+  snapshot.prs.push(...prs); // the PR opens during the run
+  if (binding) implementers.editBinding(filesState(dir), 12, (b) => ({ ...b, pr: binding }));
+  mem.finish(run, report({ role: "implementer", issue: 12, pr: reportPr, status: "awaiting-approval", next: "verify" }));
+  advance(30_000);
+  assert.deepEqual((await tick(engine)).errors, []);
+  return { done: runs.readRun(dir, run), verifiers: runs.listRuns(dir, { role: "verifier" }) };
+}
+const branchPr = (number, issueNo) => ({ number, title: `PR ${number}`, isDraft: false, author: { login: "bot" }, headRefName: `agent/issue-${issueNo}`, baseRefName: "main", isCrossRepository: false, headRefOid: "b".repeat(40), labels: [], comments: [], reviewItems: [], headAt: "2026-12-06T08:00:00Z", complete: true });
+
+test("tick: routing an implementer hand-over records the open PR on its branch as the run's ref.pr (#1884)", async (t) => {
+  // A newer PR from a fork on the same branch name is not the issue's PR.
+  const fork = { ...branchPr(32, 12), isCrossRepository: true };
+  const { done } = await handover(t, { prs: [fork, branchPr(31, 13), branchPr(30, 12)] });
+  assert.equal(done.routed.next, "verify");
+  assert.deepEqual(done.ref, { issue: 12, pr: 30 });
+});
+
+test("tick: the report's PR, then the binding's PR, win over the branch match; with no source ref.pr stays null (#1884)", async (t) => {
+  const prs = [branchPr(30, 12)];
+  assert.equal((await handover(t, { reportPr: 40, prs })).done.ref.pr, 40);
+  assert.equal((await handover(t, { binding: 50, prs })).done.ref.pr, 50);
+  const none = await handover(t);
+  assert.equal(none.done.ref.pr, null);
+  assert.equal(none.done.routed.next, "verify");
+  assert.equal(none.verifiers.length, 0);
+});
+
 test("tick: the broker answers an agent's permission requests; a pending one waits for the maintainer (A6)", async (t) => {
   const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
   const run = (await tick(engine)).started[0].run;

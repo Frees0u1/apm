@@ -17,6 +17,10 @@ import {
 import { engineChips, parseProviderReason } from "../shared/engine-chips.ts";
 import { HEARTBEAT_MS } from "../shared/heartbeat.ts";
 
+// The flag table has no type declarations; only the flags of `engine permission` are needed here.
+const flagsModule: string = "../workflow/lib/cli-flags.mjs";
+const { FLAGS } = (await import(flagsModule)) as { FLAGS: Record<string, Record<string, boolean>> };
+
 const NOW = Date.parse("2026-12-06T10:00:00Z");
 const iso = (msAgo: number) => new Date(NOW - msAgo).toISOString();
 
@@ -890,6 +894,9 @@ test("native question asks parse in askSchema (and pre-upgrade asks stay compati
   const apm = createApm(f.deps);
   await apm.permission("acme/widgets", "r1", "q-690", "answer", { "Which rollout path?": "Migrate" });
   await apm.permission("acme/widgets", "r2", "q-old", "once");
+  for (const c of f.calls) {
+    for (const a of c.args.filter((x) => x.startsWith("--"))) assert.ok(a in FLAGS["engine permission"], `engine permission does not accept ${a}`);
+  }
   assert.deepEqual(f.calls.map((c) => c.args), [
     ["engine", "permission", "r1", "q-690", "answer", "--answers", JSON.stringify({ "Which rollout path?": "Migrate" }), "--by", "alice"],
     ["engine", "permission", "r2", "q-old", "once", "--by", "alice"],
@@ -911,6 +918,10 @@ test("a held intake ask carries its draft; permission passes the decline note an
   const apm = createApm(f.deps);
   await apm.permission("acme/widgets", "r3", "q-file", "deny", undefined, "Not now");
   await apm.permission("acme/widgets", "r3", "q-file", "once", undefined, undefined, { title: "New", labels: ["Area:Kit"], body: "B2" }, parsed.permissions[0].draft!);
+  // Every flag the board sends is one the CLI accepts for this command.
+  for (const c of f.calls) {
+    for (const a of c.args.filter((x) => x.startsWith("--"))) assert.ok(a in FLAGS["engine permission"], `engine permission does not accept ${a}`);
+  }
   assert.deepEqual(f.calls.map((c) => c.args), [
     ["engine", "permission", "r3", "q-file", "deny", "--note", "Not now", "--by", "alice"],
     ["engine", "permission", "r3", "q-file", "once", "--draft", JSON.stringify({ title: "New", labels: ["Area:Kit"], body: "B2" }), "--shown", JSON.stringify(parsed.permissions[0].draft), "--by", "alice"],
