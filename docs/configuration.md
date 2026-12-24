@@ -124,12 +124,13 @@ The engine starts no new work while the computer it runs on is overloaded. Work 
 engine:
   hostLoad:
     enabled: true          # false turns the guard off
-    maxLoadPerCore: 1.5    # 5 minute load average divided by the number of cores
+    maxCpuPercent: 85      # busy share of the CPU in percent, a mean over the last 5 minutes
+    maxLoadPerCore: 4      # 5 minute load average divided by the number of cores; a coarse second limit
     memoryPressure: warn   # macOS memory pressure level: warn, critical, or off
     holdMinutes: 10        # how long one pause lasts; the engine extends it while the overload stays
 ```
 
-Over a limit, the engine writes a pause of its own. `apm-flow runtime ls` and the board show it with a reason such as `host: load 30.0 on 12 cores (limit 18.0)`. The engine removes the pause when the load is back at 80% of the limit or less. A pause for memory pressure lasts its full `holdMinutes`. `apm-flow resume` removes it earlier, but the next tick writes it again while the overload stays: to work through an overload, raise the limits or set `enabled: false`. The engine leaves your own pause as it is. Set the keys in a local profile (policy scope).
+Over a limit, the engine writes a pause of its own. `apm-flow runtime ls` and the board show it with a reason such as `host: CPU 93% busy (limit 85%)`. The engine removes the pause when the CPU share and the load are back at 80% of their limits or less. The CPU share is the main limit: a test run starts many short processes, and they raise the load average far above the number of cores on a CPU that is not full. When the pause has held for 30 minutes, the engine tells you one time (`engine.host-overloaded`). A pause for memory pressure lasts its full `holdMinutes`. `apm-flow resume` removes it earlier, but the next tick writes it again while the overload stays: to work through an overload, raise the limits or set `enabled: false`. The engine leaves your own pause as it is. Set the keys in a local profile (policy scope).
 
 ## Profiles, overrides and the runtime layer
 
@@ -228,7 +229,7 @@ Configure role rules and timeouts in your local profile or in `.github/apm.examp
 - `permissions.readable`: lists extra directories every role may read. The skills directories of the built-in providers and of installed Claude plugins are always readable, with no entry.
 - `permissions.askTimeout` (default `5m`): notifies you once about an unanswered permission request. In `autopilot` it sends no push while the supervisor can act, because the supervisor settles routine requests first.
 - `permissions.askTimeoutFatal` (default `60m`): notifies you a second time while the run keeps waiting.
-- `permissions.repeatedDenials` (`threshold`, default `2`; `window`, default `"24h"` or `null` to disable): opens one maintainer-only `rule-gap` decision card with **Allow** and **Ignore** when the same role hits the same non-Tier-0 denial repeatedly.
+- `permissions.repeatedDenials` (`threshold`, default `2`; `window`, default `"24h"` or `null` to disable): opens one maintainer-only `rule-gap` decision card with **Allow** and **Ignore** when the same role hits the same rule-gap denial repeatedly. A rule-gap denial is a `needs:` denial (nothing classified the command) or a `policy:` denial of a capability that the role's policy does not forbid outright. Some denies open no card: a kit rule (for example `read-outside` or `heredoc-write outside`), your own rule, the `apm-flow` manifest, and a capability that the policy forbids outright (`write`, `git`, `push`, `gh-write`, `primary`, `test`). These denies are on purpose. **Allow** on such a card writes no grant. **Ignore** stops all new cards for that role and shape. To allow the shape later, run `apm-flow permissions grant`.
 
 ### Notifications (`notify`)
 

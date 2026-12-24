@@ -197,7 +197,8 @@ export const SCHEMA = obj({
     }, { doc: "when repeated Paseo connection errors at worker start become one host fault" }),
     hostLoad: obj({
       enabled: bool({ default: true, doc: "false turns the host load guard off" }),
-      maxLoadPerCore: num({ default: 1.5, min: 0, exclusiveMin: true, doc: "the 5 minute load average divided by the number of cores above which the engine starts no new work" }),
+      maxCpuPercent: num({ default: 85, min: 0, exclusiveMin: true, max: 100, doc: "the busy share of the CPU, in percent, as a mean over the last minutes, above which the engine starts no new work" }),
+      maxLoadPerCore: num({ default: 4, min: 0, exclusiveMin: true, doc: "the 5 minute load average divided by the number of cores above which the engine starts no new work; a coarse second limit, because many short processes raise the load average on a CPU that is not full" }),
       memoryPressure: oneOf(["warn", "critical", "off"], { default: "warn", doc: "the macOS kernel memory pressure level at or above which the engine starts no new work; off ignores memory pressure" }),
       holdMinutes: int({ default: 10, min: 1, doc: "how long the engine's host load pause lasts; the engine extends it while the host stays overloaded and removes it when the host recovers" }),
     }, { doc: "the host load guard: no new work while the host is overloaded" }),
@@ -225,10 +226,10 @@ export const SCHEMA = obj({
       policies: map(list(oneOf(CAPABILITY_NAMES)), { keys: POLICY_NAMES, default: {}, doc: "replace a role policy's capability list (workflow/spec/permissions.md)" }),
       repeatedDenials: obj(
         {
-          threshold: int({ default: 2, min: 1, doc: "identical non-Tier-0 broker denials for the same role and shape within the window before opening one rule-gap decision card" }),
-          window: union([str({ pattern: "^\\d+(\\.\\d+)?(s|m|h|d)$" }), node("null")], { default: "24h", doc: "rolling window for repeated-denial detection and Ignore suppression (30s, 5m, 24h, 7d; null = disable)" }),
+          threshold: int({ default: 2, min: 1, doc: "identical rule-gap broker denials (needs:, or policy: of a capability not forbidden outright) for the same role and shape within the window before opening one rule-gap decision card" }),
+          window: union([str({ pattern: "^\\d+(\\.\\d+)?(s|m|h|d)$" }), node("null")], { default: "24h", doc: "rolling window in which repeated denials count (30s, 5m, 24h, 7d; null = disable). An Ignore answer holds past it" }),
         },
-        { doc: "detect repeated identical non-Tier-0 broker denials and raise one rule-gap decision card per (role, shape)" },
+        { doc: "detect repeated identical rule-gap broker denials (not deliberate forbidden-capability, kit, configured or manifest denies) and raise one rule-gap decision card per (role, shape)" },
       ),
     },
     { scope: "policy" },

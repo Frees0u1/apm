@@ -42,6 +42,7 @@ const SINGLE_FILES = {
   supervisor: "supervisor.json",
   quiesce: "quiesce.json",
   "host-health": "host-health.json",
+  "host-load": "host-load.json",
   "engine-quota-pause": "engine-quota-pause.json",
   "non-blocking": "non-blocking.json",
   notify: "notify.json",
