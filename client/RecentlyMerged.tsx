@@ -45,7 +45,7 @@ export function RecentlyMerged({ repo, model }: { repo: string; model: readonly 
     setBusy(true);
     setError(null);
     try {
-      const got = await fetchPage({ repo, before, exclude: rows.map((r) => r.pr) });
+      const got = await fetchPage({ repo, before, exclude: rows.slice(-200).map((r) => r.pr) });
       update((cur) => withPage(cur, model, got.rows, got.more));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
