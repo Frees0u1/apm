@@ -17,14 +17,14 @@ const posInt = (v) => (Number.isSafeInteger(v) && v > 0 ? v : null);
 const rate = (n, d) => (d > 0 ? n / d : null);
 const newBuckets = () => ({ total: 0, person: 0, automatic: 0, dismissed: 0, open: 0, unknownActor: 0, unattributed: 0 });
 
-function median(values) {
+export function median(values) {
   if (!values.length) return null;
   const s = [...values].sort((a, b) => a - b);
   const mid = Math.floor(s.length / 2);
   return s.length % 2 === 1 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
 }
 
-function p90(values) {
+export function p90(values) {
   if (!values.length) return null;
   const s = [...values].sort((a, b) => a - b);
   return s[Math.min(s.length - 1, Math.ceil(0.9 * s.length) - 1)];
