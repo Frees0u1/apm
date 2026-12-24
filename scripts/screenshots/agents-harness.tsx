@@ -14,15 +14,18 @@ import { AgentsTab } from "../../client/AgentsTab.tsx";
 import { FACTORY } from "../../client/AgentsLine.tsx";
 import { UiContext, type Ui } from "../../client/kit.tsx";
 import { keptWrite } from "../../client/kept.ts";
-import { AGENT_STATES, agentsFixture, engineFeeds, NOW, type AgentsState } from "./agents-fixtures.ts";
+import { AGENT_STATES, agentsFixture, dispatchIssues, engineFeeds, NOW, type AgentsState } from "./agents-fixtures.ts";
 
 const q = new URLSearchParams(location.search);
 const compact = q.get("compact") === "1";
 const asked = (AGENT_STATES as readonly string[]).includes(q.get("state") ?? "") ? (q.get("state") as AgentsState) : "live";
 // `lite`: the Lite mode of the tab (the Runs panel alone) on the live data. A kept mode is what the switch writes.
 const lite = asked === "lite";
-const state: AgentsState = lite ? "live" : asked;
+// `planned`, `planned-shut`: the live feeds with the planned area open or collapsed (the line has crates of its own, agentsFixture).
+const planned = asked === "planned";
+const state: AgentsState = lite || asked === "planned" || asked === "planned-shut" ? "live" : asked;
 if (lite) keptWrite("agents.mode", "full", "lite");
+if (planned) keptWrite("agents.planned", false, true);
 
 // The task brief the line opens is drawn in the host's tokens, outside the factory theme: ?theme=light (the default) or dark.
 const dark = q.get("theme") === "dark";
@@ -34,7 +37,7 @@ document.body.style.background = lite ? host.surface0 : FACTORY.floor; // Lite d
 document.body.style.margin = "0";
 const ui: Ui = { c: host as Ui["c"], base: host as Ui["c"], compact, touch: compact, reduceMotion: q.get("motion") === "reduce" || window.matchMedia("(prefers-reduced-motion: reduce)").matches, multi: false };
 
-const fixture = agentsFixture(state);
+const fixture = agentsFixture(asked === "planned" || asked === "planned-shut" ? asked : state);
 const iso = (ms: number) => new Date(ms).toISOString();
 const range = { from: "2026-12-01", to: "2026-12-11" };
 let reads = 0;
@@ -66,6 +69,7 @@ const brief = {
 };
 const invoke = async (method: string) => {
   if (method === "apm.line.brief") return brief;
+  if (method === "apm.issues") return { issues: dispatchIssues };
   if (method === "apm.webhook.status") return { listening: state !== "engine", address: null, error: null, lastDelivery: null, lastRejected: null, repos: [{ repo: "acme/widgets", lastDelivery: null, lastEvent: null }], recent: [] };
   if (method !== "apm.line.at") throw new Error(`no fixture for ${method}`);
   reads++;
