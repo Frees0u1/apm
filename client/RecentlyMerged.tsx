@@ -35,17 +35,18 @@ export function RecentlyMerged({ repo, model }: { repo: string; model: readonly 
   const rows = mergedRows(model, s.loaded);
   if (!rows.length) return null;
   const page = pageOf(rows, s.page);
-  const set = (next: MergedState) => setStates((all) => ({ ...all, [key]: next }));
+  const update = (f: (cur: MergedState) => MergedState) => setStates((all) => ({ ...all, [key]: f(all[key] ?? NO_MERGED) }));
   // Older: a page that is loaded already shows at once; else one GitHub read for the 2 rows before the oldest known row.
+  // The read skips the PRs already known, and its answer is applied to the state as it is then (a functional update).
   const older = async () => {
-    if ((s.page + 1) * MERGED_PAGE < rows.length) { set({ ...s, page: s.page + 1 }); return; }
+    if ((s.page + 1) * MERGED_PAGE < rows.length) { update((cur) => ({ ...cur, page: cur.page + 1 })); return; }
     const before = oldestAt(rows);
     if (!before || busy) return;
     setBusy(true);
     setError(null);
     try {
-      const got = await fetchPage({ repo, before });
-      set(withPage(s, got.rows, got.more, model));
+      const got = await fetchPage({ repo, before, exclude: rows.map((r) => r.pr) });
+      update((cur) => withPage(cur, model, got.rows, got.more));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -67,7 +68,7 @@ export function RecentlyMerged({ repo, model }: { repo: string; model: readonly 
           <Group>
             {page.map((r, i) => <MergedRowView key={r.pr} repo={repo} row={r} first={i === 0} now={now} />)}
             <View style={{ borderTopWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", justifyContent: "flex-end", paddingHorizontal: space[2] }}>
-              <Pager icon="ChevronLeft" label="Newer merges" disabled={!hasNewer(s)} onPress={() => set({ ...s, page: s.page - 1 })} />
+              <Pager icon="ChevronLeft" label="Newer merges" disabled={!hasNewer(s) || busy} onPress={() => update((cur) => ({ ...cur, page: Math.max(0, cur.page - 1) }))} />
               <Pager icon="ChevronRight" label="Older merges" disabled={!hasOlder(rows, s) || busy} onPress={() => void older()} />
             </View>
           </Group>

@@ -293,7 +293,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(configExplain, ({ repo, key }) => apm.explain(repo, key));
   server.handle(notifyLog, ({ repo }) => apm.notifyLog(repo));
   server.handle(runGet,({ repo, run }) => apm.run(repo, run));
-  server.handle(mergedPage, ({ repo, before }) => apm.mergedPage(repo, before));
+  server.handle(mergedPage, ({ repo, before, exclude }) => apm.mergedPage(repo, before, exclude));
   server.handle(runsPage,({ repo, before }) => apm.runsPage(repo, before));
   server.handle(attentionPage, ({ repo, before, limit }) => apm.attentionPage(repo, before, limit));
   server.handle(lineChanged, ({ repo }, { push, signal }) => {

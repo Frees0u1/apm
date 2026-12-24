@@ -210,7 +210,7 @@ export const runGet = defineRpc({ name: "apm.run.get", input: repoIn.extend({ ru
 // The next page of the Runs list's All filter: the first page with no `before` (50 non-pinned rows with `more` and
 // `cursor`), then older than `before` (the feed's runsCursor, then the last page's cursor). A `before` that names no
 // stored run restarts at the first page with `restarted` true. Rows stay in admitted time, then run id, order.
-export const mergedPage = defineRpc({ name: "apm.merged.page", input: repoIn.extend({ before: z.string() }), output: mergedPageSchema });
+export const mergedPage = defineRpc({ name: "apm.merged.page", input: repoIn.extend({ before: z.string(), exclude: z.array(z.number()).max(200).default([]) }), output: mergedPageSchema });
 export const runsPage =defineRpc({ name: "apm.runs.page", input: repoIn.extend({ before: z.string().optional() }), output: runsPageSchema });
 // The attention rows of the live run set, newest first (`engine runs --rows --attention`): the runs `attentionRuns`
 // selects, as the board server reads them. `before` pages and restarts like `apm.runs.page`.

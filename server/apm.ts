@@ -617,15 +617,18 @@ export function createApm(deps: ApmDeps) {
     runsPage: async (repo: string, before?: string) => runsPageSchema.parse(await pollRead(repo, "runs", { all: true, since: "24h", ...(before ? { before } : {}), limit: RUNS_PAGE })),
     // One older page of Recently merged (MERGED_PAGE rows): the merges before `before`, newest first. GitHub cannot sort by merge
     // time, so one batch is read, cut at `before` and sorted here. Runs only when the user turns the page.
-    mergedPage: async (repo: string, before: string) => {
+    // `exclude` holds the PRs the client shows already (its times come from the engine's merge event, a little later than
+    // GitHub's `mergedAt`, so the oldest shown PR can come back): they are dropped before the page is cut.
+    mergedPage: async (repo: string, before: string, exclude: readonly number[] = []) => {
       await deps.checkRepo(repo);
       const t = Date.parse(before);
       if (!Number.isFinite(t)) throw new Error("before is not a time.");
       const day = new Date(t).toISOString().replace(/\.\d+Z$/, "Z");
       const out = await deps.gh(["pr", "list", "-R", repo, "--state", "merged", "--search", `merged:<${day} sort:updated-desc`, "--json", "number,title,mergeCommit,mergedAt", "--limit", String(MERGED_BATCH)]);
       const list = JSON.parse(out) as { number: number; title: string | null; mergeCommit: { oid: string } | null; mergedAt: string | null }[];
+      const skip = new Set(exclude);
       const rows = list
-        .filter((p) => p.mergedAt && Date.parse(p.mergedAt) < t)
+        .filter((p) => p.mergedAt && Date.parse(p.mergedAt) < t && !skip.has(p.number))
         .map((p) => ({ pr: p.number, title: p.title ?? null, sha: p.mergeCommit?.oid ?? null, at: p.mergedAt as string }))
         .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
       return mergedPageSchema.parse({ rows: rows.slice(0, MERGED_PAGE), more: rows.length > MERGED_PAGE || list.length >= MERGED_BATCH });

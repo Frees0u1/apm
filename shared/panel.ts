@@ -405,7 +405,7 @@ export type AttentionPage = z.infer<typeof attentionPageSchema>;
 // The live panel (`engine panel --live --json`, workflow/lib/engine/panel.mjs `livePanelState`): the same shape as the
 // full panel, with `live: true` marking it. It carries the live run set only: history fields hold the live count with a
 // null cursor (`runsMore: 0`), `day.merged` is populated from `merge-queue.json`'s `dayMerged`, `promotions` and `relays` are empty, `models` covers the live set, and
-// `mergeQueue` is the raw record without the merged tail.
+// `mergeQueue` is the queue view (`queueViewOf`): `merged` holds the 2 newest merges, `prs` leaves out the PRs merged in the last 15 minutes, and there is no `dayMerged`.
 export const livePanelSchema = panelSchema.extend({ live: z.literal(true).optional() });
 export type LivePanel = z.infer<typeof livePanelSchema>;
 // The parts of the live panel (`engine panel --live --part <name>`, the `panel-<name>` ops of `engine serve`): the fields

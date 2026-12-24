@@ -749,7 +749,7 @@ export function panelOutput(input, { live, part }) {
 // only. It opens no run day folder and reads no event: `day.merged` is
 // populated from `merge-queue.json`'s `dayMerged`, `promotions` and `relays`
 // are empty, `models` covers the live set only,
-// `mergeQueue` is the raw record without the merged tail or `dayMerged`, and the history
+// `mergeQueue` is the queue view of the cached record (`queueViewOf`) without `dayMerged`, and the history
 // fields carry the live count with a null cursor (`runsMore: 0`).
 export function livePanelState(input) {
   const c = liveReads(input);

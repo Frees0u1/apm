@@ -1949,6 +1949,8 @@ test("apm server: mergedPage reads one batch from GitHub, cuts it at `before`, s
   assert.equal(page.more, true, "a third older row exists");
   assert.deepEqual(calls[0].slice(0, 6), ["pr", "list", "-R", "acme/widgets", "--state", "merged"]);
   assert.ok(calls[0].includes("merged:<2026-12-24T10:00:00Z sort:updated-desc"), "newest-updated first, so a long-lived PR merged lately is in the batch");
+  const skipped = await apm.mergedPage("acme/widgets", "2026-12-24T10:00:00Z", [7]);
+  assert.deepEqual(skipped.rows.map((r) => r.pr), [6, 5], "a PR the client shows already is dropped before the page is cut");
   const last = await createApm(fakes({ gh: async () => JSON.stringify([pr(3, "2026-12-24T01:00:00Z")]) }).deps).mergedPage("acme/widgets", "2026-12-24T10:00:00Z");
   assert.deepEqual([last.rows.length, last.more], [1, false]);
 });

@@ -28,10 +28,13 @@ export const hasNewer = (s: MergedState): boolean => s.page > 0;
 // The time of the oldest known row: the `before` of the next GitHub read. Null without rows.
 export const oldestAt = (rows: readonly MergedRow[]): string | null => rows.length ? rows[rows.length - 1].at : null;
 
-// The state after a GitHub page arrived: its rows join the loaded rows. The view moves to the next page only when a new
-// row came (an empty page ends the list).
-export function withPage(s: MergedState, rows: readonly MergedRow[], more: boolean, model: readonly MergedRow[]): MergedState {
-  const loaded = [...s.loaded, ...rows];
-  const grew = mergedRows(model, loaded).length > mergedRows(model, s.loaded).length;
-  return { loaded, more: more && grew, page: grew ? s.page + 1 : s.page };
+// The state after a GitHub page arrived. `loaded` keeps every row known now, the model's rows too, so a row that later
+// leaves the model stays in the list. The view moves to the page of the first new row. A page with no new row ends the list.
+export function withPage(s: MergedState, model: readonly MergedRow[], rows: readonly MergedRow[], more: boolean): MergedState {
+  const before = mergedRows(model, s.loaded);
+  const loaded = [...before, ...rows];
+  const seen = new Set(before.map((r) => r.pr));
+  const first = mergedRows(model, loaded).findIndex((r) => !seen.has(r.pr));
+  if (first < 0) return { loaded, more: false, page: s.page };
+  return { loaded, more, page: Math.floor(first / MERGED_PAGE) };
 }
