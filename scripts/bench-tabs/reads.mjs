@@ -49,7 +49,6 @@ export const TABS = [
   { tab: "Agents", reads: [
     ...TAB_ENGINE,
     { name: "lineAt", kind: "rpc", token: "lineAt", file: "client/AgentsTab.tsx" },
-    { name: "lineEvents", kind: "rpc", token: "lineEvents", file: "client/AgentsTab.tsx" },
   ] },
   { tab: "APM", reads: [
     { name: "mergeQueueGet", kind: "rpc", token: "mergeQueueGet", file: "client/MergeQueuePanel.tsx", startedBy: "client/Apm.tsx" },

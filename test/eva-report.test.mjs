@@ -175,7 +175,7 @@ test("AC-1, AC-2, AC-3: one run writes report.json and summary.md with the five 
   assert.equal(report.coverage.complete, true);
   assert.deepEqual(
     report.coverage.collectors.map((c) => [c.id, c.status]),
-    ["eslint-suppressions", "doc-links", "coverage-gaps", "review-outcomes", "ci-recovery", "quality", "intervention", "failures", "proposals"].map((id) => [id, "ok"]),
+    ["eslint-suppressions", "doc-links", "coverage-gaps", "review-outcomes", "ci-recovery", "quality", "intervention", "permissions", "failures", "proposals"].map((id) => [id, "ok"]),
   );
 
   // All five sources give a positive result.
@@ -425,7 +425,7 @@ test("AC-1, AC-2: report.json holds both windows and the comparison, and summary
     current: { since: "2026-12-10T00:00:00.000Z", until: "2026-12-12T00:00:00.000Z" },
     previous: { since: "2026-12-08T00:00:00.000Z", until: "2026-12-10T00:00:00.000Z" },
   });
-  assert.deepEqual(report.previous.coverage.collectors.map((c) => c.id), ["ci-recovery", "quality", "intervention", "failures"]);
+  assert.deepEqual(report.previous.coverage.collectors.map((c) => c.id), ["ci-recovery", "quality", "intervention", "permissions", "failures"]);
   assert.equal(report.previous.coverage.complete, true);
   const c = report.comparison;
   const cohort = rowOf(c.quality.rows, "cohort");
@@ -443,6 +443,76 @@ test("AC-1, AC-2: report.json holds both windows and the comparison, and summary
   assert.match(summary, new RegExp(`\\| cohort \\| ${cohort.previous.value} \\| ${cohort.current.value} \\|`));
   for (const t of ["### Quality", "### Intervention", "### CI recovery", "### Failure ranking", "#### Quality by origin: unknown"]) assert.ok(summary.includes(t), t);
   assert.ok(c.quality.groups.origin.unknown);
+});
+
+// Raw broker permission lines whose `subject` holds command text, an absolute path, a ~ path and a URL with a token. The
+// snapshot projection drops them; the report must not show them.
+const SEEDS = {
+  command: "git push --force origin main && rm -rf build-SEED-CMD",
+  abs: "/Users/someone/private/SEED-ABS.txt",
+  home: "cat ~/private/SEED-HOME-key",
+  url: "curl https://example.com/x?token=ghp_SEEDTOKENabcdefghijklmnopqrstuvwxyz0123",
+};
+function addPermissions(dir) {
+  const perm = (at, run, role, provider, issue, request, decision, rule, tier, subject, extra = {}) => ({ at, kind: "permission", run, role, provider, issue, request, decision, rule, tier, subject, ...extra });
+  const current = [
+    perm("2026-12-10T07:10:00Z", "r1", "implementer", "claude", 5, "a1", "approve", "policy:implementer/read", 1, SEEDS.command),
+    perm("2026-12-10T07:20:00Z", "r1", "implementer", "claude", 5, "p1", "pending", "needs:network", 3, SEEDS.abs),
+    { at: "2026-12-10T07:21:00Z", kind: "permission.answer", run: "r1", issue: 5, request: "p1", answer: "always", by: "someone", subject: SEEDS.home, waitMs: 60000, resolution: "maintainer:always", grant: "g-1" },
+    perm("2026-12-10T08:10:00Z", "r2", "reviewer", "codex", 5, "p2", "pending", "needs:network", 3, SEEDS.url),
+    { at: "2026-12-10T08:10:30Z", kind: "permission.resolved", run: "r2", request: "p2", subject: SEEDS.url, waitMs: 30000, resolution: "paseo" },
+    perm("2026-12-10T08:20:00Z", "r2", "reviewer", "codex", 5, "d1", "deny", "policy:reviewer/no-write", 2, "unrecognized command (write)"),
+    perm("2026-12-10T08:21:00Z", "r2", "reviewer", "codex", 5, "d2", "deny", "rule:read-outside", 0, SEEDS.home),
+  ];
+  const previous = [
+    perm("2026-12-09T07:10:00Z", "p1", "implementer", "claude", 5, "a1", "approve", "policy:implementer/read", 1, SEEDS.command),
+    perm("2026-12-09T09:10:00Z", "p3", "verifier", "claude", 6, "d1", "deny", "policy:verifier/no-write", 2, SEEDS.abs),
+  ];
+  const append = (day, lines) => fs.appendFileSync(path.join(dir, "events", `${day}.jsonl`), `${lines.map((l) => JSON.stringify(l)).join("\n")}\n`);
+  append("2026-12-10", current);
+  append("2026-12-09", previous);
+  return dir;
+}
+
+test("AC-1, AC-2, AC-3: the permission section and comparison come from report.json and hold no command text", async () => {
+  const stateDir = addPermissions(addPrevious(makeState()));
+  assert.equal((await gen({ stateDir })).complete, true);
+  const report = JSON.parse(read("report.json"));
+  const summary = read("summary.md");
+  assert.equal(summary, renderSummary(report));
+  const pm = result(report, "permissions");
+  assert.deepEqual(pm.dimensions, ["provider", "role", "providerRole"]);
+  assert.equal(pm.measures.volume.decisions, 5);
+  assert.deepEqual(Object.keys(pm.measures.volume.by.provider), ["claude", "codex"]);
+
+  // AC-1: the section shows the blind spot, the denominator and the same figures as the JSON.
+  assert.ok(summary.includes("## Permissions\n"));
+  assert.ok(summary.includes(`- blind spot: ${pm.blindSpot}`));
+  assert.match(summary, /- denominator: broker decisions per run admitted in the window/);
+  assert.ok(summary.includes(`- events: ${pm.counts.events}`));
+  const v = pm.measures.volume;
+  assert.ok(summary.includes(`| all | ${v.decisions} | ${v.numerator} | ${v.denominator} |`));
+  for (const dim of pm.dimensions) for (const [value, n] of Object.entries(v.by[dim])) assert.ok(summary.includes(`| ${dim}: ${value} | ${n.decisions} | ${n.numerator} |`), `${dim}: ${value}`);
+  assert.ok(summary.includes("- `unrecognized command (write)`: 1"));
+  assert.ok(summary.includes("- `needs:network`: 2"));
+
+  // AC-2: comparison rows against the previous window, overall and per provider, role and provider x role.
+  const c = report.comparison.permissions;
+  const decisions = rowOf(c.rows, "volume.decisions");
+  assert.deepEqual([decisions.previous.value, decisions.current.value, decisions.change], [2, 5, 3]);
+  assert.deepEqual(Object.keys(c.groups), ["provider", "role", "providerRole"]);
+  assert.deepEqual(Object.keys(c.groups.role), ["implementer", "reviewer", "verifier"]);
+  assert.equal(rowOf(c.groups.provider.codex, "volume.decisions").previous.value, 0);
+  assert.equal(rowOf(c.groups.provider.codex, "outcome:deny").change, null);
+  assert.ok(report.comparison.coverage.previous.permissions.counts);
+  for (const t of ["### Permissions", "#### Permissions by provider: codex", "#### Permissions by role: verifier", "#### Permissions by providerRole: claude/implementer"]) assert.ok(summary.includes(t), t);
+  assert.match(summary, /\| volume\.decisions \| 2 \| 5 \| \+3 \|/);
+
+  // AC-3: no seeded subject text, path, token or host reaches either file.
+  for (const [name, text] of [["report.json", read("report.json")], ["summary.md", summary]]) {
+    for (const seed of [...Object.values(SEEDS), "SEED-CMD", "SEED-ABS", "SEED-HOME", "SEEDTOKEN", "example.com", "someone"]) assert.equal(text.includes(seed), false, `${name}: ${seed}`);
+    assert.deepEqual(privateContent(text), [], name);
+  }
 });
 
 test("AC-3: an empty previous window gives unknown for every rate, never 0", async () => {
@@ -467,7 +537,7 @@ test("AC-5: two runs of the same window give the same report.json", async () => 
   assert.equal(read("report.json", store("store2")), first);
 });
 
-const PREV_IDS = ["ci-recovery", "quality", "intervention", "failures"];
+const PREV_IDS = ["ci-recovery", "quality", "intervention", "permissions", "failures"];
 
 // Two more runs in [2026-12-06, 2026-12-08): only the snapshot of the previous window reads them (its lookback).
 function addBeforePrevious(dir) {
@@ -493,7 +563,7 @@ test("AC-6: an exhausted budget in the previous window keeps the pair and commit
   assert.equal(r.complete, false);
   const inc = JSON.parse(read("incomplete.json"));
   assert.match(inc.coverage.reason, /^budget:/);
-  // The file says that the previous window failed: its four collectors and the mark.
+  // The file says that the previous window failed: its five collectors and the mark.
   assert.equal(inc.window, "previous");
   assert.deepEqual(inc.coverage.collectors.map((c) => c.id), PREV_IDS);
   assert.equal(read("report.json"), before.report);

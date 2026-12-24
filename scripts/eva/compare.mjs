@@ -108,6 +108,65 @@ function failureRows(prev, cur) {
   return rows;
 }
 
+// Permission rows. A slice is the map of measure nodes for all records or for one dimension value. A slice of a window with
+// no permissions result is null, and every side of it is empty. A measure node that a measured window lacks (a label that
+// the measure did not see) is an empty node: its counts are 0 and its rates have no denominator, so each change is unknown.
+const PERMISSION_MEASURES = ["volume", "outcomes", "asks", "denials", "compliance", "grants"];
+const nodeOf = (slice, m) => (slice ? slice[m] ?? {} : null);
+const permCount = (node, n) => (node ? counted(n ?? 0) : EMPTY);
+const permRate = (node, n, d, v) => (node ? rated(n ?? 0, d, isNum(v) ? round(v) : v) : EMPTY);
+
+function permissionSliceRows(p, c, labels) {
+  const rows = [];
+  const add = (measure, side) => rows.push(row(measure, side(p), side(c)));
+  const vol = (s) => nodeOf(s, "volume");
+  add("volume.decisions", (s) => permCount(vol(s), vol(s)?.decisions));
+  add("volume.perRun", (s) => permRate(vol(s), vol(s)?.numerator, vol(s)?.denominator, vol(s)?.perRun));
+  const out = (s) => nodeOf(s, "outcomes");
+  for (const k of labels.outcomes) add(`outcome:${k}`, (s) => permRate(out(s), out(s)?.numerator?.[k], out(s)?.denominator, out(s)?.rates?.[k]));
+  const asks = (s) => nodeOf(s, "asks");
+  add("asks", (s) => permCount(asks(s), asks(s)?.denominator));
+  for (const k of labels.asks) add(`asks.settled:${k}`, (s) => permRate(asks(s), asks(s)?.numerator?.[k], asks(s)?.denominator, asks(s)?.rates?.[k]));
+  // A wait statistic is over the asks that have a wait: its denominator is the count of those asks.
+  for (const k of ["median", "p90"]) add(`asks.waitMs.${k}`, (s) => (asks(s) ? rated(null, asks(s).waitMs?.count ?? 0, asks(s).waitMs?.[k]) : EMPTY));
+  const share = (s) => asks(s)?.waitingShare;
+  add("asks.waitingShare", (s) => permRate(asks(s), share(s)?.numerator, share(s)?.denominator, share(s)?.rate));
+  const den = (s) => nodeOf(s, "denials");
+  for (const k of labels.denials) add(`denial:${k}`, (s) => permRate(den(s), den(s)?.numerator?.[k], den(s)?.denominator, den(s)?.rates?.[k]));
+  const comp = (s) => nodeOf(s, "compliance");
+  add("compliance.repeatRate", (s) => permRate(comp(s), comp(s)?.numerator, comp(s)?.denominator, comp(s)?.rate));
+  const gr = (s) => nodeOf(s, "grants");
+  add("grants", (s) => permRate(gr(s), gr(s)?.numerator?.grants, gr(s)?.denominator?.answers, gr(s)?.rates?.grants));
+  add("ruleGaps", (s) => permCount(gr(s), gr(s)?.denominator?.ruleGaps));
+  const answered = (n) => (n ? (n.allow ?? 0) + (n.ignore ?? 0) : 0);
+  add("ruleGaps.answered", (s) => permRate(gr(s), answered(gr(s)?.numerator), gr(s)?.denominator?.ruleGaps, gr(s)?.rates?.ruleGapsAnswered));
+  return rows;
+}
+
+const classLabels = (po, co, m) => keys(po?.[m]?.numerator, co?.[m]?.numerator);
+const perAdmittedSide = (o) => {
+  const x = o?.volume?.perAdmittedIssue;
+  return o ? permRate(o, x?.numerator, x?.denominator, x?.rate) : EMPTY;
+};
+// The values of one dimension that any measure of either window reports, sorted.
+const dimValues = (slices, dim) => [...new Set(slices.flatMap((o) => PERMISSION_MEASURES.flatMap((m) => Object.keys(o?.[m]?.by?.[dim] ?? {}))))].sort();
+// The measure nodes of one dimension value; null for a window with no result.
+const valueSlice = (o, dim, v) => (o ? Object.fromEntries(PERMISSION_MEASURES.map((m) => [m, o[m]?.by?.[dim]?.[v]]).filter(([, n]) => n)) : null);
+
+function permissionRows(prev, cur) {
+  const po = prev ? prev.measures ?? {} : null;
+  const co = cur ? cur.measures ?? {} : null;
+  // The class labels come from the overall nodes, so every group has the same rows.
+  const labels = { outcomes: classLabels(po, co, "outcomes"), asks: classLabels(po, co, "asks"), denials: classLabels(po, co, "denials") };
+  const rows = [...permissionSliceRows(po, co, labels), row("volume.perAdmittedIssue", perAdmittedSide(po), perAdmittedSide(co))];
+  const groups = {};
+  for (const dim of new Set([...(prev?.dimensions ?? []), ...(cur?.dimensions ?? [])])) {
+    groups[dim] = {};
+    for (const v of dimValues([po, co], dim)) groups[dim][v] = permissionSliceRows(valueSlice(po, dim, v), valueSlice(co, dim, v), labels);
+  }
+  return { rows, groups };
+}
+
 const personCoverage = (iv) => (iv ? { outsideAdmitted: iv.decisions?.personRequired?.outsideAdmitted ?? null, unattributed: iv.decisions?.totals?.unattributed ?? null } : null);
 
 // The coverage and exclusions of one window, as each collector reports them.
@@ -117,18 +176,23 @@ function windowCoverage(r) {
     intervention: personCoverage(r.intervention),
     ciRecovery: r["ci-recovery"] ? { ambiguous: r["ci-recovery"].coverage?.ambiguous ?? null } : null,
     failures: r.failures ? { unknownCause: r.failures.coverage?.unknownCause ?? null } : null,
+    permissions: r.permissions
+      ? { counts: r.permissions.counts ?? null, coverage: r.permissions.measures?.volume?.coverage ?? null, exclusions: r.permissions.measures?.volume?.exclusions ?? null }
+      : null,
   };
 }
 
-// `current` and `previous` are maps `{ quality, intervention, "ci-recovery", failures }` of collector results.
+// `current` and `previous` are maps `{ quality, intervention, "ci-recovery", failures, permissions }` of collector results.
 export function compareWindows(current, previous) {
   const q = qualityRows(previous.quality, current.quality);
+  const p = permissionRows(previous.permissions, current.permissions);
   return {
     v: COMPARE_VERSION,
     quality: { rows: q.rows, groups: q.groups },
     intervention: interventionRows(previous.intervention, current.intervention),
     ciRecovery: ciRows(previous["ci-recovery"], current["ci-recovery"]),
     failures: failureRows(previous.failures, current.failures),
+    permissions: { rows: p.rows, groups: p.groups },
     coverage: { previous: windowCoverage(previous), current: windowCoverage(current) },
   };
 }
