@@ -328,7 +328,7 @@ const isAgentSpawn = (worst, units, req) =>
   worst?.cap === "spawn-agent" || units.some((u) => u.kind === "sub_agent" || u.cap === "spawn-agent" || commandSpawns(u, req, units));
 
 // A wait that no standing allowance may settle (`held`): the line names a Tier 0 invariant, spawns an agent, or leaves the worktree.
-// The supervisor's `supervisor answer` refuses the same waits (supervisor-gates.mjs).
+// The supervisor's `supervisor answer` refuses `allow` for the same waits; it refuses `deny` only for `intake-file` (supervisor-gates.mjs).
 // A filed issue is held too: only the maintainer answers its card, which shows the draft.
 function heldWait(worst, { invariantText, spawn, escaping, intake }) {
   if (worst?.decision !== "pending") return null;
