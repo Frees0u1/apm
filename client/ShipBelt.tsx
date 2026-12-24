@@ -144,7 +144,7 @@ function ShipCrate({
         numberOfLines={1}
         style={{
           fontSize: compact ? 10 : 11, lineHeight: compact ? 12 : 13, fontWeight: "900",
-          color: F.crateInk, fontFamily: MONO, fontVariant: TABULAR,
+          color: F.mergeInk, fontFamily: MONO, fontVariant: TABULAR,
         }}
       >
         {ship.issue != null ? `#${ship.issue}` : `PR ${ship.pr}`}

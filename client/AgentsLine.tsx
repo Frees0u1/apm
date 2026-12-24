@@ -652,7 +652,7 @@ function Chip({ text, icon, tone, box, scale }: { text?: string; icon?: string; 
   );
 }
 
-// A robot that just stepped onto the crate drops onto it; one already there stands still (and bobs while it works); one
+// A robot that just stepped onto the crate drops onto it; one already there stays in place (and shows its state's motion); one
 // that left fades out on the exit curve and is then removed (reduce motion keeps only the fades).
 function Rider({ agent, h, phase, paused, fresh, leaving, onGone, overlap, onOpen, label }: { agent: CardAgent; h: number; phase: number; paused: boolean; fresh: boolean; leaving: boolean; onGone(): void; overlap: boolean; onOpen(): void; label: string }) {
   const { reduceMotion, compact } = useUi();
