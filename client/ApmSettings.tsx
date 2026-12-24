@@ -15,7 +15,7 @@ import { AnchoredMenu, Banner, Btn, IconButton, InlineError, MONO, msg, PickRow,
 import { createFlight, focusRowControl, profileChoice, REVOKE_CONFIRM_MS, type Flight } from "./apm-config-actions";
 import { useConfirm } from "./useConfirm";
 import { cssEscaper, type FocusDoc } from "./focus-opener";
-import { optical, radius, space, type } from "./tokens";
+import { contentWidth, optical, radius, space, type } from "./tokens";
 import { useRequests } from "./Requests";
 import { nowMs, useNow } from "./useNow";
 
@@ -62,8 +62,9 @@ export function ApmConfigPage({ repo, focus, onBack, onDirty }: { repo: string; 
   const v = q.data;
   const rows = useMemo(() => (v ? configRows(v) : null), [v]);
   const pad = compact ? space[3] : space[6];
-  if (q.error && !v) return <View style={{ padding: pad }}><Banner text={`Couldn't read the run settings of ${repo}: ${msg(q.error)}`} onRetry={() => void q.refetch()} /></View>;
-  if (!v || !rows) return <View style={{ padding: pad, gap: space[3] }}>{[0, 1, 2].map((i) => <Skeleton key={i} h={88} r={radius.panel} />)}</View>;
+  const column = { width: "100%", maxWidth: contentWidth.panel, alignSelf: "center" } as const;
+  if (q.error && !v) return <View style={{ padding: pad }}><View style={column}><Banner text={`Couldn't read the run settings of ${repo}: ${msg(q.error)}`} onRetry={() => void q.refetch()} /></View></View>;
+  if (!v || !rows) return <View style={{ padding: pad }}><View style={{ ...column, gap: space[3] }}>{[0, 1, 2].map((i) => <Skeleton key={i} h={88} r={radius.panel} />)}</View></View>;
   const changed = Object.keys(edits);
   const editKey = (r: ConfigRow, val: unknown) => setEdits((e) => {
     const next = { ...e };
@@ -76,7 +77,7 @@ export function ApmConfigPage({ repo, focus, onBack, onDirty }: { repo: string; 
   return (
     <View style={{ flex: 1 }}>
       <ScrollView ref={scroller} style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: space[2], paddingBottom: space[7] }}>
-        <View style={{ width: "100%", maxWidth: 760, alignSelf: "center", gap: space[6] }}>
+        <View style={{ ...column, gap: space[6] }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: space[3] }}>
             <Btn kind="quiet" icon="ChevronLeft" label={focus === "profile" ? "For you" : "APM"} a11y={focus === "profile" ? "Back to For you" : "Back to the APM view"} onPress={onBack} />
             <Text accessibilityRole="header" accessibilityLabel={`APM configuration · ${repo}`} numberOfLines={1} style={{ flex: 1, fontSize: type.heading.fontSize, lineHeight: type.heading.lineHeight, fontWeight: type.heading.fontWeight, color: c.foreground }}>{compact ? repo : `APM configuration · ${repo}`}</Text>
@@ -109,7 +110,7 @@ export function ApmConfigPage({ repo, focus, onBack, onDirty }: { repo: string; 
         </View>
       </ScrollView>
       <View style={{ borderTopWidth: 1, borderColor: c.border, backgroundColor: c.surface1, paddingHorizontal: pad, paddingVertical: space[3] }}>
-        <View style={{ width: "100%", maxWidth: 760, alignSelf: "center", flexDirection: "row", alignItems: "center", gap: space[3] }}>
+        <View style={{ ...column, flexDirection: "row", alignItems: "center", gap: space[3] }}>
           <View style={{ flex: 1, minWidth: 0 }}>
             {changed.length ? (
               <>

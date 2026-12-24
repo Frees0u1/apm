@@ -128,7 +128,7 @@ The current window starts at `--since` (default `30d`) and ends at the current t
 
 **Input.** Events come from `events/<YYYY-MM-DD>.jsonl` for the UTC days of the window and lookback, and the legacy `events.1.jsonl` and `events.jsonl` files when they exist. The reader reads the legacy files in place and does not migrate them. Runs come from `runs/<YYYY-MM-DD>/*.json`, from `runs/archive/<YYYY-MM-DD>.json` (`{ v: 1, day, runs: { <id>: record } }`) for the UTC days of the window and lookback, and from the legacy flat `runs/*.json` and `runs/_migrating/*.json` files. An archive file counts as one file for the byte limits, and each run in it counts as one record. A bad archive envelope counts as `invalid`. Decisions come from `decisions/*.json`. Runs are deduplicated by `run`, and the record with the newer `times.updated` stays. On equal `times.updated`, a copy from a day folder or a legacy file stays over a copy from an archive. Merged events are deduplicated by `(pr, sha)`. Intervention events are deduplicated by their projected canonical JSON. Decisions are deduplicated by `id`. `ci-fix` events are deduplicated by `(issue, head, failures)`, and the record with the earlier `at` stays. Other `implementer.event` records are deduplicated by `(issue, event, at)`.
 
-**Limits.** `limits` gives `maxBytes` (all files), `maxFileBytes` (one file) and `maxRecords` (all records). The reader checks the size of a file with a stat before it reads the file. It does not open a file that exceeds a limit. It stops taking records when `maxRecords` is reached.
+**Limits.** `limits` gives `maxBytes` (all files), `maxFileBytes` (one file) and `maxRecords` (all records). The defaults match [Run budget](#run-budget). The reader checks the size of a file with a stat before it reads the file. It does not open a file that exceeds a limit. It stops taking records when `maxRecords` is reached.
 
 **Coverage.** `coverage.runs`, `coverage.events` and `coverage.decisions` each give `files`, `records`, `bytes` and these separate counters:
 
@@ -159,7 +159,16 @@ The snapshot keeps `size` and `domain` only when they match the short-ID pattern
 
 **Dependency.** `dependsOn` lists the ids of collectors that come earlier in the list. A listed id that is unknown or later in the list is refused. The harness starts the collector after each dependency ended. `ctx.results[id]` holds the result of each dependency. A dependency that does not end `ok` leaves the collector `notStarted` with the reason `dependency:<id>`. A dependency never makes the dependent collector run when the run is cancelled: the reason is then `cancelled`.
 
-**Limits.** One budget gives `maxBytes`, `maxFileBytes`, `maxRecords`, `maxElapsedMs`, `maxConcurrency` and `maxOutputBytes`. The snapshot read and all collectors use the same budget when the caller passes it to `readSnapshot` and to `runCollectors`. A limit is a non-negative integer.
+**Limits.** One budget sets six non-negative integer limits (`DEFAULT_LIMITS` in `scripts/eva/budget.mjs`):
+
+- `maxBytes`: total bytes read across all files (default `268435456`, 256 MiB).
+- `maxFileBytes`: maximum size of one file (default `8388608`, 8 MiB).
+- `maxRecords`: total records read across all inputs and collectors (default `100000`).
+- `maxElapsedMs`: maximum wall-clock time for the run (default `300000`, 5 minutes).
+- `maxConcurrency`: maximum collectors that run at once (default `4`).
+- `maxOutputBytes`: maximum size of `report.json` (default `8388608`, 8 MiB).
+
+The snapshot read and all collectors use the same budget when the caller passes it to `readSnapshot` and to `runCollectors`.
 
 **Admission.** Before the harness starts a worker, it checks the elapsed time, the free slots, the bytes and the records. When no slot is free, the harness waits for a worker to end. When another limit is spent, the harness starts no more workers. It records each collector it did not start with status `notStarted` and reason `budget:<limit>`.
 

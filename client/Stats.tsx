@@ -18,7 +18,7 @@ import { Banner, Btn, Empty, InlineError, MONO, msg, SettingInput, Segmented, Sk
 import { useAnimatedNumber } from "./motion";
 import { flowPercent, flowSummary, layoutFlow, ribbonPath } from "./permission-flow";
 import { kpiScaled, kpis, kpiText, statsState, trendPath, updatedText, type Kpi } from "./stats-kpis";
-import { optical, radius, space, type } from "./tokens";
+import { contentWidth, optical, radius, space, type } from "./tokens";
 
 export const STATS_KEY = ["apm", "stats"];
 const CHECKOUTS_KEY = ["apm", "stats-checkouts"];
@@ -137,7 +137,7 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
       <ScrollView style={{ flex: 1 }}
         contentContainerStyle={{ paddingTop: compact ? space[3] : space[4], paddingHorizontal: compact ? space[3] : space[6], paddingBottom: space[6] }}
         refreshControl={compact ? <RefreshControl refreshing={updating} onRefresh={pull.start} tintColor={c.foregroundMuted} /> : undefined}>
-        <View style={{ width: "100%", maxWidth: 960, alignSelf: "center", gap: space[6] }}>
+        <View style={{ width: "100%", maxWidth: contentWidth.panel, alignSelf: "center", gap: space[6] }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: space[3], flexWrap: "wrap" }}>
             <View style={{ width: compact ? "100%" : 264 }}>
               <Segmented options={WINDOW_OPTIONS} value={p.window} onChange={p.onWindow} a11y="Window" />

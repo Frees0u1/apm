@@ -29,6 +29,8 @@ export const GROUPS = [
     view: "Task card", file: "TaskBoard.tsx", component: "IssueCard",
     controls: [["Move", "Move #"], ["Primary action", "{primaryA11y}"]],
   },
+  // The epic's block on a task card: progress and item rows only, no control.
+  { view: "Epic line", file: "WaitingChip.tsx", component: "EpicLine", controls: [] },
   { view: "Blocked preview", file: "TaskBoard.tsx", component: "BlockedPreview", controls: [["Open blocked reason", "Blocked "]] },
   {
     view: "Blocked sheet", file: "TaskBoard.tsx", component: "BlockedSheet", sheets: [["Blocked sheet", "{issue ? `${issue.title} ${refOf(issue, multi)}` : \"Blocked\"}"]],
@@ -192,7 +194,7 @@ export const GROUPS = [
   { view: "Agents list", file: "Agents.tsx", component: "AgentListRow", controls: [["Agent", "{profileLabel(a, refText)}"]] },
   { view: "Agents title row", file: "AgentsTab.tsx", component: "AgentsTab", controls: [["Mode", "Agents mode"]] },
   { view: "Agents title row", file: "AgentsLine.tsx", component: "Line", controls: [["Full screen", "{p.full ? \"Exit full screen\" : \"Full screen\"}"]] },
-  { view: "Mode tag", file: "AgentsLine.tsx", component: "ModeTag", controls: [["Back to now", "{`${label}. Back to now`}"]] },
+  { view: "Mode tag", file: "AgentsLine.tsx", component: "ModeTag", controls: [["Back to now", "{`${a11y}. Back to now`}"]] },
   { view: "Booth", file: "AgentsLine.tsx", component: "Booth", controls: [["Open agent", "{`${agentWho(a, \"the repository\")}, ${stateWord(a)}. Open`}"]] },
   { view: "Booth", file: "AgentsLine.tsx", component: "SupervisorRobot", controls: [["Open supervisor", "{`${label}. Open its conversation`}"], ["Open supervisor profile", "{`${label}. Open profile`}"]] },
   { view: "Station column", file: "AgentsLine.tsx", component: "StationColumn", controls: [["Full station names", "{full ? \"Stations, full names. Press to shorten\" : \"Stations. Press for full names\"}"]] },

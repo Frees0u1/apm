@@ -7,7 +7,7 @@ import { configGet, notifyLog, profileSave, type NotifyLogEntry } from "../share
 import { age } from "./format";
 import { Banner, Btn, InlineError, msg, Press, Segmented, SettingGroup, SettingRow, Skeleton, useUi } from "./kit";
 import { CHANNELS, channelOf, hasModeRule, historyPane, NOTIFY_ROWS, rowStep, shownChannel, writeRequest, type NotifyChannel, type RowEvent, type RowState } from "./notifications";
-import { optical, radius, space, type } from "./tokens";
+import { contentWidth, optical, radius, space, type } from "./tokens";
 
 const CONFIG_KEY = (repo: string) => ["apm", "config", repo];
 const LOG_KEY = (repo: string) => ["apm", "notify-log", repo];
@@ -53,7 +53,7 @@ export function NotificationsView({ repo, onBack, onShowIssue }: { repo: string;
   return (
     <View style={{ flex: 1 }}>
       <ScrollView keyboardShouldPersistTaps="handled" style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: space[2], paddingBottom: space[7] }}>
-        <View style={{ width: "100%", maxWidth: 760, alignSelf: "center", gap: space[6] }}>
+        <View style={{ width: "100%", maxWidth: contentWidth.panel, alignSelf: "center", gap: space[6] }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: space[3] }}>
             <Btn kind="quiet" icon="ChevronLeft" label="Back" a11y="Back from Notifications" onPress={onBack} />
             <Text accessibilityRole="header" style={{ flex: 1, fontSize: type.heading.fontSize, lineHeight: type.heading.lineHeight, fontWeight: type.heading.fontWeight, color: c.foreground }}>Notifications</Text>

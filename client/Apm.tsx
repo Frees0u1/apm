@@ -20,7 +20,7 @@ import { EngineBanners } from "./EngineBanners";
 import { EnginePanel } from "./EnginePanel";
 import { useUi } from "./kit";
 import { refreshApm, useUserRefresh } from "./refresh";
-import { space } from "./tokens";
+import { contentWidth, space } from "./tokens";
 
 /* ---------- Data ---------- */
 
@@ -114,7 +114,7 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
   return (
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: compact ? space[3] : space[6], paddingTop: space[2], paddingBottom: space[7] }}
       refreshControl={compact ? <RefreshControl refreshing={pull.refreshing} onRefresh={pull.start} tintColor={c.foregroundMuted} /> : undefined}>
-      <View style={{ width: "100%", maxWidth: 1120, alignSelf: "center", gap }}>
+      <View style={{ width: "100%", maxWidth: contentWidth.panel, alignSelf: "center", gap }}>
         <EngineBanners data={status.data} a={a} repo={p.repo} onCreateSupervisor={() => startSupervisor({ repo: p.repo })} onBindClaim={() => bindClaim({ repo: p.repo })} />
         <View style={{ gap }}>{engine}{side}</View>
       </View>
