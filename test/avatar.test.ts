@@ -4,6 +4,14 @@ import test from "node:test";
 import { runAvatarState, type RunRow } from "../shared/panel.ts";
 
 const run = (state: string, routed = false) => ({ state, routed }) as unknown as RunRow;
+const dir = new URL("../client/", import.meta.url);
+const sources = readdirSync(dir).filter((n) => /\.tsx?$/.test(n)).map((f) => [f, readFileSync(new URL(f, dir), "utf8")] as const);
+const read = (f: string) => sources.find(([n]) => n === f)![1];
+const bodyOf = (src: string, fn: string) => {
+  const start = src.indexOf(`function ${fn}`);
+  assert.ok(start >= 0, `${fn} exists`);
+  return src.slice(start, src.indexOf("\n}\n", start));
+};
 
 test("a run's avatar ring follows its state", () => {
   assert.equal(runAvatarState(run("running")), "running");
@@ -13,14 +21,26 @@ test("a run's avatar ring follows its state", () => {
   for (const s of ["queued", "starting", "suspended", "ended", "reported", "published", "done", "cancelled"]) assert.equal(runAvatarState(run(s)), "idle", s);
 });
 
-test("only the shared avatar module draws the ring; RunAvatar draws no border of its own", () => {
-  const dir = new URL("../client/", import.meta.url);
-  for (const f of readdirSync(dir).filter((n) => n.endsWith(".tsx") && n !== "Agents.tsx")) {
-    assert.doesNotMatch(readFileSync(new URL(f, dir), "utf8"), /<RunningRing|<AttentionRing/, `${f} uses a ring directly`);
+test("every agent avatar is the shared robot: no client file draws one through Face, SHAPES, RunningRing or a vendor mark", () => {
+  for (const [f, src] of sources) {
+    assert.doesNotMatch(src, /\bFace\b|\bSHAPES\b|\bRunningRing\b|\bringColor\b/, `${f} keeps an old avatar part`);
   }
-  const apm = readFileSync(new URL("run-ui.tsx", dir), "utf8");
-  const start = apm.indexOf("function RunAvatar");
-  const body = apm.slice(start, apm.indexOf("\n}\n", start));
-  assert.ok(start > 0 && body.includes("<ProviderAvatar"), "RunAvatar renders the shared avatar");
-  assert.doesNotMatch(body, /border/, "RunAvatar has no border");
+  // The vendor mark stays only for provider rows: its definition in Agents.tsx and its two users.
+  const marks = sources.filter(([, src]) => /<VendorMark\b/.test(src)).map(([f]) => f).sort();
+  assert.deepEqual(marks, ["ProvidersPanel.tsx", "panel-kit.tsx"]);
+  assert.doesNotMatch(bodyOf(read("Agents.tsx"), "ProviderAvatar"), /VendorMark|vendorIcon/, "ProviderAvatar draws no vendor mark");
+  assert.match(bodyOf(read("Agents.tsx"), "ProviderAvatar"), /<Robot\b/, "ProviderAvatar renders the shared Robot");
+  assert.match(bodyOf(read("Agents.tsx"), "ProviderAvatar"), /width: size, height: size/, "ProviderAvatar keeps a size x size box");
+});
+
+test("only the robot draws an avatar's state ring; only the +N chip uses AttentionRing; RunAvatar draws no border of its own", () => {
+  for (const [f, src] of sources.filter(([n]) => n !== "Agents.tsx")) {
+    assert.doesNotMatch(src, /<AttentionRing/, `${f} uses the chip's ring directly`);
+  }
+  const agents = read("Agents.tsx");
+  assert.equal(agents.match(/<AttentionRing\b/g)?.length, 1, "AttentionRing has one use");
+  assert.match(bodyOf(agents, "AgentRow"), /<AttentionRing radius=\{size \/ 2\} \/>/, "the one use is the +N chip");
+  const body = bodyOf(read("run-ui.tsx"), "RunAvatar");
+  assert.ok(body.includes("<ProviderAvatar"), "RunAvatar renders the shared avatar");
+  assert.doesNotMatch(body, /border|badge/, "RunAvatar has no border and no badge");
 });

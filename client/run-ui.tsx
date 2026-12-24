@@ -3,12 +3,12 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { useLayoutEffect, useState, type ReactNode } from "react";
 import { Animated, Text, View } from "react-native";
 import { ago, runAvatarState, runLabel, runPill, type RunRow } from "../shared/contracts";
-import { providerOf } from "../shared/agents";
+import { isAgentRole, providerOf } from "../shared/agents";
 import { ProviderAvatar } from "./Agents";
 import { useUi } from "./kit";
 import { exitMs, useAnimatedValue, useRowMotion } from "./motion";
 import { cachedTone, stateFamily } from "./tint";
-import { radius, space, type } from "./tokens";
+import { avatar, radius, space, type } from "./tokens";
 
 // The run state pill: word plus icon; waiting and running take client/tint.ts families. The frame keeps its place when the state
 // changes: its tone eases to the new one and the old text and icon cross-fade into the new (instant under reduce motion). The
@@ -63,12 +63,12 @@ export function StatePill({ state, run }: { state: string; run?: RunRow | null }
   );
 }
 
-// The run's provider as the shared avatar (2.6): no role badge (the row title has the role), no outline of its own; the
-// state pill names the state, the avatar shows only the running or attention ring.
+// The run's provider as the shared avatar (2.6), the robot in the run's role shade: no role badge (the row title has the
+// role), no outline of its own; the state pill names the state, the robot shows it with its lamp, its eyes and its bob.
 export function RunAvatar({ r }: { r: RunRow }) {
   return (
     <View style={{ margin: space[1] }}>
-      <ProviderAvatar provider={providerOf((r.provider ?? "?").split(":")[0])} state={runAvatarState(r)} size={28} />
+      <ProviderAvatar provider={providerOf((r.provider ?? "?").split(":")[0])} role={isAgentRole(r.role) ? r.role : "implementer"} state={runAvatarState(r)} size={avatar.md} bobKey={r.run} />
     </View>
   );
 }
