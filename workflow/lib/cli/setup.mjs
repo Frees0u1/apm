@@ -4,7 +4,6 @@ import { loadChecked } from "../kit-intact.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
-import { ignore } from "../../../shared/ignore.mjs";
 
 // Every module loads through `need`: a failed load exits 75 with the install marker, and the kit is checked after each
 // load, before the command acts (workflow/spec/engine.md, Kit guard).
@@ -204,8 +203,8 @@ function testCommandHint(baseline, example, YAML) {
   let current;
   try {
     current = YAML.parse(fs.readFileSync(example, "utf8"))?.commands?.test;
-  } catch (e) {
-    ignore("the example is not YAML: config check reports it, and the test command hint is left out", e);
+  } catch {
+    // The example is not YAML: apm-flow config check reports that. The hint is only left out.
     return null;
   }
   if (typeof current === "string" && current.trim()) return null;
