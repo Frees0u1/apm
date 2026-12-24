@@ -1,10 +1,13 @@
-// Loaded before every test file (package.json "test": node --import ./test/setup.mjs), in the runner and in each test
-// file's own process. Keeps the suite in a folder of its own so it runs in a provider's sandbox (an implementer runs it in
-// its worktree) and never touches the machine:
+// Loaded before every test file (package.json "test": node --import ./test/setup.mjs), in each test file's own process (the
+// `node --test` runner does not load it). Keeps the suite in a folder of its own so it runs in a provider's sandbox (an
+// implementer runs it in its worktree) and never touches the machine:
 //   - temporary files go to a fresh apm-test-XXXXXX in the system temporary folder, or to <repo>/.apm/tmp/test-XXXXXX
 //     when that folder cannot be used (TMPDIR, so every os.tmpdir() caller follows; .apm/ is git-ignored), made unique
-//     by mkdtemp so a leftover folder is never reused, and removed when the process that made it exits or is
-//     interrupted (SIGINT, SIGTERM); test file processes reuse the runner's directory;
+//     by mkdtemp so a leftover folder is never reused. A full `npm test` makes the folder in scripts/test-slot.mjs
+//     (APM_TEST_TMP): every file process shares it and the wrapper removes it. A direct run makes its own folder here, and
+//     removes it when the process exits or is interrupted (SIGINT, SIGTERM, SIGHUP). Each folder holds an owner record,
+//     and a run first removes the folders of dead runs (scripts/test-tmp.mjs), so a run killed with SIGKILL leaves a
+//     folder only until the next run;
 //   - git reads an empty global config of its own and no system config, and commits with a fixed identity, so no test
 //     depends on (or changes) the machine's git setup, and never looks above the temporary directory for a repository;
 //   - APM_IDENTITY=human, so the git calls of the fixtures never go through the identity wrappers of an agent session;
@@ -15,48 +18,65 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { makeRunDir, REPO_PATTERN, SYSTEM_PATTERN, sweepRunDirs } from "../scripts/test-tmp.mjs";
 
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+// Engine state must never land in the repository root (an empty state folder once made a test write there). Note which of
+// these files exist now; a new one at exit fails the run and is named. A developer's old leftover does not. Every test file's
+// process gets here (the runner does not load this file), so a leak fails the file that sees it at exit. It runs when
+// scripts/test-slot.mjs gave the run its folder too.
+const LEAKS = ["engine.json", "engine.lease", "queue.json"];
+const before = new Set(LEAKS.filter((f) => fs.existsSync(path.join(root, f))));
+process.on("exit", () => {
+  const leaked = LEAKS.filter((f) => !before.has(f) && fs.existsSync(path.join(root, f)));
+  if (!leaked.length) return;
+  console.error(`test guard: the run left engine state in the repository root: ${leaked.join(", ")} (a test wrote to the working folder; #1124)`);
+  process.exitCode = 1;
+});
 if (!process.env.APM_TEST_TMP) {
-  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  // A direct `node --test` run (no wrapper): first remove the folders of dead runs, then make one with an owner record.
   // The system temporary folder first: a full run makes about 350 000 file events, and inside the repository each one
   // reaches every file watcher of the worktree (the Paseo workspace observer, an IDE) and fseventsd. A sandbox
   // that refuses that folder gets the folder in the repository, as before.
+  const system = (() => {
+    try {
+      return fs.realpathSync(os.tmpdir());
+    } catch {
+      return null;
+    }
+  })();
+  const repoBase = path.join(root, ".apm", "tmp");
+  sweepRunDirs({ bases: [...(system ? [{ dir: system, pattern: SYSTEM_PATTERN }] : []), { dir: repoBase, pattern: REPO_PATTERN }] });
   const makeDir = () => {
     try {
-      return fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "apm-test-"));
+      return makeRunDir(fs.realpathSync(os.tmpdir()), "apm-test-");
     } catch {
-      const base = path.join(root, ".apm", "tmp");
-      fs.mkdirSync(base, { recursive: true });
-      return fs.mkdtempSync(path.join(base, "test-"));
+      fs.mkdirSync(repoBase, { recursive: true });
+      return makeRunDir(repoBase, "test-");
     }
   };
   const dir = makeDir();
   process.env.APM_TEST_TMP = dir;
+  // The folder of a run made here goes when the process that made it ends. A folder from the wrapper is the wrapper's.
   const cleanup = () => fs.rmSync(dir, { recursive: true, force: true });
   process.on("exit", cleanup);
-  // Engine state must never land in the repository root (an empty state folder once made a test write there). Note which
-  // of these files exist now; a new one at exit fails the run and is named. A developer's old leftover does not. Each test
-  // file's process gets here (the runner does not load this file), so a leak fails the file that sees it at exit.
-  const LEAKS = ["engine.json", "engine.lease", "queue.json"];
-  const before = new Set(LEAKS.filter((f) => fs.existsSync(path.join(root, f))));
-  process.on("exit", () => {
-    const leaked = LEAKS.filter((f) => !before.has(f) && fs.existsSync(path.join(root, f)));
-    if (!leaked.length) return;
-    console.error(`test guard: the run left engine state in the repository root: ${leaked.join(", ")} (a test wrote to the working folder; #1124)`);
-    process.exitCode = 1;
-  });
   // Node skips "exit" handlers when a signal kills the process: clean up, then die of the same signal.
-  for (const signal of ["SIGINT", "SIGTERM"])
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"])
     process.once(signal, () => {
       cleanup();
       process.kill(process.pid, signal);
     });
 }
-const tmp = process.env.APM_TEST_TMP;
+// The run folder can be shared by every test file process of a run (scripts/test-slot.mjs), and files run in parallel. Each
+// process works in a folder of its own inside it, so one file never sees the folders, config or state another file made
+// (a test that lists the siblings of its fixture folder would find them).
+const run = process.env.APM_TEST_TMP;
+const tmp = path.join(run, `p${process.pid}`);
+fs.mkdirSync(tmp, { recursive: true });
 process.env.TMPDIR = process.env.TMP = process.env.TEMP = tmp;
 
 const gitconfig = path.join(tmp, "gitconfig");
-if (!fs.existsSync(gitconfig)) fs.writeFileSync(gitconfig, "[init]\n\tdefaultBranch = main\n");
+fs.writeFileSync(gitconfig, "[init]\n\tdefaultBranch = main\n");
 Object.assign(process.env, {
   GIT_CONFIG_GLOBAL: gitconfig,
   GIT_CONFIG_NOSYSTEM: "1",

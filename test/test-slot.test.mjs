@@ -16,6 +16,7 @@ const slots = (dir) => fs.readdirSync(dir).filter((f) => /^slot-\d+\.json$/.test
 // exists), then exits with a code or a signal.
 const CHILD = `import fs from "node:fs";
 const [log, tag, ms, how] = process.argv.slice(2);
+fs.writeFileSync(log + ".tmpdir", process.env.APM_TEST_TMP ?? "");
 fs.appendFileSync(log, \`start \${tag} \${Date.now()} \${process.pid}\\n\`);
 const end = () => {
   fs.appendFileSync(log, \`end \${tag} \${Date.now()}\\n\`);
@@ -253,4 +254,67 @@ test("package.json: npm test runs through the wrapper; test:scans and CI do not"
   assert.match(scripts.test, /^node scripts\/test-slot\.mjs -- node .*--test /);
   assert.doesNotMatch(scripts["test:scans"], /test-slot/);
   assert.doesNotMatch(fs.readFileSync(path.join(ROOT, ".github", "workflows", "ci.yml"), "utf8"), /test-slot|run: npm test/);
+});
+
+// The run folder: the wrapper makes it in the system temporary folder (here TMPDIR, a folder of the test's own), so every
+// file process of the run shares it.
+const runEnv = (t) => ({ TMPDIR: t.dir, APM_TEST_TMP: undefined });
+const runDirs = (t) => fs.readdirSync(t.dir).filter((f) => /^apm-test-[A-Za-z0-9]{6}$/.test(f)).map((f) => path.join(t.dir, f));
+const ownerOf = (dir) => JSON.parse(fs.readFileSync(path.join(dir, "owner.json"), "utf8"));
+
+test("wrapper: the command gets one APM_TEST_TMP with an owner record (wrapper pid, command pid); it is gone after a normal exit", async () => {
+  const t = setup();
+  const run = wrap(t, ["tmp", "gate"], runEnv(t));
+  await until(() => events(t.log).length === 1 && runDirs(t).length === 1);
+  const [dir] = runDirs(t);
+  assert.equal(fs.readFileSync(t.log + ".tmpdir", "utf8"), dir);
+  await until(() => ownerOf(dir).child !== null);
+  assert.deepEqual({ pid: ownerOf(dir).pid, child: ownerOf(dir).child }, { pid: run.p.pid, child: events(t.log)[0].pid });
+  fs.writeFileSync(t.log + ".go", "");
+  const r = await run.done;
+  assert.equal(r.code, 0, r.stderr);
+  assert.deepEqual(runDirs(t), []);
+});
+
+for (const signal of ["SIGTERM", "SIGHUP"])
+  test(`wrapper: ${signal} removes the run folder`, async () => {
+    const t = setup();
+    const run = wrap(t, ["tmp", "60000"], runEnv(t));
+    await until(() => events(t.log).length === 1 && runDirs(t).length === 1);
+    run.p.kill(signal);
+    const r = await run.done;
+    assert.equal(r.signal, signal, r.stderr);
+    assert.deepEqual(runDirs(t), []);
+  });
+
+test("wrapper: after SIGKILL of the wrapper and its command the run folder stays, and the next run removes it", async () => {
+  const t = setup();
+  const run = wrap(t, ["tmp", "60000"], runEnv(t));
+  await until(() => events(t.log).length === 1 && runDirs(t).length === 1);
+  const [dir] = runDirs(t);
+  await until(() => ownerOf(dir).child !== null);
+  const childPid = events(t.log)[0].pid;
+  run.p.kill("SIGKILL");
+  await run.done;
+  process.kill(childPid, "SIGKILL");
+  await until(() => !isAlive(childPid));
+  assert.ok(fs.existsSync(dir), "the killed run left its folder");
+  // The owner is dead but the record is young: the sweep keeps it until the grace time has passed.
+  const owner = ownerOf(dir);
+  fs.writeFileSync(path.join(dir, "owner.json"), JSON.stringify({ ...owner, startedAt: owner.startedAt - 10 * 60_000 }));
+  const next = await wrap(t, ["next", "10"], runEnv(t)).done;
+  assert.equal(next.code, 0, next.stderr);
+  assert.ok(!fs.existsSync(dir), "the next run removes the folder of the dead run");
+  assert.deepEqual(runDirs(t), []);
+});
+
+test("wrapper: an APM_TEST_TMP that is already set is passed on and not removed", async () => {
+  const t = setup();
+  const own = path.join(t.dir, "given");
+  fs.mkdirSync(own);
+  const r = await wrap(t, ["given", "10"], { TMPDIR: t.dir, APM_TEST_TMP: own }).done;
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(fs.readFileSync(t.log + ".tmpdir", "utf8"), own);
+  assert.ok(fs.existsSync(own));
+  assert.deepEqual(runDirs(t), []);
 });

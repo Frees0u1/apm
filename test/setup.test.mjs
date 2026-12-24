@@ -18,7 +18,10 @@ const ownFolder = (dir) => inRepo(dir) || (!dir.startsWith(ROOT + path.sep) && p
 
 test("test setup: temporary files, git config and the APM homes are in the run's own folder", () => {
   const tmp = os.tmpdir();
-  assert.ok(ownFolder(tmp), tmp);
+  // Each process works in p<pid> inside the run folder, so files that run in parallel never see each other's folders.
+  assert.equal(path.basename(tmp), `p${process.pid}`);
+  assert.ok(ownFolder(path.dirname(tmp)), tmp);
+  assert.equal(process.env.APM_TEST_TMP, path.dirname(tmp));
   for (const v of ["TMPDIR", "TMP", "TEMP"]) assert.equal(process.env[v], tmp, v);
   assert.ok(process.env.GIT_CONFIG_GLOBAL.startsWith(tmp + path.sep), process.env.GIT_CONFIG_GLOBAL);
   assert.equal(process.env.GIT_CONFIG_NOSYSTEM, "1");
@@ -36,18 +39,41 @@ test("test setup: git commits with the fixed identity and finds no repository ab
   assert.equal(git("symbolic-ref", "--short", "HEAD").stdout.trim(), "main");
 });
 
-test("test setup: each run gets a folder of its own, removed when the run is interrupted", () => {
+// The setup of a direct run sweeps the temporary folder, so these children keep this run's own TMPDIR: the sweep lists the
+// run's folder and never the host's system temporary folder.
+for (const signal of ["SIGTERM", "SIGHUP"])
+test(`test setup: each run gets a folder of its own, removed when the run is interrupted (${signal})`, () => {
   const env = { ...process.env };
-  for (const v of ["APM_TEST_TMP", "TMPDIR", "TMP", "TEMP", "APM_CONFIG_HOME", "XDG_STATE_HOME"]) delete env[v];
-  const script = "console.log(process.env.APM_TEST_TMP); process.kill(process.pid, 'SIGTERM'); setTimeout(() => {}, 5000);";
+  for (const v of ["APM_TEST_TMP", "TMP", "TEMP", "APM_CONFIG_HOME", "XDG_STATE_HOME"]) delete env[v];
+  const script = `console.log(process.env.APM_TEST_TMP); process.kill(process.pid, '${signal}'); setTimeout(() => {}, 5000);`;
   const runs = [0, 1].map(() => spawnSync(process.execPath, ["--import", path.join(ROOT, "test", "setup.mjs"), "-e", script], { cwd: ROOT, env, encoding: "utf8" }));
   const dirs = runs.map((r) => r.stdout.trim());
   for (const [i, r] of runs.entries()) {
-    assert.equal(r.signal, "SIGTERM", r.stderr);
+    assert.equal(r.signal, signal, r.stderr);
     assert.ok(ownFolder(dirs[i]), dirs[i]);
     assert.ok(!fs.existsSync(dirs[i]), `${dirs[i]} is left behind`);
   }
   assert.notEqual(dirs[0], dirs[1]);
+});
+
+test("test setup: a given APM_TEST_TMP is used as it is: no sweep, no cleanup, and the engine-state leak guard still runs", () => {
+  const own = fs.mkdtempSync(path.join(os.tmpdir(), "given-"));
+  const dead = path.join(own, "apm-test-dead00");
+  fs.mkdirSync(dead);
+  fs.writeFileSync(path.join(dead, "owner.json"), JSON.stringify({ pid: 2_000_000_000, child: null, startedAt: 0 })); // no such process
+  const env = { ...process.env, APM_TEST_TMP: own, TMPDIR: own };
+  const script = "console.log(process.env.APM_TEST_TMP, process.listenerCount('exit'));";
+  const run = () => spawnSync(process.execPath, ["--import", path.join(ROOT, "test", "setup.mjs"), "-e", script], { cwd: ROOT, env, encoding: "utf8" });
+  const r = run();
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.trim().split(" ")[0], own);
+  assert.equal(r.stdout.trim().split(" ")[1], "1", "the leak guard is the one exit handler (no cleanup of a folder that is not the setup's)");
+  assert.ok(fs.existsSync(dead), "no sweep when the folder is given");
+  assert.ok(fs.existsSync(own), "a given folder is not removed");
+  // Without the variable the same setup sweeps the dead folder of the base it lists.
+  delete env.APM_TEST_TMP;
+  assert.equal(run().status, 0);
+  assert.ok(!fs.existsSync(dead), "a direct run sweeps the folders of dead runs");
 });
 
 test("test setup: a system temporary folder that cannot be used leaves the run in <repo>/.apm/tmp", () => {
