@@ -30,7 +30,7 @@ export const FLAGS = {
   "runtime extend": { "--for": true, "--until": true, "--by": true },
   "permissions ls": { "--json": false },
   "permissions explain": { "--tool": true, "--input": true, "--provider": true, "--cwd": true, "--json": false },
-  "permissions replay": { "--since": true, "--cwd": true, "--json": false },
+  "permissions replay": { "--since": true, "--json": false },
   "permissions grant": { "--role": true, "--pattern": true, "--reason": true, "--for": true, "--until": true, "--provider": true, "--by": true },
   "permissions revoke": { "--by": true },
   migrate: { "--apply": false, "--force": false, "--all": false, "--name": true, "--json": false, "--by": true },

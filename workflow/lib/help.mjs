@@ -116,9 +116,10 @@ Setup
   permissions explain <role> '<command>' | <role> --tool <name> [--input <json>] [--provider <name>] [--cwd <dir>] [--json]
                                             what the broker would do with a request, without running it: the
                                             decision, the tier and rule behind it, how it parses and which capability
-  permissions replay [--since <time>] [--cwd <dir>] [--json]
+  permissions replay [--since <time>] [--json]
                                             the requests that waited for you (the event log) again under today's rules
-                                            and grants: what is now allowed, denied, or would still ask
+                                            and grants, each in its run's recorded worktree: what is now allowed,
+                                            denied, or would still ask; requests with no worktree are counted apart
   permissions ls [--json]                   permission grants ("always allow"), applied under every profile
   permissions grant --role <role|*> --pattern <glob> [--for <dur>|--until <time>] [--reason <text>]
                                             record a grant
