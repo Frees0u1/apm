@@ -13,7 +13,7 @@ import { fileReads, fileWrites, parseCommand, simples, stripGitGlobals } from ".
 import { NPM_ROOT, NPM_VIEW, PASEO_READ, dryRunQuery, helpQuery, isQuery, providerInfoQuery } from "./read-queries.mjs";
 import { optionCommands, plainTiming, runs, withoutNodeProfiling, withoutWrappers } from "./rules.mjs";
 import { isInside } from "./paths.mjs";
-import { dotGlob, expandLoop, inDoubleQuotes } from "./shell-loop.mjs";
+import { dotGlob, inDoubleQuotes, writeOut } from "./shell-loop.mjs";
 
 // Commands by capability, matched on the whole command line (first words). `find` is not here: -delete and -exec make
 // it a write or an execution. Its listing form has a check of its own (byProgram, findStarts).
@@ -313,7 +313,8 @@ function xargsScript(top, ctx, depth) {
 // The parts of a command line (a loop written out, substitutions resolved) and, in `extras`, the inner commands of its
 // substitutions; null when the line cannot be read.
 function prepare(command, ctx, scope = new Map(), depth = 0) {
-  const expanded = expandLoop(command, ctx, { readable: (p) => readable(p, ctx) }) ?? command;
+  const out = writeOut(command, ctx, { readable: (p) => readable(p, ctx) });
+  const expanded = out?.text ?? command;
   const tree = parseCommand(expanded);
   if (!tree) return null;
   const own = new Map(scope);
@@ -330,7 +331,7 @@ function prepare(command, ctx, scope = new Map(), depth = 0) {
   if (!vars) own.clear();
   // No part may name the variable other than as `$B` or `${B}`: `read B`, `mapfile B`, `B+=x`, `$((B=5))` assign it too.
   const free = (name) => !top.some((p) => [...p.words, ...p.env.map((e) => e.value)].some((w) => new RegExp(`\\b${name}\\b`).test(w.replace(REF, (m, a, b) => ((a ?? b) === name ? "" : m))) || (/^-[A-Za-z]/.test(w) && w.endsWith(name))));
-  const plain = plainLine(command, expanded, tree, top, [...scope.keys()].filter((k) => k.startsWith("unres:")).map((k) => k.slice(6)));
+  const plain = plainLine(command, out, tree, top, [...scope.keys()].filter((k) => k.startsWith("unres:")).map((k) => k.slice(6)));
   for (const n of plain.names) own.set(`unres:${n}`, "1");
   const parts = top.map((p) => resolve(p, ctx, own, extras, depth, vars, free, plain));
   // A pipeline into `xargs sh -c` whose script is all reads: its commands are judged as units, and the xargs stage is marked.
