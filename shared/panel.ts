@@ -731,20 +731,23 @@ export function mergeApprover(e: MergeEntry): { name: string; a11y: string } | n
     ? { name: "Supervisor", a11y: `Approved by Supervisor for ${e.approvedBy}` }
     : { name: e.approvedBy, a11y: `Approved by ${e.approvedBy}` };
 }
-// The quiet facts under a queue row, each a short piece: head, queue age, and the retry count with its end. A current
-// approval is the approve icon (mergeApprover), so only a stale approval or none is a fact here.
+// The quiet facts on a queue row's meta line, each a short piece: the approval, queue age, and the retry count with its end.
+// A current approval is the approve icon (mergeApprover), so only a stale approval or none is a fact here. No `head <sha>`:
+// the only sha is the approved head of a stale approval (warning tone), the one case where the maintainer needs it.
 export function mergeFacts(e: MergeEntry, now: number): string[] {
   const stale = !!e.approvedHead && e.approvedHead !== e.head;
   return [
-    `head ${shortSha(e.head)}`,
     stale ? `approved ${shortSha(e.approvedHead)}` : !e.approvedHead ? "not approved" : e.approvedBy ? null : "approved",
     e.enqueuedAt ? `queued ${ago(e.enqueuedAt, now)}` : null,
     // A backing-off row's step line already says when the retry comes, so the end shows once.
     e.attempts ? `attempt ${e.attempts} of ${MERGE_ATTEMPTS}${e.until && !(e.stage === "backing-off" && !e.step) ? ` · until ${clock(e.until, now)}` : ""}` : null,
   ].filter((x): x is string => !!x);
 }
+// Whether a queued row draws its stage chip: the position already says the order, so a `next` row that is not the queue
+// head has no chip. The head row and every other stage keep it.
+export const mergeChipShown = (e: Pick<MergeEntry, "stage">, isHead: boolean): boolean => isHead || e.stage !== "next";
 // A queued row's accessible name: the label of a press row hides its content from screen readers, so it carries the PR, position,
-// stage word, step, "clears when" and the badge texts.
+// stage word (also when the chip is hidden), step, "clears when" and the badge texts.
 export const mergeRowLabel = (e: MergeEntry, word: string, step: string | null): string =>
   [`Open PR #${e.pr}${e.title ? ` ${e.title}` : ""} on GitHub`, e.position ? `position ${e.position}` : null, word, step, e.clears ? `clears when ${e.clears}` : null, ...mergeBadges(e).map((b) => b.text), mergeApprover(e)?.a11y]
     .filter(Boolean).join(", ");
