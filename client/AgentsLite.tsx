@@ -3,18 +3,19 @@
 // frame scheduler (those live in the Full flow body, client/AgentsTab.tsx).
 import { ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { useEffect, useState, type ReactNode } from "react";
-import { RefreshControl, Text, View } from "react-native";
+import { RefreshControl, View } from "react-native";
 import type { RunFilter, RunRow } from "../shared/contracts";
 import { useAct } from "./act";
 import { useEngineStatus, useMe, useRunsFeed, useRuntimeFeed } from "./Apm";
 import { setLiteRetry } from "./agents-line";
+import { AgentsTitleRow } from "./AgentsTitleRow";
 import { useUi } from "./kit";
 import { useUserRefresh } from "./refresh";
 import { runTitle } from "./run-ui";
 import { RunSlotsPanel } from "./RunSlots";
 import { rowBrief } from "./task-brief";
 import { TaskBrief } from "./TaskBrief";
-import { space, type } from "./tokens";
+import { contentWidth, space } from "./tokens";
 import { useRunsPaging } from "./useRunsPaging";
 
 type Props = { repo: string; openAgent?: (agentId: string) => void; openRun?: { run: string; nonce: number } | null; onConsumeOpenRun?(): void; modeSwitch: ReactNode; onSettings?(): void };
@@ -37,14 +38,10 @@ export function AgentsLite(p: Props) {
   const pull = useUserRefresh(() => { retry(); return Promise.resolve(); });
   return (
     <View style={{ flex: 1 }}>
+      <AgentsTitleRow modeSwitch={p.modeSwitch} />
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: compact ? space[3] : space[6], paddingTop: space[2], paddingBottom: space[7] }}
         refreshControl={compact ? <RefreshControl refreshing={pull.refreshing} onRefresh={pull.start} tintColor={c.foregroundMuted} /> : undefined}>
-        <View style={{ width: "100%", maxWidth: 1120, alignSelf: "center", gap: compact ? space[4] : space[5] }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], minHeight: compact ? 36 : 44 }}>
-            <Text accessibilityRole="header" style={{ fontSize: type.heading.fontSize, lineHeight: type.heading.lineHeight, fontWeight: "700", color: c.foreground }}>Agents</Text>
-            <View style={{ flex: 1 }} />
-            <View style={{ width: compact ? 140 : 176 }}>{p.modeSwitch}</View>
-          </View>
+        <View style={{ width: "100%", maxWidth: contentWidth.panel, alignSelf: "center", gap: compact ? space[4] : space[5] }}>
           <RunSlotsPanel data={live} status={status.data} me={me} more={more} filter={filter} onFilter={setFilter}
             attention={{ ...attention, onRetry: retry }} history={{ rows: historyRows, loading: historyLoading, error: more.error, onRetry: retry }}
             onOpen={setSheet} openAgent={p.openAgent} onSettings={p.onSettings ?? (() => {})} />

@@ -308,7 +308,7 @@ export function Segmented<T extends string>(p: { options: { value: T; label: str
       {p.options.map((o) => (
         <Press key={o.value} accessibilityRole="tab" accessibilityLabel={o.label} accessibilityState={{ selected: o.value === p.value }} disabled={p.disabled} hover={false} hitSlop={touch ? { top: 8, bottom: 8 } : undefined}
           onPress={() => p.onChange(o.value)} style={{ flex: 1, minHeight: 28, alignItems: "center", justifyContent: "center", borderRadius: radius.control - optical }}>
-          <Text style={{ fontSize: type.body.fontSize, fontWeight: "500", color: o.value === p.value ? c.foreground : c.foregroundMuted }}>{o.label}</Text>
+          <Text numberOfLines={1} style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, fontWeight: "500", color: o.value === p.value ? c.foreground : c.foregroundMuted }}>{o.label}</Text>
         </Press>
       ))}
     </View>

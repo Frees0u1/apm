@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLatest } from "./useLatest";
 import { AccessibilityInfo, Animated, Easing, Platform, type LayoutChangeEvent, type View } from "react-native";
-import { EXIT_BEZIER, PRESS_SCALE, createTravels, VIEW_SHIFT, countPops, dropLeaving, settle, enterStart, exitMs, meterShouldAnimate, mergePresence, reduced, slideFrom, spring, staggerDelay, viewDirection, type Entry, type Feel } from "./motion-tokens";
+import { BOB_MS, bobCurve, EXIT_BEZIER, PRESS_SCALE, RIDER_DROP, RIDER_DROP_MS, createTravels, VIEW_SHIFT, countPops, dropLeaving, settle, enterStart, exitMs, meterShouldAnimate, mergePresence, reduced, slideFrom, spring, staggerDelay, viewDirection, type Entry, type Feel } from "./motion-tokens";
 
 export * from "./motion-tokens";
 
@@ -200,6 +200,45 @@ export function useRowMotion(o: { leaving: boolean; fresh: boolean; reduceMotion
     () => ({ opacity: progress, transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [dy, 0] }) }] }),
     [progress, dy],
   );
+}
+
+// A robot on a crate (docs/design.md 10.7): a `fresh` one fades in and drops RIDER_DROP px onto the crate in RIDER_DROP_MS;
+// when `leaving` turns true it fades out on the exit curve and calls `onGone`; one that comes back fades in again. Reduce
+// motion keeps only the fade. Put the returned style on an Animated.View around the robot.
+export function useRiderMotion(o: { leaving: boolean; fresh: boolean; reduceMotion: boolean; onGone(): void }) {
+  const { leaving, fresh, reduceMotion, onGone } = o;
+  const opacity = useAnimatedValue(fresh ? 0 : 1);
+  const drop = useAnimatedValue(fresh ? 0 : 1);
+  const latest = useLatest({ onGone });
+  useEffect(() => {
+    if (leaving) exitTo(opacity, 0, "glide", () => latest.current.onGone());
+    else Animated.parallel([opacity, drop].map((v) => Animated.timing(v, { toValue: 1, duration: RIDER_DROP_MS, easing: Easing.out(Easing.cubic), useNativeDriver }))).start();
+    return () => { opacity.stopAnimation(); drop.stopAnimation(); };
+  }, [leaving, opacity, drop, latest]);
+  const dy = reduced("translate", reduceMotion) ? 0 : -RIDER_DROP;
+  return useMemo(
+    () => ({ opacity, transform: [{ translateY: drop.interpolate({ inputRange: [0, 1], outputRange: [dy, 0] }) }] }),
+    [opacity, drop, dy],
+  );
+}
+
+// A robot's bob (docs/design.md 10.7): while `on`, a loop of BOB_MS moves it `amp` px up and down, shifted by `phase`
+// (0..1). The loop starts and stops only when `on`, the phase or reduce motion change, so a render never restarts it, and
+// it stops on unmount. Reduce motion keeps the robot still. Put the returned style on the drawing, not on its press target.
+export function useBob(on: boolean, amp: number, phase: number, reduceMotion = false) {
+  const t = useAnimatedValue(0);
+  const run = on && !reduced("translate", reduceMotion);
+  useEffect(() => {
+    if (!run) { t.stopAnimation(); t.setValue(0); return; }
+    const loop = Animated.loop(Animated.timing(t, { toValue: 1, duration: BOB_MS, easing: Easing.linear, useNativeDriver }));
+    loop.start();
+    return () => loop.stop();
+  }, [run, t]);
+  return useMemo(() => {
+    const curve = bobCurve(amp, phase);
+    // At rest (t = 0) the curve's first value would shift a still robot; a still robot stands at 0.
+    return run ? { transform: [{ translateY: t.interpolate(curve) }] } : null;
+  }, [run, amp, phase, t]);
 }
 
 // Everything one card does: enter (from where it was, or from the move's direction, or a small rise), exit, and slide when
