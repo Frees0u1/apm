@@ -33,6 +33,13 @@ test("every agent avatar is the shared robot: no client file draws one through F
   assert.match(bodyOf(read("Agents.tsx"), "ProviderAvatar"), /width: size, height: size/, "ProviderAvatar keeps a size x size box");
 });
 
+test("the design and board docs name no removed avatar part", () => {
+  for (const doc of ["../docs/design.md", "../docs/board.md"]) {
+    const text = readFileSync(new URL(doc, import.meta.url), "utf8");
+    assert.doesNotMatch(text, /RunningRing|ringColor|\bSHAPES\b|breathing ring|smile arc|View`-drawn provider avatars/, `${doc} names a removed avatar part`);
+  }
+});
+
 test("only the robot draws an avatar's state ring; only the +N chip uses AttentionRing; RunAvatar draws no border of its own", () => {
   for (const [f, src] of sources.filter(([n]) => n !== "Agents.tsx")) {
     assert.doesNotMatch(src, /<AttentionRing/, `${f} uses the chip's ring directly`);
