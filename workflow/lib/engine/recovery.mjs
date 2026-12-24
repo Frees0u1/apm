@@ -587,10 +587,15 @@ async function intentReady({ engine, run, hold, giveUp, now }, backend, agent, i
   return true;
 }
 
+// Whether the bound session already holds the report schema: a session APM created got it in its first prompt, so its
+// continued turn carries the short contract. An external session (the maintainer's own, bound by a hand-back) never got
+// a first APM prompt, so each of its turns carries the full schema.
+const schemaSent = (run) => run.backend?.external !== true;
+
 // Sends the resume message; a quota rejection suspends the run again, any other send error propagates.
 async function sendResume({ engine, run, hold, now, out }, backend, { decision, continuation, intent }) {
   try {
-    const rebuilt = continuation ? await engine.launcher.build(continuation.job, decision, run) : null;
+    const rebuilt = continuation ? await engine.launcher.build({ ...continuation.job, continued: schemaSent(run) }, decision, run) : null;
     if (rebuilt) recordVersion(engine, run, rebuilt, now);
     const message = continuation
       ? `Continue in this issue's existing workspace. This is a new APM run. Check Git and GitHub before repeating completed actions.\n\n${rebuilt.prompt}`
@@ -768,7 +773,7 @@ export async function dispatchContinuation(engine, run, backend, { skillsDrift =
   } else if (run.providerSessionKey && agent.sessionKey && agent.sessionKey !== run.providerSessionKey) {
     return run;
   }
-  const built = await engine.launcher.build(session.job, decision, run);
+  const built = await engine.launcher.build({ ...session.job, continued: schemaSent(run) }, decision, run);
   run = recordVersion(engine, run, built, now);
   try {
     await deliverMessage(backend, run.backend, `Continue in this issue's existing workspace. This is a new APM run. Check Git and GitHub before repeating completed actions.\n\n${built.prompt}`, session.messageId, retry);

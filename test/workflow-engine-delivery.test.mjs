@@ -107,6 +107,30 @@ test("contract: the prompt carries the schema and run id; implementers keep outb
   assert.match(reask("r-42", null, null, "verifier"), /Do not write any report file/);
 });
 
+test("contract: a continued turn carries the envelope and outbox rule but no schema; the re-ask carries the schema", () => {
+  const schema = JSON.stringify(reportSchema());
+  for (const stablePrefix of [false, true]) {
+    const impl = reportContract({ role: "implementer", issue: 12, pr: 30, continued: true }, "r-43", stablePrefix);
+    assert.ok(!impl.includes(schema), "no full schema");
+    assert.doesNotMatch(impl, /```json/);
+    assert.match(impl, /Set "run": "r-43", "role": "implementer", "issue": 12, "pr": 30; status is one of awaiting-approval, design-review, split, needs-user, failed/);
+    assert.match(impl, /\.apm\/outbox\/r-43\/report\.md/);
+    // The pointer resolves in every managed repository: the CLI, not the kit's spec files.
+    assert.match(impl, /`apm-flow report template --role implementer --status <status>` prints a valid starter block/);
+    assert.doesNotMatch(impl, /report\.schema\.json/);
+    assert.ok(reportContract({ role: "implementer", issue: 12, pr: 30 }, "r-43", stablePrefix).includes(schema), "a first turn keeps it");
+  }
+  const ver = reportContract({ role: "verifier", issue: 12, pr: 30, continued: true }, "r-44");
+  assert.ok(!ver.includes(schema));
+  assert.match(ver, /Do not write any report file/);
+  assert.match(ver, /apm-flow report template --role verifier --status <status>/);
+  // The re-ask for a missing or rejected block carries the full schema, for the verifier and the other roles.
+  for (const role of [null, "implementer", "planner", "reviewer", "verifier"]) {
+    assert.ok(reask("r-45", null, null, role).includes(schema), `${role} re-ask`);
+    assert.ok(reask("r-45", null, "summary too long", role).includes(schema), `${role} rejected re-ask`);
+  }
+});
+
 test("collect: a report in the last message is taken first", async (t) => {
   const s = setup(t, { issues: [{ number: 12, title: "x", body: "", labels: names(["Ready"]), items: [planItem()], complete: true }] });
   const started = (await tick(s.engine)).started[0].run;
