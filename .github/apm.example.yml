@@ -15,6 +15,9 @@ agentPrefix: true
 # Add the advisory handover preflight to implementer implementation and reviewer-findings turns (enabled by default).
 handoverPreflight: true
 
+# Add the skill pre-check (apm-flow skills check <pr>) to that preflight (enabled by default). It needs handoverPreflight: true.
+skillPreflight: true
+
 # The supervisor writes its reports to the maintainer in this language (a BCP 47 tag such as en, zh-CN).
 report:
   language: en

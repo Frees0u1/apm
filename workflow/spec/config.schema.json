@@ -41,8 +41,8 @@
     "skillPreflight": {
       "type": "boolean",
       "x-apm-scope": "repo",
-      "description": "Add the skill pre-check to the advisory handover preflight",
-      "default": false
+      "description": "Add the skill pre-check to the advisory handover preflight; without handoverPreflight: true it has no effect",
+      "default": true
     },
     "promptLayoutExperiment": {
       "type": "boolean",

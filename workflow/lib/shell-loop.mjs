@@ -220,15 +220,22 @@ function splitSegments(text) {
 // directory of the last plain `cd <dir>` before it, else the worktree; both it and the listed directory must pass
 // `opts.readable`), after a line of its own for the listing. `case WORD in PAT) BODY;; ... esac` is written out as the
 // commands of every arm.
-export function expandLoop(command, ctx = {}, opts = {}) {
+export const expandLoop = (command, ctx = {}, opts = {}) => writeOut(command, ctx, opts)?.text ?? null;
+
+// expandLoop with what it wrote out: { text, waitsOnly }, or null. `waitsOnly`: the only constructs written out are
+// `until`/`while` wait loops (no `for`, `ls | while read`, `case` or inline function) and every separator of the line is
+// `;` or a newline, so each command outside the loops runs once and in order, as in the written-out text.
+export function writeOut(command, ctx = {}, opts = {}) {
   const text = String(command ?? "").trim();
   // A line that mentions IFS may split an unquoted word anywhere.
   if (!/\b(?:for|case|while|until)\b|\)\s*\{/.test(text) || text.includes("<<") || /\bIFS\b/.test(text)) return null;
   let segs = splitSegments(text);
   if (!segs) return null;
+  const sequential = segs.every((s) => s.sep === ";" || s.sep === "\n" || s.sep === "");
   let expanded = false;
   let pos = 0;
   let loops = 0;
+  let waits = 0;
   let usesTrim = /\$\{\w+[%#]/.test(text);
   const loopNames = new Set();
   const assigned = new Set();
@@ -349,6 +356,7 @@ export function expandLoop(command, ctx = {}, opts = {}) {
         const rest = doSeg.text.slice(2).trim();
         if (rest) segs[pos] = { ...doSeg, text: rest }; else pos++;
         loops++;
+        waits++;
         const body = parse(true);
         if (!body.every((b) => b.cmd && waitOnly(b.cmd))) fail();
         items.push(cond, { name: "apm_wait", words: ["1"], body, lsLine: null });
@@ -492,7 +500,8 @@ export function expandLoop(command, ctx = {}, opts = {}) {
     segs = inlineFunctions(segs, fail);
     expanded = segs !== before;
     const items = parse(false);
-    return loops || expanded ? emit(items, [], 1).join("\n") : null;
+    if (!loops && !expanded) return null;
+    return { text: emit(items, [], 1).join("\n"), waitsOnly: sequential && !expanded && loops === waits };
   } catch (e) {
     if (e === FAIL) return null;
     throw e;

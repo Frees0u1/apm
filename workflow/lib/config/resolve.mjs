@@ -208,11 +208,21 @@ function resolveFresh(store, { includeKit = true, profile, runtime = true, fromB
   }
 
   if (runtime) applyOverrides(store, config, { sources, layers, warnings, errors });
+  followHandoverPreflight(config, sources);
 
   const effective = validateValue(config);
   warnings.push(...effective.warnings.filter((w) => !warnings.some((x) => x.endsWith(w))));
   errors.push(...coherence(config));
   return { config, sources, layers, profile: profileInfo, warnings: [...new Set(warnings)], errors: [...new Set(errors)], revision: revisionOf(config) };
+}
+
+// The kit default of skillPreflight follows handoverPreflight, the same rule as validateConfig (workflow/lib/config.mjs),
+// so `apm-flow config` shows the value the engine uses. A value that a repository sets stays as it is.
+function followHandoverPreflight(config, sources) {
+  const chain = sources.get("skillPreflight");
+  if (chain?.length !== 1 || chain[0].layer !== "kit" || config.handoverPreflight === true) return;
+  config.skillPreflight = false;
+  sources.set("skillPreflight", [{ ...chain[0], value: false }]);
 }
 
 // Applies the active runtime overrides to config in place (the last layer). An unreadable runtime.json and a key that
