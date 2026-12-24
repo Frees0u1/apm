@@ -1,5 +1,5 @@
 import type { PluginSidebarItemProps } from "@getpaseo/plugin/client";
-import { useSubscription } from "@getpaseo/plugin/client";
+import { useBoardSubscription } from "./board-subscription";
 import { Icon, SidebarRow } from "@getpaseo/plugin/client/ui";
 import { useMemo, useState } from "react";
 import { Text, View } from "react-native";
@@ -33,7 +33,7 @@ export function RichSidebar(props: PluginSidebarItemProps) {
   const { theme, layout, openScreen } = props;
   const dayStart = localDayStart(useNow(60_000));
   const [summary, setSummary] = useState<SidebarSummary | null>(null);
-  const { status } = useSubscription(sidebarSummary as never, { dayStart }, (e) => setSummary(e as SidebarSummary));
+  const { status } = useBoardSubscription(sidebarSummary as never, { dayStart }, (e) => setSummary(e as SidebarSummary));
   const view = sidebarView(summary, status === "error" || status === "closed");
   const reduceMotion = useReduceMotion();
   const ui = useMemo<Ui>(
