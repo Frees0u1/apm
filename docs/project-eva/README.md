@@ -82,6 +82,19 @@ Count invalid, missing and truncated inputs separately. Reuse [delivery statisti
 | [#1215](https://github.com/Frees0u1/apm/issues/1215) | [#1214](https://github.com/Frees0u1/apm/issues/1214) and [#1236](https://github.com/Frees0u1/apm/issues/1236) through [#1239](https://github.com/Frees0u1/apm/issues/1239) | Rank failures by quality impact, repeated human intervention and then delay. |
 | [#1218](https://github.com/Frees0u1/apm/issues/1218) | [#1215](https://github.com/Frees0u1/apm/issues/1215), [#1216](https://github.com/Frees0u1/apm/issues/1216), [#1217](https://github.com/Frees0u1/apm/issues/1217) and [#1240](https://github.com/Frees0u1/apm/issues/1240) | Select local proposals and explain exclusions. |
 | [#1219](https://github.com/Frees0u1/apm/issues/1219) | [#1218](https://github.com/Frees0u1/apm/issues/1218) | Produce JSON and a readable summary with identical counts. |
+| [#1712](https://github.com/Frees0u1/apm/issues/1712) | [#1219](https://github.com/Frees0u1/apm/issues/1219) | Measure broker permission decisions by provider and role, and compare them with the previous window. |
+
+### Permission measures
+
+`npm run eva:report` has a permission section in `summary.md` and in `report.json`.
+The section counts broker decisions, outcomes, asks and their waits, denials by class, repeated denials, grants and rule gaps.
+Each measure shows all records, then each provider, each role and each provider and role pair.
+The comparison sets each measure beside the previous window of equal length.
+
+The denominator is the runs admitted in the window. Each run has a role and a provider, so every split uses the same kind of denominator.
+For all records, the report also gives decisions per admitted issue.
+A call that the compiled rules of a provider allow never reaches the broker. The report cannot count such calls, so no per-call denominator exists.
+The [specification](../../workflow/spec/report.md#permission-measures) gives each measure.
 
 ### Five sample sources
 

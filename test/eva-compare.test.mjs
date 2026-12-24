@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { compareWindows, row } from "../scripts/eva/compare.mjs";
+import { measurePermissions } from "../scripts/eva/permissions.mjs";
 
 const quality = (cohort, firstPass, merged, label = "unknown") => ({
   cohort,
@@ -62,6 +63,70 @@ test("quality groups keep unknown as its own row and a label of one window has a
   // A window with no quality result stays unknown.
   const missing = compareWindows(window(quality(2, 1, 2, "human")), {});
   assert.equal(find(missing.quality.groups.origin.human, "cohort").change, null);
+});
+
+// Permission results come from the real collector over a small projected snapshot of one day.
+const permSnap = (day, runs, events) => ({ kind: "eva.snapshot", v: 1, revision: "t", window: { since: `${day}T00:00:00Z`, until: `${day}T23:59:59Z` }, runs, permissionEvents: events, decisions: [] });
+const permRun = (id, provider, role, issue, day) => ({ run: id, provider, role, ref: { issue }, times: { admitted: `${day}T01:00:00Z`, started: `${day}T01:00:00Z`, ended: `${day}T03:00:00Z` } });
+const permEv = (day, t, run, provider, role, request, decision) => ({ at: `${day}T${t}Z`, kind: "permission", run, provider, role, issue: null, request, decision, answer: null, ruleKey: "policy:x/y", ruleClass: "policy", tier: 1, again: false, waitMs: null, resolutionClass: null, grant: false, shape: null });
+const D1 = "2026-12-09";
+const D2 = "2026-12-10";
+// Previous: one claude implementer run with 2 decisions (1 approve, 1 deny).
+const prevPerm = measurePermissions(permSnap(D1, [permRun("a", "claude", "implementer", 1, D1)], [permEv(D1, "02:00:00", "a", "claude", "implementer", "q1", "approve"), permEv(D1, "02:01:00", "a", "claude", "implementer", "q2", "deny")]));
+// Current: two runs, claude implementer (3 approves) and agy reviewer (1 pending): 4 decisions over 2 runs.
+const curPerm = measurePermissions(permSnap(D2, [permRun("b", "claude", "implementer", 2, D2), permRun("c", "agy", "reviewer", 3, D2)], [
+  permEv(D2, "02:00:00", "b", "claude", "implementer", "q1", "approve"),
+  permEv(D2, "02:01:00", "b", "claude", "implementer", "q2", "approve"),
+  permEv(D2, "02:02:00", "b", "claude", "implementer", "q3", "approve"),
+  permEv(D2, "02:03:00", "c", "agy", "reviewer", "q4", "pending"),
+]));
+
+test("permission rows: known denominators give a change, overall and per provider, role and provider x role", () => {
+  const c = compareWindows({ permissions: curPerm }, { permissions: prevPerm });
+  const perRun = find(c.permissions.rows, "volume.perRun");
+  assert.deepEqual(perRun.previous, { numerator: 2, denominator: 1, value: 2 });
+  assert.deepEqual(perRun.current, { numerator: 4, denominator: 2, value: 2 });
+  assert.equal(perRun.change, 0);
+  assert.equal(find(c.permissions.rows, "volume.decisions").change, 2);
+  const approve = find(c.permissions.rows, "outcome:approve");
+  assert.deepEqual([approve.previous.value, approve.current.value, approve.change], [0.5, 0.75, 0.25]);
+  assert.equal(find(c.permissions.rows, "volume.perAdmittedIssue").change, 0);
+  assert.deepEqual(Object.keys(c.permissions.groups), ["provider", "role", "providerRole"]);
+  assert.equal(find(c.permissions.groups.provider.claude, "volume.perRun").change, 1);
+  assert.equal(find(c.permissions.groups.providerRole["claude/implementer"], "outcome:approve").change, 0.5);
+  // Every group has the same measures as the overall rows, less the overall-only perAdmittedIssue.
+  const names = c.permissions.rows.map((r) => r.measure).filter((m) => m !== "volume.perAdmittedIssue");
+  for (const [dim, values] of Object.entries(c.permissions.groups)) for (const [v, rows] of Object.entries(values)) assert.deepEqual(rows.map((r) => r.measure), names, `${dim}:${v}`);
+  assert.deepEqual(c.coverage.current.permissions.counts, curPerm.counts);
+  assert.deepEqual(c.coverage.current.permissions.exclusions, curPerm.measures.volume.exclusions);
+});
+
+test("permission rows: a label in one window only has a known 0 count and unknown rate changes", () => {
+  const c = compareWindows({ permissions: curPerm }, { permissions: prevPerm });
+  const agy = c.permissions.groups.provider.agy;
+  const dec = find(agy, "volume.decisions");
+  assert.deepEqual(dec.previous, { numerator: 0, denominator: null, value: 0 });
+  assert.equal(dec.change, 1);
+  for (const m of ["volume.perRun", "outcome:pending", "asks.settled:open", "asks.waitMs.median", "denial:policy", "compliance.repeatRate", "grants"]) {
+    const r = find(agy, m);
+    assert.equal(r.previous.value, null, m);
+    assert.equal(r.change, null, m);
+  }
+  assert.equal(find(agy, "asks").change, 1);
+});
+
+test("permission rows: an empty window and a missing result give unknown, never 0", () => {
+  const empty = measurePermissions(permSnap(D1, [], []));
+  const c = compareWindows({ permissions: curPerm }, { permissions: empty });
+  for (const r of c.permissions.rows.filter((x) => !["volume.decisions", "asks", "ruleGaps"].includes(x.measure))) assert.equal(r.change, null, r.measure);
+  assert.equal(find(c.permissions.rows, "volume.decisions").change, 4);
+  const missing = compareWindows({ permissions: curPerm }, {});
+  for (const r of missing.permissions.rows) {
+    assert.deepEqual(r.previous, { numerator: null, denominator: null, value: null }, r.measure);
+    assert.equal(r.change, null, r.measure);
+  }
+  assert.equal(missing.coverage.previous.permissions, null);
+  assert.deepEqual(compareWindows({}, {}).permissions.groups, {});
 });
 
 test("the comparison is pure: the same inputs give the same output", () => {
