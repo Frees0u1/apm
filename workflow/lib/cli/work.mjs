@@ -16,8 +16,8 @@ export async function supervisor(cli) {
   const [{ repoRoot, primaryRoot, stateDir, configStore, ctx }, { runSupervisorCli }, { preflight: runPreflight }, { defaultProbe }, { paseoBackend }] = await Promise.all([kit(), lib("supervisor-cli"), lib("preflight"), lib("doctor"), lib("engine/backends/paseo")]);
   const root = repoRoot();
   const dir = stateDir(primaryRoot(root));
-  const code = await runSupervisorCli({ sub, rest, root, dir, paseoAgentId: process.env.PASEO_AGENT_ID || null, flag, option, fail, ctx, configStore, runPreflight, defaultProbe, print, errPrint, connectPaseo: paseoOrFail, paseoBackendOf: (paseo) => paseoBackendOf(cli, paseoBackend, paseo) });
-  if (typeof code === "number" && code) process.exitCode = code;
+  const code = await runSupervisorCli({ sub, rest, root, dir, paseoAgentId: cli.env.PASEO_AGENT_ID || null, env: cli.env, flag, option, fail, ctx, configStore, runPreflight, defaultProbe, print, errPrint, connectPaseo: paseoOrFail, paseoBackendOf: (paseo) => paseoBackendOf(cli, paseoBackend, paseo) });
+  return typeof code === "number" ? code : 0;
 }
 
 const MERGE_EXIT = { merged: 0, "not-ready": 3 };
@@ -36,11 +36,11 @@ export async function merge(cli) {
   }));
   if (flag("--json")) print(JSON.stringify(r, null, 2));
   else print(describeMerge(r));
-  return process.exit(Object.hasOwn(MERGE_EXIT, r.state) ? MERGE_EXIT[r.state] : 1);
+  return Object.hasOwn(MERGE_EXIT, r.state) ? MERGE_EXIT[r.state] : 1;
 }
 
 export async function start(cli) {
-  const { sub, rest, flag, option, fail, kit, print } = cli;
+  const { sub, arg, flag, option, fail, kit, print } = cli;
   const [{ ctx, primaryRoot, stateDir }, { EFFORT_LEVELS }, { roleProviders }, { describeJob, queueStart, START_ROLES, startJob }, { readSnapshot }] = await Promise.all([kit(), lib("protocol"), lib("providers"), lib("engine/launcher"), lib("engine/snapshot")]);
   const { config } = ctx();
   const dir = stateDir(primaryRoot(config.root));
@@ -53,7 +53,8 @@ export async function start(cli) {
   if (effort != null && !EFFORT_LEVELS.includes(effort)) fail(`--effort is one of ${EFFORT_LEVELS.join(", ")}`);
   const usageLine = `start <${START_ROLES.join("|")}> <n> [--issue <n>] [--pr <n>] [--phase <p>] [--provider <p>] [--model <m>] [--effort <level>] [--force] [--json]`;
   try {
-    const fromAgent = Boolean(process.env.PASEO_AGENT_ID);
+    const agentId = cli.env.PASEO_AGENT_ID;
+    const fromAgent = Boolean(agentId);
     // Read before the agent-session check.
     const provider = option("--provider", null), model = option("--model", null), force = flag("--force");
     if (fromAgent) {
@@ -64,10 +65,10 @@ export async function start(cli) {
       if (model) fail("--model override is maintainer-only from an agent session");
     }
     const job = startJob({
-      role: sub, target: rest[0] ?? null, issue: num("--issue"), pr: num("--pr"), phase: option("--phase", null),
+      role: sub, target: arg(2) ?? null, issue: num("--issue"), pr: num("--pr"), phase: option("--phase", null),
       provider, model, effort, force,
       // An agent's start is the agent's own: its cause names the session, so it never lifts a stall.
-      by: fromAgent ? `agent:${process.env.PASEO_AGENT_ID.slice(0, 8)}` : option("--by", os.userInfo().username),
+      by: fromAgent ? `agent:${agentId.slice(0, 8)}` : option("--by", os.userInfo().username),
       snapshot: readSnapshot(dir),
     });
     const queued = queueStart(dir, job);
@@ -127,7 +128,7 @@ export async function status(cli) {
   const snapText = snap ? `\nSnapshot     ${Math.round(snapshotAge(snap) / 1000)}s old (apm-flow engine tick refreshes it)` : "";
   // `decisions` in --json is the full open records on purpose, over the summary's short cards.
   print(flag("--json") ? JSON.stringify({ ...sum, runs: live, attention, queued, off, paused: gates.paused, hostThrottle: throttle, held: gates.held, decisions: openDecisions, promotions, snapshot: snap ? { at: snap.at } : null, mergeQueue, needsUser: needsUser(sum) }, null, 2) : `${formatSummary(sum)}${snapText}${driftText}${liveText}${runsText}${queuedText}${pausedText}${stoppedText}${heldText}${mergeQueue ? `\n\n${formatMergeQueue(mergeQueue)}` : ""}${promotedText}`);
-  return process.exit(needsUser(sum) ? 1 : 0);
+  return needsUser(sum) ? 1 : 0;
 }
 
 export async function pool(cli) {
@@ -164,7 +165,7 @@ export async function work(cli) {
   const { cmd, sub, flag, option, arg, fail, emit, kit, paseoOrFail, print, errPrint } = cli;
   const [{ v2ctx, byLogin, ctx, stateDir, primaryRoot, repoRoot, configStore }, { handbackCli }, { workCommand: runWork }, { cliEngine }, { paseoBackend }, ident] = await Promise.all([kit(), lib("engine/handback-check"), lib("engine/work"), lib("engine/cli"), lib("engine/backends/paseo"), lib("identity")]);
   const { store, root } = v2ctx();
-  return sub === "handback" ? process.exit(await handbackCli({ target: arg(2), flag, option, fail, ctx, dirOf: (config) => stateDir(primaryRoot(config.root)), env: process.env, login: () => ident.resolveGhLogin({ cwd: repoRoot() }), connectPaseo: paseoOrFail, print, errPrint, makeEngine: (paseo, config, gh, dir) => cliEngine(config, gh, dir, { store: configStore(config.root), refresh: false, backend: paseoBackendOf(cli, paseoBackend, paseo) }) })) : emit(cmd, () => runWork(store, stateDir(primaryRoot(root)), { sub, issue: arg(2), by: byLogin(root), reason: option("--reason"), waitFor: option("--wait-for") }));
+  return sub === "handback" ? handbackCli({ target: arg(2), flag, option, fail, ctx, dirOf: (config) => stateDir(primaryRoot(config.root)), env: cli.env, login: () => ident.resolveGhLogin({ cwd: repoRoot() }), connectPaseo: paseoOrFail, print, errPrint, makeEngine: (paseo, config, gh, dir) => cliEngine(config, gh, dir, { store: configStore(config.root), refresh: false, backend: paseoBackendOf(cli, paseoBackend, paseo) }) }) : emit(cmd, () => runWork(store, stateDir(primaryRoot(root)), { sub, issue: arg(2), by: byLogin(root), reason: option("--reason"), waitFor: option("--wait-for") }));
 }
 
 export async function verdict(cli) {
@@ -175,8 +176,8 @@ export async function verdict(cli) {
     // Every open PR that carries a verdict label (what the dispatcher does at the start of each run).
     const all = sweepVerdicts(gh, config);
     for (const r of all) print(r.error ? `PR #${r.pr}: not synced: ${r.error}` : describeVerdict(r.pr, r.result ?? { verdict: null, label: null }));
-    if (all.some((r) => r.error)) process.exitCode = 1;
-    return all.length ? undefined : print("no open PR carries a verdict label");
+    if (!all.length) print("no open PR carries a verdict label");
+    return all.some((r) => r.error) ? 1 : 0;
   }
   if (!/^\d+$/.test(sub)) fail("verdict [<pr>]");
   const r = syncVerdict(gh, config, Number(sub));
@@ -210,7 +211,7 @@ export async function admit(cli) {
   gates.hostStarts = hostThrottle(dir, Date.now());
   const d = admitJob(job, gates);
   print(flag("--json") ? JSON.stringify(d, null, 2) : formatAdmit(d));
-  return process.exit(d.ok ? 0 : 3);
+  return d.ok ? 0 : 3;
 }
 
 // decide list: the open decisions, or every decision with --all (and the event range with --all --range --json).
@@ -262,12 +263,13 @@ export async function decide(cli) {
   const dir = stateDir(primaryRoot(repoRoot()));
   if (sub === "list") return listDecisions(cli, { stateOf, formatDecisions, engineDecisions }, dir);
   if (sub === "show") return emit("decide show", () => showDecision(dir, positional(2)[0], flag("--json")));
-  const fromAgent = ident.hasAgentMarkers(process.env);
+  const { env } = cli;
+  const fromAgent = ident.hasAgentMarkers(env);
   // Who answered: an agent session (the supervisor), else the login gh is signed in as. --by is accepted for
   // old callers (the board) but never says who answered: only gh does.
-  const role = process.env.APM_ROLE;
+  const role = env.APM_ROLE;
   if (fromAgent && role && role !== "supervisor") fail(`decisions are answered by the supervisor or a maintainer, not by a session with role ${role}`);
-  const by = fromAgent ? `${role || process.env.PASEO_AGENT_ID ? "supervisor" : "agent"}:${(process.env.PASEO_AGENT_ID || "session").slice(0, 8)}` : ident.resolveGhLogin({ cwd: repoRoot() });
+  const by = fromAgent ? `${role || env.PASEO_AGENT_ID ? "supervisor" : "agent"}:${(env.PASEO_AGENT_ID || "session").slice(0, 8)}` : ident.resolveGhLogin({ cwd: repoRoot() });
   if (sub === "recommend") return recommendDecision(cli, { engineDecisions, ctx }, { dir, by, fromAgent });
   return answerDecision(cli, { engineDecisions, ctx, ignore }, { dir, by, fromAgent });
 }

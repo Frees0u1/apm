@@ -97,3 +97,9 @@ test("AC-5: a merge-queue row shows its step, retry, reason, attempts and the qu
   assert.deepEqual(inFlightFacts("next", merge({ paused: "main is red" }), NOW), ["paused: main is red"]);
   assert.deepEqual(inFlightFacts("merging", merge({ why: "merging now" }), NOW), [], "only a hold or a back-off shows its reason");
 });
+
+test("AC-5 (#1882): a PR in Recently merged is no In flight row and no stand-in", () => {
+  const sources = [{ repo: REPO, inFlight: [row(1, "coding"), row(2, "merging")], recentlyMerged: [{ pr: 2 }], acted: [{ pr: 3, title: "Three", issues: [], updatedAt: null, act: "approve" as const }, { pr: 2, title: "Two", issues: [], updatedAt: null, act: "approve" as const }] }];
+  assert.deepEqual(prs(inFlightShown(sources, new Set())).sort(), [1, 3]);
+  assert.deepEqual(prs(inFlightShown([{ ...sources[0], recentlyMerged: [] }], new Set())).sort(), [1, 2, 3], "without a merge PR 2 stays");
+});

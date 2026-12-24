@@ -142,11 +142,11 @@ export function authExitCode(result) {
   return result.failed.length || result.unsupported.length ? 1 : 0;
 }
 
-// `apm-flow mcp auth`: print the plan before any login (they are interactive), run it, print the outcome and set the exit code.
+// `apm-flow mcp auth`: print the plan before any login (they are interactive), run it, print the outcome and return the exit code.
 export function authCommand(inventoryOptions, { expiredOnly = false, dryRun = false } = {}, print = () => {}) {
   const plan = planAuth(inventoryMcpServers(inventoryOptions), { expiredOnly });
   print(formatAuthPlan(plan, { dryRun }));
   const outcome = runAuth(plan, { dryRun });
   print(formatAuthResult(outcome));
-  process.exitCode = authExitCode(outcome);
+  return authExitCode(outcome);
 }

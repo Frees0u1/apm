@@ -6,7 +6,7 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, type ToastApi } from "@getpaseo/plugin/client/ui";
 import { useEffect, useState } from "react";
-import { Text, View } from "react-native";
+import { Image, Text, View } from "react-native";
 import type { LineBrief } from "../shared/agents-line";
 import {
   ago, clock, eventText, formatNonBlockingWait, lineBrief, needsAttention, runCancel, runGet, runHandoff, runRetry, startedByText,
@@ -148,9 +148,7 @@ function Timeline({ rows }: { rows: BriefRow[] }) {
         return (
           <View key={row.key} accessible accessibilityLabel={row.label} style={{ flexDirection: "row", gap: space[3], opacity: row.selected || row.run === null ? 1 : 0.85 }}>
             <Text style={{ width: TIME_W, fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{row.time}</Text>
-            <View style={{ width: 20, height: 20, borderRadius: radius.pill, backgroundColor: row.badge.color, alignItems: "center", justifyContent: "center", borderWidth: row.selected ? 2 : 0, borderColor: c.foreground }}>
-              <Icon name={row.badge.icon} size={11} color="#fff" />
-            </View>
+            <Mark key={row.avatar ?? "badge"} row={row} />
             <View style={{ flex: 1, gap: optical }}>
               <Text selectable style={{ fontSize: type.body.fontSize, fontWeight: row.selected ? "600" : "400", color: row.fail ? c.statusDanger : c.foreground }}>{`${row.fail ? "✕ " : ""}${row.title}`}</Text>
               {row.detail ? <Text selectable style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{row.detail}</Text> : null}
@@ -159,6 +157,20 @@ function Timeline({ rows }: { rows: BriefRow[] }) {
           </View>
         );
       })}
+    </View>
+  );
+}
+
+// The lane mark of a node: the badge disc, or the GitHub avatar of a person who decided (the disc again when the image fails).
+function Mark({ row }: { row: Extract<BriefRow, { kind: "node" }> }) {
+  const { c } = useUi();
+  const [failed, setFailed] = useState(false);
+  if (row.avatar && !failed) {
+    return <Image source={{ uri: `https://github.com/${encodeURIComponent(row.avatar)}.png?size=40` }} accessibilityIgnoresInvertColors onError={() => setFailed(true)} style={{ width: 20, height: 20, borderRadius: radius.pill }} />;
+  }
+  return (
+    <View style={{ width: 20, height: 20, borderRadius: radius.pill, backgroundColor: row.badge.color, alignItems: "center", justifyContent: "center", borderWidth: row.selected ? 2 : 0, borderColor: c.foreground }}>
+      <Icon name={row.badge.icon} size={11} color="#fff" />
     </View>
   );
 }

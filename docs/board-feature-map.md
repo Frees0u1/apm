@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-115 views, 320 sites.
+118 views, 323 sites.
 
 ## Board
 
@@ -153,6 +153,30 @@ Component `InFlightRowView` in `client/InFlight.tsx`.
 | Name | Kind |
 |---|---|
 | In flight row › Open agent, review or GitHub | control |
+
+## Recently merged
+
+Component `RecentlyMerged` in `client/RecentlyMerged.tsx`.
+
+| Name | Kind |
+|---|---|
+| Recently merged › Collapse or expand | control |
+
+## Recently merged pager
+
+Component `Pager` in `client/RecentlyMerged.tsx`.
+
+| Name | Kind |
+|---|---|
+| Recently merged pager › Newer or older merges | control |
+
+## Recently merged row
+
+Component `MergedRowView` in `client/RecentlyMerged.tsx`.
+
+| Name | Kind |
+|---|---|
+| Recently merged row › Open merged PR on GitHub | control |
 
 ## PR preview
 

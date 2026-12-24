@@ -50,6 +50,9 @@ export const GROUPS = [
   // ── For you (view id "reviews") ──────────────────────────────────────────────────
   { view: "In flight", file: "InFlight.tsx", component: "InFlight", controls: [["Collapse or expand", "{shown ? \"Collapse In flight\" : \"Expand In flight\"}"]] },
   { view: "In flight row", file: "InFlight.tsx", component: "InFlightRowView", controls: [["Open agent, review or GitHub", "{label}"]] },
+  { view: "Recently merged", file: "RecentlyMerged.tsx", component: "RecentlyMerged", controls: [["Collapse or expand", "{shown ? \"Collapse Recently merged\" : \"Expand Recently merged\"}"]] },
+  { view: "Recently merged pager", file: "RecentlyMerged.tsx", component: "Pager", controls: [["Newer or older merges", "{label}"]] },
+  { view: "Recently merged row", file: "RecentlyMerged.tsx", component: "MergedRowView", controls: [["Open merged PR on GitHub", "{label}"]] },
   { view: "PR preview", file: "ReviewBoard.tsx", component: "PrPreviewList", controls: [["Open PR on GitHub", "Open PR #"]] },
   { view: "For you", file: "ProvidersPanel.tsx", component: "ProvidersPanel", controls: [["Active profile", "Profile "], ["Providers", '{inherited ? `Resume ${target} for ${key}` : `${verb} ${key}`}']] },
   { view: "Supervisor today", file: "SupervisorDay.tsx", component: "SupervisorDay", controls: [["Open defect list", "Supervisor today: "]] },

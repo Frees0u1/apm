@@ -2,6 +2,8 @@
 // apm-flow: the APM workflow kit's CLI. `apm-flow help` lists the commands.
 import { assertKitIntact, loadChecked } from "../workflow/lib/kit-intact.mjs";
 import fs from "node:fs";
+import { format } from "node:util";
+import { fileURLToPath } from "node:url";
 import { COMMANDS } from "../workflow/lib/manifest.mjs";
 
 // Every other module loads on demand, so a command pays only for what it runs. `need` is the one door: a failed load
@@ -10,30 +12,26 @@ import { COMMANDS } from "../workflow/lib/manifest.mjs";
 const need = (spec) => loadChecked(() => import(spec));
 const lib = (name) => need(`../workflow/lib/${name}.mjs`);
 const { firstLine } = await need("../shared/helpers.mjs");
+const { CliExit, isCliExit } = await lib("cli-exit");
 const usage = async (cmd) => (await lib("help")).usage(cmd);
-// The config, repository, GitHub and state helpers most commands share, loaded once. ctx, v2ctx and byLogin stay
-// synchronous: the callbacks other modules call take them.
-let kitLoad;
-const kit = () => (kitLoad ??= lib("cli-kit").then((m) => m.loadKit({ option, fail })));
-const argv = process.argv.slice(2);
-// argv is parsed once, at the start of main; these are read-only views over that result and never change argv.
-// Flags and options count only before `--`; everything after it is positional.
-let parsed;
-// Positional arguments from index `from` (0 is the command, 1 the sub-command), without the `--` separator.
-const positional = (from) => parsed.positional.slice(from);
-const arg = (n) => parsed.positional[n];
-const flag = (name) => parsed.flags.has(name);
-// The first value of an option; a repeated option keeps its first value.
-const option = (name, fallback) => parsed.values.get(name)?.[0] ?? fallback;
-// Every value of a repeatable option (`--scan a --scan b`).
-const options = (name) => parsed.values.get(name) ?? [];
-// A usage error: thrown, so every `finally` (a Paseo connection's close) runs; bin/apm-flow.mjs prints it and exits 2.
+// The real path of the entry file, for a command that starts apm-flow again (setup, schedule). It comes from the kit's
+// own folder, not from the argv of whoever called `run`.
+const BIN = fs.realpathSync(fileURLToPath(new URL("./apm-flow.mjs", import.meta.url)));
+// The cli-kit module is the one cache that outlives a call: the module is the same for every call. The kit object is not;
+// it is built for each call with that call's env and cwd.
+let kitModule;
+const loadKitModule = () => (kitModule ??= lib("cli-kit"));
+
+// A usage error: thrown, so every `finally` (a Paseo connection's close) runs; `run` writes it to stderr and gives 2.
 const fail = (msg) => {
   throw Object.assign(new Error(msg), { exitCode: 2 });
 };
+const exit = (code) => {
+  throw new CliExit(code);
+};
 
 // --help/-h prints the command's usage and exits 0; an unknown flag exits 2. Both before anything runs.
-async function checkArgs(cmd, args) {
+async function checkArgs(cmd, args, print) {
   const { FLAGS } = await lib("cli-flags");
   const allowed = FLAGS[`${cmd} ${args[0]}`] || FLAGS[cmd] || {};
   const bad = [];
@@ -41,8 +39,8 @@ async function checkArgs(cmd, args) {
     const a = args[i];
     if (a === "--") break;
     if (a === "--help" || a === "-h") {
-      console.log(await usage(cmd));
-      process.exit(0);
+      print(await usage(cmd));
+      exit(0);
     }
     if (!/^--[a-z]|^-[a-zA-Z]$/.test(a)) continue; // "- rule" or "-5" is a value, not a flag
     if (!(a in allowed)) bad.push(a);
@@ -58,33 +56,54 @@ async function checkArgs(cmd, args) {
 
 // The engine's own Paseo connection, or the command ends with why there is none.
 const paseoOrFail = async () => (await lib("engine/backends/paseo")).connectEngine().then((p) => (assertKitIntact(), p), (e) => fail(e?.code === "NO_SDK" ? e.message : `could not connect to the Paseo daemon: ${firstLine(e?.message || e)}`));
-async function emit(cmd, run) {
-  let r;
-  try {
-    r = run();
-  } catch (e) {
-    if (e.usage) fail(`apm-flow ${cmd}: ${e.message}\n${await usage(cmd)}`);
-    console.error(e.message);
-    process.exit(1);
+
+// What every handler gets: the parsed command line with its read views, and the shared helpers. Built for each call:
+// the views read that call's own parse, and print, errPrint and write go to that call's own streams. A handler module
+// never builds its own kit or parse, and never reads `process`: its env, cwd and exit come from here. Handler modules
+// print through print and errPrint, because library code does not call console.log.
+function handlerContext({ parsed, env, cwd, stdout, stderr }) {
+  // argv is parsed once, at the start of `run`; these are read-only views over that result and never change argv.
+  // Flags and options count only before `--`; everything after it is positional.
+  // Positional arguments from index `from` (0 is the command, 1 the sub-command), without the `--` separator.
+  const positional = (from) => parsed.positional.slice(from);
+  const arg = (n) => parsed.positional[n];
+  const flag = (name) => parsed.flags.has(name);
+  // The first value of an option; a repeated option keeps its first value.
+  const option = (name, fallback) => parsed.values.get(name)?.[0] ?? fallback;
+  // Every value of a repeatable option (`--scan a --scan b`).
+  const options = (name) => parsed.values.get(name) ?? [];
+  // The config, repository, GitHub and state helpers most commands share, loaded once for this call. ctx, v2ctx and
+  // byLogin stay synchronous: the callbacks other modules call take them.
+  let kitLoad;
+  const kit = () => (kitLoad ??= loadKitModule().then((m) => m.loadKit({ option, fail, env, cwd })));
+  const write = (text) => void stdout.write(text);
+  const print = (...a) => write(`${format(...a)}\n`);
+  const errPrint = (...a) => void stderr.write(`${format(...a)}\n`);
+  async function emit(cmd, body) {
+    let r;
+    try {
+      r = body();
+    } catch (e) {
+      if (isCliExit(e)) throw e;
+      if (e.usage) fail(`apm-flow ${cmd}: ${e.message}\n${await usage(cmd)}`);
+      errPrint(e.message);
+      exit(1);
+    }
+    if (r.json !== undefined) print(JSON.stringify(r.json, null, 2));
+    else if (r.out) print(r.out);
+    if (r.exit) exit(r.exit);
   }
-  if (r.json !== undefined) console.log(JSON.stringify(r.json, null, 2));
-  else if (r.out) console.log(r.out);
-  if (r.exit) process.exit(r.exit);
-}
-const timing = () => ({ for: option("--for"), until: option("--until"), untilLabel: option("--until-label") });
-const readStdin = () => fs.readFileSync(0, "utf8");
-
-// What every handler gets: the parsed command line with its read views, and the shared helpers. One instance of each:
-// a handler module never builds its own kit or parse. Handler modules print through print and errPrint, because
-// library code does not call console.log.
-const handlerContext = () => ({ cmd: parsed.cmd, sub: parsed.sub, rest: parsed.rest, parsed, flag, option, options, positional, arg, fail, usage, emit, kit, timing, readStdin, paseoOrFail, print: console.log, errPrint: console.error });
-
-async function helpCommand() {
-  return console.log((await lib("help")).HELP);
+  const timing = () => ({ for: option("--for"), until: option("--until"), untilLabel: option("--until-label") });
+  const readStdin = () => fs.readFileSync(0, "utf8");
+  return { cmd: parsed.cmd, sub: parsed.sub, rest: parsed.rest, parsed, flag, option, options, positional, arg, fail, usage, emit, kit, timing, readStdin, paseoOrFail, print, errPrint, write, stdout, stderr, env, cwd, exit, bin: BIN };
 }
 
-async function versionCommand() {
-  return console.log((await lib("skills")).VERSION);
+async function helpCommand(cli) {
+  cli.print((await lib("help")).HELP);
+}
+
+async function versionCommand(cli) {
+  cli.print((await lib("skills")).VERSION);
 }
 
 // Every command, alias included, and its handler. Only help and version are inline; every other handler is in a
@@ -153,12 +172,28 @@ const COMMAND_TABLE = {
   lint: async (cli) => (await lib("cli/local")).lint(cli),
 };
 
-async function main() {
-  if (COMMANDS.includes(argv[0]) && !["help", "version"].includes(argv[0])) await checkArgs(argv[0], argv.slice(1));
-  parsed = (await lib("cli-args")).parseArgs(argv, (await lib("cli-flags")).FLAGS);
+async function dispatch({ argv, env, cwd, stdout, stderr }) {
+  const print = (...a) => void stdout.write(`${format(...a)}\n`);
+  if (COMMANDS.includes(argv[0]) && !["help", "version"].includes(argv[0])) await checkArgs(argv[0], argv.slice(1), print);
+  const parsed = (await lib("cli-args")).parseArgs(argv, (await lib("cli-flags")).FLAGS);
   const name = parsed.cmd ?? "help";
   if (!Object.hasOwn(COMMAND_TABLE, name)) fail(`Unknown command "${parsed.cmd}". Run apm-flow help.`);
-  return COMMAND_TABLE[name](handlerContext());
+  return COMMAND_TABLE[name](handlerContext({ parsed, env, cwd, stdout, stderr }));
 }
 
-export { main };
+// Runs one command in this process and returns its exit code. It reads only its own argv, env and cwd, writes only to
+// the streams it is given, and never ends the process: bin/apm-flow.mjs passes the `process` values and exits with
+// the result, and a test passes its own. A handler ends the command by returning a number, or by throwing the exit
+// signal (cli.exit); a usage error (exit code 2) and any other error are written to stderr.
+async function run({ argv, env, cwd, stdout, stderr }) {
+  try {
+    const code = await dispatch({ argv, env, cwd, stdout, stderr });
+    return typeof code === "number" ? code : 0;
+  } catch (e) {
+    if (isCliExit(e)) return e.code;
+    stderr.write(`${e?.message ?? e}\n`);
+    return e?.exitCode ?? 1;
+  }
+}
+
+export { run };

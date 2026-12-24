@@ -173,8 +173,8 @@ function reloadStalledPlugin(config, dir, { now, dryRun, reloadPlugin }) {
   return line;
 }
 
-export function report(config, gh, { force = false, dryRun = false, now = Date.now(), reloadPlugin = paseoReload } = {}) {
-  const dir = stateDir(config.root);
+export function report(config, gh, { force = false, dryRun = false, now = Date.now(), reloadPlugin = paseoReload, env = process.env } = {}) {
+  const dir = stateDir(config.root, env);
   // First, and with its own notification: it needs no GitHub call, and a stopped engine is often a host without one.
   const reloaded = reloadStalledPlugin(config, dir, { now, dryRun, reloadPlugin });
   const file = path.join(dir, "report.json");

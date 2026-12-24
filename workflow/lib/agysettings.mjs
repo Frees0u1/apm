@@ -195,17 +195,17 @@ export function gitDirs(cwd) {
 }
 
 // Placeholder values on this machine for a run in `cwd`.
-export function placeholderValues(config, cwd) {
+export function placeholderValues(config, cwd, env = process.env) {
   const root = primaryRoot(fs.existsSync(cwd) ? cwd : config.root || process.cwd());
   // The user skills directory, where agy's apm-verifier and the other skills are installed (as in skills.mjs).
   const own = config.providers?.[agy.id]?.skillsDir?.user;
-  const home = process.env.HOME || os.homedir();
+  const home = env.HOME || os.homedir();
   const skills = typeof own === "string" && own ? (own === "~" || own.startsWith("~/") ? path.join(home, own.slice(2)) : path.resolve(root, own)) : PROVIDERS[agy.id].skillsDir.user();
   return {
     home,
     repo: realPath(root),
     worktree: realPath(cwd),
-    state: realPath(stateDir(root)),
+    state: realPath(stateDir(root, env)),
     skills: realPath(skills),
     ...gitDirs(cwd),
     test: config.commands?.test || "",
@@ -257,13 +257,13 @@ export function removeDirSettings(root, dir) {
 }
 
 // Writes the role's settings for a run in `cwd` into the state directory and returns the file's path.
-export function writeRoleSettings(config, role, cwd = process.cwd()) {
+export function writeRoleSettings(config, role, cwd = process.cwd(), env = process.env) {
   const root = primaryRoot(fs.existsSync(cwd) ? cwd : config.root || process.cwd());
   const { spec } = loadSettings(root, config);
-  const vars = placeholderValues(config, cwd);
+  const vars = placeholderValues(config, cwd, env);
   const profile = AGY_LOCAL_ROLES.includes(role) ? readPermissions(root, "agy") : null;
   const { allow, deny } = renderEffectiveRules(spec, role, vars, profile);
-  const dir = path.join(stateDir(root), "agy-settings");
+  const dir = path.join(stateDir(root, env), "agy-settings");
   const file = path.join(dir, `${role}-${dirKey(vars.worktree)}.json`);
   atomicWrite(file, `${JSON.stringify({ permissions: { allow, ...(deny.length ? { deny } : {}) } }, null, 2)}\n`);
   return file;

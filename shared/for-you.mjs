@@ -340,8 +340,17 @@ export function classifyForYou(input = {}) {
   };
   const total = counts.question + counts.approval + counts.run + counts.pr;
 
+  // The 2 newest merges of the record's tail. A PR in this list never shows in In flight.
+  const recentlyMerged = (Array.isArray(mergeQueue?.merged) ? mergeQueue.merged : [])
+    .filter((m) => Number.isFinite(m?.pr))
+    .map((m) => ({ pr: m.pr, title: m.title ?? null, sha: m.sha ?? null, at: typeof m.at === "number" ? new Date(m.at).toISOString() : String(m.at) }))
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
+    .slice(0, 2);
+  const mergedPrs = new Set(recentlyMerged.map((m) => m.pr));
+
   return {
     needsYou: { items, counts, total },
-    inFlight: sortInFlight(inFlightEntries),
+    inFlight: sortInFlight(inFlightEntries.filter((e) => !mergedPrs.has(e.row.pr))),
+    recentlyMerged,
   };
 }

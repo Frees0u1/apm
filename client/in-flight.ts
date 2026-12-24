@@ -20,15 +20,17 @@ const rank = (s: InFlightStage) => (IN_FLIGHT_STAGES as readonly string[]).index
 // it shows here, at the place of its act's stage, so it never shows in neither group. The stand-in comes from the dropped
 // card itself, not from the PR list, so it holds also while the list read fails.
 export function inFlightShown(
-  sources: readonly { repo: string; inFlight: readonly InFlightRow[] | null; acted?: readonly InFlightActed[] }[],
+  sources: readonly { repo: string; inFlight: readonly InFlightRow[] | null; recentlyMerged?: readonly { pr: number }[]; acted?: readonly InFlightActed[] }[],
   needs: ReadonlySet<string>,
 ): InFlightItem[] {
-  const out: InFlightItem[] = sources.flatMap((s) => (s.inFlight ?? []).filter((r) => !needs.has(prKey(s.repo, r.pr))).map((row) => ({ repo: s.repo, row })));
+  // A merged PR shows in Recently merged only, also when it is a stand-in below.
+  const merged = (s: { repo: string; recentlyMerged?: readonly { pr: number }[] }, pr: number) => (s.recentlyMerged ?? []).some((m) => m.pr === pr);
+  const out: InFlightItem[] = sources.flatMap((s) => (s.inFlight ?? []).filter((r) => !needs.has(prKey(s.repo, r.pr)) && !merged(s, r.pr)).map((row) => ({ repo: s.repo, row })));
   const shown = new Set(out.map((x) => prKey(x.repo, x.row.pr)));
   for (const s of sources) {
     for (const a of s.acted ?? []) {
       const key = prKey(s.repo, a.pr);
-      if (shown.has(key) || needs.has(key)) continue;
+      if (shown.has(key) || needs.has(key) || merged(s, a.pr)) continue;
       shown.add(key);
       const stage = ACT_STAGE[a.act];
       const row: InFlightRow = { pr: a.pr, title: a.title, stage, reason: "", position: 0, merge: null, issues: a.issues, updatedAt: a.updatedAt };
