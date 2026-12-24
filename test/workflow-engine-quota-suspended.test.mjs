@@ -5,6 +5,7 @@ import { handOffRun, handoffTargets } from "../workflow/lib/engine/control.mjs";
 import * as decisions from "../workflow/lib/engine/decisions.mjs";
 import { setMode } from "../workflow/lib/supervisor-mode.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
+import { doctorRetryJob } from "../workflow/lib/engine/recovery.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
 import * as implementers from "../workflow/lib/engine/implementers.mjs";
 import { readStalls } from "../workflow/lib/engine/stalls.mjs";
@@ -163,17 +164,42 @@ test("a suspended verifier on a provider the profile dropped resumes on its own 
   assert.deepEqual(decisions.openDecisions(dir), []);
 });
 
-test("a suspended verifier whose session is gone is lost and stalls: a fresh run is the maintainer's", async (t) => {
+const quotaRetryEvents = (dir) => filesState(dir).events.read().filter((e) => e.kind === "run.quota-retry");
+
+test("a suspended verifier whose session is gone is lost and gets one fresh run, with no stalled card", async (t) => {
   const { dir, mem, engine, advance, verifier } = await suspendedVerifier(t);
   mem.byRun(verifier).archived = true;
   advance(61_000);
   const t2 = await tick(engine);
   const lost = runs.readRun(dir, verifier);
   assert.equal(lost.state, "lost");
-  assert.equal(lost.routed.next, "stall");
-  assert.match(decisions.openDecisions(dir)[0].question, /was lost \(quota resume: The original agent is no longer available\.\)/, "why it was lost is in the decision");
-  assert.ok(!t2.started.some((s) => s.job.role === "verifier"), "no new verifier agent by itself");
+  assert.equal(lost.lostCause, "quota-resume-gone");
+  assert.equal(lost.routed.next, "retry");
+  assert.deepEqual(stalledDecisions(dir), [], "no stalled card");
+  const fresh = t2.started.filter((s) => s.job.role === "verifier");
+  assert.equal(fresh.length, 1, "exactly one fresh verifier");
+  assert.equal(runs.readRun(dir, fresh[0].run).startedBy.cause, `quota-retry:${verifier}`);
+  const [ev] = quotaRetryEvents(dir);
+  assert.equal(ev.run, verifier);
+  assert.match(ev.reason, /The original agent is no longer available\./);
+});
+
+test("a fresh verifier that is lost at quota resume again stalls", async (t) => {
+  const { dir, mem, engine, advance, verifier } = await suspendedVerifier(t);
+  mem.byRun(verifier).archived = true;
+  advance(61_000);
+  const fresh = (await tick(engine)).started.find((s) => s.job.role === "verifier").run;
+  mem.fail(fresh, "⚠ Individual quota reached. Please upgrade your subscription to increase your limits.");
+  await tick(engine);
+  assert.equal(runs.readRun(dir, fresh).state, "suspended");
+  mem.byRun(fresh).archived = true;
+  advance(61_000);
+  const t3 = await tick(engine);
+  assert.equal(runs.readRun(dir, fresh).state, "lost");
+  assert.equal(runs.readRun(dir, fresh).routed.next, "stall");
   assert.deepEqual(stalledDecisions(dir), [["stalled", "pr-55", "retry,hold,drop"]]);
+  assert.ok(!t3.started.some((s) => s.job.role === "verifier"), "no second fresh run");
+  assert.equal(quotaRetryEvents(dir).length, 1);
 });
 
 test("a quota wait is never a stall, however long; the maintainer's Hand off replaces a verifier with a fresh run elsewhere", async (t) => {
@@ -279,6 +305,84 @@ test("a suspended planner whose create was interrupted is recreated from its sta
   assert.equal(mem.agents.size, 1);
   assert.deepEqual(resumed.resumed.filter((x) => x.run === r.run), [{ run: r.run, to: "running" }]);
   assert.deepEqual(decisions.openDecisions(dir), []);
+});
+
+test("a doctor-retry verifier lost at quota resume stalls: automatic retries never chain", async (t) => {
+  const { dir, mem, engine, advance, verifier } = await suspendedVerifier(t);
+  runs.updateRun(dir, verifier, { startedBy: { kind: "engine", cause: "doctor-retry:earlier" } }, engine.now());
+  mem.byRun(verifier).archived = true;
+  advance(61_000);
+  const t2 = await tick(engine);
+  assert.equal(runs.readRun(dir, verifier).state, "lost");
+  assert.equal(runs.readRun(dir, verifier).routed.next, "stall");
+  assert.ok(!t2.started.some((s) => s.job.role === "verifier"));
+  assert.equal(stalledDecisions(dir).length, 1);
+  assert.equal(quotaRetryEvents(dir).length, 0);
+});
+
+test("a quota-retry verifier that reports a doctor failure gets no doctor retry", () => {
+  const engine = { offlineDoctorOk: () => true, skillsDrift: () => [] };
+  const res = { summary: "apm-flow doctor failed" };
+  const run = (cause) => ({ role: "verifier", ref: { issue: 12, pr: 55 }, attempt: 2, startedBy: { cause } });
+  assert.equal(doctorRetryJob(engine, run("quota-retry:x"), res, [], []), null);
+  assert.equal(doctorRetryJob(engine, run("doctor-retry:x"), res, [], []), null);
+  assert.ok(doctorRetryJob(engine, run("r-1"), res, [], []), "a first doctor failure still retries");
+});
+
+test("a suspended planner whose session is gone is lost and gets one fresh planner, with no stalled card; lost again it stalls", async (t) => {
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(13, ["Backlog"])] });
+  const decision = { provider: "claude", model: "", thinking: null, permission: { mode: "plan" }, paseo: { provider: "claude", model: "", thinking: null } };
+  const job = { role: "planner", issue: 13, phase: "plan" };
+  const lose = (run) => {
+    runs.transition(dir, run, "starting", { startIntent: { job, decision } }, engine.now());
+    runs.transition(dir, run, "suspended", { backend: { kind: "memory", agentId: "gone" }, suspension: { pool: "claude", failures: 1 } }, engine.now());
+  };
+  const r = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 13, role: "planner", phase: "plan", provider: "claude", run: "susp-2" }, engine.now()), engine.now());
+  lose(r.run);
+  advance(30_000);
+  const t2 = await tick(engine);
+  assert.equal(runs.readRun(dir, r.run).state, "lost");
+  assert.equal(runs.readRun(dir, r.run).lostCause, "quota-resume-gone");
+  assert.deepEqual(stalledDecisions(dir), [], "no stalled card");
+  const fresh = t2.started.filter((s) => s.job.role === "planner");
+  assert.equal(fresh.length, 1, "exactly one fresh planner");
+  assert.equal(runs.readRun(dir, fresh[0].run).startedBy.cause, `quota-retry:${r.run}`);
+  assert.equal(quotaRetryEvents(dir).length, 1);
+  // The fresh run is lost the same way: the stalled card opens, and no third run starts.
+  mem.fail(fresh[0].run, "⚠ Individual quota reached. Please upgrade your subscription to increase your limits.");
+  await tick(engine);
+  assert.equal(runs.readRun(dir, fresh[0].run).state, "suspended");
+  mem.byRun(fresh[0].run).archived = true;
+  advance(3 * 3600_000);
+  const t3 = await tick(engine);
+  assert.equal(runs.readRun(dir, fresh[0].run).state, "lost");
+  assert.equal(runs.readRun(dir, fresh[0].run).routed?.next, "stall");
+  assert.ok(!t3.started.some((s) => s.job.role === "planner"));
+  assert.equal(stalledDecisions(dir).length, 1);
+  assert.equal(quotaRetryEvents(dir).length, 1);
+});
+
+test("a suspended verifier that gives way to a dropped provider stalls at once, with no quota retry", async (t) => {
+  const { dir, engine, advance, verifier } = await suspendedVerifier(t, LONG);
+  toClaude(engine);
+  advance(61_000);
+  await tick(engine);
+  assert.equal(runs.readRun(dir, verifier).lostCause ?? null, null);
+  assert.equal(quotaRetryEvents(dir).length, 0);
+});
+
+test("a quota-suspended implementer whose agent is gone still goes back to its inbox, with no quota retry", async (t) => {
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
+  const run = (await tick(engine)).started[0].run;
+  mem.finish(run, "Halfway", new Date(engine.now()).toISOString());
+  mem.fail(run, "⚠ Individual quota reached. Please upgrade your subscription to increase your limits.");
+  await tick(engine);
+  mem.byRun(run).archived = true;
+  advance(61_000);
+  await tick(engine);
+  assert.equal(runs.readRun(dir, run).state, "cancelled");
+  assert.equal(runs.readRun(dir, run).lostCause ?? null, null);
+  assert.equal(quotaRetryEvents(dir).length, 0);
 });
 
 test("a quota rejection while sending a reused continuation suspends and auto-resumes the same run", async (t) => {

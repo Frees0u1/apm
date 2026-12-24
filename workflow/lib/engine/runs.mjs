@@ -183,6 +183,10 @@ export function updateRun(st, run, patchOrFn, now = Date.now()) {
 // A handle names an agent on its backend.
 export const hasHandle = (b) => Boolean(b?.kind && b.agentId);
 
+// `lostCause` of a run lost at quota resume because its agent or backend is gone (recovery.mjs lose): the one loss that
+// gets an automatic fresh run (tick.mjs quotaRetryJob, reviews.mjs).
+export const QUOTA_RESUME_GONE = "quota-resume-gone";
+
 // A live run blocked on a tool permission request can resume on the backend as soon as the request is answered,
 // without another admission check, so it keeps its role capacity slot while in `waiting`.
 export function isPermissionWaiting(r) {
