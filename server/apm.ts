@@ -622,7 +622,7 @@ export function createApm(deps: ApmDeps) {
       const t = Date.parse(before);
       if (!Number.isFinite(t)) throw new Error("before is not a time.");
       const day = new Date(t).toISOString().replace(/\.\d+Z$/, "Z");
-      const out = await deps.gh(["pr", "list", "-R", repo, "--state", "merged", "--search", `merged:<${day}`, "--json", "number,title,mergeCommit,mergedAt", "--limit", String(MERGED_BATCH)]);
+      const out = await deps.gh(["pr", "list", "-R", repo, "--state", "merged", "--search", `merged:<${day} sort:updated-desc`, "--json", "number,title,mergeCommit,mergedAt", "--limit", String(MERGED_BATCH)]);
       const list = JSON.parse(out) as { number: number; title: string | null; mergeCommit: { oid: string } | null; mergedAt: string | null }[];
       const rows = list
         .filter((p) => p.mergedAt && Date.parse(p.mergedAt) < t)
