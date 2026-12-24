@@ -293,6 +293,50 @@ test("intake ask: a decline without a note, and the draft that cannot be read", 
   }
 });
 
+// The draft the card shows for a held line, through the engine path (the parse decides what counts as an expansion).
+const heldDraft = (command) => buildAskRecord(bash(command), { subject: command, rule: "needs:intake", held: "intake-file" }, "claude", Date.now(), null, { cwd: os.tmpdir(), root: os.tmpdir() }).draft;
+
+test("intake ask: backticks and $ inside single quotes are literal text, so the draft is readable (#1738 AC-1)", () => {
+  const d = heldDraft("apm-flow request file --title 'T' --body 'run `npm test` and pay $5' --type Bug --state Triage");
+  assert.equal(d.error, undefined);
+  assert.equal(d.title, "T");
+  assert.equal(d.body, "run `npm test` and pay $5");
+  assert.equal(d.type, "Bug");
+  const dq = heldDraft(`apm-flow request file --title "no \\$x here" --body "plain text"`);
+  assert.equal(dq.body, "plain text");
+});
+
+test("intake ask: a real expansion still gives the shell expansion error (#1738 AC-2)", () => {
+  for (const cmd of [
+    "apm-flow request file --title T --body $x",
+    "apm-flow request file --title T --body $?",
+    "apm-flow request file --title T --body $((1+2))",
+    `apm-flow request file --title T --body "$(cat t)"`,
+    `apm-flow request file --title T --body "pay $x"`,
+    "apm-flow request file --title T --body \"run `id`\"",
+    `apm-flow request file --title T --body 'a'"$x"`,
+    "apm-flow request file --title T --body $'a'",
+  ]) {
+    assert.match(heldDraft(cmd).error ?? "", /shell expansion/, cmd);
+  }
+});
+
+test("intake ask: a line with two units that name request file shows the error and the raw command, not an empty draft (#1738 review)", () => {
+  for (const cmd of [
+    `echo request file && apm-flow request file --title "$(id)" --type Bug --state Triage`,
+    "echo request file && apm-flow request file --title T --type Bug --state Triage",
+  ]) {
+    assert.match(heldDraft(cmd).error ?? "", /shell expansion/, cmd);
+  }
+  assert.equal(heldDraft("echo hi && apm-flow request file --title T --type Bug --state Triage").title, "T");
+});
+
+test("intake ask: a line that does not parse keeps the any-$-or-backtick refusal (#1738 AC-3)", () => {
+  assert.match(heldDraft("apm-flow request file --title 'open $x").error ?? "", /shell expansion/);
+  const facts = draftFacts(["apm-flow", "request", "file", "--title", "a`b"], { cwd: os.tmpdir() });
+  assert.match(facts.error, /shell expansion/);
+});
+
 test("intake ask: buildAskRecord of another request has no draft and keeps its pattern", () => {
   const rec = buildAskRecord(bash("npm pack react"), { subject: "npm pack react", rule: "needs:command/npm" }, "claude", Date.now());
   assert.equal(rec.held, undefined);
