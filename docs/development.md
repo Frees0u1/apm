@@ -303,7 +303,7 @@ Repository layout:
 
 Who runs which local checks is defined in [AGENTS.md](../AGENTS.md). `test/setup.mjs` keeps tests sandbox-safe using a folder of its own for each run (`apm-test-*` in the system temporary folder, or `.apm/tmp/test-*` in the worktree when a sandbox refuses that folder), an empty git config, and isolated APM config/state homes ([permissions.md](../workflow/spec/permissions.md) section 1a).
 
-CI runs an `npm audit --omit=dev --audit-level=moderate` check of production dependencies (dev-only advisories are an accepted risk, see [CONTRIBUTING.md](../CONTRIBUTING.md#develop)), typecheck, tests, lint, and a Git-source board install check (`.github/scripts/plugin-git-install.sh`, installing into a throwaway Paseo daemon and asserting `apm` reaches `running`) on every PR and push to `main`. `apm-flow labels check` audits live issues and labels on `main` daily and on demand; its findings are warnings and do not fail PR CI. Every CI job has a `timeout-minutes` limit (`check` and `git-install` 15, `prerelease` and `issues` 10, and the `release` job in `release.yml` 20), so GitHub ends a hung job as timed out and the engine counts it as red CI. `npm test` passes `--test-timeout=120000`, so one stuck test fails with its name and does not hang the suite. CI splits this work over parallel jobs: the `lint` job runs the audit, typecheck, ESLint, the static scans of the whole repository (`test/scans/`, `npm run test:scans`) and the skills lint, and four `test` jobs each run one shard of the other test files (`--test-shard=<i>/4`, each file in one shard). A last `check` job passes only when the `lint` job and every shard passed. `npm test` on your computer runs all of them in one command.
+CI runs an `npm audit --omit=dev --audit-level=moderate` check of production dependencies (dev-only advisories are an accepted risk, see [CONTRIBUTING.md](../CONTRIBUTING.md#develop)), typecheck, tests, lint, and a Git-source board install check (`.github/scripts/plugin-git-install.sh`, installing into a throwaway Paseo daemon and asserting `apm` reaches `running`) on every PR and push to `main`. `apm-flow labels check` audits live issues and labels on `main` daily and on demand; its findings are warnings and do not fail PR CI. Every CI job has a `timeout-minutes` limit (`lint`, `test` and `git-install` 15, `issues` 10, `check` 5, and the `release` job in `release.yml` 20), so GitHub ends a hung job as timed out and the engine counts it as red CI. `npm test` passes `--test-timeout=120000`, so one stuck test fails with its name and does not hang the suite. CI splits this work over parallel jobs: the `lint` job runs the audit, typecheck, ESLint, the static scans of the whole repository (`test/scans/`, `npm run test:scans`) and the skills lint, and four `test` jobs each run one shard of the other test files (`--test-shard=<i>/4`, each file in one shard). A last `check` job passes only when the `lint` job and every shard passed. `npm test` on your computer runs all of them in one command.
 
 ## Measuring Claude implementer context costs
 
@@ -357,12 +357,12 @@ The experiment has a target: 22 mature issues in each of the four cells. The rep
 
 ## Release
 
-**CI prereleases**: When the production-dependency audit, typecheck, tests, lint, and the Git-source install check pass on a merge to `main`, CI publishes a GitHub prerelease tagged `vX.Y.Z.<github.run_number>.<short-hash>` (for example `v1.2.4.128.0211f54`) with npm archive `apm-1.2.4-ci.128.g0211f54.tgz`:
+**Local prereleases**: CI publishes no GitHub prerelease. A merge to `main` creates no tag and no release. Make a prerelease build on your computer:
 
-- Install the CLI from the downloaded archive: `npm install -g <archive>`.
-- Install the board from Git: `paseo plugin install git:<owner>/apm --ref <tag>`.
-- Rerunning the original CI run keeps the same tag and resumes any draft.
-- Local packing with `node scripts/pack-main.mjs` uses commit count when no CI run number is present (`<base>-<count>.<short hash>`, such as `0.7.1-31.68ec121`).
+- Run `node scripts/pack-main.mjs` (optional `--out <dir>`, default `<tmpdir>/apm-pack`). The script prints the path of the npm archive. The version is `<base>-<count>.<short hash>`, for example `0.7.1-31.68ec121`. At a tagged release commit, the version is the plain release version.
+- Install the CLI from the archive: `npm install -g <archive>`.
+- Install the board from Git: `paseo plugin install git:<owner>/apm --ref <commit>`.
+- See [workflow/spec/merge.md](../workflow/spec/merge.md#6-local-prereleases).
 
 **Formal releases**: See [CONTRIBUTING.md](../CONTRIBUTING.md#release) for version selection, owner approval (`/release-minor X.Y.0`), `CHANGELOG.md` updates, and the Release workflow. A major bump requires updating [workflow/spec/merge.md#5-formal-releases](../workflow/spec/merge.md#5-formal-releases). Never tag by hand. After the Release workflow tags the release, follow the [Formal Release Deployment checklist](../.github/apm/post-merge.md#2-formal-release-deployment-npm-package).
 
