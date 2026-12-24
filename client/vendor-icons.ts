@@ -3,7 +3,7 @@
 // recorded per entry in docs/design.md); each vendor owns its trademark.
 // A vendor with no entry (Muse Code and `other`) returns null and the caller draws the neutral fallback.
 import type { PluginSvgIcon } from "@getpaseo/plugin";
-import { AGENT_COLORS, type AgentProvider } from "../shared/agents.ts";
+import type { AgentProvider } from "../shared/agents.ts";
 
 export type Vendor = AgentProvider | "github";
 
@@ -44,13 +44,6 @@ export function vendorIcon(vendor: Vendor, dark: boolean): PluginSvgIcon | null 
   let icon = CACHE.get(key);
   if (!icon) CACHE.set(key, (icon = { svg: svgOf(m, dark) }));
   return icon;
-}
-
-// The color of a provider's breathing ring, the same on every page: the primary color of its official mark for the
-// theme, else the provider's family color (its implementer shade).
-export function ringColor(provider: AgentProvider, dark: boolean): string {
-  const m = MARKS[provider];
-  return m ? (dark ? m.dark : m.light) : AGENT_COLORS[provider].implementer;
 }
 
 export const VENDORS_WITH_ICON = Object.keys(MARKS) as Vendor[];

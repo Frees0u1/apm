@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { findSvgIconProblem } from "@getpaseo/plugin";
-import { AGENT_COLORS } from "../shared/agents.ts";
-import { ringColor, vendorIcon, vendorOf, VENDORS_WITH_ICON } from "../client/vendor-icons.ts";
+import { vendorIcon, vendorOf, VENDORS_WITH_ICON } from "../client/vendor-icons.ts";
 
 const COVERED = ["claude", "codex", "agy", "codebuddy", "opencode", "github"] as const;
 
@@ -26,19 +25,6 @@ test("dark-on-dark marks get a light variant", () => {
 
 test("vendors without an official SVG return null so the caller draws the fallback", () => {
   for (const v of ["other", "muse"] as const) assert.equal(vendorIcon(v, false), null);
-});
-
-test("ringColor is the mark's primary color per theme, else the provider's family color", () => {
-  assert.equal(ringColor("claude", false), "#D97757");
-  assert.equal(ringColor("claude", true), "#D97757");
-  assert.equal(ringColor("codebuddy", false), "#6C4DFF");
-  assert.equal(ringColor("codebuddy", true), "#9C86FF");
-  assert.equal(ringColor("codex", false), "#000000");
-  assert.equal(ringColor("opencode", true), "#FFFFFF");
-  for (const p of ["muse", "other"] as const) {
-    assert.equal(ringColor(p, false), AGENT_COLORS[p].implementer);
-    assert.equal(ringColor(p, true), AGENT_COLORS[p].implementer);
-  }
 });
 
 test("vendorOf reads provider spellings from run rows", () => {
