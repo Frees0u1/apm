@@ -9,7 +9,7 @@ import { docsList, docsRead } from "../shared/contracts";
 import { docsCurrent, docsStale, groupDocs, readErrorText } from "./docs-groups";
 import { Banner, Btn, Empty, MONO, msg, Press, Skeleton, useUi } from "./kit";
 import { DOCS_KEY, refreshDocs, useUserRefresh } from "./refresh";
-import { radius, space, type } from "./tokens";
+import { contentWidth, radius, space, type } from "./tokens";
 
 // The repository comes from the Board title (docs/design.md 2.1): this view has no picker of its own.
 // The open file lives in Screen, so a tab switch keeps it.
@@ -66,7 +66,7 @@ export function DocsView({ repo, open, onOpen }: { repo: string; open: string | 
     <View style={{ flex: 1, flexDirection: "row", borderTopWidth: 1, borderColor: c.border }}>
       <ScrollView style={{ width: 280, flexGrow: 0, flexShrink: 0, borderRightWidth: 1, borderColor: c.border }} contentContainerStyle={{ padding: space[3] }}>{listing}</ScrollView>
       <ScrollView key={current ?? "none"} style={{ flex: 1 }} contentContainerStyle={{ padding: space[6] }}>
-        <View style={{ width: "100%", maxWidth: 760, alignSelf: "center" }}>{reader}</View>
+        <View style={{ width: "100%", maxWidth: contentWidth.reader, alignSelf: "center" }}>{reader}</View>
       </ScrollView>
     </View>
   );
@@ -79,7 +79,7 @@ function Pad({ children, scroller, onScroll, onSize }: { children: React.ReactNo
   return (
     <ScrollView ref={scroller} refreshControl={compact ? <RefreshControl refreshing={pull.refreshing} onRefresh={pull.start} tintColor={c.foregroundMuted} /> : undefined} onScroll={onScroll ? (e) => onScroll(e.nativeEvent.contentOffset.y) : undefined} scrollEventThrottle={16} onContentSizeChange={onSize}
       style={{ flex: 1 }} contentContainerStyle={{ paddingTop: compact ? space[3] : space[4], paddingHorizontal: compact ? space[3] : space[6], paddingBottom: space[6], gap: space[3] }}>
-      <View style={{ width: "100%", maxWidth: 960, alignSelf: "center", gap: space[3] }}>{children}</View>
+      <View style={{ width: "100%", maxWidth: contentWidth.panel, alignSelf: "center", gap: space[3] }}>{children}</View>
     </ScrollView>
   );
 }

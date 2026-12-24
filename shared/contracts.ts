@@ -431,6 +431,8 @@ export function epicOf(
   });
   return { done: items.filter((i) => i.state === "closed").length, total: items.length, items };
 }
+// The share of done items as a whole percent, for an epic's progress; null when there are no items.
+export const progressPercent = (done: number, total: number): number | null => total ? Math.round((100 * done) / total) : null;
 
 // review: waits on me (a code review, or a design review on a draft); revise: the verifier failed its head, so it
 // waits on a revision; working: an agent or author is still on it; merge: approved at the head commit, not merged yet.

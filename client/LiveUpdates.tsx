@@ -11,7 +11,7 @@ import {
 import { age } from "./format";
 import type { ConfigData } from "./login";
 import { Btn, InlineError, MONO, msg, SettingGroup, SettingInput, SettingRow, Switch, useUi } from "./kit";
-import { optical, space, type } from "./tokens";
+import { contentWidth, optical, space, type } from "./tokens";
 import { useWebhookStatus, WEBHOOK_STATUS_KEY } from "./useWebhookStatus";
 
 const FIELDS = ["host", "port", "path", "secret", "publicUrl"] as const;
@@ -119,7 +119,7 @@ export function LiveUpdatesFlow({ data, pad, onBack }: { data: ConfigData; pad: 
   return (
     <View style={{ flex: 1 }}>
       <ScrollView keyboardShouldPersistTaps="handled" style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: space[2], paddingBottom: space[7] }}>
-        <View style={{ width: "100%", maxWidth: 760, alignSelf: "center", gap: space[6] }}>
+        <View style={{ width: "100%", maxWidth: contentWidth.panel, alignSelf: "center", gap: space[6] }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: space[3] }}>
             <Btn kind="quiet" icon="ChevronLeft" label="Settings" a11y="Back to Settings" onPress={onBack} />
             <Text accessibilityRole="header" style={{ flex: 1, fontSize: type.heading.fontSize, lineHeight: type.heading.lineHeight, fontWeight: type.heading.fontWeight, color: c.foreground }}>Live updates</Text>
@@ -183,7 +183,7 @@ export function LiveUpdatesFlow({ data, pad, onBack }: { data: ConfigData; pad: 
         </View>
       </ScrollView>
       <View style={{ borderTopWidth: 1, borderColor: c.border, backgroundColor: c.surface1, paddingHorizontal: pad, paddingVertical: space[3] }}>
-        <View style={{ width: "100%", maxWidth: 760, alignSelf: "center", flexDirection: "row", alignItems: "center", gap: space[2] }}>
+        <View style={{ width: "100%", maxWidth: contentWidth.panel, alignSelf: "center", flexDirection: "row", alignItems: "center", gap: space[2] }}>
           <View style={{ flex: 1, minWidth: 0 }}>{saveError ? <InlineError text={saveError} /> : null}</View>
           <Btn kind="quiet" label="Discard" a11y="Discard the Live updates changes" disabled={!dirty || mut.isPending} onPress={discard} />
           <Btn kind="accent" label={mut.isPending ? "Saving" : saved ? "Saved" : "Save"} icon={mut.isPending ? undefined : saved ? "Check" : undefined} a11y="Save Live updates" disabled={!dirty || mut.isPending} onPress={submit} />

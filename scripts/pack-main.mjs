@@ -1,12 +1,11 @@
 #!/usr/bin/env node
-// Packs a stamped copy of HEAD and prints the .tgz path for local installs.
-// CI passes --run-number to get the GitHub prerelease tag and its npm archive path as JSON.
+// Packs a stamped copy of HEAD and prints the .tgz path for local installs (a local prerelease build).
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { ciVersion, devVersion } from "../workflow/lib/devversion.mjs";
+import { devVersion } from "../workflow/lib/devversion.mjs";
 import { ignore } from "../shared/ignore.mjs";
 
 const run = (cmd, args, cwd, stderr = "inherit") => execFileSync(cmd, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", stderr] }).trim();
@@ -20,6 +19,7 @@ function localVersion(packageVersion, hash) {
     ignore("offline: the tags this clone already has decide", e);
   }
   let tag = null;
+  // "v*.*.*.*" skips the four-part tags of the old CI prereleases (vX.Y.Z.<run>.<hash>), which stay in the repository.
   try {
     tag = git("describe", "--tags", "--match", "v[0-9]*", "--exclude", "*-*", "--exclude", "*+*", "--exclude", "v*.*.*.*", "--abbrev=0", "HEAD");
   } catch (e) {
@@ -31,15 +31,12 @@ function localVersion(packageVersion, hash) {
   return version;
 }
 
-const { values } = parseArgs({ options: { "run-number": { type: "string" }, out: { type: "string" } } });
+const { values } = parseArgs({ options: { out: { type: "string" } } });
 const hash = git("rev-parse", "--short=7", "HEAD");
 const pkg = JSON.parse(git("show", "HEAD:package.json"));
-const ci = values["run-number"] === undefined ? null : ciVersion({
-  packageVersion: pkg.version, runNumber: values["run-number"], hash,
-});
-const version = ci?.version ?? localVersion(pkg.version, hash);
+const version = localVersion(pkg.version, hash);
 
-// The archive outlives the script (CI uploads it, hot-update installs it), so it goes to a
+// The archive outlives the script (hot-update installs it), so it goes to a
 // folder (--out, default <tmpdir>/apm-pack). The staging directory below is removed on every path.
 const out = path.resolve(values.out ?? path.join(os.tmpdir(), "apm-pack"));
 fs.mkdirSync(out, { recursive: true });
@@ -62,5 +59,4 @@ try {
 } finally {
   fs.rmSync(work, { recursive: true, force: true });
 }
-const archive = path.join(out, tgz);
-console.log(ci ? JSON.stringify({ tag: ci.tag, archive }) : archive);
+console.log(path.join(out, tgz));
