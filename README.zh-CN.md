@@ -58,12 +58,19 @@ paseo plugin install git:Frees0u1/apm --ref v0.7.2
 
 在 Paseo 里打开 APM 看板，选择仓库、打开引擎，再把一条 Issue 移到 `Ready`，智能体就开工了。[^setup]
 
+## 早期开发中
+
+APM 仍处于早期开发阶段，欢迎试用、提 Issue、提 PR，一起共建。
+
+如果你手上有“就缺个程序员”的项目，欢迎在 [Discussions](https://github.com/Frees0u1/apm/discussions) 里聊聊合作。
+
 ## 文档
 
 详细文档目前为英文。
 
 | 主题 | 文档 |
 |---|---|
+| 常见问题 | [FAQ](docs/faq.md) |
 | 安装与升级 | [安装指南](docs/setup.md) |
 | 需求状态、评审与合入 | [工作流](docs/workflow.md) |
 | 模型、额度与配置档 | [配置](docs/configuration.md) |
