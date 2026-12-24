@@ -32,7 +32,8 @@ export function baseVersion(v) {
 }
 
 // The commit a dev build or an old CI build was made from: "57bf59e" from "0.7.1-23.g57bf59e" or
-// "0.7.1-ci.1336.g57bf59e" (devVersion may omit the "g" for a hash with a leading digit); null for a release or any other version.
+// "0.7.1-ci.1336.g57bf59e" (devVersion may omit the "g" for a hash with a leading digit); null for a release or
+// any other version.
 export function buildCommit(v) {
   const m = /-ci\.\d+\.g([0-9a-f]{7,40})$/.exec(v || "") || /-\d+\.g?([0-9a-f]{7,40})$/.exec(v || "");
   return m ? m[1] : null;
