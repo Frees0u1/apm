@@ -612,6 +612,134 @@ test("Slice 4: single-run pool probing and multi-provider isolation", async (t) 
   assert.deepEqual(t4.resumed, [{ run: sibling, to: "running" }]);
 });
 
+// Two agy implementer runs hit the quota wall; one minute later one of them resumes as the pool's probe.
+// `before(run)` runs before the wall: a test plants the turn the run showed when it failed.
+const AGY_WALL = "⚠ Individual quota reached. Please upgrade your subscription to increase your limits.";
+async function probing(t, before = () => {}) {
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"]), issue(13, ["Ready"])] });
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {}, capacity: { ...engine.config.dispatch.capacity, implementer: 3 } } };
+  const started = (await tick(engine)).started.map((s) => s.run);
+  for (const r of started) {
+    before(mem, r);
+    mem.fail(r, `${AGY_WALL} Resets in 1m0s.`);
+  }
+  await tick(engine);
+  assert.deepEqual(started.map((r) => runs.readRun(dir, r).state), ["suspended", "suspended"]);
+  advance(61_000);
+  const resumed = (await tick(engine)).resumed;
+  assert.equal(resumed.length, 1, "one probe per pool");
+  const probe = resumed[0].run;
+  const sibling = started.find((r) => r !== probe);
+  assert.equal(runs.readRun(dir, probe).quotaProbe, "agy:gemini");
+  const at = () => new Date(engine.now()).toISOString();
+  const rejected = () => Boolean(filesState(dir).doc("quota-rejections").get({})["agy:gemini"]);
+  const passed = () => filesState(dir).events.read({}).filter((e) => e.kind === "run.quota_probe_passed");
+  return { dir, mem, engine, advance, probe, sibling, at, rejected, passed };
+}
+
+test("a running quota probe's first new reply that is no banner releases the pool: the sibling resumes in the same tick (#1790)", async (t) => {
+  const { dir, mem, engine, advance, probe, sibling, at, rejected, passed } = await probing(t);
+  advance(5_000);
+  mem.say(probe, "I read the issue and start with the failing test.", at());
+  const next = await tick(engine);
+  assert.deepEqual(next.quotaProbesSettled, [{ run: probe, pool: "agy:gemini" }]);
+  const p = runs.readRun(dir, probe);
+  assert.equal(p.state, "running", "the probe keeps working");
+  assert.equal(p.quotaProbe, null);
+  assert.equal(rejected(), false, "the pool's rejection is gone");
+  assert.deepEqual(passed().map((e) => [e.run, e.pool]), [[probe, "agy:gemini"]]);
+  assert.ok(next.resumed.some((x) => x.run === sibling && x.to === "running"), "the sibling resumes in the same tick");
+  assert.equal(runs.readRun(dir, sibling).state, "running");
+});
+
+test("a running quota probe whose only new reply is a quota banner keeps the pool held (#1790)", async (t) => {
+  const { dir, mem, engine, advance, probe, sibling, at, rejected, passed } = await probing(t);
+  advance(5_000);
+  mem.say(probe, AGY_WALL, at());
+  const next = await tick(engine);
+  assert.deepEqual(next.quotaProbesSettled, []);
+  assert.equal(runs.readRun(dir, probe).quotaProbe, "agy:gemini");
+  assert.equal(rejected(), true);
+  assert.equal(passed().length, 0);
+  assert.equal(runs.readRun(dir, sibling).state, "suspended");
+});
+
+test("a running quota probe that shows only the turn from before its resume keeps the pool held (#1790)", async (t) => {
+  // The failed turn: the run's last reply before the wall, the same key as delivery.previousTurn after the resume.
+  const { dir, mem, engine, advance, probe, sibling, at, rejected } = await probing(t, (m, r) => m.say(r, "Working on the tests."));
+  advance(5_000);
+  await tick(engine);
+  assert.equal(runs.readRun(dir, probe).quotaProbe, "agy:gemini", "the same turn key as previousTurn");
+  assert.equal(runs.readRun(dir, sibling).state, "suspended");
+  // A turn with a new key but older than the resume dispatch proves nothing either.
+  mem.say(probe, "An old reply the backend listed late.", new Date(engine.now() - 3600_000).toISOString());
+  await tick(engine);
+  assert.equal(runs.readRun(dir, probe).quotaProbe, "agy:gemini", "older than dispatchedAt");
+  assert.equal(rejected(), true);
+  assert.equal(runs.readRun(dir, sibling).state, "suspended");
+  // The first real reply after the resume releases the pool.
+  mem.say(probe, "Now the real reply.", at());
+  await tick(engine);
+  assert.equal(runs.readRun(dir, probe).quotaProbe, null);
+});
+
+test("a quota probe that passed early and later ends its turn on a banner is suspended again and the rejection is recorded again (#1790)", async (t) => {
+  const { dir, mem, engine, advance, probe, at, rejected } = await probing(t);
+  advance(5_000);
+  mem.say(probe, "Starting.", at());
+  await tick(engine);
+  assert.equal(rejected(), false);
+  advance(60_000);
+  mem.finish(probe, AGY_WALL, at());
+  await tick(engine);
+  const p = runs.readRun(dir, probe);
+  assert.equal(p.state, "suspended");
+  assert.equal(p.suspension.pool, "agy:gemini");
+  assert.equal(rejected(), true);
+});
+
+test("a probe whose turn ended after reconcile read it does not pass on its text: collect decides that turn (#1790)", async (t) => {
+  const { settleQuotaProbes } = await import("../workflow/lib/engine/recovery.mjs");
+  const { dir, mem, engine, advance, probe, sibling, at, rejected } = await probing(t);
+  advance(5_000);
+  // A reply that is no banner, then a structured quota failure with no banner text, in the gap between reconcile and settle.
+  mem.say(probe, "Starting.", at());
+  mem.fail(probe, "quota", { category: "quota" });
+  assert.deepEqual(await settleQuotaProbes(engine), []);
+  assert.equal(runs.readRun(dir, probe).quotaProbe, "agy:gemini");
+  assert.equal(rejected(), true);
+  await tick(engine);
+  assert.equal(runs.readRun(dir, probe).state, "suspended", "collect reads the structured failure");
+  assert.equal(runs.readRun(dir, sibling).state, "suspended", "the sibling never resumed into the wall");
+});
+
+test("a running probe passes despite a failure of the older wall turn, but not with a failure of the turn it read (#1790)", async (t) => {
+  const { settleQuotaProbes } = await import("../workflow/lib/engine/recovery.mjs");
+  const { dir, mem, engine, advance, probe, at } = await probing(t);
+  const agent = mem.agents.get(runs.readRun(dir, probe).backend.agentId);
+  advance(5_000);
+  mem.say(probe, "Starting.", at());
+  // The status still reports running, as Paseo can just before it reports the end of the turn.
+  agent.lastFailure = { error: "quota", category: "quota", turnId: agent.turns.at(-1).id };
+  assert.deepEqual(await settleQuotaProbes(engine), [], "a failure of the turn read here");
+  assert.equal(runs.readRun(dir, probe).quotaProbe, "agy:gemini");
+  // Paseo keeps the failure of the wall turn before the resume until a turn completes.
+  agent.lastFailure = { error: "quota", category: "quota", turnId: "turn-of-the-wall" };
+  assert.deepEqual(await settleQuotaProbes(engine), [{ run: probe, pool: "agy:gemini" }]);
+});
+
+test("a probe whose turn ended idle after its reply is left to collect, which passes it at the turn end (#1790)", async (t) => {
+  const { settleQuotaProbes } = await import("../workflow/lib/engine/recovery.mjs");
+  const { dir, mem, engine, advance, probe, at, rejected } = await probing(t);
+  advance(5_000);
+  mem.finish(probe, "Done with this step.", at());
+  assert.deepEqual(await settleQuotaProbes(engine), [], "an ended turn is not settled from its text");
+  assert.equal(rejected(), true);
+  await tick(engine);
+  assert.equal(runs.readRun(dir, probe).quotaProbe, null, "collect clears the claim at the turn end");
+  assert.equal(rejected(), false);
+});
+
 test("recovery probe gate (#1558): an active probe run and an intent-bearing suspended run each block a second probe, read from the run index", async (t) => {
   const { recoveryProviderStatus } = await import("../workflow/lib/engine/recovery.mjs");
   const { dir, mem, engine } = setup(t, { issues: [] });
