@@ -3,7 +3,7 @@
 // PNG per view, size and theme to <dir> (default .apm/tmp/shots), named <view>-<size>-<theme>.png. With --ref <git ref> the
 // client and shared code come from that commit (for the Before images) and this checkout's script and fixtures render it.
 // The agents page (--views agents, --frames agents) is built from the ref's own client, shared, harness, fixtures and shims.
-// Views: tasks, reviews, apm, stats, docs, stats-checkout (Stats with the checkout editor open), apm-config (the APM configuration page), settings, settings-about, settings-live (the Live updates flow), settings-notifications (the notifications page), request (the New request sheet), review-sheet*, agents, sidebar.
+// Views: tasks, reviews, apm, stats, docs, stats-checkout (Stats with the checkout editor open), apm-config (the APM configuration page), settings, settings-about, settings-live (the Live updates flow), settings-notifications (the notifications page), request (the New request sheet), review-sheet*, agents-sheet (the agents list of a card), agent-profile (one agent's profile from that list), agents, sidebar.
 // --motion reduce opens every page with the system "reduce motion" setting on (Playwright reducedMotion, the media query the client's
 // useReduceMotion reads), so translate and scale must land at once and only fades remain. Without it motion is as shipped.
 // --frames press,view,sheet,move,count records one interaction as a numbered frame sequence instead of one picture per view:
@@ -69,6 +69,23 @@ const chrome = process.env.CHROME_PATH || ["/Applications/Google Chrome.app/Cont
 if (!chrome) { console.error("No Chrome found: install Google Chrome or set CHROME_PATH."); process.exit(1); }
 
 const failures = [];
+
+// The agents-sheet and agent-profile views, from a fresh page: Tasks (on a phone its In progress column), then the agents list
+// of the fixture issue card with 4 agents, from its `+2` chip on wide or its agent row on a phone. agent-profile then opens
+// the first agent's profile from the list. A missing control fails the run.
+async function openAgents(page, view, compact) {
+  await page.reload();
+  await page.waitForTimeout(800);
+  await page.getByText(LABEL.tasks, { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
+  await page.waitForTimeout(400);
+  if (compact) { await page.getByText("In progress", { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep); await page.waitForTimeout(800); }
+  await page.getByRole("button", { name: /^(4 agents on #44, show all|Agents on #44: .*\. Open)$/ }).first().click({ timeout: 3000 });
+  await page.waitForTimeout(600);
+  if (view !== "agent-profile") return;
+  await page.getByRole("dialog").getByRole("button", { name: /^Profile of / }).first().click({ timeout: 3000 });
+  await page.waitForTimeout(600);
+}
+
 // One interaction as numbered frames. Each step is [action, number of frames to take after it]; the clock starts at the first action.
 async function recordFrames(browser, tmp, name, size, theme) {
   const s = sizes[size];
@@ -247,6 +264,8 @@ try {
         await page.waitForTimeout(800);
         await page.getByRole("button", { name: /^Requests/ }).first().click({ timeout: 3000 });
         await page.waitForTimeout(600);
+      } else if (view === "agents-sheet" || view === "agent-profile") {
+        await openAgents(page, view, s.compact);
       } else if (view === "apm-config" || view === "stats-checkout") {
         // From a fresh page (an earlier view may have left a page open). The tab, then the control that opens the page; a ref
         // that predates it has the old place instead (the gear's APM pane, the Agent statistics group of Settings).
