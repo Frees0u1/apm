@@ -6,7 +6,7 @@ import { AGENT_ROLES } from "./agents.ts";
 import { sameName } from "./helpers.mjs";
 import { WATCHED_EVENT_LIST } from "./webhook-events.mjs";
 import { isoTimeSchema, lineAtSchema, lineBriefSchema, lineEventsSchema } from "./agents-line.ts";
-import { askDraftSchema, attentionPageSchema, configViewSchema, engineStatusSchema, forYouFeedSchema, handbackCheckResultSchema, inboxSchema, intakeDraftEditSchema,mergeQueueSchema, notifyLogSchema, runsFeedSchema, runsPageSchema, runtimeFeedSchema, sourceSchema } from "./panel.ts";
+import { askDraftSchema, attentionPageSchema, configViewSchema, engineStatusSchema, forYouFeedSchema, handbackCheckResultSchema, inboxSchema, intakeDraftEditSchema, notifyLogSchema, runsFeedSchema, runsPageSchema, runtimeFeedSchema, sourceSchema } from "./panel.ts";
 import { intakeSchema, labelSchema, MAX_IMAGES, requestIdPattern, requestImageSchema, requestRowSchema, typeDiscrepancySchema } from "./request.ts";
 
 export * from "./request.ts";
@@ -214,9 +214,6 @@ export const runsPage = defineRpc({ name: "apm.runs.page", input: repoIn.extend(
 // The attention rows of the live run set, newest first (`engine runs --rows --attention`): the runs `attentionRuns`
 // selects, as the board server reads them. `before` pages and restarts like `apm.runs.page`.
 export const attentionPage = defineRpc({ name: "apm.attention.page", input: repoIn.extend({ before: z.string().optional(), limit: z.number().int().positive().optional() }), output: attentionPageSchema });
-// The For you Merge Queue (docs/design.md section 9), read from the local record on its own: the panel's feed is not waited on.
-// `mergeQueue` is null when the repository has no record yet.
-export const mergeQueueGet = defineRpc({ name: "apm.merge-queue.get", input: repoIn, output: z.object({ mergeQueue: mergeQueueSchema.nullable() }) });
 // The Agents line (docs/design.md section 10): the line as it stood at `at` (ISO), and the events of a range. A range is
 // `since` (the sheet's rolling window: Last day, Last week or Last month), `issue` (one item's life) or `sinceMerge`
 // (after that PR's merge; kept for callers that still read it, the sheet no longer offers it).

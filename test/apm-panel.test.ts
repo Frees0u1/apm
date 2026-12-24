@@ -11,7 +11,7 @@ import { createRunsTracker, type FetchRunsSections, type PageResult, type Sectio
 import { configExplain, notifyLog, profileDiff, queuedJobsFor, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume } from "../shared/contracts.ts";
 import {
   canCancel, canStepDown, capacityOverride, capacityRows, stepMin, stepText, stepValue, eventText, changeErrors, attentionLabelCount, clock, configRows, engineHeader, filterRuns, formatNonBlockingWait, isCurrent, joinPage, livePanelSchema, needsAttention, panelSchema, parseNonBlockingWait, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeEntrySchema, runtimeWhat, holdRelease, holdWho, splitHolds, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, runSlots, slotRuns, endedRuns, runCaption, slotWhere, cellPlan, runsEmpty, sourceBadge, userWaitSuspendedRuns,
-  decisionSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, MERGE_STAGE, MERGE_STAGES, ago, mergeApprover, mergeBadges, mergeChipShown, mergeEntrySchema, mergeFacts, mergeMeta, mergePanelRows, mergeRowLabel, mergeQueueSchema, mergeStepText, queuedRowsShown, mergeTitle, queueOrder, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
+  decisionSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, mergeEntrySchema, mergeQueueSchema, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
 } from "../shared/panel.ts";
 
 import { engineChips, parseProviderReason } from "../shared/engine-chips.ts";
@@ -304,27 +304,6 @@ test("apm server: runsPage reads the first page with no before and omits --befor
   f.outputs["engine runs --rows --json --attention --before w1 --limit 50"] = { runs: [], more: 0, cursor: null, restarted: false };
   assert.deepEqual((await createApm(f.deps).attentionPage("acme/widgets", "w1")).cursor, null);
   await assert.rejects(createApm(f.deps).attentionPage("evil/repo"), /not one of/);
-});
-
-test("apm server: mergeQueue reads engine merge-queue alone while the full panel read is held (#1301)", async () => {
-  const held = new Promise<string>(() => {});
-  const f = fakes();
-  const inner = f.deps.cli;
-  const calls: string[] = [];
-  const heldCli: ApmDeps["cli"] = (checkout, args) => { calls.push(args.join(" ")); return args[1] === "panel" ? held : inner(checkout, args); };
-  const apm = createApm({ ...f.deps, cli: heldCli, read: readVia(heldCli) });
-  void apm.read("acme/widgets", "status");
-  const queue = { v: 2, at: null, snapshotAt: null, paused: null, prs: [{ pr: 7, stage: "next", why: "x", head: "abc", approvedHead: "abc", needsYou: false, position: 1 }], holds: [], merged: [] };
-  f.outputs["engine merge-queue --json"] = queue;
-  const got = await apm.mergeQueue("acme/widgets");
-  assert.deepEqual(got.mergeQueue?.prs.map((e) => e.pr), [7]);
-  assert.deepEqual(calls, ["engine panel --live --part status --json", "engine merge-queue --json"]);
-  // JSON null is no record; a body the schema refuses and an unknown repository reject, the section shows the error.
-  f.outputs["engine merge-queue --json"] = null;
-  assert.deepEqual(await apm.mergeQueue("acme/widgets"), { mergeQueue: null });
-  f.outputs["engine merge-queue --json"] = { prs: "nope" };
-  await assert.rejects(apm.mergeQueue("acme/widgets"));
-  await assert.rejects(apm.mergeQueue("evil/repo"), /not one of/);
 });
 
 const LINE_RANGE = { from: "2026-12-10", to: "2026-12-18" };
@@ -620,107 +599,11 @@ test("merge queue: the schemas accept every stage, partial and merged, and a pan
   assert.equal(panelSchema.parse({ ...older, mergeQueue: { snapshotAt: null, prs: [] } }).mergeQueue?.merged.length, 0);
 });
 
-test("merge queue panel: tail first, head last, merges newest first", () => {
-  const prs = [
-    entry({ pr: 1, stage: "merging", position: 1 }),
-    entry({ pr: 3, stage: "next", position: 3 }),
-    entry({ pr: 2, stage: "next", position: 2 }),
-  ];
-  const merged = [{ pr: 10, at: iso(900_000) }, { pr: 12, at: Date.parse(iso(60_000)) }, { pr: 11, at: iso(300_000) }];
-  const rows = mergePanelRows(queue(prs, { merged }));
-  assert.deepEqual(rows.queued.map((e) => e.pr), [3, 2, 1]);
-  assert.equal(rows.head, 1);
-  assert.deepEqual(rows.merged.map((m) => m.pr), [12, 11], "only the 2 newest merges show");
-  assert.equal(mergePanelRows(queue([])).head, null);
-  assert.deepEqual(mergePanelRows(queue([], { merged: [{ pr: 9, at: iso(0) }] })).merged.map((m) => m.pr), [9], "an empty queue still lists its merge");
-});
-
-test("merge queue panel: a queued row that left because its PR merged goes at once, other leaving rows fade (#1301)", () => {
-  // Read 1 queued 5 and 6 and 7; read 2 has 5 under merged and 7 gone (closed): the presence list marks both as leaving.
-  const shown = [
-    { key: "6", leaving: false, item: { pr: 6 } },
-    { key: "7", leaving: true, item: { pr: 7 } },
-    { key: "5", leaving: true, item: { pr: 5 } },
-  ];
-  const { rows, dropped } = queuedRowsShown(shown, mergePanelRows(queue([entry({ pr: 6, position: 1 })], { merged: [{ pr: 5, at: iso(1000) }] })).merged);
-  assert.deepEqual(dropped, ["5"], "the merged PR is released from the presence list");
-  assert.deepEqual(rows.map((r) => r.key), ["6", "7"], "the merged PR is not a queued row; a closed PR still fades out");
-  assert.deepEqual(queuedRowsShown(shown, []).dropped, [], "without a merge nothing is dropped");
-});
-
-test("merge queue: a row's accessible name holds title, position, stage, step, clears and badges", () => {
-  assert.equal(mergeRowLabel(entry({ title: "Fix it" }), "merging", "3/3 merging"), "Open PR #7 Fix it on GitHub, merging, 3/3 merging, Approved by maint");
-  assert.equal(
-    mergeRowLabel(entry({ title: null, position: 2, clears: "its turn comes", needsYou: true, duplicateOf: [3] }), "next", null),
-    "Open PR #7 on GitHub, position 2, next, clears when its turn comes, needs you, duplicate of PR #3, Approved by maint",
-  );
-});
-
-test("merge queue (#1387): the approver is the login, or Supervisor for a delegated approval; stale and none show none", () => {
-  assert.deepEqual(mergeApprover(entry()), { name: "maint", a11y: "Approved by maint" });
-  assert.deepEqual(mergeApprover(entry({ approvedVia: "maintainer" })), { name: "maint", a11y: "Approved by maint" });
-  assert.deepEqual(mergeApprover(entry({ approvedVia: "supervisor" })), { name: "Supervisor", a11y: "Approved by Supervisor for maint" });
-  assert.equal(mergeApprover(entry({ approvedHead: "bbbbbbb2222", approvedVia: "supervisor" })), null);
-  assert.equal(mergeApprover(entry({ approvedHead: null, approvedBy: null })), null);
-  assert.equal(mergeApprover(entry({ approvedBy: null })), null);
-  assert.equal(mergeRowLabel(entry({ title: "Fix it", approvedVia: "supervisor" }), "next", null), "Open PR #7 Fix it on GitHub, next, Approved by Supervisor for maint");
-  assert.equal(mergeRowLabel(entry({ title: "Fix it", approvedHead: "bbbbbbb2222" }), "next", null), "Open PR #7 Fix it on GitHub, next, stale approval");
+test("merge queue (#1387): an entry's approvedVia is optional, maintainer or supervisor", () => {
   const base = { pr: 7, head: "a", approvedHead: "a", stage: "next", why: "ready", needsYou: false };
   assert.equal(mergeEntrySchema.parse(base).approvedVia, undefined, "a record without approvedVia still parses");
   assert.equal(mergeEntrySchema.parse({ ...base, approvedVia: "supervisor" }).approvedVia, "supervisor");
   assert.equal(mergeEntrySchema.safeParse({ ...base, approvedVia: "bot" }).success, false);
-});
-
-test("merge queue: badges and facts replace the dotted meta", () => {
-  assert.deepEqual(mergeBadges(entry()), []);
-  assert.deepEqual(mergeBadges(entry({ needsYou: true, outside: true, partial: true, duplicateOf: [3, 4], approvedHead: "bbbbbbb2222" })).map((b) => [b.key, b.text]), [
-    ["needs-you", "needs you"], ["outside", "outside APM"], ["stale", "stale approval"], ["duplicate", "duplicate of PR #3, PR #4"], ["partial", "partial: comments not read"],
-  ]);
-  assert.equal(mergeBadges(entry({ partial: true }))[0].tone, "muted");
-  assert.deepEqual(mergeFacts(entry(), NOW), [], "a current approval is the approve icon, not a fact; no head sha");
-  assert.deepEqual(mergeFacts(entry({ approvedBy: null }), NOW), ["approved"], "an old record without a login keeps the plain fact");
-  assert.deepEqual(mergeFacts(entry({ approvedHead: null, approvedBy: null }), NOW), ["not approved"]);
-  assert.deepEqual(mergeFacts(entry({ approvedHead: "bbbbbbb2222", enqueuedAt: iso(120_000), attempts: 2 }), NOW).slice(0, 2), ["approved bbbbbbb", `queued ${ago(iso(120_000), NOW)}`]);
-  assert.match(mergeFacts(entry({ attempts: 2, until: iso(-60_000) }), NOW).at(-1) ?? "", /attempt 2 of 5 · until \d\d:\d\d/);
-});
-
-test("merge queue (#1727): no sha shows twice on a row; only a stale approval names a sha", () => {
-  for (const e of [entry(), entry({ approvedBy: null }), entry({ approvedHead: null, approvedBy: null }), entry({ enqueuedAt: iso(60_000), attempts: 1 })]) {
-    assert.ok(!mergeFacts(e, NOW).some((f) => f.includes("aaaaaaa")), "the current head's sha is not a fact");
-  }
-  const stale = mergeFacts(entry({ approvedHead: "bbbbbbb2222" }), NOW);
-  assert.deepEqual(stale.filter((f) => /\b[0-9a-f]{7}\b/.test(f)), ["approved bbbbbbb"], "the approved head shows once when it differs from the head");
-});
-
-test("merge queue (#1727): only the head row and stages other than next draw the stage chip", () => {
-  assert.equal(mergeChipShown(entry({ stage: "next" }), false), false, "a next row that is not the head: the position says the order");
-  assert.equal(mergeChipShown(entry({ stage: "next" }), true), true, "the head keeps its chip");
-  for (const stage of MERGE_STAGES.filter((s) => s !== "next")) assert.equal(mergeChipShown(entry({ stage }), false), true, `${stage} keeps its chip`);
-  // The accessible name still says the stage when the chip is hidden.
-  const e = entry({ stage: "next", position: 3, clears: "its turn comes", needsYou: true });
-  assert.equal(mergeChipShown(e, false), false);
-  assert.equal(mergeRowLabel(e, MERGE_STAGE.next.word, mergeStepText(e, NOW)), "Open PR #7 Fix it on GitHub, position 3, next, clears when its turn comes, needs you, Approved by maint");
-});
-
-test("merge queue: order, header summary and row line", () => {
-  const prs = [
-    entry({ pr: 3, stage: "backing-off", position: 3, enqueuedAt: iso(300_000), attempts: 2, until: iso(-60_000) }),
-    entry({ pr: 1, stage: "merging", position: 1, enqueuedAt: iso(900_000) }),
-    entry({ pr: 2, stage: "next", position: 2, enqueuedAt: iso(600_000) }),
-  ];
-  const q = queue(prs, { v: 2 });
-  assert.deepEqual(queueOrder(q).map((e) => e.pr), [1, 2, 3]);
-  // No position (a v1 record): the PR number.
-  assert.deepEqual(queueOrder(queue([entry({ pr: 9 }), entry({ pr: 4 })])).map((e) => e.pr), [4, 9]);
-});
-
-test("merge queue: hold stages in an old record's prs are not queued; no position is not invented", () => {
-  const q = queue([
-    entry({ pr: 1, stage: "merging" }), entry({ pr: 2, stage: "refused" }), entry({ pr: 3, stage: "awaiting-approval" }),
-    entry({ pr: 4, stage: "stale-approval" }), entry({ pr: 5, stage: "held" }), entry({ pr: 6, stage: "next" }),
-  ]);
-  assert.deepEqual(queueOrder(q).map((e) => e.pr), [1, 5, 6], "only the queue's own stages are listed");
-  assert.equal(queueOrder(q).find((e) => e.pr === 6)?.position, undefined, "no position in the record: none is invented");
 });
 
 test("merge queue: the schema reads v2 entries and older payloads", () => {
@@ -728,30 +611,6 @@ test("merge queue: the schema reads v2 entries and older payloads", () => {
   assert.equal(v2.prs[0]?.position, 1);
   const v1 = mergeQueueSchema.parse({ snapshotAt: null, prs: [entry()] });
   assert.equal(v1.prs[0]?.position, undefined);
-  assert.deepEqual(queueOrder(v1).map((e) => e.pr), [7]);
-});
-
-test("merge queue: the row meta shows head against approved head, a stale approval, attempts out of 5 and partial", () => {
-  assert.equal(mergeMeta(entry(), NOW), "head aaaaaaa · approved aaaaaaa by maint");
-  assert.equal(mergeTitle(entry()), "#7 Fix it");
-  assert.equal(mergeTitle(entry({ title: null })), "#7");
-  assert.equal(mergeStepText(entry({ stage: "syncing", step: { n: 1, of: 3, doing: "syncing with main" } }), NOW), "1/3 syncing with main");
-  assert.equal(mergeStepText(entry({ stage: "next" }), NOW), null, "the next chip says it");
-  assert.equal(mergeStepText(entry({ stage: "backing-off", until: iso(-(4 * 60_000 - 1000)) }), NOW), "retry in 4 m");
-  assert.equal(mergeStepText(entry({ stage: "backing-off" }), NOW), null);
-  assert.equal(mergeStepText(entry({ stage: "held", why: "a runtime hold" }), NOW), "a runtime hold");
-  assert.equal(mergeStepText(entry({ stage: "held", why: "" }), NOW), null);
-  assert.equal(mergeStepText(entry({ stage: "held", why: "maintenance" }), NOW, "maintenance"), null, "the header already says paused: maintenance");
-  assert.equal(mergeStepText(entry({ stage: "held", why: "a runtime hold" }), NOW, "maintenance"), "a runtime hold");
-  const back = mergeFacts(entry({ stage: "backing-off", attempts: 2, until: iso(-60_000) }), NOW);
-  assert.equal(back.at(-1), "attempt 2 of 5", "the retry time shows once, in the step line");
-  const stepped = mergeFacts(entry({ stage: "backing-off", attempts: 2, until: iso(-60_000), step: { n: 1, of: 3, doing: "syncing with main" } }), NOW);
-  assert.match(stepped.at(-1) ?? "", /attempt 2 of 5 · until \d\d:\d\d/, "with an engine step the step line has no retry time, so the facts keep it");
-  assert.match(mergeMeta(entry({ approvedHead: "bbbbbbb2222" }), NOW), /approved bbbbbbb by maint \(stale\)/);
-  assert.match(mergeMeta(entry({ approvedHead: null, stage: "awaiting-approval" }), NOW), /not approved/);
-  assert.match(mergeMeta(entry({ stage: "backing-off", attempts: 2, until: iso(-60_000) }), NOW), /attempt 2 of 5 · until \d\d:\d\d/);
-  assert.match(mergeMeta(entry({ stage: "unknown", partial: true }), NOW), /partial/);
-  assert.deepEqual(Object.keys(MERGE_STAGE).sort(), [...MERGE_STAGES].sort());
 });
 
 test("merge queue: the hold card says approved only when the approval covers the current head", () => {

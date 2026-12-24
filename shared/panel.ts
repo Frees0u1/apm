@@ -4,8 +4,7 @@
 import { z } from "zod";
 import { poolName } from "./burn-rate.ts";
 import { shortSha as rawShortSha } from "./helpers.mjs";
-import { FOR_YOU_CATEGORIES, IN_FLIGHT_STAGES, queueCompare } from "./for-you.mjs";
-export { queueCompare } from "./for-you.mjs";
+import { FOR_YOU_CATEGORIES, IN_FLIGHT_STAGES } from "./for-you.mjs";
 import { showValue } from "./panel-settings.ts";
 export {
   CONFIG_GROUPS, capacityRows, canStepDown, changeErrors, configRows, groupOf, isStepperKey, parseValue, showValue, stepMin, stepText, stepValue, valueAt,
@@ -674,13 +673,6 @@ export function inboxItems(i: Pick<Inbox, "decisions" | "permissions"> & { merge
 
 /* ---------- Merge queue ---------- */
 
-export const MERGE_STAGE: Record<MergeStage, { icon: string; word: string; color: "statusSuccess" | "statusWarning" | "statusDanger" | "foregroundMuted" }> = {
-  merging: { icon: "GitMerge", word: "merging", color: "statusSuccess" },
-  syncing: { icon: "RefreshCw", word: "syncing", color: "statusSuccess" },
-  next: { icon: "ArrowRight", word: "next", color: "statusSuccess" },
-  "backing-off": { icon: "RotateCw", word: "backing off", color: "statusWarning" },
-  held: { icon: "CirclePause", word: "held", color: "statusWarning" },
-};
 export const shortSha = (s: string | null | undefined) => rawShortSha(s) || "-";
 // The hold card's title and meta. "approved" only when the approval covers the current head: a Blocked hold is
 // checked before any approval, so the entry can carry an older approval or none.
@@ -689,92 +681,6 @@ export const holdMeta = (e: MergeEntry) => [
   e.clears ? `clears when ${e.clears}` : null, `head ${shortSha(e.head)}`,
   e.approvedHead ? `approved ${shortSha(e.approvedHead)}${e.approvedHead !== e.head ? " (stale)" : ""}` : "not approved", e.issue ? `#${e.issue}` : null,
 ].filter(Boolean).join(" · ");
-// A queue row's title: the PR number and its title on one line; a PR with no title shows the number.
-export const mergeTitle = (e: { pr: number; title?: string | null }) => `#${e.pr}${e.title ? ` ${e.title}` : ""}`;
-// What the merge is doing now: the engine's step ("1/3 syncing with main"), else the detail the stage chip lacks.
-// The chip already says the stage, so `next` has no text and the other stages do not repeat their word.
-// A held row whose reason is the queue's pause text has no step: the header already says "paused: <reason>".
-export function mergeStepText(e: MergeEntry, now: number, paused?: string | null): string | null {
-  if (e.step) return `${e.step.n}/${e.step.of} ${e.step.doing}`;
-  if (e.stage === "backing-off") return e.until ? `retry in ${Math.max(1, Math.ceil((Date.parse(e.until) - now) / 60_000))} m` : null;
-  if (e.stage === "held") return e.why && e.why !== paused ? e.why : null;
-  return null;
-}
-// The row's second line after the step: head vs approved head (a stale approval says so), the retry count with its end, partial.
-export function mergeMeta(e: MergeEntry, now: number): string {
-  const stale = !!e.approvedHead && e.approvedHead !== e.head;
-  const approved = e.approvedHead ? `approved ${shortSha(e.approvedHead)}${e.approvedBy ? ` by ${e.approvedBy}` : ""}${stale ? " (stale)" : ""}` : "not approved";
-  return [
-    `head ${shortSha(e.head)}`, approved,
-    e.attempts ? `attempt ${e.attempts} of ${MERGE_ATTEMPTS}${e.until ? ` · until ${clock(e.until, now)}` : ""}` : null,
-    e.partial ? "partial: comments not read this tick" : null,
-  ].filter(Boolean).join(" · ");
-}
-// The structured parts of a queue row, so the panel draws chips instead of one dotted line. Badges: what needs a look
-// (`needs you`, `outside APM`, a stale approval, a duplicate) in warning, `partial` in muted.
-export type MergeBadge = { key: "needs-you" | "outside" | "stale" | "duplicate" | "partial"; text: string; tone: "warning" | "muted" };
-export function mergeBadges(e: MergeEntry): MergeBadge[] {
-  const out: MergeBadge[] = [];
-  if (e.needsYou) out.push({ key: "needs-you", text: "needs you", tone: "warning" });
-  if (e.outside) out.push({ key: "outside", text: "outside APM", tone: "warning" });
-  if (e.approvedHead && e.approvedHead !== e.head) out.push({ key: "stale", text: "stale approval", tone: "warning" });
-  if (e.duplicateOf?.length) out.push({ key: "duplicate", text: `duplicate of ${e.duplicateOf.map((p) => `PR #${p}`).join(", ")}`, tone: "warning" });
-  if (e.partial) out.push({ key: "partial", text: "partial: comments not read", tone: "muted" });
-  return out;
-}
-// Who approved the current head, for the approve icon under a queue row: the name shown (`Supervisor` for a delegated
-// approval, else the login) and the accessible label. Null without an approval of the current head (a stale approval is a
-// badge and a fact), or without a name (an old record).
-export function mergeApprover(e: MergeEntry): { name: string; a11y: string } | null {
-  if (!e.approvedHead || e.approvedHead !== e.head || !e.approvedBy) return null;
-  return e.approvedVia === "supervisor"
-    ? { name: "Supervisor", a11y: `Approved by Supervisor for ${e.approvedBy}` }
-    : { name: e.approvedBy, a11y: `Approved by ${e.approvedBy}` };
-}
-// The quiet facts on a queue row's meta line, each a short piece: the approval, queue age, and the retry count with its end.
-// A current approval is the approve icon (mergeApprover), so only a stale approval or none is a fact here. No `head <sha>`:
-// the only sha is the approved head of a stale approval (warning tone), the one case where the maintainer needs it.
-export function mergeFacts(e: MergeEntry, now: number): string[] {
-  const stale = !!e.approvedHead && e.approvedHead !== e.head;
-  return [
-    stale ? `approved ${shortSha(e.approvedHead)}` : !e.approvedHead ? "not approved" : e.approvedBy ? null : "approved",
-    e.enqueuedAt ? `queued ${ago(e.enqueuedAt, now)}` : null,
-    // A backing-off row's step line already says when the retry comes, so the end shows once.
-    e.attempts ? `attempt ${e.attempts} of ${MERGE_ATTEMPTS}${e.until && !(e.stage === "backing-off" && !e.step) ? ` · until ${clock(e.until, now)}` : ""}` : null,
-  ].filter((x): x is string => !!x);
-}
-// Whether a queued row draws its stage chip: the position already says the order, so a `next` row that is not the queue
-// head has no chip. The head row and every other stage keep it.
-export const mergeChipShown = (e: Pick<MergeEntry, "stage">, isHead: boolean): boolean => isHead || e.stage !== "next";
-// A queued row's accessible name: the label of a press row hides its content from screen readers, so it carries the PR, position,
-// stage word (also when the chip is hidden), step, "clears when" and the badge texts.
-export const mergeRowLabel = (e: MergeEntry, word: string, step: string | null): string =>
-  [`Open PR #${e.pr}${e.title ? ` ${e.title}` : ""} on GitHub`, e.position ? `position ${e.position}` : null, word, step, e.clears ? `clears when ${e.clears}` : null, ...mergeBadges(e).map((b) => b.text), mergeApprover(e)?.a11y]
-    .filter(Boolean).join(", ");
-// The merges the Merge queue panel shows.
-export const MERGED_SHOWN = 2;
-// The queue in FIFO order: `position`, else `enqueuedAt`, then the PR number. A v1 record has neither, so it keeps PR
-// order. Only the queue's own stages are listed: an old record may also hold the hold-only stages (refused,
-// awaiting-approval, ...) in `prs`, and those are not queued.
-export function queueOrder(q: Pick<MergeQueue, "prs"> | null | undefined): MergeEntry[] {
-  return (q?.prs ?? []).filter((e) => (MERGE_STAGES as readonly string[]).includes(e.stage)).sort(queueCompare);
-}
-// The APM tab's Merge queue reads as one sequence: the queued PRs tail first with the head (the next to merge) last,
-// then the merges newest first. `head` is the PR number of the queue head, or null with no queued PR.
-export function mergePanelRows(q: Pick<MergeQueue, "prs" | "merged"> | null | undefined): { queued: MergeEntry[]; head: number | null; merged: MergeQueue["merged"] } {
-  const order = queueOrder(q);
-  const time = (m: { at: string | number }) => (typeof m.at === "number" ? m.at : Date.parse(m.at));
-  const merged = [...(q?.merged ?? [])].sort((a, b) => (Number.isFinite(time(b)) ? time(b) : -Infinity) - (Number.isFinite(time(a)) ? time(a) : -Infinity));
-  return { queued: [...order].reverse(), head: order[0]?.pr ?? null, merged: merged.slice(0, MERGED_SHOWN) };
-}
-// The queued rows that show while the list animates. A row that is leaving because its PR merged (it is now under Recently
-// merged) goes at once, so the PR is never in both groups, even for the length of an exit fade. `leaving` rows of PRs that
-// did not merge still fade out. `dropped` holds the keys to release from the presence list.
-export function queuedRowsShown<T extends { key: string; leaving: boolean; item: { pr: number } }>(shown: T[], merged: { pr: number }[]): { rows: T[]; dropped: string[] } {
-  const mergedPrs = new Set(merged.map((m) => m.pr));
-  const dropped = shown.filter((e) => e.leaving && mergedPrs.has(e.item.pr)).map((e) => e.key);
-  return { rows: shown.filter((e) => !dropped.includes(e.key)), dropped };
-}
 export const refText = (r: z.infer<typeof ref> | undefined, role?: string) =>
   r?.pr && role !== "implementer" ? `PR #${r.pr}` : r?.issue ? `#${r.issue}` : r?.pr ? `PR #${r.pr}` : role ?? "";
 // "<ref> <role>", or the role alone when the run has no issue or PR (refText would repeat it).

@@ -8,48 +8,44 @@ import { acceptDesign, approvePr, requestChangesPr, keyOf, prSummary, selfApprov
 import { sameName } from "../shared/helpers.mjs";
 import { APPLIED_TTL_MS, applied, prActKey, type PrAct } from "./applied";
 import { clearActErrors, isStale, usePrAct } from "./usePrAct";
-import { reduced, springTo, useAnimatedValue, useEnter } from "./motion";
+import { useEnter } from "./motion";
 import { Banner, Btn, Chip, InlineError, LoadError, MONO, MoreLink, msg, open, Sheet, TABULAR, useUi, Press, Skeleton, Empty } from "./kit";
 import { Meta } from "./Marks";
 import { NeedsYou } from "./NeedsYou";
-import { needsPrKeys, prKey } from "./needs-you";
-import { usePrWaiting, WaitingChip } from "./WaitingChip";
+import { needsPrKeys } from "./needs-you";
+import { InFlight } from "./InFlight";
+import { inFlightShown } from "./in-flight";
 import { ForYouContext, RepoEnginesContext, type ForYouShown } from "./RepoEngines";
-import { AgentRow, AgentsProvider, useLiveAgentId } from "./Agents";
+import { AgentRow, AgentsProvider } from "./Agents";
 import { useHandBack } from "./HandBack";
 import { SUMMARY_STALE_MS, useUserRefresh } from "./refresh";
 import { PrAgents, usePrAgents } from "./Stats";
-import { age, approvalConfirmation, approvalTransitionStatus, canRetryAct, neededPreview, reviewSections, reviewsWhileVerifying, stageOf, type PanelQueuesRef, type QueueRef } from "./format";
+import { age, approvalConfirmation, canRetryAct, neededPreview, reviewsWhileVerifying, stageOf } from "./format";
 import { ChecksChip, VerdictChip, verdictShown } from "./ReviewChips";
-import { MERGE_QUEUE_KEY, MergeQueuePanel, useMergeQueue } from "./MergeQueuePanel";
 import { ProvidersPanel } from "./ProvidersPanel";
 import { refreshSupervisorDay, SUPERVISOR_DAY_KEY, SupervisorDay } from "./SupervisorDay";
-import { progressDetail, progressParts } from "../shared/progress";
 import { stateFamily } from "./tint";
 import { optical, radius, space, type } from "./tokens";
-import { usePrs, FocusPrContext, ReposContext, OpenNeedsContext, HighlightContext } from "./board-context";
+import { usePrs, FocusPrContext, ReposContext, OpenNeedsContext } from "./board-context";
 import { NO_PRS, NO_SUPERVISORS, Multiline } from "./TaskBoard";
 import { PREVIEW_MAX_AGE_MS, prsView, type PreviewRead } from "./repo-scope";
 import { listHeld } from "./login";
-import { useTone, ToneScope, refOf, ManualBadge } from "./Board";
+import { useTone, refOf, ManualBadge } from "./Board";
 
-/* ---------- For you: a list in sections, one row per PR, and a review sheet (docs/design.md 2.3, server/logic.ts prColumn) ---------- */
+/* ---------- For you: Needs you, In flight and a review sheet (docs/design.md 2.3, server/logic.ts prColumn) ---------- */
 
 // The maintainer can act on it: any design review, and code reviews except their own PRs in a repository that does not approve them with a comment.
 const canActOn = (pr: Pr) => pr.column === "review" && (pr.draft || !pr.mine || !!pr.selfApprove);
 
 // A repository the shell has no For you model for yet.
-const NO_FOR_YOU: ForYouShown = { needsYou: null, error: null, feedError: null };
-
-// Wide rows: the grid the header and every row share. Compact rows drop Agent and Updated.
-const COL = { agent: 168, checks: 112, verdict: 96, updated: 52, action: 96 } as const;
+const NO_FOR_YOU: ForYouShown = { needsYou: null, inFlight: null, error: null, feedError: null };
 
 export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent, onOpenProfile }: {
   q: ReturnType<typeof usePrs>; repo: string; preview: PreviewRead | undefined; loginFailed: boolean; retrying: boolean;
   openAgent?: (agentId: string) => void; onOpenProfile(repo: string): void;
 }) {
   const queryClient = useQueryClient();
-  const pull = useUserRefresh(() => Promise.all([q.refetch(), queryClient.invalidateQueries({ queryKey: MERGE_QUEUE_KEY }), refreshSupervisorDay(() => queryClient.invalidateQueries({ queryKey: SUPERVISOR_DAY_KEY }))]));
+  const pull = useUserRefresh(() => Promise.all([q.refetch(), refreshSupervisorDay(() => queryClient.invalidateQueries({ queryKey: SUPERVISOR_DAY_KEY }))]));
   const { c, compact, reduceMotion } = useUi();
   const engines = useContext(RepoEnginesContext);
   // The full list drives every action. While a read failed or has not answered, the local preview stands in for it as
@@ -86,21 +82,8 @@ export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent
   const forYou = useContext(ForYouContext);
   // Needs you: one source per repository, the server's For you model the shell keeps open. The engine chip scrolls to it.
   const sources = repos.map((repo) => ({ repo, ...(forYou.get(repo.toLowerCase()) ?? NO_FOR_YOU) }));
-  // The PRs that Needs you shows: the list sections below leave them out, so no PR shows twice.
-  const needsPrs = needsPrKeys(sources);
-  // The Merge queue panel's own read decides the handoff: the list and the panel share it, so a PR is never in both.
-  const queueRepo = sources[0]?.repo ?? null;
-  const queueQuery = useMergeQueue(queueRepo);
-  const panelQueues: PanelQueuesRef = useMemo(() => {
-    const m = new Map<string, QueueRef | null>();
-    if (queueRepo && queueQuery.data) m.set(queueRepo.toLowerCase(), queueQuery.data.mergeQueue);
-    return m;
-  }, [queueRepo, queueQuery.data]);
-  // The PRs to review are Needs you items now; the other sections keep the rest until In flight replaces them.
-  const sections = reviewSections(prs, engines, panelQueues)
-    .filter((s) => s.key !== "waits")
-    .map((s) => ({ ...s, items: s.items.filter((p) => !needsPrs.has(prKey(p.repo, p.number))) }))
-    .filter((s) => s.items.length > 0);
+  // In flight: the server's rows, less the PRs that Needs you shows, plus a PR just acted on that no push placed yet.
+  const inFlight = inFlightShown(sources, needsPrKeys(sources), prs);
   const open = (pr: Pr) => setSel({ key: keyOf(pr), snapshot: pr });
   const prOf = (repo: string, n: number) => prs.find((x) => x.number === n && sameName(x.repo, repo));
   const needs = useContext(OpenNeedsContext);
@@ -110,20 +93,10 @@ export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent
     if (needs.nonce) scroller.current?.scrollTo({ y: needsY.current, animated: !reduceMotion });
   }, [needs.nonce, reduceMotion]);
   const pad = compact ? space[3] : space[4];
-  let body: ReactNode;
-  if (view.kind === "preview") body = <PrPreviewList preview={view.preview} />;
-  else if (view.kind === "loading") body = <View style={{ padding: pad, gap: space[2] }}><Skeleton /><Skeleton h={56} /><Skeleton h={56} /></View>;
-  else if (view.kind === "none") body = null;
-  else if (!sections.length) {
-    body = null;
-  } else {
-    body = (
-      <>
-        {compact ? null : <ReviewHeader />}
-        {sections.map((s) => <ReviewSection key={s.key} title={s.title} items={s.items} onOpen={open} openAgent={openAgent} />)}
-      </>
-    );
-  }
+  // The local preview lists every open PR as a GitHub link, so In flight stays out while it shows. In flight comes from
+  // the For you model, so it does not wait for the PR list; a row the list does not have yet opens GitHub.
+  const body = view.kind === "preview" ? <PrPreviewList preview={view.preview} />
+    : <InFlight items={inFlight} prOf={prOf} onOpenReview={open} openAgent={openAgent} />;
   const errors = q.data?.errors ?? [];
   const retry = () => void q.retry();
   return (
@@ -142,7 +115,6 @@ export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent
           />
         </View>
         {body}
-        {sources[0] ? <MergeQueuePanel repo={sources[0].repo} /> : null}
         {sources[0] ? <ProvidersPanel key={sources[0].repo} repo={sources[0].repo} snapshot={engines.get(sources[0].repo.toLowerCase())} onOpenProfile={onOpenProfile} /> : null}
         {sources[0] ? <SupervisorDay repo={sources[0].repo} /> : null}
       </ScrollView>
@@ -168,153 +140,6 @@ function PrPreviewList({ preview }: { preview: NonNullable<PreviewRead["preview"
         </Press>
       )) : <Empty title="No open pull requests in the snapshot" />}
     </View>
-  );
-}
-
-function ReviewHeader() {
-  const { c } = useUi();
-  const head = (label: string, width?: number) => (
-    <Text style={{ width, flex: width ? undefined : 1, fontSize: type.caption.fontSize, fontWeight: "600", color: c.foregroundMuted }}>{label}</Text>
-  );
-  return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: space[3], paddingHorizontal: space[3], paddingVertical: space[2], borderBottomWidth: 1, borderColor: c.border }}>
-      <View style={{ width: 16 }} />
-      {head("Pull request")}
-      {head("Agent", COL.agent)}
-      {head("Checks", COL.checks)}
-      {head("Verifier", COL.verdict)}
-      {head("Updated", COL.updated)}
-      <View style={{ width: COL.action }} />
-    </View>
-  );
-}
-
-// A section folds on `glide` (opacity and a small slide, no height animation); its header names it with a count.
-type ReviewPr = Pr & { verifying?: boolean };
-
-function ReviewSection({ title, items, onOpen, openAgent }: { title: string; items: ReviewPr[]; onOpen(pr: ReviewPr): void; openAgent?: (agentId: string) => void }) {
-  const { c, reduceMotion } = useUi();
-  const [open, setOpen] = useState(true);
-  const enter = useEnter(open, { reduceMotion });
-  const turn = useAnimatedValue(open ? 1 : 0);
-  useEffect(() => {
-    if (reduced("translate", reduceMotion)) turn.setValue(open ? 1 : 0);
-    else springTo(turn, open ? 1 : 0, "snap");
-  }, [open, reduceMotion, turn]);
-  return (
-    <View style={{ gap: 0 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", columnGap: space[3], marginTop: space[3] }}>
-      <Press accessibilityRole="button" aria-expanded={open} accessibilityState={{ expanded: open }} accessibilityLabel={`${open ? "Collapse" : "Expand"} ${title}, ${items.length}`}
-        onPress={() => setOpen(!open)} hitSlop={4}
-        style={{ minHeight: 40, paddingHorizontal: space[3], borderRadius: radius.control, flexDirection: "row", alignItems: "center", gap: space[2] }}>
-        <Animated.View style={{ transform: [{ rotate: turn.interpolate({ inputRange: [0, 1], outputRange: ["-90deg", "0deg"] }) }] }}>
-          <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
-        </Animated.View>
-        <Text accessibilityRole="header" style={{ fontSize: type.section.fontSize, lineHeight: type.section.lineHeight, fontWeight: type.section.fontWeight, color: c.foreground }}>{title}</Text>
-        <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted, fontVariant: TABULAR }}>{items.length}</Text>
-      </Press>
-      </View>
-      {enter.mounted ? (
-        <Animated.View style={enter.style}>
-          {items.map((pr) => <ReviewRow key={keyOf(pr)} pr={pr} onOpen={() => onOpen(pr)} openAgent={openAgent} />)}
-        </Animated.View>
-      ) : null}
-    </View>
-  );
-}
-
-// One PR: state icon, #n and title, agent, checks, verifier, age and one action. Pressing the title opens the review sheet.
-// A blocked PR takes the Blocked state's colors, whatever section it sits in.
-function ReviewRow({ pr, onOpen, openAgent }: { pr: ReviewPr; onOpen(): void; openAgent?: (agentId: string) => void }) {
-  const toneFor = useTone();
-  return <ToneScope t={pr.blocked ? toneFor(stateFamily(pr.state, pr.state)) : null}><ReviewRowBody pr={pr} onOpen={onOpen} openAgent={openAgent} /></ToneScope>;
-}
-
-function ReviewRowBody({ pr, onOpen, openAgent }: { pr: ReviewPr; onOpen(): void; openAgent?: (agentId: string) => void }) {
-  const { c, compact, multi, reduceMotion } = useUi();
-  const enter = useEnter(true, { appear: true, reduceMotion });
-  const highlight = useContext(HighlightContext);
-  const liveAgentId = useLiveAgentId(pr);
-  const ref = refOf(pr, multi);
-  const stage = stageOf(pr);
-  const acting = canActOn(pr);
-  const agentOpen = !acting && liveAgentId && openAgent ? () => openAgent(liveAgentId) : null;
-  const progress = pr.progress ? { line: progressParts(pr.progress, { checks: pr.checks, verdict: pr.verdict }).join(" · "), detail: progressDetail(pr.progress) } : null;
-  const icon = pr.blocked ? { name: "OctagonAlert", color: c.statusDanger }
-    : pr.column === "review" ? { name: "CircleDot", color: c.statusSuccess }
-    : { name: "CircleDashed", color: c.statusWarning };
-  const action = acting ? (
-    <Btn kind={pr.verdict === "pass" ? "primary" : "secondary"} label="Review" a11y={`Review PR ${ref}`} onPress={onOpen} />
-  ) : agentOpen ? (
-    <Btn kind="quiet" label="Open agent" a11y={`Open the agent on PR ${ref}`} onPress={agentOpen} />
-  ) : (
-    <Btn kind="quiet" label="Open" a11y={`Open PR ${ref}`} onPress={onOpen} />
-  );
-  const { failed, last } = usePrAct(pr);
-  const waiting = usePrWaiting(pr);
-  const transitionPending = last?.status === "pending" && (last.variables?.kind === "approve" || last.variables?.kind === "own") && last.variables?.headSha === pr.headSha;
-  const transition = pr.column === "merge" ? approvalTransitionStatus(pr, transitionPending) : null;
-  const flags = (
-    <>
-      {failed ? <Chip icon="CircleX" tone={c.statusDanger} label={failed.variables.kind === "accept" ? "Accept failed" : failed.variables.kind === "own" ? "Comment failed" : "Approve failed"} /> : null}
-      {pr.manual ? <ManualBadge /> : null}
-      {stage ? <Chip label={stage} /> : null}
-      <WaitingChip waiting={waiting} />
-      {pr.mine ? <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>Your PR</Text> : null}
-      {pr.column === "review" && pr.changes ? <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>You requested changes</Text> : null}
-    </>
-  );
-  const titleBlock = (
-    <View style={{ flex: 1, minWidth: 0, gap: optical }}>
-      <Press accessibilityRole="button" accessibilityLabel={`Open review of PR ${ref}: ${pr.title}`} onPress={onOpen} hover={false}
-        title={progress?.detail || undefined}>
-        <Text numberOfLines={compact ? 2 : 1} style={{ fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: type.title.fontWeight, color: c.foreground }}>
-          <Text style={{ color: c.foregroundMuted, fontVariant: TABULAR }}>{ref}  </Text>{pr.title}
-        </Text>
-      </Press>
-      {pr.blocked ? (
-        <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: pr.blocker ? c.foreground : c.foregroundMuted }}>{pr.blocker ? neededPreview(pr.blocker) : "No reason given"}</Text>
-      ) : transition ? (
-        <Text accessibilityLabel={`Approval status: ${transition}`} numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{transition}</Text>
-      ) : progress ? (
-        <Text accessibilityLabel={`Progress: ${progress.line}`} numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{progress.line}</Text>
-      ) : null}
-      {compact ? <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[1] + optical }}>{flags}</View> : null}
-    </View>
-  );
-  return (
-    <Animated.View style={[enter.style, {
-      borderBottomWidth: 1, borderColor: c.border, paddingHorizontal: space[3], paddingVertical: space[2], minHeight: compact ? 64 : 52,
-      boxShadow: highlight === keyOf(pr) ? `inset 0 0 0 2px ${c.accent}` : undefined,
-    }]}>
-      {compact ? (
-        <View style={{ gap: space[2] }}>
-          <View style={{ flexDirection: "row", alignItems: "flex-start", gap: space[2] }}>
-            <View style={{ paddingTop: optical }}><Icon name={icon.name} size={16} color={icon.color} /></View>
-            {titleBlock}
-          </View>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: space[1] + optical, rowGap: space[1], paddingLeft: space[6] }}>
-            <AgentRow item={pr} refText={ref} />
-            <ChecksChip pr={pr} hidePending={waiting?.kind === "ci"} />
-            <VerdictChip pr={pr} />
-            <View style={{ marginLeft: "auto", flexShrink: 0 }}>{action}</View>
-          </View>
-        </View>
-      ) : (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space[3] }}>
-          <Icon name={icon.name} size={16} color={icon.color} />
-          <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space[2] }}>
-            {titleBlock}
-            <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] + optical }}>{flags}</View>
-          </View>
-          <View style={{ width: COL.agent }}><AgentRow item={pr} refText={ref} /></View>
-          <View style={{ width: COL.checks, flexDirection: "row" }}><ChecksChip pr={pr} hidePending={waiting?.kind === "ci"} /></View>
-          <View style={{ width: COL.verdict, flexDirection: "row" }}><VerdictChip pr={pr} /></View>
-          <Text accessibilityLabel={`Updated ${age(pr.updatedAt)} ago`} style={{ width: COL.updated, fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{age(pr.updatedAt)}</Text>
-          <View style={{ width: COL.action, alignItems: "flex-end" }}>{action}</View>
-        </View>
-      )}
-    </Animated.View>
   );
 }
 
@@ -427,10 +252,10 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
   const boxOpen = writing && canAct && !pending;
   const sent =last?.variables?.kind === "revise" && last.variables.headSha === pr.headSha && last.status !== "error" ?last.variables.body ?? null : null;
   const verb = design ? "Accept" : "Approve";
-  // The state pill is left out where the section already says it: PendingReview or PendingDesign in To review. A PR
-  // in To review on a passing verdict while still labeled Working shows that label, a PR in Agents revising shows
-  // whether it still waits on review or an agent is already revising it, and a PR in the merge column (transitional
-  // section, or the sheet opens from a Needs you card or a Tasks button) shows its state.
+  // The state pill is left out where the column already says it: PendingReview or PendingDesign in To review. A PR
+  // in To review on a passing verdict while still labeled Working shows that label, a PR in the revise or working
+  // column shows whether it still waits on review or an agent is already revising it, and a PR in the merge column
+  // (opened from In flight, a Needs you card or a Tasks button) shows its state.
   const pill = pr.column === "working" || pr.column === "revise" || pr.column === "merge" || (pr.column === "review" && pr.state !== "PendingReview" && pr.state !== "PendingDesign") ? pr.state : null;
   // The pill takes its own state's tone, not the section's: a revised PR in To review still reads as Working.
   const pillTone = toneFor(stateFamily(pill, pr.blocked ? pill : null));

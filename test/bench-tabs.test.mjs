@@ -155,10 +155,10 @@ test("openSession: every read of a ref without its method or export rejects with
 });
 
 test("openSession: one missing method makes only its own read n/a", async () => {
-  const dir = stubRoot({ "server/apm.ts": "export const createApm = () => ({ mergeQueue: async () => 1 });" });
+  const dir = stubRoot({ "server/apm.ts": "export const createApm = () => ({ runsPage: async () => 1 });" });
   try {
     const s = await openSession({ root: dir, cli: "none", repo: "o/r", checkout: dir });
-    await s.readsOf.mergeQueueGet();
+    await s.readsOf.runsPage();
     await assert.rejects(s.readsOf.attentionPage(), Missing);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

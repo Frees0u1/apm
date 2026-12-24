@@ -19,9 +19,9 @@ export type IssueList = { issues: Issue[] };
 export const prActKey = (repo: string, number: number) => ["apm", "pr-act", repo, number] as const;
 
 // What the board shows once the action has landed: Approve and the own comment put the PR in Pending merge; Accept
-// makes the design ready and its label Working, which prColumn puts in Working; Revise puts it under Agents revising
-// (the server's `revise` or `working` after the engine moved the label are both that section, and `resolve` settles
-// the record once the column left its start).
+// makes the design ready and its label Working, which prColumn puts in Working; Revise puts it in the revise column
+// (the server's `revise` or `working` after the engine moved the label both count, and `resolve` settles the record
+// once the column left its start). In flight shows each such PR with the stage of its act (client/in-flight.ts).
 export function optimisticPr(pr: Pr, kind: PrActKind): Pr {
   return kind === "accept" ? { ...pr, draft: false, column: "working" } : kind === "revise" ? { ...pr, column: "revise" } : { ...pr, column: "merge" };
 }

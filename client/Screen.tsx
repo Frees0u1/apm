@@ -32,7 +32,6 @@ import { usePrs, usePrPreview, HighlightContext, LiveContext, ReposContext, Focu
 import { Onboarding, SettingsView } from "./SettingsView";
 import { TaskBoard, NO_PRS } from "./TaskBoard";
 import { ReviewBoard } from "./ReviewBoard";
-import { MERGE_QUEUE_KEY } from "./MergeQueuePanel";
 import { refreshSupervisorDay, SUPERVISOR_DAY_KEY } from "./SupervisorDay";
 import { initialNav, navReducer, type BoardView } from "./screen-nav";
 
@@ -141,7 +140,6 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
     if (scopes.prs) {
       void qc.invalidateQueries({ queryKey: ["apm", "prs"] });
       void qc.invalidateQueries({ queryKey: ["apm", "summary"] });
-      void qc.invalidateQueries({ queryKey: MERGE_QUEUE_KEY });
     }
   }), [qc]);
   useEffect(() => () => merger.cancel(), [merger]);
@@ -297,8 +295,8 @@ function Toolbar(p: { view: BoardView | null; repos: string[]; repo: string; onR
     if (p.view === "stats" && !p.settings) return refreshStats(qc);
     // Agents › Lite mounts no line query: Refresh reads its Runs sections again instead.
     if (p.view === "agents" && !p.settings && keptRead(AGENTS_MODE_KEY, DEFAULT_AGENTS_MODE) === "lite") return retryLite();
-    // For you also shows the Merge queue, read on its own (client/MergeQueuePanel.tsx).
-    if (!p.settings && p.view === "reviews") return Promise.all([qc.invalidateQueries({ queryKey: key }), qc.invalidateQueries({ queryKey: MERGE_QUEUE_KEY }), refreshSupervisorDay(() => qc.invalidateQueries({ queryKey: SUPERVISOR_DAY_KEY }))]);
+    // For you also shows Supervisor today, read on its own (client/SupervisorDay.tsx).
+    if (!p.settings && p.view === "reviews") return Promise.all([qc.invalidateQueries({ queryKey: key }), refreshSupervisorDay(() => qc.invalidateQueries({ queryKey: SUPERVISOR_DAY_KEY }))]);
     return qc.invalidateQueries({ queryKey: key });
   });
   const one = p.repo || null;

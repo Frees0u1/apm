@@ -3,7 +3,7 @@ import test from "node:test";
 import { placePrReview, type PrPlacementInput } from "../shared/review-placement.mjs";
 import { inboxSchema, runsFeedSchema } from "../shared/panel.ts";
 import { createApplied } from "../client/applied.ts";
-import { reconcileReviews, reviewSections } from "../client/format.ts";
+import { reconcileReviews } from "../client/format.ts";
 import { classifyForYou } from "../shared/for-you.mjs";
 
 const H1 = "bdb9585d00000000000000000000000000000001";
@@ -248,21 +248,7 @@ test("AC-3 lifecycle transition: red CI -> repair -> verify -> Pass -> approve -
       want: "merging",
     },
   ];
-  for (const s of steps) {
-    const got = placePrReview(s.input);
-    assert.equal(got.section, s.want, s.name);
-    const prs = [{ repo: "O/R", number: 681, headSha: (s.input as { headSha?: string }).headSha ?? H1, column: got.column }];
-    const queuePrs = ((s.input as { engine?: { mergeQueue?: { prs?: { pr: number; head?: string; stage?: string }[] } } }).engine?.mergeQueue?.prs ?? [])
-      .map((e) => ({ pr: e.pr, head: (e as { head?: string }).head, stage: (e as { stage?: string }).stage }));
-    const engines = new Map([["o/r", { inbox: { mergeQueue: { prs: queuePrs } } }]]);
-    const secs = reviewSections(prs, engines);
-    // A queued merge shows only in the Merge queue panel; an unqueued merge sits in the transitional section.
-    const queued = queuePrs.some((e) => e.pr === 681 && (e as { stage?: string }).stage !== undefined
-      && ["merging", "syncing", "next", "backing-off", "held"].includes((e as { stage?: string }).stage!)
-      && (!e.head || e.head === prs[0].headSha));
-    assert.equal(secs.length, got.column === "merge" && queued ? 0 : 1, `${s.name}: one section, none for a queued merge`);
-    if (secs.length) assert.equal(secs[0].items.length, 1, `${s.name}: exactly one row`);
-  }
+  for (const s of steps) assert.equal(placePrReview(s.input).section, s.want, s.name);
 
   // Needs you badge independence: red CI / rework / verification / Pass add 0; real human hold adds 1.
   const quietInbox = inboxSchema.parse({
