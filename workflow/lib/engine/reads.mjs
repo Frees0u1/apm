@@ -94,7 +94,7 @@ export function engineRead(sub, dir, { flag, option, positional }, usageLine) {
   if (sub === "rebuild-line") {
     if (positional(2).length) throw fail("apm-flow engine rebuild-line", true);
     const result = updateActivity(dir, { rebuild: true });
-    if (result === "published") return { out: "Rebuilt line/activity.json" };
+    if (result === "published") return { out: "Rebuilt line/activity.json and line/hot.json" };
     if (result === "busy") throw fail("BUSY: another writer holds line/writer.lock. Try again.", true);
     if (result === "newer") throw fail("A newer activity format is present. Use an apm-flow version that supports it.");
     if (result === "unsupported") throw fail("The activity projection requires local file identities and OS locking.");

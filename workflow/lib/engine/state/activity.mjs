@@ -2,14 +2,20 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { syncDir } from "../../fs-sync.mjs";
-import { EVENTS, eventDayFiles, eventLines, LEGACY_EVENTS } from "../store.mjs";
+import { EVENTS, eventDayFiles, eventLines, LEGACY_EVENTS, SNAPSHOT } from "../store.mjs";
 import { withActivityLock } from "./activity-lock.mjs";
 import { checkProjection, EVENT_KEYS as eventKeys, HOLD_KEYS as holdKeys, PROJECTION_VERSION as VERSION, projectionSource, RUN_ARCHIVE_PATH as runArchivePath, RUN_KEYS as runKeys, RUN_PATH as runPath } from "../../../../shared/line-history.mjs";
 import { runsStore } from "./files.mjs";
 import { assertStateVersion, STATE_VERSION } from "./version.mjs";
 
 const FILE = "activity.json";
-const TEMP = /^activity\..+\.tmp$/;
+// The hot projection (docs/design.md 10.12.2): the same format, with only the rows the live line reads.
+const HOT = "hot.json";
+const TEMP = /^(?:activity|hot)\..+\.tmp$/;
+const DAY_MS = 24 * 60 * 60 * 1000;
+// The run states after which a run does nothing more (workflow/lib/engine/runs.mjs RUN_STATES).
+const FINAL = ["recorded", "failed", "lost", "no_report", "cancelled"];
+const SUPERVISOR_KIND = Object.assign(Object.create(null), { "supervisor.created": "agent", "supervisor.off": "agent", "supervisor.mode": "mode" });
 const identityKeys = ["dev", "ino", "size", "mtimeNs", "ctimeNs"];
 const digest = (text) => createHash("sha256").update(text, "utf8").digest("hex");
 const object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -133,8 +139,108 @@ function sampleSource(read) {
   }
 }
 
+// The body of the hot projection (`line/hot.json`): the full body with only the rows the live line at `now` reads. The
+// format, the meta and every group stay; a dropped single-run group has `row: null`. It keeps:
+// - every event row of the last day (from `now` minus 24 hours);
+// - every run that was active in the last day or is not final, and every event row of such a run;
+// - every run and event row of a hot issue: an issue the snapshot lists as open, or one with a kept run or an event of the
+//   last day. A PR maps to its issue through the run records and the `merged` events, as the fold does (shared/line-history.mjs);
+// - the newest supervisor start or stop and the newest supervisor mode, which the line's supervisor reads.
+// Without a snapshot of the open issues it keeps every row: an open issue with old work must stay on the live line.
+export function hotBody(body, snapshot, now) {
+  if (!Array.isArray(snapshot?.issues)) return body;
+  const since = now - DAY_MS;
+  const recent = (t) => typeof t === "string" && Date.parse(t) >= since;
+  const records = body.runs.flatMap((group) => (Array.isArray(group.rows) ? group.rows : [group.row])).filter((r) => object(r) && r.run);
+  const rows = body.events.flatMap((group) => group.rows);
+  const { runIssue, eventIssue } = issueLinks(records, rows);
+  const runs = new Set(records.filter((r) => (typeof r.state === "string" && !FINAL.includes(r.state)) || Object.values(r.times ?? {}).some(recent)).map((r) => r.run));
+  for (const { event: e } of rows) if (e.run && recent(e.at)) runs.add(e.run);
+  const issues = new Set(snapshot.issues.map((i) => i?.number).filter(Number.isInteger));
+  const hot = [...records.filter((r) => runs.has(r.run)).map(runIssue), ...rows.filter((row) => recent(row.event.at)).map((row) => eventIssue(row.event))];
+  for (const issue of hot) if (issue != null) issues.add(issue);
+  for (const r of records) if (issues.has(runIssue(r))) runs.add(r.run);
+  const supervisor = newestSupervisor(rows, now);
+  const keep = ({ digest: id, event: e }) => recent(e.at) || runs.has(e.run) || issues.has(eventIssue(e)) || supervisor.has(id);
+  const kept = (r) => object(r) && runs.has(r.run);
+  return {
+    meta: body.meta,
+    runs: body.runs.map((group) => (Array.isArray(group.rows) ? { path: group.path, rows: group.rows.filter(kept) } : { path: group.path, row: kept(group.row) ? group.row : null })),
+    events: body.events.map((group) => ({ path: group.path, rows: group.rows.filter(keep) })),
+  };
+}
+
+// The issue of a run record and of an event row. A PR maps to its issue through the run records and the `merged` events.
+function issueLinks(records, rows) {
+  const issueOfPr = new Map();
+  for (const r of records) if (r.ref?.issue && r.ref?.pr) issueOfPr.set(r.ref.pr, r.ref.issue);
+  for (const { event: e } of rows) if (e.kind === "merged" && e.issue && e.pr) issueOfPr.set(e.pr, e.issue);
+  return {
+    runIssue: (r) => r.ref?.issue ?? issueOfPr.get(r.ref?.pr) ?? null,
+    eventIssue: (e) => e.issue ?? e.ref?.issue ?? e.entry?.issue ?? issueOfPr.get(e.pr ?? e.ref?.pr ?? e.entry?.pr) ?? null,
+  };
+}
+
+// The digests of the newest supervisor start or stop and of the newest supervisor mode at or before `now`, by time:
+// the rows the fold reads for the supervisor of the line.
+function newestSupervisor(rows, now) {
+  const newest = new Map();
+  for (const { digest: id, event: e } of rows) {
+    const kind = SUPERVISOR_KIND[e.kind];
+    const t = Date.parse(e.at);
+    if (!kind || !(t <= now)) continue;
+    if (!newest.has(kind) || t >= newest.get(kind).t) newest.set(kind, { t, id });
+  }
+  return new Set([...newest.values()].map((x) => x.id));
+}
+
+function readSnapshot(dir) {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(dir, SNAPSHOT), "utf8"));
+  } catch {
+    // A missing or unreadable snapshot: the hot projection keeps every row.
+    return null;
+  }
+}
+
+// Writes `text` as line/<name> atomically: a temp file, fsync, rename, then the directory syncs. `ready()` runs after the
+// fsync; when it returns false nothing is published. Returns whether it published.
+function publish(dir, line, name, text, ready = () => true) {
+  const tmp = path.join(line, `${name.replace(/\.json$/, "")}.${randomUUID()}.tmp`);
+  const fd = fs.openSync(tmp, "wx", 0o600);
+  try {
+    try {
+      fs.writeFileSync(fd, text);
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    if (!ready()) return false;
+    fs.renameSync(tmp, path.join(line, name));
+    syncPublication(dir, line);
+    return true;
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
+}
+
+// Publishes the hot projection of `body` (a full body without its checksum) when its text differs from line/hot.json,
+// so a tick that changes nothing for the live line leaves the file and its identity as they are.
+function reconcileHot(dir, line, body, now) {
+  const hot = hotBody(body, readSnapshot(dir), now);
+  const text = JSON.stringify({ ...hot, checksum: digest(JSON.stringify(hot)) });
+  let current = null;
+  try {
+    current = fs.readFileSync(path.join(line, HOT), "utf8");
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  if (current !== text) publish(dir, line, HOT, text);
+}
+
 // Caller holds the writer lock. No source locks may be held while sampling the inventory.
-export function reconcileActivity(dir, line, { rebuild = false } = {}) {
+// The hot projection follows the full one: it is published after it, from the same body, also when the full one is unchanged.
+export function reconcileActivity(dir, line, { rebuild = false, now = Date.now() } = {}) {
   for (const name of fs.readdirSync(line)) {
     if (TEMP.test(name)) fs.rmSync(path.join(line, name), { force: true });
   }
@@ -148,6 +254,8 @@ export function reconcileActivity(dir, line, { rebuild = false } = {}) {
   if (old && same(old.meta.files, files)) {
     // The previous writer may have exited after rename, before the directory syncs.
     syncPublication(dir, line);
+    // The day moves and issues close between ticks, so the hot projection is checked again.
+    reconcileHot(dir, line, { meta: old.meta, runs: old.runs, events: old.events }, now);
     return "unchanged";
   }
   const identities = new Map(old?.meta.files.map((file) => [file.path, file]));
@@ -168,25 +276,12 @@ export function reconcileActivity(dir, line, { rebuild = false } = {}) {
   }
   const body = { meta: { v: VERSION, files }, runs, events };
   const checksum = digest(JSON.stringify(body));
-  const tmp = path.join(line, `activity.${randomUUID()}.tmp`);
-  const fd = fs.openSync(tmp, "wx", 0o600);
-  try {
-    try {
-      fs.writeFileSync(fd, JSON.stringify({ ...body, checksum }));
-      fs.fsyncSync(fd);
-    } finally {
-      fs.closeSync(fd);
-    }
-    if (!same(files, inventory())) return "changed";
-    fs.renameSync(tmp, path.join(line, FILE));
-    syncPublication(dir, line);
-    return "published";
-  } finally {
-    fs.rmSync(tmp, { force: true });
-  }
+  if (!publish(dir, line, FILE, JSON.stringify({ ...body, checksum }), () => same(files, inventory()))) return "changed";
+  reconcileHot(dir, line, body, now);
+  return "published";
 }
 
-export function updateActivity(dir, { rebuild = false, maxVersion = STATE_VERSION } = {}) {
+export function updateActivity(dir, { rebuild = false, maxVersion = STATE_VERSION, now = Date.now() } = {}) {
   assertStateVersion(dir, { maxVersion });
-  return withActivityLock(dir, (line) => reconcileActivity(dir, line, { rebuild }));
+  return withActivityLock(dir, (line) => reconcileActivity(dir, line, { rebuild, now }));
 }

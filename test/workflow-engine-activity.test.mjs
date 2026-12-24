@@ -187,7 +187,7 @@ test("recovery after each publication step matches a clean rebuild", async (t) =
           fs.rmSync(path.join(dir, "line"), { recursive: true });
         }
         assert.ok(["published", "unchanged"].includes(updateActivity(dir)));
-        assert.deepEqual(fs.readdirSync(path.join(dir, "line")).sort(), ["activity.json", "writer.lock"]);
+        assert.deepEqual(fs.readdirSync(path.join(dir, "line")).sort(), ["activity.json", "hot.json", "writer.lock"]);
         rebuildMatches(dir);
       });
     }
