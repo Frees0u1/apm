@@ -140,7 +140,8 @@ export function liveLine(data: LineData, snap: RepoEngineSnapshot, live: boolean
 function queuedCrates(crates: readonly Crate[], snap: RepoEngineSnapshot): Crate[] {
   const entries = mergeEntries(snap).filter((e) => !e.outside);
   if (!entries.length) return [...crates];
-  const first = entries[0];
+  // A held entry is queued but not next (the Merge plate never reads it as `Next`), so it never takes the first place.
+  const first = entries.find((e) => e.stage !== "held");
   return crates.map((c) => {
     const e = entries.find((x) => c.prs.includes(x.pr));
     return e ? { ...c, queue: { position: e.position ?? null, first: e === first, merging: e.stage === "merging" || e.stage === "syncing" } } : c;

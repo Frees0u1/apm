@@ -345,3 +345,10 @@ test("liveLine: the fixture of two approved crates at Merge, one merging and one
   }), null, NOW);
   assert.deepEqual([queueOf(out, 1)?.merging, queueOf(out, 2)?.merging, queueOf(out, 1)?.first, queueOf(out, 2)?.first], [true, false, true, false]);
 });
+
+test("liveLine: a held entry in the queue is queued but never the first crate (#1859)", () => {
+  const out = liveLine(line([ic(1, { station: "merge", prs: [30] }), ic(2, { station: "merge", prs: [31] })]), snap({
+    inbox: queue(entry({ pr: 30, stage: "held", position: 1 }), entry({ pr: 31, stage: "next", position: 2 })),
+  }), null, NOW);
+  assert.deepEqual([queueOf(out, 1)?.first, queueOf(out, 2)?.first], [false, true]);
+});
