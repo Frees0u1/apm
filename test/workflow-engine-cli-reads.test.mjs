@@ -162,8 +162,17 @@ test("cli: engine status, runs, signals and ack read the registry; engine tick w
   runs.transition(dir, "v6", "cancelled");
   assert.deepEqual(page({}).runs.map((r) => r.run), ["v6"]);
   assert.doesNotThrow(() => engineView("runs", dir, { flags: ["--rows"], options: { "--before": "v6" } }));
-  assert.throws(() => engineView("runs", dir, { flags: ["--rows"], options: { "--limit": "x" } }), /not a positive integer/);
-  assert.throws(() => engineView("runs", dir, { options: { "--state": "nope" } }), /unknown run state nope; valid: queued, .*cancelled/);
+  // An error that is no usage error exits 1: the in-process reads say so with !e.usage, and one real start each checks the exit code
+  // and that the value-taking options reach the handler through the flag table of the CLI.
+  assert.throws(() => engineView("runs", dir, { flags: ["--rows"], options: { "--limit": "x" } }), (e) => /not a positive integer/.test(e.message) && !e.usage);
+  assert.throws(() => engineView("runs", dir, { options: { "--state": "nope" } }), (e) => /unknown run state nope; valid: queued, .*cancelled/.test(e.message) && !e.usage);
+  assert.match(run("engine", "runs", "--state", "running").stdout, /no runs/);
+  assert.match(run("engine", "runs", "--state", "lost,failed").stdout, /^v5 /);
+  assert.match(run("engine", "runs", "--rows", "--before", "v6", "--since", "24h", "--json").stdout, /"runs"/);
+  assert.equal(run("engine", "runs", "--rows", "--limit", "x").status, 1);
+  const badState = run("engine", "runs", "--state", "nope");
+  assert.equal(badState.status, 1);
+  assert.match(badState.stderr, /unknown run state nope; valid: queued, .*cancelled/);
   assert.match(readOut("signals", dir), /^run:v5:lost {2}#5 verifier lost/);
   // The exit codes of ack and tick are the CLI's: these keep their real starts.
   assert.match(run("engine", "ack", "run:v5:lost", "--by", "alice").stdout, /acked run:v5:lost/);
@@ -230,8 +239,13 @@ test("cli: engine quiesce writes the marker, --wait returns when no tick holds t
   const tick = run("engine", "tick", "--no-refresh");
   assert.match(tick.stdout, /tick skipped: the engine is quiesced/);
   assert.equal(tick.status, 0);
-  assert.match(readOut("quiesce", dir, { flags: ["--off"] }), /quiesce marker removed/);
+  // --off and --reason reach the handler through the flag table of the CLI: one real start each.
+  assert.match(run("engine", "quiesce", "--off").stdout, /quiesce marker removed/);
   assert.match(readOut("quiesce", dir, { flags: ["--off"] }), /no quiesce marker/);
+  const reasoned = run("engine", "quiesce", "--for", "5m", "--reason", "hot-update");
+  assert.equal(reasoned.status, 0, reasoned.stderr);
+  assert.match(reasoned.stdout, /quiesced until .* \(hot-update\)/);
+  assert.match(run("engine", "quiesce", "--off").stdout, /quiesce marker removed/);
   assert.doesNotMatch(readOut("status", dir), /Quiesced/);
   assert.notEqual(run("engine", "quiesce", "--for", "soon").status, 0);
   assert.throws(() => engineView("quiesce", dir, { options: { "--for": "soon" } }), (e) => e.usage === true);
