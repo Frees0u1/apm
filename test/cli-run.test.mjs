@@ -72,7 +72,13 @@ test("run: exit codes and output", async () => {
   assert.equal(help.code, 0);
   assert.match(help.stdout, /labels sync \[--prune\] \[--dry-run\]/);
   assert.equal(help.stderr, "");
-  const unknownFlag = await runCli(["labels", "sync", "--bogus"], { env, cwd: root });
+  const version = await runCli(["version"], { env, cwd: root });
+  assert.equal(version.code, 0);
+  assert.match(version.stdout, /^\d+\.\d+\.\d+/);
+  const bare = await runCli([], { env, cwd: root });
+  assert.equal(bare.code, 0);
+  assert.match(bare.stdout, /apm-flow/);
+  const unknownFlag =await runCli(["labels", "sync", "--bogus"], { env, cwd: root });
   assert.equal(unknownFlag.code, 2);
   assert.match(unknownFlag.stderr, /unknown flag --bogus/);
   assert.equal(unknownFlag.stdout, "");
