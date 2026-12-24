@@ -147,17 +147,15 @@ test("broker: chmod with a plain mode on worktree files is local (#1194)", () =>
 });
 
 test("broker: $PWD follows the tracked directory after a cd (AC-3)", () => {
-  approved([
-    'ln -s "$PWD/node_modules" .apm/tmp/base/node_modules; cd .apm/tmp/base && ls; cd ../../..',
-    'ln -s "$PWD/node_modules" .apm/tmp/base/node_modules',
-  ]);
+  // `ln -s` is the rule tree-link, which reads the disk: every path is real, and none is a directory.
+  const disk = { realpath: (p) => p, isDir: () => false };
+  for (const c of ['ln -s "$PWD/node_modules" .apm/tmp/base/node_modules; cd .apm/tmp/base && ls; cd ../../..', 'ln -s "$PWD/node_modules" .apm/tmp/base/node_modules']) {
+    assert.equal(d(c, "implementer", disk).decision, "approve", c);
+  }
   // After a cd outside the worktree, `$PWD` is not the worktree.
-  notApproved([
-    'cd /tmp && ln -s "$PWD/node_modules" .apm/tmp/base/node_modules',
-    'cd .. && ln -s "$PWD/node_modules" x',
-    'cd docs; cd -; ln -s "$PWD/x" y',
-    'cd docs | ln -s "$PWD/x" y',
-  ]);
+  for (const c of ['cd /tmp && ln -s "$PWD/node_modules" .apm/tmp/base/node_modules', 'cd .. && ln -s "$PWD/node_modules" x', 'cd docs; cd -; ln -s "$PWD/x" y', 'cd docs | ln -s "$PWD/x" y']) {
+    assert.notEqual(d(c, "implementer", disk).decision, "approve", c);
+  }
 });
 
 test("broker: sleep, uniq, cmp, md5 and a narrow jq are reads for every role (AC-4)", () => {

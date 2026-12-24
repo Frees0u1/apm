@@ -20,7 +20,8 @@ import { ignore } from "../../../shared/ignore.mjs";
 import { decide, normalize } from "../broker.mjs";
 import { apmFlowCommand, prepare } from "../broker-classify.mjs";
 import { normalizeDenialShape } from "../denial-shape.mjs";
-import { brokerContext, buildAskRecord, denialMessage, buildQuestionResponse, isQuestionAsk, permissionSignalText, unattendedFor, validateQuestionAnswers } from "./permissions.mjs";
+import { brokerContext, buildAskRecord, permissionSignalText, unattendedFor } from "./permissions.mjs";
+import { answerTarget, checkAnswer } from "./answer-target.mjs";
 import { activeSession, editSession, readSession } from "../supervisor-session.mjs";
 import { modeFor, rolePolicy } from "../policy.mjs";
 import { parseTarget, resolveProvider, roleProviders } from "../providers.mjs";
@@ -389,47 +390,27 @@ export async function brokerSupervisor(engine, found, backend) {
 // The maintainer's answer to a request the supervisor left pending (`engine permission supervisor <request> deny|once|always`,
 // or the board): the response goes to the supervisor's agent, the request is marked settled in supervisor-session.json, and
 // "always" writes a grant for the supervisor role.
-export async function answerSupervisorPermission(engine, requestId, answer, { by, backend, answers = null, note = null }) {
-  if (!["deny", "once", "always", "answer"].includes(answer)) throw new Error("answer is one of deny, once, always, answer");
-  const lock = readSession(engine.dir);
-  const perms = lock?.permissions;
+export async function answerSupervisorPermission(engine, requestId, answer, opts) {
+  checkAnswer(answer);
+  const perms = readSession(engine.dir)?.permissions;
   if (perms?.seen?.[requestId] !== "pending") throw Object.assign(new Error(`the supervisor has no pending request ${requestId}`), { code: "NOT_PENDING" });
-  const ask = perms.asks?.[requestId] ?? null;
-  if (isQuestionAsk(ask)) {
-    if (answer !== "answer") {
-      throw Object.assign(new Error("native questions require structured answers, not deny, once, or always"), { code: "INVALID_ANSWER" });
-    }
-    const cleaned = validateQuestionAnswers(ask, answers);
-    const response = buildQuestionResponse(ask, cleaned);
-    try {
-      await backend.respondToPermission({ kind: backend.kind, agentId: perms.agentId }, requestId, response);
-    } catch (e) {
-      const message = firstLine(e);
-      editSession(engine.dir, (cur) => {
-        if (!cur?.permissions?.asks?.[requestId]) return cur;
-        return { ...cur, permissions: { ...cur.permissions, asks: { ...cur.permissions.asks, [requestId]: { ...cur.permissions.asks[requestId], deliveryError: { message, at: new Date(engine.now()).toISOString() } } } } };
-      }, engine.now());
-      throw e;
-    }
-    editSession(engine.dir, (cur) => {
-      const { [requestId]: _gone, ...asks } = cur.permissions?.asks || {};
-      return { ...cur, permissions: { ...cur.permissions, seen: { ...cur.permissions.seen, [requestId]: "approve" }, asks } };
-    }, engine.now());
-    engineState(engine).events.append({ kind: "permission.answer", run: null, role: "supervisor", request: requestId, answer: "answer", answers: cleaned, by, subject: ask?.subject ?? null }, engine.now());
-    return { request: requestId, answer: "answer", answers: cleaned, grant: null };
-  }
-  if (answer === "answer") {
-    throw Object.assign(new Error("ordinary permission requests only accept deny, once, or always"), { code: "INVALID_ANSWER" });
-  }
-  const response = answer === "deny" ? { behavior: "deny", message: denialMessage(by, ask, "Say so instead of working around it.", { note }) } : { behavior: "allow" };
-  await backend.respondToPermission({ kind: backend.kind, agentId: perms.agentId }, requestId, response);
-  const grant = answer === "always" && ask?.pattern !== null && engine.store ? engine.store.addGrant({ role: "supervisor", pattern: ask?.pattern || requestId, by, reason: "always allowed from the supervisor's request" }) : null;
-  editSession(engine.dir, (cur) => {
-    const { [requestId]: _gone, ...asks } = cur.permissions?.asks || {};
-    return { ...cur, permissions: { ...cur.permissions, seen: { ...cur.permissions.seen, [requestId]: answer === "deny" ? "deny" : "approve" }, asks } };
-  }, engine.now());
-  engineState(engine).events.append({ kind: "permission.answer", run: null, role: "supervisor", request: requestId, answer, by, subject: ask?.subject ?? null, ...(grant ? { grant: grant.id } : {}) }, engine.now());
-  return { request: requestId, answer, grant };
+  // The supervisor's answerTarget() adapter: the record is supervisor-session.json (`seen` holds the decisions), "always"
+  // writes a supervisor grant after a good send, and the event has no wait time.
+  return answerTarget(engine, {
+    ask: perms.asks?.[requestId] ?? null,
+    handle: { kind: opts.backend.kind, agentId: perms.agentId },
+    event: { run: null, role: "supervisor" },
+    result: {},
+    timed: false,
+    denyTail: "Say so instead of working around it.",
+    grantAfterSend: true,
+    grant: (ask, by) => (engine.store ? engine.store.addGrant({ role: "supervisor", pattern: ask?.pattern || requestId, by, reason: "always allowed from the supervisor's request" }) : null),
+    merge: (fn) => editSession(engine.dir, (cur) => {
+      const p = cur?.permissions;
+      const patch = fn({ permissions: p?.seen, asks: p?.asks, raw: cur });
+      return patch ? { ...cur, permissions: { ...p, seen: patch.permissions ?? p?.seen, asks: patch.asks ?? p?.asks } } : cur;
+    }, engine.now()),
+  }, requestId, answer, opts);
 }
 
 async function archiveAgent(engine, backend, agent) {
