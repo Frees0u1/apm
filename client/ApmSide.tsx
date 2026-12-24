@@ -1,5 +1,5 @@
 // Runtime (9.3.6) and recent webhook activity for the APM view.
-import { useRpc, useSubscription } from "@getpaseo/plugin/client";
+import { useRpc } from "@getpaseo/plugin/client";
 import { useEffect, useSyncExternalStore } from "react";
 import { Text, View } from "react-native";
 import {
@@ -9,6 +9,7 @@ import {
 import { sameName } from "../shared/helpers.mjs";
 import { answered } from "./answered";
 import type { Act } from "./act";
+import { useBoardSubscription } from "./board-subscription";
 import { Btn, InlineError, open, Skeleton, TABULAR, useUi } from "./kit";
 import { Group, Row, Title } from "./panel-kit";
 import { radius, space, type } from "./tokens";
@@ -72,7 +73,7 @@ export function Runtime({ repo, entries: serverEntries, error, a }: { repo: stri
 export function RecentActivity({ repo }: { repo: string }) {
   const { c } = useUi();
   const q = useWebhookStatus();
-  useSubscription(boardChanges, {}, (e) => { if (!e.repo || sameName(e.repo, repo)) void q.refetch(); });
+  useBoardSubscription(boardChanges, {}, (e) => { if (!e.repo || sameName(e.repo, repo)) void q.refetch(); });
   const now = useNow(1000);
   if (!q.data?.listening) return null;
   const rows = q.data.recent.filter((r) => sameName(r.repo, repo));

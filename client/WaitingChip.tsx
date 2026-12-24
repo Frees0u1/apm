@@ -3,12 +3,14 @@
 // fades out when it ends, and plays the entry again when the reason changes.
 import { useContext, useState } from "react";
 import { Animated, Text, View } from "react-native";
-import { issueWaiting, pausedLine, prWaiting, queuedJobsFor, type Issue, type Pr, type Waiting } from "../shared/contracts";
+import { Icon } from "@getpaseo/plugin/client/ui";
+import { issueWaiting, pausedLine, progressPercent, prWaiting, queuedJobsFor, type Issue, type Pr, type Waiting } from "../shared/contracts";
 import { age } from "./format";
 import { Chip, useUi } from "./kit";
 import { useEnter } from "./motion";
 import { RepoEnginesContext } from "./RepoEngines";
-import { space, type } from "./tokens";
+import { edgeOn } from "./tint";
+import { radius, space, type } from "./tokens";
 
 const TONE = { danger: "statusDanger", warning: "statusWarning", muted: "foregroundMuted" } as const;
 
@@ -48,24 +50,39 @@ export function usePrWaiting(pr: Pick<Pr, "repo" | "number" | "checks" | "confli
   return prWaiting({ conflicting: pr.conflicting, checks: pr.checks, jobs, designAge: pr.designSince ? age(pr.designSince) : null });
 }
 
-// An epic's card block: the "Epic" chip with how many items are closed, then one row per item: number, title, state and,
-// for a split item, how many of its children are closed.
+// An epic's card block: the "Epic" chip with how many items are closed, their percent and a progress bar, then one row
+// per item: a done or not-done mark (closed is done), number, title, state and, for a split item, how many of its
+// children are closed and their percent. Each mark is an icon, never color alone.
 export function EpicLine({ epic }: { epic: NonNullable<Issue["epic"]> }) {
   const { c } = useUi();
   const text = { fontSize: type.caption.fontSize, lineHeight: type.caption.lineHeight, color: c.foregroundMuted } as const;
+  const pct = progressPercent(epic.done, epic.total);
   return (
     <View style={{ gap: space[1] }}>
-      <View accessible accessibilityLabel={epic.total ? `Epic: ${epic.done} of ${epic.total} items closed` : "Epic"} style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+      <View accessible accessibilityLabel={pct === null ? "Epic" : `Epic: ${epic.done} of ${epic.total} items closed, ${pct} percent`} style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
         <Chip label="Epic" />
-        {epic.total ? <Text style={text}>{epic.done}/{epic.total}</Text> : null}
+        {pct === null ? null : (
+          <>
+            <Text style={text}>{epic.done}/{epic.total} · {pct}%</Text>
+            {/* The theme's border is near the card color: move the track until it reads at 3:1 on the card (WCAG 1.4.11). */}
+            <View style={{ width: 64, height: 4, borderRadius: radius.pill, backgroundColor: edgeOn(c.border, c.foregroundMuted, [c.surface1]), overflow: "hidden" }}>
+              <View style={{ width: `${pct}%`, height: "100%", backgroundColor: c.statusSuccess }} />
+            </View>
+          </>
+        )}
       </View>
-      {epic.items.map((it) => (
-        <View key={it.number} accessible accessibilityLabel={`Item #${it.number} ${it.title}: ${it.state}${it.breakdown ? `, ${it.breakdown.done} of ${it.breakdown.total} children closed` : ""}`} style={{ flexDirection: "row", gap: space[2] }}>
-          <Text style={text}>#{it.number}</Text>
-          <Text numberOfLines={1} style={{ ...text, flex: 1, color: c.foreground }}>{it.title}</Text>
-          <Text style={text}>{it.state}{it.breakdown ? ` ${it.breakdown.done}/${it.breakdown.total}` : ""}</Text>
-        </View>
-      ))}
+      {epic.items.map((it) => {
+        const done = it.state === "closed";
+        const kids = it.breakdown ? { ...it.breakdown, pct: progressPercent(it.breakdown.done, it.breakdown.total) } : null;
+        return (
+          <View key={it.number} accessible accessibilityLabel={`Item #${it.number} ${it.title}: ${done ? "done" : "not done"}, ${it.state}${kids ? `, ${kids.done} of ${kids.total} children closed, ${kids.pct} percent` : ""}`} style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+            <Icon name={done ? "CircleCheck" : "Circle"} size={12} color={done ? c.statusSuccess : c.foregroundMuted} />
+            <Text style={text}>#{it.number}</Text>
+            <Text numberOfLines={1} style={{ ...text, flex: 1, color: done ? c.foregroundMuted : c.foreground }}>{it.title}</Text>
+            <Text style={text}>{it.state}{kids ? ` ${kids.done}/${kids.total} · ${kids.pct}%` : ""}</Text>
+          </View>
+        );
+      })}
     </View>
   );
 }

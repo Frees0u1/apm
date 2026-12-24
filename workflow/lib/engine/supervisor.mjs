@@ -133,114 +133,163 @@ export function recoverableStaleTarget(proof, panel, snap) {
   );
 }
 
+const ACTIVE_RUN_STATES = new Set([...ACTIVE_STATES, "suspended"]);
+const makeEvent = (id, msg, kind = "info", fact = null) => ({ key: hash(id), msg, kind, ...(fact ? { fact } : {}) });
+
+function isProviderExhausted(provider) {
+  const pausePct = provider?.status?.pausePercent ?? 98;
+  return provider?.status?.kind === "threshold"
+    || (provider?.quota?.windows ?? []).some((w) => (w.usedPercent ?? 0) >= pausePct);
+}
+
+function providerQuota(providers) {
+  const available = providers.some((x) => x.status?.available && !isProviderExhausted(x));
+  const exhausted = providers.length > 0 && !available && providers.every(isProviderExhausted);
+  return { available, exhausted };
+}
+
+function quotaEvent(providers, prior, { available, exhausted, mode }) {
+  let quota = prior?.quota ?? { mode: "active", until: 0 };
+  if (mode !== "autopilot") return { quota, event: null };
+  if (exhausted) {
+    const resets = providers
+      .flatMap((x) => [x.status?.resetsAt, ...(x.quota?.windows ?? []).map((w) => w.resetsAt)])
+      .map((t) => (t ? Date.parse(t) : NaN))
+      .filter((t) => Number.isFinite(t));
+    const until = resets.length ? Math.round(Math.min(...resets) / 60_000) : 0;
+    quota = { until, mode: "pause" };
+  } else if (prior?.quota?.mode === "pause" && available) {
+    quota = { until: prior.quota.until, mode: "resume" };
+  }
+  const changed = quota.mode !== "active" && (quota.mode !== prior?.quota?.mode || quota.until !== prior?.quota?.until);
+  return { quota, event: changed ? makeEvent(`quota:${quota.mode}${quota.until}`, `quota ${quota.mode}`, "quota") : null };
+}
+
+function hasReadyPool(snap, held) {
+  return (snap?.issues ?? []).some((i) => {
+    const labels = labelNames(i);
+    return !held.has(i.number)
+      && labels.some((l) => l === "Ready" || l === "Backlog")
+      && !labels.some((l) => ["Manual", "Blocked", "Working"].includes(l));
+  });
+}
+
+function hasActiveWork(panel) {
+  if (!panel) return false;
+  if ((panel.queue ?? 0) !== 0 || (panel.queued?.length ?? 0) !== 0) return true;
+  const pending = [panel.permissions, panel.decisions, panel.stalls, panel.toApprove];
+  if (pending.some((list) => list?.length)) return true;
+  if ((panel.runs ?? []).some((r) => ACTIVE_RUN_STATES.has(r.state))) return true;
+  return Object.entries(panel.health?.runs ?? {}).some(([k, n]) => ACTIVE_RUN_STATES.has(k) && n > 0);
+}
+
+function isIdlePool(panel, snap, held, { available, exhausted }) {
+  if (!available || exhausted || hasActiveWork(panel)) return false;
+  if (!(panel?.capacity ?? []).some((c) => c.role === "implementer" && c.active === 0 && c.max > 0)) return false;
+  if ((panel?.runtime ?? []).some((x) => x.kind === "pause" && !x.expired)) return false;
+  return hasReadyPool(snap, held);
+}
+
+function idleEvent(panel, snap, prior, now, { held, available, exhausted, mode }) {
+  if (mode !== "autopilot") return { idleSince: null, event: null };
+  const idle = isIdlePool(panel, snap, held, { available, exhausted });
+  const idleSince = idle ? (prior?.idleSince ?? now) : null;
+  const event = idle && now - idleSince >= IDLE_DELAY_MS ? makeEvent(`idle:${idleSince}`, "idle pool check", "idle") : null;
+  return { idleSince, event };
+}
+
+function permissionEvents(panel, eligible, now) {
+  const events = [];
+  for (const a of panel?.permissions ?? []) {
+    if (!eligible(a.ref) || !a.request || !(now - Date.parse(a.at) >= PERMISSION_DELAY_MS)) continue;
+    events.push(makeEvent(`permission:${a.run}${a.request}`, "permission", "permission", permissionFact(a)));
+  }
+  return events;
+}
+
+function decisionEvents(panel, eligible) {
+  const events = [];
+  for (const d of panel?.decisions ?? []) {
+    if (!eligible(d.ref) || !/^d-\d+$/.test(d.id)) continue;
+    events.push(makeEvent(`decision:${d.id}`, `decision ${d.id}`, "decision", { id: d.id }));
+  }
+  return events;
+}
+
+function stallEvents(panel, eligible) {
+  const events = [];
+  for (const b of panel?.stalls ?? []) {
+    if (!eligible(b) || !b.key) continue;
+    events.push(makeEvent(`stall:${b.key}${b.at}`, `stall ${hash(b.key)} issue=${Number(b.issue ?? 0)} pr=${Number(b.pr ?? 0)}`, "stall"));
+  }
+  return events;
+}
+
+function reviewPrFor(r, snap) {
+  if (!Number.isSafeInteger(r.pr)) return null;
+  const pr = snap?.prs?.find((x) => x.number === r.pr);
+  if (!pr || !FULL_SHA.test(pr.headRefOid ?? "") || !pr.headRefOid.startsWith(r.head || "!")) return null;
+  if (pr.isDraft || labelNames(pr).some((l) => ["Manual", "Working", "Blocked"].includes(l))) return null;
+  return pr;
+}
+
+function reviewCandidate(r, { panel, snap, mqByPr, eligible }) {
+  const pr = reviewPrFor(r, snap);
+  if (!pr) return null;
+  const rows = (panel?.runs ?? []).filter((x) => x.ref?.pr === r.pr);
+  if ((panel?.queued ?? []).some((x) => x.pr === r.pr) || rows.some((x) => ACTIVE_RUN_STATES.has(x.state))) return null;
+  const latest = rows
+    .filter((x) => x.role === "verifier")
+    .sort((a, b) => Date.parse(b.times?.admitted ?? 0) - Date.parse(a.times?.admitted ?? 0))[0];
+  const issue = latest?.ref?.issue ?? mqByPr.get(r.pr)?.issue ?? null;
+  if (!eligible({ issue, pr: r.pr })) return null;
+  return makeEvent(`review:${r.pr}${pr.headRefOid}:${latest?.run ?? ""}`, `review PR #${r.pr} ${pr.headRefOid}`, "review", { pr: r.pr, head: pr.headRefOid });
+}
+
+function reviewEvents(panel, snap, eligible, mode) {
+  if (mode !== "autopilot") return [];
+  const mqByPr = new Map([...(panel?.mergeQueue?.prs ?? []), ...(panel?.mergeQueue?.holds ?? [])].map((e) => [e.pr, e]));
+  const events = [];
+  for (const r of panel?.toApprove ?? []) {
+    const event = reviewCandidate(r, { panel, snap, mqByPr, eligible });
+    if (event) events.push(event);
+  }
+  return events;
+}
+
+function blockedEvents(snap, eligible) {
+  const events = [];
+  for (const i of snap?.issues ?? []) {
+    if (!eligible({ issue: i.number }) || !Number.isSafeInteger(i.number)) continue;
+    const names = labelNames(i);
+    if (!names.includes("Blocked") || names.includes("Manual")) continue;
+    events.push(makeEvent(`blocked:${i.number}`, `blocked #${i.number}`, "blocked", { issue: i.number }));
+  }
+  return events;
+}
+
 // Selects supervisor events from the panel view and GitHub snapshot.
 // Pure function: takes (panel, snap, priorState, now, { mode }) and returns { quota, out, idleSince }.
 export function selectSupervisorEvents(panel, snap, prior = {}, now = Date.now(), { mode = "autopilot" } = {}) {
   if (mode === "idle") {
     return { quota: prior?.quota ?? { mode: "active", until: 0 }, out: [], idleSince: null };
   }
-  const out = [];
-  const add = (id, msg, kind = "info", fact = null) => out.push({ key: hash(id), msg, kind, ...(fact ? { fact } : {}) });
-
   const providers = panel?.providers ?? [];
-  const isProviderExhausted = (x) => {
-    const pausePct = x?.status?.pausePercent ?? 98;
-    return x?.status?.kind === "threshold" || (x?.quota?.windows ?? []).some((w) => (w.usedPercent ?? 0) >= pausePct);
-  };
-  const available = providers.some((x) => x.status?.available && !isProviderExhausted(x));
-  const exhausted = providers.length > 0 && !available && providers.every(isProviderExhausted);
-  let quota = prior?.quota ?? { mode: "active", until: 0 };
-  if (mode === "autopilot") {
-    if (exhausted) {
-      const resets = providers
-        .flatMap((x) => [x.status?.resetsAt, ...(x.quota?.windows ?? []).map((w) => w.resetsAt)])
-        .map((t) => (t ? Date.parse(t) : NaN))
-        .filter((t) => Number.isFinite(t));
-      const until = resets.length ? Math.round(Math.min(...resets) / 60_000) : 0;
-      quota = { until, mode: "pause" };
-    } else if (prior?.quota?.mode === "pause" && available) {
-      quota = { until: prior.quota.until, mode: "resume" };
-    }
-    if (quota.mode !== "active" && (quota.mode !== prior?.quota?.mode || quota.until !== prior?.quota?.until)) {
-      add(`quota:${quota.mode}${quota.until}`, `quota ${quota.mode}`, "quota");
-    }
-  }
-
+  const { available, exhausted } = providerQuota(providers);
+  const { quota, event: qEvent } = quotaEvent(providers, prior, { available, exhausted, mode });
   const held = new Set((panel?.paused ?? []).map((v) => v.issue).filter(Boolean));
   const heldPrs = new Set((panel?.paused ?? []).map((v) => v.pr).filter(Boolean));
   const eligible = (r) => !held.has(r?.issue) && !heldPrs.has(r?.pr);
-  const activeStates = new Set([...ACTIVE_STATES, "suspended"]);
-
-  let idleSince = null;
-  if (mode === "autopilot") {
-    const pool = (snap?.issues ?? []).filter((i) => {
-      const labels = labelNames(i);
-      return !held.has(i.number)
-        && labels.some((l) => l === "Ready" || l === "Backlog")
-        && !labels.some((l) => ["Manual", "Blocked", "Working"].includes(l));
-    }).map((i) => i.number).sort((a, b) => a - b);
-
-    const isIdle = Boolean(
-      pool.length
-      && (panel?.queue ?? 0) === 0
-      && (panel?.queued?.length ?? 0) === 0
-      && available
-      && !exhausted
-      && !(panel?.permissions?.length)
-      && !(panel?.decisions?.length)
-      && !(panel?.stalls?.length)
-      && !(panel?.toApprove?.length)
-      && (panel?.capacity ?? []).some((c) => c.role === "implementer" && c.active === 0 && c.max > 0)
-      && !(panel?.runtime ?? []).some((x) => x.kind === "pause" && !x.expired)
-      && !(panel?.runs ?? []).some((r) => activeStates.has(r.state))
-      && !Object.entries(panel?.health?.runs ?? {}).some(([k, n]) => activeStates.has(k) && n > 0),
-    );
-    idleSince = isIdle ? (prior?.idleSince ?? now) : null;
-    if (isIdle && now - idleSince >= IDLE_DELAY_MS) {
-      add(`idle:${idleSince}`, "idle pool check", "idle");
-    }
-  }
-
-  for (const a of panel?.permissions ?? []) {
-    if (eligible(a.ref) && a.request && now - Date.parse(a.at) >= PERMISSION_DELAY_MS) {
-      add(`permission:${a.run}${a.request}`, "permission", "permission", permissionFact(a));
-    }
-  }
-  for (const d of panel?.decisions ?? []) {
-    if (eligible(d.ref) && /^d-\d+$/.test(d.id)) {
-      add(`decision:${d.id}`, `decision ${d.id}`, "decision", { id: d.id });
-    }
-  }
-  for (const b of panel?.stalls ?? []) {
-    if (eligible(b) && b.key) {
-      add(`stall:${b.key}${b.at}`, `stall ${hash(b.key)} issue=${Number(b.issue ?? 0)} pr=${Number(b.pr ?? 0)}`, "stall");
-    }
-  }
-
-  if (mode === "autopilot") {
-    const mqByPr = new Map([...(panel?.mergeQueue?.prs ?? []), ...(panel?.mergeQueue?.holds ?? [])].map((e) => [e.pr, e]));
-    for (const r of panel?.toApprove ?? []) {
-      const pr = snap?.prs?.find((x) => x.number === r.pr);
-      if (!pr || !Number.isSafeInteger(r.pr) || !FULL_SHA.test(pr.headRefOid ?? "") || !pr.headRefOid.startsWith(r.head || "!")) continue;
-      if (pr.isDraft || labelNames(pr).some((l) => ["Manual", "Working", "Blocked"].includes(l))) continue;
-      const rows = (panel?.runs ?? []).filter((x) => x.ref?.pr === r.pr);
-      if ((panel?.queued ?? []).some((x) => x.pr === r.pr) || rows.some((x) => activeStates.has(x.state))) continue;
-      const latest = rows.filter((x) => x.role === "verifier").sort((a, b) => Date.parse(b.times?.admitted ?? 0) - Date.parse(a.times?.admitted ?? 0))[0];
-      const issue = latest?.ref?.issue ?? mqByPr.get(r.pr)?.issue ?? null;
-      if (!eligible({ issue, pr: r.pr })) continue;
-      add(`review:${r.pr}${pr.headRefOid}:${latest?.run ?? ""}`, `review PR #${r.pr} ${pr.headRefOid}`, "review", { pr: r.pr, head: pr.headRefOid });
-    }
-  }
-
-  for (const i of snap?.issues ?? []) {
-    if (eligible({ issue: i.number }) && Number.isSafeInteger(i.number)) {
-      const names = labelNames(i);
-      if (names.includes("Blocked") && !names.includes("Manual")) {
-        add(`blocked:${i.number}`, `blocked #${i.number}`, "blocked", { issue: i.number });
-      }
-    }
-  }
-
+  const { idleSince, event: iEvent } = idleEvent(panel, snap, prior, now, { held, available, exhausted, mode });
+  const out = [
+    ...(qEvent ? [qEvent] : []),
+    ...(iEvent ? [iEvent] : []),
+    ...permissionEvents(panel, eligible, now),
+    ...decisionEvents(panel, eligible),
+    ...stallEvents(panel, eligible),
+    ...reviewEvents(panel, snap, eligible, mode),
+    ...blockedEvents(snap, eligible),
+  ];
   return { quota, out, idleSince };
 }
 

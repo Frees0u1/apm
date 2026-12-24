@@ -1,0 +1,509 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import {
+  classifyForYou,
+  FOR_YOU_CATEGORIES,
+  IN_FLIGHT_STAGES,
+  queueCompare,
+  type ForYouPrInput,
+} from "../shared/for-you.mjs";
+import {
+  forYouSchema,
+  mergePanelRows,
+  queueOrder,
+  queueCompare as panelQueueCompare,
+  type Ask,
+  type Decision,
+  type MergeEntry,
+} from "../shared/panel.ts";
+import { placePrReview } from "../shared/review-placement.mjs";
+
+const H1 = "1111111111111111111111111111111111111111";
+const H2 = "2222222222222222222222222222222222222222";
+const OLD = "0000000000000000000000000000000000000000";
+
+function makeDecision(overrides: Partial<Decision> & { id: string; kind: string }): Decision {
+  return {
+    title: null,
+    question: `Question for ${overrides.id}`,
+    facts: null,
+    options: [
+      { id: "A", label: "Continue", effect: "continues" },
+      { id: "B", label: "Hold", effect: "holds" },
+    ],
+    ref: null,
+    run: null,
+    at: "2026-12-24T00:00:00.000Z",
+    maintainerOnly: true,
+    recommendation: null,
+    ...overrides,
+  };
+}
+
+function makeAsk(overrides: Partial<Ask> & { run: string; request: string }): Ask {
+  return {
+    role: "implementer",
+    provider: "claude",
+    model: "opus",
+    ref: null,
+    agentId: null,
+    subject: "npm test",
+    rule: null,
+    pattern: null,
+    at: "2026-12-24T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
+function makeMergeEntry(overrides: Partial<MergeEntry> & { pr: number; stage: MergeEntry["stage"] }): MergeEntry {
+  return {
+    head: H1,
+    approvedHead: H1,
+    why: overrides.stage,
+    needsYou: false,
+    ...overrides,
+  };
+}
+
+test("AC-1: shared/for-you.mjs has zero Node imports and handles empty input", () => {
+  const src = readFileSync(new URL("../shared/for-you.mjs", import.meta.url), "utf8");
+  assert.doesNotMatch(src, /from\s+["']node:/);
+  assert.doesNotMatch(src, /require\s*\(/);
+
+  const empty = classifyForYou({});
+  assert.deepEqual(empty, {
+    needsYou: {
+      items: [],
+      counts: { question: 0, approval: 0, run: 0, pr: 0 },
+      total: 0,
+    },
+    inFlight: [],
+  });
+  assert.deepEqual(forYouSchema.parse(empty), empty);
+});
+
+test("AC-2 & AC-3: Needs you categories, order (question, approval, run, pr), newest-first sorting, keys, counts, total, and Zod validation", () => {
+  const decisions: Decision[] = [
+    makeDecision({ id: "d-ask-old", kind: "ask", at: "2026-12-24T01:00:00.000Z", ref: { issue: 10, pr: 110 } }),
+    makeDecision({ id: "d-stalled", kind: "stalled", at: "2026-12-24T01:01:00.000Z" }),
+    makeDecision({ id: "d-quota", kind: "quota", at: "2026-12-24T01:02:00.000Z" }),
+    makeDecision({ id: "d-quota-handoff", kind: "quota-handoff", at: "2026-12-24T01:03:00.000Z" }),
+    makeDecision({ id: "d-impl-handoff", kind: "implementer-handoff", at: "2026-12-24T01:04:00.000Z" }),
+    makeDecision({ id: "d-host-fault", kind: "host-fault", at: "2026-12-24T01:05:00.000Z" }),
+    makeDecision({ id: "d-rule-gap", kind: "rule-gap", at: "2026-12-24T01:06:00.000Z" }),
+    makeDecision({ id: "d-unknown", kind: "some-future-kind", at: "2026-12-24T01:07:00.000Z" }),
+  ];
+
+  const permissions: Ask[] = [
+    makeAsk({ run: "r1", request: "q1", kind: "question", at: "2026-12-24T01:10:00.000Z" }),
+    makeAsk({
+      run: "r2",
+      request: "q2",
+      at: "2026-12-24T01:05:00.000Z",
+      question: { questions: [{ question: "Which option?", options: [], multiSelect: false, allowFreeText: true }] },
+    }),
+    makeAsk({ run: "r3", request: "p1", kind: "permission", at: "2026-12-24T01:01:00.000Z" }),
+    makeAsk({ run: "r4", request: "p2", held: "intake-file", at: "2026-12-24T01:09:00.000Z" }),
+  ];
+
+  const prs: ForYouPrInput[] = [
+    {
+      pr: 201,
+      title: "Ready PR",
+      headSha: H1,
+      states: ["PendingReview"],
+      checks: "pass",
+      verdict: "pass",
+      issues: [101],
+      updatedAt: "2026-12-24T00:10:00.000Z",
+    },
+    {
+      pr: 202,
+      title: "Held PR needing maintainer",
+      headSha: H1,
+      states: ["PendingReview"],
+      checks: "pass",
+      verdict: "pass",
+      approved: true,
+      issues: [102],
+      updatedAt: "2026-12-24T00:11:00.000Z",
+    },
+    {
+      pr: 203,
+      title: "Outside APM PR with red CI and needsYou hold",
+      headSha: H1,
+      states: ["PendingReview"],
+      checks: "fail",
+      verdict: "pass",
+      issues: [],
+      updatedAt: "2026-12-24T00:12:00.000Z",
+    },
+    {
+      pr: 204,
+      title: "Managed PR with active rework and needsYou hold -> In flight (CLI rule)",
+      headSha: H1,
+      states: ["PendingReview"],
+      checks: "fail",
+      verdict: "pass",
+      issues: [104],
+      updatedAt: "2026-12-24T00:13:00.000Z",
+    },
+  ];
+
+  const mergeQueue = {
+    paused: null,
+    prs: [],
+    holds: [
+      makeMergeEntry({ pr: 202, stage: "refused", why: "branch protection", needsYou: true }),
+      makeMergeEntry({ pr: 203, stage: "refused", why: "outside APM checks failed", needsYou: true, outside: true }),
+      makeMergeEntry({ pr: 204, stage: "refused", why: "CI failed", needsYou: true, outside: false }),
+      makeMergeEntry({ pr: 299, title: "Orphan hold PR", stage: "refused", why: "manual release needed", needsYou: true }),
+    ],
+  };
+
+  const result = classifyForYou({
+    prs,
+    decisions,
+    permissions,
+    mergeQueue,
+    runs: [{ role: "implementer", state: "running", ref: { pr: 204, issue: 104 } }],
+  });
+
+  // Validate full output with Zod schema (AC-2).
+  assert.doesNotThrow(() => forYouSchema.parse(result));
+
+  // Category counts and total.
+  assert.deepEqual(FOR_YOU_CATEGORIES, ["question", "approval", "run", "pr"]);
+  assert.deepEqual(result.needsYou.counts, {
+    question: 3, // d-ask-old, r1:q1, r2:q2
+    approval: 2, // r3:p1, r4:p2
+    run: 7, // 6 known run kinds + 1 unknown kind
+    pr: 4, // 201 (ready), 202 (needsYou hold), 203 (outside-APM hold), 299 (orphan hold)
+  });
+  assert.equal(result.needsYou.total, 16);
+  assert.equal(result.needsYou.items.length, 16);
+
+  // Category order: question, approval, run, pr.
+  const categories = result.needsYou.items.map((i) => i.category);
+  assert.deepEqual(categories, [
+    "question", "question", "question",
+    "approval", "approval",
+    "run", "run", "run", "run", "run", "run", "run",
+    "pr", "pr", "pr", "pr",
+  ]);
+
+  // Inside question, approval, run: newest first; stable unique keys.
+  assert.deepEqual(
+    result.needsYou.items.slice(0, 3).map((i) => i.key),
+    ["p:r1:q1", "p:r2:q2", "d:d-ask-old"],
+  );
+  assert.deepEqual(
+    result.needsYou.items.slice(3, 5).map((i) => i.key),
+    ["p:r4:p2", "p:r3:p1"],
+  );
+  assert.deepEqual(
+    result.needsYou.items.slice(5, 12).map((i) => i.key),
+    ["d:d-unknown", "d:d-rule-gap", "d:d-host-fault", "d:d-impl-handoff", "d:d-quota-handoff", "d:d-quota", "d:d-stalled"],
+  );
+  // PRs keep input order, followed by orphan needsYou hold.
+  assert.deepEqual(
+    result.needsYou.items.slice(12).map((i) => i.key),
+    ["pr:201", "pr:202", "pr:203", "pr:299"],
+  );
+
+  // Managed PR 204 with active rework moved to In flight per CLI rule (deliberate change from old inboxItems).
+  assert.deepEqual(result.inFlight.map((r) => r.pr), [204]);
+  assert.equal(result.inFlight[0].stage, "coding");
+});
+
+test("AC-3 edge: stale needsYou hold for an older commit is ignored", () => {
+  const result = classifyForYou({
+    prs: [
+      {
+        pr: 302,
+        title: "Newer head",
+        headSha: H2,
+        states: ["PendingReview"],
+        checks: "pending",
+        verdict: "none",
+      },
+    ],
+    mergeQueue: {
+      paused: null,
+      prs: [],
+      holds: [
+        makeMergeEntry({ pr: 302, head: OLD, stage: "refused", why: "stale hold", needsYou: true }),
+      ],
+    },
+  });
+  assert.equal(result.needsYou.counts.pr, 0);
+  assert.deepEqual(result.inFlight.map((r) => [r.pr, r.stage, r.merge]), [[302, "pending-ci", null]]);
+});
+
+test("AC-3 edge: a PR gives at most one item even when readyForReview and holding a needsYou entry", () => {
+  const result = classifyForYou({
+    prs: [
+      {
+        pr: 301,
+        title: "Stale approval PR",
+        headSha: H2,
+        states: ["PendingReview"],
+        checks: "pass",
+        verdict: "pass",
+      },
+    ],
+    mergeQueue: {
+      paused: null,
+      prs: [],
+      holds: [
+        makeMergeEntry({ pr: 301, head: H2, approvedHead: H1, stage: "stale-approval", why: "approved older commit", needsYou: true }),
+      ],
+    },
+  });
+  assert.equal(result.needsYou.counts.pr, 1);
+  assert.equal(result.needsYou.items[0].key, "pr:301");
+  assert.equal(result.needsYou.items[0].kind, "pr");
+  assert.equal(result.inFlight.length, 0);
+});
+
+test("AC-4: all 17 In flight stages ordered by distance to merge, FIFO next positions, and merge-queue facts on row", () => {
+  const prs: ForYouPrInput[] = [
+    // Deliberately scrambled order (reverse / mixed) to verify stage sorting.
+    { pr: 17, title: "Blocked PR", headSha: H1, blocked: true, states: ["Blocked"] },
+    { pr: 16, title: "Designing draft", headSha: H1, isDraft: true, states: ["Working"] },
+    { pr: 15, title: "Changes requested", headSha: H1, states: [], changesRequested: true, checks: "pass", verdict: "pass" },
+    { pr: 14, title: "Verify failed", headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "fail" },
+    { pr: 13, title: "CI failed", headSha: H1, states: ["PendingReview"], checks: "fail", verdict: "pass" },
+    { pr: 12, title: "Conflict", headSha: H1, states: ["PendingReview"], checks: "pass", conflicting: true, verdict: "pass" },
+    { pr: 11, title: "Coding", headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "pass", issues: [111] },
+    { pr: 10, title: "Reviewing", headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "pass" },
+    { pr: 9, title: "Queued fix", headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "pass" },
+    { pr: 8, title: "Pending CI", headSha: H1, states: ["PendingReview"], checks: "pending", verdict: "pass" },
+    { pr: 7, title: "Verifying", headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "none" },
+    { pr: 6, title: "Approved no queue", headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "pass", approved: true },
+    { pr: 5, title: "Held in queue", headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "pass", approved: true },
+    { pr: 4, title: "Backing off", headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "pass", approved: true },
+    { pr: 32, title: "Next third", headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "pass", approved: true },
+    { pr: 31, title: "Next second", headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "pass", approved: true },
+    { pr: 2, title: "Syncing", headSha: H1, states: ["PendingReview"], checks: "pending", verdict: "pass", approved: true },
+    { pr: 1, title: "Merging", headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "pass", approved: true },
+  ];
+
+  const mergeQueue = {
+    paused: "main is red",
+    prs: [
+      makeMergeEntry({ pr: 1, stage: "merging", why: "merging now", step: { n: 2, of: 3, doing: "squash merge" }, position: 1, enqueuedAt: "2026-12-24T00:01:00.000Z" }),
+      makeMergeEntry({ pr: 2, stage: "syncing", why: "syncing with main", step: { n: 1, of: 3, doing: "syncing" }, position: 2, enqueuedAt: "2026-12-24T00:02:00.000Z" }),
+      makeMergeEntry({ pr: 32, stage: "next", why: "waiting in queue", enqueuedAt: "2026-12-24T00:04:00.000Z" }),
+      makeMergeEntry({ pr: 31, stage: "next", why: "waiting in queue", enqueuedAt: "2026-12-24T00:03:00.000Z" }),
+      makeMergeEntry({
+        pr: 4,
+        stage: "backing-off",
+        why: "transient GitHub 502",
+        until: "2026-12-24T01:30:00.000Z",
+        attempts: 2,
+        enqueuedAt: "2026-12-24T00:05:00.000Z",
+      }),
+      makeMergeEntry({ pr: 5, stage: "held", why: "main is red", enqueuedAt: "2026-12-24T00:06:00.000Z" }),
+    ],
+    holds: [],
+  };
+
+  const result = classifyForYou({
+    prs,
+    mergeQueue,
+    runs: [
+      { role: "implementer", state: "running", ref: { pr: 11, issue: 111 } },
+      { role: "reviewer", state: "running", ref: { pr: 10 } },
+      { role: "verifier", state: "running", ref: { pr: 7 } },
+    ],
+    queued: [{ role: "implementer", phase: "ci-fix", pr: 9 }],
+  });
+
+  assert.doesNotThrow(() => forYouSchema.parse(result));
+  assert.equal(result.needsYou.total, 0);
+
+  // Every one of the 17 IN_FLIGHT_STAGES is present in exact order.
+  const stages = result.inFlight.map((r) => r.stage);
+  const uniqueStages = [...new Set(stages)];
+  assert.deepEqual(uniqueStages, [...IN_FLIGHT_STAGES]);
+
+  // Exact PR order including FIFO between the two `next` PRs (31 enqueued before 32).
+  assert.deepEqual(
+    result.inFlight.map((r) => r.pr),
+    [1, 2, 31, 32, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17],
+  );
+  // Sort positions are 0..17.
+  assert.deepEqual(
+    result.inFlight.map((r) => r.position),
+    result.inFlight.map((_, idx) => idx),
+  );
+
+  // Queue positions on `next` rows (1-based FIFO order: 1=merging, 2=syncing, 3=pr31, 4=pr32).
+  const next1 = result.inFlight.find((r) => r.pr === 31)!;
+  const next2 = result.inFlight.find((r) => r.pr === 32)!;
+  assert.equal(next1.merge?.position, 3);
+  assert.equal(next2.merge?.position, 4);
+
+  // Back-off and paused facts travel on the row.
+  const backoff = result.inFlight.find((r) => r.pr === 4)!;
+  assert.deepEqual(backoff.merge, {
+    why: "transient GitHub 502",
+    until: "2026-12-24T01:30:00.000Z",
+    step: null,
+    attempts: 2,
+    position: 5,
+    paused: "main is red",
+  });
+
+  const held = result.inFlight.find((r) => r.pr === 5)!;
+  assert.equal(held.merge?.why, "main is red");
+  assert.equal(held.merge?.paused, "main is red");
+
+  const merging = result.inFlight.find((r) => r.pr === 1)!;
+  assert.deepEqual(merging.merge?.step, { n: 2, of: 3, doing: "squash merge" });
+});
+
+test("AC-4 regression: sortInFlight stays transitive when a stage mixes queued and non-queued entries", () => {
+  const result = classifyForYou({
+    prs: [
+      { pr: 10, title: "Held in queue pos 2", headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "pass", approved: true },
+      { pr: 20, title: "Held outside queue", headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "pass", approved: true },
+      { pr: 5, title: "Held in queue pos 1", headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "pass", approved: true },
+    ],
+    mergeQueue: {
+      paused: null,
+      prs: [
+        makeMergeEntry({ pr: 10, stage: "held", position: 2, why: "paused" }),
+        makeMergeEntry({ pr: 5, stage: "held", position: 1, why: "paused" }),
+      ],
+      holds: [
+        makeMergeEntry({ pr: 20, stage: "waiting", why: "waiting for check", needsYou: false }),
+      ],
+    },
+  });
+
+  assert.deepEqual(result.inFlight.map((r) => [r.pr, r.stage, r.merge?.position]), [
+    [5, "held", 1],
+    [10, "held", 2],
+    [20, "held", null],
+  ]);
+  assert.deepEqual(result.inFlight.map((r) => r.position), [0, 1, 2]);
+});
+
+test("AC-5: PR moves from In flight -> Needs you -> In flight across lifecycle transitions", () => {
+  const basePr: ForYouPrInput = {
+    pr: 500,
+    title: "Lifecycle PR",
+    headSha: H1,
+    states: ["PendingReview"],
+    checks: "pass",
+    verdict: "pass",
+    issues: [499],
+  };
+
+  // 1. Active rework (binding turn) -> In flight (`coding`).
+  const step1 = classifyForYou({
+    prs: [basePr],
+    bindings: [{ issue: 499, turn: { kind: "revise" } }],
+  });
+  assert.equal(step1.needsYou.counts.pr, 0);
+  assert.deepEqual(step1.inFlight.map((r) => [r.pr, r.stage]), [[500, "coding"]]);
+
+  // 2. Rework ends, PR waits on review -> Needs you (`pr`).
+  const step2 = classifyForYou({ prs: [basePr] });
+  assert.equal(step2.needsYou.counts.pr, 1);
+  assert.equal(step2.needsYou.items[0].key, "pr:500");
+  assert.equal(step2.inFlight.length, 0);
+
+  // 3. A fix is queued -> back to In flight (`queued`).
+  const step3 = classifyForYou({
+    prs: [basePr],
+    queued: [{ role: "implementer", phase: "revise", pr: 500, issue: 499 }],
+  });
+  assert.equal(step3.needsYou.counts.pr, 0);
+  assert.deepEqual(step3.inFlight.map((r) => [r.pr, r.stage]), [[500, "queued"]]);
+});
+
+test("AC-5: mixed fixture invariant — every input PR is in exactly one group, while non-PR cards may still name an In flight PR", () => {
+  const prs: ForYouPrInput[] = [
+    { pr: 601, title: "To review", headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "pass" },
+    { pr: 602, title: "Design draft", headSha: H1, isDraft: true, states: ["PendingDesign"] },
+    { pr: 603, title: "Running implementer with ask card", headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "pass", issues: [6003] },
+    { pr: 604, title: "In merge queue", headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "pass", approved: true },
+    { pr: 605, title: "Held needsYou", headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "pass", approved: true },
+    { pr: 606, title: "Review gate active", headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "pass" },
+    { pr: 607, title: "No verdict tracked", headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "none" },
+  ];
+
+  const result = classifyForYou({
+    prs,
+    decisions: [
+      // Ask decision referencing PR 603 which is also In flight: allowed because this is a `question` card, not a `pr` row.
+      makeDecision({ id: "d-603", kind: "ask", ref: { issue: 6003, pr: 603 } }),
+    ],
+    mergeQueue: {
+      paused: null,
+      prs: [makeMergeEntry({ pr: 604, stage: "merging" })],
+      holds: [makeMergeEntry({ pr: 605, stage: "refused", why: "needs approval", needsYou: true })],
+    },
+    runs: [{ role: "implementer", state: "running", ref: { pr: 603, issue: 6003 } }],
+    reviews: [{ pr: 606, planned: 1, sent: false, slots: [{ status: "running" }] }],
+    noVerdict: [{ pr: 607 }],
+  });
+
+  assert.doesNotThrow(() => forYouSchema.parse(result));
+
+  const needsYouPrs = new Set(
+    result.needsYou.items
+      .filter((i): i is Extract<typeof i, { category: "pr" }> => i.category === "pr")
+      .map((i) => i.pr),
+  );
+  const inFlightPrs = new Set(result.inFlight.map((r) => r.pr));
+
+  for (const p of prs) {
+    const inNeeds = needsYouPrs.has(p.pr);
+    const inFlight = inFlightPrs.has(p.pr);
+    assert.notEqual(inNeeds, inFlight, `PR #${p.pr} must be in exactly one group (needsYou=${inNeeds}, inFlight=${inFlight})`);
+  }
+
+  // PR 603 is inFlight while its agent's question card is in Needs you (`question`).
+  assert.equal(inFlightPrs.has(603), true);
+  assert.equal(result.needsYou.items.some((i) => i.category === "question" && i.key === "d:d-603"), true);
+});
+
+test("AC-6: placePrReview results include structured code, and queueOrder/mergePanelRows share queueCompare", () => {
+  assert.equal(panelQueueCompare, queueCompare);
+
+  assert.equal(placePrReview({ pr: 1, headSha: H1, checks: "fail", verdict: "pass", states: ["PendingReview"] }).code, "ci-failed");
+  assert.equal(placePrReview({ pr: 2, headSha: H1, conflicting: true, checks: "pass", verdict: "pass", states: ["PendingReview"] }).code, "conflict");
+  assert.equal(
+    placePrReview({ pr: 3, headSha: H1, states: ["PendingReview"], engine: { queued: [{ role: "implementer", pr: 3 }] } }).code,
+    "fix-queued",
+  );
+  assert.equal(
+    placePrReview({ pr: 4, headSha: H1, states: ["PendingReview"], engine: { runs: [{ role: "implementer", state: "running", ref: { pr: 4 } }] } }).code,
+    "agent-revising",
+  );
+
+  const queue = {
+    prs: [
+      makeMergeEntry({ pr: 40, stage: "next", enqueuedAt: "2026-12-24T00:03:00.000Z" }),
+      makeMergeEntry({ pr: 10, stage: "merging", position: 1, enqueuedAt: "2026-12-24T00:01:00.000Z" }),
+      makeMergeEntry({ pr: 20, stage: "next", enqueuedAt: "2026-12-24T00:02:00.000Z" }),
+      makeMergeEntry({ pr: 50, stage: "refused", needsYou: true }),
+    ],
+    merged: [
+      { pr: 1, at: "2026-12-24T00:00:00.000Z" },
+      { pr: 2, at: "2026-12-24T00:05:00.000Z" },
+      { pr: 3, at: "2026-12-24T00:02:00.000Z" },
+    ],
+  };
+
+  assert.deepEqual(queueOrder(queue).map((e) => e.pr), [10, 20, 40]);
+  const panel = mergePanelRows(queue);
+  assert.equal(panel.head, 10);
+  assert.deepEqual(panel.queued.map((e) => e.pr), [40, 20, 10]);
+  assert.deepEqual(panel.merged.map((m) => m.pr), [2, 3]);
+});

@@ -1,7 +1,7 @@
 // The APM view (the Status page, docs/design.md section 9). The engine panel is in EnginePanel.tsx, the side panels in ApmSide.tsx
 // (the Runs panel and its task brief are in Agents › Lite, AgentsLite.tsx); its configuration page is in ApmSettings.tsx. Every read is a
 // subscription the server pushes (server/apm.ts); every write is an RPC that answers with what the CLI said.
-import { useRpc, useSubscription } from "@getpaseo/plugin/client";
+import { useRpc } from "@getpaseo/plugin/client";
 import { ScrollView, useToast, type ToastApi } from "@getpaseo/plugin/client/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
@@ -12,20 +12,21 @@ import {
   type EngineStatus, type Inbox, type QueuedJob, type RepoEngineSnapshot, type RunRow, type RuntimeEntry,
 } from "../shared/contracts";
 import { useAct, type Act } from "./act";
+import { useBoardSubscription } from "./board-subscription";
 import { SupervisorSays } from "./ApmFeeds";
 import { RecentActivity, Runtime } from "./ApmSide";
 import { EngineBanners } from "./EngineBanners";
 import { EnginePanel } from "./EnginePanel";
 import { Banner, msg, useUi } from "./kit";
 import { refreshApm, useUserRefresh } from "./refresh";
-import { space } from "./tokens";
+import { contentWidth, space } from "./tokens";
 
 /* ---------- Data ---------- */
 
 // The latest event of a subscription, with its connection state. A new repository starts empty.
-function useFeed<T>(sub: Parameters<typeof useSubscription>[0], repo: string) {
+function useFeed<T>(sub: Parameters<typeof useBoardSubscription>[0], repo: string) {
   const [data, setData] = useState<{ repo: string; value: T } | null>(null);
-  const state = useSubscription(sub, { repo }, (e) => setData({ repo, value: e as T }));
+  const state = useBoardSubscription(sub, { repo }, (e) => setData({ repo, value: e as T }));
   return { data: data?.repo === repo ? data.value : null, state };
 }
 // Agents › Lite reads the same two feeds as the Engine panel: the live runs (with the rows' paging fields) and the runtime holds.
@@ -101,7 +102,7 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
   return (
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: compact ? space[3] : space[6], paddingTop: space[2], paddingBottom: space[7] }}
       refreshControl={compact ? <RefreshControl refreshing={pull.refreshing} onRefresh={pull.start} tintColor={c.foregroundMuted} /> : undefined}>
-      <View style={{ width: "100%", maxWidth: 1120, alignSelf: "center", gap }}>
+      <View style={{ width: "100%", maxWidth: contentWidth.panel, alignSelf: "center", gap }}>
         {lost ? <Banner text={`Couldn't read the APM status: ${msg(status.state.status === "error" ? status.state.error : "")}`} /> : null}
         <EngineBanners data={status.data} a={a} repo={p.repo} onCreateSupervisor={() => startSupervisor({ repo: p.repo })} onBindClaim={() => bindClaim({ repo: p.repo })} />
         <View style={{ gap }}>{engine}{side}</View>

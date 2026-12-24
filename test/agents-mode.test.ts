@@ -69,7 +69,7 @@ test("agents mode: the component split keeps the line hooks in Full flow and the
   const tab = src("AgentsTab.tsx");
   const full = tab.slice(tab.indexOf("function FullFlow"));
   const shell = tab.slice(tab.indexOf("export function AgentsTab"), tab.indexOf("function FullFlow"));
-  for (const hook of ["useRpc(lineAt)", "useRpc(lineEvents)", "useSubscription(lineChanged", "frameScheduler("]) {
+  for (const hook of ["useRpc(lineAt)", "useRpc(lineEvents)", "useBoardSubscription(lineChanged", "frameScheduler("]) {
     assert.ok(full.includes(hook), `FullFlow holds ${hook}`);
     assert.ok(!shell.includes(hook), `the shell does not hold ${hook}`);
   }
@@ -77,6 +77,75 @@ test("agents mode: the component split keeps the line hooks in Full flow and the
   for (const line of ["lineAt", "lineEvents", "lineChanged", "frameScheduler"]) assert.ok(!lite.includes(line), `Lite does not use ${line}`);
   assert.ok(lite.includes("useRunsPaging"));
   assert.ok(!full.includes("useRunsPaging") && !full.includes("runsPage") && !full.includes("attentionPage"));
+});
+
+test("agents mode: Full flow and Lite draw one shared title row, outside Lite's centred column", () => {
+  const row = src("AgentsTitleRow.tsx");
+  // Heading, then the switch right beside it, then the mode's controls at the right end; the heading and the switch never shrink.
+  const heading = row.indexOf(">Agents</Text>");
+  const sw = row.indexOf("{modeSwitch}");
+  const rest = row.indexOf("{children}");
+  assert.ok(heading > 0 && heading < sw && sw < rest, "Agents, then the switch, then the controls");
+  assert.match(row, /accessibilityRole="header" numberOfLines=\{1\} style=\{\{ flexShrink: 0,/);
+  assert.match(row, /style=\{\{ flexShrink: 0, width: compact \? AGENTS_SWITCH_WIDTH\.compact : AGENTS_SWITCH_WIDTH\.wide \}\}/);
+  // One padding and one minimum height for both modes; no width cap, so the row is full width in both.
+  assert.match(row, /paddingHorizontal: compact \? space\[3\] : space\[4\], paddingVertical: space\[1\], minHeight: compact \? AGENTS_TITLE_ROW_HEIGHT\.compact : AGENTS_TITLE_ROW_HEIGHT\.wide/);
+  assert.ok(!row.includes("maxWidth"));
+  const line = src("AgentsLine.tsx");
+  assert.match(line, /<AgentsTitleRow modeSwitch=\{p\.modeSwitch\}>/);
+  assert.ok(!line.includes(">Agents</Text>"), "Full flow has no title of its own");
+  const lite = src("AgentsLite.tsx");
+  assert.ok(!lite.includes(">Agents</Text>"), "Lite has no title of its own");
+  // In Lite the row sits above the scroll view, so the centred Runs column does not move it.
+  const at = lite.indexOf("<AgentsTitleRow modeSwitch={p.modeSwitch} />");
+  assert.ok(at > 0 && at < lite.indexOf("<ScrollView"), "the Lite title row is above the ScrollView");
+  // The switch is made once, in the shell, and the Full screen button stays in Line (the feature map reads both there).
+  assert.match(src("AgentsTab.tsx"), /const modeSwitch = <Segmented /);
+  assert.match(line.slice(line.indexOf("function Line(")), /label=\{p\.full \? "Exit full screen" : "Full screen"\}/);
+});
+
+test("agents mode: on a narrow phone the right-end controls wrap below instead of overlapping, and Lite never wraps", () => {
+  const row = src("AgentsTitleRow.tsx");
+  // The first line starts at the top padding and the heading and switch group fills the row's inner height, so the first
+  // line has one height and one place with one line (Lite) or two (Full flow wrapped): the heading does not move.
+  assert.match(row, /flexDirection: "row", flexWrap: "wrap", alignItems: "center", alignContent: "flex-start"/);
+  assert.match(row, /const AGENTS_TITLE_LINE_HEIGHT = \{ compact: AGENTS_TITLE_ROW_HEIGHT\.compact - 2 \* space\[1\], wide: AGENTS_TITLE_ROW_HEIGHT\.wide - 2 \* space\[1\] \}/);
+  assert.match(row, /paddingVertical: space\[1\]/, "the line height subtracts the row's vertical padding");
+  const group = row.indexOf("minHeight: compact ? AGENTS_TITLE_LINE_HEIGHT.compact : AGENTS_TITLE_LINE_HEIGHT.wide }}>");
+  assert.ok(group > 0 && group < row.indexOf(">Agents</Text>") && row.indexOf("{modeSwitch}") < row.indexOf("{children}"), "the heading and the switch are in the full-height group");
+  assert.ok(row.indexOf("</View>", row.indexOf("{modeSwitch}</View>") + 1) < row.indexOf("{children"), "the group closes before the controls");
+  // The controls take at least their fixed parts on the first line: the tag frame (about 50), the gap (8) and the 40 px touch button.
+  const min = Number(row.match(/const CONTROLS_MIN = (\d+);/)?.[1]);
+  assert.ok(min >= 50 + 8 + 40, `CONTROLS_MIN ${min} holds the tag frame, the gap and the button`);
+  assert.match(row, /flexGrow: 1, flexShrink: 1, flexBasis: CONTROLS_MIN, minWidth: 0/);
+  // Lite passes no controls, so it renders no right-end box that could wrap.
+  assert.match(row, /\{children \? <View /);
+  // The tag shrinks its label rather than pushing past the button.
+  const tag = src("AgentsLine.tsx").slice(src("AgentsLine.tsx").indexOf("function ModeTag("));
+  assert.match(tag, /<Text numberOfLines=\{1\} style=\{\{ flexShrink: 1,/);
+  assert.match(tag, /flexShrink: 1, minWidth: 0, flexDirection: "row"/);
+});
+
+test("agents mode: the Full flow body keeps the title row's edge, 16 px wide and 12 px on a phone", () => {
+  const line = src("AgentsLine.tsx");
+  assert.match(line, /p\.error \? <View style=\{\{ paddingHorizontal: compact \? space\[3\] : space\[4\],/, "the error banner");
+  assert.match(line, /style=\{\{ marginHorizontal: compact \? space\[3\] : space\[4\], marginBottom: space\[2\]/, "the booth");
+  assert.match(line, /backgroundColor: F\.panel, paddingHorizontal: compact \? space\[3\] : space\[4\], paddingTop: space\[2\]/, "the replay console");
+});
+
+test("agents mode: the switch keeps one single-line height", () => {
+  const kit = src("kit.tsx");
+  const seg = kit.slice(kit.indexOf("export function Segmented"), kit.indexOf("export function Segmented") + 2000);
+  assert.match(seg, /minHeight: 28/);
+  assert.match(seg, /<Text numberOfLines=\{1\} style=\{\{ fontSize: type\.body\.fontSize, lineHeight: type\.body\.lineHeight,/);
+});
+
+test("agents mode: the title row is taller than its tallest control in either mode", () => {
+  // The tallest control is the 40 px touch IconButton (kit.tsx), plus 4 px padding above and below.
+  assert.match(src("kit.tsx"), /const size = touch \? 40 : 32;/);
+  const m = src("AgentsTitleRow.tsx").match(/AGENTS_TITLE_ROW_HEIGHT = \{ compact: (\d+), wide: (\d+) \}/);
+  assert.ok(m, "the row heights are declared");
+  for (const h of [Number(m[1]), Number(m[2])]) assert.ok(h >= 40 + 2 * 4, `${h} fits the 40 px button and the padding`);
 });
 
 test("agents mode: the APM tab has no Runs panel and no run brief", () => {

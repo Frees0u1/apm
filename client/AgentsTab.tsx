@@ -5,13 +5,14 @@
 // changed), so the line moves as runs start, end, hand on and merge. In replay the console sets a time `at`; the line is
 // the frame read for it. The frame scheduler runs one read at a time and the line shows the newest frame that loaded (10.5).
 // The view mounts only while its tab is shown, so nothing is read or subscribed otherwise.
-import { useRpc, useSubscription } from "@getpaseo/plugin/client";
+import { useRpc } from "@getpaseo/plugin/client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { lineAt, lineChanged, lineEvents } from "../shared/contracts";
 import { sameName } from "../shared/helpers.mjs";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useAct } from "./act";
+import { useBoardSubscription } from "./board-subscription";
 import { useMe, useRepoEngineSnapshot } from "./Apm";
 import { AgentsLite } from "./AgentsLite";
 import { AgentsLine, type RangeChoice, type ReplayProps } from "./AgentsLine";
@@ -104,7 +105,7 @@ function FullFlow({ repo, openAgent, full, onFull, modeSwitch }: { repo: string;
     return () => { r.stop(); refresher.current = null; };
   }, [qc, repo, refresh]);
   const onChange = useCallback(() => refresher.current?.push(), []);
-  const feed = useSubscription(lineChanged as never, { repo }, onChange);
+  const feed = useBoardSubscription(lineChanged as never, { repo }, onChange, { notifyOnly: true });
   useEffect(() => {
     if (feed.status === "live") refresher.current?.live();
   }, [feed.status]);
