@@ -288,6 +288,16 @@ test("#1809 review: a stored filing whose fresh decision is a broker error still
   assert.equal(readRun(filesState(s.dir), "run-1").permissions[q.id], "pending");
 });
 
+test("#1809 review: a filing the broker could not judge at arrival either still refuses deny (by its command text)", async (t) => {
+  const s = setup(t);
+  // The stored ask has no `held` (the broker failed at arrival too); the fresh decision fails again.
+  const q = { id: "p-file-err2", name: "Bash", get input() { if (this.reads++ === 0) throw new Error("boom"); return FILE.input; }, reads: 0 };
+  s.seedRun([q], { ask: { rule: "broker-error: boom" } });
+  await assert.rejects(s.call({ request: q.id, answer: "deny", reason: "no" }), /intake-file/);
+  assert.equal(s.responses.length, 0);
+  assert.equal(answers(s.dir).length, 0);
+});
+
 test("ask: records a note on a run request, keeps it pending, sends nothing and logs permission.note", async (t) => {
   const s = setup(t);
   s.seedRun();
