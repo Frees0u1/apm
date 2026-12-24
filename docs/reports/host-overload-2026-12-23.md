@@ -1,16 +1,21 @@
 # Incident report: host overload of 2026-12-23
 
-This report tells what happened when the host of an APM engine was overloaded on 2026-12-23, why it happened, and what changed. For the practices that come from it, see [best-practices.md, section 6](../best-practices.md#6-the-host-of-the-engine).
+This report tells what happened when too much work overloaded the host of an APM engine on 2026-12-23, why it happened, and what changed. For the practices that come from it, see [best-practices.md, section 6](../best-practices.md#6-the-host-of-the-engine).
 
 All times are UTC. The host is one desktop computer with 12 cores and macOS. It ran the APM engine inside the Paseo daemon, with up to 5 runs for each role (`dispatch.capacity`), and about 20 worktrees that Paseo observed.
 
 ## Summary
 
-For about 4 hours, the host was overloaded. The macOS file event service (`fseventsd`) grew to 15.9 GB of memory and used a full core. Then the login session restarted, and the engine stopped. The engine did not start again by itself, and nothing told the maintainer.
+For about 4 hours, the load on the host was too high. The macOS file event service (`fseventsd`) grew to 15.9 GB of memory and used a full core. Then the login session restarted, and the engine stopped. The engine did not start again by itself, and nothing told the maintainer.
 
-The main cause was the test suite. Each full `npm test` wrote its temporary files inside the worktree, and each worktree was observed for file changes. One run made about 345,000 file events. The engine started new runs with no regard for the load of the host.
+The main cause was the test suite. Each full `npm test` wrote its temporary files inside the worktree, and Paseo observed each worktree for file changes. One run made about 345,000 file events. The engine started new runs with no regard for the load of the host.
 
-Recovery found more problems: the engine could not connect to an upgraded Paseo daemon, the first host load guard did not recover, each `gh` and `git` call of an agent started Node processes, and one fix committed a link that replaced the installed dependencies of other checkouts.
+The recovery found more problems:
+
+- The engine could not connect to an upgraded Paseo daemon.
+- The first host load guard did not recover.
+- Each `gh` and `git` call of an agent started Node processes.
+- One fix committed a link that replaced the installed dependencies of other checkouts.
 
 ## What the maintainer saw
 
@@ -28,7 +33,7 @@ Recovery found more problems: the engine could not connect to an upgraded Paseo 
 | 12-23, 10:00 to 14:00 | Engine status calls time out many times each hour. The engine keeps starting new runs. |
 | 12-23, 14:20:50 | The login session restarts. The last engine tick is at 14:20:51. |
 | 12-23, 14:21:50 | The daemon logs that the APM plugin is not available. The daemon stays in the old session with no name resolution. |
-| 12-23, 14:51 and 15:10 | The daemon is restarted twice. The engine still does not tick: the plugin must be loaded again by hand. |
+| 12-23, 14:51 and 15:10 | The daemon restarts two times. The engine still does not tick: somebody must load the plugin again by hand. |
 | 12-23, before 15:24 | The maintainer stops all APM work and starts the investigation. |
 | 12-23, 15:40 | First host load guard merged (#1749). |
 | 12-23, 16:40 | CI runs the tests in four shards (#1747), so each fix gets its result sooner. |
@@ -39,7 +44,7 @@ Recovery found more problems: the engine could not connect to an upgraded Paseo 
 | 12-23, before 22:53 | The host load guard holds new work for more than one hour on a host that is one third busy (#1765). |
 | 12-24, 00:00 | The guard judges the CPU by its busy share (#1765). |
 | 12-24, 00:03 | The `gh` and `git` wrappers read the token from a short-lived file (#1763). |
-| 12-24, 00:34 | The tracked `node_modules` link is removed (#1773). |
+| 12-24, 00:34 | A PR removes the tracked `node_modules` link (#1773). |
 
 ## Causes
 
@@ -61,11 +66,17 @@ When the login session restarted, the APM plugin stopped inside the Paseo daemon
 
 ### 4. The engine could not connect to an upgraded daemon
 
-The Paseo daemon came back on a newer version. That version has an owner socket (a local socket that only the user of the daemon can open) and no longer writes the credential file that the engine read. The daemon had a password, so it refused the engine's network connection: `Password required`.
+The Paseo daemon came back on a newer version. That version has an owner socket: a local socket that only the user of the daemon can open. That version does not write the credential file that the engine read. The daemon had a password, so it refused the engine's network connection: `Password required`.
 
 ### 5. The first host load guard did not recover
 
-The first guard (#1749) used the 5 minute load average. The load average counts processes that wait to run. One `npm test` starts many short processes, so one agent that ran the tests kept the load average above the limit. In one hour the guard extended its pause 11 times. The host had 3 runs, an empty queue, a load average of 18.2 on 12 cores (limit 18.0) and a CPU that was about one third busy. The guard never lifted, and it told nobody.
+The first guard (#1749) used the 5 minute load average. The load average counts processes that wait to run. One `npm test` starts many short processes, so one agent that ran the tests kept the load average above the limit. In one hour the guard extended its pause 11 times. In that hour, the host had these values:
+
+- 3 runs and an empty queue.
+- A load average of 18.2 on 12 cores (limit 18.0).
+- A CPU that was about one third busy.
+
+The guard never lifted, and it told nobody.
 
 ### 6. Each `gh` and `git` call started Node processes
 
@@ -80,12 +91,12 @@ A worktree often has `node_modules` as a link to the dependencies of the main ch
 | Issue | PR | What changed |
 |---|---|---|
 | #1753 | #1754 | Tests write their temporary files in the system temporary folder, outside the worktree. |
-| #1749 | #1750, #1756 | The engine holds new work while the host is overloaded, with one pause for a long overload. |
+| #1749 | #1750, #1756 | The engine holds new work while the load on the host is too high. A long overload gives one pause. |
 | #1765 | #1768 | The guard judges the CPU by its busy share over 5 minutes (default limit 85%). The load average is only a coarse second limit (default 4 for each core). A pause that holds 30 minutes on a host that is still over a limit tells the maintainer. |
 | #1751 | #1752, #1759 | The report job loads the plugin again when the engine has not ticked for 10 minutes. Doctor names a process with no name resolution. |
 | #1757 | #1758 | The engine and the board connect through the owner socket when it exists. |
-| #1763 | #1764, #1769 | The token command loads less code. The wrappers keep the token of each checkout in a file for up to 10 minutes, so a `gh` call starts one Node process (the privacy check) and a remote `git` call starts none. |
-| #1773 | #1775 | The link is removed. `.gitignore` ignores a link of that name too. A test fails when `node_modules` is tracked. |
+| #1763 | #1764, #1769 | The token command loads less code. The wrappers keep the token of each checkout in a file for up to 10 minutes. A `gh` call then starts one Node process (the privacy check). A remote `git` call starts none. |
+| #1773 | #1775 | The PR removes the link. `.gitignore` ignores a link of that name too. A test fails when git tracks `node_modules`. |
 | #1747 | #1755 | CI runs the tests in four shards. Not a cause of the incident: it made each fix faster to check. |
 
 **Results.** After #1754, one test run made no file events under the observed worktrees, and `fseventsd` used about 16 MB. After #1768, a host with a load average of 15 and a CPU that was 23% busy was not paused. After #1769, a `gh api` call through the wrapper took 1.05 seconds the first time and 0.48 seconds after that.
@@ -98,8 +109,8 @@ A worktree often has `node_modules` as a link to the dependencies of the main ch
 
 ## What went wrong in the response
 
-- **A fix merged before its review fixes.** #1750 merged before the review findings were applied. The follow-up #1756 applied them.
+- **A fix merged before its review fixes.** #1750 merged before the author applied the review findings. The follow-up #1756 applied them.
 - **A wrong first measurement.** The first estimate said the token command spent 1.4 seconds on a module load. A measurement under the same load showed 0.2 seconds. Only a second fix (#1769) gave a large saving. Measure before and after under the same load.
 - **A hot update hid its own check.** The update stops the ticks on purpose. A plugin check in that time saw a stale engine and recorded it. #1752 drops that record, and the second look comes at least 2 minutes after the first.
 - **The tracked link (#1773).** An agent reported it from its own worktree, where the type check failed. Two finished worktrees kept the link as their only change, and cleanup kept them. The preflight warning showed them.
-- **The first guard measured the wrong thing.** It was written during the incident, with the load average as the only CPU reading. In normal work it did not lift. A guard needs a test with a realistic reading before it is turned on.
+- **The first guard measured the wrong thing.** The author wrote it during the incident, with the load average as the only CPU reading. In normal work it did not lift. Before you turn on a guard, test it with a realistic reading.
