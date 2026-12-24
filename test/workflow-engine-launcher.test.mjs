@@ -214,25 +214,49 @@ test("the prompt hashes ignore task content and differ between the arms (AC-2)",
   assert.equal(preflight.layout, base.layout, "the layout hash leaves the preflight out");
 });
 
-test("skillPreflight off keeps the prompt hashes and experimentVersion at their pre-switch values", () => {
+test("skillPreflight off keeps the prompt hashes and experimentVersion at their pinned values", () => {
   // Literals taken from main before the switch existed (the experiment's freeze rule). They moved once when the report
-  // schema in the prompt gained option pros/cons and recommendWhy, and once more when a verifier's needs-user began to require head; the switch itself still changes nothing.
-  const PINNED = { template: "1e1a2617b92443cb", layout: "1e1a2617b92443cb", preflightTemplate: "92b3e78cbf9373fd", preflight: "7d0cffa9d3f6cd77" };
-  const cfg = { ...config, selfReview: { enabled: true } };
+  // schema in the prompt gained option pros/cons and recommendWhy, once more when a verifier's needs-user began to require
+  // head, and once more when the preflight gained the ponytail-review and remerge-diff lines; the switch itself still changes nothing.
+  const PINNED = { template: "1e1a2617b92443cb", layout: "1e1a2617b92443cb", preflightTemplate: "154ecea38754dca5", preflight: "0b56ff8213fe0fbf" };
+  const cfg = { ...config, skillPreflight: false, selfReview: { enabled: true } };
   const got = {
     template: promptHashes(cfg).template, layout: promptHashes(cfg).layout,
     preflightTemplate: promptHashes(cfg, { handoverPreflight: true }).template,
     preflight: experimentVersion({ ...promptHashes(cfg), selfReview: true }).preflight,
   };
   assert.deepEqual(got, PINNED);
-  assert.deepEqual(promptHashes({ ...cfg, skillPreflight: false }), promptHashes(cfg));
   assert.deepEqual(experimentVersion({ ...promptHashes(cfg), skillPreflight: false, selfReview: true }), experimentVersion({ ...promptHashes(cfg), selfReview: true }));
 });
 
-test("skillPreflight is a boolean that defaults to false", () => {
+test("the preflight checks the ponytail-review run and the remerge-diff result only with selfReview on (#1799)", () => {
+  const ponytail = /`ponytail-review` ran on the range of the latest Self-review entry.*names the tool, the range and the head.*run it in this turn/;
+  const remerge = /Self-review range holds a merge commit.*`git show --remerge-diff <merge commit>` result.*`workflow\/spec\/merge\.md`, section 2/;
+  for (const findings of [false, true]) {
+    const on = PREFLIGHT_LINES(findings, { selfReview: true }).join("\n");
+    assert.match(on, ponytail);
+    assert.match(on, remerge);
+    const off = PREFLIGHT_LINES(findings, { selfReview: false }).join("\n");
+    assert.doesNotMatch(off, /ponytail-review|remerge-diff/);
+  }
+  // The lines are in the hashed text, so the preflight hash moves with selfReview.
+  assert.notEqual(experimentVersion({ selfReview: true }).preflight, experimentVersion({ selfReview: false }).preflight);
+  const job = { role: "implementer", issue: 12, pr: 30, provider: "claude", phase: "implement", handoverPreflight: true };
+  assert.match(rolePrompt(job, "abcabcabcabc", { ...config, selfReview: { enabled: true } }), /ponytail-review/);
+  assert.doesNotMatch(rolePrompt(job, "abcabcabcabc", { ...config, selfReview: { enabled: false } }), /ponytail-review|remerge-diff/);
+});
+
+test("skillPreflight is a boolean that defaults to true and follows handoverPreflight", () => {
   const withKey = (line) => parseConfig(template.replace("[octocat]", "[alice]") + `\n${line}\n`);
-  assert.equal(base.skillPreflight, false);
+  assert.equal(base.skillPreflight, true);
+  assert.equal(base.handoverPreflight, true);
+  // handoverPreflight: false alone is valid and turns the default skill check off.
+  const preflightOff = withKey("handoverPreflight: false");
+  assert.deepEqual(preflightOff.errors, []);
+  assert.equal(preflightOff.config.skillPreflight, false);
   assert.match(withKey("handoverPreflight: false\nskillPreflight: true").errors.join("\n"), /skillPreflight: has no effect without handoverPreflight/);
+  assert.deepEqual(withKey("handoverPreflight: false\nskillPreflight: false").errors, []);
+  assert.equal(withKey("skillPreflight: false").config.skillPreflight, false);
   assert.equal(withKey("handoverPreflight: true\nskillPreflight: true").config.skillPreflight, true);
   assert.match(withKey("skillPreflight: maybe").errors.join("\n"), /skillPreflight: use true or false/);
   // When selfReview is disabled and skillPreflight is enabled, the skills preflight line refers to handover details, not Self-review.
@@ -245,18 +269,19 @@ test("skillPreflight is a boolean that defaults to false", () => {
 
 test("skillPreflight on adds the skill pre-check to the preflight arm only and moves the hashes", () => {
   const on = { ...config, skillPreflight: true };
+  const off = { ...config, skillPreflight: false };
   const job = { role: "implementer", issue: 12, pr: 30, provider: "claude", phase: "implement" };
   const check = "apm-flow skills check <pr>";
   assert.ok(rolePrompt({ ...job, handoverPreflight: true }, "abcabcabcabc", on).includes(check));
-  assert.ok(!rolePrompt({ ...job, handoverPreflight: true }, "abcabcabcabc", config).includes(check));
+  assert.ok(!rolePrompt({ ...job, handoverPreflight: true }, "abcabcabcabc", off).includes(check));
   assert.ok(!rolePrompt({ ...job, handoverPreflight: false }, "abcabcabcabc", on).includes(check), "control arm");
   assert.ok(!rolePrompt({ ...job, phase: "revise", handoverPreflight: true }, "abcabcabcabc", on).includes(check), "no preflight on a plain revise");
   const findings = { ...job, phase: "review-fix", handoverPreflight: true };
   assert.ok(rolePrompt(findings, "abcabcabcabc", on).includes(check), "reviewer-findings turn");
-  assert.notEqual(promptHashes(on, { handoverPreflight: true }).template, promptHashes(config, { handoverPreflight: true }).template);
-  assert.equal(promptHashes(on, { handoverPreflight: false }).template, promptHashes(config).template, "control template");
-  assert.equal(promptHashes(on).layout, promptHashes(config).layout);
-  const hashes = promptHashes(config);
+  assert.notEqual(promptHashes(on, { handoverPreflight: true }).template, promptHashes(off, { handoverPreflight: true }).template);
+  assert.equal(promptHashes(on, { handoverPreflight: false }).template, promptHashes(off).template, "control template");
+  assert.equal(promptHashes(on).layout, promptHashes(off).layout);
+  const hashes = promptHashes(off);
   assert.notEqual(experimentVersion({ ...hashes, skillPreflight: true }).preflight, experimentVersion(hashes).preflight);
 });
 
