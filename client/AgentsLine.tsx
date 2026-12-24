@@ -18,7 +18,7 @@ import { TaskBrief } from "./TaskBrief";
 import { useRequests } from "./Requests";
 import type { ShipItem, Supervisor } from "../shared/agents-line";
 import {
-  approvalMark, type ApprovalMark as ApprovalMarkData, bandTop, bobPhase, BOOTH_ROBOT_H, ROBOT, robotBox, CARD_H, chipBox, chipDy, chipText, STAMP_CHIP_DY, type Rect, HOLD_H, laneTops, markBlock, pileTop, PILE_BACK, SKIP_H, STAMP_GAP, STAMP_PR, TEXT_H, drawnCrew, escapeLeavesFull, eventAt, FACTORY, handBacks, handBackTone, hasIdleHead, holdsForYou, idleLabel, idleText, lanes, liveLanes, lineGeometry, logRows, mergeRuns, nearestEvent, parseIssueInput, queueCounts, reworkLoop, shipAnimates, shipBackwardAfter, skipAt, stampAt, stampStyle, stampTop, STATION_LABEL, STATIONS, taskLifeDraft, trackStops, trackTicks, visitsNow, wrapsOnShip,
+  approvalMark, type ApprovalMark as ApprovalMarkData, bandTop, bobPhase, BOOTH_ROBOT_H, ROBOT, robotBox, CARD_H, chipBox, chipDy, chipText, STAMP_CHIP_DY, type Rect, HOLD_H, handBackLoop, LABEL_W, laneBoxes, laneDraw, laneTops, type Loop, pileTop, PILE_BACK, SKIP_H, STAMP_GAP, STAMP_PR, TEXT_H, drawnCrew, escapeLeavesFull, eventAt, FACTORY, handBacks, handBackTone, hasIdleHead, holdsForYou, idleLabel, idleText, lanes, liveLanes, lineGeometry, logRows, nearestEvent, parseIssueInput, queueCounts, reworkLoop, shipAnimates, shipBackwardAfter, skipAt, stampAt, stampStyle, STATION_LABEL, STATIONS, taskLifeDraft, trackStops, trackTicks, visitsNow, wrapsOnShip,
   type Arrivals, type Crate, type EngineHead, type Geometry, type LineData, type ReplayEvent, type Stamp, type Station, type StationState, type Tone,
 } from "./agents-line";
 export { FACTORY };
@@ -393,8 +393,7 @@ function Lane({ g, crate: c, x, tread, fresh, animates, onRobot, onCrate }: { g:
   // The crate and its robots (the drawn ones, leaving included) are one group, centered in the row: the crate moves when
   // the first robot joins or the last one is gone. The marks of its own station stand with them (`laneTops`).
   const approval = approvalMark(c);
-  const marks = { approval: approval ? markBlock(g, !!approval.under) : null, hold: holdsForYou(c) && !approval, skip: !!skipAt(c), card: mergeRuns(c), rework: !!reworkLoop(c) };
-  const top = laneTops(g, c.station, riders.length > 0, marks, !!approval?.under).crate;
+  const top = laneTops(g, c.station, riders.length > 0, laneDraw(c, c.station, riders.length)).crate;
   const ax = useAnimatedValue(x ?? 0);
   const y = useAnimatedValue(isNew && !noMove ? top - 24 : top);
   const opacity = useAnimatedValue(isNew ? 0 : 1);
@@ -425,8 +424,12 @@ function Lane({ g, crate: c, x, tread, fresh, animates, onRobot, onCrate }: { g:
   }, [top, station, leaving, wraps, noMove, g.bandH, y, opacity, wrap]);
   useEffect(() => () => { ax.stopAnimation(); y.stopAnimation(); opacity.stopAnimation(); wrap.stopAnimation(); }, [ax, y, opacity, wrap]);
   // The marks of the crate's own station follow the crate once it has settled, not while it glides, so a robot never passes
-  // over them on its way: they are drawn where the crate stood (`rest`).
-  const place = laneTops(g, rest, riders.length > 0, marks, !!approval?.under);
+  // over them on its way: they are drawn where the crate stood (`rest`). Every top below comes from `laneTops`, and the
+  // hand-back loops end at the boxes of `laneBoxes`, the numbers the tests check.
+  const draw = laneDraw(c, rest, riders.length);
+  const place = laneTops(g, rest, riders.length > 0, draw);
+  const boxes = laneBoxes(g, draw);
+  const rework = place.rework !== null ? reworkLoop(c) : null;
 
   const seamY = bandTop(g, STATIONS.length);
   const trackTop = g.headH + 4;
@@ -461,24 +464,25 @@ function Lane({ g, crate: c, x, tread, fresh, animates, onRobot, onCrate }: { g:
         <Animated.View style={{ position: "absolute", left: 0, right: 0, top: 0, height: trackH, backgroundColor: F.ok, opacity: 0.28, transformOrigin: "50% 0%", transform: [{ scaleY: lit }] }} />
       </View>
       <View pointerEvents="none" style={{ position: "absolute", left: trackLeft - 2, top: trackTop + trackH - 1, width: g.track + 4, height: 4, borderRadius: 2, backgroundColor: F.roller }} />
-      {handBacks(c).map((h, n) => <HandBack key={n} g={g} from={h.from} to={h.to} tone={handBackTone(h.from)} />)}
-      {reworkLoop(c) ? <HandBack key="rework" g={g} from="merge" to="implement" /> : null}
-      {reworkLoop(c) ? <ReworkMark key="rework-text" g={g} top={place.rework ?? 0} /> : null}
+      {handBacks(c).map((h, n) => <HandBack key={n} loop={handBackLoop(g, boxes, h.from, h.to)} tone={handBackTone(h.from)} />)}
+      {rework ? <HandBack key="rework" loop={handBackLoop(g, boxes, rework.from, rework.to, true)} /> : null}
+      {rework && place.rework !== null ? <ReworkMark key="rework-mark" g={g} top={place.rework} text={rework.text} /> : null}
       {STATIONS.map((s) => {
         // A recorded zero-reviewer plan marks the Review station skipped, also while the crate waits there.
         if (s === "review") {
           const skip = skipAt(c);
-          if (skip) return <SkipMark key={s} g={g} skip={skip} top={place.skip} />;
+          if (skip && place.skip !== null) return <SkipMark key={s} g={g} skip={skip} top={place.skip} />;
         }
         // Approval leaves no stamp: the lane shows the explicit decision text instead.
         if (s === "approval") {
-          return approval ? <ApprovalMark key={s} g={g} mark={approval} top={place.approval ?? 0} /> : null;
+          return approval && place.approval !== null ? <ApprovalMark key={s} g={g} mark={approval} top={place.approval} /> : null;
         }
         const at = s === c.station ? null : stampAt(c, s);
-        return at ? <StampMark key={s} g={g} stamp={at.stamp} visits={at.visits} fresh={fresh.stamps.has(`${c.issue}/${at.index}`)} /> : null;
+        const y = place.stamps[s];
+        return at && y !== undefined ? <StampMark key={s} g={g} stamp={at.stamp} visits={at.visits} top={y} fresh={fresh.stamps.has(`${c.issue}/${at.index}`)} /> : null;
       })}
-      {rest === "approval" && place.hold !== null ? <HoldTag key="hold" g={g} top={place.hold} /> : null}
-      {mergeRuns(c) && rest === "merge" && place.card !== null ? <MergeMark key="merge-progress" g={g} top={place.card} /> : null}
+      {place.hold !== null ? <HoldTag key="hold" g={g} top={place.hold} /> : null}
+      {place.card !== null ? <MergeMark key="merge-progress" g={g} top={place.card} /> : null}
       <CrateRider g={g} crate={c} y={y} wrap={wrap} riders={riders} gone={gone} floor={c.station === "shipped" ? 0 : bandTop(g, STATIONS.indexOf(c.station) + 1) - top - g.crateH} freshRobots={fresh.robots} onRobot={onRobot} onCrate={onCrate} />
     </Animated.View>
   );
@@ -486,7 +490,7 @@ function Lane({ g, crate: c, x, tread, fresh, animates, onRobot, onCrate }: { g:
 
 // A station's stamp in a lane: a ring with a check (done, green) or a cross (failed, red), the PR it handled and how
 // often the crate passed. A stamp just set pops in (`pop`): the hand-off from this station's role to the next.
-function StampMark({ g, stamp: t, visits, fresh }: { g: Geometry; stamp: Stamp; visits: number; fresh: boolean }) {
+function StampMark({ g, stamp: t, visits, top, fresh }: { g: Geometry; stamp: Stamp; visits: number; top: number; fresh: boolean }) {
   const { reduceMotion } = useUi();
   const grow = fresh && !reduced("scale", reduceMotion);
   const scale = useAnimatedValue(grow ? 0.4 : 1);
@@ -501,7 +505,7 @@ function StampMark({ g, stamp: t, visits, fresh }: { g: Geometry; stamp: Stamp; 
   const size = g.stamp;
   return (
     <Animated.View pointerEvents="none" accessibilityLabel={`${STATION_LABEL[t.station]} ${style.label}${t.pr ? `, PR ${t.pr}` : ""}`}
-      style={{ position: "absolute", left: 0, width: g.laneW, top: stampTop(g, t.station), alignItems: "center", gap: STAMP_GAP, opacity, transform: [{ scale }] }}>
+      style={{ position: "absolute", left: 0, width: g.laneW, top, alignItems: "center", gap: STAMP_GAP, opacity, transform: [{ scale }] }}>
       <View style={{ width: size, height: size, borderRadius: size / 2, borderWidth: 2, borderColor: color, backgroundColor: F.floor, alignItems: "center", justifyContent: "center" }}>
         <Icon name={style.icon} size={12} color={color} />
       </View>
@@ -540,13 +544,18 @@ function ApprovalMark({ g, mark, top }: { g: Geometry; mark: ApprovalMarkData; t
   );
 }
 
-// The rework text for a recorded merge hand-back: the red loop comes from
-// `HandBack`, this label names it.
-function ReworkMark({ g, top }: { g: Geometry; top: number }) {
+// The Rework mark of a recorded merge hand-back, in the Merge cell: a counter-clockwise arrow and `Rework` in a pill with
+// the SKIP pill's height, border and radius, in the danger tone, drawn LABEL_W.rework wide. Its side padding is 4 px (the
+// SKIP pill has 8), so the icon and the word fit that width, and an 80 px lane keeps room for the red loop (`HandBack`),
+// which starts at the pill's left edge.
+function ReworkMark({ g, top, text }: { g: Geometry; top: number; text: string }) {
   return (
-    <View pointerEvents="none" accessibilityLabel="Rework"
+    <View pointerEvents="none" accessibilityLabel={text}
       style={{ position: "absolute", left: 0, width: g.laneW, top, alignItems: "center" }}>
-      <Text style={{ fontSize: g.compact ? 9 : 10, lineHeight: TEXT_H, fontWeight: "800", color: F.danger }}>Rework</Text>
+      <View style={{ width: LABEL_W.rework, height: SKIP_H, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 3, paddingHorizontal: 4, borderRadius: 8, borderWidth: 1, borderColor: F.danger, backgroundColor: F.floor }}>
+        <Icon name="RotateCcw" size={10} color={F.danger} />
+        <Text numberOfLines={1} style={{ fontSize: g.compact ? 9 : 10, lineHeight: TEXT_H, fontWeight: "800", color: F.danger }}>{text}</Text>
+      </View>
     </View>
   );
 }
@@ -566,16 +575,18 @@ function MergeMark({ g, top }: { g: Geometry; top: number }) {
   );
 }
 
-// A hand-back: a loop on the lane's left from the station that sent the item back up to the station it went back to.
-// Red for a failure, amber for review findings.
-function HandBack({ g, from, to, tone = "danger" }: { g: Geometry; from: Station; to: Station; tone?: "warn" | "danger" }) {
+// A hand-back: a loop on the lane's left from the mark that sent the item back up to the station it went back to
+// (`handBackLoop`). Each arm is 2 px thick and centered on its y, and stops at the box it reaches. Red for a failure,
+// amber for review findings.
+function HandBack({ loop: l, tone = "danger" }: { loop: Loop; tone?: "warn" | "danger" }) {
   const color = toneColor(tone);
-  const top = bandTop(g, STATIONS.indexOf(to)) + g.bandH / 2;
-  const bottom = stampTop(g, from) + (g.compact ? 11 : 12);
-  const w = (g.laneW - g.crateW) / 2 - 2;
+  const half = (l.bottom - l.top) / 2;
+  const arm = { position: "absolute", left: 0, height: half + 1, borderLeftWidth: 2, borderColor: color } as const;
   return (
-    <View pointerEvents="none" style={{ position: "absolute", left: 2, top, width: w, height: bottom - top, borderLeftWidth: 2, borderTopWidth: 2, borderBottomWidth: 2, borderColor: color, borderTopLeftRadius: 4, borderBottomLeftRadius: 4 }}>
-      <View style={{ position: "absolute", left: -7, top: (bottom - top) / 2 - 7, width: 12, height: 12, borderRadius: 6, backgroundColor: F.floor, alignItems: "center", justifyContent: "center" }}>
+    <View pointerEvents="none" style={{ position: "absolute", left: l.x, top: l.top - 1, width: Math.max(l.topEnd, l.bottomEnd) - l.x, height: l.bottom - l.top + 2 }}>
+      <View style={{ ...arm, top: 0, width: l.topEnd - l.x, borderTopWidth: 2, borderTopLeftRadius: 4 }} />
+      <View style={{ ...arm, bottom: 0, width: l.bottomEnd - l.x, borderBottomWidth: 2, borderBottomLeftRadius: 4 }} />
+      <View style={{ position: "absolute", left: -7, top: half + 1 - 6, width: 12, height: 12, borderRadius: 6, backgroundColor: F.floor, alignItems: "center", justifyContent: "center" }}>
         <Icon name="ChevronUp" size={10} color={color} />
       </View>
     </View>
@@ -690,8 +701,8 @@ function CrateBox({ g, label, sub }: { g: Geometry; label: string; sub: string |
   );
 }
 
-// The tag for a crate held for the maintainer (an approval waits on you). It stands in the flag zone over the crate's
-// robots, in the lane's own place, so it never covers a robot or the crate.
+// The tag for a crate held for the maintainer (an approval waits on you). It stands in the Approval cell's group, over the
+// crate and its robots (`laneTops`), so it never covers a robot or the crate.
 function HoldTag({ g, top }: { g: Geometry; top: number }) {
   return (
     <View pointerEvents="none" style={{ position: "absolute", left: 0, width: g.laneW, top, alignItems: "center" }}>
