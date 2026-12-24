@@ -39,7 +39,7 @@ test("cli v2: pause stops admission, resume lifts it; hold, defer, rules, runtim
   const noReason = cli(root, "defer", "12");
   assert.equal(noReason.status, 2);
   assert.match(ok(lib(root, "defer", "#12", { reason: "needs a size", untilLabel: "Size:*", by: BY })), /#12 deferred until labelled Size:\*/);
-  assert.match(ok(lib(root, "ruleAdd", ["Size:S", "first,", "then", "M"].join(" "), { by: BY })), /rule: Size:S first, then M/);
+  assert.match(ok(cli(root, "rules", "add", "Size:S", "first,", "then", "M")), /rule: Size:S first, then M/);
   const entries = JSON.parse(ok(lib(root, "runtimeList", { json: true })));
   assert.deepEqual(entries.map((e) => e.kind).sort(), ["defer", "rule"]);
   assert.ok(entries.every((e) => e.by === "alice" && e.at));

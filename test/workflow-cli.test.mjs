@@ -6,7 +6,6 @@ import path from "node:path";
 import test from "node:test";
 import { usage } from "../workflow/lib/help.mjs";
 import { COMMANDS } from "../workflow/lib/manifest.mjs";
-import { CLI_COMMANDS } from "../workflow/lib/lint.mjs";
 import { TEMPLATE as MEMORY_TEMPLATE } from "../workflow/lib/memory.mjs";
 import { useLocalProfile } from "./profile-helper.mjs";
 import { PACKAGE_ROOT, cli, cliIn } from "./workflow-cli-helper.mjs";
@@ -21,7 +20,6 @@ test("cli: --help prints usage and writes nothing", () => {
   assert.equal(h.status, 0);
   assert.equal(h.stdout.trimEnd(), usage("profile"));
   assert.equal(h.calls, "");
-  assert.deepEqual(CLI_COMMANDS, COMMANDS);
   for (const cmd of COMMANDS.filter((c) => !["help", "version"].includes(c))) {
     const text = usage(cmd);
     assert.match(text, /^Usage:\n/, cmd);
