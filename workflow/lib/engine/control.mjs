@@ -223,7 +223,7 @@ export async function handOffRun(engine, run, { to = null, by, backend = null })
 }
 
 // The pauses that apply to a target, its own and its base provider's, as admission reads them (admit.mjs pausesOf).
-const pausesOn = (gates, target) => [...new Set([target, parseTarget(target ?? "").provider])].map((k) => gates.paused.providers[k]).filter(Boolean).join("; ");
+export const pausesOn = (gates, target) => [...new Set([target, parseTarget(target ?? "").provider])].map((k) => gates.paused.providers[k]).filter(Boolean).join("; ");
 
 // A dispatch-wide pause (or unreadable runtime entries, which set one and hide drain entries) holds a hand-off, as it
 // holds the give-way of a suspended run.
