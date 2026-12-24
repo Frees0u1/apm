@@ -66,7 +66,7 @@ import { reconcileQuotaBlockedIssues } from "../ops.mjs";
 import { brokerRequests, noteBypass, reconcileBoundSessions } from "./permissions.mjs";
 export { noteBypass };
 import { isEngineQuotaDispatchPause, refreshQuota, syncEngineQuotaPause } from "./quota.mjs";
-import { dispatchContinuation, doctorRetryJob, expireQuotaProbes, reconcileHistoricalQuotaRuns, recoveryProviderStatus, resumeSuspended, sessionPolicy } from "./recovery.mjs";
+import { dispatchContinuation, doctorRetryJob, expireQuotaProbes, reconcileHistoricalQuotaRuns, recoveryProviderStatus, resumeSuspended, sessionPolicy, settleQuotaProbes } from "./recovery.mjs";
 import { pruneCheckouts } from "./checkouts.mjs";
 import { pruneRunLeftovers } from "./leftovers.mjs";
 import { ACTIVE_STATES, listRuns, readRun, transition, updateRun } from "./runs.mjs";
@@ -642,6 +642,7 @@ async function tickOnce(engine) {
   // The host load guard (host-load.mjs): a dispatch-wide noNew pause while the host is overloaded.
   result.hostPause = engine.dryRun ? null : await step("host-load", () => syncHostLoadPause(engine), null);
   result.quotaReconciled = await step("quota-reconcile", () => reconcileHistoricalQuotaRuns(engine, snap, engine.now()), []);
+  result.quotaProbesSettled = await step("quota-probe-settle", () => settleQuotaProbes(engine), []);
   result.quotaProbesExpired = await step("quota-probe-timeout", () => expireQuotaProbes(engine), []);
   result.orphans = await step("orphans", () => adoptOrphans(engine, snap, listRuns(engineState(engine))), []);
   result.stopped = await step("closed-work", () => stopClosedWork(engine, snap, listRuns(engineState(engine))), []);
