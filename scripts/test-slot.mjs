@@ -35,14 +35,14 @@ export function slotCount(env, cores) {
   return { count: fallback, warning: `APM_TEST_SLOTS=${raw} is not a whole number; using ${fallback}` };
 }
 
-export function slotDir(env) {
+function slotDir(env) {
   if (env.APM_TEST_SLOT_DIR) return env.APM_TEST_SLOT_DIR;
   const who = typeof process.getuid === "function" ? process.getuid() : os.userInfo().username;
   return path.join(os.tmpdir(), `apm-test-slots-${who}`);
 }
 
 // Makes the folder (only the user can enter it) and refuses one that is a link or belongs to another user.
-export function prepareDir(dir) {
+function prepareDir(dir) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const st = fs.lstatSync(dir);
   if (!st.isDirectory()) throw new Error(`${dir} is not a folder`);
@@ -162,7 +162,7 @@ function die(signal) {
   process.kill(process.pid, signal);
 }
 
-export async function main(argv, env = process.env) {
+async function main(argv, env = process.env) {
   const sep = argv.indexOf("--");
   const command = sep === -1 ? [] : argv.slice(sep + 1);
   if (!command.length) {

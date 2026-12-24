@@ -12,15 +12,18 @@ const WRAPPER = path.join(ROOT, "scripts", "test-slot.mjs");
 const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "apm-slot-")));
 const slots = (dir) => fs.readdirSync(dir).filter((f) => /^slot-\d+\.json$/.test(f));
 
-// A command that logs "start <tag> <ms>" and "end <tag> <ms>" around a sleep, or exits with a code or a signal.
+// A command that logs "start <tag> <ms> <pid>" and "end <tag> <ms>" around a sleep (or, for "gate", until <log>.go
+// exists), then exits with a code or a signal.
 const CHILD = `import fs from "node:fs";
 const [log, tag, ms, how] = process.argv.slice(2);
 fs.appendFileSync(log, \`start \${tag} \${Date.now()} \${process.pid}\\n\`);
-setTimeout(() => {
+const end = () => {
   fs.appendFileSync(log, \`end \${tag} \${Date.now()}\\n\`);
   if (how === "signal") process.kill(process.pid, "SIGTERM");
   else process.exit(Number(how || 0));
-}, Number(ms));
+};
+if (ms === "gate") setInterval(() => fs.existsSync(log + ".go") && end(), 20);
+else setTimeout(end, Number(ms));
 `;
 
 function setup() {
@@ -128,7 +131,11 @@ test("waitReporter: a terminal gets one line updated in place; a pipe gets a sta
 
 test("wrapper: with 2 slots, 3 runs started at one time never run more than 2 commands at once", async () => {
   const t = setup();
-  const runs = ["a", "b", "c"].map((tag) => wrap(t, [tag, "1500"]));
+  const runs = ["a", "b", "c"].map((tag) => wrap(t, [tag, "gate"]));
+  await until(() => events(t.log).length === 2);
+  await new Promise((r) => setTimeout(r, 1000));
+  assert.equal(events(t.log).length, 2, "the third command waits while two run");
+  fs.writeFileSync(`${t.log}.go`, "");
   const results = await Promise.all(runs.map((r) => r.done));
   for (const r of results) assert.equal(r.code, 0, r.stderr);
   const ev = events(t.log).sort((x, y) => x.at - y.at);
