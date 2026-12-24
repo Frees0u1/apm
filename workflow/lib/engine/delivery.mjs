@@ -171,7 +171,7 @@ export function excludeOutbox(cwd) {
 }
 
 // A turn's identity: its id when the backend has one, else its time.
-const turnKey = (turn) => String(turn.id ?? turn.at ?? "");
+export const turnKey = (turn) => String(turn.id ?? turn.at ?? "");
 
 // The skills the run loaded since its dispatch, for the run record: { skills, truncated? }, or `null` (unknown) when the
 // backend cannot read them or the read failed. Never throws: evidence must not change how a run is collected.

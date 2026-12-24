@@ -1,5 +1,5 @@
 // An in-memory backend with the launcher interface (../backend.mjs), for tests and the acceptance scenarios. A test
-// drives the agents: finish(), fail(), ask(), answer(), remove().
+// drives the agents: say(), finish(), fail(), ask(), answer(), remove().
 export function memoryBackend({ kind = "memory" } = {}) {
   const agents = new Map();
   const sent = [];
@@ -143,6 +143,10 @@ export function memoryBackend({ kind = "memory" } = {}) {
       a.status = "idle";
       a.lastError = null;
       a.lastFailure = null;
+    },
+    // An assistant reply in a turn that still runs: the agent stays `running`.
+    say(run, text, at = new Date().toISOString()) {
+      byRun(run).turns.push({ id: `turn-${++turnSeq}`, text, at });
     },
     setSkills(run, skills) {
       byRun(run).skills = skills;

@@ -5,7 +5,7 @@ import { ignore } from "../../../shared/ignore.mjs";
 import { parseTarget } from "../providers.mjs";
 import { BYPASS_MODES, providerFor } from "../providers/index.mjs";
 import { admit, gatherAdmitContext, providerDropped, runtimeGates } from "./admit.mjs";
-import { heldRun } from "./delivery.mjs";
+import { heldRun, turnKey } from "./delivery.mjs";
 import { requeueStoppedRuns, stoppedSnapshot } from "./control.mjs";
 import { providerFetchedAt, readUsage, usageProviderStatus } from "./quota.mjs";
 import { hasHandle, isActive, listRuns, ownsTarget, transition, updateRun } from "./runs.mjs";
@@ -151,6 +151,36 @@ export function expireQuotaProbes(engine, now = engine.now()) {
     updateRun(engineState(engine), run.run, { quotaProbe: null }, now);
     engineState(engine).events.append({ kind: "run.quota_probe_expired", run: run.run, pool: run.quotaProbe }, now);
     out.push({ run: run.run, pool: run.quotaProbe });
+  }
+  return out;
+}
+
+// A probe passes at its first new assistant reply that is not a quota banner, while its turn still runs: the provider
+// answers again, so the pool's rejection and the probe claim go, and the other runs of the pool may resume in this tick
+// (the step runs before `resume`). A turn from before the resume (the failed one) proves nothing. A probe that ends on
+// a banner later is suspended again by collect(), which records the rejection again.
+export async function settleQuotaProbes(engine, now = engine.now()) {
+  if (engine.dryRun) return [];
+  const out = [];
+  for (const r of listRuns(engineState(engine))) {
+    if (!r.quotaProbe || !["running", "waiting"].includes(r.state) || !hasHandle(r.backend)) continue;
+    const backend = engine.backends?.[r.backend.kind];
+    if (typeof backend?.lastTurn !== "function") continue;
+    let turn = null;
+    try {
+      turn = await backend.lastTurn(r.backend);
+    } catch (e) {
+      ignore("the probe's last turn cannot be read: the probe keeps its claim", e);
+      continue;
+    }
+    if (!turn?.text) continue;
+    const dispatched = r.delivery?.dispatchedAt;
+    const stale = turnKey(turn) === r.delivery?.previousTurn || (dispatched && turn.at && Date.parse(turn.at) < Date.parse(dispatched));
+    if (stale || assistantQuotaRejection(r.provider, turn, r, now)) continue;
+    clearQuotaRejection(engineState(engine), r.quotaProbe, now);
+    updateRun(engineState(engine), r.run, { quotaProbe: null }, now);
+    engineState(engine).events.append({ kind: "run.quota_probe_passed", run: r.run, pool: r.quotaProbe }, now);
+    out.push({ run: r.run, pool: r.quotaProbe });
   }
   return out;
 }
