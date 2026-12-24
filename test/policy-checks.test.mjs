@@ -73,9 +73,9 @@ test("checks: the main branch's allow and deny lists hold for this repository's 
     "gh pr view", "gh pr diff", "gh pr checks", "gh pr list", "gh issue view", "gh issue list", "gh run view", "gh run list", "gh repo view",
   ]);
   const droppedRule = (r) => [...dropped].some((c) => r === `Bash(${c}:*)` || r === `command(${c})` || r.startsWith(`command(regex:npm (test|run (test|typecheck|lint|check|build)`));
-  // `apm-flow artifacts`, `apm-flow request`, `apm-flow skills check`, `apm-flow supervisor` and `apm-flow notify log` (implementer) are commands added since main's lists were recorded; so are the exact-name `Skill(<name>)` rules and `git revert`.
+  // `apm-flow artifacts`, `apm-flow request`, `apm-flow skills check`, `apm-flow supervisor` and `apm-flow notify log` and `apm-flow test` (implementer) are commands added since main's lists were recorded; so are the exact-name `Skill(<name>)` rules and `git revert`.
   // The help rule's agy regexes are new too.
-  const isCheckRule = (r) => /^Skill\([^*()]+\)$/.test(r) || r === "Bash(git revert:*)" || r === "command(git revert)" || /^command\(regex:(?:git help|git \(--help|man\()/.test(r) || /apm-flow (?:artifacts|request\b|skills check|supervisor\b|notify log)/.test(r) || Object.values(config.checks).some((c) => r === `Bash(${c}:*)` || r.startsWith(`command(regex:${c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(`));
+  const isCheckRule = (r) => /^Skill\([^*()]+\)$/.test(r) || r === "Bash(git revert:*)" || r === "command(git revert)" || /^command\(regex:(?:git help|git \(--help|man\()/.test(r) || /apm-flow (?:artifacts|request\b|skills check|supervisor\b|notify log|test\b)/.test(r) || Object.values(config.checks).some((c) => r === `Bash(${c}:*)` || r.startsWith(`command(regex:${c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(`));
   for (const provider of COMPILED_PROVIDERS) {
     if (provider === "codex" || provider === "muse") continue;
     for (const role of POLICY_ROLES) {
