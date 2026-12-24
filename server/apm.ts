@@ -17,7 +17,7 @@ import type { createLineReader } from "./line.ts";
 import { parseCliJson, type ReadArgs, type WorkerOp } from "./apm-worker.ts";
 import { forYouOf, type ForYouRecords } from "./for-you.ts";
 import { lineAtSchema, lineBriefSchema } from "../shared/agents-line.ts";
-import { attentionPageSchema, changeErrors, configViewSchema, handbackCheckSchema, inboxItems, liveInboxSchema, liveRunsSchema, liveRuntimeSchema, liveSidebarSchema, liveStatusSchema, notifyLogSchema, panelSupervisorMode, parseNonBlockingWait, RUNS_PAGE, runsPageSchema, type ConfigView, type EngineStatus, type AskDraft, type ForYou, type ForYouFeed, type HostState, type Inbox, type IntakeDraftEdit, type LiveSidebar, type Panel } from "../shared/panel.ts";
+import { attentionPageSchema, changeErrors, configViewSchema, handbackCheckSchema, inboxItems, liveInboxSchema, liveRunsSchema, liveRuntimeSchema, liveSidebarSchema, liveStatusSchema, mergedPageSchema, MERGED_PAGE, notifyLogSchema, panelSupervisorMode, parseNonBlockingWait, RUNS_PAGE, runsPageSchema, type ConfigView, type EngineStatus, type AskDraft, type ForYou, type ForYouFeed, type HostState, type Inbox, type IntakeDraftEdit, type LiveSidebar, type Panel } from "../shared/panel.ts";
 
 export type ApmDeps = {
   // The repository's checkout on this host, or null.
@@ -30,6 +30,8 @@ export type ApmDeps = {
   read(checkout: string, op: WorkerOp, args?: ReadArgs): Promise<unknown>;
   // Throws unless the repository is selected in board settings.
   checkRepo(repo: string): Promise<unknown>;
+  // stdout of `gh <args>` (read only): the older pages of Recently merged.
+  gh(args: string[]): Promise<string>;
   // The maintainer's gh login.
   login(): Promise<string>;
   // Ticks the engines soon.
@@ -53,7 +55,9 @@ type PrList = { prs: Pr[] | null; error: string | null; at: number | null; store
 // (REFRESH_MS in client/refresh.ts).
 export const PR_LIST_MS = 60_000;
 
-const EMPTY_FOR_YOU: ForYou = {needsYou: { items: [], counts: { question: 0, approval: 0, run: 0, pr: 0 }, total: 0 }, inFlight: [] };
+// The GitHub read of one older page: this many merged PRs, cut at `before` and sorted by merge time here.
+const MERGED_BATCH = 30;
+const EMPTY_FOR_YOU: ForYou = { needsYou: { items: [], counts: { question: 0, approval: 0, run: 0, pr: 0 }, total: 0 }, inFlight: [], recentlyMerged: [] };
 
 // What one part read holds: the fields of the live panel that part carries (`panel`, for status, inbox, runs and runtime;
 // the status part adds `liveRuns`), or the sidebar's totals (`side`).
@@ -611,6 +615,21 @@ export function createApm(deps: ApmDeps) {
     notifyLog: async (repo: string) => ({ entries: notifyLogSchema.parse((await readOnly(repo, ["notify", "log", "--json"])).json) }),
     // The first history page reads with no `before`; a `before` that names no stored run restarts at the first page.
     runsPage: async (repo: string, before?: string) => runsPageSchema.parse(await pollRead(repo, "runs", { all: true, since: "24h", ...(before ? { before } : {}), limit: RUNS_PAGE })),
+    // One older page of Recently merged (MERGED_PAGE rows): the merges before `before`, newest first. GitHub cannot sort by merge
+    // time, so one batch is read, cut at `before` and sorted here. Runs only when the user turns the page.
+    mergedPage: async (repo: string, before: string) => {
+      await deps.checkRepo(repo);
+      const t = Date.parse(before);
+      if (!Number.isFinite(t)) throw new Error("before is not a time.");
+      const day = new Date(t).toISOString().replace(/\.\d+Z$/, "Z");
+      const out = await deps.gh(["pr", "list", "-R", repo, "--state", "merged", "--search", `merged:<${day}`, "--json", "number,title,mergeCommit,mergedAt", "--limit", String(MERGED_BATCH)]);
+      const list = JSON.parse(out) as { number: number; title: string | null; mergeCommit: { oid: string } | null; mergedAt: string | null }[];
+      const rows = list
+        .filter((p) => p.mergedAt && Date.parse(p.mergedAt) < t)
+        .map((p) => ({ pr: p.number, title: p.title ?? null, sha: p.mergeCommit?.oid ?? null, at: p.mergedAt as string }))
+        .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+      return mergedPageSchema.parse({ rows: rows.slice(0, MERGED_PAGE), more: rows.length > MERGED_PAGE || list.length >= MERGED_BATCH });
+    },
     // The attention rows of the live run set, newest first (`engine runs --rows --attention`): no history read.
     attentionPage: async (repo: string, before?: string, limit?: number) => attentionPageSchema.parse(await pollRead(repo, "runs", { attention: true, ...(before ? { before } : {}), limit: limit ?? RUNS_PAGE })),
     watchLine,

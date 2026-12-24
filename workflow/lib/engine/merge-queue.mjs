@@ -465,7 +465,11 @@ export function addRecentMerged(list, entry, now) {
 // and shows an empty tail until the next tick. The merge step and the queue events read the raw record, not this view.
 // Null without a record.
 export function queueView(state, now = Date.now()) {
-  const queue = readMergeQueue(state);
+  return queueViewOf(readMergeQueue(state), now);
+}
+
+// The pure part of `queueView`: the view of one record. The live panel reads its cached record through it.
+export function queueViewOf(queue, now = Date.now()) {
   if (!queue) return null;
   const { recentMerged, ...rest } = queue;
   const list = Array.isArray(recentMerged) ? recentMerged : [];

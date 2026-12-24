@@ -154,6 +154,24 @@ Component `InFlightRowView` in `client/InFlight.tsx`.
 |---|---|
 | In flight row › Open agent, review or GitHub | control |
 
+## Recently merged
+
+Component `RecentlyMerged` in `client/RecentlyMerged.tsx`.
+
+| Name | Kind |
+|---|---|
+| Recently merged › Collapse or expand | control |
+| Recently merged › Newer merges | control |
+| Recently merged › Older merges | control |
+
+## Recently merged row
+
+Component `MergedRowView` in `client/RecentlyMerged.tsx`.
+
+| Name | Kind |
+|---|---|
+| Recently merged row › Open merged PR on GitHub | control |
+
 ## PR preview
 
 Component `PrPreviewList` in `client/ReviewBoard.tsx`.

@@ -6,7 +6,7 @@ import { AGENT_ROLES } from "./agents.ts";
 import { sameName } from "./helpers.mjs";
 import { WATCHED_EVENT_LIST } from "./webhook-events.mjs";
 import { isoTimeSchema, lineAtSchema, lineBriefSchema } from "./agents-line.ts";
-import { askDraftSchema, attentionPageSchema, configViewSchema, engineStatusSchema, forYouFeedSchema, handbackCheckResultSchema, inboxSchema, intakeDraftEditSchema, notifyLogSchema, runsFeedSchema, runsPageSchema, runtimeFeedSchema, sourceSchema } from "./panel.ts";
+import { askDraftSchema, attentionPageSchema, configViewSchema, engineStatusSchema, forYouFeedSchema, handbackCheckResultSchema, inboxSchema, intakeDraftEditSchema, mergedPageSchema, notifyLogSchema, runsFeedSchema, runsPageSchema, runtimeFeedSchema, sourceSchema } from "./panel.ts";
 import { intakeSchema, labelSchema, MAX_IMAGES, requestIdPattern, requestImageSchema, requestRowSchema, typeDiscrepancySchema } from "./request.ts";
 
 export * from "./request.ts";
@@ -210,7 +210,8 @@ export const runGet = defineRpc({ name: "apm.run.get", input: repoIn.extend({ ru
 // The next page of the Runs list's All filter: the first page with no `before` (50 non-pinned rows with `more` and
 // `cursor`), then older than `before` (the feed's runsCursor, then the last page's cursor). A `before` that names no
 // stored run restarts at the first page with `restarted` true. Rows stay in admitted time, then run id, order.
-export const runsPage = defineRpc({ name: "apm.runs.page", input: repoIn.extend({ before: z.string().optional() }), output: runsPageSchema });
+export const mergedPage = defineRpc({ name: "apm.merged.page", input: repoIn.extend({ before: z.string() }), output: mergedPageSchema });
+export const runsPage =defineRpc({ name: "apm.runs.page", input: repoIn.extend({ before: z.string().optional() }), output: runsPageSchema });
 // The attention rows of the live run set, newest first (`engine runs --rows --attention`): the runs `attentionRuns`
 // selects, as the board server reads them. `before` pages and restarts like `apm.runs.page`.
 export const attentionPage = defineRpc({ name: "apm.attention.page", input: repoIn.extend({ before: z.string().optional(), limit: z.number().int().positive().optional() }), output: attentionPageSchema });

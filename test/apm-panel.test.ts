@@ -77,6 +77,8 @@ function fakes(over: Partial<ApmDeps> = {}) {
       if (!["acme/widgets", "acme/empty"].includes(repo)) throw new Error(`${repo} is not one of the configured repositories.`);
       return repo;
     },
+    // No GitHub: a test of the merged page gives its own `gh`.
+    gh: async () => { throw new Error("no gh in this test"); },
     login: async () => "alice",
     nudge: () => void nudged++,
     now: () => NOW,
@@ -1926,4 +1928,27 @@ test("apm server: forgetRepo also drops the line reader's entry of the repositor
   assert.equal(f.deps.line.servedIdentity("acme/widgets"), null);
   apm.forgetRepo("acme/widgets");
   assert.equal(f.deps.line.servedIdentity("acme/widgets"), undefined);
+});
+
+test("apm server: mergedPage reads one batch from GitHub, cuts it at `before`, sorts by merge time and refuses an unselected repository (#1882)", async () => {
+  const calls: string[][] = [];
+  const pr = (number: number, mergedAt: string | null) => ({ number, title: `Change ${number}`, mergeCommit: { oid: `${number}`.repeat(40).slice(0, 40) }, mergedAt });
+  const f = fakes({
+    gh: async (args) => {
+      calls.push(args);
+      return JSON.stringify([pr(5, "2026-12-24T08:00:00Z"), pr(7, "2026-12-24T09:00:00Z"), pr(6, "2026-12-24T08:30:00Z"), pr(9, "2026-12-24T11:00:00Z"), pr(4, null)]);
+    },
+  });
+  const apm = createApm(f.deps);
+  await assert.rejects(apm.mergedPage("evil/repo", "2026-12-24T10:00:00Z"), /not one of the configured repositories/);
+  await assert.rejects(apm.mergedPage("acme/widgets", "not a time"), /not a time/);
+  assert.equal(calls.length, 0, "no GitHub read before a valid page request");
+  const page = await apm.mergedPage("acme/widgets", "2026-12-24T10:00:00.000Z");
+  assert.deepEqual(page.rows.map((r) => r.pr), [7, 6], "PR 9 is newer than `before`, PR 4 has no merge time; newest first, 2 rows");
+  assert.equal(page.rows[0].sha, "7".repeat(40));
+  assert.equal(page.more, true, "a third older row exists");
+  assert.deepEqual(calls[0].slice(0, 6), ["pr", "list", "-R", "acme/widgets", "--state", "merged"]);
+  assert.ok(calls[0].includes("merged:<2026-12-24T10:00:00Z"));
+  const last = await createApm(fakes({ gh: async () => JSON.stringify([pr(3, "2026-12-24T01:00:00Z")]) }).deps).mergedPage("acme/widgets", "2026-12-24T10:00:00Z");
+  assert.deepEqual([last.rows.length, last.more], [1, false]);
 });

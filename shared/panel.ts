@@ -460,6 +460,12 @@ export const inFlightMergeSchema = z.object({
   paused: z.string().nullable(),
 });
 export type InFlightMerge = z.infer<typeof inFlightMergeSchema>;
+// One merged PR of the Recently merged section. A page of older merges (`apm.merged.page`) has the same rows.
+export const mergedRowSchema = z.object({ pr: z.number(), title: z.string().nullable(), sha: z.string().nullable(), at: z.string() });
+export type MergedRow = z.infer<typeof mergedRowSchema>;
+export const mergedPageSchema = z.object({ rows: z.array(mergedRowSchema), more: z.boolean() });
+export type MergedPage = z.infer<typeof mergedPageSchema>;
+export const MERGED_PAGE = 2;
 export const inFlightRowSchema = z.object({
   pr: z.number(),
   title: z.string().nullable(),
@@ -483,6 +489,8 @@ export const forYouSchema = z.object({
     total: z.number(),
   }),
   inFlight: z.array(inFlightRowSchema),
+  // The 2 newest merges, newest first. `at` is an ISO time.
+  recentlyMerged: z.array(mergedRowSchema).default([]),
 });
 export type ForYou = z.infer<typeof forYouSchema>;
 // One push of `apm.for-you`: the repository's For you model (server/for-you.ts). `error` names the first source that

@@ -17,7 +17,7 @@ import { openDecisions, showDecisions } from "./decisions.mjs";
 import { supervisorModeOf, readMode } from "../supervisor-mode.mjs";
 import { supervisorAvailability, supervisorCandidates } from "./supervisor-agent.mjs";
 import { approvalOf, readMerges } from "./merge.mjs";
-import { queueView, readMergeQueue } from "./merge-queue.mjs";
+import { queueView, queueViewOf, readMergeQueue } from "./merge-queue.mjs";
 import { filesState } from "./state/index.mjs";
 import { readStalls } from "./stalls.mjs";
 import { readNarrative, readOutbox, readWatch, reportRates } from "./watch.mjs";
@@ -572,8 +572,8 @@ function liveReads({ config, dir, state = filesState(dir), store = null, now = D
   c.mergeRecord = once(() => readMergeQueue(st));
   c.dayMerged = once(() => (Array.isArray(c.mergeRecord()?.dayMerged) ? c.mergeRecord().dayMerged : []).filter((t) => Number.isFinite(t) && t >= now - LOCAL_DAY_MS));
   c.mergeQueue = once(() => {
-    const queue = c.mergeRecord();
-    return queue && ("dayMerged" in queue || "recentMerged" in queue) ? (({ dayMerged: _, recentMerged: __, ...rest }) => rest)(queue) : queue;
+    const view = queueViewOf(c.mergeRecord(), now);
+    return view && "dayMerged" in view ? (({ dayMerged: _, ...rest }) => rest)(view) : view;
   });
   c.day = once(() => ({
     opened: Object.values(c.snap()?.opened ?? {}).filter((t) => t >= now - LOCAL_DAY_MS),
