@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import {
-  ADJECTIVES, AGENT_COLORS, AGENT_PROVIDERS, agentLabel, agentName, cardAgents, fnv1a, issueAgents, issueCardAgents, itemAgents, namesFor, profileAction, runsLedger, providerOf, rowLabel, SURNAMES, visibleAgents,
+  ADJECTIVES, PROVIDER_COLOR, AGENT_PROVIDERS, agentLabel, agentName, cardAgents, fnv1a, issueAgents, issueCardAgents, itemAgents, namesFor, profileAction, runsLedger, providerOf, rowLabel, SURNAMES, visibleAgents,
   type PaseoAgentInfo,
 } from "../shared/agents.ts";
 import { KNOWN_PROVIDERS } from "../shared/config-schema.mjs";
@@ -40,16 +40,17 @@ test("providers: pools are cut at the colon, anything else is other", () => {
   assert.equal(providerOf(null), "other");
 });
 
-test("palette: every shade reads on both card surfaces, and white reads on every shade", () => {
+test("palette: every provider color reads on both card surfaces, and white reads on every one", () => {
   const lum = (hex: string) => {
     const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
     return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
   };
   const ratio = (a: string, b: string) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
-  for (const [provider, roles] of Object.entries(AGENT_COLORS)) for (const [role, hex] of Object.entries(roles)) {
-    for (const surface of ["#fafafa", "#1E2120"]) assert.ok(ratio(hex, surface) >= 3.1, `${provider} ${role} on ${surface}`);
-    assert.ok(ratio(hex, "#ffffff") >= 3.5, `white on ${provider} ${role}`);
+  for (const [provider, hex] of Object.entries(PROVIDER_COLOR)) {
+    for (const surface of ["#fafafa", "#1E2120"]) assert.ok(ratio(hex, surface) >= 3.1, `${provider} on ${surface}`);
+    assert.ok(ratio(hex, "#ffffff") >= 3.5, `white on ${provider}`);
   }
+  assert.equal(new Set(Object.values(PROVIDER_COLOR)).size, Object.keys(PROVIDER_COLOR).length, "different providers have different colors");
 });
 
 const run = (issue: number | null, role: string, agentId: string | null, state: string, started: string, provider: string | null = null, pr: number | null = null) =>
