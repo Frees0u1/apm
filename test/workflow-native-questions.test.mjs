@@ -349,7 +349,10 @@ test("supervisor: brokerSupervisor merges against live cur.permissions so concur
 
 test("NeedsYou: native question branch never falls through to generic permission buttons and avoids remounting TextInput on typing", () => {
   const src = fs.readFileSync(path.join(process.cwd(), "client", "NeedsYou.tsx"), "utf8");
-  assert.match(src, /q\.kind === "question" \|\| q\.rule === "question" \|\| Boolean\(q\.question\?\.questions\?\.length\)/);
+  // The server category picks the card; the classifier counts a question as isQuestionAsk does.
+  assert.match(src, /if \(it\.category === "question"\) return <QuestionCard/);
+  const classifier = fs.readFileSync(path.join(process.cwd(), "shared", "for-you.mjs"), "utf8");
+  assert.match(classifier, /ask\.kind === "question" \|\| ask\.rule === "question" \|\| Boolean\(ask\.question\)/);
   assert.match(src, /resets\[item\.question\] \?\? 0/);
   assert.doesNotMatch(src, /picked\.join/);
 });

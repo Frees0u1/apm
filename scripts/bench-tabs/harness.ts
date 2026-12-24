@@ -123,7 +123,11 @@ export async function openSession(t: Target): Promise<Session> {
     now: Date.now,
     setTimer: (fn: () => void, ms: number) => setTimeout(fn, ms),
     clearTimer: (h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>),
-    line: need<(deps: unknown) => Obj>(lineMod, "createLineReader", "server/line.ts")(need<(run: unknown, log: unknown) => unknown>(lineMod, "fsLineDeps", "server/line.ts")(
+    // The For you read: the PR list as index.server.ts reads it. The engine records come from the Paseo agents, which
+    // the script does not connect to, so they are empty (the same reads run; only the placement facts are fewer).
+    prs: async (repo: string) => ((await need<(fresh: boolean, repo: string) => Promise<unknown>>(board, "listPrs", "server/board.ts")(false, repo)) as { items: unknown[] }).items,
+    records: () => ({ bindings: new Map(), reviews: new Map() }),
+    line:need<(deps: unknown) => Obj>(lineMod, "createLineReader", "server/line.ts")(need<(run: unknown, log: unknown) => unknown>(lineMod, "fsLineDeps", "server/line.ts")(
       async (_repo: string, args: string[]) => {
         const checkout = await checkoutOf();
         if (!checkout) throw new Error(`No checkout of ${t.repo} on this host.`);
@@ -160,6 +164,8 @@ export async function openSession(t: Target): Promise<Session> {
     inbox: part("inbox"),
     runsFeed: part("runs"),
     runtimeFeed: part("runtime"),
+    // The For you model: the PR list joined with the inbox and runs parts (server/apm.ts watchForYou).
+    forYouFeed: () => firstEvent((push, signal) => aw("watchForYou")(t.repo, push, signal) as Promise<void>),
     // The client sends dayStart (midnight); the handler (apm.ts sidebarHandler) lists the configured repositories.
     sidebarSummary: () => firstEvent((push, signal) => aw("watchSidebar")([t.repo], new Date().setHours(0, 0, 0, 0), push, signal) as Promise<void>),
     whoami: async () => { await need<() => Promise<unknown>>(gh, "cachedLogin", "server/gh.ts")(); },

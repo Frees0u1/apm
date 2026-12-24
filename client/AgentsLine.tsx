@@ -8,7 +8,7 @@
 import { Icon, ScrollView, type ToastApi } from "@getpaseo/plugin/client/ui";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Animated, Easing, PanResponder, Platform, Text, View } from "react-native";
-import { AGENT_COLORS, agentWho, stateWord, visibleAgents, type CardAgent } from "../shared/agents";
+import { agentWho, stateWord, visibleAgents, type CardAgent } from "../shared/agents";
 import { boothChips, type RunRow, type RuntimeEntry } from "../shared/contracts";
 import { EngineChips } from "./EngineChips";
 import { FeedRetry } from "./FeedGate";
@@ -19,14 +19,16 @@ import { TaskBrief } from "./TaskBrief";
 import { useRequests } from "./Requests";
 import type { ShipItem, Supervisor } from "../shared/agents-line";
 import {
-  approvalMark, type ApprovalMark as ApprovalMarkData, bandTop, bobPhase, BOOTH_ROBOT_H, ROBOT, robotBox, CARD_H, chipBox, chipDy, chipText, STAMP_CHIP_DY, type Rect, HOLD_H, handBackLoop, laneBoxes, laneDraw, laneTops, type Loop, loopChevron, pileTop, reworkW, UNDER_X, PILE_BACK, SKIP_H, STAMP_GAP, STAMP_PR, TEXT_H, drawnCrew, escapeLeavesFull, eventAt, FACTORY, handBacks, handBackTone, hasIdleHead, holdsForYou, idleLabel, idleText, lanes, liveLanes, lineGeometry, logRows, nearestEvent, parseIssueInput, queueCounts, reworkLoop, shipAnimates, shipBackwardAfter, skipAt, stampAt, stampStyle, STATION_LABEL, STATIONS, taskLifeDraft, trackStops, trackTicks, visitsNow, wrapsOnShip,
+  approvalMark, type ApprovalMark as ApprovalMarkData, bandTop, BOOTH_ROBOT_H, CARD_H, chipBox, chipDy, chipText, STAMP_CHIP_DY, type Rect, HOLD_H, handBackLoop, laneBoxes, laneDraw, laneTops, type Loop, loopChevron, pileTop, reworkW, UNDER_X, PILE_BACK, SKIP_H, STAMP_GAP, STAMP_PR, TEXT_H, drawnCrew, escapeLeavesFull, eventAt, FACTORY, handBacks, handBackTone, hasIdleHead, holdsForYou, idleLabel, idleText, lanes, liveLanes, lineGeometry, logRows, nearestEvent, parseIssueInput, queueCounts, reworkLoop, shipAnimates, shipBackwardAfter, skipAt, stampAt, stampStyle, STATION_LABEL, STATIONS, taskLifeDraft, trackStops, trackTicks, visitsNow, wrapsOnShip,
   type Arrivals, type Crate, type EngineHead, type Geometry, type LineData, type ReplayEvent, type Stamp, type Station, type StationState, type Tone,
 } from "./agents-line";
 export { FACTORY };
+import { Robot } from "./Robot";
+import { bobPhase, robotBox } from "./robot-geometry";
 import { ShipBelt } from "./ShipBelt";
 import { AgentsTitleRow } from "./AgentsTitleRow";
 import { Banner, Btn, IconButton, MONO, PickRow, Press, SettingInput, Sheet, Skeleton, TABULAR, UiContext, useUi, type C } from "./kit";
-import { CHIP_IN_DELAY, CHIP_IN_MS, exitTo, FEELS, reduced, spring, springTo, useAnimatedValue, useBob, useCountPop, useMeter, usePresence, useRiderMotion } from "./motion";
+import { CHIP_IN_DELAY, CHIP_IN_MS, exitTo, FEELS, reduced, spring, springTo, useAnimatedValue, useCountPop, useMeter, usePresence, useRiderMotion } from "./motion";
 import { optical, radius, space, type } from "./tokens";
 
 // One choice in the range sheet; `key` names it (`day`, `week`, `month`, `issue:212`).
@@ -203,7 +205,7 @@ function Rivets() {
 function SupervisorRobot({ sup, openAgent, profile, onProfile: setProfile }: { sup: Supervisor; openAgent?: (agentId: string) => void; profile: boolean; onProfile(open: boolean): void }) {
   const agent: CardAgent = { id: sup.agentId ?? "supervisor", name: "supervisor", role: "setup", provider: sup.provider, model: null, status: sup.status, since: sup.since, open: null };
   const label = `Supervisor, ${sup.mode} mode, ${stateWord(agent)}`;
-  const body = <Robot agent={agent} h={BOOTH_ROBOT_H} phase={bobPhase(agent.id)} />;
+  const body = <Robot provider={agent.provider} role={agent.role} state={agent.status} h={BOOTH_ROBOT_H} phase={bobPhase(agent.id)} />;
   const id = sup.agentId;
   const { compact } = useUi();
   const slop = compact ? { style: reach(reachTo(BOOTH_ROBOT_H), 4) } : { hitSlop: 8 };
@@ -240,7 +242,7 @@ function Booth({ head, repo, supervisor, profile, onProfile, openAgent, onRobot,
           {supervisor ? <SupervisorRobot sup={supervisor} openAgent={openAgent} profile={profile} onProfile={onProfile} /> : null}
           {repo.map((a) => (
             <Press key={a.id} accessibilityRole="button" accessibilityLabel={`${agentWho(a, "the repository")}, ${stateWord(a)}. Open`} title={agentWho(a, "the repository")} onPress={() => onRobot(a, null)} hover={false} {...(compact ? { style: reach(reachTo(BOOTH_ROBOT_H), 4) } : { hitSlop: 8 })}>
-              <Robot agent={a} h={BOOTH_ROBOT_H} phase={bobPhase(a.id)} />
+              <Robot provider={a.provider} role={a.role} state={a.status} h={BOOTH_ROBOT_H} phase={bobPhase(a.id)} />
             </Press>
           ))}
         </View>
@@ -740,43 +742,9 @@ function Rider({ agent, h, phase, paused, fresh, leaving, onGone, overlap, onOpe
   return (
     <Animated.View pointerEvents={leaving ? "none" : "auto"} style={[style, { marginLeft: overlap ? box.step - box.w : 0 }]}>
       <Press accessibilityRole="button" accessibilityLabel={label} onPress={onOpen} hover={false} {...slop}>
-        <View style={{ opacity: paused && agent.status !== "attention" ? 0.55 : 1 }}><Robot agent={agent} h={h} phase={paused ? null : phase} /></View>
+        <Robot provider={agent.provider} role={agent.role} state={agent.status} paused={paused} h={h} phase={phase} />
       </Press>
     </Animated.View>
-  );
-}
-
-// The agent as a robot, drawn from the promo video (docs/design.md 10.3) at the scale that fits a box `h` px tall
-// (`robotBox`): an antenna whose lamp says its state (green running, amber asking, dark idle), a rounded head in the
-// agent's provider and role color, a dark visor with two light eyes, and a body at 75 % opacity. While the agent asks, the
-// eyes turn amber and a dashed amber ring surrounds it. While it runs, the drawing bobs with the cycle shifted by `phase`
-// (null: it stands still); the box, and so the press target, stays still.
-function Robot({ agent: a, h, phase }: { agent: CardAgent; h: number; phase: number | null }) {
-  const { reduceMotion } = useUi();
-  const box = robotBox(h);
-  const bob = useBob(phase !== null && a.status === "running", box.bob, phase ?? 0, reduceMotion);
-  const u = box.u;
-  const fill = AGENT_COLORS[a.provider][a.role];
-  const asks = a.status === "attention";
-  const lamp = a.status === "running" ? F.ok : asks ? F.warn : F.roller;
-  const eye = asks ? F.warn : F.eye;
-  // A shape in drawing units: x, y, width, height and corner radius.
-  const at = (x: number, y: number, w: number, hh: number, r = 0) => ({ position: "absolute" as const, left: x * u, top: y * u, width: w * u, height: hh * u, borderRadius: r * u });
-  const { ring } = ROBOT;
-  const ringD = 2 * ring.r + ring.stroke;
-  return (
-    <View style={{ width: box.w, height: h }}>
-      <Animated.View style={[{ position: "absolute", left: 0, top: box.top, width: box.w, height: ROBOT.h * u }, bob]}>
-        <View style={{ ...at(19, 2, 2, 7), backgroundColor: fill }} />
-        <View style={{ ...at(17, 0, 6, 6, 3), backgroundColor: lamp, boxShadow: a.status !== "idle" ? `0 0 ${6 * u}px ${lamp}` : undefined }} />
-        <View style={{ ...at(4, 9, 32, 22, 7), backgroundColor: fill }} />
-        <View style={{ ...at(9, 14, 22, 11, 4), backgroundColor: F.visor }} />
-        <View style={{ ...at(12.6, 17.1, 4.8, 4.8, 2.4), backgroundColor: eye }} />
-        <View style={{ ...at(22.6, 17.1, 4.8, 4.8, 2.4), backgroundColor: eye }} />
-        <View style={{ ...at(11, 33, 18, 9, 3), backgroundColor: fill, opacity: 0.75 }} />
-        {asks ? <View pointerEvents="none" style={{ ...at(ring.cx - ringD / 2, ring.cy - ringD / 2, ringD, ringD, ringD / 2), borderWidth: Math.max(1, ring.stroke * u), borderStyle: "dashed", borderColor: F.warn }} /> : null}
-      </Animated.View>
-    </View>
   );
 }
 
