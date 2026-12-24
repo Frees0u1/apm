@@ -95,9 +95,9 @@ export async function cleanup(cli) {
 }
 
 export async function skills(cli) {
-  const { sub, rest, flag, option, fail, kit, print } = cli;
+  const { sub, arg, flag, option, fail, kit, print } = cli;
   const [{ repoRoot, loadRepoConfig, ctx, primaryRoot, stateDir, CONFIG_PATH }, { skillsReport }, { listRuns: listEngineRuns }, { providerNames }, kitSkills] = await Promise.all([kit(), lib("skill-check"), lib("engine/runs"), lib("providers"), lib("skills")]);
-  if (sub === "check") return print(skillsReport({ ...ctx(), pr: rest[0], json: flag("--json"), runsOf: (config) => listEngineRuns(stateDir(primaryRoot(config.root))) }));
+  if (sub === "check") return print(skillsReport({ ...ctx(), pr: arg(2), json: flag("--json"), runsOf: (config) => listEngineRuns(stateDir(primaryRoot(config.root))) }));
   const provider = option("--provider");
   const scope = option("--scope", "user");
   const force = flag("--force");
