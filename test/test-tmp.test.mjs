@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { GRACE_MS, makeRunDir, OWNER, OWNERLESS_GRACE_MS, recordRunChild, REPO_PATTERN, SYSTEM_PATTERN, sweepRunDirs } from "../scripts/test-tmp.mjs";
+import { compileCacheDir, GRACE_MS, makeRunDir, OWNER, OWNERLESS_GRACE_MS, REPO_PATTERN, SYSTEM_PATTERN, sweepRunDirs } from "../scripts/test-tmp.mjs";
 
 const NOW = 1_700_000_000_000;
 const base = () => fs.mkdtempSync(path.join(os.tmpdir(), "sweep-base-"));
@@ -22,14 +22,12 @@ const aged = (dir, ms) => fs.utimesSync(dir, new Date(NOW - ms), new Date(NOW - 
 const alive = (...pids) => (pid) => pids.includes(pid);
 const sweep = (b, live = alive(), extra = {}) => sweepRunDirs({ bases: bases(b), alive: live, now: NOW, ...extra });
 
-test("makeRunDir: makes an apm-test-XXXXXX folder with a whole owner record; recordRunChild adds the command", () => {
+test("makeRunDir: makes an apm-test-XXXXXX folder with a whole owner record", () => {
   const b = base();
   const dir = makeRunDir(b, "apm-test-", { pid: 11, now: () => NOW });
   assert.match(path.basename(dir), SYSTEM_PATTERN);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, OWNER), "utf8")), { pid: 11, child: null, startedAt: NOW });
   assert.deepEqual(fs.readdirSync(dir), [OWNER], "no temporary file is left");
-  recordRunChild(dir, 22);
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, OWNER), "utf8")), { pid: 11, child: 22, startedAt: NOW });
   assert.match(path.basename(makeRunDir(b, "test-")), REPO_PATTERN);
 });
 
@@ -94,4 +92,35 @@ test("sweepRunDirs: a folder of another user stays", () => {
   const dir = folder(b, "apm-test-others", { pid: 1, child: null, startedAt: 0 });
   assert.deepEqual(sweep(b, alive(), { uid: process.getuid() + 1 }), []);
   assert.ok(fs.existsSync(dir));
+});
+
+test("compileCacheDir: makes apm-test-compile-cache-<uid> with mode 0700, and the sweep never removes it", () => {
+  const b = base();
+  const uid = process.getuid?.();
+  const dir = compileCacheDir({ base: b, uid });
+  assert.equal(dir, path.join(b, `apm-test-compile-cache-${uid ?? os.userInfo().username}`));
+  assert.equal(fs.statSync(dir).mode & 0o777, 0o700);
+  assert.equal(compileCacheDir({ base: b, uid }), dir, "a second call uses the same folder");
+  assert.ok(!SYSTEM_PATTERN.test(path.basename(dir)) && !REPO_PATTERN.test(path.basename(dir)));
+  fs.writeFileSync(path.join(dir, "entry"), "x");
+  aged(dir, 365 * 24 * 60 * 60 * 1000);
+  assert.deepEqual(sweep(b), []);
+  assert.ok(fs.existsSync(path.join(dir, "entry")));
+});
+
+test("compileCacheDir: null for a link, for a folder of another user and for a base that cannot be used", () => {
+  const uid = process.getuid?.();
+  const b = base();
+  const target = path.join(b, "elsewhere");
+  fs.mkdirSync(target);
+  fs.symlinkSync(target, path.join(b, `apm-test-compile-cache-${uid ?? os.userInfo().username}`));
+  assert.equal(compileCacheDir({ base: b, uid }), null);
+  assert.deepEqual(fs.readdirSync(target), []);
+  if (uid !== undefined) {
+    const other = base();
+    assert.equal(compileCacheDir({ base: other, uid: uid + 1 }), null, "the folder belongs to this user, the caller is another");
+  }
+  const file = path.join(base(), "file");
+  fs.writeFileSync(file, "x");
+  assert.equal(compileCacheDir({ base: file, uid }), null);
 });

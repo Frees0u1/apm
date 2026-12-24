@@ -1,10 +1,11 @@
 // Run folders of the test suite: one folder for each run, with an owner record, and a sweep of the folders of dead runs.
-// `scripts/test-slot.mjs` (a full `npm test`) and `test/setup.mjs` (a direct `node --test` run) make the folder with
+// `test/setup.mjs` (each test file process of `npm test`, or a direct `node --test` run) makes the folder with
 // makeRunDir; each run starts with sweepRunDirs, so a run that was killed (SIGKILL, a crash, a power loss) leaves a folder
 // only until the next run. The sweep deletes in a folder that every user of the host shares, so it removes an entry only
 // when all of these hold: the name is exactly the name makeRunDir gives (`apm-test-` or `test-` and 6 characters), the entry
 // is a real folder of this user, and its owner is gone. A name that does not match, a link and another user's folder stay.
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { ignore } from "../shared/ignore.mjs";
 
@@ -16,11 +17,29 @@ export const OWNERLESS_GRACE_MS = 24 * 60 * 60 * 1000;
 export const SYSTEM_PATTERN = /^apm-test-[A-Za-z0-9]{6}$/;
 export const REPO_PATTERN = /^test-[A-Za-z0-9]{6}$/;
 
+// The Node compile cache of the test processes: `<system temporary folder>/apm-test-compile-cache-<uid>`. It stays between
+// runs, so the name does not match SYSTEM_PATTERN and the sweep never removes it. Node checks each entry against the source
+// and the V8 flags, so a stale entry is only a miss. Returns null when the folder cannot be used (the run then has no cache).
+// `base` and `uid` are parameters for the tests.
+export function compileCacheDir({ base, uid = process.getuid?.() } = {}) {
+  try {
+    const who = uid ?? os.userInfo().username;
+    const dir = path.join(base ?? fs.realpathSync(os.tmpdir()), `apm-test-compile-cache-${who}`);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const st = fs.lstatSync(dir);
+    if (!st.isDirectory()) return null; // a link or a file: never follow it
+    if (uid !== undefined && st.uid !== uid) return null; // another user's folder
+    return dir;
+  } catch {
+    return null;
+  }
+}
+
 // The base in the repository (`<repo>/.apm/tmp`). `APM_TEST_REPO_TMP` redirects it: a test of the sweep or of a run
 // sets it to a folder of its own, so the sweep never lists the checkout's real folder.
 export const repoBase = (root, env = process.env) => env.APM_TEST_REPO_TMP || path.join(root, ".apm", "tmp");
 
-export function isAlive(pid) {
+function isAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);
@@ -58,12 +77,6 @@ export function makeRunDir(base, prefix, { pid = process.pid, child = null, now 
     if (!made) fs.rmSync(dir, { recursive: true, force: true });
   }
   return dir;
-}
-
-// Records the pid of the command, so the folder of a wrapper killed with SIGKILL stays while its tests run.
-export function recordRunChild(dir, child) {
-  const owner = readOwner(dir);
-  if (owner) writeOwner(dir, { ...owner, child });
 }
 
 function removable(dir, st, { alive, now, graceMs, ownerlessGraceMs }) {

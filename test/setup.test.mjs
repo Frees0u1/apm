@@ -76,6 +76,48 @@ test("test setup: a given APM_TEST_TMP is used as it is: no sweep, no cleanup, a
   assert.ok(!fs.existsSync(dead), "a direct run sweeps the folders of dead runs");
 });
 
+const cacheName = `apm-test-compile-cache-${process.getuid?.() ?? os.userInfo().username}`;
+const cacheRun = (extra) => {
+  const sys = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "cache-sys-")));
+  const env = { ...process.env, APM_TEST_REPO_TMP: path.join(sys, "repo-tmp"), TMPDIR: sys, ...extra };
+  for (const v of ["APM_TEST_TMP", "TMP", "TEMP", "APM_CONFIG_HOME", "XDG_STATE_HOME"]) delete env[v];
+  if (extra.NODE_COMPILE_CACHE === undefined) delete env.NODE_COMPILE_CACHE;
+  const r = spawnSync(process.execPath, ["--import", path.join(ROOT, "test", "setup.mjs"), "-e", "console.log(process.env.NODE_COMPILE_CACHE ?? '')"], { cwd: ROOT, env, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  return { sys, value: r.stdout.trim() };
+};
+
+test("test setup: NODE_COMPILE_CACHE is the folder in the system temporary folder, outside the repository and the run folder", () => {
+  const { sys, value } = cacheRun({});
+  assert.equal(value, path.join(sys, cacheName));
+  assert.ok(!value.startsWith(ROOT + path.sep));
+  assert.equal(fs.statSync(value).mode & 0o777, 0o700);
+});
+
+test("test setup: the compile cache is on in the process that loads the setup, not only in its children", () => {
+  const sys = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "cache-on-")));
+  const env = { ...process.env, APM_TEST_REPO_TMP: path.join(sys, "repo-tmp"), TMPDIR: sys };
+  for (const v of ["APM_TEST_TMP", "TMP", "TEMP", "NODE_COMPILE_CACHE"]) delete env[v];
+  const r = spawnSync(process.execPath, ["--import", path.join(ROOT, "test", "setup.mjs"), "-e", "console.log(require('node:module').getCompileCacheDir?.() ?? '')"], { cwd: ROOT, env, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(r.stdout.trim().startsWith(path.join(sys, cacheName) + path.sep), "Node adds a folder for its version below the cache folder");
+});
+
+test("test setup: a NODE_COMPILE_CACHE that is already set is kept; a cache folder that cannot be used leaves it unset", () => {
+  assert.equal(cacheRun({ NODE_COMPILE_CACHE: "/given/cache" }).value, "/given/cache");
+  const sys = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "cache-link-")));
+  const target = path.join(sys, "elsewhere");
+  fs.mkdirSync(target);
+  fs.symlinkSync(target, path.join(sys, cacheName));
+  const env = { ...process.env, APM_TEST_REPO_TMP: path.join(sys, "repo-tmp"), TMPDIR: sys };
+  for (const v of ["APM_TEST_TMP", "TMP", "TEMP", "NODE_COMPILE_CACHE"]) delete env[v];
+  const r = spawnSync(process.execPath, ["--import", path.join(ROOT, "test", "setup.mjs"), "-e", "console.log(process.env.NODE_COMPILE_CACHE ?? '')"], { cwd: ROOT, env, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.trim(), "");
+  assert.deepEqual(fs.readdirSync(target), []);
+  assert.ok(!fs.existsSync(path.join(ROOT, ".apm", "tmp", cacheName)));
+});
+
 test("test setup: a system temporary folder that cannot be used leaves the run in <repo>/.apm/tmp", () => {
   const base = path.join(os.tmpdir(), "repo-tmp");
   const env = { ...process.env, APM_TEST_REPO_TMP: base };

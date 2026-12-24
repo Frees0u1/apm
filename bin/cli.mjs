@@ -113,6 +113,7 @@ const COMMAND_TABLE = {
   migrate: async (cli) => (await lib("cli/local")).migrate(cli),
   model: async (cli) => (await lib("cli/config")).model(cli),
   doctor: async (cli) => (await lib("cli/local")).doctor(cli),
+  test: async (cli) => (await lib("cli/local")).test(cli),
   cleanup: async (cli) => (await lib("cli/local")).cleanup(cli),
   skills: async (cli) => (await lib("cli/local")).skills(cli),
   labels: async (cli) => (await lib("cli/local")).labels(cli),
