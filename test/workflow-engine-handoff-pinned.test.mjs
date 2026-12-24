@@ -153,14 +153,16 @@ test("the CLI lists without --yes, moves with it, and takes exactly one of <run>
   assert.throws(() => runHandoffCli({ ...base, issue: "12", from: "agy" }), /exactly one/);
   assert.throws(() => runHandoffCli(base), /exactly one/);
   assert.throws(() => runHandoffCli({ ...base, issue: "x" }), /issue number/);
-  const text = runHandoffCli({ ...base, from: "agy" });
+  const { text } = runHandoffCli({ ...base, from: "agy" });
   assert.match(text, /^#12 on agy:gemini: not in the active profile; out of quota/);
   assert.match(text, /Would move to claude/);
   assert.match(text, /Nothing changed/);
   assert.equal(bindingOf(dir).provider, "agy:gemini");
-  assert.match(runHandoffCli({ ...base, from: "agy", yes: true }), /^#12: agy:gemini -> claude$/);
+  const moved = runHandoffCli({ ...base, from: "agy", yes: true });
+  assert.match(moved.text, /^#12: agy:gemini -> claude$/);
+  assert.equal(moved.code, 0);
   assert.equal(bindingOf(dir).provider, "claude");
-  assert.equal(runHandoffCli({ ...base, from: "agy" }), "no issue pinned to agy is stuck");
+  assert.deepEqual(runHandoffCli({ ...base, from: "agy" }), { text: "no issue pinned to agy is stuck", code: 0 });
 });
 
 test("the preview of a --to nobody can take fails like --yes does", async (t) => {
