@@ -202,6 +202,7 @@ export const GROUPS = [
   { view: "Crate rider", file: "AgentsLine.tsx", component: "CrateRider", controls: [["Open", "{`${label}. Open`}"]] },
   { view: "Crate rider", file: "AgentsLine.tsx", component: "Rider", controls: [["Open robot", "{label}"]] },
   { view: "Lane head", file: "AgentsLine.tsx", component: "Lane", controls: [["Open task brief", "{[[`#${c.issue}`, c.title].filter(Boolean).join(\" \"), idleText(c), \"Open task brief\"].filter(Boolean).join(\". \")}"]] },
+  { view: "Planned area", file: "AgentsLine.tsx", component: "PlannedToggle", controls: [["Planned toggle", "Planned, "]] },
   { view: "Ship belt", file: "ShipBelt.tsx", component: "ShipCrate", controls: [["Open shipped crate", "{`${label}. Open`}"]] },
   { view: "Agents footer", file: "AgentsLine.tsx", component: "HistoryFooter", controls: [["Issue history issue number", "Issue history issue number"], ["Open issue history", "Open issue history"]] },
   {

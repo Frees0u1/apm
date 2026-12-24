@@ -14,10 +14,11 @@
 //     ~/.config/apm or ~/.local/state/apm. A test that sets either variable itself still wins;
 //   - npm (a test that packs the kit) keeps its cache and logs there too, not in ~/.npm, which a sandbox refuses.
 import fs from "node:fs";
+import nodeModule from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { makeRunDir, REPO_PATTERN, repoBase, SYSTEM_PATTERN, sweepRunDirs } from "../scripts/test-tmp.mjs";
+import { compileCacheDir, makeRunDir, REPO_PATTERN, repoBase, SYSTEM_PATTERN, sweepRunDirs } from "../scripts/test-tmp.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 // Engine state must never land in the repository root (an empty state folder once made a test write there). Note which of
@@ -32,6 +33,15 @@ process.on("exit", () => {
   console.error(`test guard: the run left engine state in the repository root: ${leaked.join(", ")} (a test wrote to the working folder; #1124)`);
   process.exitCode = 1;
 });
+// A compile cache that stays between runs, for the processes this file starts (mostly `node bin/apm-flow.mjs`). It comes
+// from the real system temporary folder, before TMPDIR changes below. The variable is read at start-up, so for this process
+// itself the cache is turned on here too: the test file and its imports load after this file.
+// No usable folder: no cache. A value that is already set wins.
+if (!process.env.NODE_COMPILE_CACHE) {
+  const cache = compileCacheDir();
+  if (cache) process.env.NODE_COMPILE_CACHE = cache;
+}
+if (process.env.NODE_COMPILE_CACHE) nodeModule.enableCompileCache?.(process.env.NODE_COMPILE_CACHE);
 if (!process.env.APM_TEST_TMP) {
   // No folder given by a caller: first remove the folders of dead runs, then make one with an owner record.
   // The system temporary folder first: a full run makes about 350 000 file events, and inside the repository each one

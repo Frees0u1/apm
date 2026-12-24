@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { GRACE_MS, makeRunDir, OWNER, OWNERLESS_GRACE_MS, REPO_PATTERN, SYSTEM_PATTERN, sweepRunDirs } from "../scripts/test-tmp.mjs";
+import { compileCacheDir, GRACE_MS, makeRunDir, OWNER, OWNERLESS_GRACE_MS, REPO_PATTERN, SYSTEM_PATTERN, sweepRunDirs } from "../scripts/test-tmp.mjs";
 
 const NOW = 1_700_000_000_000;
 const base = () => fs.mkdtempSync(path.join(os.tmpdir(), "sweep-base-"));
@@ -92,4 +92,35 @@ test("sweepRunDirs: a folder of another user stays", () => {
   const dir = folder(b, "apm-test-others", { pid: 1, child: null, startedAt: 0 });
   assert.deepEqual(sweep(b, alive(), { uid: process.getuid() + 1 }), []);
   assert.ok(fs.existsSync(dir));
+});
+
+test("compileCacheDir: makes apm-test-compile-cache-<uid> with mode 0700, and the sweep never removes it", () => {
+  const b = base();
+  const uid = process.getuid?.();
+  const dir = compileCacheDir({ base: b, uid });
+  assert.equal(dir, path.join(b, `apm-test-compile-cache-${uid ?? os.userInfo().username}`));
+  assert.equal(fs.statSync(dir).mode & 0o777, 0o700);
+  assert.equal(compileCacheDir({ base: b, uid }), dir, "a second call uses the same folder");
+  assert.ok(!SYSTEM_PATTERN.test(path.basename(dir)) && !REPO_PATTERN.test(path.basename(dir)));
+  fs.writeFileSync(path.join(dir, "entry"), "x");
+  aged(dir, 365 * 24 * 60 * 60 * 1000);
+  assert.deepEqual(sweep(b), []);
+  assert.ok(fs.existsSync(path.join(dir, "entry")));
+});
+
+test("compileCacheDir: null for a link, for a folder of another user and for a base that cannot be used", () => {
+  const uid = process.getuid?.();
+  const b = base();
+  const target = path.join(b, "elsewhere");
+  fs.mkdirSync(target);
+  fs.symlinkSync(target, path.join(b, `apm-test-compile-cache-${uid ?? os.userInfo().username}`));
+  assert.equal(compileCacheDir({ base: b, uid }), null);
+  assert.deepEqual(fs.readdirSync(target), []);
+  if (uid !== undefined) {
+    const other = base();
+    assert.equal(compileCacheDir({ base: other, uid: uid + 1 }), null, "the folder belongs to this user, the caller is another");
+  }
+  const file = path.join(base(), "file");
+  fs.writeFileSync(file, "x");
+  assert.equal(compileCacheDir({ base: file, uid }), null);
 });

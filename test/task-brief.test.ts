@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { AGENT_COLORS, ROLE_ICON, type CardAgent } from "../shared/agents.ts";
 import { lineBriefSchema, type LineBrief } from "../shared/agents-line.ts";
+import { FACTORY } from "../client/agents-line.ts";
 import type { RunRow } from "../shared/contracts.ts";
 import { handOffText, headlineText, briefActions, briefIssue, briefView, crateBrief, issueBrief, robotBrief, rowBrief, selectedRun, span, type BriefRow } from "../client/task-brief.ts";
 
@@ -37,15 +38,14 @@ test("an ended item draws its whole timeline: a node per entry, a round header o
   const { rows, selected } = briefView(ended, "r2", NOW);
   assert.equal(selected, "r2");
   assert.deepEqual(rows.filter((r) => r.kind === "round"), [{ kind: "round", round: 2 }]);
-  assert.equal(rows.findIndex((r) => r.kind === "round"), 3, "the header sits before the first entry of round 2, the hand-back");
+  const at = rows.findIndex((r) => r.kind === "round");
+  assert.equal((rows[at + 1] as { title: string }).title, "Findings back to implement", "the header sits before the first entry of round 2, the hand-back");
   const n = nodes(rows);
   assert.equal(n.length, 7);
   assert.deepEqual(n.filter((x) => x.fail).map((x) => x.run ?? x.title), ["r3", "r5"], "a reviewer with findings and a verifier fail carry a stamp");
-  assert.deepEqual(n.find((x) => x.run === "r4")!.waits, [{ kind: "quota", text: "Quota wait agy · 1h" }]);
-  assert.deepEqual(n.find((x) => x.run === "r5")!.waits, [{ kind: "permission", text: "Permission wait gh pr · 5m" }]);
-  assert.equal(n[2].since, "20m");
-  assert.equal(n[0].since, null);
-  const gap = rows.find((r) => r.kind === "gap");
+  assert.deepEqual(n.find((x) => x.run === "r4")!.waits, [{ kind: "quota", text: "Quota · 1h · agy", label: "Quota · 1h · agy" }]);
+  assert.deepEqual(n.find((x) => x.run === "r5")!.waits, [{ kind: "permission", text: "Permission · 5m", label: "Permission · 5m: gh pr" }], "no answer recorded: no who-and-verb part");
+  const gap = rows.find((r) => r.kind === "gap" && r.text.startsWith("Waited for"));
   assert.deepEqual(gap, { kind: "gap", text: "Waited for your approval · 1h" });
   assert.ok(rows.indexOf(gap!) === rows.length - 2, "the wait sits before the merge");
 });
@@ -58,14 +58,134 @@ test("a recorded review skip draws its own timeline node with the plan's reason 
   ]);
   const n = nodes(briefView(b, null, NOW).rows);
   assert.equal(n.length, 3);
-  assert.deepEqual([n[2].title, n[2].fail, n[2].run, n[2].waits], ["Review skipped: self-review is enough", false, null, []]);
+  assert.deepEqual([n[2].title, n[2].fail, n[2].run, n[2].waits, n[2].badge.icon], ["Review skipped: self-review is enough", false, null, [], "FastForward"]);
 });
 
 test("a lane is the role's badge in the provider's color; an unknown role or provider is neutral", () => {
   const b = brief([run("r1", "reviewer", 0), run("r2", "robot", 1, { provider: "mystery" })]);
   const [known, unknown] = nodes(briefView(b, null, NOW).rows);
   assert.deepEqual(known.badge, { color: AGENT_COLORS.claude.reviewer, icon: ROLE_ICON.reviewer, role: "reviewer" });
-  assert.deepEqual(unknown.badge, { color: AGENT_COLORS.other.implementer, icon: null, role: "robot" });
+  assert.deepEqual(unknown.badge, { color: AGENT_COLORS.other.implementer, icon: "Info", role: "robot" });
+});
+
+// A brief shaped like a real item: a planner, a slot wait, an implementer, one engine rework entry (x2), a fix run, a permission
+// wait the maintainer allowed once, and a reviewer that read an older head.
+const rework = { kind: "rework", at: iso(60), sinceMs: 1000, round: 2, issue: 7, pr: 9, head: "abcdef1234567", actor: "engine", reason: "conflict", count: 2, text: "PR 9 conflicts with the default branch: sent back ×2" };
+const shaped = brief([
+  run("r1", "planner", 0, { status: "planned", ended: iso(2) }),
+  run("r2", "implementer", 40, { sinceMs: 2_400_000, status: "awaiting-approval", pr: 9, ended: iso(50), slotWait: { ms: 31 * 60_000, busy: [1678, 1697, 1730, 1731, 1732, 1733] } }),
+  rework,
+  run("r3", "implementer", 65, { round: 2, cause: "rework", ended: iso(80), permissionWaits: [{ from: iso(66), to: iso(88), request: "q", subject: "git push origin agent/issue-7", decision: "allow", answer: "once", by: "maintainer", waitMs: 22 * 60_000 }] }),
+  run("r4", "reviewer", 81, { round: 2, status: "reviewed", findings: 1, stale: true, head: "1234567abcdef", pr: 9 }),
+]);
+
+test("a rework entry is one engine row with its reason and count; a fix run says what it fixes", () => {
+  const n = nodes(briefView(shaped, null, NOW).rows);
+  const re = n.find((x) => x.title.includes("conflicts"))!;
+  assert.equal(re.title, "PR 9 conflicts with the default branch: sent back ×2");
+  assert.deepEqual(re.badge, { color: FACTORY.steel, icon: "Cog", role: "engine" });
+  assert.equal(n.filter((x) => x.title.includes("conflicts")).length, 1);
+  assert.equal(n.find((x) => x.run === "r3")!.title, "Implementer fixed the conflict");
+  const refused = brief([{ ...rework, reason: "merge-refused" }, run("r1", "implementer", 70, { cause: "rework", status: "awaiting-approval" })]);
+  assert.equal(nodes(briefView(refused, null, NOW).rows)[1].title, "Implementer fixed the refused merge");
+  const causes = brief([run("a", "implementer", 0, { cause: "review-fix", ended: iso(1) }), run("b", "implementer", 1, { cause: "verify-fix", ended: iso(2) })]);
+  assert.deepEqual(nodes(briefView(causes, null, NOW).rows).map((x) => x.title), ["Implementer fixed the review findings", "Implementer fixed the verify fail"]);
+});
+
+test("every node row has a badge with an icon, from AGENT_COLORS or FACTORY, whatever its kind", () => {
+  const kinds = ["handover", "rework", "merge.queue.added", "merge.start", "merge.done", "merge.failed", "merge.synced", "merged", "review.skip", "closed", "hold", "hold.cleared", "approval", "supervisor.approve", "supervisor.escalate", "supervisor.allow", "fail", "something.new"];
+  const ev = (k: string, i: number) => ({ kind: k, at: iso(i), sinceMs: null, round: 1, issue: 7, text: `${k} text`, ...(["handover", "rework", "merge.queue.added", "merge.start", "merge.done", "merge.failed", "merge.synced", "merged"].includes(k) ? { actor: "engine" } : {}) });
+  const n = nodes(briefView(brief([...kinds.map(ev), run("r1", "robot", 30)]), null, NOW).rows);
+  assert.equal(n.length, kinds.length + 1);
+  const palette = new Set([...Object.values(FACTORY), ...Object.values(AGENT_COLORS).flatMap((p) => Object.values(p))]);
+  for (const x of n) {
+    assert.ok(x.badge.icon, `${x.title} has an icon`);
+    assert.ok(palette.has(x.badge.color), `${x.title} uses a palette color`);
+  }
+  assert.deepEqual(n.filter((x) => x.badge.icon === "Cog").length, 7, "the engine's steps wear the engine badge; merged wears the merge purple");
+  assert.equal(n.find((x) => x.title === "Merged text")!.badge.color, FACTORY.merge);
+});
+
+test("a slot wait is a segment before its run with the length, the role and the first busy items; the full list is the label", () => {
+  const { rows } = briefView(shaped, null, NOW);
+  const i = rows.findIndex((r) => r.kind === "gap" && r.text.startsWith("Waited 31m"));
+  assert.deepEqual(rows[i], { kind: "gap", text: "Waited 31m for an implementer slot: #1678, #1697, #1730 +3", label: "Waited 31m for an implementer slot: #1678, #1697, #1730, #1731, #1732, #1733" });
+  assert.equal((rows[i + 1] as { run: string }).run, "r2", "the segment sits right before the run it delayed");
+  const few = brief([run("r1", "planner", 0, { slotWait: { ms: 90_000, busy: [4] } })]);
+  assert.equal((briefView(few, null, NOW).rows[0] as { text: string }).text, "Waited 2m for a planner slot: #4");
+});
+
+test("a gap no wait explains shows from 5 min; a maintainer wait covers its gap and a slot wait its own", () => {
+  const b = brief([run("r1", "planner", 0, { ended: iso(1) }), run("r2", "implementer", 19, { ended: iso(20) }), run("r3", "verifier", 23)]);
+  const gaps = briefView(b, null, NOW).rows.filter((r) => r.kind === "gap").map((r) => (r as { text: string }).text);
+  assert.deepEqual(gaps, ["Waited 18m"], "3 min is too short");
+  const covered = brief([run("r1", "planner", 0, { ended: iso(1) }), run("r2", "implementer", 40)], [{ why: "needs-user", from: iso(5), to: iso(39), ms: 34 * 60_000 }]);
+  assert.deepEqual(briefView(covered, null, NOW).rows.filter((r) => r.kind === "gap"), [{ kind: "gap", text: "Waited for your answer · 34m" }]);
+  const slot = brief([run("r1", "planner", 0, { ended: iso(1) }), run("r2", "implementer", 40, { slotWait: { ms: 30 * 60_000, busy: [] } })]);
+  assert.deepEqual(briefView(slot, null, NOW).rows.filter((r) => r.kind === "gap"), [{ kind: "gap", text: "Waited 30m for an implementer slot", label: "Waited 30m for an implementer slot" }]);
+});
+
+test("a run's title is words: opened PR, finding count, passed or failed, asks you; an unknown status keeps role and status", () => {
+  const titles = (entries: unknown[]) => nodes(briefView(brief(entries), null, NOW).rows).map((x) => x.title);
+  assert.deepEqual(titles([
+    run("a", "planner", 0, { status: "planned" }), run("b", "implementer", 1, { status: "awaiting-approval", pr: 1816 }), run("c", "implementer", 2),
+    run("d", "reviewer", 3, { status: "reviewed", findings: 1 }), run("e", "reviewer", 4, { status: "reviewed", findings: 0 }),
+    run("f", "verifier", 5, { status: "pass", pr: 1816 }), run("g", "verifier", 6, { status: "fail", pr: 1816 }), run("h", "implementer", 7, { status: "needs-user" }),
+    run("i", "implementer", 8, { status: "design-review" }), run("j", "implementer", 9, { ended: iso(9) }), run("k", "robot", 10, { status: "odd" }),
+  ]), [
+    "Planner planned the work", "Implementer opened PR 1816", "Implementer is working", "Reviewer: 1 finding", "Reviewer: no findings", "Verifier passed PR 1816",
+    "Verifier failed PR 1816", "Implementer asks you", "Implementer opened a design draft", "Implementer ended", "Robot odd",
+  ]);
+});
+
+test("a stale review says it read an older head in its detail line and its label", () => {
+  const n = nodes(briefView(shaped, null, NOW).rows).find((x) => x.run === "r4")!;
+  assert.equal(n.title, "Reviewer: 1 finding");
+  assert.equal(n.detail, "claude · m · PR 9 · Older head 1234567");
+  assert.match(n.label, /read an older head 1234567/, "a screen reader hears which head");
+  assert.doesNotMatch(nodes(briefView(shaped, null, NOW).rows).find((x) => x.run === "r2")!.detail ?? "", /Older head/);
+});
+
+test("a permission wait is one short line; the maintainer reads `you`; the command is in the accessible label only", () => {
+  const n = nodes(briefView(shaped, null, NOW, "alice").rows).find((x) => x.run === "r3")!;
+  assert.deepEqual(n.waits, [{ kind: "permission", text: "Permission · 22m · you allowed once", label: "Permission · 22m · you allowed once: git push origin agent/issue-7" }]);
+  assert.match(n.label, /git push origin/);
+  const by = (b: string, answer: string) => brief([run("r1", "implementer", 0, { permissionWaits: [{ from: iso(0), to: iso(1), request: "q", subject: "s", decision: "allow", answer, by: b, waitMs: 60_000 }] })]);
+  assert.equal(nodes(briefView(by("alice", "once"), null, NOW, "alice").rows)[0].waits[0].text, "Permission · 1m · you allowed once");
+  assert.equal(nodes(briefView(by("supervisor", "deny"), null, NOW, "alice").rows)[0].waits[0].text, "Permission · 1m · supervisor denied");
+  assert.equal(nodes(briefView(by("bob", "always"), null, NOW).rows)[0].waits[0].text, "Permission · 1m · bob always allowed");
+});
+
+test("the gap clock keeps the latest end: an event or a shorter parallel run inside a long run does not move it back", () => {
+  const gaps = (entries: unknown[]) => briefView(brief(entries), null, NOW).rows.filter((r) => r.kind === "gap");
+  const event = { kind: "supervisor.allow", at: iso(5), sinceMs: null, round: 1, issue: 7, text: "supervisor allowed implementer for a while" };
+  assert.deepEqual(gaps([run("r1", "implementer", 0, { ended: iso(60) }), event, run("r2", "reviewer", 62)]), [], "2 min after the run ended");
+  const parallel = [run("r1", "implementer", 0, { ended: iso(60) }), run("r2", "reviewer", 1, { ended: iso(10) }), run("r3", "verifier", 62)];
+  assert.deepEqual(gaps(parallel), [], "the shorter run ended earlier, the longer one sets the clock");
+  assert.deepEqual(gaps([run("r1", "implementer", 0, { ended: iso(60) }), event, run("r2", "reviewer", 80)]), [{ kind: "gap", text: "Waited 20m" }]);
+});
+
+test("a fix run that asks, fails or is still working says so before what it fixes", () => {
+  const title = (over: Record<string, unknown>) => nodes(briefView(brief([run("a", "implementer", 0, { cause: "review-fix", ...over })]), null, NOW).rows)[0].title;
+  assert.equal(title({ status: "needs-user" }), "Implementer asks you");
+  assert.equal(title({ status: "failed" }), "Implementer failed");
+  assert.equal(title({}), "Implementer is fixing the review findings");
+  assert.equal(title({ ended: iso(5) }), "Implementer fixed the review findings");
+  assert.equal(title({ status: "awaiting-approval" }), "Implementer fixed the review findings");
+});
+
+test("a rejected approval has a cross, not a check", () => {
+  const approval = (outcome: string) => ({ kind: "approval", at: iso(0), sinceMs: null, round: 1, issue: 7, pr: 9, role: "human", outcome, text: `human ${outcome} PR 9` });
+  const icon = (o: string) => nodes(briefView(brief([approval(o)]), null, NOW).rows)[0].badge.icon;
+  assert.equal(icon("approved"), "Check");
+  assert.equal(icon("rejected"), "CircleX");
+});
+
+test("a payload without the new fields still parses and draws", () => {
+  const n = nodes(briefView(ended, null, NOW).rows);
+  assert.equal(n.length, 7);
+  assert.ok(n.every((x) => x.badge.icon && x.title));
+  assert.equal(n[0].title, "Planner planned the work");
 });
 
 test("the pressed run is selected even when the timeline lacks it (no node marked); with none pressed, the newest run", () => {

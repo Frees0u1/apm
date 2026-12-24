@@ -11,6 +11,7 @@ import { sameName } from "../shared/helpers.mjs";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useAct } from "./act";
 import { useBoardSubscription } from "./board-subscription";
+import { useDispatchRank } from "./board-context";
 import { feedGate } from "./feed-gate";
 import { useMe, useRepoEngineSnapshot } from "./Apm";
 import { AgentsLite } from "./AgentsLite";
@@ -56,6 +57,8 @@ function FullFlow({ repo, openAgent, full, onFull, modeSwitch }: { repo: string;
   const fetchLine = useRpc(lineAt);
   const line = useQuery({ queryKey: [...LINE_KEY, repo, "at"], queryFn: () => fetchLine({ repo }), staleTime: 0 });
   const snap = useRepoEngineSnapshot(repo);
+  // The Tasks dispatch order, for the planned lanes (the issues query is shared with Tasks).
+  const rank = useDispatchRank(repo);
   const toast = useToast();
   const a = useAct(toast);
   const me = useMe();
@@ -104,7 +107,7 @@ function FullFlow({ repo, openAgent, full, onFull, modeSwitch }: { repo: string;
   const pushGate = feedGate(feed, false);
   const push = pushGate.state === "failed" ? { error: pushGate.error, retry: feed.retry } : null;
   return (
-    <AgentsLine data={shown} loading={!shown && line.isLoading} error={line.error ? message(line.error) : null} onRetry={() => void line.refetch()} push={push} fresh={fresh} openAgent={openAgent} full={full} onFull={onFull} modeSwitch={modeSwitch}
+    <AgentsLine data={shown} rank={rank} loading={!shown && line.isLoading} error={line.error ? message(line.error) : null} onRetry={() => void line.refetch()} push={push} fresh={fresh} openAgent={openAgent} full={full} onFull={onFull} modeSwitch={modeSwitch}
       brief={{ repo, runs: snap.runs, runtime: snap.runtime, me, a, toast }} />
   );
 }

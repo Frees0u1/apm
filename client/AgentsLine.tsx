@@ -19,10 +19,11 @@ import { TaskBrief } from "./TaskBrief";
 import { useRequests } from "./Requests";
 import type { ShipItem, Supervisor } from "../shared/agents-line";
 import {
-  approvalMark, type ApprovalMark as ApprovalMarkData, bandTop, BOOTH_ROBOT_H, CARD_H, chipBox, chipDy, chipText, STAMP_CHIP_DY, type Rect, HOLD_H, handBackLoop, laneBoxes, laneDraw, laneTops, type Loop, loopChevron, reworkW, UNDER_X, SKIP_H, STAMP_GAP, STAMP_PR, TEXT_H, drawnCrew, escapeLeavesFull, FACTORY, handBacks, handBackTone, hasIdleHead, holdsForYou, idleLabel, idleText, liveLanes, lineGeometry, parseIssueInput, reworkLoop, shipAnimates, skipAt, stampAt, stampStyle, STATION_LABEL, STATIONS, visitsNow, wrapsOnShip,
-  type Arrivals, type Crate, type EngineHead, type Geometry, type LineData, type Stamp, type Station, type StationState, type Tone,
+  approvalMark, type ApprovalMark as ApprovalMarkData, bandTop, BOOTH_ROBOT_H, CARD_H, chipBox, chipDy, chipText, STAMP_CHIP_DY, type Rect, HOLD_H, handBackLoop, laneBoxes, laneDraw, laneTops, type Loop, loopChevron, reworkW, UNDER_X, SKIP_H, STAMP_GAP, STAMP_PR, TEXT_H, drawnCrew, escapeLeavesFull, FACTORY, handBacks, handBackTone, hasIdleHead, holdsForYou, idleLabel, idleText, laneGroups, laneSlots, PLANNED_W, lineGeometry, parseIssueInput, reworkLoop, shipAnimates, skipAt, stampAt, stampStyle, STATION_LABEL, STATIONS, visitsNow, wrapsOnShip,
+  type Arrivals, type Crate, type EngineHead, type Geometry, type LaneDraw, type LineData, type Stamp, type Station, type StationState, type Tone,
 } from "./agents-line";
 export { FACTORY };
+import { useKept } from "./kept";
 import { Robot } from "./Robot";
 import { bobPhase, robotBox } from "./robot-geometry";
 import { ShipBelt } from "./ShipBelt";
@@ -54,7 +55,7 @@ const REST = { restDisplacementThreshold: 0.5, restSpeedThreshold: 0.5 };
 // runtime, who the maintainer is, and the action runner.
 export type BriefEnv = { repo: string; runs: RunRow[] | null; runtime: RuntimeEntry[] | null; me: string | null; a: Act; toast: ToastApi };
 // `push`: the line's push feed (apm.line.changed) failed or stalled, so the line no longer follows the engine until Retry.
-type LineProps = { data: LineData | null; loading: boolean; error: string | null; onRetry(): void; push?: { error: string | null; retry(): void } | null; fresh: Arrivals; brief: BriefEnv; openAgent?: (agentId: string) => void; full?: boolean; onFull?(next: boolean): void; modeSwitch?: ReactNode };
+type LineProps = { data: LineData | null; rank?: ReadonlyMap<number, number>; loading: boolean; error: string | null; onRetry(): void; push?: { error: string | null; retry(): void } | null; fresh: Arrivals; brief: BriefEnv; openAgent?: (agentId: string) => void; full?: boolean; onFull?(next: boolean): void; modeSwitch?: ReactNode };
 
 export function AgentsLine(p: LineProps) {
   const ui = useUi();
@@ -119,7 +120,7 @@ function Line(p: LineProps & { onRobot(a: CardAgent, c: Crate | null): void; onC
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: space[2] }}>
         <View style={{ paddingHorizontal: compact ? 0 : space[4] }}>
           <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
-            {g ? <Floor g={g} data={p.data} loading={p.loading} tread={tread} fresh={p.fresh} onRobot={onRobot} onCrate={onCrate} onShip={onShip} /> : null}
+            {g ? <Floor g={g} data={p.data} rank={p.rank} loading={p.loading} tread={tread} fresh={p.fresh} onRobot={onRobot} onCrate={onCrate} onShip={onShip} /> : null}
           </View>
         </View>
       </ScrollView>
@@ -225,13 +226,14 @@ function Booth({ head, repo, supervisor, profile, onProfile, openAgent, onRobot,
 /* eslint-disable apm/no-style-literal -- the drawn factory scene (floor, lanes, crates, robots): its shapes are sized to the drawing, not to the UI scale */
 // Memoized: the footer's typing and the booth's profile sheet do not render every lane.
 const Floor = memo(FloorView);
-function FloorView({ g, data, loading, tread, fresh, onRobot, onCrate, onShip }: { g: Geometry; data: LineData | null; loading: boolean; tread: Animated.Value; fresh: Arrivals; onRobot(a: CardAgent, c: Crate | null): void; onCrate(c: Crate): void; onShip(item: ShipItem): void }) {
+function FloorView({ g, data, rank, loading, tread, fresh, onRobot, onCrate, onShip }: { g: Geometry; data: LineData | null; rank?: ReadonlyMap<number, number>; loading: boolean; tread: Animated.Value; fresh: Arrivals; onRobot(a: CardAgent, c: Crate | null): void; onCrate(c: Crate): void; onShip(item: ShipItem): void }) {
   const { reduceMotion } = useUi();
   const animates = shipAnimates({ reduceMotion });
   const crates = useMemo(() => data?.crates ?? [], [data]);
-  // No lane folds: a lane with no agent states why it waits.
-  const shown = useMemo(() => liveLanes(crates), [crates]);
-  const x = new Map(shown.map((c, i) => [c.issue, i * g.laneW]));
+  // No lane folds: a lane with no agent states why it waits. The planned lanes wait in a collapsible area at the right end.
+  const [plannedOpen, setPlannedOpen] = useKept("agents.planned", false);
+  const groups = useMemo(() => laneGroups(crates, rank), [crates, rank]);
+  const { lanes: shown, x, toggleX, width: contentW } = laneSlots(groups, g.laneW, plannedOpen);
   // A crate that just shipped keeps the lane it had until it lands in the bin and the lane fades out.
   const key = `${g.laneW}/${g.fit}`;
   const [seen, setSeen] = useState({ data, key, x });
@@ -240,7 +242,6 @@ function FloorView({ g, data, loading, tread, fresh, onRobot, onCrate, onShip }:
   // The lanes that wrap and drop their crate: the belt crate of the same issue enters after them.
   const handoff = new Set(leaving.filter((c) => wrapsOnShip(fresh.left.has(c.issue), animates)).map((c) => c.issue));
   if (seen.data !== data || seen.key !== key) setSeen({ data, key, x: new Map([...x, ...leaveX]) });
-  const contentW = Math.max(shown.length * g.laneW, g.laneW);
   const stations = new Map((data?.stations ?? []).map((s) => [s.station, s]));
   const ships = useMemo(() => data?.shipItems ?? [], [data]);
   const seamY = bandTop(g, STATIONS.length);
@@ -254,13 +255,29 @@ function FloorView({ g, data, loading, tread, fresh, onRobot, onCrate, onShip }:
             {[...shown, ...leaving].map((c) => (
               <Lane key={c.issue} g={g} crate={c} x={x.get(c.issue) ?? leaveX.get(c.issue) ?? null} tread={tread} fresh={fresh} animates={animates} onRobot={(a) => onRobot(a, c)} onCrate={() => onCrate(c)} />
             ))}
+            {toggleX !== null ? <PlannedToggle g={g} x={toggleX} count={groups.planned.length} open={plannedOpen} onToggle={() => setPlannedOpen((o) => !o)} /> : null}
           </View>
         </ScrollView>
         <ShipBelt g={g} ships={ships} tread={tread} freshShips={fresh.ships} handoff={handoff} onShip={onShip} />
       </View>
-      {!loading && data && !shown.length ? (
+      {!loading && data && !shown.length && toggleX === null ? (
         <Text style={{ position: "absolute", left: g.side, right: 0, top: bandTop(g, 0) + 32, textAlign: "center", fontSize: type.body.fontSize, color: F.muted }}>No work on the line</Text>
       ) : null}
+    </View>
+  );
+}
+
+// The planned area at the right end of the strip: lanes of work that wait for dispatch. Collapsed, only this toggle shows, with
+// the count; pressing it opens the planned lanes after it. It stands as tall as the head and is PLANNED_W wide, which is its
+// touch target on a phone too. Dashed left edge: the area is a different kind of lane.
+function PlannedToggle({ g, x, count, open, onToggle }: { g: Geometry; x: number; count: number; open: boolean; onToggle(): void }) {
+  return (
+    <View style={{ position: "absolute", left: x, top: 0, width: PLANNED_W, height: bandTop(g, STATIONS.length), borderLeftWidth: 1, borderStyle: "dashed", borderColor: F.steel }}>
+      <Press accessibilityRole="button" accessibilityState={{ expanded: open }} accessibilityLabel={`Planned, ${count}, waiting for dispatch. ${open ? "Press to collapse" : "Press to expand"}`} onPress={onToggle} hover={false} dim={false}
+        style={{ height: Math.max(g.headH, TARGET), alignItems: "center", justifyContent: "center", gap: 2 }}>
+        <Icon name={open ? "ChevronsLeft" : "ChevronsRight"} size={12} color={F.muted} />
+        <Text numberOfLines={1} style={{ fontSize: g.compact ? 9 : 10, fontWeight: "800", color: F.muted, fontVariant: TABULAR }}>{count}</Text>
+      </Press>
     </View>
   );
 }
@@ -451,7 +468,7 @@ function Lane({ g, crate: c, x, tread, fresh, animates, onRobot, onCrate }: { g:
         return at && y !== undefined ? <StampMark key={s} g={g} stamp={at.stamp} visits={at.visits} top={y} fresh={fresh.stamps.has(`${c.issue}/${at.index}`)} /> : null;
       })}
       {place.hold !== null ? <HoldTag key="hold" g={g} top={place.hold} /> : null}
-      {place.card !== null ? <MergeMark key="merge-progress" g={g} top={place.card} /> : null}
+      {place.card !== null && draw.mergeCard ? <MergeMark key="merge-progress" g={g} top={place.card} card={draw.mergeCard} /> : null}
       <CrateRider g={g} crate={c} y={y} wrap={wrap} riders={riders} gone={gone} floor={c.station === "shipped" ? 0 : bandTop(g, STATIONS.indexOf(c.station) + 1) - top - g.crateH} freshRobots={fresh.robots} onRobot={onRobot} onCrate={onCrate} />
     </Animated.View>
   );
@@ -529,16 +546,19 @@ function ReworkMark({ g, top, text }: { g: Geometry; top: number; text: string }
   );
 }
 
-// Merge in progress at the foot of the lane: the crate's PR has an active merge
-// attempt. An approved crate with no `merge` waits at Merge with no progress.
-function MergeMark({ g, top }: { g: Geometry; top: number }) {
+// The loading mark at the foot of the lane: the crate's PR has an active merge attempt or a place in the merge queue.
+// `Merging` while it merges, `Queued` while it waits its turn; the first crate of the queue (merging now, or next to merge)
+// is the strong mark, filled in the merge purple. A crate at Merge that is in no queue and merges nothing shows none.
+function MergeMark({ g, top, card }: { g: Geometry; top: number; card: NonNullable<LaneDraw["mergeCard"]> }) {
   const { reduceMotion } = useUi();
+  const ink = card.strong ? F.mergeInk : F.merge;
+  const place = card.place !== null ? `, place ${card.place}` : "";
   return (
-    <View pointerEvents="none" accessibilityLabel="Merge in progress"
+    <View pointerEvents="none" accessibilityLabel={card.now ? `Merge in progress${place}` : `Queued to merge${place}`}
       style={{ position: "absolute", left: 0, width: g.laneW, top, alignItems: "center" }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 3, paddingHorizontal: 6, height: CARD_H, borderRadius: 10, borderWidth: 1, borderColor: F.merge, backgroundColor: F.floor }}>
-        {reduceMotion ? <Icon name="LoaderCircle" size={11} color={F.merge} /> : <ActivityIndicator size="small" color={F.merge} style={{ transform: [{ scale: 0.6 }], width: 11, height: 11 }} />}
-        <Text numberOfLines={1} style={{ fontSize: g.compact ? 9 : 10, fontWeight: "800", color: F.merge }}>Merging</Text>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 3, paddingHorizontal: 6, height: CARD_H, borderRadius: 10, borderWidth: 1, borderColor: F.merge, backgroundColor: card.strong ? F.merge : F.floor }}>
+        {reduceMotion ? <Icon name="LoaderCircle" size={11} color={ink} /> : <ActivityIndicator size="small" color={ink} style={{ transform: [{ scale: 0.6 }], width: 11, height: 11 }} />}
+        <Text numberOfLines={1} style={{ fontSize: g.compact ? 9 : 10, fontWeight: "800", color: ink }}>{card.now ? "Merging" : "Queued"}</Text>
       </View>
     </View>
   );
@@ -603,6 +623,7 @@ function CrateRider({ g, crate: c, y, wrap, riders, gone, floor, freshRobots, on
       </Animated.View>
       {hidden.length ? <Chip text={chipText("+", hidden.length)} box={chipBox(anchor, "right", dy.more)} scale={chipScale} /> : null}
       {visits > 1 ? <Chip text={chipText("×", visits)} box={chipBox(anchor, "right", dy.visits)} scale={chipScale} /> : null}
+      {c.station === "merge" && c.queue?.position != null ? <Chip text={chipText("#", c.queue.position)} box={chipBox(anchor, "left", dy.queue)} scale={chipScale} /> : null}
       {c.paused ? <Chip icon="Hourglass" tone={F.warn} box={chipBox(anchor, "left", dy.hourglass)} scale={chipScale} /> : null}
     </View>
   );

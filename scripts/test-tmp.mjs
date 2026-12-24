@@ -5,6 +5,7 @@
 // when all of these hold: the name is exactly the name makeRunDir gives (`apm-test-` or `test-` and 6 characters), the entry
 // is a real folder of this user, and its owner is gone. A name that does not match, a link and another user's folder stay.
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { ignore } from "../shared/ignore.mjs";
 
@@ -15,6 +16,24 @@ export const GRACE_MS = 60_000;
 export const OWNERLESS_GRACE_MS = 24 * 60 * 60 * 1000;
 export const SYSTEM_PATTERN = /^apm-test-[A-Za-z0-9]{6}$/;
 export const REPO_PATTERN = /^test-[A-Za-z0-9]{6}$/;
+
+// The Node compile cache of the test processes: `<system temporary folder>/apm-test-compile-cache-<uid>`. It stays between
+// runs, so the name does not match SYSTEM_PATTERN and the sweep never removes it. Node checks each entry against the source
+// and the V8 flags, so a stale entry is only a miss. Returns null when the folder cannot be used (the run then has no cache).
+// `base` and `uid` are parameters for the tests.
+export function compileCacheDir({ base, uid = process.getuid?.() } = {}) {
+  try {
+    const who = uid ?? os.userInfo().username;
+    const dir = path.join(base ?? fs.realpathSync(os.tmpdir()), `apm-test-compile-cache-${who}`);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const st = fs.lstatSync(dir);
+    if (!st.isDirectory()) return null; // a link or a file: never follow it
+    if (uid !== undefined && st.uid !== uid) return null; // another user's folder
+    return dir;
+  } catch {
+    return null;
+  }
+}
 
 // The base in the repository (`<repo>/.apm/tmp`). `APM_TEST_REPO_TMP` redirects it: a test of the sweep or of a run
 // sets it to a folder of its own, so the sweep never lists the checkout's real folder.
