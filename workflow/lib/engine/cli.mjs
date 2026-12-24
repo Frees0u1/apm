@@ -319,8 +319,8 @@ function handoffText({ issue, from, to, yes, json, runId, engine, by, fail }, co
 // `engine cancel|permission|handoff <run>`: acts on the run's agent over the engine's own Paseo connection, which
 // withPaseo closes on every exit, a refusal through fail() included. `connect` opens the guarded connection (it throws
 // when there is none); only `permission` needs one, so cancel and handoff go on without it. Returns the text to print.
-export async function runEngineActionCli({ sub, id, request, answer, dir, root, by, option, flag, fail, connect, loadConfig, store, backendOf = (paseo) => (paseo ? paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) : null) }) {
-  const engineOf = () => ({ dir, config: loadConfig(root), store, now: () => Date.now() });
+export async function runEngineActionCli({ sub, id, request, answer, dir, root, by, option, flag, fail, connect, loadConfig, store, filingGh = null, backendOf = (paseo) => (paseo ? paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) : null) }) {
+  const engineOf = () => ({ dir, config: loadConfig(root), store, now: () => Date.now(), ...(filingGh ? { filingGh } : {}) });
   if (sub === "permission" && (id === "supervisor" || id === "overseer")) {
     return withPaseo(connect, async (paseo) => {
       const backend = backendOf(paseo);

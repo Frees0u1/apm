@@ -279,6 +279,37 @@ test("held filing: a bad edit, `always`, a question answer and a draft on a decl
   }
 });
 
+test("held filing: two answers at the same time file one issue", async (t) => {
+  const h = await held(t, FILE);
+  const answers = await Promise.allSettled([answerPermission(h.engine, h.run, "perm-e", "once", { by: "alice" }), answerPermission(h.engine, h.run, "perm-e", "once", { by: "bob" })]);
+  assert.deepEqual(answers.map((a) => a.status).sort(), ["fulfilled", "rejected"]);
+  assert.equal(answers.find((a) => a.status === "rejected").reason.code, "NOT_PENDING");
+  assert.equal(h.repo.issues.length, 1);
+});
+
+test("held filing: --upstream files on the kit repository with the kit's config and the environment lines", async (t) => {
+  const h = await held(t, "apm-flow request file --upstream --title T --body B --type Bug --state Triage");
+  const [f] = h.filings();
+  assert.equal(f.upstream, true);
+  const kitConfig = fs.readFileSync(new URL("../.github/apm.example.yml", import.meta.url), "utf8");
+  const gh = h.engine.filingGh;
+  h.engine.filingGh = async () => { const inner = await gh(); return (args, input) => (args.some((a) => /contents\//.test(a)) ? kitConfig : inner(args, input)); };
+  await answerPermission(h.engine, h.run, "perm-e", "once", { by: "alice" });
+  const post = h.repo.calls.find((c) => c.input !== undefined);
+  assert.ok(post.args.some((a) => a === `repos/${f.repo}/issues`));
+  assert.match(JSON.parse(post.input).body, /### Environment/);
+});
+
+test("held filing: `engine permission` answers it through the CLI with no agent connection", async (t) => {
+  const { runEngineActionCli } = await import("../workflow/lib/engine/cli.mjs");
+  const h = await held(t, FILE);
+  transition(h.dir, h.run, "lost", { note: "timed out" }, h.engine.now());
+  const call = (answer, extra = {}) => runEngineActionCli({ sub: "permission", id: h.run, request: "perm-e", answer, dir: h.dir, root: h.dir, by: "alice", option: (name, def) => extra[name] ?? def, flag: () => false, fail: (m) => { throw new Error(m); }, connect: async () => { throw new Error("no agent connection"); }, loadConfig: () => h.engine.config, store: h.engine.store, filingGh: h.engine.filingGh });
+  await assert.rejects(call("always"), /no grant/);
+  assert.equal(await call("once", { "--draft": '{"title":"Via CLI"}' }), `filed #100 for request perm-e of run ${h.run}`);
+  assert.deepEqual(h.repo.issues.map((i) => i.title), ["Via CLI"]);
+});
+
 test("held filing: the supervisor cannot answer it", async (t) => {
   const h = await held(t, FILE);
   await assert.rejects(answerPermission(h.engine, h.run, "perm-e", "once", { by: "supervisor:abc", resolutionBy: "supervisor" }), { code: "INVALID_ANSWER" });

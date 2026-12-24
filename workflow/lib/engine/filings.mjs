@@ -89,14 +89,26 @@ function declineFiling(engine, f, { by, note }, result) {
   return result();
 }
 
+// One answer at a time files a record: the claim is written inside the document's lock. Two answers that overlap (a double
+// click on the card) would both look for the marker before either created the issue, and file twice. A claim that a
+// crashed answer left expires after CLAIM_MS.
+const CLAIM_MS = 2 * 60_000;
+function claim(state, id, now) {
+  let won = false;
+  edit(state, (all) => all.map((f) => {
+    if (f.id !== id || f.status !== "held" || (f.filingAt && now - Date.parse(f.filingAt) < CLAIM_MS)) return f;
+    won = true;
+    return { ...f, filingAt: new Date(now).toISOString() };
+  }));
+  return won;
+}
+
 async function fileFiling(engine, f, { by, draft }, result) {
   const st = engineState(engine);
   const now = engine.now();
-  let cur = f;
-  if (draft != null) {
-    const next = applyDraftEdit(f.draft, draft);
-    cur = close(st, f.id, { draft: next, facts: draftView(next, f.repo) });
-  }
+  const next = draft != null ? applyDraftEdit(f.draft, draft) : null;
+  if (!claim(st, f.id, now)) throw Object.assign(new Error(`the filing ${f.id} is being filed by another answer`), { code: "NOT_PENDING" });
+  const cur = next ? close(st, f.id, { draft: next, facts: draftView(next, f.repo) }) : f;
   let res;
   try {
     res = await fileHeld(engine, cur);
@@ -105,10 +117,10 @@ async function fileFiling(engine, f, { by, draft }, result) {
   }
   if (!Number.isInteger(res.number)) {
     const message = (res.errors ?? []).join("; ") || "the filing failed";
-    close(st, f.id, { deliveryError: { message, at: new Date(now).toISOString() } });
+    close(st, f.id, { filingAt: null, deliveryError: { message, at: new Date(now).toISOString() } });
     throw invalid(`the engine could not file the issue: ${message}`, "FILING_FAILED");
   }
-  close(st, f.id, { status: "filed", number: res.number, url: res.url ?? null, by, deliveryError: null, closedAt: new Date(now).toISOString() });
+  close(st, f.id, { status: "filed", number: res.number, url: res.url ?? null, by, filingAt: null, deliveryError: null, closedAt: new Date(now).toISOString() });
   st.events.append({ kind: "filing.filed", run: f.run, request: f.request, by, issue: f.ref?.issue ?? null, repo: f.repo, filed: res.number, differences: res.differences?.length ?? 0 }, now);
   return result({ number: res.number, url: res.url ?? null, text: formatFile(res) });
 }
