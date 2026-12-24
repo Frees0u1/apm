@@ -11,7 +11,7 @@ import { createRunsTracker, type FetchRunsSections, type PageResult, type Sectio
 import { configExplain, notifyLog, profileDiff, queuedJobsFor, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume } from "../shared/contracts.ts";
 import {
   canCancel, canStepDown, capacityOverride, capacityRows, stepMin, stepText, stepValue, eventText, changeErrors, attentionLabelCount, clock, configRows, engineHeader, filterRuns, formatNonBlockingWait, isCurrent, joinPage, livePanelSchema, needsAttention, panelSchema, parseNonBlockingWait, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeEntrySchema, runtimeWhat, holdRelease, holdWho, splitHolds, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, runSlots, slotRuns, endedRuns, runCaption, slotWhere, cellPlan, runsEmpty, sourceBadge, userWaitSuspendedRuns,
-  decisionSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, MERGE_STAGE, MERGE_STAGES, ago, mergeApprover, mergeBadges, mergeEntrySchema, mergeFacts, mergeMeta, mergePanelRows, mergeRowLabel, mergeQueueSchema, mergeStepText, queuedRowsShown, mergeTitle, queueOrder, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
+  decisionSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, MERGE_STAGE, MERGE_STAGES, ago, mergeApprover, mergeBadges, mergeChipShown, mergeEntrySchema, mergeFacts, mergeMeta, mergePanelRows, mergeRowLabel, mergeQueueSchema, mergeStepText, queuedRowsShown, mergeTitle, queueOrder, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
 } from "../shared/panel.ts";
 
 import { engineChips, parseProviderReason } from "../shared/engine-chips.ts";
@@ -677,11 +677,29 @@ test("merge queue: badges and facts replace the dotted meta", () => {
     ["needs-you", "needs you"], ["outside", "outside APM"], ["stale", "stale approval"], ["duplicate", "duplicate of PR #3, PR #4"], ["partial", "partial: comments not read"],
   ]);
   assert.equal(mergeBadges(entry({ partial: true }))[0].tone, "muted");
-  assert.deepEqual(mergeFacts(entry(), NOW), ["head aaaaaaa"], "a current approval is the approve icon, not a fact");
-  assert.deepEqual(mergeFacts(entry({ approvedBy: null }), NOW), ["head aaaaaaa", "approved"], "an old record without a login keeps the plain fact");
-  assert.deepEqual(mergeFacts(entry({ approvedHead: null, approvedBy: null }), NOW), ["head aaaaaaa", "not approved"]);
-  assert.deepEqual(mergeFacts(entry({ approvedHead: "bbbbbbb2222", enqueuedAt: iso(120_000), attempts: 2 }), NOW).slice(0, 3), ["head aaaaaaa", "approved bbbbbbb", `queued ${ago(iso(120_000), NOW)}`]);
+  assert.deepEqual(mergeFacts(entry(), NOW), [], "a current approval is the approve icon, not a fact; no head sha");
+  assert.deepEqual(mergeFacts(entry({ approvedBy: null }), NOW), ["approved"], "an old record without a login keeps the plain fact");
+  assert.deepEqual(mergeFacts(entry({ approvedHead: null, approvedBy: null }), NOW), ["not approved"]);
+  assert.deepEqual(mergeFacts(entry({ approvedHead: "bbbbbbb2222", enqueuedAt: iso(120_000), attempts: 2 }), NOW).slice(0, 2), ["approved bbbbbbb", `queued ${ago(iso(120_000), NOW)}`]);
   assert.match(mergeFacts(entry({ attempts: 2, until: iso(-60_000) }), NOW).at(-1) ?? "", /attempt 2 of 5 · until \d\d:\d\d/);
+});
+
+test("merge queue (#1727): no sha shows twice on a row; only a stale approval names a sha", () => {
+  for (const e of [entry(), entry({ approvedBy: null }), entry({ approvedHead: null, approvedBy: null }), entry({ enqueuedAt: iso(60_000), attempts: 1 })]) {
+    assert.ok(!mergeFacts(e, NOW).some((f) => f.includes("aaaaaaa")), "the current head's sha is not a fact");
+  }
+  const stale = mergeFacts(entry({ approvedHead: "bbbbbbb2222" }), NOW);
+  assert.deepEqual(stale.filter((f) => /\b[0-9a-f]{7}\b/.test(f)), ["approved bbbbbbb"], "the approved head shows once when it differs from the head");
+});
+
+test("merge queue (#1727): only the head row and stages other than next draw the stage chip", () => {
+  assert.equal(mergeChipShown(entry({ stage: "next" }), false), false, "a next row that is not the head: the position says the order");
+  assert.equal(mergeChipShown(entry({ stage: "next" }), true), true, "the head keeps its chip");
+  for (const stage of MERGE_STAGES.filter((s) => s !== "next")) assert.equal(mergeChipShown(entry({ stage }), false), true, `${stage} keeps its chip`);
+  // The accessible name still says the stage when the chip is hidden.
+  const e = entry({ stage: "next", position: 3, clears: "its turn comes", needsYou: true });
+  assert.equal(mergeChipShown(e, false), false);
+  assert.equal(mergeRowLabel(e, MERGE_STAGE.next.word, mergeStepText(e, NOW)), "Open PR #7 Fix it on GitHub, position 3, next, clears when its turn comes, needs you, Approved by maint");
 });
 
 test("merge queue: order, header summary and row line", () => {

@@ -1,13 +1,13 @@
 // The For you tab's Merge queue (workflow/spec/merge.md section 3a, docs/design.md section 9): one row per PR that waits to merge, then the
-// 2 most recent merges in their own group. A row is a position badge, the PR title, a stage chip, the step, warning badges and quiet
-// facts; the old dotted meta line is gone. Rows glide in and out (never on the first load or a refresh with the same PRs), the chip
+// 2 most recent merges in their own group. A row is a title line (position badge, PR title) and one wrapping meta line (stage chip,
+// step, warning badges, approver, quiet facts). Rows glide in and out (never on the first load or a refresh with the same PRs), the chip
 // cross-fades when the stage changes, and reduce motion keeps only the fades.
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useLayoutEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Animated, Text, View } from "react-native";
-import { ago, MERGE_STAGE, mergeBadges, mergeApprover, mergeFacts, mergePanelRows, mergeRowLabel, mergeStepText, mergeTitle, mergeQueueGet, queuedRowsShown, shortSha, type MergeBadge, type MergeEntry, type MergeQueue } from "../shared/contracts";
+import { ago, MERGE_STAGE, mergeBadges, mergeApprover, mergeChipShown, mergeFacts, mergePanelRows, mergeRowLabel, mergeStepText, mergeTitle, mergeQueueGet, queuedRowsShown, shortSha, type MergeBadge, type MergeEntry, type MergeQueue } from "../shared/contracts";
 import { sameName } from "../shared/helpers.mjs";
 import { Group, Row, Title } from "./panel-kit";
 import { RunPresence } from "./run-ui";
@@ -85,28 +85,29 @@ const Name = ({ text }: { text: string }) => {
   return <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: c.foreground }}>{text}</Text>;
 };
 
+// A queued row is the title line (position, PR title) and one meta line that may wrap: the stage chip (none on a `next` row that
+// is not the head), the step when it adds a fact, warning badges, `✓ <approver>` as one unit, then the quiet facts.
 function QueueRow({ repo, e, first, head, now, paused }: { repo: string; e: MergeEntry; first: boolean; head: boolean; now: number; paused: string | null }) {
   const { c } = useUi();
-  const step = mergeStepText(e, now, paused), badges = mergeBadges(e), facts = mergeFacts(e, now), approver = mergeApprover(e);
+  const step = mergeStepText(e, now, paused), badges = mergeBadges(e), facts = mergeFacts(e, now), approver = mergeApprover(e), chip = mergeChipShown(e, head);
   const word = (MERGE_STAGE[e.stage as keyof typeof MERGE_STAGE] ?? MERGE_STAGE.held).word;
   const small = { fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight } as const;
+  const stale = !!e.approvedHead && e.approvedHead !== e.head;
   return (
     <Row first={first} highlight={head} onPress={() => open(gh(repo, e.pr))}
       label={mergeRowLabel(e, word, step)}
       title={<View style={{ flexShrink: 1, flexDirection: "row", alignItems: "center", gap: space[2] }}>{e.position ? <Position n={e.position} /> : null}<Name text={mergeTitle(e)} /></View>}>
-      {step ? <Text style={{ ...small, color: c.foreground }}>{step}</Text> : null}
-      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2] }}>
-        <MergeStagePill stage={e.stage} />
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: space[3], rowGap: space[1], minWidth: 0 }}>
+        {chip ? <MergeStagePill stage={e.stage} /> : null}
+        {step ? <Text style={{ ...small, color: c.foreground }}>{step}</Text> : null}
         {badges.map((b) => <Badge key={b.key} b={b} />)}
-      </View>
-      {approver ? (
-        <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ alignItems: "flex-start", gap: space[1] }}>
-          <Icon name="Check" size={14} color={c.statusSuccess} />
-          <Text numberOfLines={1} style={{ ...small, color: c.foregroundMuted }}>{approver.name}</Text>
-        </View>
-      ) : null}
-      <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: space[3], rowGap: space[1], minWidth: 0 }}>
-        {facts.map((f) => <Text key={f} style={{ ...small, color: e.approvedHead && e.approvedHead !== e.head && f.startsWith("approved") ? c.statusWarning : c.foregroundMuted, fontVariant: TABULAR }}>{f}</Text>)}
+        {approver ? (
+          <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ flexDirection: "row", alignItems: "center", gap: space[1], flexShrink: 0 }}>
+            <Icon name="Check" size={14} color={c.statusSuccess} />
+            <Text numberOfLines={1} style={{ ...small, color: c.foregroundMuted }}>{approver.name}</Text>
+          </View>
+        ) : null}
+        {facts.map((f) => <Text key={f} style={{ ...small, color: stale && f.startsWith("approved") ? c.statusWarning : c.foregroundMuted, fontVariant: TABULAR }}>{f}</Text>)}
       </View>
     </Row>
   );
