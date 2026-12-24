@@ -299,7 +299,7 @@ The merged deliveries are counted by origin: `human`, `generated`, `unknown` and
 
 The command keeps each sample in the history store. A rerun with the same window stores no sample twice. A run that stops during the history commit leaves the sources that it already committed. The next run gives the same `report.json` as a fresh run with an empty history.
 
-To clean up, delete `.apm/eva/` for everything, or delete `.apm/eva/history/` for the samples only. Git ignores both. The next run builds them again from the inputs that are available. [Offline report](../workflow/spec/report.md#offline-report) gives the file formats and the commit order. `test/eva-compare.test.mjs` tests the comparison. `test/eva-report.test.mjs` tests the command with fixtures in a temporary directory.
+To clean up, delete `.apm/eva/` for everything, or delete `.apm/eva/history/` for the samples only. Git ignores both. The next run builds them again from the inputs that are available. [Offline report](../workflow/spec/report.md#offline-report) gives the file formats and the commit order. `test/eva-compare.test.mjs` tests the comparison. The files `test/eva-report-*.test.mjs` test the command with fixtures in a temporary directory.
 
 ### Layout and CI
 
