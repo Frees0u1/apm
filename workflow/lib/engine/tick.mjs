@@ -26,7 +26,7 @@ import { formatLine, routeOf } from "../report.mjs";
 import { acquireLease, LEASE, LEASE_MS, quiescedTick, releaseLease } from "./lease.mjs";
 import { scan, signalKeys, summarize } from "../status.mjs";
 import { admit, gatherAdmitContext } from "./admit.mjs";
-import { freshFailure, stateFromAgent } from "./backend.mjs";
+import { stateFromAgent } from "./backend.mjs";
 import { buildHealth, hardOffTick, pauseSignalsFor } from "./control.mjs";
 import { askTimeouts } from "./asktimeout.mjs";
 import { confineStale, confineWorktree, sharedFolders } from "./confine.mjs";
@@ -220,7 +220,8 @@ function confineAdopted(ctx, r, adopt) {
 
 // What an ended run's backend said about its last turn (a failure the previous turn already reported is not captured).
 function endedDelivery(agent, r, now) {
-  const captureFailure = freshFailure(agent, r.delivery);
+  const staleFailure = agent?.lastFailure?.turnId && r.delivery?.previousTurn && agent.lastFailure.turnId === r.delivery.previousTurn;
+  const captureFailure = !staleFailure && (agent?.status === "error" || Boolean(agent?.lastFailure));
   return {
     ...(r.delivery ?? {}), idleObservedAt: new Date(now).toISOString(),
     backendError: captureFailure ? agent?.lastError ?? null : null,

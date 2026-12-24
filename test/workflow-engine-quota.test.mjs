@@ -713,6 +713,21 @@ test("a probe whose turn ended after reconcile read it does not pass on its text
   assert.equal(runs.readRun(dir, sibling).state, "suspended", "the sibling never resumed into the wall");
 });
 
+test("a running probe passes despite a failure of the older wall turn, but not with a failure of the turn it read (#1790)", async (t) => {
+  const { settleQuotaProbes } = await import("../workflow/lib/engine/recovery.mjs");
+  const { dir, mem, engine, advance, probe, at } = await probing(t);
+  const agent = mem.agents.get(runs.readRun(dir, probe).backend.agentId);
+  advance(5_000);
+  mem.say(probe, "Starting.", at());
+  // The status still reports running, as Paseo can just before it reports the end of the turn.
+  agent.lastFailure = { error: "quota", category: "quota", turnId: agent.turns.at(-1).id };
+  assert.deepEqual(await settleQuotaProbes(engine), [], "a failure of the turn read here");
+  assert.equal(runs.readRun(dir, probe).quotaProbe, "agy:gemini");
+  // Paseo keeps the failure of the wall turn before the resume until a turn completes.
+  agent.lastFailure = { error: "quota", category: "quota", turnId: "turn-of-the-wall" };
+  assert.deepEqual(await settleQuotaProbes(engine), [{ run: probe, pool: "agy:gemini" }]);
+});
+
 test("a probe whose turn ended idle after its reply is left to collect, which passes it at the turn end (#1790)", async (t) => {
   const { settleQuotaProbes } = await import("../workflow/lib/engine/recovery.mjs");
   const { dir, mem, engine, advance, probe, at, rejected } = await probing(t);

@@ -5,7 +5,7 @@ import { ignore } from "../../../shared/ignore.mjs";
 import { parseTarget } from "../providers.mjs";
 import { BYPASS_MODES, providerFor } from "../providers/index.mjs";
 import { admit, gatherAdmitContext, providerDropped, runtimeGates } from "./admit.mjs";
-import { freshFailure, stateFromAgent } from "./backend.mjs";
+import { stateFromAgent } from "./backend.mjs";
 import { heldRun, turnKey } from "./delivery.mjs";
 import { requeueStoppedRuns, stoppedSnapshot } from "./control.mjs";
 import { providerFetchedAt, readUsage, usageProviderStatus } from "./quota.mjs";
@@ -182,9 +182,10 @@ export async function settleQuotaProbes(engine, now = engine.now()) {
   return out;
 }
 
-// Whether a running probe passed: its last turn is a new reply with no banner, and its agent still runs that turn with no
-// new failure. The text alone is not enough: the turn may have ended since reconcile read the agent, with a structured
-// quota failure and no banner text. collect decides an ended turn.
+// Whether a running probe passed: its last turn is a new reply with no banner, and its agent still runs a turn with no
+// failure of that turn. The text alone is not enough: the turn may have ended since reconcile read the agent, with a
+// structured quota failure and no banner text. collect decides an ended turn. A failure of an older turn (the wall before
+// the resume) can stay on the agent until a turn completes, so only a failure of the turn read here counts.
 async function probePassed(backend, r, now) {
   const turn = await backend.lastTurn(r.backend);
   if (!turn?.text) return false;
@@ -192,7 +193,8 @@ async function probePassed(backend, r, now) {
   const stale = turnKey(turn) === r.delivery?.previousTurn || (dispatched && turn.at && Date.parse(turn.at) < Date.parse(dispatched));
   if (stale || assistantQuotaRejection(r.provider, turn, r, now)) return false;
   const agent = await backend.status(r.backend);
-  return ["running", "waiting"].includes(stateFromAgent(agent)) && !freshFailure(agent, r.delivery);
+  const failedHere = Boolean(turn.id) && agent?.lastFailure?.turnId === turn.id;
+  return ["running", "waiting"].includes(stateFromAgent(agent)) && !failedHere;
 }
 
 export function recoveryProviderStatus(engine, now = engine.now?.() ?? Date.now()) {
