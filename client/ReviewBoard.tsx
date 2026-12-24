@@ -12,8 +12,9 @@ import { reduced, springTo, useAnimatedValue, useEnter } from "./motion";
 import { Banner, Btn, Chip, InlineError, LoadError, MONO, MoreLink, msg, open, Sheet, TABULAR, useUi, Press, Skeleton, Empty } from "./kit";
 import { Meta } from "./Marks";
 import { NeedsYou } from "./NeedsYou";
+import { needsPrKeys, prKey } from "./needs-you";
 import { usePrWaiting, WaitingChip } from "./WaitingChip";
-import { RepoEnginesContext } from "./RepoEngines";
+import { ForYouContext, RepoEnginesContext, type ForYouShown } from "./RepoEngines";
 import { AgentRow, AgentsProvider, useLiveAgentId } from "./Agents";
 import { useHandBack } from "./HandBack";
 import { SUMMARY_STALE_MS, useUserRefresh } from "./refresh";
@@ -36,6 +37,9 @@ import { useTone, ToneScope, refOf, ManualBadge } from "./Board";
 
 // The maintainer can act on it: any design review, and code reviews except their own PRs in a repository that does not approve them with a comment.
 const canActOn = (pr: Pr) => pr.column === "review" && (pr.draft || !pr.mine || !!pr.selfApprove);
+
+// A repository the shell has no For you model for yet.
+const NO_FOR_YOU: ForYouShown = { needsYou: null, error: null, feedError: null };
 
 // Wide rows: the grid the header and every row share. Compact rows drop Agent and Updated.
 const COL = { agent: 168, checks: 112, verdict: 96, updated: 52, action: 96 } as const;
@@ -79,8 +83,11 @@ export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent
     if (target) consume();
   }, [target, consume]);
   const repos = useContext(ReposContext);
-  // Needs you: one source per repository, from the same cached feeds as Tasks. The engine chip scrolls to it.
-  const sources = repos.map((repo) => { const e = engines.get(repo.toLowerCase()); return { repo, inbox: e?.inbox ?? null, error: e?.inboxError ?? null, retry: e?.feeds?.inbox?.retry }; });
+  const forYou = useContext(ForYouContext);
+  // Needs you: one source per repository, the server's For you model the shell keeps open. The engine chip scrolls to it.
+  const sources = repos.map((repo) => ({ repo, ...(forYou.get(repo.toLowerCase()) ?? NO_FOR_YOU) }));
+  // The PRs that Needs you shows: the list sections below leave them out, so no PR shows twice.
+  const needsPrs = needsPrKeys(sources);
   // The Merge queue panel's own read decides the handoff: the list and the panel share it, so a PR is never in both.
   const queueRepo = sources[0]?.repo ?? null;
   const queueQuery = useMergeQueue(queueRepo);
@@ -89,8 +96,11 @@ export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent
     if (queueRepo && queueQuery.data) m.set(queueRepo.toLowerCase(), queueQuery.data.mergeQueue);
     return m;
   }, [queueRepo, queueQuery.data]);
-  const sections = reviewSections(prs, engines, panelQueues);
-  const reviewCount = sections.find((s) => s.key === "waits")?.items.length ?? 0;
+  // The PRs to review are Needs you items now; the other sections keep the rest until In flight replaces them.
+  const sections = reviewSections(prs, engines, panelQueues)
+    .filter((s) => s.key !== "waits")
+    .map((s) => ({ ...s, items: s.items.filter((p) => !needsPrs.has(prKey(p.repo, p.number))) }))
+    .filter((s) => s.items.length > 0);
   const open = (pr: Pr) => setSel({ key: keyOf(pr), snapshot: pr });
   const prOf = (repo: string, n: number) => prs.find((x) => x.number === n && sameName(x.repo, repo));
   const needs = useContext(OpenNeedsContext);
@@ -126,9 +136,6 @@ export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent
         <View onLayout={(e) => { needsY.current = e.nativeEvent.layout.y; }}>
           <NeedsYou
             sources={sources}
-            prsLoaded={view.kind === "full"}
-            prsError={!!q.error || loginFailed || errors.length > 0}
-            reviewCount={reviewCount}
             openAgent={openAgent}
             canOpenReview={(repo, n) => !!prOf(repo, n)}
             onOpenReview={(repo, n) => { const pr = prOf(repo, n); if (pr) open(pr); }}
@@ -394,7 +401,7 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
         if (isStale(e)) void qc.invalidateQueries({ queryKey: ["apm", "summary", pr.repo, pr.number] });
         return;
       }
-      toast.error(`Couldn't ${ACT_VERB[kind]} #${pr.number}. ${isStale(e) ? staleMessage(kind) : msg(e)} Open it in To review to retry.`);
+      toast.error(`Couldn't ${ACT_VERB[kind]} #${pr.number}. ${isStale(e) ? staleMessage(kind) : msg(e)} Open it in Needs you to retry.`);
       if (isStale(e)) void qc.invalidateQueries({ queryKey: ["apm", "summary", pr.repo, pr.number] });
     },
     // The refetch brings the server's view; the list keeps showing the action until that view has caught up.

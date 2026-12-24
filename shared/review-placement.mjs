@@ -227,10 +227,12 @@ export function placePrReview(input) {
     return result("merge", queueReason(queueEntry, checks), MERGE_QUEUE_STAGES.has(queueEntry.stage) ? queueEntry.stage : "merging", { inMergeQueue: true });
   }
 
-  // Head-matched hold entry: awaiting-approval / stale-approval means maintainer approval is next;
+  // Head-matched hold entry: awaiting-approval / stale-approval means maintainer approval is next, unless the PR is
+  // already approved at its head (`approved`): then the hold only lags a tick behind and the PR is Merging;
   // other hold stages (e.g. waiting, refused, checks) stay in Agents revising.
   if (holdEntry) {
     if (holdEntry.stage === "awaiting-approval" || holdEntry.stage === "stale-approval") {
+      if (approved) return result("merge", "Approved", "approved");
       return result("review", holdEntry.stage === "stale-approval" ? "Approved an older commit" : "Awaiting approval", holdEntry.stage, { readyForReview: true });
     }
     return result("revise", holdEntry.why ? `Held: ${holdEntry.why}` : "Held", "held");

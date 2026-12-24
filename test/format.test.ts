@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { age, approvalConfirmation, approvalTransitionStatus, enterChoice, errorText, firstLine, forYouClear, isMergeQueued, matchesRepo, neededPreview, reviewBadge, reviewSections, reviewsWhileVerifying, stageOf } from "../client/format.ts";
+import { age, approvalConfirmation, approvalTransitionStatus, enterChoice, errorText, firstLine, isMergeQueued, matchesRepo, neededPreview, reviewSections, reviewsWhileVerifying, stageOf } from "../client/format.ts";
 import { bodyExcerpt } from "../server/logic.ts";
 import { inboxSchema, runsFeedSchema } from "../shared/panel.ts";
 
@@ -147,14 +147,10 @@ test("approvalConfirmation: passing verdict, verdicts disabled, and draft design
   });
 });
 
-test("Reviews keeps passed and failed PR rows while the badge counts independent intervention cards", () => {
+test("Reviews keeps passed and failed PR rows", () => {
   const passed = { repo: "o/r", number: 1, column: "review" as const, draft: false, verdict: "pass" as const, mine: false };
   const failed = { ...passed, number: 2, column: "revise" as const, verdict: "fail" as const };
-  const inbox = inboxSchema.parse({ repo: "o/r", decisions: [], permissions: [], noVerdict: [], error: null });
   assert.deepEqual(reviewSections([passed, failed]).map((s) => s.items), [[passed], [failed]]);
-  assert.equal(reviewBadge([inbox, null]), 0);
-  const decisions = [1, 2].map((pr) => ({ id: `d-${pr}`, kind: "ask", question: "q", ref: { pr }, facts: null, options: [], run: null, at: "2026-12-12T00:00:00Z", maintainerOnly: false, recommendation: null }));
-  assert.equal(reviewBadge([inboxSchema.parse({ ...inbox, decisions })]), 2);
 });
 
 test("Reviews places routine verification in Working and keeps completed verdicts and manual reviews in place", () => {
@@ -234,24 +230,4 @@ test("The panel's own queue read decides the handoff once it answers", () => {
   assert.deepEqual(reviewSections([row], inboxQueued, new Map([["o/r", { prs: [{ pr: 1, head: "aaa", stage: "next" }], merged: [] }]])), [], "panel data hides a queued merge");
   // The panel answered but its record predates the queue entry: the transitional row stays until the next poll.
   assert.deepEqual(reviewSections([row], inboxQueued, new Map([["o/r", { prs: [], merged: [] }]])).map((s) => s.key), ["approving"], "no duplicate and no gap while the panel catches up");
-});
-
-test("forYouClear shows All clear only when both reads succeed and nothing waits", () => {
-  const base = { inboxLoaded: true, inboxError: false, inboxCount: 0, prsLoaded: true, prsError: false, reviewCount: 0 };
-  // Empty state: no inbox cards, no To review PRs.
-  assert.equal(forYouClear(base), true);
-  // Review-only: a PR waits in To review.
-  assert.equal(forYouClear({ ...base, reviewCount: 1 }), false);
-  // Inbox-only: a Needs you card waits.
-  assert.equal(forYouClear({ ...base, inboxCount: 1 }), false);
-  // Revising-only or merge-queue-only: reviewCount is 0 when only revising/merge sections have rows.
-  const revisingOnly = reviewSections([{ column: "revise", repo: "o/r", number: 2, headSha: "bbb" }]);
-  const revisingReviewCount = revisingOnly.find((s) => s.key === "waits")?.items.length ?? 0;
-  assert.equal(forYouClear({ ...base, reviewCount: revisingReviewCount }), true);
-  // Loading states suppress All clear.
-  assert.equal(forYouClear({ ...base, inboxLoaded: false }), false);
-  assert.equal(forYouClear({ ...base, prsLoaded: false }), false);
-  // Error states suppress All clear.
-  assert.equal(forYouClear({ ...base, inboxError: true }), false);
-  assert.equal(forYouClear({ ...base, prsError: true }), false);
 });
