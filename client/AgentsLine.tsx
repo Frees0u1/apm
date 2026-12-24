@@ -24,6 +24,7 @@ import {
 } from "./agents-line";
 export { FACTORY };
 import { ShipBelt } from "./ShipBelt";
+import { AgentsTitleRow } from "./AgentsTitleRow";
 import { Banner, Btn, IconButton, MONO, PickRow, Press, SettingInput, Sheet, Skeleton, TABULAR, UiContext, useUi, type C } from "./kit";
 import { exitTo, reduced, spring, springTo, useAnimatedValue, useCountPop, useMeter, usePresence, useRowMotion } from "./motion";
 import { optical, radius, space, type } from "./tokens";
@@ -130,14 +131,11 @@ function Line(p: LineProps & { onRobot(a: CardAgent, c: Crate | null): void; onC
   const g = useMemo(() => (width ? lineGeometry(compact, width, idleHead) : null), [compact, width, idleHead]);
   return (
     <View style={{ flex: 1, backgroundColor: F.floor }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], paddingHorizontal: space[4], paddingTop: compact ? space[1] : space[3], paddingBottom: compact ? space[1] : space[2], minHeight: compact ? 36 : 44 }}>
-        <Text accessibilityRole="header" style={{ fontSize: type.heading.fontSize, lineHeight: type.heading.lineHeight, fontWeight: "700", color: F.text }}>Agents</Text>
-        <View style={{ flex: 1 }} />
-        {p.modeSwitch ? <View style={{ width: compact ? 140 : 176 }}>{p.modeSwitch}</View> : null}
+      <AgentsTitleRow modeSwitch={p.modeSwitch}>
         {live ? <ModeTag lamp={F.ok} label="Live" />
-          : <ModeTag lamp={F.hazard} label={`Replay · ${atEvent?.clock ?? "start"}`} onNow={onNow} />}
+          : <ModeTag lamp={F.hazard} label={compact ? "Replay" : `Replay · ${atEvent?.clock ?? "start"}`} a11y={`Replay · ${atEvent?.clock ?? "start"}`} onNow={onNow} />}
         {p.onFull ? <IconButton icon={p.full ? "Minimize2" : "Maximize2"} label={p.full ? "Exit full screen" : "Full screen"} onPress={() => p.onFull?.(!p.full)} /> : null}
-      </View>
+      </AgentsTitleRow>
       <Booth head={p.data?.engine ?? null} repo={p.data?.repo ?? []} supervisor={p.data?.supervisor ?? null} profile={p.profile} onProfile={p.onProfile} openAgent={live ? p.openAgent : undefined} onRobot={onRobot} loading={p.loading} error={!!p.error && !p.data} />
       {p.error ? <View style={{ paddingHorizontal: space[4], paddingBottom: space[2] }}><Banner text="Couldn't read the engine's records" detail={p.error} onRetry={p.onRetry} /></View> : null}
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: space[2] }}>
@@ -154,18 +152,19 @@ function Line(p: LineProps & { onRobot(a: CardAgent, c: Crate | null): void; onC
 }
 
 // Live, or the replayed time; in replay it is also the way back to now (the phone has no Now button).
-function ModeTag({ lamp, label, onNow }: { lamp: string; label: string; onNow?(): void }) {
+// On a phone the replay tag reads `Replay` alone (the console's event label shows the time), so the title row fits; `a11y` keeps the time.
+function ModeTag({ lamp, label, a11y = label, onNow }: { lamp: string; label: string; a11y?: string; onNow?(): void }) {
   const { touch } = useUi();
   const body = (
     <>
       <Lamp color={lamp} size={8} glow />
-      <Text style={{ fontSize: type.meta.fontSize, fontWeight: "700", color: F.text, fontVariant: TABULAR, letterSpacing: 0.5 }}>{label}</Text>
+      <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.meta.fontSize, fontWeight: "700", color: F.text, fontVariant: TABULAR, letterSpacing: 0.5 }}>{label}</Text>
       {onNow ? <Icon name="X" size={12} color={F.muted} /> : null}
     </>
   );
-  const look = { height: touch ? 32 : 24, flexDirection: "row" as const, alignItems: "center" as const, gap: space[1] + optical, paddingHorizontal: space[2], borderRadius: radius.control, borderWidth: 1, borderColor: F.edge, backgroundColor: F.panel };
+  const look = { height: touch ? 32 : 24, flexShrink: 1, minWidth: 0, flexDirection: "row" as const, alignItems: "center" as const, gap: space[1] + optical, paddingHorizontal: space[2], borderRadius: radius.control, borderWidth: 1, borderColor: F.edge, backgroundColor: F.panel };
   if (!onNow) return <View style={look}>{body}</View>;
-  return <Press accessibilityRole="button" accessibilityLabel={`${label}. Back to now`} onPress={onNow} hitSlop={6} style={look}>{body}</Press>;
+  return <Press accessibilityRole="button" accessibilityLabel={`${a11y}. Back to now`} onPress={onNow} hitSlop={6} style={look}>{body}</Press>;
 }
 
 // An indicator lamp. `glow` lights it (a soft halo); unlit lamps are flat.

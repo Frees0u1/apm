@@ -15,7 +15,7 @@ import { type ConfigData } from "./login";
 import { enterChoice, matchesRepo } from "./format";
 import { ApmLockup } from "./brand";
 import { LiveUpdatesFlow, LiveUpdatesRow } from "./LiveUpdates";
-import { optical, radius, space, type } from "./tokens";
+import { contentWidth, optical, radius, space, type } from "./tokens";
 
 /* ---------- Onboarding and Settings ---------- */
 
@@ -101,7 +101,7 @@ export function SettingsView({ data, onRetry, repo, onStats, onNotifications }: 
       {about ? <View style={{ flex: 1 }}><About pad={pad} repo={repo} onBack={() => setAbout(false)} onFixGitHub={fixGitHub} onLive={() => { setAbout(false); setLive(true); }} onStats={onStats} /></View> : null}
       {live ? <View style={{ flex: 1 }}><LiveUpdatesFlow data={data} pad={pad} onBack={() => setLive(false)} /></View> : null}
       <View style={{ flex: away ? 0 : 1, display: away ? "none" : "flex" }}>
-      <View style={{ width: "100%", maxWidth: 760 + pad * 2, alignSelf: "center", paddingHorizontal: pad, paddingTop: space[4], paddingBottom: space[2], gap: space[3] }}>
+      <View style={{ width: "100%", maxWidth: contentWidth.panel + pad * 2, alignSelf: "center", paddingHorizontal: pad, paddingTop: space[4], paddingBottom: space[2], gap: space[3] }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space[3] }}>
           <Text accessibilityRole="header" style={{ flex: 1, fontSize: type.heading.fontSize, lineHeight: type.heading.lineHeight, fontWeight: type.heading.fontWeight, color: c.foreground }}>Settings</Text>
           <Btn kind="quiet" icon="Info" label="About" a11y="Open About" onPress={() => { remember(); setAbout(true); }} />
@@ -196,7 +196,7 @@ function BoardSettings({ data, onRetry, pad, repo, onNotifications, onLive, show
   return (
     <View style={{ flex: 1 }}>
       <ScrollView ref={scroller} keyboardShouldPersistTaps="handled" style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: space[2], paddingBottom: space[7] }}>
-        <View style={{ width: "100%", maxWidth: 760, alignSelf: "center", gap: space[6] }}>
+        <View style={{ width: "100%", maxWidth: contentWidth.panel, alignSelf: "center", gap: space[6] }}>
           {data.error ? <Banner text={data.error} onRetry={onRetry} /> : null}
           <SettingGroup title="Repositories">
             <View style={{ paddingHorizontal: space[4], paddingVertical: space[3], gap: space[1], alignItems: "flex-start" }}>
@@ -231,7 +231,7 @@ function BoardSettings({ data, onRetry, pad, repo, onNotifications, onLive, show
         </View>
       </ScrollView>
       <View style={{ borderTopWidth: 1, borderColor: c.border, backgroundColor: c.surface1, paddingHorizontal: pad, paddingVertical: space[3] }}>
-        <View style={{ width: "100%", maxWidth: 760, alignSelf: "center", flexDirection: "row", alignItems: "center", gap: space[2] }}>
+        <View style={{ width: "100%", maxWidth: contentWidth.panel, alignSelf: "center", flexDirection: "row", alignItems: "center", gap: space[2] }}>
           <View style={{ flex: 1, minWidth: 0 }}>{errors.other ? <InlineError text={errors.other} /> : null}</View>
           <Btn kind="quiet" label="Discard" a11y="Discard the changes" disabled={!dirty || mut.isPending} onPress={discard} />
           <Btn kind="accent" label={mut.isPending ? "Saving…" : saved ? "Saved" : "Save"} icon={mut.isPending ? undefined : saved ? "Check" : undefined} a11y="Save settings" disabled={!dirty || mut.isPending} onPress={submit} />

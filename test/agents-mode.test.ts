@@ -78,6 +78,46 @@ test("agents mode: the component split keeps the line hooks in Full flow and the
   assert.ok(!full.includes("useRunsPaging") && !full.includes("runsPage") && !full.includes("attentionPage"));
 });
 
+test("agents mode: Full flow and Lite draw one shared title row, outside Lite's centred column", () => {
+  const row = src("AgentsTitleRow.tsx");
+  // Heading, then the switch right beside it, then the mode's controls at the right end; the heading and the switch never shrink.
+  const heading = row.indexOf(">Agents</Text>");
+  const sw = row.indexOf("{modeSwitch}");
+  const rest = row.indexOf("{children}");
+  assert.ok(heading > 0 && heading < sw && sw < rest, "Agents, then the switch, then the controls");
+  assert.match(row, /accessibilityRole="header" numberOfLines=\{1\} style=\{\{ flexShrink: 0,/);
+  assert.match(row, /style=\{\{ flexShrink: 0, width: compact \? AGENTS_SWITCH_WIDTH\.compact : AGENTS_SWITCH_WIDTH\.wide \}\}/);
+  // One padding and one minimum height for both modes; no width cap, so the row is full width in both.
+  assert.match(row, /paddingHorizontal: compact \? space\[3\] : space\[4\], paddingVertical: space\[1\], minHeight: compact \? AGENTS_TITLE_ROW_HEIGHT\.compact : AGENTS_TITLE_ROW_HEIGHT\.wide/);
+  assert.ok(!row.includes("maxWidth"));
+  const line = src("AgentsLine.tsx");
+  assert.match(line, /<AgentsTitleRow modeSwitch=\{p\.modeSwitch\}>/);
+  assert.ok(!line.includes(">Agents</Text>"), "Full flow has no title of its own");
+  const lite = src("AgentsLite.tsx");
+  assert.ok(!lite.includes(">Agents</Text>"), "Lite has no title of its own");
+  // In Lite the row sits above the scroll view, so the centred Runs column does not move it.
+  const at = lite.indexOf("<AgentsTitleRow modeSwitch={p.modeSwitch} />");
+  assert.ok(at > 0 && at < lite.indexOf("<ScrollView"), "the Lite title row is above the ScrollView");
+  // The switch is made once, in the shell, and the Full screen button stays in Line (the feature map reads both there).
+  assert.match(src("AgentsTab.tsx"), /const modeSwitch = <Segmented /);
+  assert.match(line.slice(line.indexOf("function Line(")), /label=\{p\.full \? "Exit full screen" : "Full screen"\}/);
+});
+
+test("agents mode: the switch keeps one single-line height", () => {
+  const kit = src("kit.tsx");
+  const seg = kit.slice(kit.indexOf("export function Segmented"), kit.indexOf("export function Segmented") + 2000);
+  assert.match(seg, /minHeight: 28/);
+  assert.match(seg, /<Text numberOfLines=\{1\} style=\{\{ fontSize: type\.body\.fontSize, lineHeight: type\.body\.lineHeight,/);
+});
+
+test("agents mode: the title row is taller than its tallest control in either mode", () => {
+  // The tallest control is the 40 px touch IconButton (kit.tsx), plus 4 px padding above and below.
+  assert.match(src("kit.tsx"), /const size = touch \? 40 : 32;/);
+  const m = src("AgentsTitleRow.tsx").match(/AGENTS_TITLE_ROW_HEIGHT = \{ compact: (\d+), wide: (\d+) \}/);
+  assert.ok(m, "the row heights are declared");
+  for (const h of [Number(m[1]), Number(m[2])]) assert.ok(h >= 40 + 2 * 4, `${h} fits the 40 px button and the padding`);
+});
+
 test("agents mode: the APM tab has no Runs panel and no run brief", () => {
   const apm = src("Apm.tsx");
   for (const gone of ["RunSlotsPanel", "useRunsPaging", "TaskBrief", "openRun"]) assert.ok(!apm.includes(gone), `Apm.tsx has no ${gone}`);
