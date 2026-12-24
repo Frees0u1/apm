@@ -138,6 +138,7 @@ When a provider reports an explicit quota failure, the run enters **Waiting for 
 
   The [engine spec](../workflow/spec/engine.md#quota) states the rule in full.
 - A run waiting for a provider that the active profile dropped (with no `drain` entry) gives way at once instead of waiting: an implementer's turn goes back to its issue and opens a **Move to another model** card; another role's run is lost and its **Stalled** card names the provider. A move cancels every waiting implementer run of the issue.
+- If the agent or backend of a quota-suspended planner, verifier or reviewer is gone when the quota resumes, the run is lost. The engine then starts one fresh run of the same role on the same target and opens no **Stalled** card. The event `run.quota-retry` names the lost run and its reason. If the fresh run is lost again (a reviewer: on the same head), the **Stalled** card opens. An implementer turn is not affected: it goes back to its inbox.
 - If a quota-suspended verifier or reviewer targets an obsolete or unverifiable PR head, the engine supersedes it (cancelling the stale run with preserved evidence and retargeting any reviewer slot to the current head) even while quota is unavailable, schedules at most one eligible fresh run for the current head, and dismisses obsolete stall decisions once recovery is queued, in-flight, or complete—while respecting `Manual`, runtime holds, and unresolved current-head failures.
 
 ### Bound implementer sessions, budgets, and cleanup
