@@ -65,6 +65,12 @@ test("intake ask: planner keeps the intake-file card for --file, --upstream, Epi
     'apm-flow request file --title "$(cat notes.md)" --body b --type Bug --state Triage',
     'node bin/apm-flow.mjs request file --title "$(cat notes.md)" --body b --type Bug --state Triage',
     "apm-flow request file --title t --body b --type Bug --state Triage > .apm/tmp/out.txt",
+    // An environment prefix can point the write at another repository or identity.
+    "GH_REPO=other/repo apm-flow request file --title t --body b --type Bug --state Triage",
+    "env GH_REPO=other/repo apm-flow request file --title t --body b --type Bug --state Triage",
+    "env GH_TOKEN=x apm-flow request file --title t --body b --type Bug --state Triage",
+    "timeout 30 apm-flow request file --title t --body b --type Bug --state Triage",
+    "apm-flow request file --repo other/repo --title t --body b --type Bug --state Triage",
   ];
   for (const command of heldCases) {
     const d = decideFor("planner", command);

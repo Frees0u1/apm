@@ -45,7 +45,7 @@ function spawnText(line, units) {
   return SPAWN_AGENT_TEXT.test(data ? unquoted(line) : line.replace(/['"]/g, " ")) || SPAWN_IN_CODE.test(line);
 }
 // The request's own action for a behavior, when it lists actions (ACP): once, never "always" (grants are APM's).
-const actionFor = (request, behavior) => {
+export const actionFor = (request, behavior) => {
   const a = (request?.actions || []).find((x) => x.behavior === behavior && !/always/i.test(x.id));
   return a ? { selectedActionId: a.id } : {};
 };

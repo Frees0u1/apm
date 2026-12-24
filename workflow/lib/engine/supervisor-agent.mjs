@@ -16,7 +16,7 @@
 // tick), and each open decision is sent once to each agent: one briefed to an agent that is gone goes to its
 // replacement. The answer is applied by the engine's route step (tick.mjs).
 import { ignore } from "../../../shared/ignore.mjs";
-import { decide, normalize, unitsOf } from "../broker.mjs";
+import { actionFor, decide, normalize, unitsOf } from "../broker.mjs";
 import { apmFlowCommand, prepare } from "../broker-classify.mjs";
 import { invariant, matches } from "../rules.mjs";
 import { normalizeDenialShape } from "../denial-shape.mjs";
@@ -300,16 +300,14 @@ function autopilotDeny(engine, { supMode, authorized, agentId }, q) {
   return { decision: "deny", rule, subject: cmdOf(q), response: { behavior: "deny", message } };
 }
 
-const allowResponse = (request) => {
-  const a = (request?.actions || []).find((x) => x.behavior === "allow" && !/always/i.test(x.id));
-  return a ? { behavior: "allow", selectedActionId: a.id } : { behavior: "allow" };
-};
+// The bound autopilot supervisor files an ordinary inline intake issue with no maintainer card. Only a single-unit
+// line that passes Tier 0 and the `intake-file inline` match: every other form goes to the broker and its card.
 function autopilotIntake(q, provider, ctx) {
   const req = normalize(q, provider);
   if (req.kind !== "command") return null;
   const units = unitsOf(req, ctx);
   if (units.length !== 1 || invariant(units[0], "supervisor", ctx) || !matches("intake-file inline", units[0])) return null;
-  return { decision: "approve", rule: "autopilot-intake", subject: req.subject, response: allowResponse(q) };
+  return { decision: "approve", rule: "autopilot-intake", subject: req.subject, response: { behavior: "allow", ...actionFor(q, "allow") } };
 }
 
 function supervisorDecider(engine, { supMode, authorized, agentId, running, provider }) {
