@@ -29,19 +29,19 @@ function tagProps(src, start) {
   return null;
 }
 
-test("the Task life field submits on Enter and asks for a numeric keyboard", () => {
-  // Type 212 in Task life issue number and press Enter on a hardware keyboard: the field's submit event
-  // picks issue:212, so Enter works like tapping Show task life. keyboardType numeric asks a phone for
-  // its numeric keyboard for this numeric-only field. The checks read the props the sheet passes and the
+test("the Issue history field submits on Enter and asks for a numeric keyboard", () => {
+  // Type 212 in the footer's Issue history field and press Enter on a hardware keyboard: the field's submit
+  // event opens the brief of issue 212, so Enter works like tapping Open. keyboardType numeric asks a phone for
+  // its numeric keyboard for this numeric-only field. The checks read the props the footer passes and the
   // props SettingInput forwards to the host TextInput.
   const src = readFileSync(join(root, "client/AgentsLine.tsx"), "utf8");
-  const labelAt = src.indexOf('label="Task life issue number"');
-  assert.notEqual(labelAt, -1, "Task life field is missing from the Range sheet");
+  const labelAt = src.indexOf('label="Issue history issue number"');
+  assert.notEqual(labelAt, -1, "Issue history field is missing from the footer");
   const tagAt = src.lastIndexOf("<SettingInput", labelAt);
   const props = tagProps(src, tagAt + "<SettingInput".length);
-  assert.notEqual(props, null, "unterminated Task life SettingInput tag");
-  assert.match(props, /keyboardType="numeric"/, "Task life field must ask for a numeric keyboard");
-  assert.match(props, /onSubmitEditing=\{/, "Task life field must submit its draft on Enter");
+  assert.notEqual(props, null, "unterminated Issue history SettingInput tag");
+  assert.match(props, /keyboardType="numeric"/, "Issue history field must ask for a numeric keyboard");
+  assert.match(props, /onSubmitEditing=\{/, "Issue history field must submit its draft on Enter");
   const kit = readFileSync(join(root, "client/kit.tsx"), "utf8");
   const declAt = kit.indexOf("export function SettingInput");
   assert.notEqual(declAt, -1, "SettingInput is missing");

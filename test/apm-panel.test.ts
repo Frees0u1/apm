@@ -83,7 +83,7 @@ function fakes(over: Partial<ApmDeps> = {}) {
     setTimer: (fn) => (timers.push(fn), timers.length),
     clearTimer: () => {},
     // No state directory: the line reader answers through the CLI (the fallback).
-    line: createLineReader({ stateDir: () => null, read: () => null, identity: () => null, snapshot: () => null, log: () => {}, cli: async (repo, args) => JSON.parse(await deps.cli((await deps.checkoutOf(repo))!, args)), now: () => Date.now() }),
+    line: createLineReader({ stateDir: () => null, read: () => null, identity: () => null, snapshot: () => null, log: () => {}, cli: async (repo, args) => JSON.parse(await deps.cli((await deps.checkoutOf(repo))!, args)), now: () => NOW }),
     prs: async () => [],
     records: () => ({ bindings: new Map(), reviews: new Map() }),
     ...over,
@@ -329,31 +329,23 @@ test("apm server: mergeQueue reads engine merge-queue alone while the full panel
 
 const LINE_RANGE = { from: "2026-12-10", to: "2026-12-18" };
 
-test("apm server: lineAt and lineEvents read engine line through the read-only CLI and parse with the shared schemas (#1030)", async () => {
+test("apm server: lineAt reads the live engine line at now through the read-only CLI and parses it with the shared schema (#1030)", async () => {
   const f = fakes();
-  const at = "2026-12-18T09:00:00.000Z";
+  // The board has no replay: the server folds the line at its own clock, the caller names only the repository.
+  const at = new Date(NOW).toISOString();
   const line = { crates: [], stations: [{ station: "plan", word: "Idle", tone: "muted", slots: null }], engine: { word: "Idle", tone: "muted", facts: [], running: false }, shipped: 0, repo: [] };
   f.outputs[`engine line --at ${at}`] = { ...line, at, range: LINE_RANGE, truncated: false, added: 1 };
-  const ev = { at, kind: "merge", issue: 7, pr: 30, role: null, station: null, run: null, outcome: null, provider: null, text: "PR 30 merged (#7)" };
-  const events = { events: [ev], range: LINE_RANGE, truncated: true };
-  f.outputs["engine line --events --since 2026-12-18T00:00:00.000Z"] = events;
-  f.outputs["engine line --events --issue 7"] = events;
-  f.outputs["engine line --events --since-merge 30"] = { events: [], range: { from: null, to: "2026-12-18" }, truncated: false };
   const apm = createApm(f.deps);
-  assert.equal((await apm.lineAt("acme/widgets", at)).at, at);
-  assert.deepEqual((await apm.lineEvents("acme/widgets", { since: "2026-12-18T00:00:00.000Z" })).events, [ev]);
-  assert.equal((await apm.lineEvents("acme/widgets", { issue: 7 })).truncated, true);
-  assert.deepEqual((await apm.lineEvents("acme/widgets", { sinceMerge: 30 })).range, { from: null, to: "2026-12-18" });
-  assert.deepEqual(f.calls.map((c) => c.args.join(" ")), [`engine line --at ${at}`, "engine line --events --since 2026-12-18T00:00:00.000Z", "engine line --events --issue 7", "engine line --events --since-merge 30"]);
-  await assert.rejects(apm.lineAt("evil/repo", at), /not one of/);
-  await assert.rejects(apm.lineEvents("evil/repo", { issue: 7 }), /not one of/);
+  assert.equal((await apm.lineAt("acme/widgets")).at, at);
+  assert.deepEqual(f.calls.map((c) => c.args.join(" ")), [`engine line --at ${at}`]);
+  await assert.rejects(apm.lineAt("evil/repo"), /not one of/);
   f.outputs[`engine line --at ${at}`] = { crates: "no" };
-  await assert.rejects(apm.lineAt("acme/widgets", at));
+  await assert.rejects(apm.lineAt("acme/widgets"));
 });
 
 test("apm server: a CLI error of engine line reaches the caller (#1030)", async () => {
-  const f = fakes({ cli: async () => Promise.reject(Object.assign(new Error("exit 2"), { stdout: "", stderr: "--since-merge: no merge of PR 9 in the history" })) });
-  await assert.rejects(createApm(f.deps).lineEvents("acme/widgets", { sinceMerge: 9 }), /no merge of PR 9|exit 2/);
+  const f = fakes({ cli: async () => Promise.reject(Object.assign(new Error("exit 2"), { stdout: "", stderr: "Incompatible APM state format" })) });
+  await assert.rejects(createApm(f.deps).lineBrief("acme/widgets", 7), /Incompatible APM state format|exit 2/);
 });
 
 test("apm server: an unreadable panel is an error the header shows; no checkout means not set up", async () => {
@@ -2062,7 +2054,7 @@ test("apm server: forgetRepo also drops the line reader's entry of the repositor
   const f = fakes({ line });
   const apm = createApm(f.deps);
   // The served identity is the one of the live line's file (`lineAt`).
-  await f.deps.line.lineAt("acme/widgets", "2026-12-10T00:00:00Z");
+  await f.deps.line.lineAt("acme/widgets");
   assert.equal(f.deps.line.servedIdentity("acme/widgets"), null);
   apm.forgetRepo("acme/widgets");
   assert.equal(f.deps.line.servedIdentity("acme/widgets"), undefined);

@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-119 views, 335 sites.
+114 views, 322 sites.
 
 ## Board
 
@@ -696,14 +696,6 @@ Component `Line` in `client/AgentsLine.tsx`.
 |---|---|
 | Agents title row › Full screen | control |
 
-## Mode tag
-
-Component `ModeTag` in `client/AgentsLine.tsx`.
-
-| Name | Kind |
-|---|---|
-| Mode tag › Back to now | control |
-
 ## Booth
 
 Component `Booth` in `client/AgentsLine.tsx`.
@@ -753,22 +745,6 @@ Component `Lane` in `client/AgentsLine.tsx`.
 |---|---|
 | Lane head › Open task brief | control |
 
-## Queue lane
-
-Component `QueueLane` in `client/AgentsLine.tsx`.
-
-| Name | Kind |
-|---|---|
-| Queue lane › Show | control |
-
-## Fold lane
-
-Component `FoldLane` in `client/AgentsLine.tsx`.
-
-| Name | Kind |
-|---|---|
-| Fold lane › Fold | control |
-
 ## Ship belt
 
 Component `ShipCrate` in `client/ShipBelt.tsx`.
@@ -777,38 +753,14 @@ Component `ShipCrate` in `client/ShipBelt.tsx`.
 |---|---|
 | Ship belt › Open shipped crate | control |
 
-## Replay bar
+## Agents footer
 
-Component `ReplayBar` in `client/AgentsLine.tsx`.
-
-| Name | Kind |
-|---|---|
-| Replay bar › Range | control |
-| Replay bar › Play or pause | control |
-| Replay bar › Event | control |
-| Replay bar › Show log | control |
-| Replay bar › Next event | control |
-| Replay bar › Speed | control |
-| Replay bar › Back to now | control |
-
-## Log sheet
-
-Component `LogSheet` in `client/AgentsLine.tsx`.
+Component `HistoryFooter` in `client/AgentsLine.tsx`.
 
 | Name | Kind |
 |---|---|
-| Log sheet | view |
-
-## Range sheet
-
-Component `RangeSheet` in `client/AgentsLine.tsx`.
-
-| Name | Kind |
-|---|---|
-| Range sheet | view |
-| Range sheet › Range choice | control |
-| Range sheet › Task life issue number | control |
-| Range sheet › Show task life | control |
+| Agents footer › Issue history issue number | control |
+| Agents footer › Open issue history | control |
 
 ## Already-running dialog
 
