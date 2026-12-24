@@ -2,7 +2,7 @@ import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { useRpc, useSettings } from "@getpaseo/plugin/client";
 import { Loading } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { Animated, View } from "react-native";
 import { apmSettings, boardChanges, isRepoSwitch, DEFAULT_WINDOW, createScopeMerger, keyOf, webhookScopes, whoami, type Pr, type StatsWindow } from "../shared/contracts";
 import { sameName } from "../shared/helpers.mjs";
@@ -35,15 +35,14 @@ import { TaskBoard, NO_PRS } from "./TaskBoard";
 import { ReviewBoard } from "./ReviewBoard";
 import { MERGE_QUEUE_KEY } from "./MergeQueuePanel";
 import { refreshSupervisorDay, SUPERVISOR_DAY_KEY } from "./SupervisorDay";
+import { initialNav, navReducer, type BoardView } from "./screen-nav";
 
-type BoardView = "tasks" | "reviews" | "stats" | "apm" | "agents" | "docs";
 // The tab order: a view enters from the side of the tab that was chosen (the settings page is not a tab, so it fades in).
 const VIEW_ORDER: readonly string[] = ["reviews", "tasks", "apm", "agents", "stats", "docs"];
 
 export function ApmScreen({ theme, layout, params, navigation }: PluginScreenProps) {
   const reduceMotion = useReduceMotion();
   const qc = useQueryClient();
-  const [highlight, setHighlight] = useState<string | null>(null);
   const [compose, setCompose] = useState<{ open: number; list: number; preview: { id: string; nonce: number } | null }>({ open: 0, list: 0, preview: null });
   const store = useSettings(apmSettings);
   useLegacyImport(store);
@@ -62,10 +61,10 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
     [theme.colors, layout.compact, layout.platform, reduceMotion, multi],
   );
   const c = ui.c;
-  const [view, setView] = useState<BoardView>("reviews");
-  // Settings (host preferences) and the APM configuration page of the selected repository replace the view while open (docs/design.md 9.1): null when closed.
-  const [panel, setPanel] = useState<"settings" | "apm-config" | "notifications" | null>(null);
-  const [configFocus, setConfigFocus] = useState<"profile">();
+  // The view, the page that replaces it (Settings, notifications, the APM configuration page; docs/design.md 9.1) and the
+  // one-shot requests the views consume (client/screen-nav.ts).
+  const [nav, dispatch] = useReducer(navReducer, initialNav);
+  const { view, panel, configFocus, apmRun, liteRequest, focusPr, needsNonce, highlight } = nav;
   const rememberApmOpener = useFocusReturn(panel === "apm-config");
   // Full screen of the Agents tab (docs/design.md 10.2): the Toolbar is not drawn. Any move to another view or page ends it.
   const [agentsFull, setAgentsFull] = useState(false);
@@ -74,7 +73,6 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   if (place !== lastPlace) { setLastPlace(place); setAgentsFull(false); }
   const full = agentsFullOn(agentsFull, view, panel !== null);
   const settingsOpen = panel === "settings";
-  const closeSettings = () => setPanel(null);
   // Unsaved profile edits on the configuration page: every way off the page goes through `guard`, which asks first.
   const dirtyRef = useRef(0);
   const reportDirty = useCallback((n: number) => { dirtyRef.current = n; }, []);
@@ -97,18 +95,13 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   const [docsOpen, setDocsOpen] = useState<{ repo: string; path: string } | null>(null);
   // A repository switch clears it: the slot of another repository is dropped in the same render.
   if (docsOpen && docsOpen.repo !== repo) setDocsOpen(null);
-  // The optional run the APM panel opens (docs/design.md 9).
-  // The optional run the Runs panel opens, and the request to show Agents in Lite (a nonce; docs/design.md 9.1, 10.1).
-  const [apmRun, setApmRun] = useState<{ run: string; nonce: number } | null>(null);
-  const [liteRequest, setLiteRequest] = useState(0);
-  const [focusPr, setFocusPr] = useState<{ key: string; nonce: number } | null>(null);
-  const focusValue = useMemo(() => ({ focus: focusPr, consume: () => setFocusPr(null) }), [focusPr]);
-  const [needsNonce, setNeedsNonce] = useState(0);
-  const needsValue = useMemo(() => ({ nonce: needsNonce, open: () => guard(() => { setView("reviews"); setPanel(null); setNeedsNonce((n) => n + 1); }) }), [needsNonce]);
+  // The optional run the Runs panel opens, and the request to show Agents in Lite (nonces; docs/design.md 9.1, 10.1), are in `nav`.
+  const focusValue = useMemo(() => ({ focus: focusPr, consume: () => dispatch({ type: "consumeFocus" }) }), [focusPr]);
+  const needsValue = useMemo(() => ({ nonce: needsNonce, open: () => guard(() => dispatch({ type: "openNeeds" })) }), [needsNonce]);
   // A configured repository named by a link, a notification or a chip is selected first; its name is the one in the list.
   // A switch drops the requests aimed at the old repository (a Review focus, a run to open), so they cannot fire when it is chosen again.
   // Choosing the repository already selected moves nothing, so it asks about no edits (the page would stay mounted with them).
-  const switchRepo = (name: string) => (isRepoSwitch(name, repo) ? guard(() => { setFocusPr(null); setApmRun(null); choose(name); }) : choose(name));
+  const switchRepo = (name: string) => (isRepoSwitch(name, repo) ? guard(() => { dispatch({ type: "switchRepo" }); choose(name); }) : choose(name));
   const select = (name: string | undefined) => {
     const own = name ? repos.find((r) => sameName(r, name)) : undefined;
     if (own) switchRepo(own);
@@ -117,38 +110,24 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   const openProfile = (name: string) => guard(() => {
     if (!select(name)) return;
     rememberApmOpener();
-    setConfigFocus("profile");
-    setPanel("apm-config");
+    dispatch({ type: "openPanel", panel: "apm-config", focus: "profile" });
   });
   // The notifications page of the selected repository (a board notice names it with `notifications` and `repo`; Settings links to it).
   const openNotifications = (name?: string) => guard(() => {
     if (name && !select(name)) return;
-    setPanel("notifications");
+    dispatch({ type: "openPanel", panel: "notifications" });
   });
   const openApm = (name?: string) => guard(() => {
     select(name);
-    setApmRun(null);
-    setView("apm");
-    closeSettings();
+    dispatch({ type: "openApm" });
   });
   // The Runs panel is in Agents › Lite: with a run its task brief opens, without one the list.
   const openRuns = (name?: string, runId?: string) => guard(() => {
     select(name);
-    setApmRun((prev) => (runId ? { run: runId, nonce: (prev?.nonce ?? 0) + 1 } : null));
-    setLiteRequest((n) => n + 1);
-    setView("agents");
-    closeSettings();
+    dispatch({ type: "openRuns", run: runId });
   });
   const enter = useViewEnter(panel ? "settings" : view, VIEW_ORDER, reduceMotion);
-  const openReview = (pr: Pr | null) => guard(() => {
-    setView("reviews");
-    closeSettings();
-    if (pr) {
-      const k = keyOf(pr);
-      setHighlight(k);
-      setFocusPr((prev) => ({ key: k, nonce: (prev?.nonce ?? 0) + 1 }));
-    }
-  });
+  const openReview = (pr: Pr | null) => guard(() => dispatch({ type: "openReview", key: pr ? keyOf(pr) : undefined }));
   // GitHub webhook deliveries (Settings › Live updates): refetch only when the delivery version advances, and only the
   // lists the burst's events can change (an issue-only burst skips the PR lists, a check-only burst the issue list).
   const [live, setLive] = useState(false);
@@ -204,14 +183,12 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   const showIssue = (name: string, number: number) => guard(() => {
     const own = select(name);
     if (!own) return;
-    setView("tasks");
-    closeSettings();
-    setHighlight(`${own}#${number}`);
+    dispatch({ type: "showIssue", key: `${own}#${number}` });
     void qc.invalidateQueries({ queryKey: ["apm", "issues"] });
   });
   useEffect(() => {
     if (!highlight) return;
-    const t = setTimeout(() => setHighlight(null), 2000);
+    const t = setTimeout(() => dispatch({ type: "clearHighlight" }), 2000);
     return () => clearTimeout(t);
   }, [highlight]);
   // Screen params from a notification, the command center or the sidebar: issue (+repo), preview, requests, compose, view. An effect: showIssue also invalidates a query.
@@ -222,7 +199,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
     // A board notice carries `notifications` (a nonce) and `repo`, no `issue`: it opens the notifications page of that repository.
     if (params?.issue && params.repo) showIssue(params.repo, Number(params.issue));
     else if (params?.notifications && params.repo) openNotifications(params.repo);
-    else guard(() => { select(params?.repo); ({ needs: needsValue.open, reviews: () => openReview(null), apm: () => openApm(params?.repo), running: () => openRuns(params?.repo), stats: () => { setView("stats"); closeSettings(); } } as Record<string, () => void>)[params?.view ?? ""]?.(); });
+    else guard(() => { select(params?.repo); ({ needs: needsValue.open, reviews: () => openReview(null), apm: () => openApm(params?.repo), running: () => openRuns(params?.repo), stats: () => dispatch({ type: "showView", view: "stats" }) } as Record<string, () => void>)[params?.view ?? ""]?.(); });
     // eslint-disable-next-line react-hooks/set-state-in-effect -- applies a one-shot navigation command (params) that arrives from outside; it cannot be derived from state
     if (params?.preview) setCompose((x) => ({ ...x, preview: { id: params.preview!, nonce: (x.preview?.nonce ?? 0) + 1 } }));
     else if (params?.requests) setCompose((x) => ({ ...x, list: x.list + 1 }));
@@ -243,19 +220,20 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   else if (gate === "onboarding") body = <Onboarding data={data} onRetry={retry} />;
   else {
     const pick = (k: string) => setPicked((p) => ({ ...p, [view]: k }));
-    const openApmConfig = () => { rememberApmOpener(); setConfigFocus(undefined); setPanel("apm-config"); };
+    const openApmConfig = () => { rememberApmOpener(); dispatch({ type: "openPanel", panel: "apm-config" }); };
+    const showView = (v: BoardView) => guard(() => dispatch({ type: "showView", view: v }));
     // The page of one repository: a switch remounts it, and the guard has asked about its edits before that.
     const panelPages: Record<NonNullable<typeof panel>, () => ReactNode> = {
-      settings: () => <SettingsView data={data} onRetry={retry} repo={repo} onStats={() => guard(() => { setView("stats"); closeSettings(); })} onNotifications={() => openNotifications()} />,
-      notifications: () => <NotificationsView key={repo} repo={repo} onBack={() => setPanel("settings")} onShowIssue={showIssue} />,
-      "apm-config": () => <ApmConfigPage key={repo} repo={repo} focus={configFocus} onBack={() => guard(closeSettings)} onDirty={reportDirty} />,
+      settings: () => <SettingsView data={data} onRetry={retry} repo={repo} onStats={() => showView("stats")} onNotifications={() => openNotifications()} />,
+      notifications: () => <NotificationsView key={repo} repo={repo} onBack={() => dispatch({ type: "openPanel", panel: "settings" })} onShowIssue={showIssue} />,
+      "apm-config": () => <ApmConfigPage key={repo} repo={repo} focus={configFocus} onBack={() => guard(() => dispatch({ type: "closePanel" }))} onDirty={reportDirty} />,
     };
     // A switch remounts the repository views, so no sheet, draft or focus request of the old repository survives it.
     const viewPages: Record<BoardView, () => ReactNode> = {
       tasks: () => <TabEnginesProvider repo={repo}><TaskBoard key={repo} picked={picked.tasks} onPick={pick} openAgent={openAgent} prs={prs.data?.prs ?? NO_PRS} onOpenReview={openReview} /></TabEnginesProvider>,
       stats: () => <StatsView key={repo} repo={repo} window={statsWindow} onWindow={setStatsWindow} />,
       docs: () => <DocsView key={repo} repo={repo} open={docsOpen?.repo === repo ? docsOpen.path : null} onOpen={(path) => setDocsOpen(path ? { repo, path } : null)} />,
-      agents: () => <AgentsTab key={repo} repo={repo} openAgent={openAgent} full={full} onFull={setAgentsFull} openRun={apmRun} liteRequest={liteRequest} onConsumeOpenRun={() => setApmRun(null)} onSettings={openApmConfig} />,
+      agents: () => <AgentsTab key={repo} repo={repo} openAgent={openAgent} full={full} onFull={setAgentsFull} openRun={apmRun} liteRequest={liteRequest} onConsumeOpenRun={() => dispatch({ type: "consumeRun" })} onSettings={openApmConfig} />,
       apm: () => <ApmView repo={repo} onSettings={openApmConfig} openAgent={openAgent} />,
       reviews: () => <TabEnginesProvider repo={repo}><ReviewBoard key={repo} q={prs} repo={repo} preview={preview.data} loginFailed={loginFailed} retrying={retrying} openAgent={openAgent} onOpenProfile={openProfile} /></TabEnginesProvider>,
     };
@@ -267,7 +245,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
         <RepoEnginesProvider repo={repo}>
         <OpenRequests signal={compose} />
         {full ? null : <Toolbar view={panel === "settings" || panel === "notifications" ? null : view} repos={repos} repo={repo} onRepo={switchRepo} settings={settingsOpen}
-          onView={(v) => guard(() => { setView(v); closeSettings(); })} onSettings={() => guard(() => setPanel(settingsOpen ? null : "settings"))} />}
+          onView={showView} onSettings={() => guard(() => dispatch(settingsOpen ? { type: "closePanel" } : { type: "openPanel", panel: "settings" }))} />}
         <DiscardEditsDialog leaving={leaving} onKeep={() => setLeaving(null)} onDiscard={discardAndGo} />
         <HighlightContext.Provider value={highlight}>
           <LiveContext.Provider value={live}>

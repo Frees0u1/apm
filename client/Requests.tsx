@@ -4,7 +4,7 @@ import type { PluginTimelineItemProps } from "@getpaseo/plugin/client";
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, Markdown, TextInput, useToast, type ToastApi } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Animated, Platform, Text, View, type TextInput as NativeTextInput } from "react-native";
 import {
   canSendRequest, confirmRequest, discardRequest, firstLineOf, MAX_IMAGES, paginate, partitionRequests, refreshRequests, requestChips, withEditedImages, withEditedWords, newRequestId, reopenRequest, requestProviders, requestsFeed, retryRequest, clearRequest, reviseRequest, setRequestType, setTypeSuccessMessage, submitRequest, SUBMITTED_PAGE_SIZE, undoRequest,
@@ -15,6 +15,8 @@ import { withoutImage } from "./draftImages";
 import { useBoardSubscription } from "./board-subscription";
 import { createSlotTimer } from "./timers";
 import { createRequestSeen } from "./request-seen";
+import { noSurfaces, surfacesReducer } from "./request-surfaces";
+import { useLatest } from "./useLatest";
 import { canAttach,ImageTarget, pickImages, readImages, Thumbnails } from "./images";
 import { useNow } from "./useNow";
 import type { LoginState } from "./login";
@@ -87,16 +89,11 @@ export function RequestsProvider(p: {
   const listProviders = useRpc(requestProviders);
   const [allRows, setRows] = useState<RequestRow[]>([]);
   const rows = useMemo(() => allRows.filter((r) => sameName(r.repo, p.repo)), [allRows, p.repo]);
-  // `opened` counts compose() calls, so the form reloads the draft even when it is already open (Edit on a failed request).
-  const [sheet, setSheet] = useState<{ open: boolean; repo: string | null; opened: number }>({ open: false, repo: null, opened: 0 });
-  const sheetOpen = useRef(false);
-  useLayoutEffect(() => { sheetOpen.current = sheet.open; }, [sheet.open]);
-  const [listOpen, setListOpen] = useState(false);
-  const listOpenRef = useRef(false);
-  useLayoutEffect(() => { listOpenRef.current = listOpen; }, [listOpen]);
-  const [previewId, setPreviewId] = useState<string | null>(null);
-  const previewIdRef = useRef<string | null>(null);
-  useLayoutEffect(() => { previewIdRef.current = previewId; }, [previewId]);
+  // The form sheet, the Requests list and the Preview sheet (client/request-surfaces.ts). The feed handler and a failed
+  // Send read them through `shownRef`, which follows them after each render.
+  const [surfaces, dispatch] = useReducer(surfacesReducer, noSurfaces);
+  const { sheet, listOpen, previewId } = surfaces;
+  const shownRef = useLatest(surfaces);
   // The request whose Confirm & file succeeded: its button shows the check for a moment before the sheet closes.
   const [doneId, setDoneId] = useState<string | null>(null);
   const doneRef = useRef<string | null>(null);
@@ -111,7 +108,7 @@ export function RequestsProvider(p: {
       if (doneRef.current !== id) return;
       doneRef.current = null;
       setDoneId(null);
-      setPreviewId((cur) => (cur === id ? null : cur));
+      dispatch({ type: "previewDone", id });
     });
   };
   useEffect(() => { const t = doneTimer.current; return () => t.clear(); }, []);
@@ -128,15 +125,16 @@ export function RequestsProvider(p: {
   useBoardSubscription(requestsFeed, {}, (event) => {
     for (const { id, to } of tracker.current.observe(event.requests)) {
       const row = event.requests.find((r) => r.id === id)!;
+      const shown = shownRef.current;
       if (to === "preview") {
-        if (!sheetOpen.current && !listOpenRef.current && !previewIdRef.current) {
+        if (!shown.sheet.open && !shown.listOpen && !shown.previewId) {
           setToast(null);
-          setPreviewId(row.id);
-        } else if (previewIdRef.current !== row.id) {
+          dispatch({ type: "openPreview", id: row.id });
+        } else if (shown.previewId !== row.id) {
           setToast({ kind: "preview", row });
         }
       } else if (to === "filed") {
-        if (previewIdRef.current === row.id) finishPreview(row.id);
+        if (shown.previewId === row.id) finishPreview(row.id);
         setToast({ kind: "filed", row });
         p.onFiled(row);
       } else {
@@ -157,15 +155,12 @@ export function RequestsProvider(p: {
     // Edit brings back a failed request's words; words typed since for a new request stay below them, not lost.
     if (text !== undefined) draft.text = withEditedWords(draft.text, text);
     if (images?.length) draft.images = withEditedImages(draft.images, images);
-    setListOpen(false);
-    setPreviewId(null);
-    setSheet((s) => ({ open: true, repo: repo ?? (p.repo || null), opened: s.opened + 1 }));
+    dispatch({ type: "compose", repo: repo ?? (p.repo || null) });
   };
 
   const openPreview = (id: string) => {
-    setListOpen(false);
     setToast(null);
-    setPreviewId(id);
+    dispatch({ type: "openPreview", id });
   };
 
   const send = async (repo: string, text: string, images: RequestImage[], provider?: string) => {
@@ -178,7 +173,7 @@ export function RequestsProvider(p: {
     draft.sends++;
     if (draft.text.trim() === text) draft.text = "";
     if (imagesKey(draft.images) === key) draft.images = [];
-    setSheet((s) => ({ ...s, open: false }));
+    dispatch({ type: "sent" });
     setToast({ kind: "drafting", repo });
     try {
       await submit({ repo, text, requestId, ...(images.length ? { images } : {}), ...(provider ? { provider } : {}) });
@@ -186,7 +181,7 @@ export function RequestsProvider(p: {
     } catch (e) {
       rollback();
       // An open form owns the draft and would overwrite them; then the toast's Edit brings the words back.
-      if (!sheetOpen.current) {
+      if (!shownRef.current.sheet.open) {
         draft.text = withEditedWords(draft.text, text);
         draft.images = withEditedImages(draft.images, images);
       }
@@ -238,7 +233,7 @@ export function RequestsProvider(p: {
   });
   const doDiscard = (row: RequestRow) => act(row.id, "discard", async () => {
     await discard({ requestId: row.id });
-    setPreviewId((cur) => (cur === row.id ? null : cur));
+    dispatch({ type: "discarded", id: row.id });
     setToast({ kind: "closed", row: { ...row, number: null } });
   });
   const doUndo = (row: RequestRow) => act(row.id, "close", async () => {
@@ -277,8 +272,7 @@ export function RequestsProvider(p: {
   });
   const change = (row: RequestRow) => {
     if (row.agentId && p.openAgent) {
-      setListOpen(false);
-      setPreviewId(null);
+      dispatch({ type: "leaveForAgent" });
       setToast(null);
       p.openAgent(row.agentId);
     }
@@ -300,7 +294,7 @@ export function RequestsProvider(p: {
 
   // Opening the Requests list syncs submitted issues' live type, GitHub status and APM state.
   const openList = () => {
-    setListOpen(true);
+    dispatch({ type: "openList" });
     void runRefresh(true);
   };
 
@@ -321,10 +315,10 @@ export function RequestsProvider(p: {
       ) : null}
       <ComposeSheet open={sheet.open} repo={sheet.repo} opened={sheet.opened} repos={p.repos} compact={compact} toast={toastApi}
         blocked={noProvider} login={p.login} loading={providers.isLoading} providers={providers.data}
-        onRepo={(repo) => setSheet((s) => ({ ...s, repo }))} onClose={() => setSheet((s) => ({ ...s, open: false }))} onSend={send} />
+        onRepo={(repo) => dispatch({ type: "sheetRepo", repo })} onClose={() => dispatch({ type: "closeSheet" })} onSend={send} />
       <PreviewSheet open={!!previewRow} row={previewRow} busy={busy} done={!!previewRow && previewRow.id === doneId} login={p.login} toast={toastApi}
-        onClose={() => setPreviewId(null)} onConfirm={doConfirm} onRevise={doRevise} onDiscard={doDiscard} />
-      <RequestsList open={listOpen} rows={rows} busy={busy} refreshing={refreshing} canChange={!!p.openAgent} onClose={() => setListOpen(false)} onNew={() => compose()}
+        onClose={() => dispatch({ type: "closePreview" })} onConfirm={doConfirm} onRevise={doRevise} onDiscard={doDiscard} />
+      <RequestsList open={listOpen} rows={rows} busy={busy} refreshing={refreshing} canChange={!!p.openAgent} onClose={() => dispatch({ type: "closeList" })} onNew={() => compose()}
         onRefresh={() => void doRefresh()} onPreview={(r) => openPreview(r.id)} onDiscard={doDiscard}
         onChange={change} onCloseIssue={doUndo} onRetry={doRetry} onClear={doClear} onEdit={(row) => compose(row.repo, row.text)} onSetType={doSetType} />
     </RequestsContext.Provider>
