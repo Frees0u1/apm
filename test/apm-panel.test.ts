@@ -2043,7 +2043,8 @@ test("apm server: forgetRepo also drops the line reader's entry of the repositor
   const line = createLineReader({ stateDir: () => null, read: () => null, identity: () => null, snapshot: () => null, log: () => {}, cli: async () => ({}) });
   const f = fakes({ line });
   const apm = createApm(f.deps);
-  await f.deps.line.lineBrief("acme/widgets", 1);
+  // The served identity is the one of the live line's file (`lineAt`).
+  await f.deps.line.lineAt("acme/widgets", "2026-12-10T00:00:00Z");
   assert.equal(f.deps.line.servedIdentity("acme/widgets"), null);
   apm.forgetRepo("acme/widgets");
   assert.equal(f.deps.line.servedIdentity("acme/widgets"), undefined);
