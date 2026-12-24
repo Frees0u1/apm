@@ -15,7 +15,7 @@ import { useBob } from "./motion";
 // With its extension: on a case-insensitive file system `./robot` could also find this file.
 import { BADGE, ROBOT, ROBOT_INK, robotBadge, robotBox, VISOR } from "./robot.ts";
 
-export type RobotProps = {
+type RobotProps = {
   provider: AgentProvider; role: AgentRole; state: AgentStatus; paused?: boolean; h: number; phase?: number | null; badge?: boolean; cut?: string;
 };
 
