@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { appChecks, botRecommendation, runDoctor } from "../workflow/lib/doctor.mjs";
-import { appFacts, appDir, saveAppKeys, browserPrompt, findDownloadedKey, GH_HELPER_RE, gitUsesGh, blockedWorker, hasAgentMarkers, isEngineRun, humanGhEnv, isAgentSession, resolveGhLogin, isWrapperDir, nextIdentityStep, paseoLaunchPath, permissionLines, defaultAppName, missingPermissions, newAppUrl, requiredPermissions, updatePaseoConfigWrapper, upsertShellWrapper, WRAPPER_DIR, writePathEnv } from "../workflow/lib/identity.mjs";
+import { appFacts, appDir, saveAppKeys, browserPrompt, findDownloadedKey, GH_HELPER_RE, gitUsesGh, blockedWorker, hasAgentMarkers, isEngineRun, humanGhEnv, isAgentSession, resolveGhLogin, isWrapperDir, nextIdentityStep, paseoLaunchPath, QUICK_TOKEN_MS, quickTokenFile, writeQuickToken, permissionLines, defaultAppName, missingPermissions, newAppUrl, requiredPermissions, updatePaseoConfigWrapper, upsertShellWrapper, WRAPPER_DIR, writePathEnv } from "../workflow/lib/identity.mjs";
 import { updateLocalSettings } from "../workflow/lib/engine/confine.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
 import { useLocalProfile } from "./profile-helper.mjs";
@@ -510,4 +510,39 @@ test("identity token: the command each gh and git call of an agent runs does not
   const src = fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "lib", "cli", "identity.mjs"), "utf8");
   assert.deepEqual([...src.matchAll(/lib\("doctor"\)/g)].length, 1, "one load of the doctor module");
   assert.match(src, /async function check\(cli, \{ k \}\) \{\n {2}const doctor = await lib\("doctor"\);/, "and only `identity check` makes it");
+});
+
+test("identity wrapper: a good quick token file gives the token with no Node process; an old or damaged one asks apm-flow", (t) => {
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), "apm-quick-bin-"));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-quick-home-"));
+  t.after(() => [bin, home].forEach((d) => fs.rmSync(d, { recursive: true, force: true })));
+  const root = "/work/acme web/checkout_1";
+  // The real git of this test: it names the checkout and shows the token it was given. Node must not start.
+  fs.writeFileSync(path.join(bin, "git"), `#!/bin/sh\nif [ "$1" = rev-parse ]; then echo "${root}"; exit 0; fi\necho "REAL_GIT token=\${GH_TOKEN:-none}"\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, "node"), '#!/bin/sh\necho "NODE STARTED" >&2\nexit 9\n', { mode: 0o755 });
+  const env = { PATH: `${WRAPPER_DIR}${path.delimiter}${bin}${path.delimiter}/usr/bin${path.delimiter}/bin`, HOME: home, XDG_CACHE_HOME: path.join(home, "cache"), PASEO_AGENT_ID: "a1" };
+  const run = () => spawnSync(path.join(WRAPPER_DIR, "git"), ["ls-remote", "origin"], { cwd: home, encoding: "utf8", env });
+  const now = Date.now();
+  const file = quickTokenFile(root, env);
+  assert.equal(path.basename(file), "-work-acme-web-checkout-1", "the name the wrapper makes with tr");
+  assert.equal(writeQuickToken(root, { token: "ghs_quick", expires_at: new Date(now + 3600_000).toISOString() }, now, env), true);
+  assert.equal(fs.readFileSync(file, "utf8"), `${Math.floor((now + QUICK_TOKEN_MS) / 1000)}\nghs_quick\n${root}\n`);
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  const quick = run();
+  assert.equal(quick.stdout.trim(), "REAL_GIT token=ghs_quick", quick.stderr);
+  assert.doesNotMatch(quick.stderr, /NODE STARTED/);
+  // Local git commands need no token and read no file.
+  assert.equal(spawnSync(path.join(WRAPPER_DIR, "git"), ["status"], { cwd: home, encoding: "utf8", env }).stdout.trim(), "REAL_GIT token=none");
+  for (const [text, why] of [[`${Math.floor(now / 1000) - 1}\nghs_old\n`, "past its time"], ["soon\nghs_bad\n", "no time on line 1"], [`${Math.floor(now / 1000) + 600}\n`, "no token"], [`${Math.floor(now / 1000) + 600}\nghs_other\n/work/acme-web/checkout-1\n`, "the file of another checkout with the same name"]]) {
+    fs.writeFileSync(file, text);
+    const r = run();
+    assert.match(r.stderr, /NODE STARTED/, why);
+    assert.equal(r.status, 1, "fail closed: apm-flow gave no token, so git does not run");
+    assert.doesNotMatch(r.stdout, /REAL_GIT/, why);
+  }
+  assert.equal(path.basename(quickTokenFile("/work/刘/a", env)), "-work-----a", "one - for each byte, as tr in the C locale");
+  // A token near its end is not written: the file is good at most until 5 minutes before the token ends.
+  assert.equal(writeQuickToken(root, { token: "t", expires_at: new Date(now + 4 * 60_000).toISOString() }, now, env), false);
+  writeQuickToken(root, { token: "t", expires_at: new Date(now + 8 * 60_000).toISOString() }, now, env);
+  assert.equal(fs.readFileSync(file, "utf8").split("\n")[0], String(Math.floor((now + 3 * 60_000) / 1000)));
 });
