@@ -98,6 +98,8 @@ test("init: plain init and --propose write no checks, workflow or preset", () =>
     const plain = cliIn(repo, "init", "--maintainer", "alice");
     assert.equal(plain.status, 0, plain.stderr);
     assert.match(plain.stdout, /detected go: `apm-flow init --propose`/);
+    // The template writes no test command, and init names the found stack's one as a hint only.
+    assert.match(plain.stdout, /commands\.test is empty in the example: .*`go test \.\/\.\.\.`/);
     const r = cliIn(repo, "init", "--propose");
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /vet: go vet/);

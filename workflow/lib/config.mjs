@@ -54,7 +54,7 @@ const DEFAULTS = {
   // New requests filed from the board (docs/design.md section 6): start state, issue language, drafting guidance.
   intake: { state: "Triage", language: "", guidance: "" },
   nativeStatus: false,
-  commands: { test: "npm test", setup: "", deploy: "" },
+  commands: { test: "", setup: "", deploy: "" },
   checks: {},
   verification: [],
   designSkills: { primary: "", secondary: [] },

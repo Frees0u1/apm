@@ -9,7 +9,9 @@ APM reads configuration from two sources and layers them together:
 1. **`.github/apm.example.yml` (committed):** Repository facts and shared settings read by CI, the board, and every clone.
 2. **Your local profile (outside the checkout):** Lives under `~/.config/apm/repos/<owner>/<repo>/profiles/` (or `$APM_CONFIG_HOME/repos/…`) and is shared across all clones and worktrees of the repository. It stores only your personal run policy (providers, models, capacity, schedule, quota, notifications, report language, identity) layered over the example.
 
-Run `apm-flow config` to print the effective result. `apm-flow init` creates the `default` profile and makes it active. For stack-specific `checks` and CI proposals, see [setup.md](setup.md#manual-setup-and-stack-checks).
+Run `apm-flow config` to print the effective result. `apm-flow init` creates the `default` profile and makes it active.
+
+`commands.test` has no default, and `apm-flow init` writes no test command. The repository sets its own full test command. When `commands.test` is empty, the implementer skips the full-test step before each handover and writes a warning line in the PR body. The verifier accepts that line. `apm-flow doctor` warns until you set the command. A repository that relied on the old `npm test` default sets `commands.test: npm test`. See [config.md](../workflow/spec/config.md). For stack-specific `checks` and CI proposals, see [setup.md](setup.md#manual-setup-and-stack-checks).
 
 This repository's `verification` list has four entries:
 
@@ -22,7 +24,7 @@ This repository's `verification` list has four entries:
 # .github/apm.example.yml (committed)
 maintainers: ["@owner"]           # "@owner" is the repository owner
 commands:
-  test: npm test
+  test: npm test                  # no default: set your own full test command (go test ./..., mvn -B verify)
   setup: npm ci
 checks:                           # your own check commands, one plain command each; pre-allowed for the implementer
   typecheck: npm run typecheck    # a Go repository: go vet ./...
