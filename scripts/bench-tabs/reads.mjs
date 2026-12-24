@@ -48,7 +48,6 @@ export const TABS = [
   { tab: "Agents", reads: [
     ...TAB_ENGINE,
     { name: "lineAt", kind: "rpc", token: "lineAt", file: "client/AgentsTab.tsx" },
-    { name: "lineEvents", kind: "rpc", token: "lineEvents", file: "client/AgentsTab.tsx" },
   ] },
   { tab: "APM", reads: [
     { name: "attentionPage", kind: "rpc", token: "attentionPage", file: "client/useRunsPaging.ts", startedBy: "client/RunsMore.tsx" },

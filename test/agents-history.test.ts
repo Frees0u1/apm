@@ -5,11 +5,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { handBacks, stampAt, type Crate, type EngineHead, type LineData, type Stamp, type StationState } from "../client/agents-line.ts";
 import type { CardAgent } from "../shared/agents.ts";
-import { isoTimeSchema, lineAtSchema, lineEventsSchema } from "../shared/agents-line.ts";
+import { isoTimeSchema, lineAtSchema, lineBriefSchema } from "../shared/agents-line.ts";
 
 // The engine is plain JavaScript with no declarations: its modules come in as `any`, and the types below are the client's.
 const load = async (file: string) => import(file);
-const { lineAt, lineEvents } = await load("../workflow/lib/engine/history.mjs");
+const { lineAt, lineBrief } = await load("../workflow/lib/engine/history.mjs");
 const { createRun, newRun, transition } = await load("../workflow/lib/engine/runs.mjs");
 const { memoryState } = await load("../workflow/lib/engine/state/index.mjs");
 
@@ -18,7 +18,7 @@ const LINE = keys<LineData>({ crates: true, stations: true, engine: true, shippe
 const CRATE = keys<Crate>({ issue: true, title: true, prs: true, station: true, agents: true, since: true, trail: true, waitsOnYou: true, paused: true, approval: true, rework: true, reviewSkip: true, merge: true, idle: true });
 const STAMP = keys<Stamp>({ station: true, outcome: true, at: true, pr: true });
 const STATION = keys<StationState>({ station: true, word: true, tone: true, slots: true });
-// The replayed engine carries string facts only; `chips` belongs to the live booth.
+// The folded engine carries string facts only; `chips` belongs to the live booth.
 const HEAD = keys<Omit<EngineHead, "chips">>({ word: true, tone: true, facts: true, running: true });
 const AGENT = keys<CardAgent>({ id: true, run: true, name: true, role: true, provider: true, model: true, status: true, since: true, open: true });
 const OPTIONAL = ["waitsOnYou", "paused", "approval", "rework", "reviewSkip", "merge", "idle"];
@@ -82,7 +82,7 @@ test("after implement the crate waits at review, and a recorded skip needs the e
   assert.deepEqual(parsed.crates[0].reviewSkip, { pr: 30, at: min(17), reason: "self-review is enough" });
 });
 
-test("the shared schemas parse the real lineAt and lineEvents output of the engine (#1030)", () => {
+test("the shared schemas parse the real lineAt and lineBrief output of the engine (#1030)", () => {
   const state = memoryState();
   const done = (run: string, role: string, from: number, result: object) =>
     walk(state, run, role, [["queued", from], ["starting", from], ["running", from + 1], ["ended", from + 2], ["reported", from + 3, { result }], ["recorded", from + 4]]);
@@ -91,11 +91,9 @@ test("the shared schemas parse the real lineAt and lineEvents output of the engi
   walk(state, "i2", "implementer", [["queued", 20], ["starting", 20], ["running", 21]]);
   const at = lineAtSchema.parse(JSON.parse(JSON.stringify(lineAt(state, new Date(min(25)).toISOString()))));
   assert.equal(at.crates[0].trail[0].station, "implement");
-  const events = lineEventsSchema.parse(JSON.parse(JSON.stringify(lineEvents(state, { issue: 7 }))));
-  assert.ok(events.events.length > 0 && events.events.every((e) => e.issue === 7));
-  const empty = lineEventsSchema.parse(JSON.parse(JSON.stringify(lineEvents(memoryState())))).range;
-  assert.equal(empty.from, null);
-  assert.match(empty.to, /^\d{4}-\d{2}-\d{2}$/);
+  const brief = lineBriefSchema.parse(JSON.parse(JSON.stringify(lineBrief(state, { issue: 7 }))));
+  assert.equal(brief.issue, 7);
+  assert.ok(brief.entries.length > 0);
   assert.match(at.range.to, /^\d{4}-\d{2}-\d{2}$/);
 });
 

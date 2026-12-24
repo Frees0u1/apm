@@ -98,7 +98,7 @@ export async function say(cli) {
 
 export async function status(cli) {
   const { flag, kit, print } = cli;
-  const [{ ctx, stateDir, repoSlug, configStore }, { freshSnapshot, snapshotAge, snapshotGh }, { listRuns: listEngineRuns, ACTIVE_STATES }, { readQueue, readHealth, engineAlerts }, { queuedList, filesState, listWaits, attentionRuns, dispatchStatus, formatStatusSections, recentPromotions }, { formatSummary, needsUser, scan, summarize }, { readMergeQueue, queueView, formatMergeQueue }, { listBindings }, { readReview }, { pausedWork }, engineDecisions, { runtimeGates }] = await Promise.all([kit(), lib("engine/snapshot"), lib("engine/runs"), lib("engine/tick"), lib("engine/cli"), lib("status"), lib("engine/merge-queue"), lib("engine/implementers"), lib("engine/reviews"), lib("config/runtime"), lib("engine/decisions"), lib("engine/admit")]);
+  const [{ ctx, stateDir, repoSlug, configStore }, { freshSnapshot, snapshotAge, snapshotGh }, { listRuns: listEngineRuns, ACTIVE_STATES }, { readQueue, readHealth, engineAlerts }, { queuedList, filesState, listWaits, attentionRuns, dispatchStatus, formatStatusSections, recentPromotions }, { formatSummary, needsUser, scan, summarize }, { readMergeQueue, queueView, formatMergeQueue }, { listBindings }, { readReview }, { pausedWork }, engineDecisions, { runtimeGates }, { hostThrottle }] = await Promise.all([kit(), lib("engine/snapshot"), lib("engine/runs"), lib("engine/tick"), lib("engine/cli"), lib("status"), lib("engine/merge-queue"), lib("engine/implementers"), lib("engine/reviews"), lib("config/runtime"), lib("engine/decisions"), lib("engine/admit"), lib("engine/host-load")]);
   const { config, gh: liveGh } = ctx();
   const fast = flag("--fast");
   const dir = stateDir(config.root);
@@ -116,14 +116,17 @@ export async function status(cli) {
   const store = configStore(config.root);
   const gates = runtimeGates(store);
   const { off, dispatchLine } = dispatchStatus(store, gates, live);
-  const pauses = [...(dispatchLine ? [dispatchLine] : []), ...Object.entries(gates.paused.providers).map(([p, why]) => `${p}: ${why}`)];
+  // The host start budget (engine/host-load.mjs) holds new work like a pause, and clears by itself. A dispatch-wide
+  // pause already holds all new work, so the budget line shows only without one (as the board's chips do).
+  const throttle = gates.paused.all || gates.paused.noNew ? null : hostThrottle(filesState(dir), Date.now());
+  const pauses = [...(dispatchLine ? [dispatchLine] : []), ...(throttle ? [`${throttle.reason} (${throttle.left} left)`] : []), ...Object.entries(gates.paused.providers).map(([p, why]) => `${p}: ${why}`)];
   const openDecisions = engineDecisions.showDecisions(engineDecisions.openDecisions(dir), sum.supervisorMode);
   const promotions = recentPromotions(dir);
   const { driftText, liveText, runsText, queuedText, pausedText, stoppedText, heldText, promotedText } = formatStatusSections({ dir, live, attention, queued, pauses, stoppedRuns: off.stopped || [], held: gates.held, promotions });
   const mergeQueue = queueView(filesState(dir));
   const snapText = snap ? `\nSnapshot     ${Math.round(snapshotAge(snap) / 1000)}s old (apm-flow engine tick refreshes it)` : "";
   // `decisions` in --json is the full open records on purpose, over the summary's short cards.
-  print(flag("--json") ? JSON.stringify({ ...sum, runs: live, attention, queued, off, paused: gates.paused, held: gates.held, decisions: openDecisions, promotions, snapshot: snap ? { at: snap.at } : null, mergeQueue, needsUser: needsUser(sum) }, null, 2) : `${formatSummary(sum)}${snapText}${driftText}${liveText}${runsText}${queuedText}${pausedText}${stoppedText}${heldText}${mergeQueue ? `\n\n${formatMergeQueue(mergeQueue)}` : ""}${promotedText}`);
+  print(flag("--json") ? JSON.stringify({ ...sum, runs: live, attention, queued, off, paused: gates.paused, hostThrottle: throttle, held: gates.held, decisions: openDecisions, promotions, snapshot: snap ? { at: snap.at } : null, mergeQueue, needsUser: needsUser(sum) }, null, 2) : `${formatSummary(sum)}${snapText}${driftText}${liveText}${runsText}${queuedText}${pausedText}${stoppedText}${heldText}${mergeQueue ? `\n\n${formatMergeQueue(mergeQueue)}` : ""}${promotedText}`);
   return process.exit(needsUser(sum) ? 1 : 0);
 }
 
@@ -182,7 +185,7 @@ export async function verdict(cli) {
 
 export async function admit(cli) {
   const { flag, option, fail, kit, print } = cli;
-  const [{ ctx, stateDir, primaryRoot, configStore }, { admit: admitJob, formatAdmit, gatherAdmitContext }, { RUN_ROLES }, { EFFORT_LEVELS }, { recoveryProviderStatus }, { skillsDrift }] = await Promise.all([kit(), lib("engine/admit"), lib("engine/runs"), lib("protocol"), lib("engine/recovery"), lib("doctor")]);
+  const [{ ctx, stateDir, primaryRoot, configStore }, { admit: admitJob, formatAdmit, gatherAdmitContext }, { RUN_ROLES }, { EFFORT_LEVELS }, { recoveryProviderStatus }, { skillsDrift }, { hostThrottle }] = await Promise.all([kit(), lib("engine/admit"), lib("engine/runs"), lib("protocol"), lib("engine/recovery"), lib("doctor"), lib("engine/host-load")]);
   const { config, gh } = ctx();
   const num = (name) => {
     const v = option(name, null);
@@ -197,10 +200,15 @@ export async function admit(cli) {
   const job = {
     role, issue: num("--issue"), pr: num("--pr"), phase: option("--phase", undefined), provider: option("--provider", null), model: option("--model", null),
     effort, force: flag("--force"), continuation: flag("--continue"),
+    // --start: the job as a person's `apm-flow start` (the host start budget does not limit it), not as the engine's.
+    ...(flag("--start") ? { cause: `start@${new Date().toISOString()}` } : {}),
   };
   const dir = stateDir(primaryRoot(config.root));
   // Quota from the engine's cached Paseo usage report, as the engine's own admission reads it.
-  const d = admitJob(job, gatherAdmitContext(config, dir, { store: configStore(config.root), gh, job, providerStatus: recoveryProviderStatus({ config, dir }), skillsDrift: skillsDrift(config, config.root) }));
+  const gates = gatherAdmitContext(config, dir, { store: configStore(config.root), gh, job, providerStatus: recoveryProviderStatus({ config, dir }), skillsDrift: skillsDrift(config, config.root) });
+  // The host start budget as the engine host wrote it for its last tick (engine/host-load.mjs): null when it wrote none.
+  gates.hostStarts = hostThrottle(dir, Date.now());
+  const d = admitJob(job, gates);
   print(flag("--json") ? JSON.stringify(d, null, 2) : formatAdmit(d));
   return process.exit(d.ok ? 0 : 3);
 }

@@ -825,7 +825,7 @@ test("live panel parts: each part equals its slice of the whole live panel, and 
   const strip = (v) => JSON.parse(JSON.stringify(v));
   const slice = (keys) => Object.fromEntries(keys.map((k) => [k, whole[k]]));
   const head = { v: 1, live: true, at: whole.at };
-  const statusKeys = ["health", "stale", "alerts", "supervisorMode", "supervisorDeadLetters", "supervisor", "preflight", "nonBlocking", "profile", "runtime", "narrative", "outbox", "watch", "models", "decisions", "permissions", "mergeQueue", "attention", "capacity", "providers", "queue"];
+  const statusKeys = ["health", "stale", "alerts", "supervisorMode", "supervisorDeadLetters", "supervisor", "preflight", "nonBlocking", "hostThrottle", "profile", "runtime", "narrative", "outbox", "watch", "models", "decisions", "permissions", "mergeQueue", "attention", "capacity", "providers", "queue"];
   assert.deepEqual(strip(liveStatusPart(input)), strip({ ...head, ...slice(statusKeys), liveRuns: 2 }));
   assert.deepEqual(strip(liveInboxPart(input)), strip({ ...head, ...slice(["decisions", "permissions", "noVerdict", "mergeQueue"]) }));
   assert.deepEqual(strip(liveRunsPart(input)), strip({ ...head, ...slice(["runs", "runsTotal", "runsMore", "runsCursor", "queued"]) }));
@@ -836,7 +836,7 @@ test("live panel parts: each part equals its slice of the whole live panel, and 
   }));
   assert.equal(liveSidebarPart(input).paused, true, "the fixture's all-provider pause shows");
   assert.equal(whole.decisions.length, 1);
-  assert.deepEqual(Object.keys(whole), ["v", "live", "at", "health", "stale", "alerts", "supervisorMode", "supervisorDeadLetters", "supervisor", "preflight", "nonBlocking", "profile", "runtime", "runtimeError", "paused", "narrative", "outbox", "watch", "stalls", "models", "decisions", "permissions", "noVerdict", "toApprove", "mergeQueue", "runs", "day", "runsTotal", "runsMore", "runsCursor", "attention", "capacity", "providers", "queue", "queued", "signals", "promotions", "relays"], "the whole live panel keeps its fields in their order");
+  assert.deepEqual(Object.keys(whole), ["v", "live", "at", "health", "stale", "alerts", "supervisorMode", "supervisorDeadLetters", "supervisor", "preflight", "nonBlocking", "hostThrottle", "profile", "runtime", "runtimeError", "paused", "narrative", "outbox", "watch", "stalls", "models", "decisions", "permissions", "noVerdict", "toApprove", "mergeQueue", "runs", "day", "runsTotal", "runsMore", "runsCursor", "attention", "capacity", "providers", "queue", "queued", "signals", "promotions", "relays"], "the whole live panel keeps its fields in their order");
 });
 
 test("live panel parts: the sidebar and inbox parts read no provider usage and the sidebar builds no run rows, no runtime list and no models (#1559)", (t) => {

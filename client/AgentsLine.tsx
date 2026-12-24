@@ -2,41 +2,34 @@
 // (plan, implement, review, verify, approval, merge), crossed by one conveyor lane per work item. The item's crate runs down its lane, the robot of each agent working on it
 // stands on the crate, and every station it passed keeps a stamp (done or failed, with the PR), so a lane read top to
 // bottom is the item's lifecycle and its hand-offs between roles; a failed verdict draws a loop back up the lane. The
-// engine runs the belts from the control booth. Live and replay are one view: the console at the bottom scrubs the
-// line's run history and its right end is now. One theme of its own (the factory floor), not the host's.
+// engine runs the belts from the control booth. The line is live only; the footer under it opens one issue's history
+// (the task brief). One theme of its own (the factory floor), not the host's.
 // Display only: it takes the line as props; agents-line.ts computes every place, so this file only draws and animates.
 import { Icon, ScrollView, type ToastApi } from "@getpaseo/plugin/client/ui";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, Animated, Easing, PanResponder, Platform, Text, View } from "react-native";
+import { ActivityIndicator, Animated, Easing, Platform, Text, View } from "react-native";
 import { agentWho, stateWord, visibleAgents, type CardAgent } from "../shared/agents";
 import { boothChips, type RunRow, type RuntimeEntry } from "../shared/contracts";
 import { EngineChips } from "./EngineChips";
 import { FeedRetry } from "./FeedGate";
 import type { Act } from "./act";
 import { AgentProfile } from "./Agents";
-import { crateBrief, robotBrief, shipBrief, type BriefTarget } from "./task-brief";
+import { crateBrief, issueBrief, robotBrief, shipBrief, type BriefTarget } from "./task-brief";
 import { TaskBrief } from "./TaskBrief";
 import { useRequests } from "./Requests";
 import type { ShipItem, Supervisor } from "../shared/agents-line";
 import {
-  approvalMark, type ApprovalMark as ApprovalMarkData, bandTop, BOOTH_ROBOT_H, CARD_H, chipBox, chipDy, chipText, STAMP_CHIP_DY, type Rect, HOLD_H, handBackLoop, laneBoxes, laneDraw, laneTops, type Loop, loopChevron, pileTop, reworkW, UNDER_X, PILE_BACK, SKIP_H, STAMP_GAP, STAMP_PR, TEXT_H, drawnCrew, escapeLeavesFull, eventAt, FACTORY, handBacks, handBackTone, hasIdleHead, holdsForYou, idleLabel, idleText, lanes, liveLanes, lineGeometry, logRows, nearestEvent, parseIssueInput, queueCounts, reworkLoop, shipAnimates, shipBackwardAfter, skipAt, stampAt, stampStyle, STATION_LABEL, STATIONS, taskLifeDraft, trackStops, trackTicks, visitsNow, wrapsOnShip,
-  type Arrivals, type Crate, type EngineHead, type Geometry, type LineData, type ReplayEvent, type Stamp, type Station, type StationState, type Tone,
+  approvalMark, type ApprovalMark as ApprovalMarkData, bandTop, BOOTH_ROBOT_H, CARD_H, chipBox, chipDy, chipText, STAMP_CHIP_DY, type Rect, HOLD_H, handBackLoop, laneBoxes, laneDraw, laneTops, type Loop, loopChevron, reworkW, UNDER_X, SKIP_H, STAMP_GAP, STAMP_PR, TEXT_H, drawnCrew, escapeLeavesFull, FACTORY, handBacks, handBackTone, hasIdleHead, holdsForYou, idleLabel, idleText, liveLanes, lineGeometry, parseIssueInput, reworkLoop, shipAnimates, skipAt, stampAt, stampStyle, STATION_LABEL, STATIONS, visitsNow, wrapsOnShip,
+  type Arrivals, type Crate, type EngineHead, type Geometry, type LineData, type Stamp, type Station, type StationState, type Tone,
 } from "./agents-line";
 export { FACTORY };
 import { Robot } from "./Robot";
 import { bobPhase, robotBox } from "./robot-geometry";
 import { ShipBelt } from "./ShipBelt";
 import { AgentsTitleRow } from "./AgentsTitleRow";
-import { Banner, Btn, IconButton, MONO, PickRow, Press, SettingInput, Sheet, Skeleton, TABULAR, UiContext, useUi, type C } from "./kit";
-import { CHIP_IN_DELAY, CHIP_IN_MS, exitTo, FEELS, reduced, spring, springTo, useAnimatedValue, useCountPop, useMeter, usePresence, useRiderMotion } from "./motion";
+import { Banner, Btn, IconButton, MONO, Press, SettingInput, Skeleton, TABULAR, UiContext, useUi, type C } from "./kit";
+import { CHIP_IN_DELAY, CHIP_IN_MS, exitTo, FEELS, reduced, spring, springTo, useAnimatedValue, useCountPop, usePresence, useRiderMotion } from "./motion";
 import { optical, radius, space, type } from "./tokens";
-
-// One choice in the range sheet; `key` names it (`day`, `week`, `month`, `issue:212`).
-export type RangeChoice = { key: string; group: string; label: string; sub?: string };
-export type ReplayProps = {
-  range: string; rangeKey: string; live: boolean; choices: RangeChoice[]; rangeOpen: boolean; events: ReplayEvent[]; now: number; at: number; playing: boolean; speed: number; notice: string | null;
-  onScrub(at: number): void; onPlay(): void; onSpeed(): void; onNext(): void; onNow(): void; onRangeOpen(open: boolean): void; onPick(key: string): void;
-};
 
 // The kit's tokens take the nearest factory part, so buttons, banners and the profile sheet are drawn in the same theme.
 const F = FACTORY;
@@ -53,7 +46,6 @@ const useNativeDriver = Platform.OS !== "web";
 const SLAT = 10; // px between two slats of a belt
 const FULL_SIDE = 140; // the station column opened on a phone
 const SHORT_LABEL: Record<Station, string> = { plan: "Plan", implement: "Impl", review: "Review", verify: "Verify", approval: "Appr", merge: "Merge" };
-const LOG_W = 280; // the log beside the line on wide
 // The wrap's spring ends once it is within half a unit, not at Animated's default rest (0.001), which would hold the
 // crate's drop back long after the wrap looks done.
 const REST = { restDisplacementThreshold: 0.5, restSpeedThreshold: 0.5 };
@@ -62,14 +54,13 @@ const REST = { restDisplacementThreshold: 0.5, restSpeedThreshold: 0.5 };
 // runtime, who the maintainer is, and the action runner.
 export type BriefEnv = { repo: string; runs: RunRow[] | null; runtime: RuntimeEntry[] | null; me: string | null; a: Act; toast: ToastApi };
 // `push`: the line's push feed (apm.line.changed) failed or stalled, so the line no longer follows the engine until Retry.
-type LineProps = { data: LineData | null; loading: boolean; error: string | null; onRetry(): void; push?: { error: string | null; retry(): void } | null; fresh: Arrivals; replay: ReplayProps; brief: BriefEnv; openAgent?: (agentId: string) => void; full?: boolean; onFull?(next: boolean): void; modeSwitch?: ReactNode };
+type LineProps = { data: LineData | null; loading: boolean; error: string | null; onRetry(): void; push?: { error: string | null; retry(): void } | null; fresh: Arrivals; brief: BriefEnv; openAgent?: (agentId: string) => void; full?: boolean; onFull?(next: boolean): void; modeSwitch?: ReactNode };
 
 export function AgentsLine(p: LineProps) {
   const ui = useUi();
   const factory = useMemo(() => ({ ...ui, c: FACTORY_C, base: FACTORY_C }), [ui]);
-  const live = p.replay.live;
-  // A robot or a crate opens the task brief (docs/design.md 10). The sheet is the host's, not the factory's, so it sits
-  // outside the line's theme. The floor memoizes on the two openers, so they change only with the runs feed.
+  // A robot, a crate or the footer's Issue history opens the task brief (docs/design.md 10). The sheet is the host's, not
+  // the factory's, so it sits outside the line's theme. The floor memoizes on the two openers, so they change only with the runs feed.
   const [target, setTarget] = useState<BriefTarget | null>(null);
   const runs = p.brief.runs;
   const onRobot = useCallback((a: CardAgent, c: Crate | null) => setTarget(robotBrief(a, c?.issue ?? null, c ? `#${c.issue} ${c.title}` : agentWho(a, "the repository"), runs)), [runs]);
@@ -80,12 +71,10 @@ export function AgentsLine(p: LineProps) {
   }, [runs]);
   // The supervisor's profile sheet lives here, so the Escape key below knows when a sheet of the tab is open.
   const [profile, setProfile] = useState(false);
+  const onIssue = useCallback((issue: number) => setTarget(issueBrief(issue)), []);
   const requests = useRequests();
-  // The phone's Log sheet (the console's event label opens it in replay); it closes when replay returns to live.
-  const [logOpen, setLogOpen] = useState(false);
-  if (live && logOpen) setLogOpen(false);
-  const logShown = logOpen && ui.compact;
-  const sheetOpen = !!target || profile || logShown ||p.replay.rangeOpen || !!requests?.sheetOpen;
+  // The footer's issue field holds no sheet: Escape in it leaves full screen like anywhere else on the line.
+  const sheetOpen = !!target || profile || !!requests?.sheetOpen;
   const { full, onFull } = p;
   useEffect(() => {
     if (!full || !onFull || Platform.OS !== "web") return;
@@ -96,30 +85,17 @@ export function AgentsLine(p: LineProps) {
   return (
     <>
       <UiContext.Provider value={factory}>
-        <Line {...p} onRobot={onRobot} onCrate={onCrate} onShip={onShip} profile={profile} onProfile={setProfile} logOpen={logOpen} onLogOpen={setLogOpen} />
+        <Line {...p} onRobot={onRobot} onCrate={onCrate} onShip={onShip} onIssue={onIssue} profile={profile} onProfile={setProfile} />
       </UiContext.Provider>
-      <TaskBrief repo={p.brief.repo} target={target} readOnly={!live} runtime={p.brief.runtime} me={p.brief.me} a={p.brief.a} toast={p.brief.toast} openAgent={live ? p.openAgent : undefined} onClose={() => setTarget(null)} />
-      {/* Like the task brief, the Log sheet is the host's: it sits outside the line's theme. */}
-      <LogSheet events={p.replay.events} at={p.replay.at} open={logShown && !live} onOpenChange={setLogOpen} />
+      <TaskBrief repo={p.brief.repo} target={target} runtime={p.brief.runtime} me={p.brief.me} a={p.brief.a} toast={p.brief.toast} openAgent={p.openAgent} onClose={() => setTarget(null)} />
     </>
   );
 }
 
-function Line(p: LineProps & { onRobot(a: CardAgent, c: Crate | null): void; onCrate(c: Crate): void; onShip(item: ShipItem): void; profile: boolean; onProfile(open: boolean): void; logOpen: boolean; onLogOpen(open: boolean): void }) {
+function Line(p: LineProps & { onRobot(a: CardAgent, c: Crate | null): void; onCrate(c: Crate): void; onShip(item: ShipItem): void; onIssue(issue: number): void; profile: boolean; onProfile(open: boolean): void }) {
   const { compact, reduceMotion } = useUi();
   const [width, setWidth] = useState(0);
-  const live = p.replay.live;
   const { onRobot, onCrate, onShip } = p;
-  const atEvent = p.replay.events[eventAt(p.replay.events, p.replay.at)];
-  // A first frame (at or before the first event) and a backward scrub place
-  // Ship belt crates at their target slots at once; forward replay and live
-  // merges animate the choreography. Play, Next, and Now clear backward.
-  const [backward, setBackward] = useState(false);
-  const onScrub = useCallback((at: number) => { setBackward(shipBackwardAfter(at < p.replay.at ? "scrub-back" : "scrub-forward")); p.replay.onScrub(at); }, [p.replay]);
-  const onPlay = useCallback(() => { setBackward(shipBackwardAfter("play")); p.replay.onPlay(); }, [p.replay]);
-  const onNext = useCallback(() => { setBackward(shipBackwardAfter("next")); p.replay.onNext(); }, [p.replay]);
-  const onNow = useCallback(() => { setBackward(shipBackwardAfter("now")); p.replay.onNow(); }, [p.replay]);
-  const first = !live && eventAt(p.replay.events, p.replay.at) <= 0;
   const running = !!p.data?.engine.running && !p.loading;
   // The one ambient loop of the tab: the belts' slats run down while the engine runs, and stand still when it pauses.
   const tread = useAnimatedValue(0);
@@ -129,45 +105,38 @@ function Line(p: LineProps & { onRobot(a: CardAgent, c: Crate | null): void; onC
     loop.start();
     return () => loop.stop();
   }, [running, reduceMotion, tread]);
-  const idleHead = live && !!p.data && hasIdleHead(p.data.crates);
+  const idleHead = !!p.data && hasIdleHead(p.data.crates);
   const g = useMemo(() => (width ? lineGeometry(compact, width, idleHead) : null), [compact, width, idleHead]);
   return (
     <View style={{ flex: 1, backgroundColor: F.floor }}>
       <AgentsTitleRow modeSwitch={p.modeSwitch}>
-        {live ? <ModeTag lamp={F.ok} label="Live" />
-          : <ModeTag lamp={F.hazard} label={compact ? "Replay" : `Replay · ${atEvent?.clock ?? "start"}`} a11y={`Replay · ${atEvent?.clock ?? "start"}`} onNow={onNow} />}
+        <LiveTag />
         {p.onFull ? <IconButton icon={p.full ? "Minimize2" : "Maximize2"} label={p.full ? "Exit full screen" : "Full screen"} onPress={() => p.onFull?.(!p.full)} /> : null}
       </AgentsTitleRow>
-      <Booth head={p.data?.engine ?? null} repo={p.data?.repo ?? []} supervisor={p.data?.supervisor ?? null} profile={p.profile} onProfile={p.onProfile} openAgent={live ? p.openAgent : undefined} onRobot={onRobot} loading={p.loading} error={!!p.error && !p.data} />
+      <Booth head={p.data?.engine ?? null} repo={p.data?.repo ?? []} supervisor={p.data?.supervisor ?? null} profile={p.profile} onProfile={p.onProfile} openAgent={p.openAgent} onRobot={onRobot} loading={p.loading} error={!!p.error && !p.data} />
       {p.error ? <View style={{ paddingHorizontal: compact ? space[3] : space[4], paddingBottom: space[2] }}><Banner text="Couldn't read the engine's records" detail={p.error} onRetry={p.onRetry} /></View> : null}
-      {live && p.push ? <View style={{ paddingHorizontal: compact ? space[3] : space[4], paddingBottom: space[2] }}><FeedRetry text={`Live updates stopped: ${p.push.error}`} what="live updates" onRetry={p.push.retry} /></View> : null}
+      {p.push ? <View style={{ paddingHorizontal: compact ? space[3] : space[4], paddingBottom: space[2] }}><FeedRetry text={`Live updates stopped: ${p.push.error}`} what="live updates" onRetry={p.push.retry} /></View> : null}
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: space[2] }}>
-        <View style={{ flexDirection: "row", gap: space[4], paddingHorizontal: compact ? 0 : space[4] }}>
-          <View style={{ flex: 1, minWidth: 0 }} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
-            {g ? <Floor g={g} live={live} data={p.data} loading={p.loading} tread={tread} fresh={p.fresh} first={first} backward={!live && backward} onRobot={onRobot} onCrate={onCrate} onShip={onShip} /> : null}
+        <View style={{ paddingHorizontal: compact ? 0 : space[4] }}>
+          <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
+            {g ? <Floor g={g} data={p.data} loading={p.loading} tread={tread} fresh={p.fresh} onRobot={onRobot} onCrate={onCrate} onShip={onShip} /> : null}
           </View>
-          {compact ? null : <Log events={p.replay.events} at={p.replay.at} />}
         </View>
       </ScrollView>
-      <ReplayBar {...p.replay} onScrub={onScrub} onPlay={onPlay} onNext={onNext} onNow={onNow} logOpen={p.logOpen} onLogOpen={p.onLogOpen} />
+      <HistoryFooter onIssue={p.onIssue} />
     </View>
   );
 }
 
-// Live, or the replayed time; in replay it is also the way back to now (the phone has no Now button).
-// On a phone the replay tag reads `Replay` alone (the console's event label shows the time), so the title row fits; `a11y` keeps the time.
-function ModeTag({ lamp, label, a11y = label, onNow }: { lamp: string; label: string; a11y?: string; onNow?(): void }) {
+// The title row's tag: the line is live.
+function LiveTag() {
   const { touch } = useUi();
-  const body = (
-    <>
-      <Lamp color={lamp} size={8} glow />
-      <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.meta.fontSize, fontWeight: "700", color: F.text, fontVariant: TABULAR, letterSpacing: 0.5 }}>{label}</Text>
-      {onNow ? <Icon name="X" size={12} color={F.muted} /> : null}
-    </>
+  return (
+    <View style={{ height: touch ? 32 : 24, flexShrink: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space[1] + optical, paddingHorizontal: space[2], borderRadius: radius.control, borderWidth: 1, borderColor: F.edge, backgroundColor: F.panel }}>
+      <Lamp color={F.ok} size={8} glow />
+      <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.meta.fontSize, fontWeight: "700", color: F.text, fontVariant: TABULAR, letterSpacing: 0.5 }}>Live</Text>
+    </View>
   );
-  const look = { height: touch ? 32 : 24, flexShrink: 1, minWidth: 0, flexDirection: "row" as const, alignItems: "center" as const, gap: space[1] + optical, paddingHorizontal: space[2], borderRadius: radius.control, borderWidth: 1, borderColor: F.edge, backgroundColor: F.panel };
-  if (!onNow) return <View style={look}>{body}</View>;
-  return <Press accessibilityRole="button" accessibilityLabel={`${a11y}. Back to now`} onPress={onNow} hitSlop={6} style={look}>{body}</Press>;
 }
 
 // An indicator lamp. `glow` lights it (a soft halo); unlit lamps are flat.
@@ -200,8 +169,8 @@ function Rivets() {
   );
 }
 
-// The supervisor's robot in the booth. Its label names the mode and the state. Live, with Paseo navigation, a press opens
-// its conversation; in replay (its agent may be archived) or without Paseo navigation, a press opens its profile.
+// The supervisor's robot in the booth. Its label names the mode and the state. With Paseo navigation a press opens its
+// conversation; without it, a press opens its profile.
 function SupervisorRobot({ sup, openAgent, profile, onProfile: setProfile }: { sup: Supervisor; openAgent?: (agentId: string) => void; profile: boolean; onProfile(open: boolean): void }) {
   const agent: CardAgent = { id: sup.agentId ?? "supervisor", name: "supervisor", role: "setup", provider: sup.provider, model: null, status: sup.status, since: sup.since, open: null };
   const label = `Supervisor, ${sup.mode} mode, ${stateWord(agent)}`;
@@ -254,28 +223,24 @@ function Booth({ head, repo, supervisor, profile, onProfile, openAgent, onRobot,
 /* ---------- The floor: station rows crossed by item lanes ---------- */
 
 /* eslint-disable apm/no-style-literal -- the drawn factory scene (floor, lanes, crates, robots): its shapes are sized to the drawing, not to the UI scale */
-// Memoized: a replay step changes only the time, not the frame, so Play at 60x does not render every lane each step.
+// Memoized: the footer's typing and the booth's profile sheet do not render every lane.
 const Floor = memo(FloorView);
-function FloorView({ g, live, data, loading, tread, fresh, first, backward, onRobot, onCrate, onShip }: { g: Geometry; live: boolean; data: LineData | null; loading: boolean; tread: Animated.Value; fresh: Arrivals; first: boolean; backward: boolean; onRobot(a: CardAgent, c: Crate | null): void; onCrate(c: Crate): void; onShip(item: ShipItem): void }) {
+function FloorView({ g, data, loading, tread, fresh, onRobot, onCrate, onShip }: { g: Geometry; data: LineData | null; loading: boolean; tread: Animated.Value; fresh: Arrivals; onRobot(a: CardAgent, c: Crate | null): void; onCrate(c: Crate): void; onShip(item: ShipItem): void }) {
   const { reduceMotion } = useUi();
-  const animates = shipAnimates({ first, backward, reduceMotion });
-  const [expanded, setExpanded] = useState(false);
+  const animates = shipAnimates({ reduceMotion });
   const crates = useMemo(() => data?.crates ?? [], [data]);
-  // Live, no lane folds: a lane with no agent states why it waits. Replay keeps the queue fold.
-  const shown = useMemo(() => (live ? liveLanes(g, crates) : lanes(g, crates, expanded)), [live, g, crates, expanded]);
-  const folds = useMemo(() => (live ? 0 : lanes(g, crates, false).queue.length), [live, g, crates]);
-  const x = new Map(shown.lanes.map((c, i) => [c.issue, i * g.laneW]));
-  // A crate that just shipped keeps the lane it had until it lands in the bin and the lane fades out. One that shipped
-  // from the queue had no lane: it leaves the pile and only the Shipped count pops.
-  const key = `${expanded}/${g.laneW}/${g.fit}`;
+  // No lane folds: a lane with no agent states why it waits.
+  const shown = useMemo(() => liveLanes(crates), [crates]);
+  const x = new Map(shown.map((c, i) => [c.issue, i * g.laneW]));
+  // A crate that just shipped keeps the lane it had until it lands in the bin and the lane fades out.
+  const key = `${g.laneW}/${g.fit}`;
   const [seen, setSeen] = useState({ data, key, x });
   const leaving = crates.filter((c) => fresh.left.has(c.issue) && seen.x.has(c.issue));
   const leaveX = new Map(leaving.map((c) => [c.issue, seen.x.get(c.issue)!]));
   // The lanes that wrap and drop their crate: the belt crate of the same issue enters after them.
   const handoff = new Set(leaving.filter((c) => wrapsOnShip(fresh.left.has(c.issue), animates)).map((c) => c.issue));
   if (seen.data !== data || seen.key !== key) setSeen({ data, key, x: new Map([...x, ...leaveX]) });
-  const extra = shown.queue.length || (expanded && folds) ? 1 : 0;
-  const contentW = Math.max((shown.lanes.length + extra) * g.laneW, g.laneW);
+  const contentW = Math.max(shown.length * g.laneW, g.laneW);
   const stations = new Map((data?.stations ?? []).map((s) => [s.station, s]));
   const ships = useMemo(() => data?.shipItems ?? [], [data]);
   const seamY = bandTop(g, STATIONS.length);
@@ -286,16 +251,14 @@ function FloorView({ g, live, data, loading, tread, fresh, first, backward, onRo
       <View style={{ flex: 1, minWidth: 0, height: g.height }}>
         <ScrollView horizontal style={{ height: seamY }} showsHorizontalScrollIndicator={false}>
           <View style={{ width: contentW, height: seamY }}>
-            {[...shown.lanes, ...leaving].map((c) => (
+            {[...shown, ...leaving].map((c) => (
               <Lane key={c.issue} g={g} crate={c} x={x.get(c.issue) ?? leaveX.get(c.issue) ?? null} tread={tread} fresh={fresh} animates={animates} onRobot={(a) => onRobot(a, c)} onCrate={() => onCrate(c)} />
             ))}
-            {shown.queue.length ? <QueueLane g={g} queue={shown.queue} x={shown.lanes.length * g.laneW} onPress={() => setExpanded(true)} /> : null}
-            {expanded && folds ? <FoldLane g={g} x={shown.lanes.length * g.laneW} onPress={() => setExpanded(false)} /> : null}
           </View>
         </ScrollView>
-        <ShipBelt g={g} ships={ships} tread={tread} freshShips={fresh.ships} handoff={handoff} first={first} backward={backward} onShip={onShip} />
+        <ShipBelt g={g} ships={ships} tread={tread} freshShips={fresh.ships} handoff={handoff} onShip={onShip} />
       </View>
-      {!loading && data && !shown.lanes.length && !shown.queue.length ? (
+      {!loading && data && !shown.length ? (
         <Text style={{ position: "absolute", left: g.side, right: 0, top: bandTop(g, 0) + 32, textAlign: "center", fontSize: type.body.fontSize, color: F.muted }}>No work on the line</Text>
       ) : null}
     </View>
@@ -522,7 +485,7 @@ function StampMark({ g, stamp: t, visits, top, fresh }: { g: Geometry; stamp: St
 }
 
 // A recorded zero-reviewer plan for the crate's PR: the Review station was deliberately skipped. The pill sits where a
-// review stamp would, in live and in replay; the task brief carries the plan's full reason.
+// review stamp would; the task brief carries the plan's full reason.
 function SkipMark({ g, skip, top }: { g: Geometry; skip: NonNullable<Crate["reviewSkip"]>; top: number }) {
   return (
     <View pointerEvents="none" accessibilityLabel={`Review skipped for PR ${skip.pr}, ${skip.reason}`}
@@ -650,48 +613,6 @@ function CrateRider({ g, crate: c, y, wrap, riders, gone, floor, freshRobots, on
   );
 }
 
-// The queue: the quiet crates (no robot, not waiting on you) folded into one lane of piles, one per station. Pressing
-// it opens them as lanes.
-function QueueLane({ g, queue, x, onPress }: { g: Geometry; queue: Crate[]; x: number; onPress(): void }) {
-  const counts = queueCounts(queue);
-  return (
-    <Press accessibilityRole="button" accessibilityLabel={`Show ${queue.length} queued items`} onPress={onPress} hover={false}
-      style={{ position: "absolute", left: x, top: 0, width: g.laneW, height: g.height }}>
-      <View style={{ height: g.headH, paddingHorizontal: 6, justifyContent: "center" }}>
-        <Text style={{ fontSize: type.meta.fontSize, fontWeight: "800", color: F.text, fontFamily: MONO }}>+{queue.length}</Text>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
-          <Text style={{ fontSize: 10, color: F.muted }}>queued</Text>
-          <Icon name="ChevronsRight" size={10} color={F.muted} />
-        </View>
-      </View>
-      {STATIONS.map((s, i) => (counts[i] ? (
-        <View key={s} style={{ position: "absolute", left: (g.laneW - g.crateW) / 2, top: pileTop(g, s) }}><Pile g={g} count={counts[i]} /></View>
-      ) : null))}
-    </Press>
-  );
-}
-
-function FoldLane({ g, x, onPress }: { g: Geometry; x: number; onPress(): void }) {
-  return (
-    <Press accessibilityRole="button" accessibilityLabel="Fold the queued items" onPress={onPress} hover={false}
-      style={{ position: "absolute", left: x, top: 0, width: g.laneW, height: g.headH, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 2 }}>
-      <Icon name="ChevronsLeft" size={12} color={F.muted} />
-      <Text style={{ fontSize: type.meta.fontSize, fontWeight: "700", color: F.text }}>Fold</Text>
-    </Press>
-  );
-}
-
-// Crates stacked, with their count stencilled on the front.
-function Pile({ g, count }: { g: Geometry; count: number }) {
-  return (
-    <View style={{ width: g.crateW, height: g.crateH }}>
-      <View style={{ position: "absolute", left: 4, top: -PILE_BACK, width: g.crateW, height: g.crateH, borderRadius: 3, backgroundColor: F.crateEdge }} />
-      <View style={{ position: "absolute", left: 2, top: -3, width: g.crateW, height: g.crateH, borderRadius: 3, backgroundColor: F.crateEdge, borderWidth: 1, borderColor: F.crate }} />
-      <CrateBox g={g} label={`+${count}`} sub={null} />
-    </View>
-  );
-}
-
 // A kraft crate: a frame, the item's number stencilled on it and a label with its PR (the latest, +n for more).
 function CrateBox({ g, label, sub }: { g: Geometry; label: string; sub: string | null }) {
   return (
@@ -731,7 +652,7 @@ function Chip({ text, icon, tone, box, scale }: { text?: string; icon?: string; 
   );
 }
 
-// A robot that just stepped onto the crate drops onto it; one already there stands still (and bobs while it works); one
+// A robot that just stepped onto the crate drops onto it; one already there stays in place (and shows its state's motion); one
 // that left fades out on the exit curve and is then removed (reduce motion keeps only the fades).
 function Rider({ agent, h, phase, paused, fresh, leaving, onGone, overlap, onOpen, label }: { agent: CardAgent; h: number; phase: number; paused: boolean; fresh: boolean; leaving: boolean; onGone(): void; overlap: boolean; onOpen(): void; label: string }) {
   const { reduceMotion, compact } = useUi();
@@ -750,172 +671,32 @@ function Rider({ agent, h, phase, paused, fresh, leaving, onGone, overlap, onOpe
 
 /* eslint-enable apm/no-style-literal */
 
-/* ---------- The log (wide) and the replay console ---------- */
+/* ---------- The footer ---------- */
 
-// The rows of the Log, wide and phone: the last events up to the shown time, newest first, the current one marked.
-// In the sheet (`host`) the text takes the host theme, because the sheet is the host's and not the factory's.
-function LogRows({ events, at, host }: { events: ReplayEvent[]; at: number; host?: boolean }) {
-  const { c } = useUi();
-  const ink = host ? c.foreground : F.text;
-  const dim = host ? c.foregroundMuted : F.muted;
-  const rows = logRows(events, at);
-  return rows.length ? (
-    <>
-      {rows.map((e, n) => (
-        <View key={`${e.at}-${n}`} style={{ flexDirection: "row", gap: space[2], paddingLeft: space[2], borderLeftWidth: 2, borderColor: n === 0 ? F.hazard : "transparent" }}>
-          <Text style={{ fontSize: type.meta.fontSize, color: dim, fontFamily: MONO }}>{e.clock}</Text>
-          <Text numberOfLines={2} style={{ flex: 1, fontSize: type.meta.fontSize, color: n === 0 ? ink : dim }}>{e.what}</Text>
-        </View>
-      ))}
-    </>
-  ) : <Text style={{ fontSize: type.meta.fontSize, color: dim }}>No events yet</Text>;
-}
-
-// Wide only, beside the line; the phone reads the same rows in the Log sheet.
-function Log({ events, at }: { events: ReplayEvent[]; at: number }) {
-  return (
-    <View style={{ width: LOG_W, alignSelf: "flex-start", borderRadius: radius.card, backgroundColor: F.panel, borderWidth: 1, borderColor: F.edge, paddingVertical: space[2], paddingHorizontal: space[3], gap: space[1] }}>
-      <Rivets />
-      <Text style={{ fontSize: type.caption.fontSize, fontWeight: "800", color: F.muted, letterSpacing: 1, marginBottom: optical }}>LOG</Text>
-      <LogRows events={events} at={at} />
-    </View>
-  );
-}
-
-// The phone's Log: the console's event label opens it in replay.
-function LogSheet({ events, at, open, onOpenChange }: { events: ReplayEvent[]; at: number; open: boolean; onOpenChange(open: boolean): void }) {
-  return (
-    <Sheet title="Log" open={open} onOpenChange={onOpenChange}>
-      <View style={{ gap: space[1], paddingHorizontal: space[4], paddingBottom: space[3] }}>
-        <LogRows events={events} at={at} host />
-      </View>
-    </Sheet>
-  );
-}
-
-// The console under the line: play or pause, the track (one tick per event, a broken line over a long quiet gap,
-// now at the right end), next event, speed and Now. The knob and the played part move by transform only.
-function ReplayBar(p: ReplayProps & { logOpen: boolean; onLogOpen(open: boolean): void }) {
-  const { compact, reduceMotion } = useUi();
-  const [width, setWidth] = useState(0);
-  // The track's fraction (0..1) while a finger drags the knob; the frame is read when it lifts.
-  const [drag, setDrag] = useState<number | null>(null);
-  const live = p.live;
-  const i = eventAt(p.events, p.at);
-  const { x, broken } = trackStops(p.events, p.now, 30 * 60_000);
-  const shownI = drag === null ? i : nearestEvent(x, drag);
-  const showLive = live && drag === null;
-  const fraction = drag !== null ? drag : live ? 1 : i < 0 ? 0 : x[i];
-  const k = useMeter(fraction, reduceMotion);
-  const event = p.events[shownI];
-  const ticks = trackTicks(x, width, 8);
-  // The responder is made once, so it reads the newest track through a ref.
-  const [pan] = useState(() => {
-    const g = { node: null as View | null, left: 0, x: [] as number[], width: 0, events: [] as ReplayEvent[], onScrub: (_at: number) => {} };
-    const measure = () => g.node?.measureInWindow((px: number) => { g.left = px; });
-    const fractionOf = (pageX: number) => Math.min(1, Math.max(0, (pageX - g.left) / Math.max(1, g.width)));
-    return {
-      g,
-      measure,
-      handlers: PanResponder.create({
-        // A tap stays with the tick under it; only a mostly sideways move of 4 px or more takes the gesture.
-        onMoveShouldSetPanResponder: (_, s) => Math.abs(s.dx) > 4 && Math.abs(s.dx) > Math.abs(s.dy),
-        onPanResponderGrant: () => measure(),
-        onPanResponderMove: (e) => setDrag(fractionOf(e.nativeEvent.pageX)),
-        onPanResponderRelease: (e) => {
-          const n = nearestEvent(g.x, fractionOf(e.nativeEvent.pageX));
-          setDrag(null);
-          if (n >= 0) g.onScrub(g.events[n].at);
-        },
-        onPanResponderTerminate: () => setDrag(null),
-      }).panHandlers,
-    };
-  });
-  useEffect(() => { Object.assign(pan.g, { x, width, events: p.events, onScrub: p.onScrub }); }, [pan, x, width, p.events, p.onScrub]);
-  return (
-    <View style={{ borderTopWidth: 1, borderColor: F.edge, backgroundColor: F.panel, paddingHorizontal: compact ? space[3] : space[4], paddingTop: space[2], paddingBottom: space[3], gap: space[2] }}>
-      <RangeSheet {...p} />
-      <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
-        <Btn kind="secondary" label={p.range} iconRight="ChevronDown" a11y={`Range: ${p.range}`} onPress={() => p.onRangeOpen(true)} />
-        <View style={{ flex: 1, minWidth: 0 }}>
-          {(() => {
-            const label = showLive ? "Now" : event ? `${event.clock} · ${event.what}` : "Start";
-            const text = <Text numberOfLines={compact ? 2 : 1} style={{ textAlign: "right", fontSize: type.meta.fontSize, color: showLive ? F.muted : F.text, fontFamily: MONO }}>{label}</Text>;
-            // On a phone in replay the label opens the Log sheet; live and wide keep plain text.
-            return compact && !live ? (
-              <Press accessibilityRole="button" accessibilityLabel={`Show log: ${label}`} title="Show log" onPress={() => p.onLogOpen(true)} hover={false} hitSlop={8}>{text}</Press>
-            ) : text;
-          })()}
-        </View>
-      </View>
-      {p.notice ? (
-        <Text accessibilityLabel={p.notice} numberOfLines={2} style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: F.muted }}>{p.notice}</Text>
-      ) : null}
-      <View style={{ flexDirection: "row", alignItems: "center", gap: compact ? optical : space[2] }}>
-        <IconButton icon={p.playing ? "Pause" : "Play"} label={p.playing ? "Pause" : "Play"} onPress={p.onPlay} pressed={p.playing} />
-        <View ref={(n) => { pan.g.node = n; }} {...pan.handlers} style={{ flex: 1, height: 32, justifyContent: "center", marginHorizontal: space[2] }} onLayout={(e) => { setWidth(e.nativeEvent.layout.width); pan.measure(); }}
-          accessibilityRole="adjustable" accessibilityLabel="History" aria-valuetext={showLive ? "Now" : event?.clock ?? "Start"}>
-          {x.map((at, n) => {
-            const to = n + 1 < x.length ? x[n + 1] : 1;
-            return <View key={n} style={{ position: "absolute", left: at * width, width: (to - at) * width, height: 0, borderTopWidth: 2, borderStyle: broken[n] ? "dashed" : "solid", borderColor: F.edge }} />;
-          })}
-          <Animated.View pointerEvents="none" style={{ position: "absolute", left: 0, width: 1, height: 2, backgroundColor: F.hazard, transformOrigin: "0% 50%", transform: [{ scaleX: k.interpolate({ inputRange: [0, 1], outputRange: [0, Math.max(1, width)] }) }] }} />
-          {ticks.map((t) => {
-            const e = p.events[t.last];
-            const label = t.count > 1 ? `${t.count} events, the last ${e.clock} · ${e.what}` : `${e.clock} · ${e.what}`;
-            return (
-              <Press key={t.last} accessibilityRole="button" accessibilityLabel={label} title={label} hover={false} hitSlop={{ top: 12, bottom: 12, left: 4, right: 4 }}
-                onPress={() => p.onScrub(e.at)} style={{ position: "absolute", left: t.left - 4, width: 8, height: 16, alignItems: "center", justifyContent: "center" }}>
-                <View style={{ width: 2, height: 10, borderRadius: radius.control, backgroundColor: t.last <= shownI || showLive ? F.text : F.steel }} />
-              </Press>
-            );
-          })}
-          <View style={{ position: "absolute", right: -4, width: 8, height: 8, borderRadius: radius.control - optical, backgroundColor: F.ok }} />
-          <Animated.View pointerEvents="none" style={{ position: "absolute", left: -8, width: 16, height: 16, borderRadius: radius.control - optical, borderWidth: 2, borderColor: F.panel, backgroundColor: F.hazard,
-            transform: [{ translateX: k.interpolate({ inputRange: [0, 1], outputRange: [0, Math.max(1, width)] }) }] }} />
-        </View>
-        <IconButton icon="SkipForward" label="Next event" onPress={p.onNext} />
-        <Btn kind="quiet" label={`${p.speed}×`} a11y={`Speed ${p.speed} times`} onPress={p.onSpeed} />
-        {compact ? null : <Btn kind="secondary" label="Now" icon="Radio" a11y="Back to now" disabled={live} onPress={p.onNow} />}
-      </View>
-    </View>
-  );
-}
-
-// The range choices: three rolling presets and Task life, an issue number the maintainer types.
-function RangeSheet(p: ReplayProps) {
+// The footer under the line: Issue history, the one way to read the past. A typed issue number opens the task brief of
+// that issue (the same brief and the same `apm.line.brief` read as a crate of the issue), also for an issue that left
+// the line long ago. A number that is not a positive issue number shows an error and reads nothing.
+function HistoryFooter({ onIssue }: { onIssue(issue: number): void }) {
+  const { compact } = useUi();
   const [draft, setDraft] = useState("");
   const [invalid, setInvalid] = useState(false);
-  const [resetKey, setResetKey] = useState(0);
-  const submit = (text: string) => {
-    const n = parseIssueInput(text);
-    if (n === null) { setInvalid(true); return; }
-    setInvalid(false);
-    p.onPick(`issue:${n}`);
-  };
-  // When the sheet opens, start from the current issue range so the maintainer sees what is shown; on any
-  // other range, or when the sheet closes, drop the old draft and error so neither greets the next open.
-  const onOpenChange = (open: boolean) => {
-    // The field is uncontrolled: a new default value shows only with a new reset key.
-    setDraft(taskLifeDraft(open ? p.rangeKey : null));
-    setResetKey((n) => n + 1);
-    setInvalid(false);
-    p.onRangeOpen(open);
+  const submit = () => {
+    const n = parseIssueInput(draft);
+    setInvalid(n === null);
+    if (n !== null) onIssue(n);
   };
   return (
-    <Sheet title="Range" open={p.rangeOpen} onOpenChange={onOpenChange}>
-      <View>
-        {p.choices.map((c) => (
-          <PickRow key={c.key} label={c.label} sub={c.sub} current={c.key === p.rangeKey} onPress={() => p.onPick(c.key)} />
-        ))}
+    <View style={{ borderTopWidth: 1, borderColor: F.edge, backgroundColor: F.panel, paddingHorizontal: compact ? space[3] : space[4], paddingVertical: space[2], gap: space[1] }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+        <Icon name="History" size={14} color={F.muted} />
+        <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.caption.fontSize, fontWeight: "800", color: F.muted, letterSpacing: 1 }}>ISSUE HISTORY</Text>
+        <View style={{ width: compact ? undefined : 160, flex: compact ? 1 : undefined, minWidth: 0 }}>
+          <SettingInput value={draft} onChangeText={(t) => { setDraft(t); if (invalid) setInvalid(false); }} placeholder="Issue number" label="Issue history issue number" invalid={invalid} mono
+            keyboardType="numeric" returnKeyType="go" onSubmitEditing={submit} />
+        </View>
+        <Btn kind="secondary" label="Open" icon="ArrowRight" a11y="Open issue history" onPress={submit} />
       </View>
-      <View style={{ gap: space[2], paddingHorizontal: space[4], paddingTop: space[3] }}>
-        <Text style={{ fontSize: type.caption.fontSize, fontWeight: "700", color: F.muted, letterSpacing: 1 }}>TASK LIFE</Text>
-        <SettingInput value={draft} onChangeText={(t) => { setDraft(t); if (invalid) setInvalid(false); }} placeholder="Issue number" label="Task life issue number" invalid={invalid} mono resetKey={resetKey}
-          keyboardType="numeric" returnKeyType="done" onSubmitEditing={() => submit(draft)} />
-        {invalid ? <Text style={{ fontSize: type.meta.fontSize, color: F.danger }}>Enter a positive issue number.</Text> : null}
-        <Btn kind="secondary" label="Show task life" a11y="Show task life" onPress={() => submit(draft)} />
-      </View>
-    </Sheet>
+      {invalid ? <Text accessibilityLiveRegion="polite" style={{ fontSize: type.meta.fontSize, color: F.danger }}>Enter a positive issue number.</Text> : null}
+    </View>
   );
 }

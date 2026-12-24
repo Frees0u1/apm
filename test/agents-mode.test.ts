@@ -14,10 +14,11 @@ test("agents mode: the default is Full flow and the switch offers both modes", (
 test("agents mode: Lite opens no line read and Full flow opens no runs history read", () => {
   const lite = modeReads("lite");
   const full = modeReads("full");
-  for (const line of ["apm.line.at", "apm.line.events", "apm.line.changed"]) {
+  for (const line of ["apm.line.at", "apm.line.changed"]) {
     assert.ok(full.includes(line), `full flow reads ${line}`);
     assert.ok(!lite.includes(line), `lite does not read ${line}`);
   }
+  assert.ok(!full.includes("apm.line.events"), "full flow is live only: no replay read");
   for (const page of ["apm.runs.page", "apm.attention.page", "apm.run.get"]) {
     assert.ok(lite.includes(page), `lite reads ${page}`);
     assert.ok(!full.includes(page), `full flow does not read ${page}`);
@@ -69,12 +70,14 @@ test("agents mode: the component split keeps the line hooks in Full flow and the
   const tab = src("AgentsTab.tsx");
   const full = tab.slice(tab.indexOf("function FullFlow"));
   const shell = tab.slice(tab.indexOf("export function AgentsTab"), tab.indexOf("function FullFlow"));
-  for (const hook of ["useRpc(lineAt)", "useRpc(lineEvents)", "useBoardSubscription(lineChanged", "frameScheduler("]) {
+  for (const hook of ["useRpc(lineAt)", "useBoardSubscription(lineChanged"]) {
     assert.ok(full.includes(hook), `FullFlow holds ${hook}`);
     assert.ok(!shell.includes(hook), `the shell does not hold ${hook}`);
   }
+  // Full flow is live only: no replay read, no frame scheduler, no replay state.
+  for (const gone of ["lineEvents", "frameScheduler", "replay-state", "replayReducer"]) assert.ok(!tab.includes(gone), `AgentsTab does not use ${gone}`);
   const lite = src("AgentsLite.tsx");
-  for (const line of ["lineAt", "lineEvents", "lineChanged", "frameScheduler"]) assert.ok(!lite.includes(line), `Lite does not use ${line}`);
+  for (const line of ["lineAt", "lineChanged"]) assert.ok(!lite.includes(line), `Lite does not use ${line}`);
   assert.ok(lite.includes("useRunsPaging"));
   assert.ok(!full.includes("useRunsPaging") && !full.includes("runsPage") && !full.includes("attentionPage"));
 });
@@ -121,7 +124,7 @@ test("agents mode: on a narrow phone the right-end controls wrap below instead o
   // Lite passes no controls, so it renders no right-end box that could wrap.
   assert.match(row, /\{children \? <View /);
   // The tag shrinks its label rather than pushing past the button.
-  const tag = src("AgentsLine.tsx").slice(src("AgentsLine.tsx").indexOf("function ModeTag("));
+  const tag = src("AgentsLine.tsx").slice(src("AgentsLine.tsx").indexOf("function LiveTag("));
   assert.match(tag, /<Text numberOfLines=\{1\} style=\{\{ flexShrink: 1,/);
   assert.match(tag, /flexShrink: 1, minWidth: 0, flexDirection: "row"/);
 });
@@ -130,7 +133,7 @@ test("agents mode: the Full flow body keeps the title row's edge, 16 px wide and
   const line = src("AgentsLine.tsx");
   assert.match(line, /p\.error \? <View style=\{\{ paddingHorizontal: compact \? space\[3\] : space\[4\],/, "the error banner");
   assert.match(line, /style=\{\{ marginHorizontal: compact \? space\[3\] : space\[4\], marginBottom: space\[2\]/, "the booth");
-  assert.match(line, /backgroundColor: F\.panel, paddingHorizontal: compact \? space\[3\] : space\[4\], paddingTop: space\[2\]/, "the replay console");
+  assert.match(line, /backgroundColor: F\.panel, paddingHorizontal: compact \? space\[3\] : space\[4\], paddingVertical: space\[2\]/, "the Issue history footer");
 });
 
 test("agents mode: the switch keeps one single-line height", () => {

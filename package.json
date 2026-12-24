@@ -24,7 +24,7 @@
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --import ./test/setup.mjs --test --test-timeout=120000 test/*.test.ts test/*.test.mjs test/scans/*.test.mjs",
+    "test": "node scripts/test-slot.mjs -- node --experimental-strip-types --import ./test/setup.mjs --test --test-timeout=120000 test/*.test.ts test/*.test.mjs test/scans/*.test.mjs",
     "test:scans": "node --experimental-strip-types --import ./test/setup.mjs --test --test-timeout=120000 test/scans/*.test.mjs",
     "lint:skills": "node bin/apm-flow.mjs lint",
     "lint": "eslint . && node scripts/check-links.mjs",

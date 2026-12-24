@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { AGENT_COLORS, ROLE_ICON, type CardAgent } from "../shared/agents.ts";
 import { lineBriefSchema, type LineBrief } from "../shared/agents-line.ts";
 import type { RunRow } from "../shared/contracts.ts";
-import { handOffText, headlineText, briefActions, briefIssue, briefView, crateBrief, robotBrief, rowBrief, selectedRun, span, type BriefRow } from "../client/task-brief.ts";
+import { handOffText, headlineText, briefActions, briefIssue, briefView, crateBrief, issueBrief, robotBrief, rowBrief, selectedRun, span, type BriefRow } from "../client/task-brief.ts";
 
 const T = Date.parse("2026-12-18T10:00:00.000Z");
 const iso = (min: number) => new Date(T + min * 60_000).toISOString();
@@ -72,7 +72,7 @@ test("the pressed run is selected even when the timeline lacks it (no node marke
   assert.equal(selectedRun(ended, "r3"), "r3");
   assert.equal(selectedRun(ended, "gone"), "gone");
   assert.deepEqual(nodes(briefView(ended, "gone", NOW).rows).filter((x) => x.selected), []);
-  assert.deepEqual(briefActions(row("failed", { run: "gone" }), selectedRun(ended, "gone"), false), { retry: true, handOff: false, cancel: false, open: true });
+  assert.deepEqual(briefActions(row("failed", { run: "gone" }), selectedRun(ended, "gone")), { retry: true, handOff: false, cancel: false, open: true });
   assert.equal(selectedRun(ended, null), "r5");
   assert.equal(selectedRun(brief([{ kind: "merge", at: iso(0), sinceMs: null, round: 1, issue: 7, text: "x" }]), null), null);
   assert.deepEqual(nodes(briefView(ended, "r3", NOW).rows).filter((x) => x.selected).map((x) => x.run), ["r3"]);
@@ -85,24 +85,23 @@ test("an empty history has no rows; an open maintainer wait ends the timeline", 
 });
 
 test("a live run shows its actions; Retry, Hand off and Cancel follow the run's state", () => {
-  assert.deepEqual(briefActions(row("running"), "r2", false), { retry: false, handOff: false, cancel: true, open: true });
-  assert.deepEqual(briefActions(row("suspended"), "r2", false), { retry: false, handOff: true, cancel: true, open: true });
-  assert.deepEqual(briefActions(row("failed"), "r2", undefined), { retry: true, handOff: false, cancel: false, open: true });
+  assert.deepEqual(briefActions(row("running"), "r2"), { retry: false, handOff: false, cancel: true, open: true });
+  assert.deepEqual(briefActions(row("suspended"), "r2"), { retry: false, handOff: true, cancel: true, open: true });
+  assert.deepEqual(briefActions(row("failed"), "r2"), { retry: true, handOff: false, cancel: false, open: true });
 });
 
 test("an ended item has no live actions", () => {
-  assert.deepEqual(briefActions(row("recorded"), "r2", false), { retry: false, handOff: false, cancel: false, open: true });
+  assert.deepEqual(briefActions(row("recorded"), "r2"), { retry: false, handOff: false, cancel: false, open: true });
 });
 
-test("read-only shows no action, and a run that is not the selected one gets none", () => {
+test("a run that is not the selected one gets no action, and no row gets none", () => {
   const none = { retry: false, handOff: false, cancel: false, open: false };
-  assert.deepEqual(briefActions(row("failed"), "r2", true), none);
-  assert.deepEqual(briefActions(row("running"), "r3", false), none, "the row is r2; the brief selects r3");
-  assert.deepEqual(briefActions(null, "r2", false), none);
+  assert.deepEqual(briefActions(row("running"), "r3"), none, "the row is r2; the brief selects r3");
+  assert.deepEqual(briefActions(null, "r2"), none);
 });
 
 test("a run with no conversation offers no Open conversation", () => {
-  assert.equal(briefActions(row("running", { agentId: null }), "r2", false).open, false);
+  assert.equal(briefActions(row("running", { agentId: null }), "r2").open, false);
 });
 
 test("a run with no issue has no brief to read: the sheet shows the run alone", () => {
@@ -119,7 +118,7 @@ test("a robot opens the brief on its own run; its row comes from the feed by run
   const t = robotBrief(robot("agent-9", "r2"), 7, "#7 Title", [row("running", { run: "r1" }), r2]);
   assert.deepEqual([t.issue, t.run, t.row === r2, t.title], [7, "r2", true, "#7 Title"]);
   assert.equal(t.sub, "implementer · claude · m");
-  assert.deepEqual(briefActions(t.row, t.run, false), { retry: false, handOff: false, cancel: true, open: true });
+  assert.deepEqual(briefActions(t.row, t.run), { retry: false, handOff: false, cancel: true, open: true });
 });
 
 test("a robot of an older engine (no run id) finds its row by Paseo agent id; with no row it still names a run", () => {
@@ -140,7 +139,7 @@ test("an older engine's robot with a Paseo agent and no feed row has no run (its
 
 test("a run with no feed row gets no action, and a setup robot shows its single run", () => {
   const lone = robotBrief(robot("r8", "r8"), 7, "t", []);
-  assert.deepEqual(briefActions(lone.row, lone.run, false), { retry: false, handOff: false, cancel: false, open: false });
+  assert.deepEqual(briefActions(lone.row, lone.run), { retry: false, handOff: false, cancel: false, open: false });
   const setup = robotBrief(robot("r9", "r9"), null, "the repository", []);
   assert.deepEqual([setup.issue, setup.run], [null, "r9"]);
 });
@@ -154,9 +153,14 @@ test("a crate opens its item with its newest live robot's run selected, else the
   assert.equal(selectedRun(ended, none.run), "r5");
 });
 
-test("replay is read-only: a robot's row shows no action", () => {
-  const t = robotBrief(robot("a", "r2"), 7, "t", [row("running")]);
-  assert.deepEqual(briefActions(t.row, t.run, true), { retry: false, handOff: false, cancel: false, open: false });
+test("the footer's Issue history opens the same item a crate of that issue opens: the issue's brief, its newest run, no action", () => {
+  const t = issueBrief(7);
+  const crate = crateBrief({ issue: 7, title: "Title", agents: [] }, [row("running")]);
+  // The same item, the same run selection and no row: the brief reads the same `apm.line.brief` for issue 7.
+  assert.deepEqual([t.issue, t.run, t.row, t.sub], [crate.issue, crate.run, crate.row, crate.sub]);
+  assert.equal(t.title, "#7");
+  assert.equal(selectedRun(ended, t.run), "r5");
+  assert.deepEqual(briefActions(t.row, t.run), { retry: false, handOff: false, cancel: false, open: false });
 });
 
 test("the Runs row opens the same target: its own row and run", () => {

@@ -6,18 +6,10 @@
   },
   "client/AgentsLine.tsx": {
     "complexity": {
+      "count": 3
+    },
+    "no-nested-ternary": {
       "count": 4
-    },
-    "no-nested-ternary": {
-      "count": 7
-    }
-  },
-  "client/AgentsTab.tsx": {
-    "complexity": {
-      "count": 1
-    },
-    "no-nested-ternary": {
-      "count": 2
     }
   },
   "client/AlreadyRunningDialog.tsx": {

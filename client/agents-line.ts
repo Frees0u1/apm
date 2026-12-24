@@ -2,16 +2,16 @@
 // (plan, implement, review, verify, approval, merge), crossed by one conveyor lane per work item. An item's crate runs down its
 // lane through the stations, the robot of each agent working on it stands on the crate, and every station the crate
 // passed keeps a stamp, so a lane read top to bottom is the item's lifecycle and its hand-offs between roles. Pure:
-// sizes, where a crate stands, the order of the lanes and the queue, the hand-backs, what is new between two frames and
-// the replay track, so the view only animates between places this module computes, and the tests cover them.
+// sizes, where a crate stands, the order of the lanes and the queue, the hand-backs, what is new between two reads and
+// when the live line reads again, so the view only animates between places this module computes, and the tests cover them.
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
-import { STATIONS, type Crate, type LineData, type LineEvent, type ReplayEvent, type ShipItem, type Station, type Stamp } from "../shared/agents-line.ts";
+import { STATIONS, type Crate, type LineData, type ShipItem, type Station, type Stamp } from "../shared/agents-line.ts";
 import { visibleAgents } from "../shared/agents.ts";
 import { robotBox } from "./robot-geometry.ts";
 
 // The line's data types and their schemas live in shared/agents-line.ts (the board RPCs parse with them).
 export { STATIONS };
-export type { Crate, EngineHead, LineData, LineEvent, ReplayEvent, ShipItem, Stamp, Station, StationState, Tone } from "../shared/agents-line.ts";
+export type { Crate, EngineHead, LineData, ShipItem, Stamp, Station, StationState, Tone } from "../shared/agents-line.ts";
 export const STATION_LABEL: Record<Station, string> = { plan: "Plan", implement: "Implement", review: "Review", verify: "Verify", approval: "Approval", merge: "Merge" };
 
 // The factory floor: dark steel, a hazard yellow for what needs you, kraft crates.
@@ -76,69 +76,10 @@ export function lineGeometry(compact: boolean, width: number, idleHead = false):
   return { compact, ...d, height: d.headH + STATIONS.length * d.bandH + d.binH, fit: Math.max(1, Math.floor((width - d.side) / d.laneW)) };
 }
 
-/* ---------- Replay speed ---------- */
+/* ---------- Issue history and full screen ---------- */
 
-// Replay steps from event to event; one step takes STEP_MS at 1x, and the speed divides it.
-// The client's local midnight. Kept for callers that still read it; the replay ranges use rolling windows.
-export function dayStart(now: number): string {
-  const d = new Date(now);
-  d.setHours(0, 0, 0, 0);
-  return d.toISOString();
-}
-
-export type RangeQuery = { since: string } | { issue: number };
-
-// The replay ranges the sheet offers: three rolling windows and one issue's life (`issue:212`).
-export const PRESET_RANGES = [
-  { key: "day", label: "Last day", days: 1 },
-  { key: "week", label: "Last week", days: 7 },
-  { key: "month", label: "Last month", days: 30 },
-] as const;
-export type PresetRangeKey = (typeof PRESET_RANGES)[number]["key"];
-
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-// The `apm.line.events` input a range key names: a rolling window (`day`, `week`, `month`) or one issue's life (`issue:212`).
-// A key without a positive safe integer gives null, so no request carries a NaN (JSON turns it into null, which the server refuses).
-// The server still accepts `sinceMerge`; the sheet no longer offers it.
-export function rangeQuery(key: string, now = Date.now()): RangeQuery | null {
-  const preset = (PRESET_RANGES as readonly { key: string; days: number }[]).find((p) => p.key === key);
-  if (preset) return { since: new Date(now - preset.days * DAY_MS).toISOString() };
-  const m = /^issue:([1-9]\d*)$/.exec(key);
-  if (!m) return null;
-  const n = Number(m[1]);
-  if (!Number.isSafeInteger(n)) return null;
-  return { issue: n };
-}
-
-// Whether a pending range pick may enter the replay at its first event: only on the picked key's fresh,
-// successful events. A cached response still fetching, a failed read, or another key's data never enters.
-export function shouldEnterReplay(enterKey: string | null, rangeKey: string, hasData: boolean, isFetching: boolean, hasError: boolean): boolean {
-  return enterKey !== null && enterKey === rangeKey && hasData && !isFetching && !hasError;
-}
-
-// The pending auto-enter key after one replay action. A pick arms the picked key; a manual move
-// (scrub, play-next, return-to-live) or the guarded jump itself clears it, so a late response
-// never jumps away from a position the maintainer chose.
-export function pendingEnterKey(event: { kind: "pick"; key: string } | { kind: "clear" }): string | null {
-  return event.kind === "pick" ? event.key : null;
-}
-
-// The Task life field after the Range sheet opens or closes: the current issue number while open
-// on its issue range, else empty. The old draft and error never survive an open or a close.
-export function taskLifeDraft(openRangeKey: string | null): string {
-  return openRangeKey !== null && openRangeKey.startsWith("issue:") ? openRangeKey.slice(6) : "";
-}
-
-// A range key the sheet can commit without any RPC: a preset, or one issue's life. Pure, so the tab can
-// decide during render whether the query runs; the `since` time is still computed when the query runs.
-export function validRangeKey(key: string): boolean {
-  if ((PRESET_RANGES as readonly { key: string }[]).some((p) => p.key === key)) return true;
-  return parseIssueInput(key.startsWith("issue:") ? key.slice(6) : "") !== null;
-}
-
-// The issue number a maintainer typed for Task life: a positive safe integer, else null. Blank, zero, negative,
-// fractional, malformed and unsafe values give null without any RPC, so the sheet shows its own message.
+// The issue number a maintainer typed in the footer's Issue history field: a positive safe integer, else null. Blank,
+// zero, negative, fractional, malformed and unsafe values give null without any RPC, so the footer shows its own message.
 export function parseIssueInput(text: string): number | null {
   const t = text.trim();
   if (!/^[1-9]\d*$/.test(t)) return null;
@@ -147,22 +88,12 @@ export function parseIssueInput(text: string): number | null {
   return n;
 }
 
-export const STEP_MS = 1600;
-export const SPEEDS = [1, 5, 10, 30, 60] as const;
-export const DEFAULT_SPEED = 10;
 // Full screen (docs/design.md 10.2): on only while the Agents view is shown and no page (Settings, the APM configuration) covers it.
 export const agentsFullOn = (full: boolean, view: string, panelOpen: boolean) => full && view === "agents" && !panelOpen;
 // Where the Board is: a change of view, page or repository ends full screen (a repository switch remounts the tab with another line).
 export const agentsFullPlace = (view: string, panel: string | null, repo: string) => `${view}|${panel}|${repo}`;
 // Escape leaves full screen only when nothing of the tab is open on top of it: a sheet closes on that key first.
 export const escapeLeavesFull = (o: { full: boolean; sheetOpen: boolean; key: string }) => o.full && !o.sheetOpen && o.key === "Escape";
-export const nextSpeed = (s: number) => SPEEDS[(SPEEDS.indexOf(s as (typeof SPEEDS)[number]) + 1) % SPEEDS.length];
-export const stepMs = (speed: number) => STEP_MS / speed;
-
-// The speed the maintainer chose, kept while the page lives (it survives a tab or repository switch, not a reload).
-let sessionSpeed = DEFAULT_SPEED;
-export const readSpeed = () => sessionSpeed;
-export const writeSpeed = (s: number) => { sessionSpeed = s; };
 
 // The top of station row `i` (STATIONS.length is the Shipped row).
 export const bandTop = (g: Geometry, i: number) => g.headH + i * g.bandH;
@@ -183,8 +114,8 @@ const shippedTop =(g: Geometry) => bandTop(g, STATIONS.length) + (g.binH - g.cra
 // Whether the Merging pill shows: only for a crate at Merge with an active merge attempt. A crate that only waits at Merge
 // shows none.
 export const mergeRuns = (c: Pick<Crate, "merge" | "station">): boolean => !!c.merge && c.station === "merge";
-// Whether a crate that left the line wraps up and drops into the ship belt: only a crate that just shipped, and not on a
-// first frame, a backward scrub or reduced motion (`shipAnimates`), which place it at once.
+// Whether a crate that left the line wraps up and drops into the ship belt: only a crate that just shipped, and not under
+// reduced motion (`shipAnimates`), which places it at once.
 export const wrapsOnShip = (leaving: boolean, animates: boolean): boolean => leaving && animates;
 
 /* ---------- Marks and labels in a lane ---------- */
@@ -228,11 +159,6 @@ export const reworkW = (g: Geometry) => (g.compact ? 60 : 66);
 export const stampBlock = (g: Geometry, pr: boolean) => g.stamp + (pr ? STAMP_GAP + STAMP_PR : 0);
 // The Approval mark: its ring, and under a decision the line with the approver.
 export const markBlock = (g: Geometry, under: boolean) => g.ring + (under ? g.ringGap + g.under : 0);
-
-// The back plates of a pile (queue) stand this far above the pile's front crate.
-export const PILE_BACK = 6;
-// Where a queue pile's front crate stands: the pile (front crate and back plates) is one group, centered in its row.
-export const pileTop = (g: Geometry, s: Station) => rowGroupTop(g, STATIONS.indexOf(s), g.crateH + PILE_BACK) + PILE_BACK;
 
 // What a lane draws, as the view reads it from a crate (`laneDraw`): the stamps (with their PR and how often the crate
 // passed), the Skip pill, the Approval mark, the hold tag, the Merging card, the Rework pill, and the crate with its robots
@@ -375,8 +301,6 @@ export function handBackLoop(g: Geometry, boxes: readonly LaneBox[], from: Stati
 
 const step = (c: Crate) => (c.station === "shipped" ? STATIONS.length : STATIONS.indexOf(c.station));
 const urgent = (c: Crate) => (c.waitsOnYou || c.agents.some((a) => a.status === "attention") ? 0 : 1);
-// A crate nobody works on and nobody waits for: it can fold into the queue.
-export const quiet = (c: Crate) => !c.waitsOnYou && !c.agents.length;
 
 // Needs you first (a robot asking, or the crate held for you), then the crates a robot works on (newest first), then the
 // rest: the furthest along, then the longest waiting there. Furthest first makes the quiet lanes a staircase.
@@ -385,26 +309,15 @@ export const laneOrder = (list: readonly Crate[]) => [...list].sort((a, b) => {
   return urgent(a) - urgent(b) || live(a) - live(b) || (!live(a) ? b.since - a.since : step(b) - step(a) || a.since - b.since) || a.issue - b.issue;
 });
 
-// One lane per item on the line, in laneOrder. When they do not fit side by side, the quiet ones fold into the queue,
-// drawn as one lane of piles at the end, unless the maintainer opened it (`expanded`). Shipped crates have no lane.
-export function lanes(g: Geometry, crates: readonly Crate[], expanded: boolean): { lanes: Crate[]; queue: Crate[] } {
-  const on = laneOrder(crates.filter((c) => c.station !== "shipped"));
-  if (expanded || on.length <= g.fit) return { lanes: on, queue: [] };
-  return { lanes: on.filter((c) => !quiet(c)), queue: on.filter(quiet) };
-}
-
-// The lanes of the live line: every item stays a lane (the strip scrolls sideways), so a lane with no agent shows its
-// dispatch state and reason in its head instead of folding into the queue.
-export const liveLanes = (g: Geometry, crates: readonly Crate[]) => lanes(g, crates, true);
+// The lanes of the live line: one per item on the line, in laneOrder. Every item stays a lane (the strip scrolls
+// sideways), so a lane with no agent shows its dispatch state and reason in its head. Shipped crates have no lane.
+export const liveLanes = (crates: readonly Crate[]): Crate[] => laneOrder(crates.filter((c) => c.station !== "shipped"));
 // Whether a lane in view has no agent and so needs the taller head.
 export const hasIdleHead = (crates: readonly Crate[]) => crates.some((c) => c.station !== "shipped" && !!c.idle);
 // One concise state label for a lane head: the reason when present, otherwise the status.
 export const idleLabel = (c: Crate): string | null => (c.idle ? c.idle.reason || c.idle.status : null);
 // The full text of a lane's idle head: status, then reason when there is one.
 export const idleText = (c: Crate): string | null => (c.idle ? [c.idle.status, c.idle.reason].filter(Boolean).join(": ") : null);
-
-// The queue's piles: how many folded crates wait at each station.
-export const queueCounts = (queue: readonly Crate[]) => STATIONS.map((s) => queue.filter((c) => c.station === s).length);
 
 // A recorded zero-reviewer plan shows a Skip pill at the review station instead of a stamp: the plan skipped the
 // review of that PR, so no reviewer ran for it and no stamp names it. A review stamp for the same PR (a review that
@@ -480,18 +393,10 @@ export function shipLabel(issue: number | null, pr: number): string {
   return issue != null ? `Merged #${issue} PR ${pr}` : `Merged PR ${pr}`;
 }
 
-// Whether belt crates animate their entry and slot shift: a first frame, a
-// backward scrub, or reduced motion lands all belt crates directly at their
-// target slots without translation.
-export function shipAnimates(o: { first: boolean; backward: boolean; reduceMotion: boolean }): boolean {
-  return !(o.first || o.backward || o.reduceMotion);
-}
-
-// Tracks whether the latest replay navigation moved backward. Any forward
-// navigation (scrub forward, Play, Next, or returning to live via Now) clears
-// the backward flag so subsequent ShipBelt choreography animates normally.
-export function shipBackwardAfter(action: "scrub-back" | "scrub-forward" | "play" | "next" | "now"): boolean {
-  return action === "scrub-back";
+// Whether belt crates animate their entry and slot shift: reduced motion lands
+// all belt crates directly at their target slots without translation.
+export function shipAnimates(o: { reduceMotion: boolean }): boolean {
+  return !o.reduceMotion;
 }
 
 // Every ShipCrate settles to full visibility and full seal scale on every
@@ -559,42 +464,7 @@ export const drawnCrew = <T extends { key: string; leaving: boolean }>(crew: rea
   return crew.filter((e) => e.leaving || ids.has(e.key));
 };
 
-/* ---------- Replay ---------- */
-
-const two = (n: number) => String(n).padStart(2, "0");
-
-// The replay track's events from the engine's: oldest first (a stable sort, so events at one time keep their order),
-// `at` in epoch ms, `clock` the local HH:MM, `what` the engine's text. An event with an unreadable time is dropped.
-export function replayEvents(events: readonly LineEvent[]): ReplayEvent[] {
-  return events
-    .map((e) => ({ at: Date.parse(e.at), what: e.text, kind: e.kind, issue: e.issue, pr: e.pr }))
-    .filter((e) => !Number.isNaN(e.at))
-    .sort((a, b) => a.at - b.at)
-    .map((e) => { const d = new Date(e.at); return { ...e, clock: `${two(d.getHours())}:${two(d.getMinutes())}` }; });
-}
-
-// The time of the first event after `at`, or null at the last one.
-export function nextEventAt(events: readonly ReplayEvent[], at: number): number | null {
-  return events.find((e) => e.at > at)?.at ?? null;
-}
-
-// The index of the event whose stop is nearest to `fraction` of the track (0..1), or -1 with no events.
-export function nearestEvent(x: readonly number[], fraction: number): number {
-  let best = -1;
-  x.forEach((f, i) => { if (best < 0 || Math.abs(f - fraction) < Math.abs(x[best] - fraction)) best = i; });
-  return best;
-}
-
-// The track's ticks: events less than `minPx` apart on a track `width` px wide share one tick, so a busy day draws a
-// bounded number of pressable ticks. A tick stands at its first event and jumps to its last; `count` is how many it holds.
-export function trackTicks(x: readonly number[], width: number, minPx: number): { left: number; last: number; count: number }[] {
-  const out: { left: number; last: number; count: number }[] = [];
-  x.forEach((f, i) => {
-    const t = out[out.length - 1];
-    if (t && f * width - t.left < minPx) { t.last = i; t.count++; } else out.push({ left: f * width, last: i, count: 1 });
-  });
-  return out;
-}
+/* ---------- Live refresh ---------- */
 
 // When the live reads run again after `apm.line.changed` (client/AgentsTab.tsx). A read that is running may have started before
 // the change, so a push that arrives meanwhile is kept and one more read follows when the running reads end. The feed says
@@ -639,74 +509,6 @@ export function lineRefresher(qc: QueryClient, queryKey: QueryKey, read: () => v
   };
 }
 
-// Frame reads for the replay (docs/design.md 10.5). A read takes seconds, so at most one runs at a time and nothing is
-// queued: when it ends, the next read is for the newest time asked for, if that differs from the frame just shown.
-// `idle()` drops what is wanted and ignores a read still in flight. A failed read is not retried; the next `want` reads.
-// A `want(at, true)` (a drag of the scrubber) waits `debounceMs` for a newer one: times asked for within one window cause one
-// read, for the newest time. Any other `want` (Play, Next, retry) reads at once and drops a pending wait, so a fast Play
-// is never starved by the timer. The read that follows a read in flight is not delayed again.
-export type FrameScheduler = { want(at: number, debounce?: boolean): void; idle(): void; stop(): void };
-export type SchedulerTimers = { debounceMs?: number; setTimer?: (fn: () => void, ms: number) => unknown; clearTimer?: (handle: unknown) => void };
-export function frameScheduler<T>(read: (at: number) => Promise<T>, show: (at: number, frame: T) => void, fail: (error: unknown) => void, { debounceMs = 0, setTimer = (fn, ms) => setTimeout(fn, ms), clearTimer = (h) => clearTimeout(h as ReturnType<typeof setTimeout>) }: SchedulerTimers = {}): FrameScheduler {
-  let wanted: number | null = null;
-  let shown: number | null = null;
-  let busy = false;
-  let gen = 0;
-  let timer: unknown = null;
-  const cancel = () => { if (timer !== null) { clearTimer(timer); timer = null; } };
-  const pump = () => {
-    if (busy || wanted === null || wanted === shown) return;
-    const at = wanted;
-    const mine = gen;
-    busy = true;
-    read(at).then(
-      (frame) => { busy = false; if (mine !== gen) return pump(); shown = at; show(at, frame); pump(); },
-      // A failure is reported only while it is the time still wanted; otherwise the newer time is read now.
-      (e) => { busy = false; if (mine === gen && wanted === at) fail(e); else pump(); },
-    );
-  };
-  return {
-    want(at, debounce = false) {
-      wanted = at;
-      cancel();
-      if (!debounce || debounceMs <= 0) { pump(); return; }
-      timer = setTimer(() => { timer = null; pump(); }, debounceMs);
-    },
-    idle() { gen++; wanted = null; shown = null; cancel(); },
-    stop() { gen++; wanted = null; cancel(); },
-  };
-}
-
-// The index of the last event at or before `at`, or -1 before the first.
-export function eventAt(events: readonly ReplayEvent[], at: number): number {
-  let i = -1;
-  for (let k = 0; k < events.length && events[k].at <= at; k++) i = k;
-  return i;
-}
-
-// The Log's rows: the last twelve events up to `at`, newest first. The first row is the current event; none before the first event.
-export function logRows<T extends ReplayEvent>(events: readonly T[], at: number): T[] {
-  const i = eventAt(events, at);
-  return events.slice(Math.max(0, i - 11), i + 1).reverse();
-}
-
-// Where each event sits on the scrubber (0..1), now at 1. A gap longer than `cap` takes only `cap` of track and is drawn
-// broken, so a quiet night does not push the day into a corner. `broken[i]` is the segment after event i.
-export function trackStops(events: readonly ReplayEvent[], now: number, cap: number): { x: number[]; broken: boolean[] } {
-  if (!events.length) return { x: [], broken: [] };
-  const ends = [...events.map((e) => e.at), Math.max(now, events[events.length - 1].at)];
-  const gaps = ends.slice(1).map((t, i) => t - ends[i]);
-  const spans = gaps.map((gap) => Math.min(gap, cap));
-  const total = spans.reduce((s, x) => s + x, 0) || 1;
-  const x: number[] = [];
-  let run = 0;
-  for (let i = 0; i < events.length; i++) {
-    x.push(run / total);
-    run += spans[i];
-  }
-  return { x, broken: gaps.map((gap) => gap > cap) };
-}
-
 // The Agents tab shows one of two bodies (docs/design.md section 10): the full production line, or Lite, the Runs panel alone.
 // The choice is kept while the page lives (a tab switch does not reset it); a first visit shows the full line.
 export type AgentsMode = "full" | "lite";
@@ -716,7 +518,7 @@ export const AGENTS_MODES: readonly { value: AgentsMode; label: string }[] = [{ 
 // What each mode reads, by the name of the read: the line queries and push, or the runs feeds and their pages. Only the mounted body opens its reads.
 export const modeReads = (mode: AgentsMode): readonly string[] =>
   mode === "full"
-    ? ["apm.line.at", "apm.line.events", "apm.line.changed", "apm.engine.status", "apm.runs", "apm.runtime"]
+    ? ["apm.line.at", "apm.line.changed", "apm.engine.status", "apm.runs", "apm.runtime"]
     : ["apm.engine.status", "apm.runs", "apm.runtime", "apm.runs.page", "apm.attention.page", "apm.run.get"];
 // An open-run request shows its brief, and the brief is Lite's: the shell shows Lite while one waits.
 export const effectiveMode = (mode: AgentsMode, openRun: unknown): AgentsMode => (openRun ? "lite" : mode);

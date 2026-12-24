@@ -1,16 +1,15 @@
 // The Agents tab prototype's data (docs/design.md section 10): the line in each state the design shows, typed by the
 // client's own line types and the card avatar's CardAgent, so the fixtures cannot drift from what the view draws.
 import { agentName, type AgentProvider, type AgentRole, type AgentStatus, type CardAgent } from "../../shared/agents.ts";
-import { STATIONS, type Crate, type EngineHead, type LineData, type ReplayEvent, type Stamp, type Station, type StationState, type Tone } from "../../client/agents-line.ts";
+import { STATIONS, type Crate, type EngineHead, type LineData, type Stamp, type Station, type StationState, type Tone } from "../../client/agents-line.ts";
 
-export const AGENT_STATES = ["live", "engine", "warnings", "backoff", "crowded", "many", "empty", "loading", "error", "stopped", "stale", "replay", "busy", "brief-crate", "brief-robot", "brief-replay", "replay-log", "lite"] as const;
+export const AGENT_STATES = ["live", "engine", "warnings", "backoff", "crowded", "many", "empty", "loading", "error", "stopped", "stale", "brief-crate", "brief-robot", "history", "history-invalid", "lite"] as const;
 export type AgentsState = (typeof AGENT_STATES)[number];
 
 // A fixed day, so every screenshot reads the same times.
 const day = Date.UTC(2026, 11, 11);
 const t = (h: number, m: number) => day + (h * 60 + m) * 60_000;
 export const NOW = t(14, 5);
-const clock = (ms: number) => new Date(ms).toISOString().slice(11, 16);
 
 const agent = (id: string, role: AgentRole, provider: AgentProvider, status: AgentStatus, model: string | null = null): CardAgent =>
   ({ id, run: id, name: agentName(id), role, provider, model, status, since: new Date(NOW - 6 * 60_000).toISOString(), open: "self" });
@@ -21,7 +20,7 @@ const fail = (station: Station, at: number, pr: number | null = null): Stamp => 
 const st = (station: Station, word: string, tone: Tone, slots: string | null = null): StationState => ({ station, word, tone, slots });
 const running: EngineHead = { word: "Running", tone: "ok", facts: ["tick 12 s", "1 hold", "live updates on"], running: true };
 
-// The replayed item's day, stamp by stamp: planned, PR 230 built and reviewed, failed at verify and sent back, PR 236
+// Issue 212's day, stamp by stamp: planned, PR 230 built and reviewed, failed at verify and sent back, PR 236
 // built and still in review (its reviewer asks a permission).
 const trail212 = [ok("plan", t(8, 31)), ok("implement", t(9, 12), 230), ok("review", t(9, 20), 230), fail("verify", t(9, 42), 230), ok("implement", t(10, 5), 236)];
 const c220 = crate(220, "Docs: setup guide", "approval", t(7, 55), [], [240], [ok("plan", t(6, 10)), ok("implement", t(6, 50), 240), ok("review", t(7, 20), 240), ok("verify", t(7, 40), 240)], { waitsOnYou: true, approval: { state: "Awaiting approval", by: null, actor: null, pr: 240, head: "a", at: new Date(t(7, 40)).toISOString() } });
@@ -66,35 +65,6 @@ const live: LineData = {
   repo: [],
   supervisor: { agentId: "agent-sup", provider: "claude", mode: "autopilot", since: null, status: "running" },
 };
-
-// The same day as events: the line at each one is rebuilt from the run records (here, by hand).
-export const EVENTS: ReplayEvent[] = [
-  [t(8, 10), "planner started on #212"], [t(8, 31), "planner handed #212 to implement"], [t(8, 33), "implementer started on #212"],
-  [t(9, 12), "PR 230 opened, to review"], [t(9, 20), "reviewers approved PR 230"], [t(9, 42), "verifier failed PR 230, back to implement"],
-  [t(10, 5), "PR 236 opened, to review; PR 233 merged"],
-  [t(11, 50), "#212 still in review; planner started on #214"], [t(13, 31), "implementer paused for quota"], [t(13, 50), "PR 241 opened"],
-  [t(13, 52), "Review skipped for PR 241: implementer self-review is enough"], [t(14, 2), "reviewer asks a permission"], [t(14, 8), "supervisor approved PR 236"],
-].map(([at, what]) => ({ at: at as number, clock: clock(at as number), what: what as string }));
-
-// A busy day: 1,700 events from 06:00 to 14:00 (every 17 s), so the track must merge its ticks (design 10.9).
-export const BUSY_EVENTS: ReplayEvent[] = Array.from({ length: 1700 }, (_, n) => {
-  const at = t(6, 0) + n * 17_000;
-  return { at, clock: clock(at), what: n % 40 === 0 ? `PR ${200 + n / 40} opened, to verify` : `run ${n} progressed` };
-});
-
-// The line as it stood at `at`, cut from the live line: a crate shows once its first stamp or arrival is before `at`, with
-// the stamps up to `at`, at the station after its last stamp, and nobody working on it.
-export function lineAtTime(data: LineData, at: number): LineData {
-  const crates = data.crates
-    .filter((c) => Math.min(c.since, c.trail[0]?.at ?? c.since) <= at)
-    .map((c) => {
-      const trail = c.trail.filter((s) => s.at <= at);
-      const last = trail[trail.length - 1];
-      const next = last ? STATIONS[Math.min(STATIONS.indexOf(last.station) + (last.outcome === "fail" ? 0 : 1), STATIONS.length - 1)] : STATIONS[0];
-      return { ...c, trail, station: trail.length === c.trail.length ? c.station : next, agents: trail.length === c.trail.length ? c.agents : [] };
-    });
-  return { ...data, crates };
-}
 
 
 // The engine feeds behind the plates and the booth (apm.engine.status, apm.inbox, apm.runs, apm.runtime), relative to the

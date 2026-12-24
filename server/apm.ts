@@ -16,7 +16,7 @@ import { HEARTBEAT_MS, heartbeatEvent, type HeartbeatEvent } from "../shared/hea
 import type { createLineReader } from "./line.ts";
 import { parseCliJson, type ReadArgs, type WorkerOp } from "./apm-worker.ts";
 import { forYouOf, type ForYouRecords } from "./for-you.ts";
-import { lineAtSchema, lineBriefSchema, lineEventsSchema } from "../shared/agents-line.ts";
+import { lineAtSchema, lineBriefSchema } from "../shared/agents-line.ts";
 import { attentionPageSchema, changeErrors, configViewSchema, handbackCheckSchema, inboxItems, liveInboxSchema, liveRunsSchema, liveRuntimeSchema, liveSidebarSchema, liveStatusSchema, notifyLogSchema, panelSupervisorMode, parseNonBlockingWait, RUNS_PAGE, runsPageSchema, type ConfigView, type EngineStatus, type AskDraft, type ForYou, type ForYouFeed, type HostState, type Inbox, type IntakeDraftEdit, type LiveSidebar, type Panel } from "../shared/panel.ts";
 
 export type ApmDeps = {
@@ -112,7 +112,7 @@ export function partOf(repo: string, part: Part, r: Read, host: HostState | null
   if (part === "runtime") return { repo, entries: p?.runtime ?? [], error: r.error ?? p?.runtimeError ?? null };
   const status: EngineStatus = {
     repo, at: new Date(now).toISOString(), host: host ?? (r.checkout ? { checkout: r.checkout, running: false, lastTick: null, error: null } : null), error: r.error,
-    panel: p ? { health: p.health, stale: p.stale, alerts: p.alerts, supervisorMode: panelSupervisorMode(p), supervisorDeadLetters: p.supervisorDeadLetters ?? 0, supervisor: p.supervisor ?? p.overseer ?? null, nonBlocking: p.nonBlocking, preflight: p.preflight, profile: p.profile, providers: p.providers, capacity: p.capacity, attention: p.attention, queue: p.queue, narrative: p.narrative ?? null, outbox: p.outbox ?? [], watch: p.watch, models: p.models ?? [] } as EngineStatus["panel"] : null,
+    panel: p ? { health: p.health, stale: p.stale, alerts: p.alerts, supervisorMode: panelSupervisorMode(p), supervisorDeadLetters: p.supervisorDeadLetters ?? 0, supervisor: p.supervisor ?? p.overseer ?? null, nonBlocking: p.nonBlocking, hostThrottle: p.hostThrottle ?? null, preflight: p.preflight, profile: p.profile, providers: p.providers, capacity: p.capacity, attention: p.attention, queue: p.queue, narrative: p.narrative ?? null, outbox: p.outbox ?? [], watch: p.watch, models: p.models ?? [] } as EngineStatus["panel"] : null,
     pauses: (p?.runtime ?? []).filter((e) => e.kind === "pause"),
     overrides: (p?.runtime ?? []).filter((e) => e.kind === "override"),
     openDecisions: decisions.filter((d) => (d.notifySupervisor ?? d.notifyOverseer) !== false).length,
@@ -615,11 +615,7 @@ export function createApm(deps: ApmDeps) {
     attentionPage: async (repo: string, before?: string, limit?: number) => attentionPageSchema.parse(await pollRead(repo, "runs", { attention: true, ...(before ? { before } : {}), limit: limit ?? RUNS_PAGE })),
     watchLine,
     lineTicked: (repo: string) => { for (const fn of lineListeners.get(repo) ?? []) fn(); },
-    lineAt: async (repo: string, at: string) => { await deps.checkRepo(repo); return lineAtSchema.parse(await deps.line.lineAt(repo, at)); },
-    lineEvents: async (repo: string, f: { since?: string; issue?: number; sinceMerge?: number }) => {
-      await deps.checkRepo(repo);
-      return lineEventsSchema.parse(await deps.line.lineEvents(repo, f));
-    },
+    lineAt: async (repo: string) => { await deps.checkRepo(repo); return lineAtSchema.parse(await deps.line.lineAt(repo)); },
     lineBrief: async (repo: string, issue: number) => { await deps.checkRepo(repo); return lineBriefSchema.parse(await deps.line.lineBrief(repo, issue)); },
     run: async (repo: string, run: string) => (await readOnly(repo, ["engine", "run", run, "--json"])).json as { run: Record<string, unknown>; events: Record<string, unknown>[] },
     diff: async (repo: string, a: string, b?: string) => (await readOnly(repo, ["profile", "diff", a, ...(b ? [b] : []), "--json"])).json as { a: string; b: string; diff: { key: string; a?: unknown; b?: unknown }[] },
@@ -691,7 +687,7 @@ export function createApm(deps: ApmDeps) {
       await deps.checkRepo(repo);
       const checkout = await deps.checkoutOf(repo);
       if (!checkout) throw new Error(`No checkout of ${repo} on this host.`);
-      const admitted = (await cliJson(deps, checkout, ["admit", "--role", "implementer", "--issue", String(issue), "--json"])) as { ok?: boolean; reasons?: string[] };
+      const admitted = (await cliJson(deps, checkout, ["admit", "--role", "implementer", "--issue", String(issue), "--start", "--json"])) as { ok?: boolean; reasons?: string[] };
       if (!admitted?.ok) {
         const reasons = Array.isArray(admitted?.reasons) ? admitted.reasons : [];
         if (reasons.length === 1 && /^already running:/i.test(reasons[0])) {

@@ -11,7 +11,7 @@ import { createRunsTracker, type FetchRunsSections, type PageResult, type Sectio
 import { configExplain, notifyLog, profileDiff, queuedJobsFor, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume } from "../shared/contracts.ts";
 import {
   canCancel, canStepDown, capacityOverride, capacityRows, stepMin, stepText, stepValue, eventText, changeErrors, attentionLabelCount, clock, configRows, engineHeader, filterRuns, formatNonBlockingWait, isCurrent, joinPage, livePanelSchema, needsAttention, panelSchema, parseNonBlockingWait, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeEntrySchema, runtimeWhat, holdRelease, holdWho, splitHolds, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, runSlots, slotRuns, endedRuns, runCaption, slotWhere, cellPlan, runsEmpty, sourceBadge, userWaitSuspendedRuns,
-  decisionSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, mergeEntrySchema, mergeQueueSchema, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
+  decisionSchema, engineStatusSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, mergeEntrySchema, mergeQueueSchema, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
 } from "../shared/panel.ts";
 
 import { engineChips, parseProviderReason } from "../shared/engine-chips.ts";
@@ -83,7 +83,7 @@ function fakes(over: Partial<ApmDeps> = {}) {
     setTimer: (fn) => (timers.push(fn), timers.length),
     clearTimer: () => {},
     // No state directory: the line reader answers through the CLI (the fallback).
-    line: createLineReader({ stateDir: () => null, read: () => null, identity: () => null, snapshot: () => null, log: () => {}, cli: async (repo, args) => JSON.parse(await deps.cli((await deps.checkoutOf(repo))!, args)), now: () => Date.now() }),
+    line: createLineReader({ stateDir: () => null, read: () => null, identity: () => null, snapshot: () => null, log: () => {}, cli: async (repo, args) => JSON.parse(await deps.cli((await deps.checkoutOf(repo))!, args)), now: () => NOW }),
     prs: async () => [],
     records: () => ({ bindings: new Map(), reviews: new Map() }),
     ...over,
@@ -308,31 +308,23 @@ test("apm server: runsPage reads the first page with no before and omits --befor
 
 const LINE_RANGE = { from: "2026-12-10", to: "2026-12-18" };
 
-test("apm server: lineAt and lineEvents read engine line through the read-only CLI and parse with the shared schemas (#1030)", async () => {
+test("apm server: lineAt reads the live engine line at now through the read-only CLI and parses it with the shared schema (#1030)", async () => {
   const f = fakes();
-  const at = "2026-12-18T09:00:00.000Z";
+  // The board has no replay: the server folds the line at its own clock, the caller names only the repository.
+  const at = new Date(NOW).toISOString();
   const line = { crates: [], stations: [{ station: "plan", word: "Idle", tone: "muted", slots: null }], engine: { word: "Idle", tone: "muted", facts: [], running: false }, shipped: 0, repo: [] };
   f.outputs[`engine line --at ${at}`] = { ...line, at, range: LINE_RANGE, truncated: false, added: 1 };
-  const ev = { at, kind: "merge", issue: 7, pr: 30, role: null, station: null, run: null, outcome: null, provider: null, text: "PR 30 merged (#7)" };
-  const events = { events: [ev], range: LINE_RANGE, truncated: true };
-  f.outputs["engine line --events --since 2026-12-18T00:00:00.000Z"] = events;
-  f.outputs["engine line --events --issue 7"] = events;
-  f.outputs["engine line --events --since-merge 30"] = { events: [], range: { from: null, to: "2026-12-18" }, truncated: false };
   const apm = createApm(f.deps);
-  assert.equal((await apm.lineAt("acme/widgets", at)).at, at);
-  assert.deepEqual((await apm.lineEvents("acme/widgets", { since: "2026-12-18T00:00:00.000Z" })).events, [ev]);
-  assert.equal((await apm.lineEvents("acme/widgets", { issue: 7 })).truncated, true);
-  assert.deepEqual((await apm.lineEvents("acme/widgets", { sinceMerge: 30 })).range, { from: null, to: "2026-12-18" });
-  assert.deepEqual(f.calls.map((c) => c.args.join(" ")), [`engine line --at ${at}`, "engine line --events --since 2026-12-18T00:00:00.000Z", "engine line --events --issue 7", "engine line --events --since-merge 30"]);
-  await assert.rejects(apm.lineAt("evil/repo", at), /not one of/);
-  await assert.rejects(apm.lineEvents("evil/repo", { issue: 7 }), /not one of/);
+  assert.equal((await apm.lineAt("acme/widgets")).at, at);
+  assert.deepEqual(f.calls.map((c) => c.args.join(" ")), [`engine line --at ${at}`]);
+  await assert.rejects(apm.lineAt("evil/repo"), /not one of/);
   f.outputs[`engine line --at ${at}`] = { crates: "no" };
-  await assert.rejects(apm.lineAt("acme/widgets", at));
+  await assert.rejects(apm.lineAt("acme/widgets"));
 });
 
 test("apm server: a CLI error of engine line reaches the caller (#1030)", async () => {
-  const f = fakes({ cli: async () => Promise.reject(Object.assign(new Error("exit 2"), { stdout: "", stderr: "--since-merge: no merge of PR 9 in the history" })) });
-  await assert.rejects(createApm(f.deps).lineEvents("acme/widgets", { sinceMerge: 9 }), /no merge of PR 9|exit 2/);
+  const f = fakes({ cli: async () => Promise.reject(Object.assign(new Error("exit 2"), { stdout: "", stderr: "Incompatible APM state format" })) });
+  await assert.rejects(createApm(f.deps).lineBrief("acme/widgets", 7), /Incompatible APM state format|exit 2/);
 });
 
 test("apm server: an unreadable panel is an error the header shows; no checkout means not set up", async () => {
@@ -703,12 +695,12 @@ test("RPC contracts: profileDiff and configExplain accept JSON-omitted undefined
 test("apm server: startWork checks admit before queueing start implementer, surfaces refusal reasons and missing checkout", async () => {
   // Admitted: runs admit then start implementer <n> --by <login>, then nudges.
   const f = fakes();
-  f.outputs["admit --role implementer --issue 191 --json"] = { ok: true, reasons: [] };
+  f.outputs["admit --role implementer --issue 191 --start --json"] = { ok: true, reasons: [] };
   const apm = createApm(f.deps);
   const res = await apm.startWork("acme/widgets", 191);
   assert.deepEqual(startWork.output.parse(res), { ok: true, message: "done" });
   assert.deepEqual(f.calls.map((c) => [c.checkout, c.args.join(" ")]), [
-    ["/src/widgets", "admit --role implementer --issue 191 --json"],
+    ["/src/widgets", "admit --role implementer --issue 191 --start --json"],
     ["/src/widgets", "start implementer 191 --by alice"],
   ]);
   assert.equal(f.nudges(), 1);
@@ -727,7 +719,7 @@ test("apm server: startWork checks admit before queueing start implementer, surf
     createApm(fRefused.deps).startWork("acme/widgets", 191),
     /paused: maintenance; capacity: 2 of 2 implementer slots busy/,
   );
-  assert.deepEqual(refusedCalls, ["admit --role implementer --issue 191 --json"]);
+  assert.deepEqual(refusedCalls, ["admit --role implementer --issue 191 --start --json"]);
   assert.equal(fRefused.nudges(), 0);
 
   // No checkout / unconfigured repo.
@@ -743,7 +735,7 @@ test("apm server: startWork returns alreadyRunning metadata when admit refuses s
     cli: async (_checkout, args) => {
       f.calls.push({ checkout: _checkout, args });
       const cmd = args.join(" ");
-      if (cmd === "admit --role implementer --issue 191 --json") {
+      if (cmd === "admit --role implementer --issue 191 --start --json") {
         runActive = true;
         throw Object.assign(new Error("exit 3"), {
           stdout: JSON.stringify({ ok: false, reasons: ["already running: #191 implementer (run r9)"] }),
@@ -778,7 +770,7 @@ test("apm server: startWork returns alreadyRunning metadata when admit refuses s
   const fFallback = fakes({
     cli: async (_checkout, args) => {
       const cmd = args.join(" ");
-      if (cmd === "admit --role implementer --issue 191 --json") {
+      if (cmd === "admit --role implementer --issue 191 --start --json") {
         throw Object.assign(new Error("exit 3"), {
           stdout: JSON.stringify({ ok: false, reasons: ["already running: #191 implementer (run r10)"] }),
         });
@@ -1718,6 +1710,15 @@ test("engine chips: each state shows its facts as labels with the tone that says
   assert.deepEqual(chips({ ...status(), host: null, panel: null, error: null } as EngineStatus), []);
 });
 
+test("engine chips: the host start budget shows one warn chip while the engine runs (#1781)", () => {
+  const s = status();
+  const hostThrottle = { at: iso(0), cpuPercent: 78, limit: 85, left: 0, reason: "host: CPU 78% busy (limit 85%), one new start per 5 minutes" };
+  const throttled = engineChips({ ...s, panel: { ...s.panel!, hostThrottle } }, null, null, NOW);
+  assert.deepEqual(throttled.map((x) => [x.key, x.label, x.tone]), [["host", "CPU 78%: slow starts", "warn"], ["tick", "Tick 12 s ago", "muted"]]);
+  assert.equal(engineChips({ ...s, panel: { ...s.panel!, hostThrottle: null } }, null, null, NOW).some((x) => x.key === "host"), false, "no budget: no chip");
+  assert.ok(engineStatusSchema.parse({ ...s, panel: { ...s.panel!, hostThrottle } }).panel?.hostThrottle, "the status contract keeps the field");
+});
+
 test("engine chips: the header's facts all appear, none twice", () => {
   const until = new Date(NOW + 3600_000).toISOString();
   const s = status({ runs: [], runtime: [{ id: "pause-1", kind: "pause", at: iso(0), by: "alice", until, reason: "freeze" }] });
@@ -1921,7 +1922,7 @@ test("apm server: forgetRepo also drops the line reader's entry of the repositor
   const f = fakes({ line });
   const apm = createApm(f.deps);
   // The served identity is the one of the live line's file (`lineAt`).
-  await f.deps.line.lineAt("acme/widgets", "2026-12-10T00:00:00Z");
+  await f.deps.line.lineAt("acme/widgets");
   assert.equal(f.deps.line.servedIdentity("acme/widgets"), null);
   apm.forgetRepo("acme/widgets");
   assert.equal(f.deps.line.servedIdentity("acme/widgets"), undefined);

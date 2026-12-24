@@ -1,5 +1,5 @@
 // The Agents tab's production line (docs/design.md section 10) as the engine reports it: the line at a time and the
-// events of a range (`apm-flow engine line`, workflow/lib/engine/history.mjs). One definition for the engine JSON, the
+// brief of one item (`apm-flow engine line`, workflow/lib/engine/history.mjs). One definition for the engine JSON, the
 // server and the client: zod schemas with the types inferred from them. The objects are not strict, so a field the engine
 // adds later does not break an older board.
 import { z } from "zod";
@@ -62,7 +62,7 @@ export type ShipItem = z.infer<typeof shipItemSchema>;
 
 // Why a crate with no agent stands still, on the live line only (client/agents-plates.ts): `status` is the dispatch state
 // (`Waiting for dispatch`), `reason` the pause or the admission refusal behind it (null when nothing holds it back), `tone`
-// its color. Optional, so the engine's output and the replay frames parse unchanged.
+// its color. Optional, so the engine's output parses unchanged.
 export const crateIdleSchema = z.object({ status: z.string(), reason: z.string().nullable(), tone: toneSchema });
 export type CrateIdle = z.infer<typeof crateIdleSchema>;
 
@@ -80,8 +80,9 @@ export type Crate = z.infer<typeof crateSchema>;
 // What the engine does at a station, in two or three words, and its slots (`2 of 3`).
 export const stationStateSchema = z.object({ station: stationSchema, word: z.string(), tone: toneSchema, slots: z.string().nullable() });
 export type StationState = z.infer<typeof stationStateSchema>;
-// `facts`: the booth's text (the accessible label, and the replay's string facts); `chips`: the live engine's facts as labels
-// (shared/panel.ts `engineChips`). A line with chips draws them; a line with none (replay) draws its facts as muted chips.
+// `facts`: the booth's text (the accessible label, and the engine's string facts); `chips`: the live engine's facts as labels
+// (shared/panel.ts `engineChips`). A line with chips draws them; a line with none (the engine's own output, before the status
+// feed speaks) draws its facts as muted chips.
 const engineChipSchema = z.object({ key: z.string(), label: z.string(), icon: z.string().optional(), tone: toneSchema });
 export const engineHeadSchema = z.object({ word: z.string(), tone: toneSchema, facts: z.array(z.string()), chips: z.array(engineChipSchema).optional(), running: z.boolean() });
 export type EngineHead = z.infer<typeof engineHeadSchema>;
@@ -111,16 +112,6 @@ export const lineRangeSchema = z.object({ from: daySchema.nullable(), to: daySch
 export const lineAtSchema = lineDataSchema.extend({ at: z.string(), range: lineRangeSchema, truncated: z.boolean() });
 export type LineAt = z.infer<typeof lineAtSchema>;
 
-// A line event as the engine writes it (workflow/spec/engine.md, Line history); `at` is an ISO time.
-export const lineEventSchema = z.object({
-  at: z.string(), kind: z.string(), issue: z.number().nullable(), pr: z.number().nullable(), role: z.string().nullable(), station: stationSchema.nullable(),
-  run: z.string().nullable(), outcome: z.string().nullable(), provider: z.string().nullable(), text: z.string(),
-  approval: approvalSchema.optional(),
-});
-export type LineEvent = z.infer<typeof lineEventSchema>;
-export const lineEventsSchema = z.object({ events: z.array(lineEventSchema), range: lineRangeSchema, truncated: z.boolean() });
-export type LineEvents = z.infer<typeof lineEventsSchema>;
-
 // The brief of one item (`engine line --brief --issue <n>`): its runs and the events between them as one list. Times are
 // ISO strings, durations ms. A run entry has `kind: "run"`; any other entry is an item event with its `text`.
 const waitSpanSchema = z.object({ from: z.string(), to: z.string().nullable() });
@@ -143,8 +134,3 @@ export const lineBriefSchema = z.object({
   range: lineRangeSchema, truncated: z.boolean(),
 });
 export type LineBrief = z.infer<typeof lineBriefSchema>;
-
-// What the replay track draws for one event: the client builds it from a LineEvent.
-// `kind`, `issue` and `pr` are the engine's, kept for the replay label and the log.
-export const replayEventSchema = z.object({ at: z.number(), clock: z.string(), what: z.string(), kind: z.string().optional(), issue: z.number().nullable().optional(), pr: z.number().nullable().optional() });
-export type ReplayEvent = z.infer<typeof replayEventSchema>;
