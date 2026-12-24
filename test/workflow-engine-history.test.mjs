@@ -61,6 +61,12 @@ test("lineAt: a verifier fail followed by a new implementer run is a verify to i
   assert.equal(crate.title, "#7");
 });
 
+test("lineAt: a crate whose only run is the implementer run that names its PR lists that PR (#1884)", () => {
+  const state = memoryState();
+  walk(state, finish("i1", "implementer", 9, 41, 0, { status: "awaiting-approval" }));
+  assert.deepEqual(stationsOf(lineAt(state, iso(min(30))), 9).prs, [41]);
+});
+
 test("lineAt: the trail holds only the stamps at or before t; before the work it is empty", () => {
   const state = history();
   assert.deepEqual(stationsOf(lineAt(state, iso(min(17))), 7).trail.map((s) => s.station), ["plan", "implement"]);
