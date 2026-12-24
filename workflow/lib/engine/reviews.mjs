@@ -6,7 +6,9 @@
 //
 // The reviewer gate: until every planned reviewer has reported (or been skipped), and while their findings wait in the
 // implementer's inbox or turn, no verifier starts on the PR. A reviewer that fails to start or report is missing at
-// once, a stall: the engine starts no new agent by itself (another attempt is the maintainer's `retry`). The maintainer's approval of the PR's current
+// once, a stall: the engine starts no new agent by itself (another attempt is the maintainer's `retry`). The one exception
+// is a run lost at quota resume because its agent is gone: its slot gets one more attempt per head, with no stall
+// (`quotaRetry`). The maintainer's approval of the PR's current
 // head releases the gate: missing and running reviewers are recorded as skipped by that maintainer.
 //
 // State: reviews/pr-<n>.json
@@ -20,7 +22,7 @@ import { roleProviders } from "../providers.mjs";
 import { balancing } from "./balancer.mjs";
 import { postEvent, readBinding } from "./implementers.mjs";
 import { approvalOf } from "./merge.mjs";
-import { hasHandle, listRuns, transition } from "./runs.mjs";
+import { hasHandle, listRuns, QUOTA_RESUME_GONE, transition } from "./runs.mjs";
 import { evidenceText } from "./evidence.mjs";
 import { runtimeGates } from "./admit.mjs";
 import { allDecisions } from "./decisions.mjs";
@@ -31,7 +33,8 @@ import { engineState } from "./state/index.mjs";
 import { queuedRefusal } from "./store.mjs";
 import { stopAgent } from "./stop.mjs";
 
-// One attempt: a reviewer that fails is missing at once (a stall); another attempt is the maintainer's `retry`.
+// One attempt: a reviewer that fails is missing at once (a stall); another attempt is the maintainer's `retry`. A run lost
+// at quota resume because its agent is gone gets one more attempt per head first (the slot follow loop).
 export const REVIEWER_ATTEMPTS = 1;
 const LIVE = ["queued", "starting", "running", "waiting", "ended", "suspended"];
 const GONE = ["failed", "lost", "no_report", "cancelled"];
@@ -357,6 +360,12 @@ export async function reviewStep(engine, snap, runs = listRuns(engineState(engin
           slot.attempts += 1;
           slot.status = slot.attempts >= (slot.budget ?? REVIEWER_ATTEMPTS) ? "missing" : "pending";
           changed = true;
+          // A run lost at quota resume because its agent is gone gets one more attempt per review head, with no stall.
+          const head = slot.head ?? rec.h0;
+          if (slot.status === "missing" && run.state === "lost" && run.lostCause === QUOTA_RESUME_GONE && slot.quotaRetry?.head !== head) {
+            Object.assign(slot, { status: "pending", budget: slot.attempts + REVIEWER_ATTEMPTS, quotaRetry: { run: run.run, head } });
+            state.events.append({ kind: "run.quota-retry", run: run.run, role: "reviewer", issue: rec.issue, pr: rec.pr, reason: run.note ?? null, cause: causeOf(rec.pr, slot) }, now);
+          }
           if (res?.status === "failed" && res.subscribe) {
             // The reviewer subscribed: no stall and no missing slot. waitStep (waits.mjs) puts it back to pending when the
             // signal holds; until then the reviewer gate stays closed (a waiting slot is not done).

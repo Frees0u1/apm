@@ -28,6 +28,20 @@ test("cli: start queues a job for the engine and starts nothing; usage errors ex
   assert.equal(run("start", "implementer", "12", "--phase", "land").status, 2);
 });
 
+test("cli: start and skills check take the target where the flags are, not the first word after the command (#1739)", (t) => {
+  const { dir, run } = scratch(t);
+  writeSnapshot(dir, { v: 1, repo: "acme/widgets", at: new Date().toISOString(), defaultBranch: "main", issues: [], prs: [{ number: 30, headRefName: "agent/issue-12", labels: [] }] });
+  const forced = JSON.parse(run("start", "verifier", "--force", "30", "--json").stdout);
+  assert.deepEqual([forced.job.role, forced.job.pr, forced.job.issue], ["verifier", 30, 12]);
+  const rev = JSON.parse(run("start", "implementer", "--pr", "30", "12", "--json").stdout);
+  assert.deepEqual([rev.job.role, rev.job.issue, rev.job.pr, rev.job.phase], ["implementer", 12, 30, "revise"]);
+  const only = JSON.parse(run("start", "reviewer", "--pr", "30", "--json").stdout);
+  assert.deepEqual([only.job.role, only.job.pr], ["reviewer", 30], "the flag is no target");
+  const skills = run("skills", "check", "--json", "30");
+  assert.doesNotMatch(skills.stderr, /skills check <pr>/);
+  assert.match(skills.calls, /\b30\b/, "gh is asked about PR 30");
+});
+
 test("cli: start from an agent session queues the job as the agent's own; --force and --model are refused", (t) => {
   const { repo, dir, env } = scratch(t);
   writeSnapshot(dir, { v: 1, repo: "acme/widgets", at: new Date().toISOString(), defaultBranch: "main", issues: [], prs: [{ number: 30, headRefName: "agent/issue-12", labels: [] }] });

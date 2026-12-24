@@ -17,7 +17,7 @@ import { Group, Meta, Row, Title } from "./panel-kit";
 import { Btn, Chip, INPUT_FONT_COMPACT, InlineError, MONO, Press, Skeleton, useUi } from "./kit";
 import { confirmKey, isArmed } from "./confirmKey";
 import { intakeButtonState } from "./intakeButtons";
-import { displayOptionLabel, groupDecisionOptions, recAttribution, type Rec } from "./recommendation";
+import { decisionOptionParts, displayOptionLabel, groupDecisionOptions, recAttribution, type OptionPart, type Rec } from "./recommendation";
 import { optical, radius, space, type } from "./tokens";
 import { useConfirm } from "./useConfirm";
 import { useNow } from "./useNow";
@@ -378,7 +378,7 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
     `${displayOptionLabel(o.id, o.label)}${o.maintainerOnly && !d.maintainerOnly ? " (yours only)" : ""}`;
   // On compact widths the control sits below the option body instead of squeezing beside it.
   const optionRow = compact ? "column" as const : "row" as const;
-  // On compact widths the control carries the label, so the body leaves out the bold label line.
+  // On compact widths the option shows its label as a heading of its own, so the body leaves out the bold label line.
   const optionBody = (o: DecisionOption) => (
     <View style={{ flex: 1, gap: optical }}>
       {compact ? null : <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, fontWeight: "600", color: c.foreground }}>{optionLabel(o)}</Text>}
@@ -387,6 +387,30 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
       {o.cons?.length ? o.cons.map((con) => <Meta key={con} text={`Con: ${con}`} />) : null}
     </View>
   );
+  // One option from its parts (decisionOptionParts): on compact widths a divider, the heading, the option's own mark, the body and the control.
+  const renderOptions = (list: DecisionOption[], control: (o: DecisionOption) => ReactNode) =>
+    decisionOptionParts(list, marked?.option ?? null, compact).map(({ id, parts }) => {
+      const o = list.find((x) => x.id === id)!;
+      const node = (part: OptionPart) => {
+        switch (part) {
+          case "divider": return <View key={part} style={{ height: 1, backgroundColor: c.border }} />;
+          case "heading": return <Text key={part} style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, fontWeight: "600", color: c.foreground }}>{optionLabel(o)}</Text>;
+          case "mark": return marked ? <RecommendedMark key={part} rec={marked} marked /> : null;
+          default: return null;
+        }
+      };
+      const bodyAndControl = (
+        <View key="row" style={{ flexDirection: optionRow, gap: space[2], alignItems: "flex-start" }}>
+          {optionBody(o)}
+          {control(o)}
+        </View>
+      );
+      return (
+        <View key={id} style={{ gap: compact ? space[2] : optical }}>
+          {parts.map((part) => (part === "body" ? bodyAndControl : node(part)))}
+        </View>
+      );
+    });
   const role = d.context?.role ?? null;
   const refLabel = [d.ref?.pr || d.ref?.issue ? refText(d.ref, role ?? undefined) : null, d.title ?? null].filter(Boolean).join(" ");
   const handback = d.kind === "ask" && role === "handback";
@@ -436,15 +460,9 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
         <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{question}</Text>
         {d.refused ? <InlineError text={`Last answer refused: ${d.refused}`} /> : null}
         {f?.failure?.denials?.length ? <Meta text={`broker denied: ${f.failure.denials.map((x) => `${x.shape} (${x.rule})`).join(", ")}`} /> : null}
-        {choices.map((o) => (
-          <View key={o.id} style={{ gap: optical }}>
-            <View style={{ flexDirection: optionRow, gap: space[2], alignItems: "flex-start" }}>
-              {optionBody(o)}
-              <Btn kind={primary?.id === o.id ? "accent" : "secondary"} label={optionLabel(o)} a11y={`Answer ${d.id}: ${optionLabel(o)}, ${o.effect}`} disabled={!!busy}
-                onPress={() => answer(o)} />
-            </View>
-            {marked ? <RecommendedMark rec={marked} marked={marked.option === o.id} /> : null}
-          </View>
+        {renderOptions(choices, (o) => (
+          <Btn kind={primary?.id === o.id ? "accent" : "secondary"} label={optionLabel(o)} a11y={`Answer ${d.id}: ${optionLabel(o)}, ${o.effect}`} disabled={!!busy}
+            onPress={() => answer(o)} />
         ))}
       </View>
       {p.failure(repo, key)}
@@ -467,15 +485,7 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
           {workflow.length ? (
             <View style={{ gap: space[1] }}>
               <Meta text="Workflow" />
-              {workflow.map((o) => (
-                <View key={o.id} style={{ gap: optical }}>
-                  <View style={{ flexDirection: optionRow, gap: space[2], alignItems: "flex-start" }}>
-                    {optionBody(o)}
-                    {workflowButton(o)}
-                  </View>
-                  {marked ? <RecommendedMark rec={marked} marked={marked.option === o.id} /> : null}
-                </View>
-              ))}
+              {renderOptions(workflow, workflowButton)}
             </View>
           ) : null}
           {closeOption ? (

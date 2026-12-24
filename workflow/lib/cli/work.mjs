@@ -40,7 +40,7 @@ export async function merge(cli) {
 }
 
 export async function start(cli) {
-  const { sub, rest, flag, option, fail, kit, print } = cli;
+  const { sub, arg, flag, option, fail, kit, print } = cli;
   const [{ ctx, primaryRoot, stateDir }, { EFFORT_LEVELS }, { roleProviders }, { describeJob, queueStart, START_ROLES, startJob }, { readSnapshot }] = await Promise.all([kit(), lib("protocol"), lib("providers"), lib("engine/launcher"), lib("engine/snapshot")]);
   const { config } = ctx();
   const dir = stateDir(primaryRoot(config.root));
@@ -65,7 +65,7 @@ export async function start(cli) {
       if (model) fail("--model override is maintainer-only from an agent session");
     }
     const job = startJob({
-      role: sub, target: rest[0] ?? null, issue: num("--issue"), pr: num("--pr"), phase: option("--phase", null),
+      role: sub, target: arg(2) ?? null, issue: num("--issue"), pr: num("--pr"), phase: option("--phase", null),
       provider, model, effort, force,
       // An agent's start is the agent's own: its cause names the session, so it never lifts a stall.
       by: fromAgent ? `agent:${agentId.slice(0, 8)}` : option("--by", os.userInfo().username),
