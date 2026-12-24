@@ -108,6 +108,8 @@ npm run screenshots -- --views agents --ref origin/main --out .apm/tmp/before
 
 `--ref` works for every view. The board views use `client/` and `shared/` of the ref with the harness and fixtures of this checkout. The Agents page (`--views agents` and `--frames agents`) uses `client/`, `shared/` and `scripts/screenshots/` of the ref, so the ref's client gets the fixtures that fit it. A `--states` value that the ref does not know exits with code 1. The default list skips such states and prints one line for them. A ref with no `agents-harness.tsx` exits with code 1.
 
+An Agents shot waits until the line has settled: it reads every labelled element every 150 ms and takes the shot after three equal readings in a row (`scripts/screenshots/settle.mjs`). Two runs of the same tree thus give the same crate places. Only the bob of a robot can differ. A line that does not settle in 8 seconds stops the run with an error that names the entries that still change.
+
 ### Tab open benchmark
 
 `npm run bench:tabs` measures how long each board tab takes to get the data for its first content. The command runs the board server read path against a real local checkout and its engine state. The read path is `createApm` with the warm worker, `board.ts`, `createStats`, `createDocs` and the line reader. The command does not use Paseo or the client. The script imports nothing from `@getpaseo/plugin`. The server modules that it loads can import that package.
