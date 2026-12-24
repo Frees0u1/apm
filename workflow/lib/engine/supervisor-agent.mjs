@@ -16,8 +16,9 @@
 // tick), and each open decision is sent once to each agent: one briefed to an agent that is gone goes to its
 // replacement. The answer is applied by the engine's route step (tick.mjs).
 import { ignore } from "../../../shared/ignore.mjs";
-import { decide, normalize } from "../broker.mjs";
+import { actionFor, decide, normalize, unitsOf } from "../broker.mjs";
 import { apmFlowCommand, prepare } from "../broker-classify.mjs";
+import { matches } from "../rules.mjs";
 import { normalizeDenialShape } from "../denial-shape.mjs";
 import { brokerContext, buildAskRecord, permissionSignalText, unattendedFor } from "./permissions.mjs";
 import { answerTarget, checkAnswer } from "./answer-target.mjs";
@@ -299,10 +300,25 @@ function autopilotDeny(engine, { supMode, authorized, agentId }, q) {
   return { decision: "deny", rule, subject: cmdOf(q), response: { behavior: "deny", message } };
 }
 
+// The bound autopilot supervisor files an ordinary inline intake issue with no maintainer card. The broker decides
+// first, so Tier 0, the whole-line checks, grants and the maintainer's configured rules (tier 1) still win. Only the
+// kit's own intake-file wait (tier 2) on a single-unit line that matches `intake-file inline` becomes an approval.
+function autopilotIntake(d, q, provider, ctx) {
+  if (d.decision !== "pending" || d.rule !== "rule:intake-file" || d.held !== "intake-file" || d.tier !== 2) return d;
+  const req = normalize(q, provider);
+  const units = req.kind === "command" ? unitsOf(req, ctx) : [];
+  if (units.length !== 1 || !matches("intake-file inline", units[0])) return d;
+  return { decision: "approve", rule: "autopilot-intake", subject: d.subject, response: { behavior: "allow", ...actionFor(q, "allow") } };
+}
+
 function supervisorDecider(engine, { supMode, authorized, agentId, running, provider }) {
   const grants = engine.store ? engine.store.grants() : [];
   const basePolicy = rolePolicy(engine.config, "supervisor");
   const effectivePolicy = supMode === "copilot" ? { ...basePolicy, caps: basePolicy.caps.filter((c) => c === "read" || c === "gh-read") } : basePolicy;
+  const ctx = {
+    ...brokerContext(engine.config, { role: "supervisor", provider, cwd: null, state: engine.dir }),
+    unattended: unattendedFor(engine, { role: "supervisor", run: null }),
+  };
   return (q) => {
     if (authorized && isAutopilotGated(q)) {
       return { decision: "approve", rule: "autopilot-authorized", subject: cmdOf(q), response: { behavior: "allow" } };
@@ -310,16 +326,14 @@ function supervisorDecider(engine, { supMode, authorized, agentId, running, prov
     const denied = autopilotDeny(engine, { supMode, authorized, agentId }, q);
     if (denied) return denied;
     const policy = supMode === "copilot" && isCopilotAllowed(q) ? basePolicy : effectivePolicy;
-    return decide({
+    const d = decide({
       run: { role: "supervisor", provider: running },
       policy,
       grants,
       request: q,
-      ctx: {
-        ...brokerContext(engine.config, { role: "supervisor", provider, cwd: null, state: engine.dir }),
-        unattended: unattendedFor(engine, { role: "supervisor", run: null }),
-      },
+      ctx,
     });
+    return authorized ? autopilotIntake(d, q, running, ctx) : d;
   };
 }
 
