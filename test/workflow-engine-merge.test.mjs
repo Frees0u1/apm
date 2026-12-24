@@ -13,7 +13,7 @@ import { pendingReviewJobs } from "../workflow/lib/engine/delivery.mjs";
 import { fill } from "../workflow/lib/engine/queue.mjs";
 import { decide, markApplied, openDecisions, readDecision, requestDecision } from "../workflow/lib/engine/decisions.mjs";
 import { duplicateOf, prLink } from "../workflow/lib/engine/link.mjs";
-import { approvalOf, MERGE_ATTEMPTS, mergeFailure, mergeGate, mergeNow, mergeStep, readMerge, readMerges, recordMerged, retryMerge, SYNC_ATTEMPTS } from "../workflow/lib/engine/merge.mjs";
+import { approvalOf, editMerge, MERGE_ATTEMPTS, mergeFailure, mergeGate, mergeNow, mergeStep, readMerge, readMerges, recordMerged, retryMerge, SYNC_ATTEMPTS } from "../workflow/lib/engine/merge.mjs";
 import { formatMergeQueue, HOLDS, latestApproval, mergeQueue, queueView, readMergeQueue, RECENT_MERGES_MS, recentMerges, recordMergeQueue, resolveQueueStage } from "../workflow/lib/engine/merge-queue.mjs";
 import { applyDecision, openStallDecisions } from "../workflow/lib/engine/stalled.mjs";
 import { readStalls, recordStall } from "../workflow/lib/engine/stalls.mjs";
@@ -1321,6 +1321,33 @@ test("merged (#1810): an update-branch failure whose PR facts cannot be read kee
   const [b] = await mergeStep(engine, standalone());
   assert.deepEqual([b.state, b.routed], ["refused", "blocked"]);
   assert.ok(gh.states.some(([n, to]) => n === 44 && to === "Blocked"));
+});
+
+test("merged (#1810 review): apm-flow merge during the engine's finish of the same PR leaves the cleanup to that finish", async (t) => {
+  for (const state of ["merging", "merged"]) {
+    // apm-flow merge read the PR open just before the engine merged it; update-branch then fails on the deleted branch.
+    const gh = syncGh({ updateFails: GONE, merged: true });
+    const read = { ...gh, prItems: () => [approve()], defaultBranch: () => "main", issueItems: () => [] };
+    read.json = (...args) => {
+      if (args[0] === "pr" && args[1] === "view" && args[2] === "44" && /headRefOid/.test(args.at(-1))) {
+        return { number: 44, state: "OPEN", isDraft: false, headRefName: "fix-typo", headRefOid: H, baseRefName: "main", isCrossRepository: false, mergeable: "MERGEABLE", author: { login: "bot" }, labels: [], commits: [{ committedDate: "2026-12-06T09:00:00Z" }], statusCheckRollup: green, closingIssuesReferences: [] };
+      }
+      return gh.json(...args);
+    };
+    const { dir, engine } = engineFor(t, gh);
+    // The engine's record: its finish() is under way (`merged`, cleanup running) or pending (`merging`).
+    const theirs = { pr: 44, issue: null, head: H, branch: "fix-typo", base: "main", crossRepository: false, state, at: "2026-12-06T10:04:00Z", ...(state === "merged" ? { facts: { merged: true, sha: "c".repeat(40), base: "main", files: [] } } : {}) };
+    editMerge(engine.state, 44, () => theirs);
+    const out = await mergeNow(engine, 44, { gh, read });
+    assert.equal(out.state, "merged", state);
+    assert.ok(gh.calls.some((c) => c.includes("update-branch")), state);
+    assert.deepEqual(readMerge(filesState(dir), 44), theirs, `${state}: the engine's record is left to its finish()`);
+    assert.deepEqual(readEvents(dir, { kind: "merge.done" }), [], `${state}: no second cleanup`);
+    assert.deepEqual(readEvents(dir, { kind: "merged" }), [], state);
+    assert.deepEqual(readEvents(dir, { kind: "merge.failed" }), [], state);
+    assert.deepEqual(openDecisions(dir), [], state);
+    assert.deepEqual([gh.states, gh.comments], [[], []], state);
+  }
 });
 
 test("freshness (#624): apm-flow merge applies the same check and answers not-ready syncing for a PR that is behind", async (t) => {

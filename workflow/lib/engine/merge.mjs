@@ -686,16 +686,18 @@ export async function mergePr(engine, pr, { gh = null } = {}) {
     gh.gh("pr", "merge", String(rec.pr), "--squash", "--match-head-commit", rec.head);
   } catch (error) {
     // gh may fail after GitHub merged (a local step, a lost reply): the PR's state decides.
-    return (await mergedAfterFailure(engine, gh, rec)) ?? failed(engine, gh, rec, error);
+    return (await mergedAfterFailure(engine, gh, rec, "merging")) ?? failed(engine, gh, rec, error);
   }
   return finish(engine, gh, rec);
 }
 
 // After a failed merge or update-branch call, the PR's state on GitHub decides: a merged PR is a success, not a
-// refusal. A PR the engine has already recorded as merged only loses its record (no second cleanup); any other merged PR
-// is finished as a merge. Returns the outcome, or null when the PR is not merged or its facts cannot be read (the
-// failure takes its usual route).
-async function mergedAfterFailure(engine, gh, rec) {
+// refusal. A merged PR whose cleanup runs elsewhere, or ran, gets no second one: a `merging` or `merged` record that this
+// call did not write (`own`: the state of the one it wrote) is another finish() under way or pending (the engine's, while
+// `apm-flow merge` syncs), and is left to it; a PR with a `merged` event only loses its record. Any other merged PR is
+// finished as a merge. Returns the outcome, or null when the PR is not merged or its facts cannot be read (the failure
+// takes its usual route).
+async function mergedAfterFailure(engine, gh, rec, own = null) {
   let facts = null;
   try {
     facts = await factsOf(engine, gh, rec.pr);
@@ -703,9 +705,12 @@ async function mergedAfterFailure(engine, gh, rec) {
     ignore("the PR's facts cannot be read: treat the merge as not done", e);
   }
   if (!facts?.merged) return null;
+  const done = { pr: rec.pr, issue: rec.issue ?? null, state: "merged", sha: facts.sha, leftovers: [], archived: [] };
+  const cur = readMerge(engine.state, rec.pr)?.state;
+  if (cur !== own && (cur === "merging" || cur === "merged")) return done;
   if (engine.state.events.read({ kind: "merged" }).some((e) => e.pr === rec.pr)) {
     editMerge(engine.state, rec.pr, () => null);
-    return { pr: rec.pr, issue: rec.issue ?? null, state: "merged", sha: facts.sha, leftovers: [], archived: [] };
+    return done;
   }
   editMerge(engine.state, rec.pr, () => ({ ...rec, state: "merged", facts }));
   return finish(engine, gh, { ...rec, facts });
