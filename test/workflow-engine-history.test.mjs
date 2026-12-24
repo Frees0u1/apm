@@ -546,6 +546,9 @@ test("lineBrief: a slot wait has its length and the busy issues; none under 1 mi
   walk(s, { run: "vb", role: "verifier", issue: 51, pr: 91, steps: [["queued", 2], ["starting", 2], ["running", 3], ["ended", 15], ["reported", 16, { result: { status: "pass" } }]] });
   walk(s, { run: "vd", role: "verifier", issue: 53, pr: 93, steps: [["queued", 0], ["starting", 0], ["running", 1], ["ended", 4]] });
   walk(s, finish("vc", "verifier", 52, 92, 25, { status: "pass" }));
+  // A long verifier vl (issue 58) runs from minute 0 to 300, and vo (issue 57) started at 1 and has no end.
+  walk(s, { run: "vl", role: "verifier", issue: 58, pr: 98, steps: [["queued", 0], ["starting", 0], ["running", 1], ["ended", 300]] });
+  walk(s, { run: "vo", role: "verifier", issue: 57, pr: 97, steps: [["queued", 1], ["starting", 1], ["running", 2]] });
   // Implementer ix (issue 54) is live from minute 0 to 100.
   walk(s, { run: "ix", role: "implementer", issue: 54, pr: 94, steps: [["queued", 0], ["starting", 0], ["running", 1], ["ended", 100]] });
   // Issue 50: the implementer reports at 6, the verifier is queued at 20 (14 min later, while vb ran), fails at 26, and the next
@@ -556,7 +559,7 @@ test("lineBrief: a slot wait has its length and the busy issues; none under 1 mi
   const brief = lineBrief(s, { issue: 50 });
   assert.deepEqual(lineBriefSchema.parse(brief), brief);
   const run = (id) => brief.entries.find((e) => e.run === id);
-  assert.deepEqual(run("va").slotWait, { ms: 14 * 60_000, busy: [51] });
+  assert.deepEqual(run("va").slotWait, { ms: 14 * 60_000, busy: [51, 57, 58] }, "a long run that started before ready, and a run with no end, are busy too");
   assert.equal(run("ia").slotWait, undefined, "the first run has no ready time");
   assert.equal(run("ib").slotWait, undefined, "30 s is no slot wait");
   assert.equal(run("ib").cause, "verify-fix");
@@ -569,6 +572,13 @@ test("lineBrief: a slot wait has its length and the busy issues; none under 1 mi
   walk(s, finish("i61", "implementer", 61, 96, 0, { status: "needs-user" }));
   walk(s, finish("i61b", "implementer", 61, 96, 30, { status: "awaiting-approval" }));
   assert.equal(lineBrief(s, { issue: 61 }).entries.find((e) => e.run === "i61b").slotWait, undefined, "a needs-user report waits on the maintainer");
+  // Issue 62: a design draft waits on the maintainer until the next implementer run.
+  walk(s, finish("i62", "implementer", 62, 89, 0, { status: "design-review" }));
+  walk(s, finish("i62b", "implementer", 62, 89, 50, { status: "awaiting-approval" }));
+  const design = lineBrief(s, { issue: 62 });
+  assert.deepEqual(lineBriefSchema.parse(design), design);
+  assert.equal(design.entries.find((e) => e.run === "i62b").slotWait, undefined, "a design-review report waits on the maintainer");
+  assert.deepEqual(design.durations.maintainerWait.spans, [{ why: "design-review", from: iso(min(6)), to: iso(min(50)), ms: 44 * 60_000 }]);
 });
 
 test("lineBrief: an implementer fix run names its cause; the latest stamp wins", () => {
@@ -604,6 +614,15 @@ test("lineBrief: a review of an older head is stale; a review of the newest head
   assert.equal(run("r80").stale, undefined);
   assert.equal(run("r80b").stale, true, "H2 was handed over before it started");
   assert.equal(run("v80").stale, undefined, "the stale review does not count as the newest head");
+  // A head that no run reported (a person pushed it) is not stale.
+  walk(s, finish("v81", "verifier", 81, 88, 0, { status: "fail", head: H1 }));
+  walk(s, finish("v81b", "verifier", 81, 88, 10, { status: "pass", head: H2 }));
+  assert.equal(lineBrief(s, { issue: 81 }).entries.find((e) => e.run === "v81b").stale, undefined);
+  // The first implementer run has no PR on its record; its handover head still counts for the item.
+  walk(s, finish("i82", "implementer", 82, null, 0, { status: "awaiting-approval", head: H1 }));
+  walk(s, finish("i82b", "implementer", 82, 87, 10, { status: "awaiting-approval", head: H2 }));
+  walk(s, finish("r82", "reviewer", 82, 87, 20, { status: "reviewed", head: H1, findings: [] }));
+  assert.equal(lineBrief(s, { issue: 82 }).entries.find((e) => e.run === "r82").stale, true);
 });
 
 test("lineBriefSchema: a brief from before #1840 parses, and keeps the new fields when they are there", () => {

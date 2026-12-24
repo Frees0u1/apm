@@ -149,9 +149,18 @@ function indexOf(fold) {
   };
   for (const e of log) INDEX_ROWS[e.kind]?.(e, index, issueOfPr);
   for (const f of facts) if (f.issue) pushTo(index.factsBy, f.issue, f);
-  // The runs of each role by start, with their ends, so the brief's slot waits read one role's runs and not every fact.
-  for (const f of facts) pushTo(index.factsByRole, f.run.role, { f, start: f.start, end: endOf(f) ?? Infinity });
-  for (const list of index.factsByRole.values()) list.sort((a, b) => a.start - b.start);
+  // The runs of each role for the brief's slot waits: the ended ones by start, with the longest span of any of them, and the
+  // ones with no end. A slot-wait read then looks only at the runs that started near its own wait.
+  for (const f of facts) {
+    const end = endOf(f);
+    const role = index.factsByRole.get(f.run.role) ?? index.factsByRole.set(f.run.role, { ended: [], open: [], longest: 0 }).get(f.run.role);
+    if (end === null) role.open.push({ f, start: f.start, end: Infinity });
+    else {
+      role.ended.push({ f, start: f.start, end });
+      role.longest = Math.max(role.longest, end - f.start);
+    }
+  }
+  for (const role of index.factsByRole.values()) role.ended.sort((a, b) => a.start - b.start);
   index.issues = [...index.factsBy.keys()].sort((a, b) => a - b);
   index.skips = skipOf(log, source.reviewOf);
   fold.index = index;
@@ -510,8 +519,8 @@ function briefRunEntry(f, i, { mine, log, issue, push, firstMove, endAts, runWai
 //   runs of the same role on other items were live between ready and the queue time. `busy` lists those issues.
 // - `cause`: an implementer run after the first gets the latest of a rework hand-back (`rework`), a reviewer fail stamp
 //   (`review-fix`) or a verifier fail stamp (`verify-fix`) after the previous implementer run started.
-// - `stale`: a reviewer or verifier run whose report head is not the newest head reported on its PR before it started.
-//   Reports of every role count, except a stale one.
+// - `stale`: a reviewer or verifier run whose report head was reported on the item before it started, and a different head
+//   was reported after that, also before it started. Reports of every role count, except a stale one.
 const SLOT_WAIT_MS = 60_000;
 function briefWhy(mine, { issue, out, runEntries, endAts, reworkAts, waitSpans, byRole }) {
   // The times that make the item ready: each run's report and end, and every entry that is not a run.
@@ -524,11 +533,7 @@ function briefWhy(mine, { issue, out, runEntries, endAts, reworkAts, waitSpans, 
     const ready = readyAts.reduce((m, t) => (t < queued && t > m ? t : m), -Infinity);
     const waitsOnMaintainer = waitSpans.some((s) => s.from <= ready && (s.to === null || s.to > ready));
     if (Number.isFinite(ready) && queued - ready > SLOT_WAIT_MS && !waitsOnMaintainer) {
-      const busy = new Set();
-      for (const o of byRole.get(f.run.role) ?? []) {
-        if (o.start >= queued) break;
-        if (o.end > ready && o.f.issue && o.f.issue !== issue) busy.add(o.f.issue);
-      }
+      const busy = busyIssues(byRole.get(f.run.role), ready, queued, issue);
       if (busy.size) entry.slotWait = { ms: queued - ready, busy: [...busy].sort((a, b) => a - b) };
     }
     if (f.run.role === "implementer") {
@@ -543,19 +548,42 @@ function briefWhy(mine, { issue, out, runEntries, endAts, reworkAts, waitSpans, 
       prevImpl = queued;
     }
   }
-  // Stale heads, in report order: a stale report does not count as the newest head, so it marks no later run stale.
-  const reports = mine.filter((g) => g.pr && g.run.result?.head && reportOf(g) !== null).sort((a, b) => reportOf(a) - reportOf(b));
+  // Stale heads, in report order over the whole item (a first implementer run has no PR on its record). A head no run
+  // reported (a push by a person) is never stale. A stale report does not count, so it marks no later run stale.
+  const headOf = (g) => g.run.result.head;
+  const reports = mine.filter((g) => g.run.result?.head && reportOf(g) !== null).sort((a, b) => reportOf(a) - reportOf(b));
   const counted = [];
   for (const g of reports) {
     if (g.run.role === "reviewer" || g.run.role === "verifier") {
-      const newest = counted.findLast((c) => c.pr === g.pr && reportOf(c) < g.start);
-      if (newest && newest.run.result.head !== g.run.result.head) {
+      const before = counted.filter((c) => reportOf(c) < g.start);
+      if (before.length && headOf(before.at(-1)) !== headOf(g) && before.some((c) => headOf(c) === headOf(g))) {
         runEntries.get(g).e.stale = true;
         continue;
       }
     }
     counted.push(g);
   }
+}
+
+// The issues other than `issue` with a run of the role live at some time in [ready, queued). An ended run that started
+// before ready - longest ended before ready, so the read walks back from queued only to there, plus the runs with no end.
+function busyIssues(role, ready, queued, issue) {
+  const busy = new Set();
+  if (!role) return busy;
+  const add = (o) => {
+    if (o.end > ready && o.f.issue && o.f.issue !== issue) busy.add(o.f.issue);
+  };
+  const { ended, open, longest } = role;
+  let lo = 0;
+  let hi = ended.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (ended[mid].start < queued) lo = mid + 1;
+    else hi = mid;
+  }
+  for (let i = lo - 1; i >= 0 && ended[i].start >= ready - longest; i -= 1) add(ended[i]);
+  for (const o of open) if (o.start < queued) add(o);
+  return busy;
 }
 
 // Durations: time in each role per round (started to ended, less its quota waits), the waits per round.
@@ -641,7 +669,8 @@ export function lineBrief(state, { issue } = {}) {
     const when = reportOf(f) ?? endAts.get(f);
     if (when === null || when === undefined) continue;
     if (f.run.role === "verifier" && status === "pass") waitSpans.push({ why: "pass", from: when, to: closeAt(when, []) });
-    else if (status === "needs-user") waitSpans.push({ why: "needs-user", from: when, to: mine.find((x) => x.start > when)?.start ?? null });
+    // A question, or a design draft (the maintainer accepts it or comments), waits until the next run starts.
+    else if (status === "needs-user" || (f.run.role === "implementer" && status === "design-review")) waitSpans.push({ why: status, from: when, to: mine.find((x) => x.start > when)?.start ?? null });
   }
   briefWhy(mine, { issue, out, runEntries, endAts, reworkAts: bc.reworkAts, waitSpans, byRole: factsByRole });
 

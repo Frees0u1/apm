@@ -137,7 +137,7 @@ export const lineBriefSchema = z.object({
   entries: z.array(z.union([briefRunSchema, briefEventSchema])),
   durations: z.object({
     rounds: z.array(z.object({ round: z.number(), roles: z.record(z.string(), z.number()), quotaWait: z.number(), permissionWait: z.number() })),
-    maintainerWait: z.object({ totalMs: z.number(), spans: z.array(z.object({ why: z.enum(["pass", "needs-user"]), from: z.string(), to: z.string().nullable(), ms: z.number().nullable() })) }),
+    maintainerWait: z.object({ totalMs: z.number(), spans: z.array(z.object({ why: z.enum(["pass", "needs-user", "design-review"]), from: z.string(), to: z.string().nullable(), ms: z.number().nullable() })) }),
   }),
   range: lineRangeSchema, truncated: z.boolean(),
 });
