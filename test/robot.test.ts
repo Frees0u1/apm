@@ -119,6 +119,9 @@ test("the shared robot runs no loop of its own: its motion comes from the shared
   assert.match(source, /useRobotClock\(/);
   const motion = readFileSync(new URL("../client/motion.ts", import.meta.url), "utf8");
   assert.doesNotMatch(motion, /\buseBob\b/, "the per-robot bob loop is back");
+  // On web a timing is an interaction by default; a clock that loops for good would block runAfterInteractions (a FlatList's next batch).
+  const clock = /const robotClocks = createClockRegistry[\s\S]*?\n\}\);/.exec(motion)?.[0] ?? "";
+  assert.match(clock, /Animated\.loop\(Animated\.timing\([^)]*isInteraction: false/, "the shared robot clock's timing is an interaction");
 });
 
 test("no two modules in client/ or shared/ differ only in letter case, so an import without an extension finds one file on every file system", () => {

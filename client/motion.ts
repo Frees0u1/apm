@@ -246,9 +246,12 @@ const boardVisibility: Visibility = {
 };
 const clockValues = Object.fromEntries(ROBOT_LOOPS.map((n) => [n, new Animated.Value(0)])) as Record<RobotLoop, Animated.Value>;
 const clockLoops = new Map<RobotLoop, Animated.CompositeAnimation>();
+// A clock is ambient, not an interaction: on web Animated.timing defaults `isInteraction` to true (no native driver), and
+// a loop that never ends would hold InteractionManager.runAfterInteractions (a FlatList's next batch) for as long as any
+// robot shows.
 const robotClocks = createClockRegistry<RobotLoop>({
   start(name) {
-    const loop = Animated.loop(Animated.timing(clockValues[name], { toValue: 1, duration: ROBOT_CLOCK_MS[name], easing: Easing.linear, useNativeDriver }));
+    const loop = Animated.loop(Animated.timing(clockValues[name], { toValue: 1, duration: ROBOT_CLOCK_MS[name], easing: Easing.linear, useNativeDriver, isInteraction: false }));
     clockLoops.set(name, loop);
     loop.start();
   },
