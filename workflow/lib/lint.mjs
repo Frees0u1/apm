@@ -12,7 +12,7 @@ const PORTABLE_KEYS = ["name", "description", "license", "compatibility", "metad
 const NAME_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const MAX_LINES = 500;
 // Ratchet: lines of every SKILL.md plus every agent file. A new line needs a reason no check can do its job; lower the pin in the change that shrinks the text, never raise it.
-export const TOTAL_LINES_LIMIT = 585;
+export const TOTAL_LINES_LIMIT = 579;
 // Shipped skills and agents run in every repository: they must not name this repository's own paths or commands.
 export const REPO_ONLY = [
   { re: /(?<![\w./-])client\/[\w.-]*/g, label: "path" },
@@ -20,29 +20,33 @@ export const REPO_ONLY = [
 ];
 
 // kind: "skill" (SKILL.md in a folder named like the skill) or "agent" (agents/<name>.md).
+// kind "reference" (skills/<name>/references/*.md) has no frontmatter and no line limit: it loads on demand.
 export function lintText(text, { kind, dirName, exists = () => true, commands = [] }) {
   const problems = [];
-  if (!/^---\r?\n/.test(text)) return ["frontmatter must start on line 1 with ---"];
-  let data, body;
-  try {
-    ({ data, body } = splitFrontmatter(text));
-  } catch (e) {
-    return [`frontmatter is not valid YAML: ${firstLine(e)}`];
+  let body = text;
+  if (kind !== "reference") {
+    if (!/^---\r?\n/.test(text)) return ["frontmatter must start on line 1 with ---"];
+    let data;
+    try {
+      ({ data, body } = splitFrontmatter(text));
+    } catch (e) {
+      return [`frontmatter is not valid YAML: ${firstLine(e)}`];
+    }
+    if (!data) return ["frontmatter is not closed with ---"];
+    const { name, description, compatibility, metadata } = data;
+    if (typeof name !== "string" || !NAME_RE.test(name) || name.length > 64) problems.push("name: 1-64 characters of a-z, 0-9 and single hyphens");
+    if (kind === "skill" && name !== dirName) problems.push(`name "${name}" must match the folder name "${dirName}"`);
+    if (kind === "agent" && name !== dirName) problems.push(`name "${name}" must match the file name "${dirName}"`);
+    if (typeof description !== "string" || !description.trim() || description.length > 1024) problems.push("description: 1-1024 characters saying what it does and when to use it");
+    if (compatibility !== undefined && (typeof compatibility !== "string" || compatibility.length > 500)) problems.push("compatibility: a string of at most 500 characters");
+    if (metadata !== undefined && (typeof metadata !== "object" || Object.values(metadata).some((v) => typeof v !== "string"))) problems.push("metadata: a map of string values");
+    if (metadata?.version) problems.push("metadata.version is stamped at install time; do not set it in the source");
+    const allowed = kind === "agent" ? [...PORTABLE_KEYS, "tools", "model"] : PORTABLE_KEYS;
+    const extra = Object.keys(data).filter((k) => !allowed.includes(k));
+    if (extra.length) problems.push(`keys outside the portable set: ${extra.join(", ")}`);
+    const lines = text.split("\n").length;
+    if (lines > MAX_LINES) problems.push(`${lines} lines; keep it under ${MAX_LINES} and move detail into references/`);
   }
-  if (!data) return ["frontmatter is not closed with ---"];
-  const { name, description, compatibility, metadata } = data;
-  if (typeof name !== "string" || !NAME_RE.test(name) || name.length > 64) problems.push("name: 1-64 characters of a-z, 0-9 and single hyphens");
-  if (kind === "skill" && name !== dirName) problems.push(`name "${name}" must match the folder name "${dirName}"`);
-  if (kind === "agent" && name !== dirName) problems.push(`name "${name}" must match the file name "${dirName}"`);
-  if (typeof description !== "string" || !description.trim() || description.length > 1024) problems.push("description: 1-1024 characters saying what it does and when to use it");
-  if (compatibility !== undefined && (typeof compatibility !== "string" || compatibility.length > 500)) problems.push("compatibility: a string of at most 500 characters");
-  if (metadata !== undefined && (typeof metadata !== "object" || Object.values(metadata).some((v) => typeof v !== "string"))) problems.push("metadata: a map of string values");
-  if (metadata?.version) problems.push("metadata.version is stamped at install time; do not set it in the source");
-  const allowed = kind === "agent" ? [...PORTABLE_KEYS, "tools", "model"] : PORTABLE_KEYS;
-  const extra = Object.keys(data).filter((k) => !allowed.includes(k));
-  if (extra.length) problems.push(`keys outside the portable set: ${extra.join(", ")}`);
-  const lines = text.split("\n").length;
-  if (lines > MAX_LINES) problems.push(`${lines} lines; keep it under ${MAX_LINES} and move detail into references/`);
   for (const [, target] of body.matchAll(/\]\(([^)\s]+)\)/g)) {
     if (/^(https?:|mailto:|#)/.test(target)) continue;
     if (!exists(target.split("#")[0])) problems.push(`broken link: ${target}`);
@@ -51,7 +55,7 @@ export function lintText(text, { kind, dirName, exists = () => true, commands = 
   for (const c of used) if (commands.length && !commands.includes(c)) problems.push(`mentions unknown command: apm-flow ${c}`);
   for (const { re, label } of REPO_ONLY) for (const m of body.matchAll(re)) problems.push(`names an APM-repository ${label}: ${m[0].trim()}; repository rules belong in the config (checks, verification)`);
   // The engine owns the Blocked label (it sets it from a needs-user report and opens an ask card): the implementer's skill never sets it.
-  if (kind === "skill" && dirName === "apm-work-issue" && /issue-state\s+\S+\s+Blocked/.test(body)) problems.push("sets Blocked itself (apm-flow issue-state <n> Blocked): the engine owns the label; hand back needs-user");
+  if ((kind === "skill" || kind === "reference") && dirName === "apm-work-issue" && /issue-state\s+\S+\s+Blocked/.test(body)) problems.push("sets Blocked itself (apm-flow issue-state <n> Blocked): the engine owns the label; hand back needs-user");
   return problems;
 }
 
@@ -73,6 +77,16 @@ export function lintAll(skillsDir, agentsDir, commands, limit = TOTAL_LINES_LIMI
       continue;
     }
     lintFile(file, "skill", d);
+    // References are not counted in the line pin: they load only when their case occurs.
+    const refs = path.join(skillsDir, d, "references");
+    if (fs.existsSync(refs)) {
+      for (const r of fs.readdirSync(refs).filter((f) => f.endsWith(".md"))) {
+        const refFile = path.join(refs, r);
+        const text = fs.readFileSync(refFile, "utf8");
+        const exists = (rel) => fs.existsSync(path.resolve(refs, rel));
+        for (const p of lintText(text, { kind: "reference", dirName: d, exists, commands })) out.push(`${path.relative(path.dirname(skillsDir), refFile)}: ${p}`);
+      }
+    }
     const scripts = path.join(skillsDir, d, "scripts");
     if (fs.existsSync(scripts)) for (const s of fs.readdirSync(scripts)) if (!(fs.statSync(path.join(scripts, s)).mode & 0o111)) out.push(`skills/${d}/scripts/${s}: not executable`);
   }
