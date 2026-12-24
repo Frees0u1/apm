@@ -30,6 +30,8 @@ async function token(cli, { k, ident }) {
     if (forced) stop("not inside a git repository, so there is no App to mint a token for");
     return;
   }
+  // True when the repository itself says `identity: app`, and not only APM_IDENTITY=app of this one session.
+  let byRepo = false;
   if (optional) {
     let settings;
     try {
@@ -40,13 +42,25 @@ async function token(cli, { k, ident }) {
       cli.errPrint(`apm-flow identity: warning: cannot read the identity setting (${e.message}); not using a GitHub App token`);
       return;
     }
-    if (!forced && settings?.identity !== "app") return;
+    byRepo = settings?.identity === "app";
+    if (!forced && !byRepo) return;
   }
+  let info;
   try {
-    return process.stdout.write(await ident.token(k.repoSlug(root)));
+    info = await ident.tokenInfo(k.repoSlug(root));
   } catch (e) {
     return stop(`could not mint a GitHub App token: ${e.message}`);
   }
+  // The wrappers ask with --optional: their next calls in this checkout read the quick file and start no Node process.
+  // Not for a token that only APM_IDENTITY=app asked for: the file serves every agent session in the checkout.
+  if (byRepo) {
+    try {
+      ident.writeQuickToken(root, info);
+    } catch (e) {
+      k.ignore("the quick token file is only a shortcut: without it the wrapper asks this command again", e);
+    }
+  }
+  return process.stdout.write(info.token);
 }
 
 // One answer to "who do agents write as": doctor's identity checks only. Exit 1 on a failed check.

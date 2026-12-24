@@ -25,7 +25,7 @@ import { pendingReviewJobs } from "./delivery.mjs";
 import { recoveryProviderStatus } from "./recovery.mjs";
 import { activeByRole, holdsSlot, isActive, listRuns, ownsTarget } from "./runs.mjs";
 import { listBindings } from "./implementers.mjs";
-import { bindingRunId } from "./permissions.mjs";
+import { pendingAsks } from "./permissions.mjs";
 import { paseoProviderId } from "./models.mjs";
 import { pendingSignals } from "./signals.mjs";
 import { ciState, LOCAL_DAY_MS, readSnapshot } from "./snapshot.mjs";
@@ -188,32 +188,21 @@ function providers(config, dir, runs, pauses, now) {
 // (supervisor-session.json permissions.asks), and bound unarchived implementer sessions without a live run (deduplicated by
 // (agentId, request) and (run, request)). The panel and `apm-flow engine asks` read the same list.
 export function pendingPermissions(runs, lock, bindings = []) {
-  const permissions = runs.filter(isActive).flatMap((r) =>
-    Object.entries(r.permissions || {})
-      .filter(([, v]) => v === "pending")
-      .map(([request]) => ({ run: r.run, request, role: r.role, provider: r.provider, model: r.model, ref: r.ref, cwd: r.cwd ?? null, agentId: r.backend?.agentId ?? null, ...(r.asks?.[request] ?? { subject: null, rule: null, pattern: null, at: r.times?.updated ?? null }) })));
-  const seenAgentReq = new Set(permissions.filter((p) => p.agentId).map((p) => `${p.agentId}:${p.request}`));
-  const seenRunReq = new Set(permissions.map((p) => `${p.run}:${p.request}`));
+  const asks = pendingAsks(runs.filter(isActive), bindings, { byRun: true });
+  const noAsk = (at) => ({ subject: null, rule: null, pattern: null, at });
+  const permissions = asks.filter((p) => p.r).map(({ r, request, ask }) => ({ run: r.run, request, role: r.role, provider: r.provider, model: r.model, ref: r.ref, cwd: r.cwd ?? null, agentId: r.backend?.agentId ?? null, ...(ask ?? noAsk(r.times?.updated ?? null)) }));
   const supervisorAsks = Object.entries(lock?.permissions?.asks || {}).filter(([id]) => lock.permissions.seen?.[id] === "pending");
   for (const [request, ask] of supervisorAsks) permissions.push({ run: "supervisor", request, role: "supervisor", provider: lock.agent?.provider ?? null, model: null, ref: null, agentId: lock.permissions.agentId ?? null, ...ask });
-  for (const b of bindings || []) {
-    if (!b?.agent?.agentId) continue;
-    const run = bindingRunId(b);
-    for (const [request, v] of Object.entries(b.permissions || {})) {
-      if (v !== "pending") continue;
-      if (seenAgentReq.has(`${b.agent.agentId}:${request}`) || seenRunReq.has(`${run}:${request}`)) continue;
-      seenAgentReq.add(`${b.agent.agentId}:${request}`);
-      seenRunReq.add(`${run}:${request}`);
-      permissions.push({
-        run, request, role: "implementer",
-        provider: b.provider ?? b.agent?.provider ?? null,
-        model: b.model ?? b.agent?.model ?? null,
-        ref: { issue: b.issue, pr: b.pr ?? null },
-        cwd: b.worktree ?? null,
-        agentId: b.agent.agentId,
-        ...(b.asks?.[request] ?? { subject: null, rule: null, pattern: null, at: b.orphanLive?.at ?? null }),
-      });
-    }
+  for (const { b, run, request, ask } of asks.filter((p) => p.b)) {
+    permissions.push({
+      run, request, role: "implementer",
+      provider: b.provider ?? b.agent?.provider ?? null,
+      model: b.model ?? b.agent?.model ?? null,
+      ref: { issue: b.issue, pr: b.pr ?? null },
+      cwd: b.worktree ?? null,
+      agentId: b.agent.agentId,
+      ...(ask ?? noAsk(b.orphanLive?.at ?? null)),
+    });
   }
   return permissions;
 }
