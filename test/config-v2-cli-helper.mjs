@@ -12,21 +12,22 @@ import os from "node:os";
 import path from "node:path";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
 
-export const tmp = (p) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p)));
+const tmp =(p) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p)));
 // Every apm-flow here runs with its own config and state homes, never the real ones.
 export const HOMES = { APM_CONFIG_HOME: tmp("apm-cli-home-"), XDG_STATE_HOME: tmp("apm-cli-state-"), APM_ACTOR: "alice" };
 process.env.APM_CONFIG_HOME = HOMES.APM_CONFIG_HOME;
 process.env.XDG_STATE_HOME = HOMES.XDG_STATE_HOME;
-export const { loadConfig, identitySettings, primaryRoot } = await import("../workflow/lib/config.mjs");
+const { primaryRoot } = await import("../workflow/lib/config.mjs");
+export const { loadConfig, identitySettings } = await import("../workflow/lib/config.mjs");
 export const { runtimeGates } = await import("../workflow/lib/engine/admit.mjs");
 export const { storeFor } = await import("../workflow/lib/config/runtime.mjs");
 export const { stateDirOf } = await import("../workflow/lib/config/paths.mjs");
 export const { stateOf } = await import("../workflow/lib/engine/state/index.mjs");
-export const v2 = await import("../workflow/lib/config/commands.mjs");
+const v2 =await import("../workflow/lib/config/commands.mjs");
 const { pinnedTo } = await import("../workflow/lib/engine/control.mjs");
 const { statePath } = await import("../workflow/lib/state.mjs");
 
-export const example = fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8").replace("[octocat]", "[alice]");
+const example =fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8").replace("[octocat]", "[alice]");
 // migrate asks GitHub about the label; a stub gh answers an empty list, so no test reaches the network.
 const stubBin = tmp("apm-cli-gh-");
 fs.writeFileSync(path.join(stubBin, "gh"), "#!/bin/sh\necho '[]'\n", { mode: 0o755 });
@@ -49,7 +50,7 @@ export const ok = (r) => {
 
 // A library entry's result as the command line would end: { out } and { json } print, a usage error exits 2, any
 // other error exits 1 with its message on stderr (bin/cli.mjs emit).
-export function inProcess(run) {
+function inProcess(run) {
   try {
     const r = run();
     const stdout = r.json !== undefined ? `${JSON.stringify(r.json, null, 2)}\n` : r.out ? `${r.out}\n` : "";
