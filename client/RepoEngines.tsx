@@ -8,7 +8,8 @@ import { createContext, useContext, useEffect, useMemo, useSyncExternalStore, ty
 import { inboxItems, type EngineStatus, type RepoEngineSnapshot } from "../shared/contracts";
 import { useForYouFeed, useShellEngine, useTabEngine } from "./Apm";
 import { answered } from "./answered";
-import type { NeedsYouModel } from "./needs-you";
+import { applied } from "./applied";
+import { dropNeeds, type NeedsYouModel } from "./needs-you";
 
 // Opens the APM panel on a repository, optionally opening a specific run's sheet (docs/design.md 9.2).
 export const OpenApmContext = createContext<(repo: string) => void>(() => {});
@@ -17,7 +18,7 @@ export const OpenRunsContext = createContext<(repo: string, runId?: string) => v
 
 export const RepoEnginesContext = createContext<Map<string, RepoEngineSnapshot>>(new Map());
 
-// The Needs you part of the For you model, by lowercase repository, with the `answered` overlay applied. `needsYou` is
+// The Needs you part of the For you model, by lowercase repository, with the `answered` and PR act overlays applied. `needsYou` is
 // null until the first push. `error` is the push's own error (a source the server could not read; the model holds what
 // the other sources gave). `feedError` is why the subscription failed or stalled before its first push; `retry` opens it again.
 export type ForYouShown = { needsYou: NeedsYouModel | null; error: string | null; feedError: string | null; retry?: () => void };
@@ -45,19 +46,24 @@ export function RepoEnginesProvider({ repo, children }: { repo: string; children
     return new Map<string, RepoEngineSnapshot>([[k, { status: snap.status, inbox, inboxError: snap.inboxError, runs: null, queued: null, runtime: null, runtimeError: null, feeds }]]);
   }, [repo, snap.status, snap.inbox, snap.inboxError, snap.gates.status, snap.gates.inbox, version]);
   // One For you subscription, for the selected repository. The inbox feed above settles the answered cards for it too.
+  // A PR the user just approved, accepted or sent back leaves Needs you at once too, until the PR list shows the act
+  // (client/applied.ts actedPrs): the server reads its PR list again after the act, but the push can come later.
   const forYou = useForYouFeed(repo);
+  const actVersion = useSyncExternalStore(applied.subscribe, applied.version);
   const forYouShown = useMemo(() => {
     void version;
+    void actVersion;
     const k = repo.toLowerCase();
     const feed = forYou.data;
+    const acted = applied.actedPrs(k);
     const value: ForYouShown = {
-      needsYou: feed ? answered.overlayNeedsYou(k, feed.forYou.needsYou) : null,
+      needsYou: feed ? dropNeeds(answered.overlayNeedsYou(k, feed.forYou.needsYou), (it) => it.kind === "pr" && acted.has(it.pr)) : null,
       error: feed?.error ?? null,
       feedError: forYou.gate.state === "failed" ? forYou.gate.error : null,
       retry: forYou.gate.retry,
     };
     return new Map<string, ForYouShown>([[k, value]]);
-  }, [repo, forYou.data, forYou.gate, version]);
+  }, [repo, forYou.data, forYou.gate, version, actVersion]);
   return (
     <RepoEnginesContext.Provider value={shown}>
       <ForYouContext.Provider value={forYouShown}>{children}</ForYouContext.Provider>

@@ -172,17 +172,11 @@ export function reconcileReviews<T extends Pick<Pr, "repo" | "number" | "column"
         issues: pr.issues ?? [],
       } : null,
     });
-    // An approval just clicked is still behind in the engine's holds (awaiting-approval / stale-approval): keep the card
-    // in the merge column until the engine catches up; real failures or rework (revise / working) still demote it.
-    // The server's merge column already reflects the GitHub approval, while the engine snapshot can lag a tick
-    // behind, so a head-matched approval hold (or no hold/queue record yet) keeps the row even after the optimistic
-    // overlay settled.
-    const optimisticApproval = pr.column === "merge" && (pr.optimistic === "approve" || pr.optimistic === "own") && placed.column === "review";
-    const holds = engine?.inbox?.mergeQueue?.holds ?? [];
-    const laggingApprovalHold = pr.column === "merge" && placed.column === "review" && holds.some((h) =>
-      h.pr === pr.number && (h.stage === "awaiting-approval" || h.stage === "stale-approval")
-      && (!pr.headSha || !h.head || h.head === pr.headSha));
-    const keepMerge = optimisticApproval || laggingApprovalHold;
+    // An approved PR whose engine hold still says awaiting-approval / stale-approval stays in the merge column: the shared
+    // placement decides that (approved wins over a lagging approval hold), so the server For you model agrees. An
+    // approval just clicked also stays there while the placement still asks for review; real failures or rework
+    // (revise / working) still demote it.
+    const keepMerge = pr.column === "merge" && (pr.optimistic === "approve" || pr.optimistic === "own") && placed.column === "review";
     const demoted = (pr.column === "review" && (placed.column === "revise" || placed.column === "working"))
       || (pr.column === "merge" && placed.column !== "merge" && !keepMerge);
     const column = demoted ? placed.column : pr.column;

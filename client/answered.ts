@@ -9,6 +9,7 @@
 import type { ForYou, Inbox, RuntimeEntry } from "../shared/panel.ts";
 import { sameName } from "../shared/helpers.mjs";
 import { APPLIED_TTL_MS } from "./applied.ts";
+import { dropNeeds } from "./needs-you.ts";
 
 // Longer than the server's push interval (server/apm.ts), so one late push cannot undo a settled answer.
 export const SETTLED_GRACE_MS = 30_000;
@@ -113,12 +114,7 @@ export function createAnswered(timer: Timer = defaultTimer, clock: () => number 
     // same `d:` and `p:` keys. The counts and the total are counted again from the server `category` of the items left.
     overlayNeedsYou(repo: string, needsYou: ForYou["needsYou"], now = Date.now()): ForYou["needsYou"] {
       const keys = new Set(of("inbox", repo, now).map((r) => r.key));
-      if (!keys.size) return needsYou;
-      const items = needsYou.items.filter((it) => !keys.has(it.key));
-      if (items.length === needsYou.items.length) return needsYou;
-      const counts = { question: 0, approval: 0, run: 0, pr: 0 };
-      for (const it of items) counts[it.category]++;
-      return { items, counts, total: items.length };
+      return keys.size ? dropNeeds(needsYou, (it) => keys.has(it.key)) : needsYou;
     },
     // Whether the provider shows as paused: the pending request wins while the server has not caught up.
     paused,

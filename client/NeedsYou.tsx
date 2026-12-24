@@ -522,7 +522,8 @@ function NeedsCardView({ p, it }: { p: CardEnv; it: ForYouItem }) {
   if (it.kind === "mergeHold") return <MergeHoldCard p={p} e={it.entry} />;
   if (it.kind === "pr") return <PrCard p={p} it={it} />;
   const q = it.ask;
-  if (q.kind === "question" || q.rule === "question" || Boolean(q.question?.questions?.length)) return <QuestionCard p={p} q={q} />;
+  // The server category picks the card, so the card and its tag always agree (shared/for-you.mjs).
+  if (it.category === "question") return <QuestionCard p={p} q={q} />;
   if (q.held === "intake-file" && q.draft) return <IntakeCard p={p} q={q} d={q.draft} />;
   return <PermissionCard p={p} q={q} />;
 }

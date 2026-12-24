@@ -1,7 +1,8 @@
 // The quick filter of Needs you (client/needs-you.ts): pure, no network.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CATEGORY_TAG, filterNeeds, needsFilter, needsPrKeys, NO_COUNTS, prKey, sumCounts } from "../client/needs-you.ts";
+import { APPLIED_TTL_MS, createApplied } from "../client/applied.ts";
+import { CATEGORY_TAG, dropNeeds, filterNeeds, needsFilter, needsPrKeys, NO_COUNTS, prKey, sumCounts } from "../client/needs-you.ts";
 import { classifyForYou } from "../shared/for-you.mjs";
 import type { ForYou } from "../shared/panel.ts";
 
@@ -42,6 +43,54 @@ test("needsPrKeys: the PR and merge-hold items of Needs you, by repository, and 
   assert.deepEqual([...keys].sort(), [prKey("o/r", 5), prKey("o/r", 7)]);
   assert.ok(!keys.has(prKey("o/r", 8)), "an In flight PR stays in the list sections");
   assert.ok(!keys.has(prKey("o/r", 9)), "a question that names a PR does not take the PR out of the list");
+});
+
+test("dropNeeds takes items out and counts the categories and the total again; nothing to drop keeps the model", () => {
+  const model = classifyForYou({
+    permissions: [{ run: "r1", request: "q1", kind: "question" }, { run: "r1", request: "a1", rule: "Bash(x)" }],
+    prs: [{ repo: "O/R", pr: 7, title: "t", headSha: "aaa", isDraft: false, states: ["PendingReview"], managed: true, checks: "pass", verdict: "pass", issues: [] }],
+  } as never).needsYou as ForYou["needsYou"];
+  assert.equal(model.total, 3);
+  const out = dropNeeds(model, (it) => it.kind === "pr" && it.pr === 7);
+  assert.equal(out.total, 2);
+  assert.deepEqual(out.counts, { pr: 0, question: 1, approval: 1, run: 0 });
+  assert.equal(dropNeeds(model, () => false), model);
+});
+
+// Reviewer finding 3: the classifier counts an ask as a question with the engine's own test (isQuestionAsk in
+// workflow/lib/engine/answer-target.mjs), so an older ask that carries only `rule: "question"` is tagged Question.
+test("an older ask with only rule question is a Question, as the engine counts it", () => {
+  const ask = { run: "r1", request: "q1", rule: "question", subject: "Which one?" };
+  const model = classifyForYou({ permissions: [ask] } as never).needsYou as ForYou["needsYou"];
+  assert.equal(model.items[0].category, "question");
+  assert.deepEqual(model.counts, { pr: 0, question: 1, approval: 0, run: 0 });
+});
+
+// Reviewer finding 2: a PR approved at its head stays out of Needs you while the engine hold still asks for approval.
+test("a PR approved at its head is not a review card while its hold still says awaiting-approval or stale-approval", () => {
+  const pr = { repo: "O/R", pr: 7, title: "t", headSha: "aaa", isDraft: false, states: ["PendingReview"], managed: true, checks: "pass", verdict: "pass", issues: [] };
+  for (const stage of ["awaiting-approval", "stale-approval"]) {
+    const holds = [{ pr: 7, head: "aaa", stage, why: "w", needsYou: false }];
+    const approved = classifyForYou({ prs: [{ ...pr, approved: true }], mergeQueue: { prs: [], holds } } as never).needsYou as ForYou["needsYou"];
+    assert.equal(approved.total, 0, stage);
+    const notYet = classifyForYou({ prs: [{ ...pr, approved: false }], mergeQueue: { prs: [], holds } } as never).needsYou as ForYou["needsYou"];
+    assert.deepEqual(notYet.items.map((it) => it.key), ["pr:7"], stage);
+  }
+});
+
+// Reviewer finding 1: a PR the user just acted on leaves Needs you until the PR list shows the act or the act is refused.
+test("actedPrs names the PRs of one repository with a live PR act; a refusal or the server showing the act ends it", () => {
+  const a = createApplied();
+  const pr = { repo: "O/R", number: 7, column: "review", draft: false, headSha: "aaa" };
+  a.prAct(pr as never, { kind: "approve", headSha: "aaa" }, 1000);
+  a.prAct({ ...pr, repo: "o/other", number: 8 } as never, { kind: "approve", headSha: "aaa" }, 1000);
+  assert.deepEqual([...a.actedPrs("o/r", 2000)], [7]);
+  assert.deepEqual([...a.actedPrs("o/r", 1000 + APPLIED_TTL_MS)], [], "an expired act no longer counts");
+  a.settlePrs({ prs: [{ ...pr, column: "merge" } as never], repos: ["O/R"] }, 2000);
+  assert.deepEqual([...a.actedPrs("o/r", 2000)], [], "the server shows the merge column");
+  const b = createApplied();
+  b.drop(b.prAct(pr as never, { kind: "approve", headSha: "aaa" }, 1000));
+  assert.deepEqual([...b.actedPrs("o/r", 2000)], [], "a refused act");
 });
 
 test("sumCounts adds the models of several repositories; every category has a tag", () => {

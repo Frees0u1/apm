@@ -33,6 +33,16 @@ export function needsFilter(counts: NeedsCounts, selected: NeedsFilter): { chips
   return { chips: [{ key: "all", label: "All", count: total }, ...present.map((c) => ({ key: c.key, label: c.label, count: counts[c.key] }))], active };
 }
 
+// The model without the items `drop` names (an answered card, a PR the user just acted on). The counts and the total are
+// counted again from the server `category` of the items left. The same model when nothing goes.
+export function dropNeeds(model: NeedsYouModel, drop: (it: ForYouItem) => boolean): NeedsYouModel {
+  const items = model.items.filter((it) => !drop(it));
+  if (items.length === model.items.length) return model;
+  const counts = { ...NO_COUNTS };
+  for (const it of items) counts[it.category]++;
+  return { items, counts, total: items.length };
+}
+
 // The key of one PR across repositories.
 export const prKey = (repo: string, pr: number) => `${repo.toLowerCase()}#${pr}`;
 // The PRs that Needs you shows (PR and merge-hold items): the For you list sections leave them out, so no PR shows twice.

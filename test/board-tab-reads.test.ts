@@ -30,6 +30,15 @@ test("the For you model is one shell subscription, for the selected repository, 
   for (const f of ["client/NeedsYou.tsx", "client/ReviewBoard.tsx", "client/Screen.tsx"]) assert.doesNotMatch(src(f), /\binboxItems\b|forYouClear|reviewBadge/, f);
 });
 
+test("each PR act reads the For you PR list again at once, and the shown model leaves out a PR with a live act", () => {
+  const server = src("index.server.ts");
+  assert.match(server, /const prAct = async[^]*?apm\.prsChanged\(repo\)/);
+  for (const rpc of ["approvePr", "requestChangesPr", "selfApprovePr", "acceptDesign"]) {
+    assert.match(server, new RegExp(`server\\.handle\\(${rpc}, [^\\n]*prAct\\(repo, board\\.${rpc}\\(`), rpc);
+  }
+  assert.match(src("client/RepoEngines.tsx"), /applied\.actedPrs\(k\)/);
+});
+
 test("For you, Tasks and Agents open the runs and runtime feeds; Stats, Docs and the settings pages list none", () => {
   for (const t of ["For you", "Tasks", "Agents"]) assert.ok(tab(t).includes("runsFeed") && tab(t).includes("runtimeFeed"), t);
   // The APM view subscribes its own two feeds (client/Apm.tsx StatusTab); its list is not part of this change.

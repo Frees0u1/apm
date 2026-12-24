@@ -402,14 +402,15 @@ test("an optimistic approval stays in Merging against a lagging hold, but not ag
   const toReview = { ...prBase, column: "review" as const };
   const approvedHead = { kind: "approve" as const, headSha: H1 };
 
-  // AC-1: overlaid approve / own stays in merge for both lagging holds, and carries no stale reason.
+  // AC-1: overlaid approve / own stays in merge for both lagging holds, and carries no stale reason: the shared placement
+  // puts an approved PR with a lagging approval hold in the merge column itself.
   for (const kind of ["approve", "own"] as const) {
     for (const stage of ["awaiting-approval", "stale-approval"] as const) {
       const a = createApplied();
       a.prAct(toReview as never, { kind, headSha: H1 });
       const out = recon(a.overlayPrs({ prs: [toReview as never] }).prs as never[], lag(stage));
       assert.equal(out[0].column, "merge", `${kind}/${stage}`);
-      assert.equal(out[0].reason, undefined);
+      assert.equal(out[0].reason, "Approved");
     }
   }
 
