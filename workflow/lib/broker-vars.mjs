@@ -30,13 +30,14 @@ export const bareAssignment = (part) => part.env.length > 0 && !part.words.lengt
 // What the broker knows of the plain assignments of this line: `follow`, whether they may be followed, and `names`,
 // the names a bare assignment of the line sets (and `outer`, those of the line around a `$(..)`), whose references must
 // all be written in. Following means every assignment is known to run, once and in order: the line is sequential with `;` or newlines only (an `&&` or a case
-// arm may skip one), has no loop or case written out (`expanded` differs from `command`), no `#` (the lexer reads no
+// arm may skip one), has nothing written out but `until`/`while` wait loops (`out` from writeOut: null when nothing was
+// written out; a wait loop holds no assignment, and its line must use `;` or newlines only), no `#` (the lexer reads no
 // comments), no `cd`, and no `export`, `set`, `declare` and the like. `counts` is how often any part assigns each name (a
 // name assigned twice is not followed).
-export function plainLine(command, expanded, tree, top, outer = []) {
+export function plainLine(command, out, tree, top, outer = []) {
   const seq = tree.kind === "simple" || (tree.kind === "list" && tree.ops.every((o) => o === ";" || o === "\n"));
   const stops = (p) => SHELL_SETTERS.test(p.words[0] ?? "") || /^(?:cd|pushd|popd)$/.test(p.words[0] ?? "");
-  const follow = seq && expanded === command && !/(?:^|[\s;&|])#/.test(command) && !top.some(stops);
+  const follow = seq && (!out || out.waitsOnly) && !/(?:^|[\s;&|])#/.test(command) && !top.some(stops);
   const counts = new Map();
   for (const p of top) for (const e of p.env) counts.set(e.name, (counts.get(e.name) ?? 0) + 1);
   return { follow, counts, names: new Set([...outer, ...top.filter(bareAssignment).flatMap((p) => p.env.map((e) => e.name))]) };

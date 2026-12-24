@@ -1,5 +1,5 @@
 // The heartbeat on every board subscription (docs/board.md "Subscription heartbeat"): the server helper
-// (server/apm.ts `heartbeat`), each of the 8 subscription handlers with fake timers, and every subscription contract
+// (server/apm.ts `heartbeat`), each of the 9 subscription handlers with fake timers, and every subscription contract
 // in shared/contracts.ts accepting the heartbeat. No real timer, socket or port.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -147,6 +147,17 @@ for (const [part, contract] of PARTS) {
   });
 }
 
+test("apm.for-you: watchForYou sends a heartbeat every HEARTBEAT_MS with no model change and stops at the abort", async () => {
+  const timers = fakeTimers();
+  const apm = apmWith(timers, { prs: async () => [], records: () => ({ bindings: new Map(), reviews: new Map() }) });
+  const rec = recorder(contracts.forYouFeed);
+  const ctl = new AbortController();
+  await apm.watchForYou("acme/widgets", rec.push, ctl.signal);
+  await turn();
+  assert.equal(rec.data(), 1, "the first model is pushed");
+  await checkBeats(contracts.forYouFeed.name, rec, timers, ctl, PUSH_MS);
+});
+
 test("apm.engine.status: a refused repository arms no heartbeat", async () => {
   const timers = fakeTimers();
   const apm = apmWith(timers, { checkRepo: async () => { throw new Error("not one of the configured repositories"); } });
@@ -244,6 +255,7 @@ const SUBSCRIPTIONS: Record<string, PluginSubscriptionContract> = {
   inbox: contracts.inbox,
   runsFeed: contracts.runsFeed,
   runtimeFeed: contracts.runtimeFeed,
+  forYouFeed: contracts.forYouFeed,
   sidebarSummary: contracts.sidebarSummary,
   lineChanged: contracts.lineChanged,
   requestsFeed: contracts.requestsFeed,

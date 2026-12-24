@@ -8,11 +8,13 @@ import { createContext, useContext, useEffect, useMemo, useReducer, useRef, useS
 import { ActivityIndicator, Animated, Platform, Text, View, type TextInput as NativeTextInput } from "react-native";
 import {
   canSendRequest, confirmRequest, discardRequest, firstLineOf, MAX_IMAGES, paginate, partitionRequests, refreshRequests, requestChips, withEditedImages, withEditedWords, newRequestId, reopenRequest, requestProviders, requestsFeed, retryRequest, clearRequest, reviseRequest, setRequestType, setTypeSuccessMessage, submitRequest, SUBMITTED_PAGE_SIZE, undoRequest,
-  type IssueCard, type RequestChip, type RequestImage, type RequestRow,
+  type FeedGateState, type IssueCard, type RequestChip, type RequestImage, type RequestRow,
 } from "../shared/contracts";
 import { sameName } from "../shared/helpers.mjs";
 import { withoutImage } from "./draftImages";
 import { useBoardSubscription } from "./board-subscription";
+import { feedGate } from "./feed-gate";
+import { FeedGate } from "./FeedGate";
 import { createSlotTimer } from "./timers";
 import { createRequestSeen } from "./request-seen";
 import { noSurfaces, surfacesReducer } from "./request-surfaces";
@@ -21,7 +23,7 @@ import { canAttach,ImageTarget, pickImages, readImages, Thumbnails } from "./ima
 import { useNow } from "./useNow";
 import type { LoginState } from "./login";
 import { lift, optical, radius, space, type } from "./tokens";
-import { Banner, Btn, GhBanner, IconButton, INPUT_FONT_COMPACT, InlineError, msg, open, PickRow, Sheet, Spinner, TABULAR, useUi, type C, Press } from "./kit";
+import { Banner, Btn, GhBanner, IconButton, INPUT_FONT_COMPACT, InlineError, msg, open, PickRow, Sheet, Skeleton, Spinner, TABULAR, useUi, type C, Press } from "./kit";
 import { useEnter } from "./motion";
 import { cachedTone, stateFamily } from "./tint";
 
@@ -122,7 +124,10 @@ export function RequestsProvider(p: {
   const tracker = useRef(createRequestSeen());
   const providers = useQuery({ queryKey: ["apm", "request-providers"], queryFn: () => listProviders({}), enabled: sheet.open, staleTime: 30_000 });
 
-  useBoardSubscription(requestsFeed, {}, (event) => {
+  // Until the first event the list shows the feed's loading gate, not "No requests" (client/feed-gate.ts).
+  const [loaded, setLoaded] = useState(false);
+  const sub = useBoardSubscription(requestsFeed, {}, (event) => {
+    setLoaded(true);
     for (const { id, to } of tracker.current.observe(event.requests)) {
       const row = event.requests.find((r) => r.id === id)!;
       const shown = shownRef.current;
@@ -302,6 +307,7 @@ export function RequestsProvider(p: {
     if (!refreshing) void runRefresh(false);
   };
 
+  const feed: FeedGateState = { ...feedGate(sub, loaded), retry: sub.retry };
   const noProvider = sheet.open && providers.data && !providers.data.current ? NO_PROVIDER : null;
   const ctl: Ctl = { rows, compose, openList, openPreview, sheetOpen: sheet.open || listOpen || !!previewRow };
   return (
@@ -318,7 +324,7 @@ export function RequestsProvider(p: {
         onRepo={(repo) => dispatch({ type: "sheetRepo", repo })} onClose={() => dispatch({ type: "closeSheet" })} onSend={send} />
       <PreviewSheet open={!!previewRow} row={previewRow} busy={busy} done={!!previewRow && previewRow.id === doneId} login={p.login} toast={toastApi}
         onClose={() => dispatch({ type: "closePreview" })} onConfirm={doConfirm} onRevise={doRevise} onDiscard={doDiscard} />
-      <RequestsList open={listOpen} rows={rows} busy={busy} refreshing={refreshing} canChange={!!p.openAgent} onClose={() => dispatch({ type: "closeList" })} onNew={() => compose()}
+      <RequestsList open={listOpen} rows={rows} feed={feed} busy={busy} refreshing={refreshing} canChange={!!p.openAgent} onClose={() => dispatch({ type: "closeList" })} onNew={() => compose()}
         onRefresh={() => void doRefresh()} onPreview={(r) => openPreview(r.id)} onDiscard={doDiscard}
         onChange={change} onCloseIssue={doUndo} onRetry={doRetry} onClear={doClear} onEdit={(row) => compose(row.repo, row.text)} onSetType={doSetType} />
     </RequestsContext.Provider>
@@ -729,7 +735,7 @@ const clock = (ms: number) => {
 };
 
 type RequestsListProps = {
-  open: boolean; rows: RequestRow[]; busy: string | null; refreshing: boolean; canChange: boolean; onClose(): void; onRefresh(): void; onNew(): void;
+  open: boolean; rows: RequestRow[]; feed: FeedGateState; busy: string | null; refreshing: boolean; canChange: boolean; onClose(): void; onRefresh(): void; onNew(): void;
   onPreview(r: RequestRow): void; onDiscard(r: RequestRow): void;
   onChange(r: RequestRow): void; onCloseIssue(r: RequestRow): void; onRetry(r: RequestRow): void; onClear(r: RequestRow): void; onEdit(r: RequestRow): void; onSetType(r: RequestRow): void;
 };
@@ -879,12 +885,13 @@ const ROW_PARTS: Record<RequestRow["status"], (r: RequestRow, x: RowEnv) => RowP
 };
 
 function RequestsListBody(p: {
-  rows: RequestRow[]; busy: string | null; refreshing: boolean; canChange: boolean; now: number;
+  rows: RequestRow[]; feed: FeedGateState; busy: string | null; refreshing: boolean; canChange: boolean; now: number;
   onPreview(r: RequestRow): void; onDiscard(r: RequestRow): void;
   submittedOpen: boolean; onToggleSubmitted(): void; page: number; onPage(page: number): void; onRefresh(): void;
   onChange(r: RequestRow): void; onCloseIssue(r: RequestRow): void; onRetry(r: RequestRow): void; onClear(r: RequestRow): void; onEdit(r: RequestRow): void; onSetType(r: RequestRow): void;
 }) {
   const { c, compact } = useUi();
+  if (!p.rows.length && p.feed.state !== "data") return <FeedGate gate={p.feed} what="the requests" skeleton={<Skeleton h={56} />} />;
   if (!p.rows.length) return <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>No requests in the last day.</Text>;
   const { attention, submitted } = partitionRequests(p.rows);
   const paged = paginate(submitted, p.page, SUBMITTED_PAGE_SIZE);

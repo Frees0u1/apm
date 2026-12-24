@@ -33,8 +33,9 @@ export function RepoEnginesProvider({ repo, children }: { repo: string; children
     void version;
     const k = repo.toLowerCase();
     const inbox = snap.inbox ? answered.overlayInbox(k, snap.inbox) : snap.inbox;
-    return new Map<string, RepoEngineSnapshot>([[k, { status: snap.status, inbox, inboxError: snap.inboxError, runs: null, queued: null, runtime: null, runtimeError: null }]]);
-  }, [repo, snap.status, snap.inbox, snap.inboxError, version]);
+    const feeds = { status: snap.gates.status, inbox: snap.gates.inbox };
+    return new Map<string, RepoEngineSnapshot>([[k, { status: snap.status, inbox, inboxError: snap.inboxError, runs: null, queued: null, runtime: null, runtimeError: null, feeds }]]);
+  }, [repo, snap.status, snap.inbox, snap.inboxError, snap.gates.status, snap.gates.inbox, version]);
   return <RepoEnginesContext.Provider value={shown}>{children}</RepoEnginesContext.Provider>;
 }
 
@@ -46,8 +47,9 @@ export function TabEnginesProvider({ repo, children }: { repo: string; children:
     const k = repo.toLowerCase();
     const out = new Map(shell);
     const base = shell.get(k);
-    out.set(k, { status: base?.status ?? null, inbox: base?.inbox ?? null, inboxError: base?.inboxError ?? null, ...tab });
+    const { gates, ...rest } = tab;
+    out.set(k, { status: base?.status ?? null, inbox: base?.inbox ?? null, inboxError: base?.inboxError ?? null, ...rest, feeds: { ...base?.feeds, ...gates } });
     return out;
-  }, [shell, repo, tab.runs, tab.queued, tab.runtime, tab.runtimeError]); // eslint-disable-line react-hooks/exhaustive-deps -- tab is a new object each render; its fields are listed
+  }, [shell, repo, tab.runs, tab.queued, tab.runtime, tab.runtimeError, tab.gates.runs, tab.gates.runtime]); // eslint-disable-line react-hooks/exhaustive-deps -- tab is a new object each render; its fields are listed
   return <RepoEnginesContext.Provider value={merged}>{children}</RepoEnginesContext.Provider>;
 }

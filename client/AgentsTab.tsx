@@ -13,6 +13,7 @@ import { sameName } from "../shared/helpers.mjs";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useAct } from "./act";
 import { useBoardSubscription } from "./board-subscription";
+import { feedGate } from "./feed-gate";
 import { useMe, useRepoEngineSnapshot } from "./Apm";
 import { AgentsLite } from "./AgentsLite";
 import { AgentsLine, type RangeChoice, type ReplayProps } from "./AgentsLine";
@@ -206,8 +207,11 @@ function FullFlow({ repo, openAgent, full, onFull, modeSwitch }: { repo: string;
     void line.refetch(); void events.refetch();
     if (at !== null) { dispatch({ type: "retry" }); sched.current?.want(at); }
   };
+  // The push feed has no data of its own: it fails when it errored, closed or never opened within STALL_MS.
+  const pushGate = feedGate(feed, false);
+  const push = pushGate.state === "failed" ? { error: pushGate.error, retry: feed.retry } : null;
   return (
-    <AgentsLine data={shown} loading={!shown && (replaying ? !failed : line.isLoading)} error={failed ? message(failed) : null} onRetry={retry} fresh={fresh} replay={replay} openAgent={openAgent} full={full} onFull={onFull} modeSwitch={modeSwitch}
+    <AgentsLine data={shown} loading={!shown && (replaying ? !failed : line.isLoading)} error={failed ? message(failed) : null} onRetry={retry} push={push} fresh={fresh} replay={replay} openAgent={openAgent} full={full} onFull={onFull} modeSwitch={modeSwitch}
       brief={{ repo, runs: snap.runs, runtime: snap.runtime, me, a, toast }} />
   );
 }

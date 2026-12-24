@@ -8,15 +8,18 @@ const FOLLOW_UP_HOURS = 48;
 const FOLLOW_UP_MS = FOLLOW_UP_HOURS * 36e5;
 
 // The advisory preflight the preflight arm adds to an implementer prompt. Lives here so the version hash covers it.
-// `skills` (config `skillPreflight`) adds the skill pre-check; off, the lines and their hash stay as they were.
+// `skills` (config `skillPreflight`) adds the skill pre-check. `selfReview` adds the Self-review checks: the
+// ponytail-review run and the remerge-diff result of a merge in the range (workflow/spec/merge.md section 2).
 export const PREFLIGHT_LINES = (reviewerFindings, { skills = false, selfReview = true } = {}) => [
   "",
   "Before reporting `awaiting-approval`, run this advisory preflight on the PR you are handing over:",
   "- Run `apm-flow artifacts <pr>` and `apm-flow corrections <pr>` separately. Fix reported omissions in this turn.",
   ...(reviewerFindings ? ["- Use the reviewer findings already read to check that each one has a row in the PR's Reviewer findings table. The corrections command can pass when the table is absent or empty."] : []),
-  selfReview
-    ? "- Match the PR's full head SHA to your handover report. Check the latest Self-review entry covers the range from the previous handover, or the whole PR on the first handover, and quotes the actual Must fix, Should fix and Nit verdict."
-    : "- Match the PR's full head SHA to your handover report.",
+  ...(selfReview ? [
+    "- Match the PR's full head SHA to your handover report. Check the latest Self-review entry covers the range from the previous handover, or the whole PR on the first handover, and quotes the actual Must fix, Should fix and Nit verdict.",
+    "- Confirm that `ponytail-review` ran on the range of the latest Self-review entry, and that the entry names the tool, the range and the head. If it did not run, run it in this turn and record the entry.",
+    "- When the Self-review range holds a merge commit, check that the entry records the `git show --remerge-diff <merge commit>` result for that merge (`workflow/spec/merge.md`, section 2).",
+  ] : ["- Match the PR's full head SHA to your handover report."]),
   "- Check the required local check commands, results and tested commit SHAs in the PR body against the final handover head. Fix missing or stale evidence before handing over.",
   ...(skills ? [selfReview
     ? "- Run `apm-flow skills check <pr>` and state its required, loaded and missing result in the latest Self-review entry. Load a missing skill and redo the affected work in this turn, or give the reason it could not load."
