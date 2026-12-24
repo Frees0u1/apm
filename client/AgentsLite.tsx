@@ -8,6 +8,7 @@ import type { RunFilter, RunRow } from "../shared/contracts";
 import { useAct } from "./act";
 import { useEngineStatus, useMe, useRunsFeed, useRuntimeFeed } from "./Apm";
 import { setLiteRetry } from "./agents-line";
+import { mergeGates } from "./feed-gate";
 import { useUi } from "./kit";
 import { useUserRefresh } from "./refresh";
 import { runTitle } from "./run-ui";
@@ -45,7 +46,7 @@ export function AgentsLite(p: Props) {
             <View style={{ flex: 1 }} />
             <View style={{ width: compact ? 140 : 176 }}>{p.modeSwitch}</View>
           </View>
-          <RunSlotsPanel data={live} status={status.data} me={me} more={more} filter={filter} onFilter={setFilter}
+          <RunSlotsPanel data={live} status={status.data} gate={mergeGates(feed.gate, status.gate)} me={me} more={more} filter={filter} onFilter={setFilter}
             attention={{ ...attention, onRetry: retry }} history={{ rows: historyRows, loading: historyLoading, error: more.error, onRetry: retry }}
             onOpen={setSheet} openAgent={p.openAgent} onSettings={p.onSettings ?? (() => {})} />
         </View>

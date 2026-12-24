@@ -61,6 +61,28 @@ The title names the repository the board shows. With several repositories it is 
 
 **Subscription recovery.** Every board subscription goes through `useBoardSubscription` (`client/board-subscription.ts`). A lint rule refuses a direct `useSubscription` import outside that file. When a subscription closes or fails, the hook subscribes again with exponential backoff from 1 s up to a 30 s cap. The hook keeps the `closed` or `error` status until the new subscription opens or delivers, so error banners do not blink during retries. A real event resets the backoff. The hook drops each heartbeat before the caller's handler and does not reset the backoff on a heartbeat. Once a feed delivers a heartbeat, silence for 2 × `HEARTBEAT_MS` (30 s) starts a new subscription with no error. The hook never counts a feed with no heartbeat yet as dead. The hook also subscribes again at once when a host from `useHosts()` returns online or when the caller calls `retry()`. If no first real event arrives within 15 s (`STALL_MS`), `stalled` becomes `true`. For notification-only feeds such as `apm.line.changed`, opening the subscription clears `stalled` so a quiet live feed does not report a stall.
 
+**Loading.** One rule applies to each view that waits on a subscription (`client/feed-gate.ts` and `client/FeedGate.tsx`). The rule has three states:
+
+- **Loading.** The first event has not arrived. The view shows its skeleton.
+- **Failed.** The feed has no data, and it failed, closed, or stalled (no first event in 15 s). The view shows an inline error and a **Retry** button in place of the skeleton. A stall says `No answer yet`. **Retry** starts a new subscription, and the view shows its skeleton again.
+- **Data.** An event arrived. The view shows the data. An event that arrives after the stall also replaces the error. No **Retry** is necessary.
+
+The views and their feeds:
+
+| View | Feed |
+|---|---|
+| Needs you | `apm.inbox` |
+| Providers | `apm.engine.status` and `apm.runtime` |
+| APM Engine panel | `apm.engine.status` |
+| Runtime | `apm.runtime` |
+| Runs (Agents › Lite) | `apm.runs` and `apm.engine.status` |
+| Tasks | `apm.runs` and `apm.runtime` |
+| Agents line | `apm.line.changed` |
+| Sidebar | `apm.sidebar` |
+| Requests list | `apm.requests` |
+
+Tasks shows one error row with **Retry** above the columns, and the board stays usable. The Agents line shows `Live updates stopped` with **Retry** and keeps the line on screen. The rich sidebar shows **Unavailable** and a **Retry** row.
+
 The toolbar shows the **Outbox** for that repository. It has no status for live updates, quota or the engine; the engine state is in the APM panel, and what waits on you is in the For you badge. Press **Outbox** (an icon on a phone) to open a sheet with the messages the supervisor sent you with `apm-flow supervisor say`, newest first. Each message shows its age, who sent it and its **Now**, **Stuck** and **Needs you** parts in full. The engine keeps the newest 50. With no message the sheet says `No messages from the supervisor`. The outbox has no unread count, and a message opens nothing.
 
 In **Requests**, a failed request has **Clear**, **Edit** and **Retry**. **Clear** removes that one failed request from the list for good. It files nothing on GitHub and changes no issue. On a phone the Requests button shows `1 failed` in words when a request failed.

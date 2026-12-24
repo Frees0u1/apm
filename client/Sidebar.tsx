@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 import { Text, View } from "react-native";
 import { sidebarSummary, type SidebarSummary } from "../shared/contracts";
 import { apmSidebarIcon } from "./brand-svg";
+import { feedGate } from "./feed-gate";
 import { HAIRLINE, Press, TABULAR, UiContext, type Ui } from "./kit";
 import { useReduceMotion } from "./motion";
 import { localDayStart, sidebarView, type SidebarTile } from "./sidebarView";
@@ -33,8 +34,9 @@ export function RichSidebar(props: PluginSidebarItemProps) {
   const { theme, layout, openScreen } = props;
   const dayStart = localDayStart(useNow(60_000));
   const [summary, setSummary] = useState<SidebarSummary | null>(null);
-  const { status } = useBoardSubscription(sidebarSummary as never, { dayStart }, (e) => setSummary(e as SidebarSummary));
-  const view = sidebarView(summary, status === "error" || status === "closed");
+  const feed = useBoardSubscription(sidebarSummary as never, { dayStart }, (e) => setSummary(e as SidebarSummary));
+  // A failed or closed feed drops the old numbers; a stall before the first summary counts as failed too (client/feed-gate.ts).
+  const view = sidebarView(summary, feed.status === "error" || feed.status === "closed" || feedGate(feed, summary !== null).state === "failed");
   const reduceMotion = useReduceMotion();
   const ui = useMemo<Ui>(
     () => ({ c: theme.colors, base: theme.colors, compact: layout.compact, touch: layout.compact || layout.platform !== "web", reduceMotion, multi: false }),
@@ -62,6 +64,12 @@ export function RichSidebar(props: PluginSidebarItemProps) {
             </View>
           ))}
         </Press>
+        {view.failed ? (
+          <Press accessibilityRole="button" accessibilityLabel="Retry the sidebar summary" onPress={feed.retry} style={{ ...line, minHeight: ui.touch ? 44 : 28, gap: space[1] + optical }}>
+            <Icon name="RefreshCw" size={12} color={muted} />
+            <Text numberOfLines={1} style={{ ...type.meta, color: c.foreground, textDecorationLine: "underline" }}>Retry</Text>
+          </Press>
+        ) : null}
         <View style={{ flexDirection: "row" }}>
           {view.tiles.map((t) => {
             const { shape, state: kind, view: target } = TILES[t.id];

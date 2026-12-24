@@ -4,15 +4,17 @@ import type { SidebarSummary } from "../shared/contracts";
 export type SidebarStatus = { part: "Engine" | "Supervisor"; text: string; tone: "on" | "off" | "error" | "unknown" };
 // live: the count is above zero. Only a live tile gets its color; a zero is muted.
 export type SidebarTile = { id: "decisions" | "approve" | "running"; label: string; value: string; live: boolean };
-export type SidebarView = { status: SidebarStatus[]; tiles: SidebarTile[]; today: { id: "opened" | "merged"; label: string; value: string; live: boolean }[] };
+// failed: the feed failed, closed or stalled; the sidebar shows Unavailable and a Retry.
+export type SidebarView = { failed: boolean; status: SidebarStatus[]; tiles: SidebarTile[]; today: { id: "opened" | "merged"; label: string; value: string; live: boolean }[] };
 
 // What the rich sidebar shows (docs/design.md 2.7), totalled over every board repository. Before the first summary every
-// value is "…"; when the subscription failed or closed, the engine says so and no old number stays.
+// value is "…"; when the subscription failed, closed or stalled before its first summary, the engine says so and no old number stays.
 export function sidebarView(s: SidebarSummary | null, failed = false): SidebarView {
   const known = failed ? null : s;
   const value = (n: number | undefined) => (n === undefined ? (failed ? "–" : "…") : String(n));
   const tile = (id: SidebarTile["id"], label: string, n: number | undefined): SidebarTile => ({ id, label, value: value(n), live: !!n });
   return {
+    failed,
     status: known ? [engineOf(known), supervisorOf(known)]
       : [{ part: "Engine", text: failed ? "Unavailable" : value(undefined), tone: failed ? "error" : "unknown" }],
     tiles: [tile("decisions", "Decide", known?.decisions), tile("approve", "Approve", known?.toApprove), tile("running", "Running", known?.running)],

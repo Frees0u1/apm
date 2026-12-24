@@ -69,6 +69,9 @@ export const GROUPS = [
   { view: "Title link", file: "Board.tsx", component: "TitleLink", controls: [["Open", "{label}"]] },
 
   // ── Board columns ────────────────────────────────────────────
+  // The one error-with-Retry of every view that waits on a subscription (docs/board.md, Loading): Needs you, Providers,
+  // Engine, Runtime, Runs, Tasks, the Agents line and Requests show it in place of their skeleton.
+  { view: "Feed loading", file: "FeedGate.tsx", component: "FeedRetry", controls: [["Retry", "Retry "]] },
   { view: "Columns", file: "Board.tsx", component: "Board", controls: [["Column", "{col.name && col.name !== col.title ? col.name : undefined}"], ["Open repository", "Open "]] },
   { view: "Column tabs", file: "Board.tsx", component: "Pills", controls: [["Column tab", "(no label)"]] },
 
@@ -258,7 +261,7 @@ export const GROUPS = [
   },
 
   // ── Sidebar ──────────────────────────────────────────────────
-  { view: "Rich sidebar", file: "Sidebar.tsx", component: "RichSidebar", controls: [["Engine and supervisor", "{state}"], ["Count", "{`${t.label} ${t.value}`}"], ["Today", "{today}"], ["New request", "New request"]] },
+  { view: "Rich sidebar", file: "Sidebar.tsx", component: "RichSidebar", controls: [["Engine and supervisor", "{state}"], ["Retry", "Retry the sidebar summary"], ["Count", "{`${t.label} ${t.value}`}"], ["Today", "{today}"], ["New request", "New request"]] },
 
   // ── Settings ─────────────────────────────────────────────────
   {
