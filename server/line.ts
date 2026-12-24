@@ -2,10 +2,10 @@
 // projections at the end of each tick (workflow/lib/engine/state/activity.mjs): the full one (`line/activity.json`) and
 // the hot one (`line/hot.json`, the rows of the last day and of the open issues). The live line (`lineAt` within the last
 // day) and the push identity come from the hot file. The brief, the events and a replay frame from before the last day
-// come from the full file, which is parsed only when one of them is read. This reader parses each file once per file identity and folds it with the same pure fold the CLI uses
-// (shared/line-history.mjs), so a refresh starts no CLI process. It falls back to one `apm-flow engine line` call per read
-// when the file is missing, invalid or newer, when the state directory is of a newer layout than this build reads, or
-// when the fold throws on the file.
+// come from the full file, which is parsed only when one of them is read. This reader parses each file once per file
+// identity and folds it with the same pure fold the CLI uses (shared/line-history.mjs), so a refresh starts no CLI process.
+// It falls back to one `apm-flow engine line` call per read when the file is missing, invalid or newer, when the state
+// directory is of a newer layout than this build reads, or when the fold throws on the file.
 // It serves the projection as of the last tick: it does not check the source files, because that check would fold the whole
 // source on the plugin's event loop after each write. Dependencies are injected so test/board-line-reader.test.ts uses fakes.
 import { createHash } from "node:crypto";
