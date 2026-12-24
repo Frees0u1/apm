@@ -218,10 +218,18 @@ function confineAdopted(ctx, r, adopt) {
   if (confined) engineState(engine).events.append({ kind: "run.confine", run: r.run, file: confined.file, problems: confined.problems, ...(confined.replaced ? { replaced: confined.replaced } : {}) }, now);
 }
 
-// What an ended run's backend said about its last turn (a failure the previous turn already reported is not captured).
+// Whether the backend's failure is not the last turn's own: the previous turn already reported it, or, on an agent not in
+// error, it has no turn id and its text is the error a resumed run had before its resume (recovery.mjs resumedDelivery).
+// A turn that failed again leaves the agent in error.
+function staleFailure(agent, delivery) {
+  const failure = agent?.lastFailure;
+  if (failure?.turnId) return Boolean(delivery?.previousTurn) && failure.turnId === delivery.previousTurn;
+  return agent?.status !== "error" && Boolean(delivery?.staleError) && (failure?.error ?? agent?.lastError) === delivery.staleError;
+}
+
+// What an ended run's backend said about its last turn (a stale failure is not captured).
 function endedDelivery(agent, r, now) {
-  const staleFailure = agent?.lastFailure?.turnId && r.delivery?.previousTurn && agent.lastFailure.turnId === r.delivery.previousTurn;
-  const captureFailure = !staleFailure && (agent?.status === "error" || Boolean(agent?.lastFailure));
+  const captureFailure = !staleFailure(agent, r.delivery) && (agent?.status === "error" || Boolean(agent?.lastFailure));
   return {
     ...(r.delivery ?? {}), idleObservedAt: new Date(now).toISOString(),
     backendError: captureFailure ? agent?.lastError ?? null : null,
