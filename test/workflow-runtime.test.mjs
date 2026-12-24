@@ -73,6 +73,7 @@ test("skills: install binds the agent, stamps the version, translates agents per
     assert.equal(skills.stampOf(work), skills.VERSION);
     assert.equal(skills.contractOf(work), skills.CONTRACT);
     assert.match(work, /means `\[claude\]`/);
+    for (const ref of ["design", "ci-and-sync", "blocked"]) assert.ok(fs.existsSync(path.join(root, `.claude/skills/apm-work-issue/references/${ref}.md`)), `claude gets references/${ref}.md`);
     assert.ok(fs.existsSync(path.join(root, ".claude/agents/apm-verifier.md")));
     assert.equal(claude.length, skills.sourceSkills().length + 1);
 
@@ -83,6 +84,7 @@ test("skills: install binds the agent, stamps the version, translates agents per
     assert.equal(skills.stampOf(toml), skills.VERSION);
     assert.equal(skills.contractOf(toml), skills.CONTRACT);
     assert.ok(fs.existsSync(path.join(root, ".agents/skills/apm-supervisor/SKILL.md")));
+    for (const ref of ["design", "ci-and-sync", "blocked"]) assert.ok(fs.existsSync(path.join(root, `.agents/skills/apm-work-issue/references/${ref}.md`)), `a .agents provider gets references/${ref}.md`);
 
     // CodeBuddy Code keeps the Markdown agent but drops the Claude model alias from its frontmatter.
     skills.install(config, "codebuddy", "project", root);
