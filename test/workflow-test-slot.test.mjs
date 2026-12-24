@@ -239,6 +239,19 @@ test("runTest: a command that dies of SIGPIPE, which Node ignores, makes the run
   assert.deepEqual(slots(t.slotDir), []);
 });
 
+test("runTest: SIGTERM reaches a command that a shell runs: the test process dies before the slot is free", async () => {
+  const t = setup();
+  // The `;` keeps the shell from replacing itself with the last command, so the node process is its child.
+  const r1 = run(t, [], { testSlots: 1, command: `${quote(process.execPath)} ${quote(t.child)} ${quote(t.log)} long 60000; exit 0` });
+  await until(() => events(t.log).length === 1 && slots(t.slotDir).length === 1);
+  const childPid = events(t.log)[0].pid;
+  r1.p.kill("SIGTERM");
+  const r = await r1.done;
+  assert.equal(r.signal, "SIGTERM", r.stderr);
+  await until(() => !isAlive(childPid), 3000);
+  assert.deepEqual(slots(t.slotDir), []);
+});
+
 test("runTest: a command that cannot start exits 127 and frees the slot", async () => {
   const t = setup();
   const r = await run(t, [], { testSlots: 1, command: "no-such-program-for-apm-test" }).done;
@@ -348,7 +361,7 @@ const MARK = 'import fs from "node:fs";\nfs.writeFileSync(process.argv[2] + ".ra
 
 // A primary checkout whose origin/main (recorded as the engine's base) has `commands.test: baseCmd`, and a linked
 // worktree whose branch sets `treeCmd`. The profile gives `testSlots`.
-function repo({ baseCmd, treeCmd = baseCmd, profile = "report: {language: en}\n" }) {
+function repo({ baseCmd, treeCmd = baseCmd, profile = "report: {language: en}\n", record = true, sha = null }) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "apm-test-cmd-")));
   git(root, "init", "-q", "-b", "main");
   put(root, EXAMPLE_PATH, withTest(baseCmd));
@@ -357,7 +370,7 @@ function repo({ baseCmd, treeCmd = baseCmd, profile = "report: {language: en}\n"
   git(root, "commit", "-qm", "base");
   git(root, "remote", "add", "origin", `https://github.com/acme/${path.basename(root)}.git`);
   git(root, "update-ref", "refs/remotes/origin/main", git(root, "rev-parse", "HEAD"));
-  writeRepoBase(stateDirOf(`acme/${path.basename(root)}`), { branch: "main", sha: git(root, "rev-parse", "HEAD") });
+  if (record) writeRepoBase(stateDirOf(`acme/${path.basename(root)}`), { branch: "main", sha: sha ?? git(root, "rev-parse", "HEAD") });
   useLocalProfile(root, { text: profile });
   const tree = path.join(root, ".worktrees", "issue-1");
   git(root, "worktree", "add", "-q", "-b", "agent/issue-1", tree);
@@ -411,6 +424,16 @@ test("apm-flow test: an empty commands.test on the default branch prints the ski
   assert.equal(fs.existsSync(r.slotDir), false, "no slot folder");
   assert.equal(fs.existsSync(path.join(tree, "branch.ran")), false);
 });
+
+for (const [name, opts] of [["no base commit is recorded", { record: false }], ["the recorded commit cannot be read", { sha: "0".repeat(40) }]])
+  test(`apm-flow test: in a linked worktree it refuses to run the branch's own command when ${name}`, async () => {
+    const { tree } = repo({ baseCmd: "node mark.mjs base", treeCmd: "node mark.mjs branch", ...opts });
+    const r = await cliTest(tree);
+    assert.notEqual(r.code, 0, r.stderr);
+    assert.match(r.stderr, /no readable default-branch config is recorded/);
+    assert.equal(fs.existsSync(path.join(tree, "branch.ran")), false);
+    assert.equal(fs.existsSync(path.join(tree, "base.ran")), false);
+  });
 
 test("apm-flow test: takes arguments from no one", async () => {
   const { tree } = repo({ baseCmd: "node mark.mjs base" });

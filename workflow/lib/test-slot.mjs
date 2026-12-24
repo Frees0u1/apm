@@ -165,6 +165,16 @@ function die(signal) {
   setTimeout(() => process.exit(128 + (os.constants.signals[signal] ?? 0)), 1000);
 }
 
+// Sends the signal to the process group of the command (it leads one: see the spawn), else to the command alone.
+function killGroup(child, signal) {
+  try {
+    process.kill(-child.pid, signal);
+  } catch (e) {
+    ignore("the group is gone or was never made: signal the command alone", e);
+    child.kill(signal);
+  }
+}
+
 // A plain command (one simple command of plain words: no variable, glob, quote trick, redirect or operator) runs as argv
 // through the kit parser; any other command runs through `/bin/sh -c`.
 const PLAIN_WORD = /^[\w@%+=:,./-]+$/;
@@ -196,7 +206,7 @@ export async function runTest({ command, cwd, testSlots = null, env = process.en
   const onSignal = (s) => {
     if (child && child.exitCode === null && child.signalCode === null) {
       pending ??= s;
-      child.kill(s);
+      killGroup(child, s);
       return;
     }
     release();
@@ -217,7 +227,9 @@ export async function runTest({ command, cwd, testSlots = null, env = process.en
   }
 
   return new Promise((resolve) => {
-    child = spawn(argv[0], argv.slice(1), { cwd, stdio: "inherit", env });
+    // detached: the command leads its own process group, so a signal reaches the whole test tree (a shell does not pass a
+    // signal on to its children) before the slot is freed.
+    child = spawn(argv[0], argv.slice(1), { cwd, stdio: "inherit", env, detached: true });
     if (held && child.pid)
       try {
         recordChild(dir, process.pid, child.pid);

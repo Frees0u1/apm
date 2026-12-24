@@ -73,9 +73,14 @@ export async function doctor(cli) {
 export async function test(cli) {
   const { kit, fail, positional } = cli;
   if (positional(1).length) fail("test (no arguments: it runs commands.test)");
-  const [{ loadConfig, repoRoot }, { runTest }] = await Promise.all([kit(), lib("test-slot")]);
+  const [{ loadConfig, repoRoot, primaryRoot }, { runTest }] = await Promise.all([kit(), lib("test-slot")]);
   const root = repoRoot();
   const config = loadConfig(root, { fromBase: true });
+  for (const w of config.v2.warnings) process.stderr.write(`warning: ${w}\n`);
+  // In a linked worktree the config file of the working tree is the PR's own copy. It is the source only when no base
+  // commit is recorded or the recorded one cannot be read: the command then could be one the branch chose.
+  const example = config.files.example;
+  if (primaryRoot(root) !== root && example && path.isAbsolute(example)) fail(`apm-flow test: no readable default-branch config is recorded for this repository, so it will not run ${path.relative(root, example)} of this branch. Wait for the engine to record the default branch, or ask a maintainer to run the tests.`);
   const code = await runTest({ command: config.commands.test, cwd: root, testSlots: config.engine?.hostLoad?.testSlots ?? null });
   return process.exit(code);
 }
