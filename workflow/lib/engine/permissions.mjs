@@ -10,7 +10,7 @@ import { firstLine } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { decide, isNativeQuestion, normalize, patternFor, reportQuestion } from "../broker.mjs";
 import { normalizeDenialShape, sanitizeDenialText } from "../denial-shape.mjs";
-import { parseCommand, simples } from "../parse-cmd.mjs";
+import { expandsInWords, parseCommand, simples } from "../parse-cmd.mjs";
 import { draftFacts, draftNoEdit, kitRepo, readPackage, writeIntakeDraft } from "../request.mjs";
 import { repoSlug } from "../state.mjs";
 import { spawnSync } from "node:child_process";
@@ -184,10 +184,10 @@ const NO_CWD_REASON = "the run has no working directory, so its draft cannot be 
 function intakeLine(command) {
   const units = simples(parseCommand(command));
   const at = units.findIndex((s) => s.words.includes("request") && s.words.includes("file"));
-  if (at < 0) return { words: command.split(/\s+/), moved: false };
-  return { words: units[at].words, moved: units.slice(0, at).some((s) => ["cd", "pushd", "popd"].includes(s.words[0])) };
+  // A line that does not parse has no `expansion`: the draft check then falls back to any `$` or backtick in a word.
+  if (at < 0) return { words: command.split(/\s+/), moved: false, expansion: undefined };
+  return { words: units[at].words, moved: units.slice(0, at).some((s) => ["cd", "pushd", "popd"].includes(s.words[0])), expansion: expandsInWords(units[at]) };
 }
-const intakeWords = (command) => intakeLine(command).words;
 
 function intakeDraft(q, provider, where = {}) {
   return intakeFacts(normalize(q, provider).command ?? "", where);
@@ -195,7 +195,7 @@ function intakeDraft(q, provider, where = {}) {
 
 // `cwd`: the run's own working directory; `root`: the repository, a fallback to read from only, never to write in.
 function intakeFacts(command, { cwd = null, root = null }) {
-  const { words, moved } = intakeLine(command);
+  const { words, moved, expansion } = intakeLine(command);
   let kitRepoName = null;
   try {
     kitRepoName = kitRepo(readPackage(PACKAGE_ROOT));
@@ -210,7 +210,7 @@ function intakeFacts(command, { cwd = null, root = null }) {
     return { repo: words.includes("--upstream") ? kitRepoName : repo, error, file, noEdit: error };
   }
   const read = cwd ?? root;
-  return { ...draftFacts(words, { cwd: read, repo, kitRepoName }), file, noEdit: cwd ? draftNoEdit(words, { cwd }) : NO_CWD_REASON };
+  return { ...draftFacts(words, { cwd: read, repo, kitRepoName, expansion }), file, noEdit: cwd ? draftNoEdit(words, { cwd, expansion }) : NO_CWD_REASON };
 }
 
 // How two draft facts are compared: the fields the card shows, in a fixed order.
@@ -236,7 +236,8 @@ function applyIntakeAnswer(ask, answer, draft, shown, where, refresh) {
   if (draft != null) {
     // Without the run's own working directory the draft would be read from the repository checkout: never write there.
     if (fresh.noEdit) throw Object.assign(new Error(fresh.noEdit), { code: "NO_EDIT" });
-    writeIntakeDraft(intakeWords(command), { cwd: where.cwd }, draft);
+    const line = intakeLine(command);
+    writeIntakeDraft(line.words, { cwd: where.cwd, expansion: line.expansion }, draft);
     // The card shows the file as it is now, so a retry after a failed delivery is not taken for a change by the agent.
     refresh(intakeFacts(command, where));
   }

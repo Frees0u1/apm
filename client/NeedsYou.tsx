@@ -16,6 +16,7 @@ import type { ForYouShown } from "./RepoEngines";
 import { Group, Meta, Row, Title } from "./panel-kit";
 import { Btn, Chip, INPUT_FONT_COMPACT, InlineError, MONO, Press, Skeleton, useUi } from "./kit";
 import { confirmKey, isArmed } from "./confirmKey";
+import { intakeButtonState } from "./intakeButtons";
 import { displayOptionLabel, groupDecisionOptions, recAttribution, type Rec } from "./recommendation";
 import { optical, radius, space, type } from "./tokens";
 import { useConfirm } from "./useConfirm";
@@ -240,11 +241,12 @@ function IntakeButtons({ p, q, d, st, stale }: { p: CardEnv; q: Ask; d: NonNulla
       </>
     );
   }
+  const can = intakeButtonState(d, !!busy);
   return (
     <>
-      <Btn kind="accent" label="File" a11y={`File ${who}'s issue as it is`} disabled={!!busy || !!d.error} onPress={() => void p.send(repo, key, () => p.respond({ repo, run: q.run, request: q.request, answer: "once", shown: d }), "Filed")} />
-      <Btn kind="secondary" label="Edit" a11y={`Edit ${who}'s issue before filing`} disabled={!!busy || !!d.error || !!d.noEdit} onPress={() => open("edit")} />
-      <Btn kind="danger" label="Decline" a11y={`Decline ${who}'s issue`} disabled={!!busy} onPress={() => open("decline")} />
+      <Btn kind="accent" label="File" a11y={`File ${who}'s issue as it is`} disabled={!can.file} onPress={() => void p.send(repo, key, () => p.respond({ repo, run: q.run, request: q.request, answer: "once", shown: d }), "Filed")} />
+      <Btn kind="secondary" label="Edit" a11y={`Edit ${who}'s issue before filing`} disabled={!can.edit} onPress={() => open("edit")} />
+      <Btn kind="danger" label="Decline" a11y={`Decline ${who}'s issue`} disabled={!can.decline} onPress={() => open("decline")} />
     </>
   );
 }
@@ -275,7 +277,12 @@ function IntakeCard({ p, q, d }: { p: CardEnv; q: Ask; d: NonNullable<Ask["draft
       meta={p.tagged(waitingMeta(q, p.now).filter(Boolean).join(" · "))}>
       <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
         {q.supervisor ? <Meta text={`Supervisor: ${q.supervisor.note}`} /> : null}
-        {d.error ? <InlineError text={`The draft could not be read: ${d.error}`} /> : (
+        {d.error ? (
+          <View style={{ gap: space[1] }}>
+            <InlineError text={`The draft could not be read: ${d.error}`} />
+            {q.subject ? <Text selectable style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground, backgroundColor: c.surface2, borderRadius: radius.control - optical, paddingHorizontal: space[1] }}>{q.subject}</Text> : null}
+          </View>
+        ) : (
           <View style={{ gap: space[1] }}>
             {field("Repository", d.repo)}
             {field("Title", d.title)}

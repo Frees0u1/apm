@@ -442,9 +442,11 @@ function fileOptions(words) {
 }
 
 // The real path of the draft file a `request file` line names, inside `cwd` (the run's working directory) and no
-// larger than MAX_DRAFT_FILE. Throws with the reason. The engine does not run the shell, so a word with an expansion is refused.
-function resolveDraftFile(opts, cwd) {
-  if (opts.some((w) => /[$`]/.test(w))) throw new Error("the command uses a shell expansion, so the draft is what the shell makes of it when the command runs");
+// larger than MAX_DRAFT_FILE. Throws with the reason. The engine does not run the shell, so a line with an expansion is
+// refused. `expansion` is the parse's answer (see expandsInWords): text in single quotes is not an expansion. Without it
+// (a line that did not parse) any `$` or backtick in a word counts.
+function resolveDraftFile(opts, cwd, expansion) {
+  if (expansion ?? opts.some((w) => /[$`]/.test(w))) throw new Error("the command uses a shell expansion, so the draft is what the shell makes of it when the command runs");
   const i = opts.indexOf("--file");
   const file = i >= 0 && i + 1 < opts.length ? opts[i + 1] : undefined;
   if (file === undefined) return null;
@@ -472,12 +474,12 @@ function commandNoEdit(opts) {
   return null;
 }
 
-export function draftNoEdit(words, { cwd }) {
+export function draftNoEdit(words, { cwd, expansion }) {
   const opts = fileOptions(words);
   const reason = commandNoEdit(opts);
   if (reason) return reason;
   try {
-    readDraftObject(resolveDraftFile(opts, cwd));
+    readDraftObject(resolveDraftFile(opts, cwd, expansion));
     return null;
   } catch (e) {
     return String(e?.message || e);
@@ -487,7 +489,7 @@ export function draftNoEdit(words, { cwd }) {
 // Write the maintainer's edit into the draft file of a `request file` line: title, type, labels and body replace those
 // keys, every other key stays. The path is resolved and checked again here, at write time. Nothing else is written.
 // Throws with `code: "NO_EDIT"` (the line is not editable or the file moved out) or `code: "INVALID_DRAFT"`.
-export function writeIntakeDraft(words, { cwd }, edit) {
+export function writeIntakeDraft(words, { cwd, expansion }, edit) {
   const fail = (code, message) => Object.assign(new Error(message), { code });
   if (!edit || typeof edit !== "object" || Array.isArray(edit)) throw fail("INVALID_DRAFT", "the edited draft must be a JSON object");
   const unknown = Object.keys(edit).filter((k) => !["title", "type", "labels", "body"].includes(k));
@@ -503,7 +505,7 @@ export function writeIntakeDraft(words, { cwd }, edit) {
   // swapped for a symlink after the check (the file, or a directory above it) opens another inode and is refused.
   let abs, checked;
   try {
-    abs = resolveDraftFile(opts, cwd);
+    abs = resolveDraftFile(opts, cwd, expansion);
     checked = fs.statSync(abs);
   } catch (e) {
     throw fail("NO_EDIT", String(e?.message || e));
@@ -537,15 +539,15 @@ export function writeIntakeDraft(words, { cwd }, edit) {
 // What the maintainer's card shows for a held `apm-flow request file` line: { repo, title, type, labels, body } of the
 // draft, or { error } when it cannot be read. `words` are the words of the command; the draft file is read from `cwd`
 // (the run's working directory), never outside it, and only as JSON of a bounded size. Never throws: a card with an
-// error still lets the maintainer decline. `repo` is the repository the command files into: this one, or the kit's
+// error still lets the maintainer file (the raw command is shown) or decline. `repo` is the repository the command files into: this one, or the kit's
 // repository with --upstream (`kitRepoName`).
-export function draftFacts(words, { cwd, repo = null, kitRepoName = null }) {
+export function draftFacts(words, { cwd, repo = null, kitRepoName = null, expansion }) {
   const opts = fileOptions(words);
   const values = (name) => opts.flatMap((w, i) => (w === name && i + 1 < opts.length ? [opts[i + 1]] : []));
   const first = (name) => values(name)[0];
   const target = opts.includes("--upstream") ? kitRepoName : repo;
   try {
-    const abs = resolveDraftFile(opts, cwd);
+    const abs = resolveDraftFile(opts, cwd, expansion);
     const base = abs ? readDraftObject(abs) : {};
     const d = mergeDraft(base, { title: first("--title"), body: first("--body"), type: first("--type"), state: first("--state"), labels: values("--label") });
     return { repo: target, title: d.title ?? null, type: d.type ?? null, labels: Array.isArray(d.labels) ? d.labels : [], body: d.body ?? null };
