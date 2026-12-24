@@ -192,5 +192,5 @@ export function agyKitSpec(config = {}) {
 // implement policy instead of a hand-written file.
 export function exampleProfile(provider, config = {}) {
   return providerFor(provider).localProfile.example(() =>
-    compile(config, "implementer", provider, { test: config.commands?.test || "npm test", setup: config.commands?.setup || "" }).settings);
+    compile(config, "implementer", provider, { test: config.commands?.test || "", setup: config.commands?.setup || "" }).settings);
 }

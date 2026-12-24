@@ -861,9 +861,6 @@
     "complexity": {
       "count": 3
     },
-    "max-depth": {
-      "count": 2
-    },
     "max-params": {
       "count": 2
     },

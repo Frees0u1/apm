@@ -135,7 +135,8 @@
       "properties": {
         "test": {
           "type": "string",
-          "default": "npm test"
+          "default": "",
+          "description": "the full test command (for example npm test or go test ./...). The kit has no default: the repository sets it. When it is empty, the implementer skips the full-test step before a handover with a warning, and apm-flow doctor warns"
         },
         "setup": {
           "type": "string",

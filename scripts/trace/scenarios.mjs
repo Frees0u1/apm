@@ -93,7 +93,8 @@ export async function runScenarios(root, { tmpBase = os.tmpdir() } = {}) {
   if (typeof store.setIdSource !== "function") throw new Error("this code has no id source (setIdSource): it cannot produce a trace");
   const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
   const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
-  const config = { ...base, dispatch: { ...base.dispatch, provider: "claude", providers: [], roles: {}, capacity: { implementer: 1 } } };
+  // The template sets no test command; the scenarios name one, so the confine policy keeps its test rule.
+  const config = { ...base, commands: { ...base.commands, test: "npm test" }, dispatch: { ...base.dispatch, provider: "claude", providers: [], roles: {}, capacity: { implementer: 1 } } };
   const planItem = { body: `<!-- apm:report -->\n<!-- apm:plan -->\nPlan.\n\nAcceptance criteria\n- [ ] AC-1 it works\n\n${planBlock(plan)}\n`, at: "2026-01-01T00:00:00Z", login: "alice", bot: false };
   const lines = [];
 
