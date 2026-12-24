@@ -43,10 +43,12 @@ Agents run in verified non-bypass modes (`BYPASS_MODES` are refused; read-only r
   Edit is off when the engine cannot write your change into one file. The card then shows the reason. These cases turn Edit off:
   - The command has no `--file`, or it has `--file -`.
   - The command has `--title`, `--body`, `--type` or `--label`. These options override the file, so an edit of the file would not reach the issue.
-  - The command has a shell expansion.
+  - The command has a shell expansion. Text in single quotes is not an expansion: a backtick or `$` in `--body '…'` is plain text. A `$` or backtick outside quotes or inside double quotes is an expansion. So is a `$(…)`, `$((…))`, `$'…'` or a mixed word such as `'a'"$x"`. The engine decides this from the parse of the line. A line that has two commands that name `request file` also gives the error, because the engine cannot tell which one files. A line that does not parse counts any `$` or backtick in a word as an expansion.
   - The command has `cd`, `pushd` or `popd` before `apm-flow request file`. Its `--file` then names a file in another directory. The card shows an error for the draft.
   - The draft file is missing, is not a JSON object, is larger than 256 KiB, or is outside the working directory of the run.
   - The run has no working directory. The card still shows the draft, read from the repository, and says why Edit is off.
+
+  When the engine cannot read the draft, the card shows the error and the raw command. File stays on, because the shell may still file the command. Edit stays off. Check the command before you answer File.
 
   The engine checks the draft file again when you answer File or Edit. The board sends the draft that you saw with your answer. If the file holds something else, the engine refuses with `DRAFT_CHANGED`. It sends nothing to the agent and refreshes the draft on the card. Check the new draft and answer again. An answer that comes from a client with no draft (for example the CLI) is checked against the draft of the ask record.
 

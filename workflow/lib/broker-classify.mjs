@@ -9,7 +9,7 @@ import { SPAWN_IN_CODE } from "./broker-local.mjs";
 import { npmRunScript } from "./broker-npm.mjs";
 import { READ_UNSAFE, SORT_WRITE, cdTarget, dataEnv, expands, findStarts, inScratch, inTree, pathWords, readTarget, readable, sedPrint } from "./broker-paths.mjs";
 import { lookup } from "./manifest.mjs";
-import { fileReads, fileWrites, parseCommand, simples, stripGitGlobals } from "./parse-cmd.mjs";
+import { fileReads, fileWrites, literalWords, parseCommand, simples, stripGitGlobals } from "./parse-cmd.mjs";
 import { NPM_ROOT, NPM_VIEW, PASEO_READ, dryRunQuery, helpQuery, isQuery, providerInfoQuery } from "./read-queries.mjs";
 import { optionCommands, plainTiming, runs, withoutNodeProfiling, withoutWrappers } from "./rules.mjs";
 import { isInside } from "./paths.mjs";
@@ -379,9 +379,6 @@ function settledPart(part, ctx) {
   if (!part.env.length && !part.hasSubstitution && !part.hasBrace && !part.redirects.some((r) => r.target != null && r.target !== "/dev/null") && helpQuery(part.words, ctx.npmScripts?.npmrcSame)) return { cap: "read" };
   return undefined;
 }
-
-// The quote marks of the part's words that a word check may read as literal text.
-const literalWords = (part) => part.single?.map((s, i) => s || !!part.plain?.[i]) ?? null;
 
 // git run on a repository outside the worktree (`-C <dir>`, or after a `cd` out of it) may only read there: a reset,
 // commit or push would change a directory the worktree's rules never covered (a `permissions.readable` entry).
