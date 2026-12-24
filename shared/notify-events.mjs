@@ -17,6 +17,7 @@ export const NOTIFY_EVENTS = Object.freeze([
   event("report.status", "report", "info", false, report("APM status")),
   // The stall push also carries the summary: its title follows whether a decision waits on the maintainer (`needs`).
   event("engine.stalled", "engine", "high", true, (v) => report(v.needs ? "APM needs you" : "APM status")(v)),
+  event("engine.host-overloaded", "engine", "high", true, ({ repo, minutes, reason }) => ({ title: `${repo}: no new work for ${minutes}m, the host is overloaded`, message: `${reason}. Work in progress goes on. Look at what loads the host, or change engine.hostLoad (apm-flow runtime ls shows the pause).` })),
   event("permission.waiting", "permission", "normal", true, (v) => ({ title: `${v.repo}: ${whatOf(v)} is waiting`, message: waiting(v) })),
   event("permission.still-waiting", "permission", "high", true, (v) => ({ title: `${v.repo}: ${whatOf(v)} is still waiting`, message: `${waiting(v)}. It keeps waiting until you answer.` })),
   event("supervisor.escalate", "supervisor", "high", true, ({ repo, what, ref, msg, why }) => ({ title: `${repo}: supervisor could not finish ${what}`, message: `${refText(ref) ?? msg} ${why}; check Paseo.` })),

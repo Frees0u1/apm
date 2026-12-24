@@ -144,7 +144,8 @@ Every key is optional except `maintainers` and `labels`.
 | `engine.transportFault.failures` | `3` | How many different runs must fail to start on a connection error inside the window before the engine records the host fault `paseo-transport` and opens one `host-fault` card, in place of one `stalled` card for each run ([engine.md](engine.md), Host fault `paseo-transport`). An integer of 1 or more. |
 | `engine.transportFault.windowMinutes` | `10` | The window, in minutes, in which those failures count. An integer of 1 or more. |
 | `engine.hostLoad.enabled` | `true` | `false` turns the host load guard off ([engine.md](engine.md), Host load guard). |
-| `engine.hostLoad.maxLoadPerCore` | `1.5` | The 5 minute load average divided by the number of cores above which the engine starts no new work. A number above 0. |
+| `engine.hostLoad.maxCpuPercent` | `85` | The busy share of the CPU, in percent, as a mean over the last minutes, above which the engine starts no new work. |
+| `engine.hostLoad.maxLoadPerCore` | `4` | The 5 minute load average divided by the number of cores above which the engine starts no new work. A coarse second limit: many short processes raise the load average on a CPU that is not full. |
 | `engine.hostLoad.memoryPressure` | `warn` | The macOS kernel memory pressure level at or above which the engine starts no new work: `warn`, `critical`, or `off` to ignore memory pressure. |
 | `engine.hostLoad.holdMinutes` | `10` | How long the engine's host load pause lasts. The engine extends it while the host stays overloaded and removes it when the host recovers. An integer of 1 or more. |
 | `verifier.failsTolerated` | `2` | How many verifier fails in a row on one PR the engine answers with a revise turn. The next fail opens a decision card (Rework, Approve anyway, Hold) and sends no revise turn ([engine.md](engine.md)). An integer of 0 or more. `0` opens the card on the first fail. |
