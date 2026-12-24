@@ -100,7 +100,7 @@ export function VendorMark({ vendor, size, dark }: { vendor: Vendor; size: numbe
 // A card agent's avatar: the robot in its role's shade with the role badge, bobbing in its own phase while it runs.
 // `cut` is the surface the badge is cut out of.
 export function AgentAvatar({ agent, size, cut }: { agent: CardAgent; size: number; cut: string }) {
-  return <ProviderAvatar provider={agent.provider} state={agent.status} size={size} role={agent.role} badge cut={cut} bobKey={agent.id} />;
+  return <ProviderAvatar provider={agent.provider} state={agent.status} size={size} role={agent.role} badge cut={cut} phaseKey={agent.id} />;
 }
 
 // The dashed ring of the `+N` chip when a hidden agent needs you. A robot draws its own ring.
@@ -112,13 +112,14 @@ function AttentionRing({ radius }: { radius: number }) {
 
 // The one avatar of a provider with a state (docs/design.md 2.6): the shared robot, centred in a `size` x `size` box so rows
 // keep the spacing of a square avatar. The robot draws the state (lamp, eyes, ring) and, with `badge`, the role badge cut
-// out of `cut`. With a `bobKey` a running robot bobs in that key's phase; without one it stands still.
-export function ProviderAvatar({ provider, state, size, role, badge = false, cut, bobKey }: {
-  provider: AgentProvider; state: "running" | "attention" | "idle"; size: number; role: CardAgent["role"]; badge?: boolean; cut?: string; bobKey?: string;
+// out of `cut`. The robot moves by its state (10.3, Robot states); a `phaseKey` shifts its loops to that key's phase, so
+// robots side by side do not move in step.
+export function ProviderAvatar({ provider, state, size, role, badge = false, cut, phaseKey }: {
+  provider: AgentProvider; state: "running" | "attention" | "idle"; size: number; role: CardAgent["role"]; badge?: boolean; cut?: string; phaseKey?: string;
 }) {
   return (
     <View style={{ width: size, height: size, alignItems: "center" }}>
-      <Robot provider={provider} role={role} state={state} h={size} badge={badge} cut={cut} phase={bobKey === undefined ? null : bobPhase(bobKey)} />
+      <Robot provider={provider} role={role} state={state} h={size} badge={badge} cut={cut} phase={phaseKey === undefined ? 0 : bobPhase(phaseKey)} />
     </View>
   );
 }

@@ -68,7 +68,7 @@ export function StatePill({ state, run }: { state: string; run?: RunRow | null }
 export function RunAvatar({ r }: { r: RunRow }) {
   return (
     <View style={{ margin: space[1] }}>
-      <ProviderAvatar provider={providerOf((r.provider ?? "?").split(":")[0])} role={isAgentRole(r.role) ? r.role : "implementer"} state={runAvatarState(r)} size={avatar.md} bobKey={r.run} />
+      <ProviderAvatar provider={providerOf((r.provider ?? "?").split(":")[0])} role={isAgentRole(r.role) ? r.role : "implementer"} state={runAvatarState(r)} size={avatar.md} phaseKey={r.run} />
     </View>
   );
 }
