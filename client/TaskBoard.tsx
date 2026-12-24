@@ -1,11 +1,11 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, Markdown, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { type QueryClient, useMutation, useMutationState, useQueryClient } from "@tanstack/react-query";
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 import { boardColumns, canMoveTo, DEFAULT_STATES, columnOf, commentIssue, dropTarget, issuePrimaryAction, issueStage, keyOf, linkedPrForIssue, LIVE_RUN_STATES, closingWorkFor, issueSheetActions, pausedWorkFor, workControls, moveIssue, startWork, toggleManual, workPause, workResume, workingRunForIssue, type Issue, type Pr } from "../shared/contracts";
 import { applied } from "./applied";
-import { type AlreadyRunningTarget } from "./startWorkFlow";
+import { dragReducer, mustCloseSheets, noDrag, noOverlays, overlaysReducer } from "./task-overlays";
 import { AlreadyRunningDialog } from "./AlreadyRunningDialog";
 import { Draggable, DropZone } from "./dnd";
 import { moveDirection, recordTravel } from "./motion";
@@ -30,9 +30,6 @@ import { Board, refOf, TitleLink, ManualBadge } from "./Board";
 const NONE = "__none__";
 const ISSUE_START = ["apm", "issue-start"];
 
-// On the preview, a sheet still open must close. Each sheet holds null while closed.
-const mustCloseSheets = (readOnly: boolean, ...sheets: unknown[]) => readOnly && sheets.some((s) => s !== null);
-
 export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: string; onPick(k: string): void; openAgent?: (agentId: string) => void; prs: Pr[]; onOpenReview(pr: Pr | null): void }) {
   const toast = useToast();
   const qc = useQueryClient();
@@ -51,7 +48,9 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
   const resumeWork = useRpc(workResume);
   // Pause and Resume only record the request: the engine acts at its next tick, and the CLI's words say so.
   const [pausing, setPausing] = useState<string[]>([]);
-  const [closing, setClosing] = useState<{ repo: string; issue: number } | null>(null);
+  // The open sheets and dialogs (client/task-overlays.ts); each holds null while closed.
+  const [overlays, dispatch] = useReducer(overlaysReducer, noOverlays);
+  const { pickingKey, detail, blocking, closing, alreadyRunning } = overlays;
   const workWrite = (i: Issue, what: "Pause" | "Resume") => {
     const k = keyOf(i);
     setPausing((l) => [...l, k]);
@@ -60,23 +59,19 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
       .finally(() => { setPausing((l) => l.filter((x) => x !== k)); void qc.invalidateQueries({ queryKey: ["apm", "issues"] }); });
   };
   // A card moves only inside its own repository's lane, so the drag and the hovered cell carry the repository.
-  const [drag, setDrag] = useState<{ key: string; repo: string; from: string | null; states: string[] } | null>(null);
-  const [hover, setHover] = useState<string | null>(null); // `${repo}\0${state}`
+  const [{ drag, hover }, dispatchDrag] = useReducer(dragReducer, noDrag);
   // The Move sheet reads the issue from the latest data, so its rows follow a refresh while it is open.
-  const [pickingKey, setPicking] = useState<string | null>(null);
   const picking = useLastValue(q.data?.issues.find((i) => keyOf(i) === pickingKey) ?? null); // kept while the Move sheet fades out
   const engines = useContext(RepoEnginesContext);
   const sheetActions = picking
     ? issueSheetActions(workControls(picking, statesOf(picking), engines.get(picking.repo.toLowerCase()) ?? null, linkedPrForIssue(prs, picking.repo, picking.number) !== null), !!picking.manual)
     : [];
   // An issue gone from a refresh closes the sheet for good, so it does not reopen when the issue comes back.
-  if (pickingKey && q.data && !q.data.issues.some((i) => keyOf(i) === pickingKey)) setPicking(null);  const [reveal, setReveal] = useState<{ col: string } | undefined>();
-  const [detail, setDetail] = useState<string | null>(null); // key of the blocked issue whose sheet is open
-  const [blocking, setBlocking] = useState<{ repo: string; number: number; from: string | null } | null>(null);
-  const [alreadyRunning, setAlreadyRunning] = useState<AlreadyRunningTarget | null>(null);
+  if (pickingKey && q.data && !q.data.issues.some((i) => keyOf(i) === pickingKey)) dispatch({ type: "issueGone" });
+  const [reveal, setReveal] = useState<{ col: string } | undefined>();
   // Back on the preview (a failed read), no sheet stays open: the preview offers no action.
-  // A render-phase set always renders again, even with the same value: set only a sheet that is still open.
-  if (mustCloseSheets(readOnly, pickingKey, detail, blocking)) { setPicking(null); setDetail(null); setBlocking(null); }
+  // A render-phase dispatch always renders again, even when nothing changes: dispatch only while a sheet is still open.
+  if (mustCloseSheets(readOnly, overlays)) dispatch({ type: "closeForPreview" });
   // Every write is recorded to the applied store (client/applied.ts) and shown over the server's list until the server
   // shows it; a refusal drops its own record, so the card is what the server says.
   const manualMut = useMutation({
@@ -124,13 +119,13 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
       if (r.alreadyRunning) {
         applied.drop(id);
         void qc.invalidateQueries({ queryKey: ["apm", "issues"] });
-        setAlreadyRunning({
+        dispatch({ type: "showAlreadyRunning", target: {
           repo: v.repo,
           issue: v.issue,
           run: r.run,
           state: r.state,
           agentId: r.agentId,
-        });
+        } });
         return;
       }
       recordTravel(keyOf({ repo: v.repo, number: v.issue }), 1); // Start now moves the card on to Working
@@ -165,15 +160,14 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
     return moveDirection(at(from), at(to));
   };
   const moveTo = (k: string, to: string) => {
-    setDrag(null);
-    setHover(null);
+    dispatchDrag({ type: "dragEnd" });
     if (readOnly) return;
     const cur = q.data?.issues.find((i) => keyOf(i) === k);
     if (!cur || !canMoveTo(cur.state, to, statesOf(cur)) || moving.includes(k)) return;
     const v = { repo: cur.repo, number: cur.number, from: cur.state };
     recordTravel(k, directionOf(cur.repo, cur.state, to)); // where the card is now, so it can travel to its new place
     // Entering the blocked state needs a reason and what is needed, posted as a comment before the move.
-    if (to === blocked) setBlocking(v);
+    if (to === blocked) dispatch({ type: "askBlock", target: v });
     else mut.mutate({ ...v, to });
   };
 
@@ -197,7 +191,7 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
             const cell = `${repo}\0${state}`;
             return (
               <DropZone accept={!!drag && drag.repo === repo && dropTarget(drag.from, state, drag.states)} onDrop={(n) => moveTo(n, state)}
-                onHover={(on) => setHover((h) => (on ? cell : h === cell ? null : h))}>
+                onHover={(on) => dispatchDrag({ type: "hover", cell, on })}>
                 {children}
               </DropZone>
             );
@@ -207,37 +201,37 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
           <IssueCard issue={i} icon={{ shape: stateShape(i.state === null ? null : columnOf(i.state, statesOf(i)), blockedLabels), family: i.state === null ? null : families.get(columnOf(i.state, statesOf(i))) ?? null, label: i.state === null ? "No state" : columnTitle(columnOf(i.state, statesOf(i))) }} states={statesOf(i)} stage={issueStage(i.state, statesOf(i))} working={i.state !== null && columnOf(i.state, statesOf(i)) === "Working"} blocked={!readOnly && !!blocked && i.state === blocked} readOnly={readOnly}
             pausing={pausing.includes(keyOf(i))} onResume={() => workWrite(i, "Resume")}
             moving={moving.includes(keyOf(i))} starting={starting.includes(keyOf(i))} prs={prs} openAgent={openAgent}
-            onMove={() => setPicking(keyOf(i))} onReady={() => moveTo(keyOf(i), "Ready")} onStart={() => startMut.mutate({ repo: i.repo, issue: i.number, from: i.state })}
-            onOpenBlocked={() => setDetail(keyOf(i))} onOpenReview={onOpenReview}
-            onDragStart={() => setDrag({ key: keyOf(i), repo: i.repo, from: i.state, states: statesOf(i) })} onDragEnd={() => { setDrag(null); setHover(null); }} />
+            onMove={() => dispatch({ type: "openMove", key: keyOf(i) })} onReady={() => moveTo(keyOf(i), "Ready")} onStart={() => startMut.mutate({ repo: i.repo, issue: i.number, from: i.state })}
+            onOpenBlocked={() => dispatch({ type: "openBlocked", key: keyOf(i) })} onOpenReview={onOpenReview}
+            onDragStart={() => dispatchDrag({ type: "dragStart", drag: { key: keyOf(i), repo: i.repo, from: i.state, states: statesOf(i) } })} onDragEnd={() => dispatchDrag({ type: "dragEnd" })} />
         )}
       />
       </View>
-      <Sheet title={picking ? `#${picking.number}` : "Move"} open={!!pickingKey} onOpenChange={(o) => { if (!o) setPicking(null); }} contentContainerStyle={{ padding: space[2], gap: 0 }}>
+      <Sheet title={picking ? `#${picking.number}` : "Move"} open={!!pickingKey} onOpenChange={(o) => { if (!o) dispatch({ type: "close", which: "pickingKey" }); }} contentContainerStyle={{ padding: space[2], gap: 0 }}>
           {/* Every column in board order; the card's state is checked, and steps the state machine forbids are disabled. */}
           {picking ? cols.map((s) => (
             <PickRow key={s} label={columnTitle(s)} current={picking.state === s} disabled={!pickingKey || !canMoveTo(picking.state, s, statesOf(picking))}
-              onPress={() => { const k = keyOf(picking); setPicking(null); setReveal({ col: s }); moveTo(k, s); }} />
+              onPress={() => { const k = keyOf(picking); dispatch({ type: "close", which: "pickingKey" }); setReveal({ col: s }); moveTo(k, s); }} />
           )) : null}
           {/* Then the work actions the card used to carry. The engine comes from this component: the sheet's portal host has no RepoEnginesContext. */}
           {picking ? sheetActions.map((a) => (
             <PickRow key={a.kind} label={a.label} current={false} a11y={`${a.label} #${picking.number}`}
               disabled={((a.kind === "pause" || a.kind === "resume") && pausing.includes(keyOf(picking))) || ((a.kind === "manual" || a.kind === "hand-back") && togglingManual.includes(keyOf(picking)))}
               onPress={() => {
-                setPicking(null);
+                dispatch({ type: "close", which: "pickingKey" });
                 if (a.kind === "pause") workWrite(picking, "Pause");
                 else if (a.kind === "resume") workWrite(picking, "Resume");
-                else if (a.kind === "close") setClosing({ repo: picking.repo, issue: picking.number });
+                else if (a.kind === "close") dispatch({ type: "askClose", target: { repo: picking.repo, issue: picking.number } });
                 else if (a.kind === "hand-back") handBack.begin({ repo: picking.repo, number: picking.number, kind: "issue" });
                 else manualMut.mutate({ repo: picking.repo, number: picking.number, manual: true });
               }} />
           )) : null}
       </Sheet>
-      <BlockedSheet issue={q.data?.issues.find((i) => keyOf(i) === detail) ?? null} onClose={() => setDetail(null)} />
-      <BlockDialog target={blocking} onClose={() => setBlocking(null)}
+      <BlockedSheet issue={q.data?.issues.find((i) => keyOf(i) === detail) ?? null} onClose={() => dispatch({ type: "close", which: "detail" })} />
+      <BlockDialog target={blocking} onClose={() => dispatch({ type: "close", which: "blocking" })}
         submit={(reason, needed) => mut.mutateAsync({ ...blocking!, to: blocked!, reason, needed, inDialog: true })} />
-      <CloseWorkDialog target={closing} onClose={() => setClosing(null)} onDone={(m) => { toast.show(m, { variant: "success" }); void qc.invalidateQueries({ queryKey: ["apm", "issues"] }); }} />
-      <AlreadyRunningDialog target={alreadyRunning} openAgent={openAgent} onClose={() => setAlreadyRunning(null)} />{handBack.sheet}
+      <CloseWorkDialog target={closing} onClose={() => dispatch({ type: "close", which: "closing" })} onDone={(m) => { toast.show(m, { variant: "success" }); void qc.invalidateQueries({ queryKey: ["apm", "issues"] }); }} />
+      <AlreadyRunningDialog target={alreadyRunning} openAgent={openAgent} onClose={() => dispatch({ type: "close", which: "alreadyRunning" })} />{handBack.sheet}
     </AgentsProvider>
   );
 }

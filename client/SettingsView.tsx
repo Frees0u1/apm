@@ -1,7 +1,7 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
+import { useEffect, useReducer, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import { Animated, Platform, Text, View, type TextInput as NativeTextInput } from "react-native";
 import { boardSettingsDirty, draftingChoice, keepCheckouts, isAutomatic, checkRepos, listRepos, repoName, requestProviders, settingsSchema, type Settings } from "../shared/contracts";
 import { sameName } from "../shared/helpers.mjs";
@@ -15,6 +15,7 @@ import { type ConfigData } from "./login";
 import { enterChoice, matchesRepo } from "./format";
 import { ApmLockup } from "./brand";
 import { LiveUpdatesFlow, LiveUpdatesRow } from "./LiveUpdates";
+import { draftReducer, initialDraft } from "./settings-draft";
 import { contentWidth, optical, radius, space, type } from "./tokens";
 
 /* ---------- Onboarding and Settings ---------- */
@@ -83,7 +84,6 @@ function Identity({ user }: { user: string }) {
 }
 
 const FIELDS = ["repos", "ghUser", "ghPath"] as const;
-type Field = (typeof FIELDS)[number];
 
 // Settings (docs/design.md 9.1): the host's preferences, saved together. What belongs to one repository lives with it: the
 // checkout in Stats, the run configuration on the APM configuration page.
@@ -133,16 +133,9 @@ function BoardSettings({ data, onRetry, pad, repo, onNotifications, onLive, show
   const qc = useQueryClient();
   const toast = useToast();
   const save = useSaveSettings(data);
-  const [ghUser, setGhUser] = useState(data.settings.ghUser);
-  const [ghPath, setGhPath] = useState(data.settings.ghPath);
-  const [repos, setRepos] = useState(data.settings.repos);
-  const [requests, setRequests] = useState(data.settings.requests);
-  // Only Notifications of the webhook keys: the rest belong to the Live updates flow, which saves them on its own.
-  const [notify, setNotify] = useState(data.settings.webhook.notify);
-  const [sidebar, setSidebar] = useState(data.settings.sidebar);
-  // Bumped by Discard: the text fields are uncontrolled, so a new key shows the saved values again.
-  const [gen, setGen] = useState(0);
-  const [errors, setErrors] = useState<Partial<Record<Field | "other", string>>>({});
+  // The edited values, their errors and the key of the uncontrolled text fields (client/settings-draft.ts).
+  const [form, dispatch] = useReducer(draftReducer, data.settings, initialDraft);
+  const { ghUser, ghPath, repos, requests, notify, sidebar, gen, errors } = form;
   const webhook = { ...data.settings.webhook, notify };
   const draft = { repos, ghUser, ghPath, requests, webhook, sidebar };
   const dirty = boardSettingsDirty(data.settings, draft);
@@ -151,13 +144,7 @@ function BoardSettings({ data, onRetry, pad, repo, onNotifications, onLive, show
     onSuccess: async (_, saved) => {
       // Saving normalizes (trimmed webhook text, no duplicate repositories): show what was stored, so the form is clean
       // again and Save reads Saved.
-      setGhUser(saved.ghUser);
-      setGhPath(saved.ghPath);
-      setRepos(saved.repos);
-      setRequests(saved.requests);
-      setNotify(saved.webhook.notify);
-      setSidebar(saved.sidebar);
-      setGen((g) => g + 1);
+      dispatch({ type: "load", settings: saved });
       // A new repository must not show the old one's cards while it loads: reset boards to their loading state.
       if (saved.repos.join() !== data.settings.repos.join()) {
         await Promise.all(["issues", "prs", "summary", "workflows", "stats"].map((k) => qc.resetQueries({ queryKey: ["apm", k] })));
@@ -166,7 +153,7 @@ function BoardSettings({ data, onRetry, pad, repo, onNotifications, onLive, show
       toast.show("Settings saved", { variant: "success" });
     },
     // A refused repository is the account's or gh path's fault when either changed: the error shows beside that choice (draft kept).
-    onError: (e) => setErrors(msg(e).includes("Repository not found") ? { [refusedField(data.settings, { ghUser, ghPath })]: msg(e) } : { other: msg(e) }),
+    onError: (e) => dispatch({ type: "invalid", errors: msg(e).includes("Repository not found") ? { [refusedField(data.settings, { ghUser, ghPath })]: msg(e) } : { other: msg(e) } }),
   });
   const saved = mut.isSuccess && !dirty;
   const submit = () => {
@@ -176,21 +163,14 @@ function BoardSettings({ data, onRetry, pad, repo, onNotifications, onLive, show
     if (!parsed.success) {
       const next: typeof errors = {};
       for (const i of parsed.error.issues) next[FIELDS.find((f) => f === i.path[0]) ?? "other"] ??= i.message;
-      return setErrors(next);
+      return dispatch({ type: "invalid", errors: next });
     }
-    if (!parsed.data.repos.length) return setErrors({ repos: "Choose at least one repository" });
-    setErrors({});
+    if (!parsed.data.repos.length) return dispatch({ type: "invalid", errors: { repos: "Choose at least one repository" } });
+    dispatch({ type: "clearErrors" });
     mut.mutate(parsed.data);
   };
   const discard = () => {
-    setGhUser(data.settings.ghUser);
-    setGhPath(data.settings.ghPath);
-    setRepos(data.settings.repos);
-    setRequests(data.settings.requests);
-    setNotify(data.settings.webhook.notify);
-    setSidebar(data.settings.sidebar);
-    setErrors({});
-    setGen((g) => g + 1);
+    dispatch({ type: "load", settings: data.settings });
     mut.reset();
   };
   return (
@@ -200,19 +180,19 @@ function BoardSettings({ data, onRetry, pad, repo, onNotifications, onLive, show
           {data.error ? <Banner text={data.error} onRetry={onRetry} /> : null}
           <SettingGroup title="Repositories">
             <View style={{ paddingHorizontal: space[4], paddingVertical: space[3], gap: space[1], alignItems: "flex-start" }}>
-              <RepoField value={repos} invalid={!!errors.repos} onChange={setRepos} />
+              <RepoField value={repos} invalid={!!errors.repos} onChange={(v) => dispatch({ type: "edit", field: "repos", value: v })} />
               {errors.repos ? <InlineError text={errors.repos} /> : null}
             </View>
           </SettingGroup>
           <SettingGroup title="Sidebar">
             <SettingRow label="Rich sidebar" inline>
-              <Switch label="Rich sidebar" value={sidebar === "rich"} onValueChange={(v) => setSidebar(v ? "rich" : "lite")} />
+              <Switch label="Rich sidebar" value={sidebar === "rich"} onValueChange={(v) => dispatch({ type: "edit", field: "sidebar", value: v ? "rich" : "lite" })} />
             </SettingRow>
           </SettingGroup>
           <SettingGroup title="Live updates">
             <LiveUpdatesRow webhook={data.settings.webhook} onOpen={onLive} />
             <SettingRow label="Notifications" inline note={data.settings.webhook.enabled ? null : <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>Needs live updates</Text>}>
-              <Switch label="Notifications" value={notify} onValueChange={setNotify} />
+              <Switch label="Notifications" value={notify} onValueChange={(v) => dispatch({ type: "edit", field: "notify", value: v })} />
             </SettingRow>
             {repo ? (
               <SettingRow label="Notification events" trailing={<Btn kind="secondary" label="Open" a11y={`Open the notifications of ${repo}`} onPress={onNotifications} />}>
@@ -220,13 +200,13 @@ function BoardSettings({ data, onRetry, pad, repo, onNotifications, onLive, show
               </SettingRow>
             ) : null}
           </SettingGroup>
-          <RequestSettings value={requests} onChange={setRequests} />
+          <RequestSettings value={requests} onChange={(v) => dispatch({ type: "edit", field: "requests", value: v })} />
           <View ref={githubBox} tabIndex={-1} role="group" accessibilityLabel="GitHub settings"
             // Settings is display:none while About is open and measures 0 x 0 then: keep the last real offset.
             onLayout={(e) => { if (e.nativeEvent.layout.height > 0) githubY.current = e.nativeEvent.layout.y; }} style={{ gap: space[6] }}>
             <GitHubGroup data={data} ghUser={ghUser} ghPath={ghPath} gen={gen} errors={errors}
-              onUser={(v) => { setGhUser(v); setErrors((e) => ({ ...e, ghUser: undefined })); }}
-              onPath={(v) => { setGhPath(v); setErrors((e) => ({ ...e, ghPath: undefined })); }} onRetry={onRetry} />
+              onUser={(v) => dispatch({ type: "edit", field: "ghUser", value: v })}
+              onPath={(v) => dispatch({ type: "edit", field: "ghPath", value: v })} onRetry={onRetry} />
           </View>
         </View>
       </ScrollView>

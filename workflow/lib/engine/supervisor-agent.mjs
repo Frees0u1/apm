@@ -15,7 +15,6 @@
 // and the `apm-flow decide` line to answer it. It is sent while the agent is idle (a busy agent gets it on a later
 // tick), and each open decision is sent once to each agent: one briefed to an agent that is gone goes to its
 // replacement. The answer is applied by the engine's route step (tick.mjs).
-import { firstLine } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { decide, normalize } from "../broker.mjs";
 import { apmFlowCommand, prepare } from "../broker-classify.mjs";
@@ -27,21 +26,32 @@ import { modeFor, rolePolicy } from "../policy.mjs";
 import { parseTarget, resolveProvider, roleProviders } from "../providers.mjs";
 import { runtimeGates } from "./admit.mjs";
 import { loadOf, pickProvider } from "./balancer.mjs";
-import { describeDecision, markBriefed, openDecisions } from "./decisions.mjs";
+import { describeDecision, openDecisions } from "./decisions.mjs";
 import { emitNotify } from "../notify.mjs";
-import { bindAuthorizedAgent, clearAuthorizedAgent, isAuthorizedAgent, readMode, supervisorModeOf, transferAuthorizedAgent } from "../supervisor-mode.mjs";
-import { ackQuietPeriod, buildSupervisorPanel, commitSupervisorDelivery, evaluateSupervisor, formatEventLines, idleAckSupervisor, markBriefEventsDead } from "./supervisor.mjs";
+import { clearAuthorizedAgent, isAuthorizedAgent, readMode, supervisorModeOf } from "../supervisor-mode.mjs";
+import { buildSupervisorPanel, evaluateSupervisor, formatEventLines, idleAckSupervisor } from "./supervisor.mjs";
 import { engineState } from "./state/index.mjs";
 import { readWatch } from "./watch.mjs";
-import { SUPERVISOR_KEY, SUPERVISOR_WORKSPACE_TITLE } from "./backend.mjs";
-import { confineWorktree } from "./confine.mjs";
 import { toPaseo } from "./models.mjs";
 import { isEngineQuotaDispatchPause, profileProviders, readUsage } from "./quota.mjs";
 import { activeDispatchPause } from "./work-stops.mjs";
-import { assistantQuotaRejection, deliverMessage, messageId, quotaRejection, readyToSend, recordQuotaRejection, recoveryProviderStatus } from "./recovery.mjs";
+import { assistantQuotaRejection, quotaRejection, recordQuotaRejection, recoveryProviderStatus } from "./recovery.mjs";
 import { ACTIVE_STATES, listRuns } from "./runs.mjs";
 import { permissionKey } from "./signals.mjs";
 import { brokerTarget } from "./broker-target.mjs";
+import {
+  BRIEF_RETRY_BASE_MS,
+  BRIEF_RETRY_MAX,
+  briefQueueOf,
+  cleanStaleQueue,
+  clearBriefs,
+  createSupervisorStep,
+  drainDueQueueStep,
+  handleQuietPeriod,
+  sendNewBriefStep,
+} from "./supervisor-brief.mjs";
+
+export { BRIEF_RETRY_BASE_MS, BRIEF_RETRY_MAX };
 
 
 export const supervisorLabels = (repo) => ({ "apm.repo": repo, "apm.role": "supervisor" });
@@ -180,14 +190,6 @@ export function activeRules(store) {
 }
 
 const ruleLine = (r) => `- ${r.id}: ${r.text}${r.scope ? ` (scope: ${r.scope})` : ""}${r.until ? ` (until ${r.until})` : ""}`;
-
-function activePause(store) {
-  try {
-    return store ? store.runtime({ kind: "pause" }).find((e) => !e.provider) ?? null : null;
-  } catch {
-    return null;
-  }
-}
 
 export function pauseNotice(pause, liveRuns = 0) {
   if (!pause) return null;
@@ -446,461 +448,364 @@ async function switchOff(engine, backend, lock, now) {
 
 // Deliver open decisions to the existing supervisor. A provider wait keeps the same owner and pending decisions.
 
-// The backend's refusal of a request key it already holds with a different body.
-function isRequestKeyConflict(error) {
-  return /agent_request_key_conflict/.test(`${error?.code ?? ""} ${error?.message ?? ""}`);
-}
-
-// Bounded per-brief retry: one failed brief never blocks the briefs after it. Constants only, no config keys.
-export const BRIEF_RETRY_MAX = 5;
-export const BRIEF_RETRY_BASE_MS = 60_000;
-
-const briefQueueOf = (lock) => (Array.isArray(lock?.briefQueue) ? lock.briefQueue : []);
-const briefIntentOf = (lock) => lock?.briefIntent ?? null;
-
-// An older engine stored one briefIntent. Read it once into the queue: a stored text that was not refused becomes a
-// queued brief with no try yet. Anything else is dropped and its events stay due for a new brief.
-function migratedQueue(lock, now) {
-  const queue = briefQueueOf(lock);
-  const intent = briefIntentOf(lock);
-  if (!intent || queue.length) return queue;
-  if (intent.text && !intent.refused && intent.agentId && intent.id) {
-    return [{ id: intent.id, agentId: intent.agentId, ids: intent.ids ?? [], events: intent.events ?? [], watch: intent.watch ?? null, text: intent.text, sessionKey: intent.sessionKey ?? null, createdAt: now, attempts: 0, deliveries: [], nextAt: null, lastError: null }];
+// The agent a replacement continues: the bound agent of a continuation, else the engine's recorded one (read late: a
+// rotation rewrites the record).
+function priorAgentOf(ctx) {
+  if (ctx.continuedFrom) {
+    return ctx.lock?.agent?.agentId === ctx.continuedFrom
+      ? ctx.lock.agent
+      : { kind: ctx.backend.kind, agentId: ctx.continuedFrom };
   }
-  return queue;
+  return ctx.lock?.agent ?? ctx.lock?.previousAgent ?? null;
 }
 
-const clearBriefs = (cur) => ({ ...(cur || {}), briefIntent: null, briefQueue: [] });
-
-export async function briefSupervisor(engine, { snap = null, panel = null, enqueueJob = null } = {}) {
+async function gateBriefSupervisor(engine, { snap, panel, enqueueJob }) {
   const backend = engine.backends?.[engine.launcher?.backend];
-  if (!backend) return null;
+  if (!backend) return { done: true, result: null };
   const now = engine.now();
-  let lock = readSession(engine.dir);
+  const lock = readSession(engine.dir);
   const modeRec = readMode(engine.dir);
   const supMode = supervisorModeOf(engine.config, engine.dir);
   if (supMode === "idle") {
     // Idle acks what is live, so a later switch to copilot or autopilot starts with no backlog.
     if (snap || panel) idleAckSupervisor(engine, { panel: panel ?? buildSupervisorPanel(engine, snap, now), snap, now });
-    return switchOff(engine, backend, lock, now);
+    return { done: true, result: await switchOff(engine, backend, lock, now) };
   }
-  if (activePause(engine.store)?.hard) return { off: true, hardOff: true };
-  // Maintainer clicked Autopilot / Start supervisor: archive any previous engine agent so the new Autopilot session
-  // starts fresh and gets bound to `authorizedAgentId`.
-  const authorizePending = supMode === "autopilot" && Boolean(modeRec?.authorizePending);
-  if (authorizePending && lock?.agent?.agentId) {
-    const off = await switchOff(engine, backend, lock, now);
-    if (off.waiting) return { waiting: off.waiting };
-    lock = readSession(engine.dir);
-  }
-  if (authorizePending) {
-    // An agent found only by its label is the engine's too: archive it so exactly one new agent is bound. A maintainer's
-    // claiming chat is never archived.
-    const claimId = activeSession(engine.dir, now)?.paseoAgentId ?? null;
-    for (const view of await backend.list({ labels: supervisorLabels(engine.repo) })) {
-      if (view.archived || !view.handle?.agentId || view.handle.agentId === claimId) continue;
-      await backend.archive(view.handle);
-      // Like switchOff: the archived agent is the replacement's `previous`, so its idempotency key is new and a retried
-      // create cannot hand back an agent archived here.
-      if (editSession(engine.dir, (cur) => ({ ...(clearBriefs(cur)), agent: null, previousAgent: { kind: backend.kind, agentId: view.handle.agentId, provider: view.provider ?? cur?.agent?.provider ?? cur?.previousAgent?.provider ?? null } }), now)?.ok === false) return { waiting: view.handle.agentId };
-    }
-    lock = readSession(engine.dir);
-  }
-  // editSupervisor() returns { ok: false, busy: true } when another writer holds the lock: the write did not happen,
+  if (activeDispatchPause(engine.store)?.hard) return { done: true, result: { off: true, hardOff: true } };
+  // editSession() returns { ok: false, busy: true } when another writer holds the lock: the write did not happen,
   // so the caller returns early and retries next tick instead of assuming the state was stored.
   const stored = (fn) => editSession(engine.dir, fn, now)?.ok !== false;
-  const open = openDecisions(engineState(engine)).filter((decision) => (decision.notifySupervisor ?? decision.notifyOverseer) !== false);
-  const watch = readWatch(engineState(engine));
-  const seen = new Set(lock?.watch?.keys || []);
-  let fresh = watch.facts.filter((f) => !seen.has(f.key)).map((f) => f.key);
-  const watchDue = Boolean(watch.at) && watch.digest !== (lock?.watch?.digest ?? null)
-    && (fresh.length > 0 || (Boolean(lock?.watch?.at) && now - Date.parse(lock.watch.at) >= SUPERVISOR_CHECK_MS));
-  // An agent that is archived is replaced (on another provider where its own has none), so its provider's quota is no wait.
-  let agentGone = false;
-  if (lock?.agent?.agentId) {
-    try {
-      agentGone = !alive(await backend.status(lock.agent));
-    } catch (error) {
-      ignore("the supervisor's status is unknown: keep it, as the lookup below does", error);
+  return {
+    done: false,
+    ctx: {
+      engine,
+      backend,
+      now,
+      snap,
+      panel,
+      enqueueJob,
+      modeRec,
+      supMode,
+      authorizePending: supMode === "autopilot" && Boolean(modeRec?.authorizePending),
+      lock,
+      stored,
+      open: [],
+      watch: null,
+      fresh: [],
+      watchDue: false,
+      watchMark: null,
+      supEval: null,
+      supFresh: [],
+      supEventLines: [],
+      rotatedFrom: null,
+      continuedFrom: null,
+      found: null,
+      currentProvider: null,
+      quota: null,
+      choice: null,
+      dueQueue: [],
+      pending: [],
+      freshForNew: [],
+      watchForNew: null,
+      facts: null,
+      rules: [],
+      pause: null,
+      liveRuns: 0,
+      agentId: null,
+      deliveryErrors: [],
+      briefedIds: [],
+      sentEventKeys: [],
+      sentWatch: null,
+      deliveredCount: 0,
+      priorAgentOf,
+      buildBrief: supervisorBrief,
+      buildPrompt: supervisorPrompt,
+      labels: supervisorLabels,
+    },
+  };
+}
+
+async function resetForAuthorizePending(ctx) {
+  if (!ctx.authorizePending) return null;
+  const { engine, backend, now } = ctx;
+  // Maintainer clicked Autopilot / Start supervisor: archive any previous engine agent so the new Autopilot session
+  // starts fresh and gets bound to `authorizedAgentId`.
+  if (ctx.lock?.agent?.agentId) {
+    const off = await switchOff(engine, backend, ctx.lock, now);
+    if (off.waiting) return { result: { waiting: off.waiting } };
+    ctx.lock = readSession(engine.dir);
+  }
+  // An agent found only by its label is the engine's too: archive it so exactly one new agent is bound. A maintainer's
+  // claiming chat is never archived.
+  const claimId = activeSession(engine.dir, now)?.paseoAgentId ?? null;
+  for (const view of await backend.list({ labels: supervisorLabels(engine.repo) })) {
+    if (view.archived || !view.handle?.agentId || view.handle.agentId === claimId) continue;
+    await backend.archive(view.handle);
+    // Like switchOff: the archived agent is the replacement's `previous`, so its idempotency key is new and a retried
+    // create cannot hand back an agent archived here.
+    if (editSession(engine.dir, (cur) => ({ ...(clearBriefs(cur)), agent: null, previousAgent: { kind: backend.kind, agentId: view.handle.agentId, provider: view.provider ?? cur?.agent?.provider ?? cur?.previousAgent?.provider ?? null } }), now)?.ok === false) {
+      return { result: { waiting: view.handle.agentId } };
     }
   }
-  const quiet = supervisorQuiet(engine, lock, now, { agentGone });
-  const supEval = (snap || panel)
+  ctx.lock = readSession(engine.dir);
+  return null;
+}
+
+async function checkAgentGone(backend, lock) {
+  // An agent that is archived is replaced (on another provider where its own has none), so its provider's quota is no wait.
+  if (!lock?.agent?.agentId) return false;
+  try {
+    return !alive(await backend.status(lock.agent));
+  } catch (error) {
+    ignore("the supervisor's status is unknown: keep it, as the lookup below does", error);
+    return false;
+  }
+}
+
+async function evaluateAndCheckQuiet(ctx) {
+  const { engine, backend, now, snap, panel, supMode, enqueueJob } = ctx;
+  ctx.open = openDecisions(engineState(engine)).filter((decision) => (decision.notifySupervisor ?? decision.notifyOverseer) !== false);
+  ctx.watch = readWatch(engineState(engine));
+  const seen = new Set(ctx.lock?.watch?.keys || []);
+  ctx.fresh = ctx.watch.facts.filter((f) => !seen.has(f.key)).map((f) => f.key);
+  ctx.watchDue = Boolean(ctx.watch.at) && ctx.watch.digest !== (ctx.lock?.watch?.digest ?? null)
+    && (ctx.fresh.length > 0 || (Boolean(ctx.lock?.watch?.at) && now - Date.parse(ctx.lock.watch.at) >= SUPERVISOR_CHECK_MS));
+  const agentGone = await checkAgentGone(backend, ctx.lock);
+  const quiet = supervisorQuiet(engine, ctx.lock, now, { agentGone });
+  ctx.supEval = (snap || panel)
     ? evaluateSupervisor(engine, { panel: panel ?? buildSupervisorPanel(engine, snap, now), snap, mode: supMode, now, enqueueJob, quiet })
     : null;
-  // A quiet period: no brief, no new agent, no decision marked briefed, no delivery committed. The ledger keeps its events
-  // (the clock is stopped); events of a brief that failed on quota are acked, so the brief after the period is built again
-  // from the live view.
-  if (quiet) {
-    // Only a brief whose own send failed on quota (the rejection is recorded with the brief's id) is known not delivered.
-    const queue = migratedQueue(lock, now);
-    const inFlight = lock?.quota?.turn ? (queue.find((q) => q.id === lock.quota.turn)?.events ?? []) : [];
-    if (inFlight.length) {
-      ackQuietPeriod(engine, inFlight, now);
-      if (!stored((cur) => {
-        const q = briefQueueOf(cur);
-        if (!q.some((e) => e.id === lock.quota.turn)) return cur;
-        const next = q.map((e) => (e.id === lock.quota.turn ? { ...e, events: [] } : e))
-          .filter((e) => (e.ids?.length ?? 0) || (e.events?.length ?? 0) || e.watch);
-        return { ...cur, briefIntent: null, briefQueue: next };
-      })) return { waiting: null };
-      lock = readSession(engine.dir);
-    } else if (briefIntentOf(lock) && !briefQueueOf(lock).length) {
-      // Drop a legacy intent that carries no retry proof; its events stay due for a new brief.
-      stored((cur) => (cur?.briefIntent ? { ...cur, briefIntent: null } : cur));
-      lock = readSession(engine.dir);
-    }
-    const pendingQueue = briefQueueOf(lock);
-    return open.length || watchDue || pendingQueue.length || authorizePending ? { waiting: lock?.agent?.agentId ?? null } : null;
-  }
-  const supFresh = supEval
-    ? supEval.fresh.filter((x) => x.kind !== "decision" && !(x.kind === "review" && supEval.queuedReverify.includes(x.fact?.pr)))
+  if (quiet) return handleQuietPeriod(ctx);
+  ctx.supFresh = ctx.supEval
+    ? ctx.supEval.fresh.filter((x) => x.kind !== "decision" && !(x.kind === "review" && ctx.supEval.queuedReverify.includes(x.fact?.pr)))
     : [];
-  const supEventLines = supEval ? formatEventLines(supFresh, supEval.state.ledger) : [];
+  ctx.supEventLines = ctx.supEval ? formatEventLines(ctx.supFresh, ctx.supEval.state.ledger) : [];
+  return null;
+}
+
+function rotatedFromOf(ctx) {
+  if (ctx.supMode !== "autopilot" || ctx.authorizePending || ctx.lock?.agent) return null;
+  const prev = ctx.lock?.previousAgent;
+  return prev?.rotated && ctx.modeRec?.authorizedAgentId === prev.agentId ? prev.agentId : null;
+}
+
+function needsSuccessorRecord(ctx, bound) {
+  if (!ctx.found || ctx.modeRec?.boundClaim || ctx.found.handle.agentId !== bound) return false;
+  if (ctx.lock?.agent?.agentId === bound) return false;
+  const prev = ctx.lock?.previousAgent;
+  return !(prev?.rotated && prev.agentId === bound);
+}
+
+async function resolveAutopilotBinding(ctx) {
+  const { engine, backend, now, modeRec, stored } = ctx;
   // A rotation archived the bound agent but its replacement is not created yet: the rights move to that replacement.
-  let rotatedFrom = supMode === "autopilot" && !authorizePending && !lock?.agent && lock?.previousAgent?.rotated && modeRec?.authorizedAgentId === lock.previousAgent.agentId
-    ? lock.previousAgent.agentId
-    : null;
+  ctx.rotatedFrom = rotatedFromOf(ctx);
   // Autopilot briefs only the bound agent (findSupervisor). A bound agent that is archived or missing, with no rotation
   // under way, is continued: the engine forks its conversation into one successor that takes the rights (no click).
-  let found = null;
-  let continuedFrom = null;
-  if (supMode === "autopilot" && !authorizePending) {
-    found = await findSupervisor(engine, backend, now);
-    const bound = modeRec?.authorizedAgentId ?? null;
-    if (!bound) {
-      // Nothing is bound (a switch from idle without --authorize): tell the maintainer once; the engine creates no agent.
-      if (!modeRec?.reauthNotified) {
-        const cleared = clearAuthorizedAgent(engine.dir, { notified: true, now });
-        if (cleared) {
-          emitNotify(engine.config, "supervisor.reauth-needed", {}, { dir: engine.dir, now, repo: engine.repo });
-        }
-      }
-    } else if (!found && !rotatedFrom) {
-      continuedFrom = bound;
-    } else if (found && !modeRec?.boundClaim && found.handle.agentId === bound && lock?.agent?.agentId !== bound && !(lock?.previousAgent?.rotated && lock.previousAgent.agentId === bound)) {
-      // The bound agent is a successor whose session write was refused or lost after the rights moved: record it, so its
-      // rotation, brief count, provider quota and quiet period apply.
-      if (!stored((cur) => ({ ...(cur || {}), agent: { kind: backend.kind, agentId: bound, provider: found.view.provider ?? null, at: new Date(now).toISOString(), briefs: 0 } }))) return { waiting: bound };
-      lock = readSession(engine.dir);
+  if (ctx.supMode !== "autopilot" || ctx.authorizePending) return null;
+  ctx.found = await findSupervisor(engine, backend, now);
+  const bound = modeRec?.authorizedAgentId ?? null;
+  if (!bound) {
+    // Nothing is bound (a switch from idle without --authorize): tell the maintainer once; the engine creates no agent.
+    if (!modeRec?.reauthNotified && clearAuthorizedAgent(engine.dir, { notified: true, now })) {
+      emitNotify(engine.config, "supervisor.reauth-needed", {}, { dir: engine.dir, now, repo: engine.repo });
     }
+    return null;
   }
-  // The agent a replacement continues: the bound agent of a continuation, else the engine's recorded one (read late: a
-  // rotation rewrites the record above).
-  const priorAgentOf = () => (continuedFrom
-    ? (lock?.agent?.agentId === continuedFrom ? lock.agent : { kind: backend.kind, agentId: continuedFrom })
-    : (lock?.agent ?? lock?.previousAgent ?? null));
-  if (!open.length && !watchDue && !supFresh.length && !authorizePending) return null;
-  let watchMark = watchDue ? { digest: watch.digest, keys: watch.facts.map((f) => f.key), at: new Date(now).toISOString() } : null;
-  if (supMode !== "autopilot" && !authorizePending) found = await findSupervisor(engine, backend, now);
+  if (!ctx.found && !ctx.rotatedFrom) {
+    ctx.continuedFrom = bound;
+    return null;
+  }
+  if (needsSuccessorRecord(ctx, bound)) {
+    // The bound agent is a successor whose session write was refused or lost after the rights moved: record it, so its
+    // rotation, brief count, provider quota and quiet period apply.
+    if (!stored((cur) => ({ ...(cur || {}), agent: { kind: backend.kind, agentId: bound, provider: ctx.found.view.provider ?? null, at: new Date(now).toISOString(), briefs: 0 } }))) {
+      return { result: { waiting: bound } };
+    }
+    ctx.lock = readSession(engine.dir);
+  }
+  return null;
+}
+
+function hasAnyDueWork(ctx) {
+  return Boolean(ctx.open.length || ctx.watchDue || ctx.supFresh.length || ctx.authorizePending);
+}
+
+async function archivePendingRotated(ctx) {
+  // A rotation recorded the agent as rotated but its archive failed: archive it now and start the replacement.
+  const rotatedAway = !ctx.lock?.agent && ctx.lock?.previousAgent?.rotated ? ctx.lock.previousAgent : null;
+  if (ctx.found && rotatedAway && ctx.found.handle.agentId === rotatedAway.agentId) {
+    await archiveAgent(ctx.engine, ctx.backend, rotatedAway);
+    ctx.found = null;
+  }
+}
+
+async function findAndBrokerStep(ctx) {
+  const reset = await resetForAuthorizePending(ctx);
+  if (reset) return reset;
+  const quiet = await evaluateAndCheckQuiet(ctx);
+  if (quiet) return quiet;
+  const binding = await resolveAutopilotBinding(ctx);
+  if (binding) return binding;
+  if (!hasAnyDueWork(ctx)) return { result: null };
+  ctx.watchMark = ctx.watchDue ? { digest: ctx.watch.digest, keys: ctx.watch.facts.map((f) => f.key), at: new Date(ctx.now).toISOString() } : null;
+  if (ctx.supMode !== "autopilot" && !ctx.authorizePending) ctx.found = await findSupervisor(ctx.engine, ctx.backend, ctx.now);
   // In autopilot with nothing bound, never create an agent without the maintainer's click: wait (the maintainer was
   // told above).
-  if (supMode === "autopilot" && !found && !authorizePending && !rotatedFrom && !continuedFrom) return { waiting: null, needsReauth: true };
-  // A rotation recorded the agent as rotated but its archive failed: archive it now and start the replacement.
-  const rotatedAway = !lock?.agent && lock?.previousAgent?.rotated ? lock.previousAgent : null;
-  if (found && rotatedAway && found.handle.agentId === rotatedAway.agentId) {
-    await archiveAgent(engine, backend, rotatedAway);
-    found = null;
+  if (ctx.supMode === "autopilot" && !ctx.found && !ctx.authorizePending && !ctx.rotatedFrom && !ctx.continuedFrom) {
+    return { result: { waiting: null, needsReauth: true } };
   }
-  if (found) found.view = { ...found.view, pendingPermissions: await brokerSupervisor(engine, found, backend) };
-  // The queue holds one brief per send: each failed brief is retried on its own without blocking the briefs after
-  // it. An older engine stored one briefIntent: read it once into the queue, then drop the field.
-  if (briefIntentOf(lock)) {
-    if (!stored((cur) => ({ ...cur, briefIntent: null, briefQueue: migratedQueue(cur, now) }))) return { waiting: found?.handle.agentId ?? null };
-    lock = readSession(engine.dir);
-  }
-  // Drop queued entries whose sessionKey no longer matches the supervisor session before evaluating rotation or queue state.
-  const supersededSession = (q) => Boolean(found?.view?.sessionKey) && q.agentId === found.handle.agentId && Boolean(q.sessionKey) && q.sessionKey !== found.view.sessionKey;
-  if (found?.view?.sessionKey && briefQueueOf(lock).some(supersededSession)) {
-    if (!stored((cur) => ({ ...cur, briefQueue: briefQueueOf(cur).filter((q) => !supersededSession(q)) }))) return { waiting: found.handle.agentId };
-    lock = readSession(engine.dir);
-  }
+  await archivePendingRotated(ctx);
+  if (ctx.found) ctx.found.view = { ...ctx.found.view, pendingPermissions: await brokerSupervisor(ctx.engine, ctx.found, ctx.backend) };
+  return null;
+}
+
+function shouldRotateOwn(ctx, own) {
+  const { engine, found, lock, supMode, modeRec, open, watchDue, supFresh, now } = ctx;
+  if (!own || busy(found.view) || briefQueueOf(lock).some((q) => q.agentId === own.agentId)) return false;
+  if (!rotationDue(engine.config, own, now)) return false;
+  if (supMode === "autopilot" && modeRec?.authorizedAgentId !== own.agentId) return false;
+  const hasDueWork = open.some((d) => d.briefed?.agentId !== own.agentId) || watchDue || supFresh.length > 0;
+  return hasDueWork && supervisorAvailability(engine, now)(pinnedChoice(engine.config, own.provider ?? null).provider);
+}
+
+async function rotateAndCleanQueueStep(ctx) {
+  const cleaned = cleanStaleQueue(ctx);
+  if (cleaned) return cleaned;
   // Rotation: the engine's own idle agent, over a limit, is replaced by a fresh one when a brief is due. A maintainer's
   // claiming session, a busy agent and an unavailable provider keep the agent as it is. In autopilot only the bound agent
   // rotates: an unbound one has no rights to hand on, and the engine creates no agent there without the maintainer's click.
   // The record (agent: null, previousAgent rotated) is written before the archive, so a refused write changes nothing and a
   // failed archive is retried above.
+  const { engine, backend, found, lock, now, supMode } = ctx;
   const own = found && !found.isClaim && lock?.agent?.agentId === found.handle.agentId ? lock.agent : null;
-  const ownQueued = own ? briefQueueOf(lock).some((q) => q.agentId === own.agentId) : false;
-  if (own && !busy(found.view) && !ownQueued && rotationDue(engine.config, own, now)
-    && (supMode !== "autopilot" || modeRec?.authorizedAgentId === own.agentId)
-    && (open.some((d) => d.briefed?.agentId !== own.agentId) || watchDue || supFresh.length > 0)
-    && supervisorAvailability(engine, now)(pinnedChoice(engine.config, own.provider ?? null).provider)) {
-    if (editSession(engine.dir, (cur) => ({ ...(clearBriefs(cur)), agent: null, previousAgent: { ...own, rotated: true } }), now)?.ok === false) return { waiting: own.agentId };
-    lock = readSession(engine.dir);
-    if (supMode === "autopilot") rotatedFrom = own.agentId;
+  if (shouldRotateOwn(ctx, own)) {
+    if (editSession(engine.dir, (cur) => ({ ...(clearBriefs(cur)), agent: null, previousAgent: { ...own, rotated: true } }), now)?.ok === false) {
+      return { result: { waiting: own.agentId } };
+    }
+    ctx.lock = readSession(engine.dir);
+    if (supMode === "autopilot") ctx.rotatedFrom = own.agentId;
     await archiveAgent(engine, backend, own);
-    found = null;
+    ctx.found = null;
   }
   // A replacement made by a rotation starts empty: the watch facts always go in its first prompt, all of them new to it.
-  const rotatedBrief = !found && Boolean(lock?.previousAgent?.rotated) && !lock?.agent;
-  if (rotatedBrief) {
-    watchMark ??= { digest: watch.digest ?? null, keys: watch.facts.map((f) => f.key), at: new Date(now).toISOString() };
-    fresh = watch.facts.map((f) => f.key);
+  if (!ctx.found && Boolean(ctx.lock?.previousAgent?.rotated) && !ctx.lock?.agent) {
+    ctx.watchMark ??= { digest: ctx.watch.digest ?? null, keys: ctx.watch.facts.map((f) => f.key), at: new Date(now).toISOString() };
+    ctx.fresh = ctx.watch.facts.map((f) => f.key);
   }
-  const currentProvider = found && !found.isClaim && lock?.agent?.agentId === found.handle.agentId ? lock.agent.provider ?? null : null;
+  return null;
+}
+
+function detectTurnQuotaRejection(currentProvider, found, turn, priorQuota, now) {
+  return quotaRejection(currentProvider, found.view.lastFailure, found.view.updatedAt, now, priorQuota?.failures)
+    ?? quotaRejection(currentProvider, found.view.lastError, found.view.updatedAt, now, priorQuota?.failures)
+    ?? assistantQuotaRejection(currentProvider, turn, { suspension: { failedTurn: priorQuota?.turn }, quotaRecoveries: priorQuota?.failures ?? 0 }, now);
+}
+
+function currentAgentProvider(found, lock) {
+  return found && !found.isClaim && lock?.agent?.agentId === found.handle.agentId
+    ? lock.agent.provider ?? null
+    : null;
+}
+
+function turnKeyOf(turn, view) {
+  return turn?.id ?? turn?.at ?? view.lastFailure?.turnId ?? view.updatedAt ?? null;
+}
+
+async function refreshAgentQuota(ctx) {
+  const { engine, backend, found, lock, now, stored } = ctx;
+  ctx.currentProvider = currentAgentProvider(found, lock);
   const priorQuota = lock?.quota?.agentId === found?.handle.agentId ? lock?.quota : null;
-  let quota = priorQuota;
-  if (currentProvider && !busy(found.view)) {
-    const turn = await backend.lastTurn(found.handle);
-    const turnKey = turn?.id ?? turn?.at ?? found.view.lastFailure?.turnId ?? found.view.updatedAt ?? null;
-    if (turnKey && turnKey !== priorQuota?.turn) {
-      const rejected =
-        quotaRejection(currentProvider, found.view.lastFailure, found.view.updatedAt, now, priorQuota?.failures) ??
-        quotaRejection(currentProvider, found.view.lastError, found.view.updatedAt, now, priorQuota?.failures) ??
-        assistantQuotaRejection(currentProvider, turn, { suspension: { failedTurn: priorQuota?.turn }, quotaRecoveries: priorQuota?.failures ?? 0 }, now);
-      if (rejected) {
-        recordQuotaRejection(engine.dir, rejected, now);
-        quota = { ...rejected, turn: turnKey, agentId: found.handle.agentId, observedAt: new Date(now).toISOString() };
-        if (!stored((cur) => ({ ...cur, quota }))) return { waiting: found.handle.agentId };
-      } else if (priorQuota) {
-        quota = null;
-        if (!stored((cur) => ({ ...cur, quota: null }))) return { waiting: found.handle.agentId };
-      }
-    }
+  ctx.quota = priorQuota;
+  if (!ctx.currentProvider || busy(found.view)) return null;
+  const turn = await backend.lastTurn(found.handle);
+  const turnKey = turnKeyOf(turn, found.view);
+  if (!turnKey || turnKey === priorQuota?.turn) return null;
+  const rejected = detectTurnQuotaRejection(ctx.currentProvider, found, turn, priorQuota, now);
+  if (rejected) {
+    recordQuotaRejection(engine.dir, rejected, now);
+    const nextQuota = { ...rejected, turn: turnKey, agentId: found.handle.agentId, observedAt: new Date(now).toISOString() };
+    ctx.quota = nextQuota;
+    if (!stored((cur) => ({ ...cur, quota: nextQuota }))) return { result: { waiting: found.handle.agentId } };
+    return null;
   }
-  const available = supervisorAvailability(engine, now);
-  const pinned = pinnedChoice(engine.config, priorAgentOf()?.provider ?? null);
+  if (priorQuota) {
+    ctx.quota = null;
+    if (!stored((cur) => ({ ...cur, quota: null }))) return { result: { waiting: found.handle.agentId } };
+  }
+  return null;
+}
+
+function selectNewSupervisorChoice(ctx, available) {
+  const { engine, found, now } = ctx;
   // A new supervisor keeps its predecessor's provider while that is available; with none to keep, the balancer (when on) picks.
-  const previousProvider = priorAgentOf()?.provider ?? null;
+  const previousProvider = priorAgentOf(ctx)?.provider ?? null;
+  const pinned = pinnedChoice(engine.config, previousProvider);
   const keepsPrevious = Boolean(previousProvider) && pinned.provider === previousProvider && available(previousProvider);
   const balance = !found && !keepsPrevious && engine.config.balancer?.enabled
     ? { usage: readUsage(engineState(engine)), load: loadOf(listRuns(engineState(engine))), now }
     : null;
-  const choice = !found && !keepsPrevious && (balance || !available(pinned.provider)) ? supervisorChoice(engine.config, { available, balance }) : pinned;
+  return !found && !keepsPrevious && (balance || !available(pinned.provider))
+    ? supervisorChoice(engine.config, { available, balance })
+    : pinned;
+}
+
+function computePendingWork(ctx) {
+  const { found, lock, now, open, supFresh, watchMark, quota } = ctx;
   const queue = briefQueueOf(lock);
   const queueForAgent = found ? queue.filter((q) => q.agentId === found.handle.agentId) : [];
-  const dueQueue = found ? queueForAgent.filter((q) => q.nextAt == null || now >= Date.parse(q.nextAt)) : [];
+  ctx.dueQueue = found ? queueForAgent.filter((q) => q.nextAt == null || now >= Date.parse(q.nextAt)) : [];
   const queuedIds = new Set(queueForAgent.flatMap((q) => q.ids ?? []));
   const queuedEvents = new Set(queueForAgent.flatMap((q) => q.events ?? []));
   const queuedWatch = queueForAgent.some((q) => q.watch);
-  const pending = !found ? open : open.filter((d) => !queuedIds.has(d.id)
+  ctx.pending = !found ? open : open.filter((d) => !queuedIds.has(d.id)
     && (d.briefed?.agentId !== found.handle.agentId || (quota && d.briefed.at <= quota.observedAt)));
-  const freshForNew = supFresh.filter((x) => !queuedEvents.has(x.key));
-  const watchForNew = watchMark && !queuedWatch ? watchMark : null;
-  if (!found && !pending.length && !watchMark && !supFresh.length && !authorizePending) return null;
-  if (found && !dueQueue.length && !pending.length && !watchForNew && !freshForNew.length && !authorizePending) {
-    if (queueForAgent.length) return { waiting: found.handle.agentId };
-    return null;
+  ctx.freshForNew = supFresh.filter((x) => !queuedEvents.has(x.key));
+  ctx.watchForNew = watchMark && !queuedWatch ? watchMark : null;
+  return queueForAgent;
+}
+
+function hasExistingWork(ctx) {
+  return Boolean(ctx.dueQueue.length || ctx.pending.length || ctx.watchForNew || ctx.freshForNew.length || ctx.authorizePending);
+}
+
+async function prepareBriefStep(ctx) {
+  const quotaWait = await refreshAgentQuota(ctx);
+  if (quotaWait) return quotaWait;
+  const { engine, found, now, watchMark, supFresh, authorizePending, currentProvider } = ctx;
+  const available = supervisorAvailability(engine, now);
+  ctx.choice = selectNewSupervisorChoice(ctx, available);
+  const queueForAgent = computePendingWork(ctx);
+  if (!found && !ctx.pending.length && !watchMark && !supFresh.length && !authorizePending) return { result: null };
+  if (found && !hasExistingWork(ctx)) {
+    return { result: queueForAgent.length ? { waiting: found.handle.agentId } : null };
   }
-  const facts = watchMark ? watch.facts : null;
+  ctx.facts = watchMark ? ctx.watch.facts : null;
   // Quota is a wait in place: the brief goes out again once the supervisor's provider has quota. A busy agent
   // waits too: no queued retry and no new brief goes out while it is busy.
   if (found && (busy(found.view) || (currentProvider && !available(currentProvider)))) {
-    return { waiting: found.handle.agentId };
+    return { result: { waiting: found.handle.agentId } };
   }
-  if (!found && !available(choice.provider)) return { waiting: null };
-  const rules = activeRules(engine.store);
-  const pause = activePause(engine.store);
-  const liveRuns = pause ? listRuns(engineState(engine)).filter((r) => ACTIVE_STATES.includes(r.state)).length : 0;
-  let agentId;
-  let created = false;
-  let handoff = null;
-  const deliveryErrors = [];
-  let briefedIds = [];
-  let sentEventKeys = [];
-  let sentWatch = null;
-  let deliveredCount = 0;
-  const recordSuccess = (entry) => {
-    briefedIds.push(...markBriefed(engineState(engine), entry.ids ?? [], agentId, now));
-    const keys = new Set(entry.events ?? []);
-    const sent = supFresh.filter((x) => keys.has(x.key));
-    if (supEval && sent.length) {
-      const state = !sent.some((x) => x.kind === "quota") ? { ...supEval.state, pendingQuota: null } : supEval.state;
-      commitSupervisorDelivery(engine, state, sent, now, entry.id);
-    }
-    sentEventKeys.push(...sent.map((x) => x.key));
-    if (entry.watch) sentWatch = entry.watch;
-    deliveredCount++;
-  };
-  const removeQueued = (id) => stored((cur) => {
-    const q = briefQueueOf(cur);
-    if (!q.some((e) => e.id === id)) return cur;
-    return { ...cur, briefQueue: q.filter((e) => e.id !== id) };
-  });
-  // Removes a delivered entry and persists rotation count, watch marker and lastDeliveredAt in one locked write.
-  // Returns false when the session lock is busy so the caller waits without recording success or double-counting.
-  const completeQueued = (entry) => {
-    const at = new Date(now).toISOString();
-    return stored((cur) => {
-      const q = briefQueueOf(cur);
-      if (!q.some((e) => e.id === entry.id)) return cur;
-      const counted = cur?.agent?.agentId === agentId ? { agent: { ...cur.agent, briefs: (cur.agent.briefs ?? 0) + 1 } } : {};
-      return {
-        ...cur,
-        briefQueue: q.filter((e) => e.id !== entry.id),
-        ...counted,
-        ...(entry.watch ? { watch: entry.watch } : {}),
-        lastDeliveredAt: at,
-      };
-    });
-  };
-  // Records a failed try on its own brief. Returns false when the session lock is busy: nothing is recorded, so the
-  // caller waits and the next tick retries the same try with the backoff unchanged.
-  const failQueued = (entry, error) => {
-    const message = firstLine(error);
-    const attempts = (entry.attempts ?? 0) + 1;
-    const at = new Date(now).toISOString();
-    if (attempts >= BRIEF_RETRY_MAX) {
-      // Remove from the queue ahead of the side effects: on a busy lock the next tick retries the removal, so one
-      // brief yields one dead letter.
-      if (!removeQueued(entry.id)) return false;
-      engineState(engine).deadLetters.append({
-        id: entry.id, kind: "brief",
-        subject: { agentId: entry.agentId, decisions: entry.ids ?? [], events: entry.events ?? [] },
-        deliveries: [...(entry.deliveries ?? []), at], deadAt: at, lastError: message,
-      });
-      engineState(engine).events.append({ kind: "supervisor.brief-dead-letter", id: entry.id, agentId: entry.agentId }, now);
-      markBriefEventsDead(engine, entry.events ?? [], now);
-      briefedIds.push(...markBriefed(engineState(engine), entry.ids ?? [], entry.agentId, now));
-      return true;
-    }
-    const nextAt = new Date(now + BRIEF_RETRY_BASE_MS * 2 ** (attempts - 1)).toISOString();
-    if (!stored((cur) => {
-      const q = briefQueueOf(cur);
-      if (!q.some((e) => e.id === entry.id)) return cur;
-      return { ...cur, briefQueue: q.map((e) => (e.id === entry.id ? { ...e, attempts, deliveries: [...(e.deliveries ?? []), at], lastError: message, nextAt } : e)) };
-    })) return false;
-    deliveryErrors.push({ id: entry.id, error: message, attempts, max: BRIEF_RETRY_MAX, nextAt });
-    return true;
-  };
-  if (found) {
-    agentId = found.handle.agentId;
-    for (const entry of dueQueue) {
-      try {
-        // A retry sends the text of the first attempt: the same key then always names the same request.
-        await deliverMessage(backend, found.handle, entry.text, entry.id, true);
-      } catch (error) {
-        // The backend refuses a key it holds with another body: that request was accepted earlier. It counts as
-        // delivered; the queued entry names what that brief carried.
-        const conflict = isRequestKeyConflict(error);
-        const rejected = !conflict && currentProvider && quotaRejection(currentProvider, error, now, now, quota?.failures);
-        if (conflict) {
-          if (!completeQueued(entry)) return { waiting: agentId, ...(deliveryErrors.length ? { deliveryErrors } : {}) };
-          engineState(engine).events.append({ kind: "supervisor.brief-key-conflict", agentId, id: entry.id }, now);
-          recordSuccess(entry);
-          continue;
-        }
-        if (rejected) {
-          recordQuotaRejection(engine.dir, rejected, now);
-          quota = { ...rejected, turn: entry.id, agentId, observedAt: new Date(now).toISOString() };
-          ackQuietPeriod(engine, entry.events ?? [], now);
-          removeQueued(entry.id);
-          stored((cur) => ({ ...cur, quota }));
-          return { waiting: agentId, ...(deliveryErrors.length ? { deliveryErrors } : {}) };
-        }
-        if (!failQueued(entry, error)) return { waiting: agentId, ...(deliveryErrors.length ? { deliveryErrors } : {}) };
-        continue;
-      }
-      if (!completeQueued(entry)) return { waiting: agentId, ...(deliveryErrors.length ? { deliveryErrors } : {}) };
-      recordSuccess(entry);
-    }
-    // Decisions and events that no queued brief carries make a new brief, tried in the same tick.
-    const newIds = pending.map((d) => d.id);
-    const newEvents = freshForNew;
-    if (newIds.length || watchForNew || newEvents.length || authorizePending) {
-      if (!await readyToSend(backend, found.handle, found.view)) return { waiting: agentId, ...(deliveryErrors.length ? { deliveryErrors } : {}) };
-      const newEventLines = supEval ? formatEventLines(newEvents, supEval.state.ledger) : [];
-      const evDigest = newEvents.length ? `:${newEvents.map((x) => x.key).sort().join(",")}` : "";
-      const text = supervisorBrief({ repo: engine.repo, rules, decisions: pending, pause, liveRuns, facts, fresh, events: newEventLines, mode: supMode, language: engine.config.report?.language ?? "en", authorized: supMode !== "autopilot" || authorizePending || isAuthorizedAgent(engine.dir, agentId) });
-      const entry = {
-        agentId, ids: newIds, events: newEvents.map((x) => x.key), watch: watchForNew,
-        id: messageId(agentId, `brief:${new Date(now).toISOString()}:${quota?.turn ?? "initial"}:${newIds.join(",")}:${watchForNew?.digest ?? ""}${evDigest}`),
-        text, sessionKey: found.view.sessionKey ?? null, createdAt: now, attempts: 0, deliveries: [], nextAt: null, lastError: null,
-      };
-      if (!stored((cur) => ({ ...cur, briefQueue: [...briefQueueOf(cur), entry] }))) return { waiting: agentId, ...(deliveryErrors.length ? { deliveryErrors } : {}) };
-      let delivered = false;
-      try {
-        await deliverMessage(backend, found.handle, entry.text, entry.id, false);
-        delivered = true;
-      } catch (error) {
-        const conflict = isRequestKeyConflict(error);
-        const rejected = !conflict && currentProvider && quotaRejection(currentProvider, error, now, now, quota?.failures);
-        if (conflict) {
-          if (!completeQueued(entry)) return { waiting: agentId, ...(deliveryErrors.length ? { deliveryErrors } : {}) };
-          engineState(engine).events.append({ kind: "supervisor.brief-key-conflict", agentId, id: entry.id }, now);
-          recordSuccess(entry);
-        } else if (rejected) {
-          recordQuotaRejection(engine.dir, rejected, now);
-          quota = { ...rejected, turn: entry.id, agentId, observedAt: new Date(now).toISOString() };
-          ackQuietPeriod(engine, entry.events ?? [], now);
-          removeQueued(entry.id);
-          stored((cur) => ({ ...cur, quota }));
-          return { waiting: agentId, ...(deliveryErrors.length ? { deliveryErrors } : {}) };
-        } else if (!failQueued(entry, error)) {
-          return { waiting: agentId, ...(deliveryErrors.length ? { deliveryErrors } : {}) };
-        }
-      }
-      if (delivered) {
-        if (!completeQueued(entry)) return { waiting: agentId, ...(deliveryErrors.length ? { deliveryErrors } : {}) };
-        recordSuccess(entry);
-      }
-    }
-    if (!briefedIds.length && !sentEventKeys.length && !sentWatch && !deliveredCount && !deliveryErrors.length) {
-      const remaining = briefQueueOf(readSession(engine.dir)).filter((q) => q.agentId === agentId);
-      if (remaining.length) return { waiting: agentId };
-      return null;
-    }
-  } else {
-    // No supervisor agent: the engine starts one (no approval; docs/architecture-v3 section 10), once the lock that
-    // records it is free, so a busy lock never leads to a second agent.
-    if (!stored((cur) => ({ ...(cur || {}) }))) return { waiting: null };
-    const prior = priorAgentOf();
-    const previous = prior?.agentId ?? "none";
-    // A gone supervisor's conversation goes to its replacement where the backend can fork it. A rotated one's does not:
-    // the rotation exists to start with an empty conversation.
-    let attachments;
-    if (prior?.agentId && !prior.rotated && prior.kind === backend.kind && typeof backend.forkContext === "function") {
-      try {
-        const attachment = await backend.forkContext(prior);
-        if (attachment) attachments = [attachment];
-      } catch (e) {
-        ignore("the previous supervisor's context cannot be forked: start without an attachment", e);
-      }
-    }
-    // The supervisor runs in the repo root, so it is confined like any other agent: the backend invokes preConfine
-    // with the root before the agent starts, so its first turn already carries the supervisor's deny list.
-    const preConfine = (targetDir) => {
-      if (!targetDir) return null;
-      const confined = confineWorktree(engine.config, { role: "supervisor", provider: parseTarget(choice.provider).provider }, targetDir);
-      if (confined?.problems?.length) throw new Error(`supervisor worktree confinement failed: ${confined.problems.join("; ")}`);
-      if (confined) engineState(engine).events.append({ kind: "supervisor.confine", file: confined.file, problems: confined.problems }, now);
-      return confined?.launch ?? null;
-    };
-    const handle = await backend.create({
-      run: null, title: `Supervisor · ${engine.repo}`, workspaceTitle: SUPERVISOR_WORKSPACE_TITLE, cwd: engine.config.root, worktree: null, worktreeKey: SUPERVISOR_KEY, primaryProject: true,
-      prompt: supervisorPrompt({ repo: engine.repo, root: engine.config.root, rules, decisions: pending, pause, liveRuns, facts, fresh, events: supEventLines, mode: supMode, language: engine.config.report?.language ?? "en" }),
-      ...(attachments ? { attachments } : {}),
-      outputSchema: null,
-      provider: choice.paseo.provider, model: choice.paseo.model, thinking: choice.paseo.thinking, mode: choice.mode,
-      labels: supervisorLabels(engine.repo), metadata: { "apm.role": "supervisor", "apm.repo": engine.repo },
-      idempotencyKey: `apm-supervisor:${engine.repo}:after:${previous}`,
-      preConfine,
-    });
-    agentId = handle.agentId;
-    created = true;
-    // Recorded before the session write, which a busy lock can refuse: the next tick only finds this agent by its label.
-    // The rights of a rotated agent move first for the same reason, so that tick finds the replacement already bound.
-    engineState(engine).events.append({ kind: "supervisor.created", agentId, provider: choice.provider, ...(choice.why ? { why: choice.why } : {}) }, now);
-    if (!authorizePending && (rotatedFrom || continuedFrom)) transferAuthorizedAgent(engine.dir, rotatedFrom ?? continuedFrom, agentId, { now, reason: rotatedFrom ? "rotation" : "continuation" });
-    if (!stored((cur) => ({ ...(clearBriefs(cur)), quota: null, previousAgent: null, lastDeliveredAt: new Date(now).toISOString(), agent: { kind: backend.kind, agentId, provider: choice.provider, ...(choice.why ? { providerReason: choice.why } : {}), at: new Date(now).toISOString(), briefs: 1 } }))) return { waiting: null };
-    if (authorizePending) bindAuthorizedAgent(engine.dir, agentId, { now });
-    if (previous !== "none") {
-      const fromProvider = prior.provider ?? null;
-      handoff = { from: previous, fromProvider, toProvider: choice.provider, hasContext: Boolean(attachments) };
-      engineState(engine).events.append({ kind: "supervisor.handoff", fromAgentId: previous, toAgentId: agentId, fromProvider, toProvider: choice.provider, hasContext: Boolean(attachments), reason: prior.rotated ? "rotated" : "original gone" }, now);
-    }
-  }
-  if (!found) {
-    const briefed = markBriefed(engineState(engine), pending.map((d) => d.id), agentId, now);
-    const sentEvents = supFresh;
-    if (supEval && sentEvents.length) {
-      const state = !sentEvents.some((x) => x.kind === "quota") ? { ...supEval.state, pendingQuota: null } : supEval.state;
-      commitSupervisorDelivery(engine, state, sentEvents, now, null);
-    }
-    if (watchMark && !stored((cur) => ({ ...cur, watch: watchMark }))) return { waiting: agentId };
-    return { agentId, briefed, created, ...(watchMark ? { watch: watchMark.digest } : {}), ...(sentEvents.length ? { events: sentEvents.map((x) => x.key) } : {}), ...(handoff ? { handoff } : {}) };
-  }
-  return { agentId, briefed: briefedIds, created, ...(sentWatch ? { watch: sentWatch.digest } : {}), ...(sentEventKeys.length ? { events: sentEventKeys } : {}), ...(deliveryErrors.length ? { deliveryErrors } : {}) };
+  if (!found && !available(ctx.choice.provider)) return { result: { waiting: null } };
+  ctx.rules = activeRules(engine.store);
+  ctx.pause = activeDispatchPause(engine.store);
+  ctx.liveRuns = ctx.pause ? listRuns(engineState(engine)).filter((r) => ACTIVE_STATES.includes(r.state)).length : 0;
+  return null;
+}
+
+export async function briefSupervisor(engine, { snap = null, panel = null, enqueueJob = null } = {}) {
+  const gate = await gateBriefSupervisor(engine, { snap, panel, enqueueJob });
+  if (gate.done) return gate.result;
+  const ctx = gate.ctx;
+  const brokered = await findAndBrokerStep(ctx);
+  if (brokered) return brokered.result;
+  const rotated = await rotateAndCleanQueueStep(ctx);
+  if (rotated) return rotated.result;
+  const planned = await prepareBriefStep(ctx);
+  if (planned) return planned.result;
+  if (!ctx.found) return createSupervisorStep(ctx);
+  const drained = await drainDueQueueStep(ctx);
+  if (drained) return drained.result;
+  return sendNewBriefStep(ctx);
 }
 
