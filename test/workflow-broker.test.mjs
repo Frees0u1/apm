@@ -76,6 +76,10 @@ test("broker: apm-flow commands follow the command manifest", () => {
   assert.equal(ask("verifier", bash("apm-flow status --json")).decision, "approve");
   assert.equal(ask("supervisor", bash("apm-flow profile use frugal")).decision, "deny");
   assert.equal(ask("verifier", bash("apm-flow frobnicate")).decision, "pending");
+  // `notify log` is a read for the implementer; `notify emit` stays the maintainer's, and other roles may not read it.
+  assert.deepEqual([ask("implementer", bash("node bin/apm-flow.mjs notify log --json")).decision, ask("implementer", bash("node bin/apm-flow.mjs notify log --json")).rule], ["approve", "manifest:notify log"]);
+  assert.deepEqual([ask("implementer", bash("apm-flow notify emit pr.ready")).decision, ask("implementer", bash("apm-flow notify emit pr.ready")).rule], ["deny", "manifest:notify emit"]);
+  assert.deepEqual([ask("verifier", bash("node bin/apm-flow.mjs notify log --json")).decision, ask("verifier", bash("node bin/apm-flow.mjs notify log --json")).rule], ["deny", "manifest:notify log"]);
 });
 
 test("broker: a grant approves what it covers, for its role (or *) and provider; grants come first", () => {
