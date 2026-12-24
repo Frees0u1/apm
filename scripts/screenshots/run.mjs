@@ -279,8 +279,10 @@ try {
         if (view === "settings-about") { await page.getByLabel("Open About").first().click({ timeout: 3000 }); await page.waitForTimeout(400); }
       } else await page.getByText(LABEL[view], { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
       for (const text of openText ? openText.split(">") : []) {
+        // The label keeps its 3 s wait for a control that renders late; only then does the exact text count.
         const byLabel = page.getByLabel(text.trim()).first();
-        await ((await byLabel.count()) ? byLabel : page.getByText(text.trim(), { exact: true }).first()).click({ timeout: 3000 });
+        const target = await byLabel.waitFor({ timeout: 3000 }).then(() => byLabel, () => page.getByText(text.trim(), { exact: true }).first());
+        await target.click({ timeout: 3000 });
         await page.waitForTimeout(400);
       }
       await page.waitForTimeout(600);
