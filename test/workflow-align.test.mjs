@@ -173,9 +173,16 @@ test("READMEs: switcher both ways, and both link every docs page", () => {
   const zh = read("README.zh-CN.md");
   assert.ok(en.includes("](README.zh-CN.md)") || en.includes('href="README.zh-CN.md"'), "README.md links the Chinese version");
   assert.ok(zh.includes('href="README.md"'), "README.zh-CN.md links the English version");
-  for (const page of fs.readdirSync(path.join(repoRoot, "docs")).filter((f) => f.endsWith(".md") && !["design.md", "skill-kit-maintenance.md", "workflow-kit-plan.md"].includes(f))) {
+  const pages = fs.readdirSync(path.join(repoRoot, "docs")).filter((f) => f.endsWith(".md") && !["design.md", "skill-kit-maintenance.md", "workflow-kit-plan.md"].includes(f));
+  for (const page of pages.filter((f) => !f.endsWith(".zh-CN.md"))) {
     assert.ok(en.includes(`docs/${page}`), `README.md links docs/${page}`);
     assert.ok(zh.includes(`docs/${page}`), `README.zh-CN.md links docs/${page}`);
+  }
+  // A Chinese page is reached from the switcher of its English page, and links back.
+  for (const page of pages.filter((f) => f.endsWith(".zh-CN.md"))) {
+    const twin = page.replace(".zh-CN.md", ".md");
+    assert.ok(read(`docs/${twin}`).includes(`href="${page}"`), `docs/${twin} links docs/${page}`);
+    assert.ok(read(`docs/${page}`).includes(`href="${twin}"`), `docs/${page} links docs/${twin}`);
   }
 });
 

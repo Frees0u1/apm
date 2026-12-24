@@ -58,10 +58,17 @@ paseo plugin install git:Frees0u1/apm --ref v0.7.2
 
 Open the APM board in Paseo. Select your repository and turn on the engine. Move an issue to `Ready`, and an agent starts work.[^setup]
 
+## Early development
+
+APM is in early development. Try it, open issues and send PRs: we welcome contributors.
+
+Do you have a project that needs only a developer? Start a [discussion](https://github.com/Frees0u1/apm/discussions) and we can talk about collaboration.
+
 ## Documentation
 
 | Topic | Guide |
 |---|---|
+| Short answers | [FAQ](docs/faq.md) |
 | Install and upgrade | [Setup](docs/setup.md) |
 | Issue states, review and merge | [Workflow](docs/workflow.md) |
 | Models, quota and profiles | [Configuration](docs/configuration.md) |

@@ -9,18 +9,26 @@ import { decide } from "../workflow/lib/broker.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { answerPermission, brokerRequests, buildAskRecord, denialMessage, parseDraftOption } from "../workflow/lib/engine/permissions.mjs";
 import { createRun, newRun, readRun, transition } from "../workflow/lib/engine/runs.mjs";
+import { filesState } from "../workflow/lib/engine/state/index.mjs";
 import { rolePolicy, compile, POLICY_ROLES } from "../workflow/lib/policy.mjs";
-import { draftFacts } from "../workflow/lib/request.mjs";
+import { draftFacts, fileRequest } from "../workflow/lib/request.mjs";
 
 const ROLES = ["implementer", "setup", "verifier", "reviewer", "planner", "supervisor"];
+const WAIT_ROLES = ["implementer", "setup", "verifier", "reviewer", "supervisor"];
 const ctx = { worktree: "/r/.worktrees/issue-1", repo: "/r", commands: { test: "npm test", setup: "npm ci" } };
 const bash = (command, id = "p1") => ({ id, provider: "claude", name: "Bash", kind: "tool", input: { command } });
-const decideFor = (role, command, extra = {}) => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), grants: [], request: bash(command), ctx: { ...ctx, ...extra } });
+const reqFor = (provider, command, id = "p1") => {
+  const name = provider === "codex" ? "exec_command" : provider === "agy" ? "run_command" : "Bash";
+  return { id, provider, name, kind: "tool", input: { command } };
+};
+const decideFor = (role, command, extra = {}, provider = "claude") => decide({ run: { role, provider }, policy: rolePolicy({}, role), grants: [], request: reqFor(provider, command), ctx: { ...ctx, ...extra } });
 const FILE = "apm-flow request file --file .apm/tmp/draft.json";
+const INLINE = "apm-flow request file --title 'Fix parser' --body 'Details' --type Bug --state Triage";
+const INLINE_NODE = "node bin/apm-flow.mjs request file --title 'Fix parser' --body 'Details' --type Bug --state Triage --label Area:Kit";
 
-test("intake ask: every role waits with held reason intake-file; unattended-allow does not settle it", () => {
-  for (const role of ROLES) {
-    for (const command of [FILE, "apm-flow request file --upstream --title t --body b", "node bin/apm-flow.mjs request file --file d.json"]) {
+test("intake ask: implementer, setup, verifier, reviewer and brokered supervisor wait for every form; unattended-allow does not settle it", () => {
+  for (const role of WAIT_ROLES) {
+    for (const command of [INLINE, INLINE_NODE, FILE, "apm-flow request file --upstream --title t --body b", "node bin/apm-flow.mjs request file --file d.json"]) {
       const d = decideFor(role, command);
       assert.deepEqual([d.decision, d.rule, d.held, d.response], ["pending", "rule:intake-file", "intake-file", null], `${role}: ${command}`);
       const unattended = decideFor(role, command, { unattended: true });
@@ -29,6 +37,61 @@ test("intake ask: every role waits with held reason intake-file; unattended-allo
     // The read-only sub-commands stay allowed, and the ask is neither a deny nor an allow of the manifest.
     assert.equal(decideFor(role, "apm-flow request check --file .apm/tmp/draft.json").decision, "approve", role);
   }
+});
+
+test("intake ask: planner approves inline filings for claude, codebuddy, codex and agy with no held reason (#1697 AC-1)", () => {
+  const inlineWithTextWords = "apm-flow request file --title 'Mention --file and --upstream' --body 'Not an Epic' --type Bug --state Triage";
+  for (const provider of ["claude", "codebuddy", "codex", "agy"]) {
+    for (const command of [INLINE, INLINE_NODE, inlineWithTextWords]) {
+      const d = decideFor("planner", command, {}, provider);
+      assert.equal(d.decision, "approve", `${provider}: ${command}`);
+      assert.equal(d.rule, "rule:intake-file inline", `${provider}: ${command}`);
+      assert.equal(d.held, undefined, `${provider}: ${command}`);
+      assert.equal(d.response?.behavior, "allow", `${provider}: ${command}`);
+    }
+  }
+  assert.equal(decideFor("planner", "apm-flow request check --title t --body b --type Bug --state Triage").decision, "approve");
+});
+
+test("intake ask: planner keeps the intake-file card for --file, --upstream, Epic label, redirect or substitution (#1697 AC-2)", () => {
+  const heldCases = [
+    FILE,
+    "apm-flow request file --file=.apm/tmp/draft.json",
+    "node bin/apm-flow.mjs request file --file d.json",
+    "apm-flow request file --upstream --title t --body b --type Bug --state Triage",
+    "apm-flow request file --title t --body b --type Task --state Triage --label Epic",
+    "apm-flow request file --title t --body b --type Task --state Triage --label=epic",
+    "apm-flow request file --title t --body b --type Task --state Triage --label Area:Kit,Epic",
+    'apm-flow request file --title "$(cat notes.md)" --body b --type Bug --state Triage',
+    'node bin/apm-flow.mjs request file --title "$(cat notes.md)" --body b --type Bug --state Triage',
+    "apm-flow request file --title t --body b --type Bug --state Triage > .apm/tmp/out.txt",
+    // An environment prefix can point the write at another repository or identity.
+    "GH_REPO=other/repo apm-flow request file --title t --body b --type Bug --state Triage",
+    "env GH_REPO=other/repo apm-flow request file --title t --body b --type Bug --state Triage",
+    "env GH_TOKEN=x apm-flow request file --title t --body b --type Bug --state Triage",
+    "timeout 30 apm-flow request file --title t --body b --type Bug --state Triage",
+    "apm-flow request file --repo other/repo --title t --body b --type Bug --state Triage",
+    // A data prefix is not a loader name, so the unit stays readable, but it still changes how the filing runs.
+    "HTTPS_PROXY=http://proxy.example:8080 apm-flow request file --title t --body b --type Bug --state Triage",
+    "CI=1 apm-flow request file --title t --body b --type Bug --state Triage",
+  ];
+  for (const command of heldCases) {
+    const d = decideFor("planner", command);
+    assert.deepEqual([d.decision, d.rule, d.held, d.response], ["pending", "rule:intake-file", "intake-file", null], command);
+    const unattended = decideFor("planner", command, { unattended: true });
+    assert.deepEqual([unattended.decision, unattended.held], ["pending", "intake-file"], `unattended: ${command}`);
+  }
+  // `request file` files on the repository of its directory: after a `cd` or `pushd` out of the worktree (the primary
+  // checkout, a readable kit clone, anywhere) the filing waits on the card. Each line also waits unattended.
+  const tail = "apm-flow request file --title t --body b --type Bug --state Triage";
+  for (const command of [`cd /r && ${tail}`, `cd .. && ${tail}`, `cd /opt/kit; ${tail}`, `pushd /opt/kit && ${tail}`, `cd ~ && ${tail}`]) {
+    for (const extra of [{}, { unattended: true }]) {
+      const d = decideFor("planner", command, extra);
+      assert.deepEqual([d.decision, d.held], ["pending", "intake-file"], `${JSON.stringify(extra)} ${command}`);
+    }
+  }
+  // A `cd` that stays inside the worktree files on the same repository.
+  assert.equal(decideFor("planner", `cd .apm/tmp && ${tail}`).decision, "approve");
 });
 
 test("intake ask: a maintainer's grant or a deny elsewhere on the line still decides as before", () => {
@@ -65,7 +128,7 @@ test("intake ask: no compiled allow covers request file, none denies it, and the
   }
 });
 
-function setup(t, { cwd = null } = {}) {
+function setup(t, { cwd = null, role = "planner" } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-intake-"));
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-intake-home-"));
   t.after(() => [dir, home].forEach((d) => fs.rmSync(d, { recursive: true, force: true })));
@@ -73,7 +136,7 @@ function setup(t, { cwd = null } = {}) {
   let clock = Date.parse("2026-12-22T10:00:00Z");
   const now = () => clock;
   const engine = { dir, config: { commands: { test: "npm test" }, root: dir }, store, now };
-  const r = newRun({ repo: "acme/widgets", issue: 98, role: "planner", provider: "claude", backend: { kind: "memory" } }, now());
+  const r = newRun({ repo: "acme/widgets", issue: 98, role, provider: "claude", backend: { kind: "memory" } }, now());
   createRun(dir, r, now());
   transition(dir, r.run, "starting", {}, now());
   transition(dir, r.run, "running", { backend: { kind: "memory", agentId: "mem-1" }, ...(cwd ? { cwd } : {}) }, now());
@@ -114,6 +177,49 @@ test("intake ask: Always allow answers once and writes no grant", async (t) => {
   assert.deepEqual(responses.map((r) => r.response), [{ behavior: "allow" }]);
 });
 
+test("intake ask: planner inline filing appends a permission event with run, role, provider, decision, rule and subject (#1697 AC-5)", async (t) => {
+  const { dir, engine, run, responses, backend } = setup(t);
+  await brokerRequests(engine, readRun(dir, run), { requests: [bash(INLINE, "perm-inline")] }, backend);
+  assert.deepEqual(responses, [{ id: "perm-inline", response: { behavior: "allow" } }]);
+  const ev = filesState(dir).events.read({ kind: "permission" }).find((e) => e.request === "perm-inline");
+  assert.ok(ev, "permission event recorded");
+  assert.equal(ev.run, run);
+  assert.equal(ev.role, "planner");
+  assert.equal(ev.provider, "claude");
+  assert.equal(ev.decision, "approve");
+  assert.equal(ev.rule, "rule:intake-file inline");
+  assert.equal(ev.subject, INLINE);
+});
+
+test("intake ask: a filing with no card still refuses size, mode or extra state labels in request file validation (#1697 AC-6)", () => {
+  const config = {
+    issueTypes: ["Bug", "Feature", "Task"],
+    intake: { state: "Triage" },
+    labels: [
+      { name: "Triage", group: "state" },
+      { name: "Backlog", group: "state" },
+      { name: "Ready", group: "state" },
+      { name: "Priority:P2", group: "priority" },
+      { name: "Size:M", group: "size" },
+      { name: "Explore", group: "mode" },
+      { name: "Area:Kit", group: "area" },
+    ],
+  };
+  let calls = 0;
+  const gh = () => { calls += 1; return "{}"; };
+  for (const [label, draft] of [
+    ["size", { title: "T", body: "B", type: "Bug", state: "Triage", labels: ["Size:M"] }],
+    ["mode", { title: "T", body: "B", type: "Bug", state: "Triage", labels: ["Explore"] }],
+    ["extra state", { title: "T", body: "B", type: "Bug", state: "Triage", labels: ["Ready"] }],
+    ["non-intake state", { title: "T", body: "B", type: "Bug", state: "Ready", labels: [] }],
+  ]) {
+    const res = fileRequest(draft, { gh, config, repo: "acme/widgets" });
+    assert.equal(res.ok, false, label);
+    assert.equal(res.stage, "validate", label);
+  }
+  assert.equal(calls, 0, "no GitHub write attempted");
+});
+
 test("intake ask: a decline without a note, and the draft that cannot be read", () => {
   assert.equal(denialMessage("alice", { held: "intake-file" }, "x"), "The maintainer (alice) declined filing this issue. Continue your work and do not run `apm-flow request file` again for this draft.");
   assert.equal(denialMessage("alice", { rule: "unknown" }, "Say so.", { note: "ignored" }), "The maintainer (alice) denied this. Say so.");
@@ -141,14 +247,14 @@ test("intake ask: buildAskRecord of another request has no draft and keeps its p
 });
 
 // A work directory with a draft file, and a run that waits on `command`.
-async function held(t, command, { draft = { title: "T", body: "B", type: "Bug", labels: ["Area:Kit"], state: "Triage" }, link = null } = {}) {
+async function held(t, command, { draft = { title: "T", body: "B", type: "Bug", labels: ["Area:Kit"], state: "Triage" }, link = null, role = "implementer" } = {}) {
   const work = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "apm-intake-edit-")));
   t.after(() => fs.rmSync(work, { recursive: true, force: true }));
   fs.mkdirSync(path.join(work, ".apm", "tmp"), { recursive: true });
   const file = path.join(work, ".apm", "tmp", "draft.json");
   if (link) fs.symlinkSync(link, file);
   else fs.writeFileSync(file, JSON.stringify(draft));
-  const s = setup(t, { cwd: work });
+  const s = setup(t, { cwd: work, role });
   await brokerRequests(s.engine, readRun(s.dir, s.run), { requests: [bash(command, "perm-e")] }, s.backend);
   return { ...s, work, file, read: () => JSON.parse(fs.readFileSync(file, "utf8")) };
 }
