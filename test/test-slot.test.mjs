@@ -17,6 +17,7 @@ const slots = (dir) => fs.readdirSync(dir).filter((f) => /^slot-\d+\.json$/.test
 const CHILD = `import fs from "node:fs";
 const [log, tag, ms, how] = process.argv.slice(2);
 fs.writeFileSync(log + ".tmpdir", process.env.APM_TEST_TMP ?? "");
+fs.writeFileSync(log + ".cache", process.env.NODE_COMPILE_CACHE ?? "");
 fs.appendFileSync(log, \`start \${tag} \${Date.now()} \${process.pid}\\n\`);
 const end = () => {
   fs.appendFileSync(log, \`end \${tag} \${Date.now()}\\n\`);
@@ -347,4 +348,37 @@ test("wrapper: an APM_TEST_TMP that is already set is passed on and not removed"
   assert.equal(fs.readFileSync(t.log + ".tmpdir", "utf8"), own);
   assert.ok(fs.existsSync(own));
   assert.deepEqual(runDirs(t), []);
+});
+
+const cacheName = `apm-test-compile-cache-${process.getuid?.() ?? os.userInfo().username}`;
+
+test("wrapper: the command gets NODE_COMPILE_CACHE in the system temporary folder, and the run folder sweep keeps it", async () => {
+  const t = setup();
+  const r = await wrap(t, ["cache", "10"], { ...runEnv(t), NODE_COMPILE_CACHE: undefined }).done;
+  assert.equal(r.code, 0, r.stderr);
+  const cache = path.join(t.dir, cacheName);
+  assert.equal(fs.readFileSync(t.log + ".cache", "utf8"), cache);
+  assert.equal(fs.statSync(cache).mode & 0o777, 0o700);
+  assert.deepEqual(runDirs(t), []);
+  // a second run finds the same folder and keeps what is in it
+  fs.writeFileSync(path.join(cache, "entry"), "x");
+  const r2 = await wrap(t, ["cache", "10"], { ...runEnv(t), NODE_COMPILE_CACHE: undefined }).done;
+  assert.equal(r2.code, 0, r2.stderr);
+  assert.ok(fs.existsSync(path.join(cache, "entry")));
+});
+
+test("wrapper: a NODE_COMPILE_CACHE that is already set is passed on; a temporary folder that gives no cache folder leaves it unset", async () => {
+  const t = setup();
+  const r = await wrap(t, ["given", "10"], { ...runEnv(t), NODE_COMPILE_CACHE: "/given/cache" }).done;
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(fs.readFileSync(t.log + ".cache", "utf8"), "/given/cache");
+  // a link in place of the cache folder: no cache, and the link target stays empty
+  const t2 = setup();
+  const target = path.join(t2.dir, "elsewhere");
+  fs.mkdirSync(target);
+  fs.symlinkSync(target, path.join(t2.dir, cacheName));
+  const r2 = await wrap(t2, ["link", "10"], { ...runEnv(t2), NODE_COMPILE_CACHE: undefined }).done;
+  assert.equal(r2.code, 0, r2.stderr);
+  assert.equal(fs.readFileSync(t2.log + ".cache", "utf8"), "");
+  assert.deepEqual(fs.readdirSync(target), []);
 });
