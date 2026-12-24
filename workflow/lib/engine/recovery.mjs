@@ -38,6 +38,40 @@ const SPECIFIC_BANNERS = ASSISTANT_QUOTA_BANNERS.slice(0, 2);
 const MINUTE = 60_000;
 const MAX_RESET_MS = 24 * 60 * MINUTE;
 const FILE = "quota-rejections";
+const CLOCK_RESET = /\bresets?\s+(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\.?\s*\(([A-Za-z][\w+-]*(?:\/[\w+-]+)*)\)/i;
+
+// The offset of `zone` from UTC at instant `ts`, in ms (wall clock minus UTC). Throws a RangeError for an unknown zone.
+function zoneOffset(zone, ts) {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" })
+    .formatToParts(ts).map((p) => [p.type, +p.value]));
+  return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second) - Math.floor(ts / 1_000) * 1_000;
+}
+
+// The instant of a Claude banner's `resets 2:30pm (Asia/Singapore)`: the instant with that wall-clock time in that zone
+// that is nearest to `from`, the time the engine saw the banner (a provider window is shorter than 12 hours). NaN when
+// that time is not after `from` (the engine saw the banner late: the reset is past), the text has no such form, the
+// time is not a clock time or the zone is unknown.
+function clockReset(text, from) {
+  const m = CLOCK_RESET.exec(String(text ?? ""));
+  if (!m || !Number.isFinite(from)) return NaN;
+  const hour12 = +m[1];
+  const minute = +(m[2] ?? 0);
+  if (hour12 < 1 || hour12 > 12 || minute > 59) return NaN;
+  const hour = (hour12 % 12) + (m[3].toLowerCase() === "p" ? 12 : 0);
+  try {
+    // The zone's calendar date at `from`, then the day before, that date and the next one at the banner's time, converted
+    // back to UTC. The second offset read corrects the first across a daylight saving change.
+    const local = new Date(from + zoneOffset(m[4], from));
+    const nearest = [-1, 0, 1].map((day) => {
+      const wall = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate() + day, hour, minute);
+      return wall - zoneOffset(m[4], wall - zoneOffset(m[4], wall));
+    }).sort((a, b) => Math.abs(a - from) - Math.abs(b - from))[0];
+    return nearest > from ? nearest : NaN;
+  } catch (e) {
+    ignore(`unknown time zone ${m[4]} in a quota banner: no reset time`, e);
+  }
+  return NaN;
+}
 
 // A report's one-line summary may quote a provider banner, but it may also quote a test that mentions quota. Only an
 // anchored banner (the shape a provider shows) counts, never the broad EXPLICIT_QUOTA phrases anywhere in prose.
@@ -69,7 +103,8 @@ export function quotaRejection(target, signal, at, now, failures = 0) {
   const embeddedResetMs = Number(/"resetsAtMs"\s*:\s*(\d{12,})/.exec(diagnostic)?.[1]);
   const isoResetMatch = /\bresets?\s+at\s+(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))/i.exec(diagnostic);
   const isoResetMs = isoResetMatch ? Date.parse(isoResetMatch[1]) : NaN;
-  const explicitReset = [structuredResetMs, embeddedResetMs, isoResetMs].find((ts) => Number.isFinite(ts) && ts > now && ts - now <= MAX_RESET_MS) ?? 0;
+  const clockResetMs = clockReset(diagnostic, Number.isFinite(observed) ? observed : now);
+  const explicitReset = [structuredResetMs, embeddedResetMs, isoResetMs, clockResetMs].find((ts) => Number.isFinite(ts) && ts > now && ts - now <= MAX_RESET_MS) ?? 0;
   const reset = bannerReset || explicitReset;
   const retryAt = Math.max(now + MINUTE, reset || now + Math.min(30, 2 ** Math.min(failures, 5)) * MINUTE);
   const resetsAt = reset ? new Date(reset).toISOString() : null;
@@ -445,11 +480,20 @@ export async function deliveryOf(engine, run) {
   }
 }
 
+// The delivery of a run that leaves its quota wait. The backend error of the turn that suspended it is not the new turn's:
+// it goes, and its text stays as `staleError`, so a backend that still shows it with no turn id (tick.mjs endedDelivery)
+// does not suspend the run again. A continued turn suspended at its send has no delivery yet: its session keeps the
+// agent's error from before the dispatch (dispatchContinuation).
+function resumedDelivery(delivery, session) {
+  const { backendError, backendFailure, ...rest } = delivery ?? {};
+  return { ...rest, staleError: backendError ?? backendFailure?.error ?? rest.staleError ?? session?.staleError ?? null };
+}
+
 // The run is running again after its resume message was sent (or is confirmed to have arrived).
 function resumedRun(engine, run, hold, intent, now) {
   transition(engineState(engine), run.run, "running", {
     note: null, suspension: null, queueReason: null, quotaRecoveries: hold.failures, quotaProbe: hold.pool, quotaSince: hold.since ?? hold.observedAt ?? null,
-    delivery: { ...(run.delivery ?? {}), previousTurn: hold.failedTurn, dispatchedAt: intent.at, idleObservedAt: null },
+    delivery: { ...resumedDelivery(run.delivery, run.session), previousTurn: hold.failedTurn, dispatchedAt: intent.at, idleObservedAt: null },
     times: { started: new Date(now).toISOString(), ended: null },
   }, now);
   engineState(engine).events.append({ kind: "run.resumed", run: run.run, pool: hold.pool, messageId: intent.id }, now);
@@ -768,7 +812,9 @@ export async function dispatchContinuation(engine, run, backend, { skillsDrift =
   if (!retry) {
     if (!await readyToSend(backend, run.backend, agent, run.providerSessionKey)) return run;
     const last = await backend.lastTurn(run.backend);
-    Object.assign(session, { previousTurn: last?.id ?? last?.at ?? null, dispatchedAt: new Date(now).toISOString() });
+    // The agent's error from before this turn is not the turn's own (recovery.mjs resumedDelivery, tick.mjs endedDelivery).
+    const staleError = agent.lastFailure?.error ?? agent.lastError ?? null;
+    Object.assign(session, { previousTurn: last?.id ?? last?.at ?? null, dispatchedAt: new Date(now).toISOString(), staleError });
     run = updateRun(engineState(engine), run.run, { providerSessionKey: run.providerSessionKey ?? agent.sessionKey ?? null, session }, now);
   } else if (run.providerSessionKey && agent.sessionKey && agent.sessionKey !== run.providerSessionKey) {
     return run;
@@ -784,7 +830,7 @@ export async function dispatchContinuation(engine, run, backend, { skillsDrift =
   }
   const next = transition(engineState(engine), run.run, "running", {
     session: { ...session, job: null },
-    delivery: { previousTurn: session.previousTurn, dispatchedAt: session.dispatchedAt },
+    delivery: { previousTurn: session.previousTurn, dispatchedAt: session.dispatchedAt, staleError: session.staleError ?? null },
   }, now);
   engineState(engine).events.append({ kind: "run.reused", run: run.run, from: session.previousRun, role: run.role, provider: run.provider, model: run.model, messageId: session.messageId }, now);
   return next;
