@@ -18,7 +18,7 @@ export const STATION_LABEL: Record<Station, string> = { plan: "Plan", implement:
 export const FACTORY = {
   floor: "#13151a", floorAlt: "#171a20", panel: "#1d2127", plate: "#282d35", edge: "#3b414b", text: "#eef0f3", muted: "#a3aab4",
   belt: "#0a0b0d", tread: "#343a42", roller: "#4c525c", steel: "#6e7580",
-  hazard: "#f2b705", ok: "#3ddc84", warn: "#ffb020", danger: "#ff6a5f", merge: "#b794ff", mergeEdge: "#6a42c0",
+  hazard: "#f2b705", ok: "#3ddc84", warn: "#ffb020", danger: "#ff6a5f", merge: "#8957e5", mergeEdge: "#4c2889", mergeInk: "#ffffff",
   crate: "#b8854e", crateEdge: "#7a5330", crateInk: "#2a1d10", sticker: "#efe6d2",
 };
 

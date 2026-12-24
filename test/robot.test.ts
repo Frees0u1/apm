@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { BOOTH_ROBOT_H, FACTORY, lineGeometry } from "../client/agents-line.ts";
 import { BADGE, bobPhase, ROBOT, ROBOT_INK, robotBadge, robotBox, VISOR } from "../client/robot-geometry.ts";
+import { PAUSED_EYE, PAUSED_OPACITY, ROBOT_LOOPS, ROBOT_MOTION, robotLoops, robotMode } from "../client/motion-tokens.ts";
 import { contrast, parse } from "../client/tint.ts";
 import { avatar } from "../client/tokens.ts";
 import { AGENT_COLORS } from "../shared/agents.ts";
@@ -87,6 +88,46 @@ test("the shared robot draws no color of its own: its inks come from ROBOT_INK a
   assert.deepEqual(source.match(/#[0-9a-fA-F]{3,8}\b|rgba?\(/g), null, "client/Robot.tsx draws a color that is not in ROBOT_INK or the theme");
   assert.doesNotMatch(source, /FACTORY|agents-line/, "client/Robot.tsx depends on the factory palette");
   assert.doesNotMatch(readFileSync(new URL("../client/robot-geometry.ts", import.meta.url), "utf8"), /FACTORY|agents-line/, "client/robot-geometry.ts depends on the factory palette");
+});
+
+test("each robot state maps to its own motion: running bobs, idle blinks, asking pulses the lamp and turns the ring, paused has no loop", () => {
+  assert.equal(robotMode("running", false), "running");
+  assert.equal(robotMode("idle", false), "idle");
+  assert.equal(robotMode("attention", false), "asking");
+  assert.equal(robotMode("running", true), "paused");
+  assert.equal(robotMode("idle", true), "paused");
+  assert.equal(robotMode("attention", true), "asking", "an asking robot does not dim: asking wins over paused");
+  assert.deepEqual(Object.fromEntries(Object.entries(ROBOT_MOTION).map(([m, s]) => [m, [...s.loops]])), {
+    running: ["bob"], idle: ["blink"], asking: ["pulse", "spin"], paused: [],
+  });
+  // Each loop name is a shared clock.
+  for (const s of Object.values(ROBOT_MOTION)) for (const l of s.loops) assert.ok(ROBOT_LOOPS.includes(l));
+});
+
+test("the four still looks differ from each other, and reduce motion runs no loop and keeps them", () => {
+  const modes = Object.keys(ROBOT_MOTION) as (keyof typeof ROBOT_MOTION)[];
+  for (let i = 0; i < modes.length; i++) for (let j = i + 1; j < modes.length; j++) {
+    assert.notDeepEqual(ROBOT_MOTION[modes[i]].still, ROBOT_MOTION[modes[j]].still, `${modes[i]} and ${modes[j]} look the same when still`);
+  }
+  for (const m of modes) {
+    assert.deepEqual(robotLoops(m, true), [], `${m} loops under reduce motion`);
+    assert.deepEqual(robotLoops(m, false), ROBOT_MOTION[m].loops);
+  }
+  // The running and asking robots keep the look the Agents tab drew before: lit lamp with a glow, light or warning eyes, the ring only while it asks.
+  assert.deepEqual(ROBOT_MOTION.running.still, { lamp: "success", glow: true, eyeInk: "light", eyeOpen: 1, ring: false, opacity: 1 });
+  assert.deepEqual(ROBOT_MOTION.asking.still, { lamp: "warning", glow: true, eyeInk: "warning", eyeOpen: 1, ring: true, opacity: 1 });
+  assert.deepEqual(ROBOT_MOTION.paused.still, { lamp: "off", glow: false, eyeInk: "light", eyeOpen: PAUSED_EYE, ring: false, opacity: PAUSED_OPACITY });
+});
+
+test("the shared robot runs no loop of its own: its motion comes from the shared clocks", () => {
+  const source = readFileSync(new URL("../client/Robot.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /Animated\.(loop|timing|spring)/, "client/Robot.tsx starts an animation of its own");
+  assert.match(source, /useRobotClock\(/);
+  const motion = readFileSync(new URL("../client/motion.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(motion, /\buseBob\b/, "the per-robot bob loop is back");
+  // On web a timing is an interaction by default; a clock that loops for good would block runAfterInteractions (a FlatList's next batch).
+  const clock = /const robotClocks = createClockRegistry[\s\S]*?\n\}\);/.exec(motion)?.[0] ?? "";
+  assert.match(clock, /Animated\.loop\(Animated\.timing\([^)]*isInteraction: false/, "the shared robot clock's timing is an interaction");
 });
 
 test("no two modules in client/ or shared/ differ only in letter case, so an import without an extension finds one file on every file system", () => {

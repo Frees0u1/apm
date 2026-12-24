@@ -7,6 +7,8 @@
 export const ROBOT = { w: 40, h: 46, headW: 32, ring: { cx: 20, cy: 22, r: 26, stroke: 1.6 }, bob: 0.04 } as const;
 // The visor in drawing units (x, y, width, height). The role badge never covers it.
 export const VISOR = { x: 9, y: 14, w: 22, h: 11 } as const;
+// The two round eyes in drawing units: their left edges, their top edge and their diameter.
+export const EYES = { x: [12.6, 22.6], y: 17.1, d: 4.8 } as const;
 
 // The inks that do not change with the theme: the dark visor, the light eyes, the unlit lamp of an idle agent and the
 // role icon on the badge. The lit lamp, the amber eyes and the ring take the theme's status colors.
