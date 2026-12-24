@@ -368,6 +368,8 @@ test("broker: named commands are approved with --dry-run and keep their decision
       "node bin/apm-flow.mjs labels sync --dry-run", "git fetch --dry-run", "git clean -n"]) {
       // The supervisor's plain `git fetch` is allowed (git-sync); its flagged form is not, since no option is.
       if (role === "supervisor" && cmd === "git fetch --dry-run") { assert.notEqual(ask(role, bash(cmd)).decision, "approve", cmd); continue; }
+      // The planner's inline `apm-flow request file --title x` is allowed (intake-file inline); its --dry-run form is not.
+      if (role === "planner" && cmd === "apm-flow request file --dry-run --title x") { assert.notEqual(ask(role, bash(cmd)).decision, "approve", cmd); continue; }
       // The decision is the one without the flag (an implementer pushes and `npm ci` is the setup command on their own).
       assert.equal(ask(role, bash(cmd)).decision, ask(role, bash(cmd.replace(" --dry-run", ""))).decision, `${role}: ${cmd}`);
     }
