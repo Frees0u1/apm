@@ -1,4 +1,4 @@
-// npm run screenshots [-- --out <dir> --views tasks,reviews,agents,sidebar --states live,replay --themes light,dark --sizes wide,phone --ref origin/main --motion reduce --frames press,view,sheet,move,count,settings,agents --to Stats --from "For you"]
+// npm run screenshots [-- --out <dir> --views tasks,reviews,agents,sidebar --states live,history --themes light,dark --sizes wide,phone --ref origin/main --motion reduce --frames press,view,sheet,move,count,settings,agents --to Stats --from "For you"]
 // Renders client/ (the real ApmScreen on react-native-web, fixture data, no Paseo) in the installed Chrome and writes one
 // PNG per view, size and theme to <dir> (default .apm/tmp/shots), named <view>-<size>-<theme>.png. With --ref <git ref> the
 // client and shared code come from that commit (for the Before images) and this checkout's script and fixtures render it.
@@ -9,8 +9,8 @@
 // --frames press,view,sheet,move,count records one interaction as a numbered frame sequence instead of one picture per view:
 // <name>-<size>-<theme>-<NN>.png every ~40 ms, with frames.json (the time of each frame in ms from the start of the action). press holds
 // a button down and lets go, view switches to the tab --to names (default Stats) from the tab --from names (default For you), settings opens the gear pane, sheet opens and closes New request, move moves a card to another state
-// through the Move sheet, count answers a decision so the Reviews count changes, agents replays the Agents tab to the failed verdict
-// of PR 230 and presses Next event (agents-<size>-NN.png: the line has one theme, so the name has none). The sheet frames show the screenshot stand-in, not
+// through the Move sheet, count answers a decision so the Reviews count changes, agents types issue 219 in the Agents footer's
+// Issue history and opens its task brief (agents-<size>-NN.png: the line has one theme, so the name has none). The sheet frames show the screenshot stand-in, not
 // the Paseo host sheet.
 import { execFileSync } from "node:child_process";
 import { build } from "esbuild";
@@ -47,7 +47,7 @@ const scenarios = list(args.scenarios, "");
 // The agents view is the Agents tab container (agents-harness.tsx) on fake RPCs, one picture per --states entry (default
 // all), named agents-<state>-<size>.png (the line has one theme of its own). It is a page of its own; the board's other
 // views show the tab in their tab bar.
-const AGENT_STATES = ["live", "engine", "warnings", "backoff", "crowded", "many", "empty", "loading", "error", "stale", "replay", "replay-log", "busy", "lite"];
+const AGENT_STATES = ["live", "engine", "warnings", "backoff", "crowded", "many", "empty", "loading", "error", "stale", "history", "history-invalid", "lite"];
 // With --ref the states are checked against the ref's own AGENT_STATES once its tree is extracted (see below).
 let agentStates = views.includes("agents") ? list(args.states, AGENT_STATES.join(",")) : [];
 const boardViews = views.filter((v) => v !== "agents" && v !== "sidebar");
@@ -92,7 +92,7 @@ async function recordFrames(browser, tmp, name, size, theme) {
   const line = name === "agents"; // the Agents tab page: one theme of its own, so its files carry no theme
   const page = await browser.newPage({ viewport: { width: s.width, height: s.height }, deviceScaleFactor: 1, reducedMotion: reduce ? "reduce" : "no-preference" });
   page.on("pageerror", (e) => failures.push(e.stack || String(e)));
-  await page.goto(line ? `file://${path.join(tmp, "agents.html")}?state=replay${s.compact ? "&compact=1" : ""}` : `file://${path.join(tmp, "index.html")}?theme=${theme}${s.compact ? "&compact=1" : ""}`);
+  await page.goto(line ? `file://${path.join(tmp, "agents.html")}?state=live${s.compact ? "&compact=1" : ""}` : `file://${path.join(tmp, "index.html")}?theme=${theme}${s.compact ? "&compact=1" : ""}`);
   await page.waitForTimeout(1200);
   const click = (n) => page.getByRole("button", { name: n }).first().click({ timeout: 3000 });
   const tab = (n) => page.getByText(n, { exact: true }).first().click({ timeout: 3000 });
@@ -133,10 +133,9 @@ async function recordFrames(browser, tmp, name, size, theme) {
     await click(/^Move #\d+/); await page.waitForTimeout(700);
     await shoot(1); // the open sheet with its action rows
   } else if (name === "agents") {
-    // Replay at the failed verdict of PR 230, then Next event: a crate moves to its next station and its stamp lands.
-    await page.getByRole("button", { name: /verifier failed PR 230/ }).first().click({ timeout: 3000 });
-    await page.waitForTimeout(1200);
-    await shoot(1); await click("Next event"); await shoot(30);
+    // Issue history: type 219 in the footer, then Open: the task brief of issue 219 opens.
+    await page.getByLabel("Issue history issue number").first().fill("219", { timeout: 3000 });
+    await shoot(1); await click("Open issue history"); await shoot(30);
   } else if (name === "count" && s.compact) {
     throw new Error("count is wide only: the phone layout has no Answer button in the fixture inbox");
   } else if (name === "count") {
@@ -342,23 +341,14 @@ try {
     await page.goto(`file://${path.join(tmp, "agents.html")}?state=${state}${s.compact ? "&compact=1" : ""}`);
     await page.waitForTimeout(800);
     for (const text of openText ? openText.split(">") : []) { await page.getByLabel(text.trim()).first().click({ timeout: 3000 }); await page.waitForTimeout(600); }
-    // replay: press the tick of the failed verdict, so the picture shows the line as it stood at 09:42.
-    // replay-log: the same time, then (phone only) press the console's event label to open the Log sheet.
-    if (state === "replay" || state === "replay-log") {
-      await page.getByRole("button", { name: /verifier failed PR 230/ }).first().click();
+    // history: type 219 in the footer's Issue history and open it, so the picture shows the task brief of issue 219.
+    // history-invalid: type 0 and press Open, so the picture shows the footer's error.
+    if (state === "history" || state === "history-invalid") {
+      await page.getByLabel("Issue history issue number").first().fill(state === "history" ? "219" : "0");
+      await page.getByRole("button", { name: "Open issue history" }).first().click();
       await page.waitForTimeout(1200);
     }
-    if (state === "replay-log" && s.compact) {
-      await page.getByRole("button", { name: /^Show log/ }).first().click();
-      await page.waitForTimeout(800);
-    }
-    // brief-*: press a crate or a robot of issue 219, so the picture shows the task brief it opens (brief-replay: at PR 241, read-only).
-    if (state === "brief-replay") {
-      // The ticks around PR 241 share one tick on a phone (the skip was recorded two minutes after the PR opened):
-      // press the tick by the last event of its group, which matches merged and unmerged alike.
-      await page.getByRole("button", { name: /supervisor approved PR 236/ }).first().click();
-      await page.waitForTimeout(1200);
-    }
+    // brief-*: press a crate or a robot of issue 219, so the picture shows the task brief it opens.
     if (state.startsWith("brief")) {
       await page.getByRole("button", { name: state === "brief-robot" ? /implementer.*Open$/i : /^#219 .*Open$/ }).first().click();
       await page.waitForTimeout(1200);

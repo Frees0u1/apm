@@ -5,7 +5,7 @@ import { withHeartbeat } from "./heartbeat.ts";
 import { AGENT_ROLES } from "./agents.ts";
 import { sameName } from "./helpers.mjs";
 import { WATCHED_EVENT_LIST } from "./webhook-events.mjs";
-import { isoTimeSchema, lineAtSchema, lineBriefSchema, lineEventsSchema } from "./agents-line.ts";
+import { isoTimeSchema, lineAtSchema, lineBriefSchema } from "./agents-line.ts";
 import { askDraftSchema, attentionPageSchema, configViewSchema, engineStatusSchema, forYouFeedSchema, handbackCheckResultSchema, inboxSchema, intakeDraftEditSchema,mergeQueueSchema, notifyLogSchema, runsFeedSchema, runsPageSchema, runtimeFeedSchema, sourceSchema } from "./panel.ts";
 import { intakeSchema, labelSchema, MAX_IMAGES, requestIdPattern, requestImageSchema, requestRowSchema, typeDiscrepancySchema } from "./request.ts";
 
@@ -217,15 +217,8 @@ export const attentionPage = defineRpc({ name: "apm.attention.page", input: repo
 // The For you Merge Queue (docs/design.md section 9), read from the local record on its own: the panel's feed is not waited on.
 // `mergeQueue` is null when the repository has no record yet.
 export const mergeQueueGet = defineRpc({ name: "apm.merge-queue.get", input: repoIn, output: z.object({ mergeQueue: mergeQueueSchema.nullable() }) });
-// The Agents line (docs/design.md section 10): the line as it stood at `at` (ISO), and the events of a range. A range is
-// `since` (the sheet's rolling window: Last day, Last week or Last month), `issue` (one item's life) or `sinceMerge`
-// (after that PR's merge; kept for callers that still read it, the sheet no longer offers it).
-export const lineAt = defineRpc({ name: "apm.line.at", input: repoIn.extend({ at: isoTimeSchema }), output: lineAtSchema });
-export const lineEvents = defineRpc({
-  name: "apm.line.events",
-  input: repoIn.extend({ since: isoTimeSchema.optional(), issue: z.number().int().positive().optional(), sinceMerge: z.number().int().positive().optional() }),
-  output: lineEventsSchema,
-});
+// The Agents line (docs/design.md section 10): the live line now. The board has no replay, so the read takes no time.
+export const lineAt = defineRpc({ name: "apm.line.at", input: repoIn, output: lineAtSchema });
 // The line moved: the server sends one event when the activity projection changed (after a tick, or a rebuild). The tab
 // reads the line again on it and does not poll. Nothing is sent when the feed opens.
 export const lineChangedSchema = z.object({ repo: z.string(), at: isoTimeSchema });
