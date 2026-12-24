@@ -65,6 +65,9 @@ const brief = {
     briefRun("run-r219", "reviewer", m(122), { sinceMs: 40 * 60_000, round: 2, status: "reviewed", findings: 1, pr: 241, head: "9f3c2a1b7d", stale: true, ended: iso(m(140)), reported: iso(m(140)) }),
     // The plan for PR 241 names no reviewer for the next head: the Review station is skipped, with the plan's reason.
     { kind: "review.skip", at: iso(m(187)), sinceMs: 47 * 60_000, round: 2, issue: 219, pr: 241, text: "Review skipped: implementer self-review is enough" },
+    // Two decisions on PR 241: one by another login, one by the supervisor.
+    { kind: "approval", at: iso(m(192)), sinceMs: 5 * 60_000, round: 2, issue: 219, pr: 241, by: "octocat", role: "human", outcome: "approved", text: "human approved PR 241" },
+    { kind: "approval", at: iso(m(196)), sinceMs: 4 * 60_000, round: 2, issue: 219, pr: 241, by: "acme-maintainer", role: "supervisor", outcome: "approved", text: "supervisor approved PR 241" },
   ],
 };
 const invoke = async (method: string) => {
