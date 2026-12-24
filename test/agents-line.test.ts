@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { QueryClient } from "@tanstack/react-query";
-import { CHIP, chipBox, chipDy, STAMP_CHIP_DY, logRows, handBackTone, stampStyle, hasIdleHead, IDLE_HEAD, idleLabel, idleText, liveLanes, approvalMark, holdsForYou, laneBoxes, FACTORY, lineRefresher, agentsFullOn, agentsFullPlace, escapeLeavesFull, DEFAULT_SPEED, nextSpeed, readSpeed, refreshGate, reworkLoop, SHIP_BELT_GAP, SHIP_BELT_LIMIT, SHIP_BELT_PAD, SHIP_OVERFLOW_W, shipAnimates, shipBackwardAfter, shipBeltWidth, shipBeltWindow, shipCrateSettleTargets, shipCrateSize, shipLabel, shipSlotX, SPEEDS, stepMs, STATIONS, writeSpeed, arrivals, bandTop, crateTop, laneTops, markBlock, markTop, mergeRuns, pileTop, PILE_BACK, wrapsOnShip, drawnCrew, eventAt, frameScheduler, handBacks, laneOrder, lanes, lineGeometry, nearestEvent, nextEventAt, parseIssueInput, pendingEnterKey, PRESET_RANGES, queueCounts, rangeQuery, replayEvents, shouldEnterReplay, skipAt, stampAt, taskLifeDraft, trackStops, trackTicks, validRangeKey, visitsNow, type Crate, type LaneBox, type LaneDraw, type LineData, type OwnMarks, type ShipItem, type Stamp, type Station } from "../client/agents-line.ts";
+import { bobPhase, BOOTH_ROBOT_H, ROBOT, robotBox, robotsW, CHIP, chipBox, chipDy, STAMP_CHIP_DY, logRows, handBackTone, stampStyle, hasIdleHead, IDLE_HEAD, idleLabel, idleText, liveLanes, approvalMark, holdsForYou, laneBoxes, FACTORY, lineRefresher, agentsFullOn, agentsFullPlace, escapeLeavesFull, DEFAULT_SPEED, nextSpeed, readSpeed, refreshGate, reworkLoop, SHIP_BELT_GAP, SHIP_BELT_LIMIT, SHIP_BELT_PAD, SHIP_OVERFLOW_W, shipAnimates, shipBackwardAfter, shipBeltWidth, shipBeltWindow, shipCrateSettleTargets, shipCrateSize, shipLabel, shipSlotX, SPEEDS, stepMs, STATIONS, writeSpeed, arrivals, bandTop, crateTop, laneTops, markBlock, markTop, mergeRuns, pileTop, PILE_BACK, wrapsOnShip, drawnCrew, eventAt, frameScheduler, handBacks, laneOrder, lanes, lineGeometry, nearestEvent, nextEventAt, parseIssueInput, pendingEnterKey, PRESET_RANGES, queueCounts, rangeQuery, replayEvents, shouldEnterReplay, skipAt, stampAt, taskLifeDraft, trackStops, trackTicks, validRangeKey, visitsNow, type Crate, type LaneBox, type LaneDraw, type LineData, type OwnMarks, type ShipItem, type Stamp, type Station } from "../client/agents-line.ts";
 import { contrast, parse } from "../client/tint.ts";
 import { shipBrief } from "../client/task-brief.ts";
-import { dropLeaving, mergePresence } from "../client/motion-tokens.ts";
+import { BOB_MS, bobCurve, CHIP_IN_DELAY, CHIP_IN_MS, dropLeaving, mergePresence, RIDER_DROP, RIDER_DROP_MS } from "../client/motion-tokens.ts";
 import { AGENT_COLORS, visibleAgents, type AgentStatus, type CardAgent } from "../shared/agents.ts";
 
 const agent = (id: string, status: AgentStatus = "running"): CardAgent =>
@@ -637,10 +637,57 @@ test("the factory text reads at 4.5:1 on every surface it is drawn on", () => {
   assert.ok(ratio(FACTORY.floor, FACTORY.hazard) >= 4.5, "floor on hazard");
 });
 
-test("the robot icon reads at 3:1 on every robot fill", () => {
+test("the robot's eyes read on its visor: light at 4.5:1, amber (waits on you) at 3:1; the visor reads on every robot fill", () => {
+  assert.ok(ratio(FACTORY.eye, FACTORY.visor) >= 4.5, `eye on visor: ${ratio(FACTORY.eye, FACTORY.visor).toFixed(2)}`);
+  assert.ok(ratio(FACTORY.warn, FACTORY.visor) >= 3, `warn on visor: ${ratio(FACTORY.warn, FACTORY.visor).toFixed(2)}`);
   for (const [provider, roles] of Object.entries(AGENT_COLORS)) for (const [role, fill] of Object.entries(roles)) {
-    assert.ok(ratio(FACTORY.robotInk, fill) >= 3, `robotInk on ${provider} ${role}: ${ratio(FACTORY.robotInk, fill).toFixed(2)}`);
+    assert.ok(ratio(FACTORY.visor, fill) >= 3, `visor on ${provider} ${role}: ${ratio(FACTORY.visor, fill).toFixed(2)}`);
   }
+});
+
+test("the robot, its ring and its bob range fit inside the riders row (phone and wide) and the booth row", () => {
+  const { ring } = ROBOT;
+  const rows: [string, number][] = [["phone", lineGeometry(true, 390).riderH], ["wide", lineGeometry(false, 1280).riderH], ["booth", BOOTH_ROBOT_H]];
+  for (const [name, h] of rows) {
+    const b = robotBox(h);
+    for (const dy of [-b.bob, 0, b.bob]) {
+      const top = b.top + dy;
+      // The ring at its top and bottom, the antenna lamp (y 0) and the body's foot (y 46).
+      assert.ok(top + (ring.cy - ring.r - ring.stroke / 2) * b.u >= -1e-9, `${name}: the ring leaves the row at the top (bob ${dy})`);
+      assert.ok(top + (ring.cy + ring.r + ring.stroke / 2) * b.u <= h + 1e-9, `${name}: the ring leaves the row at the bottom (bob ${dy})`);
+      assert.ok(top >= 0 && top + ROBOT.h * b.u <= h + 1e-9, `${name}: the robot leaves the row (bob ${dy})`);
+    }
+    assert.ok(Math.abs(b.bob - 0.04 * ROBOT.h * b.u) < 1e-9, `${name}: the bob is 4% of the robot's height`);
+    assert.ok(ROBOT.h * b.u >= 20, `${name}: the robot is at least 20 px tall`);
+  }
+  // The booth row keeps the height it had with the old robot (head 22: 38 px).
+  assert.ok(BOOTH_ROBOT_H <= 38);
+  // Two robots on a crate stand side by side with their heads touching; the +N chip and the lane width are checked by laneBoxes.
+  const b = robotBox(33);
+  assert.ok(Math.abs(robotsW(33, 2) - (b.w + ROBOT.headW * b.u)) < 1e-9);
+  assert.equal(robotsW(33, 0), 0);
+});
+
+test("each lane bobs in its own phase: neighbouring issues are far apart on the cycle, and a phase is always the same", () => {
+  const gap = (a: number, b: number) => { const d = Math.abs(a - b); return Math.min(d, 1 - d); };
+  for (let n = 1; n < 2000; n++) {
+    const p = bobPhase(n);
+    assert.ok(p >= 0 && p < 1, `phase of ${n}`);
+    assert.ok(gap(p, bobPhase(n + 1)) >= 0.3, `#${n} and #${n + 1}: ${gap(p, bobPhase(n + 1)).toFixed(2)}`);
+  }
+  assert.equal(bobPhase(1702), bobPhase(1702));
+  assert.equal(bobPhase("agent-a"), bobPhase("agent-a"));
+  assert.notEqual(bobPhase("agent-a"), bobPhase("agent-b"));
+});
+
+test("the bob curve is a sine of the amplitude, shifted by the phase, that ends where it starts", () => {
+  const c = bobCurve(2, 0);
+  assert.equal(c.inputRange[0], 0);
+  assert.equal(c.inputRange[c.inputRange.length - 1], 1);
+  assert.ok(Math.abs(c.outputRange[0] - c.outputRange[c.outputRange.length - 1]) < 1e-9);
+  assert.ok(Math.abs(Math.min(...c.outputRange) + 2) < 1e-9 && Math.abs(Math.max(...c.outputRange) - 2) < 1e-9);
+  assert.ok(Math.abs(bobCurve(2, 0.25).outputRange[0] + 2) < 1e-9, "a quarter cycle starts at the top");
+  assert.deepEqual([BOB_MS, RIDER_DROP, RIDER_DROP_MS, CHIP_IN_DELAY, CHIP_IN_DELAY + CHIP_IN_MS], [1100, 16, 250, 250, 600]);
 });
 
 test("the factory stamps, marks and the merge tone read at 3:1 on every surface", () => {
@@ -664,9 +711,8 @@ test("Merge is a purple at least 40 degrees of hue from warn, hazard and danger,
   }
 });
 
-test("the robot outline and ink come from FACTORY", () => {
-  assert.match(FACTORY.robotEdge, /^rgba\(/);
-  assert.ok(parse(FACTORY.robotInk));
+test("every color the line and the robot draw comes from FACTORY", () => {
+  assert.ok(parse(FACTORY.eye));
   for (const file of ["../client/AgentsLine.tsx", "../client/ShipBelt.tsx"]) {
     const source = readFileSync(new URL(file, import.meta.url), "utf8");
     assert.deepEqual(source.match(/#[0-9a-fA-F]{3,8}\b|rgba?\(/g), null, `${file} draws a color that is not in FACTORY`);
