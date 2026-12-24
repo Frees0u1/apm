@@ -87,7 +87,7 @@ export const SCHEMA = obj({
   appSlug: str({ scope: "policy", default: "" }),
   agentPrefix: bool({ scope: "repo", default: true }),
   handoverPreflight: bool({ scope: "repo", default: true, doc: "Add the advisory handover preflight to implementer implementation and reviewer-findings turns" }),
-  skillPreflight: bool({ scope: "repo", default: false, doc: "Add the skill pre-check to the advisory handover preflight" }),
+  skillPreflight: bool({ scope: "repo", default: true, doc: "Add the skill pre-check to the advisory handover preflight; without handoverPreflight: true it has no effect" }),
   promptLayoutExperiment: bool({ scope: "repo", default: false, doc: "Retired no-op from the concluded stable prompt prefix experiment (original layout is always used)" }),
   branchPrefix: str({ scope: "repo", default: "agent/issue-", min: 1 }),
   worktreeDir: str({ scope: "repo", default: ".worktrees" }),
