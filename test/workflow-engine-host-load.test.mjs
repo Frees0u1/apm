@@ -315,7 +315,10 @@ test("the budget limits only new work: turns, verifiers, reviewers and a maintai
 });
 
 test("the start throttle of a stopped engine is no limit after five minutes", (t) => {
-  const { engine, advance } = guarded(t, { ...calm, cpuPercent: 78 });
+  const { engine, advance, host } = guarded(t, { ...calm, cpuPercent: 68.3 });
+  syncHostLoadPause(engine);
+  assert.deepEqual([hostThrottle(engine.state, engine.now()).left, hostThrottle(engine.state, engine.now()).cpuPercent], [1, 68], "just above 80% of the limit: the stored share keeps its band");
+  host.cpuPercent = 78;
   syncHostLoadPause(engine);
   assert.equal(hostThrottle(engine.state, engine.now()).left, 1);
   advance(5 * MIN);

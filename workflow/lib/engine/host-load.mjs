@@ -131,7 +131,7 @@ export function hostThrottle(where, now) {
   const t = doc.throttle;
   if (!t || !(now - Date.parse(t.at) < WINDOW_MS)) return null;
   const budget = startBudget(t.cpuPercent, { maxCpuPercent: t.limit }, recentStarts(doc.starts, now).length);
-  return budget ? { at: t.at, cpuPercent: t.cpuPercent, limit: t.limit, ...budget } : null;
+  return budget ? { at: t.at, cpuPercent: Math.round(t.cpuPercent), limit: t.limit, ...budget } : null;
 }
 
 // The start budget for a tick's fill: null (no limit) for an engine without a host reading, else hostThrottle.
@@ -147,7 +147,7 @@ export function recordHostStart(engine, now) {
 // Stores the band of this tick: the throttle while the share is over the recovery share, else null.
 function recordThrottle(engine, reading, cfg, now) {
   const throttle = cfg.enabled && startBudget(reading?.cpuPercent, cfg)
-    ? { at: new Date(now).toISOString(), cpuPercent: Math.round(reading.cpuPercent), limit: cfg.maxCpuPercent }
+    ? { at: new Date(now).toISOString(), cpuPercent: reading.cpuPercent, limit: cfg.maxCpuPercent }
     : null;
   const doc = engineState(engine).doc(HOST_DOC);
   if (throttle || doc.get({})?.throttle) doc.update((cur) => ({ ...cur, throttle }));
