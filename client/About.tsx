@@ -6,7 +6,7 @@ import { Text, View } from "react-native";
 import { aboutView, configGet, configRows, repoFormats, repoWorkflows, showValue, unblockTarget, type AboutGroup, type AboutRepair, type AboutRow, type AboutSource } from "../shared/contracts";
 import { REPOSITORY_GROUP, SourceBadge } from "./ApmSettings";
 import { Btn, LoadError, MONO, open, SettingGroup, SettingRow, Skeleton, useUi } from "./kit";
-import { radius, space, type } from "./tokens";
+import { contentWidth, radius, space, type } from "./tokens";
 import { ABOUT_KEY, FORMATS_KEY, refreshAbout, takeFresh, useUserRefresh, WORKFLOWS_KEY } from "./refresh";
 
 // About (docs/design.md 2.4.2): one step from Settings, read-only. What is in effect on this host, where each value comes
@@ -27,7 +27,7 @@ export function About({ onBack, onFixGitHub, onLive, onStats, pad, repo }: { onB
   return (
     <View style={{ flex: 1 }}>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: space[2], paddingBottom: space[7] }}>
-        <View style={{ width: "100%", maxWidth: 760, alignSelf: "center", gap: space[6] }}>
+        <View style={{ width: "100%", maxWidth: contentWidth.panel, alignSelf: "center", gap: space[6] }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: space[3] }}>
             <Btn kind="quiet" icon="ChevronLeft" label="Settings" a11y="Back to Settings" onPress={onBack} />
             <Text accessibilityRole="header" style={{ flex: 1, fontSize: type.heading.fontSize, lineHeight: type.heading.lineHeight, fontWeight: type.heading.fontWeight, color: c.foreground }}>About</Text>
