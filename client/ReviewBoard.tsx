@@ -80,7 +80,7 @@ export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent
   }, [target, consume]);
   const repos = useContext(ReposContext);
   // Needs you: one source per repository, from the same cached feeds as Tasks. The engine chip scrolls to it.
-  const sources = repos.map((repo) => { const e = engines.get(repo.toLowerCase()); return { repo, inbox: e?.inbox ?? null, error: e?.inboxError ?? null }; });
+  const sources = repos.map((repo) => { const e = engines.get(repo.toLowerCase()); return { repo, inbox: e?.inbox ?? null, error: e?.inboxError ?? null, retry: e?.feeds?.inbox?.retry }; });
   // The Merge queue panel's own read decides the handoff: the list and the panel share it, so a PR is never in both.
   const queueRepo = sources[0]?.repo ?? null;
   const queueQuery = useMergeQueue(queueRepo);

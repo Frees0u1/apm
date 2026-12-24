@@ -4,12 +4,13 @@ import { useEffect, useSyncExternalStore } from "react";
 import { Text, View } from "react-native";
 import {
   ago, boardChanges, holdRelease, holdWho, runtimeAction, runtimeExtend, runtimeRelease, runtimeWhat, splitHolds, untilText,
-  type RuntimeEntry,
+  type FeedGateState, type RuntimeEntry,
 } from "../shared/contracts";
 import { sameName } from "../shared/helpers.mjs";
 import { answered } from "./answered";
 import type { Act } from "./act";
 import { useBoardSubscription } from "./board-subscription";
+import { FeedGate } from "./FeedGate";
 import { Btn, InlineError, open, Skeleton, TABULAR, useUi } from "./kit";
 import { Group, Row, Title } from "./panel-kit";
 import { radius, space, type } from "./tokens";
@@ -18,7 +19,7 @@ import { useWebhookStatus } from "./useWebhookStatus";
 
 // Runtime (9.3.6): pauses, holds, deferrals, rules and overrides, with reason, author and expiry. Expired entries stay
 // ten minutes, struck through, without actions.
-export function Runtime({ repo, entries: serverEntries, error, a }: { repo: string; entries: RuntimeEntry[] | null; error: string | null; a: Act }) {
+export function Runtime({ repo, entries: serverEntries, error, gate, a }: { repo: string; entries: RuntimeEntry[] | null; error: string | null; gate?: FeedGateState; a: Act }) {
   const { c } = useUi();
   const release = useRpc(runtimeRelease);
   const extend = useRpc(runtimeExtend);
@@ -26,7 +27,7 @@ export function Runtime({ repo, entries: serverEntries, error, a }: { repo: stri
   // Release hides the entry and +1 h moves its expiry at once, until the engine snapshot agrees (client/answered.ts).
   useSyncExternalStore(answered.subscribe, answered.version);
   useEffect(() => { if (serverEntries) answered.settleRuntime(repo, serverEntries, error); }, [repo, serverEntries, error]);
-  if (!serverEntries) return <View style={{ gap: space[2] }}><Title text="Runtime" /><Skeleton h={88} r={radius.panel} /></View>;
+  if (!serverEntries) return <View style={{ gap: space[2] }}><Title text="Runtime" /><FeedGate gate={gate} what="the runtime entries" skeleton={<Skeleton h={88} r={radius.panel} />} /></View>;
   const all = answered.overlayRuntime(repo, serverEntries);
   const { holds, rest: entries } = splitHolds(all);
   const actions = (e: RuntimeEntry) => (

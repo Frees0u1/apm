@@ -80,7 +80,8 @@ function statsFixture() {
 // gh-several, gh-stale, gh-signedout, gh-missing (the GitHub group of Settings; use with --views settings),
 // repos also gives the second repository its own queue (the first answers late: isolation on a switch),
 // queue-held (the engine feeds never answer, the Merge queue still shows), queue-error (its first read fails; Retry recovers), queue-empty (no record: no section), queue-paused (a long pause reason and a held row), providers-none (no provider tile: the empty line),
-// supervisor-empty (a quiet day: the popup shows its empty line), supervisor-error (the first Supervisor today read fails; Retry recovers).
+// supervisor-empty (a quiet day: the popup shows its empty line), supervisor-error (the first Supervisor today read fails; Retry recovers),
+// feeds-down (harness.tsx refuses every subscription: each view that waits on one shows its error with Retry).
 export const scenario = new URLSearchParams(globalThis.location?.search ?? "").get("scenario") ?? "";
 const top3 = scenario === "providers-top3" || scenario === "providers-top3-paused-pool";
 const noProfile = scenario === "providers-no-profile";
