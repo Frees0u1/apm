@@ -130,7 +130,8 @@ const refuse = (message, code = "REFUSED") => Object.assign(new Error(message), 
 
 // Answers one pending worker permission request once (allow or deny) with a reason, as the authorized Autopilot agent.
 // Never writes a grant. Refuses a question, a Tier 0 or rule deny (the broker decides again now), `allow` on a held or
-// broker-error wait, any answer on a filing, the supervisor's own requests and any caller but the bound authorized agent. `backend` is the engine's Paseo backend.
+// broker-error wait, any answer on a filing, the supervisor's own requests and any caller but the bound authorized
+// agent. `backend` is the engine's Paseo backend.
 export async function answerPermissionGated({ dir, config, store, run, request, answer, reason = "", paseoAgentId = null, backend, now = Date.now() }) {
   if (!paseoAgentId || !isAuthorizedAgent(dir, paseoAgentId)) throw refuse(NOT_AUTHORIZED, "NOT_AUTHORIZED");
   if (supervisorModeOf(config, dir) !== "autopilot") throw refuse("supervisor answer needs autopilot mode");
