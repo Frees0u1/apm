@@ -643,6 +643,54 @@ test("permissionEvents: when the record limit stops a file, both coverages count
   assert.equal(sb.coverage.permissionEvents.truncated, 1);
 });
 
+test("permissionEvents privacy: a configured rule becomes rule:configured and none of its text leaves the snapshot", () => {
+  const dir = tmp();
+  putEvents(
+    dir,
+    "2026-12-10",
+    perm("2026-12-10T01:00:00Z", { rule: "rule:command ssh host.example", tier: 1 }),
+    perm("2026-12-10T02:00:00Z", { request: "p-2", rule: "rule:command cat config/prod.env", tier: 1 }),
+    perm("2026-12-10T03:00:00Z", { request: "p-3", rule: "rule:mcp intranetsrv/fetch_page", tier: 1 }),
+    perm("2026-12-10T04:00:00Z", { request: "p-4", decision: "deny", rule: "rule:command curl internal-host.example *", tier: 1, subject: "curl" }),
+    perm("2026-12-10T05:00:00Z", { request: "p-5", rule: "rule:git-push agent-branch", tier: 2 }),
+  );
+  const s = snap(dir);
+  const text = JSON.stringify(s);
+  for (const bit of ["host.example", "ssh", "prod.env", "config/", "intranetsrv", "fetch_page", "internal-host"]) assert.ok(!text.includes(bit), `leaked ${bit}`);
+  assert.deepEqual(s.permissionEvents.map((e) => [e.ruleKey, e.ruleClass]), [
+    ["rule:configured", "rule"],
+    ["rule:configured", "rule"],
+    ["rule:configured", "rule"],
+    ["rule:configured", "rule"],
+    ["rule:git-push agent-branch", "rule"],
+  ]);
+  assert.equal(s.coverage.permissionEvents.nulled, 0);
+});
+
+test("permissionEvents privacy: a raw deny command from an older engine never becomes a shape", () => {
+  const dir = tmp();
+  const raw = ["curl intranet.example.org", "cat notes.txt", "gh issue view 1720 --comments", "git commit -m wip", "ssh nas", "mcp ../secrets"];
+  putEvents(
+    dir,
+    "2026-12-10",
+    // An older engine wrote no tier on a deny event: its subject can be a raw command, even one that reads like a shape.
+    ...raw.map((subject, i) => perm(`2026-12-10T01:0${i}:00Z`, { request: `old-${i}`, decision: "deny", rule: "rule:read-outside", tier: undefined, subject })),
+    // With a tier, a raw-looking value still fails the grammar of the normalizer. (`ssh nas` fits the grammar; only the
+    // tier check above refuses it. An event with a tier has a normalized subject, and the normalizer writes `ssh`.)
+    ...raw.filter((x) => x !== "ssh nas").map((subject, i) => perm(`2026-12-10T02:0${i}:00Z`, { request: `new-${i}`, decision: "deny", rule: "rule:read-outside", tier: 0, subject })),
+    perm("2026-12-10T03:00:00Z", { request: "ok-1", decision: "deny", rule: "rule:read-outside", tier: 0, subject: "git worktree add && unrecognized command (read)" }),
+    perm("2026-12-10T03:01:00Z", { request: "ok-2", decision: "deny", rule: "rule:read-outside", tier: 0, subject: "apm-flow request file" }),
+    perm("2026-12-10T03:02:00Z", { request: "ok-3", decision: "deny", rule: "rule:read-outside", tier: 0, subject: "sub_agent" }),
+  );
+  const s = snap(dir);
+  const text = JSON.stringify(s);
+  for (const bit of ["intranet", "notes", "1720", "wip", "nas", "secrets"]) assert.ok(!text.includes(bit), `leaked ${bit}`);
+  const shapes = s.permissionEvents.map((e) => e.shape);
+  assert.deepEqual(shapes.slice(0, 11), Array(11).fill(null));
+  assert.deepEqual(shapes.slice(11), ["git worktree add && unrecognized command (read)", "apm-flow request file", "sub_agent"]);
+  assert.equal(s.coverage.permissionEvents.nulled, 11);
+});
+
 test("permissionEvents: revision changes when only a routine approve event changes", () => {
   const a = tmp();
   putEvents(a, "2026-12-10", perm("2026-12-10T01:00:00Z"));

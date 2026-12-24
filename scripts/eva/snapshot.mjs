@@ -49,11 +49,19 @@ const PERMISSION_EVENT_SET = new Set(PERMISSION_EVENT_KINDS);
 // with `/` or `~` and no `..` or `:/` appears. A configured rule with a glob (`command npm view *`) does not match.
 const RULE = /^(invariant|rule|manifest|policy|needs|kit):((?!.*\.\.)(?!.*:\/)[\w.:@-]+(?:[ /][\w.:@-]+)*)$/;
 const MAX_RULE_LENGTH = 120;
-// A deny shape (workflow/lib/denial-shape.mjs) is kept only when it is plain words (`git push --force`,
-// `unrecognized command (read)`, `git status && npm test`) or one `mcp <server>/<tool>`. A word has at most 24
-// characters, so a token-like word does not match. The pattern is local: the snapshot imports no engine module.
-const SHAPE_WORD = /^(?:[\w.-]{1,24}|&&|\([\w-]{1,24}\))$/;
+// A rule from the maintainer's config is `rule:command <words>` or `rule:mcp <server>/<tool>` (workflow/lib/rules.mjs,
+// matches()). Its text can name hosts or paths, so it becomes the fixed `rule:configured`. A kit rule keeps its name.
+const CONFIGURED_RULE = /^rule:(?:command|mcp) /;
+// A deny shape (workflow/lib/denial-shape.mjs) is kept only when it follows the grammar of the normalizer: one
+// `mcp <server>/<tool>`, or at most 4 parts joined by ` && `. A part is `unrecognized command (<cap>)`,
+// `shell redirect`, or a program word and at most 2 lower-case subcommand or flag words (`git push --force`). A word
+// has no dot and no slash and starts with a letter after any dashes. The pattern is local: the snapshot imports no
+// engine module.
 const MCP_SHAPE = /^mcp [\w.-]{1,64}\/[\w.-]{1,64}$/;
+const SHAPE_FIXED = /^(?:unrecognized command \([a-z-]{1,24}\)|shell redirect)$/;
+const SHAPE_HEAD = /^[A-Za-z][\w-]{0,23}$/;
+const SHAPE_ARG = /^-{0,2}[a-z][a-z0-9-]{0,23}$/;
+const MAX_SHAPE_PARTS = 4;
 const MAX_SHAPE_LENGTH = 120;
 const RESOLUTION_EXACT = new Set(["broker", "paseo", "waiting", "vanished", "archived", "covered"]);
 const DECISION_STATUSES = new Set(["open", "answered", "applied", "dismissed", "superseded"]);
@@ -371,14 +379,23 @@ function projectEvent(rec, cov) {
   };
 }
 
+function safePart(p) {
+  if (SHAPE_FIXED.test(p)) return true;
+  const words = p.split(" ");
+  return words.length <= 3 && SHAPE_HEAD.test(words[0]) && words.slice(1).every((w) => SHAPE_ARG.test(w));
+}
+
 function safeShape(v) {
   if (typeof v !== "string" || !v || v.length > MAX_SHAPE_LENGTH || v.includes("..")) return false;
-  return MCP_SHAPE.test(v) || v.split(" ").every((w) => SHAPE_WORD.test(w));
+  if (MCP_SHAPE.test(v)) return true;
+  const parts = v.split(" && ");
+  return parts.length <= MAX_SHAPE_PARTS && parts.every(safePart);
 }
 
 // The rule of a permission event as { key, class }: one of the six classes, else "other" (counted as nulled).
 function ruleOf(v, cov) {
   if (v == null) return { key: null, class: null };
+  if (typeof v === "string" && CONFIGURED_RULE.test(v)) return { key: "rule:configured", class: "rule" };
   const m = typeof v === "string" && v.length <= MAX_RULE_LENGTH ? RULE.exec(v) : null;
   if (m) return { key: v, class: m[1] };
   cov.nulled++;
@@ -393,8 +410,11 @@ const checked = (cov, v, ok) => {
   return null;
 };
 
+const isTier = (t) => Number.isSafeInteger(t) && t >= 0 && t <= 3;
+
 // A broker permission fact. It never reads `subject`: only a `permission` deny keeps its normalized `shape`, and only
-// when the shape matches the safe pattern.
+// when the shape matches the safe pattern and the event has a tier. Older engines wrote the raw command on deny events
+// and added `tier` only after they normalized the subject, so a deny event with no tier can hold a raw command.
 function projectPermissionEvent(rec, cov) {
   const at = parseInstant(rec.at);
   if (at == null || !PERMISSION_EVENT_SET.has(rec.kind)) return null;
@@ -402,7 +422,7 @@ function projectPermissionEvent(rec, cov) {
   const deny = rec.kind === "permission" && rec.decision === "deny";
   let shape = null;
   if (deny && rec.subject != null) {
-    if (safeShape(rec.subject)) shape = rec.subject;
+    if (isTier(rec.tier) && safeShape(rec.subject)) shape = rec.subject;
     else cov.nulled++;
   }
   return {
@@ -419,7 +439,7 @@ function projectPermissionEvent(rec, cov) {
       answer: field(cov, rec.answer, ID),
       ruleKey: rule.key,
       ruleClass: rule.class,
-      tier: checked(cov, rec.tier, (t) => Number.isSafeInteger(t) && t >= 0 && t <= 3),
+      tier: checked(cov, rec.tier, isTier),
       again: rec.again === true,
       waitMs: checked(cov, rec.waitMs, (w) => Number.isSafeInteger(w) && w >= 0),
       resolutionClass: classifyResolution(rec.resolution),
