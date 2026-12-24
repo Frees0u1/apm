@@ -1,0 +1,265 @@
+// The local commands: `apm-flow repos`, `mcp`, `migrate`, `doctor`, `cleanup`, `skills`, `labels`, `stats`,
+// `schedule`, `hooks`, `memory`, `lint`, `state` and `agy-settings`. bin/cli.mjs dispatches here from its
+// COMMAND_TABLE and passes the handler context (the parsed command line, fail, kit, print and the other shared helpers).
+import { loadChecked } from "../kit-intact.mjs";
+import fs from "node:fs";
+import path from "node:path";
+
+// Every module loads through `need`: a failed load exits 75 with the install marker, and the kit is checked after each
+// load, before the command acts (workflow/spec/engine.md, Kit guard).
+const need = (spec) => loadChecked(() => import(spec));
+const lib = (name) => need(`../${name}.mjs`);
+
+export async function repos(cli) {
+  const { flag, options, positional, fail, print } = cli;
+  const r = await lib("repos");
+  const json = flag("--json");
+  const scanDirs = options("--scan");
+  const argsLeft = positional(1);
+  const action = argsLeft[0] || "list";
+  if (action !== "list" || argsLeft.length > 1) fail("repos [list] [--json] [--scan <dir>]...");
+  const result = r.discoverRepos({ scanDirs });
+  return print(json ? JSON.stringify(result, null, 2) : r.formatRepos(result));
+}
+
+export async function mcp(cli) {
+  const { flag, option, options, positional, fail, print } = cli;
+  const [servers, mcpAuth] = await Promise.all([lib("mcp"), lib("mcp-auth")]);
+  const json = flag("--json");
+  const providers = options("--provider");
+  const repo = option("--repo", null);
+  const scanDirs = options("--scan");
+  const noProbe = flag("--no-probe");
+  const dryRun = flag("--dry-run");
+  const expiredOnly = flag("--expired-only");
+  const argsLeft = positional(1);
+  const action = argsLeft[0] || "list";
+  const inventory = { providers: providers.length ? providers : undefined, repo, scanDirs, probe: !noProbe };
+  if (action === "auth" && argsLeft.length === 1) return mcpAuth.authCommand(inventory, { expiredOnly, dryRun }, print);
+  if (action !== "list" || argsLeft.length > 1) {
+    fail("mcp list [--json] [--provider <name>] [--repo <slug|path>] [--scan <dir>]... [--no-probe]\n       mcp auth [--expired-only] [--provider <name>] [--repo <slug|path>] [--scan <dir>]... [--dry-run]");
+  }
+  const result = servers.inventoryMcpServers(inventory);
+  return print(json ? JSON.stringify(result, null, 2) : servers.formatMcpInventory(result));
+}
+
+export async function migrate(cli) {
+  const { cmd, flag, option, emit, kit } = cli;
+  const [{ v2ctx, byLogin, stateDir }, v2] = await Promise.all([kit(), lib("config/commands")]);
+  const { store, root, primary } = v2ctx();
+  const apply = flag("--apply");
+  const force = flag("--force");
+  const json = flag("--json");
+  const name = option("--name", "default");
+  const by = byLogin(root);
+  return emit(cmd, () => v2.migrate(store, { apply, force, json, name, by, explicit: force || name !== "default", primary, stateDir: stateDir(primary || root), all: flag("--all") }));
+}
+
+export async function doctor(cli) {
+  const { flag, kit, print } = cli;
+  const [{ repoRoot, repos: knownRepos, ignore }, { failures, formatDoctor, runDoctor }, skills] = await Promise.all([kit(), lib("doctor"), lib("skills")]);
+  try {
+    knownRepos.tryRegisterRepo(repoRoot());
+  } catch (e) {
+    ignore("not inside a repository: doctor runs without registering one", e);
+  }
+  const results = runDoctor({ offline: flag("--offline") });
+  print(flag("--json") ? JSON.stringify({ ok: !failures(results).length, version: skills.VERSION, checks: results }, null, 2) : formatDoctor(results));
+  return process.exit(failures(results).length ? 1 : 0);
+}
+
+export async function cleanup(cli) {
+  const { flag, fail, usage, kit, print } = cli;
+  const [{ loadRepoConfig, primaryRoot, stateDir }, { defaultProbe }, { cleanupOrphans }] = await Promise.all([kit(), lib("doctor"), lib("orphans")]);
+  if (!flag("--orphans")) fail(`apm-flow cleanup: say what to clean\n${await usage("cleanup")}`);
+  const config = loadRepoConfig();
+  const out = cleanupOrphans({ config, dir: stateDir(primaryRoot(config.root)), run: defaultProbe().run, force: flag("--force"), json: flag("--json") });
+  print(out.text);
+  return process.exit(out.code);
+}
+
+export async function skills(cli) {
+  const { sub, rest, flag, option, fail, kit, print } = cli;
+  const [{ repoRoot, loadRepoConfig, ctx, primaryRoot, stateDir, CONFIG_PATH }, { skillsReport }, { listRuns: listEngineRuns }, { providerNames }, kitSkills] = await Promise.all([kit(), lib("skill-check"), lib("engine/runs"), lib("providers"), lib("skills")]);
+  if (sub === "check") return print(skillsReport({ ...ctx(), pr: rest[0], json: flag("--json"), runsOf: (config) => listEngineRuns(stateDir(primaryRoot(config.root))) }));
+  const provider = option("--provider");
+  const scope = option("--scope", "user");
+  const force = flag("--force");
+  if (!["user", "project"].includes(scope)) fail("--scope is user or project");
+  let config, root;
+  try {
+    root = repoRoot();
+    config = loadRepoConfig(root);
+  } catch {
+    // Installing at user scope works outside a configured repository.
+    if (scope === "project") throw new Error(`Project scope needs ${CONFIG_PATH}; run apm-flow init first.`);
+    config = { providers: {} };
+    root = process.cwd();
+  }
+  if (!provider) fail(`--provider is required: ${providerNames(config).join(", ")}`);
+  if (sub === "install" || sub === "update") return kitSkills.install(config, provider, scope, root, { force }).forEach((e) => print(`installed ${e}`));
+  if (sub === "uninstall") return kitSkills.formatUninstall(kitSkills.uninstallDetailed(config, provider, scope, root)).forEach((l) => print(l));
+  if (sub === "list") return kitSkills.installed(config, provider, scope, root).forEach((u) => print(kitSkills.formatInstalled(u)));
+  return fail("skills install|update|uninstall|list --provider <name> [--scope user|project] | skills check <pr> [--json]");
+}
+
+export async function labels(cli) {
+  const { sub, flag, fail, kit, print } = cli;
+  const [{ ctx }, { labelsCheck, labelsSync }] = await Promise.all([kit(), lib("ops")]);
+  const { config, gh } = ctx();
+  if (sub === "sync") {
+    const r = labelsSync(config, gh, { prune: flag("--prune"), dryRun: flag("--dry-run") });
+    r.steps.forEach((s) => print(s));
+    r.warnings.forEach((w) => print(`warning: ${w}`));
+    return print(r.steps.length ? "" : "labels already in sync");
+  }
+  if (sub === "check") {
+    const r = labelsCheck(config, gh);
+    if (flag("--json")) print(JSON.stringify(r, null, 2));
+    else [...r.problems, ...r.warnings.map((w) => `warning: ${w}`)].forEach((l) => print(l));
+    return process.exit(r.problems.length ? 1 : 0);
+  }
+  return fail("labels sync|check");
+}
+
+// For agy runs the supervisor starts itself (a verifier, a planner): pass the printed file with --settings.
+export async function agySettings(cli) {
+  const { option, fail, print } = cli;
+  const role = option("--role", "");
+  if (!role) fail("agy-settings --role <role> [--cwd <dir>]");
+  const [{ loadConfig, primaryRoot }, agy] = await Promise.all([lib("config"), lib("agysettings")]);
+  const cwd = path.resolve(option("--cwd", process.cwd()));
+  // The rules, the paths and the commands all come from the primary checkout of <dir>'s repository, never from a
+  // PR branch's own config, which could widen what its verifier may read.
+  try {
+    return print(agy.writeRoleSettings(loadConfig(primaryRoot(cwd)), role, cwd));
+  } catch (e) {
+    return fail(e.message);
+  }
+}
+
+export async function state(cli) {
+  const { sub, print } = cli;
+  const [{ repoRoot, primaryRoot, configStore }, { stateDir }, { exportState }] = await Promise.all([lib("config"), lib("state"), lib("engine/cli")]);
+  return print(sub === "export" ? exportState(stateDir(primaryRoot(repoRoot())), configStore(repoRoot())) : stateDir(repoRoot()));
+}
+
+export async function stats(cli) {
+  const { flag, option, fail, kit, print } = cli;
+  const [{ loadRepoConfig, primaryRoot, stateDir, statePath, makeGh }, runStats, { flowReport }, { listRuns: listEngineRuns }, { deliveryFrom, formatDelivery }, { formatQuality, qualityStats, readQualityInputs }, { formatAskStats }] = await Promise.all([kit(), lib("stats"), lib("flow-stats"), lib("engine/runs"), lib("delivery-stats"), lib("quality"), lib("engine/asktimeout")]);
+  const config = loadRepoConfig();
+  const by = option("--by", "role");
+  if (!runStats.GROUP_BY.includes(by)) fail(`apm-flow stats: --by is one of ${runStats.GROUP_BY.join(", ")}`);
+  let since;
+  try { since = runStats.parseSince(option("--since", "30d")); } catch (e) { fail(`apm-flow stats: ${e.message}`); }
+  // --flow reads only the engine's run registry: turns per PR, handover to verifier, handovers no verifier ran on.
+  if (flag("--flow")) return print(flowReport(listEngineRuns(stateDir(primaryRoot(config.root))), { since: since || 0, json: flag("--json") }));
+  const runs = runStats.collect(config, { root: primaryRoot(config.root), since });
+  const rows = runStats.group(runs, by);
+  const { runRecords, merged, permissions, asks } = runStats.readStatsState(statePath(primaryRoot(config.root)), since || null);
+  // GitHub is read only with --quality: the board's Stats view runs plain `stats --json` and stays offline.
+  let quality = null;
+  if (flag("--quality")) {
+    const limit = Number(option("--limit", "200"));
+    if (!Number.isInteger(limit) || limit < 1) fail("apm-flow stats: --limit is a positive integer");
+    try { quality = qualityStats({ ...readQualityInputs(makeGh(config.root), { since: since || null, limit, appSlug: config.appSlug }), since: since || null, config }); } catch (e) { fail(`apm-flow stats --quality: ${e.message}`); }
+  }
+  // Delivery: registry and event log only, no GitHub; null without a bounded window (--since all).
+  const delivery = deliveryFrom(runRecords, merged, since, Date.now(), runs);
+  if (flag("--json")) return print(JSON.stringify({ since: since ? new Date(since).toISOString() : null, by, groups: rows, runs, asks, permissions, delivery, ...(quality ? { quality } : {}) }, null, 2));
+  return print(runStats.format(rows, by, { runs, since }) + formatAskStats(asks) + runStats.formatPermissionStats(permissions) + (delivery ? formatDelivery(delivery) : "") + (quality ? formatQuality(quality) : ""));
+}
+
+// The jobs to act on: print takes the first one named; install and uninstall take the named ones, else the config's.
+function scheduleJobs(sub, named, config) {
+  if (sub === "print") return named.slice(0, 1);
+  return named.length ? named : config.schedule.jobs;
+}
+
+export async function schedule(cli) {
+  const { sub, option, positional, fail, kit, print } = cli;
+  const [{ ctx, repoSlug, stateDir, SCHEDULE_JOBS }, units, { providerNames }] = await Promise.all([kit(), lib("schedule"), lib("providers")]);
+  const { config } = ctx();
+  const slug = repoSlug(config.root);
+  const kind = option("--format", units.platformKind());
+  const jobs = scheduleJobs(sub, positional(2), config);
+  if (!jobs.length || jobs.some((j) => !SCHEDULE_JOBS.includes(j))) fail(`jobs: ${SCHEDULE_JOBS.join(", ")}`);
+  const bin = fs.realpathSync(process.argv[1]);
+  const tools = ["git", "gh", "node", "paseo", ...providerNames(config).map((p) => (config.providers[p]?.command || [p])[0])];
+  const spec = (job) => ({
+    name: units.unitName(slug, job),
+    program: [process.execPath, bin, ...units.JOBS[job]],
+    cwd: config.root,
+    pathEnv: units.jobPath(tools),
+    intervalMinutes: config.schedule.intervalMinutes,
+    logFile: path.join(stateDir(config.root), "logs", `${job}.log`),
+  });
+  if (sub === "print") {
+    const s = spec(jobs[0]);
+    if (kind === "launchd") return print(units.renderLaunchd(s));
+    if (kind === "systemd") {
+      const u = units.renderSystemd(s);
+      return print(`# ${s.name}.service\n${u.service}\n# ${s.name}.timer\n${u.timer}`);
+    }
+    return print(units.renderCron(s));
+  }
+  if (kind === "cron") fail(`No launchd or systemd here. Add this to your crontab:\n${jobs.map((j) => units.renderCron(spec(j))).join("\n")}`);
+  if (sub === "install") return jobs.forEach((j) => print(`installed ${units.install(kind, spec(j)).join(", ")}`));
+  if (sub === "uninstall") return jobs.forEach((j) => print(`removed ${units.uninstall(kind, units.unitName(slug, j)).join(", ")}`));
+  return fail("schedule install|uninstall|print <job...>");
+}
+
+export async function hooks(cli) {
+  const { sub, option, fail, kit, print } = cli;
+  if (!["install", "uninstall", "status"].includes(sub)) fail("hooks install|uninstall|status --provider <name>");
+  const [{ repoRoot, loadRepoConfig }, { hooks: runHooks }] = await Promise.all([kit(), lib("hooks")]);
+  const provider = option("--provider");
+  const scope = option("--scope", "user");
+  if (!provider || !["user", "project"].includes(scope)) fail("--provider <name> [--scope user|project]");
+  const root = repoRoot();
+  return print(runHooks(sub, loadRepoConfig(root), provider, scope, root));
+}
+
+export async function memory(cli) {
+  const { sub, option, positional, fail, kit, print } = cli;
+  const [{ repoRoot, loadRepoConfig, memoryFile, isTracked, ctx }, { addEntry, checkMemory, collectProposals, verifierProposals }, { atomicWrite }] = await Promise.all([kit(), lib("memory"), lib("atomic-write")]);
+  const root = repoRoot();
+  const rel = loadRepoConfig(root).verifierMemory;
+  // In a linked worktree a git-ignored memory is the primary checkout's file.
+  const file = memoryFile(root, rel);
+  if (sub === "path") return print(file === path.join(root, rel) ? rel : file);
+  if (!fs.existsSync(file)) fail(`${rel} is missing. Run \`apm-flow init\` or the apm-setup skill.`);
+  const text = fs.readFileSync(file, "utf8");
+  if (sub === "check") {
+    const problems = checkMemory(text);
+    print(problems.length ? problems.map((p) => `- ${p}`).join("\n") : `${rel}: ok`);
+    return process.exit(problems.length ? 1 : 0);
+  }
+  if (sub === "collect") {
+    const n = option("--pr") || option("--issue");
+    if (!/^\d+$/.test(n || "")) fail("memory collect --pr <n>|--issue <n>");
+    const { config, gh } = ctx();
+    const { text: next, added } = collectProposals(text, verifierProposals(gh.issueItems(Number(n)), config));
+    if (added.length) atomicWrite(file, next);
+    print(added.length ? `added ${added.length} to ${rel}${isTracked(root, rel) ? "; land it in a PR" : ""}` : "nothing new to add");
+    return process.exit(checkMemory(next).length ? 1 : 0);
+  }
+  if (sub !== "add") fail("memory path|check|add|collect");
+  const section = option("--section");
+  const entry = positional(2).join(" ");
+  const out = addEntry(text, section, entry);
+  if (!out.added) return print("An equivalent entry exists; nothing added.");
+  atomicWrite(file, out.text);
+  const problems = checkMemory(out.text);
+  print(`added to ${rel}${problems.length ? `\nnow over the limit, prune it: ${problems.join("; ")}` : ""}`);
+  return process.exit(problems.length ? 1 : 0);
+}
+
+export async function lint(cli) {
+  const { print } = cli;
+  const [{ lintAll }, kitSkills, { COMMANDS }] = await Promise.all([lib("lint"), lib("skills"), lib("manifest")]);
+  const problems = lintAll(kitSkills.SKILLS_SRC, kitSkills.AGENTS_SRC, COMMANDS);
+  problems.forEach((p) => print(p));
+  print(problems.length ? `${problems.length} problem(s)` : "skills and agents pass");
+  return process.exit(problems.length ? 1 : 0);
+}
