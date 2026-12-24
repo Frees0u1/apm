@@ -8,9 +8,9 @@ import { Text, View } from "react-native";
 import { useUi } from "./kit";
 import { space, type } from "./tokens";
 
-export const AGENTS_SWITCH_WIDTH = { compact: 128, wide: 176 } as const;
+const AGENTS_SWITCH_WIDTH = { compact: 128, wide: 176 } as const;
 // Taller than the tallest control in the row (the 40 px touch IconButton) plus the vertical padding.
-export const AGENTS_TITLE_ROW_HEIGHT = { compact: 48, wide: 52 } as const;
+const AGENTS_TITLE_ROW_HEIGHT = { compact: 48, wide: 52 } as const;
 
 export function AgentsTitleRow({ modeSwitch, children }: { modeSwitch?: ReactNode; children?: ReactNode }) {
   const { c, compact } = useUi();
