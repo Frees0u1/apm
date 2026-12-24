@@ -112,9 +112,9 @@ A worktree often has `node_modules` as a link to the dependencies of the main ch
 | 5 | Start new work by the CPU headroom, not only stop at the limit. | Code | #1781 | Open |
 | 6 | The `git` calls of tests on temporary repositories do not go through the identity wrapper. Now each one starts Node, because each temporary repository is a new checkout. | Code | #1777 | Open |
 | 7 | Make a formal release, so that users of the released version get #1758 and #1754. Without #1758, an upgrade of Paseo gives `Password required`. | Release | Maintainer | Planned for 2026-12-24, after the work of the day |
-| 8 | A PR that adds a guard that stops work has a test with realistic readings and a recovery test. | Process | #1802 | Open |
-| 9 | A performance figure names the load at the time of the measurement. Before and after use the same load. | Process | #1802 | Open |
-| 10 | A hotfix merges after the author fixes its review findings. An earlier merge needs a follow-up issue that lists the open findings. | Process | #1802 | Open |
+| 8 | A PR that adds a guard that stops work has a test with realistic readings and a recovery test. | Process | #1802 | Done |
+| 9 | A performance figure names the load at the time of the measurement. Before and after use the same load. | Process | #1802 | Done |
+| 10 | A hotfix merges after the author fixes its review findings. An earlier merge needs a follow-up issue that lists the open findings. | Process | #1802 | Done |
 
 ## What went wrong in the response
 

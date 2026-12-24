@@ -76,6 +76,9 @@ test("launcher: the prompt names the role's work and carries the report contract
   assert.match(rv, /Review head a{40} exactly/);
   assert.match(rv, /Read only/);
   assert.match(rv, /"role": "reviewer"/);
+  // Rules 1 and 2 of the process rules: a guard PR needs the two tests, a speed figure names the load and the runs.
+  assert.match(rv, /Rule 1:.*guard that stops or holds work.*lifts by itself.*source of the realistic values/);
+  assert.match(rv, /Rule 2:.*host load and the number of runs.*same load/);
   // A problem outside the PR is filed inline (a reviewer writes no file) and a decline is no failure.
   assert.match(rv, /apm-flow request file.*--title.*--body.*--type.*--state Triage.*Write no draft file/);
   assert.match(rv, /single quotes/);
