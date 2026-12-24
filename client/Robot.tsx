@@ -1,5 +1,5 @@
 // The agent as a robot (docs/design.md 10.3), the one drawing every robot and avatar site uses. It fits a box `h` px tall
-// (`robotBox` in client/robot.ts): an antenna whose lamp says its state (lit success while it runs, warning while it asks,
+// (`robotBox` in client/robot-geometry.ts): an antenna whose lamp says its state (lit success while it runs, warning while it asks,
 // dark while idle), a rounded head in the agent's provider and role color, a dark visor with two light eyes, and a body at
 // 75 % opacity. While the agent asks, the eyes take the warning color and a dashed ring in it surrounds the robot. The
 // state colors come from the kit theme (`useUi().c`), so the robot draws on the factory floor and on host cards and sheets.
@@ -12,8 +12,7 @@ import { Animated, View } from "react-native";
 import { AGENT_COLORS, ROLE_ICON, type AgentProvider, type AgentRole, type AgentStatus } from "../shared/agents";
 import { useUi } from "./kit";
 import { useBob } from "./motion";
-// With its extension: on a case-insensitive file system `./robot` could also find this file.
-import { BADGE, ROBOT, ROBOT_INK, robotBadge, robotBox, VISOR } from "./robot.ts";
+import { BADGE, ROBOT, ROBOT_INK, robotBadge, robotBox, VISOR } from "./robot-geometry";
 
 type RobotProps = {
   provider: AgentProvider; role: AgentRole; state: AgentStatus; paused?: boolean; h: number; phase?: number | null; badge?: boolean; cut?: string;

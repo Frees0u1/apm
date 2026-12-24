@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { BOOTH_ROBOT_H, FACTORY, lineGeometry } from "../client/agents-line.ts";
-import { BADGE, bobPhase, ROBOT, ROBOT_INK, robotBadge, robotBox, VISOR } from "../client/robot.ts";
+import { BADGE, bobPhase, ROBOT, ROBOT_INK, robotBadge, robotBox, VISOR } from "../client/robot-geometry.ts";
 import { contrast, parse } from "../client/tint.ts";
 import { avatar } from "../client/tokens.ts";
 import { AGENT_COLORS } from "../shared/agents.ts";
@@ -80,7 +80,22 @@ test("the shared robot draws no color of its own: its inks come from ROBOT_INK a
   const source = readFileSync(new URL("../client/Robot.tsx", import.meta.url), "utf8");
   assert.deepEqual(source.match(/#[0-9a-fA-F]{3,8}\b|rgba?\(/g), null, "client/Robot.tsx draws a color that is not in ROBOT_INK or the theme");
   assert.doesNotMatch(source, /FACTORY|agents-line/, "client/Robot.tsx depends on the factory palette");
-  assert.doesNotMatch(readFileSync(new URL("../client/robot.ts", import.meta.url), "utf8"), /FACTORY|agents-line/, "client/robot.ts depends on the factory palette");
+  assert.doesNotMatch(readFileSync(new URL("../client/robot-geometry.ts", import.meta.url), "utf8"), /FACTORY|agents-line/, "client/robot-geometry.ts depends on the factory palette");
+});
+
+test("no two modules in client/ or shared/ differ only in letter case, so an import without an extension finds one file on every file system", () => {
+  for (const dir of ["../client/", "../shared/"]) {
+    const seen = new Map<string, string>();
+    for (const file of readdirSync(new URL(dir, import.meta.url))) {
+      const m = /^(.+)\.(?:ts|tsx|mts|mjs|js)$/.exec(file);
+      if (!m) continue;
+      const key = m[1].toLowerCase();
+      const other = seen.get(key);
+      // The same name with another extension (a .mjs and its .d.mts) is one module; only a case difference counts.
+      assert.ok(other === undefined || other === m[1], `${dir}${file} and ${dir}${other}.* differ only in letter case`);
+      seen.set(key, m[1]);
+    }
+  }
 });
 
 test("each lane bobs in its own phase: neighbouring issues are far apart on the cycle, and a phase is always the same", () => {

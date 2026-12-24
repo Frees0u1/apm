@@ -7,7 +7,7 @@
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
 import { STATIONS, type Crate, type LineData, type LineEvent, type ReplayEvent, type ShipItem, type Station, type Stamp } from "../shared/agents-line.ts";
 import { visibleAgents } from "../shared/agents.ts";
-import { robotBox } from "./robot.ts";
+import { robotBox } from "./robot-geometry.ts";
 
 // The line's data types and their schemas live in shared/agents-line.ts (the board RPCs parse with them).
 export { STATIONS };
@@ -24,7 +24,7 @@ export const FACTORY = {
 
 /* ---------- The robots on the line ---------- */
 
-// The robot itself (drawing, inks, box, badge, bob phase) is shared: client/robot.ts and client/Robot.tsx.
+// The robot itself (drawing, inks, box, badge, bob phase) is shared: client/robot-geometry.ts and client/Robot.tsx.
 // The width of `n` robots side by side on a crate whose riders row is `h` px tall.
 export const robotsW = (h: number, n: number) => { const b = robotBox(h); return n > 0 ? b.w + (n - 1) * b.step : 0; };
 // The height of a robot box in the control booth (the booth row keeps its height).

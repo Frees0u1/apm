@@ -23,9 +23,8 @@ import {
   type Arrivals, type Crate, type EngineHead, type Geometry, type LineData, type ReplayEvent, type Stamp, type Station, type StationState, type Tone,
 } from "./agents-line";
 export { FACTORY };
-// With their extensions: on a case-insensitive file system `./Robot` could also find `./robot.ts`.
-import { Robot } from "./Robot.tsx";
-import { bobPhase, robotBox } from "./robot.ts";
+import { Robot } from "./Robot";
+import { bobPhase, robotBox } from "./robot-geometry";
 import { ShipBelt } from "./ShipBelt";
 import { AgentsTitleRow } from "./AgentsTitleRow";
 import { Banner, Btn, IconButton, MONO, PickRow, Press, SettingInput, Sheet, Skeleton, TABULAR, UiContext, useUi, type C } from "./kit";
