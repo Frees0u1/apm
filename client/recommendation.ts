@@ -36,7 +36,7 @@ export function decisionOptionParts(
   });
 }
 
-const WORKFLOW_OPTION_IDS =new Set(["reply", "block", "park", "hold", "wait", "drop", "mine"]);
+const WORKFLOW_OPTION_IDS = new Set(["reply", "block", "park", "hold", "wait", "drop", "mine"]);
 
 // How the decision card groups its options: the comparable choices stay open, the workflow controls (Reply, Park,
 // Give up, Use my session) sit apart under the actions disclosure, and Close issue as not planned stands alone with

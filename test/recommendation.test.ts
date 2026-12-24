@@ -24,12 +24,14 @@ test("no recommendation: no option carries a mark", () => {
   for (const compact of [true, false]) assert.ok(decisionOptionParts(THREE, null, compact).every((p) => !p.parts.includes("mark")));
 });
 
-test("DecisionCard renders its choices and its Workflow list through decisionOptionParts, and the body keeps no compact label gap", () => {
+test("DecisionCard renders its choices and its Workflow list through decisionOptionParts, and the compact label is the heading part", () => {
   const src = readFileSync(new URL("../client/NeedsYou.tsx", import.meta.url), "utf8");
   assert.match(src, /renderOptions\(choices,/);
   assert.match(src, /renderOptions\(workflow,/);
   assert.match(src, /decisionOptionParts\(/);
-  assert.doesNotMatch(src, /On compact widths the control carries the label/);
+  // optionBody is the only place that skips the label on compact; the label moved to the heading part of renderOptions.
+  assert.equal(src.match(/compact \? null : <Text[^>]*>\{optionLabel\(o\)\}/g)?.length, 1);
+  assert.match(src, /case "heading": return <Text[^>]*>\{optionLabel\(o\)\}<\/Text>/);
 });
 
 test("attribution names the supervisor, another role, or nobody", () => {
