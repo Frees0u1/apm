@@ -8,7 +8,7 @@ import test from "node:test";
 import { decide } from "../workflow/lib/broker.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { answerPermission, brokerRequests, buildAskRecord, denialMessage, parseDraftOption } from "../workflow/lib/engine/permissions.mjs";
-import { createRun, newRun, readRun, transition } from "../workflow/lib/engine/runs.mjs";
+import { createRun, newRun, readRun, transition, updateRun } from "../workflow/lib/engine/runs.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
 import { rolePolicy, compile, POLICY_ROLES } from "../workflow/lib/policy.mjs";
 import { draftFacts, draftNoEdit, fileRequest } from "../workflow/lib/request.mjs";
@@ -166,6 +166,23 @@ test("intake ask: the card carries the draft; Always allow writes no grant; a de
   const after = readRun(dir, run);
   assert.notEqual(after.state, "failed");
   assert.equal(after.permissions["perm-1"], "deny");
+});
+
+test("a request of an ended run is closed: the answer fails with ENDED and nothing is sent (#1744)", async (t) => {
+  const { dir, engine, run, responses, backend } = setup(t);
+  await brokerRequests(engine, readRun(dir, run), { requests: [bash(FILE, "perm-end")] }, backend);
+  assert.equal(readRun(dir, run).permissions["perm-end"], "pending");
+  transition(dir, run, "lost", { note: "timed out after 20 min" }, engine.now());
+  const ended = readRun(dir, run);
+  assert.equal(ended.permissions["perm-end"], undefined, "the ask is closed with the run");
+  await assert.rejects(answerPermission(engine, run, "perm-end", "once", { by: "alice", backend }), { code: "ENDED", message: /ended \(lost\).*not answered/ });
+  assert.deepEqual(responses, []);
+  assert.equal(filesState(dir).events.read({ kind: "permission.answer" }).length, 0);
+  // A record from before the fix: a terminal run that still holds a pending entry.
+  updateRun(dir, run, { permissions: { "perm-old": "pending" }, asks: { "perm-old": { at: "2026-12-01T00:00:00Z" } } }, engine.now());
+  await assert.rejects(answerPermission(engine, run, "perm-old", "once", { by: "alice", backend }), { code: "ENDED" });
+  assert.deepEqual(responses, []);
+  assert.equal(readRun(dir, run).permissions["perm-old"], "pending", "nothing is recorded");
 });
 
 test("intake ask: Always allow answers once and writes no grant", async (t) => {

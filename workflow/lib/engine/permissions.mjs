@@ -23,7 +23,10 @@ import { configuredSkills } from "../skill-names.mjs";
 import { globalNpmRoot, kitReadPaths, PACKAGE_ROOT, readableDirs } from "../skills.mjs";
 import { npmScriptsContext } from "./npm-scripts.mjs";
 import { BYPASS_MODES, providerFor } from "../providers/index.mjs";
-import { listRuns, readRun, transition, updateRun } from "./runs.mjs";
+import { isTerminal, listRuns, readRun, transition, updateRun } from "./runs.mjs";
+
+// The refusal for a request of a run that ended: the engine closed it when the run ended (see transition()).
+const endedError = (r, requestId) => Object.assign(new Error(`run ${r.run} ended (${r.state}); its request ${requestId} is closed and was not answered`), { code: "ENDED" });
 import { hasFreeRoleSlot } from "./non-blocking.mjs";
 import { editBinding, listBindings, readBinding } from "./implementers.mjs";
 import { stateFromAgent } from "./backend.mjs";
@@ -648,9 +651,9 @@ export function notePermission(engine, run, requestId, { by, note }) {
   let issue = null;
   let done = false;
   const r = readRun(st, run);
-  if (r && r.permissions?.[requestId] === "pending") {
+  if (r && !isTerminal(r) && r.permissions?.[requestId] === "pending") {
     updateRun(st, run, (cur) => {
-      if (cur.permissions?.[requestId] !== "pending" || !cur.asks?.[requestId]) return {};
+      if (isTerminal(cur) || cur.permissions?.[requestId] !== "pending" || !cur.asks?.[requestId]) return {};
       done = true;
       return { asks: { ...cur.asks, [requestId]: { ...cur.asks[requestId], supervisor } } };
     }, engine.now());
@@ -666,6 +669,7 @@ export function notePermission(engine, run, requestId, { by, note }) {
       }, engine.now());
     }
   }
+  if (!done && r && isTerminal(r)) throw endedError(r, requestId);
   if (!done) throw Object.assign(new Error(`run ${run} has no pending request ${requestId}`), { code: "NOT_PENDING" });
   const subject = (readRun(st, run)?.asks?.[requestId] ?? findBindingForPermission(st, run, requestId)?.asks?.[requestId])?.subject ?? null;
   st.events.append({ kind: "permission.note", run, ...(issue ? { issue } : {}), request: requestId, by, note, subject }, engine.now());
@@ -679,13 +683,14 @@ export async function answerPermission(engine, run, requestId, answer, opts) {
   checkAnswer(answer, opts.resolutionBy);
   const st = engineState(engine);
   const r = readRun(st, run);
-  if (r && r.permissions?.[requestId] === "pending") return answerTarget(engine, runAnswerTarget(engine, r, requestId), requestId, answer, opts);
+  if (r && !isTerminal(r) && r.permissions?.[requestId] === "pending") return answerTarget(engine, runAnswerTarget(engine, r, requestId), requestId, answer, opts);
   const b = findBindingForPermission(st, run, requestId);
   if (b && b.permissions?.[requestId] === "pending") {
     const handle = bindingHandle(b);
     if (!handle) throw Object.assign(new Error(`bound issue #${b.issue} has no backend agent`), { code: "NO_RUN" });
     return answerTarget(engine, bindingAnswerTarget(engine, b, run, handle, requestId), requestId, answer, opts);
   }
+  if (r && isTerminal(r)) throw endedError(r, requestId);
   if (!r && !b) throw Object.assign(new Error(`no run ${run}`), { code: "NO_RUN" });
   throw Object.assign(new Error(`run ${run} has no pending request ${requestId}`), { code: "NOT_PENDING" });
 }
