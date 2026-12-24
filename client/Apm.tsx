@@ -41,7 +41,7 @@ export const useRuntimeFeed = (repo: string) => useFeed<{ entries: RuntimeEntry[
 export const useEngineStatus = (repo: string) => useFeed<EngineStatus>(engineStatus as never, repo);
 // The For you model of the repository (`apm.for-you`, server/for-you.ts): Needs you and the For you badge read it.
 export const useForYouFeed = (repo: string) => useFeed<ForYouFeed>(forYouFeed as never, repo);
-// The shell's part: the status (Supervisor outbox) and the inbox (For you badge).
+// The shell's part: the status (Supervisor outbox) and the inbox (the engine chip, the Tasks cards, the answered cards).
 type ShellEngine =Pick<RepoEngineSnapshot, "status" | "inbox" | "inboxError"> & { gates: { status: FeedGateState; inbox: FeedGateState } };
 export function useShellEngine(repo: string): ShellEngine {
   const status = useEngineStatus(repo);

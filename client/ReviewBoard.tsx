@@ -12,6 +12,7 @@ import { reduced, springTo, useAnimatedValue, useEnter } from "./motion";
 import { Banner, Btn, Chip, InlineError, LoadError, MONO, MoreLink, msg, open, Sheet, TABULAR, useUi, Press, Skeleton, Empty } from "./kit";
 import { Meta } from "./Marks";
 import { NeedsYou } from "./NeedsYou";
+import { needsPrKeys, prKey } from "./needs-you";
 import { usePrWaiting, WaitingChip } from "./WaitingChip";
 import { ForYouContext, RepoEnginesContext, type ForYouShown } from "./RepoEngines";
 import { AgentRow, AgentsProvider, useLiveAgentId } from "./Agents";
@@ -86,7 +87,7 @@ export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent
   // Needs you: one source per repository, the server's For you model the shell keeps open. The engine chip scrolls to it.
   const sources = repos.map((repo) => ({ repo, ...(forYou.get(repo.toLowerCase()) ?? NO_FOR_YOU) }));
   // The PRs that Needs you shows: the list sections below leave them out, so no PR shows twice.
-  const needsPrs = new Set(sources.flatMap((s) => (s.needsYou?.items ?? []).flatMap((it) => (it.kind === "pr" || it.kind === "mergeHold" ? [`${s.repo.toLowerCase()}#${it.pr}`] : []))));
+  const needsPrs = needsPrKeys(sources);
   // The Merge queue panel's own read decides the handoff: the list and the panel share it, so a PR is never in both.
   const queueRepo = sources[0]?.repo ?? null;
   const queueQuery = useMergeQueue(queueRepo);
@@ -98,7 +99,7 @@ export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent
   // The PRs to review are Needs you items now; the other sections keep the rest until In flight replaces them.
   const sections = reviewSections(prs, engines, panelQueues)
     .filter((s) => s.key !== "waits")
-    .map((s) => ({ ...s, items: s.items.filter((p) => !needsPrs.has(`${p.repo.toLowerCase()}#${p.number}`)) }))
+    .map((s) => ({ ...s, items: s.items.filter((p) => !needsPrs.has(prKey(p.repo, p.number))) }))
     .filter((s) => s.items.length > 0);
   const open = (pr: Pr) => setSel({ key: keyOf(pr), snapshot: pr });
   const prOf = (repo: string, n: number) => prs.find((x) => x.number === n && sameName(x.repo, repo));

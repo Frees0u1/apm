@@ -33,6 +33,12 @@ export function needsFilter(counts: NeedsCounts, selected: NeedsFilter): { chips
   return { chips: [{ key: "all", label: "All", count: total }, ...present.map((c) => ({ key: c.key, label: c.label, count: counts[c.key] }))], active };
 }
 
+// The key of one PR across repositories.
+export const prKey = (repo: string, pr: number) => `${repo.toLowerCase()}#${pr}`;
+// The PRs that Needs you shows (PR and merge-hold items): the For you list sections leave them out, so no PR shows twice.
+export const needsPrKeys = (sources: readonly { repo: string; needsYou: NeedsYouModel | null }[]): Set<string> =>
+  new Set(sources.flatMap((s) => (s.needsYou?.items ?? []).flatMap((it) => (it.kind === "pr" || it.kind === "mergeHold" ? [prKey(s.repo, it.pr)] : []))));
+
 // The items of the active filter, in the server order. `categoryOf` reads the server category of one item.
 export const filterNeeds = <T>(items: readonly T[], active: NeedsFilter, categoryOf: (item: T) => NeedsCategory): T[] =>
   active === "all" ? [...items] : items.filter((i) => categoryOf(i) === active);

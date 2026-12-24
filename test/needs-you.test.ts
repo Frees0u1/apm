@@ -1,7 +1,9 @@
 // The quick filter of Needs you (client/needs-you.ts): pure, no network.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CATEGORY_TAG, filterNeeds, needsFilter, NO_COUNTS, sumCounts } from "../client/needs-you.ts";
+import { CATEGORY_TAG, filterNeeds, needsFilter, needsPrKeys, NO_COUNTS, prKey, sumCounts } from "../client/needs-you.ts";
+import { classifyForYou } from "../shared/for-you.mjs";
+import type { ForYou } from "../shared/panel.ts";
 
 const counts = (over: Partial<typeof NO_COUNTS>) => ({ ...NO_COUNTS, ...over });
 
@@ -25,6 +27,21 @@ test("filterNeeds keeps the server order and filters by the server category only
   const items = [{ k: 1, c: "pr" }, { k: 2, c: "question" }, { k: 3, c: "pr" }] as const;
   assert.deepEqual(filterNeeds(items, "pr", (i) => i.c).map((i) => i.k), [1, 3]);
   assert.deepEqual(filterNeeds(items, "all", (i) => i.c).map((i) => i.k), [1, 2, 3]);
+});
+
+test("needsPrKeys: the PR and merge-hold items of Needs you, by repository, and no question, approval or run card (AC-7)", () => {
+  const model = classifyForYou({
+    decisions: [{ id: "d1", kind: "ask", question: "q", ref: { pr: 9 } }],
+    prs: [
+      { repo: "O/R", pr: 7, title: "t", headSha: "aaa", isDraft: false, states: ["PendingReview"], managed: true, checks: "pass", verdict: "pass", issues: [] },
+      { repo: "O/R", pr: 8, title: "t", headSha: "bbb", isDraft: false, states: ["Working"], managed: true, checks: "pending", verdict: "none", issues: [] },
+    ],
+    mergeQueue: { prs: [], holds: [{ pr: 5, head: "ccc", stage: "refused", why: "w", needsYou: true }] },
+  } as never).needsYou as ForYou["needsYou"];
+  const keys = needsPrKeys([{ repo: "O/R", needsYou: model }, { repo: "o/other", needsYou: null }]);
+  assert.deepEqual([...keys].sort(), [prKey("o/r", 5), prKey("o/r", 7)]);
+  assert.ok(!keys.has(prKey("o/r", 8)), "an In flight PR stays in the list sections");
+  assert.ok(!keys.has(prKey("o/r", 9)), "a question that names a PR does not take the PR out of the list");
 });
 
 test("sumCounts adds the models of several repositories; every category has a tag", () => {
