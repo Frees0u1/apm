@@ -11,6 +11,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { ignore } from "../../shared/ignore.mjs";
+import { atomicWrite } from "./atomic-write.mjs";
 import { parseCommand } from "./parse-cmd.mjs";
 import { withFileLock } from "./mutex.mjs";
 
@@ -22,7 +23,8 @@ export const SKIP_LINE = "Full test: not configured (commands.test is empty), sk
 const POLL_MS = 500;
 const LOCK = ".lock";
 const SLOT = /^slot-(\d+)\.json$/;
-const TMP = /^slot-(\d+)\.tmp$/;
+// A temporary file of atomicWrite (`slot-<pid>.json.<writer pid>.<random>.tmp`); a dead writer leaves it behind.
+const TMP = /^slot-\d+\.json\.(\d+)\.[0-9a-f]+\.tmp$/;
 const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
 
 const ciOn = (env) => Boolean(env.CI) && env.CI !== "false";
@@ -62,10 +64,7 @@ const slotPath = (dir, pid) => path.join(dir, `slot-${pid}.json`);
 
 // Writes the slot file whole (temporary file, then rename), so a reader never sees half a file.
 function writeSlot(dir, pid, data) {
-  const tmp = path.join(dir, `slot-${pid}.tmp`);
-  // eslint-disable-next-line apm/no-direct-write -- the temporary name `slot-<pid>.tmp` is the one liveSlots sweeps when its owner is gone
-  fs.writeFileSync(tmp, JSON.stringify(data));
-  fs.renameSync(tmp, slotPath(dir, pid));
+  atomicWrite(slotPath(dir, pid), JSON.stringify(data), { dirMode: 0o700 });
 }
 
 function readSlot(file) {

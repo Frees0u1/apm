@@ -128,6 +128,10 @@ test("acquireSlot: takes up to n slots, frees a slot only when both its pids are
   fs.writeFileSync(path.join(dir, "slot-9.json"), "{half");
   assert.equal(acquireSlot(dir, 2, { pid: 2, alive }).taken, true, "an unreadable slot file has no live owner");
   assert.equal(fs.existsSync(path.join(dir, "slot-9.json")), false);
+  fs.writeFileSync(path.join(dir, "slot-4.json.99.ab12cd.tmp"), "{}");
+  fs.writeFileSync(path.join(dir, "slot-4.json.2.ab12cd.tmp"), "{}");
+  acquireSlot(dir, 2, { pid: 2, alive });
+  assert.deepEqual(fs.readdirSync(dir).filter((f) => f.endsWith(".tmp")), ["slot-4.json.2.ab12cd.tmp"], "only the temporary file of a dead writer goes");
 });
 
 test("acquireSlot: a leftover slot that names this pid as its wrapper does not block it; its live command still does", () => {
