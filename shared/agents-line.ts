@@ -122,8 +122,16 @@ export const briefRunSchema = briefBaseSchema.extend({
   status: z.string().nullable(), findings: z.number().nullable(), head: z.string().nullable(), note: z.string().nullable(),
   quotaWaits: z.array(waitSpanSchema.extend({ pool: z.string().nullable(), ms: z.number().nullable() })),
   permissionWaits: z.array(waitSpanSchema.extend({ request: z.string().nullable(), subject: z.string().nullable(), decision: z.string().nullable(), answer: z.string().nullable(), by: z.string().nullable(), waitMs: z.number().nullable() })),
+  // Why the run came when it did (see The brief in workflow/spec/engine.md). Optional, so an older payload still parses.
+  slotWait: z.object({ ms: z.number(), busy: z.array(z.number()) }).optional(),
+  cause: z.enum(["rework", "review-fix", "verify-fix"]).optional(),
+  stale: z.boolean().optional(),
 });
-export const briefEventSchema = briefBaseSchema.extend({ kind: z.string(), text: z.string(), pr: z.number().nullable().optional(), role: z.string().nullable().optional(), run: z.string().nullable().optional(), by: z.string().nullable().optional(), head: z.string().nullable().optional(), outcome: z.string().nullable().optional() });
+// `actor` names who made the step (`engine`); a `rework` entry has `reason` (`conflict` or `merge-refused`) and `count`.
+export const briefEventSchema = briefBaseSchema.extend({
+  kind: z.string(), text: z.string(), pr: z.number().nullable().optional(), role: z.string().nullable().optional(), run: z.string().nullable().optional(), by: z.string().nullable().optional(), head: z.string().nullable().optional(), outcome: z.string().nullable().optional(),
+  actor: z.string().optional(), reason: z.string().optional(), count: z.number().optional(),
+});
 export const lineBriefSchema = z.object({
   issue: z.number(),
   entries: z.array(z.union([briefRunSchema, briefEventSchema])),

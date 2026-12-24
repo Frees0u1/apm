@@ -10,8 +10,10 @@
 // a time before its first day answers `truncated: true`.
 // The fold lives in shared/ so the board server reads the same projection in its own process (docs/design.md 10.12.2);
 // workflow/lib/engine/history.mjs re-exports it. It imports no Node built-in.
-import { utcDay } from "./helpers.mjs";
 import { providerOf } from "./provider-of.mjs";
+
+// The projection's format and source live in shared/line-projection.mjs; this module keeps them under their old names.
+export { checkProjection, EVENT_KEYS, HOLD_KEYS, PROJECTION_VERSION, projectionSource, RUN_ARCHIVE_PATH, RUN_KEYS, RUN_PATH } from "./line-projection.mjs";
 
 export const STATIONS = ["plan", "implement", "review", "verify", "approval", "merge"];
 const STATION_OF = { planner: "plan", implementer: "implement", verifier: "verify", reviewer: "review" };
@@ -24,124 +26,6 @@ const MERGE_REWORK = new Set(["merge-refused", "conflict"]);
 const ms = (t) => (typeof t === "number" ? t : Date.parse(t));
 const iso = (t) => new Date(t).toISOString();
 const fail = (message) => Object.assign(new Error(message), { usage: true });
-
-const DAY = /^\d{4}-\d{2}-\d{2}$/;
-const object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
-const runDay = (r) => {
-  const t = Date.parse(r?.times?.admitted ?? "");
-  return Number.isFinite(t) ? utcDay(t) : null;
-};
-
-// The read-only source over a valid projection (`line/activity.json`, parsed): { events(filter), runs(), range() }. The CLI
-// (state/activity.mjs `activitySource`) and the board server (server/line.ts) both build it here, so the two paths fold the
-// same rows. `today()` is the UTC day the range ends on, read at each `range()` call.
-export function projectionSource(cache, today = () => utcDay(Date.now())) {
-  const dayOf = (rel) => rel.slice("events/".length, "events/".length + 10);
-  // The projection cannot change under this source, so the unfiltered events and the runs are built once. The fold only
-  // reads them (it never changes what `events` and `runs` return).
-  let allEvents = null;
-  let allRuns = null;
-  const events = (filter = {}) => {
-    const { since = null, run = null, kind = null } = filter;
-    if (since == null && !run && !kind) return (allEvents ??= build(filter));
-    return build(filter);
-  };
-  const build = ({ since = null, run = null, kind = null } = {}) => {
-    const from = since == null ? null : typeof since === "number" ? since : Date.parse(since);
-    const first = from == null || !Number.isFinite(from) ? null : utcDay(from);
-    const seen = new Set();
-    const out = [];
-    for (const group of cache.events) {
-      if (first !== null && group.path.startsWith("events/") && dayOf(group.path) < first) continue;
-      for (const { digest: id, event } of group.rows) {
-        if (seen.has(id)) continue;
-        seen.add(id);
-        if (from != null && !(Date.parse(event.at) >= from)) continue;
-        if (run && event.run !== run) continue;
-        if (kind && event.kind !== kind) continue;
-        out.push(event);
-      }
-    }
-    return out.sort((a, b) => (Date.parse(a.at) || 0) - (Date.parse(b.at) || 0));
-  };
-  // A record appears once; the copy with the newer times.updated wins, as runsStore.peek does.
-  const records = () => {
-    const by = new Map();
-    for (const group of cache.runs) {
-      const list = Array.isArray(group.rows) ? group.rows : [group.row];
-      for (const row of list) {
-        if (!row) continue;
-        const old = by.get(row.run);
-        if (!old || String(row.times?.updated ?? "") > String(old.times?.updated ?? "")) by.set(row.run, row);
-      }
-    }
-    return [...by.values()];
-  };
-  const runs = () => (allRuns ??= records().filter((r) => r.v === 2 && r.run).map((r) => {
-    if (!object(r.result) || !Object.hasOwn(r.result, "findings")) return r;
-    return { ...r, result: { ...r.result, findings: Array.from({ length: r.result.findings }) } };
-  }));
-  const range = () => {
-    const days = [
-      ...cache.events.filter((g) => g.path.startsWith("events/")).map((g) => dayOf(g.path)),
-      ...records().map(runDay),
-    ].filter((d) => DAY.test(d ?? "")).sort();
-    return { from: days[0] ?? null, to: today() };
-  };
-  // `immutable` tells the reads that the events and runs never change under this source, so they keep the fold of it.
-  return { events, runs, range, immutable: true };
-}
-
-// The projection's format (docs/design.md 10.12.2): the keys a compact row may hold, and the check both readers apply.
-export const PROJECTION_VERSION = 2;
-export const RUN_KEYS = ["v", "run", "role", "phase", "profile", "ref", "provider", "model", "attempt", "state", "times", "note", "backend", "result"];
-export const EVENT_KEYS = [
-  "at", "kind", "type", "run", "from", "to", "note", "issue", "pr", "title", "pool", "requeued",
-  "decision", "again", "request", "subject", "answer", "resolution", "by", "waitMs", "entry",
-  "id", "head", "ref", "eventKind", "reason", "role", "for", "file", "provider", "mode", "failure", "agentId",
-  "decidedAt",
-  "event", "source", "key", "sha", "mergedAt",
-];
-export const HOLD_KEYS = ["kind", "id", "issue", "pr", "by", "paused", "reason"];
-const IDENTITY_KEYS = ["dev", "ino", "size", "mtimeNs", "ctimeNs"];
-export const RUN_PATH = /^runs\/(?:(?:\d{4}-\d{2}-\d{2}|_migrating)\/)?[^/]+\.json$/;
-export const RUN_ARCHIVE_PATH = /^runs\/archive\/\d{4}-\d{2}-\d{2}\.json$/;
-const EVENT_PATH = /^(?:events\/\d{4}-\d{2}-\d{2}|events(?:\.1)?)\.jsonl$/;
-const HEX = /^[0-9a-f]{64}$/;
-const DECIMAL = /^-?(?:0|[1-9]\d*)$/;
-const fits = (row, keys) => object(row) && Object.keys(row).every((key) => keys.includes(key));
-const validRun = (row) => row === null || (fits(row, RUN_KEYS) &&
-  (!object(row.result) || (fits(row.result, ["status", "head", "findings"]) &&
-    (!Object.hasOwn(row.result, "findings") ||
-      (Number.isSafeInteger(row.result.findings) && row.result.findings >= 0 && row.result.findings <= 0xffffffff)))));
-const validEvent = (row) => object(row) && typeof row.digest === "string" && HEX.test(row.digest) &&
-  fits(row.event, EVENT_KEYS) && (!Object.hasOwn(row.event, "entry") || fits(row.event.entry, HOLD_KEYS));
-const validGroups = (groups, paths, valid) => Array.isArray(groups) && groups.length === paths.length &&
-  groups.every((group, index) => object(group) && group.path === paths[index] && valid(group));
-
-// "valid", "newer" (a format this build does not read) or "invalid" for a parsed `line/activity.json`. `digest(text)` is the
-// SHA-256 hex of a string (the caller's own: this module imports no Node built-in). A newer format is detected before any v1 field is read.
-export function checkProjection(cache, digest) {
-  const { meta, runs, events, checksum } = cache ?? {};
-  if (Number.isInteger(meta?.v) && meta.v > PROJECTION_VERSION) return "newer";
-  if (meta?.v !== PROJECTION_VERSION || !Array.isArray(meta.files) || typeof checksum !== "string") return "invalid";
-  const seen = new Set();
-  const runPaths = [];
-  const eventPaths = [];
-  for (const file of meta.files) {
-    if (!object(file) || typeof file.path !== "string" || seen.has(file.path) ||
-        !IDENTITY_KEYS.every((key) => typeof file[key] === "string" && DECIMAL.test(file[key])) ||
-        file.ino === "0" || file.ctimeNs === "0" || file.size.startsWith("-")) return "invalid";
-    if ((RUN_PATH.test(file.path) || RUN_ARCHIVE_PATH.test(file.path)) && file.path !== "runs/active.json") runPaths.push(file.path);
-    else if (EVENT_PATH.test(file.path)) eventPaths.push(file.path);
-    else return "invalid";
-    seen.add(file.path);
-  }
-  if (!validGroups(runs, runPaths, (group) => RUN_ARCHIVE_PATH.test(group.path) ? Array.isArray(group.rows) && group.rows.every(validRun) : validRun(group.row)) ||
-      !validGroups(events, eventPaths, (group) => Array.isArray(group.rows) && group.rows.every(validEvent)) ||
-      digest(JSON.stringify({ meta, runs, events })) !== checksum) return "invalid";
-  return "valid";
-}
 
 // The part of a state the fold reads: { events(filter), runs(), snapshot(), range() }.
 function sourceOf(state) {
@@ -261,10 +145,13 @@ function indexOf(fold) {
   const { log, facts, issueOfPr, source } = fold;
   const index = {
     mergedBy: new Map(), donesBy: new Map(), closedBy: new Map(), approvalsBy: new Map(), reworkBy: new Map(),
-    mergeStartBy: new Map(), factsBy: new Map(), supervisorApproves: [], everShipped: new Set(), skips: null,
+    mergeStartBy: new Map(), factsBy: new Map(), factsByRole: new Map(), supervisorApproves: [], everShipped: new Set(), skips: null,
   };
   for (const e of log) INDEX_ROWS[e.kind]?.(e, index, issueOfPr);
   for (const f of facts) if (f.issue) pushTo(index.factsBy, f.issue, f);
+  // The runs of each role by start, with their ends, so the brief's slot waits read one role's runs and not every fact.
+  for (const f of facts) pushTo(index.factsByRole, f.run.role, { f, start: f.start, end: endOf(f) ?? Infinity });
+  for (const list of index.factsByRole.values()) list.sort((a, b) => a.start - b.start);
   index.issues = [...index.factsBy.keys()].sort((a, b) => a - b);
   index.skips = skipOf(log, source.reviewOf);
   fold.index = index;
@@ -473,6 +360,14 @@ function runLineEvents(facts, add) {
 // since the entry before it. `durations` sums the time per role per round and the time that waits on the maintainer.
 // Pure and read-only, like `lineEvents`. `truncated`: history before the first day kept is missing.
 const RUN_STAMP_MS = (a, b) => (a !== null && b !== null ? Math.max(0, b - a) : null);
+const reportOf = (f) => f.line.find((x) => REPORTED.includes(x.to))?.at ?? null;
+// A run can end, be asked for its report again, and end again (delivery), or wait for quota after an end: its end is the
+// last ended move before its first report move, else the last ended move.
+function endOf(f) {
+  const reportedAt = reportOf(f) ?? Infinity;
+  const ends = f.line.filter((x) => ENDED.includes(x.to));
+  return (ends.filter((x) => x.at <= reportedAt).at(-1) ?? ends.at(-1))?.at ?? null;
+}
 const isoOrNull = (t) => (t === null || t === undefined ? null : iso(t));
 
 // A run's quota waits (`run.suspended` to `run.resumed`) and permission waits (a `waiting` move with a permission note, matched
@@ -521,10 +416,15 @@ const BRIEF_MERGE_TEXT = {
 const BRIEF_MARKS = new Set(["merge.queue.added", "merge.start"]);
 const briefMergeRow = (text) => (e, at, bc, add) => {
   if (bc.issueOf(e) !== bc.issue) return;
-  add(at, { kind: e.kind, pr: e.pr ?? null, head: e.head ?? null, text: text(e) });
+  add(at, { kind: e.kind, pr: e.pr ?? null, head: e.head ?? null, actor: "engine", text: text(e) });
   if (BRIEF_MARKS.has(e.kind)) bc.mark.push({ at, kind: e.kind });
 };
 const ofIssue = (e, bc) => e.issue === bc.issue || bc.issueOfPr.get(e.pr) === bc.issue;
+const REWORK_TEXT = {
+  conflict: (pr) => `PR ${pr} conflicts with the default branch: sent back`,
+  "merge-refused": (pr) => `PR ${pr} merge was refused: sent back`,
+};
+const reworkText = (x) => `${REWORK_TEXT[x.reason](x.pr)}${x.count > 1 ? ` ×${x.count}` : ""}`;
 const BRIEF_ROWS = byKind({
   // One entry for the PR the skip was recorded for, at the recorded time, with the full plan reason. It adds no
   // run or reviewer time: the durations only sum runs.
@@ -552,9 +452,21 @@ const BRIEF_ROWS = byKind({
     add(at, { kind: "supervisor.allow", role: e.role ?? null, by: e.by ?? null, text: `supervisor allowed ${e.role} for ${e.for ?? "a while"}` });
   },
   ...Object.fromEntries(Object.entries(BRIEF_MERGE_TEXT).map(([kind, text]) => [kind, briefMergeRow(text)])),
+  // One entry for each PR, head and reason, at the first hand-back, with the count of hand-backs.
   "implementer.event": (e, at, bc, add) => {
     if (e.event !== "sync-main" || !MERGE_REWORK.has(e.reason) || !ofIssue(e, bc)) return;
-    add(at, { kind: "rework", pr: e.pr ?? null, head: e.head ?? null, text: `PR ${e.pr} sent back for rework` });
+    bc.reworkAts.push(at);
+    const key = JSON.stringify([e.pr ?? null, e.head ?? null, e.reason]);
+    const seen = bc.rework.get(key);
+    if (seen) {
+      seen.count += 1;
+      seen.text = reworkText(seen);
+      return;
+    }
+    const entry = { kind: "rework", pr: e.pr ?? null, head: e.head ?? null, actor: "engine", reason: e.reason, count: 1 };
+    entry.text = reworkText(entry);
+    bc.rework.set(key, entry);
+    add(at, entry);
   },
   "issue.cleaned": (e, at, bc, add) => {
     if (e.issue === bc.issue && !bc.merged) add(at, { kind: "closed", pr: null, text: `#${bc.issue} closed` });
@@ -571,25 +483,79 @@ const findingCount = (r) => {
   return Array.isArray(r.result?.findings) ? r.result.findings.length : 0;
 };
 // The handover entry (before its run) and the run entry of one run of the issue; it also records the run's waits and its span.
-function briefRunEntry(f, i, { mine, log, issue, push, firstMove, endAts, runWaits, live }) {
+function briefRunEntry(f, i, { mine, log, issue, push, firstMove, endAts, runWaits, live, runEntries }) {
   const r = f.run;
   const before = mine.slice(0, i).findLast((x) => x.station);
   const idx = firstMove.get(r.run) ?? -1;
-  if (f.station && before && before.station !== f.station) push(f.start, { kind: "handover", pr: f.pr, text: `${before.station} handed #${issue} to ${f.station}` }, idx, 0);
+  if (f.station && before && before.station !== f.station) push(f.start, { kind: "handover", pr: f.pr, actor: "engine", text: `${before.station} handed #${issue} to ${f.station}` }, idx, 0);
   const w = waitsOf(f, log);
   runWaits.set(r.run, w);
   const started = f.line.find((x) => x.to === "running")?.at ?? null;
   const reportedAt = f.line.find((x) => REPORTED.includes(x.to))?.at ?? null;
   const endAt = endAts.get(f);
   live.push({ role: r.role, from: f.start, to: endAt ?? Infinity });
-  push(f.start, {
+  runEntries.set(f, push(f.start, {
     kind: "run", run: r.run, role: r.role, station: f.station, provider: r.provider ?? null, model: r.model ?? null, attempt: r.attempt ?? 1, pr: f.pr,
     queued: iso(f.start), started: isoOrNull(started), ended: isoOrNull(endAt), reported: isoOrNull(reportedAt),
     status: r.result?.status ?? null, findings: findingCount(r),
     head: r.result?.head ?? null, note: runNote(r, log),
     quotaWaits: w.quota.map((q) => ({ from: iso(q.from), to: isoOrNull(q.to), pool: q.pool, ms: RUN_STAMP_MS(q.from, q.to) })),
     permissionWaits: w.permission.map((p) => ({ from: iso(p.from), to: isoOrNull(p.to), request: p.request, subject: p.subject, decision: p.decision, answer: p.answer, by: p.by, waitMs: p.waitMs })),
-  }, idx, 1);
+  }, idx, 1));
+}
+
+// Why each run of the item came when it did (spec: engine.md, The brief). It sets these fields on the run entries:
+// - `slotWait` { ms, busy }: the item was ready (the later of its last run's report or end, and its last other entry,
+//   before the run was queued) more than SLOT_WAIT_MS before the queue time, no maintainer wait was open at ready, and
+//   runs of the same role on other items were live between ready and the queue time. `busy` lists those issues.
+// - `cause`: an implementer run after the first gets the latest of a rework hand-back (`rework`), a reviewer fail stamp
+//   (`review-fix`) or a verifier fail stamp (`verify-fix`) after the previous implementer run started.
+// - `stale`: a reviewer or verifier run whose report head is not the newest head reported on its PR before it started.
+//   Reports of every role count, except a stale one.
+const SLOT_WAIT_MS = 60_000;
+function briefWhy(mine, { issue, out, runEntries, endAts, reworkAts, waitSpans, byRole }) {
+  // The times that make the item ready: each run's report and end, and every entry that is not a run.
+  const readyAts = [...mine.flatMap((g) => [reportOf(g), endAts.get(g)]), ...out.filter((o) => o.e.kind !== "run").map((o) => o.at)]
+    .filter((t) => t !== null && t !== undefined);
+  let prevImpl = null;
+  for (const f of mine) {
+    const entry = runEntries.get(f).e;
+    const queued = f.start;
+    const ready = readyAts.reduce((m, t) => (t < queued && t > m ? t : m), -Infinity);
+    const waitsOnMaintainer = waitSpans.some((s) => s.from <= ready && (s.to === null || s.to > ready));
+    if (Number.isFinite(ready) && queued - ready > SLOT_WAIT_MS && !waitsOnMaintainer) {
+      const busy = new Set();
+      for (const o of byRole.get(f.run.role) ?? []) {
+        if (o.start >= queued) break;
+        if (o.end > ready && o.f.issue && o.f.issue !== issue) busy.add(o.f.issue);
+      }
+      if (busy.size) entry.slotWait = { ms: queued - ready, busy: [...busy].sort((a, b) => a - b) };
+    }
+    if (f.run.role === "implementer") {
+      if (prevImpl !== null) {
+        const inRange = (t) => t !== null && t > prevImpl && t <= queued;
+        const fixes = [
+          ...reworkAts.filter(inRange).map((at) => ({ at, cause: "rework" })),
+          ...mine.filter((g) => g.outcome === "fail" && inRange(g.reported)).map((g) => ({ at: g.reported, cause: g.run.role === "reviewer" ? "review-fix" : "verify-fix" })),
+        ].sort((a, b) => a.at - b.at);
+        if (fixes.length) entry.cause = fixes.at(-1).cause;
+      }
+      prevImpl = queued;
+    }
+  }
+  // Stale heads, in report order: a stale report does not count as the newest head, so it marks no later run stale.
+  const reports = mine.filter((g) => g.pr && g.run.result?.head && reportOf(g) !== null).sort((a, b) => reportOf(a) - reportOf(b));
+  const counted = [];
+  for (const g of reports) {
+    if (g.run.role === "reviewer" || g.run.role === "verifier") {
+      const newest = counted.findLast((c) => c.pr === g.pr && reportOf(c) < g.start);
+      if (newest && newest.run.result.head !== g.run.result.head) {
+        runEntries.get(g).e.stale = true;
+        continue;
+      }
+    }
+    counted.push(g);
+  }
 }
 
 // Durations: time in each role per round (started to ended, less its quota waits), the waits per round.
@@ -616,7 +582,7 @@ export function lineBrief(state, { issue } = {}) {
   if (!Number.isSafeInteger(issue) || issue < 1) throw fail("--issue: not a positive integer");
   const fold = foldOf(state);
   const { source, log, facts, issueOfPr } = fold;
-  const skips = skipOf(log, source.reviewOf);
+  const { skips, factsByRole } = indexOf(fold);
   const supervisorApproves = log.filter((e) => e.kind === "supervisor.approve");
   const issueOf = (e) => e.issue ?? issueOfPr.get(e.pr ?? e.ref?.pr) ?? null;
   const mine = facts.filter((f) => f.issue === issue && f.run.role !== "setup").sort((a, b) => a.start - b.start);
@@ -636,26 +602,24 @@ export function lineBrief(state, { issue } = {}) {
   // Entries at one time keep the order the engine made them in: its position in the log (a run entry takes the position of
   // its first `run` move; a handover comes just before the run it leads to).
   const out = [];
-  const push = (at, e, idx = -1, sub = 1) => out.push({ at, e, idx, sub });
+  const push = (at, e, idx = -1, sub = 1) => {
+    const row = { at, e, idx, sub };
+    out.push(row);
+    return row;
+  };
   const firstMove = new Map();
   log.forEach((e, i) => { if (e.kind === "run" && !firstMove.has(e.run)) firstMove.set(e.run, i); });
-  // A run can end, be asked for its report again, and end again (delivery), or wait for quota after an end: its end is the
-  // last ended move before its first report move, else the last ended move.
-  const endOf = (f) => {
-    const reportedAt = f.line.find((x) => REPORTED.includes(x.to))?.at ?? Infinity;
-    const ends = f.line.filter((x) => ENDED.includes(x.to));
-    return (ends.filter((x) => x.at <= reportedAt).at(-1) ?? ends.at(-1))?.at ?? null;
-  };
   const endAts = new Map(mine.map((f) => [f, endOf(f)]));
   const runWaits = new Map();
   const live = [];
-  const rc = { mine, log, issue, push, firstMove, endAts, runWaits, live };
+  const runEntries = new Map();
+  const rc = { mine, log, issue, push, firstMove, endAts, runWaits, live, runEntries };
   mine.forEach((f, i) => briefRunEntry(f, i, rc));
 
   const merged = log.some((e) => e.kind === "merged" && issueOf(e) === issue);
   const holds = new Map();
   const mark = [];
-  const bc = { issue, issueOfPr, issueOf, skips, supervisorApproves, live, mark, merged };
+  const bc = { issue, issueOfPr, issueOf, skips, supervisorApproves, live, mark, merged, rework: new Map(), reworkAts: [] };
   for (const [i, e] of log.entries()) {
     const at = ms(e.at);
     const add = (t, x) => push(t, x, i);
@@ -669,6 +633,18 @@ export function lineBrief(state, { issue } = {}) {
     } else BRIEF_ROWS[e.kind]?.(e, at, bc, add);
   }
 
+  // The time that waits on the maintainer.
+  const waitSpans = [];
+  const closeAt = (from, extra) => [...mark.filter((m) => m.at > from).map((m) => m.at), ...mine.filter((f) => f.start > from).map((f) => f.start), ...extra].sort((a, b) => a - b)[0] ?? null;
+  for (const f of mine) {
+    const status = f.run.result?.status;
+    const when = reportOf(f) ?? endAts.get(f);
+    if (when === null || when === undefined) continue;
+    if (f.run.role === "verifier" && status === "pass") waitSpans.push({ why: "pass", from: when, to: closeAt(when, []) });
+    else if (status === "needs-user") waitSpans.push({ why: "needs-user", from: when, to: mine.find((x) => x.start > when)?.start ?? null });
+  }
+  briefWhy(mine, { issue, out, runEntries, endAts, reworkAts: bc.reworkAts, waitSpans, byRole: factsByRole });
+
   const list = out.sort((a, b) => a.at - b.at || a.idx - b.idx || a.sub - b.sub);
   let prev = null;
   const entries = list.map(({ at, e }) => {
@@ -677,16 +653,6 @@ export function lineBrief(state, { issue } = {}) {
     return entry;
   });
 
-  // The time that waits on the maintainer.
-  const waitSpans = [];
-  const closeAt = (from, extra) => [...mark.filter((m) => m.at > from).map((m) => m.at), ...mine.filter((f) => f.start > from).map((f) => f.start), ...extra].sort((a, b) => a - b)[0] ?? null;
-  for (const f of mine) {
-    const status = f.run.result?.status;
-    const when = f.line.find((x) => REPORTED.includes(x.to))?.at ?? endAts.get(f);
-    if (when === null || when === undefined) continue;
-    if (f.run.role === "verifier" && status === "pass") waitSpans.push({ why: "pass", from: when, to: closeAt(when, []) });
-    else if (status === "needs-user") waitSpans.push({ why: "needs-user", from: when, to: mine.find((x) => x.start > when)?.start ?? null });
-  }
   const spans = waitSpans.map((s) => ({ why: s.why, from: iso(s.from), to: isoOrNull(s.to), ms: RUN_STAMP_MS(s.from, s.to) }));
   const range = source.range();
   const first = range.from ? Date.parse(range.from) : null;

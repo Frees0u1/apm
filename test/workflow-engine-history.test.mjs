@@ -8,6 +8,7 @@ import test from "node:test";
 import { handBacks } from "../client/agents-line.ts";
 import { lineBriefSchema } from "../shared/agents-line.ts";
 import { lineAt, lineBrief, lineEvents } from "../workflow/lib/engine/history.mjs";
+import { postEvent } from "../workflow/lib/engine/implementers.mjs";
 import { createRun, newRun, transition } from "../workflow/lib/engine/runs.mjs";
 import { recordClosed } from "../workflow/lib/engine/snapshot.mjs";
 import { readOnlyState } from "../workflow/lib/engine/state/files.mjs";
@@ -502,6 +503,120 @@ test("lineBrief: queue and merge failure steps come by issue or PR; a pass waits
   assert.deepEqual(brief.durations.maintainerWait.spans.map((x) => [x.why, x.ms]), [["pass", 14 * 60_000]]);
   assert.equal(brief.truncated, false);
   assert.throws(() => lineBrief(s, { issue: 0 }), (e) => e.usage === true);
+});
+
+// Why each step happened. PR 30 conflicts with the default branch twice on one head, because the default branch moved
+// between the two checks, so the engine accepted two sync-main hand-backs.
+test("lineBrief: two sync-main conflicts on one PR head are one rework entry with its reason and count; engine steps name the engine", () => {
+  const H = "a".repeat(40);
+  const s = memoryState();
+  walk(s, finish("p1", "planner", 7, null, 0, { status: "planned" }));
+  walk(s, finish("i1", "implementer", 7, 30, 10, { status: "awaiting-approval", head: H }));
+  walk(s, finish("v1", "verifier", 7, 30, 20, { status: "pass", head: H }));
+  s.events.append({ kind: "merge.start", pr: 30, issue: 7, head: H }, min(30));
+  s.events.append({ kind: "merge.failed", pr: 30, issue: 7, head: H, failure: "conflict" }, min(31));
+  for (const [main, at] of [["m1", 32], ["m2", 34]]) {
+    const posted = postEvent(s, 7, { key: `sync-main:conflict:${H}:${main}`, kind: "sync-main", head: H, source: "engine", pr: 30, reason: "conflict", text: "conflict" }, min(at));
+    assert.equal(posted.added, true);
+  }
+  walk(s, finish("i2", "implementer", 7, 30, 40, { status: "awaiting-approval", head: "b".repeat(40) }));
+  s.events.append({ kind: "merged", pr: 30, issue: 7 }, min(60));
+  const brief = lineBrief(s, { issue: 7 });
+  assert.deepEqual(lineBriefSchema.parse(brief), brief);
+  const rework = brief.entries.filter((e) => e.kind === "rework");
+  assert.equal(rework.length, 1);
+  assert.deepEqual(
+    [rework[0].at, rework[0].reason, rework[0].count, rework[0].actor, rework[0].text],
+    [iso(min(32)), "conflict", 2, "engine", "PR 30 conflicts with the default branch: sent back ×2"],
+  );
+  for (const e of brief.entries.filter((x) => ["handover", "merge.start", "merge.failed", "merged"].includes(x.kind))) assert.equal(e.actor, "engine", e.kind);
+  assert.equal(brief.entries.find((e) => e.run === "i2").cause, "rework");
+  assert.equal(brief.entries.find((e) => e.run === "i1").cause, undefined, "the first implementer run fixes nothing");
+  // One refused merge reads as such, with no count suffix.
+  const refused = memoryState();
+  walk(refused, finish("i1", "implementer", 7, 30, 10, { status: "awaiting-approval", head: H }));
+  postEvent(refused, 7, { key: `sync-main:${H}`, kind: "sync-main", head: H, source: "engine", pr: 30, reason: "merge-refused", text: "refused" }, min(20));
+  const one = lineBrief(refused, { issue: 7 }).entries.find((e) => e.kind === "rework");
+  assert.deepEqual([one.count, one.text], [1, "PR 30 merge was refused: sent back"]);
+});
+
+test("lineBrief: a slot wait has its length and the busy issues; none under 1 min and none while the item waits on the maintainer", () => {
+  const s = memoryState();
+  // Other items: verifier vb (issue 51) is live from minute 2 to 15, vd (issue 53) ended at 4, vc (issue 52) starts at 25.
+  walk(s, { run: "vb", role: "verifier", issue: 51, pr: 91, steps: [["queued", 2], ["starting", 2], ["running", 3], ["ended", 15], ["reported", 16, { result: { status: "pass" } }]] });
+  walk(s, { run: "vd", role: "verifier", issue: 53, pr: 93, steps: [["queued", 0], ["starting", 0], ["running", 1], ["ended", 4]] });
+  walk(s, finish("vc", "verifier", 52, 92, 25, { status: "pass" }));
+  // Implementer ix (issue 54) is live from minute 0 to 100.
+  walk(s, { run: "ix", role: "implementer", issue: 54, pr: 94, steps: [["queued", 0], ["starting", 0], ["running", 1], ["ended", 100]] });
+  // Issue 50: the implementer reports at 6, the verifier is queued at 20 (14 min later, while vb ran), fails at 26, and the next
+  // implementer is queued 30 s after that.
+  walk(s, finish("ia", "implementer", 50, 90, 0, { status: "awaiting-approval" }));
+  walk(s, finish("va", "verifier", 50, 90, 20, { status: "fail" }));
+  walk(s, { run: "ib", role: "implementer", issue: 50, pr: 90, steps: [["queued", 26.5], ["starting", 26.5], ["running", 27], ["ended", 30]] });
+  const brief = lineBrief(s, { issue: 50 });
+  assert.deepEqual(lineBriefSchema.parse(brief), brief);
+  const run = (id) => brief.entries.find((e) => e.run === id);
+  assert.deepEqual(run("va").slotWait, { ms: 14 * 60_000, busy: [51] });
+  assert.equal(run("ia").slotWait, undefined, "the first run has no ready time");
+  assert.equal(run("ib").slotWait, undefined, "30 s is no slot wait");
+  assert.equal(run("ib").cause, "verify-fix");
+  // Issue 60: a verifier pass waits on the maintainer until the next implementer run, queued 24 min later while ix ran.
+  walk(s, finish("i60", "implementer", 60, 95, 0, { status: "awaiting-approval" }));
+  walk(s, finish("v60", "verifier", 60, 95, 10, { status: "pass" }));
+  walk(s, finish("i60b", "implementer", 60, 95, 40, { status: "awaiting-approval" }));
+  assert.equal(lineBrief(s, { issue: 60 }).entries.find((e) => e.run === "i60b").slotWait, undefined, "a verifier pass waits on the maintainer");
+  // Issue 61: a needs-user report waits on the maintainer.
+  walk(s, finish("i61", "implementer", 61, 96, 0, { status: "needs-user" }));
+  walk(s, finish("i61b", "implementer", 61, 96, 30, { status: "awaiting-approval" }));
+  assert.equal(lineBrief(s, { issue: 61 }).entries.find((e) => e.run === "i61b").slotWait, undefined, "a needs-user report waits on the maintainer");
+});
+
+test("lineBrief: an implementer fix run names its cause; the latest stamp wins", () => {
+  const finding = { file: "a", scenario: "s", suggestion: "x" };
+  const s = memoryState();
+  walk(s, finish("i70", "implementer", 70, 97, 0, { status: "awaiting-approval" }));
+  walk(s, finish("r70", "reviewer", 70, 97, 10, { status: "reviewed", findings: [finding] }));
+  walk(s, finish("i70b", "implementer", 70, 97, 20, { status: "awaiting-approval" }));
+  assert.equal(lineBrief(s, { issue: 70 }).entries.find((e) => e.run === "i70b").cause, "review-fix");
+  walk(s, finish("i71", "implementer", 71, 98, 0, { status: "awaiting-approval" }));
+  walk(s, finish("r71", "reviewer", 71, 98, 10, { status: "reviewed", findings: [finding] }));
+  walk(s, finish("v71", "verifier", 71, 98, 20, { status: "fail" }));
+  walk(s, finish("i71b", "implementer", 71, 98, 30, { status: "awaiting-approval" }));
+  assert.equal(lineBrief(s, { issue: 71 }).entries.find((e) => e.run === "i71b").cause, "verify-fix");
+  // A clean review is no fail stamp: the next implementer run has no cause.
+  walk(s, finish("i72", "implementer", 72, 99, 0, { status: "awaiting-approval" }));
+  walk(s, finish("r72", "reviewer", 72, 99, 10, { status: "reviewed", findings: [] }));
+  walk(s, finish("i72b", "implementer", 72, 99, 20, { status: "awaiting-approval" }));
+  assert.equal(lineBrief(s, { issue: 72 }).entries.find((e) => e.run === "i72b").cause, undefined);
+});
+
+test("lineBrief: a review of an older head is stale; a review of the newest head is not, also after a stale one", () => {
+  const [H1, H2] = ["a".repeat(40), "b".repeat(40)];
+  const s = memoryState();
+  walk(s, finish("i80", "implementer", 80, 99, 0, { status: "awaiting-approval", head: H1 }));
+  walk(s, finish("r80", "reviewer", 80, 99, 10, { status: "reviewed", head: H1, findings: [] }));
+  walk(s, finish("i80b", "implementer", 80, 99, 20, { status: "awaiting-approval", head: H2 }));
+  walk(s, finish("r80b", "reviewer", 80, 99, 30, { status: "reviewed", head: H1, findings: [] }));
+  walk(s, finish("v80", "verifier", 80, 99, 40, { status: "pass", head: H2 }));
+  const brief = lineBrief(s, { issue: 80 });
+  assert.deepEqual(lineBriefSchema.parse(brief), brief);
+  const run = (id) => brief.entries.find((e) => e.run === id);
+  assert.equal(run("r80").stale, undefined);
+  assert.equal(run("r80b").stale, true, "H2 was handed over before it started");
+  assert.equal(run("v80").stale, undefined, "the stale review does not count as the newest head");
+});
+
+test("lineBriefSchema: a brief from before #1840 parses, and keeps the new fields when they are there", () => {
+  const base = { at: iso(min(0)), sinceMs: null, round: 1, issue: 1 };
+  const run = {
+    ...base, kind: "run", run: "r", role: "verifier", station: "verify", provider: "claude", model: null, attempt: 1, pr: 2,
+    queued: iso(min(0)), started: null, ended: null, reported: null, status: null, findings: null, head: null, note: null, quotaWaits: [], permissionWaits: [],
+  };
+  const event = { ...base, kind: "rework", pr: 2, head: null, text: "PR 2 sent back for rework" };
+  const old = { issue: 1, entries: [run, event], durations: { rounds: [], maintainerWait: { totalMs: 0, spans: [] } }, range: { from: null, to: "2026-12-10" }, truncated: false };
+  assert.deepEqual(lineBriefSchema.parse(old), old);
+  const now = { ...old, entries: [{ ...run, slotWait: { ms: 120_000, busy: [3, 4] }, cause: "rework", stale: true }, { ...event, actor: "engine", reason: "conflict", count: 2 }] };
+  assert.deepEqual(lineBriefSchema.parse(now), now);
 });
 
 test("engine line --brief: usage errors, a read that writes nothing, and truncated for a run past retention", (t) => {
