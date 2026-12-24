@@ -33,8 +33,12 @@ const cPlanned = [
   crate(227, "Board: queue chip", "implement", t(13, 32), [], [], [ok("plan", t(12, 25))]),
   crate(228, "Docs: board map", "implement", t(13, 34), [], [], [ok("plan", t(12, 30))]),
 ];
-// The Tasks dispatch order of those issues (Ready first): 228 goes before 226 and 227, whatever their numbers.
-export const dispatchIssues = [{ number: 228, state: "Ready" }, { number: 227, state: "Ready" }, { number: 226, state: "Backlog" }];
+// The issues list of the Agents tab: the Tasks dispatch order of the planned issues (Ready first: 228 goes before 226 and 227,
+// whatever their numbers), a tracker (230, a split parent: it has a crate but no lane) and the issues of the Implement lanes.
+export const dispatchIssues = [
+  { number: 228, state: "Ready" }, { number: 227, state: "Ready" }, { number: 226, state: "Backlog" },
+  { number: 230, state: "Blocked", breakdown: { done: 1, total: 3 } }, { number: 231, state: "Working" }, { number: 225, state: "Working" }, { number: 219, state: "Working" }, { number: 216, state: "Working" },
+];
 const trail209 = [ok("plan", t(5, 0)), ok("implement", t(5, 40), 233), ok("review", t(6, 20), 233), ok("verify", t(7, 10), 233)];
 
 const liveCrates: Crate[] = [
@@ -52,6 +56,9 @@ const liveCrates: Crate[] = [
   c223,
   c224,
   ...cPlanned,
+  // A tracker has a crate but no lane; 231 stands at Implement with a PR and nothing running (tier 3: Idle), behind the running lanes.
+  crate(230, "Agents: lane state model", "implement", t(13, 36), [], [], [ok("plan", t(12, 35))]),
+  crate(231, "Docs: lane order", "implement", t(13, 38), [], [247], [ok("plan", t(12, 40)), ok("implement", t(13, 0), 247)]),
   crate(209, "Logs: rotate files", "shipped", t(10, 5), [], [233], [...trail209, ok("merge", t(10, 5), 233)]),
 ];
 const liveStations: StationState[] = [
@@ -158,7 +165,7 @@ export function agentsFixture(state: AgentsState): { data: LineData | null; load
           { approval: { state: "Supervisor approved", by: "bot", actor: "supervisor", pr: 255, head: "f", at: new Date(t(7, 55)).toISOString() }, rework: { pr: 255, at: t(8, 8) } }),
         crate(307, "Merging with a robot", "merge", t(13, 10), [agent("run-m307", "implementer", "codex", "running", "gpt-5")], [258], trail(ok("implement", t(7, 0), 258), ok("review", t(7, 20), 258), ok("verify", t(7, 40), 258)),
           { approval: { state: "Human approved", by: "octocat", actor: "human", pr: 258, head: "g", at: new Date(t(7, 55)).toISOString() }, merge: { pr: 258, head: "g", since: t(8, 5) } }),
-        crate(305, "No agent yet", "verify", t(13, 9), [], [256], trail(ok("implement", t(7, 0), 256)), { idle: { status: "Waiting for dispatch", reason: "Runtime hold: release freeze", tone: "warn" } }),
+        crate(305, "No agent yet", "verify", t(13, 9), [], [256], trail(ok("implement", t(7, 0), 256)), { idle: { status: "Queued", reason: "Runtime hold: release freeze", tone: "warn", queued: true } }),
       ];
       return { data: { ...live, crates: stopped }, loading: false, error: null };
     }

@@ -17,6 +17,7 @@
 import { providerOf } from "../shared/agents.ts";
 import { STATIONS, type Crate, type EngineHead, type LineData, type Station, type StationState, type Supervisor, type Tone } from "../shared/agents-line.ts";
 import { hasIssueEngineWait, type RepoEngineSnapshot } from "../shared/cards.ts";
+import { laneState, type LaneIssue } from "./agents-line.ts";
 import { engineChips } from "../shared/engine-chips.ts";
 import { ENGINE, MERGE_STAGES, ago, engineHeader, isQuotaPause, panelSupervisorMode, type EngineStatus, type MergeEntry, type RunRow, type RuntimeEntry } from "../shared/panel.ts";
 
@@ -125,10 +126,10 @@ export function booth(status: EngineStatus, runtime: readonly RuntimeEntry[] | n
 
 // The history's line with the plates and the booth of the engine now. Before the status feed's first event the history's
 // words stay, so a slow feed never blanks the plates.
-export function liveLine(data: LineData, snap: RepoEngineSnapshot, live: boolean | null, now: number): LineData {
+export function liveLine(data: LineData, snap: RepoEngineSnapshot, live: boolean | null, now: number, issues?: ReadonlyMap<number, LaneIssue>): LineData {
   if (!snap.status) return data;
   const stations = plates(snap, now);
-  return { ...data, crates: idleCrates(queuedCrates(data.crates, snap), snap, stations, now), stations, engine: booth(snap.status, snap.runtime, live, now), supervisor: supervisorNow(snap.status, data.supervisor) };
+  return { ...data, crates: idleCrates(queuedCrates(data.crates, snap), snap, stations, now, issues), stations, engine: booth(snap.status, snap.runtime, live, now), supervisor: supervisorNow(snap.status, data.supervisor) };
 }
 
 /* ---------- The merge queue on the crates ---------- */
@@ -167,8 +168,10 @@ const PLATE_PAUSE = /^(Paused|Quota wait|Backing off)/;
 //   4. a wait on the maintainer (the crate's `waitsOnYou`, or an open decision or permission of the issue in the inbox)
 //   5. a queued job with no refusal yet: admitted, it starts at the next tick
 //   6. no reason
-// A crate with an agent is left as it is.
-export function idleCrates(crates: readonly Crate[], snap: RepoEngineSnapshot, stations: readonly StationState[], now: number): Crate[] {
+// The head word (`status`) is the lane state's label (`laneState`): `Waiting for dispatch` for a planned lane, else `Queued`
+// (reasons 1 to 3 and 5), `Blocked`, `Waits on you` or `Idle`. A crate with an agent is left as it is, and so is a crate whose
+// merge runs now (no head word: the robot shows the state), and a crate with no lane (a tracker).
+export function idleCrates(crates: readonly Crate[], snap: RepoEngineSnapshot, stations: readonly StationState[], now: number, issues?: ReadonlyMap<number, LaneIssue>): Crate[] {
   // A hold names an issue or a PR; a crate matches either one of its PRs. Only a hold on an issue can start a crate.
   const entries = (snap.runtime ?? []).filter((e) => (e.kind === "hold" || e.kind === "defer") && !e.expired && (e.issue != null || e.pr != null));
   const jobs = (snap.queued ?? []).filter((j) => j.issue != null);
@@ -197,8 +200,16 @@ export function idleCrates(crates: readonly Crate[], snap: RepoEngineSnapshot, s
     else if (c.waitsOnYou || hasIssueEngineWait(snap.inbox, c.issue)) reason = "Waits on you";
     else if (job) { reason = "Admitted, starts at the next tick"; tone = "ok"; }
     else tone = "muted";
-    return { ...c, idle: { status: "Waiting for dispatch", reason, tone } };
+    return withHead(c, reason, tone, issues?.get(c.issue));
   });
+}
+
+// The crate with its `idle`: the head word is the label of its lane state, and a lane with no word (a tracker, a merge that
+// runs now) gets no `idle`. `queued` marks a reason that is a wait for a resource (tier 2), not a wait on the maintainer.
+function withHead(c: Crate, reason: string | null, tone: Tone, issue: LaneIssue | undefined): Crate {
+  const idle = { status: "", reason, tone, queued: reason !== null && reason !== "Waits on you" };
+  const label = laneState({ ...c, idle }, issue).label;
+  return label ? { ...c, idle: { ...idle, status: label } } : c;
 }
 
 // The supervisor of the status feed: none without an agent id. It waits (`attention`) for the maintainer's authorization or

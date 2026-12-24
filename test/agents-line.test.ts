@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { QueryClient } from "@tanstack/react-query";
-import { BOOTH_ROBOT_H, robotsW, CHIP, chipBox, chipDy, STAMP_CHIP_DY, handBackTone, stampStyle, hasIdleHead, IDLE_HEAD, idleLabel, idleText, liveLanes, laneGroups, laneSlots, PLANNED_W, dispatchRank, mergesNow, approvalMark, holdsForYou, laneBoxes, FACTORY, lineRefresher, agentsFullOn, agentsFullPlace, escapeLeavesFull, refreshGate, reworkLoop, SHIP_BELT_GAP, SHIP_BELT_LIMIT, SHIP_BELT_PAD, SHIP_OVERFLOW_W, shipAnimates, shipBeltWidth, shipBeltWindow, shipCrateSettleTargets, shipCrateSize, shipLabel, shipSlotX, STATIONS, arrivals, bandTop, FLAG_GAP, handBackLoop, laneDraw, laneTops, LOOP_X, loopChevron, mergeRuns, ROW_PAD, wrapsOnShip, drawnCrew, handBacks, lineGeometry, parseIssueInput, skipAt, stampAt, visitsNow, type Crate, type LaneBox, type LaneDraw, type LineData, type Rect, type ShipItem, type Stamp, type Station } from "../client/agents-line.ts";
+import { BOOTH_ROBOT_H, robotsW, CHIP, chipBox, chipDy, STAMP_CHIP_DY, handBackTone, stampStyle, hasIdleHead, IDLE_HEAD, idleLabel, idleText, liveLanes, laneGroups, laneSlots, PLANNED_W, laneIssues, laneState, WAITING_FOR_DISPATCH, type LaneIssue, mergesNow, approvalMark, holdsForYou, laneBoxes, FACTORY, lineRefresher, agentsFullOn, agentsFullPlace, escapeLeavesFull, refreshGate, reworkLoop, SHIP_BELT_GAP, SHIP_BELT_LIMIT, SHIP_BELT_PAD, SHIP_OVERFLOW_W, shipAnimates, shipBeltWidth, shipBeltWindow, shipCrateSettleTargets, shipCrateSize, shipLabel, shipSlotX, STATIONS, arrivals, bandTop, FLAG_GAP, handBackLoop, laneDraw, laneTops, LOOP_X, loopChevron, mergeRuns, ROW_PAD, wrapsOnShip, drawnCrew, handBacks, lineGeometry, parseIssueInput, skipAt, stampAt, visitsNow, type Crate, type LaneBox, type LaneDraw, type LineData, type Rect, type ShipItem, type Stamp, type Station } from "../client/agents-line.ts";
 import { ROBOT, robotBox } from "../client/robot-geometry.ts";
 import { contrast, parse } from "../client/tint.ts";
 import { shipBrief } from "../client/task-brief.ts";
@@ -167,7 +167,7 @@ test("lanes: merging and the merge queue are one step; a paused crate keeps its 
     crate(1, "verify", 0, [agent("v")]), { ...crate(2, "merge", 0), merge: merging }, queued(crate(3, "merge", 0), { position: 2, first: false, merging: false }),
     queued(crate(4, "merge", 0), { position: 1, first: true, merging: true }), { ...crate(5, "approval", 0), paused: true },
   ]);
-  assert.deepEqual(issues(g.progress), [2, 3, 4, 5, 1]);
+  assert.deepEqual(issues(g.progress), [2, 4, 3, 5, 1]);
 });
 
 test("lanes: rework counts as Implement; a hand-back to Implement from Review, Verify or Merge does too", () => {
@@ -177,55 +177,145 @@ test("lanes: rework counts as Implement; a hand-back to Implement from Review, V
     crate(2, "implement", 0, [agent("i")], stamps), crate(3, "review", 0, [agent("r")], [ok("implement", 9)]),
     { ...crate(4, "merge", 0), rework: { pr: 9, at: 0 }, merge: { pr: 9, head: "h", since: 0 } },
   ]);
-  // The merge attempt on crate 4 keeps it at Merge; the rework crate at Merge with no attempt (crate 1) is at Implement and goes after Review.
-  assert.deepEqual(issues(g.progress), [4, 3, 1, 2]);
+  // The merge attempt on crate 4 keeps it at Merge; the rework crate at Merge with no attempt (crate 1) is at Implement and goes after Review, behind the one with an agent (crate 2).
+  assert.deepEqual(issues(g.progress), [4, 3, 2, 1]);
 });
 
-test("lanes: Plan lanes follow the progress lanes by issue number; planned lanes come last in the Tasks dispatch order", () => {
-  const crates = [
-    crate(9, "implement", 0), crate(7, "plan", 0, [agent("p")]), crate(8, "implement", 0), crate(3, "review", 0, [agent("r")], [ok("implement", 4)]),
-    crate(6, "plan", 0), crate(10, "implement", 0), crate(11, "shipped", 0),
+const li = (state: string | null, over: Partial<LaneIssue> = {}): LaneIssue => ({ state, tracker: false, place: null, ...over });
+const idleOf = (c: Crate, over: Partial<NonNullable<Crate["idle"]>> = {}): Crate => ({ ...c, idle: { status: "", reason: null, tone: "muted", ...over } });
+const state = (c: Crate, issue?: LaneIssue) => laneState(c, issue);
+
+test("lanes: the live line of 2026-12-24 22:30 (+08): closest to done on the left, trackers take no lane, planned lanes in dispatch order (#1877)", () => {
+  const split = { done: 1, total: 3 };
+  const ready = [1890, 1881, 1887, 1880, 1884, 1891, 1883, 1889, 1882, 1886, 1885, 1888];
+  const crates: Crate[] = [
+    crate(1869, "implement", 5, [agent("c")]), crate(1871, "plan", 0), ...ready.map((n) => crate(n, "implement", 0)),
+    { ...crate(1846, "implement", 0, [], [ok("implement", 1873)]), prs: [1873] }, crate(1866, "implement", 1, [agent("a")]), crate(1845, "implement", 0), crate(1858, "implement", 0),
+    crate(1867, "review", 0, [], [ok("implement", 1876)]), crate(1864, "implement", 0), crate(1868, "implement", 2, [agent("b")]), crate(1870, "plan", 0, [agent("p")]),
   ];
-  const rank = new Map([[9, 0], [8, 1]]);
-  const g = laneGroups(crates, rank);
-  // Crate 10 has the marks of a planned crate but no place in the Tasks queue columns, so it is a progress lane.
-  assert.deepEqual([issues(g.progress), issues(g.plan), issues(g.planned)], [[3, 10], [6, 7], [9, 8]]);
-  assert.deepEqual(issues(liveLanes(crates, rank)), [3, 10, 6, 7, 9, 8]);
-  // No rank (the issues list has not answered): planned lanes sort by issue number.
+  const list = laneIssues([
+    ...ready.map((n) => ({ number: n, state: "Ready" })),
+    { number: 1867, state: "PendingReview" }, { number: 1846, state: "PendingReview" }, { number: 1866, state: "Working" }, { number: 1868, state: "Working" }, { number: 1869, state: "Working" },
+    { number: 1845, state: "Blocked", breakdown: split }, { number: 1858, state: "Blocked", epic: { total: 3 } }, { number: 1864, state: "Blocked", breakdown: split },
+    { number: 1870, state: "Working" }, { number: 1871, state: "Ready" },
+  ]);
+  const g = laneGroups(crates, list);
+  assert.deepEqual(issues(g.progress), [1867, 1866, 1868, 1869, 1846]);
+  assert.deepEqual(issues(g.plan), [1870, 1871]);
+  assert.deepEqual(issues(g.planned), ready);
+  // No tracker stands in any group, and the Ready crates keep the dispatch order of the list.
+  assert.ok(![1845, 1858, 1864].some((n) => issues(liveLanes(crates, list)).includes(n)));
+  assert.equal(issues(liveLanes(crates, list)).length, 5 + 2 + 12);
+});
+
+test("lane state: R1 a shipped crate has no lane, with or without an issue", () => {
+  assert.equal(state(crate(1, "shipped", 0)).group, null);
+  assert.equal(state(crate(1, "shipped", 0, [agent("a")]), li("Working")).group, null);
+});
+
+test("lane state: R2 a tracker with no live agent has no lane; with a live agent it stays a lane", () => {
+  const tracker = li("Blocked", { tracker: true });
+  const t = state(crate(1, "implement", 0), tracker);
+  assert.deepEqual([t.group, t.label], [null, null]);
+  assert.equal(state(crate(1, "plan", 0), tracker).group, null);
+  assert.equal(state(crate(1, "plan", 0, [agent("p")]), tracker).group, "plan");
+});
+
+test("lane state: R3 a crate at Plan, or a live planner, is a Plan lane at any issue state", () => {
+  assert.equal(state(crate(1, "plan", 0), li("Ready")).group, "plan");
+  assert.equal(state(crate(1, "plan", 0, [agent("p")]), li("Working")).group, "plan");
+  assert.equal(state(crate(1, "plan", 0)).group, "plan");
+});
+
+test("lane state: R4 an unstarted Ready or Backlog item waits for dispatch, in the dispatch order", () => {
+  for (const s of ["Ready", "Backlog"]) {
+    const r = state(crate(1, "implement", 0), li(s, { place: 3 }));
+    assert.deepEqual([r.group, r.label], ["planned", WAITING_FOR_DISPATCH]);
+  }
+  // Its head keeps that word whatever the tier: a hold (tier 2) or a wait on you (tier 3) changes the reason, not the word.
+  assert.equal(state(idleOf(crate(1, "implement", 0), { reason: "Held", queued: true }), li("Ready")).label, WAITING_FOR_DISPATCH);
+  assert.equal(state(idleOf(crate(1, "implement", 0), { reason: "Waits on you" }), li("Ready")).label, WAITING_FOR_DISPATCH);
+});
+
+test("lane state: R5 a Ready or Backlog item with a PR or an implement stamp resumes in progress; a live agent too", () => {
+  for (const s of ["Ready", "Backlog"]) {
+    assert.equal(state({ ...crate(1, "implement", 0), prs: [4] }, li(s)).group, "progress");
+    assert.equal(state(crate(1, "implement", 0, [], [ok("implement", 4)]), li(s)).group, "progress");
+    assert.equal(state(crate(1, "implement", 0, [agent("i")]), li(s)).group, "progress");
+  }
+  assert.equal(state({ ...crate(1, "implement", 0), prs: [4] }, li("Ready")).label, "Idle");
+});
+
+test("lane state: R6 Working, PendingReview, PendingDesign and Blocked items are in progress at their station; a stalled first run too", () => {
+  for (const s of ["Working", "PendingReview", "PendingDesign", "Blocked"]) {
+    assert.equal(state(crate(1, "implement", 0), li(s)).group, "progress");
+    assert.equal(state(crate(1, "review", 0), li(s)).group, "progress");
+  }
+  assert.equal(state(crate(1, "implement", 0), li("Blocked")).label, "Blocked");
+  // The step is the station; rework counts as Implement and the merge queue as Merge.
+  const step = (c: Crate) => state(c, li("Working")).step;
+  assert.deepEqual([step(crate(1, "review", 0)), step({ ...crate(1, "merge", 0), rework: { pr: 1, at: 0 } }), step(queued(crate(1, "approval", 0), { position: 1, first: true, merging: false }))],
+    [STATIONS.indexOf("review"), STATIONS.indexOf("implement"), STATIONS.indexOf("merge")]);
+});
+
+test("lane state: R7 with no issue (the list has not answered, or the issue is not in it) the crate's marks decide", () => {
+  assert.equal(state(crate(1, "implement", 0)).group, "planned");
+  assert.equal(state(crate(1, "implement", 0, [agent("i")])).group, "progress");
+  assert.equal(state({ ...crate(1, "implement", 0), prs: [4] }).group, "progress");
+  assert.equal(state(crate(1, "implement", 0, [], [ok("implement", 4)])).group, "progress");
+  // A reviewer on an item that has not started at Implement is a live agent: the item is work now.
+  assert.equal(state(crate(1, "implement", 0, [{ ...agent("r"), role: "reviewer" }])).group, "progress");
+  assert.deepEqual(issues(laneGroups([crate(2, "implement", 0), crate(1, "implement", 0)]).planned), [1, 2]);
+  // An answered list that has no entry for the issue is the same as no answer.
+  assert.equal(laneGroups([crate(1, "implement", 0)], new Map()).planned.length, 1);
+});
+
+test("lane state: tier 1 working, tier 2 waiting for a resource, tier 3 nothing to do now, with the head word of each", () => {
+  const w = li("Working");
+  const t1 = [crate(1, "implement", 0, [agent("a")]), crate(1, "implement", 0, [agent("a", "attention")]), { ...crate(1, "merge", 0), merge: { pr: 1, head: "h", since: 0 } }, queued(crate(1, "merge", 0), { position: 1, first: true, merging: true })];
+  for (const c of t1) assert.deepEqual([state(c, w).tier, state(c, w).label], [1, null]);
+  const t2 = [{ ...crate(1, "implement", 0, [agent("a")]), paused: true }, queued(crate(1, "merge", 0), { position: 2, first: false, merging: false }), idleOf(crate(1, "implement", 0), { reason: "Held", queued: true })];
+  for (const c of t2) assert.equal(state(c, w).tier, 2);
+  assert.deepEqual([state(t2[1], w).label, state(t2[2], w).label], ["Queued", "Queued"]);
+  // A paused run has an agent, so it has no head word.
+  assert.equal(state(t2[0], w).label, null);
+  const t3 = state(crate(1, "review", 0), w);
+  assert.deepEqual([t3.tier, t3.label], [3, "Idle"]);
+  assert.equal(state(crate(1, "review", 0, [], [], true), w).label, "Waits on you");
+  assert.equal(state(idleOf(crate(1, "review", 0), { reason: "Waits on you" }), w).label, "Waits on you");
+  assert.deepEqual([state(crate(1, "review", 0), li("Blocked")).tier, state(crate(1, "review", 0), li("Blocked")).label], [3, "Blocked"]);
+});
+
+test("lanes: inside one step the tier orders the lanes, then the issue number; the Plan lanes use the tier too", () => {
+  const idle = (n: number) => crate(n, "implement", 0, [], [ok("implement", 1)]);
+  const g = laneGroups([
+    idle(1), idleOf(idle(2), { reason: "Held", queued: true }), crate(3, "implement", 0, [agent("a")]), { ...crate(4, "implement", 0, [agent("a")]), paused: true }, crate(5, "implement", 0, [agent("a")]),
+    idleOf(crate(6, "plan", 0), { reason: "Held", queued: true }), crate(7, "plan", 0, [agent("p")]), crate(8, "plan", 0),
+  ]);
+  assert.deepEqual(issues(g.progress), [3, 5, 2, 4, 1]);
+  assert.deepEqual(issues(g.plan), [7, 6, 8]);
+});
+
+test("lanes: Plan lanes follow the progress lanes; planned lanes come last in the dispatch order, by issue number when the places are unknown", () => {
+  const crates = [crate(9, "implement", 0), crate(7, "plan", 0, [agent("p")]), crate(8, "implement", 0), crate(3, "review", 0, [agent("r")], [ok("implement", 4)]), crate(6, "plan", 0), crate(10, "implement", 0), crate(11, "shipped", 0)];
+  const list = new Map([[9, li("Ready", { place: 0 })], [8, li("Backlog", { place: 1 })], [10, li("Working")], [3, li("Working")]]);
+  const g = laneGroups(crates, list);
+  // Crate 10 has the marks of a planned crate, but its issue is Working: a progress lane.
+  assert.deepEqual([issues(g.progress), issues(g.plan), issues(g.planned)], [[3, 10], [7, 6], [9, 8]]);
+  assert.deepEqual(issues(liveLanes(crates, list)), [3, 10, 7, 6, 9, 8]);
   assert.deepEqual(issues(laneGroups(crates).planned), [8, 9, 10]);
 });
 
-test("planned detection: a crate with the marks of a planned one but an issue outside Ready and Backlog stays in progress; with no rank the marks decide", () => {
-  // A first run that ended with no stamp (needs-user, failed, no report): the issue is Working or Blocked, not in the queue columns.
-  const stalled = crate(1, "implement", 0);
-  const waiting = crate(2, "implement", 0);
-  const g = laneGroups([stalled, waiting], new Map([[2, 0]]));
-  assert.deepEqual([issues(g.planned), issues(g.progress)], [[2], [1]]);
-  // The issues list has not answered (no rank): the marks decide, so both are planned.
-  assert.deepEqual(issues(laneGroups([stalled, waiting]).planned), [1, 2]);
-  // The list answered with no Ready or Backlog issue (an empty rank): nothing waits for dispatch, so both stay in progress.
-  const none = laneGroups([stalled, waiting], new Map());
-  assert.deepEqual([issues(none.planned), issues(none.progress)], [[], [1, 2]]);
-});
-
-test("planned detection: a crate at Implement with an implement stamp, an implementer or a PR stays in progress", () => {
-  const planned = crate(1, "implement", 0);
-  const g = laneGroups([
-    planned, crate(2, "implement", 0, [agent("i")]), crate(3, "implement", 0, [], [ok("implement", 4)]), { ...crate(4, "implement", 0), prs: [44] },
-    { ...crate(5, "implement", 0, [], [ok("implement", 5), fail("verify", 5)]), rework: { pr: 5, at: 0 } }, crate(6, "implement", 0, [{ ...agent("r"), role: "reviewer" }]),
-  ]);
-  assert.deepEqual([issues(g.planned), issues(g.progress)], [[1, 6], [2, 3, 4, 5]]);
+test("the lane issues: the Ready issues, then the Backlog ones, in the list's order, take the places; every issue keeps its state and tracker mark", () => {
+  const list = laneIssues([{ number: 5, state: "Backlog" }, { number: 9, state: "Ready" }, { number: 2, state: "Working", breakdown: { done: 0, total: 2 } }, { number: 7, state: "Ready" }, { number: 1, state: null }, { number: 4, state: "Backlog", epic: {} }]);
+  assert.deepEqual([...list].map(([n, i]) => [n, i.place] as const).sort((a, b) => a[0] - b[0]), [[1, null], [2, null], [4, 3], [5, 2], [7, 1], [9, 0]]);
+  assert.deepEqual([list.get(2), list.get(4), list.get(9)], [li("Working", { tracker: true }), li("Backlog", { tracker: true, place: 3 }), li("Ready", { place: 0 })]);
+  assert.equal(laneIssues(undefined).size, 0);
 });
 
 test("every crate on the line has a lane, also when the lanes do not fit side by side; shipped ones never do", () => {
   const crates = [crate(1, "plan", 0, [agent("a")]), crate(2, "plan", 1), crate(3, "implement", 2), crate(4, "verify", 3, [], [], true), crate(5, "shipped", 4)];
   assert.deepEqual(issues(liveLanes(crates)), [4, 1, 2, 3]);
-});
-
-test("the dispatch rank is the Ready issues, then the Backlog ones, in the list's order; other states have no place", () => {
-  const rank = dispatchRank([{ number: 5, state: "Backlog" }, { number: 9, state: "Ready" }, { number: 2, state: "Working" }, { number: 7, state: "Ready" }, { number: 1, state: null }, { number: 4, state: "Backlog" }]);
-  assert.deepEqual([...rank], [[9, 0], [7, 1], [5, 2], [4, 3]]);
-  assert.equal(dispatchRank(undefined).size, 0);
 });
 
 test("the planned area: collapsed it takes no lane width (only its toggle); open, the planned lanes follow the toggle", () => {
