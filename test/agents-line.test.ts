@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { QueryClient } from "@tanstack/react-query";
-import { BOOTH_ROBOT_H, robotsW, CHIP, chipBox, chipDy, STAMP_CHIP_DY, logRows, handBackTone, stampStyle, hasIdleHead, IDLE_HEAD, idleLabel, idleText, liveLanes, approvalMark, holdsForYou, laneBoxes, FACTORY, lineRefresher, agentsFullOn, agentsFullPlace, escapeLeavesFull, DEFAULT_SPEED, nextSpeed, readSpeed, refreshGate, reworkLoop, SHIP_BELT_GAP, SHIP_BELT_LIMIT, SHIP_BELT_PAD, SHIP_OVERFLOW_W, shipAnimates, shipBackwardAfter, shipBeltWidth, shipBeltWindow, shipCrateSettleTargets, shipCrateSize, shipLabel, shipSlotX, SPEEDS, stepMs, STATIONS, writeSpeed, arrivals, bandTop, FLAG_GAP, handBackLoop, laneDraw, laneTops, LOOP_X, loopChevron, mergeRuns, ROW_PAD, pileTop, PILE_BACK, wrapsOnShip, drawnCrew, eventAt, frameScheduler, handBacks, laneOrder, lanes, lineGeometry, nearestEvent, nextEventAt, parseIssueInput, pendingEnterKey, PRESET_RANGES, queueCounts, rangeQuery, replayEvents, shouldEnterReplay, skipAt, stampAt, taskLifeDraft, trackStops, trackTicks, validRangeKey, visitsNow, type Crate, type LaneBox, type LaneDraw, type LineData, type Rect, type ShipItem, type Stamp, type Station } from "../client/agents-line.ts";
+import { BOOTH_ROBOT_H, robotsW, CHIP, chipBox, chipDy, STAMP_CHIP_DY, handBackTone, stampStyle, hasIdleHead, IDLE_HEAD, idleLabel, idleText, liveLanes, approvalMark, holdsForYou, laneBoxes, FACTORY, lineRefresher, agentsFullOn, agentsFullPlace, escapeLeavesFull, refreshGate, reworkLoop, SHIP_BELT_GAP, SHIP_BELT_LIMIT, SHIP_BELT_PAD, SHIP_OVERFLOW_W, shipAnimates, shipBeltWidth, shipBeltWindow, shipCrateSettleTargets, shipCrateSize, shipLabel, shipSlotX, STATIONS, arrivals, bandTop, FLAG_GAP, handBackLoop, laneDraw, laneTops, LOOP_X, loopChevron, mergeRuns, ROW_PAD, wrapsOnShip, drawnCrew, handBacks, laneOrder, lineGeometry, parseIssueInput, skipAt, stampAt, visitsNow, type Crate, type LaneBox, type LaneDraw, type LineData, type Rect, type ShipItem, type Stamp, type Station } from "../client/agents-line.ts";
 import { ROBOT, robotBox } from "../client/robot-geometry.ts";
 import { contrast, parse } from "../client/tint.ts";
 import { shipBrief } from "../client/task-brief.ts";
@@ -31,14 +31,11 @@ test("the line is six station rows under the lane heads and above the Shipped ro
   assert.equal(w.bandH, 121);
 });
 
-test("live lanes never fold, a lane with no agent grows the head, and replay keeps the fold", () => {
+test("live lanes never fold and a lane with no agent grows the head", () => {
   const many = Array.from({ length: 12 }, (_, n) => ({ ...crate(n + 1, "plan", n), idle: { status: "Waiting for dispatch", reason: null, tone: "muted" as const } }));
-  const g = lineGeometry(true, 390);
-  assert.equal(liveLanes(g, many).lanes.length, 12);
-  assert.equal(liveLanes(g, many).queue.length, 0);
-  assert.ok(lanes(g, many, false).queue.length > 0); // replay: the quiet crates fold
+  assert.equal(liveLanes(many).length, 12);
   // Shipped crates have no lane and no idle head.
-  assert.equal(liveLanes(g, [crate(1, "shipped", 0)]).lanes.length, 0);
+  assert.equal(liveLanes([crate(1, "shipped", 0)]).length, 0);
   assert.equal(hasIdleHead(many), true);
   assert.equal(hasIdleHead([crate(1, "plan", 0, [agent("a")])]), false);
   assert.equal(hasIdleHead([{ ...many[0], station: "shipped" }]), false);
@@ -71,7 +68,7 @@ test("on a phone at least three lanes show in full and they share the width: no 
   assert.ok(lineGeometry(true, 430).laneW >= lineGeometry(true, 390).laneW || lineGeometry(true, 430).fit > lineGeometry(true, 390).fit);
 });
 
-test("a station row's crate group (the crate and its robots) and a queue pile are centered in the row; shipped, in the bin", () => {
+test("a station row's crate group (the crate and its robots) is centered in the row; shipped, in the bin", () => {
   const g = lineGeometry(true, 390);
   const none = { stamps: [], skip: false, approval: null, hold: false, merging: false, rework: false };
   assert.equal(laneTops(g, "plan", false, none).crate, 36 + 34);
@@ -88,9 +85,6 @@ test("a station row's crate group (the crate and its robots) and a queue pile ar
         assert.ok(Math.abs(top + h / 2 - mid) <= 1, `${s} crate group centered, riders ${riders}, compact ${compact}`);
         assert.ok(top >= row && top + h <= row + w.bandH, `${s} crate group in the row, riders ${riders}, compact ${compact}`);
       }
-      // A queue pile (front crate and back plates) is one group, centered in its row.
-      const top = pileTop(w, s) - PILE_BACK;
-      assert.ok(Math.abs(top + (w.crateH + PILE_BACK) / 2 - mid) <= 1 && top >= row && top + w.crateH + PILE_BACK <= row + w.bandH, `${s} pile centered, compact ${compact}`);
     });
   }
 });
@@ -144,26 +138,8 @@ test("the Merging pill is for a crate with an active merge at Merge only; only a
   assert.equal(mergeRuns({ merge, station: "approval" }), false);
   assert.equal(wrapsOnShip(true, true), true);
   assert.equal(wrapsOnShip(false, true), false);
-  for (const o of [{ first: true, backward: false, reduceMotion: false }, { first: false, backward: true, reduceMotion: false }, { first: false, backward: false, reduceMotion: true }]) {
-    assert.equal(wrapsOnShip(true, shipAnimates(o)), false, JSON.stringify(o));
-  }
-});
-
-test("replay speed: starts at 10x, the button cycles 1, 5, 10, 30, 60 and wraps, a step takes 1600 ms over the speed", () => {
-  assert.equal(DEFAULT_SPEED, 10);
-  assert.equal(readSpeed(), 10);
-  assert.deepEqual([...SPEEDS], [1, 5, 10, 30, 60]);
-  assert.deepEqual([1, 5, 10, 30, 60].map(nextSpeed), [5, 10, 30, 60, 1]);
-  assert.equal(stepMs(1), 1600);
-  assert.equal(stepMs(10), 160);
-  assert.equal(stepMs(60), 1600 / 60);
-});
-
-test("the chosen replay speed is kept for the session: a read after a write gives the new speed", () => {
-  writeSpeed(30);
-  assert.equal(readSpeed(), 30);
-  writeSpeed(DEFAULT_SPEED);
-  assert.equal(readSpeed(), 10);
+  assert.equal(wrapsOnShip(true, shipAnimates({ reduceMotion: false })), true);
+  assert.equal(wrapsOnShip(true, shipAnimates({ reduceMotion: true })), false);
 });
 
 test("lanes: needs you first, then the crates with a robot (newest first), then the furthest along and longest waiting", () => {
@@ -176,14 +152,10 @@ test("lanes: needs you first, then the crates with a robot (newest first), then 
   assert.deepEqual(quiet, [9, 8, 7, 6]);
 });
 
-test("when the lanes do not fit, the quiet crates fold into the queue; opened, every crate has a lane; shipped ones never do", () => {
-  const g = lineGeometry(true, 300); // 3 lanes fit
+test("every crate on the line has a lane in laneOrder, also when the lanes do not fit side by side; shipped ones never do", () => {
   const crates = [crate(1, "plan", 0, [agent("a")]), crate(2, "plan", 1), crate(3, "implement", 2), crate(4, "verify", 3, [], [], true), crate(5, "shipped", 4)];
-  const folded = lanes(g, crates, false);
-  assert.deepEqual([folded.lanes.map((c) => c.issue), folded.queue.map((c) => c.issue)], [[4, 1], [3, 2]]);
-  assert.deepEqual(queueCounts(folded.queue), [1, 1, 0, 0, 0, 0]);
-  assert.deepEqual(lanes(g, crates, true).lanes.map((c) => c.issue), [4, 1, 3, 2]);
-  assert.deepEqual(lanes(g, crates.slice(0, 3), false), { lanes: laneOrder(crates.slice(0, 3)), queue: [] });
+  assert.deepEqual(liveLanes(crates).map((c) => c.issue), [4, 1, 3, 2]);
+  assert.deepEqual(liveLanes(crates.slice(0, 3)), laneOrder(crates.slice(0, 3)));
 });
 
 test("the stations run plan, implement, review, verify, approval, merge: review comes before verify", () => {
@@ -231,145 +203,6 @@ test("new crates, robots and stamps and the crates that just shipped count only 
   };
   assert.deepEqual(arrivals(before, after), { crates: new Set([2]), robots: new Set(["1/b"]), stamps: new Set(["1/0", "9/0"]), left: new Set([9]), ships: new Set([90]) });
   assert.deepEqual(arrivals(after, after), none);
-});
-
-test("the event at a time is the last one at or before it", () => {
-  const events = [10, 20, 30].map((at) => ({ at, clock: "", what: "" }));
-  assert.deepEqual([eventAt(events, 5), eventAt(events, 10), eventAt(events, 25), eventAt(events, 99)], [-1, 0, 1, 2]);
-});
-
-test("the log rows are the last twelve events up to a time, newest first; the first row is the current event", () => {
-  const events = Array.from({ length: 20 }, (_, n) => ({ at: (n + 1) * 10, clock: `c${n}`, what: `w${n}` }));
-  const rows = logRows(events, 150);
-  assert.equal(rows.length, 12);
-  assert.deepEqual([rows[0].at, rows[11].at], [150, 40]);
-  assert.deepEqual(logRows(events, 35).map((e) => e.at), [30, 20, 10]);
-  assert.deepEqual(logRows(events, 5), []);
-  assert.deepEqual(logRows([], 5), []);
-});
-
-test("the scrubber caps a long quiet gap and marks it broken; now sits at the right end", () => {
-  const events = [0, 10, 1000].map((at) => ({ at, clock: "", what: "" }));
-  const { x, broken } = trackStops(events, 1010, 20);
-  // Spans: 10, 20 (capped from 990), 10: total 40.
-  assert.deepEqual(x, [0, 0.25, 0.75]);
-  assert.deepEqual(broken, [false, true, false]);
-  assert.deepEqual(trackStops([], 5, 20), { x: [], broken: [] });
-});
-
-test("line events become replay events oldest first; an unreadable time is dropped", () => {
-  const ev = (at: string, text: string) => ({ at, kind: "k", issue: null, pr: null, role: null, station: null, run: null, outcome: null, provider: null, text });
-  const out = replayEvents([ev("2026-12-11T10:00:00Z", "b"), ev("nonsense", "x"), ev("2026-12-11T09:00:00Z", "a"), ev("2026-12-11T10:00:00Z", "c")]);
-  assert.deepEqual(out.map((e) => [e.at, e.what]), [[Date.parse("2026-12-11T09:00:00Z"), "a"], [Date.parse("2026-12-11T10:00:00Z"), "b"], [Date.parse("2026-12-11T10:00:00Z"), "c"]]);
-  assert.match(out[0].clock, /^\d\d:\d\d$/);
-  assert.deepEqual(replayEvents([]), []);
-});
-
-test("a replay event keeps its kind, issue and PR, and the next event is the first one after a time", () => {
-  const ev = { at: "2026-12-11T09:00:00Z", kind: "merge", issue: 212, pr: 230, role: null, station: null, run: null, outcome: null, provider: null, text: "PR 230 merged" };
-  const [e] = replayEvents([ev]);
-  assert.deepEqual([e.kind, e.issue, e.pr], ["merge", 212, 230]);
-  const events = [10, 20, 30].map((at) => ({ at, clock: "", what: "" }));
-  assert.deepEqual([nextEventAt(events, 5), nextEventAt(events, 10), nextEventAt(events, 29), nextEventAt(events, 30)], [10, 20, 30, null]);
-});
-
-test("a busy day merges into a bounded number of ticks; each jumps to its last event", () => {
-  const events = Array.from({ length: 1700 }, (_, n) => ({ at: n * 1000, clock: "", what: "" }));
-  const { x } = trackStops(events, 1700 * 1000, 30 * 60_000);
-  const ticks = trackTicks(x, 300, 8);
-  assert.ok(ticks.length <= Math.ceil(300 / 8) + 1, `${ticks.length} ticks`);
-  assert.equal(ticks.reduce((s, t) => s + t.count, 0), 1700);
-  assert.equal(ticks[ticks.length - 1].last, 1699);
-  // Events far apart stay single ticks.
-  assert.deepEqual(trackTicks([0, 0.5, 1], 300, 8).map((t) => t.count), [1, 1, 1]);
-  assert.deepEqual(trackTicks([], 300, 8), []);
-});
-
-test("the knob snaps to the nearest event", () => {
-  assert.equal(nearestEvent([0, 0.25, 0.75], 0.3), 1);
-  assert.equal(nearestEvent([0, 0.25, 0.75], 0.9), 2);
-  assert.equal(nearestEvent([], 0.5), -1);
-});
-
-// A read the test finishes by hand: `reads` holds each asked time with its resolver.
-function harness() {
-  const reads: { at: number; ok(v: string): void; no(e: Error): void }[] = [];
-  const shown: [number, string][] = [];
-  const failed: string[] = [];
-  const s = frameScheduler<string>(
-    (at) => new Promise((ok, no) => { reads.push({ at, ok, no }); }),
-    (at, f) => shown.push([at, f]),
-    (e) => failed.push((e as Error).message),
-  );
-  return { reads, shown, failed, s };
-}
-const tick = () => new Promise((r) => setImmediate(r));
-
-test("the scheduler runs one read at a time and then reads the newest time asked for", async () => {
-  const { reads, shown, s } = harness();
-  s.want(1); s.want(2); s.want(3);
-  assert.deepEqual(reads.map((r) => r.at), [1]);
-  reads[0].ok("a"); await tick();
-  assert.deepEqual(reads.map((r) => r.at), [1, 3]);
-  assert.deepEqual(shown, [[1, "a"]]);
-  reads[1].ok("c"); await tick();
-  assert.deepEqual(shown, [[1, "a"], [3, "c"]]);
-  assert.equal(reads.length, 2);
-  s.want(3); assert.equal(reads.length, 2);
-});
-
-test("a read that ends after idle is not shown, and what was wanted is dropped", async () => {
-  const { reads, shown, s } = harness();
-  s.want(1); s.want(2); s.idle();
-  reads[0].ok("a"); await tick();
-  assert.deepEqual(shown, []);
-  assert.equal(reads.length, 1);
-  s.want(1); await tick();
-  assert.deepEqual(reads.map((r) => r.at), [1, 1]);
-});
-
-test("a failed read keeps the frame shown and is not retried until asked again", async () => {
-  const { reads, shown, failed, s } = harness();
-  s.want(1); reads[0].ok("a"); await tick();
-  s.want(2); reads[1].no(new Error("boom")); await tick();
-  assert.deepEqual(failed, ["boom"]);
-  assert.equal(reads.length, 2);
-  s.want(2); assert.equal(reads.length, 3);
-  reads[2].ok("b"); await tick();
-  assert.deepEqual(shown, [[1, "a"], [2, "b"]]);
-});
-
-test("a read that fails after a newer time was asked for is not reported, and the newer time is read", async () => {
-  const { reads, shown, failed, s } = harness();
-  s.want(1); s.want(2);
-  reads[0].no(new Error("boom")); await tick();
-  assert.deepEqual(failed, []);
-  assert.deepEqual(reads.map((r) => r.at), [1, 2]);
-  reads[1].ok("b"); await tick();
-  assert.deepEqual(shown, [[2, "b"]]);
-});
-
-test("with a debounce, times asked for within one window cause one read, for the newest time (#1169)", async () => {
-  const timers: (() => void)[] = [];
-  const cleared: unknown[] = [];
-  const reads: number[] = [];
-  const shown: number[] = [];
-  const s = frameScheduler<string>(
-    (at) => { reads.push(at); return Promise.resolve("f"); },
-    (at) => shown.push(at),
-    () => {},
-    { debounceMs: 150, setTimer: (fn) => (timers.push(fn), timers.length), clearTimer: (h) => cleared.push(h) },
-  );
-  s.want(1, true); s.want(2, true); s.want(3, true);
-  assert.deepEqual(reads, [], "nothing is read inside the window");
-  assert.deepEqual(cleared, [1, 2], "each newer time replaces the timer before it");
-  timers[2]();
-  assert.deepEqual(reads, [3]);
-  await tick();
-  assert.deepEqual(shown, [3]);
-  s.want(4, true); s.idle();
-  assert.deepEqual(cleared.slice(2), [4], "idle drops the timer");
-  assert.deepEqual(reads, [3]);
 });
 
 test("a push while a read runs is kept, and exactly one more read follows when the reads end (#1169)", () => {
@@ -422,7 +255,7 @@ test("a reconnect right after a read starts, with no render between, is kept and
   r.live();
   assert.equal(reads, 0, "the first live: the reads on mount are enough");
   let release = () => {};
-  const fetching = qc.fetchQuery({ queryKey: ["apm", "line", "r", "events", "today"], queryFn: () => new Promise<string>((done) => { release = () => done("x"); }) });
+  const fetching = qc.fetchQuery({ queryKey: ["apm", "line", "r", "at"], queryFn: () => new Promise<string>((done) => { release = () => done("x"); }) });
   r.live();
   assert.equal(reads, 0, "reconnected while a read runs: kept, not read into the running read");
   release();
@@ -432,25 +265,6 @@ test("a reconnect right after a read starts, with no render between, is kept and
   assert.equal(reads, 1, "a read that ends with nothing kept reads nothing more");
   r.stop();
   qc.clear();
-});
-
-test("a want that is not a scrub reads at once and drops a pending wait, so a fast Play is not starved (#1169)", async () => {
-  const timers: (() => void)[] = [];
-  const cleared: unknown[] = [];
-  const reads: number[] = [];
-  const s = frameScheduler<string>(
-    (at) => { reads.push(at); return Promise.resolve("f"); },
-    () => {},
-    () => {},
-    { debounceMs: 150, setTimer: (fn) => (timers.push(fn), timers.length), clearTimer: (h) => cleared.push(h) },
-  );
-  s.want(1, true);
-  s.want(2);
-  assert.deepEqual(reads, [2], "the plain want reads now");
-  assert.deepEqual(cleared, [1], "and the scrub wait is dropped");
-  await tick();
-  for (const t of [3, 4, 5]) { s.want(t); await tick(); }
-  assert.deepEqual(reads, [2, 3, 4, 5], "steps of Play each read");
 });
 
 test("a robot that leaves a crate stays on it, leaving, until its exit ends; none leaves on the first render", () => {
@@ -473,48 +287,6 @@ test("a robot that moves into the +N chip is not leaving: presence runs on the w
   // A robot that really left is still drawn while it fades.
   const left = mergePresence(grown, [agent("a"), agent("b"), agent("d")], key, true);
   assert.deepEqual(drawnCrew(left, visibleAgents([agent("a"), agent("b"), agent("d")]).shown).map((e) => [e.key, e.leaving]), [["a", false], ["b", false], ["c", true], ["d", false]]);
-});
-
-test("rangeQuery names the apm.line.events input of a range key and never a NaN", () => {
-  const now = new Date(2026, 11, 19, 15, 30).getTime();
-  assert.deepEqual(PRESET_RANGES.map((p) => p.key), ["day", "week", "month"]);
-  assert.deepEqual(rangeQuery("day", now), { since: new Date(now - 24 * 60 * 60_000).toISOString() });
-  assert.deepEqual(rangeQuery("week", now), { since: new Date(now - 7 * 24 * 60 * 60_000).toISOString() });
-  assert.deepEqual(rangeQuery("month", now), { since: new Date(now - 30 * 24 * 60 * 60_000).toISOString() });
-  assert.deepEqual(rangeQuery("issue:212", now), { issue: 212 });
-  for (const bad of ["today", "merge:228", "merge:", "issue:", "issue:abc", "issue:0", "issue:-3", "issue:1.5", "issue:1e3", "issue:9007199254740993", "since", ""]) assert.equal(rangeQuery(bad, now), null, bad);
-});
-
-test("a pending pick enters only on its key's fresh, successful events", () => {
-  assert.equal(shouldEnterReplay("week", "week", true, false, false), true);
-  assert.equal(shouldEnterReplay(null, "week", true, false, false), false, "nothing pending");
-  assert.equal(shouldEnterReplay("day", "week", true, false, false), false, "another key's data");
-  assert.equal(shouldEnterReplay("day", "day", true, true, false), false, "cached data still fetching");
-  assert.equal(shouldEnterReplay("day", "day", false, false, false), false, "no data yet");
-  assert.equal(shouldEnterReplay("day", "day", true, false, true), false, "a failed read never enters");
-});
-
-test("a pick arms the pending enter key and a manual move clears it", () => {
-  // Pick Task life for an issue with a slow read, then scrub, play Next, or press Now before the events
-  // arrive: each manual move clears the pending key, so the late response cannot jump the position.
-  assert.equal(pendingEnterKey({ kind: "pick", key: "issue:212" }), "issue:212");
-  assert.equal(pendingEnterKey({ kind: "clear" }), null);
-});
-
-test("the Task life draft resets on every sheet open and close", () => {
-  // Type invalid text on Last day, submit, close, and reopen on Last day: the draft is empty both times.
-  assert.equal(taskLifeDraft("day"), "");
-  assert.equal(taskLifeDraft(null), "");
-  assert.equal(taskLifeDraft("issue:212"), "212");
-  assert.equal(taskLifeDraft("issue:"), "");
-});
-
-test("validRangeKey gates the query without reading the clock", () => {
-  assert.equal(validRangeKey("day"), true);
-  assert.equal(validRangeKey("week"), true);
-  assert.equal(validRangeKey("month"), true);
-  assert.equal(validRangeKey("issue:212"), true);
-  for (const bad of ["today", "merge:228", "", "issue:0"]) assert.equal(validRangeKey(bad), false, bad);
 });
 
 test("parseIssueInput takes a positive safe integer without any RPC and rejects the rest", () => {
@@ -758,10 +530,9 @@ test("rework draws a loop from merge to implement only with a recorded hand-back
 test("ship belt labels, animation guards, windowing, slot positions, and brief target", () => {
   assert.equal(shipLabel(212, 230), "Merged #212 PR 230");
   assert.equal(shipLabel(null, 231), "Merged PR 231");
-  assert.equal(shipAnimates({ first: true, backward: false, reduceMotion: false }), false);
-  assert.equal(shipAnimates({ first: false, backward: true, reduceMotion: false }), false);
-  assert.equal(shipAnimates({ first: false, backward: false, reduceMotion: true }), false);
-  assert.equal(shipAnimates({ first: false, backward: false, reduceMotion: false }), true);
+  // Live merges animate; only reduced motion lands the belt crates at once.
+  assert.equal(shipAnimates({ reduceMotion: true }), false);
+  assert.equal(shipAnimates({ reduceMotion: false }), true);
 
   const many: ShipItem[] = Array.from({ length: 462 }, (_, i) => ({
     pr: 1000 - i, issue: 500 - i, title: `Ship ${i}`, at: new Date(Date.UTC(2026, 11, 11, 12, 0) - i * 60_000).toISOString(),
@@ -786,11 +557,6 @@ test("ship belt labels, animation guards, windowing, slot positions, and brief t
   assert.equal(linked?.title, "#212 Webhook retries");
   assert.equal(shipBrief({ pr: 231, issue: null, title: "PR 231", at: "2026-12-11T10:00:00.000Z" }, null), null);
 
-  assert.equal(shipBackwardAfter("scrub-back"), true);
-  assert.equal(shipBackwardAfter("scrub-forward"), false);
-  assert.equal(shipBackwardAfter("play"), false);
-  assert.equal(shipBackwardAfter("next"), false);
-  assert.equal(shipBackwardAfter("now"), false);
   assert.deepEqual(shipCrateSettleTargets(98), { x: 98, opacity: 1, sealScale: 1 });
 });
 

@@ -176,9 +176,7 @@ export async function openSession(t: Target): Promise<Session> {
     mergeQueueGet: async () => { await aw("mergeQueue")(t.repo); },
     attentionPage: async () => { await aw("attentionPage")(t.repo); },
     runsPage: async () => { await aw("runsPage")(t.repo); },
-    lineAt: async () => { await aw("lineAt")(t.repo, new Date().toISOString()); },
-    // The Agents tab asks for the last day (client/AgentsTab.tsx rangeKey "day").
-    lineEvents: async () => { await aw("lineEvents")(t.repo, { since: new Date(Date.now() - 86_400_000).toISOString() }); },
+    lineAt: async () => { await aw("lineAt")(t.repo); },
     agentStats: async () => {
       const r = await need<(p: unknown, a: unknown) => Promise<unknown>>(stats, "agentStats", "server/stats.ts stats")(paseo, { repo: t.repo, window: "7d", issues: { offset: 0, limit: 0 } }) as { status: string; message: string };
       if (r.status === "error") throw new Error(r.message);

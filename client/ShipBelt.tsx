@@ -21,18 +21,18 @@ const SHIP_HANDOFF_MS = FEELS.snap.ms + FEELS.flow.ms + exitMs("glide");
 /* eslint-disable apm/no-style-literal -- the drawn factory scene (belt slats, sealed kraft crates): sized to the drawing, not to the UI scale */
 
 export function ShipBelt({
-  g, ships, tread, freshShips, handoff, first, backward, onShip,
+  g, ships, tread, freshShips, handoff, onShip,
 }: {
   // `handoff`: the issues whose lane wraps and drops its crate, so their belt crate enters after it.
   g: Geometry; ships: readonly ShipItem[]; tread: Animated.Value; freshShips: ReadonlySet<number>; handoff: ReadonlySet<number>;
-  first: boolean; backward: boolean; onShip(item: ShipItem): void;
+  onShip(item: ShipItem): void;
 }) {
   const { reduceMotion } = useUi();
   const [viewW, setViewW] = useState(0);
   const { shown, overflow } = shipBeltWindow(ships);
   const beltW = shipBeltWidth(shown.length, overflow, g.compact);
   const trackW = Math.max(beltW, viewW);
-  const landAtOnce = !shipAnimates({ first, backward, reduceMotion }) || reduced("translate", reduceMotion);
+  const landAtOnce = !shipAnimates({ reduceMotion }) || reduced("translate", reduceMotion);
   const slat = tread.interpolate({ inputRange: [0, 1], outputRange: [0, SLAT] });
   const delayMs = ships.some((s) => freshShips.has(s.pr) && s.issue != null && handoff.has(s.issue)) ? SHIP_HANDOFF_MS : freshShips.size > 0 ? SHIP_ENTER_DELAY_MS : 0;
   const size = shipCrateSize(g.compact);

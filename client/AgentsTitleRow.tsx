@@ -1,9 +1,9 @@
 // The title row of the Agents tab (docs/board.md "Content width", docs/design.md 10), one for Full flow and Lite: full width,
 // the `Agents` heading at the toolbar's left edge, the mode switch right beside it, and the mode's own controls at the right
-// end (Live or Replay and Full screen in Full flow; none in Lite). The padding and the minimum height are the same in both
+// end (the Live tag and Full screen in Full flow; none in Lite). The padding and the minimum height are the same in both
 // modes and the row is taller than its tallest control, so a mode switch moves neither the heading nor the switch.
 // The heading and the switch never shrink. On a narrow phone the controls at the right end give way first: the tag's label
-// shortens, and when even the controls' fixed parts do not fit (a 320 px phone in replay), they wrap to a second line. The
+// shortens, and when even the controls' fixed parts do not fit, they wrap to a second line. The
 // heading and the switch are one group as tall as the row's inner height, so the first line has that one height and sits
 // at the top padding with one line or two: the heading and the switch do not move when only Full flow wraps.
 import type { ReactNode } from "react";

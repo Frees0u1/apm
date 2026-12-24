@@ -84,12 +84,11 @@ export function briefView(brief: LineBrief, pressed: string | null, now: number)
   return { rows, selected };
 }
 
-// Which actions show: only the selected run's, only while its state allows them, never in read-only. `row` is the selected
-// run's row from the runs feed (never another run of the timeline); `selected` is the run the brief selects, and a row of
-// another run gets nothing.
+// Which actions show: only the selected run's, only while its state allows them. `row` is the selected run's row from the
+// runs feed (never another run of the timeline); `selected` is the run the brief selects, and a row of another run gets nothing.
 export type BriefActions = { retry: boolean; handOff: boolean; cancel: boolean; open: boolean };
-export function briefActions(row: RunRow | null, selected: string | null, readOnly: boolean | undefined): BriefActions {
-  if (!row || readOnly || row.run !== selected) return { retry: false, handOff: false, cancel: false, open: false };
+export function briefActions(row: RunRow | null, selected: string | null): BriefActions {
+  if (!row || row.run !== selected) return { retry: false, handOff: false, cancel: false, open: false };
   return { retry: canRetry(row), handOff: canHandOff(row), cancel: canCancel(row), open: !!row.agentId };
 }
 
@@ -108,9 +107,9 @@ export const handOffText = (pool: string, resets: string | null): string => `Wai
 export const briefIssue = (row: RunRow | null): number | null => row?.ref?.issue ?? null;
 
 // What the brief opens on. `issue` is the item to read (null: a run with no item, shown alone); `run` is the run it selects
-// (null: the item's newest); `row` is that run's row in the runs feed, null when the feed does not hold it (an old run in
-// replay): the brief then draws the timeline from the run id alone and offers no action. `sub` is the headline's text when
-// there is no row.
+// (null: the item's newest); `row` is that run's row in the runs feed, null when the feed does not hold it (an old run, or
+// an issue opened by number): the brief then draws the timeline from the run id alone and offers no action. `sub` is the
+// headline's text when there is no row.
 export type BriefTarget = { issue: number | null; title: string; run: string | null; row: RunRow | null; sub: string | null };
 
 // The Runs row.
@@ -132,6 +131,10 @@ export function crateBrief(crate: { issue: number; title: string; agents: CardAg
   const t = newest ? robotBrief(newest, crate.issue, title, runs) : { issue: crate.issue, title, run: null, row: null, sub: null };
   return { ...t, issue: crate.issue, title };
 }
+
+// The footer's Issue history: the brief of an issue the maintainer typed, which may be on the line or long closed. It reads
+// the same `apm.line.brief` as a crate of that issue, selects the issue's newest run, and offers no run action.
+export const issueBrief = (issue: number): BriefTarget => ({ issue, title: `#${issue}`, run: null, row: null, sub: null });
 
 // A shipped crate on the bottom SHIP belt: opens the task brief for its linked issue, or null when the PR closed no issue.
 export function shipBrief(item: ShipItem, runs: RunRow[] | null): BriefTarget | null {
