@@ -4,16 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { baseVersion, buildCommit, ciVersion, compat, devVersion, SEMVER } from "../workflow/lib/devversion.mjs";
-
-test("CI version preserves the patch, run number and hash in both formats", () => {
-  const input = { packageVersion: "1.2.4", runNumber: "128", hash: "0123456" };
-  assert.deepEqual(ciVersion(input), {
-    tag: "v1.2.4.128.0123456",
-    version: "1.2.4-ci.128.g0123456",
-  });
-  assert.throws(() => ciVersion({ ...input, runNumber: "0128" }), /run number/);
-});
+import { baseVersion, buildCommit, compat, devVersion, SEMVER } from "../workflow/lib/devversion.mjs";
 
 test("dev version: the full base version, then the commits since it and the short hash", () => {
   assert.equal(devVersion({ tag: "v0.5.0", packageVersion: "0.5.0", count: 13, hash: "0211f54" }), "0.5.0-13.0211f54");
@@ -70,21 +61,15 @@ test("pack-main: stamps a copy of HEAD and leaves the working tree and package.j
   const pack = (...args) => execFileSync(process.execPath, [script, "--out", outDir, ...args], {
     cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
   }).trim();
-  const ci = JSON.parse(pack("--run-number", "128"));
-  try {
-    assert.equal(ci.tag, `v0.5.0.128.${hash}`);
-    assert.equal(path.dirname(ci.archive), outDir, "--out decides where the archive goes");
-    assert.equal(path.basename(ci.archive), `demo-0.5.0-ci.128.g${hash}.tgz`);
-    const packed = execFileSync("tar", ["-xOf", ci.archive, "package/package.json"], { encoding: "utf8" });
-    assert.equal(JSON.parse(packed).version, `0.5.0-ci.128.g${hash}`);
-    git("tag", ci.tag);
-  } finally {
-    fs.rmSync(ci.archive, { force: true });
-  }
+  // An old CI prerelease tag (vX.Y.Z.<run>.<hash>) on HEAD is not a release: the count still starts at v0.5.0.
+  git("tag", `v0.5.0.128.${hash}`);
   const tgz = pack();
   try {
-    assert.match(tgz, new RegExp(`demo-0\\.5\\.0-2\\.g?${hash}\\.tgz$`));
+    assert.equal(path.dirname(tgz), outDir, "--out decides where the archive goes");
+    assert.match(path.basename(tgz), new RegExp(`^demo-0\\.5\\.0-2\\.g?${hash}\\.tgz$`));
     assert.ok(fs.existsSync(tgz));
+    const packed = execFileSync("tar", ["-xOf", tgz, "package/package.json"], { encoding: "utf8" });
+    assert.match(JSON.parse(packed).version, new RegExp(`^0\\.5\\.0-2\\.g?${hash}$`));
     assert.equal(JSON.parse(fs.readFileSync(path.join(repo, "package.json"), "utf8")).version, "0.5.0");
     assert.equal(git("status", "--porcelain"), "");
   } finally {
