@@ -132,6 +132,13 @@ engine:
 
 Over a limit, the engine writes a pause of its own. `apm-flow runtime ls` and the board show it with a reason such as `host: CPU 93% busy (limit 85%)`. The engine removes the pause when the CPU share and the load are back at 80% of their limits or less. The CPU share is the main limit: a test run starts many short processes, and they raise the load average far above the number of cores on a CPU that is not full. When the pause has held for 30 minutes, the engine tells you one time (`engine.host-overloaded`). A pause for memory pressure lasts its full `holdMinutes`. `apm-flow resume` removes it earlier, but the next tick writes it again while the overload stays: to work through an overload, raise the limits or set `enabled: false`. The engine leaves your own pause as it is. Set the keys in a local profile (policy scope).
 
+Below the limit, the engine starts new work by CPU headroom. The budget applies to a new implementer on an issue and to a planner. It has no setting of its own:
+
+- CPU share at 80% of `maxCpuPercent` or less, or unknown: new work starts up to the capacity, as before.
+- CPU share above 80% of the limit: one new start in 5 minutes. A new run shows in the CPU share only minutes after it starts. So every new start of the last 5 minutes uses the budget at once, also a start made while the host had much headroom.
+
+A Ready issue that waits for the budget shows the reason, for example `host: CPU 78% busy (limit 85%), one new start per 5 minutes`. `apm-flow status` lists it with the pauses, and the board shows a `CPU 78%: slow starts` chip. Work in progress, its next turns, verifiers, reviewers, merges and your own `apm-flow start` are not limited.
+
 ## Profiles, overrides and the runtime layer
 
 Exactly one local profile is active at a time, and each profile is complete on its own (no `extends`). The kit ships six built-in **templates** (`agy-only`, `balanced`, `claude-only`, `codebuddy-only`, `frugal`, `muse-only`) available in every repository without copying. A repository may override or add templates under `.github/apm/profiles/`. Templates are starting points you copy, never runtime layers.

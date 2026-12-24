@@ -11,7 +11,7 @@ import { createRunsTracker, type FetchRunsSections, type PageResult, type Sectio
 import { configExplain, notifyLog, profileDiff, queuedJobsFor, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume } from "../shared/contracts.ts";
 import {
   canCancel, canStepDown, capacityOverride, capacityRows, stepMin, stepText, stepValue, eventText, changeErrors, attentionLabelCount, clock, configRows, engineHeader, filterRuns, formatNonBlockingWait, isCurrent, joinPage, livePanelSchema, needsAttention, panelSchema, parseNonBlockingWait, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeEntrySchema, runtimeWhat, holdRelease, holdWho, splitHolds, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, runSlots, slotRuns, endedRuns, runCaption, slotWhere, cellPlan, runsEmpty, sourceBadge, userWaitSuspendedRuns,
-  decisionSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, MERGE_STAGE, MERGE_STAGES, ago, mergeApprover, mergeBadges, mergeChipShown, mergeEntrySchema, mergeFacts, mergeMeta, mergePanelRows, mergeRowLabel, mergeQueueSchema, mergeStepText, queuedRowsShown, mergeTitle, queueOrder, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
+  decisionSchema, engineStatusSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, MERGE_STAGE, MERGE_STAGES, ago, mergeApprover, mergeBadges, mergeChipShown, mergeEntrySchema, mergeFacts, mergeMeta, mergePanelRows, mergeRowLabel, mergeQueueSchema, mergeStepText, queuedRowsShown, mergeTitle, queueOrder, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
 } from "../shared/panel.ts";
 
 import { engineChips, parseProviderReason } from "../shared/engine-chips.ts";
@@ -1857,6 +1857,15 @@ test("engine chips: each state shows its facts as labels with the tone that says
   assert.deepEqual([missing[0].label, missing[0].tone], ["1 decision waits", "warn"]);
   // Not set up: no chips.
   assert.deepEqual(chips({ ...status(), host: null, panel: null, error: null } as EngineStatus), []);
+});
+
+test("engine chips: the host start budget shows one warn chip while the engine runs (#1781)", () => {
+  const s = status();
+  const hostThrottle = { at: iso(0), cpuPercent: 78, limit: 85, left: 0, reason: "host: CPU 78% busy (limit 85%), one new start per 5 minutes" };
+  const throttled = engineChips({ ...s, panel: { ...s.panel!, hostThrottle } }, null, null, NOW);
+  assert.deepEqual(throttled.map((x) => [x.key, x.label, x.tone]), [["host", "CPU 78%: slow starts", "warn"], ["tick", "Tick 12 s ago", "muted"]]);
+  assert.equal(engineChips({ ...s, panel: { ...s.panel!, hostThrottle: null } }, null, null, NOW).some((x) => x.key === "host"), false, "no budget: no chip");
+  assert.ok(engineStatusSchema.parse({ ...s, panel: { ...s.panel!, hostThrottle } }).panel?.hostThrottle, "the status contract keeps the field");
 });
 
 test("engine chips: the header's facts all appear, none twice", () => {

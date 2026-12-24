@@ -11,12 +11,14 @@
 // a pause for the CPU while there is no CPU share to judge). A pause that has held for LONG_HOLD_MS on a host that is
 // still over a limit tells the maintainer, at most one time in NOTIFY_AGAIN_MS. Another dispatch-wide pause (a maintainer's, the engine's
 // quota pause) is never replaced or removed, and none is written beside it. The engine's quota pause replaces a host
-// pause (quota.mjs). An engine without `hostReading` (a bare `engine tick`, a test) has no guard.
+// pause (quota.mjs). Below the limit but over 80% of it the host has little headroom: the engine writes no pause, but
+// it takes one new start in WINDOW_MS (startBudget; fill() reads it and records each new start). An engine without
+// `hostReading` (a bare `engine tick`, a test) has no guard and no start budget.
 import { execFileSync } from "node:child_process";
 import os from "node:os";
 import { ignore } from "../../../shared/ignore.mjs";
 import { emitNotify } from "../notify.mjs";
-import { engineState } from "./state/index.mjs";
+import { engineState, stateOf } from "./state/index.mjs";
 
 const HOST_REASON = "host:";
 const MEMORY = "memory pressure";
@@ -103,8 +105,52 @@ function trackHost(engine, now) {
   if (!cpu) return reading;
   const doc = engineState(engine).doc(HOST_DOC);
   const window = cpuWindow(doc.get({}).samples, cpu, now);
-  doc.set({ samples: window.samples });
+  doc.update((cur) => ({ ...cur, samples: window.samples }));
   return { ...reading, cpuPercent: window.percent };
+}
+
+// The start budget (between the recovery share and the limit): a host with little CPU headroom takes one new start in
+// WINDOW_MS. A new run shows in the CPU share only minutes after it starts, so every new start the engine recorded in
+// the window counts against the budget at once. Returns null for no limit (an unknown share, a share at the recovery
+// share or less), else { left, reason }.
+export function startBudget(cpuPercent, cfg, recentStarts = 0) {
+  if (!Number.isFinite(cpuPercent) || cpuPercent <= cfg.maxCpuPercent * RECOVER_SHARE) return null;
+  return {
+    left: Math.max(0, 1 - recentStarts),
+    reason: `${HOST_REASON} ${CPU}${Math.round(cpuPercent)}% busy (limit ${cfg.maxCpuPercent}%), one new start per ${WINDOW_MS / 60_000} minutes`,
+  };
+}
+
+const recentStarts = (starts, now) => (Array.isArray(starts) ? starts : []).filter((t) => t <= now && now - t < WINDOW_MS);
+
+// The start throttle in the state doc now: { at, cpuPercent, limit, left, reason }, or null. The host-load step writes
+// the band of each tick; a band older than WINDOW_MS (an engine that stopped) is no limit. `where`: the engine's state
+// object or the state directory (stateOf).
+export function hostThrottle(where, now) {
+  const doc = stateOf(where).doc(HOST_DOC).get({}) ?? {};
+  const t = doc.throttle;
+  if (!t || !(now - Date.parse(t.at) < WINDOW_MS)) return null;
+  const budget = startBudget(t.cpuPercent, { maxCpuPercent: t.limit }, recentStarts(doc.starts, now).length);
+  return budget ? { at: t.at, cpuPercent: t.cpuPercent, limit: t.limit, ...budget } : null;
+}
+
+// The start budget for a tick's fill: null (no limit) for an engine without a host reading, else hostThrottle.
+export const hostStartsLeft = (engine, now) => (typeof engine.hostReading === "function" ? hostThrottle(engineState(engine), now) : null);
+
+// Records a new start (a new implementer, a planner) of an engine with a host reading, in every band: a burst while the
+// host had much headroom also counts when the share then rises.
+export function recordHostStart(engine, now) {
+  if (typeof engine.hostReading !== "function") return;
+  engineState(engine).doc(HOST_DOC).update((cur) => ({ ...cur, starts: [...recentStarts(cur?.starts, now), now] }));
+}
+
+// Stores the band of this tick: the throttle while the share is over the recovery share, else null.
+function recordThrottle(engine, reading, cfg, now) {
+  const throttle = cfg.enabled && startBudget(reading?.cpuPercent, cfg)
+    ? { at: new Date(now).toISOString(), cpuPercent: Math.round(reading.cpuPercent), limit: cfg.maxCpuPercent }
+    : null;
+  const doc = engineState(engine).doc(HOST_DOC);
+  if (throttle || doc.get({})?.throttle) doc.update((cur) => ({ ...cur, throttle }));
 }
 
 // A pause that has held for a long time on a host that is still over a limit: the guard cannot lower the load, only
@@ -138,8 +184,12 @@ export function syncHostLoadPause(engine, now = engine.now?.() ?? Date.now()) {
     events.append({ kind: "engine.host_resume", pauseId: mine.id }, now);
     return { action: "clear", detail: why };
   };
-  if (!cfg.enabled) return mine ? clear("host load guard off") : null;
+  if (!cfg.enabled) {
+    recordThrottle(engine, null, cfg, now);
+    return mine ? clear("host load guard off") : null;
+  }
   const reading = trackHost(engine, now);
+  recordThrottle(engine, reading, cfg, now);
   const over = hostOverload(reading, cfg);
   if (!over.length) {
     return mine && settled(mine, reading, cfg) ? clear("host recovered") : null;
