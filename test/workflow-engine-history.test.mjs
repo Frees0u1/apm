@@ -516,7 +516,11 @@ test("lineBrief: two approval events of one review are one entry; other ids, and
   approval(null, 31);
   approval(null, 32);
   s.events.append({ kind: "approval", pr: 71, issue: 12, decision: "approved", role: "human", by: "Frees0u1", id: "review:9" }, min(33));
-  const approvals = lineBrief(s, { issue: 12 }).entries.filter((e) => e.kind === "approval");
+  // A second verifier passes at minute 21, between the review and its repeat: its wait ends at the repeat (minute 25), as if the repeat had an entry.
+  walk(s, finish("vb", "verifier", 12, 70, 15, { status: "pass" }));
+  const { entries, durations } = lineBrief(s, { issue: 12 });
+  assert.deepEqual(durations.maintainerWait.spans.map((x) => [x.from, x.to]), [[min(6), min(15)], [min(21), min(25)]].map((p) => p.map((t) => new Date(t).toISOString())));
+  const approvals = entries.filter((e) => e.kind === "approval");
   assert.equal(approvals.length, 5, "review:9 once on PR 70, review:10, two with no id, review:9 on PR 71");
   assert.deepEqual(approvals.map((e) => e.at), [min(20), min(30), min(31), min(32), min(33)].map((t) => new Date(t).toISOString()));
 });

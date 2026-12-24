@@ -148,7 +148,7 @@ function Timeline({ rows }: { rows: BriefRow[] }) {
         return (
           <View key={row.key} accessible accessibilityLabel={row.label} style={{ flexDirection: "row", gap: space[3], opacity: row.selected || row.run === null ? 1 : 0.85 }}>
             <Text style={{ width: TIME_W, fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{row.time}</Text>
-            <Mark row={row} />
+            <Mark key={row.avatar ?? "badge"} row={row} />
             <View style={{ flex: 1, gap: optical }}>
               <Text selectable style={{ fontSize: type.body.fontSize, fontWeight: row.selected ? "600" : "400", color: row.fail ? c.statusDanger : c.foreground }}>{`${row.fail ? "✕ " : ""}${row.title}`}</Text>
               {row.detail ? <Text selectable style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{row.detail}</Text> : null}
