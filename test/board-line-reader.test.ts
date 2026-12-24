@@ -225,7 +225,7 @@ const DAY = 24 * 60 * 60_000;
 const NOW = T0 + 3 * DAY;
 const HEAD = "h".repeat(40);
 const digest = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
-type Row = { run?: string; kind: string; pr?: number };
+type Row = { run?: string; kind: string; pr?: number; entry?: { id?: string } };
 const runsOf = (cache: unknown) => projectionSource(cache as never).runs().map((r) => String(r.run)).sort();
 const rowsOf = (cache: unknown) => projectionSource(cache as never).events({}) as unknown as Row[];
 
@@ -233,6 +233,8 @@ function hotFixture(t: TestContext) {
   const { base, dir, state } = fixture(t);
   walk(state, "i8", "implementer", 100, { status: "awaiting-approval" }, { issue: 8, pr: 40 });
   state.events.append({ kind: "review.planned", pr: 40, head: HEAD, reviewers: 0, reason: "self-review is enough" }, min(150));
+  state.events.append({ kind: "runtime.add", type: "runtime.add", entry: { kind: "hold", id: "h8", issue: 8, reason: "wait" } }, min(160));
+  state.events.append({ kind: "runtime.add", type: "runtime.add", entry: { kind: "hold", id: "h7", issue: 7, reason: "wait" } }, min(60));
   walk(state, "v8", "verifier", 200, { status: "pass", head: HEAD }, { issue: null, pr: 40 });
   walk(state, "i9", "implementer", 300, { status: "awaiting-approval" }, { issue: 9, pr: 50 });
   state.events.append({ kind: "merged", pr: 50, issue: 9, title: "Nine", sha: "def" }, NOW - 2 * 60 * 60_000);
@@ -262,9 +264,12 @@ test("the hot projection drops the old rows of a closed issue and keeps the last
   const all = rowsOf(full);
   const of = (list: Row[], run: string) => list.filter((e) => e.run === run);
   // Issue 7 is closed and its rows are three days old: they go.
-  const old = all.filter((e) => e.run === "p1" || e.run === "i1" || (e.kind === "merged" && e.pr === 30));
+  const ofSeven = (e: Row) => e.run === "p1" || e.run === "i1" || (e.kind === "merged" && e.pr === 30) || e.entry?.id === "h7";
+  const old = all.filter(ofSeven);
   assert.ok(old.length > 0);
-  assert.ok(!rows.some((e) => old.includes(e) || e.run === "p1" || e.run === "i1" || (e.kind === "merged" && e.pr === 30)));
+  assert.ok(!rows.some(ofSeven));
+  // A hold names its issue in its entry.
+  assert.ok(rows.some((e) => e.entry?.id === "h8"));
   // The open issues keep every row, also a row that names only the PR.
   for (const run of ["i8", "v8", "i11"]) assert.deepEqual(of(rows, run), of(all, run));
   assert.ok(rows.some((e) => e.kind === "review.planned" && e.pr === 40));
