@@ -94,6 +94,15 @@ test("acquireSlot: takes up to n slots, frees a slot only when both its pids are
   assert.equal(fs.existsSync(path.join(dir, "slot-9.json")), false);
 });
 
+test("acquireSlot: a leftover slot that names this pid as its wrapper does not block it; its live command still does", () => {
+  const dir = tmp();
+  const own = path.join(dir, "slot-7.json");
+  fs.writeFileSync(own, JSON.stringify({ pid: 7, child: 70 }));
+  assert.deepEqual(acquireSlot(dir, 1, { pid: 7, alive: (p) => p === 7 || p === 70 }), { taken: false, inUse: 1 }, "the old command still runs");
+  assert.deepEqual(acquireSlot(dir, 1, { pid: 7, alive: (p) => p === 7 }), { taken: true, inUse: 1 }, "only this process has pid 7");
+  assert.equal(JSON.parse(fs.readFileSync(own, "utf8")).child, null, "the slot is now this run's");
+});
+
 test("isAlive: this process is alive, a finished one is not", async () => {
   assert.equal(isAlive(process.pid), true);
   const p = spawn(process.execPath, ["-e", ""]);
@@ -158,6 +167,17 @@ test("wrapper: exits with the command's exit code, or dies of its signal", async
   const t = setup();
   assert.equal((await wrap(t, ["x", "10", "3"]).done).code, 3);
   assert.equal((await wrap(t, ["y", "10", "signal"]).done).signal, "SIGTERM");
+  assert.deepEqual(slots(t.slotDir), []);
+});
+
+test("wrapper: a command that dies of SIGPIPE, which Node ignores, makes the wrapper fail with 128 + 13", async () => {
+  const t = setup();
+  const env = { ...process.env, APM_TEST_SLOT_DIR: t.slotDir, APM_TEST_SLOTS: "1" };
+  delete env.CI;
+  const p = spawn(process.execPath, [WRAPPER, "--", "sh", "-c", "kill -PIPE $$"], { env, stdio: "ignore" });
+  const [code, signal] = await new Promise((resolve) => p.on("exit", (c, s) => resolve([c, s])));
+  assert.equal(signal, null);
+  assert.equal(code, 128 + os.constants.signals.SIGPIPE);
   assert.deepEqual(slots(t.slotDir), []);
 });
 

@@ -77,8 +77,9 @@ function readSlot(file) {
   }
 }
 
-// Under the lock: removes the slots whose owners are gone and counts the rest.
-function liveSlots(dir, alive) {
+// Under the lock: removes the slots whose owners are gone and counts the rest. A slot that names `self` as its wrapper
+// is a leftover of a dead wrapper whose pid this process got again: only its command can keep it alive.
+function liveSlots(dir, alive, self) {
   let live = 0;
   for (const name of fs.readdirSync(dir)) {
     const tmp = TMP.exec(name);
@@ -87,7 +88,7 @@ function liveSlots(dir, alive) {
     const file = path.join(dir, name);
     const slot = readSlot(file);
     if (!slot) continue;
-    if (alive(slot.pid) || alive(slot.child)) live++;
+    if ((slot.pid !== self && alive(slot.pid)) || alive(slot.child)) live++;
     else fs.rmSync(file, { force: true });
   }
   return live;
@@ -98,7 +99,7 @@ function liveSlots(dir, alive) {
 export function acquireSlot(dir, n, { pid = process.pid, alive = isAlive, now = Date.now } = {}) {
   try {
     return withFileLock(dir, LOCK, () => {
-      const inUse = liveSlots(dir, alive);
+      const inUse = liveSlots(dir, alive, pid);
       if (inUse >= n) return { taken: false, inUse };
       writeSlot(dir, pid, { pid, child: null, at: now() });
       return { taken: true, inUse: inUse + 1 };
@@ -157,9 +158,12 @@ async function takeSlot(dir, n) {
   }
 }
 
+// Dies of the signal. Node ignores SIGPIPE and starts its inspector on SIGUSR1, so a signal that does not end the
+// process gives the shell's exit code 128 + n; the timer also keeps the process alive until the signal arrives.
 function die(signal) {
   for (const s of SIGNALS) process.removeAllListeners(s);
   process.kill(process.pid, signal);
+  setTimeout(() => process.exit(128 + (os.constants.signals[signal] ?? 0)), 1000);
 }
 
 async function main(argv, env = process.env) {
