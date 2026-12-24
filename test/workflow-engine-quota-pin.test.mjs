@@ -149,6 +149,28 @@ test("the issue card offers only the alternative that is not paused (#1518)", as
   assert.deepEqual(card.options.map((o) => o.label), ["Move to codex", "Wait for agy:gemini"]);
 });
 
+test("the run card opens no card while every other provider is paused (#1834)", async (t) => {
+  const { dir, engine, advance } = await mixedSuspended(t);
+  attachStore(t, engine).addRuntime({ kind: "pause", provider: "claude", reason: "away", by: "alice" });
+  await tick(engine);
+  advance(121 * 60_000);
+  await tick(engine);
+  await tick(engine);
+  assert.deepEqual(handoffCards(dir), []);
+});
+
+test("the run card offers only the alternative that is not paused (#1834)", async (t) => {
+  const { dir, engine, advance } = await mixedSuspended(t);
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, providers: ["agy:gemini", "claude", "codex"] } };
+  attachStore(t, engine).addRuntime({ kind: "pause", provider: "claude", reason: "away", by: "alice" });
+  await tick(engine);
+  advance(121 * 60_000);
+  await tick(engine);
+  await tick(engine);
+  const [card] = handoffCards(dir);
+  assert.deepEqual(card.options.map((o) => o.label), ["Move to codex", "Wait for agy:gemini"]);
+});
+
 test("no issue card opens while no other provider has quota (#1518)", async (t) => {
   const { dir, engine, advance } = await pausedPin(t);
   engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, providers: ["agy:gemini"] } };
