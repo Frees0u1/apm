@@ -742,7 +742,7 @@ async function tickOnce(engine) {
   result.supervisor = await step("supervisor", () => briefSupervisor(engine, { snap, enqueueJob: (job) => enqueueJobs(engineState(engine), [job], engine.now()) }), null);
   const state = engineState(engine);
   if (!engine.dryRun && state.dir) {
-    await step("activity", () => updateActivity(state.dir, { maxVersion: engine.maxStateVersion }), null);
+    await step("activity", () => updateActivity(state.dir, { maxVersion: engine.maxStateVersion, now: engine.now() }), null);
   }
   // 6. Health.
   await yieldLoop();
