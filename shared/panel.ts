@@ -483,6 +483,10 @@ export const forYouSchema = z.object({
   inFlight: z.array(inFlightRowSchema),
 });
 export type ForYou = z.infer<typeof forYouSchema>;
+// One push of `apm.for-you`: the repository's For you model (server/for-you.ts). `error` names the first source that
+// failed (the PR list, the inbox or the runs part); the model then holds what the other sources gave.
+export const forYouFeedSchema = z.object({ repo: z.string(), forYou: forYouSchema, error: z.string().nullable() });
+export type ForYouFeed = z.infer<typeof forYouFeedSchema>;
 export const liveRunsSchema = panelSchema.pick({ at: true, runs: true, runsTotal: true, runsMore: true, runsCursor: true, queued: true });
 export const liveRuntimeSchema = panelSchema.pick({ at: true, runtime: true, runtimeError: true });
 // What the sidebar totals for one repository. `paused`: an unexpired all-provider pause. `supervisorDecisions`: the open

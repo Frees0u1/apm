@@ -84,6 +84,8 @@ function fakes(over: Partial<ApmDeps> = {}) {
     clearTimer: () => {},
     // No state directory: the line reader answers through the CLI (the fallback).
     line: createLineReader({ stateDir: () => null, read: () => null, identity: () => null, snapshot: () => null, log: () => {}, cli: async (repo, args) => JSON.parse(await deps.cli((await deps.checkoutOf(repo))!, args)) }),
+    prs: async () => [],
+    records: () => ({ bindings: new Map(), reviews: new Map() }),
     ...over,
   };
   return { deps, calls, outputs, timers, nudges: () => nudged };
