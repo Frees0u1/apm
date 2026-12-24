@@ -15,7 +15,7 @@ The Agent Skills format uses one folder per skill containing a `SKILL.md` file w
 - `metadata`: string-to-string map.
 - `allowed-tools`: experimental.
 
-Keep `SKILL.md` under 500 lines and move detail into linked files that load on demand. Claude Code and Codex both support this format ([Claude Code skills](https://code.claude.com/docs/en/skills), [Codex skills](https://learn.chatgpt.com/docs/build-skills)).
+Keep `SKILL.md` under 500 lines and move detail into linked files that load on demand. Text that only some cases need goes in `references/*.md`, and `SKILL.md` names the file with a relative link and a trigger line. `apm-flow lint` and the `rules.gaps` check of `apm-flow doctor` read those files too, but `TOTAL_LINES_LIMIT` does not count them. Claude Code and Codex both support this format ([Claude Code skills](https://code.claude.com/docs/en/skills), [Codex skills](https://learn.chatgpt.com/docs/build-skills)).
 
 ### Discovery paths
 

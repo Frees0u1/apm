@@ -1,5 +1,8 @@
 // Every command the workflow mandates for a role is allowed, and what no role may do is denied (design 7.5).
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
 import { explain } from "../workflow/lib/explain.mjs";
 import { rolePrompt } from "../workflow/lib/engine/launcher.mjs";
@@ -69,6 +72,18 @@ test("prompt/skill drift: all live prompts and role skills pass, and synthetic m
   });
   assert.equal(missingFromMandated.length > 0, true);
   assert.match(missingFromMandated[0], /missing from MANDATED\.verifier/);
+
+  // A command named only in a references/*.md file of apm-work-issue is read, and so checked, by the drift check.
+  const refRoot = fs.mkdtempSync(path.join(os.tmpdir(), "apm-drift-"));
+  try {
+    fs.mkdirSync(path.join(refRoot, "skills", "apm-work-issue", "references"), { recursive: true });
+    fs.writeFileSync(path.join(refRoot, "skills", "apm-work-issue", "SKILL.md"), "No command here.\n");
+    fs.writeFileSync(path.join(refRoot, "skills", "apm-work-issue", "references", "x.md"), "Run `gh repo archive x`.\n");
+    const fromReference = promptCommandDrift({ root: refRoot, config, rolePrompt, explain, cwd: base.cwd, state: "/s" });
+    assert.ok(fromReference.some((g) => /implementer prompt\/skill requires `gh repo archive x` which is missing from MANDATED\.implementer/.test(g)), fromReference.join("\n"));
+  } finally {
+    fs.rmSync(refRoot, { recursive: true, force: true });
+  }
 
   const deniedByRules = rulesGapsCheck(config, {
     cwd: base.cwd,
