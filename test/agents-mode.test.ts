@@ -69,7 +69,7 @@ test("agents mode: the component split keeps the line hooks in Full flow and the
   const tab = src("AgentsTab.tsx");
   const full = tab.slice(tab.indexOf("function FullFlow"));
   const shell = tab.slice(tab.indexOf("export function AgentsTab"), tab.indexOf("function FullFlow"));
-  for (const hook of ["useRpc(lineAt)", "useRpc(lineEvents)", "useSubscription(lineChanged", "frameScheduler("]) {
+  for (const hook of ["useRpc(lineAt)", "useRpc(lineEvents)", "useBoardSubscription(lineChanged", "frameScheduler("]) {
     assert.ok(full.includes(hook), `FullFlow holds ${hook}`);
     assert.ok(!shell.includes(hook), `the shell does not hold ${hook}`);
   }

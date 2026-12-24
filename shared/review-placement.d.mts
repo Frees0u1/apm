@@ -66,9 +66,43 @@ export type PrPlacementInput = {
   engine?: PrPlacementEngine | null;
 };
 
+export type PrPlacementCode =
+  | "merging"
+  | "syncing"
+  | "next"
+  | "backing-off"
+  | "held"
+  | "approved"
+  | "verifying"
+  | "verification-queued"
+  | "awaiting-verification"
+  | "pending-ci"
+  | "fix-queued"
+  | "ci-fix-queued"
+  | "sync-queued"
+  | "review-queued"
+  | "review-fix-queued"
+  | "reviewing"
+  | "review-gate"
+  | "agent-revising"
+  | "agent-working"
+  | "in-progress"
+  | "conflict"
+  | "ci-failed"
+  | "verify-failed"
+  | "changes-requested"
+  | "designing"
+  | "blocked"
+  | "design-review"
+  | "awaiting-review"
+  | "awaiting-approval"
+  | "stale-approval"
+  | "verifier-question";
+
 export type PrPlacementResult = {
   column: ReviewColumn;
   section: ReviewSectionKey;
+  code: PrPlacementCode;
   reason: string;
   readyForReview: boolean;
   inMergeQueue: boolean;
