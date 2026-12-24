@@ -6,7 +6,7 @@ import { BADGE, bobPhase, ROBOT, ROBOT_INK, robotBadge, robotBox, VISOR } from "
 import { PAUSED_EYE, PAUSED_OPACITY, ROBOT_LOOPS, ROBOT_MOTION, robotLoops, robotMode } from "../client/motion-tokens.ts";
 import { contrast, parse } from "../client/tint.ts";
 import { avatar } from "../client/tokens.ts";
-import { AGENT_COLORS } from "../shared/agents.ts";
+import { PROVIDER_COLOR } from "../shared/agents.ts";
 
 const ratio = (a: string, b: string) => contrast(parse(a)!, parse(b)!);
 
@@ -76,11 +76,18 @@ test("the robot's inks: the eyes read on the visor at 4.5:1, warning eyes at 3:1
   for (const warn of [FACTORY.warn, "#7b5d39", "#c09664"]) {
     assert.ok(ratio(warn, ROBOT_INK.visor) >= 3, `warning ${warn} on visor: ${ratio(warn, ROBOT_INK.visor).toFixed(2)}`);
   }
-  for (const [provider, roles] of Object.entries(AGENT_COLORS)) for (const [role, fill] of Object.entries(roles)) {
-    assert.ok(ratio(ROBOT_INK.visor, fill) >= 3, `visor on ${provider} ${role}: ${ratio(ROBOT_INK.visor, fill).toFixed(2)}`);
+  for (const [provider, fill] of Object.entries(PROVIDER_COLOR)) {
+    assert.ok(ratio(ROBOT_INK.visor, fill) >= 3, `visor on ${provider}: ${ratio(ROBOT_INK.visor, fill).toFixed(2)}`);
   }
   // The inks keep the factory values the Agents tab drew before the robot was shared, so the tab does not change.
   assert.deepEqual([ROBOT_INK.visor, ROBOT_INK.eye, ROBOT_INK.off], ["#0e1114", "#e8f1ff", FACTORY.roller]);
+});
+
+test("the robot's fill is the provider's color alone: the role does not select it", () => {
+  const source = readFileSync(new URL("../client/Robot.tsx", import.meta.url), "utf8");
+  assert.match(source, /const fill = PROVIDER_COLOR\[provider\];/);
+  assert.equal(typeof PROVIDER_COLOR.claude, "string");
+  assert.notEqual(PROVIDER_COLOR.claude, PROVIDER_COLOR.codex);
 });
 
 test("the shared robot draws no color of its own: its inks come from ROBOT_INK and its state colors from the theme", () => {
