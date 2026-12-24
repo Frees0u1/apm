@@ -5,6 +5,7 @@ import { ignore } from "../../../shared/ignore.mjs";
 import { parseTarget } from "../providers.mjs";
 import { BYPASS_MODES, providerFor } from "../providers/index.mjs";
 import { admit, gatherAdmitContext, providerDropped, runtimeGates } from "./admit.mjs";
+import { freshFailure, stateFromAgent } from "./backend.mjs";
 import { heldRun, turnKey } from "./delivery.mjs";
 import { requeueStoppedRuns, stoppedSnapshot } from "./control.mjs";
 import { providerFetchedAt, readUsage, usageProviderStatus } from "./quota.mjs";
@@ -167,23 +168,31 @@ export async function settleQuotaProbes(engine, now = engine.now()) {
     if (!r.quotaProbe || !["running", "waiting"].includes(r.state) || !hasHandle(r.backend)) continue;
     const backend = engine.backends?.[r.backend.kind];
     if (typeof backend?.lastTurn !== "function") continue;
-    let turn = null;
     try {
-      turn = await backend.lastTurn(r.backend);
+      if (!await probePassed(backend, r, now)) continue;
     } catch (e) {
-      ignore("the probe's last turn cannot be read: the probe keeps its claim", e);
+      ignore("the probe's turn or agent cannot be read: the probe keeps its claim", e);
       continue;
     }
-    if (!turn?.text) continue;
-    const dispatched = r.delivery?.dispatchedAt;
-    const stale = turnKey(turn) === r.delivery?.previousTurn || (dispatched && turn.at && Date.parse(turn.at) < Date.parse(dispatched));
-    if (stale || assistantQuotaRejection(r.provider, turn, r, now)) continue;
     clearQuotaRejection(engineState(engine), r.quotaProbe, now);
     updateRun(engineState(engine), r.run, { quotaProbe: null }, now);
     engineState(engine).events.append({ kind: "run.quota_probe_passed", run: r.run, pool: r.quotaProbe }, now);
     out.push({ run: r.run, pool: r.quotaProbe });
   }
   return out;
+}
+
+// Whether a running probe passed: its last turn is a new reply with no banner, and its agent still runs that turn with no
+// new failure. The text alone is not enough: the turn may have ended since reconcile read the agent, with a structured
+// quota failure and no banner text. collect decides an ended turn.
+async function probePassed(backend, r, now) {
+  const turn = await backend.lastTurn(r.backend);
+  if (!turn?.text) return false;
+  const dispatched = r.delivery?.dispatchedAt;
+  const stale = turnKey(turn) === r.delivery?.previousTurn || (dispatched && turn.at && Date.parse(turn.at) < Date.parse(dispatched));
+  if (stale || assistantQuotaRejection(r.provider, turn, r, now)) return false;
+  const agent = await backend.status(r.backend);
+  return ["running", "waiting"].includes(stateFromAgent(agent)) && !freshFailure(agent, r.delivery);
 }
 
 export function recoveryProviderStatus(engine, now = engine.now?.() ?? Date.now()) {

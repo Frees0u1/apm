@@ -112,3 +112,10 @@ export function stateFromAgent(agent) {
   if (agent.status === "idle" || agent.status === "closed" || agent.archived) return "ended";
   return null;
 }
+
+// Whether the agent reports a failure of a turn newer than the run's previous one (a failure the previous turn already
+// reported does not count).
+export function freshFailure(agent, delivery) {
+  const stale = agent?.lastFailure?.turnId && delivery?.previousTurn && agent.lastFailure.turnId === delivery.previousTurn;
+  return !stale && (agent?.status === "error" || Boolean(agent?.lastFailure));
+}

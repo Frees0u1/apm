@@ -698,6 +698,33 @@ test("a quota probe that passed early and later ends its turn on a banner is sus
   assert.equal(rejected(), true);
 });
 
+test("a probe whose turn ended after reconcile read it does not pass on its text: collect decides that turn (#1790)", async (t) => {
+  const { settleQuotaProbes } = await import("../workflow/lib/engine/recovery.mjs");
+  const { dir, mem, engine, advance, probe, sibling, at, rejected } = await probing(t);
+  advance(5_000);
+  // A reply that is no banner, then a structured quota failure with no banner text, in the gap between reconcile and settle.
+  mem.say(probe, "Starting.", at());
+  mem.fail(probe, "quota", { category: "quota" });
+  assert.deepEqual(await settleQuotaProbes(engine), []);
+  assert.equal(runs.readRun(dir, probe).quotaProbe, "agy:gemini");
+  assert.equal(rejected(), true);
+  await tick(engine);
+  assert.equal(runs.readRun(dir, probe).state, "suspended", "collect reads the structured failure");
+  assert.equal(runs.readRun(dir, sibling).state, "suspended", "the sibling never resumed into the wall");
+});
+
+test("a probe whose turn ended idle after its reply is left to collect, which passes it at the turn end (#1790)", async (t) => {
+  const { settleQuotaProbes } = await import("../workflow/lib/engine/recovery.mjs");
+  const { dir, mem, engine, advance, probe, at, rejected } = await probing(t);
+  advance(5_000);
+  mem.finish(probe, "Done with this step.", at());
+  assert.deepEqual(await settleQuotaProbes(engine), [], "an ended turn is not settled from its text");
+  assert.equal(rejected(), true);
+  await tick(engine);
+  assert.equal(runs.readRun(dir, probe).quotaProbe, null, "collect clears the claim at the turn end");
+  assert.equal(rejected(), false);
+});
+
 test("recovery probe gate (#1558): an active probe run and an intent-bearing suspended run each block a second probe, read from the run index", async (t) => {
   const { recoveryProviderStatus } = await import("../workflow/lib/engine/recovery.mjs");
   const { dir, mem, engine } = setup(t, { issues: [] });
