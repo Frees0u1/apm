@@ -58,7 +58,7 @@ export const FLAGS = {
   "supervisor approve": { "--head": true, "--reason": true },
   "supervisor allow": { "--role": true, "--for": true, "--reason": true }, "supervisor answer": { "--reason": true },
   merge: { "--paseo": false, "--json": false },
-  admit: { "--role": true, "--issue": true, "--pr": true, "--phase": true, "--provider": true, "--model": true, "--effort": true, "--force": false, "--continue": false, "--json": false, "--dry-run": false },
+  admit: { "--role": true, "--issue": true, "--pr": true, "--phase": true, "--provider": true, "--model": true, "--effort": true, "--force": false, "--continue": false, "--start": false, "--json": false, "--dry-run": false },
   decide: { "--note": true, "--by": true, "--on": true },
   "decide list": { "--all": false, "--json": false, "--range": false },
   "decide show": { "--json": false },

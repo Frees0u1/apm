@@ -137,7 +137,7 @@ Below the limit, the engine starts new work by CPU headroom. The budget applies 
 - CPU share at 80% of `maxCpuPercent` or less, or unknown: new work starts up to the capacity, as before.
 - CPU share above 80% of the limit: one new start in 5 minutes. A new run shows in the CPU share only minutes after it starts. So every new start of the last 5 minutes uses the budget at once, also a start made while the host had much headroom.
 
-A Ready issue that waits for the budget shows the reason, for example `host: CPU 78% busy (limit 85%), one new start per 5 minutes`. `apm-flow status` lists it with the pauses, and the board shows a `CPU 78%: slow starts` chip. Work in progress, its next turns, verifiers, reviewers, merges and your own `apm-flow start` are not limited.
+A Ready issue that waits for the budget shows the reason, for example `host: CPU 78% busy (limit 85%), one new start per 5 minutes`. `apm-flow status` lists it with the pauses, and the board shows a `CPU 78%: slow starts` chip. `apm-flow admit` shows the same refusal. Work in progress, its next turns, verifiers, reviewers, merges, your own `apm-flow start` and the board's **Start now** are not limited. An agent's `apm-flow start` and a re-plan after your reply are limited.
 
 ## Profiles, overrides and the runtime layer
 

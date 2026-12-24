@@ -307,6 +307,9 @@ test("the budget limits only new work: turns, verifiers, reviewers and a maintai
   assert.equal(refusedBy({ role: "planner", issue: 8, phase: "plan", cause: "start:alice@2026-12-06T10:00:00.000Z" }).host, false, "a maintainer's apm-flow start");
   const planner = refusedBy({ role: "planner", issue: 8, phase: "plan", cause: "plan:missing@-" });
   assert.equal(planner.host, true, "a planner is new work");
+  assert.equal(refusedBy({ role: "planner", issue: 8, phase: "plan", cause: "signal:resume@2026-12-06T10:00:00.000Z" }).host, true, "a re-plan after a maintainer's reply is the engine's work");
+  assert.equal(refusedBy({ role: "planner", issue: 8, phase: "plan", cause: "start:agent:abcd1234@2026-12-06T10:00:00.000Z" }).host, true, "an agent's apm-flow start is limited");
+  assert.equal(refusedBy({ role: "planner", issue: 8, phase: "plan", force: true }).host, false, "--force is not limited");
   const fresh = refusedBy({ role: "implementer", issue: 9, phase: "implement" });
   assert.equal(fresh.host, true, "a new implementer is new work");
   const left = gatherAdmitContext(engine.config, engine.dir, { state: engine.state, job: { role: "planner", issue: 8, phase: "plan" }, now: engine.now() });

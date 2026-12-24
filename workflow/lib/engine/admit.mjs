@@ -241,13 +241,17 @@ function modelFor(job, ctx, provider, { reasons, notes }) {
   return { model, thinking, paseo };
 }
 
+// A person's `apm-flow start` (cause `start…`, not an agent's `start:agent:…`). A maintainer's signal (`signal:…`) is
+// the engine's own work.
+const personStart = (job) => String(job.cause ?? "").startsWith("start") && sourceOf(job) === "maintainer";
+
 // 1. A dispatch-wide pause (or no-new-work drain for new issue starts). 1a. The host start budget (host-load.mjs): no
-// new start left on a host with little CPU headroom. A maintainer's `apm-flow start` is not limited.
+// new start left on a host with little CPU headroom. A person's `apm-flow start` and --force are not limited.
 function dispatchGates(job, ctx, refuse) {
   if (ctx.paused?.all) return refuse(`paused: ${ctx.paused.all}`, Boolean(ctx.paused.clears?.all));
   if (!isNewWork(job)) return;
   if (ctx.paused?.noNew) refuse(`paused (no new work): ${ctx.paused.noNew}`, Boolean(ctx.paused.clears?.noNew));
-  else if (ctx.hostStarts?.left <= 0 && !job.force && sourceOf(job) !== "maintainer") refuse(ctx.hostStarts.reason, true);
+  else if (ctx.hostStarts?.left <= 0 && !job.force && !personStart(job)) refuse(ctx.hostStarts.reason, true);
 }
 
 export function admit(job, ctx) {

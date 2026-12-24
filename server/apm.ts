@@ -690,7 +690,7 @@ export function createApm(deps: ApmDeps) {
       await deps.checkRepo(repo);
       const checkout = await deps.checkoutOf(repo);
       if (!checkout) throw new Error(`No checkout of ${repo} on this host.`);
-      const admitted = (await cliJson(deps, checkout, ["admit", "--role", "implementer", "--issue", String(issue), "--json"])) as { ok?: boolean; reasons?: string[] };
+      const admitted = (await cliJson(deps, checkout, ["admit", "--role", "implementer", "--issue", String(issue), "--start", "--json"])) as { ok?: boolean; reasons?: string[] };
       if (!admitted?.ok) {
         const reasons = Array.isArray(admitted?.reasons) ? admitted.reasons : [];
         if (reasons.length === 1 && /^already running:/i.test(reasons[0])) {
