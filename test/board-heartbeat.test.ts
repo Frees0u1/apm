@@ -1,4 +1,4 @@
-// The heartbeat on every board subscription (docs/board.md "Subscription recovery"): the server helper
+// The heartbeat on every board subscription (docs/board.md "Subscription heartbeat"): the server helper
 // (server/apm.ts `heartbeat`), each of the 8 subscription handlers with fake timers, and every subscription contract
 // in shared/contracts.ts accepting the heartbeat. No real timer, socket or port.
 import assert from "node:assert/strict";

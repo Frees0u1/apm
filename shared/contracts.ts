@@ -183,7 +183,7 @@ export const startWorkResultSchema = z.union([
 ]);
 export type StartWorkResult = z.infer<typeof startWorkResultSchema>;
 // Reads: one subscription per part, each pushed again after a write and every few seconds while the panel is open.
-// Every subscription's event schema accepts the heartbeat too (`withHeartbeat`, docs/board.md "Subscription recovery"):
+// Every subscription's event schema accepts the heartbeat too (`withHeartbeat`, docs/board.md "Subscription heartbeat"):
 // the server sends one every HEARTBEAT_MS and test/board-heartbeat.test.ts refuses a subscription without it.
 export const engineStatus = defineSubscription({ name: "apm.engine.status", input: repoIn, event: withHeartbeat(engineStatusSchema) });
 export const inbox = defineSubscription({ name: "apm.inbox", input: repoIn, event: withHeartbeat(inboxSchema) });

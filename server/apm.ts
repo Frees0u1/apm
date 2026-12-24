@@ -146,7 +146,7 @@ export function sidebarHandler(repos: () => Promise<string[]>, watch: ReturnType
   };
 }
 
-// The liveness signal of an open subscription (docs/board.md "Subscription recovery"): one `heartbeatEvent()` every
+// The liveness signal of an open subscription (docs/board.md "Subscription heartbeat"): one `heartbeatEvent()` every
 // HEARTBEAT_MS, also when the data did not change, until the signal aborts. The client then can tell a quiet feed from a
 // dead one. A heartbeat is no data event: it never touches a feed's dedupe key. Start it only after the feed opened.
 export function heartbeat(push: (event: HeartbeatEvent) => Promise<void> | void, signal: AbortSignal, setTimer: ApmDeps["setTimer"], clearTimer: ApmDeps["clearTimer"]): void {

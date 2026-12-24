@@ -1,6 +1,6 @@
 // The handlers of the two board subscriptions that index.server.ts serves from its own state: `apm.requests` (the
 // Requests list) and `apm.board.changes` (webhook bursts). Each one also sends a heartbeat every HEARTBEAT_MS (docs/board.md
-// "Subscription recovery"). The timers are injected so test/board-heartbeat.test.ts drives the same code with fakes.
+// "Subscription heartbeat"). The timers are injected so test/board-heartbeat.test.ts drives the same code with fakes.
 import type { RequestRow } from "../shared/contracts.ts";
 import type { HeartbeatEvent } from "../shared/heartbeat.ts";
 import { ignore } from "../shared/ignore.mjs";
