@@ -12,17 +12,18 @@ export type AgentProvider = (typeof AGENT_PROVIDERS)[number] | "other";
 // A pool name is cut at the colon (agy:gemini is agy); anything else is "other", which draws the neutral avatar.
 export { providerOf };
 
-// One family per provider (its hue), one shade per role. Every shade is >= 3.1:1 against surface1 in both bundled
-// themes (`#fafafa`, `#1E2120`); white features on it are >= 3.5:1. Identity data like label colors: a deliberate
-// exception to "never hardcode" (design 2.6.2), and never the only cue (shape and badge carry the same).
-export const AGENT_COLORS: Record<AgentProvider, Record<AgentRole, string>> = {
-  claude: { planner: "#C3412E", implementer: "#C0592D", verifier: "#BD6B2C", reviewer: "#B87B2B", setup: "#906856" },
-  codex: { planner: "#167E4D", implementer: "#188766", verifier: "#19907C", reviewer: "#1B9793", setup: "#4A7B6C" },
-  agy: { planner: "#2C6FBB", implementer: "#4A73D4", verifier: "#6578DB", reviewer: "#7B7EE0", setup: "#5E719C" },
-  codebuddy: { planner: "#8A4DD0", implementer: "#9453CC", verifier: "#9E59C6", reviewer: "#A860C0", setup: "#8A6AA6" },
-  opencode: { planner: "#C03F80", implementer: "#C4457F", verifier: "#C84B80", reviewer: "#CC5282", setup: "#94607C" },
-  muse: { planner: "#9C7300", implementer: "#A86E00", verifier: "#B07600", reviewer: "#B57E00", setup: "#8A6D2B" },
-  other: { planner: "#6E6E6E", implementer: "#777777", verifier: "#808080", reviewer: "#888888", setup: "#717171" },
+// One color per provider (its hue), the same for every role: the role is read from the badge icon, the row title,
+// the station row or the label. Each color is >= 3.1:1 against surface1 in both bundled themes (`#fafafa`,
+// `#1E2120`); white features on it are >= 3.5:1. Identity data like label colors: a deliberate exception to
+// "never hardcode" (design 2.6.2), and never the only cue (shape and badge carry the same).
+export const PROVIDER_COLOR: Record<AgentProvider, string> = {
+  claude: "#C0592D",
+  codex: "#188766",
+  agy: "#4A73D4",
+  codebuddy: "#9453CC",
+  opencode: "#C4457F",
+  muse: "#A86E00",
+  other: "#777777",
 };
 export const ROLE_LABEL: Record<AgentRole, string> = { planner: "Planner", implementer: "Implementer", verifier: "Verifier", reviewer: "Reviewer", setup: "Setup" };
 // Lucide names for the role badge.
