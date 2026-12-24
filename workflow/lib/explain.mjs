@@ -1,5 +1,6 @@
 // `apm-flow permissions explain` and `permissions replay` (design 7.5): what the broker would do with a request, and
 // what it would do today with the requests it saw before. Both call broker.decide, so they cannot disagree with it.
+import fs from "node:fs";
 import { decide, normalize, pathWords, patternFor, readableMatch, unitsOf } from "./broker.mjs";
 import { parseCommand, simples } from "./parse-cmd.mjs";
 import { rolePolicy } from "./policy.mjs";
@@ -47,7 +48,7 @@ export function formatExplain(e) {
 // The requests of the event log, one per request id (the first decision), rebuilt from their subject. An event whose
 // subject is not a command or a Read/Edit of a path cannot be rebuilt and is counted as skipped.
 export function replayRequests(dir, { since = null } = {}) {
-  const roles = new Map(listRuns(dir).map((r) => [r.run, { role: r.role, provider: r.provider }]));
+  const roles = new Map(listRuns(dir).map((r) => [r.run, { role: r.role, provider: r.provider, cwd: r.cwd ?? null }]));
   const seen = new Set();
   const out = [];
   let skipped = 0;
@@ -55,7 +56,7 @@ export function replayRequests(dir, { since = null } = {}) {
     const key = `${ev.run ?? "supervisor"}:${ev.request}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    const who = ev.run ? roles.get(ev.run) : { role: ev.role ?? "supervisor", provider: ev.provider ?? null };
+    const who = ev.run ? roles.get(ev.run) : { role: ev.role ?? "supervisor", provider: ev.provider ?? null, cwd: null };
     if (!who || !ev.subject) { skipped++; continue; }
     const m = /^(Read|Edit|Write) (.+)$/.exec(ev.subject);
     const request = m ? { id: key, name: "execute", kind: "tool", input: {}, detail: { type: m[1] === "Read" ? "read" : "edit", filePath: m[2] } } : (/^[^:]+: /.test(ev.subject) && ev.rule === "unknown") || /^needs:(?!command)/.test(String(ev.rule)) ? null : { id: key, name: "Bash", kind: "tool", input: { command: ev.subject } };
@@ -66,13 +67,19 @@ export function replayRequests(dir, { since = null } = {}) {
 }
 
 // Each request again under today's config and grants. Groups the ones that waited for the maintainer (`pending`) by what
-// settles them now.
-export function replay({ config, grants = [], dir, since = null, cwd }) {
+// settles them now. Each request is judged in the worktree its run recorded; one with no recorded worktree, or whose
+// directory is gone, is not judged and is counted under `unjudged` by reason. The supervisor has no worktree.
+export function replay({ config, grants = [], dir, since = null }) {
   const { requests, skipped } = replayRequests(dir, { since });
   const was = requests.filter((r) => r.ev.decision === "pending");
-  const groups = { allowed: new Map(), denied: new Map(), granted: new Map(), asks: [] };
+  const groups = { allowed: new Map(), denied: new Map(), granted: new Map(), asks: [], unjudged: new Map() };
   const bump = (m, k) => m.set(k, (m.get(k) || 0) + 1);
   for (const r of was) {
+    const cwd = r.cwd;
+    if (r.role !== "supervisor") {
+      if (!cwd) { bump(groups.unjudged, "no worktree recorded"); continue; }
+      if (!isDir(cwd)) { bump(groups.unjudged, "worktree gone"); continue; }
+    }
     const d = decide({ run: { role: r.role, provider: r.provider }, policy: rolePolicy(config, r.role), grants, request: r.request, ctx: brokerContext(config, { role: r.role, provider: r.provider, cwd, state: dir, request: r.request }) });
     if (d.decision === "approve") bump(d.grant ? groups.granted : groups.allowed, d.grant ? d.rule : d.rule);
     else if (d.decision === "deny") bump(groups.denied, d.rule);
@@ -80,6 +87,8 @@ export function replay({ config, grants = [], dir, since = null, cwd }) {
   }
   return { total: requests.length, pending: was.length, skipped, range: stateOf(dir).range(), ...groups };
 }
+
+const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
 
 const groupLine = (m) => [...m.entries()].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} (${n})`).join(", ");
 export function formatReplay(r, { profile = "default", since = null } = {}) {
@@ -90,6 +99,7 @@ export function formatReplay(r, { profile = "default", since = null } = {}) {
   if (r.granted.size) lines.push(`Now allowed by grants (${sum(r.granted)}): ${[...r.granted.keys()].join(", ")}`);
   lines.push(r.asks.length ? `Would still ask (${r.asks.length}):` : "Would still ask: none");
   r.asks.forEach((a, i) => lines.push(`  #${i + 1}  ${a.role}  ${a.subject}${a.waitMs ? `  (waited ${Math.round(a.waitMs / 1000)}s)` : ""}`));
+  if (r.unjudged.size) lines.push(`Not judged, worktree unknown or gone (${sum(r.unjudged)}): ${groupLine(r.unjudged)}`);
   if (r.range) lines.push("", formatRange(r.range));
   if (r.skipped) lines.push("", `${r.skipped} event${r.skipped === 1 ? "" : "s"} could not be rebuilt and were skipped.`);
   return lines.join("\n");
