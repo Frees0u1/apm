@@ -1655,9 +1655,9 @@ The task brief is one sheet that shows the whole life of one item. A press on a 
 
 1. **North star.** The brief reads as one vertical timeline. The maintainer sees what each agent did, in order, in one look.
 2. **Lane.** Each role has one mark. The mark uses the provider color for that role and the role icon. These are the same badges as the robots on the Agents tab (2.6).
-3. **Node.** Each entry has its local time on the left. The time since the previous entry sits under it. On a phone the layout is the same single column.
+3. **Node.** Each entry has its local time on the left, on one line. The layout is the same single column on a phone. The title is in words, for example `Implementer opened PR 1816`, `Reviewer: 1 finding` or `Verifier passed PR 1816`. A status that the sheet does not know shows the role and the status. A run that fixes something says what it fixes (`Implementer fixed the conflict`, `… the refused merge`, `… the review findings`, `… the verify fail`). A reviewer or verifier run that read an older head shows `Older head <sha>` in its detail line. Its accessible label says it read an older head. Every node has a badge with an icon, and no row shows an empty circle. An engine row (a hand-over, a merge step, a rework entry) has the engine badge: a cog in the neutral engine color (`FACTORY.steel`). Its title gives the reason (`PR 241 conflicts with the default branch: sent back ×2`). A merged PR has the merge purple (`FACTORY.merge`). A person, the supervisor, a hold, a close and a skipped review each have their own icon in a gray from `AGENT_COLORS.other`. An event of an unknown kind has an info icon.
 4. **Fail and loop.** A failed verdict or a review with findings shows a red cross. A hand-back to implement shows a round header (`Round 2`).
-5. **Wait.** A wait for quota, for a permission or for the maintainer is a dashed segment with its length. A wait is never a node.
+5. **Wait.** A wait is a dashed segment on one short line. It is never a node. A slot wait comes before the run it delayed: `Waited 31m for an implementer slot: #1678, #1697, #1730 +3`. It names the first three busy items and then `+N`. The accessible label lists all of them. A gap of 5 minutes or more that no wait explains shows `Waited 18m`. A gap that a maintainer wait covers shows no second segment. A maintainer wait reads `Waited for your approval · 1h` or `Waited for your answer · 34m`. A permission wait reads `Permission · 22m · you allowed once`. A person who answered as the maintainer reads `you`. Any other login shows as itself. The full command is only in the accessible label. A quota wait reads `Quota · 30m · claude`.
 6. **Focus.** The run that the maintainer pressed has a ring and a bold title. Only that run has actions (Retry, Hand off, Open conversation, Cancel).
 
 States: loading shows a skeleton. A read error shows an inline error. `truncated` shows "Earlier history is cut off". An empty history shows "No history yet". A run with no issue (setup) has no item. For that run the sheet shows the events of the single run. A recorded zero-reviewer plan adds one entry: `Review skipped` with the plan's full reason. It adds no run time.
@@ -1668,7 +1668,9 @@ A run that waits for quota shows one line: `Waiting for <pool> quota · resets <
 
 Cancel asks once. The first press shows **Yes, cancel** and a quiet **Keep**. **Yes, cancel** cancels the run and archives its agent. **Keep** goes back to **Cancel run** and does not close the sheet.
 
-Reference screenshots: [wide](design/brief-wide.png) and [phone](design/brief-phone.png).
+A payload from an older engine has none of the fold fields (`slotWait`, `cause`, `stale`, `actor`, `reason`, `count`). The sheet draws it with the words and icons above, and without the rows that need those fields.
+
+The screenshot harness draws the sheet on a light or a dark host theme (`?theme=light|dark`). Its brief has the shape of issue 1805. Reference screenshots: [wide](design/brief-wide.png) and [phone](design/brief-phone.png).
 
 ### 10.12 Activity projection (issue #1167)
 

@@ -1,6 +1,7 @@
 // The task brief's view model (docs/design.md 10.11): one item's timeline from `apm.line.brief` as rows the component
 // draws, with the pressed run selected. Pure, so a test reads it without a screen.
-import { AGENT_COLORS, isAgentRole, providerOf, ROLE_ICON, type AgentRole, type CardAgent } from "../shared/agents.ts";
+import { AGENT_COLORS, isAgentRole, providerOf, ROLE_ICON, ROLE_LABEL, type AgentRole, type CardAgent } from "../shared/agents.ts";
+import { FACTORY } from "./agents-line.ts";
 import type { LineBrief, ShipItem } from "../shared/agents-line.ts";
 import { canCancel, canHandOff, canRetry, clock, type RunRow } from "../shared/panel.ts";
 import { shortSha } from "../shared/helpers.mjs";
@@ -8,20 +9,40 @@ import { shortSha } from "../shared/helpers.mjs";
 type Entry = LineBrief["entries"][number];
 
 // The role's badge: the provider's shade for the role, and the role's icon. An unknown role or provider is neutral.
-export type Badge = { color: string; icon: string | null; role: string };
+export type Badge = { color: string; icon: string; role: string };
 export function badgeOf(role: string, provider: string | null): Badge {
   const known = isAgentRole(role);
-  return { color: AGENT_COLORS[providerOf(provider)][known ? (role as AgentRole) : "implementer"], icon: known ? ROLE_ICON[role as AgentRole] : null, role };
+  return { color: AGENT_COLORS[providerOf(provider)][known ? (role as AgentRole) : "implementer"], icon: known ? ROLE_ICON[role as AgentRole] : "Info", role };
 }
 
-// A wait inside a node: quota or permission, drawn as a dashed segment with its length.
-export type BriefWait = { kind: "quota" | "permission"; text: string };
+// A wait inside a node: quota or permission, drawn as one short dashed line. `label` is the full text for the accessible label.
+export type BriefWait = { kind: "quota" | "permission"; text: string; label: string };
+
+// The engine's badge: a neutral engine color and a cog. Every row the engine made (a hand-over, a merge step, a hand-back) wears it.
+const ENGINE_BADGE: Badge = { color: FACTORY.steel, icon: "Cog", role: "engine" };
+const OTHER = AGENT_COLORS.other;
+// The badge of an event that is no run and not the engine's: a person or the supervisor, a hold, a close, a skipped review.
+// A kind with no row here gets the plain info badge, so no row draws an empty circle.
+const KIND_BADGE: Record<string, Badge> = {
+  approval: { color: OTHER.verifier, icon: "Check", role: "approval" },
+  "supervisor.approve": { color: OTHER.verifier, icon: "Eye", role: "supervisor" },
+  "supervisor.escalate": { color: OTHER.verifier, icon: "Eye", role: "supervisor" },
+  "supervisor.allow": { color: OTHER.verifier, icon: "Eye", role: "supervisor" },
+  "supervisor.confine": { color: OTHER.verifier, icon: "Eye", role: "supervisor" },
+  hold: { color: OTHER.reviewer, icon: "Hand", role: "hold" },
+  "hold.cleared": { color: OTHER.reviewer, icon: "Play", role: "hold" },
+  closed: { color: OTHER.planner, icon: "CircleX", role: "closed" },
+  "review.skip": { color: OTHER.implementer, icon: "FastForward", role: "review" },
+  fail: { color: OTHER.planner, icon: "CircleX", role: "fail" },
+  merged: { color: FACTORY.merge, icon: "GitMerge", role: "merge" },
+};
+const FALLBACK_BADGE: Badge = { color: OTHER.setup, icon: "Info", role: "event" };
 
 export type BriefRow =
   | { kind: "round"; round: number }
-  | { kind: "gap"; text: string }
+  | { kind: "gap"; text: string; label?: string }
   | {
-    kind: "node"; key: string; at: string; time: string; since: string | null; badge: Badge | null; title: string; detail: string | null;
+    kind: "node"; key: string; at: string; time: string; badge: Badge; title: string; detail: string | null; label: string;
     fail: boolean; run: string | null; selected: boolean; waits: BriefWait[];
   };
 
@@ -43,42 +64,126 @@ export function selectedRun(brief: LineBrief, pressed: string | null): string | 
   return brief.entries.filter(isRun).at(-1)?.run ?? null;
 }
 
-// A run's detail line: its provider and model, the PR and the head it worked on.
-const runDetail = (e: Extract<Entry, { kind: "run" }>) =>
-  [[e.provider, e.model].filter(Boolean).join(" · "), e.pr ? `PR ${e.pr}` : "", shortSha(e.head), e.note ?? ""].filter(Boolean).join(" · ") || null;
+type RunEntry = Extract<Entry, { kind: "run" }>;
 
-export function briefView(brief: LineBrief, pressed: string | null, now: number): { rows: BriefRow[]; selected: string | null } {
+const FIX_REASON: Record<string, string> = { conflict: "the conflict", "merge-refused": "the refused merge" };
+const SLOT_ITEMS = 3; // a slot wait names this many busy items, then `+N`
+const GAP_MIN_MS = 5 * 60_000; // a gap no wait explains shows from this length
+
+const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+// A run's title in words. `reason` is the reason of the newest rework entry before the run (what a `rework` fix run fixes).
+const FIX_CAUSE: Record<string, string> = { "review-fix": "the review findings", "verify-fix": "the verify fail" };
+// What a run says by its role and status; `who` is the role's name. A pair with no entry falls back to the role and the status.
+const STATUS_TITLE: Record<string, (e: RunEntry, who: string) => string> = {
+  "planner:planned": (_e, who) => `${who} planned the work`,
+  "implementer:awaiting-approval": (e, who) => (e.pr ? `${who} opened PR ${e.pr}` : `${who} handed over`),
+  "implementer:design-review": (_e, who) => `${who} opened a design draft`,
+  "implementer:split": (_e, who) => `${who} split the issue`,
+  "reviewer:reviewed": (e, who) => (e.findings ? `${who}: ${plural(e.findings, "finding")}` : `${who}: no findings`),
+  "verifier:pass": (e, who) => `${who} passed ${e.pr ? `PR ${e.pr}` : "the PR"}`,
+  "verifier:fail": (e, who) => `${who} failed ${e.pr ? `PR ${e.pr}` : "the PR"}`,
+};
+const ANY_STATUS_TITLE: Record<string, string> = { "needs-user": "asks you", failed: "failed" };
+
+function briefTitle(e: RunEntry, reason: string | null): string {
+  const who = isAgentRole(e.role) ? ROLE_LABEL[e.role as AgentRole] : capital(e.role);
+  if (e.cause === "rework") return `${who} fixed ${(reason && FIX_REASON[reason]) || "the merge problem"}`;
+  if (e.cause) return `${who} fixed ${FIX_CAUSE[e.cause]}`;
+  if (e.status && ANY_STATUS_TITLE[e.status]) return `${who} ${ANY_STATUS_TITLE[e.status]}`;
+  const named = STATUS_TITLE[`${e.role}:${e.status}`];
+  if (named) return named(e, who);
+  if (e.status) return `${who} ${e.status}`;
+  return e.ended ? `${who} ended` : `${who} is working`;
+}
+
+// A run's detail line: its provider and model, the PR and the head it worked on (an older head says so), the note.
+const runDetail = (e: RunEntry) =>
+  [[e.provider, e.model].filter(Boolean).join(" · "), e.pr ? `PR ${e.pr}` : "", e.stale ? `Older head${e.head ? ` ${shortSha(e.head)}` : ""}` : shortSha(e.head), e.note ?? ""].filter(Boolean).join(" · ") || null;
+
+// The line of a slot wait: how long, for which role, and the items that held the slots (the first few, then `+N`).
+function slotWaitText(e: RunEntry, full: boolean): string {
+  const { ms, busy } = e.slotWait!;
+  const shown = full ? busy : busy.slice(0, SLOT_ITEMS);
+  const items = shown.map((n) => `#${n}`).join(", ") + (busy.length > shown.length ? ` +${busy.length - shown.length}` : "");
+  const slot = isAgentRole(e.role) ? `${/^[aeiou]/.test(e.role) ? "an" : "a"} ${e.role} slot` : "a slot";
+  return `Waited ${span(ms)} for ${slot}${busy.length ? `: ${items}` : ""}`;
+}
+
+// Who answered, in the maintainer's words: the maintainer reads `you`.
+const whoText = (by: string | null, me: string | null) => (by === "maintainer" || (by && by === me) ? "you" : by);
+const ANSWER_VERB: Record<string, string> = { once: "allowed once", always: "always allowed", deny: "denied" };
+const permissionText = (w: RunEntry["permissionWaits"][number], me: string | null): string => {
+  const who = whoText(w.by, me);
+  const verb = w.answer ? ANSWER_VERB[w.answer] ?? w.answer : null;
+  return ["Permission", w.waitMs != null ? span(w.waitMs) : "now", who && verb ? `${who} ${verb}` : null].filter(Boolean).join(" · ");
+};
+
+// The segment before a run: its slot wait, else a gap of at least 5 min that no maintainer wait explains.
+function runGap(e: RunEntry, explained: boolean, prevEnd: number | null): BriefRow | null {
+  if (e.slotWait) return { kind: "gap", text: slotWaitText(e, false), label: slotWaitText(e, true) };
+  const ms = prevEnd === null ? 0 : Date.parse(e.at) - prevEnd;
+  return !explained && ms >= GAP_MIN_MS ? { kind: "gap", text: `Waited ${span(ms)}` } : null;
+}
+
+const quotaWait = (w: RunEntry["quotaWaits"][number]): BriefWait => {
+  const text = `Quota${w.ms != null ? ` · ${span(w.ms)}` : " · now"}${w.pool ? ` · ${w.pool}` : ""}`;
+  return { kind: "quota", text, label: text };
+};
+
+function runNode(e: RunEntry, i: number, c: { now: number; me: string | null; selected: string | null; reason: string | null }): BriefRow {
+  const waits: BriefWait[] = [
+    ...e.quotaWaits.map(quotaWait),
+    ...e.permissionWaits.map((w): BriefWait => ({ kind: "permission", text: permissionText(w, c.me), label: `${permissionText(w, c.me)}${w.subject ? `: ${w.subject}` : ""}` })),
+  ];
+  const title = briefTitle(e, c.reason);
+  const time = clock(e.at, c.now);
+  return {
+    kind: "node", key: `${i}:${e.run}`, at: e.at, time, badge: badgeOf(e.role, e.provider), title, detail: runDetail(e),
+    label: [time, title, e.stale ? "read an older head" : null, ...waits.map((w) => w.label)].filter(Boolean).join(", "),
+    fail: e.status === "fail" || (e.role === "reviewer" && (e.findings ?? 0) > 0), run: e.run, selected: e.run === c.selected, waits,
+  };
+}
+
+// An item event: the engine's steps wear the engine badge (a merged PR the merge purple), the rest their kind's badge.
+function eventNode(e: Exclude<Entry, RunEntry>, i: number, now: number): BriefRow {
+  const time = clock(e.at, now);
+  const title = capital(e.text);
+  const badge = e.actor === "engine" && e.kind !== "merged" ? ENGINE_BADGE : KIND_BADGE[e.kind] ?? FALLBACK_BADGE;
+  return { kind: "node", key: `${i}:${e.kind}`, at: e.at, time, badge, title, detail: null, label: `${time}, ${title}`, fail: e.kind === "fail", run: null, selected: false, waits: [] };
+}
+
+// `me`: the maintainer's login, so an answer by them reads `you`.
+export function briefView(brief: LineBrief, pressed: string | null, now: number, me: string | null = null): { rows: BriefRow[]; selected: string | null } {
   const selected = selectedRun(brief, pressed);
   const rows: BriefRow[] = [];
   // A maintainer wait ends when the next entry starts: its gap sits before the first entry at or after its end.
   const spans = brief.durations.maintainerWait.spans.map((s) => ({ ...s, done: false }));
   let round: number | null = null;
-  let prev: string | null = null;
+  let prevEnd: number | null = null;
+  let reason: string | null = null; // the reason of the newest rework entry so far
   for (const [i, e] of brief.entries.entries()) {
+    let explained = false;
     for (const s of spans) {
       if (!s.done && s.to !== null && Date.parse(s.to) <= Date.parse(e.at)) {
         s.done = true;
+        explained = true;
         rows.push({ kind: "gap", text: `${s.why === "pass" ? "Waited for your approval" : "Waited for your answer"}${s.ms != null ? ` · ${span(s.ms)}` : ""}` });
       }
     }
     if (round !== null && e.round !== round) rows.push({ kind: "round", round: e.round });
     round = e.round;
-    const run = isRun(e);
-    const fail = run ? e.status === "fail" || (e.role === "reviewer" && (e.findings ?? 0) > 0) : e.kind === "fail";
-    const waits: BriefWait[] = run
-      ? [
-        ...e.quotaWaits.map((w): BriefWait => ({ kind: "quota", text: `Quota wait${w.pool ? ` ${w.pool}` : ""}${w.ms != null ? ` · ${span(w.ms)}` : " · now"}` })),
-        ...e.permissionWaits.map((w): BriefWait => ({ kind: "permission", text: `Permission wait${w.subject ? ` ${w.subject}` : ""}${w.waitMs != null ? ` · ${span(w.waitMs)}` : " · now"}` })),
-      ]
-      : [];
-    const findings = run && e.findings ? ` · ${e.findings} finding${e.findings === 1 ? "" : "s"}` : "";
-    rows.push({
-      kind: "node", key: `${i}:${run ? e.run : e.kind}`, at: e.at, time: clock(e.at, now), since: e.sinceMs != null && prev ? span(e.sinceMs) : null,
-      badge: run ? badgeOf(e.role, e.provider) : e.role ? badgeOf(e.role, null) : null,
-      title: run ? `${e.role} ${e.status ?? (e.ended ? "ended" : "running")}${findings}` : e.text, detail: run ? runDetail(e) : null, fail, run: run ? e.run : null,
-      selected: run && e.run === selected, waits,
-    });
-    prev = e.at;
+    if (isRun(e)) {
+      const wait = runGap(e, explained, prevEnd);
+      if (wait) rows.push(wait);
+      rows.push(runNode(e, i, { now, me, selected, reason }));
+      prevEnd = Date.parse(e.ended ?? e.reported ?? e.at);
+    } else {
+      rows.push(eventNode(e, i, now));
+      if (e.kind === "rework" && e.reason) reason = e.reason;
+      prevEnd = Date.parse(e.at);
+    }
   }
   for (const s of spans) if (!s.done && s.to === null) rows.push({ kind: "gap", text: `Waiting for you · since ${clock(s.from, now)}` });
   return { rows, selected };
