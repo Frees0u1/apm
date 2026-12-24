@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { INTERVENTION_EVENT_KINDS, main, readSnapshot } from "../scripts/eva/snapshot.mjs";
+import { INTERVENTION_EVENT_KINDS, PERMISSION_EVENT_KINDS, main, readSnapshot } from "../scripts/eva/snapshot.mjs";
 
 const SINCE = "2026-12-10T00:00:00Z";
 const UNTIL = "2026-12-12T00:00:00Z";
@@ -59,8 +59,10 @@ test("shape: version, window, cutoff, limits, unknown origin/domain/size", () =>
     runs: { recordVersion: 2 },
     events: { kinds: ["merged", "implementer.event", ...INTERVENTION_EVENT_KINDS] },
     decisions: { recordVersion: 1 },
+    permissionEvents: { kinds: PERMISSION_EVENT_KINDS },
   });
   assert.deepEqual(s.events, []);
+  assert.deepEqual(s.permissionEvents, []);
   assert.deepEqual(s.decisions, []);
   assert.equal(s.runs.length, 1);
   assert.equal(s.merged.length, 1);
@@ -469,4 +471,169 @@ test("archive: maxRecords applies to each archived run, and a bad envelope count
   const bad = tmp();
   write(bad, "runs/archive/2026-12-10.json", JSON.stringify({ v: 1, day: "2026-12-10" }));
   assert.equal(snap(bad).coverage.runs.invalid, 1);
+});
+
+// Permission events as the engine writes them (workflow/lib/engine/permissions.mjs, answer-target.mjs, asktimeout.mjs).
+const perm = (at, extra = {}) => JSON.stringify({ at, kind: "permission", run: "r1", issue: 5, role: "implementer", provider: "claude", request: "p-1", decision: "approve", rule: "manifest:pr-label", tier: 1, subject: "apm-flow pr-label 7 Working", ...extra });
+const PERMISSION_FIELDS = ["again", "answer", "at", "decision", "grant", "issue", "kind", "provider", "request", "resolutionClass", "role", "ruleClass", "ruleKey", "run", "shape", "tier", "waitMs"];
+
+test("permissionEvents: allowlisted fields for every permission kind, routine approve and deny included", () => {
+  const dir = tmp();
+  putEvents(
+    dir,
+    "2026-12-10",
+    perm("2026-12-10T01:00:00Z"),
+    perm("2026-12-10T02:00:00Z", { request: "p-2", decision: "deny", rule: "rule:read-outside", tier: 0, subject: "Read" }),
+    perm("2026-12-10T03:00:00Z", { request: "p-3", decision: "pending", rule: "needs:command/foo", tier: 3, subject: "foo --bar" }),
+    perm("2026-12-10T04:00:00Z", { request: "p-3", decision: "approve", rule: "policy:implementer/test", tier: 2, again: true, waitMs: 60000, resolution: "broker" }),
+    JSON.stringify({ at: "2026-12-10T05:00:00Z", kind: "permission.answer", run: "r1", issue: 5, request: "p-4", answer: "always", by: "someone", subject: "npm view x", waitMs: 1200, resolution: "maintainer:always", grant: "g-1" }),
+    JSON.stringify({ at: "2026-12-10T06:00:00Z", kind: "permission.resolved", run: "r1", request: "p-5", subject: "ls", waitMs: 50, resolution: "paseo" }),
+    JSON.stringify({ at: "2026-12-10T07:00:00Z", kind: "permission.timeout", run: "r1", request: "p-6", subject: "ls", waitMs: 3600000, resolution: "waiting" }),
+    perm("2026-12-10T08:00:00Z", { request: "p-7", rule: "grant:g-1", tier: 1 }),
+  );
+  const s = snap(dir);
+  const pe = s.permissionEvents;
+  assert.equal(pe.length, 8);
+  for (const e of pe) assert.deepEqual(Object.keys(e).sort(), PERMISSION_FIELDS);
+  assert.deepEqual(pe[0], { at: "2026-12-10T01:00:00.000Z", kind: "permission", run: "r1", role: "implementer", provider: "claude", issue: 5, request: "p-1", decision: "approve", answer: null, ruleKey: "manifest:pr-label", ruleClass: "manifest", tier: 1, again: false, waitMs: null, resolutionClass: null, grant: false, shape: null });
+  assert.deepEqual([pe[1].decision, pe[1].ruleKey, pe[1].ruleClass, pe[1].tier, pe[1].shape], ["deny", "rule:read-outside", "rule", 0, "Read"]);
+  assert.deepEqual([pe[2].decision, pe[2].ruleClass, pe[2].shape], ["pending", "needs", null]);
+  assert.deepEqual([pe[3].again, pe[3].waitMs, pe[3].resolutionClass, pe[3].ruleKey], [true, 60000, "broker", "policy:implementer/test"]);
+  assert.deepEqual([pe[4].kind, pe[4].answer, pe[4].grant, pe[4].resolutionClass, pe[4].waitMs], ["permission.answer", "always", true, "maintainer", 1200]);
+  assert.deepEqual([pe[5].kind, pe[5].resolutionClass], ["permission.resolved", "paseo"]);
+  assert.deepEqual([pe[6].kind, pe[6].resolutionClass, pe[6].waitMs], ["permission.timeout", "waiting", 3600000]);
+  // A grant rule is "other" (counted as nulled) but keeps the grant flag; no grant id leaves the snapshot.
+  assert.deepEqual([pe[7].ruleKey, pe[7].ruleClass, pe[7].grant], ["other", "other", true]);
+  assert.ok(!JSON.stringify(s).includes("g-1"));
+  assert.deepEqual(s.coverage.permissionEvents, { files: 0, records: 8, bytes: 0, missing: 0, invalid: 0, truncated: 0, afterCutoff: 0, nulled: 1 });
+  // The routine approve and deny stay out of `events`; the pending ask, the broker resolution and the rest stay in.
+  assert.deepEqual(s.events.map((e) => e.id), ["p-3", "p-3", "p-4", "p-5", "p-6"]);
+  assert.equal(s.coverage.events.records, 5);
+});
+
+test("permissionEvents privacy: no subject, path, command text or free-text rule leaves the snapshot", () => {
+  const dir = tmp();
+  const seeds = {
+    command: "SEED-CMD-curl-https-example-666",
+    abs: "/Users/someone/private/secret.txt",
+    home: "~/private/keys.pem",
+    token: "ghp_SEEDTOKEN0123456789abcdefABCDEF",
+    brokerError: "SEED-BROKER-ERROR-777",
+    dotdot: "a/../../etc/passwd",
+  };
+  putEvents(
+    dir,
+    "2026-12-10",
+    perm("2026-12-10T01:00:00Z", { subject: `${seeds.command} ${seeds.abs}` }),
+    perm("2026-12-10T01:30:00Z", { request: "p-2", decision: "pending", rule: `broker-error: ${seeds.brokerError} at ${seeds.abs}`, tier: 3, subject: seeds.abs }),
+    JSON.stringify({ at: "2026-12-10T02:00:00Z", kind: "permission.answer", run: "r1", request: "p-2", answer: "once", by: "x", subject: `cat ${seeds.home}`, resolution: "maintainer:once" }),
+    JSON.stringify({ at: "2026-12-10T03:00:00Z", kind: "permission.resolved", run: "r1", request: "p-3", subject: seeds.token, resolution: "paseo" }),
+    JSON.stringify({ at: "2026-12-10T04:00:00Z", kind: "permission.timeout", run: "r1", request: "p-4", subject: seeds.command, resolution: "waiting" }),
+    // Deny events whose shape is unsafe: an absolute path, a ~ path, a .. path, a URL, an over-long value, an object and a token.
+    perm("2026-12-10T05:00:00Z", { request: "p-5", decision: "deny", rule: `broker-error: ${seeds.brokerError}`, subject: seeds.abs }),
+    perm("2026-12-10T05:01:00Z", { request: "p-6", decision: "deny", rule: "rule:read-outside", subject: `cat ${seeds.home}` }),
+    perm("2026-12-10T05:02:00Z", { request: "p-7", decision: "deny", rule: "rule:read-outside", subject: seeds.dotdot }),
+    perm("2026-12-10T05:03:00Z", { request: "p-8", decision: "deny", rule: "rule:read-outside", subject: "curl https://example.com" }),
+    perm("2026-12-10T05:04:00Z", { request: "p-9", decision: "deny", rule: "rule:read-outside", subject: `git ${"x".repeat(200)}` }),
+    perm("2026-12-10T05:05:00Z", { request: "p-10", decision: "deny", rule: `rule:cat ${seeds.abs}`, subject: "git push --force" }),
+    perm("2026-12-10T05:06:00Z", { request: "p-11", decision: "deny", rule: "rule:read-outside", subject: { command: seeds.command } }),
+    perm("2026-12-10T05:07:00Z", { request: "p-11b", decision: "deny", rule: "rule:read-outside", subject: `echo ${seeds.token}` }),
+    // Safe deny shapes are kept.
+    perm("2026-12-10T06:00:00Z", { request: "p-12", decision: "deny", rule: "policy:planner/no-write", subject: "unrecognized command (write)" }),
+    perm("2026-12-10T06:01:00Z", { request: "p-13", decision: "deny", rule: "manifest:merge", subject: "mcp paseo/archive_agent" }),
+    perm("2026-12-10T06:02:00Z", { request: "p-14", decision: "deny", rule: "invariant:no-merge", subject: "git status && npm test" }),
+  );
+  const s = snap(dir);
+  const text = JSON.stringify(s);
+  for (const [name, val] of Object.entries(seeds)) assert.ok(!text.includes(val), `leaked ${name}`);
+  for (const bit of ["/Users", "someone", "private", "example.com", "passwd", "xxxxxxxxxx", "Working"]) assert.ok(!text.includes(bit), `leaked ${bit}`);
+  const shapes = Object.fromEntries(s.permissionEvents.map((e) => [`${e.kind}:${e.request}`, e.shape]));
+  assert.deepEqual(shapes, {
+    "permission:p-1": null,
+    "permission:p-2": null,
+    "permission.answer:p-2": null,
+    "permission.resolved:p-3": null,
+    "permission.timeout:p-4": null,
+    "permission:p-5": null,
+    "permission:p-6": null,
+    "permission:p-7": null,
+    "permission:p-8": null,
+    "permission:p-9": null,
+    "permission:p-10": "git push --force",
+    "permission:p-11": null,
+    "permission:p-11b": null,
+    "permission:p-12": "unrecognized command (write)",
+    "permission:p-13": "mcp paseo/archive_agent",
+    "permission:p-14": "git status && npm test",
+  });
+  const rules = s.permissionEvents.map((e) => e.ruleKey);
+  assert.deepEqual([rules[1], rules[5], rules[10]], ["other", "other", "other"]);
+  assert.deepEqual(rules.slice(13), ["policy:planner/no-write", "manifest:merge", "invariant:no-merge"]);
+  // Nulled: 3 rules mapped to other and 7 unsafe deny shapes.
+  assert.equal(s.coverage.permissionEvents.nulled, 10);
+});
+
+test("permissionEvents: rule classes, field bounds, invalid lines, window, dedupe and sort", () => {
+  const dir = tmp();
+  putEvents(
+    dir,
+    "2026-12-10",
+    perm("2026-12-10T03:00:00Z", { request: "p-b", rule: "kit:exit-plan-mode" }),
+    perm("2026-12-10T03:00:00Z", { request: "p-a", rule: "invariant:no-force-push" }),
+    perm("2026-12-10T03:00:00Z", { request: "p-a", rule: "invariant:no-force-push" }),
+    perm("2026-12-10T04:00:00Z", { request: "p-c", rule: "autopilot-authorized", tier: 9, waitMs: -1, again: "yes", provider: "/abs/x" }),
+    perm("2026-12-10T04:30:00Z", { request: "p-d", rule: "report-question" }),
+    perm("2026-12-10T05:00:00Z", { request: "p-e", rule: "no-run" }),
+    perm("2026-12-10T05:30:00Z", { request: "p-f", rule: null, tier: null }),
+    perm("2026-12-10T06:00:00Z", { request: "p-g", rule: "needs:mcp/paseo/list_agents" }),
+    JSON.stringify({ kind: "permission.timeout", run: "r1", request: "p-x" }),
+    perm("2026-12-09T23:59:59Z", { request: "p-before" }),
+    perm("2026-12-11T23:00:00Z", { request: "p-late" }),
+  );
+  putEvents(dir, "2026-12-12", perm("2026-12-12T00:00:00Z", { request: "p-after" }));
+  const s = snap(dir);
+  const pe = s.permissionEvents;
+  assert.deepEqual(pe.map((e) => e.request), ["p-a", "p-b", "p-c", "p-d", "p-e", "p-f", "p-g", "p-late"]);
+  assert.deepEqual(pe.map((e) => e.ruleClass), ["invariant", "kit", "other", "other", "other", null, "needs", "manifest"]);
+  assert.deepEqual([pe[2].tier, pe[2].waitMs, pe[2].again, pe[2].provider], [null, null, false, null]);
+  assert.deepEqual([pe[5].ruleKey, pe[5].tier], [null, null]);
+  const cov = s.coverage.permissionEvents;
+  // Nulled: 3 rules (autopilot-authorized, report-question, no-run), tier 9, waitMs -1 and the provider path.
+  assert.equal(cov.nulled, 6);
+  assert.equal(cov.invalid, 1);
+  assert.equal(cov.afterCutoff, 1);
+  assert.equal(cov.records, 12);
+});
+
+test("permissionEvents: a line costs one take, truncation is counted, and a late line counts as afterCutoff", () => {
+  const dir = tmp();
+  putEvents(dir, "2026-12-10", perm("2026-12-10T01:00:00Z"), perm("2026-12-10T02:00:00Z", { decision: "pending", request: "p-2" }), perm("2026-12-10T03:00:00Z", { request: "p-3" }));
+  putEvents(dir, "2026-12-11", perm("2026-12-11T01:00:00Z", { request: "p-4" }));
+  const full = snap(dir);
+  assert.equal(full.coverage.permissionEvents.records, 4);
+  // The pending ask goes to both arrays and still costs one record of the shared budget.
+  assert.equal(full.coverage.events.records, 1);
+  const s = snap(dir, { maxRecords: 2 });
+  assert.deepEqual(s.permissionEvents.map((e) => e.request), ["p-1", "p-2"]);
+  assert.deepEqual(s.events.map((e) => e.id), ["p-2"]);
+  // The third line is cut (counted once), then the next day file is left unread (counted again).
+  assert.equal(s.coverage.permissionEvents.truncated, 2);
+  assert.equal(s.coverage.permissionEvents.records, 2);
+  // A day file inside the lookback holds a line at or after the cutoff.
+  const late = tmp();
+  putEvents(late, "2026-12-11", perm("2026-12-12T00:00:00Z"));
+  assert.equal(snap(late).coverage.permissionEvents.afterCutoff, 1);
+  assert.equal(snap(tmp()).coverage.permissionEvents.missing, 1);
+});
+
+test("permissionEvents: revision changes when only a routine approve event changes", () => {
+  const a = tmp();
+  putEvents(a, "2026-12-10", perm("2026-12-10T01:00:00Z"));
+  const b = tmp();
+  putEvents(b, "2026-12-10", perm("2026-12-10T01:00:00Z", { tier: 2 }));
+  const sa = snap(a);
+  const sb = snap(b);
+  assert.deepEqual(sa.events, sb.events);
+  assert.notEqual(sa.revision, sb.revision);
+  assert.equal(snap(a).revision, sa.revision);
 });

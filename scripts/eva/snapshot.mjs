@@ -1,5 +1,6 @@
 // Eva delivery snapshot: an offline, read-only, bounded read of the engine's run records, decision records,
-// `merged` events, `implementer.event` records and allowlisted intervention events for one fixed UTC window,
+// `merged` events, `implementer.event` records, allowlisted intervention events and privacy-safe broker permission
+// facts for one fixed UTC window,
 // written as one versioned JSON document (workflow/spec/report.md, "Delivery snapshot").
 // It imports no engine code: it never migrates, locks or writes the state directory.
 import crypto from "node:crypto";
@@ -42,6 +43,18 @@ export const INTERVENTION_EVENT_KINDS = [
   "run.retry",
 ];
 const INTERVENTION_EVENT_SET = new Set(INTERVENTION_EVENT_KINDS);
+export const PERMISSION_EVENT_KINDS = ["permission", "permission.answer", "permission.resolved", "permission.timeout"];
+const PERMISSION_EVENT_SET = new Set(PERMISSION_EVENT_KINDS);
+// A broker rule is kept only as `<class>:<id>`: the id is words joined by one space or one slash, so no word starts
+// with `/` or `~` and no `..` or `:/` appears. A configured rule with a glob (`command npm view *`) does not match.
+const RULE = /^(invariant|rule|manifest|policy|needs|kit):((?!.*\.\.)(?!.*:\/)[\w.:@-]+(?:[ /][\w.:@-]+)*)$/;
+const MAX_RULE_LENGTH = 120;
+// A deny shape (workflow/lib/denial-shape.mjs) is kept only when it is plain words (`git push --force`,
+// `unrecognized command (read)`, `git status && npm test`) or one `mcp <server>/<tool>`. A word has at most 24
+// characters, so a token-like word does not match. The pattern is local: the snapshot imports no engine module.
+const SHAPE_WORD = /^(?:[\w.-]{1,24}|&&|\([\w-]{1,24}\))$/;
+const MCP_SHAPE = /^mcp [\w.-]{1,64}\/[\w.-]{1,64}$/;
+const MAX_SHAPE_LENGTH = 120;
 const RESOLUTION_EXACT = new Set(["broker", "paseo", "waiting", "vanished", "archived", "covered"]);
 const DECISION_STATUSES = new Set(["open", "answered", "applied", "dismissed", "superseded"]);
 
@@ -358,6 +371,64 @@ function projectEvent(rec, cov) {
   };
 }
 
+function safeShape(v) {
+  if (typeof v !== "string" || !v || v.length > MAX_SHAPE_LENGTH || v.includes("..")) return false;
+  return MCP_SHAPE.test(v) || v.split(" ").every((w) => SHAPE_WORD.test(w));
+}
+
+// The rule of a permission event as { key, class }: one of the six classes, else "other" (counted as nulled).
+function ruleOf(v, cov) {
+  if (v == null) return { key: null, class: null };
+  const m = typeof v === "string" && v.length <= MAX_RULE_LENGTH ? RULE.exec(v) : null;
+  if (m) return { key: v, class: m[1] };
+  cov.nulled++;
+  return { key: "other", class: "other" };
+}
+
+// A bounded field: kept when `ok(v)`, null when missing, and null plus a nulled count otherwise.
+const checked = (cov, v, ok) => {
+  if (v == null) return null;
+  if (ok(v)) return v;
+  cov.nulled++;
+  return null;
+};
+
+// A broker permission fact. It never reads `subject`: only a `permission` deny keeps its normalized `shape`, and only
+// when the shape matches the safe pattern.
+function projectPermissionEvent(rec, cov) {
+  const at = parseInstant(rec.at);
+  if (at == null || !PERMISSION_EVENT_SET.has(rec.kind)) return null;
+  const rule = ruleOf(rec.rule, cov);
+  const deny = rec.kind === "permission" && rec.decision === "deny";
+  let shape = null;
+  if (deny && rec.subject != null) {
+    if (safeShape(rec.subject)) shape = rec.subject;
+    else cov.nulled++;
+  }
+  return {
+    atMs: at,
+    out: {
+      at: new Date(at).toISOString(),
+      kind: rec.kind,
+      run: field(cov, rec.run, ID),
+      role: field(cov, rec.role, ID),
+      provider: field(cov, rec.provider, MODEL),
+      issue: posInt(rec.issue),
+      request: field(cov, rec.request ?? rec.id, ID),
+      decision: field(cov, rec.decision, ID),
+      answer: field(cov, rec.answer, ID),
+      ruleKey: rule.key,
+      ruleClass: rule.class,
+      tier: checked(cov, rec.tier, (t) => Number.isSafeInteger(t) && t >= 0 && t <= 3),
+      again: rec.again === true,
+      waitMs: checked(cov, rec.waitMs, (w) => Number.isSafeInteger(w) && w >= 0),
+      resolutionClass: classifyResolution(rec.resolution),
+      grant: (typeof rec.grant === "string" && rec.grant !== "") || (typeof rec.rule === "string" && /^grant:[\w.:-]+$/.test(rec.rule)),
+      shape,
+    },
+  };
+}
+
 function projectDecision(rec, win, cov) {
   const id = typeof rec.id === "string" && ID.test(rec.id) ? rec.id : null;
   const at = parseInstant(rec.at);
@@ -452,14 +523,40 @@ function readDecisions(dir, win, b, cov) {
     .map((p) => p.out);
 }
 
-function readEvents(dir, win, b, cov) {
+// Takes one record for a permission line, before the line goes to either array, and adds its projection to `permBy`.
+// False when the record limit is reached.
+function addPermission(ev, toEvents, { win, b, cov, permCov, permBy }) {
+  const took = b.take(permCov);
+  if (toEvents) {
+    if (took) cov.records++;
+    else cov.truncated++;
+  }
+  if (!took) return false;
+  const p = projectPermissionEvent(ev, permCov);
+  if (!p) permCov.invalid++;
+  else if (p.atMs >= win.until) permCov.afterCutoff++;
+  else if (p.atMs >= win.since) {
+    const key = JSON.stringify(p.out);
+    permBy.set(key, { atMs: p.atMs, key, out: p.out });
+  }
+  return true;
+}
+
+// Sorts by `at`, then by the canonical JSON.
+const byAtKey = (x, y) => x.atMs - y.atMs || (x.key < y.key ? -1 : x.key > y.key ? 1 : 0);
+
+// A permission line goes to `permissionEvents` and, unless it is a routine broker approve or deny, to `events` too.
+// `cov` counts every other line, `permCov` every permission line; a permission line that also goes to `events` is
+// counted in `cov` as well, so the coverage of `events` stays as it was.
+function readEvents(dir, win, b, cov, permCov) {
   const root = path.join(dir, "events");
   const names = list(root);
   // The pre-day layout files are read in place, never migrated; dedupe covers a line that is in both layouts.
   const legacy = LEGACY_EVENTS.filter((n) => fs.existsSync(path.join(dir, n)));
   if (!names && !legacy.length) {
     cov.missing++;
-    return { merged: [], events: [], ciEvents: [], implementerEvents: [] };
+    permCov.missing++;
+    return { merged: [], events: [], ciEvents: [], implementerEvents: [], permissionEvents: [] };
   }
   const lookbackSince = win.since - (win.until - win.since);
   const lo = dayOf(lookbackSince);
@@ -473,9 +570,15 @@ function readEvents(dir, win, b, cov) {
   const byEvent = new Map();
   const ciBy = new Map();
   const impBy = new Map();
+  const permBy = new Map();
   outer: for (const file of files) {
+    const cut = cov.truncated;
     const text = b.read(file, cov);
-    if (text == null) continue;
+    if (text == null) {
+      // A file the limits leave unread can hold permission lines too.
+      if (cov.truncated > cut) permCov.truncated++;
+      continue;
+    }
     for (const line of text.split("\n")) {
       if (!line.trim()) continue;
       let ev;
@@ -532,9 +635,11 @@ function readEvents(dir, win, b, cov) {
         if (p.atMs < lookbackSince) continue;
         impBy.set(`${p.out.issue}\0${p.out.event}\0${p.out.at}`, p);
       } else if (INTERVENTION_EVENT_SET.has(ev.kind)) {
-        // Routine broker auto-approve/deny permission events are skipped; keep pending asks and broker resolutions.
-        if (ev.kind === "permission" && ev.decision !== "pending" && ev.resolution !== "broker") continue;
-        if (!b.take(cov)) continue outer;
+        // Routine broker auto-approve/deny permission events stay out of `events`; keep pending asks and broker resolutions.
+        const toEvents = !(ev.kind === "permission" && ev.decision !== "pending" && ev.resolution !== "broker");
+        const took = PERMISSION_EVENT_SET.has(ev.kind) ? addPermission(ev, toEvents, { win, b, cov, permCov, permBy }) : b.take(cov);
+        if (!took) continue outer;
+        if (!toEvents) continue;
         const p = projectEvent(ev, cov);
         if (!p) {
           cov.invalid++;
@@ -553,9 +658,7 @@ function readEvents(dir, win, b, cov) {
   const merged = [...byMerged.values()]
     .sort((x, y) => x.atMs - y.atMs || x.out.pr - y.out.pr || String(x.out.sha).localeCompare(String(y.out.sha)))
     .map((p) => p.out);
-  const events = [...byEvent.values()]
-    .sort((x, y) => x.atMs - y.atMs || (x.key < y.key ? -1 : x.key > y.key ? 1 : 0))
-    .map((p) => p.out);
+  const events = [...byEvent.values()].sort(byAtKey).map((p) => p.out);
   const ciEvents = [...ciBy.values()]
     .sort(
       (x, y) =>
@@ -573,7 +676,8 @@ function readEvents(dir, win, b, cov) {
         (x.out.event < y.out.event ? -1 : x.out.event > y.out.event ? 1 : 0),
     )
     .map((p) => p.out);
-  return { merged, events, ciEvents, implementerEvents };
+  const permissionEvents = [...permBy.values()].sort(byAtKey).map((p) => p.out);
+  return { merged, events, ciEvents, implementerEvents, permissionEvents };
 }
 
 // Reads `dir` (the engine state directory) and returns the snapshot. `since` and `until` are ISO instants or ms; both
@@ -591,8 +695,9 @@ export function readSnapshot(dir, { since, until, limits = {}, repo = null, budg
   const runCov = newCoverage();
   const eventCov = newCoverage();
   const decCov = newCoverage();
+  const permCov = newCoverage();
   const runs = readRuns(dir, win, b, runCov);
-  const { merged, events, ciEvents, implementerEvents } = readEvents(dir, win, b, eventCov);
+  const { merged, events, ciEvents, implementerEvents, permissionEvents } = readEvents(dir, win, b, eventCov, permCov);
   const decisions = readDecisions(dir, win, b, decCov);
   const snapshot = {
     v: SNAPSHOT_VERSION,
@@ -606,17 +711,19 @@ export function readSnapshot(dir, { since, until, limits = {}, repo = null, budg
       runs: { recordVersion: 2 },
       events: { kinds: ["merged", "implementer.event", ...INTERVENTION_EVENT_KINDS] },
       decisions: { recordVersion: 1 },
+      permissionEvents: { kinds: PERMISSION_EVENT_KINDS },
     },
-    coverage: { runs: runCov, events: eventCov, decisions: decCov },
+    coverage: { runs: runCov, events: eventCov, decisions: decCov, permissionEvents: permCov },
     runs,
     merged,
     events,
     decisions,
     ciEvents,
     implementerEvents,
+    permissionEvents,
   };
   // The revision names the content: the same input always gives the same revision.
-  snapshot.revision = crypto.createHash("sha256").update(JSON.stringify([snapshot.window, runs, merged, events, decisions, ciEvents, implementerEvents])).digest("hex").slice(0, 16);
+  snapshot.revision = crypto.createHash("sha256").update(JSON.stringify([snapshot.window, runs, merged, events, decisions, ciEvents, implementerEvents, permissionEvents])).digest("hex").slice(0, 16);
   return snapshot;
 }
 
