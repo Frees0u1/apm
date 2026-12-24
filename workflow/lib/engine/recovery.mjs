@@ -48,7 +48,7 @@ function zoneOffset(zone, ts) {
 
 // The instant of a Claude banner's `resets 2:30pm (Asia/Singapore)`: the first such wall-clock time in that zone after
 // `from`. NaN when the text has no such form, the time is not a clock time or the zone is unknown.
-export function clockReset(text, from) {
+function clockReset(text, from) {
   const m = CLOCK_RESET.exec(String(text ?? ""));
   if (!m || !Number.isFinite(from)) return NaN;
   const hour12 = +m[1];
@@ -440,7 +440,7 @@ export async function deliveryOf(engine, run) {
 // The delivery of a run that leaves its quota wait. The backend error of the turn that suspended it is not the new turn's:
 // it goes, and its text stays as `staleError`, so a backend that still shows it with no turn id (tick.mjs endedDelivery)
 // does not suspend the run again.
-export function resumedDelivery(delivery) {
+function resumedDelivery(delivery) {
   const { backendError, backendFailure, ...rest } = delivery ?? {};
   return { ...rest, staleError: backendError ?? backendFailure?.error ?? rest.staleError ?? null };
 }
