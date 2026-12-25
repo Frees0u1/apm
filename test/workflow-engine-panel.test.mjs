@@ -25,6 +25,7 @@ import { readQueue } from "../workflow/lib/engine/tick.mjs";
 import { queueView } from "../workflow/lib/engine/merge-queue.mjs";
 import { postEvent, setRefusal, stallBinding } from "../workflow/lib/engine/implementers.mjs";
 import { filesState, memoryState } from "../workflow/lib/engine/state/index.mjs";
+import { setMode } from "../workflow/lib/supervisor-mode.mjs";
 
 const T0 = Date.parse("2026-12-06T10:00:00Z");
 const bash = (command, id) => ({ id, provider: "codebuddy", name: "Bash", kind: "tool", input: { command } });
@@ -828,7 +829,7 @@ test("live panel parts: each part equals its slice of the whole live panel, and 
   const head = { v: 1, live: true, at: whole.at };
   const statusKeys = ["health", "stale", "alerts", "supervisorMode", "supervisorDeadLetters", "supervisor", "preflight", "nonBlocking", "hostThrottle", "profile", "runtime", "narrative", "outbox", "watch", "models", "decisions", "permissions", "mergeQueue", "attention", "capacity", "providers", "queue"];
   assert.deepEqual(strip(liveStatusPart(input)), strip({ ...head, ...slice(statusKeys), liveRuns: 2 }));
-  assert.deepEqual(strip(liveInboxPart(input)), strip({ ...head, ...slice(["decisions", "permissions", "noVerdict", "mergeQueue"]) }));
+  assert.deepEqual(strip(liveInboxPart(input)), strip({ ...head, ...slice(["decisions", "permissions", "noVerdict", "mergeQueue", "supervisorMode", "supervisorInbox"]) }));
   assert.deepEqual(strip(liveRunsPart(input)), strip({ ...head, ...slice(["runs", "runsTotal", "runsMore", "runsCursor", "queued"]) }));
   assert.deepEqual(strip(liveRuntimePart(input)), strip({ ...head, ...slice(["runtime", "runtimeError"]) }));
   assert.deepEqual(strip(liveSidebarPart(input)), strip({
@@ -837,7 +838,7 @@ test("live panel parts: each part equals its slice of the whole live panel, and 
   }));
   assert.equal(liveSidebarPart(input).paused, true, "the fixture's all-provider pause shows");
   assert.equal(whole.decisions.length, 1);
-  assert.deepEqual(Object.keys(whole), ["v", "live", "at", "health", "stale", "alerts", "supervisorMode", "supervisorDeadLetters", "supervisor", "preflight", "nonBlocking", "hostThrottle", "profile", "runtime", "runtimeError", "paused", "narrative", "outbox", "watch", "stalls", "models", "decisions", "permissions", "noVerdict", "toApprove", "mergeQueue", "runs", "day", "runsTotal", "runsMore", "runsCursor", "attention", "capacity", "providers", "queue", "queued", "signals", "promotions", "relays"], "the whole live panel keeps its fields in their order");
+  assert.deepEqual(Object.keys(whole), ["v", "live", "at", "health", "stale", "alerts", "supervisorMode", "supervisorDeadLetters", "supervisorInbox", "supervisor", "preflight", "nonBlocking", "hostThrottle", "profile", "runtime", "runtimeError", "paused", "narrative", "outbox", "watch", "stalls", "models", "decisions", "permissions", "noVerdict", "toApprove", "mergeQueue", "runs", "day", "runsTotal", "runsMore", "runsCursor", "attention", "capacity", "providers", "queue", "queued", "signals", "promotions", "relays"], "the whole live panel keeps its fields in their order");
 });
 
 test("live panel parts: the sidebar and inbox parts read no provider usage and the sidebar builds no run rows, no runtime list and no models (#1559)", (t) => {
@@ -1136,4 +1137,46 @@ test("live panel and merge-queue read: no run archive, no ended-run day folder a
   assert.ok(opened.some((p) => p.endsWith("merge-queue.json")), "the spy sees the record read");
   const forbidden = opened.filter((p) => !p.endsWith("live1.json") && /[\\/](events|archive)[\\/]|events\.jsonl|[\\/]runs[\\/]\d{4}-\d\d-\d\d/.test(p));
   assert.deepEqual(forbidden, []);
+});
+
+test("live panel in autopilot: supervisorInbox is populated without reading event logs, run archives, ended-run day folders, or usage files (#1910)", (t) => {
+  const { dir, store, config, engine } = setup(t);
+  startedRun(dir, "live1", T0 - 1000, "running");
+  const old = T0 - 5 * 86_400_000;
+  createRun(dir, newRun({ repo: "acme/widgets", role: "implementer", issue: 200, run: "old200" }, old), old);
+  transition(dir, "old200", "starting", {}, old);
+  transition(dir, "old200", "cancelled", { routed: { next: "none" } }, old);
+  appendEvent(dir, { kind: "merged", pr: 999, issue: 1, sha: "a".repeat(40) }, T0 - 3_600_000);
+  writeJson(path.join(dir, "usage.json"), { v: 1, at: new Date(T0).toISOString(), providers: {} });
+  writeJson(path.join(dir, "usage-history.json"), { v: 1, providers: {} });
+  setMode(dir, "autopilot", { by: "alice", now: T0 });
+  engine.state.doc("supervisor").set({
+    outcomes: { "p:live1:perm1": { kind: "permission", state: "handled", run: "live1", request: "perm1", title: "npm test", summary: "Allowed once", note: "safe", at: new Date(T0 - 10_000).toISOString() } },
+  });
+
+  const opened = [];
+  for (const name of ["readFileSync", "openSync", "readdirSync", "statSync"]) {
+    const real = fs[name];
+    t.mock.method(fs, name, (...args) => {
+      opened.push(String(args[0]));
+      return real.apply(fs, args);
+    });
+  }
+  const inbox = liveInboxPart({ config, dir, store, now: T0 });
+  assert.equal(inbox.supervisorMode, "autopilot");
+  assert.equal(inbox.supervisorInbox?.handled.length, 1);
+  assert.equal(inbox.supervisorInbox?.handled[0].key, "p:live1:perm1");
+  const forbiddenInbox = opened.filter((p) => !p.endsWith("live1.json") && (/[\\/](events|archive)[\\/]|events\.jsonl|[\\/]runs[\\/]\d{4}-\d\d-\d\d/.test(p) || /usage(-history)?\.json$/.test(p)));
+  assert.deepEqual(forbiddenInbox, []);
+
+  opened.length = 0;
+  const panel = livePanelState({ config, dir, store, now: T0 });
+  assert.deepEqual(panel.supervisorInbox, inbox.supervisorInbox);
+  const forbiddenPanel = opened.filter((p) => !p.endsWith("live1.json") && /[\\/](events|archive)[\\/]|events\.jsonl|[\\/]runs[\\/]\d{4}-\d\d-\d\d/.test(p));
+  assert.deepEqual(forbiddenPanel, []);
+
+  setMode(dir, "copilot", { by: "alice", now: T0 + 1 });
+  assert.equal(liveInboxPart({ config, dir, store, now: T0 + 1 }).supervisorInbox, null);
+  setMode(dir, "idle", { by: "alice", now: T0 + 2 });
+  assert.equal(liveInboxPart({ config, dir, store, now: T0 + 2 }).supervisorInbox, null);
 });

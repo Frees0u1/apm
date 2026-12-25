@@ -10,7 +10,7 @@ export type ForYouRecords = {
   bindings: ReadonlyMap<number, ForYouBindingLike>;
   reviews: ReadonlyMap<number, ForYouReviewLike>;
 };
-type InboxPart = Partial<Pick<Panel, "decisions" | "permissions" | "noVerdict" | "mergeQueue">> | null;
+type InboxPart = Partial<Pick<Panel, "decisions" | "permissions" | "noVerdict" | "mergeQueue" | "supervisorMode" | "supervisorInbox">> | null;
 type RunsPart = Partial<Pick<Panel, "runs" | "queued">> | null;
 
 // The placement input of one board PR. The approval is the PR's own fact (`approved`), not its column: live engine work
@@ -35,6 +35,7 @@ export function forYouPr(p: Pr): ForYouPrInput {
     changesRequested: p.changes,
     issues: p.issues,
     updatedAt: p.updatedAt,
+    mine: p.mine,
   };
 }
 
@@ -49,6 +50,8 @@ export function forYouInput(prs: readonly Pr[], inbox: InboxPart, runs: RunsPart
     queued: runs?.queued ?? [],
     bindings: records.bindings,
     reviews: records.reviews,
+    supervisorMode: inbox?.supervisorMode ?? null,
+    supervisorInbox: inbox?.supervisorInbox ?? null,
   };
 }
 

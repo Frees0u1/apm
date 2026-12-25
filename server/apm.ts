@@ -57,7 +57,7 @@ export const PR_LIST_MS = 60_000;
 
 // The GitHub read of one older page: this many merged PRs, cut at `before` and sorted by merge time here.
 const MERGED_BATCH = 30;
-const EMPTY_FOR_YOU: ForYou = { needsYou: { items: [], counts: { question: 0, approval: 0, run: 0, pr: 0 }, total: 0 }, inFlight: [], recentlyMerged: [] };
+const EMPTY_FOR_YOU: ForYou = { needsYou: { items: [], handled: [], counts: { question: 0, approval: 0, run: 0, pr: 0 }, total: 0 }, inFlight: [], recentlyMerged: [] };
 
 // What one part read holds: the fields of the live panel that part carries (`panel`, for status, inbox, runs and runtime;
 // the status part adds `liveRuns`), or the sidebar's totals (`side`).
@@ -111,7 +111,7 @@ export function inboxCount(p: Pick<Panel, "decisions" | "permissions" | "mergeQu
 export function partOf(repo: string, part: Part, r: Read, host: HostState | null, now: number) {
   const p = r.panel;
   const decisions = p?.decisions ?? [];
-  if (part === "inbox") return { repo, decisions: p?.decisions ?? [], permissions: p?.permissions ?? [], noVerdict: p?.noVerdict ?? [], mergeQueue: p?.mergeQueue ?? null, error: r.error } satisfies Inbox;
+  if (part === "inbox") return { repo, decisions: p?.decisions ?? [], permissions: p?.permissions ?? [], noVerdict: p?.noVerdict ?? [], mergeQueue: p?.mergeQueue ?? null, supervisorMode: p?.supervisorMode, supervisorInbox: p?.supervisorInbox ?? null, error: r.error } satisfies Inbox;
   if (part === "runs") return { repo, runs: p?.runs ?? [], runsTotal: p?.runsTotal ?? 0, runsMore: p?.runsMore ?? 0, runsCursor: p?.runsCursor ?? null, queued: p?.queued ?? [], error: r.error };
   if (part === "runtime") return { repo, entries: p?.runtime ?? [], error: r.error ?? p?.runtimeError ?? null };
   const status: EngineStatus = {

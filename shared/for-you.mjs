@@ -110,7 +110,50 @@ function prIssuesOf(p) {
   return [];
 }
 
-function classifyInbox(permissions, decisions) {
+const OUT_OF_SCOPE = { state: "out-of-scope", note: null, at: null };
+const PENDING = { state: "pending", note: null, at: null };
+
+function permissionSupervisorStatus(ask, supervisorInbox) {
+  const key = `p:${ask.run}:${ask.request}`;
+  const hit = supervisorInbox?.byKey?.[key];
+  if (hit) return hit;
+  const isQuestion = ask.kind === "question" || ask.rule === "question" || Boolean(ask.question);
+  if (isQuestion || ask.run === "supervisor" || ask.run === "overseer" || ask.role === "supervisor") return OUT_OF_SCOPE;
+  if (ask.held === "intake-file") {
+    if (ask.supervisor) return { state: "escalated", note: ask.supervisor.note ?? null, at: ask.supervisor.at ?? null };
+    return OUT_OF_SCOPE;
+  }
+  if (ask.supervisor) return { state: "escalated", note: ask.supervisor.note ?? null, at: ask.supervisor.at ?? null };
+  return PENDING;
+}
+
+function decisionSupervisorStatus(d, supervisorInbox) {
+  const hit = supervisorInbox?.byKey?.[`d:${d.id}`];
+  if (hit) return hit;
+  if ((d.notifySupervisor ?? d.notifyOverseer) === false) return OUT_OF_SCOPE;
+  const allOptsMaintainerOnly = Array.isArray(d.options) && d.options.length > 0 && d.options.every((o) => Boolean(o.maintainerOnly));
+  if (d.maintainerOnly || allOptsMaintainerOnly) {
+    if (d.recommendation) return { state: "escalated", note: d.recommendation.why ?? null, at: d.recommendation.at ?? null };
+    return OUT_OF_SCOPE;
+  }
+  if (d.recommendation) return { state: "escalated", note: d.recommendation.why ?? null, at: d.recommendation.at ?? null };
+  return PENDING;
+}
+
+function prSupervisorStatus(p, placed, headSha, supervisorInbox) {
+  const outOfScope = Boolean(p.isDraft)
+    || placed.code === "design-review"
+    || placed.code === "verifier-question"
+    || Boolean(p.manual)
+    || p.managed === false
+    || placed.code === "awaiting-review"
+    || p.mine === true
+    || !headSha;
+  if (outOfScope) return OUT_OF_SCOPE;
+  return supervisorInbox?.byKey?.[`pr:${p.pr}:${headSha}`] ?? PENDING;
+}
+
+function classifyInbox(permissions, decisions, isAutopilot, supervisorInbox) {
   const questionItems = [];
   const approvalItems = [];
   const runItems = [];
@@ -119,7 +162,13 @@ function classifyInbox(permissions, decisions) {
     // Same test as isQuestionAsk (workflow/lib/engine/answer-target.mjs): an older ask carries only rule "question".
     const isQuestion = ask.kind === "question" || ask.rule === "question" || Boolean(ask.question);
     const category = isQuestion ? "question" : "approval";
-    const item = { key: `p:${ask.run}:${ask.request}`, category, kind: "permission", ask };
+    const item = {
+      key: `p:${ask.run}:${ask.request}`,
+      category,
+      kind: "permission",
+      ask,
+      ...(isAutopilot ? { supervisorStatus: permissionSupervisorStatus(ask, supervisorInbox) } : {}),
+    };
     if (isQuestion) questionItems.push(item);
     else approvalItems.push(item);
   }
@@ -127,7 +176,13 @@ function classifyInbox(permissions, decisions) {
   for (const decision of decisions) {
     const isAsk = decision.kind === "ask";
     const category = isAsk ? "question" : "run";
-    const item = { key: `d:${decision.id}`, category, kind: "decision", decision };
+    const item = {
+      key: `d:${decision.id}`,
+      category,
+      kind: "decision",
+      decision,
+      ...(isAutopilot ? { supervisorStatus: decisionSupervisorStatus(decision, supervisorInbox) } : {}),
+    };
     if (isAsk) questionItems.push(item);
     else runItems.push(item);
   }
@@ -222,6 +277,7 @@ function classifyPr(p, index, ctx) {
         issues,
         updatedAt,
         hold: holdEntry,
+        ...(ctx.isAutopilot ? { supervisorStatus: prSupervisorStatus(p, placed, headSha, ctx.supervisorInbox) } : {}),
       },
     };
   }
@@ -237,6 +293,7 @@ function classifyPr(p, index, ctx) {
         title: title ?? holdForNeedsYou.title ?? null,
         reason: holdForNeedsYou.why || placed.reason,
         entry: holdForNeedsYou,
+        ...(ctx.isAutopilot ? { supervisorStatus: OUT_OF_SCOPE } : {}),
       },
     };
   }
@@ -259,7 +316,7 @@ function classifyPr(p, index, ctx) {
   };
 }
 
-function appendOrphanHolds(prItems, seenPrs, mqPrs, mergeQueue) {
+function appendOrphanHolds(prItems, seenPrs, mqPrs, mergeQueue, isAutopilot) {
   for (const entry of [...mqPrs, ...(mergeQueue?.holds ?? [])]) {
     if (!entry || !entry.needsYou || entry.stage === "unknown") continue;
     if (seenPrs.has(entry.pr)) continue;
@@ -272,6 +329,7 @@ function appendOrphanHolds(prItems, seenPrs, mqPrs, mergeQueue) {
       title: entry.title ?? null,
       reason: entry.why || "Held",
       entry,
+      ...(isAutopilot ? { supervisorStatus: OUT_OF_SCOPE } : {}),
     });
   }
 }
@@ -293,6 +351,16 @@ function sortInFlight(entries) {
   return entries.map((entry, idx) => ({ ...entry.row, position: idx }));
 }
 
+function filterHandled(isAutopilot, supervisorInbox, items) {
+  if (!isAutopilot || !Array.isArray(supervisorInbox?.handled) || !supervisorInbox.handled.length) return [];
+  const activeKeys = new Set(items.map((it) => it.key));
+  const activePrs = new Set(items.filter((it) => it.kind === "pr" || it.kind === "mergeHold").map((it) => it.pr));
+  return newestFirst(
+    supervisorInbox.handled.filter((h) => h && !activeKeys.has(h.key) && !(h.kind === "pr" && h.pr != null && activePrs.has(h.pr))),
+    (h) => h.at,
+  );
+}
+
 export function classifyForYou(input = {}) {
   const {
     prs = [],
@@ -304,11 +372,14 @@ export function classifyForYou(input = {}) {
     noVerdict = [],
     bindings = null,
     reviews = null,
+    supervisorMode = null,
+    supervisorInbox = null,
   } = input ?? {};
 
-  const { questionItems, approvalItems, runItems } = classifyInbox(permissions, decisions);
+  const isAutopilot = supervisorMode === "autopilot";
+  const { questionItems, approvalItems, runItems } = classifyInbox(permissions, decisions, isAutopilot, supervisorInbox);
   const { mqPrs, mqHolds, queuePositions } = buildQueueIndex(mergeQueue);
-  const ctx = { mergeQueue, runs, queued, noVerdict, bindings, reviews, mqPrs, mqHolds, queuePositions };
+  const ctx = { mergeQueue, runs, queued, noVerdict, bindings, reviews, mqPrs, mqHolds, queuePositions, isAutopilot, supervisorInbox };
 
   const prItems = [];
   const seenPrs = new Set();
@@ -323,7 +394,7 @@ export function classifyForYou(input = {}) {
     else inFlightEntries.push(classified.inFlightEntry);
   }
 
-  appendOrphanHolds(prItems, seenPrs, mqPrs, mergeQueue);
+  appendOrphanHolds(prItems, seenPrs, mqPrs, mergeQueue, isAutopilot);
 
   const itemAt = (item) => (item.kind === "permission" ? item.ask?.at : item.decision?.at);
   const items = [
@@ -339,6 +410,7 @@ export function classifyForYou(input = {}) {
     pr: prItems.length,
   };
   const total = counts.question + counts.approval + counts.run + counts.pr;
+  const handled = filterHandled(isAutopilot, supervisorInbox, items);
 
   // The 2 newest merges of the record's tail. A PR in this list never shows in In flight.
   const recentlyMerged = (Array.isArray(mergeQueue?.merged) ? mergeQueue.merged : [])
@@ -349,7 +421,7 @@ export function classifyForYou(input = {}) {
   const mergedPrs = new Set(recentlyMerged.map((m) => m.pr));
 
   return {
-    needsYou: { items, counts, total },
+    needsYou: { items, handled, counts, total },
     inFlight: sortInFlight(inFlightEntries.filter((e) => !mergedPrs.has(e.row.pr))),
     recentlyMerged,
   };

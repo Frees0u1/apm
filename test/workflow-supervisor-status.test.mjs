@@ -1,0 +1,165 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import {
+  buildSupervisorInbox,
+  pruneSupervisorOutcomes,
+  recordSupervisorOutcome,
+  SUPERVISOR_HANDLED_MS,
+  SUPERVISOR_OUTCOME_KEEP_MS,
+} from "../workflow/lib/engine/supervisor-status.mjs";
+import { stateOf } from "../workflow/lib/engine/state/index.mjs";
+
+const T0 = Date.parse("2026-12-24T12:00:00.000Z");
+const iso = (ms) => new Date(ms).toISOString();
+const H1 = "1".repeat(40);
+const H2 = "2".repeat(40);
+
+test("pruneSupervisorOutcomes drops entries older than 24h and recordSupervisorOutcome persists under lock", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-sup-status-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const pruned = pruneSupervisorOutcomes({
+    fresh: { state: "handled", at: iso(T0 - 1000) },
+    stale: { state: "handled", at: iso(T0 - SUPERVISOR_OUTCOME_KEEP_MS - 1) },
+    bad: { state: "handled", at: "not-a-date" },
+  }, T0);
+  assert.deepEqual(Object.keys(pruned), ["fresh"]);
+
+  recordSupervisorOutcome(dir, "p:r1:q1", { kind: "permission", state: "handled", note: "ok" }, T0 - SUPERVISOR_OUTCOME_KEEP_MS - 5000);
+  recordSupervisorOutcome(dir, "p:r2:q2", { kind: "permission", state: "failed", note: "refused" }, T0);
+  const doc = stateOf(dir).doc("supervisor").get();
+  assert.deepEqual(Object.keys(doc.outcomes), ["p:r2:q2"]);
+  assert.equal(doc.outcomes["p:r2:q2"].state, "failed");
+});
+
+test("buildSupervisorInbox returns null outside autopilot", () => {
+  assert.equal(buildSupervisorInbox({ mode: "idle", now: T0 }), null);
+  assert.equal(buildSupervisorInbox({ mode: "copilot", now: T0 }), null);
+});
+
+test("buildSupervisorInbox derives permission status precedence accurately", () => {
+  const permissions = [
+    { run: "r1", request: "q-native", kind: "question", at: iso(T0) },
+    { run: "supervisor", request: "q-sup", at: iso(T0) },
+    { run: "r1", request: "q-file-none", held: "intake-file", at: iso(T0) },
+    { run: "r1", request: "q-file-note", held: "intake-file", supervisor: { note: "check filing", at: iso(T0 - 1000) }, at: iso(T0) },
+    { run: "r1", request: "q-sup-newer", supervisor: { note: "needs human", at: iso(T0 - 500) }, at: iso(T0) },
+    { run: "r1", request: "q-fail-newer", supervisor: { note: "old note", at: iso(T0 - 5000) }, at: iso(T0) },
+    { run: "r1", request: "q-dead", at: iso(T0) },
+    { run: "r1", request: "q-quiet", at: iso(T0) },
+    { run: "r1", request: "q-idle-ack", at: iso(T0) },
+    { run: "r1", request: "q-sup-ack", at: iso(T0) },
+    { run: "r1", request: "q-alerted", at: iso(T0) },
+    { run: "r1", request: "q-plain", at: iso(T0) },
+  ];
+  const supervisorDoc = {
+    outcomes: {
+      "p:r1:q-sup-newer": { kind: "permission", state: "failed", note: "old fail", at: iso(T0 - 1000) },
+      "p:r1:q-fail-newer": { kind: "permission", state: "failed", note: "broker deny", at: iso(T0 - 1000) },
+    },
+    ledger: {
+      lDead: { id: "lDead", kind: "permission", subject: { run: "r1", request: "q-dead" }, dead: { at: iso(T0 - 200) }, deliveries: [] },
+      lQuiet: { id: "lQuiet", kind: "permission", subject: { run: "r1", request: "q-quiet" }, acked: { by: "engine", reason: "quiet-period", at: iso(T0 - 200) }, deliveries: [] },
+      lIdle: { id: "lIdle", kind: "permission", subject: { run: "r1", request: "q-idle-ack" }, acked: { by: "engine", reason: "idle", at: iso(T0 - 200) }, deliveries: [] },
+      lSupAck: { id: "lSupAck", kind: "permission", subject: { run: "r1", request: "q-sup-ack" }, acked: { by: "supervisor:a1", reason: "deferring", at: iso(T0 - 200) }, deliveries: [] },
+      lAlert: { id: "lAlert", kind: "permission", subject: { run: "r1", request: "q-alerted" }, undeliveredAlerted: true, lastAlert: T0 - 300, deliveries: [] },
+    },
+  };
+  const deadLetters = [{ id: "lDead", kind: "permission", deadAt: iso(T0 - 200), lastError: "no ack after 3 deliveries" }];
+  const inbox = buildSupervisorInbox({ mode: "autopilot", supervisorDoc, deadLetters, permissions, now: T0 });
+
+  assert.equal(inbox.byKey["p:r1:q-native"].state, "out-of-scope");
+  assert.equal(inbox.byKey["p:supervisor:q-sup"].state, "out-of-scope");
+  assert.equal(inbox.byKey["p:r1:q-file-none"].state, "out-of-scope");
+  assert.deepEqual(inbox.byKey["p:r1:q-file-note"], { state: "escalated", note: "check filing", at: iso(T0 - 1000) });
+  assert.deepEqual(inbox.byKey["p:r1:q-sup-newer"], { state: "escalated", note: "needs human", at: iso(T0 - 500) });
+  assert.deepEqual(inbox.byKey["p:r1:q-fail-newer"], { state: "failed", note: "broker deny", at: iso(T0 - 1000) });
+  assert.deepEqual(inbox.byKey["p:r1:q-dead"], { state: "failed", note: "no ack after 3 deliveries", at: iso(T0 - 200) });
+  assert.equal(inbox.byKey["p:r1:q-quiet"].state, "pending");
+  assert.equal(inbox.byKey["p:r1:q-idle-ack"].state, "out-of-scope");
+  assert.deepEqual(inbox.byKey["p:r1:q-sup-ack"], { state: "escalated", note: "deferring", at: iso(T0 - 200) });
+  assert.equal(inbox.byKey["p:r1:q-alerted"].state, "escalated");
+  assert.equal(inbox.byKey["p:r1:q-plain"].state, "pending");
+});
+
+test("buildSupervisorInbox derives decision and PR status precedence and 10-minute handled list", () => {
+  const allDecisions = [
+    { id: "d-1", kind: "quota", status: "open", notifySupervisor: false, maintainerOnly: true, options: [{ id: "A" }] },
+    { id: "d-2", kind: "ask", status: "open", maintainerOnly: true, options: [{ id: "A" }], recommendation: null },
+    { id: "d-3", kind: "ask", status: "open", maintainerOnly: true, options: [{ id: "A" }], recommendation: { option: "A", why: "pick A", at: iso(T0 - 500) } },
+    { id: "d-4", kind: "stalled", status: "open", maintainerOnly: false, options: [{ id: "retry" }], rejections: [{ answer: { fromAgent: true, option: "retry" }, reason: "mode changed", at: iso(T0 - 400) }], recommendation: { option: "retry", why: "try again", at: iso(T0 - 300) } },
+    { id: "d-5", kind: "stalled", status: "open", maintainerOnly: false, options: [{ id: "retry" }], briefed: { agentId: "sup-1", at: iso(T0 - 800) } },
+    { id: "d-6", kind: "stalled", status: "open", maintainerOnly: false, options: [{ id: "retry" }], recommendation: { option: "retry", why: "try again", at: iso(T0 - 300) } },
+    { id: "d-7", kind: "host-fault", status: "open", maintainerOnly: false, options: [{ id: "wait" }, { id: "retry", maintainerOnly: true }] },
+    { id: "d-8", kind: "stalled", status: "applied", title: "Stalled #8", ref: { issue: 8, pr: null }, options: [{ id: "hold", label: "Hold" }], answer: { option: "hold", note: "waiting on fix", fromAgent: true, at: iso(T0 - 60_000) } },
+    { id: "d-9", kind: "stalled", status: "applied", title: "Old stalled", options: [{ id: "hold", label: "Hold" }], answer: { option: "hold", fromAgent: true, at: iso(T0 - SUPERVISOR_HANDLED_MS - 1000) } },
+    { id: "d-10", kind: "stalled", status: "applied", title: "Human answered", options: [{ id: "hold", label: "Hold" }], answer: { option: "hold", fromAgent: false, at: iso(T0 - 10_000) } },
+  ];
+  const supervisorDoc = {
+    outcomes: {
+      [`pr:10:${H1}`]: { kind: "pr", state: "handled", pr: 10, head: H1, title: "Fix #10", note: "verified", summary: "Approved: verified", at: iso(T0 - 30_000) },
+      [`pr:11:${H2}`]: { kind: "pr", state: "failed", pr: 11, head: H2, note: "checks red", at: iso(T0 - 20_000) },
+      "p:r2:perm2": { kind: "permission", state: "handled", run: "r2", request: "perm2", title: "npm test", summary: "Allowed once: safe", note: "safe", at: iso(T0 - 10_000) },
+      "p:r2:perm-old": { kind: "permission", state: "handled", run: "r2", request: "perm-old", title: "old", at: iso(T0 - SUPERVISOR_HANDLED_MS - 5000) },
+    },
+    ledger: {
+      rDead: { id: "rDead", kind: "review", subject: { pr: 12, head: H1 }, dead: { at: iso(T0 - 100) }, deliveries: [] },
+      rQuiet: { id: "rQuiet", kind: "review", subject: { pr: 13, head: H1 }, acked: { by: "engine", reason: "quiet-period-checked", at: iso(T0 - 100) }, deliveries: [] },
+      rMig: { id: "rMig", kind: "review", subject: { pr: 14, head: H1 }, acked: { by: "engine", reason: "migrated", at: iso(T0 - 100) }, deliveries: [] },
+    },
+  };
+  const deadLetters = [
+    { id: "brief-1", kind: "brief", subject: { agentId: "sup-1", decisions: ["d-5"], events: [] }, deadAt: iso(T0 - 200), lastError: "send timeout" },
+    { id: "rDead", kind: "review", deadAt: iso(T0 - 100), lastError: "window expired" },
+  ];
+  const inbox = buildSupervisorInbox({ mode: "autopilot", supervisorDoc, deadLetters, allDecisions, permissions: [], now: T0 });
+
+  assert.equal(inbox.byKey["d:d-1"].state, "out-of-scope");
+  assert.equal(inbox.byKey["d:d-2"].state, "out-of-scope");
+  assert.deepEqual(inbox.byKey["d:d-3"], { state: "escalated", note: "pick A", at: iso(T0 - 500) });
+  assert.deepEqual(inbox.byKey["d:d-4"], { state: "failed", note: "mode changed", at: iso(T0 - 400) });
+  assert.deepEqual(inbox.byKey["d:d-5"], { state: "failed", note: "send timeout", at: iso(T0 - 200) });
+  assert.deepEqual(inbox.byKey["d:d-6"], { state: "escalated", note: "try again", at: iso(T0 - 300) });
+  assert.equal(inbox.byKey["d:d-7"].state, "pending");
+
+  assert.deepEqual(inbox.byKey[`pr:10:${H1}`], { state: "handled", note: "verified", at: iso(T0 - 30_000) });
+  assert.deepEqual(inbox.byKey[`pr:11:${H2}`], { state: "failed", note: "checks red", at: iso(T0 - 20_000) });
+  assert.deepEqual(inbox.byKey[`pr:12:${H1}`], { state: "failed", note: "window expired", at: iso(T0 - 100) });
+  assert.equal(inbox.byKey[`pr:13:${H1}`].state, "pending");
+  assert.equal(inbox.byKey[`pr:14:${H1}`].state, "out-of-scope");
+
+  assert.deepEqual(inbox.handled.map((h) => h.key), ["p:r2:perm2", `pr:10:${H1}`, "d:d-8"]);
+  assert.equal(inbox.handled[0].kind, "permission");
+  assert.equal(inbox.handled[1].kind, "pr");
+  assert.equal(inbox.handled[2].kind, "decision");
+  assert.equal(inbox.handled[2].summary, "Hold: waiting on fix");
+});
+
+test("reviewer findings #3 & #4 (#1910): stale dead brief ignored after newer re-brief; newer PR ack overrides older failed outcome", () => {
+  const allDecisions = [
+    { id: "d-rebriefed", kind: "stalled", status: "open", maintainerOnly: false, options: [{ id: "retry" }], briefed: { agentId: "sup-1", at: iso(T0 - 100) } },
+    { id: "d-same-ts", kind: "stalled", status: "open", maintainerOnly: false, options: [{ id: "retry" }], briefed: { agentId: "sup-1", at: iso(T0 - 500) } },
+  ];
+  const supervisorDoc = {
+    outcomes: {
+      [`pr:20:${H1}`]: { kind: "pr", state: "failed", pr: 20, head: H1, note: "non-green checks: ci(pending)", at: iso(T0 - 10_000) },
+      [`pr:21:${H2}`]: { kind: "pr", state: "failed", pr: 21, head: H2, note: "new failure", at: iso(T0 - 1000) },
+    },
+    ledger: {
+      rAckNewer: { id: "rAckNewer", kind: "review", subject: { pr: 20, head: H1 }, acked: { by: "supervisor:a1", reason: "leaving to maintainer: risky change", at: iso(T0 - 2000) }, deliveries: [] },
+      rAckOlder: { id: "rAckOlder", kind: "review", subject: { pr: 21, head: H2 }, acked: { by: "supervisor:a1", reason: "old ack", at: iso(T0 - 5000) }, deliveries: [] },
+    },
+  };
+  const deadLetters = [
+    { id: "brief-old", kind: "brief", subject: { agentId: "sup-1", decisions: ["d-rebriefed", "d-same-ts"], events: [] }, deadAt: iso(T0 - 500), lastError: "old timeout" },
+  ];
+  const inbox = buildSupervisorInbox({ mode: "autopilot", supervisorDoc, deadLetters, allDecisions, permissions: [], now: T0 });
+
+  assert.equal(inbox.byKey["d:d-rebriefed"].state, "pending", "dead brief older than d.briefed.at is ignored");
+  assert.deepEqual(inbox.byKey["d:d-same-ts"], { state: "failed", note: "old timeout", at: iso(T0 - 500) }, "dead brief at same timestamp still matches");
+  assert.deepEqual(inbox.byKey[`pr:20:${H1}`], { state: "escalated", note: "leaving to maintainer: risky change", at: iso(T0 - 2000) }, "newer PR ack overrides older failed outcome");
+  assert.deepEqual(inbox.byKey[`pr:21:${H2}`], { state: "failed", note: "new failure", at: iso(T0 - 1000) }, "newer failed outcome still wins over older ack");
+});
