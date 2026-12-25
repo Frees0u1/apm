@@ -506,18 +506,35 @@ function stepIntakeOpt(rest, i) {
 // with no wrapper or `NAME=value` prefix (`env GH_REPO=…` picks another repository, `HTTPS_PROXY=…` another route),
 // not after a `cd` out of the worktree (the command files on the repository of its directory), no `--file`,
 // no `--upstream`, no `Epic` label and no unknown option. Every other form falls through to `intake-file`.
-function isInlineIntakeFile(u) {
-  if (u.kind !== "command" || u.unsafe || u.c?.apm?.key !== "request file" || u.c?.redirect) return false;
-  if (u.leaves || u.envNames?.length) return false;
+// The arguments of an `apm-flow request file` unit with no wrapper, prefix, redirect or `cd` out of the worktree, else null.
+function ordinaryIntakeArgs(u) {
+  if (u.kind !== "command" || u.unsafe || u.c?.apm?.key !== "request file" || u.c?.redirect) return null;
+  if (u.leaves || u.envNames?.length) return null;
   const args = apmFlowArgs(u.words);
-  if (!args || args[0] !== "request" || args[1] !== "file") return false;
-  for (let i = 2; i < args.length;) {
-    if (args[i] === "--") return i === args.length - 1;
-    i = stepIntakeOpt(args, i);
-    if (i < 0) return false;
-  }
-  return true;
+  return args && args[0] === "request" && args[1] === "file" ? args : null;
 }
+// With `allowFile`, one `--file <path>` (a separate word, not `-`) is also allowed: the engine reads that draft itself.
+// Returns how many `--file` options the line has (0 or 1), or -1 when the line is no ordinary filing.
+function ordinaryIntakeFile(u, allowFile) {
+  const args = ordinaryIntakeArgs(u);
+  if (!args) return -1;
+  let files = 0;
+  for (let i = 2; i < args.length;) {
+    if (args[i] === "--") return i === args.length - 1 ? files : -1;
+    const isFile = allowFile && args[i] === "--file";
+    files += isFile ? 1 : 0;
+    i = isFile ? stepFileOpt(args, i, files) : stepIntakeOpt(args, i);
+    if (i < 0) return -1;
+  }
+  return files;
+}
+// The `--file <path>` option: one only, and the path is a plain word (not `-`, not an option).
+const stepFileOpt = (args, i, count) => (count > 1 || i + 1 >= args.length || args[i + 1].startsWith("-") ? -1 : i + 2);
+const isInlineIntakeFile = (u) => ordinaryIntakeFile(u, false) === 0;
+// The same form with one `--file <path>` (a line with no `--file` is the inline form, not this one): only the bound
+// autopilot supervisor uses it with no card (supervisor-agent.mjs), after it reads the draft. No role rule names it, so
+// the compiled policies do not change. A rule of the maintainer can name it.
+const isLocalIntakeFile = (u) => ordinaryIntakeFile(u, true) === 1;
 const NAMED = {
   "read-search": (u) => (u.kind === "command" ? u.cap === "read" && u.words[0] !== "git" : (u.kind === "read" || u.kind === "search") && !!u.readable),
   "read-outside": (u) => (u.kind === "command" || u.kind === "read") && !!u.outside,
@@ -542,6 +559,7 @@ const NAMED = {
   // A line with a substitution is not classified (no `c.apm`), so its words name the command too: it is asked, not left to `needs:command/apm-flow`.
   "intake-file": isIntakeFile,
   "intake-file inline": isInlineIntakeFile,
+  "intake-file local": isLocalIntakeFile,
   // A web search (a query, no URL: Claude `WebSearch`, agy `search_web`); a page fetch carries a URL and matches no rule.
   "web-search": (u) => u.kind === "fetch" && !u.url && !!u.query,
   // A skill load by exact name from the configured list (broker decide sets u.configured from ctx.skills).

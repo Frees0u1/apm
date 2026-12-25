@@ -313,6 +313,18 @@ function collectHandled({ outcomes, decisionsList, snap, now }) {
   return handled;
 }
 
+// A reader of one PR head's supervisor status, from the same ledger, outcomes and dead letters as the board's inbox
+// (buildSupervisorInbox), so that the merge queue and the board apply one rule. Read the doc once, ask for each PR.
+export function prStatusReader({ supervisorDoc = null, deadLetters = [] } = {}) {
+  const outcomes = supervisorDoc?.outcomes ?? {};
+  const { deadById } = indexDeadLetters(deadLetters);
+  const { reviewLedger } = indexLedger(supervisorDoc?.ledger);
+  return (pr, head) => {
+    const key = `pr:${pr}:${head}`;
+    return derivePrStatus(outcomes[key] ?? null, reviewLedger.get(key) ?? null, deadById);
+  };
+}
+
 // Builds `{ byKey, handled }` for autopilot mode, or `null` outside autopilot.
 export function buildSupervisorInbox({
   mode,

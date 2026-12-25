@@ -22,6 +22,7 @@ import { appendEvent, readEvents } from "../workflow/lib/engine/store.mjs";
 import { ciRedEvents } from "../workflow/lib/engine/tick.mjs";
 import { compile } from "../workflow/lib/policy.mjs";
 import { userSignal } from "../workflow/lib/protocol.mjs";
+import { setMode } from "../workflow/lib/supervisor-mode.mjs";
 import { invariant } from "../workflow/lib/rules.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
 
@@ -2000,4 +2001,23 @@ test("resolveQueueStage: an open gate ends at the implementer, verifier, hold, p
   assert.deepEqual([...pick(paused), paused.why], ["held", "paused", "dispatch is paused"]);
   const next = stageOf();
   assert.deepEqual([...pick(next), next.why, next.step], ["next", null, "ready: merges when its turn comes", null]);
+});
+
+test("merge queue (#1937): an unapproved PR whose head the supervisor escalated needs you, in autopilot only", (t) => {
+  const { dir, engine } = engineFor(t, fakeGh());
+  const unapproved = prOf({ reviewItems: [] });
+  const one = (pr = unapproved) => judge(engine, snapOf([pr])).prs[0];
+  const escalate = (head) => engine.state.doc("supervisor").set({ ledger: { r1: { id: "r1", kind: "review", subject: { pr: 30, head }, acked: { by: "supervisor:a1", reason: "the approving account is the PR author", at: "2026-12-06T10:00:00Z" }, deliveries: [] } } });
+  escalate(H);
+  setMode(dir, "copilot");
+  assert.deepEqual([one().stage, one().needsYou], ["awaiting-approval", false], "copilot: unchanged");
+  setMode(dir, "autopilot");
+  const hit = one();
+  assert.deepEqual([hit.stage, hit.needsYou], ["awaiting-approval", true], "autopilot, escalated on this head");
+  escalate(H2);
+  assert.equal(one().needsYou, false, "an escalation on another head");
+  engine.state.doc("supervisor").set({});
+  assert.equal(one().needsYou, false, "no escalation");
+  escalate(H);
+  assert.equal(one(prOf({ reviewItems: [approve()] })).needsYou, false, "an approved head is not waiting on approval");
 });

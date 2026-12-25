@@ -14,6 +14,8 @@ import { CHECKS_GRACE_MS, ciState, LOCAL_DAY_MS } from "./snapshot.mjs";
 import { approvedViaOf } from "./approvals.mjs";
 import { askOpenOf,askSettledOf, openDecisions } from "./decisions.mjs";
 import { engineState } from "./state/index.mjs";
+import { supervisorModeOf } from "../supervisor-mode.mjs";
+import { prStatusReader } from "./supervisor-status.mjs";
 import { verifierRefusalText } from "./store.mjs";
 import { verifierOverrideOf } from "./verifier-loop.mjs";
 import { approvalOf, implementerHoldOf, issueNumberOf, MERGE_ATTEMPTS, mergeGate, readMerge, readMerges, runningVerifier, syncOf, WAIVED_VERDICT } from "./merge.mjs";
@@ -281,16 +283,20 @@ const outsideHold = (outside, code, manual) => {
   return outside && (code === "conflicting" || code === "checks-red") ? OUTSIDE_HOLDS[code] : null;
 };
 
+const waitsOnEscalation = (stage, code, escalated, pr) => stage === "awaiting-approval" && code === "no-approval" && Boolean(escalated?.(pr));
+
 // One PR's entry in the record, from its resolved stage and what mergeQueue read for it.
-function entryOf(engine, pr, { stage, code, why, step, attempts, until }, { n, outside, link, linkedBy, manual, manualWork, approval, approvedVia, approvedHead, dups, items }) {
+function entryOf(engine, pr, { stage, code, why, step, attempts, until }, { n, outside, link, linkedBy, manual, manualWork, approval, approvedVia, approvedHead, dups, items, escalated }) {
   const info = code ? HOLDS[code] : null;
   const stuck = outsideHold(outside, code, manualWork);
+  // The supervisor qualified this head but cannot approve it (a PR the maintainer account wrote): only a person can.
+  const escalatedApproval = waitsOnEscalation(stage, code, escalated, pr);
   return {
     pr: pr.number, issue: n, title: pr.title ?? null, head: pr.headRefOid ?? null, approvedHead, approvedBy: approval?.by ?? null, approvedVia: approval ? approvedVia : null,
     ...verdictFields(verdictInfoFor(items, pr.headRefOid, engine.config)),
     ...linkFields({ outside, linkedBy, manual, link }), duplicateOf: dups.get(pr.number) ?? [],
     decision: decisionOf(engine, pr, n, code, stuck),
-    stage, why: stuck ? stuck.why(pr) : why, clears: stuck?.clears ?? info?.clears ?? null, needsYou: Boolean(stuck || info?.needsYou || (code === "refused" && !n)), step, attempts, until, ...partialField(stage),
+    stage, why: stuck ? stuck.why(pr) : why, clears: stuck?.clears ?? info?.clears ?? null, needsYou: Boolean(stuck || info?.needsYou || escalatedApproval || (code === "refused" && !n)), step, attempts, until, ...partialField(stage),
   };
 }
 const verdictFields = (info) => ({ verdictAt: info?.at ?? null, verdictRun: info?.run ?? null });
@@ -316,10 +322,18 @@ function queueRow(engine, snap, pr, c) {
   }, { items: prItems, askSettled: c.askSettled, askOpen: c.askOpen });
   const resolved = resolveQueueStage(pr, facts);
   const manualWork = hasManualLabel(pr) || hasManualLabel(issue);
-  const entry = entryOf(engine, pr, resolved, { n, outside, link, linkedBy, manual, manualWork, approval, approvedVia, approvedHead, dups: c.dups, items: prItems });
+  const entry = entryOf(engine, pr, resolved, { n, outside, link, linkedBy, manual, manualWork, approval, approvedVia, approvedHead, dups: c.dups, items: prItems, escalated: c.escalated });
   // A held entry is queued only when its hold is one the maintainer answers and nothing else stands in the way.
   const queued = isQueued(pr, { ...resolved, gate, approvedHead }, () => blockedOnlyByLabel(pr, gate, { config, snap, items: prItems, now }));
   return { entry, code: resolved.code, approval, queued };
+}
+
+// In autopilot mode: (pr) => whether the supervisor escalated this PR's current head to the maintainer; else null.
+// The supervisor doc is read once per queue build.
+function escalatedReader(engine) {
+  if (!engine.state || supervisorModeOf(engine.config, engine.dir) !== "autopilot") return null;
+  const statusOf = prStatusReader({ supervisorDoc: engine.state.doc("supervisor").get(), deadLetters: engine.state.deadLetters.list() });
+  return (pr) => statusOf(pr.number, pr.headRefOid).state === "escalated";
 }
 
 // The merge queue record (merge-queue.json, spec: workflow/spec/merge.md): for every open, non-draft, non-Manual PR that
@@ -333,6 +347,7 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
     outcomes, items, pause, now, records: readMerges(engine.state), askSettled: askSettledOf(engine.state), askOpen: askOpenOf(engine.state),
     held: new Set(gates.held.flatMap((h) => [h.issue, h.pr]).filter(Boolean)), dups: duplicateOf(snap, engine.config),
     supervisorEvents: engine.state ? engine.state.events.read({ kind: "supervisor.approve" }) : [],
+    escalated: escalatedReader(engine),
   };
   const entries = [];
   const holds = [];

@@ -577,7 +577,11 @@ test("AC-1, AC-2, AC-5 (#1910): autopilot attaches supervisorStatus and handled 
   assert.equal(auto.needsYou.items.find((it) => it.key === "p:r1:a1")?.supervisorStatus?.state, "escalated");
   assert.equal(auto.needsYou.items.find((it) => it.key === "d:d-1")?.supervisorStatus?.state, "failed");
   assert.equal(auto.needsYou.items.find((it) => it.key === "pr:10")?.supervisorStatus?.state, "handled");
-  assert.equal(auto.needsYou.items.find((it) => it.key === "pr:11")?.supervisorStatus?.state, "out-of-scope", "mine PR is out-of-scope");
+  assert.equal(auto.needsYou.items.find((it) => it.key === "pr:11")?.supervisorStatus?.state, "out-of-scope", "mine PR with no inbox entry is out-of-scope");
+  const escalated = { state: "escalated" as const, note: "the approving account is the PR author", at: "2026-12-24T01:07:00.000Z" };
+  const withEntry = classifyForYou({ ...input, supervisorInbox: { ...supervisorInbox, byKey: { ...supervisorInbox.byKey, [`pr:11:${H1}`]: escalated, [`pr:12:${H1}`]: escalated } } });
+  assert.deepEqual(withEntry.needsYou.items.find((it) => it.key === "pr:11")?.supervisorStatus, escalated, "mine PR shows its escalated inbox entry");
+  assert.equal(withEntry.needsYou.items.find((it) => it.key === "pr:12")?.supervisorStatus?.state, "out-of-scope", "a draft stays out-of-scope even with an entry");
   assert.equal(auto.needsYou.items.find((it) => it.key === "pr:12")?.supervisorStatus?.state, "out-of-scope", "draft PR is out-of-scope");
   assert.deepEqual(auto.needsYou.handled?.map((h) => h.key), ["p:r9:done1", `pr:99:${H2}`], "open PR 10 is not duplicated in handled; newest first");
 
