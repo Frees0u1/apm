@@ -4,6 +4,7 @@
 // A vendor with no entry (Muse Code and `other`) returns null and the caller draws the neutral fallback.
 import type { PluginSvgIcon } from "@getpaseo/plugin";
 import type { AgentProvider } from "../shared/agents.ts";
+import { providerOf } from "../shared/provider-of.mjs";
 
 export type Vendor = AgentProvider | "github";
 
@@ -48,8 +49,9 @@ export function vendorIcon(vendor: Vendor, dark: boolean): PluginSvgIcon | null 
 
 export const VENDORS_WITH_ICON = Object.keys(MARKS) as Vendor[];
 
-// The vendor for a provider name as a run or provider row spells it ("claude", "agy:gemini"), or null when it has no mark.
+// The vendor for a provider name as a run or provider row spells it ("claude", "agy:gemini", Paseo's "antigravity"), or null when it has no mark.
 export function vendorOf(name: string | null | undefined): Vendor | null {
-  const v = (name ?? "").split(":")[0] as Vendor;
+  if ((name ?? "").split(":")[0].trim().toLowerCase() === "github") return "github";
+  const v = providerOf(name);
   return Object.hasOwn(MARKS, v) ? v : null;
 }

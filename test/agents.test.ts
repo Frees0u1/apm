@@ -7,6 +7,7 @@ import {
   ADJECTIVES, PROVIDER_COLOR, AGENT_PROVIDERS, agentLabel, agentName, cardAgents, fnv1a, issueAgents, issueCardAgents, itemAgents, namesFor, profileAction, runsLedger, providerOf, rowLabel, SURNAMES, visibleAgents,
   type PaseoAgentInfo,
 } from "../shared/agents.ts";
+import type { AgentProvider } from "../shared/agents.ts";
 import { KNOWN_PROVIDERS } from "../shared/config-schema.mjs";
 import { providerOf as sharedProviderOf } from "../shared/provider-of.mjs";
 import { agentsOf, cardFactsOf, engineRecordsOf, supervisorAgent, repoAgents, stateDirOf } from "../server/agents.ts";
@@ -38,6 +39,26 @@ test("providers: pools are cut at the colon, anything else is other", () => {
   assert.equal(providerOf(""), "other");
   assert.equal(providerOf(undefined), "other");
   assert.equal(providerOf(null), "other");
+  assert.equal(providerOf("toString"), "other");
+});
+
+test("providers: Paseo provider ids and pools draw the same kit provider", () => {
+  for (const p of ["antigravity", "agy", "agy:gemini", "agy:claude-gpt", " Antigravity ", "ANTIGRAVITY:x"]) assert.equal(providerOf(p), "agy", p);
+  assert.equal(providerOf("codebuddy-code"), "codebuddy");
+  assert.equal(providerOf("codebuddy-code:glm"), "codebuddy");
+  assert.equal(providerOf("constructor"), "other");
+});
+
+test("card: a Paseo snapshot with the provider id antigravity draws the agy color", () => {
+  const snapshots = new Map([
+    ["g1", snap("g1", { provider: "antigravity", labels: { "apm.repo": "acme/widgets", "apm.issue": "28", "apm.role": "implementer" } })],
+    ["b1", snap("b1", { provider: "codebuddy-code", labels: { "apm.repo": "acme/widgets", "apm.issue": "28", "apm.role": "verifier" } })],
+  ]);
+  const list = cardAgents({ repo: "acme/widgets", number: 28, ledger: [], snapshots, supervisor: null });
+  const byId = Object.fromEntries(list.map((a) => [a.id, a.provider])) as Record<string, AgentProvider>;
+  assert.deepEqual(byId, { g1: "agy", b1: "codebuddy" });
+  assert.equal(PROVIDER_COLOR[byId.g1 as AgentProvider], PROVIDER_COLOR.agy);
+  assert.equal(PROVIDER_COLOR[byId.b1 as AgentProvider], PROVIDER_COLOR.codebuddy);
 });
 
 test("palette: every provider color reads on both card surfaces, and white reads on every one", () => {
