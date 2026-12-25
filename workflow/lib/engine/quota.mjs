@@ -573,10 +573,25 @@ export function weeklyQuotaAsks(engine, usage, now = Date.now()) {
     const { created, decision } = requestDecision(engineState(engine), {
       kind: "quota", key, target: `provider-${target}`, ref: null, maintainerOnly: true, notifySupervisor: false,
       question: `${target} is at ${shown} of its weekly quota${until ? `, reset ${until}` : ""}. Pause it until the reset?`,
+      questionMsg: until
+        ? { key: "kit.decision.quota.questionUntil", vars: { provider: target, quota: shown, until } }
+        : { key: "kit.decision.quota.question", vars: { provider: target, quota: shown } },
       facts: { quota: shown },
       options: [
-        { id: "pause", label: `Pause ${target}`, effect: `${target} starts no new runs until ${until ?? "you resume it"}; running work finishes`, maintainerOnly: true },
-        { id: "continue", label: "Keep using it", effect: `nothing changes; asked again only after the weekly reset`, maintainerOnly: true },
+        {
+          id: "pause", label: `Pause ${target}`, labelMsg: { key: "kit.decision.quota.pause.label", vars: { provider: target } },
+          effect: `${target} starts no new runs until ${until ?? "you resume it"}; running work finishes`,
+          effectMsg: until
+            ? { key: "kit.decision.quota.pauseUntil.effect", vars: { provider: target, until } }
+            : { key: "kit.decision.quota.pause.effect", vars: { provider: target } },
+          maintainerOnly: true,
+        },
+        {
+          id: "continue", label: "Keep using it", labelMsg: { key: "kit.decision.quota.continue.label" },
+          effect: `nothing changes; asked again only after the weekly reset`,
+          effectMsg: { key: "kit.decision.quota.continue.effect" },
+          maintainerOnly: true,
+        },
       ],
       context: { provider: target, until },
     }, now);
