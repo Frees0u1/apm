@@ -13,9 +13,10 @@ import { BLOCKED_STATE, DESIGN_STATE, placePrReview, REVIEW_STATE, WORKING_STATE
 import { allParticipatingTargets, parseTarget } from "../providers.mjs";
 import { capacityFor } from "./admit.mjs";
 import { handoffTargets } from "./control.mjs";
-import { openDecisions, showDecisions } from "./decisions.mjs";
+import { allDecisions, openDecisions, showDecisions } from "./decisions.mjs";
 import { supervisorModeOf, readMode } from "../supervisor-mode.mjs";
 import { supervisorAvailability, supervisorCandidates } from "./supervisor-agent.mjs";
+import { buildSupervisorInbox } from "./supervisor-status.mjs";
 import { approvalOf, readMerges } from "./merge.mjs";
 import { queueView, queueViewOf, readMergeQueue } from "./merge-queue.mjs";
 import { filesState } from "./state/index.mjs";
@@ -302,6 +303,9 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
 
   const bindings = listBindings(state);
   const permissions = pendingPermissions(runs, lock, bindings);
+  const supervisorInbox = supMode === "autopilot"
+    ? buildSupervisorInbox({ mode: supMode, supervisorDoc, deadLetters: state.deadLetters.list(), sessionLock: lock, allDecisions: allDecisions(stateOf(dir)), permissions, snap, now })
+    : null;
 
   // A PR whose verifier job waits in the queue (a quota pause, no free slot) stays listed, with why it waits.
   const noVerdict = pendingReviewJobs({ config, gh: null, merges: readMerges(state) }, snap, runs, []).map((j) => {
@@ -378,6 +382,7 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
     // agent the engine created. online: either is there.
     supervisorMode: supMode,
     supervisorDeadLetters,
+    supervisorInbox,
     supervisor: (lock || authorizePending || supWaiting || needsAuthorization || quiet || staleBrief) ? {
       id: lock?.id ?? null, host: lock?.host ?? null, since: lock?.since ?? null, seen: lock?.seen ?? null,
       agentId: (online ? online.paseoAgentId : null) || lock?.agent?.agentId || null,
@@ -487,6 +492,8 @@ function liveReads({ config, dir, state = filesState(dir), store = null, now = D
   c.runs = once(() => liveRunSet(st, now));
   c.queued = once(() => readQueue(dir));
   c.supMode = once(() => supervisorModeOf(config, dir));
+  c.supervisorDoc = once(() => st.doc("supervisor").get());
+  c.allDecisions = once(() => allDecisions(st));
   c.stale = once(() => (c.health() ? engineStale(c.health(), now) : null));
   // The supervisor facts that need no quota read.
   c.supFacts = once(() => {
@@ -495,7 +502,7 @@ function liveReads({ config, dir, state = filesState(dir), store = null, now = D
     const authorizePending = supMode === "autopilot" && Boolean(readMode(dir)?.authorizePending);
     const needsAuthorization = supMode === "autopilot" && !authorizePending && !readMode(dir)?.authorizedAgentId;
     const hasSupervisorAgent = Boolean(c.online() || lock?.agent?.agentId);
-    const quiet = supMode === "idle" ? null : st.doc("supervisor").get()?.quiet ?? null;
+    const quiet = supMode === "idle" ? null : c.supervisorDoc()?.quiet ?? null;
     const staleBrief = supervisorStale({ lock, supMode, quiet, now });
     return { authorizePending, needsAuthorization, hasSupervisorAgent, quiet, staleBrief, shown: Boolean(lock || authorizePending || needsAuthorization || quiet || staleBrief) };
   });
@@ -526,11 +533,25 @@ function liveReads({ config, dir, state = filesState(dir), store = null, now = D
     } : null;
   });
   c.supervisorDeadLetters = once(() => {
-    const supervisorDoc = st.doc("supervisor").get();
+    const supervisorDoc = c.supervisorDoc();
     return new Set(st.deadLetters.list().map((d) => d.id).filter((id) => {
       const item = supervisorDoc?.ledger?.[id];
       return item?.dead && !item.acked;
     })).size;
+  });
+  c.supervisorInbox = once(() => {
+    const mode = c.supMode();
+    if (mode !== "autopilot") return null;
+    return buildSupervisorInbox({
+      mode,
+      supervisorDoc: c.supervisorDoc(),
+      deadLetters: st.deadLetters.list(),
+      sessionLock: c.lock(),
+      allDecisions: c.allDecisions(),
+      permissions: c.permissions(),
+      snap: c.snap(),
+      now,
+    });
   });
   c.decisions = once(() => {
     const snap = c.snap();
@@ -691,7 +712,7 @@ export function liveStatusPart(input) {
 
 export function liveInboxPart(input) {
   const c = liveReads(input);
-  return { ...c.head(), decisions: c.decisions(), permissions: c.permissions(), noVerdict: c.noVerdict(), mergeQueue: c.mergeQueue() };
+  return { ...c.head(), decisions: c.decisions(), permissions: c.permissions(), noVerdict: c.noVerdict(), mergeQueue: c.mergeQueue(), supervisorMode: c.supMode(), supervisorInbox: c.supervisorInbox() };
 }
 
 export function liveRunsPart(input) {
@@ -762,6 +783,7 @@ export function livePanelState(input) {
     alerts: c.alerts(),
     supervisorMode: c.supMode(),
     supervisorDeadLetters: c.supervisorDeadLetters(),
+    supervisorInbox: c.supervisorInbox(),
     supervisor: c.supervisor(),
     preflight: c.preflight(),
     nonBlocking: c.nonBlocking(),

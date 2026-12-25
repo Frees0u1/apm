@@ -322,6 +322,34 @@ const supervisorSchema = z.object({
   providerReason: z.string().optional(),
 });
 
+export const SUPERVISOR_CARD_STATES = ["pending", "out-of-scope", "handled", "escalated", "failed"] as const;
+export type SupervisorCardState = typeof SUPERVISOR_CARD_STATES[number];
+export const supervisorCardStatusSchema = z.object({
+  state: z.enum(SUPERVISOR_CARD_STATES),
+  note: z.string().nullable().default(null),
+  at: z.string().nullable().default(null),
+});
+export type SupervisorCardStatus = z.infer<typeof supervisorCardStatusSchema>;
+export const forYouCategorySchema = z.enum(FOR_YOU_CATEGORIES as [typeof FOR_YOU_CATEGORIES[number], ...typeof FOR_YOU_CATEGORIES[number][]]);
+export const supervisorHandledSchema = z.object({
+  key: z.string(),
+  kind: z.enum(["permission", "decision", "pr"]),
+  category: forYouCategorySchema,
+  title: z.string().nullable(),
+  summary: z.string().nullable(),
+  ref: z.object({ issue: z.number().nullable().optional(), pr: z.number().nullable().optional() }).nullable().default(null),
+  pr: z.number().nullable().default(null),
+  head: z.string().nullable().default(null),
+  at: z.string(),
+  supervisorStatus: supervisorCardStatusSchema,
+});
+export type SupervisorHandled = z.infer<typeof supervisorHandledSchema>;
+export const supervisorInboxSchema = z.object({
+  byKey: z.record(z.string(), supervisorCardStatusSchema),
+  handled: z.array(supervisorHandledSchema),
+});
+export type SupervisorInbox = z.infer<typeof supervisorInboxSchema>;
+
 export const panelSchema = z.object({
   at: z.string(),
   health: z.object({
@@ -335,6 +363,7 @@ export const panelSchema = z.object({
   overseerMode: z.enum(["on", "recommend", "off"]).optional(), // legacy: a panel from an older engine
   supervisorMode: z.enum(["idle", "copilot", "autopilot"]).optional(),
   supervisorDeadLetters: z.number().optional(), // events the supervisor never acked within the delivery window
+  supervisorInbox: supervisorInboxSchema.nullable().optional(), // autopilot card status and 10-minute handled list; null outside autopilot
   overseer: supervisorSchema.nullable().optional(), // legacy: a panel from an older engine
   supervisor: supervisorSchema.nullable().optional(),
   nonBlocking: nonBlockingSchema.optional(),
@@ -388,7 +417,7 @@ export const engineStatusSchema = z.object({
   counts: z.object({ runs: z.number(), waits: z.number() }),
 });
 export type EngineStatus = z.infer<typeof engineStatusSchema>;
-export const inboxSchema = z.object({ repo: z.string(), decisions: z.array(decisionSchema), permissions: z.array(askSchema), noVerdict: panelSchema.shape.noVerdict, mergeQueue: mergeQueueSchema.nullable().default(null), error: z.string().nullable() });
+export const inboxSchema = z.object({ repo: z.string(), decisions: z.array(decisionSchema), permissions: z.array(askSchema), noVerdict: panelSchema.shape.noVerdict, mergeQueue: mergeQueueSchema.nullable().default(null), supervisorMode: panelSchema.shape.supervisorMode, supervisorInbox: supervisorInboxSchema.nullable().optional(), error: z.string().nullable() });
 export type Inbox = z.infer<typeof inboxSchema>;
 export const runsFeedSchema = z.object({ repo: z.string(), runs: z.array(runRowSchema), runsTotal: z.number().default(0), runsMore: z.number().default(0), runsCursor: z.string().nullable().default(null), queued: z.array(queuedJobSchema).default([]), error: z.string().nullable() });
 // How many older runs one `apm.runs.page` reads.
@@ -411,8 +440,7 @@ export type LivePanel = z.infer<typeof livePanelSchema>;
 // The parts of the live panel (`engine panel --live --part <name>`, the `panel-<name>` ops of `engine serve`): the fields
 // of `livePanelState` that one subscription reads. `liveRuns` counts the live runs (the status part carries no run rows).
 export const liveStatusSchema = panelSchema.pick({ at: true, health: true, stale: true, alerts: true, supervisorMode: true, supervisorDeadLetters: true, supervisor: true, nonBlocking: true, hostThrottle: true, preflight: true, profile: true, runtime: true, narrative: true, outbox: true, watch: true, models: true, decisions: true, permissions: true, mergeQueue: true, attention: true, capacity: true, providers: true, queue: true }).extend({ liveRuns: z.number() });
-export const liveInboxSchema = panelSchema.pick({ at: true, decisions: true, permissions: true, noVerdict: true, mergeQueue: true });
-export const forYouCategorySchema = z.enum(FOR_YOU_CATEGORIES as [typeof FOR_YOU_CATEGORIES[number], ...typeof FOR_YOU_CATEGORIES[number][]]);
+export const liveInboxSchema = panelSchema.pick({ at: true, decisions: true, permissions: true, noVerdict: true, mergeQueue: true, supervisorMode: true, supervisorInbox: true });
 export const inFlightStageSchema = z.enum(IN_FLIGHT_STAGES as [typeof IN_FLIGHT_STAGES[number], ...typeof IN_FLIGHT_STAGES[number][]]);
 export const forYouItemSchema = z.discriminatedUnion("kind", [
   z.object({
@@ -420,12 +448,14 @@ export const forYouItemSchema = z.discriminatedUnion("kind", [
     category: z.enum(["question", "approval"]),
     kind: z.literal("permission"),
     ask: askSchema,
+    supervisorStatus: supervisorCardStatusSchema.optional(),
   }),
   z.object({
     key: z.string(),
     category: z.enum(["question", "run"]),
     kind: z.literal("decision"),
     decision: decisionSchema,
+    supervisorStatus: supervisorCardStatusSchema.optional(),
   }),
   z.object({
     key: z.string(),
@@ -439,6 +469,7 @@ export const forYouItemSchema = z.discriminatedUnion("kind", [
     issues: z.array(z.number()),
     updatedAt: z.string().nullable(),
     hold: mergeEntrySchema.nullable(),
+    supervisorStatus: supervisorCardStatusSchema.optional(),
   }),
   z.object({
     key: z.string(),
@@ -448,6 +479,7 @@ export const forYouItemSchema = z.discriminatedUnion("kind", [
     title: z.string().nullable(),
     reason: z.string(),
     entry: mergeEntrySchema,
+    supervisorStatus: supervisorCardStatusSchema.optional(),
   }),
 ]);
 export type ForYouItem = z.infer<typeof forYouItemSchema>;
@@ -480,6 +512,7 @@ export type InFlightRow = z.infer<typeof inFlightRowSchema>;
 export const forYouSchema = z.object({
   needsYou: z.object({
     items: z.array(forYouItemSchema),
+    handled: z.array(supervisorHandledSchema).optional(),
     counts: z.object({
       question: z.number(),
       approval: z.number(),

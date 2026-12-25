@@ -102,7 +102,7 @@ An entry whose hold is `verifier-needs-user` or `refused` and that has an open `
 
 ## 3b. The For you model
 
-The board server serves the For you model of one repository on the `apm.for-you` subscription (`server/for-you.ts`). The shared classifier `classifyForYou` (`shared/for-you.mjs`) builds the model, and the server checks it with `forYouSchema` (`shared/panel.ts`) before each push. The model is `{ needsYou: { items, counts, total }, inFlight }`:
+The board server serves the For you model of one repository on the `apm.for-you` subscription (`server/for-you.ts`). The shared classifier `classifyForYou` (`shared/for-you.mjs`) builds the model, and the server checks it with `forYouSchema` (`shared/panel.ts`) before each push. The model is `{ needsYou: { items, handled, counts, total }, inFlight, recentlyMerged }`:
 
 - **Needs you** holds what waits on the maintainer, in four categories, in this order:
   - `question`: an `ask` decision card, or a permission request that asks a question.
@@ -111,6 +111,8 @@ The board server serves the For you model of one repository on the `apm.for-you`
   - `pr`: a PR that waits on the maintainer's approval or answer (a passed PR on its head, a design draft that waits for acceptance, a verifier question, a stale approval), or a merge hold marked `needsYou`.
 
   `counts` gives the number of items in each category. `total` is the sum of the four counts, PR items included.
+
+  In `autopilot` mode only, every active item in `needsYou.items` carries `supervisorStatus` (`{ state, note, at }`, where `state` is `pending`, `out-of-scope`, `handled`, `escalated`, or `failed`), and `needsYou.handled` lists items the supervisor handled in the last 10 minutes (`SUPERVISOR_HANDLED_MS`), sorted newest first. `needsYou.handled` drops any entry whose `key` is active or whose `kind === "pr"` matches an active PR card. Handled items never count in `needsYou.counts` or `needsYou.total`, and they do not change the PR one-group invariant. `forYouPr` passes `mine` so self-authored PRs map to `out-of-scope`. In `idle` and `copilot` modes, `supervisorInbox` is `null`, `supervisorStatus` is omitted on every item, and `needsYou.handled` is empty.
 - **In flight** holds every other open PR, one row each, with its stage. The stages, closest to the merge first: `merging`, `syncing`, `next`, `backing-off`, `held`, `approved`, `verifying`, `pending-ci`, `queued`, `reviewing`, `coding`, `conflict`, `ci-failed`, `verify-failed`, `changes-requested`, `designing`, `blocked`. A row in the merge queue carries its merge facts: `why`, `until`, `step`, `attempts`, its 1-based queue `position` and `paused`.
 
 Each open PR is in exactly one of the two groups. The model also returns `recentlyMerged`: the 2 newest entries of `mergeQueue.merged`, newest first, each `{ pr, title, sha, at }`. A PR in `recentlyMerged` is left out of In flight. Older merges are not in the model. The board reads them from GitHub when the user pages (`apm.merged.page`). A question, approval or run card can still name a PR that is In flight.
