@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { KIT_ROOT } from "../workflow/lib/config.mjs";
 import * as notifyModule from "../workflow/lib/notify.mjs";
-import { NOTIFY_EVENTS, notifyEvent } from "../shared/notify-events.mjs";
+import { NOTIFY_EVENTS, notifyEvent, renderNotify } from "../shared/notify-events.mjs";
 
 const config = { notify: ["notify-test", "{title}", "{message}"] };
 
@@ -25,20 +25,24 @@ test("catalog: eleven frozen events with unique ids and valid fields", () => {
   assert.equal(notifyEvent("nope"), null);
 });
 
-test("templates: each event renders a title and a message, and shows the ref when given", () => {
+test("templates: each event returns kit.notify.* messages or plain pass-through strings, renders a title and a message, and shows the ref when given", () => {
   const vars = { summary: "S", subject: "git push", needed: "Reply A", msg: "stuck item", what: "PR review", why: "waits", run: "run1", role: "implementer", waitMin: 5, repo: "o/r", minutes: 30, reason: "CPU 95% busy (limit 85%)" };
   for (const e of NOTIFY_EVENTS) {
-    const bare = e.template({ ...vars, ref: null });
+    const raw = e.template({ ...vars, ref: null });
+    assert.equal(typeof raw.title, "object", `${e.id} title is a catalog message`);
+    assert.match(raw.title.key, /^kit\.notify\./, e.id);
+    if (typeof raw.message === "object") assert.match(raw.message.key, /^kit\.notify\./, e.id);
+    const bare = renderNotify(e.id, { ...vars, ref: null }, "en");
     assert.ok(bare.title && bare.message, e.id);
     if (e.category === "report" || e.id === "engine.stalled" || e.id === "engine.host-overloaded" || e.id === "supervisor.reauth-needed") continue;
-    const pr = e.template({ ...vars, ref: { kind: "pr", number: 12 } });
+    const pr = renderNotify(e.id, { ...vars, ref: { kind: "pr", number: 12 } }, "en");
     assert.match(`${pr.title} ${pr.message}`, /PR #12/, e.id);
-    const issue = e.template({ ...vars, ref: { kind: "issue", number: 9 } });
+    const issue = renderNotify(e.id, { ...vars, ref: { kind: "issue", number: 9 } }, "en");
     assert.match(`${issue.title} ${issue.message}`, /#9/, e.id);
     assert.doesNotMatch(`${issue.title} ${issue.message}`, /PR #9/, e.id);
   }
   // The strings the callers built before the templates existed.
-  const t = (id, v) => notifyEvent(id).template({ ...vars, ...v });
+  const t = (id, v) => renderNotify(id, { ...vars, ...v }, "en");
   assert.deepEqual(t("permission.waiting", { ref: { kind: "pr", number: 3 } }), { title: "o/r: PR #3 implementer is waiting", message: "PR #3 implementer has waited 5m for permission to run: git push" });
   assert.deepEqual(t("supervisor.escalate", { ref: null }), { title: "o/r: supervisor could not finish PR review", message: "stuck item waits; check Paseo." });
   assert.deepEqual(t("report.needs-you", {}), { title: "APM needs you", message: "S" });
@@ -50,6 +54,29 @@ test("templates: each event renders a title and a message, and shows the ref whe
   // A stall push while a decision waits keeps the "needs you" title, as report() gave it before the templates.
   assert.deepEqual(t("engine.stalled", { needs: true }), { title: "APM needs you", message: "S" });
   assert.deepEqual(t("engine.stalled", { needs: false }), { title: "APM status", message: "S" });
+});
+
+test("renderNotify: renders zh-CN, falls back to English for unknown tags, and leaves summaries unchanged", () => {
+  const vars = { summary: "Agent summary text", subject: "Fix bug", needed: "Reply A", ref: { kind: "pr", number: 7 }, repo: "o/r", role: "implementer", waitMin: 5 };
+  assert.throws(() => renderNotify("nope", {}, "zh-CN"), /unknown notify event/);
+  // Summaries pass through unchanged under zh-CN.
+  for (const [id, extra, title] of [
+    ["report.needs-you", {}, "APM 需要你处理"],
+    ["report.status", {}, "APM 状态"],
+    ["engine.stalled", { needs: true }, "APM 需要你处理"],
+    ["engine.stalled", { needs: false }, "APM 状态"],
+  ]) {
+    assert.deepEqual(renderNotify(id, { ...vars, ...extra }, "zh-CN"), { title, message: "Agent summary text" }, id);
+  }
+  // Kit event and board event in zh-CN keep `PR #7` in English and translate the chrome.
+  assert.deepEqual(renderNotify("permission.waiting", vars, "zh-CN"), {
+    title: "o/r：PR #7 implementer 正在等待",
+    message: "PR #7 implementer 已等待 5 分钟获取运行权限：Fix bug",
+  });
+  assert.deepEqual(renderNotify("pr.ready", vars, "zh-CN"), { title: "待批准", message: "PR #7 Fix bug" });
+  // Unknown language tag falls back to English.
+  assert.deepEqual(renderNotify("permission.waiting", vars, "xx"), renderNotify("permission.waiting", vars, "en"));
+  assert.deepEqual(renderNotify("pr.ready", vars, "xx"), renderNotify("pr.ready", vars, "en"));
 });
 
 test("spec: the table in workflow/spec/notify.md equals the catalog", () => {

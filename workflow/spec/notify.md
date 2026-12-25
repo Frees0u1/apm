@@ -37,7 +37,12 @@ A test keeps the table in section 1 equal to `NOTIFY_EVENTS`.
 
 ### 2.1 Templates
 
-Each event in `NOTIFY_EVENTS` has a `template` function. The function takes the `vars` of the call, plus `repo` and `ref` from `opts`. It returns `{ title, message }`. The key, the log and the `notify` command all use that result. The `notify` command still gets only `{title}` and `{message}`.
+Each event in `NOTIFY_EVENTS` has a `template` function. The function takes the `vars` of the call, plus `repo` and `ref` from `opts`. It returns `{ title, message }`, where each part is a `kit.notify.*` catalog message (`{ key, vars }`) or a plain string. `renderNotify(eventId, vars, tag)` renders both parts in `report.language`, with English as the default. An unknown language tag gives English. The key, the log and the `notify` command all use the rendered text. The `notify` command still gets only `{title}` and `{message}`.
+
+- Agent-written summaries and engine summaries stay unchanged as plain strings.
+- PR titles, issue titles and `needed` lines stay unchanged.
+- Glossary terms (`PR`, `AI`, `Agent`, `Rebase`) stay English in every `kit.notify.*` value.
+- The log keeps the text rendered at send time. A later language change does not translate old entries.
 
 | event | `vars` |
 |---|---|

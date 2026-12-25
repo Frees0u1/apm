@@ -54,7 +54,7 @@ test("blocked only for an issue newly blocked; the notice carries Needed and ope
   assert.deepEqual(diffNotices(R, snap([], [b]), snap([], [b])).notices, []);
 });
 
-type Over = Partial<{ merged: (n: number) => Promise<boolean>; read: () => Promise<Snapshot>; enabled: boolean; record: (n: Notice) => Promise<string | null> }>;
+type Over = Partial<{ merged: (n: number) => Promise<boolean>; read: () => Promise<Snapshot>; enabled: boolean; record: (n: Notice) => Promise<string | null>; language: string }>;
 
 function harness(over: Over = {}) {
   const sent: string[] = [];
@@ -72,6 +72,7 @@ function harness(over: Over = {}) {
     // The log holds the message "logged: <body>", so a test can tell it from the local body.
     record: async (_r, n) => { recorded.push(n); return { channel: over.record ? await over.record(n) : "push", title: n.title, message: `logged: ${n.body}` }; },
     notify: async (n) => { sent.push(n.title + " " + n.key); opened.push(n.open.params); bodies.push(n.body); },
+    language: () => over.language ?? "en",
     log: (m) => { logs.push(m); },
   });
   return { notices, sent, opened, bodies, recorded, logs, reads, set: (s: Snapshot) => { state = s; }, enable: (v: boolean) => { enabled = v; } };
@@ -102,9 +103,20 @@ test("channel push: each board event is recorded and sends one notice that opens
 test("the local text equals the catalog template, for the push sent when the record fails", async () => {
   const h = harness({ record: async () => { throw new Error("no checkout"); } });
   await eachEvent(h);
-  const { notifyEvent } = await import("../shared/notify-events.mjs");
-  const want = h.recorded.map((n) => notifyEvent(n.event)!.template({ ...n.vars, ref: n.ref }).message).sort();
+  const { renderNotify } = await import("../shared/notify-events.mjs");
+  const want = h.recorded.map((n) => renderNotify(n.event, { ...n.vars, ref: n.ref }, "en").message).sort();
   assert.deepEqual([...h.bodies].sort(), want);
+});
+
+test("zh-CN fallback renders Chinese titles and keeps PR refs and titles unchanged when record fails", async () => {
+  const h = harness({ language: "zh-CN", record: async () => { throw new Error("no checkout"); } });
+  await eachEvent(h);
+  assert.deepEqual([...h.sent].sort(), [
+    "已合并 o/r#2:merged:a",
+    "已阻塞 o/r#3:blocked:t",
+    "待批准 o/r#1:ready:a",
+  ]);
+  assert.deepEqual([...h.bodies].sort(), ["#3 Reply A", "PR #1 PR 1", "PR #2 PR 2"]);
 });
 
 test("channel inbox or off: the event is recorded by the kit (which writes nothing for off) and no notice is sent", async () => {
