@@ -247,8 +247,9 @@ test("the prompt hashes ignore task content and differ between the arms (AC-2)",
 test("skillPreflight off keeps the prompt hashes and experimentVersion at their pinned values", () => {
   // Literals taken from main before the switch existed (the experiment's freeze rule). They moved once when the report
   // schema in the prompt gained option pros/cons and recommendWhy, once more when a verifier's needs-user began to require
-  // head, and once more when the preflight gained the ponytail-review and remerge-diff lines; the switch itself still changes nothing.
-  const PINNED = { template: "1e1a2617b92443cb", layout: "1e1a2617b92443cb", preflightTemplate: "154ecea38754dca5", preflight: "0b56ff8213fe0fbf" };
+  // head, once more when the preflight gained the ponytail-review and remerge-diff lines, and once more when the prompt gained the
+  // output-language rule; the switch itself still changes nothing.
+  const PINNED = { template: "72413ceb5be0bd90", layout: "72413ceb5be0bd90", preflightTemplate: "cfef3becdb9d52d3", preflight: "0b56ff8213fe0fbf" };
   const cfg = { ...config, skillPreflight: false, selfReview: { enabled: true } };
   const got = {
     template: promptHashes(cfg).template, layout: promptHashes(cfg).layout,

@@ -36,6 +36,7 @@ export const FLAGS = {
   migrate: { "--apply": false, "--force": false, "--all": false, "--name": true, "--json": false, "--by": true },
   repos: { "--json": false, "--scan": true },
   "repos list": { "--json": false, "--scan": true },
+  "repos prune": { "--dry-run": false, "--json": false },
   mcp: { "--json": false, "--provider": true, "--repo": true, "--scan": true, "--no-probe": false, "--expired-only": false, "--dry-run": false },
   "mcp list": { "--json": false, "--provider": true, "--repo": true, "--scan": true, "--no-probe": false },
   model: { "--provider": true, "--effort": true, "--json": false, "--light": false },
