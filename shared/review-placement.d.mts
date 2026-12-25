@@ -99,11 +99,16 @@ export type PrPlacementCode =
   | "stale-approval"
   | "verifier-question";
 
+/** A catalog message of the board: `key` is a `kit.*` key and `vars` fills its `{name}` marks. */
+export type ReasonMessage = { key: string; vars?: Record<string, string | number> };
+
 export type PrPlacementResult = {
   column: ReviewColumn;
   section: ReviewSectionKey;
   code: PrPlacementCode;
   reason: string;
+  /** `reason` as a catalog message (`kit.forYou.reason.*`); its English render equals `reason`. */
+  reasonMsg: ReasonMessage;
   readyForReview: boolean;
   inMergeQueue: boolean;
   verifying: boolean;

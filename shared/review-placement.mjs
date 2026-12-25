@@ -41,13 +41,20 @@ function reviewerGateActive(review) {
   return slots.some((s) => !["returned", "skipped"].includes(s.status)) || !review.sent;
 }
 
+// The reason text of a merge-queue entry and, where one code gives several texts, its catalog variant and values.
 function queueReason(entry, checks) {
-  if (entry.stage === "merging") return "Merging";
-  if (entry.stage === "syncing") return checks === "pending" ? "Waiting for CI" : "Syncing with main";
-  if (entry.stage === "next") return "Next in merge queue";
-  if (entry.stage === "backing-off") return "Merge retry backoff";
-  if (entry.stage === "held") return entry.why ? `Held: ${entry.why}` : "Held in merge queue";
-  return "Merging";
+  if (entry.stage === "merging") return { reason: "Merging" };
+  if (entry.stage === "syncing") {
+    return checks === "pending" ? { reason: "Waiting for CI", variant: "syncing-ci" } : { reason: "Syncing with main" };
+  }
+  if (entry.stage === "next") return { reason: "Next in merge queue" };
+  if (entry.stage === "backing-off") return { reason: "Merge retry backoff" };
+  if (entry.stage === "held") {
+    return entry.why
+      ? { reason: `Held: ${entry.why}`, variant: "held-why", vars: { why: entry.why } }
+      : { reason: "Held in merge queue", variant: "held-queue" };
+  }
+  return { reason: "Merging" };
 }
 
 // Active or queued agent rework for a PR: a live non-verifier run, a binding turn, a queued
@@ -150,17 +157,22 @@ export function placePrReview(input) {
   const isBlocked = Boolean(blocked || states.includes(BLOCKED_STATE));
   const issues = Array.isArray(engine?.issues) ? engine.issues : [];
 
-  const result = (column, reason, code, { readyForReview = false, inMergeQueue = false, verifying = false } = {}) => ({
+  // `reasonMsg` is the catalog message of `reason`: the key is `kit.forYou.reason.<variant or code>`.
+  const result = (column, reason, code, { readyForReview = false, inMergeQueue = false, verifying = false, variant = code, vars } = {}) => ({
     column,
     section: sectionForColumn(column),
     code,
     reason,
+    reasonMsg: { key: `kit.forYou.reason.${variant}`, ...(vars ? { vars } : {}) },
     readyForReview,
     inMergeQueue,
     verifying,
   });
 
-  const heldResult = (hold) => result("revise", hold.why ? `Held: ${hold.why}` : "Held", "held");
+  const heldResult = (hold) =>
+    hold.why
+      ? result("revise", `Held: ${hold.why}`, "held", { variant: "held-why", vars: { why: hold.why } })
+      : result("revise", "Held", "held");
 
   // 1. Draft PRs: design drafts awaiting acceptance stay actionable in To review,
   // unless an agent is revising them (live run, binding turn, queued job or inbox item).
@@ -230,7 +242,8 @@ export function placePrReview(input) {
 
   // 5. Merging: accepted into mergeQueue.prs for the current head (preserves syncing with pending CI, next, backing-off, held).
   if (queueEntry) {
-    return result("merge", queueReason(queueEntry, checks), MERGE_QUEUE_STAGES.has(queueEntry.stage) ? queueEntry.stage : "merging", { inMergeQueue: true });
+    const { reason, variant, vars } = queueReason(queueEntry, checks);
+    return result("merge", reason, MERGE_QUEUE_STAGES.has(queueEntry.stage) ? queueEntry.stage : "merging", { inMergeQueue: true, variant, vars });
   }
 
   // Head-matched hold entry: awaiting-approval / stale-approval means maintainer approval is next, unless the PR is

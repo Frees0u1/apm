@@ -278,6 +278,7 @@ function classifyPr(p, index, ctx) {
         pr: prNum,
         title,
         reason: placed.reason,
+        reasonMsg: placed.reasonMsg,
         code: placed.code,
         draft: Boolean(p.isDraft),
         issues,
@@ -298,6 +299,8 @@ function classifyPr(p, index, ctx) {
         pr: prNum,
         title: title ?? holdForNeedsYou.title ?? null,
         reason: holdForNeedsYou.why || placed.reason,
+        // The bare hold `why` is free engine text: the client shows it as it is.
+        ...(holdForNeedsYou.why ? {} : { reasonMsg: placed.reasonMsg }),
         entry: holdForNeedsYou,
         ...(ctx.isAutopilot ? { supervisorStatus: OUT_OF_SCOPE } : {}),
       },
@@ -313,6 +316,7 @@ function classifyPr(p, index, ctx) {
         title,
         stage: stageForCode(placed.code),
         reason: placed.reason,
+        reasonMsg: placed.reasonMsg,
         position: 0,
         merge: mergeFactsFor(queueEntry, holdEntry, prNum, ctx.queuePositions, ctx.mergeQueue?.paused),
         issues,
@@ -334,6 +338,7 @@ function appendOrphanHolds(prItems, seenPrs, mqPrs, mergeQueue, isAutopilot) {
       pr: entry.pr,
       title: entry.title ?? null,
       reason: entry.why || "Held",
+      ...(entry.why ? {} : { reasonMsg: { key: "kit.forYou.reason.held" } }),
       entry,
       ...(isAutopilot ? { supervisorStatus: OUT_OF_SCOPE } : {}),
     });

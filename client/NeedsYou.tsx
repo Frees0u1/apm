@@ -611,7 +611,7 @@ function PrCard({ p, it }: { p: CardEnv; it: PrItem }) {
   const t = useT();
   const review = <Btn kind="secondary" label={t("needsYou.review")} a11y={t("needsYou.reviewPr", { n: it.pr })} disabled={!p.canOpenReview(p.repo, it.pr)} onPress={() => p.onOpenReview(p.repo, it.pr)} />;
   const sup = useSupervisorRow(p.status);
-  return <Row first={p.first} icon="GitPullRequest" iconColor={c.statusSuccess} tag={p.tag} {...sup} title={p.strong(`#${it.pr}${it.title ? ` ${it.title}` : ""}`)} meta={p.tagged(prCardMeta(it))} right={review}><SupervisorNote p={p} /></Row>;
+  return <Row first={p.first} icon="GitPullRequest" iconColor={c.statusSuccess} tag={p.tag} {...sup} title={p.strong(`#${it.pr}${it.title ? ` ${it.title}` : ""}`)} meta={p.tagged(prCardMeta({ ...it, reason: t.message(it.reasonMsg, it.reason) }))} right={review}><SupervisorNote p={p} /></Row>;
 }
 
 // The one card of a Needs you item: a worker's question, a held issue filing or a command to run, a decision, a merge
