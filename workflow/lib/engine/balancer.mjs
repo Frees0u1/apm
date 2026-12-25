@@ -47,7 +47,7 @@ export function pickProvider(opts) {
     const n = load[target] ?? 0;
     const row = { target, order, headroom, load: n, score: headroom - loadWeight * (n / Math.max(1, capacity[target] ?? 1)) };
     const s = quotaSettingsFor(config, target);
-    const pct = startWork && config.quota?.startWorkPercent != null ? Math.min(s.pausePercent, config.quota.startWorkPercent) : s.pausePercent;
+    const pct = startWork && s.startWorkPercent != null ? Math.min(s.pausePercent, s.startWorkPercent) : s.pausePercent;
     if (paused.has(target)) row.excluded = "paused";
     else if (s.enabled && quotaCheck(config, usage, target, pct, now).over) row.excluded = "over quota";
     else if (isAvailable && !isAvailable(target)) row.excluded = "unavailable";
