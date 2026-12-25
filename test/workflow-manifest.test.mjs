@@ -62,6 +62,9 @@ test("manifest: lookup takes the sub-command's entry, else the command's; apmRul
   assert.ok(apmRules("supervisor").allow.includes("work"));
   assert.ok(apmRules("supervisor").deny.includes("work resume"));
   assert.deepEqual(lookup("work", "resume").roles, []);
+  // repos prune deletes registry entries: no agent role runs it, while `repos` itself stays readable.
+  assert.deepEqual(lookup("repos", "prune").roles, []);
+  assert.ok(lookup("repos", "list").roles.includes("verifier"));
   // Closing for good is a maintainer's too.
   assert.ok(apmRules("supervisor").deny.includes("work close"));
   assert.deepEqual(lookup("work", "close").roles, []);
