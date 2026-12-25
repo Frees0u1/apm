@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { discoverRepos, formatRepos, readRegistry, registerRepo, registryPath, scanRepos, tryRegisterRepo, withRegistryLock, writeRegistry } from "../workflow/lib/repos.mjs";
+import { discoverRepos, formatPrune, formatRepos, pruneRegistry, readRegistry, registerRepo, registryPath, scanRepos, tryRegisterRepo, withRegistryLock, writeRegistry } from "../workflow/lib/repos.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
 
 const CLI = path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs");
@@ -476,6 +476,53 @@ test("repos: a registry lock holder outliving staleMs does not delete the new ho
     fs.writeFileSync(aReleased, "done");
     await childDone;
     assert.deepEqual(fs.readdirSync(path.dirname(target)), []);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("repos prune: removes only entries whose path is missing; dry run writes nothing; the CLI prints and --json parses (#1963)", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "apm-repos-prune-"));
+  const env = { XDG_CONFIG_HOME: path.join(tmp, "xdg") };
+  try {
+    const real = makeRepo(path.join(tmp, "real"), { remote: "https://github.com/Acme/Real.git" });
+    const bare = makeRepo(path.join(tmp, "bare"), { config: null });
+    const plain = path.join(tmp, "plain");
+    fs.mkdirSync(plain);
+    const gone = path.join(tmp, "gone");
+    const entry = (slug, p) => ({ slug, path: p, lastSeen: "2026-12-06T01:00:00.000Z" });
+    const start = [entry("Acme/Real", real), entry("local/bare", bare), entry("local/plain", plain), entry("local/gone", gone)];
+    const file = registryPath(env);
+    writeRegistry({ version: 1, repos: start }, { env });
+    const before = fs.readFileSync(file, "utf8");
+
+    const dry = pruneRegistry({ env, dryRun: true });
+    assert.deepEqual(dry.removed.map((r) => r.slug), ["local/gone"]);
+    assert.equal(dry.kept, 3);
+    assert.equal(fs.readFileSync(file, "utf8"), before, "a dry run writes nothing");
+    assert.match(formatPrune(dry), /would remove {2}local\/gone/);
+
+    const cli = runCli(tmp, env, "repos", "prune", "--json");
+    assert.equal(cli.status, 0, cli.stderr);
+    assert.deepEqual(JSON.parse(cli.stdout).removed.map((r) => r.slug), ["local/gone"]);
+    // The unconfigured checkout, the non-git folder and the real checkout stay.
+    assert.deepEqual(readRegistry({ env }).repos.map((r) => r.slug), ["Acme/Real", "local/bare", "local/plain"]);
+    assert.deepEqual(pruneRegistry({ env }), { removed: [], kept: 3, dryRun: false });
+    assert.match(formatPrune({ removed: [], kept: 3, dryRun: false }), /^0 removed, 3 kept$/);
+    const bad = runCli(tmp, env, "repos", "prune", "extra");
+    assert.notEqual(bad.status, 0);
+    assert.match(bad.stderr, /repos prune \[--dry-run\]/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("repos prune: a missing registry is not an error and creates no file", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "apm-repos-prune-none-"));
+  const env = { XDG_CONFIG_HOME: path.join(tmp, "xdg") };
+  try {
+    assert.deepEqual(pruneRegistry({ env }), { removed: [], kept: 0, dryRun: false });
+    assert.ok(!fs.existsSync(path.dirname(registryPath(env))));
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

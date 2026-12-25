@@ -67,7 +67,7 @@ test("test setup: a given APM_TEST_TMP is used as it is: no sweep, no cleanup, a
   const r = run();
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.stdout.trim().split(" ")[0], own);
-  assert.equal(r.stdout.trim().split(" ")[1], "1", "the leak guard is the one exit handler (no cleanup of a folder that is not the setup's)");
+  assert.equal(r.stdout.trim().split(" ")[1], "2", "the two guards (engine state, real registry) are the only exit handlers (no cleanup of a folder that is not the setup's)");
   assert.ok(fs.existsSync(dead), "no sweep when the folder is given");
   assert.ok(fs.existsSync(own), "a given folder is not removed");
   // Without the variable the same setup sweeps the dead folder of the base it lists.
@@ -130,4 +130,43 @@ test("test setup: a system temporary folder that cannot be used leaves the run i
   assert.equal(path.dirname(dir), base);
   assert.match(path.basename(dir), /^test-[A-Za-z0-9]{6}$/);
   assert.ok(!fs.existsSync(dir), `${dir} is left behind`);
+});
+
+// A caller that exports APM_CONFIG_HOME (a developer, a CI job) must not make the suite write there. Both child runs get a
+// registry of their own as the "real" one, so the machine's registry is never touched.
+const withRealRegistry = (script) => {
+  const sys = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "real-reg-")));
+  const home = path.join(sys, "caller-config");
+  fs.mkdirSync(home);
+  const env = { ...process.env, APM_CONFIG_HOME: home, REAL_HOME: home, XDG_STATE_HOME: path.join(sys, "caller-state"), APM_TEST_REPO_TMP: path.join(sys, "repo-tmp") };
+  for (const v of ["APM_TEST_TMP", "TMP", "TEMP"]) delete env[v];
+  const r = spawnSync(process.execPath, ["--import", path.join(ROOT, "test", "setup.mjs"), "-e", script], { cwd: ROOT, env, encoding: "utf8" });
+  return { r, home };
+};
+// A child script that writes one entry into the caller's real registry (REAL_HOME is where the caller's APM_CONFIG_HOME points).
+const writeEntry = (entryPath) => `const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  fs.writeFileSync(path.join(process.env.REAL_HOME, 'repositories.json'), JSON.stringify({ version: 1, repos: [{ slug: 'x/entry', path: ${entryPath}, lastSeen: null }] }));`;
+
+test("test setup: APM_CONFIG_HOME and XDG_STATE_HOME of the caller are replaced by the run's own folders", () => {
+  const { r, home } = withRealRegistry("console.log(process.env.APM_CONFIG_HOME, process.env.XDG_STATE_HOME, process.env.TMPDIR)");
+  assert.equal(r.status, 0, r.stderr);
+  const [config, state, tmp] = r.stdout.trim().split(" ");
+  assert.notEqual(config, home);
+  assert.ok(config.startsWith(tmp + path.sep), config);
+  assert.ok(state.startsWith(tmp + path.sep), state);
+});
+
+test("test setup: the exit guard fails a run that adds a temporary checkout to the caller's real registry (#1963)", () => {
+  const { r } = withRealRegistry(writeEntry("path.join(os.tmpdir(), 'leaked-checkout')"));
+  assert.notEqual(r.status, 0, "the guard sets a non-zero exit");
+  assert.match(r.stderr, /test guard: .*real registry/);
+  assert.match(r.stderr, /leaked-checkout/);
+  assert.match(r.stderr, /#1963/);
+});
+
+test("test setup: the exit guard ignores an entry of a real repository and a missing registry", () => {
+  const missing = withRealRegistry("");
+  assert.equal(missing.r.status, 0, missing.r.stderr);
+  const real = withRealRegistry(writeEntry("'/opt/not-temporary/real'"));
+  assert.equal(real.r.status, 0, real.r.stderr);
 });
