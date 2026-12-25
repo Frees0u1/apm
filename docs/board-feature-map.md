@@ -103,7 +103,8 @@ Component `BlockedSheet` in `client/TaskBoard.tsx`.
 | Blocked sheet | view |
 | Blocked sheet › Show more or less | control |
 | Blocked sheet › Open on GitHub | control |
-| Blocked sheet › Reply (×2) | control |
+| Blocked sheet › Reply | control |
+| Blocked sheet › Reply and unblock | control |
 
 ## Run work buttons
 
@@ -355,7 +356,8 @@ Component `IntakeButtons` in `client/NeedsYou.tsx`.
 
 | Name | Kind |
 |---|---|
-| Needs you › File issue (×2) | control |
+| Needs you › File issue | control |
+| Needs you › File edited issue | control |
 | Needs you › Edit issue | control |
 | Needs you › Cancel edit | control |
 | Needs you › Decline issue (×2) | control |
@@ -450,7 +452,8 @@ Component `RequestRowCard` in `client/Requests.tsx`.
 | Request row › Change | control |
 | Request row › Close | control |
 | Request row › Set type | control |
-| Request row › Open (×2) | control |
+| Request row › Open | control |
+| Request row › Open closed | control |
 | Request row › Edit | control |
 | Request row › Retry | control |
 | Request row › Clear | control |
@@ -468,7 +471,7 @@ Component `RequestsListBody` in `client/Requests.tsx`.
 
 ## Request status card
 
-Component `IssueCardItem` in `client/Requests.tsx`.
+Component `IssueCardItem` in `client/IssueCardItem.tsx`.
 
 | Name | Kind |
 |---|---|

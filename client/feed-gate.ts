@@ -6,28 +6,30 @@ import type { FeedGateState } from "../shared/cards.ts";
 import type { EngineStatus } from "../shared/panel.ts";
 import type { SubscriptionStatus } from "./feed-watch.ts";
 import { errorText } from "./format.ts";
+import type { MessageKey, useT } from "./i18n/index.ts";
 
 type FeedWatchView = { status: SubscriptionStatus; error: Error | null; stalled: boolean };
 type FeedGateResult = Omit<FeedGateState, "retry">;
+type T = ReturnType<typeof useT>;
 
-// What a stalled feed says: the view is still waiting, and Retry opens a new subscription.
-export const STALLED_TEXT = "No answer yet";
-const CLOSED_TEXT = "The connection closed";
+// What a stalled feed says: the view is still waiting, and Retry opens a new subscription. A key, translated by `feedGate`.
+export const STALLED_TEXT = "common.feed.stalled" satisfies MessageKey;
+const CLOSED_TEXT = "common.feed.closed" satisfies MessageKey;
 
-export function feedGate(s: FeedWatchView, hasData: boolean): FeedGateResult {
+export function feedGate(t: T, s: FeedWatchView, hasData: boolean): FeedGateResult {
   if (hasData) return { state: "data", error: null };
   // The transport wraps an RPC error ("Request failed: <reason> requestType=… code=…"); the view shows the reason.
-  if (s.status === "error") return { state: "failed", error: s.error?.message ? errorText(s.error.message) : CLOSED_TEXT };
-  if (s.status === "closed") return { state: "failed", error: CLOSED_TEXT };
-  if (s.stalled) return { state: "failed", error: STALLED_TEXT };
+  if (s.status === "error") return { state: "failed", error: s.error?.message ? errorText(s.error.message) : t(CLOSED_TEXT) };
+  if (s.status === "closed") return { state: "failed", error: t(CLOSED_TEXT) };
+  if (s.stalled) return { state: "failed", error: t(STALLED_TEXT) };
   return { state: "loading", error: null };
 }
 
 // A status event with no engine panel is data that a panel view cannot show: the panel read failed (error), or this host
 // has no checkout of the repository. The view shows why in place of its skeleton. Null when the panel is there.
-export function noPanelText(status: Pick<EngineStatus, "repo" | "panel" | "error"> | null): string | null {
+export function noPanelText(t: T, status: Pick<EngineStatus, "repo" | "panel" | "error"> | null): string | null {
   if (!status || status.panel) return null;
-  return status.error ? errorText(status.error) : `This host has no checkout of ${status.repo}`;
+  return status.error ? errorText(status.error) : t("common.feed.noCheckout", { repo: status.repo });
 }
 
 // Several feeds behind one view: failed when any failed (with the first one's error), loading when any loads, else data.

@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
+import { createI18n, t, type Catalog } from "../client/i18n/index.ts";
+import { mergeSharedCatalogs } from "../client/i18n/catalogs/index.ts";
 import { decisionOptionParts, decisionQuestion, decisionTitleText, displayOptionLabel, groupDecisionOptions, recAttribution } from "../client/recommendation.ts";
-import { decisionSchema } from "../shared/panel.ts";
 import sharedEn from "../shared/i18n/catalogs/en.mjs";
 import sharedZhCN from "../shared/i18n/catalogs/zh-CN.mjs";
-import { mergeSharedCatalogs } from "../client/i18n/catalogs/index.ts";
-import { createI18n, type Catalog } from "../client/i18n/index.ts";
+import { decisionSchema } from "../shared/panel.ts";
 
 const THREE = [{ id: "A" }, { id: "B" }, { id: "C" }];
 
@@ -43,13 +43,13 @@ test("DecisionCard renders agent choices through decisionOptionParts and engine 
   // Engine options sit in a wrapping button row; each has an Info IconButton with accessible label and expanded state,
   // while the action button's accessible label keeps its effect. The live region stays mounted while the row is shown
   // so the first Info press is announced, and a recommended workflow option is named in the mark and highlighted.
-  assert.match(src, /<IconButton icon="Info" label=\{`What \$\{optionLabel\(o\)\} does`\} expanded=\{infoOpen\}/);
+  assert.match(src, /<IconButton icon="Info" label=\{t\("needsYou\.decision\.whatDoes", \{ label: optionLabel\(o\) \}\)\} expanded=\{infoOpen\}/);
   assert.doesNotMatch(src, /\{openedEngineOption \?\s*\(\s*<Text accessibilityLiveRegion="polite"/);
   assert.match(src, /<Text accessibilityLiveRegion="polite"[^>]*>\s*\{openedEngineOption \? `\$\{optionLabel\(openedEngineOption\)\}: \$\{renderedEffect\(openedEngineOption\)\}` : ""\}/);
   assert.match(src, /<RecommendedMark rec=\{marked\} marked option=\{optionLabel\(recommendedWorkflow\)\} \/>/);
-  assert.match(src, /const a11y = `Answer \$\{d\.id\}: \$\{optionLabel\(o\)\}\$\{isRec \? " \(recommended\)" : ""\}, \$\{renderedEffect\(o\)\}`/);
+  assert.match(src, /const a11y = t\(isRec \? "needsYou\.decision\.answerRecA11y" : "needsYou\.decision\.answerA11y", \{ id: d\.id, label: optionLabel\(o\), effect: renderedEffect\(o\) \}\)/);
   assert.match(src, /kind=\{isRec \? "accent" : "secondary"\}/);
-  assert.match(src, /a11y=\{`Answer \$\{d\.id\}: \$\{optionLabel\(o\)\}, \$\{renderedEffect\(o\)\}`\}/);
+  assert.match(src, /a11y=\{t\("needsYou\.decision\.answerA11y", \{ id: d\.id, label: optionLabel\(o\), effect: renderedEffect\(o\) \}\)\}/);
   assert.match(src, /const t = useT\(\)/);
   assert.match(src, /decisionQuestion\(d, t\.message\)/);
   assert.match(src, /t\.message\(o\.labelMsg, o\.label\)/);
@@ -58,10 +58,10 @@ test("DecisionCard renders agent choices through decisionOptionParts and engine 
 });
 
 test("attribution names the supervisor, another role, or nobody", () => {
-  assert.equal(recAttribution("supervisor"), "Supervisor recommends");
-  assert.equal(recAttribution("overseer-1"), "Supervisor recommends");
-  assert.equal(recAttribution("implementer"), "Implementer recommends");
-  assert.equal(recAttribution(null), "Recommended");
+  assert.equal(recAttribution("supervisor", t), "Supervisor recommends");
+  assert.equal(recAttribution("overseer-1", t), "Supervisor recommends");
+  assert.equal(recAttribution("implementer", t), "Implementer recommends");
+  assert.equal(recAttribution(null, t), "Recommended");
 });
 
 test("the choice label carries the identifier only for an A to F id or a number id", () => {

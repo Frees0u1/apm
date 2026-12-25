@@ -3,9 +3,14 @@
 // resubscribe driver with a fake subscribe and a fake clock.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { feedGate, mergeGates, noPanelText, STALLED_TEXT } from "../client/feed-gate.ts";
+import { feedGate as gateOf, mergeGates, noPanelText as panelText, STALLED_TEXT } from "../client/feed-gate.ts";
+import { t } from "../client/i18n/index.ts";
 import { createBoardSubscriptionDriver, STALL_MS, type DriverClock, type DriverObserver } from "../client/feed-watch.ts";
 import type { FeedGateState } from "../shared/cards.ts";
+
+// The functions under test take the translate function; the tests read the English text.
+const feedGate = (s: Parameters<typeof gateOf>[1], hasData: boolean) => gateOf(t, s, hasData);
+const noPanelText = (status: Parameters<typeof panelText>[1]) => panelText(t, status);
 
 function fakeClock(start = 1_000) {
   let now = start;
@@ -52,7 +57,7 @@ test("skeleton, then the stall error after STALL_MS, then Retry loads again, the
   f.fc.advance(STALL_MS - 1);
   assert.equal(f.gate().state, "loading", "still the skeleton just before STALL_MS");
   f.fc.advance(1);
-  assert.deepEqual(f.gate(), { state: "failed", error: STALLED_TEXT });
+  assert.deepEqual(f.gate(), { state: "failed", error: t(STALLED_TEXT) });
 
   f.driver.retry();
   assert.equal(f.handles.length, 2, "Retry opens a new subscription");

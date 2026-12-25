@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { findSvgIconProblem } from "@getpaseo/plugin";
+import { t } from "../client/i18n/index.ts";
 import { permissionFlowSchema, type PermissionFlow } from "../shared/stats.ts";
 import { flowCrossings, flowEdges, flowSummary, layoutFlow, ribbonPath } from "../client/permission-flow.ts";
 
@@ -86,11 +87,11 @@ test("ribbonPath draws valid SVG inside the chart", () => {
 });
 
 test("flowSummary reads each count, and skips the empty ones", () => {
-  const s = flowSummary(flow());
+  const s = flowSummary(flow(), t);
   assert.match(s, /Permission requests 100/);
   assert.match(s, /autopilot allowed 8/);
   assert.match(s, /you always allowed 4/);
-  assert.doesNotMatch(flowSummary(flow({ autopilot: 0 })), /autopilot/);
+  assert.doesNotMatch(flowSummary(flow({ autopilot: 0 }), t), /autopilot/);
 });
 
 test("permissionFlowSchema reads a flow; permissions parse with and without one", () => {

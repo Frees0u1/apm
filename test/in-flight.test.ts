@@ -2,10 +2,14 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { actedCards, inFlightFacts, inFlightShown, type InFlightActed } from "../client/in-flight.ts";
+import { t } from "../client/i18n/index.ts";
+import { actedCards, inFlightFacts as factsWith, inFlightShown, type InFlightActed } from "../client/in-flight.ts";
 import { dropNeeds, needsPrKeys, type NeedsYouModel } from "../client/needs-you.ts";
 import { classifyForYou } from "../shared/for-you.mjs";
 import type { InFlightRow } from "../shared/panel.ts";
+
+// The facts in English: the real `t` of the board.
+const inFlightFacts = (...args: [Parameters<typeof factsWith>[0], Parameters<typeof factsWith>[1], number]) => factsWith(...args, t);
 
 const NOW = Date.parse("2026-12-24T10:00:00Z");
 const REPO = "acme/widgets";
@@ -78,7 +82,7 @@ test("a card the PR act overlay drops from Needs you is an In flight stand-in, w
 // A button around the title hides its heading role from screen readers. The title stays a heading (Title in client/panel-kit.tsx), and only the chevron is the toggle, with its expanded state.
 test("the In flight title is a heading outside the toggle; the chevron button carries the expanded state", () => {
   const src = readFileSync(new URL("../client/InFlight.tsx", import.meta.url), "utf8");
-  assert.match(src, /<Title text="In flight" count=\{items\.length\} right=\{\(\s*<Press accessibilityRole="button" aria-expanded=\{shown\} accessibilityState=\{\{ expanded: shown \}\}/);
+  assert.match(src, /<Title text=\{t\("inFlight\.title"\)\} count=\{items\.length\} right=\{\(\s*<Press accessibilityRole="button" aria-expanded=\{shown\} accessibilityState=\{\{ expanded: shown \}\}/);
   assert.doesNotMatch(src, /<Press[^>]*>\s*<Title/, "no button wraps the title");
 });
 

@@ -1,6 +1,6 @@
 // The recommendation mark of a decision card (docs/design.md 9.3.1): pure helpers, no react-native, so `node --test` runs them.
 import type { WireMessage } from "../shared/i18n/render.mjs";
-
+import type { Translate } from "./i18n/index.ts";
 export type Rec = { option: string; why: string; by: string | null; at: string };
 type MessageRenderer = (msg: WireMessage | null | undefined, fallback: string) => string;
 
@@ -24,10 +24,10 @@ export function decisionTitleText(
 }
 
 // Who recommends: the overseer or supervisor is "Supervisor"; any other role is named; nobody named gives "Recommended".
-export function recAttribution(by: string | null): string {
-  if (!by) return "Recommended";
-  const who = by.startsWith("overseer") || by.startsWith("supervisor") ? "Supervisor" : by[0].toUpperCase() + by.slice(1);
-  return `${who} recommends`;
+export function recAttribution(by: string | null, t: Translate): string {
+  if (!by) return t("review.rec.recommended");
+  const who = by.startsWith("overseer") || by.startsWith("supervisor") ? t("review.rec.supervisor") : by[0].toUpperCase() + by.slice(1);
+  return t("review.rec.recommends", { who });
 }
 
 // The label a decision choice shows beside its own control: the identifier plus the label for a report option
