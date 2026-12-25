@@ -6,7 +6,7 @@ The plugin shows one repository at a time, chosen in the title, with its engine 
 
 ## Screenshots
 
-The screenshots use fixture data from `npm run screenshots` ([Development](development.md)). The tabs are in this order: For you, Tasks, APM, Agents, Stats, Docs.
+The screenshots use fixture data from `npm run screenshots` ([Development](development.md)). The tabs are in this order: For you, Agents, Tasks, Stats, Docs, APM.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/board-tasks-dark.png">
