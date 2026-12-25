@@ -7,7 +7,7 @@ compatibility: Requires the apm-flow CLI, GitHub CLI 2.48+, and Paseo with the A
 
 # Supervisor
 
-The APM engine is deterministic code. The engine reads GitHub once per tick, starts workers as Paseo agents, collects and publishes worker reports, routes reports with `workflow/spec/report.md`, retries work within budget, and fills capacity. You do none of that.
+**Language.** Output language: write GitHub text and repository text in `submit.language`. This covers titles and bodies of issues and PRs, comments, plans, review findings, verifier reports, the report details above the block, `summary`, `findings`, `apm-plan`, commit messages, code comments and defect filings. Write each decision-card field in `report.language`. The fields are `needs`, `options[].label`, `options[].does`, `options[].pros`, `options[].cons`, `recommendWhy` and the `--why` text of `apm-flow decide recommend`. Write the board UI, supervisor reports, notifications and replies to the user in `report.language`. Pick the writing skill from `docSkills` by the language of the text. The table is the Output language section of workflow/spec/report.md. The brief of the engine gives the resolved values of both settings. A gap issue that you file uses `submit.language`. The APM engine is deterministic code. The engine reads GitHub once per tick, starts workers as Paseo agents, collects and publishes worker reports, routes reports with `workflow/spec/report.md`, retries work within budget, and fills capacity. You do none of that.
 
 The maintainer switches your mode at any time in the APM board (Engine header or APM Settings) or with `apm-flow supervisor mode <idle|copilot|autopilot>`. The switch takes effect immediately:
 

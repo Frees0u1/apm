@@ -234,6 +234,7 @@ function buildNewBriefEntry(ctx, newIds, newEvents) {
     events: newEventLines,
     mode: supMode,
     language: engine.config.report?.language ?? "en",
+    submitLanguage: engine.config.submit?.language ?? "en",
     authorized: supMode !== "autopilot" || authorizePending || isAuthorizedAgent(engine.dir, agentId),
   });
   return {
@@ -357,7 +358,7 @@ export async function createSupervisorStep(ctx) {
     worktree: null,
     worktreeKey: SUPERVISOR_KEY,
     primaryProject: true,
-    prompt: ctx.buildPrompt({ repo: engine.repo, root: engine.config.root, rules, decisions: pending, pause, liveRuns, facts, fresh, events: supEventLines, mode: supMode, language: engine.config.report?.language ?? "en" }),
+    prompt: ctx.buildPrompt({ repo: engine.repo, root: engine.config.root, rules, decisions: pending, pause, liveRuns, facts, fresh, events: supEventLines, mode: supMode, language: engine.config.report?.language ?? "en", submitLanguage: engine.config.submit?.language ?? "en" }),
     ...(attachments ? { attachments } : {}),
     outputSchema: null,
     provider: choice.paseo.provider,

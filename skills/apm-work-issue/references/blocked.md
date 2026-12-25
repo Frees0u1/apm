@@ -1,6 +1,6 @@
 # Blocked, split and the report fields
 
-Read this file before you hand back `needs-user` or `split`, and when an issue carries an earlier block.
+Read this file before you hand back `needs-user` or `split`, and when an issue carries an earlier block. **Language.** Output language: write GitHub text and repository text in `submit.language`. This covers titles and bodies of issues and PRs, comments, plans, review findings, verifier reports, the report details above the block, `summary`, `findings`, `apm-plan`, commit messages, code comments and defect filings. Write each decision-card field in `report.language`. The fields are `needs`, `options[].label`, `options[].does`, `options[].pros`, `options[].cons`, `recommendWhy` and the `--why` text of `apm-flow decide recommend`. Write the board UI, supervisor reports, notifications and replies to the user in `report.language`. Pick the writing skill from `docSkills` by the language of the text. The table is the Output language section of workflow/spec/report.md. In a `needs-user` report, the card fields use `report.language`. The `<!-- apm:needs-user -->` comment on GitHub uses `submit.language`.
 
 ## Block comment
 

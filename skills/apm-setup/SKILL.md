@@ -7,7 +7,7 @@ compatibility: Requires a shell with git; installs or checks Node.js 22+, GitHub
 
 # Set up the APM workflow
 
-Every step is idempotent. Check first. Change only items that do not exist. Do not overwrite the choices of the maintainer. Use `apm-flow` commands. Do not use hand-written shell commands. Ask the maintainer only for items that you cannot infer. Stop at an item that needs action by the maintainer. Examples are install of system software, sign-in, and creation of a GitHub App. Tell the maintainer the exact command or click.
+**Language.** Output language: write GitHub text and repository text in `submit.language`. This covers titles and bodies of issues and PRs, comments, plans, review findings, verifier reports, the report details above the block, `summary`, `findings`, `apm-plan`, commit messages, code comments and defect filings. Write each decision-card field in `report.language`. The fields are `needs`, `options[].label`, `options[].does`, `options[].pros`, `options[].cons`, `recommendWhy` and the `--why` text of `apm-flow decide recommend`. Write the board UI, supervisor reports, notifications and replies to the user in `report.language`. Pick the writing skill from `docSkills` by the language of the text. The table is the Output language section of workflow/spec/report.md. Every step is idempotent. Check first. Change only items that do not exist. Do not overwrite the choices of the maintainer. Use `apm-flow` commands. Do not use hand-written shell commands. Ask the maintainer only for items that you cannot infer. Stop at an item that needs action by the maintainer. Examples are install of system software, sign-in, and creation of a GitHub App. Tell the maintainer the exact command or click.
 
 ## 1. Run the setup script first
 

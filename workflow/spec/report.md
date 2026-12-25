@@ -68,6 +68,31 @@ Because the verifier does not write to GitHub, the workflow manages verdict labe
 
 The board trusts the verdict label on GitHub (`apm-flow verdict <pr>` repairs manual edits). When verdicts are enabled and a code PR that is a PR item in **Needs you** (the For you model, [merge.md](merge.md#3b-the-for-you-model)) has no verdict label, the board warns ("No verifier verdict for this commit") and requires an explicit **Approve anyway** confirmation pinned to the head commit (including for `/approve` self-approval). PRs with `Verdict:Pass`, repositories with verdicts disabled, and draft design **Accept** actions use the standard confirmation.
 
+## Output language
+
+Two settings choose the language of each output. `submit.language` is the language of the repository and its GitHub trail (repo scope, default `en`). `report.language` is the language of the maintainer (host scope, default `en`; see [config.md](config.md)). The engine writes both resolved values into the brief of every role (`languageRule` in [`workflow/lib/engine/language-rule.mjs`](../lib/engine/language-rule.mjs)). Each role skill and [agents/apm-verifier.md](../../agents/apm-verifier.md) carries the same rule in the same words (`LANGUAGE_RULE` in that file; a test checks the wording).
+
+| Output | Setting |
+|---|---|
+| Issue titles and bodies, including a defect filing (`apm-flow request file`) | `submit.language` |
+| Plans, including the `apm-plan` block | `submit.language` |
+| PR titles and bodies | `submit.language` |
+| GitHub comments | `submit.language` |
+| Review findings | `submit.language` |
+| Verifier reports | `submit.language` |
+| Report details above the block, `summary` and `findings` | `submit.language` |
+| Commit messages and code comments | `submit.language` |
+| Repository documents with no language tag in the file name | `submit.language` |
+| Board UI | `report.language` |
+| Decision cards, including the fields in the dual-destination rule | `report.language` |
+| Supervisor reports and recommendations | `report.language` |
+| Notifications | `report.language` |
+| Interactive replies to the user | `report.language` |
+
+**Dual-destination rule.** The engine posts a report block on GitHub, and it also shows part of the block on a decision card. Text that stays on GitHub as trail prose or metadata uses `submit.language`: the details above the block, `summary`, `findings` and `apm-plan`. These fields of a `needs-user` report are decision-card fields and use `report.language`, even though the block is also posted on GitHub: `needs`, `options[].label`, `options[].does`, `options[].pros`, `options[].cons` and `recommendWhy`. The `--why` text of `apm-flow decide recommend` uses `report.language` too.
+
+**Writing skill.** `docSkills` selects the writing skill by the language of the text ([config.md](config.md)). GitHub text and repository text use the skill for `submit.language`. A file name tag, such as `README.zh-CN.md`, gives the language of that document.
+
 ## PR body tables
 
 The report envelope is routing-only. Detailed responses live in the PR body alongside **Deviations from the plan** (which records any departure from the plan's scope or non-goals, including when a repository rule overrides a plan non-goal):
