@@ -8,7 +8,7 @@
 import { engineState, stateOf } from "./state/index.mjs";
 import { firstLine } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
-import { decide, isNativeQuestion, normalize, patternFor, reportQuestion } from "../broker.mjs";
+import { actionFor, decide, isNativeQuestion, normalize, patternFor, reportQuestion } from "../broker.mjs";
 import { normalizeDenialShape, sanitizeDenialText } from "../denial-shape.mjs";
 import { expandsInWords, parseCommand, simples } from "../parse-cmd.mjs";
 import { draftFacts, draftOf, fileFlags, kitRepo, readPackage } from "../request.mjs";
@@ -183,7 +183,7 @@ function extractQuestion(request) {
 // The `request file` unit of a line, and whether a `cd`, `pushd` or `popd` comes before it: then `--file` names a file in
 // another directory than the one the engine reads.
 const NO_CWD_REASON = "the run has no working directory to read its draft from";
-function intakeLine(command) {
+export function intakeLine(command) {
   const units = simples(parseCommand(command));
   const named = units.flatMap((s, i) => (s.words.includes("request") && s.words.includes("file") ? [i] : []));
   const at = named[0] ?? -1;
@@ -225,7 +225,7 @@ function filingRepo(flags, root) {
 }
 
 // { draft } of a `request file` line read in the run's working directory, or { error } with the reason it cannot be.
-function readIntake({ words, moved, expansion }, cwd, repo) {
+export function readIntake({ words, moved, expansion }, cwd, repo) {
   if (moved) return { error: MOVED };
   if (!cwd) return { error: NO_CWD_REASON };
   if (!repo) return { error: "the repository to file into is unknown" };
@@ -239,22 +239,24 @@ function readIntake({ words, moved, expansion }, cwd, repo) {
 // A `request file` the broker holds for the maintainer, on a worker run or a bound implementer: the engine keeps a copy of
 // the draft (filings.mjs), and answers the agent at once, so the run neither waits nor loses its verdict to a timeout.
 // A draft the engine cannot read is denied at once with the reason, and nothing is held. Returns the decision to send.
-function holdIntake(engine, r, q, d, now) {
+// The supervisor has no run: `r` is then a synthetic target (run "supervisor", cwd the checkout; see supervisor-agent.mjs).
+// The response carries the provider's own action id (`actionFor`), so an ACP provider such as agy accepts the deny.
+export function holdIntake(engine, r, q, d, now) {
   const line = intakeLine(normalize(q, r.provider).command ?? "");
   const flags = fileFlags(line.words);
   const repo = filingRepo(flags, engine.config?.root ?? null);
   const { draft, error } = readIntake(line, r.cwd, repo);
-  if (error) return { ...d, decision: "deny", rule: "filing-unreadable", filing: "unreadable", response: unreadableResponse(error) };
+  if (error) return { ...d, decision: "deny", rule: "filing-unreadable", filing: "unreadable", response: { ...unreadableResponse(error), ...actionFor(q, "deny") } };
   const st = engineState(engine);
   // A request held before (the send of the answer failed, and the next pass decides it again) keeps its record: the
   // maintainer may have answered it meanwhile, and a new record would open it again.
   if (!readFiling(st, r.run, q.id)) {
     holdFiling(st, { run: r.run, request: q.id, role: r.role, provider: r.provider ?? null, model: r.model ?? null, ref: r.ref ?? null, subject: d.subject, rule: d.rule, repo, upstream: flags.upstream, noEnv: flags.noEnv, requestId: flags.requestId ?? randomUUID(), since: flags.since ?? null, draft }, now);
-    enqueue(st, { key: permissionKey(r.run, q.id), kind: "permission", text: permissionSignalText(label(r), q, d), ref: r.ref ?? null }, now);
+    enqueue(st, { key: permissionKey(r.run, q.id), kind: "permission", text: permissionSignalText(r.role === "supervisor" ? "the supervisor" : label(r), q, d), ref: r.ref ?? null }, now);
   }
-  return { ...d, decision: "deny", rule: "filing-held", filing: "held", response: heldResponse };
+  return { ...d, decision: "deny", rule: "filing-held", filing: "held", response: { ...heldResponse, ...actionFor(q, "deny") } };
 }
-const holdsFiling = (d) => d.decision === "pending" && d.held === "intake-file";
+export const holdsFiling = (d) => d.decision === "pending" && d.held === "intake-file";
 
 // `where`: { cwd, root } of the run, to read the draft of a held `request file` (see intakeDraft).
 export function buildAskRecord(q, d, provider, now, existing = null, where = {}) {

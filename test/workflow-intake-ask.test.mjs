@@ -348,6 +348,33 @@ test("held filing: `engine permission` answers it through the CLI with no agent 
   assert.deepEqual(h.repo.issues.map((i) => i.title), ["Via CLI"]);
 });
 
+for (const provider of ["claude", "agy"]) {
+  test(`held filing (${provider}): a supervisor filing is held, then \`engine permission supervisor\` files it with no agent connection and no live session, once (#1939 AC-3)`, async (t) => {
+    const { runEngineActionCli } = await import("../workflow/lib/engine/cli.mjs");
+    const { brokerSupervisor } = await import("../workflow/lib/engine/supervisor-agent.mjs");
+    const { setMode } = await import("../workflow/lib/supervisor-mode.mjs");
+    const { editSession } = await import("../workflow/lib/supervisor-session.mjs");
+    const s = setup(t);
+    fs.mkdirSync(path.join(s.dir, ".apm", "tmp"), { recursive: true });
+    fs.writeFileSync(path.join(s.dir, ".apm", "tmp", "draft.json"), JSON.stringify({ title: "From the supervisor", body: "B", type: "Bug", labels: ["Area:Kit"], state: "Triage" }));
+    setMode(s.dir, "copilot", { by: "alice", now: s.engine.now() });
+    editSession(s.dir, (cur) => ({ ...(cur || {}), agent: { agentId: "sup", provider } }), s.engine.now());
+    const request = { id: "perm-s", name: provider === "agy" ? "run_command" : "Bash", kind: "tool", input: { command: FILE }, ...(provider === "agy" ? { actions: [{ id: "deny-once", behavior: "deny" }] } : {}) };
+    const sent = [];
+    await brokerSupervisor(s.engine, { handle: { agentId: "sup" }, view: { labels: { "apm.role": "supervisor" }, requests: [request] } }, { respondToPermission: async (h, id, response) => sent.push(response) });
+    assert.deepEqual(sent.map((r) => r.message), [HELD_TEXT]);
+    assert.equal(sent[0].selectedActionId, provider === "agy" ? "deny-once" : undefined);
+    assert.equal(heldFilings(filesState(s.dir)).length, 1);
+    // The supervisor session is gone and no agent connection exists.
+    const call = (answer) => runEngineActionCli({ sub: "permission", id: "supervisor", request: "perm-s", answer, dir: s.dir, root: s.dir, by: "alice", option: (name, def) => def, flag: () => false, fail: (m) => { throw new Error(m); }, connect: async () => { throw new Error("no agent connection"); }, loadConfig: () => s.engine.config, store: s.engine.store, filingGh: s.engine.filingGh });
+    assert.equal(await call("once"), "filed #100 for request perm-s of the supervisor");
+    assert.equal(await call("once"), "filed #100 (it was already filed) for request perm-s of the supervisor");
+    assert.deepEqual(s.repo.issues.map((i) => i.title), ["From the supervisor"]);
+    assert.equal(filesState(s.dir).events.read({ kind: "filing.filed" }).length, 1);
+    assert.equal(heldFilings(filesState(s.dir)).length, 0);
+  });
+}
+
 test("held filing: the supervisor cannot answer it", async (t) => {
   const h = await held(t, FILE);
   await assert.rejects(answerPermission(h.engine, h.run, "perm-e", "once", { by: "supervisor:abc", resolutionBy: "supervisor" }), { code: "INVALID_ANSWER" });
