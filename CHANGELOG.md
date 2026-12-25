@@ -8,7 +8,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 0.7.3 collects 153 merged changes since 0.7.2.
 
-> **Use 0.7.3. All earlier versions are deprecated.** We do not support or fix 0.7.2 or any earlier release. Update the CLI and the Paseo plugin to `v0.7.3` (see [Upgrade](#upgrade-to-073)). The old CI prerelease packages (GitHub releases and tags of the form `vX.Y.Z.<run>.<hash>`) are deleted. CI has published no prerelease since #1786; a prerelease is now a local build only ([local prereleases](workflow/spec/merge.md#6-local-prereleases)).
+> **Use 0.7.3. This release deprecates all earlier versions.** We do not support or fix 0.7.2 or any earlier release. Update the CLI and the Paseo plugin to `v0.7.3` (see [Upgrade](#upgrade-to-073)).
+>
+> We deleted the old CI prerelease packages: the GitHub releases and tags of the form `vX.Y.Z.<run>.<hash>`. CI stopped publishing prereleases in #1786. A prerelease is now a local build only ([local prereleases](workflow/spec/merge.md#6-local-prereleases)).
 
 ### Upgrade to 0.7.3
 
@@ -17,16 +19,16 @@ npm install -g github:Frees0u1/apm#v0.7.3
 paseo plugin update apm --ref v0.7.3
 ```
 
-Then run `apm-flow doctor` in each repository. Update now if you use Paseo 0.22 or later: earlier APM versions cannot connect to a Paseo 0.22 daemon that has a password (see **Fixed**).
+Then run `apm-flow doctor` in each repository. If you use Paseo 0.22 or later, update now. Earlier APM versions cannot connect to a Paseo 0.22 daemon that has a password (see **Fixed**).
 
 ### Highlights
 
-- **Host load guard** (#1750, #1756, #1768, #1839). The engine starts no new work while the host is overloaded. It reads the busy share of the CPU (not only the load average) and macOS memory pressure. Below the limit, it starts new work by CPU headroom: above 80% of the limit, one new start in 5 minutes. Work in progress, merges and cleanup continue. Settings: `engine.hostLoad` ([Configuration](docs/configuration.md#host-load-guard-enginehostload)). The engine sends `engine.host-overloaded` one time after a pause of 30 minutes.
+- **Host load guard** (#1750, #1756, #1768, #1839). The engine starts no new work while the load on the host is over its limit. It reads the busy share of the CPU (not only the load average) and macOS memory pressure. Below the limit, the engine starts new work by CPU headroom. Above 80% of the limit, it makes one new start in 5 minutes. Work in progress, merges and cleanup continue. Settings: `engine.hostLoad` ([Configuration](docs/configuration.md#host-load-guard-enginehostload)). The engine sends `engine.host-overloaded` one time after a pause of 30 minutes.
 - **Shared test slots** (#1832, #1873). `apm-flow test` runs `commands.test` in the checkout root. It first waits for a free slot that all checkouts on the host share. `engine.hostLoad.testSlots` sets the number of slots (default: one for each 6 cores). `commands.test` has no default value. With no test command, the full-test step passes with a warning (#1856).
 - **For you redesign** (#1794, #1819, #1854, #1888, #1911, #1916). The server makes the For you model, and `apm-flow status` uses the same classifier. **Needs you** has a category filter and a total badge. **In flight** is one pipeline of all other open PRs, closest to merge first, with a stage chip, the merge facts and the queue position. It replaces the Merge queue panel and the revise sections. **Recently merged** shows the newest merges, 2 rows for each page. In autopilot mode, supervisor cards show their status, and handled cards stay visible for 10 minutes.
 - **Agents tab: live line** (#1707, #1820, #1872, #1877, #1885, #1905). Full flow shows the live line only. The engine keeps a hot line file (one day plus the open issues). Lanes are in order of how close they are to done, and one state model gives that order. A waiting-for-dispatch area, the merge state and the queue position are on the line. Ship and plan-done have exit motion. Idle plan-only lanes are hidden, and Tasks cards show a **Planned** chip. A footer link opens the history of an issue.
 - **Shared robot avatar** (#1787, #1816, #1828, #1829, #1908, #1925). Every card, sheet and run row draws one robot in the style of the promo video, with idle, asking and paused motion. Same-brand providers have one icon, and the role badge or label identifies the role. The Paseo aliases `agy` and `codebuddy` keep their provider color.
-- **Held intake filings** (#1798, #1917). The planner and the bound autopilot supervisor file intake issues on this repository without a maintainer card. For other roles, the engine keeps a copy of the draft, answers the run at once and files the issue with the bot identity after the maintainer approves, also after the run ended.
+- **Held intake filings** (#1798, #1917). The planner and the bound autopilot supervisor file intake issues on this repository without a maintainer card. For other roles, the engine keeps a copy of the draft and answers the run at once. After the maintainer approves, the engine files the issue with the bot identity. This also works after the run ended.
 
 ### Added
 
@@ -37,13 +39,14 @@ Then run `apm-flow doctor` in each repository. Update now if you use Paseo 0.22 
 - Board: the epic card shows the done state of each item and a progress bar in percent (#1785).
 - Task brief sheet: engine rows, slot waits, fix and stale labels, readable titles and one-line times (#1865). Approval rows name the approver and show one row for each GitHub review (#1889). The rework entry shows its reason and count, the engine actor and the stale review head (#1853).
 - Engine: a merge attempt on a PR that is already merged opens a **GitHub refused the merge** card (#1817).
-- Eva: a permission section in the report by provider and role (#1823, #1830, #1837), a comparison with the previous equal window (#1652), the origin, size and domain of each merged delivery (#1651), packed runs from `runs/archive` and the quality cohort number (#1619), and a readable repair for each selected proposal (#1650).
+- Eva report: a permission section by provider and role (#1823, #1830, #1837), and a comparison with the previous window of the same length (#1652).
+- Eva records the origin, size and domain of each merged delivery (#1651). The snapshot reads packed runs from `runs/archive` and shows the quality cohort number (#1619). Each selected proposal gets a readable fix that a maintainer can do (#1650).
 - SEO: a FAQ page, `llms.txt`, a social preview image and an early-stage note in the READMEs (#1808).
 - Docs: the incident report of the 2026-12-23 host overload, and host best practices (#1796).
 
 ### Changed
 
-- Quota admission: before a turn starts on a guarded pool, admission adds an estimate of the running turns to the session window, and starts at most one new turn on each usage refresh. Backlog promotion checks the weekly windows and the estimated session windows (#1930).
+- Quota admission: before a turn starts on a guarded pool, admission adds an estimate of the running turns to the session window. It starts at most one new turn on each usage refresh. Backlog promotion checks the weekly windows and the estimated session windows (#1930).
 - Quota: the probe releases the other runs of a pool when its first reply succeeds, not when its turn ends (#1851). The quota hand-off opens its decision at once when the reset is far away (#1826), and offers only providers that are not paused (#1901). The engine reads the reset time of a Claude 5-hour limit banner and does not trust a stale backend error (#1849).
 - Engine: the verifier timeout counts only working time, and a run that ends closes its asks (#1899). A planner, reviewer or verifier whose agent is gone at quota resume gets a fresh run, not a stalled card (#1898).
 - Engine: an issue ask card does not show a worker's own close-issue option (#1918).
@@ -59,15 +62,15 @@ Then run `apm-flow doctor` in each repository. Update now if you use Paseo 0.22 
 ### Fixed
 
 - Paseo: the engine and the board connect through the daemon's owner socket. Paseo 0.22 writes no local-credential file, so before this fix a daemon with a password refused APM with `Password required` (#1758).
-- Report job: reload the APM plugin one time when the engine stopped ticking (#1752).
-- Board: the Tasks view render loop in the read-only preview (#1740). The belt tread loop no longer blocks `runAfterInteractions` on web (#1871). Transient UI state resets when a dialog closes or an item changes (#1663).
+- Report job: when the engine stopped ticking, the job reloads the APM plugin one time (#1752).
+- Board: the Tasks view no longer renders in a loop in the read-only preview (#1740). The belt tread loop no longer blocks `runAfterInteractions` on web (#1871). Transient UI state resets when a dialog closes or an item changes (#1663).
 - Paseo backend: an archived agent in error reads its timeline again on every list (#1825).
 - Cleanup: a merged PR head that is not local no longer makes a merged branch look unpushed (#1927).
-- CLI: `start` and `skills check` read their target from the parsed positional, so a flag before the target is not the target (#1896). The CLI closes the Paseo connection on every exit and keeps an allowed `--provider` (#1674). Options are parsed one time without changing `argv` (#1704).
+- CLI: `start` and `skills check` read their target from the parsed positional, so a flag before the target is not the target (#1896). The CLI closes the Paseo connection on every exit and keeps an allowed `--provider` (#1674). The CLI parses options one time and does not change `argv` (#1704).
 - Repos scan: retry git one time under spawn pressure and report `git could not run` (#1895).
 - Doctor: names a process that has no name resolution (#1759).
-- Intake card: backticks inside single quotes, an unquoted glob and a leading `~` in a held `request file` line count as shell expansions, so **File** is disabled (#1897, #1915).
-- Memory and state: the server forgets per-repository maps when a repository goes away (#1724), memo caches are bounded (#1701), agent-keyed maps are evicted (#1745), per-run leftovers and expired entries are removed (#1710), and queue, intent and run state are cleaned on failure paths (#1657). Poll loops and listeners stop when a stream ends early (#1659). Scripts and test runs remove their temporary folders (#1676, #1753, #1861).
+- Intake card: in a held `request file` line, backticks inside single quotes, an unquoted glob and a leading `~` count as shell expansions. The card then disables **File** (#1897, #1915).
+- Memory and state: the server forgets per-repository maps when a repository goes away (#1724). Memo caches have a size limit (#1701). The engine backend evicts agent-keyed maps (#1745). The engine deletes per-run leftovers and expired entries (#1710), and it cleans queue, intent and run state on failure paths (#1657). Poll loops and listeners stop when a stream ends early (#1659). Scripts and test runs delete their temporary folders (#1676, #1753, #1861).
 
 ### Removed
 
@@ -84,8 +87,10 @@ Then run `apm-flow doctor` in each repository. Update now if you use Paseo 0.22 
 
 ### Internal
 
-- Code health: the CLI command table and command groups are in modules (#1746, #1772). The engine reconcile, route, admit and Paseo create steps are split by job (#1711, #1718). Shared helpers (#1660, #1692, #1694, #1725), one atomic file writer (#1658), one lock helper with ownership-checked release (#1661), one TTL promise cache (#1691), one two-step confirm helper (#1733), `useReducer` for groups of related flags (#1776), lookup tables (#1641, #1681, #1690, #1693), and new lint rules against silent fallbacks, effects with no dependency array, missing temporary-state cleanup and long functions (#1639, #1689, #1719).
-- Tests: fewer CLI starts and smaller test files (#1867, #1876, #1878, #1879, #1890), a Node compile cache between runs (#1880), `APM_IDENTITY=human` in `test/setup.mjs` (#1827), and a host-wide slot for full test runs (#1832).
+- Code health: the CLI command table and command groups are in modules (#1746, #1772). The engine has separate functions for each job of the reconcile, route, admit and Paseo create steps (#1711, #1718).
+- Shared code: common helpers (#1660, #1692, #1694, #1725) and one atomic file writer (#1658). One lock helper checks the owner before release (#1661). One TTL promise cache (#1691) and one two-step confirm helper (#1733) replace local copies. The board uses `useReducer` for groups of related flags (#1776). Lookup tables replace long branches (#1641, #1681, #1690, #1693).
+- Lint: new rules against silent fallbacks, effects with no dependency array, missing cleanup of temporary state, and long functions (#1639, #1689, #1719).
+- Tests: fewer CLI starts and smaller test files (#1867, #1876, #1878, #1879, #1890). A Node compile cache stays between runs (#1880). `test/setup.mjs` sets `APM_IDENTITY=human` (#1827). A slot for the whole host limits the full test runs (#1832).
 - Tools: `npm run screenshots -- --ref` works for the Agents page (#1731), and Agents screenshots wait until the line settles (#1862). `bench:tabs` uses the person's own `gh` login and shows a read as `n/a` when the ref has no server method (#1655, #1656). `policy-diff` archives `skills/` through one path list (#1900).
 
 ## [0.7.2] - 2026-12-23
