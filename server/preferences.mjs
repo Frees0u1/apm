@@ -44,6 +44,8 @@ export function writePreferences(env = process.env, { language }) {
   try {
     kept = parsePreferences(fs.readFileSync(file, "utf8")).data ?? {};
   } catch (e) {
+    // Only a missing file starts empty. Any other read error fails the write, so the other keys are never dropped.
+    if (e?.code !== "ENOENT") throw e;
     ignore("no preferences file yet: start with an empty object", e);
   }
   fs.mkdirSync(path.dirname(file), { recursive: true });

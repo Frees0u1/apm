@@ -50,6 +50,15 @@ test("writePreferences keeps the other keys and replaces an unreadable file", ()
   assert.deepEqual(JSON.parse(fs.readFileSync(preferencesPath(env), "utf8")), { language: "en" });
 });
 
+test("writePreferences fails when the file exists but cannot be read, and leaves it as it was", () => {
+  const env = envOf();
+  // A directory in place of the file: the read fails with EISDIR, not ENOENT.
+  fs.mkdirSync(preferencesPath(env), { recursive: true });
+  assert.throws(() => writePreferences(env, { language: "zh-CN" }), (e) => e.code === "EISDIR");
+  assert.ok(fs.statSync(preferencesPath(env)).isDirectory());
+  assert.deepEqual(fs.readdirSync(path.dirname(preferencesPath(env))), ["preferences.json"]);
+});
+
 test("writePreferences refuses a value that is not a language tag and writes nothing", () => {
   const env = envOf();
   for (const language of ["", "../x", "EN", undefined, 3]) assert.throws(() => writePreferences(env, { language }), /not a language tag/);
