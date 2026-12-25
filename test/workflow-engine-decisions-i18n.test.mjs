@@ -1,21 +1,29 @@
 // Decision card i18n messages: record validation, engine card catalog parity,
 // agent text preservation, panel pass-through, and English GitHub comments and CLI brief.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { renderMessage } from "../shared/i18n/render.mjs";
 import { askStep, openAsk } from "../workflow/lib/engine/asks.mjs";
 import { blockedStep } from "../workflow/lib/engine/blocked.mjs";
-import { decide, describeDecision, readDecision, requestDecision } from "../workflow/lib/engine/decisions.mjs";
+import { DECISION_KINDS, decide, describeDecision, openDecisions, readDecision, requestDecision } from "../workflow/lib/engine/decisions.mjs";
 import { holdForHandback } from "../workflow/lib/engine/handback.mjs";
-import { bindAgent } from "../workflow/lib/engine/implementers.mjs";
+import { evaluateHostHealth, noteTransportStartFailure } from "../workflow/lib/engine/host-health.mjs";
+import { bindAgent, postEvent, setRefusal } from "../workflow/lib/engine/implementers.mjs";
+import { mergePr } from "../workflow/lib/engine/merge.mjs";
 import { outsideBlockedStep } from "../workflow/lib/engine/outside-blocked.mjs";
 import { liveInboxPart, panelState } from "../workflow/lib/engine/panel.mjs";
+import { weeklyQuotaAsks } from "../workflow/lib/engine/quota.mjs";
+import { QUOTA_HANDOFF_AFTER_MS, quotaWaitStep } from "../workflow/lib/engine/quota-waits.mjs";
+import { openRuleGapDecisions } from "../workflow/lib/engine/rule-gaps.mjs";
+import { newRun } from "../workflow/lib/engine/runs.mjs";
+import { applyStageAnswer, stageAcceptStep } from "../workflow/lib/engine/stage-accept.mjs";
 import { handoffDecision, openStallDecisions } from "../workflow/lib/engine/stalled.mjs";
 import { recordStall } from "../workflow/lib/engine/stalls.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
+import { applyVerifierLoopAnswer, verifierFailJob } from "../workflow/lib/engine/verifier-loop.mjs";
 
 const T0 = Date.parse("2026-12-25T12:00:00Z");
 
@@ -334,4 +342,437 @@ test("AC-5: describeDecision CLI line and GitHub decision comments stay English"
   assert.match(posted[0].body, /<!-- apm:decision -->/);
   assert.match(posted[0].body, /Block \(park\) — the issue is parked in Blocked and its runs stop until you resume it\./);
   assert.doesNotMatch(posted[0].body, /阻塞|搁置/);
+});
+
+// Helpers for the remaining engine decision card builders.
+function openQuotaCards(t) {
+  const dir = makeDir(t);
+  const engine = makeEngine(dir, {
+    config: {
+      root: dir,
+      maintainers: ["alice"],
+      branchPrefix: "agent/issue-",
+      dispatch: { provider: "claude", providers: ["claude", "codex"], roles: { implementer: ["claude", "codex"] } },
+      quota: { enabled: true, weeklyAskPercent: 90 },
+    },
+  });
+  const usage = {
+    at: new Date(T0).toISOString(),
+    providers: {
+      claude: {
+        windows: [{ id: "7d", label: "7d", usedPct: 95, resetsAt: "2026-12-30T00:00:00.000Z" }],
+      },
+      codex: {
+        windows: [{ id: "7d", label: "7d", usedPct: 92, resetsAt: null }],
+      },
+    },
+  };
+  const opened = weeklyQuotaAsks(engine, usage, T0);
+  return opened.map((x) => ({ provider: x.provider, card: readDecision(engine.state, x.decision) }));
+}
+
+async function openQuotaHandoffCards(t) {
+  const dir = makeDir(t);
+  const engine = makeEngine(dir);
+  const waitAt = T0 - QUOTA_HANDOFF_AFTER_MS - 60_000;
+  const since = new Date(waitAt).toISOString();
+  const baseRun = newRun({ run: "r-susp-1", role: "planner", provider: "claude", model: "sonnet", issue: 71 }, waitAt);
+  engine.state.runs.create({
+    ...baseRun,
+    state: "suspended",
+    suspension: { since, pool: "claude", detail: "session full" },
+  });
+  bindAgent(engine.state, 72, {
+    agent: { kind: "paseo", agentId: "ag-72" }, provider: "claude", model: "sonnet", worktree: dir, pr: 720,
+  }, "test", waitAt);
+  postEvent(engine.state, 72, { key: "ev:72", kind: "revise", source: "maintainer", text: "Fix it", pr: 720 }, waitAt);
+  setRefusal(engine.state, 72, {
+    kind: "quota", reasons: ["claude paused"], selfClearing: true, pinWait: "claude",
+  }, waitAt);
+  const snap = {
+    issues: [
+      { number: 71, title: "Plan something" },
+      { number: 72, title: "Implement something" },
+    ],
+    prs: [],
+  };
+  const res = await quotaWaitStep(engine, snap, T0);
+  const ids = res.filter((x) => x.opened).map((x) => x.opened);
+  return ids.map((id) => readDecision(engine.state, id));
+}
+
+async function openMergeRefusedCard(t) {
+  const dir = makeDir(t);
+  const posted = [];
+  const gh = {
+    gh: (...args) => {
+      if (args[0] === "pr" && args[1] === "merge") {
+        throw Object.assign(new Error("GraphQL: Pull request is not mergeable"), { stderr: "GraphQL: Pull request is not mergeable" });
+      }
+      return "";
+    },
+    json: () => ({ merged: false }),
+    setState: () => {},
+    comment: (where, body) => posted.push({ where, body }),
+    issueItems: () => [],
+  };
+  const engine = makeEngine(dir, { mergeGh: gh });
+  await mergePr(engine, {
+    number: 91, headRefName: "feat/outside", headRefOid: "a".repeat(40), baseRefName: "main", isCrossRepository: false,
+  }, { gh });
+  const cards = openDecisions(engine.state).filter((d) => d.kind === "ask" && d.context?.role === "merge");
+  return { engine, gh, posted, card: cards[0] };
+}
+
+function openRuleGapCard(t) {
+  const dir = makeDir(t);
+  const engine = makeEngine(dir, {
+    config: {
+      root: dir,
+      maintainers: ["alice"],
+      branchPrefix: "agent/issue-",
+      permissions: { repeatedDenials: { threshold: 2, window: "24h" } },
+    },
+  });
+  engine.state.events.append({ kind: "permission", decision: "deny", role: "implementer", subject: "git fetch", rule: "needs:allow", request: "req-1" }, T0 - 2000);
+  engine.state.events.append({ kind: "permission", decision: "deny", role: "implementer", subject: "git fetch", rule: "needs:allow", request: "req-2" }, T0 - 1000);
+  const ids = openRuleGapDecisions(engine, T0);
+  return ids.map((id) => readDecision(engine.state, id));
+}
+
+async function openStageAcceptCards(t) {
+  const dir = makeDir(t);
+  const posted = [];
+  const gh = {
+    json: (cmd, url, _flag, query) => {
+      if (cmd === "api" && url === "graphql") {
+        if (String(query).includes("issue(number: 101)")) {
+          return {
+            data: {
+              repository: {
+                issue: {
+                  timelineItems: {
+                    nodes: [{
+                      source: {
+                        __typename: "PullRequest", number: 201, title: "Stage 1 PR", body: "Refs #101",
+                        state: "MERGED", merged: true, mergedAt: "2026-12-25T10:00:00Z", repository: { nameWithOwner: "o/r" },
+                      },
+                    }],
+                  },
+                },
+              },
+            },
+          };
+        }
+        if (String(query).includes("issue(number: 102)")) {
+          return {
+            data: {
+              repository: {
+                issue: {
+                  timelineItems: {
+                    nodes: [{
+                      source: {
+                        __typename: "PullRequest", number: 202, title: "", body: "Part of #102",
+                        state: "MERGED", merged: true, mergedAt: "2026-12-25T10:00:00Z", repository: { nameWithOwner: "o/r" },
+                      },
+                    }],
+                  },
+                },
+              },
+            },
+          };
+        }
+      }
+      if (cmd === "api" && String(url).includes("/issues/101")) {
+        return { state: "open", labels: [{ name: "PendingReview" }] };
+      }
+      return [];
+    },
+    issueItems: () => [],
+    comment: (where, body) => posted.push({ where, body }),
+    setState: () => {},
+  };
+  const engine = makeEngine(dir, { repo: "o/r", mergeGh: gh });
+  const snap = {
+    issues: [
+      { number: 101, title: "Multi-stage feature", labels: [{ name: "PendingReview" }] },
+      { number: 102, title: "", labels: [{ name: "PendingReview" }] },
+    ],
+    prs: [],
+  };
+  await stageAcceptStep(engine, snap, { now: T0 });
+  const ids = await stageAcceptStep(engine, snap, { now: T0 + 1000 });
+  return { engine, gh, snap, posted, cards: ids.map((id) => readDecision(engine.state, id)) };
+}
+
+function openVerifierLoopCards(t) {
+  const dir = makeDir(t);
+  const engine = makeEngine(dir);
+  const makeFail = (run, issue, pr, head, summary, text, ms) => {
+    const rec = newRun({ run, role: "verifier", issue, pr }, ms);
+    const full = {
+      ...rec,
+      state: "reported",
+      times: { ...rec.times, reported: new Date(ms).toISOString(), updated: new Date(ms).toISOString() },
+      result: { status: "fail", head, summary, pr, issue },
+      delivery: { text },
+    };
+    engine.state.runs.create(full);
+    return full;
+  };
+  makeFail("v-1", 111, 211, "1".repeat(40), "Missing test", "First fail", T0 - 7_200_000);
+  makeFail("v-2", 111, 211, "2".repeat(40), "Still broken", "Second fail", T0 - 3_600_000);
+  const run3 = makeFail("v-3", 111, 211, "3".repeat(40), "Verifier finding", "Blocking: keep this exact agent finding text untranslated.\n```apm-report\n{}\n```", T0 - 1_000);
+  const jobWithFindings = verifierFailJob(engine, run3, run3.result, T0);
+  assert.equal(jobWithFindings, null);
+  const withFindings = openDecisions(engine.state).find((d) => d.context?.role === "verifier-loop" && d.ref?.pr === 211);
+
+  // Second PR without findings and with null head / empty summary edge case.
+  makeFail("v-4", 112, 212, "4".repeat(40), "", "", T0 - 7_200_000);
+  makeFail("v-5", 112, 212, "5".repeat(40), "Lint failed", "", T0 - 3_600_000);
+  const run6 = makeFail("v-6", 112, 212, null, "", "", T0 - 1_000);
+  const jobNoFindings = verifierFailJob(engine, run6, run6.result, T0);
+  assert.equal(jobNoFindings, null);
+  const withoutFindings = openDecisions(engine.state).find((d) => d.context?.role === "verifier-loop" && d.ref?.pr === 212);
+
+  return { engine, withFindings, withoutFindings };
+}
+
+function openHostFaultCard(t) {
+  const dir = makeDir(t);
+  const engine = makeEngine(dir);
+  for (let i = 1; i <= 3; i++) {
+    noteTransportStartFailure(engine, { run: `hf-${i}`, state: "failed", startFailedOn: "transport" }, T0 - (4 - i) * 1000);
+  }
+  const ids = evaluateHostHealth(engine, T0);
+  assert.equal(ids.length, 1);
+  return readDecision(engine.state, ids[0]);
+}
+
+test("AC-1 (#1974): quota, quota-waits, merge, rule-gaps, stage-accept, verifier-loop, and host-health match en catalog across branches", async (t) => {
+  // quota.mjs (with and without until)
+  const quotaCards = openQuotaCards(t);
+  assert.equal(quotaCards.length, 2);
+  const qWithUntil = quotaCards.find((x) => x.provider === "claude").card;
+  const qNoUntil = quotaCards.find((x) => x.provider === "codex").card;
+  assert.equal(qWithUntil.questionMsg.key, "kit.decision.quota.questionUntil");
+  assert.equal(qNoUntil.questionMsg.key, "kit.decision.quota.question");
+  assertCardMessagesMatch(qWithUntil, "quota-with-until");
+  assertCardMessagesMatch(qNoUntil, "quota-no-until");
+
+  // quota-waits.mjs (openDue + openDueBindings; snapshot titles carry no titleMsg)
+  const qwCards = await openQuotaHandoffCards(t);
+  assert.equal(qwCards.length, 2);
+  for (const d of qwCards) {
+    assert.equal("titleMsg" in d, false, "quota-handoff snapshot title must have no titleMsg");
+    assertCardMessagesMatch(d, `quota-handoff-${d.target}`);
+  }
+  assert.ok(qwCards.some((d) => d.questionMsg.key === "kit.decision.quotaHandoff.run.question"));
+  assert.ok(qwCards.some((d) => d.questionMsg.key === "kit.decision.quotaHandoff.binding.question"));
+
+  // merge.mjs (outside-APM merge refusal)
+  const { card: mergeCard } = await openMergeRefusedCard(t);
+  assert.ok(mergeCard);
+  assertCardMessagesMatch(mergeCard, "merge-refused");
+
+  // rule-gaps.mjs (title is data-only, no titleMsg)
+  const rgCards = openRuleGapCard(t);
+  assert.equal(rgCards.length, 1);
+  assert.equal("titleMsg" in rgCards[0], false, "rule-gap data title must have no titleMsg");
+  assertCardMessagesMatch(rgCards[0], "rule-gap");
+
+  // stage-accept.mjs (with titles and without titles; issue title carries no titleMsg)
+  const { cards: saCards } = await openStageAcceptCards(t);
+  assert.equal(saCards.length, 2);
+  for (const d of saCards) {
+    assert.equal("titleMsg" in d, false, "stage-accept issue title must have no titleMsg");
+    assertCardMessagesMatch(d, `stage-accept-${d.ref.issue}`);
+  }
+
+  // verifier-loop.mjs (with findings + without findings/null head; findings text stays untranslated in zh-CN)
+  const { withFindings, withoutFindings } = openVerifierLoopCards(t);
+  assert.ok(withFindings);
+  assert.ok(withoutFindings);
+  assert.equal(withFindings.questionMsg.key, "kit.decision.verifierLoop.questionFindings");
+  assert.equal(withoutFindings.questionMsg.key, "kit.decision.verifierLoop.question");
+  assertCardMessagesMatch(withFindings, "verifier-loop-findings");
+  assertCardMessagesMatch(withoutFindings, "verifier-loop-no-findings");
+  const zhFindings = renderMessage("zh-CN", withFindings.questionMsg, "__MISSING__");
+  assert.match(zhFindings, /Blocking: keep this exact agent finding text untranslated\./);
+
+  // host-health.mjs (fixed English title carries titleMsg)
+  const hfCard = openHostFaultCard(t);
+  assertEnMatches(hfCard.titleMsg, hfCard.title, "host-fault.title");
+  assertCardMessagesMatch(hfCard, "host-fault");
+});
+
+test("AC-2 (#1974): exhaustive guard covers every DECISION_KINDS entry, every fixed-engine ask opener, and every requestDecision( site", async (t) => {
+  // 1. Open one card for every decision kind and every fixed-engine ask opener.
+  const fixedEngineCards = [];
+
+  // implementer-handoff & stalled
+  {
+    const dir = makeDir(t);
+    const engine = makeEngine(dir);
+    recordStall(engine.state, { key: "orp:1", kind: "orphan", issue: 1, reason: "working without agent", at: new Date(T0).toISOString() }, T0);
+    const [stallId] = openStallDecisions(engine, null, T0);
+    fixedEngineCards.push({ source: "stalled.mjs", card: readDecision(engine.state, stallId) });
+    fixedEngineCards.push({
+      source: "stalled.mjs(handoff)",
+      card: handoffDecision(engine, { key: "imp:2", kind: "implementer", issue: 2, provider: "claude", model: "sonnet", reason: "removed", at: new Date(T0).toISOString() }, T0),
+    });
+  }
+  // ask: blocked.mjs
+  {
+    const dir = makeDir(t);
+    const engine = makeEngine(dir);
+    const snap = { at: new Date(T0).toISOString(), issues: [{ number: 3, title: "X", labels: [{ name: "Blocked" }], items: [], complete: true }], prs: [] };
+    blockedStep(engine, snap, T0);
+    const [id] = blockedStep(engine, snap, T0 + 1000);
+    fixedEngineCards.push({ source: "blocked.mjs", card: readDecision(engine.state, id) });
+  }
+  // ask: outside-blocked.mjs
+  {
+    const dir = makeDir(t);
+    const engine = makeEngine(dir);
+    const snap = {
+      issues: [],
+      prs: [{ number: 4, title: "Out", isDraft: false, headRefName: "feat/out", headRefOid: "a".repeat(40), body: "", labels: [{ name: "PendingReview" }], mergeable: "CONFLICTING", statusCheckRollup: [] }],
+    };
+    const [id] = outsideBlockedStep(engine, snap, T0);
+    fixedEngineCards.push({ source: "outside-blocked.mjs", card: readDecision(engine.state, id) });
+  }
+  // ask: handback.mjs
+  {
+    const dir = makeDir(t);
+    const engine = makeEngine(dir, { launcher: { backend: "mem" }, git: () => "", backends: { mem: { kind: "mem", list: async () => [] } } });
+    const card = await holdForHandback(engine, { issue: 5, pr: null }, null, [{ key: "ev:1", kind: "implement", source: "maintainer", text: "Go" }], T0);
+    fixedEngineCards.push({ source: "handback.mjs", card });
+  }
+  // ask: merge.mjs, stage-accept.mjs, verifier-loop.mjs; quota, quota-handoff, rule-gap, host-fault
+  fixedEngineCards.push({ source: "merge.mjs", card: (await openMergeRefusedCard(t)).card });
+  fixedEngineCards.push({ source: "stage-accept.mjs", card: (await openStageAcceptCards(t)).cards[0] });
+  fixedEngineCards.push({ source: "verifier-loop.mjs", card: openVerifierLoopCards(t).withFindings });
+  fixedEngineCards.push({ source: "quota.mjs", card: openQuotaCards(t)[0].card });
+  for (const card of await openQuotaHandoffCards(t)) fixedEngineCards.push({ source: "quota-waits.mjs", card });
+  fixedEngineCards.push({ source: "rule-gaps.mjs", card: openRuleGapCard(t)[0] });
+  fixedEngineCards.push({ source: "host-health.mjs", card: openHostFaultCard(t) });
+
+  // Every kind in DECISION_KINDS must be exercised.
+  const seenKinds = new Set(fixedEngineCards.map((x) => x.card.kind));
+  for (const kind of DECISION_KINDS) {
+    assert.ok(seenKinds.has(kind), `DECISION_KINDS entry "${kind}" is not covered by the exhaustive guard test`);
+  }
+
+  // Every fixed engine card must carry questionMsg, and every option must carry labelMsg and effectMsg.
+  for (const { source, card } of fixedEngineCards) {
+    assert.ok(card.questionMsg, `${source} (${card.kind}) is missing questionMsg`);
+    assertCardMessagesMatch(card, `${source}(${card.kind})`);
+  }
+
+  // 2. Scan workflow/lib/engine/*.mjs so no new requestDecision( caller omits questionMsg outside the agent-report allowlist.
+  const engineDir = new URL("../workflow/lib/engine/", import.meta.url);
+  const AGENT_REPORT_ALLOWLIST = new Set(["asks.mjs"]);
+  const files = readdirSync(engineDir).filter((f) => f.endsWith(".mjs")).sort();
+  let totalCalls = 0;
+  for (const file of files) {
+    if (file === "decisions.mjs") continue;
+    const src = readFileSync(new URL(file, engineDir), "utf8");
+    const matches = [...src.matchAll(/\brequestDecision\s*\(/g)];
+    if (!matches.length) continue;
+    totalCalls += matches.length;
+    if (AGENT_REPORT_ALLOWLIST.has(file)) continue;
+    for (const m of matches) {
+      const start = m.index;
+      // Find the balanced closing parenthesis of this requestDecision(...) call.
+      let depth = 0;
+      let end = start;
+      for (let i = src.indexOf("(", start); i < src.length; i++) {
+        if (src[i] === "(") depth++;
+        else if (src[i] === ")") {
+          depth--;
+          if (depth === 0) {
+            end = i + 1;
+            break;
+          }
+        }
+      }
+      const callText = src.slice(start, end);
+      assert.match(callText, /\bquestionMsg\b/, `workflow/lib/engine/${file}: requestDecision( call must set questionMsg`);
+    }
+  }
+  assert.ok(totalCalls >= 14, `expected at least 14 requestDecision( call sites in workflow/lib/engine/*.mjs, found ${totalCalls}`);
+});
+
+test("AC-4 (#1974): GitHub decision comments (stage-accept, verifier-loop, merge) and describeDecision CLI output stay English", async (t) => {
+  // stage-accept.mjs GitHub comment + describeDecision
+  {
+    const { engine, gh, snap, posted, cards } = await openStageAcceptCards(t);
+    const d = cards[0];
+    const brief = describeDecision(d);
+    assert.match(brief, /Accept, start the next stage/);
+    assert.match(brief, /moves #101 to Ready; a planner plans the next stage/);
+    assert.doesNotMatch(brief, /接受|等待|关闭/);
+
+    decide(engine.state, d.id, "wait", { by: "alice", maintainers: ["alice"], now: T0 + 2000 });
+    const answered = readDecision(engine.state, d.id);
+    const opt = answered.options.find((o) => o.id === "wait");
+    await applyStageAnswer(engine, snap, gh, answered, opt, T0 + 2000);
+    assert.equal(posted.length, 1);
+    assert.match(posted[0].body, /<!-- apm:decision -->/);
+    assert.match(posted[0].body, /Keep waiting — nothing changes; APM asks again in 7 days if #101 still waits\./);
+    assert.doesNotMatch(posted[0].body, /继续等待|不做更改/);
+  }
+
+  // verifier-loop.mjs GitHub comment + describeDecision
+  {
+    const { engine, withFindings: d } = openVerifierLoopCards(t);
+    const brief = describeDecision(d);
+    assert.match(brief, /Rework/);
+    assert.match(brief, /Approve anyway/);
+    assert.doesNotMatch(brief, /返工|仍然批准|暂挂/);
+
+    const posted = [];
+    const gh = {
+      issueItems: () => [],
+      comment: (where, body) => posted.push({ where, body }),
+    };
+    decide(engine.state, d.id, "approve", { by: "alice", maintainers: ["alice"], now: T0 + 2000 });
+    const answered = readDecision(engine.state, d.id);
+    const opt = answered.options.find((o) => o.id === "approve");
+    await applyVerifierLoopAnswer(engine, gh, answered, opt, T0 + 2000);
+    assert.equal(posted.length, 1);
+    assert.match(posted[0].body, /<!-- apm:decision -->/);
+    assert.match(posted[0].body, /Approve anyway\. The verifier failed head/);
+    assert.doesNotMatch(posted[0].body, /仍然批准|覆盖/);
+  }
+
+  // merge.mjs GitHub comment (via askStep) + describeDecision
+  {
+    const { engine, posted, card: d } = await openMergeRefusedCard(t);
+    const brief = describeDecision(d);
+    assert.match(brief, /GitHub refused the merge of PR #91/);
+    assert.match(brief, /Close the PR/);
+    assert.doesNotMatch(brief, /拒绝合并|关闭该 PR/);
+
+    const beforeCount = posted.length;
+    decide(engine.state, d.id, "retry", { by: "alice", maintainers: ["alice"], now: T0 + 2000 });
+    await askStep(engine, { issues: [], prs: [{ number: 91, labels: [{ name: "Blocked" }] }] });
+    assert.ok(posted.length > beforeCount, "expected askStep to post a GitHub decision comment for merge card");
+    const last = posted[posted.length - 1];
+    assert.match(last.body, /<!-- apm:decision -->/);
+    assert.match(last.body, /Retry — the refusal is forgotten and the engine tries the merge again/);
+    assert.doesNotMatch(last.body, /重试|清除此次拒绝/);
+  }
+
+  // describeDecision stays English for quota, quota-handoff, rule-gap, and host-fault.
+  for (const d of [
+    openQuotaCards(t)[0].card,
+    (await openQuotaHandoffCards(t))[0],
+    openRuleGapCard(t)[0],
+    openHostFaultCard(t),
+  ]) {
+    const brief = describeDecision(d);
+    assert.doesNotMatch(brief, /每周额度|可用额度|权限授权|Paseo 连接/);
+  }
 });

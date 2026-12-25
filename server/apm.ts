@@ -11,6 +11,7 @@
 import { LIVE_RUN_STATES } from "../shared/cards.ts";
 import { ignore } from "../shared/ignore.mjs";
 import { firstLine as textFirstLine } from "../shared/helpers.mjs";
+import { renderMessage } from "../shared/i18n/render.mjs";
 import type { LineChanged, Pr, SidebarSummary } from "../shared/contracts.ts";
 import { HEARTBEAT_MS, heartbeatEvent, type HeartbeatEvent } from "../shared/heartbeat.ts";
 import type { createLineReader } from "./line.ts";
@@ -45,6 +46,8 @@ export type ApmDeps = {
   prs(repo: string): Promise<Pr[]>;
   // The engine's implementer bindings and review records of the repository on this host.
   records(repo: string): ForYouRecords;
+  // The board language (a BCP 47 tag) for the errors this file throws; null gives English.
+  language(): string | null;
 };
 
 // The For you PR list of one repository: the last good list (null before the first good read), the error of the
@@ -270,6 +273,9 @@ export async function subscribeLoop({
 }
 
 export function createApm(deps: ApmDeps) {
+  // An error this file throws itself, in the board language (English when the language is unknown).
+  const fail = (key: string, vars: Record<string, string | number> | undefined, english: string) =>
+    new Error(renderMessage(deps.language() ?? "en", { key, vars }, english));
   // One cache entry for each (repository, part): the key is `<repository>\n<part>`.
   const keyOf = (repo: string, part: ReadPart) => `${repo}\n${part}`;
   const reads = new Map<string, { at: number; value: Promise<Read>; done: boolean }>();
@@ -571,7 +577,7 @@ export function createApm(deps: ApmDeps) {
   async function write(repo: string, args: string[]): Promise<{ ok: true; message: string }> {
     await deps.checkRepo(repo);
     const checkout = await deps.checkoutOf(repo);
-    if (!checkout) throw new Error(`No checkout of ${repo} on this host.`);
+    if (!checkout) throw fail("kit.server.no-checkout", { repo }, `No checkout of ${repo} on this host.`);
     return writeIn(repo, checkout, args);
   }
   const checkValue = (key: string, value: unknown) => {
@@ -581,14 +587,14 @@ export function createApm(deps: ApmDeps) {
   async function readOnly(repo: string, args: string[]) {
     await deps.checkRepo(repo);
     const checkout = await deps.checkoutOf(repo);
-    if (!checkout) throw new Error(`No checkout of ${repo} on this host.`);
+    if (!checkout) throw fail("kit.server.no-checkout", { repo }, `No checkout of ${repo} on this host.`);
     return { checkout, json: await cliJson(deps, checkout, args) };
   }
   // A poll read through the worker (`deps.read`).
   async function pollRead(repo: string, op: WorkerOp, args?: ReadArgs) {
     await deps.checkRepo(repo);
     const checkout = await deps.checkoutOf(repo);
-    if (!checkout) throw new Error(`No checkout of ${repo} on this host.`);
+    if (!checkout) throw fail("kit.server.no-checkout", { repo }, `No checkout of ${repo} on this host.`);
     return deps.read(checkout, op, args);
   }
 
@@ -622,7 +628,7 @@ export function createApm(deps: ApmDeps) {
     mergedPage: async (repo: string, before: string, exclude: readonly number[] = []) => {
       await deps.checkRepo(repo);
       const t = Date.parse(before);
-      if (!Number.isFinite(t)) throw new Error("before is not a time.");
+      if (!Number.isFinite(t)) throw fail("kit.server.before-not-time", undefined, "before is not a time.");
       const day = new Date(t).toISOString().replace(/\.\d+Z$/, "Z");
       const out = await deps.gh(["pr", "list", "-R", repo, "--state", "merged", "--search", `merged:<${day} sort:updated-desc`, "--json", "number,title,mergeCommit,mergedAt", "--limit", String(MERGED_BATCH)]);
       const list = JSON.parse(out) as { number: number; title: string | null; mergeCommit: { oid: string } | null; mergedAt: string | null }[];
@@ -644,7 +650,7 @@ export function createApm(deps: ApmDeps) {
     async exportProfile(repo: string, name: string) {
       await deps.checkRepo(repo);
       const checkout = await deps.checkoutOf(repo);
-      if (!checkout) throw new Error(`No checkout of ${repo} on this host.`);
+      if (!checkout) throw fail("kit.server.no-checkout", { repo }, `No checkout of ${repo} on this host.`);
       return { text: await deps.cli(checkout, ["profile", "export", name]) };
     },
 
@@ -668,7 +674,7 @@ export function createApm(deps: ApmDeps) {
     pauseWork: (repo: string, issue: number, reason?: string) => write(repo, ["work", "pause", String(issue), ...(reason?.trim() ? ["--reason", reason.trim()] : [])]),
     resumeWork: (repo: string, issue: number) => write(repo, ["work", "resume", String(issue)]),
     async closeWork(repo: string, issue: number, reason: string) {
-      if (!reason.trim()) throw new Error("Closing needs a reason.");
+      if (!reason.trim()) throw fail("kit.server.close-reason", undefined, "Closing needs a reason.");
       return write(repo, ["work", "close", String(issue), "--reason", reason.trim()]);
     },
     // Hand back through the engine: the check runs `work handback --check --json` (no agent named, so the suggestions and the
@@ -691,13 +697,13 @@ export function createApm(deps: ApmDeps) {
     use: (repo: string, name: string, drain?: boolean) => write(repo, ["profile", "use", name, ...(drain ? ["--drain"] : [])]),
     newProfile: (repo: string, name: string, from?: string) => write(repo, ["profile", "new", name, ...(from ? ["--from", from] : [])]),
     async save(repo: string, name: string, changes: Record<string, unknown>) {
-      if (!Object.keys(changes).length) throw new Error("Nothing to save.");
+      if (!Object.keys(changes).length) throw fail("kit.server.nothing-to-save", undefined, "Nothing to save.");
       for (const [k, v] of Object.entries(changes)) checkValue(k, v);
       return write(repo, ["profile", "edit", name, "--changes", JSON.stringify(changes)]);
     },
     async override(repo: string, key: string, value: unknown, forWhat: string, reason: string) {
       checkValue(key, value);
-      if (value === null) throw new Error("An override needs a value.");
+      if (value === null) throw fail("kit.server.override-value", undefined, "An override needs a value.");
       return write(repo, ["override", "add", key, JSON.stringify(value), "--for", forWhat, "--reason", reason]);
     },
     revoke: (repo: string, id: string) => write(repo, ["permissions", "revoke", id]),
@@ -708,7 +714,7 @@ export function createApm(deps: ApmDeps) {
     async startWork(repo: string, issue: number) {
       await deps.checkRepo(repo);
       const checkout = await deps.checkoutOf(repo);
-      if (!checkout) throw new Error(`No checkout of ${repo} on this host.`);
+      if (!checkout) throw fail("kit.server.no-checkout", { repo }, `No checkout of ${repo} on this host.`);
       const admitted = (await cliJson(deps, checkout, ["admit", "--role", "implementer", "--issue", String(issue), "--start", "--json"])) as { ok?: boolean; reasons?: string[] };
       if (!admitted?.ok) {
         const reasons = Array.isArray(admitted?.reasons) ? admitted.reasons : [];
@@ -743,13 +749,14 @@ export function createApm(deps: ApmDeps) {
             ok: true as const,
             alreadyRunning: true as const,
             message: `Implementer for #${issue} is already ${state ?? "running"}${runId ? ` (run ${runId})` : ""}.`,
+            msg: { key: runId ? "kit.server.already-running-run" : "kit.server.already-running", vars: { issue, state: state ?? "running", ...(runId ? { run: runId } : {}) } },
             run: runId,
             state,
             agentId,
           };
         }
-        const why = reasons.length ? reasons.join("; ") : "The engine refused to start this issue.";
-        throw new Error(why);
+        // The `admit` reasons are the CLI's text and stay as it wrote them.
+        throw reasons.length ? new Error(reasons.join("; ")) : fail("kit.server.engine-refused", undefined, "The engine refused to start this issue.");
       }
       return writeIn(repo, checkout, ["start", "implementer", String(issue)]);
     },
@@ -757,7 +764,7 @@ export function createApm(deps: ApmDeps) {
       await deps.checkRepo(repo);
       deps.nudge(repo, { refreshGithub: true });
       changed(repo);
-      return { ok: true as const, message: "The engine ticks within a few seconds." };
+      return { ok: true as const, message: "The engine ticks within a few seconds.", msg: { key: "kit.server.tick" } };
     },
     // "Start supervisor": in autopilot mode re-authorizes and creates a fresh Autopilot agent bound to the maintainer;
     // otherwise nudges the engine to start the supervisor at its next tick.
@@ -768,7 +775,7 @@ export function createApm(deps: ApmDeps) {
       if (snap.panel?.supervisorMode === "autopilot") {
         const res = await write(repo, ["supervisor", "mode", "autopilot", "--authorize"]);
         return waitingQuota
-          ? { ok: true as const, message: "Autopilot authorized; waiting for an available supervisor provider (paused or out of quota)." }
+          ? { ok: true as const, message: "Autopilot authorized; waiting for an available supervisor provider (paused or out of quota).", msg: { key: "kit.server.supervisor.autopilot-waiting" } }
           : res;
       }
       deps.nudge(repo);
@@ -778,6 +785,7 @@ export function createApm(deps: ApmDeps) {
         message: waitingQuota
           ? "Engine nudged; waiting for an available supervisor provider (paused or out of quota)."
           : "The engine starts the supervisor at its next tick.",
+        msg: { key: waitingQuota ? "kit.server.supervisor.nudged-waiting" : "kit.server.supervisor.next-tick" },
       };
     },
     // The supervisor's mode (idle, copilot, autopilot): `apm-flow supervisor mode` writes the runtime switch the engine
@@ -790,7 +798,7 @@ export function createApm(deps: ApmDeps) {
     // Non-blocking mode switch and wait threshold (1m..5h): validated before spawning the CLI so invalid/out-of-range
     // inputs fail fast with the same message as the UI.
     async setNonBlocking(repo: string, { enabled, wait }: { enabled?: boolean; wait?: number | string }) {
-      if (enabled === undefined && wait === undefined) throw new Error("Specify enabled or wait.");
+      if (enabled === undefined && wait === undefined) throw fail("kit.server.specify-enabled", undefined, "Specify enabled or wait.");
       const args = ["engine", "non-blocking"];
       if (enabled !== undefined) args.push(enabled ? "--on" : "--off");
       if (wait !== undefined) {

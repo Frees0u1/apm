@@ -90,17 +90,27 @@ async function openDue(engine, snap, now, resetOf) {
     const pr = run.ref?.pr ?? null;
     const title = (issue ? snap?.issues?.find((i) => i.number === issue)?.title : null) ?? (pr ? snap?.prs?.find((p) => p.number === pr)?.title : null) ?? null;
     const own = modelOf(run);
+    const sinceText = String(hold.since ?? hold.observedAt);
+    const proposed = targets.map((t) => t.target).join(" or ");
     const options = targets.map((t, n) => ({
       id: `model-${n + 1}`, label: `Move to ${t.target}`,
+      labelMsg: { key: "kit.decision.handoff.move.label", vars: { target: t.target } },
       effect: `cancels the waiting ${run.role} run ${run.run} and continues the work on ${t.target}`,
+      effectMsg: { key: "kit.decision.quotaHandoff.runMove.effect", vars: { role: String(run.role), run: String(run.run), target: t.target } },
     }));
     const { decision } = requestDecision(engineState(engine), {
       // The target is the run's own: two waiting runs of one issue or PR each keep their card (an open card of the same kind
       // and target is superseded by a newer one).
       kind: QUOTA_HANDOFF, key: keyOf(run.run), target: `run-${run.run}`, ref: { issue, pr }, run: run.run, maintainerOnly: true, ...(title ? { title } : {}),
-      question: `The ${run.role} run ${run.run} has waited for ${own} quota since ${hold.since ?? hold.observedAt}; ${targets.map((t) => t.target).join(" or ")} has quota now.`,
-      facts: { original: own, proposed: targets.map((t) => t.target).join(" or "), quota: `${own} unavailable (${hold.detail ?? `${hold.pool} quota exhausted`})${resetNote(reset)}; ${targets.map((t) => `${t.target} available`).join(", ")}` },
-      options: [...options, { id: "wait", label: `Wait for ${run.provider}`, effect: `keeps run ${run.run} waiting on ${own} until its quota returns; this card is not asked again` }],
+      question: `The ${run.role} run ${run.run} has waited for ${own} quota since ${sinceText}; ${proposed} has quota now.`,
+      questionMsg: { key: "kit.decision.quotaHandoff.run.question", vars: { role: String(run.role), run: String(run.run), own, since: sinceText, proposed } },
+      facts: { original: own, proposed, quota: `${own} unavailable (${hold.detail ?? `${hold.pool} quota exhausted`})${resetNote(reset)}; ${targets.map((t) => `${t.target} available`).join(", ")}` },
+      options: [...options, {
+        id: "wait", label: `Wait for ${run.provider}`,
+        labelMsg: { key: "kit.decision.handoff.wait.label", vars: { provider: String(run.provider) } },
+        effect: `keeps run ${run.run} waiting on ${own} until its quota returns; this card is not asked again`,
+        effectMsg: { key: "kit.decision.quotaHandoff.runWait.effect", vars: { run: String(run.run), own } },
+      }],
       context: { run: run.run, role: run.role, issue, pr, targets: Object.fromEntries(options.map((o, n) => [o.id, targets[n].target])) },
     }, now);
     opened.push(decision.id);
@@ -132,15 +142,24 @@ function openDueBindings(engine, snap, now, resetOf) {
     if (!targets.length) continue;
     const title = snap?.issues?.find((i) => i.number === b.issue)?.title ?? null;
     const own = `${b.provider}${b.model ? `/${b.model}` : ""}`;
+    const proposed = targets.map((t) => t.target).join(" or ");
     const options = targets.map((t, n) => ({
       id: `model-${n + 1}`, label: `Move to ${t.target}`,
+      labelMsg: { key: "kit.decision.handoff.move.label", vars: { target: t.target } },
       effect: `moves #${b.issue}'s implementer to ${t.target}: its waiting turn runs there`,
+      effectMsg: { key: "kit.decision.quotaHandoff.bindingMove.effect", vars: { issue: b.issue, target: t.target } },
     }));
     const { decision } = requestDecision(st, {
       kind: QUOTA_HANDOFF, key: issueKeyOf(b.issue, wait), target: `issue-${b.issue}`, ref: { issue: b.issue, pr: b.pr ?? null }, run: null, maintainerOnly: true, ...(title ? { title } : {}),
-      question: `The implementer turn of #${b.issue} has waited for ${own} since ${wait.since}; ${targets.map((t) => t.target).join(" or ")} has quota now.`,
-      facts: { original: own, proposed: targets.map((t) => t.target).join(" or "), quota: `${own} unavailable (${b.refusal.reasons.join("; ")})${resetNote(reset)}; ${targets.map((t) => `${t.target} available`).join(", ")}` },
-      options: [...options, { id: "wait", label: `Wait for ${b.provider}`, effect: `keeps the turn waiting on ${own} until it is usable again; this card is not asked again` }],
+      question: `The implementer turn of #${b.issue} has waited for ${own} since ${wait.since}; ${proposed} has quota now.`,
+      questionMsg: { key: "kit.decision.quotaHandoff.binding.question", vars: { issue: b.issue, own, since: String(wait.since), proposed } },
+      facts: { original: own, proposed, quota: `${own} unavailable (${b.refusal.reasons.join("; ")})${resetNote(reset)}; ${targets.map((t) => `${t.target} available`).join(", ")}` },
+      options: [...options, {
+        id: "wait", label: `Wait for ${b.provider}`,
+        labelMsg: { key: "kit.decision.handoff.wait.label", vars: { provider: String(b.provider) } },
+        effect: `keeps the turn waiting on ${own} until it is usable again; this card is not asked again`,
+        effectMsg: { key: "kit.decision.quotaHandoff.bindingWait.effect", vars: { own } },
+      }],
       context: { issue: b.issue, pr: b.pr ?? null, provider: b.provider, since: wait.since, targets: Object.fromEntries(options.map((o, n) => [o.id, targets[n].target])) },
     }, now);
     opened.push(decision.id);

@@ -235,6 +235,7 @@ export default function contribute(server: PluginServerContext) {
     gh,
     login: ghWhoami,
     nudge: (repo, opts) => engines.nudge(repo, opts),
+    language: () => readPreferences(process.env).language,
     now: Date.now,
     setTimer: (fn, ms) => setTimeout(fn, ms),
     clearTimer: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
