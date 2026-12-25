@@ -7,13 +7,23 @@
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
 import { STATIONS, type Crate, type LineData, type ShipItem, type Station, type Stamp } from "../shared/agents-line.ts";
 import { visibleAgents } from "../shared/agents.ts";
+import type { MessageKey } from "./i18n/catalogs/en.ts";
 import { robotBox } from "./robot-geometry.ts";
 import { FEELS } from "./motion-tokens.ts";
+
+type Translate = (key: MessageKey, values?: Record<string, string | number>) => string;
 
 // The line's data types and their schemas live in shared/agents-line.ts (the board RPCs parse with them).
 export { STATIONS };
 export type { Crate, EngineHead, LineData, ShipItem, Stamp, Station, StationState, Tone } from "../shared/agents-line.ts";
-export const STATION_LABEL: Record<Station, string> = { plan: "Plan", implement: "Implement", review: "Review", verify: "Verify", approval: "Approval", merge: "Merge" };
+export const STATION_LABEL: Record<Station, MessageKey> = {
+  plan: "agents.station.plan",
+  implement: "agents.station.implement",
+  review: "agents.station.review",
+  verify: "agents.station.verify",
+  approval: "agents.station.approval",
+  merge: "agents.station.merge",
+};
 
 // The factory floor: dark steel, a hazard yellow for what needs you, kraft crates.
 export const FACTORY = {
@@ -270,12 +280,14 @@ export function laneBoxes(g: Geometry, d: LaneDraw): LaneBox[] {
 // crate is at (`c.station`), also while the crate glides there from `station`: the one stamp set the view draws and the
 // loops reach.
 export function laneDraw(c: Crate, station: Station | "shipped", robots: number): LaneDraw {
-  const approval = approvalMark(c);
+  const approval = c.approval;
+  const approvalDecided = approval ? /\bapproved$/i.test(approval.state) || /\brejected$/i.test(approval.state) : false;
+  const approvalUnder = approvalDecided && (approval!.actor === "supervisor" || !!approval!.by);
   const merging = mergeRuns(c);
   return {
     station,
     stamps: STATIONS.flatMap((s) => { const st = s === c.station ? null : stampAt(c, s); return st ? [{ station: s, pr: !!st.stamp.pr, visits: st.visits }] : []; }),
-    skip: !!skipAt(c), approval: approval ? { under: !!approval.under } : null, hold: holdsForYou(c) && !approval, merging, rework: !!reworkLoop(c),
+    skip: !!skipAt(c), approval: approval ? { under: approvalUnder } : null, hold: holdsForYou(c) && !approval, merging, rework: !!reworkLoop(c),
     robots, more: visibleAgents(c.agents).hidden.length > 0, visits: c.station === "shipped" ? 1 : visitsNow(c), paused: !!c.paused,
     ...(merging ? { mergeCard: { now: mergesNow(c), strong: !!c.queue?.first, place: c.queue?.position ?? null } } : null),
   };
@@ -315,12 +327,12 @@ export function handBackLoop(g: Geometry, boxes: readonly LaneBox[], from: Stati
 export type LaneIssue = { state: string | null; tracker: boolean; place: number | null };
 type LaneGroup = "progress" | "plan" | "planned";
 type LaneTier = 1 | 2 | 3;
-type LaneStateOf = { group: LaneGroup | null; step: number; tier: LaneTier; label: string | null };
+type LaneStateOf = { group: LaneGroup | null; step: number; tier: LaneTier; label: MessageKey | null };
 
 const MERGE_STEP = STATIONS.indexOf("merge");
 const IMPLEMENT_STEP = STATIONS.indexOf("implement");
-// The head word of a planned lane. The head of a lane with no agent says it in place of the tier word.
-export const WAITING_FOR_DISPATCH = "Waiting for dispatch";
+// The head word key of a planned lane. The head of a lane with no agent says it in place of the tier word.
+export const WAITING_FOR_DISPATCH: MessageKey = "agents.lane.waitingForDispatch";
 
 // The one state model of a lane (docs/design.md 10.3). The facts, and the one that wins when two disagree:
 //   1. a shipped crate has no lane (it wins over all);
@@ -346,10 +358,10 @@ const isPlanned = (c: Crate, issue?: LaneIssue): boolean => {
   const unstarted = c.station === "implement" && !c.prs.length && !c.agents.length && !c.trail.some((t) => t.station === "implement");
   return unstarted && (!issue || issue.state === "Ready" || issue.state === "Backlog");
 };
-const tierWord = (c: Crate, issue: LaneIssue | undefined, tier: LaneTier): string => {
-  if (tier === 2) return "Queued";
-  if (issue?.state === "Blocked") return "Blocked";
-  return c.waitsOnYou || c.idle?.reason === "Waits on you" ? "Waits on you" : "Idle";
+const tierWord = (c: Crate, issue: LaneIssue | undefined, tier: LaneTier): MessageKey => {
+  if (tier === 2) return "agents.lane.queued";
+  if (issue?.state === "Blocked") return "agents.lane.blocked";
+  return c.waitsOnYou || c.idle?.waitsOnYou ? "agents.lane.waitsOnYou" : "agents.lane.idle";
 };
 export function laneState(c: Crate, issue?: LaneIssue): LaneStateOf {
   const step = stepOf(c);
@@ -359,7 +371,7 @@ export function laneState(c: Crate, issue?: LaneIssue): LaneStateOf {
   let group: LaneGroup = "progress";
   if (c.station === "plan") group = "plan";
   else if (isPlanned(c, issue)) group = "planned";
-  let label: string | null = null;
+  let label: MessageKey | null = null;
   if (!c.agents.length && group === "planned") label = WAITING_FOR_DISPATCH;
   else if (!c.agents.length && tier !== 1) label = tierWord(c, issue, tier);
   return { group, step, tier, label };
@@ -444,10 +456,10 @@ export const visitsNow = (c: Crate) => c.trail.filter((t) => t.station === c.sta
 
 // How a stamp looks. A review that found things is a warning (amber, exclamation), not a failure: its findings go back
 // to the implementer. A failed verify is a failure (red, cross). A passed station is green with a check.
-export function stampStyle(s: Pick<Stamp, "station" | "outcome">): { tone: "ok" | "warn" | "danger"; icon: "Check" | "TriangleAlert" | "X"; label: string } {
-  if (s.outcome === "done") return { tone: "ok", icon: "Check", label: "done" };
-  if (s.station === "review") return { tone: "warn", icon: "TriangleAlert", label: "findings" };
-  return { tone: "danger", icon: "X", label: "failed" };
+export function stampStyle(s: Pick<Stamp, "station" | "outcome">): { tone: "ok" | "warn" | "danger"; icon: "Check" | "TriangleAlert" | "X"; labelKey: MessageKey } {
+  if (s.outcome === "done") return { tone: "ok", icon: "Check", labelKey: "agents.stamp.done" };
+  if (s.station === "review") return { tone: "warn", icon: "TriangleAlert", labelKey: "agents.stamp.findings" };
+  return { tone: "danger", icon: "X", labelKey: "agents.stamp.failed" };
 }
 
 // The hand-back loop's color follows the stamp that sent the crate back: amber after review findings, red otherwise.
@@ -468,13 +480,13 @@ export function handBacks(c: Crate): { from: Station; to: Station }[] {
 // approved a check, rejected a cross. A decision has a line under the icon: `Supervisor` when the supervisor decided,
 // else the approver's login. The accessible label keeps the full wording (`Supervisor approved by <login>`).
 export type ApprovalMark = { kind: "awaiting" | "approved" | "rejected"; icon: "Hand" | "Check" | "X"; tone: "hazard" | "ok" | "danger"; under: string | null; a11y: string };
-export function approvalMark(c: Crate): ApprovalMark | null {
+export function approvalMark(c: Crate, t: Translate): ApprovalMark | null {
   const a = c.approval;
   if (!a) return null;
-  const a11y = a.by ? `${a.state} by ${a.by}` : a.state;
+  const a11y = a.by ? t("agents.approval.by", { state: a.state, by: a.by }) : a.state;
   const decided = /\bapproved$/i.test(a.state) ? "approved" : /\brejected$/i.test(a.state) ? "rejected" : null;
   if (!decided) return { kind: "awaiting", icon: "Hand", tone: "hazard", under: null, a11y };
-  const under = a.actor === "supervisor" ? "Supervisor" : a.by;
+  const under = a.actor === "supervisor" ? t("common.supervisor") : a.by;
   return decided === "approved"
     ? { kind: "approved", icon: "Check", tone: "ok", under, a11y }
     : { kind: "rejected", icon: "X", tone: "danger", under, a11y };
@@ -487,15 +499,15 @@ export const holdsForYou = (c: Crate): boolean => !!c.waitsOnYou && c.station ==
 // The rework loop for a crate with a recorded merge hand-back: the Rework pill
 // in the Merge cell and a red loop from it to Implement (`handBackLoop`). A
 // crate without `rework` has no loop.
-export function reworkLoop(c: Crate): { from: Station; to: Station; text: string } | null {
-  return c.rework ? { from: "merge", to: "implement", text: "Rework" } : null;
+export function reworkLoop(c: Crate): { from: Station; to: Station; textKey: MessageKey } | null {
+  return c.rework ? { from: "merge", to: "implement", textKey: "agents.rework.label" } : null;
 }
 
 // The accessible label for a shipped crate on the bottom SHIP conveyor belt:
 // identifies the task without color alone (`Merged` plus the issue and PR
 // numbers, or `Merged PR <pr>` when the PR closed no linked issue).
-export function shipLabel(issue: number | null, pr: number): string {
-  return issue != null ? `Merged #${issue} PR ${pr}` : `Merged PR ${pr}`;
+export function shipLabel(issue: number | null, pr: number, t: Translate): string {
+  return issue != null ? t("agents.ship.mergedIssue", { issue, pr }) : t("agents.ship.mergedPr", { pr });
 }
 
 // Whether belt crates animate their entry and slot shift: reduced motion lands
@@ -645,7 +657,7 @@ export function lineRefresher(qc: QueryClient, queryKey: QueryKey, read: () => v
 export type AgentsMode = "full" | "lite";
 export const AGENTS_MODE_KEY = "agents.mode";
 export const DEFAULT_AGENTS_MODE: AgentsMode = "full";
-export const AGENTS_MODES: readonly { value: AgentsMode; label: string }[] = [{ value: "full", label: "Full flow" }, { value: "lite", label: "Lite" }];
+export const AGENTS_MODES: readonly { value: AgentsMode; labelKey: MessageKey }[] = [{ value: "full", labelKey: "agents.mode.full" }, { value: "lite", labelKey: "agents.mode.lite" }];
 // What each mode reads, by the name of the read: the line queries and push, or the runs feeds and their pages. Only the mounted body opens its reads.
 export const modeReads = (mode: AgentsMode): readonly string[] =>
   mode === "full"

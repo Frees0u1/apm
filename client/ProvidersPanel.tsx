@@ -9,6 +9,7 @@ import { VendorMark } from "./Agents";
 import { answered } from "./answered";
 import { mergeGates } from "./feed-gate";
 import { FeedGate } from "./FeedGate";
+import { useT } from "./i18n";
 import { Press, Skeleton, useUi } from "./kit";
 import { Title } from "./panel-kit";
 import { QuotaMeters } from "./QuotaMeters";
@@ -18,6 +19,7 @@ import { vendorOf } from "./vendor-icons";
 
 export function ProvidersPanel({ snapshot, repo, onOpenProfile }: { snapshot?: RepoEngineSnapshot; repo: string; onOpenProfile(repo: string): void }) {
   const { c, compact } = useUi();
+  const t = useT();
   const a = useAct(useToast());
   const pause = useRpc(providerPause);
   const now = useNow();
@@ -32,7 +34,7 @@ export function ProvidersPanel({ snapshot, repo, onOpenProfile }: { snapshot?: R
     // The tiles wait on the status and the runtime feeds; one that failed or stalled shows its error with Retry.
     const gate = mergeGates(snapshot?.feeds?.status, snapshot?.feeds?.runtime);
     if (snapshot?.status && gate?.state !== "failed") return null;
-    return <View style={{ gap: space[2] }}><Title text="Providers" /><FeedGate gate={gate} what="the providers" skeleton={<Skeleton h={96} r={radius.panel} />} /></View>;
+    return <View style={{ gap: space[2] }}><Title text={t("engine.providers.title")} /><FeedGate gate={gate} what={t("engine.providers.what")} skeleton={<Skeleton h={96} r={radius.panel} />} /></View>;
   }
 
   const profile = panel.profile.name;
@@ -40,10 +42,10 @@ export function ProvidersPanel({ snapshot, repo, onOpenProfile }: { snapshot?: R
     answered.overlayProvider(repo, { name, pause: live.get(name) ?? null }).pause);
   return (
     <View style={{ marginTop: space[3], gap: space[2] }}>
-      <Title text="Providers" count={String(tiles.length)} beside={profile === null ? (
-        <Text style={{ ...type.body, color: c.foregroundMuted }}>No active profile</Text>
+      <Title text={t("engine.providers.title")} count={String(tiles.length)} beside={profile === null ? (
+        <Text style={{ ...type.body, color: c.foregroundMuted }}>{t("engine.providers.noActiveProfile")}</Text>
       ) : (
-        <Press accessibilityRole="link" accessibilityLabel={`Profile ${profile}. Open the APM configuration`}
+        <Press accessibilityRole="link" accessibilityLabel={t("engine.providers.profileLinkA11y", { profile })}
           onPress={() => onOpenProfile(repo)} style={{ flexShrink: 1, minHeight: 44, justifyContent: "center", paddingHorizontal: space[1] }}>
           <Text numberOfLines={1} style={{ ...type.body, color: c.accent, textDecorationLine: "underline" }}>{profile}</Text>
         </Press>
@@ -54,7 +56,7 @@ export function ProvidersPanel({ snapshot, repo, onOpenProfile }: { snapshot?: R
             const target = block.pause?.provider ?? key;
             const inherited = target !== key;
             const checked = !block.pause;
-            const verb = checked ? "Pause" : "Resume";
+            const verb = t(checked ? "common.pause" : "common.resume");
             const vendor = vendorOf(key);
             const plan = block.quota?.plan;
             return (
@@ -70,7 +72,7 @@ export function ProvidersPanel({ snapshot, repo, onOpenProfile }: { snapshot?: R
                     ) : null}
                   </View>
                   <Press accessibilityRole="switch" accessibilityState={{ checked, disabled: !!a.busy }}
-                    accessibilityLabel={inherited ? `Resume ${target} for ${key}` : `${verb} ${key}`} disabled={!!a.busy}
+                    accessibilityLabel={inherited ? t("engine.providers.resumeInheritedA11y", { target, key }) : t("engine.providers.toggleA11y", { verb, key })} disabled={!!a.busy}
                     onPress={() => {
                       const id = answered.pause(repo, target, checked);
                       void a.act(`p:${target}`, () => pause({ repo, provider: target, pause: checked }), undefined, () => answered.drop(id));
@@ -86,7 +88,7 @@ export function ProvidersPanel({ snapshot, repo, onOpenProfile }: { snapshot?: R
             );
           })}
         </View>
-      ) : <Text style={{ ...type.body, color: c.foregroundMuted }}>No providers to show</Text>}
+      ) : <Text style={{ ...type.body, color: c.foregroundMuted }}>{t("engine.providers.empty")}</Text>}
     </View>
   );
 }

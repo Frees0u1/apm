@@ -159,14 +159,28 @@ export function blockedStep(engine, snap, now = engine.now()) {
     if (had.has(KEY(i.number)) || !seen.has(i.number)) continue;
     const pr = (snap.prs || []).find((p) => issueFromBranch(engine.config.branchPrefix, p.headRefName) === i.number)?.number ?? null;
     const target = i.title ? `#${i.number} "${i.title}"` : `#${i.number}`;
+    const knownText = known(engine.config, i, snap.prs || []);
     const { decision, created } = requestDecision(engineState(engine), {
       kind: "ask", key: KEY(i.number), target: `issue-${i.number}`, ref: { issue: i.number, pr }, maintainerOnly: true,
       title: i.title ?? null,
-      question: `${target} is marked Blocked on GitHub, but APM has no record of why (${known(engine.config, i, snap.prs || [])}).`,
+      question: `${target} is marked Blocked on GitHub, but APM has no record of why (${knownText}).`,
+      questionMsg: { key: "kit.decision.blocked.question", vars: { target, known: knownText } },
       options: [
-        { id: "unblock", label: `Unblock to ${unblockTo}`, effect: `removes Blocked and moves #${i.number} to ${unblockTo}` },
-        { id: "reply", label: "Reply", needsNote: true, effect: `posts your note on #${i.number}, moves it to ${unblockTo}, and resumes work` },
-        { id: "drop", label: "Give up", effect: `stops any active work, closes its PR, and returns #${i.number} to Triage` },
+        {
+          id: "unblock", label: `Unblock to ${unblockTo}`, labelMsg: { key: "kit.decision.blocked.unblock.label", vars: { state: unblockTo } },
+          effect: `removes Blocked and moves #${i.number} to ${unblockTo}`,
+          effectMsg: { key: "kit.decision.blocked.unblock.effect", vars: { issue: i.number, state: unblockTo } },
+        },
+        {
+          id: "reply", label: "Reply", labelMsg: { key: "kit.decision.option.reply.label" }, needsNote: true,
+          effect: `posts your note on #${i.number}, moves it to ${unblockTo}, and resumes work`,
+          effectMsg: { key: "kit.decision.blocked.reply.effect", vars: { issue: i.number, state: unblockTo } },
+        },
+        {
+          id: "drop", label: "Give up", labelMsg: { key: "kit.decision.option.giveUp.label" },
+          effect: `stops any active work, closes its PR, and returns #${i.number} to Triage`,
+          effectMsg: { key: "kit.decision.blocked.drop.effect", vars: { issue: i.number } },
+        },
       ],
       context: { issue: i.number, pr, unexplained: true, priorState: STATES.includes(unblockTo) ? unblockTo : null },
     }, now);

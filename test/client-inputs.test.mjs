@@ -35,7 +35,7 @@ test("the Issue history field submits on Enter and asks for a numeric keyboard",
   // its numeric keyboard for this numeric-only field. The checks read the props the footer passes and the
   // props SettingInput forwards to the host TextInput.
   const src = readFileSync(join(root, "client/AgentsLine.tsx"), "utf8");
-  const labelAt = src.indexOf('label="Issue history issue number"');
+  const labelAt = src.indexOf('label={t("agents.history.inputA11y")}');
   assert.notEqual(labelAt, -1, "Issue history field is missing from the footer");
   const tagAt = src.lastIndexOf("<SettingInput", labelAt);
   const props = tagProps(src, tagAt + "<SettingInput".length);

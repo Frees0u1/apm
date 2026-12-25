@@ -10,8 +10,9 @@ import {
 import type { Act } from "./act";
 import { FeedGate } from "./FeedGate";
 import { EngineControlSheet, useControlForm } from "./EngineControl";
-import { foldedRows, plural, rateLimitText, type FoldKey, type StoppedRun } from "./engine-text";
+import { foldedRows, rateLimitText, type FoldKey, type StoppedRun } from "./engine-text";
 import { EngineChips } from "./EngineChips";
+import { useT, type MessageKey } from "./i18n";
 import { Btn, IconButton, MONO, Sheet, Skeleton, useUi } from "./kit";
 import { NonBlockingControl } from "./NonBlockingControl";
 import { Group, Row, Title } from "./panel-kit";
@@ -20,30 +21,34 @@ import { radius, space, type } from "./tokens";
 import { useNow } from "./useNow";
 
 const CONTROL_STATES = ["running", "quota", "paused", "supervisor-missing"];
-const controlLabel = (state: string, isOffOrDraining: boolean) =>
-  state === "no-new" ? "No new work" : state === "draining" ? "Draining" : isOffOrDraining ? "Resume" : "Turn off";
+const SETUP_CMD = "apm-flow setup";
+const controlLabel = (state: string, isOffOrDraining: boolean): MessageKey =>
+  state === "no-new" ? "engine.control.noNew" : state === "draining" ? "engine.control.draining" : isOffOrDraining ? "common.resume" : "engine.control.turnOff";
 
 type ActionsIn = { state: string; canControl: boolean; isOffOrDraining: boolean; menuOpen: boolean; busy: boolean; supervisorId?: string; openAgent?: (agentId: string) => void;
   onControl(): void; onTick(): void; onStart(): void; onSetup(): void };
 // The state's buttons in one row; no row when the state has none.
 function EngineActions(i: ActionsIn) {
+  const t = useT();
   const out: ReactNode[] = [];
-  if (i.canControl) out.push(<Btn key="engine-ctl" kind="secondary" iconRight="ChevronDown" label={controlLabel(i.state, i.isOffOrDraining)} a11y="Engine on/off menu" expanded={i.menuOpen} disabled={i.busy} onPress={i.onControl} />);
-  if (i.state === "error") out.push(<Btn key="retry" kind="secondary" label="Retry now" a11y="Tick the engine now" disabled={i.busy} onPress={i.onTick} />);
-  if (i.state === "supervisor-missing") out.push(<Btn key="start" kind="accent" label="Start supervisor" a11y="Start the supervisor agent" disabled={i.busy} onPress={i.onStart} />);
-  if (i.state === "unset") out.push(<Btn key="setup" kind="secondary" label="Set up" a11y="How to set up APM here" onPress={i.onSetup} />);
-  if (i.supervisorId && i.openAgent) out.push(<Btn key="open" kind="quiet" label="Open supervisor" a11y="Open the supervisor's conversation" onPress={() => i.openAgent!(i.supervisorId!)} />);
+  if (i.canControl) out.push(<Btn key="engine-ctl" kind="secondary" iconRight="ChevronDown" label={t(controlLabel(i.state, i.isOffOrDraining))} a11y={t("engine.control.menuA11y")} expanded={i.menuOpen} disabled={i.busy} onPress={i.onControl} />);
+  if (i.state === "error") out.push(<Btn key="retry" kind="secondary" label={t("engine.action.retryNow")} a11y={t("engine.action.retryNowA11y")} disabled={i.busy} onPress={i.onTick} />);
+  if (i.state === "supervisor-missing") out.push(<Btn key="start" kind="accent" label={t("engine.action.startSupervisor")} a11y={t("engine.action.startSupervisorA11y")} disabled={i.busy} onPress={i.onStart} />);
+  if (i.state === "unset") out.push(<Btn key="setup" kind="secondary" label={t("engine.action.setUp")} a11y={t("engine.action.setUpA11y")} onPress={i.onSetup} />);
+  if (i.supervisorId && i.openAgent) out.push(<Btn key="open" kind="quiet" label={t("engine.action.openSupervisor")} a11y={t("engine.action.openSupervisorA11y")} onPress={() => i.openAgent!(i.supervisorId!)} />);
   return out.length ? <Row><View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>{out}</View></Row> : null;
 }
 
 type Props = { repo: string; data: EngineStatus | null; gate?: FeedGateState; runs: RunRow[] | null; a: Act; openAgent?: (agentId: string) => void; onSettings(): void };
 
 export function EnginePanel(p: Props) {
-  return p.data ? <EngineBody {...p} data={p.data} /> : <FeedGate gate={p.gate} what="the APM status" skeleton={<Skeleton h={72} r={radius.panel} />} />;
+  const t = useT();
+  return p.data ? <EngineBody {...p} data={p.data} /> : <FeedGate gate={p.gate} what={t("engine.statusWhat")} skeleton={<Skeleton h={72} r={radius.panel} />} />;
 }
 
 function EngineBody(p: Props & { data: EngineStatus }) {
   const { c } = useUi();
+  const t = useT();
   const tick = useRpc(engineTickNow);
   const pause = useRpc(providerPause);
   const start = useRpc(supervisorStart);
@@ -67,9 +72,9 @@ function EngineBody(p: Props & { data: EngineStatus }) {
   );
   return (
     <View style={{ gap: space[2] }}>
-      <Title text="Engine" right={
+      <Title text={t("engine.title")} right={
         <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
-          <View accessibilityLabel={`Engine state: ${s.word}`} style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
+          <View accessibilityLabel={t("engine.stateA11y", { state: s.word })} style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
             <Icon name={s.icon} size={14} color={c[s.color]} />
             <Text style={{ fontSize: type.body.fontSize, fontWeight: "600", color: c[s.color] }}>{s.word}</Text>
           </View>
@@ -79,13 +84,13 @@ function EngineBody(p: Props & { data: EngineStatus }) {
         form={form} busy={busy} allPause={allPause} stoppedRuns={stoppedRuns} liveRuns={liveRuns} runsLoading={runsLoading}
         liveCount={runsLoading ? p.data.counts.runs : liveRuns.length}
         onPause={(args, key) => p.a.act(key, () => pause({ repo: p.repo, ...args }))} />
-      <Sheet title="Set up APM here" open={setup} onOpenChange={setSetup} contentContainerStyle={{ gap: space[3] }}>
+      <Sheet title={t("engine.setup.title")} open={setup} onOpenChange={setSetup} contentContainerStyle={{ gap: space[3] }}>
         <Text style={{ fontSize: type.body.fontSize, color: c.foreground }}>
-          {p.data.host?.checkout ? `The engine has not ticked in ${p.repo} yet. Run setup in its checkout:` : `This host has no checkout of ${p.repo}. Open one as a Paseo workspace, then run setup in it:`}
+          {p.data.host?.checkout ? t("engine.setup.notTicked", { repo: p.repo }) : t("engine.setup.noCheckout", { repo: p.repo })}
         </Text>
         <View style={{ flexDirection: "row", alignItems: "center", backgroundColor: c.surface2, borderRadius: radius.control, paddingLeft: space[2] }}>
-          <Text selectable style={{ flex: 1, fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground }}>apm-flow setup</Text>
-          <IconButton icon="Copy" label="Copy command" onPress={() => void copyText("apm-flow setup")} />
+          <Text selectable style={{ flex: 1, fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground }}>{SETUP_CMD}</Text>
+          <IconButton icon="Copy" label={t("engine.setup.copyCommand")} onPress={() => void copyText(SETUP_CMD)} />
         </View>
       </Sheet>
     </View>
@@ -94,6 +99,7 @@ function EngineBody(p: Props & { data: EngineStatus }) {
 
 function EngineRows(p: Props & { data: EngineStatus; h: ReturnType<typeof engineHeader>; now: number; actions: ReactNode }) {
   const { c, compact } = useUi();
+  const t = useT();
   const setMode = useRpc(supervisorMode);
   const setNonBlocking = useRpc(nonBlockingSet);
   const panel = p.data.panel;
@@ -101,31 +107,32 @@ function EngineRows(p: Props & { data: EngineStatus; h: ReturnType<typeof engine
   const quiet = panel?.supervisor?.quiet;
   const [open, setOpen] = useState(false);
   const health = panel?.health;
-  const rate = rateLimitText(health, p.now);
+  const rate = rateLimitText(health, p.now, t);
   const folded = foldedRows(compact, { host: !!health?.host, github: !!rate, profile: !!panel?.profile, provider: !!reason }, !!rate?.limited);
   const at = (k: FoldKey, row: ReactNode) => (folded.includes(k) ? null : row);
   const inFold = (k: FoldKey, row: ReactNode) => (folded.includes(k) ? row : null);
-  const hostRow = health?.host ? <Row key="host" dense icon="Server" title="Host" meta={health.host} /> : null;
-  const githubRow = rate ? <Row key="github" dense icon="Github" vendor="github" title="GitHub" meta={rate.text} metaColor={rate.limited ? c.statusDanger : undefined} /> : null;
+  const hostRow = health?.host ? <Row key="host" dense icon="Server" title={t("engine.row.host")} meta={health.host} /> : null;
+  const githubRow = rate ? <Row key="github" dense icon="Github" vendor="github" title={t("common.github")} meta={rate.text} metaColor={rate.limited ? c.statusDanger : undefined} /> : null;
   const profileRow = panel?.profile ? <ProfileRow key="profile" profile={panel.profile} onPress={p.onSettings} /> : null;
   const headroom = reason ? parseProviderReason(reason) : null;
+  const headroomLabel = headroom ? t("engine.headroom", { percent: headroom.headroom }) : null;
   const providerRow = reason ? (
-    <Row key="provider" dense icon="Shuffle" title="Supervisor provider" meta={headroom ? panel?.supervisor?.provider ?? headroom.target : `${panel?.supervisor?.provider ?? ""} · ${reason}`}
-      right={headroom ? <EngineChips label={`${headroom.headroom}% headroom`} chips={[{ key: "headroom", label: `${headroom.headroom}% headroom`, tone: "muted" }]} /> : undefined} />
+    <Row key="provider" dense icon="Shuffle" title={t("engine.row.supervisorProvider")} meta={headroom ? panel?.supervisor?.provider ?? headroom.target : `${panel?.supervisor?.provider ?? ""} · ${reason}`}
+      right={headroomLabel ? <EngineChips label={headroomLabel} chips={[{ key: "headroom", label: headroomLabel, tone: "muted" }]} /> : undefined} />
   ) : null;
   const chips = engineChips(p.data, null, null, p.now);
-  const names = { host: "Host", github: "GitHub", profile: "Profile", provider: "Supervisor provider" } as const;
+  const names: Record<FoldKey, string> = { host: t("engine.row.host"), github: t("common.github"), profile: t("common.profile"), provider: t("engine.row.supervisorProvider") };
   return (
     <Group>
       {chips.length ? <Row first><EngineChips chips={chips} label={p.h.line} /></Row> : <Row first icon="Info" title={p.h.line} />}
       {p.actions}
       {p.h.state !== "unset" ? (
-        <Row icon="Bot" title="Supervisor" right={
+        <Row icon="Bot" title={t("common.supervisor")} right={
           <SupervisorModeSwitch mode={panelSupervisorMode(panel)} disabled={!!p.a.busy} onSelect={(m) => void p.a.act(`supervisor:${m}`, () => setMode({ repo: p.repo, mode: m }))} />
         } />
       ) : null}
       {p.h.state !== "unset" ? (
-        <Row icon="FastForward" title="Non-blocking" right={
+        <Row icon="FastForward" title={t("engine.row.nonBlocking")} right={
           <NonBlockingControl
             state={panel?.nonBlocking}
             disabled={!!p.a.busy}
@@ -134,15 +141,15 @@ function EngineRows(p: Props & { data: EngineStatus; h: ReturnType<typeof engine
           />
         } />
       ) : null}
-      {(panel?.supervisorDeadLetters ?? 0) > 0 ? <Row icon="TriangleAlert" title={`${panel?.supervisorDeadLetters} dead ${panel?.supervisorDeadLetters === 1 ? "letter" : "letters"}`} /> : null}
-      {quiet ? <Row icon="Clock" title={quiet.until ? `Quiet until ${new Date(quiet.until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "Quiet"}
-        right={<EngineChips label={`Reason: ${quiet.reason}`} chips={[{ key: "quiet", label: quiet.reason, tone: "muted" }]} />} /> : null}
+      {(panel?.supervisorDeadLetters ?? 0) > 0 ? <Row icon="TriangleAlert" title={t("engine.deadLetters", { count: panel!.supervisorDeadLetters! })} /> : null}
+      {quiet ? <Row icon="Clock" title={quiet.until ? t("engine.quietUntil", { time: new Date(quiet.until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) }) : t("engine.quiet")}
+        right={<EngineChips label={t("engine.quietReasonA11y", { reason: quiet.reason })} chips={[{ key: "quiet", label: quiet.reason, tone: "muted" }]} />} /> : null}
       {at("host", hostRow)}
       {at("github", githubRow)}
       {at("profile", profileRow)}
       {at("provider", providerRow)}
       {folded.length ? (
-        <Row dense expanded={open} onPress={() => setOpen((v) => !v)} label={`Details, ${folded.map((k) => names[k]).join(", ")}`} icon="ChevronDown" title="Details" />
+        <Row dense expanded={open} onPress={() => setOpen((v) => !v)} label={t("engine.row.detailsA11y", { names: folded.map((k) => names[k]).join(", ") })} icon="ChevronDown" title={t("engine.row.details")} />
       ) : null}
       {open ? <>{inFold("host", hostRow)}{inFold("github", githubRow)}{inFold("profile", profileRow)}{inFold("provider", providerRow)}</> : null}
     </Group>
@@ -151,9 +158,11 @@ function EngineRows(p: Props & { data: EngineStatus; h: ReturnType<typeof engine
 
 function ProfileRow({ profile, onPress }: { profile: { name?: string | null; overrides: number }; onPress(): void }) {
   const { c } = useUi();
-  const overrides = profile.overrides ? plural(profile.overrides, "override") : null;
+  const t = useT();
+  const overridesCount = t("engine.profile.overrides", { count: profile.overrides });
+  const overrides = profile.overrides ? overridesCount : null;
   return (
-    <Row dense onPress={onPress} label={`Profile ${profile.name ?? "none"}, ${plural(profile.overrides, "override")}. Open the APM configuration`} icon="SlidersHorizontal" title="Profile"
-      meta={`${profile.name ?? "no profile"}${overrides ? ` · ${overrides}` : ""}`} metaColor={overrides ? c.statusWarning : undefined} />
+    <Row dense onPress={onPress} label={t("engine.profile.openA11y", { name: profile.name ?? t("engine.profile.none"), overrides: overridesCount })} icon="SlidersHorizontal" title={t("common.profile")}
+      meta={`${profile.name ?? t("engine.profile.noProfile")}${overrides ? ` · ${overrides}` : ""}`} metaColor={overrides ? c.statusWarning : undefined} />
   );
 }

@@ -2,9 +2,14 @@
 // the slots, the booth's word, tone and facts, and the live line's fallback before the status feed speaks.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { booth, liveLine, plates } from "../client/agents-plates.ts";
+import { booth as boothRaw, liveLine as liveLineRaw, plates as platesRaw } from "../client/agents-plates.ts";
+import { t } from "../client/i18n/index.ts";
 import type { LineData } from "../shared/agents-line.ts";
 import { laneGroups, type LaneIssue } from "../client/agents-line.ts";
+
+const plates = (s: Parameters<typeof platesRaw>[0], now: number) => platesRaw(s, now, t);
+const booth = (st: Parameters<typeof boothRaw>[0], rt: Parameters<typeof boothRaw>[1], live: boolean | null, now: number) => boothRaw(st, rt, live, now, t);
+const liveLine = (data: LineData, s: Parameters<typeof liveLineRaw>[1], live: boolean | null, now: number, issues?: ReadonlyMap<number, LaneIssue>) => liveLineRaw(data, s, t, { live, now, issues });
 
 const NOW = Date.parse("2026-12-11T14:05:00Z");
 const at = (min: number) => new Date(NOW + min * 60_000).toISOString();
@@ -433,4 +438,25 @@ test("liveLine: a plan-only crate shows while a planner runs, once a job is queu
   assert.deepEqual(issuesOf(liveLine(lineOf(crate(3)), snap(), null, NOW)), [3]);
   // A crate that shipped stays whatever its runs were.
   assert.deepEqual(issuesOf(liveLine(lineOf(crate(4, { planOnly: true, station: "shipped" })), snap(), null, NOW)), [4]);
+});
+
+test("liveLine: waitsOnYou and paused-plate checks do not compare translated strings (#1968)", () => {
+  const fakeT = (key: string) => `[alt:${key}]`;
+  const issues = new Map([[1, li("Working")], [2, li("Working")]]);
+  const crates = [ic(1, { station: "review" }), ic(2, { station: "plan" })];
+  const out = liveLineRaw(
+    line(crates),
+    snap({
+      status: status({ pauses: [pause({ role: "planner" })] }),
+      inbox: inbox({ decisions: [{ id: "d", kind: "ask", ref: { issue: 1 } }] }),
+    }),
+    fakeT,
+    { live: null, now: NOW, issues },
+  );
+  assert.equal(idleOf(out, 1)?.reason, "[alt:agents.idle.waitsOnYou]");
+  assert.equal(idleOf(out, 1)?.status, "[alt:agents.lane.waitsOnYou]");
+  assert.equal(idleOf(out, 1)?.waitsOnYou, true);
+  assert.equal(idleOf(out, 2)?.reason, "[alt:agents.plate.paused]");
+  assert.equal(idleOf(out, 2)?.status, "[alt:agents.lane.queued]");
+  assert.equal(idleOf(out, 2)?.queued, true);
 });

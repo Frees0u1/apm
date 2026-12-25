@@ -8,6 +8,7 @@
 // at the top padding with one line or two: the heading and the switch do not move when only Full flow wraps.
 import type { ReactNode } from "react";
 import { Text, View } from "react-native";
+import { useT } from "./i18n";
 import { useUi } from "./kit";
 import { space, type } from "./tokens";
 
@@ -22,11 +23,12 @@ const CONTROLS_MIN = 100;
 
 export function AgentsTitleRow({ modeSwitch, children }: { modeSwitch?: ReactNode; children?: ReactNode }) {
   const { c, compact } = useUi();
+  const t = useT();
   // The first line starts at the top padding (alignContent) and is the row's inner height (the group's minHeight), with one line or two.
   return (
     <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", alignContent: "flex-start", columnGap: space[2], rowGap: space[1], paddingHorizontal: compact ? space[3] : space[4], paddingVertical: space[1], minHeight: compact ? AGENTS_TITLE_ROW_HEIGHT.compact : AGENTS_TITLE_ROW_HEIGHT.wide }}>
       <View style={{ flexShrink: 0, flexDirection: "row", alignItems: "center", columnGap: space[2], minHeight: compact ? AGENTS_TITLE_LINE_HEIGHT.compact : AGENTS_TITLE_LINE_HEIGHT.wide }}>
-        <Text accessibilityRole="header" numberOfLines={1} style={{ flexShrink: 0, fontSize: type.heading.fontSize, lineHeight: type.heading.lineHeight, fontWeight: "700", color: c.foreground }}>Agents</Text>
+        <Text accessibilityRole="header" numberOfLines={1} style={{ flexShrink: 0, fontSize: type.heading.fontSize, lineHeight: type.heading.lineHeight, fontWeight: "700", color: c.foreground }}>{t("agents.title")}</Text>
         {modeSwitch ? <View style={{ flexShrink: 0, width: compact ? AGENTS_SWITCH_WIDTH.compact : AGENTS_SWITCH_WIDTH.wide }}>{modeSwitch}</View> : null}
       </View>
       {children ? <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: CONTROLS_MIN, minWidth: 0, flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: space[2] }}>{children}</View> : null}

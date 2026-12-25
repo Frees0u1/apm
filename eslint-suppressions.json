@@ -7,30 +7,12 @@
       "count": 4
     }
   },
-  "client/Agents.tsx": {
-    "apm/no-ui-literal": {
-      "count": 5
-    }
-  },
   "client/AgentsLine.tsx": {
-    "apm/no-ui-literal": {
-      "count": 44
-    },
     "complexity": {
       "count": 3
     },
     "no-nested-ternary": {
       "count": 4
-    }
-  },
-  "client/AgentsTab.tsx": {
-    "apm/no-ui-literal": {
-      "count": 1
-    }
-  },
-  "client/AgentsTitleRow.tsx": {
-    "apm/no-ui-literal": {
-      "count": 1
     }
   },
   "client/AlreadyRunningDialog.tsx": {
@@ -39,9 +21,6 @@
     }
   },
   "client/ApmFeeds.tsx": {
-    "apm/no-ui-literal": {
-      "count": 1
-    },
     "no-nested-ternary": {
       "count": 2
     }
@@ -55,11 +34,6 @@
     },
     "no-nested-ternary": {
       "count": 7
-    }
-  },
-  "client/ApmSide.tsx": {
-    "apm/no-ui-literal": {
-      "count": 9
     }
   },
   "client/Board.tsx": {
@@ -82,22 +56,11 @@
     }
   },
   "client/EngineBanners.tsx": {
-    "apm/no-ui-literal": {
-      "count": 8
-    },
     "complexity": {
       "count": 1
     }
   },
-  "client/EngineControl.tsx": {
-    "apm/no-ui-literal": {
-      "count": 22
-    }
-  },
   "client/EnginePanel.tsx": {
-    "apm/no-ui-literal": {
-      "count": 37
-    },
     "complexity": {
       "count": 1
     },
@@ -106,9 +69,6 @@
     }
   },
   "client/GitHubFlow.tsx": {
-    "apm/no-ui-literal": {
-      "count": 29
-    },
     "complexity": {
       "count": 1
     },
@@ -140,22 +100,12 @@
       "count": 1
     }
   },
-  "client/NonBlockingControl.tsx": {
-    "apm/no-ui-literal": {
-      "count": 7
-    }
-  },
   "client/NotificationsView.tsx": {
     "apm/no-ui-literal": {
       "count": 16
     },
     "no-nested-ternary": {
       "count": 3
-    }
-  },
-  "client/ProvidersPanel.tsx": {
-    "apm/no-ui-literal": {
-      "count": 7
     }
   },
   "client/QuotaMeters.tsx": {
@@ -190,25 +140,12 @@
       "count": 4
     }
   },
-  "client/RunDenials.tsx": {
-    "apm/no-ui-literal": {
-      "count": 3
-    }
-  },
   "client/RunSlots.tsx": {
-    "apm/no-ui-literal": {
-      "count": 28
-    },
     "complexity": {
       "count": 1
     },
     "no-nested-ternary": {
-      "count": 7
-    }
-  },
-  "client/RunsMore.tsx": {
-    "apm/no-ui-literal": {
-      "count": 4
+      "count": 6
     }
   },
   "client/Screen.tsx": {
@@ -231,9 +168,6 @@
     }
   },
   "client/ShipBelt.tsx": {
-    "apm/no-ui-literal": {
-      "count": 6
-    },
     "no-nested-ternary": {
       "count": 1
     }
@@ -254,11 +188,6 @@
       "count": 8
     }
   },
-  "client/SupervisorMode.tsx": {
-    "apm/no-ui-literal": {
-      "count": 7
-    }
-  },
   "client/TaskBoard.tsx": {
     "complexity": {
       "count": 2
@@ -273,9 +202,6 @@
     }
   },
   "client/agents-line.ts": {
-    "apm/no-ui-literal": {
-      "count": 9
-    },
     "no-nested-ternary": {
       "count": 3
     }
@@ -285,7 +211,7 @@
       "count": 1
     },
     "no-nested-ternary": {
-      "count": 4
+      "count": 2
     }
   },
   "client/applied.ts": {
@@ -304,9 +230,6 @@
     }
   },
   "client/engine-text.ts": {
-    "apm/no-ui-literal": {
-      "count": 8
-    },
     "complexity": {
       "count": 1
     }
