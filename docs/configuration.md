@@ -352,6 +352,8 @@ providers:
 Usage comes from Paseo (`paseo usage ls`); APM starts no provider CLI to read it. Every tick, the engine caches usage in `usage.json`.
 
 - With the quota guard on, a provider (or pool, by `quotaGroup`) whose window reaches `pausePercent` gets a provider pause until the window resets.
+- Before admission starts a turn on a guarded pool with fresh usage, it adds an in-flight estimate (`Math.max(running * 5, speed.perMinute * 10)`) to the session window and starts at most one new turn per provider `fetchedAt` refresh (capped at 15 minutes, or 5 minutes when `fetchedAt` is absent). Both wait with no provider pause and allow fallback to another available provider.
+- Backlog promotion checks the lowest of `dispatch.backlog.quotaPercent` (default `70`), `quota.pausePercent`, and `quota.startWorkPercent` against both weekly windows and estimated session windows, counting each earlier promotion in the same tick as `+1` planned turn.
 - Admission falls back down the role's ordered list (`dispatch.roles.<role>`, else `dispatch.providers`, else `[dispatch.provider]`), switching model, effort, and permissions together and never launching an unlisted provider.
 - Once usage drops under the threshold, the engine lifts its own pause. A manual pause (`apm-flow pause --provider <p>`) stays until you run `apm-flow resume --provider <p>`.
 - Paseo reports no Muse usage. For Muse, the engine runs `muse usage --json` on the engine host (Muse 1.4.13 or later). It reads the session window and the weekly window, and caches the result for 5 minutes. Windows that Paseo measures win over the CLI.

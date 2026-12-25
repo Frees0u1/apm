@@ -96,6 +96,56 @@ test("backlog: Paseo usage below quotaPercent opens Backlog; unknown usage or th
   assert.equal(backlogBudget(frugal, usage(65), now).ok, false);
   assert.equal(backlogBudget(frugal, usage(50), now).ok, true);
   assert.equal(backlogBudget(quotaOn, usage(20), now, { pausedProviders: { claude: "cooldown" } }).ok, false);
+
+  // Weekly window at 77%-91% stops Backlog promotion while session window is low.
+  const withWeekly = (session, weekly) => ({
+    v: 1,
+    at: new Date(now).toISOString(),
+    providers: {
+      claude: {
+        status: "available",
+        fetchedAt: new Date(now - 60_000).toISOString(),
+        windows: [
+          { id: "five_hour", label: "5h", usedPct: session, resetsAt: "2026-12-06T15:00:00Z" },
+          { id: "seven_day", label: "7d", usedPct: weekly, resetsAt: "2026-12-12T15:00:00Z" },
+        ],
+        error: null,
+      },
+    },
+  });
+  assert.equal(backlogBudget(quotaOn, withWeekly(20, 77), now).ok, false);
+  assert.match(backlogBudget(quotaOn, withWeekly(20, 91), now).note, /7d 91% >= 70%/);
+  assert.equal(backlogBudget(quotaOn, withWeekly(20, 69), now).ok, true);
+
+  // Session window at 66% allows Backlog with 0 running turns, refuses with 1 running turn (+5% = 71% >= 70%).
+  assert.equal(backlogBudget(quotaOn, withWeekly(66, 30), now, { runs: [] }).ok, true);
+  const running = [{ run: "r1", state: "running", role: "implementer", provider: "claude" }];
+  const withRunning = backlogBudget(quotaOn, withWeekly(66, 30), now, { runs: running });
+  assert.equal(withRunning.ok, false);
+  assert.match(withRunning.note, /5h 66% \+ est 5% \(1 running\) = 71% >= 70%/);
+
+  // Model-specific Fable weekly window at 75% does not block Backlog when claude does not use a Fable model,
+  // but still blocks at 100%, or at 75% when claude's configured models include Fable.
+  const withFable = (fablePct) => ({
+    v: 1,
+    at: new Date(now).toISOString(),
+    providers: {
+      claude: {
+        status: "available",
+        fetchedAt: new Date(now - 60_000).toISOString(),
+        windows: [
+          { id: "five_hour", label: "5h", usedPct: 20, resetsAt: "2026-12-06T15:00:00Z" },
+          { id: "seven_day", label: "7d", usedPct: 30, resetsAt: "2026-12-12T15:00:00Z" },
+          { id: "weekly_model_fable", label: "Weekly · Fable", usedPct: fablePct, resetsAt: "2026-12-12T15:00:00Z" },
+        ],
+        error: null,
+      },
+    },
+  });
+  assert.equal(backlogBudget(quotaOn, withFable(75), now).ok, true, "high Fable weekly does not stop non-Fable claude Backlog");
+  assert.equal(backlogBudget(quotaOn, withFable(100), now).ok, false, "exhausted 100% Fable weekly still blocks");
+  const fableCfg = { ...quotaOn, providers: { ...quotaOn.providers, claude: { ...(quotaOn.providers?.claude || {}), tiers: { standard: "claude-fable" } } } };
+  assert.equal(backlogBudget(fableCfg, withFable(75), now).ok, false, "Fable model bills to Fable weekly window at Backlog limit");
 });
 
 test("backlog: config defaults and validation", () => {

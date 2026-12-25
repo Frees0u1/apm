@@ -15,7 +15,7 @@ import { jobKey } from "./reviews.mjs";
 import { planState } from "../plan.mjs";
 import { handbackHold, isHandbackCard, postQueuedEvent } from "./asks.mjs";
 import { loopCardOpen } from "./verifier-loop.mjs";
-import { backlogBudget, readUsage } from "./quota.mjs";
+import { backlogBudget, readUsage, readUsageHistory } from "./quota.mjs";
 import { recoveryProviderStatus } from "./recovery.mjs";
 import { activeByRole, listRuns, readRun } from "./runs.mjs";
 import { activeBindings, clearRefusal, setRefusal, turnOver, dropStale, endTurn, eventFromJob, listBindings, overBudget, planTurn, postEvent, readBinding, sourceOf, stallBinding } from "./implementers.mjs";
@@ -174,6 +174,7 @@ export async function fill(engine, jobs, snap, { rateLimited = false, skillsDrif
   const why = new Map();
   const open = snap ? new Set(snap.issues.map((i) => i.number)) : undefined;
   const extra = {};
+  const extraRuns = [];
   const fillRuns = listRuns(engineState(engine));
   const mergedByEngine = mergedChecker(engine.state, engine.now?.());
   const work = readyWork(engine, snap, fillRuns);
@@ -184,13 +185,13 @@ export async function fill(engine, jobs, snap, { rateLimited = false, skillsDrif
   }
   const ready = work.fresh.map((i) => ({ role: "implementer", issue: i.number, phase: "implement", ready: true }));
   // Turns of bound implementers first: work in flight before new work.
-  await dispatchTurns(engine, snap, out, extra, open, { skillsDrift });
+  await dispatchTurns(engine, snap, out, extra, extraRuns, open, { skillsDrift });
   // The host start budget (host-load.mjs), read once for the tick: each new start or admission uses one.
   const hostStarts = hostStartsLeft(engine, now);
   let newStarts = 0;
   for (const entry of [...queued, ...ready.map((j) => ({ key: null, job: j }))]) {
     const { key } = entry;
-    const providerStatus = recoveryProviderStatus(engine);
+    const providerStatus = recoveryProviderStatus(engine, engine.now(), { extraRuns });
     let { job } = entry;
     // A retry, or any job queued before this snapshot was taken (its target must show in it if the work is still open):
     // a verifier queued for a PR that has since merged must not start. A job queued this tick is taken as is.
@@ -253,6 +254,7 @@ export async function fill(engine, jobs, snap, { rateLimited = false, skillsDrif
       out.started.push({ job, run: run.run, state: run.state });
     } else {
       extra[job.role] = (extra[job.role] || 0) + 1;
+      if (d.provider) extraRuns.push({ state: "queued", role: job.role, provider: d.provider, times: { admitted: new Date(engine.now()).toISOString() } });
       out.admitted.push({ job, decision: d });
     }
   }
@@ -263,7 +265,7 @@ export async function fill(engine, jobs, snap, { rateLimited = false, skillsDrif
 // The next turn of every bound implementer with events waiting (implementers.mjs): one turn at a time; events that
 // arrived meanwhile are merged into it; events about an older head are dropped; a turn past a budget stalls the binding.
 // The binding's pinned provider and model go with the job; admit() still applies capacity, pauses, holds and quota.
-async function dispatchTurns(engine, snap, out, extra, open, { skillsDrift = engine.skillsDrift?.() ?? [] } = {}) {
+async function dispatchTurns(engine, snap, out, extra, extraRuns, open, { skillsDrift = engine.skillsDrift?.() ?? [] } = {}) {
   const now = engine.now();
   const prefix = engine.config?.branchPrefix || "";
   for (let b of listBindings(engine.state)) {
@@ -295,7 +297,7 @@ async function dispatchTurns(engine, snap, out, extra, open, { skillsDrift = eng
       ...(b.provider ? { provider: b.provider, model: b.model, effort: b.thinking ?? null, pinned: true } : {}),
     };
     const issue = snap ? snap.issues.find((i) => i.number === b.issue) ?? null : undefined;
-    const ctx = gatherAdmitContext(engine.config, engine.dir, { state: engine.state, store: engine.store ?? null, job, now, issue, pr: prObj, openIssues: open, providerStatus: recoveryProviderStatus(engine), skillsDrift });
+    const ctx = gatherAdmitContext(engine.config, engine.dir, { state: engine.state, store: engine.store ?? null, job, now, issue, pr: prObj, openIssues: open, providerStatus: recoveryProviderStatus(engine, now, { extraRuns }), skillsDrift });
     for (const [role, n] of Object.entries(extra)) ctx.active[role] = (ctx.active[role] || 0) + n;
     const d = admit(job, ctx);
     if (!d.ok) {
@@ -309,6 +311,7 @@ async function dispatchTurns(engine, snap, out, extra, open, { skillsDrift = eng
       out.started.push({ job, run: run.run, state: run.state });
     } else {
       extra.implementer = (extra.implementer || 0) + 1; if (!engine.dryRun) clearRefusal(engine.state, b.issue, now);
+      if (d.provider) extraRuns.push({ state: "queued", role: "implementer", provider: d.provider, times: { admitted: new Date(now).toISOString() } });
       out.admitted.push({ job, decision: d });
     }
   }
@@ -342,16 +345,28 @@ export async function promoteBacklog(engine, snap, filled = null) {
   const room = Math.min(maxPerRun, free - remainingReady.length - justPromoted.size);
   if (room <= 0) return [];
 
-  const usage = readUsage(engine.dir);
-  let budget = backlogBudget(engine.config, usage, now, { pausedProviders: gates.paused.providers });
-  if (budget.ok && engine.providerStatus) {
-    const avail = roleProviders(engine.config, "implementer").find((t) => {
-      const paused = gates.paused.providers[t] ?? gates.paused.providers[parseTarget(t).provider] ?? null;
-      if (paused) return false;
-      return engine.providerStatus(t, { role: "implementer", startWork: true })?.available !== false;
-    });
-    if (!avail) budget = { ok: false, note: "no implementer provider available" };
-  }
+  const st = engineState(engine);
+  const usage = readUsage(st);
+  const usageHistory = readUsageHistory(st);
+  const checkBudget = (plannedRuns) => {
+    let b = backlogBudget(engine.config, usage, now, { pausedProviders: gates.paused.providers, runs: plannedRuns, usageHistory });
+    if (b.ok && engine.providerStatus) {
+      const avail = roleProviders(engine.config, "implementer").find((t) => {
+        const paused = gates.paused.providers[t] ?? gates.paused.providers[parseTarget(t).provider] ?? null;
+        if (paused) return false;
+        return engine.providerStatus(t, { role: "implementer", startWork: true })?.available !== false;
+      });
+      if (!avail) b = { ok: false, note: "no implementer provider available" };
+    }
+    return b;
+  };
+  const plannedRuns = [
+    ...runs,
+    ...(filled?.admitted || [])
+      .filter((a) => a.decision?.provider)
+      .map((a) => ({ state: "queued", role: a.job?.role ?? "implementer", provider: a.decision.provider, times: { admitted: new Date(now).toISOString() } })),
+  ];
+  let budget = checkBudget(plannedRuns);
   if (!budget.ok) return [];
 
   const labeler = typeof engine.gh?.labeler === "function" ? (n) => engine.gh.labeler(n, "Backlog") : () => null;
@@ -363,11 +378,17 @@ export async function promoteBacklog(engine, snap, filled = null) {
   const prefix = engine.config.agentPrefix ? "[apm] " : "";
   const out = [];
   for (const c of candidates) {
+    if (out.length > 0) {
+      budget = checkBudget(plannedRuns);
+      if (!budget.ok) break;
+    }
     writer.setState(c.issue.number, STATES, "Ready"); // lifecycle: tick-promote
     const why = `rank ${c.rank} of ${eligible.length}: ${c.why}`;
     writer.comment(c.issue.number, `${marker("promoted")}\n${prefix}Picked from Backlog with capacity free; ${why}.`);
-    engineState(engine).events.append({ kind: "backlog.promote", issue: c.issue.number, title: c.issue.title ?? null, why, quota: budget.note, by: "engine" }, now);
+    st.events.append({ kind: "backlog.promote", issue: c.issue.number, title: c.issue.title ?? null, why, quota: budget.note, by: "engine" }, now);
     out.push({ issue: c.issue.number, title: c.issue.title ?? null, why, quota: budget.note });
+    const picked = roleProviders(engine.config, "implementer").find((t) => budget.note.startsWith(`${t}: `));
+    if (picked) plannedRuns.push({ state: "queued", role: "implementer", provider: picked, times: { admitted: new Date(now).toISOString() } });
   }
   return out;
 }

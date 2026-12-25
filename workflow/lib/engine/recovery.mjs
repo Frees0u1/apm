@@ -8,7 +8,7 @@ import { admit, gatherAdmitContext, providerDropped, runtimeGates } from "./admi
 import { stateFromAgent } from "./backend.mjs";
 import { heldRun, turnKey } from "./delivery.mjs";
 import { requeueStoppedRuns, stoppedSnapshot } from "./control.mjs";
-import { providerFetchedAt, readUsage, usageProviderStatus } from "./quota.mjs";
+import { providerFetchedAt, readUsage, readUsageHistory, usageProviderStatus } from "./quota.mjs";
 import { hasHandle, isActive, listRuns, ownsTarget, QUOTA_RESUME_GONE, transition, updateRun } from "./runs.mjs";
 import { readBinding, requeueTurn, stallKey, unstallBinding } from "./implementers.mjs";
 import { clearStall, readStalls } from "./stalls.mjs";
@@ -232,12 +232,18 @@ async function probePassed(backend, r, now) {
   return ["running", "waiting"].includes(stateFromAgent(agent)) && !failedHere;
 }
 
-export function recoveryProviderStatus(engine, now = engine.now?.() ?? Date.now()) {
-  const usageData = readUsage(engineState(engine));
-  const usage = engine.providerStatus ?? usageProviderStatus(engine.config, usageData, now);
-  const rejections = engineState(engine).doc(FILE).get({});
+export function recoveryProviderStatus(engine, now = engine.now?.() ?? Date.now(), { extraRuns = [] } = {}) {
+  const st = engineState(engine);
+  const usageData = readUsage(st);
+  let cachedRuns = null;
+  let cachedHistory = null;
+  const usage = engine.providerStatus ?? usageProviderStatus(engine.config, usageData, now, {
+    runs: () => (cachedRuns ??= extraRuns.length ? [...listRuns(st), ...extraRuns] : listRuns(st)),
+    usageHistory: () => (cachedHistory ??= readUsageHistory(st)),
+  });
+  const rejections = st.doc(FILE).get({});
   // Active, ended-with-probe and suspended runs are all indexed: no archive or day folder is read.
-  const probes = engineState(engine).runs.indexed().filter((run) =>
+  const probes = st.runs.indexed().filter((run) =>
     ((isActive(run) || run.state === "ended") && run.quotaProbe) ||
     (run.state === "suspended" && run.suspension?.intent),
   );
@@ -589,7 +595,7 @@ async function giveWayStep({ engine, run, hold, impl, now, out }, gates) {
 async function resumeStep(step, resumeCreate, { rateLimited, skillsDrift }) {
   const { engine, snap, run, hold, giveUp, now } = step;
   const providerStatus = recoveryProviderStatus(engine, now);
-  if (!providerStatus(hold.pool, { startWork: false, resumeRun: run.run }).available) return;
+  if (!providerStatus(hold.pool, { startWork: false, admission: true, resumeRun: run.run }).available) return;
   const backend = engine.backends?.[run.backend?.kind];
   if (!backend) return giveUp("The original backend is unavailable.", QUOTA_RESUME_GONE);
   const decision = admitResume(step, providerStatus, skillsDrift);

@@ -144,7 +144,7 @@ function providerProbe(job, ctx) {
   };
   const pauseClears = (t) => pausesOf(t).every((k) => ctx.paused?.clears?.providers?.[k]);
   const statusOf = (t) => {
-    const status = ctx.providerStatus?.(t, { role, startWork: role === "implementer" && isNewWork(job) });
+    const status = ctx.providerStatus?.(t, { role, startWork: role === "implementer" && isNewWork(job), admission: true, resumeRun: job.resumeRun ?? null });
     return job.force && !status?.hard ? { available: true } : status ?? { available: true };
   };
   return { pauseOf, pauseClears, statusOf };
