@@ -33,6 +33,7 @@ import { NO_PRS, NO_SUPERVISORS, Multiline } from "./TaskBoard";
 import { PREVIEW_MAX_AGE_MS, prsView, type PreviewRead } from "./repo-scope";
 import { listHeld } from "./login";
 import { useTone, refOf, ManualBadge } from "./Board";
+import { TAB } from "./tab-timings.ts";
 import { useTabFirstContent } from "./useTabTiming";
 
 /* ---------- For you: Needs you, In flight and a review sheet (docs/design.md 2.3, server/logic.ts prColumn) ---------- */
@@ -90,7 +91,7 @@ export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent
   // (also while the PR list read fails: the stand-in comes from the For you model, not from the list).
   const inFlight = inFlightShown(sources, needsPrKeys(sources));
   // The first content is Needs you (or the error that stands in for it). When the For you feed already held data, the open records it as cached.
-  useTabFirstContent(!!sources[0] && (sources[0].needsYou !== null || sources[0].feedError !== null || sources[0].error !== null), { label: "For you", cached: "apm.for-you" });
+  useTabFirstContent(!!sources[0] && (sources[0].needsYou !== null || sources[0].feedError !== null || sources[0].error !== null), { label: TAB.reviews, cached: "apm.for-you" });
   const open = (pr: Pr) => setSel({ key: keyOf(pr), snapshot: pr });
   const prOf = (repo: string, n: number) => prs.find((x) => x.number === n && sameName(x.repo, repo));
   const needs = useContext(OpenNeedsContext);

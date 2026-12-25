@@ -22,7 +22,7 @@ import { AGENTS_MODES, AGENTS_MODE_KEY, DEFAULT_AGENTS_MODE, effectiveMode, type
 import { liveLine } from "./agents-plates";
 import { useLatest } from "./useLatest";
 import { useNow } from "./useNow";
-import { tabTimings } from "./tab-timings.ts";
+import { TAB, tabTimings } from "./tab-timings.ts";
 import { timeRpc, useTabFirstContent } from "./useTabTiming";
 import { useWebhookStatus } from "./useWebhookStatus";
 
@@ -49,7 +49,7 @@ export function AgentsTab({ repo, openAgent, full, onFull, openRun, liteRequest,
     keptWrite("agents.liteSeen", 0, n);
     setKept("lite");
   }, [liteRequest, setKept]);
-  const modeSwitch = <Segmented options={[...AGENTS_MODES]} value={mode} onChange={(m) => { if (m !== mode) tabTimings.begin(m === "lite" ? "Agents · Lite" : "Agents · Full flow", repo); if (m === "full") onConsumeOpenRun?.(); setKept(m); if (m === "lite") onFull(false); }} a11y="Agents mode" />;
+  const modeSwitch = <Segmented options={[...AGENTS_MODES]} value={mode} onChange={(m) => { if (m !== mode) tabTimings.begin(m === "lite" ? TAB.lite : TAB.full, repo); if (m === "full") onConsumeOpenRun?.(); setKept(m); if (m === "lite") onFull(false); }} a11y="Agents mode" />;
   return mode === "lite"
     ? <AgentsLite repo={repo} openAgent={openAgent} openRun={openRun} onConsumeOpenRun={onConsumeOpenRun} onSettings={onSettings} modeSwitch={modeSwitch} />
     : <FullFlow repo={repo} openAgent={openAgent} full={full} onFull={onFull} modeSwitch={modeSwitch} />;
@@ -104,7 +104,7 @@ function FullFlow({ repo, openAgent, full, onFull, modeSwitch }: { repo: string;
     [frames.cur, sStatus, sInbox, sRuns, sQueued, sRuntime, live, clockNow, issues],
   );
   const fresh = useMemo(() => arrivals(frames.prev, shown ?? NO_DATA, issues), [frames.prev, shown, issues]);
-  useTabFirstContent(shown !== null || !!line.error, { label: "Agents · Full flow" });
+  useTabFirstContent(shown !== null || !!line.error, { label: TAB.full });
 
   // The push feed has no data of its own: it fails when it errored, closed or never opened within STALL_MS.
   const pushGate = feedGate(feed, false);

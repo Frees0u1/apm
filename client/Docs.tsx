@@ -10,6 +10,7 @@ import { docsCurrent, docsStale, groupDocs, readErrorText } from "./docs-groups"
 import { Banner, Btn, Empty, MONO, msg, Press, Skeleton, useUi } from "./kit";
 import { DOCS_KEY, refreshDocs, useUserRefresh } from "./refresh";
 import { contentWidth, radius, space, type } from "./tokens";
+import { TAB } from "./tab-timings.ts";
 import { timeRpc, useTabFirstContent } from "./useTabTiming";
 
 // The repository comes from the Board title (docs/design.md 2.1): this view has no picker of its own.
@@ -24,7 +25,7 @@ export function DocsView({ repo, open, onOpen }: { repo: string; open: string | 
   const listRef = useRef<NativeScrollView | null>(null);
   const files = useQuery({ queryKey: [...DOCS_KEY, "list", repo], queryFn: () => timeRpc(docsList, () => list({ repo })) });
   const data = files.data;
-  useTabFirstContent(data !== undefined || !!files.error, { label: "Docs" });
+  useTabFirstContent(data !== undefined || !!files.error, { label: TAB.docs });
   const paths = data?.status === "ok" ? data.files : [];
   // A file that is no longer tracked (the list changed) is not read again. A wide screen opens the first file; a phone shows the list first.
   const current = docsCurrent(paths, open, compact);

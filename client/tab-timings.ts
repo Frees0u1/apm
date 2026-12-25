@@ -5,6 +5,12 @@
 // it with a fake clock. It makes no request and sets no state in a tab: only About listens to it.
 
 export const MAX_TAB_OPENS = 20;
+
+// The names the opens are recorded under. They are the tab names of the board and stay in English, as in the copied diagnostics.
+export const TAB = {
+  reviews: "For you", agents: "Agents", tasks: "Tasks", stats: "Stats", docs: "Docs", apm: "APM",
+  full: "Agents · Full flow", lite: "Agents · Lite",
+} as const;
 // A bound for an open that never draws (an error state keeps polling): further reads are not recorded.
 const MAX_PARTS = 40;
 
@@ -164,6 +170,6 @@ export function describeTabOpen(r: TabOpenRecord): string {
 }
 
 export function formatTabTimingsText(records: TabOpenRecord[]): string {
-  if (!records.length) return "Tab opens: none recorded";
+  if (!records.length) return "Tab opens: none recorded"; // eslint-disable-line apm/no-ui-literal -- the copied diagnostics are English text for a public issue, like the server's diagnostics
   return ["Tab opens, newest first (ms):", ...records.map((r) => `- ${r.tab} · ${r.repo}: ${describeTabOpen(r)}`)].join("\n");
 }

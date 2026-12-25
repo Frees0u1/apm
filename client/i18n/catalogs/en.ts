@@ -12,6 +12,9 @@ const messages = {
   "settings.language.choose": "Choose the board language",
   "settings.language.saved": "Language saved",
   "settings.language.failed": "Couldn't save the language: {error}",
+  "about.tabOpens.title": "Tab opens",
+  "about.tabOpens.row": "Opens",
+  "about.tabOpens.none": "None yet",
 } satisfies Record<string, Message>;
 
 export type MessageKey = keyof typeof messages;

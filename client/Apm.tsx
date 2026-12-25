@@ -21,6 +21,7 @@ import { EngineBanners } from "./EngineBanners";
 import { EnginePanel } from "./EnginePanel";
 import { useUi } from "./kit";
 import { refreshApm, useUserRefresh } from "./refresh";
+import { TAB } from "./tab-timings.ts";
 import { timeRpc, useTabFirstContent } from "./useTabTiming";
 import { contentWidth, space } from "./tokens";
 
@@ -106,7 +107,7 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
   const status = useEngineStatus(p.repo);
   const feed = useRunsFeed(p.repo);
   const runtime = useRuntimeFeed(p.repo);
-  useTabFirstContent(status.data !== null || status.gate.state === "failed", { label: "APM" });
+  useTabFirstContent(status.data !== null || status.gate.state === "failed", { label: TAB.apm });
   const a = useAct(p.toast);
   const startSupervisor = useRpc(supervisorStart);
   const bindClaim = useRpc(supervisorBindClaim);

@@ -6,6 +6,7 @@ import { Text, View } from "react-native";
 import { aboutView, configGet, configRows, repoFormats, repoWorkflows, showValue, unblockTarget, type AboutGroup, type AboutRepair, type AboutRow, type AboutSource } from "../shared/contracts";
 import { REPOSITORY_GROUP, SourceBadge } from "./ApmSettings";
 import { Btn, LoadError, MONO, open, SettingGroup, SettingRow, Skeleton, TABULAR, useUi } from "./kit";
+import { useT } from "./i18n";
 import { describeTabOpen, formatTabTimingsText, tabTimings, type TabOpenRecord } from "./tab-timings.ts";
 import { contentWidth, radius, space, type } from "./tokens";
 import { ABOUT_KEY, FORMATS_KEY, refreshAbout, takeFresh, useUserRefresh, WORKFLOWS_KEY } from "./refresh";
@@ -60,13 +61,14 @@ export function About({ onBack, onFixGitHub, onLive, onStats, pad, repo }: { onB
 // each subscription it waited for. Kept in memory for this session, so it is empty until a tab has opened.
 function TabOpens({ opens }: { opens: TabOpenRecord[] }) {
   const { c } = useUi();
+  const t = useT();
   return (
-    <SettingGroup title="Tab opens">
+    <SettingGroup title={t("about.tabOpens.title")}>
       {opens.length ? opens.map((o) => (
         <SettingRow key={o.id} label={`${o.tab} · ${o.repo}`} wrapLabel>
           <Text selectable style={{ fontFamily: MONO, fontVariant: TABULAR, fontSize: type.meta.fontSize, color: c.foreground }}>{describeTabOpen(o)}</Text>
         </SettingRow>
-      )) : <SettingRow label="Opens"><Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>None yet</Text></SettingRow>}
+      )) : <SettingRow label={t("about.tabOpens.row")}><Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{t("about.tabOpens.none")}</Text></SettingRow>}
     </SettingGroup>
   );
 }

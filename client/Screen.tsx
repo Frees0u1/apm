@@ -34,14 +34,12 @@ import { TaskBoard, NO_PRS } from "./TaskBoard";
 import { ReviewBoard } from "./ReviewBoard";
 import { refreshSupervisorDay, SUPERVISOR_DAY_KEY } from "./SupervisorDay";
 import { initialNav, navReducer, type BoardView } from "./screen-nav";
-import { tabTimings } from "./tab-timings.ts";
+import { TAB, tabTimings } from "./tab-timings.ts";
 import { timeRpc } from "./useTabTiming";
 import { useBoardLanguage } from "./language";
 
 // The tab order: a view enters from the side of the tab that was chosen (the settings page is not a tab, so it fades in).
 const VIEW_ORDER: readonly string[] = ["reviews", "agents", "tasks", "stats", "docs", "apm"];
-// The names the tab opens are recorded under (Settings › About › Tab opens).
-const TAB_LABEL: Record<BoardView, string> = { reviews: "For you", agents: "Agents", tasks: "Tasks", stats: "Stats", docs: "Docs", apm: "APM" };
 
 export function ApmScreen({ theme, layout, params, navigation }: PluginScreenProps) {
   const reduceMotion = useReduceMotion();
@@ -242,7 +240,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
     };
     // A tab open starts when the view or the repository changes (a page that is not a tab ends the recording). It is a plain call
     // that changes no state, so the same render twice starts one open (client/tab-timings.ts).
-    tabTimings.ensure(panel ? null : `${view}|${repo}`, TAB_LABEL[view], repo);
+    tabTimings.ensure(panel ? null : `${view}|${repo}`, TAB[view], repo);
     body = (
       <RequestsProvider repos={repos} repo={repo} login={data.login}
         openAgent={openAgent}

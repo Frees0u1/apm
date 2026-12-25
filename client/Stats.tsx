@@ -19,6 +19,7 @@ import { useAnimatedNumber } from "./motion";
 import { flowPercent, flowSummary, layoutFlow, ribbonPath } from "./permission-flow";
 import { kpiScaled, kpis, kpiText, statsState, trendPath, updatedText, type Kpi } from "./stats-kpis";
 import { contentWidth, optical, radius, space, type } from "./tokens";
+import { TAB } from "./tab-timings.ts";
 import { timeRpc, useTabFirstContent } from "./useTabTiming";
 
 export const STATS_KEY = ["apm", "stats"];
@@ -83,7 +84,7 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
   if (data?.status === "ok" && !q.isPlaceholderData && (last?.data !== data || last.key !== lastKey)) setLast({ key: lastKey, data });
   const shown = data?.status === "ok" ? data : data?.status === "error" && last?.key === lastKey ? last.data : null;
   const loading = !data && q.isLoading;
-  useTabFirstContent(!loading && !q.isPlaceholderData, { label: "Stats" });
+  useTabFirstContent(!loading && !q.isPlaceholderData, { label: TAB.stats });
   // Only the user's own pull shows "Updating…" and the spinner; polls and refocus refetches stay silent.
   const pull = useUserRefresh(() => refreshStatsQuery(q.refetch));
   const updating = pull.refreshing && !loading;

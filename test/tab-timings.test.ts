@@ -201,8 +201,8 @@ test("the diagnostics text holds the allowlisted fields only and passes the priv
 test("each tab marks its first content, the screen starts the opens, and the engine feeds record their first push", () => {
   assert.match(src("client/Screen.tsx"), /tabTimings\.ensure\(panel \? null : `\$\{view\}\|\$\{repo\}`/);
   const marks: [string, RegExp][] = [
-    ["client/ReviewBoard.tsx", /useTabFirstContent\([^;]*label: "For you"/],
-    ["client/TaskBoard.tsx", /useTabFirstContent\(!q\.isLoading, \{ label: "Tasks" \}\)/],
+    ["client/ReviewBoard.tsx", /useTabFirstContent\([^;]*label: TAB\.reviews/],
+    ["client/TaskBoard.tsx", /useTabFirstContent\(!q\.isLoading, \{ label: TAB\.tasks \}\)/],
     ["client/AgentsTab.tsx", /useTabFirstContent\(shown !== null \|\| !!line\.error/],
     ["client/AgentsLite.tsx", /useTabFirstContent\(/],
     ["client/Stats.tsx", /useTabFirstContent\(!loading/],
@@ -233,6 +233,6 @@ test("the timing makes no server call of its own: no contract, and no state in t
 
 test("About shows the opens and adds them to Copy diagnostics", () => {
   const about = src("client/About.tsx");
-  assert.match(about, /title="Tab opens"/);
+  assert.match(about, /t\("about\.tabOpens\.title"\)/);
   assert.match(about, /formatTabTimingsText\(opens\)/);
 });
