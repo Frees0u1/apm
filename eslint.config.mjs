@@ -16,6 +16,7 @@ import noSettingsPath from "./eslint/rules/no-settings-path.mjs";
 import noDirectWrite from "./eslint/rules/no-direct-write.mjs";
 import noStateFs from "./eslint/rules/no-state-fs.mjs";
 import noStyleLiteral from "./eslint/rules/no-style-literal.mjs";
+import noUiLiteral from "./eslint/rules/no-ui-literal.mjs";
 import noInlineFirstLine from "./eslint/rules/no-inline-first-line.mjs";
 import noInlineShortSha from "./eslint/rules/no-inline-short-sha.mjs";
 import noInlineUtcDay from "./eslint/rules/no-inline-utc-day.mjs";
@@ -39,6 +40,7 @@ const apm = {
     "no-direct-write": noDirectWrite,
     "no-state-fs": noStateFs,
     "no-style-literal": noStyleLiteral,
+    "no-ui-literal": noUiLiteral,
     "temp-dir-cleanup": tempDirCleanup,
     "timer-needs-handle": timerNeedsHandle,
     "effect-needs-cleanup": effectNeedsCleanup,
@@ -414,6 +416,14 @@ for (const block of [
     ignores: ["client/tokens.ts"],
     plugins: { apm },
     rules: { "apm/no-style-literal": "error" },
+  },
+  {
+    // Its own block: client/i18n/ holds the catalogs, the one place user-visible text is written as a literal.
+    name: "apm: no ui literal",
+    files: ["client/**/*.{ts,tsx}"],
+    ignores: ["client/i18n/**"],
+    plugins: { apm },
+    rules: { "apm/no-ui-literal": "error" },
   },
   {
     // Temporary state is cleaned up on every path. Runtime code and scripts/ (a script that needs a signal

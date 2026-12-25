@@ -17,7 +17,12 @@ export async function repos(cli) {
   const scanDirs = options("--scan");
   const argsLeft = positional(1);
   const action = argsLeft[0] || "list";
-  if (action !== "list" || argsLeft.length > 1) fail("repos [list] [--json] [--scan <dir>]...");
+  const usage = "repos [list] [--json] [--scan <dir>]...\n       repos prune [--dry-run] [--json]";
+  if (action === "prune" && argsLeft.length === 1) {
+    const pruned = r.pruneRegistry({ env: cli.env, dryRun: flag("--dry-run") });
+    return print(json ? JSON.stringify(pruned, null, 2) : r.formatPrune(pruned));
+  }
+  if (action !== "list" || argsLeft.length > 1) fail(usage);
   const result = r.discoverRepos({ scanDirs, env: cli.env });
   return print(json ? JSON.stringify(result, null, 2) : r.formatRepos(result));
 }

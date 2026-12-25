@@ -3,6 +3,7 @@ import test from "node:test";
 import * as decisions from "../workflow/lib/engine/decisions.mjs";
 import { runEngineActionCli } from "../workflow/lib/engine/cli.mjs";
 import { showDecision } from "../workflow/lib/engine/reads.mjs";
+import { readEvents } from "../workflow/lib/engine/store.mjs";
 import { scratch, stalled } from "./engine-cli-helper.mjs";
 
 // The decide tests keep their real starts where the wiring of bin/apm-flow.mjs is under test: the exit codes and the gh
@@ -24,6 +25,19 @@ test("cli: decide answers an open decision once; decide list shows them with fac
   assert.match(r.stdout, /^d-1: retry \(try once more\); the engine applies it on its next tick/);
   assert.equal(run("decide", "d-1", "hold").status, 2);
   assert.match(run("decide", "list", "--all").stdout, /d-1 answered: retry \(try once more\)/);
+});
+
+test("cli: decide refuses a note with private information and leaves the decision open (#1964 AC-3)", (t) => {
+  const { dir, run } = scratch(t);
+  stalled(dir, "stall:a", "PR #7 stalled: the verifier was lost twice.");
+  const privatePath = ["", "Users", "example", "project", "file"].join("/");
+  const r = run("decide", "--note", `see ${privatePath}`, "d-1", "retry");
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /possible private information \(home path\); write it again/);
+  assert.ok(!r.stderr.includes(privatePath), "the message names the category only");
+  assert.equal(decisions.readDecision(dir, "d-1").status, "open");
+  assert.equal(readEvents(dir).filter((e) => e.kind === "decision.answer").length, 0);
+  assert.equal(run("decide", "--note", "see https://example.com/repo/home/zh-CN/", "d-1", "retry").status, 0);
 });
 
 test("cli: decide show prints one decision, open or answered; an unknown id fails (#442)", (t) => {

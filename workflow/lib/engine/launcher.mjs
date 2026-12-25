@@ -14,6 +14,7 @@ import { OPTION_IDS, OPTION_ROLES, reportSchema, ROUTES, SUBSCRIBE_ROLES } from 
 import { jobProblems } from "./admit.mjs";
 import { workspaceTitle } from "./backend.mjs";
 import { outboxRel } from "./delivery.mjs";
+import { languageRule } from "./language-rule.mjs";
 import { experimentVersion, hashText, PREFLIGHT_LINES } from "../handover-experiment.mjs";
 import { COMMIT, VERSION } from "../skills.mjs";
 import { handoverRange, readBinding, turnText } from "./implementers.mjs";
@@ -313,10 +314,11 @@ export function rolePrompt(job, run, config) {
     ? [`Your provider attribution prefix for this session is \`[${provider}]\` (use it wherever a skill writes \`[<agent>]\`).`]
     : [];
   const commands = "Run every git, gh and apm-flow command as its own shell call, never chained with &&, ; or |.";
+  const language = languageRule(config);
   if (job.role === "implementer" && job.stablePromptPrefix) {
-    return [commands, "", reportContract(job, run, true), "", ...identity, ...task(job, config)].join("\n");
+    return [commands, "", language, "", reportContract(job, run, true), "", ...identity, ...task(job, config)].join("\n");
   }
-  return [...task(job, config), ...identity, "", commands, "", reportContract(job, run)].join("\n");
+  return [...task(job, config), ...identity, "", commands, "", language, "", reportContract(job, run)].join("\n");
 }
 
 // Hashes of the implementer prompt without task content: rolePrompt run on a fixed placeholder job, so an issue, title,

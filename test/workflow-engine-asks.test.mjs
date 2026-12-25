@@ -593,6 +593,34 @@ test("a planner's answered ask queues exactly one planner job (AC-2)", async (t)
   assert.deepEqual(await askStep(engine, snap), [], "once");
 });
 
+test("a privacy refusal at apply time reopens the card once, with the category; other errors still retry (#1964 AC-5)", async (t) => {
+  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["Ready"])] });
+  const gh = askGh();
+  engine.mergeGh = gh;
+  const first = (await tick(engine)).started[0].run;
+  mem.finish(first, askReport(first, { options: OPTS }), new Date(engine.now()).toISOString());
+  runs.updateRun(dir, first, { delivery: { published: { engineBlocked: true } } }, engine.now());
+  await tick(engine);
+  const [d] = decisions.openDecisions(dir);
+  decisions.decide(dir, d.id, "A", { by: "alice" });
+  const setState = gh.setState;
+  gh.setState = () => { throw new Error("GitHub is down"); };
+  await tick(engine);
+  await tick(engine);
+  const errors = () => readEvents(dir).filter((e) => e.kind === "decision.apply-error" && e.id === d.id).length;
+  assert.equal(errors(), 2, "an ordinary error is tried again on every tick");
+  assert.equal(decisions.readDecision(dir, d.id).status, "answered");
+  gh.setState = () => { throw Object.assign(new Error("GitHub publication refused: possible private information (home path)."), { code: "PRIVATE_CONTENT", kinds: ["home path"] }); };
+  await tick(engine);
+  const after = decisions.readDecision(dir, d.id);
+  assert.equal(after.status, "open");
+  assert.match(after.voided.reason, /privacy check refused the note \(home path\)/);
+  await tick(engine);
+  await tick(engine);
+  assert.equal(errors(), 3, "no apply-error after the reopen");
+  gh.setState = setState;
+});
+
 test("an answer that fails halfway is retried without repeating the steps already done (AC-2)", async (t) => {
   const { dir, mem, engine } = setup(t, { issues: [issue(12, ["Ready"])] });
   const gh = askGh();

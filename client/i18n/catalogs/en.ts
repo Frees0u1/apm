@@ -1,14 +1,22 @@
 // The English catalog: the source of `MessageKey` and the text every other language falls back to.
 // A value is a string or a plural object ({ one, other, ... }); `{name}` marks a value from `t(key, values)`.
-export type Plural = { zero?: string; one?: string; two?: string; few?: string; many?: string; other: string };
-export type Message = string | Plural;
+import sharedEn, { type KitMessageKey, type Message } from "../../../shared/i18n/catalogs/en.mjs";
 
-const messages = {
+export type { Message };
+
+const clientMessages = {
   "i18n.sample.title": "Board",
   "i18n.sample.greeting": "Hello, {name}",
   "i18n.sample.items": { one: "{count} item", other: "{count} items" },
+  "settings.language.title": "Language",
+  "settings.language.row": "Board language",
+  "settings.language.choose": "Choose the board language",
+  "settings.language.saved": "Language saved",
+  "settings.language.failed": "Couldn't save the language: {error}",
 } satisfies Record<string, Message>;
 
-export type MessageKey = keyof typeof messages;
+export type MessageKey = keyof typeof clientMessages | KitMessageKey;
+
+const messages: Record<MessageKey, Message> = { ...clientMessages, ...sharedEn.messages };
 
 export default { meta: { tag: "en", name: "English" }, messages };

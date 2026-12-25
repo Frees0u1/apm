@@ -327,9 +327,10 @@ const SIZE_RULES = new Set(["complexity", "max-depth", "no-nested-ternary", "max
 const recordedRules = () =>
   new Set(Object.values(JSON.parse(fs.readFileSync(path.join(repo, "eslint-suppressions.json"), "utf8"))).flatMap((r) => Object.keys(r)));
 
-test("eslint-suppressions.json suppresses only apm/no-provider-branch and the function-size rules", () => {
+const RECORDED = new Set(["apm/no-provider-branch", "apm/no-ui-literal"]);
+test("eslint-suppressions.json suppresses only apm/no-provider-branch, apm/no-ui-literal and the function-size rules", () => {
   // Empty once every site is fixed; the file stays so the ratchet is still configured.
-  assert.deepEqual([...recordedRules()].filter((rule) => rule !== "apm/no-provider-branch" && !SIZE_RULES.has(rule)), []);
+  assert.deepEqual([...recordedRules()].filter((rule) => !RECORDED.has(rule) && !SIZE_RULES.has(rule)), []);
 });
 
 const settingsPath = (ms) => ms.filter((m) => m.ruleId === "apm/no-settings-path");
@@ -491,6 +492,96 @@ test("no-style-literal covers the logical corners and the block and inline varia
     assert.equal((await styleLiteral(`export const a = { ${key}: 10 };\n`)).length, 1, key);
   }
   assert.deepEqual(await styleLiteral("export const a = { width: 10, paddingInline: 0 };\n"), []);
+});
+
+// apm/no-ui-literal: user-visible text in client/ comes from the catalog (client/i18n/), not from a literal.
+const uiLiteral = async (code, file = "client/Agents.tsx") =>
+  (await messages(code, file)).filter((m) => m.ruleId === "apm/no-ui-literal");
+
+test("no-ui-literal reports JSX text, UI-text props and properties, and a multi-word return", async () => {
+  assert.equal((await uiLiteral("export const a = <p>Save changes</p>;\n")).length, 1, "JSX text");
+  assert.equal((await uiLiteral('export const a = <Button title="Retry" />;\n')).length, 1, "string prop");
+  assert.equal((await uiLiteral("export const a = <Button label={'Retry'} />;\n")).length, 1, "string in an expression");
+  assert.equal((await uiLiteral("export const a = <Input placeholder={`Search ${x}`} />;\n")).length, 1, "template prop");
+  assert.equal((await uiLiteral('export const a = { title: "Nothing here" };\n')).length, 1, "property");
+  assert.equal((await uiLiteral('export const a = (c: boolean) => ({ message: c ? "Saved" : "Failed" });\n')).length, 2, "both branches");
+  assert.equal((await uiLiteral('export function f() { return "No agents running"; }\n')).length, 1, "return");
+  assert.equal((await uiLiteral('export const f = () => "No agents running";\n')).length, 1, "arrow body");
+  assert.equal((await uiLiteral("export const f = (n: number) => `Waiting for ${n} agents`;\n")).length, 1, "template return");
+  for (const key of ["hint", "text", "summary", "detail", "description", "body", "subtitle", "caption", "confirmLabel", "cancelLabel", "emptyText", "tooltip", "accessibilityLabel"]) {
+    assert.equal((await uiLiteral(`export const a = { ${key}: "Word" };\n`)).length, 1, key);
+  }
+});
+
+test("no-ui-literal reports the a11y, what, retryLabel, refText and action names, and a default value of such a name", async () => {
+  for (const name of ["a11y", "what", "retryLabel", "refText", "action"]) {
+    assert.equal((await uiLiteral(`export const a = <Btn ${name}="Check again" />;\n`)).length, 1, `${name} prop`);
+    assert.equal((await uiLiteral(`export const a = { ${name}: "Check again" };\n`)).length, 1, `${name} property`);
+  }
+  assert.equal((await uiLiteral('export const f = ({ retryLabel = "Retry" }: { retryLabel?: string }) => retryLabel;\n')).length, 1, "destructured default");
+  assert.equal((await uiLiteral('export function f(text = "Nothing here") { return text; }\n')).length, 1, "parameter default");
+  assert.deepEqual(await uiLiteral('export const f = ({ id = "agent-1" }: { id?: string }) => id;\n'), []);
+});
+
+test("no-ui-literal reports a literal in a JSX child expression, and not one in a call or a plain variable", async () => {
+  assert.equal((await uiLiteral('export const a = <p>{c ? "Saved" : "Failed"}</p>;\n')).length, 2, "both branches");
+  assert.equal((await uiLiteral('export const a = <p>{ok && "Updating…"}</p>;\n')).length, 1, "logical");
+  assert.equal((await uiLiteral("export const a = <>{`Waiting for ${n}`}</>;\n")).length, 1, "fragment child");
+  assert.deepEqual(await uiLiteral('export const a = <p>{t("saved")}{x}{n} · {y}</p>;\n'), []);
+  assert.deepEqual(await uiLiteral('export const a = <p id={c ? "one" : "two"} />;\n'), []);
+});
+
+test("no-ui-literal counts a ${} part set apart from the letters as a word, and not one glued to a letter", async () => {
+  assert.equal((await uiLiteral("export const f = (who: string) => `${who} recommends`;\n")).length, 1, "part then word");
+  assert.equal((await uiLiteral("export const f = (n: number) => `Approved #${n}`;\n")).length, 1, "word then #part");
+  assert.deepEqual(await uiLiteral("export const f = (m: number) => `${m}m`;\n"), []);
+  assert.deepEqual(await uiLiteral("export const f = (id: string) => `d:${id}`;\n"), []);
+  assert.deepEqual(await uiLiteral("export const f = (a: string, b: string) => `p:${a}:${b}`;\n"), []);
+  assert.deepEqual(await uiLiteral("export const f = (a: number, b: number) => `${a} - ${b}`;\n"), []);
+});
+
+test("no-ui-literal reads a literal inside a template part", async () => {
+  assert.equal((await uiLiteral('export const f = (n: number) => `${n}${n ? " of the PR" : ""}`;\n')).length, 1, "conditional in a part");
+  assert.equal((await uiLiteral('export const f = () => `Done${"; the engine will stop soon"}`;\n')).length, 1, "string in a part");
+  assert.deepEqual(await uiLiteral("export const f = (n: number) => `${n}${n ? 1 : 2}`;\n"), []);
+});
+
+test("no-ui-literal lets a hex colour and SVG path data pass", async () => {
+  assert.deepEqual(await uiLiteral('export const a = { text: "#eef0f3", label: "#fff" };\n'), []);
+  assert.deepEqual(await uiLiteral("export const f = (x: number, y: number) => `M${x} ${y}C${x} ${y} ${x} ${y} ${x} ${y}L${x} ${y}Z`;\n"), []);
+  assert.deepEqual(await uiLiteral('export const f = () => "M0 0 L10 10 Z";\n'), []);
+  assert.equal((await uiLiteral('export const a = { text: "Move" };\n')).length, 1, "a word that starts with a path letter is text");
+  assert.equal((await uiLiteral('export const a = { label: "M", text: "S" };\n')).length, 2, "a size label is text");
+});
+
+test("no-ui-literal lets keys, t(), comparisons, imports, literal types and other names pass", async () => {
+  assert.deepEqual(await uiLiteral('export const a = <Button title={t("save.title")} />;\n'), []);
+  assert.deepEqual(await uiLiteral('export const f = () => t("no.agents");\n'), []);
+  assert.deepEqual(await uiLiteral('export const a = { "No agents": 1, title: t("x") };\n'), []);
+  assert.deepEqual(await uiLiteral('import x from "some package";\nexport { y } from "other package";\nexport const z = x;\n'), []);
+  assert.deepEqual(await uiLiteral('export const f = (s: string) => s === "no agents running" || s !== "still waiting";\n'), []);
+  assert.deepEqual(await uiLiteral('export function f(s: string) { switch (s) { case "no agents": return 1; default: return 2; } }\n'), []);
+  assert.deepEqual(await uiLiteral('export type A = "no agents" | "still waiting";\n'), []);
+  assert.deepEqual(await uiLiteral('export const a = { id: "agent-1", kind: "run", title: "" };\n'), []);
+  assert.deepEqual(await uiLiteral('export const f = () => "done";\nexport function g() { return "ready"; }\n'), []);
+  assert.deepEqual(await uiLiteral("export const a = <p>{x} · {y}</p>;\n"), []);
+  assert.deepEqual(await uiLiteral('export const a = <Row data-id="a b" className="row title" />;\n'), []);
+  assert.deepEqual(await uiLiteral('export const f = (n: number) => `${n} - ${n}`;\n'), []);
+  assert.deepEqual(await uiLiteral('export const f = () => "<svg viewBox=\\"0 0 8 8\\"><path d=\\"M1 1\\"/></svg>";\n'), []);
+});
+
+test("no-ui-literal exempts client/i18n/ and files outside client/", async () => {
+  const code = 'export const a = { title: "Nothing here" };\n';
+  assert.deepEqual(await uiLiteral(code, "client/i18n/catalogs/en.ts"), []);
+  assert.deepEqual(await uiLiteral(code, "server/x.mjs"), []);
+  assert.deepEqual(await uiLiteral(code, "shared/x.mjs"), []);
+});
+
+test("no-ui-literal accepts a disable comment with a reason", async () => {
+  const ok = 'export const a = { title: "Nothing here" }; // eslint-disable-line apm/no-ui-literal -- a product name\n';
+  assert.deepEqual(await uiLiteral(ok), []);
+  const bare = 'export const a = { title: "Nothing here" }; // eslint-disable-line apm/no-ui-literal\n';
+  assert.ok((await messages(bare, "client/Agents.tsx")).some((m) => m.ruleId === "apm/disable-needs-reason"), "a disable with no reason fails");
 });
 
 test("client refuses direct useSubscription imports outside client/board-subscription.ts", async () => {
