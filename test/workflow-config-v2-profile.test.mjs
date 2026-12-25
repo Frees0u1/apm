@@ -69,7 +69,7 @@ test("cli v2: profile new --from a template copies it once; use, set, diff again
   assert.equal(loadConfig(root).dispatch.capacity.implementer, 1);
   const explained = ok(config(root, "explain", "dispatch.capacity.implementer"));
   assert.match(explained, /kit\s+5[\s\S]*profile:claude-only\s+3[\s\S]*\* runtime\s+1 .* by alice until .*: land one at a time/);
-  assert.match(explained, /layers: kit -> repo -> profile -> runtime/);
+  assert.match(explained, /layers: kit -> repo -> host -> profile -> runtime/);
   assert.match(ok(config(root, "sources")), /dispatch\.capacity\.implementer\s+1\s+override until/);
   assert.equal(ok(config(root, "get", "dispatch.providers", { json: true })).trim().replace(/\s/g, ""), '["claude"]');
   const id = JSON.parse(ok(lib(root, "runtimeList", { json: true, kind: "override" })))[0].id;

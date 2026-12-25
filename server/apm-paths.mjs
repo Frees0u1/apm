@@ -25,6 +25,11 @@ export function registryPath(env = process.env) {
   return path.join(configHome(env), "repositories.json");
 }
 
+// The board's host preferences (the language of its reports), shared by every repository on this machine.
+export function preferencesPath(env = process.env) {
+  return path.join(configHome(env), "preferences.json");
+}
+
 export function stateBase(env = process.env) {
   return path.join(xdgStateBase(env), "apm");
 }

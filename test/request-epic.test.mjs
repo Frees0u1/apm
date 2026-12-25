@@ -8,7 +8,8 @@ import { fileChildren, filedChildren } from "../workflow/lib/children.mjs";
 
 const CONFIG = {
   issueTypes: ["Bug", "Feature", "Task"],
-  intake: { state: "Triage", language: "en", guidance: "" },
+  intake: { state: "Triage", guidance: "" },
+  submit: { language: "en" },
   dependsPattern: "Depends on #(\\d+)",
   labels: [
     { name: "Triage", group: "state" },
