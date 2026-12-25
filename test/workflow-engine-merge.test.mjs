@@ -665,6 +665,17 @@ test("merge queue: one entry per reviewable PR with the gate's hold code, what c
   const pending = only(prOf({ statusCheckRollup: [{ name: "test", status: "IN_PROGRESS", conclusion: null }] }));
   assert.deepEqual([pending.stage, pending.why, pending.clears], ["waiting", "checks pending", HOLDS["checks-pending"].clears]);
   assert.equal(only(prOf({ statusCheckRollup: [{ name: "test", status: "COMPLETED", conclusion: "FAILURE" }] })).stage, "held");
+  // A Working hold that no engine worker can clear (Manual PR or issue, a PR outside APM) is the maintainer's; a managed one is not.
+  const workingHold = (pr, issues) => queue([pr], snapOf([pr], issues)).holds[0];
+  const managedWorking = workingHold(prOf({ labels: [{ name: "Working" }, { name: "PendingReview" }] }));
+  assert.deepEqual([managedWorking.code, managedWorking.needsYou, managedWorking.clears], ["working", false, HOLDS.working.clears]);
+  const manualPr = workingHold(prOf({ labels: [{ name: "Manual" }, { name: "Working" }, { name: "PendingReview" }] }));
+  assert.deepEqual([manualPr.code, manualPr.needsYou, manualPr.why], ["working", true, "Working, but Manual: no agent hands over"]);
+  assert.match(manualPr.clears, /remove Working/);
+  const manualIssue = workingHold(prOf({ labels: [{ name: "Working" }, { name: "PendingReview" }] }), [{ number: 12, labels: [{ name: "Manual" }, { name: "Working" }, { name: "PendingReview" }] }]);
+  assert.deepEqual([manualIssue.code, manualIssue.needsYou], ["working", true]);
+  const outsideWorking = workingHold(prOf({ headRefName: "feature/export", body: "", labels: [{ name: "Working" }, { name: "PendingReview" }] }), []);
+  assert.deepEqual([outsideWorking.code, outsideWorking.needsYou, outsideWorking.outside], ["working", true, true]);
   // Every gate code has a HOLDS entry.
   for (const c of ["no-head", "draft", "fork", "base", "blocked", "working", "no-approval", "later-words", "verifier-fail", "verifier-needs-user", "checks-red", "checks-pending", "no-checks"]) assert.ok(HOLDS[c], c);
   // A pause (dispatch-wide, or GitHub rate limited) holds a PR that passes the gate.

@@ -160,6 +160,8 @@ export function placePrReview(input) {
     verifying,
   });
 
+  const heldResult = (hold) => result("revise", hold.why ? `Held: ${hold.why}` : "Held", "held");
+
   // 1. Draft PRs: design drafts awaiting acceptance stay actionable in To review,
   // unless an agent is revising them (live run, binding turn, queued job or inbox item).
   if (isDraft) {
@@ -176,16 +178,6 @@ export function placePrReview(input) {
   // 2. Blocked PRs wait on a maintainer decision, never Merging or To review.
   if (isBlocked) return result("working", "Blocked", "blocked");
 
-  // 3. Manual or unmanaged/standalone PRs preserve their supported review paths.
-  if (manual || !managed) {
-    if (conflicting) return result("revise", "Merge conflict", "conflict");
-    if (verdict === "fail") return result("revise", "Verification failed", "verify-failed");
-    if (checks === "fail") return result("revise", "CI failed", "ci-failed");
-    if (approved) return result("merge", "Approved", "approved");
-    if (changesRequested && !states.includes(REVIEW_STATE)) return result("working", "Changes requested", "changes-requested");
-    return result("review", "Awaiting review", "awaiting-review", { readyForReview: true });
-  }
-
   // Extract head-SHA-matched mergeQueue entries (stale or unknown entries are ignored).
   // A v1 merge-queue.json may store non-queue hold stages in `prs`; treat those as hold entries.
   const mqPrs = engine?.mergeQueue?.prs ?? [];
@@ -196,6 +188,20 @@ export function placePrReview(input) {
   const holdEntry = mqHolds.find(
     (e) => e.pr === pr && e.stage !== "unknown" && matchesHead(e.head, headSha),
   ) ?? null;
+
+  // 3. Manual or unmanaged/standalone PRs preserve their supported review paths. An approved one is never a bare
+  // "Approved" while the merge queue holds it for a reason of its own (such as a `Working` label): it shows the hold.
+  if (manual || !managed) {
+    if (conflicting) return result("revise", "Merge conflict", "conflict");
+    if (verdict === "fail") return result("revise", "Verification failed", "verify-failed");
+    if (checks === "fail") return result("revise", "CI failed", "ci-failed");
+    if (approved) {
+      if (holdEntry && !["awaiting-approval", "stale-approval"].includes(holdEntry.stage)) return heldResult(holdEntry);
+      return result("merge", "Approved", "approved");
+    }
+    if (changesRequested && !states.includes(REVIEW_STATE)) return result("working", "Changes requested", "changes-requested");
+    return result("review", "Awaiting review", "awaiting-review", { readyForReview: true });
+  }
 
   // 4. Active or queued automated work wins over PendingReview and over a current approval.
   const { rework, reworkCode, verifierLive, verifierQueued } = detectRework(engine, pr, issues);
@@ -235,7 +241,7 @@ export function placePrReview(input) {
       if (approved) return result("merge", "Approved", "approved");
       return result("review", holdEntry.stage === "stale-approval" ? "Approved an older commit" : "Awaiting approval", holdEntry.stage, { readyForReview: true });
     }
-    return result("revise", holdEntry.why ? `Held: ${holdEntry.why}` : "Held", "held");
+    return heldResult(holdEntry);
   }
 
   // Approved without a mergeQueue.prs or hold entry:

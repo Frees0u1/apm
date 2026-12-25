@@ -349,6 +349,7 @@ test("AC-4: all 17 In flight stages ordered by distance to merge, FIFO next posi
   const backoff = result.inFlight.find((r) => r.pr === 4)!;
   assert.deepEqual(backoff.merge, {
     why: "transient GitHub 502",
+    clears: null,
     until: "2026-12-24T01:30:00.000Z",
     step: null,
     attempts: 2,
@@ -585,4 +586,30 @@ test("AC-1, AC-2, AC-5 (#1910): autopilot attaches supervisorStatus and handled 
     assert.equal(out.needsYou.items.every((it) => !("supervisorStatus" in it)), true, `${mode} omits supervisorStatus`);
     assert.deepEqual(out.needsYou.handled, [], `${mode} keeps handled empty`);
   }
+});
+
+test("#1938 AC-3/AC-5: an approved Manual PR with a Working hold is never a bare approved: Needs you shows the hold and what clears it", () => {
+  const hold = makeMergeEntry({
+    pr: 1931, head: H1, approvedHead: H1, stage: "held", why: "Working, but Manual: no agent hands over",
+    clears: "you remove Working, or hand the issue back to APM", needsYou: true,
+  });
+  const prInput = { pr: 1931, title: "Release", headSha: H1, manual: true, approved: true, states: ["Working", "PendingReview"], checks: "pass" as const, verdict: "pass" as const };
+  const placed = placePrReview({ ...prInput, engine: { mergeQueue: { prs: [], holds: [hold] } } });
+  assert.deepEqual([placed.code, placed.reason], ["held", `Held: ${hold.why}`]);
+  const result = classifyForYou({ prs: [prInput], mergeQueue: { paused: null, prs: [], holds: [hold] } });
+  assert.deepEqual(result.needsYou.items.map((it) => [it.key, it.kind]), [["pr:1931", "mergeHold"]]);
+  assert.equal(result.inFlight.length, 0);
+  // Without the hold record an approved Manual PR stays approved; an awaiting-approval hold does not hide it either.
+  assert.equal(placePrReview({ ...prInput, engine: null }).code, "approved");
+  assert.equal(placePrReview({ ...prInput, engine: { mergeQueue: { prs: [], holds: [{ ...hold, stage: "awaiting-approval" }] } } }).code, "approved");
+});
+
+test("#1938 AC-4: a managed Working hold with needsYou false stays In flight and carries why and clears", () => {
+  const hold = makeMergeEntry({ pr: 1932, head: H1, approvedHead: H1, stage: "held", why: "still Working", clears: "the implementer hands over", needsYou: false });
+  const result = classifyForYou({
+    prs: [{ pr: 1932, title: "Managed", headSha: H1, approved: true, states: ["Working", "PendingReview"], checks: "pass", verdict: "pass" }],
+    mergeQueue: { paused: null, prs: [], holds: [hold] },
+  });
+  assert.equal(result.needsYou.items.length, 0);
+  assert.deepEqual(result.inFlight.map((r) => [r.pr, r.merge?.why, r.merge?.clears]), [[1932, "still Working", "the implementer hands over"]]);
 });

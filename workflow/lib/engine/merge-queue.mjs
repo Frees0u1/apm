@@ -2,7 +2,7 @@
 // merged. Split from merge.mjs, which holds the merge itself; this module reads from it and is never imported by it.
 import { firstLine, shortSha } from "../../../shared/helpers.mjs";
 import { labelNames } from "../../../shared/queue-order.mjs";
-import { isMaintainer } from "../protocol.mjs";
+import { hasManualLabel, isMaintainer } from "../protocol.mjs";
 import { verdictInfoFor } from "../verdict.mjs";
 import { verifierMismatchStallKey } from "./delivery.mjs";
 import { readStalls } from "./stalls.mjs";
@@ -59,6 +59,8 @@ const OUTSIDE_HOLDS = {
   conflicting: { why: () => "conflicts with the default branch: outside APM, so nobody syncs it", clears: "you merge the default branch in and push, or close the PR" },
   "checks-red": { why: (pr) => `checks failed on head ${short(pr.headRefOid)}: outside APM, so nobody fixes them`, clears: "you fix the failing checks and push, or close the PR" },
 };
+const OUTSIDE_WORKING = { why: () => "Working: outside APM, so no agent hands over", clears: "you remove Working, or close the PR" };
+const MANUAL_WORKING = { why: () => "Working, but Manual: no agent hands over", clears: "you remove Working, or hand the issue back to APM" };
 // The PRs merged in the last 15 minutes (the `merged` events), for the queue's tail.
 export const RECENT_MERGES_MS = 15 * 60_000;
 
@@ -272,12 +274,17 @@ function linkOf(pr, snap, config) {
 }
 
 // Nobody syncs or fixes a branch outside APM: the hold names who acts and shows in "Needs you".
-const outsideHold = (outside, code) => (outside && (code === "conflicting" || code === "checks-red") ? OUTSIDE_HOLDS[code] : null);
+// A `Working` label that no engine worker can clear (a Manual issue or PR, or a PR outside APM) is the same: only the
+// maintainer removes it.
+const outsideHold = (outside, code, manual) => {
+  if (code === "working" && (outside || manual)) return outside ? OUTSIDE_WORKING : MANUAL_WORKING;
+  return outside && (code === "conflicting" || code === "checks-red") ? OUTSIDE_HOLDS[code] : null;
+};
 
 // One PR's entry in the record, from its resolved stage and what mergeQueue read for it.
-function entryOf(engine, pr, { stage, code, why, step, attempts, until }, { n, outside, link, linkedBy, manual, approval, approvedVia, approvedHead, dups, items }) {
+function entryOf(engine, pr, { stage, code, why, step, attempts, until }, { n, outside, link, linkedBy, manual, manualWork, approval, approvedVia, approvedHead, dups, items }) {
   const info = code ? HOLDS[code] : null;
-  const stuck = outsideHold(outside, code);
+  const stuck = outsideHold(outside, code, manualWork);
   return {
     pr: pr.number, issue: n, title: pr.title ?? null, head: pr.headRefOid ?? null, approvedHead, approvedBy: approval?.by ?? null, approvedVia: approval ? approvedVia : null,
     ...verdictFields(verdictInfoFor(items, pr.headRefOid, engine.config)),
@@ -308,7 +315,8 @@ function queueRow(engine, snap, pr, c) {
     held: c.held.has(pr.number) || c.held.has(n),
   }, { items: prItems, askSettled: c.askSettled, askOpen: c.askOpen });
   const resolved = resolveQueueStage(pr, facts);
-  const entry = entryOf(engine, pr, resolved, { n, outside, link, linkedBy, manual, approval, approvedVia, approvedHead, dups: c.dups, items: prItems });
+  const manualWork = hasManualLabel(pr) || hasManualLabel(issue);
+  const entry = entryOf(engine, pr, resolved, { n, outside, link, linkedBy, manual, manualWork, approval, approvedVia, approvedHead, dups: c.dups, items: prItems });
   // A held entry is queued only when its hold is one the maintainer answers and nothing else stands in the way.
   const queued = isQueued(pr, { ...resolved, gate, approvedHead }, () => blockedOnlyByLabel(pr, gate, { config, snap, items: prItems, now }));
   return { entry, code: resolved.code, approval, queued };

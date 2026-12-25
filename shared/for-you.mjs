@@ -210,6 +210,7 @@ function mergeFactsFor(queueEntry, holdEntry, prNum, queuePositions, paused) {
   const position = queueEntry ? (queuePositions.get(prNum) ?? queueEntry.position ?? null) : null;
   return {
     why: mergeEntry.why ?? null,
+    clears: mergeEntry.clears ?? null,
     until: mergeEntry.until ?? null,
     step: mergeEntry.step ?? null,
     attempts: mergeEntry.attempts ?? null,

@@ -95,7 +95,16 @@ test("AC-5: a merge-queue row shows its step, retry, reason, attempts and the qu
   assert.deepEqual(inFlightFacts("held", merge({ why: "a runtime hold" }), NOW), ["a runtime hold"]);
   assert.deepEqual(inFlightFacts("held", merge({ why: "main is red", paused: "main is red" }), NOW), ["main is red"], "a held reason that is the pause shows once");
   assert.deepEqual(inFlightFacts("next", merge({ paused: "main is red" }), NOW), ["paused: main is red"]);
-  assert.deepEqual(inFlightFacts("merging", merge({ why: "merging now" }), NOW), [], "only a hold or a back-off shows its reason");
+  assert.deepEqual(inFlightFacts("merging", merge({ why: "merging now" }), NOW), [], "a moving stage shows no reason");
+  assert.deepEqual(inFlightFacts("next", merge({ why: "ready", clears: "x" }), NOW), [], "a moving stage shows no clears");
+});
+
+test("#1938 AC-1/AC-6: a held or waiting row shows why and what clears it, once", () => {
+  const hold = merge({ why: "Working, but Manual: no agent hands over", clears: "you remove Working, or hand the issue back to APM" });
+  assert.deepEqual(inFlightFacts("held", hold, NOW), ["Working, but Manual: no agent hands over", "clears when you remove Working, or hand the issue back to APM"]);
+  assert.deepEqual(inFlightFacts("coding", merge({ why: "checks pending", clears: "the checks finish" }), NOW), ["checks pending", "clears when the checks finish"]);
+  assert.deepEqual(inFlightFacts("held", merge({ why: "main is red", clears: null, paused: "main is red" }), NOW), ["main is red"], "no clears: none shown");
+  assert.deepEqual(inFlightFacts("held", merge({ why: "a runtime hold" }), NOW), ["a runtime hold"], "an older feed has no clears");
 });
 
 test("AC-5 (#1882): a PR in Recently merged is no In flight row and no stand-in", () => {
