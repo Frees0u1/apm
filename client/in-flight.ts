@@ -3,6 +3,7 @@
 import { IN_FLIGHT_STAGES } from "../shared/for-you.mjs";
 import { MERGE_ATTEMPTS, type InFlightMerge, type InFlightRow } from "../shared/panel.ts";
 import type { PrActKind } from "./applied.ts";
+import type { Translate } from "./i18n/index.ts";
 import { prKey, type NeedsYouModel } from "./needs-you.ts";
 
 export type InFlightStage = InFlightRow["stage"];
@@ -54,17 +55,17 @@ export function actedCards(model: NeedsYouModel | null, acted: ReadonlyMap<numbe
 // the reason of a hold or a wait and what clears it, the attempt count, and the queue's pause. A part that repeats
 // another is left out. A moving stage (merging, syncing, next) shows its step, not a reason.
 const MOVING_STAGES: readonly InFlightStage[] = ["merging", "syncing", "next"];
-export function inFlightFacts(stage: InFlightStage, merge: InFlightMerge | null, now: number): string[] {
+export function inFlightFacts(stage: InFlightStage, merge: InFlightMerge | null, now: number, t: Translate): string[] {
   if (!merge) return [];
   const out: string[] = [];
-  if (merge.step) out.push(`${merge.step.n}/${merge.step.of} ${merge.step.doing}`);
-  else if (stage === "backing-off" && merge.until) out.push(`retry in ${Math.max(1, Math.ceil((Date.parse(merge.until) - now) / 60_000))} m`);
+  if (merge.step) out.push(t("inFlight.fact.step", { n: merge.step.n, of: merge.step.of, doing: merge.step.doing }));
+  else if (stage === "backing-off" && merge.until) out.push(t("inFlight.fact.retryIn", { minutes: Math.max(1, Math.ceil((Date.parse(merge.until) - now) / 60_000)) }));
   if (!MOVING_STAGES.includes(stage)) {
     if (merge.why && !out.includes(merge.why)) out.push(merge.why);
-    const clears = merge.clears ? `clears when ${merge.clears}` : null;
+    const clears = merge.clears ? t("inFlight.fact.clearsWhen", { clears: merge.clears }) : null;
     if (clears && !out.includes(clears)) out.push(clears);
   }
-  if (merge.attempts) out.push(`attempt ${merge.attempts} of ${MERGE_ATTEMPTS}`);
-  if (merge.paused && !out.includes(merge.paused)) out.push(`paused: ${merge.paused}`);
+  if (merge.attempts) out.push(t("inFlight.fact.attempt", { n: merge.attempts, max: MERGE_ATTEMPTS }));
+  if (merge.paused && !out.includes(merge.paused)) out.push(t("inFlight.fact.paused", { reason: merge.paused }));
   return out;
 }
