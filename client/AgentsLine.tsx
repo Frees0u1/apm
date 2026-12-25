@@ -28,6 +28,7 @@ import { Robot } from "./Robot";
 import { bobPhase, robotBox } from "./robot-geometry";
 import { ShipBelt } from "./ShipBelt";
 import { AgentsTitleRow } from "./AgentsTitleRow";
+import { useT, type MessageKey } from "./i18n";
 import { Banner, Btn, IconButton, MONO, Press, SettingInput, Skeleton, TABULAR, UiContext, useUi, type C } from "./kit";
 import { CHIP_IN_DELAY, CHIP_IN_MS, exitTo, reduced, spring, springTo, useAnimatedValue, useCountPop, usePresence, useRiderMotion } from "./motion";
 import { optical, radius, space, type } from "./tokens";
@@ -46,7 +47,14 @@ const isAttentionTone = (t: Tone) => t === "warn" || t === "danger";
 const useNativeDriver = Platform.OS !== "web";
 const SLAT = 10; // px between two slats of a belt
 const FULL_SIDE = 140; // the station column opened on a phone
-const SHORT_LABEL: Record<Station, string> = { plan: "Plan", implement: "Impl", review: "Review", verify: "Verify", approval: "Appr", merge: "Merge" };
+const SHORT_LABEL: Record<Station, MessageKey> = {
+  plan: "agents.stationShort.plan",
+  implement: "agents.stationShort.implement",
+  review: "agents.stationShort.review",
+  verify: "agents.stationShort.verify",
+  approval: "agents.stationShort.approval",
+  merge: "agents.stationShort.merge",
+};
 // The wrap's spring ends once it is within half a unit, not at Animated's default rest (0.001), which would hold the
 // crate's drop back long after the wrap looks done.
 const REST = { restDisplacementThreshold: 0.5, restSpeedThreshold: 0.5 };
@@ -59,12 +67,13 @@ type LineProps = { data: LineData | null; issues?: ReadonlyMap<number, LaneIssue
 
 export function AgentsLine(p: LineProps) {
   const ui = useUi();
+  const t = useT();
   const factory = useMemo(() => ({ ...ui, c: FACTORY_C, base: FACTORY_C }), [ui]);
   // A robot, a crate or the footer's Issue history opens the task brief (docs/design.md 10). The sheet is the host's, not
   // the factory's, so it sits outside the line's theme. The floor memoizes on the two openers, so they change only with the runs feed.
   const [target, setTarget] = useState<BriefTarget | null>(null);
   const runs = p.brief.runs;
-  const onRobot = useCallback((a: CardAgent, c: Crate | null) => setTarget(robotBrief(a, c?.issue ?? null, c ? `#${c.issue} ${c.title}` : agentWho(a, "the repository"), runs)), [runs]);
+  const onRobot = useCallback((a: CardAgent, c: Crate | null) => setTarget(robotBrief(a, c?.issue ?? null, c ? `#${c.issue} ${c.title}` : agentWho(a, t("common.theRepository")), runs)), [runs, t]);
   const onCrate = useCallback((c: Crate) => setTarget(crateBrief(c, runs)), [runs]);
   const onShip = useCallback((item: ShipItem) => {
     const next = shipBrief(item, runs);
@@ -93,8 +102,20 @@ export function AgentsLine(p: LineProps) {
   );
 }
 
+function PushBanner({ push }: { push?: { error: string | null; retry(): void } | null }) {
+  const { compact } = useUi();
+  const t = useT();
+  if (!push) return null;
+  return (
+    <View style={{ paddingHorizontal: compact ? space[3] : space[4], paddingBottom: space[2] }}>
+      <FeedRetry text={t("agents.line.liveUpdatesStopped", { error: push.error ?? "" })} what={t("agents.line.liveUpdatesWhat")} onRetry={push.retry} />
+    </View>
+  );
+}
+
 function Line(p: LineProps & { onRobot(a: CardAgent, c: Crate | null): void; onCrate(c: Crate): void; onShip(item: ShipItem): void; onIssue(issue: number): void; profile: boolean; onProfile(open: boolean): void }) {
   const { compact, reduceMotion } = useUi();
+  const t = useT();
   const [width, setWidth] = useState(0);
   const { onRobot, onCrate, onShip } = p;
   const running = !!p.data?.engine.running && !p.loading;
@@ -112,11 +133,11 @@ function Line(p: LineProps & { onRobot(a: CardAgent, c: Crate | null): void; onC
     <View style={{ flex: 1, backgroundColor: F.floor }}>
       <AgentsTitleRow modeSwitch={p.modeSwitch}>
         <LiveTag />
-        {p.onFull ? <IconButton icon={p.full ? "Minimize2" : "Maximize2"} label={p.full ? "Exit full screen" : "Full screen"} onPress={() => p.onFull?.(!p.full)} /> : null}
+        {p.onFull ? <IconButton icon={p.full ? "Minimize2" : "Maximize2"} label={t(p.full ? "agents.line.exitFullScreen" : "agents.line.fullScreen")} onPress={() => p.onFull?.(!p.full)} /> : null}
       </AgentsTitleRow>
       <Booth head={p.data?.engine ?? null} repo={p.data?.repo ?? []} supervisor={p.data?.supervisor ?? null} profile={p.profile} onProfile={p.onProfile} openAgent={p.openAgent} onRobot={onRobot} loading={p.loading} error={!!p.error && !p.data} />
-      {p.error ? <View style={{ paddingHorizontal: compact ? space[3] : space[4], paddingBottom: space[2] }}><Banner text="Couldn't read the engine's records" detail={p.error} onRetry={p.onRetry} /></View> : null}
-      {p.push ? <View style={{ paddingHorizontal: compact ? space[3] : space[4], paddingBottom: space[2] }}><FeedRetry text={`Live updates stopped: ${p.push.error}`} what="live updates" onRetry={p.push.retry} /></View> : null}
+      {p.error ? <View style={{ paddingHorizontal: compact ? space[3] : space[4], paddingBottom: space[2] }}><Banner text={t("agents.line.readError")} detail={p.error} onRetry={p.onRetry} /></View> : null}
+      <PushBanner push={p.push} />
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: space[2] }}>
         <View style={{ paddingHorizontal: compact ? 0 : space[4] }}>
           <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
@@ -132,10 +153,11 @@ function Line(p: LineProps & { onRobot(a: CardAgent, c: Crate | null): void; onC
 // The title row's tag: the line is live.
 function LiveTag() {
   const { touch } = useUi();
+  const t = useT();
   return (
     <View style={{ height: touch ? 32 : 24, flexShrink: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space[1] + optical, paddingHorizontal: space[2], borderRadius: radius.control, borderWidth: 1, borderColor: F.edge, backgroundColor: F.panel }}>
       <Lamp color={F.ok} size={8} glow />
-      <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.meta.fontSize, fontWeight: "700", color: F.text, fontVariant: TABULAR, letterSpacing: 0.5 }}>Live</Text>
+      <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.meta.fontSize, fontWeight: "700", color: F.text, fontVariant: TABULAR, letterSpacing: 0.5 }}>{t("agents.line.live")}</Text>
     </View>
   );
 }
@@ -173,17 +195,18 @@ function Rivets() {
 // The supervisor's robot in the booth. Its label names the mode and the state. With Paseo navigation a press opens its
 // conversation; without it, a press opens its profile.
 function SupervisorRobot({ sup, openAgent, profile, onProfile: setProfile }: { sup: Supervisor; openAgent?: (agentId: string) => void; profile: boolean; onProfile(open: boolean): void }) {
+  const t = useT();
   const agent: CardAgent = { id: sup.agentId ?? "supervisor", name: "supervisor", role: "setup", provider: sup.provider, model: null, status: sup.status, since: sup.since, open: null };
-  const label = `Supervisor, ${sup.mode} mode, ${stateWord(agent)}`;
+  const label = t("agents.booth.supervisorLabel", { mode: sup.mode, state: stateWord(agent) });
   const body = <Robot provider={agent.provider} role={agent.role} state={agent.status} h={BOOTH_ROBOT_H} phase={bobPhase(agent.id)} />;
   const id = sup.agentId;
   const { compact } = useUi();
   const slop = compact ? { style: reach(reachTo(BOOTH_ROBOT_H), 4) } : { hitSlop: 8 };
-  if (openAgent && id) return <Press accessibilityRole="button" accessibilityLabel={`${label}. Open its conversation`} title={`Supervisor, ${sup.mode}`} onPress={() => openAgent(id)} hover={false} {...slop}>{body}</Press>;
+  if (openAgent && id) return <Press accessibilityRole="button" accessibilityLabel={t("agents.booth.openConversationA11y", { label })} title={t("agents.booth.supervisorTitle", { mode: sup.mode })} onPress={() => openAgent(id)} hover={false} {...slop}>{body}</Press>;
   return (
     <>
-      <Press accessibilityRole="button" accessibilityLabel={`${label}. Open profile`} title={`Supervisor, ${sup.mode}`} onPress={() => setProfile(true)} hover={false} {...slop}>{body}</Press>
-      {profile ? <AgentProfile agent={agent} refText="the repository" roleLabel="Supervisor" onOpen={null} onClose={() => setProfile(false)} /> : null}
+      <Press accessibilityRole="button" accessibilityLabel={t("agents.booth.openProfileA11y", { label })} title={t("agents.booth.supervisorTitle", { mode: sup.mode })} onPress={() => setProfile(true)} hover={false} {...slop}>{body}</Press>
+      {profile ? <AgentProfile agent={agent} refText={t("common.theRepository")} roleLabel={t("common.supervisor")} onOpen={null} onClose={() => setProfile(false)} /> : null}
     </>
   );
 }
@@ -191,18 +214,20 @@ function SupervisorRobot({ sup, openAgent, profile, onProfile: setProfile }: { s
 // The control booth: the engine's lamp and word, its facts, the supervisor, and the robots that work for the whole repository (setup).
 function Booth({ head, repo, supervisor, profile, onProfile, openAgent, onRobot, loading, error }: { head: EngineHead | null; repo: CardAgent[]; supervisor: Supervisor | null; profile: boolean; onProfile(open: boolean): void; openAgent?: (agentId: string) => void; onRobot(a: CardAgent, c: Crate | null): void; loading: boolean; error: boolean }) {
   const { compact } = useUi();
+  const t = useT();
   const tone: Tone = error ? "danger" : head?.tone ?? "muted";
-  const word = error ? "No records" : loading ? "Loading" : head?.word ?? "Idle";
+  const word = error ? t("agents.booth.noRecords") : loading ? t("agents.booth.loading") : head?.word ?? t("agents.plate.idle");
   const facts = head?.facts.join(" · ") ?? "";
   const chips = boothChips(head);
+  const repoRef = t("common.theRepository");
   return (
-    <View accessibilityLabel={`Engine, ${word}${facts ? `, ${facts}` : ""}`} style={{ marginHorizontal: compact ? space[3] : space[4], marginBottom: space[2], paddingVertical: compact ? space[1] : space[2], paddingHorizontal: space[3], borderRadius: radius.card, backgroundColor: F.panel, borderWidth: 1, borderColor: F.edge,
+    <View accessibilityLabel={facts ? t("agents.booth.a11yFacts", { word, facts }) : t("agents.booth.a11y", { word })} style={{ marginHorizontal: compact ? space[3] : space[4], marginBottom: space[2], paddingVertical: compact ? space[1] : space[2], paddingHorizontal: space[3], borderRadius: radius.card, backgroundColor: F.panel, borderWidth: 1, borderColor: F.edge,
       flexDirection: "row", alignItems: "center", gap: space[3] }}>
       <Rivets />
       <View style={{ flex: 1, minWidth: 0, gap: optical, flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "center", columnGap: space[3] }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] + optical }}>
           <Lamp color={toneColor(tone)} size={10} glow={tone !== "muted"} />
-          <Text style={{ fontSize: type.caption.fontSize, fontWeight: "700", color: F.muted, letterSpacing: 1 }}>ENGINE</Text>
+          <Text style={{ fontSize: type.caption.fontSize, fontWeight: "700", color: F.muted, letterSpacing: 1 }}>{t("agents.booth.engine")}</Text>
           <Text style={{ fontSize: type.body.fontSize, fontWeight: "700", color: toneText(tone) }}>{word}</Text>
         </View>
         {chips.length ? <EngineChips chips={chips} label={facts} /> : null}
@@ -211,7 +236,7 @@ function Booth({ head, repo, supervisor, profile, onProfile, openAgent, onRobot,
         <View style={{ flexDirection: "row", gap: space[1] + optical }}>
           {supervisor ? <SupervisorRobot sup={supervisor} openAgent={openAgent} profile={profile} onProfile={onProfile} /> : null}
           {repo.map((a) => (
-            <Press key={a.id} accessibilityRole="button" accessibilityLabel={`${agentWho(a, "the repository")}, ${stateWord(a)}. Open`} title={agentWho(a, "the repository")} onPress={() => onRobot(a, null)} hover={false} {...(compact ? { style: reach(reachTo(BOOTH_ROBOT_H), 4) } : { hitSlop: 8 })}>
+            <Press key={a.id} accessibilityRole="button" accessibilityLabel={t("agents.booth.repoRobotOpenA11y", { who: agentWho(a, repoRef), state: stateWord(a) })} title={agentWho(a, repoRef)} onPress={() => onRobot(a, null)} hover={false} {...(compact ? { style: reach(reachTo(BOOTH_ROBOT_H), 4) } : { hitSlop: 8 })}>
               <Robot provider={a.provider} role={a.role} state={a.status} h={BOOTH_ROBOT_H} phase={bobPhase(a.id)} />
             </Press>
           ))}
@@ -228,6 +253,7 @@ function Booth({ head, repo, supervisor, profile, onProfile, openAgent, onRobot,
 const Floor = memo(FloorView);
 function FloorView({ g, data, issues, loading, tread, fresh, onRobot, onCrate, onShip }: { g: Geometry; data: LineData | null; issues?: ReadonlyMap<number, LaneIssue>; loading: boolean; tread: Animated.Value; fresh: Arrivals; onRobot(a: CardAgent, c: Crate | null): void; onCrate(c: Crate): void; onShip(item: ShipItem): void }) {
   const { reduceMotion } = useUi();
+  const t = useT();
   const animates = shipAnimates({ reduceMotion });
   const crates = useMemo(() => data?.crates ?? [], [data]);
   // No lane folds: a lane with no agent states why it waits. The planned lanes wait in a collapsible area at the right end.
@@ -273,7 +299,7 @@ function FloorView({ g, data, issues, loading, tread, fresh, onRobot, onCrate, o
         <ShipBelt g={g} ships={ships} tread={tread} freshShips={fresh.ships} handoff={handoff} onShip={onShip} />
       </View>
       {!loading && data && !shown.length && toggleX === null ? (
-        <Text style={{ position: "absolute", left: g.side, right: 0, top: bandTop(g, 0) + 32, textAlign: "center", fontSize: type.body.fontSize, color: F.muted }}>No work on the line</Text>
+        <Text style={{ position: "absolute", left: g.side, right: 0, top: bandTop(g, 0) + 32, textAlign: "center", fontSize: type.body.fontSize, color: F.muted }}>{t("agents.line.empty")}</Text>
       ) : null}
     </View>
   );
@@ -283,9 +309,10 @@ function FloorView({ g, data, issues, loading, tread, fresh, onRobot, onCrate, o
 // the count; pressing it opens the planned lanes after it. It stands as tall as the head and is PLANNED_W wide, which is its
 // touch target on a phone too. Dashed left edge: the area is a different kind of lane.
 function PlannedToggle({ g, x, count, open, onToggle }: { g: Geometry; x: number; count: number; open: boolean; onToggle(): void }) {
+  const t = useT();
   return (
     <View style={{ position: "absolute", left: x, top: 0, width: PLANNED_W, height: bandTop(g, STATIONS.length), borderLeftWidth: 1, borderStyle: "dashed", borderColor: F.steel }}>
-      <Press accessibilityRole="button" accessibilityState={{ expanded: open }} accessibilityLabel={`Planned, ${count}, waiting for dispatch. ${open ? "Press to collapse" : "Press to expand"}`} onPress={onToggle} hover={false} dim={false}
+      <Press accessibilityRole="button" accessibilityState={{ expanded: open }} accessibilityLabel={t(open ? "agents.planned.collapseA11y" : "agents.planned.expandA11y", { count })} onPress={onToggle} hover={false} dim={false}
         style={{ height: Math.max(g.headH, TARGET), alignItems: "center", justifyContent: "center", gap: 2 }}>
         <Icon name={open ? "ChevronsLeft" : "ChevronsRight"} size={12} color={F.muted} />
         <Text numberOfLines={1} style={{ fontSize: g.compact ? 9 : 10, fontWeight: "800", color: F.muted, fontVariant: TABULAR }}>{count}</Text>
@@ -310,6 +337,7 @@ function Rows({ g }: { g: Geometry }) {
 // bottom pops when a crate lands in the bin.
 function StationColumn({ g, stations, loading, shipped }: { g: Geometry; stations: Map<Station, StationState>; loading: boolean; shipped: number | null }) {
   const { reduceMotion } = useUi();
+  const t = useT();
   const pop = useCountPop(shipped ?? 0, reduceMotion);
   // On a phone the plates are short (lamp, short label, slots); pressing the column opens the full plates over the lanes
   // until the next press.
@@ -321,16 +349,16 @@ function StationColumn({ g, stations, loading, shipped }: { g: Geometry; station
     <View style={{ width: g.compact && full ? FULL_SIDE : g.side, backgroundColor: F.plate, borderRightWidth: 2, borderColor: F.edge, ...(g.compact ? { position: "absolute", left: 0, top: 0, bottom: 0 } : null) }}>
       {g.compact ? (
         // Only the head cell is the button, so each plate below keeps its own accessible label.
-        <Press accessibilityRole="button" accessibilityLabel={full ? "Stations, full names. Press to shorten" : "Stations. Press for full names"} onPress={() => setFull((f) => !f)} hover={false} dim={false}
+        <Press accessibilityRole="button" accessibilityLabel={t(full ? "agents.station.shortenA11y" : "agents.station.expandA11y")} onPress={() => setFull((f) => !f)} hover={false} dim={false}
           style={{ height: g.headH + headReach, marginBottom: -headReach, zIndex: 1, justifyContent: "flex-end", paddingHorizontal: short ? 4 : space[2], paddingBottom: 3 + headReach }}>
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 2 }}>
-            <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 9, fontWeight: "800", color: F.muted, letterSpacing: 0.2 }}>{short ? "STN" : "STATION"}</Text>
+            <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 9, fontWeight: "800", color: F.muted, letterSpacing: 0.2 }}>{t(short ? "agents.station.colShort" : "agents.station.col")}</Text>
             <Icon name={short ? "ChevronsRight" : "ChevronsLeft"} size={10} color={F.muted} />
           </View>
         </Press>
       ) : (
         <View style={{ height: g.headH, justifyContent: "flex-end", paddingHorizontal: space[2], paddingBottom: 6 }}>
-          <Text numberOfLines={1} style={{ fontSize: type.caption.fontSize, fontWeight: "800", color: F.muted, letterSpacing: 1 }}>STATION</Text>
+          <Text numberOfLines={1} style={{ fontSize: type.caption.fontSize, fontWeight: "800", color: F.muted, letterSpacing: 1 }}>{t("agents.station.col")}</Text>
         </View>
       )}
       {STATIONS.map((s) => {
@@ -345,11 +373,12 @@ function StationColumn({ g, stations, loading, shipped }: { g: Geometry; station
         const shortBadge = badge ? <View style={{ alignSelf: "flex-start" }}>{badge}</View> : null;
         const detail = loading ? <View style={{ width: "80%" }}><Skeleton h={8} r={2} /></View>
           : <Text numberOfLines={1} style={{ fontSize: type.caption.fontSize, lineHeight: type.caption.lineHeight, fontWeight: attn ? "700" : "500", color: attn ? toneText(tone) : F.muted }}>{st?.word ?? "—"}</Text>;
+        const stationName = t(STATION_LABEL[s]);
         return (
-          <View key={s} accessibilityLabel={loading ? STATION_LABEL[s] : `${STATION_LABEL[s]}, ${st?.word ?? "no state"}${st?.slots ? `, ${st.slots}` : ""}`} style={{ height: g.bandH, paddingHorizontal: short ? 4 : space[2], paddingVertical: short ? 4 : space[2], justifyContent: "center", gap: short ? 3 : 4, borderTopWidth: 1, borderColor: F.edge }}>
+          <View key={s} accessibilityLabel={loading ? stationName : `${stationName}, ${st?.word ?? t("agents.station.noState")}${st?.slots ? `, ${st.slots}` : ""}`} style={{ height: g.bandH, paddingHorizontal: short ? 4 : space[2], paddingVertical: short ? 4 : space[2], justifyContent: "center", gap: short ? 3 : 4, borderTopWidth: 1, borderColor: F.edge }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: short ? 3 : 4 }}>
               <Lamp color={s === "merge" && tone === "ok" ? F.merge : toneColor(tone)} size={8} glow={tone !== "muted"} />
-              <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, fontSize: g.compact ? (short ? 9 : 10) : type.caption.fontSize, fontWeight: "800", color: s === "merge" ? F.merge : F.text, letterSpacing: g.compact ? 0 : 0.2 }}>{(short ? SHORT_LABEL[s] : STATION_LABEL[s]).toUpperCase()}</Text>
+              <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, fontSize: g.compact ? (short ? 9 : 10) : type.caption.fontSize, fontWeight: "800", color: s === "merge" ? F.merge : F.text, letterSpacing: g.compact ? 0 : 0.2 }}>{(short ? t(SHORT_LABEL[s]) : stationName).toUpperCase()}</Text>
               {short ? null : badge}
             </View>
             {short && !loading ? shortBadge : detail}
@@ -357,14 +386,14 @@ function StationColumn({ g, stations, loading, shipped }: { g: Geometry; station
         );
       })}
       <View
-        accessibilityLabel={shipped === null ? "Shipped" : `Shipped: ${shipped}`}
+        accessibilityLabel={shipped === null ? t("agents.shipped.a11y") : t("agents.shipped.a11yCount", { count: shipped })}
         style={{
           height: g.binH, paddingHorizontal: short ? 4 : space[2],
           flexDirection: g.compact ? "column" : "row", alignItems: g.compact ? "flex-start" : "center", justifyContent: "center",
           gap: g.compact ? 1 : 6, borderTopWidth: 2, borderStyle: "dashed", borderColor: F.hazard, backgroundColor: F.belt,
         }}
       >
-        <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: g.compact ? 9 : type.caption.fontSize, fontWeight: "800", color: F.text, letterSpacing: g.compact ? 0 : 0.5 }}>{short ? "SHIP" : "SHIPPED"}</Text>
+        <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: g.compact ? 9 : type.caption.fontSize, fontWeight: "800", color: F.text, letterSpacing: g.compact ? 0 : 0.5 }}>{t(short ? "agents.shipped.short" : "agents.shipped.full")}</Text>
         {shipped === null ? null : <Animated.Text style={{ fontSize: g.compact ? 13 : 16, fontWeight: "800", color: F.ok, fontFamily: MONO, ...pop }}>{shipped}</Animated.Text>}
       </View>
     </View>
@@ -381,6 +410,7 @@ function StationColumn({ g, stations, loading, shipped }: { g: Geometry; station
 // planned toggle.
 function Lane({ g, crate: c, x, exitX, hold, tread, fresh, animates, onRobot, onCrate }: { g: Geometry; crate: Crate; x: number | null; exitX: number | null; hold: number; tread: Animated.Value; fresh: Arrivals; animates: boolean; onRobot(a: CardAgent): void; onCrate(): void }) {
   const { reduceMotion } = useUi();
+  const t = useT();
   const noMove = reduced("translate", reduceMotion);
   const isNew = fresh.crates.has(c.issue);
   const leaving = exitX !== null;
@@ -391,7 +421,7 @@ function Lane({ g, crate: c, x, exitX, hold, tread, fresh, animates, onRobot, on
   const riders = drawnCrew(crew, visibleAgents(c.agents).shown);
   // The crate and its robots (the drawn ones, leaving included) are one group, centered in the row: the crate moves when
   // the first robot joins or the last one is gone. The marks of its own station stand with them (`laneTops`).
-  const approval = approvalMark(c);
+  const approval = approvalMark(c, t);
   const top = laneTops(g, c.station, riders.length > 0, laneDraw(c, c.station, riders.length)).crate;
   const ax = useAnimatedValue(x ?? 0);
   const y = useAnimatedValue(isNew && !noMove ? top - 24 : top);
@@ -453,7 +483,7 @@ function Lane({ g, crate: c, x, exitX, hold, tread, fresh, animates, onRobot, on
   return (
     <Animated.View pointerEvents={leaving ? "none" : "box-none"} style={{ position: "absolute", left: 0, top: 0, width: g.laneW, height: seamY, zIndex: leaving ? 2 : 1, opacity, transform: [{ translateX: ax }] }}>
       {/* The head opens the same task brief as the crate. Its label holds the idle text, which the button hides from the reader. */}
-      <Press accessibilityRole="button" accessibilityLabel={[[`#${c.issue}`, c.title].filter(Boolean).join(" "), idleText(c), "Open task brief"].filter(Boolean).join(". ")} onPress={onCrate} hover={false} dim={false}
+      <Press accessibilityRole="button" accessibilityLabel={[[`#${c.issue}`, c.title].filter(Boolean).join(" "), idleText(c), t("agents.lane.openTaskBrief")].filter(Boolean).join(". ")} onPress={onCrate} hover={false} dim={false}
         style={{ height: g.headH, paddingHorizontal: 6, paddingTop: g.compact ? 5 : 7, justifyContent: "flex-start", borderRightWidth: 1, borderColor: F.edge }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
           {urgent ? <Lamp color={F.hazard} size={6} glow /> : null}
@@ -475,7 +505,7 @@ function Lane({ g, crate: c, x, exitX, hold, tread, fresh, animates, onRobot, on
       <View pointerEvents="none" style={{ position: "absolute", left: trackLeft - 2, top: trackTop + trackH - 1, width: g.track + 4, height: 4, borderRadius: 2, backgroundColor: F.roller }} />
       {handBacks(c).map((h, n) => <HandBack key={n} loop={handBackLoop(g, boxes, h.from, h.to)} tone={handBackTone(h.from)} />)}
       {rework ? <HandBack key="rework" loop={handBackLoop(g, boxes, rework.from, rework.to, true)} /> : null}
-      {rework && place.rework !== null ? <ReworkMark key="rework-mark" g={g} top={place.rework} text={rework.text} /> : null}
+      {rework && place.rework !== null ? <ReworkMark key="rework-mark" g={g} top={place.rework} text={t(rework.textKey)} /> : null}
       {STATIONS.map((s) => {
         // A recorded zero-reviewer plan marks the Review station skipped, also while the crate waits there.
         if (s === "review") {
@@ -500,8 +530,9 @@ function Lane({ g, crate: c, x, exitX, hold, tread, fresh, animates, onRobot, on
 
 // A station's stamp in a lane: a ring with a check (done, green) or a cross (failed, red), the PR it handled and how
 // often the crate passed. A stamp just set pops in (`pop`): the hand-off from this station's role to the next.
-function StampMark({ g, stamp: t, visits, top, fresh }: { g: Geometry; stamp: Stamp; visits: number; top: number; fresh: boolean }) {
+function StampMark({ g, stamp: st, visits, top, fresh }: { g: Geometry; stamp: Stamp; visits: number; top: number; fresh: boolean }) {
   const { reduceMotion } = useUi();
+  const t = useT();
   const grow = fresh && !reduced("scale", reduceMotion);
   const scale = useAnimatedValue(grow ? 0.4 : 1);
   const opacity = useAnimatedValue(fresh ? 0 : 1);
@@ -510,16 +541,18 @@ function StampMark({ g, stamp: t, visits, top, fresh }: { g: Geometry; stamp: St
     springTo(scale, 1, "pop");
     springTo(opacity, 1, "snap");
   }, [fresh, scale, opacity]);
-  const style = stampStyle(t);
+  const style = stampStyle(st);
   const color = toneColor(style.tone);
   const size = g.stamp;
+  const station = t(STATION_LABEL[st.station]);
+  const label = t(style.labelKey);
   return (
-    <Animated.View pointerEvents="none" accessibilityLabel={`${STATION_LABEL[t.station]} ${style.label}${t.pr ? `, PR ${t.pr}` : ""}`}
+    <Animated.View pointerEvents="none" accessibilityLabel={st.pr ? t("agents.stamp.a11yPr", { station, label, pr: st.pr }) : t("agents.stamp.a11y", { station, label })}
       style={{ position: "absolute", left: 0, width: g.laneW, top, alignItems: "center", gap: STAMP_GAP, opacity, transform: [{ scale }] }}>
       <View style={{ width: size, height: size, borderRadius: size / 2, borderWidth: 2, borderColor: color, backgroundColor: F.floor, alignItems: "center", justifyContent: "center" }}>
         <Icon name={style.icon} size={12} color={color} />
       </View>
-      {t.pr ? <Text style={{ fontSize: 9, lineHeight: STAMP_PR, fontWeight: "700", color: F.muted, fontFamily: MONO, backgroundColor: F.floor, paddingHorizontal: 2 }}>{t.pr}</Text> : null}
+      {st.pr ? <Text style={{ fontSize: 9, lineHeight: STAMP_PR, fontWeight: "700", color: F.muted, fontFamily: MONO, backgroundColor: F.floor, paddingHorizontal: 2 }}>{st.pr}</Text> : null}
       {visits > 1 ? <Chip text={chipText("×", visits)} box={chipBox({ x: (g.laneW - size) / 2, y: 0, w: size, h: size }, "right", STAMP_CHIP_DY)} /> : null}
     </Animated.View>
   );
@@ -528,11 +561,12 @@ function StampMark({ g, stamp: t, visits, top, fresh }: { g: Geometry; stamp: St
 // A recorded zero-reviewer plan for the crate's PR: the Review station was deliberately skipped. The pill sits where a
 // review stamp would; the task brief carries the plan's full reason.
 function SkipMark({ g, skip, top }: { g: Geometry; skip: NonNullable<Crate["reviewSkip"]>; top: number }) {
+  const t = useT();
   return (
-    <View pointerEvents="none" accessibilityLabel={`Review skipped for PR ${skip.pr}, ${skip.reason}`}
+    <View pointerEvents="none" accessibilityLabel={t("agents.skip.a11y", { pr: skip.pr, reason: skip.reason })}
       style={{ position: "absolute", left: 0, width: g.laneW, top, alignItems: "center" }}>
       <View style={{ height: SKIP_H, justifyContent: "center", paddingHorizontal: 8, borderRadius: 8, borderWidth: 1, borderColor: F.muted, backgroundColor: F.floor }}>
-        <Text style={{ fontSize: g.compact ? 9 : 10, lineHeight: TEXT_H, fontWeight: "800", color: F.muted, letterSpacing: 0.5 }}>SKIP</Text>
+        <Text style={{ fontSize: g.compact ? 9 : 10, lineHeight: TEXT_H, fontWeight: "800", color: F.muted, letterSpacing: 0.5 }}>{t("agents.skip.pill")}</Text>
       </View>
     </View>
   );
@@ -575,14 +609,15 @@ function ReworkMark({ g, top, text }: { g: Geometry; top: number; text: string }
 // is the strong mark, filled in the merge purple. A crate at Merge that is in no queue and merges nothing shows none.
 function MergeMark({ g, top, card }: { g: Geometry; top: number; card: NonNullable<LaneDraw["mergeCard"]> }) {
   const { reduceMotion } = useUi();
+  const t = useT();
   const ink = card.strong ? F.mergeInk : F.merge;
-  const place = card.place !== null ? `, place ${card.place}` : "";
+  const place = card.place !== null ? t("agents.merge.place", { place: card.place }) : "";
   return (
-    <View pointerEvents="none" accessibilityLabel={card.now ? `Merge in progress${place}` : `Queued to merge${place}`}
+    <View pointerEvents="none" accessibilityLabel={t(card.now ? "agents.merge.inProgressA11y" : "agents.merge.queuedA11y", { place })}
       style={{ position: "absolute", left: 0, width: g.laneW, top, alignItems: "center" }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 3, paddingHorizontal: 6, height: CARD_H, borderRadius: 10, borderWidth: 1, borderColor: F.merge, backgroundColor: card.strong ? F.merge : F.floor }}>
         {reduceMotion ? <Icon name="LoaderCircle" size={11} color={ink} /> : <ActivityIndicator size="small" color={ink} style={{ transform: [{ scale: 0.6 }], width: 11, height: 11 }} />}
-        <Text numberOfLines={1} style={{ fontSize: g.compact ? 9 : 10, fontWeight: "800", color: ink }}>{card.now ? "Merging" : "Queued"}</Text>
+        <Text numberOfLines={1} style={{ fontSize: g.compact ? 9 : 10, fontWeight: "800", color: ink }}>{t(card.now ? "agents.merge.merging" : "agents.merge.queued")}</Text>
       </View>
     </View>
   );
@@ -610,9 +645,10 @@ function HandBack({ loop: l, tone = "danger" }: { loop: Loop; tone?: "warn" | "d
 // The crate at its station with its robots on it, on the lane's translateY.
 // `riders`: the drawn crew, leaving robots included (the lane places the crate from them). `floor`: the room under the crate.
 function CrateRider({ g, crate: c, y, wrap, riders, gone, floor, freshRobots, onRobot, onCrate }: { g: Geometry; crate: Crate; y: Animated.Value; wrap: Animated.Value; riders: readonly { key: string; item: CardAgent; leaving: boolean }[]; gone(key: string): void; floor: number; freshRobots: ReadonlySet<string>; onRobot(a: CardAgent): void; onCrate(): void }) {
+  const t = useT();
   const { hidden } = visibleAgents(c.agents);
-  const label = [`#${c.issue} ${c.title}`, `at ${c.station}`, ...(c.prs.length ? [`PR ${c.prs.join(", ")}`] : []), ...c.agents.map((a) => `${agentWho(a, `#${c.issue}`)}, ${stateWord(a)}`),
-    ...(holdsForYou(c) ? ["waits on you"] : []), ...(c.paused ? ["waiting for quota"] : [])].join("; ");
+  const label = [`#${c.issue} ${c.title}`, t("agents.crate.atStation", { station: c.station }), ...(c.prs.length ? [`PR ${c.prs.join(", ")}`] : []), ...c.agents.map((a) => `${agentWho(a, `#${c.issue}`)}, ${stateWord(a)}`),
+    ...(holdsForYou(c) ? [t("agents.crate.waitsOnYou")] : []), ...(c.paused ? [t("agents.crate.waitingForQuota")] : [])].join("; ");
   const riderH = g.riderH;
   const dy = chipDy(g);
   const anchor = { x: 0, y: riderH, w: g.crateW, h: g.crateH };
@@ -634,9 +670,9 @@ function CrateRider({ g, crate: c, y, wrap, riders, gone, floor, freshRobots, on
     <View style={{ width: g.crateW, height: riderH + g.crateH }}>
       {/* The riders stand above the crate's press area, so a press on a robot never opens the crate. */}
       <View style={{ height: riderH, flexDirection: "row", alignItems: "flex-end", justifyContent: "center", zIndex: 1 }}>
-        {riders.map((e, n) => <Rider key={e.key} agent={e.item} h={riderH} phase={phase} paused={!!c.paused} fresh={freshRobots.has(`${c.issue}/${e.key}`)} leaving={e.leaving} onGone={() => gone(e.key)} overlap={n > 0} onOpen={() => onRobot(e.item)} label={`${agentWho(e.item, `#${c.issue}`)}, ${stateWord(e.item)}. Open`} />)}
+        {riders.map((e, n) => <Rider key={e.key} agent={e.item} h={riderH} phase={phase} paused={!!c.paused} fresh={freshRobots.has(`${c.issue}/${e.key}`)} leaving={e.leaving} onGone={() => gone(e.key)} overlap={n > 0} onOpen={() => onRobot(e.item)} label={t("agents.booth.repoRobotOpenA11y", { who: agentWho(e.item, `#${c.issue}`), state: stateWord(e.item) })} />)}
       </View>
-      <Press accessibilityRole="button" accessibilityLabel={`${label}. Open`} title={`#${c.issue} ${c.title}`} onPress={onCrate} hover={false}
+      <Press accessibilityRole="button" accessibilityLabel={t("agents.crate.openA11y", { label })} title={`#${c.issue} ${c.title}`} onPress={onCrate} hover={false}
         style={g.compact ? crateReach(g.crateH, floor) : undefined}>
         <CrateBox g={g} label={`#${c.issue}`} sub={c.prs.length ? `${c.prs[c.prs.length - 1]}${c.prs.length > 1 ? ` +${c.prs.length - 1}` : ""}` : null} />
       </Press>
@@ -677,11 +713,12 @@ function CrateBox({ g, label, sub }: { g: Geometry; label: string; sub: string |
 // The tag for a crate held for the maintainer (an approval waits on you). It stands in the Approval cell's group, over the
 // crate and its robots (`laneTops`), so it never covers a robot or the crate.
 function HoldTag({ g, top }: { g: Geometry; top: number }) {
+  const t = useT();
   return (
     <View pointerEvents="none" style={{ position: "absolute", left: 0, width: g.laneW, top, alignItems: "center" }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 3, paddingHorizontal: 6, height: HOLD_H, borderRadius: 3, backgroundColor: F.hazard }}>
         <Icon name="Hand" size={11} color={F.floor} />
-        <Text style={{ fontSize: 11, fontWeight: "800", color: F.floor }}>You</Text>
+        <Text style={{ fontSize: 11, fontWeight: "800", color: F.floor }}>{t("agents.holdTag")}</Text>
       </View>
     </View>
   );
@@ -723,6 +760,7 @@ function Rider({ agent, h, phase, paused, fresh, leaving, onGone, overlap, onOpe
 // the line long ago. A number that is not a positive issue number shows an error and reads nothing.
 function HistoryFooter({ onIssue }: { onIssue(issue: number): void }) {
   const { compact } = useUi();
+  const t = useT();
   const [draft, setDraft] = useState("");
   const [invalid, setInvalid] = useState(false);
   const submit = () => {
@@ -734,14 +772,14 @@ function HistoryFooter({ onIssue }: { onIssue(issue: number): void }) {
     <View style={{ borderTopWidth: 1, borderColor: F.edge, backgroundColor: F.panel, paddingHorizontal: compact ? space[3] : space[4], paddingVertical: space[2], gap: space[1] }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
         <Icon name="History" size={14} color={F.muted} />
-        <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.caption.fontSize, fontWeight: "800", color: F.muted, letterSpacing: 1 }}>ISSUE HISTORY</Text>
+        <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.caption.fontSize, fontWeight: "800", color: F.muted, letterSpacing: 1 }}>{t("agents.history.heading")}</Text>
         <View style={{ width: compact ? undefined : 160, flex: compact ? 1 : undefined, minWidth: 0 }}>
-          <SettingInput value={draft} onChangeText={(t) => { setDraft(t); if (invalid) setInvalid(false); }} placeholder="Issue number" label="Issue history issue number" invalid={invalid} mono
+          <SettingInput value={draft} onChangeText={(v) => { setDraft(v); if (invalid) setInvalid(false); }} placeholder={t("agents.history.placeholder")} label={t("agents.history.inputA11y")} invalid={invalid} mono
             keyboardType="numeric" returnKeyType="go" onSubmitEditing={submit} />
         </View>
-        <Btn kind="secondary" label="Open" icon="ArrowRight" a11y="Open issue history" onPress={submit} />
+        <Btn kind="secondary" label={t("common.open")} icon="ArrowRight" a11y={t("agents.history.openA11y")} onPress={submit} />
       </View>
-      {invalid ? <Text accessibilityLiveRegion="polite" style={{ fontSize: type.meta.fontSize, color: F.danger }}>Enter a positive issue number.</Text> : null}
+      {invalid ? <Text accessibilityLiveRegion="polite" style={{ fontSize: type.meta.fontSize, color: F.danger }}>{t("agents.history.invalid")}</Text> : null}
     </View>
   );
 }
