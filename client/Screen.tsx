@@ -36,6 +36,7 @@ import { refreshSupervisorDay, SUPERVISOR_DAY_KEY } from "./SupervisorDay";
 import { initialNav, navReducer, type BoardView } from "./screen-nav";
 import { tabTimings } from "./tab-timings.ts";
 import { timeRpc } from "./useTabTiming";
+import { useBoardLanguage } from "./language";
 
 // The tab order: a view enters from the side of the tab that was chosen (the settings page is not a tab, so it fades in).
 const VIEW_ORDER: readonly string[] = ["reviews", "agents", "tasks", "stats", "docs", "apm"];
@@ -48,6 +49,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   const [compose, setCompose] = useState<{ open: number; list: number; preview: { id: string; nonce: number } | null }>({ open: 0, list: 0, preview: null });
   const store = useSettings(apmSettings);
   useLegacyImport(store);
+  useBoardLanguage();
   const fetchUser = useRpc(whoami);
   const who = useQuery({ queryKey: ["apm", "whoami"], queryFn: () => timeRpc(whoami, () => fetchUser({})), gcTime: LIST_GC_MS });
   const settings = store.status === "ready" ? store.values : null;
