@@ -36,6 +36,7 @@ test("a URL path with a home segment is no home path; a real home root still is 
     [linux, true], [mac, true], [windows, true],
     [`at ${linux}`, true], [`"${linux}"`, true], [`(${mac})`, true], [`path=${mac}`, true], [`path:${linux}`, true],
     [JSON.stringify({ note: mac }), true],
+    [`file://${linux}`, true],
     [`${["", "srv", "app"].join("/")}${linux}`, false],
   ]) {
     assert.equal(privateContent(text, { ...options, home: "" }).includes("home path"), found, text.replaceAll("alice", "<user>"));

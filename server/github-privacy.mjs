@@ -5,8 +5,8 @@ import { ignore } from "../shared/ignore.mjs";
 export function privateContent(text, { home = os.homedir(), hostname = os.hostname() } = {}) {
   if (typeof text !== "string") return [];
   const rules = [
-    // A home root counts only at the start of a path: a URL path such as /<repo>/home/<lang>/ has a name or a slash before it.
-    ["home path", /(?:(?<![A-Za-z0-9._~/-])(?:\/Users\/[^/\s"'\x60]+\/|\/home\/[^/\s"'\x60]+\/)|[A-Za-z]:\\Users\\[^\\\s"'\x60]+\\)/i.test(text) || (!!home && text.includes(home))],
+    // A home root counts only at the start of a path: a URL path such as /<repo>/home/<lang>/ has a name before it (file:///home/<user>/ still matches).
+    ["home path", /(?:(?<![A-Za-z0-9._~-])(?:\/Users\/[^/\s"'\x60]+\/|\/home\/[^/\s"'\x60]+\/)|[A-Za-z]:\\Users\\[^\\\s"'\x60]+\\)/i.test(text) || (!!home && text.includes(home))],
     ["local configuration", /(?:~\/(?:\.paseo|\.config|\.local|\.ssh|\.aws)\/|\/opt\/homebrew\/|\/usr\/local\/Cellar\/|(?<![A-Za-z0-9._-])\/(?:private\/)?(?:tmp|var\/folders)\/)/i.test(text)],
     ["local hostname", !!hostname && hostname.length > 3 && text.toLowerCase().includes(hostname.toLowerCase())],
     ["local network address", /\b(?:localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})\b/i.test(text)],

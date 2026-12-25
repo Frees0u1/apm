@@ -344,7 +344,7 @@ export async function askStep(engine, snap) {
       // The steps done stay recorded; the rest is tried again next tick.
       engineState(engine).events.append({ kind: "decision.apply-error", id: d.id, error: firstLine(e) }, now);
       // A privacy refusal never passes on a retry: the card goes back to open with the category, so the maintainer writes the note again.
-      if (e.code === "PRIVATE_CONTENT") reopenDecision(engineState(engine), d.id, `privacy check refused the note (${e.kinds.join(", ")}); answer again with a changed note`, now);
+      if (e.code === "PRIVATE_CONTENT") reopenDecision(engineState(engine), d.id, `privacy check refused the note (${(e.kinds ?? []).join(", ")}); answer again with a changed note`, now);
     }
   }
   return jobs;
