@@ -2,8 +2,9 @@
 // Shared `kit.*` messages for each tag are merged into the client catalog of that tag.
 import en, { type Message } from "./en.ts";
 import type { Catalog } from "../index.ts";
-import sharedEn, { type KitMessageKey } from "../../../shared/i18n/catalogs/en.mjs";
+import type { KitMessageKey } from "../../../shared/i18n/catalogs/en.mjs";
 import sharedZhCN from "../../../shared/i18n/catalogs/zh-CN.mjs";
+import { SHARED_CATALOGS } from "../../../shared/i18n/render.mjs";
 
 // Typecheck guard: every key declared in a non-English shared catalog must exist in KitMessageKey.
 export function checkSharedCatalog<
@@ -14,7 +15,7 @@ export function checkSharedCatalog<
   return catalog;
 }
 
-const SHARED_CATALOGS = [sharedEn, checkSharedCatalog(sharedZhCN)] as const;
+checkSharedCatalog(sharedZhCN);
 
 export function mergeSharedCatalogs(
   clientCatalogs: readonly Catalog[],
