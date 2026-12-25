@@ -1,6 +1,6 @@
 // The board's one i18n module: `t(key, values)` and `useT()` read the catalog of the active language.
 // Fallback order for a key: the exact tag (zh-CN), the base language (zh), then English; a key no catalog has gives the key.
-import { useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import { CATALOGS } from "./catalogs/index.ts";
 import en, { type Message, type MessageKey, type Plural } from "./catalogs/en.ts";
 
@@ -62,7 +62,8 @@ export function createI18n(catalogs: readonly Catalog[]) {
   // Renders again when the language changes. The returned function reads the language of that render.
   const useT = () => {
     const tag = useSyncExternalStore(subscribe, getLanguage, getLanguage);
-    return (key: MessageKey, values?: Values) => translate(tag, key, values);
+    // Same function until the language changes, so a view can list it in a dependency array.
+    return useMemo(() => (key: MessageKey, values?: Values) => translate(tag, key, values), [tag]);
   };
 
   return { t, useT, getLanguage, setLanguage, availableLanguages };
