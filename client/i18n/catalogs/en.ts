@@ -1,0 +1,14 @@
+// The English catalog: the source of `MessageKey` and the text every other language falls back to.
+// A value is a string or a plural object ({ one, other, ... }); `{name}` marks a value from `t(key, values)`.
+export type Plural = { zero?: string; one?: string; two?: string; few?: string; many?: string; other: string };
+export type Message = string | Plural;
+
+const messages = {
+  "i18n.sample.title": "Board",
+  "i18n.sample.greeting": "Hello, {name}",
+  "i18n.sample.items": { one: "{count} item", other: "{count} items" },
+} satisfies Record<string, Message>;
+
+export type MessageKey = keyof typeof messages;
+
+export default { meta: { tag: "en", name: "English" }, messages };
