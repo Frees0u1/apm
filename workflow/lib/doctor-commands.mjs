@@ -1,5 +1,5 @@
-// Doctor checks of the repository's own commands: the full test command and the configured `checks`. Nothing is
-// executed: they read the config and the workflow files.
+// Doctor checks of the repository's own commands and review paths: the full test command, the configured `checks` and
+// the `review` globs. They run no configured command: they read the config, the workflow files and `git ls-files`.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
