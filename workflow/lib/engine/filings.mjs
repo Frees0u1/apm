@@ -11,7 +11,7 @@ import { engineState } from "./state/index.mjs";
 const KEEP_CLOSED = 50;
 const invalid = (message, code = "INVALID_ANSWER") => Object.assign(new Error(message), { code });
 
-export const filingId = (run, request) => `${run}:${request}`;
+const filingId = (run, request) => `${run}:${request}`;
 const edit = (state, fn) => state.doc("filings").update((doc) => ({ v: 1, filings: fn(doc?.filings ?? []) })).filings;
 export const readFilings = (state) => state.doc("filings").get({ v: 1, filings: [] }).filings ?? [];
 export const heldFilings = (state) => readFilings(state).filter((f) => f.status === "held");
