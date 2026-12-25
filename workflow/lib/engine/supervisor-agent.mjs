@@ -20,7 +20,9 @@ import { actionFor, decide, normalize, unitsOf } from "../broker.mjs";
 import { apmFlowCommand, prepare } from "../broker-classify.mjs";
 import { matches } from "../rules.mjs";
 import { normalizeDenialShape } from "../denial-shape.mjs";
-import { brokerContext, buildAskRecord, permissionSignalText, unattendedFor } from "./permissions.mjs";
+import { brokerContext, buildAskRecord, holdIntake, holdsFiling, intakeLine, permissionSignalText, readIntake, unattendedFor } from "./permissions.mjs";
+import { answerFiling, readFiling } from "./filings.mjs";
+import { repoSlug } from "../state.mjs";
 import { answerTarget, checkAnswer } from "./answer-target.mjs";
 import { activeSession, editSession, readSession } from "../supervisor-session.mjs";
 import { modeFor, rolePolicy } from "../policy.mjs";
@@ -303,11 +305,21 @@ function autopilotDeny(engine, { supMode, authorized, agentId }, q) {
 // The bound autopilot supervisor files an ordinary inline intake issue with no maintainer card. The broker decides
 // first, so Tier 0, the whole-line checks, grants and the maintainer's configured rules (tier 1) still win. Only the
 // kit's own intake-file wait (tier 2) on a single-unit line that matches `intake-file inline` becomes an approval.
-function autopilotIntake(d, q, provider, ctx) {
+// The same holds for `--file <path>` (`intake-file local`) when the engine reads the draft inside the checkout and the
+// draft holds no `Epic` label and no `items`: the card exists to show such a draft, and an epic keeps it.
+const isEpicDraft = (draft) => "items" in draft || (Array.isArray(draft.labels) ? draft.labels : [draft.labels]).some((l) => typeof l === "string" && /^epic$/i.test(l.trim()));
+function localDraftIsPlain(q, provider, root) {
+  const line = intakeLine(normalize(q, provider).command ?? "");
+  const { draft, error } = readIntake(line, root, root ? repoSlug(root) : null);
+  return !error && !isEpicDraft(draft);
+}
+function autopilotIntake(d, q, provider, ctx, root) {
   if (d.decision !== "pending" || d.rule !== "rule:intake-file" || d.held !== "intake-file" || d.tier !== 2) return d;
   const req = normalize(q, provider);
   const units = req.kind === "command" ? unitsOf(req, ctx) : [];
-  if (units.length !== 1 || !matches("intake-file inline", units[0])) return d;
+  if (units.length !== 1) return d;
+  const inline = matches("intake-file inline", units[0]);
+  if (!inline && !(matches("intake-file local", units[0]) && localDraftIsPlain(q, provider, root))) return d;
   return { decision: "approve", rule: "autopilot-intake", subject: d.subject, response: { behavior: "allow", ...actionFor(q, "allow") } };
 }
 
@@ -333,7 +345,7 @@ function supervisorDecider(engine, { supMode, authorized, agentId, running, prov
       request: q,
       ctx,
     });
-    return authorized ? autopilotIntake(d, q, running, ctx) : d;
+    return authorized ? autopilotIntake(d, q, running, ctx, engine.config?.root ?? null) : d;
   };
 }
 
@@ -359,9 +371,16 @@ export async function brokerSupervisor(engine, found, backend) {
   const running = lock?.agent?.agentId === agentId ? lock.agent.provider ?? null : null;
   const provider = running || engine.config.supervisor?.provider || supervisorChoice(engine.config).provider;
   const authorized = supMode === "autopilot" && isAuthorizedAgent(engine.dir, agentId);
-  const decideSup = supervisorDecider(engine, { supMode, authorized, agentId, running, provider });
+  const decideCard = supervisorDecider(engine, { supMode, authorized, agentId, running, provider });
+  // A filing that needs the card is held by the engine and answered at once: the supervisor session never waits on it
+  // (a pending ask blocks the whole session). The synthetic target has no run: the record is keyed by "supervisor".
+  const target = { run: "supervisor", role: "supervisor", provider: running, model: null, ref: null, cwd: engine.config?.root ?? null };
+  const decideSup = (q) => {
+    const d = decideCard(q);
+    return holdsFiling(d) ? holdIntake(engine, target, q, d, now) : d;
+  };
   const appendEvent = (q, d, again) => {
-    const subject = d.decision === "deny" ? normalizeDenialShape(normalize(q, running), d) : d.subject;
+    const subject = d.decision === "deny" && !d.filing ? normalizeDenialShape(normalize(q, running), d) : d.subject;
     engineState(engine).events.append({ kind: "permission", run: null, role: "supervisor", provider, agentId, request: q.id, decision: d.decision, rule: d.rule, tier: d.tier ?? null, subject, ...(again ? { again: true } : {}) }, now);
   };
   return brokerTarget(engine, {
@@ -408,6 +427,9 @@ export async function brokerSupervisor(engine, found, backend) {
 // "always" writes a grant for the supervisor role.
 export async function answerSupervisorPermission(engine, requestId, answer, opts) {
   checkAnswer(answer);
+  // A held filing is answered by the engine alone: no backend, and the supervisor session may be gone.
+  const filing = readFiling(engineState(engine), "supervisor", requestId);
+  if (filing) return answerFiling(engine, filing, answer, { by: opts.by, note: opts.note ?? null, draft: opts.draft ?? null });
   const perms = readSession(engine.dir)?.permissions;
   if (perms?.seen?.[requestId] !== "pending") throw Object.assign(new Error(`the supervisor has no pending request ${requestId}`), { code: "NOT_PENDING" });
   // The supervisor's answerTarget() adapter: the record is supervisor-session.json (`seen` holds the decisions), "always"
