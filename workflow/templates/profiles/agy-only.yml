@@ -1,5 +1,6 @@
 # Recommended profile "agy-only": every role on Antigravity (agy:gemini and agy:claude-gpt), with the quota guard on.
-# No other provider receives work. Ready to use as copied: every role names its model pools below.
+# No other provider receives work. Ready to use as copied. The two pools have separate quotas, so the profile names
+# the pool, never the bare agy. The built-in adapter names the models of each pool.
 dispatch:
   provider: agy:gemini
   providers: [agy:gemini, agy:claude-gpt]
@@ -8,11 +9,22 @@ dispatch:
     implementer: [agy:gemini, agy:claude-gpt]
     verifier: [agy:gemini, agy:claude-gpt]
     reviewer: [agy:claude-gpt, agy:gemini]
-  capacity: { implementer: 2 }
+  # Capacity 5 for each role raised host load and merge conflicts in our runs. 2/2/2/2/1 is enough; the host guard
+  # (engine.host) and the admission rule of #1930 also limit load. The kit defaults are 5/2/3/4/1.
+  capacity: { implementer: 2, planner: 2, verifier: 2, reviewer: 2, setup: 1 }
+  backlog:
+    quotaPercent: 70   # the backlog pick starts only while at least one implementer pool is below 70% on all its windows; this is the kit default
 quota:
   enabled: true
   pausePercent: 90
-  startWorkPercent: 75
+  # The kit default is null (no early stop). Shown on purpose: the quota probe, the quota hand-off and the engine-wide
+  # pause handle a quota wall (#1208, #1826, #1849, #1851), so an early stop only wastes quota. 100 equals the default.
+  startWorkPercent: 100
+  weeklyAskPercent: 98   # the kit default: ask the maintainer when the weekly window passes 98%
+# The balancer spreads work over the two pools: the pool with the most headroom, minus loadWeight for each running
+# agent, wins. loadWeight 50 and unknownHeadroom 50 are the values of our runs (the kit default loadWeight is 10).
+balancer: { enabled: true, loadWeight: 50, unknownHeadroom: 50 }
+# Up to two reviewers. The balancer and the pool of the implementer decide where each one runs.
 review:
   providers: [agy:claude-gpt, agy:gemini]
   maxReviewers: 2
