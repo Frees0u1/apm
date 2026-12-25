@@ -30,6 +30,7 @@ import { parseTarget, resolveProvider, roleProviders } from "../providers.mjs";
 import { runtimeGates } from "./admit.mjs";
 import { loadOf, pickProvider } from "./balancer.mjs";
 import { describeDecision, openDecisions } from "./decisions.mjs";
+import { languageRule } from "./language-rule.mjs";
 import { emitNotify } from "../notify.mjs";
 import { clearAuthorizedAgent, isAuthorizedAgent, readMode, supervisorModeOf } from "../supervisor-mode.mjs";
 import { buildSupervisorPanel, evaluateSupervisor, formatEventLines, idleAckSupervisor } from "./supervisor.mjs";
@@ -204,11 +205,12 @@ export function pauseNotice(pause, liveRuns = 0) {
 }
 
 // The brief: engine off/draining notice (if any), rules in force, then each decision on its own paragraph.
-export function supervisorBrief({ repo, rules = [], decisions = [], pause = null, liveRuns = 0, facts = null, fresh = [], events = [], mode = "autopilot", language = "en", authorized = true }) {
+export function supervisorBrief({ repo, rules = [], decisions = [], pause = null, liveRuns = 0, facts = null, fresh = [], events = [], mode = "autopilot", language = "en", submitLanguage = "en", authorized = true }) {
   const notice = pauseNotice(pause, liveRuns);
   const isNew = new Set(fresh);
   return [
     `APM decisions for ${repo}.`,
+    languageRule({ submit: { language: submitLanguage }, report: { language } }),
     ...(notice ? [notice] : []),
     rules.length ? `Rules in force:\n${rules.map(ruleLine).join("\n")}` : "No standing rules.",
     ...decisions.map(describeDecision),
@@ -220,17 +222,17 @@ export function supervisorBrief({ repo, rules = [], decisions = [], pause = null
     mode === "copilot"
       ? `The maintainer set the supervisor to copilot (the mode switch): it only advises. Never answer a decision, the engine refuses it, and take no other action on the maintainer's behalf. Write your advice on each decision card with \`apm-flow decide recommend <id> <option> --why <text>\`, in ${language} (report.language), so the maintainer reads it on the card, and tell the maintainer where else they are stuck and what to do.`
       : !authorized
-        ? `The supervisor is in autopilot (the mode switch), but this session has no autopilot rights. Never run \`apm-flow supervisor approve\`, \`allow\` or \`answer\`: the broker refuses them. You may recommend on a decision card with \`apm-flow decide recommend <id> <option> --why <text>\` (in ${language}) and notify the maintainer. Tell the maintainer to give rights: click Create new supervisor or Autopilot on the APM board, or run \`apm-flow supervisor mode autopilot --authorize\`.`
-        : "The supervisor is in autopilot (the mode switch): the maintainer is away. Answer a stalled decision (retry or hold) with its apm-flow decide line in the repository's checkout; the engine applies it. Follow the unattended section of the apm-supervisor skill for permissions, qualified PR approvals and quota: stop at quota (the engine pauses itself), and tell the maintainer only what is important. A maintainer-only decision (a model change, or a worker's question, kind ask) you cannot answer: recommend an option with `apm-flow decide recommend <id> <option> --why <text>` (in " + language + ") and notify the maintainer.",
+        ? `The supervisor is in autopilot (the mode switch), but this session has no autopilot rights. Never run \`apm-flow supervisor approve\`, \`allow\` or \`answer\`: the broker refuses them. You may recommend on a decision card with \`apm-flow decide recommend <id> <option> --why <text>\` (in ${language}, report.language) and notify the maintainer. Tell the maintainer to give rights: click Create new supervisor or Autopilot on the APM board, or run \`apm-flow supervisor mode autopilot --authorize\`.`
+        : "The supervisor is in autopilot (the mode switch): the maintainer is away. Answer a stalled decision (retry or hold) with its apm-flow decide line in the repository's checkout; the engine applies it. Follow the unattended section of the apm-supervisor skill for permissions, qualified PR approvals and quota: stop at quota (the engine pauses itself), and tell the maintainer only what is important. A maintainer-only decision (a model change, or a worker's question, kind ask) you cannot answer: recommend an option with `apm-flow decide recommend <id> <option> --why <text>` (in " + language + ", report.language) and notify the maintainer.",
   ].join("\n\n");
 }
 
 // The first prompt of a new supervisor agent: its role, then the brief.
-export function supervisorPrompt({ repo, root, rules, decisions, pause = null, liveRuns = 0, facts = null, fresh = [], events = [], mode = "autopilot", language = "en" }) {
+export function supervisorPrompt({ repo, root, rules, decisions, pause = null, liveRuns = 0, facts = null, fresh = [], events = [], mode = "autopilot", language = "en", submitLanguage = "en" }) {
   return [
     `You are the APM supervisor for ${repo}, working in ${root}. Use the apm-supervisor skill.`,
     "The APM engine runs the delivery loop: it starts every worker, collects and publishes their reports, routes them and fills capacity. You start no worker and post no report. You answer the engine's decision requests with `apm-flow decide` (or recommend one with `apm-flow decide recommend`), talk with the maintainer, and record their standing instructions with `apm-flow rules add`. Run each command as its own shell call.",
-    supervisorBrief({ repo, rules, decisions, pause, liveRuns, facts, fresh, events, mode, language }),
+    supervisorBrief({ repo, rules, decisions, pause, liveRuns, facts, fresh, events, mode, language, submitLanguage }),
   ].join("\n\n");
 }
 
