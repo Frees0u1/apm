@@ -33,7 +33,7 @@ test("language rule: the rule names GitHub text and filings for submit.language 
   const [github, card] = LANGUAGE_RULE.split("Write each decision-card field in ");
   assert.match(github, /GitHub text and repository text in `submit.language`/);
   assert.match(github, /defect filings/);
-  for (const field of ["needs", "options[].label", "options[].does", "options[].pros", "options[].cons", "recommendWhy", "apm-flow decide recommend"]) assert.ok(card.includes(field), field);
+  for (const field of ["needs", "options[].label", "options[].does", "options[].pros", "options[].cons", "recommendWhy", "--why"]) assert.ok(card.includes(field), field);
   assert.match(card, /^`report.language`/);
   assert.match(card, /supervisor reports/);
 });
