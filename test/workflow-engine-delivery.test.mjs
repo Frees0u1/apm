@@ -1420,3 +1420,17 @@ test("collect: a non-quota deliverMessage error keeps askIntent, logs collect.er
   assert.ok(res.errors.some((e) => e.step === "collect" && e.error === `run ${r1.run}: socket hang up`));
   assert.ok(readEvents(s.dir).some((e) => e.kind === "collect.error" && e.run === r1.run && e.error === "socket hang up"));
 });
+
+test("collect: an ended run whose agent already runs a new turn goes back to running with no re-ask (#1984)", async (t) => {
+  const s = await setup(t);
+  const r = await verifierRun(s);
+  s.mem.finish(r.run, "The wake-up of a background task started a turn.");
+  // The agent is listed idle, so reconcile ends the run; it runs again when collect asks for its status.
+  const status = s.mem.status;
+  s.mem.status = async (handle) => ({ ...(await status(handle)), status: "running", activeTurn: { id: "t2" } });
+  await tick(s.engine);
+  const got = runs.readRun(s.dir, r.run);
+  assert.equal(got.state, "running");
+  assert.equal(got.delivery?.asks ?? 0, 0);
+  assert.deepEqual(s.mem.sent, []);
+});
