@@ -174,6 +174,33 @@ export function registerRepo(root, { file, env = process.env, now = new Date() }
   });
 }
 
+// Missing means the system says so (ENOENT, ENOTDIR). A path it cannot read (EACCES, a stalled mount) may still exist.
+const isMissing = (p) => {
+  try {
+    fs.statSync(p);
+    return false;
+  } catch (e) {
+    return e.code === "ENOENT" || e.code === "ENOTDIR";
+  }
+};
+
+// Removes the registry entries whose checkout path does not exist on disk (a deleted temporary folder, a removed clone).
+// An entry that exists but is not a git checkout, has no APM config or was moved stays: the maintainer may mount it again.
+// Read and write happen under the registry lock; `dryRun` writes nothing. Returns the removed entries and the count kept.
+export function pruneRegistry({ file, env = process.env, dryRun = false } = {}) {
+  const target = file || registryPath(env);
+  const run = () => {
+    const reg = readRegistry({ file: target, env });
+    const removed = reg.repos.filter((r) => isMissing(r.path));
+    const kept = reg.repos.filter((r) => !removed.includes(r));
+    if (removed.length && !dryRun) writeRegistry({ version: 1, repos: kept }, { file: target, env });
+    return { removed, kept: kept.length, dryRun };
+  };
+  // A missing registry has nothing to prune and needs no lock folder.
+  if (!fs.existsSync(target)) return { removed: [], kept: 0, dryRun };
+  return withRegistryLock(target, run);
+}
+
 // Best-effort refresh on use: never breaks a CLI command when the config dir is read-only or unavailable.
 export function tryRegisterRepo(root, options = {}) {
   try {
@@ -296,6 +323,12 @@ export function discoverRepos({ scanDirs = [], file, env = process.env, maxDepth
 
   const repos = [...seen.values()].sort((a, b) => a.slug.toLowerCase().localeCompare(b.slug.toLowerCase()));
   return { repos, skipped };
+}
+
+export function formatPrune({ removed, kept, dryRun }) {
+  const lines = removed.map((r) => `${dryRun ? "would remove" : "removed"}  ${r.slug}  ${r.path}`);
+  lines.push(`${removed.length} ${dryRun ? "to remove" : "removed"}, ${kept} kept`);
+  return lines.join("\n");
 }
 
 export function formatRepos({ repos, skipped }) {

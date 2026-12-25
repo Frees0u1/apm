@@ -160,7 +160,7 @@ The review binds `commit_id` to the head and starts with `automated review:`. Th
 
 ## 6. The supervisor agent
 
-The supervisor asks the maintainer nothing before it files a gap issue or comments on an existing one, in every mode. In `copilot`, the filing waits on the maintainer's card. A supervisor report gives each `PR #N` or `issue #N` a short summary of the item, in `report.language`.
+The supervisor asks the maintainer nothing before it files a gap issue or comments on an existing one, in every mode. In `copilot`, the filing waits on the maintainer's card. A supervisor report gives each `PR #N` or `issue #N` a short summary of the item, in `report.language`. The brief of the supervisor carries the output-language rule with both resolved values. Recommendations and reports use `report.language`. GitHub text that the supervisor writes, such as a gap issue, uses `submit.language` ([Output language](report.md#output-language)).
 
 The engine briefs one supervisor Paseo agent for each repository. In `autopilot`, the engine briefs only the bound `authorizedAgentId`. It uses no claim, no recorded agent and no label fallback. An archived or missing bound agent is continued by one successor with a forked conversation (`supervisor.handoff` with `reason: "original gone"`), and the rights move to it (section 5). In `copilot`, it picks the agent in this order:
 
