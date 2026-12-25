@@ -11,7 +11,7 @@ import {
   sidebarSummary, configExplain, configGet, decideRpc, discussDecision, engineStatus, engineTickNow, forYouFeed, grantRevoke, inbox, nonBlockingSet, notifyLog, overrideAdd, supervisorStart, supervisorBindClaim, supervisorMode, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
   profileUse, providerPause, runCancel, lineAt, lineBrief, lineChanged, runGet, runHandoff, mergedPage, runRetry, runsFeed, runsPage, attentionPage, runtimeExtend, runtimeFeed, runtimeRelease, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume, webhookNewSecret, webhookStatus, preferencesGet, preferencesSet,
 } from "./shared/contracts";
-import { isLanguageTag, readPreferences, writePreferences } from "./server/preferences.mjs";
+import { readPreferences, writePreferences } from "./server/preferences.mjs";
 import * as board from "./server/board";
 import { readLegacy, readSettings, useStore } from "./server/config";
 import { cachedLogin, checkRepo, gh, listAccounts, whoami as ghWhoami } from "./server/gh";
@@ -396,7 +396,6 @@ export default function contribute(server: PluginServerContext) {
   server.handle(webhookNewSecret, () => ({ secret: newWebhookSecret() }));
   server.handle(preferencesGet, () => ({ language: readPreferences(process.env).language }));
   server.handle(preferencesSet, ({ language }) => {
-    if (!isLanguageTag(language)) throw new Error(`Not a language tag: ${language}`);
     writePreferences(process.env, { language });
     return { ok: true as const };
   });
