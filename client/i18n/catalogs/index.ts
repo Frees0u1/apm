@@ -1,4 +1,30 @@
 // The list of catalogs. Data only: a new language is its catalog file plus one entry here.
-import en from "./en.ts";
+// Shared `kit.*` messages for each tag are merged into the client catalog of that tag.
+import en, { type Message } from "./en.ts";
+import type { Catalog } from "../index.ts";
+import sharedEn, { type KitMessageKey } from "../../../shared/i18n/catalogs/en.mjs";
+import sharedZhCN from "../../../shared/i18n/catalogs/zh-CN.mjs";
 
-export const CATALOGS = [en];
+// Typecheck guard: every key declared in a non-English shared catalog must exist in KitMessageKey.
+export function checkSharedCatalog<
+  T extends { readonly meta: { readonly tag: string; readonly name: string }; readonly messages: Record<string, Message> },
+>(
+  catalog: T & (Exclude<keyof T["messages"], KitMessageKey> extends never ? unknown : { readonly __extraKey: Exclude<keyof T["messages"], KitMessageKey> }),
+): T {
+  return catalog;
+}
+
+const SHARED_CATALOGS = [sharedEn, checkSharedCatalog(sharedZhCN)] as const;
+
+export function mergeSharedCatalogs(
+  clientCatalogs: readonly Catalog[],
+  sharedCatalogs: readonly { readonly meta: { readonly tag: string; readonly name: string }; readonly messages: Partial<Record<KitMessageKey, Message>> }[],
+): Catalog[] {
+  const byTag = new Map(sharedCatalogs.map((c) => [c.meta.tag.toLowerCase(), c.messages]));
+  return clientCatalogs.map((c) => {
+    const shared = byTag.get(c.meta.tag.toLowerCase());
+    return shared ? { meta: c.meta, messages: { ...c.messages, ...shared } } : c;
+  });
+}
+
+export const CATALOGS: readonly Catalog[] = mergeSharedCatalogs([en], SHARED_CATALOGS);
