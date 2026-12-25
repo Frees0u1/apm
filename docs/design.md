@@ -437,7 +437,7 @@ An In flight row (`InFlightRowView`) is one line, at least 44 high, with a hairl
 | --- | --- |
 | Position | On a **Next** row only: the queue position in a small outlined box, 12/600 muted, tabular. |
 | Title | `#231` in muted tabular text, then the title, 14/600, one line. |
-| Facts | 12 muted, tabular, joined by ` · `, one line. The current merge step (`2/3 syncing`), else the retry time of a backing-off PR (`retry in 4 m`). The reason of a held or backing-off PR. The attempt count (`attempt 2 of 5`). `paused: <reason>` when the queue is paused. A row without facts shows none. |
+| Facts | 12 muted, tabular, joined by ` · `, one line. The current merge step (`2/3 syncing`), else the retry time of a backing-off PR (`retry in 4 m`). The reason of a PR with a hold or a wait, then `clears when <what ends it>`. A moving stage (**Merging**, **Syncing**, **Next**) shows its step, not a reason. The attempt count (`attempt 2 of 5`). `paused: <reason>` when the queue is paused. A row without facts shows none. |
 | Stage chip | Right-aligned, outlined in the stage tone, a 12 icon and the stage word at 12/600. Success: **Merging**, **Syncing**, **Next**, **Approved**. Warning: **Backing off**, **Held**, **Conflict**, **Changes requested**. Danger: **CI failed**, **Verify failed**, **Blocked**. Muted: **Verifying**, **CI running**, **Queued**, **Reviewing**, **Coding**, **Designing**. |
 
 Pressing a row opens the live agent of the PR. Without a live agent, it opens the review sheet (2.3.2). When the PR list does not have the PR, it opens the PR on GitHub. The accessible label names the action, the PR, the stage word, the position and the facts. On a phone the facts can be cut short. The accessible label keeps the full text. Rows are not draggable.
