@@ -759,6 +759,31 @@ for (const provider of ["claude", "agy"]) {
   });
 }
 
+test("supervisor: a rule of the maintainer that asks for `intake-file local` or `intake-file inline` holds the filing instead of leaving an ask", async (t) => {
+  const { dir, engine } = setup(t);
+  fs.mkdirSync(path.join(dir, ".apm", "tmp"), { recursive: true });
+  fs.writeFileSync(path.join(dir, ".apm", "tmp", "d.json"), JSON.stringify({ title: "T", body: "B", type: "Bug", state: "Triage" }));
+  setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
+  bindAuthorizedAgent(dir, "bound", { now: T0 });
+  const file = "apm-flow request file --file .apm/tmp/d.json";
+  const inline = "apm-flow request file --title T --body B --type Bug --state Triage";
+  let n = 0;
+  const run = async (command) => {
+    const out = [];
+    const request = { id: `qr${n++}`, name: "Bash", kind: "tool", input: { command } };
+    await brokerSupervisor(engine, { handle: { agentId: "bound" }, view: { labels: { "apm.role": "supervisor" }, requests: [request] } }, { respondToPermission: async (h, id, response) => out.push(response) });
+    return { response: out[0], rule: engine.state.events.read({ kind: "permission" }).find((e) => e.request === request.id)?.rule, ask: readSession(dir)?.permissions?.asks?.[request.id] };
+  };
+  engine.config.permissions = { rules: { supervisor: [{ match: "intake-file local", decision: "ask" }] } };
+  const local = await run(file);
+  assert.deepEqual([local.rule, local.response?.message, local.ask], ["filing-held", HELD_TEXT, undefined]);
+  assert.equal((await run(inline)).rule, "autopilot-intake", "the inline form stays automatic");
+  engine.config.permissions = { rules: { supervisor: [{ match: "intake-file inline", decision: "ask" }] } };
+  const asked = await run(inline);
+  assert.deepEqual([asked.rule, asked.response?.message, asked.ask], ["filing-held", HELD_TEXT, undefined]);
+  assert.equal((await run(file)).rule, "autopilot-intake", "the --file form stays automatic");
+});
+
 test("supervisor: a pending intake ask from an older broker is held and cleared on the next pass; a decline needs no backend (#1939 AC-2, AC-3)", async (t) => {
   const { dir, engine } = setup(t);
   fs.mkdirSync(path.join(dir, ".apm", "tmp"), { recursive: true });
