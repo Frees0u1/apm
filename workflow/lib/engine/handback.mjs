@@ -2,6 +2,7 @@
 // turn: a verifier fail, a red CI, a conflict or maintainer feedback. The engine starts no agent for it by itself. It
 // opens one maintainer-only ask card per issue: "start a new agent" or "I do it myself" (Manual again). asks.mjs carries
 // the answer out; queue.mjs dispatchTurns holds the events while the card is open (spec: workflow/spec/engine.md).
+import { assertPublicText } from "../../../server/github-privacy.mjs";
 import { firstLine as errorLine } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { hasManualLabel, marker } from "../protocol.mjs";
@@ -176,6 +177,10 @@ export async function applyHandbackAnswer(engine, gh, d, o, now) {
   const ownAgent = o.id === MINE ? String(d.answer.note ?? "").trim().split(/\s+/)[0] : d.context.suggestions?.find((s) => s.option === o.id)?.agentId ?? null;
   const external = o.id === MINE || o.id.startsWith("agent-");
   let checked = null;
+  const note = d.answer.note ? `\n\n> ${String(d.answer.note).trim().replace(/\n/g, "\n> ")}` : "";
+  const text = `${marker("decision")}\nMaintainer decision ${d.id} (by ${by}): ${o.label} — ${o.effect}.${note}\n`;
+  // The privacy check runs before the bind: a refusal (PRIVATE_CONTENT) then leaves nothing bound, and the reopened card stays.
+  if (!done.has("comment")) assertPublicText(text);
   if (external && !done.has("bind")) {
     checked = await checkExternal(engine, ownAgent, issue);
     if (checked.reason) {
@@ -191,8 +196,6 @@ export async function applyHandbackAnswer(engine, gh, d, o, now) {
     markStep(st, d.id, "bind", now);
   }
   if (!done.has("comment")) {
-    const note = d.answer.note ? `\n\n> ${String(d.answer.note).trim().replace(/\n/g, "\n> ")}` : "";
-    const text = `${marker("decision")}\nMaintainer decision ${d.id} (by ${by}): ${o.label} — ${o.effect}.${note}\n`;
     if (!gh.issueItems(issue).some((c) => (c.body || "").includes(`Maintainer decision ${d.id} `) && /^\s*<!--\s*apm:decision\s*-->/.test(c.body || ""))) gh.comment(issue, text);
     markStep(st, d.id, "comment", now);
   }
