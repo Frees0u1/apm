@@ -569,19 +569,23 @@ test("Tasks card primary button: state-to-button table, custom states, Blocked w
   // Ready -> Start now (enabled when admitted, disabled with reason when refused).
   assert.deepEqual(issuePrimaryAction(issue("Ready"), K, engine()), { kind: "start", label: "Start now", disabledReason: null });
   const paused: RuntimeEntry = { id: "p1", kind: "pause", at: "2026-12-06T11:00:00Z", by: "alice", reason: "release freeze" };
-  assert.match(startWorkRefusal("acme/widgets", 191, engine({ status: baseStatus({ pauses: [paused] }) })) ?? "", /paused: release freeze/);
+  assert.match(startWorkRefusal("acme/widgets", 191, engine({ status: baseStatus({ pauses: [paused] }) }))?.text ?? "", /paused: release freeze/);
+  assert.deepEqual(startWorkRefusal("acme/widgets", 191, engine({ status: baseStatus({ pauses: [paused] }) }))?.reasons.map((r) => [r.kind, r.msg.key]), [["paused", "kit.cards.refusal.paused"]]);
   const held: RuntimeEntry = { id: "h1", kind: "hold", at: "2026-12-06T11:00:00Z", by: "alice", issue: 191, reason: "waiting on spec" };
-  assert.match(startWorkRefusal("acme/widgets", 191, engine({ runtime: [held] })) ?? "", /held: #191 \(waiting on spec\)/);
+  assert.match(startWorkRefusal("acme/widgets", 191, engine({ runtime: [held] }))?.text ?? "", /held: #191 \(waiting on spec\)/);
+  assert.equal(startWorkRefusal("acme/widgets", 191, engine({ runtime: [held] }))?.reasons[0].kind, "held");
   assert.equal(startWorkRefusal("acme/widgets", 192, engine({ runtime: [held] })), null);
   assert.equal(startWorkRefusal("acme/widgets", 191, engine({ runtime: [{ ...held, expired: true }] })), null);
   const deferred: RuntimeEntry = { id: "d1", kind: "defer", at: "2026-12-06T11:00:00Z", by: "alice", issue: 191, reason: "next sprint" };
-  assert.match(startWorkRefusal("acme/widgets", 191, engine({ runtime: [deferred] })) ?? "", /deferred: #191 \(next sprint\)/);
+  assert.match(startWorkRefusal("acme/widgets", 191, engine({ runtime: [deferred] }))?.text ?? "", /deferred: #191 \(next sprint\)/);
+  assert.equal(startWorkRefusal("acme/widgets", 191, engine({ runtime: [deferred] }))?.reasons[0].kind, "held");
   const liveRun: RunRow = {
     run: "r9", role: "implementer", phase: "implement", ref: { issue: 191, pr: null }, state: "running", attempt: 1,
     provider: "claude", model: "sonnet", startedBy: { kind: "engine" }, times: { admitted: "2026-12-06T11:00:00Z" },
     note: null, agentId: "a1", result: null, delivery: null, routed: null,
   };
-  assert.match(startWorkRefusal("acme/widgets", 191, engine({ runs: [liveRun] })) ?? "", /already running: #191 implementer \(run r9\)/);
+  assert.match(startWorkRefusal("acme/widgets", 191, engine({ runs: [liveRun] }))?.text ?? "", /already running: #191 implementer \(run r9\)/);
+  assert.equal(startWorkRefusal("acme/widgets", 191, engine({ runs: [liveRun] }))?.reasons[0].kind, "cant-start");
   assert.equal(startWorkRefusal("acme/widgets", 191, engine({ runs: [{ ...liveRun, state: "recorded" }] })), null);
   // When the engine snapshot already has a live implementer run, Ready shows Open agent directly.
   for (const state of ["queued", "starting", "running", "waiting"]) {
@@ -591,7 +595,8 @@ test("Tasks card primary button: state-to-button table, custom states, Blocked w
   assert.deepEqual(issuePrimaryAction(issue("Ready"), K, engine({ runs: [{ ...liveRun, state: "recorded" }] })), { kind: "start", label: "Start now", disabledReason: null });
   assert.deepEqual(issuePrimaryAction(issue("Ready"), K, engine({ runs: [{ ...liveRun, role: "verifier" }] })), { kind: "start", label: "Start now", disabledReason: null });
   const fullStatus = baseStatus({ panel: { ...baseStatus().panel!, capacity: [{ role: "implementer", active: 2, max: 2 }] } });
-  assert.match(startWorkRefusal("acme/widgets", 191, engine({ status: fullStatus })) ?? "", /capacity: 2 of 2 implementer slots busy/);
+  assert.match(startWorkRefusal("acme/widgets", 191, engine({ status: fullStatus }))?.text ?? "", /capacity: 2 of 2 implementer slots busy/);
+  assert.equal(startWorkRefusal("acme/widgets", 191, engine({ status: fullStatus }))?.reasons[0].kind, "capacity");
   const quotaStatus = baseStatus({
     panel: {
       ...baseStatus().panel!,
@@ -602,9 +607,12 @@ test("Tasks card primary button: state-to-button table, custom states, Blocked w
       }],
     },
   });
-  assert.match(startWorkRefusal("acme/widgets", 191, engine({ status: quotaStatus })) ?? "", /no implementer provider available.*claude 5h 95%/);
+  assert.match(startWorkRefusal("acme/widgets", 191, engine({ status: quotaStatus }))?.text ?? "", /no implementer provider available.*claude 5h 95%/);
+  assert.equal(startWorkRefusal("acme/widgets", 191, engine({ status: quotaStatus }))?.reasons[0].kind, "quota");
   const noCheckoutStatus = baseStatus({ host: null, panel: null });
-  assert.match(startWorkRefusal("acme/widgets", 191, engine({ status: noCheckoutStatus })) ?? "", /No checkout of acme\/widgets/);
+  const noCheckout = startWorkRefusal("acme/widgets", 191, engine({ status: noCheckoutStatus }));
+  assert.match(noCheckout?.text ?? "", /No checkout of acme\/widgets/);
+  assert.deepEqual(noCheckout?.reasons.map((r) => [r.kind, r.msg.key]), [["cant-start", "kit.cards.noCheckout"]]);
 
   // Working, PendingDesign, PendingReview.
   assert.deepEqual(issuePrimaryAction(issue("Working"), K, engine()), { kind: "open-agent", label: "Open agent" });

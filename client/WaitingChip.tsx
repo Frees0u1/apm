@@ -4,7 +4,7 @@
 import { useContext, useState } from "react";
 import { Animated, Text, View } from "react-native";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { issueWaiting, pausedLine, progressPercent, queuedJobsFor, type Issue, type Waiting } from "../shared/contracts";
+import { issueWaiting, pausedLine, progressPercent, queuedJobsFor, type Issue, type StartRefusal, type Waiting } from "../shared/contracts";
 import { age } from "./format";
 import { useT } from "./i18n";
 import { Chip, useUi } from "./kit";
@@ -19,8 +19,8 @@ export function WaitingChip({ waiting }: { waiting: Waiting | null }) {
   // Keep the last wait mounted while it fades out.
   const [shown, setShown] = useState(waiting);
   if (waiting && (waiting.label !== shown?.label || waiting.detail !== shown.detail)) setShown(waiting);
-  // Keyed by the label, so a new reason mounts a new chip that plays the entry.
-  return shown ? <Shown key={shown.label} waiting={shown} visible={Boolean(waiting)} /> : null;
+  // Keyed by the kind and label, so a new reason mounts a new chip that plays the entry.
+  return shown ? <Shown key={`${shown.kind}:${shown.label}`} waiting={shown} visible={Boolean(waiting)} /> : null;
 }
 
 function Shown({ waiting, visible }: { waiting: Waiting; visible: boolean }) {
@@ -38,11 +38,12 @@ function Shown({ waiting, visible }: { waiting: Waiting; visible: boolean }) {
 
 // An issue card's wait: its pause or close, queued engine jobs and the Start now refusal (shared/waiting.ts). None while blocked, unless it is paused or closing.
 export function useIssueWaiting(
-  issue: Pick<Issue, "repo" | "number">, paused: Parameters<typeof pausedLine>[0] & { at: string } | null, refusal: string | null, blocked: boolean,
+  issue: Pick<Issue, "repo" | "number">, paused: Parameters<typeof pausedLine>[0] & { at: string } | null, refusal: StartRefusal | null, blocked: boolean,
 ): Waiting | null {
+  const t = useT();
   const jobs = queuedJobsFor(useContext(RepoEnginesContext).get(issue.repo.toLowerCase())?.queued, { issue: issue.number });
   if (blocked && !paused) return null;
-  return issueWaiting({ paused: paused ? { closing: paused.closing, text: pausedLine(paused, age(paused.at)) } : null, jobs, refusal });
+  return issueWaiting({ paused: paused ? { closing: paused.closing, text: pausedLine(paused, age(paused.at), t.message) } : null, jobs, refusal }, t.message);
 }
 
 // An epic's card block: the "Epic" chip with how many items are closed, their percent and a progress bar, then one row

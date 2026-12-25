@@ -4,6 +4,8 @@
 import type { Issue, Pr } from "./contracts.ts";
 import { sameName } from "./helpers.mjs";
 import { quotaText, type EngineStatus, type Inbox, type QueuedJob, type RunRow, type RuntimeEntry } from "./panel.ts";
+import { english, type EngineMessage, type Tr } from "./i18n/tr.ts";
+import type { KitMessageKey } from "./i18n/catalogs/en.mjs";
 
 // The kit's seven workflow states (kept in sync with DEFAULT_STATES in contracts.ts).
 const KIT_STATES = ["Backlog", "Triage", "Ready", "Working", "PendingDesign", "PendingReview", "Blocked"] as const;
@@ -14,12 +16,23 @@ export const ISSUE_CARD_ACTIONS_ORDER = ["agents", "move", "primary"] as const;
 
 export type PrimaryAction =
   | { kind: "ready"; label: "Ready"; to: "Ready" }
-  | { kind: "start"; label: "Start now"; disabledReason: string | null }
+  | { kind: "start"; label: "Start now"; disabledReason: StartRefusal | null }
   | { kind: "open-agent"; label: "Open agent" }
   | { kind: "resume"; label: "Resume" }
   | { kind: "review-design"; label: "Review design" }
   | { kind: "review"; label: "Review" }
   | { kind: "answer"; label: "Answer"; target: "blocked" | "apm" };
+
+// The catalog key of each button's label. The action keeps its English `label`; a view shows `t.message({ key }, label)`.
+export const PRIMARY_ACTION_KEYS: Record<PrimaryAction["kind"], KitMessageKey> = {
+  ready: "kit.cards.action.ready",
+  start: "kit.cards.action.start",
+  "open-agent": "kit.cards.action.openAgent",
+  resume: "kit.cards.action.resume",
+  "review-design": "kit.cards.action.reviewDesign",
+  review: "kit.cards.action.review",
+  answer: "kit.cards.action.answer",
+};
 
 // The loading state of one board subscription (client/feed-gate.ts): "data" once it delivered, "failed" when it has
 // no data and errored, closed or stalled (no first event in STALL_MS), else "loading". `retry` opens a new subscription.
@@ -63,37 +76,54 @@ export function startWorkRefusal(
   repo: string,
   issueNumber: number,
   data: Pick<RepoEngineSnapshot, "status" | "runs" | "runtime"> | null | undefined,
-): string | null {
+): StartRefusal | null {
   const s = data?.status;
   if (!s) return null;
-  if (!s.host?.checkout && !s.panel?.health) return s.error ?? `No checkout of ${repo} on this host.`;
-  const reasons: string[] = [];
+  const reasons: RefusalReason[] = [];
+  // The English text is the catalog text of the message: the catalog holds the one copy of each sentence.
+  const add = (kind: RefusalKind, msg: EngineMessage) => reasons.push({ kind, text: english(msg, msg.key), msg });
+  const done = () => (reasons.length ? { text: reasons.map((r) => r.text).join("; "), reasons } : null);
+
+  if (!s.host?.checkout && !s.panel?.health) {
+    // An engine error is the engine's own English text: it passes through as a var.
+    add("cant-start", s.error ? { key: "kit.cards.engineError", vars: { error: s.error } } : { key: "kit.cards.noCheckout", vars: { repo } });
+    return done();
+  }
 
   const allPause = s.pauses.find((e) => !e.provider && !e.expired);
-  if (allPause) reasons.push(`paused: ${allPause.reason || "dispatch paused"}`);
+  if (allPause) add("paused", allPause.reason ? { key: "kit.cards.refusal.paused", vars: { reason: allPause.reason } } : { key: "kit.cards.refusal.pausedNone" });
 
   const dup = (data.runs ?? []).find((r) => r.role === "implementer" && r.ref?.issue === issueNumber && (LIVE_RUN_STATES as readonly string[]).includes(r.state));
-  if (dup) reasons.push(`already running: #${issueNumber} implementer (run ${dup.run})`);
+  if (dup) add("cant-start", { key: "kit.cards.refusal.running", vars: { issue: issueNumber, run: dup.run } });
 
   const cap = s.panel?.capacity.find((c) => c.role === "implementer");
-  if (cap && cap.active >= cap.max) reasons.push(`capacity: ${cap.active} of ${cap.max} implementer slots busy`);
+  if (cap && cap.active >= cap.max) add("capacity", { key: "kit.cards.refusal.capacity", vars: { active: cap.active, max: cap.max } });
 
   for (const e of (data.runtime ?? []).filter((x) => !x.expired)) {
     if (e.kind === "hold" && (e.issue === issueNumber || e.pr === issueNumber)) {
-      reasons.push(`held: #${issueNumber} (${e.reason || "no reason"})`);
+      add("held", e.reason ? { key: "kit.cards.refusal.held", vars: { issue: issueNumber, reason: e.reason } } : { key: "kit.cards.refusal.heldNone", vars: { issue: issueNumber } });
     } else if (e.kind === "defer" && e.issue === issueNumber) {
-      reasons.push(`deferred: #${issueNumber}${e.reason ? ` (${e.reason})` : ""}`);
+      add("held", e.reason ? { key: "kit.cards.refusal.deferredWhy", vars: { issue: issueNumber, reason: e.reason } } : { key: "kit.cards.refusal.deferred", vars: { issue: issueNumber } });
     }
   }
 
   const allowed = s.panel?.providers.filter((p) => p.allowed) ?? [];
   if (allowed.length > 0 && allowed.every((p) => p.pause || p.status?.available === false)) {
     const details = allowed.map((p) => (p.pause ? `${p.name} paused (${p.pause.reason || "paused"})` : quotaText(p)));
-    reasons.push(`no implementer provider available (${details.join("; ")})`);
+    add("quota", { key: "kit.cards.refusal.noProvider", vars: { details: details.join("; ") } });
   }
 
-  return reasons.length ? reasons.join("; ") : null;
+  return done();
 }
+
+// The chip kind of a refusal reason, so no one reads the display text to know why Start now is refused.
+export type RefusalKind = "paused" | "held" | "capacity" | "quota" | "cant-start";
+export type RefusalReason = { kind: RefusalKind; text: string; msg: EngineMessage };
+// `text` is the English reasons joined with "; ".
+export type StartRefusal = { text: string; reasons: RefusalReason[] };
+
+// The reasons of a refusal in the language of `tr`, joined with "; ".
+export const refusalText = (r: StartRefusal, tr: Tr = english) => r.reasons.map((x) => tr(x.msg, x.text)).join("; ");
 
 // Active (live) implementer run for an issue, if any.
 export function activeImplementerRun(runs: readonly RunRow[] | null | undefined, issueNumber: number): RunRow | null {
@@ -129,6 +159,14 @@ export function workControls(
 
 export type SheetAction = { kind: "pause" | "resume" | "close" | "manual" | "hand-back"; label: string };
 
+export const SHEET_ACTION_KEYS: Record<SheetAction["kind"], KitMessageKey> = {
+  pause: "kit.cards.sheet.pause",
+  resume: "kit.cards.sheet.resume",
+  close: "kit.cards.sheet.close",
+  manual: "kit.cards.sheet.manual",
+  "hand-back": "kit.cards.sheet.handBack",
+};
+
 // The action rows of a task card's Move sheet, in order: Pause or Resume, Close work, then Take over manually or Hand back to APM.
 // Each shows only when `workControls` (or `manual`) says it applies.
 export function issueSheetActions(controls: WorkControls, manual: boolean): SheetAction[] {
@@ -150,9 +188,13 @@ export function runWorkControls(runtime: readonly RuntimeEntry[] | null | undefi
 }
 
 // "Paused by <who> <age> ago: <reason>" for a paused card (plus resume condition when waiting on dependencies); "Closing" for one whose close is still being carried out.
-export const pausedLine = (e: Pick<RuntimeEntry, "by" | "reason" | "closing" | "waitFor">, age: string) => {
-  const wait = !e.closing && e.waitFor?.length ? ` · resumes when ${e.waitFor.map((n) => `#${n}`).join(", ")} ${e.waitFor.length === 1 ? "completes" : "complete"}` : "";
-  return `${e.closing ? "Closing, asked by" : "Paused by"} ${e.by} ${age} ago${e.reason ? `: ${e.reason}` : ""}${wait}`;
+export const pausedLine = (e: Pick<RuntimeEntry, "by" | "reason" | "closing" | "waitFor">, age: string, tr: Tr = english) => {
+  const say = (msg: EngineMessage) => tr(msg, english(msg, msg.key));
+  const vars = { by: e.by, age, reason: e.reason ?? "" };
+  const keys = e.closing ? ["kit.cards.closing", "kit.cards.closingWhy"] as const : ["kit.cards.paused", "kit.cards.pausedWhy"] as const;
+  const head = say({ key: keys[e.reason ? 1 : 0], vars });
+  if (e.closing || !e.waitFor?.length) return head;
+  return `${head} · ${say({ key: "kit.cards.resumesWhen", vars: { count: e.waitFor.length, list: e.waitFor.map((n) => `#${n}`).join(", ") } })}`;
 };
 
 // The primary button for an issue card, or null when the repository or the card's state is outside the kit's workflow.
