@@ -10,25 +10,28 @@ import * as review from "./review.mjs";
 
 const CONFIG = ".github/apm.example.yml";
 
+// The `verification` entries and the `checks` of one config file's text.
 const entriesOf = (raw) => {
-  const entries = YAML.parse(raw)?.verification;
-  return Array.isArray(entries) ? entries : [];
+  const doc = YAML.parse(raw);
+  const entries = doc?.verification;
+  const checks = doc?.checks;
+  return { verification: Array.isArray(entries) ? entries : [], checks: checks && typeof checks === "object" && !Array.isArray(checks) ? checks : {} };
 };
 
-// { body, files, verification }: `verification` is read only when `withEntries` is set.
+// { body, files, verification, checks }: `verification` and `checks` are read only when `withEntries` is set.
 export function readPrInputs({ root, gh, sub, bodyFile, base, usage, withEntries = false }) {
   if (bodyFile) {
     const ref = base || review.defaultBase(root);
-    const verification = withEntries ? entriesOf(execFileSync("git", ["show", `${ref}:${CONFIG}`], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] })) : [];
-    return { body: fs.readFileSync(path.resolve(bodyFile), "utf8"), files: review.changedFiles(root, ref), verification };
+    const entries = withEntries ? entriesOf(execFileSync("git", ["show", `${ref}:${CONFIG}`], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] })) : { verification: [], checks: {} };
+    return { body: fs.readFileSync(path.resolve(bodyFile), "utf8"), files: review.changedFiles(root, ref), ...entries };
   }
   if (!/^\d+$/.test(sub || "")) throw new Error(usage);
   const pr = gh.json("pr", "view", sub, "--json", "body,baseRefName");
   const files = gh.list(`repos/{owner}/{repo}/pulls/${sub}/files?per_page=100`).map((f) => f.filename);
-  let verification = [];
+  let entries = { verification: [], checks: {} };
   if (withEntries) {
     const file = gh.json("api", `repos/{owner}/{repo}/contents/${CONFIG}?ref=${encodeURIComponent(pr.baseRefName)}`);
-    verification = entriesOf(Buffer.from(file?.content || "", "base64").toString("utf8"));
+    entries = entriesOf(Buffer.from(file?.content || "", "base64").toString("utf8"));
   }
-  return { body: pr.body || "", files, verification };
+  return { body: pr.body || "", files, ...entries };
 }

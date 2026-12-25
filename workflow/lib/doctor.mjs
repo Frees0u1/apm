@@ -35,6 +35,7 @@ import { confineStale, sharedFolders } from "./engine/confine.mjs";
 import { readSession } from "./supervisor-session.mjs";
 import { hotUpdateNote, preflight, providerCapabilitiesCheck } from "./preflight.mjs";
 import { ignore } from "../../shared/ignore.mjs";
+import { checkEntries } from "../../shared/config-schema.mjs";
 import { firstLine, shortSha } from "../../shared/helpers.mjs";
 import { labelNames } from "../../shared/queue-order.mjs";
 import { repoSlug, stateDir } from "./state.mjs";
@@ -743,7 +744,7 @@ export function rulesGapsCheck(config, { grants = [], cwd = config.root, state =
 // not applicable, else { stale, reason }.
 export function depsState(config, { root, exists, mtime }) {
   if (!exists(path.join(root, "package.json"))) return null;
-  const commands = [config?.commands?.test, config?.commands?.setup, ...Object.values(config?.checks && typeof config.checks === "object" && !Array.isArray(config.checks) ? config.checks : {})];
+  const commands = [config?.commands?.test, config?.commands?.setup, ...checkEntries(config?.checks).map((c) => c.command)];
   if (!commands.some((c) => typeof c === "string" && /\bnpm\b/.test(c))) return null;
   const nm = path.join(root, "node_modules");
   if (!exists(nm)) return { stale: true, reason: "node_modules is missing" };

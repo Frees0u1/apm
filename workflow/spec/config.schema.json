@@ -152,14 +152,39 @@
     "checks": {
       "type": "object",
       "additionalProperties": {
-        "type": "string",
-        "minLength": 1
+        "anyOf": [
+          {
+            "type": "string",
+            "minLength": 1
+          },
+          {
+            "type": "object",
+            "properties": {
+              "command": {
+                "type": "string",
+                "minLength": 1
+              },
+              "paths": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "minItems": 1
+              }
+            },
+            "required": [
+              "command",
+              "paths"
+            ]
+          }
+        ]
       },
       "propertyNames": {
         "pattern": "^[a-z][a-z0-9-]*$"
       },
       "x-apm-scope": "repo",
-      "description": "the repository's own checks, name to one plain command (for example typecheck: go vet ./...); the implementer runs them and its policy pre-allows them",
+      "description": "the repository's own checks, name to one plain command (for example typecheck: go vet ./...), or to {command, paths} for a check that applies only when the diff touches one of the paths globs; the implementer runs them and its policy pre-allows them",
       "default": {}
     },
     "verification": {

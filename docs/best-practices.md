@@ -74,7 +74,7 @@ An implementer hands a PR to the maintainer. The verifier then checks the handov
 
 **Practices.**
 
-1. **Configure `checks`.** Set the keys `typecheck`, `lint` and the like in `.github/apm.example.yml`. The implementer runs each one before each push and lists the result in the PR body. Run `apm-flow init --propose` to get a proposal for your stack ([setup.md](setup.md#manual-setup-and-stack-checks)).
+1. **Configure `checks`.** Set the keys `typecheck`, `lint` and the like in `.github/apm.example.yml`. The implementer runs each one before each push and lists the result in the PR body. Run `apm-flow init --propose` to get a proposal for your stack ([setup.md](setup.md#manual-setup-and-stack-checks)). In a repository with more than one stack, give each folder its own checks with `paths`, for example `web-test: {command: npm --prefix demos/web test, paths: ["demos/web/**"]}`. The implementer runs such a check only when the change touches the folder, and `apm-flow artifacts <pr>` lists the check when the PR body does not name it.
 2. **Set `commands.test`.** The implementer runs the full suite before each handover. CI runs it too. The kit has no default for this command. When it is empty, the implementer skips the full suite with a warning, and `apm-flow doctor` warns until you set it.
 3. **Set `commands.setup`** (for example `npm ci`). A fresh worktree then installs its dependencies before the first test.
 4. **Configure `verification` entries** for paths that need an artifact. Each entry names the paths, the artifact and the command that makes it. `apm-flow artifacts <pr>` lists the artifacts that a PR lacks.

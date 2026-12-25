@@ -123,8 +123,8 @@ export async function prCheck(cli) {
   const root = repoRoot(), design = flag("--design");
   let problems;
   try {
-    const { body, files, verification } = readPrInputs({ root, gh: makeGh(root), sub, bodyFile: option("--body-file", ""), base: option("--base", ""), usage: `${cmd} <pr> | ${cmd} --body-file <f> [--base <ref>]${cmd === "artifacts" ? " [--design]" : ""}`, withEntries: cmd === "artifacts" });
-    problems = cmd === "artifacts" ? artifacts.missingArtifacts(verification, files, body, { design }) : corrections.checkCorrections(corrections.parseCorrections(body), files, repoCheckNames(root));
+    const { body, files, verification, checks } = readPrInputs({ root, gh: makeGh(root), sub, bodyFile: option("--body-file", ""), base: option("--base", ""), usage: `${cmd} <pr> | ${cmd} --body-file <f> [--base <ref>]${cmd === "artifacts" ? " [--design]" : ""}`, withEntries: cmd === "artifacts" });
+    problems = cmd === "artifacts" ? artifacts.missingArtifacts(verification, files, body, { design, checks }) : corrections.checkCorrections(corrections.parseCorrections(body), files, repoCheckNames(root));
   } catch (e) {
     fail(e.message);
   }

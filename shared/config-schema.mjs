@@ -104,7 +104,7 @@ export const SCHEMA = obj({
   intake: obj({ state: str({ default: "Triage" }), language: str({ default: "" }), guidance: str({ default: "" }) }, { scope: "repo" }),
   nativeStatus: bool({ scope: "repo", default: false }),
   commands: obj({ test: str({ default: "", doc: "the full test command (for example npm test or go test ./...). The kit has no default: the repository sets it. When it is empty, the implementer skips the full-test step before a handover with a warning, and apm-flow doctor warns" }), setup: str({ default: "" }), deploy: str({ default: "" }) }, { scope: "repo" }),
-  checks: map(str({ min: 1 }), { scope: "repo", default: {}, keyPattern: "^[a-z][a-z0-9-]*$", doc: "the repository's own checks, name to one plain command (for example typecheck: go vet ./...); the implementer runs them and its policy pre-allows them" }),
+  checks: map(union([str({ min: 1 }), obj({ command: str({ min: 1 }), paths: list(str({ min: 1 }), { min: 1 }) }, { required: ["command", "paths"] })]), { scope: "repo", default: {}, keyPattern: "^[a-z][a-z0-9-]*$", doc: "the repository's own checks, name to one plain command (for example typecheck: go vet ./...), or to {command, paths} for a check that applies only when the diff touches one of the paths globs; the implementer runs them and its policy pre-allows them" }),
   verification: list(obj({ name: str({ min: 1, pattern: "^[a-z0-9][a-z0-9-]*$" }), paths: list(str({ min: 1 }), { min: 1 }), artifact: str({ min: 1 }), command: str({ min: 1 }) }, { required: ["name", "paths", "artifact", "command"] }), { scope: "repo", default: [], doc: "what a change under some paths must show: a unique name (the PR body's `Verification: <name>` section), the artifact the PR body carries and the one plain command that makes it (for example paths client/** and artifact Before/After screenshots from npm run screenshots); the verifier reads it, the implementer runs the command, and the broker treats it as a test" }),
   designSkills: obj({ primary: str({ default: "" }), secondary: list(str(), { default: [], max: 2 }) }, { scope: "any" }),
   docSkills: map(str(), { scope: "any", default: {}, keyPattern: "^[a-z]{2,3}(-[A-Za-z0-9]+)*$", doc: "language tag (en, zh-CN) to the writing skill for text in that language; an empty value turns that language off" }),
@@ -243,6 +243,18 @@ export const SCHEMA = obj({
 });
 
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+
+// The configured checks as [{ name, command, paths }]: `paths` is null for a check that applies to every change, and
+// the globs for a path-scoped one ({command, paths}). Entries without a command are dropped; validation reports them.
+export function checkEntries(checks) {
+  if (!isObj(checks)) return [];
+  return Object.entries(checks).flatMap(([name, v]) => {
+    const command = isObj(v) ? v.command : v;
+    if (typeof command !== "string" || !command.trim()) return [];
+    const paths = isObj(v) && Array.isArray(v.paths) ? v.paths.filter((g) => typeof g === "string" && g.trim()) : null;
+    return [{ name, command: command.trim(), paths }];
+  });
+}
 // A key is dotted parts. A part with a dot in it is quoted: a["b.c"].d or a."b.c".d. Keys with no quote split as before.
 export function splitKey(key) {
   if (Array.isArray(key)) return key;
@@ -456,9 +468,12 @@ export function coherence(config) {
   // A check becomes a pre-allowed command prefix: it must be one plain command (the pattern of agysettings.mjs commandValueWarnings).
   if (config?.checks !== undefined && !isObj(config.checks)) errors.push("checks: must be a mapping of name to command");
   else if (isObj(config?.checks))
-    for (const [name, cmd] of Object.entries(config.checks))
-      if (typeof cmd !== "string" || !cmd.trim()) errors.push(`checks.${name}: must be a non-empty command`);
-      else if (/[&;|`<>()\n]|\$\(/.test(cmd)) errors.push(`checks.${name}: "${cmd}" must be one plain command (no &, ;, |, backticks, redirects, parentheses or $( )`);
+    for (const [name, raw] of Object.entries(config.checks)) {
+      const cmd = isObj(raw) ? raw.command : raw;
+      const at = isObj(raw) ? `checks.${name}.command` : `checks.${name}`;
+      if (typeof cmd !== "string" || !cmd.trim()) errors.push(`${at}: must be a non-empty command`);
+      else if (/[&;|`<>()\n]|\$\(/.test(cmd)) errors.push(`${at}: "${cmd}" must be one plain command (no &, ;, |, backticks, redirects, parentheses or $( )`);
+    }
   // A verification command is classified as a test by the broker: one plain command, like a check.
   if (Array.isArray(config?.verification)) {
     const seen = new Set();
