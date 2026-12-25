@@ -61,6 +61,7 @@ Paseo reports each provider account's usage windows. On every tick, the engine c
 When the quota guard is enabled (`apm-flow quota set --enabled true`):
 
 - A provider over `quota.pausePercent` is paused until its window resets, and admission falls back to the next provider for that role.
+- Before starting a new turn on a guarded pool with fresh usage, admission adds an in-flight estimate for active runs on that pool (`Math.max(running * 5, speed.perMinute * 10)`) to the session window and paces starts to at most one per provider usage refresh (capped at 15 minutes, or 5 minutes without a per-provider timestamp). A turn held by the estimate or pacing waits without pausing the provider, and mixed profiles can fall back to another available provider.
 - New work can use an available fallback provider.
 - The supervisor waits for its existing provider.
 - An active run that receives an explicit Antigravity quota rejection waits for its pool and resumes in the original agent (see [session recovery](workflow.md#session-recovery)).
@@ -80,7 +81,7 @@ The engine always picks `Ready` issues first. Ready and Backlog use one order: p
 
 - Promotion posts an `apm:promoted` comment and logs a `backlog.promote` event in `events/<day>.jsonl` (shown in `apm-flow status` and in `apm-flow engine panel` output).
 - Candidates are ranked by priority, then lowest issue number.
-- Each tick promotes at most `dispatch.backlog.maxPerRun` issues (or the free capacity if unset), and only while an unpaused implementer provider's usage is below `dispatch.backlog.quotaPercent` (and `quota.startWorkPercent` when set).
+- Each tick promotes at most `dispatch.backlog.maxPerRun` issues (or the free capacity if unset), and only while an unpaused implementer provider stays below `dispatch.backlog.quotaPercent` (and `quota.pausePercent` / `quota.startWorkPercent` when lower) on both weekly windows and estimated session windows. Each issue promoted earlier in the same tick counts as `+1` planned turn.
 - The next tick starts promoted issues through the normal admission gates.
 - Only issues opened or moved to `Backlog` by a maintainer or the trusted bot are eligible. Paused, held, drained, deferred, blocked-by-dependency, or open-PR issues are skipped.
 - An issue with no type or with a type outside `issueTypes` stays out. `apm-flow pool` and `apm-flow status` list each such issue with its number, priority, reason, and remedy. The list appears even when no candidate qualifies and even when budget or capacity stops Backlog work. `apm-flow promote` reports the same reason for that issue.

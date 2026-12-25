@@ -96,6 +96,33 @@ test("backlog: Paseo usage below quotaPercent opens Backlog; unknown usage or th
   assert.equal(backlogBudget(frugal, usage(65), now).ok, false);
   assert.equal(backlogBudget(frugal, usage(50), now).ok, true);
   assert.equal(backlogBudget(quotaOn, usage(20), now, { pausedProviders: { claude: "cooldown" } }).ok, false);
+
+  // Weekly window at 77%-91% stops Backlog promotion while session window is low.
+  const withWeekly = (session, weekly) => ({
+    v: 1,
+    at: new Date(now).toISOString(),
+    providers: {
+      claude: {
+        status: "available",
+        fetchedAt: new Date(now - 60_000).toISOString(),
+        windows: [
+          { id: "five_hour", label: "5h", usedPct: session, resetsAt: "2026-12-06T15:00:00Z" },
+          { id: "seven_day", label: "7d", usedPct: weekly, resetsAt: "2026-12-12T15:00:00Z" },
+        ],
+        error: null,
+      },
+    },
+  });
+  assert.equal(backlogBudget(quotaOn, withWeekly(20, 77), now).ok, false);
+  assert.match(backlogBudget(quotaOn, withWeekly(20, 91), now).note, /7d 91% >= 70%/);
+  assert.equal(backlogBudget(quotaOn, withWeekly(20, 69), now).ok, true);
+
+  // Session window at 66% allows Backlog with 0 running turns, refuses with 1 running turn (+5% = 71% >= 70%).
+  assert.equal(backlogBudget(quotaOn, withWeekly(66, 30), now, { runs: [] }).ok, true);
+  const running = [{ run: "r1", state: "running", role: "implementer", provider: "claude" }];
+  const withRunning = backlogBudget(quotaOn, withWeekly(66, 30), now, { runs: running });
+  assert.equal(withRunning.ok, false);
+  assert.match(withRunning.note, /5h 66% \+ est 5% \(1 running\) = 71% >= 70%/);
 });
 
 test("backlog: config defaults and validation", () => {

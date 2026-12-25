@@ -1,6 +1,10 @@
 // Quota speed: how fast a provider's session window fills now, in percent of the window per minute (docs/design.md 9.2a).
 // Pure steps over the panel's provider blocks; the board's speed gauge draws from them.
 import type { ProviderBlock } from "./panel.ts";
+import { baseSample, currentSpeed, FALLBACK_MS, SPEED_SPAN_MS, STALE_MS, type CurrentSpeed, type UsageSample } from "./burn-rate-core.mjs";
+
+export { currentSpeed, FALLBACK_MS, SPEED_SPAN_MS, STALE_MS };
+export type { CurrentSpeed, UsageSample };
 
 const MINUTE = 60_000;
 const HOUR = 3600_000;
@@ -16,32 +20,6 @@ export function windowLengthMs(w: { id?: string | null; name: string }): number 
 export const isFableWindow = (w: { id?: string | null; name: string }): boolean => /fable/i.test(`${w.id ?? ""} ${w.name}`);
 // The pool's session window (5 h length, not Fable): the only window a speed comes from.
 export const isSessionWindow = (w: { id?: string | null; name: string }): boolean => !isFableWindow(w) && windowLengthMs(w) === 5 * HOUR;
-
-// The current speed (docs/design.md 9.2a): how fast a window fills now, from the engine's recent readings.
-export const SPEED_SPAN_MS = 15 * MINUTE; // the base reading: the oldest one in this span before the newest
-export const FALLBACK_MS = 35 * MINUTE; // with none there (Antigravity reports every 15 minutes), the latest one up to this far before
-export const STALE_MS = 20 * MINUTE; // a newest reading older than this gives no speed
-
-export type UsageSample = { at: number; usedPercent: number };
-// perMinute: percent of the window used per minute.
-export type CurrentSpeed = { perMinute: number };
-
-function baseSample(before: UsageSample[], at: number): UsageSample | undefined {
-  return before.find((s) => s.at >= at - SPEED_SPAN_MS) ?? before.filter((s) => s.at >= at - FALLBACK_MS).pop();
-}
-
-export function currentSpeed(w: { history?: UsageSample[] }, now: number): CurrentSpeed | null {
-  // Only the readings after the last drop (a reset) count.
-  let samples = [...(w.history ?? [])].sort((a, b) => a.at - b.at);
-  for (let i = samples.length - 1; i > 0; i--) {
-    if (samples[i].usedPercent < samples[i - 1].usedPercent) { samples = samples.slice(i); break; }
-  }
-  const newest = samples[samples.length - 1];
-  if (!newest || now - newest.at > STALE_MS) return null;
-  const base = baseSample(samples.slice(0, -1), newest.at);
-  if (!base) return null;
-  return { perMinute: Math.max(0, (newest.usedPercent - base.usedPercent) / ((newest.at - base.at) / MINUTE)) };
-}
 
 export type SpeedPoint = { at: number; perMinute: number };
 export type SpeedSegment = SpeedPoint[];

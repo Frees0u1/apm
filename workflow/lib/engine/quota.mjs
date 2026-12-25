@@ -13,12 +13,13 @@
 // has no usage source for (CodeBuddy, OpenCode), or a failed fetch (status error, or no measured window) counts as unknown:
 // available, and never clears a quota pause. Muse is the exception to "Paseo reports it": the Paseo backend fills its
 // windows from `muse usage --json` (adapter usageProbe, cached 5 minutes), and unknown when that CLI fails.
+import { currentSpeed } from "../../../shared/burn-rate-core.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { PROVIDERS, normalizeTargets, parseTarget, resolveProvider, roleProviders } from "../providers.mjs";
 import { DISPATCH_ROLES } from "../protocol.mjs";
 import { requeueStoppedRuns } from "./control.mjs";
 import { paseoProviderId } from "./models.mjs";
-import { listRuns } from "./runs.mjs";
+import { holdsSlot, isActive, listRuns } from "./runs.mjs";
 import { allDecisions, requestDecision } from "./decisions.mjs";
 import { isHostLoadPause } from "./host-load.mjs";
 import { engineState, stateOf } from "./state/index.mjs";
@@ -26,6 +27,11 @@ import { engineState, stateOf } from "./state/index.mjs";
 
 export const USAGE_MAX_AGE_MS = 60 * 60_000;
 export const QUOTA_REASON = "quota:";
+// In-flight turn estimate and burst pacing constants (workflow/spec/engine.md, Quota).
+export const TURN_ESTIMATE_PCT = 5;
+export const ESTIMATE_HORIZON_MIN = 10;
+export const QUOTA_PACE_MAX_MS = 15 * 60_000;
+export const QUOTA_PACE_FALLBACK_MS = 5 * 60_000;
 
 export function quotaSettingsFor(config, target) {
   const { provider: base } = parseTarget(target);
@@ -121,31 +127,131 @@ export function usageFor(config, usage, target, now = Date.now()) {
   return { windows, fetchedAt: u.fetchedAt || usage.at, error: u.error, plan: u.plan ?? null };
 }
 
-// A weekly window below 100% is advisory. A fully exhausted weekly window is a hard quota wall.
+// A weekly window below 100% is advisory for general admission. A fully exhausted weekly window is a hard quota wall.
 export const isLongWindow = (w) => /week|\b7d\b|seven.?day/i.test(`${w.id} ${w.label}`);
 
-// { over, used, pct, resetsAt, detail } for a target against a threshold (percent used), over its session windows;
-// detail still names every window.
-export function quotaCheck(config, usage, target, pct, now = Date.now()) {
+function formatRate(perMinute) {
+  if (perMinute <= 0) return "0";
+  if (perMinute < 0.01) return "<0.01";
+  if (perMinute >= 10) return `${Math.round(perMinute)}`;
+  return perMinute >= 1 ? perMinute.toFixed(1) : perMinute.toFixed(2);
+}
+
+function quotaGroupOf(config, target) {
+  if (!target) return null;
+  try {
+    return resolveProvider(config, target).quotaGroup ?? null;
+  } catch (e) {
+    ignore("an unknown provider has no quota group", e);
+    return null;
+  }
+}
+
+// Whether two targets share the same quota pool: same base provider and same resolved quotaGroup (isolates pools such
+// as agy:gemini vs agy:claude-gpt).
+export function sameQuotaPool(config, a, b) {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (parseTarget(a).provider !== parseTarget(b).provider) return false;
+  return quotaGroupOf(config, a) === quotaGroupOf(config, b);
+}
+
+// Estimated additional session-window usage (%) from active runs holding a slot on the same quota pool.
+// Returns 0 with no active runs, else Math.max(running * TURN_ESTIMATE_PCT, speed.perMinute * ESTIMATE_HORIZON_MIN).
+export function runningTurnEstimate(config, usage, target, runs, { usageHistory = null, now = Date.now(), excludeRun = null } = {}) {
+  const running = (runs || []).filter((r) =>
+    holdsSlot(r) &&
+    (!excludeRun || r.run !== excludeRun) &&
+    sameQuotaPool(config, r.provider, target),
+  ).length;
+  if (running === 0) return { pct: 0, running: 0, perMinute: null, bySpeed: false };
+  const baseline = running * TURN_ESTIMATE_PCT;
+  const u = usageFor(config, usage, target, now);
+  const histWindows = usageHistory?.providers?.[paseoProviderId(parseTarget(target).provider)]?.windows || {};
+  let perMinute = null;
+  for (const w of (u?.windows || []).filter((win) => !isLongWindow(win))) {
+    const speed = currentSpeed({ history: histWindows[w.id] }, now);
+    if (speed && (perMinute == null || speed.perMinute > perMinute)) perMinute = speed.perMinute;
+  }
+  const speedPct = perMinute != null ? perMinute * ESTIMATE_HORIZON_MIN : 0;
+  const bySpeed = speedPct > baseline;
+  return { pct: bySpeed ? speedPct : baseline, running, perMinute, bySpeed };
+}
+
+function latestPoolStartAt(config, target, runs, excludeRun) {
+  let latest = null;
+  for (const r of runs || []) {
+    if (excludeRun && r.run === excludeRun) continue;
+    if (!sameQuotaPool(config, r.provider, target)) continue;
+    if (!isActive(r) && !r.times?.started) continue;
+    const startAt = Date.parse(r.times?.started ?? r.times?.starting ?? r.times?.admitted ?? "");
+    if (Number.isFinite(startAt) && (latest == null || startAt > latest)) latest = startAt;
+  }
+  return latest;
+}
+
+// Per-pool burst pacing: on a guarded provider with fresh usage, allow at most one new start per provider fetchedAt
+// observation, capped at QUOTA_PACE_MAX_MS (15m) when fetchedAt does not advance or QUOTA_PACE_FALLBACK_MS (5m) when
+// per-provider fetchedAt is absent. Counts active runs and runs that actually started, ignoring unstarted failed/cancelled.
+export function quotaStartPace(config, usage, target, runs, { now = Date.now(), excludeRun = null } = {}) {
+  if (!usageFor(config, usage, target, now)) return { held: false, lastStartAt: null, detail: null };
+  const lastStartAt = latestPoolStartAt(config, target, runs, excludeRun);
+  if (lastStartAt == null) return { held: false, lastStartAt: null, detail: null };
+  const fetchedIso = providerFetchedAt(usage, target);
+  const fetchedAt = fetchedIso ? Date.parse(fetchedIso) : NaN;
+  if (Number.isFinite(fetchedAt)) {
+    if (fetchedAt > lastStartAt || now - lastStartAt >= QUOTA_PACE_MAX_MS) return { held: false, lastStartAt, detail: null };
+    return { held: true, lastStartAt, detail: `pacing: a turn started on ${target} at ${iso(lastStartAt)}, waiting for usage refresh (fetched ${iso(fetchedAt)})` };
+  }
+  if (now - lastStartAt >= QUOTA_PACE_FALLBACK_MS) return { held: false, lastStartAt, detail: null };
+  return { held: true, lastStartAt, detail: `pacing: a turn started on ${target} at ${iso(lastStartAt)}, waiting for usage refresh` };
+}
+
+// { over, used, pct, resetsAt, detail } for a target against a threshold (percent used), over its session windows
+// (and weekly windows against weeklyPct, default 100); detail still names every window. When estimate is supplied and
+// only usedPct + estimate crosses pct on a session window, returns over: true, estimated: true, resetsAt: null.
+// The fifth argument accepts either a numeric timestamp `now` or `{ now, weeklyPct, estimate }`.
+export function quotaCheck(config, usage, target, pct, nowOrOpts = Date.now()) {
+  const opts = typeof nowOrOpts === "object" && nowOrOpts !== null ? nowOrOpts : { now: nowOrOpts };
+  const { now = Date.now(), weeklyPct = 100, estimate = null } = opts;
   const u = usageFor(config, usage, target, now);
   if (!u) return { over: false, used: null, pct, resetsAt: null, detail: "usage unknown" };
-  const over = u.windows.filter((w) => isLongWindow(w) ? w.usedPct >= 100 : w.usedPct >= pct);
+  const limitOf = (w) => (isLongWindow(w) ? weeklyPct : pct);
+  const over = u.windows.filter((w) => w.usedPct >= limitOf(w));
   const shown = u.windows.map((w) => `${w.label} ${Math.round(w.usedPct)}%`).join(", ") || "no windows";
-  if (!over.length) return { over: false, used: Math.max(0, ...u.windows.filter((w) => !isLongWindow(w)).map((w) => w.usedPct)), pct, resetsAt: null, detail: shown };
-  const resets = over.map((w) => Date.parse(w.resetsAt)).filter(Number.isFinite);
-  const resetsAt = resets.length === over.length ? Math.max(...resets) : null;
-  return { over: true, used: Math.max(...over.map((w) => w.usedPct)), pct, resetsAt, detail: `${over.map((w) => `${w.label} ${Math.round(w.usedPct)}% >= ${isLongWindow(w) ? 100 : pct}%`).join(", ")}${resetsAt ? `, resets ${iso(resetsAt)}` : ""}` };
+  if (over.length) {
+    const resets = over.map((w) => Date.parse(w.resetsAt)).filter(Number.isFinite);
+    const resetsAt = resets.length === over.length ? Math.max(...resets) : null;
+    return { over: true, used: Math.max(...over.map((w) => w.usedPct)), pct, resetsAt, detail: `${over.map((w) => `${w.label} ${Math.round(w.usedPct)}% >= ${limitOf(w)}%`).join(", ")}${resetsAt ? `, resets ${iso(resetsAt)}` : ""}` };
+  }
+  if (estimate?.pct > 0) {
+    const estOver = u.windows.filter((w) => !isLongWindow(w) && w.usedPct + estimate.pct >= pct);
+    if (estOver.length) {
+      const estPct = Math.round(estimate.pct);
+      const rateNote = estimate.bySpeed && estimate.perMinute != null ? `, ${formatRate(estimate.perMinute)}%/min` : "";
+      const detail = estOver.map((w) => `${w.label} ${Math.round(w.usedPct)}% + est ${estPct}% (${estimate.running} running${rateNote}) = ${Math.round(w.usedPct + estimate.pct)}% >= ${pct}%`).join(", ");
+      return { over: true, estimated: true, used: Math.max(...estOver.map((w) => w.usedPct)), pct, resetsAt: null, detail };
+    }
+  }
+  return { over: false, used: Math.max(0, ...u.windows.filter((w) => !isLongWindow(w)).map((w) => w.usedPct)), pct, resetsAt: null, detail: shown };
 }
 
 // The providerStatus admit() calls: unavailable when the guard is on and a window is over the threshold (for a new
-// implementation, the lower of it and quota.startWorkPercent).
-export function usageProviderStatus(config, usage, now = Date.now()) {
-  return (target, { startWork = false } = {}) => {
+// implementation, the lower of it and quota.startWorkPercent). Under admission: true, also applies the running-turn
+// estimate and per-pool burst pacing (skipped for resumeRun).
+export function usageProviderStatus(config, usage, now = Date.now(), { runs = null, usageHistory = null } = {}) {
+  return (target, { startWork = false, admission = false, resumeRun = null } = {}) => {
     const s = quotaSettingsFor(config, target);
     if (!s.enabled) return { available: true, detail: "guard off" };
     const pct = startWork && config.quota?.startWorkPercent != null ? Math.min(s.pausePercent, config.quota.startWorkPercent) : s.pausePercent;
-    const c = quotaCheck(config, usage, target, pct, now);
-    return { available: !c.over, detail: c.detail };
+    const estimate = admission && runs ? runningTurnEstimate(config, usage, target, runs, { usageHistory, now, excludeRun: resumeRun }) : null;
+    const c = quotaCheck(config, usage, target, pct, { now, estimate });
+    if (c.over) return { available: false, detail: c.detail };
+    if (admission && !resumeRun && runs) {
+      const pace = quotaStartPace(config, usage, target, runs, { now, excludeRun: resumeRun });
+      if (pace.held) return { available: false, detail: pace.detail };
+    }
+    return { available: true, detail: c.detail };
   };
 }
 
@@ -437,9 +543,10 @@ export function formatQuota(config, usage, pauses = {}, now = Date.now(), status
 }
 
 // Whether Backlog work may start now ({ ok, note }, what `apm-flow pool` and the engine's Backlog step take): some
-// implementer provider is unpaused and under dispatch.backlog.quotaPercent (and quota.startWorkPercent when set), so
-// work already in flight keeps headroom. Unknown usage or the guard off: cap only.
-export function backlogBudget(config, usage, now = Date.now(), { pausedProviders = {} } = {}) {
+// implementer provider is unpaused and under dispatch.backlog.quotaPercent (and quota.startWorkPercent when set) on
+// both session windows (including running-turn estimate) and weekly windows, so work already in flight keeps headroom.
+// Unknown usage or the guard off: cap only.
+export function backlogBudget(config, usage, now = Date.now(), { pausedProviders = {}, runs = null, usageHistory = null } = {}) {
   const b = config.dispatch.backlog;
   if (!b.enabled) return { ok: false, note: "dispatch.backlog.enabled is false" };
   const checks = roleProviders(config, "implementer").map((t) => {
@@ -448,7 +555,8 @@ export function backlogBudget(config, usage, now = Date.now(), { pausedProviders
     const s = quotaSettingsFor(config, t);
     if (!s.enabled) return { t, ok: true, paused: false, limit: b.quotaPercent, detail: "guard off" };
     const limit = config.quota?.startWorkPercent != null ? Math.min(b.quotaPercent, s.pausePercent, config.quota.startWorkPercent) : Math.min(b.quotaPercent, s.pausePercent);
-    const c = quotaCheck(config, usage, t, limit, now);
+    const estimate = runs ? runningTurnEstimate(config, usage, t, runs, { usageHistory, now }) : null;
+    const c = quotaCheck(config, usage, t, limit, { now, weeklyPct: limit, estimate });
     return { t, ok: !c.over, paused: false, limit, detail: c.detail };
   });
   const hit = checks.find((c) => c.ok);

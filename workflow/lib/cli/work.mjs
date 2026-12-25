@@ -133,10 +133,11 @@ export async function status(cli) {
 
 export async function pool(cli) {
   const { kit, print } = cli;
-  const [{ ctx, configStore, stateDir, primaryRoot }, { pool: listPool }, { runtimeGates }, { backlogBudget, readUsage }] = await Promise.all([kit(), lib("ops"), lib("engine/admit"), lib("engine/quota")]);
+  const [{ ctx, configStore, stateDir, primaryRoot }, { pool: listPool }, { runtimeGates }, { backlogBudget, readUsage, readUsageHistory }, { listRuns }] = await Promise.all([kit(), lib("ops"), lib("engine/admit"), lib("engine/quota"), lib("engine/runs")]);
   const { config, gh } = ctx();
+  const dir = stateDir(primaryRoot(config.root));
   const gates = runtimeGates(configStore(config.root));
-  const { items, notes } = listPool(config, gh, backlogBudget(config, readUsage(stateDir(primaryRoot(config.root))), Date.now(), { pausedProviders: gates.paused.providers }));
+  const { items, notes } = listPool(config, gh, backlogBudget(config, readUsage(dir), Date.now(), { pausedProviders: gates.paused.providers, runs: listRuns(dir), usageHistory: readUsageHistory(dir) }));
   return [...items, ...notes].forEach((l) => print(l));
 }
 
