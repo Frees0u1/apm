@@ -1,4 +1,6 @@
 // Helpers for the "Start now" -> already-running confirmation dialog and waiting for agentId readiness.
+import type { useT } from "./i18n/index.ts";
+
 export const WAIT_AGENT_POLL_MS = 400;
 export const WAIT_AGENT_TIMEOUT_MS = 10_000;
 const TERMINAL_RUN_STATES = new Set(["recorded", "failed", "lost", "no_report", "cancelled"]);
@@ -11,12 +13,9 @@ export type AlreadyRunningTarget = {
   agentId: string | null;
 };
 
-export function alreadyRunningDescription(issue: number, state: string | null, run: string | null): string {
-  const runSuffix = run ? ` (run ${run})` : "";
-  if (state === "queued" || state === "starting") {
-    return `An implementer for #${issue} is already ${state}${runSuffix}. Wait for its conversation to start and open it?`;
-  }
-  return `An implementer for #${issue} is already running${runSuffix}. Open its conversation?`;
+export function alreadyRunningDescription(t: ReturnType<typeof useT>, issue: number, state: string | null, run: string | null): string {
+  const phase = state === "queued" || state === "starting" ? state : "running";
+  return t(run ? `tasks.alreadyRunning.${phase}Run` : `tasks.alreadyRunning.${phase}`, { issue, run: run ?? "" });
 }
 
 export type WaitForRunAgentResult =
