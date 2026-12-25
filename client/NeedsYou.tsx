@@ -492,7 +492,8 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
     <Row first={p.first} icon={d.maintainerOnly ? "ShieldAlert" : "CircleHelp"} iconColor={d.maintainerOnly ? c.statusWarning : c.foreground} tag={p.tag} {...sup}
       title={p.strong(who)}
       meta={p.tagged([d.maintainerOnly ? "maintainer only" : null, ago(d.at, p.now)].filter(Boolean).join(" · "))}>
-      <SupervisorNote p={p} />
+      {/* An escalated status carries the recommendation's reason as its note, and the marked option already shows it. */}
+      {p.status?.note && p.status.note === rec?.why ? null : <SupervisorNote p={p} />}
       <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
         <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{question}</Text>
         {d.refused ? <InlineError text={`Last answer refused: ${d.refused}`} /> : null}
