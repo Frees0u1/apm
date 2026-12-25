@@ -25,6 +25,25 @@ test("rejects private information without reproducing it in the error", () => {
     assert.throws(() => assertPublicText(input, options), error => error.message.includes(category) && !error.message.includes(input));
   }
 });
+test("a URL path with a home segment is no home path; a real home root still is (#1964 AC-1, AC-2)", () => {
+  const url = `https://${["example", "com"].join(".")}/${["repo", "home", "zh-CN"].join("/")}/`;
+  assert.deepEqual(privateContent(url, options), []);
+  assert.deepEqual(privateContent(`see ${url} and ${["", "Users", "docs", "x", ""].join("/")}`, { ...options, home: "" }), ["home path"], "a home root after a space still matches next to a URL");
+  const linux = ["", "home", "alice", "work"].join("/");
+  const mac = ["", "Users", "alice", "work"].join("/");
+  const windows = ["C:", "Users", "alice", "work"].join("\\");
+  for (const [text, found] of [
+    [linux, true], [mac, true], [windows, true],
+    [`at ${linux}`, true], [`"${linux}"`, true], [`(${mac})`, true], [`path=${mac}`, true], [`path:${linux}`, true],
+    [JSON.stringify({ note: mac }), true],
+    [`${["", "srv", "app"].join("/")}${linux}`, false],
+  ]) {
+    assert.equal(privateContent(text, { ...options, home: "" }).includes("home path"), found, text.replaceAll("alice", "<user>"));
+  }
+  assert.throws(() => assertPublicText(mac, options), (e) => e.code === "PRIVATE_CONTENT" && e.kinds.includes("home path"));
+  assert.deepEqual(privateContent(`${["", "own", "folder"].join("/")}/x`, { home: ["", "own", "folder"].join("/"), hostname: "" }), ["home path"], "the machine's own home folder");
+});
+
 test("keeps repository-relative references and reports intact", () => {
   const input = 'See workflow/lib/engine/publisher.mjs, --out .apm/tmp/trace, and --body-file .apm/tmp/pr-body.md.\n```apm-report\n{"v":1,"summary":"fixed"}\n```';
   assert.deepEqual(privateContent(input, options), []);
