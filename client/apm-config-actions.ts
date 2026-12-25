@@ -64,9 +64,9 @@ export function createConfirm(timers: Timers, onChange: (armed: string | null) =
 }
 
 // Change in profile: the control carrying the row's key as its accessible name takes focus. A stepper row has no such control,
-// so its Increase button takes focus. Without a document, nothing moves.
-export function focusRowControl(key: string, doc: FocusDoc | undefined, escape: (s: string) => string): Focusable | null {
-  const el = doc?.querySelector(`[aria-label="${escape(key)}"]`) ?? doc?.querySelector(`[aria-label="${escape(`Increase ${key}`)}"]`) ?? null;
+// so its Increase button takes focus: the caller gives that button's label, in the board language, as the stepper has it. Without a document, nothing moves.
+export function focusRowControl(key: string, doc: FocusDoc | undefined, escape: (s: string) => string, increaseLabel: string): Focusable | null {
+  const el = doc?.querySelector(`[aria-label="${escape(key)}"]`) ?? doc?.querySelector(`[aria-label="${escape(increaseLabel)}"]`) ?? null;
   el?.focus();
   return el;
 }

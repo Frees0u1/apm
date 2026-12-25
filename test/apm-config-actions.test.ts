@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createConfirm, createFlight, focusRowControl, profileChoice, REVOKE_CONFIRM_MS, type Timers } from "../client/apm-config-actions.ts";
 import type { FocusDoc, Focusable } from "../client/focus-opener.ts";
+import { t } from "../client/i18n/index.ts";
 
 test("profileChoice: unsaved edits ask first, no edits switch directly", () => {
   assert.equal(profileChoice(2), "ask");
@@ -110,14 +111,24 @@ test("focusRowControl: focuses the control named by the row key; nothing without
   let focused = 0;
   const el: Focusable = { focus() { focused++; } };
   const doc: FocusDoc = { activeElement: null, querySelector: (s) => (s === '[aria-label="capacity.claude"]' ? el : null) };
-  assert.equal(focusRowControl("capacity.claude", doc, (s) => s), el);
+  const increase = (key: string) => t("settings.apm.increase", { key });
+  assert.equal(focusRowControl("capacity.claude", doc, (s) => s, increase("capacity.claude")), el);
   assert.equal(focused, 1);
   const stepper: Focusable = { focus() { focused++; } };
   const stepDoc: FocusDoc = { activeElement: null, querySelector: (s) => (s === '[aria-label="Increase dispatch.capacity.planner"]' ? stepper : null) };
-  assert.equal(focusRowControl("dispatch.capacity.planner", stepDoc, (s) => s), stepper);
+  assert.equal(focusRowControl("dispatch.capacity.planner", stepDoc, (s) => s, increase("dispatch.capacity.planner")), stepper);
   assert.equal(focused, 2);
   focused = 1;
-  assert.equal(focusRowControl("other", doc, (s) => s), null);
-  assert.equal(focusRowControl("capacity.claude", undefined, (s) => s), null);
+  assert.equal(focusRowControl("other", doc, (s) => s, increase("other")), null);
+  assert.equal(focusRowControl("capacity.claude", undefined, (s) => s, increase("capacity.claude")), null);
+  assert.equal(focused, 1);
+});
+
+test("focusRowControl: the stepper is found by the label the caller gives, whatever the language", () => {
+  let focused = 0;
+  const stepper: Focusable = { focus() { focused++; } };
+  const doc: FocusDoc = { activeElement: null, querySelector: (s) => (s === '[aria-label="Erhöhen dispatch.capacity.planner"]' ? stepper : null) };
+  assert.equal(focusRowControl("dispatch.capacity.planner", doc, (s) => s, "Erhöhen dispatch.capacity.planner"), stepper);
+  assert.equal(focusRowControl("dispatch.capacity.planner", doc, (s) => s, t("settings.apm.increase", { key: "dispatch.capacity.planner" })), null);
   assert.equal(focused, 1);
 });

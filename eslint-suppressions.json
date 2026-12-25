@@ -1,8 +1,5 @@
 {
   "client/About.tsx": {
-    "apm/no-ui-literal": {
-      "count": 42
-    },
     "no-nested-ternary": {
       "count": 4
     }
@@ -26,9 +23,6 @@
     }
   },
   "client/ApmSettings.tsx": {
-    "apm/no-ui-literal": {
-      "count": 116
-    },
     "complexity": {
       "count": 1
     },
@@ -82,9 +76,6 @@
     }
   },
   "client/LiveUpdates.tsx": {
-    "apm/no-ui-literal": {
-      "count": 58
-    },
     "complexity": {
       "count": 1
     },
@@ -101,9 +92,6 @@
     }
   },
   "client/NotificationsView.tsx": {
-    "apm/no-ui-literal": {
-      "count": 16
-    },
     "no-nested-ternary": {
       "count": 3
     }
@@ -160,9 +148,6 @@
     }
   },
   "client/SettingsView.tsx": {
-    "apm/no-ui-literal": {
-      "count": 51
-    },
     "no-nested-ternary": {
       "count": 9
     }
