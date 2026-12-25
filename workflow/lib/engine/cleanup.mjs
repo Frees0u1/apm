@@ -9,7 +9,7 @@
 // State lives in `cleanup.json` in the engine dir: { cleaned, goneAt, archived, kept } keyed by issue number.
 import fs from "node:fs";
 import path from "node:path";
-import { firstLine, sameName } from "../../../shared/helpers.mjs";
+import { firstLine, sameName, shortSha } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { labelNames } from "../../../shared/queue-order.mjs";
 import { isInside, realPath as real } from "../paths.mjs";
@@ -89,6 +89,16 @@ export function localBranchIssues(git, root, prefix) {
   }
 }
 
+function hasCommit(git, cwd, sha) {
+  try {
+    git(cwd, "cat-file", "-e", `${sha}^{commit}`);
+    return true;
+  } catch (e) {
+    ignore("this commit is not in the local repository", e);
+    return false;
+  }
+}
+
 // Whether removing what is at `cwd` loses nothing: (a worktree only: `worktree`) no change in tracked or
 // untracked-not-ignored files, and `rev` on a remote ref or inside the head of a merged PR (a squash merge deletes the
 // branch). `mergedHeads()` is read lazily. Returns { ok, reason }.
@@ -96,7 +106,17 @@ export function safeToRemove(git, cwd, mergedHeads = () => [], { rev = "HEAD", w
   try {
     if (worktree && git(cwd, "status", "--porcelain").trim()) return { ok: false, reason: "it has uncommitted changes" };
     if (!git(cwd, "rev-list", rev, "--not", "--remotes").trim()) return { ok: true, reason: null };
+    let unreadable = null;
     for (const head of mergedHeads()) {
+      if (!hasCommit(git, cwd, head)) {
+        // A merged PR head that nobody fetched: get it first, or a missing object would look like "not an ancestor".
+        try {
+          git(cwd, "fetch", "--quiet", "--no-tags", "origin", head);
+        } catch (e) {
+          unreadable ??= `the head ${shortSha(head)} of its merged PR could not be read (${firstLine(e)})`;
+          continue;
+        }
+      }
       try {
         git(cwd, "merge-base", "--is-ancestor", rev, head);
         return { ok: true, reason: null };
@@ -104,7 +124,7 @@ export function safeToRemove(git, cwd, mergedHeads = () => [], { rev = "HEAD", w
         ignore("rev is not inside this merged head", e);
       }
     }
-    return { ok: false, reason: "it has commits on no remote branch and in no merged PR" };
+    return { ok: false, reason: unreadable ?? "it has commits on no remote branch and in no merged PR" };
   } catch (e) {
     return { ok: false, reason: `its state could not be read (${firstLine(e)})` };
   }

@@ -94,7 +94,7 @@ Orphans are leftover worktrees, local branches, agents, Paseo workspaces or proj
 
 - A run's checkout and workspace are not reported while the engine keeps them or in the first 10 minutes after the run ends.
 - `apm-flow cleanup --orphans` removes orphans, requires a fresh engine snapshot (at most 10 minutes old), and skips anything with uncommitted changes, unpushed commits, or a running agent (printing why and exiting 1).
-- A branch whose PR was squash-merged is removed when its tip is inside the merged PR's head; commits after that head or a failed lookup keep it. Pass `--force` to remove those too.
+- A branch whose PR was squash-merged is removed when its tip is inside the merged PR's head; commits after that head or a failed lookup keep it. If that head is not in the local repository, cleanup fetches it first. A head that cannot be fetched keeps the branch, and the reason says so. Pass `--force` to remove those too.
 - Worktrees APM did not create are listed as "not APM's" and are never touched. See [engine.md](../workflow/spec/engine.md).
 
 ## Throughput

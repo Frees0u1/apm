@@ -191,6 +191,30 @@ test("archiveAgents archives the workspace of an issue whose runs were all archi
   assert.deepEqual(w.spaces, ["ws-20"]);
 });
 
+test("safeToRemove fetches a merged head that is not local; a failed fetch is named in the reason (#1921 AC-1, AC-2)", () => {
+  const head = "abcdef1234567890abcdef1234567890abcdef12";
+  const fake = (fetchOk) => {
+    const calls = [];
+    const run = (_cwd, ...args) => {
+      calls.push(args[0]);
+      if (args[0] === "rev-list") return "deadbeef\n";
+      if (args[0] === "cat-file") throw new Error("missing object");
+      if (args[0] === "fetch" && !fetchOk) throw new Error("fatal: remote error: not our ref");
+      if (args[0] === "merge-base" && !calls.includes("fetch")) throw new Error("bad object");
+      return "";
+    };
+    return { calls, run };
+  };
+  const ok = fake(true);
+  assert.deepEqual(safeToRemove(ok.run, "/x", () => [head], { worktree: false }), { ok: true, reason: null });
+  assert.deepEqual(ok.calls, ["rev-list", "cat-file", "fetch", "merge-base"]);
+  const bad = fake(false);
+  const out = safeToRemove(bad.run, "/x", () => [head], { worktree: false });
+  assert.equal(out.ok, false);
+  assert.match(out.reason, /the head abcdef1 of its merged PR could not be read \(fatal: remote error/);
+  assert.ok(!bad.calls.includes("merge-base"));
+});
+
 test("safeToRemove: ignored files do not count, and a failing git keeps the worktree", (t) => {
   const w = world(t);
   const wt = w.tree(30);
