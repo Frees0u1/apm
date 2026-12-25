@@ -7,9 +7,9 @@ compatibility: Requires git, GitHub CLI 2.48+ and the apm-flow CLI. Filing needs
 
 # Request an issue
 
-You write one intake issue. You do not plan it, size it, assign it or start work on it. [references/examples.md](references/examples.md) gives worked cases. Read it before your first draft.
+You write one intake issue. You do not plan it, size it, assign it or start work on it. [references/examples.md](references/examples.md) gives worked cases. Read it before your first draft. **Language.** Output language: write GitHub text and repository text in `submit.language`. This covers titles and bodies of issues and PRs, comments, plans, review findings, verifier reports, the report details above the block, `summary`, `findings`, `apm-plan`, commit messages, code comments and defect filings. Write each decision-card field in `report.language`. The fields are `needs`, `options[].label`, `options[].does`, `options[].pros`, `options[].cons`, `recommendWhy` and the `--why` text of a decide recommend call. Write the board UI, supervisor reports, notifications and replies to the user in `report.language`. Pick the writing skill from `docSkills` by the language of the text. The table is the Output language section of workflow/spec/report.md.
 
-1. Run `apm-flow config`. Read `issueTypes`, `labels`, `intake` (`state`, `language`, `guidance`), `dependsPattern` and `docSkills`. Read `AGENTS.md` and the issue forms in `.github/ISSUE_TEMPLATE/`. Follow `intake.guidance`.
+1. Run `apm-flow config`. Read `issueTypes`, `labels`, `intake` (`state`, `guidance`), `submit.language`, `report.language`, `dependsPattern` and `docSkills`. Read `AGENTS.md` and the issue forms in `.github/ISSUE_TEMPLATE/`. Follow `intake.guidance`.
 2. Write the text with the skill that `docSkills` names for `submit.language`, if that skill is installed. An exact language tag wins over the base language. With `agentPrefix: true`, start the title and the body with `[<agent>]`.
 3. Search for duplicates. Run `gh issue list --state all --search "<keywords>"`. Read each close match. If an open issue covers the request, stop. Give the user its URL. File nothing.
 4. Pick the form and the native type (`Bug`, `Feature` or `Task`) from `issueTypes`. If the repository has no `issueTypes`, set no type.

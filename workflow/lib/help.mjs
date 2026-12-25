@@ -81,6 +81,8 @@ Setup
                                             into runtime entries, open agents.md lines into runs in state lost; dry
                                             run unless --apply; keeps a backup and never deletes the old files
   repos [list] [--json] [--scan <dir>]...   list APM repositories on this machine from the registry and optional scan roots
+  repos prune [--dry-run] [--json]          remove the registry entries whose checkout path does not exist; keeps every
+                                            entry that exists (a non-git folder, a checkout with no APM config)
   mcp list [--json] [--provider <name>] [--repo <slug|path>] [--scan <dir>]... [--no-probe]
                                             inventory MCP servers across APM repositories and providers with auth state
   mcp auth [--expired-only] [--provider <name>] [--repo <slug|path>] [--scan <dir>]... [--no-probe] [--dry-run]

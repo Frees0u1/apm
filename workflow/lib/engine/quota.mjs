@@ -37,9 +37,15 @@ export function quotaSettingsFor(config, target) {
   const { provider: base } = parseTarget(target);
   const byBase = config.quota?.providers?.[base] || {};
   const byTarget = target !== base ? config.quota?.providers?.[target] || {} : {};
+  const g = config.quota || {};
+  // Pool, then base provider, then the global key. startWorkPercent may be an explicit null ("use the general
+  // threshold"): a null at the pool or base level stops the lookup.
+  const first = (key) => [byTarget[key], byBase[key], g[key]].find((v) => v !== undefined);
   return {
-    enabled: byTarget.enabled ?? byBase.enabled ?? Boolean(config.quota?.enabled),
-    pausePercent: byTarget.pausePercent ?? byBase.pausePercent ?? (config.quota?.pausePercent ?? 90),
+    enabled: Boolean(first("enabled")),
+    pausePercent: first("pausePercent") ?? 90,
+    startWorkPercent: first("startWorkPercent") ?? null,
+    weeklyAskPercent: first("weeklyAskPercent") ?? 98,
   };
 }
 
@@ -288,7 +294,7 @@ export function usageProviderStatus(config, usage, now = Date.now(), { runs = nu
   return (target, { startWork = false, admission = false, resumeRun = null } = {}) => {
     const s = quotaSettingsFor(config, target);
     if (!s.enabled) return { available: true, detail: "guard off" };
-    const pct = startWork && config.quota?.startWorkPercent != null ? Math.min(s.pausePercent, config.quota.startWorkPercent) : s.pausePercent;
+    const pct = startWork && s.startWorkPercent != null ? Math.min(s.pausePercent, s.startWorkPercent) : s.pausePercent;
     const runList = admission && runs ? resolveVal(runs) : null;
     const history = admission && runList && usageHistory ? resolveVal(usageHistory) : null;
     const estimate = runList ? runningTurnEstimate(config, usage, target, runList, { usageHistory: history, now, excludeRun: resumeRun }) : null;
@@ -550,10 +556,11 @@ export async function refreshQuota(engine) {
 // provider and reset, `pause` (until the reset) or `continue`. Asked once: an answered one is not asked again before
 // the reset. Returns [{ provider, decision }] for the decisions it opened.
 export function weeklyQuotaAsks(engine, usage, now = Date.now()) {
-  const pct = engine.config.quota?.weeklyAskPercent ?? 98;
   const out = [];
   for (const target of profileProviders(engine.config)) {
-    if (!quotaSettingsFor(engine.config, target).enabled) continue;
+    const settings = quotaSettingsFor(engine.config, target);
+    if (!settings.enabled) continue;
+    const pct = settings.weeklyAskPercent;
     const windows = (usageFor(engine.config, usage, target, now)?.windows || []).filter(isLongWindow);
     if (windows.some((w) => w.usedPct >= 100)) continue;
     const over = windows.filter((w) => w.usedPct >= pct);
@@ -601,7 +608,7 @@ export function backlogBudget(config, usage, now = Date.now(), { pausedProviders
     if (paused) return { t, ok: false, paused: true, limit: b.quotaPercent, detail: `paused (${paused})` };
     const s = quotaSettingsFor(config, t);
     if (!s.enabled) return { t, ok: true, paused: false, limit: b.quotaPercent, detail: "guard off" };
-    const limit = config.quota?.startWorkPercent != null ? Math.min(b.quotaPercent, s.pausePercent, config.quota.startWorkPercent) : Math.min(b.quotaPercent, s.pausePercent);
+    const limit = s.startWorkPercent != null ? Math.min(b.quotaPercent, s.pausePercent, s.startWorkPercent) : Math.min(b.quotaPercent, s.pausePercent);
     const estimate = runs ? runningTurnEstimate(config, usage, t, runs, { usageHistory, now }) : null;
     const c = quotaCheck(config, usage, t, limit, { now, weeklyPct: limit, estimate });
     return { t, ok: !c.over, paused: false, limit, detail: c.detail };
