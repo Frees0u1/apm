@@ -29,8 +29,12 @@ export function moveLanguageKey(doc) {
   if (set || empty) return "drop";
   if (!YAML.isMap(submit)) {
     submit = doc.createNode({});
-    const at = doc.contents.items.findIndex((p) => keyOf(p) === "intake");
-    doc.contents.items.splice(at + 1, 0, doc.createPair("submit", submit));
+    // An empty `submit:` key (a null value) takes the new mapping in place: a second `submit` key would break the file.
+    if (doc.has("submit")) doc.set("submit", submit);
+    else {
+      const at = doc.contents.items.findIndex((p) => keyOf(p) === "intake");
+      doc.contents.items.splice(at + 1, 0, doc.createPair("submit", submit));
+    }
   }
   submit.set("language", pair.value);
   const target = submit.items.find((p) => keyOf(p) === "language");

@@ -353,9 +353,13 @@ function checkIntake(c, raw, errors, states) {
   const known = states.length ? states : STATES;
   if (!["Triage", "Backlog"].includes(c.intake.state) || !known.includes(c.intake.state)) errors.push("intake.state: Triage or Backlog, and one of the state labels");
   if (raw.intake?.language !== undefined) errors.push(STALE_KEYS["intake.language"]);
+  if (typeof c.intake.guidance !== "string") errors.push("intake.guidance: a string");
+}
+
+// Checked on its own, so a bad `intake` never hides a bad `submit` (the board reports both in one pass).
+function checkSubmit(c, raw, errors) {
   if (raw.submit !== undefined && raw.submit !== null && !isObj(raw.submit)) errors.push("submit: a mapping with {language}");
   else if (typeof c.submit.language !== "string" || !/^[a-z]{2,3}(-[A-Za-z0-9]+)*$/.test(c.submit.language)) errors.push("submit.language: a language tag such as en or zh-CN");
-  if (typeof c.intake.guidance !== "string") errors.push("intake.guidance: a string");
 }
 
 function checkBoardAndIntake(c, raw, errors) {
@@ -370,6 +374,7 @@ function checkBoardAndIntake(c, raw, errors) {
     errors.push("board.verdictPattern: a regular expression");
   }
   checkIntake(c, raw, errors, states);
+  checkSubmit(c, raw, errors);
   if (c.board.blockedTemplate !== "" && (typeof c.board.blockedTemplate !== "string" || !c.board.blockedTemplate.startsWith("<!-- apm:blocked -->") || !/\{reason\}/.test(c.board.blockedTemplate) || !/\{needed\}/.test(c.board.blockedTemplate))) errors.push("board.blockedTemplate: starts with <!-- apm:blocked --> and contains {reason} and {needed}");
 }
 

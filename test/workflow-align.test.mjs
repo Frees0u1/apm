@@ -67,6 +67,12 @@ test("config: the CLI and the board accept and reject the same intake, issueType
     assert.equal(cli, bad, `CLI on ${yaml}`);
     assert.equal(board, bad, `board on ${yaml}`);
   }
+  // A bad intake never hides a bad submit: both report both errors in one pass.
+  const both = withKeys("intake: text\nsubmit: {language: Chinese}");
+  const cliBoth = parseConfig(both).errors.filter((e) => /^(intake|submit)/.test(e));
+  assert.equal(cliBoth.length, 2, cliBoth.join(" | "));
+  const boardBoth = resolveWorkflow(both).error;
+  for (const e of cliBoth) assert.ok(boardBoth.includes(e), `the board gives "${e}"`);
   // intake.language is retired: both refuse it with the same words, which name the migration.
   const stale = withKeys("intake: {state: Triage, language: en}");
   const cliStale = parseConfig(stale).errors.find((e) => e.startsWith("intake.language"));

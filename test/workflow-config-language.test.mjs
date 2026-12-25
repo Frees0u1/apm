@@ -63,6 +63,16 @@ test("language: moveLanguageKey moves a value, drops an empty one and one that s
   assert.throws(() => moveLanguageKey(YAML.parseDocument("intake:\n  language: zh-CN\nsubmit: en\n")), /submit is not a mapping/);
 });
 
+test("language: an empty `submit:` key takes the moved value in place, with no second key", () => {
+  const { root, store } = setup({ example: "intake:\n  state: Triage\n  language: zh-CN\nsubmit:\nnativeStatus: false\n" });
+  assert.deepEqual(planLanguage(store).files.map((f) => f.action), ["move"]);
+  assert.deepEqual(applyLanguage(store), { files: 1 });
+  const text = read(path.join(root, ".github", "apm.example.yml"));
+  assert.equal(text.match(/^submit:/gm).length, 1, text);
+  assert.deepEqual(YAML.parse(text), { intake: { state: "Triage" }, submit: { language: "zh-CN" }, nativeStatus: false });
+  assert.ok(languageIsEmpty(planLanguage(store)));
+});
+
 test("language: apm-flow migrate moves intake.language in the example file, and a second run changes nothing", () => {
   const { root, store } = setup({ example: old("zh-CN") });
   const file = path.join(root, ".github", "apm.example.yml");
