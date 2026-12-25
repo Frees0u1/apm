@@ -14,7 +14,7 @@ import { FeedRetry } from "./FeedGate";
 import { CATEGORY_TAG, filterNeeds, needsFilter, showLegacySupervisorNote, SUPERVISOR_STATUS_TAG, sumCounts, supervisorTagLabel, type NeedsFilter } from "./needs-you";
 import type { ForYouShown } from "./RepoEngines";
 import { Group, Meta, Row, Title } from "./panel-kit";
-import { Btn, Chip, INPUT_FONT_COMPACT, InlineError, MONO, Press, Skeleton, useUi } from "./kit";
+import { Btn, Chip, IconButton, INPUT_FONT_COMPACT, InlineError, MONO, Press, Skeleton, useUi } from "./kit";
 import { confirmKey, isArmed } from "./confirmKey";
 import { intakeButtonState } from "./intakeButtons";
 import { decisionOptionParts, displayOptionLabel, groupDecisionOptions, recAttribution, type OptionPart, type Rec } from "./recommendation";
@@ -28,16 +28,18 @@ type Confirmer = ReturnType<typeof useConfirm>;
 const KIND_TITLES: Record<string, string> = { "implementer-handoff": "Move to another model", stalled: "Stalled", quota: "Weekly quota", "quota-handoff": "Quota wait", "rule-gap": "Rule gap", "host-fault": "Paseo connection" };
 
 // The recommendation mark of one decision option: the attribution and the reason, shown one time under the marked
-// option. It renders nothing for any other option, and never for the close option.
-function RecommendedMark({ rec, marked }: { rec: Rec; marked: boolean }) {
+// option (or above the compact engine row with the option named). It renders nothing for any other option, and never for the close option.
+function RecommendedMark({ rec, marked, option }: { rec: Rec; marked: boolean; option?: string }) {
   const { c } = useUi();
   if (!marked) return null;
+  const attr = recAttribution(rec.by);
+  const heading = option ? `${attr}${rec.by ? " " : ": "}${option}` : attr;
   return (
-    <View accessible accessibilityLabel={`${recAttribution(rec.by)}${rec.why ? `: ${rec.why}` : ""}`}
+    <View accessible accessibilityLabel={`${heading}${rec.why ? `: ${rec.why}` : ""}`}
       style={{ flexDirection: "row", gap: space[1], alignItems: "flex-start" }}>
       <Icon name="Sparkles" size={14} color={c.accent} />
       <View style={{ flex: 1, gap: optical }}>
-        <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, fontWeight: "600", color: c.foregroundMuted }}>{recAttribution(rec.by)}</Text>
+        <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, fontWeight: "600", color: c.foregroundMuted }}>{heading}</Text>
         {rec.why ? <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{rec.why}</Text> : null}
       </View>
     </View>
@@ -381,21 +383,26 @@ function decisionTitle(d: Decision, refLabel: string, role: string | null): stri
   return [KIND_TITLES[d.kind] ?? "Decision", refText(d.ref), d.title ?? null].filter(Boolean).join(" · ");
 }
 
-// A decision of the engine or an ask of a worker: the choices, then Show actions with the workflow controls and the close option.
+// A decision of the engine or an ask of a worker: the choices, then Show actions with a compact row of engine options.
 function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
   const { c, compact } = useUi();
   const { repo, busy, a, decide, discuss, openMenu, setOpenMenu, openDetails, setOpenDetails, confirmDrop, confirmClose, discussErrors, setDiscussErrors, clearDiscussError, noteFor, setNoteFor, note, setNote } = p;
   const sup = useSupervisorRow(p.status);
+  const [openInfo, setOpenInfo] = useState<string | null>(null);
   const key = p.cardKey;
   const f = d.facts;
   const facts = d.kind !== "rule-gap" && d.kind !== "host-fault" && f ? [`original ${f.original ?? "-"}`, `proposed ${f.proposed ?? "-"}`, `quota ${f.quota ?? "unknown"}`].join(" · ") : null;
   const rec = d.recommendation;
-  // Comparable choices stay open with their effect, pros and cons beside their own control. Workflow controls
-  // (Reply, Park, Give up, Use my session) sit apart under Show actions. Close issue as not planned stands
-  // alone there with its own confirmation and is never the primary choice.
+  // Comparable choices stay open with their effect, pros and cons beside their own control. Fixed engine options
+  // (Reply, Park, Give up, Use my session, Close issue as not planned) sit in one compact wrapping row under Show
+  // actions, each with an Info button that reveals its effect line below the row. Close keeps its own confirmation
+  // and is never the primary choice.
   const { choices, workflow, closeOption, primary } = groupDecisionOptions(d.options, rec?.option ?? null);
+  const engineOptions = closeOption ? [...workflow, closeOption] : workflow;
+  const openedEngineOption = openInfo ? engineOptions.find((o) => o.id === openInfo) ?? null : null;
   // The recommendation marks one rendered option and shows its reason one time under it, never on the close option.
   const marked = rec && rec.option !== closeOption?.id && [...choices, ...workflow].some((o) => o.id === rec.option) ? rec : null;
+  const recommendedWorkflow = marked ? workflow.find((o) => o.id === marked.option) ?? null : null;
   const menuOpen = openMenu === key;
   const detailsOpen = Boolean(openDetails[key]);
   // An option that needs a note opens a note field first; Send stays off until the note has text.
@@ -480,14 +487,21 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
   const hasPanel = Boolean(workflow.length || closeOption || (compact && (discussBtn || chatBtn)));
   // The control of a workflow option: Give up asks to confirm first, then closes and releases everything.
   const workflowButton = (o: DecisionOption) => {
-    const a11y = `Answer ${d.id}: ${optionLabel(o)}, ${o.effect}`;
-    if (o.id !== "drop") return <Btn kind="secondary" label={optionLabel(o)} a11y={a11y} disabled={!!busy} onPress={() => answer(o)} />;
-    if (!isArmed(confirmDrop.armed, repo, d.id)) return <Btn kind="quiet" label={optionLabel(o)} a11y={a11y} disabled={!!busy} onPress={() => confirmDrop.press(confirmKey(repo, d.id))} />;
+    const isRec = recommendedWorkflow?.id === o.id;
+    const a11y = `Answer ${d.id}: ${optionLabel(o)}${isRec ? " (recommended)" : ""}, ${o.effect}`;
+    if (o.id !== "drop") return <Btn kind={isRec ? "accent" : "secondary"} label={optionLabel(o)} a11y={a11y} disabled={!!busy} onPress={() => answer(o)} />;
+    if (!isArmed(confirmDrop.armed, repo, d.id)) return <Btn kind={isRec ? "accent" : "quiet"} label={optionLabel(o)} a11y={a11y} disabled={!!busy} onPress={() => confirmDrop.press(confirmKey(repo, d.id))} />;
     return (
       <Btn kind="danger" label={`${optionLabel(o)}: close and release everything`} a11y={`Confirm ${d.id}: ${optionLabel(o)}`} disabled={!!busy}
         onPress={() => { confirmDrop.clear(); void p.send(repo, key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`); }} />
     );
   };
+  // The control of Close issue as not planned: asks to confirm first, then sends the close decision.
+  const closeButton = (o: DecisionOption) =>
+    !isArmed(confirmClose.armed, repo, d.id)
+      ? <Btn kind="quiet" label={optionLabel(o)} a11y={`Answer ${d.id}: ${optionLabel(o)}, ${o.effect}`} disabled={!!busy} onPress={() => confirmClose.press(confirmKey(repo, d.id))} />
+      : <Btn kind="danger" label={`Confirm: ${optionLabel(o)}`} a11y={`Confirm ${d.id}: ${optionLabel(o)}`} disabled={!!busy}
+        onPress={() => { confirmClose.clear(); void p.send(repo, key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`); }} />;
   return (
     <Row first={p.first} icon={d.maintainerOnly ? "ShieldAlert" : "CircleHelp"} iconColor={d.maintainerOnly ? c.statusWarning : c.foreground} tag={p.tag} {...sup}
       title={p.strong(who)}
@@ -506,7 +520,7 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
       {p.failure(repo, key)}
       {discussErrors[key] ? <InlineError text={`Couldn't start discussion: ${discussErrors[key]}`} /> : null}
       {p.actions(<>
-        {hasPanel ? <Btn kind="secondary" label={menuOpen ? "Hide actions" : "Show actions"} a11y={`${menuOpen ? "Hide" : "Show"} actions for ${d.id}`} onPress={() => { confirmDrop.clear(); confirmClose.clear(); setOpenMenu(menuOpen ? null : key); }} /> : null}
+        {hasPanel ? <Btn kind="secondary" label={menuOpen ? "Hide actions" : "Show actions"} a11y={`${menuOpen ? "Hide" : "Show"} actions for ${d.id}`} onPress={() => { confirmDrop.clear(); confirmClose.clear(); setOpenMenu(menuOpen ? null : key); setOpenInfo(null); }} /> : null}
         <Btn kind="quiet" label={detailsOpen ? "Hide details" : "Details"} a11y={`${detailsOpen ? "Hide" : "Show"} details for ${d.id}`} onPress={() => setOpenDetails((prev) => ({ ...prev, [key]: !prev[key] }))} />
         {compact ? null : discussBtn}
         {compact ? null : chatBtn}
@@ -520,21 +534,23 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
       ) : null}
       {menuOpen ? (
         <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
-          {workflow.length ? (
-            <View style={{ gap: space[1] }}>
-              <Meta text="Workflow" />
-              {renderOptions(workflow, workflowButton)}
-            </View>
-          ) : null}
-          {closeOption ? (
-            <View style={{ gap: optical }}>
-              <View style={{ flexDirection: optionRow, gap: space[2], alignItems: "flex-start" }}>
-                {optionBody(closeOption)}
-                {!isArmed(confirmClose.armed, repo, d.id)
-                  ? <Btn kind="quiet" label={optionLabel(closeOption)} a11y={`Answer ${d.id}: ${optionLabel(closeOption)}, ${closeOption.effect}`} disabled={!!busy} onPress={() => confirmClose.press(confirmKey(repo, d.id))} />
-                  : <Btn kind="danger" label={`Confirm: ${optionLabel(closeOption)}`} a11y={`Confirm ${d.id}: ${optionLabel(closeOption)}`} disabled={!!busy}
-                    onPress={() => { confirmClose.clear(); void p.send(repo, key, () => decide({ repo, id: d.id, option: closeOption.id }), `${d.id}: ${closeOption.label}`); }} />}
+          {engineOptions.length ? (
+            <View>
+              {marked && recommendedWorkflow ? <View style={{ marginBottom: space[2] }}><RecommendedMark rec={marked} marked option={optionLabel(recommendedWorkflow)} /></View> : null}
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2], alignItems: "center" }}>
+                {engineOptions.map((o) => {
+                  const infoOpen = openInfo === o.id;
+                  return (
+                    <View key={o.id} style={{ flexDirection: "row", alignItems: "center", gap: optical }}>
+                      {o.id === closeOption?.id ? closeButton(o) : workflowButton(o)}
+                      <IconButton icon="Info" label={`What ${optionLabel(o)} does`} expanded={infoOpen} onPress={() => setOpenInfo(infoOpen ? null : o.id)} />
+                    </View>
+                  );
+                })}
               </View>
+              <Text accessibilityLiveRegion="polite" style={openedEngineOption ? { fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foregroundMuted, marginTop: space[2] } : { height: 0, overflow: "hidden" }}>
+                {openedEngineOption ? `${optionLabel(openedEngineOption)}: ${openedEngineOption.effect}` : ""}
+              </Text>
             </View>
           ) : null}
           {compact && (discussBtn || chatBtn) ? <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>{discussBtn}{chatBtn}</View> : null}

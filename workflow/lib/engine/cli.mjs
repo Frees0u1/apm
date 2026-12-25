@@ -9,6 +9,7 @@ import { cancelRun, handOffIssues, handOffRun, pickHandoffTarget, pinnedHandoffs
 import { paseoBackend, withPaseo } from "./backends/paseo.mjs";
 import { answerSupervisorPermission } from "./supervisor-agent.mjs";
 import { answerPermission, formatPermissionAnswer, parseAnswersOption, parseDraftOption, resolvePermissionTarget } from "./permissions.mjs";
+import { readFiling } from "./filings.mjs";
 import { allDecisions, decisionTarget, describeDecision, openDecisions } from "./decisions.mjs";
 import { ACTIVE_STATES, readRun } from "./runs.mjs";
 
@@ -318,8 +319,8 @@ function handoffText({ issue, from, to, yes, json, runId, engine, by, fail }, co
 // `engine cancel|permission|handoff <run>`: acts on the run's agent over the engine's own Paseo connection, which
 // withPaseo closes on every exit, a refusal through fail() included. `connect` opens the guarded connection (it throws
 // when there is none); only `permission` needs one, so cancel and handoff go on without it. Returns the text to print.
-export async function runEngineActionCli({ sub, id, request, answer, dir, root, by, option, flag, fail, connect, loadConfig, store, backendOf = (paseo) => (paseo ? paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) : null) }) {
-  const engineOf = () => ({ dir, config: loadConfig(root), store, now: () => Date.now() });
+export async function runEngineActionCli({ sub, id, request, answer, dir, root, by, option, flag, fail, connect, loadConfig, store, filingGh = null, backendOf = (paseo) => (paseo ? paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) : null) }) {
+  const engineOf = () => ({ dir, config: loadConfig(root), store, now: () => Date.now(), ...(filingGh ? { filingGh } : {}) });
   if (sub === "permission" && (id === "supervisor" || id === "overseer")) {
     return withPaseo(connect, async (paseo) => {
       const backend = backendOf(paseo);
@@ -333,6 +334,16 @@ export async function runEngineActionCli({ sub, id, request, answer, dir, root, 
         backend?.dispose?.();
       }
     });
+  }
+  // A held filing is answered by the engine alone: no agent, and its run may be gone.
+  if (sub === "permission" && readFiling(stateOf(dir), id, request)) {
+    try {
+      const res = await answerPermission(engineOf(), id, request, answer, { by, note: option("--note", null), draft: parseDraftOption(option("--draft", null)) });
+      return formatPermissionAnswer(res, `run ${id}`);
+    } catch (e) {
+      if (["NOT_PENDING", "INVALID_ANSWER", "INVALID_DRAFT", "FILING_FAILED"].includes(e.code)) fail(e.message);
+      throw e;
+    }
   }
   const r = sub === "permission" ? resolvePermissionTarget(dir, id, request) : readRun(dir, id);
   if (!r) fail(`no run ${id}`);
@@ -360,10 +371,10 @@ export async function runEngineActionCli({ sub, id, request, answer, dir, root, 
         return `run ${id} cancelled${next.note && next.note.includes("failed") ? ` (${next.note})` : ""}`;
       }
       if (!backend) fail(`run ${id} has no Paseo agent to answer`);
-      const res = await answerPermission(engine, id, request, answer, { by, backend, answers: parseAnswersOption(answer, option("--answers", "")), note: option("--note", null), draft: parseDraftOption(option("--draft", null)), shown: parseDraftOption(option("--shown", null), "--shown") });
+      const res = await answerPermission(engine, id, request, answer, { by, backend, answers: parseAnswersOption(answer, option("--answers", "")), note: option("--note", null), draft: parseDraftOption(option("--draft", null)) });
       return formatPermissionAnswer(res, `run ${id}`);
     } catch (e) {
-      if (["NO_RUN", "ENDED", "NOT_PENDING", "NOT_WAITING", "NO_TARGET", "INVALID_ANSWER", "DRAFT_CHANGED", "NO_EDIT", "INVALID_DRAFT"].includes(e.code)) fail(e.message);
+      if (["NO_RUN", "ENDED", "NOT_PENDING", "NOT_WAITING", "NO_TARGET", "INVALID_ANSWER", "INVALID_DRAFT"].includes(e.code)) fail(e.message);
       throw e;
     } finally {
       backend?.dispose?.();
