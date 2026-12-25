@@ -1,11 +1,13 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { copyText, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import { Text, View } from "react-native";
 import { aboutView, configGet, configRows, repoFormats, repoWorkflows, showValue, unblockTarget, type AboutGroup, type AboutRepair, type AboutRow, type AboutSource } from "../shared/contracts";
 import { REPOSITORY_GROUP, SourceBadge } from "./ApmSettings";
-import { Btn, LoadError, MONO, open, SettingGroup, SettingRow, Skeleton, useUi } from "./kit";
+import { Btn, LoadError, MONO, open, SettingGroup, SettingRow, Skeleton, TABULAR, useUi } from "./kit";
+import { useT } from "./i18n";
+import { describeTabOpen, formatTabTimingsText, tabTimings, type TabOpenRecord } from "./tab-timings.ts";
 import { contentWidth, radius, space, type } from "./tokens";
 import { ABOUT_KEY, FORMATS_KEY, refreshAbout, takeFresh, useUserRefresh, WORKFLOWS_KEY } from "./refresh";
 
@@ -21,8 +23,10 @@ export function About({ onBack, onFixGitHub, onLive, onStats, pad, repo }: { onB
   const qc = useQueryClient();
   // Refresh asks GitHub again for the workflow files and the issue forms; opening About reuses the server's cache.
   const refresh = useUserRefresh(() => refreshAbout(qc));
+  // The tab opens recorded in this session (client/tab-timings.ts), read-only and newest first. They are in the copied diagnostics too.
+  const opens = useSyncExternalStore(tabTimings.subscribe, tabTimings.snapshot);
   const copy = () => {
-    if (q.data) void copyText(q.data.text).then(() => toast.show("Copied the diagnostics"), () => toast.error("Couldn't copy"));
+    if (q.data) void copyText([q.data.text, formatTabTimingsText(opens)].filter(Boolean).join("\n\n")).then(() => toast.show("Copied the diagnostics"), () => toast.error("Couldn't copy"));
   };
   return (
     <View style={{ flex: 1 }}>
@@ -46,9 +50,26 @@ export function About({ onBack, onFixGitHub, onLive, onStats, pad, repo }: { onB
             )}
           <Workflows />
           <RepositoryValues repo={repo} />
+          <TabOpens opens={opens} />
         </View>
       </ScrollView>
     </View>
+  );
+}
+
+// How long each recent tab open took to its first drawn content: total, render, the round trip of each read and the first push of
+// each subscription it waited for. Kept in memory for this session, so it is empty until a tab has opened.
+function TabOpens({ opens }: { opens: TabOpenRecord[] }) {
+  const { c } = useUi();
+  const t = useT();
+  return (
+    <SettingGroup title={t("about.tabOpens.title")}>
+      {opens.length ? opens.map((o) => (
+        <SettingRow key={o.id} label={`${o.tab} · ${o.repo}`} wrapLabel>
+          <Text selectable style={{ fontFamily: MONO, fontVariant: TABULAR, fontSize: type.meta.fontSize, color: c.foreground }}>{describeTabOpen(o)}</Text>
+        </SettingRow>
+      )) : <SettingRow label={t("about.tabOpens.row")}><Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{t("about.tabOpens.none")}</Text></SettingRow>}
+    </SettingGroup>
   );
 }
 
