@@ -158,9 +158,11 @@ quota:
 # Round two of apm-polish-pr: independent reviewers in parallel, planned by `apm-flow review plan`.
 # providers: who reviews, round-robin in this order ([] = dispatch.provider, then every provider configured below).
 # domains: [{name, paths: [globs], focus}] replaces the built-in frontend/backend/docs split.
+# criticalPaths: globs whose change needs at least one reviewer in the plan.
 review:
   providers: []
   maxReviewers: 2
+  criticalPaths: ["workflow/lib/engine/**", "workflow/lib/permissions.mjs", "workflow/lib/rules.mjs", "shared/config-schema.mjs"]
 
 # Local worker permission examples (apply only for providers you choose to use):
 #   apm-flow permissions init agy --example

@@ -4,7 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { blockedCheck, checksCheck, commandsTestCheck, depsCheck, depsState, pluginPinCheck, runDoctor } from "../workflow/lib/doctor.mjs";
+import { blockedCheck, checksCheck, commandsTestCheck, depsCheck, depsState, pluginPinCheck, reviewPathsCheck, runDoctor } from "../workflow/lib/doctor.mjs";
+import { DEFAULT_DOMAINS } from "../shared/config-schema.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
 import { useLocalProfile } from "./profile-helper.mjs";
 
@@ -252,4 +253,25 @@ test("host.dns: doctor names a process with no name resolution and its fix; --of
   assert.deepEqual(asked, ["api.github.com", "api.github.com"]);
   assert.equal(dns({ probe: probe(false), offline: true }), undefined);
   assert.equal(dns({ probe: { run: () => ({ ok: false, out: "" }), which: () => "" } }), undefined, "a probe without the resolver skips the check");
+});
+
+test("reviewPathsCheck: warns for a critical path or an own domain glob that matches no tracked file", () => {
+  const files = ["src/app.py", "docs/a.md", "demos/web/index.html"];
+  const ok = reviewPathsCheck({ criticalPaths: ["src/**", "demos/web/index.html"], domains: [{ name: "web", paths: ["demos/web/**"], focus: "f" }] }, files);
+  assert.equal(ok.id, "review.paths");
+  assert.equal(ok.ok, true);
+  const bad = reviewPathsCheck({ criticalPaths: ["workflow/lib/engine/**", "src/**"], domains: [{ name: "api", paths: ["server/**", "src/**"], focus: "f" }] }, files);
+  assert.equal(bad.ok, false);
+  assert.equal(bad.level, "warn");
+  assert.match(bad.detail, /review\.criticalPaths `workflow\/lib\/engine\/\*\*`/);
+  assert.match(bad.detail, /review\.domains\.api `server\/\*\*`/);
+  assert.doesNotMatch(bad.detail, /`src\/\*\*`/);
+  // A bare folder name matches no file below it, also in the plan check (pathsOverlap): the warning is true.
+  assert.equal(reviewPathsCheck({ criticalPaths: ["demos/web"] }, files).ok, false);
+});
+
+test("reviewPathsCheck: no line for the built-in domains, no globs, or an unreadable file list", () => {
+  assert.equal(reviewPathsCheck({ criticalPaths: [], domains: DEFAULT_DOMAINS }, ["src/app.py"]), null);
+  assert.equal(reviewPathsCheck({}, ["src/app.py"]), null);
+  assert.equal(reviewPathsCheck({ criticalPaths: ["nothing/**"] }, null), null);
 });

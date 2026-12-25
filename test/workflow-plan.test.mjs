@@ -13,7 +13,7 @@ import { launch } from "../workflow/lib/engine/launch.mjs";
 import { decide, requestDecision } from "../workflow/lib/engine/decisions.mjs";
 import { readRun } from "../workflow/lib/engine/runs.mjs";
 import { bindAgent } from "../workflow/lib/engine/implementers.mjs";
-import { criticalHits, extractPlan, isSplit, pathsOverlap, planBlock, planOptions, planState, validatePlan } from "../workflow/lib/plan.mjs";
+import { DEFAULT_CRITICAL_PATHS, criticalHits, extractPlan, isSplit, pathsOverlap, planBlock, planOptions, planState, validatePlan } from "../workflow/lib/plan.mjs";
 import { reportIn } from "../workflow/lib/engine/delivery.mjs";
 import { PLAN, planItem, planned } from "./plan-helper.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
@@ -40,10 +40,11 @@ test("plan: touching review.criticalPaths needs at least one reviewer; at most r
   assert.equal(pathsOverlap("workflow/lib/engine/tick.mjs", "workflow/lib/engine/**"), true);
   assert.equal(pathsOverlap("workflow/lib/**", "workflow/lib/engine/**"), true, "a wider planned glob covers the critical one");
   assert.equal(pathsOverlap("docs/x.md", "workflow/lib/engine/**"), false);
+  const criticalPaths = ["workflow/lib/engine/**"];
   const engine = { ...PLAN, paths: ["workflow/lib/engine/tick.mjs"] };
-  assert.deepEqual(criticalHits(engine), ["workflow/lib/engine/tick.mjs"]);
-  assert.match(validatePlan(engine).join(), /criticalPaths .*at least one reviewer/);
-  assert.deepEqual(validatePlan({ ...engine, review: { reviewers: [{ focus: "lease", paths: ["workflow/lib/engine/**"] }], why: "engine" } }), []);
+  assert.deepEqual(criticalHits(engine, criticalPaths), ["workflow/lib/engine/tick.mjs"]);
+  assert.match(validatePlan(engine, { criticalPaths }).join(), /criticalPaths .*at least one reviewer/);
+  assert.deepEqual(validatePlan({ ...engine, review: { reviewers: [{ focus: "lease", paths: ["workflow/lib/engine/**"] }], why: "engine" } }, { criticalPaths }), []);
   const three = { focus: "f", paths: ["src/x.mjs"] };
   assert.match(validatePlan({ ...PLAN, review: { reviewers: [three, three, three], why: "w" } }, { maxReviewers: 2 }).join(), /at most review.maxReviewers \(2\)/);
 });
@@ -343,4 +344,12 @@ test("planState: a trusted apm:stage-accepted comment makes a valid plan stale, 
   const missing = planState(issue(5, ["Ready"], { items: [accepted("apm-bot[bot]", true, "2026-03-01T00:00:00Z")] }), appConfig);
   assert.equal(missing.state, "missing");
   assert.equal(missing.since, "2026-03-01T00:00:00Z");
+});
+
+test("plan: the kit has no default critical paths, so no path needs a reviewer until the repository names one", () => {
+  assert.deepEqual(DEFAULT_CRITICAL_PATHS, []);
+  const engine = { ...PLAN, paths: ["workflow/lib/engine/tick.mjs"] };
+  assert.deepEqual(criticalHits(engine), []);
+  assert.deepEqual(validatePlan(engine), []);
+  assert.deepEqual(planOptions({}).criticalPaths, []);
 });
