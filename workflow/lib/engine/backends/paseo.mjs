@@ -17,6 +17,7 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import { connectPaseo } from "../../../../server/paseo-connect.mjs";
+import { ensureAgentProject, listAllWorkspaces } from "../../../../server/paseo-workspace.mjs";
 import { acceptsOutputSchema, BYPASS_MODES, hasObservableSkills, paseoModeAlias, PROVIDER_IDS, providerFor } from "../../providers/index.mjs";
 import { realPath } from "../../paths.mjs";
 import { toPaseo } from "../models.mjs";
@@ -365,16 +366,9 @@ export function paseoBackend(initialApi, { client: initialClient = null, reconne
   };
   // The id of the project whose root directory is `root` (the name is only a label, and the state directory already
   // tells repositories apart), made on first use: an empty directory added as a project and renamed. Only with a client.
-  const ensureProject = client && typeof client.addProject === "function" ? async ({ name, root }) => {
-    const found = ((await api.projects.list()).projects ?? []).find((p) => p.projectRootPath === root);
-    if (found) return found.projectId;
-    fs.mkdirSync(root, { recursive: true });
-    const added = await client.addProject(root);
-    const id = added?.project?.projectId;
-    if (!id) throw new Error(`Paseo could not add the project ${name}: ${added?.error ?? "no project returned"}`);
-    await client.renameProject(id, name);
-    return id;
-  } : null;
+  const ensureProject = client && typeof client.addProject === "function"
+    ? (project) => ensureAgentProject({ api, client }, project)
+    : null;
   // The id of the project whose root is the repository's primary checkout `root`; never one made here (ensureProject renames).
   const primaryProjectIdOf = async (root) => {
     const project = ((await api.projects.list()).projects ?? []).find((p) => p.projectRootPath && sameFolder(p.projectRootPath, root));
@@ -516,17 +510,7 @@ export function paseoBackend(initialApi, { client: initialClient = null, reconne
     return null;
   }
 
-  async function listAllWorkspaces() {
-    const out = [];
-    let cursor;
-    for (let page = 0; page < MAX_PAGES; page++) {
-      const res = await api.workspaces.list({ filter: { includeBackground: true, includeInternal: true }, page: { limit: PAGE, ...(cursor ? { cursor } : {}) } });
-      out.push(...res.entries.map((w) => ({ id: w.id, directory: w.workspaceDirectory ?? null, projectId: w.projectId ?? null })));
-      if (!res.pageInfo?.hasMore || !res.pageInfo.nextCursor) return out;
-      cursor = res.pageInfo.nextCursor;
-    }
-    throw new Error(`Paseo lists more than ${MAX_PAGES * PAGE} workspaces`);
-  }
+  const listWorkspaces = () => listAllWorkspaces(api);
 
   // The agent's create options; refuses a provider that would launch in a bypass permission mode.
   async function buildOptions(spec) {
@@ -579,7 +563,7 @@ export function paseoBackend(initialApi, { client: initialClient = null, reconne
     const projectId = await primaryProjectIdOf(spec.cwd).catch((e) => (log(`supervisor: no workspace made: ${e.message}`), null));
     if (!projectId) return {};
     // A list that cannot be read leaves the workspace unnamed.
-    const listed = await listAllWorkspaces().catch((e) => { ignore("workspace list unreadable; the workspace stays unnamed", e); return null; });
+    const listed = await listWorkspaces().catch((e) => { ignore("workspace list unreadable; the workspace stays unnamed", e); return null; });
     const before = new Set((listed ?? []).filter((w) => w.directory && sameFolder(w.directory, spec.cwd)).map((w) => w.id));
     const ws = await api.workspaces.create({
       source: { kind: "directory", path: spec.cwd, projectId },
@@ -709,7 +693,7 @@ export function paseoBackend(initialApi, { client: initialClient = null, reconne
       await api.workspaces.archive(workspaceId);
     },
     // Every Paseo workspace as { id, directory, projectId }. Fails rather than return a cut-off list.
-    listWorkspaces: listAllWorkspaces,
+    listWorkspaces,
     ...(ensureProject ? { ensureProject } : {}),
     // Every Paseo project as { id, path } (the project list is not paged).
     async listProjects() {

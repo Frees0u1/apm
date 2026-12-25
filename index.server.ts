@@ -1,6 +1,6 @@
 import { execFile, spawn } from "node:child_process";
 import { constants } from "node:fs";
-import { mkdir, open, realpath, rm, stat } from "node:fs/promises";
+import { open, realpath, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -32,6 +32,8 @@ import { createApm, sidebarHandler, type Part } from "./server/apm";
 import { boardChangesHandler, requestsFeedHandler, type BoardChange } from "./server/feeds";
 import { createLineReader, fsLineDeps } from "./server/line";
 import { connectBoard } from "./server/paseo-connection";
+import { stateDirOf } from "./server/apm-paths.mjs";
+import { draftRequestSpec, ensureDraftWorkspace } from "./server/paseo-workspace.mjs";
 import { createWebhook, newWebhookSecret } from "./server/webhook";
 import { createNotices } from "./server/notices";
 import { buildAbout } from "./server/about";
@@ -108,6 +110,11 @@ export default function contribute(server: PluginServerContext) {
       }
     };
   })();
+  // The board's own daemon connection (the server context has no PaseoApi outside handlers, and no daemon client for
+  // project management). Shared by the engine host (checkout lookup) and New request (`APM/draft-request` workspace).
+  let connection: ReturnType<typeof connectBoard> | null = null;
+  const paseoConn = () => (connection ??= connectBoard().catch((e) => { connection = null; throw e; }));
+  const paseoApi = async () => (await paseoConn()).api;
   // New request (docs/design.md section 6).
   const intake = createIntake({
     gh: (args, input) => gh(args, input),
@@ -116,12 +123,9 @@ export default function contribute(server: PluginServerContext) {
     workflow: async (repo) => (await repoWorkflow(repo)).workflow,
     formats: formatsOf,
     notify: (n) => server.notifications.send(n),
-    scratch: async () => {
-      // One directory for every request agent: Paseo registers a project per directory an agent starts in, so a
-      // directory per request would add a project per request.
-      const dir = join(cache, "requests");
-      await mkdir(dir, { recursive: true });
-      return dir;
+    draftWorkspace: async (repo) => {
+      const { api, client } = await paseoConn();
+      return ensureDraftWorkspace({ api, client, log: (m) => console.warn(m) }, draftRequestSpec(stateDirOf(repo), repo), repo);
     },
     discard: (id) => rm(join(cache, "request-images", id), { recursive: true, force: true }),
     saveImages: (id, images) => saveImages(join(cache, "request-images", id), images),
@@ -135,8 +139,6 @@ export default function contribute(server: PluginServerContext) {
   // The engine (docs/architecture-v2/03 3.5): one per board repository, each tick a child `apm-flow engine tick
   // --paseo`. Finding a repository's checkout needs the Paseo workspaces, through the board's own daemon connection
   // (the server context has no PaseoApi, spike S1).
-  let connection: ReturnType<typeof connectBoard> | null = null;
-  const paseoApi = async () => (await (connection ??= connectBoard().catch((e) => { connection = null; throw e; }))).api;
   let webhookLive = (_repo: string) => false;
   let onEngineTick = (_repo: string) => {};
   const engines = createEngineHost({

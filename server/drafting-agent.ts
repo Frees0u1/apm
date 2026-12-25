@@ -1,12 +1,14 @@
 // Which agent drafts a New request: suggested over every provider of the host (never the profile), the light model with
 // low thinking. The listing of providers and models and the pure helpers live here; intake-agent.ts holds the rest of the Paseo calls.
-import type { PaseoAgentHandle, PaseoApi } from "@getpaseo/client";
+import type { PaseoAgentCreateOptions, PaseoAgentHandle, PaseoApi, PaseoWorkspaceAgentCreateOptions } from "@getpaseo/client";
 import { ignore } from "../shared/ignore.mjs";
 import { sameName } from "../shared/helpers.mjs";
 
 type Api = Pick<PaseoApi, "providers">;
-type AgentApi = Pick<PaseoApi, "agents" | "providers">;
-type LightAgentCreateParams = Omit<Parameters<PaseoApi["agents"]["create"]>[0], "config">;
+type AgentApi = Pick<PaseoApi, "agents" | "providers"> & Partial<Pick<PaseoApi, "workspaces">>;
+type LightAgentCreateParams =
+  | Omit<PaseoAgentCreateOptions, "config">
+  | ({ workspaceId: string } & Omit<PaseoWorkspaceAgentCreateOptions, "config">);
 const PLANNING = "planning";
 const SAFE = "safe";
 
@@ -92,8 +94,18 @@ export async function models(api: Api, provider: string) {
   }
 }
 
+function startAgent(api: AgentApi, params: LightAgentCreateParams, config: Parameters<PaseoApi["agents"]["create"]>[0]["config"]): Promise<PaseoAgentHandle> {
+  if ("workspaceId" in params) {
+    if (!api.workspaces) throw new Error("Paseo workspaces API is unavailable");
+    const { workspaceId, ...wsParams } = params;
+    return api.workspaces.ref(workspaceId).agents.create({ ...wsParams, config });
+  }
+  return api.agents.create({ ...params, config });
+}
+
 // Picks a usable safe/planning provider (pinned or ranked by headroom), selects its pinned or light model + thinking,
-// and calls `api.agents.create`. Caller-provided `create` may be a lazy factory so missing providers fail early.
+// and calls `api.agents.create` (or `api.workspaces.ref(workspaceId).agents.create` when `workspaceId` is set).
+// Caller-provided `create` may be a lazy factory so missing providers fail early.
 export async function createLightAgent(opts: {
   api: AgentApi;
   pinnedProvider?: string;
@@ -119,11 +131,9 @@ export async function createLightAgent(opts: {
     const model = (pinnedModel?.provider === target && pinnedModel.model) || light.model?.id;
     if (!mode || !model) { lastError = new Error(`${target} lists no models on this host`); continue; }
     const thinking = model === light.model?.id ? light.thinking : null;
+    const config = { provider: `${target}/${model}`, modeId: mode, ...(thinking ? { thinkingOptionId: thinking } : {}) };
     try {
-      return await api.agents.create({
-        ...createParams,
-        config: { provider: `${target}/${model}`, modeId: mode, ...(thinking ? { thinkingOptionId: thinking } : {}) },
-      });
+      return await startAgent(api, createParams, config);
     } catch (e) { lastError = e; }
   }
   throw lastError instanceof Error ? lastError : new Error(startFailedError);

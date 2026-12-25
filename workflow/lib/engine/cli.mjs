@@ -321,7 +321,19 @@ function handoffText({ issue, from, to, yes, json, runId, engine, by, fail }, co
 // when there is none); only `permission` needs one, so cancel and handoff go on without it. Returns the text to print.
 export async function runEngineActionCli({ sub, id, request, answer, dir, root, by, option, flag, fail, connect, loadConfig, store, filingGh = null, backendOf = (paseo) => (paseo ? paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) : null) }) {
   const engineOf = () => ({ dir, config: loadConfig(root), store, now: () => Date.now(), ...(filingGh ? { filingGh } : {}) });
-  if (sub === "permission" && (id === "supervisor" || id === "overseer")) {
+  const supervisorAsk = sub === "permission" && (id === "supervisor" || id === "overseer");
+  // A held filing is answered by the engine alone: no agent, and its run (or the supervisor session) may be gone.
+  const filingRun = supervisorAsk ? "supervisor" : id;
+  if (sub === "permission" && readFiling(stateOf(dir), filingRun, request)) {
+    try {
+      const res = await answerPermission(engineOf(), filingRun, request, answer, { by, note: option("--note", null), draft: parseDraftOption(option("--draft", null)) });
+      return formatPermissionAnswer(res, supervisorAsk ? "the supervisor" : `run ${id}`);
+    } catch (e) {
+      if (["NOT_PENDING", "INVALID_ANSWER", "INVALID_DRAFT", "FILING_FAILED"].includes(e.code)) fail(e.message);
+      throw e;
+    }
+  }
+  if (supervisorAsk) {
     return withPaseo(connect, async (paseo) => {
       const backend = backendOf(paseo);
       try {
@@ -334,16 +346,6 @@ export async function runEngineActionCli({ sub, id, request, answer, dir, root, 
         backend?.dispose?.();
       }
     });
-  }
-  // A held filing is answered by the engine alone: no agent, and its run may be gone.
-  if (sub === "permission" && readFiling(stateOf(dir), id, request)) {
-    try {
-      const res = await answerPermission(engineOf(), id, request, answer, { by, note: option("--note", null), draft: parseDraftOption(option("--draft", null)) });
-      return formatPermissionAnswer(res, `run ${id}`);
-    } catch (e) {
-      if (["NOT_PENDING", "INVALID_ANSWER", "INVALID_DRAFT", "FILING_FAILED"].includes(e.code)) fail(e.message);
-      throw e;
-    }
   }
   const r = sub === "permission" ? resolvePermissionTarget(dir, id, request) : readRun(dir, id);
   if (!r) fail(`no run ${id}`);

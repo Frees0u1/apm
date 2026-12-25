@@ -147,10 +147,12 @@ function prSupervisorStatus(p, placed, headSha, supervisorInbox) {
     || Boolean(p.manual)
     || p.managed === false
     || placed.code === "awaiting-review"
-    || p.mine === true
     || !headSha;
   if (outOfScope) return OUT_OF_SCOPE;
-  return supervisorInbox?.byKey?.[`pr:${p.pr}:${headSha}`] ?? PENDING;
+  const hit = supervisorInbox?.byKey?.[`pr:${p.pr}:${headSha}`];
+  if (hit) return hit;
+  // The maintainer account wrote this PR and the supervisor cannot approve it: no entry means nothing to show.
+  return p.mine === true ? OUT_OF_SCOPE : PENDING;
 }
 
 function classifyInbox(permissions, decisions, isAutopilot, supervisorInbox) {
@@ -210,6 +212,7 @@ function mergeFactsFor(queueEntry, holdEntry, prNum, queuePositions, paused) {
   const position = queueEntry ? (queuePositions.get(prNum) ?? queueEntry.position ?? null) : null;
   return {
     why: mergeEntry.why ?? null,
+    clears: mergeEntry.clears ?? null,
     until: mergeEntry.until ?? null,
     step: mergeEntry.step ?? null,
     attempts: mergeEntry.attempts ?? null,
@@ -248,7 +251,10 @@ function needsYouHoldFor(placed, holdEntry, queueEntry) {
   // rework, so its hold waits on the maintainer.
   const entry = holdEntry ?? queueEntry;
   if (!entry || !entry.needsYou || placed.column === "merge") return null;
-  const activeRework = placed.column === "revise" && placed.code !== "held" && !entry.outside;
+  // A `Working` hold that no agent can clear (Manual or outside, needsYou) has no rework either: red CI or a conflict on
+  // such a PR must not hide it.
+  const noAgent = entry.outside || (entry.code === "working" && entry.needsYou);
+  const activeRework = placed.column === "revise" && placed.code !== "held" && !noAgent;
   return activeRework ? null : entry;
 }
 

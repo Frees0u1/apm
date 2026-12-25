@@ -7,8 +7,10 @@ import path from "node:path";
 import test from "node:test";
 import { ignore } from "../shared/ignore.mjs";
 import { assertBackend } from "../workflow/lib/engine/backend.mjs";
+import { agentProject, draftRequestWorkspace } from "../workflow/lib/engine/agent-projects.mjs";
 import { agentView, connectEngine, finalTurn, MANUAL_USAGE_REFRESH_MS, markAgentTitle, paseoBackend, pickMode, usageFromMuseCli, withBackend, withPaseo } from "../workflow/lib/engine/backends/paseo.mjs";
 import { connectPaseo, ownerSocket, paseoUrl, readCredential } from "../server/paseo-connect.mjs";
+import { DRAFT_REQUEST_TITLE, draftRequestSpec, ensureDraftWorkspace } from "../server/paseo-workspace.mjs";
 
 // A fake PaseoApi with the calls the backend makes, recording them.
 function fakeApi({ agents = [], workspaces = {}, models = { claude: [{ id: "claude-haiku-5-5" }, { id: "claude-sonnet-5-5", isDefault: true }] }, modes = { claude: [{ id: "default" }, { id: "acceptEdits" }] } } = {}) {
@@ -1439,4 +1441,116 @@ test("owners call backend.dispose() before paseo.close() on shutdown (#1666)", a
     const src = fs.readFileSync(new URL(file, import.meta.url), "utf8");
     assert.equal([...src.matchAll(/withBackend\(/g)].length, count, `${file}: every direct paseoBackend site wraps the backend in withBackend`);
   }
+});
+
+test("ensureDraftWorkspace: creates and titles APM/draft-request in <repo>/agents, reuses live workspace, repairs failed title, avoids archived replay, and requires daemon client", async (t) => {
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "apm-draft-ws-")));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const stateDir = path.join(tmp, "state");
+  fs.mkdirSync(stateDir);
+  const spec = draftRequestWorkspace(stateDir, "acme/widgets");
+  assert.deepEqual(spec, draftRequestSpec(stateDir, "acme/widgets"));
+  assert.deepEqual(spec.project, agentProject(stateDir, "acme/widgets"));
+  assert.equal(spec.project.name, "widgets/agents");
+  assert.equal(spec.title, DRAFT_REQUEST_TITLE);
+  assert.equal(spec.path, path.join(stateDir, "requests"));
+  assert.equal(fs.existsSync(path.join(spec.path, ".git")), false);
+
+  const projects = [];
+  const workspaces = [];
+  const byKey = new Map();
+  const calls = [];
+  let wsSeq = 0;
+  let failNextTitle = false;
+  let hideArchivedInList = false;
+  const api = {
+    projects: { list: async () => ({ projects }) },
+    workspaces: {
+      list: async (opts) => ({
+        entries: hideArchivedInList || !opts?.filter?.includeArchived
+          ? workspaces.filter((w) => !w.archivedAt)
+          : workspaces,
+        pageInfo: { hasMore: false, nextCursor: null },
+      }),
+      create: async (opts) => {
+        calls.push(["workspaces.create", opts]);
+        // Match real Paseo semantics: a repeated idempotencyKey returns the previously stored workspace.
+        if (opts.idempotencyKey && byKey.has(opts.idempotencyKey)) return byKey.get(opts.idempotencyKey);
+        const ws = { id: `ws-${++wsSeq}`, name: "requests", workspaceDirectory: opts.source.path, projectId: opts.source.projectId, archivedAt: null };
+        workspaces.push(ws);
+        if (opts.idempotencyKey) byKey.set(opts.idempotencyKey, ws);
+        return ws;
+      },
+      ref: (id) => ({
+        setTitle: async (title) => {
+          calls.push(["setTitle", id, title]);
+          if (failNextTitle) { failNextTitle = false; throw new Error("title rpc failed"); }
+          const ws = workspaces.find((w) => w.id === id);
+          if (ws) ws.name = title;
+        },
+      }),
+    },
+  };
+  const client = {
+    addProject: async (root) => {
+      calls.push(["addProject", root]);
+      const p = { projectId: "proj-agents", projectRootPath: root };
+      projects.push(p);
+      return { project: p };
+    },
+    renameProject: async (id, name) => { calls.push(["renameProject", id, name]); },
+  };
+
+  // Without a daemon client, throws and creates no project or workspace.
+  await assert.rejects(ensureDraftWorkspace({ api, client: null }, spec, "acme/widgets"), /no Paseo daemon client/);
+  assert.deepEqual(calls, []);
+
+  // First call creates the agents project, creates the workspace with a per-repo idempotency key, and titles it.
+  // Simulate a failed initial setTitle: the workspace still returns, and the next reuse repairs its title.
+  failNextTitle = true;
+  const first = await ensureDraftWorkspace({ api, client }, spec, "acme/widgets");
+  assert.deepEqual(first, { workspaceId: "ws-1", cwd: spec.path });
+  assert.equal(fs.existsSync(spec.path), true);
+  assert.equal(fs.existsSync(path.join(spec.path, ".git")), false);
+  assert.equal(workspaces[0].name, "requests");
+  assert.deepEqual(calls, [
+    ["addProject", spec.project.root],
+    ["renameProject", "proj-agents", "widgets/agents"],
+    ["workspaces.create", { source: { kind: "directory", path: spec.path, projectId: "proj-agents" }, idempotencyKey: "apm:draft-request:acme/widgets" }],
+    ["setTitle", "ws-1", "APM/draft-request"],
+  ]);
+
+  // Second call reuses the live workspace and repairs the title because its listed name was still "requests".
+  calls.length = 0;
+  const second = await ensureDraftWorkspace({ api, client }, spec, "acme/widgets");
+  assert.deepEqual(second, { workspaceId: "ws-1", cwd: spec.path });
+  assert.equal(workspaces[0].name, "APM/draft-request");
+  assert.deepEqual(calls, [["setTitle", "ws-1", "APM/draft-request"]]);
+
+  // Third call reuses the live workspace without calling workspaces.create or setTitle again.
+  calls.length = 0;
+  const third = await ensureDraftWorkspace({ api, client }, spec, "acme/widgets");
+  assert.deepEqual(third, { workspaceId: "ws-1", cwd: spec.path });
+  assert.deepEqual(calls, []);
+
+  // Once the workspace is archived, the idempotency key advances so Paseo's key cache does not replay ws-1.
+  workspaces[0].archivedAt = "2026-12-25T10:00:00Z";
+  calls.length = 0;
+  const fourth = await ensureDraftWorkspace({ api, client }, spec, "acme/widgets");
+  assert.deepEqual(fourth, { workspaceId: "ws-2", cwd: spec.path });
+  const fourthCreate = calls.find((c) => c[0] === "workspaces.create")[1];
+  assert.notEqual(fourthCreate.idempotencyKey, "apm:draft-request:acme/widgets");
+  assert.ok(calls.some((c) => c[0] === "setTitle" && c[1] === "ws-2" && c[2] === "APM/draft-request"));
+
+  // Even when a daemon omits archived workspaces from workspaces.list and replays the archived workspace for the
+  // initial key, ensureDraftWorkspace detects the archived response and retries once with a fresh key.
+  workspaces[1].archivedAt = "2026-12-25T11:00:00Z";
+  hideArchivedInList = true;
+  calls.length = 0;
+  const fifth = await ensureDraftWorkspace({ api, client }, spec, "acme/widgets");
+  assert.deepEqual(fifth, { workspaceId: "ws-3", cwd: spec.path });
+  const fifthCreates = calls.filter((c) => c[0] === "workspaces.create");
+  assert.equal(fifthCreates.length, 2);
+  assert.notEqual(fifthCreates[0][1].idempotencyKey, fifthCreates[1][1].idempotencyKey);
+  assert.ok(calls.some((c) => c[0] === "setTitle" && c[1] === "ws-3" && c[2] === "APM/draft-request"));
 });

@@ -23,9 +23,11 @@ class FakeAgent {
   onSend?: (text: string) => void;
   labels: Record<string, string>;
   id: string;
+  workspaceId: string | null;
   options: Record<string, unknown>;
-  constructor(id: string, options: Record<string, unknown>) {
+  constructor(id: string, options: Record<string, unknown>, workspaceId: string | null = null) {
     this.id = id;
+    this.workspaceId = workspaceId;
     this.options = options;
     this.metadata = structuredClone(options.metadata as Record<string, unknown>);
     this.labels = options.labels as Record<string, string>;
@@ -64,28 +66,39 @@ const workflow: Workflow = workflowSchema.parse({
   ],
 });
 
-function setup(opts: { modes?: Record<string, { id: string; colorTier?: string }[]>; workflow?: Workflow | (() => Workflow); formats?: RepoFormats; script?(a: FakeAgent): void; gh?(args: string[], input?: string): string | undefined } = {}) {
+function setup(opts: { modes?: Record<string, { id: string; colorTier?: string }[]>; workflow?: Workflow | (() => Workflow); formats?: RepoFormats; script?(a: FakeAgent): void; gh?(args: string[], input?: string): string | undefined; draftWorkspace?(repo: string): Promise<{ workspaceId: string; cwd: string }> } = {}) {
   const agents = new Map<string, FakeAgent>();
   const created: FakeAgent[] = [];
+  const archivedWorkspaces: string[] = [];
   const calls: { args: string[]; input?: string }[] = [];
   const notes: { title: string; key?: string }[] = [];
   const issues = new Map<number, { number: number; state: string; title: string; body: string; html_url: string; labels: { name: string }[]; type: { name: string } | null }>();
   let next = 240;
   const modes = opts.modes ?? { claude: [{ id: "default" }, { id: "plan", colorTier: "planning" }], codex: [{ id: "auto" }] };
+  const createAgent = async (o: Record<string, unknown>, workspaceId: string | null = null) => {
+    const a = new FakeAgent(`agent-${created.length + 1}`, o, workspaceId);
+    agents.set(a.id, a);
+    created.push(a);
+    opts.script?.(a);
+    return a;
+  };
   const api = {
     agents: {
-      async create(o: Record<string, unknown>) {
-        const a = new FakeAgent(`agent-${created.length + 1}`, o);
-        agents.set(a.id, a);
-        created.push(a);
-        opts.script?.(a);
-        return a;
-      },
+      create: (o: Record<string, unknown>) => createAgent(o, null),
       ref: (x: string | { id: string }) => agents.get(typeof x === "string" ? x : x.id)!,
       async list(o: { filter: { labels: Record<string, string> } }) {
         const want = o.filter.labels[META_KEY];
         return { entries: [...agents.values()].filter((a) => a.labels[META_KEY] === want).map((agent) => ({ agent })), pageInfo: { hasMore: false, nextCursor: null } };
       },
+    },
+    workspaces: {
+      ref: (id: string) => ({
+        agents: {
+          create: (o: Record<string, unknown>) => createAgent(o, id),
+        },
+        archive: async () => { archivedWorkspaces.push(id); },
+      }),
+      archive: async (id: string) => { archivedWorkspaces.push(id); },
     },
     providers: {
       listAvailable: async () => ({ providers: Object.keys(modes).map((provider) => ({ provider, available: true })) }),
@@ -137,7 +150,7 @@ function setup(opts: { modes?: Record<string, { id: string; colorTier?: string }
     workflow: async () => { if (flags.workflowDown) throw new Error("workflow down"); return typeof opts.workflow === "function" ? opts.workflow() : (opts.workflow ?? workflow); },
     formats: async () => opts.formats ?? { formats: kitFormats(), source: "kit", error: null },
     notify: async (n) => { notes.push(n); return { status: "sent" }; },
-    scratch: async () => "/tmp/apm-requests",
+    draftWorkspace: opts.draftWorkspace ?? (async (repo: string) => ({ workspaceId: `ws-draft-${repo.toLowerCase()}`, cwd: `/state/${repo.replace("/", "-")}/requests` })),
     discard: async (id) => { discarded.push(id); stored.delete(id); },
     saveImages: async (id, images) => { stored.set(id, images); },
     loadImages: async (id) => stored.get(id) ?? [],
@@ -148,7 +161,7 @@ function setup(opts: { modes?: Record<string, { id: string; colorTier?: string }
   const intake = createIntake(deps);
   const drain = async () => { while (intake.inflight.size) await Promise.all([...intake.inflight.values()]); };
   const paseo = api as never;
-  return { intake, paseo, agents, created, calls, notes, issues, drain, discarded, stored, flags, tick: (ms: number) => { now += ms; } };
+  return { intake, paseo, agents, created, archivedWorkspaces, calls, notes, issues, drain, discarded, stored, flags, tick: (ms: number) => { now += ms; } };
 }
 
 const ID = "req-0001-abcd";
@@ -162,9 +175,10 @@ test("submit: drafts in plan mode in an empty folder; never files until confirme
   await s.drain();
   const [a] = s.created;
   assert.equal(s.created.length, 1);
-  const o = a.options as { config: { provider: string; modeId: string }; cwd: string; idempotencyKey: string; background: boolean; labels: Record<string, string>; prompt: string };
+  const o = a.options as { config: { provider: string; modeId: string }; cwd?: string; idempotencyKey: string; background: boolean; labels: Record<string, string>; prompt: string };
   assert.deepEqual(o.config, { provider: "claude/sonnet", modeId: "plan" });
-  assert.equal(o.cwd, "/tmp/apm-requests");
+  assert.equal(a.workspaceId, "ws-draft-acme/widgets");
+  assert.equal(o.cwd, undefined);
   assert.equal(o.idempotencyKey, `${ID}:1`);
   assert.equal(o.background, true);
   assert.deepEqual(o.labels, { [META_KEY]: "acme/widgets" });
@@ -324,7 +338,7 @@ test("images go to the drafting agent, and again to a retried one; never to GitH
   assert.equal(s.stored.has(ID), false, "removed once filed");
 });
 
-test("every request agent, and a Retry, starts in the one shared directory, so Paseo gets one project, not one per request", async () => {
+test("every request agent, and a Retry, starts in the repository's shared draft-request workspace", async () => {
   const s = setup({ script: (a) => { a.entries = [say("t1", "not json")]; } });
   await s.intake.submit(s.paseo, { repo: "acme/widgets", text: "x", requestId: ID });
   await s.intake.submit(s.paseo, { repo: "acme/widgets", text: "y", requestId: "req-0002-abcd" });
@@ -332,7 +346,7 @@ test("every request agent, and a Retry, starts in the one shared directory, so P
   await s.intake.retry(s.paseo, ID);
   await s.drain();
   assert.equal(s.created.length, 3);
-  assert.deepEqual([...new Set(s.created.map((a) => a.options.cwd))], ["/tmp/apm-requests"]);
+  assert.deepEqual([...new Set(s.created.map((a) => a.workspaceId))], ["ws-draft-acme/widgets"]);
 });
 
 test("a request without images passes none and says nothing of them", async () => {
@@ -1309,4 +1323,31 @@ test("intake.subscribe registers its abort listener with { once: true } (#1630)"
   assert.deepEqual(calls, [{ type: "abort", opts: { once: true } }]);
   ctl.abort();
   await s.drain();
+});
+
+test("draft workspace: two requests of one repository share the workspace, cleanup never archives it, and workspace failure starts no agent", async () => {
+  const s = setup({ script: (a) => { a.entries = [say("t1", answer())]; } });
+  await s.intake.submit(s.paseo, { repo: "acme/widgets", text: "first request", requestId: "req-1" });
+  await s.intake.submit(s.paseo, { repo: "acme/widgets", text: "second request", requestId: "req-2" });
+  await s.drain();
+  assert.equal(s.created.length, 2);
+  assert.equal(s.created[0].workspaceId, "ws-draft-acme/widgets");
+  assert.equal(s.created[1].workspaceId, "ws-draft-acme/widgets");
+  // Request-session cleanup (TTL expiry and discard) archives request agents and never archives the shared workspace.
+  await s.intake.discard(s.paseo, "req-1");
+  assert.ok(s.created[0].archivedAt);
+  s.tick(REQUEST_TTL_MS + 1000);
+  await s.intake.reconcile(s.paseo);
+  assert.ok(s.created[1].archivedAt);
+  assert.deepEqual(s.archivedWorkspaces, []);
+
+  // When draftWorkspace fails (no daemon client, or Paseo refuses), submit fails with the reason and starts no agent.
+  const failing = setup({
+    draftWorkspace: async () => { throw new Error("cannot open APM/draft-request in widgets/agents: the board has no Paseo daemon client"); },
+  });
+  await assert.rejects(
+    failing.intake.submit(failing.paseo, { repo: "acme/widgets", text: "blocked", requestId: "req-3" }),
+    /no Paseo daemon client/,
+  );
+  assert.equal(failing.created.length, 0);
 });

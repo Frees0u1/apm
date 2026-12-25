@@ -302,6 +302,8 @@ function narrowed(r, u, figma, policy) {
 }
 
 // One unit against the rules (configured, then the kit's), else against the manifest and the role's capabilities.
+// The rule `intake-file` and its forms (`intake-file inline`, `intake-file local`): a wait on any of them is a held filing.
+const INTAKE_MATCH = /^intake-file(?: |$)/;
 function unitDecision(u, rules, run, policy) {
   // A unit the broker could not read safely takes no allowance from a rule, but a deny still holds.
   let r = firstRule(rules, u);
@@ -310,7 +312,7 @@ function unitDecision(u, rules, run, policy) {
   // The memory edit is the other: its `sed -i` unit is marked only after every file word passed (memorySed).
   const memory = !!u.memory && r?.match === "memory-write";
   // A filing that holds a substitution is still asked: a wait grants nothing, and the card shows the whole line.
-  const intake = r?.match === "intake-file";
+  const intake = INTAKE_MATCH.test(r?.match ?? "");
   if (u.unsafe && r?.decision !== "deny" && !figma && !memory && !intake) r = null;
   r = narrowed(r, u, figma, policy);
   if (!r) return { ...judge(u, run, policy), tier: 3 };
@@ -350,7 +352,7 @@ function settle(env, out) {
   // A spawn the classifier could not name (a substitution) is still denied for a role whose rules deny spawning.
   if (spawn && pending && (KIT_RULES[run.role] || []).some((r) => r.match === "spawn-agent" && r.decision === "deny")) return out("deny", "rule:spawn-agent");
   const escaping = units.some((u, i) => u.escapes && ds[i].decision === "pending");
-  const intake = ds.some((d) => d.decision === "pending" && d.rule === "rule:intake-file");
+  const intake = ds.some((d) => d.decision === "pending" && INTAKE_MATCH.test(d.rule.replace(/^rule:/, "")));
   if (pending && ctx.unattended && !spawn && !escaping && !intake) return out("approve", "unattended-allow", { cap: worst.cap, tier: 3 });
   const held = heldWait(worst, { invariantText, spawn, escaping, intake });
   if (worst) return out(worst.decision, worst.rule, { cap: worst.cap, tier: worst.tier, ...(held ? { held } : {}) });
