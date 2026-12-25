@@ -50,15 +50,29 @@ export function outsideBlockedStep(engine, snap, now = engine.now()) {
     // A refused merge or a verifier's question already asks about this PR; a new card would supersede it.
     if (openDecisions(st).some((d) => d.kind === "ask" && d.target === `pr-${pr.number}` && !isOutsideCard(d))) continue;
     const link = prLink(pr, snap, engine.config);
-    const what = cause === "conflict" ? "has a merge conflict with its base branch" : `has failing checks on head ${shortSha(pr.headRefOid)}`;
+    const head = shortSha(pr.headRefOid);
+    const what = cause === "conflict" ? "has a merge conflict with its base branch" : `has failing checks on head ${head}`;
     const title = pr.title ? `PR #${pr.number} "${pr.title}"` : `PR #${pr.number}`;
     const { decision, created } = requestDecision(st, {
       kind: "ask", key, target: `pr-${pr.number}`, ref: { issue: link?.via === "closes" ? link.issue : null, pr: pr.number }, maintainerOnly: true,
       title: pr.title ?? null,
       question: `${title} (branch ${pr.headRefName}) ${what}. It is outside APM, so nobody updates it for you.`,
+      questionMsg: cause === "conflict"
+        ? { key: "kit.decision.outside.conflict.question", vars: { title, branch: pr.headRefName } }
+        : { key: "kit.decision.outside.ciRed.question", vars: { title, branch: pr.headRefName, head } },
       options: [
-        { id: "ack", label: "I'll update the branch", effect: `nothing changes on GitHub; APM stops asking about this head` },
-        { id: "drop", label: "Close the PR", effect: `closes PR #${pr.number} and keeps its branch${link?.via === "closes" ? `; #${link.issue} is left as it is` : ""}` },
+        {
+          id: "ack", label: "I'll update the branch", labelMsg: { key: "kit.decision.outside.ack.label" },
+          effect: `nothing changes on GitHub; APM stops asking about this head`,
+          effectMsg: { key: "kit.decision.outside.ack.effect" },
+        },
+        {
+          id: "drop", label: "Close the PR", labelMsg: { key: "kit.decision.outside.drop.label" },
+          effect: `closes PR #${pr.number} and keeps its branch${link?.via === "closes" ? `; #${link.issue} is left as it is` : ""}`,
+          effectMsg: link?.via === "closes"
+            ? { key: "kit.decision.outside.dropLinked.effect", vars: { pr: pr.number, issue: link.issue } }
+            : { key: "kit.decision.outside.drop.effect", vars: { pr: pr.number } },
+        },
       ],
       context: { role: OUTSIDE_ROLE, pr: pr.number, issue: null, head: pr.headRefOid, cause },
     }, now);

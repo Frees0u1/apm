@@ -111,14 +111,36 @@ export async function holdForHandback(engine, b, prObj, events, now = engine.now
   // Another tick may have opened the card while the list was read.
   const raced = allDecisions(st).find((d) => isHandbackCard(d) && d.ref?.issue === b.issue && ["open", "answered"].includes(d.status));
   if (raced) return raced;
+  const target = pr ? `PR #${pr}` : `Issue #${b.issue}`;
   const { decision } = requestDecision(st, {
     kind: "ask", key: handbackKey(b.issue, events[0].key), target: `issue-${b.issue}`, ref: { issue: b.issue, pr }, maintainerOnly: true,
-    question: `${pr ? `PR #${pr}` : `Issue #${b.issue}`} was handed back and has no implementer agent from APM. These events wait:\n${list}\nWho takes them?`,
+    question: `${target} was handed back and has no implementer agent from APM. These events wait:\n${list}\nWho takes them?`,
+    questionMsg: { key: "kit.decision.handback.question", vars: { target, events: list } },
     options: [
-      { id: "new", label: "Start a new agent", effect: `a new implementer agent takes the waiting events of #${b.issue} on its next turn` },
-      { id: "manual", label: "I do it myself", effect: `adds Manual to #${b.issue} and drops the waiting events; no agent starts` },
-      { id: MINE, label: "Use my session", needsNote: true, effect: `the agent whose ID is in your note becomes the implementer of #${b.issue} and takes the waiting events; the engine refuses an agent it cannot check and asks again` },
-      ...suggestions.map((s) => ({ id: s.option, label: `Use agent ${s.agentId}${s.title ? ` (${s.title})` : ""}`, effect: `agent ${s.agentId}, working in the worktree of #${b.issue}, becomes the implementer and takes the waiting events` })),
+      {
+        id: "new", label: "Start a new agent", labelMsg: { key: "kit.decision.handback.new.label" },
+        effect: `a new implementer agent takes the waiting events of #${b.issue} on its next turn`,
+        effectMsg: { key: "kit.decision.handback.new.effect", vars: { issue: b.issue } },
+      },
+      {
+        id: "manual", label: "I do it myself", labelMsg: { key: "kit.decision.handback.manual.label" },
+        effect: `adds Manual to #${b.issue} and drops the waiting events; no agent starts`,
+        effectMsg: { key: "kit.decision.handback.manual.effect", vars: { issue: b.issue } },
+      },
+      {
+        id: MINE, label: "Use my session", labelMsg: { key: "kit.decision.handback.mine.label" }, needsNote: true,
+        effect: `the agent whose ID is in your note becomes the implementer of #${b.issue} and takes the waiting events; the engine refuses an agent it cannot check and asks again`,
+        effectMsg: { key: "kit.decision.handback.mine.effect", vars: { issue: b.issue } },
+      },
+      ...suggestions.map((s) => ({
+        id: s.option,
+        label: `Use agent ${s.agentId}${s.title ? ` (${s.title})` : ""}`,
+        labelMsg: s.title
+          ? { key: "kit.decision.handback.suggestTitled.label", vars: { agentId: s.agentId, title: s.title } }
+          : { key: "kit.decision.handback.suggest.label", vars: { agentId: s.agentId } },
+        effect: `agent ${s.agentId}, working in the worktree of #${b.issue}, becomes the implementer and takes the waiting events`,
+        effectMsg: { key: "kit.decision.handback.suggest.effect", vars: { agentId: s.agentId, issue: b.issue } },
+      })),
     ],
     context: { role: HANDBACK_ROLE, issue: b.issue, pr, events: events.map((e) => e.key), suggestions },
   }, now);

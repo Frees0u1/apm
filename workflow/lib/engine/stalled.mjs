@@ -103,19 +103,56 @@ export function quotaNow(engine, targets, now = engine.now()) {
 function retryOption(s, original) {
   switch (s.kind) {
     case "implementer":
-      if (s.notStarted) return { label: "Retry", effect: `starts the session for #${s.issue} again${original ? ` on ${original}` : ""}, once the fix named above is done` };
+      if (s.notStarted) {
+        return {
+          label: "Retry", labelMsg: { key: "kit.decision.option.retry.label" },
+          effect: `starts the session for #${s.issue} again${original ? ` on ${original}` : ""}, once the fix named above is done`,
+          effectMsg: original
+            ? { key: "kit.decision.stalled.retryNotStartedOn.effect", vars: { issue: s.issue, model: original } }
+            : { key: "kit.decision.stalled.retryNotStarted.effect", vars: { issue: s.issue } },
+        };
+      }
       return s.sessionGone
-        ? { label: "Continue in a new session", effect: `starts a new session${original ? ` on ${original}` : ""} for #${s.issue}, carrying over the previous conversation when possible or reading the latest state from GitHub` }
-        : { label: "Retry", effect: `resumes the current session${original ? ` on ${original}` : ""} for #${s.issue} to try again` };
+        ? {
+          label: "Continue in a new session", labelMsg: { key: "kit.decision.stalled.retryNewSession.label" },
+          effect: `starts a new session${original ? ` on ${original}` : ""} for #${s.issue}, carrying over the previous conversation when possible or reading the latest state from GitHub`,
+          effectMsg: original
+            ? { key: "kit.decision.stalled.retryNewSessionOn.effect", vars: { issue: s.issue, model: original } }
+            : { key: "kit.decision.stalled.retryNewSession.effect", vars: { issue: s.issue } },
+        }
+        : {
+          label: "Retry", labelMsg: { key: "kit.decision.option.retry.label" },
+          effect: `resumes the current session${original ? ` on ${original}` : ""} for #${s.issue} to try again`,
+          effectMsg: original
+            ? { key: "kit.decision.stalled.retryResumeOn.effect", vars: { issue: s.issue, model: original } }
+            : { key: "kit.decision.stalled.retryResume.effect", vars: { issue: s.issue } },
+        };
     case "reviewer":
-      return { label: "Retry missing reviewers", effect: `runs the missing reviewers on PR #${s.pr} again before verification` };
+      return {
+        label: "Retry missing reviewers", labelMsg: { key: "kit.decision.stalled.retryReviewer.label" },
+        effect: `runs the missing reviewers on PR #${s.pr} again before verification`,
+        effectMsg: { key: "kit.decision.stalled.retryReviewer.effect", vars: { pr: s.pr } },
+      };
     case "merge":
-      return { label: "Retry merge", effect: `tries merging PR #${s.pr} again on the next check if it is still ready` };
+      return {
+        label: "Retry merge", labelMsg: { key: "kit.decision.stalled.retryMerge.label" },
+        effect: `tries merging PR #${s.pr} again on the next check if it is still ready`,
+        effectMsg: { key: "kit.decision.stalled.retryMerge.effect", vars: { pr: s.pr } },
+      };
     case "orphan":
-      return { label: "Resume work", effect: `starts an implementer on #${s.issue} to pick up from the latest state on GitHub` };
+      return {
+        label: "Resume work", labelMsg: { key: "kit.decision.stalled.retryOrphan.label" },
+        effect: `starts an implementer on #${s.issue} to pick up from the latest state on GitHub`,
+        effectMsg: { key: "kit.decision.stalled.retryOrphan.effect", vars: { issue: s.issue } },
+      };
     default: {
       const role = s.retry?.job?.role ?? s.kind;
-      return { label: `Run ${role} again`, effect: `starts a fresh ${role} run for ${where(s)} when a provider is available` };
+      const target = where(s);
+      return {
+        label: `Run ${role} again`, labelMsg: { key: "kit.decision.stalled.retryRole.label", vars: { role } },
+        effect: `starts a fresh ${role} run for ${target} when a provider is available`,
+        effectMsg: { key: "kit.decision.stalled.retryRole.effect", vars: { role, target } },
+      };
     }
   }
 }
@@ -213,6 +250,24 @@ export function openStallDecisions(engine, snap = null, now = engine.now()) {
   return opened;
 }
 
+function dropEffectMsgOf(target, issue, pr) {
+  if (issue && pr) return { key: "kit.decision.stalled.dropIssuePr.effect", vars: { target, issue, pr } };
+  if (issue) return { key: "kit.decision.stalled.dropIssue.effect", vars: { target, issue } };
+  if (pr) return { key: "kit.decision.stalled.dropPr.effect", vars: { target, pr } };
+  return { key: "kit.decision.stalled.dropTarget.effect", vars: { target } };
+}
+
+function freshOptionOf(s, original, b) {
+  if (s.kind !== "implementer" || !b?.agent?.agentId) return [];
+  return [{
+    id: "fresh", label: "Start fresh from GitHub", labelMsg: { key: "kit.decision.stalled.fresh.label" }, maintainerOnly: true,
+    effect: `archives the old session and starts a new one${original ? ` on ${original}` : ""} for #${s.issue} from the current GitHub state`,
+    effectMsg: original
+      ? { key: "kit.decision.stalled.freshOn.effect", vars: { issue: s.issue, model: original } }
+      : { key: "kit.decision.stalled.fresh.effect", vars: { issue: s.issue } },
+  }];
+}
+
 // The options a stall offers. A retry that starts a new agent (reviewers, a fresh run of a role, an orphan's
 // implementer) is the maintainer's, like a fresh session and giving up.
 function stallOptions(engine, s, original) {
@@ -220,17 +275,27 @@ function stallOptions(engine, s, original) {
   const retry = { id: "retry", ...retryOption(s, original), ...(ownSession ? {} : { maintainerOnly: true }) };
   const b = s.issue ? readBinding(engine.state, s.issue) : null;
   const pr = s.pr ?? b?.pr ?? null;
-  const fresh = s.kind === "implementer" && b?.agent?.agentId ? [{
-    id: "fresh", label: "Start fresh from GitHub", maintainerOnly: true,
-    effect: `archives the old session and starts a new one${original ? ` on ${original}` : ""} for #${s.issue} from the current GitHub state`,
-  }] : [];
+  const fresh = freshOptionOf(s, original, b);
+  const target = where(s);
   const gone = [s.issue ? `#${s.issue} returns to Triage` : null, pr ? `PR #${pr} is closed (branch kept)` : null].filter(Boolean).join(" and ");
   return [
     retry,
     ...fresh,
-    { id: "hold", label: "Park it", subscribable: true, effect: `pauses ${where(s)} so nothing runs on it until you release it (or until a chosen signal fires)` },
-    { id: "drop", label: "Give up", maintainerOnly: true, effect: `cancels active work on ${where(s)}${s.issue ? ", releases its session" : ""}${gone ? `, and ${gone}` : ""}` },
-    ...(onIssue(s) ? [{ id: "close", label: "Close issue as not planned", maintainerOnly: true, effect: `the engine stops all work on #${s.issue}, closes its open PR with a closed note, deletes its branch and worktree, and closes the issue as not planned` }] : []),
+    {
+      id: "hold", label: "Park it", labelMsg: { key: "kit.decision.option.hold.label" }, subscribable: true,
+      effect: `pauses ${target} so nothing runs on it until you release it (or until a chosen signal fires)`,
+      effectMsg: { key: "kit.decision.option.hold.effect", vars: { target } },
+    },
+    {
+      id: "drop", label: "Give up", labelMsg: { key: "kit.decision.option.giveUp.label" }, maintainerOnly: true,
+      effect: `cancels active work on ${target}${s.issue ? ", releases its session" : ""}${gone ? `, and ${gone}` : ""}`,
+      effectMsg: dropEffectMsgOf(target, s.issue, pr),
+    },
+    ...(onIssue(s) ? [{
+      id: "close", label: "Close issue as not planned", labelMsg: { key: "kit.decision.option.close.label" }, maintainerOnly: true,
+      effect: `the engine stops all work on #${s.issue}, closes its open PR with a closed note, deletes its branch and worktree, and closes the issue as not planned`,
+      effectMsg: { key: "kit.decision.option.close.effect", vars: { issue: s.issue } },
+    }] : []),
   ];
 }
 
@@ -248,10 +313,13 @@ function stalledDecision(engine, s, now, snap = null) {
   const original = modelOf(s.provider, s.model);
   const proposed = s.kind === "merge" ? null : s.kind === "implementer" ? original : "the profile's choice when the run starts";
   const title = titleOf(snap, s);
+  const who = doingOf(s);
+  const reason = plainReason(s.reason);
   return requestDecision(engineState(engine), {
     kind: "stalled", key: stallDecisionKey(s), target: targetOf(s), ref: refOf(s), run: s.run ?? null,
     title,
-    question: `${doingOf(s)} stopped: ${plainReason(s.reason)}.`,
+    question: `${who} stopped: ${reason}.`,
+    questionMsg: { key: "kit.decision.stalled.question", vars: { who, reason } },
     facts: { original, proposed, quota: s.provider ? quotaNow(engine, [s.provider], now) : "not involved", failure: failureOf(engine, s) },
     options: stallOptions(engine, s, original),
     context: { stall: s.key, at: s.at, kind: s.kind },
@@ -266,19 +334,24 @@ export function handoffDecision(engine, s, now = engine.now(), snap = null) {
   if (!all.length) return stalledDecision(engine, s, now, snap);
   const original = modelOf(pinned, b?.model ?? s.model);
   const title = titleOf(snap, s);
+  const reason = plainReason(s.reason);
+  const provider = original ?? pinned;
   const options = all.map((t, n) => ({
-    id: `model-${n + 1}`, label: `Move to ${t}`,
+    id: `model-${n + 1}`, label: `Move to ${t}`, labelMsg: { key: "kit.decision.handoff.move.label", vars: { target: t } },
     effect: `switches #${s.issue} to ${t} and continues in a new session there`,
+    effectMsg: { key: "kit.decision.handoff.move.effect", vars: { issue: s.issue, target: t } },
   }));
   return requestDecision(engineState(engine), {
     kind: "implementer-handoff", key: stallDecisionKey(s), target: `issue-${s.issue}`, ref: { issue: s.issue, pr: s.pr ?? b?.pr ?? null }, run: s.run ?? null,
     title,
     maintainerOnly: true,
-    question: `The implementer cannot continue on ${original ?? pinned}: ${plainReason(s.reason)}.`,
+    question: `The implementer cannot continue on ${provider}: ${reason}.`,
+    questionMsg: { key: "kit.decision.handoff.question", vars: { provider, reason } },
     facts: { original, proposed: all.join(" or "), quota: quotaNow(engine, [pinned, ...all], now), failure: failureOf(engine, s) },
     options: [...options, {
-      id: "wait", label: `Wait for ${pinned}`,
+      id: "wait", label: `Wait for ${pinned}`, labelMsg: { key: "kit.decision.handoff.wait.label", vars: { provider: pinned } },
       effect: `keeps #${s.issue} on ${pinned} until it is available again or you comment`,
+      effectMsg: { key: "kit.decision.handoff.wait.effect", vars: { issue: s.issue, provider: pinned } },
     }],
     context: { stall: s.key, at: s.at, kind: s.kind, issue: s.issue, targets: Object.fromEntries(options.map((o, n) => [o.id, all[n]])) },
   }, now).decision;
