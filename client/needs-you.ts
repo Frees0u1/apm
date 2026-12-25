@@ -1,7 +1,7 @@
 // The quick filter of Needs you (docs/design.md 2.3): chips over the categories the server gives each item
 // (shared/for-you.mjs). Pure and node-importable, so test/needs-you.test.ts runs it. It counts and filters by the
 // server `category` only; it decides no category itself.
-import type { ForYou, ForYouItem } from "../shared/panel.ts";
+import type { ForYou, ForYouItem, SupervisorCardState, SupervisorCardStatus } from "../shared/panel.ts";
 
 export type NeedsYouModel = ForYou["needsYou"];
 type NeedsCategory = ForYouItem["category"];
@@ -40,8 +40,30 @@ export function dropNeeds(model: NeedsYouModel, drop: (it: ForYouItem) => boolea
   if (items.length === model.items.length) return model;
   const counts = { ...NO_COUNTS };
   for (const it of items) counts[it.category]++;
-  return { items, counts, total: items.length };
+  return { ...model, items, counts, total: items.length };
 }
+
+// The autopilot supervisor tag of one card (docs/design.md 9.3.1): the server derives the state (shared/for-you.mjs); the
+// client only maps it to a label, an icon and a color token. `emphasis` marks the two states that need a look: a 3 px
+// accent bar and a tag border.
+type SupervisorTone = "foreground" | "foregroundMuted" | "statusSuccess" | "statusWarning" | "statusDanger";
+export const SUPERVISOR_STATUS_TAG: Record<SupervisorCardState, { label: string; icon: string; tone: SupervisorTone; emphasis: boolean }> = {
+  pending: { label: "Pending", icon: "Clock", tone: "foreground", emphasis: false },
+  "out-of-scope": { label: "Out of scope", icon: "Minus", tone: "foregroundMuted", emphasis: false },
+  handled: { label: "Handled", icon: "CircleCheck", tone: "statusSuccess", emphasis: false },
+  escalated: { label: "Escalated", icon: "TriangleAlert", tone: "statusWarning", emphasis: true },
+  failed: { label: "Failed", icon: "CircleX", tone: "statusDanger", emphasis: true },
+};
+
+// The accessible name of a tag: the label, then the note when there is one.
+export const supervisorTagLabel = (status: SupervisorCardStatus): string => {
+  const label = `Supervisor: ${SUPERVISOR_STATUS_TAG[status.state].label}`;
+  return status.note ? `${label}. ${status.note}` : label;
+};
+
+// The older `Supervisor: <note>` line of a held ask shows only when the status does not already show that note.
+export const showLegacySupervisorNote = (askNote: string | null | undefined, status: SupervisorCardStatus | undefined): boolean =>
+  !!askNote && !(status?.note && status.note === askNote);
 
 // The key of one PR across repositories.
 export const prKey = (repo: string, pr: number) => `${repo.toLowerCase()}#${pr}`;

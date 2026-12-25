@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { APPLIED_TTL_MS, createApplied } from "../client/applied.ts";
-import { CATEGORY_TAG, dropNeeds, filterNeeds, needsFilter, needsPrKeys, NO_COUNTS, prKey, sumCounts } from "../client/needs-you.ts";
+import { CATEGORY_TAG, dropNeeds, filterNeeds, needsFilter, needsPrKeys, NO_COUNTS, prKey, showLegacySupervisorNote, SUPERVISOR_STATUS_TAG, sumCounts, supervisorTagLabel } from "../client/needs-you.ts";
 import { classifyForYou } from "../shared/for-you.mjs";
 import type { ForYou } from "../shared/panel.ts";
 
@@ -55,6 +55,40 @@ test("dropNeeds takes items out and counts the categories and the total again; n
   assert.equal(out.total, 2);
   assert.deepEqual(out.counts, { pr: 0, question: 1, approval: 1, run: 0 });
   assert.equal(dropNeeds(model, () => false), model);
+});
+
+const handledRow = { key: "permission:r1:a9", kind: "permission", category: "approval", title: "Allow x", summary: "ran x", ref: null, pr: null, head: null, at: "2026-12-25T00:00:00Z", supervisorStatus: { state: "handled", note: "allowed once", at: null } } as const;
+
+test("dropNeeds keeps the handled rows of the model and counts only the active items", () => {
+  const base = classifyForYou({ permissions: [{ run: "r1", request: "a1", rule: "Bash(x)" }] } as never).needsYou as ForYou["needsYou"];
+  const model: ForYou["needsYou"] = { ...base, handled: [handledRow] };
+  const out = dropNeeds(model, () => true);
+  assert.equal(out.total, 0);
+  assert.deepEqual(out.handled, [handledRow]);
+});
+
+test("SUPERVISOR_STATUS_TAG: five states with the spec label, icon and color token; only Escalated and Failed are emphasised", () => {
+  const rows = Object.entries(SUPERVISOR_STATUS_TAG).map(([state, t]) => [state, t.label, t.icon, t.tone, t.emphasis]);
+  assert.deepEqual(rows, [
+    ["pending", "Pending", "Clock", "foreground", false],
+    ["out-of-scope", "Out of scope", "Minus", "foregroundMuted", false],
+    ["handled", "Handled", "CircleCheck", "statusSuccess", false],
+    ["escalated", "Escalated", "TriangleAlert", "statusWarning", true],
+    ["failed", "Failed", "CircleX", "statusDanger", true],
+  ]);
+});
+
+test("supervisorTagLabel names the state, then the note when there is one", () => {
+  assert.equal(supervisorTagLabel({ state: "escalated", note: null, at: null }), "Supervisor: Escalated");
+  assert.equal(supervisorTagLabel({ state: "failed", note: "answer refused", at: null }), "Supervisor: Failed. answer refused");
+});
+
+test("showLegacySupervisorNote hides the older note only when the status already shows it", () => {
+  const status = { state: "escalated", note: "needs a human", at: null } as const;
+  assert.equal(showLegacySupervisorNote("needs a human", status), false);
+  assert.equal(showLegacySupervisorNote("another note", status), true);
+  assert.equal(showLegacySupervisorNote("needs a human", undefined), true);
+  assert.equal(showLegacySupervisorNote(undefined, status), false);
 });
 
 // Reviewer finding 3: the classifier counts an ask as a question with the engine's own test (isQuestionAsk in
