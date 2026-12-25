@@ -9,8 +9,9 @@ import { Platform, Pressable, Text, View, type ScrollView as NativeScrollView } 
 import {
   canStepDown, capacityRows, changeErrors, CONFIG_GROUPS, configExplain, configGet, configRows, grantRevoke, OVERRIDE_FOR, overrideAdd, overrideUntil, parseValue, profileDiff, profileExport,
   profileNew, profileSave, profileUse, runtimeRelease, runtimeWhat, showValue, sourceBadge, stepMin, stepText, stepValue, untilText, valueAt,
-  type ConfigRow, type ConfigView, type OverrideFor, type RuntimeEntry, type Source,
+  type ConfigGroup, type ConfigRow, type ConfigView, type OverrideFor, type RuntimeEntry, type Source,
 } from "../shared/contracts";
+import { useT, type MessageKey } from "./i18n";
 import { AnchoredMenu, Banner, Btn, IconButton, InlineError, MONO, msg, PickRow, Press, SettingGroup, SettingInput, SettingRow, Sheet, Skeleton, Switch, useUi } from "./kit";
 import { createFlight, focusRowControl, profileChoice, REVOKE_CONFIRM_MS, type Flight } from "./apm-config-actions";
 import { useConfirm } from "./useConfirm";
@@ -33,13 +34,25 @@ function useFlight() {
 }
 const focusDoc = () => (Platform.OS === "web" ? (globalThis as { document?: FocusDoc }).document : undefined);
 // The group of repository facts: read-only here, shown in About.
-export const REPOSITORY_GROUP = "From the repository";
+export const REPOSITORY_GROUP: ConfigGroup = "From the repository";
+// `CONFIG_GROUPS` (shared/) lists group IDs: the page shows the title of each from the catalog.
+const GROUP_TITLE: Record<ConfigGroup, MessageKey> = {
+  "Providers and policy": "settings.apm.group.providers",
+  "Roles and models": "settings.apm.group.roles",
+  Capacity: "settings.apm.group.capacity",
+  Quota: "settings.apm.group.quota",
+  Review: "settings.apm.group.review",
+  Permissions: "settings.apm.group.permissions",
+  "Engine and notify": "settings.apm.group.engine",
+  "From the repository": "settings.apm.group.repository",
+};
 const KEY = (repo: string) => ["apm", "config", repo];
 
 // The configuration page of one repository (opened from the APM view). `onDirty` reports the number of unsaved edits, which
 // the screen checks before anything leaves the page; Back asks through `onBack`, which the screen guards the same way.
 export function ApmConfigPage({ repo, focus, onBack, onDirty }: { repo: string; focus?: "profile"; onBack(): void; onDirty(n: number): void }) {
   const { c, compact } = useUi();
+  const t = useT();
   const scroller = useRef<NativeScrollView | null>(null);
   const didFocus = useRef(false);
   const toast = useToast();
@@ -63,7 +76,7 @@ export function ApmConfigPage({ repo, focus, onBack, onDirty }: { repo: string; 
   const rows = useMemo(() => (v ? configRows(v) : null), [v]);
   const pad = compact ? space[3] : space[6];
   const column = { width: "100%", maxWidth: contentWidth.panel, alignSelf: "center" } as const;
-  if (q.error && !v) return <View style={{ padding: pad }}><View style={column}><Banner text={`Couldn't read the run settings of ${repo}: ${msg(q.error)}`} onRetry={() => void q.refetch()} /></View></View>;
+  if (q.error && !v) return <View style={{ padding: pad }}><View style={column}><Banner text={t("settings.apm.readFailed", { repo, error: msg(q.error) })} onRetry={() => void q.refetch()} /></View></View>;
   if (!v || !rows) return <View style={{ padding: pad }}><View style={{ ...column, gap: space[3] }}>{[0, 1, 2].map((i) => <Skeleton key={i} h={88} r={radius.panel} />)}</View></View>;
   const changed = Object.keys(edits);
   const editKey = (r: ConfigRow, val: unknown) => setEdits((e) => {
@@ -79,8 +92,8 @@ export function ApmConfigPage({ repo, focus, onBack, onDirty }: { repo: string; 
       <ScrollView ref={scroller} style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: space[2], paddingBottom: space[7] }}>
         <View style={{ ...column, gap: space[6] }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: space[3] }}>
-            <Btn kind="quiet" icon="ChevronLeft" label={focus === "profile" ? "For you" : "APM"} a11y={focus === "profile" ? "Back to For you" : "Back to the APM view"} onPress={onBack} />
-            <Text accessibilityRole="header" accessibilityLabel={`APM configuration · ${repo}`} numberOfLines={1} style={{ flex: 1, fontSize: type.heading.fontSize, lineHeight: type.heading.lineHeight, fontWeight: type.heading.fontWeight, color: c.foreground }}>{compact ? repo : `APM configuration · ${repo}`}</Text>
+            <Btn kind="quiet" icon="ChevronLeft" label={focus === "profile" ? t("settings.apm.backForYou") : t("settings.apm.backApm")} a11y={focus === "profile" ? t("settings.apm.backForYouA11y") : t("settings.apm.backApmA11y")} onPress={onBack} />
+            <Text accessibilityRole="header" accessibilityLabel={t("settings.apm.pageTitle", { repo })} numberOfLines={1} style={{ flex: 1, fontSize: type.heading.fontSize, lineHeight: type.heading.lineHeight, fontWeight: type.heading.fontWeight, color: c.foreground }}>{compact ? repo : t("settings.apm.pageTitle", { repo })}</Text>
           </View>
           {v.errors.map((e) => <Banner key={e} text={e} />)}
           <View onLayout={focus === "profile" ? (e) => {
@@ -94,7 +107,7 @@ export function ApmConfigPage({ repo, focus, onBack, onDirty }: { repo: string; 
           {groups.map((g) => {
             const { steppers, rest } = g === "Capacity" ? capacityRows(rows.get(g) ?? []) : { steppers: [], rest: rows.get(g) ?? [] };
             return (
-              <SettingGroup key={g} title={g}>
+              <SettingGroup key={g} title={t(GROUP_TITLE[g])}>
                 {g === "Permissions" ? <Grants repo={repo} view={v} toast={toast} onChanged={refresh} /> : null}
                 {steppers.map((r) => (
                   <CapacityRow key={r.key} row={r} edit={r.key in edits ? edits[r.key] : undefined} onEdit={(val) => editKey(r, val)}
@@ -114,19 +127,19 @@ export function ApmConfigPage({ repo, focus, onBack, onDirty }: { repo: string; 
           <View style={{ flex: 1, minWidth: 0 }}>
             {changed.length ? (
               <>
-                <Text style={{ fontSize: type.body.fontSize, fontWeight: "600", color: c.foreground }}>{v.profile ? `${changed.length} change${changed.length === 1 ? "" : "s"} to ${v.profile}` : "No active profile"}</Text>
+                <Text style={{ fontSize: type.body.fontSize, fontWeight: "600", color: c.foreground }}>{v.profile ? t("settings.apm.changesTo", { count: changed.length, profile: v.profile }) : t("settings.apm.noProfile")}</Text>
                 {compact ? null : <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{changed.join(" · ")}</Text>}
               </>
             ) : null}
           </View>
-          <Btn kind="quiet" label="Discard" a11y="Discard the changes" disabled={!changed.length} onPress={clear} />
-          <Btn kind="accent" label="Review and save" a11y="Review and save the changes" disabled={!changed.length || !v.profile} onPress={() => setReview(true)} />
+          <Btn kind="quiet" label={t("common.discard")} a11y={t("settings.apm.discardA11y")} disabled={!changed.length} onPress={clear} />
+          <Btn kind="accent" label={t("settings.apm.review")} a11y={t("settings.apm.reviewA11y")} disabled={!changed.length || !v.profile} onPress={() => setReview(true)} />
         </View>
       </View>
       <SaveDialog open={review} repo={repo} view={v} edits={edits} toast={toast} onClose={() => setReview(false)} onSaved={() => { clear(); void refresh(); }} />
       <RowMenu row={menu?.row ?? null} anchor={menu?.anchor ?? null} repo={repo} view={v} toast={toast} onClose={() => setMenu(null)} onResetDone={(k) => setMenu((m) => (m?.row.key === k ? null : m))} onChanged={refresh}
         onOverride={(r) => { setMenu(null); setOverriding({ row: r }); }} onExplain={(k) => { setMenu(null); setExplaining(k); }}
-        onEdit={(k) => { setMenu(null); setTimeout(() => focusRowControl(k, focusDoc(), cssEscaper(globalThis)), 0); }} />
+        onEdit={(k) => { setMenu(null); setTimeout(() => focusRowControl(k, focusDoc(), cssEscaper(globalThis), t("settings.apm.increase", { key: k })), 0); }} />
       <OverrideDialog row={overriding?.row ?? null} initial={overriding?.initial} repo={repo} toast={toast} onClose={() => setOverriding(null)} onDone={() => { setOverriding(null); void refresh(); }} />
       <ExplainSheet repo={repo} k={explaining} onClose={() => setExplaining(null)} />
     </View>
@@ -134,14 +147,15 @@ export function ApmConfigPage({ repo, focus, onBack, onDirty }: { repo: string; 
 }
 
 // Asked before unsaved profile edits are dropped by leaving the page.
-export function DiscardEditsDialog({ leaving, onKeep, onDiscard, action = "Discard the changes and leave" }: { leaving: { n: number } | null; onKeep(): void; onDiscard(): void; action?: string }) {
+export function DiscardEditsDialog({ leaving, onKeep, onDiscard, action }: { leaving: { n: number } | null; onKeep(): void; onDiscard(): void; action?: string }) {
   const { c } = useUi();
+  const t = useT();
   return (
-    <Sheet title={`Discard ${leaving?.n ?? 0} change${leaving?.n === 1 ? "" : "s"}?`} open={!!leaving} onOpenChange={(o) => { if (!o) onKeep(); }} contentContainerStyle={{ gap: space[3] }}>
-      <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>The profile edits on this page are not saved.</Text>
+    <Sheet title={t("settings.apm.discardTitle", { count: leaving?.n ?? 0 })} open={!!leaving} onOpenChange={(o) => { if (!o) onKeep(); }} contentContainerStyle={{ gap: space[3] }}>
+      <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{t("settings.apm.discardBody")}</Text>
       <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2] }}>
-        <Btn kind="secondary" label="Keep editing" a11y="Keep editing" onPress={onKeep} />
-        <Btn kind="danger" label="Discard" a11y={action ?? "Discard the changes and leave"} onPress={onDiscard} />
+        <Btn kind="secondary" label={t("settings.apm.keepEditing")} a11y={t("settings.apm.keepEditing")} onPress={onKeep} />
+        <Btn kind="danger" label={t("common.discard")} a11y={action ?? t("settings.apm.discardLeave")} onPress={onDiscard} />
       </View>
     </Sheet>
   );
@@ -152,9 +166,10 @@ export function DiscardEditsDialog({ leaving, onKeep, onDiscard, action = "Disca
 // The source badge (9.4.1): a pill on surface2 (caption type); an override has a statusWarning 1px outline.
 export function SourceBadge({ source }: { source: Source | "grant" }) {
   const { c } = useUi();
+  const t = useT();
   const b = sourceBadge(source, useNow());
   return (
-    <View accessibilityLabel={`Source: ${b.text}`} style={{ alignSelf: "center", height: 20, paddingHorizontal: space[2], borderRadius: radius.pill, justifyContent: "center", backgroundColor: c.surface2, borderWidth: 1, borderColor: b.kind === "override" ? c.statusWarning : "transparent" }}>
+    <View accessibilityLabel={t("common.source", { origin: b.text })} style={{ alignSelf: "center", height: 20, paddingHorizontal: space[2], borderRadius: radius.pill, justifyContent: "center", backgroundColor: c.surface2, borderWidth: 1, borderColor: b.kind === "override" ? c.statusWarning : "transparent" }}>
       <Text numberOfLines={1} style={{ fontSize: type.caption.fontSize, fontWeight: type.caption.fontWeight, color: b.kind === "override" ? c.statusWarning : b.kind === "kit" || b.kind === "repo" || b.kind === "host" ? c.foregroundMuted : c.foreground }}>{b.text}</Text>
     </View>
   );
@@ -164,6 +179,7 @@ export function SourceBadge({ source }: { source: Source | "grant" }) {
 
 function Profiles({ view, toast, onChanged, edits, onDiscard }: { view: ConfigView; toast: ToastApi; onChanged(): void; edits: number; onDiscard(): void }) {
   const { c } = useUi();
+  const t = useT();
   const switchProfile = useRpc(profileUse);
   const diff = useRpc(profileDiff);
   const exp = useRpc(profileExport);
@@ -195,7 +211,7 @@ function Profiles({ view, toast, onChanged, edits, onDiscard }: { view: ConfigVi
     setBusy(true);
     try {
       await switchProfile({ repo: view.repo, name: switching, drain });
-      toast.show(`Switched to ${switching} · takes effect within 30 s`, { variant: "success" });
+      toast.show(t("settings.apm.switched", { name: switching }), { variant: "success" });
       setSwitching(null);
       onChanged();
     } catch (e) {
@@ -208,43 +224,43 @@ function Profiles({ view, toast, onChanged, edits, onDiscard }: { view: ConfigVi
     if (!view.profile) return;
     try {
       const { text } = await exp({ repo: view.repo, name: view.profile });
-      const body = `Add the profile template \`${view.profile}\`: save the file below as \`.github/apm/profiles/${view.profile}.yml\`.\n\n\`\`\`yaml\n${text.trim()}\n\`\`\`\n`;
+      const body = t("settings.apm.suggestBody", { name: view.profile, yaml: text.trim() });
       if (requests) requests.compose(view.repo, body);
-      else void copyText(body).then(() => toast.show("Copied the template; propose it by PR"));
+      else void copyText(body).then(() => toast.show(t("settings.apm.templateCopied")));
     } catch (e) {
       toast.error(msg(e));
     }
   };
   return (
     <>
-      <SettingGroup title="Profile" aside={
+      <SettingGroup title={t("settings.apm.profile")} aside={
         <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
-          {view.profile ? <Btn kind="quiet" label="Diff" a11y="Compare the active profile with another" onPress={() => setDiffing(true)} /> : null}
-          <Btn kind="quiet" label="New" a11y="New profile" onPress={() => setCreating(null)} />
+          {view.profile ? <Btn kind="quiet" label={t("settings.apm.diff")} a11y={t("settings.apm.diffA11y")} onPress={() => setDiffing(true)} /> : null}
+          <Btn kind="quiet" label={t("settings.apm.new")} a11y={t("settings.apm.newA11y")} onPress={() => setCreating(null)} />
         </View>
       }>
-        <SettingRow label="Active" note={!view.profile ? <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>No active profile: the repository config and kit defaults apply</Text> : null}>
-          <Btn kind="secondary" label={view.profile ?? "None"} iconRight="ChevronDown" a11y={`Profile: ${view.profile ?? "none"}. Switch`} onPress={() => setPicking(true)} />
+        <SettingRow label={t("settings.apm.active")} note={!view.profile ? <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{t("settings.apm.noProfileNote")}</Text> : null}>
+          <Btn kind="secondary" label={view.profile ?? t("common.none")} iconRight="ChevronDown" a11y={t("settings.apm.profileSwitchA11y", { name: view.profile ?? t("settings.apm.profileNone") })} onPress={() => setPicking(true)} />
         </SettingRow>
       </SettingGroup>
-      <Sheet title="Profile" open={picking} onOpenChange={setPicking} contentContainerStyle={{ padding: space[2] }}>
+      <Sheet title={t("settings.apm.profile")} open={picking} onOpenChange={setPicking} contentContainerStyle={{ padding: space[2] }}>
         {locals.map((p) => <PickRow key={p.name} label={p.name} current={p.active} onPress={() => { setPicking(false); if (profileChoice(edits) === "ask") setHolding(p.name); else ask(p.name); }} />)}
-        {templates.map((p) => <PickRow key={p.name} label={`Create from template ${p.name.replace(/^repo:/, "")}`} current={false} onPress={() => { setPicking(false); setCreating(p.name); }} />)}
-        <PickRow label="Suggest the active profile as a template" current={false} disabled={!view.profile} onPress={() => { setPicking(false); void suggest(); }} />
+        {templates.map((p) => <PickRow key={p.name} label={t("settings.apm.createFromTemplate", { name: p.name.replace(/^repo:/, "") })} current={false} onPress={() => { setPicking(false); setCreating(p.name); }} />)}
+        <PickRow label={t("settings.apm.suggest")} current={false} disabled={!view.profile} onPress={() => { setPicking(false); void suggest(); }} />
       </Sheet>
-      <Sheet title={switching ? `Switch to ${switching}?` : "Switch profile"} open={!!switching} onOpenChange={(o) => { if (!o) setSwitching(null); }} contentContainerStyle={{ gap: space[3] }} footer={
+      <Sheet title={switching ? t("settings.apm.switchTitle", { name: switching }) : t("settings.apm.switchProfile")} open={!!switching} onOpenChange={(o) => { if (!o) setSwitching(null); }} contentContainerStyle={{ gap: space[3] }} footer={
         <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2] }}>
-          <Btn kind="secondary" label="Cancel" a11y="Cancel" onPress={() => setSwitching(null)} />
-          <Btn kind="accent" label={`Switch to ${switching ?? ""}`} a11y={`Switch to ${switching}`} disabled={busy} onPress={() => void doSwitch()} />
+          <Btn kind="secondary" label={t("common.cancel")} a11y={t("common.cancel")} onPress={() => setSwitching(null)} />
+          <Btn kind="accent" label={t("settings.apm.switchTo", { name: switching ?? "" })} a11y={t("settings.apm.switchTo", { name: switching ?? "" })} disabled={busy} onPress={() => void doSwitch()} />
         </View>
       }>
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space[2] }}>
-          <Text style={{ fontSize: type.body.fontSize, color: c.foreground }}>Let them finish current work</Text>
-          <Switch label="Let dropped providers finish current work" value={drain} onValueChange={setDrain} />
+          <Text style={{ fontSize: type.body.fontSize, color: c.foreground }}>{t("settings.apm.drain")}</Text>
+          <Switch label={t("settings.apm.drainA11y")} value={drain} onValueChange={setDrain} />
         </View>
-        {!preview ? <Skeleton h={56} /> : "error" in preview ? <InlineError text={`Couldn't compare: ${preview.error}`} /> : <DiffList diff={preview.diff} a={view.profile ?? "now"} b={switching ?? ""} />}
+        {!preview ? <Skeleton h={56} /> : "error" in preview ? <InlineError text={t("settings.apm.compareFailed", { error: preview.error })} /> : <DiffList diff={preview.diff} a={view.profile ?? t("settings.apm.now")} b={switching ?? ""} />}
       </Sheet>
-      <DiscardEditsDialog leaving={holding ? { n: edits } : null} action="Discard the changes and switch" onKeep={() => setHolding(null)}
+      <DiscardEditsDialog leaving={holding ? { n: edits } : null} action={t("settings.apm.discardSwitch")} onKeep={() => setHolding(null)}
         onDiscard={() => { const name = holding; setHolding(null); onDiscard(); if (name) ask(name); }} />
       <NewProfile open={creating !== false} from={creating || null} view={view} toast={toast} onClose={() => setCreating(false)} onDone={() => { setCreating(false); onChanged(); }} />
       <DiffSheet open={diffing} view={view} onClose={() => setDiffing(false)} />
@@ -254,7 +270,8 @@ function Profiles({ view, toast, onChanged, edits, onDiscard }: { view: ConfigVi
 
 function DiffList({ diff, a, b }: { diff: { key: string; a?: unknown; b?: unknown }[]; a: string; b: string }) {
   const { c } = useUi();
-  if (!diff.length) return <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{a} and {b} set the same values.</Text>;
+  const t = useT();
+  if (!diff.length) return <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{t("settings.apm.sameValues", { a, b })}</Text>;
   return (
     <View style={{ borderRadius: radius.panel, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1 }}>
       {diff.map((d, i) => (
@@ -268,22 +285,24 @@ function DiffList({ diff, a, b }: { diff: { key: string; a?: unknown; b?: unknow
 }
 function OldNew({ a, b }: { a?: unknown; b?: unknown }) {
   const { c } = useUi();
+  const t = useT();
   const cell = (v: unknown, strong: boolean) => (
-    <Text selectable style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: strong ? c.foreground : c.foregroundMuted, backgroundColor: c.surface2, borderRadius: radius.control - optical, paddingHorizontal: space[1] }}>{v === undefined ? "(unset)" : showValue(v)}</Text>
+    <Text selectable style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: strong ? c.foreground : c.foregroundMuted, backgroundColor: c.surface2, borderRadius: radius.control - optical, paddingHorizontal: space[1] }}>{v === undefined ? t("settings.apm.unset") : showValue(v)}</Text>
   );
   return <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], flexWrap: "wrap" }}>{cell(a, false)}<Icon name="ArrowRight" size={12} color={c.foregroundMuted} />{cell(b, true)}</View>;
 }
 
 function DiffSheet({ open, view, onClose }: { open: boolean; view: ConfigView; onClose(): void }) {
   const { c } = useUi();
+  const t = useT();
   const diff = useRpc(profileDiff);
   const [b, setB] = useState<string | null>(null);
   const q = useQuery({ queryKey: ["apm", "config", view.repo, "diff", view.profile, b], queryFn: () => diff({ repo: view.repo, a: view.profile!, ...(b ? { b } : {}) }), enabled: open && !!view.profile });
   const others = view.profiles.filter((p) => !p.active);
   return (
-    <Sheet title={`Diff ${view.profile ?? ""}`} open={open} onOpenChange={(o) => { if (!o) onClose(); }} contentContainerStyle={{ gap: space[3] }}>
+    <Sheet title={t("settings.apm.diffTitle", { name: view.profile ?? "" })} open={open} onOpenChange={(o) => { if (!o) onClose(); }} contentContainerStyle={{ gap: space[3] }}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
-        {[{ name: null as string | null, label: "with what is in effect" }, ...others.map((p) => ({ name: p.name, label: p.name }))].map((o) => {
+        {[{ name: null as string | null, label: t("settings.apm.withEffect") }, ...others.map((p) => ({ name: p.name, label: p.name }))].map((o) => {
           const on = o.name === b;
           return (
             <Pressable key={o.name ?? "now"} accessibilityRole="radio" aria-checked={on} onPress={() => setB(o.name)}
@@ -298,6 +317,9 @@ function DiffSheet({ open, view, onClose }: { open: boolean; view: ConfigView; o
   );
 }
 
+// An example profile name for the input hint: a file name, which no language changes.
+const EXAMPLE_PROFILE = "claude-only";
+
 type NewProfileProps = { from: string | null; view: ConfigView; toast: ToastApi; onClose(): void; onDone(): void };
 
 // The body mounts only while the sheet is open, so every open starts with an empty name, no error and `from` as the source.
@@ -307,6 +329,7 @@ function NewProfile({ open, ...p }: NewProfileProps & { open: boolean }) {
 
 function NewProfileBody({ from, view, toast, onClose, onDone }: NewProfileProps) {
   const { c } = useUi();
+  const t = useT();
   const create = useRpc(profileNew);
   const [name, setName] = useState("");
   const [base, setBase] = useState<string | null>(from);
@@ -317,7 +340,7 @@ function NewProfileBody({ from, view, toast, onClose, onDone }: NewProfileProps)
     setError(null);
     try {
       await create({ repo: view.repo, name: name.trim(), ...(base ? { from: base } : {}) });
-      toast.show(`Created ${name.trim()}`, { variant: "success" });
+      toast.show(t("settings.apm.created", { name: name.trim() }), { variant: "success" });
       onDone();
     } catch (e) {
       setError(msg(e));
@@ -326,21 +349,21 @@ function NewProfileBody({ from, view, toast, onClose, onDone }: NewProfileProps)
     }
   };
   return (
-    <Sheet title="New profile" open onOpenChange={(o) => { if (!o) onClose(); }} contentContainerStyle={{ gap: space[3] }} footer={
+    <Sheet title={t("settings.apm.newA11y")} open onOpenChange={(o) => { if (!o) onClose(); }} contentContainerStyle={{ gap: space[3] }} footer={
       <>
         {error ? <InlineError text={error} /> : null}
         <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2] }}>
-          <Btn kind="secondary" label="Cancel" a11y="Cancel" onPress={onClose} />
-          <Btn kind="accent" label="Create" a11y="Create the profile" disabled={busy || !/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(name.trim())} onPress={() => void submit()} />
+          <Btn kind="secondary" label={t("common.cancel")} a11y={t("common.cancel")} onPress={onClose} />
+          <Btn kind="accent" label={t("settings.apm.create")} a11y={t("settings.apm.createA11y")} disabled={busy || !/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(name.trim())} onPress={() => void submit()} />
         </View>
       </>
     }>
-      <Text style={{ fontSize: type.body.fontSize, fontWeight: "500", color: c.foregroundMuted }}>Name</Text>
-      <TextInput defaultValue="" onChangeText={setName} placeholder="claude-only" autoCapitalize="none" accessibilityLabel="Profile name" />
-      <Text style={{ fontSize: type.body.fontSize, fontWeight: "500", color: c.foregroundMuted }}>Start from</Text>
+      <Text style={{ fontSize: type.body.fontSize, fontWeight: "500", color: c.foregroundMuted }}>{t("settings.apm.name")}</Text>
+      <TextInput defaultValue="" onChangeText={setName} placeholder={EXAMPLE_PROFILE} autoCapitalize="none" accessibilityLabel={t("settings.apm.profileName")} />
+      <Text style={{ fontSize: type.body.fontSize, fontWeight: "500", color: c.foregroundMuted }}>{t("settings.apm.startFrom")}</Text>
       <View style={{ gap: 0 }}>
-        <PickRow label="Empty" current={!base} onPress={() => setBase(null)} />
-        {view.profiles.map((p) => <PickRow key={p.name} label={p.kind === "template" ? `${p.name.replace(/^repo:/, "")} (template)` : p.name} current={base === p.name} onPress={() => setBase(p.name)} />)}
+        <PickRow label={t("settings.apm.empty")} current={!base} onPress={() => setBase(null)} />
+        {view.profiles.map((p) => <PickRow key={p.name} label={p.kind === "template" ? t("settings.apm.templateName", { name: p.name.replace(/^repo:/, "") }) : p.name} current={base === p.name} onPress={() => setBase(p.name)} />)}
       </View>
     </Sheet>
   );
@@ -350,6 +373,7 @@ function NewProfileBody({ from, view, toast, onClose, onDone }: NewProfileProps)
 
 function OverridesStrip({ repo, view, toast, onChanged }: { repo: string; view: ConfigView; toast: ToastApi; onChanged(): void }) {
   const { c } = useUi();
+  const t = useT();
   const release = useRpc(runtimeRelease);
   const now = useNow();
   const flight = useFlight();
@@ -358,12 +382,12 @@ function OverridesStrip({ repo, view, toast, onChanged }: { repo: string; view: 
     .map(([key, s]) => ({ id: s.id!, kind: "override" as const, at: "", by: s.by ?? "", reason: s.reason, until: s.until, key, value: valueAt(view.config, key) }));
   if (!entries.length) return null;
   return (
-    <SettingGroup title="Overrides">
+    <SettingGroup title={t("settings.apm.overrides")}>
       {entries.map((e) => (
         <SettingRow key={e.id} label={e.key ?? ""} mono wrapLabel
-          trailing={<Btn kind="quiet" label="Remove" a11y={`Remove the override of ${e.key}`} state={flight.busy(`rm:${e.id}`) ? "busy" : undefined} disabled={flight.busy(`rm:${e.id}`)}
-            onPress={() => void flight.run(`rm:${e.id}`, () => release({ repo, id: e.id })).then((ran) => { if (ran) { toast.show("Override removed", { variant: "success" }); onChanged(); } }, (err) => toast.error(msg(err)))} />}>
-          <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{[runtimeWhat(e), untilText(e.until, now), `by ${e.by}`, e.reason].filter(Boolean).join(" · ")}</Text>
+          trailing={<Btn kind="quiet" label={t("settings.apm.remove")} a11y={t("settings.apm.removeA11y", { key: e.key ?? "" })} state={flight.busy(`rm:${e.id}`) ? "busy" : undefined} disabled={flight.busy(`rm:${e.id}`)}
+            onPress={() => void flight.run(`rm:${e.id}`, () => release({ repo, id: e.id })).then((ran) => { if (ran) { toast.show(t("settings.apm.overrideRemoved"), { variant: "success" }); onChanged(); } }, (err) => toast.error(msg(err)))} />}>
+          <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{[runtimeWhat(e), untilText(e.until, now), t("settings.apm.by", { name: e.by }), e.reason].filter(Boolean).join(" · ")}</Text>
         </SettingRow>
       ))}
     </SettingGroup>
@@ -389,6 +413,7 @@ function MenuTrigger({ label, onOpen }: { label: string; onOpen(anchor: Box): vo
 
 function ValueRow({ row, gen, edit, onEdit, onMenu }: { row: ConfigRow; gen: number; edit: unknown; onEdit(v: unknown): void; onMenu(anchor: Box): void }) {
   const { c } = useUi();
+  const t = useT();
   const edited = edit !== undefined;
   const value = edited ? edit : row.value;
   const bool = typeof row.value === "boolean";
@@ -399,12 +424,12 @@ function ValueRow({ row, gen, edit, onEdit, onMenu }: { row: ConfigRow; gen: num
   ) : bool ? (
     <Switch label={row.key} value={value === true} onValueChange={onEdit} />
   ) : (
-    <SettingInput key={`${gen}:${showValue(row.value)}`} label={row.key} value={showValue(value)} mono={mono} onChangeText={(t) => onEdit(parseValue(t, row.key))} invalid={!!errors.length} />
+    <SettingInput key={`${gen}:${showValue(row.value)}`} label={row.key} value={showValue(value)} mono={mono} onChangeText={(s) => onEdit(parseValue(s, row.key))} invalid={!!errors.length} />
   );
   return (
     <SettingRow label={row.key} mono wrapLabel inline={bool && row.editable} error={errors.length ? errors.join("; ") : null}
-      badge={<SourceBadge source={row.source} />} trailing={<MenuTrigger label={`More for ${row.key}`} onOpen={onMenu} />}
-      note={edited ? <Text style={{ fontSize: type.caption.fontSize, fontWeight: type.caption.fontWeight, color: c.foregroundMuted }}>● edited</Text> : null}>
+      badge={<SourceBadge source={row.source} />} trailing={<MenuTrigger label={t("settings.apm.moreFor", { key: row.key })} onOpen={onMenu} />}
+      note={edited ? <Text style={{ fontSize: type.caption.fontSize, fontWeight: type.caption.fontWeight, color: c.foregroundMuted }}>{t("settings.apm.edited")}</Text> : null}>
       {control}
     </SettingRow>
   );
@@ -414,29 +439,30 @@ function ValueRow({ row, gen, edit, onEdit, onMenu }: { row: ConfigRow; gen: num
 // the value is written by Review and save, like any other key. The ⋯ menu keeps Reset to base and Explain.
 function CapacityRow({ row, edit, onEdit, onMenu, onOverride }: { row: ConfigRow; edit: unknown; onEdit(v: unknown): void; onMenu(anchor: Box): void; onOverride(): void }) {
   const { c, touch, compact } = useUi();
+  const t = useT();
   const edited = edit !== undefined;
   const value = edited ? edit : row.value;
   const errors = edited ? changeErrors(row.key, value) : [];
   const min = stepMin(row.key);
   const size = touch ? 44 : 36;
-  const step = (label: string, icon: string, dir: 1 | -1) => (
-    <Press accessibilityRole="button" accessibilityLabel={`${label} ${row.key}`} disabled={dir < 0 && !canStepDown(row.key, value)} onPress={() => onEdit(stepValue(row.key, value, dir))}
+  const step = (label: MessageKey, icon: string, dir: 1 | -1) => (
+    <Press accessibilityRole="button" accessibilityLabel={t(label, { key: row.key })} disabled={dir < 0 && !canStepDown(row.key, value)} onPress={() => onEdit(stepValue(row.key, value, dir))}
       style={{ width: size, height: size, alignItems: "center", justifyContent: "center" }}>
       <Icon name={icon} size={16} color={dir < 0 && !canStepDown(row.key, value) ? c.foregroundMuted : c.foreground} />
     </Press>
   );
   return (
     <SettingRow label={row.key} mono wrapLabel error={errors.length ? errors.join("; ") : null}
-      badge={<SourceBadge source={row.source} />} trailing={<MenuTrigger label={`More for ${row.key}`} onOpen={onMenu} />}
-      note={edited ? <Text style={{ fontSize: type.caption.fontSize, fontWeight: type.caption.fontWeight, color: c.foregroundMuted }}>● edited</Text> : null}>
+      badge={<SourceBadge source={row.source} />} trailing={<MenuTrigger label={t("settings.apm.moreFor", { key: row.key })} onOpen={onMenu} />}
+      note={edited ? <Text style={{ fontSize: type.caption.fontSize, fontWeight: type.caption.fontWeight, color: c.foregroundMuted }}>{t("settings.apm.edited")}</Text> : null}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2], alignSelf: compact ? "stretch" : "flex-start" }}>
-        <View role="group" accessibilityLabel={`${row.key}, min ${min}`} style={{ flexDirection: "row", alignItems: "center", height: size, borderRadius: radius.control, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0 }}>
-          {step("Decrease", "Minus", -1)}
+        <View role="group" accessibilityLabel={t("settings.apm.stepperGroup", { key: row.key, min })} style={{ flexDirection: "row", alignItems: "center", height: size, borderRadius: radius.control, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0 }}>
+          {step("settings.apm.decrease", "Minus", -1)}
           <Text accessibilityLiveRegion="polite" style={{ minWidth: 32, textAlign: "center", fontSize: type.body.fontSize, fontWeight: "600", color: c.foreground, fontVariant: ["tabular-nums"] }}>{stepText(value)}</Text>
-          {step("Increase", "Plus", 1)}
+          {step("settings.apm.increase", "Plus", 1)}
         </View>
         <View style={compact ? { alignSelf: "stretch", flexBasis: "100%" } : undefined}>
-          <Btn kind="secondary" label="Override for a while…" a11y={`Override ${row.key} for a while`} full={compact} onPress={onOverride} />
+          <Btn kind="secondary" label={t("settings.apm.overrideWhile")} a11y={t("settings.apm.overrideKeyA11y", { key: row.key })} full={compact} onPress={onOverride} />
         </View>
       </View>
     </SettingRow>
@@ -446,6 +472,7 @@ function CapacityRow({ row, edit, onEdit, onMenu, onOverride }: { row: ConfigRow
 // The row menu: Change in profile, Override for a while, Reset to base, Explain. Wide opens from the ⋯ trigger; compact is a bottom sheet.
 function RowMenu(p: { row: ConfigRow | null; anchor: Box | null; repo: string; view: ConfigView; toast: ToastApi; onClose(): void; onResetDone(key: string): void; onChanged(): void; onOverride(r: ConfigRow): void; onExplain(k: string): void; onEdit(k: string): void }) {
   const { c, compact } = useUi();
+  const t = useT();
   const save = useRpc(profileSave);
   const release = useRpc(runtimeRelease);
   const flight = useFlight();
@@ -459,7 +486,7 @@ function RowMenu(p: { row: ConfigRow | null; anchor: Box | null; repo: string; v
         else if (r.source.layer === "profile" && p.view.profile) await save({ repo: p.repo, name: p.view.profile, changes: { [r.key]: null } });
       });
       if (!ran) return;
-      p.toast.show(`${r.key} reset`, { variant: "success" });
+      p.toast.show(t("settings.apm.reset", { key: r.key }), { variant: "success" });
       p.onResetDone(r.key);
       p.onChanged();
     } catch (e) {
@@ -471,39 +498,40 @@ function RowMenu(p: { row: ConfigRow | null; anchor: Box | null; repo: string; v
     <>
       {r.editable ? (
         <>
-          <PickRow label={`Change in profile${p.view.profile ? ` ${p.view.profile}` : ""}`} current={false} disabled={!p.view.profile} onPress={() => p.onEdit(r.key)} />
-          <PickRow label="Override for a while…" current={false} onPress={() => p.onOverride(r)} />
-          <PickRow label={r.source.layer === "runtime" ? "Remove the override" : "Reset to base"} current={false} disabled={!resettable || flight.busy(resetId)} onPress={() => void reset()} />
+          <PickRow label={p.view.profile ? t("settings.apm.changeInProfileNamed", { name: p.view.profile }) : t("settings.apm.changeInProfile")} current={false} disabled={!p.view.profile} onPress={() => p.onEdit(r.key)} />
+          <PickRow label={t("settings.apm.overrideWhile")} current={false} onPress={() => p.onOverride(r)} />
+          <PickRow label={r.source.layer === "runtime" ? t("settings.apm.removeOverride") : t("settings.apm.resetToBase")} current={false} disabled={!resettable || flight.busy(resetId)} onPress={() => void reset()} />
         </>
-      ) : <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted, padding: space[2] }}>Repository fact · .github/apm.example.yml</Text>}
-      <PickRow label="Explain" current={false} onPress={() => p.onExplain(r.key)} />
+      ) : <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted, padding: space[2] }}>{t("settings.apm.repoFact")}</Text>}
+      <PickRow label={t("settings.apm.explain")} current={false} onPress={() => p.onExplain(r.key)} />
     </>
   ) : null;
-  if (!compact) return <AnchoredMenu anchor={r ? p.anchor : null} onClose={p.onClose} label={r ? `Actions for ${r.key}` : "Actions"}>{items}</AnchoredMenu>;
+  if (!compact) return <AnchoredMenu anchor={r ? p.anchor : null} onClose={p.onClose} label={r ? t("settings.apm.actionsFor", { key: r.key }) : t("settings.apm.actions")}>{items}</AnchoredMenu>;
   return (
-    <Sheet title={r?.key ?? "Value"} open={!!r} onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ padding: space[2] }}>{items}</Sheet>
+    <Sheet title={r?.key ?? t("settings.apm.value")} open={!!r} onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ padding: space[2] }}>{items}</Sheet>
   );
 }
 
 function ExplainSheet({ repo, k, onClose }: { repo: string; k: string | null; onClose(): void }) {
   const { c } = useUi();
+  const t = useT();
   const explain = useRpc(configExplain);
   const q = useQuery({ queryKey: ["apm", "config", repo, "explain", k], queryFn: () => explain({ repo, key: k! }), enabled: !!k });
   const chain = q.data?.chain ?? [];
   return (
-    <Sheet title={k ? `Explain ${k}` : "Explain"} open={!!k} onOpenChange={(o) => { if (!o) onClose(); }} contentContainerStyle={{ gap: space[2] }}>
+    <Sheet title={k ? t("settings.apm.explainKey", { key: k }) : t("settings.apm.explain")} open={!!k} onOpenChange={(o) => { if (!o) onClose(); }} contentContainerStyle={{ gap: space[2] }}>
       {q.error ? <InlineError text={msg(q.error)} /> : !q.data ? <Skeleton h={56} /> : !chain.length
-        ? <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>No layer sets it.</Text>
+        ? <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{t("settings.apm.noLayer")}</Text>
         : chain.map((s, i) => (
           <View key={i} style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
             <Icon name={i === chain.length - 1 ? "Check" : "Minus"} size={14} color={i === chain.length - 1 ? c.foreground : c.foregroundMuted} />
             <SourceBadge source={s} />
             <Text selectable style={{ flex: 1, fontFamily: MONO, fontSize: type.meta.fontSize, color: s.replaced ? c.foregroundMuted : c.foreground, textDecorationLine: i < chain.length - 1 ? "line-through" : "none" }}>
-              {s.replaced ? `(replaced by ${s.replaced})` : showValue(s.value)}
+              {s.replaced ? t("settings.apm.replacedBy", { name: s.replaced }) : showValue(s.value)}
             </Text>
           </View>
         ))}
-      <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>Layers: kit → repo → board settings → profile → override; the last one wins.</Text>
+      <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{t("settings.apm.layers")}</Text>
     </Sheet>
   );
 }
@@ -512,22 +540,23 @@ function ExplainSheet({ repo, k, onClose }: { repo: string; k: string | null; on
 
 function Grants({ repo, view, toast, onChanged }: { repo: string; view: ConfigView; toast: ToastApi; onChanged(): void }) {
   const { c } = useUi();
+  const t = useT();
   const revoke = useRpc(grantRevoke);
   const flight = useFlight();
   const confirm = useConfirm(REVOKE_CONFIRM_MS);
   const sure = confirm.armed;
-  if (!view.grants.length) return <SettingRow label="Grants"><Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>None</Text></SettingRow>;
+  if (!view.grants.length) return <SettingRow label={t("settings.apm.grants")}><Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{t("common.none")}</Text></SettingRow>;
   return (
     <>
       {view.grants.map((g) => (
-        <SettingRow key={g.id} label={`${g.role} may run`} wrapLabel badge={<SourceBadge source="grant" />}
-          trailing={<Btn kind={sure === g.id ? "secondary" : "quiet"} label={sure === g.id ? "Confirm revoke" : "Revoke"} a11y={`Revoke ${g.role}: ${g.pattern}`}
+        <SettingRow key={g.id} label={t("settings.apm.mayRun", { role: g.role })} wrapLabel badge={<SourceBadge source="grant" />}
+          trailing={<Btn kind={sure === g.id ? "secondary" : "quiet"} label={sure === g.id ? t("settings.apm.confirmRevoke") : t("settings.apm.revoke")} a11y={t("settings.apm.revokeA11y", { role: g.role, pattern: g.pattern })}
             state={flight.busy(`revoke:${g.id}`) ? "busy" : undefined} disabled={flight.busy(`revoke:${g.id}`)}
             onPress={() => {
               if (confirm.press(g.id) !== "confirm") return;
-              void flight.run(`revoke:${g.id}`, () => revoke({ repo, id: g.id })).then((ran) => { if (ran) { toast.show("Grant revoked", { variant: "success" }); onChanged(); } }, (e) => toast.error(msg(e)));
+              void flight.run(`revoke:${g.id}`, () => revoke({ repo, id: g.id })).then((ran) => { if (ran) { toast.show(t("settings.apm.revoked"), { variant: "success" }); onChanged(); } }, (e) => toast.error(msg(e)));
             }} />}
-          note={<Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{[`by ${g.by}`, g.at.slice(0, 10), g.reason].filter(Boolean).join(" · ")}</Text>}>
+          note={<Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{[t("settings.apm.by", { name: g.by }), g.at.slice(0, 10), g.reason].filter(Boolean).join(" · ")}</Text>}>
           <Text selectable style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground }}>{g.pattern}</Text>
         </SettingRow>
       ))}
@@ -542,6 +571,7 @@ type Saved = { k: string; a: unknown; b: unknown }[];
 
 function SaveDialog(p: { open: boolean; repo: string; view: ConfigView; edits: Edits; toast: ToastApi; onClose(): void; onSaved(): void }) {
   const { c } = useUi();
+  const t = useT();
   const save = useRpc(profileSave);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -557,7 +587,7 @@ function SaveDialog(p: { open: boolean; repo: string; view: ConfigView; edits: E
     const snapshot = rows;
     try {
       await save({ repo: p.repo, name, changes: p.edits });
-      p.toast.show(`Saved to ${name}`, { variant: "success" });
+      p.toast.show(t("settings.apm.savedTo", { name }), { variant: "success" });
       setDone(snapshot);
       p.onSaved();
     } catch (e) {
@@ -568,20 +598,20 @@ function SaveDialog(p: { open: boolean; repo: string; view: ConfigView; edits: E
   };
   const close = () => { setDone(null); setError(null); p.onClose(); };
   return (
-    <Sheet title={done ? `Saved to ${name}` : `Save ${keys.length} change${keys.length === 1 ? "" : "s"} to ${name}?`} open={p.open} onOpenChange={(o) => { if (!o) close(); }} contentContainerStyle={{ gap: space[3] }} footer={
+    <Sheet title={done ? t("settings.apm.savedTo", { name }) : t("settings.apm.saveTitle", { count: keys.length, name })} open={p.open} onOpenChange={(o) => { if (!o) close(); }} contentContainerStyle={{ gap: space[3] }} footer={
       <>
-        {error ? <InlineError text={`Not saved: ${error}`} onRetry={() => void submit()} /> : null}
+        {error ? <InlineError text={t("settings.apm.notSaved", { error })} onRetry={() => void submit()} /> : null}
         <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2] }}>
-          {done ? <Btn kind="accent" label="Done" icon="Check" a11y="Close" onPress={close} /> : (
+          {done ? <Btn kind="accent" label={t("common.done")} icon="Check" a11y={t("common.close")} onPress={close} /> : (
             <>
-              <Btn kind="secondary" label="Cancel" a11y="Cancel" disabled={busy} onPress={close} />
-              <Btn kind="accent" label={busy ? "Saving" : `Save to ${name}`} a11y={`Save to ${name}`} disabled={bad || busy || !keys.length} onPress={() => void submit()} />
+              <Btn kind="secondary" label={t("common.cancel")} a11y={t("common.cancel")} disabled={busy} onPress={close} />
+              <Btn kind="accent" label={busy ? t("common.saving") : t("settings.apm.saveTo", { name })} a11y={t("settings.apm.saveTo", { name })} disabled={bad || busy || !keys.length} onPress={() => void submit()} />
             </>
           )}
         </View>
       </>
     }>
-      <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>Applies within 30 s</Text>
+      <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{t("settings.apm.applies")}</Text>
       <View style={{ borderRadius: radius.panel, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1 }}>
         {rows.map((r, i) => (
           <View key={r.k} style={{ paddingHorizontal: space[3], paddingVertical: space[2], gap: space[1], borderTopWidth: i ? 1 : 0, borderColor: c.border }}>
@@ -599,7 +629,7 @@ function SaveDialog(p: { open: boolean; repo: string; view: ConfigView; edits: E
   );
 }
 
-const FOR_TEXT: Record<OverrideFor, string> = { "1h": "1 h", "2h": "2 h", tomorrow: "Until 09:00", custom: "Custom" };
+const FOR_TEXT: Record<OverrideFor, MessageKey> = { "1h": "settings.apm.for1h", "2h": "settings.apm.for2h", tomorrow: "settings.apm.forTomorrow", custom: "settings.apm.forCustom" };
 
 type OverrideProps = { row: ConfigRow | null; initial?: unknown; repo: string; toast: ToastApi; onClose(): void; onDone(): void };
 
@@ -610,6 +640,7 @@ function OverrideDialog(p: OverrideProps) {
 
 function OverrideBody(p: OverrideProps & { row: ConfigRow }) {
   const { c } = useUi();
+  const t = useT();
   const add = useRpc(overrideAdd);
   const [text, setText] = useState<string | null>(null);
   const [choice, setChoice] = useState<OverrideFor>("2h");
@@ -623,14 +654,14 @@ function OverrideBody(p: OverrideProps & { row: ConfigRow }) {
   const errors = changeErrors(r.key, value);
   const now = useNow();
   const until = overrideUntil(choice, custom, now);
-  const label = choice === "custom" ? (custom.trim() ? `Override for ${custom.trim()}` : "Override") : choice === "tomorrow" ? "Override until 09:00" : `Override for ${FOR_TEXT[choice]}`;
+  const label = choice === "custom" ? (custom.trim() ? t("settings.apm.overrideFor", { text: custom.trim() }) : t("settings.apm.override")) : choice === "tomorrow" ? t("settings.apm.overrideUntil") : t("settings.apm.overrideFor", { text: t(FOR_TEXT[choice]) });
   const close = p.onClose;
   const submit = async () => {
     setBusy(true);
     setError(null);
     try {
       await add({ repo: p.repo, key: r.key, value, for: overrideUntil(choice, custom, nowMs()), reason: reason.trim() });
-      p.toast.show(`${r.key} overridden`, { variant: "success" });
+      p.toast.show(t("settings.apm.overridden", { key: r.key }), { variant: "success" });
       p.onDone();
     } catch (e) {
       setError(msg(e));
@@ -639,11 +670,11 @@ function OverrideBody(p: OverrideProps & { row: ConfigRow }) {
     }
   };
   return (
-    <Sheet title="Override for a while" open onOpenChange={(o) => { if (!o) close(); }} contentContainerStyle={{ gap: space[3] }} footer={(
+    <Sheet title={t("settings.apm.overrideTitle")} open onOpenChange={(o) => { if (!o) close(); }} contentContainerStyle={{ gap: space[3] }} footer={(
       <>
-        {error ? <InlineError text={`Not overridden: ${error}`} onRetry={() => void submit()} /> : null}
+        {error ? <InlineError text={t("settings.apm.notOverridden", { error })} onRetry={() => void submit()} /> : null}
         <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2] }}>
-          <Btn kind="secondary" label="Cancel" a11y="Cancel" onPress={close} />
+          <Btn kind="secondary" label={t("common.cancel")} a11y={t("common.cancel")} onPress={close} />
           <Btn kind="accent" label={label} a11y={label} disabled={busy || !!errors.length || !reason.trim() || !until} onPress={() => void submit()} />
         </View>
       </>
@@ -654,24 +685,24 @@ function OverrideBody(p: OverrideProps & { row: ConfigRow }) {
             <Text style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground }}>{r.key}</Text>
             <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{showValue(r.value)}</Text>
           </View>
-          <TextInput key={`${r.key}:${start}`} defaultValue={start} onChangeText={setText} accessibilityLabel="New value" autoCapitalize="none" />
+          <TextInput key={`${r.key}:${start}`} defaultValue={start} onChangeText={setText} accessibilityLabel={t("settings.apm.newValue")} autoCapitalize="none" />
           {errors.length ? <InlineError text={errors.join("; ")} /> : null}
-          <Text style={{ fontSize: type.body.fontSize, fontWeight: "500", color: c.foregroundMuted }}>For</Text>
+          <Text style={{ fontSize: type.body.fontSize, fontWeight: "500", color: c.foregroundMuted }}>{t("settings.apm.for")}</Text>
           <View accessibilityRole="radiogroup" style={{ flexDirection: "row", alignSelf: "flex-start", backgroundColor: c.surface2, borderRadius: radius.card, padding: optical }}>
             {OVERRIDE_FOR.map((f) => {
               const on = f === choice;
               return (
                 <Pressable key={f} accessibilityRole="radio" aria-checked={on} onPress={() => setChoice(f)}
                   style={{ height: 28, paddingHorizontal: space[3], borderRadius: radius.control, borderWidth: 1, justifyContent: "center", borderColor: on ? c.border : "transparent", backgroundColor: on ? c.surface0 : "transparent" }}>
-                  <Text style={{ fontSize: type.body.fontSize, fontWeight: on ? "600" : "500", color: on ? c.foreground : c.foregroundMuted }}>{FOR_TEXT[f]}</Text>
+                  <Text style={{ fontSize: type.body.fontSize, fontWeight: on ? "600" : "500", color: on ? c.foreground : c.foregroundMuted }}>{t(FOR_TEXT[f])}</Text>
                 </Pressable>
               );
             })}
           </View>
-          {choice === "custom" ? <TextInput defaultValue={custom} onChangeText={setCustom} placeholder="45m, 3h, 1d or 2026-12-07T18:00" autoCapitalize="none" accessibilityLabel="Custom duration" /> : null}
-          <Text style={{ fontSize: type.body.fontSize, fontWeight: "500", color: c.foregroundMuted }}>Reason</Text>
-          <TextInput defaultValue="" onChangeText={setReason} placeholder="land one at a time" accessibilityLabel="Reason" />
-          <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>Expires back to {showValue(r.value)}</Text>
+          {choice === "custom" ? <TextInput defaultValue={custom} onChangeText={setCustom} placeholder={t("settings.apm.customPlaceholder")} autoCapitalize="none" accessibilityLabel={t("settings.apm.customDuration")} /> : null}
+          <Text style={{ fontSize: type.body.fontSize, fontWeight: "500", color: c.foregroundMuted }}>{t("settings.apm.reason")}</Text>
+          <TextInput defaultValue="" onChangeText={setReason} placeholder={t("settings.apm.reasonPlaceholder")} accessibilityLabel={t("settings.apm.reason")} />
+          <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{t("settings.apm.expires", { value: showValue(r.value) })}</Text>
         </>
       )}
     </Sheet>
