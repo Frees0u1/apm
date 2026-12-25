@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import {
   buildSupervisorInbox,
+  prStatusReader,
   pruneSupervisorOutcomes,
   recordSupervisorOutcome,
   SUPERVISOR_HANDLED_MS,
@@ -162,4 +163,20 @@ test("reviewer findings #3 & #4 (#1910): stale dead brief ignored after newer re
   assert.deepEqual(inbox.byKey["d:d-same-ts"], { state: "failed", note: "old timeout", at: iso(T0 - 500) }, "dead brief at same timestamp still matches");
   assert.deepEqual(inbox.byKey[`pr:20:${H1}`], { state: "escalated", note: "leaving to maintainer: risky change", at: iso(T0 - 2000) }, "newer PR ack overrides older failed outcome");
   assert.deepEqual(inbox.byKey[`pr:21:${H2}`], { state: "failed", note: "new failure", at: iso(T0 - 1000) }, "newer failed outcome still wins over older ack");
+});
+
+test("prStatusReader gives the board's status of one PR head from the same doc", () => {
+  const supervisorDoc = {
+    outcomes: { [`pr:11:${H1}`]: { kind: "pr", state: "handled", note: "approved", at: iso(T0) } },
+    ledger: {
+      rEsc: { id: "rEsc", kind: "review", subject: { pr: 10, head: H1 }, acked: { by: "supervisor:a1", reason: "the approving account is the PR author", at: iso(T0 - 100) }, deliveries: [] },
+      rDead: { id: "rDead", kind: "review", subject: { pr: 12, head: H1 }, dead: { at: iso(T0 - 100) }, deliveries: [] },
+    },
+  };
+  const statusOf = prStatusReader({ supervisorDoc, deadLetters: [{ id: "rDead", kind: "review", deadAt: iso(T0 - 100), lastError: "window expired" }] });
+  assert.deepEqual(statusOf(10, H1), { state: "escalated", note: "the approving account is the PR author", at: iso(T0 - 100) });
+  assert.equal(statusOf(10, H2).state, "pending", "an escalation on another head does not mark this head");
+  assert.equal(statusOf(11, H1).state, "handled");
+  assert.equal(statusOf(12, H1).state, "failed");
+  assert.equal(prStatusReader()(10, H1).state, "pending", "no doc: pending");
 });
