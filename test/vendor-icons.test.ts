@@ -31,6 +31,12 @@ test("vendorOf reads provider spellings from run rows", () => {
   assert.equal(vendorOf("claude"), "claude");
   assert.equal(vendorOf("codebuddy:glm"), "codebuddy");
   assert.equal(vendorOf("agy:gemini"), "agy");
+  assert.equal(vendorOf("antigravity"), "agy");
+  assert.equal(vendorOf("agy:claude-gpt"), "agy");
+  assert.equal(vendorOf("codebuddy-code"), "codebuddy");
+  assert.equal(vendorOf("github"), "github");
+  assert.equal(vendorOf("muse"), null);
+  assert.equal(vendorOf("cursor"), null);
   assert.equal(vendorOf(null), null);
   assert.equal(vendorOf("toString"), null);
 });
