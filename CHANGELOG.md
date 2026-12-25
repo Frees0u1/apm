@@ -6,7 +6,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [0.7.3] - 2026-12-25
 
-0.7.3 collects 153 merged changes since 0.7.2.
+0.7.3 collects 154 merged changes since 0.7.2.
 
 > **Use 0.7.3. This release deprecates all earlier versions.** We do not support or fix 0.7.2 or any earlier release. Update the CLI and the Paseo plugin to `v0.7.3` (see [Upgrade](#upgrade-to-073)).
 >
@@ -58,6 +58,7 @@ Then run `apm-flow doctor` in each repository. If you use Paseo 0.22 or later, u
 - Skills: the `apm-work-issue` skill text that every first implementer turn loads is shorter (#1857). Supervisor and motion rules moved into the role skills (#1928). New process rules for guard tests, measurement load and hotfix review findings (#1863).
 - CI: tests run in four parallel shards, and the static scans run in the lint job (#1755). CI publishes no GitHub prerelease (#1786).
 - Identity: the `gh` and `git` wrappers read the token from a quick file and start no Node process (#1764, #1769).
+- `AGENTS.md` names the skills that this repository requires: `asd-ste100` for English text, `ponytail-review` for self-review and `oil-ui` for board design. The rule also applies to manual work outside the engine (#1932).
 
 ### Fixed
 
