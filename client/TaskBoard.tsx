@@ -3,7 +3,7 @@ import { Icon, Markdown, TextInput, useToast } from "@getpaseo/plugin/client/ui"
 import { type QueryClient, useMutation, useMutationState, useQueryClient } from "@tanstack/react-query";
 import { useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
-import { boardColumns, canMoveTo, DEFAULT_STATES, columnOf, commentIssue, dropTarget, issuePrimaryAction, issueStage, keyOf, linkedPrForIssue, LIVE_RUN_STATES, closingWorkFor, issueSheetActions, pausedWorkFor, workControls, moveIssue, startWork, toggleManual, workPause, workResume, workingRunForIssue, type Issue, type Pr } from "../shared/contracts";
+import { boardColumns, canMoveTo, DEFAULT_STATES, columnOf, commentIssue, dropTarget, issuePrimaryAction, issueStage, PRIMARY_ACTION_KEYS, refusalText, SHEET_ACTION_KEYS, keyOf, linkedPrForIssue, LIVE_RUN_STATES, closingWorkFor, issueSheetActions, pausedWorkFor, workControls, moveIssue, startWork, toggleManual, workPause, workResume, workingRunForIssue, type Issue, type Pr } from "../shared/contracts";
 import { applied } from "./applied";
 import { dragReducer, mustCloseSheets, noDrag, noOverlays, overlaysReducer } from "./task-overlays";
 import { AlreadyRunningDialog } from "./AlreadyRunningDialog";
@@ -227,7 +227,7 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
           )) : null}
           {/* Then the work actions the card used to carry. The engine comes from this component: the sheet's portal host has no RepoEnginesContext. */}
           {picking ? sheetActions.map((a) => (
-            <PickRow key={a.kind} label={a.label} current={false} a11y={`${a.label} #${picking.number}`}
+            <PickRow key={a.kind} label={t.message({ key: SHEET_ACTION_KEYS[a.kind] }, a.label)} current={false} a11y={`${t.message({ key: SHEET_ACTION_KEYS[a.kind] }, a.label)} #${picking.number}`}
               disabled={((a.kind === "pause" || a.kind === "resume") && pausing.includes(keyOf(picking))) || ((a.kind === "manual" || a.kind === "hand-back") && togglingManual.includes(keyOf(picking)))}
               onPress={() => {
                 dispatch({ type: "close", which: "pickingKey" });
@@ -349,11 +349,13 @@ function IssueCard(p: {
   const disabledReason = action?.kind === "start" ? action.disabledReason : null;
   const waiting = useIssueWaiting(issue, paused, disabledReason, p.blocked);
   const primaryDisabled = p.moving || p.starting || p.pausing || Boolean(disabledReason);
-  const primaryLabel = action ? (action.kind === "start" && p.starting ? t("tasks.card.starting") : action.label) : null;
+  const actionLabel = action ? t.message({ key: PRIMARY_ACTION_KEYS[action.kind] }, action.label) : "";
+  const disabledText = disabledReason ? refusalText(disabledReason, t.message) : null;
+  const primaryLabel = action ? (action.kind === "start" && p.starting ? t("tasks.card.starting") : actionLabel) : null;
   const primaryA11y = action
-    ? disabledReason
-      ? t("tasks.card.disabledA11y", { label: action.label, number: issue.number, reason: disabledReason })
-      : `${action.label} #${issue.number}`
+    ? disabledText
+      ? t("tasks.card.disabledA11y", { label: actionLabel, number: issue.number, reason: disabledText })
+      : `${actionLabel} #${issue.number}`
     : "";
   // The one emphasised control: what waits on the maintainer (Review, Answer) is filled, Triage's Ready is outlined, the rest is quiet.
   const emphasis = action?.kind === "review" || action?.kind === "review-design" || action?.kind === "answer" ? "filled" : action?.kind === "ready" || action?.kind === "resume" ? "outline" : "quiet";
@@ -419,7 +421,7 @@ function IssueCard(p: {
             {action && primaryLabel ? (
               <Press accessibilityRole="button" accessibilityLabel={primaryA11y} accessibilityState={{ disabled: primaryDisabled }}
                 disabled={primaryDisabled} onPress={onPrimary} hitSlop={compact ? 2 : 4}
-                title={disabledReason ?? undefined}
+                title={disabledText ?? undefined}
                 style={{
                   height: compact ? 32 : 24, paddingHorizontal: compact ? space[3] : space[2] + optical, borderRadius: radius.control, flexDirection: "row", alignItems: "center", justifyContent: "center",
                   backgroundColor: emphasis === "filled" ? c.foreground : "transparent",
