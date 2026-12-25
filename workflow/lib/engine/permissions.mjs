@@ -246,9 +246,12 @@ function holdIntake(engine, r, q, d, now) {
   const { draft, error } = readIntake(line, r.cwd, repo);
   if (error) return { ...d, decision: "deny", rule: "filing-unreadable", filing: "unreadable", response: unreadableResponse(error) };
   const st = engineState(engine);
-  const requestId = flags.requestId ?? readFiling(st, r.run, q.id)?.requestId ?? randomUUID();
-  holdFiling(st, { run: r.run, request: q.id, role: r.role, provider: r.provider ?? null, model: r.model ?? null, ref: r.ref ?? null, subject: d.subject, rule: d.rule, repo, upstream: flags.upstream, noEnv: flags.noEnv, requestId, since: flags.since ?? null, draft }, now);
-  enqueue(st, { key: permissionKey(r.run, q.id), kind: "permission", text: permissionSignalText(label(r), q, d), ref: r.ref ?? null }, now);
+  // A request held before (the send of the answer failed, and the next pass decides it again) keeps its record: the
+  // maintainer may have answered it meanwhile, and a new record would open it again.
+  if (!readFiling(st, r.run, q.id)) {
+    holdFiling(st, { run: r.run, request: q.id, role: r.role, provider: r.provider ?? null, model: r.model ?? null, ref: r.ref ?? null, subject: d.subject, rule: d.rule, repo, upstream: flags.upstream, noEnv: flags.noEnv, requestId: flags.requestId ?? randomUUID(), since: flags.since ?? null, draft }, now);
+    enqueue(st, { key: permissionKey(r.run, q.id), kind: "permission", text: permissionSignalText(label(r), q, d), ref: r.ref ?? null }, now);
+  }
   return { ...d, decision: "deny", rule: "filing-held", filing: "held", response: heldResponse };
 }
 const holdsFiling = (d) => d.decision === "pending" && d.held === "intake-file";

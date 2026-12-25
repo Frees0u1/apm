@@ -115,7 +115,9 @@ async function fileFiling(engine, f, { by, draft }, result) {
   } catch (e) {
     res = { ok: false, errors: [firstLine(e)] };
   }
-  if (!Number.isInteger(res.number)) {
+  // An epic whose items stopped part way has the epic's number but `stage: "create"`: it stays held, and the same answer
+  // resumes it with the stored request id (fileEpic finds the epic and the items filed so far by their markers).
+  if (!Number.isInteger(res.number) || (res.stage === "create" && !res.ok)) {
     const message = (res.errors ?? []).join("; ") || "the filing failed";
     close(st, f.id, { filingAt: null, deliveryError: { message, at: new Date(now).toISOString() } });
     throw invalid(`the engine could not file the issue: ${message}`, "FILING_FAILED");

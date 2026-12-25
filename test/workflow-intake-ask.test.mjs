@@ -140,6 +140,7 @@ const FILE_CONFIG = {
     { name: "Backlog", group: "state" },
     { name: "Priority:P1", group: "priority" },
     { name: "Area:Kit", group: "area" },
+    { name: "Epic", group: "mode" },
   ],
 };
 
@@ -229,6 +230,43 @@ test("held filing: a second tick over the same request neither answers nor recor
   await brokerRequests(h.engine, readRun(h.dir, h.run), { requests: [bash(FILE, "perm-e")] }, h.backend);
   assert.equal(h.responses.length, 1);
   assert.equal(h.filings().length, 1);
+});
+
+test("held filing: a failed send of the held answer, then a decline, then the next pass: the decline stays and nothing is held again", async (t) => {
+  const work = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "apm-intake-wt-")));
+  t.after(() => fs.rmSync(work, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(work, ".apm", "tmp"), { recursive: true });
+  fs.writeFileSync(path.join(work, ".apm", "tmp", "draft.json"), JSON.stringify({ title: "T", body: "B", type: "Bug", state: "Triage" }));
+  const s = setup(t, { cwd: work, role: "verifier" });
+  const broken = { ...s.backend, async respondToPermission() { throw new Error("socket closed"); } };
+  await brokerRequests(s.engine, readRun(s.dir, s.run), { requests: [bash(FILE, "perm-e")] }, broken);
+  assert.equal(readFilings(filesState(s.dir)).length, 1);
+  await answerPermission(s.engine, s.run, "perm-e", "deny", { by: "alice", note: "No." });
+  await brokerRequests(s.engine, readRun(s.dir, s.run), { requests: [bash(FILE, "perm-e")] }, s.backend);
+  const [f] = readFilings(filesState(s.dir));
+  assert.deepEqual([readFilings(filesState(s.dir)).length, f.status, f.note], [1, "declined", "No."]);
+  assert.equal(filesState(s.dir).events.read({ kind: "filing.held" }).length, 1);
+  assert.deepEqual(s.responses.map((r) => r.response.message), [HELD_TEXT], "the agent still gets the held answer once the send works");
+  assert.equal(heldFilings(filesState(s.dir)).length, 0);
+});
+
+test("held filing: an epic whose items stop part way stays held, and the same answer finds the epic by the stored request id", async (t) => {
+  const h = await held(t, FILE, { draft: { title: "Epic", body: "B", type: "Task", state: "Triage", items: [{ key: "a", title: "Item A", body: "A" }, { key: "b", title: "Item B", body: "B" }] } });
+  const gh = h.engine.filingGh;
+  let broken = true;
+  h.engine.filingGh = async () => { const inner = await gh(); return (args, input) => { if (broken && h.repo.issues.length >= 2) throw new Error("boom"); return inner(args, input); }; };
+  await assert.rejects(answerPermission(h.engine, h.run, "perm-e", "once", { by: "alice" }), { code: "FILING_FAILED", message: /filing the items stopped/ });
+  const [f] = h.filings();
+  assert.equal(f.status, "held");
+  assert.match(f.deliveryError.message, /filing the items stopped/);
+  const epicCount = h.repo.issues.filter((i) => i.title === "Epic").length;
+  assert.equal(epicCount, 1);
+  // The same answer again resumes fileEpic with the stored request id: it finds the epic by its marker (this fake cannot
+  // create child issues, so it stops at the items again).
+  broken = false;
+  await assert.rejects(answerPermission(h.engine, h.run, "perm-e", "once", { by: "alice" }), { code: "FILING_FAILED" });
+  assert.equal(h.repo.issues.filter((i) => i.title === "Epic").length, 1, "the epic is found by its marker, not created again");
+  assert.equal(h.filings()[0].status, "held");
 });
 
 test("held filing: the board and `engine asks` list it in the Ask shape, also after the run ended", async (t) => {
