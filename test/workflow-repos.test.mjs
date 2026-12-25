@@ -502,6 +502,12 @@ test("repos prune: removes only entries whose path is missing; dry run writes no
     assert.equal(fs.readFileSync(file, "utf8"), before, "a dry run writes nothing");
     assert.match(formatPrune(dry), /would remove {2}local\/gone/);
 
+    const cliDry = runCli(tmp, env, "repos", "prune", "--dry-run");
+    assert.equal(cliDry.status, 0, cliDry.stderr);
+    assert.match(cliDry.stdout, /would remove {2}local\/gone/);
+    assert.equal(fs.readFileSync(file, "utf8"), before, "a CLI dry run writes nothing");
+    assert.notEqual(runCli(tmp, env, "repos", "prune", "--scan", tmp).status, 0, "prune takes no --scan");
+
     const cli = runCli(tmp, env, "repos", "prune", "--json");
     assert.equal(cli.status, 0, cli.stderr);
     assert.deepEqual(JSON.parse(cli.stdout).removed.map((r) => r.slug), ["local/gone"]);
