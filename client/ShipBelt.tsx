@@ -8,6 +8,7 @@ import {
   FACTORY, SHIP_DROP_MS, SHIP_OVERFLOW_W, shipAnimates, shipBeltWidth, shipBeltWindow, shipCrateSettleTargets, shipCrateSize, shipLabel, shipSlotX,
   type Geometry, type ShipItem,
 } from "./agents-line";
+import { useT } from "./i18n";
 import { MONO, Press, TABULAR, useUi } from "./kit";
 import { reduced, springTo, useAnimatedValue } from "./motion";
 
@@ -25,6 +26,7 @@ export function ShipBelt({
   onShip(item: ShipItem): void;
 }) {
   const { reduceMotion } = useUi();
+  const t = useT();
   const [viewW, setViewW] = useState(0);
   const { shown, overflow } = shipBeltWindow(ships);
   const beltW = shipBeltWidth(shown.length, overflow, g.compact);
@@ -69,7 +71,7 @@ export function ShipBelt({
           ))}
           {overflow > 0 ? (
             <View
-              accessibilityLabel={`${overflow} earlier merged pull requests`}
+              accessibilityLabel={t("agents.ship.earlierA11y", { count: overflow })}
               style={{
                 position: "absolute", left: shipSlotX(shown.length, g.compact), top: Math.round((g.binH - 2 - 24) / 2),
                 width: SHIP_OVERFLOW_W, height: 24, borderRadius: 12, backgroundColor: F.plate,
@@ -77,7 +79,7 @@ export function ShipBelt({
               }}
             >
               <Text numberOfLines={1} style={{ fontSize: 10, fontWeight: "700", color: F.muted, fontFamily: MONO, fontVariant: TABULAR }}>
-                +{overflow} earlier
+                {t("agents.ship.earlier", { count: overflow })}
               </Text>
             </View>
           ) : null}
@@ -94,6 +96,7 @@ function ShipCrate({
   isFresh: boolean; delayMs: number; landAtOnce: boolean; onShip(item: ShipItem): void;
 }) {
   const { reduceMotion } = useUi();
+  const t = useT();
   const noScale = reduced("scale", reduceMotion);
   const x = useAnimatedValue(isFresh && !landAtOnce ? -size.w : slotX);
   const opacity = useAnimatedValue(isFresh && !landAtOnce ? 0 : 1);
@@ -144,12 +147,12 @@ function ShipCrate({
           color: F.mergeInk, fontFamily: MONO, fontVariant: TABULAR,
         }}
       >
-        {ship.issue != null ? `#${ship.issue}` : `PR ${ship.pr}`}
+        {ship.issue != null ? `#${ship.issue}` : t("agents.ship.pr", { pr: ship.pr })}
       </Text>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 2, paddingHorizontal: 2, borderRadius: 2, backgroundColor: F.sticker }}>
         {compact ? null : <Icon name="GitPullRequest" size={8} color={F.crateInk} />}
         <Text numberOfLines={1} style={{ fontSize: compact ? 8 : 9, lineHeight: compact ? 10 : 11, fontWeight: "700", color: F.crateInk, fontFamily: MONO, fontVariant: TABULAR }}>
-          {ship.issue != null ? `PR ${ship.pr}` : "Merged"}
+          {ship.issue != null ? t("agents.ship.pr", { pr: ship.pr }) : t("agents.ship.merged")}
         </Text>
       </View>
       <Animated.View
@@ -165,13 +168,13 @@ function ShipCrate({
     </View>
   );
 
-  const label = shipLabel(ship.issue, ship.pr);
+  const label = shipLabel(ship.issue, ship.pr, t);
   return (
     <Animated.View style={{ position: "absolute", left: 0, top, opacity, transform: [{ translateX: x }] }}>
       {ship.issue != null ? (
         <Press
           accessibilityRole="button"
-          accessibilityLabel={`${label}. Open`}
+          accessibilityLabel={t("agents.ship.openA11y", { label })}
           title={`#${ship.issue} ${ship.title}`}
           onPress={() => onShip(ship)}
           hover={false}

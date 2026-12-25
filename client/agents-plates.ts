@@ -15,11 +15,14 @@
 //   9. Queued        queued jobs of the role that admission refused, or with no free slot
 //  10. Idle
 import { providerOf } from "../shared/agents.ts";
-import { STATIONS, type Crate, type EngineHead, type LineData, type Station, type StationState, type Supervisor, type Tone } from "../shared/agents-line.ts";
+import { STATIONS, type Crate, type CrateIdle, type EngineHead, type LineData, type Station, type StationState, type Supervisor, type Tone } from "../shared/agents-line.ts";
 import { hasIssueEngineWait, type RepoEngineSnapshot } from "../shared/cards.ts";
 import { laneState, type LaneIssue } from "./agents-line.ts";
 import { engineChips } from "../shared/engine-chips.ts";
 import { ENGINE, MERGE_STAGES, ago, engineHeader, isQuotaPause, panelSupervisorMode, type EngineStatus, type MergeEntry, type RunRow, type RuntimeEntry } from "../shared/panel.ts";
+import type { MessageKey } from "./i18n/catalogs/en.ts";
+
+type Translate = (key: MessageKey, values?: Record<string, string | number>) => string;
 
 const ROLE: Record<Exclude<Station, "merge" | "approval">, string> = { plan: "planner", implement: "implementer", review: "reviewer", verify: "verifier" };
 const LIVE_RUN = new Set(["starting", "running", "waiting"]);
@@ -52,51 +55,51 @@ function pausedFor(status: EngineStatus, role: string | null, now: number): bool
     && (!e.noNew || role === "planner") && (typeof e.until !== "string" || Date.parse(e.until) > now));
 }
 
-function plate(station: Station, snap: RepoEngineSnapshot, status: EngineStatus, now: number): StationState {
+function plate(station: Station, snap: RepoEngineSnapshot, status: EngineStatus, now: number, t: Translate): { state: StationState; paused: boolean } {
   const role = roleOf(station);
   const cap = role ? status.panel?.capacity.find((c) => c.role === role) : null;
-  const slots = cap ? `${cap.active} of ${cap.max}` : null;
-  const out = (word: string, tone: Tone): StationState => ({ station, word, tone, slots });
+  const slots = cap ? t("common.of", { active: cap.active, max: cap.max }) : null;
+  const out = (word: string, tone: Tone, paused = false) => ({ state: { station, word, tone, slots }, paused });
   // The GitHub rate-limit back-off: the engine starts nothing until it ends (tick.mjs), the one back-off the panel reports.
   const engineBack = future(status.panel?.health?.rateLimitBackoff?.until, now);
-  if (pausedFor(status, role, now)) return out("Paused", "warn");
+  if (pausedFor(status, role, now)) return out(t("agents.plate.paused"), "warn", true);
 
   if (station === "approval") {
     // Approval has its own live plate: no run role maps to it and it leaves
     // no stamp. An item that waits on the maintainer shows here, not at Merge.
-    if (needsYou(snap)) return out("Awaiting approval", "warn");
-    if (engineBack) return out(`Backing off ${minutes(engineBack, now)}m`, "warn");
-    return out("Idle", "muted");
+    if (needsYou(snap)) return out(t("agents.plate.awaitingApproval"), "warn");
+    if (engineBack) return out(t("agents.plate.backingOff", { minutes: minutes(engineBack, now) }), "warn", true);
+    return out(t("agents.plate.idle"), "muted");
   }
 
   if (station === "merge") {
     const entries = mergeEntries(snap);
-    const back = engineBack ?? entries.map((e) => (e.stage === "backing-off" ? future(e.until, now) : null)).find((t) => t !== null);
-    if (back) return out(`Backing off ${minutes(back, now)}m`, "warn");
-    if (entries.some((e) => e.stage === "merging" || e.stage === "syncing")) return out("Running", "ok");
+    const back = engineBack ?? entries.map((e) => (e.stage === "backing-off" ? future(e.until, now) : null)).find((t0) => t0 !== null);
+    if (back) return out(t("agents.plate.backingOff", { minutes: minutes(back, now) }), "warn", true);
+    if (entries.some((e) => e.stage === "merging" || e.stage === "syncing")) return out(t("agents.plate.running"), "ok");
     // A held entry is queued but not merged (a runtime hold, a label blocker): never "next".
     const next = entries.find((e) => e.stage === "next") ?? entries.find((e) => e.position === 1 && e.stage !== "held");
-    if (next) return out(`Next: PR ${next.pr}`, "ok");
-    return out(entries.length ? "Queued" : "Idle", "muted");
+    if (next) return out(t("agents.plate.nextPr", { pr: next.pr }), "ok");
+    return out(t(entries.length ? "agents.plate.queued" : "agents.plate.idle"), "muted");
   }
 
   const runs: RunRow[] = (snap.runs ?? []).filter((r) => r.role === role);
   const asks = (snap.inbox?.permissions ?? []).filter((a) => a.role === role);
-  if (asks.length) return out("Permission ask", "warn");
-  if (engineBack) return out(`Backing off ${minutes(engineBack, now)}m`, "warn");
+  if (asks.length) return out(t("agents.plate.permissionAsk"), "warn");
+  if (engineBack) return out(t("agents.plate.backingOff", { minutes: minutes(engineBack, now) }), "warn", true);
   const queued = (snap.queued ?? []).filter((j) => j.role === role);
-  if (runs.some((r) => r.state === "suspended") || queued.some((j) => quotaRefused(j.reasons))) return out("Quota wait", "warn");
-  if (runs.some((r) => LIVE_RUN.has(r.state))) return out("Running", "ok");
+  if (runs.some((r) => r.state === "suspended") || queued.some((j) => quotaRefused(j.reasons))) return out(t("agents.plate.quotaWait"), "warn", true);
+  if (runs.some((r) => LIVE_RUN.has(r.state))) return out(t("agents.plate.running"), "ok");
   // The panel lists no capacity row for a role without runs (the planner), but admission still gives it a slot.
-  if (queued.length) return (!cap || cap.active < cap.max) && queued.some((j) => !j.reasons.length) ? out("Admitted", "ok") : out("Queued", "muted");
-  return out("Idle", "muted");
+  if (queued.length) return (!cap || cap.active < cap.max) && queued.some((j) => !j.reasons.length) ? out(t("agents.plate.admitted"), "ok") : out(t("agents.plate.queued"), "muted");
+  return out(t("agents.plate.idle"), "muted");
 }
 
 // One plate per station.
-export function plates(snap: RepoEngineSnapshot, now: number): StationState[] {
+export function plates(snap: RepoEngineSnapshot, now: number, t: Translate): StationState[] {
   const status = snap.status;
-  if (!status) return STATIONS.map((station) => ({ station, word: "Idle", tone: "muted", slots: null }));
-  return STATIONS.map((s) => plate(s, snap, status, now));
+  if (!status) return STATIONS.map((station) => ({ station, word: t("agents.plate.idle"), tone: "muted", slots: null }));
+  return STATIONS.map((s) => plate(s, snap, status, now, t).state);
 }
 
 const TONE: Record<(typeof ENGINE)[keyof typeof ENGINE]["color"], Tone> = { statusSuccess: "ok", statusWarning: "warn", statusDanger: "danger", foregroundMuted: "muted" };
@@ -107,7 +110,7 @@ const holds = (runtime: readonly RuntimeEntry[] | null) => (runtime ?? []).filte
 
 // The booth: the Engine panel header's word and tone, then the facts. `live`: the webhook listener covers the repository
 // (null: not read, the fact is left out).
-export function booth(status: EngineStatus, runtime: readonly RuntimeEntry[] | null, live: boolean | null, now: number): EngineHead {
+export function booth(status: EngineStatus, runtime: readonly RuntimeEntry[] | null, live: boolean | null, now: number, t: Translate): EngineHead {
   const head = engineHeader(status, now);
   const facts: string[] = [];
   // A quota line already names the provider, its usage and the resume time, as the Engine panel header does.
@@ -116,21 +119,35 @@ export function booth(status: EngineStatus, runtime: readonly RuntimeEntry[] | n
   // A running engine's line is not a fact here, but its warning chips (a slow tick, runs that need attention) are.
   else facts.push(...chips.filter((x) => x.key === "slow" || x.key === "attention").map((x) => x.label));
   const tick = status.panel?.health?.lastTick;
-  if (tick) facts.push(`tick ${ago(tick, now)}`);
+  if (tick) facts.push(t("agents.booth.tick", { ago: ago(tick, now) }));
   const n = holds(runtime);
-  if (n) facts.push(`${n} ${n === 1 ? "hold" : "holds"}`);
-  if (live !== null) facts.push(`live updates ${live ? "on" : "off"}`);
+  if (n) facts.push(t("agents.booth.holds", { count: n }));
+  if (live !== null) facts.push(t(live ? "agents.booth.liveOn" : "agents.booth.liveOff"));
   // The booth draws the chips; `facts` stays its accessible label.
   return { word: ENGINE[head.state].word, tone: TONE[ENGINE[head.state].color], facts, chips, running: MOVING.has(head.state) };
 }
 
 // The history's line with the plates and the booth of the engine now. Before the status feed's first event the history's
 // words stay, so a slow feed never blanks the plates.
-export function liveLine(data: LineData, snap: RepoEngineSnapshot, live: boolean | null, now: number, issues?: ReadonlyMap<number, LaneIssue>): LineData {
+export function liveLine(
+  data: LineData,
+  snap: RepoEngineSnapshot,
+  t: Translate,
+  opts: { live: boolean | null; now: number; issues?: ReadonlyMap<number, LaneIssue> },
+): LineData {
+  const { live, now, issues } = opts;
   const crates = withoutPlanOnly(data.crates, snap);
   if (!snap.status) return crates.length === data.crates.length ? data : { ...data, crates };
-  const stations = plates(snap, now);
-  return { ...data, crates: idleCrates(queuedCrates(crates, snap), snap, stations, now, issues), stations, engine: booth(snap.status, snap.runtime, live, now), supervisor: supervisorNow(snap.status, data.supervisor) };
+  const rated = STATIONS.map((s) => plate(s, snap, snap.status!, now, t));
+  const stations = rated.map((r) => r.state);
+  const pausedStations = new Set(rated.filter((r) => r.paused).map((r) => r.state.station));
+  return {
+    ...data,
+    crates: idleCrates(queuedCrates(crates, snap), snap, stations, t, { now, issues, pausedStations }),
+    stations,
+    engine: booth(snap.status, snap.runtime, live, now, t),
+    supervisor: supervisorNow(snap.status, data.supervisor),
+  };
 }
 
 /* ---------- Plan-only crates ---------- */
@@ -171,8 +188,6 @@ function queuedCrates(crates: readonly Crate[], snap: RepoEngineSnapshot): Crate
 
 // The station a queued job of a role starts at; a job with an unknown role starts at Plan.
 const STATION_OF: Record<string, Station> = { planner: "plan", implementer: "implement", reviewer: "review", verifier: "verify" };
-// The plate words that name a pause of the engine for a station: they are also the reason a crate there does not start.
-const PLATE_PAUSE = /^(Paused|Quota wait|Backing off)/;
 
 // The crates of the live line, with the work the history cannot know: an issue that waits in the queue or under a hold
 // before its first run has no crate yet, so one is added (Plan station, no stamps). Each crate with no agent that has not
@@ -187,7 +202,21 @@ const PLATE_PAUSE = /^(Paused|Quota wait|Backing off)/;
 // The head word (`status`) is the lane state's label (`laneState`): `Waiting for dispatch` for a planned lane, else `Queued`
 // (reasons 1 to 3 and 5), `Blocked`, `Waits on you` or `Idle`. A crate with an agent is left as it is, and so is a crate whose
 // merge runs now (no head word: the robot shows the state), and a crate with no lane (a tracker).
-export function idleCrates(crates: readonly Crate[], snap: RepoEngineSnapshot, stations: readonly StationState[], now: number, issues?: ReadonlyMap<number, LaneIssue>): Crate[] {
+function entryReason(entry: RuntimeEntry, t: Translate): string {
+  if (entry.kind === "defer") return entry.reason ? t("agents.idle.deferredReason", { reason: entry.reason }) : t("agents.idle.deferred");
+  if (entry.closing) return t("agents.idle.closing");
+  if (entry.paused) return entry.reason ? t("agents.idle.pausedReason", { reason: entry.reason }) : t("agents.idle.paused");
+  return entry.reason ? t("agents.idle.heldReason", { reason: entry.reason }) : t("agents.idle.held");
+}
+
+export function idleCrates(
+  crates: readonly Crate[],
+  snap: RepoEngineSnapshot,
+  stations: readonly StationState[],
+  t: Translate,
+  opts: { now: number; issues?: ReadonlyMap<number, LaneIssue>; pausedStations?: ReadonlySet<Station> },
+): Crate[] {
+  const { now, issues, pausedStations } = opts;
   // A hold names an issue or a PR; a crate matches either one of its PRs. Only a hold on an issue can start a crate.
   const entries = (snap.runtime ?? []).filter((e) => (e.kind === "hold" || e.kind === "defer") && !e.expired && (e.issue != null || e.pr != null));
   const jobs = (snap.queued ?? []).filter((j) => j.issue != null);
@@ -207,29 +236,31 @@ export function idleCrates(crates: readonly Crate[], snap: RepoEngineSnapshot, s
     if (c.agents.length || c.station === "shipped") return c;
     const entry = entries.find((e) => e.issue === c.issue) ?? entries.find((e) => e.pr != null && c.prs.includes(e.pr));
     const job = jobs.find((j) => j.issue === c.issue);
-    const plate = stations.find((s) => s.station === c.station);
+    const st = stations.find((s) => s.station === c.station);
+    const platePaused = !!st && !!pausedStations?.has(st.station);
     let reason: string | null = null;
     let tone: Tone = "warn";
-    if (entry) reason = entry.kind === "defer" ? `Deferred${entry.reason ? `: ${entry.reason}` : ""}` : entry.closing ? "Closing" : entry.paused ? `Paused${entry.reason ? `: ${entry.reason}` : ""}` : `Held${entry.reason ? `: ${entry.reason}` : ""}`;
+    let waitsOnYou = false;
+    if (entry) reason = entryReason(entry, t);
     else if (job?.reasons.length) reason = job.reasons[0];
-    else if (plate && PLATE_PAUSE.test(plate.word)) reason = plate.word;
-    else if (c.waitsOnYou || hasIssueEngineWait(snap.inbox, c.issue)) reason = "Waits on you";
-    else if (job) { reason = "Admitted, starts at the next tick"; tone = "ok"; }
+    else if (st && platePaused) reason = st.word;
+    else if (c.waitsOnYou || hasIssueEngineWait(snap.inbox, c.issue)) { reason = t("agents.idle.waitsOnYou"); waitsOnYou = true; }
+    else if (job) { reason = t("agents.idle.admitted"); tone = "ok"; }
     else tone = "muted";
-    return withHead(c, { reason, tone, queued: waitsForResource(entry, job, plate) }, issues?.get(c.issue));
+    return withHead(c, { reason, tone, queued: waitsForResource(entry, job, platePaused), ...(waitsOnYou ? { waitsOnYou: true } : null) }, issues?.get(c.issue), t);
   });
 }
 
 // A hold, pause or deferral on the crate, a queued job or a pause of the plate at its station: the second tier of the lane order.
-const waitsForResource = (entry: unknown, job: unknown, plate: StationState | undefined): boolean => !!entry || !!job || (!!plate && PLATE_PAUSE.test(plate.word));
+const waitsForResource = (entry: unknown, job: unknown, platePaused: boolean): boolean => !!entry || !!job || platePaused;
 
 // The crate with its `idle`: the head word is the label of its lane state, and a lane with no word (a tracker, a merge that
 // runs now) gets no `idle`. `queued` is a fact, not the shown reason: a hold, pause or deferral, a queued job (admitted or
 // refused) or a pause of the plate is a wait for a resource (tier 2), also when a wait on the maintainer wins the reason.
-function withHead(c: Crate, idle0: { reason: string | null; tone: Tone; queued: boolean }, issue: LaneIssue | undefined): Crate {
-  const idle = { status: "", ...idle0 };
-  const label = laneState({ ...c, idle }, issue).label;
-  return label ? { ...c, idle: { ...idle, status: label } } : c;
+function withHead(c: Crate, idle0: Omit<CrateIdle, "status">, issue: LaneIssue | undefined, t: Translate): Crate {
+  const idle: CrateIdle = { status: "", ...idle0 };
+  const labelKey = laneState({ ...c, idle }, issue).label;
+  return labelKey ? { ...c, idle: { ...idle, status: t(labelKey) } } : c;
 }
 
 // The supervisor of the status feed: none without an agent id. It waits (`attention`) for the maintainer's authorization or

@@ -11,6 +11,7 @@ import { answered } from "./answered";
 import type { Act } from "./act";
 import { useBoardSubscription } from "./board-subscription";
 import { FeedGate } from "./FeedGate";
+import { useT } from "./i18n";
 import { Btn, InlineError, open, Skeleton, TABULAR, useUi } from "./kit";
 import { Group, Row, Title } from "./panel-kit";
 import { radius, space, type } from "./tokens";
@@ -21,18 +22,19 @@ import { useWebhookStatus } from "./useWebhookStatus";
 // ten minutes, struck through, without actions.
 export function Runtime({ repo, entries: serverEntries, error, gate, a }: { repo: string; entries: RuntimeEntry[] | null; error: string | null; gate?: FeedGateState; a: Act }) {
   const { c } = useUi();
+  const t = useT();
   const release = useRpc(runtimeRelease);
   const extend = useRpc(runtimeExtend);
   const now = useNow();
   // Release hides the entry and +1 h moves its expiry at once, until the engine snapshot agrees (client/answered.ts).
   useSyncExternalStore(answered.subscribe, answered.version);
   useEffect(() => { if (serverEntries) answered.settleRuntime(repo, serverEntries, error); }, [repo, serverEntries, error]);
-  if (!serverEntries) return <View style={{ gap: space[2] }}><Title text="Runtime" /><FeedGate gate={gate} what="the runtime entries" skeleton={<Skeleton h={88} r={radius.panel} />} /></View>;
+  if (!serverEntries) return <View style={{ gap: space[2] }}><Title text={t("engine.runtime.title")} /><FeedGate gate={gate} what={t("engine.runtime.what")} skeleton={<Skeleton h={88} r={radius.panel} />} /></View>;
   const all = answered.overlayRuntime(repo, serverEntries);
   const { holds, rest: entries } = splitHolds(all);
   const actions = (e: RuntimeEntry) => (
     <>
-      {typeof e.until === "string" ? <Btn kind="quiet" label="+1 h" a11y={`Extend ${runtimeWhat(e)} by an hour`} disabled={!!a.busy} onPress={() => { const to = new Date(Date.parse(e.until as string) + 3600_000).toISOString(); const id = answered.extend(repo, e.id, to); void a.act(e.id, () => extend({ repo, id: e.id, for: to }), undefined, () => answered.drop(id)); }} /> : null}
+      {typeof e.until === "string" ? <Btn kind="quiet" label={t("engine.runtime.extendHour")} a11y={t("engine.runtime.extendHourA11y", { what: runtimeWhat(e) })} disabled={!!a.busy} onPress={() => { const to = new Date(Date.parse(e.until as string) + 3600_000).toISOString(); const id = answered.extend(repo, e.id, to); void a.act(e.id, () => extend({ repo, id: e.id, for: to }), undefined, () => answered.drop(id)); }} /> : null}
       <Btn kind="quiet" label={runtimeAction(e)} a11y={`${runtimeAction(e)}: ${runtimeWhat(e)}`} disabled={!!a.busy}
         onPress={() => { const id = answered.release(repo, e.id); void a.act(e.id, () => release({ repo, id: e.id }), undefined, () => answered.drop(id)); }} />
     </>
@@ -41,7 +43,7 @@ export function Runtime({ repo, entries: serverEntries, error, gate, a }: { repo
     <View style={{ gap: space[4] }}>
       {holds.length ? (
         <View style={{ gap: space[2] }}>
-          <Title text="Holds" count={holds.length} />
+          <Title text={t("engine.runtime.holds")} count={holds.length} />
           <Group>
             {holds.map((e, i) => (
               <Row key={e.id} first={i === 0} icon="Pause" title={[runtimeWhat(e), e.title].filter(Boolean).join(" · ")}
@@ -53,14 +55,14 @@ export function Runtime({ repo, entries: serverEntries, error, gate, a }: { repo
         </View>
       ) : null}
       <View style={{ gap: space[2] }}>
-        <Title text="Runtime" count={entries.filter((e) => !e.expired).length} />
+        <Title text={t("engine.runtime.title")} count={entries.filter((e) => !e.expired).length} />
         {error ? <InlineError text={error} /> : null}
-        {!entries.length ? <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>Nothing active</Text> : (
+        {!entries.length ? <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{t("engine.runtime.empty")}</Text> : (
           <Group>
             {entries.map((e, i) => (
               <Row key={e.id} first={i === 0} icon={e.kind === "override" ? "SlidersHorizontal" : "Pause"} iconColor={e.kind === "override" && !e.expired ? c.statusWarning : undefined}
                 title={runtimeWhat(e)} strike={e.expired} tag={e.kind}
-                meta={[e.reason, e.expired ? "expired" : untilText(e.until, now), `by ${e.by}`].filter(Boolean).join(" · ")}
+                meta={[e.reason, e.expired ? t("engine.runtime.expired") : untilText(e.until, now), t("engine.runtime.by", { who: e.by })].filter(Boolean).join(" · ")}
                 right={e.expired ? undefined : actions(e)} />
             ))}
           </Group>
@@ -73,6 +75,7 @@ export function Runtime({ repo, entries: serverEntries, error, gate, a }: { repo
 // The newest webhook deliveries for this repository (the ring behind apm.webhook.status). Hidden while the listener is off.
 export function RecentActivity({ repo }: { repo: string }) {
   const { c } = useUi();
+  const t = useT();
   const q = useWebhookStatus();
   useBoardSubscription(boardChanges, {}, (e) => { if (!e.repo || sameName(e.repo, repo)) void q.refetch(); });
   const now = useNow(1000);
@@ -80,11 +83,11 @@ export function RecentActivity({ repo }: { repo: string }) {
   const rows = q.data.recent.filter((r) => sameName(r.repo, repo));
   return (
     <View style={{ gap: space[2] }}>
-      <Title text="Recent activity" count={rows.length} />
-      {!rows.length ? <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>No deliveries yet</Text> : (
+      <Title text={t("engine.activity.title")} count={rows.length} />
+      {!rows.length ? <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{t("engine.activity.empty")}</Text> : (
         <Group>
           {rows.map((r, i) => (
-            <Row key={`${r.at}-${i}`} first={i === 0} onPress={r.target !== null ? () => open(`https://github.com/${repo}/issues/${r.target}`) : undefined} label={r.target !== null ? `Open #${r.target} on GitHub` : undefined}
+            <Row key={`${r.at}-${i}`} first={i === 0} onPress={r.target !== null ? () => open(`https://github.com/${repo}/issues/${r.target}`) : undefined} label={r.target !== null ? t("engine.activity.openGithubA11y", { target: r.target }) : undefined}
               icon="Webhook" title={r.target !== null ? `${r.event} #${r.target}` : r.event}
               right={<Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{ago(r.at, now)}</Text>} />
           ))}

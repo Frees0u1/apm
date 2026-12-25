@@ -2,13 +2,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { AGENTS_MODES, DEFAULT_AGENTS_MODE, effectiveMode, modeReads } from "../client/agents-line.ts";
+import { t } from "../client/i18n/index.ts";
 import { keptRead, keptWrite } from "../client/kept.ts";
 
 const src = (f: string) => readFileSync(new URL(`../client/${f}`, import.meta.url), "utf8");
 
 test("agents mode: the default is Full flow and the switch offers both modes", () => {
   assert.equal(DEFAULT_AGENTS_MODE, "full");
-  assert.deepEqual(AGENTS_MODES.map((m) => [m.value, m.label]), [["full", "Full flow"], ["lite", "Lite"]]);
+  assert.deepEqual(AGENTS_MODES.map((m) => [m.value, t(m.labelKey)]), [["full", "Full flow"], ["lite", "Lite"]]);
 });
 
 test("agents mode: Lite opens no line read and Full flow opens no runs history read", () => {
@@ -88,7 +89,7 @@ test("agents mode: the component split keeps the line hooks in Full flow and the
 test("agents mode: Full flow and Lite draw one shared title row, outside Lite's centred column", () => {
   const row = src("AgentsTitleRow.tsx");
   // Heading, then the switch right beside it, then the mode's controls at the right end; the heading and the switch never shrink.
-  const heading = row.indexOf(">Agents</Text>");
+  const heading = row.indexOf(">{t(\"agents.title\")}</Text>");
   const sw = row.indexOf("{modeSwitch}");
   const rest = row.indexOf("{children}");
   assert.ok(heading > 0 && heading < sw && sw < rest, "Agents, then the switch, then the controls");
@@ -107,7 +108,7 @@ test("agents mode: Full flow and Lite draw one shared title row, outside Lite's 
   assert.ok(at > 0 && at < lite.indexOf("<ScrollView"), "the Lite title row is above the ScrollView");
   // The switch is made once, in the shell, and the Full screen button stays in Line (the feature map reads both there).
   assert.match(src("AgentsTab.tsx"), /const modeSwitch = <Segmented /);
-  assert.match(line.slice(line.indexOf("function Line(")), /label=\{p\.full \? "Exit full screen" : "Full screen"\}/);
+  assert.match(line.slice(line.indexOf("function Line(")), /label=\{t\(p\.full \? "agents\.line\.exitFullScreen" : "agents\.line\.fullScreen"\)\}/);
 });
 
 test("agents mode: on a narrow phone the right-end controls wrap below instead of overlapping, and Lite never wraps", () => {
@@ -118,7 +119,7 @@ test("agents mode: on a narrow phone the right-end controls wrap below instead o
   assert.match(row, /const AGENTS_TITLE_LINE_HEIGHT = \{ compact: AGENTS_TITLE_ROW_HEIGHT\.compact - 2 \* space\[1\], wide: AGENTS_TITLE_ROW_HEIGHT\.wide - 2 \* space\[1\] \}/);
   assert.match(row, /paddingVertical: space\[1\]/, "the line height subtracts the row's vertical padding");
   const group = row.indexOf("minHeight: compact ? AGENTS_TITLE_LINE_HEIGHT.compact : AGENTS_TITLE_LINE_HEIGHT.wide }}>");
-  assert.ok(group > 0 && group < row.indexOf(">Agents</Text>") && row.indexOf("{modeSwitch}") < row.indexOf("{children}"), "the heading and the switch are in the full-height group");
+  assert.ok(group > 0 && group < row.indexOf(">{t(\"agents.title\")}</Text>") && row.indexOf("{modeSwitch}") < row.indexOf("{children}"), "the heading and the switch are in the full-height group");
   assert.ok(row.indexOf("</View>", row.indexOf("{modeSwitch}</View>") + 1) < row.indexOf("{children"), "the group closes before the controls");
   // The controls take at least their fixed parts on the first line: the tag frame (about 50), the gap (8) and the 40 px touch button.
   const min = Number(row.match(/const CONTROLS_MIN = (\d+);/)?.[1]);

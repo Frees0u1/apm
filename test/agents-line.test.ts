@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { QueryClient } from "@tanstack/react-query";
 import { BOOTH_ROBOT_H, robotsW, CHIP, chipBox, chipDy, STAMP_CHIP_DY, handBackTone, stampStyle, hasIdleHead, IDLE_HEAD, idleLabel, idleText, liveLanes, laneGroups, laneSlots, PLANNED_W, laneIssues, laneState, WAITING_FOR_DISPATCH, type LaneIssue, mergesNow, approvalMark, holdsForYou, laneBoxes, FACTORY, lineRefresher, agentsFullOn, agentsFullPlace, escapeLeavesFull, refreshGate, reworkLoop, SHIP_BELT_GAP, SHIP_BELT_LIMIT, SHIP_BELT_PAD, SHIP_OVERFLOW_W, shipAnimates, shipBeltWidth, shipBeltWindow, shipCrateSettleTargets, shipCrateSize, shipLabel, shipSlotX, STATIONS, arrivals, bandTop, dropMs, laneExit, SHIP_DROP_MS, SHIP_EXIT_SHIFT, shiftHoldMs, FLAG_GAP, handBackLoop, laneDraw, laneTops, LOOP_X, loopChevron, mergeRuns, ROW_PAD, wrapsOnShip, drawnCrew, handBacks, lineGeometry, parseIssueInput, skipAt, stampAt, visitsNow, type Crate, type LaneBox, type LaneDraw, type LineData, type Rect, type ShipItem, type Stamp, type Station } from "../client/agents-line.ts";
+import { t } from "../client/i18n/index.ts";
 import { ROBOT, robotBox } from "../client/robot-geometry.ts";
 import { contrast, parse } from "../client/tint.ts";
 import { shipBrief } from "../client/task-brief.ts";
@@ -228,13 +229,14 @@ test("lane state: R3 a crate at Plan, or a live planner, is a Plan lane at any i
 });
 
 test("lane state: R4 an unstarted Ready or Backlog item waits for dispatch, in the dispatch order", () => {
+  assert.equal(t(WAITING_FOR_DISPATCH), "Waiting for dispatch");
   for (const s of ["Ready", "Backlog"]) {
     const r = state(crate(1, "implement", 0), li(s, { place: 3 }));
     assert.deepEqual([r.group, r.label], ["planned", WAITING_FOR_DISPATCH]);
   }
   // Its head keeps that word whatever the tier: a hold (tier 2) or a wait on you (tier 3) changes the reason, not the word.
   assert.equal(state(idleOf(crate(1, "implement", 0), { reason: "Held", queued: true }), li("Ready")).label, WAITING_FOR_DISPATCH);
-  assert.equal(state(idleOf(crate(1, "implement", 0), { reason: "Waits on you" }), li("Ready")).label, WAITING_FOR_DISPATCH);
+  assert.equal(state(idleOf(crate(1, "implement", 0), { reason: "Waits on you", waitsOnYou: true }), li("Ready")).label, WAITING_FOR_DISPATCH);
 });
 
 test("lane state: R5 a Ready or Backlog item with a PR or an implement stamp resumes in progress; a live agent too", () => {
@@ -243,7 +245,7 @@ test("lane state: R5 a Ready or Backlog item with a PR or an implement stamp res
     assert.equal(state(crate(1, "implement", 0, [], [ok("implement", 4)]), li(s)).group, "progress");
     assert.equal(state(crate(1, "implement", 0, [agent("i")]), li(s)).group, "progress");
   }
-  assert.equal(state({ ...crate(1, "implement", 0), prs: [4] }, li("Ready")).label, "Idle");
+  assert.equal(t(state({ ...crate(1, "implement", 0), prs: [4] }, li("Ready")).label!), "Idle");
 });
 
 test("lane state: R6 Working, PendingReview, PendingDesign and Blocked items are in progress at their station; a stalled first run too", () => {
@@ -251,7 +253,7 @@ test("lane state: R6 Working, PendingReview, PendingDesign and Blocked items are
     assert.equal(state(crate(1, "implement", 0), li(s)).group, "progress");
     assert.equal(state(crate(1, "review", 0), li(s)).group, "progress");
   }
-  assert.equal(state(crate(1, "implement", 0), li("Blocked")).label, "Blocked");
+  assert.equal(t(state(crate(1, "implement", 0), li("Blocked")).label!), "Blocked");
   // The step is the station; rework counts as Implement and the merge queue as Merge.
   const step = (c: Crate) => state(c, li("Working")).step;
   assert.deepEqual([step(crate(1, "review", 0)), step({ ...crate(1, "merge", 0), rework: { pr: 1, at: 0 } }), step(queued(crate(1, "approval", 0), { position: 1, first: true, merging: false }))],
@@ -276,14 +278,14 @@ test("lane state: tier 1 working, tier 2 waiting for a resource, tier 3 nothing 
   for (const c of t1) assert.deepEqual([state(c, w).tier, state(c, w).label], [1, null]);
   const t2 = [{ ...crate(1, "implement", 0, [agent("a")]), paused: true }, queued(crate(1, "merge", 0), { position: 2, first: false, merging: false }), idleOf(crate(1, "implement", 0), { reason: "Held", queued: true })];
   for (const c of t2) assert.equal(state(c, w).tier, 2);
-  assert.deepEqual([state(t2[1], w).label, state(t2[2], w).label], ["Queued", "Queued"]);
+  assert.deepEqual([t(state(t2[1], w).label!), t(state(t2[2], w).label!)], ["Queued", "Queued"]);
   // A paused run has an agent, so it has no head word.
   assert.equal(state(t2[0], w).label, null);
   const t3 = state(crate(1, "review", 0), w);
-  assert.deepEqual([t3.tier, t3.label], [3, "Idle"]);
-  assert.equal(state(crate(1, "review", 0, [], [], true), w).label, "Waits on you");
-  assert.equal(state(idleOf(crate(1, "review", 0), { reason: "Waits on you" }), w).label, "Waits on you");
-  assert.deepEqual([state(crate(1, "review", 0), li("Blocked")).tier, state(crate(1, "review", 0), li("Blocked")).label], [3, "Blocked"]);
+  assert.deepEqual([t3.tier, t(t3.label!)], [3, "Idle"]);
+  assert.equal(t(state(crate(1, "review", 0, [], [], true), w).label!), "Waits on you");
+  assert.equal(t(state(idleOf(crate(1, "review", 0), { reason: "Translated wait", waitsOnYou: true }), w).label!), "Waits on you");
+  assert.deepEqual([state(crate(1, "review", 0), li("Blocked")).tier, t(state(crate(1, "review", 0), li("Blocked")).label!)], [3, "Blocked"]);
 });
 
 test("lanes: inside one step the tier orders the lanes, then the issue number; the Plan lanes use the tier too", () => {
@@ -359,9 +361,12 @@ test("a failed verdict followed by an earlier station is a hand-back up the lane
 });
 
 test("review findings are a yellow warning (stamp and hand-back); a failed verify and a merge rework stay red", () => {
-  assert.deepEqual(stampStyle({ station: "review", outcome: "fail" }), { tone: "warn", icon: "TriangleAlert", label: "findings" });
-  assert.deepEqual(stampStyle({ station: "review", outcome: "done" }), { tone: "ok", icon: "Check", label: "done" });
-  assert.deepEqual(stampStyle({ station: "verify", outcome: "fail" }), { tone: "danger", icon: "X", label: "failed" });
+  const reviewFail = stampStyle({ station: "review", outcome: "fail" });
+  assert.deepEqual({ tone: reviewFail.tone, icon: reviewFail.icon, label: t(reviewFail.labelKey) }, { tone: "warn", icon: "TriangleAlert", label: "findings" });
+  const reviewDone = stampStyle({ station: "review", outcome: "done" });
+  assert.deepEqual({ tone: reviewDone.tone, icon: reviewDone.icon, label: t(reviewDone.labelKey) }, { tone: "ok", icon: "Check", label: "done" });
+  const verifyFail = stampStyle({ station: "verify", outcome: "fail" });
+  assert.deepEqual({ tone: verifyFail.tone, icon: verifyFail.icon, label: t(verifyFail.labelKey) }, { tone: "danger", icon: "X", label: "failed" });
   assert.equal(handBackTone("review"), "warn");
   assert.equal(handBackTone("verify"), "danger");
   assert.equal(handBackTone("merge"), "danger");
@@ -525,13 +530,13 @@ test("full screen is on only for the Agents view with no page open, and Escape l
 test("approval mark is an icon: raised hand, check or cross, with the approver under a decision", () => {
   const base = crate(219, "approval", 0);
   const at = new Date(0).toISOString();
-  const mark = (state: string, by: string | null, actor: string | null) => approvalMark({ ...base, approval: { state, by, actor, pr: 241, head: "h", at } });
+  const mark = (state: string, by: string | null, actor: string | null) => approvalMark({ ...base, approval: { state, by, actor, pr: 241, head: "h", at } }, t);
   assert.deepEqual(mark("Awaiting approval", null, null), { kind: "awaiting", icon: "Hand", tone: "hazard", under: null, a11y: "Awaiting approval" });
   assert.deepEqual(mark("Human approved", "octocat", "human"), { kind: "approved", icon: "Check", tone: "ok", under: "octocat", a11y: "Human approved by octocat" });
   assert.deepEqual(mark("Supervisor approved", "bot", "supervisor"), { kind: "approved", icon: "Check", tone: "ok", under: "Supervisor", a11y: "Supervisor approved by bot" });
   assert.deepEqual(mark("Human rejected", "octocat", "human"), { kind: "rejected", icon: "X", tone: "danger", under: "octocat", a11y: "Human rejected by octocat" });
   assert.deepEqual(mark("Supervisor rejected", "bot", "supervisor"), { kind: "rejected", icon: "X", tone: "danger", under: "Supervisor", a11y: "Supervisor rejected by bot" });
-  assert.equal(approvalMark(base), null);
+  assert.equal(approvalMark(base, t), null);
 });
 
 test("the raised hand shows only while the crate waits at Approval", () => {
@@ -737,13 +742,14 @@ test("every color the line draws comes from FACTORY", () => {
 });
 
 test("rework draws a loop from merge to implement only with a recorded hand-back", () => {
-  assert.deepEqual(reworkLoop({ ...crate(219, "implement", 0), rework: { pr: 241, at: 0 } }), { from: "merge", to: "implement", text: "Rework" });
+  const r = reworkLoop({ ...crate(219, "implement", 0), rework: { pr: 241, at: 0 } });
+  assert.deepEqual(r && { from: r.from, to: r.to, text: t(r.textKey) }, { from: "merge", to: "implement", text: "Rework" });
   assert.equal(reworkLoop(crate(219, "implement", 0)), null);
 });
 
 test("ship belt labels, animation guards, windowing, slot positions, and brief target", () => {
-  assert.equal(shipLabel(212, 230), "Merged #212 PR 230");
-  assert.equal(shipLabel(null, 231), "Merged PR 231");
+  assert.equal(shipLabel(212, 230, t), "Merged #212 PR 230");
+  assert.equal(shipLabel(null, 231, t), "Merged PR 231");
   // Live merges animate; only reduced motion lands the belt crates at once.
   assert.equal(shipAnimates({ reduceMotion: true }), false);
   assert.equal(shipAnimates({ reduceMotion: false }), true);
