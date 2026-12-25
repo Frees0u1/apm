@@ -1,5 +1,5 @@
 // Agent avatars on PR and issue cards (docs/design.md 2.6): one avatar per current or past agent, the shared robot
-// (client/Robot.tsx) in the role's shade of its provider's family, with the role badge, and a Docker-style name. The robot
+// (client/Robot.tsx) in its provider's color (the same for every role), with the role badge, and a Docker-style name. The robot
 // shows the state: a lit lamp and a bob while it runs, amber eyes and a dashed ring while it asks, a dark lamp while idle.
 // Pressing opens the agent's profile, whose button opens it in Paseo.
 import { useAgents, type Group, type AgentRef } from "@getpaseo/plugin/client";
@@ -97,7 +97,7 @@ export function VendorMark({ vendor, size, dark }: { vendor: Vendor; size: numbe
   return icon ? <View style={{ width: size, height: size }}><Icon icon={icon} size={size} /></View> : null;
 }
 
-// A card agent's avatar: the robot in its role's shade with the role badge, bobbing in its own phase while it runs.
+// A card agent's avatar: the robot in its provider's color with the role badge, bobbing in its own phase while it runs.
 // `cut` is the surface the badge is cut out of.
 export function AgentAvatar({ agent, size, cut }: { agent: CardAgent; size: number; cut: string }) {
   return <ProviderAvatar provider={agent.provider} state={agent.status} size={size} role={agent.role} badge cut={cut} phaseKey={agent.id} />;

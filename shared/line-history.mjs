@@ -928,6 +928,8 @@ export function lineAt(state, t) {
       issue, title, prs, station, agents, since, trail,
       ...((station === "approval" || station === "merge") && !agents.length ? { waitsOnYou: true } : {}),
       ...(running.some((f) => f.stateAt(at) === "suspended") ? { paused: true } : {}),
+      // Every run at or before `t` is a planner's: the live line hides the crate while nothing is dispatched (client/agents-plates.ts).
+      ...(mine.every((f) => f.run.role === "planner") ? { planOnly: true } : {}),
       ...(approval ? { approval } : {}),
       ...(rework ? { rework } : {}),
       ...(reviewSkip ? { reviewSkip } : {}),

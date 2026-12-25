@@ -759,3 +759,18 @@ test("recordClosed: one issue.closed per issue that left the open set; none with
   assert.equal(recordClosed(state, snapOf("o/r", [1, 3], min(30)), snapOf("o/r", [3], min(31))).length, 1);
   assert.equal(state.events.read({ kind: "issue.closed" }).length, 3);
 });
+
+test("lineAt: a crate whose runs were all a planner's is planOnly, and one implementer run ends that (#1770)", () => {
+  const state = memoryState();
+  walk(state, finish("p1", "planner", 7, null, 0, { status: "planned" }));
+  walk(state, finish("p2", "planner", 8, null, 0, { status: "planned" }));
+  // Issue 8 had an implementer that started and failed before any PR: its trail holds only the plan stamp.
+  walk(state, { run: "i8", role: "implementer", issue: 8, pr: null, steps: [["queued", 20], ["starting", 20], ["running", 21], ["ended", 25]] });
+  const crate = (line, issue) => line.crates.find((c) => c.issue === issue);
+  const early = lineAt(state, new Date(min(15)).toISOString());
+  assert.equal(crate(early, 7).planOnly, true);
+  assert.equal(crate(early, 8).planOnly, true);
+  const later = lineAt(state, new Date(min(30)).toISOString());
+  assert.equal(crate(later, 7).planOnly, true);
+  assert.equal("planOnly" in crate(later, 8), false);
+});

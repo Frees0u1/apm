@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { AGENT_COLORS, ROLE_ICON, type CardAgent } from "../shared/agents.ts";
+import { AGENT_ROLES, PROVIDER_COLOR, ROLE_ICON, type CardAgent } from "../shared/agents.ts";
 import { lineBriefSchema, type LineBrief } from "../shared/agents-line.ts";
 import { FACTORY } from "../client/agents-line.ts";
 import type { RunRow } from "../shared/contracts.ts";
-import { handOffText, headlineText, briefActions, briefIssue, briefView, crateBrief, issueBrief, robotBrief, rowBrief, selectedRun, span, type BriefRow } from "../client/task-brief.ts";
+import { badgeOf, OTHER, handOffText, headlineText, briefActions, briefIssue, briefView, crateBrief, issueBrief, robotBrief, rowBrief, selectedRun, span, type BriefRow } from "../client/task-brief.ts";
 
 const T = Date.parse("2026-12-18T10:00:00.000Z");
 const iso = (min: number) => new Date(T + min * 60_000).toISOString();
@@ -64,8 +64,21 @@ test("a recorded review skip draws its own timeline node with the plan's reason 
 test("a lane is the role's badge in the provider's color; an unknown role or provider is neutral", () => {
   const b = brief([run("r1", "reviewer", 0), run("r2", "robot", 1, { provider: "mystery" })]);
   const [known, unknown] = nodes(briefView(b, null, NOW).rows);
-  assert.deepEqual(known.badge, { color: AGENT_COLORS.claude.reviewer, icon: ROLE_ICON.reviewer, role: "reviewer" });
-  assert.deepEqual(unknown.badge, { color: AGENT_COLORS.other.implementer, icon: "Info", role: "robot" });
+  assert.deepEqual(known.badge, { color: PROVIDER_COLOR.claude, icon: ROLE_ICON.reviewer, role: "reviewer" });
+  assert.deepEqual(unknown.badge, { color: PROVIDER_COLOR.other, icon: "Info", role: "robot" });
+});
+
+test("a provider's badge has one color for every role, and only the icon tells the roles apart", () => {
+  for (const provider of ["claude", "agy"]) {
+    const badges = AGENT_ROLES.map((r) => badgeOf(r, provider));
+    assert.equal(new Set(badges.map((x) => x.color)).size, 1, `${provider} badge colors`);
+    assert.equal(new Set(badges.map((x) => x.icon)).size, AGENT_ROLES.length, `${provider} badge icons`);
+  }
+  assert.notEqual(badgeOf("planner", "claude").color, badgeOf("planner", "agy").color);
+});
+
+test("the gray event badges keep their hex values", () => {
+  assert.deepEqual(OTHER, { planner: "#6E6E6E", implementer: "#777777", verifier: "#808080", reviewer: "#888888", setup: "#717171" });
 });
 
 // A brief shaped like a real item: a planner, a slot wait, an implementer, one engine rework entry (x2), a fix run, a permission
@@ -92,12 +105,12 @@ test("a rework entry is one engine row with its reason and count; a fix run says
   assert.deepEqual(nodes(briefView(causes, null, NOW).rows).map((x) => x.title), ["Implementer fixed the review findings", "Implementer fixed the verify fail"]);
 });
 
-test("every node row has a badge with an icon, from AGENT_COLORS or FACTORY, whatever its kind", () => {
+test("every node row has a badge with an icon, from PROVIDER_COLOR, the event grays or FACTORY, whatever its kind", () => {
   const kinds = ["handover", "rework", "merge.queue.added", "merge.start", "merge.done", "merge.failed", "merge.synced", "merged", "review.skip", "closed", "hold", "hold.cleared", "approval", "supervisor.approve", "supervisor.escalate", "supervisor.allow", "fail", "something.new"];
   const ev = (k: string, i: number) => ({ kind: k, at: iso(i), sinceMs: null, round: 1, issue: 7, text: `${k} text`, ...(["handover", "rework", "merge.queue.added", "merge.start", "merge.done", "merge.failed", "merge.synced", "merged"].includes(k) ? { actor: "engine" } : {}) });
   const n = nodes(briefView(brief([...kinds.map(ev), run("r1", "robot", 30)]), null, NOW).rows);
   assert.equal(n.length, kinds.length + 1);
-  const palette = new Set([...Object.values(FACTORY), ...Object.values(AGENT_COLORS).flatMap((p) => Object.values(p))]);
+  const palette = new Set([...Object.values(FACTORY), ...Object.values(PROVIDER_COLOR), ...Object.values(OTHER)]);
   for (const x of n) {
     assert.ok(x.badge.icon, `${x.title} has an icon`);
     assert.ok(palette.has(x.badge.color), `${x.title} uses a palette color`);

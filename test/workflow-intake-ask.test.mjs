@@ -557,6 +557,27 @@ test("intake ask: a line that does not parse keeps the any-$-or-backtick refusal
   assert.match(facts.error, /shell expansion/);
 });
 
+test("intake ask: an unquoted glob or leading ~ is a shell expansion; quoted, escaped and non-leading forms are text (#1906)", () => {
+  const base = "apm-flow request file --type Bug --state Triage";
+  for (const arg of ["--title fix*", "--title fix?", "--title 'a'[ab]", "--title 'fix'*", `--title "fix"*`, "--title *'fix'", "--title \\a*", "--file ~/d.json", "--file ~user/d.json", `--file ~/"d.json"`, "--title ~"]) {
+    assert.match(heldDraft(`${base} ${arg}`).error ?? "", /shell expansion/, arg);
+  }
+  for (const arg of ["--title 'fix*'", `--title "fix? [a] ~/x"`, `--title 'don'\\''t use *?'`, "--title fix\\*", "--title HEAD~1", "--title ''~"]) {
+    assert.equal(heldDraft(`${base} ${arg}`).error, undefined, arg);
+  }
+  assert.equal(heldDraft(`${base} --title 'a b*'`).title, "a b*");
+  assert.equal(heldDraft(`${base} --title \\~/x`).title, "~/x");
+});
+
+test("intake ask: a line that does not parse refuses an unquoted glob or leading ~ (#1906)", () => {
+  assert.match(heldDraft("apm-flow request file --title 'open fix*").error ?? "", /shell expansion/);
+  assert.match(heldDraft("apm-flow request file --file ~/d.json --title 'open").error ?? "", /shell expansion/);
+  const facts = (w) => draftFacts(["apm-flow", "request", "file", "--title", w], { cwd: os.tmpdir() });
+  for (const w of ["fix*", "fix?", "a[b", "~/d.json"]) assert.match(facts(w).error, /shell expansion/, w);
+  assert.equal(facts("HEAD~1").error, undefined);
+  assert.match(draftNoEdit(["apm-flow", "request", "file", "--file", "~/d.json"], { cwd: os.tmpdir() }) ?? "", /expansion/);
+});
+
 test("intake ask: buildAskRecord of another request has no draft and keeps its pattern", () => {
   const rec = buildAskRecord(bash("npm pack react"), { subject: "npm pack react", rule: "needs:command/npm" }, "claude", Date.now());
   assert.equal(rec.held, undefined);

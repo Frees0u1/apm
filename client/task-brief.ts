@@ -1,6 +1,6 @@
 // The task brief's view model (docs/design.md 10.11): one item's timeline from `apm.line.brief` as rows the component
 // draws, with the pressed run selected. Pure, so a test reads it without a screen.
-import { AGENT_COLORS, isAgentRole, providerOf, ROLE_ICON, ROLE_LABEL, type AgentRole, type CardAgent } from "../shared/agents.ts";
+import { isAgentRole, PROVIDER_COLOR, providerOf, ROLE_ICON, ROLE_LABEL, type AgentRole, type CardAgent } from "../shared/agents.ts";
 import { FACTORY } from "./agents-line.ts";
 import type { LineBrief, ShipItem } from "../shared/agents-line.ts";
 import { canCancel, canHandOff, canRetry, clock, type RunRow } from "../shared/panel.ts";
@@ -8,11 +8,11 @@ import { shortSha } from "../shared/helpers.mjs";
 
 type Entry = LineBrief["entries"][number];
 
-// The role's badge: the provider's shade for the role, and the role's icon. An unknown role or provider is neutral.
+// The role's badge: the provider's color, and the role's icon. An unknown role or provider is neutral.
 export type Badge = { color: string; icon: string; role: string };
 export function badgeOf(role: string, provider: string | null): Badge {
   const known = isAgentRole(role);
-  return { color: AGENT_COLORS[providerOf(provider)][known ? (role as AgentRole) : "implementer"], icon: known ? ROLE_ICON[role as AgentRole] : "Info", role };
+  return { color: PROVIDER_COLOR[providerOf(provider)], icon: known ? ROLE_ICON[role as AgentRole] : "Info", role };
 }
 
 // A wait inside a node: quota or permission, drawn as one short dashed line. `label` is the full text for the accessible label.
@@ -20,7 +20,8 @@ export type BriefWait = { kind: "quota" | "permission"; text: string; label: str
 
 // The engine's badge: a neutral engine color and a cog. Every row the engine made (a hand-over, a merge step, a hand-back) wears it.
 const ENGINE_BADGE: Badge = { color: FACTORY.steel, icon: "Cog", role: "engine" };
-const OTHER = AGENT_COLORS.other;
+// The grays of the event badges (they were the neutral provider's shades per role).
+export const OTHER = { planner: "#6E6E6E", implementer: "#777777", verifier: "#808080", reviewer: "#888888", setup: "#717171" };
 // The badge of an event that is no run and not the engine's: a person or the supervisor, a hold, a close, a skipped review.
 // A kind with no row here gets the plain info badge, so no row draws an empty circle.
 const KIND_BADGE: Record<string, Badge> = {

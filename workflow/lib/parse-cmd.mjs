@@ -82,7 +82,7 @@ function lex(src, lits = []) {
   // plain: the word is exactly one double-quoted segment in which nothing expands (no unescaped `$`, no backtick), so
   // the shell passes its text unchanged; an escaped `\$`, `\"`, `\\` or `` \` `` is fine.
   // qpre: a quote or escape came before the first `=` (`"X=1"` is a command name, not an assignment); eq: an unquoted `=` was read.
-  const flags = { sub: false, brace: false, quoted: false, single: false, plain: false, qpre: false, eq: false };
+  const flags = { sub: false, brace: false, quoted: false, single: false, plain: false, qpre: false, eq: false, glob: false };
   let subs = [];
   let qrefs = {}; // variables referenced inside double quotes: name -> count
   let urefs = {}; // the same for unquoted references
@@ -94,7 +94,7 @@ function lex(src, lits = []) {
     subs = [];
     qrefs = {};
     urefs = {};
-    flags.sub = flags.brace = flags.quoted = flags.single = flags.plain = flags.qpre = flags.eq = false;
+    flags.sub = flags.brace = flags.quoted = flags.single = flags.plain = flags.qpre = flags.eq = flags.glob = false;
   };
   const addSub = (i, quoted = false, proc = false) => {
     const e = subEnd(src, i);
@@ -182,6 +182,8 @@ function lex(src, lits = []) {
         // A comma group or a `{x..y}` sequence: the shell turns either into several words.
         if (c === "{") flags.brace ||= /^\{[^}]*(?:,|\.\.)[^}]*\}/.test(src.slice(i));
         if (c === "=") flags.eq = true;
+        // An unquoted glob character, or a `~` that starts the word: the shell turns the word into other words.
+        if (c === "*" || c === "?" || c === "[" || (c === "~" && word === null)) flags.glob = true;
         add(c);
       }
     }
@@ -233,6 +235,7 @@ function simple(tokens) {
   const redirects = [];
   let hasSubstitution = false;
   let hasBrace = false;
+  let hasGlob = false;
   let braced = false;
   let braceTarget = false;
   // subs: the readable `$(..)` of the words ({ n, text }); subsReadable: nothing else in the command substitutes
@@ -265,6 +268,7 @@ function simple(tokens) {
       env.push({ name: t.word.slice(0, eq), value: t.word.slice(eq + 1), quoted: t.quoted, real: [...Object.values(t.qrefs), ...Object.values(t.urefs)].reduce((x, y) => x + y, 0) });
       continue;
     }
+    hasGlob ||= t.glob;
     for (const [k, v] of Object.entries(t.qrefs)) qrefs[k] = (qrefs[k] ?? 0) + v;
     for (const [k, v] of Object.entries(t.urefs)) urefs[k] = (urefs[k] ?? 0) + v;
     // Brace expansion matters only for a word the shell would expand: it was flagged as unquoted by the lexer.
@@ -285,7 +289,7 @@ function simple(tokens) {
     while (j < words.length && (words[j] === "-p" || words[j] === "--")) j++;
     if (j < words.length && !quoted[j] && SHELL_KEYWORDS.has(words[j])) return null;
   }
-  return { kind: "simple", words, single, plain, env, redirects, hasSubstitution, hasBrace, braceTarget, braced, subs, subsReadable, qrefs, urefs };
+  return { kind: "simple", words, single, plain, env, redirects, hasSubstitution, hasBrace, hasGlob, braceTarget, braced, subs, subsReadable, qrefs, urefs };
 }
 
 // Heredoc bodies are stdin text: cut them out before lexing, noting whether the delimiter was quoted (literal body).
@@ -394,10 +398,11 @@ export const simples = (tree) => (!tree ? [] : tree.kind === "simple" ? [tree] :
 // The quote marks of the part's words that a word check may read as literal text.
 export const literalWords = (part) => part.single?.map((s, i) => s || !!part.plain?.[i]) ?? null;
 
-// Whether the shell expands something in the part's words: a substitution, or a `$` or backtick in a word that is not
-// literal text (single-quoted, or double-quoted with nothing that expands).
+// Whether the shell expands something in the part's words: a substitution, an unquoted glob character (`*`, `?`, `[`)
+// or leading `~`, or a `$` or backtick in a word that is not literal text (single-quoted, or double-quoted with nothing
+// that expands).
 export function expandsInWords(part) {
-  if (part.hasSubstitution) return true;
+  if (part.hasSubstitution || part.hasGlob) return true;
   const literal = literalWords(part);
   return part.words.some((w, i) => !literal?.[i] && /[$`]/.test(w));
 }

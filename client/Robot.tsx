@@ -1,5 +1,5 @@
 // The agent as a robot (docs/design.md 10.3), the one drawing every robot and avatar site uses. It fits a box `h` px tall
-// (`robotBox` in client/robot-geometry.ts): an antenna with a lamp, a rounded head in the agent's provider and role color,
+// (`robotBox` in client/robot-geometry.ts): an antenna with a lamp, a rounded head in the agent's provider color (the same for every role),
 // a dark visor with two eyes, and a body at 75 % opacity. Its state (`robotMode`: running, idle, asking or paused, a quota
 // wait) sets a still look and its loops (`ROBOT_MOTION` in client/motion-tokens.ts): running lights the lamp success with a
 // glow and bobs; idle has a dark lamp and blinks; asking lights the lamp warning, makes the eyes warning, draws a dashed ring
@@ -11,7 +11,7 @@
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useMemo } from "react";
 import { Animated, View } from "react-native";
-import { AGENT_COLORS, ROLE_ICON, type AgentProvider, type AgentRole, type AgentStatus } from "../shared/agents";
+import { PROVIDER_COLOR, ROLE_ICON, type AgentProvider, type AgentRole, type AgentStatus } from "../shared/agents";
 import { useUi } from "./kit";
 import { blinkCurve, bobCurve, pulseCurve, robotLoops, robotMode, ROBOT_MOTION, spinCurve, useRobotClock } from "./motion";
 import { BADGE, EYES, ROBOT, ROBOT_INK, robotBadge, robotBox, VISOR } from "./robot-geometry";
@@ -37,7 +37,7 @@ export function Robot({ provider, role, state, paused = false, h, phase = 0, bad
     spin: loops.includes("spin") ? { transform: [{ rotate: spinT.interpolate(spinCurve(phase)) }] } : null,
   }), [loops, box.bob, phase, bobT, blinkT, pulseT, spinT]);
   const u = box.u;
-  const fill = AGENT_COLORS[provider][role];
+  const fill = PROVIDER_COLOR[provider];
   const lamp = { success: c.statusSuccess, warning: c.statusWarning, off: ROBOT_INK.off }[look.lamp];
   const eye = look.eyeInk === "warning" ? c.statusWarning : ROBOT_INK.eye;
   // A shape in drawing units: x, y, width, height and corner radius.
