@@ -14,13 +14,13 @@ export const TAB = {
 // A bound for an open that never draws (an error state keeps polling): further reads are not recorded.
 const MAX_PARTS = 40;
 
-export type PartStatus = "ok" | "error" | "stalled" | "cached" | "pending";
+type PartStatus = "ok" | "error" | "stalled" | "cached" | "pending";
 type PartKind = "rpc" | "sub";
 
 type Part = { kind: PartKind; name: string; startedAt: number; endedAt: number | null; status: PartStatus };
 type Open = { id: number; tab: string; repo: string; openedAt: number; readyAt: number | null; drawnAt: number | null; parts: Part[] };
 
-export type PartView = { name: string; ms: number | null; status: PartStatus };
+type PartView = { name: string; ms: number | null; status: PartStatus };
 export type TabOpenRecord = {
   id: number;
   tab: string;
@@ -170,6 +170,6 @@ export function describeTabOpen(r: TabOpenRecord): string {
 }
 
 export function formatTabTimingsText(records: TabOpenRecord[]): string {
-  if (!records.length) return "Tab opens: none recorded"; // eslint-disable-line apm/no-ui-literal -- the copied diagnostics are English text for a public issue, like the server's diagnostics
+  if (!records.length) return "";
   return ["Tab opens, newest first (ms):", ...records.map((r) => `- ${r.tab} · ${r.repo}: ${describeTabOpen(r)}`)].join("\n");
 }

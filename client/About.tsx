@@ -26,7 +26,7 @@ export function About({ onBack, onFixGitHub, onLive, onStats, pad, repo }: { onB
   // The tab opens recorded in this session (client/tab-timings.ts), read-only and newest first. They are in the copied diagnostics too.
   const opens = useSyncExternalStore(tabTimings.subscribe, tabTimings.snapshot);
   const copy = () => {
-    if (q.data) void copyText(`${q.data.text}\n\n${formatTabTimingsText(opens)}`).then(() => toast.show("Copied the diagnostics"), () => toast.error("Couldn't copy"));
+    if (q.data) void copyText([q.data.text, formatTabTimingsText(opens)].filter(Boolean).join("\n\n")).then(() => toast.show("Copied the diagnostics"), () => toast.error("Couldn't copy"));
   };
   return (
     <View style={{ flex: 1 }}>

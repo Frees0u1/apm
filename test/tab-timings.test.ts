@@ -195,7 +195,7 @@ test("the diagnostics text holds the allowlisted fields only and passes the priv
   const text = formatTabTimingsText(tt.snapshot());
   assert.match(text, /For you · acme\/widgets: total 200 ms, render 0 ms; RPC apm\.prs 200; first push none/);
   assert.deepEqual(privateContent(text, { home: "/Users/someone", hostname: "some-host" }), []);
-  assert.equal(formatTabTimingsText([]), "Tab opens: none recorded");
+  assert.equal(formatTabTimingsText([]), "", "no opens add nothing to the copied diagnostics");
 });
 
 test("each tab marks its first content, the screen starts the opens, and the engine feeds record their first push", () => {
