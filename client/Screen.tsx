@@ -36,7 +36,7 @@ import { refreshSupervisorDay, SUPERVISOR_DAY_KEY } from "./SupervisorDay";
 import { initialNav, navReducer, type BoardView } from "./screen-nav";
 
 // The tab order: a view enters from the side of the tab that was chosen (the settings page is not a tab, so it fades in).
-const VIEW_ORDER: readonly string[] = ["reviews", "tasks", "apm", "agents", "stats", "docs"];
+const VIEW_ORDER: readonly string[] = ["reviews", "agents", "tasks", "stats", "docs", "apm"];
 
 export function ApmScreen({ theme, layout, params, navigation }: PluginScreenProps) {
   const reduceMotion = useReduceMotion();
@@ -313,7 +313,7 @@ function Toolbar(p: { view: BoardView | null; repos: string[]; repo: string; onR
         <IconButton icon="Settings" label="Settings" pressed={p.settings} onPress={p.onSettings} />
       </View>
       <Tabs a11y="Views" value={p.view} onChange={p.onView}
-        options={[{ value: "reviews", label: "For you", count: badge }, { value: "tasks", label: "Tasks" }, { value: "apm", label: "APM" }, { value: "agents", label: "Agents" }, { value: "stats", label: "Stats" }, { value: "docs", label: "Docs" }]} />
+        options={[{ value: "reviews", label: "For you", count: badge }, { value: "agents", label: "Agents" }, { value: "tasks", label: "Tasks" }, { value: "stats", label: "Stats" }, { value: "docs", label: "Docs" }, { value: "apm", label: "APM" }]} />
     </View>
   );
 }

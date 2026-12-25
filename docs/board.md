@@ -8,7 +8,7 @@ The text of the board comes from language catalogs ([Board i18n](development.md#
 
 ## Screenshots
 
-The screenshots use fixture data from `npm run screenshots` ([Development](development.md)). The tabs are in this order: For you, Tasks, APM, Agents, Stats, Docs.
+The screenshots use fixture data from `npm run screenshots` ([Development](development.md)). The tabs are in this order: For you, Agents, Tasks, Stats, Docs, APM.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/board-tasks-dark.png">
