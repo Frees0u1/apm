@@ -371,7 +371,7 @@ test("answering close on a planner's ask card records one work close, lifts no B
   const { dir, engine } = setup(t, { issues: [issue(12, ["Blocked"])] });
   const gh = askGh();
   engine.mergeGh = gh;
-  const d = await ask(engine, "planner", "p1", { options: [{ id: "C", label: "Close #12", does: "close it" }] }, { engineBlocked: true, priorState: "Ready" });
+  const d = await ask(engine, "planner", "p1", { options: [{ id: "C", label: "Narrow it", does: "cut the scope" }] }, { engineBlocked: true, priorState: "Ready" });
   assert.deepEqual(d.options.map((o) => o.id), ["C", "reply", "block", "close"]);
   assert.equal(d.options.find((o) => o.id === "reply").label, "None of these — Reply");
   assert.equal(d.options.find((o) => o.id === "close").label, "Close issue as not planned");
@@ -408,6 +408,56 @@ test("a verifier's ask card offers no close option (#1107 AC-1)", async (t) => {
   const { openAsk } = await import("../workflow/lib/engine/asks.mjs");
   const v = openAsk(engine, { run: "v1", ref: { issue: 12, pr: 55 }, delivery: {} }, { role: "verifier", status: "needs-user", needs: "?", options: OPTS, pr: 55, head: "a".repeat(40) }, engine.now());
   assert.ok(!v.options.some((o) => o.id === "close"));
+});
+
+test("isCloseIssueOption matches an option that closes the issue and no other (#1912 AC-5)", async () => {
+  const { isCloseIssueOption: is } = await import("../workflow/lib/engine/asks.mjs");
+  for (const o of [
+    { label: "Close #12 as not reproducible", does: "stop here" },
+    { label: "Close this issue", does: "x" },
+    { label: "Close", does: "x" },
+    { label: "Close it", does: "x" },
+    { label: "Close without changes", does: "x" },
+    { label: "Stop", does: "Closes the issue as not planned; nothing is built" },
+    { label: "Close as won't fix", does: "x" },
+  ]) assert.equal(is(o, 12), true, JSON.stringify(o));
+  for (const o of [
+    { label: "Drop it", does: "the field goes" },
+    { label: "Close the modal", does: "on Escape" },
+    { label: "Close PR #55", does: "x" },
+    { label: "Close #999 as duplicate", does: "x" },
+    { label: "Do not close #12", does: "keep going" },
+    { label: "Keep #12 open", does: "x" },
+    { label: "Wait for #99", does: "close the issue as stale later", subscribe: { signal: "issue-closed", target: 99 } },
+  ]) assert.equal(is(o, 12), false, JSON.stringify(o));
+});
+
+test("a planner's close-issue option is left off the card, its recommendation moves to close, and answering close starts no second planner (#1912 AC-1, AC-3, AC-4)", async (t) => {
+  const { planJobs } = await import("../workflow/lib/engine/planning.mjs");
+  const { readWorks } = await import("../workflow/lib/engine/work.mjs");
+  const { dir, engine } = setup(t, { issues: [issue(12, ["Ready"])] });
+  engine.mergeGh = askGh({ blockedNotes: [], labels: ["Ready"] });
+  const d = await ask(engine, "planner", "p1", { options: [{ id: "A", label: "Close #12 as not reproducible", does: "no change" }, { id: "B", label: "Narrow it", does: "cut the scope" }], recommend: "A", recommendWhy: "cannot reproduce" }, {});
+  assert.deepEqual(d.options.map((o) => o.id), ["B", "reply", "block", "close"], "original ids stay");
+  const stored = decisions.readDecision(dir, d.id);
+  assert.deepEqual([stored.recommendation.option, stored.recommendation.why], ["close", "cannot reproduce"]);
+  decisions.decide(dir, d.id, "close", { by: "alice" });
+  const res = await tick(engine);
+  assert.equal(decisions.readDecision(dir, d.id).answer.applied.what, "close");
+  assert.deepEqual(res.started.filter((s) => s.job?.role === "planner"), []);
+  assert.deepEqual(planJobs(engine, { issues: [issue(12, ["Ready"])], prs: [] }), []);
+  assert.equal(readWorks(dir).filter((w) => w.action === "close").length, 1);
+});
+
+test("when every worker option closes the issue, the card has the no-options layout; an implementer's card is filtered too; a recommendation of an absent option is skipped (#1912 AC-1, AC-2)", async (t) => {
+  const { dir, engine } = setup(t, { issues: [issue(12, ["Ready"])] });
+  const all = await ask(engine, "implementer", "i1", { options: [{ id: "A", label: "Close", does: "x" }, { id: "B", label: "Close this issue", does: "x" }], recommend: "B" }, {});
+  assert.deepEqual(all.options.map((o) => o.id), ["reply", "block", "close", "drop"]);
+  assert.equal(all.options[0].label, "Reply");
+  assert.equal(decisions.readDecision(dir, all.id).recommendation.option, "close");
+  const some = await ask(engine, "implementer", "i2", { options: [{ id: "A", label: "Close it", does: "x" }, { id: "B", label: "Keep it", does: "y" }, { id: "C", label: "Other", does: "z" }], recommend: "B" }, {});
+  assert.deepEqual(some.options.map((o) => o.id), ["B", "C", "reply", "block", "close"]);
+  assert.equal(decisions.readDecision(dir, some.id).recommendation.option, "B");
 });
 
 test("non-Blocked Ready issue with open ask or waiting binding is not re-picked or woken; GitHub reply dismisses and re-plans (#771 AC-3)", async (t) => {

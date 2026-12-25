@@ -53,6 +53,27 @@ export const authorizedMaintainer = (engine, answer) => {
   return maintainers.length ? isMaintainer(answer.by, maintainers) : Boolean(answer.by && !/^(?:supervisor|overseer)(?::|$)/i.test(answer.by));
 };
 
+// Whether a worker's option means "close or drop this issue". Such an option has no effect of its own (only the built-in
+// `close` option runs `work close`), so openAsk() leaves it off the card. A wait option (`subscribe`), a negated or
+// keep-open phrase, and any text naming a PR or another issue is never one.
+const CLOSE_DISPOSITION = "not planned|not reproducible|won'?t fix|duplicate|stale|obsolete|invalid|already fixed|no longer needed|cannot reproduce|can'?t reproduce";
+export function isCloseIssueOption(option, issue) {
+  if (!option || option.subscribe) return false;
+  const closesIssue = (text) => {
+    const t = String(text ?? "").trim();
+    if (!/\bclos(?:e|es|ing)\b/i.test(t)) return false;
+    if (/\b(?:do not|don'?t|never|not)\s+clos(?:e|ing)\b|\b(?:keep|leave|stay)s?\b[^.;]*\bopen\b/i.test(t)) return false;
+    if (/\bPRs?\b|\bpull requests?\b/i.test(t)) return false;
+    if ([...t.matchAll(/#(\d+)/g)].some((m) => Number(m[1]) !== Number(issue))) return false;
+    const self = issue ? `#${issue}\\b|` : "";
+    return new RegExp(`\\bclos(?:e|es|ing)\\s+(?:${self}(?:this|the|current)\\s+(?:issue|ticket|bug|task)\\b)`, "i").test(t)
+      || new RegExp(`\\bclos(?:e|es|ing)\\s+(?:it\\s+)?(?:as\\s+)?(?:${CLOSE_DISPOSITION})`, "i").test(t)
+      || /\bclos(?:e|es|ing)\s+(?:it\s+)?without\s+(?:changes?|action|fixing)\b/i.test(t)
+      || /^clos(?:e|es)(?:\s+it)?\s*[.!]?$/i.test(t);
+  };
+  return closesIssue(option.label) || closesIssue(option.does);
+}
+
 // The card a needs-user report opens (null for another role or status). `priorState` is what the publisher recorded.
 export function openAsk(engine, run, res, now = engine.now()) {
   if (res.status !== "needs-user" || !ASKERS.includes(res.role)) return null;
@@ -66,11 +87,14 @@ export function openAsk(engine, run, res, now = engine.now()) {
   const closeOption = { id: CLOSE, label: "Close issue as not planned", effect: `the engine stops all work on #${issue}, closes its open PR with a closed note, deletes its branch and worktree, and closes the issue as not planned` };
   const replyEffect = res.role === "verifier" ? "your answer (the note) is posted on the PR and the verifier runs again" : "your answer (the note) is posted on the issue and the worker goes on with it";
   const replyOption = { id: REPLY, label: "None of these — Reply", needsNote: true, effect: replyEffect };
-  const options = res.options?.length
+  // On an issue card the built-in `close` is the only close: a worker's own close option would only post a comment.
+  const workerOptions = (res.options ?? []).filter((o) => !(onIssue && isCloseIssueOption(o, issue)));
+  const removed = new Set((res.options ?? []).filter((o) => !workerOptions.includes(o)).map((o) => o.id));
+  const options = workerOptions.length
     ? [
-      ...res.options.map((o) => ({ id: o.id, label: o.label, effect: o.does, ...(o.pros?.length ? { pros: o.pros } : {}), ...(o.cons?.length ? { cons: o.cons } : {}), ...(o.subscribe ? { subscribe: { signal: o.subscribe.signal, target: o.subscribe.target ?? null } } : {}) })),
+      ...workerOptions.map((o) => ({ id: o.id, label: o.label, effect: o.does, ...(o.pros?.length ? { pros: o.pros } : {}), ...(o.cons?.length ? { cons: o.cons } : {}), ...(o.subscribe ? { subscribe: { signal: o.subscribe.signal, target: o.subscribe.target ?? null } } : {}) })),
       replyOption,
-      ...(onIssue && !res.options.some((o) => o.id === BLOCK) ? [blockOption] : []),
+      ...(onIssue && !workerOptions.some((o) => o.id === BLOCK) ? [blockOption] : []),
       ...(onIssue ? [closeOption] : []),
     ]
     : [
@@ -88,7 +112,9 @@ export function openAsk(engine, run, res, now = engine.now()) {
     kind: "ask", key: `ask:${run.run}`, target, ref: { issue, pr }, run: run.run, maintainerOnly: true,
     question: res.needs, options, context: { role: res.role, run: run.run, issue, pr, priorState, engineBlocked, head: res.head ?? null },
   }, now);
-  if (created && res.recommend) recommend(engineState(engine), decision.id, res.recommend, { why: res.recommendWhy?.trim() || `the ${res.role} recommends it`, by: res.role, now });
+  // A recommendation of a removed close option moves to the built-in close; one of an option the card lacks is skipped.
+  const recommended = removed.has(res.recommend) ? CLOSE : res.recommend;
+  if (created && recommended && options.some((o) => o.id === recommended)) recommend(engineState(engine), decision.id, recommended, { why: res.recommendWhy?.trim() || `the ${res.role} recommends it`, by: res.role, now });
   return decision;
 }
 
