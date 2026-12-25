@@ -6,7 +6,7 @@ import { firstLine } from "../shared/helpers.mjs";
 import { ignore } from "../shared/ignore.mjs";
 import { preferencesPath } from "./apm-paths.mjs";
 
-export const LANGUAGE_TAG = /^[a-z]{2,3}(-[A-Za-z0-9]+)*$/;
+const LANGUAGE_TAG = /^[a-z]{2,3}(-[A-Za-z0-9]+)*$/;
 
 export const isLanguageTag = (value) => typeof value === "string" && LANGUAGE_TAG.test(value);
 

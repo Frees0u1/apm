@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-118 views, 324 sites.
+119 views, 327 sites.
 
 ## Board
 
@@ -981,7 +981,6 @@ Component `BoardSettings` in `client/SettingsView.tsx`.
 | Name | Kind |
 |---|---|
 | Settings › Rich sidebar | control |
-| Settings › Language | control |
 | Settings › Notifications | control |
 | Settings › Open the notification events | control |
 | Settings › Discard | control |
@@ -1050,6 +1049,16 @@ Component `LiveUpdatesFlow` in `client/LiveUpdates.tsx`.
 | Live updates flow › Path | control |
 | Live updates flow › Discard | control |
 | Live updates flow › Save | control |
+
+## Settings
+
+Component `LanguageSettings` in `client/SettingsView.tsx`.
+
+| Name | Kind |
+|---|---|
+| Language sheet | view |
+| Settings › Language | control |
+| Settings › Language choice | control |
 
 ## Request settings
 
