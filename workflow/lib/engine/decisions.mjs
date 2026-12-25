@@ -12,6 +12,7 @@
 // quota now) and what each option does; it is answered with `apm-flow decide <id> <option> [--note ...]`, and the
 // supervisor may store a recommendation on it (`apm-flow decide recommend <id> <option> --why ...`). The engine applies
 // the answer (tick.mjs route); it never guesses.
+import { assertPublicText } from "../../../server/github-privacy.mjs";
 import { sameName } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { isMaintainer } from "../protocol.mjs";
@@ -161,6 +162,13 @@ export function decide(st, id, option, { note = null, by = null, fromAgent = fal
       if (checkMaintainer && !isMaintainer(by, maintainers)) throw err(`option ${o.id} of decision ${id} is maintainer-only: ${notMaintainer(by, maintainers)}`, "MAINTAINER_ONLY");
     }
     if (o.needsNote && !String(note || "").trim()) throw err(`option ${o.id} of decision ${id} needs the answer in --note`, "NOTE_REQUIRED");
+    // The engine posts the note to GitHub: refuse private text now, while the maintainer can still write it again.
+    try {
+      assertPublicText(note || "");
+    } catch (e) {
+      if (e.code !== "PRIVATE_CONTENT") throw e;
+      throw err(`decision ${id}: the note holds possible private information (${e.kinds.join(", ")}); write it again without that detail`, "PRIVATE_NOTE");
+    }
     let sub = null;
     if (on) {
       if (!o.subscribable) throw err(`option ${o.id} of decision ${id} cannot wait for a signal (--on)`, "BAD_ON");

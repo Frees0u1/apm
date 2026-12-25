@@ -11,6 +11,7 @@ import path from "node:path";
 import { coherence, isBelow, joinKey, kitDefaults, misplacedKeys, nodeAt, splitKey, STALE_KEYS, validateValue } from "../../../shared/config-schema.mjs";
 import { fileStamp, git, immutable, isPrimaryCheckout } from "../git-facts.mjs";
 import { preferencesPath, stateDirOf } from "./paths.mjs";
+import { readPreferences } from "../../../server/preferences.mjs";
 import { MemoMap } from "../memo-map.mjs";
 import { readRepoBase } from "./repo-base.mjs";
 import { parseYamlFile, validateProfile } from "./store.mjs";
@@ -174,25 +175,12 @@ export function resolveConfig(store, opts = {}) {
 
 export const clearResolvedConfig = () => resolved.clear();
 
-const LANGUAGE_TAG = /^[a-z]{2,3}(-[A-Za-z0-9]+)*$/;
-
 // The host preferences (preferences.json in the config home): { language, file }, or null when the file is absent or
 // holds no valid language tag. A corrupt file is a warning, never an error: the layer is left out.
 function hostLayer(env, warnings) {
-  const file = preferencesPath(env);
-  let text;
-  try {
-    text = fs.readFileSync(file, "utf8");
-  } catch {
-    return null;
-  }
-  try {
-    const language = JSON.parse(text)?.language;
-    return typeof language === "string" && LANGUAGE_TAG.test(language) ? { language, file } : null;
-  } catch (e) {
-    warnings.push(`preferences.json: not valid JSON (${firstLine(e)}); ignored`);
-    return null;
-  }
+  const { language, file, error } = readPreferences(env);
+  if (error) warnings.push(`preferences.json: not valid JSON (${error}); ignored`);
+  return language ? { language, file } : null;
 }
 
 function resolveFresh(store, { includeKit = true, profile, runtime = true, fromBase = false } = {}, note = {}) {

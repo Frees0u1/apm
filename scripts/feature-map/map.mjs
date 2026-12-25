@@ -295,6 +295,10 @@ export const GROUPS = [
     ],
   },
   {
+    view: "Settings", file: "SettingsView.tsx", component: "LanguageSettings", sheets: [["Language sheet", "{t(\"settings.language.row\")}"]],
+    controls: [["Language", "{t(\"settings.language.choose\")}"], ["Language choice", "{l.name}"]],
+  },
+  {
     view: "Request settings", file: "SettingsView.tsx", component: "RequestSettings", sheets: [["Drafting choice sheet", "{picking === \"model\" ? \"Model\" : \"Drafting agent\"}"]],
     controls: [["Automatic", "Automatic"], ["Drafting agent", "Choose the drafting agent"], ["Drafting model", "Choose the drafting model"], ["Agent choice", "{x.label}"], ["Provider default", "Provider default"], ["Model choice", "{m.label}"]],
   },

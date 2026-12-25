@@ -176,3 +176,22 @@ test("setLanguage on the module store is a no-op for the active language", () =>
   setLanguage("en");
   assert.equal(getLanguage(), "en");
 });
+
+test("the Settings language list shows each catalog by its own name, and a pick switches the language at once", () => {
+  const i18n = createI18n([en, zhCN]);
+  assert.deepEqual(i18n.availableLanguages().map((l) => l.name), ["English", "简体中文"]);
+  assert.equal(i18n.getLanguage(), "en");
+  let renders = 0;
+  i18n.subscribe(() => renders++);
+  i18n.setLanguage("zh-CN");
+  assert.equal(i18n.t("i18n.sample.title"), "看板");
+  assert.equal(renders, 1);
+  i18n.setLanguage("fr");
+  assert.equal(i18n.getLanguage(), "en", "a tag with no catalog falls back to English");
+});
+
+test("every Settings language key is in English", () => {
+  for (const key of ["settings.language.title", "settings.language.row", "settings.language.choose", "settings.language.saved", "settings.language.failed"]) {
+    assert.ok(key in en.messages, key);
+  }
+});
