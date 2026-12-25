@@ -1,6 +1,7 @@
 // The engine status words and the engine header line of shared/panel.ts in the board language (kit.panel.status.*).
 // Each helper with no translator gives English. A translator built on the English catalog must give the same text, so the
-// catalog cannot drift from the literals. The zh-CN translator must leave no English sub-part in a line.
+// catalog cannot drift from the literals. The zh-CN translator leaves no English part in a line, except text the engine
+// writes itself (the slow-tick alert, the pause reason, an error) and glossary terms.
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ENGLISH, renderMessage, type Translate } from "../shared/i18n/render.mjs";
@@ -87,14 +88,17 @@ test("a zh-CN header line has no English part left", () => {
   assert.equal(line("running"), "心跳 12 秒前 · 监督者 copilot · 2 项需要处理");
   assert.equal(line("runningIdle"), "心跳 12 秒前 · 监督者空闲 · 0 项需要处理");
   assert.equal(line("runningSeen"), "心跳 12 秒前 · 监督者最后出现于 2 分钟前 · 0 项需要处理");
-  assert.equal(line("runningNone"), "心跳 12 秒前 · 没有监督者 · 0 项需要处理");
+  // The slow-tick text is the engine's own English string (workflow/lib/engine/tick.mjs). It has no message key yet.
+  assert.equal(line("runningSlow"), "心跳 12 秒前 · last tick took 41 s · 监督者 copilot · 0 项需要处理");
+  assert.equal(line("runningNone"),"心跳 12 秒前 · 没有监督者 · 0 项需要处理");
   assert.equal(line("drainingOne"), "收尾中：还剩 1 个运行 · 由 alice · release");
   assert.equal(line("drainingMany"), "收尾中：还剩 3 个运行 · 由 alice");
   assert.match(line("noNewWithRuns"), /^暂停接新活：只收尾进行中的任务 · 2 个运行进行中 · 由 alice · 直到 .+ · wind down$/);
   assert.equal(line("noNewNoRuns"), "暂停接新活：只收尾进行中的任务 · 由 alice");
   assert.match(line("pausedUntil"), /^自 .+ 起由 alice 关闭，直到 .+ · lunch$/);
   assert.match(line("stopped"), /^自 .+ 起由 alice 关闭$/);
-  assert.match(line("stoppedHard"), /^自 .+ 起由 alice 关闭 （强制关闭） · freeze · 1 个运行已停止$/);
+  assert.match(line("stoppedMany"), /^自 .+ 起由 alice 关闭 （强制关闭） · 2 个运行已停止$/);
+  assert.match(line("stoppedHard"),/^自 .+ 起由 alice 关闭 （强制关闭） · freeze · 1 个运行已停止$/);
   assert.match(line("providersPaused"), /^所有 Provider 均已暂停：claude 直到 .+, codex 直到出现标签 ship · rate$/);
   assert.match(line("quota"), /^额度：claude 5h 92%, codex 5h 95%$/);
   assert.equal(line("quotaDetail"), "额度：claude 不可用");
