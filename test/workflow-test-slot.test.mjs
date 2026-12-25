@@ -11,7 +11,7 @@ import { writeRepoBase } from "../workflow/lib/config/repo-base.mjs";
 import { validateValue } from "../shared/config-schema.mjs";
 import { MANIFEST } from "../workflow/lib/manifest.mjs";
 import {
-  acquireSlot, commandArgv, CORES_PER_RUN, isAlive, recordChild, releaseSlot, runTest, SKIP_LINE, slotCount, waitReporter,
+  acquireSlot, activeTestsIn, commandArgv, CORES_PER_RUN, hasActiveTest, isAlive, recordChild, releaseSlot, runTest, SKIP_LINE, slotCount, waitReporter,
 } from "../workflow/lib/test-slot.mjs";
 import { useLocalProfile } from "./profile-helper.mjs";
 
@@ -471,4 +471,26 @@ test("apm-flow test: testSlots from the profile limits the runs; 2 repositories 
   for (const r of results) assert.equal(r.code, 0, r.stderr);
   assert.equal(results.filter((r) => /waiting for a free slot/.test(r.stderr)).length, 1);
   assert.deepEqual(fs.readFileSync(`${gate}.log`, "utf8").trim().split("\n").map((l) => l[0]), ["s", "e", "s", "e"], "the runs never overlap");
+});
+
+test("active-test marker: a live run shows in activeTestsIn, a dead one is pruned, and the marker goes when the run ends (#1984)", async () => {
+  const cwd = tmp();
+  const dir = path.join(cwd, ".apm", "test-runs");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, `test-${process.pid}.json`), JSON.stringify({ pid: process.pid, child: null, at: 1 }));
+  fs.writeFileSync(path.join(dir, "test-999999.json"), JSON.stringify({ pid: 999999, child: null, at: 1 }));
+  fs.writeFileSync(path.join(dir, "test-888888.json"), "not json");
+  const alive = (pid) => pid === process.pid;
+  assert.deepEqual(activeTestsIn(cwd, { alive }).map((m) => m.pid), [process.pid]);
+  assert.deepEqual(fs.readdirSync(dir), [`test-${process.pid}.json`], "the markers of dead runs are removed");
+  assert.equal(hasActiveTest(path.join(cwd, "none")), false);
+  // A run with no slot (testSlots 0) still writes the marker while its command runs and removes it at the end.
+  fs.rmSync(path.join(dir, `test-${process.pid}.json`));
+  const seen = path.join(cwd, "seen.txt");
+  const script = path.join(cwd, "check.mjs");
+  fs.writeFileSync(script, `import fs from "node:fs";\nfs.writeFileSync(${JSON.stringify(seen)}, fs.readdirSync(".apm/test-runs").join(","));\n`);
+  const code = await runTest({ command: `node ${quote(script)}`, cwd, testSlots: 0, env: { ...process.env, CI: "1" } });
+  assert.equal(code, 0);
+  assert.equal(fs.readFileSync(seen, "utf8"), `test-${process.pid}.json`);
+  assert.deepEqual(fs.readdirSync(dir), []);
 });

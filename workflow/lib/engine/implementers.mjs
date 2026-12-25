@@ -64,7 +64,7 @@ export function activeBindings(state, runs = []) {
   return listBindings(state).filter((b) => !bindingWaits(b, (run) => runStates.get(run) ?? null, (run) => runSuspended.get(run) ?? false));
 }
 
-const emptyCounts = () => ({ turns: 0, syncMain: 0, ciFix: {}, recoveries: 0 });
+const emptyCounts = () => ({ turns: 0, syncMain: 0, ciFix: {}, recoveries: 0, unpushedResumes: 0 });
 export const newBinding = (issue, now = Date.now()) => ({
   v: 1, issue, pr: null, agent: null, provider: null, model: null, thinking: null, worktree: null, worktreeKey: null,
   since: new Date(now).toISOString(), lastHandoverHead: null, handovers: 0,
@@ -310,7 +310,8 @@ export function endTurn(state, issue, run, outcome, now = Date.now()) {
   return editBinding(state, issue, (b, cur) => {
     if (!cur || b.turn?.run !== run) return null;
     b.turn = null;
-    if (!["lost", "failed", "cancelled"].includes(outcome)) b.counts = { ...emptyCounts(), ...b.counts, recoveries: 0 };
+    // A turn that settles without a failure starts the budgets of recoveries and automatic resumes over.
+    if (!["lost", "failed", "cancelled", "no_report"].includes(outcome)) b.counts = { ...emptyCounts(), ...b.counts, recoveries: 0, unpushedResumes: 0 };
     remember(b, "turn.end", now, { run, outcome });
     return b;
   }, now);
@@ -349,6 +350,30 @@ export function requeueTurn(state, run, reason, now = Date.now(), { countRecover
   }, now);
   if (stalled) recordStall(state, { key: stallKey(issue), kind: "implementer", issue, pr: b.pr ?? null, provider: b.provider ?? null, model: b.model ?? null, reason: stalled }, now);
   return b;
+}
+
+// A run that failed or gave no report while its worktree holds commits on no remote (`info` from worktreeLeftovers) gets
+// one automatic turn that names what it left, before a stall opens a card. Returns true when the turn is queued.
+// The budget is `counts.unpushedResumes` (1): it starts over when a turn settles without a failure or a stall lifts.
+export function autoResumeUnpushed(state, issue, run, info, now = Date.now()) {
+  if (!info?.commits?.length) return false;
+  const b = readBinding(state, issue);
+  if (!b || b.paused || b.stall || (b.counts?.unpushedResumes ?? 0) >= 1) return false;
+  const files = info.files ?? [];
+  const text = [
+    `The previous turn (run ${run.run}) ended before it handed over. Its worktree holds ${info.commits.length} commit(s) on no remote branch: ${info.commits.slice(0, 5).join(", ")}${info.commits.length > 5 ? ", and more" : ""}.`,
+    files.length ? `It also holds ${files.length} uncommitted file(s): ${files.slice(0, 5).join(", ")}${files.length > 5 ? ", and more" : ""}.` : "It holds no uncommitted file.",
+    "Read the state with git status and git log. Finish the work: run `apm-flow test` in the foreground and read its exit code, push, update the PR body, and hand over. Keep the work, and never reset or delete it.",
+  ].join("\n");
+  const kind = b.pr || run.ref?.pr ? "revise" : "implement";
+  editBinding(state, issue, (x) => {
+    x.counts = { ...emptyCounts(), ...x.counts, unpushedResumes: (x.counts?.unpushedResumes ?? 0) + 1 };
+    remember(x, "turn.auto-resume", now, { run: run.run, commits: info.commits.length });
+    return x;
+  }, now);
+  postEvent(state, issue, { key: `auto-resume:${run.run}`, kind, source: "engine", text }, now);
+  state.events.append({ kind: "implementer.auto-resume", issue, run: run.run, commits: info.commits.length, files: files.length }, now);
+  return true;
 }
 
 // The backend could not say whether the bound session is alive (a disconnect): the turn waits.
