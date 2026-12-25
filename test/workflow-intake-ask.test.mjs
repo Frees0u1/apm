@@ -575,7 +575,7 @@ test("intake ask: a line that does not parse refuses an unquoted glob or leading
   const facts = (w) => draftFacts(["apm-flow", "request", "file", "--title", w], { cwd: os.tmpdir() });
   for (const w of ["fix*", "fix?", "a[b", "~/d.json"]) assert.match(facts(w).error, /shell expansion/, w);
   assert.equal(facts("HEAD~1").error, undefined);
-  assert.match(draftNoEdit(["apm-flow", "request", "file", "--file", "~/d.json"], { cwd: os.tmpdir() }) ?? "", /expansion/);
+  assert.match(draftFacts(["apm-flow", "request", "file", "--file", "~/d.json"], { cwd: os.tmpdir() }).error ?? "", /expansion/);
 });
 
 test("intake ask: buildAskRecord of another request has no draft and keeps its pattern", () => {
