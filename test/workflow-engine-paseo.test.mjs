@@ -606,6 +606,17 @@ test("paseo: archive marks title [Archived] before archiving, create marks earli
   assert.equal(api.calls.at(-1)[1], "a-live");
 });
 
+test("paseo: rename sets the agent's name and its workspace's title; a missing client throws (#1942)", async () => {
+  const api = fakeApi();
+  const updates = [];
+  const b = paseoBackend(api, { client: { updateAgent: async (id, u) => updates.push([id, u.name]) }, log: () => {} });
+  await b.rename({ agentId: "a1", workspaceId: "wks-1" }, { title: "#12/PR30/impl Fix it", workspaceTitle: "#12/PR30/impl Fix it" });
+  assert.deepEqual(updates, [["a1", "#12/PR30/impl Fix it"]]);
+  assert.deepEqual(api.calls.filter((c) => c[0] === "set-title").at(-1), ["set-title", "wks-1", "#12/PR30/impl Fix it"]);
+  await assert.rejects(() => paseoBackend(api, { log: () => {} }).rename({ agentId: "a1" }, { title: "x" }), /cannot rename/);
+  assert.equal(agentView({ id: "a", title: "#12/impl Fix it", status: "idle" }).title, "#12/impl Fix it");
+});
+
 test("paseo: recovers tail-turn timeline error even when agent status is idle", async () => {
   const api = fakeApi();
   const b = paseoBackend(api);

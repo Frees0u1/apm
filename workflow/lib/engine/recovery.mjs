@@ -5,7 +5,7 @@ import { ignore } from "../../../shared/ignore.mjs";
 import { parseTarget } from "../providers.mjs";
 import { BYPASS_MODES, providerFor } from "../providers/index.mjs";
 import { admit, gatherAdmitContext, providerDropped, runtimeGates } from "./admit.mjs";
-import { stateFromAgent } from "./backend.mjs";
+import { runTitle, stateFromAgent, withPr } from "./backend.mjs";
 import { heldRun, turnKey } from "./delivery.mjs";
 import { requeueStoppedRuns, stoppedSnapshot } from "./control.mjs";
 import { providerFetchedAt, readUsage, readUsageHistory, usageProviderStatus } from "./quota.mjs";
@@ -846,6 +846,15 @@ export async function dispatchContinuation(engine, run, backend, { skillsDrift =
     const rejection = quotaRejection(run.provider, error, now, now, run.quotaRecoveries);
     if (!rejection) throw error;
     return suspendRun(engine, run, rejection, { id: session.previousTurn });
+  }
+  // A PR may exist now: the session's name follows (`#2/impl` becomes `#2/PR5/impl`). Best effort, after the turn is sent.
+  const title = runTitle(withPr(run, session.job?.pr), built.title);
+  if (typeof backend.rename === "function" && title !== (agent.title ?? null)) {
+    try {
+      await backend.rename(run.backend, { title, workspaceTitle: built.workspaceTitle ?? null });
+    } catch (e) {
+      ignore("the bound session cannot be renamed: it keeps its name", e);
+    }
   }
   const next = transition(engineState(engine), run.run, "running", {
     session: { ...session, job: null },

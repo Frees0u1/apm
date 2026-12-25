@@ -26,21 +26,26 @@ test("backend: the interface is checked; labels, title and agent status mapping"
   assertBackend(memoryBackend());
   const r = { run: "r1", repo: "acme/widgets", role: "verifier", ref: { issue: 12, pr: 144 } };
   assert.deepEqual(runLabels(r), { "apm.repo": "acme/widgets", "apm.role": "verifier", "apm.run": "r1", "apm.issue": "12", "apm.pr": "144" });
-  // `#<issue>/<role> <title>`: the flat agents list shows the issue, the role and the task.
-  assert.equal(runTitle({ role: "planner", ref: { issue: 88 } }, "Fix X"), "#88/planner Fix X");
-  assert.equal(runTitle(r, "Fix X"), "#12/verifier Fix X");
-  assert.equal(runTitle({ ...r, role: "implementer", phase: "revise", attempt: 2 }, "Fix X"), "#12/implementer Fix X · revise · attempt 2");
-  assert.equal(runTitle({ role: "implementer", ref: { issue: 88 }, attempt: 2 }, "Fix X"), "#88/implementer Fix X · attempt 2");
-  assert.equal(runTitle({ role: "reviewer", ref: { issue: 88, pr: 90 }, review: { slot: 1 } }, "Fix X"), "#88/reviewer 2 Fix X");
-  assert.equal(runTitle({ role: "verifier", ref: { pr: 198 } }, "Release"), "PR #198/verifier Release");
+  // `#<issue>/PR<pr>/<role> <task>`: the PR part only when the run has a PR; no `[<agent>]` tag in the task.
+  assert.equal(runTitle({ role: "implementer", ref: { issue: 2 } }, "Fix X"), "#2/impl Fix X");
+  assert.equal(runTitle({ role: "implementer", ref: { issue: 2, pr: 5 } }, "Fix X"), "#2/PR5/impl Fix X");
+  assert.equal(runTitle({ role: "reviewer", ref: { issue: 2, pr: 5 }, review: { slot: 0 } }, "Fix X"), "#2/PR5/reviewer Fix X");
+  assert.equal(runTitle({ role: "reviewer", ref: { issue: 2, pr: 5 }, review: { slot: 1 } }, "Fix X"), "#2/PR5/reviewer2 Fix X");
+  assert.equal(runTitle({ role: "planner", ref: { issue: 88 } }, "Fix X"), "#88/plan Fix X");
+  assert.equal(runTitle(r, "Fix X"), "#12/PR144/verify Fix X");
+  assert.equal(runTitle({ ...r, role: "implementer", phase: "revise", attempt: 2 }, "Fix X"), "#12/PR144/impl Fix X · attempt 2");
+  assert.equal(runTitle({ role: "implementer", ref: { issue: 88 }, attempt: 2 }, "Fix X"), "#88/impl Fix X · attempt 2");
+  assert.equal(runTitle({ role: "verifier", ref: { pr: 198 } }, "Release"), "PR198/verify Release");
   assert.equal(runTitle({ role: "setup", ref: {} }, "ignored"), "setup");
   assert.equal(runTitle({ role: "setup" }), "setup");
-  assert.equal(runTitle({ role: "planner", ref: { issue: 88 } }), "#88/planner");
+  assert.equal(runTitle({ role: "planner", ref: { issue: 88 } }), "#88/plan");
+  assert.equal(runTitle({ role: "planner", ref: { issue: 88 } }, "[claude] Tests: x"), "#88/plan Tests: x");
+  assert.equal(runTitle({ role: "planner", ref: { issue: 88 } }, "[claude] [agy]  Tests: x"), "#88/plan Tests: x");
   const long = runTitle({ role: "planner", ref: { issue: 88 } }, "x".repeat(200));
-  assert.equal(long, `#88/planner ${"x".repeat(79)}…`);
-  assert.equal(workspaceTitle({ issue: 12, pr: 30, title: "Add export" }), "#12 Add export");
-  assert.equal(workspaceTitle({ pr: 198, title: "Release 0.7.0" }), "PR #198 Release 0.7.0");
-  assert.equal(workspaceTitle(), "");
+  assert.equal(long, `#88/plan ${"x".repeat(79)}…`);
+  assert.equal(workspaceTitle({ role: "verifier", ref: { issue: 12, pr: 30 }, attempt: 3 }, "Add export"), "#12/PR30/verify Add export");
+  assert.equal(workspaceTitle({ role: "implementer", ref: { issue: 12 } }, "[claude] Add export"), "#12/impl Add export");
+  assert.equal(workspaceTitle({ role: "verifier", ref: { pr: 198 } }, "Release 0.7.0"), "PR198/verify Release 0.7.0");
   assert.equal(stateFromAgent(null), "lost");
   assert.equal(stateFromAgent({ status: "running", pendingPermissions: 1 }), "waiting");
   assert.equal(stateFromAgent({ status: "idle", pendingPermissions: 0 }), "ended");
@@ -131,7 +136,7 @@ test("tick: ready work starts on a free slot, ends with a report, and routing st
   const agent = mem.byRun(run.run);
   assert.equal(agent.labels["apm.issue"], "12");
   assert.equal(agent.spec.idempotencyKey, run.run);
-  assert.equal(agent.spec.title, "#12/implementer Fix it");
+  assert.equal(agent.spec.title, "#12/impl Fix it");
   // The registry is the only record: the engine writes no agents.md.
   assert.equal(fs.existsSync(path.join(dir, "agents.md")), false);
 

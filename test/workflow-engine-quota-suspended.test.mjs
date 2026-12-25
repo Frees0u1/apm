@@ -29,7 +29,7 @@ test("a suspended implementer on a provider the profile dropped gives way while 
   assert.equal(b.provider, "agy:gemini", "still pinned to its provider");
   assert.deepEqual(stalledDecisions(dir).map(([k]) => k), ["implementer-handoff"]);
   assert.match(decisions.openDecisions(dir)[0].question, /pinned provider agy:gemini is not in the active profile/);
-  const implementerAgents = () => [...mem.agents.values()].filter((x) => /^#\d+\/implementer/.test(x.spec?.title ?? "")).length;
+  const implementerAgents = () => [...mem.agents.values()].filter((x) => /^#\d+\/impl/.test(x.spec?.title ?? "")).length;
   assert.equal(implementerAgents(), 1);
 
   // Switching back lifts the stall: the same agent session takes the turn once its quota returns.

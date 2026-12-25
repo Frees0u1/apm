@@ -53,6 +53,9 @@
 //   setMode?(handle, modeId) -> optional: switches a live agent's permission mode (Paseo: set_agent_mode) and returns
 //                               its view, or null when it cannot. The engine switches a bound implementer whose role
 //                               policy changed, instead of replacing it; never into a bypass mode.
+//   rename?(handle, { title, workspaceTitle }) -> optional: sets the agent's name and its workspace's name. The engine
+//                               calls it when a turn goes to a bound session and the run's name changed (a PR now exists).
+//                               Best effort: a failure only costs the name.
 //   dispose?()               -> optional: unsubscribes every live timeline subscription and clears the backend's
 //                               in-memory caches. Idempotent; callers run it before closing the backend connection.
 //
@@ -76,31 +79,40 @@ export function runLabels(run) {
   return l;
 }
 
-// An agent's name in Paseo: `#<issue>/<role> <issue title>` (`PR #<pr>/<role> <title>` for a PR without an issue; the
-// role key alone for a run with neither), so the flat agents list shows the issue, the role and the task. A reviewer
-// adds its slot (`#88/reviewer 2 <title>`); a revise or a retry adds ` · revise` and ` · attempt N` after the title.
-// The machine-readable facts are the apm.* labels, never the name.
+// An agent's name in Paseo: `#<issue>/PR<pr>/<role> <task>`, so the flat agents list shows the issue, the PR, the role and
+// the task in one form. The `PR<pr>` part shows only when the run has a PR. A PR without an issue gives `PR<pr>/<role>
+// <task>`; a run with neither gives the role key alone. The role is a short key (ROLE_KEYS); a reviewer in slot 2 or
+// later adds its number (`reviewer2`). The task is the title without its `[<agent>]` tag. A retry adds ` · attempt N`
+// after the task. The machine-readable facts are the apm.* labels, never the name: no code reads a name.
 export const RUN_TITLE_MAX = 80;
+const ROLE_KEYS = { planner: "plan", implementer: "impl", verifier: "verify", reviewer: "reviewer", setup: "setup" };
+const roleKey = (run) => {
+  const key = ROLE_KEYS[run.role] ?? run.role;
+  return run.role === "reviewer" && run.review?.slot > 0 ? `${key}${run.review.slot + 1}` : key;
+};
+// The task text of a name: the title without leading `[tag]` groups, on one line, cut at RUN_TITLE_MAX.
+function taskText(title = "") {
+  const task = String(title ?? "").replace(/\s+/g, " ").trim().replace(/^(\[[^\]\s]+\]\s*)+/, "");
+  return task.length > RUN_TITLE_MAX ? `${task.slice(0, RUN_TITLE_MAX - 1).trimEnd()}…` : task;
+}
 export function runTitle(run, title = "") {
-  const role = run.role === "reviewer" && run.review ? `reviewer ${run.review.slot + 1}` : run.role;
-  const prefix = run.ref?.issue ? `#${run.ref.issue}/${role}` : run.ref?.pr ? `PR #${run.ref.pr}/${role}` : role;
-  let task = !run.ref?.issue && !run.ref?.pr ? "" : String(title ?? "").replace(/\s+/g, " ").trim();
-  if (task.length > RUN_TITLE_MAX) task = `${task.slice(0, RUN_TITLE_MAX - 1).trimEnd()}…`;
+  const { issue = null, pr = null } = run.ref ?? {};
+  const prefix = [issue ? `#${issue}` : null, pr ? `PR${pr}` : null, roleKey(run)].filter(Boolean).join("/");
+  const task = !issue && !pr ? "" : taskText(title);
   const parts = [task ? `${prefix} ${task}` : prefix];
-  if (run.role === "implementer" && run.phase === "revise") parts.push("revise");
   if ((run.attempt ?? 1) > 1) parts.push(`attempt ${run.attempt}`);
   return parts.join(" · ");
 }
 
-// The workspace's name: one workspace per issue, `#183 <issue title>`; a PR without an issue `PR #198 <title>`; the rest
-// (a run for neither) an empty name. The supervisor has its own workspace, `APM/Supervisor`. A title that changed
-// upstream is set again on the next run.
+// The run with the PR of its job in its ref: a continuation's record may not carry the PR yet.
+export const withPr = (run, pr) => (pr && !run.ref?.pr ? { ...run, ref: { ...run.ref, pr } } : run);
+
+// The workspace's name: the agent's name without its attempt suffix (`#183/PR190/impl <task>`). The supervisor has its own
+// workspace, `APM/Supervisor`. A title that changed upstream is set again on the next run.
 export const SUPERVISOR_KEY = "supervisor";
 export const SUPERVISOR_WORKSPACE_TITLE = "APM/Supervisor";
-export function workspaceTitle({ issue = null, pr = null, title = "" } = {}) {
-  if (issue) return `#${issue}${title ? ` ${title}` : ""}`;
-  if (pr) return `PR #${pr}${title ? ` ${title}` : ""}`;
-  return "";
+export function workspaceTitle(run, title = "") {
+  return runTitle({ ...run, attempt: 1 }, title);
 }
 
 // The run state an agent's status implies for a run that is starting, running or waiting; null: no change.

@@ -3,7 +3,7 @@
 import { firstLine } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { typeOf } from "../protocol.mjs";
-import { runLabels, runTitle } from "./backend.mjs";
+import { runLabels, runTitle, withPr } from "./backend.mjs";
 import { preapprovedTools } from "../rules.mjs";
 import { confineWorktree, launchChanged } from "./confine.mjs";
 import { prepareWorktree } from "./seed.mjs";
@@ -182,13 +182,14 @@ export async function createAgent(engine, run, backend, built) {
       ignore("the previous session's context cannot be forked: start without an attachment", e);
     }
   }
+  const agentTitle = runTitle(withPr(run, job.pr), built.title);
   let launch = null; // the create options the session starts with, recorded in the binding
   const preConfine = (targetDir) => (launch = prepareWorktree(engine, run, built, targetDir));
   let handle;
   try {
     if (!built.worktree && built.cwd) preConfine(built.cwd);
     handle = await backend.create({
-      run: run.run, title: runTitle(run, built.title), workspaceTitle: built.workspaceTitle ?? null, cwd: built.cwd, worktree: built.worktree ?? null, worktreeKey: built.worktreeKey ?? null, project: built.project ?? null,
+      run: run.run, title: agentTitle, workspaceTitle: built.workspaceTitle ?? null, cwd: built.cwd, worktree: built.worktree ?? null, worktreeKey: built.worktreeKey ?? null, project: built.project ?? null,
       prompt: built.prompt, ...(attachments ? { attachments } : {}), outputSchema: built.outputSchema ?? null,
       provider: decision.paseo?.provider ?? decision.provider, model: decision.paseo?.model ?? decision.model, thinking: decision.paseo?.thinking ?? decision.thinking,
       mode: decision.permission?.mode, preapproved: preapprovedTools(engine.config?.permissions?.rules?.[job.role]), labels: runLabels(run), metadata: { "apm.run": run.run, ...(run.repo ? { "apm.repo": run.repo } : {}) }, idempotencyKey: run.run,

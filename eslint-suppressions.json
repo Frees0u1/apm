@@ -895,11 +895,6 @@
       "count": 2
     }
   },
-  "workflow/lib/engine/backend.mjs": {
-    "no-nested-ternary": {
-      "count": 1
-    }
-  },
   "workflow/lib/engine/backends/paseo.mjs": {
     "complexity": {
       "count": 5

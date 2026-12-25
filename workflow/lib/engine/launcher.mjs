@@ -383,15 +383,12 @@ export function createLauncher(config, dir, { state = filesState(dir), backend =
         }, run.run, config),
         // The agent's name carries the issue's title whenever the run has an issue (the PR's title only for a PR without one).
         title: (job.issue && snap?.issues?.find((i) => i.number === job.issue)?.title) || item?.title || "",
-        workspaceTitle: workspaceTitle({ issue: job.issue, pr: job.pr, title: item?.title ?? "" }),
+        workspaceTitle: workspaceTitle({ role: job.role, review: job.review, ref: { issue: job.issue, pr: job.pr } }, item?.title ?? ""),
         outputSchema: codexOutputSchema(job, run.run),
       };
       // Only the implementer uses the issue worktree. The other roles read in their own detached checkout, at the head
       // they are about to judge (the reviewer's slot head, else the PR's current head) or the default branch.
       if (job.role !== "implementer") {
-        // They share one project, so the workspace title names the role (and the reviewer's slot) after the issue.
-        const suffix = `${job.role}${job.role === "reviewer" && job.review ? ` ${job.review.slot + 1}` : ""}`;
-        common.workspaceTitle = common.workspaceTitle ? `${common.workspaceTitle} · ${suffix}` : suffix;
         return { ...common, cwd, worktree: null, worktreeKey: null, project: agentProject(dir, snap?.repo ?? run.repo) };
       }
       // The implementer's worktree workspace joins the repository's agents project too, like every other role's.
