@@ -93,6 +93,7 @@ export function agentView(agent, lastFailure = undefined) {
     handle: { kind: PASEO_KIND, agentId: agent.id, workspaceId: agent.workspaceId ?? null, cwd: agent.cwd ?? null },
     labels: agent.labels ?? {},
     metadata: agent.metadata ?? {},
+    title: agent.title ?? null,
     provider: agent.provider ?? null,
     model: agent.runtimeInfo?.model ?? agent.model ?? null,
     status: agent.status,
@@ -679,6 +680,13 @@ export function paseoBackend(initialApi, { client: initialClient = null, reconne
         : await api.agents.create({ ...options, cwd: spec.cwd, ...(spec.worktree ? { worktree: spec.worktree } : {}) });
       watch(handle.id, options.labels);
       return createResult(spec, handle, workspaceId, titleable);
+    },
+    // Sets the agent's name and its workspace's name (the engine calls it when a turn goes to a bound session and the
+    // run's name changed). The agent's name throws when it fails; the workspace's name only logs, as on create.
+    async rename(handle, { title, workspaceTitle } = {}) {
+      if (!client || typeof client.updateAgent !== "function" || !handle?.agentId) throw new Error("the Paseo client cannot rename an agent");
+      if (title) await client.updateAgent(handle.agentId, { name: title });
+      if (handle.workspaceId && workspaceTitle) await api.workspaces.ref(handle.workspaceId).setTitle(workspaceTitle).catch((e) => log(`workspace ${handle.workspaceId}: could not set its title: ${e.message}`));
     },
     // Archives a workspace (Paseo keeps a worktree with uncommitted changes).
     async archiveWorkspace(workspaceId) {

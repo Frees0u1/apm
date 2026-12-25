@@ -13,7 +13,7 @@ export function memoryBackend({ kind = "memory" } = {}) {
   let usageReport = { fetchedAt: new Date(0).toISOString(), providers: [] };
   const byRun = (run) => [...agents.values()].find((a) => a.labels["apm.run"] === run);
   const get = (h) => agents.get(typeof h === "string" ? h : h?.agentId);
-  const view = (a) => ({ handle: a.handle, labels: a.labels, metadata: a.metadata ?? {}, provider: a.provider ?? null, model: a.model ?? null, status: a.status, pendingPermissions: a.pendingPermissions + a.requests.length, requests: [...a.requests], archived: a.archived, modeId: a.modeId ?? null, sessionKey: a.sessionKey ?? null, lastError: a.lastError ?? null, lastFailure: a.lastFailure ?? null });
+  const view = (a) => ({ handle: a.handle, title: a.title ?? a.spec?.title ?? null, labels: a.labels, metadata: a.metadata ?? {}, provider: a.provider ?? null, model: a.model ?? null, status: a.status, pendingPermissions: a.pendingPermissions + a.requests.length, requests: [...a.requests], archived: a.archived, modeId: a.modeId ?? null, sessionKey: a.sessionKey ?? null, lastError: a.lastError ?? null, lastFailure: a.lastFailure ?? null });
   return {
     kind,
     agents,
@@ -79,6 +79,13 @@ export function memoryBackend({ kind = "memory" } = {}) {
       }
       calls.push(["archive", a?.handle.agentId ?? h?.agentId]);
       if (a) a.archived = true;
+    },
+    // Sets the agent's name and its workspace's name; `failRename` (a test control) makes it throw.
+    rename(h, { title, workspaceTitle } = {}) {
+      const a = get(h);
+      calls.push(["rename", a?.handle.agentId ?? h?.agentId, title, workspaceTitle]);
+      if (this.failRename) throw new Error("rename failed");
+      if (a) Object.assign(a, { title, workspaceTitle });
     },
     cancel(h) {
       const a = get(h);
