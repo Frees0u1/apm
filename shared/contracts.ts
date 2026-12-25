@@ -165,12 +165,15 @@ export const apmView = defineSettings({ id: "apm-view", scope: "host", version: 
 /* ---------- The APM status panel (docs/design.md section 9) ---------- */
 
 const repoIn = z.object({ repo: z.string() });
-const ok = z.object({ ok: z.literal(true), message: z.string() });
+// A result message in the board language: a `kit.*` catalog key and its values; the English `message` stays beside it.
+const wireMessageSchema = z.object({ key: z.string(), vars: z.record(z.string(), z.union([z.string(), z.number()])).optional() });
+const ok = z.object({ ok: z.literal(true), message: z.string(), msg: wireMessageSchema.optional() });
 export const startWorkResultSchema = z.union([
   z.object({
     ok: z.literal(true),
     alreadyRunning: z.literal(true),
     message: z.string(),
+    msg: wireMessageSchema.optional(),
     run: z.string().nullable(),
     state: z.string().nullable(),
     agentId: z.string().nullable(),
@@ -179,6 +182,7 @@ export const startWorkResultSchema = z.union([
     ok: z.literal(true),
     alreadyRunning: z.literal(false).optional(),
     message: z.string(),
+    msg: wireMessageSchema.optional(),
   }),
 ]);
 export type StartWorkResult = z.infer<typeof startWorkResultSchema>;
