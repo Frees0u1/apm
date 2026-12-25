@@ -36,10 +36,14 @@ test("DecisionCard renders agent choices through decisionOptionParts and engine 
   assert.equal(src.match(/compact \? null : <Text[^>]*>\{optionLabel\(o\)\}/g)?.length, 1);
   assert.match(src, /case "heading": return <Text[^>]*>\{optionLabel\(o\)\}<\/Text>/);
   // Engine options sit in a wrapping button row; each has an Info IconButton with accessible label and expanded state,
-  // while the action button's accessible label keeps its effect.
+  // while the action button's accessible label keeps its effect. The live region stays mounted while the row is shown
+  // so the first Info press is announced, and a recommended workflow option is named in the mark and highlighted.
   assert.match(src, /<IconButton icon="Info" label=\{`What \$\{optionLabel\(o\)\} does`\} expanded=\{infoOpen\}/);
-  assert.match(src, /<Text accessibilityLiveRegion="polite"[^>]*>[\s\S]*?openedEngineOption\.effect/);
-  assert.match(src, /const a11y = `Answer \$\{d\.id\}: \$\{optionLabel\(o\)\}, \$\{o\.effect\}`/);
+  assert.doesNotMatch(src, /\{openedEngineOption \?\s*\(\s*<Text accessibilityLiveRegion="polite"/);
+  assert.match(src, /<Text accessibilityLiveRegion="polite"[^>]*>\s*\{openedEngineOption \? `\$\{optionLabel\(openedEngineOption\)\}: \$\{openedEngineOption\.effect\}` : ""\}/);
+  assert.match(src, /<RecommendedMark rec=\{marked\} marked option=\{optionLabel\(recommendedWorkflow\)\} \/>/);
+  assert.match(src, /const a11y = `Answer \$\{d\.id\}: \$\{optionLabel\(o\)\}\$\{isRec \? " \(recommended\)" : ""\}, \$\{o\.effect\}`/);
+  assert.match(src, /kind=\{isRec \? "accent" : "secondary"\}/);
   assert.match(src, /a11y=\{`Answer \$\{d\.id\}: \$\{optionLabel\(o\)\}, \$\{o\.effect\}`\}/);
   assert.match(kit, /aria-expanded=\{p\.expanded\} accessibilityState=\{p\.expanded === undefined \? undefined : \{ expanded: p\.expanded \}\}/);
 });

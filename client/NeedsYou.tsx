@@ -28,16 +28,18 @@ type Confirmer = ReturnType<typeof useConfirm>;
 const KIND_TITLES: Record<string, string> = { "implementer-handoff": "Move to another model", stalled: "Stalled", quota: "Weekly quota", "quota-handoff": "Quota wait", "rule-gap": "Rule gap", "host-fault": "Paseo connection" };
 
 // The recommendation mark of one decision option: the attribution and the reason, shown one time under the marked
-// option. It renders nothing for any other option, and never for the close option.
-function RecommendedMark({ rec, marked }: { rec: Rec; marked: boolean }) {
+// option (or above the compact engine row with the option named). It renders nothing for any other option, and never for the close option.
+function RecommendedMark({ rec, marked, option }: { rec: Rec; marked: boolean; option?: string }) {
   const { c } = useUi();
   if (!marked) return null;
+  const attr = recAttribution(rec.by);
+  const heading = option ? `${attr}${rec.by ? " " : ": "}${option}` : attr;
   return (
-    <View accessible accessibilityLabel={`${recAttribution(rec.by)}${rec.why ? `: ${rec.why}` : ""}`}
+    <View accessible accessibilityLabel={`${heading}${rec.why ? `: ${rec.why}` : ""}`}
       style={{ flexDirection: "row", gap: space[1], alignItems: "flex-start" }}>
       <Icon name="Sparkles" size={14} color={c.accent} />
       <View style={{ flex: 1, gap: optical }}>
-        <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, fontWeight: "600", color: c.foregroundMuted }}>{recAttribution(rec.by)}</Text>
+        <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, fontWeight: "600", color: c.foregroundMuted }}>{heading}</Text>
         {rec.why ? <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{rec.why}</Text> : null}
       </View>
     </View>
@@ -364,6 +366,7 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
   const openedEngineOption = openInfo ? engineOptions.find((o) => o.id === openInfo) ?? null : null;
   // The recommendation marks one rendered option and shows its reason one time under it, never on the close option.
   const marked = rec && rec.option !== closeOption?.id && [...choices, ...workflow].some((o) => o.id === rec.option) ? rec : null;
+  const recommendedWorkflow = marked ? workflow.find((o) => o.id === marked.option) ?? null : null;
   const menuOpen = openMenu === key;
   const detailsOpen = Boolean(openDetails[key]);
   // An option that needs a note opens a note field first; Send stays off until the note has text.
@@ -448,9 +451,10 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
   const hasPanel = Boolean(workflow.length || closeOption || (compact && (discussBtn || chatBtn)));
   // The control of a workflow option: Give up asks to confirm first, then closes and releases everything.
   const workflowButton = (o: DecisionOption) => {
-    const a11y = `Answer ${d.id}: ${optionLabel(o)}, ${o.effect}`;
-    if (o.id !== "drop") return <Btn kind="secondary" label={optionLabel(o)} a11y={a11y} disabled={!!busy} onPress={() => answer(o)} />;
-    if (!isArmed(confirmDrop.armed, repo, d.id)) return <Btn kind="quiet" label={optionLabel(o)} a11y={a11y} disabled={!!busy} onPress={() => confirmDrop.press(confirmKey(repo, d.id))} />;
+    const isRec = recommendedWorkflow?.id === o.id;
+    const a11y = `Answer ${d.id}: ${optionLabel(o)}${isRec ? " (recommended)" : ""}, ${o.effect}`;
+    if (o.id !== "drop") return <Btn kind={isRec ? "accent" : "secondary"} label={optionLabel(o)} a11y={a11y} disabled={!!busy} onPress={() => answer(o)} />;
+    if (!isArmed(confirmDrop.armed, repo, d.id)) return <Btn kind={isRec ? "accent" : "quiet"} label={optionLabel(o)} a11y={a11y} disabled={!!busy} onPress={() => confirmDrop.press(confirmKey(repo, d.id))} />;
     return (
       <Btn kind="danger" label={`${optionLabel(o)}: close and release everything`} a11y={`Confirm ${d.id}: ${optionLabel(o)}`} disabled={!!busy}
         onPress={() => { confirmDrop.clear(); void p.send(repo, key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`); }} />
@@ -493,8 +497,8 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
       {menuOpen ? (
         <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
           {engineOptions.length ? (
-            <View style={{ gap: space[2] }}>
-              {marked && workflow.some((o) => o.id === marked.option) ? <RecommendedMark rec={marked} marked /> : null}
+            <View>
+              {marked && recommendedWorkflow ? <View style={{ marginBottom: space[2] }}><RecommendedMark rec={marked} marked option={optionLabel(recommendedWorkflow)} /></View> : null}
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2], alignItems: "center" }}>
                 {engineOptions.map((o) => {
                   const infoOpen = openInfo === o.id;
@@ -506,11 +510,9 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
                   );
                 })}
               </View>
-              {openedEngineOption ? (
-                <Text accessibilityLiveRegion="polite" style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foregroundMuted }}>
-                  {`${optionLabel(openedEngineOption)}: ${openedEngineOption.effect}`}
-                </Text>
-              ) : null}
+              <Text accessibilityLiveRegion="polite" style={openedEngineOption ? { fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foregroundMuted, marginTop: space[2] } : { height: 0, overflow: "hidden" }}>
+                {openedEngineOption ? `${optionLabel(openedEngineOption)}: ${openedEngineOption.effect}` : ""}
+              </Text>
             </View>
           ) : null}
           {compact && (discussBtn || chatBtn) ? <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>{discussBtn}{chatBtn}</View> : null}
