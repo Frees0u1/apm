@@ -15,7 +15,7 @@ import * as decisions from "../workflow/lib/engine/decisions.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { handoffTargets } from "../workflow/lib/engine/control.mjs";
 import { panelState } from "../workflow/lib/engine/panel.mjs";
-import { BRIEF_RETRY_BASE_MS, BRIEF_RETRY_MAX, briefSupervisor, brokerSupervisor, findSupervisor, supervisorBrief, supervisorChoice, pinnedChoice } from "../workflow/lib/engine/supervisor-agent.mjs";
+import { BRIEF_RETRY_BASE_MS, BRIEF_RETRY_MAX, answerSupervisorPermission, briefSupervisor, brokerSupervisor, findSupervisor, supervisorBrief, supervisorChoice, pinnedChoice } from "../workflow/lib/engine/supervisor-agent.mjs";
 import { formatQuota, normalizeUsage, readUsage, syncManualQuotaPauses, syncQuotaPauses, usageFor, usageProviderStatus, weeklyQuotaAsks } from "../workflow/lib/engine/quota.mjs";
 import { applyDecision } from "../workflow/lib/engine/stalled.mjs";
 import { allSignals, pendingSignals, permissionKey } from "../workflow/lib/engine/signals.mjs";
@@ -24,6 +24,7 @@ import { readHealth, tick } from "../workflow/lib/engine/tick.mjs";
 import { claimSession, editSession, readSession, releaseSession } from "../workflow/lib/supervisor-session.mjs";
 import { bindAuthorizedAgent, bindClaimedAgent, isAuthorizedAgent, readMode, setMode, transferAuthorizedAgent } from "../workflow/lib/supervisor-mode.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
+import { HELD_TEXT, heldFilings, readFilings } from "../workflow/lib/engine/filings.mjs";
 import { kitDefaults } from "../shared/config-schema.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
@@ -616,57 +617,168 @@ test("supervisor: inline intake filing is approved with autopilot-intake for bou
     assert.equal(ok.ev.subject, command, command);
   }
 
-  // Excluded forms still wait on the intake-file card for the bound autopilot agent.
+  // Excluded forms still need the card for the bound autopilot agent: the engine holds the filing and answers at once, so no ask stays open.
   for (const command of [
-    "apm-flow request file --file .apm/tmp/draft.json",
     "apm-flow request file --upstream --title T --body B --type Bug --state Triage",
     "apm-flow request file --title T --body B --type Task --state Triage --label Epic",
-    'apm-flow request file --title "$(cat notes.md)" --body B --type Bug --state Triage',
     `HTTPS_PROXY=http://proxy.example:8080 ${inline}`,
   ]) {
     const held = await run("bound", command);
-    assert.equal(held.left, 1, command);
-    assert.equal(held.response, null, command);
-    assert.equal(held.ev?.decision, "pending", command);
-    assert.equal(held.ev?.rule, "rule:intake-file", command);
-    assert.equal(held.ask?.held, "intake-file", command);
+    assert.equal(held.left, 0, command);
+    assert.equal(held.response?.behavior, "deny", command);
+    assert.equal(held.response?.message, HELD_TEXT, command);
+    assert.equal(held.ev?.rule, "filing-held", command);
+    assert.equal(held.ask, undefined, command);
   }
+  // A draft the engine cannot read is denied at once with the reason.
+  const unreadable = await run("bound", 'apm-flow request file --title "$(cat notes.md)" --body B --type Bug --state Triage');
+  assert.equal(unreadable.left, 0);
+  assert.equal(unreadable.ev?.rule, "filing-unreadable");
+  assert.match(unreadable.response?.message, /^The engine cannot read this filing: /);
 
   // A chained forbidden command is never approved as autopilot-intake.
   const chained = await run("bound", `${inline} && gh pr merge 5`);
   assert.equal(chained.response?.behavior, "deny");
 
   // A rule of the maintainer for the supervisor (tier 1) comes before the kit's intake wait: autopilot-intake never overrides it.
-  for (const [decision, want] of [["deny", "deny"], ["ask", "pending"]]) {
+  // An `ask` rule keeps the card: the filing is held and answered at once.
+  for (const [decision, rule] of [["deny", "rule:intake-file"], ["ask", "filing-held"]]) {
     engine.config.permissions = { rules: { supervisor: [{ match: "intake-file", decision }] } };
     const configured = await run("bound", inline);
-    assert.equal(configured.ev?.decision, want, decision);
-    assert.equal(configured.ev?.rule, "rule:intake-file", decision);
+    assert.equal(configured.ev?.decision, "deny", decision);
+    assert.equal(configured.ev?.rule, rule, decision);
     assert.notEqual(configured.response?.behavior, "allow", decision);
   }
   delete engine.config.permissions;
 
-  // Unbound session in autopilot keeps the intake-file card.
+  // Unbound session in autopilot keeps the card: the engine holds the filing and answers at once.
   const unbound = await run("other", inline);
-  assert.equal(unbound.left, 1);
-  assert.equal(unbound.response, null);
-  assert.equal(unbound.ev?.decision, "pending");
-  assert.equal(unbound.ev?.rule, "rule:intake-file");
-  assert.equal(unbound.ask?.held, "intake-file");
+  assert.equal(unbound.left, 0);
+  assert.equal(unbound.response?.message, HELD_TEXT);
+  assert.equal(unbound.ev?.rule, "filing-held");
+  assert.equal(unbound.ask, undefined);
 
-  // Live switch to copilot brings the intake-file card back immediately for the same agent.
+  // Live switch to copilot brings the card back immediately for the same agent.
   setMode(dir, "copilot", { by: "alice", now: T0 + 1000 });
   const copilot = await run("bound", inline);
-  assert.equal(copilot.left, 1);
-  assert.equal(copilot.response, null);
-  assert.equal(copilot.ev?.decision, "pending");
-  assert.equal(copilot.ev?.rule, "rule:intake-file");
-  assert.equal(copilot.ask?.held, "intake-file");
+  assert.equal(copilot.left, 0);
+  assert.equal(copilot.response?.message, HELD_TEXT);
+  assert.equal(copilot.ev?.rule, "filing-held");
+  assert.equal(copilot.ask, undefined);
 
   // Idle mode does not approve the filing.
   setMode(dir, "idle", { by: "alice", now: T0 + 2000 });
   const idleRes = await run("bound", inline);
   assert.equal(idleRes.response, null);
+});
+
+for (const provider of ["claude", "agy"]) {
+  test(`supervisor (${provider}): --file in the checkout files with autopilot-intake; a filing that needs the card is held and answered at once, and nothing blocks the session (#1939)`, async (t) => {
+    const { dir, engine } = setup(t);
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "apm-ov-outside-"));
+    t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
+    fs.mkdirSync(path.join(dir, ".apm", "tmp"), { recursive: true });
+    const draft = (name, body) => fs.writeFileSync(path.join(dir, ".apm", "tmp", name), JSON.stringify(body));
+    const plain = { title: "Stalled loop", body: "Details", type: "Bug", state: "Triage" };
+    draft("ok.json", plain);
+    draft("epic-label.json", { ...plain, labels: ["epic"] });
+    draft("epic-items.json", { ...plain, items: [{ key: "a", title: "A", body: "B" }] });
+    fs.writeFileSync(path.join(outside, "x.json"), JSON.stringify(plain));
+    fs.symlinkSync(path.join(outside, "x.json"), path.join(dir, ".apm", "tmp", "link.json"));
+    fs.writeFileSync(path.join(dir, ".apm", "tmp", "bad.json"), "{nope");
+    setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
+    bindAuthorizedAgent(dir, "bound", { now: T0 });
+    editSession(dir, (cur) => ({ ...(cur || {}), agent: { agentId: "bound", provider } }), T0);
+    let n = 0;
+    const run = async (agentId, command) => {
+      const out = [];
+      const backend = { respondToPermission: async (h, id, response) => out.push(response) };
+      const acp = provider === "agy" ? { actions: [{ id: "allow-once", behavior: "allow" }, { id: "allow-always", behavior: "allow" }, { id: "deny-once", behavior: "deny" }] } : {};
+      const request = { id: `qf${n++}`, name: provider === "agy" ? "run_command" : "Bash", kind: "tool", input: { command }, ...acp };
+      const left = await brokerSupervisor(engine, { handle: { agentId }, view: { labels: { "apm.role": "supervisor" }, requests: [request] } }, backend);
+      const ev = engine.state.events.read({ kind: "permission" }).find((e) => e.request === request.id);
+      return { left, request, response: out[0] ?? null, ev, ask: readSession(dir)?.permissions?.asks?.[request.id] };
+    };
+    const file = (name, extra = "") => `apm-flow request file --file .apm/tmp/${name}${extra}`;
+
+    // AC-1: approved with no card and no filing record, also in the node form.
+    for (const command of [file("ok.json"), `node bin/apm-flow.mjs request file --file .apm/tmp/ok.json --label Area:Kit`]) {
+      const ok = await run("bound", command);
+      assert.equal(ok.left, 0, command);
+      assert.equal(ok.response?.behavior, "allow", command);
+      assert.equal(ok.response?.selectedActionId, provider === "agy" ? "allow-once" : undefined, command);
+      assert.deepEqual([ok.ev.run, ok.ev.role, ok.ev.agentId, ok.ev.decision, ok.ev.rule, ok.ev.subject], [null, "supervisor", "bound", "approve", "autopilot-intake", command], command);
+      assert.equal(ok.ask, undefined, command);
+    }
+    assert.equal(readFilings(engine.state).length, 0);
+
+    // AC-2: every form that needs the card is held, answered at once, and leaves no pending ask.
+    const needCard = [
+      file("epic-label.json"),
+      file("epic-items.json"),
+      `${file("ok.json")} --upstream`,
+      `${file("ok.json")} --label Epic`,
+      `HTTPS_PROXY=http://proxy.example:8080 ${file("ok.json")}`,
+      `${file("ok.json")} --body-file .apm/tmp/ok.json`,
+    ];
+    for (const command of needCard) {
+      const held = await run("bound", command);
+      assert.equal(held.left, 0, command);
+      assert.equal(held.response?.behavior, "deny", command);
+      assert.equal(held.response?.message, HELD_TEXT, command);
+      assert.equal(held.response?.selectedActionId, provider === "agy" ? "deny-once" : undefined, command);
+      assert.equal(held.ev?.rule, "filing-held", command);
+      assert.equal(held.ev?.subject, command, command);
+      assert.equal(held.ask, undefined, command);
+    }
+    assert.equal(heldFilings(engine.state).length, needCard.length, "each form that needs the card is held");
+    assert.deepEqual(readSession(dir)?.permissions?.asks ?? {}, {}, "no pending ask blocks the session");
+    assert.ok(heldFilings(engine.state).every((f) => f.run === "supervisor" && f.role === "supervisor"));
+    assert.equal(engine.state.events.read({ kind: "filing.held" }).length, heldFilings(engine.state).length);
+
+    // An unreadable draft is denied at once with the reason; nothing is held.
+    const before = readFilings(engine.state).length;
+    for (const command of [file("link.json"), `apm-flow request file --file ../x.json`, "apm-flow request file --file -", file("missing.json"), file("bad.json"), "apm-flow request file --file '.apm/tmp/$(id).json'", `cd .apm && ${file("ok.json")}`]) {
+      const unreadable = await run("bound", command);
+      assert.equal(unreadable.left, 0, command);
+      assert.equal(unreadable.response?.behavior, "deny", command);
+      assert.match(unreadable.response?.message, /^The engine cannot read this filing: /, command);
+      assert.equal(unreadable.response?.selectedActionId, provider === "agy" ? "deny-once" : undefined, command);
+      assert.equal(unreadable.ev?.rule === "filing-unreadable" || unreadable.ev?.rule === "autopilot-shell-meta" || unreadable.ev?.decision === "deny", true, command);
+    }
+    assert.equal(readFilings(engine.state).length, before);
+
+    // Copilot and an unbound session keep the card for the same ordinary --file.
+    for (const [agentId, mode] of [["other", "autopilot"], ["bound", "copilot"]]) {
+      setMode(dir, mode, { by: "alice", now: T0 + 1000 });
+      const held = await run(agentId, file("ok.json"));
+      assert.equal(held.left, 0, `${agentId} ${mode}`);
+      assert.equal(held.response?.message, HELD_TEXT, `${agentId} ${mode}`);
+      assert.equal(held.ev?.rule, "filing-held", `${agentId} ${mode}`);
+    }
+  });
+}
+
+test("supervisor: a pending intake ask from an older broker is held and cleared on the next pass; a decline needs no backend (#1939 AC-2, AC-3)", async (t) => {
+  const { dir, engine } = setup(t);
+  fs.mkdirSync(path.join(dir, ".apm", "tmp"), { recursive: true });
+  fs.writeFileSync(path.join(dir, ".apm", "tmp", "d.json"), JSON.stringify({ title: "T", body: "B", type: "Bug", state: "Triage" }));
+  setMode(dir, "copilot", { by: "alice", now: T0 });
+  const request = { id: "qold", name: "Bash", kind: "tool", input: { command: "apm-flow request file --file .apm/tmp/d.json" } };
+  editSession(dir, (cur) => ({ ...(cur || {}), agent: { agentId: "sup", provider: "claude" }, permissions: { agentId: "sup", seen: { qold: "pending" }, asks: { qold: { subject: request.input.command, rule: "rule:intake-file", held: "intake-file", at: new Date(T0).toISOString() } } } }), T0);
+  const out = [];
+  const backend = { respondToPermission: async (h, id, response) => out.push(response) };
+  const left = await brokerSupervisor(engine, { handle: { agentId: "sup" }, view: { labels: { "apm.role": "supervisor" }, requests: [request] } }, backend);
+  assert.equal(left, 0);
+  assert.equal(out[0]?.message, HELD_TEXT);
+  assert.deepEqual(readSession(dir).permissions.asks, {});
+  assert.equal(heldFilings(engine.state).length, 1);
+  // The session is gone: no backend is needed to decline it.
+  const res = await answerSupervisorPermission(engine, "qold", "deny", { by: "alice", note: "No." });
+  assert.equal(res.filing, true);
+  assert.equal(heldFilings(engine.state).length, 0);
+  assert.equal(readFilings(engine.state)[0].status, "declined");
+  assert.equal(out.length, 1, "nothing more is sent to the agent");
 });
 
 test("quotaRejection: parses resetsAtMs and ISO resets-at timestamp from 429 errors", async () => {
