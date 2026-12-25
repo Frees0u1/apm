@@ -14,6 +14,7 @@ import {
 import type { LedgerAgentView } from "../shared/contracts";
 import { ignore } from "../shared/ignore.mjs";
 import { age } from "./format";
+import { useT, type MessageKey } from "./i18n";
 import { Btn, PickRow, Sheet, TABULAR, useUi, Press } from "./kit";
 import { Robot } from "./Robot";
 import { bobPhase } from "./robot-geometry";
@@ -128,6 +129,7 @@ export function ProviderAvatar({ provider, state, size, role, badge = false, cut
 
 export function AgentRow({ item, refText, activeOnly = false }: { item: AgentCardTarget; refText: string; activeOnly?: boolean }) {
   const { c, touch } = useUi();
+  const t = useT();
   const { list, press } = useCardAgents(item, activeOnly);
   const [listOpen, setListOpen] = useState(false);
   const [profileId, setProfileId] = useState<string | null>(null);
@@ -146,12 +148,12 @@ export function AgentRow({ item, refText, activeOnly = false }: { item: AgentCar
   ) : null;
   // Mounted only while open: every PR card would otherwise hold a closed host Modal.
   const profileSheet = profile ? <AgentProfile agent={profile} refText={refText} onOpen={press(profile)} onClose={() => setProfileId(null)} /> : null;
-  const sheet = listOpen ? <AgentsSheet title={`Agents on ${refText}`} list={list} refText={refText} onProfile={(a) => { setListOpen(false); setProfileId(a.id); }} open onClose={() => setListOpen(false)} /> : null;
+  const sheet = listOpen ? <AgentsSheet title={t("agents.onRef", { ref: refText })} list={list} refText={refText} onProfile={(a) => { setListOpen(false); setProfileId(a.id); }} open onClose={() => setListOpen(false)} /> : null;
   // Touch: the whole row is one target of at least 44, opening the agent, or the list when there are several.
   if (touch) {
     const only = list.length === 1 ? list[0] : null;
     const onPress = only ? () => setProfileId(only.id) : () => setListOpen(true);
-    const label = only ? profileLabel(only, refText) : rowLabel(list, refText);
+    const label = only ? profileLabel(only, refText, t) : rowLabel(list, refText);
     return (
       <>
         <Press accessibilityRole="button" accessibilityLabel={label} onPress={onPress} hitSlop={8}
@@ -167,7 +169,7 @@ export function AgentRow({ item, refText, activeOnly = false }: { item: AgentCar
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: space[3], paddingLeft: space[1], paddingRight: space[1] + optical, paddingVertical: space[1], flexShrink: 0 }}>
       {shown.map((a) => {
-        const label = profileLabel(a, refText);
+        const label = profileLabel(a, refText, t);
         return (
           <Press key={a.id} accessibilityRole="button" accessibilityLabel={label} onPress={() => setProfileId(a.id)} hitSlop={6} hover={false}
             title={agentLabel(a, refText, false)}>
@@ -176,7 +178,7 @@ export function AgentRow({ item, refText, activeOnly = false }: { item: AgentCar
         );
       })}
       {more ? (
-        <Press accessibilityRole="button" accessibilityLabel={`${list.length} agents on ${refText}, show all`} onPress={() => setListOpen(true)} hitSlop={6} hover={false}>
+        <Press accessibilityRole="button" accessibilityLabel={t("agents.countShowAll", { count: list.length, ref: refText })} onPress={() => setListOpen(true)} hitSlop={6} hover={false}>
           {more}
         </Press>
       ) : null}
@@ -188,23 +190,26 @@ export function AgentRow({ item, refText, activeOnly = false }: { item: AgentCar
 
 /* ---------- The profile ---------- */
 
-const profileLabel = (a: CardAgent, ref: string) => `Profile of ${agentWho(a, ref)}${a.status === "idle" ? "" : `, ${stateWord(a)}`}`;
+type Translate = (key: MessageKey, values?: Record<string, string | number>) => string;
+const profileLabel = (a: CardAgent, ref: string, t: Translate) =>
+  a.status === "idle" ? t("agents.profile.a11y", { who: agentWho(a, ref) }) : t("agents.profile.a11yState", { who: agentWho(a, ref), state: stateWord(a) });
 
 // Opened by pressing an avatar. The one button opens the agent's Paseo conversation; with none, a line says why.
 export function AgentProfile(p: { agent: CardAgent; refText: string; onOpen: (() => void) | null; onClose(): void; roleLabel?: string }) {
   const { c } = useUi();
+  const t = useT();
   const a = p.agent;
   const action = profileAction(a, !!p.onOpen);
   const facts: [string, string][] = [
-    ["Role", p.roleLabel ?? ROLE_LABEL[a.role]],
-    ["Provider", a.provider === "other" ? "Unknown" : a.provider],
-    ...(a.model ? [["Model", a.model] as [string, string]] : []),
-    ["State", STATE_TEXT(a)],
-    ...(a.since ? [["Since", `${age(a.since)} ago`] as [string, string]] : []),
-    ["Working on", p.refText],
+    [t("common.role"), p.roleLabel ?? ROLE_LABEL[a.role]],
+    [t("agents.profile.provider"), a.provider === "other" ? t("common.unknownCap") : a.provider],
+    ...(a.model ? [[t("agents.profile.model"), a.model] as [string, string]] : []),
+    [t("agents.profile.state"), stateText(a, t)],
+    ...(a.since ? [[t("agents.profile.since"), t("agents.profile.ago", { age: age(a.since) })] as [string, string]] : []),
+    [t("agents.profile.workingOn"), p.refText],
   ];
   return (
-    <Sheet title="Agent profile" open onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ padding: space[4], gap: space[4] }}>
+    <Sheet title={t("agents.profile.title")} open onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ padding: space[4], gap: space[4] }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[3] + optical }}>
         <View style={{ padding: space[2] }}><AgentAvatar agent={a} size={avatar.lg} cut={c.surface0} /></View>
         <View style={{ flex: 1, minWidth: 0 }}>
@@ -244,17 +249,18 @@ export function AgentsSheet(p: { title: string; list: CardAgent[]; refText: stri
 }
 const lifecycle = (a: CardAgent) => AGENT_ROLES.indexOf(a.role);
 
-const STATE_TEXT = (a: CardAgent) => {
+const stateText = (a: CardAgent, t: Translate) => {
   const w = stateWord(a);
-  return a.status === "attention" ? "Needs input" : w[0].toUpperCase() + w.slice(1);
+  return a.status === "attention" ? t("agents.state.needsInput") : w[0].toUpperCase() + w.slice(1);
 };
 
 function AgentListRow({ agent: a, refText, onPress }: { agent: CardAgent; refText: string; onPress(): void }) {
   const { c } = useUi();
-  const detail = [a.provider === "other" ? null : a.provider, a.model, STATE_TEXT(a), a.since ? age(a.since) : null, a.open ? null : "no Paseo conversation"].filter(Boolean).join(" · ");
+  const t = useT();
+  const detail = [a.provider === "other" ? null : a.provider, a.model, stateText(a, t), a.since ? age(a.since) : null, a.open ? null : t("agents.noPaseoConversation")].filter(Boolean).join(" · ");
   // The name truncates; the role after it and the chevron stay whole.
   return (
-    <PickRow label={a.name} current={false} onPress={onPress} a11y={profileLabel(a, refText)} sub={detail}
+    <PickRow label={a.name} current={false} onPress={onPress} a11y={profileLabel(a, refText, t)} sub={detail}
       leading={<AgentAvatar agent={a} size={avatar.md} cut={c.surface0} />}
       detail={<>
         <Text style={{ fontSize: type.title.fontSize, color: c.foregroundMuted }}>· {ROLE_LABEL[a.role]}</Text>

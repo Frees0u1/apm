@@ -189,6 +189,15 @@ test("every shared catalog keeps the glossary terms of English", () => {
   assert.deepEqual(keptTermProblems(bad, english), ["zh-CN: key kit.a lacks kept term PR", "zh-CN: key kit.b lacks kept term Agent"]);
 });
 
+test("zh-CN defines a non-empty translation for every kit.decision.* key in en", () => {
+  const decisionKeys = Object.keys(sharedEn.messages).filter((k) => k.startsWith("kit.decision."));
+  assert.ok(decisionKeys.length > 0, "expected kit.decision.* keys");
+  for (const key of decisionKeys) {
+    const val = (sharedZhCN.messages as Record<string, Message | undefined>)[key];
+    assert.ok(typeof val === "string" && val.trim().length > 0, `zh-CN missing or empty ${key}`);
+  }
+});
+
 test("typecheck rejects a shared catalog with a key that English lacks", () => {
   const bad = {
     meta: { tag: "zh-CN", name: "简体中文" },

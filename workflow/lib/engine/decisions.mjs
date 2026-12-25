@@ -51,20 +51,47 @@ export function askOpenOf(st) {
 export const targetOf = (ref) => (ref?.issue ? `issue-${ref.issue}` : ref?.pr ? `pr-${ref.pr}` : "repo");
 const where = (ref) => (ref?.issue ? `#${ref.issue}${ref.pr ? ` (PR #${ref.pr})` : ""}` : ref?.pr ? `PR #${ref.pr}` : "the repository");
 
-// Opens a request { kind, key, target?, ref, question, facts: {original, proposed, quota}, options: [{id, label, effect}],
-// maintainerOnly?, run?, context? }. `key` names the situation: while a request with the same key is open it is
-// returned as it is; an open one of the same kind and target with another key is superseded by the new one.
-// Returns { created, decision, superseded }.
+// Validates an optional engine i18n message `{ key, vars? }`. Throws on a bad shape because only engine code calls requestDecision.
+function checkedMessage(msg, field) {
+  if (msg === undefined || msg === null) return undefined;
+  if (typeof msg !== "object" || Array.isArray(msg)) throw new Error(`${field} must be a { key, vars } object`);
+  if (typeof msg.key !== "string" || !msg.key.trim()) throw new Error(`${field} needs a non-empty string key`);
+  if (msg.vars === undefined) return { key: msg.key };
+  if (!msg.vars || typeof msg.vars !== "object" || Array.isArray(msg.vars)) throw new Error(`${field}.vars must be an object`);
+  const vars = {};
+  for (const [k, v] of Object.entries(msg.vars)) {
+    if (typeof v !== "string" && !(typeof v === "number" && Number.isFinite(v))) {
+      throw new Error(`${field}.vars.${k} must be a string or finite number`);
+    }
+    vars[k] = v;
+  }
+  return { key: msg.key, vars };
+}
+
+// Opens a request { kind, key, target?, ref, question, questionMsg?, title?, titleMsg?, facts: {original, proposed, quota},
+// options: [{id, label, labelMsg?, effect, effectMsg?}], maintainerOnly?, run?, context? }. `key` names the situation: while a
+// request with the same key is open it is returned as it is; an open one of the same kind and target with another key is
+// superseded by the new one. Returns { created, decision, superseded }.
 export function requestDecision(st, req, now = Date.now()) {
   if (!DECISION_KINDS.includes(req.kind)) throw new Error(`a decision kind is one of ${DECISION_KINDS.join(", ")}`);
   if (!req.key) throw new Error("a decision request needs a key");
   if (!String(req.question || "").trim()) throw new Error("a decision request needs a question");
+  const questionMsg = checkedMessage(req.questionMsg, "questionMsg");
+  const titleMsg = checkedMessage(req.titleMsg, "titleMsg");
   const options = req.options || [];
   if (options.length < 2) throw new Error("a decision request needs at least two options");
-  for (const o of options) {
+  const cleanOptions = options.map((o) => {
     if (!OPTION.test(o.id || "")) throw new Error(`option id "${o.id}": a letter, then up to 31 letters, digits, _ or -`);
     if (!String(o.effect || "").trim()) throw new Error(`option ${o.id} needs its effect`);
-  }
+    const labelMsg = checkedMessage(o.labelMsg, `option ${o.id} labelMsg`);
+    const effectMsg = checkedMessage(o.effectMsg, `option ${o.id} effectMsg`);
+    return {
+      id: o.id, label: o.label, ...(labelMsg ? { labelMsg } : {}), effect: o.effect, ...(effectMsg ? { effectMsg } : {}),
+      ...(o.pros?.length ? { pros: o.pros } : {}), ...(o.cons?.length ? { cons: o.cons } : {}),
+      ...(o.maintainerOnly ? { maintainerOnly: true } : {}), ...(o.subscribable ? { subscribable: true } : {}),
+      ...(o.needsNote ? { needsNote: true } : {}), ...(o.subscribe ? { subscribe: o.subscribe } : {}),
+    };
+  });
   if (new Set(options.map((o) => o.id.toLowerCase())).size !== options.length) throw new Error("option ids must differ");
   const target = req.target ?? targetOf(req.ref);
   const state = stateOf(st);
@@ -79,10 +106,12 @@ export function requestDecision(st, req, now = Date.now()) {
     for (const d of older) state.decisions.put({ ...d, status: "superseded", supersededBy: id, closedAt: at });
     const decision = {
       id, seq, kind: req.kind, key: req.key, target, question: req.question.trim(),
+      ...(questionMsg ? { questionMsg } : {}),
       facts: { original: req.facts?.original ?? null, proposed: req.facts?.proposed ?? null, quota: req.facts?.quota ?? null, ...(req.facts?.failure ? { failure: req.facts.failure } : {}) },
-      options: options.map((o) => ({ id: o.id, label: o.label, effect: o.effect, ...(o.pros?.length ? { pros: o.pros } : {}), ...(o.cons?.length ? { cons: o.cons } : {}), ...(o.maintainerOnly ? { maintainerOnly: true } : {}), ...(o.subscribable ? { subscribable: true } : {}), ...(o.needsNote ? { needsNote: true } : {}), ...(o.subscribe ? { subscribe: o.subscribe } : {}) })),
+      options: cleanOptions,
       ref: req.ref ?? null, run: req.run ?? null,
       ...(req.title ? { title: String(req.title).trim() } : {}),
+      ...(titleMsg ? { titleMsg } : {}),
       ...(req.maintainerOnly ? { maintainerOnly: true } : {}),
       ...(req.context ? { context: req.context } : {}),
       notifySupervisor: req.notifySupervisor !== false,

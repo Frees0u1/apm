@@ -71,13 +71,19 @@ const detailsOf = (text) => {
 };
 
 const questionOf = (pr, fails) => {
-  const heads = fails.map((f) => `head ${short(f.head)} (run ${f.run}): ${f.summary || "no summary"}`).reverse();
+  const heads = fails.map((f) => `head ${short(f.head)} (run ${f.run}): ${f.summary || "no summary"}`).reverse().join("; ");
   const open = detailsOf(fails[0].text);
-  return [
+  const newestHead = short(fails[0].head);
+  const newestRun = String(fails[0].run ?? "");
+  const question = [
     `The verifier failed PR #${pr} on ${fails.length} heads in a row, so the engine sends no more revise turns until you choose.`,
-    `Fails, oldest first: ${heads.join("; ")}.`,
-    open ? `Open findings, from the newest report (head ${short(fails[0].head)}):\n${open}` : `The newest report (run ${fails[0].run}) is on the PR.`,
+    `Fails, oldest first: ${heads}.`,
+    open ? `Open findings, from the newest report (head ${newestHead}):\n${open}` : `The newest report (run ${newestRun}) is on the PR.`,
   ].join("\n\n");
+  const questionMsg = open
+    ? { key: "kit.decision.verifierLoop.questionFindings", vars: { pr, count: fails.length, heads, head: newestHead, findings: open } }
+    : { key: "kit.decision.verifierLoop.question", vars: { pr, count: fails.length, heads, run: newestRun } };
+  return { question, questionMsg };
 };
 
 // What a verifier fail does (route() calls it): the revise job for the issue's implementer, about the head the verifier
@@ -100,13 +106,15 @@ export function verifierFailJob(engine, run, res, now = engine.now()) {
 function openCard(engine, run, fails, res, job, now) {
   const { pr, issue } = job;
   const head = res.head ?? fails[0].head;
+  const { question, questionMsg } = questionOf(pr, fails);
   requestDecision(engineState(engine), {
     kind: "ask", key: `ask:verifier-loop:pr-${pr}@${head}`, target: `pr-${pr}`, ref: { issue, pr }, run: run.run,
-    question: questionOf(pr, fails),
+    question,
+    questionMsg,
     options: [
-      { id: REWORK, label: "Rework", effect: "the implementer gets the newest verifier report and revises the PR once more; the count of fails starts again" },
-      { id: APPROVE, label: "Approve anyway", maintainerOnly: true, effect: `you accept head ${short(head)} although the verifier failed it: the engine records the override and merges this head when the checks are green` },
-      { id: HOLD, label: "Hold", effect: "the issue is parked and its runs stop until you resume it" },
+      { id: REWORK, label: "Rework", labelMsg: { key: "kit.decision.verifierLoop.rework.label" }, effect: "the implementer gets the newest verifier report and revises the PR once more; the count of fails starts again", effectMsg: { key: "kit.decision.verifierLoop.rework.effect" } },
+      { id: APPROVE, label: "Approve anyway", labelMsg: { key: "kit.decision.verifierLoop.approve.label" }, maintainerOnly: true, effect: `you accept head ${short(head)} although the verifier failed it: the engine records the override and merges this head when the checks are green`, effectMsg: { key: "kit.decision.verifierLoop.approve.effect", vars: { head: short(head) } } },
+      { id: HOLD, label: "Hold", labelMsg: { key: "kit.decision.verifierLoop.hold.label" }, effect: "the issue is parked and its runs stop until you resume it", effectMsg: { key: "kit.decision.verifierLoop.hold.effect" } },
     ],
     context: { role: VERIFIER_LOOP_ROLE, issue, pr, head, run: run.run, fails: fails.map(({ head: h, run: r, summary }) => ({ head: h, run: r, summary })), job },
   }, now);

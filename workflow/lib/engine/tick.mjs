@@ -22,6 +22,7 @@
 // }
 import os from "node:os";
 import { hasManualLabel, issueFromBranch } from "../protocol.mjs";
+import { hasActiveTest } from "../test-slot.mjs";
 import { formatLine, routeOf } from "../report.mjs";
 import { acquireLease, LEASE, LEASE_MS, quiescedTick, releaseLease } from "./lease.mjs";
 import { scan, signalKeys, summarize } from "../status.mjs";
@@ -71,7 +72,8 @@ import { pruneCheckouts } from "./checkouts.mjs";
 import { pruneRunLeftovers } from "./leftovers.mjs";
 import { ACTIVE_STATES, listRuns, readRun, transition, updateRun } from "./runs.mjs";
 import { recordReused } from "./worktree-start.mjs";
-import { boundHandle, UNKNOWN, endTurn, listBindings, markSplit, readBinding, recordHandover, requeueTurn, settleHandover, stallBinding } from "./implementers.mjs";
+import { defaultGit, worktreeLeftovers } from "./worktrees.mjs";
+import { autoResumeUnpushed, boundHandle, UNKNOWN, endTurn, listBindings, markSplit, readBinding, recordHandover, requeueTurn, settleHandover, stallBinding } from "./implementers.mjs";
 import { enqueue } from "./signals.mjs";
 import { settleSignals } from "./signal-expiry.mjs";
 import { failedChecks, isRateLimitError, readSnapshot, snapshotGh } from "./snapshot.mjs";
@@ -252,6 +254,12 @@ async function agentOf(ctx, r) {
   return !agent && r.backend?.agentId ? ctx.backend.status(r.backend) : agent;
 }
 
+// Whether an implementer run's agent is idle but its worktree has a live `apm-flow test` (the agent did not error or leave).
+export function waitsForOwnTest(engine, r, agent) {
+  if (r.role !== "implementer" || !r.cwd || !agent || agent.archived || agent.status === "error") return false;
+  return (engine.hasActiveTest ?? hasActiveTest)(r.cwd);
+}
+
 // One live run against what its backend lists: continue a start, adopt a handle, run the broker, follow the agent's state.
 async function reconcileRun(ctx, listed) {
   const { engine, backend, kind, now, out } = ctx;
@@ -272,7 +280,10 @@ async function reconcileRun(ctx, listed) {
     r = readRun(engineState(engine), r.run) ?? r; // the broker may have moved it to `waiting`
     agent.pendingPermissions = left;
   }
-  const to = stateFromAgent(agent);
+  let to = stateFromAgent(agent);
+  // An implementer whose agent is idle while its own `apm-flow test` still runs waits for that result: the run stays
+  // `running`, so collect() sends no re-ask for a report the agent cannot give yet.
+  if (to === "ended" && waitsForOwnTest(engine, r, agent)) to = "running";
   if (!to || to === r.state) return;
   transition(engineState(engine), r.run, to, transitionPatch(agent, r, to, now), now);
   out.push({ run: r.run, from: r.state, to });
@@ -394,10 +405,19 @@ function reportedNext(ctx, r, res, rt, bound) {
   return rt.next;
 }
 
+// One automatic turn for an implementer whose run ended with commits on no remote, before a stall. Not for a run
+// that maintainers closed, and only when git can read the worktree.
+function resumeUnpushed(engine, r, closedRuns, now) {
+  if (!r.cwd || closedRuns?.has(r.run) || !r.ref?.issue) return false;
+  const info = (engine.readLeftovers ?? ((dir) => worktreeLeftovers(defaultGit, dir)))(r.cwd);
+  return autoResumeUnpushed(engine.state, r.ref.issue, r, info, now);
+}
+
 // A failed report: the binding stalls (an implementer), or the run is retried, waits for its subscription, or stalls.
 // Null for a reviewer (reviews.mjs retries it).
 function retryNext(ctx, r, res, bound) {
   const { engine, closedRuns, skillsDrift, jobs, now } = ctx;
+  if (bound && resumeUnpushed(engine, r, closedRuns, now)) return "retry";
   if (bound) return closedRuns?.has(r.run) ? "none" : (stallBinding(engine.state, bound, `the implementer reported failed (run ${r.run}): ${res.summary || "no summary"}${denialsClause(r)}`, now, { run: r.run }), "stall");
   if (r.role === "reviewer") return null;
   return doctorRetryJob(engine, r, res, skillsDrift, jobs) ? "retry" : res.subscribe ? "wait" : retryOrStall(engine, r, `reported failed: ${res.summary || "no summary"}`, jobs, now);
@@ -450,6 +470,7 @@ function endedImplementerNext(ctx, r, what) {
   }
   // The same session was re-asked (collect); a missing report never replaces the agent.
   endTurn(engine.state, r.ref.issue, r.run, r.state, now);
+  if (resumeUnpushed(engine, r, closedRuns, now)) return "retry";
   return closedRuns?.has(r.run) ? "none" : (stallBinding(engine.state, r.ref.issue, `no report from the implementer session after ${engine.reasks ?? 2} re-asks (run ${r.run})${r.delivery?.refusal ? `; its report was refused: ${r.delivery.refusal}` : ""}${evidenceText(r)}`, now, { run: r.run }), "stall");
 }
 

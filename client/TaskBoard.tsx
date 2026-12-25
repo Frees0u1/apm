@@ -25,7 +25,10 @@ import { boardFamilies, type Family } from "./tint";
 import { columnTitle, stateShape, type StateShape } from "./state-icon";
 import { optical, radius, space, type } from "./tokens";
 import { useTasksSource, HighlightContext } from "./board-context";
+import { TAB } from "./tab-timings.ts";
+import { useTabFirstContent } from "./useTabTiming";
 import { Board, refOf, TitleLink, ManualBadge } from "./Board";
+import { useT } from "./i18n";
 
 /* ---------- Tasks: columns are state labels; drag (web) or Move swaps the label ---------- */
 
@@ -33,10 +36,12 @@ const NONE = "__none__";
 const ISSUE_START = ["apm", "issue-start"];
 
 export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: string; onPick(k: string): void; openAgent?: (agentId: string) => void; prs: Pr[]; onOpenReview(pr: Pr | null): void }) {
+  const t = useT();
   const toast = useToast();
   const qc = useQueryClient();
   // The full list, or the local preview while it has not answered or a read failed (client/board-context.ts).
   const { q, readOnly, snapshotAt } = useTasksSource();
+  useTabFirstContent(!q.isLoading, { label: TAB.tasks });
   // Columns and the blocked label come from the repositories' own workflow files, through the server.
   // Until they load, the default states give the board its column headers and loading blocks.
   const states = useMemo(() => q.data?.states ?? DEFAULT_STATES, [q.data]);
@@ -57,7 +62,7 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
     const k = keyOf(i);
     setPausing((l) => [...l, k]);
     (what === "Pause" ? pauseWork({ repo: i.repo, issue: i.number }) : resumeWork({ repo: i.repo, issue: i.number }))
-      .then((r) => toast.show((r as { message?: string }).message || `${what} requested for #${i.number}`, { variant: "success" }), (e) => toast.error(`Couldn't ${what.toLowerCase()} #${i.number}. ${msg(e)}`))
+      .then((r) => toast.show((r as { message?: string }).message || t(what === "Pause" ? "tasks.pause.requested" : "tasks.resume.requested", { number: i.number }), { variant: "success" }), (e) => toast.error(t(what === "Pause" ? "tasks.pause.failed" : "tasks.resume.failed", { number: i.number, error: msg(e) })))
       .finally(() => { setPausing((l) => l.filter((x) => x !== k)); void qc.invalidateQueries({ queryKey: ["apm", "issues"] }); });
   };
   // A card moves only inside its own repository's lane, so the drag and the hovered cell carry the repository.
@@ -82,15 +87,15 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
     onMutate: (v) => applied.issueManual(v, v.manual),
     onError: (e, v, id) => {
       applied.drop(id);
-      toast.error(`Couldn't ${v.manual ? "take over" : "hand back"} #${v.number}. ${msg(e)}`);
+      toast.error(t(v.manual ? "tasks.manual.takeOverFailed" : "tasks.manual.handBackFailed", { number: v.number, error: msg(e) }));
     },
-    onSuccess: (_, v) => toast.show(v.manual ? `Took over #${v.number} manually` : `Handed #${v.number} back to APM`, { variant: "success" }),
+    onSuccess: (_, v) => toast.show(t(v.manual ? "tasks.manual.tookOver" : "tasks.manual.handedBack", { number: v.number }), { variant: "success" }),
     onSettled: () => {
       void refetchAfterLastWrite(qc);
       void qc.invalidateQueries({ queryKey: ["apm", "prs"] });
     },
   });
-  const handBack = useHandBack({ onFallback: (t) => manualMut.mutate({ repo: t.repo, number: t.number, manual: false }) });
+  const handBack = useHandBack({ onFallback: (target) => manualMut.mutate({ repo: target.repo, number: target.number, manual: false }) });
   const togglingManual = useMutationState({
     filters: { mutationKey: ISSUE_MANUAL, status: "pending" },
     select: (m) => keyOf(m.state.variables as { repo: string; number: number }),
@@ -104,7 +109,7 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
     onError: (e, v, id) => {
       const back = applied.drop(id);
       if (back) recordTravel(keyOf(v), directionOf(v.repo, v.to, v.from)); // the card travels back the way it came
-      if (!v.inDialog) toast.error(back ? `Couldn't move #${v.number}. Moved back to ${v.from ?? "No state"}. ${msg(e)}` : `Couldn't move #${v.number}. ${msg(e)}`);
+      if (!v.inDialog) toast.error(back ? t("tasks.move.failedBack", { number: v.number, from: v.from ?? t("tasks.state.none"), error: msg(e) }) : t("tasks.move.failed", { number: v.number, error: msg(e) }));
     },
     onSettled: () => refetchAfterLastWrite(qc),
   });
@@ -131,9 +136,9 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
         return;
       }
       recordTravel(keyOf({ repo: v.repo, number: v.issue }), 1); // Start now moves the card on to Working
-      toast.show(r.message || `Queued implementer for #${v.issue}`, { variant: "success" });
+      toast.show(r.message || t("tasks.start.queued", { number: v.issue }), { variant: "success" });
     },
-    onError: (e, v, id) => { applied.drop(id); toast.error(`Couldn't start #${v.issue}. ${msg(e)}`); },
+    onError: (e, v, id) => { applied.drop(id); toast.error(t("tasks.start.failed", { number: v.issue, error: msg(e) })); },
   });
   const starting = useMutationState({
     filters: { mutationKey: ISSUE_START, status: "pending" },
@@ -180,13 +185,13 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
       {/* The cards read the runs and runtime feeds for their actions; one that failed or stalled shows one row with Retry and does not block the board. */}
       {[...engines].map(([k, e]) => {
         const gate = mergeGates(e.feeds?.runs, e.feeds?.runtime);
-        return gate?.state === "failed" ? <FeedRow key={k}><FeedGate gate={gate} what="the runs and holds" /></FeedRow> : null;
+        return gate?.state === "failed" ? <FeedRow key={k}><FeedGate gate={gate} what={t("tasks.feed.runsAndHolds")} /></FeedRow> : null;
       })}
       <Board
         noun="issues" width={272} query={q} picked={picked} onPick={onPick} reveal={reveal}
-        empty={<Empty title="No open issues" />}
+        empty={<Empty title={t("tasks.empty")} />}
         cols={columns.map(([state, items]) => ({
-          key: state, title: state === NONE ? "No state" : columnTitle(state), name: state === NONE ? "No state" : state, items, family: families.get(state) ?? null,
+          key: state, title: state === NONE ? t("tasks.state.none") : columnTitle(state), name: state === NONE ? t("tasks.state.none") : state, items, family: families.get(state) ?? null,
           shape: stateShape(state === NONE ? null : state, blockedLabels),
           // A state the repository's workflow lacks is not a cell there (No state is in every repository).
           has: (repo: string) => {
@@ -205,7 +210,7 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
           },
         }))}
         render={(i: Issue) => (
-          <IssueCard issue={i} icon={{ shape: stateShape(i.state === null ? null : columnOf(i.state, statesOf(i)), blockedLabels), family: i.state === null ? null : families.get(columnOf(i.state, statesOf(i))) ?? null, label: i.state === null ? "No state" : columnTitle(columnOf(i.state, statesOf(i))) }} states={statesOf(i)} stage={issueStage(i.state, statesOf(i))} working={i.state !== null && columnOf(i.state, statesOf(i)) === "Working"} blocked={!readOnly && !!blocked && i.state === blocked} readOnly={readOnly}
+          <IssueCard issue={i} icon={{ shape: stateShape(i.state === null ? null : columnOf(i.state, statesOf(i)), blockedLabels), family: i.state === null ? null : families.get(columnOf(i.state, statesOf(i))) ?? null, label: i.state === null ? t("tasks.state.none") : columnTitle(columnOf(i.state, statesOf(i))) }} states={statesOf(i)} stage={issueStage(i.state, statesOf(i))} working={i.state !== null && columnOf(i.state, statesOf(i)) === "Working"} blocked={!readOnly && !!blocked && i.state === blocked} readOnly={readOnly}
             pausing={pausing.includes(keyOf(i))} onResume={() => workWrite(i, "Resume")}
             moving={moving.includes(keyOf(i))} starting={starting.includes(keyOf(i))} prs={prs} openAgent={openAgent}
             onMove={() => dispatch({ type: "openMove", key: keyOf(i) })} onReady={() => moveTo(keyOf(i), "Ready")} onStart={() => startMut.mutate({ repo: i.repo, issue: i.number, from: i.state })}
@@ -214,7 +219,7 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
         )}
       />
       </View>
-      <Sheet title={picking ? `#${picking.number}` : "Move"} open={!!pickingKey} onOpenChange={(o) => { if (!o) dispatch({ type: "close", which: "pickingKey" }); }} contentContainerStyle={{ padding: space[2], gap: 0 }}>
+      <Sheet title={picking ? `#${picking.number}` : t("tasks.move.title")} open={!!pickingKey} onOpenChange={(o) => { if (!o) dispatch({ type: "close", which: "pickingKey" }); }} contentContainerStyle={{ padding: space[2], gap: 0 }}>
           {/* Every column in board order; the card's state is checked, and steps the state machine forbids are disabled. */}
           {picking ? cols.map((s) => (
             <PickRow key={s} label={columnTitle(s)} current={picking.state === s} disabled={!pickingKey || !canMoveTo(picking.state, s, statesOf(picking))}
@@ -244,11 +249,12 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
 }
 // The age of the local snapshot the cards come from, while the full list has not answered.
 function PreviewNote({ at }: { at: string | null }) {
+  const t = useT();
   const { c, compact } = useUi();
   if (!at) return null;
   return (
-    <Text accessibilityLabel="Issues from the local snapshot" style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted, paddingHorizontal: compact ? space[3] : space[4], paddingTop: space[2] }}>
-      Local snapshot from {age(at)} ago. Actions return when GitHub answers.
+    <Text accessibilityLabel={t("tasks.snapshot.label")} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted, paddingHorizontal: compact ? space[3] : space[4], paddingTop: space[2] }}>
+      {t("tasks.snapshot.note", { age: age(at) })}
     </Text>
   );
 }
@@ -280,25 +286,26 @@ function BlockDialog({ target, onClose, submit }: {
 function BlockBody({ target, onClose, submit }: {
   target: { repo: string; number: number }; onClose(): void; submit(reason: string, needed: string): Promise<unknown>;
 }) {
+  const t = useT();
   const { multi } = useUi();
   const [reason, setReason] = useState("");
   const [needed, setNeeded] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const go = () => {
-    if (!reason.trim() || !needed.trim()) return setError("Fill in both fields");
+    if (!reason.trim() || !needed.trim()) return setError(t("tasks.block.fillBoth"));
     setBusy(true);
     setError(null);
     submit(reason, needed).then(onClose, (e) => { setBusy(false); setError(msg(e)); });
   };
   return (
-    <Sheet title={`Block ${refOf(target, multi)}`} open onOpenChange={(o) => { if (!o && !busy) onClose(); }} contentContainerStyle={{ gap: space[4] }}>
-        <Multiline label="Reason" onChange={setReason} />
-        <Multiline label="Needed" onChange={setNeeded} />
+    <Sheet title={t("tasks.block.title", { ref: refOf(target, multi) })} open onOpenChange={(o) => { if (!o && !busy) onClose(); }} contentContainerStyle={{ gap: space[4] }}>
+        <Multiline label={t("tasks.block.reason")} onChange={setReason} />
+        <Multiline label={t("tasks.block.needed")} onChange={setNeeded} />
         {error ? <InlineError text={error} /> : null}
         <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2] }}>
-          <Btn kind="secondary" label="Cancel" a11y="Cancel" disabled={busy} onPress={onClose} />
-          <Btn kind="accent" label={busy ? "Blocking…" : "Block"} a11y={`Block issue ${refOf(target, multi)}`} disabled={busy} onPress={go} />
+          <Btn kind="secondary" label={t("common.cancel")} a11y={t("common.cancel")} disabled={busy} onPress={onClose} />
+          <Btn kind="accent" label={busy ? t("tasks.block.blocking") : t("tasks.block.button")} a11y={t("tasks.block.a11y", { ref: refOf(target, multi) })} disabled={busy} onPress={go} />
         </View>
     </Sheet>
   );
@@ -329,6 +336,7 @@ function IssueCard(p: {
   onResume(): void;
   onMove(): void; onReady(): void; onStart(): void; onOpenBlocked(): void; onOpenReview(pr: Pr | null): void; onDragStart(): void; onDragEnd(): void;
 }) {
+  const t = useT();
   const { c, compact, multi } = useUi();
   const { issue, stage } = p;
   const highlight = useContext(HighlightContext);
@@ -341,10 +349,10 @@ function IssueCard(p: {
   const disabledReason = action?.kind === "start" ? action.disabledReason : null;
   const waiting = useIssueWaiting(issue, paused, disabledReason, p.blocked);
   const primaryDisabled = p.moving || p.starting || p.pausing || Boolean(disabledReason);
-  const primaryLabel = action ? (action.kind === "start" && p.starting ? "Starting…" : action.label) : null;
+  const primaryLabel = action ? (action.kind === "start" && p.starting ? t("tasks.card.starting") : action.label) : null;
   const primaryA11y = action
     ? disabledReason
-      ? `${action.label} #${issue.number} disabled: ${disabledReason}`
+      ? t("tasks.card.disabledA11y", { label: action.label, number: issue.number, reason: disabledReason })
       : `${action.label} #${issue.number}`
     : "";
   // The one emphasised control: what waits on the maintainer (Review, Answer) is filled, Triage's Ready is outlined, the rest is quiet.
@@ -390,21 +398,21 @@ function IssueCard(p: {
       <Card board outlined={highlight === keyOf(issue)}>
         <View style={{ flexDirection: "row", alignItems: "flex-start", gap: space[2] }}>
           <View style={{ paddingTop: optical }}><StateMark shape={p.icon.shape} family={p.icon.family} label={p.icon.label} /></View>
-          <View style={{ flex: 1 }}><TitleLink title={issue.title} url={issue.url} label={`Open issue ${refOf(issue, multi)}`} /></View>
+          <View style={{ flex: 1 }}><TitleLink title={issue.title} url={issue.url} label={t("tasks.card.openIssue", { ref: refOf(issue, multi) })} /></View>
         </View>
         <IssueTags issue={issue} />
         {issue.epic ? <><EpicLine epic={issue.epic} />{p.blocked && issue.blocker ? <BlockedPreview issue={issue} onOpen={p.onOpenBlocked} /> : null}</> : p.blocked && issue.breakdown ? <BreakdownLine breakdown={issue.breakdown} /> : p.blocked ? <BlockedPreview issue={issue} onOpen={p.onOpenBlocked} /> : null}
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2], minHeight: 24 }}>
-          <Meta shrink label={`${refOf(issue, multi)}, updated ${age(issue.updatedAt)} ago`}>#{issue.number}</Meta>
+          <Meta shrink label={t("tasks.card.updated", { ref: refOf(issue, multi), age: age(issue.updatedAt) })}>#{issue.number}</Meta>
           {stage ? <Chip label={stage} /> : null}
           <WaitingChip waiting={waiting} />
           <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: compact ? space[2] + optical : space[2], marginLeft: "auto" }}>
             <AgentRow item={issue} refText={refOf(issue, multi)} activeOnly={!p.working} />
             {p.readOnly ? null : (
-              <Press accessibilityRole="button" accessibilityLabel={`Move #${issue.number}`} disabled={p.moving} onPress={p.onMove}
+              <Press accessibilityRole="button" accessibilityLabel={t("tasks.card.moveA11y", { number: issue.number })} disabled={p.moving} onPress={p.onMove}
                 hitSlop={compact ? 2 : 4}
                 style={{ ...quiet, gap: optical }}>
-                <StableLabel idle="Move" busy="Moving…" isBusy={p.moving} />
+                <StableLabel idle={t("tasks.card.move")} busy={t("tasks.card.moving")} isBusy={p.moving} />
                 <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
               </Press>
             )}
@@ -442,32 +450,34 @@ function StableLabel({ idle, busy, isBusy }: { idle: string; busy: string; isBus
 
 // The tags under the title (docs/design.md "Design direction", Copy): Manual, every priority, the size and Design; no type or other labels.
 function IssueTags({ issue }: { issue: Issue }) {
+  const t = useT();
   const tags = cardTags(issue.chips);
   const planned = showPlannedTag(issue);
   if (!issue.manual && !tags.length && !planned) return null;
   return (
-    <View accessible accessibilityLabel={[...tags.map((x) => `${x.kind} ${x.text}`), ...(planned ? ["Planned"] : []), ...(issue.manual ? ["Manual mode: maintainer-managed"] : [])].join(", ")}
+    <View accessible accessibilityLabel={[...tags.map((x) => `${x.kind} ${x.text}`), ...(planned ? [t("tasks.tags.planned")] : []), ...(issue.manual ? [t("tasks.tags.manualA11y")] : [])].join(", ")}
       style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[1] + optical }}>
       {issue.manual ? <ManualBadge /> : null}
       {tags.map((x) => <Chip key={`${x.kind}:${x.text}`} label={x.text} />)}
-      {planned ? <Chip label="Planned" /> : null}
+      {planned ? <Chip label={t("tasks.tags.planned")} /> : null}
     </View>
   );
 }
 
 // Blocked card preview: what the issue is (first line of its body, muted), then what is needed. Opens the sheet.
 function BlockedPreview({ issue, onOpen }: { issue: Issue; onOpen(): void }) {
+  const t = useT();
   const { c, touch, multi } = useUi();
   const about = issue.context ? firstLine(issue.context) : "";
   return (
-    <Press accessibilityRole="button" accessibilityLabel={`Blocked ${refOf(issue, multi)}: read and reply`} onPress={onOpen}
+    <Press accessibilityRole="button" accessibilityLabel={t("tasks.blockedPreview.a11y", { ref: refOf(issue, multi) })} onPress={onOpen}
       style={{
         minHeight: touch ? 44 : 36, paddingLeft: space[2] + optical, paddingRight: space[1], borderLeftWidth: 2, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: space[1] + optical,
       }}>
       <View style={{ flex: 1, gap: optical }}>
         {about ? <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{about}</Text> : null}
         <Text numberOfLines={2} style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: issue.blocker ? c.foreground : c.foregroundMuted }}>
-          {issue.blocker ? neededPreview(issue.blocker.body) : "No reason given"}
+          {issue.blocker ? neededPreview(issue.blocker.body) : t("tasks.blocked.noReason")}
         </Text>
       </View>
       <Icon name="ChevronRight" size={14} color={c.foregroundMuted} />
@@ -482,6 +492,7 @@ function BlockedPreview({ issue, onOpen }: { issue: Issue; onOpen(): void }) {
 function BlockedSheet({ issue, onClose }: {
   issue: Issue | null; onClose(): void;
 }) {
+  const t = useT();
   const { c, multi, compact } = useUi();
   const qc = useQueryClient();
   const toast = useToast();
@@ -513,7 +524,7 @@ function BlockedSheet({ issue, onClose }: {
     onMutate: (v) => (v.unblock && unblockTo ? applied.state(v, v.from, unblockTo) : undefined),
     onError: (_e, _v, id) => applied.drop(id),
     onSuccess: ({ movedTo }) => {
-      toast.show(movedTo ? `Replied and moved to ${movedTo}` : "Replied", { variant: "success" });
+      toast.show(movedTo ? t("tasks.reply.doneMoved", { state: movedTo }) : t("tasks.reply.done"), { variant: "success" });
       draft.current = "";
       setSaved("");
       setHasText(false);
@@ -530,7 +541,7 @@ function BlockedSheet({ issue, onClose }: {
   const b = issue?.blocker;
   const long = !!issue?.context && (issue.context.length > 320 || issue.context.split("\n").length > 6);
   return (
-    <Sheet title={issue ? `${issue.title} ${refOf(issue, multi)}` : "Blocked"} open={!!issue} contentContainerStyle={{ gap: space[4] }}
+    <Sheet title={issue ? `${issue.title} ${refOf(issue, multi)}` : t("tasks.blocked.title")} open={!!issue} contentContainerStyle={{ gap: space[4] }}
       onOpenChange={(o) => { if (!o && !mut.isPending) { mut.reset(); onClose(); } }}>
       {issue ? (
         <>
@@ -538,8 +549,8 @@ function BlockedSheet({ issue, onClose }: {
             <View style={{ gap: space[1] }}>
               <View style={{ maxHeight: long && !more ? 120 : undefined, overflow: "hidden" }}><Markdown>{issue.context}</Markdown></View>
               {long ? (
-                <Pressable accessibilityRole="button" accessibilityLabel={more ? "Show less" : "Show more"} aria-expanded={more} onPress={() => setMore(!more)} hitSlop={10} style={{ alignSelf: "flex-start", minHeight: 24, justifyContent: "center" }}>
-                  <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted, textDecorationLine: "underline" }}>{more ? "Show less" : "Show more"}</Text>
+                <Pressable accessibilityRole="button" accessibilityLabel={more ? t("common.showLess") : t("common.showMore")} aria-expanded={more} onPress={() => setMore(!more)} hitSlop={10} style={{ alignSelf: "flex-start", minHeight: 24, justifyContent: "center" }}>
+                  <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted, textDecorationLine: "underline" }}>{more ? t("common.showLess") : t("common.showMore")}</Text>
                 </Pressable>
               ) : null}
             </View>
@@ -547,24 +558,24 @@ function BlockedSheet({ issue, onClose }: {
           <View style={{ gap: space[2], borderTopWidth: issue.context ? 1 : 0, borderColor: c.border, paddingTop: issue.context ? space[4] : 0 }}>
             {b ? (
               <>
-                <Meta label={`Blocked by ${b.author}, ${age(b.createdAt)} ago`}>Blocked by {b.author} · {age(b.createdAt)}</Meta>
+                <Meta label={t("tasks.blocked.byA11y", { author: b.author, age: age(b.createdAt) })}>{t("tasks.blocked.by", { author: b.author, age: age(b.createdAt) })}</Meta>
                 <Markdown>{b.body}</Markdown>
               </>
-            ) : <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>No reason given</Text>}
+            ) : <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{t("tasks.blocked.noReason")}</Text>}
           </View>
-          <Pressable accessibilityRole="link" accessibilityLabel="Open on GitHub" onPress={() => open(b?.url ?? issue.url)} hitSlop={8}
+          <Pressable accessibilityRole="link" accessibilityLabel={t("common.openOnGithub")} onPress={() => open(b?.url ?? issue.url)} hitSlop={8}
             style={{ flexDirection: "row", alignItems: "center", gap: space[1], alignSelf: "flex-start", minHeight: 24 }}>
-            <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted, textDecorationLine: "underline" }}>Open on GitHub</Text>
+            <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted, textDecorationLine: "underline" }}>{t("common.openOnGithub")}</Text>
             <Icon name="ExternalLink" size={12} color={c.foregroundMuted} />
           </Pressable>
-          <Multiline key={`${forKey}-${resets}`} label="Reply" initial={saved} minHeight={128} autoFocus={Platform.OS === "web" && !compact}
+          <Multiline key={`${forKey}-${resets}`} label={t("tasks.reply.label")} initial={saved} minHeight={128} autoFocus={Platform.OS === "web" && !compact}
             onChange={(v) => { draft.current = v; setHasText(!!v.trim()); }} />
           {mut.error ? <InlineError text={msg(mut.error)} /> : null}
           <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: space[2] }}>
-            <Btn kind="secondary" label={mut.isPending && !mut.variables?.unblock ? "Sending…" : "Reply"} a11y={`Reply on #${issue.number}`}
+            <Btn kind="secondary" label={mut.isPending && !mut.variables?.unblock ? t("tasks.reply.sending") : t("tasks.reply.label")} a11y={t("tasks.reply.a11y", { number: issue.number })}
               disabled={mut.isPending || !hasText} onPress={() => send(false)} />
             {unblockTo ? (
-              <Btn kind="primary" label={mut.isPending && mut.variables?.unblock ? "Sending…" : "Reply & unblock"} a11y={`Reply on #${issue.number} and move it to ${unblockTo}`}
+              <Btn kind="primary" label={mut.isPending && mut.variables?.unblock ? t("tasks.reply.sending") : t("tasks.reply.unblock")} a11y={t("tasks.reply.unblockA11y", { number: issue.number, state: unblockTo })}
                 disabled={mut.isPending || !hasText} onPress={() => send(true)} />
             ) : null}
           </View>

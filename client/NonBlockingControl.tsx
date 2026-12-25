@@ -5,6 +5,7 @@ import {
   formatNonBlockingWait, NON_BLOCKING_DEFAULT_MINUTES, parseNonBlockingWait,
   type NonBlockingState,
 } from "../shared/contracts";
+import { useT } from "./i18n";
 import { Btn, SettingInput, Switch, useUi } from "./kit";
 import { space, type } from "./tokens";
 
@@ -17,6 +18,7 @@ type Props = {
 
 export function NonBlockingControl({ state, disabled, onToggle, onSaveWait }: Props) {
   const { c } = useUi();
+  const t = useT();
   const enabled = state?.enabled ?? false;
   const waitMinutes = state?.waitMinutes ?? NON_BLOCKING_DEFAULT_MINUTES;
   const formatted = formatNonBlockingWait(waitMinutes);
@@ -33,16 +35,16 @@ export function NonBlockingControl({ state, disabled, onToggle, onSaveWait }: Pr
   return (
     <View style={{ gap: space[1], flexShrink: 1, maxWidth: "100%" }}>
       <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space[2] }}>
-        <Switch value={enabled} disabled={disabled} label="Toggle Non-blocking mode" onValueChange={onToggle} />
+        <Switch value={enabled} disabled={disabled} label={t("engine.nonBlocking.toggleA11y")} onValueChange={onToggle} />
         <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: enabled ? c.statusSuccess : c.foregroundMuted }}>
-          {enabled ? `Active · ${formatted}` : `Off · ${formatted}`}
+          {t(enabled ? "engine.nonBlocking.active" : "engine.nonBlocking.off", { wait: formatted })}
         </Text>
         <View style={{ width: 80 }}>
           <SettingInput
             value={draft}
             onChangeText={setDraft}
-            placeholder="15m"
-            label="Non-blocking wait threshold"
+            placeholder={formatNonBlockingWait(NON_BLOCKING_DEFAULT_MINUTES)}
+            label={t("engine.nonBlocking.waitA11y")}
             invalid={Boolean(error)}
             resetKey={serverWait}
             mono
@@ -50,12 +52,12 @@ export function NonBlockingControl({ state, disabled, onToggle, onSaveWait }: Pr
         </View>
         <Btn
           kind="secondary"
-          label="Apply"
-          a11y="Apply non-blocking wait threshold"
+          label={t("common.apply")}
+          a11y={t("engine.nonBlocking.applyA11y")}
           disabled={disabled || !dirty || !parsed.ok}
           onPress={() => { if (parsed.ok) onSaveWait(`${parsed.minutes}m`); }}
         />
-        <Text style={{ fontSize: type.caption.fontSize, color: c.foregroundMuted }}>1m–5h</Text>
+        <Text style={{ fontSize: type.caption.fontSize, color: c.foregroundMuted }}>{t("engine.nonBlocking.range")}</Text>
       </View>
       {error ? <Text style={{ fontSize: type.meta.fontSize, color: c.statusDanger }}>{error}</Text> : null}
     </View>

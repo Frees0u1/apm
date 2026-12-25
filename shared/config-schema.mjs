@@ -165,7 +165,12 @@ export const SCHEMA = obj({
       pausePercent: num({ default: 90, min: 0, exclusiveMin: true, max: 100 }),
       startWorkPercent: union([num({ min: 1, max: 100 }), node("null")], { default: null }),
       weeklyAskPercent: num({ default: 98, min: 0, exclusiveMin: true, max: 100 }),
-      providers: map(obj({ enabled: bool(), pausePercent: num({ min: 0, exclusiveMin: true, max: 100 }) }), { default: {} }),
+      providers: map(obj({
+        enabled: bool(),
+        pausePercent: num({ min: 0, exclusiveMin: true, max: 100 }),
+        startWorkPercent: union([num({ min: 1, max: 100 }), node("null")]),
+        weeklyAskPercent: num({ min: 0, exclusiveMin: true, max: 100 }),
+      }), { default: {} }),
     },
     { scope: "policy" },
   ),

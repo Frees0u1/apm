@@ -93,13 +93,16 @@ export function deferHostFault(engine, now = engine.now(), since = null) {
 const faultKey = (fact) => `host-fault:${TRANSPORT_FAULT}@${fact.since}`;
 
 function faultDecision(engine, fact, now) {
+  const { windowMinutes } = transportFaultConfig(engine);
   return requestDecision(engineState(engine), {
     kind: "host-fault", key: faultKey(fact), target: "repo", ref: null,
     title: "Paseo connection",
+    titleMsg: { key: "kit.decision.hostFault.title" },
     question: `${fact.runs.length} worker starts failed on a Paseo connection error since ${fact.since}. Reloading the plugin (\`paseo plugin reload apm\`) usually repairs this. Reload only when no implementer is active, or after \`apm-flow engine quiesce --wait\` completes. The engine never reloads the plugin itself.`,
+    questionMsg: { key: "kit.decision.hostFault.question", vars: { count: fact.runs.length, since: String(fact.since) } },
     options: [
-      { id: "retry", label: "Reloaded: retry the held starts", maintainerOnly: true, effect: "clears the Paseo connection fault and runs each held start again once; the engine does not reload the plugin" },
-      { id: "wait", label: "Wait", effect: `keeps the fault until the first start that works clears it; this card comes back after ${transportFaultConfig(engine).windowMinutes} minutes if the fault still stands` },
+      { id: "retry", label: "Reloaded: retry the held starts", labelMsg: { key: "kit.decision.hostFault.retry.label" }, maintainerOnly: true, effect: "clears the Paseo connection fault and runs each held start again once; the engine does not reload the plugin", effectMsg: { key: "kit.decision.hostFault.retry.effect" } },
+      { id: "wait", label: "Wait", labelMsg: { key: "kit.decision.hostFault.wait.label" }, effect: `keeps the fault until the first start that works clears it; this card comes back after ${windowMinutes} minutes if the fault still stands`, effectMsg: { key: "kit.decision.hostFault.wait.effect", vars: { minutes: windowMinutes } } },
     ],
     context: { cause: TRANSPORT_FAULT, since: fact.since },
   }, now).decision;

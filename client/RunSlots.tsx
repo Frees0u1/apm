@@ -5,6 +5,7 @@ import { Text, View } from "react-native";
 import { ago, attentionLabelCount, capacityOverride, cellPlan, endedRuns, formatNonBlockingWait, needsAttention, refText, RUN_FILTERS, runCaption, runPill, runSlots, runsEmpty, slotRuns, slotWhere, startedByText, userWaitSuspendedRuns, type EngineStatus, type FeedGateState, type RoleSlots, type RunFilter, type RunRow } from "../shared/contracts";
 import { FeedGate } from "./FeedGate";
 import { noPanelText } from "./feed-gate";
+import { useT, type MessageKey } from "./i18n";
 import { Group, Row, Title } from "./panel-kit";
 import { RunAvatar, RunPresence, StatePill, runAge } from "./run-ui";
 import { AnchoredMenu, Btn, InlineError, Press, Segmented, Sheet, Skeleton, TABULAR, useUi } from "./kit";
@@ -16,7 +17,7 @@ import { useNow } from "./useNow";
 const CELL = 44;
 const runName = (r: RunRow) => (r.ref?.pr || r.ref?.issue ? refText(r.ref, r.role) : r.role);
 const runWords = (r: RunRow) => (r.title ? `${runName(r)}, ${r.title}` : runName(r));
-const nothing = (filter: RunFilter) => (filter === "attention" ? "No run needs attention." : "Nothing is running. Every slot is free.");
+const nothingKey = (filter: RunFilter): MessageKey => (filter === "attention" ? "runs.empty.attention" : "runs.empty.active");
 
 type More = { count: number; loading: boolean; error: string | null; onPress(): void };
 type Section = { rows: RunRow[] | null; loading: boolean; error: string | null; more: number };
@@ -33,6 +34,7 @@ type Shown = { run: RunRow; anchor: { x: number; y: number; width: number; heigh
 
 export function RunSlotsPanel(p: Props) {
   const { compact } = useUi();
+  const t = useT();
   const { filter } = p;
   const [shown, setShown] = useState<Shown | null>(null);
   const now = useNow(1000);
@@ -41,18 +43,24 @@ export function RunSlotsPanel(p: Props) {
   // The card follows its run's newest row, and shows no more when the feed no longer lists the run.
   const live = shown ? p.data?.find((r) => r.run === shown.run.run) ?? null : null;
   // A status with no panel never fills the cells: say why, and no skeleton.
-  const noPanel = noPanelText(p.status);
-  if (noPanel) return <View style={{ gap: space[2] }}><Title text="Runs" /><InlineError text={`Couldn't show the runs: ${noPanel}`} /></View>;
-  if (!p.data || !slots || !p.status?.panel) return <View style={{ gap: space[2] }}><Title text="Runs" /><FeedGate gate={p.gate} what="the runs" skeleton={<Skeleton h={132} r={radius.panel} />} /></View>;
+  const noPanel = noPanelText(t, p.status);
+  if (noPanel) return <View style={{ gap: space[2] }}><Title text={t("runs.title")} /><InlineError text={t("runs.noPanel", { reason: noPanel })} /></View>;
+  if (!p.data || !slots || !p.status?.panel) return <View style={{ gap: space[2] }}><Title text={t("runs.title")} /><FeedGate gate={p.gate} what={t("runs.what")} skeleton={<Skeleton h={132} r={radius.panel} />} /></View>;
   const holding = slotRuns(slots);
   // Before the attention rows arrive, when their read fails, and while rows past the one page stay unread, the live
   // panel's attention count names the filter.
   const attentionCount = attentionLabelCount(p.attention.rows, p.attention.error, p.attention.more, p.status.panel.attention ?? 0);
   // Active counts what Active shows: the runs that fill a cell.
-  const label = (f: RunFilter) => (f === "active" ? `Active ${holding.size}` : f === "attention" ? `${compact ? "Attention" : "Needs attention"} ${attentionCount}` : compact ? "All" : "All · 24 h");
+  const label = (f: RunFilter) => (
+    f === "active"
+      ? t("runs.filter.active", { count: holding.size })
+      : f === "attention"
+        ? t(compact ? "runs.filter.attentionCompact" : "runs.filter.attention", { count: attentionCount })
+        : t(compact ? "runs.filter.allCompact" : "runs.filter.all")
+  );
   const pills = (
     <View style={{ width: compact ? undefined : 400 }}>
-      <Segmented<RunFilter> a11y="Show runs" value={filter} onChange={p.onFilter} options={RUN_FILTERS.map((f): { value: RunFilter; label: string } => ({ value: f, label: label(f) }))} />
+      <Segmented<RunFilter> a11y={t("runs.showA11y")} value={filter} onChange={p.onFilter} options={RUN_FILTERS.map((f): { value: RunFilter; label: string } => ({ value: f, label: label(f) }))} />
     </View>
   );
   const ended = filter === "all" ? endedRuns(p.history.rows ?? [], slots) : [];
@@ -61,7 +69,7 @@ export function RunSlotsPanel(p: Props) {
   const empty = runsEmpty(filter, attentionCount, holding.size, suspended.length);
   return (
     <View style={{ gap: space[2] }}>
-      <Title text="Runs" right={compact ? null : pills} />
+      <Title text={t("runs.title")} right={compact ? null : pills} />
       {compact ? pills : null}
       {slots.map((s) => (
         <RoleGroup key={s.role} s={s} override={capacityOverride(s.role, p.status!.overrides, now)} selected={shown?.run.run ?? null} filter={filter}
@@ -70,16 +78,16 @@ export function RunSlotsPanel(p: Props) {
       {filter !== "attention" && suspended.length > 0 ? (
         <SuspendedRuns runs={suspended} now={now} onOpen={p.onOpen} />
       ) : null}
-      {empty ? <Muted text={nothing(filter)} /> : null}
+      {empty ? <Muted text={t(nothingKey(filter))} /> : null}
       {filter === "attention" ? (
         p.attention.error && (p.attention.rows ?? []).length === 0 ? (
-          <InlineError text={`Couldn't load runs that need attention: ${p.attention.error}`} onRetry={p.attention.onRetry} />
+          <InlineError text={t("runs.attention.loadFailed", { error: p.attention.error })} onRetry={p.attention.onRetry} />
         ) : p.attention.rows === null ? (
           <Skeleton h={68} r={radius.panel} />
         ) : !empty ? (
           <Group>
             {p.attention.rows.map((r, i) => (
-              <Row key={r.run} first={i === 0} onPress={() => p.onOpen(r)} label={`${runWords(r)}, ${runPill(r.state, r).word}. Open details`}>
+              <Row key={r.run} first={i === 0} onPress={() => p.onOpen(r)} label={t("runs.attention.openA11y", { run: runWords(r), state: runPill(r.state, r).word })}>
                 <View style={{ flexDirection: "row", gap: space[3], alignItems: "center" }}>
                   <RunAvatar r={r} />
                   <AttentionText r={r} now={now} />
@@ -95,7 +103,7 @@ export function RunSlotsPanel(p: Props) {
           <Ended runs={ended} selected={shown?.run.run ?? null} onOpen={open} />
           {p.history.rows === null ? <Skeleton h={68} r={radius.panel} /> : null}
           {p.history.error && (p.history.rows ?? []).length === 0 ? (
-            <InlineError text={`Couldn't load older runs: ${p.history.error}`} onRetry={p.history.onRetry} />
+            <InlineError text={t("runs.history.loadFailed", { error: p.history.error })} onRetry={p.history.onRetry} />
           ) : null}
           <RunsMore {...p.more} />
         </View>
@@ -115,14 +123,16 @@ function Muted({ text }: { text: string }) {
 
 function StaleLine() {
   const { c } = useUi();
-  return <Text style={{ fontSize: type.meta.fontSize, color: c.statusWarning }}>Last read failed</Text>;
+  const t = useT();
+  return <Text style={{ fontSize: type.meta.fontSize, color: c.statusWarning }}>{t("runs.stale")}</Text>;
 }
 
 function AttentionText({ r, now }: { r: RunRow; now: number }) {
   const { c } = useUi();
+  const t = useT();
   const uws = r.userWaitSuspended;
   const uwsNote = uws
-    ? (uws.pendingResume ? "answered · queued to resume" : `suspended >${formatNonBlockingWait(uws.thresholdMinutes)} (slot released)`)
+    ? (uws.pendingResume ? t("runs.suspended.answeredQueued") : t("runs.suspended.slotReleased", { wait: formatNonBlockingWait(uws.thresholdMinutes) }))
     : null;
   return (
     <View style={{ flex: 1, minWidth: 0, gap: space[1] }}>
@@ -135,17 +145,18 @@ function AttentionText({ r, now }: { r: RunRow; now: number }) {
 // Runs temporarily suspended while waiting on user judgment (slot released) or answered and queued to resume.
 function SuspendedRuns({ runs, now, onOpen }: { runs: RunRow[]; now: number; onOpen(r: RunRow): void }) {
   const { c } = useUi();
+  const t = useT();
   return (
     <View style={{ gap: space[2] }}>
-      <Text accessibilityRole="header" style={{ fontSize: type.title.fontSize, fontWeight: "600", color: c.foreground }}>{`Suspended (waiting on you) · ${runs.length}`}</Text>
+      <Text accessibilityRole="header" style={{ fontSize: type.title.fontSize, fontWeight: "600", color: c.foreground }}>{t("runs.suspended.header", { count: runs.length })}</Text>
       <Group>
         {runs.map((r, i) => {
           const uws = r.userWaitSuspended!;
           const reason = uws.pendingResume
-            ? "answered · queued to resume when a slot opens"
-            : `waiting on you (${uws.reason}) >${formatNonBlockingWait(uws.thresholdMinutes)} · since ${ago(uws.since, now)} · slot released`;
+            ? t("runs.suspended.answeredResumeWhenSlot")
+            : t("runs.suspended.waitingDetail", { reason: uws.reason, wait: formatNonBlockingWait(uws.thresholdMinutes), ago: ago(uws.since, now) });
           return (
-            <Row key={r.run} first={i === 0} onPress={() => onOpen(r)} label={`Suspended run ${runWords(r)}, ${runPill(r.state, r).word}. Open details`}>
+            <Row key={r.run} first={i === 0} onPress={() => onOpen(r)} label={t("runs.suspended.openA11y", { run: runWords(r), state: runPill(r.state, r).word })}>
               <View style={{ flexDirection: "row", gap: space[3], alignItems: "center" }}>
                 <RunAvatar r={r} />
                 <View style={{ flex: 1, minWidth: 0, gap: space[1] }}>
@@ -168,11 +179,17 @@ function RoleGroup({ s, override, selected, filter, onChange, onOpen }: {
   onOpen(r: RunRow, anchor: Shown["anchor"]): void;
 }) {
   const { c, reduceMotion } = useUi();
+  const t = useT();
   // A run the feed adds glides into its cell and one it drops leaves on the exit curve; the first data and a filter switch animate nothing.
   const { shown, gone, settled } = usePresence(s.filled, (r) => r.run, false, filter);
   const active = useAnimatedNumber(s.filled.length, reduceMotion);
   const attention = s.filled.filter(needsAttention).length;
-  const label = `${s.role}: ${s.filled.length} of ${s.max} slots busy${s.over ? `, ${s.over} over capacity` : ""}${attention ? `, ${attention} needs attention` : ""}${override ? `, ${override}` : ""}`;
+  const label = [
+    t("runs.role.slotsBusy", { role: s.role, filled: s.filled.length, max: s.max }),
+    s.over ? t("runs.role.overCapacityCount", { count: s.over }) : null,
+    attention ? t("runs.role.needsAttentionCount", { count: attention }) : null,
+    override || null,
+  ].filter(Boolean).join(", ");
   // A leaving run keeps its cell until its exit ends, but takes no slot number: the cells count only the runs that stay.
   const cells = [];
   const plan = cellPlan(shown.map((e) => e.leaving), s.max);
@@ -191,13 +208,13 @@ function RoleGroup({ s, override, selected, filter, onChange, onOpen }: {
           <View accessible accessibilityLabel={label} style={{ flexDirection: "row", alignItems: "center", gap: space[2], flexWrap: "wrap", flexShrink: 1 }}>
             <Text style={{ fontSize: type.title.fontSize, fontWeight: "600", color: c.foreground }}>{s.role}</Text>
             <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>
-              <Text style={{ fontWeight: "600", color: c.foreground }}>{active}</Text>{` of ${s.max}`}
+              <Text style={{ fontWeight: "600", color: c.foreground }}>{active}</Text>{t("runs.role.ofMax", { max: s.max })}
             </Text>
-            {s.over ? <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.statusDanger, borderWidth: 1, borderColor: c.statusDanger, borderRadius: radius.control, paddingHorizontal: space[2] }}>over capacity</Text> : null}
+            {s.over ? <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.statusDanger, borderWidth: 1, borderColor: c.statusDanger, borderRadius: radius.control, paddingHorizontal: space[2] }}>{t("runs.role.overCapacity")}</Text> : null}
             {override ? <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.statusWarning, borderWidth: 1, borderColor: c.statusWarning, borderRadius: radius.control, paddingHorizontal: space[2] }}>{override}</Text> : null}
           </View>
           <View style={{ flex: 1 }} />
-          <Btn kind="quiet" label="Change" a11y={`Change ${s.role} capacity`} onPress={onChange} />
+          <Btn kind="quiet" label={t("common.change")} a11y={t("runs.role.changeA11y", { role: s.role })} onPress={onChange} />
         </View>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>{cells}</View>
       </View>
@@ -213,6 +230,7 @@ function FreeCell() {
 // A filled cell: the run's avatar and its identifier. The card anchors to it.
 function Cell(p: { r: RunRow; over: boolean; leaving: boolean; fresh: boolean; selected: boolean; onGone(): void; onSettled(): void; onOpen(a: Shown["anchor"]): void }) {
   const { c } = useUi();
+  const t = useT();
   const box = useRef<View>(null);
   const r = p.r;
   const attention = needsAttention(r);
@@ -220,7 +238,7 @@ function Cell(p: { r: RunRow; over: boolean; leaving: boolean; fresh: boolean; s
   return (
     <RunPresence leaving={p.leaving} fresh={p.fresh} onGone={p.onGone} onSettled={p.onSettled}>
       <View ref={box} collapsable={false} style={{ alignItems: "center", gap: space[1], width: CELL + space[3] }}>
-        <Press accessibilityRole="button" accessibilityLabel={`Run ${runWords(r)}, ${runPill(r.state, r).word}`} aria-expanded={p.selected} disabled={p.leaving}
+        <Press accessibilityRole="button" accessibilityLabel={t("runs.cell.a11y", { run: runWords(r), state: runPill(r.state, r).word })} aria-expanded={p.selected} disabled={p.leaving}
           onPress={() => (box.current ? box.current.measureInWindow((x, y, width, height) => p.onOpen({ x, y, width, height })) : p.onOpen(null))}
           style={{ width: CELL, height: CELL, borderRadius: radius.card, alignItems: "center", justifyContent: "center", backgroundColor: c.surface0,
             borderWidth: p.selected ? 2 : 1, borderStyle: attention ? "dashed" : "solid", borderColor: p.selected ? c.foreground : border }}>
@@ -235,10 +253,11 @@ function Cell(p: { r: RunRow; over: boolean; leaving: boolean; fresh: boolean; s
 // The runs that ended in the window and hold no slot: muted cells that open the same card.
 function Ended({ runs, selected, onOpen }: { runs: RunRow[]; selected: string | null; onOpen(r: RunRow, a: Shown["anchor"]): void }) {
   const { c } = useUi();
+  const t = useT();
   if (!runs.length) return null;
   return (
     <View style={{ gap: space[2] }}>
-      <Text accessibilityRole="header" style={{ fontSize: type.title.fontSize, fontWeight: "600", color: c.foreground }}>Ended in the last 24 h</Text>
+      <Text accessibilityRole="header" style={{ fontSize: type.title.fontSize, fontWeight: "600", color: c.foreground }}>{t("runs.ended.header")}</Text>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
         {runs.map((r) => <EndedCell key={r.run} r={r} selected={selected === r.run} onOpen={(a) => onOpen(r, a)} />)}
       </View>
@@ -248,10 +267,11 @@ function Ended({ runs, selected, onOpen }: { runs: RunRow[]; selected: string | 
 
 function EndedCell({ r, selected, onOpen }: { r: RunRow; selected: boolean; onOpen(a: Shown["anchor"]): void }) {
   const { c } = useUi();
+  const t = useT();
   const box = useRef<View>(null);
   return (
     <View ref={box} collapsable={false} style={{ alignItems: "center", gap: space[1], width: CELL + space[3], opacity: 0.7 }}>
-      <Press accessibilityRole="button" accessibilityLabel={`Ended run ${runWords(r)}, ${runPill(r.state, r).word}`} aria-expanded={selected}
+      <Press accessibilityRole="button" accessibilityLabel={t("runs.ended.a11y", { run: runWords(r), state: runPill(r.state, r).word })} aria-expanded={selected}
         onPress={() => (box.current ? box.current.measureInWindow((x, y, width, height) => onOpen({ x, y, width, height })) : onOpen(null))}
         style={{ width: CELL, height: CELL, borderRadius: radius.card, alignItems: "center", justifyContent: "center", backgroundColor: c.surface1, borderWidth: selected ? 2 : 1, borderColor: selected ? c.foreground : c.border }}>
         <RunAvatar r={r} />
@@ -264,8 +284,9 @@ function EndedCell({ r, selected, onOpen }: { r: RunRow; selected: boolean; onOp
 // The card of one run: under its cell on wide (a menu that closes on an outside press or Escape), a sheet on compact.
 function Card(p: { run: RunRow; where: string; anchor: Shown["anchor"]; me: string | null; now: number; onClose(): void; onRun(): void; onConversation?: () => void }) {
   const { c, compact } = useUi();
+  const t = useT();
   const r = p.run;
-  const name = `Run ${runName(r)}`;
+  const name = t("runs.card.title", { name: runName(r) });
   const menuLabel = `${name}: ${r.title ?? runPill(r.state, r).word}`;
   const body = (
     <View style={{ gap: space[3] }}>
@@ -276,16 +297,16 @@ function Card(p: { run: RunRow; where: string; anchor: Shown["anchor"]; me: stri
       </View>
       {r.title ? <Text numberOfLines={compact ? undefined : 2} style={{ fontSize: compact ? type.heading.fontSize : type.title.fontSize, fontWeight: "600", color: c.foreground }}>{r.title}</Text> : null}
       <View style={{ gap: space[1] }}>
-        <Fact k="Role" v={p.where} />
-        <Fact k="Agent" v={[r.provider, r.model].filter(Boolean).join(" · ") || "unknown"} />
-        <Fact k="Started" v={`${runAge(r, p.now)} ago by ${startedByText(r, p.me)}`} />
+        <Fact k={t("common.role")} v={p.where} />
+        <Fact k={t("common.agent")} v={[r.provider, r.model].filter(Boolean).join(" · ") || t("common.unknown")} />
+        <Fact k={t("runs.card.started")} v={t("runs.card.startedValue", { age: runAge(r, p.now), who: startedByText(r, p.me) })} />
       </View>
     </View>
   );
   const buttons = (
     <>
-      <Btn kind="secondary" label="Open run" a11y={`Open run details for ${runName(r)}`} full={compact} onPress={p.onRun} />
-      {p.onConversation ? <Btn kind="secondary" label="Open conversation" a11y="Open the agent's conversation" full={compact} onPress={p.onConversation} /> : null}
+      <Btn kind="secondary" label={t("runs.card.openRun")} a11y={t("runs.card.openRunA11y", { name: runName(r) })} full={compact} onPress={p.onRun} />
+      {p.onConversation ? <Btn kind="secondary" label={t("runs.card.openConversation")} a11y={t("runs.card.openConversationA11y")} full={compact} onPress={p.onConversation} /> : null}
     </>
   );
   if (compact) {

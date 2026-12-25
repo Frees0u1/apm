@@ -212,6 +212,53 @@ test("routeNotify: records a push without running the command, even with no noti
   assert.throws(() => routeNotify(config, "nope", {}, { dir }), /unknown notify event/);
 });
 
+test("emitNotify and routeNotify: render in config.report.language (en, zh-CN, unknown tag) and pass summaries through", (t) => {
+  const T0 = Date.parse("2026-12-22T10:00:00Z");
+  const withLang = (language) => ({ ...base, notify: ["notify-test", "{title}", "{message}"], report: { ...base.report, language } });
+
+  // Kit event via emitNotify: en, zh-CN, unknown tag ("xx" -> English).
+  const runFor = (language, eventId, vars, opts = {}) => {
+    const calls = [];
+    emitNotify(withLang(language), eventId, vars, { run: (_cmd, args) => calls.push(args), ...opts });
+    return calls[0];
+  };
+  const permVars = { run: "r1", role: "implementer", waitMin: 5, subject: "git push" };
+  const permOpts = { repo: "o/r", ref: { kind: "pr", number: 7 } };
+  assert.deepEqual(runFor("en", "permission.waiting", permVars, permOpts), [
+    "o/r: PR #7 implementer is waiting",
+    "PR #7 implementer has waited 5m for permission to run: git push",
+  ]);
+  assert.deepEqual(runFor("zh-CN", "permission.waiting", permVars, permOpts), [
+    "o/r：PR #7 implementer 正在等待",
+    "PR #7 implementer 已等待 5 分钟获取运行权限：git push",
+  ]);
+  assert.deepEqual(runFor("xx", "permission.waiting", permVars, permOpts), [
+    "o/r: PR #7 implementer is waiting",
+    "PR #7 implementer has waited 5m for permission to run: git push",
+  ]);
+
+  // Summaries pass through unchanged under zh-CN.
+  assert.deepEqual(runFor("zh-CN", "report.needs-you", { summary: "1 PR awaiting review" }), ["APM 需要你处理", "1 PR awaiting review"]);
+  assert.deepEqual(runFor("zh-CN", "report.status", { summary: "All quiet" }), ["APM 状态", "All quiet"]);
+  assert.deepEqual(runFor("zh-CN", "engine.stalled", { summary: "Engine has not ticked", needs: true }), ["APM 需要你处理", "Engine has not ticked"]);
+
+  // Board event via routeNotify: en, zh-CN, unknown tag ("xx" -> English).
+  const dir = tmp(t, "apm-notify-lang-");
+  const ref = { kind: "pr", number: 4 };
+  assert.deepEqual(
+    routeNotify(withLang("en"), "pr.ready", { subject: "Fix it" }, { dir, now: T0, repo: "o/r", ref, key: "k-en" }),
+    { channel: "push", title: "Ready for approval", message: "PR #4 Fix it" },
+  );
+  assert.deepEqual(
+    routeNotify(withLang("zh-CN"), "pr.ready", { subject: "Fix it" }, { dir, now: T0 + 1, repo: "o/r", ref, key: "k-zh" }),
+    { channel: "push", title: "待批准", message: "PR #4 Fix it" },
+  );
+  assert.deepEqual(
+    routeNotify(withLang("xx"), "pr.ready", { subject: "Fix it" }, { dir, now: T0 + 2, repo: "o/r", ref, key: "k-xx" }),
+    { channel: "push", title: "Ready for approval", message: "PR #4 Fix it" },
+  );
+});
+
 test("routeNotify: a channel from the rules: off records nothing, inbox records, push records", (t) => {
   const T0 = Date.parse("2026-12-22T10:00:00Z");
   for (const [event, channel] of [["pr.ready", "off"], ["pr.merged", "inbox"], ["issue.blocked", "push"]]) {

@@ -1,11 +1,33 @@
 // The recommendation mark of a decision card (docs/design.md 9.3.1): pure helpers, no react-native, so `node --test` runs them.
+import type { WireMessage } from "../shared/i18n/render.mjs";
+import type { Translate } from "./i18n/index.ts";
 export type Rec = { option: string; why: string; by: string | null; at: string };
+type MessageRenderer = (msg: WireMessage | null | undefined, fallback: string) => string;
+
+// The question of a decision card: strips the panel's trailing refusal line (rendered on its own line) and renders the
+// engine message when present, else the English text.
+export function decisionQuestion(
+  d: { question: string; questionMsg?: WireMessage | null; refused?: string | null },
+  render: MessageRenderer,
+): string {
+  const raw = d.refused ? d.question.replace(/\nLast answer refused: [\s\S]*$/, "") : d.question;
+  return render(d.questionMsg, raw);
+}
+
+// The title of a decision card: renders titleMsg when present, else the English title (or null when neither is set).
+export function decisionTitleText(
+  d: { title?: string | null; titleMsg?: WireMessage | null },
+  render: MessageRenderer,
+): string | null {
+  if (!d.title && !d.titleMsg) return null;
+  return render(d.titleMsg, d.title ?? "") || null;
+}
 
 // Who recommends: the overseer or supervisor is "Supervisor"; any other role is named; nobody named gives "Recommended".
-export function recAttribution(by: string | null): string {
-  if (!by) return "Recommended";
-  const who = by.startsWith("overseer") || by.startsWith("supervisor") ? "Supervisor" : by[0].toUpperCase() + by.slice(1);
-  return `${who} recommends`;
+export function recAttribution(by: string | null, t: Translate): string {
+  if (!by) return t("review.rec.recommended");
+  const who = by.startsWith("overseer") || by.startsWith("supervisor") ? t("review.rec.supervisor") : by[0].toUpperCase() + by.slice(1);
+  return t("review.rec.recommends", { who });
 }
 
 // The label a decision choice shows beside its own control: the identifier plus the label for a report option

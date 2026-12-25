@@ -2,6 +2,7 @@ import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, Markdown, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useConfirm } from "./useConfirm";
+import { useT, type MessageKey, type Translate } from "./i18n";
 import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Animated, RefreshControl, Text, View, type ScrollView as NativeScrollView } from "react-native";
 import { acceptDesign, approvePr, requestChangesPr, keyOf, prSummary, selfApprovePr, STALE_DESIGN, STALE_HEAD, toggleManual, type Pr } from "../shared/contracts";
@@ -33,6 +34,8 @@ import { NO_PRS, NO_SUPERVISORS, Multiline } from "./TaskBoard";
 import { PREVIEW_MAX_AGE_MS, prsView, type PreviewRead } from "./repo-scope";
 import { listHeld } from "./login";
 import { useTone, refOf, ManualBadge } from "./Board";
+import { TAB } from "./tab-timings.ts";
+import { useTabFirstContent } from "./useTabTiming";
 
 /* ---------- For you: Needs you, In flight and a review sheet (docs/design.md 2.3, server/logic.ts prColumn) ---------- */
 
@@ -50,6 +53,7 @@ export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent
   const queryClient = useQueryClient();
   const pull = useUserRefresh(() => Promise.all([q.refetch(), refreshSupervisorDay(() => queryClient.invalidateQueries({ queryKey: SUPERVISOR_DAY_KEY }))]));
   const { c, compact, reduceMotion } = useUi();
+  const t = useT();
   const engines = useContext(RepoEnginesContext);
   // The full list drives every action. While a read failed or has not answered, the local preview stands in for it as
   // plain links; its rows open GitHub only, so no review sheet or action comes from it.
@@ -60,8 +64,8 @@ export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent
     if (previewAt === null) return;
     const left = previewAt + PREVIEW_MAX_AGE_MS - Date.now();
     if (left <= 0) return;
-    const t = setTimeout(() => setNow(Date.now()), left + 1000);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => setNow(Date.now()), left + 1000);
+    return () => clearTimeout(timer);
   }, [previewAt]);
   const view = prsView({ data: q.data, failed: listHeld({ listError: !!q.error, loginHeld: loginFailed, retrying }), loading: q.isLoading, repo, preview, now });
   const listedPrs = view.kind === "full" ? q.data?.prs ?? NO_PRS : NO_PRS;
@@ -88,6 +92,10 @@ export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent
   // In flight: the server's rows, less the PRs that Needs you shows, plus a PR card just acted on that no push placed yet
   // (also while the PR list read fails: the stand-in comes from the For you model, not from the list).
   const inFlight = inFlightShown(sources, needsPrKeys(sources));
+  // The first content is Needs you (or the error that stands in for it). The open records the For you feed as cached only when it
+  // held data when this tab mounted (the open began then): a feed that was still in flight, or failed, is no cached data.
+  const [fedAtOpen] = useState(() => sources[0]?.needsYou != null);
+  useTabFirstContent(!!sources[0] && (sources[0].needsYou !== null || sources[0].feedError !== null || sources[0].error !== null), { label: TAB.reviews, cached: fedAtOpen ? "apm.for-you" : undefined });
   const open = (pr: Pr) => setSel({ key: keyOf(pr), snapshot: pr });
   const prOf = (repo: string, n: number) => prs.find((x) => x.number === n && sameName(x.repo, repo));
   const needs = useContext(OpenNeedsContext);
@@ -107,9 +115,9 @@ export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent
     <AgentsProvider items={prs} supervisors={q.data?.supervisors ?? NO_SUPERVISORS} openAgent={openAgent}>
       <ScrollView ref={scroller} style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: space[2], paddingBottom: space[6], gap: space[1] }}
         refreshControl={compact ? <RefreshControl refreshing={pull.refreshing} onRefresh={pull.start} tintColor={c.foregroundMuted} /> : undefined}>
-        {q.error ? <LoadError what="pull requests" error={q.error} onRetry={retry} />
-          : loginFailed ? <Banner text="Couldn't confirm your GitHub login" onRetry={retry} /> : null}
-        {errors.map((e) => <Banner key={e.repo} text={`Couldn't load pull requests from ${e.repo}`} detail={e.message} onRetry={retry} />)}
+        {q.error ? <LoadError what={t("review.loadWhat")} error={q.error} onRetry={retry} />
+          : loginFailed ? <Banner text={t("review.loginFailed")} onRetry={retry} /> : null}
+        {errors.map((e) => <Banner key={e.repo} text={t("review.repoLoadFailed", { repo: e.repo })} detail={e.message} onRetry={retry} />)}
         <View onLayout={(e) => { needsY.current = e.nativeEvent.layout.y; }}>
           <NeedsYou
             sources={sources}
@@ -131,39 +139,41 @@ export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent
 // The local preview: the engine's snapshot of the open PRs as GitHub links, with the time it was taken.
 function PrPreviewList({ preview }: { preview: NonNullable<PreviewRead["preview"]> }) {
   const { c } = useUi();
+  const t = useT();
   return (
-    <View accessibilityLabel="Pull requests from the local snapshot" style={{ gap: space[1] }}>
+    <View accessibilityLabel={t("review.snapshot.label")} style={{ gap: space[1] }}>
       <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted, marginTop: space[3], paddingHorizontal: space[3] }}>
-        Local snapshot from {age(preview.at)} ago. Links open GitHub.
+        {t("review.snapshot.note", { age: age(preview.at) })}
       </Text>
       {preview.prs.length ? preview.prs.map((p) => (
-        <Press key={p.number} accessibilityRole="link" accessibilityLabel={`Open PR #${p.number} on GitHub: ${p.title}`} onPress={() => open(p.url)}
+        <Press key={p.number} accessibilityRole="link" accessibilityLabel={t("review.snapshot.open", { n: p.number, title: p.title })} onPress={() => open(p.url)}
           style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: space[3], borderBottomWidth: 1, borderColor: c.border }}>
           <Text numberOfLines={2} style={{ fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: type.title.fontWeight, color: c.foreground }}>
             <Text style={{ color: c.foregroundMuted, fontVariant: TABULAR }}>#{p.number}  </Text>{p.title}
           </Text>
         </Press>
-      )) : <Empty title="No open pull requests in the snapshot" />}
+      )) : <Empty title={t("review.snapshot.empty")} />}
     </View>
   );
 }
 
 // What each action says once it is done, when it fails and while it runs; `own` comments the repository's approve text.
-const ACT_DONE: Record<PrAct["kind"], (n: number, selfApprove: string) => string> = {
-  accept: (n) => `Accepted #${n}, now ready for review`,
-  own: (n, selfApprove) => `Commented ${selfApprove} on #${n}`,
-  approve: (n) => `Approved #${n}`,
+// The messages are catalog keys, translated where a component has `t`; each takes `n` (the PR number) and, for `own`, `text`.
+const ACT_DONE: Record<PrAct["kind"], MessageKey> = {
+  accept: "review.act.accepted",
+  own: "review.act.commented",
+  approve: "review.act.approved",
   // A revise shows its result in the footer, never as a toast.
-  revise: (n) => `Approved #${n}`,
+  revise: "review.act.approved",
 };
-const ACT_VERB: Record<PrAct["kind"], string> = { accept: "accept", own: "comment on", approve: "approve", revise: "approve" };
-const ACT_PENDING: Record<PrAct["kind"], string> = { accept: "Accepting…", own: "Commenting…", approve: "Approving…", revise: "Sending…" };
+const ACT_FAILED: Record<PrAct["kind"], MessageKey> = { accept: "review.act.acceptFailed", own: "review.act.commentFailed", approve: "review.act.approveFailed", revise: "review.act.approveFailed" };
+const ACT_PENDING: Record<PrAct["kind"], MessageKey> = { accept: "review.act.accepting", own: "review.act.commenting", approve: "review.act.approving", revise: "review.act.sending" };
 // A refusal for an old head: an accepted design needs its own words.
 const staleMessage = (kind: PrAct["kind"]) => kind === "accept" ? STALE_DESIGN : STALE_HEAD;
-function confirmLabel(confirm: ReturnType<typeof approvalConfirmation>, verb: string): ReactNode {
+function confirmLabel(confirm: ReturnType<typeof approvalConfirmation>, verb: string, t: Translate): ReactNode {
   if (confirm.warning) return confirm.confirmLabel;
   const sha = <Text style={{ fontFamily: MONO }}>{confirm.comment ?? confirm.sha7}</Text>;
-  return <>{confirm.comment ? "Comment" : verb} {sha}</>;
+  return <>{confirm.comment ? t("review.sheet.comment") : verb} {sha}</>;
 }
 
 // The review sheet holds the one action, in two steps and pinned to the head commit: Approve on a code review, or
@@ -174,6 +184,7 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
   const { c, compact, multi, reduceMotion } = useUi();
   const qc = useQueryClient();
   const toast = useToast();
+  const t = useT();
   const summarize = useRpc(prSummary);
   const toneFor = useTone();
   const approve = useRpc(approvePr);
@@ -184,10 +195,10 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
   const manualMut = useMutation({
     mutationFn: (manual: boolean) => manualToggle({ repo: pr.repo, kind: "pr", number: pr.number, manual }),
     onMutate: (manual) => applied.prManual(pr, manual),
-    onSuccess: (_, manual) => toast.show(manual ? `Took over PR #${pr.number} manually` : `Handed PR #${pr.number} back to APM`, { variant: "success" }),
+    onSuccess: (_, manual) => toast.show(t(manual ? "review.manual.tookOver" : "review.manual.handedBack", { n: pr.number }), { variant: "success" }),
     onError: (e, manual, id) => {
       applied.drop(id);
-      toast.error(`Couldn't ${manual ? "take over" : "hand back"} PR #${pr.number}. ${msg(e)}`);
+      toast.error(t(manual ? "review.manual.takeOverFailed" : "review.manual.handBackFailed", { n: pr.number, error: msg(e) }));
     },
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: ["apm", "prs"] });
@@ -223,7 +234,7 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
     // A revise keeps its sheet open and shows the sent message and a refusal in the footer instead.
     onSuccess: (_, { kind }) => {
       if (kind === "revise") { setText(""); return; } // the text stays until it is sent: a refused Send reopens the box with it
-      toast.show(ACT_DONE[kind](pr.number, selfApprove), { variant: "success" });
+      toast.show(t(ACT_DONE[kind], { n: pr.number, text: selfApprove }), { variant: "success" });
     },
     onError: (e, { kind }, id) => {
       applied.drop(id);
@@ -231,7 +242,7 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
         if (isStale(e)) void qc.invalidateQueries({ queryKey: ["apm", "summary", pr.repo, pr.number] });
         return;
       }
-      toast.error(`Couldn't ${ACT_VERB[kind]} #${pr.number}. ${isStale(e) ? staleMessage(kind) : msg(e)} Open it in Needs you to retry.`);
+      toast.error(t(ACT_FAILED[kind], { n: pr.number, reason: isStale(e) ? staleMessage(kind) : msg(e) }));
       if (isStale(e)) void qc.invalidateQueries({ queryKey: ["apm", "summary", pr.repo, pr.number] });
     },
     // The refetch brings the server's view; the list keeps showing the action until that view has caught up.
@@ -256,7 +267,7 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
   // The message box shows only where Revise is offered: a PR that left To review while it was open closes it.
   const boxOpen = writing && canAct && !pending;
   const sent =last?.variables?.kind === "revise" && last.variables.headSha === pr.headSha && last.status !== "error" ?last.variables.body ?? null : null;
-  const verb = design ? "Accept" : "Approve";
+  const verb = t(design ? "review.sheet.accept" : "review.sheet.approve");
   // The state pill is left out where the column already says it: PendingReview or PendingDesign in To review. A PR
   // in To review on a passing verdict while still labeled Working shows that label, a PR in the revise or working
   // column shows whether it still waits on review or an agent is already revising it, and a PR in the merge column
@@ -268,10 +279,10 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
   // The confirm grows from the pressed button on `glide`: its notice enters with it.
   const noticeShown = confirming && confirm.warning;
   const notice = useEnter(noticeShown, { reduceMotion });
-  const facts: { label: string; value: ReactNode }[] = [
-    { label: "Checks", value: <ChecksChip pr={pr} /> },
-    ...(verdictShown(pr) ? [{ label: "Verifier", value: <VerdictChip pr={pr} /> }] : []),
-    ...(sum.data ? [{ label: "Changes", value: <Text style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground }}>{sum.data.stats}</Text> }] : []),
+  const facts: { labelKey: MessageKey; value: ReactNode }[] = [
+    { labelKey: "review.sheet.checks", value: <ChecksChip pr={pr} /> },
+    ...(verdictShown(pr) ? [{ labelKey: "review.sheet.verifier" as const, value: <VerdictChip pr={pr} /> }] : []),
+    ...(sum.data ? [{ labelKey: "review.sheet.changes" as const, value: <Text style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground }}>{sum.data.stats}</Text> }] : []),
   ];
 
   // The action row, the confirm step's notice and a failure sit in the footer, outside the scroll area, so confirming
@@ -279,8 +290,8 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
   const footer = (
     <>
       {failed ? <InlineError text={stale ? staleMessage(failed.variables.kind) : msg(failed.error)} onRetry={canRetryAct(!!stale, listed) ? () => { mut.mutate(failed.variables); if (failed.variables.kind !== "revise") onClose(); } : undefined} /> : null}
-      {sent ? <Text accessibilityLabel="Sent message" style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{sent}</Text> : null}
-      {boxOpen ? <Multiline label="Message" hideLabel autoFocus initial={text} onChange={setText} /> : null}
+      {sent ? <Text accessibilityLabel={t("review.sheet.sentMessage")} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{sent}</Text> : null}
+      {boxOpen ? <Multiline label={t("review.sheet.message")} hideLabel autoFocus initial={text} onChange={setText} /> : null}
       {notice.mounted && confirm.warning ? (
         <Animated.View accessibilityRole="alert" style={[notice.style, { backgroundColor: c.surface2, borderWidth: 1, borderColor: c.statusWarning, borderRadius: radius.control, paddingHorizontal: space[2] + optical, paddingVertical: space[2], gap: space[1] }]}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] + optical }}>
@@ -288,8 +299,8 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
             <Text style={{ flex: 1, fontSize: type.meta.fontSize, fontWeight: "600", color: c.statusWarning }}>{confirm.notice}</Text>
           </View>
           <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>
-            {confirm.comment ? <>Comments <Text style={{ fontFamily: MONO, color: c.foreground }}>{confirm.comment}</Text> on commit <Text style={{ fontFamily: MONO, color: c.foreground }}>{confirm.sha7}</Text></>
-              : <>Commit <Text style={{ fontFamily: MONO, color: c.foreground }}>{confirm.sha7}</Text></>}
+            {confirm.comment ? <>{t("review.sheet.comments")} <Text style={{ fontFamily: MONO, color: c.foreground }}>{confirm.comment}</Text> {t("review.sheet.onCommit")} <Text style={{ fontFamily: MONO, color: c.foreground }}>{confirm.sha7}</Text></>
+              : <>{t("review.sheet.commit")} <Text style={{ fontFamily: MONO, color: c.foreground }}>{confirm.sha7}</Text></>}
           </Text>
         </Animated.View>
       ) : null}
@@ -299,30 +310,30 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
         {boxOpen || pending || confirming ? null : (
           <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: compact ? "flex-start" : "flex-end", alignItems: "center", gap: space[2] }}>
             <Btn kind="quiet" icon="Hand" disabled={manualMut.isPending || handBack.checking}
-              label={manualMut.isPending ? "Saving…" : pr.manual ? "Hand back to APM" : "Take over manually"}
-              a11y={pr.manual ? `Hand PR #${pr.number} back to APM` : `Take over PR #${pr.number} manually`}
+              label={manualMut.isPending ? t("review.manual.saving") : pr.manual ? t("review.manual.handBack") : t("review.manual.takeOver")}
+              a11y={pr.manual ? t("review.manual.handBackA11y", { n: pr.number }) : t("review.manual.takeOverA11y", { n: pr.number })}
               onPress={() => pr.manual ? handBack.begin({ repo: pr.repo, number: pr.number, kind: "pr" }) : manualMut.mutate(true)} />
-            <Btn kind="secondary" icon="ExternalLink" label="Open on GitHub" a11y={`Open PR #${pr.number} on GitHub`} onPress={() => open(pr.url)} />
+            <Btn kind="secondary" icon="ExternalLink" label={t("review.sheet.openGithub")} a11y={t("review.sheet.openGithubA11y", { n: pr.number })} onPress={() => open(pr.url)} />
           </View>
         )}
         {boxOpen || confirming || canAct ? (
         <View style={{ flexDirection: "row", flexWrap: "nowrap", justifyContent: "flex-end", alignItems: "center", gap: space[2], flexShrink: 1, minWidth: 0 }}>
           {boxOpen ? (
             <>
-              <Btn kind="quiet" label="Cancel" a11y="Cancel revise" onPress={() => { setWriting(false); setText(""); }} />
-              <Btn kind="primary" label="Send" a11y={`Send changes requested on PR #${pr.number}`} disabled={!text.trim()}
+              <Btn kind="quiet" label={t("common.cancel")} a11y={t("review.sheet.cancelRevise")} onPress={() => { setWriting(false); setText(""); }} />
+              <Btn kind="primary" label={t("review.sheet.send")} a11y={t("review.sheet.sendA11y", { n: pr.number })} disabled={!text.trim()}
                 onPress={() => { setWriting(false); mut.mutate({ kind: "revise", headSha: sha, body: text.trim() }); }} />
             </>
           ) : null}
-          {boxOpen || pending || !confirming ? null : <Btn kind="quiet" label="Cancel" a11y={design ? "Cancel accepting" : "Cancel approval"} onPress={pin.clear} />}
+          {boxOpen || pending || !confirming ? null : <Btn kind="quiet" label={t("common.cancel")} a11y={t(design ? "review.sheet.cancelAccepting" : "review.sheet.cancelApproval")} onPress={pin.clear} />}
           {canAct && !pending && !confirming && !writing && !own ? (
-            <Btn kind="secondary" icon="MessageSquare" label="Revise" a11y={`Request changes on PR #${pr.number}`}
+            <Btn kind="secondary" icon="MessageSquare" label={t("review.sheet.revise")} a11y={t("review.sheet.reviseA11y", { n: pr.number })}
               onPress={() => { clearActErrors(qc, actKey); setWriting(true); }} />
           ) : null}
           {canAct && !boxOpen ? (
             <Btn kind={confirming || pending ? confirm.confirmKind : own ? "primary" : "secondary"} icon={confirming || pending ? undefined : "Check"} disabled={pending} shrink
-              a11y={confirming ? confirm.confirmA11y : design ? `Accept design PR #${pr.number}` : `Approve PR #${pr.number}`}
-              label={pending ? ACT_PENDING[last!.variables!.kind] : confirming ? confirmLabel(confirm, verb) : verb}
+              a11y={confirming ? confirm.confirmA11y : t(design ? "review.sheet.acceptA11y" : "review.sheet.approveA11y", { n: pr.number })}
+              label={pending ? t(ACT_PENDING[last!.variables!.kind]) : confirming ? confirmLabel(confirm, verb, t) : verb}
               onPress={() => { if (confirmSha !== null) { mut.mutate({ kind: confirm.actionKind, headSha: confirmSha }); onClose(); } else { clearActErrors(qc, actKey); pin.press(sha); } }} />
           ) : null}
         </View>
@@ -334,7 +345,7 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
   // The summary, its error with a retry, or a skeleton while it loads.
   const summaryArea = (): ReactNode => {
     if (sum.data) return <Summary pr={pr} data={sum.data} agents={<PrAgents data={agents.data} />} />;
-    if (sum.error) return <InlineError text="Couldn't load summary" onRetry={() => void sum.refetch()} />;
+    if (sum.error) return <InlineError text={t("review.sheet.summaryFailed")} onRetry={() => void sum.refetch()} />;
     return <View style={{ gap: space[2] }}><Skeleton h={56} /><Skeleton h={56} /></View>;
   };
 
@@ -344,11 +355,11 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
       {handBack.sheet}
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2] }}>
         <AgentRow item={pr} refText={refOf(pr, multi)} />
-        <Meta label={`by ${pr.author}, updated ${age(pr.updatedAt)} ago`}>{pr.author} · {age(pr.updatedAt)}</Meta>
+        <Meta label={t("review.sheet.meta", { author: pr.author, age: age(pr.updatedAt) })}>{pr.author} · {age(pr.updatedAt)}</Meta>
         {pr.manual ? <ManualBadge /> : null}
         {stage ? <Chip label={stage} /> : null}
-        {pr.mine ? <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>Your PR</Text> : null}
-        {pr.column === "review" && pr.changes ? <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>You requested changes</Text> : null}
+        {pr.mine ? <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>{t("review.sheet.yourPr")}</Text> : null}
+        {pr.column === "review" && pr.changes ? <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>{t("review.sheet.youRequestedChanges")}</Text> : null}
         {pill ? (
           <View style={{ backgroundColor: pillTone?.chip ?? c.surface2, borderRadius: radius.control - optical, paddingHorizontal: space[1] + optical }}>
             <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", lineHeight: type.title.lineHeight, color: pillTone?.muted ?? c.foregroundMuted }}>{pill}</Text>
@@ -357,13 +368,13 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
       </View>
       {pr.blocked ? (
         <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: pr.blocker ? c.foreground : c.foregroundMuted }}>
-          {pr.blocker ? neededPreview(pr.blocker) : "No reason given"}
+          {pr.blocker ? neededPreview(pr.blocker) : t("review.sheet.noReason")}
         </Text>
       ) : null}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[4], padding: space[3], borderRadius: radius.card, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1 }}>
         {facts.map((f) => (
-          <View key={f.label} style={{ gap: space[1], alignItems: "flex-start" }}>
-            <Text style={{ fontSize: type.caption.fontSize, fontWeight: "600", color: c.foregroundMuted }}>{f.label}</Text>
+          <View key={f.labelKey} style={{ gap: space[1], alignItems: "flex-start" }}>
+            <Text style={{ fontSize: type.caption.fontSize, fontWeight: "600", color: c.foregroundMuted }}>{t(f.labelKey)}</Text>
             {f.value}
           </View>
         ))}
@@ -380,32 +391,33 @@ const DESCRIPTION_MAX = 240;
 
 function Summary({ pr, data, agents }: { pr: Pr; data: SummaryData; agents?: ReactNode }) {
   const { c } = useUi();
+  const t = useT();
   const [fullHeight, setFullHeight] = useState(0);
   const mono = { fontFamily: MONO, fontSize: type.meta.fontSize } as const;
   return (
     <>
       {data.verdict ? (
-        <Section title="Latest verdict">
+        <Section title={t("review.sheet.latestVerdict")}>
           <View style={{ paddingLeft: space[2] + optical, borderLeftWidth: 2, borderColor: c.border }}><Markdown>{data.verdict}</Markdown></View>
         </Section>
       ) : null}
       {data.checks.length ? (
-        <Section title="Checks">
-          {data.checks.slice(0, 6).map((t, i) => <Text key={i} style={{ fontSize: type.meta.fontSize, color: c.foreground }}>{t}</Text>)}
+        <Section title={t("review.sheet.checks")}>
+          {data.checks.slice(0, 6).map((line, i) => <Text key={i} style={{ fontSize: type.meta.fontSize, color: c.foreground }}>{line}</Text>)}
           {data.checks.length > 6 ? <MoreLink n={data.checks.length - 6} url={`${pr.url}/checks`} /> : null}
         </Section>
       ) : null}
-      <Section title="Changes">
+      <Section title={t("review.sheet.changes")}>
         {data.files.slice(0, 8).map((f) => <Text key={f} selectable style={{ ...mono, color: c.foreground }}>{f}</Text>)}
         {data.files.length > 8 ? <MoreLink n={data.files.length - 8} url={`${pr.url}/files`} /> : null}
       </Section>
       {data.body.trim() ? (
-        <Section title="Description">
+        <Section title={t("review.sheet.description")}>
           {/* The inner View is not clamped, so its layout height is the full text: taller than the clip means cut off. */}
           <View style={{ maxHeight: DESCRIPTION_MAX, overflow: "hidden" }}>
             <View onLayout={(e) => setFullHeight(e.nativeEvent.layout.height)}><Markdown>{data.body}</Markdown></View>
           </View>
-          {fullHeight > DESCRIPTION_MAX ? <MoreLink label="Read the full description on GitHub" url={pr.url} /> : null}
+          {fullHeight > DESCRIPTION_MAX ? <MoreLink label={t("review.sheet.readFull")} url={pr.url} /> : null}
         </Section>
       ) : null}
       {agents}

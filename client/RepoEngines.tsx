@@ -36,6 +36,9 @@ export function useEngineWaits(repo: string, data: EngineStatus | null): number 
   return inboxNow && !inboxNow.error ? inboxItems(inboxNow).length : data?.counts.waits ?? 0;
 }
 
+// Only a For you open waits for the For you feed (client/tab-timings.ts); the other shell feeds are no part of any open.
+const FOR_YOU_VIEW: readonly string[] = ["reviews"];
+
 // The shell part, for the selected repository only. The `answered` overlay and settleInbox stay here, so every tab sees them.
 export function RepoEnginesProvider({ repo, children }: { repo: string; children: ReactNode }) {
   const snap = useShellEngine(repo);
@@ -54,7 +57,7 @@ export function RepoEnginesProvider({ repo, children }: { repo: string; children
   // One For you subscription, for the selected repository. The inbox feed above settles the answered cards for it too.
   // A PR the user just approved, accepted or sent back leaves Needs you at once too, until the PR list shows the act
   // (client/applied.ts actedPrs): the server reads its PR list again after the act, but the push can come later.
-  const forYou = useForYouFeed(repo);
+  const forYou = useForYouFeed(repo, FOR_YOU_VIEW);
   const actVersion = useSyncExternalStore(applied.subscribe, applied.version);
   const forYouShown = useMemo(() => {
     void version;

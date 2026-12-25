@@ -16,15 +16,19 @@ import { feedGate } from "./feed-gate";
 import { useMe, useRepoEngineSnapshot } from "./Apm";
 import { AgentsLite } from "./AgentsLite";
 import { AgentsLine } from "./AgentsLine";
+import { useT } from "./i18n";
 import { Segmented } from "./kit";
 import { keptRead, keptWrite, useKept } from "./kept";
 import { AGENTS_MODES, AGENTS_MODE_KEY, DEFAULT_AGENTS_MODE, effectiveMode, type AgentsMode, arrivals, lineRefresher, type LineData } from "./agents-line";
 import { liveLine } from "./agents-plates";
 import { useLatest } from "./useLatest";
 import { useNow } from "./useNow";
+import { TAB, tabTimings } from "./tab-timings.ts";
+import { timeRpc, useTabFirstContent } from "./useTabTiming";
 import { useWebhookStatus } from "./useWebhookStatus";
 
 export const LINE_KEY = ["apm", "line"] as const;
+const AGENTS_VIEW: readonly string[] = ["agents"];
 const NO_DATA: LineData = { crates: [], stations: [], engine: { word: "", tone: "muted", facts: [], running: false }, shipped: 0, shipItems: [], repo: [], supervisor: null };
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -33,6 +37,7 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 // The tab is a shell: it keeps the mode and mounts one body. Full flow holds every line hook (the query and the push);
 // Lite reads the runs feeds only. The other body is not mounted, so it reads nothing (`modeReads`).
 export function AgentsTab({ repo, openAgent, full, onFull, openRun, liteRequest, onConsumeOpenRun, onSettings }: { repo: string; openAgent?: (agentId: string) => void; full: boolean; onFull(next: boolean): void; openRun?: { run: string; nonce: number } | null; liteRequest?: number; onConsumeOpenRun?(): void; onSettings?(): void }) {
+  const t = useT();
   const [kept, setKept] = useKept<AgentsMode>(AGENTS_MODE_KEY, DEFAULT_AGENTS_MODE);
   const mode = effectiveMode(kept, openRun);
   // Lite has no full screen; leaving it for Lite (or opening a run) puts the board toolbar back.
@@ -47,15 +52,16 @@ export function AgentsTab({ repo, openAgent, full, onFull, openRun, liteRequest,
     keptWrite("agents.liteSeen", 0, n);
     setKept("lite");
   }, [liteRequest, setKept]);
-  const modeSwitch = <Segmented options={[...AGENTS_MODES]} value={mode} onChange={(m) => { if (m === "full") onConsumeOpenRun?.(); setKept(m); if (m === "lite") onFull(false); }} a11y="Agents mode" />;
+  const modeSwitch = <Segmented options={AGENTS_MODES.map((m) => ({ value: m.value, label: t(m.labelKey) }))} value={mode} onChange={(m) => { if (m !== mode) tabTimings.begin(m === "lite" ? TAB.lite : TAB.full, repo, "agents"); if (m === "full") onConsumeOpenRun?.(); setKept(m); if (m === "lite") onFull(false); }} a11y={t("agents.mode.a11y")} />;
   return mode === "lite"
     ? <AgentsLite repo={repo} openAgent={openAgent} openRun={openRun} onConsumeOpenRun={onConsumeOpenRun} onSettings={onSettings} modeSwitch={modeSwitch} />
     : <FullFlow repo={repo} openAgent={openAgent} full={full} onFull={onFull} modeSwitch={modeSwitch} />;
 }
 
 function FullFlow({ repo, openAgent, full, onFull, modeSwitch }: { repo: string; openAgent?: (agentId: string) => void; full: boolean; onFull(next: boolean): void; modeSwitch: ReactNode }) {
+  const t = useT();
   const fetchLine = useRpc(lineAt);
-  const line = useQuery({ queryKey: [...LINE_KEY, repo, "at"], queryFn: () => fetchLine({ repo }), staleTime: 0 });
+  const line = useQuery({ queryKey: [...LINE_KEY, repo, "at"], queryFn: () => timeRpc(lineAt, () => fetchLine({ repo }), AGENTS_VIEW), staleTime: 0 });
   const snap = useRepoEngineSnapshot(repo);
   // The issue states and the Tasks dispatch order, for the lane groups (the issues query is shared with Tasks).
   const issues = useLaneIssues(repo);
@@ -98,13 +104,14 @@ function FullFlow({ repo, openAgent, full, onFull, modeSwitch }: { repo: string;
   const { status: sStatus, inbox: sInbox, runs: sRuns, queued: sQueued, runtime: sRuntime } = snap;
   // The snapshot object is new on each render; its feeds change only on an event, so the line is rebuilt on those and on the clock.
   const shown = useMemo(
-    () => (frames.cur ? liveLine(frames.cur, { status: sStatus, inbox: sInbox, runs: sRuns, queued: sQueued, runtime: sRuntime }, live, clockNow, issues) : null),
-    [frames.cur, sStatus, sInbox, sRuns, sQueued, sRuntime, live, clockNow, issues],
+    () => (frames.cur ? liveLine(frames.cur, { status: sStatus, inbox: sInbox, runs: sRuns, queued: sQueued, runtime: sRuntime }, t, { live, now: clockNow, issues }) : null),
+    [frames.cur, sStatus, sInbox, sRuns, sQueued, sRuntime, live, clockNow, t, issues],
   );
   const fresh = useMemo(() => arrivals(frames.prev, shown ?? NO_DATA, issues), [frames.prev, shown, issues]);
+  useTabFirstContent(shown !== null || !!line.error, { label: TAB.full });
 
   // The push feed has no data of its own: it fails when it errored, closed or never opened within STALL_MS.
-  const pushGate = feedGate(feed, false);
+  const pushGate = feedGate(t, feed, false);
   const push = pushGate.state === "failed" ? { error: pushGate.error, retry: feed.retry } : null;
   return (
     <AgentsLine data={shown} issues={issues} loading={!shown && line.isLoading} error={line.error ? message(line.error) : null} onRetry={() => void line.refetch()} push={push} fresh={fresh} openAgent={openAgent} full={full} onFull={onFull} modeSwitch={modeSwitch}

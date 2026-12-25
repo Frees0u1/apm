@@ -6,6 +6,7 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Text, View } from "react-native";
 import { providerMeta } from "./engine-text";
+import { useT } from "./i18n";
 import { Press, TABULAR, useUi } from "./kit";
 import { heatColor, mutedOn } from "./tint";
 import { space, type } from "./tokens";
@@ -20,10 +21,11 @@ const FABLE_METER_WIDTH = 108; // a dial with a Fable row is wider, so "fable: 1
 
 export function QuotaMeters({ provider, now, inheritedTarget }: { provider: ProviderBlock; now: number; inheritedTarget?: string }) {
   const { c } = useUi();
+  const t = useT();
   const [chartKeys, setChartKeys] = useState<ReadonlySet<string>>(new Set());
   const colors: DialColors = { track: c.surface2, success: c.statusSuccess, warning: c.statusWarning, danger: c.statusDanger, unknown: c.foregroundMuted };
   const dials = quotaDials(provider);
-  const caption = providerMeta(provider, now, inheritedTarget);
+  const caption = providerMeta(provider, now, t, inheritedTarget);
   const face = (label: string, svg: string, centre: string, color: string, top: string, sub: string | null, extra: { text: string; color: string } | null = null, press: { pressed: boolean; onPress(): void } | null = null) => {
     const inner = (
       <>
