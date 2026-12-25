@@ -760,3 +760,65 @@ test("tick: an implementer whose design-review report was refused stalls with th
   assert.match(b.stall.reason, /no report from the implementer session after 2 re-asks/);
   assert.match(b.stall.reason, /its report was refused: PR #30 is Ready for review, so its design is accepted/);
 });
+
+test("tick: an implementer whose own apm-flow test still runs is not re-asked, and goes on running (#1984)", async (t) => {
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
+  const run = (await tick(engine)).started[0].run;
+  engine.hasActiveTest = () => true;
+  mem.finish(run, "The full test runs in the background.");
+  advance(60_000);
+  await tick(engine);
+  await tick(engine);
+  const r = runs.readRun(dir, run);
+  assert.equal(r.state, "running");
+  assert.equal(r.delivery?.asks ?? 0, 0);
+  assert.deepEqual(mem.sent, []);
+  // The test ends: the agent's idle turn is collected as before, with a re-ask.
+  engine.hasActiveTest = () => false;
+  advance(60_000);
+  await tick(engine);
+  advance(60_000);
+  await tick(engine);
+  assert.equal(runs.readRun(dir, run).delivery.asks, 1);
+});
+
+test("tick: a run that ends with commits on no remote resumes once, before a stall card opens (#1984)", async (t) => {
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
+  engine.readLeftovers = () => ({ files: ["a.mjs"], commits: ["abc1234 work"] });
+  const run = (await tick(engine)).started[0].run;
+  for (let i = 1; i <= 2; i++) {
+    mem.finish(run, "No block here.");
+    advance(30_000);
+    await tick(engine);
+  }
+  mem.finish(run, "Still nothing.");
+  advance(30_000);
+  await tick(engine);
+  const r = runs.readRun(dir, run);
+  assert.equal(r.state, "no_report");
+  assert.equal(r.routed.next, "retry");
+  const b = implementers.readBinding(filesState(dir), 12);
+  assert.equal(b.stall, null, "no stall");
+  assert.equal(b.counts.unpushedResumes, 1);
+  assert.ok(b.history.some((h) => h.what === "turn.auto-resume" && h.run === run));
+  // The event waits in the inbox or, once the same tick sends it, is the events of the new turn.
+  assert.match([...b.inbox, ...(b.turn?.events ?? [])].find((e) => e.key === `auto-resume:${run}`).text, /abc1234 work/);
+  assert.deepEqual(stalledDecisions(dir), []);
+  assert.ok(readEvents(dir).some((e) => e.kind === "implementer.auto-resume" && e.run === run));
+});
+
+test("autoResumeUnpushed: once only, and never without commits on no remote (#1984)", async (t) => {
+  const { dir } = setup(t, { issues: [issue(12, ["Ready"])] });
+  const state = filesState(dir);
+  const run = { run: "r1", ref: { issue: 12, pr: null } };
+  implementers.editBinding(state, 12, (b) => b, 1);
+  assert.equal(implementers.autoResumeUnpushed(state, 12, run, { files: [], commits: [] }, 2), false);
+  assert.equal(implementers.autoResumeUnpushed(state, 12, run, { error: "git failed" }, 2), false);
+  assert.equal(implementers.autoResumeUnpushed(state, 12, run, { files: [], commits: ["a b"] }, 3), true);
+  assert.equal(implementers.autoResumeUnpushed(state, 12, { ...run, run: "r2" }, { files: [], commits: ["a b"] }, 4), false);
+  assert.equal(implementers.readBinding(state, 12).inbox.length, 1);
+  // A turn that settles without a failure gives the budget back.
+  implementers.beginTurn(state, 12, { run: "r3", kind: "implement" }, 5);
+  implementers.endTurn(state, 12, "r3", "awaiting-approval", 6);
+  assert.equal(implementers.readBinding(state, 12).counts.unpushedResumes, 0);
+});

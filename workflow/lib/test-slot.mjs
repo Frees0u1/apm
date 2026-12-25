@@ -121,6 +121,52 @@ export function releaseSlot(dir, pid) {
   fs.rmSync(slotPath(dir, pid), { force: true });
 }
 
+// The active-test marker: `<cwd>/.apm/test-runs/test-<wrapper pid>.json` ({ pid, child, at }). It exists from before the wait
+// for a slot until the run ends, whatever the slot count, so the engine can tell that an implementer still waits for its own
+// test run. A marker whose wrapper and command are both gone is a leftover of a crash and is removed on read.
+const RUNS = path.join(".apm", "test-runs");
+const MARKER = /^test-(\d+)\.json$/;
+// The longest a full test run counts as active; a marker older than this is a leftover (a hung run ends the wait too).
+export const MARKER_MAX_AGE_MS = 3 * 60 * 60 * 1000;
+const markerPath = (cwd, pid) => path.join(cwd, RUNS, `test-${pid}.json`);
+
+// Writes the marker; a folder that cannot be written never blocks the tests. Returns whether it was written.
+function writeMarker(cwd, data) {
+  try {
+    atomicWrite(markerPath(cwd, data.pid), JSON.stringify(data));
+    return true;
+  } catch (e) {
+    ignore("the marker is best effort: the tests run without it", e);
+    return false;
+  }
+}
+
+// The live test runs of the checkout `cwd`: [{ pid, child, at }]. Removes the markers of dead runs.
+export function activeTestsIn(cwd, { alive = isAlive, now = Date.now } = {}) {
+  if (!cwd) return [];
+  const dir = path.join(cwd, RUNS);
+  let names;
+  try {
+    names = fs.readdirSync(dir);
+  } catch (e) {
+    ignore("no marker folder: no test run is active", e);
+    return [];
+  }
+  const live = [];
+  for (const name of names) {
+    if (!MARKER.test(name)) continue;
+    const file = path.join(dir, name);
+    const data = readSlot(file);
+    if (!data) continue;
+    // An old marker is dead even when its pid lives: a killed run leaves its marker, and the OS reuses the pid.
+    if (now() - data.at <= MARKER_MAX_AGE_MS && (alive(data.pid) || alive(data.child))) live.push(data);
+    else fs.rmSync(file, { force: true });
+  }
+  return live;
+}
+
+export const hasActiveTest = (cwd, opts) => activeTestsIn(cwd, opts).length > 0;
+
 const seconds = (ms) => `${Math.round(ms / 1000)}s`;
 
 // The wait line: on a terminal one line updated in place; otherwise one line when the wait starts and one at its end.
@@ -196,7 +242,9 @@ export async function runTest({ command, cwd, testSlots = null, env = process.en
   const count = slotCount(testSlots, env, cores);
   const dir = slotDir(env);
   let held = false;
+  const marked = writeMarker(cwd, { pid: process.pid, child: null, at: Date.now() });
   const release = () => {
+    if (marked) fs.rmSync(markerPath(cwd, process.pid), { force: true });
     if (!held) return;
     held = false;
     releaseSlot(dir, process.pid);
@@ -230,6 +278,7 @@ export async function runTest({ command, cwd, testSlots = null, env = process.en
     // detached: the command leads its own process group, so a signal reaches the whole test tree (a shell does not pass a
     // signal on to its children) before the slot is freed.
     child = spawn(argv[0], argv.slice(1), { cwd, stdio: "inherit", env, detached: true });
+    if (marked && child.pid) writeMarker(cwd, { pid: process.pid, child: child.pid, at: Date.now() });
     if (held && child.pid)
       try {
         recordChild(dir, process.pid, child.pid);
