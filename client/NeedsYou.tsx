@@ -11,7 +11,7 @@ import { actorText, ago, decideRpc, discussDecision, holdMeta, holdTitle, permis
 import type { ForYouItem, SupervisorCardStatus, SupervisorHandled } from "../shared/panel.ts";
 import { useAct, type Act } from "./act";
 import { FeedRetry } from "./FeedGate";
-import { CATEGORY_TAG, filterNeeds, needsFilter, showLegacySupervisorNote, SUPERVISOR_STATUS_TAG, sumCounts, supervisorTagLabel, type NeedsFilter } from "./needs-you";
+import { CATEGORY_TAG, filterNeeds, hideNoteForMark, needsFilter, showLegacySupervisorNote, SUPERVISOR_STATUS_TAG, sumCounts, supervisorTagLabel, type NeedsFilter } from "./needs-you";
 import type { ForYouShown } from "./RepoEngines";
 import { Group, Meta, Row, Title } from "./panel-kit";
 import { Btn, Chip, IconButton, INPUT_FONT_COMPACT, InlineError, MONO, Press, Skeleton, useUi } from "./kit";
@@ -507,7 +507,7 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
       title={p.strong(who)}
       meta={p.tagged([d.maintainerOnly ? "maintainer only" : null, ago(d.at, p.now)].filter(Boolean).join(" · "))}>
       {/* An escalated status carries the recommendation's reason as its note. Hide it only when a visible choice shows the same reason. */}
-      {p.status?.note && marked && !recommendedWorkflow && p.status.note === marked.why ? null : <SupervisorNote p={p} />}
+      {hideNoteForMark(p.status?.note, marked, !!recommendedWorkflow) ? null : <SupervisorNote p={p} />}
       <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
         <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{question}</Text>
         {d.refused ? <InlineError text={`Last answer refused: ${d.refused}`} /> : null}
