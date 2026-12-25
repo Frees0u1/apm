@@ -513,6 +513,46 @@ test("no-ui-literal reports JSX text, UI-text props and properties, and a multi-
   }
 });
 
+test("no-ui-literal reports the a11y, what, retryLabel, refText and action names, and a default value of such a name", async () => {
+  for (const name of ["a11y", "what", "retryLabel", "refText", "action"]) {
+    assert.equal((await uiLiteral(`export const a = <Btn ${name}="Check again" />;\n`)).length, 1, `${name} prop`);
+    assert.equal((await uiLiteral(`export const a = { ${name}: "Check again" };\n`)).length, 1, `${name} property`);
+  }
+  assert.equal((await uiLiteral('export const f = ({ retryLabel = "Retry" }: { retryLabel?: string }) => retryLabel;\n')).length, 1, "destructured default");
+  assert.equal((await uiLiteral('export function f(text = "Nothing here") { return text; }\n')).length, 1, "parameter default");
+  assert.deepEqual(await uiLiteral('export const f = ({ id = "agent-1" }: { id?: string }) => id;\n'), []);
+});
+
+test("no-ui-literal reports a literal in a JSX child expression, and not one in a call or a plain variable", async () => {
+  assert.equal((await uiLiteral('export const a = <p>{c ? "Saved" : "Failed"}</p>;\n')).length, 2, "both branches");
+  assert.equal((await uiLiteral('export const a = <p>{ok && "Updating…"}</p>;\n')).length, 1, "logical");
+  assert.equal((await uiLiteral("export const a = <>{`Waiting for ${n}`}</>;\n")).length, 1, "fragment child");
+  assert.deepEqual(await uiLiteral('export const a = <p>{t("saved")}{x}{n} · {y}</p>;\n'), []);
+  assert.deepEqual(await uiLiteral('export const a = <p id={c ? "one" : "two"} />;\n'), []);
+});
+
+test("no-ui-literal counts a ${} part set apart from the letters as a word, and not one glued to a letter", async () => {
+  assert.equal((await uiLiteral("export const f = (who: string) => `${who} recommends`;\n")).length, 1, "part then word");
+  assert.equal((await uiLiteral("export const f = (n: number) => `Approved #${n}`;\n")).length, 1, "word then #part");
+  assert.deepEqual(await uiLiteral("export const f = (m: number) => `${m}m`;\n"), []);
+  assert.deepEqual(await uiLiteral("export const f = (id: string) => `d:${id}`;\n"), []);
+  assert.deepEqual(await uiLiteral("export const f = (a: string, b: string) => `p:${a}:${b}`;\n"), []);
+  assert.deepEqual(await uiLiteral("export const f = (a: number, b: number) => `${a} - ${b}`;\n"), []);
+});
+
+test("no-ui-literal reads a literal inside a template part", async () => {
+  assert.equal((await uiLiteral('export const f = (n: number) => `${n}${n ? " of the PR" : ""}`;\n')).length, 1, "conditional in a part");
+  assert.equal((await uiLiteral('export const f = () => `Done${"; the engine will stop soon"}`;\n')).length, 1, "string in a part");
+  assert.deepEqual(await uiLiteral("export const f = (n: number) => `${n}${n ? 1 : 2}`;\n"), []);
+});
+
+test("no-ui-literal lets a hex colour and SVG path data pass", async () => {
+  assert.deepEqual(await uiLiteral('export const a = { text: "#eef0f3", label: "#fff" };\n'), []);
+  assert.deepEqual(await uiLiteral("export const f = (x: number, y: number) => `M${x} ${y}C${x} ${y} ${x} ${y} ${x} ${y}L${x} ${y}Z`;\n"), []);
+  assert.deepEqual(await uiLiteral('export const f = () => "M0 0 L10 10 Z";\n'), []);
+  assert.equal((await uiLiteral('export const a = { text: "Move" };\n')).length, 1, "a word that starts with a path letter is text");
+});
+
 test("no-ui-literal lets keys, t(), comparisons, imports, literal types and other names pass", async () => {
   assert.deepEqual(await uiLiteral('export const a = <Button title={t("save.title")} />;\n'), []);
   assert.deepEqual(await uiLiteral('export const f = () => t("no.agents");\n'), []);
