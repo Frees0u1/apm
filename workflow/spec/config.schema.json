@@ -641,6 +641,23 @@
                 "type": "number",
                 "exclusiveMinimum": 0,
                 "maximum": 100
+              },
+              "startWorkPercent": {
+                "anyOf": [
+                  {
+                    "type": "number",
+                    "minimum": 1,
+                    "maximum": 100
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "weeklyAskPercent": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 100
               }
             }
           },

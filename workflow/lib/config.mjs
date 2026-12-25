@@ -254,18 +254,25 @@ function checkQuota(c, raw, errors, { knownTarget, targetError }) {
 
 function checkQuotaProviders(c, raw, errors, { knownTarget, targetError }) {
   if (raw.quota?.providers !== undefined && !isObj(raw.quota.providers)) {
-    errors.push("quota.providers: a mapping of provider name to {enabled, pausePercent}");
+    errors.push("quota.providers: a mapping of provider name to {enabled, pausePercent, startWorkPercent, weeklyAskPercent}");
     return;
   }
   for (const [pname, pq] of Object.entries(c.quota.providers)) {
     if (!knownTarget(pname)) errors.push(targetError(pname, `quota.providers.${pname}: needs providers.${pname}`));
     if (!isObj(pq)) {
-      errors.push(`quota.providers.${pname}: a mapping of {enabled, pausePercent}`);
+      errors.push(`quota.providers.${pname}: a mapping of {enabled, pausePercent, startWorkPercent, weeklyAskPercent}`);
       continue;
     }
     if (pq.enabled !== undefined && typeof pq.enabled !== "boolean") errors.push(`quota.providers.${pname}.enabled: true or false`);
     if (pq.pausePercent !== undefined && (typeof pq.pausePercent !== "number" || pq.pausePercent <= 0 || pq.pausePercent > 100)) errors.push(`quota.providers.${pname}.pausePercent: 1 to 100`);
+    checkQuotaProviderPercents(pname, pq, errors);
   }
+}
+
+function checkQuotaProviderPercents(pname, pq, errors) {
+  const { startWorkPercent: sw, weeklyAskPercent: wa } = pq;
+  if (sw !== undefined && sw !== null && (typeof sw !== "number" || sw < 1 || sw > 100)) errors.push(`quota.providers.${pname}.startWorkPercent: 1 to 100, or null to use the general threshold`);
+  if (wa !== undefined && (typeof wa !== "number" || wa <= 0 || wa > 100)) errors.push(`quota.providers.${pname}.weeklyAskPercent: 1 to 100`);
 }
 
 function checkScheduleAndMode(c, raw, errors) {

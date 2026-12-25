@@ -36,40 +36,40 @@ export const GROUPS = [
     view: "Blocked sheet", file: "TaskBoard.tsx", component: "BlockedSheet", sheets: [["Blocked sheet", "{issue ? `${issue.title} ${refOf(issue, multi)}` : \"Blocked\"}"]],
     controls: [["Show more or less", "{more ? \"Show less\" : \"Show more\"}"], ["Open on GitHub", "Open on GitHub"], ["Reply", "Reply on #", 2]],
   },
-  { view: "Run work buttons", file: "WorkClose.tsx", component: "RunWorkButtons", controls: [["Resume", "Resume #"], ["Pause", "Pause #"], ["Close", "Close #"]] },
+  { view: "Run work buttons", file: "WorkClose.tsx", component: "RunWorkButtons", controls: [["Resume", '{t("review.work.resume", { n: issue })}'], ["Pause", '{t("review.work.pause", { n: issue })}'], ["Close", '{t("review.work.close", { n: issue })}']] },
   {
-    view: "Close dialog", file: "WorkClose.tsx", component: "CloseWorkBody", sheets: [["Close dialog", "Close #"]],
-    controls: [["Reason", "Reason"], ["Cancel", "Cancel"], ["Close for good", "Close #"]],
+    view: "Close dialog", file: "WorkClose.tsx", component: "CloseWorkBody", sheets: [["Close dialog", '{t("review.work.close", { n: target.issue })}']],
+    controls: [["Reason", '{t("common.reason")}'], ["Cancel", '{t("common.cancel")}'], ["Close for good", '{t("review.work.closeForGood", { n: target.issue })}']],
   },
 
   {
-    view: "Hand back sheet", file: "HandBack.tsx", component: "HandBackBody", sheets: [["Hand back sheet", "Hand back #"]],
-    controls: [["Agent", "Agent "], ["Agent ID", "Agent ID"], ["Cancel", "Cancel"], ["Hand back", "{`${label} #${target.number}`}"]],
+    view: "Hand back sheet", file: "HandBack.tsx", component: "HandBackBody", sheets: [["Hand back sheet", '{t("review.handBack.title", { n: target.number })}']],
+    controls: [["Agent", '{t("review.handBack.agent", { name: s.title ?? s.agentId })}'], ["Agent ID", '{t("review.handBack.agentId")}'], ["Cancel", '{t("common.cancel")}'], ["Hand back", '{t("review.handBack.a11y", { label, n: target.number })}']],
   },
 
   // ── For you (view id "reviews") ──────────────────────────────────────────────────
-  { view: "In flight", file: "InFlight.tsx", component: "InFlight", controls: [["Collapse or expand", "{shown ? \"Collapse In flight\" : \"Expand In flight\"}"]] },
+  { view: "In flight", file: "InFlight.tsx", component: "InFlight", controls: [["Collapse or expand", '{shown ? t("inFlight.collapse") : t("inFlight.expand")}']] },
   { view: "In flight row", file: "InFlight.tsx", component: "InFlightRowView", controls: [["Open agent, review or GitHub", "{label}"]] },
-  { view: "Recently merged", file: "RecentlyMerged.tsx", component: "RecentlyMerged", controls: [["Collapse or expand", "{shown ? \"Collapse Recently merged\" : \"Expand Recently merged\"}"]] },
+  { view: "Recently merged", file: "RecentlyMerged.tsx", component: "RecentlyMerged", controls: [["Collapse or expand", '{shown ? t("merged.collapse") : t("merged.expand")}']] },
   { view: "Recently merged pager", file: "RecentlyMerged.tsx", component: "Pager", controls: [["Newer or older merges", "{label}"]] },
   { view: "Recently merged row", file: "RecentlyMerged.tsx", component: "MergedRowView", controls: [["Open merged PR on GitHub", "{label}"]] },
-  { view: "PR preview", file: "ReviewBoard.tsx", component: "PrPreviewList", controls: [["Open PR on GitHub", "Open PR #"]] },
+  { view: "PR preview", file: "ReviewBoard.tsx", component: "PrPreviewList", controls: [["Open PR on GitHub", '{t("review.snapshot.open", { n: p.number, title: p.title })}']] },
   { view: "For you", file: "ProvidersPanel.tsx", component: "ProvidersPanel", controls: [["Active profile", '{t("engine.providers.profileLinkA11y", { profile })}'], ["Providers", '{inherited ? t("engine.providers.resumeInheritedA11y", { target, key }) : t("engine.providers.toggleA11y", { verb, key })}']] },
-  { view: "Supervisor today", file: "SupervisorDay.tsx", component: "SupervisorDay", controls: [["Open defect list", "Supervisor today: "]] },
-  { view: "Supervisor defects", file: "SupervisorDay.tsx", component: "DefectsSheet", sheets: [["Defects sheet", "Supervisor defects today"]], controls: [["Open defect issue", "Open issue #"]] },
+  { view: "Supervisor today", file: "SupervisorDay.tsx", component: "SupervisorDay", controls: [["Open defect list", '{t("supervisor.day.summary", { figures: supervisorFigures(day).map((f) => `${f.value} ${t(f.labelKey).toLowerCase()}`).join(", ") })}']] },
+  { view: "Supervisor defects", file: "SupervisorDay.tsx", component: "DefectsSheet", sheets: [["Defects sheet", '{t("supervisor.day.defectsTitle")}']], controls: [["Open defect issue", '{t("supervisor.day.openIssue", { n: d.issue, title: d.title })}']] },
   { view: "For you", file: "QuotaMeters.tsx", component: "QuotaMeters", controls: [["Speed gauge", "{label}"]] },
   {
     view: "Review sheet", file: "ReviewBoard.tsx", component: "ReviewSheet", sheets: [["Review sheet", "{`${pr.title} ${refOf(pr, multi)}`}"]],
     controls: [
-      ["Take over or hand back", "{pr.manual ? `Hand PR #${pr.number} back to APM` : `Take over PR #${pr.number} manually`}"],
-      ["Cancel approval", "{design ? \"Cancel accepting\" : \"Cancel approval\"}"],
-      ["Open PR", "Open PR #"],
-      ["Approve", "{confirming ? confirm.confirmA11y : design ? `Accept design PR #${pr.number}` : `Approve PR #${pr.number}`}"],
-      ["Revise", "Request changes on PR #"],
-      ["Send", "Send changes requested on PR #"],
-      ["Cancel revise", "Cancel revise"],    ],
+      ["Take over or hand back", '{pr.manual ? t("review.manual.handBackA11y", { n: pr.number }) : t("review.manual.takeOverA11y", { n: pr.number })}'],
+      ["Cancel approval", '{t(design ? "review.sheet.cancelAccepting" : "review.sheet.cancelApproval")}'],
+      ["Open PR", '{t("review.sheet.openGithubA11y", { n: pr.number })}'],
+      ["Approve", '{confirming ? confirm.confirmA11y : t(design ? "review.sheet.acceptA11y" : "review.sheet.approveA11y", { n: pr.number })}'],
+      ["Revise", '{t("review.sheet.reviseA11y", { n: pr.number })}'],
+      ["Send", '{t("review.sheet.sendA11y", { n: pr.number })}'],
+      ["Cancel revise", '{t("review.sheet.cancelRevise")}'],    ],
   },
-  { view: "More link", file: "ReviewBoard.tsx", component: "Summary", controls: [["More", "(no label)", 2], ["Read full description", "Read the full description on GitHub"]] },
+  { view: "More link", file: "ReviewBoard.tsx", component: "Summary", controls: [["More", "(no label)", 2], ["Read full description", '{t("review.sheet.readFull")}']] },
   { view: "Check row", file: "SettingsView.tsx", component: "CheckRow", controls: [["Check", "{label}"]] },
   { view: "Title link", file: "Board.tsx", component: "TitleLink", controls: [["Open", "{label}"]] },
 
@@ -82,45 +82,46 @@ export const GROUPS = [
 
   // ── Needs you ────────────────────────────────────────────────
   // One group for each card kind (client/NeedsYou.tsx); a name stays unique inside the view.
-  { view: "Needs you", file: "NeedsYou.tsx", component: "FilterRow", controls: [["Filter chip", "{`${chip.label}, ${chip.count}`}"]] },
-  { view: "Needs you", file: "NeedsYou.tsx", component: "PrCard", controls: [["Review PR", "Review PR #"]] },
-  { view: "Needs you", file: "NeedsYou.tsx", component: "MergeHoldCard", controls: [["Open review", "Open review of PR #"]] },
+  { view: "Needs you", file: "NeedsYou.tsx", component: "FilterRow", controls: [["Filter chip", "{`${t(chip.labelKey)}, ${chip.count}`}"]] },
+  { view: "Needs you", file: "NeedsYou.tsx", component: "PrCard", controls: [["Review PR", '{t("needsYou.reviewPr", { n: it.pr })}']] },
+  { view: "Needs you", file: "NeedsYou.tsx", component: "MergeHoldCard", controls: [["Open review", '{t("needsYou.openReviewOf", { n: e.pr })}']] },
   {
     view: "Needs you", file: "NeedsYou.tsx", component: "PermissionCard",
     controls: [
-      ["Deny", "Deny: "], ["Allow once", "Allow once: "],
-      ["Always allow", "{always ? `Confirm: always allow ${q.pattern} for the ${q.role} in all profiles` : `Always allow: ${q.pattern}`}"],
-      ["Cancel", "Cancel"],
+      ["Deny", '{t("needsYou.permission.denyA11y", { subject: q.subject ?? "" })}'], ["Allow once", '{t("needsYou.permission.allowOnceA11y", { subject: q.subject ?? "" })}'],
+      ["Always allow", '{always ? t("needsYou.permission.alwaysConfirmA11y", { pattern: q.pattern ?? "", role: q.role }) : t("needsYou.permission.alwaysA11y", { pattern: q.pattern ?? "" })}'],
+      ["Cancel", '{t("common.cancel")}'],
     ],
   },
   {
     view: "Needs you", file: "NeedsYou.tsx", component: "DecisionCard",
     controls: [
-      ["Answer", "Answer ", 2], ["Workflow answer", "{a11y}", 2], ["Show or hide actions", "{`${menuOpen ? \"Hide\" : \"Show\"} actions for ${d.id}`}"], ["Details", "{`${detailsOpen ? \"Hide\" : \"Show\"} details for ${d.id}`}"],
-      ["Start discussion", "Start discussion for "], ["Open chat", "Open chat for "], ["Confirm", "Confirm ", 2],
-      ["Action info", "What "],
-      ["Note", "{noteLabel}"], ["Send note", "Send "], ["Cancel note", "Cancel the note for "],
+      ["Answer", '{t("needsYou.decision.answerA11y", { id: d.id, label: optionLabel(o), effect: o.effect })}', 2], ["Workflow answer", "{a11y}", 2],
+      ["Show or hide actions", '{t(menuOpen ? "needsYou.decision.hideActionsFor" : "needsYou.decision.showActionsFor", { id: d.id })}'], ["Details", '{t(detailsOpen ? "needsYou.decision.hideDetailsFor" : "needsYou.decision.showDetailsFor", { id: d.id })}'],
+      ["Start discussion", '{t("needsYou.decision.startDiscussionFor", { id: d.id })}'], ["Open chat", '{t("needsYou.openChatFor", { name: d.id })}'], ["Confirm", '{t("needsYou.decision.confirmA11y", { id: d.id, label: optionLabel(o) })}', 2],
+      ["Action info", '{t("needsYou.decision.whatDoes", { label: optionLabel(o) })}'],
+      ["Note", "{noteLabel}"], ["Send note", '{t("needsYou.decision.sendFor", { label: noting.label, id: d.id })}'], ["Cancel note", '{t("needsYou.decision.cancelNote", { id: d.id })}'],
     ],
   },
   {
     view: "Needs you", file: "NeedsYou.tsx", component: "QuestionCard",
     controls: [
-      ["Question option", "{`${item.multiSelect ? \"Toggle\" : \"Select\"} ${opt.label} for ${item.question}`}"],
-      ["Custom answer", "Custom answer for "],
-      ["Send answer", "Send answer for "],
-      ["Open question chat", "Open chat for "],
+      ["Question option", '{t(item.multiSelect ? "needsYou.question.toggle" : "needsYou.question.select", { option: opt.label, question: shownQuestion(item.question) })}'],
+      ["Custom answer", '{t("needsYou.question.customAnswer", { question: shownQuestion(item.question) })}'],
+      ["Send answer", '{t("needsYou.question.sendA11y", { who })}'],
+      ["Open question chat", '{t("needsYou.openChatFor", { name: who })}'],
     ],
   },
   {
     view: "Needs you", file: "NeedsYou.tsx", component: "IntakeButtons",
     controls: [
-      ["File issue", "File ", 2], ["Edit issue", "Edit "], ["Cancel edit", "Cancel the edit"],
-      ["Decline issue", "Decline ", 2], ["Cancel decline", "Cancel the decline"],
+      ["File issue", '{t("needsYou.intake.fileA11y", { who })}'], ["File edited issue", '{t("needsYou.intake.fileEditedA11y", { who })}'], ["Edit issue", '{t("needsYou.intake.editA11y", { who })}'], ["Cancel edit", '{t("needsYou.intake.cancelEdit")}'],
+      ["Decline issue", '{t("needsYou.intake.declineA11y", { who })}', 2], ["Cancel decline", '{t("needsYou.intake.cancelDecline")}'],
     ],
   },
   {
     view: "Needs you", file: "NeedsYou.tsx", component: "IntakeCard",
-    controls: [["Show or hide body", "{st.full ? \"Show less of the body\" : \"Show all of the body\"}"], ["Edit field", "{label}"]],
+    controls: [["Show or hide body", "{toggle.a11y}"], ["Edit field", "{t(labelKey)}"]],
   },
 
   // ── Requests ─────────────────────────────────────────────────
@@ -156,7 +157,7 @@ export const GROUPS = [
   { view: "Image thumbnails", file: "images.tsx", component: "Thumb", controls: [["Remove image", "Remove image "]] },
 
   // ── APM ──────────────────────────────────────────────────────
-  { view: "Supervisor outbox", file: "SupervisorOutbox.tsx", component: "SupervisorOutbox", controls: [["Outbox button", "{label}"]], sheets: [["Outbox sheet", "Outbox"]] },
+  { view: "Supervisor outbox", file: "SupervisorOutbox.tsx", component: "SupervisorOutbox", controls: [["Outbox button", "{label}"]], sheets: [["Outbox sheet", '{t("supervisor.outbox.title")}']] },
   { view: "APM row", file: "panel-kit.tsx", component: "Row", controls: [["Row", "{p.label}"]] },
   { view: "Engine banners", file: "EngineBanners.tsx", component: "EngineBanners", controls: [["Copy the fix", '{t("engine.banner.copyFix")}'], ["Create new supervisor", '{t("engine.banner.createSupervisorA11y")}'], ["Bind this chat", '{t("engine.banner.bindChatA11y")}']] },
   {

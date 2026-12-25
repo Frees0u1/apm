@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
+import { t } from "../client/i18n/index.ts";
 import { decisionOptionParts, displayOptionLabel, groupDecisionOptions, recAttribution } from "../client/recommendation.ts";
 
 const THREE = [{ id: "A" }, { id: "B" }, { id: "C" }];
@@ -38,21 +39,21 @@ test("DecisionCard renders agent choices through decisionOptionParts and engine 
   // Engine options sit in a wrapping button row; each has an Info IconButton with accessible label and expanded state,
   // while the action button's accessible label keeps its effect. The live region stays mounted while the row is shown
   // so the first Info press is announced, and a recommended workflow option is named in the mark and highlighted.
-  assert.match(src, /<IconButton icon="Info" label=\{`What \$\{optionLabel\(o\)\} does`\} expanded=\{infoOpen\}/);
+  assert.match(src, /<IconButton icon="Info" label=\{t\("needsYou\.decision\.whatDoes", \{ label: optionLabel\(o\) \}\)\} expanded=\{infoOpen\}/);
   assert.doesNotMatch(src, /\{openedEngineOption \?\s*\(\s*<Text accessibilityLiveRegion="polite"/);
   assert.match(src, /<Text accessibilityLiveRegion="polite"[^>]*>\s*\{openedEngineOption \? `\$\{optionLabel\(openedEngineOption\)\}: \$\{openedEngineOption\.effect\}` : ""\}/);
   assert.match(src, /<RecommendedMark rec=\{marked\} marked option=\{optionLabel\(recommendedWorkflow\)\} \/>/);
-  assert.match(src, /const a11y = `Answer \$\{d\.id\}: \$\{optionLabel\(o\)\}\$\{isRec \? " \(recommended\)" : ""\}, \$\{o\.effect\}`/);
+  assert.match(src, /const a11y = t\(isRec \? "needsYou\.decision\.answerRecA11y" : "needsYou\.decision\.answerA11y", \{ id: d\.id, label: optionLabel\(o\), effect: o\.effect \}\)/);
   assert.match(src, /kind=\{isRec \? "accent" : "secondary"\}/);
-  assert.match(src, /a11y=\{`Answer \$\{d\.id\}: \$\{optionLabel\(o\)\}, \$\{o\.effect\}`\}/);
+  assert.match(src, /a11y=\{t\("needsYou\.decision\.answerA11y", \{ id: d\.id, label: optionLabel\(o\), effect: o\.effect \}\)\}/);
   assert.match(kit, /aria-expanded=\{p\.expanded\} accessibilityState=\{p\.expanded === undefined \? undefined : \{ expanded: p\.expanded \}\}/);
 });
 
 test("attribution names the supervisor, another role, or nobody", () => {
-  assert.equal(recAttribution("supervisor"), "Supervisor recommends");
-  assert.equal(recAttribution("overseer-1"), "Supervisor recommends");
-  assert.equal(recAttribution("implementer"), "Implementer recommends");
-  assert.equal(recAttribution(null), "Recommended");
+  assert.equal(recAttribution("supervisor", t), "Supervisor recommends");
+  assert.equal(recAttribution("overseer-1", t), "Supervisor recommends");
+  assert.equal(recAttribution("implementer", t), "Implementer recommends");
+  assert.equal(recAttribution(null, t), "Recommended");
 });
 
 test("the choice label carries the identifier only for an A to F id or a number id", () => {

@@ -9,6 +9,7 @@ import {
   agentStats, apmSettings, checkCheckouts, checkoutPatch, checkoutSourceText, longerWindow, statsCheckouts, tokenTotal, WINDOW_TEXT,
   type AgentStats, type DeliveryStats, type PermissionFlow, type StatsRow, type StatsWindow,
 } from "../shared/contracts";
+import { useT } from "./i18n/index.ts";
 import { useUserRefresh } from "./refresh";
 import { cssEscaper, refocusIfLost, type FocusDoc } from "./focus-opener";
 import { useFocusReturn } from "./useFocusReturn";
@@ -19,6 +20,8 @@ import { useAnimatedNumber } from "./motion";
 import { flowPercent, flowSummary, layoutFlow, ribbonPath } from "./permission-flow";
 import { kpiScaled, kpis, kpiText, statsState, trendPath, updatedText, type Kpi } from "./stats-kpis";
 import { contentWidth, optical, radius, space, type } from "./tokens";
+import { TAB } from "./tab-timings.ts";
+import { timeRpc, useTabFirstContent } from "./useTabTiming";
 
 export const STATS_KEY = ["apm", "stats"];
 const CHECKOUTS_KEY = ["apm", "stats-checkouts"];
@@ -50,6 +53,9 @@ const WINDOW_OPTIONS: { value: StatsWindow; label: string }[] = [
 
 /* ---------- The Stats view ---------- */
 
+// The views that wait for these reads (client/tab-timings.ts).
+const STATS_VIEW: readonly string[] = ["stats"];
+
 // The repository comes from the Board title (docs/design.md 2.1): this view has no picker of its own.
 export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: StatsWindow): void }) {
   const { c, compact } = useUi();
@@ -61,7 +67,7 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
   const q = useQuery({
     queryKey: [...STATS_KEY, repo, p.window],
     // The view shows no issue rows, so it asks for none and the server reads no issue titles.
-    queryFn: () => fetch({ repo, window: p.window, issues: { offset: 0, limit: 0 }, refresh: forceNext || undefined }),
+    queryFn: () => timeRpc(agentStats, () => fetch({ repo, window: p.window, issues: { offset: 0, limit: 0 }, refresh: forceNext || undefined }), STATS_VIEW),
     staleTime: STATS_STALE_MS,
     // The server answered with its last saved read while it reads fresh figures: ask again, silently, until they arrive.
     refetchInterval: (query) => (query.state.data?.status === "ok" && query.state.data.stale ? STALE_POLL_MS : false),
@@ -82,6 +88,7 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
   if (data?.status === "ok" && !q.isPlaceholderData && (last?.data !== data || last.key !== lastKey)) setLast({ key: lastKey, data });
   const shown = data?.status === "ok" ? data : data?.status === "error" && last?.key === lastKey ? last.data : null;
   const loading = !data && q.isLoading;
+  useTabFirstContent(!loading && !q.isPlaceholderData, { label: TAB.stats });
   // Only the user's own pull shows "Updating…" and the spinner; polls and refocus refetches stay silent.
   const pull = useUserRefresh(() => refreshStatsQuery(q.refetch));
   const updating = pull.refreshing && !loading;
@@ -251,6 +258,7 @@ const FLOW_LINE = type.meta.lineHeight;
 // the host Icon, clipped to their box like Trend; the labels are Text beside each node, the last column's right of the chart.
 function PermissionFlowChart({ flow }: { flow: PermissionFlow }) {
   const { c, compact } = useUi();
+  const t = useT();
   const [width, setWidth] = useState(0);
   const tone = { allow: c.statusSuccess, deny: c.statusDanger, ask: c.statusWarning, neutral: c.foregroundMuted };
   const labelW = compact ? 150 : 210;
@@ -270,7 +278,7 @@ function PermissionFlowChart({ flow }: { flow: PermissionFlow }) {
         {flow.requests === 0 ? (
           <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>No permission requests in this window.</Text>
         ) : (
-          <View accessible accessibilityLabel={flowSummary(flow)} onLayout={(e) => setWidth(Math.floor(e.nativeEvent.layout.width))} style={{ width: "100%", height: H || undefined, minHeight: 1 }}>
+          <View accessible accessibilityLabel={flowSummary(flow, t)} onLayout={(e) => setWidth(Math.floor(e.nativeEvent.layout.width))} style={{ width: "100%", height: H || undefined, minHeight: 1 }}>
             {layout ? (
               <>
                 <View style={{ position: "absolute", left: 0, top: 0, width: w, height: H, overflow: "hidden", alignItems: "center", justifyContent: "center" }}>
@@ -282,7 +290,7 @@ function PermissionFlowChart({ flow }: { flow: PermissionFlow }) {
                   const next = n.col < 2 && n.y + n.h / 2 + FLOW_LINE / 2 <= (at.get("escalated")?.y ?? 0) ? 1 : cols[n.col + 1] ?? 1;
                   return (
                     <View key={n.id} style={{ position: "absolute", left: n.x + FLOW_NODE_W + space[1], top: n.y + n.h / 2 - FLOW_LINE / 2, width: last ? labelW - FLOW_NODE_W - space[1] : (next - cols[n.col]) * (w - FLOW_NODE_W) - FLOW_NODE_W - space[2], flexDirection: "row", gap: space[1], alignItems: "center" }}>
-                      <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: compact ? type.caption.fontSize : type.meta.fontSize, lineHeight: FLOW_LINE, color: c.foregroundMuted }}>{n.label}</Text>
+                      <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: compact ? type.caption.fontSize : type.meta.fontSize, lineHeight: FLOW_LINE, color: c.foregroundMuted }}>{t(n.labelKey)}</Text>
                       <Text style={{ fontSize: compact ? type.caption.fontSize : type.meta.fontSize, lineHeight: FLOW_LINE, fontWeight: "600", color: c.foreground, fontVariant: TABULAR }}>{n.value}</Text>
                       <Text style={{ fontSize: compact ? type.caption.fontSize : type.meta.fontSize, lineHeight: FLOW_LINE, color: c.foregroundMuted, fontVariant: TABULAR }}>{flowPercent(n.value, flow.requests)}</Text>
                     </View>
@@ -410,7 +418,7 @@ function CheckoutRow({ repo, editing, onEditing }: { repo: string; editing: bool
   const store = useSettings(apmSettings);
   const fetch = useRpc(statsCheckouts);
   const check = useRpc(checkCheckouts);
-  const q = useQuery({ queryKey: CHECKOUTS_KEY, queryFn: () => fetch({}) });
+  const q = useQuery({ queryKey: CHECKOUTS_KEY, queryFn: () => timeRpc(statsCheckouts, () => fetch({}), STATS_VIEW) });
   const found = q.data?.checkouts.find((x) => x.repo === repo);
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);

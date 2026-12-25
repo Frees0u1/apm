@@ -6,6 +6,7 @@ import { Animated, Text, View } from "react-native";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { issueWaiting, pausedLine, progressPercent, queuedJobsFor, type Issue, type Waiting } from "../shared/contracts";
 import { age } from "./format";
+import { useT } from "./i18n";
 import { Chip, useUi } from "./kit";
 import { useEnter } from "./motion";
 import { RepoEnginesContext } from "./RepoEngines";
@@ -49,12 +50,13 @@ export function useIssueWaiting(
 // children are closed and their percent. Each mark is an icon, never color alone.
 export function EpicLine({ epic }: { epic: NonNullable<Issue["epic"]> }) {
   const { c } = useUi();
+  const t = useT();
   const text = { fontSize: type.caption.fontSize, lineHeight: type.caption.lineHeight, color: c.foregroundMuted } as const;
   const pct = progressPercent(epic.done, epic.total);
   return (
     <View style={{ gap: space[1] }}>
-      <View accessible accessibilityLabel={pct === null ? "Epic" : `Epic: ${epic.done} of ${epic.total} items closed, ${pct} percent`} style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
-        <Chip label="Epic" />
+      <View accessible accessibilityLabel={pct === null ? t("review.epic.chip") : t("review.epic.summary", { done: epic.done, total: epic.total, pct })} style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+        <Chip label={t("review.epic.chip")} />
         {pct === null ? null : (
           <>
             <Text style={text}>{epic.done}/{epic.total} · {pct}%</Text>
@@ -69,7 +71,7 @@ export function EpicLine({ epic }: { epic: NonNullable<Issue["epic"]> }) {
         const done = it.state === "closed";
         const kids = it.breakdown ? { ...it.breakdown, pct: progressPercent(it.breakdown.done, it.breakdown.total) } : null;
         return (
-          <View key={it.number} accessible accessibilityLabel={`Item #${it.number} ${it.title}: ${done ? "done" : "not done"}, ${it.state}${kids ? `, ${kids.done} of ${kids.total} children closed, ${kids.pct} percent` : ""}`} style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+          <View key={it.number} accessible accessibilityLabel={t(kids ? "review.epic.itemKids" : "review.epic.item", { n: it.number, title: it.title, status: t(done ? "review.epic.done" : "review.epic.notDone"), state: it.state, done: kids?.done ?? 0, total: kids?.total ?? 0, pct: kids?.pct ?? 0 })} style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
             <Icon name={done ? "CircleCheck" : "Circle"} size={12} color={done ? c.statusSuccess : c.foregroundMuted} />
             <Text style={text}>#{it.number}</Text>
             <Text numberOfLines={1} style={{ ...text, flex: 1, color: done ? c.foregroundMuted : c.foreground }}>{it.title}</Text>
@@ -84,9 +86,10 @@ export function EpicLine({ epic }: { epic: NonNullable<Issue["epic"]> }) {
 // A Blocked task-breakdown parent's card line: the "Task breakdown" chip and how many of its child issues are closed.
 export function BreakdownLine({ breakdown }: { breakdown: NonNullable<Issue["breakdown"]> }) {
   const { c } = useUi();
+  const t = useT();
   return (
-    <View accessible accessibilityLabel={`Task breakdown: ${breakdown.done} of ${breakdown.total} child issues closed`} style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
-      <Chip label="Task breakdown" />
+    <View accessible accessibilityLabel={t("review.breakdown.summary", { done: breakdown.done, total: breakdown.total })} style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+      <Chip label={t("review.breakdown.chip")} />
       <Text style={{ fontSize: type.caption.fontSize, lineHeight: type.caption.lineHeight, color: c.foregroundMuted }}>{breakdown.done}/{breakdown.total}</Text>
     </View>
   );

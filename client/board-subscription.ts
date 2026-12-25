@@ -16,6 +16,7 @@ import {
   type FeedWatchState,
   type SubscriptionStatus,
 } from "./feed-watch.ts";
+import { tabTimings, type PartHandle } from "./tab-timings.ts";
 import { useLatest } from "./useLatest";
 
 type BoardSubscriptionState = {
@@ -66,6 +67,9 @@ export function useBoardSubscription<InputSchema extends ZodType, EventSchema ex
   const stateRef = useRef<FeedWatchState | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const unmountedRef = useRef(false);
+  // The tab open's record of this subscription's first push, while it waits for one (options.trackTiming).
+  const trackTiming = options?.trackTiming?.join(",") ?? "";
+  const firstPushRef = useRef<PartHandle | null>(null);
 
   const clearTimer = useCallback(() => {
     if (timerRef.current !== null) {
@@ -99,6 +103,11 @@ export function useBoardSubscription<InputSchema extends ZodType, EventSchema ex
       const step = feedWatch(prev, event, now);
       stateRef.current = step.state;
       applyTimer(step.actions, dispatch);
+      // A failure or a stall before the first push ends the record with that word.
+      if (firstPushRef.current && !step.state.hasEvent) {
+        if (step.state.status === "error") { firstPushRef.current.end("error"); firstPushRef.current = null; }
+        else if (step.state.stalled) { firstPushRef.current.end("stalled"); firstPushRef.current = null; }
+      }
       if (
         prev.attempt !== step.state.attempt ||
         prev.status !== step.state.status ||
@@ -117,10 +126,12 @@ export function useBoardSubscription<InputSchema extends ZodType, EventSchema ex
     const reset = initialFeedWatch(Date.now(), { notifyOnly: target.notifyOnly });
     stateRef.current = reset.state;
     applyTimer(reset.actions, dispatch);
+    firstPushRef.current = trackTiming ? tabTimings.startSub(target.contract.name, trackTiming.split(",")) : null;
     return () => {
       clearTimer();
+      firstPushRef.current = null;
     };
-  }, [target.contract, target.notifyOnly, stableInput, applyTimer, clearTimer, dispatch]);
+  }, [target.contract, target.notifyOnly, stableInput, trackTiming, applyTimer, clearTimer, dispatch]);
 
   useEffect(() => {
     unmountedRef.current = false;
@@ -144,6 +155,8 @@ export function useBoardSubscription<InputSchema extends ZodType, EventSchema ex
         return;
       }
       dispatch({ type: "event" });
+      firstPushRef.current?.end("ok");
+      firstPushRef.current = null;
       onEventRef.current(raw as Exclude<ZodOutput<EventSchema>, HeartbeatEvent>);
     },
     [dispatch, onEventRef],
