@@ -1,5 +1,6 @@
 // The quick filter of Needs you (client/needs-you.ts): pure, no network.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { APPLIED_TTL_MS, createApplied } from "../client/applied.ts";
 import { CATEGORY_TAG, dropNeeds, filterNeeds, hideNoteForMark, needsFilter, needsPrKeys, NO_COUNTS, prKey, showLegacySupervisorNote, SUPERVISOR_STATUS_TAG, sumCounts, supervisorTagLabel } from "../client/needs-you.ts";
@@ -140,4 +141,12 @@ test("sumCounts adds the models of several repositories; every category has a ta
   assert.deepEqual(sumCounts([counts({ pr: 1, run: 2 }), counts({ pr: 3, approval: 1 })]), { pr: 4, question: 0, approval: 1, run: 2 });
   assert.deepEqual(sumCounts([]), NO_COUNTS);
   assert.deepEqual(Object.values(CATEGORY_TAG).map((key) => t(key)), ["PR", "Question", "Approval", "Run"]);
+});
+
+test("a card keeps its draft and focus when the language changes: no React key or answer index holds a translated string", () => {
+  const src = readFileSync(new URL("../client/NeedsYou.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(src, /key=\{`[^`]*\$\{t\(/, "a React key must not call t()");
+  assert.match(src, /const input = \(labelKey: MessageKey,/);
+  assert.match(src, /key=\{`\$\{key\}:\$\{labelKey\}`\}/);
+  assert.match(src, /question: q\.subject \|\| FALLBACK_QUESTION,/);
 });

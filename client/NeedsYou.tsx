@@ -54,6 +54,8 @@ const NO_INTAKE: IntakeState = { form: null, full: false, title: "", labels: "",
 const draftSeed = (d: { title?: string | null; type?: string | null; labels?: string[]; body?: string | null }) => JSON.stringify([d.title ?? null, d.type ?? null, d.labels ?? [], d.body ?? null]);
 // The body shows shortened on the card; a toggle shows all of it.
 const BODY_PREVIEW = 280;
+// The question of a native ask that carries none and has no subject: also the key of its answer, so it is never translated.
+const FALLBACK_QUESTION = "Question";
 // The toggle of a long body: its label and accessible name.
 const bodyToggle = (full: boolean, t: Translate) => ({
   label: t(full ? "needsYou.intake.showLess" : "needsYou.intake.showAll"),
@@ -153,7 +155,9 @@ function QuestionCard({ p, q }: { p: CardEnv; q: Ask }) {
   const who = actorText(q.ref, q.role);
   const questions = q.question?.questions?.length
     ? q.question.questions
-    : [{ question: q.subject || t("needsYou.tag.question"), header: null, options: [], multiSelect: false, allowFreeText: true }];
+    : [{ question: q.subject || FALLBACK_QUESTION, header: null, options: [], multiSelect: false, allowFreeText: true }];
+  // The fallback question is a data key (kept answers, React keys, the sent answer): its shown text is translated here only.
+  const shownQuestion = (text: string) => (text === FALLBACK_QUESTION && !q.subject ? t("needsYou.tag.question") : text);
   const sel = qSel[key] ?? {};
   const txt = qText[key] ?? {};
   const resets = qReset[key] ?? {};
@@ -205,7 +209,7 @@ function QuestionCard({ p, q }: { p: CardEnv; q: Ask }) {
           return (
             <View key={item.question} style={{ gap: space[1] }}>
               {item.header ? <Meta text={item.header} /> : null}
-              <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{item.question}</Text>
+              <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{shownQuestion(item.question)}</Text>
               {item.options.length ? (
                 <View style={{ gap: space[1] }}>
                   <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
@@ -213,7 +217,7 @@ function QuestionCard({ p, q }: { p: CardEnv; q: Ask }) {
                       const active = picked.includes(opt.label);
                       return (
                         <Btn key={opt.label} kind={active ? "accent" : "secondary"} label={item.multiSelect ? `${active ? "✓ " : ""}${opt.label}` : opt.label}
-                          a11y={t(item.multiSelect ? "needsYou.question.toggle" : "needsYou.question.select", { option: opt.label, question: item.question })} disabled={!!busy}
+                          a11y={t(item.multiSelect ? "needsYou.question.toggle" : "needsYou.question.select", { option: opt.label, question: shownQuestion(item.question) })} disabled={!!busy}
                           onPress={() => toggleOption(item.question, opt.label, item.multiSelect)} />
                       );
                     })}
@@ -232,7 +236,7 @@ function QuestionCard({ p, q }: { p: CardEnv; q: Ask }) {
                   key={`${key}:${item.question}:${resets[item.question] ?? 0}`}
                   defaultValue={custom}
                   onChangeText={(v: string) => setCustom(item.question, v, item.multiSelect)}
-                  accessibilityLabel={t("needsYou.question.customAnswer", { question: item.question })}
+                  accessibilityLabel={t("needsYou.question.customAnswer", { question: shownQuestion(item.question) })}
                   placeholder={t(item.multiSelect ? "needsYou.question.addCustom" : "needsYou.question.orCustom")}
                   style={{ paddingHorizontal: space[2] + optical, paddingVertical: space[2], borderRadius: radius.control, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground, fontSize: compact ? INPUT_FONT_COMPACT : type.title.fontSize }}
                 />
@@ -312,8 +316,8 @@ function IntakeCard({ p, q, d }: { p: CardEnv; q: Ask; d: NonNullable<Ask["draft
       <Text selectable style={{ flex: 1, fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{value || "-"}</Text>
     </View>
   );
-  const input = (label: string, value: string, onChange: (v: string) => void, multiline = false) => (
-    <TextInput key={`${key}:${label}`} multiline={multiline} defaultValue={value} onChangeText={onChange} accessibilityLabel={label} textAlignVertical="top"
+  const input = (labelKey: MessageKey, value: string, onChange: (v: string) => void, multiline = false) => (
+    <TextInput key={`${key}:${labelKey}`} multiline={multiline} defaultValue={value} onChangeText={onChange} accessibilityLabel={t(labelKey)} textAlignVertical="top"
       style={{ paddingHorizontal: space[2] + optical, paddingVertical: space[2], borderRadius: radius.control, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground, fontSize: compact ? INPUT_FONT_COMPACT : type.title.fontSize, ...(multiline ? { minHeight: 120 } : {}) }} />
   );
   const stale = st.form === "edit" && st.seed !== draftSeed(d);
@@ -342,12 +346,12 @@ function IntakeCard({ p, q, d }: { p: CardEnv; q: Ask; d: NonNullable<Ask["draft
         {stale ? <InlineError text={t("needsYou.intake.stale")} /> : null}
         {st.form === "edit" ? (
           <View style={{ gap: space[2] }}>
-            {input(t("needsYou.intake.field.title"), st.title, (v) => setIntakeOf(key, { title: v }))}
-            {input(t("needsYou.intake.labelsInput"), st.labels, (v) => setIntakeOf(key, { labels: v }))}
-            {input(t("needsYou.intake.field.body"), st.body, (v) => setIntakeOf(key, { body: v }), true)}
+            {input("needsYou.intake.field.title",st.title, (v) => setIntakeOf(key, { title: v }))}
+            {input("needsYou.intake.labelsInput",st.labels, (v) => setIntakeOf(key, { labels: v }))}
+            {input("needsYou.intake.field.body",st.body, (v) => setIntakeOf(key, { body: v }), true)}
           </View>
         ) : null}
-        {st.form === "decline" ? input(t("needsYou.intake.declineNote"), st.note, (v) => setIntakeOf(key, { note: v }), true) : null}
+        {st.form === "decline" ? input("needsYou.intake.declineNote",st.note, (v) => setIntakeOf(key, { note: v }), true) : null}
         {!d.error && d.noEdit && st.form !== "decline" ? <Meta text={t("needsYou.intake.editOff", { reason: d.noEdit })} /> : null}
       </View>
       {p.failure(p.repo, key)}

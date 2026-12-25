@@ -106,8 +106,8 @@ export const GROUPS = [
   {
     view: "Needs you", file: "NeedsYou.tsx", component: "QuestionCard",
     controls: [
-      ["Question option", '{t(item.multiSelect ? "needsYou.question.toggle" : "needsYou.question.select", { option: opt.label, question: item.question })}'],
-      ["Custom answer", '{t("needsYou.question.customAnswer", { question: item.question })}'],
+      ["Question option", '{t(item.multiSelect ? "needsYou.question.toggle" : "needsYou.question.select", { option: opt.label, question: shownQuestion(item.question) })}'],
+      ["Custom answer", '{t("needsYou.question.customAnswer", { question: shownQuestion(item.question) })}'],
       ["Send answer", '{t("needsYou.question.sendA11y", { who })}'],
       ["Open question chat", '{t("needsYou.openChatFor", { name: who })}'],
     ],
@@ -121,7 +121,7 @@ export const GROUPS = [
   },
   {
     view: "Needs you", file: "NeedsYou.tsx", component: "IntakeCard",
-    controls: [["Show or hide body", "{toggle.a11y}"], ["Edit field", "{label}"]],
+    controls: [["Show or hide body", "{toggle.a11y}"], ["Edit field", "{t(labelKey)}"]],
   },
 
   // ── Requests ─────────────────────────────────────────────────
