@@ -3,7 +3,9 @@ import { Icon, ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/u
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useReducer, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import { Animated, Platform, Text, View, type TextInput as NativeTextInput } from "react-native";
-import { boardSettingsDirty, draftingChoice, keepCheckouts, isAutomatic, checkRepos, listRepos, repoName, requestProviders, settingsSchema, type Settings } from "../shared/contracts";
+import { boardSettingsDirty, draftingChoice, keepCheckouts, isAutomatic, checkRepos, listRepos, preferencesSet, repoName, requestProviders, settingsSchema, type Settings } from "../shared/contracts";
+import { availableLanguages, getLanguage, setLanguage, useT } from "./i18n";
+import { PREFERENCES_KEY } from "./language";
 import { sameName } from "../shared/helpers.mjs";
 import { useFocusReturn } from "./useFocusReturn";
 import { useEnter } from "./motion";
@@ -189,6 +191,7 @@ function BoardSettings({ data, onRetry, pad, repo, onNotifications, onLive, show
               <Switch label="Rich sidebar" value={sidebar === "rich"} onValueChange={(v) => dispatch({ type: "edit", field: "sidebar", value: v ? "rich" : "lite" })} />
             </SettingRow>
           </SettingGroup>
+          <LanguageSettings />
           <SettingGroup title="Live updates">
             <LiveUpdatesRow webhook={data.settings.webhook} onOpen={onLive} />
             <SettingRow label="Notifications" inline note={data.settings.webhook.enabled ? null : <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>Needs live updates</Text>}>
@@ -218,6 +221,48 @@ function BoardSettings({ data, onRetry, pad, repo, onNotifications, onLive, show
         </View>
       </View>
     </View>
+  );
+}
+
+// Board language (docs/design.md 2.4.2): a pick saves at once to preferences.json, outside the Save/Discard draft, then the board
+// switches with no reload. The same file sets report.language for every repository on the host.
+function LanguageSettings() {
+  const t = useT();
+  const toast = useToast();
+  const qc = useQueryClient();
+  const set = useRpc(preferencesSet);
+  // `useT` renders this again when the language changes, so this read is current.
+  const active = getLanguage();
+  const [open, setOpen] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const languages = availableLanguages();
+  const mut = useMutation({
+    mutationFn: (language: string) => set({ language }),
+    onSuccess: async (_, language) => {
+      setLanguage(language);
+      qc.setQueryData(PREFERENCES_KEY, { language });
+      await qc.invalidateQueries({ queryKey: ["apm"] });
+      toast.show(t("settings.language.saved"), { variant: "success" });
+    },
+    onError: (e) => setError(t("settings.language.failed", { error: msg(e) })),
+  });
+  const pick = (tag: string) => {
+    setOpen(false);
+    setError(null);
+    if (tag !== active) mut.mutate(tag);
+  };
+  const current = languages.find((l) => l.tag === active)?.name ?? active;
+  return (
+    <>
+      <SettingGroup title={t("settings.language.title")}>
+        <SettingRow label={t("settings.language.row")} error={error}>
+          <Btn kind="secondary" label={current} iconRight="ChevronDown" a11y={t("settings.language.choose")} disabled={mut.isPending} onPress={() => setOpen(true)} />
+        </SettingRow>
+      </SettingGroup>
+      <Sheet title={t("settings.language.row")} open={open} onOpenChange={setOpen} contentContainerStyle={{ padding: space[2] }}>
+        {languages.map((l) => <PickRow key={l.tag} label={l.name} current={l.tag === active} onPress={() => pick(l.tag)} />)}
+      </Sheet>
+    </>
   );
 }
 

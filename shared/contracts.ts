@@ -754,6 +754,11 @@ export const aboutView = defineRpc({ name: "apm.about", input: z.object({ fresh:
 // Nothing is stored: the settings panel puts it in the Secret field and it applies on Save.
 export const webhookNewSecret = defineRpc({ name: "apm.webhook.new-secret", input: z.object({}), output: z.object({ secret: z.string() }) });
 
+// The host preferences file (preferences.json in the config home): the board language, which also sets report.language
+// for every repository on the host (the `host` config layer). `language` is null when the file has no valid tag.
+export const preferencesGet = defineRpc({ name: "apm.preferences.get", input: z.object({}), output: z.object({ language: z.string().nullable() }) });
+export const preferencesSet = defineRpc({ name: "apm.preferences.set", input: z.object({ language: z.string() }), output: z.object({ ok: z.literal(true) }) });
+
 // The GitHub events the listener acts on (server/webhook.ts) and the setup command subscribes to.
 export const WEBHOOK_EVENTS: readonly string[] = WATCHED_EVENT_LIST;
 // True when any webhook field differs between the saved settings and the form.
