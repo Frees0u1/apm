@@ -215,6 +215,16 @@ test("each tab marks its first content, the screen starts the opens, and the eng
   assert.match(src("client/board-subscription.ts"), /tabTimings\.startSub\(/);
 });
 
+test("timeRpc records the round trip of a read on the running open, and the word error for a read that throws", async () => {
+  const { timeRpc } = await import("../client/useTabTiming.ts");
+  const { tabTimings } = await import("../client/tab-timings.ts");
+  tabTimings.ensure("tasks|x/y", "Tasks", "x/y");
+  assert.equal(await timeRpc({ name: "apm.ok" }, async () => 7), 7);
+  await assert.rejects(timeRpc({ name: "apm.bad" }, () => { throw new Error("boom"); }), /boom/);
+  const [r] = tabTimings.snapshot();
+  assert.deepEqual(r.rpcs.map((p) => [p.name, p.status]), [["apm.ok", "ok"], ["apm.bad", "error"]]);
+});
+
 test("the timing makes no server call of its own: no contract, and no state in the hooks", () => {
   const hooks = src("client/useTabTiming.ts");
   assert.doesNotMatch(hooks, /useRpc|useBoardSubscription|useState|useReducer/);

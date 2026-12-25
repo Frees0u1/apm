@@ -4,12 +4,17 @@ import { tabTimings } from "./tab-timings.ts";
 
 // Runs a read of the board and records its round trip on the tab open that is running. A read that starts after the open drew
 // (a background poll) records nothing.
-export function timeRpc<T>(contract: { name: string }, run: () => Promise<T>): Promise<T> {
+export async function timeRpc<T>(contract: { name: string }, run: () => Promise<T>): Promise<T> {
   const handle = tabTimings.startRpc(contract.name);
-  return run().then(
-    (value) => { handle.end("ok"); return value; },
-    (error: unknown) => { handle.end("error"); throw error; },
-  );
+  try {
+    const value = await run();
+    handle.end("ok");
+    return value;
+  } catch (error) {
+    // A read that throws before it returns a promise ends the record too.
+    handle.end("error");
+    throw error;
+  }
 }
 
 // Marks the tab open ready when `ready` turns true, and drawn after the next paint (a frame, then a timer that runs after it).
