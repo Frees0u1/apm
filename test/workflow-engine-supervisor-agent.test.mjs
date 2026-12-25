@@ -744,7 +744,7 @@ for (const provider of ["claude", "agy"]) {
       assert.equal(unreadable.response?.behavior, "deny", command);
       assert.match(unreadable.response?.message, /^The engine cannot read this filing: /, command);
       assert.equal(unreadable.response?.selectedActionId, provider === "agy" ? "deny-once" : undefined, command);
-      assert.equal(unreadable.ev?.rule === "filing-unreadable" || unreadable.ev?.rule === "autopilot-shell-meta" || unreadable.ev?.decision === "deny", true, command);
+      assert.equal(unreadable.ev?.rule, "filing-unreadable", command);
     }
     assert.equal(readFilings(engine.state).length, before);
 
