@@ -11,7 +11,7 @@ import { writeRepoBase } from "../workflow/lib/config/repo-base.mjs";
 import { validateValue } from "../shared/config-schema.mjs";
 import { MANIFEST } from "../workflow/lib/manifest.mjs";
 import {
-  acquireSlot, activeTestsIn, commandArgv, CORES_PER_RUN, hasActiveTest, isAlive, recordChild, releaseSlot, runTest, SKIP_LINE, slotCount, waitReporter,
+  acquireSlot, activeTestsIn, commandArgv, CORES_PER_RUN, hasActiveTest, isAlive, MARKER_MAX_AGE_MS, recordChild, releaseSlot, runTest, SKIP_LINE, slotCount, waitReporter,
 } from "../workflow/lib/test-slot.mjs";
 import { useLocalProfile } from "./profile-helper.mjs";
 
@@ -477,13 +477,18 @@ test("active-test marker: a live run shows in activeTestsIn, a dead one is prune
   const cwd = tmp();
   const dir = path.join(cwd, ".apm", "test-runs");
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, `test-${process.pid}.json`), JSON.stringify({ pid: process.pid, child: null, at: 1 }));
-  fs.writeFileSync(path.join(dir, "test-999999.json"), JSON.stringify({ pid: 999999, child: null, at: 1 }));
+  fs.writeFileSync(path.join(dir, `test-${process.pid}.json`), JSON.stringify({ pid: process.pid, child: null, at: Date.now() }));
+  fs.writeFileSync(path.join(dir, "test-999999.json"), JSON.stringify({ pid: 999999, child: null, at: Date.now() }));
   fs.writeFileSync(path.join(dir, "test-888888.json"), "not json");
   const alive = (pid) => pid === process.pid;
   assert.deepEqual(activeTestsIn(cwd, { alive }).map((m) => m.pid), [process.pid]);
   assert.deepEqual(fs.readdirSync(dir), [`test-${process.pid}.json`], "the markers of dead runs are removed");
   assert.equal(hasActiveTest(path.join(cwd, "none")), false);
+  // A marker older than the cap is dead although its pid lives (a killed run leaves it, and the pid is reused).
+  const later = () => Date.now() + MARKER_MAX_AGE_MS + 1;
+  assert.deepEqual(activeTestsIn(cwd, { alive, now: later }), []);
+  assert.deepEqual(fs.readdirSync(dir), [], "the old marker is removed");
+  fs.writeFileSync(path.join(dir, `test-${process.pid}.json`), JSON.stringify({ pid: process.pid, child: null, at: Date.now() }));
   // A run with no slot (testSlots 0) still writes the marker while its command runs and removes it at the end.
   fs.rmSync(path.join(dir, `test-${process.pid}.json`));
   const seen = path.join(cwd, "seen.txt");

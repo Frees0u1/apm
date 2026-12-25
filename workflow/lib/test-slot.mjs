@@ -126,6 +126,8 @@ export function releaseSlot(dir, pid) {
 // test run. A marker whose wrapper and command are both gone is a leftover of a crash and is removed on read.
 const RUNS = path.join(".apm", "test-runs");
 const MARKER = /^test-(\d+)\.json$/;
+// The longest a full test run counts as active; a marker older than this is a leftover (a hung run ends the wait too).
+export const MARKER_MAX_AGE_MS = 3 * 60 * 60 * 1000;
 const markerPath = (cwd, pid) => path.join(cwd, RUNS, `test-${pid}.json`);
 
 // Writes the marker; a folder that cannot be written never blocks the tests. Returns whether it was written.
@@ -140,7 +142,7 @@ function writeMarker(cwd, data) {
 }
 
 // The live test runs of the checkout `cwd`: [{ pid, child, at }]. Removes the markers of dead runs.
-export function activeTestsIn(cwd, { alive = isAlive } = {}) {
+export function activeTestsIn(cwd, { alive = isAlive, now = Date.now } = {}) {
   if (!cwd) return [];
   const dir = path.join(cwd, RUNS);
   let names;
@@ -156,7 +158,8 @@ export function activeTestsIn(cwd, { alive = isAlive } = {}) {
     const file = path.join(dir, name);
     const data = readSlot(file);
     if (!data) continue;
-    if (alive(data.pid) || alive(data.child)) live.push(data);
+    // An old marker is dead even when its pid lives: a killed run leaves its marker, and the OS reuses the pid.
+    if (now() - data.at <= MARKER_MAX_AGE_MS && (alive(data.pid) || alive(data.child))) live.push(data);
     else fs.rmSync(file, { force: true });
   }
   return live;

@@ -354,7 +354,7 @@ export function requeueTurn(state, run, reason, now = Date.now(), { countRecover
 
 // A run that failed or gave no report while its worktree holds commits on no remote (`info` from worktreeLeftovers) gets
 // one automatic turn that names what it left, before a stall opens a card. Returns true when the turn is queued.
-// The budget is `counts.unpushedResumes` (1): it starts over when a turn settles without a failure or a stall lifts.
+// The budget is `counts.unpushedResumes` (1): it starts over when a turn settles without a failure or a maintainer lifts a stall (a lift that keeps the counts leaves it).
 export function autoResumeUnpushed(state, issue, run, info, now = Date.now()) {
   if (!info?.commits?.length) return false;
   const b = readBinding(state, issue);
