@@ -444,9 +444,9 @@ function fileOptions(words) {
 // The real path of the draft file a `request file` line names, inside `cwd` (the run's working directory) and no
 // larger than MAX_DRAFT_FILE. Throws with the reason. The engine does not run the shell, so a line with an expansion is
 // refused. `expansion` is the parse's answer (see expandsInWords): text in single quotes is not an expansion. Without it
-// (a line that did not parse) any `$` or backtick in a word counts.
+// (a line that did not parse) any `$`, backtick, `*`, `?` or `[` in a word counts, and so does a `~` that starts a word.
 function resolveDraftFile(opts, cwd, expansion, option = "--file") {
-  if (expansion ?? opts.some((w) => /[$`]/.test(w))) throw new Error("the command uses a shell expansion, so the draft is what the shell makes of it when the command runs");
+  if (expansion ?? opts.some((w) => /[$`*?[]|^~/.test(w))) throw new Error("the command uses a shell expansion, so the draft is what the shell makes of it when the command runs");
   const i = opts.indexOf(option);
   const file = i >= 0 && i + 1 < opts.length ? opts[i + 1] : undefined;
   if (file === undefined) return null;
