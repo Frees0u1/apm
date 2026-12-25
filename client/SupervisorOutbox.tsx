@@ -19,7 +19,7 @@ export function SupervisorOutbox({ repo }: { repo: string }) {
   const [open, setOpen] = useState(false);
   const messages = data?.panel?.outbox ?? [];
   const newest = messages[0];
-  const label = newest ? t("supervisor.outbox.summary", { count: messages.length, age: ago(newest.at, now) }) : t("supervisor.outbox.summaryEmpty");
+  const label = newest ? t("supervisor.outbox.summary", { count: messages.length, age: ago(newest.at, now, t) }) : t("supervisor.outbox.summaryEmpty");
   return (
     <>
       <Press accessibilityRole="button" accessibilityLabel={label} onPress={() => setOpen(true)} hitSlop={compact ? 2 : 6}
@@ -28,7 +28,7 @@ export function SupervisorOutbox({ repo }: { repo: string }) {
           <View style={{ height: 32, paddingHorizontal: space[3], borderRadius: radius.pill, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, flexDirection: "row", alignItems: "center", gap: space[1] + optical }}>
             <Icon name="MessageSquare" size={14} color={c.foregroundMuted} />
             <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foreground }}>{t("supervisor.outbox.title")}</Text>
-            {newest ? <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{ago(newest.at, now)}</Text> : null}
+            {newest ? <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{ago(newest.at, now, t)}</Text> : null}
             <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
           </View>
         )}
@@ -47,10 +47,10 @@ function Message({ m, now }: { m: Narrative; now: number }) {
   const t = useT();
   const parts: readonly [MessageKey, string][] = [["supervisor.outbox.now", m.now], ["supervisor.outbox.stuck", m.stuck], ["supervisor.outbox.needs", m.needs]];
   return (
-    <View accessible accessibilityLabel={t(m.by ? "supervisor.outbox.messageBy" : "supervisor.outbox.message", { age: ago(m.at, now), by: m.by ?? "", parts: parts.map(([k, v]) => `${t(k)}: ${v}`).join(". ") })}
+    <View accessible accessibilityLabel={t(m.by ? "supervisor.outbox.messageBy" : "supervisor.outbox.message", { age: ago(m.at, now, t), by: m.by ?? "", parts: parts.map(([k, v]) => `${t(k)}: ${v}`).join(". ") })}
       style={{ padding: space[3], gap: space[2], borderRadius: radius.card, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1 }}>
       <View style={{ flexDirection: "row", gap: space[2] }}>
-        <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foregroundMuted, fontVariant: TABULAR }}>{ago(m.at, now)}</Text>
+        <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foregroundMuted, fontVariant: TABULAR }}>{ago(m.at, now, t)}</Text>
         {m.by ? <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{m.by}</Text> : null}
       </View>
       {parts.map(([k, v]) => (

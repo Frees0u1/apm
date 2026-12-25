@@ -105,7 +105,7 @@ function SingleRun(p: Body) {
         <View style={{ gap: space[1] }}>
           {shown.data.events.filter((e) => e.kind !== "run.update").map((e, i) => (
             <View key={i} style={{ flexDirection: "row", gap: space[3] }}>
-              <Text style={{ width: TIME_W, fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{e.at ? clock(e.at, p.now) : ""}</Text>
+              <Text style={{ width: TIME_W, fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{e.at ? clock(e.at, p.now, t) : ""}</Text>
               <Text selectable style={{ flex: 1, fontSize: type.body.fontSize, color: e.to && FAILED_STATES.includes(e.to) ? c.statusDanger : c.foreground }}>{eventText(e)}</Text>
             </View>
           ))}
@@ -193,7 +193,7 @@ function Dashed({ text, label }: { text: string; label?: string }) {
 function RunHeadline({ r, me, now }: { r: RunRow; me: string | null; now: number }) {
   const t = useT();
   const { c } = useUi();
-  const h = headlineText(t, r, startedByText(r, me), runAge(r, now));
+  const h = headlineText(t, r, startedByText(r, me, t), runAge(r, now, t));
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
       <RunAvatar r={r} />
@@ -214,7 +214,7 @@ function UserWaitSuspendedCallout({ r, now }: { r: RunRow; now: number }) {
   const heading = pending ? t("brief.suspended.answered") : t("brief.suspended.title");
   const detail = pending
     ? t("brief.suspended.answeredDetail", { answer: pending.answer, role: r.role })
-    : t("brief.suspended.detail", { reason: uws.reason, wait: formatNonBlockingWait(uws.thresholdMinutes), since: ago(uws.since, now), role: r.role });
+    : t("brief.suspended.detail", { reason: uws.reason, wait: formatNonBlockingWait(uws.thresholdMinutes), since: ago(uws.since, now, t), role: r.role });
   return (
     <View style={{ backgroundColor: c.surface1, borderRadius: radius.control, borderWidth: 1, borderColor: pending ? c.border : c.statusWarning, padding: space[3], gap: space[1] }}>
       <Text style={{ fontSize: type.body.fontSize, fontWeight: "600", color: pending ? c.foreground : c.statusWarning }}>{heading}</Text>
@@ -248,7 +248,7 @@ function HandOff(p: Body & { r: RunRow }) {
   return (
     <View style={{ gap: space[2] }}>
       <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>
-        {handOffText(t, r.queueReason?.pool ?? r.provider ?? t("brief.handOff.itsProvider"), r.queueReason?.resetsAt ? clock(r.queueReason.resetsAt, p.now) : null)}
+        {handOffText(t, r.queueReason?.pool ?? r.provider ?? t("brief.handOff.itsProvider"), r.queueReason?.resetsAt ? clock(r.queueReason.resetsAt, p.now, t) : null)}
       </Text>
       {targets.length ? (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>

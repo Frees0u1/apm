@@ -2,6 +2,7 @@
 // value, the sticky save footer and its confirm dialog, and the override dialog. Writes go to a local profile or the runtime layer, never to a committed file.
 import { useRpc } from "@getpaseo/plugin/client";
 import { copyText, Icon, ScrollView, TextInput, useToast, type ToastApi } from "@getpaseo/plugin/client/ui";
+import { useT } from "./i18n";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createRequestGuard } from "./requestGuard";
@@ -350,6 +351,7 @@ function NewProfileBody({ from, view, toast, onClose, onDone }: NewProfileProps)
 
 function OverridesStrip({ repo, view, toast, onChanged }: { repo: string; view: ConfigView; toast: ToastApi; onChanged(): void }) {
   const { c } = useUi();
+  const t = useT();
   const release = useRpc(runtimeRelease);
   const now = useNow();
   const flight = useFlight();
@@ -363,7 +365,7 @@ function OverridesStrip({ repo, view, toast, onChanged }: { repo: string; view: 
         <SettingRow key={e.id} label={e.key ?? ""} mono wrapLabel
           trailing={<Btn kind="quiet" label="Remove" a11y={`Remove the override of ${e.key}`} state={flight.busy(`rm:${e.id}`) ? "busy" : undefined} disabled={flight.busy(`rm:${e.id}`)}
             onPress={() => void flight.run(`rm:${e.id}`, () => release({ repo, id: e.id })).then((ran) => { if (ran) { toast.show("Override removed", { variant: "success" }); onChanged(); } }, (err) => toast.error(msg(err)))} />}>
-          <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{[runtimeWhat(e), untilText(e.until, now), `by ${e.by}`, e.reason].filter(Boolean).join(" · ")}</Text>
+          <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{[runtimeWhat(e), untilText(e.until, now, t), `by ${e.by}`, e.reason].filter(Boolean).join(" · ")}</Text>
         </SettingRow>
       ))}
     </SettingGroup>
