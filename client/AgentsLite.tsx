@@ -21,6 +21,9 @@ import { useRunsPaging } from "./useRunsPaging";
 import { TAB } from "./tab-timings.ts";
 import { useTabFirstContent } from "./useTabTiming";
 
+// The views that wait for the engine status here (client/tab-timings.ts).
+const LITE_VIEW: readonly string[] = ["agents"];
+
 type Props = { repo: string; openAgent?: (agentId: string) => void; openRun?: { run: string; nonce: number } | null; onConsumeOpenRun?(): void; modeSwitch: ReactNode; onSettings?(): void };
 
 export function AgentsLite(p: Props) {
@@ -28,7 +31,7 @@ export function AgentsLite(p: Props) {
   const toast = useToast();
   const a = useAct(toast);
   const me = useMe();
-  const status = useEngineStatus(p.repo);
+  const status = useEngineStatus(p.repo, LITE_VIEW);
   const feed = useRunsFeed(p.repo);
   const runtime = useRuntimeFeed(p.repo);
   const [sheet, setSheet] = useState<RunRow | null>(null);

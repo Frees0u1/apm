@@ -21,7 +21,7 @@ import { EngineBanners } from "./EngineBanners";
 import { EnginePanel } from "./EnginePanel";
 import { useUi } from "./kit";
 import { refreshApm, useUserRefresh } from "./refresh";
-import { TAB } from "./tab-timings.ts";
+import { ALL_VIEWS, TAB } from "./tab-timings.ts";
 import { timeRpc, useTabFirstContent } from "./useTabTiming";
 import { contentWidth, space } from "./tokens";
 
@@ -29,26 +29,30 @@ import { contentWidth, space } from "./tokens";
 
 // The latest event of a subscription, with its connection state and its loading gate (client/feed-gate.ts). A new
 // repository starts empty. The gate is memoized on its state and error, so a memo that lists it reruns only on a change.
-function useFeed<T>(sub: Parameters<typeof useBoardSubscription>[0], repo: string) {
+// `views` names the views that wait for the feed: its first push is recorded on a tab open of those views (client/tab-timings.ts).
+// A feed that the shell keeps for every view names none, or only the view that waits for it.
+const NO_VIEWS: readonly string[] = [];
+const AGENTS_VIEW: readonly string[] = ["agents"];
+const APM_VIEW: readonly string[] = ["apm"];
+function useFeed<T>(sub: Parameters<typeof useBoardSubscription>[0], repo: string, views: readonly string[] = NO_VIEWS) {
   const [data, setData] = useState<{ repo: string; value: T } | null>(null);
-  // The engine feeds are what a tab waits for: each one's first push is recorded on the tab open (client/tab-timings.ts).
-  const state = useBoardSubscription(sub, { repo }, (e) => setData({ repo, value: e as T }), { trackTiming: true });
+  const state = useBoardSubscription(sub, { repo }, (e) => setData({ repo, value: e as T }), { trackTiming: views });
   const value = data?.repo === repo ? data.value : null;
   const g = feedGate(state, value !== null);
   const gate = useMemo<FeedGateState>(() => ({ state: g.state, error: g.error, retry: state.retry }), [g.state, g.error, state.retry]);
   return { data: value, state, gate };
 }
 // Agents › Lite reads the same two feeds as the Engine panel: the live runs (with the rows' paging fields) and the runtime holds.
-export const useRunsFeed = (repo: string) => useFeed<{ runs: RunRow[]; runsMore: number; runsCursor: string | null; error: string | null }>(runsFeed as never, repo);
-export const useRuntimeFeed = (repo: string) => useFeed<{ entries: RuntimeEntry[]; error: string | null }>(runtimeFeed as never, repo);
-export const useEngineStatus = (repo: string) => useFeed<EngineStatus>(engineStatus as never, repo);
+export const useRunsFeed = (repo: string) => useFeed<{ runs: RunRow[]; runsMore: number; runsCursor: string | null; error: string | null }>(runsFeed as never, repo, ALL_VIEWS);
+export const useRuntimeFeed = (repo: string) => useFeed<{ entries: RuntimeEntry[]; error: string | null }>(runtimeFeed as never, repo, ALL_VIEWS);
+export const useEngineStatus = (repo: string, views?: readonly string[]) => useFeed<EngineStatus>(engineStatus as never, repo, views);
 // The For you model of the repository (`apm.for-you`, server/for-you.ts): Needs you and the For you badge read it.
-export const useForYouFeed = (repo: string) => useFeed<ForYouFeed>(forYouFeed as never, repo);
+export const useForYouFeed = (repo: string, views?: readonly string[]) => useFeed<ForYouFeed>(forYouFeed as never, repo, views);
 // The shell's part: the status (Supervisor outbox) and the inbox (the engine chip, the Tasks cards, the answered cards).
 type ShellEngine =Pick<RepoEngineSnapshot, "status" | "inbox" | "inboxError"> & { gates: { status: FeedGateState; inbox: FeedGateState } };
-export function useShellEngine(repo: string): ShellEngine {
-  const status = useEngineStatus(repo);
-  const box = useFeed<Inbox>(inbox as never, repo);
+export function useShellEngine(repo: string, views?: readonly string[]): ShellEngine {
+  const status = useEngineStatus(repo, views);
+  const box = useFeed<Inbox>(inbox as never, repo, views);
   return {
     status: status.data,
     inbox: box.data,
@@ -60,8 +64,8 @@ export function useShellEngine(repo: string): ShellEngine {
 // The part that For you, Tasks and Agents open: the live runs, the queued jobs and the runtime holds.
 type TabEngine =Pick<RepoEngineSnapshot, "runs" | "queued" | "runtime" | "runtimeError"> & { gates: { runs: FeedGateState; runtime: FeedGateState } };
 export function useTabEngine(repo: string): TabEngine {
-  const runs = useFeed<{ runs: RunRow[]; queued?: QueuedJob[]; error: string | null }>(runsFeed as never, repo);
-  const runtime = useFeed<{ entries: RuntimeEntry[]; error: string | null }>(runtimeFeed as never, repo);
+  const runs = useFeed<{ runs: RunRow[]; queued?: QueuedJob[]; error: string | null }>(runsFeed as never, repo, ALL_VIEWS);
+  const runtime = useFeed<{ entries: RuntimeEntry[]; error: string | null }>(runtimeFeed as never, repo, ALL_VIEWS);
   return {
     runs: runs.data?.runs ?? null, queued: runs.data?.queued ?? null,
     runtime: runtime.data?.entries ?? null,
@@ -70,7 +74,7 @@ export function useTabEngine(repo: string): TabEngine {
   };
 }
 export function useRepoEngineSnapshot(repo: string): RepoEngineSnapshot {
-  const { gates: shellGates, ...shell } = useShellEngine(repo);
+  const { gates: shellGates, ...shell } = useShellEngine(repo, AGENTS_VIEW);
   const { gates: tabGates, ...tab } = useTabEngine(repo);
   return { ...shell, ...tab, feeds: { ...shellGates, ...tabGates } };
 }
@@ -81,7 +85,7 @@ export function useMe(): string | null {
   const [me, setMe] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    timeRpc(whoami, () => fetch({})).then((r) => live && setMe(r.user)).catch((e) => ignore("the signed-in name is only a label; the view works without it", e));
+    timeRpc(whoami, () => fetch({}), AGENTS_VIEW).then((r) => live && setMe(r.user)).catch((e) => ignore("the signed-in name is only a label; the view works without it", e));
     return () => { live = false; };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps -- run once on mount; the rpc function is new every render
   return me;
@@ -104,7 +108,7 @@ export function ApmView(p: { repo: string; onSettings(repo: string): void; openA
 function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: string) => void; onSettings(): void }) {
   const { c, compact } = useUi();
   const qc = useQueryClient();
-  const status = useEngineStatus(p.repo);
+  const status = useEngineStatus(p.repo, APM_VIEW);
   const feed = useRunsFeed(p.repo);
   const runtime = useRuntimeFeed(p.repo);
   useTabFirstContent(status.data !== null || status.gate.state === "failed", { label: TAB.apm });

@@ -8,6 +8,11 @@ import { laneIssues, type LaneIssue } from "./agents-line";
 import { timeRpc } from "./useTabTiming";
 import { LIST_GC_MS, LIST_STALE_MS, LIVE_REFRESH_MS, REFRESH_MS } from "./refresh";
 
+// The views that wait for each read (client/tab-timings.ts): the PR list is For you's, the issue list Tasks' and the Agents lanes'.
+const FOR_YOU_VIEW: readonly string[] = ["reviews"];
+const TASKS_VIEW: readonly string[] = ["tasks"];
+const ISSUE_VIEWS: readonly string[] = ["tasks", "agents"];
+
 export const LiveContext = createContext(false);
 const useRefreshMs = () => (useContext(LiveContext) ? LIVE_REFRESH_MS : REFRESH_MS);
 
@@ -24,7 +29,7 @@ function useIssues() {
   const fresh = useRef(false);
   const q = useQuery({
     queryKey: ["apm", "issues", repo],
-    queryFn: () => { const f = fresh.current; fresh.current = false; return timeRpc(boardIssues, () => list(f ? { fresh: true, repo } : { repo })); },
+    queryFn: () => { const f = fresh.current; fresh.current = false; return timeRpc(boardIssues, () => list(f ? { fresh: true, repo } : { repo }), ISSUE_VIEWS); },
     refetchInterval: ms, staleTime: LIST_STALE_MS, gcTime: LIST_GC_MS, select,
   });
   const qc = useQueryClient();
@@ -43,7 +48,7 @@ function useIssues() {
 export function useLaneIssues(repo: string): Map<number, LaneIssue> | undefined {
   const list = useRpc(boardIssues);
   const ms = useRefreshMs();
-  const q = useQuery({ queryKey: ["apm", "issues", repo], queryFn: () => timeRpc(boardIssues, () => list({ repo })), refetchInterval: ms, staleTime: LIST_STALE_MS, gcTime: LIST_GC_MS, enabled: !!repo });
+  const q = useQuery({ queryKey: ["apm", "issues", repo], queryFn: () => timeRpc(boardIssues, () => list({ repo }), ISSUE_VIEWS), refetchInterval: ms, staleTime: LIST_STALE_MS, gcTime: LIST_GC_MS, enabled: !!repo });
   return useMemo(() => (q.data ? laneIssues(q.data.issues) : undefined), [q.data]);
 }
 
@@ -51,7 +56,7 @@ export function useLaneIssues(repo: string): Map<number, LaneIssue> | undefined 
 // answer for another repository lands in its own entry.
 function useIssuePreview(repo: string) {
   const read = useRpc(boardIssuePreview);
-  return useQuery({ queryKey: ["apm", "issues-preview", repo], queryFn: () => timeRpc(boardIssuePreview, () => read({ repo })), enabled: !!repo, staleTime: LIST_STALE_MS, gcTime: LIST_GC_MS });
+  return useQuery({ queryKey: ["apm", "issues-preview", repo], queryFn: () => timeRpc(boardIssuePreview, () => read({ repo }), TASKS_VIEW), enabled: !!repo, staleTime: LIST_STALE_MS, gcTime: LIST_GC_MS });
 }
 // ApmScreen sits outside LiveContext, so it passes the interval (the same one useIssues reads from the context).
 export function usePrs(enabled: boolean, ms: number, repo: string) {
@@ -63,7 +68,7 @@ export function usePrs(enabled: boolean, ms: number, repo: string) {
   const select = useCallback((d: PrList) => applied.overlayPrs(d), [version]); // eslint-disable-line react-hooks/exhaustive-deps -- re-selects when a record is added or dropped
   const q = useQuery({
     queryKey: ["apm", "prs", repo],
-    queryFn: () => { const f = fresh.current; fresh.current = false; return timeRpc(boardPrs, () => list(f ? { fresh: true, repo } : { repo })); },
+    queryFn: () => { const f = fresh.current; fresh.current = false; return timeRpc(boardPrs, () => list(f ? { fresh: true, repo } : { repo }), FOR_YOU_VIEW); },
     refetchInterval: ms, staleTime: LIST_STALE_MS, gcTime: LIST_GC_MS, enabled, select,
   });
   const qc = useQueryClient();
@@ -109,7 +114,7 @@ export function useTasksSource() {
 // answer for another repository lands in its own entry.
 export function usePrPreview(repo: string) {
   const read = useRpc(boardPrPreview);
-  return useQuery({ queryKey: ["apm", "prs-preview", repo], queryFn: () => timeRpc(boardPrPreview, () => read({ repo })), enabled: !!repo, staleTime: LIST_STALE_MS, gcTime: LIST_GC_MS });
+  return useQuery({ queryKey: ["apm", "prs-preview", repo], queryFn: () => timeRpc(boardPrPreview, () => read({ repo }), FOR_YOU_VIEW), enabled: !!repo, staleTime: LIST_STALE_MS, gcTime: LIST_GC_MS });
 }
 
 // The issue a New request just filed: its card is outlined for 2 s (docs/design.md 6.4 step 7).

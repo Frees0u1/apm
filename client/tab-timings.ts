@@ -11,6 +11,8 @@ export const TAB = {
   reviews: "For you", agents: "Agents", tasks: "Tasks", stats: "Stats", docs: "Docs", apm: "APM",
   full: "Agents · Full flow", lite: "Agents · Lite",
 } as const;
+// Every view of the board, for a read or a feed that only a tab body starts (the runs feed, say).
+export const ALL_VIEWS = ["reviews", "agents", "tasks", "stats", "docs", "apm"] as const;
 // A bound for an open that never draws (an error state keeps polling): further reads are not recorded.
 const MAX_PARTS = 40;
 
@@ -18,7 +20,7 @@ type PartStatus = "ok" | "error" | "stalled" | "cached" | "pending";
 type PartKind = "rpc" | "sub";
 
 type Part = { kind: PartKind; name: string; startedAt: number; endedAt: number | null; status: PartStatus };
-type Open = { id: number; tab: string; repo: string; openedAt: number; readyAt: number | null; drawnAt: number | null; parts: Part[] };
+type Open = { id: number; tab: string; repo: string; view: string; openedAt: number; readyAt: number | null; drawnAt: number | null; parts: Part[] };
 
 type PartView = { name: string; ms: number | null; status: PartStatus };
 export type TabOpenRecord = {
@@ -51,8 +53,8 @@ export function createTabTimings(deps: { now(): number } = { now: () => performa
   const touch = () => { version++; };
   const emit = () => { touch(); for (const l of [...listeners]) l(); };
 
-  const begin = (tab: string, repo: string): number => {
-    const open: Open = { id: nextId++, tab, repo, openedAt: deps.now(), readyAt: null, drawnAt: null, parts: [] };
+  const begin = (tab: string, repo: string, view = ""): number => {
+    const open: Open = { id: nextId++, tab, repo, view, openedAt: deps.now(), readyAt: null, drawnAt: null, parts: [] };
     opens.push(open);
     if (opens.length > MAX_TAB_OPENS) opens.shift();
     current = open;
@@ -60,9 +62,11 @@ export function createTabTimings(deps: { now(): number } = { now: () => performa
     return open.id;
   };
 
-  const startPart = (kind: PartKind, name: string): PartHandle => {
+  // `views` names the views that wait for the read or the push. A read that another view starts, or that the shell starts for
+  // every view (a poll of the PR list while Docs is open), is not part of this open.
+  const startPart = (kind: PartKind, name: string, views: readonly string[]): PartHandle => {
     const open = current;
-    if (!open || open.drawnAt !== null) return NO_HANDLE;
+    if (!open || open.drawnAt !== null || !views.includes(open.view)) return NO_HANDLE;
     // A subscription starts once for an open (a remount or a repeated effect finds its part).
     let part = kind === "sub" ? open.parts.find((p) => p.kind === "sub" && p.name === name && p.status === "pending") : undefined;
     if (!part) {
@@ -104,18 +108,24 @@ export function createTabTimings(deps: { now(): number } = { now: () => performa
   return {
     // A tab open starts. `key` names the view and repository: the same key again (a re-render) starts nothing, null is a page
     // that is not a tab (Settings), where nothing is recorded.
-    ensure(key: string | null, tab = "", repo = ""): void {
+    ensure(key: string | null, tab = "", repo = "", view = ""): void {
       if (key === lastKey) return;
       lastKey = key;
       if (key === null) { current = null; touch(); return; }
-      begin(tab, repo);
+      begin(tab, repo, view);
+    },
+    // The board screen went away (or shows no tab): the next entry to the same view and repository is a new open.
+    reset(): void {
+      lastKey = null;
+      current = null;
+      touch();
     },
     // An open inside a view (Agents switches between Full flow and Lite).
     begin,
     currentId: (): number | null => current?.id ?? null,
-    startRpc: (name: string): PartHandle => startPart("rpc", name),
-    startSub: (name: string): PartHandle => startPart("sub", name),
-    // A subscription that already holds data when the tab opens (a shell feed): recorded as cached, when the open has no part of it.
+    startRpc: (name: string, views: readonly string[]): PartHandle => startPart("rpc", name, views),
+    startSub: (name: string, views: readonly string[]): PartHandle => startPart("sub", name, views),
+    // A subscription that held data when the open began (a shell feed): recorded as cached, when the open has no part of it.
     markCached(id: number, name: string): void {
       const open = current;
       if (!open || open.id !== id || open.drawnAt !== null) return;

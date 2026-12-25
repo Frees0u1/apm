@@ -52,6 +52,9 @@ const WINDOW_OPTIONS: { value: StatsWindow; label: string }[] = [
 
 /* ---------- The Stats view ---------- */
 
+// The views that wait for these reads (client/tab-timings.ts).
+const STATS_VIEW: readonly string[] = ["stats"];
+
 // The repository comes from the Board title (docs/design.md 2.1): this view has no picker of its own.
 export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: StatsWindow): void }) {
   const { c, compact } = useUi();
@@ -63,7 +66,7 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
   const q = useQuery({
     queryKey: [...STATS_KEY, repo, p.window],
     // The view shows no issue rows, so it asks for none and the server reads no issue titles.
-    queryFn: () => timeRpc(agentStats, () => fetch({ repo, window: p.window, issues: { offset: 0, limit: 0 }, refresh: forceNext || undefined })),
+    queryFn: () => timeRpc(agentStats, () => fetch({ repo, window: p.window, issues: { offset: 0, limit: 0 }, refresh: forceNext || undefined }), STATS_VIEW),
     staleTime: STATS_STALE_MS,
     // The server answered with its last saved read while it reads fresh figures: ask again, silently, until they arrive.
     refetchInterval: (query) => (query.state.data?.status === "ok" && query.state.data.stale ? STALE_POLL_MS : false),
@@ -413,7 +416,7 @@ function CheckoutRow({ repo, editing, onEditing }: { repo: string; editing: bool
   const store = useSettings(apmSettings);
   const fetch = useRpc(statsCheckouts);
   const check = useRpc(checkCheckouts);
-  const q = useQuery({ queryKey: CHECKOUTS_KEY, queryFn: () => timeRpc(statsCheckouts, () => fetch({})) });
+  const q = useQuery({ queryKey: CHECKOUTS_KEY, queryFn: () => timeRpc(statsCheckouts, () => fetch({}), STATS_VIEW) });
   const found = q.data?.checkouts.find((x) => x.repo === repo);
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);

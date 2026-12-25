@@ -11,6 +11,7 @@ import { InlineError, msg, open, Press, Sheet, Skeleton, TABULAR, useUi } from "
 import { radius, space, type } from "./tokens";
 import { timeRpc } from "./useTabTiming";
 
+const FOR_YOU_VIEW: readonly string[] = ["reviews"];
 export const SUPERVISOR_DAY_KEY = ["apm", "supervisor-day"] as const;
 const REFRESH_MS = 60_000;
 
@@ -70,7 +71,7 @@ export function SupervisorDay({ repo }: { repo: string }) {
   const q = useQuery({
     queryKey: [...SUPERVISOR_DAY_KEY, repo],
     queryFn: async () => {
-      const r = await timeRpc(supervisorSummary, () => read({ repo, refresh: forceNext || undefined }));
+      const r = await timeRpc(supervisorSummary, () => read({ repo, refresh: forceNext || undefined }), FOR_YOU_VIEW);
       // A failed summary is an error with its message, so Retry reads again.
       if (r.status === "error") throw new Error(r.message);
       return r;

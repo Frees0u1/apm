@@ -68,7 +68,7 @@ export function useBoardSubscription<InputSchema extends ZodType, EventSchema ex
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const unmountedRef = useRef(false);
   // The tab open's record of this subscription's first push, while it waits for one (options.trackTiming).
-  const trackTiming = Boolean(options?.trackTiming);
+  const trackTiming = options?.trackTiming?.join(",") ?? "";
   const firstPushRef = useRef<PartHandle | null>(null);
 
   const clearTimer = useCallback(() => {
@@ -126,7 +126,7 @@ export function useBoardSubscription<InputSchema extends ZodType, EventSchema ex
     const reset = initialFeedWatch(Date.now(), { notifyOnly: target.notifyOnly });
     stateRef.current = reset.state;
     applyTimer(reset.actions, dispatch);
-    firstPushRef.current = trackTiming ? tabTimings.startSub(target.contract.name) : null;
+    firstPushRef.current = trackTiming ? tabTimings.startSub(target.contract.name, trackTiming.split(",")) : null;
     return () => {
       clearTimer();
       firstPushRef.current = null;

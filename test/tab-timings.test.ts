@@ -6,10 +6,21 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { privateContent } from "../server/github-privacy.mjs";
-import { createTabTimings, formatTabTimingsText, MAX_TAB_OPENS } from "../client/tab-timings.ts";
+import { ALL_VIEWS, createTabTimings, formatTabTimingsText, MAX_TAB_OPENS } from "../client/tab-timings.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const src = (file: string) => fs.readFileSync(path.join(root, file), "utf8");
+
+// The store with the view taken from the key ("tasks|a/b" is a Tasks open), and reads that every view waits for unless a test names the views.
+function make(deps: { now(): number }) {
+  const tt = createTabTimings(deps);
+  return {
+    ...tt,
+    ensure: (key: string | null, tab?: string, repo?: string) => tt.ensure(key, tab, repo, key?.split("|")[0] ?? ""),
+    startRpc: (name: string, views: readonly string[] = ALL_VIEWS) => tt.startRpc(name, views),
+    startSub: (name: string, views: readonly string[] = ALL_VIEWS) => tt.startSub(name, views),
+  };
+}
 
 function clock() {
   let t = 1000;
@@ -18,7 +29,7 @@ function clock() {
 
 test("one open divides into the RPC round trip, the first push and the render time", () => {
   const k = clock();
-  const tt = createTabTimings(k);
+  const tt = make(k);
   tt.ensure("tasks|a/b", "Tasks", "a/b");
   const rpc = tt.startRpc("apm.issues");
   const sub = tt.startSub("apm.runs");
@@ -37,7 +48,7 @@ test("one open divides into the RPC round trip, the first push and the render ti
 });
 
 test("the same key again starts no open; a page that is not a tab records nothing; coming back starts one", () => {
-  const tt = createTabTimings(clock());
+  const tt = make(clock());
   tt.ensure("docs|a/b", "Docs", "a/b");
   tt.ensure("docs|a/b", "Docs", "a/b");
   assert.equal(tt.snapshot().length, 1);
@@ -50,7 +61,7 @@ test("the same key again starts no open; a page that is not a tab records nothin
 
 test("an open with all data cached has no data time: the render time is the total", () => {
   const k = clock();
-  const tt = createTabTimings(k);
+  const tt = make(k);
   tt.ensure("reviews|a/b", "For you", "a/b");
   const id = tt.currentId()!;
   k.at(1010);
@@ -66,7 +77,7 @@ test("an open with all data cached has no data time: the render time is the tota
 });
 
 test("a feed already recorded in the open is not marked cached again", () => {
-  const tt = createTabTimings(clock());
+  const tt = make(clock());
   tt.ensure("reviews|a/b", "For you", "a/b");
   tt.startSub("apm.for-you");
   tt.markCached(tt.currentId()!, "apm.for-you");
@@ -75,7 +86,7 @@ test("a feed already recorded in the open is not marked cached again", () => {
 });
 
 test("a repeated start of a subscription finds its part; two reads of one name are two parts", () => {
-  const tt = createTabTimings(clock());
+  const tt = make(clock());
   tt.ensure("apm|a/b", "APM", "a/b");
   tt.startSub("apm.engine.status");
   tt.startSub("apm.engine.status");
@@ -87,7 +98,7 @@ test("a repeated start of a subscription finds its part; two reads of one name a
 });
 
 test("an open that never draws is incomplete, and its unfinished reads are pending", () => {
-  const tt = createTabTimings(clock());
+  const tt = make(clock());
   tt.ensure("stats|a/b", "Stats", "a/b");
   tt.startRpc("apm.stats");
   const [r] = tt.snapshot();
@@ -98,7 +109,7 @@ test("an open that never draws is incomplete, and its unfinished reads are pendi
 
 test("an error and a stall end a part with that word", () => {
   const k = clock();
-  const tt = createTabTimings(k);
+  const tt = make(k);
   tt.ensure("apm|a/b", "APM", "a/b");
   const a = tt.startRpc("apm.a");
   const b = tt.startSub("apm.b");
@@ -112,7 +123,7 @@ test("an error and a stall end a part with that word", () => {
 });
 
 test("a read that starts after the content drew is not recorded: a background poll", () => {
-  const tt = createTabTimings(clock());
+  const tt = make(clock());
   tt.ensure("tasks|a/b", "Tasks", "a/b");
   const id = tt.currentId()!;
   tt.markDrawn(id);
@@ -124,7 +135,7 @@ test("a read that starts after the content drew is not recorded: a background po
 
 test("a read that settles late belongs to the open that started it, not to a newer one", () => {
   const k = clock();
-  const tt = createTabTimings(k);
+  const tt = make(k);
   tt.ensure("tasks|a/b", "Tasks", "a/b");
   const late = tt.startRpc("apm.issues");
   tt.ensure("docs|a/b", "Docs", "a/b");
@@ -137,7 +148,7 @@ test("a read that settles late belongs to the open that started it, not to a new
 
 test("data that comes after the content was ready does not move the last data time", () => {
   const k = clock();
-  const tt = createTabTimings(k);
+  const tt = make(k);
   tt.ensure("tasks|a/b", "Tasks", "a/b");
   const first = tt.startRpc("apm.issues");
   const second = tt.startRpc("apm.issues.preview");
@@ -156,7 +167,7 @@ test("data that comes after the content was ready does not move the last data ti
 });
 
 test("the last opens are kept, newest first, up to the ring size", () => {
-  const tt = createTabTimings(clock());
+  const tt = make(clock());
   for (let i = 0; i < MAX_TAB_OPENS + 5; i++) tt.ensure(`k${i}`, `Tab ${i}`, "a/b");
   const list = tt.snapshot();
   assert.equal(list.length, MAX_TAB_OPENS);
@@ -166,7 +177,7 @@ test("the last opens are kept, newest first, up to the ring size", () => {
 });
 
 test("the snapshot is the same array until something changes, and a listener hears an ended read", () => {
-  const tt = createTabTimings(clock());
+  const tt = make(clock());
   let heard = 0;
   const off = tt.subscribe(() => { heard++; });
   tt.ensure("tasks|a/b", "Tasks", "a/b");
@@ -184,7 +195,7 @@ test("the snapshot is the same array until something changes, and a listener hea
 
 test("the diagnostics text holds the allowlisted fields only and passes the privacy check", () => {
   const k = clock();
-  const tt = createTabTimings(k);
+  const tt = make(k);
   tt.ensure("reviews|acme/widgets", "For you", "acme/widgets");
   const h = tt.startRpc("apm.prs");
   k.at(1200);
@@ -210,17 +221,54 @@ test("each tab marks its first content, the screen starts the opens, and the eng
     ["client/Apm.tsx", /useTabFirstContent\(status\.data !== null/],
   ];
   for (const [file, re] of marks) assert.match(src(file), re, file);
-  assert.match(src("client/Apm.tsx"), /\{ trackTiming: true \}/);
+  assert.match(src("client/Apm.tsx"), /\{ trackTiming: views \}/);
   assert.match(src("client/AgentsTab.tsx"), /tabTimings\.begin\(/);
   assert.match(src("client/board-subscription.ts"), /tabTimings\.startSub\(/);
+});
+
+test("coming back to the same tab after the board screen went away is a new open (reset)", () => {
+  const tt = make(clock());
+  tt.ensure("docs|a/b", "Docs", "a/b");
+  tt.markDrawn(tt.currentId()!);
+  tt.reset();
+  assert.equal(tt.currentId(), null);
+  tt.ensure("docs|a/b", "Docs", "a/b");
+  const list = tt.snapshot();
+  assert.equal(list.length, 2);
+  assert.equal(list[0].totalMs, null, "the new open waits for its own first content");
+  assert.notEqual(tt.currentId(), list[1].id);
+});
+
+test("a read or a push that another view waits for, or that no view waits for, is not part of the open", () => {
+  const tt = createTabTimings(clock());
+  tt.ensure("docs|a/b", "Docs", "a/b", "docs");
+  tt.startRpc("apm.prs", ["reviews"]).end();
+  tt.startRpc("apm.webhook", []).end();
+  tt.startSub("apm.for-you", ["reviews"]).end();
+  tt.startRpc("apm.docs.list", ["docs"]).end();
+  const [r] = tt.snapshot();
+  assert.deepEqual(r.rpcs.map((p) => p.name), ["apm.docs.list"]);
+  assert.deepEqual(r.subs, []);
+});
+
+test("the shell polls name their view or none, and For you marks the feed cached only when it held data at the open", () => {
+  for (const file of ["client/board-context.ts", "client/useWebhookStatus.ts", "client/SupervisorDay.tsx", "client/useRunsPaging.ts", "client/Stats.tsx", "client/Docs.tsx", "client/AgentsTab.tsx"]) {
+    const lines = src(file).split("\n").filter((l) => l.includes("timeRpc(") && !l.startsWith("import"));
+    assert.ok(lines.length > 0, file);
+    for (const l of lines) assert.match(l, /VIEWS?\)/, `${file}: every timeRpc names its views: ${l.trim()}`);
+  }
+  assert.match(src("client/RepoEngines.tsx"), /useForYouFeed\(repo, FOR_YOU_VIEW\)/);
+  assert.match(src("client/ReviewBoard.tsx"), /fedAtOpen \? "apm\.for-you" : undefined/);
+  assert.match(src("client/Screen.tsx"), /tabTimings\.reset\(\)/);
+  assert.match(src("client/Screen.tsx"), /if \(!boardShown\) tabTimings\.ensure\(null\)/);
 });
 
 test("timeRpc records the round trip of a read on the running open, and the word error for a read that throws", async () => {
   const { timeRpc } = await import("../client/useTabTiming.ts");
   const { tabTimings } = await import("../client/tab-timings.ts");
-  tabTimings.ensure("tasks|x/y", "Tasks", "x/y");
-  assert.equal(await timeRpc({ name: "apm.ok" }, async () => 7), 7);
-  await assert.rejects(timeRpc({ name: "apm.bad" }, () => { throw new Error("boom"); }), /boom/);
+  tabTimings.ensure("tasks|x/y", "Tasks", "x/y", "tasks");
+  assert.equal(await timeRpc({ name: "apm.ok" }, async () => 7, ["tasks"]), 7);
+  await assert.rejects(timeRpc({ name: "apm.bad" }, () => { throw new Error("boom"); }, ["tasks"]), /boom/);
   const [r] = tabTimings.snapshot();
   assert.deepEqual(r.rpcs.map((p) => [p.name, p.status]), [["apm.ok", "ok"], ["apm.bad", "error"]]);
 });

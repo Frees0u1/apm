@@ -2,10 +2,11 @@
 import { useEffect } from "react";
 import { tabTimings } from "./tab-timings.ts";
 
-// Runs a read of the board and records its round trip on the tab open that is running. A read that starts after the open drew
-// (a background poll) records nothing.
-export async function timeRpc<T>(contract: { name: string }, run: () => Promise<T>): Promise<T> {
-  const handle = tabTimings.startRpc(contract.name);
+// Runs a read of the board and records its round trip on the tab open that is running, when the open is one of `views`, the views
+// that wait for this read. A read that starts after the open drew (a background poll), or that the shell starts for every view,
+// records nothing.
+export async function timeRpc<T>(contract: { name: string }, run: () => Promise<T>, views: readonly string[]): Promise<T> {
+  const handle = tabTimings.startRpc(contract.name, views);
   try {
     const value = await run();
     handle.end("ok");

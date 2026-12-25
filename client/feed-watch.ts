@@ -11,8 +11,9 @@ export type SubscriptionStatus = "connecting" | "live" | "closed" | "error";
 
 export type FeedWatchOptions = {
   notifyOnly?: boolean;
-  // Record the time to the first push on the tab open that is running (client/tab-timings.ts). Only the feeds a tab waits for set it.
-  trackTiming?: boolean;
+  // Record the time to the first push on the tab open that is running, when it is one of these views (client/tab-timings.ts).
+  // Only the feeds a tab waits for set it.
+  trackTiming?: readonly string[];
 };
 
 export type FeedWatchState = {

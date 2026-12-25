@@ -13,6 +13,8 @@ import { contentWidth, radius, space, type } from "./tokens";
 import { TAB } from "./tab-timings.ts";
 import { timeRpc, useTabFirstContent } from "./useTabTiming";
 
+const DOCS_VIEW: readonly string[] = ["docs"];
+
 // The repository comes from the Board title (docs/design.md 2.1): this view has no picker of its own.
 // The open file lives in Screen, so a tab switch keeps it.
 export function DocsView({ repo, open, onOpen }: { repo: string; open: string | null; onOpen(path: string | null): void }) {
@@ -23,7 +25,7 @@ export function DocsView({ repo, open, onOpen }: { repo: string; open: string | 
   const listY = useRef(0);
   const restore = useRef(false);
   const listRef = useRef<NativeScrollView | null>(null);
-  const files = useQuery({ queryKey: [...DOCS_KEY, "list", repo], queryFn: () => timeRpc(docsList, () => list({ repo })) });
+  const files = useQuery({ queryKey: [...DOCS_KEY, "list", repo], queryFn: () => timeRpc(docsList, () => list({ repo }), DOCS_VIEW) });
   const data = files.data;
   useTabFirstContent(data !== undefined || !!files.error, { label: TAB.docs });
   const paths = data?.status === "ok" ? data.files : [];
@@ -34,7 +36,7 @@ export function DocsView({ repo, open, onOpen }: { repo: string; open: string | 
   // A file that is no longer tracked leaves the slot in Screen, so it does not open again when it returns to the list.
   const stale = docsStale(data?.status === "ok", paths, open);
   useEffect(() => { if (stale) onOpen(null); }, [stale, onOpen]);
-  const doc = useQuery({ queryKey: [...DOCS_KEY, "read", repo, current], queryFn: () => timeRpc(docsRead, () => read({ repo, path: current! })), enabled: current !== null });
+  const doc = useQuery({ queryKey: [...DOCS_KEY, "read", repo, current], queryFn: () => timeRpc(docsRead, () => read({ repo, path: current! }), DOCS_VIEW), enabled: current !== null });
 
   if (files.error && !data) return <Pad><Banner text={`Couldn't list the docs: ${msg(files.error)}`} onRetry={() => void files.refetch()} /></Pad>;
   if (!data) return <Pad><View aria-busy accessibilityLabel="Loading docs" style={{ gap: space[2] }}><Skeleton h={40} r={radius.panel} /><Skeleton h={40} r={radius.panel} /><Skeleton h={40} r={radius.panel} /></View></Pad>;

@@ -12,6 +12,9 @@ import { createRunsTracker, type SectionsSnap } from "./runsSections.ts";
 import { useLatest } from "./useLatest";
 import { timeRpc } from "./useTabTiming";
 
+// The Runs sections are Agents › Lite's (client/tab-timings.ts).
+const AGENTS_VIEW: readonly string[] = ["agents"];
+
 type Feed = { runs: RunRow[]; runsMore: number; runsCursor: string | null; error: string | null };
 
 // One section's rows for the view: `null` is a section never read for its key.
@@ -39,8 +42,8 @@ export function useRunsPaging(repo: string, feed: Feed | null, filter: RunFilter
   // The tracker starts the reads; the guards inside it drop late answers. It stays for the life of this hook.
   const [tracker] = useState(() => createRunsTracker(
     {
-      attentionPage: (r) => timeRpc(attentionPage, () => rpc.attentionCall({ repo: r })) as Promise<AttentionPage>,
-      runsPage: (r, before) => timeRpc(runsPage, () => (before === undefined ? rpc.page({ repo: r }) : rpc.page({ repo: r, before }))) as Promise<RunsPage>,
+      attentionPage: (r) => timeRpc(attentionPage, () => rpc.attentionCall({ repo: r }), AGENTS_VIEW) as Promise<AttentionPage>,
+      runsPage: (r, before) => timeRpc(runsPage, () => (before === undefined ? rpc.page({ repo: r }) : rpc.page({ repo: r, before })), AGENTS_VIEW) as Promise<RunsPage>,
       runRecord: (r, run) => rpc.get({ repo: r, run }).then((d) => (d as RunDetail).run),
     },
     setSnap,
