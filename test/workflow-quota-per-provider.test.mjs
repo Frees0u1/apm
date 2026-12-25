@@ -30,26 +30,33 @@ const pick = (s) => ({ startWorkPercent: s.startWorkPercent, weeklyAskPercent: s
 const NOW = Date.parse("2026-12-06T12:00:00Z");
 const usage = (provider, used) => ({ v: 1, at: new Date(NOW).toISOString(), providers: { [provider]: { status: "available", fetchedAt: new Date(NOW - 60_000).toISOString(), windows: [{ id: "five_hour", label: "5h", usedPct: used, resetsAt: "2026-12-06T15:00:00Z" }], error: null } } });
 
-test("admission and Backlog use the per-provider startWorkPercent; other providers keep the global one", () => {
-  const cfg = withQuota({ startWorkPercent: 80, providers: { claude: { startWorkPercent: 40 } } });
-  const status = usageProviderStatus(cfg, usage("claude", 50), NOW);
-  assert.equal(status("claude", { startWork: true }).available, false, "50% is over the provider's 40%");
-  assert.equal(status("claude").available, true, "running work keeps the pause limit");
-  const global = usageProviderStatus(withQuota({ startWorkPercent: 80 }), usage("claude", 50), NOW);
-  assert.equal(global("claude", { startWork: true }).available, true, "the global 80% admits 50%");
-  assert.equal(backlogBudget({ ...cfg, dispatch: { ...cfg.dispatch, backlog: { ...cfg.dispatch.backlog, enabled: true } } }, usage("claude", 50), NOW).ok, false);
-  assert.equal(backlogBudget({ ...cfg, quota: { ...cfg.quota, providers: {} }, dispatch: { ...cfg.dispatch, backlog: { ...cfg.dispatch.backlog, enabled: true } } }, usage("claude", 50), NOW).ok, true);
+// The readings use the values of the top3 profile for codex: startWorkPercent 75 and weeklyAskPercent 30. The global
+// keys are looser (start work 90, weekly ask 98), so only the per-provider value can refuse or open.
+test("admission and Backlog use the per-provider startWorkPercent, and lift by themselves when the reading drops", () => {
+  const cfg = withQuota({ startWorkPercent: 90, providers: { claude: { startWorkPercent: 75 } } });
+  const backlogOn = (c) => ({ ...c, dispatch: { ...c.dispatch, backlog: { ...c.dispatch.backlog, enabled: true, quotaPercent: 95 } } });
+  const high = usage("claude", 80);
+  const low = usage("claude", 60);
+  assert.equal(usageProviderStatus(cfg, high, NOW)("claude", { startWork: true }).available, false, "80% is over the provider's 75%");
+  assert.equal(usageProviderStatus(cfg, high, NOW)("claude").available, true, "running work keeps the pause limit");
+  assert.equal(backlogBudget(backlogOn(cfg), high, NOW).ok, false);
+  assert.equal(usageProviderStatus(cfg, low, NOW)("claude", { startWork: true }).available, true, "the same config admits again at 60%");
+  assert.equal(backlogBudget(backlogOn(cfg), low, NOW).ok, true);
+  const noOverride = { ...cfg, quota: { ...cfg.quota, providers: {} } };
+  assert.equal(usageProviderStatus(noOverride, high, NOW)("claude", { startWork: true }).available, true, "the global 90% admits 80%");
+  assert.equal(backlogBudget(backlogOn(noOverride), high, NOW).ok, true);
 });
 
 test("weeklyQuotaAsks opens the ask at the per-provider weeklyAskPercent", (t) => {
   const { engine } = setup(t, { issues: [issue(1, ["Ready"])] });
   const now = engine.now();
   const resetsAt = new Date(now + 3 * 24 * 3600_000).toISOString();
-  const weekly = { v: 1, at: new Date(now).toISOString(), providers: { claude: { status: "ok", fetchedAt: new Date(now).toISOString(), windows: [{ id: "7d", label: "Weekly", usedPct: 85, resetsAt }] } } };
+  const weekly = (used) => ({ v: 1, at: new Date(now).toISOString(), providers: { claude: { status: "ok", fetchedAt: new Date(now).toISOString(), windows: [{ id: "7d", label: "Weekly", usedPct: used, resetsAt }] } } });
   engine.config = { ...engine.config, quota: { enabled: true, pausePercent: 90, weeklyAskPercent: 98, providers: {} } };
-  assert.deepEqual(weeklyQuotaAsks(engine, weekly, now), [], "85% is under the global 98%");
-  engine.config = { ...engine.config, quota: { enabled: true, pausePercent: 90, weeklyAskPercent: 98, providers: { claude: { weeklyAskPercent: 80 } } } };
-  assert.equal(weeklyQuotaAsks(engine, weekly, now).length, 1, "85% is over the provider's 80%");
+  assert.deepEqual(weeklyQuotaAsks(engine, weekly(40), now), [], "40% is under the global 98%");
+  engine.config = { ...engine.config, quota: { enabled: true, pausePercent: 90, weeklyAskPercent: 98, providers: { claude: { weeklyAskPercent: 30 } } } };
+  assert.deepEqual(weeklyQuotaAsks(engine, weekly(20), now), [], "20% is under the provider's 30%: no ask");
+  assert.equal(weeklyQuotaAsks(engine, weekly(40), now).length, 1, "40% is over the provider's 30%");
 });
 
 test("the schema and the validator accept the per-provider keys and refuse out-of-range values by name", () => {
