@@ -34,9 +34,9 @@ function catalogProblems(catalog: { meta: { tag: string }; messages: object }, e
   const forms = (m: Message): Record<string, string> => (typeof m === "string" ? { other: m } : m);
   for (const key of Object.keys(have)) {
     if (!(key in source)) continue;
-    const english = forms(source[key]);
+    const sourceForms = forms(source[key]);
     for (const [form, text] of Object.entries(forms(have[key]))) {
-      for (const term of keptTermsIn(english[form] ?? english.other)) {
+      for (const term of keptTermsIn(sourceForms[form] ?? sourceForms.other)) {
         if (!keptTermsIn(text).includes(term)) problems.push(`${tag}: key ${key} lacks kept term ${term}`);
       }
     }
