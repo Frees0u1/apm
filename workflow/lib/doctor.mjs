@@ -35,12 +35,13 @@ import { confineStale, sharedFolders } from "./engine/confine.mjs";
 import { readSession } from "./supervisor-session.mjs";
 import { hotUpdateNote, preflight, providerCapabilitiesCheck } from "./preflight.mjs";
 import { ignore } from "../../shared/ignore.mjs";
+import { checkEntries } from "../../shared/config-schema.mjs";
 import { firstLine, shortSha } from "../../shared/helpers.mjs";
 import { labelNames } from "../../shared/queue-order.mjs";
 import { repoSlug, stateDir } from "./state.mjs";
-import { checksCheck, commandsTestCheck, listWorkflows } from "./doctor-commands.mjs";
+import { checksCheck, commandsTestCheck, listWorkflows, reviewPathsCheck, trackedFiles } from "./doctor-commands.mjs";
 
-export { checksCheck, commandsTestCheck };
+export { checksCheck, commandsTestCheck, reviewPathsCheck };
 
 const SETUP = "run the apm-setup skill";
 
@@ -610,6 +611,7 @@ function toolingChecks(config, p, { root, read, dir, now }) {
   add(commandsTestCheck(config));
   for (const r of checksCheck(config.checks, { root, which: p.which, exists: p.exists, workflows: (p.listWorkflows || listWorkflows)(root, read) })) add(r);
   for (const r of depsCheck(config, { root, exists: p.exists, mtime: p.mtime ?? (() => null) })) add(r);
+  add(reviewPathsCheck(config.review, (p.trackedFiles || trackedFiles)(root)));
   // The engine's preflight, run fresh and cached for the engine (preflight.mjs). Its identity line repeats the
   // identity checks above, so doctor leaves it out.
   const pre = preflight({ config, root, dir, probe: p, now, force: true });
@@ -742,7 +744,7 @@ export function rulesGapsCheck(config, { grants = [], cwd = config.root, state =
 // not applicable, else { stale, reason }.
 export function depsState(config, { root, exists, mtime }) {
   if (!exists(path.join(root, "package.json"))) return null;
-  const commands = [config?.commands?.test, config?.commands?.setup, ...Object.values(config?.checks && typeof config.checks === "object" && !Array.isArray(config.checks) ? config.checks : {})];
+  const commands = [config?.commands?.test, config?.commands?.setup, ...checkEntries(config?.checks).map((c) => c.command)];
   if (!commands.some((c) => typeof c === "string" && /\bnpm\b/.test(c))) return null;
   const nm = path.join(root, "node_modules");
   if (!exists(nm)) return { stale: true, reason: "node_modules is missing" };

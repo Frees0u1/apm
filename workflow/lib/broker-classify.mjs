@@ -6,6 +6,7 @@ import { awkRead as awkReadOf } from "./broker-awk.mjs";
 import { jqRead } from "./broker-jq.mjs";
 import { bareAssignment, followPlain, looseSafe, plainLine, unresolved, zshSuffix } from "./broker-vars.mjs";
 import { SPAWN_IN_CODE } from "./broker-local.mjs";
+import { checkEntries } from "../../shared/config-schema.mjs";
 import { npmRunScript } from "./broker-npm.mjs";
 import { READ_UNSAFE, SORT_WRITE, cdTarget, dataEnv, expands, findStarts, inScratch, inTree, pathWords, readTarget, readable, sedPrint } from "./broker-paths.mjs";
 import { lookup } from "./manifest.mjs";
@@ -496,7 +497,7 @@ function byProgram(words, literal, ctx) {
 // commands.test, commands.setup, every configured check (config `checks`) and every verification command: the command
 // itself or with arguments.
 function isConfiguredTest(cmd, ctx) {
-  const checks = ctx.checks && typeof ctx.checks === "object" && !Array.isArray(ctx.checks) ? Object.values(ctx.checks) : [];
+  const checks = checkEntries(ctx.checks).map((c) => c.command);
   const configured = [ctx.commands?.test, ctx.commands?.setup, ...checks];
   if (configured.some((c) => typeof c === "string" && c && (cmd === c || cmd.startsWith(`${c} `)))) return true;
   const verification = Array.isArray(ctx.verification) ? ctx.verification : [];

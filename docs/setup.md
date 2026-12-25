@@ -41,6 +41,7 @@ The global npm package is named `apm`. If you installed the older `paseo-apm` pa
    - Identity, Paseo version against the plugin requirement, hook command paths, and a fresh engine.
    - Role policies compiled against sample Paseo and local worktree paths; a deny rule covering either path fails the check ([permissions.md](../workflow/spec/permissions.md)).
    - Configured `checks` commands: warns when a program is missing locally (`checks.resolve`) or absent from `.github/workflows` `run:` steps (`checks.ci`).
+   - Review paths: warns when a `review.criticalPaths` glob, or a path glob of the repository's own `review.domains`, matches no tracked file (`review.paths`).
    - Agent CLIs: probes each CLI with its XDG data and cache directories pointed at a scratch folder so CLIs that write startup logs probe cleanly inside a sandboxed agent session. Missing or failing CLIs still fail.
 
 If setup needs manual action, it stops with `STOP` and prints the exact step. Complete that step and run `apm-flow setup` again; completed steps are preserved.
@@ -75,7 +76,7 @@ apm-flow skills install --provider claude   # also supports codebuddy, codex, ag
 apm-flow doctor
 ```
 
-**Proposing checks for your stack.** `apm-flow init --propose` inspects marker files for Go, Maven, Gradle, npm, Rust, and Python without running any toolchain. It prints proposed `checks`, a matching CI workflow, and recommended lint presets. Nothing is written until you choose:
+**Proposing checks for your stack.** `apm-flow init --propose` inspects marker files for Go, Maven, Gradle, npm, Rust, and Python without running any toolchain. It looks in the root and in folders one or two levels down, such as `demos/web/`. It prints proposed `checks`, a matching CI workflow, and recommended lint presets. A folder stack that the root does not have gets path-scoped checks (`{command, paths}`): the implementer runs them only when a change touches that folder. Nothing is written until you choose:
 
 - `apm-flow init --checks` adds checks to `.github/apm.example.yml` when it has none.
 - `apm-flow init --ci` writes `.github/workflows/apm-checks.yml` when it is missing (`--force` replaces it).

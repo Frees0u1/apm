@@ -101,8 +101,8 @@ export async function handbackCheck(engine, gh, { target, agent = null, noAgent 
   }
   if (pr) {
     try {
-      const { body, files, verification } = (readInputs ?? ((n) => readPrInputs({ root: config.root, gh, sub: String(n), usage: "pr number", withEntries: true })))(pr.number);
-      out.missing = missingArtifacts(verification, files, body);
+      const { body, files, verification, checks } = (readInputs ?? ((n) => readPrInputs({ root: config.root, gh, sub: String(n), usage: "pr number", withEntries: true })))(pr.number);
+      out.missing = missingArtifacts(verification, files, body, { checks });
     } catch (e) {
       out.refused.push(`could not read PR #${pr.number}'s body and files: ${firstLine(e)}`);
     }

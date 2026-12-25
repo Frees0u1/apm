@@ -1,7 +1,9 @@
 // The PR body's verification sections (workflow/spec/report.md, "PR body tables"): every `verification` entry of the
-// base config whose `paths` match a changed file needs a `Verification: <name>` section with content. Pure functions,
-// no I/O.
+// base config whose `paths` match a changed file needs a `Verification: <name>` section with content, and every
+// path-scoped check of the base config whose `paths` match a changed file needs its command in the body. Pure
+// functions, no I/O.
 import path from "node:path";
+import { checkEntries } from "../../shared/config-schema.mjs";
 
 const level = (line) => (line.match(/^(#{1,6})\s/) || [])[1]?.length ?? 0;
 const isBoldLine = (line) => /^\s*\*\*[^*]+\*\*\s*:?\s*$/.test(line);
@@ -49,11 +51,27 @@ export function captureProblems(body, { required = false } = {}) {
   return [];
 }
 
-// One line per problem: an unnamed entry that matches, or a matching entry whose section is missing or empty; with
-// `design` set, or whenever the body has a `Capture:` line, the `Capture:` line problems too.
-export function missingArtifacts(entries, changedFiles, body, { design = false } = {}) {
+const squash = (s) => String(s || "").replace(/\s+/g, " ");
+
+// The path-scoped checks (config `checks`, {command, paths}) whose paths match a changed file and whose command the
+// body does not name: one line each. A check without paths applies to every change and is not listed here.
+export function missingChecks(checks, changedFiles, body) {
+  const text = squash(body);
+  const problems = [];
+  for (const c of checkEntries(checks)) {
+    if (!c.paths) continue;
+    const hit = (changedFiles || []).find((f) => c.paths.some((g) => path.matchesGlob(f, g)));
+    if (hit && !text.includes(squash(c.command))) problems.push(`Check: ${c.name} is missing (the PR changes ${hit}, which matches ${c.paths.join(", ")}): run \`${c.command}\` and list it with its result and head`);
+  }
+  return problems;
+}
+
+// One line per problem: an unnamed entry that matches, or a matching entry whose section is missing or empty; a
+// matching path-scoped check that the body does not name; with `design` set, or whenever the body has a `Capture:`
+// line, the `Capture:` line problems too.
+export function missingArtifacts(entries, changedFiles, body, { design = false, checks = {} } = {}) {
   const sections = parseVerificationSections(body);
-  const problems = captureProblems(body, { required: design });
+  const problems = [...captureProblems(body, { required: design }), ...missingChecks(checks, changedFiles, body)];
   for (const entry of entries || []) {
     const paths = Array.isArray(entry?.paths) ? entry.paths : [];
     const hit = (changedFiles || []).find((f) => paths.some((g) => path.matchesGlob(f, g)));

@@ -1,10 +1,13 @@
-// Doctor checks of the repository's own commands: the full test command and the configured `checks`. Nothing is
-// executed: they read the config and the workflow files.
+// Doctor checks of the repository's own commands and review paths: the full test command, the configured `checks` and
+// the `review` globs. They run no configured command: they read the config, the workflow files and `git ls-files`.
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import YAML from "yaml";
 import { check } from "./doctor.mjs";
 import { ignore } from "../../shared/ignore.mjs";
+import { DEFAULT_DOMAINS, checkEntries } from "../../shared/config-schema.mjs";
+import { pathsOverlap } from "./plan.mjs";
 
 // The workflow files of the repository, [{ file, text }].
 export function listWorkflows(root, read) {
@@ -59,7 +62,7 @@ export function commandsTestCheck(config) {
 // no workflow `run:` step runs (as the command itself or with more arguments). Warnings: the implementer still runs
 // the check and fails visibly. `workflows` is [{ file, text }]; nothing is executed.
 export function checksCheck(checks, { root, which, exists, workflows = [] } = {}) {
-  const entries = Object.entries(checks && typeof checks === "object" && !Array.isArray(checks) ? checks : {}).filter(([, c]) => typeof c === "string" && c.trim());
+  const entries = checkEntries(checks).map((c) => [c.name, c.command]);
   if (!entries.length) return [];
   const unresolved = entries.filter(([, c]) => {
     const program = checkProgram(c);
@@ -76,4 +79,35 @@ export function checksCheck(checks, { root, which, exists, workflows = [] } = {}
     check("checks.resolve", !unresolved.length, unresolved.length ? `check program not found for ${names(unresolved)}: ${unresolved.map(([, c]) => `\`${checkProgram(c)}\``).join(", ")}` : `every configured check's program resolves (${names(entries)})`, "install the program, or fix the command under checks in .github/apm.example.yml", "warn"),
     check("checks.ci", !notRun.length, notRun.length ? `no CI step runs ${names(notRun)} (${read}${bad.length ? `; could not parse ${bad.join(", ")}` : ""})` : `CI runs every configured check (${names(entries)})`, "run the same command in a `run:` step of a workflow under .github/workflows, or rename the check to the command CI runs", "warn"),
   ];
+}
+
+// review.paths: a `review.criticalPaths` glob, or a path glob of a repository's own `review.domains`, that matches no
+// tracked file. Such a glob has no effect, often because it came from another repository. The built-in domains are
+// not checked: they list globs for many layouts on purpose. A warning; `files` is the `git ls-files` list, or null
+// when it could not be read (no check then).
+export function reviewPathsCheck(review, files) {
+  if (!Array.isArray(files)) return null;
+  const critical = (Array.isArray(review?.criticalPaths) ? review.criticalPaths : []).map((g) => ({ where: "criticalPaths", g }));
+  const domains = Array.isArray(review?.domains) && JSON.stringify(review.domains) !== JSON.stringify(DEFAULT_DOMAINS) ? review.domains : [];
+  const domainGlobs = domains.flatMap((d) => (Array.isArray(d?.paths) ? d.paths : []).map((g) => ({ where: `domains.${d?.name}`, g })));
+  const all = [...critical, ...domainGlobs].filter(({ g }) => typeof g === "string" && g.trim());
+  if (!all.length) return null;
+  const dead = all.filter(({ g }) => !files.some((f) => pathsOverlap(f, g)));
+  return check(
+    "review.paths",
+    !dead.length,
+    dead.length ? `no tracked file matches ${dead.map(({ where, g }) => `review.${where} \`${g}\``).join(", ")}` : `every review path glob matches a tracked file (${all.length})`,
+    "fix or remove the glob under review in .github/apm.example.yml",
+    "warn",
+  );
+}
+
+// The tracked files of the checkout, or null when git cannot list them.
+export function trackedFiles(root) {
+  try {
+    return execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024 }).split("\0").filter(Boolean);
+  } catch (e) {
+    ignore(`git ls-files failed in ${root}: review.paths not checked`, e);
+    return null;
+  }
 }
