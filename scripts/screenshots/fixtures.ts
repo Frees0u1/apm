@@ -507,6 +507,15 @@ if (scenario === "supervisor-stale") {
     status.panel.health = { ...(status.panel.health as Record<string, unknown>), error: "supervisor brief b1: connection reset (try 2 of 5)" };
   }
 }
+// The scenario "autopilot": the supervisor runs in autopilot. The classifier derives Pending (d-8), Out of scope (the
+// question), Escalated (d-11, q-note) and Failed (d-10, from `byKey`); two rows were handled in the last 10 minutes.
+const autopilotInbox = {
+  byKey: { "d:d-10": { state: "failed", note: "answer refused: the run already ended", at: ago(2 * minute) } },
+  handled: [
+    { key: "p:r9:q-ok", kind: "permission", category: "approval", title: "implementer asks to run git fetch origin", summary: "allowed once", ref: { issue: 705, pr: null }, pr: null, head: null, at: ago(3 * minute), supervisorStatus: { state: "handled", note: "allowed once: read-only command", at: ago(3 * minute) } },
+    { key: "d:d-5", kind: "decision", category: "run", title: "Stalled · Fix flaky parser test", summary: "retried on claude", ref: { issue: 70, pr: null }, pr: null, head: null, at: ago(6 * minute), supervisorStatus: { state: "handled", note: "retried the run", at: ago(6 * minute) } },
+  ],
+};
 // The For you model (`apm.for-you`): the shared classifier over the fixture PRs, the inbox and the runs, with the PR
 // input that server/for-you.ts `forYouPr` builds. A merge-column PR is approved (the server reads that from GitHub).
 // The engine records come from the Paseo agents, which the screenshots do not have.
@@ -526,6 +535,7 @@ const forYouEvent = () => {
   const forYou = classifyForYou({
     prs, decisions: box.decisions, permissions: box.permissions, noVerdict: box.noVerdict, mergeQueue: box.mergeQueue,
     runs: runs.runs, queued: runs.queued ?? [], bindings: new Map(), reviews: new Map(),
+    ...(scenario === "autopilot" ? { supervisorMode: "autopilot", supervisorInbox: autopilotInbox } : {}),
   } as Parameters<typeof classifyForYou>[0]);
   return { repo: REPO, forYou, error: null };
 };
