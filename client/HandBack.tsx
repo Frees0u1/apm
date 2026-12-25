@@ -66,7 +66,7 @@ function HandBackBody({ state, onClose, onRefresh }: { state: { target: HandBack
     write({ repo: target.repo, number: target.number, agent: agent.trim() || undefined, anyway: missing.length > 0 }).then(
       (r) => {
         setBusy(false);
-        toast.show((r as { message?: string }).message || t("review.handBack.done", { n: target.number }), { variant: "success" });
+        toast.show(t.message(r.msg, r.message) || t("review.handBack.done", { n: target.number }), { variant: "success" });
         void qc.invalidateQueries({ queryKey: ["apm", "issues"] });
         void qc.invalidateQueries({ queryKey: ["apm", "prs"] });
         onClose();
