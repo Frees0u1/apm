@@ -14,6 +14,8 @@ cd your-repo                                 # your local clone of the GitHub re
 apm-flow setup
 ```
 
+Use the latest formal release (see [Releases](https://github.com/Frees0u1/apm/releases) and the [Changelog](../CHANGELOG.md)). Each new release deprecates the earlier releases, and they get no fixes. To pin a release, add `#v<version>` to the npm source. Give the same `--ref v<version>` to `paseo plugin install` or `paseo plugin update apm`.
+
 If `npm install -g` fails with `EACCES`, your Node.js installation is system-wide. Install Node.js with a version manager such as [nvm](https://github.com/nvm-sh/nvm) or [fnm](https://github.com/Schniz/fnm), or run `npm config set prefix ~/.npm-global` and add `~/.npm-global/bin` to your `PATH`.
 
 The global npm package is named `apm`. If you installed the older `paseo-apm` package, remove it first:

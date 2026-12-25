@@ -50,10 +50,10 @@ The screenshots show sample data.[^screenshots]
 You need [Paseo](https://paseo.sh), Node.js 22.6 or later, Git, the GitHub CLI (`gh`) with a signed-in account, and one AI coding agent CLI.
 
 ```sh
-npm install -g github:Frees0u1/apm
+npm install -g github:Frees0u1/apm#v0.7.3
 cd your-repo
 apm-flow setup
-paseo plugin install git:Frees0u1/apm --ref v0.7.2
+paseo plugin install git:Frees0u1/apm --ref v0.7.3
 ```
 
 Open the APM board in Paseo. Select your repository and turn on the engine. Move an issue to `Ready`, and an agent starts work.[^setup]

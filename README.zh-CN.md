@@ -50,10 +50,10 @@
 准备好 [Paseo](https://paseo.sh)、Node.js 22.6+、Git、已登录的 GitHub CLI（`gh`），以及至少一个 AI 编程智能体 CLI。
 
 ```sh
-npm install -g github:Frees0u1/apm
+npm install -g github:Frees0u1/apm#v0.7.3
 cd your-repo
 apm-flow setup
-paseo plugin install git:Frees0u1/apm --ref v0.7.2
+paseo plugin install git:Frees0u1/apm --ref v0.7.3
 ```
 
 在 Paseo 里打开 APM 看板，选择仓库、打开引擎，再把一条 Issue 移到 `Ready`，智能体就开工了。[^setup]
