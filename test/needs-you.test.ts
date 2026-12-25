@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { APPLIED_TTL_MS, createApplied } from "../client/applied.ts";
 import { CATEGORY_TAG, dropNeeds, filterNeeds, hideNoteForMark, needsFilter, needsPrKeys, NO_COUNTS, prKey, showLegacySupervisorNote, SUPERVISOR_STATUS_TAG, sumCounts, supervisorTagLabel } from "../client/needs-you.ts";
+import { t } from "../client/i18n/index.ts";
 import { classifyForYou } from "../shared/for-you.mjs";
 import type { ForYou } from "../shared/panel.ts";
 
@@ -10,7 +11,7 @@ const counts = (over: Partial<typeof NO_COUNTS>) => ({ ...NO_COUNTS, ...over });
 
 test("needsFilter: All leads with the total, then one chip per category above 0, in the order PRs, Questions, Approvals, Runs", () => {
   const f = needsFilter(counts({ run: 1, question: 2, pr: 3 }), "all");
-  assert.deepEqual(f.chips.map((c) => [c.key, c.label, c.count]), [["all", "All", 6], ["pr", "PRs", 3], ["question", "Questions", 2], ["run", "Runs", 1]]);
+  assert.deepEqual(f.chips.map((c) => [c.key, t(c.labelKey), c.count]), [["all", "All", 6], ["pr", "PRs", 3], ["question", "Questions", 2], ["run", "Runs", 1]]);
   assert.equal(f.active, "all");
 });
 
@@ -68,7 +69,7 @@ test("dropNeeds keeps the handled rows of the model and counts only the active i
 });
 
 test("SUPERVISOR_STATUS_TAG: five states with the spec label, icon and color token; only Escalated and Failed are emphasised", () => {
-  const rows = Object.entries(SUPERVISOR_STATUS_TAG).map(([state, t]) => [state, t.label, t.icon, t.tone, t.emphasis]);
+  const rows = Object.entries(SUPERVISOR_STATUS_TAG).map(([state, tag]) => [state, t(tag.labelKey), tag.icon, tag.tone, tag.emphasis]);
   assert.deepEqual(rows, [
     ["pending", "Pending", "Clock", "foreground", false],
     ["out-of-scope", "Out of scope", "Minus", "foregroundMuted", false],
@@ -79,8 +80,8 @@ test("SUPERVISOR_STATUS_TAG: five states with the spec label, icon and color tok
 });
 
 test("supervisorTagLabel names the state, then the note when there is one", () => {
-  assert.equal(supervisorTagLabel({ state: "escalated", note: null, at: null }), "Supervisor: Escalated");
-  assert.equal(supervisorTagLabel({ state: "failed", note: "answer refused", at: null }), "Supervisor: Failed. answer refused");
+  assert.equal(supervisorTagLabel({ state: "escalated", note: null, at: null }, t), "Supervisor: Escalated");
+  assert.equal(supervisorTagLabel({ state: "failed", note: "answer refused", at: null }, t), "Supervisor: Failed. answer refused");
 });
 
 test("showLegacySupervisorNote hides the older note only when the status already shows it", () => {
@@ -138,5 +139,5 @@ test("actedPrs names the PRs of one repository with a live PR act; a refusal or 
 test("sumCounts adds the models of several repositories; every category has a tag", () => {
   assert.deepEqual(sumCounts([counts({ pr: 1, run: 2 }), counts({ pr: 3, approval: 1 })]), { pr: 4, question: 0, approval: 1, run: 2 });
   assert.deepEqual(sumCounts([]), NO_COUNTS);
-  assert.deepEqual(Object.values(CATEGORY_TAG), ["PR", "Question", "Approval", "Run"]);
+  assert.deepEqual(Object.values(CATEGORY_TAG).map((key) => t(key)), ["PR", "Question", "Approval", "Run"]);
 });

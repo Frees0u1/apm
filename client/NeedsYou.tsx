@@ -10,6 +10,7 @@ import { Text, View } from "react-native";
 import { actorText, ago, decideRpc, discussDecision, holdMeta, holdTitle, permissionRespond, prCardMeta, refText } from "../shared/contracts";
 import type { ForYouItem, SupervisorCardStatus, SupervisorHandled } from "../shared/panel.ts";
 import { useAct, type Act } from "./act";
+import { useT, type MessageKey, type Translate } from "./i18n";
 import { FeedRetry } from "./FeedGate";
 import { CATEGORY_TAG, filterNeeds, hideNoteForMark, needsFilter, showLegacySupervisorNote, SUPERVISOR_STATUS_TAG, sumCounts, supervisorTagLabel, type NeedsFilter } from "./needs-you";
 import type { ForYouShown } from "./RepoEngines";
@@ -25,14 +26,15 @@ import { useNow } from "./useNow";
 type Confirmer = ReturnType<typeof useConfirm>;
 
 // Card titles per decision kind (an ask is titled by its worker in the card); the question stays as the body sentence.
-const KIND_TITLES: Record<string, string> = { "implementer-handoff": "Move to another model", stalled: "Stalled", quota: "Weekly quota", "quota-handoff": "Quota wait", "rule-gap": "Rule gap", "host-fault": "Paseo connection" };
+const KIND_TITLES: Record<string, MessageKey> = { "implementer-handoff": "needsYou.kind.implementerHandoff", stalled: "needsYou.kind.stalled", quota: "needsYou.kind.quota", "quota-handoff": "needsYou.kind.quotaHandoff", "rule-gap": "needsYou.kind.ruleGap", "host-fault": "needsYou.kind.hostFault" };
 
 // The recommendation mark of one decision option: the attribution and the reason, shown one time under the marked
 // option (or above the compact engine row with the option named). It renders nothing for any other option, and never for the close option.
 function RecommendedMark({ rec, marked, option }: { rec: Rec; marked: boolean; option?: string }) {
   const { c } = useUi();
+  const t = useT();
   if (!marked) return null;
-  const attr = recAttribution(rec.by);
+  const attr = recAttribution(rec.by, t);
   const heading = option ? `${attr}${rec.by ? " " : ": "}${option}` : attr;
   return (
     <View accessible accessibilityLabel={`${heading}${rec.why ? `: ${rec.why}` : ""}`}
@@ -52,6 +54,11 @@ const NO_INTAKE: IntakeState = { form: null, full: false, title: "", labels: "",
 const draftSeed = (d: { title?: string | null; type?: string | null; labels?: string[]; body?: string | null }) => JSON.stringify([d.title ?? null, d.type ?? null, d.labels ?? [], d.body ?? null]);
 // The body shows shortened on the card; a toggle shows all of it.
 const BODY_PREVIEW = 280;
+// The toggle of a long body: its label and accessible name.
+const bodyToggle = (full: boolean, t: Translate) => ({
+  label: t(full ? "needsYou.intake.showLess" : "needsYou.intake.showAll"),
+  a11y: t(full ? "needsYou.intake.showLessBody" : "needsYou.intake.showAllBody"),
+});
 const labelList = (s: string) => s.split(",").map((l) => l.trim()).filter(Boolean);
 
 // One repository's Needs you model (client/RepoEngines.tsx ForYouContext): `needsYou` is null before the first push,
@@ -110,12 +117,13 @@ type CardEnv = Rpcs & {
 // that need a look. The server derives the state; this only draws it.
 function SupervisorStatusTag({ status }: { status: SupervisorCardStatus }) {
   const { c } = useUi();
-  const t = SUPERVISOR_STATUS_TAG[status.state];
-  const color = c[t.tone];
+  const t = useT();
+  const look = SUPERVISOR_STATUS_TAG[status.state];
+  const color = c[look.tone];
   return (
-    <View accessible accessibilityLabel={supervisorTagLabel(status)} style={{ flexDirection: "row", alignItems: "center", gap: space[1], borderWidth: 1, borderColor: t.emphasis ? color : "transparent", borderRadius: radius.control, paddingHorizontal: space[1] }}>
-      <Icon name={t.icon} size={12} color={color} />
-      <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, fontWeight: "500", color }}>{t.label}</Text>
+    <View accessible accessibilityLabel={supervisorTagLabel(status, t)} style={{ flexDirection: "row", alignItems: "center", gap: space[1], borderWidth: 1, borderColor: look.emphasis ? color : "transparent", borderRadius: radius.control, paddingHorizontal: space[1] }}>
+      <Icon name={look.icon} size={12} color={color} />
+      <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, fontWeight: "500", color }}>{t(look.labelKey)}</Text>
     </View>
   );
 }
@@ -124,8 +132,8 @@ function SupervisorStatusTag({ status }: { status: SupervisorCardStatus }) {
 function useSupervisorRow(status: SupervisorCardStatus | undefined) {
   const { c } = useUi();
   if (!status) return {};
-  const t = SUPERVISOR_STATUS_TAG[status.state];
-  return { statusTag: <SupervisorStatusTag status={status} />, accentColor: t.emphasis ? c[t.tone] : undefined };
+  const look = SUPERVISOR_STATUS_TAG[status.state];
+  return { statusTag: <SupervisorStatusTag status={status} />, accentColor: look.emphasis ? c[look.tone] : undefined };
 }
 
 // The note of the status, under the card's title line.
@@ -133,18 +141,19 @@ function SupervisorNote({ p }: { p: CardEnv }) {
   return p.status?.note ? <View style={{ paddingLeft: space[7] - space[1] }}><Meta text={p.status.note} /></View> : null;
 }
 
-const waitingMeta = (q: Ask, now: number) => [q.provider, q.model, q.at ? `waiting ${ago(q.at, now).replace(" ago", "")}` : null];
+const waitingMeta = (q: Ask, now: number, t: Translate) => [q.provider, q.model, q.at ? t("needsYou.waiting", { age: ago(q.at, now).replace(" ago", "") }) : null];
 
 // A native question of a worker: one block for each question, with its options and a free-text answer.
 function QuestionCard({ p, q }: { p: CardEnv; q: Ask }) {
   const { c, compact } = useUi();
+  const t = useT();
   const { repo, busy, qSel, qText, qReset, setQSel, setQText, setQReset } = p;
   const sup = useSupervisorRow(p.status);
   const key = p.cardKey;
   const who = actorText(q.ref, q.role);
   const questions = q.question?.questions?.length
     ? q.question.questions
-    : [{ question: q.subject || "Question", header: null, options: [], multiSelect: false, allowFreeText: true }];
+    : [{ question: q.subject || t("needsYou.tag.question"), header: null, options: [], multiSelect: false, allowFreeText: true }];
   const sel = qSel[key] ?? {};
   const txt = qText[key] ?? {};
   const resets = qReset[key] ?? {};
@@ -183,12 +192,12 @@ function QuestionCard({ p, q }: { p: CardEnv; q: Ask }) {
   };
   return (
     <Row first={p.first} icon="CircleHelp" iconColor={c.accent} tag={p.tag} {...sup}
-      title={p.strong(`${who} asks`)}
-      meta={p.tagged(waitingMeta(q, p.now).filter(Boolean).join(" · "))}>
+      title={p.strong(t("needsYou.question.asks", { who }))}
+      meta={p.tagged(waitingMeta(q, p.now, t).filter(Boolean).join(" · "))}>
       <SupervisorNote p={p} />
       <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
         {q.deliveryError ? (
-          <InlineError text={`Delivery failed (${ago(q.deliveryError.at, p.now)}): ${q.deliveryError.message}. Retry below.`} />
+          <InlineError text={t("needsYou.question.deliveryFailed", { age: ago(q.deliveryError.at, p.now), message: q.deliveryError.message })} />
         ) : null}
         {questions.map((item) => {
           const picked = sel[item.question] ?? [];
@@ -204,7 +213,7 @@ function QuestionCard({ p, q }: { p: CardEnv; q: Ask }) {
                       const active = picked.includes(opt.label);
                       return (
                         <Btn key={opt.label} kind={active ? "accent" : "secondary"} label={item.multiSelect ? `${active ? "✓ " : ""}${opt.label}` : opt.label}
-                          a11y={`${item.multiSelect ? "Toggle" : "Select"} ${opt.label} for ${item.question}`} disabled={!!busy}
+                          a11y={t(item.multiSelect ? "needsYou.question.toggle" : "needsYou.question.select", { option: opt.label, question: item.question })} disabled={!!busy}
                           onPress={() => toggleOption(item.question, opt.label, item.multiSelect)} />
                       );
                     })}
@@ -223,8 +232,8 @@ function QuestionCard({ p, q }: { p: CardEnv; q: Ask }) {
                   key={`${key}:${item.question}:${resets[item.question] ?? 0}`}
                   defaultValue={custom}
                   onChangeText={(v: string) => setCustom(item.question, v, item.multiSelect)}
-                  accessibilityLabel={`Custom answer for ${item.question}`}
-                  placeholder={item.multiSelect ? "Add a custom answer (optional)" : "Or type a custom answer"}
+                  accessibilityLabel={t("needsYou.question.customAnswer", { question: item.question })}
+                  placeholder={t(item.multiSelect ? "needsYou.question.addCustom" : "needsYou.question.orCustom")}
                   style={{ paddingHorizontal: space[2] + optical, paddingVertical: space[2], borderRadius: radius.control, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground, fontSize: compact ? INPUT_FONT_COMPACT : type.title.fontSize }}
                 />
               ) : null}
@@ -234,14 +243,14 @@ function QuestionCard({ p, q }: { p: CardEnv; q: Ask }) {
       </View>
       {p.failure(repo, key)}
       {p.actions(<>
-        <Btn kind="accent" label={q.deliveryError ? "Retry sending answer" : "Send answer"} a11y={`Send answer for ${who}`} disabled={!!busy || !ready}
-          onPress={() => void p.send(repo, key, () => p.respond({ repo, run: q.run, request: q.request, answer: "answer", answers: built }), "Answer sent").then((ok) => {
+        <Btn kind="accent" label={t(q.deliveryError ? "needsYou.question.retrySend" : "needsYou.question.send")} a11y={t("needsYou.question.sendA11y", { who })} disabled={!!busy || !ready}
+          onPress={() => void p.send(repo, key, () => p.respond({ repo, run: q.run, request: q.request, answer: "answer", answers: built }), t("needsYou.question.sent")).then((ok) => {
             if (ok) {
               setQSel((prev) => { const next = { ...prev }; delete next[key]; return next; });
               setQText((prev) => { const next = { ...prev }; delete next[key]; return next; });
             }
           })} />
-        {q.agentId && p.openAgent ? <Btn kind="quiet" label="Open chat" a11y={`Open chat for ${who}`} onPress={() => p.openAgent!(q.agentId!)} /> : null}
+        {q.agentId && p.openAgent ? <Btn kind="quiet" label={t("needsYou.openChat")} a11y={t("needsYou.openChatFor", { name: who })} onPress={() => p.openAgent!(q.agentId!)} /> : null}
       </>)}
     </Row>
   );
@@ -250,6 +259,7 @@ function QuestionCard({ p, q }: { p: CardEnv; q: Ask }) {
 // The buttons of a held issue filing: File, Edit and Decline; the edit form's File edited and Cancel; the decline form's Send decline and Cancel.
 function IntakeButtons({ p, q, d, st, stale }: { p: CardEnv; q: Ask; d: NonNullable<Ask["draft"]>; st: IntakeState; stale: boolean }) {
   const { repo, busy, setIntakeOf } = p;
+  const t = useT();
   const key = p.cardKey;
   const who = actorText(q.ref, q.role);
   const body = d.body ?? "";
@@ -257,29 +267,29 @@ function IntakeButtons({ p, q, d, st, stale }: { p: CardEnv; q: Ask; d: NonNulla
     ? { form, title: d.title ?? "", labels: (d.labels ?? []).join(", "), body, seed: draftSeed(d) }
     : { form });
   if (st.form === "edit") {
-    const sendEdited = () => void p.send(repo, key, () => p.respond({ repo, run: q.run, request: q.request, answer: "once", shown: d, draft: { title: st.title, labels: labelList(st.labels), body: st.body } }), "Filed with your edit").then((ok) => { if (ok) setIntakeOf(key, null); });
+    const sendEdited = () => void p.send(repo, key, () => p.respond({ repo, run: q.run, request: q.request, answer: "once", shown: d, draft: { title: st.title, labels: labelList(st.labels), body: st.body } }), t("needsYou.intake.filedEdited")).then((ok) => { if (ok) setIntakeOf(key, null); });
     return (
       <>
-        <Btn kind="accent" label="File edited" a11y={`File ${who}'s issue with your edit`} disabled={!!busy || !st.title.trim() || stale} onPress={sendEdited} />
-        <Btn kind="quiet" label="Cancel" a11y="Cancel the edit" onPress={() => setIntakeOf(key, null)} />
+        <Btn kind="accent" label={t("needsYou.intake.fileEdited")} a11y={t("needsYou.intake.fileEditedA11y", { who })} disabled={!!busy || !st.title.trim() || stale} onPress={sendEdited} />
+        <Btn kind="quiet" label={t("common.cancel")} a11y={t("needsYou.intake.cancelEdit")} onPress={() => setIntakeOf(key, null)} />
       </>
     );
   }
   if (st.form === "decline") {
     return (
       <>
-        <Btn kind="danger" label="Send decline" a11y={`Decline ${who}'s issue`} disabled={!!busy}
-          onPress={() => void p.send(repo, key, () => p.respond({ repo, run: q.run, request: q.request, answer: "deny", ...(st.note.trim() ? { note: st.note.trim() } : {}) }), "Declined").then((ok) => { if (ok) setIntakeOf(key, null); })} />
-        <Btn kind="quiet" label="Cancel" a11y="Cancel the decline" onPress={() => setIntakeOf(key, null)} />
+        <Btn kind="danger" label={t("needsYou.intake.sendDecline")} a11y={t("needsYou.intake.declineA11y", { who })} disabled={!!busy}
+          onPress={() => void p.send(repo, key, () => p.respond({ repo, run: q.run, request: q.request, answer: "deny", ...(st.note.trim() ? { note: st.note.trim() } : {}) }), t("needsYou.intake.declined")).then((ok) => { if (ok) setIntakeOf(key, null); })} />
+        <Btn kind="quiet" label={t("common.cancel")} a11y={t("needsYou.intake.cancelDecline")} onPress={() => setIntakeOf(key, null)} />
       </>
     );
   }
   const can = intakeButtonState(d, !!busy);
   return (
     <>
-      <Btn kind="accent" label="File" a11y={`File ${who}'s issue as it is`} disabled={!can.file} onPress={() => void p.send(repo, key, () => p.respond({ repo, run: q.run, request: q.request, answer: "once", shown: d }), "Filed")} />
-      <Btn kind="secondary" label="Edit" a11y={`Edit ${who}'s issue before filing`} disabled={!can.edit} onPress={() => open("edit")} />
-      <Btn kind="danger" label="Decline" a11y={`Decline ${who}'s issue`} disabled={!can.decline} onPress={() => open("decline")} />
+      <Btn kind="accent" label={t("needsYou.intake.file")} a11y={t("needsYou.intake.fileA11y", { who })} disabled={!can.file} onPress={() => void p.send(repo, key, () => p.respond({ repo, run: q.run, request: q.request, answer: "once", shown: d }), t("needsYou.intake.filed"))} />
+      <Btn kind="secondary" label={t("needsYou.intake.edit")} a11y={t("needsYou.intake.editA11y", { who })} disabled={!can.edit} onPress={() => open("edit")} />
+      <Btn kind="danger" label={t("needsYou.intake.decline")} a11y={t("needsYou.intake.declineA11y", { who })} disabled={!can.decline} onPress={() => open("decline")} />
     </>
   );
 }
@@ -287,6 +297,7 @@ function IntakeButtons({ p, q, d, st, stale }: { p: CardEnv; q: Ask; d: NonNulla
 // A worker asks to file an issue: the draft, its edit or decline form, and the buttons for each.
 function IntakeCard({ p, q, d }: { p: CardEnv; q: Ask; d: NonNullable<Ask["draft"]> }) {
   const { c, compact } = useUi();
+  const t = useT();
   const { setIntakeOf } = p;
   const sup = useSupervisorRow(p.status);
   const key = p.cardKey;
@@ -294,9 +305,10 @@ function IntakeCard({ p, q, d }: { p: CardEnv; q: Ask; d: NonNullable<Ask["draft
   const st = p.intake[key] ?? NO_INTAKE;
   const body = d.body ?? "";
   const long = body.length > BODY_PREVIEW;
-  const field = (name: string, value: string | null | undefined) => (
+  const toggle = bodyToggle(st.full, t);
+  const field = (name: MessageKey, value: string | null | undefined) => (
     <View key={name} style={{ flexDirection: "row", gap: space[2] }}>
-      <Text style={{ width: 64, fontSize: type.meta.fontSize, lineHeight: type.body.lineHeight, color: c.foregroundMuted }}>{name}</Text>
+      <Text style={{ width: 64, fontSize: type.meta.fontSize, lineHeight: type.body.lineHeight, color: c.foregroundMuted }}>{t(name)}</Text>
       <Text selectable style={{ flex: 1, fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{value || "-"}</Text>
     </View>
   );
@@ -307,36 +319,36 @@ function IntakeCard({ p, q, d }: { p: CardEnv; q: Ask; d: NonNullable<Ask["draft
   const stale = st.form === "edit" && st.seed !== draftSeed(d);
   return (
     <Row first={p.first} icon="ShieldQuestion" iconColor={c.statusDanger} tag={p.tag} {...sup}
-      title={p.strong(`${who} asks to file an issue`)}
-      meta={p.tagged(waitingMeta(q, p.now).filter(Boolean).join(" · "))}>
+      title={p.strong(t("needsYou.intake.asks", { who }))}
+      meta={p.tagged(waitingMeta(q, p.now, t).filter(Boolean).join(" · "))}>
       <SupervisorNote p={p} />
       <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
-        {showLegacySupervisorNote(q.supervisor?.note, p.status) ? <Meta text={`Supervisor: ${q.supervisor!.note}`} /> : null}
+        {showLegacySupervisorNote(q.supervisor?.note, p.status) ? <Meta text={t("supervisor.legacyNote", { note: q.supervisor!.note ?? "" })} /> : null}
         {d.error ? (
           <View style={{ gap: space[1] }}>
-            <InlineError text={`The draft could not be read: ${d.error}`} />
+            <InlineError text={t("needsYou.intake.unreadable", { error: d.error })} />
             {q.subject ? <Text selectable style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground, backgroundColor: c.surface2, borderRadius: radius.control - optical, paddingHorizontal: space[1] }}>{q.subject}</Text> : null}
           </View>
         ) : (
           <View style={{ gap: space[1] }}>
-            {field("Repository", d.repo)}
-            {field("Title", d.title)}
-            {field("Type", d.type)}
-            {field("Labels", (d.labels ?? []).join(", "))}
-            {field("Body", st.full || !long ? body : `${body.slice(0, BODY_PREVIEW)}…`)}
-            {long ? <View style={{ flexDirection: "row" }}><Btn kind="quiet" label={st.full ? "Show less" : "Show all"} a11y={st.full ? "Show less of the body" : "Show all of the body"} expanded={st.full} onPress={() => setIntakeOf(key, { full: !st.full })} /></View> : null}
+            {field("needsYou.intake.field.repository", d.repo)}
+            {field("needsYou.intake.field.title", d.title)}
+            {field("needsYou.intake.field.type", d.type)}
+            {field("needsYou.intake.field.labels", (d.labels ?? []).join(", "))}
+            {field("needsYou.intake.field.body", st.full || !long ? body : `${body.slice(0, BODY_PREVIEW)}…`)}
+            {long ? <View style={{ flexDirection: "row" }}><Btn kind="quiet" label={toggle.label} a11y={toggle.a11y} expanded={st.full} onPress={() => setIntakeOf(key, { full: !st.full })} /></View> : null}
           </View>
         )}
-        {stale ? <InlineError text="The draft changed since you started to edit. Cancel and edit the new draft." /> : null}
+        {stale ? <InlineError text={t("needsYou.intake.stale")} /> : null}
         {st.form === "edit" ? (
           <View style={{ gap: space[2] }}>
-            {input("Title", st.title, (v) => setIntakeOf(key, { title: v }))}
-            {input("Labels, separated by commas", st.labels, (v) => setIntakeOf(key, { labels: v }))}
-            {input("Body", st.body, (v) => setIntakeOf(key, { body: v }), true)}
+            {input(t("needsYou.intake.field.title"), st.title, (v) => setIntakeOf(key, { title: v }))}
+            {input(t("needsYou.intake.labelsInput"), st.labels, (v) => setIntakeOf(key, { labels: v }))}
+            {input(t("needsYou.intake.field.body"), st.body, (v) => setIntakeOf(key, { body: v }), true)}
           </View>
         ) : null}
-        {st.form === "decline" ? input(`Note for the decline (optional)`, st.note, (v) => setIntakeOf(key, { note: v }), true) : null}
-        {!d.error && d.noEdit && st.form !== "decline" ? <Meta text={`Edit is off: ${d.noEdit}`} /> : null}
+        {st.form === "decline" ? input(t("needsYou.intake.declineNote"), st.note, (v) => setIntakeOf(key, { note: v }), true) : null}
+        {!d.error && d.noEdit && st.form !== "decline" ? <Meta text={t("needsYou.intake.editOff", { reason: d.noEdit })} /> : null}
       </View>
       {p.failure(p.repo, key)}
       {p.actions(<IntakeButtons p={p} q={q} d={d} st={st} stale={stale} />)}
@@ -347,6 +359,7 @@ function IntakeCard({ p, q, d }: { p: CardEnv; q: Ask; d: NonNullable<Ask["draft
 // A worker asks to run a command: Deny, Allow once and, for a command with a pattern, Always allow behind its own confirmation.
 function PermissionCard({ p, q }: { p: CardEnv; q: Ask }) {
   const { c } = useUi();
+  const t = useT();
   const { repo, busy, confirm } = p;
   const sup = useSupervisorRow(p.status);
   const key = p.cardKey;
@@ -354,44 +367,46 @@ function PermissionCard({ p, q }: { p: CardEnv; q: Ask }) {
   const always = confirm.armed === key;
   return (
     <Row first={p.first} icon="ShieldQuestion" iconColor={c.statusDanger} tag={p.tag} {...sup}
-      title={<>{p.strong(`${who} asks to run`)}{q.subject ? <Text selectable style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground, backgroundColor: c.surface2, borderRadius: radius.control - optical, paddingHorizontal: space[1] }}>{q.subject}</Text> : null}</>}
-      meta={p.tagged([q.provider, q.model, q.at ? `waiting ${ago(q.at, p.now).replace(" ago", "")}` : null, q.rule ? `rule ${q.rule}` : null].filter(Boolean).join(" · "))}>
+      title={<>{p.strong(t("needsYou.permission.asks", { who }))}{q.subject ? <Text selectable style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground, backgroundColor: c.surface2, borderRadius: radius.control - optical, paddingHorizontal: space[1] }}>{q.subject}</Text> : null}</>}
+      meta={p.tagged([q.provider, q.model, q.at ? t("needsYou.waiting", { age: ago(q.at, p.now).replace(" ago", "") }) : null, q.rule ? t("needsYou.permission.rule", { rule: q.rule }) : null].filter(Boolean).join(" · "))}>
       <SupervisorNote p={p} />
-      {showLegacySupervisorNote(q.supervisor?.note, p.status) ? <View style={{ paddingLeft: space[7] - space[1] }}><Meta text={`Supervisor: ${q.supervisor!.note}`} /></View> : null}
+      {showLegacySupervisorNote(q.supervisor?.note, p.status) ? <View style={{ paddingLeft: space[7] - space[1] }}><Meta text={t("supervisor.legacyNote", { note: q.supervisor!.note ?? "" })} /></View> : null}
       {p.failure(repo, key)}
       {p.actions(<>
-        <Btn kind="danger" label="Deny" a11y={`Deny: ${q.subject}`} disabled={!!busy} onPress={() => void p.send(repo, key, () => p.respond({ repo, run: q.run, request: q.request, answer: "deny" }), "Denied")} />
-        <Btn kind="secondary" label="Allow once" a11y={`Allow once: ${q.subject}`} disabled={!!busy} onPress={() => void p.send(repo, key,() => p.respond({ repo, run: q.run, request: q.request, answer: "once" }), "Allowed once")} />
+        <Btn kind="danger" label={t("needsYou.permission.deny")} a11y={t("needsYou.permission.denyA11y", { subject: q.subject ?? "" })} disabled={!!busy} onPress={() => void p.send(repo, key, () => p.respond({ repo, run: q.run, request: q.request, answer: "deny" }), t("needsYou.permission.denied"))} />
+        <Btn kind="secondary" label={t("needsYou.permission.allowOnce")} a11y={t("needsYou.permission.allowOnceA11y", { subject: q.subject ?? "" })} disabled={!!busy} onPress={() => void p.send(repo, key,() => p.respond({ repo, run: q.run, request: q.request, answer: "once" }), t("needsYou.permission.allowedOnce"))} />
         {/* A script-like command has no pattern worth remembering: only Deny and Allow once. */}
         {q.pattern === null ? null : (
-          <Btn kind={always ? "accent" : "secondary"} label={always ? `Allow ${q.pattern ?? q.subject} in all profiles` : "Always allow"} a11y={always ? `Confirm: always allow ${q.pattern} for the ${q.role} in all profiles` : `Always allow: ${q.pattern}`} disabled={!!busy}
+          <Btn kind={always ? "accent" : "secondary"} label={always ? t("needsYou.permission.allowInAll", { what: q.pattern ?? q.subject }) : t("needsYou.permission.alwaysAllow")} a11y={always ? t("needsYou.permission.alwaysConfirmA11y", { pattern: q.pattern ?? "", role: q.role }) : t("needsYou.permission.alwaysA11y", { pattern: q.pattern ?? "" })} disabled={!!busy}
             onPress={() => {
               if (confirm.press(key) !== "confirm") return;
-              void p.send(repo, key, () => p.respond({ repo, run: q.run, request: q.request, answer: "always" }), `Allowed for ${q.role} in all profiles`);
+              void p.send(repo, key, () => p.respond({ repo, run: q.run, request: q.request, answer: "always" }), t("needsYou.permission.allowedInAll", { role: q.role }));
             }} />
         )}
-        {always ? <Btn kind="quiet" label="Cancel" a11y="Cancel" onPress={() => confirm.clear()} /> : null}
+        {always ? <Btn kind="quiet" label={t("common.cancel")} a11y={t("common.cancel")} onPress={() => confirm.clear()} /> : null}
       </>)}
     </Row>
   );
 }
 
 // The title of a decision card: a hand-back and an ask name their issue or PR and the worker, any other kind its own title.
-function decisionTitle(d: Decision, refLabel: string, role: string | null): string {
-  if (d.kind === "ask" && role === "handback") return [refLabel, "Hand back"].filter(Boolean).join(" · ");
-  if (d.kind === "ask") return refLabel ? `${refLabel} · ${role ?? "worker"} asks` : `${actorText(undefined, role ?? "worker")} asks`;
-  return [KIND_TITLES[d.kind] ?? "Decision", refText(d.ref), d.title ?? null].filter(Boolean).join(" · ");
+function decisionTitle(d: Decision, refLabel: string, role: string | null, t: Translate): string {
+  const worker = role ?? t("needsYou.decision.worker");
+  if (d.kind === "ask" && role === "handback") return [refLabel, t("needsYou.decision.handBack")].filter(Boolean).join(" · ");
+  if (d.kind === "ask") return refLabel ? `${refLabel} · ${t("needsYou.decision.asks", { who: worker })}` : t("needsYou.decision.asks", { who: actorText(undefined, worker) });
+  return [t(KIND_TITLES[d.kind] ?? "needsYou.kind.decision"), refText(d.ref), d.title ?? null].filter(Boolean).join(" · ");
 }
 
 // A decision of the engine or an ask of a worker: the choices, then Show actions with a compact row of engine options.
 function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
   const { c, compact } = useUi();
+  const t = useT();
   const { repo, busy, a, decide, discuss, openMenu, setOpenMenu, openDetails, setOpenDetails, confirmDrop, confirmClose, discussErrors, setDiscussErrors, clearDiscussError, noteFor, setNoteFor, note, setNote } = p;
   const sup = useSupervisorRow(p.status);
   const [openInfo, setOpenInfo] = useState<string | null>(null);
   const key = p.cardKey;
   const f = d.facts;
-  const facts = d.kind !== "rule-gap" && d.kind !== "host-fault" && f ? [`original ${f.original ?? "-"}`, `proposed ${f.proposed ?? "-"}`, `quota ${f.quota ?? "unknown"}`].join(" · ") : null;
+  const facts = d.kind !== "rule-gap" && d.kind !== "host-fault" && f ? [t("needsYou.decision.original", { value: f.original ?? "-" }), t("needsYou.decision.proposed", { value: f.proposed ?? "-" }), t("needsYou.decision.quota", { value: f.quota ?? t("common.unknown") })].join(" · ") : null;
   const rec = d.recommendation;
   // Comparable choices stay open with their effect, pros and cons beside their own control. Fixed engine options
   // (Reply, Park, Give up, Use my session, Close issue as not planned) sit in one compact wrapping row under Show
@@ -418,7 +433,7 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
   // One choice and its control: the identifier plus label (an A to F or number id reads as `C. label`),
   // the effect, and the pros and cons when the record has them. An old record shows its effect only.
   const optionLabel = (o: DecisionOption) =>
-    `${displayOptionLabel(o.id, o.label)}${o.maintainerOnly && !d.maintainerOnly ? " (yours only)" : ""}`;
+    o.maintainerOnly && !d.maintainerOnly ? t("needsYou.decision.yoursOnly", { label: displayOptionLabel(o.id, o.label) }) : displayOptionLabel(o.id, o.label);
   // On compact widths the control sits below the option body instead of squeezing beside it.
   const optionRow = compact ? "column" as const : "row" as const;
   // On compact widths the option shows its label as a heading of its own, so the body leaves out the bold label line.
@@ -426,8 +441,8 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
     <View style={{ flex: 1, gap: optical }}>
       {compact ? null : <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, fontWeight: "600", color: c.foreground }}>{optionLabel(o)}</Text>}
       <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foregroundMuted }}>{o.effect}</Text>
-      {o.pros?.length ? o.pros.map((pro) => <Meta key={pro} text={`Pro: ${pro}`} />) : null}
-      {o.cons?.length ? o.cons.map((con) => <Meta key={con} text={`Con: ${con}`} />) : null}
+      {o.pros?.length ? o.pros.map((pro) => <Meta key={pro} text={t("needsYou.decision.pro", { text: pro })} />) : null}
+      {o.cons?.length ? o.cons.map((con) => <Meta key={con} text={t("needsYou.decision.con", { text: con })} />) : null}
     </View>
   );
   // One option from its parts (decisionOptionParts): on compact widths a divider, the heading, the option's own mark, the body and the control.
@@ -461,16 +476,16 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
   const question = d.refused ? d.question.replace(/\nLast answer refused: [\s\S]*$/, "") : d.question;
   // On the hand-back card, the note of "Use my session" is a Paseo agent ID.
   const agentId = handback && noting?.id === "mine";
-  const noteLabel = agentId ? "Agent ID" : `Note for ${d.id}: ${noting?.label}`;
-  const who = decisionTitle(d, refLabel, role);
-  const idLine = [`decision ${d.id}`, d.run ? `run ${d.run}` : null].filter(Boolean).join(" · ");
-  const failureLine = f?.failure ? ["failed", f.failure.summary, f.failure.error, f.failure.run ? `run ${f.failure.run}` : null, f.failure.report].filter(Boolean).join(" · ") : null;
+  const noteLabel = agentId ? t("needsYou.decision.agentId") : t("needsYou.decision.noteFor", { id: d.id, label: noting?.label ?? "" });
+  const who = decisionTitle(d, refLabel, role, t);
+  const idLine = [t("needsYou.decision.id", { id: d.id }), d.run ? t("needsYou.decision.run", { run: d.run }) : null].filter(Boolean).join(" · ");
+  const failureLine = f?.failure ? [t("needsYou.decision.failed"), f.failure.summary, f.failure.error, f.failure.run ? t("needsYou.decision.run", { run: f.failure.run }) : null, f.failure.report].filter(Boolean).join(" · ") : null;
   // Built once; on compact widths these two sit under Show actions, on wide widths in the action row.
   const discussBtn = p.openAgent ? (
     <Btn
       kind="quiet"
-      label="Start discussion"
-      a11y={`Start discussion for ${d.id}`}
+      label={t("needsYou.decision.startDiscussion")}
+      a11y={t("needsYou.decision.startDiscussionFor", { id: d.id })}
       disabled={!!busy}
       onPress={() => {
         clearDiscussError(key);
@@ -479,49 +494,49 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
           clearDiscussError(key);
           p.openAgent!(res.agentId);
           return {};
-        }, "Discussion opened", (m) => setDiscussErrors((prev) => ({ ...prev, [key]: m })));
+        }, t("needsYou.decision.discussionOpened"), (m) => setDiscussErrors((prev) => ({ ...prev, [key]: m })));
       }}
     />
   ) : null;
-  const chatBtn = d.agentId && p.openAgent ? <Btn kind="quiet" label="Open chat" a11y={`Open chat for ${d.id}`} onPress={() => p.openAgent!(d.agentId!)} /> : null;
+  const chatBtn = d.agentId && p.openAgent ? <Btn kind="quiet" label={t("needsYou.openChat")} a11y={t("needsYou.openChatFor", { name: d.id })} onPress={() => p.openAgent!(d.agentId!)} /> : null;
   const hasPanel = Boolean(workflow.length || closeOption || (compact && (discussBtn || chatBtn)));
   // The control of a workflow option: Give up asks to confirm first, then closes and releases everything.
   const workflowButton = (o: DecisionOption) => {
     const isRec = recommendedWorkflow?.id === o.id;
-    const a11y = `Answer ${d.id}: ${optionLabel(o)}${isRec ? " (recommended)" : ""}, ${o.effect}`;
+    const a11y = t(isRec ? "needsYou.decision.answerRecA11y" : "needsYou.decision.answerA11y", { id: d.id, label: optionLabel(o), effect: o.effect });
     if (o.id !== "drop") return <Btn kind={isRec ? "accent" : "secondary"} label={optionLabel(o)} a11y={a11y} disabled={!!busy} onPress={() => answer(o)} />;
     if (!isArmed(confirmDrop.armed, repo, d.id)) return <Btn kind={isRec ? "accent" : "quiet"} label={optionLabel(o)} a11y={a11y} disabled={!!busy} onPress={() => confirmDrop.press(confirmKey(repo, d.id))} />;
     return (
-      <Btn kind="danger" label={`${optionLabel(o)}: close and release everything`} a11y={`Confirm ${d.id}: ${optionLabel(o)}`} disabled={!!busy}
+      <Btn kind="danger" label={t("needsYou.decision.dropConfirm", { label: optionLabel(o) })} a11y={t("needsYou.decision.confirmA11y", { id: d.id, label: optionLabel(o) })} disabled={!!busy}
         onPress={() => { confirmDrop.clear(); void p.send(repo, key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`); }} />
     );
   };
   // The control of Close issue as not planned: asks to confirm first, then sends the close decision.
   const closeButton = (o: DecisionOption) =>
     !isArmed(confirmClose.armed, repo, d.id)
-      ? <Btn kind="quiet" label={optionLabel(o)} a11y={`Answer ${d.id}: ${optionLabel(o)}, ${o.effect}`} disabled={!!busy} onPress={() => confirmClose.press(confirmKey(repo, d.id))} />
-      : <Btn kind="danger" label={`Confirm: ${optionLabel(o)}`} a11y={`Confirm ${d.id}: ${optionLabel(o)}`} disabled={!!busy}
+      ? <Btn kind="quiet" label={optionLabel(o)} a11y={t("needsYou.decision.answerA11y", { id: d.id, label: optionLabel(o), effect: o.effect })} disabled={!!busy} onPress={() => confirmClose.press(confirmKey(repo, d.id))} />
+      : <Btn kind="danger" label={t("needsYou.decision.confirm", { label: optionLabel(o) })} a11y={t("needsYou.decision.confirmA11y", { id: d.id, label: optionLabel(o) })} disabled={!!busy}
         onPress={() => { confirmClose.clear(); void p.send(repo, key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`); }} />;
   return (
     <Row first={p.first} icon={d.maintainerOnly ? "ShieldAlert" : "CircleHelp"} iconColor={d.maintainerOnly ? c.statusWarning : c.foreground} tag={p.tag} {...sup}
       title={p.strong(who)}
-      meta={p.tagged([d.maintainerOnly ? "maintainer only" : null, ago(d.at, p.now)].filter(Boolean).join(" · "))}>
+      meta={p.tagged([d.maintainerOnly ? t("needsYou.decision.maintainerOnly") : null, ago(d.at, p.now)].filter(Boolean).join(" · "))}>
       {/* An escalated status carries the recommendation's reason as its note. Hide it only when a visible choice shows the same reason. */}
       {hideNoteForMark(p.status?.note, marked, !!recommendedWorkflow) ? null : <SupervisorNote p={p} />}
       <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
         <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{question}</Text>
-        {d.refused ? <InlineError text={`Last answer refused: ${d.refused}`} /> : null}
-        {f?.failure?.denials?.length ? <Meta text={`broker denied: ${f.failure.denials.map((x) => `${x.shape} (${x.rule})`).join(", ")}`} /> : null}
+        {d.refused ? <InlineError text={t("needsYou.decision.refused", { reason: d.refused })} /> : null}
+        {f?.failure?.denials?.length ? <Meta text={t("needsYou.decision.brokerDenied", { list: f.failure.denials.map((x) => `${x.shape} (${x.rule})`).join(", ") })} /> : null}
         {renderOptions(choices, (o) => (
-          <Btn kind={primary?.id === o.id ? "accent" : "secondary"} label={optionLabel(o)} a11y={`Answer ${d.id}: ${optionLabel(o)}, ${o.effect}`} disabled={!!busy}
+          <Btn kind={primary?.id === o.id ? "accent" : "secondary"} label={optionLabel(o)} a11y={t("needsYou.decision.answerA11y", { id: d.id, label: optionLabel(o), effect: o.effect })} disabled={!!busy}
             onPress={() => answer(o)} />
         ))}
       </View>
       {p.failure(repo, key)}
-      {discussErrors[key] ? <InlineError text={`Couldn't start discussion: ${discussErrors[key]}`} /> : null}
+      {discussErrors[key] ? <InlineError text={t("needsYou.decision.discussFailed", { error: discussErrors[key] })} /> : null}
       {p.actions(<>
-        {hasPanel ? <Btn kind="secondary" label={menuOpen ? "Hide actions" : "Show actions"} a11y={`${menuOpen ? "Hide" : "Show"} actions for ${d.id}`} onPress={() => { confirmDrop.clear(); confirmClose.clear(); setOpenMenu(menuOpen ? null : key); setOpenInfo(null); }} /> : null}
-        <Btn kind="quiet" label={detailsOpen ? "Hide details" : "Details"} a11y={`${detailsOpen ? "Hide" : "Show"} details for ${d.id}`} onPress={() => setOpenDetails((prev) => ({ ...prev, [key]: !prev[key] }))} />
+        {hasPanel ? <Btn kind="secondary" label={t(menuOpen ? "needsYou.decision.hideActions" : "needsYou.decision.showActions")} a11y={t(menuOpen ? "needsYou.decision.hideActionsFor" : "needsYou.decision.showActionsFor", { id: d.id })} onPress={() => { confirmDrop.clear(); confirmClose.clear(); setOpenMenu(menuOpen ? null : key); setOpenInfo(null); }} /> : null}
+        <Btn kind="quiet" label={t(detailsOpen ? "needsYou.decision.hideDetails" : "needsYou.decision.details")} a11y={t(detailsOpen ? "needsYou.decision.hideDetailsFor" : "needsYou.decision.showDetailsFor", { id: d.id })} onPress={() => setOpenDetails((prev) => ({ ...prev, [key]: !prev[key] }))} />
         {compact ? null : discussBtn}
         {compact ? null : chatBtn}
       </>)}
@@ -543,7 +558,7 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
                   return (
                     <View key={o.id} style={{ flexDirection: "row", alignItems: "center", gap: optical }}>
                       {o.id === closeOption?.id ? closeButton(o) : workflowButton(o)}
-                      <IconButton icon="Info" label={`What ${optionLabel(o)} does`} expanded={infoOpen} onPress={() => setOpenInfo(infoOpen ? null : o.id)} />
+                      <IconButton icon="Info" label={t("needsYou.decision.whatDoes", { label: optionLabel(o) })} expanded={infoOpen} onPress={() => setOpenInfo(infoOpen ? null : o.id)} />
                     </View>
                   );
                 })}
@@ -558,12 +573,12 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
       ) : null}
       {noting ? (
         <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
-          <TextInput key={`${key}:${noting.id}`} multiline autoFocus defaultValue={note} onChangeText={setNote} accessibilityLabel={noteLabel} placeholder={agentId ? "Agent ID" : `${noting.label}: your answer`} textAlignVertical="top"
+          <TextInput key={`${key}:${noting.id}`} multiline autoFocus defaultValue={note} onChangeText={setNote} accessibilityLabel={noteLabel} placeholder={agentId ? t("needsYou.decision.agentId") : t("needsYou.decision.yourAnswer", { label: noting.label })} textAlignVertical="top"
             style={{ minHeight: 64, padding: space[2] + optical, borderRadius: radius.control, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground, fontSize: compact ? INPUT_FONT_COMPACT : type.title.fontSize }} />
           {p.actions(<>
-            <Btn kind="accent" label="Send" a11y={`Send ${noting.label} for ${d.id}`} disabled={!!busy || !note.trim()}
+            <Btn kind="accent" label={t("needsYou.decision.send")} a11y={t("needsYou.decision.sendFor", { label: noting.label, id: d.id })} disabled={!!busy || !note.trim()}
               onPress={() => void p.send(repo, key, () => decide({ repo, id: d.id, option: noting.id, note: note.trim() }), `${d.id}: ${noting.label}`).then((ok) => { if (ok) { setNoteFor(null); setNote(""); } })} />
-            <Btn kind="quiet" label="Cancel" a11y={`Cancel the note for ${d.id}`} onPress={() => { setNoteFor(null); setNote(""); }} />
+            <Btn kind="quiet" label={t("common.cancel")} a11y={t("needsYou.decision.cancelNote", { id: d.id })} onPress={() => { setNoteFor(null); setNote(""); }} />
           </>)}
         </View>
       ) : null}
@@ -574,7 +589,8 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
 // A PR that waits on a merge hold: its title and a button that opens its review.
 function MergeHoldCard({ p, e }: { p: CardEnv; e: Hold }) {
   const { c } = useUi();
-  const open = <Btn kind="quiet" label="Open review" a11y={`Open review of PR #${e.pr}`} disabled={!p.canOpenReview(p.repo, e.pr)} onPress={() => p.onOpenReview(p.repo, e.pr)} />;
+  const t = useT();
+  const open = <Btn kind="quiet" label={t("needsYou.openReview")} a11y={t("needsYou.openReviewOf", { n: e.pr })} disabled={!p.canOpenReview(p.repo, e.pr)} onPress={() => p.onOpenReview(p.repo, e.pr)} />;
   const sup = useSupervisorRow(p.status);
   return <Row first={p.first} icon="GitMerge" iconColor={c.statusWarning} tag={p.tag} {...sup} title={p.strong(holdTitle(e))} meta={p.tagged(holdMeta(e))} right={open}><SupervisorNote p={p} /></Row>;
 }
@@ -582,7 +598,8 @@ function MergeHoldCard({ p, e }: { p: CardEnv; e: Hold }) {
 // A PR that waits on the maintainer's review: `#n title`, the server's reason and issue, and Review. The reason already covers a hold.
 function PrCard({ p, it }: { p: CardEnv; it: PrItem }) {
   const { c } = useUi();
-  const review = <Btn kind="secondary" label="Review" a11y={`Review PR #${it.pr}`} disabled={!p.canOpenReview(p.repo, it.pr)} onPress={() => p.onOpenReview(p.repo, it.pr)} />;
+  const t = useT();
+  const review = <Btn kind="secondary" label={t("needsYou.review")} a11y={t("needsYou.reviewPr", { n: it.pr })} disabled={!p.canOpenReview(p.repo, it.pr)} onPress={() => p.onOpenReview(p.repo, it.pr)} />;
   const sup = useSupervisorRow(p.status);
   return <Row first={p.first} icon="GitPullRequest" iconColor={c.statusSuccess} tag={p.tag} {...sup} title={p.strong(`#${it.pr}${it.title ? ` ${it.title}` : ""}`)} meta={p.tagged(prCardMeta(it))} right={review}><SupervisorNote p={p} /></Row>;
 }
@@ -603,10 +620,11 @@ function NeedsCardView({ p, it }: { p: CardEnv; it: ForYouItem }) {
 // A card the supervisor handled in the last minutes: read-only, with no action, after the active cards.
 function HandledCard({ h, first, tagged, now }: { h: SupervisorHandled; first: boolean; tagged(meta: string): string; now: number }) {
   const { c } = useUi();
+  const t = useT();
   const sup = useSupervisorRow(h.supervisorStatus);
   const title = h.title ?? h.summary ?? h.key;
   return (
-    <Row first={first} icon="CircleCheck" iconColor={c.statusSuccess} tag={CATEGORY_TAG[h.category]} {...sup}
+    <Row first={first} icon="CircleCheck" iconColor={c.statusSuccess} tag={t(CATEGORY_TAG[h.category])} {...sup}
       title={<Text numberOfLines={2} style={{ flexShrink: 1, fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: c.foregroundMuted }}>{title}</Text>}
       meta={tagged([h.title && h.summary ? h.summary : null, h.supervisorStatus.note, ago(h.at, now)].filter(Boolean).join(" · "))} />
   );
@@ -616,21 +634,22 @@ function HandledCard({ h, first, tagged, now }: { h: SupervisorHandled; first: b
 type NeedsEntry = { card: NeedsCard } | { repo: string; h: SupervisorHandled };
 
 // The short name of an item in the "N more" row of a compact list.
-function itemName(it: ForYouItem): string {
-  if (it.kind === "mergeHold") return `PR #${it.pr} held`;
-  if (it.kind === "pr") return `PR #${it.pr}`;
+function itemName(it: ForYouItem, t: Translate): string {
+  if (it.kind === "mergeHold") return t("needsYou.item.held", { n: it.pr });
+  if (it.kind === "pr") return t("needsYou.item.pr", { n: it.pr });
   if (it.kind === "decision") return it.decision.id;
-  return "permission";
+  return t("needsYou.item.permission");
 }
 
 // The filter row: All, then one chip per category that has items, each with its count (client/needs-you.ts).
-function FilterRow({ chips, active, onPick }: { chips: { key: NeedsFilter; label: string; count: number }[]; active: NeedsFilter; onPick(key: NeedsFilter): void }) {
+function FilterRow({ chips, active, onPick }: { chips: { key: NeedsFilter; labelKey: MessageKey; count: number }[]; active: NeedsFilter; onPick(key: NeedsFilter): void }) {
+  const t = useT();
   return (
-    <View accessibilityRole="tablist" accessibilityLabel="Filter Needs you" style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
+    <View accessibilityRole="tablist" accessibilityLabel={t("needsYou.filter.label")} style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
       {chips.map((chip) => (
-        <Press key={chip.key} accessibilityRole="tab" accessibilityLabel={`${chip.label}, ${chip.count}`} accessibilityState={{ selected: active === chip.key }} aria-selected={active === chip.key}
+        <Press key={chip.key} accessibilityRole="tab" accessibilityLabel={`${t(chip.labelKey)}, ${chip.count}`} accessibilityState={{ selected: active === chip.key }} aria-selected={active === chip.key}
           hover={false} hitSlop={6} onPress={() => onPick(chip.key)}>
-          <Chip label={chip.label} count={chip.count} selected={active === chip.key} />
+          <Chip label={t(chip.labelKey)} count={chip.count} selected={active === chip.key} />
         </Press>
       ))}
     </View>
@@ -645,6 +664,7 @@ export function NeedsYou(p: {
   onOpenReview(repo: string, pr: number): void;
 }) {
   const { c, compact } = useUi();
+  const t = useT();
   const toast = useToast();
   const a = useAct(toast);
   const decide = useDecideRpc();
@@ -699,12 +719,12 @@ export function NeedsYou(p: {
   // before the first push. Only a feed with no model yet gets Retry: a push that reports its own error is the server's answer.
   const errors = p.sources.map((s) => ({ repo: s.repo, error: s.error ?? (s.needsYou ? null : s.feedError ?? null), retry: s.needsYou ? undefined : s.retry })).filter((s) => s.error);
   const anyHandled = p.sources.some((s) => s.needsYou?.handled?.length);
-  if (!all.length && !errors.length && !loaded) return <View style={{ gap: space[2] }}><Title text="Needs you" /><Skeleton h={88} r={radius.panel} /></View>;
+  if (!all.length && !errors.length && !loaded) return <View style={{ gap: space[2] }}><Title text={t("needsYou.title")} /><Skeleton h={88} r={radius.panel} /></View>;
   if (!all.length && !anyHandled && !errors.length) {
     return (
-      <View accessible accessibilityLabel="Nothing needs you" style={{ flexDirection: "row", alignItems: "center", gap: space[2], minHeight: 28 }}>
+      <View accessible accessibilityLabel={t("needsYou.empty")} style={{ flexDirection: "row", alignItems: "center", gap: space[2], minHeight: 28 }}>
         <Icon name="Check" size={16} color={c.statusSuccess} />
-        <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foregroundMuted }}>Nothing needs you</Text>
+        <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foregroundMuted }}>{t("needsYou.empty")}</Text>
       </View>
     );
   }
@@ -717,8 +737,8 @@ export function NeedsYou(p: {
     const cardKey = key.slice(repo.length + 1);
     return a.act(key, fn, done, (m) => { answered.drop(id); answered.fail(repo, cardKey, m); });
   };
-  const failure = (repo: string, key: string) => { const m = answered.failure(repo, key.slice(repo.length + 1)); return m ? <InlineError text={`Not sent: ${m}`} /> : null; };
-  const strong = (t: string) => <Text style={{ fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: c.foreground }}>{t}</Text>;
+  const failure = (repo: string, key: string) => { const m = answered.failure(repo, key.slice(repo.length + 1)); return m ? <InlineError text={t("needsYou.notSent", { reason: m })} /> : null; };
+  const strong = (text: string) => <Text style={{ fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: c.foreground }}>{text}</Text>;
   const actions = (children: ReactNode) => <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2], paddingLeft: space[7] - space[1] }}>{children}</View>;
   // The one busy flag, the kept answers and their setters go to every card; the card brings its own repository and key.
   const shared = {
@@ -734,23 +754,23 @@ export function NeedsYou(p: {
     if (!("card" in e)) return <HandledCard key={`${repo}:handled:${e.h.key}`} h={e.h} first={i === 0} tagged={tagged} now={now} />;
     const it = e.card.it;
     const cardKey = `${repo}:${it.key}`;
-    const env: CardEnv = { ...shared, repo, cardKey, tag: CATEGORY_TAG[it.category], status: it.supervisorStatus, first: i === 0, tagged };
+    const env: CardEnv = { ...shared, repo, cardKey, tag: t(CATEGORY_TAG[it.category]), status: it.supervisorStatus, first: i === 0, tagged };
     return <NeedsCardView key={cardKey} p={env} it={it} />;
   };
   return (
     <View style={{ gap: space[2] }}>
-      <Title text="Needs you" count={total} />
+      <Title text={t("needsYou.title")} count={total} />
       {filter.chips.length ? <FilterRow chips={filter.chips} active={filter.active} onPick={setSelected} /> : null}
       {errors.map((s) => {
-        const text = `Couldn't read what waits${multi ? ` in ${s.repo}` : ""}: ${s.error}`;
-        return s.retry ? <FeedRetry key={s.repo} text={text} what={`what waits in ${s.repo}`} onRetry={s.retry} /> : <InlineError key={s.repo} text={text} />;
+        const text = t(multi ? "needsYou.readFailedIn" : "needsYou.readFailed", { repo: s.repo, error: s.error ?? "" });
+        return s.retry ? <FeedRetry key={s.repo} text={text} what={t("needsYou.waitsIn", { repo: s.repo })} onRetry={s.retry} /> : <InlineError key={s.repo} text={text} />;
       })}
       {entries.length ? (
         <Group>
           {shown.map(row)}
           {shown.length < entries.length ? (
-            <Row onPress={() => setMore(true)} label="Show every item">
-              <Meta text={`${entries.length - shown.length} more · ${entries.slice(shown.length).map((e) => ("card" in e ? itemName(e.card.it) : `handled: ${e.h.title ?? e.h.summary ?? e.h.key}`)).join(", ")}`} />
+            <Row onPress={() => setMore(true)} label={t("needsYou.showEvery")}>
+              <Meta text={t("needsYou.more", { n: entries.length - shown.length, names: entries.slice(shown.length).map((e) => ("card" in e ? itemName(e.card.it, t) : t("needsYou.handled", { name: e.h.title ?? e.h.summary ?? e.h.key }))).join(", ") })} />
             </Row>
           ) : null}
         </Group>

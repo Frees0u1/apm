@@ -9,6 +9,7 @@ import {
   agentStats, apmSettings, checkCheckouts, checkoutPatch, checkoutSourceText, longerWindow, statsCheckouts, tokenTotal, WINDOW_TEXT,
   type AgentStats, type DeliveryStats, type PermissionFlow, type StatsRow, type StatsWindow,
 } from "../shared/contracts";
+import { useT } from "./i18n/index.ts";
 import { useUserRefresh } from "./refresh";
 import { cssEscaper, refocusIfLost, type FocusDoc } from "./focus-opener";
 import { useFocusReturn } from "./useFocusReturn";
@@ -251,6 +252,7 @@ const FLOW_LINE = type.meta.lineHeight;
 // the host Icon, clipped to their box like Trend; the labels are Text beside each node, the last column's right of the chart.
 function PermissionFlowChart({ flow }: { flow: PermissionFlow }) {
   const { c, compact } = useUi();
+  const t = useT();
   const [width, setWidth] = useState(0);
   const tone = { allow: c.statusSuccess, deny: c.statusDanger, ask: c.statusWarning, neutral: c.foregroundMuted };
   const labelW = compact ? 150 : 210;
@@ -270,7 +272,7 @@ function PermissionFlowChart({ flow }: { flow: PermissionFlow }) {
         {flow.requests === 0 ? (
           <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>No permission requests in this window.</Text>
         ) : (
-          <View accessible accessibilityLabel={flowSummary(flow)} onLayout={(e) => setWidth(Math.floor(e.nativeEvent.layout.width))} style={{ width: "100%", height: H || undefined, minHeight: 1 }}>
+          <View accessible accessibilityLabel={flowSummary(flow, t)} onLayout={(e) => setWidth(Math.floor(e.nativeEvent.layout.width))} style={{ width: "100%", height: H || undefined, minHeight: 1 }}>
             {layout ? (
               <>
                 <View style={{ position: "absolute", left: 0, top: 0, width: w, height: H, overflow: "hidden", alignItems: "center", justifyContent: "center" }}>
@@ -282,7 +284,7 @@ function PermissionFlowChart({ flow }: { flow: PermissionFlow }) {
                   const next = n.col < 2 && n.y + n.h / 2 + FLOW_LINE / 2 <= (at.get("escalated")?.y ?? 0) ? 1 : cols[n.col + 1] ?? 1;
                   return (
                     <View key={n.id} style={{ position: "absolute", left: n.x + FLOW_NODE_W + space[1], top: n.y + n.h / 2 - FLOW_LINE / 2, width: last ? labelW - FLOW_NODE_W - space[1] : (next - cols[n.col]) * (w - FLOW_NODE_W) - FLOW_NODE_W - space[2], flexDirection: "row", gap: space[1], alignItems: "center" }}>
-                      <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: compact ? type.caption.fontSize : type.meta.fontSize, lineHeight: FLOW_LINE, color: c.foregroundMuted }}>{n.label}</Text>
+                      <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: compact ? type.caption.fontSize : type.meta.fontSize, lineHeight: FLOW_LINE, color: c.foregroundMuted }}>{t(n.labelKey)}</Text>
                       <Text style={{ fontSize: compact ? type.caption.fontSize : type.meta.fontSize, lineHeight: FLOW_LINE, fontWeight: "600", color: c.foreground, fontVariant: TABULAR }}>{n.value}</Text>
                       <Text style={{ fontSize: compact ? type.caption.fontSize : type.meta.fontSize, lineHeight: FLOW_LINE, color: c.foregroundMuted, fontVariant: TABULAR }}>{flowPercent(n.value, flow.requests)}</Text>
                     </View>
