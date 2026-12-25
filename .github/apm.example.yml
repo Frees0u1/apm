@@ -44,9 +44,11 @@ worktreeSeeds:
 dependsPattern: 'Depends on #(\d+)'
 # Native GitHub issue types; [] when the repository has none.
 issueTypes: [Bug, Feature, Task]
-# New request on the APM board: issues start in Triage, written in English.
+# New request on the APM board: issues start in Triage.
 intake:
   state: Triage
+# The language of GitHub text and repository documents that agents and the board write for this repository.
+submit:
   language: en
 # Mirror state labels into GitHub's native issue Status field.
 nativeStatus: false

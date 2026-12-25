@@ -11,6 +11,7 @@ import { readRegistry } from "../repos.mjs";
 import { repoSlug } from "../state.mjs";
 import { applyReady, formatReady, planReady } from "./migrate-ready.mjs";
 import { applyCapacity, capacityIsEmpty, formatCapacity, planCapacity } from "./migrate-capacity.mjs";
+import { applyLanguage, formatLanguage, languageIsEmpty, planLanguage } from "./migrate-language.mjs";
 import { describeRefresh, refreshRepoBase } from "./repo-base.mjs";
 import { badge, checkAll, explain, getIn, resolveConfig, setIn } from "./resolve.mjs";
 import { allParticipatingProviders } from "../providers.mjs";
@@ -83,7 +84,7 @@ export function configExplain(store, key, { json = false, primary } = {}) {
       chain.forEach((s, i) => lines.push(line(s, i === chain.length - 1)));
     }
   else lines.push("  (no layer sets it; schema default none)");
-  lines.push("(* wins; layers: kit -> repo -> profile -> runtime)");
+  lines.push("(* wins; layers: kit -> repo -> host -> profile -> runtime)");
   return { out: lines.join("\n") };
 }
 
@@ -522,15 +523,17 @@ export function migrate(store, { apply = false, force = false, name = "default",
   });
   // The implementer cap key (migrate-capacity.mjs): config files and runtime overrides, no pause or lease needed.
   const capacity = ready.map((r, i) => planCapacity(targets[i].store, { gh: r.ctx.gh }));
+  // The language key (migrate-language.mjs): the example file only.
+  const language = ready.map((r, i) => planLanguage(targets[i].store, { gh: r.ctx.gh }));
   if (!apply) {
     const v1 = wantV1 ? planMigration(store, { name, primary, stateDir }) : null;
     // The config of this checkout still names the old state until the rename ran, so the v1 check cannot pass yet.
-    if (v1 && (ready.some((r) => r.plan.config.some((c) => c.kind === "example")) || capacity.some((c) => c.files.some((f) => f.kind === "example")))) {
+    if (v1 && (ready.some((r) => r.plan.config.some((c) => c.kind === "example")) || capacity.some((c) => c.files.some((f) => f.kind === "example")) || language.some((l) => l.files.length))) {
       v1.blockers = [];
       v1.notes.push("the v1 import checks the config after the other migration steps");
     }
-    const out = [v1 ? formatMigration(v1) : null, ...ready.map((r) => formatReady(r.plan)), ...capacity.map((c) => formatCapacity(c))].filter(Boolean).join("\n");
-    return json ? { json: { applied: false, ...(v1 ?? {}), ready: ready.map((r) => r.plan), capacity } } : { out };
+    const out = [v1 ? formatMigration(v1) : null, ...ready.map((r) => formatReady(r.plan)), ...capacity.map((c) => formatCapacity(c)), ...language.map((l) => formatLanguage(l))].filter(Boolean).join("\n");
+    return json ? { json: { applied: false, ...(v1 ?? {}), ready: ready.map((r) => r.plan), capacity, language } } : { out };
   }
   // The state rename first: the v1 import checks the config, which is invalid until the rename ran, and one failure
   // never stops the other.
@@ -545,6 +548,17 @@ export function migrate(store, { apply = false, force = false, name = "default",
     try {
       capacityDone.push({ repo: capacity[i].repo, ...applyCapacity(t.store, { by }) });
       lines.push(formatCapacity(capacity[i], { applied: true }));
+    } catch (e) {
+      failed.push(String(e.message));
+    }
+  });
+  const languageDone = [];
+  targets.forEach((t, i) => {
+    if (languageIsEmpty(language[i])) return;
+    failed.push(...language[i].errors.map((e) => `${language[i].repo}: ${e}`));
+    try {
+      languageDone.push({ repo: language[i].repo, ...applyLanguage(t.store) });
+      lines.push(formatLanguage(language[i], { applied: true }));
     } catch (e) {
       failed.push(String(e.message));
     }
@@ -579,5 +593,5 @@ export function migrate(store, { apply = false, force = false, name = "default",
   if (!failed.length) lines.push("Next: apm-flow doctor, restart the agent sessions (they hold the old skills), then apm-flow resume (in each repository you paused).");
   else lines.push(`${failed.length} repository step(s) failed: fix the cause and run again; do not resume dispatch yet.`);
   const exit = failed.length ? 1 : 0;
-  return json ? { json: { applied: true, ...(v1 ?? {}), done, ready: results, capacity: capacityDone, failed }, exit } : { out: lines.join("\n"), exit };
+  return json ? { json: { applied: true, ...(v1 ?? {}), done, ready: results, capacity: capacityDone, language: languageDone, failed }, exit } : { out: lines.join("\n"), exit };
 }

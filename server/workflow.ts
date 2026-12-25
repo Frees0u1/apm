@@ -1,5 +1,6 @@
 import YAML from "yaml";
 import { BLOCKED_TEMPLATE, DEFAULT_WORKFLOW, INTAKE_STATES, LABEL_GROUPS, LANGUAGE_TAG, unblockProblem, workflowSchema, type RepoWorkflow, type Workflow } from "../shared/contracts.ts";
+import { STALE_KEYS } from "../shared/config-schema.mjs";
 import { staleStateErrors } from "../shared/state-rename.mjs";
 import { ignore } from "../shared/ignore.mjs";
 import { firstLine } from "../shared/helpers.mjs";
@@ -68,15 +69,15 @@ export function resolveWorkflow(text: string | null): { workflow: Workflow; erro
   let intake: Raw | undefined;
   if (doc.intake !== undefined && doc.intake !== null) {
     intake = obj(doc.intake) ? { ...obj(doc.intake) } : undefined;
-    if (!intake) errors.push("intake: a mapping of state, language and guidance");
+    if (!intake) errors.push("intake: a mapping of state and guidance");
     else {
       const known = states.length ? states : DEFAULT_WORKFLOW.stateLabels;
       if (intake.state !== undefined && !((INTAKE_STATES as readonly unknown[]).includes(intake.state) && known.includes(intake.state as string))) {
         errors.push("intake.state: Triage or Backlog, and one of the state labels");
         delete intake.state;
       }
-      if (intake.language !== undefined && !(typeof intake.language === "string" && (intake.language === "" || LANGUAGE_TAG.test(intake.language)))) {
-        errors.push("intake.language: empty, or a language tag such as en or zh-CN");
+      if (intake.language !== undefined) {
+        errors.push(STALE_KEYS["intake.language"]);
         delete intake.language;
       }
       if (intake.guidance !== undefined && typeof intake.guidance !== "string") {
@@ -85,12 +86,22 @@ export function resolveWorkflow(text: string | null): { workflow: Workflow; erro
       }
     }
   }
+  let submit: Raw | undefined;
+  if (doc.submit !== undefined && doc.submit !== null) {
+    submit = obj(doc.submit) ? { ...obj(doc.submit) } : undefined;
+    if (!submit) errors.push("submit: a mapping with {language}");
+    else if (submit.language !== undefined && !(typeof submit.language === "string" && LANGUAGE_TAG.test(submit.language))) {
+      errors.push("submit.language: a language tag such as en or zh-CN");
+      delete submit.language;
+    }
+  }
   const candidate: Raw = {
     stateLabels: states.length ? states : undefined,
     verdictPattern: board.verdictPattern,
     blocked: { label: BLOCKED_LABEL, template: board.blockedTemplate || BLOCKED_TEMPLATE, unblockTo: board.unblockTo },
     selfApprove: doc.approveCommand,
     intake,
+    submit,
     issueTypes: doc.issueTypes,
     labels,
     maintainers: doc.maintainers,
@@ -116,7 +127,7 @@ export function resolveWorkflow(text: string | null): { workflow: Workflow; erro
     // Drop every field with a problem, then try again with its default.
     for (const issue of parsed.error.issues) {
       const [top, sub] = issue.path.map(String);
-      const nested = (top === "blocked" || top === "intake") && sub && candidate[top];
+      const nested = (top === "blocked" || top === "intake" || top === "submit") && sub && candidate[top];
       const field = nested ? `${top}.${sub}` : top;
       errors.push(`${KEY[field] ?? field}: ${issue.message}`);
       if (nested) (candidate[top] as Raw)[sub] = undefined;

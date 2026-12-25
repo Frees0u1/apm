@@ -16,7 +16,7 @@ const labels = [
   { name: "Area:Board", group: "area" as const, description: "" },
   { name: "Size:S", group: "size" as const, description: "" },
 ];
-const intake = { state: "Triage" as const, language: "", guidance: "" };
+const intake = { state: "Triage" as const, guidance: "" };
 
 test("prompt: the forms, the allowed labels and the words, and nothing else", () => {
   const p = draftPrompt({ repo: "acme/widgets", text: "  the login button is grey\nin dark mode ", formats: kitFormats(), labels, intake: { ...intake, guidance: "Name the screen." } });
@@ -27,8 +27,10 @@ test("prompt: the forms, the allowed labels and the words, and nothing else", ()
   assert.doesNotMatch(p, /Size:S/, "only priority and area labels are offered");
   assert.match(p, /# Repository guidance\n\nName the screen\./);
   assert.match(p, /<request>\nthe login button is grey\nin dark mode\n<\/request>$/);
-  assert.match(p, /language of the request/);
-  assert.match(draftPrompt({ repo: "a/b", text: "x", formats: kitFormats(), labels, intake: { ...intake, language: "en" } }), /language tagged en/);
+  assert.match(p, /language tagged en\./, "the language defaults to en, whatever the request's language");
+  assert.match(draftPrompt({ repo: "a/b", text: "登录按钮是灰色的", formats: kitFormats(), labels, intake, submitLanguage: "en" }), /language tagged en\./);
+  assert.match(draftPrompt({ repo: "a/b", text: "x", formats: kitFormats(), labels, intake, submitLanguage: "zh-CN" }), /language tagged zh-CN\./);
+  assert.doesNotMatch(p, /language of the request/);
 });
 
 test("answer: parsed from JSON, a fenced block or braces; unknown types and labels are dropped", () => {
@@ -131,7 +133,8 @@ test("formats: issue forms become sections; config.yml is skipped; the kit's cop
 test("settings and workflow: requests and intake default sensibly", () => {
   assert.deepEqual(settingsSchema.parse({}).requests, { provider: "", model: "" });
   const w = workflowSchema.parse({});
-  assert.deepEqual(w.intake, { state: "Triage", language: "", guidance: "" });
+  assert.deepEqual(w.intake, { state: "Triage", guidance: "" });
+  assert.deepEqual(w.submit, { language: "en" });
   assert.deepEqual(w.issueTypes, []);
   assert.equal(remoteRepo("git@github.com:acme/widgets.git\n"), "acme/widgets");
   assert.equal(remoteRepo("https://github.com/acme/widgets"), "acme/widgets");

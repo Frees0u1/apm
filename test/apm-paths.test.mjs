@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { configHome, registryPath, stateBase, stateDirOf, xdgConfigBase, xdgStateBase } from "../server/apm-paths.mjs";
+import { configHome, preferencesPath, registryPath, stateBase, stateDirOf, xdgConfigBase, xdgStateBase } from "../server/apm-paths.mjs";
 import { configHome as kitConfigHome, stateDirOf as kitStateDirOf } from "../workflow/lib/config/paths.mjs";
 import { registryPath as kitRegistryPath } from "../workflow/lib/repos.mjs";
 import { stateBase as boardStateBase } from "../server/agents.ts";
@@ -19,6 +19,11 @@ test("apm-paths: unset values use the home directory", () => {
   assert.equal(registryPath(env), path.join(HOME, ".config", "apm", "repositories.json"));
   assert.equal(stateBase(env), path.join(HOME, ".local", "state", "apm"));
   assert.equal(stateDirOf("Owner/repo", env), path.join(HOME, ".local", "state", "apm", "Owner-repo"));
+});
+
+test("apm-paths: the host preferences file is preferences.json in the config home", () => {
+  assert.equal(preferencesPath({ HOME }), path.join(HOME, ".config", "apm", "preferences.json"));
+  assert.equal(preferencesPath({ HOME, APM_CONFIG_HOME: "/tmp/apm-cfg" }), path.join("/tmp/apm-cfg", "preferences.json"));
 });
 
 test("apm-paths: absolute XDG values are used as given", () => {

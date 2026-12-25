@@ -51,8 +51,10 @@ const DEFAULTS = {
   worktreeSeeds: [],
   dependsPattern: "Depends on #(\\d+)",
   issueTypes: [],
-  // New requests filed from the board (docs/design.md section 6): start state, issue language, drafting guidance.
-  intake: { state: "Triage", language: "", guidance: "" },
+  // New requests filed from the board (docs/design.md section 6): start state and drafting guidance.
+  intake: { state: "Triage", guidance: "" },
+  // The language of GitHub text and repository documents that agents and the board write (docs/configuration.md).
+  submit: { language: "en" },
   nativeStatus: false,
   commands: { test: "", setup: "", deploy: "" },
   checks: {},
@@ -114,7 +116,7 @@ export function parseConfig(text) {
 
 export function validateConfig(raw) {
   const c = { ...DEFAULTS, ...raw };
-  for (const k of ["commands", "dispatch", "quota", "schedule", "review", "board", "report", "designSkills", "docSkills", "selfReview", "intake", "stats", "balancer"]) c[k] = { ...DEFAULTS[k], ...(isObj(raw[k]) ? raw[k] : {}) };
+  for (const k of ["commands", "dispatch", "quota", "schedule", "review", "board", "report", "designSkills", "docSkills", "selfReview", "intake", "submit", "stats", "balancer"]) c[k] = { ...DEFAULTS[k], ...(isObj(raw[k]) ? raw[k] : {}) };
   c.dispatch.backlog = { ...DEFAULTS.dispatch.backlog, ...(isObj(raw.dispatch?.backlog) ? raw.dispatch.backlog : {}) };
   c.dispatch.nonBlocking = { ...DEFAULTS.dispatch.nonBlocking, ...(isObj(raw.dispatch?.nonBlocking) ? raw.dispatch.nonBlocking : {}) };
   c.dispatch.roles = isObj(raw.dispatch?.roles) ? { ...raw.dispatch.roles } : {};
@@ -345,13 +347,19 @@ function checkSkills(c, raw, errors) {
 // The board checks intake with the same rules and messages (server/workflow.ts); a test keeps them aligned.
 function checkIntake(c, raw, errors, states) {
   if (raw.intake !== undefined && raw.intake !== null && !isObj(raw.intake)) {
-    errors.push("intake: a mapping of state, language and guidance");
+    errors.push("intake: a mapping of state and guidance");
     return;
   }
   const known = states.length ? states : STATES;
   if (!["Triage", "Backlog"].includes(c.intake.state) || !known.includes(c.intake.state)) errors.push("intake.state: Triage or Backlog, and one of the state labels");
-  if (typeof c.intake.language !== "string" || (c.intake.language !== "" && !/^[a-z]{2,3}(-[A-Za-z0-9]+)*$/.test(c.intake.language))) errors.push("intake.language: empty, or a language tag such as en or zh-CN");
+  if (raw.intake?.language !== undefined) errors.push(STALE_KEYS["intake.language"]);
   if (typeof c.intake.guidance !== "string") errors.push("intake.guidance: a string");
+}
+
+// Checked on its own, so a bad `intake` never hides a bad `submit` (the board reports both in one pass).
+function checkSubmit(c, raw, errors) {
+  if (raw.submit !== undefined && raw.submit !== null && !isObj(raw.submit)) errors.push("submit: a mapping with {language}");
+  else if (typeof c.submit.language !== "string" || !/^[a-z]{2,3}(-[A-Za-z0-9]+)*$/.test(c.submit.language)) errors.push("submit.language: a language tag such as en or zh-CN");
 }
 
 function checkBoardAndIntake(c, raw, errors) {
@@ -366,6 +374,7 @@ function checkBoardAndIntake(c, raw, errors) {
     errors.push("board.verdictPattern: a regular expression");
   }
   checkIntake(c, raw, errors, states);
+  checkSubmit(c, raw, errors);
   if (c.board.blockedTemplate !== "" && (typeof c.board.blockedTemplate !== "string" || !c.board.blockedTemplate.startsWith("<!-- apm:blocked -->") || !/\{reason\}/.test(c.board.blockedTemplate) || !/\{needed\}/.test(c.board.blockedTemplate))) errors.push("board.blockedTemplate: starts with <!-- apm:blocked --> and contains {reason} and {needed}");
 }
 

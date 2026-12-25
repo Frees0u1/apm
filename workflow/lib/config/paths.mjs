@@ -9,9 +9,9 @@
 // replaces the whole base (tests point it at a temporary directory).
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { configHome, stateDirOf } from "../../../server/apm-paths.mjs";
+import { configHome, preferencesPath, stateDirOf } from "../../../server/apm-paths.mjs";
 
-export { configHome, stateDirOf };
+export { configHome, preferencesPath, stateDirOf };
 
 // owner/repo -> its directory; a repository without a remote is local/<name>, as repoSlug gives it.
 export function repoConfigDir(slug, env = process.env) {

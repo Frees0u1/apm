@@ -662,6 +662,7 @@ test("panel view: config rows are grouped, badges name their source, values pars
   assert.deepEqual(sourceBadge({ layer: "runtime", until: "2026-12-06T18:00:00" }, NOW), { text: "override · until 18:00", kind: "override" });
   assert.equal(sourceBadge("grant", NOW).text, "grant · all profiles");
   assert.equal(sourceBadge({ layer: "kit" }, NOW).text, "kit");
+  assert.deepEqual(sourceBadge({ layer: "host" }, NOW), { text: "board settings", kind: "host" });
   assert.deepEqual([parseValue("3", "dispatch.capacity.implementer"), parseValue("codebuddy, claude", "dispatch.providers"), parseValue("claude", "dispatch.provider")], [3, ["codebuddy", "claude"], "claude"]);
   assert.deepEqual(changeErrors("dispatch.capacity.implementer", 3), []);
   assert.ok(changeErrors("dispatch.capacity.implementer", -1).length);
