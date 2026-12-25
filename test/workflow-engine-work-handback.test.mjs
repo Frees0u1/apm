@@ -214,6 +214,10 @@ test("handbackCheck: a refused agent, missing evidence and a closed issue are re
   assert.equal(noEvidence.ok, false);
   assert.equal(noEvidence.missing.length, 1);
   assert.match(formatHandback(noEvidence), /missing: .*screenshots/);
+  const checks = { "web-test": { command: "npm --prefix client test", paths: ["client/**"] } };
+  const noCheck = await handbackCheck(s.engine, readGh(), { target: 30, agent: agent.agentId, caller, readInputs: () => ({ body: "## Verification: screenshots\nshots", files: ["client/a.tsx"], verification, checks }) });
+  assert.equal(noCheck.ok, false, "a matched path-scoped check the body does not name stops the handback");
+  assert.match(noCheck.missing.join(), /Check: web-test is missing/);
   const forced = await handbackCheck(s.engine, readGh(), { target: 30, agent: agent.agentId, caller, anyway: true, readInputs: () => ({ body: "no sections", files: ["client/a.tsx"], verification }) });
   assert.equal(forced.ok, true, "--anyway goes on");
   assert.equal(forced.missing.length, 1);

@@ -6,7 +6,7 @@ import path from "node:path";
 import YAML from "yaml";
 import { check } from "./doctor.mjs";
 import { ignore } from "../../shared/ignore.mjs";
-import { DEFAULT_DOMAINS } from "../../shared/config-schema.mjs";
+import { DEFAULT_DOMAINS, checkEntries } from "../../shared/config-schema.mjs";
 import { pathsOverlap } from "./plan.mjs";
 
 // The workflow files of the repository, [{ file, text }].
@@ -62,7 +62,7 @@ export function commandsTestCheck(config) {
 // no workflow `run:` step runs (as the command itself or with more arguments). Warnings: the implementer still runs
 // the check and fails visibly. `workflows` is [{ file, text }]; nothing is executed.
 export function checksCheck(checks, { root, which, exists, workflows = [] } = {}) {
-  const entries = Object.entries(checks && typeof checks === "object" && !Array.isArray(checks) ? checks : {}).filter(([, c]) => typeof c === "string" && c.trim());
+  const entries = checkEntries(checks).map((c) => [c.name, c.command]);
   if (!entries.length) return [];
   const unresolved = entries.filter(([, c]) => {
     const program = checkProgram(c);

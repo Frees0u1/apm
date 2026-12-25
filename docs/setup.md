@@ -74,7 +74,7 @@ apm-flow skills install --provider claude   # also supports codebuddy, codex, ag
 apm-flow doctor
 ```
 
-**Proposing checks for your stack.** `apm-flow init --propose` inspects marker files for Go, Maven, Gradle, npm, Rust, and Python without running any toolchain. It prints proposed `checks`, a matching CI workflow, and recommended lint presets. Nothing is written until you choose:
+**Proposing checks for your stack.** `apm-flow init --propose` inspects marker files for Go, Maven, Gradle, npm, Rust, and Python without running any toolchain. It looks in the root and in folders one or two levels down, such as `demos/web/`. It prints proposed `checks`, a matching CI workflow, and recommended lint presets. A folder stack that the root does not have gets path-scoped checks (`{command, paths}`): the implementer runs them only when a change touches that folder. Nothing is written until you choose:
 
 - `apm-flow init --checks` adds checks to `.github/apm.example.yml` when it has none.
 - `apm-flow init --ci` writes `.github/workflows/apm-checks.yml` when it is missing (`--force` replaces it).

@@ -200,7 +200,8 @@ function initProposals(cli, { root, example, force, EXAMPLE_PATH }, { formatProp
 // The kit has no default test command and init writes none: a stack guess can be worse than what the repository
 // wants. When the example leaves commands.test empty and a stack is found, name that stack's test command as a hint.
 function testCommandHint(baseline, example, YAML) {
-  const tests = Object.entries(baseline.checks).filter(([name]) => name === "test" || name.endsWith("-test")).map(([, cmd]) => cmd);
+  // Only a root stack's test is a hint for the full test: a path-scoped one ({command, paths}) covers one folder.
+  const tests = Object.entries(baseline.checks).filter(([name, cmd]) => typeof cmd === "string" && (name === "test" || name.endsWith("-test"))).map(([, cmd]) => cmd);
   if (!tests.length || !fs.existsSync(example)) return null;
   let current;
   try {

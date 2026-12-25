@@ -369,7 +369,9 @@ Work
                                             and the changed files from the local diff against <ref>
   artifacts <pr>                            list each \`verification\` entry of the base config whose paths match the
   artifacts --body-file <f> [--base <ref>]  diff and whose \`Verification: <name>\` PR body section is missing or
-  [--design]                                empty; exit 1 with the list, \`ok\` otherwise. The second form reads a
+  [--design]                                empty, and each path-scoped check whose paths match the diff and whose
+                                            command the body does not name; exit 1 with the list, \`ok\`
+                                            otherwise. The second form reads a
                                             draft body from <f> and the diff against <ref>. A \`Capture:\` line is
                                             always checked; --design also requires one (a design draft)
   skills check <pr> [--json]                the writing and design skills the PR requires, the ones its issue's
