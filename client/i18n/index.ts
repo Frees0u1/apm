@@ -4,9 +4,9 @@ import { useMemo, useSyncExternalStore } from "react";
 import { CATALOGS } from "./catalogs/index.ts";
 import en, { type Message, type MessageKey, type Plural } from "./catalogs/en.ts";
 
-export type { Message, MessageKey };
+export type { MessageKey };
 export type Catalog = { meta: { tag: string; name: string }; messages: Partial<Record<MessageKey, Message>> };
-export type Values = Record<string, string | number>;
+type Values =Record<string, string | number>;
 
 const DEFAULT_TAG = en.meta.tag;
 
