@@ -15,7 +15,7 @@ import { clearStall, readStalls } from "./stalls.mjs";
 import { retargetReviewer, reviewerHeadOf } from "./reviews.mjs";
 import { readQueue, samePath } from "./store.mjs";
 import { engineState, stateOf } from "./state/index.mjs";
-import { cancelByEngine, stopForCancel } from "./stop.mjs";
+import { cancelByEngine, isExternal, stopForCancel } from "./stop.mjs";
 import { defaultGit, externalUnusable } from "./worktrees.mjs";
 
 const EXPLICIT_QUOTA = [
@@ -849,7 +849,7 @@ export async function dispatchContinuation(engine, run, backend, { skillsDrift =
   }
   // A PR may exist now: the session's name follows (`#2/impl` becomes `#2/PR5/impl`). Best effort, after the turn is sent.
   const title = runTitle(withPr(run, session.job?.pr), built.title);
-  if (typeof backend.rename === "function" && title !== (agent.title ?? null)) {
+  if (!isExternal(run.backend) && typeof backend.rename === "function" && title !== (agent.title ?? null)) {
     try {
       await backend.rename(run.backend, { title, workspaceTitle: built.workspaceTitle ?? null });
     } catch (e) {
