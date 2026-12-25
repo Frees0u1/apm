@@ -13,6 +13,7 @@ import {
 } from "../shared/contracts";
 import type { ForYouFeed } from "../shared/panel.ts";
 import { feedGate } from "./feed-gate";
+import { useT } from "./i18n";
 import { useAct, type Act } from "./act";
 import { useBoardSubscription } from "./board-subscription";
 import { SupervisorSays } from "./ApmFeeds";
@@ -35,10 +36,11 @@ const NO_VIEWS: readonly string[] = [];
 const AGENTS_VIEW: readonly string[] = ["agents"];
 const APM_VIEW: readonly string[] = ["apm"];
 function useFeed<T>(sub: Parameters<typeof useBoardSubscription>[0], repo: string, views: readonly string[] = NO_VIEWS) {
+  const t = useT();
   const [data, setData] = useState<{ repo: string; value: T } | null>(null);
   const state = useBoardSubscription(sub, { repo }, (e) => setData({ repo, value: e as T }), { trackTiming: views });
   const value = data?.repo === repo ? data.value : null;
-  const g = feedGate(state, value !== null);
+  const g = feedGate(t, state, value !== null);
   const gate = useMemo<FeedGateState>(() => ({ state: g.state, error: g.error, retry: state.retry }), [g.state, g.error, state.retry]);
   return { data: value, state, gate };
 }

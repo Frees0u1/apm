@@ -22,19 +22,19 @@ export const GROUPS = [
   { view: "Onboarding", file: "SettingsView.tsx", component: "Onboarding", controls: [["Connect repository", "Connect repository"]] },
 
   // ── Tasks ────────────────────────────────────────────────────
-  { view: "Tasks", file: "TaskBoard.tsx", component: "TaskBoard", sheets: [["Move sheet", "{picking ? `#${picking.number}` : \"Move\"}"]], controls: [["Move target", "{columnTitle(s)}"], ["Move sheet action", "{`${a.label} #${picking.number}`}"]] },
-  { view: "Block dialog", file: "TaskBoard.tsx", component: "BlockBody", sheets: [["Block dialog", "Block "]], controls: [["Cancel", "Cancel"], ["Block", "Block issue "]] },
+  { view: "Tasks", file: "TaskBoard.tsx", component: "TaskBoard", sheets: [["Move sheet", "{picking ? `#${picking.number}` : t(\"tasks.move.title\")}"]], controls: [["Move target", "{columnTitle(s)}"], ["Move sheet action", "{`${a.label} #${picking.number}`}"]] },
+  { view: "Block dialog", file: "TaskBoard.tsx", component: "BlockBody", sheets: [["Block dialog", "{t(\"tasks.block.title\", { ref: refOf(target, multi) })}"]], controls: [["Cancel", "{t(\"common.cancel\")}"], ["Block", "{t(\"tasks.block.a11y\", { ref: refOf(target, multi) })}"]] },
   { view: "Multiline field", file: "TaskBoard.tsx", component: "Multiline", controls: [["Text field", "{label}"]] },
   {
     view: "Task card", file: "TaskBoard.tsx", component: "IssueCard",
-    controls: [["Move", "Move #"], ["Primary action", "{primaryA11y}"]],
+    controls: [["Move", "{t(\"tasks.card.moveA11y\", { number: issue.number })}"], ["Primary action", "{primaryA11y}"]],
   },
   // The epic's block on a task card: progress and item rows only, no control.
   { view: "Epic line", file: "WaitingChip.tsx", component: "EpicLine", controls: [] },
-  { view: "Blocked preview", file: "TaskBoard.tsx", component: "BlockedPreview", controls: [["Open blocked reason", "Blocked "]] },
+  { view: "Blocked preview", file: "TaskBoard.tsx", component: "BlockedPreview", controls: [["Open blocked reason", "{t(\"tasks.blockedPreview.a11y\", { ref: refOf(issue, multi) })}"]] },
   {
-    view: "Blocked sheet", file: "TaskBoard.tsx", component: "BlockedSheet", sheets: [["Blocked sheet", "{issue ? `${issue.title} ${refOf(issue, multi)}` : \"Blocked\"}"]],
-    controls: [["Show more or less", "{more ? \"Show less\" : \"Show more\"}"], ["Open on GitHub", "Open on GitHub"], ["Reply", "Reply on #", 2]],
+    view: "Blocked sheet", file: "TaskBoard.tsx", component: "BlockedSheet", sheets: [["Blocked sheet", "{issue ? `${issue.title} ${refOf(issue, multi)}` : t(\"tasks.blocked.title\")}"]],
+    controls: [["Show more or less", "{more ? t(\"common.showLess\") : t(\"common.showMore\")}"], ["Open on GitHub", "{t(\"common.openOnGithub\")}"], ["Reply", "{t(\"tasks.reply.a11y\", { number: issue.number })}"], ["Reply and unblock", "{t(\"tasks.reply.unblockA11y\", { number: issue.number, state: unblockTo })}"]],
   },
   { view: "Run work buttons", file: "WorkClose.tsx", component: "RunWorkButtons", controls: [["Resume", '{t("review.work.resume", { n: issue })}'], ["Pause", '{t("review.work.pause", { n: issue })}'], ["Close", '{t("review.work.close", { n: issue })}']] },
   {
@@ -76,7 +76,7 @@ export const GROUPS = [
   // ── Board columns ────────────────────────────────────────────
   // The one error-with-Retry of every view that waits on a subscription (docs/board.md, Loading): Needs you, Providers,
   // Engine, Runtime, Runs, Tasks, the Agents line and Requests show it in place of their skeleton.
-  { view: "Feed loading", file: "FeedGate.tsx", component: "FeedRetry", controls: [["Retry", "Retry "]] },
+  { view: "Feed loading", file: "FeedGate.tsx", component: "FeedRetry", controls: [["Retry", "{t(\"common.retryWhat\", { what })}"]] },
   { view: "Columns", file: "Board.tsx", component: "Board", controls: [["Column", "{col.name && col.name !== col.title ? col.name : undefined}"], ["Open repository", "Open "]] },
   { view: "Column tabs", file: "Board.tsx", component: "Pills", controls: [["Column tab", "(no label)"]] },
 
@@ -125,36 +125,38 @@ export const GROUPS = [
   },
 
   // ── Requests ─────────────────────────────────────────────────
-  { view: "New request sheet", file: "Requests.tsx", component: "ComposeSheet", sheets: [["New request sheet", "New request"]] },
+  { view: "New request sheet", file: "Requests.tsx", component: "ComposeSheet", sheets: [["New request sheet", "{t(\"requests.compose.title\")}"]] },
   {
     view: "New request form", file: "Requests.tsx", component: "ComposeBody",
     controls: [
-      ["Repository", "{p.repo ? `Repository: ${p.repo}. Change` : \"Repository: none selected. Choose a repository\"}"], ["Repository choice", "{r}"],
-      ["Drafting agent", "Drafting agent: "], ["Drafting agent choice", "{o.label}"],
-      ["Request text", "Your request"], ["Add images", "Add images (or paste or drop them)"], ["Draft request", "Draft request"],
+      ["Repository", "{p.repo ? t(\"requests.compose.repositoryA11y\", { repo: p.repo }) : t(\"requests.compose.repositoryNoneA11y\")}"], ["Repository choice", "{r}"],
+      ["Drafting agent", "{t(\"requests.compose.agentA11y\", { label: shown.label })}"], ["Drafting agent choice", "{o.label}"],
+      ["Request text", "{t(\"requests.compose.yourRequest\")}"], ["Add images", "{t(\"requests.compose.addImages\")}"], ["Draft request", "{t(\"requests.compose.draftA11y\")}"],
     ],
   },
-  { view: "Request preview sheet", file: "Requests.tsx", component: "PreviewSheet", sheets: [["Request preview sheet", "Preview request"]] },
+  { view: "Request preview sheet", file: "Requests.tsx", component: "PreviewSheet", sheets: [["Request preview sheet", "{t(\"requests.preview.title\")}"]] },
   {
     view: "Request preview", file: "Requests.tsx", component: "PreviewBody",
-    controls: [["Draft feedback", "Feedback for the draft"], ["Regenerate draft", "Regenerate draft from feedback"], ["Discard draft", "Discard draft without filing"], ["File issue", '{p.done ? "Issue filed" : filing ? "Filing issue on GitHub" : "Confirm and file issue on GitHub"}']],
+    controls: [["Draft feedback", "{t(\"requests.preview.feedbackA11y\")}"], ["Regenerate draft", "{t(\"requests.preview.regenerateA11y\")}"], ["Discard draft", "{t(\"requests.preview.discardA11y\")}"], ["File issue", '{p.done ? t("requests.preview.filedA11y") : filing ? t("requests.preview.filingA11y") : t("requests.preview.confirmA11y")}']],
   },
-  { view: "Request toast", file: "Requests.tsx", component: "RequestToast", controls: [["Toast", "{a11y}"], ["Dismiss", "Dismiss"]] },
-  { view: "Requests indicator", file: "Requests.tsx", component: "RequestsIndicator", controls: [["Indicator", "{label}", 2], ["Open requests", "Requests: "]] },
-  { view: "Requests sheet", file: "Requests.tsx", component: "RequestsListOpen", sheets: [["Requests sheet", "Requests"]], controls: [["New request", "New request"]] },
+  { view: "Request toast", file: "Requests.tsx", component: "RequestToast", controls: [["Toast", "{a11y}"], ["Dismiss", "{t(\"requests.toast.dismiss\")}"]] },
+  { view: "Requests indicator", file: "Requests.tsx", component: "RequestsIndicator", controls: [["Indicator", "{label}", 2], ["Open requests", "{t(\"requests.indicator.a11y\", { words })}"]] },
+  { view: "Requests sheet", file: "Requests.tsx", component: "RequestsListOpen", sheets: [["Requests sheet", "{t(\"requests.list.title\")}"]], controls: [["New request", "{t(\"requests.compose.title\")}"]] },
   {
     view: "Request row", file: "Requests.tsx", component: "RequestRowCard",
     controls: [
-      ["Open draft preview", "Open draft preview"], ["Discard draft", "Discard draft"], ["Preview draft", "Preview draft before filing"],
-      ["Change", "Change #"], ["Close", "Close #"], ["Set type", "Set #"], ["Open", "Open #", 2], ["Edit", "Edit the request"], ["Retry", "Retry the request"], ["Clear", "Clear the failed request"],
+      ["Open draft preview", "{t(\"requests.row.previewOpenA11y\")}"], ["Discard draft", "{t(\"requests.toast.discardA11y\")}"], ["Preview draft", "{t(\"requests.previewA11y\")}"],
+      ["Change", "{t(\"requests.changeA11y\", { number })}"], ["Close", "{t(\"requests.row.closeA11y\", { number })}"], ["Set type", "{t(\"requests.row.setTypeA11y\", { number, type: r.typeDiscrepancy.requested })}"],
+      ["Open", "{t(\"requests.openA11y\", { number })}"], ["Open closed", "{t(\"requests.openA11y\", { number: r.number ?? \"\" })}"],
+      ["Edit", "{t(\"requests.editA11y\")}"], ["Retry", "{t(\"requests.row.retryA11y\")}"], ["Clear", "{t(\"requests.row.clearA11y\")}"],
     ],
   },
   {
     view: "Requests list", file: "Requests.tsx", component: "RequestsListBody",
-    controls: [["Submitted requests", "Submitted requests, "], ["Refresh", "Refresh submitted statuses"], ["Previous page", "Previous submitted requests page"], ["Next page", "Next submitted requests page"]],
+    controls: [["Submitted requests", "{t(\"requests.list.submittedA11y\", { count: submitted.length })}"], ["Refresh", "{t(\"requests.list.refresh\")}"], ["Previous page", "{t(\"requests.list.previousA11y\")}"], ["Next page", "{t(\"requests.list.nextA11y\")}"]],
   },
-  { view: "Request status card", file: "Requests.tsx", component: "IssueCardItem", controls: [["Open", "(no label)"]] },
-  { view: "Image thumbnails", file: "images.tsx", component: "Thumb", controls: [["Remove image", "Remove image "]] },
+  { view: "Request status card", file: "IssueCardItem.tsx", component: "IssueCardItem", controls: [["Open", "(no label)"]] },
+  { view: "Image thumbnails", file: "images.tsx", component: "Thumb", controls: [["Remove image", "{t(\"requests.images.remove\", { number: p.index + 1 })}"]] },
 
   // ── APM ──────────────────────────────────────────────────────
   { view: "Supervisor outbox", file: "SupervisorOutbox.tsx", component: "SupervisorOutbox", controls: [["Outbox button", "{label}"]], sheets: [["Outbox sheet", '{t("supervisor.outbox.title")}']] },
@@ -183,11 +185,11 @@ export const GROUPS = [
     view: "Non-blocking mode", file: "NonBlockingControl.tsx", component: "NonBlockingControl",
     controls: [["Toggle", "Toggle Non-blocking mode"], ["Wait threshold", "Non-blocking wait threshold"], ["Apply wait", "Apply non-blocking wait threshold"]],
   },
-  { view: "Task brief", file: "TaskBrief.tsx", component: "TaskBrief", sheets: [["Task brief", "{t?.title ?? \"Run\"}"]] },
-  { view: "Task brief", file: "TaskBrief.tsx", component: "HandOff", controls: [["Hand off", "Hand off "]] },
+  { view: "Task brief", file: "TaskBrief.tsx", component: "TaskBrief", sheets: [["Task brief", "{target?.title ?? t(\"brief.run\")}"]] },
+  { view: "Task brief", file: "TaskBrief.tsx", component: "HandOff", controls: [["Hand off", "{t(\"brief.handOff.a11y\", { run: runTitle(r), target: to.target })}"]] },
   {
     view: "Task brief", file: "TaskBrief.tsx", component: "RunButtons",
-    controls: [["Retry", "Retry "], ["Open agent", "Open the agent's conversation"], ["Confirm cancel", "Confirm cancel"], ["Keep run", "Keep the run"], ["Cancel", "Cancel "]],
+    controls: [["Retry", "{t(\"common.retryWhat\", { what: runTitle(r) })}"], ["Open agent", "{t(\"brief.openConversationA11y\")}"], ["Confirm cancel", "{t(\"brief.cancel.yesA11y\")}"], ["Keep run", "{t(\"brief.cancel.keepA11y\")}"], ["Cancel", "{t(\"brief.cancel.runA11y\", { run: runTitle(r) })}"]],
   },
   { view: "Runs", file: "RunsMore.tsx", component: "RunsMore", controls: [["Show more", "Show "]] },
   { view: "Runs", file: "RunSlots.tsx", component: "RoleGroup", controls: [["Change capacity", "Change "]] },
@@ -211,8 +213,8 @@ export const GROUPS = [
   { view: "Ship belt", file: "ShipBelt.tsx", component: "ShipCrate", controls: [["Open shipped crate", "{`${label}. Open`}"]], note: "When a crate ships and its drop ends, the belt adds a purple crate. At the same time, the shipped lane moves left and fades out, and the lanes to its right close the gap. With reduced motion, each exit is a plain state change." },
   { view: "Agents footer", file: "AgentsLine.tsx", component: "HistoryFooter", controls: [["Issue history issue number", "Issue history issue number"], ["Open issue history", "Open issue history"]] },
   {
-    view: "Already-running dialog", file: "AlreadyRunningDialog.tsx", component: "AlreadyRunningBody", sheets: [["Already-running dialog", "Implementer already running"]],
-    controls: [["Cancel", "Cancel"], ["Open run", "Open run "], ["Open agent", "Open agent for #"]],
+    view: "Already-running dialog", file: "AlreadyRunningDialog.tsx", component: "AlreadyRunningBody", sheets: [["Already-running dialog", "{t(\"tasks.alreadyRunning.title\")}"]],
+    controls: [["Cancel", "{t(\"common.cancel\")}"], ["Open run", "{t(\"tasks.alreadyRunning.openRunA11y\", { run: resolvedRun ?? \"\" })}"], ["Open agent", "{t(\"tasks.alreadyRunning.openAgentA11y\", { issue: target.issue })}"]],
   },
 
   // ── APM settings ─────────────────────────────────────────────

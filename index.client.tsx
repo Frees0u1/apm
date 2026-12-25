@@ -2,7 +2,7 @@ import type { PluginClientContext, PluginSidebarItemProps } from "@getpaseo/plug
 import { useSettings } from "@getpaseo/plugin/client";
 import { EntryRow, RichSidebar } from "./client/Sidebar";
 import { apmSettings, ISSUE_CARD_KIND, issueCardSchema, newRequestId, submitRequest } from "./shared/contracts";
-import { IssueCardItem } from "./client/Requests";
+import { IssueCardItem } from "./client/IssueCardItem";
 import { ApmScreen } from "./client/Screen";
 
 const ID = "apm";

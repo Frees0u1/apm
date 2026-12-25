@@ -13,6 +13,7 @@ import {
   type RunDetail, type RunRow, type RuntimeEntry,
 } from "../shared/contracts";
 import type { Act } from "./act";
+import { useT } from "./i18n";
 import { Btn, InlineError, MONO, msg, Sheet, Skeleton, useUi } from "./kit";
 import { RunDiagnostics } from "./RunDenials";
 import { RunAvatar, runAge, runTitle, StatePill } from "./run-ui";
@@ -47,14 +48,15 @@ type Props = {
 };
 
 export function TaskBrief(p: Props) {
-  const t = p.target;
+  const t = useT();
+  const target = p.target;
   const now = useNow(1000);
   return (
-    <Sheet title={t?.title ?? "Run"} open={!!t} onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ gap: space[3] }}>
-      {t ? (
+    <Sheet title={target?.title ?? t("brief.run")} open={!!target} onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ gap: space[3] }}>
+      {target ? (
         <>
-          {t.row ? <RunHeadline r={t.row} me={p.me} now={now} /> : t.sub ? <Note text={t.sub} /> : null}
-          {t.issue !== null ? <BriefBody {...p} t={t} issue={t.issue} now={now} /> : <SingleRun {...p} t={t} now={now} />}
+          {target.row ? <RunHeadline r={target.row} me={p.me} now={now} /> : target.sub ? <Note text={target.sub} /> : null}
+          {target.issue !== null ? <BriefBody {...p} t={target} issue={target.issue} now={now} /> : <SingleRun {...p} t={target} now={now} />}
         </>
       ) : null}
     </Sheet>
@@ -75,29 +77,31 @@ function BriefBody(p: Body & { issue: number }) {
 }
 
 function BriefTimeline(p: Body & { issue: number }) {
+  const t = useT();
   const read = useRpc(lineBrief);
   const shown = useKeyedRead(readKey(p.t), () => read({ repo: p.repo, issue: p.issue }) as Promise<LineBrief>);
-  if (shown?.error) return <InlineError text={`Couldn't read the brief: ${shown.error}`} />;
+  if (shown?.error) return <InlineError text={t("brief.readFailed", { error: shown.error })} />;
   if (!shown?.data) return <Skeleton h={120} />;
   const brief = shown.data;
-  const { rows } = briefView(brief, p.t.run, p.now, p.me);
+  const { rows } = briefView(t, brief, p.t.run, p.now, p.me);
   return (
     <>
-      {brief.truncated ? <Note text="Earlier history is cut off" /> : null}
-      {rows.length ? <Timeline rows={rows} /> : <Note text="No history yet" />}
+      {brief.truncated ? <Note text={t("brief.truncated")} /> : null}
+      {rows.length ? <Timeline rows={rows} /> : <Note text={t("brief.empty")} />}
     </>
   );
 }
 
 // A run with no issue: its own events, with the same details and actions.
 function SingleRun(p: Body) {
+  const t = useT();
   const { c } = useUi();
   const get = useRpc(runGet);
   const run = p.t.run;
   const shown = useKeyedRead(run && readKey(p.t), () => get({ repo: p.repo, run: run! }) as Promise<RunDetail>);
   return (
     <>
-      {!run ? <Note text="This run's details are not available" /> : shown?.error ? <InlineError text={`Couldn't read the run: ${shown.error}`} /> : !shown?.data ? <Skeleton h={56} /> : (
+      {!run ? <Note text={t("brief.runUnavailable")} /> : shown?.error ? <InlineError text={t("brief.runReadFailed", { error: shown.error })} /> : !shown?.data ? <Skeleton h={56} /> : (
         <View style={{ gap: space[1] }}>
           {shown.data.events.filter((e) => e.kind !== "run.update").map((e, i) => (
             <View key={i} style={{ flexDirection: "row", gap: space[3] }}>
@@ -139,11 +143,12 @@ function Note({ text }: { text: string }) {
 
 // One column, the time on the left, the lane mark and its line between time and text: the same on a phone and wide.
 function Timeline({ rows }: { rows: BriefRow[] }) {
+  const t = useT();
   const { c } = useUi();
   return (
     <View style={{ gap: space[2] }}>
       {rows.map((row, i) => {
-        if (row.kind === "round") return <Text key={`r${i}`} style={{ marginTop: space[2], fontSize: type.meta.fontSize, fontWeight: "600", color: c.foregroundMuted }}>{`↩ Round ${row.round}`}</Text>;
+        if (row.kind === "round") return <Text key={`r${i}`} style={{ marginTop: space[2], fontSize: type.meta.fontSize, fontWeight: "600", color: c.foregroundMuted }}>{t("brief.round", { round: row.round })}</Text>;
         if (row.kind === "gap") return <Dashed key={`g${i}`} text={row.text} label={row.label} />;
         return (
           <View key={row.key} accessible accessibilityLabel={row.label} style={{ flexDirection: "row", gap: space[3], opacity: row.selected || row.run === null ? 1 : 0.85 }}>
@@ -186,8 +191,9 @@ function Dashed({ text, label }: { text: string; label?: string }) {
 }
 
 function RunHeadline({ r, me, now }: { r: RunRow; me: string | null; now: number }) {
+  const t = useT();
   const { c } = useUi();
-  const h = headlineText(r, startedByText(r, me), runAge(r, now));
+  const h = headlineText(t, r, startedByText(r, me), runAge(r, now));
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
       <RunAvatar r={r} />
@@ -201,13 +207,14 @@ function RunHeadline({ r, me, now }: { r: RunRow; me: string | null; now: number
 }
 
 function UserWaitSuspendedCallout({ r, now }: { r: RunRow; now: number }) {
+  const t = useT();
   const { c } = useUi();
   const uws = r.userWaitSuspended!;
   const pending = uws.pendingResume;
-  const heading = pending ? "Answered — queued to resume" : "Temporarily suspended (waiting on you)";
+  const heading = pending ? t("brief.suspended.answered") : t("brief.suspended.title");
   const detail = pending
-    ? `Your answer (${pending.answer}) is recorded. This run resumes automatically as soon as a ${r.role} slot opens.`
-    : `Waiting on user judgment (${uws.reason}) for more than ${formatNonBlockingWait(uws.thresholdMinutes)} (since ${ago(uws.since, now)}). Its ${r.role} slot was released so other tasks can proceed.`;
+    ? t("brief.suspended.answeredDetail", { answer: pending.answer, role: r.role })
+    : t("brief.suspended.detail", { reason: uws.reason, wait: formatNonBlockingWait(uws.thresholdMinutes), since: ago(uws.since, now), role: r.role });
   return (
     <View style={{ backgroundColor: c.surface1, borderRadius: radius.control, borderWidth: 1, borderColor: pending ? c.border : c.statusWarning, padding: space[3], gap: space[1] }}>
       <Text style={{ fontSize: type.body.fontSize, fontWeight: "600", color: pending ? c.foreground : c.statusWarning }}>{heading}</Text>
@@ -218,19 +225,22 @@ function UserWaitSuspendedCallout({ r, now }: { r: RunRow; now: number }) {
 
 // Where the run's report came from, once there is a delivery or the run lost its report.
 function DeliveryLine({ r }: { r: RunRow }) {
+  const t = useT();
   const { c } = useUi();
   const del = r.delivery;
   if (!del && !["lost", "no_report"].includes(r.state)) return null;
   const checked = Array.isArray(del?.checked) ? (del!.checked as unknown[]).map(String).join(" · ") : null;
+  const what = del?.source ? t("brief.delivery.from", { source: del.source }) : t("brief.delivery.none");
   return (
     <Text selectable style={{ fontSize: type.meta.fontSize, color: needsAttention(r) ? c.statusDanger : c.foregroundMuted }}>
-      Delivery: {del?.source ? `report from ${del.source}` : "no report yet"}{checked ? ` · checked ${checked}` : ""}{del?.lastError ? ` · ${del.lastError}` : ""}{del?.publishError ? ` · publish failed: ${del.publishError}` : ""}
+      {t("brief.delivery.line", { what })}{checked ? ` · ${t("brief.delivery.checked", { checked })}` : ""}{del?.lastError ? ` · ${del.lastError}` : ""}{del?.publishError ? ` · ${t("brief.delivery.publishFailed", { error: del.publishError })}` : ""}
     </Text>
   );
 }
 
 // A run waiting for quota: wait in place, or hand it to a provider that has quota.
 function HandOff(p: Body & { r: RunRow }) {
+  const t = useT();
   const { c } = useUi();
   const handoff = useRpc(runHandoff);
   const { r } = p;
@@ -238,22 +248,23 @@ function HandOff(p: Body & { r: RunRow }) {
   return (
     <View style={{ gap: space[2] }}>
       <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>
-        {handOffText(r.queueReason?.pool ?? r.provider ?? "its provider", r.queueReason?.resetsAt ? clock(r.queueReason.resetsAt, p.now) : null)}
+        {handOffText(t, r.queueReason?.pool ?? r.provider ?? t("brief.handOff.itsProvider"), r.queueReason?.resetsAt ? clock(r.queueReason.resetsAt, p.now) : null)}
       </Text>
       {targets.length ? (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
-          {targets.map((t) => (
-            <Btn key={t.target} kind={t.available ? "secondary" : "quiet"} label={`Hand off to ${t.target}${t.available ? "" : " (no quota)"}`} a11y={`Hand off ${runTitle(r)} to ${t.target}`} disabled={!!p.a.busy}
-              onPress={() => void p.a.act(r.run, () => handoff({ repo: p.repo, run: r.run, to: t.target })).then((ok) => ok && p.onClose())} />
+          {targets.map((to) => (
+            <Btn key={to.target} kind={to.available ? "secondary" : "quiet"} label={t(to.available ? "brief.handOff.to" : "brief.handOff.toNoQuota", { target: to.target })} a11y={t("brief.handOff.a11y", { run: runTitle(r), target: to.target })} disabled={!!p.a.busy}
+              onPress={() => void p.a.act(r.run, () => handoff({ repo: p.repo, run: r.run, to: to.target })).then((ok) => ok && p.onClose())} />
           ))}
         </View>
-      ) : <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>No other provider in the active profile.</Text>}
+      ) : <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{t("brief.handOff.noProvider")}</Text>}
     </View>
   );
 }
 
 // Retry, Open conversation and Cancel (which asks once more before it cancels).
 function RunButtons(p: Body & { r: RunRow; act: ReturnType<typeof briefActions> }) {
+  const t = useT();
   const retry = useRpc(runRetry);
   const cancel = useRpc(runCancel);
   const { r, act } = p;
@@ -264,11 +275,11 @@ function RunButtons(p: Body & { r: RunRow; act: ReturnType<typeof briefActions> 
   const then = (call: () => Promise<{ message?: string }>) => () => void p.a.act(r.run, call).then((ok) => ok && p.onClose());
   return (
     <>
-      {act.retry ? <Btn kind="accent" label="Retry" a11y={`Retry ${runTitle(r)}`} disabled={busy} onPress={then(() => retry({ repo: p.repo, run: r.run }))} /> : null}
-      {act.open && p.openAgent ? <Btn kind="secondary" label="Open conversation" a11y="Open the agent's conversation" onPress={() => { p.onClose(); p.openAgent!(r.agentId!); }} /> : null}
-      {act.cancel && sure ? <Btn kind="danger" label="Yes, cancel" a11y="Confirm cancel" disabled={busy} onPress={then(() => cancel({ repo: p.repo, run: r.run }))} /> : null}
-      {act.cancel && sure ? <Btn kind="quiet" label="Keep" a11y="Keep the run" onPress={confirm.clear} /> : null}
-      {act.cancel && !sure ? <Btn kind="quiet" label="Cancel run" a11y={`Cancel ${runTitle(r)}`} onPress={() => confirm.press(r.run)} /> : null}
+      {act.retry ? <Btn kind="accent" label={t("common.retry")} a11y={t("common.retryWhat", { what: runTitle(r) })} disabled={busy} onPress={then(() => retry({ repo: p.repo, run: r.run }))} /> : null}
+      {act.open && p.openAgent ? <Btn kind="secondary" label={t("brief.openConversation")} a11y={t("brief.openConversationA11y")} onPress={() => { p.onClose(); p.openAgent!(r.agentId!); }} /> : null}
+      {act.cancel && sure ? <Btn kind="danger" label={t("brief.cancel.yes")} a11y={t("brief.cancel.yesA11y")} disabled={busy} onPress={then(() => cancel({ repo: p.repo, run: r.run }))} /> : null}
+      {act.cancel && sure ? <Btn kind="quiet" label={t("brief.cancel.keep")} a11y={t("brief.cancel.keepA11y")} onPress={confirm.clear} /> : null}
+      {act.cancel && !sure ? <Btn kind="quiet" label={t("brief.cancel.run")} a11y={t("brief.cancel.runA11y", { run: runTitle(r) })} onPress={() => confirm.press(r.run)} /> : null}
     </>
   );
 }
