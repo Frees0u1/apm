@@ -9,8 +9,9 @@ import {
   aboutView, acceptDesign, agentStats, supervisorSummary,docsList, docsRead, apmSettings, apmView, approvePr, requestChangesPr, boardChanges, boardIssues, boardIssuePreview, boardPrs, boardPrPreview, checkCheckouts, checkRepos, ghAccounts, commentIssue, clearRequest, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
   reopenRequest, refreshRequests, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, reviseRequest, selfApprovePr, setRequestType, statsCheckouts, submitRequest, toggleManual, undoRequest, whoami,
   sidebarSummary, configExplain, configGet, decideRpc, discussDecision, engineStatus, engineTickNow, forYouFeed, grantRevoke, inbox, nonBlockingSet, notifyLog, overrideAdd, supervisorStart, supervisorBindClaim, supervisorMode, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
-  profileUse, providerPause, runCancel, lineAt, lineBrief, lineChanged, runGet, runHandoff, mergedPage, runRetry, runsFeed, runsPage, attentionPage, runtimeExtend, runtimeFeed, runtimeRelease, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume, webhookNewSecret, webhookStatus,
+  profileUse, providerPause, runCancel, lineAt, lineBrief, lineChanged, runGet, runHandoff, mergedPage, runRetry, runsFeed, runsPage, attentionPage, runtimeExtend, runtimeFeed, runtimeRelease, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume, webhookNewSecret, webhookStatus, preferencesGet, preferencesSet,
 } from "./shared/contracts";
+import { isLanguageTag, readPreferences, writePreferences } from "./server/preferences.mjs";
 import * as board from "./server/board";
 import { readLegacy, readSettings, useStore } from "./server/config";
 import { cachedLogin, checkRepo, gh, listAccounts, whoami as ghWhoami } from "./server/gh";
@@ -393,6 +394,12 @@ export default function contribute(server: PluginServerContext) {
   server.handle(boardChanges, boardChangesHandler(watchers, () => ({ version, live: webhook.status().listening, repo: null, events: [] }), feedTimers));
   server.handle(webhookStatus, () => webhook.status());
   server.handle(webhookNewSecret, () => ({ secret: newWebhookSecret() }));
+  server.handle(preferencesGet, () => ({ language: readPreferences(process.env).language }));
+  server.handle(preferencesSet, ({ language }) => {
+    if (!isLanguageTag(language)) throw new Error(`Not a language tag: ${language}`);
+    writePreferences(process.env, { language });
+    return { ok: true as const };
+  });
   server.handle(refreshRequests, async (_input, { paseo }) => {
     await intake.refresh(paseo);
     return { ok: true as const };

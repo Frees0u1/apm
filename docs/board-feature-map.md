@@ -981,6 +981,7 @@ Component `BoardSettings` in `client/SettingsView.tsx`.
 | Name | Kind |
 |---|---|
 | Settings › Rich sidebar | control |
+| Settings › Language | control |
 | Settings › Notifications | control |
 | Settings › Open the notification events | control |
 | Settings › Discard | control |
