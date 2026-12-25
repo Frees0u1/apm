@@ -111,7 +111,7 @@ function FullFlow({ repo, openAgent, full, onFull, modeSwitch }: { repo: string;
   useTabFirstContent(shown !== null || !!line.error, { label: TAB.full });
 
   // The push feed has no data of its own: it fails when it errored, closed or never opened within STALL_MS.
-  const pushGate = feedGate(feed, false);
+  const pushGate = feedGate(t, feed, false);
   const push = pushGate.state === "failed" ? { error: pushGate.error, retry: feed.retry } : null;
   return (
     <AgentsLine data={shown} issues={issues} loading={!shown && line.isLoading} error={line.error ? message(line.error) : null} onRetry={() => void line.refetch()} push={push} fresh={fresh} openAgent={openAgent} full={full} onFull={onFull} modeSwitch={modeSwitch}

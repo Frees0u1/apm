@@ -43,7 +43,7 @@ export function RunSlotsPanel(p: Props) {
   // The card follows its run's newest row, and shows no more when the feed no longer lists the run.
   const live = shown ? p.data?.find((r) => r.run === shown.run.run) ?? null : null;
   // A status with no panel never fills the cells: say why, and no skeleton.
-  const noPanel = noPanelText(p.status);
+  const noPanel = noPanelText(t, p.status);
   if (noPanel) return <View style={{ gap: space[2] }}><Title text={t("runs.title")} /><InlineError text={t("runs.noPanel", { reason: noPanel })} /></View>;
   if (!p.data || !slots || !p.status?.panel) return <View style={{ gap: space[2] }}><Title text={t("runs.title")} /><FeedGate gate={p.gate} what={t("runs.what")} skeleton={<Skeleton h={132} r={radius.panel} />} /></View>;
   const holding = slotRuns(slots);

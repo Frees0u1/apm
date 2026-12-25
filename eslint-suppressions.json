@@ -16,9 +16,6 @@
     }
   },
   "client/AlreadyRunningDialog.tsx": {
-    "apm/no-ui-literal": {
-      "count": 9
-    },
     "complexity": {
       "count": 1
     }
@@ -69,11 +66,6 @@
     },
     "no-nested-ternary": {
       "count": 2
-    }
-  },
-  "client/FeedGate.tsx": {
-    "apm/no-ui-literal": {
-      "count": 3
     }
   },
   "client/GitHubFlow.tsx": {
@@ -133,14 +125,11 @@
     }
   },
   "client/Requests.tsx": {
-    "apm/no-ui-literal": {
-      "count": 111
-    },
     "complexity": {
       "count": 3
     },
     "no-nested-ternary": {
-      "count": 19
+      "count": 15
     }
   },
   "client/ReviewBoard.tsx": {
@@ -200,9 +189,6 @@
     }
   },
   "client/TaskBoard.tsx": {
-    "apm/no-ui-literal": {
-      "count": 39
-    },
     "complexity": {
       "count": 2
     },
@@ -211,9 +197,6 @@
     }
   },
   "client/TaskBrief.tsx": {
-    "apm/no-ui-literal": {
-      "count": 26
-    },
     "no-nested-ternary": {
       "count": 3
     }
@@ -251,11 +234,6 @@
       "count": 1
     }
   },
-  "client/feed-gate.ts": {
-    "apm/no-ui-literal": {
-      "count": 1
-    }
-  },
   "client/format.ts": {
     "apm/no-ui-literal": {
       "count": 5
@@ -270,11 +248,6 @@
   "client/github-flow.ts": {
     "apm/no-ui-literal": {
       "count": 1
-    }
-  },
-  "client/images.tsx": {
-    "apm/no-ui-literal": {
-      "count": 2
     }
   },
   "client/kit.tsx": {
@@ -318,9 +291,6 @@
     }
   },
   "client/startWorkFlow.ts": {
-    "apm/no-ui-literal": {
-      "count": 2
-    },
     "complexity": {
       "count": 1
     }
@@ -331,11 +301,6 @@
     },
     "no-nested-ternary": {
       "count": 3
-    }
-  },
-  "client/task-brief.ts": {
-    "apm/no-ui-literal": {
-      "count": 25
     }
   },
   "client/tint.ts": {

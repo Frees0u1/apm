@@ -6,6 +6,7 @@ import { Text, View } from "react-native";
 import { sidebarSummary, type SidebarSummary } from "../shared/contracts";
 import { apmSidebarIcon } from "./brand-svg";
 import { feedGate } from "./feed-gate";
+import { useT } from "./i18n";
 import { HAIRLINE, Press, TABULAR, UiContext, type Ui } from "./kit";
 import { useReduceMotion } from "./motion";
 import { localDayStart, sidebarView, type SidebarTile } from "./sidebarView";
@@ -36,7 +37,8 @@ export function RichSidebar(props: PluginSidebarItemProps) {
   const [summary, setSummary] = useState<SidebarSummary | null>(null);
   const feed = useBoardSubscription(sidebarSummary as never, { dayStart }, (e) => setSummary(e as SidebarSummary));
   // A failed or closed feed drops the old numbers; a stall before the first summary counts as failed too (client/feed-gate.ts).
-  const view = sidebarView(summary, feed.status === "error" || feed.status === "closed" || feedGate(feed, summary !== null).state === "failed");
+  const t = useT();
+  const view = sidebarView(summary, feed.status === "error" || feed.status === "closed" || feedGate(t, feed, summary !== null).state === "failed");
   const reduceMotion = useReduceMotion();
   const ui = useMemo<Ui>(
     () => ({ c: theme.colors, base: theme.colors, compact: layout.compact, touch: layout.compact || layout.platform !== "web", reduceMotion, multi: false }),
