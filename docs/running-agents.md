@@ -81,7 +81,7 @@ The engine always picks `Ready` issues first. Ready and Backlog use one order: p
 
 - Promotion posts an `apm:promoted` comment and logs a `backlog.promote` event in `events/<day>.jsonl` (shown in `apm-flow status` and in `apm-flow engine panel` output).
 - Candidates are ranked by priority, then lowest issue number.
-- Each tick promotes at most `dispatch.backlog.maxPerRun` issues (or the free capacity if unset), and only while an unpaused implementer provider stays below `dispatch.backlog.quotaPercent` (and `quota.pausePercent` / `quota.startWorkPercent` when lower) on both weekly windows and estimated session windows. Each issue promoted earlier in the same tick counts as `+1` planned turn.
+- Each tick promotes at most `dispatch.backlog.maxPerRun` issues (or the free capacity if unset), and only while an unpaused implementer provider stays below `dispatch.backlog.quotaPercent` (and `quota.pausePercent` / `quota.startWorkPercent` when lower, each per provider when set under `quota.providers.<p>`) on both weekly windows and estimated session windows. Each issue promoted earlier in the same tick counts as `+1` planned turn.
 - The next tick starts promoted issues through the normal admission gates.
 - Only issues opened or moved to `Backlog` by a maintainer or the trusted bot are eligible. Paused, held, drained, deferred, blocked-by-dependency, or open-PR issues are skipped.
 - An issue with no type or with a type outside `issueTypes` stays out. `apm-flow pool` and `apm-flow status` list each such issue with its number, priority, reason, and remedy. The list appears even when no candidate qualifies and even when budget or capacity stops Backlog work. `apm-flow promote` reports the same reason for that issue.
