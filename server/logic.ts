@@ -1,9 +1,10 @@
 import { ignore } from "../shared/ignore.mjs";
 import { sameName } from "../shared/helpers.mjs";
-import { hasMarker, phaseOf, reportBlockOf } from "../shared/markers.mjs";
-import { type Pr, type Repo, STALE_DESIGN, STALE_HEAD, VERDICT_LABELS } from "../shared/contracts.ts";
+import { hasMarker, phaseOf, planBlockOf, reportBlockOf } from "../shared/markers.mjs";
+import { type Pr, type Repo, STALE_DESIGN, STALE_HEAD, VERDICT_LABELS, type Workflow } from "../shared/contracts.ts";
 import { placePrReview, type PrPlacementEngine } from "../shared/review-placement.mjs";
-import { compareQueue } from "../shared/queue-order.mjs";
+import { compareQueue, labelNames } from "../shared/queue-order.mjs";
+import { KNOWN_PROVIDERS } from "../shared/config-schema.mjs";
 
 // The columns the engine takes work from, in the order it takes it (workflow/spec/states.md 1.1).
 const QUEUE_STATES = { Ready: "ready", Backlog: "backlog" } as const;
@@ -378,4 +379,61 @@ export const requestChangesPayload = (head: string, body: string) => JSON.string
 export function remoteRepo(url: string): string | null {
   const m = /^(?:[\w+.-]+:\/\/)?(?:[^@/\s]+@)?github\.com[:/]([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(url.trim());
   return m ? `${m[1]}/${m[2]}` : null;
+}
+
+// Whether an open issue holds a plan the engine still counts: the Planned chip on a Tasks card. It reads one snapshot
+// issue (items: its comments; lastEditedAt and editor: its body's last edit), so it costs no GitHub call. It follows
+// `planState` in workflow/lib/plan.mjs (spec: workflow/spec/states.md "Plans"): the newest plan comment from a trusted
+// actor (a maintainer, or the App's bot with `appSlug`) must lead with `<!-- apm:plan -->` and hold a plan block of the
+// right shape, and nothing after it makes it stale (a maintainer comment, a `stage-accepted` record, a body edit by a
+// maintainer or an unknown editor, a size label that differs from the plan's). The shape rules of the block are the
+// ones `validatePlan` checks, except `review.criticalPaths` and `check`. A comment list the snapshot cut short
+// (`complete: false`) may lack the plan or a later comment, so it gives no plan.
+export type PlanIssue = {
+  number: number; labels: { name: string }[]; items: { body: string; at: string; login: string; bot: boolean }[];
+  complete?: boolean; lastEditedAt?: string | null; editor?: string | null; editorBot?: boolean;
+};
+const PLAN_KEYS = ["v", "size", "ac", "nonGoals", "paths", "review", "children", "check"];
+const texts = (v: unknown, min = 0) => Array.isArray(v) && v.length >= min && v.every((s) => typeof s === "string" && s.trim());
+function reviewShapeOk(r: { reviewers?: unknown; why?: unknown } | null | undefined): boolean {
+  if (!r || typeof r !== "object" || Array.isArray(r) || !Array.isArray(r.reviewers) || typeof r.why !== "string" || !r.why.trim()) return false;
+  if (Object.keys(r).some((k) => !["reviewers", "why"].includes(k))) return false;
+  return r.reviewers.every((x: { focus?: unknown; paths?: unknown } | null) => !!x && typeof x === "object" && typeof x.focus === "string" && !!x.focus.trim() && texts(x.paths, 1) && Object.keys(x).every((k) => ["focus", "paths"].includes(k)));
+}
+function planShapeOk(p: Record<string, unknown>, sizes: string[]): boolean {
+  const size = typeof p.size === "string" ? sizes.find((s) => s === p.size || s.split(":").pop() === p.size) : undefined;
+  if (!size || p.v !== 1 || Object.keys(p).some((k) => !PLAN_KEYS.includes(k))) return false;
+  if (!texts(p.ac, 1) || !texts(p.nonGoals) || !texts(p.paths, 1)) return false;
+  if (p.check !== undefined && !(typeof p.check === "string" && /^(lint|type|test|doctor|api|none):\s*\S/.test(p.check))) return false;
+  const split = size === sizes.at(-1);
+  if (split ? !Array.isArray(p.children) || p.children.length < 2 : p.children !== undefined) return false;
+  return reviewShapeOk(p.review as { reviewers?: unknown; why?: unknown } | null | undefined);
+}
+export function hasCurrentPlan(issue: PlanIssue, config: Pick<Workflow, "maintainers" | "appSlug" | "labels">, repo: string): boolean {
+  if (issue.complete === false) return false;
+  const owner = repo.split("/")[0];
+  const maintainers = config.maintainers.map((m) => (m === "@owner" ? owner : m));
+  const isMaintainer = (login: string) => !!login && maintainers.some((m) => sameName(m, login));
+  const trusted = (login: string, bot: boolean) => isMaintainer(login) || (!!config.appSlug && bot && sameName(login, `${config.appSlug}[bot]`));
+  const sizes = config.labels.filter((l) => l.group === "size").map((l) => l.name);
+  const sizeNames = sizes.length ? sizes : ["Size:S", "Size:M", "Size:L"];
+  const items = issue.items ?? [];
+  const item = items.filter((i) => hasMarker(i.body, "plan") && trusted(i.login, i.bot)).sort((a, b) => a.at.localeCompare(b.at)).at(-1);
+  if (!item) return false;
+  const plan = planBlockOf(item.body);
+  if (!plan || !planShapeOk(plan, sizeNames)) return false;
+  // A maintainer's own words (not an agent's text under their login), or the engine's record of an accepted stage.
+  // Under `identity: human` an agent writes under the maintainer's login with a `[provider]` prefix (isAgentItem in workflow/lib/protocol.mjs).
+  const agentText = (i: { body: string; bot: boolean }) => i.bot || /^\s*<!-- [\w-]+:[\w-]+/.test(i.body)
+    || KNOWN_PROVIDERS.some((p) => i.body.trimStart().toLowerCase().startsWith(`[${p}]`));
+  const newer = items.some((i) => i.at > item.at && (i.body || "").trim()
+    && ((isMaintainer(i.login) && !agentText(i)) || (hasMarker(i.body, "stage-accepted") && trusted(i.login, i.bot))));
+  if (newer) return false;
+  const planned = sizeNames.find((s) => s === plan.size || s.split(":").pop() === plan.size);
+  const split = planned === sizeNames.at(-1);
+  const edited = !!issue.lastEditedAt && issue.lastEditedAt > item.at
+    && (!issue.editor || isMaintainer(issue.editor) || (!split && trusted(issue.editor, !!issue.editorBot)));
+  if (edited) return false;
+  const labeled = labelNames(issue).find((n) => sizeNames.includes(n));
+  return !labeled || labeled === planned;
 }
