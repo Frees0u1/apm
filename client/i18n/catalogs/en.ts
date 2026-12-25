@@ -8,6 +8,11 @@ const clientMessages = {
   "i18n.sample.title": "Board",
   "i18n.sample.greeting": "Hello, {name}",
   "i18n.sample.items": { one: "{count} item", other: "{count} items" },
+  "settings.language.title": "Language",
+  "settings.language.row": "Board language",
+  "settings.language.choose": "Choose the board language",
+  "settings.language.saved": "Language saved",
+  "settings.language.failed": "Couldn't save the language: {error}",
 } satisfies Record<string, Message>;
 
 export type MessageKey = keyof typeof clientMessages | KitMessageKey;
