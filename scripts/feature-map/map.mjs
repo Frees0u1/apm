@@ -19,7 +19,7 @@ export const GROUPS = [
     view: "Repository title", file: "RepoTitle.tsx", component: "RepoTitle", sheets: [["Repository sheet", "Repository"]],
     controls: [["Repository", "Repository: "], ["Repository choice", "{r}"]],
   },
-  { view: "Onboarding", file: "SettingsView.tsx", component: "Onboarding", controls: [["Connect repository", "Connect repository"]] },
+  { view: "Onboarding", file: "SettingsView.tsx", component: "Onboarding", controls: [["Connect repository", '{t("settings.board.connectA11y")}']] },
 
   // ── Tasks ────────────────────────────────────────────────────
   { view: "Tasks", file: "TaskBoard.tsx", component: "TaskBoard", sheets: [["Move sheet", "{picking ? `#${picking.number}` : \"Move\"}"]], controls: [["Move target", "{columnTitle(s)}"], ["Move sheet action", "{`${a.label} #${picking.number}`}"]] },
@@ -215,50 +215,50 @@ export const GROUPS = [
   },
 
   // ── APM settings ─────────────────────────────────────────────
-  { view: "APM configuration", file: "ApmSettings.tsx", component: "ApmConfigPage", controls: [["Back", '{focus === "profile" ? "Back to For you" : "Back to the APM view"}'], ["Discard", "Discard the changes"], ["Review and save", "Review and save the changes"]] },
+  { view: "APM configuration", file: "ApmSettings.tsx", component: "ApmConfigPage", controls: [["Back", '{focus === "profile" ? t("settings.apm.backForYouA11y") : t("settings.apm.backApmA11y")}'], ["Discard", '{t("settings.apm.discardA11y")}'], ["Review and save", '{t("settings.apm.reviewA11y")}']] },
   {
-    view: "Discard edits dialog", file: "ApmSettings.tsx", component: "DiscardEditsDialog", sheets: [["Discard edits dialog", "Discard "]],
-    controls: [["Keep editing", "Keep editing"], ["Discard", '{action ?? "Discard the changes and leave"}']],
+    view: "Discard edits dialog", file: "ApmSettings.tsx", component: "DiscardEditsDialog", sheets: [["Discard edits dialog", '{t("settings.apm.discardTitle", { count: leaving?.n ?? 0 })}']],
+    controls: [["Keep editing", '{t("settings.apm.keepEditing")}'], ["Discard", '{action ?? t("settings.apm.discardLeave")}']],
   },
   {
     view: "Profiles", file: "ApmSettings.tsx", component: "Profiles",
-    sheets: [["Profile sheet", "Profile"], ["Switch profile sheet", "{switching ? `Switch to ${switching}?` : \"Switch profile\"}"]],
+    sheets: [["Profile sheet", '{t("settings.apm.profile")}'], ["Switch profile sheet", '{switching ? t("settings.apm.switchTitle", { name: switching }) : t("settings.apm.switchProfile")}']],
     controls: [
-      ["Compare", "Compare the active profile with another"], ["New profile", "New profile"], ["Profile", "Profile: "], ["Profile choice", "{p.name}"],
-      ["Create from template", "Create from template "], ["Suggest as template", "Suggest the active profile as a template"], ["Cancel switch", "Cancel"], ["Switch", "Switch to "],
-      ["Let dropped providers finish", "Let dropped providers finish current work"],
+      ["Compare", '{t("settings.apm.diffA11y")}'], ["New profile", '{t("settings.apm.newA11y")}'], ["Profile", '{t("settings.apm.profileSwitchA11y", { name: view.profile ?? t("settings.apm.profileNone") })}'], ["Profile choice", "{p.name}"],
+      ["Create from template", '{t("settings.apm.createFromTemplate", { name: p.name.replace(/^repo:/, "") })}'], ["Suggest as template", '{t("settings.apm.suggest")}'], ["Cancel switch", '{t("common.cancel")}'], ["Switch", '{t("settings.apm.switchTo", { name: switching ?? "" })}'],
+      ["Let dropped providers finish", '{t("settings.apm.drainA11y")}'],
     ],
   },
-  { view: "Profile diff", file: "ApmSettings.tsx", component: "DiffSheet", sheets: [["Profile diff sheet", "Diff "]], controls: [["Compare with", "(no label)"]] },
+  { view: "Profile diff", file: "ApmSettings.tsx", component: "DiffSheet", sheets: [["Profile diff sheet", '{t("settings.apm.diffTitle", { name: view.profile ?? "" })}']], controls: [["Compare with", "(no label)"]] },
   {
-    view: "New profile sheet", file: "ApmSettings.tsx", component: "NewProfileBody", sheets: [["New profile sheet", "New profile"]],
-    controls: [["Name", "Profile name"], ["Empty", "Empty"], ["Template", "{p.kind === \"template\" ? `${p.name.replace(/^repo:/, \"\")} (template)` : p.name}"], ["Cancel", "Cancel"], ["Create", "Create the profile"]],
+    view: "New profile sheet", file: "ApmSettings.tsx", component: "NewProfileBody", sheets: [["New profile sheet", '{t("settings.apm.newA11y")}']],
+    controls: [["Name", '{t("settings.apm.profileName")}'], ["Empty", '{t("settings.apm.empty")}'], ["Template", '{p.kind === "template" ? t("settings.apm.templateName", { name: p.name.replace(/^repo:/, "") }) : p.name}'], ["Cancel", '{t("common.cancel")}'], ["Create", '{t("settings.apm.createA11y")}']],
   },
-  { view: "Overrides strip", file: "ApmSettings.tsx", component: "OverridesStrip", controls: [["Remove override", "Remove the override of "]] },
+  { view: "Overrides strip", file: "ApmSettings.tsx", component: "OverridesStrip", controls: [["Remove override", '{t("settings.apm.removeA11y", { key: e.key ?? "" })}']] },
   { view: "Setting menu trigger", file: "ApmSettings.tsx", component: "MenuTrigger", controls: [["Menu", "{label}"]] },
   {
     view: "Capacity quick controls", file: "ApmSettings.tsx", component: "CapacityRow",
-    controls: [["Step value", "{`${label} ${row.key}`}"], ["Override for a while", "Override "]],
+    controls: [["Step value", "{t(label, { key: row.key })}"], ["Override for a while", '{t("settings.apm.overrideKeyA11y", { key: row.key })}']],
   },
   { view: "Setting value row", file: "ApmSettings.tsx", component: "ValueRow", controls: [["Value", "{row.key}", 2]] },
   {
     view: "Setting menu", file: "ApmSettings.tsx", component: "RowMenu",
-    sheets: [["Setting value sheet", "{r?.key ?? \"Value\"}"]],
+    sheets: [["Setting value sheet", '{r?.key ?? t("settings.apm.value")}']],
     controls: [
-      ["Menu", "{r ? `Actions for ${r.key}` : \"Actions\"}"], ["Change in profile", "Change in profile"], ["Override for a while", "Override for a while…"],
-      ["Remove override or reset", "{r.source.layer === \"runtime\" ? \"Remove the override\" : \"Reset to base\"}"], ["Explain", "Explain"],
+      ["Menu", '{r ? t("settings.apm.actionsFor", { key: r.key }) : t("settings.apm.actions")}'], ["Change in profile", '{p.view.profile ? t("settings.apm.changeInProfileNamed", { name: p.view.profile }) : t("settings.apm.changeInProfile")}'], ["Override for a while", '{t("settings.apm.overrideWhile")}'],
+      ["Remove override or reset", '{r.source.layer === "runtime" ? t("settings.apm.removeOverride") : t("settings.apm.resetToBase")}'], ["Explain", '{t("settings.apm.explain")}'],
     ],
   },
-  { view: "Explain sheet", file: "ApmSettings.tsx", component: "ExplainSheet", sheets: [["Explain sheet", "{k ? `Explain ${k}` : \"Explain\"}"]] },
-  { view: "Grants", file: "ApmSettings.tsx", component: "Grants", controls: [["Revoke", "Revoke "]] },
+  { view: "Explain sheet", file: "ApmSettings.tsx", component: "ExplainSheet", sheets: [["Explain sheet", '{k ? t("settings.apm.explainKey", { key: k }) : t("settings.apm.explain")}']] },
+  { view: "Grants", file: "ApmSettings.tsx", component: "Grants", controls: [["Revoke", '{t("settings.apm.revokeA11y", { role: g.role, pattern: g.pattern })}']] },
   {
     view: "Save dialog", file: "ApmSettings.tsx", component: "SaveDialog",
-    sheets: [["Save dialog", "{done ? `Saved to ${name}` : `Save ${keys.length} change${keys.length === 1 ? \"\" : \"s\"} to ${name}?`}"]],
-    controls: [["Close", "Close"], ["Cancel", "Cancel"], ["Save", "Save to "]],
+    sheets: [["Save dialog", '{done ? t("settings.apm.savedTo", { name }) : t("settings.apm.saveTitle", { count: keys.length, name })}']],
+    controls: [["Close", '{t("common.close")}'], ["Cancel", '{t("common.cancel")}'], ["Save", '{t("settings.apm.saveTo", { name })}']],
   },
   {
-    view: "Override dialog", file: "ApmSettings.tsx", component: "OverrideBody", sheets: [["Override dialog", "Override for a while"]],
-    controls: [["New value", "New value"], ["Duration choice", "(no label)"], ["Custom duration", "Custom duration"], ["Reason", "Reason"], ["Cancel", "Cancel"], ["Apply", "{label}"]],
+    view: "Override dialog", file: "ApmSettings.tsx", component: "OverrideBody", sheets: [["Override dialog", '{t("settings.apm.overrideTitle")}']],
+    controls: [["New value", '{t("settings.apm.newValue")}'], ["Duration choice", "(no label)"], ["Custom duration", '{t("settings.apm.customDuration")}'], ["Reason", '{t("settings.apm.reason")}'], ["Cancel", '{t("common.cancel")}'], ["Apply", "{label}"]],
   },
 
   // ── Sidebar ──────────────────────────────────────────────────
@@ -267,12 +267,12 @@ export const GROUPS = [
   // ── Settings ─────────────────────────────────────────────────
   {
     view: "Settings", file: "SettingsView.tsx", component: "SettingsView",
-    controls: [["Open About", "Open About"]],
+    controls: [["Open About", '{t("settings.board.aboutA11y")}']],
   },
-  { view: "Settings", file: "SettingsView.tsx", component: "BoardSettings", controls: [["Rich sidebar", "Rich sidebar"], ["Notifications", "Notifications"], ["Open the notification events", "Open the notifications of "], ["Discard", "Discard the changes"], ["Save", "Save settings"]] },
+  { view: "Settings", file: "SettingsView.tsx", component: "BoardSettings", controls: [["Rich sidebar", '{t("settings.board.richSidebar")}'], ["Notifications", '{t("settings.board.notifications")}'], ["Open the notification events", '{t("settings.board.openNotifications", { repo })}'], ["Discard", '{t("settings.board.discardA11y")}'], ["Save", '{t("settings.board.saveA11y")}']] },
   {
     view: "Notifications", file: "NotificationsView.tsx", component: "NotificationsView",
-    controls: [["Back", "Back from Notifications"], ["Channel of an event", "Channel of "]],
+    controls: [["Back", '{t("settings.notifications.backA11y")}'], ["Channel of an event", '{t("settings.notifications.channelOf", { id: row.id })}']],
   },
   { view: "Notifications", file: "NotificationsView.tsx", component: "LogRow", controls: [["Show the card of an entry", "{label}"]] },
   {
@@ -283,15 +283,15 @@ export const GROUPS = [
       ["Check path", "Check this gh path"],
     ],
   },
-  { view: "Live updates row", file: "LiveUpdates.tsx", component: "LiveUpdatesRow", controls: [["Set up, repair or manage", "{`${action} live updates`}"]] },
+  { view: "Live updates row", file: "LiveUpdates.tsx", component: "LiveUpdatesRow", controls: [["Set up, repair or manage", "{t(ACTION[action].a11yKey)}"]] },
   {
     view: "Live updates flow", file: "LiveUpdates.tsx", component: "LiveUpdatesFlow",
     controls: [
-      ["Back", "Back to Settings"], ["Live updates", "Live updates"], ["Payload URL", "Payload URL"], ["Add the path", "Add the listener path to the Payload URL"], ["Secret", "Secret"],
-      ["Generate or replace secret", "{sure ? \"Replace the saved secret with a new one\" : \"Generate a new secret\"}"], ["Keep secret", "Keep the saved secret"], ["Copy secret", "Copy the secret"],
-      ["Copy command", "Copy the command that creates or updates the GitHub webhook of "], ["Change port", "Open Advanced to change the port"],
-      ["Show or hide Advanced", "{advanced ? \"Hide Advanced\" : \"Show Advanced\"}"], ["Listen address", "Listen address"], ["Port", "Port"], ["Path", "Path"],
-      ["Discard", "Discard the Live updates changes"], ["Save", "Save Live updates"],
+      ["Back", '{t("settings.live.backA11y")}'], ["Live updates", '{t("settings.live.title")}'], ["Payload URL", '{t("settings.live.payloadUrl")}'], ["Add the path", '{t("settings.live.addPathA11y")}'], ["Secret", '{t("settings.live.secret")}'],
+      ["Generate or replace secret", '{sure ? t("settings.live.replaceA11y") : t("settings.live.generateA11y")}'], ["Keep secret", '{t("settings.live.keepSecretA11y")}'], ["Copy secret", '{t("settings.live.copySecretA11y")}'],
+      ["Copy command", '{t("settings.live.copyCommandA11y", { repo })}'], ["Change port", '{t("settings.live.changePortA11y")}'],
+      ["Show or hide Advanced", '{advanced ? t("settings.live.hideAdvanced") : t("settings.live.showAdvanced")}'], ["Listen address", '{t("settings.live.listenAddress")}'], ["Port", '{t("settings.live.port")}'], ["Path", '{t("settings.live.path")}'],
+      ["Discard", '{t("settings.live.discardA11y")}'], ["Save", '{t("settings.live.saveA11y")}'],
     ],
   },
   {
@@ -299,16 +299,16 @@ export const GROUPS = [
     controls: [["Language", "{t(\"settings.language.choose\")}"], ["Language choice", "{l.name}"]],
   },
   {
-    view: "Request settings", file: "SettingsView.tsx", component: "RequestSettings", sheets: [["Drafting choice sheet", "{picking === \"model\" ? \"Model\" : \"Drafting agent\"}"]],
-    controls: [["Automatic", "Automatic"], ["Drafting agent", "Choose the drafting agent"], ["Drafting model", "Choose the drafting model"], ["Agent choice", "{x.label}"], ["Provider default", "Provider default"], ["Model choice", "{m.label}"]],
+    view: "Request settings", file: "SettingsView.tsx", component: "RequestSettings", sheets: [["Drafting choice sheet", '{picking === "model" ? t("settings.board.model") : t("settings.board.draftingAgent")}']],
+    controls: [["Automatic", '{t("settings.board.automatic")}'], ["Drafting agent", '{t("settings.board.chooseAgentA11y")}'], ["Drafting model", '{t("settings.board.chooseModelA11y")}'], ["Agent choice", "{x.label}"], ["Provider default", '{t("settings.board.providerDefault")}'], ["Model choice", "{m.label}"]],
   },
-  { view: "About", file: "About.tsx", component: "About", controls: [["Back", "Back to Settings"], ["Refresh", "Refresh About"], ["Copy diagnostics", "Copy diagnostics"]] },
-  { view: "About line", file: "About.tsx", component: "AboutLine", controls: [["Repair", "{fix.a11y}"]] },
-  { view: "Workflows", file: "About.tsx", component: "Workflows", controls: [["Open workflow", "Open "]] },
-  { view: "Repository field", file: "SettingsView.tsx", component: "RepoField", controls: [["Repositories", "{value.length ? `Repositories: ${value.join(\", \")}. Change` : \"Choose repositories\"}"]] },
+  { view: "About", file: "About.tsx", component: "About", controls: [["Back", '{t("settings.about.backA11y")}'], ["Refresh", '{t("settings.about.refreshA11y")}'], ["Copy diagnostics", '{t("settings.about.copy")}']] },
+  { view: "About line", file: "About.tsx", component: "AboutLine", controls: [["Repair", "{t(fix.a11yKey)}"]] },
+  { view: "Workflows", file: "About.tsx", component: "Workflows", controls: [["Open workflow", '{t("settings.about.openFile", { file: w.file, repo: w.repo })}']] },
+  { view: "Repository field", file: "SettingsView.tsx", component: "RepoField", controls: [["Repositories", '{value.length ? t("settings.board.reposChange", { repos: value.join(", ") }) : t("settings.board.chooseRepos")}']] },
   {
-    view: "Repository picker", file: "SettingsView.tsx", component: "RepoPickerOpen", sheets: [["Repository picker sheet", "Choose repositories"]],
-    controls: [["Search", "Search repositories"], ["Done", "Done, "], ["Add", "Add "]],
+    view: "Repository picker", file: "SettingsView.tsx", component: "RepoPickerOpen", sheets: [["Repository picker sheet", '{t("settings.board.chooseRepos")}']],
+    controls: [["Search", '{t("settings.board.searchA11y")}'], ["Done", '{t("settings.board.doneSelected", { count: sel.length })}'], ["Add", '{t("settings.board.add", { name: typed })}']],
   },
 
   // ── Stats ────────────────────────────────────────────────────
