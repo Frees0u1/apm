@@ -15,7 +15,7 @@ import { ACTIVE_STATES, OWNING_STATES, TERMINAL_STATES } from "../runs.mjs";
 import { SIGNAL_KINDS, validKey } from "../signals.mjs";
 import { fileKey } from "../store.mjs";
 
-export const SINGLE = ["stalls", "merges", "queue", "snapshot", "health", "engine.lease", "drops", "works", "watch", "narrative", "supervisor-outbox", "usage", "usage-history", "quota-rejections", "preflight", "seen", "hand-blocked-seen", "stage-seen", "cleanup", "merge-lock", "merge-queue", "dispatch-order", "card-facts", "version", "repo-base", "decision-seq", "retention", "supervisor", "quiesce", "host-health", "host-load", "engine-quota-pause", "non-blocking", "notify"];
+export const SINGLE = ["stalls", "merges", "queue", "snapshot", "health", "engine.lease", "drops", "works", "watch", "narrative", "supervisor-outbox", "usage", "usage-history", "quota-rejections", "preflight", "seen", "hand-blocked-seen", "stage-seen", "cleanup", "merge-lock", "merge-queue", "dispatch-order", "card-facts", "version", "repo-base", "decision-seq", "retention", "supervisor", "quiesce", "host-health", "host-load", "engine-quota-pause", "non-blocking", "notify", "filings"];
 // The real directories the engine keeps files in (checkouts are git worktrees, agent projects are Paseo project roots).
 export const PLACES = ["checkouts", "projects/agents"];
 export const KEYED = ["implementers", "reviews"];
