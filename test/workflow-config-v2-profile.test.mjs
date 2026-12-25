@@ -5,9 +5,41 @@ import test from "node:test";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
 import { BY, HOMES, cli, config, lib, loadConfig, ok, profile, repo, runtimeGates, stateDirOf, stateOf, storeFor } from "./config-v2-cli-helper.mjs";
 
+// Read from the directory, so a new template is checked at once.
+const TEMPLATE_DIR = path.join(PACKAGE_ROOT, "workflow", "templates", "profiles");
+const TEMPLATES = fs.readdirSync(TEMPLATE_DIR).filter((f) => f.endsWith(".yml")).map((f) => f.slice(0, -4)).sort();
+const PROVIDER_ONLY = TEMPLATES.filter((n) => n.endsWith("-only"));
+
+test("templates: the set is the one that docs name, and balanced is gone", () => {
+  assert.deepEqual(TEMPLATES, ["agy-only", "claude-only", "codebuddy-only", "codex-only", "frugal", "muse-only", "opencode-only", "top3"]);
+});
+
+test("templates: each one copies, checks clean, sets the run-experience keys, and a <provider>-only one routes nowhere else (#1943)", () => {
+  const root = repo("template-keys");
+  for (const name of TEMPLATES) {
+    ok(profile(root, "new", [name], { from: `repo:${name}` }));
+    ok(profile(root, "use", [name]));
+    const checked = config(root, "check");
+    assert.equal(checked.status, 0, `${name}: ${checked.stderr}`);
+    assert.doesNotMatch(`${checked.stdout}${checked.stderr}`, /unknown key/i, name);
+    const c = loadConfig(root);
+    for (const role of ["implementer", "planner", "verifier", "reviewer", "setup"]) assert.ok(Number.isInteger(c.dispatch.capacity[role]), `${name}: capacity.${role}`);
+    assert.equal(c.quota.enabled, true, name);
+    for (const key of ["pausePercent", "startWorkPercent", "weeklyAskPercent"]) assert.equal(typeof c.quota[key], "number", `${name}: quota.${key}`);
+    assert.equal(typeof c.dispatch.backlog.quotaPercent, "number", name);
+    assert.equal(c.balancer.enabled, true, name);
+    assert.ok(c.review.providers.length && c.review.maxReviewers >= 1, name);
+    const used = [c.dispatch.provider, ...c.dispatch.providers, ...Object.values(c.dispatch.roles).flat(), ...c.review.providers];
+    assert.ok(!used.includes("agy"), `${name}: names the bare agy`);
+    if (!PROVIDER_ONLY.includes(name)) continue;
+    const base = name.replace(/-only$/, "");
+    for (const target of used) assert.equal(target.split(":")[0], base, `${name}: routes to ${target}`);
+  }
+});
+
 test("cli v2: profile new --from a template copies it once; use, set, diff against the template, override, explain and sources", () => {
   const root = repo("profiles");
-  assert.match(ok(cli(root, "profile", "ls")), /no local profiles[\s\S]*templates[\s\S]*repo:balanced[\s\S]*repo:codebuddy-only/);
+  assert.match(ok(cli(root, "profile", "ls")), /no local profiles[\s\S]*templates[\s\S]*repo:agy-only[\s\S]*repo:top3/);
   const noLocal = cli(root, "profile", "use", "claude-only");
   assert.equal(noLocal.status, 1);
   assert.match(noLocal.stderr, /copy the template first: apm-flow profile new claude-only --from repo:claude-only/);
@@ -55,7 +87,7 @@ test("cli v2: profile new --from a template copies it once; use, set, diff again
 
 test("cli v2: every template makes a valid profile, and codebuddy-only routes no role to another provider (A8)", () => {
   const root = repo("recommended");
-  for (const name of ["agy-only", "balanced", "claude-only", "codebuddy-only", "frugal", "muse-only"]) {
+  for (const name of TEMPLATES) {
     ok(profile(root, "new", [name], { from: `repo:${name}` }));
     ok(profile(root, "use", [name]));
     const c = loadConfig(root);

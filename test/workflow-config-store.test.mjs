@@ -41,7 +41,7 @@ test("store: profiles are validated before writing, comments are kept, the switc
   assert.throws(() => store.writeProfileText("fast", "dispatch: {}\n", { by: "alice" }), /exists/);
   assert.throws(() => store.writeProfileText("bad", "maintainers: [bob]\n", { by: "alice" }), /maintainers is a repository fact/);
   assert.throws(() => store.writeProfileText("bad", "dispatch:\n  capacity:\n    implementer: lots\n", { by: "alice" }), /whole number/);
-  assert.throws(() => store.writeProfileText("bad", "extends: repo:balanced\n", { by: "alice" }), /extends is not supported; a profile is complete on its own/);
+  assert.throws(() => store.writeProfileText("bad", "extends: repo:top3\n", { by: "alice" }), /extends is not supported; a profile is complete on its own/);
   assert.throws(() => store.profileFile("../x"), /profile name/);
   assert.equal(store.hasProfile("bad"), false);
   store.editProfile("fast", "quota.enabled", true, { by: "alice" });

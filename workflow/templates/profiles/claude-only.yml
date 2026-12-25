@@ -1,13 +1,26 @@
 # Recommended profile "claude-only": every role on Claude, with the quota guard on. No other provider receives work.
+# Ready to use as copied. The built-in claude adapter names the models (planner on deep, verifier and reviewer on standard).
 dispatch:
   provider: claude
   providers: [claude]
   roles: {}
-  capacity: { implementer: 2 }
+  # Capacity 5 for each role raised host load and merge conflicts in our runs. 2/2/2/2/1 is enough; the host guard
+  # (engine.host) and the admission rule of #1930 also limit load. The kit defaults are 5/2/3/4/1.
+  capacity: { implementer: 2, planner: 2, verifier: 2, reviewer: 2, setup: 1 }
+  backlog:
+    quotaPercent: 70   # the backlog pick starts only while every quota window is below 70%; this is the kit default
 quota:
   enabled: true
   pausePercent: 90
-  startWorkPercent: 75
+  # The kit default is null (no early stop). Shown on purpose: the quota probe, the quota hand-off and the engine-wide
+  # pause handle a quota wall (#1208, #1826, #1849, #1851), so an early stop only wastes quota. 100 equals the default.
+  startWorkPercent: 100
+  weeklyAskPercent: 98   # the kit default: ask the maintainer when the weekly window passes 98%
+  providers:
+    claude: { pausePercent: 98 }   # Claude's window is the one we run hardest, so it may be used further than the shared 90
+# One provider: the balancer has no effect until a second provider is added. loadWeight 50 and unknownHeadroom 50
+# are the values of our runs (the kit default loadWeight is 10).
+balancer: { enabled: true, loadWeight: 50, unknownHeadroom: 50 }
 review:
   providers: [claude]
   maxReviewers: 1

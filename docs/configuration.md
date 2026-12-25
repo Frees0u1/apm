@@ -146,7 +146,7 @@ A Ready issue that waits for the budget shows the reason, for example `host: CPU
 
 ## Profiles, overrides and the runtime layer
 
-Exactly one local profile is active at a time, and each profile is complete on its own (no `extends`). The kit ships six built-in **templates** (`agy-only`, `balanced`, `claude-only`, `codebuddy-only`, `frugal`, `muse-only`) available in every repository without copying. A repository may override or add templates under `.github/apm/profiles/`. Templates are starting points you copy, never runtime layers.
+Exactly one local profile is active at a time, and each profile is complete on its own (no `extends`). The kit ships eight built-in **templates** (`agy-only`, `claude-only`, `codebuddy-only`, `codex-only`, `frugal`, `muse-only`, `opencode-only`, `top3`) available in every repository without copying. Each `<provider>-only` template sends no work to another provider. `top3` is the Codex, Claude and Antigravity profile that the maintainers run. `frugal` runs one agent at a time and stops early for quota. A repository may override or add templates under `.github/apm/profiles/`. Templates are starting points you copy, never runtime layers.
 
 ```sh
 apm-flow profile ls                         # local profiles (* active) and the repository's templates

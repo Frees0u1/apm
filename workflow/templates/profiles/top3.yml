@@ -1,0 +1,43 @@
+# Recommended profile "top3": Codex, Claude and Antigravity (Gemini pool) share the work. This is the profile that we run.
+# Planner and implementer start on Codex; verifier and reviewer start on Claude. Each list is also the quota-wall fallback order.
+# Change your own copy with `apm-flow profile set top3 <key> <value>`.
+dispatch:
+  provider: codex
+  providers: [codex, claude, agy:gemini]
+  roles:
+    planner: [codex, claude, agy:gemini]
+    implementer: [codex, claude, agy:gemini]
+    verifier: [claude, codex, agy:gemini]
+    reviewer: [claude, codex, agy:gemini]
+  # Capacity 5 for each role raised host load and merge conflicts in our runs. 2/2/2/2/1 is enough; the host guard
+  # (engine.host) and the admission rule of #1930 also limit load. The kit defaults are 5/2/3/4/1.
+  capacity: { implementer: 2, planner: 2, verifier: 2, reviewer: 2, setup: 1 }
+  backlog:
+    quotaPercent: 70   # the backlog pick starts only while every quota window is below 70%; this is the kit default
+quota:
+  enabled: true
+  pausePercent: 90
+  # The kit default is null (no early stop). Shown on purpose: the quota probe, the quota hand-off and the engine-wide
+  # pause handle a quota wall (#1208, #1826, #1849, #1851), so an early stop only wastes quota. 100 equals the default.
+  startWorkPercent: 100
+  weeklyAskPercent: 98   # the kit default: ask the maintainer when the weekly window passes 98%
+  # Per-provider startWorkPercent and weeklyAskPercent are not supported yet (#1960), so this template leaves out the
+  # codex values of our run (startWorkPercent 75, weeklyAskPercent 30).
+  providers:
+    claude: { pausePercent: 98 }   # Claude's window is the one we run hardest, so it may be used further than the shared 90
+# The balancer spreads work over the providers of a role: the one with the most headroom, minus loadWeight for each
+# running agent, wins. loadWeight 50 and unknownHeadroom 50 are the values of our runs (the kit default loadWeight is 10).
+balancer: { enabled: true, loadWeight: 50, unknownHeadroom: 50 }
+# Two reviewers give one review from each of two providers.
+review:
+  providers: [claude, codex, agy:gemini]
+  maxReviewers: 2
+# The codex adapter has no built-in tiers, so the block below names them. Replace the model ids with the ones that
+# your account offers. Design work runs on the deep tier; planner, verifier and reviewer on the standard tier.
+# The supervisor uses the middle tier by default (#1064). Claude and Antigravity use their built-in tiers.
+providers:
+  codex:
+    tiers: { light: gpt-6-luna, standard: gpt-6.2-sol, deep: gpt-6.3-astra }
+    models: { S: standard, M: standard, L: standard, Design: deep, Explore: light, default: M }
+    roles: { planner: standard, verifier: standard, reviewer: standard, setup: light }
+    efforts: { S: low, M: medium, L: high, planner: high, reviewer: high, verifier: medium, setup: low, default: medium }

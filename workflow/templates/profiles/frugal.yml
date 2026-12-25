@@ -1,19 +1,27 @@
-# Recommended profile "frugal": one implementer at a time on Claude's standard tier, one reviewer, and an early quota
-# stop, for a tight subscription.
+# Recommended profile "frugal": one agent at a time on Claude's standard tier, one reviewer, and an early quota
+# stop, for a tight subscription. It gives up throughput to save quota. No other provider receives work.
 dispatch:
   provider: claude
   providers: [claude]
   roles: {}
-  capacity: { implementer: 1 }
+  # One run for each role: the lowest host load and the fewest merge conflicts. The kit defaults are 5/2/3/4/1.
+  capacity: { implementer: 1, planner: 1, verifier: 1, reviewer: 1, setup: 1 }
   backlog:
-    quotaPercent: 50
+    quotaPercent: 50   # the kit default is 70; a lower value leaves the backlog alone sooner
 quota:
   enabled: true
+  # Early stop on purpose (the kit default has none). The quota probe and the quota hand-off (#1208, #1826, #1849,
+  # #1851) would handle a wall, but this profile never wants to reach one.
   pausePercent: 80
   startWorkPercent: 60
+  weeklyAskPercent: 98   # the kit default: ask the maintainer when the weekly window passes 98%
+# One provider: the balancer has no effect until a second provider is added. loadWeight 50 and unknownHeadroom 50
+# are the values of our runs (the kit default loadWeight is 10).
+balancer: { enabled: true, loadWeight: 50, unknownHeadroom: 50 }
 review:
   providers: [claude]
   maxReviewers: 1
+# S and M work runs on the standard tier; only L work runs on the deep tier.
 providers:
   claude:
     models: {S: standard, M: standard, L: deep, default: M}
