@@ -174,6 +174,16 @@ export function registerRepo(root, { file, env = process.env, now = new Date() }
   });
 }
 
+// Missing means the system says so (ENOENT, ENOTDIR). A path it cannot read (EACCES, a stalled mount) may still exist.
+const isMissing = (p) => {
+  try {
+    fs.statSync(p);
+    return false;
+  } catch (e) {
+    return e.code === "ENOENT" || e.code === "ENOTDIR";
+  }
+};
+
 // Removes the registry entries whose checkout path does not exist on disk (a deleted temporary folder, a removed clone).
 // An entry that exists but is not a git checkout, has no APM config or was moved stays: the maintainer may mount it again.
 // Read and write happen under the registry lock; `dryRun` writes nothing. Returns the removed entries and the count kept.
@@ -181,7 +191,7 @@ export function pruneRegistry({ file, env = process.env, dryRun = false } = {}) 
   const target = file || registryPath(env);
   const run = () => {
     const reg = readRegistry({ file: target, env });
-    const removed = reg.repos.filter((r) => !fs.existsSync(r.path));
+    const removed = reg.repos.filter((r) => isMissing(r.path));
     const kept = reg.repos.filter((r) => !removed.includes(r));
     if (removed.length && !dryRun) writeRegistry({ version: 1, repos: kept }, { file: target, env });
     return { removed, kept: kept.length, dryRun };
