@@ -433,3 +433,17 @@ test("AC-3 (#1910): answerPermissionGated records handled/failed outcomes and an
   assert.equal(failEv[0].run, "run-2");
   assert.equal(failEv[0].request, TIER0.id);
 });
+
+test("reviewer finding #1 (#1910): a busy supervisor.json write after answerPermission succeeds does not record failure or throw", async (t) => {
+  const s = setup(t);
+  s.seedRun();
+  const realOpen = fs.openSync;
+  t.mock.method(fs, "openSync", (p, ...rest) => {
+    if (String(p).includes("supervisor.lock")) throw new Error("EACCES: busy lock");
+    return realOpen(p, ...rest);
+  });
+  const res = await s.call({ answer: "allow", reason: "safe hook" });
+  assert.equal(res.answer, "once");
+  assert.equal(answers(s.dir).length, 1);
+  assert.equal(readEvents(s.dir).filter((e) => e.kind === "supervisor.answer-failed").length, 0);
+});

@@ -623,3 +623,33 @@ test("approvePrGated records handled and failed outcomes + approve-failed event 
   assert.equal(handledOutcome?.title, "Add supervisor status");
   assert.equal(handledOutcome?.note, "all green");
 });
+
+test("reviewer finding #2 (#1910): a busy supervisor.json write after APPROVE POST succeeds does not record approve-failed or throw", async (t) => {
+  const { dir, engine, ask } = authSetup(t);
+  ask("stall:a");
+  setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
+  const auto = await briefSupervisor(engine);
+  const head = "e".repeat(40);
+  const st = stateOf(dir);
+  st.snapshot.set({ v: 1, defaultBranch: "main", issues: [], prs: [{ number: 78, title: "Lock busy PR" }] });
+  createRun(st, { v: 2, run: "v-78", role: "verifier", state: "recorded", ref: { issue: 8, pr: 78 }, targetHead: head, times: { admitted: new Date(T0 + 100).toISOString() }, result: { status: "pass", head } }, T0 + 100);
+  const ghExec = (args) => {
+    if (args[0] === "api" && args[1] === "user") return "alice";
+    if (args[0] === "pr" && args[1] === "view") {
+      return JSON.stringify({ state: "OPEN", headRefOid: head, isDraft: false, isCrossRepository: false, baseRefName: "main", mergeable: "MERGEABLE", reviewDecision: "REVIEW_REQUIRED", labels: [], author: { login: "bot" } });
+    }
+    if (args[0] === "api" && args.includes("--paginate")) return "";
+    if (args[0] === "pr" && args[1] === "checks") return JSON.stringify([{ name: "ci", bucket: "pass", state: "SUCCESS" }]);
+    if (args[0] === "api" && args.includes("POST")) return JSON.stringify({ id: 777 });
+    throw new Error(`unexpected gh ${args.join(" ")}`);
+  };
+  const realOpen = fs.openSync;
+  t.mock.method(fs, "openSync", (p, ...rest) => {
+    if (String(p).includes("supervisor.lock")) throw new Error("EACCES: busy lock");
+    return realOpen(p, ...rest);
+  });
+  const res = approvePrGated({ dir, root: dir, pr: 78, head, maintainers: ["alice"], reason: "green", paseoAgentId: auto.agentId, ghExec, now: T0 + 200 });
+  assert.equal(res.pr, 78);
+  assert.equal(readEvents(dir).filter((e) => e.kind === "supervisor.approve").length, 1);
+  assert.equal(readEvents(dir).filter((e) => e.kind === "supervisor.approve-failed").length, 0);
+});

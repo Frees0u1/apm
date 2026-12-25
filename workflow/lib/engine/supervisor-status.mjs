@@ -135,7 +135,13 @@ function newestAgentRejection(d) {
 function matchingDeadBrief(d, deadBriefs) {
   const briefedAgent = d.briefed?.agentId ?? null;
   if (!briefedAgent) return null;
-  return deadBriefs.find((dl) => dl.subject?.agentId === briefedAgent && Array.isArray(dl.subject?.decisions) && dl.subject.decisions.includes(d.id)) ?? null;
+  const briefedAt = tsOf(d.briefed?.at);
+  return deadBriefs.find((dl) => {
+    if (dl.subject?.agentId !== briefedAgent) return false;
+    if (!Array.isArray(dl.subject?.decisions) || !dl.subject.decisions.includes(d.id)) return false;
+    if (Number.isFinite(briefedAt) && tsOf(dl.deadAt) < briefedAt) return false;
+    return true;
+  }) ?? null;
 }
 
 function isMaintainerOnlyDecision(d) {
@@ -162,8 +168,12 @@ function deriveDecisionStatus(d, deadBriefs) {
 
 function derivePrStatus(outcome, ledgerEntry, deadById) {
   if (outcome?.state === "handled") return statusOf("handled", outcome.note ?? null, outcome.at ?? null);
-  if (outcome?.state === "failed") return statusOf("failed", outcome.note ?? null, outcome.at ?? null);
-  return statusFromLedger(ledgerEntry, deadById);
+  const ledgerStatus = statusFromLedger(ledgerEntry, deadById);
+  if (outcome?.state === "failed") {
+    if (ledgerStatus.state !== "pending" && tsOf(ledgerStatus.at) > tsOf(outcome.at)) return ledgerStatus;
+    return statusOf("failed", outcome.note ?? null, outcome.at ?? null);
+  }
+  return ledgerStatus;
 }
 
 function indexDeadLetters(deadLetters) {

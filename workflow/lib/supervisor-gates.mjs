@@ -5,6 +5,7 @@
 // and are hard-refused here and by the permission broker.
 import { execFileSync } from "node:child_process";
 import { firstLine, sameName, shortSha } from "../../shared/helpers.mjs";
+import { ignore } from "../../shared/ignore.mjs";
 import { labelNames } from "../../shared/queue-order.mjs";
 import { unattendedAllow } from "./config/commands.mjs";
 import { durationMs } from "./engine/asktimeout.mjs";
@@ -70,14 +71,18 @@ export function approvePrGated({ dir, root, pr, head, maintainers = null, reason
   const readSnapOnce = () => (snap ??= readSnapshot(dir));
   const prTitle = () => readSnapOnce()?.prs?.find((p) => p.number === prNum)?.title ?? null;
 
+  let proof;
+  let login;
+  let note;
+  let posted;
   try {
-    const proof = prApprovalProof(prNum, head, listRuns(st));
+    proof = prApprovalProof(prNum, head, listRuns(st));
     if (!proof.verified) {
       throw new Error(`PR #${prNum} at ${shortSha(head)} failed verifier proof (recorded=${proof.recorded}, verdict=${proof.verdict}, live=${proof.live}, newer=${proof.newer})`);
     }
 
     const rawLogin = String(ghExec(["api", "user", "--jq", ".login"]) || "").trim();
-    const login = parseGhLogin(rawLogin);
+    login = parseGhLogin(rawLogin);
     if (!login) {
       throw new Error(`PR approval requires an authenticated maintainer GitHub account, not ${JSON.stringify(rawLogin || "none")}`);
     }
@@ -116,19 +121,42 @@ export function approvePrGated({ dir, root, pr, head, maintainers = null, reason
       throw new Error(`PR #${prNum} has non-green checks: ${badChecks.map((c) => `${c.name}(${c.bucket || c.state})`).join(", ")}`);
     }
 
-    const note = String(reason || "").trim();
+    note = String(reason || "").trim();
     const body = `automated review: verified head ${head} (verifier run ${proof.run}).${note ? ` ${note}` : ""}`;
-    const posted = ghExec(["api", `repos/${slug}/pulls/${prNum}/reviews`, "--method", "POST", "-f", "event=APPROVE", "-f", `commit_id=${head}`, "-f", `body=${body}`]);
-    let reviewId = null;
-    try {
-      const parsed = JSON.parse(String(posted || ""));
-      reviewId = parsed?.id != null ? String(parsed.id) : null;
-    } catch {
-      reviewId = null;
-    }
-    st.events.append({ kind: "supervisor.approve", pr: prNum, head, verifierRun: proof.run, by: login, agentId: paseoAgentId, ...(reviewId ? { reviewId } : {}), ...(reviewId ? { id: `review:${reviewId}` } : {}) }, now);
-    st.events.append({ kind: "approval", pr: prNum, head, by: login, role: "supervisor", decision: "approved", reason: "supervisor", id: reviewId ? `review:${reviewId}` : `supervisor:${head}:${proof.run}`, ...(paseoAgentId ? { agentId: paseoAgentId } : {}), decidedAt: new Date(now).toISOString() }, now);
+    posted = ghExec(["api", `repos/${slug}/pulls/${prNum}/reviews`, "--method", "POST", "-f", "event=APPROVE", "-f", `commit_id=${head}`, "-f", `body=${body}`]);
+  } catch (e) {
     if (paseoAgentId) {
+      const msg = firstLine(e);
+      try {
+        recordSupervisorOutcome(st, `pr:${prNum}:${head}`, {
+          kind: "pr",
+          state: "failed",
+          pr: prNum,
+          head,
+          title: prTitle(),
+          note: msg,
+          by: `supervisor:${paseoAgentId.slice(0, 8)}`,
+          agentId: paseoAgentId,
+        }, now);
+      } catch (err) {
+        ignore("best-effort failed outcome write", err);
+      }
+      st.events.append({ kind: "supervisor.approve-failed", pr: prNum, head, reason: msg, agentId: paseoAgentId }, now);
+    }
+    throw e;
+  }
+
+  let reviewId = null;
+  try {
+    const parsed = JSON.parse(String(posted || ""));
+    reviewId = parsed?.id != null ? String(parsed.id) : null;
+  } catch {
+    reviewId = null;
+  }
+  st.events.append({ kind: "supervisor.approve", pr: prNum, head, verifierRun: proof.run, by: login, agentId: paseoAgentId, ...(reviewId ? { reviewId } : {}), ...(reviewId ? { id: `review:${reviewId}` } : {}) }, now);
+  st.events.append({ kind: "approval", pr: prNum, head, by: login, role: "supervisor", decision: "approved", reason: "supervisor", id: reviewId ? `review:${reviewId}` : `supervisor:${head}:${proof.run}`, ...(paseoAgentId ? { agentId: paseoAgentId } : {}), decidedAt: new Date(now).toISOString() }, now);
+  if (paseoAgentId) {
+    try {
       recordSupervisorOutcome(st, `pr:${prNum}:${head}`, {
         kind: "pr",
         state: "handled",
@@ -141,25 +169,11 @@ export function approvePrGated({ dir, root, pr, head, maintainers = null, reason
         agentId: paseoAgentId,
         ...(reviewId ? { reviewId } : {}),
       }, now);
+    } catch (err) {
+      ignore("best-effort handled outcome write after PR approval", err);
     }
-    return { pr: prNum, head, run: proof.run, by: login, ...(reviewId ? { reviewId } : {}) };
-  } catch (e) {
-    if (paseoAgentId) {
-      const msg = firstLine(e);
-      recordSupervisorOutcome(st, `pr:${prNum}:${head}`, {
-        kind: "pr",
-        state: "failed",
-        pr: prNum,
-        head,
-        title: prTitle(),
-        note: msg,
-        by: `supervisor:${paseoAgentId.slice(0, 8)}`,
-        agentId: paseoAgentId,
-      }, now);
-      st.events.append({ kind: "supervisor.approve-failed", pr: prNum, head, reason: msg, agentId: paseoAgentId }, now);
-    }
-    throw e;
   }
+  return { pr: prNum, head, run: proof.run, by: login, ...(reviewId ? { reviewId } : {}) };
 }
 
 const refuse = (message, code = "REFUSED") => Object.assign(new Error(message), { code });
@@ -178,18 +192,22 @@ export async function answerPermissionGated({ dir, config, store, run, request, 
   const failAnswer = (e) => {
     if (e?.code !== "NOT_PENDING" && run && request) {
       const msg = firstLine(e);
-      recordSupervisorOutcome(state, `p:${run}:${request}`, {
-        kind: "permission",
-        state: "failed",
-        run,
-        request,
-        ref: target?.r?.ref ?? null,
-        subject: target?.ask?.subject ?? null,
-        title: target?.ask?.subject ?? null,
-        note: msg,
-        by,
-        agentId: paseoAgentId,
-      }, now);
+      try {
+        recordSupervisorOutcome(state, `p:${run}:${request}`, {
+          kind: "permission",
+          state: "failed",
+          run,
+          request,
+          ref: target?.r?.ref ?? null,
+          subject: target?.ask?.subject ?? null,
+          title: target?.ask?.subject ?? null,
+          note: msg,
+          by,
+          agentId: paseoAgentId,
+        }, now);
+      } catch (err) {
+        ignore("best-effort failed outcome write", err);
+      }
       state.events.append({
         kind: "supervisor.answer-failed",
         run,
@@ -203,6 +221,7 @@ export async function answerPermissionGated({ dir, config, store, run, request, 
     throw e;
   };
 
+  let res;
   try {
     if (!why) throw refuse("supervisor answer requires a non-empty --reason");
     const usage = "supervisor answer <run> <request> allow|deny|ask --reason <text>";
@@ -240,8 +259,13 @@ export async function answerPermissionGated({ dir, config, store, run, request, 
       if (d.held) throw refuse(`this request waits for the maintainer (${d.held}); the supervisor can deny it but cannot allow it`);
     }
 
-    const res = await answerPermission(engine, run, request, answer === "allow" ? "once" : "deny", { by, backend, reason: why, resolutionBy: "supervisor" });
-    const summary = answer === "allow" ? `Allowed once: ${why}` : `Denied: ${why}`;
+    res = await answerPermission(engine, run, request, answer === "allow" ? "once" : "deny", { by, backend, reason: why, resolutionBy: "supervisor" });
+  } catch (e) {
+    failAnswer(e);
+  }
+
+  const summary = answer === "allow" ? `Allowed once: ${why}` : `Denied: ${why}`;
+  try {
     recordSupervisorOutcome(state, `p:${run}:${request}`, {
       kind: "permission",
       state: "handled",
@@ -256,10 +280,10 @@ export async function answerPermissionGated({ dir, config, store, run, request, 
       by,
       agentId: paseoAgentId,
     }, now);
-    return res;
-  } catch (e) {
-    failAnswer(e);
+  } catch (err) {
+    ignore("best-effort handled outcome write after permission answer", err);
   }
+  return res;
 }
 
 // Grants a bounded (<= 6h) worktree-scoped unattended-allow entry for a worker role (never for `supervisor`).

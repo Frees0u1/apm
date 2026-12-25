@@ -137,3 +137,29 @@ test("buildSupervisorInbox derives decision and PR status precedence and 10-minu
   assert.equal(inbox.handled[2].kind, "decision");
   assert.equal(inbox.handled[2].summary, "Hold: waiting on fix");
 });
+
+test("reviewer findings #3 & #4 (#1910): stale dead brief ignored after newer re-brief; newer PR ack overrides older failed outcome", () => {
+  const allDecisions = [
+    { id: "d-rebriefed", kind: "stalled", status: "open", maintainerOnly: false, options: [{ id: "retry" }], briefed: { agentId: "sup-1", at: iso(T0 - 100) } },
+    { id: "d-same-ts", kind: "stalled", status: "open", maintainerOnly: false, options: [{ id: "retry" }], briefed: { agentId: "sup-1", at: iso(T0 - 500) } },
+  ];
+  const supervisorDoc = {
+    outcomes: {
+      [`pr:20:${H1}`]: { kind: "pr", state: "failed", pr: 20, head: H1, note: "non-green checks: ci(pending)", at: iso(T0 - 10_000) },
+      [`pr:21:${H2}`]: { kind: "pr", state: "failed", pr: 21, head: H2, note: "new failure", at: iso(T0 - 1000) },
+    },
+    ledger: {
+      rAckNewer: { id: "rAckNewer", kind: "review", subject: { pr: 20, head: H1 }, acked: { by: "supervisor:a1", reason: "leaving to maintainer: risky change", at: iso(T0 - 2000) }, deliveries: [] },
+      rAckOlder: { id: "rAckOlder", kind: "review", subject: { pr: 21, head: H2 }, acked: { by: "supervisor:a1", reason: "old ack", at: iso(T0 - 5000) }, deliveries: [] },
+    },
+  };
+  const deadLetters = [
+    { id: "brief-old", kind: "brief", subject: { agentId: "sup-1", decisions: ["d-rebriefed", "d-same-ts"], events: [] }, deadAt: iso(T0 - 500), lastError: "old timeout" },
+  ];
+  const inbox = buildSupervisorInbox({ mode: "autopilot", supervisorDoc, deadLetters, allDecisions, permissions: [], now: T0 });
+
+  assert.equal(inbox.byKey["d:d-rebriefed"].state, "pending", "dead brief older than d.briefed.at is ignored");
+  assert.deepEqual(inbox.byKey["d:d-same-ts"], { state: "failed", note: "old timeout", at: iso(T0 - 500) }, "dead brief at same timestamp still matches");
+  assert.deepEqual(inbox.byKey[`pr:20:${H1}`], { state: "escalated", note: "leaving to maintainer: risky change", at: iso(T0 - 2000) }, "newer PR ack overrides older failed outcome");
+  assert.deepEqual(inbox.byKey[`pr:21:${H2}`], { state: "failed", note: "new failure", at: iso(T0 - 1000) }, "newer failed outcome still wins over older ack");
+});
