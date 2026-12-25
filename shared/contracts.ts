@@ -385,6 +385,8 @@ export const issueSchema = z.object({
   chips: chipsSchema.default({ shown: [], more: [] }),
   // Maintainer-managed lifecycle (Manual mode label): the APM engine starts no automatic workers on it.
   manual: z.boolean().default(false),
+  // The issue holds a trusted, valid, current plan (server/logic.ts hasCurrentPlan). False when no fresh engine snapshot backs the read.
+  planned: z.boolean().default(false),
   // A Blocked task-breakdown parent (a planner's split): how many of its engine-filed children are closed. Null otherwise.
   breakdown: z.object({ done: z.number().int().min(0), total: z.number().int().min(1) }).nullable().default(null),
   // An open Epic (the Epic label): its items and how many are closed, each item with its state and its own children's progress.

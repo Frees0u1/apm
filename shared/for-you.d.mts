@@ -1,4 +1,4 @@
-import type { Ask, Decision, MergeEntry, MergeQueue } from "./panel.ts";
+import type { Ask, Decision, MergeEntry, MergeQueue, SupervisorCardStatus, SupervisorHandled, SupervisorInbox, SupervisorMode } from "./panel.ts";
 import type { PrPlacementCode, PrPlacementInput, QueuedJobLike, RunLike } from "./review-placement.mjs";
 
 export type ForYouCategory = "question" | "approval" | "run" | "pr";
@@ -26,6 +26,7 @@ export type ForYouPrInput = PrPlacementInput & {
   title?: string | null;
   issues?: readonly number[];
   updatedAt?: string | null;
+  mine?: boolean;
 };
 
 export type ForYouBindingLike = {
@@ -60,13 +61,15 @@ export type ForYouInput = {
     | ReadonlyMap<number, ForYouReviewLike>
     | ((pr: number) => ForYouReviewLike | null | undefined)
     | null;
+  supervisorMode?: SupervisorMode | null;
+  supervisorInbox?: SupervisorInbox | null;
 };
 
 export type ForYouCounts = Record<ForYouCategory, number>;
 
 export type ForYouItem =
-  | { key: string; category: "question" | "approval"; kind: "permission"; ask: Ask }
-  | { key: string; category: "question" | "run"; kind: "decision"; decision: Decision }
+  | { key: string; category: "question" | "approval"; kind: "permission"; ask: Ask; supervisorStatus?: SupervisorCardStatus }
+  | { key: string; category: "question" | "run"; kind: "decision"; decision: Decision; supervisorStatus?: SupervisorCardStatus }
   | {
       key: string;
       category: "pr";
@@ -79,6 +82,7 @@ export type ForYouItem =
       issues: number[];
       updatedAt: string | null;
       hold: MergeEntry | null;
+      supervisorStatus?: SupervisorCardStatus;
     }
   | {
       key: string;
@@ -88,6 +92,7 @@ export type ForYouItem =
       title: string | null;
       reason: string;
       entry: MergeEntry;
+      supervisorStatus?: SupervisorCardStatus;
     };
 
 export type InFlightMergeFacts = {
@@ -124,6 +129,7 @@ export type InFlightRow = {
 export type ForYouModel = {
   needsYou: {
     items: ForYouItem[];
+    handled?: SupervisorHandled[];
     counts: ForYouCounts;
     total: number;
   };

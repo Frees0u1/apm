@@ -39,3 +39,17 @@ export const hasMarker = (body, name) => leadingMarkers(body).includes(`apm:${na
 // The phase a comment is in: the last `apm:` phase marker in its leading run, or null.
 export const phaseOf = (body = "") =>
   leadingMarkers(body).map((m) => (m.startsWith("apm:") ? m.slice(4) : "")).filter((w) => PHASES.includes(w)).at(-1) ?? null;
+
+// The JSON of the last ```apm-plan block in a comment, or null (none, or not an object). Parsing only; a plan's rules are
+// workflow/lib/plan.mjs `validatePlan`. The board uses it to tell a Planned issue (server/logic.ts `hasCurrentPlan`).
+export function planBlockOf(body = "") {
+  const source = String(body).replace(/\r\n?/g, "\n");
+  const last = [...source.matchAll(/```apm-plan[ \t]*\n([\s\S]*?)\n?```/g)].at(-1);
+  if (!last) return null;
+  try {
+    const p = JSON.parse(last[1]);
+    return p && typeof p === "object" && !Array.isArray(p) ? p : null;
+  } catch {
+    return null;
+  }
+}

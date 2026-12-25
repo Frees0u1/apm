@@ -31,6 +31,7 @@ import { ACTIVE_STATES, activeByRole, listRuns } from "./runs.mjs";
 import { ciState } from "./snapshot.mjs";
 import { readStalls } from "./stalls.mjs";
 import { engineState } from "./state/index.mjs";
+import { pruneSupervisorOutcomes } from "./supervisor-status.mjs";
 
 const SAFE_ID = /^[a-zA-Z0-9_.:-]{1,160}$/;
 const FULL_SHA = /^[a-f0-9]{40}$/;
@@ -631,7 +632,8 @@ function evaluateLocked(engine, st, old, { panel, snap, mode, now, enqueueJob, n
   // busy or quota-paused supervisor agent never loses the transition before it is delivered.
   // The same holds during a quiet period: nothing is due, so the transition stays pending until the first brief after it.
   const hasFreshQuota = fresh.some((x) => x.kind === "quota") || (Boolean(quiet) && out.some((x) => x.kind === "quota"));
-  const persisted = { quota: hasFreshQuota ? (old.quota ?? { mode: "active", until: 0 }) : quota, idleSince, ledger, reverified, ...(quiet ? { quiet } : {}) };
+  const outcomes = pruneSupervisorOutcomes(old.outcomes, now);
+  const persisted = { quota: hasFreshQuota ? (old.quota ?? { mode: "active", until: 0 }) : quota, idleSince, ledger, reverified, ...(quiet ? { quiet } : {}), ...(Object.keys(outcomes).length ? { outcomes } : {}) };
   return { persisted, value: { state: { ...persisted, pendingQuota: quota }, fresh, escalated, queuedReverify } };
 }
 

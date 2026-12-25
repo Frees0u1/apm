@@ -4,11 +4,11 @@ import { sameName } from "../shared/helpers.mjs";
 import { labelNames } from "../shared/queue-order.mjs";
 import { blockedLabel, breakdownOf, epicItemNumbers, epicOf, EPIC_LABEL, MANUAL_LABEL, markerRegex, moveRefusal, STALE_DESIGN, STALE_HEAD, unblockTarget, DEFAULT_WORKFLOW, type Issue, type IssuePreview, type Pr, type Repo, type RepoWorkflow, type Workflow } from "../shared/contracts.ts";
 import { MANUAL_LABEL_DEF } from "../shared/config-schema.mjs";
-import { BLOCKED_STATE, requestChangesPayload, requestChangesRefusal, acceptRefusal, blockerOf, bodyExcerpt, changesRequested, designMayWait, designSinceOf, type Check, checksOf, REVIEW_STATE, labelEdits, mergeRepos, orderQueueColumns, parseRepos, placePr, type PrDetail, prLinkedIssues, WORKING_STATE, renderTemplate, result, cardVerdict, trustedLogins, verdictComment } from "./logic.ts";
+import { BLOCKED_STATE, hasCurrentPlan, requestChangesPayload, requestChangesRefusal, acceptRefusal, blockerOf, bodyExcerpt, changesRequested, designMayWait, designSinceOf, type Check, checksOf, REVIEW_STATE, labelEdits, mergeRepos, orderQueueColumns, parseRepos, placePr, type PrDetail, prLinkedIssues, WORKING_STATE, renderTemplate, result, cardVerdict, trustedLogins, verdictComment } from "./logic.ts";
 import { cachedLogin, checkRepo, gh, ghJson, reposOf, whoami } from "./gh.ts";
 import { clearWorkflowCache, forgetWorkflow, listWorkflow, peekWorkflow, repoWorkflow } from "./workflow.ts";
-import { issueChips } from "../shared/chips.ts";
-import { agentsOf, dispatchOrderOf, engineRecordsOf, repoAgents, repoSnapshot } from "./agents.ts";
+import { DISPATCHED_STATES, issueChips } from "../shared/chips.ts";
+import { agentsOf, type CachedSnapshotIssue, dispatchOrderOf, engineRecordsOf, repoAgents, repoSnapshot } from "./agents.ts";
 import { progressOf } from "../shared/progress.ts";
 import { detailLoader, type Comment } from "./detail-batch.ts";
 
@@ -35,8 +35,18 @@ const toIssue = (repo: string, config: Workflow, i: RawIssue): Issue => {
     repo, number: i.number, title: i.title, url: i.url, state, updatedAt: i.updatedAt, blocker: null, context: null, unblockTo: null, breakdown: null, epic: null, agents: [],
     // The stage chip of a PendingDesign card says "Design" (client Screen.tsx): a mode label of that name would repeat it.
     chips: issueChips(labelNames(i), type, config.labels, state?.toLowerCase() === "pendingdesign" ? "Design" : null),
-    manual: i.labels.some((l) => l.name === MANUAL_LABEL),
+    manual: i.labels.some((l) => l.name === MANUAL_LABEL), planned: false,
   };
+};
+
+// The cards of a fresh engine snapshot with `planned` set: an issue not yet dispatched (no Working, PendingDesign or
+// PendingReview state) that holds a current plan. No GitHub call: the snapshot already holds the comments.
+const markPlanned = (repo: string, config: Workflow, issues: Issue[], snapIssues: CachedSnapshotIssue[]) => {
+  const byNum = new Map(snapIssues.map((i) => [i.number, i]));
+  for (const i of issues) {
+    const s = byNum.get(i.number);
+    i.planned = !!s && !(i.state !== null && DISPATCHED_STATES.includes(i.state)) && hasCurrentPlan(s, config, repo);
+  }
 };
 
 // A repository's workflow file problems are shown with the board errors; its cards still load with defaults.
@@ -98,6 +108,7 @@ export async function issuePreview(repo: string): Promise<{ repo: string; previe
   }));
   const r = repoAgents(repo);
   for (const i of issues) i.agents = agentsOf(r, i.number);
+  markPlanned(repo, config, issues, snap.issues);
   const blocked = blockedLabel(config);
   return { repo, preview: { at: snap.at, issues, states: config.stateLabels, repoStates: { [repo]: config.stateLabels }, blocked, blockedLabels: blocked ? [blocked] : [] } };
 }
@@ -121,6 +132,7 @@ async function repoIssues(repo: string, config: Workflow, live = false): Promise
       number: i.number, title: i.title, url: `https://github.com/${repo}/issues/${i.number}`,
       labels: i.labels, updatedAt: i.updated_at, issueType: i.type ?? null,
     }));
+    markPlanned(repo, config, issues, snap.issues);
     const byNum = new Map(snap.issues.map((i) => [i.number, i]));
     const details = detailLoader(repo);
     const blockedIssues = issues.filter((i) => blocked && i.state === blocked);

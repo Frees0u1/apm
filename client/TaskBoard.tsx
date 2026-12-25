@@ -20,7 +20,7 @@ import { AgentRow, AgentsProvider, useLiveAgentId } from "./Agents";
 import { CloseWorkDialog } from "./WorkClose";
 import { useHandBack } from "./HandBack";
 import { age, firstLine, neededPreview } from "./format";
-import { cardTags } from "../shared/chips";
+import { cardTags, showPlannedTag } from "../shared/chips";
 import { boardFamilies, type Family } from "./tint";
 import { columnTitle, stateShape, type StateShape } from "./state-icon";
 import { optical, radius, space, type } from "./tokens";
@@ -443,12 +443,14 @@ function StableLabel({ idle, busy, isBusy }: { idle: string; busy: string; isBus
 // The tags under the title (docs/design.md "Design direction", Copy): Manual, every priority, the size and Design; no type or other labels.
 function IssueTags({ issue }: { issue: Issue }) {
   const tags = cardTags(issue.chips);
-  if (!issue.manual && !tags.length) return null;
+  const planned = showPlannedTag(issue);
+  if (!issue.manual && !tags.length && !planned) return null;
   return (
-    <View accessible accessibilityLabel={[...tags.map((x) => `${x.kind} ${x.text}`), ...(issue.manual ? ["Manual mode: maintainer-managed"] : [])].join(", ")}
+    <View accessible accessibilityLabel={[...tags.map((x) => `${x.kind} ${x.text}`), ...(planned ? ["Planned"] : []), ...(issue.manual ? ["Manual mode: maintainer-managed"] : [])].join(", ")}
       style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[1] + optical }}>
       {issue.manual ? <ManualBadge /> : null}
       {tags.map((x) => <Chip key={`${x.kind}:${x.text}`} label={x.text} />)}
+      {planned ? <Chip label="Planned" /> : null}
     </View>
   );
 }

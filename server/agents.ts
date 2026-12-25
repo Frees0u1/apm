@@ -248,6 +248,8 @@ export type CachedSnapshotItem = { body: string; at: string; login: string; bot:
 export type CachedSnapshotIssue = {
   number: number; title: string; body: string; labels: { name: string }[];
   type?: { name: string } | null; updated_at: string; items: CachedSnapshotItem[]; complete?: boolean;
+  // The body's last edit and its editor (workflow/lib/engine/snapshot.mjs): an edit after the plan makes it stale.
+  lastEditedAt?: string | null; editor?: string | null; editorBot?: boolean;
 };
 export type CachedSnapshotPr = {
   number: number; title: string; body?: string; isDraft: boolean; headRefName?: string; headRefOid: string; baseRefName?: string;

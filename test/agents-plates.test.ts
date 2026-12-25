@@ -396,3 +396,41 @@ test("liveLine: an old record that lists a hold stage in prs gives its crate no 
     assert.deepEqual(queueOf(out, 2), { position: 2, first: true, merging: false }, stage);
   }
 });
+
+// A crate as the history builds it: `planOnly` marks one whose every run was a planner's (shared/line-history.mjs lineAt).
+const crate = (issue: number, over: object = {}) => ({ issue, title: `Issue ${issue}`, prs: [], station: "implement", agents: [], since: NOW, trail: [], ...over }) as never as LineData["crates"][number];
+const lineOf = (...crates: LineData["crates"]) => ({ crates, stations: [], engine: { word: "History", tone: "muted", facts: [], running: false }, shipped: 0, shipItems: [], repo: [], supervisor: null }) as LineData;
+const issuesOf = (line: LineData) => line.crates.map((c) => c.issue);
+const robot = { id: "a1", name: "planner #1", role: "planner", provider: "claude", model: null, status: "running", since: null, open: null } as never;
+
+test("liveLine: a plan-only crate with no agent, queue entry or hold is left out, before and after the status feed speaks (AC-2)", () => {
+  const data = lineOf(crate(1, { planOnly: true }), crate(2));
+  for (const s of [snap(), snap({ status: null })]) assert.deepEqual(issuesOf(liveLine(data, s, null, NOW)), [2]);
+  // Nothing to leave out: the data comes back as it is while the status feed is silent.
+  const plain = lineOf(crate(2));
+  assert.equal(liveLine(plain, snap({ status: null }), null, NOW), plain);
+  // Replay reads the history, not this function: the crate is still in `data`.
+  assert.deepEqual(issuesOf(data), [1, 2]);
+});
+
+test("liveLine: a plan-only crate shows while a planner runs, once a job is queued, or under a hold or deferral (AC-1, AC-3)", () => {
+  assert.deepEqual(issuesOf(liveLine(lineOf(crate(1, { planOnly: true, station: "plan", agents: [robot] })), snap(), null, NOW)), [1]);
+  const idle = crate(2, { planOnly: true, prs: [40] });
+  assert.deepEqual(issuesOf(liveLine(lineOf(idle), snap({ queued: [job("implementer", { issue: 2 })] }), null, NOW)), [2]);
+  assert.deepEqual(issuesOf(liveLine(lineOf(idle), snap({ queued: [job("implementer", { issue: 2 })], status: null }), null, NOW)), [2]);
+  const hold = (over: object) => ({ id: "h", kind: "hold", at: at(-5), by: "m", ...over });
+  assert.deepEqual(issuesOf(liveLine(lineOf(idle), snap({ runtime: [hold({ issue: 2 })] }), null, NOW)), [2]);
+  assert.deepEqual(issuesOf(liveLine(lineOf(idle), snap({ runtime: [hold({ pr: 40, kind: "defer" })] }), null, NOW)), [2]);
+  // An expired hold, or a job of another issue, does not bring it back (the job's own issue gets a crate, as before).
+  assert.deepEqual(issuesOf(liveLine(lineOf(idle), snap({ runtime: [hold({ issue: 2, expired: true })], queued: [job("implementer", { issue: 9 })] }), null, NOW)), [9]);
+  // A planner that asked the maintainer (an open decision or permission of the issue) keeps its lane, with the reason shown.
+  const asked = liveLine(lineOf(idle), snap({ inbox: inbox({ decisions: [{ id: "d", kind: "ask", ref: { issue: 2 } }] }) }), null, NOW);
+  assert.deepEqual(issuesOf(asked), [2]);
+  assert.equal(asked.crates[0].idle?.reason, "Waits on you");
+  assert.deepEqual(issuesOf(liveLine(lineOf(idle), snap({ inbox: inbox({ permissions: [{ run: "r", request: "q", role: "planner", ref: { issue: 2 } }] }) }), null, NOW)), [2]);
+  assert.deepEqual(issuesOf(liveLine(lineOf(idle), snap({ inbox: inbox({ decisions: [{ id: "d", kind: "ask", ref: { issue: 9 } }] }) }), null, NOW)), []);
+  // A crate with an implementer run (no `planOnly`) stays.
+  assert.deepEqual(issuesOf(liveLine(lineOf(crate(3)), snap(), null, NOW)), [3]);
+  // A crate that shipped stays whatever its runs were.
+  assert.deepEqual(issuesOf(liveLine(lineOf(crate(4, { planOnly: true, station: "shipped" })), snap(), null, NOW)), [4]);
+});

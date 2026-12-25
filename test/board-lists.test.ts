@@ -453,6 +453,33 @@ test("the issue preview returns the snapshot cards with no gh call, using the de
   assert.equal(t.calls().length, 0);
 });
 
+test("the Tasks list and the preview set planned from the snapshot's plan comments with no gh call, and not once dispatched (#1770)", async () => {
+  const t = rig({ snapshot: true });
+  const file = path.join(t.dir, "state", "apm", t.repo.replace("/", "-"), "snapshot.json");
+  const at = new Date().toISOString();
+  const before = new Date(Date.now() - 60_000).toISOString();
+  const plan = { v: 1, size: "M", ac: ["AC-1 works"], nonGoals: [], paths: ["a.ts"], review: { reviewers: [], why: "small" } };
+  const planned = { body: `<!-- apm:report -->\n<!-- apm:plan -->\n\`\`\`apm-plan\n${JSON.stringify(plan)}\n\`\`\``, at: before, login: "boss", bot: false };
+  const issue = (number: number, label: string, items: object[], over: object = {}) => ({ number, title: `Issue ${number}`, body: "", labels: [{ name: label }], updated_at: at, items, complete: true, ...over });
+  fs.writeFileSync(file, JSON.stringify({
+    v: 1, repo: t.repo, at, prs: [],
+    issues: [
+      issue(1, "Ready", [planned]), issue(2, "Ready", []), issue(3, "Working", [planned]), issue(4, "Backlog", [planned, { body: "more", at, login: "boss", bot: false }]),
+      issue(5, "Ready", [{ ...planned, login: "stranger" }]), issue(6, "Ready", [planned], { complete: false }),
+    ],
+  }));
+  t.put("contents", `${CONFIG("boss")}labels: []\n`);
+  const list = await listIssues();
+  const flags = (items: { number: number; planned: boolean }[]) => items.map((i): [number, boolean] => [i.number, i.planned]).sort((a, b) => a[0] - b[0]);
+  const want = [[1, true], [2, false], [3, false], [4, false], [5, false], [6, false]];
+  assert.deepEqual(flags(list.items), want);
+  const calls = t.calls().length;
+  const { preview } = await issuePreview(t.repo);
+  assert.deepEqual(flags(preview!.issues), want);
+  assert.equal(t.calls().length, calls);
+  assert.equal(t.calls(/issue list/).length, 0);
+});
+
 test("the issue preview uses the last good workflow of the repository when one was read (AC-1)", async () => {
   const t = rig({ snapshot: true });
   t.put("contents", `${CONFIG("boss")}labels: []\n`);
