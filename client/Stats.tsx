@@ -19,6 +19,7 @@ import { useAnimatedNumber } from "./motion";
 import { flowPercent, flowSummary, layoutFlow, ribbonPath } from "./permission-flow";
 import { kpiScaled, kpis, kpiText, statsState, trendPath, updatedText, type Kpi } from "./stats-kpis";
 import { contentWidth, optical, radius, space, type } from "./tokens";
+import { timeRpc, useTabFirstContent } from "./useTabTiming";
 
 export const STATS_KEY = ["apm", "stats"];
 const CHECKOUTS_KEY = ["apm", "stats-checkouts"];
@@ -61,7 +62,7 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
   const q = useQuery({
     queryKey: [...STATS_KEY, repo, p.window],
     // The view shows no issue rows, so it asks for none and the server reads no issue titles.
-    queryFn: () => fetch({ repo, window: p.window, issues: { offset: 0, limit: 0 }, refresh: forceNext || undefined }),
+    queryFn: () => timeRpc(agentStats, () => fetch({ repo, window: p.window, issues: { offset: 0, limit: 0 }, refresh: forceNext || undefined })),
     staleTime: STATS_STALE_MS,
     // The server answered with its last saved read while it reads fresh figures: ask again, silently, until they arrive.
     refetchInterval: (query) => (query.state.data?.status === "ok" && query.state.data.stale ? STALE_POLL_MS : false),
@@ -82,6 +83,7 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
   if (data?.status === "ok" && !q.isPlaceholderData && (last?.data !== data || last.key !== lastKey)) setLast({ key: lastKey, data });
   const shown = data?.status === "ok" ? data : data?.status === "error" && last?.key === lastKey ? last.data : null;
   const loading = !data && q.isLoading;
+  useTabFirstContent(!loading && !q.isPlaceholderData, { label: "Stats" });
   // Only the user's own pull shows "Updating…" and the spinner; polls and refocus refetches stay silent.
   const pull = useUserRefresh(() => refreshStatsQuery(q.refetch));
   const updating = pull.refreshing && !loading;
@@ -410,7 +412,7 @@ function CheckoutRow({ repo, editing, onEditing }: { repo: string; editing: bool
   const store = useSettings(apmSettings);
   const fetch = useRpc(statsCheckouts);
   const check = useRpc(checkCheckouts);
-  const q = useQuery({ queryKey: CHECKOUTS_KEY, queryFn: () => fetch({}) });
+  const q = useQuery({ queryKey: CHECKOUTS_KEY, queryFn: () => timeRpc(statsCheckouts, () => fetch({})) });
   const found = q.data?.checkouts.find((x) => x.repo === repo);
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);

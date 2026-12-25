@@ -25,6 +25,7 @@ import { boardFamilies, type Family } from "./tint";
 import { columnTitle, stateShape, type StateShape } from "./state-icon";
 import { optical, radius, space, type } from "./tokens";
 import { useTasksSource, HighlightContext } from "./board-context";
+import { useTabFirstContent } from "./useTabTiming";
 import { Board, refOf, TitleLink, ManualBadge } from "./Board";
 
 /* ---------- Tasks: columns are state labels; drag (web) or Move swaps the label ---------- */
@@ -37,6 +38,7 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
   const qc = useQueryClient();
   // The full list, or the local preview while it has not answered or a read failed (client/board-context.ts).
   const { q, readOnly, snapshotAt } = useTasksSource();
+  useTabFirstContent(!q.isLoading, { label: "Tasks" });
   // Columns and the blocked label come from the repositories' own workflow files, through the server.
   // Until they load, the default states give the board its column headers and loading blocks.
   const states = useMemo(() => q.data?.states ?? DEFAULT_STATES, [q.data]);

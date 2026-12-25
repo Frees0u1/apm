@@ -10,6 +10,7 @@ import { attentionPage, filterRuns, runGet, runsPage, type AttentionPage, type R
 import { msg } from "./kit";
 import { createRunsTracker, type SectionsSnap } from "./runsSections.ts";
 import { useLatest } from "./useLatest";
+import { timeRpc } from "./useTabTiming";
 
 type Feed = { runs: RunRow[]; runsMore: number; runsCursor: string | null; error: string | null };
 
@@ -38,8 +39,8 @@ export function useRunsPaging(repo: string, feed: Feed | null, filter: RunFilter
   // The tracker starts the reads; the guards inside it drop late answers. It stays for the life of this hook.
   const [tracker] = useState(() => createRunsTracker(
     {
-      attentionPage: (r) => rpc.attentionCall({ repo: r }) as Promise<AttentionPage>,
-      runsPage: (r, before) => (before === undefined ? rpc.page({ repo: r }) : rpc.page({ repo: r, before })) as Promise<RunsPage>,
+      attentionPage: (r) => timeRpc(attentionPage, () => rpc.attentionCall({ repo: r })) as Promise<AttentionPage>,
+      runsPage: (r, before) => timeRpc(runsPage, () => (before === undefined ? rpc.page({ repo: r }) : rpc.page({ repo: r, before }))) as Promise<RunsPage>,
       runRecord: (r, run) => rpc.get({ repo: r, run }).then((d) => (d as RunDetail).run),
     },
     setSnap,

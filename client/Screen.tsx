@@ -34,9 +34,13 @@ import { TaskBoard, NO_PRS } from "./TaskBoard";
 import { ReviewBoard } from "./ReviewBoard";
 import { refreshSupervisorDay, SUPERVISOR_DAY_KEY } from "./SupervisorDay";
 import { initialNav, navReducer, type BoardView } from "./screen-nav";
+import { tabTimings } from "./tab-timings.ts";
+import { timeRpc } from "./useTabTiming";
 
 // The tab order: a view enters from the side of the tab that was chosen (the settings page is not a tab, so it fades in).
 const VIEW_ORDER: readonly string[] = ["reviews", "agents", "tasks", "stats", "docs", "apm"];
+// The names the tab opens are recorded under (Settings › About › Tab opens).
+const TAB_LABEL: Record<BoardView, string> = { reviews: "For you", agents: "Agents", tasks: "Tasks", stats: "Stats", docs: "Docs", apm: "APM" };
 
 export function ApmScreen({ theme, layout, params, navigation }: PluginScreenProps) {
   const reduceMotion = useReduceMotion();
@@ -45,7 +49,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   const store = useSettings(apmSettings);
   useLegacyImport(store);
   const fetchUser = useRpc(whoami);
-  const who = useQuery({ queryKey: ["apm", "whoami"], queryFn: () => fetchUser({}), gcTime: LIST_GC_MS });
+  const who = useQuery({ queryKey: ["apm", "whoami"], queryFn: () => timeRpc(whoami, () => fetchUser({})), gcTime: LIST_GC_MS });
   const settings = store.status === "ready" ? store.values : null;
   const repos = settings?.repos ?? [];
   const configured = repos.length > 0;
@@ -234,6 +238,9 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
       apm: () => <ApmView repo={repo} onSettings={openApmConfig} openAgent={openAgent} />,
       reviews: () => <TabEnginesProvider repo={repo}><ReviewBoard key={repo} q={prs} repo={repo} preview={preview.data} loginFailed={loginFailed} retrying={retrying} openAgent={openAgent} onOpenProfile={openProfile} /></TabEnginesProvider>,
     };
+    // A tab open starts when the view or the repository changes (a page that is not a tab ends the recording). It is a plain call
+    // that changes no state, so the same render twice starts one open (client/tab-timings.ts).
+    tabTimings.ensure(panel ? null : `${view}|${repo}`, TAB_LABEL[view], repo);
     body = (
       <RequestsProvider repos={repos} repo={repo} login={data.login}
         openAgent={openAgent}

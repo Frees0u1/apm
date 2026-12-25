@@ -10,6 +10,7 @@ import { docsCurrent, docsStale, groupDocs, readErrorText } from "./docs-groups"
 import { Banner, Btn, Empty, MONO, msg, Press, Skeleton, useUi } from "./kit";
 import { DOCS_KEY, refreshDocs, useUserRefresh } from "./refresh";
 import { contentWidth, radius, space, type } from "./tokens";
+import { timeRpc, useTabFirstContent } from "./useTabTiming";
 
 // The repository comes from the Board title (docs/design.md 2.1): this view has no picker of its own.
 // The open file lives in Screen, so a tab switch keeps it.
@@ -21,8 +22,9 @@ export function DocsView({ repo, open, onOpen }: { repo: string; open: string | 
   const listY = useRef(0);
   const restore = useRef(false);
   const listRef = useRef<NativeScrollView | null>(null);
-  const files = useQuery({ queryKey: [...DOCS_KEY, "list", repo], queryFn: () => list({ repo }) });
+  const files = useQuery({ queryKey: [...DOCS_KEY, "list", repo], queryFn: () => timeRpc(docsList, () => list({ repo })) });
   const data = files.data;
+  useTabFirstContent(data !== undefined || !!files.error, { label: "Docs" });
   const paths = data?.status === "ok" ? data.files : [];
   // A file that is no longer tracked (the list changed) is not read again. A wide screen opens the first file; a phone shows the list first.
   const current = docsCurrent(paths, open, compact);
@@ -31,7 +33,7 @@ export function DocsView({ repo, open, onOpen }: { repo: string; open: string | 
   // A file that is no longer tracked leaves the slot in Screen, so it does not open again when it returns to the list.
   const stale = docsStale(data?.status === "ok", paths, open);
   useEffect(() => { if (stale) onOpen(null); }, [stale, onOpen]);
-  const doc = useQuery({ queryKey: [...DOCS_KEY, "read", repo, current], queryFn: () => read({ repo, path: current! }), enabled: current !== null });
+  const doc = useQuery({ queryKey: [...DOCS_KEY, "read", repo, current], queryFn: () => timeRpc(docsRead, () => read({ repo, path: current! })), enabled: current !== null });
 
   if (files.error && !data) return <Pad><Banner text={`Couldn't list the docs: ${msg(files.error)}`} onRetry={() => void files.refetch()} /></Pad>;
   if (!data) return <Pad><View aria-busy accessibilityLabel="Loading docs" style={{ gap: space[2] }}><Skeleton h={40} r={radius.panel} /><Skeleton h={40} r={radius.panel} /><Skeleton h={40} r={radius.panel} /></View></Pad>;

@@ -21,6 +21,7 @@ import { EngineBanners } from "./EngineBanners";
 import { EnginePanel } from "./EnginePanel";
 import { useUi } from "./kit";
 import { refreshApm, useUserRefresh } from "./refresh";
+import { timeRpc, useTabFirstContent } from "./useTabTiming";
 import { contentWidth, space } from "./tokens";
 
 /* ---------- Data ---------- */
@@ -29,7 +30,8 @@ import { contentWidth, space } from "./tokens";
 // repository starts empty. The gate is memoized on its state and error, so a memo that lists it reruns only on a change.
 function useFeed<T>(sub: Parameters<typeof useBoardSubscription>[0], repo: string) {
   const [data, setData] = useState<{ repo: string; value: T } | null>(null);
-  const state = useBoardSubscription(sub, { repo }, (e) => setData({ repo, value: e as T }));
+  // The engine feeds are what a tab waits for: each one's first push is recorded on the tab open (client/tab-timings.ts).
+  const state = useBoardSubscription(sub, { repo }, (e) => setData({ repo, value: e as T }), { trackTiming: true });
   const value = data?.repo === repo ? data.value : null;
   const g = feedGate(state, value !== null);
   const gate = useMemo<FeedGateState>(() => ({ state: g.state, error: g.error, retry: state.retry }), [g.state, g.error, state.retry]);
@@ -78,7 +80,7 @@ export function useMe(): string | null {
   const [me, setMe] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    fetch({}).then((r) => live && setMe(r.user)).catch((e) => ignore("the signed-in name is only a label; the view works without it", e));
+    timeRpc(whoami, () => fetch({})).then((r) => live && setMe(r.user)).catch((e) => ignore("the signed-in name is only a label; the view works without it", e));
     return () => { live = false; };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps -- run once on mount; the rpc function is new every render
   return me;
@@ -104,6 +106,7 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
   const status = useEngineStatus(p.repo);
   const feed = useRunsFeed(p.repo);
   const runtime = useRuntimeFeed(p.repo);
+  useTabFirstContent(status.data !== null || status.gate.state === "failed", { label: "APM" });
   const a = useAct(p.toast);
   const startSupervisor = useRpc(supervisorStart);
   const bindClaim = useRpc(supervisorBindClaim);
