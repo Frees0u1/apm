@@ -375,6 +375,24 @@ test("handback: a refused answer leaves no decision comment on the issue", async
   assert.equal(decisions.readDecision(s.dir, d.id).status, "open");
 });
 
+test("handback: a note the privacy check refuses throws PRIVATE_CONTENT before it binds an agent or posts (askStep then reopens the card) (#1964)", async (t) => {
+  const s = ownSetup(t);
+  const agent = own(s.mem, { cwd: s.wt });
+  await tick(s.engine);
+  const [d] = cards(s.dir);
+  decisions.decide(s.dir, d.id, "mine", { by: "alice", note: agent.agentId });
+  // A note answered before the upgrade: decide() would refuse it now, so it is written to the record as it was.
+  const privatePath = ["", "Users", "example", "work", "file"].join("/");
+  const answered = decisions.readDecision(s.dir, d.id);
+  s.state.decisions.put({ ...answered, answer: { ...answered.answer, note: `${agent.agentId} ${privatePath}` } });
+  const posted = [];
+  const gh = { issueItems: () => [], comment: (n, body) => posted.push(body), gh: () => "" };
+  const now = decisions.readDecision(s.dir, d.id);
+  await assert.rejects(applyHandbackAnswer(s.engine, gh, now, now.options.find((o) => o.id === "mine"), T0), (e) => e.code === "PRIVATE_CONTENT");
+  assert.deepEqual(posted, []);
+  assert.equal(impl.readBinding(s.state, 12)?.agent?.external ?? false, false, "nothing was bound");
+});
+
 test("handback: a bound external session in the primary checkout or a foreign folder gets no turn (AC-3)", async (t) => {
   for (const primary of [true, false]) {
     const s = ownSetup(t, { primary });

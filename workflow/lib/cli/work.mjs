@@ -253,7 +253,7 @@ function answerDecision(cli, { engineDecisions, ctx, ignore }, { dir, by, fromAg
     const d = engineDecisions.decide(dir, id, choice, { note, by, fromAgent, on: option("--on", null), supervisorMode: engineDecisions.configuredSupervisorMode(() => ctx().config, dir), maintainers });
     return print(`${d.id}: ${d.answer.option}${d.answer.on ? ` until ${d.answer.on.signal}${d.answer.on.target ? ` #${d.answer.on.target}` : ""}` : ""}${d.answer.note ? ` (${d.answer.note})` : ""}; the engine applies it on its next tick`);
   } catch (e) {
-    if (["NO_DECISION", "ANSWERED", "BAD_OPTION", "MAINTAINER_ONLY", "NOTE_REQUIRED", "BAD_ON", "SUPERVISOR_MODE"].includes(e.code)) fail(e.message);
+    if (["NO_DECISION", "ANSWERED", "BAD_OPTION", "MAINTAINER_ONLY", "NOTE_REQUIRED", "BAD_ON", "SUPERVISOR_MODE", "PRIVATE_NOTE"].includes(e.code)) fail(e.message);
     throw e;
   }
 }
