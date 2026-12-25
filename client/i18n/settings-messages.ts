@@ -1,7 +1,7 @@
 // The English text of the Settings views (Settings, the APM configuration, Live updates, Notifications, About) and the
 // `common.*` text those views share. Kept apart from en.ts so neither file passes the file-size limit; en.ts spreads it.
 // A value is a string or a plural object ({ one, other, ... }); `{name}` marks a value from `t(key, values)`.
-import type { Message } from "../../../shared/i18n/catalogs/en.mjs";
+import type { Message } from "../../shared/i18n/catalogs/en.mjs";
 
 export const settingsMessages = {
   // Text that many views share.

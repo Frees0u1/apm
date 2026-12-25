@@ -1,7 +1,7 @@
 // The English catalog: the source of `MessageKey` and the text every other language falls back to.
 // A value is a string or a plural object ({ one, other, ... }); `{name}` marks a value from `t(key, values)`.
 import sharedEn, { type KitMessageKey, type Message } from "../../../shared/i18n/catalogs/en.mjs";
-import { settingsMessages } from "./settings.ts";
+import { settingsMessages } from "../settings-messages.ts";
 
 export type { Message };
 
