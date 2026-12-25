@@ -557,4 +557,58 @@ test("promoteBacklog: weekly 77%-91% promotes nothing; session 66% promotes at m
   assert.equal(ghCalls.filter(([kind]) => kind === "state").length, 1);
 });
 
+test("promoteBacklog: +1 planned turn adds 5% on top of burn-speed estimate across same-tick promotions", async (t) => {
+  const { dir, mem, engine } = setup(t, {
+    issues: [
+      { ...issue(50, ["Backlog", "Priority:P1", "Size:S"]), user: { login: "alice", type: "User" }, type: { name: "Bug" } },
+      { ...issue(51, ["Backlog", "Priority:P1", "Size:S"]), user: { login: "alice", type: "User" }, type: { name: "Bug" } },
+    ],
+  });
+  const T0 = engine.now();
+  const MIN = 60_000;
+  engine.config = {
+    ...config,
+    quota: { enabled: true, pausePercent: 90 },
+    dispatch: { ...config.dispatch, capacity: { ...config.dispatch.capacity, implementer: 4 } },
+  };
+  engine.promoteGh = { setState: () => {}, comment: () => {} };
+
+  // 1 active running turn on claude, plus usage-history showing 1.0%/min burn speed (10% over 10m horizon).
+  const active = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 99, role: "implementer", provider: "claude", run: "r-active" }, T0 - 20 * MIN), T0 - 20 * MIN);
+  runs.transition(dir, active.run, "starting", {}, T0 - 20 * MIN);
+  runs.transition(dir, active.run, "running", { backend: mem.create({ labels: runLabels(active), idempotencyKey: active.run }) }, T0 - 20 * MIN);
+  engine.state.doc("usage-history").set({
+    v: 1,
+    providers: {
+      claude: {
+        fetchedAt: new Date(T0 - MIN).toISOString(),
+        windows: {
+          five_hour: [
+            { at: T0 - 11 * MIN, usedPercent: 45 },
+            { at: T0 - MIN, usedPercent: 55 },
+          ],
+        },
+      },
+    },
+  });
+  mem.setUsage({
+    providers: [
+      {
+        providerId: "claude",
+        status: "available",
+        fetchedAt: new Date(T0 - MIN).toISOString(),
+        windows: [
+          { id: "five_hour", label: "5h", usedPct: 55, resetsAt: new Date(T0 + 3 * 3600_000).toISOString() },
+          { id: "seven_day", label: "7d", usedPct: 30, resetsAt: new Date(T0 + 5 * 86400_000).toISOString() },
+        ],
+        error: null,
+      },
+    ],
+  });
+
+  // 55% + 10% (speed) = 65% < 70% -> promotes first issue; +1 planned turn adds 5% -> 55% + 15% = 70% >= 70% -> second waits.
+  const t1 = await tick(engine);
+  assert.deepEqual(t1.promoted.map((p) => p.issue), [50], "second candidate waits because +1 planned turn adds 5% above speed estimate");
+});
+
 

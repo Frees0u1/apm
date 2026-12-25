@@ -93,13 +93,69 @@ const agyUsage = ({ gemini5h = 66, gemini7d = 30, claudeGpt5h = 20, claude5h = 2
   },
 });
 
-test("sameQuotaPool isolates agy:gemini vs agy:claude-gpt and matches same pool", () => {
+test("sameQuotaPool isolates agy:gemini vs agy:claude-gpt and maps bare agy to its default gemini pool", () => {
   assert.equal(sameQuotaPool(agyCfg, "agy:gemini", "agy:gemini"), true);
   assert.equal(sameQuotaPool(agyCfg, "agy:gemini", "agy:claude-gpt"), false);
-  assert.equal(sameQuotaPool(agyCfg, "agy:gemini", "agy"), false);
+  assert.equal(sameQuotaPool(agyCfg, "agy:gemini", "agy"), true);
+  assert.equal(sameQuotaPool(agyCfg, "agy", "agy:gemini"), true);
+  assert.equal(sameQuotaPool(agyCfg, "agy:claude-gpt", "agy"), false);
   assert.equal(sameQuotaPool(agyCfg, "agy:gemini", "claude"), false);
   assert.equal(sameQuotaPool(agyCfg, "claude", "claude"), true);
   assert.equal(sameQuotaPool(agyCfg, null, "claude"), false);
+});
+
+test("bare agy runs count toward agy:gemini estimate and burst pacing", () => {
+  const usage = agyUsage({ gemini5h: 66, fetchedAt: iso(NOW - 5 * MIN) });
+  const bareAgyRuns = [
+    makeRun("b1", "agy", "running", { startedAt: NOW - 2 * MIN, admittedAt: NOW - 2 * MIN }),
+    makeRun("b2", "agy", "running", { startedAt: NOW - 20 * MIN, admittedAt: NOW - 20 * MIN }),
+  ];
+  const est = runningTurnEstimate(agyCfg, usage, "agy:gemini", bareAgyRuns, { now: NOW });
+  assert.equal(est.running, 2);
+  assert.equal(est.pct, 2 * TURN_ESTIMATE_PCT);
+  assert.equal(quotaStartPace(agyCfg, usage, "agy:gemini", bareAgyRuns, { now: NOW }).held, true);
+  const status = usageProviderStatus(agyCfg, usage, NOW, { runs: bareAgyRuns });
+  assert.equal(status("agy:gemini", { startWork: true, admission: true }).available, false);
+  assert.equal(status("agy:claude-gpt", { startWork: true, admission: true }).available, true);
+});
+
+test("estimate refusal lifts by itself when counted runs end or finish", (t) => {
+  const usage = agyUsage({ gemini5h: 66, fetchedAt: iso(NOW - MIN) });
+  const singleCfg = { ...agyCfg, dispatch: { ...agyCfg.dispatch, providers: ["agy:gemini"], roles: { implementer: ["agy:gemini"] } } };
+  const { dir, engine } = setup(t);
+  const store = attachStore(t, engine);
+
+  // First check: 2 running agy:gemini turns push 66% + est 10% = 76% >= 70% -> refused.
+  const activeRuns = [
+    makeRun("e1", "agy:gemini", "running", { startedAt: NOW - 20 * MIN, admittedAt: NOW - 20 * MIN }),
+    makeRun("e2", "agy:gemini", "running", { startedAt: NOW - 20 * MIN, admittedAt: NOW - 20 * MIN }),
+  ];
+  const ctx1 = gatherAdmitContext(singleCfg, dir, {
+    store,
+    job: { role: "implementer", issue: 15 },
+    now: NOW,
+    issue: issue(15, ["Ready"]),
+    providerStatus: usageProviderStatus(singleCfg, usage, NOW, { runs: activeRuns }),
+  });
+  const d1 = admit({ role: "implementer", issue: 15 }, ctx1);
+  assert.equal(d1.ok, false);
+  assert.equal(d1.selfClearing, true);
+  assert.match(d1.reasons.join("; "), /Gemini 5h 66% \+ est 10% \(2 running\) = 76% >= 70%/);
+
+  // Same check after those runs move to ended / recorded (with no other change) -> admitted.
+  const finishedRuns = [
+    { ...activeRuns[0], state: "ended" },
+    { ...activeRuns[1], state: "recorded" },
+  ];
+  const ctx2 = gatherAdmitContext(singleCfg, dir, {
+    store,
+    job: { role: "implementer", issue: 15 },
+    now: NOW,
+    issue: issue(15, ["Ready"]),
+    providerStatus: usageProviderStatus(singleCfg, usage, NOW, { runs: finishedRuns }),
+  });
+  const d2 = admit({ role: "implementer", issue: 15 }, ctx2);
+  assert.equal(d2.ok, true, "estimate refusal lifts once counted runs leave the active pool");
 });
 
 test("runningTurnEstimate: 0 with no active runs, baseline 5%/run, burn-speed driven, pool-isolated, excludes resumeRun", () => {

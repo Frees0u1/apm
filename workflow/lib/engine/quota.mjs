@@ -129,6 +129,8 @@ export function usageFor(config, usage, target, now = Date.now()) {
 
 // A weekly window below 100% is advisory for general admission. A fully exhausted weekly window is a hard quota wall.
 export const isLongWindow = (w) => /week|\b7d\b|seven.?day/i.test(`${w.id} ${w.label}`);
+// Model-specific Claude Fable weekly window ("weekly_model_fable", "Weekly · Fable").
+export const isFableWindow = (w) => /fable/i.test(`${w.id ?? ""} ${w.label ?? ""}`);
 
 function formatRate(perMinute) {
   if (perMinute <= 0) return "0";
@@ -137,10 +139,38 @@ function formatRate(perMinute) {
   return perMinute >= 1 ? perMinute.toFixed(1) : perMinute.toFixed(2);
 }
 
+function targetModelsText(resolved) {
+  return [...Object.values(resolved.tiers || {}), ...Object.values(resolved.models || {}).flat()]
+    .filter((v) => typeof v === "string")
+    .join(" ")
+    .toLowerCase();
+}
+
+function targetUsesFable(config, target) {
+  try {
+    return /\bfable\b|fable/i.test(targetModelsText(resolveProvider(config, target)));
+  } catch (e) {
+    ignore("an unknown provider does not bill to Fable", e);
+    return false;
+  }
+}
+
 function quotaGroupOf(config, target) {
   if (!target) return null;
   try {
-    return resolveProvider(config, target).quotaGroup ?? null;
+    const resolved = resolveProvider(config, target);
+    if (resolved.quotaGroup) return resolved.quotaGroup;
+    const { provider: base, pool } = parseTarget(target);
+    if (pool) return null;
+    const poolNames = Object.keys({ ...(PROVIDERS[base]?.pools || {}), ...(config.providers?.[base]?.pools || {}) });
+    if (!poolNames.length) return null;
+    // Resolve a bare pooled target (such as "agy") to the pool whose quotaGroup matches its default tiers/models.
+    const modelsText = targetModelsText(resolved);
+    for (const name of poolNames) {
+      const g = resolveProvider(config, `${base}:${name}`).quotaGroup ?? null;
+      if (g && String(g).toLowerCase().split("-").some((w) => modelsText.includes(w))) return g;
+    }
+    return "*";
   } catch (e) {
     ignore("an unknown provider has no quota group", e);
     return null;
@@ -148,34 +178,43 @@ function quotaGroupOf(config, target) {
 }
 
 // Whether two targets share the same quota pool: same base provider and same resolved quotaGroup (isolates pools such
-// as agy:gemini vs agy:claude-gpt).
+// as agy:gemini vs agy:claude-gpt, while mapping a bare pooled base like "agy" to its default tier's pool).
 export function sameQuotaPool(config, a, b) {
   if (!a || !b) return false;
   if (a === b) return true;
   if (parseTarget(a).provider !== parseTarget(b).provider) return false;
-  return quotaGroupOf(config, a) === quotaGroupOf(config, b);
+  const ga = quotaGroupOf(config, a);
+  const gb = quotaGroupOf(config, b);
+  return ga === gb || ga === "*" || gb === "*";
 }
 
 // Estimated additional session-window usage (%) from active runs holding a slot on the same quota pool.
-// Returns 0 with no active runs, else Math.max(running * TURN_ESTIMATE_PCT, speed.perMinute * ESTIMATE_HORIZON_MIN).
+// Returns 0 with no active runs, else Math.max(started * TURN_ESTIMATE_PCT, speed * ESTIMATE_HORIZON_MIN) + unstarted * TURN_ESTIMATE_PCT
+// so unstarted queued/planned runs always add headroom even when burn speed drives the started runs' estimate.
 export function runningTurnEstimate(config, usage, target, runs, { usageHistory = null, now = Date.now(), excludeRun = null } = {}) {
-  const running = (runs || []).filter((r) =>
+  const matching = (runs || []).filter((r) =>
     holdsSlot(r) &&
     (!excludeRun || r.run !== excludeRun) &&
     sameQuotaPool(config, r.provider, target),
-  ).length;
+  );
+  const running = matching.length;
   if (running === 0) return { pct: 0, running: 0, perMinute: null, bySpeed: false };
-  const baseline = running * TURN_ESTIMATE_PCT;
-  const u = usageFor(config, usage, target, now);
-  const histWindows = usageHistory?.providers?.[paseoProviderId(parseTarget(target).provider)]?.windows || {};
+  const unstarted = matching.filter((r) => r.state === "queued" && !r.times?.started).length;
+  const started = running - unstarted;
   let perMinute = null;
-  for (const w of (u?.windows || []).filter((win) => !isLongWindow(win))) {
-    const speed = currentSpeed({ history: histWindows[w.id] }, now);
-    if (speed && (perMinute == null || speed.perMinute > perMinute)) perMinute = speed.perMinute;
+  if (started > 0) {
+    const u = usageFor(config, usage, target, now);
+    const histWindows = usageHistory?.providers?.[paseoProviderId(parseTarget(target).provider)]?.windows || {};
+    for (const w of (u?.windows || []).filter((win) => !isLongWindow(win))) {
+      const speed = currentSpeed({ history: histWindows[w.id] }, now);
+      if (speed && (perMinute == null || speed.perMinute > perMinute)) perMinute = speed.perMinute;
+    }
   }
+  const startedBaseline = started * TURN_ESTIMATE_PCT;
   const speedPct = perMinute != null ? perMinute * ESTIMATE_HORIZON_MIN : 0;
-  const bySpeed = speedPct > baseline;
-  return { pct: bySpeed ? speedPct : baseline, running, perMinute, bySpeed };
+  const bySpeed = speedPct > startedBaseline;
+  const pct = (bySpeed ? speedPct : startedBaseline) + unstarted * TURN_ESTIMATE_PCT;
+  return { pct, running, perMinute, bySpeed };
 }
 
 function latestPoolStartAt(config, target, runs, excludeRun) {
@@ -216,7 +255,11 @@ export function quotaCheck(config, usage, target, pct, nowOrOpts = Date.now()) {
   const { now = Date.now(), weeklyPct = 100, estimate = null } = opts;
   const u = usageFor(config, usage, target, now);
   if (!u) return { over: false, used: null, pct, resetsAt: null, detail: "usage unknown" };
-  const limitOf = (w) => (isLongWindow(w) ? weeklyPct : pct);
+  const useFableWeekly = weeklyPct < 100 && targetUsesFable(config, target);
+  const limitOf = (w) => {
+    if (!isLongWindow(w)) return pct;
+    return isFableWindow(w) && !useFableWeekly ? 100 : weeklyPct;
+  };
   const over = u.windows.filter((w) => w.usedPct >= limitOf(w));
   const shown = u.windows.map((w) => `${w.label} ${Math.round(w.usedPct)}%`).join(", ") || "no windows";
   if (over.length) {
