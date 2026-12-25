@@ -42,11 +42,17 @@ test("config: the CLI and the board accept and reject the same board keys", () =
 test("config: the CLI and the board accept and reject the same intake, issueTypes and label groups", () => {
   const cases = [
     ["intake: {state: Triage}", false],
-    ["intake: {state: Backlog, language: zh-CN, guidance: \"Name the screen.\"}", false],
-    ["intake: {language: \"\"}", false],
+    ["intake: {state: Backlog, guidance: \"Name the screen.\"}", false],
     ["intake: {state: Ready}", true],
     ["intake: {state: Working}", true],
-    ["intake: {language: English}", true],
+    ["intake: {language: zh-CN}", true],
+    ["intake: {language: \"\"}", true],
+    ["submit: {language: zh-CN}", false],
+    ["submit: {language: en-US}", false],
+    ["submit: {language: \"\"}", true],
+    ["submit: {language: English}", true],
+    ["submit: {language: 42}", true],
+    ["submit: en", true],
     ["intake: {guidance: 42}", true],
     ["intake: Triage", true],
     ["issueTypes: [Bug, Feature]", false],
@@ -56,11 +62,22 @@ test("config: the CLI and the board accept and reject the same intake, issueType
   ];
   for (const [yaml, bad] of cases) {
     const text = withKeys(yaml);
-    const cli = parseConfig(text).errors.some((e) => /^(intake|issueTypes)/.test(e));
+    const cli = parseConfig(text).errors.some((e) => /^(intake|submit|issueTypes)/.test(e));
     const board = !!resolveWorkflow(text).error;
     assert.equal(cli, bad, `CLI on ${yaml}`);
     assert.equal(board, bad, `board on ${yaml}`);
   }
+  // A bad intake never hides a bad submit: both report both errors in one pass.
+  const both = withKeys("intake: text\nsubmit: {language: Chinese}");
+  const cliBoth = parseConfig(both).errors.filter((e) => /^(intake|submit)/.test(e));
+  assert.equal(cliBoth.length, 2, cliBoth.join(" | "));
+  const boardBoth = resolveWorkflow(both).error;
+  for (const e of cliBoth) assert.ok(boardBoth.includes(e), `the board gives "${e}"`);
+  // intake.language is retired: both refuse it with the same words, which name the migration.
+  const stale = withKeys("intake: {state: Triage, language: en}");
+  const cliStale = parseConfig(stale).errors.find((e) => e.startsWith("intake.language"));
+  assert.match(cliStale, /apm-flow migrate.*submit\.language/);
+  assert.ok(resolveWorkflow(stale).error.includes(cliStale), "the board gives the CLI's message");
   // A label in no known group: both name it, and the board keeps the other labels.
   const doc = YAML.parse(template);
   doc.labels.push({ name: "Odd", group: "nope", color: "000000" });
@@ -78,7 +95,8 @@ test("config: the CLI and the board accept and reject the same intake, issueType
   assert.ok(parseConfig(t2).errors.some((e) => e.startsWith("intake.state")));
   assert.match(resolveWorkflow(t2).error, /intake\.state/);
   // The template's own values resolve on the board.
-  assert.deepEqual(resolveWorkflow(template).workflow.intake, { state: "Triage", language: "", guidance: "" });
+  assert.deepEqual(resolveWorkflow(template).workflow.intake, { state: "Triage", guidance: "" });
+  assert.deepEqual(resolveWorkflow(template).workflow.submit, { language: "en" });
 });
 
 test("config: the CLI and the board accept and reject the same maintainers", () => {

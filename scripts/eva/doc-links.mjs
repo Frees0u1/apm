@@ -493,7 +493,7 @@ export function scanLinks({ root = process.cwd(), revision = "HEAD", repository,
         counts.missing++;
         samples.push(buildSample({ repository, sha, observedAt, sourcePath: filePath, line: link.line, targetPath: resolved.path }));
         // The target is document text: a private-looking name is listed by hash only, as in the sample symbol.
-        const target = privateContent(resolved.path).length ? `redacted:${sha256Hex(resolved.path).slice(0, 16)}` : resolved.path;
+        const target = privateContent(`/${resolved.path}`).length ? `redacted:${sha256Hex(resolved.path).slice(0, 16)}` : resolved.path;
         targets.push({ source: filePath, line: link.line, target });
       }
     }

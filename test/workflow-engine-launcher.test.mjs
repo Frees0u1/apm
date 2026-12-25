@@ -566,7 +566,7 @@ test("promptHashes do not change with configured skills (AC-4)", (t) => {
 
 test("the pre-check (skillsReport) reports what the verifier prompt carries for the same files, labels and runs", (t) => {
   const root = skillRoot(t, ["zz-doc-1027"]);
-  const cfg = { ...config, root, intake: { ...config.intake, language: "en" }, designSkills: { primary: "", secondary: [] }, docSkills: { en: "zz-doc-1027" } };
+  const cfg = { ...config, root, submit: { language: "en" }, designSkills: { primary: "", secondary: [] }, docSkills: { en: "zz-doc-1027" } };
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-parity-skills-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const files = ["docs/workflow.md"];
@@ -587,7 +587,7 @@ test("the pre-check (skillsReport) reports what the verifier prompt carries for 
 
 test("verifier prompt: carries the skill check; a failed read still starts the verifier (AC-2)", (t) => {
   const root = skillRoot(t, ["zz-doc-1027"]);
-  const cfg = { ...config, root, intake: { ...config.intake, language: "en" }, designSkills: { primary: "", secondary: [] }, docSkills: { en: "zz-doc-1027" } };
+  const cfg = { ...config, root, submit: { language: "en" }, designSkills: { primary: "", secondary: [] }, docSkills: { en: "zz-doc-1027" } };
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-verify-skills-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const make = (changedFiles, runsOf) => createLauncher(cfg, dir, { backend: "paseo", branchExists: () => true, snapshot: () => snap(), checkout: () => "/tmp/c", changedFiles, runsOf });

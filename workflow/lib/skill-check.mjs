@@ -25,7 +25,7 @@ export function skillCheck({ config = {}, files = [], skills = [], installed = (
     if (skill && !need.has(skill)) need.set(skill, reason);
   };
   if (design) add(config.designSkills?.primary, "Design work requires the design primary skill");
-  const fallback = config.intake?.language ?? "";
+  const fallback = config.submit?.language || "en";
   for (const file of files.filter(isRepositoryDocument)) {
     const language = languageOf(file, fallback);
     add(docSkillFor(config.docSkills, language), `${file} is a repository document (${language || "no language"})`);
