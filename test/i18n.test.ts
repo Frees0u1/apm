@@ -22,6 +22,22 @@ test("every catalog file in the folder is in the list", () => {
   assert.deepEqual(files.map((f) => f.replace(/\.ts$/, "")).sort(), tags);
 });
 
+test("every catalog has a canonical tag and only keys that English has", () => {
+  const keys = new Set(Object.keys(en.messages));
+  for (const c of CATALOGS) {
+    assert.equal(Intl.getCanonicalLocales(c.meta.tag)[0], c.meta.tag, `tag ${c.meta.tag}`);
+    for (const key of Object.keys(c.messages)) assert.ok(keys.has(key), `${c.meta.tag}: unknown key ${key}`);
+  }
+});
+
+test("a regional catalog serves its base language and its sibling regions", () => {
+  const i = createI18n([en, zhCN]);
+  for (const tag of ["zh", "zh-TW", "ZH-hk"]) {
+    i.setLanguage(tag);
+    assert.equal(i.getLanguage(), "zh-CN", tag);
+  }
+});
+
 test("an extra catalog resolves with no change to the lookup", () => {
   const i = createI18n([en, zhCN]);
   assert.deepEqual(i.availableLanguages(), [{ tag: "en", name: "English" }, { tag: "zh-CN", name: "简体中文" }]);
@@ -56,6 +72,21 @@ test("named values go into the text and a missing value stays visible", () => {
   assert.equal(t("i18n.sample.greeting", { name: "Ada" }), "Hello, Ada");
   assert.equal(t("i18n.sample.greeting"), "Hello, {name}");
   assert.equal(t("i18n.sample.greeting", {}), "Hello, {name}");
+  const i = createI18n([{ meta: en.meta, messages: { "i18n.sample.greeting": "{constructor} {toString}" } }]);
+  assert.equal(i.t("i18n.sample.greeting", {}), "{constructor} {toString}"); // no inherited property fills a name
+});
+
+test("subscribe tells a listener once per language change, not for the same language, not after unsubscribe", () => {
+  const i = createI18n([en, zhCN]);
+  let calls = 0;
+  const off = i.subscribe(() => calls++);
+  i.setLanguage("zh-CN");
+  assert.equal(calls, 1);
+  i.setLanguage("zh-CN");
+  assert.equal(calls, 1);
+  off();
+  i.setLanguage("en");
+  assert.equal(calls, 1);
 });
 
 test("count chooses the plural form, and a missing category falls back to other", () => {

@@ -18,7 +18,7 @@ function pluralCategory(tag: string, count: number): keyof Plural {
 
 function fill(text: string, values?: Values): string {
   if (!values) return text;
-  return text.replace(/\{(\w+)\}/g, (whole, name: string) => (name in values ? String(values[name]) : whole));
+  return text.replace(/\{(\w+)\}/g, (whole, name: string) => (Object.hasOwn(values, name) ? String(values[name]) : whole));
 }
 
 export function createI18n(catalogs: readonly Catalog[]) {
@@ -27,7 +27,10 @@ export function createI18n(catalogs: readonly Catalog[]) {
   // The catalogs to try for a tag, best first, with no repeat.
   const chain = (tag: string): Catalog[] => {
     const lower = tag.toLowerCase();
-    const found = [byTag.get(lower), byTag.get(lower.split("-")[0])].filter((c): c is Catalog => !!c);
+    const base = lower.split("-")[0];
+    // Exact tag, base language, then the first regional catalog of that base (zh-TW gives zh-CN when only zh-CN exists).
+    const regional = catalogs.find((c) => c.meta.tag.toLowerCase().split("-")[0] === base);
+    const found = [byTag.get(lower), byTag.get(base), regional].filter((c): c is Catalog => !!c);
     return [...new Set([...found, english])];
   };
   const listeners = new Set<() => void>();
@@ -66,7 +69,7 @@ export function createI18n(catalogs: readonly Catalog[]) {
     return useMemo(() => (key: MessageKey, values?: Values) => translate(tag, key, values), [tag]);
   };
 
-  return { t, useT, getLanguage, setLanguage, availableLanguages };
+  return { t, useT, subscribe, getLanguage, setLanguage, availableLanguages };
 }
 
 export const { t, useT, getLanguage, setLanguage, availableLanguages } = createI18n(CATALOGS);
