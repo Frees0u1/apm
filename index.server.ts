@@ -182,6 +182,7 @@ export default function contribute(server: PluginServerContext) {
       return JSON.parse((await runCli(checkout, args)).stdout) as { channel: string | null; title: string; message: string };
     },
     notify: (n) => server.notifications.send(n),
+    language: () => readPreferences(process.env).language ?? "en",
     log: (m) => console.warn(m),
   });
   const webhook = createWebhook({

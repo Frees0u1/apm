@@ -11,6 +11,8 @@
 // one), and "every PendingReview PR has a verdict for its head or a live verifier run; otherwise the engine queues one"
 // (subject to admit(), like every job).
 import { engineState } from "./state/index.mjs";
+import { stateFromAgent } from "./backend.mjs";
+import { hasActiveTest } from "../test-slot.mjs";
 import { firstLine, shortSha } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { labelNames } from "../../../shared/queue-order.mjs";
@@ -197,6 +199,18 @@ async function readSkills(engine, backend, r) {
   }
 }
 
+// Whether the agent of an ended run works again: an implementer's worktree has a live `apm-flow test`, or the backend
+// lists the agent in a running or waiting turn (best effort: an unreadable status means no).
+async function agentActive(engine, backend, r) {
+  if (r.role === "implementer" && r.cwd && (engine.hasActiveTest ?? hasActiveTest)(r.cwd)) return true;
+  try {
+    return ["running", "waiting"].includes(stateFromAgent(await backend.status?.(r.backend)));
+  } catch (e) {
+    ignore("the agent status is best effort: the run counts as idle", e);
+    return false;
+  }
+}
+
 // Collect: for each ended run, the last message, then the outbox file; re-ask up to `engine.reasks` (2) times; then
 // no_report with the sources checked.
 export async function collect(engine, runs) {
@@ -282,6 +296,13 @@ export async function collect(engine, runs) {
     const grace = engine.reportGraceMs ?? (backend.kind === "paseo" ? 30_000 : 0);
     const idleSince = r.delivery?.idleObservedAt ?? r.times?.ended;
     if (grace > 0 && idleSince && now - Date.parse(idleSince) < grace) continue;
+    // No re-ask while the agent works: its own `apm-flow test` still runs, or a turn of its own started after the run ended
+    // (the wake-up of a background task). The run goes back to `running` with no ask counted.
+    if (await agentActive(engine, backend, r)) {
+      transition(engineState(engine), r.run, "running", { delivery: { ...(r.delivery || {}), idleObservedAt: null } }, now);
+      out.push({ run: r.run, to: "running", resumed: true });
+      continue;
+    }
     const asks = r.delivery?.asks ?? 0;
     const lastError = privacyRefusal ?? designRefusal ?? why.join("; ");
     const planProblem = found.plan ?? null;

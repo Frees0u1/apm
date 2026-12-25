@@ -1,6 +1,7 @@
 // Opt-in push notifications from webhook bursts (docs/board.md "Live updates"). A burst only says "look again": every
 // notice comes from a fresh GitHub read compared with the previous one, never from the delivery's payload.
 import { ignore } from "../shared/ignore.mjs";
+import { renderNotify } from "../shared/notify-events.mjs";
 
 // `event`, `vars`, `ref` and `key` are what `apm-flow notify emit` records (the catalog event, workflow/spec/notify.md);
 // `title` and `body` are the text the same notice has when the record cannot be made (as the catalog template words it);
@@ -64,13 +65,14 @@ export type NoticeDeps = {
   // Rejects when the record cannot be made.
   record(repo: string, n: Notice): Promise<{ channel: string | null; title: string; message: string }>;
   notify(n: Sent): Promise<unknown>;
+  language(): string;
   log(m: string): void;
 };
 
 const ref = (kind: "issue" | "pr", number: number): Notice["ref"] => ({ kind, number });
 
 // The notices a change between two reads calls for, and the PRs that left the list (the caller confirms those merged).
-export function diffNotices(repo: string, prev: Snapshot, next: Snapshot): { notices: Notice[]; gone: Snapshot["prs"] } {
+export function diffNotices(repo: string, prev: Snapshot, next: Snapshot, tag = "en"): { notices: Notice[]; gone: Snapshot["prs"] } {
   const notices: Notice[] = [];
   const before = new Map(prev.prs.map((p) => [p.number, p]));
   for (const p of next.prs) {
@@ -82,13 +84,19 @@ export function diffNotices(repo: string, prev: Snapshot, next: Snapshot): { not
         : true;
     if (p.ready && !(was?.ready && was.headSha === p.headSha && sameVerdict)) {
       const suffix = p.verdictRun ? `:${p.verdictRun}` : p.verdictAt ? `:${p.verdictAt}` : "";
-      notices.push({ event: "pr.ready", vars: { subject: p.title }, ref: ref("pr", p.number), title: "Ready for approval", body: `PR #${p.number} ${p.title}`, key: `${repo}#${p.number}:ready:${p.headSha}${suffix}` });
+      const vars = { subject: p.title };
+      const r = ref("pr", p.number);
+      const { title, message } = renderNotify("pr.ready", { ...vars, ref: r }, tag);
+      notices.push({ event: "pr.ready", vars, ref: r, title, body: message, key: `${repo}#${p.number}:ready:${p.headSha}${suffix}` });
     }
   }
   const was = new Set(prev.blocked.map((b) => b.number));
   for (const b of next.blocked) {
     if (!was.has(b.number)) {
-      notices.push({ event: "issue.blocked", vars: { subject: b.title, ...(b.needed ? { needed: b.needed } : {}) }, ref: ref("issue", b.number), title: "Blocked", body: b.needed ? `#${b.number} ${b.needed}` : `#${b.number} ${b.title}`, key: `${repo}#${b.number}:blocked:${b.at}` });
+      const vars = { subject: b.title, ...(b.needed ? { needed: b.needed } : {}) };
+      const r = ref("issue", b.number);
+      const { title, message } = renderNotify("issue.blocked", { ...vars, ref: r }, tag);
+      notices.push({ event: "issue.blocked", vars, ref: r, title, body: message, key: `${repo}#${b.number}:blocked:${b.at}` });
     }
   }
   const now = new Set(next.prs.map((p) => p.number));
@@ -111,10 +119,16 @@ export function createNotices(deps: NoticeDeps) {
     const prev = last.get(repo);
     last.set(repo, next);
     if (!prev) return;
-    const { notices, gone } = diffNotices(repo, prev, next);
+    const tag = deps.language();
+    const { notices, gone } = diffNotices(repo, prev, next, tag);
     for (const p of gone) {
       try {
-        if (await deps.merged(repo, p.number)) notices.push({ event: "pr.merged", vars: { subject: p.title }, ref: ref("pr", p.number), title: "Merged", body: `PR #${p.number} ${p.title}`, key: `${repo}#${p.number}:merged:${p.headSha}` });
+        if (await deps.merged(repo, p.number)) {
+          const vars = { subject: p.title };
+          const r = ref("pr", p.number);
+          const { title, message } = renderNotify("pr.merged", { ...vars, ref: r }, tag);
+          notices.push({ event: "pr.merged", vars, ref: r, title, body: message, key: `${repo}#${p.number}:merged:${p.headSha}` });
+        }
       } catch (e) { deps.log(`notices ${repo}#${p.number}: ${(e as Error).message}`); }
     }
     for (const n of notices) {

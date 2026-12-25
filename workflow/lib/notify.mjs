@@ -7,7 +7,7 @@ import { openDecisions } from "./engine/decisions.mjs";
 import { readMergeQueue } from "./engine/merge-queue.mjs";
 import { filesState, stateOf } from "./engine/state/index.mjs";
 import { firstLine } from "../../shared/helpers.mjs";
-import { notifyEvent } from "../../shared/notify-events.mjs";
+import { notifyEvent, renderNotify } from "../../shared/notify-events.mjs";
 import { engineStale, readHealth, readQueue } from "./engine/tick.mjs";
 import { listBindings } from "./engine/implementers.mjs";
 import { readReview } from "./engine/reviews.mjs";
@@ -109,7 +109,7 @@ export const routeNotify = (config, eventId, vars, { dir, key, windowMs, now = D
 function route(config, eventId, vars, { dir, key, windowMs, now, repo, ref, needCommand }) {
   const ev = notifyEvent(eventId);
   if (!ev) throw new Error(`unknown notify event: ${eventId}`);
-  const { title, message } = ev.template({ ...vars, repo, ref });
+  const { title, message } = renderNotify(eventId, { ...vars, repo, ref }, config.report?.language ?? "en");
   key ??= `${title}\n${message}`;
   const channel = () => {
     let c = resolveChannel(config, ev, { mode: dir ? supervisorModeOf(config, dir) : null, now });
