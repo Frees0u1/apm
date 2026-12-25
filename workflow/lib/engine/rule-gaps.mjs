@@ -103,9 +103,13 @@ export function openRuleGapDecisions(engine, now = engine.now()) {
       maintainerOnly: true,
       title: `${role}: ${shape}`,
       question: `Denied ${eligible.length} times in the last ${windowSpec} (${latestRule}). Allow \`${pattern}\`?`,
+      questionMsg: {
+        key: "kit.decision.ruleGap.question",
+        vars: { count: eligible.length, window: String(windowSpec), rule: String(latestRule), pattern: String(pattern) },
+      },
       options: [
-        { id: "allow", label: "Allow", effect: "Add this permission grant" },
-        { id: "ignore", label: "Ignore", effect: "Close; do not ask again for this shape" },
+        { id: "allow", label: "Allow", labelMsg: { key: "kit.decision.ruleGap.allow.label" }, effect: "Add this permission grant", effectMsg: { key: "kit.decision.ruleGap.allow.effect" } },
+        { id: "ignore", label: "Ignore", labelMsg: { key: "kit.decision.ruleGap.ignore.label" }, effect: "Close; do not ask again for this shape", effectMsg: { key: "kit.decision.ruleGap.ignore.effect" } },
       ],
       context: { role, shape, pattern, count: eligible.length, rule: latestRule, windowMs },
     }, now);

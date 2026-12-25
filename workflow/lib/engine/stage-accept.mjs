@@ -104,14 +104,17 @@ export async function stageAcceptStep(engine, snap, { rateLimited = false, now =
         }
         reads[i.number] = { at: new Date(now).toISOString(), pr: pr?.number ?? null };
         if (!pr || settled(allDecisions(st), stageKey(i.number, pr.number), now)) continue;
+        const prDisplay = `PR #${pr.number}${pr.title ? ` "${pr.title}"` : ""}`;
+        const issueDisplay = `#${i.number}${i.title ? ` "${i.title}"` : ""}`;
         const { decision, created } = requestDecision(st, {
           kind: "ask", key: stageKey(i.number, pr.number), target: `issue-${i.number}`, ref: { issue: i.number, pr: null }, maintainerOnly: true,
           title: i.title ?? null,
-          question: `PR #${pr.number}${pr.title ? ` "${pr.title}"` : ""} merged for #${i.number}${i.title ? ` "${i.title}"` : ""}, but the issue is still in PendingReview with no PR and nothing running. Is the stage accepted?`,
+          question: `${prDisplay} merged for ${issueDisplay}, but the issue is still in PendingReview with no PR and nothing running. Is the stage accepted?`,
+          questionMsg: { key: "kit.decision.stageAccept.question", vars: { pr: prDisplay, issue: issueDisplay } },
           options: [
-            { id: "accept", label: "Accept, start the next stage", effect: `moves #${i.number} to Ready; a planner plans the next stage` },
-            { id: "wait", label: "Keep waiting", effect: `nothing changes; APM asks again in 7 days if #${i.number} still waits` },
-            { id: "close", label: "Close the issue", effect: `closes #${i.number} as completed` },
+            { id: "accept", label: "Accept, start the next stage", labelMsg: { key: "kit.decision.stageAccept.accept.label" }, effect: `moves #${i.number} to Ready; a planner plans the next stage`, effectMsg: { key: "kit.decision.stageAccept.accept.effect", vars: { issue: i.number } } },
+            { id: "wait", label: "Keep waiting", labelMsg: { key: "kit.decision.stageAccept.wait.label" }, effect: `nothing changes; APM asks again in 7 days if #${i.number} still waits`, effectMsg: { key: "kit.decision.stageAccept.wait.effect", vars: { issue: i.number } } },
+            { id: "close", label: "Close the issue", labelMsg: { key: "kit.decision.stageAccept.close.label" }, effect: `closes #${i.number} as completed`, effectMsg: { key: "kit.decision.stageAccept.close.effect", vars: { issue: i.number } } },
           ],
           context: { role: STAGE_ROLE, stage: true, issue: i.number, mergedPr: pr.number },
         }, now);
