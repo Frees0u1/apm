@@ -97,6 +97,8 @@ export type ForYouItem =
 
 export type InFlightMergeFacts = {
   why: string | null;
+  /** What clears the hold, in short words, or null when the record names none. */
+  clears?: string | null;
   until: string | null;
   step: { n: number; of: number; doing: string } | null;
   attempts: number | null;

@@ -485,6 +485,8 @@ export const forYouItemSchema = z.discriminatedUnion("kind", [
 export type ForYouItem = z.infer<typeof forYouItemSchema>;
 export const inFlightMergeSchema = z.object({
   why: z.string().nullable(),
+  // What clears the hold; optional so a feed of an older engine still parses.
+  clears: z.string().nullable().optional(),
   until: z.string().nullable(),
   step: z.object({ n: z.number(), of: z.number(), doing: z.string() }).nullable(),
   attempts: z.number().nullable(),
