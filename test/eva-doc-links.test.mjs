@@ -213,7 +213,7 @@ test("scanLinks lists a private-looking missing target by hash only", () => {
   const dir = initRepo();
   const token = `ghp_${"a1B2c3D4e5".repeat(3)}`;
   const sha = commitFiles(dir, {
-    "docs/a.md": ["[home](Users/alice/notes.md)", `[tok](${token}.md)`, "[plain](gone.md)"].join("\n"),
+    "docs/a.md": ["[home](../Users/alice/notes.md)", `[tok](${token}.md)`, "[plain](gone.md)"].join("\n"),
   });
   const res = scanLinks({ root: dir, revision: sha, repository: REPO_NAME, now: FIXED_NOW });
   assert.equal(res.counts.missing, 3);

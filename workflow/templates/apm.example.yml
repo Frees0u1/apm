@@ -33,8 +33,24 @@ board:
 branchPrefix: agent/issue-
 worktreeDir: .worktrees
 # Optional repo-relative directories to clone from the primary checkout into new implementer worktrees with copy-on-write.
-# Each entry is a path string or { path, lockfiles: [...] }; empty by default.
+# Each entry is a path string or { path, lockfiles: [...] }; empty by default. With lockfiles, a seed is fresh only
+# while those files match the primary checkout; otherwise the setup command runs again.
 worktreeSeeds: []
+# worktreeSeeds:
+#   - { path: <dependency directory>, lockfiles: [<its lockfile>] }
+
+# The repository's own checks: name to a plain command (runs on every change), or to { command, paths } (runs only
+# when the diff touches one of the paths globs, #1934). The implementer runs them before each push.
+# checks:
+#   typecheck: npm run typecheck
+#   e2e: { command: npm run e2e, paths: ["src/ui/**", "e2e/**"] }
+
+# Advisory handover preflight: before a handover the implementer checks the PR body, the self-review entry and the
+# corrections table. skillPreflight adds the check of the required skills and has no effect without handoverPreflight.
+# Both default to true; set false to turn them off.
+# handoverPreflight: true
+# skillPreflight: true
+
 # How issue bodies declare dependencies; the engine skips issues whose dependencies are still open.
 dependsPattern: 'Depends on #(\d+)'
 # Native GitHub issue types; [] when the repository has none.
@@ -96,7 +112,10 @@ dispatch:
   roles: {}
   # Permission mode for headless runs: accept-edits (default), auto, plan.
   permissionMode: accept-edits
-  # Running agents allowed per role; implementer also bounds dispatch.backlog.maxPerRun.
+  # Running agents allowed per role; implementer also bounds dispatch.backlog.maxPerRun. Capacity 5 for each role
+  # raised host load and merge conflicts in our runs; the host guard (engine.host) and the admission rule of #1930
+  # also limit load. We run implementer 3, planner 2, verifier 3, reviewer 4, setup 1. The kit defaults are 5, 2, 3, 4, 1:
+  # a role you leave out keeps its default. Add a line for each role to set all five.
   capacity:
     implementer: 5
   # Backlog issues `apm-flow pool` may offer when Ready is empty
@@ -116,9 +135,15 @@ schedule:
 quota:
   enabled: false
   pausePercent: 90
-  # startWorkPercent: 75  # Optional earlier stop for starting new implementation work.
+  # startWorkPercent: 75  # Optional earlier stop for starting new implementation work. We run without it: the quota
+  #                       # probe, the quota hand-off and the engine-wide pause handle a quota wall (#1208, #1826, #1849, #1851).
+  weeklyAskPercent: 98    # ask the maintainer when the weekly window passes this value (the kit default)
   # Optional per-provider quota overrides (may also be edited directly with `apm-flow quota set`):
-  # providers: { claude: { pausePercent: 85 }, agy: { pausePercent: 90 } }
+  # providers: { claude: { pausePercent: 98 }, "agy:gemini": { pausePercent: 90 } }
+
+# With more than one provider in a role, spread work over them: the provider with the most headroom, minus
+# loadWeight for each running agent, wins. We run loadWeight 50 (the kit default is 10).
+# balancer: { enabled: true, loadWeight: 50, unknownHeadroom: 50 }
 
 # `apm-flow stats`: prices (USD per million tokens) for models its built-in Claude API list lacks, e.g. Codex or Gemini
 # models (a prefix such as gemini-4-neon covers gemini-4-neon-high).
@@ -162,10 +187,12 @@ providers: {}
 #    efforts: {light: low, standard: medium, deep: high, M: medium, default: medium}
 #    review: {skill: code-review, command: [claude, -p, "--model={model}", "--effort={effort}", "Review {base}...{head}, files {files}, focus {focus}"]}
 #    command: [claude, -p, "{prompt}", "--model={model}", "--effort={effort}", --dangerously-skip-permissions]
-#  agy:
-#    tiers: {light: gemini-4-carbon-low, standard: gemini-4-neon-medium, deep: gemini-4-neon-high}
-#    models: {S: [standard], M: [standard, deep], L: [gemini-4-neon-xhigh, deep], Explore: standard, Design: deep, default: M}
-#    roles: {verifier: standard, reviewer: standard, planner: deep, setup: light}
+#  agy:              # Antigravity has two quota pools, agy:gemini and agy:claude-gpt; the built-in adapter names their models
+#    pools:
+#      gemini:
+#        tiers: {light: gemini-4-carbon-low, standard: gemini-4-neon-medium, deep: gemini-4-neon-high}
+#        models: {S: [gemini-4-neon-medium, gemini-4-carbon-high], M: [gemini-4-neon-medium, gemini-4-neon-high], L: [gemini-4-neon-xhigh, gemini-4-neon-high], default: M}
+#        roles: {verifier: [gemini-4-neon-medium], reviewer: [gemini-4-neon-medium], planner: [gemini-4-neon-high], setup: [gemini-4-carbon-low]}
 #  codex:            # list a provider here to make it a reviewer too; tiers name the model ids your account offers
 #    tiers: {standard: <a model id>, deep: <a larger model id>}   # replace both with real model ids
 #    models: {S: standard, M: deep, default: M}

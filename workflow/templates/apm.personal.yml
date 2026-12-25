@@ -7,14 +7,19 @@
 #   language: zh-CN                 # the supervisor's reports to you
 # dispatch:
 #   provider: claude
-#   providers: [agy, claude]
-#   roles: { planner: [claude, agy], implementer: [agy, claude], reviewer: [claude] }
+#   providers: [agy:gemini, agy:claude-gpt, claude]   # name an Antigravity pool, never the bare agy
+#   roles: { planner: [claude, agy:claude-gpt], implementer: [agy:gemini, claude], reviewer: [claude] }
 #   permissionMode: auto
-#   capacity: { implementer: 3 }
+#   # Capacity 5 for each role raised host load and merge conflicts in our runs; the host guard (engine.host) and the
+#   # admission rule of #1930 also limit load. Kit defaults: 5/2/3/4/1.
+#   capacity: { implementer: 3, planner: 2, verifier: 3, reviewer: 4, setup: 1 }
+#   backlog: { quotaPercent: 70 }
 # quota:
 #   enabled: true
 #   pausePercent: 90
-#   providers: { claude: { pausePercent: 90 }, agy: { pausePercent: 90 } }
+#   weeklyAskPercent: 98
+#   providers: { claude: { pausePercent: 98 }, "agy:gemini": { pausePercent: 90 } }
+# balancer: { enabled: true, loadWeight: 50, unknownHeadroom: 50 }
 # providers:
 #   claude:
 #     tiers: { light: haiku, standard: sonnet, deep: opus }
@@ -22,9 +27,15 @@
 #     roles: { verifier: standard, reviewer: standard, planner: deep, setup: light }
 #     efforts: { light: low, standard: medium, deep: high, M: medium, default: medium }
 #   agy:
-#     tiers: { light: gemini-4-carbon-low, standard: gemini-4-neon-medium, deep: gemini-4-neon-high }
-#     models: { S: [standard], M: [standard, deep], L: [gemini-4-neon-xhigh, deep], default: M }
-#     roles: { verifier: standard, reviewer: standard, planner: deep, setup: light }
+#     pools:
+#       gemini:
+#         tiers: { light: gemini-4-carbon-low, standard: gemini-4-neon-medium, deep: gemini-4-neon-high }
+#         models: { S: [gemini-4-neon-medium, gemini-4-carbon-high], M: [gemini-4-neon-medium, gemini-4-neon-high], L: [gemini-4-neon-xhigh, gemini-4-neon-high], default: M }
+#         roles: { verifier: [gemini-4-neon-medium], reviewer: [gemini-4-neon-medium], planner: [gemini-4-neon-high], setup: [gemini-4-carbon-low] }
+#       claude-gpt:
+#         tiers: { light: claude-sonnet-5-5-low, standard: claude-sonnet-5-5-high, deep: claude-opus-5-5-high }
+#         models: { S: [claude-sonnet-5-5-medium, claude-sonnet-5-5-low], M: [claude-sonnet-5-5-medium, claude-sonnet-5-5-high], L: [claude-opus-5-5-high], default: M }
+#         roles: { verifier: [claude-sonnet-5-5-high], reviewer: [claude-sonnet-5-5-high], planner: [claude-opus-5-5-high], setup: [claude-sonnet-5-5-low] }
 # notify: [notify-send, "{title}", "{message}"]
 # schedule:
 #   jobs: [report]
@@ -37,13 +48,14 @@
 # dispatch:
 #   provider: claude
 #   providers: [claude]
-#   capacity: { implementer: 2 }
+#   capacity: { implementer: 2, planner: 2, verifier: 2, reviewer: 2, setup: 1 }
 # review:
 #   providers: [claude]
 #   maxReviewers: 1
 # quota:
 #   enabled: true
-#   startWorkPercent: 75
+#   pausePercent: 90
+#   startWorkPercent: 100   # no early stop; the quota hand-off and the engine-wide pause handle a wall (#1208, #1826, #1849, #1851)
 # providers:
 #   claude:
 #     models: {S: standard, M: standard, default: M}
