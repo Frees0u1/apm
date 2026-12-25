@@ -400,6 +400,49 @@ test("a failed merged-PR lookup keeps the branch (#612 AC-3)", (t) => {
   assert.deepEqual(w.remove(w.find()).removed.map((o) => o.branch), [`${PREFIX}22`]);
 });
 
+// The tip of a closed issue's branch, plus a child commit of it (the bot's "Merge branch 'main'") that only the remote
+// has, on refs/pull/<n>/head: the root clone never fetched it.
+function remoteOnlyChild(w, n) {
+  const tip = localCommit(w, n, "published");
+  const remote = git(w.root, "remote", "get-url", "origin").trim();
+  git(w.root, "config", "--local", "uploadpack.allowAnySHA1InWant", "true");
+  execFileSync("git", ["-C", remote, "config", "uploadpack.allowReachableSHA1InWant", "true"]);
+  git(w.root, "push", "-q", "origin", `${tip}:refs/pull/${n}00/head`);
+  const other = path.join(w.tmp, `other-${n}`);
+  execFileSync("git", ["clone", "-q", remote, other], { stdio: "ignore" });
+  git(other, "fetch", "-q", "origin", `refs/pull/${n}00/head`);
+  git(other, "checkout", "-q", "--detach", tip);
+  git(other, "commit", "-q", "--allow-empty", "-m", "Merge branch 'main'");
+  const child = git(other, "rev-parse", "HEAD").trim();
+  git(other, "push", "-q", "origin", `${child}:refs/pull/${n}/head`);
+  git(w.root, "push", "-q", "origin", `:refs/pull/${n}00/head`);
+  return { tip, child };
+}
+
+test("a merged PR head that is not local is fetched first, so a fully merged branch is removed (#1921 AC-1, AC-3)", (t) => {
+  const w = world(t);
+  const { tip, child } = remoteOnlyChild(w, 30);
+  assert.throws(() => git(w.root, "cat-file", "-e", `${child}^{commit}`));
+  w.snapshot();
+  w.lists.merged[`${PREFIX}30`] = [child];
+  const out = w.remove(w.find());
+  assert.deepEqual(out.removed.map((o) => o.branch), [`${PREFIX}30`]);
+  assert.equal(git(w.root, "branch", "--list", `${PREFIX}30`).trim(), "");
+  assert.equal(git(w.root, "rev-parse", `${child}^`).trim(), tip);
+});
+
+test("a merged PR head that the remote cannot supply keeps the branch with its own reason (#1921 AC-2, AC-4)", (t) => {
+  const w = world(t);
+  localCommit(w, 31, "mine");
+  w.snapshot();
+  const missing = "1234567890abcdef1234567890abcdef12345678";
+  w.lists.merged[`${PREFIX}31`] = [missing];
+  const out = w.remove(w.find());
+  assert.deepEqual(out.removed, []);
+  assert.match(out.kept[0].why, /the head 1234567 of its merged PR could not be read/);
+  assert.notEqual(git(w.root, "branch", "--list", `${PREFIX}31`).trim(), "");
+});
+
 test("an old merged PR of the branch name does not cover newer unpublished commits, even with an empty net diff (#612 review)", (t) => {
   const w = world(t);
   const wt = w.tree(24, { push: false });

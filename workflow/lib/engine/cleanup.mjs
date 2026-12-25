@@ -7,9 +7,10 @@
 // collects them. What it cannot remove (local changes, unpushed commits, a failed archive) is a leftover: it is recorded
 // in `cleanup.json` and queued once as a board signal, and the issue is not done until it is resolved.
 // State lives in `cleanup.json` in the engine dir: { cleaned, goneAt, archived, kept } keyed by issue number.
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { firstLine, sameName } from "../../../shared/helpers.mjs";
+import { firstLine, sameName, shortSha } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { labelNames } from "../../../shared/queue-order.mjs";
 import { isInside, realPath as real } from "../paths.mjs";
@@ -89,14 +90,58 @@ export function localBranchIssues(git, root, prefix) {
   }
 }
 
+function hasCommit(git, cwd, sha) {
+  try {
+    git(cwd, "cat-file", "-e", `${sha}^{commit}`);
+    return true;
+  } catch (e) {
+    ignore("this commit is not in the local repository", e);
+    return false;
+  }
+}
+
+export const FETCH_TIMEOUT_MS = 30_000;
+export const FETCH_RETRY_MS = 600_000;
+const failedFetches = new Map();
+
+// Fetches a merged PR head from origin. The limit is hard and holds for any transport (ssh too): a stalled transfer must
+// not hold the tick, and no prompt may wait for a password. A failed head is not asked again for FETCH_RETRY_MS, so one
+// leftover costs one fetch each ten minutes, not one per item and tick. `exec` and `now` are for tests.
+export function fetchMergedHead(cwd, head, exec = execFileSync, now = Date.now()) {
+  const failed = failedFetches.get(head);
+  if (failed && now - failed.at < FETCH_RETRY_MS) throw new Error(failed.message);
+  try {
+    exec("git", ["-C", cwd, "-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=30", "fetch", "--quiet", "--no-tags", "origin", head], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: FETCH_TIMEOUT_MS,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+    });
+    failedFetches.delete(head);
+  } catch (e) {
+    failedFetches.set(head, { at: now, message: firstLine(e) });
+    throw e;
+  }
+}
+
 // Whether removing what is at `cwd` loses nothing: (a worktree only: `worktree`) no change in tracked or
 // untracked-not-ignored files, and `rev` on a remote ref or inside the head of a merged PR (a squash merge deletes the
 // branch). `mergedHeads()` is read lazily. Returns { ok, reason }.
-export function safeToRemove(git, cwd, mergedHeads = () => [], { rev = "HEAD", worktree = true } = {}) {
+export function safeToRemove(git, cwd, mergedHeads = () => [], { rev = "HEAD", worktree = true, fetch = fetchMergedHead } = {}) {
   try {
     if (worktree && git(cwd, "status", "--porcelain").trim()) return { ok: false, reason: "it has uncommitted changes" };
     if (!git(cwd, "rev-list", rev, "--not", "--remotes").trim()) return { ok: true, reason: null };
+    let unreadable = null;
     for (const head of mergedHeads()) {
+      if (!hasCommit(git, cwd, head)) {
+        // A merged PR head that nobody fetched: get it first, or a missing object would look like "not an ancestor".
+        try {
+          fetch(cwd, head);
+        } catch (e) {
+          unreadable ??= `the head ${shortSha(head)} of its merged PR could not be read (${firstLine(e)})`;
+          continue;
+        }
+      }
       try {
         git(cwd, "merge-base", "--is-ancestor", rev, head);
         return { ok: true, reason: null };
@@ -104,7 +149,7 @@ export function safeToRemove(git, cwd, mergedHeads = () => [], { rev = "HEAD", w
         ignore("rev is not inside this merged head", e);
       }
     }
-    return { ok: false, reason: "it has commits on no remote branch and in no merged PR" };
+    return { ok: false, reason: unreadable ?? "it has commits on no remote branch and in no merged PR" };
   } catch (e) {
     return { ok: false, reason: `its state could not be read (${firstLine(e)})` };
   }
