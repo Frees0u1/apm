@@ -294,3 +294,48 @@ test("for-you server: a failed PR list read is the error; the model keeps the en
   assert.deepEqual(pushed.at(-1)!.forYou.needsYou.items.map((i) => i.key), ["d:d-2", "pr:10"]);
   ctl.abort();
 });
+
+test("for-you server: forwards autopilot supervisorMode, supervisorInbox, and mine through apm.for-you (#1910)", async () => {
+  assert.equal(forYouPr(pr({ mine: true })).mine, true);
+  const H = "a".repeat(40);
+  const f = fakes({
+    read: async (_checkout: string, op: string) => {
+      if (op === "panel-inbox") {
+        return {
+          at: AT,
+          decisions: [],
+          permissions: [],
+          noVerdict: [],
+          mergeQueue: null,
+          supervisorMode: "autopilot",
+          supervisorInbox: {
+            byKey: { [`pr:10:${H}`]: { state: "pending", note: null, at: AT } },
+            handled: [{
+              key: "p:r1:q1",
+              kind: "permission",
+              category: "approval",
+              title: "npm test",
+              summary: "Allowed once",
+              ref: { issue: 5, pr: null },
+              pr: null,
+              head: null,
+              at: AT,
+              supervisorStatus: { state: "handled", note: "safe", at: AT },
+            }],
+          },
+        };
+      }
+      if (op === "panel-runs") return { at: AT, runs: [], runsTotal: 0, runsMore: 0, runsCursor: null, queued: [] };
+      throw new Error(`unexpected read ${op}`);
+    },
+  });
+  f.state.prs = [pr({ number: 10, headSha: H, mine: false }), pr({ number: 11, headSha: H, mine: true })];
+  const { pushed, ctl } = await subscribe(f);
+  assert.equal(pushed.length, 1);
+  assert.deepEqual(forYouFeed.event.parse(pushed[0]), pushed[0]);
+  assert.equal(pushed[0].forYou.needsYou.items.find((i) => i.key === "pr:10")?.supervisorStatus?.state, "pending");
+  assert.equal(pushed[0].forYou.needsYou.items.find((i) => i.key === "pr:11")?.supervisorStatus?.state, "out-of-scope");
+  assert.deepEqual(pushed[0].forYou.needsYou.handled?.map((h) => h.key), ["p:r1:q1"]);
+  assert.equal(pushed[0].forYou.needsYou.total, 2);
+  ctl.abort();
+});

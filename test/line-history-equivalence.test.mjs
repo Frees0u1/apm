@@ -104,6 +104,12 @@ const briefJson = (brief) => {
   }
   return out;
 };
+// The line without `planOnly`, which came after the frozen copy (workflow-engine-history.test.mjs asserts it).
+const lineJson = (line) => {
+  const out = json(line);
+  for (const crate of out.crates) delete crate.planOnly;
+  return out;
+};
 const times = (h) => {
   const last = Date.parse(h.end) / MIN - T0 / MIN;
   return [-100, 0, 7, 40, 120, 333, 500, 777, 1000, last / 2, last, last + 500].map(iso).concat([iso(0)]);
@@ -120,10 +126,10 @@ for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
       const mergedPr = h.events.find((e) => e.kind === "merged")?.pr;
       if (mergedPr) filters.push({ sinceMerge: mergedPr });
       for (const f of filters) assert.deepEqual(json(after.lineEvents(source, f)), json(before.lineEvents(old, f)), `events ${JSON.stringify(f)}`);
-      for (const t of times(h)) assert.deepEqual(json(after.lineAt(source, t)), json(before.lineAt(old, t)), `at ${t}`);
+      for (const t of times(h)) assert.deepEqual(lineJson(after.lineAt(source, t)), json(before.lineAt(old, t)), `at ${t}`);
       for (const issue of [1, 3, 7, 14]) assert.deepEqual(briefJson(after.lineBrief(source, { issue })), briefJson(before.lineBrief(old, { issue })), `brief ${issue}`);
       // Again, in the other order, from the kept fold.
-      for (const t of times(h).toReversed()) assert.deepEqual(json(after.lineAt(source, t)), json(before.lineAt(old, t)), `again at ${t}`);
+      for (const t of times(h).toReversed()) assert.deepEqual(lineJson(after.lineAt(source, t)), json(before.lineAt(old, t)), `again at ${t}`);
       for (const f of filters) assert.deepEqual(json(after.lineEvents(source, f)), json(before.lineEvents(old, f)), `again events ${JSON.stringify(f)}`);
     }
   });
