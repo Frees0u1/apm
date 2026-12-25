@@ -114,11 +114,10 @@ export function createTabTimings(deps: { now(): number } = { now: () => performa
       if (key === null) { current = null; touch(); return; }
       begin(tab, repo, view);
     },
-    // The board screen went away (or shows no tab): the next entry to the same view and repository is a new open.
+    // The board screen went away: the next entry to the same view and repository is a new open. The open that ran stays current,
+    // so a development double mount (effects run, clean up and run again) still finds it and marks it.
     reset(): void {
       lastKey = null;
-      current = null;
-      touch();
     },
     // An open inside a view (Agents switches between Full flow and Lite).
     begin,

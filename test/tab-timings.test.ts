@@ -230,13 +230,14 @@ test("coming back to the same tab after the board screen went away is a new open
   const tt = make(clock());
   tt.ensure("docs|a/b", "Docs", "a/b");
   tt.markDrawn(tt.currentId()!);
+  const first = tt.currentId();
   tt.reset();
-  assert.equal(tt.currentId(), null);
+  assert.equal(tt.currentId(), first, "the open that ran stays current until the next entry, so a double mount still marks it");
   tt.ensure("docs|a/b", "Docs", "a/b");
   const list = tt.snapshot();
   assert.equal(list.length, 2);
   assert.equal(list[0].totalMs, null, "the new open waits for its own first content");
-  assert.notEqual(tt.currentId(), list[1].id);
+  assert.notEqual(tt.currentId(), first);
 });
 
 test("a read or a push that another view waits for, or that no view waits for, is not part of the open", () => {
