@@ -13,7 +13,8 @@ const CLI = path.join(ROOT, "bin/apm-flow.mjs");
 
 const STANDARD_CONFIG = {
   issueTypes: ["Bug", "Feature", "Task"],
-  intake: { state: "Triage", language: "en", guidance: "" },
+  intake: { state: "Triage", guidance: "" },
+  submit: { language: "en" },
   dependsPattern: "Depends on #(\\d+)",
   labels: [
     { name: "Triage", group: "state" },
@@ -31,7 +32,8 @@ const STANDARD_CONFIG = {
 
 const NO_TYPES_CONFIG = {
   issueTypes: [],
-  intake: { state: "Backlog", language: "", guidance: "" },
+  intake: { state: "Backlog", guidance: "" },
+  submit: { language: "en" },
   dependsPattern: "Depends on #(\\d+)",
   labels: [
     { name: "Triage", group: "state" },
@@ -43,7 +45,8 @@ const NO_TYPES_CONFIG = {
 
 const CUSTOM_PRIORITY_CONFIG = {
   issueTypes: ["Bug", "Feature"],
-  intake: { state: "Triage", language: "en", guidance: "" },
+  intake: { state: "Triage", guidance: "" },
+  submit: { language: "en" },
   dependsPattern: "Blocked by #(\\d+)",
   labels: [
     { name: "Triage", group: "state" },

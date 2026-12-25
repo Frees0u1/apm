@@ -43,8 +43,12 @@ issueTypes: [Bug, Feature, Task]
 # forms, and the board files it.
 intake:
   state: Triage   # where new issues start: Triage (a maintainer looks first) or Backlog (agents may pick them up)
-  language: ""    # BCP 47 tag such as en or zh-CN; empty means the language of the request
   guidance: ""    # extra instructions for the drafting agent, e.g. "Name the screen or command affected."
+# The language of GitHub text (issues, PRs, comments) and repository documents that agents and the board write for this
+# repository (a BCP 47 tag such as en or zh-CN). It also picks the docSkills entry for a document with no language tag
+# in its file name.
+submit:
+  language: en
 # Mirror state labels into GitHub's native issue Status field.
 nativeStatus: false
 

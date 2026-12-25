@@ -10,7 +10,7 @@ import YAML from "yaml";
 import path from "node:path";
 import { coherence, isBelow, joinKey, kitDefaults, misplacedKeys, nodeAt, splitKey, STALE_KEYS, validateValue } from "../../../shared/config-schema.mjs";
 import { fileStamp, git, immutable, isPrimaryCheckout } from "../git-facts.mjs";
-import { stateDirOf } from "./paths.mjs";
+import { preferencesPath, stateDirOf } from "./paths.mjs";
 import { MemoMap } from "../memo-map.mjs";
 import { readRepoBase } from "./repo-base.mjs";
 import { parseYamlFile, validateProfile } from "./store.mjs";
@@ -149,7 +149,7 @@ function sourcesOf(store, active, { runtime }) {
     }
   }
   const base = readRepoBase(stateDirOf(store.slug, store.env));
-  return [fileStamp(path.join(store.root, EXAMPLE_PATH)), profileFile, runtime ? fileStamp(store.runtimeFile) : "-", base ? `${base.branch}@${base.sha}` : "-"].join("|");
+  return [fileStamp(path.join(store.root, EXAMPLE_PATH)), fileStamp(preferencesPath(store.env)), profileFile, runtime ? fileStamp(store.runtimeFile) : "-", base ? `${base.branch}@${base.sha}` : "-"].join("|");
 }
 
 export function resolveConfig(store, opts = {}) {
@@ -174,6 +174,27 @@ export function resolveConfig(store, opts = {}) {
 
 export const clearResolvedConfig = () => resolved.clear();
 
+const LANGUAGE_TAG = /^[a-z]{2,3}(-[A-Za-z0-9]+)*$/;
+
+// The host preferences (preferences.json in the config home): { language, file }, or null when the file is absent or
+// holds no valid language tag. A corrupt file is a warning, never an error: the layer is left out.
+function hostLayer(env, warnings) {
+  const file = preferencesPath(env);
+  let text;
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch {
+    return null;
+  }
+  try {
+    const language = JSON.parse(text)?.language;
+    return typeof language === "string" && LANGUAGE_TAG.test(language) ? { language, file } : null;
+  } catch (e) {
+    warnings.push(`preferences.json: not valid JSON (${firstLine(e)}); ignored`);
+    return null;
+  }
+}
+
 function resolveFresh(store, { includeKit = true, profile, runtime = true, fromBase = false } = {}, note = {}) {
   const config = {};
   const sources = new Map();
@@ -190,6 +211,10 @@ function resolveFresh(store, { includeKit = true, profile, runtime = true, fromB
   note.transient = repo.transient === true;
   if (repo.warning) warnings.push(repo.warning);
   if (repo.raw) add(repo.raw, { layer: "repo", file: repo.file });
+
+  // The host layer: the language the board's Settings chose, between the repository and the profile.
+  const host = hostLayer(store.env, warnings);
+  if (host) add({ report: { language: host.language } }, { layer: "host", file: host.file });
 
   const active = profile === undefined ? store.active() : profile;
   let profileInfo = null;

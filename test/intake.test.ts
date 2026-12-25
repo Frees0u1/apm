@@ -1042,7 +1042,7 @@ test("preview shows no type when workflow.issueTypes is empty and confirm files 
 });
 
 test("confirm rechecks effective type and intake.state: config drift updates draft, returns to preview with a note, makes no POST, and next confirm files revised values", async () => {
-  let currentWf = workflowSchema.parse({ ...workflow, issueTypes: ["Bug", "Feature", "Task"], intake: { state: "Triage", language: "", guidance: "" } });
+  let currentWf = workflowSchema.parse({ ...workflow, issueTypes: ["Bug", "Feature", "Task"], intake: { state: "Triage", guidance: "" } });
   const s = setup({
     workflow: () => currentWf,
     script: (a) => { a.entries = [say("t1", answer({ type: null }))]; },
@@ -1053,7 +1053,7 @@ test("confirm rechecks effective type and intake.state: config drift updates dra
   assert.equal(s.intake.rows()[0].draft?.state, "Triage");
 
   // Config changes both issueTypes (changing effective type from Bug to Task) and intake.state (Triage -> Backlog).
-  currentWf = workflowSchema.parse({ ...workflow, issueTypes: ["Task"], intake: { state: "Backlog", language: "", guidance: "" } });
+  currentWf = workflowSchema.parse({ ...workflow, issueTypes: ["Task"], intake: { state: "Backlog", guidance: "" } });
   await assert.rejects(s.intake.confirm(s.paseo, ID), /type changed from Bug to Task; start state changed from Triage to Backlog/);
   assert.equal(posts(s.calls).length, 0, "no POST when config drifted");
   const after = s.intake.rows()[0];
@@ -1071,7 +1071,7 @@ test("confirm rechecks effective type and intake.state: config drift updates dra
 });
 
 test("marker recovery still records an existing issue without a second POST even when config changed", async () => {
-  let currentWf = workflowSchema.parse({ ...workflow, issueTypes: ["Bug", "Feature"], intake: { state: "Triage", language: "", guidance: "" } });
+  let currentWf = workflowSchema.parse({ ...workflow, issueTypes: ["Bug", "Feature"], intake: { state: "Triage", guidance: "" } });
   let failedOnce = false;
   const s: ReturnType<typeof setup> = setup({
     workflow: () => currentWf,
@@ -1090,7 +1090,7 @@ test("marker recovery still records an existing issue without a second POST even
   assert.equal(posts(s.calls).length, 1);
 
   // Config changes before Retry, but the issue already exists on GitHub.
-  currentWf = workflowSchema.parse({ ...workflow, issueTypes: ["Task"], intake: { state: "Backlog", language: "", guidance: "" } });
+  currentWf = workflowSchema.parse({ ...workflow, issueTypes: ["Task"], intake: { state: "Backlog", guidance: "" } });
   await s.intake.retry(s.paseo, ID);
   await s.drain();
   assert.equal(posts(s.calls).length, 1, "no second POST on marker recovery");

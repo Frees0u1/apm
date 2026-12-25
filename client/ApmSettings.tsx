@@ -155,7 +155,7 @@ export function SourceBadge({ source }: { source: Source | "grant" }) {
   const b = sourceBadge(source, useNow());
   return (
     <View accessibilityLabel={`Source: ${b.text}`} style={{ alignSelf: "center", height: 20, paddingHorizontal: space[2], borderRadius: radius.pill, justifyContent: "center", backgroundColor: c.surface2, borderWidth: 1, borderColor: b.kind === "override" ? c.statusWarning : "transparent" }}>
-      <Text numberOfLines={1} style={{ fontSize: type.caption.fontSize, fontWeight: type.caption.fontWeight, color: b.kind === "override" ? c.statusWarning : b.kind === "kit" || b.kind === "repo" ? c.foregroundMuted : c.foreground }}>{b.text}</Text>
+      <Text numberOfLines={1} style={{ fontSize: type.caption.fontSize, fontWeight: type.caption.fontWeight, color: b.kind === "override" ? c.statusWarning : b.kind === "kit" || b.kind === "repo" || b.kind === "host" ? c.foregroundMuted : c.foreground }}>{b.text}</Text>
     </View>
   );
 }
@@ -503,7 +503,7 @@ function ExplainSheet({ repo, k, onClose }: { repo: string; k: string | null; on
             </Text>
           </View>
         ))}
-      <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>Layers: kit → repo → profile → override; the last one wins.</Text>
+      <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>Layers: kit → repo → board settings → profile → override; the last one wins.</Text>
     </Sheet>
   );
 }

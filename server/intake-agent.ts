@@ -28,7 +28,7 @@ export function createIntakeAgent(ctx: IntakeContext) {
         const [workflow, formats] = await Promise.all([deps.workflow(meta.repo), deps.formats(meta.repo)]);
         const allowed = workflow.labels.filter((l) => SUGGESTED_GROUPS.includes(l.group));
         const images = await deps.loadImages(meta.id);
-        const prompt = draftPrompt({ repo: meta.repo, text: meta.text, formats: formats.formats, labels: workflow.labels, intake: workflow.intake, images: images.length });
+        const prompt = draftPrompt({ repo: meta.repo, text: meta.text, formats: formats.formats, labels: workflow.labels, intake: workflow.intake, submitLanguage: workflow.submit.language, images: images.length });
         const { workspaceId } = await deps.draftWorkspace(meta.repo);
         return {
           workspaceId,
