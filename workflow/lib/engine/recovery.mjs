@@ -235,9 +235,11 @@ async function probePassed(backend, r, now) {
 export function recoveryProviderStatus(engine, now = engine.now?.() ?? Date.now(), { extraRuns = [] } = {}) {
   const st = engineState(engine);
   const usageData = readUsage(st);
+  let cachedRuns = null;
+  let cachedHistory = null;
   const usage = engine.providerStatus ?? usageProviderStatus(engine.config, usageData, now, {
-    runs: extraRuns.length ? [...listRuns(st), ...extraRuns] : listRuns(st),
-    usageHistory: readUsageHistory(st),
+    runs: () => (cachedRuns ??= extraRuns.length ? [...listRuns(st), ...extraRuns] : listRuns(st)),
+    usageHistory: () => (cachedHistory ??= readUsageHistory(st)),
   });
   const rejections = st.doc(FILE).get({});
   // Active, ended-with-probe and suspended runs are all indexed: no archive or day folder is read.

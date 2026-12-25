@@ -239,16 +239,20 @@ export function quotaCheck(config, usage, target, pct, nowOrOpts = Date.now()) {
 // The providerStatus admit() calls: unavailable when the guard is on and a window is over the threshold (for a new
 // implementation, the lower of it and quota.startWorkPercent). Under admission: true, also applies the running-turn
 // estimate and per-pool burst pacing (skipped for resumeRun).
+const resolveVal = (v) => (typeof v === "function" ? v() : v);
+
 export function usageProviderStatus(config, usage, now = Date.now(), { runs = null, usageHistory = null } = {}) {
   return (target, { startWork = false, admission = false, resumeRun = null } = {}) => {
     const s = quotaSettingsFor(config, target);
     if (!s.enabled) return { available: true, detail: "guard off" };
     const pct = startWork && config.quota?.startWorkPercent != null ? Math.min(s.pausePercent, config.quota.startWorkPercent) : s.pausePercent;
-    const estimate = admission && runs ? runningTurnEstimate(config, usage, target, runs, { usageHistory, now, excludeRun: resumeRun }) : null;
+    const runList = admission && runs ? resolveVal(runs) : null;
+    const history = admission && runList && usageHistory ? resolveVal(usageHistory) : null;
+    const estimate = runList ? runningTurnEstimate(config, usage, target, runList, { usageHistory: history, now, excludeRun: resumeRun }) : null;
     const c = quotaCheck(config, usage, target, pct, { now, estimate });
     if (c.over) return { available: false, detail: c.detail };
-    if (admission && !resumeRun && runs) {
-      const pace = quotaStartPace(config, usage, target, runs, { now, excludeRun: resumeRun });
+    if (admission && !resumeRun && runList) {
+      const pace = quotaStartPace(config, usage, target, runList, { now, excludeRun: resumeRun });
       if (pace.held) return { available: false, detail: pace.detail };
     }
     return { available: true, detail: c.detail };
