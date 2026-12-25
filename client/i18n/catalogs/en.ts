@@ -217,7 +217,7 @@ const clientMessages = {
   "requests.images.notImageNoName": "That file is not a PNG, JPEG, WebP or GIF image",
   "requests.images.alreadyAdded": "{name} is already added",
   "requests.images.alreadyAddedNoName": "That image is already added",
-  "requests.images.count": "{count} of {max} images",
+  "requests.images.count": { one: "{shown} of {count} image", other: "{shown} of {count} images" },
   "requests.images.alt": "Image {number}",
   "requests.images.remove": "Remove image {number}",
   "requests.images.limit": "Up to {max} images per request",

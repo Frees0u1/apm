@@ -136,7 +136,7 @@ export function Thumbnails(p: { images: readonly RequestImage[]; onRemove(index:
     if (started) setLeaving((s) => new Set(s).add(key));
   };
   return (
-    <View accessibilityLabel={t("requests.images.count", { count: p.images.length, max: MAX_IMAGES })} style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
+    <View accessibilityLabel={t("requests.images.count", { shown: p.images.length, count: MAX_IMAGES })} style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
       {p.images.map((img, i) => <Thumb key={thumbKey(img)} img={img} index={i} leaving={leaving.has(thumbKey(img))} onRemove={() => remove(thumbKey(img))} />)}
     </View>
   );
