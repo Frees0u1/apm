@@ -33,7 +33,7 @@ End your last message with the plan. Put the report block after the plan. The en
 Plan for #<n>: <title>
 
 Goal: <what is true when this is done>
-Scope: <what changes> · Non-goals: <what does not>
+Scope: <what changes; for a UI or motion change, a recommended motion check with the `oil-motion-effect` skill when installed, not an approval gate, also in one AC> · Non-goals: <what does not>
 Files and interfaces: <file:line, functions, commands, config keys>
 Risks: <what could break, and how the change guards against it>
 
