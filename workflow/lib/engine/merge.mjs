@@ -574,13 +574,15 @@ async function failed(engine, gh, rec, error) {
     ignore("the Blocked label or comment failed: the signal below still tells the maintainer", e);
   }
   try {
+    const errLine = firstLine(raw);
     requestDecision(engineState(engine), {
       kind: "ask", key: `ask:merge:pr-${rec.pr}@${short(rec.head)}`, target: `pr-${rec.pr}`, ref: { issue: null, pr: rec.pr }, maintainerOnly: true,
-      question: `GitHub refused the merge of PR #${rec.pr} (outside APM, so nobody updates it): ${firstLine(raw)}`,
+      question: `GitHub refused the merge of PR #${rec.pr} (outside APM, so nobody updates it): ${errLine}`,
+      questionMsg: { key: "kit.decision.merge.question", vars: { pr: rec.pr, error: errLine } },
       options: [
-        { id: "retry", label: "Retry", effect: "the refusal is forgotten and the engine tries the merge again (after you updated the branch)" },
-        { id: "reply", label: "Reply", needsNote: true, effect: "your note is posted on the PR, the Blocked label is lifted and the engine tries the merge again" },
-        { id: "drop", label: "Close the PR", effect: "the PR is closed and its branch kept" },
+        { id: "retry", label: "Retry", labelMsg: { key: "kit.decision.option.retry.label" }, effect: "the refusal is forgotten and the engine tries the merge again (after you updated the branch)", effectMsg: { key: "kit.decision.merge.retry.effect" } },
+        { id: "reply", label: "Reply", labelMsg: { key: "kit.decision.option.reply.label" }, needsNote: true, effect: "your note is posted on the PR, the Blocked label is lifted and the engine tries the merge again", effectMsg: { key: "kit.decision.merge.reply.effect" } },
+        { id: "drop", label: "Close the PR", labelMsg: { key: "kit.decision.outside.drop.label" }, effect: "the PR is closed and its branch kept", effectMsg: { key: "kit.decision.merge.drop.effect" } },
       ],
       context: { role: "merge", pr: rec.pr, issue: null, head: rec.head, engineBlocked: true },
     }, now);
