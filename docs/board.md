@@ -4,6 +4,8 @@ The board shows the APM delivery pipeline. It comes with the APM plugin for [Pas
 
 The plugin shows one repository at a time, chosen in the title, with its engine status, issues grouped by state label, a **For you** view (**Needs you**, **In flight** and **Recently merged**) with a facts-only review sheet, commit-pinned approve and design accept, an agent **Stats** view, a **Docs** view that reads the repository's Markdown files, and **New request**—all using your own `gh` login.
 
+The text of the board comes from language catalogs ([Board i18n](development.md#board-i18n)).
+
 ## Screenshots
 
 The screenshots use fixture data from `npm run screenshots` ([Development](development.md)). The tabs are in this order: For you, Agents, Tasks, Stats, Docs, APM.
