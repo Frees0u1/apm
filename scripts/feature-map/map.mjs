@@ -98,6 +98,7 @@ export const GROUPS = [
     controls: [
       ["Answer", "Answer ", 2], ["Workflow answer", "{a11y}", 2], ["Show or hide actions", "{`${menuOpen ? \"Hide\" : \"Show\"} actions for ${d.id}`}"], ["Details", "{`${detailsOpen ? \"Hide\" : \"Show\"} details for ${d.id}`}"],
       ["Start discussion", "Start discussion for "], ["Open chat", "Open chat for "], ["Confirm", "Confirm ", 2],
+      ["Action info", "What "],
       ["Note", "{noteLabel}"], ["Send note", "Send "], ["Cancel note", "Cancel the note for "],
     ],
   },
