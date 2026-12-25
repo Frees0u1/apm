@@ -61,6 +61,7 @@ function fakes(over: Partial<ApmDeps> = {}) {
       return prs;
     },
     records: () => ({ bindings: new Map(), reviews: new Map() }),
+    language: () => null,
     ...over,
   } as unknown as ApmDeps;
   return { deps, state, timers, prsCalls: () => prsCalls };

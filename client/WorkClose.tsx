@@ -51,7 +51,7 @@ function CloseWorkBody({ target, onClose, onDone }: {
     setBusy(true);
     setError(null);
     close({ repo: target.repo, issue: target.issue, reason: reason.trim() }).then(
-      (r) => { setBusy(false); onDone((r as { message?: string }).message || t("review.work.closing", { n: target.issue })); onClose(); },
+      (r) => { setBusy(false); onDone(t.message(r.msg, r.message) || t("review.work.closing", { n: target.issue })); onClose(); },
       (e) => { setBusy(false); setError(msg(e)); },
     );
   };
