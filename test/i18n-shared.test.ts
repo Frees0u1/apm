@@ -5,10 +5,11 @@ import test from "node:test";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import ts from "typescript";
-import sharedEn from "../shared/i18n/catalogs/en.mjs";
+import sharedEn, { type Message } from "../shared/i18n/catalogs/en.mjs";
 import sharedZhCN from "../shared/i18n/catalogs/zh-CN.mjs";
-import { createLookup, renderMessage, SHARED_CATALOGS, type EngineMessage } from "../shared/i18n/render.mjs";
+import { createLookup, renderMessage, SHARED_CATALOGS, type EngineMessage, type WireMessage } from "../shared/i18n/render.mjs";
 import { checkSharedCatalog, mergeSharedCatalogs } from "../client/i18n/catalogs/index.ts";
+import { keptTermsIn } from "../client/i18n/glossary.ts";
 import { availableLanguages, createI18n, t, useT, type Catalog } from "../client/i18n/index.ts";
 
 const PLURAL_FORMS = new Set(["zero", "one", "two", "few", "many", "other"]);
@@ -119,7 +120,15 @@ test("renderMessage returns fallback for missing msg, invalid key, or unknown ke
   assert.equal(renderMessage("en", { key: "kit.no.such.key" }, "fallback text"), "fallback text");
   assert.equal(renderMessage("en", { key: "toString" }, "fallback text"), "fallback text");
   assert.equal(renderMessage("en", { key: "constructor" }, "fallback text"), "fallback text");
-  assert.equal(renderMessage("en", { key: 123 } as unknown as EngineMessage, "fallback text"), "fallback text");
+  assert.equal(renderMessage("en", { key: 123 } as unknown as WireMessage, "fallback text"), "fallback text");
+});
+
+test("EngineMessage.key rejects unknown keys at typecheck time", () => {
+  const valid: EngineMessage = { key: "kit.sample.title" };
+  // @ts-expect-error "kit.decison.title" is not a key of KitMessageKey
+  const typo: EngineMessage = { key: "kit.decison.title" };
+  assert.equal(valid.key, "kit.sample.title");
+  assert.equal(typo.key, "kit.decison.title");
 });
 
 test("client merge adds kit.* keys to t and useT without changing availableLanguages", () => {
@@ -132,6 +141,16 @@ test("client merge adds kit.* keys to t and useT without changing availableLangu
   const View = () => createElement("p", null, useT()("kit.sample.title"));
   assert.match(renderToString(createElement(View)), />Engine</);
 
+  // Client message helper renders known kit.* keys and returns fallback for missing or unknown keys.
+  assert.equal(t.message({ key: "kit.sample.greeting", vars: { name: "Ada" } }, "fb"), "Hello, Ada");
+  assert.equal(t.message({ key: "kit.decision.future" }, "English fallback"), "English fallback");
+  assert.equal(t.message(null, "English fallback"), "English fallback");
+  assert.equal(t.message(undefined, "English fallback"), "English fallback");
+
+  const MsgView = ({ msg }: { msg: WireMessage | null }) => createElement("p", null, useT().message(msg, "English fallback"));
+  assert.match(renderToString(createElement(MsgView, { msg: { key: "kit.sample.title" } })), />Engine</);
+  assert.match(renderToString(createElement(MsgView, { msg: { key: "kit.decision.future" } })), />English fallback</);
+
   // Merging a client zh-CN catalog brings in shared zh-CN kit.* keys; unmatched shared tags are not added.
   const clientZh: Catalog = { meta: { tag: "zh-CN", name: "简体中文" }, messages: { "i18n.sample.title": "看板" } };
   const merged = mergeSharedCatalogs([clientZh], [sharedEn, sharedZhCN]);
@@ -141,6 +160,33 @@ test("client merge adds kit.* keys to t and useT without changing availableLangu
   assert.equal(i.t("kit.sample.title"), renderMessage("zh-CN", { key: "kit.sample.title" }, "fb"));
   assert.equal(i.t("kit.sample.items", { count: 2 }), renderMessage("zh-CN", { key: "kit.sample.items", vars: { count: 2 } }, "fb"));
   assert.equal(i.t("i18n.sample.title"), "看板");
+  assert.equal(i.t.message({ key: "kit.sample.title" }, "fb"), "引擎");
+  assert.equal(i.t.message({ key: "kit.decision.future" }, "English fallback"), "English fallback");
+});
+
+function keptTermProblems(catalog: { meta: { tag: string }; messages: Record<string, Message | undefined> }, english: { messages: Record<string, Message | undefined> }): string[] {
+  const forms = (m: Message): Record<string, string> => (typeof m === "string" ? { other: m } : m);
+  const problems: string[] = [];
+  for (const [key, value] of Object.entries(catalog.messages)) {
+    const source = english.messages[key];
+    if (value === undefined || source === undefined) continue;
+    const sourceForms = forms(source);
+    for (const [form, text] of Object.entries(forms(value))) {
+      for (const term of keptTermsIn(sourceForms[form] ?? sourceForms.other)) {
+        if (!keptTermsIn(text).includes(term)) problems.push(`${catalog.meta.tag}: key ${key} lacks kept term ${term}`);
+      }
+    }
+  }
+  return problems;
+}
+
+test("every shared catalog keeps the glossary terms of English", () => {
+  for (const catalog of SHARED_CATALOGS) {
+    assert.deepEqual(keptTermProblems(catalog, sharedEn), [], catalog.meta.tag);
+  }
+  const english = { messages: { "kit.a": "Open a PR", "kit.b": { one: "{count} Agent", other: "{count} Agent tasks" } } };
+  const bad = { meta: { tag: "zh-CN" }, messages: { "kit.a": "打开拉取请求", "kit.b": { other: "{count} 个代理任务" } } };
+  assert.deepEqual(keptTermProblems(bad, english), ["zh-CN: key kit.a lacks kept term PR", "zh-CN: key kit.b lacks kept term Agent"]);
 });
 
 test("typecheck rejects a shared catalog with a key that English lacks", () => {

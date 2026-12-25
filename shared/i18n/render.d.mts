@@ -8,7 +8,12 @@ export type CatalogLike<K extends string = string> = {
 };
 
 export type EngineMessage = {
-  readonly key: KitMessageKey | (string & {});
+  readonly key: KitMessageKey;
+  readonly vars?: Values;
+};
+
+export type WireMessage = {
+  readonly key: string;
   readonly vars?: Values;
 };
 
@@ -22,4 +27,11 @@ export function createLookup(
   lookup: (tag: string, key: string, values?: Values) => string | undefined;
 };
 
-export function renderMessage(tag: string, msg: EngineMessage | null | undefined, fallback: string): string;
+export function renderFrom(
+  lookup: (tag: string, key: string, values?: Values) => string | undefined,
+  tag: string,
+  msg: WireMessage | null | undefined,
+  fallback: string,
+): string;
+
+export function renderMessage(tag: string, msg: WireMessage | null | undefined, fallback: string): string;

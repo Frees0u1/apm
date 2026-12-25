@@ -51,8 +51,12 @@ export function createLookup(catalogs, fallbackCatalog = en) {
 
 const sharedLookup = createLookup(SHARED_CATALOGS, en);
 
-export function renderMessage(tag, msg, fallback) {
+export function renderFrom(lookup, tag, msg, fallback) {
   if (!msg || typeof msg !== "object" || typeof msg.key !== "string" || !msg.key) return fallback;
   const vars = msg.vars && typeof msg.vars === "object" ? msg.vars : undefined;
-  return sharedLookup.lookup(typeof tag === "string" ? tag : "", msg.key, vars) ?? fallback;
+  return lookup(typeof tag === "string" ? tag : "", msg.key, vars) ?? fallback;
+}
+
+export function renderMessage(tag, msg, fallback) {
+  return renderFrom(sharedLookup.lookup, tag, msg, fallback);
 }
