@@ -39,6 +39,7 @@ The global npm package is named `apm`. If you installed the older `paseo-apm` pa
    - Identity, Paseo version against the plugin requirement, hook command paths, and a fresh engine.
    - Role policies compiled against sample Paseo and local worktree paths; a deny rule covering either path fails the check ([permissions.md](../workflow/spec/permissions.md)).
    - Configured `checks` commands: warns when a program is missing locally (`checks.resolve`) or absent from `.github/workflows` `run:` steps (`checks.ci`).
+   - Review paths: warns when a `review.criticalPaths` glob, or a path glob of the repository's own `review.domains`, matches no tracked file (`review.paths`).
    - Agent CLIs: probes each CLI with its XDG data and cache directories pointed at a scratch folder so CLIs that write startup logs probe cleanly inside a sandboxed agent session. Missing or failing CLIs still fail.
 
 If setup needs manual action, it stops with `STOP` and prints the exact step. Complete that step and run `apm-flow setup` again; completed steps are preserved.

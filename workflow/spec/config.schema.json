@@ -357,12 +357,7 @@
           },
           "x-apm-scope": "repo",
           "description": "globs whose change needs at least one reviewer in the plan",
-          "default": [
-            "workflow/lib/engine/**",
-            "workflow/lib/permissions.mjs",
-            "workflow/lib/rules.mjs",
-            "shared/config-schema.mjs"
-          ]
+          "default": []
         }
       },
       "x-apm-scope": "any"

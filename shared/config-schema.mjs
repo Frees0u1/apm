@@ -42,8 +42,9 @@ export const DEFAULT_DOMAINS = [
   { name: "docs", paths: ["docs/**", "**/*.md", "**/*.{yml,yaml,json,toml}"], focus: "accuracy against the code, commands and links that work, config that parses" },
 ];
 
-// A plan whose likely paths touch one of these needs at least one reviewer (workflow/lib/plan.mjs).
-export const DEFAULT_CRITICAL_PATHS = ["workflow/lib/engine/**", "workflow/lib/permissions.mjs", "workflow/lib/rules.mjs", "shared/config-schema.mjs"];
+// A plan whose likely paths touch one of these needs at least one reviewer (workflow/lib/plan.mjs). Empty: the kit
+// knows no repository's layout, so each repository names its own (APM's are in its .github/apm.example.yml).
+export const DEFAULT_CRITICAL_PATHS = [];
 
 // Keys the schema no longer has, by the object that held them: validation refuses them with a pointer to the
 // migration (never a silent alias, never an unknown-key warning that an upgrade could delete).

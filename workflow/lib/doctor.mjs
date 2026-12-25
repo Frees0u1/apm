@@ -38,9 +38,9 @@ import { ignore } from "../../shared/ignore.mjs";
 import { firstLine, shortSha } from "../../shared/helpers.mjs";
 import { labelNames } from "../../shared/queue-order.mjs";
 import { repoSlug, stateDir } from "./state.mjs";
-import { checksCheck, commandsTestCheck, listWorkflows } from "./doctor-commands.mjs";
+import { checksCheck, commandsTestCheck, listWorkflows, reviewPathsCheck, trackedFiles } from "./doctor-commands.mjs";
 
-export { checksCheck, commandsTestCheck };
+export { checksCheck, commandsTestCheck, reviewPathsCheck };
 
 const SETUP = "run the apm-setup skill";
 
@@ -610,6 +610,7 @@ function toolingChecks(config, p, { root, read, dir, now }) {
   add(commandsTestCheck(config));
   for (const r of checksCheck(config.checks, { root, which: p.which, exists: p.exists, workflows: (p.listWorkflows || listWorkflows)(root, read) })) add(r);
   for (const r of depsCheck(config, { root, exists: p.exists, mtime: p.mtime ?? (() => null) })) add(r);
+  add(reviewPathsCheck(config.review, (p.trackedFiles || trackedFiles)(root)));
   // The engine's preflight, run fresh and cached for the engine (preflight.mjs). Its identity line repeats the
   // identity checks above, so doctor leaves it out.
   const pre = preflight({ config, root, dir, probe: p, now, force: true });
