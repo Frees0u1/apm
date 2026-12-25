@@ -506,8 +506,8 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
     <Row first={p.first} icon={d.maintainerOnly ? "ShieldAlert" : "CircleHelp"} iconColor={d.maintainerOnly ? c.statusWarning : c.foreground} tag={p.tag} {...sup}
       title={p.strong(who)}
       meta={p.tagged([d.maintainerOnly ? "maintainer only" : null, ago(d.at, p.now)].filter(Boolean).join(" · "))}>
-      {/* An escalated status carries the recommendation's reason as its note, and the marked option already shows it. */}
-      {p.status?.note && p.status.note === rec?.why ? null : <SupervisorNote p={p} />}
+      {/* An escalated status carries the recommendation's reason as its note. Hide it only when a visible choice shows the same reason. */}
+      {p.status?.note && marked && !recommendedWorkflow && p.status.note === marked.why ? null : <SupervisorNote p={p} />}
       <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
         <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{question}</Text>
         {d.refused ? <InlineError text={`Last answer refused: ${d.refused}`} /> : null}
@@ -751,7 +751,7 @@ export function NeedsYou(p: {
           {shown.map(row)}
           {shown.length < entries.length ? (
             <Row onPress={() => setMore(true)} label="Show every item">
-              <Meta text={`${entries.length - shown.length} more · ${entries.slice(shown.length).map((e) => ("card" in e ? itemName(e.card.it) : "handled")).join(", ")}`} />
+              <Meta text={`${entries.length - shown.length} more · ${entries.slice(shown.length).map((e) => ("card" in e ? itemName(e.card.it) : `handled: ${e.h.title ?? e.h.summary ?? e.h.key}`)).join(", ")}`} />
             </Row>
           ) : null}
         </Group>

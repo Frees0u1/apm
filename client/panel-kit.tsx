@@ -34,6 +34,9 @@ export function Group({ children, outline }: { children: ReactNode; outline?: st
   return <View style={{ backgroundColor: c.surface1, borderRadius: radius.panel, borderWidth: 1, borderColor: outline ?? c.border, overflow: "hidden" }}>{children}</View>;
 }
 
+// The width of the accent bar; the row takes it from its left padding so the content stays aligned with other rows.
+const ACCENT_BAR = 3;
+
 type RowProps = {
   children?: ReactNode; first?: boolean; dense?: boolean; highlight?: boolean; onPress?(): void; label?: string; role?: "button" | "checkbox"; checked?: boolean; expanded?: boolean;
   icon?: string; vendor?: Vendor | null; iconColor?: string; title?: ReactNode; strike?: boolean; tag?: string; tagColor?: string; meta?: string; metaColor?: string; right?: ReactNode;
@@ -64,7 +67,7 @@ function rowHeader(p: RowProps) {
 export function Row(p: RowProps) {
   const { c, compact } = useUi();
   const minHeight = rowMinHeight(p.dense, Boolean(p.onPress), compact);
-  const style = { paddingHorizontal: space[4], paddingVertical: p.dense ? space[2] : space[3], gap: space[2], borderTopWidth: p.first ? 0 : 1, borderColor: c.border, ...(p.accentColor ? { borderTopColor: c.border, borderLeftWidth: 3, borderLeftColor: p.accentColor } : null), minHeight, justifyContent: p.dense ? "center" : undefined, ...(p.highlight ? { backgroundColor: c.surface2 } : null) } as const;
+  const style = { paddingHorizontal: space[4], paddingVertical: p.dense ? space[2] : space[3], gap: space[2], borderTopWidth: p.first ? 0 : 1, borderColor: c.border, ...(p.accentColor ? { borderTopColor: c.border, borderLeftWidth: ACCENT_BAR, borderLeftColor: p.accentColor, paddingLeft: space[4] - ACCENT_BAR } : null), minHeight, justifyContent: p.dense ? "center" : undefined, ...(p.highlight ? { backgroundColor: c.surface2 } : null) } as const;
   const body = <>{rowHeader(p)}{p.children}</>;
   if (!p.onPress) return <View style={style}>{body}</View>;
   return <Press accessibilityRole={p.role ?? "button"} accessibilityLabel={p.label} accessibilityState={rowState(p.checked, p.expanded)} onPress={p.onPress} style={style}>{body}</Press>;
