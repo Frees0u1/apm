@@ -16,8 +16,9 @@ import type { ForYouShown } from "./RepoEngines";
 import { Group, Meta, Row, Title } from "./panel-kit";
 import { Btn, Chip, IconButton, INPUT_FONT_COMPACT, InlineError, MONO, Press, Skeleton, useUi } from "./kit";
 import { confirmKey, isArmed } from "./confirmKey";
+import { useT } from "./i18n";
 import { intakeButtonState } from "./intakeButtons";
-import { decisionOptionParts, displayOptionLabel, groupDecisionOptions, recAttribution, type OptionPart, type Rec } from "./recommendation";
+import { decisionOptionParts, decisionQuestion, decisionTitleText, displayOptionLabel, groupDecisionOptions, recAttribution, type OptionPart, type Rec } from "./recommendation";
 import { optical, radius, space, type } from "./tokens";
 import { useConfirm } from "./useConfirm";
 import { useNow } from "./useNow";
@@ -377,15 +378,16 @@ function PermissionCard({ p, q }: { p: CardEnv; q: Ask }) {
 }
 
 // The title of a decision card: a hand-back and an ask name their issue or PR and the worker, any other kind its own title.
-function decisionTitle(d: Decision, refLabel: string, role: string | null): string {
+function decisionTitle(d: Decision, refLabel: string, role: string | null, title: string | null): string {
   if (d.kind === "ask" && role === "handback") return [refLabel, "Hand back"].filter(Boolean).join(" · ");
   if (d.kind === "ask") return refLabel ? `${refLabel} · ${role ?? "worker"} asks` : `${actorText(undefined, role ?? "worker")} asks`;
-  return [KIND_TITLES[d.kind] ?? "Decision", refText(d.ref), d.title ?? null].filter(Boolean).join(" · ");
+  return [KIND_TITLES[d.kind] ?? "Decision", refText(d.ref), title].filter(Boolean).join(" · ");
 }
 
 // A decision of the engine or an ask of a worker: the choices, then Show actions with a compact row of engine options.
 function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
   const { c, compact } = useUi();
+  const t = useT();
   const { repo, busy, a, decide, discuss, openMenu, setOpenMenu, openDetails, setOpenDetails, confirmDrop, confirmClose, discussErrors, setDiscussErrors, clearDiscussError, noteFor, setNoteFor, note, setNote } = p;
   const sup = useSupervisorRow(p.status);
   const [openInfo, setOpenInfo] = useState<string | null>(null);
@@ -407,25 +409,27 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
   const detailsOpen = Boolean(openDetails[key]);
   // An option that needs a note opens a note field first; Send stays off until the note has text.
   const noting = noteFor?.key === key ? d.options.find((o) => o.id === noteFor.option) : undefined;
-  const answer = (o: (typeof d.options)[number]) => {
+  type DecisionOption = (typeof d.options)[number];
+  const renderedLabel = (o: DecisionOption) => t.message(o.labelMsg, o.label);
+  const renderedEffect = (o: DecisionOption) => t.message(o.effectMsg, o.effect);
+  const answer = (o: DecisionOption) => {
     if (o.needsNote) {
       setNote("");
       return setNoteFor({ key, option: o.id });
     }
-    void p.send(repo, key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`);
+    void p.send(repo, key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${renderedLabel(o)}`);
   };
-  type DecisionOption = (typeof d.options)[number];
   // One choice and its control: the identifier plus label (an A to F or number id reads as `C. label`),
   // the effect, and the pros and cons when the record has them. An old record shows its effect only.
   const optionLabel = (o: DecisionOption) =>
-    `${displayOptionLabel(o.id, o.label)}${o.maintainerOnly && !d.maintainerOnly ? " (yours only)" : ""}`;
+    `${displayOptionLabel(o.id, renderedLabel(o))}${o.maintainerOnly && !d.maintainerOnly ? " (yours only)" : ""}`;
   // On compact widths the control sits below the option body instead of squeezing beside it.
   const optionRow = compact ? "column" as const : "row" as const;
   // On compact widths the option shows its label as a heading of its own, so the body leaves out the bold label line.
   const optionBody = (o: DecisionOption) => (
     <View style={{ flex: 1, gap: optical }}>
       {compact ? null : <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, fontWeight: "600", color: c.foreground }}>{optionLabel(o)}</Text>}
-      <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foregroundMuted }}>{o.effect}</Text>
+      <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foregroundMuted }}>{renderedEffect(o)}</Text>
       {o.pros?.length ? o.pros.map((pro) => <Meta key={pro} text={`Pro: ${pro}`} />) : null}
       {o.cons?.length ? o.cons.map((con) => <Meta key={con} text={`Con: ${con}`} />) : null}
     </View>
@@ -455,14 +459,16 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
       );
     });
   const role = d.context?.role ?? null;
-  const refLabel = [d.ref?.pr || d.ref?.issue ? refText(d.ref, role ?? undefined) : null, d.title ?? null].filter(Boolean).join(" ");
+  const title = decisionTitleText(d, t.message);
+  const refLabel = [d.ref?.pr || d.ref?.issue ? refText(d.ref, role ?? undefined) : null, title].filter(Boolean).join(" ");
   const handback = d.kind === "ask" && role === "handback";
   // The refusal shows on a line of its own (d.refused), so the question leaves out the line the panel adds to it.
-  const question = d.refused ? d.question.replace(/\nLast answer refused: [\s\S]*$/, "") : d.question;
+  const question = decisionQuestion(d, t.message);
   // On the hand-back card, the note of "Use my session" is a Paseo agent ID.
   const agentId = handback && noting?.id === "mine";
-  const noteLabel = agentId ? "Agent ID" : `Note for ${d.id}: ${noting?.label}`;
-  const who = decisionTitle(d, refLabel, role);
+  const notingLabel = noting ? renderedLabel(noting) : "";
+  const noteLabel = agentId ? "Agent ID" : `Note for ${d.id}: ${notingLabel}`;
+  const who = decisionTitle(d, refLabel, role, title);
   const idLine = [`decision ${d.id}`, d.run ? `run ${d.run}` : null].filter(Boolean).join(" · ");
   const failureLine = f?.failure ? ["failed", f.failure.summary, f.failure.error, f.failure.run ? `run ${f.failure.run}` : null, f.failure.report].filter(Boolean).join(" · ") : null;
   // Built once; on compact widths these two sit under Show actions, on wide widths in the action row.
@@ -488,20 +494,20 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
   // The control of a workflow option: Give up asks to confirm first, then closes and releases everything.
   const workflowButton = (o: DecisionOption) => {
     const isRec = recommendedWorkflow?.id === o.id;
-    const a11y = `Answer ${d.id}: ${optionLabel(o)}${isRec ? " (recommended)" : ""}, ${o.effect}`;
+    const a11y = `Answer ${d.id}: ${optionLabel(o)}${isRec ? " (recommended)" : ""}, ${renderedEffect(o)}`;
     if (o.id !== "drop") return <Btn kind={isRec ? "accent" : "secondary"} label={optionLabel(o)} a11y={a11y} disabled={!!busy} onPress={() => answer(o)} />;
     if (!isArmed(confirmDrop.armed, repo, d.id)) return <Btn kind={isRec ? "accent" : "quiet"} label={optionLabel(o)} a11y={a11y} disabled={!!busy} onPress={() => confirmDrop.press(confirmKey(repo, d.id))} />;
     return (
       <Btn kind="danger" label={`${optionLabel(o)}: close and release everything`} a11y={`Confirm ${d.id}: ${optionLabel(o)}`} disabled={!!busy}
-        onPress={() => { confirmDrop.clear(); void p.send(repo, key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`); }} />
+        onPress={() => { confirmDrop.clear(); void p.send(repo, key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${renderedLabel(o)}`); }} />
     );
   };
   // The control of Close issue as not planned: asks to confirm first, then sends the close decision.
   const closeButton = (o: DecisionOption) =>
     !isArmed(confirmClose.armed, repo, d.id)
-      ? <Btn kind="quiet" label={optionLabel(o)} a11y={`Answer ${d.id}: ${optionLabel(o)}, ${o.effect}`} disabled={!!busy} onPress={() => confirmClose.press(confirmKey(repo, d.id))} />
+      ? <Btn kind="quiet" label={optionLabel(o)} a11y={`Answer ${d.id}: ${optionLabel(o)}, ${renderedEffect(o)}`} disabled={!!busy} onPress={() => confirmClose.press(confirmKey(repo, d.id))} />
       : <Btn kind="danger" label={`Confirm: ${optionLabel(o)}`} a11y={`Confirm ${d.id}: ${optionLabel(o)}`} disabled={!!busy}
-        onPress={() => { confirmClose.clear(); void p.send(repo, key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`); }} />;
+        onPress={() => { confirmClose.clear(); void p.send(repo, key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${renderedLabel(o)}`); }} />;
   return (
     <Row first={p.first} icon={d.maintainerOnly ? "ShieldAlert" : "CircleHelp"} iconColor={d.maintainerOnly ? c.statusWarning : c.foreground} tag={p.tag} {...sup}
       title={p.strong(who)}
@@ -513,7 +519,7 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
         {d.refused ? <InlineError text={`Last answer refused: ${d.refused}`} /> : null}
         {f?.failure?.denials?.length ? <Meta text={`broker denied: ${f.failure.denials.map((x) => `${x.shape} (${x.rule})`).join(", ")}`} /> : null}
         {renderOptions(choices, (o) => (
-          <Btn kind={primary?.id === o.id ? "accent" : "secondary"} label={optionLabel(o)} a11y={`Answer ${d.id}: ${optionLabel(o)}, ${o.effect}`} disabled={!!busy}
+          <Btn kind={primary?.id === o.id ? "accent" : "secondary"} label={optionLabel(o)} a11y={`Answer ${d.id}: ${optionLabel(o)}, ${renderedEffect(o)}`} disabled={!!busy}
             onPress={() => answer(o)} />
         ))}
       </View>
@@ -549,7 +555,7 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
                 })}
               </View>
               <Text accessibilityLiveRegion="polite" style={openedEngineOption ? { fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foregroundMuted, marginTop: space[2] } : { height: 0, overflow: "hidden" }}>
-                {openedEngineOption ? `${optionLabel(openedEngineOption)}: ${openedEngineOption.effect}` : ""}
+                {openedEngineOption ? `${optionLabel(openedEngineOption)}: ${renderedEffect(openedEngineOption)}` : ""}
               </Text>
             </View>
           ) : null}
@@ -558,11 +564,11 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
       ) : null}
       {noting ? (
         <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
-          <TextInput key={`${key}:${noting.id}`} multiline autoFocus defaultValue={note} onChangeText={setNote} accessibilityLabel={noteLabel} placeholder={agentId ? "Agent ID" : `${noting.label}: your answer`} textAlignVertical="top"
+          <TextInput key={`${key}:${noting.id}`} multiline autoFocus defaultValue={note} onChangeText={setNote} accessibilityLabel={noteLabel} placeholder={agentId ? "Agent ID" : `${notingLabel}: your answer`} textAlignVertical="top"
             style={{ minHeight: 64, padding: space[2] + optical, borderRadius: radius.control, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground, fontSize: compact ? INPUT_FONT_COMPACT : type.title.fontSize }} />
           {p.actions(<>
-            <Btn kind="accent" label="Send" a11y={`Send ${noting.label} for ${d.id}`} disabled={!!busy || !note.trim()}
-              onPress={() => void p.send(repo, key, () => decide({ repo, id: d.id, option: noting.id, note: note.trim() }), `${d.id}: ${noting.label}`).then((ok) => { if (ok) { setNoteFor(null); setNote(""); } })} />
+            <Btn kind="accent" label="Send" a11y={`Send ${notingLabel} for ${d.id}`} disabled={!!busy || !note.trim()}
+              onPress={() => void p.send(repo, key, () => decide({ repo, id: d.id, option: noting.id, note: note.trim() }), `${d.id}: ${notingLabel}`).then((ok) => { if (ok) { setNoteFor(null); setNote(""); } })} />
             <Btn kind="quiet" label="Cancel" a11y={`Cancel the note for ${d.id}`} onPress={() => { setNoteFor(null); setNote(""); }} />
           </>)}
         </View>

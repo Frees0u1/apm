@@ -88,12 +88,18 @@ export type RunRow = z.infer<typeof runRowSchema>;
 // (retry or hold), host-fault (repeated Paseo connection errors at start, one card; retry is maintainer-only) or ask (a worker's question, maintainer-only; context.role is the worker). Its facts and each
 // option's effect are shown on the card; the recommendation, when someone made one, is the primary button. An option
 // with needsNote is answered only with a note.
+const wireMessageSchema = z.object({
+  key: z.string(),
+  vars: z.record(z.string(), z.union([z.string(), z.number()])).optional(),
+});
+
 export const decisionSchema = z.object({
-  id: z.string(), kind: z.string(), title: z.string().nullable().optional(), question: z.string(),
+  id: z.string(), kind: z.string(), title: z.string().nullable().optional(), titleMsg: wireMessageSchema.nullable().optional(),
+  question: z.string(), questionMsg: wireMessageSchema.nullable().optional(),
   // Why the engine refused the last answer (it reopened the card); `question` still ends with the same line.
   refused: z.string().nullable().optional(),
   facts: z.object({ original: z.string().nullable(), proposed: z.string().nullable(), quota: z.string().nullable(), failure: z.object({ summary: z.string().nullable(), error: z.string().nullable(), run: z.string().nullable(), report: z.string().nullable(), denials: z.array(denialSchema).nullish() }).nullish() }).nullable(),
-  options: z.array(z.object({ id: z.string(), label: z.string(), effect: z.string(), maintainerOnly: z.boolean().optional(), needsNote: z.boolean().optional(), pros: z.array(z.string()).optional(), cons: z.array(z.string()).optional() })), ref, run: z.string().nullable(), agentId: z.string().nullable().optional(), at: z.string(),
+  options: z.array(z.object({ id: z.string(), label: z.string(), labelMsg: wireMessageSchema.nullable().optional(), effect: z.string(), effectMsg: wireMessageSchema.nullable().optional(), maintainerOnly: z.boolean().optional(), needsNote: z.boolean().optional(), pros: z.array(z.string()).optional(), cons: z.array(z.string()).optional() })), ref, run: z.string().nullable(), agentId: z.string().nullable().optional(), at: z.string(),
   context: z.object({
     role: z.string().nullable().optional(),
     shape: z.string().nullable().optional(),

@@ -86,10 +86,18 @@ export function openAsk(engine, run, res, now = engine.now()) {
   const target = res.role === "verifier" ? (pr ? `pr-${pr}` : null) : issue ? `issue-${issue}` : null;
   if (!target) return null;
   const onIssue = !target.startsWith("pr-");
-  const blockOption = { id: BLOCK, label: "Block (park)", effect: "the issue is parked in Blocked and its runs stop until you resume it" };
-  const closeOption = { id: CLOSE, label: "Close issue as not planned", effect: `the engine stops all work on #${issue}, closes its open PR with a closed note, deletes its branch and worktree, and closes the issue as not planned` };
+  const blockOption = {
+    id: BLOCK, label: "Block (park)", labelMsg: { key: "kit.decision.option.block.label" },
+    effect: "the issue is parked in Blocked and its runs stop until you resume it", effectMsg: { key: "kit.decision.option.block.effect" },
+  };
+  const closeOption = onIssue ? {
+    id: CLOSE, label: "Close issue as not planned", labelMsg: { key: "kit.decision.option.close.label" },
+    effect: `the engine stops all work on #${issue}, closes its open PR with a closed note, deletes its branch and worktree, and closes the issue as not planned`,
+    effectMsg: { key: "kit.decision.option.close.effect", vars: { issue } },
+  } : null;
   const replyEffect = res.role === "verifier" ? "your answer (the note) is posted on the PR and the verifier runs again" : "your answer (the note) is posted on the issue and the worker goes on with it";
-  const replyOption = { id: REPLY, label: "None of these — Reply", needsNote: true, effect: replyEffect };
+  const replyEffectMsg = { key: res.role === "verifier" ? "kit.decision.option.replyVerifier.effect" : "kit.decision.option.replyWorker.effect" };
+  const replyOption = { id: REPLY, label: "None of these — Reply", labelMsg: { key: "kit.decision.option.replyNone.label" }, needsNote: true, effect: replyEffect, effectMsg: replyEffectMsg };
   // On an issue card the built-in `close` is the only close: a worker's own close option would only post a comment.
   const workerOptions = (res.options ?? []).filter((o) => !(onIssue && isCloseIssueOption(o, issue)));
   const removed = new Set((res.options ?? []).filter((o) => !workerOptions.includes(o)).map((o) => o.id));
@@ -98,12 +106,16 @@ export function openAsk(engine, run, res, now = engine.now()) {
       ...workerOptions.map((o) => ({ id: o.id, label: o.label, effect: o.does, ...(o.pros?.length ? { pros: o.pros } : {}), ...(o.cons?.length ? { cons: o.cons } : {}), ...(o.subscribe ? { subscribe: { signal: o.subscribe.signal, target: o.subscribe.target ?? null } } : {}) })),
       replyOption,
       ...(onIssue && !workerOptions.some((o) => o.id === BLOCK) ? [blockOption] : []),
-      ...(onIssue ? [closeOption] : []),
+      ...(closeOption ? [closeOption] : []),
     ]
     : [
-      { id: REPLY, label: "Reply", needsNote: true, effect: res.role === "verifier" ? "your answer (the note) is posted on the PR and the verifier runs again" : "your answer (the note) is posted on the issue and the worker goes on with it" },
-      ...(onIssue ? [blockOption, closeOption] : []),
-      { id: DROP, label: "Give up", effect: res.role === "verifier" ? "the PR is given up: its runs stop and it closes" : "the work is given up: its runs stop, its PR closes and the issue goes back to Triage" },
+      { id: REPLY, label: "Reply", labelMsg: { key: "kit.decision.option.reply.label" }, needsNote: true, effect: replyEffect, effectMsg: replyEffectMsg },
+      ...(closeOption ? [blockOption, closeOption] : []),
+      {
+        id: DROP, label: "Give up", labelMsg: { key: "kit.decision.option.giveUp.label" },
+        effect: res.role === "verifier" ? "the PR is given up: its runs stop and it closes" : "the work is given up: its runs stop, its PR closes and the issue goes back to Triage",
+        effectMsg: { key: res.role === "verifier" ? "kit.decision.option.giveUpVerifier.effect" : "kit.decision.option.giveUpWorker.effect" },
+      },
     ];
   // What the publisher recorded when it set Blocked for this report. When Blocked was already there (an earlier,
   // unanswered card is open for the issue), this card carries on that card's record: it supersedes it.

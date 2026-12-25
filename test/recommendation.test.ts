@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
-import { decisionOptionParts, displayOptionLabel, groupDecisionOptions, recAttribution } from "../client/recommendation.ts";
+import { decisionOptionParts, decisionQuestion, decisionTitleText, displayOptionLabel, groupDecisionOptions, recAttribution } from "../client/recommendation.ts";
+import { decisionSchema } from "../shared/panel.ts";
+import sharedEn from "../shared/i18n/catalogs/en.mjs";
+import sharedZhCN from "../shared/i18n/catalogs/zh-CN.mjs";
+import { mergeSharedCatalogs } from "../client/i18n/catalogs/index.ts";
+import { createI18n, type Catalog } from "../client/i18n/index.ts";
 
 const THREE = [{ id: "A" }, { id: "B" }, { id: "C" }];
 
@@ -40,11 +45,15 @@ test("DecisionCard renders agent choices through decisionOptionParts and engine 
   // so the first Info press is announced, and a recommended workflow option is named in the mark and highlighted.
   assert.match(src, /<IconButton icon="Info" label=\{`What \$\{optionLabel\(o\)\} does`\} expanded=\{infoOpen\}/);
   assert.doesNotMatch(src, /\{openedEngineOption \?\s*\(\s*<Text accessibilityLiveRegion="polite"/);
-  assert.match(src, /<Text accessibilityLiveRegion="polite"[^>]*>\s*\{openedEngineOption \? `\$\{optionLabel\(openedEngineOption\)\}: \$\{openedEngineOption\.effect\}` : ""\}/);
+  assert.match(src, /<Text accessibilityLiveRegion="polite"[^>]*>\s*\{openedEngineOption \? `\$\{optionLabel\(openedEngineOption\)\}: \$\{renderedEffect\(openedEngineOption\)\}` : ""\}/);
   assert.match(src, /<RecommendedMark rec=\{marked\} marked option=\{optionLabel\(recommendedWorkflow\)\} \/>/);
-  assert.match(src, /const a11y = `Answer \$\{d\.id\}: \$\{optionLabel\(o\)\}\$\{isRec \? " \(recommended\)" : ""\}, \$\{o\.effect\}`/);
+  assert.match(src, /const a11y = `Answer \$\{d\.id\}: \$\{optionLabel\(o\)\}\$\{isRec \? " \(recommended\)" : ""\}, \$\{renderedEffect\(o\)\}`/);
   assert.match(src, /kind=\{isRec \? "accent" : "secondary"\}/);
-  assert.match(src, /a11y=\{`Answer \$\{d\.id\}: \$\{optionLabel\(o\)\}, \$\{o\.effect\}`\}/);
+  assert.match(src, /a11y=\{`Answer \$\{d\.id\}: \$\{optionLabel\(o\)\}, \$\{renderedEffect\(o\)\}`\}/);
+  assert.match(src, /const t = useT\(\)/);
+  assert.match(src, /decisionQuestion\(d, t\.message\)/);
+  assert.match(src, /t\.message\(o\.labelMsg, o\.label\)/);
+  assert.match(src, /t\.message\(o\.effectMsg, o\.effect\)/);
   assert.match(kit, /aria-expanded=\{p\.expanded\} accessibilityState=\{p\.expanded === undefined \? undefined : \{ expanded: p\.expanded \}\}/);
 });
 
@@ -127,4 +136,58 @@ test("an old record without pros, cons, or a reason still groups and renders its
   assert.deepEqual(grouped.workflow.map((o) => o.id), ["drop"]);
   assert.equal(grouped.closeOption, null);
   assert.equal(grouped.primary?.id, "alias");
+});
+
+test("decisionSchema accepts optional message fields and old records without them; helpers render messages or fall back to English", () => {
+  const enCat: Catalog = { meta: { tag: "en", name: "English" }, messages: {} };
+  const zhCat: Catalog = { meta: { tag: "zh-CN", name: "简体中文" }, messages: {} };
+  const i18n = createI18n(mergeSharedCatalogs([enCat, zhCat], [sharedEn, sharedZhCN]));
+
+  const withMsgs = decisionSchema.parse({
+    id: "d-1", kind: "stalled", title: "Fix startup",
+    question: "The implementer stopped: ended without a report.\nLast answer refused: bad note",
+    questionMsg: { key: "kit.decision.stalled.question", vars: { who: "The implementer", reason: "ended without a report" } },
+    refused: "bad note",
+    facts: null, ref: { issue: 71, pr: null }, run: "r1", at: "2026-12-25T00:00:00Z", maintainerOnly: false, recommendation: null,
+    options: [
+      {
+        id: "retry", label: "Retry", labelMsg: { key: "kit.decision.option.retry.label" },
+        effect: "resumes the current session for #71 to try again",
+        effectMsg: { key: "kit.decision.stalled.retryResume.effect", vars: { issue: 71 } },
+      },
+      {
+        id: "A", label: "Keep agent wording", effect: "agent effect stays verbatim",
+      },
+    ],
+  });
+
+  // Old record with no *Msg fields parses cleanly and renders English fallback.
+  const oldRecord = decisionSchema.parse({
+    id: "d-old", kind: "stalled", title: "Old card",
+    question: "The implementer stopped: old error.",
+    facts: null, ref: { issue: 10, pr: null }, run: null, at: "2026-12-25T00:00:00Z", maintainerOnly: false, recommendation: null,
+    options: [
+      { id: "retry", label: "Retry", effect: "tries again" },
+      { id: "hold", label: "Park it", effect: "pauses #10" },
+    ],
+  });
+
+  // English rendering matches stored English text (with refusal line stripped from question).
+  assert.equal(decisionQuestion(withMsgs, i18n.t.message), "The implementer stopped: ended without a report.");
+  assert.equal(decisionTitleText(withMsgs, i18n.t.message), "Fix startup");
+  assert.equal(displayOptionLabel(withMsgs.options[0].id, i18n.t.message(withMsgs.options[0].labelMsg, withMsgs.options[0].label)), "Retry");
+  assert.equal(i18n.t.message(withMsgs.options[0].effectMsg, withMsgs.options[0].effect), "resumes the current session for #71 to try again");
+
+  // Switching to zh-CN translates engine messages while leaving agent option and old record in English.
+  i18n.setLanguage("zh-CN");
+  assert.equal(decisionQuestion(withMsgs, i18n.t.message), "The implementer 已停止：ended without a report。");
+  assert.equal(displayOptionLabel(withMsgs.options[0].id, i18n.t.message(withMsgs.options[0].labelMsg, withMsgs.options[0].label)), "重试");
+  assert.equal(i18n.t.message(withMsgs.options[0].effectMsg, withMsgs.options[0].effect), "恢复 #71 的当前会话并重试");
+  assert.equal(displayOptionLabel(withMsgs.options[1].id, i18n.t.message(withMsgs.options[1].labelMsg, withMsgs.options[1].label)), "A. Keep agent wording");
+  assert.equal(i18n.t.message(withMsgs.options[1].effectMsg, withMsgs.options[1].effect), "agent effect stays verbatim");
+
+  assert.equal(decisionQuestion(oldRecord, i18n.t.message), "The implementer stopped: old error.");
+  assert.equal(decisionTitleText(oldRecord, i18n.t.message), "Old card");
+  assert.equal(i18n.t.message(oldRecord.options[0].labelMsg, oldRecord.options[0].label), "Retry");
+  assert.equal(i18n.t.message(oldRecord.options[0].effectMsg, oldRecord.options[0].effect), "tries again");
 });
