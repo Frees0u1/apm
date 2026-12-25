@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createApm, FALLBACK_MS, inboxCount, LAST_READ_MAX_MS, partOf, PUSH_MS, refusalOf, sidebarHandler, sidebarOf, subscribeLoop, type ApmDeps } from "../server/apm.ts";
 import { fallbackArgs } from "../server/apm-worker.ts";
+import { renderMessage } from "../shared/i18n/render.mjs";
 import { panelSupervisorMode, type LiveSidebar } from "../shared/panel.ts";
 import { createLineReader } from "../server/line.ts";
 import { localDayStart, sidebarView } from "../client/sidebarView.ts";
@@ -1988,8 +1989,13 @@ test("apm server: result messages carry a kit key beside the English text, and e
   const f = fakes();
   const en = await createApm(f.deps).tickNow("acme/widgets");
   assert.deepEqual([en.message, en.msg], ["The engine ticks within a few seconds.", { key: "kit.server.tick" }]);
-  const sup = await createApm(f.deps).startSupervisor("acme/widgets");
+  const sup = (await createApm(f.deps).startSupervisor("acme/widgets")) as { message: string; msg?: { key: string } };
   assert.equal((sup as { msg?: { key: string } }).msg?.key, "kit.server.supervisor.next-tick");
+  // The result's msg renders to its English text and to zh-CN.
+  assert.equal(renderMessage("en", en.msg, en.message), "The engine ticks within a few seconds.");
+  assert.equal(renderMessage("zh-CN", en.msg, en.message), "engine 将在几秒内运行一次 tick。");
+  assert.equal(renderMessage("en", sup.msg, sup.message), sup.message);
+  assert.match(renderMessage("zh-CN", sup.msg, sup.message), /engine 会在下一次 tick 启动 supervisor/);
   // The English error with no language, the zh-CN one when the board language is zh-CN.
   await assert.rejects(createApm(f.deps).closeWork("acme/widgets", 5, "  "), /^Error: Closing needs a reason\.$/);
   const zh = fakes({ language: () => "zh-CN" });

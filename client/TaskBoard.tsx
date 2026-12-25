@@ -62,7 +62,7 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
     const k = keyOf(i);
     setPausing((l) => [...l, k]);
     (what === "Pause" ? pauseWork({ repo: i.repo, issue: i.number }) : resumeWork({ repo: i.repo, issue: i.number }))
-      .then((r) => toast.show((r as { message?: string }).message || t(what === "Pause" ? "tasks.pause.requested" : "tasks.resume.requested", { number: i.number }), { variant: "success" }), (e) => toast.error(t(what === "Pause" ? "tasks.pause.failed" : "tasks.resume.failed", { number: i.number, error: msg(e) })))
+      .then((r) => toast.show(t.message(r.msg, r.message) || t(what === "Pause" ? "tasks.pause.requested" : "tasks.resume.requested", { number: i.number }), { variant: "success" }), (e) => toast.error(t(what === "Pause" ? "tasks.pause.failed" : "tasks.resume.failed", { number: i.number, error: msg(e) })))
       .finally(() => { setPausing((l) => l.filter((x) => x !== k)); void qc.invalidateQueries({ queryKey: ["apm", "issues"] }); });
   };
   // A card moves only inside its own repository's lane, so the drag and the hovered cell carry the repository.
