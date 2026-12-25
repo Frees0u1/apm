@@ -7,6 +7,7 @@ import path from "node:path";
 import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
+import { readFilings } from "../workflow/lib/engine/filings.mjs";
 import * as implementers from "../workflow/lib/engine/implementers.mjs";
 import { brokerRequests, reconcileBoundSessions } from "../workflow/lib/engine/permissions.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
@@ -279,6 +280,22 @@ const bindingCases = [
       const res = await reconcileBoundSessions(env.engine, "paseo", env.backend, new Set(), { now: env.now() });
       assert.deepEqual(res, { runs: 0, pending: 0 });
       assert.equal(env.responses.length, 0);
+    },
+  },
+  {
+    name: "a held request file is answered at once and kept as a filing, with no pending ask",
+    async run(env) {
+      fs.mkdirSync(path.join(env.worktree, ".apm", "tmp"), { recursive: true });
+      fs.writeFileSync(path.join(env.worktree, ".apm", "tmp", "draft.json"), JSON.stringify({ title: "T", body: "B", type: "Bug", state: "Triage" }));
+      makeBinding(env, { issue: 53, agentId: "ag-53" });
+      env.agents.set("ag-53", { status: "waiting", archived: false, requests: [{ id: "q-file", name: "Bash", input: { command: "apm-flow request file --file .apm/tmp/draft.json" } }], pendingPermissions: 1 });
+      const res = await reconcileBoundSessions(env.engine, "paseo", env.backend, new Set(), { now: env.now() });
+      assert.equal(res.pending, 0);
+      assert.equal(env.responses.length, 1);
+      assert.equal(env.responses[0].response.behavior, "deny");
+      assert.match(env.responses[0].response.message, /The filing waits for the maintainer/);
+      assert.deepEqual(implementers.readBinding(env.state, 53).asks ?? {}, {});
+      assert.deepEqual(readFilings(env.state).map((f) => [f.run, f.request, f.ref.issue, f.draft.title]), [["run-b-53", "q-file", 53, "T"]]);
     },
   },
   {
