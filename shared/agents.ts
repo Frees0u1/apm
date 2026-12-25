@@ -9,7 +9,7 @@ export const isAgentRole = (s: string): s is AgentRole => (AGENT_ROLES as readon
 
 export const AGENT_PROVIDERS = ["claude", "codex", "agy", "codebuddy", "opencode", "muse"] as const;
 export type AgentProvider = (typeof AGENT_PROVIDERS)[number] | "other";
-// A pool name is cut at the colon (agy:gemini is agy); anything else is "other", which draws the neutral avatar.
+// A pool name is cut at the colon (agy:gemini is agy) and a Paseo provider id maps to its kit name (antigravity is agy); anything else is "other", which draws the neutral avatar.
 export { providerOf };
 
 // One color per provider (its hue), the same for every role: the role is read from the badge icon, the row title,

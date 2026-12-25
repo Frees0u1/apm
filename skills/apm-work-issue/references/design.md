@@ -19,6 +19,7 @@ Read this file before your first edit in `Design` mode, in a design-draft revise
 - Never commit a screenshot to the branch of the PR. `gh --attach` refuses GitHub App tokens: do not use it.
 - The push to `pr-assets` can fail. Block after such a failure and say the failure in the block.
 - The verifier fails a UI PR without the images.
+- For a UI change, when the `oil-motion-effect` skill is installed, design the motion with it, run its check script and review frame screenshots (the `verification` command with `--frames`, and `--motion reduce`). Name the skill in the hand-back, or give the reason you did not use it. This is a recommendation and not a gate: the verifier and the supervisor do not check it.
 
 ## Figma link
 

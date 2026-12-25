@@ -622,6 +622,8 @@ Three things identify an agent, each with its own cue: the **provider** by the r
 
 **The robot.** Every provider and every role has the same robot: an antenna with a lamp, a rounded head in the fill, a dark visor with two light eyes, and a body at 75% opacity. The fill is `PROVIDER_COLOR[provider]` (the table below). The role does not change it. The robot shows no vendor mark and no face.
 
+**One provider, many spellings.** The color and the vendor mark depend only on the provider, never on the pool. `providerOf` (`shared/provider-of.mjs`) turns every spelling into one kit provider. It cuts the name at the colon, so `agy:gemini` and `agy:claude-gpt` are `agy`. It maps a Paseo provider id to its kit name with `PROVIDER_ALIASES`: `antigravity` is `agy` and `codebuddy-code` is `codebuddy`. A name the kit does not know is `other`. `vendorOf` uses `providerOf` and keeps `github`. A test checks `PROVIDER_ALIASES` against the `paseoId` of each provider adapter.
+
 **Vendor marks are for provider rows only.** The official marks are inline SVGs in `client/vendor-icons.ts` (`vendorIcon(vendor, dark)`), never fetched at run time. A mark that is black on light (OpenAI, OpenCode, Google Antigravity, GitHub) has a white variant for dark themes. `VendorMark` draws them in the provider rows of the APM page (`client/ProvidersPanel.tsx`, `client/panel-kit.tsx`) and as the `Github` icon in the Engine rate-limit row. No agent avatar uses a mark. A mark has one color, so in the rate-limit row the rate-limited cue is the meta text in `statusDanger` only. Each mark is the vendor's own, unchanged. The vendor owns its trademark.
 
 | Vendor | Source of the path data | License or brand guideline |
