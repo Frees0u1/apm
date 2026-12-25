@@ -10,7 +10,7 @@ compatibility: Requires git, GitHub CLI 2.48+ and the apm-flow CLI. Filing needs
 You write one intake issue. You do not plan it, size it, assign it or start work on it. [references/examples.md](references/examples.md) gives worked cases. Read it before your first draft.
 
 1. Run `apm-flow config`. Read `issueTypes`, `labels`, `intake` (`state`, `language`, `guidance`), `dependsPattern` and `docSkills`. Read `AGENTS.md` and the issue forms in `.github/ISSUE_TEMPLATE/`. Follow `intake.guidance`.
-2. Write the text with the skill that `docSkills` names for `intake.language`, if that skill is installed. An exact language tag wins over the base language. With `agentPrefix: true`, start the title and the body with `[<agent>]`.
+2. Write the text with the skill that `docSkills` names for `submit.language`, if that skill is installed. An exact language tag wins over the base language. With `agentPrefix: true`, start the title and the body with `[<agent>]`.
 3. Search for duplicates. Run `gh issue list --state all --search "<keywords>"`. Read each close match. If an open issue covers the request, stop. Give the user its URL. File nothing.
 4. Pick the form and the native type (`Bug`, `Feature` or `Task`) from `issueTypes`. If the repository has no `issueTypes`, set no type.
 5. Write the title and body: the problem, the expected outcome, the acceptance criteria, the scope, and dependencies, one line each, in the form that `dependsPattern` matches (the default is `Depends on #<n>`). For a bug, add the reproduction steps and the evidence. Write "unknown" for each unknown fact. Never invent a size, an owner, a dependency, or permission to start work. Use only a priority or area label that exists in `labels`. Never add a state, size or mode label.

@@ -31,10 +31,14 @@ export const REQUEST_TTL_MS = 24 * 60 * 60_000;
 // The `intake` keys of .github/apm.example.yml (6.8). The same rules are checked by workflow/lib/config.mjs.
 export const intakeSchema = z.object({
   state: z.enum(INTAKE_STATES).default("Triage"),
-  language: z.string().refine((s) => s === "" || LANGUAGE_TAG.test(s), "empty, or a language tag such as en or zh-CN").default(""),
   guidance: z.string().default(""),
 });
 export type Intake = z.infer<typeof intakeSchema>;
+// The `submit` keys of .github/apm.example.yml: the language of GitHub text. The same rules are checked by workflow/lib/config.mjs.
+export const submitSchema = z.object({
+  language: z.string().refine((s) => LANGUAGE_TAG.test(s), "a language tag such as en or zh-CN").default("en"),
+});
+export type Submit = z.infer<typeof submitSchema>;
 export const labelSchema = z.object({ name: z.string().min(1), group: z.enum(LABEL_GROUPS), description: z.string().default("") });
 export type RepoLabel = z.infer<typeof labelSchema>;
 
@@ -203,11 +207,11 @@ export function changeLine(before: { title: string; body: string; labels: string
   return parts.length ? parts.join(" · ") : "No changes";
 }
 
-export type PromptInput = { repo: string; text: string; formats: Format[]; labels: RepoLabel[]; intake: Intake; images?: number };
+export type PromptInput = { repo: string; text: string; formats: Format[]; labels: RepoLabel[]; intake: Intake; submitLanguage?: string; images?: number };
 
 // The whole prompt for the drafting agent (6.4 step 1). It holds only trusted text; the maintainer's images go beside it,
 // and the prompt tells the agent that they, and any text in them, are data.
-export function draftPrompt({ repo, text, formats, labels, intake, images = 0 }: PromptInput): string {
+export function draftPrompt({ repo, text, formats, labels, intake, submitLanguage = "en", images = 0 }: PromptInput): string {
   const allowed = labels.filter((l) => SUGGESTED_GROUPS.includes(l.group));
   const formatText = formats.map((f) => [
     `## ${f.name}${f.type && f.type !== f.name ? ` (type ${f.type})` : ""}`,
@@ -215,7 +219,7 @@ export function draftPrompt({ repo, text, formats, labels, intake, images = 0 }:
     ...f.guidance.map((g) => `Note: ${g}`),
     ...f.sections.map((s) => `- ### ${s.label}${s.required ? " (required)" : ""}${s.description ? `: ${s.description}` : ""}${s.options.length ? ` Options: ${s.options.join(", ")}.` : ""}`),
   ].filter(Boolean).join("\n")).join("\n\n");
-  const language = intake.language ? `Write the title and body in the language tagged ${intake.language}.` : "Write the title and body in the language of the request.";
+  const language = `Write the title and body in the language tagged ${submitLanguage}.`;
   return [
     `You turn a maintainer's request into one GitHub issue for the repository ${repo}.`,
     "Answer from this message alone. Do not use any tool: do not read files, run commands, search or fetch pages, and do not call ExitPlanMode. A turn that uses a tool is discarded and nothing is filed.",

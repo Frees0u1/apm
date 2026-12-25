@@ -549,7 +549,7 @@ export const runtimeFeedSchema = z.object({ repo: z.string(), entries: z.array(r
 
 // One link of a value's chain (`config --sources`, `config explain`): the layer and what qualifies it.
 export const sourceSchema = z.object({
-  layer: z.enum(["kit", "repo", "profile", "runtime"]), file: z.string().optional(), profile: z.string().optional(), id: z.string().optional(),
+  layer: z.enum(["kit", "repo", "host", "profile", "runtime"]), file: z.string().optional(), profile: z.string().optional(), id: z.string().optional(),
   until: untilSchema, by: z.string().optional(), reason: z.string().optional(), value: z.unknown().optional(), replaced: z.string().optional(),
 });
 export type Source = z.infer<typeof sourceSchema>;
@@ -865,11 +865,12 @@ export const canCancel = (r: RunRow) => ["queued", "starting", "running", "waiti
 /* ---------- Settings: effective config with sources ---------- */
 
 // The source badge: kit, repo, profile: <name>, grant · all profiles, override · until 18:00.
-export type Badge = { text: string; kind: "kit" | "repo" | "profile" | "grant" | "override" };
+export type Badge = { text: string; kind: "kit" | "repo" | "host" | "profile" | "grant" | "override" };
 export function sourceBadge(s: Source | "grant", now: number): Badge {
   if (s === "grant") return { text: "grant · all profiles", kind: "grant" };
   if (s.layer === "runtime") return { text: `override · ${s.until ? untilText(s.until, now).replace(/^until /, "until ") : "no expiry"}`, kind: "override" };
   if (s.layer === "profile") return { text: `profile: ${s.profile ?? "?"}`, kind: "profile" };
+  if (s.layer === "host") return { text: "board settings", kind: "host" };
   return { text: s.layer, kind: s.layer };
 }
 

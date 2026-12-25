@@ -140,7 +140,7 @@ function Workflows() {
             <SettingRow label="New requests land in" note={w.workflow.intake.state === "Backlog" ? note("Agents may pick these up without a review") : null}>
               {value(w.workflow.intake.state)}
             </SettingRow>
-            <SettingRow label="Issue language">{value(w.workflow.intake.language || "Same as the request")}</SettingRow>
+            <SettingRow label="Submit language">{value(w.workflow.submit.language)}</SettingRow>
           </SettingGroup>
         );
       })}

@@ -7,7 +7,7 @@ import { sameName } from "./helpers.mjs";
 import { WATCHED_EVENT_LIST } from "./webhook-events.mjs";
 import { isoTimeSchema, lineAtSchema, lineBriefSchema } from "./agents-line.ts";
 import { askDraftSchema, attentionPageSchema, configViewSchema, engineStatusSchema, forYouFeedSchema, handbackCheckResultSchema, inboxSchema, intakeDraftEditSchema, mergedPageSchema, notifyLogSchema, runsFeedSchema, runsPageSchema, runtimeFeedSchema, sourceSchema } from "./panel.ts";
-import { intakeSchema, labelSchema, MAX_IMAGES, requestIdPattern, requestImageSchema, requestRowSchema, typeDiscrepancySchema } from "./request.ts";
+import { intakeSchema, submitSchema, labelSchema, MAX_IMAGES, requestIdPattern, requestImageSchema, requestRowSchema, typeDiscrepancySchema } from "./request.ts";
 
 export * from "./request.ts";
 export * from "./stats.ts";
@@ -315,8 +315,10 @@ export const workflowSchema = z.object({
   blocked: blockedSchema.prefault({}),
   // GitHub forbids approving your own PR; this comment stands in for it.
   selfApprove: z.string().trim().refine((s) => !/[\r\n]/.test(s), "Use a single line").default("/approve"),
-  // New request (6.8): where filed issues start, their language, extra guidance for the drafting agent.
+  // New request (6.8): where filed issues start, extra guidance for the drafting agent.
   intake: intakeSchema.prefault({}),
+  // The language of GitHub text and repository documents (submit.language).
+  submit: submitSchema.prefault({}),
   // Native GitHub issue types; [] when the repository has none.
   issueTypes: z.array(z.string()).default([]),
   // The repository's labels with their groups (workflow/spec/labels.md); the agent suggests from priority and area.

@@ -49,7 +49,10 @@ export const DEFAULT_CRITICAL_PATHS = [];
 // Keys the schema no longer has, by the object that held them: validation refuses them with a pointer to the
 // migration (never a silent alias, never an unknown-key warning that an upgrade could delete).
 const staleMessage = (key, to) => `${key}: removed; run \`apm-flow migrate\` to move it to ${to}`;
-export const STALE_KEYS = { "dispatch.maxImplementers": staleMessage("dispatch.maxImplementers", "dispatch.capacity.implementer") };
+export const STALE_KEYS = {
+  "dispatch.maxImplementers": staleMessage("dispatch.maxImplementers", "dispatch.capacity.implementer"),
+  "intake.language": staleMessage("intake.language", "submit.language"),
+};
 const REMOVED_KEYS = ["maxImplementers"];
 // The refusal for a key that is not in the schema: a removed key names its migration.
 export const notAKey = (key, hint = "") => STALE_KEYS[Array.isArray(key) ? key.join(".") : String(key)] ?? `${key}: not a config key${hint}`;
@@ -101,7 +104,8 @@ export const SCHEMA = obj({
   ),
   dependsPattern: str({ scope: "repo", default: "Depends on #(\\d+)" }),
   issueTypes: list(str(), { scope: "repo", default: [] }),
-  intake: obj({ state: str({ default: "Triage" }), language: str({ default: "" }), guidance: str({ default: "" }) }, { scope: "repo" }),
+  intake: obj({ state: str({ default: "Triage" }), guidance: str({ default: "" }) }, { scope: "repo", removed: ["language"] }),
+  submit: obj({ language: str({ default: "en", pattern: "^[a-z]{2,3}(-[A-Za-z0-9]+)*$", doc: "the language of GitHub text and repository documents that agents and the board write for this repository (a BCP 47 tag such as en or zh-CN); it also picks the docSkills entry for a document with no language tag in its file name" }) }, { scope: "repo" }),
   nativeStatus: bool({ scope: "repo", default: false }),
   commands: obj({ test: str({ default: "", doc: "the full test command (for example npm test or go test ./...). The kit has no default: the repository sets it. When it is empty, the implementer skips the full-test step before a handover with a warning, and apm-flow doctor warns" }), setup: str({ default: "" }), deploy: str({ default: "" }) }, { scope: "repo" }),
   checks: map(union([str({ min: 1 }), obj({ command: str({ min: 1 }), paths: list(str({ min: 1 }), { min: 1 }) }, { required: ["command", "paths"] })]), { scope: "repo", default: {}, keyPattern: "^[a-z][a-z0-9-]*$", doc: "the repository's own checks, name to one plain command (for example typecheck: go vet ./...), or to {command, paths} for a check that applies only when the diff touches one of the paths globs; the implementer runs them and its policy pre-allows them" }),

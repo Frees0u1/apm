@@ -133,7 +133,8 @@ test("intake ask: no compiled allow covers request file, none denies it, and the
 
 const FILE_CONFIG = {
   issueTypes: ["Bug", "Feature", "Task"],
-  intake: { state: "Triage", language: "en", guidance: "" },
+  intake: { state: "Triage", guidance: "" },
+  submit: { language: "en" },
   dependsPattern: "Depends on #(\\d+)",
   labels: [
     { name: "Triage", group: "state" },
