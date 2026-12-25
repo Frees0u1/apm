@@ -13,6 +13,7 @@ import { useAct } from "./act";
 import { useBoardSubscription } from "./board-subscription";
 import { useLaneIssues } from "./board-context";
 import { feedGate } from "./feed-gate";
+import { useT } from "./i18n";
 import { useMe, useRepoEngineSnapshot } from "./Apm";
 import { AgentsLite } from "./AgentsLite";
 import { AgentsLine } from "./AgentsLine";
@@ -59,6 +60,7 @@ function FullFlow({ repo, openAgent, full, onFull, modeSwitch }: { repo: string;
   const snap = useRepoEngineSnapshot(repo);
   // The issue states and the Tasks dispatch order, for the lane groups (the issues query is shared with Tasks).
   const issues = useLaneIssues(repo);
+  const t = useT();
   const toast = useToast();
   const a = useAct(toast);
   const me = useMe();
@@ -104,7 +106,7 @@ function FullFlow({ repo, openAgent, full, onFull, modeSwitch }: { repo: string;
   const fresh = useMemo(() => arrivals(frames.prev, shown ?? NO_DATA, issues), [frames.prev, shown, issues]);
 
   // The push feed has no data of its own: it fails when it errored, closed or never opened within STALL_MS.
-  const pushGate = feedGate(feed, false);
+  const pushGate = feedGate(t, feed, false);
   const push = pushGate.state === "failed" ? { error: pushGate.error, retry: feed.retry } : null;
   return (
     <AgentsLine data={shown} issues={issues} loading={!shown && line.isLoading} error={line.error ? message(line.error) : null} onRetry={() => void line.refetch()} push={push} fresh={fresh} openAgent={openAgent} full={full} onFull={onFull} modeSwitch={modeSwitch}

@@ -5,6 +5,7 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { createElement, useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { Animated, Platform, View } from "react-native";
 import { IMAGE_TYPES, imageProblem, imageTypeOf, MAX_IMAGES, type RequestImage } from "../shared/contracts";
+import { useT } from "./i18n";
 import { useUi, Press } from "./kit";
 import { useLatest } from "./useLatest";
 import { createKeyedTimers } from "./timers";
@@ -12,6 +13,7 @@ import { exitMs, useEnter } from "./motion";
 import { radius, space } from "./tokens";
 
 export const canAttach = Platform.OS === "web";
+type T = ReturnType<typeof useT>;
 
 type WebFile = { name: string; type: string; size: number };
 type FileListLike = ArrayLike<WebFile>;
@@ -21,17 +23,17 @@ type PasteEvt = { preventDefault(): void; clipboardData: { files: FileListLike; 
 // The element for JSX: handlers that touch a ref are passed as props, which the refs rule accepts, unlike a call argument.
 const Div = "div" as unknown as ComponentType<Record<string, unknown>>;
 
-function readFile(file: WebFile): Promise<string> {
+function readFile(t: T, file: WebFile): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new (globalThis as unknown as { FileReader: new () => { result: unknown; onload: (() => void) | null; onerror: (() => void) | null; readAsDataURL(f: unknown): void } }).FileReader();
     reader.onload = () => resolve(String(reader.result).replace(/^data:[^,]*,/, ""));
-    reader.onerror = () => reject(new Error(`Couldn't read ${file.name || "that image"}`));
+    reader.onerror = () => reject(new Error(file.name ? t("requests.images.readFailed", { name: file.name }) : t("requests.images.readFailedNoName")));
     reader.readAsDataURL(file);
   });
 }
 
 // Reads the files that fit after the `held` images; returns them and the first reason a file was left out.
-export async function readImages(files: FileListLike, held: readonly RequestImage[]): Promise<{ images: RequestImage[]; problem: string | null }> {
+export async function readImages(t: T, files: FileListLike, held: readonly RequestImage[]): Promise<{ images: RequestImage[]; problem: string | null }> {
   const images: RequestImage[] = [];
   let problem: string | null = null;
   for (const file of Array.from(files)) {
@@ -41,11 +43,11 @@ export async function readImages(files: FileListLike, held: readonly RequestImag
       continue;
     }
     try {
-      const data = await readFile(file);
+      const data = await readFile(t, file);
       // The bytes decide the type: a file's type comes from its name, which can be wrong.
       const mimeType = imageTypeOf(data);
-      if (!mimeType) problem ??= `${file.name || "That file"} is not a PNG, JPEG, WebP or GIF image`;
-      else if ([...held, ...images].some((i) => i.data === data)) problem ??= `${file.name || "That image"} is already added`;
+      if (!mimeType) problem ??= file.name ? t("requests.images.notImage", { name: file.name }) : t("requests.images.notImageNoName");
+      else if ([...held, ...images].some((i) => i.data === data)) problem ??= file.name ? t("requests.images.alreadyAdded", { name: file.name }) : t("requests.images.alreadyAddedNoName");
       else images.push({ mimeType, data });
     } catch (e) {
       problem ??= (e as Error).message;
@@ -117,11 +119,12 @@ export function pickImages(onFiles: (files: FileListLike) => void) {
 
 // Thumbnails of the images with the request, each with a remove button.
 export function Thumbnails(p: { images: readonly RequestImage[]; onRemove(index: number): void }) {
+  const t = useT();
   const [leaving, setLeaving] = useState<ReadonlySet<string>>(new Set());
   const latest = useLatest(p);
   const timers = useRef(createKeyedTimers());
   // A fade still running at unmount ends at once: the removal the user asked for is never lost with the sheet content.
-  useEffect(() => { const t = timers.current; return () => t.flushAll(); }, []);
+  useEffect(() => { const pending = timers.current; return () => pending.flushAll(); }, []);
   if (!canAttach || !p.images.length) return null;
   // A removed thumbnail fades out first; the image leaves the draft when the fade ends. A second press while it fades does nothing.
   const remove = (key: string) => {
@@ -133,7 +136,7 @@ export function Thumbnails(p: { images: readonly RequestImage[]; onRemove(index:
     if (started) setLeaving((s) => new Set(s).add(key));
   };
   return (
-    <View accessibilityLabel={`${p.images.length} of ${MAX_IMAGES} images`} style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
+    <View accessibilityLabel={t("requests.images.count", { count: p.images.length, max: MAX_IMAGES })} style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
       {p.images.map((img, i) => <Thumb key={thumbKey(img)} img={img} index={i} leaving={leaving.has(thumbKey(img))} onRemove={() => remove(thumbKey(img))} />)}
     </View>
   );
@@ -142,13 +145,14 @@ export function Thumbnails(p: { images: readonly RequestImage[]; onRemove(index:
 const thumbKey = (img: RequestImage) => `${img.data.length}:${img.data.slice(0, 64)}:${img.data.slice(-64)}`;
 
 function Thumb(p: { img: RequestImage; index: number; leaving: boolean; onRemove(): void }) {
+  const t = useT();
   const { c, compact, reduceMotion } = useUi();
   const enter = useEnter(!p.leaving, { appear: true, distance: 4, reduceMotion });
   const size = compact ? 64 : 56;
   return (
     <Animated.View style={[enter.style, { width: size, height: size, borderRadius: radius.card, overflow: "hidden", borderWidth: 1, borderColor: c.border }]}>
-      {createElement("img", { src: `data:${p.img.mimeType};base64,${p.img.data}`, alt: `Image ${p.index + 1}`, style: { width: "100%", height: "100%", objectFit: "cover", display: "block" } })}
-      <Press accessibilityRole="button" accessibilityLabel={`Remove image ${p.index + 1}`} disabled={p.leaving} dim={false} onPress={p.onRemove}
+      {createElement("img", { src: `data:${p.img.mimeType};base64,${p.img.data}`, alt: t("requests.images.alt", { number: p.index + 1 }), style: { width: "100%", height: "100%", objectFit: "cover", display: "block" } })}
+      <Press accessibilityRole="button" accessibilityLabel={t("requests.images.remove", { number: p.index + 1 })} disabled={p.leaving} dim={false} onPress={p.onRemove}
         hitSlop={6}
         style={{
           position: "absolute", top: 2, right: 2, width: 20, height: 20, borderRadius: radius.pill, alignItems: "center", justifyContent: "center",

@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { acceptRefusal, requestChangesPayload, requestChangesRefusal, newestPhase, designSinceOf, designMayWait, blockerOf, bodyExcerpt, changesRequested, checksOf, cardVerdict, trustedLogins, verdictComment, verdictOf, ghErrorText, selfApproved, labelEdits, mergeRepos, parseRepos, placePr, prColumn, prLinkedIssues, renderTemplate, signedOut } from "../server/logic.ts";
 import { BLOCKED_TEMPLATE, breakdownOf, epicOf, activeImplementerRun, boardColumns, canMove, canMoveTo, columnOf, DEFAULT_STATES, DEFAULT_WORKFLOW, dropTarget, requestChangesPr, STALE_HEAD, ISSUE_CARD_ACTIONS_ORDER, issuePrimaryAction, issueStage, linkedPrForIssue, moveRefusal, importLegacy, closingWorkFor, issueSheetActions, pausedLine, pausedWorkFor, progressPercent, runWorkControls, workControls, markerRegex, settingsSchema, STALE_DESIGN, startWorkRefusal, unblockProblem, unblockTarget, uniqRepos, upgradeConfig, workflowSchema, workingRunForIssue, type EngineStatus, type Inbox, type Pr, type RepoEngineSnapshot, type RunRow, type RuntimeEntry } from "../shared/contracts.ts";
 import { alreadyRunningDescription, waitForRunAgent } from "../client/startWorkFlow.ts";
+import { t as translate } from "../client/i18n/index.ts";
 import { parseLegacy } from "../server/config.ts";
 import { resolveWorkflow } from "../server/workflow.ts";
 
@@ -712,18 +713,19 @@ test("Tasks card helpers: linkedPrForIssue, workingRunForIssue, and action row l
   assert.ok(cardMatch, "IssueCard exists in client/TaskBoard.tsx");
   const cardBody = cardMatch[0];
   const agentsPos = cardBody.indexOf("<AgentRow");
-  const movePos = cardBody.indexOf("accessibilityLabel={`Move #${issue.number}`}");
+  const movePos = cardBody.indexOf('accessibilityLabel={t("tasks.card.moveA11y", { number: issue.number })}');
   const primaryPos = cardBody.indexOf("accessibilityLabel={primaryA11y}");
   assert.ok(agentsPos > 0 && movePos > agentsPos && primaryPos > movePos, "IssueCard renders AgentRow, then Move, then primary button");
 
   // Busy labels keep the control's width: Move stays a (disabled) button and its label goes through StableLabel.
   assert.match(cardBody, /disabled=\{p\.moving\}/);
-  assert.match(cardBody, /<StableLabel idle="Move" busy="Moving…" isBusy=\{p\.moving\} \/>/);
+  assert.match(cardBody, /<StableLabel idle=\{t\("tasks\.card\.move"\)\} busy=\{t\("tasks\.card\.moving"\)\} isBusy=\{p\.moving\} \/>/);
+  assert.deepEqual([translate("tasks.card.move"), translate("tasks.card.moving")], ["Move", "Moving…"]);
   assert.doesNotMatch(cardBody, /<Meta>Moving…<\/Meta>/);
   assert.match(screenSrc, /function StableLabel[\s\S]*?opacity: 0/);
 
   // The Blocked sheet does not open the phone keyboard: Reply takes focus on wide only.
-  const blockedMatch = screenSrc.match(/label="Reply"[^\n]*/);
+  const blockedMatch = screenSrc.match(/label=\{t\("tasks\.reply\.label"\)\}[^\n]*/);
   assert.ok(blockedMatch, "BlockedSheet renders the Reply input");
   assert.match(blockedMatch[0], /autoFocus=\{Platform\.OS === "web" && !compact\}/);
 
@@ -760,9 +762,10 @@ test("Move sheet work actions: rows follow workControls and manual, and call the
 });
 
 test("already-running Start now dialog: copy, bounded agent readiness polling, early end, and cancellation", async () => {
-  assert.match(alreadyRunningDescription(228, "queued", "r1"), /already queued \(run r1\)\. Wait for its conversation/);
-  assert.match(alreadyRunningDescription(228, "starting", "r1"), /already starting \(run r1\)\. Wait for its conversation/);
-  assert.match(alreadyRunningDescription(228, "running", "r1"), /already running \(run r1\)\. Open its conversation/);
+  assert.match(alreadyRunningDescription(translate, 228, "queued", "r1"), /already queued \(run r1\)\. Wait for its conversation/);
+  assert.match(alreadyRunningDescription(translate, 228, "starting", "r1"), /already starting \(run r1\)\. Wait for its conversation/);
+  assert.match(alreadyRunningDescription(translate, 228, "running", "r1"), /already running \(run r1\)\. Open its conversation/);
+  assert.equal(alreadyRunningDescription(translate, 228, "running", null), "An implementer for #228 is already running. Open its conversation?");
 
   // 1. Polls through queued -> starting (with a transient error) -> running with agentId.
   let t = 0;
@@ -841,9 +844,13 @@ test("already-running Start now dialog: copy, bounded agent readiness polling, e
   assert.match(screenSrc, /if \(r\.alreadyRunning\)/);
   assert.match(screenSrc, /<AlreadyRunningDialog/);
   const dialogSrc = fs.readFileSync(path.resolve(import.meta.dirname, "../client/AlreadyRunningDialog.tsx"), "utf8");
-  assert.match(dialogSrc, /Implementer already running/);
-  assert.match(dialogSrc, /Open agent/);
-  assert.match(dialogSrc, /label="Open run"/);
+  assert.match(dialogSrc, /t\("tasks\.alreadyRunning\.title"\)/);
+  assert.match(dialogSrc, /t\("tasks\.alreadyRunning\.openAgent"\)/);
+  assert.match(dialogSrc, /label=\{t\("tasks\.alreadyRunning\.openRun"\)\}/);
+  assert.deepEqual(
+    [translate("tasks.alreadyRunning.title"), translate("tasks.alreadyRunning.openAgent"), translate("tasks.alreadyRunning.openRun")],
+    ["Implementer already running", "Open agent", "Open run"],
+  );
 });
 
 test("designSinceOf: the newest apm:design-review marker's time; none once another phase follows or with no marker", () => {

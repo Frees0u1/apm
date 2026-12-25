@@ -2,6 +2,7 @@ import { useRpc } from "@getpaseo/plugin/client";
 import { useContext, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Text, View } from "react-native";
 import { activeImplementerRun, runGet } from "../shared/contracts";
+import { useT } from "./i18n";
 import { Btn, Sheet, useUi } from "./kit";
 import { OpenRunsContext, RepoEnginesContext } from "./RepoEngines";
 import { alreadyRunningDescription, waitForRunAgent, type AlreadyRunningTarget } from "./startWorkFlow";
@@ -19,6 +20,7 @@ export function AlreadyRunningDialog({ target, openAgent, onClose }: {
 function AlreadyRunningBody({ target, openAgent, onClose }: {
   target: AlreadyRunningTarget; openAgent?: (agentId: string) => void; onClose(): void;
 }) {
+  const t = useT();
   const { c } = useUi();
   const openRuns = useContext(OpenRunsContext);
   const engine = useContext(RepoEnginesContext).get(target.repo.toLowerCase()) ?? null;
@@ -89,36 +91,34 @@ function AlreadyRunningBody({ target, openAgent, onClose }: {
         onClose();
         openAgent(res.agentId);
       } else if (res.status === "ended") {
-        setFallbackNote(`Run ${resolvedRun} ended (${res.state}) before creating an agent conversation.`);
+        setFallbackNote(t("tasks.alreadyRunning.ended", { run: resolvedRun, state: res.state }));
       } else {
-        setFallbackNote(
-          `The agent conversation isn't ready yet${res.state ? ` (still ${res.state})` : ""}. Open the run in Agents › Lite to check its progress.`,
-        );
+        setFallbackNote(t(res.state ? "tasks.alreadyRunning.notReadyState" : "tasks.alreadyRunning.notReady", { state: res.state ?? "" }));
       }
     });
   };
 
   return (
-    <Sheet title="Implementer already running" open onOpenChange={(o) => { if (!o) cancel(); }} contentContainerStyle={{ gap: space[4] }}>
+    <Sheet title={t("tasks.alreadyRunning.title")} open onOpenChange={(o) => { if (!o) cancel(); }} contentContainerStyle={{ gap: space[4] }}>
       <>
           <Text style={{ fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, color: c.foreground }}>
-            {alreadyRunningDescription(target.issue, resolvedState, resolvedRun)}
+            {alreadyRunningDescription(t, target.issue, resolvedState, resolvedRun)}
           </Text>
           {waiting ? (
             <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
               <ActivityIndicator size="small" color={c.foregroundMuted} />
-              <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>Waiting for agent conversation…</Text>
+              <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{t("tasks.alreadyRunning.waiting")}</Text>
             </View>
           ) : null}
           {fallbackNote ? (
             <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foregroundMuted }}>{fallbackNote}</Text>
           ) : null}
           <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2] }}>
-            <Btn kind="secondary" label="Cancel" a11y="Cancel" onPress={cancel} />
+            <Btn kind="secondary" label={t("common.cancel")} a11y={t("common.cancel")} onPress={cancel} />
             {fallbackNote ? (
-              <Btn kind="primary" label="Open run" a11y={`Open run ${resolvedRun ?? ""} in Agents Lite`} onPress={openInApm} />
+              <Btn kind="primary" label={t("tasks.alreadyRunning.openRun")} a11y={t("tasks.alreadyRunning.openRunA11y", { run: resolvedRun ?? "" })} onPress={openInApm} />
             ) : (
-              <Btn kind="primary" label={waiting ? "Opening…" : "Open agent"} a11y={`Open agent for #${target.issue}`} disabled={waiting} onPress={confirm} />
+              <Btn kind="primary" label={waiting ? t("tasks.alreadyRunning.opening") : t("tasks.alreadyRunning.openAgent")} a11y={t("tasks.alreadyRunning.openAgentA11y", { issue: target.issue })} disabled={waiting} onPress={confirm} />
             )}
           </View>
       </>

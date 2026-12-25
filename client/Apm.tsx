@@ -13,6 +13,7 @@ import {
 } from "../shared/contracts";
 import type { ForYouFeed } from "../shared/panel.ts";
 import { feedGate } from "./feed-gate";
+import { useT } from "./i18n";
 import { useAct, type Act } from "./act";
 import { useBoardSubscription } from "./board-subscription";
 import { SupervisorSays } from "./ApmFeeds";
@@ -28,10 +29,11 @@ import { contentWidth, space } from "./tokens";
 // The latest event of a subscription, with its connection state and its loading gate (client/feed-gate.ts). A new
 // repository starts empty. The gate is memoized on its state and error, so a memo that lists it reruns only on a change.
 function useFeed<T>(sub: Parameters<typeof useBoardSubscription>[0], repo: string) {
+  const t = useT();
   const [data, setData] = useState<{ repo: string; value: T } | null>(null);
   const state = useBoardSubscription(sub, { repo }, (e) => setData({ repo, value: e as T }));
   const value = data?.repo === repo ? data.value : null;
-  const g = feedGate(state, value !== null);
+  const g = feedGate(t, state, value !== null);
   const gate = useMemo<FeedGateState>(() => ({ state: g.state, error: g.error, retry: state.retry }), [g.state, g.error, state.retry]);
   return { data: value, state, gate };
 }
