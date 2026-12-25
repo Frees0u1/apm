@@ -7,8 +7,10 @@ import path from "node:path";
 import test from "node:test";
 import { ignore } from "../shared/ignore.mjs";
 import { assertBackend } from "../workflow/lib/engine/backend.mjs";
+import { agentProject, draftRequestWorkspace } from "../workflow/lib/engine/agent-projects.mjs";
 import { agentView, connectEngine, finalTurn, MANUAL_USAGE_REFRESH_MS, markAgentTitle, paseoBackend, pickMode, usageFromMuseCli, withBackend, withPaseo } from "../workflow/lib/engine/backends/paseo.mjs";
 import { connectPaseo, ownerSocket, paseoUrl, readCredential } from "../server/paseo-connect.mjs";
+import { DRAFT_REQUEST_TITLE, draftRequestSpec, ensureDraftWorkspace } from "../server/paseo-workspace.mjs";
 
 // A fake PaseoApi with the calls the backend makes, recording them.
 function fakeApi({ agents = [], workspaces = {}, models = { claude: [{ id: "claude-haiku-5-5" }, { id: "claude-sonnet-5-5", isDefault: true }] }, modes = { claude: [{ id: "default" }, { id: "acceptEdits" }] } } = {}) {
@@ -1428,4 +1430,78 @@ test("owners call backend.dispose() before paseo.close() on shutdown (#1666)", a
     const src = fs.readFileSync(new URL(file, import.meta.url), "utf8");
     assert.equal([...src.matchAll(/withBackend\(/g)].length, count, `${file}: every direct paseoBackend site wraps the backend in withBackend`);
   }
+});
+
+test("ensureDraftWorkspace: creates and titles APM/draft-request in <repo>/agents, reuses live workspace, ignores archived, and requires daemon client", async (t) => {
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "apm-draft-ws-")));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const stateDir = path.join(tmp, "state");
+  fs.mkdirSync(stateDir);
+  const spec = draftRequestWorkspace(stateDir, "acme/widgets");
+  assert.deepEqual(spec, draftRequestSpec(stateDir, "acme/widgets"));
+  assert.deepEqual(spec.project, agentProject(stateDir, "acme/widgets"));
+  assert.equal(spec.project.name, "widgets/agents");
+  assert.equal(spec.title, DRAFT_REQUEST_TITLE);
+  assert.equal(spec.path, path.join(stateDir, "requests"));
+  assert.equal(fs.existsSync(path.join(spec.path, ".git")), false);
+
+  const projects = [];
+  const workspaces = [];
+  const calls = [];
+  let wsSeq = 0;
+  const api = {
+    projects: { list: async () => ({ projects }) },
+    workspaces: {
+      list: async () => ({ entries: workspaces, pageInfo: { hasMore: false, nextCursor: null } }),
+      create: async (opts) => {
+        calls.push(["workspaces.create", opts]);
+        const ws = { id: `ws-${++wsSeq}`, workspaceDirectory: opts.source.path, projectId: opts.source.projectId, archivedAt: null };
+        workspaces.push(ws);
+        return ws;
+      },
+      ref: (id) => ({
+        setTitle: async (title) => { calls.push(["setTitle", id, title]); },
+      }),
+    },
+  };
+  const client = {
+    addProject: async (root) => {
+      calls.push(["addProject", root]);
+      const p = { projectId: "proj-agents", projectRootPath: root };
+      projects.push(p);
+      return { project: p };
+    },
+    renameProject: async (id, name) => { calls.push(["renameProject", id, name]); },
+  };
+
+  // Without a daemon client, throws and creates no project or workspace.
+  await assert.rejects(ensureDraftWorkspace({ api, client: null }, spec, "acme/widgets"), /no Paseo daemon client/);
+  assert.deepEqual(calls, []);
+
+  // First call creates the agents project, creates the workspace with a per-repo idempotency key, and titles it.
+  const first = await ensureDraftWorkspace({ api, client }, spec, "acme/widgets");
+  assert.deepEqual(first, { workspaceId: "ws-1", cwd: spec.path });
+  assert.equal(fs.existsSync(spec.path), true);
+  assert.equal(fs.existsSync(path.join(spec.path, ".git")), false);
+  assert.deepEqual(calls, [
+    ["addProject", spec.project.root],
+    ["renameProject", "proj-agents", "widgets/agents"],
+    ["workspaces.create", { source: { kind: "directory", path: spec.path, projectId: "proj-agents" }, idempotencyKey: "apm:draft-request:acme/widgets" }],
+    ["setTitle", "ws-1", "APM/draft-request"],
+  ]);
+
+  // Second call reuses the live workspace without creating a second one.
+  calls.length = 0;
+  const second = await ensureDraftWorkspace({ api, client }, spec, "acme/widgets");
+  assert.deepEqual(second, { workspaceId: "ws-1", cwd: spec.path });
+  assert.deepEqual(calls, []);
+
+  // Once the workspace is archived, a later call does not reuse it and creates a fresh workspace.
+  workspaces[0].archivedAt = "2026-12-25T10:00:00Z";
+  const third = await ensureDraftWorkspace({ api, client }, spec, "acme/widgets");
+  assert.deepEqual(third, { workspaceId: "ws-2", cwd: spec.path });
+  assert.deepEqual(calls, [
+    ["workspaces.create", { source: { kind: "directory", path: spec.path, projectId: "proj-agents" }, idempotencyKey: "apm:draft-request:acme/widgets" }],
+    ["setTitle", "ws-2", "APM/draft-request"],
+  ]);
 });

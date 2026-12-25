@@ -8,6 +8,7 @@ import path from "node:path";
 import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { checkoutDir, checkoutsDir } from "../workflow/lib/engine/checkouts.mjs";
+import { stateOf } from "../workflow/lib/engine/state/index.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { SNAPSHOT_VERSION, writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { cleanupOrphans, describeOrphan, findOrphans, ORPHAN_GRACE_MS, readClaims, removeOrphans } from "../workflow/lib/orphans.mjs";
@@ -28,7 +29,6 @@ function world(t, { agents = [], reqAgents = [], workspaces = [], projects = [] 
   const dir = path.join(tmp, "state");
   const requests = path.join(tmp, "requests");
   fs.mkdirSync(dir);
-  fs.mkdirSync(requests);
   execFileSync("git", ["init", "-q", "--bare", "-b", "main", remote]);
   execFileSync("git", ["clone", "-q", remote, root], { stdio: "ignore" });
   fs.writeFileSync(path.join(root, "f.txt"), "f");
@@ -122,8 +122,8 @@ test("a non-terminal run, an open PR's branch and a live request claim their ite
   const live = w.liveRun(20, "agent-20", "ws-20");
   w.lists.agents = [{ id: "agent-20", labels: { "apm.run": live, "apm.issue": "20" }, status: "running", createdAt: new Date(NOW - 86_400_000).toISOString() }];
   const req = path.join(w.requests, "live");
-  fs.mkdirSync(req);
-  fs.mkdirSync(path.join(w.requests, "stale"));
+  fs.mkdirSync(req, { recursive: true });
+  fs.mkdirSync(path.join(w.requests, "stale"), { recursive: true });
   w.lists.reqAgents[0].cwd = req;
   w.snapshot([], [{ headRefName: `${PREFIX}21` }]);
   fs.writeFileSync(path.join(w.dir, "cleanup.json"), JSON.stringify({ kept: { 30: [{ what: `worktree /somewhere`, why: "it has uncommitted changes" }] } }));
@@ -219,7 +219,7 @@ test("orphan workspaces are archived, a project whose folder is gone is deleted,
 test("a request folder is claimed by an agent whose cwd is printed as ~/..., and a busy agent is never archived without --force", (t) => {
   const w = world(t, { reqAgents: [{ id: "req1", labels: { "apm.request": REPO }, cwd: "" }] });
   const req = path.join(w.requests, "drafting");
-  fs.mkdirSync(req);
+  fs.mkdirSync(req, { recursive: true });
   w.lists.reqAgents[0].cwd = `~/${path.relative(os.homedir(), req)}`;
   const old = new Date(NOW - 86_400_000).toISOString();
   w.lists.agents = ["initializing", "idle"].map((status) => ({ id: `a-${status}`, status, labels: { "apm.run": `r-${status}`, "apm.issue": "7" }, createdAt: old, ...(status === "idle" ? { activeTurn: { id: 1 } } : {}) }));
@@ -519,4 +519,40 @@ test("orphansCheck deduplicates kept entries matching found orphans (including s
   );
   assert.equal(merged.unmatchedKept.length, 0);
   assert.deepEqual(merged.orphans.map((o) => o.keptWhy), ["dirty checkout", "unpushed", "running", "worktree registered"]);
+});
+
+test("new <state>/requests place and its APM/draft-request workspace are kept; legacy ~/.cache/apm/requests folder, workspace and project are orphans when unused (AC-5)", (t) => {
+  const w = world(t);
+  const old = new Date(NOW - 86_400_000).toISOString();
+  const draftDir = stateOf(w.dir).place("requests");
+  fs.mkdirSync(draftDir, { recursive: true });
+  fs.mkdirSync(w.requests, { recursive: true });
+  w.lists.workspaces = [
+    { workspaceId: "ws-draft-new", directory: draftDir, title: "APM/draft-request", createdAt: old },
+    { workspaceId: "ws-req-old", directory: w.requests, title: "requests", createdAt: old },
+  ];
+  w.lists.projects = [
+    { projectId: "p-req-old", path: w.requests, name: "requests", createdAt: old },
+  ];
+  w.snapshot();
+
+  // While a live request agent's cwd is the old folder, the old folder, workspace and project stay claimed.
+  w.lists.reqAgents = [{ id: "req-live", labels: { "apm.request": REPO }, cwd: w.requests }];
+  const claimed = w.find();
+  assert.deepEqual(kinds(claimed), []);
+  assert.deepEqual(claimed.notApm, []);
+
+  // Once no live agent uses the old folder, the old folder, workspace and project are orphans (not notApm),
+  // while the new <state>/requests folder and its APM/draft-request workspace stay claimed.
+  w.lists.reqAgents = [];
+  const found = w.find();
+  assert.deepEqual(kinds(found), ["project:p-req-old", "request:requests", "workspace:ws-req-old"]);
+  assert.deepEqual(found.notApm, []);
+  const out = w.remove(found);
+  assert.deepEqual(out.kept, []);
+  assert.equal(fs.existsSync(w.requests), false);
+  assert.equal(fs.existsSync(draftDir), true);
+  assert.ok(w.calls.includes("workspace archive ws-req-old"));
+  assert.ok(w.calls.includes("project delete p-req-old"));
+  assert.ok(!w.calls.includes("workspace archive ws-draft-new"));
 });

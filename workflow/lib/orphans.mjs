@@ -18,6 +18,7 @@ import { readKept, safeToRemove } from "./engine/cleanup.mjs";
 import { listRuns } from "./engine/runs.mjs";
 import { fileKey } from "./engine/store.mjs";
 import { readSnapshot, snapshotAge } from "./engine/snapshot.mjs";
+import { stateOf } from "./engine/state/index.mjs";
 import { isInside, realPath } from "./paths.mjs";
 import { issueFromBranch } from "./protocol.mjs";
 import { repoSlug } from "./state.mjs";
@@ -115,6 +116,7 @@ export function findOrphans({ config, dir, run, now = Date.now(), repo = repoSlu
     return r ? { run: r.run, issue: r.ref?.issue ?? null } : {};
   };
   const reqRoot = real(requests);
+  const draftReqDir = real(stateOf(dir).place("requests"));
   const unavailable = [];
   const orphans = [];
   const notApm = [];
@@ -126,7 +128,9 @@ export function findOrphans({ config, dir, run, now = Date.now(), repo = repoSlu
   };
   // Folders of APM's items, for the workspaces and projects over them: path -> orphaned?
   const known = new Map();
-  const apmParents = new Set([real(path.join(root, config.worktreeDir || ".worktrees")), checkouts, reqRoot]);
+  const apmParents = new Set([real(path.join(root, config.worktreeDir || ".worktrees")), checkouts, reqRoot, draftReqDir]);
+  // The repository's shared New request place (`<state>/requests`): claimed while it exists, so cleanup keeps its workspace.
+  if (fs.existsSync(draftReqDir)) known.set(draftReqDir, false);
 
   // 1. Worktrees: an APM branch or a run checkout is APM's, any other is not.
   const listed = git("worktree", "list", "--porcelain");
@@ -182,16 +186,26 @@ export function findOrphans({ config, dir, run, now = Date.now(), repo = repoSlu
     known.set(real(f.path), !claimed);
     add({ ...f, ...owner, sizeKb: sizeKb(run, f.path) }, claimed, mtime(f.path));
   }
+  const reqClaimed = (target) => {
+    let claimed = (reqAgents || []).some((a) => a.cwd && isInside(real(a.cwd), target));
+    if (!claimed && mtime(target) != null && old(mtime(target))) {
+      // Another repository's request agent may own the folder: ask for every agent once.
+      everyone ??= listing(run, ["ls", "-g", "--background", "--json"], ["agents"]);
+      claimed = everyone == null || everyone.some((a) => a.cwd && isInside(real(a.cwd), target));
+    }
+    return claimed;
+  };
   for (const f of folders(reqRoot, "request")) {
     const here = real(f.path);
-    let claimed = (reqAgents || []).some((a) => a.cwd && real(a.cwd) === here);
-    if (!claimed && mtime(f.path) != null && old(mtime(f.path))) {
-      // Another repository's request agent owns the folder: ask for every agent once.
-      everyone ??= listing(run, ["ls", "-g", "--background", "--json"], ["agents"]);
-      claimed = everyone == null || everyone.some((a) => a.cwd && real(a.cwd) === here);
-    }
+    const claimed = reqClaimed(here);
     known.set(here, !claimed);
     add({ ...f, sizeKb: sizeKb(run, f.path) }, claimed, mtime(f.path));
+  }
+  // Legacy shared request scratch directory (`~/.cache/apm/requests`): an orphan once no live agent uses it.
+  if (fs.existsSync(reqRoot)) {
+    const claimed = reqClaimed(reqRoot);
+    known.set(reqRoot, !claimed);
+    add({ kind: "request", path: requests, sizeKb: sizeKb(run, requests) }, claimed, mtime(requests));
   }
 
   // 4. Run agents (unarchived): a run that is over, or an issue that is no longer open. Request agents are live requests.
@@ -356,15 +370,16 @@ export function removeOrphans(found, { run, claims, config, dir, force = false }
   const removed = [];
   const kept = [];
   const keep = (item, why) => kept.push({ item, why });
-  const roots = [real(checkoutsDir(dir)), real(found.requests ?? requestsDir())];
+  const reqRoot = real(found.requests ?? requestsDir());
+  const roots = [real(checkoutsDir(dir)), reqRoot];
   const paseo = (args) => {
     const r = run("paseo", args);
     if (!r.ok) throw new Error(r.out);
   };
   const removeFolder = (item) => {
-    // Only a folder directly inside a root APM owns, and never one git still lists as a worktree.
+    // Only the legacy request root itself or a folder directly inside a root APM owns, and never one git still lists as a worktree.
     const p = real(item.path);
-    if (!roots.some((r) => path.dirname(p) === r)) return "it is outside APM's folders";
+    if (p !== reqRoot && !roots.some((r) => path.dirname(p) === r)) return "it is outside APM's folders";
     if (fs.existsSync(path.join(p, ".git"))) return "git still lists it as a worktree";
     fs.rmSync(p, { recursive: true, force: true });
     return undefined;

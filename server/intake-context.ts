@@ -10,7 +10,7 @@ import type { LightSpec } from "./drafting-agent.ts";
 import type { RepoFormats } from "./formats.ts";
 import { createIntakeGitHub, type SyncedIssue } from "./intake-github.ts";
 
-export type Api = Pick<PaseoApi, "agents" | "providers">;
+export type Api = Pick<PaseoApi, "agents" | "providers" | "workspaces">;
 export type Entry = Awaited<ReturnType<PaseoAgentHandle["timeline"]["refetch"]>>["entries"][number];
 export type Outcome = { kind: "completed" } | { kind: "failed"; error: { message: string } } | { kind: "canceled"; reason: string };
 export type Notice = { title: string; body: string; key?: string; open?: { type: "screen"; screenId: string; params?: Record<string, string> }; data?: Record<string, string> };
@@ -22,9 +22,9 @@ export type IntakeDeps = {
   workflow(repo: string): Promise<Workflow>;
   formats(repo: string): Promise<RepoFormats>;
   notify(n: Notice): Promise<unknown>;
-  // The empty directory every request agent starts in (~/.cache/apm/requests), made if missing. It is one directory
-  // for all requests, so Paseo registers one project for them, not one per request.
-  scratch(): Promise<string>;
+  // The shared Paseo workspace (`APM/draft-request` in `<repo>/agents`) and its empty directory (`<state>/requests`)
+  // every request agent of `repo` starts in. Throws when the workspace cannot be made; never falls back to a bare folder.
+  draftWorkspace(repo: string): Promise<{ workspaceId: string; cwd: string }>;
   // Removes the request's images once the request has left the list.
   discard?(id: string): Promise<void>;
   // A request's images, kept outside the scratch directory so Retry passes them to the next agent; [] when it has none.

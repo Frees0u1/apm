@@ -29,10 +29,11 @@ export function createIntakeAgent(ctx: IntakeContext) {
         const allowed = workflow.labels.filter((l) => SUGGESTED_GROUPS.includes(l.group));
         const images = await deps.loadImages(meta.id);
         const prompt = draftPrompt({ repo: meta.repo, text: meta.text, formats: formats.formats, labels: workflow.labels, intake: workflow.intake, images: images.length });
-        const cwd = await deps.scratch();
+        const { workspaceId } = await deps.draftWorkspace(meta.repo);
         return {
+          workspaceId,
           idempotencyKey: `${meta.id}:${meta.attempt}`,
-          cwd, prompt, background: true, ...(images.length ? { images } : {}),
+          prompt, background: true, ...(images.length ? { images } : {}),
           outputSchema: answerJsonSchema(formats.formats.map((f) => f.name), allowed.map((l) => l.name)),
           title: `Request: ${firstLineOf(meta.text, 60)}`,
           labels: { [META_KEY]: meta.repo },
