@@ -1,0 +1,327 @@
+// Autopilot supervisor card status derivation and bounded outcome persistence (workflow/spec/supervisor.md).
+//
+// Reads only local engine state (supervisor.json, supervisor-dead-letters.jsonl, supervisor-session.json, decisions,
+// live permissions and snapshot.json) — never event logs, run archives, ended-run day folders, or usage files.
+import { stateOf } from "./state/index.mjs";
+
+export const SUPERVISOR_HANDLED_MS = 10 * 60_000;
+export const SUPERVISOR_OUTCOME_KEEP_MS = 24 * 3600_000;
+const MAX_OUTCOMES = 200;
+
+const tsOf = (iso) => {
+  if (typeof iso !== "string") return -Infinity;
+  const t = Date.parse(iso);
+  return Number.isFinite(t) ? t : -Infinity;
+};
+
+const statusOf = (state, note = null, at = null) => ({
+  state,
+  note: note ? String(note) : null,
+  at: at ?? null,
+});
+
+// Prunes supervisor outcomes older than SUPERVISOR_OUTCOME_KEEP_MS (24h) and bounds total count.
+export function pruneSupervisorOutcomes(outcomes, now = Date.now()) {
+  if (!outcomes || typeof outcomes !== "object") return {};
+  const kept = [];
+  for (const [key, entry] of Object.entries(outcomes)) {
+    if (!entry || typeof entry !== "object") continue;
+    const t = tsOf(entry.at);
+    if (!Number.isFinite(t)) continue;
+    if (now - t > SUPERVISOR_OUTCOME_KEEP_MS) continue;
+    kept.push([key, entry, t]);
+  }
+  if (kept.length > MAX_OUTCOMES) {
+    kept.sort((a, b) => b[2] - a[2]);
+    kept.length = MAX_OUTCOMES;
+  }
+  const out = {};
+  for (const [key, entry] of kept) out[key] = entry;
+  return out;
+}
+
+// Lock-safely records one supervisor gate outcome under `outcomes[key]` in `supervisor.json`.
+export function recordSupervisorOutcome(stateOrDir, key, entry, now = Date.now()) {
+  const at = entry?.at ?? new Date(now).toISOString();
+  const nextEntry = { ...entry, at };
+  stateOf(stateOrDir).doc("supervisor").update((cur) => {
+    const outcomes = pruneSupervisorOutcomes(cur?.outcomes, now);
+    outcomes[key] = nextEntry;
+    return { ...(cur ?? {}), outcomes };
+  });
+  return nextEntry;
+}
+
+function decisionTitle(d, snap) {
+  if (d?.title) return d.title;
+  if (d?.ref?.issue) {
+    const issue = snap?.issues?.find((i) => i.number === d.ref.issue);
+    if (issue?.title) return issue.title;
+  }
+  if (d?.ref?.pr) {
+    const pr = snap?.prs?.find((p) => p.number === d.ref.pr);
+    if (pr?.title) return pr.title;
+  }
+  return null;
+}
+
+function isQuestionAskLike(ask) {
+  return Boolean(ask && (ask.kind === "question" || ask.rule === "question" || ask.question));
+}
+
+function pickNewerLedger(a, b) {
+  if (!a) return b;
+  if (!b) return a;
+  const ta = Math.max(a.first ?? -Infinity, tsOf(a.acked?.at), tsOf(a.dead?.at), tsOf(a.deliveries?.at(-1)));
+  const tb = Math.max(b.first ?? -Infinity, tsOf(b.acked?.at), tsOf(b.dead?.at), tsOf(b.deliveries?.at(-1)));
+  return tb >= ta ? b : a;
+}
+
+function statusFromAck(acked) {
+  const at = acked.at ?? null;
+  if (acked.by === "engine") {
+    if (acked.reason === "quiet-period" || acked.reason === "quiet-period-checked") {
+      return statusOf("pending", null, at);
+    }
+    if (acked.reason === "idle" || acked.reason === "migrated") {
+      return statusOf("out-of-scope", null, at);
+    }
+  }
+  return statusOf("escalated", acked.reason || null, at);
+}
+
+function statusFromLedger(entry, deadById) {
+  if (!entry) return statusOf("pending");
+  if (entry.dead) {
+    const dl = deadById.get(entry.id);
+    return statusOf("failed", dl?.lastError ?? null, entry.dead.at ?? dl?.deadAt ?? null);
+  }
+  if (entry.acked) return statusFromAck(entry.acked);
+  if (entry.alerted || entry.undeliveredAlerted) {
+    const note = entry.undeliveredAlerted && !entry.alerted
+      ? "waiting while supervisor was busy"
+      : "still pending after supervisor retries";
+    const at = Number.isFinite(entry.lastAlert) ? new Date(entry.lastAlert).toISOString() : null;
+    return statusOf("escalated", note, at);
+  }
+  return statusOf("pending", null, entry.deliveries?.at(-1) ?? null);
+}
+
+function derivePermissionStatus(ask, outcome, ledgerEntry, deadById) {
+  if (isQuestionAskLike(ask) || ask.run === "supervisor" || ask.run === "overseer" || ask.role === "supervisor") {
+    return statusOf("out-of-scope");
+  }
+  if (ask.held === "intake-file") {
+    if (ask.supervisor) return statusOf("escalated", ask.supervisor.note ?? null, ask.supervisor.at ?? null);
+    return statusOf("out-of-scope");
+  }
+  const failedOutcome = outcome?.state === "failed" ? outcome : null;
+  if (ask.supervisor && tsOf(ask.supervisor.at) >= tsOf(failedOutcome?.at)) {
+    return statusOf("escalated", ask.supervisor.note ?? null, ask.supervisor.at ?? null);
+  }
+  if (failedOutcome) {
+    return statusOf("failed", failedOutcome.note ?? null, failedOutcome.at ?? null);
+  }
+  return statusFromLedger(ledgerEntry, deadById);
+}
+
+function newestAgentRejection(d) {
+  let rejections = [];
+  if (Array.isArray(d.rejections)) rejections = d.rejections;
+  else if (d.voided) rejections = [d.voided];
+  return [...rejections].reverse().find((r) => r?.answer?.fromAgent === true) ?? null;
+}
+
+function matchingDeadBrief(d, deadBriefs) {
+  const briefedAgent = d.briefed?.agentId ?? null;
+  if (!briefedAgent) return null;
+  return deadBriefs.find((dl) => dl.subject?.agentId === briefedAgent && Array.isArray(dl.subject?.decisions) && dl.subject.decisions.includes(d.id)) ?? null;
+}
+
+function isMaintainerOnlyDecision(d) {
+  if (d.maintainerOnly) return true;
+  return Array.isArray(d.options) && d.options.length > 0 && d.options.every((o) => Boolean(o.maintainerOnly));
+}
+
+function deriveDecisionStatus(d, deadBriefs) {
+  if ((d.notifySupervisor ?? d.notifyOverseer) === false) return statusOf("out-of-scope");
+  if (isMaintainerOnlyDecision(d)) {
+    return d.recommendation
+      ? statusOf("escalated", d.recommendation.why ?? null, d.recommendation.at ?? null)
+      : statusOf("out-of-scope");
+  }
+  const agentRej = newestAgentRejection(d);
+  const deadBrief = matchingDeadBrief(d, deadBriefs);
+  if (agentRej && (!deadBrief || tsOf(agentRej.at) >= tsOf(deadBrief.deadAt))) {
+    return statusOf("failed", agentRej.reason ?? null, agentRej.at ?? null);
+  }
+  if (deadBrief) return statusOf("failed", deadBrief.lastError ?? null, deadBrief.deadAt ?? null);
+  if (d.recommendation) return statusOf("escalated", d.recommendation.why ?? null, d.recommendation.at ?? null);
+  return statusOf("pending", null, d.briefed?.at ?? null);
+}
+
+function derivePrStatus(outcome, ledgerEntry, deadById) {
+  if (outcome?.state === "handled") return statusOf("handled", outcome.note ?? null, outcome.at ?? null);
+  if (outcome?.state === "failed") return statusOf("failed", outcome.note ?? null, outcome.at ?? null);
+  return statusFromLedger(ledgerEntry, deadById);
+}
+
+function indexDeadLetters(deadLetters) {
+  const deadById = new Map();
+  const deadBriefs = [];
+  for (const dl of Array.isArray(deadLetters) ? deadLetters : []) {
+    if (!dl || typeof dl !== "object") continue;
+    if (dl.kind === "brief") {
+      deadBriefs.push(dl);
+    } else if (dl.id) {
+      const prev = deadById.get(dl.id);
+      if (!prev || tsOf(dl.deadAt) >= tsOf(prev.deadAt)) deadById.set(dl.id, dl);
+    }
+  }
+  deadBriefs.sort((a, b) => tsOf(b.deadAt) - tsOf(a.deadAt));
+  return { deadById, deadBriefs };
+}
+
+function indexLedger(ledger) {
+  const permLedger = new Map();
+  const reviewLedger = new Map();
+  for (const entry of Object.values(ledger ?? {})) {
+    if (!entry || typeof entry !== "object") continue;
+    if (entry.kind === "permission" && entry.subject?.run && entry.subject?.request) {
+      const k = `p:${entry.subject.run}:${entry.subject.request}`;
+      permLedger.set(k, pickNewerLedger(permLedger.get(k), entry));
+    } else if (entry.kind === "review" && Number.isSafeInteger(entry.subject?.pr) && entry.subject?.head) {
+      const k = `pr:${entry.subject.pr}:${entry.subject.head}`;
+      reviewLedger.set(k, pickNewerLedger(reviewLedger.get(k), entry));
+    }
+  }
+  return { permLedger, reviewLedger };
+}
+
+function permissionOutcomeToHandled(key, entry) {
+  return {
+    key,
+    kind: "permission",
+    category: "approval",
+    title: entry.title ?? entry.subject ?? null,
+    summary: entry.summary ?? entry.note ?? null,
+    ref: entry.ref ?? null,
+    pr: entry.ref?.pr ?? null,
+    head: null,
+    at: entry.at,
+    supervisorStatus: statusOf("handled", entry.note ?? null, entry.at),
+  };
+}
+
+function prOutcomeToHandled(key, entry, snap) {
+  const prNum = Number.isSafeInteger(entry.pr) ? entry.pr : (entry.ref?.pr ?? null);
+  const snapPr = prNum != null ? snap?.prs?.find((p) => p.number === prNum) : null;
+  const ref = entry.ref ?? (prNum != null ? { pr: prNum, issue: entry.issue ?? null } : null);
+  return {
+    key,
+    kind: "pr",
+    category: "pr",
+    title: entry.title ?? snapPr?.title ?? null,
+    summary: entry.summary ?? entry.note ?? null,
+    ref,
+    pr: prNum,
+    head: entry.head ?? null,
+    at: entry.at,
+    supervisorStatus: statusOf("handled", entry.note ?? null, entry.at),
+  };
+}
+
+function outcomeToHandled(key, entry, snap, now) {
+  if (!entry || entry.state !== "handled") return null;
+  const t = tsOf(entry.at);
+  if (!Number.isFinite(t) || now - t > SUPERVISOR_HANDLED_MS) return null;
+  if (entry.kind === "permission" || key.startsWith("p:")) return permissionOutcomeToHandled(key, entry);
+  if (entry.kind === "pr" || key.startsWith("pr:")) return prOutcomeToHandled(key, entry, snap);
+  return null;
+}
+
+function decisionSummary(d) {
+  const opt = Array.isArray(d.options) ? d.options.find((o) => o.id === d.answer.option) : null;
+  const optText = opt?.label ?? d.answer.option ?? null;
+  let summary = optText;
+  if (d.answer.note) summary = optText ? `${optText}: ${d.answer.note}` : d.answer.note;
+  return { optText, summary: summary ?? null };
+}
+
+function decisionToHandled(d, snap, now) {
+  if (!d?.id || d.answer?.fromAgent !== true) return null;
+  if (d.status !== "answered" && d.status !== "applied") return null;
+  const at = d.answer.at ?? d.answer.applied?.at ?? null;
+  const t = tsOf(at);
+  if (!Number.isFinite(t) || now - t > SUPERVISOR_HANDLED_MS) return null;
+  const { optText, summary } = decisionSummary(d);
+  return {
+    key: `d:${d.id}`,
+    kind: "decision",
+    category: d.kind === "ask" ? "question" : "run",
+    title: decisionTitle(d, snap),
+    summary,
+    ref: d.ref ?? null,
+    pr: d.ref?.pr ?? null,
+    head: null,
+    at,
+    supervisorStatus: statusOf("handled", d.answer.note ?? optText ?? null, at),
+  };
+}
+
+function collectByKey({ permissions, decisionsList, outcomes, permLedger, reviewLedger, deadById, deadBriefs }) {
+  const byKey = {};
+  for (const ask of permissions) {
+    if (!ask?.run || !ask?.request) continue;
+    const key = `p:${ask.run}:${ask.request}`;
+    byKey[key] = derivePermissionStatus(ask, outcomes[key] ?? null, permLedger.get(key) ?? null, deadById);
+  }
+  for (const d of decisionsList) {
+    if (d?.id && d.status === "open") byKey[`d:${d.id}`] = deriveDecisionStatus(d, deadBriefs);
+  }
+  const prKeys = new Set(reviewLedger.keys());
+  for (const key of Object.keys(outcomes)) {
+    if (key.startsWith("pr:")) prKeys.add(key);
+  }
+  for (const key of prKeys) {
+    byKey[key] = derivePrStatus(outcomes[key] ?? null, reviewLedger.get(key) ?? null, deadById);
+  }
+  return byKey;
+}
+
+function collectHandled({ outcomes, decisionsList, snap, now }) {
+  const handled = [];
+  for (const [key, entry] of Object.entries(outcomes)) {
+    const item = outcomeToHandled(key, entry, snap, now);
+    if (item) handled.push(item);
+  }
+  for (const d of decisionsList) {
+    const item = decisionToHandled(d, snap, now);
+    if (item) handled.push(item);
+  }
+  handled.sort((a, b) => tsOf(b.at) - tsOf(a.at));
+  return handled;
+}
+
+// Builds `{ byKey, handled }` for autopilot mode, or `null` outside autopilot.
+export function buildSupervisorInbox({
+  mode,
+  supervisorDoc = null,
+  deadLetters = [],
+  allDecisions = [],
+  permissions = [],
+  snap = null,
+  now = Date.now(),
+}) {
+  if (mode !== "autopilot") return null;
+
+  const outcomes = supervisorDoc?.outcomes ?? {};
+  const { deadById, deadBriefs } = indexDeadLetters(deadLetters);
+  const { permLedger, reviewLedger } = indexLedger(supervisorDoc?.ledger);
+  const perms = Array.isArray(permissions) ? permissions : [];
+  const decisionsList = Array.isArray(allDecisions) ? allDecisions : [];
+
+  const byKey = collectByKey({ permissions: perms, decisionsList, outcomes, permLedger, reviewLedger, deadById, deadBriefs });
+  const handled = collectHandled({ outcomes, decisionsList, snap, now });
+  return { byKey, handled };
+}

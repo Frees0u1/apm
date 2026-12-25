@@ -72,6 +72,7 @@ test("AC-1: shared/for-you.mjs has zero Node imports and handles empty input", (
   assert.deepEqual(empty, {
     needsYou: {
       items: [],
+      handled: [],
       counts: { question: 0, approval: 0, run: 0, pr: 0 },
       total: 0,
     },
@@ -507,4 +508,81 @@ test("AC-2 (#1882): classifyForYou returns the 2 newest merges, newest first, an
   assert.deepEqual(forYouSchema.parse(out).recentlyMerged, out.recentlyMerged);
   assert.deepEqual(classifyForYou({}).recentlyMerged, [], "no merge gives an empty list");
   assert.deepEqual(forYouSchema.parse({ needsYou: { items: [], counts: { question: 0, approval: 0, run: 0, pr: 0 }, total: 0 }, inFlight: [] }).recentlyMerged, [], "an older model has no field");
+});
+
+test("AC-1, AC-2, AC-5 (#1910): autopilot attaches supervisorStatus and handled without inflating total; idle/copilot omit them", () => {
+  const supervisorInbox = {
+    byKey: {
+      "p:r1:a1": { state: "escalated" as const, note: "check host", at: "2026-12-24T01:00:00.000Z" },
+      "d:d-1": { state: "failed" as const, note: "send failed", at: "2026-12-24T01:01:00.000Z" },
+      [`pr:10:${H1}`]: { state: "handled" as const, note: "approved", at: "2026-12-24T01:02:00.000Z" },
+    },
+    handled: [
+      {
+        key: "p:r9:done1",
+        kind: "permission" as const,
+        category: "approval" as const,
+        title: "npm test",
+        summary: "Allowed once",
+        ref: { issue: 9, pr: null },
+        pr: null,
+        head: null,
+        at: "2026-12-24T01:05:00.000Z",
+        supervisorStatus: { state: "handled" as const, note: "ok", at: "2026-12-24T01:05:00.000Z" },
+      },
+      {
+        key: `pr:10:${H1}`,
+        kind: "pr" as const,
+        category: "pr" as const,
+        title: "PR 10",
+        summary: "Approved PR",
+        ref: { pr: 10, issue: 1 },
+        pr: 10,
+        head: H1,
+        at: "2026-12-24T01:06:00.000Z",
+        supervisorStatus: { state: "handled" as const, note: "approved", at: "2026-12-24T01:06:00.000Z" },
+      },
+      {
+        key: `pr:99:${H2}`,
+        kind: "pr" as const,
+        category: "pr" as const,
+        title: "PR 99",
+        summary: "Approved PR 99",
+        ref: { pr: 99, issue: 2 },
+        pr: 99,
+        head: H2,
+        at: "2026-12-24T01:04:00.000Z",
+        supervisorStatus: { state: "handled" as const, note: "ok", at: "2026-12-24T01:04:00.000Z" },
+      },
+    ],
+  };
+
+  const input = {
+    permissions: [makeAsk({ run: "r1", request: "a1" })],
+    decisions: [makeDecision({ id: "d-1", kind: "stalled", maintainerOnly: false })],
+    prs: [
+      { pr: 10, headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "pass", managed: true },
+      { pr: 11, headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "pass", managed: true, mine: true },
+      { pr: 12, headSha: H1, isDraft: true, states: ["PendingDesign"], checks: "pass", verdict: "none", managed: true },
+    ] as ForYouPrInput[],
+    supervisorMode: "autopilot" as const,
+    supervisorInbox,
+  };
+
+  const auto = classifyForYou(input);
+  assert.deepEqual(forYouSchema.parse(auto), auto);
+  assert.equal(auto.needsYou.total, 5, "handled cards never inflate needsYou.total");
+  assert.equal(auto.needsYou.items.every((it) => Boolean(it.supervisorStatus)), true);
+  assert.equal(auto.needsYou.items.find((it) => it.key === "p:r1:a1")?.supervisorStatus?.state, "escalated");
+  assert.equal(auto.needsYou.items.find((it) => it.key === "d:d-1")?.supervisorStatus?.state, "failed");
+  assert.equal(auto.needsYou.items.find((it) => it.key === "pr:10")?.supervisorStatus?.state, "handled");
+  assert.equal(auto.needsYou.items.find((it) => it.key === "pr:11")?.supervisorStatus?.state, "out-of-scope", "mine PR is out-of-scope");
+  assert.equal(auto.needsYou.items.find((it) => it.key === "pr:12")?.supervisorStatus?.state, "out-of-scope", "draft PR is out-of-scope");
+  assert.deepEqual(auto.needsYou.handled?.map((h) => h.key), ["p:r9:done1", `pr:99:${H2}`], "open PR 10 is not duplicated in handled; newest first");
+
+  for (const mode of ["copilot", "idle"] as const) {
+    const out = classifyForYou({ ...input, supervisorMode: mode, supervisorInbox });
+    assert.equal(out.needsYou.items.every((it) => !("supervisorStatus" in it)), true, `${mode} omits supervisorStatus`);
+    assert.deepEqual(out.needsYou.handled, [], `${mode} keeps handled empty`);
+  }
 });

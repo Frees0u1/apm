@@ -18,6 +18,7 @@ import {
   formatEventLines,
 } from "../workflow/lib/engine/supervisor.mjs";
 import { stateOf } from "../workflow/lib/engine/state/index.mjs";
+import { recordSupervisorOutcome, SUPERVISOR_OUTCOME_KEEP_MS } from "../workflow/lib/engine/supervisor-status.mjs";
 import { runSupervisorCli } from "../workflow/lib/supervisor-cli.mjs";
 import { setMode } from "../workflow/lib/supervisor-mode.mjs";
 import { claimSession, editSession, readSession } from "../workflow/lib/supervisor-session.mjs";
@@ -675,4 +676,23 @@ test("a send refused on quota leaves no refused intent; the next brief is new un
   assert.equal(sent.length, 1, "one new brief after the refusal");
   assert.equal(readSession(dir).briefIntent ?? null, null);
   assert.deepEqual(readSession(dir).briefQueue ?? [], []);
+});
+
+test("evaluateSupervisor preserves fresh outcomes and prunes expired outcomes in supervisor.json (#1910)", (t) => {
+  const dir = tmp(t);
+  const e = engineOf(dir);
+  recordSupervisorOutcome(dir, "p:r1:fresh", { kind: "permission", state: "handled", note: "ok" }, T0 - 10_000);
+  recordSupervisorOutcome(dir, "p:r1:old", { kind: "permission", state: "handled", note: "stale" }, T0 - SUPERVISOR_OUTCOME_KEEP_MS - 10_000);
+  // Restore old entry directly to simulate an outcome that aged past 24h before the tick.
+  stateOf(dir).doc("supervisor").update((cur) => ({
+    ...cur,
+    outcomes: {
+      ...(cur?.outcomes ?? {}),
+      "p:r1:old": { kind: "permission", state: "handled", note: "stale", at: new Date(T0 - SUPERVISOR_OUTCOME_KEEP_MS - 10_000).toISOString() },
+    },
+  }));
+  ev(e, snapOf(5), "autopilot", T0);
+  const doc = stateOf(dir).doc("supervisor").get();
+  assert.deepEqual(Object.keys(doc.outcomes ?? {}), ["p:r1:fresh"]);
+  assert.equal(doc.outcomes["p:r1:fresh"].state, "handled");
 });

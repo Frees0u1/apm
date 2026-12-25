@@ -402,3 +402,34 @@ test("CLI: runSupervisorCli returns exit codes for checkpoint and a refused clai
   assert.equal(run("start", [], "third-session"), 1, "start is refused too");
   assert.match(out.join("\n"), /another supervisor is online/);
 });
+
+test("AC-3 (#1910): answerPermissionGated records handled/failed outcomes and answer-failed event, skips ask and NOT_PENDING", async (t) => {
+  const s = setup(t);
+  s.seedRun();
+
+  // `ask` leaves the decision to notePermission and records no outcome.
+  await s.call({ answer: "ask", reason: "needs human" });
+  assert.equal(filesState(s.dir).doc("supervisor").get()?.outcomes?.[`p:run-1:${HOOK.id}`], undefined);
+
+  // `allow` success records a handled outcome.
+  await s.call({ answer: "allow", reason: "routine hook" });
+  const handled = filesState(s.dir).doc("supervisor").get()?.outcomes?.[`p:run-1:${HOOK.id}`];
+  assert.equal(handled?.state, "handled");
+  assert.equal(handled?.note, "routine hook");
+
+  // NOT_PENDING race records no failed outcome and no supervisor.answer-failed event.
+  await assert.rejects(s.call({ request: "missing-req", answer: "allow", reason: "race" }), /no pending request/);
+  assert.equal(filesState(s.dir).doc("supervisor").get()?.outcomes?.["p:run-1:missing-req"], undefined);
+  assert.equal(readEvents(s.dir).filter((e) => e.kind === "supervisor.answer-failed").length, 0);
+
+  // Post-authorization gate refusal (Tier 0 deny) records failed outcome and supervisor.answer-failed event.
+  s.seedRun([TIER0], { run: "run-2", agentId: "worker-2" });
+  await assert.rejects(s.call({ run: "run-2", request: TIER0.id, answer: "allow", reason: "try merge" }), /broker denies/);
+  const failed = filesState(s.dir).doc("supervisor").get()?.outcomes?.[`p:run-2:${TIER0.id}`];
+  assert.equal(failed?.state, "failed");
+  assert.match(failed?.note ?? "", /broker denies/);
+  const failEv = readEvents(s.dir).filter((e) => e.kind === "supervisor.answer-failed");
+  assert.equal(failEv.length, 1);
+  assert.equal(failEv[0].run, "run-2");
+  assert.equal(failEv[0].request, TIER0.id);
+});

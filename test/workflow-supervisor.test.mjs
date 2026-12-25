@@ -27,6 +27,7 @@ import { runSupervisorCli } from "../workflow/lib/supervisor-cli.mjs";
 import { bindAuthorizedAgent, clearAuthorizedAgent, isAuthorizedAgent, readMode, setMode, supervisorModeOf } from "../workflow/lib/supervisor-mode.mjs";
 import { claimSession, readSession } from "../workflow/lib/supervisor-session.mjs";
 import { panelState } from "../workflow/lib/engine/panel.mjs";
+import { stateOf } from "../workflow/lib/engine/state/index.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { upgradeProfiles } from "../workflow/lib/config/upgrade.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
@@ -577,4 +578,48 @@ test("autopilot rights: a deleted bound agent is continued; a label-only agent m
   setMode(dir, "autopilot", { by: "alice", now: T0 + 2 });
   assert.equal(bindAuthorizedAgent(dir, "late-agent", { now: T0 + 3 }), null);
   assert.equal(readMode(dir).authorizedAgentId, null);
+});
+
+test("approvePrGated records handled and failed outcomes + approve-failed event only for authorized autopilot agent (#1910)", async (t) => {
+  const { dir, engine, ask } = authSetup(t);
+  ask("stall:a");
+  setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
+  const auto = await briefSupervisor(engine);
+  const head = "d".repeat(40);
+  const st = stateOf(dir);
+  st.snapshot.set({ v: 1, defaultBranch: "main", issues: [], prs: [{ number: 77, title: "Add supervisor status" }] });
+
+  // Human terminal refusal (no paseoAgentId) records neither outcome nor approve-failed event.
+  assert.throws(() => approvePrGated({ dir, root: dir, pr: 77, head, maintainers: ["alice"], paseoAgentId: null, env: {}, ghExec: () => "alice", now: T0 + 500 }), /failed verifier proof/);
+  assert.equal(st.doc("supervisor").get()?.outcomes?.[`pr:77:${head}`], undefined);
+  assert.equal(readEvents(dir).filter((e) => e.kind === "supervisor.approve-failed").length, 0);
+
+  // Authorized autopilot agent refusal records failed outcome and supervisor.approve-failed event.
+  assert.throws(() => approvePrGated({ dir, root: dir, pr: 77, head, maintainers: ["alice"], paseoAgentId: auto.agentId, ghExec: () => "alice", now: T0 + 1000 }), /failed verifier proof/);
+  const failedOutcome = st.doc("supervisor").get()?.outcomes?.[`pr:77:${head}`];
+  assert.equal(failedOutcome?.state, "failed");
+  assert.equal(failedOutcome?.title, "Add supervisor status");
+  assert.match(failedOutcome?.note ?? "", /failed verifier proof/);
+  const failEv = readEvents(dir).filter((e) => e.kind === "supervisor.approve-failed");
+  assert.equal(failEv.length, 1);
+  assert.equal(failEv[0].pr, 77);
+  assert.equal(failEv[0].head, head);
+
+  // Authorized autopilot agent success records handled outcome with PR title from snap.
+  createRun(st, { v: 2, run: "v-77", role: "verifier", state: "recorded", ref: { issue: 7, pr: 77 }, targetHead: head, times: { admitted: new Date(T0 + 1100).toISOString() }, result: { status: "pass", head } }, T0 + 1100);
+  const ghExec = (args) => {
+    if (args[0] === "api" && args[1] === "user") return "alice";
+    if (args[0] === "pr" && args[1] === "view") {
+      return JSON.stringify({ state: "OPEN", headRefOid: head, isDraft: false, isCrossRepository: false, baseRefName: "main", mergeable: "MERGEABLE", reviewDecision: "REVIEW_REQUIRED", labels: [], author: { login: "bot" } });
+    }
+    if (args[0] === "api" && args.includes("--paginate")) return "";
+    if (args[0] === "pr" && args[1] === "checks") return JSON.stringify([{ name: "ci", bucket: "pass", state: "SUCCESS" }]);
+    if (args[0] === "api" && args.includes("POST")) return JSON.stringify({ id: 555 });
+    throw new Error(`unexpected gh ${args.join(" ")}`);
+  };
+  approvePrGated({ dir, root: dir, pr: 77, head, maintainers: ["alice"], reason: "all green", paseoAgentId: auto.agentId, ghExec, now: T0 + 2000 });
+  const handledOutcome = st.doc("supervisor").get()?.outcomes?.[`pr:77:${head}`];
+  assert.equal(handledOutcome?.state, "handled");
+  assert.equal(handledOutcome?.title, "Add supervisor status");
+  assert.equal(handledOutcome?.note, "all green");
 });
