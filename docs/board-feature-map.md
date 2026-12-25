@@ -355,7 +355,8 @@ Component `IntakeButtons` in `client/NeedsYou.tsx`.
 
 | Name | Kind |
 |---|---|
-| Needs you › File issue (×2) | control |
+| Needs you › File issue | control |
+| Needs you › File edited issue | control |
 | Needs you › Edit issue | control |
 | Needs you › Cancel edit | control |
 | Needs you › Decline issue (×2) | control |

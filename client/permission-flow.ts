@@ -1,34 +1,36 @@
 // The pure half of the Stats view's permission flow chart (docs/design.md 8.3): turns `permissions.flow` of
 // `apm-flow stats --json` into the nodes and ribbons of a Sankey diagram. No React, so tests load it directly.
 import type { PermissionFlow } from "../shared/stats.ts";
+import type { MessageKey, Translate } from "./i18n/index.ts";
 
 export type FlowTone = "allow" | "deny" | "ask" | "neutral";
-export type FlowNode = { id: string; label: string; col: number; value: number; tone: FlowTone; x: number; y: number; h: number };
+// `labelKey` is a catalog key: the chart translates it while it renders.
+export type FlowNode = { id: string; labelKey: MessageKey; col: number; value: number; tone: FlowTone; x: number; y: number; h: number };
 export type FlowLink = { from: string; to: string; value: number; tone: FlowTone; y0: number; t0: number; y1: number; t1: number };
 export type FlowLayout = { nodes: FlowNode[]; links: FlowLink[]; height: number };
 // cols: where each column sits, as a share of the width left of the last column's node (evenly spaced by default).
 export type FlowSize = { width: number; plot: number; nodeW: number; gap: number; minH: number; cols?: [number, number, number, number] };
 
-type Def = { id: string; label: string; col: number; tone: FlowTone };
+type Def = { id: string; labelKey: MessageKey; col: number; tone: FlowTone };
 // Top to bottom within a column, grouped by category so few ribbons cross: the rule stage is Whitelist, Escalated, Blacklist;
 // the end nodes are the allow group, then Denied, then the other nodes. A node with no request is dropped, with the ribbons that touch it.
 const DEFS: Def[] = [
-  { id: "requests", label: "Requests", col: 0, tone: "neutral" },
-  { id: "whitelist", label: "Whitelist", col: 1, tone: "allow" },
-  { id: "escalated", label: "Escalated", col: 1, tone: "ask" },
-  { id: "blacklist", label: "Blacklist", col: 1, tone: "deny" },
-  { id: "autopilot", label: "Autopilot", col: 2, tone: "allow" },
-  { id: "later", label: "Later rule", col: 2, tone: "neutral" },
-  { id: "human", label: "Human", col: 2, tone: "ask" },
-  { id: "unrecorded", label: "No decision", col: 2, tone: "neutral" },
-  { id: "allowed", label: "Allowed", col: 3, tone: "allow" },
-  { id: "once", label: "Allowed once", col: 3, tone: "allow" },
-  { id: "always", label: "Always allowed", col: 3, tone: "allow" },
-  { id: "advance", label: "Allowed in advance", col: 3, tone: "allow" },
-  { id: "denied", label: "Denied", col: 3, tone: "deny" },
-  { id: "answered", label: "Answered", col: 3, tone: "neutral" },
-  { id: "closed", label: "Closed in Paseo", col: 3, tone: "neutral" },
-  { id: "open", label: "Open or ended", col: 3, tone: "neutral" },
+  { id: "requests", labelKey: "stats.permissionFlow.node.requests", col: 0, tone: "neutral" },
+  { id: "whitelist", labelKey: "stats.permissionFlow.node.whitelist", col: 1, tone: "allow" },
+  { id: "escalated", labelKey: "stats.permissionFlow.node.escalated", col: 1, tone: "ask" },
+  { id: "blacklist", labelKey: "stats.permissionFlow.node.blacklist", col: 1, tone: "deny" },
+  { id: "autopilot", labelKey: "stats.permissionFlow.node.autopilot", col: 2, tone: "allow" },
+  { id: "later", labelKey: "stats.permissionFlow.node.later", col: 2, tone: "neutral" },
+  { id: "human", labelKey: "stats.permissionFlow.node.human", col: 2, tone: "ask" },
+  { id: "unrecorded", labelKey: "stats.permissionFlow.node.unrecorded", col: 2, tone: "neutral" },
+  { id: "allowed", labelKey: "stats.permissionFlow.node.allowed", col: 3, tone: "allow" },
+  { id: "once", labelKey: "stats.permissionFlow.node.once", col: 3, tone: "allow" },
+  { id: "always", labelKey: "stats.permissionFlow.node.always", col: 3, tone: "allow" },
+  { id: "advance", labelKey: "stats.permissionFlow.node.advance", col: 3, tone: "allow" },
+  { id: "denied", labelKey: "stats.permissionFlow.node.denied", col: 3, tone: "deny" },
+  { id: "answered", labelKey: "stats.permissionFlow.node.answered", col: 3, tone: "neutral" },
+  { id: "closed", labelKey: "stats.permissionFlow.node.closed", col: 3, tone: "neutral" },
+  { id: "open", labelKey: "stats.permissionFlow.node.open", col: 3, tone: "neutral" },
 ];
 
 // [from, to, count]: where each request goes. Counts of one end node from different stages add up in that node.
@@ -147,17 +149,17 @@ export function flowPercent(value: number, total: number): string {
 }
 
 // The chart as text, for the accessible label: every node with its count.
-export function flowSummary(f: PermissionFlow): string {
+export function flowSummary(f: PermissionFlow, t: Translate): string {
   const h = f.human;
-  const part = (label: string, n: number) => (n ? `${label} ${n}` : null);
+  const part = (key: MessageKey, n: number) => (n ? t(key, { n }) : null);
   const join = (xs: (string | null)[]) => xs.filter(Boolean).join(", ");
   return [
-    `Permission requests ${f.requests}`,
-    `Whitelist ${f.whitelist}, blacklist ${f.blacklist}, escalated ${f.escalated}`,
-    f.escalated ? `Escalated: ${join([
-      part("autopilot allowed", f.autopilot), part("you allowed once", h.once), part("you always allowed", h.always), part("you denied", h.denied), part("you answered", h.answered),
-      part("allowed in advance", h.advance), part("later rule allowed", f.later.allowed), part("later rule denied", f.later.denied),
-      part("closed in Paseo", f.unrecorded.closed), part("open or ended", f.unrecorded.open),
-    ])}` : null,
+    t("stats.permissionFlow.summary.requests", { n: f.requests }),
+    t("stats.permissionFlow.summary.rules", { whitelist: f.whitelist, blacklist: f.blacklist, escalated: f.escalated }),
+    f.escalated ? t("stats.permissionFlow.summary.escalated", { parts: join([
+      part("stats.permissionFlow.part.autopilot", f.autopilot), part("stats.permissionFlow.part.once", h.once), part("stats.permissionFlow.part.always", h.always), part("stats.permissionFlow.part.denied", h.denied), part("stats.permissionFlow.part.answered", h.answered),
+      part("stats.permissionFlow.part.advance", h.advance), part("stats.permissionFlow.part.laterAllowed", f.later.allowed), part("stats.permissionFlow.part.laterDenied", f.later.denied),
+      part("stats.permissionFlow.part.closed", f.unrecorded.closed), part("stats.permissionFlow.part.open", f.unrecorded.open),
+    ]) }) : null,
   ].filter(Boolean).join(". ");
 }
