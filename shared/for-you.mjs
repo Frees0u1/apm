@@ -249,7 +249,10 @@ function needsYouHoldFor(placed, holdEntry, queueEntry) {
   // rework, so its hold waits on the maintainer.
   const entry = holdEntry ?? queueEntry;
   if (!entry || !entry.needsYou || placed.column === "merge") return null;
-  const activeRework = placed.column === "revise" && placed.code !== "held" && !entry.outside;
+  // A `Working` hold that no agent can clear (Manual or outside, needsYou) has no rework either: red CI or a conflict on
+  // such a PR must not hide it.
+  const noAgent = entry.outside || (entry.code === "working" && entry.needsYou);
+  const activeRework = placed.column === "revise" && placed.code !== "held" && !noAgent;
   return activeRework ? null : entry;
 }
 
