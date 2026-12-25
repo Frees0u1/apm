@@ -36,6 +36,8 @@ function words(text) {
 function isNotText(text) {
   const t = text.trim();
   if (t.startsWith("<") || /^#[0-9a-f]{3,8}$/i.test(t)) return true;
+  // Path data has numbers or parts; a lone `M` or `S` (a size label) is text.
+  if (!/[\d\uE000]/.test(t)) return false;
   const letters = t.replace(SEEN, "").split(/[^\p{L}]+/u).filter(Boolean);
   return letters.length > 0 && letters.every((l) => /^[MLHVCSQTAZ]$/i.test(l));
 }

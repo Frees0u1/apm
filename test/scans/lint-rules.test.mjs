@@ -551,6 +551,7 @@ test("no-ui-literal lets a hex colour and SVG path data pass", async () => {
   assert.deepEqual(await uiLiteral("export const f = (x: number, y: number) => `M${x} ${y}C${x} ${y} ${x} ${y} ${x} ${y}L${x} ${y}Z`;\n"), []);
   assert.deepEqual(await uiLiteral('export const f = () => "M0 0 L10 10 Z";\n'), []);
   assert.equal((await uiLiteral('export const a = { text: "Move" };\n')).length, 1, "a word that starts with a path letter is text");
+  assert.equal((await uiLiteral('export const a = { label: "M", text: "S" };\n')).length, 2, "a size label is text");
 });
 
 test("no-ui-literal lets keys, t(), comparisons, imports, literal types and other names pass", async () => {

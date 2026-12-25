@@ -51,7 +51,7 @@
   },
   "client/ApmSettings.tsx": {
     "apm/no-ui-literal": {
-      "count": 113
+      "count": 116
     },
     "complexity": {
       "count": 1
@@ -280,7 +280,7 @@
   },
   "client/Stats.tsx": {
     "apm/no-ui-literal": {
-      "count": 49
+      "count": 51
     },
     "complexity": {
       "count": 2
@@ -447,7 +447,7 @@
   },
   "client/sidebarView.ts": {
     "apm/no-ui-literal": {
-      "count": 7
+      "count": 8
     },
     "no-nested-ternary": {
       "count": 2
