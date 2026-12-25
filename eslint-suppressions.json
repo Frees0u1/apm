@@ -1073,7 +1073,7 @@
       "count": 1
     },
     "max-params": {
-      "count": 2
+      "count": 1
     },
     "no-nested-ternary": {
       "count": 1
@@ -1452,7 +1452,7 @@
   },
   "workflow/lib/request.mjs": {
     "complexity": {
-      "count": 5
+      "count": 4
     },
     "no-nested-ternary": {
       "count": 2

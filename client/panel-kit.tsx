@@ -34,9 +34,14 @@ export function Group({ children, outline }: { children: ReactNode; outline?: st
   return <View style={{ backgroundColor: c.surface1, borderRadius: radius.panel, borderWidth: 1, borderColor: outline ?? c.border, overflow: "hidden" }}>{children}</View>;
 }
 
+// The width of the accent bar; the row takes it from its left padding so the content stays aligned with other rows.
+const ACCENT_BAR = 3;
+
 type RowProps = {
   children?: ReactNode; first?: boolean; dense?: boolean; highlight?: boolean; onPress?(): void; label?: string; role?: "button" | "checkbox"; checked?: boolean; expanded?: boolean;
   icon?: string; vendor?: Vendor | null; iconColor?: string; title?: ReactNode; strike?: boolean; tag?: string; tagColor?: string; meta?: string; metaColor?: string; right?: ReactNode;
+  // A 3 px bar on the left edge, and a node (the supervisor status tag) beside the tag.
+  accentColor?: string; statusTag?: ReactNode;
 };
 
 function rowMinHeight(dense: boolean | undefined, pressable: boolean, compact: boolean) {
@@ -62,7 +67,7 @@ function rowHeader(p: RowProps) {
 export function Row(p: RowProps) {
   const { c, compact } = useUi();
   const minHeight = rowMinHeight(p.dense, Boolean(p.onPress), compact);
-  const style = { paddingHorizontal: space[4], paddingVertical: p.dense ? space[2] : space[3], gap: space[2], borderTopWidth: p.first ? 0 : 1, borderColor: c.border, minHeight, justifyContent: p.dense ? "center" : undefined, ...(p.highlight ? { backgroundColor: c.surface2 } : null) } as const;
+  const style = { paddingHorizontal: space[4], paddingVertical: p.dense ? space[2] : space[3], gap: space[2], borderTopWidth: p.first ? 0 : 1, borderColor: c.border, ...(p.accentColor ? { borderTopColor: c.border, borderLeftWidth: ACCENT_BAR, borderLeftColor: p.accentColor, paddingLeft: space[4] - ACCENT_BAR } : null), minHeight, justifyContent: p.dense ? "center" : undefined, ...(p.highlight ? { backgroundColor: c.surface2 } : null) } as const;
   const body = <>{rowHeader(p)}{p.children}</>;
   if (!p.onPress) return <View style={style}>{body}</View>;
   return <Press accessibilityRole={p.role ?? "button"} accessibilityLabel={p.label} accessibilityState={rowState(p.checked, p.expanded)} onPress={p.onPress} style={style}>{body}</Press>;
@@ -106,7 +111,7 @@ function RowIcon({ icon, vendor, color }: { icon: string; vendor?: Vendor | null
   return <View style={{ paddingTop: optical }}>{vendor ? <VendorMark vendor={vendor} size={16} /> : <Icon name={icon} size={16} color={color ?? c.foregroundMuted} />}</View>;
 }
 
-function RowText({ title, strike, expanded, tag, tagColor, meta, metaColor }: RowProps) {
+function RowText({ title, strike, expanded, tag, tagColor, statusTag, meta, metaColor }: RowProps) {
   const { c } = useUi();
   return (
     <View style={{ flex: 1, gap: space[1], minWidth: 0 }}>
@@ -115,6 +120,7 @@ function RowText({ title, strike, expanded, tag, tagColor, meta, metaColor }: Ro
           ? <Text numberOfLines={expanded ? undefined : 2} style={{ flexShrink: 1, fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: strike ? c.foregroundMuted : c.foreground, textDecorationLine: strike ? "line-through" : "none" }}>{title}</Text>
           : title}
         {tag ? <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.meta.fontSize, fontWeight: "500", color: tagColor ?? c.foregroundMuted }}>{tag}</Text> : null}
+        {statusTag}
       </View>
       {meta ? <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: metaColor ?? c.foregroundMuted }}>{meta}</Text> : null}
     </View>

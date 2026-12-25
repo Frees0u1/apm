@@ -8,10 +8,10 @@ import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react
 import { useKept } from "./kept";
 import { Text, View } from "react-native";
 import { actorText, ago, decideRpc, discussDecision, holdMeta, holdTitle, permissionRespond, prCardMeta, refText } from "../shared/contracts";
-import type { ForYouItem } from "../shared/panel.ts";
+import type { ForYouItem, SupervisorCardStatus, SupervisorHandled } from "../shared/panel.ts";
 import { useAct, type Act } from "./act";
 import { FeedRetry } from "./FeedGate";
-import { CATEGORY_TAG, filterNeeds, needsFilter, sumCounts, type NeedsFilter } from "./needs-you";
+import { CATEGORY_TAG, filterNeeds, hideNoteForMark, needsFilter, showLegacySupervisorNote, SUPERVISOR_STATUS_TAG, sumCounts, supervisorTagLabel, type NeedsFilter } from "./needs-you";
 import type { ForYouShown } from "./RepoEngines";
 import { Group, Meta, Row, Title } from "./panel-kit";
 import { Btn, Chip, IconButton, INPUT_FONT_COMPACT, InlineError, MONO, Press, Skeleton, useUi } from "./kit";
@@ -77,6 +77,8 @@ type CardEnv = Rpcs & {
   cardKey: string;
   // The card's category tag (PR, Question, Approval or Run), from the server's category of the item.
   tag: string;
+  // The autopilot supervisor status of the card from the server (item.supervisorStatus); absent in idle and copilot mode.
+  status?: SupervisorCardStatus;
   first: boolean;
   now: number;
   busy: string | null;
@@ -104,12 +106,40 @@ type CardEnv = Rpcs & {
   note: string; setNote: Setter<string>;
 };
 
+// The autopilot supervisor status of a card: a tag with an icon and its label, bordered in its color for the two states
+// that need a look. The server derives the state; this only draws it.
+function SupervisorStatusTag({ status }: { status: SupervisorCardStatus }) {
+  const { c } = useUi();
+  const t = SUPERVISOR_STATUS_TAG[status.state];
+  const color = c[t.tone];
+  return (
+    <View accessible accessibilityLabel={supervisorTagLabel(status)} style={{ flexDirection: "row", alignItems: "center", gap: space[1], borderWidth: 1, borderColor: t.emphasis ? color : "transparent", borderRadius: radius.control, paddingHorizontal: space[1] }}>
+      <Icon name={t.icon} size={12} color={color} />
+      <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, fontWeight: "500", color }}>{t.label}</Text>
+    </View>
+  );
+}
+
+// The Row props of a card's status: the tag beside the category tag, and the accent bar for Escalated and Failed.
+function useSupervisorRow(status: SupervisorCardStatus | undefined) {
+  const { c } = useUi();
+  if (!status) return {};
+  const t = SUPERVISOR_STATUS_TAG[status.state];
+  return { statusTag: <SupervisorStatusTag status={status} />, accentColor: t.emphasis ? c[t.tone] : undefined };
+}
+
+// The note of the status, under the card's title line.
+function SupervisorNote({ p }: { p: CardEnv }) {
+  return p.status?.note ? <View style={{ paddingLeft: space[7] - space[1] }}><Meta text={p.status.note} /></View> : null;
+}
+
 const waitingMeta = (q: Ask, now: number) => [q.provider, q.model, q.at ? `waiting ${ago(q.at, now).replace(" ago", "")}` : null];
 
 // A native question of a worker: one block for each question, with its options and a free-text answer.
 function QuestionCard({ p, q }: { p: CardEnv; q: Ask }) {
   const { c, compact } = useUi();
   const { repo, busy, qSel, qText, qReset, setQSel, setQText, setQReset } = p;
+  const sup = useSupervisorRow(p.status);
   const key = p.cardKey;
   const who = actorText(q.ref, q.role);
   const questions = q.question?.questions?.length
@@ -152,9 +182,10 @@ function QuestionCard({ p, q }: { p: CardEnv; q: Ask }) {
     }
   };
   return (
-    <Row first={p.first} icon="CircleHelp" iconColor={c.accent} tag={p.tag}
+    <Row first={p.first} icon="CircleHelp" iconColor={c.accent} tag={p.tag} {...sup}
       title={p.strong(`${who} asks`)}
       meta={p.tagged(waitingMeta(q, p.now).filter(Boolean).join(" · "))}>
+      <SupervisorNote p={p} />
       <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
         {q.deliveryError ? (
           <InlineError text={`Delivery failed (${ago(q.deliveryError.at, p.now)}): ${q.deliveryError.message}. Retry below.`} />
@@ -257,6 +288,7 @@ function IntakeButtons({ p, q, d, st, stale }: { p: CardEnv; q: Ask; d: NonNulla
 function IntakeCard({ p, q, d }: { p: CardEnv; q: Ask; d: NonNullable<Ask["draft"]> }) {
   const { c, compact } = useUi();
   const { setIntakeOf } = p;
+  const sup = useSupervisorRow(p.status);
   const key = p.cardKey;
   const who = actorText(q.ref, q.role);
   const st = p.intake[key] ?? NO_INTAKE;
@@ -274,11 +306,12 @@ function IntakeCard({ p, q, d }: { p: CardEnv; q: Ask; d: NonNullable<Ask["draft
   );
   const stale = st.form === "edit" && st.seed !== draftSeed(d);
   return (
-    <Row first={p.first} icon="ShieldQuestion" iconColor={c.statusDanger} tag={p.tag}
+    <Row first={p.first} icon="ShieldQuestion" iconColor={c.statusDanger} tag={p.tag} {...sup}
       title={p.strong(`${who} asks to file an issue`)}
       meta={p.tagged(waitingMeta(q, p.now).filter(Boolean).join(" · "))}>
+      <SupervisorNote p={p} />
       <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
-        {q.supervisor ? <Meta text={`Supervisor: ${q.supervisor.note}`} /> : null}
+        {showLegacySupervisorNote(q.supervisor?.note, p.status) ? <Meta text={`Supervisor: ${q.supervisor!.note}`} /> : null}
         {d.error ? (
           <View style={{ gap: space[1] }}>
             <InlineError text={`The draft could not be read: ${d.error}`} />
@@ -315,14 +348,16 @@ function IntakeCard({ p, q, d }: { p: CardEnv; q: Ask; d: NonNullable<Ask["draft
 function PermissionCard({ p, q }: { p: CardEnv; q: Ask }) {
   const { c } = useUi();
   const { repo, busy, confirm } = p;
+  const sup = useSupervisorRow(p.status);
   const key = p.cardKey;
   const who = actorText(q.ref, q.role);
   const always = confirm.armed === key;
   return (
-    <Row first={p.first} icon="ShieldQuestion" iconColor={c.statusDanger} tag={p.tag}
+    <Row first={p.first} icon="ShieldQuestion" iconColor={c.statusDanger} tag={p.tag} {...sup}
       title={<>{p.strong(`${who} asks to run`)}{q.subject ? <Text selectable style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground, backgroundColor: c.surface2, borderRadius: radius.control - optical, paddingHorizontal: space[1] }}>{q.subject}</Text> : null}</>}
       meta={p.tagged([q.provider, q.model, q.at ? `waiting ${ago(q.at, p.now).replace(" ago", "")}` : null, q.rule ? `rule ${q.rule}` : null].filter(Boolean).join(" · "))}>
-      {q.supervisor ? <View style={{ paddingLeft: space[7] - space[1] }}><Meta text={`Supervisor: ${q.supervisor.note}`} /></View> : null}
+      <SupervisorNote p={p} />
+      {showLegacySupervisorNote(q.supervisor?.note, p.status) ? <View style={{ paddingLeft: space[7] - space[1] }}><Meta text={`Supervisor: ${q.supervisor!.note}`} /></View> : null}
       {p.failure(repo, key)}
       {p.actions(<>
         <Btn kind="danger" label="Deny" a11y={`Deny: ${q.subject}`} disabled={!!busy} onPress={() => void p.send(repo, key, () => p.respond({ repo, run: q.run, request: q.request, answer: "deny" }), "Denied")} />
@@ -352,6 +387,7 @@ function decisionTitle(d: Decision, refLabel: string, role: string | null): stri
 function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
   const { c, compact } = useUi();
   const { repo, busy, a, decide, discuss, openMenu, setOpenMenu, openDetails, setOpenDetails, confirmDrop, confirmClose, discussErrors, setDiscussErrors, clearDiscussError, noteFor, setNoteFor, note, setNote } = p;
+  const sup = useSupervisorRow(p.status);
   const [openInfo, setOpenInfo] = useState<string | null>(null);
   const key = p.cardKey;
   const f = d.facts;
@@ -467,9 +503,11 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
       : <Btn kind="danger" label={`Confirm: ${optionLabel(o)}`} a11y={`Confirm ${d.id}: ${optionLabel(o)}`} disabled={!!busy}
         onPress={() => { confirmClose.clear(); void p.send(repo, key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`); }} />;
   return (
-    <Row first={p.first} icon={d.maintainerOnly ? "ShieldAlert" : "CircleHelp"} iconColor={d.maintainerOnly ? c.statusWarning : c.foreground} tag={p.tag}
+    <Row first={p.first} icon={d.maintainerOnly ? "ShieldAlert" : "CircleHelp"} iconColor={d.maintainerOnly ? c.statusWarning : c.foreground} tag={p.tag} {...sup}
       title={p.strong(who)}
       meta={p.tagged([d.maintainerOnly ? "maintainer only" : null, ago(d.at, p.now)].filter(Boolean).join(" · "))}>
+      {/* An escalated status carries the recommendation's reason as its note. Hide it only when a visible choice shows the same reason. */}
+      {hideNoteForMark(p.status?.note, marked, !!recommendedWorkflow) ? null : <SupervisorNote p={p} />}
       <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
         <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{question}</Text>
         {d.refused ? <InlineError text={`Last answer refused: ${d.refused}`} /> : null}
@@ -537,14 +575,16 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
 function MergeHoldCard({ p, e }: { p: CardEnv; e: Hold }) {
   const { c } = useUi();
   const open = <Btn kind="quiet" label="Open review" a11y={`Open review of PR #${e.pr}`} disabled={!p.canOpenReview(p.repo, e.pr)} onPress={() => p.onOpenReview(p.repo, e.pr)} />;
-  return <Row first={p.first} icon="GitMerge" iconColor={c.statusWarning} tag={p.tag} title={p.strong(holdTitle(e))} meta={p.tagged(holdMeta(e))} right={open} />;
+  const sup = useSupervisorRow(p.status);
+  return <Row first={p.first} icon="GitMerge" iconColor={c.statusWarning} tag={p.tag} {...sup} title={p.strong(holdTitle(e))} meta={p.tagged(holdMeta(e))} right={open}><SupervisorNote p={p} /></Row>;
 }
 
 // A PR that waits on the maintainer's review: `#n title`, the server's reason and issue, and Review. The reason already covers a hold.
 function PrCard({ p, it }: { p: CardEnv; it: PrItem }) {
   const { c } = useUi();
   const review = <Btn kind="secondary" label="Review" a11y={`Review PR #${it.pr}`} disabled={!p.canOpenReview(p.repo, it.pr)} onPress={() => p.onOpenReview(p.repo, it.pr)} />;
-  return <Row first={p.first} icon="GitPullRequest" iconColor={c.statusSuccess} tag={p.tag} title={p.strong(`#${it.pr}${it.title ? ` ${it.title}` : ""}`)} meta={p.tagged(prCardMeta(it))} right={review} />;
+  const sup = useSupervisorRow(p.status);
+  return <Row first={p.first} icon="GitPullRequest" iconColor={c.statusSuccess} tag={p.tag} {...sup} title={p.strong(`#${it.pr}${it.title ? ` ${it.title}` : ""}`)} meta={p.tagged(prCardMeta(it))} right={review}><SupervisorNote p={p} /></Row>;
 }
 
 // The one card of a Needs you item: a worker's question, a held issue filing or a command to run, a decision, a merge
@@ -559,6 +599,21 @@ function NeedsCardView({ p, it }: { p: CardEnv; it: ForYouItem }) {
   if (q.held === "intake-file" && q.draft) return <IntakeCard p={p} q={q} d={q.draft} />;
   return <PermissionCard p={p} q={q} />;
 }
+
+// A card the supervisor handled in the last minutes: read-only, with no action, after the active cards.
+function HandledCard({ h, first, tagged, now }: { h: SupervisorHandled; first: boolean; tagged(meta: string): string; now: number }) {
+  const { c } = useUi();
+  const sup = useSupervisorRow(h.supervisorStatus);
+  const title = h.title ?? h.summary ?? h.key;
+  return (
+    <Row first={first} icon="CircleCheck" iconColor={c.statusSuccess} tag={CATEGORY_TAG[h.category]} {...sup}
+      title={<Text numberOfLines={2} style={{ flexShrink: 1, fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: c.foregroundMuted }}>{title}</Text>}
+      meta={tagged([h.title && h.summary ? h.summary : null, h.supervisorStatus.note, ago(h.at, now)].filter(Boolean).join(" · "))} />
+  );
+}
+
+// An item of the list: an active card, or a handled row after them.
+type NeedsEntry = { card: NeedsCard } | { repo: string; h: SupervisorHandled };
 
 // The short name of an item in the "N more" row of a compact list.
 function itemName(it: ForYouItem): string {
@@ -638,11 +693,14 @@ export function NeedsYou(p: {
     if (loaded && filter.active !== selected) setSelected(filter.active);
   }, [loaded, filter.active, selected, setSelected]);
   const items = filterNeeds(all, filter.active, (card) => card.it.category);
+  // The supervisor's recently handled cards (autopilot): they follow the filter but never count in the chips or the total.
+  const handled = filterNeeds(p.sources.flatMap((src) => (src.needsYou?.handled ?? []).map((h) => ({ repo: src.repo, h }))), filter.active, (e) => e.h.category);
   // A source that failed to read: its push names the source the server could not read, or its subscription failed
   // before the first push. Only a feed with no model yet gets Retry: a push that reports its own error is the server's answer.
   const errors = p.sources.map((s) => ({ repo: s.repo, error: s.error ?? (s.needsYou ? null : s.feedError ?? null), retry: s.needsYou ? undefined : s.retry })).filter((s) => s.error);
+  const anyHandled = p.sources.some((s) => s.needsYou?.handled?.length);
   if (!all.length && !errors.length && !loaded) return <View style={{ gap: space[2] }}><Title text="Needs you" /><Skeleton h={88} r={radius.panel} /></View>;
-  if (!all.length && !errors.length) {
+  if (!all.length && !anyHandled && !errors.length) {
     return (
       <View accessible accessibilityLabel="Nothing needs you" style={{ flexDirection: "row", alignItems: "center", gap: space[2], minHeight: 28 }}>
         <Icon name="Check" size={16} color={c.statusSuccess} />
@@ -650,7 +708,8 @@ export function NeedsYou(p: {
       </View>
     );
   }
-  const shown = compact && !more ? items.slice(0, 2) : items;
+  const entries: NeedsEntry[] = [...items.map((card) => ({ card })), ...handled];
+  const shown = compact && !more ? entries.slice(0, 2) : entries;
   const busy = a.busy;
   // An answer takes its card out of Needs you at once (client/answered.ts); a refusal brings the card back with the server's message.
   const send = (repo: string, key: string, fn: () => Promise<{ message?: string }>, done: string) => {
@@ -669,10 +728,13 @@ export function NeedsYou(p: {
     openMenu, setOpenMenu, openDetails, setOpenDetails, confirmDrop, confirmClose,
     discussErrors, setDiscussErrors, clearDiscussError, noteFor, setNoteFor, note, setNote,
   };
-  const row = ({ src, it }: NeedsCard, i: number) => {
-    const repo = src.repo;
+  const row = (e: NeedsEntry, i: number) => {
+    const repo = "card" in e ? e.card.src.repo : e.repo;
+    const tagged = (meta: string) => (multi ? [repo, meta].filter(Boolean).join(" · ") : meta);
+    if (!("card" in e)) return <HandledCard key={`${repo}:handled:${e.h.key}`} h={e.h} first={i === 0} tagged={tagged} now={now} />;
+    const it = e.card.it;
     const cardKey = `${repo}:${it.key}`;
-    const env: CardEnv = { ...shared, repo, cardKey, tag: CATEGORY_TAG[it.category], first: i === 0, tagged: (meta) => (multi ? [repo, meta].filter(Boolean).join(" · ") : meta) };
+    const env: CardEnv = { ...shared, repo, cardKey, tag: CATEGORY_TAG[it.category], status: it.supervisorStatus, first: i === 0, tagged };
     return <NeedsCardView key={cardKey} p={env} it={it} />;
   };
   return (
@@ -683,12 +745,12 @@ export function NeedsYou(p: {
         const text = `Couldn't read what waits${multi ? ` in ${s.repo}` : ""}: ${s.error}`;
         return s.retry ? <FeedRetry key={s.repo} text={text} what={`what waits in ${s.repo}`} onRetry={s.retry} /> : <InlineError key={s.repo} text={text} />;
       })}
-      {items.length ? (
+      {entries.length ? (
         <Group>
           {shown.map(row)}
-          {shown.length < items.length ? (
+          {shown.length < entries.length ? (
             <Row onPress={() => setMore(true)} label="Show every item">
-              <Meta text={`${items.length - shown.length} more · ${items.slice(shown.length).map(({ it }) => itemName(it)).join(", ")}`} />
+              <Meta text={`${entries.length - shown.length} more · ${entries.slice(shown.length).map((e) => ("card" in e ? itemName(e.card.it) : `handled: ${e.h.title ?? e.h.summary ?? e.h.key}`)).join(", ")}`} />
             </Row>
           ) : null}
         </Group>
