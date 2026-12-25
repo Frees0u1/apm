@@ -92,6 +92,8 @@ function fakes(over: Partial<ApmDeps> = {}) {
     line: createLineReader({ stateDir: () => null, read: () => null, identity: () => null, snapshot: () => null, log: () => {}, cli: async (repo, args) => JSON.parse(await deps.cli((await deps.checkoutOf(repo))!, args)), now: () => NOW }),
     prs: async () => [],
     records: () => ({ bindings: new Map(), reviews: new Map() }),
+    // No preferences file: English, as the board gives when none is saved.
+    language: () => null,
     ...over,
   };
   return { deps, calls, outputs, timers, nudges: () => nudged };
@@ -778,6 +780,7 @@ test("apm server: startWork returns alreadyRunning metadata when admit refuses s
     ok: true,
     alreadyRunning: true,
     message: "Implementer for #191 is already running (run r9).",
+    msg: { key: "kit.server.already-running-run", vars: { issue: 191, state: "running", run: "r9" } },
     run: "r9",
     state: "running",
     agentId: "agent-9",
@@ -807,6 +810,7 @@ test("apm server: startWork returns alreadyRunning metadata when admit refuses s
     ok: true,
     alreadyRunning: true,
     message: "Implementer for #191 is already starting (run r10).",
+    msg: { key: "kit.server.already-running-run", vars: { issue: 191, state: "starting", run: "r10" } },
     run: "r10",
     state: "starting",
     agentId: null,
@@ -1978,4 +1982,20 @@ test("apm server: mergedPage reads one batch from GitHub, cuts it at `before`, s
   assert.deepEqual(skipped.rows.map((r) => r.pr), [6, 5], "a PR the client shows already is dropped before the page is cut");
   const last = await createApm(fakes({ gh: async () => JSON.stringify([pr(3, "2026-12-24T01:00:00Z")]) }).deps).mergedPage("acme/widgets", "2026-12-24T10:00:00Z");
   assert.deepEqual([last.rows.length, last.more], [1, false]);
+});
+
+test("apm server: result messages carry a kit key beside the English text, and errors follow the board language", async () => {
+  const f = fakes();
+  const en = await createApm(f.deps).tickNow("acme/widgets");
+  assert.deepEqual([en.message, en.msg], ["The engine ticks within a few seconds.", { key: "kit.server.tick" }]);
+  const sup = await createApm(f.deps).startSupervisor("acme/widgets");
+  assert.equal((sup as { msg?: { key: string } }).msg?.key, "kit.server.supervisor.next-tick");
+  // The English error with no language, the zh-CN one when the board language is zh-CN.
+  await assert.rejects(createApm(f.deps).closeWork("acme/widgets", 5, "  "), /^Error: Closing needs a reason\.$/);
+  const zh = fakes({ language: () => "zh-CN" });
+  await assert.rejects(createApm(zh.deps).closeWork("acme/widgets", 5, "  "), /关闭需要填写原因/);
+  await assert.rejects(createApm(zh.deps).startWork("acme/empty", 1), /此主机上没有 acme\/empty/);
+  // An unknown tag falls back to English.
+  const odd = fakes({ language: () => "xx" });
+  await assert.rejects(createApm(odd.deps).startWork("acme/empty", 1), /No checkout of acme\/empty on this host\./);
 });

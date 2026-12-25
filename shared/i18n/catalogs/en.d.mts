@@ -20,6 +20,19 @@ type Messages = {
   readonly "kit.notify.pr.ready.title": string;
   readonly "kit.notify.pr.merged.title": string;
   readonly "kit.notify.issue.blocked.title": string;
+  readonly "kit.server.tick": string;
+  readonly "kit.server.supervisor.autopilot-waiting": string;
+  readonly "kit.server.supervisor.nudged-waiting": string;
+  readonly "kit.server.supervisor.next-tick": string;
+  readonly "kit.server.already-running": string;
+  readonly "kit.server.already-running-run": string;
+  readonly "kit.server.no-checkout": string;
+  readonly "kit.server.engine-refused": string;
+  readonly "kit.server.close-reason": string;
+  readonly "kit.server.nothing-to-save": string;
+  readonly "kit.server.override-value": string;
+  readonly "kit.server.specify-enabled": string;
+  readonly "kit.server.before-not-time": string;
 };
 
 export type KitMessageKey = keyof Messages;

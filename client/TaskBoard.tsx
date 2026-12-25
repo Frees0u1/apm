@@ -136,7 +136,7 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
         return;
       }
       recordTravel(keyOf({ repo: v.repo, number: v.issue }), 1); // Start now moves the card on to Working
-      toast.show(r.message || t("tasks.start.queued", { number: v.issue }), { variant: "success" });
+      toast.show(r.message ? t.message(r.msg, r.message) : t("tasks.start.queued", { number: v.issue }), { variant: "success" });
     },
     onError: (e, v, id) => { applied.drop(id); toast.error(t("tasks.start.failed", { number: v.issue, error: msg(e) })); },
   });
