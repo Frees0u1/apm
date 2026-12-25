@@ -196,11 +196,12 @@ test("safeToRemove fetches a merged head that is not local; a failed fetch is na
   const fake = (fetchOk) => {
     const calls = [];
     const run = (_cwd, ...args) => {
-      calls.push(args[0]);
-      if (args[0] === "rev-list") return "deadbeef\n";
-      if (args[0] === "cat-file") throw new Error("missing object");
-      if (args[0] === "fetch" && !fetchOk) throw new Error("fatal: remote error: not our ref");
-      if (args[0] === "merge-base" && !calls.includes("fetch")) throw new Error("bad object");
+      const cmd = args.includes("fetch") ? "fetch" : args[0];
+      calls.push(cmd);
+      if (cmd === "rev-list") return "deadbeef\n";
+      if (cmd === "cat-file") throw new Error("missing object");
+      if (cmd === "fetch" && !fetchOk) throw new Error("fatal: remote error: not our ref");
+      if (cmd === "merge-base" && !calls.includes("fetch")) throw new Error("bad object");
       return "";
     };
     return { calls, run };

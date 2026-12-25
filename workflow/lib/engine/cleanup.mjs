@@ -111,7 +111,8 @@ export function safeToRemove(git, cwd, mergedHeads = () => [], { rev = "HEAD", w
       if (!hasCommit(git, cwd, head)) {
         // A merged PR head that nobody fetched: get it first, or a missing object would look like "not an ancestor".
         try {
-          git(cwd, "fetch", "--quiet", "--no-tags", "origin", head);
+          // A stalled transfer must not hold the tick: git gives up after 30 s below 1 kB/s.
+          git(cwd, "-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=30", "fetch", "--quiet", "--no-tags", "origin", head);
         } catch (e) {
           unreadable ??= `the head ${shortSha(head)} of its merged PR could not be read (${firstLine(e)})`;
           continue;
