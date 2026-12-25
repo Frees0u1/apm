@@ -96,11 +96,11 @@ export const GROUPS = [
   {
     view: "Needs you", file: "NeedsYou.tsx", component: "DecisionCard",
     controls: [
-      ["Answer", '{t("needsYou.decision.answerA11y", { id: d.id, label: optionLabel(o), effect: o.effect })}', 2], ["Workflow answer", "{a11y}", 2],
+      ["Answer", '{t("needsYou.decision.answerA11y", { id: d.id, label: optionLabel(o), effect: renderedEffect(o) })}', 2], ["Workflow answer", "{a11y}", 2],
       ["Show or hide actions", '{t(menuOpen ? "needsYou.decision.hideActionsFor" : "needsYou.decision.showActionsFor", { id: d.id })}'], ["Details", '{t(detailsOpen ? "needsYou.decision.hideDetailsFor" : "needsYou.decision.showDetailsFor", { id: d.id })}'],
       ["Start discussion", '{t("needsYou.decision.startDiscussionFor", { id: d.id })}'], ["Open chat", '{t("needsYou.openChatFor", { name: d.id })}'], ["Confirm", '{t("needsYou.decision.confirmA11y", { id: d.id, label: optionLabel(o) })}', 2],
       ["Action info", '{t("needsYou.decision.whatDoes", { label: optionLabel(o) })}'],
-      ["Note", "{noteLabel}"], ["Send note", '{t("needsYou.decision.sendFor", { label: noting.label, id: d.id })}'], ["Cancel note", '{t("needsYou.decision.cancelNote", { id: d.id })}'],
+      ["Note", "{noteLabel}"], ["Send note", '{t("needsYou.decision.sendFor", { label: notingLabel, id: d.id })}'], ["Cancel note", '{t("needsYou.decision.cancelNote", { id: d.id })}'],
     ],
   },
   {
