@@ -4,7 +4,7 @@ import path from "node:path";
 import test from "node:test";
 import { skillCheck, skillDirs, skillHints, skillsOf } from "../workflow/lib/skill-check.mjs";
 
-const config = { docSkills: { en: "asd-ste100", "zh-CN": "zh-writer" }, designSkills: { primary: "oil-ui", secondary: [] }, intake: { language: "en" } };
+const config = { docSkills: { en: "asd-ste100", "zh-CN": "zh-writer" }, designSkills: { primary: "oil-ui", secondary: [] }, submit: { language: "en" } };
 const check = (o) => skillCheck({ config, files: ["docs/workflow.md"], skills: [], installed: () => true, ...o });
 
 test("skillCheck: a document change without the loaded skill is missing, with a reason", () => {
@@ -39,7 +39,13 @@ test("skillCheck: design work requires the design primary", () => {
   assert.deepEqual(check({ files: [], design: false }).required, []);
 });
 
-test("skillCheck: the file-name tag wins over intake.language; the document kinds are recognised", () => {
+test("skillCheck: an untagged document uses submit.language, and en when it is not set", () => {
+  assert.deepEqual(check({ config: { ...config, submit: { language: "zh-CN" } } }).required, ["zh-writer"]);
+  assert.deepEqual(check({ config: { ...config, submit: undefined } }).required, ["asd-ste100"]);
+  assert.deepEqual(check({ config: { ...config, submit: { language: "zh-CN" } }, files: ["README.md", "README.zh-CN.md"] }).required, ["zh-writer"]);
+});
+
+test("skillCheck: the file-name tag wins over submit.language; the document kinds are recognised", () => {
   assert.deepEqual(check({ files: ["README.zh-CN.md"] }).required, ["zh-writer"]);
   assert.deepEqual(check({ files: ["README.md", "CONTRIBUTING.md", "skills/x/SKILL.md", "agents/v.md", "workflow/spec/a.md"] }).required, ["asd-ste100"]);
   assert.deepEqual(check({ files: ["server/docs.ts", "client/README.tsx"] }).required, []);
