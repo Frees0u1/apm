@@ -179,7 +179,7 @@ function extractQuestion(request) {
 
 // The draft a held `apm-flow request file` would file, for the card: read from the draft file the command names, in the
 // run's working directory. `root`: the repository the engine runs for (this repository unless --upstream).
-// Also `file` (the draft file the line names) and `noEdit` (why the maintainer cannot edit it, or null).
+// Also `file` (the draft file the line names).
 // The `request file` unit of a line, and whether a `cd`, `pushd` or `popd` comes before it: then `--file` names a file in
 // another directory than the one the engine reads.
 const NO_CWD_REASON = "the run has no working directory to read its draft from";

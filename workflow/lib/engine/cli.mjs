@@ -374,7 +374,7 @@ export async function runEngineActionCli({ sub, id, request, answer, dir, root, 
       const res = await answerPermission(engine, id, request, answer, { by, backend, answers: parseAnswersOption(answer, option("--answers", "")), note: option("--note", null), draft: parseDraftOption(option("--draft", null)) });
       return formatPermissionAnswer(res, `run ${id}`);
     } catch (e) {
-      if (["NO_RUN", "ENDED", "NOT_PENDING", "NOT_WAITING", "NO_TARGET", "INVALID_ANSWER", "DRAFT_CHANGED", "NO_EDIT", "INVALID_DRAFT"].includes(e.code)) fail(e.message);
+      if (["NO_RUN", "ENDED", "NOT_PENDING", "NOT_WAITING", "NO_TARGET", "INVALID_ANSWER", "INVALID_DRAFT"].includes(e.code)) fail(e.message);
       throw e;
     } finally {
       backend?.dispose?.();
