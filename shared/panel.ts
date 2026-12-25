@@ -721,10 +721,12 @@ const shortSha = (s: string | null | undefined) => rawShortSha(s) || "-";
 // The hold card's title and meta. "approved" only when the approval covers the current head: a Blocked hold is
 // checked before any approval, so the entry can carry an older approval or none.
 export const holdTitle = (e: MergeEntry) => `PR #${e.pr} ${e.approvedHead && e.approvedHead === e.head ? "approved, held" : "held"}: ${e.why}`;
+// The meta shows only what the title does not say: a stale approval, and the issue.
 export const holdMeta = (e: MergeEntry) => [
-  e.clears ? `clears when ${e.clears}` : null, `head ${shortSha(e.head)}`,
-  e.approvedHead ? `approved ${shortSha(e.approvedHead)}${e.approvedHead !== e.head ? " (stale)" : ""}` : "not approved", e.issue ? `#${e.issue}` : null,
+  e.approvedHead && e.approvedHead !== e.head ? `approved ${shortSha(e.approvedHead)} (stale)` : null, e.issue ? `#${e.issue}` : null,
 ].filter(Boolean).join(" · ");
+// The PR card's meta: the server's reason and the PR's issues. The reason already says what the PR waits on, hold included.
+export const prCardMeta = (it: { reason: string; issues: number[] }) => [it.reason, it.issues.map((n) => `#${n}`).join(" ") || null].filter(Boolean).join(" · ");
 export const refText = (r: z.infer<typeof ref> | undefined, role?: string) =>
   r?.pr && role !== "implementer" ? `PR #${r.pr}` : r?.issue ? `#${r.issue}` : r?.pr ? `PR #${r.pr}` : role ?? "";
 // "<ref> <role>", or the role alone when the run has no issue or PR (refText would repeat it).

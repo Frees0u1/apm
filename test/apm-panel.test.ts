@@ -11,7 +11,7 @@ import { createRunsTracker, type FetchRunsSections, type PageResult, type Sectio
 import { configExplain, notifyLog, profileDiff, queuedJobsFor, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume } from "../shared/contracts.ts";
 import {
   canCancel, canStepDown, capacityOverride, capacityRows, stepMin, stepText, stepValue, eventText, changeErrors, attentionLabelCount, clock, configRows, engineHeader, filterRuns, formatNonBlockingWait, isCurrent, joinPage, livePanelSchema, needsAttention, panelSchema, parseNonBlockingWait, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeEntrySchema, runtimeWhat, holdRelease, holdWho, splitHolds, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, runSlots, slotRuns, endedRuns, runCaption, slotWhere, cellPlan, runsEmpty, sourceBadge, userWaitSuspendedRuns,
-  decisionSchema, engineStatusSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, mergeEntrySchema, mergeQueueSchema, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
+  decisionSchema, engineStatusSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, mergeEntrySchema, prCardMeta, mergeQueueSchema, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
 } from "../shared/panel.ts";
 
 import { engineChips, parseProviderReason } from "../shared/engine-chips.ts";
@@ -616,10 +616,23 @@ test("merge queue: the hold card says approved only when the approval covers the
   assert.equal(holdTitle(e), "PR #7 approved, held: blocked");
   const stale = entry({ stage: "held", why: "blocked", needsYou: true, approvedHead: "bbbbbbb2222" });
   assert.equal(holdTitle(stale), "PR #7 held: blocked");
-  assert.match(holdMeta(stale), /approved bbbbbbb \(stale\)/);
+  assert.equal(holdMeta(stale), "approved bbbbbbb (stale) · #70");
   const none = entry({ stage: "held", why: "blocked", needsYou: true, approvedHead: null, approvedBy: null });
   assert.equal(holdTitle(none), "PR #7 held: blocked");
-  assert.match(holdMeta(none), /not approved/);
+  assert.equal(holdMeta(none), "#70");
+});
+
+test("merge queue: the hold card meta drops clears-when and the head, and keeps the issue only when there is one", () => {
+  const held = entry({ stage: "held", why: "blocked", needsYou: true, clears: "the maintainer answers" });
+  assert.equal(holdMeta(held), "#70", "an approval of the current head is left to the title");
+  assert.equal(holdMeta({ ...held, issue: null }), "");
+  assert.equal(holdMeta({ ...held, issue: null, approvedHead: "bbbbbbb2222" }), "approved bbbbbbb (stale)");
+});
+
+test("Needs you: the PR card meta is the reason and the issues, with no hold facts", () => {
+  assert.equal(prCardMeta({ reason: "Awaiting approval", issues: [1914] }), "Awaiting approval · #1914");
+  assert.equal(prCardMeta({ reason: "Awaiting approval", issues: [1, 2] }), "Awaiting approval · #1 #2");
+  assert.equal(prCardMeta({ reason: "Awaiting approval", issues: [] }), "Awaiting approval");
 });
 
 test("panel view: Capacity quick controls come first, once each, and step within the schema bounds", () => {

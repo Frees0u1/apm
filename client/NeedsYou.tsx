@@ -7,7 +7,7 @@ import { Icon, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useKept } from "./kept";
 import { Text, View } from "react-native";
-import { actorText, ago, decideRpc, discussDecision, holdMeta, holdTitle, permissionRespond, refText } from "../shared/contracts";
+import { actorText, ago, decideRpc, discussDecision, holdMeta, holdTitle, permissionRespond, prCardMeta, refText } from "../shared/contracts";
 import type { ForYouItem } from "../shared/panel.ts";
 import { useAct, type Act } from "./act";
 import { FeedRetry } from "./FeedGate";
@@ -540,12 +540,11 @@ function MergeHoldCard({ p, e }: { p: CardEnv; e: Hold }) {
   return <Row first={p.first} icon="GitMerge" iconColor={c.statusWarning} tag={p.tag} title={p.strong(holdTitle(e))} meta={p.tagged(holdMeta(e))} right={open} />;
 }
 
-// A PR that waits on the maintainer's review: `#n title`, the server's reason (and the hold, when one is on it) and Review.
+// A PR that waits on the maintainer's review: `#n title`, the server's reason and issue, and Review. The reason already covers a hold.
 function PrCard({ p, it }: { p: CardEnv; it: PrItem }) {
   const { c } = useUi();
   const review = <Btn kind="secondary" label="Review" a11y={`Review PR #${it.pr}`} disabled={!p.canOpenReview(p.repo, it.pr)} onPress={() => p.onOpenReview(p.repo, it.pr)} />;
-  const meta = [it.reason, it.hold ? holdMeta(it.hold) : null].filter(Boolean).join(" · ");
-  return <Row first={p.first} icon="GitPullRequest" iconColor={c.statusSuccess} tag={p.tag} title={p.strong(`#${it.pr}${it.title ? ` ${it.title}` : ""}`)} meta={p.tagged(meta)} right={review} />;
+  return <Row first={p.first} icon="GitPullRequest" iconColor={c.statusSuccess} tag={p.tag} title={p.strong(`#${it.pr}${it.title ? ` ${it.title}` : ""}`)} meta={p.tagged(prCardMeta(it))} right={review} />;
 }
 
 // The one card of a Needs you item: a worker's question, a held issue filing or a command to run, a decision, a merge
