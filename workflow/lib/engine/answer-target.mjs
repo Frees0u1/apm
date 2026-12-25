@@ -139,15 +139,14 @@ function queueAnswer(engine, target, a, { decision, response, grant }) {
 //   the record's lock and writes the patch it returns ({ permissions?, asks?, ...extra }; null writes nothing).
 // - event (fields after `kind` in the `permission.answer` event), result (fields before `request` in the result),
 //   denyTail (the last sentence of a deny message), grant(ask, by) (writes the "always" grant, or returns null).
-// - Optional: grantAfterSend (the grant is written after a good send, else before it), intake(answer, draft, shown,
-//   refresh) (a held filing), queue { due(), write(resume) } (a user-wait-suspended run), settleExtra(raw) (more
-//   fields for the settling patch), timed (false: the event has no waitMs and no resolution).
-// opts: { by, backend, answers, reason, note, draft, shown, resolutionBy }.
+// - Optional: grantAfterSend (the grant is written after a good send, else before it), queue { due(), write(resume) }
+//   (a user-wait-suspended run), settleExtra(raw) (more fields for the settling patch), timed (false: the event has no
+//   waitMs and no resolution).
+// opts: { by, backend, answers, reason, note, resolutionBy }.
 export async function answerTarget(engine, target, id, answer, opts) {
-  const { by, backend, answers = null, note = null, draft = null, shown = null, resolutionBy = "maintainer" } = opts;
+  const { by, backend, answers = null, note = null, resolutionBy = "maintainer" } = opts;
   const { ask } = target;
   const cleaned = answersFor(ask, answer, answers);
-  if (!cleaned) target.intake?.(answer, draft, shown, (fresh) => patchAsk(target, id, (cur) => ({ ...cur, draft: fresh })));
   // A question has no reason; a script-like command has no pattern (patternFor returns null): "always" is answered once.
   const reason = cleaned ? null : opts.reason ?? null;
   const wantsGrant = !cleaned && answer === "always" && ask?.pattern !== null;

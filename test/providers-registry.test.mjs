@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { KNOWN_PROVIDERS } from "../shared/config-schema.mjs";
+import { PROVIDER_ALIASES, providerOf } from "../shared/provider-of.mjs";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { alignMode } from "../workflow/lib/engine/recovery.mjs";
 import { paseoProviderId } from "../workflow/lib/engine/models.mjs";
@@ -25,6 +26,12 @@ test("registry: the provider ids agree with the config schema, and an unknown pr
   for (const id of PROVIDER_IDS) assert.equal(providerFor(id).id, id);
   assert.equal(providerFor("my-custom-agent"), null);
   assert.equal(paseoProviderId("my-custom-agent"), "my-custom-agent", "a profile-only provider keeps its own id as the Paseo id");
+});
+
+test("registry: the board's provider aliases cover every adapter whose Paseo id differs from its id", () => {
+  for (const id of PROVIDER_IDS) assert.equal(providerOf(paseoProviderId(id)), id, `${id} reads back from its Paseo id`);
+  const differing = Object.fromEntries(PROVIDER_IDS.filter((id) => paseoProviderId(id) !== id).map((id) => [paseoProviderId(id), id]));
+  assert.deepEqual({ ...PROVIDER_ALIASES }, differing);
 });
 
 test("registry: Paseo ids, mode words and local profiles match the values the callers had before", () => {
