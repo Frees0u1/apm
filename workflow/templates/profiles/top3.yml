@@ -1,5 +1,6 @@
 # Recommended profile "top3": Codex, Claude and Antigravity (Gemini pool) share the work. This is the profile that we run.
-# Planner and implementer start on Codex; verifier and reviewer start on Claude. Each list is also the quota-wall fallback order.
+# With the balancer on (below), admission picks the provider with the most headroom and the least load. The order of
+# each list only breaks a tie; it is also the order of the quota-wall fallback.
 # Change your own copy with `apm-flow profile set top3 <key> <value>`.
 dispatch:
   provider: codex
@@ -13,7 +14,7 @@ dispatch:
   # (engine.host) and the admission rule of #1930 also limit load. The kit defaults are 5/2/3/4/1.
   capacity: { implementer: 2, planner: 2, verifier: 2, reviewer: 2, setup: 1 }
   backlog:
-    quotaPercent: 70   # the backlog pick starts only while every quota window is below 70%; this is the kit default
+    quotaPercent: 70   # the backlog pick starts only while at least one implementer provider is below 70% on all its windows; this is the kit default
 quota:
   enabled: true
   pausePercent: 90
@@ -28,16 +29,17 @@ quota:
 # The balancer spreads work over the providers of a role: the one with the most headroom, minus loadWeight for each
 # running agent, wins. loadWeight 50 and unknownHeadroom 50 are the values of our runs (the kit default loadWeight is 10).
 balancer: { enabled: true, loadWeight: 50, unknownHeadroom: 50 }
-# Two reviewers give one review from each of two providers.
+# Up to two reviewers. The balancer and the provider of the implementer decide where each one runs.
 review:
   providers: [claude, codex, agy:gemini]
   maxReviewers: 2
 # The codex adapter has no built-in tiers, so the block below names them. Replace the model ids with the ones that
 # your account offers. Design work runs on the deep tier; planner, verifier and reviewer on the standard tier.
 # The supervisor uses the middle tier by default (#1064). Claude and Antigravity use their built-in tiers.
+# The built-in codex command has no {effort} placeholder, so an `efforts` map has no effect until you add one to
+# providers.codex.command.
 providers:
   codex:
     tiers: { light: gpt-6-luna, standard: gpt-6.2-sol, deep: gpt-6.3-astra }
     models: { S: standard, M: standard, L: standard, Design: deep, Explore: light, default: M }
     roles: { planner: standard, verifier: standard, reviewer: standard, setup: light }
-    efforts: { S: low, M: medium, L: high, planner: high, reviewer: high, verifier: medium, setup: low, default: medium }

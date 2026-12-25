@@ -13,7 +13,7 @@ dispatch:
   # (engine.host) and the admission rule of #1930 also limit load. The kit defaults are 5/2/3/4/1.
   capacity: { implementer: 2, planner: 2, verifier: 2, reviewer: 2, setup: 1 }
   backlog:
-    quotaPercent: 70   # the backlog pick starts only while every quota window is below 70%; this is the kit default
+    quotaPercent: 70   # the backlog pick starts only while at least one implementer pool is below 70% on all its windows; this is the kit default
 quota:
   enabled: true
   pausePercent: 90
@@ -24,7 +24,7 @@ quota:
 # The balancer spreads work over the two pools: the pool with the most headroom, minus loadWeight for each running
 # agent, wins. loadWeight 50 and unknownHeadroom 50 are the values of our runs (the kit default loadWeight is 10).
 balancer: { enabled: true, loadWeight: 50, unknownHeadroom: 50 }
-# Two reviewers give one review from each pool.
+# Up to two reviewers. The balancer and the pool of the implementer decide where each one runs.
 review:
   providers: [agy:claude-gpt, agy:gemini]
   maxReviewers: 2

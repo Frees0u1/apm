@@ -1,4 +1,4 @@
-# Recommended profile "frugal": one agent at a time on Claude's standard tier, one reviewer, and an early quota
+# Recommended profile "frugal": one agent per role on Claude's standard tier, one reviewer, and an early quota
 # stop, for a tight subscription. It gives up throughput to save quota. No other provider receives work.
 dispatch:
   provider: claude
@@ -21,8 +21,10 @@ balancer: { enabled: true, loadWeight: 50, unknownHeadroom: 50 }
 review:
   providers: [claude]
   maxReviewers: 1
-# S and M work runs on the standard tier; only L work runs on the deep tier.
+# S and M work and the planner, verifier and reviewer run on the standard tier. L work runs on the deep tier, and so
+# does Design work (the built-in models map keeps Design: deep).
 providers:
   claude:
     models: {S: standard, M: standard, L: deep, default: M}
+    roles: { planner: standard, verifier: standard, reviewer: standard, setup: light }
     efforts: {S: low, M: medium, L: high}
