@@ -11,6 +11,7 @@ import { shortSha } from "../shared/helpers.mjs";
 import { age } from "./format";
 import { InlineError, open as openUrl, Press, TABULAR, MONO, useUi } from "./kit";
 import { reduced, springTo, useAnimatedValue, useEnter } from "./motion";
+import { useT } from "./i18n";
 import { Group, Title } from "./panel-kit";
 import { hasNewer, hasOlder, mergedRows, NO_MERGED, oldestAt, pageOf, withPage, type MergedState } from "./recently-merged";
 import { radius, space, type } from "./tokens";
@@ -18,6 +19,7 @@ import { useNow } from "./useNow";
 
 export function RecentlyMerged({ repo, model }: { repo: string; model: readonly MergedRow[] }) {
   const { c, reduceMotion } = useUi();
+  const t = useT();
   const fetchPage = useRpc(mergedPage);
   const key = repo.toLowerCase();
   const [states, setStates] = useState<Record<string, MergedState>>({});
@@ -55,8 +57,8 @@ export function RecentlyMerged({ repo, model }: { repo: string; model: readonly 
   };
   return (
     <View style={{ gap: space[2], marginTop: space[3] }}>
-      <Title text="Recently merged" right={(
-        <Press accessibilityRole="button" aria-expanded={shown} accessibilityState={{ expanded: shown }} accessibilityLabel={shown ? "Collapse Recently merged" : "Expand Recently merged"}
+      <Title text={t("merged.title")} right={(
+        <Press accessibilityRole="button" aria-expanded={shown} accessibilityState={{ expanded: shown }} accessibilityLabel={shown ? t("merged.collapse") : t("merged.expand")}
           onPress={() => setShown(!shown)} style={{ width: 44, height: 44, borderRadius: radius.control, alignItems: "center", justifyContent: "center" }}>
           <Animated.View style={{ transform: [{ rotate: turn.interpolate({ inputRange: [0, 1], outputRange: ["-90deg", "0deg"] }) }] }}>
             <Icon name="ChevronDown" size={16} color={c.foregroundMuted} />
@@ -68,11 +70,11 @@ export function RecentlyMerged({ repo, model }: { repo: string; model: readonly 
           <Group>
             {page.map((r, i) => <MergedRowView key={r.pr} repo={repo} row={r} first={i === 0} now={now} />)}
             <View style={{ borderTopWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", justifyContent: "flex-end", paddingHorizontal: space[2] }}>
-              <Pager icon="ChevronLeft" label="Newer merges" disabled={!hasNewer(s) || busy} onPress={() => update((cur) => ({ ...cur, page: Math.max(0, cur.page - 1) }))} />
-              <Pager icon="ChevronRight" label="Older merges" disabled={!hasOlder(rows, s) || busy} onPress={() => void older()} />
+              <Pager icon="ChevronLeft" label={t("merged.newer")} disabled={!hasNewer(s) || busy} onPress={() => update((cur) => ({ ...cur, page: Math.max(0, cur.page - 1) }))} />
+              <Pager icon="ChevronRight" label={t("merged.older")} disabled={!hasOlder(rows, s) || busy} onPress={() => void older()} />
             </View>
           </Group>
-          {error ? <InlineError text={`Couldn't load older merges: ${error}`} onRetry={() => void older()} /> : null}
+          {error ? <InlineError text={t("merged.loadFailed", { error })} onRetry={() => void older()} /> : null}
         </Animated.View>
       ) : null}
     </View>
@@ -91,9 +93,10 @@ function Pager({ icon, label, disabled, onPress }: { icon: string; label: string
 
 function MergedRowView({ repo, row, first, now }: { repo: string; row: MergedRow; first: boolean; now: number }) {
   const { c } = useUi();
+  const t = useT();
   const small = { fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight } as const;
   const sha = row.sha ? shortSha(row.sha) : null;
-  const label = `Open merged PR #${row.pr}${row.title ? ` ${row.title}` : ""} on GitHub, ${sha ? `commit ${sha}, ` : ""}merged ${age(row.at, now)} ago`;
+  const label = t(sha ? "merged.row.labelCommit" : "merged.row.label", { pr: row.pr, title: row.title ? ` ${row.title}` : "", sha: sha ?? "", age: age(row.at, now) });
   return (
     <Press accessibilityRole="link" accessibilityLabel={label} onPress={() => openUrl(`https://github.com/${repo}/pull/${row.pr}`)}
       style={{ minHeight: 44, paddingHorizontal: space[4], paddingVertical: space[2], borderTopWidth: first ? 0 : 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: space[2] }}>

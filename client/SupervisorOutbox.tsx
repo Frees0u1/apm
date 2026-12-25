@@ -6,18 +6,20 @@ import { useState } from "react";
 import { Text, View } from "react-native";
 import { ago, type Narrative } from "../shared/contracts";
 import { useEngineStatus } from "./Apm";
+import { useT, type MessageKey } from "./i18n";
 import { Press, Sheet, TABULAR, useUi } from "./kit";
 import { optical, radius, space, type } from "./tokens";
 import { useNow } from "./useNow";
 
 export function SupervisorOutbox({ repo }: { repo: string }) {
   const { c, compact } = useUi();
+  const t = useT();
   const { data } = useEngineStatus(repo);
   const now = useNow();
   const [open, setOpen] = useState(false);
   const messages = data?.panel?.outbox ?? [];
   const newest = messages[0];
-  const label = newest ? `Supervisor outbox, ${messages.length} message${messages.length === 1 ? "" : "s"}, newest ${ago(newest.at, now)}` : "Supervisor outbox, no messages";
+  const label = newest ? t("supervisor.outbox.summary", { count: messages.length, age: ago(newest.at, now) }) : t("supervisor.outbox.summaryEmpty");
   return (
     <>
       <Press accessibilityRole="button" accessibilityLabel={label} onPress={() => setOpen(true)} hitSlop={compact ? 2 : 6}
@@ -25,15 +27,15 @@ export function SupervisorOutbox({ repo }: { repo: string }) {
         {compact ? <Icon name="MessageSquare" size={16} color={c.foregroundMuted} /> : (
           <View style={{ height: 32, paddingHorizontal: space[3], borderRadius: radius.pill, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, flexDirection: "row", alignItems: "center", gap: space[1] + optical }}>
             <Icon name="MessageSquare" size={14} color={c.foregroundMuted} />
-            <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foreground }}>Outbox</Text>
+            <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foreground }}>{t("supervisor.outbox.title")}</Text>
             {newest ? <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{ago(newest.at, now)}</Text> : null}
             <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
           </View>
         )}
       </Press>
-      <Sheet title="Outbox" open={open} onOpenChange={setOpen} contentContainerStyle={{ padding: space[4], gap: space[2] }}>
+      <Sheet title={t("supervisor.outbox.title")} open={open} onOpenChange={setOpen} contentContainerStyle={{ padding: space[4], gap: space[2] }}>
         {messages.length ? messages.map((m) => <Message key={m.at} m={m} now={now} />) : (
-          <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>No messages from the supervisor</Text>
+          <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{t("supervisor.outbox.empty")}</Text>
         )}
       </Sheet>
     </>
@@ -42,9 +44,10 @@ export function SupervisorOutbox({ repo }: { repo: string }) {
 
 function Message({ m, now }: { m: Narrative; now: number }) {
   const { c } = useUi();
-  const parts = [["Now", m.now], ["Stuck", m.stuck], ["Needs you", m.needs]] as const;
+  const t = useT();
+  const parts: readonly [MessageKey, string][] = [["supervisor.outbox.now", m.now], ["supervisor.outbox.stuck", m.stuck], ["supervisor.outbox.needs", m.needs]];
   return (
-    <View accessible accessibilityLabel={`${ago(m.at, now)}${m.by ? ` by ${m.by}` : ""}. ${parts.map(([k, v]) => `${k}: ${v}`).join(". ")}`}
+    <View accessible accessibilityLabel={t(m.by ? "supervisor.outbox.messageBy" : "supervisor.outbox.message", { age: ago(m.at, now), by: m.by ?? "", parts: parts.map(([k, v]) => `${t(k)}: ${v}`).join(". ") })}
       style={{ padding: space[3], gap: space[2], borderRadius: radius.card, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1 }}>
       <View style={{ flexDirection: "row", gap: space[2] }}>
         <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foregroundMuted, fontVariant: TABULAR }}>{ago(m.at, now)}</Text>
@@ -52,7 +55,7 @@ function Message({ m, now }: { m: Narrative; now: number }) {
       </View>
       {parts.map(([k, v]) => (
         <View key={k} style={{ gap: space[1] }}>
-          <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foregroundMuted }}>{k}</Text>
+          <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foregroundMuted }}>{t(k)}</Text>
           <Text style={{ fontSize: type.body.fontSize, color: c.foreground }}>{v}</Text>
         </View>
       ))}

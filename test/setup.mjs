@@ -11,13 +11,16 @@
 //     depends on (or changes) the machine's git setup, and never looks above the temporary directory for a repository;
 //   - APM_IDENTITY=human, so the git calls of the fixtures never go through the identity wrappers of an agent session;
 //   - the personal config home and the state home are fresh directories there, so no test reads or writes the real
-//     ~/.config/apm or ~/.local/state/apm. A test that sets either variable itself still wins;
+//     ~/.config/apm or ~/.local/state/apm. The caller's own APM_CONFIG_HOME or XDG_STATE_HOME does not count: the setup
+//     replaces it. A test that sets either variable itself later still wins. At exit, a guard reads the caller's real
+//     registry (repositories.json) again and fails the run when an entry under a temporary folder appeared;
 //   - npm (a test that packs the kit) keeps its cache and logs there too, not in ~/.npm, which a sandbox refuses.
 import fs from "node:fs";
 import nodeModule from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { registryPath } from "../server/apm-paths.mjs";
 import { compileCacheDir, makeRunDir, REPO_PATTERN, repoBase, SYSTEM_PATTERN, sweepRunDirs } from "../scripts/test-tmp.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -31,6 +34,38 @@ process.on("exit", () => {
   const leaked = LEAKS.filter((f) => !before.has(f) && fs.existsSync(path.join(root, f)));
   if (!leaked.length) return;
   console.error(`test guard: the run left engine state in the repository root: ${leaked.join(", ")} (a test wrote to the working folder; #1124)`);
+  process.exitCode = 1;
+});
+// The registry of the caller (before this file changes any variable). A test must never add a temporary checkout to it: a
+// CLI call without the isolated APM_CONFIG_HOME registers its folder there, and the entry stays after the folder is gone.
+// Note the temporary entries now; a new one at exit fails the run and is named. Entries of real repositories do not count
+// (the engine may refresh lastSeen during a run). A missing or unreadable registry is no leak.
+const realRegistry = registryPath({ ...process.env });
+const realOf = (p) => {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return path.resolve(p);
+  }
+};
+const systemTmp = realOf(os.tmpdir());
+const tempEntries = () => {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(realRegistry, "utf8"));
+    const roots = [systemTmp, process.env.APM_TEST_TMP && realOf(process.env.APM_TEST_TMP)].filter(Boolean);
+    return (Array.isArray(parsed?.repos) ? parsed.repos : [])
+      .filter((r) => r && typeof r.path === "string")
+      .map((r) => r.path)
+      .filter((p) => roots.some((root) => [p, realOf(p)].some((q) => q === root || q.startsWith(root + path.sep))));
+  } catch {
+    return [];
+  }
+};
+const registryBefore = new Set(tempEntries());
+process.on("exit", () => {
+  const added = tempEntries().filter((p) => !registryBefore.has(p));
+  if (!added.length) return;
+  console.error(`test guard: the run added temporary checkouts to the real registry ${realRegistry}: ${added.join(", ")} (a test ran a CLI command without the isolated APM_CONFIG_HOME; #1963)`);
   process.exitCode = 1;
 });
 // A compile cache that stays between runs, for the processes this file starts (mostly `node bin/apm-flow.mjs`). It comes
@@ -102,8 +137,8 @@ Object.assign(process.env, {
   APM_IDENTITY: "human",
 });
 
-process.env.APM_CONFIG_HOME ??= path.join(tmp, "config");
-process.env.XDG_STATE_HOME ??= path.join(tmp, "state");
+process.env.APM_CONFIG_HOME = path.join(tmp, "config");
+process.env.XDG_STATE_HOME = path.join(tmp, "state");
 process.env.npm_config_cache = path.join(tmp, "npm-cache");
 process.env.npm_config_logs_dir = path.join(tmp, "npm-logs");
 process.env.npm_config_update_notifier = "false";

@@ -34,6 +34,7 @@ import { TaskBoard, NO_PRS } from "./TaskBoard";
 import { ReviewBoard } from "./ReviewBoard";
 import { refreshSupervisorDay, SUPERVISOR_DAY_KEY } from "./SupervisorDay";
 import { initialNav, navReducer, type BoardView } from "./screen-nav";
+import { TAB, tabTimings } from "./tab-timings.ts";
 import { useBoardLanguage } from "./language";
 
 // The tab order: a view enters from the side of the tab that was chosen (the settings page is not a tab, so it fades in).
@@ -145,6 +146,8 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
     }
   }), [qc]);
   useEffect(() => () => merger.cancel(), [merger]);
+  // Leaving the board screen ends the recording, so the next entry to the same tab is a new open.
+  useEffect(() => () => tabTimings.reset(), []);
   useBoardSubscription(boardChanges, {}, (event) => {
     setLive(event.live);
     if (lastChangeVersion.current !== null && event.version > lastChangeVersion.current) merger.push(webhookScopes(event.events));
@@ -206,6 +209,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   }, [paramKey, configured]); // eslint-disable-line react-hooks/exhaustive-deps -- paramKey stands for params
 
   let body: ReactNode;
+  let boardShown = false;
   if (gate === "loading") body = <Loading />;
   else if (store.status === "error" || store.status === "invalid") {
     body = (
@@ -236,6 +240,10 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
       apm: () => <ApmView repo={repo} onSettings={openApmConfig} openAgent={openAgent} />,
       reviews: () => <TabEnginesProvider repo={repo}><ReviewBoard key={repo} q={prs} repo={repo} preview={preview.data} loginFailed={loginFailed} retrying={retrying} openAgent={openAgent} onOpenProfile={openProfile} /></TabEnginesProvider>,
     };
+    // A tab open starts when the view or the repository changes (a page that is not a tab ends the recording). It is a plain call
+    // that changes no state, so the same render twice starts one open (client/tab-timings.ts).
+    boardShown = true;
+    tabTimings.ensure(panel ? null : `${view}|${repo}`, TAB[view], repo, view);
     body = (
       <RequestsProvider repos={repos} repo={repo} login={data.login}
         openAgent={openAgent}
@@ -267,6 +275,8 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
       </RequestsProvider>
     );
   }
+  // The loading, error, login and onboarding pages are no tab: coming back to the same tab is a new open.
+  if (!boardShown) tabTimings.ensure(null);
   return (
     <UiContext.Provider value={ui}>
       <View style={{ flex: 1, backgroundColor: c.surface0 }}>{body}</View>

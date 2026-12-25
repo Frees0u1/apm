@@ -21,7 +21,7 @@ test("the shell keeps the status, the inbox and the For you model, and no runs o
 test("the For you model is one shell subscription, for the selected repository, and the badge and Needs you read it", () => {
   const engines = src("client/RepoEngines.tsx");
   assert.equal(engines.match(/useForYouFeed\(/g)?.length, 1);
-  assert.match(engines, /useForYouFeed\(repo\)/);
+  assert.match(engines, /useForYouFeed\(repo(, FOR_YOU_VIEW)?\)/);
   const users = clientFiles.filter((f) => /\buseForYouFeed\(/.test(src(f)) && f !== "client/Apm.tsx");
   assert.deepEqual(users, ["client/RepoEngines.tsx"]);
   assert.match(src("client/Screen.tsx"), /useContext\(ForYouContext\)/);

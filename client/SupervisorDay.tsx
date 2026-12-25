@@ -6,10 +6,13 @@ import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { Text, View } from "react-native";
 import { supervisorSummary, type SupervisorDay as Day } from "../shared/contracts";
+import { useT, type MessageKey } from "./i18n";
 import { Group, Title } from "./panel-kit";
 import { InlineError, msg, open, Press, Sheet, Skeleton, TABULAR, useUi } from "./kit";
 import { radius, space, type } from "./tokens";
+import { timeRpc } from "./useTabTiming";
 
+const FOR_YOU_VIEW: readonly string[] = ["reviews"];
 export const SUPERVISOR_DAY_KEY = ["apm", "supervisor-day"] as const;
 const REFRESH_MS = 60_000;
 
@@ -22,24 +25,25 @@ export function refreshSupervisorDay(run: () => Promise<unknown>) {
 
 const issueUrl = (repo: string, n: number) => `https://github.com/${repo}/issues/${n}`;
 
-type Figure = { key: string; label: string; value: number };
+type Figure = { key: string; labelKey: MessageKey; value: number };
 const supervisorFigures = (d: Day): Figure[] => [
-  { key: "swaps", label: "Swaps", value: d.swaps },
-  { key: "perm-ok", label: "Permissions approved", value: d.permissions.approved },
-  { key: "perm-up", label: "Permissions escalated", value: d.permissions.escalated },
-  { key: "code-ok", label: "Code approved", value: d.code.approved },
-  { key: "code-up", label: "Code escalated", value: d.code.escalated },
-  { key: "defects", label: "Defects", value: d.defects.length },
+  { key: "swaps", labelKey: "supervisor.day.swaps", value: d.swaps },
+  { key: "perm-ok", labelKey: "supervisor.day.permApproved", value: d.permissions.approved },
+  { key: "perm-up", labelKey: "supervisor.day.permEscalated", value: d.permissions.escalated },
+  { key: "code-ok", labelKey: "supervisor.day.codeApproved", value: d.code.approved },
+  { key: "code-up", labelKey: "supervisor.day.codeEscalated", value: d.code.escalated },
+  { key: "defects", labelKey: "supervisor.day.defects", value: d.defects.length },
 ];
 
 function Figures({ day }: { day: Day }) {
   const { c, compact } = useUi();
+  const t = useT();
   return (
     <View style={{ flexDirection: "row", flexWrap: "wrap", rowGap: space[3], columnGap: space[2] }}>
       {supervisorFigures(day).map((f) => (
         <View key={f.key} style={{ flexBasis: compact ? "30%" : "15%", flexGrow: 1, minWidth: 88, gap: space[1] }}>
           <Text style={{ ...type.section, fontVariant: TABULAR, color: f.key === "defects" && f.value > 0 ? c.statusWarning : c.foreground }}>{f.value}</Text>
-          <Text numberOfLines={2} style={{ ...type.caption, color: c.foregroundMuted }}>{f.label}</Text>
+          <Text numberOfLines={2} style={{ ...type.caption, color: c.foregroundMuted }}>{t(f.labelKey)}</Text>
         </View>
       ))}
     </View>
@@ -48,28 +52,30 @@ function Figures({ day }: { day: Day }) {
 
 function DefectsSheet({ repo, day, openState, onOpenChange, error }: { repo: string; day: Day; openState: boolean; onOpenChange(open: boolean): void; error: ReactNode }) {
   const { c } = useUi();
+  const t = useT();
   return (
-    <Sheet title="Supervisor defects today" open={openState} onOpenChange={onOpenChange} contentContainerStyle={{ gap: space[2] }}>
+    <Sheet title={t("supervisor.day.defectsTitle")} open={openState} onOpenChange={onOpenChange} contentContainerStyle={{ gap: space[2] }}>
       {error}
       {day.defects.length ? day.defects.map((d) => (
-        <Press key={d.issue} accessibilityRole="link" accessibilityLabel={`Open issue #${d.issue} on GitHub: ${d.title}`} onPress={() => open(issueUrl(repo, d.issue))}
+        <Press key={d.issue} accessibilityRole="link" accessibilityLabel={t("supervisor.day.openIssue", { n: d.issue, title: d.title })} onPress={() => open(issueUrl(repo, d.issue))}
           style={{ minHeight: 44, justifyContent: "center", paddingVertical: space[1] }}>
           <Text numberOfLines={3} style={{ ...type.title, color: c.foreground }}>
-            <Text style={{ color: c.foregroundMuted, fontVariant: TABULAR }}>#{d.issue}  </Text>{d.title || "Untitled"}
+            <Text style={{ color: c.foregroundMuted, fontVariant: TABULAR }}>#{d.issue}  </Text>{d.title || t("common.untitled")}
           </Text>
         </Press>
-      )) : <Text style={{ ...type.body, color: c.foregroundMuted }}>No process defects today</Text>}
+      )) : <Text style={{ ...type.body, color: c.foregroundMuted }}>{t("supervisor.day.noDefects")}</Text>}
     </Sheet>
   );
 }
 
 export function SupervisorDay({ repo }: { repo: string }) {
+  const t = useT();
   const read = useRpc(supervisorSummary);
   const [popup, setPopup] = useState(false);
   const q = useQuery({
     queryKey: [...SUPERVISOR_DAY_KEY, repo],
     queryFn: async () => {
-      const r = await read({ repo, refresh: forceNext || undefined });
+      const r = await timeRpc(supervisorSummary, () => read({ repo, refresh: forceNext || undefined }), FOR_YOU_VIEW);
       // A failed summary is an error with its message, so Retry reads again.
       if (r.status === "error") throw new Error(r.message);
       return r;
@@ -80,22 +86,22 @@ export function SupervisorDay({ repo }: { repo: string }) {
   if (q.error && !q.data) {
     return (
       <View style={shell}>
-        <Title text="Supervisor today" />
-        <InlineError text={`Couldn't read the supervisor summary: ${msg(q.error)}`} onRetry={() => void refreshSupervisorDay(q.refetch)} retryLabel="Retry Supervisor today" />
+        <Title text={t("supervisor.day.title")} />
+        <InlineError text={t("supervisor.day.readFailed", { error: msg(q.error) })} onRetry={() => void refreshSupervisorDay(q.refetch)} retryLabel={t("supervisor.day.retry")} />
       </View>
     );
   }
-  if (!q.data) return <View style={shell}><Title text="Supervisor today" /><Skeleton h={72} r={radius.panel} /></View>;
+  if (!q.data) return <View style={shell}><Title text={t("supervisor.day.title")} /><Skeleton h={72} r={radius.panel} /></View>;
   // No checkout of this repository on this host: nothing to read, so the section is left out (as Stats says it in its own tab).
   if (q.data.status !== "ok") return null;
   const day = q.data.day;
   // A later read failed: the last counts stay, with the error and Retry under them and in the popup.
-  const stale = q.error ? <InlineError text={`Couldn't refresh the supervisor summary: ${msg(q.error)}`} onRetry={() => void refreshSupervisorDay(q.refetch)} retryLabel="Retry Supervisor today" /> : null;
+  const stale = q.error ? <InlineError text={t("supervisor.day.refreshFailed", { error: msg(q.error) })} onRetry={() => void refreshSupervisorDay(q.refetch)} retryLabel={t("supervisor.day.retry")} /> : null;
   return (
     <View style={shell}>
-      <Title text="Supervisor today" />
+      <Title text={t("supervisor.day.title")} />
       <Group>
-        <Press accessibilityRole="button" accessibilityLabel={`Supervisor today: ${supervisorFigures(day).map((f) => `${f.value} ${f.label.toLowerCase()}`).join(", ")}. Open the defect list`}
+        <Press accessibilityRole="button" accessibilityLabel={t("supervisor.day.summary", { figures: supervisorFigures(day).map((f) => `${f.value} ${t(f.labelKey).toLowerCase()}`).join(", ") })}
           onPress={() => setPopup(true)} style={{ paddingHorizontal: space[4], paddingVertical: space[3], minHeight: 44 }}>
           <Figures day={day} />
         </Press>

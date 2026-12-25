@@ -23,9 +23,12 @@ import { AGENTS_MODES, AGENTS_MODE_KEY, DEFAULT_AGENTS_MODE, effectiveMode, type
 import { liveLine } from "./agents-plates";
 import { useLatest } from "./useLatest";
 import { useNow } from "./useNow";
+import { TAB, tabTimings } from "./tab-timings.ts";
+import { timeRpc, useTabFirstContent } from "./useTabTiming";
 import { useWebhookStatus } from "./useWebhookStatus";
 
 export const LINE_KEY = ["apm", "line"] as const;
+const AGENTS_VIEW: readonly string[] = ["agents"];
 const NO_DATA: LineData = { crates: [], stations: [], engine: { word: "", tone: "muted", facts: [], running: false }, shipped: 0, shipItems: [], repo: [], supervisor: null };
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -48,7 +51,7 @@ export function AgentsTab({ repo, openAgent, full, onFull, openRun, liteRequest,
     keptWrite("agents.liteSeen", 0, n);
     setKept("lite");
   }, [liteRequest, setKept]);
-  const modeSwitch = <Segmented options={[...AGENTS_MODES]} value={mode} onChange={(m) => { if (m === "full") onConsumeOpenRun?.(); setKept(m); if (m === "lite") onFull(false); }} a11y="Agents mode" />;
+  const modeSwitch = <Segmented options={[...AGENTS_MODES]} value={mode} onChange={(m) => { if (m !== mode) tabTimings.begin(m === "lite" ? TAB.lite : TAB.full, repo, "agents"); if (m === "full") onConsumeOpenRun?.(); setKept(m); if (m === "lite") onFull(false); }} a11y="Agents mode" />;
   return mode === "lite"
     ? <AgentsLite repo={repo} openAgent={openAgent} openRun={openRun} onConsumeOpenRun={onConsumeOpenRun} onSettings={onSettings} modeSwitch={modeSwitch} />
     : <FullFlow repo={repo} openAgent={openAgent} full={full} onFull={onFull} modeSwitch={modeSwitch} />;
@@ -56,7 +59,7 @@ export function AgentsTab({ repo, openAgent, full, onFull, openRun, liteRequest,
 
 function FullFlow({ repo, openAgent, full, onFull, modeSwitch }: { repo: string; openAgent?: (agentId: string) => void; full: boolean; onFull(next: boolean): void; modeSwitch: ReactNode }) {
   const fetchLine = useRpc(lineAt);
-  const line = useQuery({ queryKey: [...LINE_KEY, repo, "at"], queryFn: () => fetchLine({ repo }), staleTime: 0 });
+  const line = useQuery({ queryKey: [...LINE_KEY, repo, "at"], queryFn: () => timeRpc(lineAt, () => fetchLine({ repo }), AGENTS_VIEW), staleTime: 0 });
   const snap = useRepoEngineSnapshot(repo);
   // The issue states and the Tasks dispatch order, for the lane groups (the issues query is shared with Tasks).
   const issues = useLaneIssues(repo);
@@ -104,6 +107,7 @@ function FullFlow({ repo, openAgent, full, onFull, modeSwitch }: { repo: string;
     [frames.cur, sStatus, sInbox, sRuns, sQueued, sRuntime, live, clockNow, issues],
   );
   const fresh = useMemo(() => arrivals(frames.prev, shown ?? NO_DATA, issues), [frames.prev, shown, issues]);
+  useTabFirstContent(shown !== null || !!line.error, { label: TAB.full });
 
   // The push feed has no data of its own: it fails when it errored, closed or never opened within STALL_MS.
   const pushGate = feedGate(t, feed, false);

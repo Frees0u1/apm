@@ -9,6 +9,7 @@ import { useLiveAgentId } from "./Agents";
 import { inFlightFacts, type InFlightItem, type InFlightStage } from "./in-flight";
 import { open as openUrl, Press, TABULAR, useUi } from "./kit";
 import { reduced, springTo, useAnimatedValue, useEnter } from "./motion";
+import { useT, type MessageKey, type Translate } from "./i18n";
 import { Group, Title } from "./panel-kit";
 import { edgeOn } from "./tint";
 import { radius, space, type } from "./tokens";
@@ -17,24 +18,24 @@ import { useNow } from "./useNow";
 type Tone = "statusSuccess" | "statusWarning" | "statusDanger" | "foregroundMuted";
 // The chip of each stage: its word, a Lucide icon and a tone. The merge-queue stages keep the old Merge queue panel's
 // icons and tones. Work by an agent is muted, a hold or rework is warning, and a failure or block is danger.
-const IN_FLIGHT_STAGE: Record<InFlightStage, { word: string; icon: string; tone: Tone }> = {
-  merging: { word: "Merging", icon: "GitMerge", tone: "statusSuccess" },
-  syncing: { word: "Syncing", icon: "RefreshCw", tone: "statusSuccess" },
-  next: { word: "Next", icon: "ArrowRight", tone: "statusSuccess" },
-  "backing-off": { word: "Backing off", icon: "RotateCw", tone: "statusWarning" },
-  held: { word: "Held", icon: "CirclePause", tone: "statusWarning" },
-  approved: { word: "Approved", icon: "Check", tone: "statusSuccess" },
-  verifying: { word: "Verifying", icon: "ShieldEllipsis", tone: "foregroundMuted" },
-  "pending-ci": { word: "CI running", icon: "Hourglass", tone: "foregroundMuted" },
-  queued: { word: "Queued", icon: "Clock", tone: "foregroundMuted" },
-  reviewing: { word: "Reviewing", icon: "Eye", tone: "foregroundMuted" },
-  coding: { word: "Coding", icon: "Code", tone: "foregroundMuted" },
-  conflict: { word: "Conflict", icon: "TriangleAlert", tone: "statusWarning" },
-  "ci-failed": { word: "CI failed", icon: "CircleX", tone: "statusDanger" },
-  "verify-failed": { word: "Verify failed", icon: "ShieldX", tone: "statusDanger" },
-  "changes-requested": { word: "Changes requested", icon: "MessageSquare", tone: "statusWarning" },
-  designing: { word: "Designing", icon: "PenTool", tone: "foregroundMuted" },
-  blocked: { word: "Blocked", icon: "OctagonAlert", tone: "statusDanger" },
+const IN_FLIGHT_STAGE: Record<InFlightStage, { word: MessageKey; icon: string; tone: Tone }> = {
+  merging: { word: "inFlight.stage.merging", icon: "GitMerge", tone: "statusSuccess" },
+  syncing: { word: "inFlight.stage.syncing", icon: "RefreshCw", tone: "statusSuccess" },
+  next: { word: "inFlight.stage.next", icon: "ArrowRight", tone: "statusSuccess" },
+  "backing-off": { word: "inFlight.stage.backingOff", icon: "RotateCw", tone: "statusWarning" },
+  held: { word: "inFlight.stage.held", icon: "CirclePause", tone: "statusWarning" },
+  approved: { word: "inFlight.stage.approved", icon: "Check", tone: "statusSuccess" },
+  verifying: { word: "inFlight.stage.verifying", icon: "ShieldEllipsis", tone: "foregroundMuted" },
+  "pending-ci": { word: "inFlight.stage.pendingCi", icon: "Hourglass", tone: "foregroundMuted" },
+  queued: { word: "inFlight.stage.queued", icon: "Clock", tone: "foregroundMuted" },
+  reviewing: { word: "inFlight.stage.reviewing", icon: "Eye", tone: "foregroundMuted" },
+  coding: { word: "inFlight.stage.coding", icon: "Code", tone: "foregroundMuted" },
+  conflict: { word: "inFlight.stage.conflict", icon: "TriangleAlert", tone: "statusWarning" },
+  "ci-failed": { word: "inFlight.stage.ciFailed", icon: "CircleX", tone: "statusDanger" },
+  "verify-failed": { word: "inFlight.stage.verifyFailed", icon: "ShieldX", tone: "statusDanger" },
+  "changes-requested": { word: "inFlight.stage.changesRequested", icon: "MessageSquare", tone: "statusWarning" },
+  designing: { word: "inFlight.stage.designing", icon: "PenTool", tone: "foregroundMuted" },
+  blocked: { word: "inFlight.stage.blocked", icon: "OctagonAlert", tone: "statusDanger" },
 };
 
 // The group: a heading with the count, and a chevron button on the right that folds the rows on `glide`; left out when empty.
@@ -42,6 +43,7 @@ export function InFlight({ items, prOf, onOpenReview, openAgent }: {
   items: InFlightItem[]; prOf(repo: string, n: number): Pr | undefined; onOpenReview(pr: Pr): void; openAgent?: (agentId: string) => void;
 }) {
   const { c, reduceMotion } = useUi();
+  const t = useT();
   const [shown, setShown] = useState(true);
   const enter = useEnter(shown, { reduceMotion });
   const turn = useAnimatedValue(shown ? 1 : 0);
@@ -54,8 +56,8 @@ export function InFlight({ items, prOf, onOpenReview, openAgent }: {
   return (
     <View style={{ gap: space[2], marginTop: space[3] }}>
       {/* The title stays a heading outside the button, so a screen reader can jump to it; the chevron is the toggle. */}
-      <Title text="In flight" count={items.length} right={(
-        <Press accessibilityRole="button" aria-expanded={shown} accessibilityState={{ expanded: shown }} accessibilityLabel={shown ? "Collapse In flight" : "Expand In flight"}
+      <Title text={t("inFlight.title")} count={items.length} right={(
+        <Press accessibilityRole="button" aria-expanded={shown} accessibilityState={{ expanded: shown }} accessibilityLabel={shown ? t("inFlight.collapse") : t("inFlight.expand")}
           onPress={() => setShown(!shown)} style={{ width: 44, height: 44, borderRadius: radius.control, alignItems: "center", justifyContent: "center" }}>
           <Animated.View style={{ transform: [{ rotate: turn.interpolate({ inputRange: [0, 1], outputRange: ["-90deg", "0deg"] }) }] }}>
             <Icon name="ChevronDown" size={16} color={c.foregroundMuted} />
@@ -76,25 +78,27 @@ export function InFlight({ items, prOf, onOpenReview, openAgent }: {
 }
 
 // The press target: the agent that works on the PR now, else the review sheet, else GitHub when the list lacks the PR.
-function pressTarget(p: { repo: string; n: number; liveAgentId: string | null; openAgent?: (agentId: string) => void; pr: Pr | undefined; onOpenReview(pr: Pr): void }) {
+function pressTarget(p: { repo: string; n: number; title: string; liveAgentId: string | null; openAgent?: (agentId: string) => void; pr: Pr | undefined; onOpenReview(pr: Pr): void }, t: Translate) {
   const { liveAgentId, openAgent, pr } = p;
-  if (liveAgentId && openAgent) return { verb: "Open the agent on", go: () => openAgent(liveAgentId) };
-  if (pr) return { verb: "Open review of", go: () => p.onOpenReview(pr) };
-  return { verb: "Open on GitHub", go: () => openUrl(`https://github.com/${p.repo}/pull/${p.n}`) };
+  const values = { pr: p.n, title: p.title ? ` ${p.title}` : "" };
+  if (liveAgentId && openAgent) return { label: t("inFlight.row.openAgent", values), go: () => openAgent(liveAgentId) };
+  if (pr) return { label: t("inFlight.row.openReview", values), go: () => p.onOpenReview(pr) };
+  return { label: t("inFlight.row.openGithub", values), go: () => openUrl(`https://github.com/${p.repo}/pull/${p.n}`) };
 }
 
 function InFlightRowView({ item, first, now, pr, onOpenReview, openAgent }: {
   item: InFlightItem; first: boolean; now: number; pr: Pr | undefined; onOpenReview(pr: Pr): void; openAgent?: (agentId: string) => void;
 }) {
   const { c } = useUi();
+  const t = useT();
   const { repo, row } = item;
   const liveAgentId = useLiveAgentId({ repo, number: row.pr, issues: row.issues, agents: pr?.agents ?? [] });
   const look = IN_FLIGHT_STAGE[row.stage];
-  const facts = inFlightFacts(row.stage, row.merge, now);
+  const facts = inFlightFacts(row.stage, row.merge, now, t);
   const position = row.stage === "next" ? row.merge?.position ?? null : null;
   const title = row.title ?? pr?.title ?? "";
-  const target = pressTarget({ repo, n: row.pr, liveAgentId, openAgent, pr, onOpenReview });
-  const label = [`${target.verb} PR #${row.pr}${title ? ` ${title}` : ""}`, look.word, position ? `position ${position}` : null, ...facts].filter(Boolean).join(", ");
+  const target = pressTarget({ repo, n: row.pr, title, liveAgentId, openAgent, pr, onOpenReview }, t);
+  const label = [target.label, t(look.word), position ? t("inFlight.row.position", { n: position }) : null, ...facts].filter(Boolean).join(", ");
   const small = { fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight } as const;
   return (
     <Press accessibilityRole="button" accessibilityLabel={label} onPress={target.go}
@@ -113,12 +117,13 @@ function InFlightRowView({ item, first, now, pr, onOpenReview, openAgent }: {
 // The stage chip: the stage word and icon in the stage tone on a thin outline.
 function StageChip({ stage }: { stage: InFlightStage }) {
   const { c } = useUi();
+  const t = useT();
   const look = IN_FLIGHT_STAGE[stage];
   const color = c[look.tone];
   return (
     <View style={{ flexShrink: 0, flexDirection: "row", alignItems: "center", gap: space[1], height: 24, paddingHorizontal: space[2], borderRadius: radius.control - space[1], borderWidth: 1, borderColor: color }}>
       <Icon name={look.icon} size={12} color={color} />
-      <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, fontWeight: "600", color }}>{look.word}</Text>
+      <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, fontWeight: "600", color }}>{t(look.word)}</Text>
     </View>
   );
 }
