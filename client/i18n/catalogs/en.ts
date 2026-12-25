@@ -229,7 +229,7 @@ const clientMessages = {
 
   "agents.title": "Agents",
   "agents.onRef": "Agents on {ref}",
-  "agents.countShowAll": { one: "{count} agent on {ref}, show all", other: "{count} agents on {ref}, show all" },
+  "agents.countShowAll": "{count} agents on {ref}, show all",
   "agents.profile.a11y": "Profile of {who}",
   "agents.profile.a11yState": "Profile of {who}, {state}",
   "agents.profile.title": "Agent profile",
@@ -244,7 +244,7 @@ const clientMessages = {
   "agents.mode.a11y": "Agents mode",
   "agents.mode.full": "Full flow",
   "agents.mode.lite": "Lite",
-  "agents.ship.earlierA11y": { one: "{count} earlier merged pull request", other: "{count} earlier merged pull requests" },
+  "agents.ship.earlierA11y": "{count} earlier merged pull requests",
   "agents.ship.earlier": "+{count} earlier",
   "agents.ship.merged": "Merged",
   "agents.ship.pr": "PR {pr}",

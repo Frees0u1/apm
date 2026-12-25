@@ -750,6 +750,10 @@ test("rework draws a loop from merge to implement only with a recorded hand-back
 test("ship belt labels, animation guards, windowing, slot positions, and brief target", () => {
   assert.equal(shipLabel(212, 230, t), "Merged #212 PR 230");
   assert.equal(shipLabel(null, 231, t), "Merged PR 231");
+  assert.equal(t("agents.ship.earlierA11y", { count: 1 }), "1 earlier merged pull requests");
+  assert.equal(t("agents.ship.earlierA11y", { count: 3 }), "3 earlier merged pull requests");
+  assert.equal(t("agents.countShowAll", { count: 1, ref: "#212" }), "1 agents on #212, show all");
+  assert.equal(t("agents.countShowAll", { count: 4, ref: "#212" }), "4 agents on #212, show all");
   // Live merges animate; only reduced motion lands the belt crates at once.
   assert.equal(shipAnimates({ reduceMotion: true }), false);
   assert.equal(shipAnimates({ reduceMotion: false }), true);
