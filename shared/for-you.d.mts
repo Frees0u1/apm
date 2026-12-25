@@ -1,5 +1,5 @@
 import type { Ask, Decision, MergeEntry, MergeQueue, SupervisorCardStatus, SupervisorHandled, SupervisorInbox, SupervisorMode } from "./panel.ts";
-import type { PrPlacementCode, PrPlacementInput, QueuedJobLike, RunLike } from "./review-placement.mjs";
+import type { PrPlacementCode, PrPlacementInput, QueuedJobLike, ReasonMessage, RunLike } from "./review-placement.mjs";
 
 export type ForYouCategory = "question" | "approval" | "run" | "pr";
 
@@ -77,6 +77,7 @@ export type ForYouItem =
       pr: number;
       title: string | null;
       reason: string;
+      reasonMsg?: ReasonMessage;
       code: PrPlacementCode;
       draft: boolean;
       issues: number[];
@@ -91,6 +92,8 @@ export type ForYouItem =
       pr: number;
       title: string | null;
       reason: string;
+      /** Absent when `reason` is the free engine text of the hold. */
+      reasonMsg?: ReasonMessage;
       entry: MergeEntry;
       supervisorStatus?: SupervisorCardStatus;
     };
@@ -112,6 +115,7 @@ export type InFlightRow = {
   title: string | null;
   stage: InFlightStage;
   reason: string;
+  reasonMsg?: ReasonMessage;
   /** 0-based sort index by distance to merge. */
   position: number;
   merge: InFlightMergeFacts | null;
