@@ -420,6 +420,12 @@ test("isCloseIssueOption matches an option that closes the issue and no other (#
     { label: "Close without changes", does: "x" },
     { label: "Stop", does: "Closes the issue as not planned; nothing is built" },
     { label: "Close as won't fix", does: "x" },
+    { label: "Close #12 as duplicate of #99", does: "x" },
+    { label: "Close as duplicate of #99", does: "x" },
+    { label: "Close #12 (already fixed in PR #55)", does: "x" },
+    { label: "Close issue #12 as not reproducible", does: "x" },
+    { label: "Close issue", does: "x" },
+    { label: "Close issue as not planned", does: "x" },
   ]) assert.equal(is(o, 12), true, JSON.stringify(o));
   for (const o of [
     { label: "Drop it", does: "the field goes" },
@@ -428,6 +434,9 @@ test("isCloseIssueOption matches an option that closes the issue and no other (#
     { label: "Close #999 as duplicate", does: "x" },
     { label: "Do not close #12", does: "keep going" },
     { label: "Keep #12 open", does: "x" },
+    { label: "Close PR #55", does: "Close it" },
+    { label: "Close #999 as duplicate", does: "Close it without changes" },
+    { label: "Close the modal", does: "Close it" },
     { label: "Wait for #99", does: "close the issue as stale later", subscribe: { signal: "issue-closed", target: 99 } },
   ]) assert.equal(is(o, 12), false, JSON.stringify(o));
 });
@@ -458,6 +467,19 @@ test("when every worker option closes the issue, the card has the no-options lay
   const some = await ask(engine, "implementer", "i2", { options: [{ id: "A", label: "Close it", does: "x" }, { id: "B", label: "Keep it", does: "y" }, { id: "C", label: "Other", does: "z" }], recommend: "B" }, {});
   assert.deepEqual(some.options.map((o) => o.id), ["B", "C", "reply", "block", "close"]);
   assert.equal(decisions.readDecision(dir, some.id).recommendation.option, "B");
+  // A recommendation of an id the card lacks is skipped, with no error.
+  const absent = await ask(engine, "implementer", "i3", { options: [{ id: "A", label: "Keep it", does: "y" }, { id: "B", label: "Other", does: "z" }], recommend: "F" }, {});
+  assert.equal(decisions.readDecision(dir, absent.id).recommendation ?? null, null);
+});
+
+test("a verifier's PR card keeps an option that closes the issue and redirects no recommendation (#1912 AC-1)", async (t) => {
+  const { dir, engine } = setup(t, { issues: [issue(12, ["PendingReview"])] });
+  const { openAsk } = await import("../workflow/lib/engine/asks.mjs");
+  const closeOpts = [{ id: "A", label: "Close #12 as not planned", does: "x" }, { id: "B", label: "Keep it", does: "y" }];
+  const v = openAsk(engine, { run: "v2", ref: { issue: 12, pr: 55 }, delivery: {} }, { role: "verifier", status: "needs-user", needs: "?", options: closeOpts, recommend: "A", pr: 55, head: "a".repeat(40) }, engine.now());
+  assert.ok(v.options.some((o) => o.id === "A"));
+  assert.ok(!v.options.some((o) => o.id === "close"));
+  assert.equal(decisions.readDecision(dir, v.id).recommendation.option, "A");
 });
 
 test("non-Blocked Ready issue with open ask or waiting binding is not re-picked or woken; GitHub reply dismisses and re-plans (#771 AC-3)", async (t) => {

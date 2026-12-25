@@ -55,7 +55,7 @@ export const authorizedMaintainer = (engine, answer) => {
 
 // Whether a worker's option means "close or drop this issue". Such an option has no effect of its own (only the built-in
 // `close` option runs `work close`), so openAsk() leaves it off the card. A wait option (`subscribe`), a negated or
-// keep-open phrase, and any text naming a PR or another issue is never one.
+// keep-open phrase, and a "close" whose object is a PR, another issue or another noun is never one.
 const CLOSE_DISPOSITION = "not planned|not reproducible|won'?t fix|duplicate|stale|obsolete|invalid|already fixed|no longer needed|cannot reproduce|can'?t reproduce";
 export function isCloseIssueOption(option, issue) {
   if (!option || option.subscribe) return false;
@@ -63,15 +63,18 @@ export function isCloseIssueOption(option, issue) {
     const t = String(text ?? "").trim();
     if (!/\bclos(?:e|es|ing)\b/i.test(t)) return false;
     if (/\b(?:do not|don'?t|never|not)\s+clos(?:e|ing)\b|\b(?:keep|leave|stay)s?\b[^.;]*\bopen\b/i.test(t)) return false;
-    if (/\bPRs?\b|\bpull requests?\b/i.test(t)) return false;
-    if ([...t.matchAll(/#(\d+)/g)].some((m) => Number(m[1]) !== Number(issue))) return false;
-    const self = issue ? `#${issue}\\b|` : "";
-    return new RegExp(`\\bclos(?:e|es|ing)\\s+(?:${self}(?:this|the|current)\\s+(?:issue|ticket|bug|task)\\b)`, "i").test(t)
-      || new RegExp(`\\bclos(?:e|es|ing)\\s+(?:it\\s+)?(?:as\\s+)?(?:${CLOSE_DISPOSITION})`, "i").test(t)
-      || /\bclos(?:e|es|ing)\s+(?:it\s+)?without\s+(?:changes?|action|fixing)\b/i.test(t)
-      || /^clos(?:e|es)(?:\s+it)?\s*[.!]?$/i.test(t);
+    // Judge the words right after each "close": its object (this issue, #<issue>, nothing, "it") and then a disposition.
+    // A PR, another issue or any other noun right after "close" is not this issue.
+    return [...t.matchAll(/\bclos(?:e|es|ing)\b/gi)].some((m) => {
+      if (/\b(?:do not|don'?t|never|not)\s*$/i.test(t.slice(0, m.index))) return false;
+      const after = t.slice(m.index + m[0].length).trimStart();
+      const object = after.match(/^(?:(?:(?:this|the|current)\s+)?(?:issue|ticket|bug|task)\s+#(\d+)|#(\d+)|(?:(?:this|the|current)\s+)?(?:issue|ticket|bug|task)(?=\s*(?:$|[.,;:!)]|\s(?:as|without|and)\b)))/i);
+      if (object) return !(object[1] ?? object[2]) || Number(object[1] ?? object[2]) === Number(issue);
+      return new RegExp(`^(?:it\\s*)?(?:$|[.,;:!]|(?:as\\s+)?(?:${CLOSE_DISPOSITION})|without\\s+(?:changes?|action|fixing)\\b)`, "i").test(after);
+    });
   };
-  return closesIssue(option.label) || closesIssue(option.does);
+  // A label that names its own close target decides alone: a label that closes a PR does not become this issue through a `does` of "Close it".
+  return /\bclos(?:e|es|ing)\b/i.test(String(option.label ?? "")) ? closesIssue(option.label) : closesIssue(option.does);
 }
 
 // The card a needs-user report opens (null for another role or status). `priorState` is what the publisher recorded.
