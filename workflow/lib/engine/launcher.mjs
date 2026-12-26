@@ -205,7 +205,8 @@ function verifyFacts(v, config = {}) {
     lines.push("- Self-review is disabled (`selfReview.enabled: false`); do not require a Self-review entry or a `ponytail-review` skill trace.");
   }
   const r = v.reviews;
-  if (!r || !r.planned) lines.push("- The plan asks for no independent reviewer.");
+  if (!r) lines.push("- The engine has no reviewer record for this PR. Read the plan comment for the planned reviewers.");
+  else if (!r.planned) lines.push("- The plan asks for no independent reviewer.");
   else lines.push(`- Reviewers: ${r.returned}/${r.planned} returned${r.skipped ? `, ${r.skipped} skipped by a maintainer approval` : ""}${r.missing ? `, ${r.missing} never reported` : ""}; they reviewed ${r.head}. Every finding they posted must be fixed by a commit or rejected with factual evidence.`);
   const s = v.skills;
   if (s?.unavailable) lines.push("- Skill check unavailable; run `apm-flow skills check <pr>`.");

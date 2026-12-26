@@ -8,7 +8,9 @@ import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import * as implementers from "../workflow/lib/engine/implementers.mjs";
 import { panelState, pendingPermissions } from "../workflow/lib/engine/panel.mjs";
-import { answerPermission, resolvePermissionTarget } from "../workflow/lib/engine/permissions.mjs";
+import { admit, gatherAdmitContext } from "../workflow/lib/engine/admit.mjs";
+import { hasFreeRoleSlot } from "../workflow/lib/engine/non-blocking.mjs";
+import { ORPHAN_STOP_MS, answerPermission, resolvePermissionTarget } from "../workflow/lib/engine/permissions.mjs";
 import { engineRead } from "../workflow/lib/engine/reads.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { settleSignals } from "../workflow/lib/engine/signal-expiry.mjs";
@@ -337,4 +339,140 @@ test("review-fix: covered live run clears stale binding permissions; queued inbo
   assert.equal(b.asks, undefined);
   assert.equal(b.orphanLive, undefined);
   assert.equal(pendingPermissions([liveRun], null, implementers.listBindings(state)).length, 0);
+});
+
+// A bound session that runs in the backend with no live engine run.
+function orphanSession(ctx, { inbox = false } = {}) {
+  const { worktree, state, engine, agents } = ctx;
+  implementers.bindAgent(state, 660, {
+    agent: { kind: "paseo", agentId: "9e73a8cf", run: "c4c1ef71a6ca", provider: "claude", model: "sonnet" },
+    provider: "claude", model: "sonnet", worktree, pr: null,
+  }, "test", engine.now());
+  if (inbox) implementers.postEvent(state, 660, { key: "retry:1", kind: "implement", source: "maintainer", text: "Continue." }, engine.now());
+  agents.set("9e73a8cf", { handle: { kind: "paseo", agentId: "9e73a8cf", cwd: worktree }, status: "running", archived: false, pendingPermissions: 0, requests: [] });
+}
+
+function liveRun(ctx, issue) {
+  const r = runs.newRun({ repo: "acme/widgets", issue, role: "implementer", phase: "implement" }, ctx.engine.now());
+  r.state = "running";
+  runs.createRun(ctx.state, r, ctx.engine.now());
+}
+
+const turnJob = { role: "implementer", issue: 660, phase: "revise", turn: { kind: "revise", head: null, events: [] }, provider: "claude", model: "sonnet", pinned: true };
+const admitCtx = (c, job) => gatherAdmitContext(c.config, c.dir, { state: c.state, store: c.store, job, now: c.engine.now(), issue: null, openIssues: new Set() });
+
+test("#1985 AC-1, AC-6: the turn of an orphan-live binding is admitted although every implementer slot is busy", async (t) => {
+  const c = setup(t);
+  orphanSession(c, { inbox: true });
+  liveRun(c, 1);
+  liveRun(c, 2);
+  await brokerPass(c.engine);
+  assert.equal(implementers.readBinding(c.state, 660).orphanLive?.agentId, "9e73a8cf");
+  const d = admit(turnJob, admitCtx(c, turnJob));
+  assert.equal(d.ok, true, d.reasons.join("; "));
+  // The turn of a binding with no live session waits for a slot.
+  const other = { ...turnJob, issue: 661 };
+  assert.match(admit(other, admitCtx(c, other)).reasons.join(), /capacity: 3 of 2 implementer/);
+});
+
+test("#1985 review: a turn that starts a new agent (fresh session, approved replacement) takes a slot like any start", async (t) => {
+  for (const flag of ["freshSession", "replaceApproved"]) {
+    const c = setup(t);
+    orphanSession(c, { inbox: true });
+    liveRun(c, 1);
+    liveRun(c, 2);
+    await brokerPass(c.engine);
+    implementers.editBinding(c.state, 660, (cur) => ({ ...cur, [flag]: { by: "alice", at: "2026-12-14T00:39:00.000Z" } }), c.engine.now());
+    assert.match(admit(turnJob, admitCtx(c, turnJob)).reasons.join(), /capacity:/, flag);
+  }
+});
+
+test("#1985 review: the non-blocking resume and the slot count see an orphan session as a busy slot", async (t) => {
+  const c = setup(t);
+  orphanSession(c);
+  liveRun(c, 1);
+  assert.equal(hasFreeRoleSlot(runs.listRuns(c.state), "implementer", c.config, c.state), true);
+  await brokerPass(c.engine);
+  assert.equal(hasFreeRoleSlot(runs.listRuns(c.state), "implementer", c.config, c.state), false);
+  assert.equal(hasFreeRoleSlot(runs.listRuns(c.state), "implementer", c.config), true, "no state: runs only");
+});
+
+test("#1985 review: an inbox event that dispatchTurns would not send does not keep an orphan alive", async (t) => {
+  for (const hold of [(cur) => ({ ...cur, stall: { reason: "x", at: "2026-12-14T00:39:00.000Z" } }), (cur) => ({ ...cur, paused: { by: "alice" } }), (cur) => ({ ...cur, refusal: { kind: "revise", reasons: ["held: #660 (maintainer)"], at: "2026-12-14T00:39:00.000Z" } })]) {
+    const c = setup(t);
+    orphanSession(c, { inbox: true });
+    const calls = [];
+    c.backend.cancel = async (h) => calls.push(h.agentId);
+    await brokerPass(c.engine);
+    implementers.editBinding(c.state, 660, hold, c.engine.now());
+    c.advance(ORPHAN_STOP_MS + 1000);
+    await brokerPass(c.engine);
+    assert.deepEqual(calls, ["9e73a8cf"]);
+  }
+});
+
+test("#1985 AC-2: once a live run covers the session, the binding is no longer an orphan and takes no second slot", async (t) => {
+  const c = setup(t);
+  orphanSession(c, { inbox: true });
+  await brokerPass(c.engine);
+  const r = runs.newRun({ repo: "acme/widgets", issue: 660, role: "implementer", phase: "revise" }, c.engine.now());
+  r.state = "running";
+  r.backend = { kind: "paseo", agentId: "9e73a8cf" };
+  runs.createRun(c.state, r, c.engine.now());
+  await brokerPass(c.engine);
+  assert.equal(implementers.readBinding(c.state, 660).orphanLive, undefined);
+  assert.equal(admitCtx(c, { role: "implementer", issue: 9, pr: 5 }).active.implementer, 1);
+});
+
+test("#1985 AC-4: a live orphan session counts as a busy implementer slot for other jobs", async (t) => {
+  const c = setup(t);
+  orphanSession(c);
+  liveRun(c, 1);
+  await brokerPass(c.engine);
+  const job = { role: "implementer", issue: 9, pr: 5 };
+  const ctx = admitCtx(c, job);
+  assert.equal(ctx.active.implementer, 2);
+  assert.match(admit(job, ctx).reasons.join(), /capacity: 2 of 2 implementer/);
+});
+
+test("#1985 AC-5: the orphaned-session fact names the reason that refuses the waiting turn", async (t) => {
+  const c = setup(t);
+  orphanSession(c, { inbox: true });
+  await brokerPass(c.engine);
+  implementers.setRefusal(c.state, 660, { kind: "revise", reasons: ["paused: claude (rate limit)"], selfClearing: true }, c.engine.now());
+  const fact = computeWatch(c.engine, null, c.engine.now()).find((f) => f.kind === "orphaned-session");
+  assert.match(fact.text, /refused: paused: claude \(rate limit\)/);
+});
+
+test("#1985 AC-3: an orphan with no queued turn is cancelled, never archived, after the limit; a dry run does nothing", async (t) => {
+  const c = setup(t);
+  orphanSession(c);
+  const calls = [];
+  c.backend.cancel = async (h) => calls.push(["cancel", h.agentId]);
+  c.backend.archive = async (h) => calls.push(["archive", h.agentId]);
+  await brokerPass(c.engine);
+  c.advance(ORPHAN_STOP_MS - 1000);
+  await brokerPass(c.engine);
+  assert.deepEqual(calls, []);
+  c.advance(2000);
+  await brokerPass({ ...c.engine, dryRun: true });
+  assert.deepEqual(calls, []);
+  assert.equal(implementers.readBinding(c.state, 660).orphanLive?.agentId, "9e73a8cf");
+  await brokerPass(c.engine);
+  assert.deepEqual(calls, [["cancel", "9e73a8cf"]]);
+  assert.equal(implementers.readBinding(c.state, 660).orphanLive, undefined);
+  assert.equal(c.state.events.read({ kind: "implementer.orphan-stopped" }).length, 1);
+});
+
+test("#1985 AC-3: a queued turn or a failed cancel keeps the orphan", async (t) => {
+  const c = setup(t);
+  orphanSession(c, { inbox: true });
+  c.backend.cancel = async () => { throw new Error("down"); };
+  await brokerPass(c.engine);
+  c.advance(ORPHAN_STOP_MS + 1000);
+  await brokerPass(c.engine);
+  assert.ok(implementers.readBinding(c.state, 660).orphanLive, "a queued turn will claim it");
+  implementers.editBinding(c.state, 660, (cur) => ({ ...cur, inbox: [] }), c.engine.now());
+  await brokerPass(c.engine);
+  assert.ok(implementers.readBinding(c.state, 660).orphanLive, "a failed cancel is tried again on the next tick");
 });

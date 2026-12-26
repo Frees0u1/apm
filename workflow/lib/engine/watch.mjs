@@ -24,7 +24,7 @@ import { shortSha } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { labelNames } from "../../../shared/queue-order.mjs";
 import { openDecisions } from "./decisions.mjs";
-import { listBindings } from "./implementers.mjs";
+import { listBindings, refusalOf } from "./implementers.mjs";
 import { runtimeGates } from "./admit.mjs";
 import { isMaintainer, phaseOf } from "../protocol.mjs";
 import { outsideBlock } from "./outside-blocked.mjs";
@@ -106,7 +106,8 @@ const bindingPermissionFact = (w, { b, run, request, ask }) => {
 const orphanedSessionFact = (w, b, liveAgentIds) => {
   if (!b.orphanLive || liveAgentIds.has(b.agent.agentId)) return;
   const ref = { issue: b.issue, pr: b.pr ?? null };
-  w.add({ key: `orphaned-session:${b.issue}:${b.agent.agentId}`, kind: "orphaned-session", issue: b.issue, pr: b.pr ?? null, text: `bound implementer session ${b.agent.agentId} for ${target(ref)} is ${b.orphanLive.status ?? "live"} in the backend with no live engine run${b.orphanLive.pendingPermissions ? ` (${b.orphanLive.pendingPermissions} pending permission)` : ""}`, since: b.orphanLive.at ?? null });
+  const refused = refusalOf(b);
+  w.add({ key: `orphaned-session:${b.issue}:${b.agent.agentId}`, kind: "orphaned-session", issue: b.issue, pr: b.pr ?? null, text: `bound implementer session ${b.agent.agentId} for ${target(ref)} is ${b.orphanLive.status ?? "live"} in the backend with no live engine run${b.orphanLive.pendingPermissions ? ` (${b.orphanLive.pendingPermissions} pending permission)` : ""}${refused ? `; its waiting turn is refused: ${refused.reasons.join("; ")}` : ""}`, since: b.orphanLive.at ?? null });
 };
 
 // The facts keep their order: the requests of the live runs, then for each binding its requests and its orphaned session.

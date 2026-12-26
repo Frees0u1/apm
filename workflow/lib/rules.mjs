@@ -562,6 +562,8 @@ const NAMED = {
   "intake-file local": isLocalIntakeFile,
   // A web search (a query, no URL: Claude `WebSearch`, agy `search_web`); a page fetch carries a URL and matches no rule.
   "web-search": (u) => u.kind === "fetch" && !u.url && !!u.query,
+  // A page fetch of an https URL with no credentials and no port but 443, on a trusted domain or a subdomain of it (broker decide sets u.trusted from ctx.trustedDomains).
+  "fetch trusted": (u) => u.kind === "fetch" && !!u.url && !!u.trusted,
   // A skill load by exact name from the configured list (broker decide sets u.configured from ctx.skills).
   "skill configured": (u) => u.kind === "skill" && !!u.configured,
   test: (u) => u.kind === "command" && u.cap === "test",
@@ -646,8 +648,8 @@ export const DENY_HINTS = {
 };
 const allow = (...m) => m.map((match) => ({ match, decision: "allow" }));
 const deny = (...m) => m.map((match) => ({ match, decision: "deny" }));
-// What every role may do: read the tree, git and GitHub, search the web, and load a configured skill.
-const READ = ["read-search", "git-read", "gh-read", "web-search", "skill configured"];
+// What every role may do: read the tree, git and GitHub, search the web, fetch a page of a trusted domain, and load a configured skill.
+const READ = ["read-search", "git-read", "gh-read", "web-search", "fetch trusted", "skill configured"];
 // The free Figma tools the design-review path uses (workflow/spec/design-review.md section 3), on any Figma server name
 // (`figma`, `claude_ai_Figma`). Generative and read-metered tools are not listed, so they keep their decision.
 const FIGMA_FREE = ["whoami", "generate_figma_design", "send_code_to_figma", "create_new_file"].flatMap((t) => [`mcp *figma*/${t}`, `mcp *Figma*/${t}`]);

@@ -2,7 +2,7 @@
 // permission/question input or a standby implementer binding waits on an open decision card past waitMinutes.
 // The Paseo agent, worktree, branch, and binding stay intact so the task resumes cleanly once answered.
 import { ignore } from "../../../shared/ignore.mjs";
-import { capacityFor } from "./admit.mjs";
+import { capacityFor, orphanSlots } from "./admit.mjs";
 import { openDecisions } from "./decisions.mjs";
 import { bindingWaits, editBinding, listBindings } from "./implementers.mjs";
 import { activeByRole, isActive, isPermissionWaiting, listRuns, updateRun } from "./runs.mjs";
@@ -80,9 +80,9 @@ export function setNonBlocking(stateOrDir, config, { enabled, waitMinutes, by = 
   return nonBlockingState(st, config);
 }
 
-export function hasFreeRoleSlot(runs, role, config) {
+export function hasFreeRoleSlot(runs, role, config, state = null) {
   const cap = capacityFor(config || {}, role);
-  const used = activeByRole(runs)[role] ?? 0;
+  const used = (activeByRole(runs)[role] ?? 0) + (role === "implementer" && state ? orphanSlots(state, runs).length : 0);
   return used < cap;
 }
 
@@ -132,7 +132,7 @@ export async function nonBlockingStep(engine) {
     }
     const backend = engine.backends?.[r.backend?.kind] ?? engine.backend ?? engine.launcher?.backend ?? null;
     if (pending && backend && r.backend) {
-      if (!hasFreeRoleSlot(runs, r.role, engine.config)) continue;
+      if (!hasFreeRoleSlot(runs, r.role, engine.config, st)) continue;
       try {
         await backend.respondToPermission(r.backend, pending.requestId, pending.response);
         updateRun(st, r.run, (cur) => {
