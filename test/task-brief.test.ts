@@ -3,9 +3,10 @@ import { test } from "node:test";
 import { AGENT_ROLES, PROVIDER_COLOR, ROLE_ICON, type CardAgent } from "../shared/agents.ts";
 import { lineBriefSchema, type LineBrief } from "../shared/agents-line.ts";
 import { FACTORY } from "../client/agents-line.ts";
-import { t } from "../client/i18n/index.ts";
+import { CATALOGS } from "../client/i18n/catalogs/index.ts";
+import { createI18n, t } from "../client/i18n/index.ts";
 import type { RunRow } from "../shared/contracts.ts";
-import { badgeOf, OTHER, handOffText, headlineText, briefActions, briefIssue, briefView, crateBrief, issueBrief, robotBrief, rowBrief, selectedRun, span, type BriefRow } from "../client/task-brief.ts";
+import { badgeOf, OTHER, handOffText, headlineAge, headlineText, briefActions, briefIssue, briefView, crateBrief, issueBrief, robotBrief, rowBrief, selectedRun, span, type BriefRow } from "../client/task-brief.ts";
 
 const T = Date.parse("2026-12-18T10:00:00.000Z");
 const iso = (min: number) => new Date(T + min * 60_000).toISOString();
@@ -328,7 +329,20 @@ test("the headline reads who and when first, then the run's meta", () => {
   assert.equal(h.who, "Started by you · 12m ago");
   assert.equal(h.meta, "run 3983cb65 · claude · opus · attempt 2");
   assert.equal(headlineText(t, row("running", { run: "r9" }), "engine", "5s").meta, "run r9 · claude · attempt 1");
-  assert.equal(headlineText(t, row("running"), "engine", "never").who, "Started by engine");
+  assert.equal(headlineText(t, row("running"), "engine", null).who, "Started by engine");
+});
+
+test("the headline omits the age when a run has no timestamp in zh-CN and keeps it with a start or admit time", () => {
+  const i18n = createI18n(CATALOGS);
+  i18n.setLanguage("zh-CN");
+  const zh = i18n.t;
+  const noTime = row("running", { times: {} });
+  assert.equal(headlineAge(noTime, NOW, zh), null);
+  assert.equal(headlineText(zh, noTime, "engine", headlineAge(noTime, NOW, zh)).who, "由 engine 启动");
+  const withStart = row("running", { times: { started: iso(588) } });
+  assert.equal(headlineText(zh, withStart, "engine", headlineAge(withStart, NOW, zh)).who, "由 engine 启动 · 12 分钟前");
+  const withAdmit = row("running", { times: { admitted: iso(595) } });
+  assert.equal(headlineText(zh, withAdmit, "engine", headlineAge(withAdmit, NOW, zh)).who, "由 engine 启动 · 5 分钟前");
 });
 
 test("the Hand off line has no helper sentence and drops the reset part without a time", () => {
