@@ -16,7 +16,7 @@ import {
 } from "./webhook.ts";
 
 type WebConfig = Settings["web"];
-type WebBoardStatus = { listening: boolean; address: string | null; error: string | null };
+export type WebBoardStatus = { listening: boolean; address: string | null; error: string | null };
 
 // One registered handler: a request-reply RPC, or a subscription (its definition has an `event` schema).
 export type WebHandlerDef = { name: string; input: ZodType; event?: ZodType };

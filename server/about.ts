@@ -9,12 +9,14 @@ import {
 import { sameName } from "../shared/helpers.mjs";
 import { privateContent } from "./github-privacy.mjs";
 import type { WebhookStatus } from "./webhook.ts";
+import type { WebBoardStatus } from "./web-board.ts";
 
 export type AboutDeps = {
   settings(): Promise<Settings>;
   // The signed-in gh login; null when gh is not signed in; rejects with any other failure (for example no gh at the path).
   login(): Promise<string | null>;
   webhook(): WebhookStatus;
+  web(): WebBoardStatus;
   checkouts(): Promise<{ repo: string; path: string | null; source: "settings" | "registry" | "workspace" | null }[]>;
   workflows(repos: string[]): Promise<RepoWorkflow[]>;
   // The board plugin's version; the bundled apm-flow ships in the same package, so it is the same version.
@@ -42,7 +44,7 @@ export function redact(text: string, opts: Home = {}): string {
     .replace(/\bBearer\s+[A-Za-z0-9._~-]{20,}/gi, REDACTED)
     .replace(/(?:\/Users\/|\/home\/)[^\s"'`]*|[A-Za-z]:\\Users\\[^\s"'`]*/gi, REDACTED)
     .replace(/(?:~\/(?:\.paseo|\.config|\.local|\.ssh|\.aws)\/|\/opt\/homebrew\/|\/usr\/local\/Cellar\/|(?<![A-Za-z0-9._-])\/(?:private\/)?(?:tmp|var\/folders)\/)[^\s"'`]*/gi, REDACTED)
-    .replace(/\b(?:localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})\b(?::\d+)?/gi, REDACTED);
+    .replace(/\b(?:localhost|0\.0\.0\.0|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})\b(?::\d+)?/gi, REDACTED);
   if (hostname && hostname.length > 3) out = out.replace(new RegExp(escape(hostname), "gi"), REDACTED);
   return out.split("\n").map((line) => (privateContent(line, { home, hostname }).length ? REDACTED : line)).join("\n");
 }
@@ -64,11 +66,16 @@ export async function buildAbout(deps: AboutDeps, opts: Home = {}): Promise<Abou
   // The settings are read once; every group that needs them awaits the same read, so a failure reaches each of them.
   const defaults = settingsSchema.parse({});
   // Texts that a failed command or file read produced are scrubbed of the configured values too.
-  opts = await settings.then((s) => ({
-    ...opts,
-    scrub: [s.webhook.secret, s.webhook.publicUrl, `${s.webhook.host}:${s.webhook.port}`, ...(s.webhook.host === defaults.webhook.host ? [] : [s.webhook.host]),
-      ...(s.ghPath === defaults.ghPath ? [] : [s.ghPath]), ...Object.values(s.statsCheckouts)],
-  }), () => opts);
+  opts = await settings.then((s) => {
+    const webBare = s.web.host.replace(/^\[|\]$/g, "");
+    return {
+      ...opts,
+      scrub: [s.webhook.secret, s.webhook.publicUrl, `${s.webhook.host}:${s.webhook.port}`, ...(s.webhook.host === defaults.webhook.host ? [] : [s.webhook.host]),
+        `${s.web.host}:${s.web.port}`, ...(webBare.includes(":") ? [`[${webBare}]:${s.web.port}`] : []),
+        ...(s.web.host === defaults.web.host ? [] : [s.web.host, `listen on ${s.web.host}`, ...(webBare !== s.web.host ? [webBare] : [])]),
+        ...(s.ghPath === defaults.ghPath ? [] : [s.ghPath]), ...Object.values(s.statsCheckouts)],
+    };
+  }, () => opts);
 
   const github = read(opts, async () => {
     const s = await settings;
@@ -79,10 +86,15 @@ export async function buildAbout(deps: AboutDeps, opts: Home = {}): Promise<Abou
     } catch (e) {
       failure = message(e) === GH_SIGNED_OUT ? null : message(e);
     }
+    let accountSource: AboutRow["source"] = null;
+    if (login) accountSource = s.ghUser ? "user" : "detected";
+    let accountCopy = "not signed in";
+    if (login) accountCopy = "signed in";
+    else if (failure) accountCopy = "can't read";
     return [
       row({
-        label: "Account", source: login ? (s.ghUser ? "user" : "detected") : null,
-        value: login ?? (failure ? "Can't read the account" : "Not signed in"), copy: login ? "signed in" : failure ? "can't read" : "not signed in",
+        label: "Account", source: accountSource,
+        value: login ?? (failure ? "Can't read the account" : "Not signed in"), copy: accountCopy,
         problem: login ? null : failure ?? "gh is not signed in", repair: login ? null : "github",
       }),
       row({ label: "gh command", value: s.ghPath, copy: s.ghPath === defaults.ghPath ? "default" : "custom", source: s.ghPath === defaults.ghPath ? "default" : "user" }),
@@ -113,7 +125,9 @@ export async function buildAbout(deps: AboutDeps, opts: Home = {}): Promise<Abou
     return repos.flatMap((repo) => {
       const c = found.find((x) => sameName(x.repo, repo));
       const w = flows.find((x) => sameName(x.repo, repo));
-      const via = c?.source === "settings" ? "user" : c?.source ? "detected" : null;
+      let via: AboutRow["source"] = null;
+      if (c?.source === "settings") via = "user";
+      else if (c?.source) via = "detected";
       return [
         row({
           label: `${repo} checkout`, value: c?.path ?? "Not found", copy: c?.path ? `found (${c.source})` : "not found", source: c?.path ? via : null,
@@ -129,7 +143,26 @@ export async function buildAbout(deps: AboutDeps, opts: Home = {}): Promise<Abou
 
   const apm = read(opts, async () => {
     const v = deps.version();
-    return [row({ label: "Board plugin and apm-flow", value: v ?? "Unknown", copy: v ?? "unknown", source: "detected" })];
+    const rows: AboutRow[] = [row({ label: "Board plugin and apm-flow", value: v ?? "Unknown", copy: v ?? "unknown", source: "detected" })];
+    const w = await settings.then((s) => s.web, () => null);
+    if (w) {
+      const status = deps.web();
+      const dw = defaults.web;
+      const standard = w.host === dw.host && w.port === dw.port;
+      const addr = standard ? "default" : "custom";
+      let value = "Not listening";
+      let copy = `not listening (${addr})`;
+      if (!w.enabled) {
+        value = "Off";
+        copy = "off";
+      } else if (status.listening) {
+        value = status.address ? `Listening on ${status.address}` : "Listening";
+        copy = `listening (${addr})`;
+      }
+      const problem = status.error ?? (w.enabled && !status.listening ? "The web board listener is not running" : null);
+      rows.push(row({ label: "Web board", value, copy, source: w.enabled ? "user" : "default", problem, repair: problem ? "web" : null }));
+    }
+    return rows;
   });
 
   const [g, l, r, a] = await Promise.all([github, live, repository, apm]);

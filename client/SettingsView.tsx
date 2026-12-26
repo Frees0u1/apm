@@ -1,15 +1,15 @@
 import { useRpc } from "@getpaseo/plugin/client";
-import { Icon, ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/ui";
+import { copyText, Icon, ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useReducer, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import { Animated, Platform, Text, View, type TextInput as NativeTextInput } from "react-native";
-import { boardSettingsDirty, draftingChoice, keepCheckouts, isAutomatic, checkRepos, listRepos, preferencesSet, repoName, requestProviders, settingsSchema, type Settings } from "../shared/contracts";
+import { boardSettingsDirty, draftingChoice, keepCheckouts, isAutomatic, checkRepos, listRepos, preferencesSet, repoName, requestProviders, settingsSchema, webBoardUrl, type Settings } from "../shared/contracts";
 import { availableLanguages, getLanguage, setLanguage, useT } from "./i18n";
 import { PREFERENCES_KEY } from "./language";
 import { sameName } from "../shared/helpers.mjs";
 import { useFocusReturn } from "./useFocusReturn";
 import { useEnter } from "./motion";
-import { Banner, Btn, GhBanner, INPUT_FONT_COMPACT, InlineError, msg, PickRow, SettingGroup, SettingRow, Sheet, signedOut, Switch, TABULAR, useUi, Press, Skeleton } from "./kit";
+import { Banner, Btn, GhBanner, INPUT_FONT_COMPACT, InlineError, MONO, msg, PickRow, SettingGroup, SettingInput, SettingRow, Sheet, signedOut, Switch, TABULAR, useUi, Press, Skeleton } from "./kit";
 import { About } from "./About";
 import { GitHubGroup } from "./GitHubFlow";
 import { refusedField } from "./github-flow";
@@ -62,6 +62,9 @@ export function Onboarding({ data, onRetry }: { data: ConfigData; onRetry(): voi
     setError(null);
     mut.mutate(parsed.data);
   };
+  let identityNode = <GhBanner toast={toast} onRetry={onRetry} />;
+  if (data.user) identityNode = <Identity user={data.user} />;
+  else if (data.error) identityNode = <Banner text={data.error} onRetry={onRetry} />;
   return (
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingTop: compact ? space[7] + space[4] : space[7] + space[7] + space[7], paddingHorizontal: space[4], paddingBottom: space[6] }}>
       <Animated.View style={[enter.style, { width: "100%", maxWidth: 420, alignSelf: "center", gap: space[4] }]}>
@@ -72,9 +75,7 @@ export function Onboarding({ data, onRetry }: { data: ConfigData; onRetry(): voi
           {error ? <InlineError text={error} /> : null}
         </View>
         <Btn kind="accent" label={mut.isPending ? t("settings.board.connecting") : t("settings.board.connect")} a11y={t("settings.board.connectA11y")} full disabled={!data.user || mut.isPending} onPress={connect} />
-        {data.user ? <Identity user={data.user} />
-          : data.error ? <Banner text={data.error} onRetry={onRetry} />
-          : <GhBanner toast={toast} onRetry={onRetry} />}
+        {identityNode}
       </Animated.View>
     </ScrollView>
   );
@@ -102,12 +103,14 @@ export function SettingsView({ data, onRetry, repo, onStats, onNotifications }: 
   // About and the Live updates flow (docs/design.md 2.4.2) replace the form while open; it stays mounted, so a draft survives. Back returns focus to the opener.
   const [about, setAbout] = useState(false); const [live, setLive] = useState(false);
   const away = about || live; const remember = useFocusReturn(away);
-  // About's Fix in Settings: close About, then scroll to the GitHub group and focus it (no return to the About button).
+  // About's Fix in Settings: close About, then scroll to the target group and focus it (no return to the About button).
   const [showGitHub, setShowGitHub] = useState(false);
+  const [showWeb, setShowWeb] = useState(false);
   const fixGitHub = () => { remember.skip(); setAbout(false); setShowGitHub(true); };
+  const fixWeb = () => { remember.skip(); setAbout(false); setShowWeb(true); };
   return (
     <View style={{ flex: 1 }}>
-      {about ? <View style={{ flex: 1 }}><About pad={pad} repo={repo} onBack={() => setAbout(false)} onFixGitHub={fixGitHub} onLive={() => { setAbout(false); setLive(true); }} onStats={onStats} /></View> : null}
+      {about ? <View style={{ flex: 1 }}><About pad={pad} repo={repo} onBack={() => setAbout(false)} onFixGitHub={fixGitHub} onFixWeb={fixWeb} onLive={() => { setAbout(false); setLive(true); }} onStats={onStats} /></View> : null}
       {live ? <View style={{ flex: 1 }}><LiveUpdatesFlow data={data} pad={pad} onBack={() => setLive(false)} /></View> : null}
       <View style={{ flex: away ? 0 : 1, display: away ? "none" : "flex" }}>
       <View style={{ width: "100%", maxWidth: contentWidth.panel + pad * 2, alignSelf: "center", paddingHorizontal: pad, paddingTop: space[4], paddingBottom: space[2], gap: space[3] }}>
@@ -116,7 +119,7 @@ export function SettingsView({ data, onRetry, repo, onStats, onNotifications }: 
           <Btn kind="quiet" icon="Info" label={t("settings.board.about")} a11y={t("settings.board.aboutA11y")} onPress={() => { remember(); setAbout(true); }} />
         </View>
       </View>
-      <View style={{ flex: 1 }}><BoardSettings data={data} onRetry={onRetry} pad={pad} repo={repo} onNotifications={onNotifications} showGitHub={showGitHub} onShownGitHub={() => setShowGitHub(false)} onLive={() => { remember(); setLive(true); }} /></View>
+      <View style={{ flex: 1 }}><BoardSettings data={data} onRetry={onRetry} pad={pad} repo={repo} onNotifications={onNotifications} showGitHub={showGitHub} onShownGitHub={() => setShowGitHub(false)} showWeb={showWeb} onShownWeb={() => setShowWeb(false)} onLive={() => { remember(); setLive(true); }} /></View>
       </View>
     </View>
   );
@@ -124,13 +127,15 @@ export function SettingsView({ data, onRetry, repo, onStats, onNotifications }: 
 
 // Plugin settings only. Workflow rules are each repository's shared .github/apm.example.yml, shown read-only below them.
 // Save is off until something differs from what is saved; it shows Saving, then Saved, and the pane stays open.
-function BoardSettings({ data, onRetry, pad, repo, onNotifications, onLive, showGitHub, onShownGitHub }: { data: ConfigData; onRetry(): void; pad: number; repo: string; onNotifications(): void; onLive(): void; showGitHub: boolean; onShownGitHub(): void }) {
+function BoardSettings({ data, onRetry, pad, repo, onNotifications, onLive, showGitHub, onShownGitHub, showWeb, onShownWeb }: { data: ConfigData; onRetry(): void; pad: number; repo: string; onNotifications(): void; onLive(): void; showGitHub: boolean; onShownGitHub(): void; showWeb: boolean; onShownWeb(): void }) {
   const { c } = useUi();
   const t = useT();
-  // The GitHub groups' wrapper: its layout offset to scroll to and its element to focus (web), once Settings shows again.
+  // The GitHub and Web board groups' wrappers: their layout offsets to scroll to and elements to focus (web), once Settings shows again.
   const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
   const githubBox = useRef<View>(null);
   const githubY = useRef(0);
+  const webBox = useRef<View>(null);
+  const webY = useRef(0);
   useEffect(() => {
     if (!showGitHub) return;
     const frame = requestAnimationFrame(() => {
@@ -140,15 +145,26 @@ function BoardSettings({ data, onRetry, pad, repo, onNotifications, onLive, show
     });
     return () => cancelAnimationFrame(frame);
   }, [showGitHub, onShownGitHub]);
+  useEffect(() => {
+    if (!showWeb) return;
+    const frame = requestAnimationFrame(() => {
+      scroller.current?.scrollTo({ y: webY.current, animated: false });
+      if (Platform.OS === "web") (webBox.current as unknown as { focus?(o?: { preventScroll: boolean }): void } | null)?.focus?.({ preventScroll: true });
+      onShownWeb();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [showWeb, onShownWeb]);
   const qc = useQueryClient();
   const toast = useToast();
   const save = useSaveSettings(data);
   // The edited values, their errors and the key of the uncontrolled text fields (client/settings-draft.ts).
   const [form, dispatch] = useReducer(draftReducer, data.settings, initialDraft);
-  const { ghUser, ghPath, repos, requests, notify, sidebar, gen, errors } = form;
+  const { ghUser, ghPath, repos, requests, notify, sidebar, web, gen, errors } = form;
   const webhook = { ...data.settings.webhook, notify };
-  const draft = { repos, ghUser, ghPath, requests, webhook, sidebar };
+  const draft = { repos, ghUser, ghPath, requests, webhook, sidebar, web };
   const dirty = boardSettingsDirty(data.settings, draft);
+  const webUrl = webBoardUrl(web);
+  const copyWebUrl = () => void copyText(webUrl).then(() => toast.show(t("common.copied")), () => toast.error(t("common.copyFailed")));
   const mut = useMutation({
     mutationFn: save,
     onSuccess: async (_, saved) => {
@@ -169,10 +185,15 @@ function BoardSettings({ data, onRetry, pad, repo, onNotifications, onLive, show
   const submit = () => {
     // The live settings are the base, so a checkout path Stats saved meanwhile is kept, not written back as it was.
     // A removed repository leaves no checkout path behind.
-    const parsed = settingsSchema.safeParse({ ...data.settings, repos, ghUser, ghPath, requests, webhook, sidebar, statsCheckouts: keepCheckouts(data.settings.statsCheckouts, repos) });
+    const parsed = settingsSchema.safeParse({ ...data.settings, repos, ghUser, ghPath, requests, webhook, sidebar, web, statsCheckouts: keepCheckouts(data.settings.statsCheckouts, repos) });
     if (!parsed.success) {
       const next: typeof errors = {};
-      for (const i of parsed.error.issues) next[FIELDS.find((f) => f === i.path[0]) ?? "other"] ??= i.message;
+      for (const i of parsed.error.issues) {
+        let key: keyof typeof errors = FIELDS.find((f) => f === i.path[0]) ?? "other";
+        if (i.path[0] === "web" && i.path[1] === "host") key = "webHost";
+        else if (i.path[0] === "web" && i.path[1] === "port") key = "webPort";
+        next[key] ??= i.message;
+      }
       return dispatch({ type: "invalid", errors: next });
     }
     if (!parsed.data.repos.length) return dispatch({ type: "invalid", errors: { repos: t("settings.board.chooseAtLeastOne") } });
@@ -183,6 +204,13 @@ function BoardSettings({ data, onRetry, pad, repo, onNotifications, onLive, show
     dispatch({ type: "load", settings: data.settings });
     mut.reset();
   };
+  let saveLabel = t("common.save");
+  let saveIcon: "Check" | undefined;
+  if (mut.isPending) saveLabel = t("settings.board.saving");
+  else if (saved) {
+    saveLabel = t("common.saved");
+    saveIcon = "Check";
+  }
   return (
     <View style={{ flex: 1 }}>
       <ScrollView ref={scroller} keyboardShouldPersistTaps="handled" style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: space[2], paddingBottom: space[7] }}>
@@ -211,6 +239,27 @@ function BoardSettings({ data, onRetry, pad, repo, onNotifications, onLive, show
               </SettingRow>
             ) : null}
           </SettingGroup>
+          <View ref={webBox} tabIndex={-1} role="group" accessibilityLabel={t("settings.web.title")}
+            // Settings is display:none while About is open and measures 0 x 0 then: keep the last real offset.
+            onLayout={(e) => { if (e.nativeEvent.layout.height > 0) webY.current = e.nativeEvent.layout.y; }}>
+            <SettingGroup title={t("settings.web.title")}>
+              <SettingRow label={t("settings.web.enable")} inline>
+                <Switch label={t("settings.web.enable")} value={web.enabled} onValueChange={(v) => dispatch({ type: "edit", field: "web", value: { ...web, enabled: v } })} />
+              </SettingRow>
+              <SettingRow label={t("settings.web.listenAddress")} error={errors.webHost}>
+                <SettingInput label={t("settings.web.listenAddress")} value={web.host} resetKey={`wh${gen}`} placeholder="127.0.0.1" mono invalid={!!errors.webHost} onChangeText={(v) => dispatch({ type: "edit", field: "web", value: { ...web, host: v } })} />
+              </SettingRow>
+              <SettingRow label={t("settings.web.port")} error={errors.webPort}>
+                <SettingInput label={t("settings.web.port")} value={String(web.port)} resetKey={`wp${gen}`} placeholder="8790" mono keyboardType="numeric" invalid={!!errors.webPort} onChangeText={(v) => dispatch({ type: "edit", field: "web", value: { ...web, port: Number(v) || 0 } })} />
+              </SettingRow>
+              <SettingRow label={t("settings.web.allowPublic")} inline>
+                <Switch label={t("settings.web.allowPublic")} value={web.allowPublic} onValueChange={(v) => dispatch({ type: "edit", field: "web", value: { ...web, allowPublic: v } })} />
+              </SettingRow>
+              <SettingRow label={t("settings.web.url")} trailing={<Btn kind="secondary" label={t("common.copy")} a11y={t("settings.web.copyUrlA11y")} onPress={copyWebUrl} />}>
+                <Text selectable numberOfLines={2} style={{ flexShrink: 1, fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground }}>{webUrl}</Text>
+              </SettingRow>
+            </SettingGroup>
+          </View>
           <RequestSettings value={requests} onChange={(v) => dispatch({ type: "edit", field: "requests", value: v })} />
           <View ref={githubBox} tabIndex={-1} role="group" accessibilityLabel={t("settings.board.githubSettings")}
             // Settings is display:none while About is open and measures 0 x 0 then: keep the last real offset.
@@ -225,7 +274,7 @@ function BoardSettings({ data, onRetry, pad, repo, onNotifications, onLive, show
         <View style={{ width: "100%", maxWidth: contentWidth.panel, alignSelf: "center", flexDirection: "row", alignItems: "center", gap: space[2] }}>
           <View style={{ flex: 1, minWidth: 0 }}>{errors.other ? <InlineError text={errors.other} /> : null}</View>
           <Btn kind="quiet" label={t("common.discard")} a11y={t("settings.board.discardA11y")} disabled={!dirty || mut.isPending} onPress={discard} />
-          <Btn kind="accent" label={mut.isPending ? t("settings.board.saving") : saved ? t("common.saved") : t("common.save")} icon={mut.isPending ? undefined : saved ? "Check" : undefined} a11y={t("settings.board.saveA11y")} disabled={!dirty || mut.isPending} onPress={submit} />
+          <Btn kind="accent" label={saveLabel} icon={saveIcon} a11y={t("settings.board.saveA11y")} disabled={!dirty || mut.isPending} onPress={submit} />
         </View>
       </View>
     </View>
@@ -285,13 +334,18 @@ function RequestSettings({ value, onChange }: { value: Settings["requests"]; onC
   const automatic = isAutomatic(value);
   const shown = value.provider;
   const label = (id: string) => providers.find((x) => x.id === id)?.label ?? id;
-  const modelLabel = automatic ? t("settings.board.modelWithAgent") : value.model ? q.data?.models.find((m) => m.id === value.model)?.label ?? value.model : t("settings.board.providerDefault");
+  let modelLabel = t("settings.board.providerDefault");
+  if (automatic) modelLabel = t("settings.board.modelWithAgent");
+  else if (value.model) modelLabel = q.data?.models.find((m) => m.id === value.model)?.label ?? value.model;
+  let agentLabel = label(shown);
+  if (automatic) agentLabel = t("settings.board.automatic");
+  else if (q.isLoading) agentLabel = "…";
   const text = (s: string, muted?: boolean) => <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.body.fontSize, color: muted ? c.foregroundMuted : c.foreground }}>{s}</Text>;
   return (
     <>
       <SettingGroup title={t("settings.board.draftingTitle")}>
         <SettingRow label={t("settings.board.agent")} error={q.error ? t("settings.board.agentsFailed", { error: msg(q.error) }) : null}>
-          <Btn kind="secondary" label={automatic ? t("settings.board.automatic") : q.isLoading ? "…" : label(shown)} iconRight="ChevronDown" a11y={t("settings.board.chooseAgentA11y")} onPress={() => setPicking("provider")} />
+          <Btn kind="secondary" label={agentLabel} iconRight="ChevronDown" a11y={t("settings.board.chooseAgentA11y")} onPress={() => setPicking("provider")} />
         </SettingRow>
         <SettingRow label={t("settings.board.model")}>
           <Btn kind="secondary" label={modelLabel} iconRight="ChevronDown" a11y={t("settings.board.chooseModelA11y")} disabled={automatic} onPress={() => setPicking("model")} />
@@ -301,11 +355,16 @@ function RequestSettings({ value, onChange }: { value: Settings["requests"]; onC
         {picking === "provider" ? [
           // Automatic needs no provider list: it shows even while the list loads or fails.
           <PickRow key="" label={t("settings.board.automatic")} current={automatic} onPress={() => { onChange(draftingChoice(value, { kind: "automatic" })); setPicking(null); }} />,
-          ...providers.map((x) => (
-            <PickRow key={x.id} label={x.label} current={x.id === shown} disabled={!x.available || !x.mode}
-              detail={!x.available ? text(t("settings.board.notAvailable"), true) : !x.mode ? text(t("settings.board.noRestrictedMode"), true) : null}
-              onPress={() => { onChange(draftingChoice(value, { kind: "provider", provider: x.id })); setPicking(null); }} />
-          )),
+          ...providers.map((x) => {
+            let detail: ReactNode = null;
+            if (!x.available) detail = text(t("settings.board.notAvailable"), true);
+            else if (!x.mode) detail = text(t("settings.board.noRestrictedMode"), true);
+            return (
+              <PickRow key={x.id} label={x.label} current={x.id === shown} disabled={!x.available || !x.mode}
+                detail={detail}
+                onPress={() => { onChange(draftingChoice(value, { kind: "provider", provider: x.id })); setPicking(null); }} />
+            );
+          }),
         ] : [
           <PickRow key="" label={t("settings.board.providerDefault")} current={!value.model} onPress={() => { onChange(draftingChoice(value, { kind: "model", model: "" })); setPicking(null); }} />,
           ...(q.data?.models ?? []).map((m) => (
@@ -323,7 +382,9 @@ function RepoField({ value, invalid, tall, onChange }: { value: string[]; invali
   const { c, compact, touch } = useUi();
   const t = useT();
   const [open, setOpen] = useState(false);
-  const text = value.length === 0 ? "owner/name" : value.length === 1 ? value[0] : t("settings.board.repoCount", { count: value.length });
+  let text = t("settings.board.repoCount", { count: value.length });
+  if (value.length === 0) text = "owner/name";
+  else if (value.length === 1) text = value[0];
   return (
     <>
       <Press accessibilityRole="button" accessibilityLabel={value.length ? t("settings.board.reposChange", { repos: value.join(", ") }) : t("settings.board.chooseRepos")} onPress={() => setOpen(true)}
@@ -379,6 +440,26 @@ function RepoPickerOpen({ selected, onClose, onDone }: RepoPickerProps) {
     const name = enterChoice([...extra, ...hits.map((r) => r.name)], typed, manual);
     if (name) add(name);
   };
+  let listBody: ReactNode = shown.map((r) => (
+    <CheckRow key={r.name} label={r.name} checked={sel.includes(r.name)} onPress={() => toggle(r.name)}
+      detail={r.private ? (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
+          <Icon name="Lock" size={12} color={c.foregroundMuted} />
+          <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>{t("settings.board.private")}</Text>
+        </View>
+      ) : null} />
+  ));
+  if (q.isLoading) {
+    listBody = <View style={{ padding: space[4], gap: space[2] }}><Skeleton h={56} /><Skeleton h={56} /></View>;
+  } else if (q.error) {
+    listBody = (
+      <View style={{ padding: space[2] }}>
+        {signedOut(q.error) ? <GhBanner toast={toast} /> : <InlineError text={t("settings.board.loadReposFailed")} onRetry={() => void q.refetch()} />}
+      </View>
+    );
+  } else if (!hits.length && !manual && !extra.length) {
+    listBody = <Text style={{ padding: space[4], textAlign: "center", fontSize: type.body.fontSize, color: c.foregroundMuted }}>{repos.length ? t("settings.board.noMatching") : t("settings.board.noRepos")}</Text>;
+  }
   return (
     <Sheet title={t("settings.board.chooseRepos")} open onOpenChange={(o) => { if (!o) onClose(); }} contentContainerStyle={{ padding: space[2], gap: 0 }}>
       <View style={{ padding: space[2], gap: space[2] }}>
@@ -392,23 +473,7 @@ function RepoPickerOpen({ selected, onClose, onDone }: RepoPickerProps) {
       </View>
       {manual ? <PickRow label={t("settings.board.add", { name: typed })} current={false} onPress={() => add(typed)} /> : null}
       {extra.map((n) => <CheckRow key={n} label={n} checked onPress={() => toggle(n)} />)}
-      {q.isLoading ? (
-        <View style={{ padding: space[4], gap: space[2] }}><Skeleton h={56} /><Skeleton h={56} /></View>
-      ) : q.error ? (
-        <View style={{ padding: space[2] }}>
-          {signedOut(q.error) ? <GhBanner toast={toast} /> : <InlineError text={t("settings.board.loadReposFailed")} onRetry={() => void q.refetch()} />}
-        </View>
-      ) : !hits.length && !manual && !extra.length ? (
-        <Text style={{ padding: space[4], textAlign: "center", fontSize: type.body.fontSize, color: c.foregroundMuted }}>{repos.length ? t("settings.board.noMatching") : t("settings.board.noRepos")}</Text>
-      ) : shown.map((r) => (
-        <CheckRow key={r.name} label={r.name} checked={sel.includes(r.name)} onPress={() => toggle(r.name)}
-          detail={r.private ? (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
-              <Icon name="Lock" size={12} color={c.foregroundMuted} />
-              <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>{t("settings.board.private")}</Text>
-            </View>
-          ) : null} />
-      ))}
+      {listBody}
       {hits.length > shown.length ? (
         <Text style={{ padding: space[4], fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{t("settings.board.more", { count: hits.length - shown.length })}</Text>
       ) : null}

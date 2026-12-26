@@ -11,8 +11,9 @@ type DraftValues = {
   // Only Notifications of the webhook keys: the rest belong to the Live updates flow, which saves them on its own.
   notify: boolean;
   sidebar: Settings["sidebar"];
+  web: Settings["web"];
 };
-type DraftErrors =Partial<Record<"repos" | "ghUser" | "ghPath" | "other", string>>;
+type DraftErrors = Partial<Record<"repos" | "ghUser" | "ghPath" | "webHost" | "webPort" | "other", string>>;
 export type Draft = DraftValues & {
   // Bumped by each load: the text fields are uncontrolled, so a new key shows the loaded values.
   gen: number;
@@ -24,21 +25,21 @@ export type DraftAction =
   | { type: "invalid"; errors: DraftErrors }
   | { type: "clearErrors" }
   // The saved values after a Save (normalized by the save), or the stored ones on Discard.
-  | { type: "load"; settings: Pick<Settings, "ghUser" | "ghPath" | "repos" | "requests" | "sidebar" | "webhook"> };
+  | { type: "load"; settings: Pick<Settings, "ghUser" | "ghPath" | "repos" | "requests" | "sidebar" | "webhook" | "web"> };
 
 const valuesOf = (settings: Extract<DraftAction, { type: "load" }>["settings"]): DraftValues => ({
-  ghUser: settings.ghUser, ghPath: settings.ghPath, repos: settings.repos, requests: settings.requests, notify: settings.webhook.notify, sidebar: settings.sidebar,
+  ghUser: settings.ghUser, ghPath: settings.ghPath, repos: settings.repos, requests: settings.requests, notify: settings.webhook.notify, sidebar: settings.sidebar, web: settings.web,
 });
 
 export const initialDraft = (settings: Extract<DraftAction, { type: "load" }>["settings"]): Draft => ({ ...valuesOf(settings), gen: 0, errors: {} });
 
 export function draftReducer(s: Draft, a: DraftAction): Draft {
   switch (a.type) {
-    // A new account or gh path drops the error shown beside it.
+    // A new account, gh path or web board value drops the error shown beside it.
     case "edit":
-      return a.field === "ghUser" || a.field === "ghPath"
-        ? { ...s, [a.field]: a.value, errors: { ...s.errors, [a.field]: undefined } }
-        : { ...s, [a.field]: a.value };
+      if (a.field === "ghUser" || a.field === "ghPath") return { ...s, [a.field]: a.value, errors: { ...s.errors, [a.field]: undefined } };
+      if (a.field === "web") return { ...s, web: a.value, errors: { ...s.errors, webHost: undefined, webPort: undefined } };
+      return { ...s, [a.field]: a.value };
     case "invalid":
       return { ...s, errors: a.errors };
     case "clearErrors":

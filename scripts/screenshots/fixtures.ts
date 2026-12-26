@@ -115,7 +115,10 @@ const out = {
       { label: `${REPO} checkout`, value: "/work/widgets", copy: "found (workspace)", source: "detected", problem: null, repair: null },
       { label: `${REPO} workflow file`, value: "Not configured, using defaults", copy: "defaults", source: "default", problem: null, repair: null },
     ] },
-    apm: { ok: true, error: null, rows: [{ label: "Board plugin and apm-flow", value: "0.7.1", copy: "0.7.1", source: "detected", problem: null, repair: null }] },
+    apm: { ok: true, error: null, rows: [
+      { label: "Board plugin and apm-flow", value: "0.7.1", copy: "0.7.1", source: "detected", problem: null, repair: null },
+      { label: "Web board", value: "Off", copy: "off", source: "default", problem: null, repair: null },
+    ] },
     secretSet: false,
     text: "APM board diagnostics",
   }),
