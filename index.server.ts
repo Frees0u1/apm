@@ -15,7 +15,8 @@ import { readPreferences, writePreferences } from "./server/preferences.mjs";
 import * as board from "./server/board";
 import { readLegacy, readSettings, useStore } from "./server/config";
 import { cachedLogin, checkRepo, gh, listAccounts, whoami as ghWhoami } from "./server/gh";
-import { forgetWorkflow, readWorkflows, repoWorkflow } from "./server/workflow";
+import { valueAt } from "./shared/panel-settings";
+import { forgetWorkflow, readWorkflows, repoWorkflow, withEffectiveLanguage, withEffectiveLanguages } from "./server/workflow";
 import { clearFormatCache, forgetFormats, repoFormats as formatsOf } from "./server/formats";
 import { forgetRemoved } from "./server/forget-repo";
 import { loadImages, saveImages } from "./server/images";
@@ -126,12 +127,15 @@ export default function contribute(server: PluginServerContext) {
   let connection: ReturnType<typeof connectBoard> | null = null;
   const paseoConn = () => (connection ??= connectBoard().catch((e) => { connection = null; throw e; }));
   const paseoApi = async () => (await paseoConn()).api;
+  // The effective submit.language (repository default, profile or runtime override) from the config view of the checkout.
+  // A repository with no checkout or a failed read throws here; withEffectiveLanguage then keeps the repository value.
+  const effectiveLanguage = async (repo: string) => valueAt((await apm.config(repo)).config, "submit.language") as string | undefined;
   // New request (docs/design.md section 6).
   const intake = createIntake({
     gh: (args, input) => gh(args, input),
     login: ghWhoami,
     settings: readSettings,
-    workflow: async (repo) => (await repoWorkflow(repo)).workflow,
+    workflow: async (repo) => (await withEffectiveLanguage(await repoWorkflow(repo), effectiveLanguage)).workflow,
     formats: formatsOf,
     notify: (n) => server.notifications.send(n),
     draftWorkspace: async (repo) => {
@@ -463,7 +467,7 @@ export default function contribute(server: PluginServerContext) {
   // The configs come from the one-minute cache; fresh (a Refresh) reads every file from GitHub again.
   handle(repoWorkflows, async ({ fresh }) => {
     const { repos } = await readSettings();
-    return { workflows: await readWorkflows(repos, fresh) };
+    return { workflows: await withEffectiveLanguages(await readWorkflows(repos, fresh), effectiveLanguage) };
   });
   // Read-only: the effective settings with their sources, and the redacted diagnostics text (server/about.ts).
   handle(aboutView, ({ fresh }, { paseo }) => buildAbout({
@@ -472,7 +476,7 @@ export default function contribute(server: PluginServerContext) {
     webhook: () => webhook.status(),
     web: () => webBoard.status(),
     checkouts: async () => (await stats.checkouts(paseo)).checkouts,
-    workflows: (repos) => readWorkflows(repos, fresh),
+    workflows: async (repos) => withEffectiveLanguages(await readWorkflows(repos, fresh), effectiveLanguage),
     version: () => pluginVersion,
   }));
   handle(listRepos, async () =>({ repos: await board.listRepos() }));
