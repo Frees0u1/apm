@@ -8,7 +8,7 @@ import type { MessageKey, Translate } from "./i18n/index.ts";
 export type FollowUpReport = FollowUpRow["reports"][number];
 
 // The same words in the row and in the report: Manual has no schedule, Off keeps one (design 12.2).
-export type ScheduleState = "manual" | "on" | "off";
+type ScheduleState = "manual" | "on" | "off";
 export function scheduleState(f: Pick<FollowUpRow, "schedule" | "scheduleOn">): ScheduleState {
   if (!f.schedule) return "manual";
   return f.scheduleOn ? "on" : "off";
@@ -16,7 +16,7 @@ export function scheduleState(f: Pick<FollowUpRow, "schedule" | "scheduleOn">): 
 export const SCHEDULE_LABEL: Record<ScheduleState, MessageKey> = { manual: "followUp.schedule.manual", on: "followUp.schedule.on", off: "followUp.schedule.off" };
 
 // The status of a report as its tag says it.
-export const STATUS_LABEL: Record<string, MessageKey> = {
+const STATUS_LABEL: Record<string, MessageKey> = {
   "on-track": "followUp.status.onTrack", "needs-attention": "followUp.status.needsAttention", done: "followUp.status.done", unknown: "followUp.status.unknown",
 };
 
@@ -28,7 +28,7 @@ export const reportsNewestFirst = (f: Pick<FollowUpRow, "reports">): FollowUpRep
 // The skip label from the category of `lastSkip.reason` (design 12.2): the first part when the reason joins targets with `; `.
 // The engine's wording (workflow/lib/engine/follow-ups.mjs): `no quota: …`, `paused: …`, `<target> paused: …`, `no provider`,
 // and the already-queued reasons of the report queue. A reason of no known category has no label: the view shows its text.
-export type SkipKind = "noQuota" | "paused" | "alreadyQueued" | "noProvider";
+type SkipKind = "noQuota" | "paused" | "alreadyQueued" | "noProvider";
 export const SKIP_LABEL: Record<SkipKind, MessageKey> = {
   noQuota: "followUp.skip.noQuota", paused: "followUp.skip.paused", alreadyQueued: "followUp.skip.alreadyQueued", noProvider: "followUp.skip.noProvider",
 };
@@ -43,7 +43,7 @@ export function skipKind(reason: string): SkipKind | null {
 
 // Running or Queued from the live runs and the queue; the Report now button is disabled on that item. `refused` is the
 // engine's own answer (a job or a live run for the item exists, `queued: false`): it shows Queued until a feed says more.
-export type ReportRunState = "running" | "queued" | null;
+type ReportRunState = "running" | "queued" | null;
 type RunLike = { role: string; state: string; ref?: { followUp?: string | null } | null };
 type QueuedLike = { role: string | null; followUp?: string | null };
 export function reportRunState(id: string, runs: readonly RunLike[] | null | undefined, queued: readonly QueuedLike[] | null | undefined, refused = false): ReportRunState {
