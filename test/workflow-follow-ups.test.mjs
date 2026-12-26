@@ -67,6 +67,17 @@ test("two writes in a row both survive", () => {
   assert.equal(getFollowUp(st, "fu-1").schedule.time, "08:00");
 });
 
+test("the handler accepts only sub-commands the manifest scopes: writes are the supervisor's, reads are every role's (#2077)", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { lookup } = await import("../workflow/lib/manifest.mjs");
+  const src = readFileSync(new URL("../workflow/lib/cli/local.mjs", import.meta.url), "utf8");
+  const body = src.slice(src.indexOf("export async function followUp"), src.indexOf("export async function mcp"));
+  const subs = [...body.matchAll(/sub === "([a-z-]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(subs.sort(), ["add", "list", "remove", "schedule", "show"]);
+  for (const sub of ["add", "schedule", "remove"]) assert.deepEqual(lookup("follow-up", sub).roles, ["supervisor"], sub);
+  for (const sub of ["list", "show"]) assert.ok(lookup("follow-up", sub).roles.includes("implementer"), sub);
+});
+
 test("the library and the CLI handler import no GitHub module", async () => {
   const { readFileSync } = await import("node:fs");
   const lib = readFileSync(new URL("../workflow/lib/engine/follow-ups.mjs", import.meta.url), "utf8");

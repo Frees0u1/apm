@@ -50,7 +50,7 @@ export async function followUp(cli) {
       return json ? { json: f } : { out: f.id };
     });
   }
-  if (sub === "list" || sub === "ls") return run(() => (json ? { json: fu.listFollowUps(state) } : { out: fu.formatFollowUpList(fu.listFollowUps(state)) }));
+  if (sub === "list") return run(() => (json ? { json: fu.listFollowUps(state) } : { out: fu.formatFollowUpList(fu.listFollowUps(state)) }));
   if (sub === "show") {
     return run(() => {
       const f = fu.getFollowUp(state, needId());
@@ -69,7 +69,7 @@ export async function followUp(cli) {
       return json ? { json: f } : { out: fu.formatFollowUp(f) };
     });
   }
-  if (sub === "remove" || sub === "rm") {
+  if (sub === "remove") {
     return run(() => {
       const f = fu.removeFollowUp(state, needId(), { by });
       return { out: `removed ${f.id}  ${f.title}` };
