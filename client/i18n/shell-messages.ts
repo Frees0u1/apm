@@ -93,8 +93,8 @@ export const shellMessages = {
 
   // Sidebar (client/sidebarView.ts, client/Sidebar.tsx).
   "sidebar.unavailable": "Unavailable",
-  "sidebar.tile.decisions": "Decide",
-  "sidebar.tile.approve": "Approve",
+  "sidebar.tile.needsYou": "Needs you",
+  "sidebar.tile.inFlight": "In flight",
   "sidebar.tile.running": "Running",
   "sidebar.today.opened": "Issues opened today",
   "sidebar.today.merged": "PRs merged today",
@@ -179,6 +179,8 @@ export const shellMessages = {
   "shell.brand.mark": "APM",
   "shell.brand.lockup": "APM — Agent Program Manager",
   "shell.repo.changeA11y": "Repository: {repo}. Change",
+  "shell.repo.changeCountA11y": "Repository: {repo}. Needs you in other repositories: {count}. Change",
+  "shell.repo.rowCountA11y": "{repo}. Needs you: {count}",
   "shell.repo.title": "Repository",
   "shell.settingsSaveFailed": "Couldn't save the settings. They may have changed elsewhere; reopen Settings and try again.",
   "shell.settingsLoadFailed": "Couldn't load settings: {error}",
