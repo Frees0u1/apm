@@ -622,6 +622,41 @@ test("engine host: a config warning is logged once for each change and never bec
   void host.stop();
 });
 
+test("engine host: plugin drift is a warning once per on-disk version, at start and mid-run, and the ticks go on (#2093)", async () => {
+  const clock = fakeClock();
+  const logs: string[] = [];
+  let ticks = 0;
+  let onDisk = "0.7.0";
+  const host = createEngineHost({
+    repos: async () => ["acme/widgets"],
+    checkoutOf: async () => "/repo",
+    tick: async () => { ticks += 1; return { errors: [], health: { intervalSeconds: 30 } }; },
+    pluginVersion: "0.7.0",
+    expectedVersion: () => onDisk,
+    log: (m) => logs.push(m),
+    ...clock,
+  });
+  const drift = () => logs.filter((l) => /^engine host: version drift \(/.test(l));
+  await host.start();
+  await clock.advance(0);
+  assert.equal(drift().length, 0, "no drift while the plugin is the one on disk");
+  // The plugin is updated on disk while this one runs: the next tick warns once and goes on.
+  onDisk = "0.7.1";
+  await clock.advance(30_000);
+  await clock.advance(30_000);
+  assert.equal(drift().length, 1);
+  assert.match(drift()[0], /plugin 0\.7\.0, on disk 0\.7\.1.*paseo plugin reload apm/);
+  assert.ok(ticks >= 3, `the engine kept ticking (${ticks})`);
+  // Another update on disk is another warning; a reload that matches the disk again clears it.
+  onDisk = "0.7.2";
+  await clock.advance(30_000);
+  assert.equal(drift().length, 2);
+  onDisk = "0.7.0";
+  await clock.advance(30_000);
+  assert.equal(logs.filter((l) => l === "engine host: version drift cleared").length, 1);
+  void host.stop();
+});
+
 test("engine host: stop() starts no new tick and resolves only after the running tick ends", async () => {
   let release: () => void = () => {};
   const started: string[] = [];

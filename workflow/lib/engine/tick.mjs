@@ -29,7 +29,7 @@ import { acquireLease, LEASE, LEASE_MS, quiescedTick, releaseLease } from "./lea
 import { scan, signalKeys, summarize } from "../status.mjs";
 import { admit, gatherAdmitContext } from "./admit.mjs";
 import { stateFromAgent } from "./backend.mjs";
-import { buildHealth, configWarningsOf, hardOffTick, pauseSignalsFor } from "./control.mjs";
+import { buildHealth, configWarningsOf, hardOffTick, pauseSignalsFor, stateWarningOf } from "./control.mjs";
 import { askTimeouts } from "./asktimeout.mjs";
 import { confineStale, confineWorktree, sharedFolders } from "./confine.mjs";
 import { editSession, readSession } from "../supervisor-session.mjs";
@@ -39,7 +39,7 @@ import { parseTarget } from "../providers.mjs";
 import { denialsClause, evidenceText } from "./evidence.mjs";
 import { collect, excludeOutbox, heldRun, pendingReviewJobs, routeVerifierReconciliation, stopRedVerifiers, verifierTimeouts } from "./delivery.mjs";
 import { publish, PUBLISH_SIGNAL_AFTER } from "./publisher.mjs";
-import { getFollowUp, recordFollowUpReport, unknownReport } from "./follow-ups.mjs";
+import { getFollowUp, recordFollowUpReport, scheduleStep, unknownReport } from "./follow-ups.mjs";
 import { emitNotify } from "../notify.mjs";
 import { nonBlockingStep } from "./non-blocking.mjs";
 export { publish, PUBLISH_SIGNAL_AFTER };
@@ -772,6 +772,8 @@ async function tickOnce(engine, meter) {
   const planned = await step("planning", () => planJobs(engine, snap, listRuns(engineState(engine)), [...readQueue(engineState(engine)).map((q) => q.job), ...routed.jobs, ...signalled]), []);
   Object.assign(result, { planJobs: planned.map((j) => j.issue), readySkipped: readySkipped(engine, snap, readyFromSnapshot(snap, engine.config, listRuns(engineState(engine))), planned) });
   result.sized = rateLimited ? [] : await step("plan-sizes", () => sizeFromPlans(engine, snap), []);
+  // Scheduled follow-up reports: a due record queues one job (when a provider can start), so fill admits it in this tick.
+  result.followUpSchedule = await step("follow-up-schedule", () => scheduleStep(engine), []);
   // 4. Fill (when GitHub is rate-limited, still persist routed/signalled jobs to queue.json so none are lost,
   //    but start nothing until the backoff expires).
   const incomingJobs = [...routed.jobs, ...answered, ...signalled, ...reviewers.jobs, ...review, ...planned];
@@ -823,7 +825,7 @@ async function tickOnce(engine, meter) {
   const deliveryErrors = Array.isArray(result.supervisor?.deliveryErrors) ? result.supervisor.deliveryErrors : [];
   const health = buildHealth({
     host: engine.host ?? os.hostname(), ended, started, errors, steps, gh: meter?.record(), runs: counts, snapshotAt: snap?.at ?? null,
-    intervalSeconds: engine.intervalSeconds ?? DEFAULT_INTERVAL_SECONDS, minTickGapSeconds: engine.minTickGapSeconds, slowTickSeconds: engine.slowTickSeconds ?? DEFAULT_SLOW_TICK_SECONDS, skillsDrift: tickSkillsDrift, rateLimit, rateLimitBackoff, deliveryErrors, configWarnings: configWarningsOf(engine.config),
+    intervalSeconds: engine.intervalSeconds ?? DEFAULT_INTERVAL_SECONDS, minTickGapSeconds: engine.minTickGapSeconds, slowTickSeconds: engine.slowTickSeconds ?? DEFAULT_SLOW_TICK_SECONDS, skillsDrift: tickSkillsDrift, rateLimit, rateLimitBackoff, deliveryErrors, stateWarning: stateWarningOf(engine), configWarnings: configWarningsOf(engine.config),
   });
   try {
     engineState(engine).health.set(health);
