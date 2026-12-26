@@ -4,6 +4,7 @@ import { EntryRow, RichSidebar } from "./client/Sidebar";
 import { apmSettings, ISSUE_CARD_KIND, issueCardSchema, newRequestId, submitRequest } from "./shared/contracts";
 import { IssueCardItem } from "./client/IssueCardItem";
 import { ApmScreen } from "./client/Screen";
+import { t } from "./client/i18n";
 
 const ID = "apm";
 
@@ -21,15 +22,15 @@ const nonce = () => String(Date.now());
 
 export default function contribute(client: PluginClientContext) {
   const cleanups = [
-    client.addScreen({ id: ID, title: "APM", Component: ApmScreen }),
-    client.addSidebarHeaderItem({ id: ID, title: "APM", Component: Item }),
+    client.addScreen({ id: ID, title: t("shell.plugin.title"), Component: ApmScreen }),
+    client.addSidebarHeaderItem({ id: ID, title: t("shell.plugin.title"), Component: Item }),
     // New request (docs/design.md 6.1): from the command center, and as /request in a board repository's checkout.
     client.addCommandCenterItem({
-      id: "apm-request", title: "New request", icon: "Plus", context: "global", keywords: ["issue", "request", "apm", "file"],
+      id: "apm-request", title: t("shell.plugin.newRequest"), icon: "Plus", context: "global", keywords: ["issue", "request", "apm", "file"],
       onSelect: ({ openScreen }) => openScreen({ screenId: ID, params: { compose: nonce() } }),
     }),
     client.addSlashCommand({
-      name: "request", description: "File an issue from your words on the APM board", argumentHint: "<what you need>", context: "workspace",
+      name: "request", description: t("shell.plugin.requestHelp"), argumentHint: t("shell.plugin.requestHint"), context: "workspace",
       onSubmit: async ({ args, workspace, rpc, openScreen }) => {
         if (!args.trim()) return openScreen({ screenId: ID, params: { compose: nonce() } });
         await rpc(submitRequest, { cwd: workspace.directory, text: args, requestId: newRequestId() });

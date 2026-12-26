@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { findSvgIconProblem } from "@getpaseo/plugin";
 import { deliveryStatsSchema, type AgentStats, type DeliveryStats } from "../shared/stats.ts";
-import { kpiScaled, kpis, kpiText, statsState, trendPath, updatedText } from "../client/stats-kpis.ts";
+import { t } from "../client/i18n/index.ts";
+import { checkoutSourceText, kpiScaled, kpis, kpiText, statsState, trendPath, updatedText } from "../client/stats-kpis.ts";
 
 const delivery = (o: Partial<DeliveryStats> = {}): DeliveryStats => ({
   window: { since: "2026-12-01T00:00:00Z", until: "2026-12-08T00:00:00Z" },
@@ -20,35 +21,35 @@ const stats = (o: Partial<AgentStats>): AgentStats => ({
 });
 
 test("tiles: text, signed change and whether it is an improvement (lower is better for time and findings)", () => {
-  const [m, c, f, r] = kpis(delivery());
+  const [m, c, f, r] = kpis(delivery(), t);
   assert.deepEqual([m.text, m.change, m.good], ["6", "+2", true]);
   assert.deepEqual([c.text, c.change, c.good], ["1h", "−1h", true]);
   assert.deepEqual([f.text, f.change, f.good], ["75%", "+25 pts", true]);
   assert.deepEqual([r.text, r.change, r.good], ["1.5 / PR", "−0.5", true]);
-  assert.equal(kpis(delivery({ change: { merged: -1, cycleMedianMs: 60_000, firstPassRate: 0, findingsPerPr: 0.5 } }))[0].good, false);
-  assert.deepEqual(kpis(delivery({ change: { merged: -1, cycleMedianMs: 60_000, firstPassRate: 0, findingsPerPr: 0.5 } })).map((k) => k.change), ["−1", "+1m", "±0", "+0.5"]);
+  assert.equal(kpis(delivery({ change: { merged: -1, cycleMedianMs: 60_000, firstPassRate: 0, findingsPerPr: 0.5 } }), t)[0].good, false);
+  assert.deepEqual(kpis(delivery({ change: { merged: -1, cycleMedianMs: 60_000, firstPassRate: 0, findingsPerPr: 0.5 } }), t).map((k) => k.change), ["−1", "+1m", "±0", "+0.5"]);
 });
 
 test("tiles: change figures are hidden when the previous window has no merged PR, or a side is null", () => {
-  const none = kpis(delivery({ previous: { ...delivery().previous, merged: 0 } }));
+  const none = kpis(delivery({ previous: { ...delivery().previous, merged: 0 } }), t);
   assert.ok(none.every((k) => k.change === null && k.good === null));
-  const nulls = kpis(delivery({ cycleMedianMs: null, change: { ...delivery().change, cycleMedianMs: null } }));
+  const nulls = kpis(delivery({ cycleMedianMs: null, change: { ...delivery().change, cycleMedianMs: null } }), t);
   assert.deepEqual([nulls[1].text, nulls[1].value, nulls[1].change], ["–", null, null]);
 });
 
 test("tiles: a change smaller than the tile can show is ±0 and neither good nor bad", () => {
-  const k = kpis(delivery({ change: { merged: 0, cycleMedianMs: -20_000, firstPassRate: 0.003, findingsPerPr: -0.04 } }));
+  const k = kpis(delivery({ change: { merged: 0, cycleMedianMs: -20_000, firstPassRate: 0.003, findingsPerPr: -0.04 } }), t);
   assert.deepEqual(k.map((x) => x.change), ["±0", "±0", "±0", "±0"]);
   assert.ok(k.every((x) => x.good === null));
-  const edge = kpis(delivery({ change: { merged: 1, cycleMedianMs: -30_000, firstPassRate: 0.005, findingsPerPr: -0.05 } }));
+  const edge = kpis(delivery({ change: { merged: 1, cycleMedianMs: -30_000, firstPassRate: 0.005, findingsPerPr: -0.05 } }), t);
   assert.deepEqual(edge.map((x) => x.change), ["+1", "−1m", "+1 pts", "−0.1"]);
 });
 
 test("tiles: the animated integer round-trips to the tile text", () => {
-  assert.equal(kpiText("merged", kpiScaled("merged", 6)), "6");
-  assert.equal(kpiText("cycleMedianMs", kpiScaled("cycleMedianMs", 5_400_000)), "1.5h");
-  assert.equal(kpiText("firstPassRate", kpiScaled("firstPassRate", 0.333)), "33%");
-  assert.equal(kpiText("findingsPerPr", kpiScaled("findingsPerPr", 1.5)), "1.5 / PR");
+  assert.equal(kpiText("merged", kpiScaled("merged", 6), t), "6");
+  assert.equal(kpiText("cycleMedianMs", kpiScaled("cycleMedianMs", 5_400_000), t), "1.5h");
+  assert.equal(kpiText("firstPassRate", kpiScaled("firstPassRate", 0.333), t), "33%");
+  assert.equal(kpiText("findingsPerPr", kpiScaled("findingsPerPr", 1.5), t), "1.5 / PR");
 });
 
 test("trend path: bridges null gaps continuously, draws flat series at midpoint, and hides fewer than two points", () => {
@@ -71,9 +72,17 @@ test("trend path: bridges null gaps continuously, draws flat series at midpoint,
 test("updated text: just now under a minute, else the age", () => {
   const now = Date.parse("2026-01-01T00:10:00Z");
   const ago = (s: number) => new Date(now - s * 1000).toISOString();
-  assert.equal(updatedText(ago(0), now), "Updated just now");
-  assert.equal(updatedText(ago(59), now), "Updated just now");
-  assert.equal(updatedText(ago(120), now), "Updated 2m ago");
+  assert.equal(updatedText(ago(0), t, now), "Updated just now");
+  assert.equal(updatedText(ago(59), t, now), "Updated just now");
+  assert.equal(updatedText(ago(120), t, now), "Updated 2m ago");
+});
+
+test("the checkout source line says how the checkout was found", () => {
+  assert.equal(checkoutSourceText({ path: "/x", source: "settings" }, t), "Path you set");
+  assert.equal(checkoutSourceText({ path: "/x", source: "registry" }, t), "From this machine's repository list");
+  assert.equal(checkoutSourceText({ path: "/x", source: "workspace" }, t), "From the Paseo workspace");
+  assert.equal(checkoutSourceText({ path: null, source: null }, t), "No checkout found on this host");
+  assert.equal(checkoutSourceText(undefined, t), "No checkout found on this host");
 });
 
 test("trend path makes SVG the host accepts", () => {

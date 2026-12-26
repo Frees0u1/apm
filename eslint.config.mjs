@@ -420,7 +420,7 @@ for (const block of [
   {
     // Its own block: client/i18n/ holds the catalogs, the one place user-visible text is written as a literal.
     name: "apm: no ui literal",
-    files: ["client/**/*.{ts,tsx}"],
+    files: ["client/**/*.{ts,tsx}", "index.client.tsx"],
     ignores: ["client/i18n/**"],
     plugins: { apm },
     rules: { "apm/no-ui-literal": "error" },

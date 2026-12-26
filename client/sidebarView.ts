@@ -1,7 +1,9 @@
 import type { SidebarSummary } from "../shared/contracts";
+import type { Translate } from "./i18n/index.ts";
 
-// part names what the icon stands for, in the tooltip and to a screen reader; text is the state alone.
-export type SidebarStatus = { part: "Engine" | "Supervisor"; text: string; tone: "on" | "off" | "error" | "unknown" };
+// id names which part the icon stands for (the view picks the icon by it, never by the text); part is its name, in the
+// tooltip and to a screen reader; text is the state alone.
+export type SidebarStatus = { id: "engine" | "supervisor"; part: string; text: string; tone: "on" | "off" | "error" | "unknown" };
 // live: the count is above zero. Only a live tile gets its color; a zero is muted.
 export type SidebarTile = { id: "decisions" | "approve" | "running"; label: string; value: string; live: boolean };
 // failed: the feed failed, closed or stalled; the sidebar shows Unavailable and a Retry.
@@ -9,38 +11,40 @@ export type SidebarView = { failed: boolean; status: SidebarStatus[]; tiles: Sid
 
 // What the rich sidebar shows (docs/design.md 2.7), totalled over every board repository. Before the first summary every
 // value is "…"; when the subscription failed, closed or stalled before its first summary, the engine says so and no old number stays.
-export function sidebarView(s: SidebarSummary | null, failed = false): SidebarView {
+export function sidebarView(s: SidebarSummary | null, failed: boolean, t: Translate): SidebarView {
   const known = failed ? null : s;
   const value = (n: number | undefined) => (n === undefined ? (failed ? "–" : "…") : String(n));
-  const tile = (id: SidebarTile["id"], label: string, n: number | undefined): SidebarTile => ({ id, label, value: value(n), live: !!n });
+  const tile = (id: SidebarTile["id"], n: number | undefined): SidebarTile => ({ id, label: t(`sidebar.tile.${id}`), value: value(n), live: !!n });
   return {
     failed,
-    status: known ? [engineOf(known), supervisorOf(known)]
-      : [{ part: "Engine", text: failed ? "Unavailable" : value(undefined), tone: failed ? "error" : "unknown" }],
-    tiles: [tile("decisions", "Decide", known?.decisions), tile("approve", "Approve", known?.toApprove), tile("running", "Running", known?.running)],
+    status: known ? [engineOf(known, t), supervisorOf(known, t)]
+      : [{ id: "engine", part: t("sidebar.part.engine"), text: failed ? t("sidebar.unavailable") : value(undefined), tone: failed ? "error" : "unknown" }],
+    tiles: [tile("decisions", known?.decisions), tile("approve", known?.toApprove), tile("running", known?.running)],
     today: [
-      { id: "opened", label: "Issues opened today", value: value(known?.todayOpened), live: !!known?.todayOpened },
-      { id: "merged", label: "PRs merged today", value: value(known?.todayMerged), live: !!known?.todayMerged },
+      { id: "opened", label: t("sidebar.today.opened"), value: value(known?.todayOpened), live: !!known?.todayOpened },
+      { id: "merged", label: t("sidebar.today.merged"), value: value(known?.todayMerged), live: !!known?.todayMerged },
     ],
   };
 }
 
-function engineOf({ repos, engine: { running, stopped, error } }: SidebarSummary): SidebarStatus {
-  const part = "Engine";
-  if (!repos) return { part, text: "–", tone: "unknown" };
-  if (error) return { part, text: `${error} error${error === 1 ? "" : "s"}`, tone: "error" };
-  if (!stopped) return { part, text: "On", tone: "on" };
-  return { part, text: running ? `${running}/${repos} on` : "Off", tone: "off" };
+function engineOf({ repos, engine: { running, stopped, error } }: SidebarSummary, t: Translate): SidebarStatus {
+  const part = t("sidebar.part.engine");
+  const id = "engine";
+  if (!repos) return { id, part, text: "–", tone: "unknown" };
+  if (error) return { id, part, text: t("sidebar.engine.errors", { count: error }), tone: "error" };
+  if (!stopped) return { id, part, text: t("sidebar.engine.on"), tone: "on" };
+  return { id, part, text: running ? t("sidebar.engine.someOn", { running, repos }) : t("sidebar.engine.off"), tone: "off" };
 }
 
 // One mode everywhere reads as that mode; several read as the most active one with its share. An offline one leads.
-function supervisorOf({ supervisor: n }: SidebarSummary): SidebarStatus {
-  const part = "Supervisor";
+function supervisorOf({ supervisor: n }: SidebarSummary, t: Translate): SidebarStatus {
+  const part = t("sidebar.part.supervisor");
+  const id = "supervisor";
   const total = n.idle + n.copilot + n.autopilot + n.offline;
-  if (!total) return { part, text: "–", tone: "unknown" };
+  if (!total) return { id, part, text: "–", tone: "unknown" };
   const mode = (["offline", "autopilot", "copilot", "idle"] as const).find((m) => n[m] > 0)!;
-  const text = n[mode] < total ? `${n[mode]}/${total} ${mode}` : mode[0].toUpperCase() + mode.slice(1);
-  return { part, text, tone: mode === "offline" ? "error" : mode === "idle" ? "off" : "on" };
+  const text = n[mode] < total ? t(`sidebar.supervisor.share.${mode}`, { count: n[mode], total }) : t(`sidebar.supervisor.${mode}`);
+  return { id, part, text, tone: mode === "offline" ? "error" : mode === "idle" ? "off" : "on" };
 }
 
 // The start of the client's local calendar day, in epoch ms.

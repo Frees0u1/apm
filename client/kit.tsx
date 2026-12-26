@@ -7,6 +7,7 @@ import { ActivityIndicator, Animated, Modal as RNModal, Platform, Pressable, Tex
 import { GH_SIGNED_OUT } from "../shared/contracts";
 import { ignore } from "../shared/ignore.mjs";
 import { errorText } from "./format";
+import { useT } from "./i18n";
 import { reduced, springTo, useAnimatedValue, useCountPop, useEnter, usePressScale } from "./motion";
 import { hoverStep } from "./tint";
 import { TABULAR, lift, menuPlacement, optical, radius, space, tabStep, type } from "./tokens";
@@ -37,9 +38,10 @@ export const open = (url: string) => void openExternalUrl(url).catch((e) => igno
 // `label` replaces the "+n more" text, for a clipped text that links to its full version.
 export function MoreLink({ n, url, label }: { n?: number; url: string; label?: string }) {
   const { c } = useUi();
+  const t = useT();
   return (
     <Pressable accessibilityRole="link" onPress={() => open(url)} style={{ alignSelf: "flex-start" }}>
-      <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted, textDecorationLine: "underline" }}>{label ?? `+${n} more`}</Text>
+      <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted, textDecorationLine: "underline" }}>{label ?? t("kit.more", { n: n ?? 0 })}</Text>
     </Pressable>
   );
 }
@@ -218,8 +220,10 @@ export function IconButton(p: { icon: string; label: string; onPress(): void; bu
 }
 
 // `detail` is the cause (a status, the server's words), muted after the short message.
-export function Banner({ text, detail, onRetry, retryLabel = "Retry", children }: { text: string; detail?: string; onRetry?(): void; retryLabel?: string; children?: ReactNode }) {
+export function Banner({ text, detail, onRetry, retryLabel, children }: { text: string; detail?: string; onRetry?(): void; retryLabel?: string; children?: ReactNode }) {
   const { c, reduceMotion } = useUi();
+  const t = useT();
+  const retry = retryLabel ?? t("common.retry");
   const enter = useEnter(true, { appear: true, reduceMotion });
   return (
     <Animated.View accessibilityRole="alert" style={[enter.style, { backgroundColor: c.surface1, borderWidth: 1, borderColor: c.statusDanger, borderRadius: radius.card, paddingVertical: space[2] + optical, paddingHorizontal: space[3], gap: space[2] }]}>
@@ -228,7 +232,7 @@ export function Banner({ text, detail, onRetry, retryLabel = "Retry", children }
         <Text style={{ flex: 1, fontSize: type.body.fontSize, color: c.foreground }}>
           {text}{detail ? <Text style={{ color: c.foregroundMuted }}>{` · ${detail}`}</Text> : null}
         </Text>
-        {onRetry ? <Btn kind="secondary" label={retryLabel} a11y={retryLabel} onPress={onRetry} /> : null}
+        {onRetry ? <Btn kind="secondary" label={retry} a11y={retry} onPress={onRetry} /> : null}
       </View>
       {children}
     </Animated.View>
@@ -238,12 +242,14 @@ export function Banner({ text, detail, onRetry, retryLabel = "Retry", children }
 // The toast comes from the caller: this banner also renders inside Sheet, where host hooks are not safe on native.
 export function GhBanner({ toast, onRetry }: { toast: ToastApi; onRetry?(): void }) {
   const { c } = useUi();
+  const t = useT();
   const cmd = "gh auth login";
+  // GH_SIGNED_OUT is what signedOut() looks for in an error; the banner shows the catalog text.
   return (
-    <Banner text={GH_SIGNED_OUT} onRetry={onRetry} retryLabel="Check again">
+    <Banner text={t("kit.ghSignedOut")} onRetry={onRetry} retryLabel={t("kit.checkAgain")}>
       <View style={{ flexDirection: "row", alignItems: "center", backgroundColor: c.surface2, borderRadius: radius.control, paddingLeft: space[2] }}>
         <Text selectable style={{ flex: 1, fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground }}>{cmd}</Text>
-        <IconButton icon="Copy" label="Copy command" onPress={() => void copyText(cmd).then(() => toast.show("Copied"), () => toast.error("Couldn't copy"))} />
+        <IconButton icon="Copy" label={t("kit.copyCommand")} onPress={() => void copyText(cmd).then(() => toast.show(t("common.copied")), () => toast.error(t("common.copyFailed")))} />
       </View>
     </Banner>
   );
@@ -251,19 +257,21 @@ export function GhBanner({ toast, onRetry }: { toast: ToastApi; onRetry?(): void
 
 export function LoadError({ what, error, onRetry }: { what: string; error: unknown; onRetry(): void }) {
   const toast = useToast();
-  return signedOut(error) ? <GhBanner toast={toast} onRetry={onRetry} /> : <Banner text={`Couldn't load ${what}`} detail={msg(error)} onRetry={onRetry} />;
+  const t = useT();
+  return signedOut(error) ? <GhBanner toast={toast} onRetry={onRetry} /> : <Banner text={t("kit.loadFailed", { what })} detail={msg(error)} onRetry={onRetry} />;
 }
 
 export function InlineError({ text, onRetry, retryLabel }: { text: string; onRetry?(): void; retryLabel?: string }) {
   const { c, reduceMotion } = useUi();
+  const t = useT();
   const enter = useEnter(true, { appear: true, reduceMotion });
   return (
     <Animated.View accessibilityRole="alert" style={[enter.style, { flexDirection: "row", alignItems: "flex-start", gap: space[1] + optical }]}>
       <Icon name="AlertCircle" size={14} color={c.statusDanger} />
       <Text style={{ flexShrink: 1, fontSize: type.meta.fontSize, color: c.statusDanger }}>{text}</Text>
       {onRetry ? (
-        <Press accessibilityRole="button" accessibilityLabel={retryLabel ?? "Retry"} onPress={onRetry} hitSlop={10} hover={false}>
-          <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.statusDanger, textDecorationLine: "underline" }}>Retry</Text>
+        <Press accessibilityRole="button" accessibilityLabel={retryLabel ?? t("common.retry")} onPress={onRetry} hitSlop={10} hover={false}>
+          <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.statusDanger, textDecorationLine: "underline" }}>{t("common.retry")}</Text>
         </Press>
       ) : null}
     </Animated.View>
@@ -559,6 +567,7 @@ export function AnchoredMenu({ anchor, onClose, label, children }: { anchor: { x
   const inherited = useUi();
   const ui = useMemo(() => (inherited.c === inherited.base ? inherited : { ...inherited, c: inherited.base }), [inherited]);
   const win = useWindowDimensions();
+  const t = useT();
   const [size, setSize] = useState<{ width: number; height: number } | null>(null);
   const k = useAnimatedValue(0);
   const place = anchor && size ? menuPlacement(anchor, size, win) : null;
@@ -575,7 +584,7 @@ export function AnchoredMenu({ anchor, onClose, label, children }: { anchor: { x
       <UiContext.Provider value={ui}>
         <View style={{ flex: 1 }}>
           {/* The backdrop is a sibling behind the menu, not its parent: a press on the menu's own padding or a disabled item must not close it, and the items stay reachable to assistive technology. */}
-          <Pressable accessibilityLabel={`Close ${label}`} onPress={onClose} style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }} />
+          <Pressable accessibilityLabel={t("kit.closeA11y", { label })} onPress={onClose} style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }} />
           <Animated.View accessibilityRole="menu" accessibilityLabel={label} onLayout={(e) => setSize({ width: e.nativeEvent.layout.width, height: e.nativeEvent.layout.height })}
             style={[{ position: "absolute", left: place?.left ?? 0, top: place?.top ?? 0, width: 240, padding: space[1], borderRadius: radius.card, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, ...lift(c.surface0), opacity: place ? k : 0, transformOrigin: place?.from === "bottom" ? "100% 100%" : "100% 0%", transform: [{ scale: k.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1] }) }] }]}>
             {children}

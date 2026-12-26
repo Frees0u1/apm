@@ -67,7 +67,12 @@ export type NoticeDeps = {
   notify(n: Sent): Promise<unknown>;
   language(): string;
   log(m: string): void;
+  now(): number;
+  wait(ms: number): Promise<void>;
 };
+
+// The shortest time between the starts of two reads of one repository. Webhook bursts inside it share one read at its end.
+export const NOTICE_MIN_INTERVAL_MS = 10_000;
 
 const ref = (kind: "issue" | "pr", number: number): Notice["ref"] => ({ kind, number });
 
@@ -107,9 +112,10 @@ export function createNotices(deps: NoticeDeps) {
   const last = new Map<string, Snapshot>();
   // Each notice opens the screen with its own `notifications` value, so a second notice opens it again.
   let nonce = Date.now();
-  // Per repository: one read at a time, and one waiting call stands for every newer one.
+  // Per repository: one read at a time, when it started, and one waiting read that stands for every newer call.
   const running = new Map<string, Promise<void>>();
-  const waiting = new Set<string>();
+  const startedAt = new Map<string, number>();
+  const waiting = new Map<string, Promise<void>>();
 
   async function run(repo: string) {
     let next: Snapshot;
@@ -141,17 +147,42 @@ export function createNotices(deps: NoticeDeps) {
     }
   }
 
-  async function onChange(repo: string): Promise<void> {
-    if (!(await deps.enabled())) { last.delete(repo); return; }
-    const busy = running.get(repo);
-    if (busy) {
-      if (waiting.has(repo)) return busy;
-      waiting.add(repo);
-      await busy.catch((e) => ignore("the earlier read reports its own failure; this one only waits for it to end", e));
-      waiting.delete(repo);
-    }
+  function start(repo: string): Promise<void> {
+    startedAt.set(repo, deps.now());
     const p = run(repo).finally(() => { if (running.get(repo) === p) running.delete(repo); });
     running.set(repo, p);
+    return p;
+  }
+
+  // Milliseconds until the repository may be read again: the interval counts from the start of its previous read. The
+  // wall clock can step back, so the wait never exceeds one interval.
+  const untilNext = (repo: string) => {
+    const at = startedAt.get(repo);
+    return at === undefined ? 0 : Math.min(at + NOTICE_MIN_INTERVAL_MS - deps.now(), NOTICE_MIN_INTERVAL_MS);
+  };
+
+  async function onChange(repo: string): Promise<void> {
+    if (!(await deps.enabled())) { last.delete(repo); return; }
+    const queued = waiting.get(repo);
+    if (queued) return queued;
+    const busy = running.get(repo);
+    if (!busy && untilNext(repo) <= 0) return start(repo);
+    // One waiting read stands for every newer call: it starts when the running read ended and the interval has passed.
+    const p = (async () => {
+      let on = false;
+      try {
+        if (busy) await busy.catch((e) => ignore("the earlier read reports its own failure; this one only waits for it to end", e));
+        const left = untilNext(repo);
+        if (left > 0) await deps.wait(left);
+        on = await deps.enabled();
+      } finally {
+        waiting.delete(repo);
+      }
+      // Turned off while it waited: no read, nothing kept. The read starts in the same tick as the delete above.
+      if (!on) { last.delete(repo); return; }
+      return start(repo);
+    })();
+    waiting.set(repo, p);
     return p;
   }
   // Notifications or the listener went off: forget every saved state, so the next read after turning them on only records.

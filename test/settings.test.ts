@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { boardSettingsDirty, checkoutPatch, checkoutSourceText, draftingChoice, isRepoSwitch, keepCheckouts, isAutomatic, settingsSchema, type BoardDraft } from "../shared/contracts.ts";
+import { boardSettingsDirty, checkoutPatch, draftingChoice, isRepoSwitch, keepCheckouts, isAutomatic, settingsSchema, type BoardDraft } from "../shared/contracts.ts";
 import { menuPlacement } from "../client/tokens.ts";
 
 const saved = settingsSchema.parse({ repos: ["a/b"], ghUser: "me", statsCheckouts: { "a/b": "/x" } });
@@ -65,14 +65,6 @@ test("isRepoSwitch: only a choice of another repository moves the board, so only
   assert.equal(isRepoSwitch("a/b", "a/b"), false, "the sheet offers the current repository too");
   assert.equal(isRepoSwitch("A/B", "a/b"), false, "names match without regard to case");
   assert.equal(isRepoSwitch("c/d", "a/b"), true);
-});
-
-test("checkoutSourceText: says how the checkout was found", () => {
-  assert.equal(checkoutSourceText({ path: "/x", source: "settings" }), "Path you set");
-  assert.equal(checkoutSourceText({ path: "/x", source: "registry" }), "From this machine's repository list");
-  assert.equal(checkoutSourceText({ path: "/x", source: "workspace" }), "From the Paseo workspace");
-  assert.equal(checkoutSourceText({ path: null, source: null }), "No checkout found on this host");
-  assert.equal(checkoutSourceText(undefined), "No checkout found on this host");
 });
 
 const win = { width: 800, height: 600 };

@@ -36,28 +36,29 @@ export function StatePill({ state, run }: { state: string; run?: RunRow | null }
   const { reduceMotion } = useUi();
   const look = usePillLook(state, run);
   const [shown, setShown] = useState<{ cur: PillLook; prev: PillLook | null }>({ cur: look, prev: null });
-  const t = useAnimatedValue(1);
+  const t = useT();
+  const fade = useAnimatedValue(1);
   if (!pillSame(shown.cur, look)) setShown({ cur: look, prev: reduceMotion ? null : shown.cur });
   const moving = shown.prev !== null;
   useLayoutEffect(() => {
     if (!moving) return;
-    t.setValue(0); // before paint, so the new state never shows at full opacity for a frame
-    Animated.timing(t, { toValue: 1, duration: exitMs("glide"), useNativeDriver: false }).start(({ finished }) => finished && setShown((s) => ({ ...s, prev: null })));
-    return () => t.stopAnimation();
-  }, [shown.cur, moving, t]);
+    fade.setValue(0); // before paint, so the new state never shows at full opacity for a frame
+    Animated.timing(fade, { toValue: 1, duration: exitMs("glide"), useNativeDriver: false }).start(({ finished }) => finished && setShown((s) => ({ ...s, prev: null })));
+    return () => fade.stopAnimation();
+  }, [shown.cur, moving, fade]);
   const { cur, prev } = shown;
   const from = prev ?? cur;
   return (
-    <Animated.View accessible accessibilityLabel={`State: ${look.word}`} style={{ alignSelf: "flex-start", height: 24, paddingHorizontal: space[2], borderRadius: radius.control - space[1], borderWidth: 1, justifyContent: "center",
-      borderColor: t.interpolate({ inputRange: [0, 1], outputRange: [from.border, cur.border] }), backgroundColor: t.interpolate({ inputRange: [0, 1], outputRange: [from.bg, cur.bg] }) }}>
+    <Animated.View accessible accessibilityLabel={t("shell.stateA11y", { state: look.word })} style={{ alignSelf: "flex-start", height: 24, paddingHorizontal: space[2], borderRadius: radius.control - space[1], borderWidth: 1, justifyContent: "center",
+      borderColor: fade.interpolate({ inputRange: [0, 1], outputRange: [from.border, cur.border] }), backgroundColor: fade.interpolate({ inputRange: [0, 1], outputRange: [from.bg, cur.bg] }) }}>
       <View>
-        <Animated.View style={{ opacity: prev ? t : 1 }}><PillContent look={cur} /></Animated.View>
+        <Animated.View style={{ opacity: prev ? fade : 1 }}><PillContent look={cur} /></Animated.View>
         {prev ? (
           // The old copy is hidden from assistive tech. A zero-height twin keeps the frame as wide as the wider word while it fades, so it stays in place.
           <>
             <View aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants" pointerEvents="none" style={{ height: 0, overflow: "hidden" }}><PillContent look={prev} /></View>
             <Animated.View aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants" pointerEvents="none"
-              style={{ position: "absolute", left: 0, top: 0, opacity: t.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }) }}><PillContent look={prev} /></Animated.View>
+              style={{ position: "absolute", left: 0, top: 0, opacity: fade.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }) }}><PillContent look={prev} /></Animated.View>
           </>
         ) : null}
       </View>

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { test } from "node:test";
 import { docsCurrent, docsStale, groupDocs, readErrorText } from "../client/docs-groups.ts";
+import { t } from "../client/i18n/index.ts";
 import { createDocs, DOCS_MAX_BYTES, type DocsDeps, type DocsFile } from "../server/docs.ts";
 
 const CHECKOUT = "/work/widgets";
@@ -169,7 +170,7 @@ test("a file system error names only the repository-relative path", async () => 
 });
 
 test("the file list groups by folder: root, docs, workflow/spec, then the others by name", () => {
-  const groups = groupDocs(["workflow/spec/states.md", "z/x.md", "docs/design.md", "README.md", "a/b/c.md", "docs/board.md", "CONTRIBUTING.md"]);
+  const groups = groupDocs(["workflow/spec/states.md", "z/x.md", "docs/design.md", "README.md", "a/b/c.md", "docs/board.md", "CONTRIBUTING.md"], t);
   assert.deepEqual(groups.map((g) => g.title), ["Repository root", "docs/", "workflow/spec/", "a/b/", "z/"]);
   assert.deepEqual(groups[0]!.files.map((f) => f.name), ["CONTRIBUTING.md", "README.md"]);
   assert.deepEqual(groups[1]!.files, [{ path: "docs/board.md", name: "board.md" }, { path: "docs/design.md", name: "design.md" }]);
@@ -195,8 +196,8 @@ test("the kept file is stale only when the list is known and no longer tracks it
 });
 
 test("the read-error banner drops the path that the server refusal repeats", () => {
-  assert.equal(readErrorText("docs/a.md", "Can't read docs/a.md: it is not a regular file."), "Couldn't read this file: it is not a regular file.");
-  assert.equal(readErrorText("docs/a.md", "Request timed out"), "Couldn't read this file: Request timed out");
+  assert.equal(readErrorText("docs/a.md", "Can't read docs/a.md: it is not a regular file.", t), "Couldn't read this file: it is not a regular file.");
+  assert.equal(readErrorText("docs/a.md", "Request timed out", t), "Couldn't read this file: Request timed out");
   // The path is matched as plain text, so regex characters in it do not matter.
-  assert.equal(readErrorText("a(b)+.md", "Can't read a(b)+.md: gone."), "Couldn't read this file: gone.");
+  assert.equal(readErrorText("a(b)+.md", "Can't read a(b)+.md: gone.", t), "Couldn't read this file: gone.");
 });

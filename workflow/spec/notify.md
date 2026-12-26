@@ -90,7 +90,7 @@ When `ref` is set, the text shows `#<n>` for an issue or `PR #<n>` for a PR. The
 - The command prints the channel: `off`, `inbox` or `push`. It prints `collapsed` when the merge window skipped the key. With `--json`, it prints `{ channel, title, message }`, and `channel` is null for a skipped key.
 - `off` and a skipped key write no log entry.
 
-The board runs the command in the checkout of the repository for each notice. It sends the Paseo notice only for the channel `push`. The notice opens the screen `apm` with the parameters `repo` and `notifications`. `notifications` is a value that is new for each notice. If the command fails, the board logs the error and sends the notice, because a notice is best effort.
+The board finds its notices with a live GitHub read of the repository. The board starts no read of a repository sooner than 10 seconds after its previous read started. Webhook bursts inside that time, or during a read, share one read that starts when the time ends. The read does not fetch the bodies of the items of an epic. The board runs the command in the checkout of the repository for each notice. It sends the Paseo notice only for the channel `push`. The notice opens the screen `apm` with the parameters `repo` and `notifications`. `notifications` is a value that is new for each notice. If the command fails, the board logs the error and sends the notice, because a notice is best effort.
 
 ## 3. Channels and rules
 
