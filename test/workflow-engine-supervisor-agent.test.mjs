@@ -636,6 +636,17 @@ test("supervisor: inline intake filing is approved with autopilot-intake for bou
   assert.equal(unreadable.ev?.rule, "filing-unreadable");
   assert.match(unreadable.response?.message, /^The engine cannot read this filing: /);
 
+  // A draft that the privacy check refuses is denied at once with the category, and nothing is held.
+  const privateDraft = await run("bound", `HTTPS_PROXY=http://proxy.example:8080 apm-flow request file --title T --body 'see /var/folders/ab/T/x.log' --type Bug --state Triage`);
+  assert.equal(privateDraft.ev?.rule, "filing-private");
+  assert.match(privateDraft.response?.message, /\(local configuration\)/);
+  assert.ok(!privateDraft.response?.message.includes("folders"));
+  assert.ok(!JSON.stringify(privateDraft.ev).includes("folders"), "the permission event holds no refused text");
+  assert.equal(privateDraft.ask, undefined);
+  // A generic example path in the root temp folder is held as before.
+  const tempExample = await run("bound", `HTTPS_PROXY=http://proxy.example:8080 apm-flow request file --title T --body 'echo -o ${["", "tmp", "x"].join("/")} | xargs sort' --type Bug --state Triage`);
+  assert.equal(tempExample.ev?.rule, "filing-held");
+
   // A chained forbidden command is never approved as autopilot-intake.
   const chained = await run("bound", `${inline} && gh pr merge 5`);
   assert.equal(chained.response?.behavior, "deny");

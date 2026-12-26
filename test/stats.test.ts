@@ -274,6 +274,40 @@ test("engine CLI: the global apm-flow when it speaks the board's protocol, else 
   assert.equal(logs.length, n);
 });
 
+test("engine CLI: a global apm-flow without the protocol is never run, and the log names the mismatch and the fix, once (#2093)", async () => {
+  const { ENGINE_HOST_PROTOCOL, locateEngineCli } = await import("../server/stats.ts");
+  const logs: string[] = [];
+  const base = {
+    npmRoot: async () => "/g2",
+    exists: (f: string) => f === "/g2/apm/bin/apm-flow.mjs",
+    read: () => JSON.stringify({ name: "apm", apm: { engineHost: ENGINE_HOST_PROTOCOL - 1 } }),
+    bundled: async () => "/plugin2/bin/apm-flow.mjs",
+    env: {},
+    log: (l: string) => logs.push(l),
+  };
+  assert.equal(await locateEngineCli(base), "/plugin2/bin/apm-flow.mjs");
+  const warning = logs.filter((l) => /warning/.test(l));
+  assert.equal(warning.length, 1);
+  assert.match(warning[0], new RegExp(`protocol ${ENGINE_HOST_PROTOCOL}`));
+  assert.match(warning[0], /npm i -g apm/);
+  assert.match(warning[0], /paseo plugin reload apm/);
+  await locateEngineCli(base);
+  assert.equal(logs.filter((l) => /warning/.test(l)).length, 1, "the same choice logs nothing more");
+  // The bundled copy was chosen with no global install; an incompatible global one then appears: the path is the same, the mismatch is new.
+  const later: string[] = [];
+  const bundledOnly = { ...base, exists: () => false, bundled: async () => "/plugin2/bin/apm-flow.mjs", log: (l: string) => later.push(l) };
+  await locateEngineCli({ ...base, log: (l: string) => later.push(l) });
+  later.length = 0;
+  await locateEngineCli(bundledOnly);
+  assert.equal(later.filter((l) => /warning/.test(l)).length, 0);
+  await locateEngineCli({ ...base, log: (l: string) => later.push(l) });
+  assert.equal(later.filter((l) => /warning/.test(l)).length, 1, "a mismatch that appears later is logged");
+  // No global install at all is no mismatch.
+  const none: string[] = [];
+  await locateEngineCli({ ...base, exists: () => false, bundled: async () => "/plugin3/bin/apm-flow.mjs", log: (l) => none.push(l) });
+  assert.equal(none.filter((l) => /warning/.test(l)).length, 0);
+});
+
 test("stats server: the machine's repository registry finds the checkout without a Paseo workspace (live acceptance)", async () => {
   const reg = fake({ registry: async () => ({ "acme/widgets": "/work/acme" }) }, []);
   const r = await reg.stats.agentStats(reg.api, { repo: "acme/widgets", window: "7d" });

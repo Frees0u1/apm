@@ -85,7 +85,7 @@ The state `PendingPick` is called `Ready` now. `apm-flow migrate` changes the re
 - It creates the label `Ready` and moves the open issues and PRs from `PendingPick` to `Ready`. The old label stays for closed items.
 - It rewrites the live engine state, every local profile (with a backup) and `.github/apm.example.yml`. Finished runs, answered decisions and the event log stay as written.
 - It runs as a dry run until you pass `--apply`. `--apply` needs a dispatch-wide pause (`apm-flow pause`) and refuses while the engine holds its lease. `--all` does every registered repository.
-- Until you run it, the engine refuses the old state directory and every config that lists `PendingPick` fails with a message that names the command. Merge the default branch into open branches after the config change lands.
+- Until you run it, the engine refuses an old state directory only when a live record still names `PendingPick`. An old state directory with no such record runs with a warning that names the command. Every config that lists `PendingPick` fails with a message that names the command. Merge the default branch into open branches after the config change lands.
 
 The steps and the reasons are in [the config spec](../workflow/spec/config.md#migration-of-the-state-name). The rollout order is in `.github/apm/post-merge.md`.
 

@@ -22,6 +22,9 @@ export const HELD_TEXT = "The filing waits for the maintainer. The engine files 
 export const heldResponse = { behavior: "deny", message: HELD_TEXT };
 export const unreadableResponse = (error) => ({ behavior: "deny", message: `The engine cannot read this filing: ${error}. Write the draft to a JSON file inside your working directory and run \`apm-flow request file --file <path>\` with no shell expansion, or pass --title and --body inline.` });
 
+// What the agent is told when the draft holds private information: the categories only, never the refused text.
+export const privateResponse = (kinds) => ({ behavior: "deny", message: `The engine cannot hold this filing: the draft holds possible private information (${kinds.join(", ")}). Remove that detail from the title, body and labels and run \`apm-flow request file\` again.` });
+
 // Records a held filing: { run, request, role, provider, model, ref, subject, rule, repo, upstream, noEnv, requestId, draft }.
 // `draft` is the whole draft the command would file (fileRequest's input). One record per run and request.
 export function holdFiling(state, rec, now = Date.now()) {

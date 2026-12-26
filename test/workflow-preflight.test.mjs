@@ -99,7 +99,7 @@ test("preflight: cached in the state directory; force runs it again", () => {
   const first = preflight({ config: { ...config, root }, dir, probe, now, home: root });
   assert.equal(first.cached, false);
   assert.ok(fs.existsSync(path.join(dir, PREFLIGHT)));
-  assert.deepEqual(first.results.map((r) => r.id), ["preflight.identity", "paseo.version", "hooks.paths", "policies", "engine", "engine.version", "orphans"]);
+  assert.deepEqual(first.results.map((r) => r.id), ["preflight.identity", "paseo.version", "hooks.paths", "policies", "engine", "engine.version", "state.version", "orphans"]);
   const second = preflight({ config: { ...config, root }, dir, probe, now: now + 60_000, home: root });
   assert.deepEqual([second.cached, runs], [true, 1]);
   assert.equal(preflight({ config: { ...config, root }, dir, probe, now: now + 60_000, force: true, home: root }).cached, false);
@@ -122,9 +122,30 @@ test("preflight: engine.version detects cliVersion mismatch and skillsDrift, and
   assert.equal(engineVersionCheck({ v: 1, lastTick: "2026-12-06T10:00:00Z" }, "0.7.1").ok, true);
   assert.equal(engineVersionCheck({ cliVersion: "0.7.1" }, "0.7.1").ok, true);
 
-  const mismatch = engineVersionCheck({ cliVersion: "0.7.0" }, "0.7.1");
-  assert.deepEqual([mismatch.id, mismatch.ok, mismatch.level, mismatch.fix, mismatch.command], ["engine.version", false, "error", "the next engine tick runs this CLI; if this stays, paseo plugin reload apm", "paseo plugin reload apm"]);
-  assert.match(mismatch.detail, /0\.7\.0.*0\.7\.1/);
+  // A running engine of an older build of the same major version works with this CLI: a warning that names the fix.
+  const older = engineVersionCheck({ cliVersion: "0.7.0" }, "0.7.1");
+  assert.deepEqual([older.id, older.ok, older.level, older.fix, older.command], ["engine.version", false, "warn", "the next engine tick runs this CLI; if this stays, paseo plugin reload apm", "paseo plugin reload apm"]);
+  assert.match(older.detail, /0\.7\.0.*0\.7\.1.*runs go on/);
+  // A newer engine, another major version and a version that does not parse fail closed.
+  for (const cliVersion of ["0.7.2", "1.0.0", "not-a-version"]) {
+    const mismatch = engineVersionCheck({ cliVersion }, "0.7.1");
+    assert.deepEqual([mismatch.id, mismatch.ok, mismatch.level, mismatch.fix, mismatch.command], ["engine.version", false, "error", "the next engine tick runs this CLI; if this stays, paseo plugin reload apm", "paseo plugin reload apm"], cliVersion);
+    assert.match(mismatch.detail, /on-disk CLI is 0\.7\.1/);
+  }
+
+  // A matching kit contract and commit do not excuse a newer, another-major or unparseable engine; a hot update still only warns.
+  const same = { commit: "57bf59e", contract: "c1" };
+  for (const cliVersion of ["0.7.2", "1.0.0", "0.7.1-", "garbage"]) {
+    assert.equal(engineVersionCheck({ cliVersion, ...same }, "0.7.1", null, same).level, "error", cliVersion);
+    assert.equal(engineVersionCheck({ cliVersion, ...same }, "0.7.1", { until: "2026-12-06T10:15:00Z", reason: "hot-update" }, same).level, "warn", cliVersion);
+  }
+  assert.equal(engineVersionCheck({ cliVersion: "0.7.1", ...same }, "0.7.1", null, same).ok, true);
+
+  // Skills of an older build (blocking: false) warn with the fix; a newer, string or blocking entry stays an error.
+  const olderSkills = engineVersionCheck({ cliVersion: "0.7.1", skillsDrift: [{ provider: "agy", scope: "user", count: 1, installed: "0.7.0", cli: "0.7.1", blocking: false, detail: "agy (1 unit(s) built for 0.7.0, CLI is 0.7.1)" }] }, "0.7.1");
+  assert.deepEqual([olderSkills.ok, olderSkills.level, olderSkills.fix], [false, "warn", "apm-flow skills update for each provider named above"]);
+  assert.match(olderSkills.detail, /older skills still work.*agy/);
+  assert.equal(engineVersionCheck({ cliVersion: "0.7.1", skillsDrift: [{ provider: "agy", installed: "0.7.2", cli: "0.7.1", blocking: true, detail: "agy" }] }, "0.7.1").level, "error");
 
   const drift = engineVersionCheck({ cliVersion: "0.7.1", skillsDrift: ["agy: built for 0.7.2, CLI is 0.7.1"] }, "0.7.1");
   assert.deepEqual([drift.ok, drift.fix, drift.command], [false, "apm-flow skills update for each provider named above", undefined]);
@@ -164,6 +185,20 @@ test("preflight: engine.version detects cliVersion mismatch and skillsDrift, and
   assert.ok(panel.preflight.failed.some((f) => f.id === "engine.version" && f.command === "paseo plugin reload apm"));
 });
 
+test("panelState: the state warning of the last tick is live, and a cached state.version entry is not shown", () => {
+  const dir = tmp("apm-panel-state-");
+  const now = Date.parse("2026-12-06T10:00:05Z");
+  const health = { v: 1, host: "h", pid: 1, lastTick: "2026-12-06T10:00:00Z", durationMs: 5, error: null, runs: {} };
+  writeJson(path.join(dir, "engine.json"), { ...health, stateWarning: "APM state is at version 4; run apm-flow migrate --apply" });
+  const warned = panelState({ config, dir, now }).preflight;
+  assert.deepEqual(warned.failed.filter((f) => f.id === "state.version").map((f) => f.level), ["warn"]);
+  assert.match(warned.failed.find((f) => f.id === "state.version").fix, /apm-flow migrate --apply/);
+  // After the migration the tick writes no warning; the cached entry of an older doctor run is dropped.
+  writeJson(path.join(dir, "engine.json"), health);
+  writeJson(path.join(dir, PREFLIGHT), { at: "2026-12-06T09:00:00Z", results: [{ id: "state.version", ok: false, level: "warn", detail: "old", fix: "x" }] });
+  assert.deepEqual(panelState({ config, dir, now }).preflight.failed, []);
+});
+
 test("hardOffTick returns health with cliVersion and skillsDrift", async () => {
   const dir = tmp("apm-hardoff-");
   const res = await hardOffTick(
@@ -185,10 +220,10 @@ test("preflight: during a hot update (quiesce marker) the engine checks warn ins
   const stale = engineCheck(dir, now);
   assert.deepEqual([stale.ok, stale.level], [false, "warn"]);
   assert.match(stale.detail, /hot update in progress/);
-  const drift = engineVersionCheck({ cliVersion: "0.7.0" }, "0.7.1", quiesced(dir, now));
+  const drift = engineVersionCheck({ cliVersion: "0.7.2" }, "0.7.1", quiesced(dir, now));
   assert.deepEqual([drift.ok, drift.level], [false, "warn"]);
-  assert.match(drift.detail, /hot update in progress.*running engine is 0\.7\.0/);
+  assert.match(drift.detail, /hot update in progress.*running engine is 0\.7\.2/);
   // An expired marker is no excuse.
   assert.equal(engineCheck(dir, now + 20 * 60_000).level, "error");
-  assert.equal(engineVersionCheck({ cliVersion: "0.7.0" }, "0.7.1", quiesced(dir, now + 20 * 60_000)).level, "error");
+  assert.equal(engineVersionCheck({ cliVersion: "0.7.2" }, "0.7.1", quiesced(dir, now + 20 * 60_000)).level, "error");
 });

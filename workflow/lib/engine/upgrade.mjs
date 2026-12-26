@@ -9,6 +9,8 @@ import { assertStateMigrated, assertStateVersion, formatIncompatibleStateError, 
 
 export { STATE_VERSION, assertStateVersion, assertStateMigrated, INCOMPATIBLE_STATE_VERSION, STATE_NEEDS_MIGRATION };
 
+// The newest version a state gets without apm-flow migrate (version 5 renamed a state: only migrate stamps it).
+const UNMIGRATED_STAMP = 4;
 const iso = (now) => new Date(now).toISOString();
 
 // Upgrades the engine's state directory to STATE_VERSION. Refuses a recorded version above the supported one.
@@ -21,6 +23,8 @@ export function upgradeState(dir, { now = Date.now(), maxVersion = STATE_VERSION
   }
   const state = stateOf(dir);
   state.checkVersion?.();
+  // A files backend passed as an object has the same live records as its directory path.
+  if (!migrated && typeof dir !== "string" && typeof state.dir === "string") assertStateMigrated(state.dir);
   const checkRecorded = (recorded) => {
     if (recorded > maxVersion) {
       const err = new Error(formatIncompatibleStateError(typeof dir === "string" ? dir : (state.dir ?? "<memory>"), recorded, maxVersion));
@@ -30,14 +34,18 @@ export function upgradeState(dir, { now = Date.now(), maxVersion = STATE_VERSION
       throw err;
     }
   };
+  // Without apm-flow migrate, the stamp stops at the last version that needs no rewrite of live records. An older state
+  // that no live record ties to the old state name runs on at that version, with a warning (stateVersionWarning).
+  // A directory with no version record is new (assertStateMigrated refused one with live old-state records): it starts current.
+  const target = migrated || !state.doc("version").get() ? STATE_VERSION : UNMIGRATED_STAMP;
   const initial = state.doc("version").get()?.v ?? 0;
   checkRecorded(initial);
-  if (initial >= STATE_VERSION) return null;
+  if (initial >= target) return null;
 
   return state.lock("version", () => {
     const recorded = state.doc("version").get()?.v ?? 0;
     checkRecorded(recorded);
-    if (recorded >= STATE_VERSION) return null;
+    if (recorded >= target) return null;
 
     // Settle day-partitioned runs and events before stamping the current version.
     state.events.migrate();
@@ -95,8 +103,8 @@ export function upgradeState(dir, { now = Date.now(), maxVersion = STATE_VERSION
       }
     }
 
-    state.doc("version").set({ v: STATE_VERSION, at: iso(now), changes });
-    state.events.append({ kind: "upgrade", to: STATE_VERSION, changes }, now);
+    state.doc("version").set({ v: target, at: iso(now), changes });
+    state.events.append({ kind: "upgrade", to: target, changes }, now);
     return changes;
   });
 }
