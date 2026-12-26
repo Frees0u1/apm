@@ -83,7 +83,15 @@ export function createMux(EventSourceCtor: EventSourceFactory, fetchFn: FetchLik
     for (const id of [...subs.keys()]) end(id, error);
   };
 
-  const post = (body: unknown) => fetchFn(`${base}/api/stream/${session}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  // The commands go one after the other: a remove that overtook its add on another connection would leave the
+  // subscription running on the server until the stream closes.
+  let queue: Promise<unknown> = Promise.resolve();
+  const post = (body: unknown) => {
+    const url = `${base}/api/stream/${session}`;
+    const sent = queue.then(() => fetchFn(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
+    queue = sent.catch((e) => ignore("the caller of post reads the failure", e));
+    return sent;
+  };
 
   const send = (id: string, sub: Sub) => {
     if (sub.posted || !session) return;

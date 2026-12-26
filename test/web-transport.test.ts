@@ -80,6 +80,7 @@ test("every subscription shares one stream: it opens on the first subscription, 
   assert.equal(sources[0].url, "/api/stream");
   assert.deepEqual(calls, [], "nothing is posted before the session is known");
   open();
+  await tick();
   assert.deepEqual(posted(calls), names.map((n, i) => ["/api/stream/sess", { add: { id: `s${i + 1}`, name: n, input: { repo: "o/r" } } }]));
   sources[0].push({ id: "s2", event: { n: 1 } });
   sources[0].push({ id: "s1", event: { n: 2 } });
@@ -196,7 +197,9 @@ test("the unsubscribe function posts a remove, later frames reach nobody, and th
   const b = mux.subscribe("apm.b", {}, { event() {}, closed() {} });
   open();
   sources[0].push({ id: "s1", event: { n: 1 } });
+  await tick();
   a();
+  await tick();
   assert.deepEqual(posted(calls).at(-1), ["/api/stream/sess", { remove: "s1" }]);
   sources[0].push({ id: "s1", event: { n: 2 } });
   assert.deepEqual(got, [{ n: 1 }]);
@@ -217,6 +220,31 @@ test("a subscription replaced in the same turn (its input changed) keeps the str
   await tick();
   assert.equal(sources.length, 1);
   assert.equal(sources[0].closed, false);
+});
+
+test("a remove is sent only after the add of the same subscription was answered, so it cannot overtake it", async () => {
+  const sources = fresh();
+  const order: string[] = [];
+  let release!: () => void;
+  const slow = new Promise<void>((r) => { release = r; });
+  const fetchFn: FetchLike = async (_url, init) => {
+    const body = JSON.parse(init?.body ?? "{}");
+    order.push(`start ${body.add ? "add" : "remove"}`);
+    if (body.add) await slow;
+    order.push(`end ${body.add ? "add" : "remove"}`);
+    return { ok: true, status: 200, text: async () => "{}" };
+  };
+  const mux = createMux(factory, fetchFn);
+  const h = mux.subscribe("apm.a", {}, { event() {}, closed() {} });
+  sources[0].push({ session: "sess" });
+  await tick();
+  h();
+  await tick();
+  assert.deepEqual(order, ["start add"], "the remove waits");
+  release();
+  await tick();
+  await tick();
+  assert.deepEqual(order, ["start add", "end add", "start remove", "end remove"]);
 });
 
 test("the settings client reads, and writes { revision, values }", async () => {
@@ -256,7 +284,8 @@ test("the settings client follows a store on the shared stream and applies each 
   mux.subscribe("apm.x", {}, { event() {}, closed() {} });
   assert.equal(sources.length, 1, "the settings watch uses the same stream");
   open();
-  assert.deepEqual(posted(calls)[0], ["/api/stream/sess", { add: { id: "s1", settings: "apm-view" } }]);
+  await tick();
+  assert.deepEqual(posted(calls)[0],["/api/stream/sess", { add: { id: "s1", settings: "apm-view" } }]);
   sources[0].push({ id: "s1", event: { status: "ready", revision: "r2", values: { repo: "o/r" } } });
   sources[0].push({ id: "s1", event: { status: "invalid", revision: "r3", error: "bad" } });
   assert.deepEqual(states, [{ status: "ready", revision: "r2", values: { repo: "o/r" } }, { status: "invalid", revision: "r3", error: "bad" }]);
