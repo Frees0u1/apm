@@ -201,7 +201,14 @@ const SKIP_HINT = "a maintainer approval of the current head skips them";
 // running, findings not sent or not addressed yet) clears by itself: no card for the maintainer. A queued reviewer that admit()
 // refused says so, with admit's own reason; while every open slot waits only on a refusal that clears by itself (a quota
 // pause, a pause with an end time) the text says so and leaves out the approval hint, and selfClearing is true.
-export function reviewHold(state, pr, issue = null) {
+// A bound issue's PR with no review record yet holds too (reviewStep writes the record on the first tick that shows a
+// non-draft PR, so the hold clears by itself): a missing record is not "no reviewer planned". A draft PR gets no record.
+export function reviewHold(state, pr, issue = null, draft = false) {
+  const unrecorded = !draft && issue && !readReview(state, pr) && readBinding(state, issue);
+  return unrecorded ? { why: `the reviewers of PR #${pr} are not recorded yet`, selfClearing: true } : recordedHold(state, pr, issue);
+}
+
+function recordedHold(state, pr, issue) {
   const rec = readReview(state, pr);
   if (rec && rec.planned) {
     const open = rec.slots.filter((s) => !DONE_SLOT.includes(s.status));
@@ -233,7 +240,7 @@ export function reviewersOut(state, pr, runs) {
 }
 
 // Why the reviewer gate holds a verifier on PR `pr`, or null.
-export const reviewGate = (state, pr, issue = null) => reviewHold(state, pr, issue)?.why ?? null;
+export const reviewGate = (state, pr, issue = null, draft = false) => reviewHold(state, pr, issue, draft)?.why ?? null;
 
 // A provider for a reviewer slot: round-robin by slot over the reviewer providers, preferring one other than the
 // implementer's and, on a retry, one not tried yet.

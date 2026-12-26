@@ -15,6 +15,7 @@ import { stateOf, filesState } from "../workflow/lib/engine/state/index.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
 import * as implementers from "../workflow/lib/engine/implementers.mjs";
 import { readStalls } from "../workflow/lib/engine/stalls.mjs";
+import { readReview } from "../workflow/lib/engine/reviews.mjs";
 import { endQuiesce, quiesced, quiescedTick, startQuiesce } from "../workflow/lib/engine/quiesce.mjs";
 import { releaseLease } from "../workflow/lib/engine/lease.mjs";
 import { engineStateDirs, leaseFree, quiesceCommand, waitLeaseFree } from "../workflow/lib/quiesce-cli.mjs";
@@ -124,7 +125,7 @@ test("tick: the prune step removes the outbox of a run that is over (#1668)", as
 });
 
 test("tick: ready work starts on a free slot, ends with a report, and routing starts the verifier (A2)", async (t) => {
-  const { dir, mem, engine, built, advance } = setup(t, { issues: [issue(12, ["Ready"]), issue(13, ["Backlog"])] });
+  const { dir, mem, engine, built, advance, snapshot } = setup(t, { issues: [issue(12, ["Ready"]), issue(13, ["Backlog"])] });
   const t1 = await tick(engine);
   assert.deepEqual(t1.errors, []);
   assert.equal(t1.started.length, 1);
@@ -158,6 +159,15 @@ test("tick: ready work starts on a free slot, ends with a report, and routing st
   assert.equal(done.state, "reported"); // no publisher in this engine: routed as reported
   assert.equal(done.result.status, "awaiting-approval");
   assert.equal(done.routed.next, "verify");
+  // The snapshot of that tick does not show PR 30 yet: no review record exists, so the verifier waits.
+  assert.equal(runs.listRuns(dir, { role: "verifier" }).length, 0);
+  assert.equal(readReview(filesState(dir), 30), null);
+  snapshot.prs.push(branchPr(30, 12));
+  advance(30_000);
+  await tick(engine);
+  assert.equal(readReview(filesState(dir), 30)?.planned, 0);
+  advance(30_000);
+  await tick(engine);
   const verifier = runs.listRuns(dir, { role: "verifier" })[0];
   assert.equal(verifier.state, "running");
   assert.deepEqual(verifier.ref, { issue: 12, pr: 30 });

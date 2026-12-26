@@ -428,6 +428,12 @@ test("verifier prompt: the engine's facts name the handover range and the review
   const job = { role: "verifier", issue: 12, pr: 30 };
   let p = l.build(job, { job }, { run: "v1" }).prompt;
   assert.match(p, new RegExp(`Handover head ${a}; this is the first handover`));
+  // No review record is not "no reviewer planned".
+  assert.match(p, /The engine has no reviewer record for this PR/);
+  assert.doesNotMatch(p, /The plan asks for no independent reviewer/);
+  fs.mkdirSync(path.join(dir, "reviews"), { recursive: true });
+  writeJson(path.join(dir, "reviews", "pr-30.json"), { v: 1, pr: 30, issue: 12, planned: 0, h0: a, sent: true, slots: [] });
+  p = l.build(job, { job }, { run: "v1b" }).prompt;
   assert.match(p, /The plan asks for no independent reviewer/);
   recordHandover(filesState(dir), 12, b, Date.parse("2026-12-10T11:00:00Z"));
   fs.mkdirSync(path.join(dir, "reviews"), { recursive: true });
