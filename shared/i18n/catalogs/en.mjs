@@ -95,6 +95,7 @@ export default {
     "kit.decision.merge.reply.effect": "your note is posted on the PR, the Blocked label is lifted and the engine tries the merge again",
     "kit.decision.merge.drop.effect": "the PR is closed and its branch kept",
     "kit.decision.ruleGap.question": "Denied {count} times in the last {window} ({rule}). Allow `{pattern}`?",
+    "kit.decision.ruleGap.once.question": "Allowed once {count} times in the last {window} ({rule}). Allow `{pattern}`?",
     "kit.decision.ruleGap.allow.label": "Allow",
     "kit.decision.ruleGap.allow.effect": "Add this permission grant",
     "kit.decision.ruleGap.ignore.label": "Ignore",

@@ -17,7 +17,7 @@ const GAP = "policy:read/no-admin";
 
 function makeEngine({ threshold = 2, window = "24h", now = Date.parse("2026-12-15T12:00:00Z") } = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "apm-rule-gaps-"));
-  const store = new ConfigStore({ env: { APM_CONFIG_HOME: tmp }, slug: "acme/widgets", now: () => clock });
+  const store = new ConfigStore({ root: tmp, env: { APM_CONFIG_HOME: tmp }, slug: "acme/widgets", now: () => clock });
   const state = stateOf(tmp);
   let clock = now;
   const engine = {
@@ -34,6 +34,89 @@ function makeEngine({ threshold = 2, window = "24h", now = Date.parse("2026-12-1
   };
   return engine;
 }
+
+describe("once answers", () => {
+  const answer = { kind: "permission.answer", answer: "once", role: "implementer", rule: "needs:command/go", tier: 3, subject: "go -C backend test", run: "r" };
+
+  it("joins older events and counts distinct requests across both sources", (t) => {
+    const engine = makeEngine({ threshold: 5 });
+    t.after(engine.cleanup);
+    const append = (e) => engine.state.events.append(e, engine.now() - 1);
+    append({ ...answer, request: "a", resolution: "maintainer:once" });
+    append({ ...answer, request: "a" });
+    append({ ...answer, request: "b", resolution: "supervisor:once" });
+    append({ ...answer, kind: "permission", decision: "deny", request: "c" });
+    append({ ...answer, request: "c" });
+    append({ kind: "permission.answer", answer: "once", run: "r", request: "d", subject: answer.subject });
+    assert.deepEqual(openRuleGapDecisions(engine), []);
+    append({ ...answer, kind: "permission", decision: "pending", request: "d" });
+    const [id] = openRuleGapDecisions(engine);
+    assert.deepEqual(openRuleGapDecisions(engine), []);
+    const card = readDecision(engine.state, id);
+    assert.equal(card.context.count, 3);
+    assert.equal(card.context.source, "once");
+    assert.equal(card.context.pattern, "go -C backend test *");
+    for (const pattern of ["", "*", "sh -c *", "gh pr merge *", "go test /Users/example", "git *", "rm *", "go test *", "make *", "uv run bash *"]) {
+      assert.throws(() => decide(engine.state, id, "allow", { pattern }), { code: "BAD_PATTERN" });
+    }
+    assert.throws(() => decide(engine.state, id, "ignore", { pattern: "go test" }), { code: "BAD_PATTERN" });
+    const d = decide(engine.state, id, "allow", { by: "alice", pattern: answer.subject, now: engine.now() });
+    assert.equal(d.answer.pattern, answer.subject);
+    applyDecision(engine, d, { authorized: true, now: engine.now() });
+    assert.equal(engine.store.localPermissions()[0].pattern, answer.subject);
+  });
+
+  it("excludes deliberate waits and dismisses cards covered by configured rules", (t) => {
+    const engine = makeEngine();
+    t.after(engine.cleanup);
+    engine.config.permissions.repeatedAllows = { threshold: 1, window: null };
+    const append = (fields) => engine.state.events.append({ ...answer, ...fields }, engine.now() - 1);
+    append({ request: "disabled", subject: "uv run pytest" });
+    assert.deepEqual(openRuleGapDecisions(engine), []);
+    engine.config.permissions.repeatedAllows.window = "24h";
+    for (const rule of ["rule:install", "rule:spawn-agent", "rule:intake-file", "rule:read-outside", "entry:ask"]) append({ rule, request: rule });
+    append({ held: "user-ask", request: "ask" });
+    append({ held: "invariant-text", request: "held" });
+    append({ tier: 0, request: "zero" });
+    append({ subject: "go test && pwd", request: "compound" });
+    assert.equal(openRuleGapDecisions(engine).length, 1);
+    engine.config.permissions.rules = { implementer: [{ match: "command uv *", decision: "allow" }] };
+    assert.deepEqual(openRuleGapDecisions(engine), []);
+    assert.deepEqual(openDecisions(engine.state), []);
+  });
+
+  it("rejects edits on other card kinds", (t) => {
+    const engine = makeEngine();
+    t.after(engine.cleanup);
+    const { decision } = requestDecision(engine.state, {
+      kind: "ask", key: "ask:1", question: "Proceed?",
+      options: [{ id: "allow", label: "Allow", effect: "Proceed" }, { id: "ignore", label: "Ignore", effect: "Stop" }],
+    });
+    assert.throws(() => decide(engine.state, decision.id, "allow", { pattern: "uv run *" }), { code: "BAD_PATTERN" });
+  });
+
+  it("rejects an unsafe answer at apply time", (t) => {
+    const engine = makeEngine();
+    t.after(engine.cleanup);
+    engine.config.permissions.repeatedAllows = { threshold: 1 };
+    engine.state.events.append(answer, engine.now() - 1);
+    const [id] = openRuleGapDecisions(engine);
+    const d = decide(engine.state, id, "allow", { by: "alice", now: engine.now() });
+    for (const pattern of ["*", "git *", "go test *"]) {
+      d.answer.pattern = pattern;
+      applyDecision(engine, d, { authorized: true, now: engine.now() });
+      assert.deepEqual(engine.store.localPermissions(), [], pattern);
+    }
+  });
+
+  it("does not count an older answer to a held wait", (t) => {
+    const engine = makeEngine({ threshold: 1 });
+    t.after(engine.cleanup);
+    engine.state.events.append({ ...answer, kind: "permission", decision: "pending", request: "h", held: "escapes-worktree" }, engine.now() - 1);
+    engine.state.events.append({ kind: "permission.answer", answer: "once", run: answer.run, request: "h", subject: answer.subject }, engine.now() - 1);
+    assert.deepEqual(openRuleGapDecisions(engine), []);
+  });
+});
 
 describe("grantPatternForShape", () => {
   it("maps safe command and MCP shapes to grant patterns", () => {
@@ -136,7 +219,7 @@ describe("openRuleGapDecisions & applyDecision", () => {
     }
   });
 
-  it("Allow writes a grant and covers subsequent matching commands; Ignore stops new cards past the window", () => {
+  it("Allow writes a local entry and covers subsequent matching commands; Ignore stops new cards past the window", () => {
     const engine = makeEngine({ threshold: 2, window: "24h" });
     try {
       const t0 = engine.now();
@@ -146,7 +229,7 @@ describe("openRuleGapDecisions & applyDecision", () => {
       const d1 = decide(engine.state, id1, "allow", { by: "alice", maintainers: ["alice"], now: t0 });
       applyDecision(engine, d1, { authorized: true, now: t0 });
 
-      const grants = engine.store.grants();
+      const grants = engine.store.localPermissions();
       assert.equal(grants.length, 1);
       assert.equal(grants[0].role, "implementer");
       assert.equal(grants[0].pattern, "git fetch *");
@@ -317,7 +400,7 @@ describe("rule gaps: deliberate denials and Ignore", () => {
       const dA = decide(engine.state, idA, "allow", { by: "alice", maintainers: ["alice"], now: t0 + 2 * HOUR - 60_000 });
       applyDecision(engine, dA, { authorized: true, now: t0 + 2 * HOUR });
       engine.setNow(t0 + 3 * HOUR);
-      for (const g of engine.store.grants()) engine.store.revokeGrant(g.id, { by: "alice" });
+      for (const g of engine.store.localPermissions()) engine.store.removePermissionEntry(g.id, { by: "alice" });
       // Two denials after the open time but before the answer: they do not count.
       deny(engine, "implementer", GAP, "git fetch", t0 + HOUR);
       deny(engine, "implementer", GAP, "git fetch", t0 + HOUR + 1000);

@@ -285,12 +285,14 @@ export function buildAskRecord(q, d, provider, now, existing = null, where = {})
   const base = {
     subject: d.subject,
     rule: d.rule,
+    tier: d.tier ?? null,
+    provider: provider ?? null,
     // A filing is answered once: "Always allow" writes no grant (no pattern).
     pattern: isNativeQuestion(q) || intake ? null : patternFor(q, provider),
     at,
     ...(intake ? { held: d.held, draft: intakeDraft(q, provider, where) } : {}),
     // A user's own ask: "Always allow" answers once (answer-target.mjs).
-    ...(d.held === "user-ask" ? { held: d.held } : {}),
+    ...(!intake && d.held ? { held: d.held } : {}),
     ...(d.userAsk ? { userAsk: true } : {}),
     ...(existing?.deliveryError ? { deliveryError: existing.deliveryError } : {}),
   };
@@ -378,7 +380,7 @@ export function onPermission(engine, target, request, ctx = {}) {
   // A held filing is answered at once; the run does not wait (see holdIntake).
   const d = holdsFiling(decided) ? holdIntake(engine, r, request, decided, now) : decided;
   const subject = eventSubject(request, r.provider, d);
-  engineState(engine).events.append({ kind: "permission", run: r.run, role: r.role, provider: r.provider ?? null, request: request.id ?? null, decision: d.decision, rule: d.rule, tier: d.tier ?? null, subject }, now);
+  engineState(engine).events.append({ kind: "permission", run: r.run, role: r.role, provider: r.provider ?? null, request: request.id ?? null, decision: d.decision, rule: d.rule, tier: d.tier ?? null, subject, ...(d.held ? { held: d.held } : {}) }, now);
   if (d.decision === "deny" && !d.filing) {
     updateRun(engineState(engine), r.run, (cur) => ({ denials: mergeDenial(cur.denials, subject, d.rule) }), now);
   }
@@ -565,7 +567,7 @@ async function brokerBindingRequests(engine, b, agent, backend) {
     decideFirst: (q, at) => {
       const decided = decideFor(engine, r, q, ctx);
       const d = holdsFiling(decided) ? holdIntake(engine, r, q, decided, at) : decided;
-      engineState(engine).events.append({ kind: "permission", run: r.run, issue: b.issue, role: r.role, provider: r.provider, request: q.id, decision: d.decision, rule: d.rule, tier: d.tier ?? null, subject: eventSubject(q, r.provider, d) }, at);
+      engineState(engine).events.append({ kind: "permission", run: r.run, issue: b.issue, role: r.role, provider: r.provider, request: q.id, decision: d.decision, rule: d.rule, tier: d.tier ?? null, subject: eventSubject(q, r.provider, d), ...(d.held ? { held: d.held } : {}) }, at);
       return d;
     },
     buildAsk: (q, d, existing, where, at) => buildAskRecord(q, d, r.provider, at, existing, where),
@@ -790,7 +792,7 @@ function runAnswerTarget(engine, r, requestId) {
     ask,
     handle: r.backend,
     run: r,
-    event: { run: r.run },
+    event: { run: r.run, role: r.role, provider: r.provider ?? null },
     result: { run: r.run },
     denyTail: REPORT_TAIL,
     grant: (a, by) => alwaysAllow(engine, { run: r.run }, { id: requestId }, { by, pattern: a?.pattern ?? null }),
@@ -813,7 +815,7 @@ function bindingAnswerTarget(engine, b, run, handle, requestId) {
   return {
     ask,
     handle,
-    event: { run, issue: b.issue },
+    event: { run, issue: b.issue, role: "implementer", provider: b.provider ?? b.agent?.provider ?? null },
     run: { role: "implementer", provider: b.provider ?? b.agent?.provider },
     result: { run, issue: b.issue },
     denyTail: REPORT_TAIL,

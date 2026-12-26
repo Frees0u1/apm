@@ -15,13 +15,14 @@ import { firstLine as textFirstLine } from "../shared/helpers.mjs";
 import { renderMessage } from "../shared/i18n/render.mjs";
 import type { LineChanged, Pr, SidebarSummary } from "../shared/contracts.ts";
 import { HEARTBEAT_MS, heartbeatEvent, type HeartbeatEvent } from "../shared/heartbeat.ts";
+import { deltaSequencer } from "../shared/feed-delta.ts";
 import type { createLineReader } from "./line.ts";
 import { parseCliJson, type ReadArgs, type WorkerOp } from "./apm-worker.ts";
 import { compactInbox, compactRuns, compactRuntime } from "./compact.ts";
 import { compactForYou, forYouOf, type ForYouRecords } from "./for-you.ts";
 import { lineAtSchema, lineBriefSchema } from "../shared/agents-line.ts";
 import { windowSpeedSample, type QuotaWindow, type UsageSample } from "../shared/burn-rate.ts";
-import { attentionPageSchema, changeErrors, configViewSchema, handbackCheckSchema, inboxItems, liveInboxSchema, liveRunsSchema, liveRuntimeSchema, liveSidebarSchema, liveStatusSchema, mergedPageSchema, MERGED_PAGE, notifyLogSchema, panelSupervisorMode, parseNonBlockingWait, RUNS_PAGE, runsPageSchema, type ConfigView, type EngineStatus, type AskDraft, type ForYou, type ForYouFeed, type HostState, type Inbox, type IntakeDraftEdit, type LiveSidebar, type Panel, type ProviderBlock } from "../shared/panel.ts";
+import { attentionPageSchema, changeErrors, configViewSchema, engineStatusSchema, forYouFeedSchema, handbackCheckSchema, inboxSchema, runsFeedSchema, runtimeFeedSchema, inboxItems, liveInboxSchema, liveRunsSchema, liveRuntimeSchema, liveSidebarSchema, liveStatusSchema, mergedPageSchema, MERGED_PAGE, notifyLogSchema, panelSupervisorMode, parseNonBlockingWait, RUNS_PAGE, runsPageSchema, type ConfigView, type EngineStatus, type AskDraft, type ForYou, type ForYouFeed, type HostState, type Inbox, type IntakeDraftEdit, type LiveSidebar, type Panel, type ProviderBlock } from "../shared/panel.ts";
 
 export type ApmDeps = {
   // The repository's checkout on this host, or null.
@@ -70,6 +71,8 @@ const EMPTY_FOR_YOU: ForYou = { needsYou: { items: [], handled: [], counts: { qu
 type PartPanel = Partial<Panel> & { liveRuns?: number };
 type Read = { checkout: string | null; panel: PartPanel | null; side?: LiveSidebar | null; error: string | null };
 export type Part = "status" | "inbox" | "runs" | "runtime";
+// The feed schema of each part: the shape the client keeps, which a delta is diffed in (shared/feed-delta.ts).
+const FEED_SCHEMAS = { status: engineStatusSchema, inbox: inboxSchema, runs: runsFeedSchema, runtime: runtimeFeedSchema } as const;
 type ReadPart = Part | "sidebar";
 const READ_PARTS: ReadPart[] = ["status", "inbox", "runs", "runtime", "sidebar"];
 // The schema of each part read: the CLI's `engine panel --live --part <name>` output.
@@ -423,16 +426,17 @@ export function createApm(deps: ApmDeps) {
 
   // A subscription: pushes the part now, every PUSH_MS (FALLBACK_MS when the engine host serves the repository), and right after a write to the repository, until aborted.
   // Every subscription here also sends a heartbeat every HEARTBEAT_MS once it is open (`heartbeat`).
-  async function watch(repo: string, part: Part, push: (event: unknown) => Promise<void> | void, signal: AbortSignal, opts?: { compact?: boolean }) {
+  async function watch(repo: string, part: Part, push: (event: unknown) => Promise<void> | void, signal: AbortSignal, opts?: { compact?: boolean; delta?: boolean }) {
     await deps.checkRepo(repo);
     if (signal.aborted) return;
     let last = "";
+    const wire = deltaSequencer(opts?.delta ? FEED_SCHEMAS[part] : null);
     const emit = async (r: Read, now: number) => {
       const event = partOf(repo, part, r, deps.host(repo), opts?.compact ? { now, compact: true } : now);
       const key = JSON.stringify({ ...event, at: undefined });
       if (key === last || signal.aborted) return;
       last = key;
-      await Promise.resolve(push(event)).catch((e) => ignore("the subscriber is gone; the abort ends the watch", e));
+      await Promise.resolve(push(wire(event))).catch((e) => ignore("the subscriber is gone; the abort ends the watch", e));
     };
     const send = async (fresh = false) => {
       if (signal.aborted) return;
@@ -503,10 +507,11 @@ export function createApm(deps: ApmDeps) {
     }
   }
 
-  async function watchForYou(repo: string, push: (event: ForYouFeed | HeartbeatEvent) => Promise<void> | void, signal: AbortSignal, opts?: { compact?: boolean }) {
+  async function watchForYou(repo: string, push: (event: ForYouFeed | HeartbeatEvent) => Promise<void> | void, signal: AbortSignal, opts?: { compact?: boolean; delta?: boolean }) {
     await deps.checkRepo(repo);
     if (signal.aborted) return;
     let last = "";
+    const wire = deltaSequencer(opts?.delta ? forYouFeedSchema : null);
     const send = async ({ fresh = false, list = false } = {}) => {
       if (signal.aborted) return;
       // The PR list first, the parts after it: a slow list read must not push parts older than a push that went out
@@ -520,7 +525,7 @@ export function createApm(deps: ApmDeps) {
       const key = JSON.stringify(event);
       if (key === last || signal.aborted) return;
       last = key;
-      await Promise.resolve(push(event as ForYouFeed)).catch((e) => ignore("the subscriber is gone; the abort ends the watch", e));
+      await Promise.resolve(push(wire(event) as ForYouFeed)).catch((e) => ignore("the subscriber is gone; the abort ends the watch", e));
     };
     await subscribeLoop({
       repo,
@@ -843,6 +848,33 @@ export function createApm(deps: ApmDeps) {
       return replayPreviewSchema.parse(json);
     },
     // The follow-up actions: each runs `apm-flow follow-up`. The board keeps no follow-up record of its own.
+    // `add` and `schedule` pass `--json` and return concise messages so raw CLI text never leaves the server.
+    async followUpAdd(repo: string, input: { title: string; question: string; subject?: number; at?: string; days?: string }) {
+      const args = [
+        "follow-up", "add",
+        "--title", input.title.trim(),
+        "--question", input.question.trim(),
+        ...(input.subject !== undefined ? ["--subject", String(input.subject)] : []),
+        ...(input.at !== undefined ? ["--at", input.at] : []),
+        ...(input.days !== undefined ? ["--days", input.days] : []),
+        "--json",
+      ];
+      const out = await writeRawIn(repo, await checkoutFor(repo), args);
+      const parsed = JSON.parse(out) as { id?: unknown };
+      if (typeof parsed?.id !== "string" || !/^fu-\d+$/.test(parsed.id)) throw new Error("apm-flow follow-up add returned no follow-up id.");
+      return { ok: true as const, id: parsed.id, message: `Added ${parsed.id}.` };
+    },
+    async followUpSchedule(repo: string, id: string, change: { at: string; days: string } | { on: boolean }) {
+      const args = "on" in change
+        ? ["follow-up", "schedule", id, change.on ? "--on" : "--off", "--json"]
+        : ["follow-up", "schedule", id, "--at", change.at, "--days", change.days, "--json"];
+      const out = await writeRawIn(repo, await checkoutFor(repo), args);
+      JSON.parse(out);
+      const message = "on" in change
+        ? `Turned schedule ${change.on ? "on" : "off"} for ${id}.`
+        : `Updated schedule for ${id}.`;
+      return { ok: true as const, message };
+    },
     // `report` queues one run. A refusal of the engine (a job or a live run for the item exists) is no error: `queued` is false.
     async followUpReport(repo: string, id: string) {
       const out = await writeRawIn(repo, await checkoutFor(repo), ["follow-up", "report", id, "--json"]);

@@ -1,14 +1,15 @@
 // The English catalog: the source of `MessageKey` and the text every other language falls back to.
 // A value is a string or a plural object ({ one, other, ... }); `{name}` marks a value from `t(key, values)`.
 import sharedEn, { type KitMessageKey, type Message } from "../../../shared/i18n/catalogs/en.mjs";
+import { decisionNoteMessages } from "../decision-note-messages.ts";
 import { settingsMessages } from "../settings-messages.ts";
 import { shellMessages } from "../shell-messages.ts";
 
 export type { Message };
-
 const clientMessages = {
   ...settingsMessages,
   ...shellMessages,
+  ...decisionNoteMessages,
   "i18n.sample.title": "Board",
   "i18n.sample.greeting": "Hello, {name}",
   "i18n.sample.items": { one: "{count} item", other: "{count} items" },
@@ -790,8 +791,7 @@ const clientMessages = {
   "needsYou.decision.showDetailsFor": "Show details for {id}",
   "needsYou.decision.hideDetailsFor": "Hide details for {id}",
   "needsYou.decision.whatDoes": "What {label} does",
-  "needsYou.decision.yourAnswer": "{label}: your answer",
-  "needsYou.decision.send": "Send",
+  "needsYou.decision.yourAnswer": "{label}: your answer",  "needsYou.decision.send": "Send",
   "needsYou.decision.sendFor": "Send {label} for {id}",
   "needsYou.decision.cancelNote": "Cancel the note for {id}",
 

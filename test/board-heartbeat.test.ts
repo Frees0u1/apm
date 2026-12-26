@@ -149,6 +149,31 @@ for (const [part, contract] of PARTS) {
   });
 }
 
+for (const [part, contract] of PARTS) {
+  test(`${contract.name}: with delta: true the heartbeats are unchanged and move no seq (#2145)`, async () => {
+    const timers = fakeTimers();
+    const apm = apmWith(timers);
+    const rec = recorder(contract);
+    const ctl = new AbortController();
+    await apm.watch("acme/widgets", part, rec.push, ctl.signal, { delta: true });
+    await turn();
+    assert.equal((rec.events[0] as { seq?: number }).seq, 1, "the first read is pushed full with seq 1");
+    await checkBeats(contract.name, rec, timers, ctl, PUSH_MS);
+    assert.deepEqual(rec.events.filter((e) => !isHeartbeat(e)).map((e) => (e as { seq?: number }).seq), [1], "heartbeats carry no seq and no data event followed");
+  });
+}
+
+test("apm.for-you: with delta: true the heartbeats are unchanged and move no seq (#2145)", async () => {
+  const timers = fakeTimers();
+  const apm = apmWith(timers);
+  const rec = recorder(contracts.forYouFeed);
+  const ctl = new AbortController();
+  await apm.watchForYou("acme/widgets", rec.push, ctl.signal, { delta: true });
+  await turn();
+  assert.equal((rec.events[0] as { seq?: number }).seq, 1);
+  await checkBeats(contracts.forYouFeed.name, rec, timers, ctl, PUSH_MS);
+});
+
 test("apm.for-you: watchForYou sends a heartbeat every HEARTBEAT_MS with no model change and stops at the abort", async () => {
   const timers = fakeTimers();
   const apm = apmWith(timers, { prs: async () => [], records: () => ({ bindings: new Map(), reviews: new Map() }) });
