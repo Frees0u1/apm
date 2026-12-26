@@ -143,7 +143,7 @@ test("store add: a local ask or deny entry goes to entries, never to grants", ()
 
 test("store add: a repository entry is a rule in the working tree with metadata; comments stay", () => {
   const { store, exampleFile } = setup();
-  const e = store.addPermissionEntry({ role: "reviewer", match: "command git diff *", decision: "allow", scope: "repo", by: "alice", reason: "read", until: "2099-01-01T00:00:00Z" });
+  const e = store.addPermissionEntry({ role: "reviewer", match: "command git diff *", decision: "allow", scope: "repo", by: "alice", reason: "read" });
   assert.equal(e.scope, "repo");
   assert.equal(e.grammar, "rule");
   const text = fs.readFileSync(exampleFile, "utf8");
@@ -155,10 +155,36 @@ test("store add: a repository entry is a rule in the working tree with metadata;
 
 test("store add: a repository file with no permissions key gets the rule and keeps its comments", () => {
   const { store, exampleFile } = setup({ example: "# top\nmaintainers: [alice]\nlabels: []\n" });
-  const e = store.addPermissionEntry({ role: "*", match: "command ls", decision: "deny", scope: "repo", by: "alice" });
-  assert.equal(e.role, "*");
+  const e = store.addPermissionEntry({ role: "planner", match: "command ls", decision: "deny", scope: "repo", by: "alice" });
+  assert.equal(e.role, "planner");
   assert.match(fs.readFileSync(exampleFile, "utf8"), /# top/);
   assert.equal(store.permissionEntries().filter((x) => x.source === "repo").length, 1);
+});
+
+test("store: a rule gets no until and no * role from the store, so no expiry is lost and no older reader fails", () => {
+  const { store, exampleFile } = setup();
+  const before = fs.readFileSync(exampleFile, "utf8");
+  assert.throws(() => store.addPermissionEntry({ role: "implementer", match: "command npm publish *", decision: "allow", scope: "repo", by: "alice", until: "2099-01-01T00:00:00Z" }), /until: a rule has no expiry/);
+  assert.throws(() => store.addPermissionEntry({ role: "*", match: "command ls", decision: "deny", scope: "repo", by: "alice" }), /needs a newer apm-flow/);
+  const id = derivedId("repo", "implementer", "command npm view *", "deny");
+  assert.throws(() => store.editPermissionEntry(id, { until: "2099-01-01T00:00:00Z" }, { by: "alice" }), /until: a rule has no expiry/);
+  assert.equal(fs.readFileSync(exampleFile, "utf8"), before);
+  // a timed entry stays possible as a local entry, and an until on a rule can be cleared
+  assert.equal(store.addPermissionEntry({ role: "*", match: "ls *", decision: "deny", by: "alice", until: "2099-01-01T00:00:00Z" }).until, "2099-01-01T00:00:00Z");
+  assert.equal(store.editPermissionEntry("any-status", { until: null }, { by: "alice" }).until, undefined);
+});
+
+test("store: an old error in another item never blocks a write, even when the item moves in its list", () => {
+  const { store, exampleFile } = setup();
+  fs.mkdirSync(path.dirname(store.permissionsFile), { recursive: true });
+  fs.writeFileSync(store.permissionsFile, "grants:\n  - { id: grant-111111, role: x, pattern: 'a *', by: alice, at: t }\n  - { id: grant-222222, role: x, pattern: 'b *', by: alice, at: t, reason: 5 }\n");
+  assert.equal(store.removePermissionEntry("grant-111111", { by: "alice" }).id, "grant-111111");
+  assert.deepEqual(store.grants({ includeExpired: true }).map((g) => g.id), ["grant-222222"]);
+  fs.writeFileSync(exampleFile, "permissions:\n  rules:\n    planner:\n      - { match: a, decision: allow }\n      - { match: b, decision: allow, reason: 5 }\n");
+  assert.equal(store.removePermissionEntry(derivedId("repo", "planner", "a", "allow"), { by: "alice" }).match, "a");
+  assert.match(fs.readFileSync(exampleFile, "utf8"), /match: b/);
+  // a new error is still refused
+  assert.throws(() => store.addPermissionEntry({ role: "planner", match: "c", decision: "allow", scope: "repo", by: 7 }), /by/);
 });
 
 test("store add: invalid input writes nothing", () => {

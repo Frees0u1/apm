@@ -1368,7 +1368,7 @@
               "*"
             ]
           },
-          "description": "ordered rules per role (`*` = every role), first match wins; a later layer's rules come first and the kit's defaults last. An item may carry id, until, reason, by and at; until and `*` apply from the broker change of #2122 (workflow/spec/config.md, workflow/spec/permissions.md)",
+          "description": "ordered rules per role (`*` = every role), first match wins; a later layer's rules come first and the kit's defaults last. An item may carry id, until, reason, by and at. Until the broker reads them, until gives no expiry and `*` has no effect (workflow/spec/config.md, workflow/spec/permissions.md)",
           "default": {}
         },
         "askTimeout": {

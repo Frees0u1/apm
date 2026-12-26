@@ -450,7 +450,10 @@ export class ConfigStore {
     } catch (e) {
       ignore("a file that cannot be read has no earlier errors to subtract", e);
     }
-    const errors = found(YAML.parse(text) ?? {}).filter((e) => !before.includes(e));
+    // An item that moves in its list changes the index in its error text, so errors compare without list indexes.
+    const noIndex = (e) => e.replace(/\.\d+(?=[.:\s]|$)/g, ".#").replace(/\[\d+\]/g, "[#]");
+    const old = new Set(before.map(noIndex));
+    const errors = found(YAML.parse(text) ?? {}).filter((e) => !old.has(noIndex(e)));
     if (errors.length) throw new Error(`not written:\n- ${errors.join("\n- ")}`);
     atomicWrite(target.file, text.endsWith("\n") ? text : `${text}\n`);
   }
@@ -472,6 +475,7 @@ export class ConfigStore {
     const errors = validateEntry(entry);
     if (!by) errors.push("by: required");
     if (scope === "repo" && provider) errors.push("provider: a repository rule has no provider");
+    if (scope === "repo") errors.push(...ruleEntryLimits(role, until));
     if (errors.length) throw new Error(`not added:\n- ${errors.join("\n- ")}`);
     return withLock(this.dir, () => {
       const used = new Set(this.#treeEntries().map((e) => e.id));
@@ -512,6 +516,7 @@ export class ConfigStore {
       }
       const errors = validateEntry(next);
       if (cur.source === "grants" && next.decision !== "allow") errors.push("decision: a grant is allow-only; remove it and add an entry");
+      if (cur.grammar === "rule" && changes.until) errors.push(...ruleEntryLimits(cur.role, changes.until));
       if (errors.length) throw new Error(`not edited:\n- ${errors.join("\n- ")}`);
       const target = this.#entryTarget(cur.source);
       const doc = this.#entryDoc(target);
@@ -541,6 +546,15 @@ export class ConfigStore {
       return cur;
     });
   }
+}
+
+// What the store does not write into a rule yet: the broker applies a rule with no expiry, and an older apm-flow
+// rejects the role `*` in a shared config file. A local entry (glob grammar) has neither limit.
+function ruleEntryLimits(role, until) {
+  const errors = [];
+  if (until) errors.push("until: a rule has no expiry until the broker applies it; use a local entry (scope local) for a timed one");
+  if (role === "*") errors.push("role: `*` in a repository rule needs a newer apm-flow to read; use a local entry (scope local) for every role");
+  return errors;
 }
 
 // The errors of one raw file of a permission write, as "key: message" strings.
