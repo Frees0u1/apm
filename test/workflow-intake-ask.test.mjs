@@ -454,6 +454,8 @@ test("held filing: a draft the privacy check refuses is denied at once with the 
   assert.match(refused.responses[0].response.message, /\(local configuration\)/);
   assert.ok(!refused.responses[0].response.message.includes("folders"));
   assert.equal(readRun(refused.dir, refused.run).state, "running");
+  const epic = await held(t, FILE, { draft: { title: "E", body: "B", type: "Task", state: "Triage", labels: ["Epic"], items: [{ key: "a", title: "A", body: "see /var/folders/ab/T/x.log", type: "Task" }] } });
+  assert.equal(epic.filings().length, 0, "an epic item is checked too");
   const generic = await held(t, "apm-flow request file --title T --body 'echo -o /tmp/x | xargs sort' --type Bug --state Triage");
   assert.equal(generic.filings().length, 1);
   assert.equal(generic.filings()[0].status, "held");

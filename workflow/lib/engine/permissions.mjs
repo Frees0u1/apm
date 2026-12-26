@@ -32,7 +32,7 @@ import { enqueue, permissionKey } from "./signals.mjs";
 import { brokerTarget } from "./broker-target.mjs";
 import { answerTarget, checkAnswer, endedError } from "./answer-target.mjs";
 import { answerFiling, heldResponse, holdFiling, privateResponse, readFiling, unreadableResponse } from "./filings.mjs";
-import { privateContent } from "../../../server/github-privacy.mjs";
+import { assertPublicText } from "../../../server/github-privacy.mjs";
 
 export { denialMessage, isQuestionAsk } from "./answer-target.mjs";
 
@@ -249,7 +249,14 @@ export function holdIntake(engine, r, q, d, now) {
   const { draft, error } = readIntake(line, r.cwd, repo);
   if (error) return { ...d, decision: "deny", rule: "filing-unreadable", filing: "unreadable", response: { ...unreadableResponse(error), ...actionFor(q, "deny") } };
   // The check that the approval runs again (fileHeld): the agent can still correct a draft that it refuses.
-  const kinds = privateContent([draft.title, draft.body, ...(Array.isArray(draft.labels) ? draft.labels : [])].filter((v) => typeof v === "string").join("\n"));
+  // The whole draft is checked, with the text of an epic's items too; assertPublicText decodes JSON strings.
+  let kinds = [];
+  try {
+    assertPublicText(JSON.stringify(draft));
+  } catch (e) {
+    if (e.code !== "PRIVATE_CONTENT") throw e;
+    kinds = e.kinds;
+  }
   if (kinds.length) return { ...d, decision: "deny", rule: "filing-private", filing: "private", response: { ...privateResponse(kinds), ...actionFor(q, "deny") } };
   const st = engineState(engine);
   // A request held before (the send of the answer failed, and the next pass decides it again) keeps its record: the
