@@ -5,6 +5,8 @@ import test from "node:test";
 import * as decisions from "../workflow/lib/engine/decisions.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
+import { restoreProviderQuota } from "../workflow/lib/engine/control.mjs";
+import { attachStore } from "./engine-tick-helper.mjs";
 import { normalizeUsage, writeUsage } from "../workflow/lib/engine/quota.mjs";
 import { tick } from "../workflow/lib/engine/tick.mjs";
 import { handoffCards, isoIn, LONG, mixedSuspended } from "./engine-quota-helper.mjs";
@@ -66,6 +68,20 @@ test("a stale run opens its card at once, also after an earlier wait answer, and
   advance(1000);
   await tick(engine);
   assert.equal(handoffCards(dir).filter((d) => d.status === "open").length, 0, "the wait answer opens no second card for the same suspension");
+});
+
+test("`quota restored` restarts a stale run on a fresh agent and dismisses its card", async (t) => {
+  const ctx = await stale(t);
+  const { dir, engine, mem, run } = ctx;
+  await tick(engine);
+  assert.equal(handoffCards(dir).length, 1);
+  attachStore(t, engine);
+  mem.restartProvider = () => {};
+  mem.setUsage({ providers: [{ providerId: "antigravity", status: "available", fetchedAt: isoIn(engine, 0), windows: [{ id: "gemini", label: "Gemini", usedPct: 10 }] }] });
+  const result = await restoreProviderQuota(engine, "agy", { by: "alice", backend: mem });
+  assert.deepEqual(result.restarted, [run]);
+  assert.equal(runs.readRun(dir, run).state, "cancelled");
+  assert.equal(handoffCards(dir)[0].status, "dismissed");
 });
 
 test("a stale card opens again for a new stale suspension of the run after an earlier wait answer (AC-3)", async (t) => {
