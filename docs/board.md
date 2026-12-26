@@ -437,3 +437,26 @@ An open starts when the view or the repository changes. It ends when the first c
 A row lists only the reads and subscriptions that the tab of the open waits for. A read that the shell starts for every tab, such as the poll of the pull request list while Docs is open, is not listed. A subscription that was already running before the open began is not listed either, because the open did not start it. The one exception is the For you feed: when it already held data at the open, the row shows `cached`. When it was still in flight or had failed, the row does not show `cached`, and the wait counts as render time. A read or a subscription that starts after the first drawn content, such as a background refresh, is not recorded. A read that answers late stays in the row of the open that started it. An open without drawn content shows `not drawn`, and its unfinished reads show `pending`.
 
 To copy the times, press **Copy diagnostics** in About. The text ends with the same list. It holds tab names, repository names, numbers, read names and status words only. The times stay in memory. A reload of the board clears them. The recording adds no request to the server and changes no state in a tab.
+
+### Kept data
+
+The board keeps the last good answer of some feeds and reads on the device. A tab can show this answer at once while the live answer is on its way. The store is `client/kept-data.ts`. This change adds the store only. The tabs do not use it yet.
+
+The store keeps these contracts and no others:
+
+- Feeds: `engineStatus`, `inbox`, `runsFeed`, `runtimeFeed` and `forYouFeed`.
+- Reads: `boardIssues`, `boardPrs`, `boardIssuePreview`, `boardPrPreview`, `lineAt`, `attentionPage`, `runsPage`, `docsList`, `agentStats`, `supervisorSummary` and `whoami`.
+
+The key of an entry is `apm.kept.v1:<repository>:<contract>`, so each repository has its own entry for each contract. A new answer replaces the old entry. The store gives an entry back only when its value matches the schema of the contract. The store deletes an entry that is older than 7 days, that does not match the schema, or that is not valid JSON.
+
+The store has these limits:
+
+- One entry is at most 256 KB. The store refuses a larger value.
+- All entries together are at most 2 MB. When a new entry does not fit, the store deletes the oldest entries first.
+- An entry is at most 7 days old.
+
+The store keeps no secret or token. It refuses a value whose text holds a credential. It uses the same credential check as the publication guard (`shared/credential.mjs`): a GitHub token (`ghp_`, `ghs_`, `ghu_`, `gho_`, `ghr_`, `github_pat_`), a bearer token in any letter case, an `sk-` key, a private key header, and the AWS, Slack, Google, npm and GitLab key formats. A prefix alone is not a credential. Text that only names `ghp_` or `Bearer ` is kept. When the store refuses a value, it also deletes an older entry under the same key, so an old answer does not stay as the last good answer.
+
+The store uses `localStorage` when the browser has it and it works. Without `localStorage`, the data stays in memory only and a reload of the board clears it. A write that fails, for example when the quota is full, is ignored.
+
+A tab open can record a kept read as `cached`, as it does for a feed that already held data.
