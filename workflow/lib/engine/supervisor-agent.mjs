@@ -23,6 +23,7 @@ import { normalizeDenialShape } from "../denial-shape.mjs";
 import { brokerContext, buildAskRecord, holdIntake, holdsFiling, intakeLine, permissionSignalText, readIntake, unattendedFor } from "./permissions.mjs";
 import { answerFiling, readFiling } from "./filings.mjs";
 import { repoSlug } from "../state.mjs";
+import { VERSION } from "../skills.mjs";
 import { answerTarget, checkAnswer } from "./answer-target.mjs";
 import { activeSession, editSession, readSession } from "../supervisor-session.mjs";
 import { modeFor, rolePolicy } from "../policy.mjs";
@@ -464,12 +465,13 @@ async function archiveAgent(engine, backend, agent) {
 }
 
 // True when the engine's own agent is over a rotation limit: `rotateAfterBriefs` briefs delivered, or `rotateAfterHours`
-// of age. 0 turns a trigger off.
+// of age. 0 turns a trigger off. A record from another kit version (or from none) is always due: the new agent loads the
+// installed skills.
 function rotationDue(config, agent, now) {
   const maxBriefs = config.supervisor?.rotateAfterBriefs ?? 0;
   const maxHours = config.supervisor?.rotateAfterHours ?? 0;
   const age = Date.parse(agent.at);
-  return (maxBriefs > 0 && (agent.briefs ?? 0) >= maxBriefs) || (maxHours > 0 && Number.isFinite(age) && now - age >= maxHours * 3600_000);
+  return agent.version !== VERSION || (maxBriefs > 0 && (agent.briefs ?? 0) >= maxBriefs) || (maxHours > 0 && Number.isFinite(age) && now - age >= maxHours * 3600_000);
 }
 
 // The supervisor's idle mode: no brief, no new agent. The agent the engine created is archived once; the maintainer's claiming
@@ -657,7 +659,7 @@ async function resolveAutopilotBinding(ctx) {
   if (needsSuccessorRecord(ctx, bound)) {
     // The bound agent is a successor whose session write was refused or lost after the rights moved: record it, so its
     // rotation, brief count, provider quota and quiet period apply.
-    if (!stored((cur) => ({ ...(cur || {}), agent: { kind: backend.kind, agentId: bound, provider: ctx.found.view.provider ?? null, at: new Date(now).toISOString(), briefs: 0 } }))) {
+    if (!stored((cur) => ({ ...(cur || {}), agent: { kind: backend.kind, agentId: bound, provider: ctx.found.view.provider ?? null, at: new Date(now).toISOString(), briefs: 0, version: VERSION } }))) {
       return { result: { waiting: bound } };
     }
     ctx.lock = readSession(engine.dir);
