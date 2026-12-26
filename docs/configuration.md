@@ -180,7 +180,13 @@ apm-flow defer 135 --reason "size it first" --until-label 'Size:*'
 apm-flow rules add "Size:S first, then M"
 apm-flow runtime ls
 apm-flow permissions ls                     # "always allow" grants, applied under every profile
+apm-flow permissions entry list [--all]     # every permission entry, with stable IDs
+apm-flow permissions entry add --role implementer --match "rm *" --decision deny --for 7d
+apm-flow permissions entry edit <id> --decision ask
+apm-flow permissions entry remove <id>
 ```
+
+`permissions entry` is for the maintainer only. No agent role can run it. Use `--scope repo` on `add` to write a rule into `.github/apm.example.yml`. The default scope is `local` (`permissions.yml`). `--for` and `--until` work for a local entry only. `edit` cannot change the role or the scope. To move an entry, remove it and add another. `rm` is an alias of `remove`. When your files hold old formats (a grant, or a rule with no `id`), `permissions entry` and `permissions ls` write one migration warning to stderr. The old formats keep working and no file changes. To migrate, give each rule an `id:` and add new ask and deny entries with `permissions entry add`.
 
 Every write is validated before saving. A repository fact in a profile, or a role targeting a provider the profile does not allow, is refused with a reason. Writes happen atomically under a lock and are recorded in the state directory's event log.
 

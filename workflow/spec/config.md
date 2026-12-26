@@ -62,7 +62,7 @@ The profile layer is required: without an active profile, loading the config fai
 
 When quota data has no pool names, the provider tile shows its provider-wide pause first. If none exists, the tile shows the first active pause for one of its pools. Resume uses the key of the displayed pause.
 
-**Permission grants** live in `…/repos/<owner>/<repo>/permissions.yml` as `grants: [{id, role, pattern, by, at, reason?}]`: an "always allow" for a role (`*` for any) and a command glob. They apply under every profile, so switching profile never revokes one. `apm-flow permissions ls|grant|revoke` manages them.
+**Permission grants** live in `…/repos/<owner>/<repo>/permissions.yml` as `grants: [{id, role, pattern, by, at, reason?}]`: an "always allow" for a role (`*` for any) and a command glob. They apply under every profile, so switching profile never revokes one. `apm-flow permissions ls|grant|revoke` manages them. `apm-flow permissions entry` manages every entry (see "Permission entries").
 
 **Permission entries.** All permission settings that a user writes read as one list of entries. The module `workflow/lib/config/permission-entries.mjs` builds the list. `ConfigStore.permissionEntries()` returns it. Each entry has these fields:
 
@@ -75,7 +75,7 @@ When quota data has no pool names, the provider tile shows its provider-wide pau
 | `scope` | `repo`: a rule in `.github/apm.example.yml`, shared by PR. `local`: a rule in the active profile, or an item in `permissions.yml`. |
 | `source` | `repo`, `profile:<name>`, `grants` or `entries`. |
 | `until`, `reason`, `by`, `at` | Optional metadata. `until` is an ISO time. |
-| `legacy` | `true` for a grant and for a rule with no `id`. The model reports it as data. A later change prints the warning. |
+| `legacy` | `true` for a grant and for a rule with no `id`. The model reports it as data. The commands print the warning (see "CLI" below). |
 
 Storage:
 
@@ -84,6 +84,8 @@ Storage:
 - A new entry gets the ID `perm-<hex>`. A grant keeps its `grant-<hex>` ID. A rule with no `id` is selected by a derived ID: `rule-<repo|profile>-<role|any>-<hash>`. The hash covers the role, the match and the decision. A selector that matches two or more entries is refused with an error that names them. Nothing is written then.
 - `until` must parse as an ISO time. `permissionEntries()` leaves out an expired entry, and an entry whose `until` does not parse, unless `includeExpired` is set. A write refuses an `until` that does not parse.
 - `addPermissionEntry`, `editPermissionEntry` and `removePermissionEntry` write. Scope `local` writes `entries` in `permissions.yml`. Scope `repo` writes `.github/apm.example.yml` in the working tree. Editing or removing an old rule writes the file that holds the rule. A write validates the whole result first, writes atomically under the store lock, keeps YAML comments and records the event `permission.entry.add`, `permission.entry.edit` or `permission.entry.remove`. A grant stays an allow: to give it another decision, remove it and add an entry.
+
+**CLI.** `apm-flow permissions entry add|list|edit|remove` (alias `rm`) calls these store methods. Only the maintainer runs it (manifest: admin, and Tier 0 `privilege-escalation` denies `add`, `edit`, `remove` and `rm` for every agent role). `add` takes `--role`, `--match`, `--decision`, `--scope local|repo` (default `local`), `--for` or `--until`, `--reason` and `--provider`. `list` prints one line per entry, and `--all` adds the expired entries, marked `[expired]`. `list --json` gives the entry objects without `locator`. `edit <id>` takes `--match`, `--decision`, `--for`, `--until`, `--no-until`, `--reason` and `--no-reason`. Each refusal of the store (a role or scope change, a grant moved off `allow`, an `until` on a rule, no change, an unknown ID, an ID that matches two entries) exits non-zero and writes nothing. When `permissions.yml` holds grants or a rule has no `id`, `entry` commands and `permissions ls|list` write one warning to stderr. It gives the count of each kind, says that they keep working and names the migration (an `id:` on each rule, `entry add` for new ask and deny entries). No file changes. The stdout and the `--json` output of `ls`, `list`, `grant` and `revoke` do not change.
 
 The broker applies the entries ([permissions.md](permissions.md), section 4, tier 1). It reads `permissions.yml` through `localPermissions()` (the grants and the entries in force, as glob items) and the rules through `roleRules(config, role, now)` (the rules of the role, then the `*` rules, without the ones past `until`). The strictest local item wins: `deny`, then `ask`, then `allow`. The broker reads the clock for each decision, so an item past `until` has no effect.
 

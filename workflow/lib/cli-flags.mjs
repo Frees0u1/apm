@@ -35,6 +35,7 @@ export const FLAGS = {
   "permissions rules": { "--json": false },
   "permissions grant": { "--role": true, "--pattern": true, "--reason": true, "--for": true, "--until": true, "--provider": true, "--by": true },
   "permissions revoke": { "--by": true },
+  "permissions entry": { "--role": true, "--match": true, "--decision": true, "--scope": true, "--for": true, "--until": true, "--no-until": false, "--reason": true, "--no-reason": false, "--provider": true, "--all": false, "--json": false },
   migrate: { "--apply": false, "--force": false, "--all": false, "--name": true, "--json": false, "--by": true },
   repos: { "--json": false, "--scan": true },
   "repos list": { "--json": false, "--scan": true },

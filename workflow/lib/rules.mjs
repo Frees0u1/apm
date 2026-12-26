@@ -399,6 +399,8 @@ const WORD_INVARIANTS = [
   ["paseo-control", (w) => w[0] === "paseo" && /^(agent|agents|workspace|workspaces|daemon)$/.test(w[1] || "")],
   ["privilege-escalation", (w) => {
     const args = apmFlowArgs(w);
+    // `permissions entry`: the CLI drops its flags and `--` before it reads the action, so the verb can come after them.
+    if (args?.[0] === "permissions" && args[1] === "entry" && args.slice(2).some((a) => /^(?:add|edit|remove|rm)$/.test(a))) return true;
     return Boolean(args) && /^(permissions\s+(grant|revoke|run)|runtime\s+allow|engine\s+(permission|retry|cancel)|resume\b|override\s+(?!(?:ls|list)\b)\S+)/.test(args.join(" "));
   }],
   ["maintainer-only-decision", (w) => {
@@ -437,7 +439,7 @@ export function invariant(unit, role, ctx = {}) {
       if (/\bpaseo\s+(?:agent|agents|workspace|workspaces|daemon)\b/.test(t)) return "paseo-control";
       if (role !== "supervisor" && APPROVE_WORK_TEXT.test(t)) return "approve-work-maintainer-only";
       if (role !== "supervisor" && (SET_BLOCKED_TEXT.test(t) || (/\bgh\s+api\b/.test(t) && /\bissues\b/.test(t) && API_BLOCKED_LABEL.test(t) && /(?:^|\s)(?:-[fF]|--field|--raw-field|--input)/.test(t)))) return "blocked-engine-only";
-      if (/\bapm-flow(?:\.mjs)?\b[^\n]*\b(?:permissions\s+(?:grant|revoke|run)|runtime\s+allow|engine\s+(?:permission|retry|cancel)|resume\b|override\s+(?!(?:ls|list)\b)\S+)\b/.test(t)) return "privilege-escalation";
+      if (/\bapm-flow(?:\.mjs)?\b[^\n]*\b(?:permissions\s+(?:grant|revoke|run|entry\b[^\n]*\b(?:add|edit|remove|rm))|runtime\s+allow|engine\s+(?:permission|retry|cancel)|resume\b|override\s+(?!(?:ls|list)\b)\S+)\b/.test(t)) return "privilege-escalation";
       if (/\bapm-flow(?:\.mjs)?\b[^\n]*\bdecide\s+\S+\s+(?:model-\d+|wait)\b/i.test(t)) return "maintainer-only-decision";
       if (/\bgh\s+api\b/.test(t) && (/\s(?:-X|--method)\s*DELETE\b/i.test(t) ||
           (/\s(?:-X|--method)\s*(?!GET\b)\S+|\s(?:-[fF]\S*|--field\b|--raw-field\b|--input\b)/.test(t) && GH_ADMIN_PATH.test(t)))) return "gh-admin-api";
