@@ -70,7 +70,7 @@ import { settleLoopCards, verifierFailJob } from "./verifier-loop.mjs";
 import { reconcileQuotaBlockedIssues } from "../ops.mjs";
 import { brokerRequests, noteBypass, reconcileBoundSessions } from "./permissions.mjs";
 export { noteBypass };
-import { isEngineQuotaDispatchPause, refreshQuota, syncEngineQuotaPause } from "./quota.mjs";
+import { isEngineQuotaDispatchPause, refreshBlockedUsage, refreshQuota, syncEngineQuotaPause } from "./quota.mjs";
 import { dispatchContinuation, doctorRetryJob, expireQuotaProbes, quotaRetryJob, reconcileHistoricalQuotaRuns, recoveryProviderStatus, resumeSuspended, sessionPolicy, settleQuotaProbes } from "./recovery.mjs";
 import { pruneCheckouts } from "./checkouts.mjs";
 import { pruneRunLeftovers } from "./leftovers.mjs";
@@ -792,15 +792,17 @@ async function tickOnce(engine, meter) {
   const incomingJobs = [...routed.jobs, ...answered, ...signalled, ...reviewers.jobs, ...review, ...planned];
   // While the engine's own quota pause stands (every provider is out of quota), jobs wait in the queue the same way.
   const quotaPaused = isEngineQuotaDispatchPause(activeDispatchPause(engine.store));
+  const blocked = new Set();
   const filled = rateLimited || quotaPaused
     ? (await step("fill", () => { if (incomingJobs.length) enqueueJobs(engineState(engine), incomingJobs, engine.now()); }, null), { started: [], admitted: [], refused: [] })
-    : await step("fill", () => fill(engine, incomingJobs, snap, { rateLimited, skillsDrift: tickSkillsDrift }), { started: [], admitted: [], refused: [] });
+    : await step("fill", () => fill(engine, incomingJobs, snap, { rateLimited, blocked, skillsDrift: tickSkillsDrift }), { started: [], admitted: [], refused: [] });
   result.started = filled.started;
   result.admitted = filled.admitted.map((a) => ({ job: a.job, provider: a.decision.provider }));
   result.refused = filled.refused;
   result.dropped = filled.dropped ?? [];
   // 4b. Backlog promotion: promote eligible Backlog issues when Ready leaves free implementer capacity and quota.
-  result.promoted = rateLimited ? [] : await step("backlog", () => promoteBacklog(engine, snap, filled), []);
+  result.promoted = rateLimited ? [] : await step("backlog", () => promoteBacklog(engine, snap, filled, blocked), []);
+  await step("quota-refresh", () => refreshBlockedUsage(engine, blocked), null);
   // The order the engine takes new Ready and Backlog work, for the board (queue.mjs dispatchOrder); a dry run writes none.
   if (!engine.dryRun && snap) await step("dispatch-order", () => recordDispatchOrder(engine, snap), null);
   // The card facts the board reads instead of scanning run history; a dry run writes none.

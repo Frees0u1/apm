@@ -1,4 +1,3 @@
-// Admission running-turn quota estimate, quota-pool isolation, and per-pool burst pacing.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -6,23 +5,17 @@ import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { admit, gatherAdmitContext } from "../workflow/lib/engine/admit.mjs";
 import {
-  ESTIMATE_HORIZON_MIN,
-  QUOTA_PACE_FALLBACK_MS,
-  QUOTA_PACE_MAX_MS,
   TURN_ESTIMATE_PCT,
-  quotaCheck,
-  quotaStartPace,
-  recordUsageHistory,
+  refreshBlockedUsage,
   runningTurnEstimate,
   sameQuotaPool,
-  syncQuotaPauses,
   usageProviderStatus,
 } from "../workflow/lib/engine/quota.mjs";
 import { recoveryProviderStatus } from "../workflow/lib/engine/recovery.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { tick } from "../workflow/lib/engine/tick.mjs";
 import { enqueueJobs } from "../workflow/lib/engine/queue.mjs";
-import { attachStore, bare, issue, setup } from "./engine-tick-helper.mjs";
+import { bare, issue, setup } from "./engine-tick-helper.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const baseCfg = parseConfig(template.replace("[octocat]", "[alice]")).config;
@@ -104,223 +97,62 @@ test("sameQuotaPool isolates agy:gemini vs agy:claude-gpt and maps bare agy to i
   assert.equal(sameQuotaPool(agyCfg, null, "claude"), false);
 });
 
-test("bare agy runs count toward agy:gemini estimate and burst pacing", () => {
-  const usage = agyUsage({ gemini5h: 66, fetchedAt: iso(NOW - 5 * MIN) });
-  const bareAgyRuns = [
-    makeRun("b1", "agy", "running", { startedAt: NOW - 2 * MIN, admittedAt: NOW - 2 * MIN }),
-    makeRun("b2", "agy", "running", { startedAt: NOW - 20 * MIN, admittedAt: NOW - 20 * MIN }),
+test("Only a later provider read covers a start", () => {
+  const list = [
+    makeRun("a", "agy", "ended"),
+    makeRun("b", "agy:gemini"),
+    makeRun("c", "agy:claude-gpt"),
+    makeRun("d", "agy", "failed", { startedAt: null }),
+    makeRun("e", "agy", "queued", { startedAt: null }),
   ];
-  const est = runningTurnEstimate(agyCfg, usage, "agy:gemini", bareAgyRuns, { now: NOW });
-  assert.equal(est.running, 2);
-  assert.equal(est.pct, 2 * TURN_ESTIMATE_PCT);
-  assert.equal(quotaStartPace(agyCfg, usage, "agy:gemini", bareAgyRuns, { now: NOW }).held, true);
-  const status = usageProviderStatus(agyCfg, usage, NOW, { runs: bareAgyRuns });
-  assert.equal(status("agy:gemini", { startWork: true, admission: true }).available, false);
-  assert.equal(status("agy:claude-gpt", { startWork: true, admission: true }).available, true);
+  const count = (time, excludeRun) => runningTurnEstimate(agyCfg,
+    { ...agyUsage({ fetchedAt: iso(time) }), at: iso(NOW + MIN) }, "agy:gemini", list, { excludeRun }).pct;
+  assert.equal(count(NOW - 2 * MIN), 3 * TURN_ESTIMATE_PCT);
+  assert.equal(count(NOW - 2 * MIN, "a"), 10);
+  assert.equal(count(NOW - 2 * MIN + 1), 5);
 });
 
-test("estimate refusal lifts by itself when counted runs end or finish", (t) => {
-  const usage = agyUsage({ gemini5h: 66, fetchedAt: iso(NOW - MIN) });
-  const singleCfg = { ...agyCfg, dispatch: { ...agyCfg.dispatch, providers: ["agy:gemini"], roles: { implementer: ["agy:gemini"] } } };
-  const { dir, engine } = setup(t);
-  const store = attachStore(t, engine);
-
-  // First check: 2 running agy:gemini turns push 66% + est 10% = 76% >= 70% -> refused.
-  const activeRuns = [
-    makeRun("e1", "agy:gemini", "running", { startedAt: NOW - 20 * MIN, admittedAt: NOW - 20 * MIN }),
-    makeRun("e2", "agy:gemini", "running", { startedAt: NOW - 20 * MIN, admittedAt: NOW - 20 * MIN }),
-  ];
-  const ctx1 = gatherAdmitContext(singleCfg, dir, {
-    store,
-    job: { role: "implementer", issue: 15 },
-    now: NOW,
-    issue: issue(15, ["Ready"]),
-    providerStatus: usageProviderStatus(singleCfg, usage, NOW, { runs: activeRuns }),
-  });
-  const d1 = admit({ role: "implementer", issue: 15 }, ctx1);
-  assert.equal(d1.ok, false);
-  assert.equal(d1.selfClearing, true);
-  assert.match(d1.reasons.join("; "), /Gemini 5h 66% \+ est 10% \(2 running\) = 76% >= 70%/);
-
-  // Same check after those runs move to ended / recorded (with no other change) -> admitted.
-  const finishedRuns = [
-    { ...activeRuns[0], state: "ended" },
-    { ...activeRuns[1], state: "recorded" },
-  ];
-  const ctx2 = gatherAdmitContext(singleCfg, dir, {
-    store,
-    job: { role: "implementer", issue: 15 },
-    now: NOW,
-    issue: issue(15, ["Ready"]),
-    providerStatus: usageProviderStatus(singleCfg, usage, NOW, { runs: finishedRuns }),
-  });
-  const d2 = admit({ role: "implementer", issue: 15 }, ctx2);
-  assert.equal(d2.ok, true, "estimate refusal lifts once counted runs leave the active pool");
+test("Exact headroom waits and measured limits do not request a refresh", () => {
+  const blocked = new Set();
+  const check = (gemini5h, gemini7d = 30) => usageProviderStatus(agyCfg,
+    agyUsage({ gemini5h, gemini7d }), NOW, { runs: [], blocked })("agy:gemini", { admission: true });
+  assert.equal(check(85).available, false);
+  assert.equal(check(84).available, true);
+  assert.equal(usageProviderStatus(agyCfg, agyUsage({ gemini5h: 90 }), NOW + 86400_000, { runs: [] })("agy:gemini", { admission: true }).available, true);
+  assert.equal(check(90).available, false);
+  assert.equal(check(30, 100).available, false);
+  assert.equal(blocked.size, 0);
 });
 
-test("runningTurnEstimate: 0 with no active runs, baseline 5%/run, burn-speed driven, pool-isolated, excludes resumeRun", () => {
-  const usage = agyUsage({ gemini5h: 66 });
-  // 0 active runs -> 0 even if usageHistory has a fast burn speed.
-  const fastHistory = {
-    v: 1,
-    providers: {
-      antigravity: {
-        fetchedAt: iso(NOW - MIN),
-        windows: {
-          gemini_5h: [
-            { at: NOW - 11 * MIN, usedPercent: 50 },
-            { at: NOW - MIN, usedPercent: 66 }, // 1.6 %/min -> 16% over 10m
-          ],
-        },
-      },
-    },
+test("Failed requests have a persistent per-pool retry interval", async (t) => {
+  const { engine, mem, advance } = setup(t);
+  engine.config = agyCfg;
+  const calls = [];
+  mem.usage = ({ force }) => {
+    calls.push(force);
+    throw new Error("offline");
   };
-  assert.deepEqual(runningTurnEstimate(agyCfg, usage, "agy:gemini", [], { usageHistory: fastHistory, now: NOW }), { pct: 0, running: 0, perMinute: null, bySpeed: false });
-
-  // 2 active runs on agy:gemini, 1 on agy:claude-gpt (ignored), 1 suspended on agy:gemini (does not hold slot).
-  const runList = [
-    makeRun("r1", "agy:gemini", "running"),
-    makeRun("r2", "agy:gemini", "starting"),
-    makeRun("r3", "agy:claude-gpt", "running"),
-    makeRun("r4", "agy:gemini", "suspended"),
-  ];
-  const baseEst = runningTurnEstimate(agyCfg, usage, "agy:gemini", runList, { now: NOW });
-  assert.equal(baseEst.running, 2);
-  assert.equal(baseEst.pct, 2 * TURN_ESTIMATE_PCT);
-  assert.equal(baseEst.bySpeed, false);
-
-  // Exclude resumeRun r1 -> 1 running -> 5%.
-  const excl = runningTurnEstimate(agyCfg, usage, "agy:gemini", runList, { now: NOW, excludeRun: "r1" });
-  assert.equal(excl.running, 1);
-  assert.equal(excl.pct, TURN_ESTIMATE_PCT);
-
-  // Burn speed 1.6%/min * 10m = 16% > 2 * 5% = 10% -> speed drives the estimate.
-  const speedEst = runningTurnEstimate(agyCfg, usage, "agy:gemini", runList, { usageHistory: fastHistory, now: NOW });
-  assert.equal(speedEst.running, 2);
-  assert.equal(speedEst.bySpeed, true);
-  assert.equal(Math.round(speedEst.pct), Math.round(1.6 * ESTIMATE_HORIZON_MIN));
-  assert.equal(Math.round(speedEst.perMinute * 10) / 10, 1.6);
-
-  // agy:claude-gpt only sees r3 (1 running, baseline 5%).
-  const otherPool = runningTurnEstimate(agyCfg, usage, "agy:claude-gpt", runList, { usageHistory: fastHistory, now: NOW });
-  assert.equal(otherPool.running, 1);
-  assert.equal(otherPool.pct, TURN_ESTIMATE_PCT);
-  assert.equal(otherPool.bySpeed, false);
+  const refresh = (targets) => refreshBlockedUsage({ ...engine }, new Set(targets));
+  await refresh(["agy", "agy:gemini"]);
+  advance(59_999);
+  await refresh(["agy:gemini", "agy:claude-gpt"]);
+  await refresh(["agy:claude-gpt"]);
+  advance(1);
+  await refresh(["agy:gemini", "agy:claude-gpt"]);
+  await refresh(["claude"]);
+  await refreshBlockedUsage({ ...engine, dryRun: true }, new Set(["codex"]));
+  assert.deepEqual(calls, [["antigravity"], ["antigravity"], ["antigravity"], ["claude"]]);
 });
 
-test("quotaCheck and usageProviderStatus: estimate refusal is selfClearing with resetsAt: null, names estimate and rate, and never pauses", (t) => {
-  const usage = agyUsage({ gemini5h: 66 });
-  const runList = [
-    makeRun("r1", "agy:gemini", "running", { startedAt: NOW - 20 * MIN, admittedAt: NOW - 20 * MIN }),
-    makeRun("r2", "agy:gemini", "running", { startedAt: NOW - 20 * MIN, admittedAt: NOW - 20 * MIN }),
-  ];
-  const est = runningTurnEstimate(agyCfg, usage, "agy:gemini", runList, { now: NOW });
-  const chk = quotaCheck(agyCfg, usage, "agy:gemini", 70, { now: NOW, estimate: est });
-  assert.equal(chk.over, true);
-  assert.equal(chk.estimated, true);
-  assert.equal(chk.resetsAt, null);
-  assert.equal(chk.detail, "Gemini 5h 66% + est 10% (2 running) = 76% >= 70%");
-
-  // With burn speed driving the estimate, detail includes %/min.
-  const fastHistory = {
-    v: 1,
-    providers: {
-      antigravity: {
-        fetchedAt: iso(NOW - MIN),
-        windows: {
-          gemini_5h: [
-            { at: NOW - 11 * MIN, usedPercent: 50 },
-            { at: NOW - MIN, usedPercent: 66 },
-          ],
-        },
-      },
-    },
-  };
-  const speedEst = runningTurnEstimate(agyCfg, usage, "agy:gemini", [runList[0]], { usageHistory: fastHistory, now: NOW });
-  const speedChk = quotaCheck(agyCfg, usage, "agy:gemini", 70, { now: NOW, estimate: speedEst });
-  assert.equal(speedChk.over, true);
-  assert.equal(speedChk.resetsAt, null);
-  assert.match(speedChk.detail, /Gemini 5h 66% \+ est 16% \(1 running, 1\.6%\/min\) = 82% >= 70%/);
-
-  // usageProviderStatus only applies estimate under admission: true; non-admission callers (panel, formatQuota) see available.
-  const status = usageProviderStatus(agyCfg, usage, NOW, { runs: runList, usageHistory: null });
-  assert.equal(status("agy:gemini", { startWork: true }).available, true, "non-admission check ignores estimate");
-  const adm = status("agy:gemini", { startWork: true, admission: true });
-  assert.equal(adm.available, false);
-  assert.equal(adm.detail, "Gemini 5h 66% + est 10% (2 running) = 76% >= 70%");
-
-  // Single-provider admit refuses with selfClearing: true, and syncQuotaPauses writes no provider pause.
-  const singleCfg = { ...agyCfg, dispatch: { ...agyCfg.dispatch, providers: ["agy:gemini"], roles: { implementer: ["agy:gemini"] } } };
-  const { dir, engine } = setup(t);
-  const store = attachStore(t, engine);
-  assert.deepEqual(syncQuotaPauses(singleCfg, store, usage, NOW), []);
-  assert.equal(store.runtime({ kind: "pause" }).length, 0);
-
-  const ctx = gatherAdmitContext(singleCfg, dir, {
-    store,
-    job: { role: "implementer", issue: 10 },
-    now: NOW,
-    issue: issue(10, ["Ready"]),
-    providerStatus: usageProviderStatus(singleCfg, usage, NOW, { runs: runList }),
-  });
-  const d = admit({ role: "implementer", issue: 10 }, ctx);
-  assert.equal(d.ok, false);
-  assert.equal(d.selfClearing, true);
-  assert.match(d.reasons.join("; "), /Gemini 5h 66% \+ est 10% \(2 running\) = 76% >= 70%/);
-});
-
-test("quotaStartPace: holds after a start until fetchedAt advances or cap elapses, ignores unstarted failed/cancelled and other pools", () => {
-  const fetchedAt = iso(NOW - 5 * MIN);
-  const usage = agyUsage({ gemini5h: 30, fetchedAt });
-
-  // Unstarted failed/cancelled runs do NOT trigger pacing.
-  const unstarted = [
-    makeRun("f1", "agy:gemini", "failed", { startedAt: null, admittedAt: NOW - MIN }),
-    makeRun("c1", "agy:gemini", "cancelled", { startedAt: null, admittedAt: NOW - MIN }),
-  ];
-  assert.equal(quotaStartPace(agyCfg, usage, "agy:gemini", unstarted, { now: NOW }).held, false);
-
-  // A run on agy:claude-gpt does NOT pace agy:gemini.
-  const otherPool = [makeRun("o1", "agy:claude-gpt", "running", { startedAt: NOW - MIN, admittedAt: NOW - MIN })];
-  assert.equal(quotaStartPace(agyCfg, usage, "agy:gemini", otherPool, { now: NOW }).held, false);
-
-  // An active run started after fetchedAt holds agy:gemini.
-  const recent = [makeRun("g1", "agy:gemini", "running", { startedAt: NOW - 2 * MIN, admittedAt: NOW - 2 * MIN })];
-  const held = quotaStartPace(agyCfg, usage, "agy:gemini", recent, { now: NOW });
-  assert.equal(held.held, true);
-  assert.match(held.detail, /pacing:/);
-
-  // A finished run that actually started after fetchedAt still holds until fetchedAt advances.
-  const endedStarted = [makeRun("g2", "agy:gemini", "recorded", { startedAt: NOW - 2 * MIN, admittedAt: NOW - 2 * MIN })];
-  assert.equal(quotaStartPace(agyCfg, usage, "agy:gemini", endedStarted, { now: NOW }).held, true);
-
-  // When provider fetchedAt advances past lastStartAt, pacing releases.
-  const refreshedUsage = agyUsage({ gemini5h: 35, fetchedAt: iso(NOW - MIN) });
-  assert.equal(quotaStartPace(agyCfg, refreshedUsage, "agy:gemini", recent, { now: NOW }).held, false);
-
-  // Updating usage.at alone (without advancing provider fetchedAt) does NOT release pacing.
-  const sameFetchedNewTick = { ...usage, at: iso(NOW + 2 * MIN) };
-  assert.equal(quotaStartPace(agyCfg, sameFetchedNewTick, "agy:gemini", recent, { now: NOW + 2 * MIN }).held, true);
-
-  // When fetchedAt does not advance for QUOTA_PACE_MAX_MS (15m), cap releases.
-  const afterCap = NOW - 2 * MIN + QUOTA_PACE_MAX_MS;
-  assert.equal(quotaStartPace(agyCfg, usage, "agy:gemini", recent, { now: afterCap }).held, false);
-
-  // When per-provider fetchedAt is absent, fallback cap is QUOTA_PACE_FALLBACK_MS (5m).
-  const noFetchedUsage = agyUsage({ gemini5h: 30, fetchedAt: null });
-  assert.equal(quotaStartPace(agyCfg, noFetchedUsage, "agy:gemini", recent, { now: NOW }).held, true);
-  assert.equal(quotaStartPace(agyCfg, noFetchedUsage, "agy:gemini", recent, { now: NOW - 2 * MIN + QUOTA_PACE_FALLBACK_MS }).held, false);
-});
-
-test("burst pacing in engine tick: same-tick burst, multi-tick hold, release on fetchedAt, mixed-profile fallback, --force and resumeRun exemptions", async (t) => {
+test("Five starts on one read and a targeted refresh for the sixth", async (t) => {
   const { dir, mem, engine, advance } = setup(t, {
-    issues: [issue(10, ["Ready"]), issue(11, ["Ready"]), issue(12, ["Ready"])],
+    issues: [issue(10, ["Ready"]), issue(11, ["Ready"]), issue(12, ["Ready"]), issue(13, ["Ready"]), issue(14, ["Ready"]), issue(15, ["Ready"])],
   });
   const T0 = engine.now();
-  // Single-provider guarded config: 3 Ready issues should start only 1 on tick 1.
   engine.config = {
     ...agyCfg,
-    dispatch: { ...agyCfg.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: { implementer: ["agy:gemini"] }, capacity: { implementer: 5 } },
+    quota: { ...agyCfg.quota, startWorkPercent: 90 },
+    dispatch: { ...agyCfg.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: { implementer: ["agy:gemini"] }, capacity: { implementer: 6 } },
   };
   mem.setUsage({
     providers: [
@@ -328,54 +160,61 @@ test("burst pacing in engine tick: same-tick burst, multi-tick hold, release on 
         providerId: "antigravity",
         status: "available",
         fetchedAt: iso(T0 - 2 * MIN),
-        windows: [{ id: "gemini_5h", label: "Gemini 5h", usedPct: 30, resetsAt: iso(T0 + 3 * 3600_000) }],
+        windows: [{ id: "gemini_5h", label: "Gemini 5h", usedPct: 64, resetsAt: iso(T0 + 3 * 3600_000) }],
         error: null,
       },
     ],
   });
 
+  const usage = mem.usage.bind(mem);
+  const requests = [];
+  mem.usage = (opts) => {
+    if (opts.force) requests.push(opts.force);
+    return usage(opts);
+  };
   const t1 = await tick(engine);
-  assert.equal(t1.started.length, 1, "at most one start on a guarded pool per fetchedAt observation");
-  assert.equal(t1.refused.length, 2);
-  assert.ok(t1.refused.every((r) => r.reasons.some((s) => /pacing:/.test(s))));
+  assert.equal(t1.started.length, 5);
+  assert.equal(t1.refused.length, 1);
+  assert.ok(t1.refused.every((r) => r.reasons.some((s) => /clears by itself/.test(s))));
 
+  assert.deepEqual(requests, [["antigravity"]], JSON.stringify(t1.errors));
   // Multi-tick hold: 30s later, same fetchedAt (even though usage.at advances) -> still held.
   advance(30_000);
   const t2 = await tick(engine);
   assert.equal(t2.started.length, 0, "second tick before fetchedAt update holds remaining burst");
 
-  // --force and resumeRun are exempt from burst pacing.
+  assert.equal(requests.length, 1);
+
   const pStatus = recoveryProviderStatus(engine, engine.now());
   assert.equal(pStatus("agy:gemini", { startWork: false, admission: true }).available, false);
-  assert.equal(pStatus("agy:gemini", { startWork: false, admission: true, resumeRun: "resumed-1" }).available, true, "resumeRun exempt from burst pacing");
+  assert.equal(pStatus("agy:gemini", { startWork: false, admission: true, resumeRun: t1.started[0].run }).available, true, "resumeRun exempt from quota estimates");
 
   const forcedCtx = gatherAdmitContext(engine.config, dir, {
     state: engine.state,
-    job: { role: "implementer", issue: 11, force: true },
+    job: { role: "implementer", issue: 15, force: true },
     now: engine.now(),
-    issue: issue(11, ["Ready"]),
+    issue: issue(15, ["Ready"]),
     providerStatus: pStatus,
   });
-  assert.equal(admit({ role: "implementer", issue: 11, force: true }, forcedCtx).ok, true, "--force exempt from burst pacing");
+  assert.equal(admit({ role: "implementer", issue: 15, force: true }, forcedCtx).ok, true, "--force exempt from quota estimates");
 
-  // Release on fetchedAt update: next tick starts one more issue, still pacing the third.
-  advance(60_000);
-  mem.setUsage({
-    providers: [
-      {
-        providerId: "antigravity",
-        status: "available",
-        fetchedAt: iso(engine.now() - 5_000),
-        windows: [{ id: "gemini_5h", label: "Gemini 5h", usedPct: 35, resetsAt: iso(T0 + 3 * 3600_000) }],
-        error: null,
-      },
-    ],
-  });
+  advance(30_000);
+  mem.usage = (opts) => {
+    if (opts.force) {
+      requests.push(opts.force);
+      const report = usage(opts);
+      report.providers[0].fetchedAt = iso(engine.now());
+      return report;
+    }
+    return null;
+  };
+  assert.equal((await tick(engine)).started.length, 0);
+  assert.equal(requests.length, 2);
   const t3 = await tick(engine);
   assert.equal(t3.started.length, 1, "fetchedAt update releases one more start");
 });
 
-test("burst pacing in mixed profile: second job in a burst falls back to another available provider", async (t) => {
+test("quota estimates in mixed profile: second job in a burst falls back to another available provider", async (t) => {
   const { mem, engine } = setup(t, {
     issues: [issue(20, ["Ready"]), issue(21, ["Ready"])],
   });
@@ -391,7 +230,7 @@ test("burst pacing in mixed profile: second job in a burst falls back to another
         status: "available",
         fetchedAt: iso(T0 - 2 * MIN),
         windows: [
-          { id: "gemini_5h", label: "Gemini 5h", usedPct: 30, resetsAt: iso(T0 + 3 * 3600_000) },
+          { id: "gemini_5h", label: "Gemini 5h", usedPct: 62, resetsAt: iso(T0 + 3 * 3600_000) },
           { id: "claude_gpt_5h", label: "Claude/GPT 5h", usedPct: 20, resetsAt: iso(T0 + 3 * 3600_000) },
         ],
         error: null,
@@ -412,7 +251,7 @@ test("burst pacing in mixed profile: second job in a burst falls back to another
   assert.deepEqual(startedProviders, ["agy:gemini", "agy:claude-gpt"]);
 });
 
-test("launcher-less dry-run / extraRuns: in-tick admissions trigger burst pacing without creating registry runs", async (t) => {
+test("launcher-less dry-run / extraRuns: in-tick admissions trigger quota estimates without creating registry runs", async (t) => {
   const { dir, mem, engine } = setup(t, {
     launcher: false,
     prs: [bare(30, 12), bare(31, 13)],
@@ -428,7 +267,7 @@ test("launcher-less dry-run / extraRuns: in-tick admissions trigger burst pacing
         providerId: "antigravity",
         status: "available",
         fetchedAt: iso(T0 - 2 * MIN),
-        windows: [{ id: "gemini_5h", label: "Gemini 5h", usedPct: 30, resetsAt: iso(T0 + 3 * 3600_000) }],
+        windows: [{ id: "gemini_5h", label: "Gemini 5h", usedPct: 82, resetsAt: iso(T0 + 3 * 3600_000) }],
         error: null,
       },
     ],
@@ -438,42 +277,85 @@ test("launcher-less dry-run / extraRuns: in-tick admissions trigger burst pacing
     { role: "verifier", issue: 13, pr: 31 },
   ], T0);
   const t1 = await tick(engine);
-  assert.equal(t1.admitted.length, 1, "first verifier admitted, second paced via extraRuns");
+  assert.equal(t1.admitted.length, 1, "first verifier admitted, second held via extraRuns");
   assert.equal(t1.refused.length, 1);
-  assert.match(t1.refused[0].reasons.join("; "), /pacing:/);
+  assert.match(t1.refused[0].reasons.join("; "), /clears by itself/);
 });
 
-test("usage-history integration: recordUsageHistory feeds runningTurnEstimate burn speed", (t) => {
-  const { engine } = setup(t);
+const seedStarted = (engine, id, provider) => {
   const T0 = engine.now();
-  const u1 = {
-    v: 1,
-    at: iso(T0 - 10 * MIN),
-    providers: {
-      antigravity: {
-        status: "available",
-        fetchedAt: iso(T0 - 10 * MIN),
-        windows: [{ id: "gemini_5h", label: "Gemini 5h", usedPct: 45, resetsAt: iso(T0 + 3 * 3600_000) }],
-        error: null,
-      },
-    },
+  runs.createRun(engine.state, makeRun(id, provider, "running", { startedAt: T0 - MIN, admittedAt: T0 - MIN }), T0);
+};
+
+const mixedUsage = (T0, claudeGpt5h) => ({
+  providers: [{
+    providerId: "antigravity",
+    status: "available",
+    fetchedAt: iso(T0 - 2 * MIN),
+    windows: [
+      { id: "gemini_5h", label: "Gemini 5h", usedPct: 20, resetsAt: iso(T0 + 3 * 3600_000) },
+      { id: "claude_gpt_5h", label: "Claude/GPT 5h", usedPct: claudeGpt5h, resetsAt: iso(T0 + 3 * 3600_000) },
+    ],
+    error: null,
+  }],
+});
+
+const trackRequests = (mem) => {
+  const requests = [];
+  const usage = mem.usage.bind(mem);
+  mem.usage = (opts) => {
+    if (opts.force) requests.push(opts.force);
+    return usage(opts);
   };
-  const u2 = {
-    v: 1,
-    at: iso(T0),
-    providers: {
-      antigravity: {
-        status: "available",
-        fetchedAt: iso(T0),
-        windows: [{ id: "gemini_5h", label: "Gemini 5h", usedPct: 65, resetsAt: iso(T0 + 3 * 3600_000) }],
-        error: null,
-      },
-    },
-  };
-  recordUsageHistory(engine.state, u1, T0 - 10 * MIN);
-  const hist = recordUsageHistory(engine.state, u2, T0);
-  const r1 = makeRun("r1", "agy:gemini", "running", { startedAt: T0 - 20 * MIN, admittedAt: T0 - 20 * MIN });
-  const est = runningTurnEstimate(agyCfg, u2, "agy:gemini", [r1], { usageHistory: hist, now: T0 });
-  assert.equal(est.bySpeed, true);
-  assert.equal(Math.round(est.pct), 20); // 2.0%/min * 10m = 20%
+  return requests;
+};
+
+const poolConfig = (providers, extra = {}) => ({
+  ...agyCfg,
+  dispatch: { ...agyCfg.dispatch, providers, roles: { implementer: providers }, capacity: { implementer: 5 }, ...extra },
+});
+
+test("A start on one pool forces no refresh of another pool that the estimate holds back", async (t) => {
+  const { mem, engine } = setup(t, { issues: [issue(10, ["Ready"])] });
+  engine.config = poolConfig(["agy:gemini", "agy:claude-gpt"]);
+  mem.setUsage(mixedUsage(engine.now(), 61));
+  seedStarted(engine, "seed-claude-gpt", "agy:claude-gpt");
+  const requests = trackRequests(mem);
+  const t1 = await tick(engine);
+  assert.equal(t1.started.length, 1);
+  assert.deepEqual(requests, [], "the job started on the free pool");
+});
+
+test("A job refused for quota refreshes the pool that the estimate holds back", async (t) => {
+  const { mem, engine } = setup(t, { issues: [issue(10, ["Ready"])] });
+  engine.config = poolConfig(["agy:claude-gpt"]);
+  mem.setUsage(mixedUsage(engine.now(), 61));
+  seedStarted(engine, "seed-claude-gpt", "agy:claude-gpt");
+  const requests = trackRequests(mem);
+  const t1 = await tick(engine);
+  assert.equal(t1.started.length, 0);
+  assert.equal(t1.refused.length, 1, JSON.stringify(t1.refused));
+  assert.deepEqual(requests, [["antigravity"]], JSON.stringify(t1.refused));
+});
+
+test("A job that role capacity also refuses forces no refresh of an estimate-held pool", async (t) => {
+  const { mem, engine } = setup(t, { issues: [issue(10, ["Ready"])] });
+  engine.config = { ...poolConfig(["agy:claude-gpt"]), dispatch: { ...poolConfig(["agy:claude-gpt"]).dispatch, capacity: { implementer: 1 } } };
+  mem.setUsage(mixedUsage(engine.now(), 61));
+  seedStarted(engine, "seed-claude-gpt", "agy:claude-gpt");
+  const requests = trackRequests(mem);
+  const t1 = await tick(engine);
+  assert.equal(t1.started.length, 0);
+  assert.ok(t1.refused.some((r) => r.reasons.some((s) => /capacity/.test(s)) && r.reasons.some((s) => /quota|provider available/.test(s))), JSON.stringify(t1.refused));
+  assert.deepEqual(requests, [], "a fresh read would not free the slot");
+});
+
+test("Backlog with no candidate forces no refresh", async (t) => {
+  const { mem, engine } = setup(t, { issues: [] });
+  engine.config = poolConfig(["agy:claude-gpt"], { backlog: { ...agyCfg.dispatch.backlog, enabled: true, quotaPercent: 70 } });
+  mem.setUsage(mixedUsage(engine.now(), 61));
+  seedStarted(engine, "seed-claude-gpt", "agy:claude-gpt");
+  const requests = trackRequests(mem);
+  await tick(engine);
+  assert.deepEqual(requests, [], "no Backlog issue waits on a fresh read");
 });
