@@ -119,7 +119,7 @@ test("a loader helper, a variable path and a destructured or member load count a
 });
 
 // Lower BASELINE when an unused export is removed or put to use; never raise it. Remove the export, or import it where it is needed.
-const BASELINE = 324;
+const BASELINE = 322;
 
 test(`tracked sources hold at most ${BASELINE} exports that no other file imports`, () => {
   const unused = findUnusedExports(root).map((e) => `${e.file}:${e.line} ${e.name}`);

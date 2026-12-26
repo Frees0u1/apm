@@ -96,7 +96,7 @@ export function liveStateDocs(dir, { fast = false } = {}) {
 }
 
 // Whether a live record still names the old state: the one data change that no older reader can handle.
-export const hasLiveOldState = (dir) => liveStateDocs(dir, { fast: true }).some(({ doc }) => renameInValue(doc).count > 0);
+const hasLiveOldState = (dir) => liveStateDocs(dir, { fast: true }).some(({ doc }) => renameInValue(doc).count > 0);
 
 // The reason and the fix for an older state directory that can still be read: a message that names apm-flow migrate,
 // or null when the directory is current, new or newer.
