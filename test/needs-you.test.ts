@@ -9,9 +9,9 @@ import forYouZhCN from "../client/i18n/zh-CN/for-you.ts";
 import { classifyForYou } from "../shared/for-you.mjs";
 import type { ForYou } from "../shared/panel.ts";
 
+test("either saved feed locks answers until both feeds are fresh", () => {
   const source = readFileSync(new URL("../client/NeedsYou.tsx", import.meta.url), "utf8");
   assert.match(source, /if \(p.locked\) return;\s*clearDiscussError\(key\);/);
-test("either saved feed locks answers until both feeds are fresh", () => {
   assert.equal(actionsLocked({ stale: true, inboxStale: true }), true);
   assert.equal(actionsLocked({ stale: false, inboxStale: true }), true);
   assert.equal(actionsLocked({ stale: true, inboxStale: false }), true);

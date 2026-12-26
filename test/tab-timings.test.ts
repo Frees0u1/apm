@@ -8,8 +8,6 @@ import { fileURLToPath } from "node:url";
 import { privateContent } from "../server/github-privacy.mjs";
 import { ALL_VIEWS, createTabTimings, formatTabTimingsText, MAX_TAB_OPENS } from "../client/tab-timings.ts";
 
-  assert.match(src("client/Apm.tsx"), /const current = data.key === key \? data : seed\(\)/);
-  assert.match(src("client/Apm.tsx"), /const keptAt = current.keptAt/);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const src = (file: string) => fs.readFileSync(path.join(root, file), "utf8");
 
@@ -246,6 +244,8 @@ test("each tab marks its first content, the screen starts the opens, and the eng
     ["client/Apm.tsx", /useTabFirstContent\(status !== null/],
   ];
   for (const [file, re] of marks) assert.match(src(file), re, file);
+  assert.match(src("client/Apm.tsx"), /const current = data.key === key \? data : seed\(\)/);
+  assert.match(src("client/Apm.tsx"), /const keptAt = current.keptAt/);
   assert.match(src("client/Apm.tsx"), /\{ trackTiming: views, cachedAtStart: stale \}/);
   assert.match(src("client/AgentsTab.tsx"), /tabTimings\.begin\(/);
   assert.match(src("client/board-subscription.ts"), /tabTimings\.startSub\(/);
