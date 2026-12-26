@@ -17,7 +17,7 @@ export const GROUPS = [
   { view: "Toolbar", file: "Screen.tsx", component: "Toolbar", controls: [["Refresh", '{t("common.refresh")}'], ["Settings", '{t("settings.board.title")}'], ["View tabs", '{t("shell.tabsA11y")}']] },
   {
     view: "Repository title", file: "RepoTitle.tsx", component: "RepoTitle", sheets: [["Repository sheet", '{t("shell.repo.title")}']],
-    controls: [["Repository", '{t("shell.repo.changeA11y", { repo: p.repo })}'], ["Repository choice", "{r}"]],
+    controls: [["Repository", '{t("shell.repo.changeA11y", { repo: p.repo })}'], ["Repository choice", "{r}"], ["Needs you in other repositories", "<CountBadge count={total} />"], ["Needs you per repository", "<CountBadge count={count} />"]],
   },
   { view: "Onboarding", file: "SettingsView.tsx", component: "Onboarding", controls: [["Connect repository", '{t("settings.board.connectA11y")}']] },
 
@@ -265,7 +265,7 @@ export const GROUPS = [
   },
 
   // ── Sidebar ──────────────────────────────────────────────────
-  { view: "Rich sidebar", file: "Sidebar.tsx", component: "RichSidebar", controls: [["Engine and supervisor", "{state}"], ["Retry", '{t("sidebar.retryA11y")}'], ["Count", "{`${tile.label} ${tile.value}`}"], ["Today", "{today}"], ["New request", '{t("sidebar.newRequest")}']] },
+  { view: "Rich sidebar", file: "Sidebar.tsx", component: "RichSidebar", controls: [["Engine and supervisor", "{state}"], ["Retry", '{t("sidebar.retryA11y")}'], ["Needs you, In flight and Running", "{`${tile.label} ${tile.value}`}"], ["Today", "{today}"], ["New request", '{t("sidebar.newRequest")}']] },
 
   // ── Settings ─────────────────────────────────────────────────
   {

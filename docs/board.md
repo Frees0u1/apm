@@ -93,7 +93,7 @@ The views and their feeds:
 | Runs (Agents › Lite) | `apm.runs` and `apm.engine.status` |
 | Tasks | `apm.runs` and `apm.runtime` |
 | Agents line | `apm.line.changed` |
-| Sidebar | `apm.sidebar` |
+| Rich sidebar and title with multiple repositories | `apm.sidebar` |
 | Requests list | `apm.requests` |
 
 Tasks shows one error row with **Retry** above the columns, and the board stays usable. The Agents line shows `Live updates stopped` with **Retry** and keeps the line on screen. The rich sidebar shows **Unavailable** and a **Retry** row. Runs needs the engine panel in the status event. When the panel read failed, or this host has no checkout of the repository, Runs shows `Couldn't show the runs:` and the reason, with no skeleton. An error text shows only the reason, without the transport wrapper (`Request failed: … requestType=…`).
@@ -134,19 +134,21 @@ The board adds one entry to the Paseo sidebar. Settings → **Sidebar** sets its
 - **Lite (default):** One icon row that opens the board. It reads no data.
 - **Rich:** The icon row and one panel below it, totalled over every repository in Settings. Each part opens its view.
   - **Engine** (chip icon) and **supervisor** (robot icon); open the APM page. The icon is green, gray or red. The engine is `On` when every repository's engine takes work, `n/m on` or `Off` when an all-provider pause is set, and `n errors` when a panel read or an engine fails. The supervisor shows its mode (`Idle`, `Copilot`, `Autopilot`), or `Offline` when the mode needs its agent now and none is online. When repositories differ, `n/m` counts those in the state shown.
-  - **Decide:** Open decision cards; opens Needs you.
-  - **Approve:** PRs that wait only for your approval; opens For you.
+  - **Needs you** counts all cards that need your attention. Press it to open Needs you. When you answer a card, the For you badge updates at once. The sidebar updates on the next push.
+  - **In flight** counts the In flight rows. Press it to open For you.
   - **Running:** Live runs; opens Agents in Lite mode.
   - **New request** (plus icon): The left half of the last line. Opens the board with the New request sheet open (see [New request](#new-request)). It shows in every state.
   - **Today:** The right half of the last line, with no label. Issues opened (circle icon) and PRs merged (merge icon) today; opens Stats. Its tooltip and accessibility label name "today".
 
   A count of zero is gray. The panel shows `…` until the first read arrives. When the read fails or its connection closes, the engine shows `Unavailable` and the counts show `–`. On the desktop, the tooltip of an icon line names its parts.
 
+With two or more repositories, the title shows the total Needs you count for the other repositories. Open the repository sheet to see each other repository's count. Both use neutral badges and hide zero counts. The badges disappear if the feed fails, closes or stalls.
+
 "Today" starts at midnight on the device that shows the sidebar. The engine sends the raw issue-opened times of the last 26 h (`day.opened` in `apm-flow engine panel --live --json`), and the client counts from its own midnight. The live read sends no merged times, so the sidebar shows no PRs merged today.
 
-Cost: the entry stays mounted, so rich mode reads the live panel for every board repository, also while the board is closed. The read happens after each engine tick and each write, and as a fallback every 60 s when the engine host serves every repository (every 10 s when one repository has no engine host). The read goes through one warm `apm-flow engine serve --stdio` worker for each checkout, so it starts no process. In both sidebar modes, the board server starts the workers when it starts and keeps them running until it stops. The workers have no idle stop. A board that opens after a pause therefore reads warm. If the worker fails, one `engine panel --live --json` process answers. The read is the one the open board shares (cached for 3 s). It opens no run history and makes no GitHub request. Lite never reads.
+Cost: the entry stays mounted, so rich mode reads the live panel for every board repository, also while the board is closed. The read happens after each engine tick and each write, and as a fallback every 60 s when the engine host serves every repository (every 10 s when one repository has no engine host). The read goes through one warm `apm-flow engine serve --stdio` worker for each checkout, so it starts no process. In both sidebar modes, the board server starts the workers when it starts and keeps them running until it stops. The workers have no idle stop. A board that opens after a pause therefore reads warm. If the worker fails, one `engine panel --live --json` process answers. The read is the one the open board shares (cached for 3 s). The panel read opens no run history. The server shares the GitHub PR list with For you and refreshes it about once a minute or on a PR change. The lite row opens no feed.
 
-First content: the server keeps the last good panel read of each repository (a read without an error). A new subscription, on the open board or in the sidebar, gets it at once when it ended at most 10 minutes ago, and then gets the fresh read. An equal event is not pushed twice. A failed read is never kept, and a write to the repository drops the last read (also one that was still running), so an answered card does not come back. The rich sidebar pushes from the last reads only when every repository has a usable one; otherwise it waits for the fresh reads. After a plugin restart nothing is kept, so the first subscription waits as before.
+First content: the server keeps the last good panel read of each repository (a read without an error). A new subscription, on the open board or in the sidebar, gets it at once when it ended at most 10 minutes ago, and then gets the fresh read. An equal event is not pushed twice. A failed read is never kept, and a write to the repository drops the last read (also one that was still running), so an answered card does not come back. The rich sidebar pushes from the last reads only when every repository has a usable sidebar, inbox and runs read and a stored PR list; otherwise it waits for the fresh reads. After a plugin restart nothing is kept, so the first subscription waits as before.
 
 ### GitHub connection
 
