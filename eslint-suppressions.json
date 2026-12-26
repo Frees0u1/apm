@@ -1,9 +1,4 @@
 {
-  "client/About.tsx": {
-    "no-nested-ternary": {
-      "count": 4
-    }
-  },
   "client/AgentsLine.tsx": {
     "complexity": {
       "count": 3
@@ -131,11 +126,6 @@
     },
     "no-nested-ternary": {
       "count": 1
-    }
-  },
-  "client/SettingsView.tsx": {
-    "no-nested-ternary": {
-      "count": 9
     }
   },
   "client/ShipBelt.tsx": {
@@ -456,9 +446,6 @@
   "server/about.ts": {
     "complexity": {
       "count": 2
-    },
-    "no-nested-ternary": {
-      "count": 3
     }
   },
   "server/agents.ts": {
