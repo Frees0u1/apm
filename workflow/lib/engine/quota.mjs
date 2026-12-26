@@ -14,6 +14,7 @@
 // available, and never clears a quota pause. Muse is the exception to "Paseo reports it": the Paseo backend fills its
 // windows from `muse usage --json` (adapter usageProbe, cached 5 minutes), and unknown when that CLI fails.
 import { currentSpeed } from "../../../shared/burn-rate-core.mjs";
+import { firstLine } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { PROVIDERS, normalizeTargets, parseTarget, resolveProvider, roleProviders } from "../providers.mjs";
 import { DISPATCH_ROLES } from "../protocol.mjs";
@@ -550,6 +551,62 @@ export async function refreshQuota(engine) {
   const asks = usage && !engine.dryRun ? weeklyQuotaAsks(engine, usage, now) : [];
   if (!report && !autoResumed.length) return null;
   return { providers: usage ? Object.keys(usage.providers) : [], pauses, ...(autoResumed.length ? { autoResumed } : {}), ...(asks.length ? { asks } : {}) };
+}
+
+function mergeUsage(prev, next) {
+  const manualRefreshAt = { ...prev?.manualRefreshAt, ...next.manualRefreshAt };
+  const cliUsage = { ...prev?.cliUsage, ...next.cliUsage };
+  return {
+    ...next,
+    providers: { ...prev?.providers, ...next.providers },
+    ...(Object.keys(manualRefreshAt).length ? { manualRefreshAt } : {}),
+    ...(Object.keys(cliUsage).length ? { cliUsage } : {}),
+  };
+}
+
+function overThresholdTargets(config, usage, targets, now) {
+  const over = [];
+  for (const target of targets) {
+    const s = quotaSettingsFor(config, target);
+    if (!s.enabled) continue;
+    const c = quotaCheck(config, usage, target, s.pausePercent, now);
+    if (c.over) over.push({ target, detail: c.detail, resetsAt: c.resetsAt });
+  }
+  return over;
+}
+
+// Forces a fresh usage read for one provider (or pool), writes the merged usage.json while keeping prior
+// manualRefreshAt, cliUsage and other providers, and checks every matching target against its pausePercent.
+export async function refreshProviderUsage({ config, dir, backend, provider, now = Date.now() }) {
+  if (typeof backend?.usage !== "function") return { refreshed: false, reason: "no usage backend" };
+  const matched = profileProviders(config).filter((t) => t === provider || t.startsWith(`${provider}:`));
+  const targets = matched.length ? matched : [provider];
+  const providers = [...new Set(targets.map((t) => usageProviderId(parseTarget(t).provider)))];
+  const state = stateOf(dir);
+  const prev = readUsage(state);
+  let report;
+  try {
+    report = await backend.usage({
+      providers,
+      force: providers,
+      lastManualRefreshAt: prev?.manualRefreshAt || {},
+      cliUsage: prev?.cliUsage || {},
+    });
+  } catch (e) {
+    return { refreshed: false, reason: firstLine(e) || "usage fetch failed" };
+  }
+  if (!report) return { refreshed: false, reason: "no usage report" };
+  if (report.forced?.error) return { refreshed: false, reason: firstLine(report.forced.error) };
+  const next = normalizeUsage(report, now);
+  const usage = mergeUsage(prev, next);
+  writeUsage(state, usage);
+  try {
+    recordUsageHistory(state, usage, now);
+  } catch (e) {
+    ignore("a failed usage history write never fails provider resume", e);
+  }
+  if (providers.every((id) => !next.providers[id])) return { refreshed: false, reason: `no usage report for ${provider}` };
+  return { refreshed: true, usage, over: overThresholdTargets(config, usage, targets, now) };
 }
 
 // A guarded provider whose weekly window reached quota.weeklyAskPercent (default 98): one maintainer decision per
