@@ -4,6 +4,10 @@
 import type { ForYou, ForYouItem, SupervisorCardState, SupervisorCardStatus } from "../shared/panel.ts";
 import type { MessageKey, Translate } from "./i18n/index.ts";
 
+export function actionsLocked(source: { stale?: boolean; inboxStale?: boolean }) {
+  return !!(source.stale || source.inboxStale);
+}
+
 export type NeedsYouModel = ForYou["needsYou"];
 type NeedsCategory = ForYouItem["category"];
 export type NeedsFilter = "all" | NeedsCategory;

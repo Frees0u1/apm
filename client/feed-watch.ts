@@ -14,6 +14,7 @@ export type FeedWatchOptions = {
   // Record the time to the first push on the tab open that is running, when it is one of these views (client/tab-timings.ts).
   // Only the feeds a tab waits for set it.
   trackTiming?: readonly string[];
+  cachedAtStart?: boolean;
 };
 
 export type FeedWatchState = {
