@@ -332,6 +332,12 @@ export function stateWarningOf(engine) {
   return typeof dir === "string" ? stateVersionWarning(dir) : null;
 }
 
+// The health fields for the warnings: each one is left out when it is empty, so the health of a clean engine is unchanged.
+const warningFields = (configWarnings, stateWarning) => ({
+  ...(configWarnings.length ? { configWarnings } : {}),
+  ...(stateWarning ? { stateWarning } : {}),
+});
+
 export function buildHealth({ host, ended, started, errors, steps = null, gh = null, runs, snapshotAt, intervalSeconds, minTickGapSeconds, slowTickSeconds, skillsDrift = [], rateLimit = null, rateLimitBackoff = null, deliveryErrors = [], stateWarning = null, configWarnings = [] }) {
   const briefLines = (Array.isArray(deliveryErrors) ? deliveryErrors : []).map((e) => `supervisor brief ${e.id}: ${e.error} (try ${e.attempts} of ${e.max ?? 5})`);
   const parts = [...(errors.length ? errors.map((e) => `${e.step}: ${e.error}`) : []), ...briefLines];
@@ -344,8 +350,7 @@ export function buildHealth({ host, ended, started, errors, steps = null, gh = n
     ...(gh ? { gh } : {}),
     cliVersion: VERSION, commit: COMMIT, contract: CONTRACT, root: PACKAGE_ROOT,
     ...(skillsDrift.length ? { skillsDrift } : {}),
-    ...(configWarnings.length ? { configWarnings } : {}),
-    ...(stateWarning ? { stateWarning } : {}),
+    ...warningFields(configWarnings, stateWarning),
     ...(rateLimit ? { rateLimit } : {}),
     ...(rateLimitBackoff ? { rateLimitBackoff } : {}),
   };
