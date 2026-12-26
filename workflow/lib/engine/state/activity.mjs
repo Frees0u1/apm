@@ -466,10 +466,34 @@ function reconcileHot(dir, line, view, now) {
   return true;
 }
 
-// Whether every shard file that the manifest names exists. A shard that is only missing or unreadable is found by a reader
-// that needs it; the writer does not read a shard that no hot row or changed source needs (docs/design.md 10.12.2).
-function shardsPresent(shardsDir, manifest) {
-  return manifest.meta.shards.every((entry) => fs.existsSync(path.join(shardsDir, entry.name)));
+// When this process last checked the text of each shard file against its manifest checksum: state directory, then shard
+// name, then the tick time in ms. A shard that this process wrote counts as checked at the time of the write.
+const checkedShards = new Map();
+const checkedAt = (shardsDir) => {
+  if (!checkedShards.has(shardsDir)) checkedShards.set(shardsDir, new Map());
+  return checkedShards.get(shardsDir);
+};
+
+// Whether every shard file that the manifest names exists and, at most once a day for each shard in this process, holds the
+// text that its entry names. The tick does not read a shard that no hot row or changed source needs, so this finds a cut or
+// damaged cold shard within a day (and at the first tick of a process). A false result makes the writer rebuild every shard.
+function shardsIntact(shardsDir, manifest, now) {
+  const checked = checkedAt(shardsDir);
+  const next = new Map();
+  for (const entry of manifest.meta.shards) {
+    const file = path.join(shardsDir, entry.name);
+    if (!fs.existsSync(file)) return false;
+    const at = checked.get(entry.name);
+    if (at !== undefined && now - at < DAY_MS && now >= at) {
+      next.set(entry.name, at);
+      continue;
+    }
+    if (!hasValidShard(file, entry.checksum)) return false;
+    next.set(entry.name, now);
+  }
+  // Keep only the shards of this manifest, so the map does not grow with each new shard name.
+  checkedShards.set(shardsDir, next);
+  return true;
 }
 
 // The body of the shard for `shardFiles`: the groups of `before` (the prior shard of the key, or null) for the files whose
@@ -522,7 +546,7 @@ export function reconcileActivity(dir, line, { rebuild = false, now = Date.now()
   cleanupTemps(line, shardsDir);
   const prior = readManifest(dir);
   if (prior.status === "newer") return "newer";
-  const reuse = !rebuild && prior.status === "valid" && shardsPresent(shardsDir, prior.manifest);
+  const reuse = !rebuild && prior.status === "valid" && shardsIntact(shardsDir, prior.manifest, now);
   const oldEntries = reuse ? prior.manifest.meta.shards : [];
   const oldShards = new Map(oldEntries.map((s) => [s.key, s]));
   const reader = shardReader(shardsDir);
@@ -562,6 +586,8 @@ export function reconcileActivity(dir, line, { rebuild = false, now = Date.now()
       writeShard(shardsDir, shard.key, shard.name, shard.text);
     }
   }
+  if (!reuse) checkedShards.delete(shardsDir);
+  for (const shard of newShards) checkedAt(shardsDir).set(shard.name, now);
   syncDir(shardsDir, { strict: true });
   if (createdShardsDir) syncDir(line, { strict: true });
   const manifestMeta = { v: VERSION, shards: manifestEntries };

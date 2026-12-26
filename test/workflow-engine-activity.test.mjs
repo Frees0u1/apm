@@ -604,6 +604,28 @@ test("a manifest from before the index still gives the right hot file, and the n
   assert.equal(updateActivity(dir, { now }), "unchanged");
 });
 
+test("a cut or missing cold shard that no hot row reads is found within a day and rebuilt", (t) => {
+  const dir = temp(t);
+  const now = Date.parse("2026-12-20T12:00:00Z");
+  write(dir, "events/2026-12-01.jsonl", `${JSON.stringify({ at: "2026-12-01T00:00:00Z", kind: "note", issue: 5 })}\n`);
+  write(dir, today, `${event}\n`);
+  write(dir, snapshotFile, JSON.stringify({ issues: [] }));
+  assert.equal(updateActivity(dir, { now }), "published");
+  const cold = readActivity(dir).manifest.meta.shards.find((s) => s.key === "2026-12-01");
+  const file = path.join(shardsDir(dir), cold.name);
+  const text = fs.readFileSync(file, "utf8");
+  fs.writeFileSync(file, text.slice(0, text.length - 10));
+  assert.equal(readActivity(dir).status, "invalid");
+  // A missing file is found at once. A cut file is found when its check is a day old.
+  assert.equal(updateActivity(dir, { now: now + 3600_000 }), "unchanged");
+  assert.equal(updateActivity(dir, { now: now + 25 * 3600_000 }), "published");
+  assert.equal(readActivity(dir).status, "valid");
+  fs.rmSync(path.join(shardsDir(dir), readActivity(dir).manifest.meta.shards.find((s) => s.key === "2026-12-01").name));
+  assert.equal(updateActivity(dir, { now: now + 26 * 3600_000 }), "published");
+  assert.equal(readActivity(dir).status, "valid");
+  expectHot(dir, now + 26 * 3600_000);
+});
+
 test("a hot row that needs an unreadable shard makes the writer rebuild the shards", (t) => {
   const dir = temp(t);
   const now = Date.parse("2026-12-20T12:00:00Z");
