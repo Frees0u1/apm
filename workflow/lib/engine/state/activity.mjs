@@ -4,7 +4,7 @@ import path from "node:path";
 import { syncDir } from "../../fs-sync.mjs";
 import { EVENTS, eventDayFiles, eventLines, LEGACY_EVENTS, SNAPSHOT } from "../store.mjs";
 import { withActivityLock } from "./activity-lock.mjs";
-import { EVENT_KEYS as eventKeys, groupOrder, HOLD_KEYS as holdKeys, loadProjection, PROJECTION_VERSION as VERSION, projectionSource, RUN_ARCHIVE_PATH as runArchivePath, RUN_KEYS as runKeys, RUN_PATH as runPath, shardKeyOf } from "../../../../shared/line-history.mjs";
+import { EVENT_KEYS as eventKeys, groupOrder, HOLD_KEYS as holdKeys, loadManifest, loadProjection, parseShard, PROJECTION_VERSION as VERSION, projectionSource, RUN_ARCHIVE_PATH as runArchivePath, RUN_KEYS as runKeys, RUN_PATH as runPath, shardKeyOf } from "../../../../shared/line-history.mjs";
 import { runsStore } from "./files.mjs";
 import { assertStateVersion, STATE_VERSION } from "./version.mjs";
 
@@ -65,6 +65,16 @@ export function readActivity(dir) {
   // The same loader the board server applies (shared/line-history.mjs).
   const loaded = loadProjection(raw, readShard, digest);
   return loaded.status === "valid" ? { status: "valid", cache: loaded.cache, manifest: loaded.manifest } : { status: loaded.status };
+}
+
+// Reads and checks the manifest only, not its shards: `{ status: "valid", manifest }` or `{ status }` as `readActivity`.
+export function readManifest(dir) {
+  try {
+    return loadManifest(fs.readFileSync(path.join(dir, "line", FILE), "utf8"), digest);
+  } catch (error) {
+    if (error.code === "ENOENT") return { status: "invalid" };
+    throw error;
+  }
 }
 
 // The read-only source for the line history: the same events, runs and range as the source fold, from a projection that
@@ -153,37 +163,171 @@ function sampleSource(read) {
 //   last day. A PR maps to its issue through the run records and the `merged` events, as the fold does (shared/line-history.mjs);
 // - the newest supervisor start or stop and the newest supervisor mode, which the line's supervisor reads.
 // Without a snapshot of the open issues it keeps every row: an open issue with old work must stay on the live line.
+// This is the reference: `hotFromIndex` selects the same rows without reading every shard.
 export function hotBody(body, snapshot, now) {
   if (!Array.isArray(snapshot?.issues)) return body;
-  const since = now - DAY_MS;
-  const recent = (t) => typeof t === "string" && Date.parse(t) >= since;
   const records = body.runs.flatMap((group) => (Array.isArray(group.rows) ? group.rows : [group.row])).filter((r) => object(r) && r.run);
   const rows = body.events.flatMap((group) => group.rows);
-  const { runIssue, eventIssue } = issueLinks(records, rows);
+  const issueOfPr = new Map();
+  for (const r of records) if (r.ref?.issue && r.ref?.pr) issueOfPr.set(r.ref.pr, r.ref.issue);
+  for (const { event: e } of rows) if (e.kind === "merged" && e.issue && e.pr) issueOfPr.set(e.pr, e.issue);
+  const { keepRun, keepRow } = hotRules({ records, rows, issueOfPr }, snapshot, now);
+  return {
+    meta: body.meta,
+    runs: body.runs.map((group) => (Array.isArray(group.rows) ? { path: group.path, rows: group.rows.filter(keepRun) } : { path: group.path, row: keepRun(group.row) ? group.row : null })),
+    events: body.events.map((group) => ({ path: group.path, rows: group.rows.filter(keepRow) })),
+  };
+}
+
+// The hot sets over `records` and event `rows` and the two row filters. `issueOfPr` maps a PR to its issue through the run
+// records and the `merged` events. The sets are exact when the rows hold every row that the filters keep.
+function hotRules({ records, rows, issueOfPr }, snapshot, now, supervisorOf = () => newestSupervisor(rows, now)) {
+  const since = now - DAY_MS;
+  const recent = (t) => typeof t === "string" && Date.parse(t) >= since;
+  const runIssue = (r) => r.ref?.issue ?? issueOfPr.get(r.ref?.pr) ?? null;
+  const eventIssue = (e) => e.issue ?? e.ref?.issue ?? e.entry?.issue ?? issueOfPr.get(e.pr ?? e.ref?.pr ?? e.entry?.pr) ?? null;
   const runs = new Set(records.filter((r) => (typeof r.state === "string" && !FINAL.includes(r.state)) || Object.values(r.times ?? {}).some(recent)).map((r) => r.run));
   for (const { event: e } of rows) if (e.run && recent(e.at)) runs.add(e.run);
   const issues = new Set(snapshot.issues.map((i) => i?.number).filter(Number.isInteger));
   const hot = [...records.filter((r) => runs.has(r.run)).map(runIssue), ...rows.filter((row) => recent(row.event.at)).map((row) => eventIssue(row.event))];
   for (const issue of hot) if (issue != null) issues.add(issue);
   for (const r of records) if (issues.has(runIssue(r))) runs.add(r.run);
-  const supervisor = newestSupervisor(rows, now);
-  const keep = ({ digest: id, event: e }) => recent(e.at) || runs.has(e.run) || issues.has(eventIssue(e)) || supervisor.has(id);
-  const kept = (r) => object(r) && runs.has(r.run);
+  // The supervisor rows are needed only by the row filter, so the sets alone do not scan the rows for them.
+  let supervisor = null;
+  const supervisorIds = () => (supervisor ??= supervisorOf());
   return {
-    meta: body.meta,
-    runs: body.runs.map((group) => (Array.isArray(group.rows) ? { path: group.path, rows: group.rows.filter(kept) } : { path: group.path, row: kept(group.row) ? group.row : null })),
-    events: body.events.map((group) => ({ path: group.path, rows: group.rows.filter(keep) })),
+    runs,
+    issues,
+    runIssue,
+    eventIssue,
+    keepRun: (r) => object(r) && runs.has(r.run),
+    keepRow: ({ digest: id, event: e }) => recent(e.at) || runs.has(e.run) || issues.has(eventIssue(e)) || supervisorIds().has(id),
   };
 }
 
-// The issue of a run record and of an event row. A PR maps to its issue through the run records and the `merged` events.
-function issueLinks(records, rows) {
-  const issueOfPr = new Map();
-  for (const r of records) if (r.ref?.issue && r.ref?.pr) issueOfPr.set(r.ref.pr, r.ref.issue);
-  for (const { event: e } of rows) if (e.kind === "merged" && e.issue && e.pr) issueOfPr.set(e.pr, e.issue);
+const scalar = (v) => typeof v === "string" || (typeof v === "number" && Number.isFinite(v));
+
+// The index of one shard body (docs/design.md 10.12.2): what `hotFromIndex` needs to choose the shards to read. Each list
+// is a superset of what the hot rules look up. A value that is not a number or a string is not indexed.
+// - issues, prs: the issues a row names directly, and the PR that a row without an issue maps through;
+// - runs, open: the run ids of the records and events, and the ids of records that are not final;
+// - latest: the newest event time or run time (ms), or null;
+// - links: the PR to issue pairs, with the group path, in fold order;
+// - supervisor: the newest supervisor start or stop (`agent`) and the newest mode row (`mode`), as `{ t, digest }`.
+export function shardIndex(shard) {
+  const ix = { issues: new Set(), prs: new Set(), runs: new Set(), open: new Set(), links: [], supervisor: {}, latest: null };
+  for (const group of shard.runs) {
+    for (const r of Array.isArray(group.rows) ? group.rows : [group.row]) if (object(r) && r.run) indexRun(ix, group.path, r);
+  }
+  for (const group of shard.events) {
+    for (const row of group.rows) indexEvent(ix, group.path, row);
+  }
+  const list = (set) => [...set];
+  return { issues: list(ix.issues), prs: list(ix.prs), runs: list(ix.runs), open: list(ix.open), latest: ix.latest, links: ix.links, supervisor: ix.supervisor };
+}
+
+const addScalar = (set, v) => {
+  if (scalar(v)) set.add(v);
+};
+const addTime = (ix, t) => {
+  const ms = typeof t === "string" ? Date.parse(t) : NaN;
+  if (Number.isFinite(ms) && (ix.latest === null || ms > ix.latest)) ix.latest = ms;
+};
+const addLink = (ix, path, pr, issue) => {
+  if (pr && issue && scalar(pr) && scalar(issue)) ix.links.push({ path, pr, issue });
+};
+
+function indexRun(ix, path, r) {
+  addScalar(ix.runs, r.run);
+  if (typeof r.state === "string" && !FINAL.includes(r.state)) addScalar(ix.open, r.run);
+  for (const t of Object.values(r.times ?? {})) addTime(ix, t);
+  addScalar(ix.issues, r.ref?.issue);
+  addScalar(ix.prs, r.ref?.pr);
+  addLink(ix, path, r.ref?.pr, r.ref?.issue);
+}
+
+function indexEvent(ix, path, { digest: id, event: e }) {
+  addTime(ix, e.at);
+  if (e.run) addScalar(ix.runs, e.run);
+  for (const issue of [e.issue, e.ref?.issue, e.entry?.issue]) addScalar(ix.issues, issue);
+  addScalar(ix.prs, e.pr ?? e.ref?.pr ?? e.entry?.pr);
+  if (e.kind === "merged") addLink(ix, path, e.pr, e.issue);
+  const kind = SUPERVISOR_KIND[e.kind];
+  const t = Date.parse(e.at);
+  if (kind && Number.isFinite(t) && (!ix.supervisor[kind] || t >= ix.supervisor[kind].t)) ix.supervisor[kind] = { t, digest: id };
+}
+
+// The hot body (the same text as `hotBody` over the full body) from the manifest `entries` (all indexed) and `shard(entry)`,
+// which returns a shard body or null. It reads the shards that can hold a kept row and no others: the shards with a row
+// of the last day or a run that is not final, the shards of the newest supervisor rows, and then, until nothing is added,
+// the shards that name a hot run, a hot issue, or a PR that maps to a hot issue. A group of a shard that it does not read
+// is empty. `files` is the watermark. Returns null when a shard it needs cannot be read.
+function hotFromIndex({ files, entries, shard }, snapshot, now) {
+  const since = now - DAY_MS;
+  const links = entries.flatMap((e) => e.index.links).sort(groupOrder);
+  const issueOfPr = new Map(links.map((l) => [l.pr, l.issue]));
+  const read = new Map();
+  const load = (entry) => {
+    if (read.has(entry.key)) return true;
+    const body = shard(entry);
+    if (!body) return false;
+    read.set(entry.key, body);
+    return true;
+  };
+  const newest = {};
+  const future = entries.some((e) => Object.values(e.index.supervisor).some((s) => s.t > now));
+  for (const entry of entries) {
+    for (const [kind, s] of Object.entries(entry.index.supervisor)) if (!newest[kind] || s.t >= newest[kind].t) newest[kind] = { t: s.t, key: entry.key, digest: s.digest };
+  }
+  const supervisorKeys = new Set(Object.values(newest).map((s) => s.key));
+  for (const entry of entries) {
+    const ix = entry.index;
+    const recent = ix.latest !== null && ix.latest >= since;
+    // A supervisor row after `now` is skipped by the rule: the shards that hold any supervisor row decide.
+    const supervisor = future ? Object.keys(ix.supervisor).length > 0 : supervisorKeys.has(entry.key);
+    if ((recent || ix.open.length > 0 || supervisor) && !load(entry)) return null;
+  }
+  const rowsOf = () => {
+    const bodies = entries.filter((e) => read.has(e.key)).map((e) => read.get(e.key));
+    return {
+      records: bodies.flatMap((b) => b.runs).flatMap((g) => (Array.isArray(g.rows) ? g.rows : [g.row])).filter((r) => object(r) && r.run),
+      rows: bodies.flatMap((b) => b.events).flatMap((g) => g.rows),
+    };
+  };
+  // Without a supervisor row after `now`, the newest rows are the ones the index names; otherwise the read rows decide.
+  const supervisorOf = future ? undefined : () => new Set(Object.values(newest).map((s) => s.digest));
+  let rules;
+  for (;;) {
+    rules = hotRules({ ...rowsOf(), issueOfPr }, snapshot, now, supervisorOf);
+    const { runs, issues } = rules;
+    const more = entries.filter((e) => !read.has(e.key) && (e.index.runs.some((r) => runs.has(r)) || e.index.issues.some((i) => issues.has(i)) ||
+      e.index.prs.some((pr) => issues.has(issueOfPr.get(pr)))));
+    if (more.length === 0) break;
+    for (const entry of more) if (!load(entry)) return null;
+  }
+  const { keepRun, keepRow } = rules;
+  const groups = new Map([...read.values()].flatMap((b) => [...b.runs, ...b.events]).map((g) => [g.path, g]));
+  const isRun = (p) => runArchivePath.test(p) || runPath.test(p);
+  const paths = files.map((f) => f.path);
   return {
-    runIssue: (r) => r.ref?.issue ?? issueOfPr.get(r.ref?.pr) ?? null,
-    eventIssue: (e) => e.issue ?? e.ref?.issue ?? e.entry?.issue ?? issueOfPr.get(e.pr ?? e.ref?.pr ?? e.entry?.pr) ?? null,
+    meta: { v: VERSION, files },
+    runs: paths.filter(isRun).map((p) => {
+      const g = groups.get(p);
+      if (runArchivePath.test(p)) return { path: p, rows: g ? g.rows.filter(keepRun) : [] };
+      return { path: p, row: g && keepRun(g.row) ? g.row : null };
+    }),
+    events: paths.filter((p) => !isRun(p)).map((p) => ({ path: p, rows: (groups.get(p)?.rows ?? []).filter(keepRow) })),
+  };
+}
+
+// The full body from every shard of the manifest entries, in the order of the fold. Null when a shard cannot be read.
+function fullBody({ files, entries, shard }) {
+  const bodies = entries.map((entry) => shard(entry));
+  if (bodies.includes(null)) return null;
+  return {
+    meta: { v: VERSION, files },
+    runs: bodies.flatMap((b) => b.runs).sort(groupOrder),
+    events: bodies.flatMap((b) => b.events).sort(groupOrder),
   };
 }
 
@@ -273,10 +417,44 @@ function removeUnreferencedShards(shardsDir, keep) {
   }
 }
 
-// Publishes the hot projection of `body` (a full body without its checksum) when its text differs from line/hot.json,
-// so a tick that changes nothing for the live line leaves the file and its identity as they are.
-function reconcileHot(dir, line, body, now) {
-  const hot = hotBody(body, readSnapshot(dir), now);
+// Reads shards for one reconcile: `memory` holds the bodies of the shards it just built, the others come from disk and are
+// checked against their manifest entry. A missing or invalid shard reads as null.
+function shardReader(shardsDir) {
+  const memory = new Map();
+  const disk = new Map();
+  const read = (entry) => {
+    if (memory.has(entry.key)) return memory.get(entry.key);
+    if (!disk.has(entry.key)) {
+      let raw = null;
+      try {
+        raw = fs.readFileSync(path.join(shardsDir, entry.name), "utf8");
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+      }
+      disk.set(entry.key, raw === null ? null : parseShard(raw, entry, digest, { verify: false }));
+    }
+    return disk.get(entry.key);
+  };
+  return { memory, read };
+}
+
+// The watermark of a manifest: the identities of the files of its shards, in the order of the full body.
+const watermark = (entries) => entries.flatMap((entry) => entry.files).sort(groupOrder);
+
+// Publishes the hot projection when its text differs from line/hot.json, so a tick that changes nothing for the live line
+// leaves the file and its identity as they are. `view` is { files, entries, shard(entry) }: the watermark, the indexed
+// manifest entries and their shard bodies. With the snapshot's open issues the hot body comes from the index (it reads
+// only the shards that can hold a kept row); without it every row is kept, so it reads every shard. Returns false, and
+// publishes nothing, when a shard cannot be read: the caller rebuilds.
+function reconcileHot(dir, line, view, now) {
+  const snapshot = readSnapshot(dir);
+  let hot;
+  if (Array.isArray(snapshot?.issues)) hot = hotFromIndex(view, snapshot, now);
+  else {
+    const body = fullBody(view);
+    hot = body && hotBody(body, snapshot, now);
+  }
+  if (!hot) return false;
   const text = JSON.stringify({ ...hot, checksum: digest(JSON.stringify(hot)) });
   let current = null;
   try {
@@ -285,85 +463,100 @@ function reconcileHot(dir, line, body, now) {
     if (error.code !== "ENOENT") throw error;
   }
   if (current !== text) publish(dir, line, HOT, text);
+  return true;
+}
+
+// Whether every shard file that the manifest names exists. A shard that is only missing or unreadable is found by a reader
+// that needs it; the writer does not read a shard that no hot row or changed source needs (docs/design.md 10.12.2).
+function shardsPresent(shardsDir, manifest) {
+  return manifest.meta.shards.every((entry) => fs.existsSync(path.join(shardsDir, entry.name)));
+}
+
+// The body of the shard for `shardFiles`: the groups of `before` (the prior shard of the key, or null) for the files whose
+// identity did not change, and the source files read again for the others. Undefined when a source file vanished.
+function buildShard(dir, shardFiles, before) {
+  const identities = new Map(before?.meta.files.map((file) => [file.path, file]));
+  const groups = new Map([...(before?.runs ?? []), ...(before?.events ?? [])].map((group) => [group.path, group]));
+  const shardRuns = [];
+  const shardEvents = [];
+  for (const file of shardFiles) {
+    const rel = file.path;
+    const isArchive = runArchivePath.test(rel);
+    const isRun = isArchive || runPath.test(rel);
+    let group = groups.get(rel);
+    if (!group || !same(identities.get(rel), file)) {
+      const text = sampleSource(() => fs.readFileSync(path.join(dir, rel), "utf8"));
+      if (text === undefined) return undefined;
+      group = isArchive ? { path: rel, rows: compactArchive(text) } : isRun ? { path: rel, row: compactRun(text) } : { path: rel, rows: compactEvents(text) };
+    }
+    (isRun ? shardRuns : shardEvents).push(group);
+  }
+  return { meta: { v: VERSION, files: shardFiles }, runs: shardRuns, events: shardEvents };
+}
+
+// The manifest entry for one shard key, with the new shard to write when the key changed: `{ entry, shard? }`, or "changed"
+// when a source file vanished. An entry with the same files and an index keeps its shard unread. One with the same files and
+// no index (written before the index) gets it from the shard it names, once.
+function shardEntry({ dir, reader }, key, shardFiles, prev) {
+  const unchanged = prev && same(prev.files, shardFiles);
+  if (unchanged && prev.index) return { entry: prev };
+  const before = prev ? reader.read(prev) : null;
+  if (unchanged && before) return { entry: { ...prev, index: shardIndex(before) } };
+  const body = buildShard(dir, shardFiles, before);
+  if (body === undefined) return "changed";
+  const text = JSON.stringify({ ...body, checksum: digest(JSON.stringify(body)) });
+  const checksum = digest(text);
+  const name = `${key}.${checksum}.json`;
+  reader.memory.set(key, body);
+  return { entry: { key, files: shardFiles, name, checksum, index: shardIndex(body) }, shard: { key, name, checksum, text } };
 }
 
 // Caller holds the writer lock. No source locks may be held while sampling the inventory.
 // Publication order: write new shards (temp, fsync, rename) and sync line/shards/; replace manifest (temp, fsync, inventory
 // check, rename); sync line/ and the state directory; remove unreferenced shards and stale temp files.
-// The hot projection follows the full one: it is published after it, from the same body, also when the full one is unchanged.
+// The hot projection follows the manifest: it is published after it, also when the manifest is unchanged. It reads only the
+// manifest, the shards of changed keys and the shards that can hold a hot row. A hot row that needs an unreadable shard
+// makes the writer rebuild every shard from the sources.
 export function reconcileActivity(dir, line, { rebuild = false, now = Date.now() } = {}) {
   const shardsDir = path.join(line, SHARDS);
   cleanupTemps(line, shardsDir);
-  const prior = readActivity(dir);
+  const prior = readManifest(dir);
   if (prior.status === "newer") return "newer";
-  const old = rebuild || prior.status !== "valid" ? null : prior.cache;
-  const oldShards = rebuild || prior.status !== "valid" ? new Map() : new Map(prior.manifest.meta.shards.map((s) => [s.key, s]));
+  const reuse = !rebuild && prior.status === "valid" && shardsPresent(shardsDir, prior.manifest);
+  const oldEntries = reuse ? prior.manifest.meta.shards : [];
+  const oldShards = new Map(oldEntries.map((s) => [s.key, s]));
+  const reader = shardReader(shardsDir);
+  const afterRebuild = () => reconcileActivity(dir, line, { rebuild: true, now });
   const inventory = () => sampleSource(() => activityInventory(dir));
   const files = inventory();
   if (files === undefined) return "changed";
   if (files === null) return "unsupported";
-  if (old && same(old.meta.files, files)) {
+  if (reuse && oldEntries.every((s) => s.index) && same(watermark(oldEntries), files)) {
     // The previous writer may have exited after rename, before the directory syncs or unreferenced shard removal.
     if (fs.existsSync(shardsDir)) syncDir(shardsDir, { strict: true });
     syncPublication(dir, line);
-    removeUnreferencedShards(shardsDir, new Set(prior.manifest.meta.shards.map((s) => s.name)));
+    removeUnreferencedShards(shardsDir, new Set(oldEntries.map((s) => s.name)));
     // The day moves and issues close between ticks, so the hot projection is checked again.
-    reconcileHot(dir, line, { meta: old.meta, runs: old.runs, events: old.events }, now);
-    return "unchanged";
+    return reconcileHot(dir, line, { files, entries: oldEntries, shard: reader.read }, now) ? "unchanged" : afterRebuild();
   }
   const byKey = new Map();
   for (const file of files) {
     const key = shardKeyOf(file.path);
     if (!key) return "unsupported";
-    const list = byKey.get(key);
-    if (list) list.push(file);
-    else byKey.set(key, [file]);
+    byKey.set(key, [...(byKey.get(key) ?? []), file]);
   }
-  const identities = new Map(old?.meta.files.map((file) => [file.path, file]));
-  const groups = new Map([...(old?.runs ?? []), ...(old?.events ?? [])].map((group) => [group.path, group]));
   const manifestEntries = [];
   const newShards = [];
-  const runs = [];
-  const events = [];
   for (const key of [...byKey.keys()].sort()) {
-    const shardFiles = byKey.get(key);
-    const prev = oldShards.get(key);
-    if (prev && same(prev.files, shardFiles)) {
-      manifestEntries.push(prev);
-      for (const file of shardFiles) {
-        const group = groups.get(file.path);
-        const isRun = runArchivePath.test(file.path) || runPath.test(file.path);
-        (isRun ? runs : events).push(group);
-      }
-      continue;
-    }
-    const shardRuns = [];
-    const shardEvents = [];
-    for (const file of shardFiles) {
-      const rel = file.path;
-      const isArchive = runArchivePath.test(rel);
-      const isRun = isArchive || runPath.test(rel);
-      let group = groups.get(rel);
-      if (!group || !same(identities.get(rel), file)) {
-        const text = sampleSource(() => fs.readFileSync(path.join(dir, rel), "utf8"));
-        if (text === undefined) return "changed";
-        group = isArchive ? { path: rel, rows: compactArchive(text) } : isRun ? { path: rel, row: compactRun(text) } : { path: rel, rows: compactEvents(text) };
-      }
-      (isRun ? shardRuns : shardEvents).push(group);
-      (isRun ? runs : events).push(group);
-    }
-    const shardBody = { meta: { v: VERSION, files: shardFiles }, runs: shardRuns, events: shardEvents };
-    const shardChecksum = digest(JSON.stringify(shardBody));
-    const shardText = JSON.stringify({ ...shardBody, checksum: shardChecksum });
-    const textHash = digest(shardText);
-    const name = `${key}.${textHash}.json`;
-    newShards.push({ key, name, checksum: textHash, text: shardText });
-    manifestEntries.push({ key, files: shardFiles, name, checksum: textHash });
+    const made = shardEntry({ dir, reader }, key, byKey.get(key), oldShards.get(key));
+    if (made === "changed") return "changed";
+    manifestEntries.push(made.entry);
+    if (made.shard) newShards.push(made.shard);
   }
   const createdShardsDir = Boolean(fs.mkdirSync(shardsDir, { recursive: true }));
   for (const shard of newShards) {
     const target = path.join(shardsDir, shard.name);
-    if (rebuild || prior.status !== "valid" || !hasValidShard(target, shard.checksum)) {
+    if (!reuse || !hasValidShard(target, shard.checksum)) {
       writeShard(shardsDir, shard.key, shard.name, shard.text);
     }
   }
@@ -373,11 +566,7 @@ export function reconcileActivity(dir, line, { rebuild = false, now = Date.now()
   const manifestText = JSON.stringify({ meta: manifestMeta, checksum: digest(JSON.stringify({ meta: manifestMeta })) });
   if (!publish(dir, line, FILE, manifestText, () => same(files, inventory()))) return "changed";
   removeUnreferencedShards(shardsDir, new Set(manifestEntries.map((s) => s.name)));
-  runs.sort(groupOrder);
-  events.sort(groupOrder);
-  const body = { meta: { v: VERSION, files }, runs, events };
-  reconcileHot(dir, line, body, now);
-  return "published";
+  return reconcileHot(dir, line, { files, entries: manifestEntries, shard: reader.read }, now) ? "published" : afterRebuild();
 }
 
 export function updateActivity(dir, { rebuild = false, maxVersion = STATE_VERSION, now = Date.now() } = {}) {

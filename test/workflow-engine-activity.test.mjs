@@ -8,7 +8,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { checkManifest, checkProjection, checkShard, loadProjection, PROJECTION_VERSION } from "../shared/line-history.mjs";
-import { activityInventory, activitySource, readActivity, updateActivity } from "../workflow/lib/engine/state/activity.mjs";
+import { activityInventory, activitySource, hotBody, readActivity, updateActivity } from "../workflow/lib/engine/state/activity.mjs";
 import { filesState, retention } from "../workflow/lib/engine/state/index.mjs";
 import { tick } from "../workflow/lib/engine/tick.mjs";
 import { setup } from "./engine-tick-helper.mjs";
@@ -426,4 +426,191 @@ test("a separate lock owner excludes CLI rebuild, tick update and daily retentio
   assert.equal(updateActivity(dir), "published");
   assert.equal(readActivity(dir).cache.events.some((e) => e.path === yesterday), true);
   rebuildMatches(dir);
+});
+
+// The hot projection (`line/hot.json`): the text from the shard index equals the text of `hotBody` over the full body.
+const DAY = 24 * 60 * 60 * 1000;
+const snapshotFile = "snapshot.json";
+const iso = (ms) => new Date(ms).toISOString();
+const hotFile = (dir) => path.join(dir, "line", "hot.json");
+const jsonl = (rows) => rows.map((row) => JSON.stringify(row)).join("\n") + (rows.length ? "\n" : "");
+
+function expectHot(dir, now, label = "") {
+  const { cache } = readActivity(dir);
+  // Without a snapshot the hot body keeps every row.
+  const file = path.join(dir, snapshotFile);
+  const snapshot = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : null;
+  const hot = hotBody({ meta: cache.meta, runs: cache.runs, events: cache.events }, snapshot, now);
+  assert.equal(fs.readFileSync(hotFile(dir), "utf8"), JSON.stringify({ ...hot, checksum: sha256(JSON.stringify(hot)) }), label);
+  return hot;
+}
+const hotRows = (hot) => ({
+  events: hot.events.flatMap((g) => g.rows.map((r) => r.event)),
+  runs: hot.runs.flatMap((g) => (g.rows ?? [g.row]).filter(Boolean)).map((r) => r.run),
+});
+
+test("the hot text from the shard index equals the text of hotBody over the full body, on the cases the rules read across shards", (t) => {
+  const now = Date.parse("2026-12-20T00:30:00Z");
+  const dir = temp(t);
+  const day = (n) => `events/2026-12-${String(n).padStart(2, "0")}.jsonl`;
+  const rec = (rel, row) => write(dir, rel, JSON.stringify({ v: 2, ...row }));
+  // Issue 7 is open and has work only in an old shard.
+  write(dir, day(1), jsonl([{ at: "2026-12-01T01:00:00Z", kind: "note", issue: 7 }, { at: "2026-12-01T02:00:00Z", kind: "note", issue: 99 }]));
+  // A run that is not final, with events in several day shards and a record in an old folder.
+  rec("runs/2026-12-02/open.json", { run: "open", state: "running", times: { admitted: "2026-12-02T00:00:00Z" }, ref: { issue: 9 } });
+  write(dir, day(2), jsonl([{ at: "2026-12-02T01:00:00Z", kind: "run", run: "open" }]));
+  write(dir, day(3), jsonl([{ at: "2026-12-03T01:00:00Z", kind: "run", run: "open" }, { at: "2026-12-03T02:00:00Z", kind: "note", issue: 9 }]));
+  // A PR that links to issue 8 only through a `merged` event; a recent event names the PR without its issue.
+  write(dir, day(4), jsonl([{ at: "2026-12-04T01:00:00Z", kind: "merged", pr: 70, issue: 8 }, { at: "2026-12-04T02:00:00Z", kind: "note", pr: 70 }]));
+  write(dir, day(19), jsonl([{ at: "2026-12-19T00:29:59Z", kind: "note", issue: 98 }, { at: "2026-12-19T00:30:00Z", kind: "note", pr: 70 }]));
+  // A final run with recent times in an older day folder: its issue 11 becomes hot, and so do its old events.
+  rec("runs/2026-12-05/fin.json", { run: "fin", state: "recorded", times: { admitted: "2026-12-05T00:00:00Z", updated: "2026-12-19T12:00:00Z" }, ref: { issue: 11 } });
+  write(dir, day(6), jsonl([{ at: "2026-12-06T01:00:00Z", kind: "note", issue: 11 }, { at: "2026-12-06T01:00:00Z", kind: "note", run: "fin" }]));
+  // Two records with the same PR and different issues: the one later in the fold wins.
+  rec("runs/2026-12-07/a.json", { run: "a", state: "recorded", times: { admitted: "2026-12-07T00:00:00Z" }, ref: { issue: 30, pr: 300 } });
+  rec("runs/2026-12-08/b.json", { run: "b", state: "recorded", times: { admitted: "2026-12-08T00:00:00Z" }, ref: { issue: 31, pr: 300 } });
+  write(dir, day(9), jsonl([{ at: "2026-12-09T01:00:00Z", kind: "note", issue: 30 }, { at: "2026-12-09T01:00:00Z", kind: "note", issue: 31 }, { at: "2026-12-19T01:00:00Z", kind: "note", pr: 300 }]));
+  // Supervisor rows: the newest of each kind sit in old shards.
+  write(dir, day(10), jsonl([{ at: "2026-12-10T01:00:00Z", kind: "supervisor.created", mode: "a" }, { at: "2026-12-10T02:00:00Z", kind: "supervisor.mode", mode: "m1" }]));
+  write(dir, day(11), jsonl([{ at: "2026-12-11T01:00:00Z", kind: "supervisor.off" }, { at: "2026-12-11T02:00:00Z", kind: "supervisor.mode", mode: "m2" }]));
+  write(dir, "events.jsonl", jsonl([{ at: "2026-12-12T01:00:00Z", kind: "note", run: "gone" }]));
+  const snapshot = (issues) => write(dir, snapshotFile, JSON.stringify({ v: 1, issues: issues.map((number) => ({ number })), prs: [] }));
+  snapshot([7]);
+  assert.equal(updateActivity(dir, { now }), "published");
+  const hot = hotRows(expectHot(dir, now, "open issue with old work"));
+  const kept = (issue) => hot.events.some((e) => e.issue === issue);
+  assert.equal(kept(7), true);
+  assert.equal(kept(99), false, "an issue that is not hot loses its old row");
+  assert.deepEqual(hot.runs.sort(), ["a", "fin", "open"], "open; the final run with recent times in an older folder; the run of the hot issue 30");
+  assert.equal(kept(11), true);
+  assert.equal(kept(9), true, "a run that is not final keeps its issue");
+  assert.equal(kept(98), false, "a second before the window");
+  assert.equal(kept(30), true, "the later record in the fold decides the PR");
+  assert.equal(kept(31), false);
+  assert.equal(hot.events.some((e) => e.kind === "merged" && e.pr === 70), true, "the PR links to issue 8 through an old merged event");
+  assert.equal(hot.events.filter((e) => e.kind.startsWith("supervisor")).map((e) => e.at).join(), "2026-12-11T01:00:00Z,2026-12-11T02:00:00Z");
+  assert.equal(hot.events.some((e) => e.run === "gone"), false);
+  // Every tick shape matches: an append to the current day, a later day, other open issues, a snapshot without issues, none.
+  fs.appendFileSync(path.join(dir, day(19)), jsonl([{ at: "2026-12-19T22:00:00Z", kind: "note", issue: 12 }]));
+  assert.equal(updateActivity(dir, { now }), "published");
+  expectHot(dir, now, "append");
+  for (const [issues, later] of [[[7], 5], [[8], 5], [[7, 99, 100], 0], [[], 30]]) {
+    snapshot(issues);
+    const at2 = now + later * 60 * 60 * 1000;
+    assert.equal(updateActivity(dir, { now: at2 }), "unchanged");
+    expectHot(dir, at2, `open ${issues} at +${later}h`);
+  }
+  write(dir, snapshotFile, "{}");
+  assert.equal(updateActivity(dir, { now }), "unchanged");
+  expectHot(dir, now, "snapshot without issues");
+  fs.rmSync(path.join(dir, snapshotFile));
+  assert.equal(updateActivity(dir, { now }), "unchanged");
+  expectHot(dir, now, "no snapshot");
+});
+
+test("the hot text equals hotBody on random histories, on a first, an appending and a later tick", (t) => {
+  let seed = 20251;
+  const rand = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32;
+  const pick = (list) => list[Math.floor(rand() * list.length)];
+  const maybe = (p, value) => (rand() < p ? value : undefined);
+  const start = Date.parse("2026-12-10T00:00:00Z");
+  for (let trial = 0; trial < 30; trial += 1) {
+    const dir = temp(t);
+    const now = Date.parse("2026-12-20T00:00:00Z") + pick([1800_000, 5 * 3600_000, 23.9 * 3600_000]);
+    const stamp = (d) => iso(start + (d + rand()) * DAY);
+    const event = (d) => {
+      const kind = pick(["run", "merged", "note", "note", "supervisor.created", "supervisor.off", "supervisor.mode", "hold"]);
+      const row = { at: stamp(d), kind, run: maybe(0.5, `r${Math.floor(rand() * 6)}`), issue: maybe(0.5, 1 + Math.floor(rand() * 6)), pr: maybe(0.4, 1 + Math.floor(rand() * 4)) };
+      if (kind === "merged") Object.assign(row, { issue: 1 + Math.floor(rand() * 6), pr: 1 + Math.floor(rand() * 4) });
+      return row;
+    };
+    for (let d = 0; d < 11; d += 1) {
+      const date = iso(start + d * DAY).slice(0, 10);
+      if (rand() < 0.8) write(dir, `events/${date}.jsonl`, jsonl(Array.from({ length: Math.floor(rand() * 5) }, () => event(d))));
+      for (let k = 0; k < 3; k += 1) {
+        if (rand() > 0.3) continue;
+        const ref = { issue: maybe(0.6, 1 + Math.floor(rand() * 6)), pr: maybe(0.5, 1 + Math.floor(rand() * 4)) };
+        write(dir, `runs/${date}/r${Math.floor(rand() * 6)}${k}.json`, JSON.stringify({
+          v: 2, run: `r${Math.floor(rand() * 6)}`, state: pick(["running", "recorded", "failed", "queued"]), ref,
+          times: { admitted: stamp(d), updated: stamp(d + Math.floor(rand() * 4)) },
+        }));
+      }
+    }
+    if (rand() < 0.4) write(dir, "events.jsonl", jsonl([event(3)]));
+    const mode = rand();
+    if (mode < 0.8) write(dir, snapshotFile, JSON.stringify({ issues: [1, 2, 3, 4, 5, 6].filter(() => rand() < 0.3).map((number) => ({ number })) }));
+    else if (mode < 0.9) write(dir, snapshotFile, "{}");
+    assert.equal(updateActivity(dir, { now }), "published");
+    expectHot(dir, now, `trial ${trial} first`);
+    write(dir, "events/2026-12-19.jsonl", jsonl([{ ...event(9), at: iso(now - 3600_000) }]));
+    assert.equal(updateActivity(dir, { now }), "published");
+    expectHot(dir, now, `trial ${trial} append`);
+    const later = now + pick([0, 3600_000, 6 * 3600_000, 20 * 3600_000]);
+    updateActivity(dir, { now: later });
+    expectHot(dir, later, `trial ${trial} later`);
+  }
+});
+
+test("a tick reads only the shards to rebuild and the shards that can hold a hot row", (t) => {
+  const dir = temp(t);
+  const now = Date.parse("2026-12-20T12:00:00Z");
+  const days = Array.from({ length: 12 }, (_, i) => `2026-12-${String(i + 9).padStart(2, "0")}`);
+  for (const [i, date] of days.entries()) {
+    write(dir, `events/${date}.jsonl`, jsonl([{ at: `${date}T01:00:00Z`, kind: "note", run: `r${i}`, issue: 100 + i }]));
+    write(dir, `runs/${date}/r${i}.json`, JSON.stringify({ v: 2, run: `r${i}`, state: i === 2 ? "running" : "recorded", times: { admitted: `${date}T00:00:00Z` }, ref: { issue: 100 + i } }));
+  }
+  write(dir, snapshotFile, JSON.stringify({ issues: [{ number: 105 }] }));
+  assert.equal(updateActivity(dir, { now }), "published");
+  const shardNames = new Set(readActivity(dir).manifest.meta.shards.map((s) => s.name));
+  const read = fs.readFileSync;
+  const opened = [];
+  t.mock.method(fs, "readFileSync", (file, ...args) => {
+    if (typeof file === "string" && shardNames.has(path.basename(file))) opened.push(path.basename(file));
+    return read(file, ...args);
+  });
+  const readKeys = () => opened.splice(0).map((name) => name.slice(0, 10)).sort();
+  // Unchanged: today's shard (a row of the last day), issue 105's shard and the shard of the run that is not final.
+  assert.equal(updateActivity(dir, { now }), "unchanged");
+  assert.deepEqual(readKeys(), ["2026-12-11", "2026-12-14", "2026-12-20"]);
+  expectHot(dir, now); // the check itself reads every shard
+  readKeys();
+  // An append to the current day reads that shard's prior text to reuse its groups, and the same hot shards.
+  fs.appendFileSync(path.join(dir, "events/2026-12-20.jsonl"), jsonl([{ at: "2026-12-20T02:00:00Z", kind: "note", issue: 105 }]));
+  assert.equal(updateActivity(dir, { now }), "published");
+  assert.deepEqual([...new Set(readKeys())], ["2026-12-11", "2026-12-14", "2026-12-20"]);
+  expectHot(dir, now);
+});
+
+test("a manifest from before the index still gives the right hot file, and the next tick adds the index", (t) => {
+  const dir = temp(t);
+  const now = Date.parse("2026-12-20T12:00:00Z");
+  write(dir, yesterday, `${event}\n`);
+  write(dir, today, `${event}\n`);
+  write(dir, record, JSON.stringify(run));
+  write(dir, snapshotFile, JSON.stringify({ issues: [] }));
+  assert.equal(updateActivity(dir, { now }), "published");
+  const indexed = fs.readFileSync(activity(dir), "utf8");
+  const old = JSON.parse(indexed);
+  for (const entry of old.meta.shards) delete entry.index;
+  old.checksum = sha256(JSON.stringify({ meta: old.meta }));
+  assert.equal(checkManifest(old, sha256), "valid");
+  fs.writeFileSync(activity(dir), JSON.stringify(old));
+  fs.rmSync(hotFile(dir));
+  assert.equal(updateActivity(dir, { now }), "published");
+  assert.equal(fs.readFileSync(activity(dir), "utf8"), indexed, "the index is added without a change to the shards");
+  expectHot(dir, now);
+  assert.equal(updateActivity(dir, { now }), "unchanged");
+});
+
+test("a hot row that needs an unreadable shard makes the writer rebuild the shards", (t) => {
+  const dir = temp(t);
+  const now = Date.parse("2026-12-20T12:00:00Z");
+  write(dir, today, `${event}\n`);
+  write(dir, snapshotFile, JSON.stringify({ issues: [] }));
+  assert.equal(updateActivity(dir, { now }), "published");
+  const entry = readActivity(dir).manifest.meta.shards[0];
+  fs.writeFileSync(path.join(shardsDir(dir), entry.name), "{");
+  assert.equal(updateActivity(dir, { now }), "published");
+  assert.equal(readActivity(dir).status, "valid");
+  expectHot(dir, now);
 });
