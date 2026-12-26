@@ -88,6 +88,7 @@ import { activeDispatchPause, adoptOrphans, stopClosedWork, stopManualWork } fro
 import { createAgent, failSettled, sendToBound, startFailure } from "./launch.mjs";
 
 export const DEFAULT_INTERVAL_SECONDS = 30;
+export const DEFAULT_MIN_TICK_GAP_SECONDS = 10;
 export const DEFAULT_SLOW_TICK_SECONDS = 60;
 // The key of a `ready` signal: a PR's job by its PR, an issue's by its issue, so neither collides with the other.
 export const readyKey = (job) => `ready:${job.role}:${job.pr ? `pr-${job.pr}` : `issue-${job.issue}`}`;
@@ -796,7 +797,7 @@ async function tickOnce(engine) {
   const deliveryErrors = Array.isArray(result.supervisor?.deliveryErrors) ? result.supervisor.deliveryErrors : [];
   const health = buildHealth({
     host: engine.host ?? os.hostname(), ended, started, errors, steps, runs: counts, snapshotAt: snap?.at ?? null,
-    intervalSeconds: engine.intervalSeconds ?? DEFAULT_INTERVAL_SECONDS, slowTickSeconds: engine.slowTickSeconds ?? DEFAULT_SLOW_TICK_SECONDS, skillsDrift: tickSkillsDrift, rateLimit, rateLimitBackoff, deliveryErrors,
+    intervalSeconds: engine.intervalSeconds ?? DEFAULT_INTERVAL_SECONDS, minTickGapSeconds: engine.minTickGapSeconds, slowTickSeconds: engine.slowTickSeconds ?? DEFAULT_SLOW_TICK_SECONDS, skillsDrift: tickSkillsDrift, rateLimit, rateLimitBackoff, deliveryErrors,
   });
   try {
     engineState(engine).health.set(health);
@@ -806,10 +807,12 @@ async function tickOnce(engine) {
   return { ...result, errors, durationMs: health.durationMs, health };
 }
 
-// The engine is stale when its last tick is older than three intervals (the board's "Engine error", doctor).
+// The engine is stale when its last tick is older than three intervals (the board's "Engine error", doctor). A minimum
+// gap longer than the interval sets the real spacing of the ticks, so it counts in place of the interval.
 export function engineStale(health, now = Date.now()) {
   if (!health?.lastTick) return true;
-  return now - Date.parse(health.lastTick) > 3 * (health.intervalSeconds ?? DEFAULT_INTERVAL_SECONDS) * 1000;
+  const spacing = Math.max(health.intervalSeconds ?? DEFAULT_INTERVAL_SECONDS, health.minTickGapSeconds ?? 0);
+  return now - Date.parse(health.lastTick) > 3 * spacing * 1000;
 }
 
 // The one rule for engine health alerts (apm-flow status, engine status, the panel, doctor): a stale heartbeat, and a
