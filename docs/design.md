@@ -1909,7 +1909,7 @@ Relative links between docs, relative images, editing, a `.md` panel in the file
 
 The maintainer accepted this design on 2026-12-26 in PR #2069. Issue #2063 implements it on the board. The [proposed names](board-feature-map.md#proposed-controls-for-follow-up-2059) stay separate from live controls until #2063 adds the controls.
 
-Open the [prototype](design/follow-ups.html) at 1280 × 800 or 390 × 844. Append `?view=inbox` for **For you**. Other views are `list` (default), `empty`, `add`, `report`, `history`, `running`, `queued`, `skip`, `done`, `edit`, `paused` and `confirm`. Add `&lang=zh` for 简体中文 and `&theme=dark` for dark mode. The prototype uses sample data and the screenshot palette. Changes last until reload. **Report now** stops at the running or queued state.
+Open the [prototype](design/follow-ups.html) at 1280 × 800 or 390 × 844. Append `?view=inbox` for **For you**. Other views are `list` (default), `empty`, `add`, `report`, `history`, `running`, `queued`, `skip`, `done`, `edit`, `paused`, `resumed` and `confirm`. Add `&lang=zh` for 简体中文 and `&theme=dark` for dark mode. The prototype uses sample data and the screenshot palette. Changes last until reload. **Report now** stops at the running or queued state.
 
 ### 12.1 Entry and reports
 

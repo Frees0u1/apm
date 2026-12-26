@@ -166,18 +166,20 @@
       t("Did support requests fall?","支持请求减少了吗？"),
       t("No support data since Tuesday.","周二以来无支持数据。"),
       t("The daily export stopped.","每日导出已停止。"),t("Check the export.","检查导出任务。"),
-      t("Five requests this week.","本周有五个请求。")]
+      t("Five requests this week.","本周有五个请求。")],
+    [null,null,t("Docs search usage","文档搜索使用情况"),null,null,
+      t("Do people use docs search?","有人使用文档搜索吗？"),"","","",null]
   ];
   let items = view === "empty" ? [] : samples.map(([status,subject,title,last,time,question,summary,changes,action,previous],i) =>
-    ({status,subject,title,last,time,question,summary,changes,action,previous,timeAtHistory:time,on:i!==2,
+    ({status,subject,title,last,time,question,summary,changes,action,previous,timeAtHistory:time,on:Boolean(time) && i!==2,
       days:i===3?WEEKDAYS:i===2?["mon"]:"daily",skip:i===3?"quota":null}));
   let current = items[view==="done" || view==="confirm" ? 1 : view==="skip" ? 3 : ["running","edit"].includes(view) ? 2 : 0];
   let paused = view==="paused";
   let inbox = view==="inbox";
   if (view==="running") current.running = true;
   if (view==="queued") { items[2].running = true; current.queued = true; }
-  // The paused sample started on 10 December, so every enabled next time passed during the pause.
-  if (paused) items.forEach(x => { x.overdue = x.on });
+  // The paused and resumed samples paused on 10 December, so every enabled next time passed during the pause.
+  if (paused || view==="resumed") items.forEach(x => { x.overdue = Boolean(x.time) && x.on });
 
   function escapeText(text) {
     return text.replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;");
