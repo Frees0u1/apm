@@ -1100,6 +1100,12 @@
           "description": "how many leftover Paseo workspaces of closed issues one closed-issue cleanup sweep archives; the rest wait for the next tick",
           "default": 3
         },
+        "minTickGapSeconds": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "the engine host starts a tick of a repository at least this many seconds after the previous tick of that repository ended; nudges inside the gap share one tick at its end; 0 = no gap",
+          "default": 10
+        },
         "slowTickSeconds": {
           "type": "integer",
           "minimum": 5,

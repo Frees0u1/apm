@@ -29,7 +29,7 @@ export function readOnDiskVersion(): string | null {
   }
 }
 
-export type HostTick = { skipped?: string; errors: { step: string; error: string }[]; health?: { intervalSeconds?: number; cliVersion?: string | null; skillsDrift?: (string | { provider?: string; scope?: string; count?: number; installed?: string; cli?: string; detail?: string })[] } | null };
+export type HostTick = { skipped?: string; errors: { step: string; error: string }[]; health?: { intervalSeconds?: number; minTickGapSeconds?: number; cliVersion?: string | null; skillsDrift?: (string | { provider?: string; scope?: string; count?: number; installed?: string; cli?: string; detail?: string })[] } | null };
 export type TickOptions = { snapshotMaxAgeSec?: number };
 export type NudgeOptions = { refreshGithub?: boolean; signal?: boolean };
 
@@ -53,7 +53,7 @@ export type EngineHostDeps = {
   log(message: string): void;
   // Called when a tick of the repository ends, whatever its result (the Agents line's push).
   onTick?(repo: string): void;
-  // How soon a nudge ticks (default 2 s), and how often the repository list is re-read (default 60 s).
+  // How soon a nudge ticks (default 2 s; never sooner than the minimum gap after the last tick), and how often the repository list is re-read (default 60 s).
   nudgeMs?: number;
   syncMs?: number;
   // The least time between two forced snapshot refreshes (default FORCED_REFRESH_MIN_MS).
@@ -68,6 +68,8 @@ export type EngineHostDeps = {
 export type RepoState = { repo: string; checkout: string | null; running: boolean; lastTick: number | null; error: string | null; nextAt: number | null };
 
 export const DEFAULT_INTERVAL_MS = 30_000;
+// The least time between the end of one tick of a repository and the start of the next (engine.minTickGapSeconds; this is its default).
+const DEFAULT_MIN_TICK_GAP_MS = 10_000;
 // While the GitHub webhook listener is up, ticks reuse the cached snapshot for up to 2 min unless a delivery nudges a refresh: a webhook that stops delivering delays the engine by at most that, not by the old 10 minutes.
 // A delivery also promises a second fresh read this long after it, for a read that lagged behind GitHub's own delivery.
 export const RECHECK_MS = 10_000;
@@ -88,7 +90,7 @@ export function createEngineHost(deps: EngineHostDeps) {
   const brokerMs = deps.brokerMs ?? 50;
   const brokering = new Map<string, { timer: unknown; again: boolean; running: boolean; pass?: () => Promise<void> }>();
   const refreshMinMs = deps.refreshMinMs ?? FORCED_REFRESH_MIN_MS;
-  const repos = new Map<string, RepoState & { timer: unknown; again: boolean; refresh: boolean; urgent: boolean; urgentAt: number[]; recheckAt: number | null; lastForced: number | null; lastLoggedError: string | null; repeatCount: number; lastLoggedDrift: string | null }>();
+  const repos = new Map<string, RepoState & { timer: unknown; lastEnded: number | null; gapMs: number; again: boolean; refresh: boolean; urgent: boolean; urgentAt: number[]; recheckAt: number | null; lastForced: number | null; lastLoggedError: string | null; repeatCount: number; lastLoggedDrift: string | null }>();
   const signalRefreshMinMs = deps.signalRefreshMinMs ?? SIGNAL_REFRESH_MIN_MS;
   // The least time since the last forced refresh before the next one: a signal delivery (urgent) has the shorter limit.
   // A busy repository's CI would keep the short limit going all day, so only URGENT_MAX signal refreshes fit in any
@@ -108,9 +110,13 @@ export function createEngineHost(deps: EngineHostDeps) {
     void p.finally(() => active.delete(p));
   };
 
-  const schedule = (r: RepoState & { timer: unknown }, ms: number) => {
+  // How long a tick of this repository must still wait for the minimum gap after the previous tick ended (0 before the first tick).
+  const gapLeft = (r: { lastEnded: number | null; gapMs: number }) => (r.lastEnded === null ? 0 : Math.max(0, r.lastEnded + r.gapMs - deps.now()));
+
+  const schedule = (r: RepoState & { timer: unknown; lastEnded: number | null; gapMs: number }, ms: number) => {
     if (stopped) return;
     if (r.timer) deps.clearTimer(r.timer);
+    ms = Math.max(ms, gapLeft(r));
     r.nextAt = deps.now() + ms;
     r.timer = deps.setTimer(() => track(run(r.repo)), ms);
   };
@@ -148,6 +154,9 @@ export function createEngineHost(deps: EngineHostDeps) {
       const maxAge = forceRefresh ? 0 : Math.max(0, deps.snapshotMaxAgeSec?.(repo) ?? 0);
       const res = await deps.tick(r.checkout, maxAge > 0 ? { snapshotMaxAgeSec: maxAge } : {});
       interval = Math.max(5, res.health?.intervalSeconds || 30) * 1000;
+      // A tick without the field (an older CLI, a skipped tick) keeps the last known gap.
+      const gap = res.health?.minTickGapSeconds;
+      if (typeof gap === "number" && gap >= 0) r.gapMs = gap * 1000;
       snapshotFailed = res.errors.some((e) => e.step === "snapshot" && !/^rate limited/.test(e.error));
       r.error = res.skipped ? null : res.errors.length ? res.errors.map((e) => `${e.step}: ${e.error}`).join("; ") : null;
       r.lastTick = deps.now();
@@ -163,6 +172,8 @@ export function createEngineHost(deps: EngineHostDeps) {
       snapshotFailed = true;
     } finally {
       r.running = false;
+      // A failed tick ends too: the gap counts from here whatever the result.
+      r.lastEnded = deps.now();
     }
     // The tick wrote the activity projection (or failed before it); the Agents line checks whether its file changed.
     try {
@@ -230,7 +241,7 @@ export function createEngineHost(deps: EngineHostDeps) {
     }
     for (const repo of list) {
       if (repos.has(repo)) continue;
-      const r = { repo, checkout: null, running: false, lastTick: null, error: null, nextAt: null, timer: null, again: false, refresh: true, urgent: false, urgentAt: [], recheckAt: null, lastForced: null as number | null, lastLoggedError: null as string | null, repeatCount: 0, lastLoggedDrift: null as string | null };
+      const r = { repo, checkout: null, running: false, lastTick: null, error: null, nextAt: null, timer: null, lastEnded: null as number | null, gapMs: DEFAULT_MIN_TICK_GAP_MS, again: false, refresh: true, urgent: false, urgentAt: [], recheckAt: null, lastForced: null as number | null, lastLoggedError: null as string | null, repeatCount: 0, lastLoggedDrift: null as string | null };
       repos.set(repo, r);
       schedule(r, 0);
     }
@@ -275,7 +286,8 @@ export function createEngineHost(deps: EngineHostDeps) {
           if (opts.signal) r.urgent = true;
         }
         if (r.running) r.again = true;
-        else if (r.nextAt === null || r.nextAt - deps.now() > nudgeMs) schedule(r, nudgeMs);
+        // Inside the minimum gap the timer already waits for the gap's end: the nudge joins that tick.
+        else if (r.nextAt === null || r.nextAt - deps.now() > Math.max(nudgeMs, gapLeft(r))) schedule(r, nudgeMs);
       }
     },
     // A permission request arrived: answer it from local state within ~50 ms instead of waiting for a tick. Requests of

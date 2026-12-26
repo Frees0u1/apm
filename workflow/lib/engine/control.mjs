@@ -319,12 +319,13 @@ export function handOffIssues(engine, { issue = null, from = null, to = null, by
   });
 }
 
-export function buildHealth({ host, ended, started, errors, steps = null, runs, snapshotAt, intervalSeconds, slowTickSeconds, skillsDrift = [], rateLimit = null, rateLimitBackoff = null, deliveryErrors = [] }) {
+export function buildHealth({ host, ended, started, errors, steps = null, runs, snapshotAt, intervalSeconds, minTickGapSeconds, slowTickSeconds, skillsDrift = [], rateLimit = null, rateLimitBackoff = null, deliveryErrors = [] }) {
   const briefLines = (Array.isArray(deliveryErrors) ? deliveryErrors : []).map((e) => `supervisor brief ${e.id}: ${e.error} (try ${e.attempts} of ${e.max ?? 5})`);
   const parts = [...(errors.length ? errors.map((e) => `${e.step}: ${e.error}`) : []), ...briefLines];
   return {
     v: 1, host, pid: process.pid, lastTick: new Date(ended).toISOString(), durationMs: ended - started,
     error: parts.length ? parts.join("; ") : null, runs, snapshotAt, intervalSeconds,
+    ...(minTickGapSeconds != null ? { minTickGapSeconds } : {}),
     ...(slowTickSeconds != null ? { slowTickSeconds } : {}),
     ...(steps ? { steps } : {}),
     cliVersion: VERSION, commit: COMMIT, contract: CONTRACT, root: PACKAGE_ROOT,
@@ -361,7 +362,7 @@ export async function hardOffTick(engine, { result, started, errors, step, steps
   const prevHealth = readHealth(engineState(engine));
   const health = buildHealth({
     host: engine.host ?? hostname, ended, started, errors, steps, runs: counts, snapshotAt: prevHealth?.snapshotAt ?? null,
-    intervalSeconds: engine.intervalSeconds ?? defaultInterval, slowTickSeconds: engine.slowTickSeconds, skillsDrift: engine.skillsDrift?.() ?? [], rateLimit: prevHealth?.rateLimit ?? null,
+    intervalSeconds: engine.intervalSeconds ?? defaultInterval, minTickGapSeconds: engine.minTickGapSeconds, slowTickSeconds: engine.slowTickSeconds, skillsDrift: engine.skillsDrift?.() ?? [], rateLimit: prevHealth?.rateLimit ?? null,
   });
   try { engineState(engine).health.set(health); } catch (e) { ignore("health write failed", e); }
   return { ...result, errors, durationMs: health.durationMs, health };
