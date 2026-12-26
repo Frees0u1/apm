@@ -586,6 +586,9 @@ const NAMED = {
   "heredoc-write": (u) => u.kind === "command" && !!u.heredoc && /^(?:cat|tee)$/.test(u.words[0]),
   "heredoc-write outside": (u) => NAMED["heredoc-write"](u) && !u.local && u.cap !== "write" && u.cap !== "read", // `cat > f <<EOF` is the broker's tree-only write; one with an outside target has no cap
   "git-output outside": (u) => u.kind === "command" && !!u.outputOutside,
+  // A read saved to a file outside every worktree, and a later read of a file in the system temp area (the broker marks both).
+  "redirect-outside": (u) => u.kind === "command" && !!u.redirectOutside,
+  "temp-read": (u) => u.kind === "command" && !!u.tempRead,
   "scratch-media": (u) => u.kind === "command" && !!u.scratch,
   "tree-files": (u) => u.kind === "command" && !!u.treeFiles,
   // `pkill -f '<worktree basename>/.apm/tmp/…'` and `ln -s` inside the worktree (broker-local.mjs ownProcess, treeLink).
@@ -645,6 +648,7 @@ export const preapprovedTools = (rules) => {
 // Filing an issue waits for the maintainer in every role, before any `gh-write` rule (a hard deny stopped the workflow from recording what it found).
 const INTAKE_ASK = { match: "intake-file", decision: "ask" };
 const BAD_FORMS = ["echo-exit-code", "inline-script", "shell-c", "heredoc-write", "git-output outside"];
+const NO_FILE_HINT = "You have no `write`: do not save output to a file. Read through a pipe in one command, for example `gh pr diff <n> | grep <text>`.";
 export const DENY_HINTS = {
   "echo-exit-code": "Do not append `; echo exit=$?` after mutating commands: the tool result already carries the exit code. Run the command alone.",
   "inline-script": "Do not run inline scripts (`python3 -`, `python3 -c`, `node -e`, `perl -e`): edit files with the Edit or Write tool, and run a script you wrote to a file under .apm/tmp.",
@@ -653,6 +657,8 @@ export const DENY_HINTS = {
   "inline-script outside": "Only `node -e '<code>'` (or `--input-type=module -e`) inside your worktree is allowed, with no URL, network or child_process, `~`, absolute or `..` path in the code. Other inline scripts (`python3 -`, `perl -e`, `node -`) are not: edit files with the Edit or Write tool, and run a script you wrote to a file under .apm/tmp.",
   "heredoc-write outside": "A `cat`/`tee` heredoc is allowed only when every target is inside your worktree (not `.git`, not `~`, `..` or an absolute path outside it). Use the Write tool for anything else.",
   "git-output outside": "A git `--output` file must lie inside your worktree (not `.git`, not `~`, `..` or an absolute path outside it, no variable). Write it under .apm/tmp, for example `--output=.apm/tmp/x.txt`.",
+  "redirect-outside": NO_FILE_HINT,
+  "temp-read": NO_FILE_HINT,
   "read-outside": "That path is outside every directory you may read. Say so in your report if you need a file outside.",
   "pkill outside": "Only `pkill -f '<your worktree name>/.apm/tmp/<name>'` is allowed, with at most one signal word before `-f` (`pkill -TERM -f …`), no word after the pattern and no redirect to a file: start the processes you need to stop from a script under .apm/tmp, and stop them by that path. Do not stop other processes.",
   "ln outside": "A symbolic link is allowed only when the link and the real path of its target are both inside your worktree and outside .git, and the link does not name an existing directory. Copy the file with `cp` instead, or say in your report why you need a link to a path outside.",
@@ -670,12 +676,12 @@ const PASEO_READ = ["list_*", "get_*", "inspect_*"].map((t) => `mcp paseo/${t}`)
 export const KIT_RULES = {
   implementer: [...deny("echo-exit-code", "inline-script outside", "shell-c", "heredoc-write outside", "git-output outside"), INTAKE_ASK, ...allow(...READ, "write worktree", "scratch-media", "figma-upload", "local-command", "skill-script", "tree-files", "own-process", "tree-link", "git-worktree", "git-push agent-branch", "gh-write", ...FIGMA_FREE), { match: "spawn-agent", decision: "ask" }, { match: "install", decision: "ask" }, ...deny("write outside-worktree", "read-outside", "pkill outside", "ln outside")],
   setup: [...deny(...BAD_FORMS), INTAKE_ASK, ...allow(...READ, "write worktree", "scratch-media", "local-command", "skill-script", "git-worktree", "git-push agent-branch", "gh-write"), { match: "spawn-agent", decision: "ask" }, { match: "install", decision: "ask" }, ...deny("write outside-worktree")],
-  verifier: [...deny(...BAD_FORMS), INTAKE_ASK, ...allow(...READ, "skill-script", "git-pin-head", "scratch-media"), ...deny("write worktree", "write outside-worktree", "git-worktree", "gh-write", "spawn-agent", "read-outside")],
-  reviewer: [...deny(...BAD_FORMS), INTAKE_ASK, ...allow(...READ, "skill-script", "git-pin-head"), ...deny("write worktree", "write outside-worktree", "git-worktree", "spawn-agent", "read-outside")],
+  verifier: [...deny(...BAD_FORMS, "redirect-outside"), INTAKE_ASK, ...allow(...READ, "skill-script", "git-pin-head", "scratch-media"), ...deny("write worktree", "write outside-worktree", "git-worktree", "gh-write", "spawn-agent", "read-outside")],
+  reviewer: [...deny(...BAD_FORMS, "redirect-outside"), INTAKE_ASK, ...allow(...READ, "skill-script", "git-pin-head"), ...deny("write worktree", "write outside-worktree", "git-worktree", "spawn-agent", "read-outside")],
   // The planner only reads, except an ordinary inline intake filing on this repository (`beyondPolicy` because planner has no `gh-write`); the engine files a split's children from its plan (publisher.mjs).
-  planner: [...deny(...BAD_FORMS), { match: "intake-file inline", decision: "allow", beyondPolicy: true }, INTAKE_ASK, ...allow(...READ, "skill-script"), ...deny("gh-write", "write worktree", "write outside-worktree", "spawn-agent", "read-outside")],
+  planner: [...deny(...BAD_FORMS, "redirect-outside"), { match: "intake-file inline", decision: "allow", beyondPolicy: true }, INTAKE_ASK, ...allow(...READ, "skill-script"), ...deny("gh-write", "write worktree", "write outside-worktree", "spawn-agent", "read-outside")],
   // The follow-up run only reads. It files nothing: `intake-file` is a plain deny (no inline allow, no ask), because its text can be private and the engine holds a filing for the maintainer.
-  "follow-up": [...deny(...BAD_FORMS, "intake-file"), ...allow(...READ), ...deny("gh-write", "write worktree", "write outside-worktree", "spawn-agent", "read-outside")],
+  "follow-up": [...deny(...BAD_FORMS, "redirect-outside", "intake-file"), ...allow(...READ), ...deny("gh-write", "write worktree", "write outside-worktree", "spawn-agent", "read-outside")],
   // The supervisor also reads Paseo state (list_*, get_*, inspect_*); control and write tools keep their decision.
-  supervisor: [...deny(...BAD_FORMS), INTAKE_ASK, ...allow(...READ, "gh-write"), { match: "git-sync", decision: "allow", beyondPolicy: true }, ...PASEO_READ.map((match) => ({ match, decision: "allow", beyondPolicy: true })), { match: "memory-write", decision: "allow", beyondPolicy: true }, ...deny("write worktree", "write outside-worktree", "spawn-agent")],
+  supervisor: [...deny(...BAD_FORMS, "redirect-outside", "temp-read"), INTAKE_ASK, ...allow(...READ, "gh-write"), { match: "git-sync", decision: "allow", beyondPolicy: true }, ...PASEO_READ.map((match) => ({ match, decision: "allow", beyondPolicy: true })), { match: "memory-write", decision: "allow", beyondPolicy: true }, ...deny("write worktree", "write outside-worktree", "spawn-agent")],
 };
