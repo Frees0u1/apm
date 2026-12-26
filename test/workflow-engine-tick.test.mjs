@@ -20,6 +20,7 @@ import { endQuiesce, quiesced, quiescedTick, startQuiesce } from "../workflow/li
 import { releaseLease } from "../workflow/lib/engine/lease.mjs";
 import { engineStateDirs, leaseFree, quiesceCommand, waitLeaseFree } from "../workflow/lib/quiesce-cli.mjs";
 import { acquireLease, conflictEvents, engineStale, LEASE_MS, readHealth, readQueue, reask, reportMatches, tick, brokerPass } from "../workflow/lib/engine/tick.mjs";
+import { PLAN, planItem } from "./plan-helper.mjs";
 import { attachStore, bare, config, issue, report, setup, stalledDecisions } from "./engine-tick-helper.mjs";
 
 test("backend: the interface is checked; labels, title and agent status mapping", () => {
@@ -177,6 +178,28 @@ test("tick: ready work starts on a free slot, ends with a report, and routing st
   advance(30_000);
   await tick(engine);
   assert.equal(runs.listRuns(dir, { role: "verifier" }).length, 1);
+});
+
+test("tick: a verifier routed before its PR shows in the snapshot waits, and the planned reviewer starts before any verifier", async (t) => {
+  const plan = { ...PLAN, review: { reviewers: [{ focus: "gate", paths: ["src/x.mjs"] }], why: "one reader" } };
+  const { dir, mem, engine, advance, snapshot } = setup(t, { issues: [{ ...issue(12, ["Ready"]), items: [planItem({ plan })] }] });
+  const run = (await tick(engine)).started[0].run;
+  mem.finish(run, report({ role: "implementer", issue: 12, pr: 30, status: "awaiting-approval", next: "verify" }));
+  advance(30_000);
+  await tick(engine);
+  // The routing tick's snapshot has no PR 30: no record, so no verifier.
+  assert.equal(runs.listRuns(dir, { role: "verifier" }).length, 0);
+  assert.equal(readReview(filesState(dir), 30), null);
+  snapshot.prs.push(branchPr(30, 12));
+  advance(30_000);
+  await tick(engine);
+  assert.equal(readReview(filesState(dir), 30)?.planned, 1);
+  assert.equal(runs.listRuns(dir, { role: "reviewer" }).length, 1);
+  assert.equal(runs.listRuns(dir, { role: "verifier" }).length, 0);
+  // Later ticks: the verifier still waits while the reviewer is open.
+  advance(30_000);
+  await tick(engine);
+  assert.equal(runs.listRuns(dir, { role: "verifier" }).length, 0);
 });
 
 test("tick: capacity full means no ready signal; a freed slot announces the work once (A7, #138)", async (t) => {
