@@ -201,8 +201,8 @@ export function backlogCandidates(issues, { open, skip = new Set(), linked = new
 }
 
 // Agents other than implementers get their model by role (revisers are implementers, so they still use the issue's model).
-export const MODEL_ROLES = ["verifier", "reviewer", "planner", "setup"];
-export const DISPATCH_ROLES = ["implementer", "planner", "verifier", "reviewer", "setup"];
+export const MODEL_ROLES = ["verifier", "reviewer", "planner", "setup", "follow-up"];
+export const DISPATCH_ROLES = ["implementer", "planner", "verifier", "reviewer", "setup", "follow-up"];
 export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
 export const PERMISSION_MODES = ["accept-edits", "auto", "plan"];
 

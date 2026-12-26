@@ -657,3 +657,18 @@ test("intake edit: the engine permission usage line names --draft, and the optio
   assert.deepEqual(parseDraftOption('{"title":"T"}'), { title: "T" });
   assert.throws(() => parseDraftOption("{"), { code: "INVALID_DRAFT" });
 });
+
+test("intake ask: the follow-up role is denied every filing form, with no held card", () => {
+  const forms = [INLINE, INLINE_NODE, FILE, "apm-flow request file --title 'x' --body 'y' --type Bug --state Triage --upstream o/r", `cd .apm/tmp && ${FILE}`, 'apm-flow request file --file d.json --body "$(cat notes.md)"'];
+  for (const provider of ["claude", "codebuddy", "codex", "agy"]) {
+    for (const command of forms) {
+      for (const extra of [{}, { unattended: true }]) {
+        const d = decideFor("follow-up", command, extra, provider);
+        assert.equal(d.decision, "deny", `${provider}: ${command}`);
+        assert.equal(d.rule, "rule:intake-file", `${provider}: ${command}`);
+        assert.equal(d.held, undefined, `${provider}: ${command}`);
+      }
+    }
+  }
+  assert.equal(decideFor("follow-up", "apm-flow request check --title t --body b --type Bug --state Triage").decision, "approve");
+});

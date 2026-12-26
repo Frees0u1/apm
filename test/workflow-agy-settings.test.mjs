@@ -133,7 +133,7 @@ test("agy settings: validation names each problem; wildcards are found", () => {
   const all = Object.fromEntries(POLICY_ROLES.map((r) => [r, ["toString"]]));
   assert.ok(validateSettings({ groups: {}, roles: all }).includes('roles.verifier names an unknown group "toString"'));
   const bad = validateSettings({ groups: { a: { allow: "read_file(/x)" }, b: { allow: ["oops", "read_file({home})"] } }, roles: { verifier: ["c"], reviewer: "a", planner: [] } });
-  assert.ok(bad.includes("roles has no entry for implementer, setup, supervisor"));
+  assert.ok(bad.includes("roles has no entry for implementer, setup, follow-up, supervisor"));
   assert.ok(bad.includes("groups.a.allow must be a list of rules"));
   assert.ok(bad.includes('roles.verifier names an unknown group "c"'));
   assert.ok(bad.includes("roles.reviewer must be a list of group names"));

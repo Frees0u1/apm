@@ -360,8 +360,23 @@ A follow-up is a question that the maintainer wants answered again and again. Th
 | `apm-flow follow-up schedule <id> --at <HH:MM> [--days daily\|mon,tue,...]` | sets the time and the days (default `daily`) and sets `scheduleOn` to true |
 | `apm-flow follow-up schedule <id> --off \| --on` | changes `scheduleOn` only. `--on` fails when the record has no schedule |
 | `apm-flow follow-up remove <id> [--by <who>]` | removes the record and writes the event |
+| `apm-flow follow-up report <id> [--json]` | queues one `follow-up` job. An unknown id exits 1. It queues nothing, and says why, while a job or a live run for the same id exists |
 
-Every role can run `list` and `show`. Only the supervisor and the maintainer run `add`, `schedule` and `remove` ([permissions.md](permissions.md)).
+Every role can run `list` and `show`. Only the supervisor and the maintainer run `add`, `schedule`, `remove` and `report` ([permissions.md](permissions.md)).
+
+### Follow-up run
+
+The word "follow-up" has a second meaning in this spec: an event in the inbox of a bound implementer. The two are different. The role `follow-up` is the run of this section.
+
+- **Job.** `{ role: "follow-up", followUp: <id> }`, with no issue and no PR. The queue key and the duplicate check include the follow-up id, so two follow-ups do not count as one. A queued job whose record was removed is dropped.
+- **Capacity.** The role has the capacity 1. A higher `dispatch.capacity.follow-up` is clamped to 1, so at most one follow-up run is live. A second job waits in the queue. The slot and the duplicate check hold from admission until the report is read, so an `ended` run (a re-ask may follow) and a `suspended` run keep them.
+- **Retry.** A retry, a hand-off and a resume after a hard off keep the follow-up id in the new job.
+- **Start.** The tick admits and starts the job like any other. The run has a detached checkout of the default branch. The role brief names the title, the question, the subject, the hints and the last stored report (`at`, `status`, `summary`, `action`). The role needs no skill.
+- **Read only.** The run writes nothing to GitHub, edits no file and files no issue. The policy is `read`, and `intake-file` is a plain deny ([permissions.md](permissions.md)). The publisher makes no GitHub call for this role. It only archives the agent.
+- **Answer.** The run ends with one `apm-follow-up` JSON block: `{ v: 1, run, status, summary, changes, action }`. `status` is `on-track`, `needs-attention`, `done` or `unknown`. `changes` is a list of strings. `action` is a string or `null`, and holds a new problem. The schema is `follow-up-report.schema.json`. It is not part of the `apm-report` envelope, and `report.schema.json` does not change. The engine reads the last message, then the outbox file.
+- **Re-ask.** A missing or invalid answer gets one re-ask, not `engine.reasks`. After that, the run stores a report with `status: "unknown"` and the error. The run does not become `no_report` and opens no decision card. A run that is lost or fails to start stores the same report. The early privacy gate does not apply, because the text never goes to GitHub.
+- **Store.** In the lock of the document, the engine appends `{ at, run, status, summary, changes, action, error? }` to `reports`, keeps the last 20 and sets `lastReportAt`. It then appends the event `follow-up.reported`. When the record was removed during the run, the engine stores nothing and appends `follow-up.report-dropped`.
+- **Notify.** `on-track` and `unknown` send `follow-up.report`. `needs-attention` and `done` send `follow-up.needs-you` ([notify.md](notify.md)). The run then ends with no next job.
 
 ## Tick
 

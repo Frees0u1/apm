@@ -69,6 +69,21 @@ export async function followUp(cli) {
       return json ? { json: f } : { out: fu.formatFollowUp(f) };
     });
   }
+  if (sub === "report") {
+    // Queues one follow-up run; the engine's next tick starts it. An unknown id exits 1.
+    needId();
+    let res;
+    try {
+      res = await fu.queueFollowUpReport(state, id, { by });
+    } catch (e) {
+      // An unknown id exits 1, like `show`.
+      if (e.code !== "INVALID_FOLLOW_UP" && e.code !== "NO_FOLLOW_UP") throw e;
+      return emit("follow-up", () => { throw new Error(`apm-flow follow-up: ${e.message}`); });
+    }
+    return emit("follow-up", () => (json
+      ? { json: res.queued ? { queued: true, followUp: id } : { queued: false, followUp: id, why: res.why } }
+      : { out: res.queued ? `queued a report run for ${id}` : `queued nothing: ${res.why}` }));
+  }
   if (sub === "remove") {
     return run(() => {
       const f = fu.removeFollowUp(state, needId(), { by });
