@@ -265,7 +265,7 @@ test("handbackCli: refusal exits 1 and records nothing, --check writes nothing, 
     const code = await handbackCli({
       target, flag: (n) => n in flags && flags[n] !== false, option: (n, d) => flags[n] ?? d, fail: (m) => { throw new Error(m); },
       ctx: () => ({ config: s.engine.config, gh: readGh() }), dirOf: () => s.dir, env: agentId ? { PASEO_AGENT_ID: agentId } : {}, login: () => login,
-      connectPaseo: async () => ({ close: async () => {} }), makeEngine: () => s.engine, print: (m) => out.push(m), errPrint: (m) => err.push(m),
+      withBackend: (_opts, fn) => fn(s.mem), makeEngine: () => s.engine, print: (m) => out.push(m), errPrint: (m) => err.push(m),
     });
     return { code, out, err };
   };
