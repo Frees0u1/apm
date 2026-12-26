@@ -328,10 +328,20 @@ When the broker denies a request (`decision === "deny"`), `workflow/lib/denial-s
 
 ## Repeated-denial rule-gap decisions
 
+The engine counts `once` answers from the maintainer or supervisor for each role and request shape.
+The default is three answers in 24 hours. Set `permissions.repeatedAllows.window` to `null` to disable this count.
+The card shows the count and the proposed pattern. For example, `go -C backend test` gives `go -C backend test *`.
+The engine also accepts exact MCP tools and clean HTTPS hosts. It skips held requests, private content, compound commands, shells and interpreters.
+An active allow rule or an unscoped local allowance for the shape closes the card.
+
 When the broker denies the same role the same safe normalized shape at least `permissions.repeatedDenials.threshold` times (default `2`) within `permissions.repeatedDenials.window` (default `"24h"`, `null` disables), `workflow/lib/engine/rule-gaps.mjs` opens one deduplicated maintainer-only `rule-gap` decision card per `(role, shape)` with two options:
 
-- **Allow** (`allow`): re-verifies the derived safe grant pattern (`grantPatternForShape` in `workflow/lib/denial-shape.mjs`) and writes a permission grant via `store.addGrant` for that role and pattern (`<shape> *` for safe single-part command shapes, exact `mcp <server>/<tool>` for MCP tools).
-- **Ignore** (`ignore`): closes the card. No new card opens for that `(role, shape)` while the decision record exists. Retention removes the record after `state.keepDays` ([engine.md](engine.md)). To allow the shape later, add a grant with `apm-flow permissions grant`.
+- **Allow** (`allow`) writes a local permission entry (`decision: allow`) for the role. It is an entry, not a grant. To undo it, run `apm-flow permissions entry list` and `apm-flow permissions entry remove <id>`. `apm-flow permissions revoke` does not see it. Use `apm-flow decide <id> allow --pattern 'uv run pytest *'` to edit the pattern. The edit must keep the program word of the card shape (the server and tool of an MCP shape, the host of a fetch shape) and must cover the shape. Otherwise `decide` refuses it with `BAD_PATTERN`, and the engine applies a card with such a pattern as `rejected-unsafe`. The engine checks the edit when you answer and again before it writes the entry.
+- **Ignore** (`ignore`): closes the card. No new card opens for that `(role, shape)` while the decision record exists. Retention removes the record after `state.keepDays` ([engine.md](engine.md)). To allow the shape later, run `apm-flow permissions entry add`.
+
+A pattern for a command that starts another program (`run`, `exec`, `x` and `dlx` subcommands) keeps that program in the shape: `uv run pytest` gives `uv run pytest *`. The engine proposes no shape when that program is missing, a shell or an interpreter.
+
+The `permission` event records `held` for a held wait. An answer from before this change has no such record, so a held wait of that time can still count.
 
 Only a denial that no rule chose on purpose counts as a rule gap. The rule label of the denial tells which:
 
@@ -347,8 +357,10 @@ Only a denial that no rule chose on purpose counts as a rule gap. The rule label
 
 On each tick the engine dismisses an open `rule-gap` card whose `context.rule` does not count, with reason `not-a-gap`. An **Allow** answer on such a card writes no grant: the engine applies it as `rejected-not-a-gap` (`workflow/lib/engine/stalled.mjs`). This also holds for a card that the maintainer answered before the dismissal.
 
-The rule-gap step reads only `permission` events with decision `deny`. Today the broker never denies with a `needs:` label, or with a `policy:` label of a capability that is not forbidden. It gives these labels only to a request that waits for the maintainer. So, today, no denial opens a rule-gap card. When the maintainer denies a waiting request, the engine logs a `permission.answer` event, and the rule-gap step does not read it.
+The engine counts each request once across both sources. It reads denials first.
+The `permission.answer` event includes `role`, `provider`, `rule`, `tier` and `held`.
+For older answers, the engine reads the matching `permission` event by run and request ID. It skips unmatched answers.
 
-An answered card counts from its answer, also before the engine applies the answer. The answer time is `answer.applied.at`, or `answer.at` when the engine did not apply the answer yet. After an answer other than Ignore, only denials later than the answer time count. `permissions.repeatedDenials.window` sets only the period in which the engine counts the denials.
+An answered card counts from its answer, also before the engine applies the answer. The answer time is `answer.applied.at`, or `answer.at` when the engine did not apply the answer yet. After an answer other than Ignore, only events later than the answer time count. Each source has its own window.
 
 Tier 0 invariant denials (`tier === 0` or `rule.startsWith("invariant:")`) and non-grantable shapes (`unrecognized command (...)`, `shell redirect`, compound `&&`, `Read`, `Edit`, `Fetch`, `sub_agent`, `question`, `other`, `mcp`, `sh`, `bash`, `zsh`, `sh -c`, `bash -c`, `zsh -c`, `node`, `node -e`, `python`, `python -c`, `python3`, `python3 -c`, `ruby`, `perl`, `sudo`, `su`) never raise a grantable `Allow` card. Permission events record `tier` alongside `rule` and `subject`.
