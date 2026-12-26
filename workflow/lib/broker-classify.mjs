@@ -59,6 +59,9 @@ const CLASSIFIERS = [
   [/^uniq(?: -[cdui]+)*(?: [^\s-]\S*)?$/, "read"],
   [/^cmp(?: -[slb]+)* [^\s-]\S* [^\s-]\S*$/, "read"],
   [/^md5(?: -[qrs]+)*(?: [^\s-]\S*)*$/, "read"],
+  // `base64` as a stdin-to-stdout decode filter (`gh api … --jq .content | base64 -d | grep …`): only the bare decode
+  // flag, so no file operand, `-i`/`-o` or `--input`/`--output` form is a read. A redirect makes the part a write.
+  [/^base64 (-d|-D|--decode)$/, "read"],
   [/^cd( |$)/, "read"], // to a readable directory (the paths check below); then npm's read-only questions
   [/^npm (ls|list|explain|why)\b/, "read"],
   [NPM_ROOT, "read"], [NPM_VIEW, "read"],
