@@ -103,6 +103,24 @@ export const covers = (grant, { role, provider }, req) => {
   if (req.kind === "command" && !isPlain(req.command)) return (grant.role === "*" || grant.role === role) && grant.pattern === req.command;
   return grantCovers(grant, role, req.subject);
 };
+export function requestFromSubject(subject, { provider, rule } = {}) {
+  if (!subject || rule === "question" || rule === "report-question" || rule?.startsWith("needs:tool")) return { kind: "other", subject };
+  const [tool] = subject.split(" ");
+  const value = subject.slice(tool.length + 1);
+  const tools = toolsFor(provider);
+  if (tool === "mcp") {
+    const [server, name] = value.split("/");
+    return { kind: "mcp", server, tool: name, subject };
+  }
+  if (tool === "Skill") return { kind: "skill", name: value, subject };
+  if (tools.fetch.includes(tool)) return { kind: "fetch", url: value, subject };
+  if (tools.subagent.includes(tool)) return { kind: "sub_agent", subAgentType: value, subject };
+  if (tools.read.includes(tool) || tool === "Read") return { kind: "read", path: value, subject };
+  if (tools.edit.includes(tool) || tool === "Edit") return { kind: "edit", path: value, subject };
+  if (tool.endsWith(":") || /^(?:other|question|sub_agent|Fetch|mcp)$/.test(subject)) return { kind: "other", subject };
+  return { kind: "command", command: subject, subject };
+}
+
 export const isNativeQuestion = (request) => request?.kind === "question" || request?.name === "AskUserQuestion" || request?.toolName === "AskUserQuestion";
 export function reportQuestion(run, request) {
   return OPTION_ROLES.includes(run.role) &&

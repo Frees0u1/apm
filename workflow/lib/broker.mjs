@@ -449,8 +449,13 @@ export function decide({ run, policy, grants = [], request, ctx = {} }) {
   if (text.credentials) return out("deny", "invariant:credentials", { tier: 0 });
   // Leaving plan mode only hands the plan back to the user: no side effect, allowed for every role.
   if (req.kind === "other" && req.subject === "plan: ExitPlanMode") return out("approve", "kit:exit-plan-mode");
-  const hit = req.kind === "other" ? null : strictest(grants.filter((g) => isActive(g, now(ctx)) && (covers(g, run, req) || coversUnit(g, run, req, units))));
+  const hit = req.kind === "other" ? null : strictest(grants.filter((g) => isActive(g, now(ctx)) && coversEntry(g, run, req, units)));
   return viaLocalLayer(hit, { run, policy, req, units, ctx, invariantText: text.invariantText }, out);
+}
+
+export function coversEntry(entry, run, req, units) {
+  return req.kind !== "other" && (covers(entry, run, req) ||
+    (req.kind === "command" && entry.decision !== "allow" && coversUnit(entry, run, req, units ?? unitsOf(req, {}))));
 }
 
 // A glob covers a joined or redirected line only by its exact text, so an `ask` or `deny` entry would miss

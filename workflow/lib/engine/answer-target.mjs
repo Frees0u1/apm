@@ -3,6 +3,10 @@
 // adapter; the validation, the grant write, the deny message, the suspension queue, the send with its retryable
 // `deliveryError`, the record merge and the `permission.answer` event live here once.
 import { firstLine } from "../../../shared/helpers.mjs";
+import { requestFromSubject } from "../broker-request.mjs";
+import { coversEntry, unitsOf } from "../broker.mjs";
+import { matches } from "../rules.mjs";
+import { validateEntry } from "../config/permission-entries.mjs";
 import { waitMsOf } from "./asktimeout.mjs";
 import { engineState } from "./state/index.mjs";
 
@@ -98,7 +102,7 @@ function settlePatch(rec, id, value) {
 
 function responseFor(target, ask, a) {
   if (a.cleaned) return buildQuestionResponse(ask, a.cleaned);
-  if (a.answer !== "deny") return { behavior: "allow" };
+  if (a.answer !== "deny" && a.entry?.decision !== "deny") return { behavior: "allow" };
   return { behavior: "deny", message: denialMessage(a.by, ask, target.denyTail, { supervisor: a.resolutionBy === "supervisor", reason: a.reason, note: a.note }) };
 }
 
@@ -143,6 +147,35 @@ function queueAnswer(engine, target, a, { decision, response, grant }) {
 //   (a user-wait-suspended run), settleExtra(raw) (more fields for the settling patch), timed (false: the event has no
 //   waitMs and no resolution).
 // opts: { by, backend, answers, reason, note, resolutionBy }.
+function validateRepoEntry(entry, pattern, req) {
+  if (entry.role === "*" || entry.until || req.kind !== "command" ||
+      requestFromSubject(pattern).kind !== "command" || /^fetch |^command /.test(pattern) ||
+      !unitsOf(req, {}).some((unit) => matches(entry.match, unit))) throw invalid("repo requires a command pattern, one role and no expiry");
+}
+
+function editedEntry(target, answer, opts) {
+  const { ask, run } = target;
+  if (answer !== "always" || !run || isQuestionAsk(ask) || ask?.held === "intake-file" || opts.resolutionBy === "supervisor") throw invalid("entry flags require always on a worker permission");
+  const { role = run.role, pattern = ask?.pattern, decision = "allow", scope = "local", until } = opts.entry;
+  const req = requestFromSubject(ask?.subject, { provider: run.provider, rule: ask?.rule });
+  const entry = { role, decision, scope, until, by: opts.by, match: scope === "repo" ? `command ${pattern}` : pattern };
+  const errors = validateEntry(entry);
+  if (errors.length) throw invalid(errors.join(", "));
+  if (typeof pattern !== "string" || !pattern.trim() || !coversEntry({ role, decision, pattern }, run, req)) throw invalid("entry does not cover the request");
+  if (scope === "repo") validateRepoEntry(entry, pattern, req);
+  return entry;
+}
+
+function grantPlan(engine, target, answer, opts) {
+  const { ask } = target;
+  const entry = opts.entry ? editedEntry(target, answer, opts) : null;
+  const blocked = isUserAsk(ask) && (!entry || entry.decision === "allow");
+  const notice = blocked && answer === "always" ? { notice: USER_ASK_NOTICE } : {};
+  const wantsGrant = answer === "always" && (entry || ask?.pattern !== null) && !blocked;
+  const write = () => entry ? engine.store.addPermissionEntry(entry) : target.grant(ask, opts.by);
+  return { entry, notice, wantsGrant, write };
+}
+
 export async function answerTarget(engine, target, id, answer, opts) {
   const { by, backend, answers = null, note = null, resolutionBy = "maintainer" } = opts;
   const { ask } = target;
@@ -150,21 +183,20 @@ export async function answerTarget(engine, target, id, answer, opts) {
   // A question has no reason; a script-like command has no pattern (patternFor returns null): "always" is answered once.
   const reason = cleaned ? null : opts.reason ?? null;
   // A request held by the user's own `ask` (a local entry or a configured rule) is answered once: a grant would sit under the same ask.
-  const userAsk = isUserAsk(ask);
-  const wantsGrant = !cleaned && answer === "always" && ask?.pattern !== null && !userAsk;
-  let grant = wantsGrant && !target.grantAfterSend ? target.grant(ask, by) : null;
-  const a = { id, answer, cleaned, by, reason, note, resolutionBy };
+  const { entry, notice, wantsGrant, write } = grantPlan(engine, target, answer, opts);
+  let grant = wantsGrant && !target.grantAfterSend ? write() : null;
+  const a = { id, answer, cleaned, by, reason, note, resolutionBy, entry };
   const response = responseFor(target, ask, a);
-  const decision = answer === "deny" ? "deny" : "approve";
-  if (target.queue?.due()) return queueAnswer(engine, target, a, { decision, response, grant });
+  const decision = response.behavior === "deny" ? "deny" : "approve";
+  if (target.queue?.due()) return { ...queueAnswer(engine, target, a, { decision, response, grant }), ...notice };
   await send(engine, target, id, response, backend);
-  if (wantsGrant && target.grantAfterSend) grant = target.grant(ask, by);
+  if (wantsGrant && target.grantAfterSend) grant = write();
   // Merged inside the record's lock: a broker tick writing other requests meanwhile keeps them, and this answer.
   target.merge((rec) => ({ ...settlePatch(rec, id, decision), ...target.settleExtra?.(rec.raw) }));
   // The run ended while the answer was sent: the merge wrote nothing, so the record holds no answer and the log none.
   refuseIfEnded(target, id, true);
   const recorded = recordAnswer(engine, target, a, grant, false);
-  return userAsk && answer === "always" ? { ...recorded, notice: USER_ASK_NOTICE } : recorded;
+  return { ...recorded, ...notice };
 }
 
 // A request that the user's own `ask` (a local entry or a configured rule) holds. `held` may name another reason as well.

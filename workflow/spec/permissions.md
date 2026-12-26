@@ -1,5 +1,24 @@
 # Permissions, preflight
 
+## Edit a permission answer
+
+Use `apm-flow engine permission <run> <request> always` to save the usual grant.
+Use one or more of these flags to save an entry instead.
+
+- `--pattern <glob>` defaults to the proposed pattern.
+- `--role <role|*>` defaults to the worker's role.
+- `--decision allow|ask|deny` defaults to `allow`. Allow approves the request. Ask approves it once. Deny refuses it.
+- `--scope local|repo` defaults to `local`. Repo saves a `command <glob>` rule in `.github/apm.example.yml`. It requires a command, a named role and no expiry.
+
+The entry must cover the pending request. For ask and deny, a match on one command in a joined line suffices.
+If your own ask rule holds the request, an allow answer approves it once without saving an entry.
+These flags apply only to worker permissions.
+
+Run `apm-flow permissions match --role <role|*> --pattern <glob> [--decision allow|ask|deny] [--run <id> --request <id>] --json` to preview a pattern.
+The command counts distinct run and request pairs in the last seven days.
+The output has the form `{"count":2,"window":"7d","coversRequest":null}`.
+Supply both IDs to get a boolean for the pending request.
+
 What an agent may do is decided in one place: a role policy, compiled per provider, with the permission broker answering what the compiled rules leave open. Code: `workflow/lib/policy.mjs` (policies, compiler), `workflow/lib/manifest.mjs` (command manifest), `workflow/lib/broker.mjs` (decision) with its helper modules `workflow/lib/broker-*.mjs` (`broker-paths.mjs` path facts, `broker-request.mjs` request and grant pattern, `broker-classify.mjs` command classes, `broker-local.mjs` local commands), `workflow/lib/engine/permissions.mjs` (engine hook), `workflow/lib/preflight.mjs` (preflight). Design: docs/architecture-v2/03 section 3.6.
 
 ## 1. Capabilities and role policies
