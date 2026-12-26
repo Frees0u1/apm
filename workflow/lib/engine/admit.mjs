@@ -124,7 +124,8 @@ function capacityGates(job, ctx, reasons) {
   const role = job.role;
   const cap = ctx.capacity?.[role] ?? capacityFor(config, role);
   const busy = ctx.active?.[role] ?? 0;
-  if (busy >= cap) reasons.push(`capacity: ${busy} of ${cap} ${role} slots busy`);
+  // The turn of a binding whose session is already live in the backend claims that session: it takes no new slot.
+  if (busy >= cap && !ctx.orphanTurn) reasons.push(`capacity: ${busy} of ${cap} ${role} slots busy`);
   if (role === "implementer" && isNewWork(job) && ctx.bound && !ctx.bound.has(job.issue)) {
     const open = maxOpenIssuesFor(config);
     const held = ctx.activeBound?.size ?? ctx.bound.size;
@@ -362,6 +363,12 @@ export function gatherAdmitContext(config, dir, { state = filesState(dir), store
   const runs = listRuns(state);
   const activeRuns = runs.filter(ownsTarget).map((r) => ({ role: r.role, ref: refOf(r), pr: reviewerPrOf(r), run: r.run, slot: reviewerSlotOf(r), head: reviewerHeadOf(r), cause: r.startedBy?.cause ?? null }));
   const active = activeByRole(runs);
+  // A bound session live in the backend with no live run is a busy implementer slot for every other job. The turn of
+  // that same binding claims the session instead (capacityGates).
+  const covered = new Set(runs.filter((r) => r.role === "implementer" && ownsTarget(r)).map((r) => r.ref?.issue));
+  const orphans = listBindings(state).filter((b) => b.orphanLive && !covered.has(b.issue));
+  const orphanTurn = Boolean(job.role === "implementer" && job.turn && orphans.some((b) => b.issue === job.issue));
+  active.implementer = (active.implementer ?? 0) + orphans.filter((b) => b.issue !== job.issue).length;
   let prObj = pr;
   if (prObj === undefined && gh && job.pr) {
     try {
@@ -437,7 +444,7 @@ export function gatherAdmitContext(config, dir, { state = filesState(dir), store
     ? readWorks(state).find((w) => (w.action === "pause" || w.action === "close") && w.issue === job.issue) ?? null
     : null;
   return {
-    config, now, runs, activeRuns, active, bound: new Set(listBindings(state).map((b) => b.issue)),
+    config, now, runs, activeRuns, active, orphanTurn, bound: new Set(listBindings(state).map((b) => b.issue)),
     activeBound: new Set(activeBindings(state, runs).map((b) => b.issue)), plan, openDecision, pendingPause,
     ...runtimeGates(store, { issue: iss && job.issue ? { ...iss, number: iss.number ?? job.issue } : null }),
     issue: iss ?? null, pr: prObj ?? null, openIssues: open ?? null,

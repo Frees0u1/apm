@@ -25,6 +25,7 @@ async function pausedMixed(t) {
     const started = (await tick(engine)).started.filter((s) => s.job.role === "implementer");
     assert.equal(started.length, 1, "one issue starts on agy:gemini");
     runs.transition(dir, started[0].run, "cancelled", { note: "turn over" }, engine.now());
+    ctx.mem.finish(started[0].run, "done"); // the session goes idle with its turn: a running one would hold a slot as an orphan
   }
   for (const n of ISSUES) {
     implementers.editBinding(filesState(dir), n, (b) => Object.assign(b, { turn: null }), engine.now());
@@ -36,7 +37,7 @@ async function pausedMixed(t) {
 }
 
 test("the CLI lists both pinned issues with the pause reason and changes nothing; --yes re-pins them and the turns start on claude", async (t) => {
-  const { dir, engine } = await pausedMixed(t);
+  const { dir, engine, mem } = await pausedMixed(t);
   const fail = (m) => { throw new Error(m); };
   const base = { issue: null, from: "agy", to: null, yes: false, json: false, runId: undefined, engine, by: "alice", fail };
   await tick(engine);
@@ -56,7 +57,10 @@ test("the CLI lists both pinned issues with the pause reason and changes nothing
   for (let n = 0; n < 3; n++) {
     const got = (await tick(engine)).started.filter((s) => s.job.role === "implementer");
     started.push(...got);
-    for (const s of got) runs.transition(dir, s.run, "cancelled", { note: "turn over" }, engine.now());
+    for (const s of got) {
+      runs.transition(dir, s.run, "cancelled", { note: "turn over" }, engine.now());
+      mem.finish(s.run, "done");
+    }
   }
   assert.equal(started.length, ISSUES.length, "each waiting turn starts, one per tick");
   for (const s of started) assert.equal(runs.readRun(dir, s.run).provider, "claude");
