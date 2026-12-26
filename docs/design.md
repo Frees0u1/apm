@@ -1905,9 +1905,9 @@ The dependencies of `server/docs.ts` (`git`, `realpath`, open, file identity) ar
 
 Relative links between docs, relative images, editing, a `.md` panel in the file tree of Paseo and any new dependency.
 
-## 12. Follow-up proposal (#2059)
+## 12. Follow-up design (#2059)
 
-Only the maintainer accepts this draft by converting the PR to Ready for review. Issue #2063 implements the accepted design. The [proposed names](board-feature-map.md#proposed-controls-for-follow-up-2059) stay separate from live controls until then.
+The maintainer accepted this design on 2026-12-26 in PR #2069. Issue #2063 implements it on the board. The [proposed names](board-feature-map.md#proposed-controls-for-follow-up-2059) stay separate from live controls until #2063 adds the controls.
 
 Open the [prototype](design/follow-ups.html) at 1280 × 800 or 390 × 844. Append `?view=inbox` for **For you**. Other views are `list` (default), `empty`, `add`, `report`, `history`, `running`, `skip`, `done`, `edit`, `paused` and `confirm`. Add `&lang=zh` for 简体中文 and `&theme=dark` for dark mode. The prototype uses sample data and the screenshot palette. Changes last until reload. **Report now** stops at the running state.
 
