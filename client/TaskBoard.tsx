@@ -408,7 +408,7 @@ function IssueCard(p: {
           <Meta shrink label={t("tasks.card.updated", { ref: refOf(issue, multi), age: age(issue.updatedAt) })}>#{issue.number}</Meta>
           {stage ? <Chip label={stage} /> : null}
           <WaitingChip waiting={waiting} />
-          <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: compact ? space[2] + optical : space[2], marginLeft: "auto" }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: compact ? space[2] + optical : space[2], marginLeft: "auto", flexShrink: 1, maxWidth: "100%" }}>
             <AgentRow item={issue} refText={refOf(issue, multi)} activeOnly={!p.working} />
             {p.readOnly ? null : (
               <Press accessibilityRole="button" accessibilityLabel={t("tasks.card.moveA11y", { number: issue.number })} disabled={p.moving} onPress={p.onMove}

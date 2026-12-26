@@ -70,7 +70,7 @@ test("an extra catalog resolves with no change to the lookup", () => {
 test("the default language is en, and the module store lists it", () => {
   assert.equal(getLanguage(), "en");
   assert.equal(t("i18n.sample.title"), "Board");
-  assert.deepEqual(availableLanguages(), [{ tag: "en", name: "English" }]);
+  assert.deepEqual(availableLanguages(), [{ tag: "en", name: "English" }, { tag: "zh-CN", name: "简体中文" }]);
 });
 
 test("a missing key gives the English text; zh-CN goes through zh to en", () => {

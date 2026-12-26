@@ -211,8 +211,8 @@ function Tile({ k }: { k: Kpi }) {
       <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>{k.label}</Text>
       {k.value === null ? <Text numberOfLines={1} style={big}>–</Text>
         : <AnimText value={kpiScaled(k.key, k.value)} max={k.key === "firstPassRate" ? 100 : undefined} text={(n) => kpiText(k.key, n, t)} style={big} />}
-      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space[2] }}>
-        <Text numberOfLines={1} style={{ flexShrink: 0, fontSize: type.meta.fontSize, fontWeight: "500", color: tone, fontVariant: TABULAR }}>{k.change ?? " "}</Text>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: space[2] }}>
+        <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, fontSize: type.meta.fontSize, fontWeight: "500", color: tone, fontVariant: TABULAR }}>{k.change ?? " "}</Text>
         <Trend points={k.trend} color={k.good ? c.statusSuccess : c.foregroundMuted} />
       </View>
     </View>
@@ -270,7 +270,7 @@ function PermissionFlowChart({ flow }: { flow: PermissionFlow }) {
   const t = useT();
   const [width, setWidth] = useState(0);
   const tone = { allow: c.statusSuccess, deny: c.statusDanger, ask: c.statusWarning, neutral: c.foregroundMuted };
-  const labelW = compact ? 150 : 210;
+  const labelW = compact ? 136 : 210;
   // On a phone the first column is close to the second and has no label (the heading gives the total).
   const cols: [number, number, number, number] = compact ? [0, 0.12, 0.55, 1] : [0, 1 / 3, 2 / 3, 1];
   const w = Math.max(0, width - labelW);
@@ -298,10 +298,10 @@ function PermissionFlowChart({ flow }: { flow: PermissionFlow }) {
                   // A label above the third column's first node has nothing to its right but ribbons, so it may run on to the last column.
                   const next = n.col < 2 && n.y + n.h / 2 + FLOW_LINE / 2 <= (at.get("escalated")?.y ?? 0) ? 1 : cols[n.col + 1] ?? 1;
                   return (
-                    <View key={n.id} style={{ position: "absolute", left: n.x + FLOW_NODE_W + space[1], top: n.y + n.h / 2 - FLOW_LINE / 2, width: last ? labelW - FLOW_NODE_W - space[1] : (next - cols[n.col]) * (w - FLOW_NODE_W) - FLOW_NODE_W - space[2], flexDirection: "row", gap: space[1], alignItems: "center" }}>
+                    <View key={n.id} style={{ position: "absolute", left: n.x + FLOW_NODE_W + space[1], top: n.y + n.h / 2 - FLOW_LINE / 2, width: last ? labelW - FLOW_NODE_W - space[1] : (next - cols[n.col]) * (w - FLOW_NODE_W) - FLOW_NODE_W - space[2], overflow: "hidden", flexDirection: "row", gap: space[1], alignItems: "center" }}>
                       <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: compact ? type.caption.fontSize : type.meta.fontSize, lineHeight: FLOW_LINE, color: c.foregroundMuted }}>{t(n.labelKey)}</Text>
                       <Text style={{ fontSize: compact ? type.caption.fontSize : type.meta.fontSize, lineHeight: FLOW_LINE, fontWeight: "600", color: c.foreground, fontVariant: TABULAR }}>{n.value}</Text>
-                      <Text style={{ fontSize: compact ? type.caption.fontSize : type.meta.fontSize, lineHeight: FLOW_LINE, color: c.foregroundMuted, fontVariant: TABULAR }}>{flowPercent(n.value, flow.requests)}</Text>
+                      {!compact || last ? <Text style={{ fontSize: compact ? type.caption.fontSize : type.meta.fontSize, lineHeight: FLOW_LINE, color: c.foregroundMuted, fontVariant: TABULAR }}>{flowPercent(n.value, flow.requests)}</Text> : null}
                     </View>
                   );
                 })}
