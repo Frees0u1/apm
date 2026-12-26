@@ -406,6 +406,7 @@ export function formatCheck(result) {
     const parts = [`state: ${n.state}`];
     if (n.type) parts.push(`type: ${n.type}`);
     if (n.labels.length) parts.push(`labels: ${n.labels.join(", ")}`);
+    if (n.mode) parts.push(`mode: ${n.mode}`);
     if (n.items) parts.push(`epic with ${n.items.length} item${n.items.length === 1 ? "" : "s"}: ${n.items.map((i) => i.key).join(", ")}`);
     return `ok (${parts.join("; ")})`;
   }

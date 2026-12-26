@@ -343,6 +343,7 @@ describe("a draft with a mode", () => {
       assert.ok(r.errors.some((e) => e.includes(`unknown mode "${bad}"`) && e.includes("allowed: Explore, Design")), r.errors.join("; "));
     }
     assert.equal(validateIntakeDraft(DRAFT, MODE_CONFIG).normalized.mode, null);
+    assert.match(formatCheck(checkRequest(draft, MODE_CONFIG)), /; mode: Design\)$/);
   });
 
   it("still refuses a mode in the labels list", () => {
