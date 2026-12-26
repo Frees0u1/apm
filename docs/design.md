@@ -412,7 +412,7 @@ The columns are fixed: **To review / Revise / Working / Pending merge** (`shared
 | 1 | Head-SHA staleness guard: `mergeQueue` entries apply only when `entry.head === headSha` (and `stage !== "unknown"`) | — | — |
 | 2 | Draft PR awaiting design acceptance (`PendingDesign` / `PendingReview` / `design-review` phase); other drafts | **Needs you** / **In flight** | `review` / `working` |
 | 3 | Blocked PR or blocked linked issue | **In flight** | `working` |
-| 4 | Managed non-manual PR with active/queued implementer or reviewer run, binding turn/inbox, open reviewer gate, red CI, merge conflict, or `Verdict:Fail` (wins over `PendingReview` and over a current approval) | **In flight** | `revise` |
+| 4 | Managed non-manual PR with active/queued implementer or reviewer run, binding turn/inbox, open reviewer gate (also a PR whose planned reviewers the engine has not recorded yet), red CI, merge conflict, or `Verdict:Fail` (wins over `PendingReview` and over a current approval) | **In flight** | `revise` |
 | 5 | Active/queued verifier or `noVerdict` (when current head is not `Verdict:Pass`) | **In flight** | `working` |
 | 6 | Accepted in `mergeQueue.prs` for current head (`merging`, `syncing` including pending CI after sync, `next`, `backing-off`, queue-eligible `held`); `holds`-only records never establish membership | **In flight** (a hold with `needsYou: true` goes to **Needs you**) | `merge` |
 | 7 | Fallback without engine queue/hold data: approved on current head with non-failing checks/verdict and non-pending CI | **In flight** (**Approved**) | `merge` |
