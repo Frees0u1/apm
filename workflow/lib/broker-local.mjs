@@ -25,9 +25,11 @@ export const SPAWN_IN_CODE = /(?:^|[\s;&|(`'"[,])(?:\S*\/)?(?:claude|codex|agy|a
 // npx options that could install (`-p`, `--yes`, `-c`) are not local. Returns the words the path checks read, or null.
 // ctx.binExists is the caller's disk check (hostContext); without it nothing is known to be installed.
 const localBin = (name, ctx) => /^[\w@][\w@.-]*$/.test(name) && Boolean(ctx.binExists?.(path.join(ctx.worktree, "node_modules", ".bin", name)));
-// `uv run python <skill script> <args>` and `uv run python3 …` take the decision of `python3 <skill script> <args>`: the
-// program is the words from `python`. Only this exact prefix counts (no uv option, no other uv command), and the word right
-// after the interpreter is a skill script (kitScript), so no option, `-c` or project script follows. Else null: uv stays not local.
+// `uv run python <skill script> <args>` and `uv run python3 …` are a local command of a writer, as `python3 <skill script>
+// <args>` is: the program is the words from `python`. Only this exact prefix counts (no uv option, no other uv command), and
+// the word right after the interpreter is a skill script (kitScript), so no option, `-c` or project script follows. Else
+// null: uv stays not local. A read role never gets this form (skillRun): before Python starts, uv reads the worktree's
+// `pyproject.toml`, `uv.toml` and `.python-version` and syncs the project, which can build and run code from the PR.
 const uvSkillRun = (words, ctx) => words[1] === "run" && words[0] === "uv" && /^python3?$/.test(words[2] || "") && kitScript(words[3] ?? "", ctx) ? words.slice(2) : null;
 function localProgram(words, ctx) {
   const name = path.basename(words[0]);
@@ -131,9 +133,11 @@ function argsLocal(words, env, ctx) {
 
 function isLocal(part, all, ctx) {
   if (blockedPart(part, all, ctx)) return false;
-  // uv reads its own `UV_*` variables (`UV_PYTHON`, `UV_INDEX`): one names a program to run, one an index to install from,
-  // and the data-variable test does not know them. No variable at all in front of `uv run`.
-  if (all[0] === "uv" && part.env.length) return false;
+  // The uv form is the part's own program word, spelled `uv` (`all[0]` is the name with its directory removed, so
+  // `scripts/uv` would pass), with no wrapper (`env UV_INDEX=… uv`) and no variable in front. uv reads its own `UV_*`
+  // variables (`UV_PYTHON`, `UV_INDEX`): one names a program to run, one an index to install from, and the data-variable
+  // test does not know them.
+  if (all[0] === "uv" && (part.words[0] !== "uv" || part.words.length !== all.length || part.env.length)) return false;
   const program = localProgram(all, ctx);
   if (!program || blockedProgram(all, program)) return false;
   const { words, literal, base } = placeWords(part, program, ctx);
@@ -162,7 +166,7 @@ function skillRun(part, all, ctx) {
   if (fileWrites(part).length || all.length !== part.words.length) return false;
   if (!isLocal(part, all, ctx)) return false;
   const program = localProgram(all, ctx);
-  if (!program || program.length !== all.length - (all[0] === "uv" ? 2 : 0) || !INTERPRETER.test(path.basename(program[0]))) return false;
+  if (!program || program.length !== all.length || !INTERPRETER.test(path.basename(program[0]))) return false;
   return kitScript(program[1] ?? "", ctx);
 }
 // A plain read (not git) whose path words include one known to lie outside every readable directory. Option words are

@@ -1347,20 +1347,24 @@ test("broker: `uv run python <skill script>` is decided like `python3 <skill scr
     const askr = (role, command, extra = {}) => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request: bash(command), ctx: { ...ctx, ...extra } });
     const readRoles = ["planner", "verifier", "reviewer"];
     const script = "~/.claude/skills/s/scripts/x.py";
-    // AC-1: both forms get the decision of `python3`, the skill-script rule in the read roles.
-    for (const role of [...readRoles, "implementer", "setup"]) {
+    // AC-1: a writer gets the decision of `python3`. A read role keeps waiting: uv syncs the worktree's project first, and
+    // a build backend or a path dependency in a PR's pyproject.toml runs code from the PR.
+    fs.writeFileSync(path.join(wt, "pyproject.toml"), "[project]\nname = \"x\"\n");
+    for (const role of ["implementer", "setup"]) {
       for (const py of ["python", "python3"]) {
         for (const args of [".apm/tmp/plan.md", "'a b.md' \"q.md\""]) {
           const d = askr(role, `uv run ${py} ${script} ${args}`);
           const direct = askr(role, `python3 ${script} ${args}`);
           assert.deepEqual([d.decision, d.rule], [direct.decision, direct.rule], `${role}: ${py} ${args}`);
-          assert.equal(d.decision, "approve", `${role}: ${py} ${args}`);
-          assert.equal(d.rule, readRoles.includes(role) ? "rule:skill-script" : "rule:local-command", `${role}: ${py}`);
+          assert.deepEqual([d.decision, d.rule], ["approve", "rule:local-command"], `${role}: ${py} ${args}`);
         }
       }
     }
-    // AC-2: outside arguments, URLs and redirects get the decision of `python3`; the supervisor gets no approval.
-    for (const role of [...readRoles, "implementer", "setup"]) {
+    for (const role of readRoles) {
+      for (const py of ["python", "python3"]) assert.notEqual(askr(role, `uv run ${py} ${script} .apm/tmp/plan.md`).decision, "approve", `${role}: ${py}`);
+    }
+    // AC-2: outside arguments, URLs and redirects get the decision of `python3` for a writer; the supervisor gets no approval.
+    for (const role of ["implementer", "setup"]) {
       for (const tail of ["~/elsewhere/c.py", "/etc/hosts", "https://example.com/x", "file:///etc/hosts", "x.md > .apm/tmp/out.txt", "x.md >> y.md", "$X"]) {
         const d = askr(role, `uv run python ${script} ${tail}`);
         const direct = askr(role, `python3 ${script} ${tail}`);
@@ -1380,12 +1384,17 @@ test("broker: `uv run python <skill script>` is decided like `python3 <skill scr
     ];
     for (const role of [...readRoles, "implementer", "setup"]) {
       for (const c of waits) assert.notEqual(askr(role, c).decision, "approve", `${role}: ${c}`);
-      // An outer wrapper gets the decision of the same wrapper around `python3`.
-      for (const w of ["echo x | xargs", "env"]) {
-        assert.equal(askr(role, `${w} uv run python ${script}`).decision, askr(role, `${w} python3 ${script}`).decision, `${role}: ${w}`);
+      // A wrapper (a variable after `env` too) and a program that is not named `uv` but ends in `/uv`: the part is not the uv form.
+      for (const w of [
+        "env", "env UV_INDEX=https://x.test/simple", "env UV_PYTHON=.apm/tmp/py", "env -C /etc", "time -p", "nice",
+        "./uv run python", "scripts/uv run python", "/tmp/x/uv run python", ".apm/tmp/uv run python", "~/.local/bin/uv run python",
+      ]) {
+        const c = w.endsWith("python") ? `${w} ${script}` : `${w} uv run python ${script}`;
+        assert.notEqual(askr(role, c).decision, "approve", `${role}: ${c}`);
       }
     }
-    for (const role of readRoles) assert.notEqual(askr(role, `env uv run python ${script}`).decision, "approve", role);
+    // An outer xargs is a wrapper too: `xargs python3 <skill script>` is approved for a writer, the uv form waits.
+    for (const role of [...readRoles, "implementer", "setup"]) assert.notEqual(askr(role, `echo x | xargs uv run python ${script}`).decision, "approve", role);
     // AC-4: a project script, a script outside the skills directories, a link out, `..`, an expansion and a missing real path.
     for (const role of [...readRoles, "implementer", "setup"]) {
       for (const c of [
