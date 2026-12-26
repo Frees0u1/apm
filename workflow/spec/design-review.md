@@ -19,7 +19,7 @@ These rules apply to the **first design review and every revision** of a design 
 
 ### Names for proposed controls
 
-Use the live feature map names for existing controls. For a new control, add its `View › Name` to a separate proposal section in the map renderer. Name the design issue and the implementation issue. Regenerate the map. Keep the proposal out of the live site counts and checks. When the client adds the control, move its name to the live map and remove the proposal entry.
+Use the live feature map names for existing controls. For a new control, add its `View › Name` to `PROPOSED` in `scripts/feature-map/map.mjs`, with the design issue and the implementation issue. Regenerate the map. The renderer puts each proposal in its own section, out of the live site counts and checks. When the client adds the control, move its name to the live map and remove it from `PROPOSED`. `test/board-feature-map.test.mjs` fails while a name is both live and proposed.
 
 For example, #2059 proposes [Follow-up](../../docs/board-feature-map.md#proposed-controls-for-follow-up-2059) for #2063. Only the maintainer can accept the design by converting the draft to Ready for review.
 

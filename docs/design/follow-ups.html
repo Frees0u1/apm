@@ -78,6 +78,14 @@
   input,textarea,select { font:400 14px/20px system-ui; padding:10px; color:inherit; background:var(--page);
     border:1px solid var(--line); border-radius:6px; width:100%; min-width:0 }
   input[type=checkbox] { width:18px; height:18px; accent-color:var(--accent) }
+  fieldset { border:0; margin:0; padding:0; display:grid; gap:6px; min-width:0 }
+  legend { padding:0 0 6px; font-weight:600 }
+  .days { gap:4px }
+  .day { display:block; position:relative }
+  .day input { position:absolute; opacity:0; width:100%; height:100%; margin:0; cursor:pointer }
+  .day span { display:block; min-width:44px; padding:7px 4px; border-radius:6px; background:var(--sub); text-align:center; font-size:12px }
+  .day input:checked+span { background:var(--accent); color:var(--contrast) }
+  .day input:focus-visible+span { outline:2px solid var(--accent); outline-offset:2px }
   .filters span { font-size:11px; padding:1px 8px; border-radius:20px; background:var(--sub) }
   .filters span:first-child { background:var(--ink); color:var(--page) }
   .filters { margin-bottom:8px; flex-wrap:wrap }
@@ -93,6 +101,7 @@
     .bar { min-height:56px }
     dialog { margin:auto auto 0; width:100%; max-width:none; border-radius:16px 16px 0 0 }
     form { padding:16px }
+    .day span { padding:13px 4px }
   }
   @keyframes fade { from { opacity:0 } }
   @media(prefers-reduced-motion:reduce) {
@@ -120,6 +129,19 @@
     track:t("On track","进展正常"), unknown:t("Unknown","未知") };
   const daily = t("Daily","每天");
   const weekdays = t("Weekdays","工作日");
+  // Days as the engine stores them: "daily", or any list of mon..sun.
+  const DAYS = ["mon","tue","wed","thu","fri","sat","sun"];
+  const WEEKDAYS = DAYS.slice(0,5);
+  const dayName = d => t(["Mon","Tue","Wed","Thu","Fri","Sat","Sun"],["周一","周二","周三","周四","周五","周六","周日"])[DAYS.indexOf(d)];
+  const has = (x,d) => x.days==="daily" || x.days.includes(d);
+  function daysLabel(x) {
+    if (x.days==="daily") return daily;
+    if (x.days.join()===WEEKDAYS.join()) return weekdays;
+    return x.days.map(dayName).join(t(", ","、"));
+  }
+  // The skip label comes from the category of lastSkip.reason (workflow/lib/engine/follow-ups.mjs).
+  const skipLabel = { quota:t("No quota","配额不足"), paused:t("Paused","已暂停"),
+    queued:t("Already queued","已在队列中"), provider:t("No provider","无可用模型") };
   const merged = t("Board: show merge queue rows","看板：显示合并队列");
   // Local fixture time is Friday, 11 December at 18:00.
   const date = day => t("Dec " + day, "12月" + day + "日");
@@ -147,11 +169,15 @@
       t("Five requests this week.","本周有五个请求。")]
   ];
   let items = view === "empty" ? [] : samples.map(([status,subject,title,last,time,question,summary,changes,action,previous],i) =>
-    ({status,subject,title,last,time,question,summary,changes,action,previous,timeAtHistory:time,on:i!==1,days:i===3?weekdays:daily,skip:i===3}));
-  let current = items[view==="done" || view==="confirm" ? 1 : view==="skip" ? 3 : view==="running" ? 2 : 0];
+    ({status,subject,title,last,time,question,summary,changes,action,previous,timeAtHistory:time,on:i!==2,
+      days:i===3?WEEKDAYS:i===2?["mon"]:"daily",skip:i===3?"quota":null}));
+  let current = items[view==="done" || view==="confirm" ? 1 : view==="skip" ? 3 : ["running","edit"].includes(view) ? 2 : 0];
   let paused = view==="paused";
   let inbox = view==="inbox";
   if (view==="running") current.running = true;
+  if (view==="queued") { items[2].running = true; current.queued = true; }
+  // The paused sample started on 10 December, so every enabled next time passed during the pause.
+  if (paused) items.forEach(x => { x.overdue = x.on });
 
   function escapeText(text) {
     return text.replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;");
@@ -161,16 +187,22 @@
   }
   const link = n => n ? `<a href="https://github.com/acme/widgets/issues/${n}">#${n}</a>` : "";
   const toggle = x => x.on ? t("On","开") : t("Off","关");
+  // The same words in the row and in the report: Manual has no schedule, Off keeps one.
+  const scheduleState = x => x.time ? toggle(x) : t("Manual","手动");
   const last = x => x.last ? date(11)+" · "+x.last : "—";
   function next(x) {
-    if (!x.on) return "—";
+    if (!x.time || !x.on) return "—";
     if (paused) return t("Paused","已暂停");
-    const day = x.time > "18:00" ? 11 : x.days===weekdays ? 14 : 12;
-    return date(day)+" · "+x.time;
+    if (x.overdue) return t("Due now","即将生成");
+    // Fixture day d of December: the 7th is a Monday.
+    for (let d = 11; d <= 18; d++) {
+      if (has(x, DAYS[(d-7)%7]) && (d > 11 || x.time > "18:00")) return date(d)+" · "+x.time;
+    }
   }
   function activity(x) {
     if (x.running) return t("Running…","生成中…");
-    if (x.skip) return t("Skipped at 17:00 · No quota","17:00 已跳过 · 配额不足");
+    if (x.queued) return t("Queued","已排队");
+    if (x.skip) return t("Skipped at 17:00 · ","17:00 已跳过 · ")+skipLabel[x.skip];
     return "";
   }
   function row(x,i) {
@@ -178,7 +210,7 @@
       <div class="row">${link(x.subject)}<button class="title grow" onclick="openReport(${i})">${escapeText(x.title)}</button></div>
       ${tag(x)}
       <small><span>${t("Last","上次")} ${last(x)}</span><span>${t("Next","下次")} ${next(x)}</span>
-        <span>${t("Schedule","定时")} · ${toggle(x)}</span></small>
+        <span>${t("Schedule","定时")} · ${scheduleState(x)}</span></small>
       ${activity(x)?`<small class="skip">${activity(x)}</small>`:""}
     </div>`;
   }
@@ -189,9 +221,9 @@
           ${compact.matches?`<button class="quiet" onclick="dialog.close()">${t("Close","关闭")}</button>`:""}</div>
         <p class="muted">${escapeText(x.question)}</p>
       </div>
-      <div class="row wrap"><button class="primary" onclick="runNow()" ${items.some(item=>item.running)?"disabled":""}>
-        ${x.running?t("Running…","生成中…"):t("Report now","立即生成报告")}</button>
-        <span role="status" class="skip">${x.running?"":activity(x)}</span></div>
+      <div class="row wrap"><button class="primary" onclick="runNow()" ${x.running||x.queued?"disabled":""}>
+        ${x.running||x.queued?activity(x):t("Report now","立即生成报告")}</button>
+        <span role="status" class="skip">${x.running||x.queued?"":activity(x)}</span></div>
       <section>
         <div class="row"><h3 class="grow">${t("Latest report","最新报告")}</h3>${tag(x)} <small>${last(x)}</small></div>
         ${x.status?`<p>${x.summary}</p><p><b>${t("Changes","变化")}</b>　${x.changes}</p>
@@ -201,9 +233,9 @@
         <details ${view==="history"?"open":""}><summary>${date(10)} · ${x.timeAtHistory}　${state.track}</summary>
         <p>${x.previous}</p></details></div>`:""}
       <div><div class="row wrap">
-        <h3 class="grow">${t("Schedule","定时")} · ${x.time ? x.days+" "+x.time : t("Manual","手动")}</h3>
+        <h3 class="grow">${t("Schedule","定时")} · ${x.time ? daysLabel(x)+" "+x.time : scheduleState(x)}</h3>
         ${x.time?`
-        <button role="switch" aria-label="${t("Schedule","定时")}" aria-checked="${x.on}" onclick="current.on=!current.on; refresh()">${toggle(x)}</button>
+        <button role="switch" aria-label="${t("Schedule","定时")}" aria-checked="${x.on}" onclick="current.on=!current.on; current.overdue=false; refresh()">${toggle(x)}</button>
         `:""}
         <button class="quiet" onclick="edit(true)">${t("Edit schedule","编辑定时")}</button>
       </div><small>${t("Next","下次")}　${next(x)}</small></div>
@@ -216,7 +248,8 @@
       `<button id="remove" class="danger quiet" onclick="confirmRemoval(true)">${t("Remove","移除")}</button>`;
   }
   function render() {
-    const alerts = items.filter(x=>["attention","done"].includes(x.status));
+    // A card leaves Needs you when its report is opened. A later report of these kinds brings it back.
+    const alerts = items.filter(x=>["attention","done"].includes(x.status) && !x.seen);
     const count = 18+alerts.length;
     document.querySelector("header").innerHTML = `
       <div class="row bar">
@@ -265,6 +298,7 @@
   function openReport(index) {
     inbox = false;
     current = items[index];
+    current.seen = true;
     refresh();
   }
   function confirmRemoval(value) {
@@ -278,13 +312,16 @@
     dialog.close();
     render();
   }
+  // One report runs at a time. A press on another item queues its report.
   function runNow() {
-    current.running = true;
-    current.skip = false;
+    if (items.some(x => x.running)) current.queued = true;
+    else current.running = true;
+    current.skip = null;
     refresh();
   }
   function edit(editing=false,subject="") {
-    const x = editing ? current : {time:"22:00",days:daily,on:true};
+    const x = editing ? current : {time:"22:00",days:"daily",on:true};
+    const hadTime = Boolean(x.time);
     if (document.querySelector(".report .confirm")) confirmRemoval(false);
     dialog.close();
     dialog.innerHTML = `<form>
@@ -294,17 +331,26 @@
         <label>${t("Issue or PR (optional)","议题或 PR（可选）")}<input name="subject" inputmode="numeric" pattern="[1-9][0-9]*" value="${subject}"></label>
         <label>${t("Question","问题")}<textarea required rows="2" name="question">${view==="add" && subject?t("Do all queued PRs appear on the board?","看板是否显示所有排队中的 PR？"):""}</textarea></label>`}
       <label class="row"><input name="on" type="checkbox" ${x.on?"checked":""}>${t("Schedule","定时")}</label>
-      <div class="row"><label class="grow">${t("Days","日期")}<select name="days"><option>${daily}</option>
-        <option ${x.days===weekdays?"selected":""}>${weekdays}</option></select></label>
-        <label class="grow">${t("Local time","当地时间")}<input required name="time" type="time" value="${x.time || "22:00"}"></label></div>
+      <fieldset><legend>${t("Days","日期")}</legend>
+        <div class="row days">${DAYS.map(d=>`<label class="day"><input type="checkbox" name="day" value="${d}" ${has(x,d)?"checked":""}><span>${dayName(d)}</span></label>`).join("")}</div>
+        <div class="row"><button type="button" class="quiet" onclick="pickDays(this.form,DAYS)">${daily}</button>
+          <button type="button" class="quiet" onclick="pickDays(this.form,WEEKDAYS)">${weekdays}</button></div></fieldset>
+      <label>${t("Local time","当地时间")}<input required name="time" type="time" value="${x.time || "22:00"}"></label>
       <footer><span class="grow"></span><button type="button" onclick="dialog.requestClose()">${cancel}</button>
         <button class="primary">${editing?t("Save","保存"):add}</button></footer></form>`;
-    dialog.querySelector("form").onsubmit = event => {
+    const form = dialog.querySelector("form");
+    const firstDay = form.querySelector("[name=day]");
+    form.onchange = () => firstDay.setCustomValidity(form.querySelector("[name=day]:checked") ? "" : t("Select a day","请选择日期"));
+    form.onchange();
+    form.onsubmit = event => {
       event.preventDefault();
       const data = new FormData(event.target);
-      Object.assign(x, {days:data.get("days"),time:data.get("time"),on:data.has("on")});
+      const days = data.getAll("day");
+      // Every change of the schedule clears the stored next time, so a due-now state ends here.
+      Object.assign(x, {days:days.length===7?"daily":days,time:data.get("time"),on:data.has("on"),overdue:false});
+      // With the switch off and no schedule before, the item stays manual.
+      if (!x.on && !hadTime) x.time = null;
       if (!editing) {
-        if (!x.on) x.time = null;
         Object.assign(x, {title:data.get("title"),subject:data.get("subject"),question:data.get("question")});
         items.unshift(x);
         current = x;
@@ -312,6 +358,10 @@
       refresh();
     };
     dialog.showModal();
+  }
+  function pickDays(form, days) {
+    form.querySelectorAll("[name=day]").forEach(box => { box.checked = days.includes(box.value) });
+    form.onchange();
   }
   dialog.oncancel = event => {
     if (compact.matches && dialog.querySelector("form") && !dialog.querySelector("textarea")) {
@@ -323,7 +373,7 @@
   compact.onchange = () => { dialog.close(); dialog.replaceChildren(); render() };
   render();
   if (["add","edit"].includes(view)) edit(view==="edit",58);
-  if (compact.matches && ["report","running","skip","done","history","confirm"].includes(view)) openReport(items.indexOf(current));
+  if (compact.matches && ["report","running","queued","skip","done","history","confirm"].includes(view)) openReport(items.indexOf(current));
   if (view==="confirm") confirmRemoval(true);
 </script>
 </html>

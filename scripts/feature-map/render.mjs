@@ -3,7 +3,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { GROUPS, FEATURES } from "./map.mjs";
+import { GROUPS, FEATURES, PROPOSED } from "./map.mjs";
 
 const cell = (s) => s.replaceAll("|", "\\|");
 
@@ -23,38 +23,13 @@ export function renderMap() {
       out.push(`| ${cell(f.name)}${f.count > 1 ? ` (×${f.count})` : ""} | ${f.kind} |`);
     }
   }
-  // Keep proposals out of FEATURES until the client has the corresponding sites.
-  out.push(
-    "", "## Proposed controls for Follow-up (#2059)", "",
-    "These names apply to the [prototype](design/follow-ups.html) only. Move them to the live map in #2063.", "",
-    "- For you › Follow-up",
-    "- Needs you › Report",
-    "- Recently merged row › Follow-up",
-    "- Follow-up › Needs you",
-    "- Follow-up › Add",
-    "- Follow-up › Open subject",
-    "- Follow-up › Open report",
-    "- Follow-up › Pause all",
-    "- Follow-up › Resume all",
-    "- Add follow-up › Title",
-    "- Add follow-up › Issue or PR",
-    "- Add follow-up › Question",
-    "- Add follow-up › Add",
-    "- Schedule › Schedule",
-    "- Schedule › Days",
-    "- Schedule › Local time",
-    "- Schedule › Save",
-    "- Schedule › Cancel",
-    "- Report › Latest report",
-    "- Report › History",
-    "- Report › Report now",
-    "- Report › Schedule",
-    "- Report › Edit schedule",
-    "- Report › Remove",
-    "- Report › Yes, remove",
-    "- Report › Keep",
-    "- Report › Close",
-  );
+  for (const p of PROPOSED) {
+    out.push(
+      "", `## Proposed controls for ${p.title} (#${p.design})`, "",
+      `These names apply to the [prototype](${p.prototype}) only. Move them to the live map in #${p.implement}.`, "",
+      ...p.names.map((n) => `- ${cell(n)}`),
+    );
+  }
   return out.join("\n") + "\n";
 }
 

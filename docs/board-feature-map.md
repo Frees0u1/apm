@@ -1187,6 +1187,8 @@ These names apply to the [prototype](design/follow-ups.html) only. Move them to 
 - Add follow-up › Add
 - Schedule › Schedule
 - Schedule › Days
+- Schedule › Daily
+- Schedule › Weekdays
 - Schedule › Local time
 - Schedule › Save
 - Schedule › Cancel
