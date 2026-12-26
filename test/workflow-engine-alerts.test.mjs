@@ -34,6 +34,17 @@ test("engineAlerts: slow tick, stale heartbeat, fast tick, no health", () => {
   assert.match(stale[0].text, /^stale: no tick for three intervals since /);
 });
 
+test("engineAlerts: a minimum gap longer than the interval sets the stale limit, a shorter one does not", () => {
+  const at = (s) => new Date(NOW - s * 1000).toISOString();
+  // interval 5, gap 10 (the default): 20 s after the last tick is normal, and 31 s is stale (three gaps are 30 s).
+  assert.deepEqual(engineAlerts(health({ intervalSeconds: 5, minTickGapSeconds: 10, lastTick: at(20) }), NOW), []);
+  assert.deepEqual(engineAlerts(health({ intervalSeconds: 5, minTickGapSeconds: 10, lastTick: at(31) }), NOW).map((a) => a.kind), ["stale"]);
+  // interval 30, gap 120: 300 s is normal.
+  assert.deepEqual(engineAlerts(health({ intervalSeconds: 30, minTickGapSeconds: 120, lastTick: at(300) }), NOW), []);
+  // A gap below the interval changes nothing: 91 s is stale at interval 30.
+  assert.deepEqual(engineAlerts(health({ intervalSeconds: 30, minTickGapSeconds: 10, lastTick: at(91) }), NOW).map((a) => a.kind), ["stale"]);
+});
+
 test("engineAlerts: an engine.json without slowTickSeconds uses the default of 60 s", () => {
   assert.equal(engineAlerts(health({ durationMs: 59_000 }), NOW).length, 0);
   assert.match(engineAlerts(health({ durationMs: 61_000 }), NOW)[0].text, /\(limit 60 s\)/);

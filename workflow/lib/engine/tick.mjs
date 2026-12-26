@@ -807,10 +807,12 @@ async function tickOnce(engine) {
   return { ...result, errors, durationMs: health.durationMs, health };
 }
 
-// The engine is stale when its last tick is older than three intervals (the board's "Engine error", doctor).
+// The engine is stale when its last tick is older than three intervals (the board's "Engine error", doctor). A minimum
+// gap longer than the interval sets the real spacing of the ticks, so it counts in place of the interval.
 export function engineStale(health, now = Date.now()) {
   if (!health?.lastTick) return true;
-  return now - Date.parse(health.lastTick) > 3 * (health.intervalSeconds ?? DEFAULT_INTERVAL_SECONDS) * 1000;
+  const spacing = Math.max(health.intervalSeconds ?? DEFAULT_INTERVAL_SECONDS, health.minTickGapSeconds ?? 0);
+  return now - Date.parse(health.lastTick) > 3 * spacing * 1000;
 }
 
 // The one rule for engine health alerts (apm-flow status, engine status, the panel, doctor): a stale heartbeat, and a
