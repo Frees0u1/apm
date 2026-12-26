@@ -569,7 +569,7 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
         {f?.failure?.denials?.length ? <Meta text={t("needsYou.decision.brokerDenied", { list: f.failure.denials.map((x) => `${x.shape} (${x.rule})`).join(", ") })} /> : null}
         {ruleGap ? (
           <View style={{ gap: optical }}>
-            <TextInput value={patternDraft} onChangeText={(text) => setPatterns((prev) => ({ ...prev, [key]: { base: proposed, text } }))}
+            <TextInput key={`${key}:pattern:${proposed}`} defaultValue={patternDraft} onChangeText={(text) => setPatterns((prev) => ({ ...prev, [key]: { base: proposed, text } }))}
               accessibilityLabel={t("needsYou.decision.patternFor", { id: d.id })} placeholder={t("needsYou.decision.pattern")} autoCapitalize="none" autoCorrect={false}
               style={{ padding: space[2] + optical, borderRadius: radius.control, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground, fontFamily: MONO, fontSize: compact ? INPUT_FONT_COMPACT : type.title.fontSize }} />
             {typeof d.context?.count === "number" ? <Meta text={t("needsYou.decision.patternCount", { count: d.context.count })} /> : null}
