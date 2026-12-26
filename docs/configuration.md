@@ -305,6 +305,10 @@ Each provider defines model tiers (`light`, `standard`, `deep`), optional reason
 - **Unsized issues:** The supervisor reads and labels issues without a `Size:` label (`S`, `M`, or `L`); `apm-flow pool` marks them `[no Size label]`. Unsized work runs as `M` (`models.default: M` — on Claude, `sonnet` then `opus` at `efforts.M: medium`; on `agy:gemini`, `gemini-4-neon-medium` then `gemini-4-neon-high`), never the deepest setting by accident. `apm-flow doctor` warns when an implementer's `models.default` starts deeper than its `M` entry.
 - **Antigravity (`agy`) effort and settings:** Built-in `agy` commands do not pass `--effort` because `agy` model names already encode depth (for example `gemini-4-neon-medium`). `apm-flow model` reports the implied effort, and `apm-flow doctor` warns (`agy.effort.<target>`) if a configured `agy` command passes `--effort` with a depth-suffixed model. An `agy` review run gets its role permission rules plus `.github/apm/agy-settings.json` ([headless-permissions.md](headless-permissions.md)), so another machine needs no hand-edited `~/.gemini` file.
 
+After an account change, run `apm-flow quota restored <provider>` to refresh usage and clear engine quota pauses and rejections for that provider.
+A base name includes all its pools. A pool name limits the work to that pool.
+The command checks each applicable window against `pausePercent`. See [Quota waits and handoff](workflow.md#quota-waits-and-handoff).
+
 Set `dispatch.providers` and `dispatch.roles` in your profile (`apm-flow profile set`), and adjust quota thresholds with `apm-flow quota set`:
 
 ```yaml

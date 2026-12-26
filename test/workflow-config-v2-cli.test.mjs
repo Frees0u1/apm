@@ -74,6 +74,9 @@ test("cli v2: quota set writes the active local profile, not .github/apm.yml", (
   ok(profile(root, "new", ["mine"]));
   ok(profile(root, "use", ["mine"]));
   ok(cli(root, "quota", "set", "--enabled", "true", "--pause", "80"));
+  const invalid = cli(root, "quota", "restored", "unknown-provider", "--json");
+  assert.equal(invalid.status, 1);
+  assert.match(invalid.stderr, /Unknown provider/);
   assert.equal(fs.existsSync(path.join(root, ".github", "apm.yml")), false);
   const c = loadConfig(root);
   assert.equal(c.quota.pausePercent, 80);

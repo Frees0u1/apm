@@ -11,11 +11,11 @@ import { blockedStep } from "../workflow/lib/engine/blocked.mjs";
 import { DECISION_KINDS, decide, describeDecision, openDecisions, readDecision, requestDecision } from "../workflow/lib/engine/decisions.mjs";
 import { holdForHandback } from "../workflow/lib/engine/handback.mjs";
 import { evaluateHostHealth, noteTransportStartFailure } from "../workflow/lib/engine/host-health.mjs";
-import { bindAgent, postEvent, setRefusal } from "../workflow/lib/engine/implementers.mjs";
+import { readBinding, bindAgent, postEvent, setRefusal } from "../workflow/lib/engine/implementers.mjs";
 import { mergePr } from "../workflow/lib/engine/merge.mjs";
 import { outsideBlockedStep } from "../workflow/lib/engine/outside-blocked.mjs";
 import { liveInboxPart, panelState } from "../workflow/lib/engine/panel.mjs";
-import { weeklyQuotaAsks } from "../workflow/lib/engine/quota.mjs";
+import { writeUsage, normalizeUsage, weeklyQuotaAsks } from "../workflow/lib/engine/quota.mjs";
 import { QUOTA_HANDOFF_AFTER_MS, quotaWaitStep } from "../workflow/lib/engine/quota-waits.mjs";
 import { openRuleGapDecisions } from "../workflow/lib/engine/rule-gaps.mjs";
 import { newRun } from "../workflow/lib/engine/runs.mjs";
@@ -396,9 +396,22 @@ async function openQuotaHandoffCards(t) {
     ],
     prs: [],
   };
+  await quotaWaitStep(engine, snap, T0);
+  writeUsage(engine.state, normalizeUsage({ providers: [{
+    providerId: "claude", status: "available", fetchedAt: new Date(T0).toISOString(),
+    windows: [{ id: "session", label: "Session", usedPct: 10 }],
+  }] }, T0));
   const res = await quotaWaitStep(engine, snap, T0);
   const ids = res.filter((x) => x.opened).map((x) => x.opened);
-  return ids.map((id) => readDecision(engine.state, id));
+  const cards = ids.map((id) => readDecision(engine.state, id));
+  for (const card of cards) {
+    assert.ok(card.options.some((o) => o.id === "fresh"));
+    decide(engine.state, card.id, "fresh", { by: "alice", maintainers: ["alice"], now: T0 });
+  }
+  await quotaWaitStep(engine, snap, T0);
+  assert.equal(engine.state.runs.get("r-susp-1").state, "cancelled");
+  assert.ok(readBinding(engine.state, 72).freshSession);
+  return cards;
 }
 
 async function openMergeRefusedCard(t) {

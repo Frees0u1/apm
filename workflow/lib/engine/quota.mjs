@@ -577,7 +577,16 @@ function overThresholdTargets(config, usage, targets, now) {
 
 // Forces a fresh usage read for one provider (or pool), writes the merged usage.json while keeping prior
 // manualRefreshAt, cliUsage and other providers, and checks every matching target against its pausePercent.
-export async function refreshProviderUsage({ config, dir, backend, provider, now = Date.now() }) {
+function restorationError(config, usage, targets, now) {
+  for (const target of targets) {
+    const pct = quotaSettingsFor(config, target).pausePercent;
+    const check = quotaCheck(config, usage, target, pct, { now, weeklyPct: pct });
+    if (check.over || check.detail === "usage unknown" || check.detail === "no windows") return `${target}: ${check.detail}`;
+  }
+  return null;
+}
+
+export async function refreshProviderUsage({ config, dir, backend, provider, restoring = false, now = Date.now() }) {
   if (typeof backend?.usage !== "function") return { refreshed: false, reason: "no usage backend" };
   const matched = profileProviders(config).filter((t) => t === provider || t.startsWith(`${provider}:`));
   const targets = matched.length ? matched : [provider];
@@ -599,6 +608,10 @@ export async function refreshProviderUsage({ config, dir, backend, provider, now
   if (report.forced?.error) return { refreshed: false, reason: firstLine(report.forced.error) };
   const next = normalizeUsage(report, now);
   const usage = mergeUsage(prev, next);
+  if (restoring) {
+    const reason = restorationError(config, next, targets, now);
+    if (reason) return { refreshed: false, reason };
+  }
   writeUsage(state, usage);
   try {
     recordUsageHistory(state, usage, now);

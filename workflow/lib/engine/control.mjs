@@ -9,7 +9,10 @@ import { COMMIT, CONTRACT, PACKAGE_ROOT, VERSION } from "../skills.mjs";
 import { allParticipatingTargets, parseTarget, roleProviders } from "../providers.mjs";
 import { providerDropped, runtimeGates } from "./admit.mjs";
 import { approveReplacement, listBindings, moveImplementer, readBinding } from "./implementers.mjs";
-import { recoveryProviderStatus } from "./recovery.mjs";
+import { clearQuotaRejection, deliveryOf, recoveryProviderStatus } from "./recovery.mjs";
+import { freshSession, postEvent, requeueTurn, refusalOf } from "./implementers.mjs";
+import { refreshProviderUsage } from "./quota.mjs";
+import { dismissDecisions } from "./decisions.mjs";
 import { relinkReviewer } from "./reviews.mjs";
 import { ACTIVE_STATES, hasHandle, listRuns, ownsTarget, readRun, transition, updateRun } from "./runs.mjs";
 import { filesState } from "./state/index.mjs";
@@ -212,16 +215,76 @@ export async function handOffRun(engine, run, { to = null, by, backend = null })
   if (r.role === "implementer" && issue && readBinding(st, issue)) {
     moveImplementer({ ...engine, state: st }, issue, pick.target, { by, why: `handed off by ${by}`, pr: r.ref?.pr ?? null }, now);
   } else {
-    // A planned reviewer keeps its scope and slot: findings of the new run reach the implementer. Relinked before the
-    // run is cancelled, so a run its slot has moved past is refused with nothing done.
-    const link = r.role === "reviewer" ? relinkReviewer(st, r, now) : null;
-    await cancelRun(engine, run, { by, backend, note: `handed off to ${pick.target} by ${by}` });
-    const job = { role: r.role, issue, pr: r.ref?.pr ?? null, ...(r.ref?.followUp ? { followUp: r.ref.followUp } : {}), phase: r.phase, attempt: (r.attempt ?? 1) + 1, cause: r.run, provider: pick.target, pinned: true };
-    if (r.role === "reviewer") Object.assign(job, link ?? (r.review ? { review: r.review } : {}));
-    enqueueJobs(engine.dir, [job], now);
+    await replaceWaitingRun(engine, r, pick.target, { by, backend, why: `handed off to ${pick.target} by ${by}` });
+
   }
   engineState(engine).events.append({ kind: "run.handoff", run, by, to: pick.target }, now);
   return { run, to: pick.target, available: pick.available };
+}
+
+async function replaceWaitingRun(engine, r, provider, { by, backend, why }) {
+  const st = engineState(engine);
+  const now = engine.now();
+  const issue = r.ref?.issue ?? null;
+  const link = r.role === "reviewer" ? relinkReviewer(st, r, now) : null;
+  await cancelRun(engine, r.run, { by, backend, note: why });
+  const job = { role: r.role, issue, pr: r.ref?.pr ?? null, ...(r.ref?.followUp ? { followUp: r.ref.followUp } : {}), phase: r.phase, attempt: (r.attempt ?? 1) + 1, cause: r.run, provider, pinned: true };
+  if (r.role === "reviewer") Object.assign(job, link ?? (r.review ? { review: r.review } : {}));
+  enqueueJobs(engine.dir, [job], now);
+}
+
+export async function restartRunFresh(engine, run, { by, backend, why }) {
+  const st = engineState(engine);
+  const r = readRun(st, run);
+  if (!r || r.state !== "suspended" || await deliveryOf(engine, r) !== "none") return false;
+  if (readRun(st, run)?.state !== "suspended") return false;
+  const now = engine.now();
+  const issue = r.ref?.issue;
+  if (r.role === "implementer" && issue && readBinding(st, issue)) {
+    await cancelRun(engine, run, { by, backend, note: why });
+    const binding = requeueTurn(st, r, why, now, { countRecovery: false });
+    freshSession(st, issue, by, now);
+    if (!binding.inbox.length) postEvent(st, issue, { kind: binding.pr ? "revise" : "implement", source: "maintainer", text: why }, now);
+  } else {
+    await replaceWaitingRun(engine, r, r.provider, { by, backend, why });
+  }
+  clearQuotaRejection(st, r.suspension?.pool ?? r.provider, now);
+  return true;
+}
+
+export async function restoreProviderQuota(engine, provider, { by, backend, now = engine.now() }) {
+  const { dir, config, store } = engine;
+  const result = await refreshProviderUsage({ config, dir, backend, provider, now, restoring: true });
+  if (!result.refreshed) throw new Error(result.reason);
+  const st = engineState(engine);
+  const matches = (target) => target === provider || target?.startsWith(`${provider}:`);
+  const base = parseTarget(provider).provider;
+  const runs = listRuns(st);
+  const live = runs.some((r) => ACTIVE_STATES.includes(r.state) && parseTarget(r.provider ?? "").provider === base);
+  let restart = "skipped: backend has no restart method";
+  if (live) restart = "skipped: live run";
+  else if (backend.restartProvider) {
+    await backend.restartProvider(base);
+    restart = "restarted";
+  }
+
+  store.removeRuntime((e) => e.kind === "pause" && matches(e.provider) && e.by === "engine" && e.reason?.startsWith("quota:"), { by, reason: "quota restored" });
+  for (const pool of Object.keys(st.doc("quota-rejections").get({}) ?? {})) {
+    if (matches(pool)) clearQuotaRejection(st, pool, now);
+  }
+  const restarted = [];
+  const skipped = [];
+  for (const r of runs) {
+    if (r.state !== "suspended" || !matches(r.provider)) continue;
+    const done = await restartRunFresh(engine, r.run, { by, backend, why: "quota restored" });
+    (done ? restarted : skipped).push(r.run);
+  }
+  for (const b of listBindings(st)) {
+    if (!b.turn && matches(refusalOf(b)?.pinWait?.provider)) freshSession(st, b.issue, by, now);
+  }
+  dismissDecisions(st, (d) => d.kind === "quota-handoff" && matches(d.context?.provider ?? runs.find((r) => r.run === d.run)?.provider), "quota restored", now);
+  return { provider, restart, restarted, skipped };
+
 }
 
 // The pauses that apply to a target, its own and its base provider's, as admission reads them (admit.mjs pausesOf).
