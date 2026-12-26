@@ -4,6 +4,7 @@ import { ignore } from "../../../shared/ignore.mjs";
 import { parseTarget } from "../providers.mjs";
 import { bindAuthorizedAgent, isAuthorizedAgent, transferAuthorizedAgent } from "../supervisor-mode.mjs";
 import { readSession } from "../supervisor-session.mjs";
+import { VERSION } from "../skills.mjs";
 import { SUPERVISOR_KEY, SUPERVISOR_WORKSPACE_TITLE } from "./backend.mjs";
 import { confineWorktree } from "./confine.mjs";
 import { markBriefed } from "./decisions.mjs";
@@ -382,7 +383,7 @@ export async function createSupervisorStep(ctx) {
     quota: null,
     previousAgent: null,
     lastDeliveredAt: new Date(now).toISOString(),
-    agent: { kind: backend.kind, agentId, provider: choice.provider, ...(choice.why ? { providerReason: choice.why } : {}), at: new Date(now).toISOString(), briefs: 1 },
+    agent: { kind: backend.kind, agentId, provider: choice.provider, ...(choice.why ? { providerReason: choice.why } : {}), at: new Date(now).toISOString(), briefs: 1, version: VERSION },
   }))) return { waiting: null };
   if (authorizePending) bindAuthorizedAgent(engine.dir, agentId, { now });
   const handoff = recordHandoff(engine, prior, { previous, agentId, choice, hasContext: Boolean(attachments), now });

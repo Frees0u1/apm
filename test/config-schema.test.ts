@@ -90,6 +90,16 @@ test("config schema: dispatch.maxImplementers is a warning that names apm-flow m
   assert.equal((kitDefaults().dispatch as { capacity: { implementer: number } }).capacity.implementer, 5);
 });
 
+test("config schema: submit.language is a repository default that a profile or a runtime override can replace (#2128)", () => {
+  assert.equal(scopeOf("submit.language"), "any");
+  assert.deepEqual(misplacedKeys({ submit: { language: "zh-CN" } }, ["policy"]), []);
+  assert.deepEqual(validateValue({ submit: { language: "zh-CN" } }), { errors: [], warnings: [] });
+  assert.match(validateValue({ submit: { language: "Chinese" } }).errors[0], /^submit\.language: /);
+  const base = { id: "x", at: "2026-12-06T10:00:00Z", by: "alice", kind: "override", key: "submit.language", until: "2026-12-06T18:00:00Z" };
+  assert.deepEqual(validateRuntimeEntry({ ...base, value: "zh-CN" }), []);
+  assert.ok(validateRuntimeEntry({ ...base, value: "Chinese" }).length);
+});
+
 test("config schema: runtime entries are typed by kind", () => {
   const base = { id: "x", at: "2026-12-06T10:00:00Z", by: "alice" };
   assert.deepEqual(validateRuntimeEntry({ ...base, kind: "override", key: "dispatch.capacity.implementer", value: 1, until: "2026-12-06T18:00:00Z" }), []);
@@ -151,6 +161,24 @@ test("config schema: supervisor rotation keys default to 20 briefs and 12 hours,
   assert.deepEqual([supervisor.rotateAfterBriefs, supervisor.rotateAfterHours], [20, 12]);
   assert.deepEqual(validateValue({ supervisor: { rotateAfterBriefs: 0, rotateAfterHours: 0.5 } }), { errors: [], warnings: [] });
   assert.equal(validateValue({ supervisor: { rotateAfterBriefs: "5", rotateAfterHours: "soon" } }).errors.length, 2);
+});
+
+test("config schema: permissions.loopbackPorts defaults to [] and rejects out-of-range or reserved ports (#2109)", () => {
+  const perms = kitDefaults().permissions as { loopbackPorts: number[] };
+  assert.deepEqual(perms.loopbackPorts, []);
+  assert.deepEqual(validateValue({ permissions: { loopbackPorts: [3000, 5173] } }), { errors: [], warnings: [] });
+  assert.deepEqual(coherence({ permissions: { loopbackPorts: [3000, 5173] } }, {}), []);
+  for (const bad of [0, -1, 65536, 70000]) {
+    assert.ok(validateValue({ permissions: { loopbackPorts: [bad] } }).errors.length > 0, `validate ${bad}`);
+    const errs = coherence({ permissions: { loopbackPorts: [bad] } }, {});
+    assert.ok(errs.some((e) => e.includes(String(bad))), `coherence names out-of-range port ${bad}: ${errs.join("; ")}`);
+  }
+  for (const reserved of [6767, 8790, 8787]) {
+    const errs = coherence({ permissions: { loopbackPorts: [reserved] } }, {});
+    assert.ok(errs.some((e) => e.includes(String(reserved)) && /reserved/i.test(e)), `coherence refuses reserved port ${reserved}: ${errs.join("; ")}`);
+  }
+  const paseoErrs = coherence({ permissions: { loopbackPorts: [7000] } }, { PASEO_LISTEN: "127.0.0.1:7000" });
+  assert.ok(paseoErrs.some((e) => e.includes("7000") && /reserved/i.test(e)), `coherence refuses PASEO_LISTEN port: ${paseoErrs.join("; ")}`);
 });
 
 test("config schema: workflow/spec/config.schema.json is generated from the schema", () => {

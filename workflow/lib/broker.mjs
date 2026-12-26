@@ -10,8 +10,10 @@
 // re-exports the names callers use.
 import path from "node:path";
 import { trackDirs } from "./broker-dirs.mjs";
+import { SHELL_SETTERS } from "./broker-vars.mjs";
 import { unquoted } from "./broker-text.mjs";
 import { figmaUpload } from "./broker-figma.mjs";
+import { loopbackCurl } from "./broker-loopback.mjs";
 import { SPAWN_IN_CODE, escapes, isLocal, outsideRead, ownProcess, skillRun, treeFiles, treeLink } from "./broker-local.mjs";
 import { bypassesGithubPrivacyWrapper } from "./broker-privacy.mjs";
 import { SPAWN_AGENT, SPAWN_AGENT_TEXT, apmFlowCommand, classify, classifyPart, ghApiCap, outputOutside, prepare, redirectedRead, tempRead, unsafePart } from "./broker-classify.mjs";
@@ -149,7 +151,7 @@ function commandUnit(part, partCtx, f, figma) {
     leaves: !!partCtx.leaves,
     envCmds: optionCommands([], part.env), envNames: part.env.map((entry) => entry.name),
     rawScan: opts.includes(UNREADABLE_COMMAND),
-    unsafe: (bad || !git || opts.length > 0) && !local, figma,
+    unsafe: (bad || !git || opts.length > 0) && !local, figma, loopback: !!f.loopback,
     redirectOutside: !!f.redirectOutside, tempRead: !!f.tempRead,
   };
 }
@@ -193,7 +195,8 @@ function unitIn(part, idx, cand, cands, env) {
   const skill = local && skillRun(part, withoutWrappers(part.words), partCtx);
   const outputOut = !bad && !!git && !opts.length && outputOutside(git, partCtx);
   const saved = savedReads(part, partCtx, { bad, unnamed, git, local, opts });
-  return commandUnit(part, partCtx, { c, media, opts, files, proc, link, local, skill, outside, words, bad, git, outputOutside: outputOut, ...saved }, figma);
+  const loopback = loopbackCurl(part, partCtx);
+  return commandUnit(part, partCtx, { c, media, opts, files, proc, link, local, skill, outside, words, bad, git, outputOutside: outputOut, loopback, ...saved }, figma);
 }
 
 const rank = (u) => (!u.c && !u.local && !u.treeFiles && !u.ownProcess && !u.treeLink && !u.scratch ? 3 : u.unsafe ? 2 : u.cap === "read" ? 0 : 1);
@@ -203,7 +206,7 @@ function hiddenOf(a, b) {
   if (a.escapes && b.escapes) return a.hidden && b.hidden ? a.hidden : null;
   return (a.escapes ? a.hidden : b.hidden) || null;
 }
-const worstUnit = (us) => us.reduce((a, b) => ({ ...(rank(b) > rank(a) ? b : a), hidden: hiddenOf(a, b), escapes: a.escapes || b.escapes, outside: a.outside || b.outside, outputOutside: a.outputOutside || b.outputOutside, leaves: a.leaves || b.leaves, memory: a.memory && b.memory, redirectOutside: a.redirectOutside && b.redirectOutside, tempRead: a.tempRead && b.tempRead }));
+const worstUnit = (us) => us.reduce((a, b) => ({ ...(rank(b) > rank(a) ? b : a), hidden: hiddenOf(a, b), escapes: a.escapes || b.escapes, outside: a.outside || b.outside, outputOutside: a.outputOutside || b.outputOutside, leaves: a.leaves || b.leaves, memory: a.memory && b.memory, loopback: a.loopback && b.loopback, redirectOutside: a.redirectOutside && b.redirectOutside, tempRead: a.tempRead && b.tempRead }));
 
 // A line of commands that ends in `echo $?` and whose other parts only read: the echo is marked `echoExitOk`.
 const isEchoExit = (u) => u.kind === "command" && u.words[0] === "echo" && !u.unsafe && u.words.some((w) => w.includes("$?")) &&
@@ -229,11 +232,12 @@ function commandUnits(req, ctx) {
   if (!prep) return [{ kind: "command", words: req.command.split(/\s+/), cmd: req.command, c: null, unsafe: true, unparsed: true, escapes: true, hidden: unreadableWhy(req.command) }];
   const parts = [...prep.parts, ...prep.extras];
   const leaves = leavesTree(parts, ctx);
+  const hasSetter = parts.some((p) => SHELL_SETTERS.test(withoutWrappers(p.words)[0] ?? ""));
   // A list of `;`, `&&` and newlines is followed part by part (broker-dirs.mjs).
   const dirsOf = trackDirs(prep, ctx, req.command, { cdTarget, expands, inTree, simples, withoutWrappers });
   const env = {
     ctx, leaves, dirsOf,
-    baseCtx: { ...ctx, staysPut: !parts.some((p) => CD_PROGRAM.test(p.words[0])), leaves },
+    baseCtx: { ...ctx, staysPut: !parts.some((p) => CD_PROGRAM.test(p.words[0])), leaves, hasSetter },
     scratch: ctx.worktree ? path.join(ctx.worktree, ".apm") : null,
     figma: figmaUpload(prep.tree, prep.extras, ctx),
   };
@@ -336,12 +340,12 @@ const RULE_DECISION = new Map([["ask", "pending"], ["allow", "approve"]]);
 
 // A kit default never allows more than the role's policy (pinning the PR head is the one step a read-only role takes beyond it): a profile that narrows `permissions.policies` still narrows.
 // The kit's free Figma MCP tools write to the user's Figma account, so they need the policy's `write` too.
-function narrowed(r, u, figma, policy) {
+function narrowed(r, u, needsWrite, policy) {
   if (r?.tier !== 2 || r.decision !== "allow") return r;
   // A skill's script (rule `skill-script`) is the tool a read-only role was given: the rule refuses a write redirect, so the
   // `write` the local command carries does not need the policy's `write`.
   if (u.skill && r.match === "skill-script") return r;
-  if ((u.cap || figma) && !u.pin && !r.beyondPolicy && !policy.caps.includes(figma ? "write" : u.cap)) return null;
+  if ((u.cap || needsWrite) && !u.pin && !r.beyondPolicy && !policy.caps.includes(needsWrite ? "write" : u.cap)) return null;
   return u.kind === "mcp" && !r.beyondPolicy && !policy.caps.includes("write") ? null : r;
 }
 
@@ -353,12 +357,14 @@ function unitDecision(u, rules, run, policy) {
   let r = firstRule(rules, u);
   // The recognized Figma upload is the one exception, and only for its own rule (it needs the policy's `write` below).
   const figma = !!u.figma && r?.match === "figma-upload";
+  // A loopback curl to a declared port passes only for its own rule (and needs the policy's `write` below).
+  const loopback = !!u.loopback && r?.match === "loopback-curl";
   // The memory edit is the other: its `sed -i` unit is marked only after every file word passed (memorySed).
   const memory = !!u.memory && r?.match === "memory-write";
   // A filing that holds a substitution is still asked: a wait grants nothing, and the card shows the whole line.
   const intake = INTAKE_MATCH.test(r?.match ?? "");
-  if (u.unsafe && r?.decision !== "deny" && !figma && !memory && !intake) r = null;
-  r = narrowed(r, u, figma, policy);
+  if (u.unsafe && r?.decision !== "deny" && !figma && !loopback && !memory && !intake) r = null;
+  r = narrowed(r, u, figma || loopback, policy);
   if (!r) return { ...judge(u, run, policy), tier: 3 };
   return { decision: RULE_DECISION.get(r.decision) ?? "deny", rule: `rule:${r.match}`, cap: u.cap || null, tier: r.tier };
 }

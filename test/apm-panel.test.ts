@@ -672,6 +672,12 @@ test("panel view: config rows are grouped, badges name their source, values pars
   assert.ok(changeErrors("dispatch.capacity.implementer", -1).length);
   assert.match(changeErrors("dispatch.maxImplementers", 3)[0], /apm-flow migrate/);
   assert.match(changeErrors("labels", [])[0], /repository fact/);
+  // submit.language: the repository value is a default; the row is editable and leaves From the repository.
+  const language = configRows({ config: { submit: { language: "en" } }, sources: { "submit.language": { layer: "repo" } } });
+  assert.deepEqual(language.get("From the repository") ?? [], []);
+  assert.deepEqual([...language.values()].flat().map((r) => [r.key, r.value, r.editable]), [["submit.language", "en", true]]);
+  assert.deepEqual(changeErrors("submit.language", "zh-CN"), []);
+  assert.match(changeErrors("submit.language", "Chinese")[0], /submit\.language/);
   assert.equal(overrideUntil("2h", "", NOW), "2h");
   const t = new Date(overrideUntil("tomorrow", "", NOW));
   assert.deepEqual([t.getHours(), t.getMinutes(), t.getDate()], [9, 0, new Date(NOW + 86_400_000).getDate()]);

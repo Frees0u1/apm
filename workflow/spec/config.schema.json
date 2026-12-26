@@ -127,11 +127,11 @@
         "language": {
           "type": "string",
           "pattern": "^[a-z]{2,3}(-[A-Za-z0-9]+)*$",
-          "description": "the language of GitHub text and repository documents that agents and the board write for this repository (a BCP 47 tag such as en or zh-CN); it also picks the docSkills entry for a document with no language tag in its file name",
+          "description": "the language of GitHub text and repository documents that agents and the board write for this repository (a BCP 47 tag such as en or zh-CN); it also picks the docSkills entry for a document with no language tag in its file name. The value in the shared file is the repository default; a profile or a runtime override can replace it",
           "default": "en"
         }
       },
-      "x-apm-scope": "repo"
+      "x-apm-scope": "any"
     },
     "nativeStatus": {
       "type": "boolean",
@@ -1406,6 +1406,16 @@
             "reactnative.dev",
             "code.claude.com"
           ]
+        },
+        "loopbackPorts": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          },
+          "description": "TCP ports (1 to 65535) on loopback (127.0.0.1, [::1], localhost) that the implementer may reach with curl; never list a board, webhook or Paseo daemon port (6767, 8787, 8790 and PASEO_LISTEN are always refused) (workflow/spec/permissions.md)",
+          "default": []
         },
         "policies": {
           "type": "object",
