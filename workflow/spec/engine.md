@@ -356,7 +356,7 @@ A follow-up is a question that the maintainer wants answered again and again. Th
 | Command | Does |
 |---|---|
 | `apm-flow follow-up add --title <t> --question <q> [--subject <n>] [--hint <text>]... [--until <YYYY-MM-DD>] [--by <who>]` | checks the fields and prints the new id. It refuses an empty title or question, a `--subject` that is not a positive integer and an `--until` that is not a real date |
-| `apm-flow follow-up list [--json]`, `show <id> [--json]` | print the records. An unknown id exits 2 |
+| `apm-flow follow-up list [--json]`, `show <id> [--json]` | print the records. An unknown id exits 1 |
 | `apm-flow follow-up schedule <id> --at <HH:MM> [--days daily\|mon,tue,...]` | sets the time and the days (default `daily`) and sets `scheduleOn` to true |
 | `apm-flow follow-up schedule <id> --off \| --on` | changes `scheduleOn` only. `--on` fails when the record has no schedule |
 | `apm-flow follow-up remove <id> [--by <who>]` | removes the record and writes the event |
