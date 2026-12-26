@@ -74,7 +74,11 @@ test("serve: each op answers the same JSON as its one-shot command (AC-1, AC-4, 
   assert.deepEqual(by[6], one("engine", "runs", "--rows", "--attention", "--json"));
   const view = one("config", "--view", "--json");
   assert.deepEqual(by[7], view);
-  assert.deepEqual(view, { sources: one("config", "--sources", "--json"), profiles: one("profile", "ls", "--json"), grants: one("permissions", "ls", "--json") });
+  const { permissionRules, permissionEntries, ...old } = view;
+  assert.deepEqual(old, { sources: one("config", "--sources", "--json"), profiles: one("profile", "ls", "--json"), grants: one("permissions", "ls", "--json") });
+  // The permission panel's data: the effective list of every role, and the entries `permissions entry list` prints.
+  assert.deepEqual(permissionRules, one("permissions", "rules", "--json"));
+  assert.deepEqual(permissionEntries, one("permissions", "entry", "list", "--json"));
 });
 
 test("serve: a bad line gets an ok:false reply and the worker goes on (AC-2)", () => {

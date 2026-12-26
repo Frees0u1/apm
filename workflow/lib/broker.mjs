@@ -449,13 +449,18 @@ export function decide({ run, policy, grants = [], request, ctx = {} }) {
   if (text.credentials) return out("deny", "invariant:credentials", { tier: 0 });
   // Leaving plan mode only hands the plan back to the user: no side effect, allowed for every role.
   if (req.kind === "other" && req.subject === "plan: ExitPlanMode") return out("approve", "kit:exit-plan-mode");
-  const hit = req.kind === "other" ? null : strictest(grants.filter((g) => isActive(g, now(ctx)) && (covers(g, run, req) || coversUnit(g, run, req, units))));
+  const hit = req.kind === "other" ? null : strictest(grants.filter((g) => isActive(g, now(ctx)) && coversEntry(g, run, req, units)));
   return viaLocalLayer(hit, { run, policy, req, units, ctx, invariantText: text.invariantText }, out);
+}
+
+export function coversEntry(entry, run, req, units) {
+  return req.kind !== "other" && (covers(entry, run, req) ||
+    (req.kind === "command" && entry.decision !== "allow" && coversUnit(entry, run, req, units ?? unitsOf(req, {}))));
 }
 
 // A glob covers a joined or redirected line only by its exact text, so an `ask` or `deny` entry would miss
 // `git status && npm view x`. Such an entry also matches each command of the line. An allow never does.
-const coversUnit = (g, run, req, units) => (g.decision ?? "allow") !== "allow" && req.kind === "command" && units.some((u) => {
+export const coversUnit = (g, run, req, units) => (g.decision ?? "allow") !== "allow" && req.kind === "command" && units.some((u) => {
   const text = u.kind === "command" && u.words?.length ? u.words.join(" ") : null;
   return text !== null && covers(g, run, { ...req, command: text, subject: text });
 });

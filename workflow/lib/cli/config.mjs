@@ -24,8 +24,15 @@ export async function config(cli) {
   if (sub && !sub.startsWith("-")) cli.fail(await cli.usage(cmd));
   const view = flag("--view");
   if (view || flag("--sources")) {
-    const { store, primary } = v2ctx();
-    return cli.emit(cmd, () => (view ? v2.configView(store, { primary }) : v2.configSources(store, { json: flag("--json"), primary })));
+    const { store, primary, root } = v2ctx();
+    const loaded = () => {
+      try {
+        return loadConfig(root);
+      } catch {
+        return undefined; // the view reports the broken config itself; it only loses the permission lists
+      }
+    };
+    return cli.emit(cmd, () => (view ? v2.configView(store, { primary, config: loaded() }) : v2.configSources(store, { json: flag("--json"), primary })));
   }
   const repoConfig = loadRepoConfig();
   const { root, files, ...effective } = repoConfig;
@@ -54,9 +61,22 @@ function permissionsPolicy(cli, { repoRoot, loadConfig, policy, agy, parseTarget
 }
 
 // What the broker does with the requests it saw before (design 7.5).
-function permissionsReplay(cli, { config: repoConfig, store, dir, permExplain }) {
+// --since is an ISO time or a duration (7d, 12h). With --match the command previews a candidate entry instead.
+async function permissionsReplay(cli, { config: repoConfig, store, dir, permExplain }) {
   const since = cli.option("--since", null);
-  const r = permExplain.replay({ config: repoConfig, grants: store.localPermissions(), dir, since });
+  const from = /^\d+[dh]$/.test(since ?? "") ? (await lib("stats")).parseSince(since) : since;
+  const match = cli.option("--match", null);
+  if (match !== null) {
+    const candidate = { role: cli.option("--role", "*"), match, decision: cli.option("--decision", "allow"), scope: cli.option("--scope", "local") };
+    let r;
+    try {
+      r = permExplain.replayCandidate({ config: repoConfig, dir, since: from, candidate });
+    } catch (e) {
+      return cli.fail(e.message);
+    }
+    return cli.print(cli.flag("--json") ? JSON.stringify(r, null, 2) : `${candidate.decision} ${candidate.role}: ${match} [${candidate.scope}] matches ${r.matched} of ${r.total} requests${since ? ` since ${since}` : ""}${r.unjudged ? `; ${r.unjudged} not judged, worktree unknown or gone` : ""}${r.skipped ? `; ${r.skipped} could not be rebuilt` : ""}`);
+  }
+  const r = permExplain.replay({ config: repoConfig, grants: store.localPermissions(), dir, since: from });
   if (cli.flag("--json")) return cli.print(JSON.stringify({ ...r, allowed: [...r.allowed], denied: [...r.denied], granted: [...r.granted], entries: [...r.entries], unjudged: [...r.unjudged] }, null, 2));
   return cli.print(permExplain.formatReplay(r, { profile: store.active() ?? "default", since }));
 }
@@ -70,6 +90,13 @@ function permissionsExplain(cli, k, m) {
   const store = configStore(root);
   const dir = stateDir(primaryRoot(root));
   if (cli.sub === "replay") return permissionsReplay(cli, { config: repoConfig, store, dir, permExplain });
+  if (cli.sub === "match") {
+    const result = permExplain.permissionMatch(dir, {
+      role: cli.option("--role"), pattern: cli.option("--pattern"), decision: cli.option("--decision", "allow"),
+      run: cli.option("--run"), request: cli.option("--request"),
+    });
+    return cli.print(cli.flag("--json") ? JSON.stringify(result) : `${result.count} requests in 7d${result.coversRequest === null ? "" : `, covers request: ${result.coversRequest}`}`);
+  }
   const [tool, rawInput, providerOpt, cwdOpt, asJson] = [cli.option("--tool", null), cli.option("--input", "{}"), cli.option("--provider", null), cli.option("--cwd", root), cli.flag("--json")]; // options first: positional would take `--tool <name>` for the command
   const [role, command] = cli.positional(2);
   if (!role || !policy.POLICY_ROLES.includes(role) || (command == null) === (tool == null)) cli.fail(`permissions explain <role> '<command>' | <role> --tool <name> [--input <json>] [--provider <name>] [--cwd <dir>] [--json]  (roles: ${policy.POLICY_ROLES.join(", ")})`);
@@ -149,7 +176,7 @@ export async function permissions(cli) {
   const [k, v2, policy, agy, permExplain, { parseTarget }, { supervisorChoice }, perms] = await Promise.all([cli.kit(), lib("config/commands"), lib("policy"), lib("agysettings"), lib("explain"), lib("providers"), lib("engine/supervisor-agent"), lib("permissions")]);
   if (sub === "policy") return permissionsPolicy(cli, { repoRoot: k.repoRoot, loadConfig: k.loadConfig, policy, agy, parseTarget });
   if (sub === "rules") return permissionsRules(cli, k, policy);
-  if (sub === "explain" || sub === "replay") return permissionsExplain(cli, k, { policy, permExplain, parseTarget, supervisorChoice });
+  if (sub === "explain" || sub === "replay" || sub === "match") return permissionsExplain(cli, k, { policy, permExplain, parseTarget, supervisorChoice });
   if (sub === "entry") return permissionsEntries(cli, k, v2);
   if (["ls", "list", "grant", "revoke"].includes(sub)) return permissionsGrants(cli, k, v2);
   return permissionsNative(cli, k, perms);
