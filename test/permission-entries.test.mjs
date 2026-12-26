@@ -153,6 +153,14 @@ test("store add: a repository entry is a rule in the working tree with metadata;
   assert.equal(store.permissionEntries().find((x) => x.id === e.id).reason, "read");
 });
 
+test("store add: a repository file with no permissions key gets the rule and keeps its comments", () => {
+  const { store, exampleFile } = setup({ example: "# top\nmaintainers: [alice]\nlabels: []\n" });
+  const e = store.addPermissionEntry({ role: "*", match: "command ls", decision: "deny", scope: "repo", by: "alice" });
+  assert.equal(e.role, "*");
+  assert.match(fs.readFileSync(exampleFile, "utf8"), /# top/);
+  assert.equal(store.permissionEntries().filter((x) => x.source === "repo").length, 1);
+});
+
 test("store add: invalid input writes nothing", () => {
   const { store, exampleFile } = setup();
   const before = fs.readFileSync(exampleFile, "utf8");
