@@ -4,6 +4,7 @@ import { useMemo, useRef, useState } from "react";
 import { Text, View } from "react-native";
 import { ago, attentionLabelCount, capacityOverride, cellPlan, endedRuns, formatNonBlockingWait, needsAttention, refText, RUN_FILTERS, runCaption, runPill, runSlots, runsEmpty, slotRuns, slotWhere, startedByText, userWaitSuspendedRuns, type EngineStatus, type FeedGateState, type RoleSlots, type RunFilter, type RunRow } from "../shared/contracts";
 import { FeedGate } from "./FeedGate";
+import { OldDataMark } from "./OldDataMark";
 import { noPanelText } from "./feed-gate";
 import { useT, type MessageKey } from "./i18n";
 import { Group, Row, Title } from "./panel-kit";
@@ -71,6 +72,7 @@ export function RunSlotsPanel(p: Props) {
   const empty = runsEmpty(filter, attentionCount, holding.size, suspended.length);
   return (
     <View style={{ gap: space[2] }}>
+      <OldDataMark gate={p.gate} what={t("runs.what")} />
       <Title text={t("runs.title")} right={compact ? null : pills} />
       {compact ? pills : null}
       {slots.map((s) => (

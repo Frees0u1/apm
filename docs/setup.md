@@ -83,6 +83,12 @@ apm-flow doctor
 - Lint presets (such as `errcheck` for Go or `ArchUnit` for Java) are printed only.
 - A plain `apm-flow init` only reports what it detected. Commit generated files by PR.
 
+Review each rule. To add one, run `apm-flow permissions entry add --scope repo --role implementer --match "command go test *" --decision allow`.
+The text and JSON proposals include permission entries for the implementer. No init flag writes these entries.
+The rules use fixed folder paths and omit install and download commands. Check the arguments and scripts before you allow a rule.
+For Python, init detects uv from `uv.lock`, `uv.toml`, or a `[tool.uv]` or `[tool.uv.*]` section in `pyproject.toml`.
+The command `uv run` can sync the environment. To prevent this, add `--no-sync` after `uv run` in the rule and the command.
+
 **Shared skill directories.** Providers that share a skills directory (such as Codex, Muse, and Antigravity at project scope `.agents/skills`) coexist in any install order. Shared units record `metadata.providers` with a neutral binding. `apm-flow skills uninstall --provider <name>` removes only that provider from shared units instead of deleting them for remaining providers. If `apm-flow doctor` reports a same-version binding conflict (for example a legacy copy bound to another provider), run `apm-flow skills update --provider <name> --scope <scope>` to repair or migrate it.
 
 ## Upgrades and maintenance

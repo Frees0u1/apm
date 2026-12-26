@@ -292,7 +292,7 @@ export async function init(cli) {
   writeTemplates(cli, k.KIT_ROOT, { root, force });
   const baseline = proposeBaseline(root);
   const detected = baseline.stacks;
-  if (detected.length) cli.print(`detected ${detected.map((s) => s.stack).join(", ")}: \`apm-flow init --propose\` shows proposed checks, a CI workflow and lint presets (nothing is written unless you choose)`);
+  if (detected.length) cli.print(`detected ${detected.map((s) => s.stack).join(", ")}: \`apm-flow init --propose\` shows proposed checks, a CI workflow, lint presets and permission entries (print only)`);
   const hint = testCommandHint(baseline, example, YAML);
   if (hint) cli.print(hint);
   if (!writeMemory(cli, k, { root, memoryTemplate, atomicWrite })) return cli.print("Next: apm-flow migrate, then apm-flow init again for anything still missing.");
