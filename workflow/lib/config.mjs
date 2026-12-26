@@ -8,7 +8,7 @@ import { DISPATCH_ROLES, EFFORT_LEVELS, MODEL_ROLES, PERMISSION_MODES, STATES, V
 import { gitCommonDir, repoRoot as factsRepoRoot } from "./git-facts.mjs";
 import { repoSlug, statePath } from "./state.mjs";
 import { DEFAULT_DOMAINS } from "./review.mjs";
-import { DEFAULT_CRITICAL_PATHS, KNOWN_PROVIDERS, STALE_KEYS } from "../../shared/config-schema.mjs";
+import { applyRenamedKeys, DEFAULT_CRITICAL_PATHS, KNOWN_PROVIDERS } from "../../shared/config-schema.mjs";
 import { staleStateErrors } from "../../shared/state-rename.mjs";
 import { firstLine } from "../../shared/helpers.mjs";
 import { baseInvalid, resolveConfig } from "./config/resolve.mjs";
@@ -78,6 +78,8 @@ const DEFAULTS = {
   notify: [],
   notifications: { events: {}, quietHours: null, mergeWindow: "30m", rateLimit: null },
   labels: [],
+  // The engine replaces its supervisor agent at these limits; 0 turns one off (shared/config-schema.mjs holds the docs).
+  supervisor: { rotateAfterBriefs: 20, rotateAfterHours: 12, delivery: { maxDeliveries: 3, windowMinutes: 60 } },
 };
 
 const isObj = (v) => v && typeof v === "object" && !Array.isArray(v);
@@ -104,20 +106,23 @@ export function readYaml(text, name) {
   return raw;
 }
 
-// Returns { config, errors }: defaults filled in, every problem listed (not just the first).
+// Returns { config, errors, warnings }: defaults filled in, every problem listed (not just the first). A renamed key
+// (RENAMED_KEYS) is a warning and its value is used under the new name.
 export function parseConfig(text) {
   let raw;
   try {
     raw = readYaml(text, "config");
   } catch (e) {
-    return { config: null, errors: [e.message.replace(/^config: /, "")] };
+    return { config: null, errors: [e.message.replace(/^config: /, "")], warnings: [] };
   }
   return validateConfig(raw);
 }
 
-export function validateConfig(raw) {
-  const c = { ...DEFAULTS, ...raw };
-  for (const k of ["commands", "dispatch", "quota", "schedule", "review", "board", "report", "designSkills", "docSkills", "selfReview", "intake", "submit", "stats", "balancer"]) c[k] = { ...DEFAULTS[k], ...(isObj(raw[k]) ? raw[k] : {}) };
+export function validateConfig(input) {
+  const { raw, warnings } = applyRenamedKeys(input);
+  const c ={ ...DEFAULTS, ...raw };
+  for (const k of ["commands", "dispatch", "quota", "schedule", "review", "board", "report", "designSkills", "docSkills", "selfReview", "intake", "submit", "stats", "balancer", "supervisor"]) c[k] = { ...DEFAULTS[k], ...(isObj(raw[k]) ? raw[k] : {}) };
+  c.supervisor.delivery = { ...DEFAULTS.supervisor.delivery, ...(isObj(raw.supervisor?.delivery) ? raw.supervisor.delivery : {}) };
   c.dispatch.backlog = { ...DEFAULTS.dispatch.backlog, ...(isObj(raw.dispatch?.backlog) ? raw.dispatch.backlog : {}) };
   c.dispatch.nonBlocking = { ...DEFAULTS.dispatch.nonBlocking, ...(isObj(raw.dispatch?.nonBlocking) ? raw.dispatch.nonBlocking : {}) };
   c.dispatch.roles = isObj(raw.dispatch?.roles) ? { ...raw.dispatch.roles } : {};
@@ -126,7 +131,7 @@ export function validateConfig(raw) {
   const errors = [];
   const targets = providerTargets(c);
   for (const check of SECTION_CHECKS) check(c, raw, errors, targets);
-  return { config: c, errors };
+  return { config: c, errors, warnings };
 }
 
 // A provider target is "name" or "name:pool"; it is known when the kit or providers.<name> defines it.
@@ -221,7 +226,6 @@ function checkPools(name, pv, checkProviderBlock, errors) {
 }
 
 function checkDispatchLimits(c, raw, errors) {
-  if (raw.dispatch?.maxImplementers !== undefined) errors.push(STALE_KEYS["dispatch.maxImplementers"]);
   const cap = c.dispatch.capacity;
   if (!isObj(cap) || Object.values(cap).some((n) => !Number.isInteger(n) || n < 0)) errors.push("dispatch.capacity: a mapping of role to a whole number of at least 0");
   const open = c.dispatch.maxOpenIssues;
@@ -360,7 +364,6 @@ function checkIntake(c, raw, errors, states) {
   }
   const known = states.length ? states : STATES;
   if (!["Triage", "Backlog"].includes(c.intake.state) || !known.includes(c.intake.state)) errors.push("intake.state: Triage or Backlog, and one of the state labels");
-  if (raw.intake?.language !== undefined) errors.push(STALE_KEYS["intake.language"]);
   if (typeof c.intake.guidance !== "string") errors.push("intake.guidance: a string");
 }
 
@@ -544,10 +547,10 @@ export function loadConfig(root = repoRoot(), { fromBase = false, env = process.
   };
   if (r.errors.length) throw invalid(r.errors);
   files.profile = store.profileFile(profile);
-  const { config, errors } = validateConfig(r.config);
+  const { config, errors, warnings: own } = validateConfig(r.config);
   if (errors.length) throw invalid(errors);
   const out = { ...config, maintainers: resolveMaintainers(config.maintainers, repoSlug(root)), root, files };
-  Object.defineProperty(out, "v2", { value: { profile: r.profile, revision: r.revision, warnings: r.warnings }, enumerable: false });
+  Object.defineProperty(out, "v2", { value: { profile: r.profile, revision: r.revision, warnings: [...r.warnings, ...own] }, enumerable: false });
   return out;
 }
 

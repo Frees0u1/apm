@@ -124,6 +124,9 @@ Setup
   permissions explain <role> '<command>' | <role> --tool <name> [--input <json>] [--provider <name>] [--cwd <dir>] [--json]
                                             what the broker would do with a request, without running it: the
                                             decision, the tier and rule behind it, how it parses and which capability
+  permissions rules [<role>] [--json]       the effective rules of a role (or of each role) in the order the broker
+                                            checks them: decision, pattern, layer (tier0, grant, config, kit,
+                                            capability, runtime), source and file
   permissions replay [--since <time>] [--json]
                                             the requests that waited for you (the event log) again under today's rules
                                             and grants, each in its run's recorded worktree: what is now allowed,
@@ -370,6 +373,8 @@ Work
                                             an implementer handed over)
   quota [--json]                            each provider of the active profile: its usage windows from Paseo (cached by
                                             the engine every tick), the pause threshold and any provider pause
+  quota restored <provider> [--by <name>] [--json]
+                                            check quota after an account change and restart waiting work on fresh agents
   quota set [--enabled true|false] [--pause <1-100>] [--backlog <1-100>] [--provider <name>]
                                             update quota settings in your active local profile
   corrections <pr>                          check the PR body's Corrections and Reviewer findings tables: every row names

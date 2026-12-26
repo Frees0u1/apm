@@ -366,6 +366,9 @@ export function configChecks(cwd) {
     add(check("config", true, `${[src && `${EXAMPLE_PATH} (${fromTree ? "working tree" : src})`, `profile ${config.v2.profile.name}`].filter(Boolean).join(" + ")} valid`));
     // The base was recorded but could not be read: doctor judged the tree, say so.
     for (const w of config.v2.warnings.filter((x) => /recorded commit/.test(x))) add(check("config.base", false, w, "apm-flow fetches the default branch again on the next planner, reviewer or verifier start", "warn"));
+    // Any other config warning (a renamed key is the usual one) shows here and never fails doctor.
+    const other = config.v2.warnings.filter((x) => !/recorded commit/.test(x));
+    if (other.length) add(check("config.warn", false, other.join("; "), other.some((x) => /apm-flow migrate/.test(x)) ? "run apm-flow migrate" : "edit the config to remove the warning", "warn"));
     if (isPrimaryCheckout(config.root) === false && !fromTree) {
       try {
         loadConfig(config.root);

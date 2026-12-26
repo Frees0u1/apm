@@ -88,13 +88,16 @@ const top3 = scenario === "providers-top3" || scenario === "providers-top3-pause
 const noProfile = scenario === "providers-no-profile";
 const activeProfile = top3 ? "Top3" : "claude-only";
 export const LOGIN_DELAY_MS = 3000;
+// A shared config that still has the renamed key intake.language (what the CLI reports and the board shows).
+const RENAMED_WARNING = ".github/apm.example.yml: intake.language: renamed to submit.language; its value is used as submit.language; run `apm-flow migrate` to rewrite the file";
 export const REPO2 = "acme/docs-site";
 export const settings = settingsSchema.parse({ repos: scenario === "onboarding" || scenario === "signedout" ? [] : scenario === "repos" ? [REPO, REPO2] : [REPO], ...(scenario === "gh-stale" ? { ghUser: "maintainer-old" } : {}) });
 const out = {
   [whoami.name]: { user: "maintainer", error: null },
   [listRepos.name]: { repos: [] },
   [GH_ACCOUNTS]: { accounts: [{ login: "maintainer", active: true }], json: true, missing: false, error: null },
-  [repoWorkflows.name]: { workflows: [{ repo: REPO, source: "defaults", file: null, url: `https://github.com/${REPO}`, error: null, workflow: DEFAULT_WORKFLOW }] },
+  // The shared file still has intake.language: the board warns and applies its value (a base without `warning` ignores it).
+  [repoWorkflows.name]: { workflows: [{ repo: REPO, source: "file", file: ".github/apm.example.yml", url: `https://github.com/${REPO}/blob/HEAD/.github/apm.example.yml`, error: null, warning: `the APM config: ${RENAMED_WARNING.replace(/^[^:]+: /, "")}`, workflow: DEFAULT_WORKFLOW }] },
   // Settings and About: the status reads; the APM configuration page and About's repository values: the configuration of one repository.
   [requestProviders.name]: { providers: [{ id: "claude", label: "Claude", mode: "plan", available: true, usedPct: 20, suggested: true }, { id: "codex", label: "Codex", mode: "plan", available: true, usedPct: 55, suggested: false }], current: "claude", suggestion: { provider: "claude", model: "haiku", modelLabel: "Haiku", thinking: "low" }, models: [{ id: "opus", label: "Opus" }] },
   [repoFormats.name]: { formats: [{ repo: REPO, source: "kit", names: ["Bug", "Feature", "Task"], error: null }] },
@@ -136,7 +139,7 @@ const out = {
   [statsCheckouts.name]: { checkouts: [{ repo: REPO, path: "/work/widgets", source: "workspace" }] },
   [agentStats.name]: agentStatsOk.parse(scenario === "alltime" ? { ...statsFixture(), since: null, delivery: null } : scenario === "nodelivery" ? { ...statsFixture(), delivery: null } : statsFixture()),
   [configGet.name]: {
-    repo: REPO, profile: activeProfile, revision: "r1", warnings: [], errors: [], file: `profiles/${activeProfile}.yml`,
+    repo: REPO, profile: activeProfile, revision: "r1", warnings: [RENAMED_WARNING], errors: [], file: `profiles/${activeProfile}.yml`,
     config: { dispatch: { capacity: { implementer: 2, planner: 1, verifier: 2 }, maxOpenIssues: null, provider: top3 ? "codex" : "claude", ...(top3 ? { providers: ["codex", "claude", "agy:gemini"] } : {}), permissionMode: "accept-edits", backlog: { enabled: true } }, quota: { enabled: true, pausePercent: 90 }, review: { maxReviewers: 1 }, maintainers: ["maintainer"], notifications: { events: { "pr.merged": { channel: "inbox" }, "report.status": { channel: "off" }, "engine.stalled": { channel: "push", modes: { autopilot: "inbox" } } } } },
     sources: {
       "dispatch.capacity.implementer": { layer: "runtime", id: "o1", by: "maintainer", reason: "land one at a time", until: "2026-12-11T18:00:00Z" },

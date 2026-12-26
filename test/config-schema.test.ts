@@ -81,12 +81,23 @@ test("config schema: coherence keeps roles and reviewers inside the allowed prov
   assert.deepEqual(coherence({ dispatch: { provider: "claude", roles: { reviewer: ["codex"] } } }), []);
 });
 
-test("config schema: dispatch.maxImplementers is a stale-key error that names apm-flow migrate", () => {
+test("config schema: dispatch.maxImplementers is a warning that names apm-flow migrate; a bad value is still an error", () => {
   const r = validateValue({ dispatch: { maxImplementers: 2 } });
-  assert.deepEqual(r.warnings, []);
-  assert.equal(r.errors.length, 1);
-  assert.match(r.errors[0], /^dispatch\.maxImplementers: removed; run `apm-flow migrate` .* dispatch\.capacity\.implementer$/);
+  assert.deepEqual(r.errors, []);
+  assert.equal(r.warnings.length, 1);
+  assert.match(r.warnings[0], /^dispatch\.maxImplementers: renamed to dispatch\.capacity\.implementer; .*`apm-flow migrate`/);
+  assert.match(validateValue({ dispatch: { maxImplementers: "two" } }).errors[0], /^dispatch\.capacity\.implementer: a whole number/);
   assert.equal((kitDefaults().dispatch as { capacity: { implementer: number } }).capacity.implementer, 5);
+});
+
+test("config schema: submit.language is a repository default that a profile or a runtime override can replace (#2128)", () => {
+  assert.equal(scopeOf("submit.language"), "any");
+  assert.deepEqual(misplacedKeys({ submit: { language: "zh-CN" } }, ["policy"]), []);
+  assert.deepEqual(validateValue({ submit: { language: "zh-CN" } }), { errors: [], warnings: [] });
+  assert.match(validateValue({ submit: { language: "Chinese" } }).errors[0], /^submit\.language: /);
+  const base = { id: "x", at: "2026-12-06T10:00:00Z", by: "alice", kind: "override", key: "submit.language", until: "2026-12-06T18:00:00Z" };
+  assert.deepEqual(validateRuntimeEntry({ ...base, value: "zh-CN" }), []);
+  assert.ok(validateRuntimeEntry({ ...base, value: "Chinese" }).length);
 });
 
 test("config schema: runtime entries are typed by kind", () => {

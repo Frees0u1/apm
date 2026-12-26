@@ -167,3 +167,30 @@ test("cli v2: profile use names the issues pinned to a dropped provider, read-on
   assert.match(drained, /codex: #12, #34 stay pinned to it \(apm-flow engine handoff --from codex moves them\)/);
   assert.doesNotMatch(drained, /profile drain codex --yes/);
 });
+
+test("cli v2: submit.language is the repository default; a profile and an override replace it and explain names the layer (#2128)", async () => {
+  const { languageRule } = await import("../workflow/lib/engine/language-rule.mjs");
+  const root = repo("submit-language");
+  // The repository value alone, with a profile that has no submit key: the value stays and nothing warns.
+  ok(profile(root, "new", ["plain"], { from: "repo:claude-only" }));
+  ok(profile(root, "use", ["plain"]));
+  assert.equal(loadConfig(root).submit.language, "en");
+  assert.equal(ok(config(root, "check")).includes("warning"), false);
+  assert.match(ok(config(root, "explain", "submit.language")), /\* repo\s+"en"/);
+  // A profile value wins over the repository value, and the role brief states it.
+  ok(profile(root, "set", ["plain", "submit.language", "zh-CN"]));
+  assert.equal(loadConfig(root).submit.language, "zh-CN");
+  assert.match(ok(config(root, "explain", "submit.language")), /repo\s+"en"[\s\S]*\* profile:plain\s+"zh-CN"/);
+  assert.match(languageRule(loadConfig(root)), /`submit.language` = `zh-CN`/);
+  // A runtime override wins over the profile.
+  ok(cli(root, "override", "add", "submit.language", "ja", "--for", "2h", "--reason", "test"));
+  assert.equal(loadConfig(root).submit.language, "ja");
+  assert.match(ok(config(root, "explain", "submit.language")), /\* runtime\s+"ja" /);
+  assert.match(languageRule(loadConfig(root)), /`submit.language` = `ja`/);
+  assert.match(ok(config(root, "get", "submit.language")), /ja/);
+  // A value that is not a language tag stays an error in a profile and in an override.
+  const bad = profile(root, "set", ["plain", "submit.language", "Chinese"]);
+  assert.equal(bad.status, 1);
+  assert.match(bad.stderr, /submit\.language/);
+  assert.equal(lib(root, "overrideAdd", "submit.language", "Chinese", { for: "2h", reason: "x", by: BY }).status, 1);
+});

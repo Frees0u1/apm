@@ -182,6 +182,7 @@ export interface Backend {
   hasMessage?(handle: BackendHandle, id: string): boolean | Promise<boolean>;
   /** Reloads the existing agent session. */
   reload?(handle: BackendHandle): AgentView | null | Promise<AgentView | null>;
+  restartProvider?(provider: string): void | Promise<void>;
   /** The provider usage report. */
   usage?(opts?: Record<string, unknown>): unknown | Promise<unknown>;
 }
