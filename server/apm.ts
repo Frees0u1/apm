@@ -22,7 +22,7 @@ import { compactInbox, compactRuns, compactRuntime } from "./compact.ts";
 import { compactForYou, forYouOf, type ForYouRecords } from "./for-you.ts";
 import { lineAtSchema, lineBriefSchema } from "../shared/agents-line.ts";
 import { windowSpeedSample, type QuotaWindow, type UsageSample } from "../shared/burn-rate.ts";
-import { attentionPageSchema, changeErrors, configViewSchema, handbackCheckSchema, inboxItems, liveInboxSchema, liveRunsSchema, liveRuntimeSchema, liveSidebarSchema, liveStatusSchema, mergedPageSchema, MERGED_PAGE, notifyLogSchema, panelSupervisorMode, parseNonBlockingWait, RUNS_PAGE, runsPageSchema, type ConfigView, type EngineStatus, type AskDraft, type ForYou, type ForYouFeed, type HostState, type Inbox, type IntakeDraftEdit, type LiveSidebar, type Panel, type ProviderBlock } from "../shared/panel.ts";
+import { attentionPageSchema, changeErrors, configViewSchema, engineStatusSchema, forYouFeedSchema, handbackCheckSchema, inboxSchema, runsFeedSchema, runtimeFeedSchema, inboxItems, liveInboxSchema, liveRunsSchema, liveRuntimeSchema, liveSidebarSchema, liveStatusSchema, mergedPageSchema, MERGED_PAGE, notifyLogSchema, panelSupervisorMode, parseNonBlockingWait, RUNS_PAGE, runsPageSchema, type ConfigView, type EngineStatus, type AskDraft, type ForYou, type ForYouFeed, type HostState, type Inbox, type IntakeDraftEdit, type LiveSidebar, type Panel, type ProviderBlock } from "../shared/panel.ts";
 
 export type ApmDeps = {
   // The repository's checkout on this host, or null.
@@ -71,6 +71,8 @@ const EMPTY_FOR_YOU: ForYou = { needsYou: { items: [], handled: [], counts: { qu
 type PartPanel = Partial<Panel> & { liveRuns?: number };
 type Read = { checkout: string | null; panel: PartPanel | null; side?: LiveSidebar | null; error: string | null };
 export type Part = "status" | "inbox" | "runs" | "runtime";
+// The feed schema of each part: the shape the client keeps, which a delta is diffed in (shared/feed-delta.ts).
+const FEED_SCHEMAS = { status: engineStatusSchema, inbox: inboxSchema, runs: runsFeedSchema, runtime: runtimeFeedSchema } as const;
 type ReadPart = Part | "sidebar";
 const READ_PARTS: ReadPart[] = ["status", "inbox", "runs", "runtime", "sidebar"];
 // The schema of each part read: the CLI's `engine panel --live --part <name>` output.
@@ -428,7 +430,7 @@ export function createApm(deps: ApmDeps) {
     await deps.checkRepo(repo);
     if (signal.aborted) return;
     let last = "";
-    const wire = deltaSequencer(Boolean(opts?.delta));
+    const wire = deltaSequencer(opts?.delta ? FEED_SCHEMAS[part] : null);
     const emit = async (r: Read, now: number) => {
       const event = partOf(repo, part, r, deps.host(repo), opts?.compact ? { now, compact: true } : now);
       const key = JSON.stringify({ ...event, at: undefined });
@@ -509,7 +511,7 @@ export function createApm(deps: ApmDeps) {
     await deps.checkRepo(repo);
     if (signal.aborted) return;
     let last = "";
-    const wire = deltaSequencer(Boolean(opts?.delta));
+    const wire = deltaSequencer(opts?.delta ? forYouFeedSchema : null);
     const send = async ({ fresh = false, list = false } = {}) => {
       if (signal.aborted) return;
       // The PR list first, the parts after it: a slow list read must not push parts older than a push that went out

@@ -4,13 +4,13 @@
 // (`createFeedReceiver`) applies it and asks for a new subscription when the patch does not fit its state.
 // Every full event of a delta subscription carries `seq`; a delta carries `seq` and `baseSeq`, the `seq` of the event
 // it was made from. Heartbeats never take part (shared/heartbeat.ts).
-import { z, type ZodObject, type ZodRawShape } from "zod";
+import { z, type ZodObject, type ZodRawShape, type ZodType } from "zod";
 
 type Rec = Record<string, unknown>;
 // One node of a patch. `v`: replace the value. `o`/`d`: change the listed keys of an object, drop the keys in `d`.
 // `i`/`a`/`k`: change the listed items of an array whose items have the key `k` (`a`: the new order of keys, left out
 // when the order did not change). A new item or key is always a `v` node.
-type Patch ={ v: unknown } | { o: Record<string, Patch>; d?: string[] } | { i: Record<string, Patch>; a?: string[]; k: string };
+type Patch = { v: unknown } | { o: Record<string, Patch>; d?: string[] } | { i: Record<string, Patch>; a?: string[]; k: string };
 
 const isObj = (x: unknown): x is Rec => typeof x === "object" && x !== null && !Array.isArray(x);
 const defined = (o: Rec, k: string) => o[k] !== undefined;
@@ -112,7 +112,7 @@ export function applyPatch(base: unknown, patch: Patch): unknown {
 
 /* ---------- The wire ---------- */
 
-type DeltaEnvelope ={ repo: string; __delta: { seq: number; baseSeq: number; ops: Patch } };
+type DeltaEnvelope = { repo: string; __delta: { seq: number; baseSeq: number; ops: Patch } };
 const envelopeSchema = z.object({
   repo: z.string(),
   __delta: z.object({ seq: z.number().int(), baseSeq: z.number().int(), ops: z.looseObject({}) }).strict(),
@@ -134,16 +134,20 @@ const bytes = (x: unknown) => Buffer.byteLength(JSON.stringify(x));
 
 // Turns the events of one subscription into wire events. The first one is full, with `seq` 1; each later one is a delta
 // of the one before, unless the delta is not smaller than the full event. Call it for data events only, never for a
-// heartbeat: a heartbeat does not move `seq` or the baseline. Without `delta`, it returns each event as it is.
-export function deltaSequencer(enabled: boolean): (event: unknown) => unknown {
+// heartbeat: a heartbeat does not move `seq` or the baseline. Without `schema` (no `delta`), it returns each event as it
+// is. The baseline is the event parsed with the feed schema: the client keeps the event after the contract parsed it,
+// which drops the keys the schema does not declare and fills its defaults, so the diff must be of that shape. The full
+// event still goes out as it is.
+export function deltaSequencer(schema: ZodType | null): (event: unknown) => unknown {
   let seq = 0;
   let base: unknown = null;
   return (event) => {
-    if (!enabled || !isObj(event)) return event;
+    if (!schema || !isObj(event)) return event;
     const prev = base;
-    base = event;
+    const parsed = schema.safeParse(event);
+    base = parsed.success ? parsed.data : null;
     const full = { ...event, seq: ++seq };
-    const ops = prev === null ? null : diffValue(prev, event);
+    const ops = prev === null || !parsed.success ? null : diffValue(prev, parsed.data);
     if (ops && typeof event.repo === "string") {
       const delta: DeltaEnvelope = { repo: event.repo, __delta: { seq, baseSeq: seq - 1, ops } };
       if (bytes(delta) < bytes(full)) return delta;
@@ -154,7 +158,7 @@ export function deltaSequencer(enabled: boolean): (event: unknown) => unknown {
 
 /* ---------- Client: one receiver for each feed ---------- */
 
-type Received<T> ={ event: T } | { resubscribe: true };
+type Received<T> = { event: T } | { resubscribe: true };
 
 // Rebuilds the full state of one feed. `parse` is the feed's schema (null on failure): the rebuilt state goes through it,
 // so its defaults are those of a full push. A full event replaces the baseline, also one with no `seq` (an old server).

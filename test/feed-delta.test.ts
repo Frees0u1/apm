@@ -62,7 +62,7 @@ const FEEDS: Array<[string, { event: ZodType }, ZodType, unknown[]]> = [
 
 // The wire as the client sees it: each pushed event goes through the contract's event schema, then the receiver.
 function run(contract: { event: ZodType }, schema: ZodType, events: unknown[]) {
-  const sequencer = deltaSequencer(true);
+  const sequencer = deltaSequencer(schema);
   const receiver = createFeedReceiver<{ repo: string }>((x) => { const r = schema.safeParse(x); return r.success ? (r.data as { repo: string }) : null; });
   const wire: unknown[] = [];
   for (const event of events) {
@@ -114,7 +114,7 @@ test("diff: a removed key, a key that is undefined and a __proto__ key are exact
 });
 
 test("sequencer: the first event is full with seq 1; a delta names the seq it is made from", () => {
-  const next = deltaSequencer(true);
+  const next = deltaSequencer(runsFeedSchema);
   const big = { repo, runs: Array.from({ length: 20 }, (_, i) => row(`r${i}`)) };
   const first = next(big) as { seq: number };
   assert.equal(first.seq, 1);
@@ -124,11 +124,11 @@ test("sequencer: the first event is full with seq 1; a delta names the seq it is
 });
 
 test("sequencer: a delta that is not smaller than the full event is sent as the full event with the next seq", () => {
-  const next = deltaSequencer(true);
-  next({ repo, note: "a" });
-  const second = next({ repo, note: "b" }) as { seq: number; note: string };
+  const next = deltaSequencer(runsFeedSchema);
+  next({ repo, error: "a" });
+  const second = next({ repo, error: "b" }) as { seq: number; error: string };
   assert.equal(isDelta(second), false, "a one-field event is smaller as a full event");
-  assert.deepEqual({ seq: second.seq, note: second.note }, { seq: 2, note: "b" });
+  assert.deepEqual({ seq: second.seq, error: second.error }, { seq: 2, error: "b" });
   // The next delta is made from that full event.
   const bigRows = Array.from({ length: 20 }, (_, i) => row(`r${i}`));
   next({ repo, runs: bigRows });
@@ -138,10 +138,18 @@ test("sequencer: a delta that is not smaller than the full event is sent as the 
 });
 
 test("sequencer: without delta an event goes out as it is, with no seq", () => {
-  const next = deltaSequencer(false);
+  const next = deltaSequencer(null);
   const event = { repo, runs: [row("r1")] };
   assert.equal(next(event), event);
   assert.equal(next({ repo, runs: [row("r2")] }) && "seq" in (next(event) as object), false);
+});
+
+test("sequencer: the delta is made from the parsed event, so a key the schema does not declare never reaches the client's baseline (reviewer 1)", () => {
+  const withX = (n: number) => ({ repo, runs: Array.from({ length: 12 }, (_, i) => row(`r${i}`, i === 0 ? { x: { n } } : i === 1 ? { attempt: n } : {})) });
+  const events = [withX(1), withX(2), withX(3)];
+  const wire = run(runsFeed, runsFeedSchema, events);
+  assert.ok(wire.slice(1).every(isDelta), "the later events are deltas that fit the client's baseline");
+  assert.equal(JSON.stringify(wire.slice(1)).includes('"x"'), false, "the undeclared key is in no patch");
 });
 
 test("receiver: a delta with no baseline, a wrong baseSeq or a patch that does not fit asks to resubscribe and shows nothing new", () => {

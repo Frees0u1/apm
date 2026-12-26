@@ -220,7 +220,8 @@ export type DriverObserver = {
 // Framework-free driver used by tests (and matching the hook's semantics) with a fake subscribe and fake clock.
 export function createBoardSubscriptionDriver(opts: {
   subscribe(attempt: number, observer: DriverObserver): () => void;
-  onEvent(event: unknown): void;
+  // Returns "resubscribe" for an event that does not fit the feed's state, as the hook's onEvent does.
+  onEvent(event: unknown): unknown;
   onState?(state: FeedWatchState): void;
   clock: DriverClock;
   notifyOnly?: boolean;
@@ -271,7 +272,7 @@ export function createBoardSubscriptionDriver(opts: {
               return;
             }
             dispatch({ type: "event" });
-            opts.onEvent(e);
+            if (opts.onEvent(e) === "resubscribe") dispatch({ type: "retry" });
           },
           closed: (error) => {
             if (stopped || activeAttempt !== attempt) return;
