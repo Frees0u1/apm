@@ -2,7 +2,7 @@
 // the bundled apm-flow (server/apm.ts, with fakes), and the pure view steps the client draws from (shared/panel.ts).
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createApm, FALLBACK_MS, inboxCount, LAST_READ_MAX_MS, partOf, PUSH_MS, refusalOf, sidebarHandler, sidebarOf, subscribeLoop, type ApmDeps } from "../server/apm.ts";
+import { createApm, FALLBACK_MS, feedHandler, inboxCount, LAST_READ_MAX_MS, partOf, PUSH_MS, refusalOf, sidebarHandler, sidebarOf, subscribeLoop, type ApmDeps } from "../server/apm.ts";
 import { fallbackArgs } from "../server/apm-worker.ts";
 import { renderMessage } from "../shared/i18n/render.mjs";
 import { panelSupervisorMode, type LiveSidebar } from "../shared/panel.ts";
@@ -1084,6 +1084,103 @@ test("sidebarHandler: unreadable settings close the subscription with the error"
   const s = subscribeSidebar(sidebarHandler(async () => { throw new Error("APM settings are invalid"); }, apm.watchSidebar));
   await s.ended;
   assert.equal(s.got.closed, "APM settings are invalid");
+});
+
+// The feeds of index.server.ts, each started the way the server starts it.
+function feedStarts(apm: ReturnType<typeof createApm>): [string, ReturnType<typeof feedHandler<{ repo: string }, unknown>>][] {
+  const parts = (["status", "inbox", "runs", "runtime"] as const).map((part): [string, ReturnType<typeof feedHandler<{ repo: string }, unknown>>] =>
+    [part, feedHandler<{ repo: string }, unknown>(({ repo }, push, signal) => apm.watch(repo, part, push, signal))]);
+  return [
+    ...parts,
+    ["for-you", feedHandler<{ repo: string }, unknown>(({ repo }, push, signal) => apm.watchForYou(repo, push, signal))],
+    ["line", feedHandler<{ repo: string }, unknown>(({ repo }, push, signal) => apm.watchLine(repo, push, signal))],
+  ];
+}
+
+function subscribeFeed(handler: ReturnType<typeof feedHandler<{ repo: string }, unknown>>, repo: string) {
+  const ctl = new AbortController();
+  const got: { events: unknown[]; closed: string | null } = { events: [], closed: null };
+  const close = (why: string) => { got.closed = why; ctl.abort(); };
+  const push = async (e: unknown) => { if (!ctl.signal.aborted) got.events.push(e); };
+  const ended = handler({ repo }, { push, signal: ctl.signal }).then(() => close("done"), (e: Error) => close(e.message));
+  return { got, ended, release: () => ctl.abort() };
+}
+
+test("feedHandler: a feed that cannot start closes the subscription with the error (#2068)", async () => {
+  const apm = createApm(fakes().deps);
+  for (const [name, handler] of feedStarts(apm)) {
+    const s = subscribeFeed(handler, "acme/gone");
+    await s.ended;
+    assert.equal(s.got.closed, "acme/gone is not one of the configured repositories.", name);
+    assert.equal(s.got.events.length, 0, name);
+  }
+});
+
+test("feedHandler: a started feed stays open past its first push, gets a later change and ends when the subscriber leaves (#2068)", async () => {
+  const turn = () => new Promise((res) => setImmediate(res));
+  for (const name of ["status", "inbox", "runs", "runtime", "for-you", "line"]) {
+    let id = "a";
+    const f = fakes();
+    const apm = createApm({ ...f.deps, line: { ...f.deps.line, identityOf: () => id, servedIdentity: () => undefined } });
+    const handler = feedStarts(apm).find(([n]) => n === name)![1];
+    const s = subscribeFeed(handler, "acme/widgets");
+    for (let i = 0; i < 5; i++) await turn();
+    // The line feed sends nothing at open; every other feed sends its first read.
+    const first = name === "line" ? 0 : 1;
+    assert.equal(s.got.events.length, first, `${name}: the first push`);
+    assert.equal(s.got.closed, null, `${name}: open after the start`);
+    // A change after the start: a decision, a run and a pause reach every panel part.
+    f.outputs["engine panel --live --json"] = panel({
+      live: true, decisions: [decision("d-9")], runs: [run(), run({ run: "r2", ref: { issue: 99, pr: null } })], runsTotal: 2,
+      runtime: [{ id: "rt-1", kind: "pause", provider: "codebuddy", reason: "test", by: "alice", at: iso(0), until: null }],
+    });
+    id = "b";
+    await apm.retry("acme/widgets", "r1");
+    apm.lineTicked("acme/widgets");
+    for (let i = 0; i < 5; i++) await turn();
+    assert.equal(s.got.events.length, first + 1, `${name}: a later change arrives`);
+    assert.equal(s.got.closed, null, `${name}: still open after the change`);
+    s.release();
+    await s.ended;
+    assert.equal(s.got.closed, "done", name);
+  }
+});
+
+test("feedHandler: a subscriber that leaves while the feed starts settles the handler with no error and leaves no timer (#2068)", async () => {
+  const turn = () => new Promise((res) => setImmediate(res));
+  // Two places where the start waits: the repository check and the first read (the line feed has no read).
+  for (const gate of ["checkRepo", "read"] as const) {
+    for (const name of ["status", "inbox", "runs", "runtime", "for-you", "line"]) {
+      if (gate === "read" && name === "line") continue;
+      let release!: () => void;
+      const held = new Promise<void>((r) => { release = r; });
+      const active = new Set<number>();
+      let tid = 0;
+      const f = fakes({
+        checkRepo: async (repo) => { if (gate === "checkRepo") await held; return repo; },
+        setTimer: (fn) => { const id = ++tid; active.add(id); void fn; return id; },
+        clearTimer: (h) => { active.delete(h as number); },
+      });
+      const apm = createApm({ ...f.deps, read: async (c, op, a) => { if (gate === "read") await held; return readVia(f.deps.cli)(c, op, a); } });
+      const handler = feedStarts(apm).find(([n]) => n === name)![1];
+      const s = subscribeFeed(handler, "acme/widgets");
+      await turn();
+      s.release();
+      release();
+      await s.ended;
+      assert.equal(s.got.closed, "done", `${name} (${gate}): settles with no error`);
+      assert.equal(active.size, 0, `${name} (${gate}): no timer left`);
+    }
+  }
+});
+
+test("feedHandler: a subscriber that left before the start starts no watch (#2068)", async () => {
+  let started = 0;
+  const handler = feedHandler<{ repo: string }, unknown>(async () => { started++; });
+  const ctl = new AbortController();
+  ctl.abort();
+  await handler({ repo: "acme/widgets" }, { push: async () => {}, signal: ctl.signal });
+  assert.equal(started, 0);
 });
 
 test("watchSidebar: a write to one repository reads only that repository again", async () => {

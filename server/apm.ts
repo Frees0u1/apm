@@ -161,16 +161,25 @@ export function sidebarOf(items: SidebarItem[], dayStart: number): SidebarSummar
   return out;
 }
 
-// The rich sidebar's subscription handler. Paseo closes a subscription when the promise its handler returned settles, so
-// this one stays pending until the subscriber leaves. A failure rejects it: the client then hears the error.
-export function sidebarHandler(repos: () => Promise<string[]>, watch: ReturnType<typeof createApm>["watchSidebar"]) {
-  return async ({ dayStart }: { dayStart: number }, { push, signal }: { push(event: SidebarSummary | HeartbeatEvent): Promise<void>; signal: AbortSignal }): Promise<void> => {
-    const list = await repos();
+// The subscription handler of a feed. Paseo closes a subscription when the promise its handler returned settles, so
+// this one stays pending until the subscriber leaves. A failure of `start` rejects it: the client then hears the error.
+// `start` returns once the watch runs; the watch itself ends at the abort.
+export function feedHandler<I, E>(start: (input: I, push: (event: E) => Promise<void>, signal: AbortSignal) => Promise<void>) {
+  return async (input: I, { push, signal }: { push(event: E): Promise<void>; signal: AbortSignal }): Promise<void> => {
     // An aborted signal fires no more event: a watch started now would never be cleaned up.
     if (signal.aborted) return;
-    await watch(list, dayStart, push, signal);
+    await start(input, push, signal);
     if (!signal.aborted) await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
   };
+}
+
+// The rich sidebar's subscription handler: the settings are read first, so an unreadable file reaches the subscriber.
+export function sidebarHandler(repos: () => Promise<string[]>, watch: ReturnType<typeof createApm>["watchSidebar"]) {
+  return feedHandler<{ dayStart: number }, SidebarSummary | HeartbeatEvent>(async ({ dayStart }, push, signal) => {
+    const list = await repos();
+    if (signal.aborted) return;
+    await watch(list, dayStart, push, signal);
+  });
 }
 
 // The liveness signal of an open subscription (docs/board.md "Subscription heartbeat"): one `heartbeatEvent()` every
