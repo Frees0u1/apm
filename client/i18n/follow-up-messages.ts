@@ -80,6 +80,7 @@ export const followUpMessages = {
   "followUp.editSchedule.title": "Edit schedule",
   "followUp.editSchedule.save": "Save",
   "followUp.editSchedule.saveA11y": "Save the schedule",
+  "followUp.editSchedule.turnsOnNote": "Saving turns this schedule on.",
   "followUp.scheduleSummary": "Schedule · {days} {time}",
   "followUp.scheduleSwitchA11y": "Schedule for {title}",
   "followUp.scheduleSaved": "Saved schedule for {title}",
@@ -108,6 +109,7 @@ export const followUpMessages = {
   "followUp.error.titleRequired": "Enter a title.",
   "followUp.error.subjectInvalid": "Enter a positive issue or PR number.",
   "followUp.error.questionRequired": "Enter a question.",
+  "followUp.error.flagPrefix": "Cannot start with a flag like --name or -x.",
   "followUp.error.daysRequired": "Select at least one day.",
   "followUp.error.timeInvalid": "Enter a time as HH:MM from 00:00 to 23:59.",
 } satisfies Record<string, Message>;

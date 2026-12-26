@@ -150,3 +150,9 @@ export function parseSubjectNumber(raw: string): { ok: true; value: number | und
   if (!Number.isSafeInteger(n)) return { ok: false };
   return { ok: true, value: n };
 }
+
+// Matches bin/cli.mjs checkArgs: option values starting with a CLI flag are rejected by the CLI parser.
+export const isCliFlagText = (raw: string): boolean => /^--[a-z]|^-[a-zA-Z]$/.test(raw.trim());
+
+// Saving an edited schedule through `follow-up schedule <id> --at <HH:MM> --days <set>` always sets scheduleOn: true.
+export const editScheduleTurnsOn = (f: Pick<FollowUpRow, "scheduleOn">): boolean => !f.scheduleOn;

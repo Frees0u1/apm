@@ -7,7 +7,7 @@ import { Animated, Text, View } from "react-native";
 import { followUpAdd, followUpSchedule } from "../shared/contracts";
 import type { FollowUpRow } from "../shared/panel.ts";
 import {
-  applyDayPreset, DAY_LABEL, DEFAULT_SCHEDULE_TIME, expandDays, FOLLOW_UP_DAYS, normalizeLocalTime, parseSubjectNumber, serializeDays, toggleDay,
+  applyDayPreset, DAY_LABEL, DEFAULT_SCHEDULE_TIME, editScheduleTurnsOn, expandDays, FOLLOW_UP_DAYS, isCliFlagText, normalizeLocalTime, parseSubjectNumber, serializeDays, toggleDay,
   type FollowUpDay,
 } from "./follow-ups";
 import { useT } from "./i18n";
@@ -104,15 +104,21 @@ function ScheduleFields({ enabled, onEnabledChange, days, onDaysChange, time, on
 
 type AddFormFields = { title: string; subject: string; question: string; scheduleOn: boolean; days: readonly FollowUpDay[]; time: string };
 
+function textFieldError(raw: string, requiredKey: "followUp.error.titleRequired" | "followUp.error.questionRequired", t: ReturnType<typeof useT>): string | null {
+  if (!raw.trim()) return t(requiredKey);
+  if (isCliFlagText(raw)) return t("followUp.error.flagPrefix");
+  return null;
+}
+
 function addFormErrors(f: AddFormFields, submitted: boolean, t: ReturnType<typeof useT>) {
   if (!submitted) return { titleError: null, subjectError: null, questionError: null, daysError: null, timeError: null };
   const parsedSubject = parseSubjectNumber(f.subject);
   const normalizedTime = normalizeLocalTime(f.time);
   const serializedDays = serializeDays(f.days);
   return {
-    titleError: !f.title.trim() ? t("followUp.error.titleRequired") : null,
+    titleError: textFieldError(f.title, "followUp.error.titleRequired", t),
     subjectError: !parsedSubject.ok ? t("followUp.error.subjectInvalid") : null,
-    questionError: !f.question.trim() ? t("followUp.error.questionRequired") : null,
+    questionError: textFieldError(f.question, "followUp.error.questionRequired", t),
     daysError: f.scheduleOn && !serializedDays ? t("followUp.error.daysRequired") : null,
     timeError: f.scheduleOn && !normalizedTime ? t("followUp.error.timeInvalid") : null,
   };
@@ -122,7 +128,7 @@ function buildAddPayload(f: AddFormFields) {
   const title = f.title.trim();
   const question = f.question.trim();
   const subject = parseSubjectNumber(f.subject);
-  if (!title || !question || !subject.ok) return null;
+  if (!title || !question || isCliFlagText(title) || isCliFlagText(question) || !subject.ok) return null;
   const schedule = f.scheduleOn ? { at: normalizeLocalTime(f.time), days: serializeDays(f.days) } : null;
   if (schedule && (!schedule.at || !schedule.days)) return null;
   return {
@@ -262,6 +268,11 @@ export function EditScheduleSheet({ repo, row, onSaved, onClose }: {
         <Text style={{ fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: c.foreground }}>{row.title}</Text>
         <ScheduleFields enabled days={days} onDaysChange={setDays} time={time} onTimeChange={setTime}
           daysError={daysError} timeError={timeError} disabled={busy} resetKey={row.id} />
+        {editScheduleTurnsOn(row) ? (
+          <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>
+            {t("followUp.editSchedule.turnsOnNote")}
+          </Text>
+        ) : null}
         {failure ? <InlineError text={failure} /> : null}
       </Animated.View>
     </Sheet>

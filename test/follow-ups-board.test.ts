@@ -8,7 +8,7 @@ import { forYouOf } from "../server/for-you.ts";
 import { createAnswered } from "../client/answered.ts";
 import { dropNeeds } from "../client/needs-you.ts";
 import {
-  applyDayPreset, expandDays, followUpCardKey, formatScheduleDays, latestReport, nextShown, normalizeLocalTime, parseSubjectNumber,
+  applyDayPreset, editScheduleTurnsOn, expandDays, followUpCardKey, formatScheduleDays, isCliFlagText, latestReport, nextShown, normalizeLocalTime, parseSubjectNumber,
   reportRunState, reportsNewestFirst, scheduleState, selectedRow, serializeDays, skipKind, toggleDay, unseenCardKey, HISTORY_MAX,
 } from "../client/follow-ups.ts";
 import { followUpAdd, followUpRemove, followUpReport, followUpSchedule, followUpSeen, forYouFeedSchema, queuedJobSchema, runRowSchema, type ForYouFeed } from "../shared/contracts.ts";
@@ -228,6 +228,10 @@ test("AC-1 (#2148): followUpAdd and followUpSchedule each run one apm-flow comma
   assert.equal(followUpAdd.input.safeParse({ repo: REPO, title: "T", question: "Q?", days: "mon,thu" }).success, false, "days requires at");
   assert.equal(followUpAdd.input.safeParse({ repo: REPO, title: "T", question: "Q?", at: "25:00", days: "daily" }).success, false);
   assert.equal(followUpAdd.input.safeParse({ repo: REPO, title: "T", question: "Q?", at: "09:00", days: "--on" }).success, false);
+  assert.equal(followUpAdd.input.safeParse({ repo: REPO, title: "--dry-run is broken", question: "Q?" }).success, false, "flag-like title refused");
+  assert.equal(followUpAdd.input.safeParse({ repo: REPO, title: "T", question: "--json output?" }).success, false, "flag-like question refused");
+  assert.equal(followUpAdd.input.safeParse({ repo: REPO, title: "-x", question: "Q?" }).success, false, "short flag title refused");
+  assert.equal(followUpAdd.input.safeParse({ repo: REPO, title: "Fix --dry-run", question: "- item check" }).success, true, "non-flag hyphen text allowed");
   assert.equal(followUpAdd.input.safeParse({ repo: REPO, title: "T", question: "Q?", at: "09:00", days: "mon,thu" }).success, true);
 
   assert.equal(followUpSchedule.input.safeParse({ repo: REPO, id: "--on", on: true }).success, false);
@@ -285,4 +289,13 @@ test("AC-2 (#2148): day-set helpers cover Daily, Weekdays, toggles, custom set r
   assert.deepEqual(parseSubjectNumber("0"), { ok: false });
   assert.deepEqual(parseSubjectNumber("-3"), { ok: false });
   assert.deepEqual(parseSubjectNumber("12a"), { ok: false });
+
+  // CLI flag prefix guard (matches bin/cli.mjs checkArgs) and Edit schedule turns-on notice.
+  assert.equal(isCliFlagText("--dry-run is broken"), true);
+  assert.equal(isCliFlagText("  --json"), true);
+  assert.equal(isCliFlagText("-x"), true);
+  assert.equal(isCliFlagText("Fix --dry-run"), false);
+  assert.equal(isCliFlagText("- bullet"), false);
+  assert.equal(editScheduleTurnsOn({ scheduleOn: false }), true);
+  assert.equal(editScheduleTurnsOn({ scheduleOn: true }), false);
 });
