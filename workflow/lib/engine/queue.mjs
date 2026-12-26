@@ -15,7 +15,7 @@ import { jobKey } from "./reviews.mjs";
 import { planState } from "../plan.mjs";
 import { handbackHold, isHandbackCard, postQueuedEvent } from "./asks.mjs";
 import { loopCardOpen } from "./verifier-loop.mjs";
-import { backlogBudget, readUsage, readUsageHistory } from "./quota.mjs";
+import { backlogBudget, readUsage } from "./quota.mjs";
 import { recoveryProviderStatus } from "./recovery.mjs";
 import { activeByRole, listRuns, readRun } from "./runs.mjs";
 import { activeBindings, clearRefusal, setRefusal, turnOver, dropStale, endTurn, eventFromJob, listBindings, overBudget, planTurn, postEvent, readBinding, sourceOf, stallBinding } from "./implementers.mjs";
@@ -149,7 +149,7 @@ export function recordDispatchOrder(engine, snap) {
 // 4. Fill capacity: route's jobs first, then ready work. Each job passes admit(); admitted ones are launched, or, with no
 // launcher, announced once as a `ready` signal. Work refused for capacity is never announced. Without a
 // launcher a queued job stays queued (and keeps its slot) until a run for it exists, so an ignored signal loses nothing.
-export async function fill(engine, jobs, snap, { rateLimited = false, skillsDrift = engine.skillsDrift?.() ?? [] } = {}) {
+export async function fill(engine, jobs, snap, { rateLimited = false, blocked, skillsDrift = engine.skillsDrift?.() ?? [] } = {}) {
   const out = { started: [], admitted: [], refused: [], dropped: [] };
   const now = engine.now();
   // An implementer follow-up (a revise, a turn of an issue that already has a bound implementer) is an event in the
@@ -186,13 +186,13 @@ export async function fill(engine, jobs, snap, { rateLimited = false, skillsDrif
   }
   const ready = work.fresh.map((i) => ({ role: "implementer", issue: i.number, phase: "implement", ready: true }));
   // Turns of bound implementers first: work in flight before new work.
-  await dispatchTurns(engine, snap, out, extra, extraRuns, open, { skillsDrift });
+  await dispatchTurns(engine, snap, out, extra, extraRuns, open, { skillsDrift, blocked });
   // The host start budget (host-load.mjs), read once for the tick: each new start or admission uses one.
   const hostStarts = hostStartsLeft(engine, now);
   let newStarts = 0;
   for (const entry of [...queued, ...ready.map((j) => ({ key: null, job: j }))]) {
     const { key } = entry;
-    const providerStatus = recoveryProviderStatus(engine, engine.now(), { extraRuns });
+    const providerStatus = recoveryProviderStatus(engine, engine.now(), { extraRuns, blocked });
     let { job } = entry;
     // A follow-up job whose record was removed meanwhile is dropped: there is nothing left to ask.
     if (job.role === "follow-up" && !getFollowUp(engine.state, job.followUp)) {
@@ -272,7 +272,7 @@ export async function fill(engine, jobs, snap, { rateLimited = false, skillsDrif
 // The next turn of every bound implementer with events waiting (implementers.mjs): one turn at a time; events that
 // arrived meanwhile are merged into it; events about an older head are dropped; a turn past a budget stalls the binding.
 // The binding's pinned provider and model go with the job; admit() still applies capacity, pauses, holds and quota.
-async function dispatchTurns(engine, snap, out, extra, extraRuns, open, { skillsDrift = engine.skillsDrift?.() ?? [] } = {}) {
+async function dispatchTurns(engine, snap, out, extra, extraRuns, open, { blocked, skillsDrift = engine.skillsDrift?.() ?? [] } = {}) {
   const now = engine.now();
   const prefix = engine.config?.branchPrefix || "";
   for (let b of listBindings(engine.state)) {
@@ -304,7 +304,7 @@ async function dispatchTurns(engine, snap, out, extra, extraRuns, open, { skills
       ...(b.provider ? { provider: b.provider, model: b.model, effort: b.thinking ?? null, pinned: true } : {}),
     };
     const issue = snap ? snap.issues.find((i) => i.number === b.issue) ?? null : undefined;
-    const ctx = gatherAdmitContext(engine.config, engine.dir, { state: engine.state, store: engine.store ?? null, job, now, issue, pr: prObj, openIssues: open, providerStatus: recoveryProviderStatus(engine, now, { extraRuns }), skillsDrift });
+    const ctx = gatherAdmitContext(engine.config, engine.dir, { state: engine.state, store: engine.store ?? null, job, now, issue, pr: prObj, openIssues: open, providerStatus: recoveryProviderStatus(engine, now, { extraRuns, blocked }), skillsDrift });
     for (const [role, n] of Object.entries(extra)) ctx.active[role] = (ctx.active[role] || 0) + n;
     const d = admit(job, ctx);
     if (!d.ok) {
@@ -327,7 +327,7 @@ async function dispatchTurns(engine, snap, out, extra, extraRuns, open, { skills
 // 4b. Backlog promotion: after fill has started Ready work, promote eligible Backlog issues to Ready
 // (with the existing one-line apm:promoted comment) when free implementer capacity and Backlog quota remain. The next
 // tick starts them through the normal admission gates.
-export async function promoteBacklog(engine, snap, filled = null) {
+export async function promoteBacklog(engine, snap, filled = null, blocked) {
   if (!snap || engine.dryRun || (!engine.launcher && !engine.promoteGh)) return [];
   if (!engine.config?.dispatch?.backlog?.enabled) return [];
   if (!engine.promoteGh && !engine.gh) return [];
@@ -354,9 +354,8 @@ export async function promoteBacklog(engine, snap, filled = null) {
 
   const st = engineState(engine);
   const usage = readUsage(st);
-  const usageHistory = readUsageHistory(st);
   const checkBudget = (plannedRuns) => {
-    let b = backlogBudget(engine.config, usage, now, { pausedProviders: gates.paused.providers, runs: plannedRuns, usageHistory });
+    let b = backlogBudget(engine.config, usage, now, { pausedProviders: gates.paused.providers, runs: plannedRuns, blocked });
     if (b.ok && engine.providerStatus) {
       const avail = roleProviders(engine.config, "implementer").find((t) => {
         const paused = gates.paused.providers[t] ?? gates.paused.providers[parseTarget(t).provider] ?? null;
