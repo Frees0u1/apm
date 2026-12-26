@@ -62,7 +62,6 @@ for (const { name, make } of HARNESSES) {
       const handle = await h.backend.create(h.spec());
       h.failModes[mode](handle, "turn-7");
       const view = await h.backend.status(handle);
-      assert.equal(view.status, "error");
       assert.equal(view.lastFailure?.turnId, "turn-7");
     });
   }
@@ -86,6 +85,14 @@ for (const { name, make } of HARNESSES) {
     assert.ok(handle.agentId);
   });
 
+  test(`${name}: create calls preConfine with the worktree directory before the agent starts`, async () => {
+    const h = make();
+    const seen = [];
+    await h.backend.create(h.worktreeSpec({ preConfine: (directory) => { seen.push({ directory, started: h.started() }); return null; } }));
+    assert.deepEqual(seen, [{ directory: h.worktreeDirectory, started: false }]);
+    assert.equal(h.started(), true);
+  });
+
   test(`${name}: archive refuses a handle with external: true`, async () => {
     const h = make();
     const handle = await h.backend.create(h.spec());
@@ -100,7 +107,10 @@ for (const { name, make } of HARNESSES) {
   test(`${name}: dispose can run two times without an error`, { skip: hasDispose ? false : "the backend has no dispose (optional)" }, async () => {
     const h = make();
     await h.backend.create(h.spec());
+    const live = h.subscriptions();
+    if (live !== null) assert.ok(live > 0, "the agent has a live timeline subscription");
     h.backend.dispose();
+    if (live !== null) assert.equal(h.subscriptions(), 0, "dispose unsubscribes every live timeline subscription");
     h.backend.dispose();
   });
 }

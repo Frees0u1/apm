@@ -103,9 +103,11 @@ export interface AgentView {
 
 /** The final assistant turn, the first report source. */
 export interface LastTurn {
-  id?: string;
+  /** Null when no entry of the turn carries an id. */
+  id?: string | null;
   text: string;
-  at: string;
+  /** Null when the last assistant entry has no timestamp. */
+  at: string | null;
 }
 
 export interface SkillsLoaded {
