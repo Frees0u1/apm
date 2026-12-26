@@ -426,6 +426,10 @@ function outputOutside(git, ctx) {
 }
 
 // The class of the part's words, git's safe global options removed.
+function requiresDirectCall(words) {
+  return words[0] === "base64" || words[0] === "fold" || APM_VERSION.test(words.join(" "));
+}
+
 function classifyGit(part, git, ctx) {
   const same = git.words.length === part.words.length;
   // A git read told to write its output to a file in the worktree is a write there, as a redirect would make it.
@@ -439,8 +443,7 @@ function classifyGit(part, git, ctx) {
   // The listing `find` is the part's own command too: `xargs` adds words from stdin (`-delete`, `-exec`, a path) and `env -C` changes the directory.
   if (!same && git.words[0] === "find") return null;
   // The `base64` decode filter likewise: `xargs` adds stdin words (`-o <path>`, a file operand) that the exact-line shape never saw.
-  if (!same && (git.words[0] === "fold" || APM_VERSION.test(git.words.join(" ")))) return null;
-  if (!same && git.words[0] === "base64") return null;
+  if (!same && requiresDirectCall(git.words)) return null;
   const c = classifyWords(git.words.join(" "), same ? ctx : { ...ctx, npmScripts: null }, git.words, same ? literalWords(part) : null);
   return c && ["git", "push"].includes(c.cap) && leavesWorktree(git, ctx) ? null : c;
 }
