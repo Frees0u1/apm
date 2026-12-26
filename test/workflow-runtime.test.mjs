@@ -360,6 +360,19 @@ test("doctor: versions and skill drift evaluation", () => {
     const blocking = skillsDrift(driftCfg, "/tmp/repo", { version: "0.2.0", installedFn: (_cfg, name, scope) => (name === "claude" && scope === "user" ? [u(v)] : [u(null)]) });
     assert.deepEqual(blocking.map((d) => d.blocking), [true], v);
   }
+  // A matching kit contract does not excuse a newer, another-major or unparseable stamp, in both checks.
+  const withC1 = (v) => ({ ...u(v), contract: "c1" });
+  for (const v of ["1.0.0", "0.3.0", "0.2.0-"]) {
+    const entries = skillsDrift(driftCfg, "/tmp/repo", { version: "0.2.0", contract: "c1", installedFn: (_cfg, name, scope) => (name === "claude" && scope === "user" ? [withC1(v)] : [u(null)]) });
+    assert.deepEqual(entries.map((d) => d.blocking), [true], v);
+    const check = evaluateSkills("claude", [{ scope: "user", units: [withC1(v)] }, { scope: "project", units: [u(null)] }], "0.2.0", true, null, "c1");
+    assert.deepEqual([check.ok, check.level], [false, "error"], v);
+  }
+  // Older skills in one scope and newer ones in the other: one entry for each, and each fix names its own scope.
+  const split = skillsDrift(driftCfg, "/tmp/repo", { version: "0.2.0", installedFn: (_cfg, name, scope) => (name === "claude" ? (scope === "user" ? [u("0.1.0")] : [u("0.3.0")]) : [u(null)]) });
+  assert.deepEqual(split.map((d) => [d.scope, d.blocking, d.installed]), [["user", false, "0.1.0"], ["project", true, "0.3.0"]]);
+  assert.match(split[1].detail, /--scope project/);
+  assert.match(split[0].detail, /--scope user/);
   const synced = skillsDrift(driftCfg, "/tmp/repo", {
     version: "0.2.0",
     installedFn: (_cfg, name, scope) => (name === "claude" && scope === "user" ? [u("0.2.0")] : [u(null)]),

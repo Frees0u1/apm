@@ -7,7 +7,7 @@ import path from "node:path";
 import { AGY_SETTINGS_PATH, commandValueWarnings, effectiveSpec, isAgy, renderProblems, settingsSource, wildcardRules } from "./agysettings.mjs";
 import { EXAMPLE_PATH, KIT_ROOT, loadConfig, memoryFile, repoRoot } from "./config.mjs";
 import { isPrimaryCheckout } from "./config/resolve.mjs";
-import { buildCommit, compat, versionRelation } from "./devversion.mjs";
+import { buildCommit, stampStatus } from "./devversion.mjs";
 import { configuredWrapperLocations, GH_HELPER_RE, isAgentSession, isWrapperDir, LEVEL, appDir, missingPermissions, requiredPermissions } from "./identity.mjs";
 import { labelDrift } from "./labels.mjs";
 import { checkMemory } from "./memory.mjs";
@@ -156,12 +156,11 @@ export function evaluateSkills(provider, scopes, version, required, commit = nul
   const owned = present.filter((u) => !isConflict(u));
   if (!required && !owned.length) return null;
   const complete = scopes.find(({ units }) => units.every((u) => u.version && !isConflict(u)));
-  const allDrift = present.filter((u) => compat(u, { version, commit, contract }) === "contract");
   // Skills of an older build of the same major version still work with this CLI: a warning, not a stop. A newer build,
-  // another major version or a version that does not parse fails closed.
-  const older = (u) => versionRelation(u.version, version) === "older";
-  const drift = allDrift.filter((u) => !older(u));
-  const olderDrift = allDrift.filter(older);
+  // another major version or a version that does not parse fails closed, also with a matching kit contract.
+  const status = (u) => stampStatus(u, { version, commit, contract });
+  const drift = present.filter((u) => status(u) === "blocked");
+  const olderDrift = present.filter((u) => status(u) === "older");
   if (drift.length) {
     const scope = drift[0].scope;
     const base = `${drift.length} installed unit(s) built for ${drift[0].version}, CLI is ${version}`;
@@ -214,22 +213,18 @@ export function skillsDrift(config, root = config?.root, { version = VERSION, co
       continue;
     }
     const present = scopes.flatMap(({ scope, units }) => units.filter((u) => u.version).map((u) => ({ ...u, scope })));
-    const drift = present.filter((u) => compat(u, { version, commit, contract }) === "contract");
-    if (drift.length) {
-      // Usually the skills lag behind the CLI. When the engine host found another copy than the shell's apm-flow (another
-      // npm prefix, or the plugin's bundled copy), engine.version names it: install the skills from that copy.
-      const fix = `apm-flow skills update --provider ${name} --scope ${drift[0].scope}, run with the apm-flow the engine uses (engine.version names it)`;
-      // blocking: false for skills of an older build of the same major version (they still work: a warning that names
-      // the fix); true for a newer build, another major version or one that does not parse (admission refuses).
-      out.push({
-        provider: name,
-        scope: drift[0].scope,
-        count: drift.length,
-        installed: drift[0].version,
-        cli: version,
-        blocking: drift.some((u) => versionRelation(u.version, version) !== "older"),
-        detail: `${name} (${drift.length} unit(s) built for ${drift[0].version}, CLI is ${version}; fix: ${fix})`,
-      });
+    // One entry for each scope and each kind, so every entry names the version and the scope that its fix updates.
+    // blocking: false for skills of an older build of the same major version (they still work: a warning that names the
+    // fix); true for a newer build, another major version or one that does not parse (admission refuses).
+    for (const { scope } of scopes) {
+      for (const blocking of [true, false]) {
+        const drift = present.filter((u) => u.scope === scope && stampStatus(u, { version, commit, contract }) === (blocking ? "blocked" : "older"));
+        if (!drift.length) continue;
+        // Usually the skills lag behind the CLI. When the engine host found another copy than the shell's apm-flow (another
+        // npm prefix, or the plugin's bundled copy), engine.version names it: install the skills from that copy.
+        const fix = `apm-flow skills update --provider ${name} --scope ${scope}, run with the apm-flow the engine uses (engine.version names it)`;
+        out.push({ provider: name, scope, count: drift.length, installed: drift[0].version, cli: version, blocking, detail: `${name} (${drift.length} unit(s) built for ${drift[0].version}, CLI is ${version}; fix: ${fix})` });
+      }
     }
   }
   return out;

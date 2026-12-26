@@ -359,6 +359,7 @@ function globalChoice(root: string | null, exists: (file: string) => boolean, re
   return { cli: null, mismatch: `the global apm-flow at ${global} does not speak engine host protocol ${ENGINE_HOST_PROTOCOL}, so the bundled copy runs; update it (npm i -g apm) or update and reload the plugin (paseo plugin update apm --yes, then paseo plugin reload apm)` };
 }
 let lastChoice: string | null = null;
+let lastMismatch: string | null = null;
 export async function locateEngineCli(opts: { npmRoot?: () => Promise<string | null>; read?: (file: string) => string | null; exists?: (file: string) => boolean; bundled?: () => Promise<string | null>; env?: Record<string, string | undefined>; log?: (line: string) => void } = {}): Promise<string | null> {
   const exists = opts.exists ?? existsSync;
   const override = (opts.env ?? process.env).APM_ENGINE_CLI;
@@ -372,11 +373,15 @@ export async function locateEngineCli(opts: { npmRoot?: () => Promise<string | n
     cli = found.cli ?? await bundled();
     mismatch = found.mismatch;
   }
+  const log = opts.log ?? ((line: string) => console.warn(line));
   if (cli !== lastChoice) {
-    const log = opts.log ?? ((line: string) => console.warn(line));
     log(`engine host: apm-flow is ${cli ?? "not found"}${override ? ` (APM_ENGINE_CLI=${override})` : ""}`);
-    if (mismatch) log(`engine host: warning: ${mismatch}`);
     lastChoice = cli;
+  }
+  // The mismatch is tracked next to the path: the bundled copy stays selected when an incompatible global one appears later.
+  if (mismatch !== lastMismatch) {
+    if (mismatch) log(`engine host: warning: ${mismatch}`);
+    lastMismatch = mismatch;
   }
   return cli;
 }

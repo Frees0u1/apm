@@ -3,7 +3,7 @@ import { ignore } from "../../../shared/ignore.mjs";
 import { listBindings, refusedEntries } from "./implementers.mjs";
 import { repoSlug } from "../state.mjs";
 import { failures, runDoctor, skillsDrift } from "../doctor.mjs";
-import { engineVersionCheck } from "../preflight.mjs";
+import { engineVersionCheck, stateWarningCheck } from "../preflight.mjs";
 import { VERSION } from "../skills.mjs";
 import { cancelRun, handOffIssues, handOffRun, pickHandoffTarget, pinnedHandoffs } from "./control.mjs";
 import { DEFAULT_BACKEND_KIND, isBackendKind, withBackend } from "./backends/factory.mjs";
@@ -133,7 +133,8 @@ export function formatQueuedJob(entry) {
 
 export function formatStatusSections({ dir, live, attention, queued, pauses, stoppedRuns, held, promotions, currentVersion = VERSION }) {
   const v = engineVersionCheck(readHealth(dir), currentVersion, quiesced(dir));
-  const driftText = v && !v.ok ? `\n\nEngine version drift:\n  ${v.detail}\n  fix: ${v.fix}` : "";
+  const s = stateWarningCheck(readHealth(dir));
+  const driftText = `${v && !v.ok ? `\n\nEngine version drift:\n  ${v.detail}\n  fix: ${v.fix}` : ""}${s ? `\n\nState version:\n  ${s.detail}\n  fix: ${s.fix}` : ""}`;
   const liveText = live.length ? `\n\nRuns:\n${live.map((r) => `  ${formatRun(r)}`).join("\n")}` : "";
   const runsText = attention.length ? `\n\nRuns needing attention:\n${attention.map((r) => `  ${formatRun(r)}`).join("\n")}` : "";
   const queuedText = queued.length ? `\n\nQueued:\n${queued.map((q) => `  ${formatQueuedJob(q)}`).join("\n")}` : "";

@@ -17,9 +17,9 @@ import { acquireLease, releaseLease } from "../workflow/lib/engine/lease.mjs";
 import { createRun, newRun, readRun, updateRun } from "../workflow/lib/engine/runs.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
 import { readHealth, tick } from "../workflow/lib/engine/tick.mjs";
-import { assertStateMigrated, INCOMPATIBLE_STATE_VERSION, STATE_NEEDS_MIGRATION, STATE_VERSION } from "../workflow/lib/engine/upgrade.mjs";
+import { assertStateMigrated, INCOMPATIBLE_STATE_VERSION, STATE_NEEDS_MIGRATION, STATE_VERSION, upgradeState } from "../workflow/lib/engine/upgrade.mjs";
 import { stateVersionWarning } from "../workflow/lib/engine/state/version.mjs";
-import { formatEngineStatus } from "../workflow/lib/engine/cli.mjs";
+import { formatEngineStatus, formatStatusSections } from "../workflow/lib/engine/cli.mjs";
 import { stateVersionCheck } from "../workflow/lib/preflight.mjs";
 import { enqueue } from "../workflow/lib/engine/signals.mjs";
 import { requestDecision } from "../workflow/lib/engine/decisions.mjs";
@@ -390,6 +390,41 @@ test("AC-1 (#2093): a live record that names the old state refuses; a newer stat
   const newer = cleanOldState(t, STATE_VERSION + 1);
   await assert.rejects(() => tick({ dir: newer, config: { repo: "acme/widgets", dispatch: {} }, now: () => T0, host: "h" }), (e) => e.code === INCOMPATIBLE_STATE_VERSION && /Install or update apm-flow/.test(e.message));
   assert.equal(stateVersionWarning(newer), null);
+});
+
+test("review (#2093): the live-record scan trusts no run index, reads claimed files, and covers a state object and the doctor check", async (t) => {
+  // A live run that names the old state, in a day folder that a stale index {} does not list.
+  const stale = cleanOldState(t, 4);
+  createRun(stale, newRun({ repo: "acme/widgets", role: "implementer", issue: 7, run: "live2", provider: "claude", model: "sonnet" }, T0), T0);
+  updateRun(stale, "live2", { note: `back in ${OLD}` }, T0);
+  writeJson(path.join(stale, "runs", "active.json"), {});
+  assert.throws(() => assertStateMigrated(stale), (e) => e.code === STATE_NEEDS_MIGRATION);
+  assert.ok(stateTargets(stale).some((s) => s.file.includes("live2")));
+  // A run that a crashed migration left in the claim folder.
+  const claimed = cleanOldState(t, 4);
+  fs.mkdirSync(path.join(claimed, "runs", "_migrating"), { recursive: true });
+  writeJson(path.join(claimed, "runs", "_migrating", "live3.json"), { v: 1, run: "live3", state: "running", note: OLD });
+  assert.throws(() => assertStateMigrated(claimed), (e) => e.code === STATE_NEEDS_MIGRATION);
+  assert.ok(stateTargets(claimed).some((s) => s.file.includes("_migrating")));
+  // upgradeState on a files backend object refuses like a path does, and stamps nothing.
+  const bare = cleanOldState(t, 4);
+  fs.rmSync(path.join(bare, "state.json"));
+  writeJson(path.join(bare, "queue.json"), { items: [{ issue: 8, state: OLD }] });
+  assert.throws(() => upgradeState(filesState(bare), { now: T0 }), (e) => e.code === STATE_NEEDS_MIGRATION);
+  assert.equal(fs.existsSync(path.join(bare, "state.json")), false);
+  // The doctor check reports the gate's refusal as an error with the reason and the fix.
+  const refused = stateVersionCheck(bare);
+  assert.deepEqual([refused.ok, refused.level], [false, "error"]);
+  assert.match(refused.detail, /live record still names/);
+  assert.match(refused.fix, /apm-flow migrate --apply/);
+  const newer = stateVersionCheck(cleanOldState(t, STATE_VERSION + 1));
+  assert.deepEqual([newer.ok, newer.level], [false, "error"]);
+  assert.match(newer.fix, /update apm-flow/);
+  // apm-flow status carries the state warning of the last tick.
+  const older = cleanOldState(t, 4);
+  await tick({ dir: older, config: { repo: "acme/widgets", dispatch: {} }, now: () => T0, host: "h" });
+  const sections = formatStatusSections({ dir: older, live: [], attention: [], queued: [], pauses: [], stoppedRuns: [], held: [], promotions: [] });
+  assert.match(sections.driftText, /State version:\n.*apm-flow migrate --apply/s);
 });
 
 test("review 3 and 4: every version below 5, and records without state.json, are refused; the migration runs the older steps", async (t) => {

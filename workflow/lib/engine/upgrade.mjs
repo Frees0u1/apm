@@ -23,6 +23,8 @@ export function upgradeState(dir, { now = Date.now(), maxVersion = STATE_VERSION
   }
   const state = stateOf(dir);
   state.checkVersion?.();
+  // A files backend passed as an object has the same live records as its directory path.
+  if (!migrated && typeof dir !== "string" && typeof state.dir === "string") assertStateMigrated(state.dir);
   const checkRecorded = (recorded) => {
     if (recorded > maxVersion) {
       const err = new Error(formatIncompatibleStateError(typeof dir === "string" ? dir : (state.dir ?? "<memory>"), recorded, maxVersion));

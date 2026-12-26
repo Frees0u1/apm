@@ -133,6 +133,14 @@ test("preflight: engine.version detects cliVersion mismatch and skillsDrift, and
     assert.match(mismatch.detail, /on-disk CLI is 0\.7\.1/);
   }
 
+  // A matching kit contract and commit do not excuse a newer, another-major or unparseable engine; a hot update still only warns.
+  const same = { commit: "57bf59e", contract: "c1" };
+  for (const cliVersion of ["0.7.2", "1.0.0", "0.7.1-", "garbage"]) {
+    assert.equal(engineVersionCheck({ cliVersion, ...same }, "0.7.1", null, same).level, "error", cliVersion);
+    assert.equal(engineVersionCheck({ cliVersion, ...same }, "0.7.1", { until: "2026-12-06T10:15:00Z", reason: "hot-update" }, same).level, "warn", cliVersion);
+  }
+  assert.equal(engineVersionCheck({ cliVersion: "0.7.1", ...same }, "0.7.1", null, same).ok, true);
+
   // Skills of an older build (blocking: false) warn with the fix; a newer, string or blocking entry stays an error.
   const olderSkills = engineVersionCheck({ cliVersion: "0.7.1", skillsDrift: [{ provider: "agy", scope: "user", count: 1, installed: "0.7.0", cli: "0.7.1", blocking: false, detail: "agy (1 unit(s) built for 0.7.0, CLI is 0.7.1)" }] }, "0.7.1");
   assert.deepEqual([olderSkills.ok, olderSkills.level, olderSkills.fix], [false, "warn", "apm-flow skills update for each provider named above"]);
@@ -175,6 +183,20 @@ test("preflight: engine.version detects cliVersion mismatch and skillsDrift, and
   const panel = panelState({ config, dir, now: Date.parse("2026-12-06T10:00:05Z") });
   assert.ok(panel.preflight);
   assert.ok(panel.preflight.failed.some((f) => f.id === "engine.version" && f.command === "paseo plugin reload apm"));
+});
+
+test("panelState: the state warning of the last tick is live, and a cached state.version entry is not shown", () => {
+  const dir = tmp("apm-panel-state-");
+  const now = Date.parse("2026-12-06T10:00:05Z");
+  const health = { v: 1, host: "h", pid: 1, lastTick: "2026-12-06T10:00:00Z", durationMs: 5, error: null, runs: {} };
+  writeJson(path.join(dir, "engine.json"), { ...health, stateWarning: "APM state is at version 4; run apm-flow migrate --apply" });
+  const warned = panelState({ config, dir, now }).preflight;
+  assert.deepEqual(warned.failed.filter((f) => f.id === "state.version").map((f) => f.level), ["warn"]);
+  assert.match(warned.failed.find((f) => f.id === "state.version").fix, /apm-flow migrate --apply/);
+  // After the migration the tick writes no warning; the cached entry of an older doctor run is dropped.
+  writeJson(path.join(dir, "engine.json"), health);
+  writeJson(path.join(dir, PREFLIGHT), { at: "2026-12-06T09:00:00Z", results: [{ id: "state.version", ok: false, level: "warn", detail: "old", fix: "x" }] });
+  assert.deepEqual(panelState({ config, dir, now }).preflight.failed, []);
 });
 
 test("hardOffTick returns health with cliVersion and skillsDrift", async () => {

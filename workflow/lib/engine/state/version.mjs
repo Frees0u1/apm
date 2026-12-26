@@ -74,9 +74,10 @@ const jsonFiles = (d) => list(d).filter((n) => n.endsWith(".json"));
 
 // The live state documents: [{ file, doc }]. Live means a document the engine reads again: the single documents, the
 // implementer bindings, open decisions, open signals, and runs that are live or not yet routed. Finished runs,
-// answered decisions, acknowledged signals and the event log are history. `fast`: read only the days that the run
-// index (runs/active.json) names, not every day folder (the gate runs on each tick of an older state).
-export function liveStateDocs(dir, { fast = false } = {}) {
+// answered decisions, acknowledged signals and the event log are history. Every day folder is read, and so are the
+// files a run-store migration claimed (runs/_migrating): the run index (runs/active.json) may be stale after an
+// interrupted migration, so it is not trusted here.
+export function liveStateDocs(dir) {
   const out = [];
   const add = (file, keep) => {
     const doc = readJson(file, null);
@@ -89,14 +90,13 @@ export function liveStateDocs(dir, { fast = false } = {}) {
   const runs = path.join(dir, "runs");
   const live = (r) => r && typeof r === "object" && r.run && indexed(r);
   for (const f of jsonFiles(runs).filter((n) => n !== "active.json")) add(path.join(runs, f), live);
-  const index = fast ? readJson(path.join(runs, "active.json"), null) : null;
-  const days = index && typeof index === "object" ? [...new Set(Object.values(index).filter((d) => typeof d === "string" && DAY.test(d)))] : list(runs).filter((n) => DAY.test(n));
-  for (const d of days) for (const f of jsonFiles(path.join(runs, d))) add(path.join(runs, d, f), live);
+  for (const f of jsonFiles(path.join(runs, "_migrating"))) add(path.join(runs, "_migrating", f), live);
+  for (const d of list(runs).filter((n) => DAY.test(n))) for (const f of jsonFiles(path.join(runs, d))) add(path.join(runs, d, f), live);
   return out;
 }
 
 // Whether a live record still names the old state: the one data change that no older reader can handle.
-const hasLiveOldState = (dir) => liveStateDocs(dir, { fast: true }).some(({ doc }) => renameInValue(doc).count > 0);
+const hasLiveOldState = (dir) => liveStateDocs(dir).some(({ doc }) => renameInValue(doc).count > 0);
 
 // The reason and the fix for an older state directory that can still be read: a message that names apm-flow migrate,
 // or null when the directory is current, new or newer.
