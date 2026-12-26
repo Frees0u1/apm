@@ -560,7 +560,7 @@ export function migrate(store, { apply = false, force = false, name = "default",
     if (languageIsEmpty(language[i])) return;
     failed.push(...language[i].errors.map((e) => `${language[i].repo}: ${e}`));
     try {
-      languageDone.push({ repo: language[i].repo, ...applyLanguage(t.store) });
+      if (language[i].files.length) languageDone.push({ repo: language[i].repo, ...applyLanguage(t.store) });
       lines.push(formatLanguage(language[i], { applied: true }));
     } catch (e) {
       failed.push(String(e.message));

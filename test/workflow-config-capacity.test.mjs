@@ -16,6 +16,14 @@ const tmp = (p) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p)));
 
 // A valid repository config: the kit's template.
 const TEMPLATE = fs.readFileSync(new URL("../workflow/templates/apm.example.yml", import.meta.url), "utf8").replace("[octocat]", "[alice]");
+
+test("capacity: insert after a block scalar before the next comment", () => {
+  const example = "maintainers: [alice]    # Owners\ndispatch:\n  maxImplementers: 4    # Limit\n  capacity:\n    note: |\n      Text\n# Review\nreview: {}\n";
+  const { root, store } = setup({ example });
+  applyCapacity(store);
+  assert.equal(read(path.join(root, ".github", "apm.example.yml")),
+    "maintainers: [alice]    # Owners\ndispatch:\n  capacity:\n    note: |\n      Text\n    implementer: 4    # Limit\n# Review\nreview: {}\n");
+});
 const CAP = "capacity:\n    implementer: 5\n";
 const withOldKey = (value) => TEMPLATE.replace(CAP, `maxImplementers: ${value}\n`);
 
@@ -196,6 +204,29 @@ test("capacity migrate: repository templates and an override on the dispatch map
   assert.match(read(store.profileFile("empty")), /implementer: 4/);
   assert.deepEqual(store.runtime()[0].value, { provider: "claude", capacity: { implementer: 1 } });
   assert.equal(capacityIsEmpty(planCapacity(store)), true);
+});
+
+test("capacity migrate: unsafe profiles do not block other files or overrides", () => {
+  const { root, store } = setup({ example: withOldKey(3) });
+  const unsafe = [
+    "dispatch: {maxImplementers: 1}\n",
+    "dispatch:\n  maxImplementers: &limit 2\n",
+    "limit: &limit 2\ndispatch:\n  maxImplementers: *limit\n",
+    "dispatch:\n  maxImplementers: 2\n  capacity: {planner: 1}\n",
+  ];
+  unsafe.forEach((text, i) => profile(store, `bad${i}`, text));
+  profile(store, "good", "dispatch:\n  maxImplementers: 4\n");
+  fs.writeFileSync(store.runtimeFile, JSON.stringify({ version: 1, entries: [
+    { id: "o1", kind: "override", at: "2026-12-18T09:00:00Z", by: "alice", key: "dispatch.maxImplementers", value: 1 },
+  ] }));
+  const plan = planCapacity(store);
+  assert.equal(plan.errors.length, unsafe.length);
+  assert.equal(plan.files.length, 2);
+  assert.match(formatCapacity(plan), /blocked: profile bad0\.yml: .*edit it by hand/);
+  assert.deepEqual(applyCapacity(store, { by: "alice" }), { files: 2, runtime: 1 });
+  unsafe.forEach((text, i) => assert.equal(read(store.profileFile(`bad${i}`)), text));
+  assert.match(read(store.profileFile("good")), /implementer: 4/);
+  assert.match(read(path.join(root, ".github", "apm.example.yml")), /implementer: 3/);
 });
 
 test("capacity migrate: a capacity key that is not a mapping is reported for hand edit and stops nothing else", () => {

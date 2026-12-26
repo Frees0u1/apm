@@ -1,0 +1,18 @@
+maintainers: [name]    # Owners
+issueTypes: [Bug, Feature, Task]    # Types
+intake:
+  state: Triage
+submit:
+  # Text language
+  language: en
+quota:
+  enabled: true
+
+# Statistics
+stats:
+  prices: {}
+# Review rules
+review:
+  domains:
+    - name: backend
+      focus: Check the error messages and confirm that the file stays intact when a write fails during migration.
