@@ -5,8 +5,8 @@ import { lineBriefSchema, type LineBrief } from "../shared/agents-line.ts";
 import { FACTORY } from "../client/agents-line.ts";
 import { CATALOGS } from "../client/i18n/catalogs/index.ts";
 import { createI18n, t } from "../client/i18n/index.ts";
-import type { RunRow } from "../shared/contracts.ts";
-import { badgeOf, OTHER, handOffText, staleCredentialsText, headlineAge, headlineText, briefActions, briefIssue, briefView, crateBrief, issueBrief, robotBrief, rowBrief, selectedRun, span, withDiagnostics, type BriefRow } from "../client/task-brief.ts";
+import { rowOfRecord, type RunRow } from "../shared/contracts.ts";
+import { badgeOf, OTHER, handOffText, staleCredentialsText, headlineAge, headlineText, briefActions, briefIssue, briefView, crateBrief, issueBrief, robotBrief, rowBrief, selectedRun, span, carriesDiagnostics, withDiagnostics, type BriefRow } from "../client/task-brief.ts";
 
 const T = Date.parse("2026-12-18T10:00:00.000Z");
 const iso = (min: number) => new Date(T + min * 60_000).toISOString();
@@ -381,4 +381,15 @@ test("a compact feed row takes its delivery and denials from the run record, and
   assert.equal(own.denials, null);
   // A record with no delivery keeps the feed row's delivery.
   assert.deepEqual(withDiagnostics(compact, { run: "r2" }).delivery, compact.delivery);
+});
+
+test("a row from a run record or a page carries its diagnostics, so the brief reads the record again only for a compact feed row", () => {
+  const compactRow = row("failed", { delivery: { source: "report", lastError: null, publishError: null } as RunRow["delivery"] });
+  assert.equal(carriesDiagnostics(compactRow), false);
+  assert.equal(carriesDiagnostics(row("failed")), false);
+  const fromRecord = rowOfRecord({ run: "r2", role: "implementer", ref: { issue: 7, pr: null }, state: "failed", times: {}, delivery: { source: "report", checked: ["inbox"] } })!;
+  assert.equal(carriesDiagnostics(fromRecord), true);
+  const noEvidence = rowOfRecord({ run: "r2", role: "implementer", ref: { issue: 7, pr: null }, state: "failed", times: {}, delivery: { source: "report" } })!;
+  assert.equal(carriesDiagnostics(noEvidence), true);
+  assert.equal(carriesDiagnostics(rowOfRecord({ run: "r2", role: "implementer", ref: null, state: "failed", times: {} })!), false);
 });

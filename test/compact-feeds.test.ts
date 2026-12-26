@@ -205,3 +205,18 @@ test("compact for-you leaves out what no view reads, parses with the schema and 
   assert.deepEqual(compactForYou(empty), { needsYou: { items: [], counts: { question: 0, approval: 0, run: 0, pr: 0 }, total: 0 } });
   assert.doesNotThrow(() => forYouFeedSchema.parse({ repo: REPO, forYou: compactForYou(empty), error: null }));
 });
+
+test("compact for-you keeps an empty action of a follow-up report and drops only a null one", () => {
+  const model = forYouModel();
+  const row = (action: string | null) => ({ ...model.followUps![0], reports: [{ ...model.followUps![0].reports[0], action }] });
+  const withAction = (action: string | null) => forYouSchema.parse(compactForYou({ ...model, followUps: [row(action)], needsYou: { ...model.needsYou, items: [] } }));
+  assert.equal(withAction("").followUps![0].reports[0].action, "");
+  assert.equal(withAction(null).followUps![0].reports[0].action, null);
+  assert.equal(withAction("Open it").followUps![0].reports[0].action, "Open it");
+  const card = (action: string | null) => {
+    const item = model.needsYou.items.find((i) => i.kind === "followUp")!;
+    return forYouSchema.parse(compactForYou({ ...model, needsYou: { ...model.needsYou, items: [{ ...item, report: { ...(item as { report: object }).report, action } } as never] } }));
+  };
+  assert.equal((card("").needsYou.items[0] as { report: { action: string | null } }).report.action, "");
+  assert.equal((card(null).needsYou.items[0] as { report: { action: string | null } }).report.action, null);
+});

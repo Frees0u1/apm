@@ -17,7 +17,7 @@ import { useT } from "./i18n";
 import { Btn, InlineError, MONO, msg, Sheet, Skeleton, useUi } from "./kit";
 import { RunDiagnostics } from "./RunDenials";
 import { RunAvatar, runTitle, StatePill } from "./run-ui";
-import { briefActions, briefView, handOffText, headlineAge, headlineText, staleCredentialsText, withDiagnostics, type BriefRow, type BriefTarget } from "./task-brief";
+import { briefActions, briefView, handOffText, headlineAge, headlineText, carriesDiagnostics, staleCredentialsText, withDiagnostics, type BriefRow, type BriefTarget } from "./task-brief";
 import { optical, radius, space, type } from "./tokens";
 import { useConfirm } from "./useConfirm";
 import { useNow } from "./useNow";
@@ -123,7 +123,7 @@ function SingleRun(p: Body) {
 function Selected(p: Body & { detail?: Shown<RunDetail> | null }) {
   const get = useRpc(runGet);
   const row = p.t.row;
-  const own = useKeyedRead(p.detail === undefined && row ? readKey(p.t) : null, () => get({ repo: p.repo, run: row!.run }) as Promise<RunDetail>);
+  const own = useKeyedRead(p.detail === undefined && row && !carriesDiagnostics(row) ? readKey(p.t) : null, () => get({ repo: p.repo, run: row!.run }) as Promise<RunDetail>);
   if (!row) return null;
   const r = withDiagnostics(row, (p.detail === undefined ? own : p.detail)?.data?.run);
   const act = briefActions(r, p.t.run);

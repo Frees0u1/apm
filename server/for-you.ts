@@ -75,7 +75,7 @@ function compactFollowUp(f: FollowUpRow): Obj {
   const row = Object.fromEntries(Object.entries(rest).filter(([k, v]) => v !== null && !(k === "scheduleOn" && v === false)));
   return {
     ...row,
-    reports: reports.map((r) => ({ at: r.at, status: r.status, summary: r.summary, ...(r.changes.length ? { changes: r.changes } : {}), ...(r.action ? { action: r.action } : {}) })),
+    reports: reports.map((r) => ({ at: r.at, status: r.status, summary: r.summary, ...(r.changes.length ? { changes: r.changes } : {}), ...(r.action !== null ? { action: r.action } : {}) })),
   };
 }
 
@@ -88,7 +88,7 @@ function compactItem(it: ForYouItem): Obj {
       const { pr, issue, head, approvedHead, stage, why, needsYou } = it.entry;
       return { ...it, entry: { pr, ...(issue == null ? {} : { issue }), head, ...(approvedHead == null ? {} : { approvedHead }), stage, why, needsYou } };
     }
-    case "followUp": return { ...it, report: { at: it.report.at, status: it.report.status, ...(it.report.action ? { action: it.report.action } : {}) } };
+    case "followUp": return { ...it, report: { at: it.report.at, status: it.report.status, ...(it.report.action !== null ? { action: it.report.action } : {}) } };
   }
 }
 

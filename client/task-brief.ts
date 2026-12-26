@@ -272,6 +272,10 @@ export const staleCredentialsText = (t: T, pool: string, provider: string): stri
 // A compact `apm.runs` row has no delivery detail (`source` and the errors stay; `checked`, `evidence` and `denials` go).
 // The brief reads the whole run with `apm.run.get` and draws its delivery and denials from that record, as the engine's panel
 // row shows them (workflow/lib/engine/panel.mjs `slimRun`). While the record loads, or when the read fails, the feed row stands.
+// A row built from a run record (a deep link) or read from a page (`apm.runs.page`, `apm.attention.page`) already has the
+// delivery detail: its `delivery.evidence` key is there, null or a list. A compact feed row has no such key. The brief reads the
+// record again only for a row without it.
+export const carriesDiagnostics = (row: RunRow): boolean => !!row.delivery && "evidence" in row.delivery;
 const text = (v: unknown): string | null => (typeof v === "string" ? v : null);
 export function withDiagnostics(row: RunRow, record: Record<string, unknown> | null | undefined): RunRow {
   if (!record) return row;
