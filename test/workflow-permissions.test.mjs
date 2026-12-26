@@ -108,14 +108,40 @@ test("permissionLocation moves only with an absolute XDG_CONFIG_HOME and ignores
   assert.equal(relative, unset);
 });
 
+test("readPermissions gives a linked worktree its own git directory and a primary checkout none", (t) => {
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "apm-permissions-gitdir-")));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const repo = path.join(tmp, "repo");
+  const worktree = path.join(tmp, "worktree");
+  git(tmp, "init", repo);
+  git(repo, "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "Initial");
+  git(repo, "worktree", "add", "--detach", worktree);
+  const read = () => '{"allowGitMetadata":true}';
+  const inWorktree = readPermissions(worktree, "codex", read);
+  assert.equal(inWorktree.worktreeGitDir, fs.realpathSync(path.join(repo, ".git", "worktrees", "worktree")));
+  assert.equal(inWorktree.gitDir, fs.realpathSync(path.join(repo, ".git")));
+  assert.equal(readPermissions(repo, "codex", read).worktreeGitDir, "");
+  const command = ["codex", "exec", "--sandbox", "workspace-write", "implement"];
+  const roots = (profile) => applyLocalPermissions(command, "codex", profile).find((a) => a.startsWith("sandbox_workspace_write.writable_roots="));
+  assert.equal(roots(inWorktree), `sandbox_workspace_write.writable_roots=${JSON.stringify([inWorktree.gitDir, inWorktree.worktreeGitDir])}`);
+  assert.equal(roots(readPermissions(repo, "codex", read)), `sandbox_workspace_write.writable_roots=${JSON.stringify([inWorktree.gitDir])}`);
+});
+
 test("provider options preserve sandbox mode and explicit overrides", () => {
   const root = path.dirname(cli);
-  const { file, gitDir } = permissionLocation(root, "codex");
+  const { file } = permissionLocation(root, "codex");
   const profile = readPermissions(root, "codex", () => '{"networkAccess":true,"allowGitMetadata":true}');
   const codex = ["codex", "exec", "--sandbox", "workspace-write", "implement"];
-  assert.deepEqual(applyLocalPermissions(codex, "codex", profile), [
+  // A linked worktree also gets its own git directory; a primary checkout (empty worktreeGitDir) only the common one.
+  const linked = applyLocalPermissions(codex, "codex", { ...profile, gitDir: "/r/.git", worktreeGitDir: "/r/.git/worktrees/w" });
+  assert.deepEqual(linked, [
     "codex", "-c", "sandbox_workspace_write.network_access=true",
-    "-c", `sandbox_workspace_write.writable_roots=${JSON.stringify([gitDir])}`, ...codex.slice(1),
+    "-c", 'sandbox_workspace_write.writable_roots=["/r/.git","/r/.git/worktrees/w"]', ...codex.slice(1),
+  ]);
+  const primary = applyLocalPermissions(codex, "codex", { ...profile, gitDir: "/r/.git", worktreeGitDir: "" });
+  assert.deepEqual(primary, [
+    "codex", "-c", "sandbox_workspace_write.network_access=true",
+    "-c", 'sandbox_workspace_write.writable_roots=["/r/.git"]', ...codex.slice(1),
   ]);
   assert.deepEqual(applyLocalPermissions(codex, "codex", null), codex);
   const review = ["codex", "exec", "review", "--sandbox", "read-only"];

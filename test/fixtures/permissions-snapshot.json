@@ -882,14 +882,15 @@
         "-c",
         "sandbox_workspace_write.network_access=true",
         "-c",
-        "sandbox_workspace_write.writable_roots=[\"/w/.git\"]"
+        "sandbox_workspace_write.writable_roots=[\"/w/.git\",\"/w/.git/worktrees/issue-1\"]"
       ],
       "launch": {
         "sandbox_mode": "workspace-write",
         "sandbox_workspace_write": {
           "network_access": true,
           "writable_roots": [
-            "/w/.git"
+            "/w/.git",
+            "/w/.git/worktrees/issue-1"
           ]
         }
       },
@@ -915,14 +916,15 @@
         "-c",
         "sandbox_workspace_write.network_access=true",
         "-c",
-        "sandbox_workspace_write.writable_roots=[\"/w/.git\"]"
+        "sandbox_workspace_write.writable_roots=[\"/w/.git\",\"/w/.git/worktrees/issue-1\"]"
       ],
       "launch": {
         "sandbox_mode": "workspace-write",
         "sandbox_workspace_write": {
           "network_access": true,
           "writable_roots": [
-            "/w/.git"
+            "/w/.git",
+            "/w/.git/worktrees/issue-1"
           ]
         }
       },

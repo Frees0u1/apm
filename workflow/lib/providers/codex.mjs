@@ -32,7 +32,8 @@ const localProfile = {
   apply(command, profile) {
     const args = [];
     if (Object.hasOwn(profile.settings, "networkAccess")) args.push("-c", `sandbox_workspace_write.network_access=${profile.settings.networkAccess}`);
-    if (profile.settings.allowGitMetadata) args.push("-c", `sandbox_workspace_write.writable_roots=${JSON.stringify([profile.gitDir])}`);
+    // The common git dir, plus the git dir of a linked worktree: Codex makes the latter read-only, which overrides the former.
+    if (profile.settings.allowGitMetadata) args.push("-c", `sandbox_workspace_write.writable_roots=${JSON.stringify([profile.gitDir, profile.worktreeGitDir].filter(Boolean))}`);
     return args.length ? [command[0], ...args, ...command.slice(1)] : command;
   },
 };
@@ -100,7 +101,9 @@ export function validateRulesText(text) {
 function compile({ caps, vars, config, apm, tier0 }) {
   const args = ["--sandbox", writes(caps) ? "workspace-write" : "read-only"];
   const network = needsNetwork(caps);
-  const roots = caps.includes("git") && vars.gitcommon ? [vars.gitcommon] : null;
+  // {gitdir} (a linked worktree's own git directory) is a root too: Codex adds it read-only, which overrides the writable
+  // {gitcommon} above it. It is "" in a primary checkout, so only {gitcommon} is writable there.
+  const roots = caps.includes("git") && vars.gitcommon ? [vars.gitcommon, vars.gitdir].filter(Boolean) : null;
   const launch = { sandbox_mode: "workspace-write", sandbox_workspace_write: { network_access: network, ...(roots && writes(caps) ? { writable_roots: roots } : {}) } };
   if (writes(caps)) {
     args.push("-c", `sandbox_workspace_write.network_access=${network}`);

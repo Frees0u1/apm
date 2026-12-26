@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { xdgConfigBase } from "../../server/apm-paths.mjs";
 import { gitCommonDir } from "./config.mjs";
+import { gitDirs } from "./git-dirs.mjs";
 import { exampleProfile } from "./policy.mjs";
 import { isUnsandboxed } from "./providers.mjs";
 import { AGY_LOCAL_ROLES } from "./providers/agy.mjs";
@@ -56,7 +57,8 @@ export function readPermissions(root, provider, read = readFile) {
   }
   const local = providerFor(provider).localProfile;
   if (!isObject(settings) || !local.validate(settings)) throw new Error(`${location.file}: expected ${local.expected}`);
-  return { ...location, settings };
+  // worktreeGitDir: the git directory of a linked worktree at `root` (<primary>/.git/worktrees/<name>), "" in the primary checkout.
+  return { ...location, worktreeGitDir: gitDirs(root).gitdir, settings };
 }
 
 // Why `permissions run` refuses a provider (agy), or undefined.
