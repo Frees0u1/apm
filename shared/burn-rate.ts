@@ -81,6 +81,18 @@ export function providerSpeeds(providers: ProviderBlock[], now: number): Provide
   return out;
 }
 export type QuotaWindow = NonNullable<ProviderBlock["quota"]>["windows"][number];
+// Stamp of the open compact session windows for on-demand quota history refreshes: null when no open chart needs
+// `apm.quota.history` (closed, or inline `history` is already present), otherwise changes whenever an open window's
+// `speed.at` or `usedPercent` advances so an open chart refreshes as new samples arrive.
+export function compactHistoryStamp(provider: ProviderBlock, openKeys: ReadonlySet<string>): string | null {
+  if (!openKeys.size) return null;
+  const open = (provider.quota?.windows ?? []).filter(
+    (w) => isSessionWindow(w) && w.history === undefined && openKeys.has(`${provider.name}:${w.pool ?? ""}`),
+  );
+  if (!open.length) return null;
+  return open.map((w) => `${w.id ?? ""}\0${w.name}\0${w.pool ?? ""}\0${w.speed?.at ?? ""}\0${w.usedPercent ?? ""}`).join("\n");
+}
+
 // The same for a given set of windows (one agy pool): its session window and speed, null with no session window.
 export function windowSpeed(provider: string, windows: QuotaWindow[], now: number): ProviderSpeed | null {
   const w = windows.find(isSessionWindow);

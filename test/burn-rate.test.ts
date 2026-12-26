@@ -262,3 +262,27 @@ test("windowSpeed: compact speed scalar applies STALE_MS on the client when hist
   assert.deepEqual(burnRate.windowSpeedSample({ history: hist([35, 10], [25, 40]) }), { perMinute: 3, at: NOW - 25 * MIN });
   assert.equal(burnRate.windowSpeedSample({ history: hist([0, 40]) }), null);
 });
+
+test("compactHistoryStamp: refreshes open compact charts when speed.at or usedPercent changes and ignores closed or inline-history windows", () => {
+  const mk = (windows: NonNullable<ProviderBlock["quota"]>["windows"]): ProviderBlock =>
+    ({ name: "agy", allowed: true, running: [], pause: null, quota: { error: null, windows }, status: null });
+  const openGemini = new Set(["agy:gemini"]);
+  // Closed chart or inline history returns null.
+  assert.equal(burnRate.compactHistoryStamp(mk([{ id: "5h", name: "Session", pool: "gemini", usedPercent: 40, resetsAt: null, speed: { perMinute: 1, at: NOW } }]), new Set()), null);
+  assert.equal(burnRate.compactHistoryStamp(mk([{ id: "5h", name: "Session", pool: "gemini", usedPercent: 40, resetsAt: null, history: hist([10, 20], [0, 40]) }]), openGemini), null);
+  // Open compact chart produces a non-null stamp that changes when speed transitions null -> value, speed.at advances, or usedPercent changes.
+  const sNull = burnRate.compactHistoryStamp(mk([{ id: "5h", name: "Session", pool: "gemini", usedPercent: 40, resetsAt: null, speed: null }]), openGemini);
+  const sVal = burnRate.compactHistoryStamp(mk([{ id: "5h", name: "Session", pool: "gemini", usedPercent: 40, resetsAt: null, speed: { perMinute: 1, at: NOW } }]), openGemini);
+  const sLater = burnRate.compactHistoryStamp(mk([{ id: "5h", name: "Session", pool: "gemini", usedPercent: 40, resetsAt: null, speed: { perMinute: 1, at: NOW + 5 * MIN } }]), openGemini);
+  const sUsed = burnRate.compactHistoryStamp(mk([{ id: "5h", name: "Session", pool: "gemini", usedPercent: 45, resetsAt: null, speed: { perMinute: 1, at: NOW + 5 * MIN } }]), openGemini);
+  assert.ok(sNull && sVal && sLater && sUsed);
+  assert.notEqual(sNull, sVal);
+  assert.notEqual(sVal, sLater);
+  assert.notEqual(sLater, sUsed);
+  // Changes to a closed pool do not change the open pool's stamp.
+  const sOtherPool = burnRate.compactHistoryStamp(mk([
+    { id: "5h", name: "Session", pool: "gemini", usedPercent: 45, resetsAt: null, speed: { perMinute: 1, at: NOW + 5 * MIN } },
+    { id: "5h", name: "Session", pool: "claude-gpt", usedPercent: 80, resetsAt: null, speed: { perMinute: 2, at: NOW + 10 * MIN } },
+  ]), openGemini);
+  assert.equal(sOtherPool, sUsed);
+});

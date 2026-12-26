@@ -15,7 +15,7 @@ import { Press, TABULAR, useUi } from "./kit";
 import { heatColor, mutedOn } from "./tint";
 import { space, type } from "./tokens";
 import { useLatest } from "./useLatest";
-import { isSessionWindow, speedHeat, speedHourText, speedLabel, speedSeries, windowSpeed, type UsageSample } from "../shared/burn-rate.ts";
+import { compactHistoryStamp, isSessionWindow, speedHeat, speedHourText, speedLabel, speedSeries, windowSpeed, type UsageSample } from "../shared/burn-rate.ts";
 import type { ProviderBlock } from "../shared/panel.ts";
 import { gaugePosition, dialCentre, dialLabel, dialReset, dialRings, dialSvg, fableRow, quotaDials, resetIn, speedChartSvg, speedGaugeSvg, unknownDialSvg, type DialColors } from "../shared/quota-gauge.ts";
 
@@ -34,12 +34,9 @@ export function QuotaMeters({ repo, provider, now, inheritedTarget }: { repo?: s
   const [historyState, setHistoryState] = useState<{ repo: string; provider: string; windows: QuotaHistoryWindow[] } | null>(null);
   const [historyError, setHistoryError] = useState<{ key: string; text: string } | null>(null);
   const [historyAttempt, setHistoryAttempt] = useState(0);
-  const needsHistory = Boolean(
-    repo &&
-    chartKeys.size > 0 &&
-    (provider.quota?.windows ?? []).some((w) => isSessionWindow(w) && w.history === undefined && chartKeys.has(`${provider.name}:${w.pool ?? ""}`)),
-  );
-  const requestKey = `${repo ?? ""}\0${provider.name}\0${historyAttempt}`;
+  const historyStamp = compactHistoryStamp(provider, chartKeys);
+  const needsHistory = Boolean(repo && historyStamp !== null);
+  const requestKey = `${repo ?? ""}\0${provider.name}\0${historyStamp ?? ""}\0${historyAttempt}`;
   useEffect(() => {
     if (!needsHistory || !repo) return;
     let live = true;
