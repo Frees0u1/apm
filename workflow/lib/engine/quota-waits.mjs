@@ -141,7 +141,7 @@ function openStale(engine, snap, run, { known, paused, now }) {
       effect: `treats the error as a real quota wall: run ${run.run} waits on ${own} until the reset it reported`,
       effectMsg: { key: "kit.decision.quotaHandoff.staleWait.effect", vars: { run: String(run.run), own } },
     }],
-    context: { provider: run.provider, run: run.run, role: run.role, issue, pr, stale: true, targets: Object.fromEntries(options.map((o, n) => [o.id, targets[n].target])) },
+    context: { provider: run.provider, run: run.run, role: run.role, issue, pr, stale: true, since: hold.since ?? hold.observedAt, targets: Object.fromEntries(options.map((o, n) => [o.id, targets[n].target])) },
   }, now);
   return decision.id;
 }
@@ -160,7 +160,9 @@ async function openDue(engine, snap, now, resetOf) {
       continue;
     }
     // A `wait` answer on a stale-credentials card is the maintainer's choice to wait: the normal card is not asked again.
-    if (known.some((d) => d.key.startsWith(`${keyOf(run.run)}@stale:`) && d.answer?.option === "wait")) continue;
+    // Only for this wait episode: a later wall of the same run (another `since`) gets its normal card.
+    const episode = hold.since ?? hold.observedAt;
+    if (known.some((d) => d.key.startsWith(`${keyOf(run.run)}@stale:`) && d.answer?.option === "wait" && d.context?.since === episode)) continue;
     const since = Date.parse(hold.since ?? hold.observedAt ?? "");
     // Only the pool that resume waits on (resumeStep checks hold.pool): a bare provider target would match every pool.
     const reset = resetOf([hold.pool ?? run.provider], hold.resetsAt);
@@ -296,10 +298,13 @@ function applyStaleWait(engine, d, now) {
     return;
   }
   const { staleCredentials, ...rest } = hold;
+  // With no stated reset the backoff of the failure has often passed by now: count it again from the answer, or the run
+  // would resume at once. `staleWaived` makes the next failure of this wait episode a real wall, never stale again.
+  if (!rest.resetsAt) rest.retryAt = now + Math.min(30, 2 ** Math.min((rest.failures ?? 1) - 1, 5)) * 60_000;
   recordQuotaRejection(engine.dir, rest, now);
   const suspension = { ...rest, substate: undefined };
   const queueReason = queueReasonOf({ state: "suspended", provider: run.provider, times: run.times, suspension });
-  updateRun(st, run.run, { note: `queued: quota on ${rest.pool}`, suspension, queueReason }, now);
+  updateRun(st, run.run, { note: `queued: quota on ${rest.pool}`, suspension, queueReason, staleWaived: rest.since ?? rest.observedAt }, now);
   st.events.append({ kind: "run.stale_credentials_cleared", run: run.run, pool: rest.pool, by: d.answer.by || "maintainer" }, now);
   markApplied(st, d.id, "wait", now);
 }

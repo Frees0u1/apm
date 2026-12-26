@@ -449,13 +449,17 @@ function liftRunStalls(state, r, now) {
 // has quota again, however long that takes. Only the maintainer moves it elsewhere (control.mjs handOffRun).
 export function suspendRun(engine, run, rejection, turn) {
   const now = engine.now();
-  const stale = staleCredentialsOf(engine, run, rejection, now);
-  if (!stale) recordQuotaRejection(engine.dir, rejection, now);
   // `since` is when the run began waiting: a failed resume probe (the run was resumed, its turn ended on quota again:
   // `quotaProbe` and `quotaSince` are still set) suspends it again, which must not restart the clock of the maintainer's
   // hand-off card (quota-waits.mjs). A probe that succeeds clears `quotaProbe`.
   const waiting = run.state === "suspended" ? run.suspension?.since ?? run.suspension?.observedAt : run.quotaProbe ? run.quotaSince : null;
   const since = waiting ?? new Date(now).toISOString();
+  // A maintainer's `wait` answer on a stale card (`staleWaived` = that wait episode's `since`) takes the error as a real wall
+  // for the rest of the episode.
+  const stale = run.staleWaived && run.staleWaived === since ? null : staleCredentialsOf(engine, run, rejection, now);
+  // A stale suspension holds the pool only for a short backoff (it grows with repeated failures): the reset in the error may
+  // belong to an old account, but an error that usage windows do not measure must not let admission start run after run.
+  recordQuotaRejection(engine.dir, stale ? { ...rejection, retryAt: now + Math.min(30, 2 ** Math.min(rejection.failures - 1, 5)) * 60_000, resetsAt: null } : rejection, now);
   const suspension = { ...rejection, observedAt: new Date(now).toISOString(), since, failedTurn: turn?.id ?? turn?.at ?? null, intent: null, ...(stale ? { staleCredentials: stale } : {}) };
   const queueReason = queueReasonOf({ state: "suspended", provider: run.provider, times: run.times, suspension });
   const next = transition(engineState(engine), run.run, "suspended", { note: stale ? "queued: stale credentials" : `queued: quota on ${rejection.pool}`, suspension, queueReason }, now);
@@ -463,24 +467,21 @@ export function suspendRun(engine, run, rejection, turn) {
   return next;
 }
 
-// A usage read this old (before the turn began) still counts as "fresh" for the stale-credentials test: a forced refresh
-// can come a few minutes before the resume that fails.
+// A usage read counts as "fresh" for the stale-credentials test when it is at most this old at the failure. The value is a
+// chosen limit, not a measured one: a read older than a few ticks cannot tell a stale account from a pool that filled up
+// during a long turn.
 export const STALE_CREDENTIALS_WINDOW_MS = 10 * 60_000;
 
-// { usageFetchedAt, turnStartedAt } when a quota failure contradicts a fresh usage read that shows the pool available:
-// the agent's credentials are then the old account's, and the reset the error reports is not this account's. Null otherwise.
+// { usageFetchedAt } when a quota failure contradicts a fresh usage read that shows the pool available: the agent's
+// credentials are then the old account's, and the reset the error reports is not this account's. Null otherwise.
 // The provider's own `fetchedAt` is the read time (never `usage.at`, the tick write time).
 function staleCredentialsOf(engine, run, rejection, now) {
   const usage = readUsage(engineState(engine));
   const target = rejection.pool ?? run.provider;
   const fetchedAt = Date.parse(providerFetchedAt(usage, target) ?? "");
-  if (!Number.isFinite(fetchedAt) || fetchedAt > now) return null;
-  // A run that is suspended already is being resumed right now: the turn starts at this attempt.
-  const started = run.state === "suspended" ? now : Date.parse(run.delivery?.dispatchedAt ?? run.session?.dispatchedAt ?? run.times?.started ?? "");
-  const turnStartedAt = Number.isFinite(started) ? started : now;
-  if (fetchedAt < turnStartedAt - STALE_CREDENTIALS_WINDOW_MS) return null;
+  if (!Number.isFinite(fetchedAt) || fetchedAt > now || now - fetchedAt > STALE_CREDENTIALS_WINDOW_MS) return null;
   if (!usageAvailable(engine.config, usage, target, now)) return null;
-  return { usageFetchedAt: new Date(fetchedAt).toISOString(), turnStartedAt: new Date(turnStartedAt).toISOString() };
+  return { usageFetchedAt: new Date(fetchedAt).toISOString() };
 }
 
 // A suspended implementer turn whose session cannot resume goes back to the issue's inbox: the next turn takes the
