@@ -30,6 +30,20 @@ export const RULE_DECISIONS = ["allow", "ask", "deny"];
 export const RULE_ROLES = ["implementer", "setup", "verifier", "reviewer", "planner", "follow-up", "supervisor"];
 export const POLICY_NAMES = ["read", "review", "implement", "setup", "supervisor"];
 export const CAPABILITY_NAMES = ["read", "test", "write", "git", "push", "gh-read", "gh-write", "state", "primary", "install", "paseo-plugin", "admin"];
+// Loopback ports that the broker never allows (Paseo daemon, APM web board, webhook default), plus PASEO_LISTEN.
+export const DEFAULT_RESERVED_LOOPBACK_PORTS = [6767, 8790, 8787];
+export function reservedLoopbackPorts(env = process.env) {
+  const ports = new Set(DEFAULT_RESERVED_LOOPBACK_PORTS);
+  const raw = typeof env?.PASEO_LISTEN === "string" ? env.PASEO_LISTEN.trim() : "";
+  if (raw) {
+    const m = /(?:^|:)(\d+)(?:\/|$)/.exec(raw);
+    if (m) {
+      const p = Number(m[1]);
+      if (Number.isInteger(p) && p >= 1 && p <= 65535) ports.add(p);
+    }
+  }
+  return [...ports];
+}
 
 const NOTIFY_CHANNELS = ["push", "inbox", "off"];
 const SUPERVISOR_MODE_NAMES = ["idle", "copilot", "autopilot"];
@@ -294,6 +308,7 @@ export const SCHEMA = obj({
       askTimeoutFatal: union([str({ pattern: "^\\d+(\\.\\d+)?(s|m|h|d)$" }), node("null")], { default: "60m", doc: "notify a second time about a permission request that waited this long; the run keeps waiting (null = no second notification)" }),
       readable: list(str({ min: 1 }), { additive: true, default: [], doc: "absolute directories (or ~/…) every role may read, as it reads its worktree; never written or run from; credential directories stay denied (workflow/spec/permissions.md)" }),
       trustedDomains: list(str({ pattern: DOMAIN_PATTERN }), { additive: true, default: DEFAULT_TRUSTED_DOMAINS, doc: "host names (lowercase, no scheme, port, path or wildcard) whose https pages every role may fetch, with their subdomains; the kit lists official documentation and package-registry sites (workflow/spec/permissions.md)" }),
+      loopbackPorts: list(int({ min: 1, max: 65535 }), { additive: true, default: [], doc: "TCP ports (1 to 65535) on loopback (127.0.0.1, [::1], localhost) that the implementer may reach with curl; never list a board, webhook or Paseo daemon port (6767, 8787, 8790 and PASEO_LISTEN are always refused) (workflow/spec/permissions.md)" }),
       policies: map(list(oneOf(CAPABILITY_NAMES)), { keys: POLICY_NAMES, default: {}, doc: "replace a role policy's capability list (workflow/spec/permissions.md)" }),
       repeatedDenials: obj(
         {
@@ -523,7 +538,7 @@ export function misplacedKeys(value, allowed, n = SCHEMA, at = [], inherited = n
 
 // Run-policy coherence (4.3): a role's provider is allowed; review providers are allowed; parseOnly providers never
 // receive work. `config` is the merged config (defaults filled or not). Returns error strings.
-export function coherence(config) {
+export function coherence(config, env = process.env) {
   const errors = [];
   const d = config?.dispatch || {};
   const providers = isObj(config?.providers) ? config.providers : {};
@@ -574,6 +589,15 @@ export function coherence(config) {
             if (typeof lf === "string" && !safeRelPath(lf)) errors.push(`worktreeSeeds[${i}].lockfiles[${j}]: "${lf}" must be a relative path inside the repository (no absolute paths, .., or .git)`);
           });
         }
+      }
+    });
+  }
+  if (Array.isArray(config?.permissions?.loopbackPorts)) {
+    const reserved = new Set(reservedLoopbackPorts(env));
+    config.permissions.loopbackPorts.forEach((p, i) => {
+      if (typeof p === "number" && Number.isInteger(p)) {
+        if (p < 1 || p > 65535) errors.push(`permissions.loopbackPorts[${i}]: port ${p} must be between 1 and 65535`);
+        else if (reserved.has(p)) errors.push(`permissions.loopbackPorts[${i}]: port ${p} is reserved (board, webhook or Paseo daemon port)`);
       }
     });
   }

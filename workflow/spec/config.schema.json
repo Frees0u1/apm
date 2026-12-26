@@ -1407,6 +1407,16 @@
             "code.claude.com"
           ]
         },
+        "loopbackPorts": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          },
+          "description": "TCP ports (1 to 65535) on loopback (127.0.0.1, [::1], localhost) that the implementer may reach with curl; never list a board, webhook or Paseo daemon port (6767, 8787, 8790 and PASEO_LISTEN are always refused) (workflow/spec/permissions.md)",
+          "default": []
+        },
         "policies": {
           "type": "object",
           "additionalProperties": {
