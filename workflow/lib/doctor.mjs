@@ -353,7 +353,7 @@ function toolChecks(p, { offline }) {
 }
 
 // { config, results }: config is null when it cannot be loaded, and results then holds the failing config check.
-function configChecks(cwd) {
+export function configChecks(cwd) {
   const results = [];
   const add = (r) => r && results.push(r);
   let config;
@@ -374,7 +374,10 @@ function configChecks(cwd) {
       }
     }
   } catch (e) {
-    add(check("config", false, e.message, e.code === "NO_PROFILE" ? "apm-flow migrate --apply (after a dry run), or apm-flow init" : `${SETUP}, or \`apm-flow init\``));
+    let fix = `${SETUP}, or \`apm-flow init\``;
+    if (e.code === "NO_PROFILE") fix = "apm-flow migrate --apply (after a dry run), or apm-flow init";
+    if (e.code === "REPO_BASE_INVALID") fix = `the config at the recorded commit ${shortSha(e.base.sha, 12)} of ${e.base.branch} is invalid. If a fix merged, run apm-flow resume to record the newest default-branch commit (the engine does it on its next tick). Otherwise fix the config on ${e.base.branch}`;
+    add(check("config", false, e.message, fix));
     return { config: null, results };
   }
   return { config, results };

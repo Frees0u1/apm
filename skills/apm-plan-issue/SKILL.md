@@ -36,10 +36,10 @@ Goal: <what is true when this is done>
 Scope: <what changes; for a UI or motion change, a recommended motion check with the `oil-motion-effect` skill when installed, not an approval gate, also in one AC> · Non-goals: <what does not>
 Files and interfaces: <file:line, functions, commands, config keys>
 Risks: <what could break, and how the change guards against it>
+Compatibility: <the config key, state, CLI flag, marker or skill contract the change touches, and the migration, or "none">
 
 Acceptance criteria
-- [ ] AC-1 <a checkable statement>
-- [ ] AC-2 …
+- [ ] AC-1 <a checkable statement> (one such line for each criterion)
 
 Review: <n> reviewer(s). Why: <reason>.
 ```

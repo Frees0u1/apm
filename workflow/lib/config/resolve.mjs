@@ -120,10 +120,22 @@ export function repoLayer(root, stateDir, { fromBase = false } = {}) {
   try {
     raw = YAML.parse(text) ?? {};
   } catch (e) {
-    throw new Error(`${label}: not valid YAML: ${firstLine(e)}`);
+    throw baseInvalid(`${label}: not valid YAML: ${firstLine(e)}`, base);
   }
-  if (!isObj(raw)) throw new Error(`${label}: the file must be a mapping`);
+  if (!isObj(raw)) throw baseInvalid(`${label}: the file must be a mapping`, base);
   return { raw, file: label };
+}
+
+// The error of a repository config that is invalid at the recorded base commit. The hint is on the first line (a reader
+// of the whole message) and on the last line, because the engine host shows only the last line of stderr. A one-line
+// message has both in one line. `engine tick` reads the code and records a newer commit (repo-base.mjs).
+export const BASE_HINT = "the engine records the newest default-branch commit on its next tick; to record it now: apm-flow resume";
+export function baseInvalid(message, base) {
+  const [first, ...rest] = message.split("\n");
+  const head = first.endsWith(":") ? `${first.slice(0, -1)} (${BASE_HINT}):` : `${first} (${BASE_HINT})`;
+  const lines = [head, ...rest];
+  if (rest.length) lines.push(`recorded commit origin/${base.branch}@${shortSha(base.sha, 12)}: ${BASE_HINT}`);
+  return Object.assign(new Error(lines.join("\n")), { code: "REPO_BASE_INVALID", base: { branch: base.branch, sha: base.sha } });
 }
 
 // Returns { config, sources, layers, profile, warnings, errors, revision }.

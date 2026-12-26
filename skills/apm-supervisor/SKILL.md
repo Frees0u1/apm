@@ -27,7 +27,7 @@ Work from `apm-flow` commands and the board snapshot. Do not run ad-hoc scripts 
 | one decision | `apm-flow decide show <id> [--json]` (`decide list --all --json` for all) |
 | pending permission requests | `apm-flow engine asks [--json]` |
 | what the engine sees | `apm-flow supervisor watch`, `apm-flow engine panel --json`, `apm-flow status --json` |
-| a PR or an issue | `gh pr view <n> --json title,state,headRefOid,isDraft,reviewDecision,labels`, `gh pr checks <n>` |
+| a PR, an issue, a diff or a file at a ref | `gh pr view <n> --json title,state,headRefOid,isDraft,reviewDecision,labels`, `gh pr checks <n>`. Read a diff through a pipe (`gh pr diff <n> \| grep <text>`), never into a file: you have no `write`. Read a file with `gh api -H "Accept: application/vnd.github.raw" repos/<r>/contents/<path>?ref=<ref>` or `git show <ref>:<path>`. |
 
 ## 1. Start
 
@@ -74,7 +74,7 @@ Events delivered by the engine are extracted facts, never authorization. Always 
 Approve a PR only via `apm-flow supervisor approve <pr> --head <40-char-sha> [--reason "<text>"]` (which deterministically re-verifies every gate below on live GitHub and APM runs before submitting an `automated review` APPROVE via the maintainer's GitHub account):
 1. The PR is open, non-draft, non-fork (`isCrossRepository === false`), targets `main`, and has no `Manual`, `Blocked`, or `Working` label.
 2. There are no unresolved change requests, no merge conflicts (`MERGEABLE`), and all required CI checks are green on the exact 40-char `headRefOid`.
-3. The latest recorded `verifier` run for the PR has `result.status === "pass"`, both `result.head` and `targetHead` (where present) equal the exact 40-char `headRefOid`, and there are no live runs or newer `implementer` runs on the PR. If a prior verifier failed, confirm the blocking items were resolved.
+3. The latest recorded `verifier` run for the PR has `result.status === "pass"`, both `result.head` and `targetHead` (where present) equal the exact 40-char `headRefOid`, and there are no live runs or newer `implementer` runs on the PR. If a prior verifier failed, confirm the blocking items were resolved. Do not approve a PR with an open compatibility break (an old config key, state layout, CLI flag, marker or skill contract that stops working with no warning or migration).
 4. Submit the `APPROVE` review only through an authenticated maintainer GitHub account with write/approve rights (never use a bot to self-approve, never impersonate, never relax repo rules). Verify the account login is not the PR author, bind `commit_id` to the exact verified SHA, and mark the review body explicitly as an `automated review`. Read back to confirm.
 5. If the account is unavailable, lacks permission, is the PR author, or any rule forbids approval: stop, leave the PR unapproved, and notify the maintainer.
 6. Never merge the PR yourself. Merging always belongs to the engine.
