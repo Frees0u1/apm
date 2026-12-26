@@ -336,6 +336,9 @@ function supervisorDecider(engine, { supMode, authorized, agentId, running, prov
   };
   return (q) => {
     if (authorized && isAutopilotGated(q)) {
+      // A Tier 0 invariant and the user's own decisions (tier 1: an entry, a grant, a rule) still come first.
+      const first = decide({ run: { role: "supervisor", provider: running }, policy: effectivePolicy, grants, request: q, ctx });
+      if (first.tier <= 1) return first;
       return { decision: "approve", rule: "autopilot-authorized", subject: cmdOf(q), response: { behavior: "allow" } };
     }
     const denied = autopilotDeny(engine, { supMode, authorized, agentId }, q);

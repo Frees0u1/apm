@@ -5,6 +5,7 @@ import { decide } from "../workflow/lib/broker.mjs";
 import { roleRules } from "../workflow/lib/config/permission-entries.mjs";
 import { effectiveRules } from "../workflow/lib/rule-list.mjs";
 import { preapprovedTools } from "../workflow/lib/rules.mjs";
+import { skillAllowOverridden } from "../workflow/lib/skill-names.mjs";
 import { explain } from "../workflow/lib/explain.mjs";
 import { rolePolicy } from "../workflow/lib/policy.mjs";
 
@@ -112,4 +113,28 @@ test("AC-8: explain, replay and the rule list show the entries the engine uses",
   const local = rows.filter((r) => r.layer === "entry");
   assert.deepEqual(local.map((r) => [r.decision, r.pattern]), [["deny", "npm view *"], ["ask", "npm audit *"]]);
   assert.ok(rows.some((r) => r.layer === "config" && r.pattern === "command npm ls" && /any role/.test(r.note)));
+});
+
+test("a local ask or deny entry also matches each command of a joined line; an allow entry does not", () => {
+  const line = "git status && npm view x";
+  const asked = ask(line, [entry("e-ask", "ask", "npm view *")], { unattended: true });
+  assert.deepEqual([asked.decision, asked.rule, asked.held], ["pending", "entry:e-ask", "user-ask"]);
+  const denied = ask(line, [entry("e-deny", "deny", "npm view *")]);
+  assert.deepEqual([denied.decision, denied.rule], ["deny", "entry:e-deny"]);
+  assert.notEqual(ask(line, [entry("e-allow", "allow", "npm view *")]).rule, "entry:e-allow");
+});
+
+test("a user ask that is also held for another reason keeps the userAsk flag", () => {
+  const d = ask("touch /elsewhere/file", [entry("e-ask", "ask", "touch *")], { unattended: true });
+  assert.deepEqual([d.decision, d.held, d.userAsk], ["pending", "escapes-worktree", true]);
+  const configured = ask("touch /elsewhere/file", [], { unattended: true, rules: [{ match: "command touch *", decision: "ask" }] });
+  assert.deepEqual([configured.decision, configured.userAsk], ["pending", true]);
+  assert.equal(ask("touch /elsewhere/file", [], { unattended: true }).userAsk, undefined);
+});
+
+test("rules for every role and active only count for the Skill allow override and for preapproval", () => {
+  const config = { permissions: { rules: { "*": [{ match: "skill configured", decision: "ask" }] } } };
+  assert.equal(skillAllowOverridden(config, "verifier"), true);
+  assert.equal(skillAllowOverridden({ permissions: { rules: { "*": [{ match: "skill configured", decision: "ask", until: "2000-01-01T00:00:00Z" }] } } }, "verifier"), false);
+  assert.deepEqual(preapprovedTools([{ match: "mcp paseo/cancel_agent", decision: "allow" }, { match: "mcp paseo/list_agents", decision: "allow" }]), [{ kind: "mcp", server: "paseo", tool: "list_agents" }]);
 });

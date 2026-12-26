@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { roleRules } from "./config/permission-entries.mjs";
 
 // The package root (workflow/lib/ is two levels below it). config.mjs is not imported: it reaches the provider adapters.
 const PACKAGE_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -32,4 +33,4 @@ export function configuredSkills(config) {
 
 // A maintainer rule `skill configured` that is not an allow (deny or ask) for the role: the compiled policy must then
 // leave out the Skill allow rules, or the provider would load the skill before the broker is asked.
-export const skillAllowOverridden = (config, role) => (config?.permissions?.rules?.[role] || []).some((r) => r?.match === "skill configured" && r.decision !== "allow");
+export const skillAllowOverridden = (config, role) => roleRules(config, role).some((r) => r?.match === "skill configured" && r.decision !== "allow");

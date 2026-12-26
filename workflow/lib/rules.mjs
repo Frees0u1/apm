@@ -657,7 +657,8 @@ export const preapprovedTools = (rules, { blocks = () => false } = {}) => {
     const m = r?.decision === "allow" && r.until === undefined && /^mcp ([^/*\s]+)\/([^*\s]+)$/.exec(r.match);
     if (!m) continue;
     const unit = { kind: "mcp", server: m[1], tool: m[2] };
-    if (stricter.some((s) => matches(s.match, unit)) || blocks(m[1], m[2])) continue;
+    // A Tier 0 invariant (the Paseo control tools) is never preapproved, whatever a rule allows.
+    if (invariant(unit, null) || stricter.some((s) => matches(s.match, unit)) || blocks(m[1], m[2])) continue;
     const key = `${m[1]}/${m[2]}`;
     if (seen.has(key)) continue;
     seen.add(key);

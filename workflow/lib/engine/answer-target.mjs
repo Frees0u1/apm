@@ -150,7 +150,7 @@ export async function answerTarget(engine, target, id, answer, opts) {
   // A question has no reason; a script-like command has no pattern (patternFor returns null): "always" is answered once.
   const reason = cleaned ? null : opts.reason ?? null;
   // A request held by the user's own `ask` (a local entry or a configured rule) is answered once: a grant would sit under the same ask.
-  const userAsk = ask?.held === "user-ask";
+  const userAsk = isUserAsk(ask);
   const wantsGrant = !cleaned && answer === "always" && ask?.pattern !== null && !userAsk;
   let grant = wantsGrant && !target.grantAfterSend ? target.grant(ask, by) : null;
   const a = { id, answer, cleaned, by, reason, note, resolutionBy };
@@ -164,5 +164,9 @@ export async function answerTarget(engine, target, id, answer, opts) {
   // The run ended while the answer was sent: the merge wrote nothing, so the record holds no answer and the log none.
   refuseIfEnded(target, id, true);
   const recorded = recordAnswer(engine, target, a, grant, false);
-  return userAsk && answer === "always" ? { ...recorded, notice: "Answered once: your own ask entry or rule still asks next time, so no grant was written. Remove or change that entry to stop the question." } : recorded;
+  return userAsk && answer === "always" ? { ...recorded, notice: USER_ASK_NOTICE } : recorded;
 }
+
+// A request that the user's own `ask` (a local entry or a configured rule) holds. `held` may name another reason as well.
+const isUserAsk = (ask) => ask?.held === "user-ask" || ask?.userAsk === true;
+const USER_ASK_NOTICE = "Answered once: your own ask entry or rule still asks next time, so no grant was written. Remove or change that entry to stop the question.";

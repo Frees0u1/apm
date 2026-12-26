@@ -287,6 +287,7 @@ export function buildAskRecord(q, d, provider, now, existing = null, where = {})
     ...(intake ? { held: d.held, draft: intakeDraft(q, provider, where) } : {}),
     // A user's own ask: "Always allow" answers once (answer-target.mjs).
     ...(d.held === "user-ask" ? { held: d.held } : {}),
+    ...(d.userAsk ? { userAsk: true } : {}),
     ...(existing?.deliveryError ? { deliveryError: existing.deliveryError } : {}),
   };
   if (isNativeQuestion(q)) {
