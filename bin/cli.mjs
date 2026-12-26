@@ -134,6 +134,7 @@ const COMMAND_TABLE = {
   undefer: async (cli) => (await lib("cli/config")).defer(cli),
   rules: async (cli) => (await lib("cli/config")).rules(cli),
   runtime: async (cli) => (await lib("cli/config")).runtime(cli),
+  "follow-up": async (cli) => (await lib("cli/local")).followUp(cli),
   migrate: async (cli) => (await lib("cli/local")).migrate(cli),
   model: async (cli) => (await lib("cli/config")).model(cli),
   doctor: async (cli) => (await lib("cli/local")).doctor(cli),

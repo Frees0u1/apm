@@ -66,7 +66,12 @@ Setup
   undefer <issue>                           remove the issue's deferral
   rules add <text> [--for <dur>|--until <time>] [--scope <text>] | ls [--json] | rm|done <id>
                                             standing maintainer instructions
-  runtime ls [--json] [--all] | prune       every runtime entry with its expiry; prune drops expired ones
+  follow-up add --title <t> --question <q> [--subject <n>] [--hint <text>]... [--until <YYYY-MM-DD>] [--by <who>]
+  follow-up list [--json] | show <id> [--json] | remove <id> [--by <who>]
+  follow-up schedule <id> --at <HH:MM> [--days daily|mon,tue,...] | --off | --on
+                                            questions the maintainer wants answered again; kept in the engine state,
+                                            never written to GitHub
+  runtime ls [--json] [--all] | prune     every runtime entry with its expiry; prune drops expired ones
   runtime allow --run <id>|--role <role> --for <dur>|--until <time> --reason <text>
                                             let the broker approve what would wait for you (Tier 0 invariants and
                                             deny rules still hold); always expires
