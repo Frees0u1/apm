@@ -326,7 +326,7 @@ function handoffText({ issue, from, to, yes, json, runId, engine, by, fail }, co
 
 const ACTION_ERRORS = new Set(["NO_RUN", "ENDED", "NOT_PENDING", "NOT_WAITING", "NO_TARGET", "INVALID_ANSWER", "INVALID_DRAFT"]);
 
-async function executeRunAction({ sub, id, request, answer, by, option, flag, fail, engine, backend }) {
+async function executeRunAction({ sub, id, request, answer, by, option, flag, fail, engine, backend, entry }) {
   try {
     if (sub === "handoff") {
       const res = await handOffRun(engine, id, { to: option("--to") || null, by, backend });
@@ -338,7 +338,7 @@ async function executeRunAction({ sub, id, request, answer, by, option, flag, fa
       return `run ${id} cancelled${next.note?.includes("failed") ? ` (${next.note})` : ""}`;
     }
     if (!backend) fail(`run ${id} has no Paseo agent to answer`);
-    const res = await answerPermission(engine, id, request, answer, { by, backend, answers: parseAnswersOption(answer, option("--answers", "")), note: option("--note", null), draft: parseDraftOption(option("--draft", null)) });
+    const res = await answerPermission(engine, id, request, answer, { by, backend, entry, answers: parseAnswersOption(answer, option("--answers", "")), note: option("--note", null), draft: parseDraftOption(option("--draft", null)) });
     return formatPermissionAnswer(res, `run ${id}`);
   } catch (e) {
     if (ACTION_ERRORS.has(e.code)) fail(e.message);
@@ -374,13 +374,24 @@ async function answerSupervisorAsk({ openBackend, backendOpts, engineOf, request
 // `engine cancel|permission|handoff <run>`: acts on the run's agent through the backend factory, which disposes the
 // backend and closes the connection on every exit, a refusal through fail() included. Only `permission` requires a
 // connection, so cancel and handoff go on without one. Returns the text to print.
+function entryOptions(sub, option, answer, special) {
+  if (sub !== "permission") return null;
+  const fields = ["pattern", "decision", "role", "scope"].map((key) => [key, option(`--${key}`, null)]);
+  const supplied = fields.filter(([, value]) => value != null);
+  if (!supplied.length) return null;
+  if (special || answer !== "always") throw Object.assign(new Error("entry flags require always on a worker permission"), { code: "INVALID_ANSWER" });
+  return Object.fromEntries(supplied);
+}
+
 export async function runEngineActionCli({ sub, id, request, answer, dir, root, by, option, flag, fail, withBackend: openBackend = withBackend, connect = null, backendOf = null, loadConfig, store, filingGh = null }) {
   const engineOf = () => ({ dir, config: loadConfig(root), store, now: () => Date.now(), ...(filingGh ? { filingGh } : {}) });
-  const backendOpts = (extra = {}) => ({ fail, ...(connect ? { connect } : {}), ...(backendOf ? { backendOf } : {}), ...extra });
+  const backendOpts = (extra = {}) => ({ fail, connect, backendOf, ...extra });
   const supervisorAsk = sub === "permission" && (id === "supervisor" || id === "overseer");
   // A held filing is answered by the engine alone: no agent, and its run (or the supervisor session) may be gone.
   const filingRun = supervisorAsk ? "supervisor" : id;
-  if (sub === "permission" && readFiling(stateOf(dir), filingRun, request)) {
+  const filing = sub === "permission" && readFiling(stateOf(dir), filingRun, request);
+  const entry = entryOptions(sub, option, answer, filing || supervisorAsk);
+  if (filing) {
     return answerHeldFiling({ engine: engineOf(), filingRun, request, answer, by, option, fail, label: supervisorAsk ? "the supervisor" : `run ${id}` });
   }
   if (supervisorAsk) return answerSupervisorAsk({ openBackend, backendOpts, engineOf, request, answer, by, option, fail });
@@ -392,7 +403,7 @@ export async function runEngineActionCli({ sub, id, request, answer, dir, root, 
     kind: wantsBackend ? kind : DEFAULT_BACKEND_KIND,
     enabled: wantsBackend,
     optional: sub !== "permission",
-  }), (backend) => executeRunAction({ sub, id, request, answer, by, option, flag, fail, engine: engineOf(), backend }));
+  }), (backend) => executeRunAction({ sub, id, request, answer, by, option, flag, fail, engine: engineOf(), backend, entry }));
 }
 
 export { ACTIVE_STATES };
