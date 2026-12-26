@@ -264,6 +264,15 @@ test("empty commands.test: the skill and the verifier use one skip line and judg
   assert.match(read("skills/apm-work-issue/SKILL.md"), /The skip applies only when `commands\.test` is empty on the default branch\./, "implementer judges the default branch's value");
 });
 
+test("skill and permissions spec name .apm/tmp as the scratch folder and keep the system temp area held (#2042)", () => {
+  const repoRoot = path.dirname(KIT_ROOT);
+  const read =(rel) => fs.readFileSync(path.join(repoRoot, rel), "utf8");
+  assert.match(read("skills/apm-work-issue/SKILL.md"), /Put each scratch folder .* at `\.apm\/tmp\/<name>`.*Never use the system temp area.*`escapes-worktree`/, "skill names the scratch folder");
+  for (const rel of ["workflow/spec/permissions.md", "docs/headless-permissions.md"]) {
+    assert.match(read(rel), /scratch folder is the worktree's `\.apm\/tmp`.*system temp area.*`escapes-worktree`/, `${rel} names the scratch folder`);
+  }
+});
+
 test("verifier reads individual config fields and checks recorded merge evidence", () => {
   const instructions = fs.readFileSync(path.join(KIT_ROOT, "..", "agents", "apm-verifier.md"), "utf8");
   for (const field of ["maintainers", "verifierMemory", "docSkills"]) {
