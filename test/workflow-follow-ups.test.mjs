@@ -73,13 +73,44 @@ test("the handler accepts only sub-commands the manifest scopes: writes are the 
   const src = readFileSync(new URL("../workflow/lib/cli/local.mjs", import.meta.url), "utf8");
   const body = src.slice(src.indexOf("export async function followUp"), src.indexOf("export async function mcp"));
   const subs = [...body.matchAll(/sub === "([a-z-]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(subs.sort(), ["add", "list", "remove", "schedule", "show"]);
-  for (const sub of ["add", "schedule", "remove"]) assert.deepEqual(lookup("follow-up", sub).roles, ["supervisor"], sub);
+  assert.deepEqual(subs.sort(), ["add", "list", "remove", "report", "schedule", "show"]);
+  for (const sub of ["add", "schedule", "remove", "report"]) assert.deepEqual(lookup("follow-up", sub).roles, ["supervisor"], sub);
   for (const sub of ["list", "show"]) assert.ok(lookup("follow-up", sub).roles.includes("implementer"), sub);
 });
 
 test("the library and the CLI handler import no GitHub module", async () => {
   const { readFileSync } = await import("node:fs");
   const lib = readFileSync(new URL("../workflow/lib/engine/follow-ups.mjs", import.meta.url), "utf8");
-  assert.deepEqual([...lib.matchAll(/^import .* from "(.*)"/gm)].map((m) => m[1]), ["../../../shared/helpers.mjs", "./state/index.mjs"]);
+  assert.deepEqual([...lib.matchAll(/^import .* from "(.*)"/gm)].map((m) => m[1]), ["../../../shared/helpers.mjs", "./runs.mjs", "./store.mjs", "./state/index.mjs"]);
+});
+
+test("the report schema file is the engine's constant, and the validator agrees with it on samples (AC-4)", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { FOLLOW_UP_SCHEMA, validateFollowUpReport } = await import("../workflow/lib/engine/follow-ups.mjs");
+  const file = JSON.parse(readFileSync(new URL("../workflow/spec/follow-up-report.schema.json", import.meta.url), "utf8"));
+  assert.deepEqual(file, JSON.parse(JSON.stringify(FOLLOW_UP_SCHEMA)));
+  assert.equal(file.additionalProperties, false);
+  assert.deepEqual(file.properties.status.enum, ["on-track", "needs-attention", "done", "unknown"]);
+  const ok = { v: 1, run: "r1", status: "on-track", summary: "s", changes: [], action: null };
+  const accepted = [ok, { ...ok, status: "done", changes: ["a"], action: "x" }, { ...ok, status: "unknown" }, { ...ok, status: "needs-attention" }];
+  const refused = [{ ...ok, v: 2 }, { ...ok, status: "fine" }, { ...ok, summary: "" }, { ...ok, summary: 3 }, { ...ok, changes: "a" }, { ...ok, changes: [1] }, { ...ok, action: 1 }, { ...ok, extra: 1 }, { ...ok, run: "bad run" }, { v: 1, run: "r1", status: "done", summary: "s", changes: [] }, [], null];
+  for (const s of accepted) assert.deepEqual(validateFollowUpReport(s), [], JSON.stringify(s));
+  for (const s of refused) assert.ok(validateFollowUpReport(s).length > 0, JSON.stringify(s));
+  assert.ok(validateFollowUpReport(ok, { run: "r2" }).length > 0, "a report of another run is refused");
+});
+
+test("record: reports append, the last 20 stay, lastReportAt is set, and a removed record drops the report (AC-6)", async () => {
+  const { recordFollowUpReport } = await import("../workflow/lib/engine/follow-ups.mjs");
+  const st = memoryState({ now: () => NOW });
+  const f = addFollowUp(st, { title: "t", question: "q" }, { by: "maintainer", now: NOW });
+  for (let i = 1; i <= 21; i++) recordFollowUpReport(st, f.id, { status: "on-track", summary: `s${i}`, changes: [], action: null }, { run: `r${i}`, now: NOW + i * 1000 });
+  const rec = getFollowUp(st, f.id);
+  assert.equal(rec.reports.length, 20);
+  assert.deepEqual([rec.reports[0].summary, rec.reports.at(-1).summary], ["s2", "s21"]);
+  assert.equal(rec.lastReportAt, rec.reports.at(-1).at);
+  assert.equal(st.events.read({ kind: "follow-up.reported" }).length, 21);
+  removeFollowUp(st, f.id, { by: "maintainer", now: NOW });
+  assert.equal(recordFollowUpReport(st, f.id, { status: "done", summary: "late", changes: [], action: null }, { run: "r22", now: NOW }), null);
+  assert.equal(st.events.read({ kind: "follow-up.report-dropped" }).length, 1);
+  assert.equal(listFollowUps(st).length, 0);
 });

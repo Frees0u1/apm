@@ -3,7 +3,7 @@
 import { sameName } from "./helpers.mjs";
 import { providerOf } from "./provider-of.mjs";
 
-export const AGENT_ROLES = ["planner", "implementer", "reviewer", "verifier", "setup"] as const;
+export const AGENT_ROLES = ["planner", "implementer", "reviewer", "verifier", "setup", "follow-up"] as const;
 export type AgentRole = (typeof AGENT_ROLES)[number];
 export const isAgentRole = (s: string): s is AgentRole => (AGENT_ROLES as readonly string[]).includes(s);
 
@@ -25,9 +25,9 @@ export const PROVIDER_COLOR: Record<AgentProvider, string> = {
   muse: "#A86E00",
   other: "#777777",
 };
-export const ROLE_LABEL: Record<AgentRole, string> = { planner: "Planner", implementer: "Implementer", verifier: "Verifier", reviewer: "Reviewer", setup: "Setup" };
+export const ROLE_LABEL: Record<AgentRole, string> = { planner: "Planner", implementer: "Implementer", verifier: "Verifier", reviewer: "Reviewer", setup: "Setup", "follow-up": "Follow-up" };
 // Lucide names for the role badge.
-export const ROLE_ICON: Record<AgentRole, string> = { planner: "ListTree", implementer: "Hammer", verifier: "ShieldCheck", reviewer: "ScanSearch", setup: "Wrench" };
+export const ROLE_ICON: Record<AgentRole, string> = { planner: "ListTree", implementer: "Hammer", verifier: "ShieldCheck", reviewer: "ScanSearch", setup: "Wrench", "follow-up": "ClipboardList" };
 
 /* ---------- Names, like Docker's: adjective_surname, computed from the agent id ---------- */
 

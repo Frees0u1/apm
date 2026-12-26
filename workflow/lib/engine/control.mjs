@@ -28,6 +28,7 @@ export const stoppedSnapshot = (r) => ({
   phase: r.phase ?? null,
   issue: r.ref?.issue ?? null,
   pr: r.ref?.pr ?? null,
+  ...(r.ref?.followUp ? { followUp: r.ref.followUp } : {}),
   attempt: r.attempt ?? 1,
   provider: r.provider ?? null,
   agentId: r.backend?.agentId ?? null,
@@ -43,6 +44,7 @@ export function continuationJobFromStopped(s) {
     role: s.role,
     issue: s.issue ?? null,
     pr: s.pr ?? null,
+    ...(s.followUp ? { followUp: s.followUp } : {}),
     phase: s.phase ?? null,
     attempt: (s.attempt ?? 1) + 1,
     cause: s.run,
@@ -137,7 +139,7 @@ export function requeueStoppedRuns(dir, stopped = [], { by, drop = [], now = Dat
   const pairs = kept.map((s) => ({ run: s.run, job: continuationJobFromStopped(s) }));
   let queuedPairs = [];
   if (pairs.length) {
-    const targetOf = (j) => `${j.role}:${j.issue ?? "-"}:${j.pr ?? "-"}`;
+    const targetOf = (j) => `${j.role}:${j.issue ?? "-"}:${j.pr ?? "-"}${j.followUp ? `:${j.followUp}` : ""}`;
     const targets = new Set(pairs.map((p) => targetOf(p.job)));
     const preserved = new Set();
     editQueue(dir, (q) => q.filter((x) => {
@@ -167,7 +169,7 @@ export function retryRun(dir, run, { by, now = Date.now() }) {
   if (!r) throw Object.assign(new Error(`no run ${run}`), { code: "NO_RUN" });
   if (!RETRYABLE.includes(r.state)) throw Object.assign(new Error(`run ${run} is ${r.state}; only a ${RETRYABLE.join(", ")} run can be retried`), { code: "NOT_RETRYABLE" });
   const handoffFrom = r.backend?.agentId ? { kind: r.backend.kind, agentId: r.backend.agentId, run: r.run, ...(r.backend.external === true ? { external: true } : {}) } : null;
-  const job = { role: r.role, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, phase: r.phase, attempt: (r.attempt ?? 1) + 1, cause: r.run, continuation: true, ...(handoffFrom ? { handoffFrom } : {}) };
+  const job = { role: r.role, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, ...(r.ref?.followUp ? { followUp: r.ref.followUp } : {}), phase: r.phase, attempt: (r.attempt ?? 1) + 1, cause: r.run, continuation: true, ...(handoffFrom ? { handoffFrom } : {}) };
   // A planned reviewer keeps its scope and slot: findings of the new run reach the implementer.
   if (r.role === "reviewer") Object.assign(job, relinkReviewer(stateOf(dir), r, now) ?? (r.review ? { review: r.review } : {}));
   enqueueJobs(dir, [job], now);
@@ -214,7 +216,7 @@ export async function handOffRun(engine, run, { to = null, by, backend = null })
     // run is cancelled, so a run its slot has moved past is refused with nothing done.
     const link = r.role === "reviewer" ? relinkReviewer(st, r, now) : null;
     await cancelRun(engine, run, { by, backend, note: `handed off to ${pick.target} by ${by}` });
-    const job = { role: r.role, issue, pr: r.ref?.pr ?? null, phase: r.phase, attempt: (r.attempt ?? 1) + 1, cause: r.run, provider: pick.target, pinned: true };
+    const job = { role: r.role, issue, pr: r.ref?.pr ?? null, ...(r.ref?.followUp ? { followUp: r.ref.followUp } : {}), phase: r.phase, attempt: (r.attempt ?? 1) + 1, cause: r.run, provider: pick.target, pinned: true };
     if (r.role === "reviewer") Object.assign(job, link ?? (r.review ? { review: r.review } : {}));
     enqueueJobs(engine.dir, [job], now);
   }

@@ -1,7 +1,7 @@
 // The pure half of `apm-flow stats`: grouping runs into rows and the number formats. No Node imports, so the board
 // (server/stats.ts, client/Stats.tsx) loads it as well and both read the same figures in the same formats.
 
-export const ROLES = ["supervisor", "implementer", "verifier", "reviewer", "planner", "other"];
+export const ROLES = ["supervisor", "implementer", "verifier", "reviewer", "planner", "follow-up", "other"];
 export const GROUP_BY = ["role", "issue", "provider", "model", "run"];
 export const TOKEN_KEYS = ["input", "output", "cacheRead", "cacheWrite", "cacheWrite1h"];
 export const zeroTokens = () => Object.fromEntries(TOKEN_KEYS.map((k) => [k, 0]));
