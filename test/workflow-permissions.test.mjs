@@ -115,8 +115,13 @@ test("provider options preserve sandbox mode and explicit overrides", () => {
   const codex = ["codex", "exec", "--sandbox", "workspace-write", "implement"];
   assert.deepEqual(applyLocalPermissions(codex, "codex", profile), [
     "codex", "-c", "sandbox_workspace_write.network_access=true",
-    "-c", `sandbox_workspace_write.writable_roots=${JSON.stringify([gitDir])}`, ...codex.slice(1),
+    "-c", `sandbox_workspace_write.writable_roots=${JSON.stringify([gitDir, profile.worktreeGitDir].filter(Boolean))}`, ...codex.slice(1),
   ]);
+  // A linked worktree also gets its own git directory; a primary checkout (empty worktreeGitDir) only the common one.
+  const linked = applyLocalPermissions(codex, "codex", { ...profile, gitDir: "/r/.git", worktreeGitDir: "/r/.git/worktrees/w" });
+  assert.ok(linked.includes('sandbox_workspace_write.writable_roots=["/r/.git","/r/.git/worktrees/w"]'));
+  const primary = applyLocalPermissions(codex, "codex", { ...profile, gitDir: "/r/.git", worktreeGitDir: "" });
+  assert.ok(primary.includes('sandbox_workspace_write.writable_roots=["/r/.git"]'));
   assert.deepEqual(applyLocalPermissions(codex, "codex", null), codex);
   const review = ["codex", "exec", "review", "--sandbox", "read-only"];
   assert.equal(applyLocalPermissions(review, "codex", profile), review);

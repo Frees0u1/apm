@@ -94,7 +94,9 @@ test("checks: the main branch's allow and deny lists hold for this repository's 
       assert.ok(added.every(isCheckRule), `${key} added: ${added.filter((r) => !isCheckRule(r)).join(", ")}`);
     }
   }
-  for (const provider of ["codex", "muse"]) for (const role of POLICY_ROLES) assert.deepEqual(compile(config, role, provider, v).args ?? null, (golden[`${provider}/${role}`] ?? golden[`${provider}/planner`]).args, `${provider}/${role}`);
+  // Codex gained the linked worktree's git directory ({gitdir}) as a second writable root since main's args were recorded (#2166).
+  const gdRoot = (args) => args?.map((a) => a.replace('writable_roots=["gc"]', 'writable_roots=["gc","gd"]'));
+  for (const provider of ["codex", "muse"]) for (const role of POLICY_ROLES) assert.deepEqual(compile(config, role, provider, v).args ?? null, gdRoot((golden[`${provider}/${role}`] ?? golden[`${provider}/planner`]).args), `${provider}/${role}`);
   const kit = agyKitSpec(config);
   for (const [g, def] of Object.entries(golden.agy.groups)) {
     assert.deepEqual((kit.groups[g]?.deny ?? []).filter((r) => !/\[Bb\]\[Ll\]\[Oo\]\[Cc\]\[Kk\]\[Ee\]\[Dd\]/.test(r) && !/apm-flow (?:follow-up (?:add|schedule|remove|report|seen)|profile drain|profile drop-provider|repos prune|request file|work handback|engine quiesce|(?:supervisor|supervisor) (?:mode|approve|allow|answer))/.test(r)), def.deny, `agy group ${g} deny`);
