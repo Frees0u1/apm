@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-119 views, 329 sites.
+119 views, 327 sites.
 
 ## Board
 
@@ -26,15 +26,15 @@ Component `Toolbar` in `client/Screen.tsx`.
 
 ## Repository title
 
-Component `RepoTitle` in `client/RepoTitle.tsx`.
+Component `RepositoryPicker` in `client/RepoTitle.tsx`.
+
+The title shows the Needs you total for other repositories. The sheet shows each other repository’s count. Zero counts stay hidden.
 
 | Name | Kind |
 |---|---|
 | Repository sheet | view |
 | Repository title › Repository | control |
 | Repository title › Repository choice | control |
-| Repository title › Needs you in other repositories | control |
-| Repository title › Needs you per repository | control |
 
 ## Onboarding
 
