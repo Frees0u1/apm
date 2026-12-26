@@ -1328,6 +1328,86 @@ test("broker: a skill script and a listing find are decided the same in every ro
   }
 });
 
+test("broker: `uv run python <skill script>` is decided like `python3 <skill script>` (#2108)", () => {
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "apm-skills-")));
+  try {
+    const skills = path.join(home, ".claude", "skills");
+    const outside = path.join(home, "elsewhere");
+    for (const f of [path.join(skills, "s", "scripts", "x.py"), path.join(outside, "c.py")]) {
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      fs.writeFileSync(f, "");
+    }
+    fs.symlinkSync(outside, path.join(skills, "link"));
+    const builtin = [{ entry: skills, source: "built-in skills", dirs: [skills, fs.realpathSync(skills)], checked: true }];
+    const wt = path.join(home, ".paseo", "worktrees", "x", "agent-issue-1");
+    fs.mkdirSync(wt, { recursive: true });
+    // The host's realpath gives null for a name that does not exist.
+    const realpath = (p) => { try { return fs.realpathSync(p); } catch { return null; } };
+    const ctx = { worktree: wt, repo: path.join(home, "r"), home, defaultBranch: "main", realpath, readable: builtin, kit: [skills] };
+    const askr = (role, command, extra = {}) => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request: bash(command), ctx: { ...ctx, ...extra } });
+    const readRoles = ["planner", "verifier", "reviewer"];
+    const script = "~/.claude/skills/s/scripts/x.py";
+    // AC-1: a writer gets the decision of `python3`. A read role keeps waiting: uv syncs the worktree's project first, and
+    // a build backend or a path dependency in a PR's pyproject.toml runs code from the PR.
+    fs.writeFileSync(path.join(wt, "pyproject.toml"), "[project]\nname = \"x\"\n");
+    for (const role of ["implementer", "setup"]) {
+      for (const py of ["python", "python3"]) {
+        for (const args of [".apm/tmp/plan.md", "'a b.md' \"q.md\""]) {
+          const d = askr(role, `uv run ${py} ${script} ${args}`);
+          const direct = askr(role, `python3 ${script} ${args}`);
+          assert.deepEqual([d.decision, d.rule], [direct.decision, direct.rule], `${role}: ${py} ${args}`);
+          assert.deepEqual([d.decision, d.rule], ["approve", "rule:local-command"], `${role}: ${py} ${args}`);
+        }
+      }
+    }
+    for (const role of readRoles) {
+      for (const py of ["python", "python3"]) assert.notEqual(askr(role, `uv run ${py} ${script} .apm/tmp/plan.md`).decision, "approve", `${role}: ${py}`);
+    }
+    // AC-2: outside arguments, URLs and redirects get the decision of `python3` for a writer; the supervisor gets no approval.
+    for (const role of ["implementer", "setup"]) {
+      for (const tail of ["~/elsewhere/c.py", "/etc/hosts", "https://example.com/x", "file:///etc/hosts", "x.md > .apm/tmp/out.txt", "x.md >> y.md", "$X"]) {
+        const d = askr(role, `uv run python ${script} ${tail}`);
+        const direct = askr(role, `python3 ${script} ${tail}`);
+        // A wait names the program in its rule (`needs:command/uv`), so only the decision is compared.
+        assert.equal(d.decision, direct.decision, `${role}: ${tail}`);
+      }
+    }
+    assert.notEqual(askr("supervisor", `uv run python ${script} x.md`).decision, "approve");
+    // AC-3: an option before python or before the script, no script, other uv commands and outer wrappers keep waiting.
+    const waits = [
+      `uv run --with requests python ${script}`, `uv run --index https://x.test python ${script}`, `uv run --python 3.12 python ${script}`,
+      `uv run --script ${script}`, `uv --offline run python ${script}`, `uv run python -i ${script}`, `uv run python -c 'print(1)'`,
+      "uv run python", "uv run python -", `uv run ${script}`, `uv run pytest ${script}`, `uv sync ${script}`, `uv pip install ${script}`,
+      `uv tool run python ${script}`, `uv run python ${script} && uv sync`, `uv run python3.12 ${script}`,
+      // A uv variable names the program to run or the index to install from.
+      `UV_PYTHON=.apm/tmp/py uv run python ${script}`, `UV_INDEX=https://x.test/simple uv run python ${script}`, `UV_NO_SYNC=1 uv run python ${script}`,
+    ];
+    for (const role of [...readRoles, "implementer", "setup"]) {
+      for (const c of waits) assert.notEqual(askr(role, c).decision, "approve", `${role}: ${c}`);
+      // A wrapper (a variable after `env` too) and a program that is not named `uv` but ends in `/uv`: the part is not the uv form.
+      for (const w of [
+        "env", "env UV_INDEX=https://x.test/simple", "env UV_PYTHON=.apm/tmp/py", "env -C /etc", "time -p", "nice",
+        "./uv run python", "scripts/uv run python", "/tmp/x/uv run python", ".apm/tmp/uv run python", "~/.local/bin/uv run python",
+      ]) {
+        const c = w.endsWith("python") ? `${w} ${script}` : `${w} uv run python ${script}`;
+        assert.notEqual(askr(role, c).decision, "approve", `${role}: ${c}`);
+      }
+    }
+    // An outer xargs is a wrapper too: `xargs python3 <skill script>` is approved for a writer, the uv form waits.
+    for (const role of [...readRoles, "implementer", "setup"]) assert.notEqual(askr(role, `echo x | xargs uv run python ${script}`).decision, "approve", role);
+    // AC-4: a project script, a script outside the skills directories, a link out, `..`, an expansion and a missing real path.
+    for (const role of [...readRoles, "implementer", "setup"]) {
+      for (const c of [
+        "uv run python scripts/x.py", "uv run python .apm/tmp/x.py", "uv run python ~/elsewhere/c.py", "uv run python ~/.claude/skills/link/c.py",
+        "uv run python ~/.claude/skills/s/../link/c.py", "uv run python ~/.claude/skills/$X/scripts/x.py", "uv run python ~/.claude/skills/s/scripts/missing.py",
+      ]) assert.notEqual(askr(role, c).decision, "approve", `${role}: ${c}`);
+      assert.notEqual(askr(role, `uv run python ${script}`, { realpath: undefined }).decision, "approve", `${role}: no realpath`);
+    }
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test("broker: an unclosed [ in a line's text is a literal, not a broken glob that throws (#298)", () => {
   const lctx = { worktree: "/h/.paseo/worktrees/x/agent-issue-1", repo: "/r", home: "/h", defaultBranch: "main" };
   const askl = (command) => decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), request: bash(command), ctx: lctx });
