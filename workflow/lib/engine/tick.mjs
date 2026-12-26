@@ -39,7 +39,7 @@ import { parseTarget } from "../providers.mjs";
 import { denialsClause, evidenceText } from "./evidence.mjs";
 import { collect, excludeOutbox, heldRun, pendingReviewJobs, routeVerifierReconciliation, stopRedVerifiers, verifierTimeouts } from "./delivery.mjs";
 import { publish, PUBLISH_SIGNAL_AFTER } from "./publisher.mjs";
-import { getFollowUp, recordFollowUpReport, unknownReport } from "./follow-ups.mjs";
+import { getFollowUp, recordFollowUpReport, scheduleStep, unknownReport } from "./follow-ups.mjs";
 import { emitNotify } from "../notify.mjs";
 import { nonBlockingStep } from "./non-blocking.mjs";
 export { publish, PUBLISH_SIGNAL_AFTER };
@@ -772,6 +772,8 @@ async function tickOnce(engine, meter) {
   const planned = await step("planning", () => planJobs(engine, snap, listRuns(engineState(engine)), [...readQueue(engineState(engine)).map((q) => q.job), ...routed.jobs, ...signalled]), []);
   Object.assign(result, { planJobs: planned.map((j) => j.issue), readySkipped: readySkipped(engine, snap, readyFromSnapshot(snap, engine.config, listRuns(engineState(engine))), planned) });
   result.sized = rateLimited ? [] : await step("plan-sizes", () => sizeFromPlans(engine, snap), []);
+  // Scheduled follow-up reports: a due record queues one job (when a provider can start), so fill admits it in this tick.
+  result.followUpSchedule = await step("follow-up-schedule", () => scheduleStep(engine), []);
   // 4. Fill (when GitHub is rate-limited, still persist routed/signalled jobs to queue.json so none are lost,
   //    but start nothing until the backoff expires).
   const incomingJobs = [...routed.jobs, ...answered, ...signalled, ...reviewers.jobs, ...review, ...planned];

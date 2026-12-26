@@ -14,7 +14,7 @@ test("add stores the epic fields and returns ids in sequence", () => {
   const a = addFollowUp(st, input, { by: "maintainer", now: NOW });
   const b = addFollowUp(st, { title: "t", question: "q" }, { by: "maintainer", now: NOW });
   assert.deepEqual([a.id, b.id], ["fu-1", "fu-2"]);
-  assert.deepEqual(getFollowUp(st, "fu-1"), { id: "fu-1", title: "Does #12 land?", question: "Did the PR merge?", subject: 12, hints: ["check CI"], schedule: null, scheduleOn: false, until: "2027-01-31", createdBy: "maintainer", createdAt: "2026-12-26T10:00:00.000Z", lastReportAt: null, nextReportAt: null, reports: [] });
+  assert.deepEqual(getFollowUp(st, "fu-1"), { id: "fu-1", title: "Does #12 land?", question: "Did the PR merge?", subject: 12, hints: ["check CI"], schedule: null, scheduleOn: false, until: "2027-01-31", createdBy: "maintainer", createdAt: "2026-12-26T10:00:00.000Z", lastReportAt: null, nextReportAt: null, lastSkip: null, reports: [] });
   assert.equal(listFollowUps(st).length, 2);
   assert.ok("follow-ups" in exportAll(st));
 });
@@ -33,6 +33,7 @@ test("schedule sets time and days, then --off and --on change only scheduleOn", 
   assert.throws(() => scheduleFollowUp(st, "fu-1", { on: true }), code("INVALID_FOLLOW_UP"));
   let f = scheduleFollowUp(st, "fu-1", { time: "9:30", days: "fri,mon" });
   assert.deepEqual([f.schedule, f.scheduleOn], [{ time: "09:30", days: ["mon", "fri"] }, true]);
+  assert.equal(f.nextReportAt, null);
   f = scheduleFollowUp(st, "fu-1", { on: false });
   assert.deepEqual([f.schedule.time, f.scheduleOn], ["09:30", false]);
   f = scheduleFollowUp(st, "fu-1", { on: true });
