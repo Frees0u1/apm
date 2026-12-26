@@ -6,6 +6,7 @@ import { poolName } from "./burn-rate.ts";
 import { shortSha as rawShortSha } from "./helpers.mjs";
 import { FOR_YOU_CATEGORIES, IN_FLIGHT_STAGES } from "./for-you.mjs";
 import { showValue } from "./panel-settings.ts";
+import { permissionEntrySchema, ruleListSchema } from "./permission-panel.ts";
 import { ENGLISH, type Translate, type Values } from "./i18n/render.mjs";
 import type { KitMessageKey } from "./i18n/catalogs/en.mjs";
 export {
@@ -622,6 +623,8 @@ export const configViewSchema = z.object({
   repo: z.string(), profile: z.string().nullable(), revision: z.string(), config: z.record(z.string(), z.unknown()),
   sources: z.record(z.string(), sourceSchema), warnings: z.array(z.string()), errors: z.array(z.string()),
   profiles: z.array(profileEntrySchema), grants: z.array(grantSchema), file: z.string().nullable(),
+  // The permission panel's data; an older apm-flow sends neither, and the page then shows the grants alone.
+  permissionRules: z.array(ruleListSchema).optional(), permissionEntries: z.array(permissionEntrySchema).optional(),
 });
 export type ConfigView = z.infer<typeof configViewSchema>;
 

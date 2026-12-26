@@ -455,7 +455,7 @@ export function decide({ run, policy, grants = [], request, ctx = {} }) {
 
 // A glob covers a joined or redirected line only by its exact text, so an `ask` or `deny` entry would miss
 // `git status && npm view x`. Such an entry also matches each command of the line. An allow never does.
-const coversUnit = (g, run, req, units) => (g.decision ?? "allow") !== "allow" && req.kind === "command" && units.some((u) => {
+export const coversUnit = (g, run, req, units) => (g.decision ?? "allow") !== "allow" && req.kind === "command" && units.some((u) => {
   const text = u.kind === "command" && u.words?.length ? u.words.join(" ") : null;
   return text !== null && covers(g, run, { ...req, command: text, subject: text });
 });

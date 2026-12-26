@@ -1766,6 +1766,51 @@ test("apm server: config() is one config-view read and no CLI run (#1489)", asyn
   assert.deepEqual([view.repo, view.profile, view.revision, view.file], ["acme/widgets", "fast", "r1", "profiles/fast.yml"]);
 });
 
+test("apm server: config() passes the permission lists, and leaves them out for an older apm-flow", async () => {
+  const base = {
+    sources: { profile: { name: "fast" }, revision: "r1", config: {}, sources: {}, warnings: [], errors: [] },
+    profiles: { profiles: [{ name: "fast", kind: "local", active: true, file: "profiles/fast.yml" }] }, grants: [],
+  };
+  const rules = [{ role: "implementer", policy: "implement", provider: null, entries: [{ order: 1, layer: "tier0", decision: "deny", pattern: "invariant:credentials", source: "kit", file: "workflow/lib/rules.mjs" }] }];
+  const entries = [{ id: "perm-1", role: "*", match: "npm pack *", grammar: "glob", decision: "ask", scope: "local", source: "entries", locator: { list: "entries", index: 0 } }];
+  const withLists = await createApm(fakes({ read: async () => ({ ...base, permissionRules: rules, permissionEntries: entries }) }).deps).config("acme/widgets");
+  assert.equal(withLists.permissionRules?.[0].entries[0].pattern, "invariant:credentials");
+  assert.deepEqual(withLists.permissionEntries?.map((e) => e.id), ["perm-1"]);
+  const older = await createApm(fakes({ read: async () => base }).deps).config("acme/widgets");
+  assert.equal(older.permissionRules, undefined);
+  assert.equal(older.permissionEntries, undefined);
+});
+
+test("apm server: the permission panel writes `permissions entry` with the maintainer's login and reads the 7-day match count", async () => {
+  const f = fakes();
+  f.outputs["permissions replay --match npm pack * --role implementer --decision ask --scope local --since 7d --json"] = { matched: 3, total: 40, unjudged: 1, skipped: 0, range: null };
+  const apm = createApm(f.deps);
+  await apm.permissionAdd("acme/widgets", { role: "implementer", match: "npm pack *", decision: "ask", scope: "local", for: "1d", reason: "why" });
+  await apm.permissionEdit("acme/widgets", "perm-1", { match: "npm view *", until: null, noReason: true });
+  await apm.permissionEdit("acme/widgets", "perm-1", { decision: "deny", for: "7d", reason: "new" });
+  await apm.permissionRemove("acme/widgets", "perm-1");
+  assert.deepEqual(f.calls.map((c) => c.args.join(" ")), [
+    "permissions entry add --role implementer --match npm pack * --decision ask --scope local --for 1d --reason why --by alice",
+    "permissions entry edit perm-1 --match npm view * --no-reason --no-until --by alice",
+    "permissions entry edit perm-1 --decision deny --reason new --for 7d --by alice",
+    "permissions entry remove perm-1 --by alice",
+  ]);
+  f.calls.length = 0;
+  assert.deepEqual(await apm.permissionReplay("acme/widgets", { role: "implementer", match: "npm pack *", decision: "ask", scope: "local" }), { matched: 3, total: 40, unjudged: 1, skipped: 0 });
+  assert.equal(f.calls.every((c) => !c.args.includes("--by")), true, "the preview is a read");
+});
+
+test("apm server: a permission write for another repository, or with both an expiry duration and a time, is refused before any CLI run", async () => {
+  const f = fakes();
+  const apm = createApm(f.deps);
+  await assert.rejects(apm.permissionAdd("acme/other", { role: "*", match: "x", decision: "ask", scope: "local" }), /not one of the configured repositories/);
+  await assert.rejects(apm.permissionAdd("acme/widgets", { role: "*", match: "x", decision: "ask", scope: "local", for: "1d", until: "2030-01-01" }), /not both/);
+  await assert.rejects(apm.permissionEdit("acme/widgets", "perm-1", { for: "1d", until: "2030-01-01" }), /not both/);
+  await assert.rejects(apm.permissionEdit("acme/widgets", "perm-1", { reason: "x", noReason: true }), /not both/);
+  await assert.rejects(apm.permissionReplay("acme/other", { role: "*", match: "x", decision: "ask", scope: "local" }), /not one of the configured repositories/);
+  assert.deepEqual(f.calls, []);
+});
+
 test("apm server: a write drops the last good read of every part, and a read that started before the write is last good for no part (#1559)", async () => {
   const f = fakes();
   let hold: (() => void) | null = null;

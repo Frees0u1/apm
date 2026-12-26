@@ -1,7 +1,9 @@
 // `apm-flow permissions explain` and `permissions replay` (design 7.5): what the broker would do with a request, and
 // what it would do today with the requests it saw before. Both call broker.decide, so they cannot disagree with it.
 import fs from "node:fs";
-import { decide, normalize, pathWords, patternFor, readableMatch, unitsOf } from "./broker.mjs";
+import { covers, coversUnit, decide, normalize, pathWords, patternFor, readableMatch, unitsOf } from "./broker.mjs";
+import { matches } from "./rules.mjs";
+import { validateEntry } from "./config/permission-entries.mjs";
 import { parseCommand, simples } from "./parse-cmd.mjs";
 import { rolePolicy } from "./policy.mjs";
 import { readEvents } from "./engine/store.mjs";
@@ -97,6 +99,32 @@ export function replay({ config, grants = [], dir, since = null }) {
     else groups.asks.push({ role: r.role, subject: d.subject, waitMs: r.ev.waitMs ?? null });
   }
   return { total: requests.length, pending: was.length, skipped, range: stateOf(dir).range(), ...groups };
+}
+
+// How many recent requests a candidate entry would match (the board's preview before a save). The candidate is judged
+// with the broker's own matchers: a `local` entry is a glob (`covers`, and `coversUnit` for an ask or deny on one
+// command of a joined line), a `repo` entry is a rule (`matches` over the request's units). Every rebuilt request of the
+// window counts, not only the ones that waited. A request of another role than the entry's is not counted. One with no
+// worktree to judge it in is counted under `unjudged`, as in `replay`.
+export function replayCandidate({ config, dir, since = null, candidate }) {
+  const errors = validateEntry({ ...candidate, scope: candidate.scope ?? "local" });
+  if (errors.length) throw new Error(`candidate entry: ${errors.join("; ")}`);
+  const repo = candidate.scope === "repo";
+  const { requests, skipped } = replayRequests(dir, { since });
+  let matched = 0;
+  let unjudged = 0;
+  for (const r of requests) {
+    if (candidate.role !== "*" && candidate.role !== r.role) continue;
+    if (r.role !== "supervisor" && (!r.cwd || !isDir(r.cwd))) { unjudged++; continue; }
+    const req = normalize(r.request, r.provider);
+    const units = unitsOf(req, brokerContext(config, { role: r.role, provider: r.provider, cwd: r.cwd, state: dir, request: r.request }));
+    const hit = repo ? units.some((u) => matches(candidate.match, u)) : (() => {
+      const g = { role: candidate.role, pattern: candidate.match, decision: candidate.decision };
+      return covers(g, r, req) || coversUnit(g, r, req, units);
+    })();
+    if (hit) matched++;
+  }
+  return { matched, total: requests.length, unjudged, skipped, range: stateOf(dir).range() };
 }
 
 const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
