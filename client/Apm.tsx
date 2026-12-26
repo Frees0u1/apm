@@ -8,7 +8,7 @@ import { useMemo, useState } from "react";
 import { RefreshControl, View } from "react-native";
 import {
   engineStatus, forYouFeed, inbox, runsFeed, runtimeFeed, supervisorBindClaim, supervisorStart, whoami,
-  type EngineStatus, type FeedGateState, type RepoEngineSnapshot, type RuntimeEntry,
+  type EngineStatus, type Inbox, type FeedGateState, type RepoEngineSnapshot, type RuntimeEntry,
 } from "../shared/contracts";
 import { keptGet, keptPut, type KEPT_CONTRACTS } from "./kept-data";
 import type { ZodType } from "zod";
@@ -72,7 +72,7 @@ export const useForYouFeed = (repo: string, views?: readonly string[]) => useFee
 export type ShellEngine = Pick<RepoEngineSnapshot, "status" | "inbox" | "inboxError"> & { gates: { status: FeedGateState; inbox: FeedGateState } };
 export function useShellEngine(repo: string, views?: readonly string[]): ShellEngine {
   const status = useEngineStatus(repo, views);
-  const box = useFeed(inbox as never, repo, "inbox", inboxSchema);
+  const box = useFeed<Inbox>(inbox as never, repo, "inbox", inboxSchema);
   return {
     status: status.data,
     inbox: box.data,
