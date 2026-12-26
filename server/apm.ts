@@ -10,6 +10,7 @@
 // test/apm-panel.test.ts drives it with fakes.
 import { LIVE_RUN_STATES } from "../shared/cards.ts";
 import { ignore } from "../shared/ignore.mjs";
+import { replayPreviewSchema, type PermissionEntryInput } from "../shared/permission-panel.ts";
 import { firstLine as textFirstLine } from "../shared/helpers.mjs";
 import { renderMessage } from "../shared/i18n/render.mjs";
 import type { LineChanged, Pr, SidebarSummary } from "../shared/contracts.ts";
@@ -694,13 +695,13 @@ export function createApm(deps: ApmDeps) {
     forgetRepo,
     read,
     async config(repo: string): Promise<ConfigView> {
-      const view = (await pollRead(repo, "config-view")) as { sources: unknown; profiles: unknown; grants: unknown };
-      const { profiles, grants } = view;
+      const view = (await pollRead(repo, "config-view")) as { sources: unknown; profiles: unknown; grants: unknown; permissionRules?: unknown; permissionEntries?: unknown };
+      const { profiles, grants, permissionRules, permissionEntries } = view;
       const s = view.sources as { profile: { name: string } | null; revision: string; config: Record<string, unknown>; sources: Record<string, unknown>; warnings: string[]; errors: string[] };
       const list = (profiles as { profiles: { name: string; kind: string; active: boolean; file: string }[] }).profiles;
       return configViewSchema.parse({
         repo, profile: s.profile?.name ?? null, revision: s.revision, config: s.config, sources: s.sources, warnings: s.warnings, errors: s.errors,
-        profiles: list, grants, file: list.find((p) => p.active)?.file ?? null,
+        profiles: list, grants, file: list.find((p) => p.active)?.file ?? null, permissionRules, permissionEntries,
       });
     },
     explain: async (repo: string, key: string) => (await readOnly(repo, ["config", "explain", key, "--json"])).json as { key: string; value?: unknown },
@@ -824,6 +825,23 @@ export function createApm(deps: ApmDeps) {
       return write(repo, ["override", "add", key, JSON.stringify(value), "--for", forWhat, "--reason", reason]);
     },
     revoke: (repo: string, id: string) => write(repo, ["permissions", "revoke", id]),
+    // The permission panel: each write is one `permissions entry` command run with the maintainer's login; the store
+    // checks the limits (role and scope stay on an edit, a repo entry has no `*` role and no expiry) and its message
+    // reaches the form. The match count is a read (`permissions replay --match`) over the last 7 days.
+    async permissionAdd(repo: string, e: PermissionEntryInput) {
+      if (e.for && e.until) throw new Error("Give an expiry as a duration or a time, not both.");
+      return write(repo, ["permissions", "entry", "add", "--role", e.role, "--match", e.match, "--decision", e.decision, "--scope", e.scope, ...(e.for ? ["--for", e.for] : []), ...(e.until ? ["--until", e.until] : []), ...(e.reason ? ["--reason", e.reason] : [])]);
+    },
+    async permissionEdit(repo: string, id: string, c: { match?: string; decision?: string; reason?: string; for?: string; until?: string | null; noReason?: boolean }) {
+      if (c.for && c.until) throw new Error("Give an expiry as a duration or a time, not both.");
+      if (c.reason && c.noReason) throw new Error("Give a reason or clear it, not both.");
+      return write(repo, ["permissions", "entry", "edit", id, ...(c.match ? ["--match", c.match] : []), ...(c.decision ? ["--decision", c.decision] : []), ...(c.reason ? ["--reason", c.reason] : []), ...(c.noReason ? ["--no-reason"] : []), ...(c.for ? ["--for", c.for] : []), ...(c.until ? ["--until", c.until] : []), ...(c.until === null ? ["--no-until"] : [])]);
+    },
+    permissionRemove: (repo: string, id: string) => write(repo, ["permissions", "entry", "remove", id]),
+    async permissionReplay(repo: string, e: Pick<PermissionEntryInput, "role" | "match" | "decision" | "scope">) {
+      const { json } = await readOnly(repo, ["permissions", "replay", "--match", e.match, "--role", e.role, "--decision", e.decision, "--scope", e.scope, "--since", "7d", "--json"]);
+      return replayPreviewSchema.parse(json);
+    },
     // The follow-up actions: each runs `apm-flow follow-up`. The board keeps no follow-up record of its own.
     // `report` queues one run. A refusal of the engine (a job or a live run for the item exists) is no error: `queued` is false.
     async followUpReport(repo: string, id: string) {
