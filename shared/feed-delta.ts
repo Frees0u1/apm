@@ -10,7 +10,7 @@ type Rec = Record<string, unknown>;
 // One node of a patch. `v`: replace the value. `o`/`d`: change the listed keys of an object, drop the keys in `d`.
 // `i`/`a`/`k`: change the listed items of an array whose items have the key `k` (`a`: the new order of keys, left out
 // when the order did not change). A new item or key is always a `v` node.
-export type Patch = { v: unknown } | { o: Record<string, Patch>; d?: string[] } | { i: Record<string, Patch>; a?: string[]; k: string };
+type Patch ={ v: unknown } | { o: Record<string, Patch>; d?: string[] } | { i: Record<string, Patch>; a?: string[]; k: string };
 
 const isObj = (x: unknown): x is Rec => typeof x === "object" && x !== null && !Array.isArray(x);
 const defined = (o: Rec, k: string) => o[k] !== undefined;
@@ -112,7 +112,7 @@ export function applyPatch(base: unknown, patch: Patch): unknown {
 
 /* ---------- The wire ---------- */
 
-export type DeltaEnvelope = { repo: string; __delta: { seq: number; baseSeq: number; ops: Patch } };
+type DeltaEnvelope ={ repo: string; __delta: { seq: number; baseSeq: number; ops: Patch } };
 const envelopeSchema = z.object({
   repo: z.string(),
   __delta: z.object({ seq: z.number().int(), baseSeq: z.number().int(), ops: z.looseObject({}) }).strict(),
@@ -154,7 +154,7 @@ export function deltaSequencer(enabled: boolean): (event: unknown) => unknown {
 
 /* ---------- Client: one receiver for each feed ---------- */
 
-export type Received<T> = { event: T } | { resubscribe: true };
+type Received<T> ={ event: T } | { resubscribe: true };
 
 // Rebuilds the full state of one feed. `parse` is the feed's schema (null on failure): the rebuilt state goes through it,
 // so its defaults are those of a full push. A full event replaces the baseline, also one with no `seq` (an old server).
