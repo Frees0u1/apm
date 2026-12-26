@@ -7,11 +7,12 @@ import path from "node:path";
 import test from "node:test";
 import { checkEntries, coherence, validateValue } from "../shared/config-schema.mjs";
 import { missingArtifacts, missingChecks } from "../workflow/lib/artifacts.mjs";
-import { classify } from "../workflow/lib/broker.mjs";
+import { classify, decide } from "../workflow/lib/broker.mjs";
 import { checksCheck, depsState } from "../workflow/lib/doctor.mjs";
 import { readPrInputs } from "../workflow/lib/prbody.mjs";
-import { agyKitSpec, compile } from "../workflow/lib/policy.mjs";
+import { agyKitSpec, compile, rolePolicy } from "../workflow/lib/policy.mjs";
 import { detectStacks, proposeBaseline } from "../workflow/lib/stack.mjs";
+import { matches } from "../workflow/lib/rules.mjs";
 
 const CHECKS = {
   lint: "uv run ruff check .",
@@ -97,6 +98,44 @@ const fixture = (files) => {
   }
   return dir;
 };
+
+test("folder permission rules pin literal paths", () => {
+  const dir = fixture({
+    "a/go.mod": "", "b/pom.xml": "", "c/build.gradle": "",
+    "d/package.json": '{"scripts":{"typecheck":"tsc","build":"build"}}',
+    "e/Cargo.toml": "", "f/pyproject.toml": "",
+    "apps/g/pyproject.toml": "[tool.uv]", "bad*/go.mod": "", "-flag/go.mod": "",
+  });
+  try {
+    const { permissions } = proposeBaseline(dir);
+    assert.deepEqual(permissions.map(e => e.match), [
+      "command go -C a test *", "command go -C a vet *",
+      "command uv run --directory apps/g pytest *", "command uv run --directory apps/g ruff check *",
+      "command mvn -B -f b/pom.xml test *", "command mvn -B -f b/pom.xml verify *",
+      "command ./c/gradlew -p c test *", "command ./c/gradlew -p c check *",
+      "command npm --prefix d run typecheck *",
+      "command cargo test --manifest-path e/Cargo.toml *", "command cargo clippy --manifest-path e/Cargo.toml *",
+      "command cargo fmt --manifest-path e/Cargo.toml --check *",
+      "command pytest f/*", "command ruff check f/*",
+    ]);
+    for (const { match } of permissions) {
+      const words = match.slice(8, -1).concat("src").split(" ");
+      assert.ok(matches(match, { kind: "command", words }));
+      assert.ok(!matches(match, { kind: "command", words: words.map(word => "other/" + word) }));
+    }
+    const role = "implementer";
+    const result = decide({
+      run: { role, provider: "claude" },
+      policy: rolePolicy({}, role),
+      request: { id: "p1", provider: "claude", name: "Bash", kind: "tool", input: { command: "go -C a test ./pkg" } },
+      ctx: { ...vars, rules: permissions },
+    });
+    assert.equal(result.decision, "approve");
+    assert.equal(result.tier, 1);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test("scoped checks: init --propose finds folder stacks one or two levels down and proposes scoped checks", () => {
   const dir = fixture({

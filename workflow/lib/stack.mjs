@@ -64,26 +64,46 @@ function npmScripts(root, dir = "") {
   }
 }
 
+function hasUv(root, dir) {
+  const folder = path.join(root, dir);
+  if (["uv.lock", "uv.toml"].some((file) => fs.existsSync(path.join(folder, file)))) return true;
+  try {
+    return /^[ \t]*\[tool\.uv(?:\.[^\]\r\n]+)?\][ \t]*(?:#.*)?$/m.test(fs.readFileSync(path.join(folder, "pyproject.toml"), "utf8"));
+  } catch {
+    return false;
+  }
+}
+
 // Per stack: the proposed checks (name to one plain command; `dir` is "" for the root or the folder a command must run
 // on from the root), the CI setup steps for a folder and the recommended presets.
 const at = (dir, file) => (dir ? `${dir}/${file}` : file);
 const STACKS = {
   go: {
+    permissions: (root, dir) => dir ? [`go -C ${dir} test`, `go -C ${dir} vet`] : ["go test", "go vet", "golangci-lint run"],
     checks: (root, dir) => (dir ? { vet: `go -C ${dir} vet ./...`, test: `go -C ${dir} test ./...` } : { vet: "go vet ./...", lint: "golangci-lint run", test: "go test ./..." }),
     setup: (dir) => [{ uses: "actions/setup-go@v5", with: { "go-version-file": at(dir, "go.mod") } }, ...(dir ? [] : [{ run: "go install github.com/golangci/golangci-lint/cmd/golangci-lint@latest" }])],
     presets: [{ name: "golangci-lint with errcheck", text: "Add .golangci.yml with `linters: { enable: [errcheck] }`, so an ignored error is a failure instead of a silent one." }],
   },
   maven: {
+    permissions: (root, dir) => {
+      const mvn = dir ? `mvn -B -f ${dir}/pom.xml` : "mvn -B";
+      return [`${mvn} test`, `${mvn} verify`];
+    },
     checks: (root, dir) => ({ test: dir ? `mvn -B -f ${dir}/pom.xml verify` : "mvn -B verify" }),
     setup: () => [{ uses: "actions/setup-java@v4", with: { distribution: "temurin", "java-version": "21" } }],
     presets: [{ name: "ArchUnit", text: "Add the ArchUnit JUnit dependency and one test that states the module boundaries, so `mvn verify` enforces them." }],
   },
   gradle: {
+    permissions: (root, dir) => {
+      const gradle = dir ? `./${dir}/gradlew -p ${dir}` : "./gradlew";
+      return [`${gradle} test`, `${gradle} check`];
+    },
     checks: (root, dir) => ({ test: dir ? `./${dir}/gradlew -p ${dir} check` : "./gradlew check" }),
     setup: () => [{ uses: "actions/setup-java@v4", with: { distribution: "temurin", "java-version": "21" } }],
     presets: [{ name: "ArchUnit", text: "Add the ArchUnit JUnit dependency and one test that states the module boundaries, so `./gradlew check` enforces them." }],
   },
   npm: {
+    permissions: (root, dir) => Object.values(STACKS.npm.checks(root, dir)),
     checks: (root, dir) => {
       const scripts = npmScripts(root, dir);
       const out = {};
@@ -94,6 +114,10 @@ const STACKS = {
     presets: [],
   },
   rust: {
+    permissions: (root, dir) => {
+      const manifest = dir ? ` --manifest-path ${dir}/Cargo.toml` : "";
+      return [`cargo test${manifest}`, `cargo clippy${manifest}`, `cargo fmt${manifest} --check`];
+    },
     checks: (root, dir) => {
       const m = dir ? ` --manifest-path ${dir}/Cargo.toml` : "";
       return { fmt: `cargo fmt${m} --check`, lint: `cargo clippy${m} -- -D warnings`, test: `cargo test${m}` };
@@ -102,6 +126,14 @@ const STACKS = {
     presets: [{ name: "clippy at -D warnings", text: "Already the proposed `lint` check: every clippy warning fails the build." }],
   },
   python: {
+    permissions: (root, dir) => {
+      if (hasUv(root, dir)) {
+        const uv = dir ? `uv run --directory ${dir}` : "uv run";
+        return [`${uv} pytest`, `${uv} ruff check`];
+      }
+      const folder = dir ? ` ${dir}/` : "";
+      return [`pytest${folder}`, `ruff check${folder}`];
+    },
     checks: (root, dir) => ({ lint: `ruff check ${dir || "."}`, test: dir ? `pytest ${dir}` : "pytest" }),
     setup: () => [{ uses: "actions/setup-python@v5", with: { "python-version": "3.x" } }, { run: "python -m pip install ruff pytest" }],
     presets: [{ name: "ruff", text: "Add a [tool.ruff] section to pyproject.toml to choose the rule set (for example `select = [\"E\", \"F\", \"B\"]`)." }],
@@ -208,12 +240,26 @@ function proposeVerification(root, stacks) {
   return [{ name: "screenshots", paths, artifact: SCREENSHOT_ARTIFACT, command }];
 }
 
+function proposePermissions(root, stacks) {
+  return stacks.flatMap(({ stack, dir }) => {
+    // A folder must be a literal argument, never a flag, shell expression or glob.
+    if (dir && (!/^[a-zA-Z0-9_][a-zA-Z0-9_.-]*(?:\/[a-zA-Z0-9_][a-zA-Z0-9_.-]*)?$/.test(dir) || dir.includes(".."))) return [];
+    return STACKS[stack].permissions(root, dir).map((command) => ({
+      stack,
+      role: "implementer",
+      match: `command ${command}${command.endsWith("/") ? "" : " "}*`,
+      decision: "allow",
+      reason: `Run ${stack} checks with specific arguments in ${dir || "the repository root"}.`,
+    }));
+  });
+}
+
 export function proposeBaseline(root) {
   const stacks = detectStacks(root);
   const checks = mergeChecks(stacks.map(({ stack, dir }) => ({ stack, dir, checks: STACKS[stack].checks(root, dir) })));
   const seen = new Set();
   const presets = stacks.filter(({ stack }) => !seen.has(stack) && seen.add(stack)).flatMap(({ stack }) => STACKS[stack].presets.map((p) => ({ stack, ...p })));
-  return { stacks, checks, ci: { path: CI_PATH, text: stacks.length ? ciTemplate(stacks, checks) : "" }, presets, verification: proposeVerification(root, stacks) };
+  return { stacks, checks, ci: { path: CI_PATH, text: stacks.length ? ciTemplate(stacks, checks) : "" }, presets, verification: proposeVerification(root, stacks), permissions: proposePermissions(root, stacks) };
 }
 
 export const NO_STACK = "No stack detected (no go.mod, pom.xml, build.gradle, package.json, Cargo.toml or pyproject.toml): nothing to propose.";
@@ -242,5 +288,16 @@ export function formatProposal(p) {
     for (const x of p.presets) out.push(`  ${x.stack}: ${x.name}: ${x.text}`);
   }
   if (p.verification.length) out.push("", ...formatVerification(p.verification));
+  if (p.permissions?.length) {
+    out.push("", "Proposed permission entries (print only):");
+    for (const { stack, role, decision, match, reason } of p.permissions) {
+      out.push(`  ${stack} | ${role} | ${decision} | ${match} | ${reason}`);
+    }
+    if (p.permissions.some(({ match }) => match.startsWith("command uv run "))) {
+      out.push("  uv run can sync the environment. To prevent this, add --no-sync after uv run in the rule and the command.");
+    }
+    out.push('  To add one entry: apm-flow permissions entry add --scope repo --role <role> --match "<match>" --decision <decision>',
+      "  Or add the rule to .github/apm.example.yml by PR.");
+  }
   return out.join("\n");
 }
