@@ -107,8 +107,10 @@ function subRefsOk(name, cmd) {
     const [prog] = s.words;
     s.words.forEach((w, i) => {
       if (i === 0 || !exact.has(w)) return;
-      if (prog === "echo" || (prog === "printf" && !s.words[1].startsWith("-"))) allowed++;
-      else if (prog === "grep" && (s.words[i - 1] === "-e" || (s.words[i - 1] === "--" && s.words.slice(1, i - 1).every((o) => GREP_FLAGS.test(o))))) allowed++;
+      // `printf "$k" -v PATH`: a reference in the format position, or after an option-like format, could be `-v`.
+      if (prog === "echo" || (prog === "printf" && i >= 2 && !s.words[1].startsWith("-") && !exact.has(s.words[1]))) allowed++;
+      // Every word before `-e` or `--` is a flag that takes no value: `grep -- -e "$k"` opens `$k` as a file.
+      else if (prog === "grep" && (s.words[i - 1] === "-e" || s.words[i - 1] === "--") && s.words.slice(1, i - 1).every((o) => GREP_FLAGS.test(o))) allowed++;
     });
   }
   return allowed === refs.length;
@@ -283,6 +285,7 @@ export function writeOut(command, ctx = {}, opts = {}) {
   let waits = 0;
   let usesTrim = /\$\{\w+[%#]/.test(text);
   const loopNames = new Set();
+  const subNames = new Set();
   const assigned = new Set();
   const fail = () => { throw FAIL; };
   // `name=$v` / `name=${v%pat}` in a loop body: an item { assign, src, op, pat }, or null for any other text.
@@ -447,6 +450,9 @@ export function writeOut(command, ctx = {}, opts = {}) {
         if (rest) segs[pos] = { ...doSeg, text: rest }; else pos++;
         loops++;
         if (assigned.has(m[1]) || neverFollow(m[1])) fail();
+        // A substitution loop leaves its last value in the variable: no other loop of the line may use the same name.
+        if ((sub && loopNames.has(m[1])) || subNames.has(m[1])) fail();
+        if (sub) subNames.add(m[1]);
         loopNames.add(m[1]);
         const body = parse(true);
         const assigns = body.filter((b) => b.assign);

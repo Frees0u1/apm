@@ -2174,6 +2174,8 @@ test("broker: a loop over a read-only $(...) is written out, and a line the brok
     assert.equal(x(cmd), `${SUB}\n${body.replaceAll('"$k"', '"apm-subst-item"')}`, body);
     for (const role of ["implementer", "reviewer", "verifier"]) assert.equal(decision(cmd, role).decision, "approve", `${role}: ${cmd}`);
   }
+  // `printf` takes `$k` as data after a fixed format; the loop is written out (whether a role may run printf is another rule).
+  assert.equal(x(`for k in $(${SUB}); do printf '%s\\n' "$k"; done`), `${SUB}\nprintf '%s\\n' "apm-subst-item"`);
   // AC-3: a read outside the worktree stays escapes-worktree, in the list and in the body.
   for (const cmd of ["for k in $(cat /etc/passwd); do echo \"$k\"; done", "for f in a b; do cat /etc/$f; done"]) {
     // The implementer is denied an outside read by its rule `read-outside`; a role without it waits, held as escapes-worktree.
@@ -2185,7 +2187,7 @@ test("broker: a loop over a read-only $(...) is written out, and a line the brok
   }
   // AC-4: `$k` as a path, a possible option or an unquoted word is not written out.
   for (const body of ['cat "$k"', 'grep "$k" f', 'grep -rqF "$k" client', 'grep -f -- "$k" client', 'grep -e x -- "$k"', 'grep --regexp=x -- "$k" client', 'rg -q -- "$k" client', 'head "$k"', "echo $k", "grep -- $k client", 'echo "x$k"', 'echo "$k"x', 'echo "a $k b"', "echo '$k'",
-    'echo "$k" > "$k"', 'printf -v k "$k"', 'printf -v PATH "$k"; cat f', 'echo "$(cat "$k")"', 'FOO="$k" echo a', 'for g in "$k"; do echo x; done', 'echo "$k" | xargs rm', 'k=/etc/x; cat f', 'cat f; ${k}x']) {
+    'echo "$k" > "$k"', 'printf -v k "$k"', 'printf -v PATH "$k"; cat f', 'echo "$(cat "$k")"', 'FOO="$k" echo a', 'for g in "$k"; do echo x; done', 'echo "$k" | xargs rm', 'grep -- -e "$k"', 'grep -f x -e "$k"', 'printf "$k" PATH %s bin; cat f', 'printf -- "$k"', 'printf "$k"', 'printf "%s %s" "$k"; for k in a; do echo x; done', 'k=/etc/x; cat f', 'cat f; ${k}x']) {
     const cmd = `for k in $(${SUB}); do ${body}; done`;
     assert.equal(x(cmd), null, body);
     const d = decision(cmd);
@@ -2193,6 +2195,13 @@ test("broker: a loop over a read-only $(...) is written out, and a line the brok
     assert.equal(d.held, "unreadable", body);
     assert.ok(d.heldWhy, body);
   }
+  // A substitution loop leaves its last value in the variable: another loop of the line with the same name is not written out.
+  for (const cmd of [`for k in safe; do for k in $(${SUB}); do echo "$k"; done; cat "$k"; done`, `for k in $(${SUB}); do for k in a b; do echo x; done; echo "$k"; done`,
+    `for k in a; do echo x; done; for k in $(${SUB}); do echo "$k"; done`, `for k in $(${SUB}); do echo "$k"; done; for k in a; do echo x; done`]) {
+    assert.equal(x(cmd), null, cmd);
+    assert.equal(decision(cmd).held, "unreadable", cmd);
+  }
+  assert.notEqual(x(`for k in $(${SUB}); do echo "$k"; done; for j in a; do echo x; done`), null);
   // A body that does not use `$k` at all is written out, and a read-only program that is not on the list is still judged as a unit.
   assert.equal(x(`for k in $(${SUB}); do echo done; done`), `${SUB}\necho done`);
   assert.equal(decision("for k in $(ls -l); do wc -l f; done").decision, "approve");
