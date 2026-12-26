@@ -1375,6 +1375,8 @@ test("broker: `uv run python <skill script>` is decided like `python3 <skill scr
       `uv run --script ${script}`, `uv --offline run python ${script}`, `uv run python -i ${script}`, `uv run python -c 'print(1)'`,
       "uv run python", "uv run python -", `uv run ${script}`, `uv run pytest ${script}`, `uv sync ${script}`, `uv pip install ${script}`,
       `uv tool run python ${script}`, `uv run python ${script} && uv sync`, `uv run python3.12 ${script}`,
+      // A uv variable names the program to run or the index to install from.
+      `UV_PYTHON=.apm/tmp/py uv run python ${script}`, `UV_INDEX=https://x.test/simple uv run python ${script}`, `UV_NO_SYNC=1 uv run python ${script}`,
     ];
     for (const role of [...readRoles, "implementer", "setup"]) {
       for (const c of waits) assert.notEqual(askr(role, c).decision, "approve", `${role}: ${c}`);

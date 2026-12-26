@@ -131,6 +131,9 @@ function argsLocal(words, env, ctx) {
 
 function isLocal(part, all, ctx) {
   if (blockedPart(part, all, ctx)) return false;
+  // uv reads its own `UV_*` variables (`UV_PYTHON`, `UV_INDEX`): one names a program to run, one an index to install from,
+  // and the data-variable test does not know them. No variable at all in front of `uv run`.
+  if (all[0] === "uv" && part.env.length) return false;
   const program = localProgram(all, ctx);
   if (!program || blockedProgram(all, program)) return false;
   const { words, literal, base } = placeWords(part, program, ctx);
