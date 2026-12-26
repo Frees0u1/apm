@@ -2,6 +2,7 @@
 // substitution and variable resolution of a shell line, and the per-part classification. Pure, like broker.mjs.
 // classifyPart, prepare, resolve and isReadPart call each other, so they live in this one module.
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { awkRead as awkReadOf } from "./broker-awk.mjs";
 import { jqRead } from "./broker-jq.mjs";
 import { bareAssignment, followPlain, looseSafe, plainLine, unresolved, zshSuffix } from "./broker-vars.mjs";
@@ -83,7 +84,32 @@ const ghApiCap = (cmd) => (/\s(-X|--method)\s*(?!GET\b)\S+|\s(-[fF]\S*|--field\b
 const GH_WEB = /\s(-w\S*|--web\b)/;
 const GH_TEMPLATE = /\s(-[qt]\S*|--jq\b|--template\b)/;
 const GH_ENV = /\benv\b|\$ENV|getenv/i;
-// `apm-flow <cmd> [<sub>]` (also `node bin/apm-flow.mjs`, `npx apm-flow`): [cmd, sub] or null.
+// The kit's own apm-flow script (workflow/lib/ -> ../../bin).
+const KIT_SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "bin", "apm-flow.mjs");
+// The `node <script> …` form counts as apm-flow only when the script is the kit script or `bin/apm-flow.mjs` at the root of the
+// worktree, by real path: any other script is a plain `node <script>` line. A relative word is taken from the line's directory
+// (ctx.cwd, after a `cd`) or the worktree. A word that expands, holds `~` or has a `..` segment is never trusted.
+// Other forms (`apm-flow`, `npx apm-flow`) are not a script path and pass.
+function trustedApmScript(cmd, ctx) {
+  const m = /^node\s+(\S*bin\/apm-flow\.mjs)(?:\s|$)/.exec(cmd);
+  if (!m) return true;
+  const word = m[1];
+  if (expands(word) || word.includes("~") || word.split("/").includes("..")) return false;
+  // A role with no worktree (the supervisor) runs in the repository.
+  const tree = ctx.worktree || ctx.repo;
+  const base = "cwd" in ctx ? ctx.cwd : tree;
+  if (!path.isAbsolute(word) && !base) return false;
+  const script = path.resolve(base || "/", word);
+  const own = tree ? path.join(tree, "bin", "apm-flow.mjs") : null;
+  // A script that exists counts by its real path: a symlink to another file does not. One that does not exist cannot run.
+  const real = ctx.realpath?.(script) ?? null;
+  if (real === null) return script === KIT_SCRIPT || script === own;
+  const realTree = tree ? ctx.realpath(tree) : null;
+  return real === (ctx.realpath(KIT_SCRIPT) ?? KIT_SCRIPT) || (!!realTree && real === path.join(realTree, "bin", "apm-flow.mjs"));
+}
+// `apm-flow <cmd> [<sub>]` (also `node bin/apm-flow.mjs`, `npx apm-flow`): [cmd, sub] or null. It matches a node script path
+// of any directory on purpose: the callers that deny or ask use it, where a broad match is safer. `classifyWords` approves
+// the node form only for a trusted script (`trustedApmScript`).
 export function apmFlowCommand(cmd) {
   const m = /^(?:npx\s+)?(?:apm-flow|node\s+(?:\S*\/)?bin\/apm-flow\.mjs)(?:\s+(\S+))?(?:\s+([a-z][\w-]*))?/.exec(cmd);
   return m ? [m[1] || "help", m[2] || null] : null;
@@ -550,7 +576,7 @@ function byShape(cmd, ctx, words) {
 }
 
 function classifyWords(cmd, ctx, words = null, literal = null) {
-  const apm = apmFlowCommand(cmd);
+  const apm = apmFlowCommand(cmd) && trustedApmScript(cmd, ctx) ? apmFlowCommand(cmd) : null;
   // `apm-flow [<cmd> [<sub>]] --help|-h` prints the usage and exits before the command runs (bin/cli.mjs checkArgs).
   if (apm && APM_VERSION.test(cmd)) return { apm: lookup("version"), name: "version" };
   if (apm && APM_HELP.test(cmd)) return { apm: lookup("help"), name: "help" };

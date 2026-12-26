@@ -50,6 +50,16 @@ test("permissions explain '<command>' still works, and both forms together are r
   assert.match(both.stderr, /permissions explain <role>/);
 });
 
+test("permissions explain: a node apm-flow script outside the kit and the worktree is no manifest command (#2112)", () => {
+  for (const role of ["reviewer", "verifier", "planner"]) {
+    for (const line of ["node /path/x/bin/apm-flow.mjs version", "node /path/x/bin/apm-flow.mjs --help"]) {
+      const e = explainJson(role, line);
+      assert.notEqual(e.decision, "allow", `${role}: ${line}`);
+      assert.notEqual(e.rule, "manifest:version", `${role}: ${line}`);
+    }
+  }
+});
+
 test("permissions explain shows why a wait is held: unreadable names the construct, escapes-worktree stays for a real escape (#2007)", () => {
   const loop = 'for k in $(grep -o x f | tr -d " "); do grep -rqF "$k" client || echo "$k"; done';
   const held = explainJson("implementer", loop);
