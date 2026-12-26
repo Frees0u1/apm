@@ -115,7 +115,7 @@ export const GROUPS = [
       ["Show or hide actions", '{t(menuOpen ? "needsYou.decision.hideActionsFor" : "needsYou.decision.showActionsFor", { id: d.id })}'], ["Details", '{t(detailsOpen ? "needsYou.decision.hideDetailsFor" : "needsYou.decision.showDetailsFor", { id: d.id })}'],
       ["Start discussion", '{t("needsYou.decision.startDiscussionFor", { id: d.id })}'], ["Open chat", '{t("needsYou.openChatFor", { name: d.id })}'], ["Confirm", '{t("needsYou.decision.confirmA11y", { id: d.id, label: optionLabel(o) })}', 2],
       ["Action info", '{t("needsYou.decision.whatDoes", { label: optionLabel(o) })}'],
-      ["Note", "{noteLabel}"], ["Send note", '{t("needsYou.decision.sendFor", { label: notingLabel, id: d.id })}'], ["Cancel note", '{t("needsYou.decision.cancelNote", { id: d.id })}'],
+      ["Add note", '{t("needsYou.decision.addNoteFor", { label: optionLabel(o) })}'], ["Note", "{noteLabel}"], ["Send note", '{t("needsYou.decision.sendFor", { label: notingLabel, id: d.id })}'], ["Cancel note", '{t("needsYou.decision.cancelNote", { id: d.id })}'],
     ],
   },
   {

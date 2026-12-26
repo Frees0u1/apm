@@ -22,7 +22,7 @@ import { Group, Meta, Row, Title } from "./panel-kit";
 import { Btn, Chip, IconButton, INPUT_FONT_COMPACT, InlineError, MONO, Press, Skeleton, useUi } from "./kit";
 import { confirmKey, isArmed } from "./confirmKey";
 import { intakeButtonState } from "./intakeButtons";
-import { decisionOptionParts, decisionQuestion, decisionTitleText, displayOptionLabel, groupDecisionOptions, recAttribution, type OptionPart, type Rec } from "./recommendation";
+import { decisionOptionParts, decisionQuestion, decisionTitleText, displayOptionLabel, groupDecisionOptions, optionalNote, recAttribution, type OptionPart, type Rec } from "./recommendation";
 import { optical, radius, space, type } from "./tokens";
 import { useConfirm } from "./useConfirm";
 import { useNow } from "./useNow";
@@ -448,7 +448,11 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
       setNote("");
       return setNoteFor({ key, option: o.id });
     }
-    void p.send(repo, key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${renderedLabel(o)}`);
+    // A note typed for this option goes with a tap on its own button, so the text is never dropped.
+    const typed = noting?.id === o.id ? note.trim() : "";
+    void p.send(repo, key, () => decide({ repo, id: d.id, option: o.id, ...(typed ? { note: typed } : {}) }), `${d.id}: ${renderedLabel(o)}`).then((ok) => {
+      if (ok && noting?.id === o.id) { setNoteFor(null); setNote(""); }
+    });
   };
   // One choice and its control: the identifier plus label (an A to F or number id reads as `C. label`),
   // the effect, and the pros and cons when the record has them. An old record shows its effect only.
@@ -553,8 +557,14 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
         {d.refused ? <InlineError text={t("needsYou.decision.refused", { reason: d.refused })} /> : null}
         {f?.failure?.denials?.length ? <Meta text={t("needsYou.decision.brokerDenied", { list: f.failure.denials.map((x) => `${x.shape} (${x.rule})`).join(", ") })} /> : null}
         {renderOptions(choices, (o) => (
-          <Btn kind={primary?.id === o.id ? "accent" : "secondary"} label={optionLabel(o)} a11y={t("needsYou.decision.answerA11y", { id: d.id, label: optionLabel(o), effect: renderedEffect(o) })} disabled={p.locked || !!busy}
-            onPress={() => answer(o)} />
+          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: optical, maxWidth: "100%" }}>
+            <Btn kind={primary?.id === o.id ? "accent" : "secondary"} label={optionLabel(o)} a11y={t("needsYou.decision.answerA11y", { id: d.id, label: optionLabel(o), effect: renderedEffect(o) })} disabled={p.locked || !!busy}
+              onPress={() => answer(o)} />
+            {optionalNote(d, o) ? (
+              <IconButton icon="MessageSquare" label={t("needsYou.decision.addNoteFor", { label: optionLabel(o) })} expanded={noting?.id === o.id} disabled={p.locked || !!busy}
+                onPress={() => { if (noting?.id === o.id) { setNoteFor(null); setNote(""); return; } setNote(""); setNoteFor({ key, option: o.id }); }} />
+            ) : null}
+          </View>
         ))}
       </View>
       {p.failure(repo, key)}
@@ -598,11 +608,11 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
       ) : null}
       {noting ? (
         <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
-          <TextInput key={`${key}:${noting.id}`} multiline autoFocus defaultValue={note} onChangeText={setNote} accessibilityLabel={noteLabel} placeholder={agentId ? t("needsYou.decision.agentId") : t("needsYou.decision.yourAnswer", { label: notingLabel })} textAlignVertical="top"
+          <TextInput key={`${key}:${noting.id}`} multiline autoFocus defaultValue={note} onChangeText={setNote} accessibilityLabel={noteLabel} placeholder={agentId ? t("needsYou.decision.agentId") : t(noting.needsNote ? "needsYou.decision.yourAnswer" : "needsYou.decision.optionalNote", { label: notingLabel })} textAlignVertical="top"
             style={{ minHeight: 64, padding: space[2] + optical, borderRadius: radius.control, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground, fontSize: compact ? INPUT_FONT_COMPACT : type.title.fontSize }} />
           {p.actions(<>
-            <Btn kind="accent" label={t("needsYou.decision.send")} a11y={t("needsYou.decision.sendFor", { label: notingLabel, id: d.id })} disabled={p.locked || !!busy || !note.trim()}
-              onPress={() => void p.send(repo, key, () => decide({ repo, id: d.id, option: noting.id, note: note.trim() }), `${d.id}: ${notingLabel}`).then((ok) => { if (ok) { setNoteFor(null); setNote(""); } })} />
+            <Btn kind="accent" label={t("needsYou.decision.send")} a11y={t("needsYou.decision.sendFor", { label: notingLabel, id: d.id })} disabled={p.locked || !!busy || (!!noting.needsNote && !note.trim())}
+              onPress={() => void p.send(repo, key, () => decide({ repo, id: d.id, option: noting.id, ...(note.trim() ? { note: note.trim() } : {}) }), `${d.id}: ${notingLabel}`).then((ok) => { if (ok) { setNoteFor(null); setNote(""); } })} />
             <Btn kind="quiet" label={t("common.cancel")} a11y={t("needsYou.decision.cancelNote", { id: d.id })} onPress={() => { setNoteFor(null); setNote(""); }} />
           </>)}
         </View>

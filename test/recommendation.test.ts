@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import { createI18n, t, type Catalog } from "../client/i18n/index.ts";
 import { mergeSharedCatalogs } from "../client/i18n/catalogs/index.ts";
-import { decisionOptionParts, decisionQuestion, decisionTitleText, displayOptionLabel, groupDecisionOptions, recAttribution } from "../client/recommendation.ts";
+import { decisionOptionParts, decisionQuestion, decisionTitleText, displayOptionLabel, groupDecisionOptions, optionalNote, recAttribution } from "../client/recommendation.ts";
 import sharedEn from "../shared/i18n/catalogs/en.mjs";
 import sharedZhCN from "../shared/i18n/catalogs/zh-CN.mjs";
 import { decisionSchema } from "../shared/panel.ts";
@@ -112,6 +112,16 @@ test("a stalled card keeps Retry as its choice and parks Park it apart", () => {
   assert.deepEqual(grouped.workflow.map((o) => o.id), ["hold"]);
   assert.equal(grouped.closeOption, null);
   assert.equal(grouped.primary?.id, "retry");
+});
+
+test("optionalNote: an ask choice takes a note; workflow, close, needsNote options and engine cards do not", () => {
+  const ask = { kind: "ask" };
+  assert.equal(optionalNote(ask, { id: "B" }), true);
+  assert.equal(optionalNote(ask, { id: "agent-7" }), true);
+  for (const id of ["reply", "block", "park", "hold", "wait", "drop", "mine", "close"]) assert.equal(optionalNote(ask, { id }), false, id);
+  assert.equal(optionalNote(ask, { id: "B", needsNote: true }), false);
+  assert.equal(optionalNote({ kind: "stalled" }, { id: "retry" }), false);
+  assert.equal(optionalNote({ kind: "quota" }, { id: "A" }), false);
 });
 
 test("a card with workflow options only has no primary choice", () => {
