@@ -2151,6 +2151,13 @@ test("broker: a loop over $(ls) of a readable directory and case ... esac are ju
     "for f in $(ls); do cat $(tee $f); done", "for f in $(ls); do cat `tee $f`; done"]) assert.equal(x(cmd), null, cmd);
 });
 
+test("broker: a measuring run in .apm/tmp is not held, the same run in the system temp area is (#2042)", () => {
+  const decision = (cmd) => decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), grants: [], request: bash(cmd), ctx: { ...ctx, unattended: false } });
+  const steps = (dir) => [`node ${dir}/bench.mjs ${dir}/scratch`, `node --cpu-prof --cpu-prof-dir ${dir}/prof ${dir}/bench.mjs ${dir}/scratch`, `rm -rf ${dir}/prof`];
+  for (const cmd of steps(".apm/tmp")) assert.notEqual(decision(cmd).held, "escapes-worktree", cmd);
+  for (const cmd of [...steps("/tmp/apm-bench"), ...steps("$TMPDIR/apm-bench")]) assert.equal(decision(cmd).held, "escapes-worktree", cmd);
+});
+
 test("broker: a loop over a read-only $(...) is written out, and a line the broker cannot read is unreadable, not escapes-worktree (#2007)", () => {
   const c = { ...ctx, home: "/h", state: "/home/u/.local/state/apm/o-r" };
   const decision = (cmd, role = "implementer", extra = {}) => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), grants: [], request: bash(cmd), ctx: { ...c, unattended: false, ...extra } });

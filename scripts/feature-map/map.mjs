@@ -272,7 +272,14 @@ export const GROUPS = [
     view: "Settings", file: "SettingsView.tsx", component: "SettingsView",
     controls: [["Open About", '{t("settings.board.aboutA11y")}']],
   },
-  { view: "Settings", file: "SettingsView.tsx", component: "BoardSettings", controls: [["Rich sidebar", '{t("settings.board.richSidebar")}'], ["Notifications", '{t("settings.board.notifications")}'], ["Open the notification events", '{t("settings.board.openNotifications", { repo })}'], ["Discard", '{t("settings.board.discardA11y")}'], ["Save", '{t("settings.board.saveA11y")}']] },
+  {
+    view: "Settings", file: "SettingsView.tsx", component: "BoardSettings",
+    controls: [
+      ["Rich sidebar", '{t("settings.board.richSidebar")}'], ["Notifications", '{t("settings.board.notifications")}'], ["Open the notification events", '{t("settings.board.openNotifications", { repo })}'],
+      ["Web board", '{t("settings.web.enable")}'], ["Web board listen address", '{t("settings.web.listenAddress")}'], ["Web board port", '{t("settings.web.port")}'], ["Allow public address", '{t("settings.web.allowPublic")}'], ["Copy web board URL", '{t("settings.web.copyUrlA11y")}'],
+      ["Discard", '{t("settings.board.discardA11y")}'], ["Save", '{t("settings.board.saveA11y")}'],
+    ],
+  },
   {
     view: "Notifications", file: "NotificationsView.tsx", component: "NotificationsView",
     controls: [["Back", '{t("settings.notifications.backA11y")}'], ["Channel of an event", '{t("settings.notifications.channelOf", { id: row.id })}']],

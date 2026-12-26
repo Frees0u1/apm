@@ -175,6 +175,7 @@ apm-flow pause --reason "away" --for 3h     # graceful off (drain): live runs fi
 apm-flow pause --now --reason "release"     # hard off: cancel and archive live runs now, keeping worktrees and queue
 apm-flow resume                             # turn back on; add --drop-stopped or --drop <run,...> to skip stopped runs (a dropped planner run is replaced on the next tick unless the issue is held, deferred or Manual)
 apm-flow pause --provider codex --for 1h    # codex gets no work; admission falls back to the next provider
+apm-flow resume --provider codex            # refresh codex usage and clear its pause when below threshold (keeps the pause if still over, warns if Paseo is unreachable)
 apm-flow defer 135 --reason "size it first" --until-label 'Size:*'
 apm-flow rules add "Size:S first, then M"
 apm-flow runtime ls
@@ -365,6 +366,7 @@ Usage comes from Paseo (`paseo usage ls`); APM starts no provider CLI to read it
 - Backlog promotion checks the lowest of `dispatch.backlog.quotaPercent` (default `70`), `quota.pausePercent`, and `quota.startWorkPercent` (each can be set per provider under `quota.providers.<provider>`) against both weekly windows and estimated session windows, counting each earlier promotion in the same tick as `+1` planned turn.
 - Admission falls back down the role's ordered list (`dispatch.roles.<role>`, else `dispatch.providers`, else `[dispatch.provider]`), switching model, effort, and permissions together and never launching an unlisted provider.
 - Once usage drops under the threshold, the engine lifts its own pause. A manual pause (`apm-flow pause --provider <p>`) stays until you run `apm-flow resume --provider <p>`.
+- `apm-flow resume --provider <p>` forces a fresh usage read for that provider before it clears the pause. A stale cached report then does not pause the provider again on the next tick. When refreshed usage is still at or above `pausePercent`, the command keeps the pause, exits non-zero, and prints the window, percent, and reset time. When Paseo cannot be reached or returns no usage report, the command prints a warning with the reason and clears the pause.
 - Paseo reports no Muse usage. For Muse, the engine runs `muse usage --json` on the engine host (Muse 1.4.13 or later). It reads the session window and the weekly window, and caches the result for 5 minutes. Windows that Paseo measures win over the CLI.
 - Usage that nobody can read counts as unknown: CodeBuddy, OpenCode, and Muse with no signed-in or no current CLI. A report older than one hour is also unknown. The provider stays available and `apm-flow doctor` warns. The Muse 429 banner stays as the fallback.
 - APM never posts quota comments on GitHub. Inspect quota with `apm-flow quota`, `apm-flow status`, or `apm-flow supervisor start`.

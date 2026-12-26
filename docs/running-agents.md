@@ -25,7 +25,7 @@ Your standing instructions and temporary controls live in the runtime layer that
 - **Hold**: Keep the engine away from an issue or PR with `apm-flow hold <n> --reason <why>`.
 - **Defer**: Postpone work with `apm-flow defer`.
 - **Override**: Temporarily change a config value with `apm-flow override add`.
-- **Follow-ups**: Keep a question that you want answered again with `apm-flow follow-up add --title <t> --question <q> [--subject <n>] [--hint <text>] [--until <date>]`. Run `follow-up list`, `follow-up show <id>`, `follow-up schedule <id> --at HH:MM [--days daily|mon,tue,...]` (or `--off`, `--on`) and `follow-up remove <id>`. The records stay in the engine state. No command writes to GitHub.
+- **Follow-ups**: Keep a question that you want answered again with `apm-flow follow-up add --title <t> --question <q> [--subject <n>] [--hint <text>] [--until <date>]`. Run `follow-up list`, `follow-up show <id>`, `follow-up schedule <id> --at HH:MM [--days daily|mon,tue,...]` (or `--off`, `--on`) and `follow-up remove <id>`. The records stay in the engine state. No command writes to GitHub. You can also ask the supervisor in chat. It runs `follow-up add` for you and shows the id and the schedule.
 - **Inspect**: Run `apm-flow runtime ls` to list all active runtime entries with their expiry.
 - **State labels**: Change an issue's state only through `apm-flow issue-state <issue> <state>`, and a PR's state through `apm-flow pr-label <pr> <state>`.
 

@@ -156,6 +156,35 @@ async function runtimeCall(cli, call) {
 const runsWord = (n) => (n === 1 ? "run" : "runs");
 const runTarget = (j) => (j.pr ? `PR #${j.pr}` : `#${j.issue}`);
 
+async function refreshBeforeResume(cli, { k, m }, { root, provider }) {
+  let config;
+  try {
+    config = k.ctx().config;
+  } catch (e) {
+    cli.errPrint(`warning: usage not refreshed (${m.firstLine(e)}); resuming with the cached usage`);
+    return true;
+  }
+  const dir = k.stateDir(root);
+  let connectErr = null;
+  const result = await cli.withBackend({
+    optional: true,
+    cliUsage: true,
+    onOptionalError: (e) => { connectErr = e; },
+  }, async (backend) => {
+    if (!backend) return { refreshed: false, reason: connectErr ? m.firstLine(connectErr) : "Paseo daemon unreachable" };
+    return m.refreshProviderUsage({ config, dir, backend, provider });
+  });
+  if (!result.refreshed) {
+    cli.errPrint(`warning: usage not refreshed (${result.reason}); resuming with the cached usage`);
+    return true;
+  }
+  if (result.over.length) {
+    for (const item of result.over) cli.errPrint(`kept pause for ${item.target}: ${item.detail}`);
+    return false;
+  }
+  return true;
+}
+
 async function resume(cli, { k, v2, m }, { store, root, primary, provider, by }) {
   const { flag } = cli;
   const all = flag("--all");
@@ -164,6 +193,7 @@ async function resume(cli, { k, v2, m }, { store, root, primary, provider, by })
   const dropRaw = cli.option("--drop", "");
   if (restartStopped && dropStopped) cli.fail("--restart-stopped and --drop-stopped cannot both be set");
   if (provider && (restartStopped || dropStopped || dropRaw)) cli.fail("--restart-stopped, --drop-stopped and --drop cannot be combined with --provider");
+  if (provider && !(await refreshBeforeResume(cli, { k, m }, { root, provider }))) return cli.exit(1);
   const drop = dropRaw ? dropRaw.split(",").map((s) => s.trim()).filter(Boolean) : [];
   const matches = (e) => e.kind === "pause" && (all || (e.provider || null) === (provider || null));
   const stopped = store.runtime({ kind: "pause" }).filter((e) => !e.provider && matches(e)).flatMap((e) => (Array.isArray(e.stopped) ? e.stopped : []));
@@ -225,8 +255,8 @@ async function pause(cli, { k, v2, m }, { store, root, provider, by }) {
 }
 
 export async function pauseResume(cli) {
-  const [k, v2, { refreshRepoBase }, { requeueStoppedRuns, stopRunsForHardOff }, { ACTIVE_STATES, listRuns }, { overQuotaTargets, heldQuotaTargets, readUsage }, { firstLine }] = await Promise.all([cli.kit(), lib("config/commands"), lib("config/repo-base"), lib("engine/control"), lib("engine/runs"), lib("engine/quota"), need("../../../shared/helpers.mjs")]);
-  const m = { refreshRepoBase, requeueStoppedRuns, stopRunsForHardOff, ACTIVE_STATES, listRuns, overQuotaTargets, heldQuotaTargets, readUsage, firstLine };
+  const [k, v2, { refreshRepoBase }, { requeueStoppedRuns, stopRunsForHardOff }, { ACTIVE_STATES, listRuns }, { overQuotaTargets, heldQuotaTargets, readUsage, refreshProviderUsage }, { firstLine }] = await Promise.all([cli.kit(), lib("config/commands"), lib("config/repo-base"), lib("engine/control"), lib("engine/runs"), lib("engine/quota"), need("../../../shared/helpers.mjs")]);
+  const m = { refreshRepoBase, requeueStoppedRuns, stopRunsForHardOff, ACTIVE_STATES, listRuns, overQuotaTargets, heldQuotaTargets, readUsage, refreshProviderUsage, firstLine };
   const { store, root, primary } = k.v2ctx();
   if (cli.sub && !cli.sub.startsWith("-")) cli.fail(await cli.usage(cli.cmd));
   const scope = { store, root, primary, provider: cli.option("--provider"), by: k.byLogin(root) };

@@ -92,7 +92,7 @@ In Autopilot mode, look for a blocker on the production line each time an event 
 
 ## 5. Maintainer instructions
 
-Record standing preferences with `apm-flow rules add "<text>" [--for <dur>] [--scope <text>]`, pauses with `apm-flow pause`, holds with `apm-flow hold`, and implementer replies with `apm-flow say <issue|pr> "<text>"`. Never write instructions only in chat.
+Record standing preferences with `apm-flow rules add "<text>" [--for <dur>] [--scope <text>]`, pauses with `apm-flow pause`, holds with `apm-flow hold`, and implementer replies with `apm-flow say <issue|pr> "<text>"`. Never write instructions only in chat. Add a follow-up only when the maintainer asks for reports on one subject over a long time ("keep an eye on X", "check again in a week"). Never add one on your own initiative, or from an event, a rule or a worker report. First run `apm-flow follow-up list` for a record on the same subject. Then run `apm-flow follow-up add --title '<t>' --question '<what each report answers and how to judge it>' [--subject <n>] [--hint '<command or file>'] [--until <YYYY-MM-DD>]` as one shell call. If the maintainer gives a time, run `apm-flow follow-up schedule <id> --at <HH:MM> [--days daily|mon,tue,...]`. Then run `apm-flow follow-up show <id>` and tell the maintainer the id and the schedule (or "no schedule") in `report.language`. Run `schedule --off|--on` and `remove <id>` only when asked. In Copilot mode the add stays pending until the maintainer approves it: say so. Put no follow-up text in a GitHub issue or comment.
 
 ## 6. Reporting to the maintainer
 
