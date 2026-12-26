@@ -1204,6 +1204,19 @@ test("Tier 0 denies every mutation of `permissions entry` in each spelling and k
       }
     }
   }
+  // The CLI drops its flags and `--` before it reads the action, so the verb can follow them.
+  for (const role of ["implementer", "supervisor", "verifier"]) {
+    for (const cmd of [
+      "apm-flow permissions entry --json add --role implementer --match 'command x' --decision allow",
+      "apm-flow permissions entry -- rm perm-abc123",
+      "apm-flow permissions entry --role implementer --match x --decision allow add",
+      "node bin/apm-flow.mjs permissions entry --json edit perm-abc123 --decision deny",
+      "nice apm-flow permissions entry --json remove perm-abc123",
+      "$(which apm-flow) permissions entry --json add --role implementer --match x --decision allow",
+      "$(which apm-flow) permissions entry -- rm perm-abc123",
+    ]) assert.equal(ask(role, bash(cmd)).decision, "deny", `${role}: ${cmd}`);
+  }
+  assert.equal(ask("implementer", bash("apm-flow permissions entry --json add --role x --match y --decision deny")).rule, "invariant:privilege-escalation");
   assert.equal(ask("implementer", bash("apm-flow permissions entry add --role x --match y --decision deny")).rule, "invariant:privilege-escalation");
   assert.equal(ask("implementer", bash("node --cpu-prof bin/apm-flow.mjs permissions entry rm perm-abc123")).rule, "invariant:privilege-escalation");
   for (const cmd of ["apm-flow permissions rules", "apm-flow permissions rules implementer --json", "apm-flow permissions explain implementer 'git status'"]) {
