@@ -123,15 +123,25 @@ function memorySed(part, partCtx) {
   return files.length > 0 && files.every((f) => inMemoryDir(f, partCtx, cwd));
 }
 
+// Why a part that escapes does so only because the broker cannot read it (`hidden`), or null when a path outside the
+// worktree, a directory change, a write or a shell `-c` string is also there: the part still escapes with its brace word
+// and its substitution taken away.
+function hiddenWhy(part, partCtx) {
+  if (!part.hasSubstitution && !part.hasBrace) return null;
+  if (escapes({ ...part, hasSubstitution: false, hasBrace: false }, partCtx)) return null;
+  return part.hasSubstitution ? "a command substitution that the broker cannot read" : "a brace expansion that the broker cannot read";
+}
+
 // The unit of a command part: what the rules and the invariants read (rules.mjs).
 // The recognized upload: the curl part and its two openssl parts are one unit each, marked for the rule `figma-upload`
 // only. cap, unsafe and escapes stay as computed, so no other rule (a configured `command curl *`) and no other role
 // gets more than today's decision; decide() lets `figma-upload` alone past `unsafe`.
 function commandUnit(part, partCtx, f, figma) {
   const { c, local, files, proc, link, words, opts, bad, git } = f;
+  const esc = escapes(part, partCtx);
   return {
     memory: !bad && !!git && !opts.length && memorySed(part, partCtx),
-    kind: "command", escapes: escapes(part, partCtx), words, cmd: words.join(" "), c,
+    kind: "command", escapes: esc, hidden: esc ? hiddenWhy(part, partCtx) : null, words, cmd: words.join(" "), c,
     cap: c?.cap ?? (local || files || proc || link ? "write" : undefined),
     pin: !!c?.pin, scratch: !!f.media, treeFiles: files, ownProcess: proc, treeLink: link, local, skill: f.skill, outside: f.outside, outputOutside: !!f.outputOutside,
     heredoc: part.redirects.some((r) => r.op === "<<"),
@@ -169,7 +179,12 @@ function unitIn(part, idx, cand, cands, env) {
 
 const rank = (u) => (!u.c && !u.local && !u.treeFiles && !u.ownProcess && !u.treeLink && !u.scratch ? 3 : u.unsafe ? 2 : u.cap === "read" ? 0 : 1);
 // `memory` (rule memory-write) holds only when it holds under every candidate directory.
-const worstUnit = (us) => us.reduce((a, b) => ({ ...(rank(b) > rank(a) ? b : a), escapes: a.escapes || b.escapes, outside: a.outside || b.outside, outputOutside: a.outputOutside || b.outputOutside, leaves: a.leaves || b.leaves, memory: a.memory && b.memory }));
+// `hidden` (see hiddenWhy) holds for the merged unit only when every candidate that escapes is hidden.
+function hiddenOf(a, b) {
+  if (a.escapes && b.escapes) return a.hidden && b.hidden ? a.hidden : null;
+  return (a.escapes ? a.hidden : b.hidden) || null;
+}
+const worstUnit = (us) => us.reduce((a, b) => ({ ...(rank(b) > rank(a) ? b : a), hidden: hiddenOf(a, b), escapes: a.escapes || b.escapes, outside: a.outside || b.outside, outputOutside: a.outputOutside || b.outputOutside, leaves: a.leaves || b.leaves, memory: a.memory && b.memory }));
 
 // A line of commands that ends in `echo $?` and whose other parts only read: the echo is marked `echoExitOk`.
 const isEchoExit = (u) => u.kind === "command" && u.words[0] === "echo" && !u.unsafe && u.words.some((w) => w.includes("$?")) &&
@@ -181,9 +196,18 @@ function markEchoExit(units) {
   }
 }
 
+// The construct of a line the broker could not read, named for the maintainer and the worker.
+function unreadableWhy(command) {
+  const head = command.trim();
+  if (/(?:^|&&|;|\n)\s*for\b[^;\n]*\bin\s+\$\(/.test(head)) return "a for loop over a command substitution that the broker cannot write out: it writes one out only when every use of the loop variable is a whole double-quoted word of echo or printf, or the pattern of grep after -e or --";
+  if (/\b(?:for|while|until|case)\b/.test(head)) return "a shell loop or case that the broker cannot write out";
+  if (head.includes("<<")) return "a here-document that the broker cannot read";
+  return "a shell line that the broker cannot read";
+}
+
 function commandUnits(req, ctx) {
   const prep = prepare(req.command, ctx);
-  if (!prep) return [{ kind: "command", words: req.command.split(/\s+/), cmd: req.command, c: null, unsafe: true, unparsed: true, escapes: true }];
+  if (!prep) return [{ kind: "command", words: req.command.split(/\s+/), cmd: req.command, c: null, unsafe: true, unparsed: true, escapes: true, hidden: unreadableWhy(req.command) }];
   const parts = [...prep.parts, ...prep.extras];
   const leaves = leavesTree(parts, ctx);
   // A list of `;`, `&&` and newlines is followed part by part (broker-dirs.mjs).
@@ -333,12 +357,16 @@ const isAgentSpawn = (worst, units, req) =>
 // A wait that no standing allowance may settle (`held`): the line names a Tier 0 invariant, spawns an agent, or leaves the worktree.
 // The supervisor's `supervisor answer` refuses `allow` for the same waits; it refuses `deny` only for `intake-file` (supervisor-gates.mjs).
 // A filed issue is held too: only the maintainer answers its card, which shows the draft.
+// A wait that leaves the worktree is `escapes-worktree`; one the broker only cannot read (every escaping unit is `hidden`)
+// is `unreadable`, with `heldWhy` naming the construct. Both stay held.
 function heldWait(worst, { invariantText, spawn, escaping, intake }) {
   if (worst?.decision !== "pending") return null;
-  if (intake) return "intake-file";
-  if (invariantText) return "invariant-text";
-  if (spawn) return "agent-spawn";
-  return escaping ? "escapes-worktree" : null;
+  if (intake) return { held: "intake-file" };
+  if (invariantText) return { held: "invariant-text" };
+  if (spawn) return { held: "agent-spawn" };
+  if (!escaping.length) return null;
+  const why = escaping.every((u) => u.hidden) ? escaping[0].hidden : null;
+  return why ? { held: "unreadable", heldWhy: why } : { held: "escapes-worktree" };
 }
 
 // The rules and the manifest settle the units; the strictest part decides: a deny beats a wait, a wait beats an approval.
@@ -352,11 +380,11 @@ function settle(env, out) {
   const pending = worst?.decision === "pending";
   // A spawn the classifier could not name (a substitution) is still denied for a role whose rules deny spawning.
   if (spawn && pending && (KIT_RULES[run.role] || []).some((r) => r.match === "spawn-agent" && r.decision === "deny")) return out("deny", "rule:spawn-agent");
-  const escaping = units.some((u, i) => u.escapes && ds[i].decision === "pending");
+  const escaping = units.filter((u, i) => u.escapes && ds[i].decision === "pending");
   const intake = ds.some((d) => d.decision === "pending" && INTAKE_MATCH.test(d.rule.replace(/^rule:/, "")));
-  if (pending && ctx.unattended && !spawn && !escaping && !intake) return out("approve", "unattended-allow", { cap: worst.cap, tier: 3 });
+  if (pending && ctx.unattended && !spawn && !escaping.length && !intake) return out("approve", "unattended-allow", { cap: worst.cap, tier: 3 });
   const held = heldWait(worst, { invariantText, spawn, escaping, intake });
-  if (worst) return out(worst.decision, worst.rule, { cap: worst.cap, tier: worst.tier, ...(held ? { held } : {}) });
+  if (worst) return out(worst.decision, worst.rule, { cap: worst.cap, tier: worst.tier, ...(held ?? {}) });
   return out("approve", [...new Set(ds.map((d) => d.rule))].join(" + "), { cap: ds[0].cap, tier: Math.max(...ds.map((d) => d.tier)) });
 }
 

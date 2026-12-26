@@ -34,14 +34,14 @@ export function explain({ config, grants = [], role, provider = "claude", comman
   return {
     readable: entries.length ? entries.join(", ") : null,
     decision: d.decision === "approve" ? "allow" : d.decision === "pending" ? "ask" : "deny",
-    tier: TIERS[d.tier ?? 3], rule: d.rule, subject: d.subject, parsed,
+    tier: TIERS[d.tier ?? 3], rule: d.rule, held: d.held ?? null, heldWhy: d.heldWhy ?? null, subject: d.subject, parsed,
     capability: cap ? `${cap} (${rolePolicy(config, role).caps.includes(cap) ? "in" : "not in"} policy: ${policy.policy})` : null,
     hint: d.decision === "pending" && req.kind === "command" ? `add { match: "command ${patternFor(request, provider)}", decision: allow } under permissions.rules.${role}, or answer "Always allow"` : null,
   };
 }
 
 export function formatExplain(e) {
-  const rows = [["decision", e.decision], ["tier", e.tier], ["rule", e.rule], ...e.parsed.map((p, i) => [i ? "" : "parsed", p]), ["capability", e.capability], ["readable", e.readable], ["hint", e.hint]];
+  const rows = [["decision", e.decision], ["tier", e.tier], ["rule", e.rule], ["held", e.held], ["held why", e.heldWhy], ...e.parsed.map((p, i) => [i ? "" : "parsed", p]), ["capability", e.capability], ["readable", e.readable], ["hint", e.hint]];
   return rows.filter(([, v]) => v).map(([k, v]) => `${k ? `${k}:`.padEnd(12) : " ".repeat(12)}${v}`).join("\n");
 }
 
