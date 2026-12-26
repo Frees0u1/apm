@@ -124,13 +124,14 @@ export function createTabTimings(deps: { now(): number } = { now: () => performa
     currentId: (): number | null => current?.id ?? null,
     startRpc: (name: string, views: readonly string[]): PartHandle => startPart("rpc", name, views),
     startSub: (name: string, views: readonly string[]): PartHandle => startPart("sub", name, views),
-    // A subscription that held data when the open began (a shell feed): recorded as cached, when the open has no part of it.
-    markCached(id: number, name: string): void {
+    // A subscription (a shell feed) or a read (kept data) that held data when the open began: recorded as cached, when the open
+    // has no part of that kind and name.
+    markCached(id: number, name: string, kind: PartKind = "sub"): void {
       const open = current;
       if (!open || open.id !== id || open.drawnAt !== null) return;
-      if (open.parts.some((p) => p.kind === "sub" && p.name === name) || open.parts.length >= MAX_PARTS) return;
+      if (open.parts.some((p) => p.kind === kind && p.name === name) || open.parts.length >= MAX_PARTS) return;
       const at = deps.now();
-      open.parts.push({ kind: "sub", name, startedAt: at, endedAt: at, status: "cached" });
+      open.parts.push({ kind, name, startedAt: at, endedAt: at, status: "cached" });
       emit();
     },
     // The content is ready to draw (the data is in the state the tab renders).

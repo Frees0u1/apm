@@ -36,7 +36,8 @@ export function openRuleGapDecisions(engine, now = engine.now()) {
   if (!windowMs || windowMs <= 0) return [];
 
   const state = engineState(engine);
-  const grants = engine.store ? engine.store.grants() : [];
+  // Only an allow covers a gap: an ask or deny entry for the shape is no grant.
+  const grants = (engine.store?.localPermissions?.() ?? engine.store?.grants?.() ?? []).filter((g) => (g.decision ?? "allow") === "allow");
   const coveredUnscoped = (role, shape) => grants.some((g) => !g.provider && grantCovers(g, role, shape));
   const coveredForEvent = (role, shape, provider) =>
     grants.some((g) => (!g.provider || (Boolean(provider) && g.provider === provider)) && grantCovers(g, role, shape));
