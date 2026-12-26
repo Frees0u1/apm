@@ -274,6 +274,17 @@
       "x-apm-scope": "any",
       "description": "when true, the implementer runs ponytail-review before handover and records a Self-review entry, and the verifier checks both the entry and the ponytail-review skill-load evidence"
     },
+    "followUps": {
+      "type": "object",
+      "properties": {
+        "schedule": {
+          "type": "boolean",
+          "description": "false stops all scheduled follow-up reports; `apm-flow follow-up report` still runs one on demand",
+          "default": true
+        }
+      },
+      "x-apm-scope": "policy"
+    },
     "schedule": {
       "type": "object",
       "properties": {

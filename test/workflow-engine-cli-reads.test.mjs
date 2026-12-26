@@ -195,12 +195,12 @@ test("cli: engine status and status surface queued job reasons and version drift
   fs.writeFileSync(path.join(dir, "engine.json"), JSON.stringify({
     v: 1, host: "mac-mini", pid: 42, lastTick: new Date(now - 5000).toISOString(), durationMs: 12,
     error: null, runs: {}, snapshotAt: new Date(now - 5000).toISOString(), intervalSeconds: 30,
-    cliVersion: "0.0.1-old", skillsDrift: ["agy: built for 0.7.1-ci.1, CLI is 0.0.1-old"],
+    cliVersion: "9.0.1-new", skillsDrift: ["agy: built for 0.7.1-ci.1, CLI is 9.0.1-new"],
   }));
   fs.writeFileSync(path.join(dir, "queue.json"), JSON.stringify({
     v: 1,
     jobs: [
-      { at: new Date(now - 4000).toISOString(), job: { role: "implementer", phase: "implement", issue: 795, pr: null, attempt: 1 }, reasons: ["skills drift: agy: built for 0.7.1-ci.1, CLI is 0.0.1-old"], selfClearing: false },
+      { at: new Date(now - 4000).toISOString(), job: { role: "implementer", phase: "implement", issue: 795, pr: null, attempt: 1 }, reasons: ["skills drift: agy: built for 0.7.1-ci.1, CLI is 9.0.1-new"], selfClearing: false },
       { at: new Date(now - 2000).toISOString(), job: { role: "verifier", phase: null, issue: null, pr: 800, attempt: 1 }, reasons: [], selfClearing: false },
     ],
   }));
@@ -208,7 +208,7 @@ test("cli: engine status and status surface queued job reasons and version drift
 
   assert.equal(formatQueuedJob({ role: "verifier", pr: 800, reasons: [] }), "verifier PR #800: waiting for a tick");
   const engStatusText = formatEngineStatus(dir, [], now, { currentVersion: "0.7.1" });
-  assert.match(engStatusText, /Version\s+running engine is 0\.0\.1-old, on-disk CLI is 0\.7\.1; skills drift: .*paseo plugin reload apm/);
+  assert.match(engStatusText, /Version\s+running engine is 9\.0\.1-new, on-disk CLI is 0\.7\.1; skills drift: .*paseo plugin reload apm/);
   assert.match(engStatusText, /Queue\s+2 job\(s\) waiting to start/);
   assert.match(engStatusText, /implementer \(implement\) #795: skills drift:/);
   assert.match(engStatusText, /verifier PR #800: waiting for a tick/);
@@ -216,7 +216,7 @@ test("cli: engine status and status surface queued job reasons and version drift
   const parsedEng = JSON.parse(readOut("status", dir, { flags: ["--json"] }));
   assert.equal(parsedEng.queued.length, 2);
   assert.equal(parsedEng.queued[0].issue, 795);
-  assert.deepEqual(parsedEng.queued[0].reasons, ["skills drift: agy: built for 0.7.1-ci.1, CLI is 0.0.1-old"]);
+  assert.deepEqual(parsedEng.queued[0].reasons, ["skills drift: agy: built for 0.7.1-ci.1, CLI is 9.0.1-new"]);
 
   const sections = formatStatusSections({ dir, live: [], attention: [], queued: normalizeQueued(JSON.parse(fs.readFileSync(path.join(dir, "queue.json"), "utf8")).jobs), pauses: [], stoppedRuns: [], held: [], promotions: [], currentVersion: "0.7.1" });
   assert.match(sections.driftText, /Engine version drift:/);

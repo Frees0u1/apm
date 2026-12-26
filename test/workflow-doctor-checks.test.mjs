@@ -195,7 +195,7 @@ test("runDoctor threads active and expired quiesce markers into skills drift che
     });
     const skillPath = path.join(skillsDir, "apm-work-issue", "SKILL.md");
     fs.mkdirSync(path.dirname(skillPath), { recursive: true });
-    fs.writeFileSync(skillPath, "---\nname: apm-work-issue\nmetadata:\n  version: 0.0.1\n  contract: old\n---\n");
+    fs.writeFileSync(skillPath, "---\nname: apm-work-issue\nmetadata:\n  version: 99.0.0\n  contract: old\n---\n");
     const probe = {
       run: (c) => (c === "git" ? { ok: true, out: "git version 2.45.0" } : c === "gh" ? { ok: true, out: "gh version 2.69.0" } : { ok: true, out: "1.0.0" }),
       which: () => "/usr/local/bin/x",
