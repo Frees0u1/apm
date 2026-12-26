@@ -19,7 +19,7 @@ const PARTS: Record<string, { messages: object; prefixes: string[] }> = {
   shell: { messages: shell, prefixes: ["stats.", "shell.", "sidebar.", "docs.", "board.", "kit."] },
 };
 // The parts that have every English key of their prefixes. A child adds its part here when it is done.
-const complete = ["settings", "tasks"];
+const complete = ["settings", "tasks", "for-you"];
 
 // The English keys of the board client: all of them, minus the shared `kit.*` keys that the board server and engine own.
 const sharedKeys = new Set(Object.keys(sharedEn.messages));
