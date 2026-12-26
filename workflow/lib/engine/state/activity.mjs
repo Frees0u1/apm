@@ -4,14 +4,16 @@ import path from "node:path";
 import { syncDir } from "../../fs-sync.mjs";
 import { EVENTS, eventDayFiles, eventLines, LEGACY_EVENTS, SNAPSHOT } from "../store.mjs";
 import { withActivityLock } from "./activity-lock.mjs";
-import { checkProjection, EVENT_KEYS as eventKeys, HOLD_KEYS as holdKeys, PROJECTION_VERSION as VERSION, projectionSource, RUN_ARCHIVE_PATH as runArchivePath, RUN_KEYS as runKeys, RUN_PATH as runPath } from "../../../../shared/line-history.mjs";
+import { EVENT_KEYS as eventKeys, groupOrder, HOLD_KEYS as holdKeys, loadProjection, PROJECTION_VERSION as VERSION, projectionSource, RUN_ARCHIVE_PATH as runArchivePath, RUN_KEYS as runKeys, RUN_PATH as runPath, shardKeyOf } from "../../../../shared/line-history.mjs";
 import { runsStore } from "./files.mjs";
 import { assertStateVersion, STATE_VERSION } from "./version.mjs";
 
 const FILE = "activity.json";
-// The hot projection (docs/design.md 10.12.2): the same format, with only the rows the live line reads.
+// The hot projection (docs/design.md 10.12.2): a self-contained v3 body with only the rows the live line reads.
 const HOT = "hot.json";
+const SHARDS = "shards";
 const TEMP = /^(?:activity|hot)\..+\.tmp$/;
+const SHARD_TEMP = /\.tmp$/;
 const DAY_MS = 24 * 60 * 60 * 1000;
 // The run states after which a run does nothing more (workflow/lib/engine/runs.mjs RUN_STATES).
 const FINAL = ["recorded", "failed", "lost", "no_report", "cancelled"];
@@ -41,7 +43,8 @@ export function activityInventory(dir) {
   return files.includes(null) ? null : files;
 }
 
-// A newer cache has its own format. Detect its version before validating any v1 fields.
+// Reads the v3 manifest (`line/activity.json`) and its shards (`line/shards/*.json`) via the shared loader.
+// A newer format is detected before any v3 field is read; a v2 file reads as "old".
 export function readActivity(dir) {
   let raw;
   try {
@@ -50,15 +53,18 @@ export function readActivity(dir) {
     if (error.code === "ENOENT") return { status: "invalid" };
     throw error;
   }
-  let cache;
-  try {
-    cache = JSON.parse(raw);
-  } catch {
-    return { status: "invalid" };
-  }
-  // The same check the board server applies (shared/line-history.mjs).
-  const status = checkProjection(cache, digest);
-  return status === "valid" ? { status, cache } : { status };
+  const shardsDir = path.join(dir, "line", SHARDS);
+  const readShard = (name) => {
+    try {
+      return fs.readFileSync(path.join(shardsDir, name), "utf8");
+    } catch (error) {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    }
+  };
+  // The same loader the board server applies (shared/line-history.mjs).
+  const loaded = loadProjection(raw, readShard, digest);
+  return loaded.status === "valid" ? { status: "valid", cache: loaded.cache, manifest: loaded.manifest } : { status: loaded.status };
 }
 
 // The read-only source for the line history: the same events, runs and range as the source fold, from a projection that
@@ -224,6 +230,40 @@ function publish(dir, line, name, text, ready = () => true) {
   }
 }
 
+function writeShard(shardsDir, key, name, text) {
+  const tmp = path.join(shardsDir, `${key}.${randomUUID()}.tmp`);
+  const fd = fs.openSync(tmp, "wx", 0o600);
+  try {
+    try {
+      fs.writeFileSync(fd, text);
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.renameSync(tmp, path.join(shardsDir, name));
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
+}
+
+function cleanupTemps(line, shardsDir) {
+  for (const name of fs.readdirSync(line)) {
+    if (TEMP.test(name)) fs.rmSync(path.join(line, name), { force: true });
+  }
+  if (fs.existsSync(shardsDir)) {
+    for (const name of fs.readdirSync(shardsDir)) {
+      if (SHARD_TEMP.test(name)) fs.rmSync(path.join(shardsDir, name), { force: true });
+    }
+  }
+}
+
+function removeUnreferencedShards(shardsDir, keep) {
+  if (!fs.existsSync(shardsDir)) return;
+  for (const name of fs.readdirSync(shardsDir)) {
+    if (!keep.has(name)) fs.rmSync(path.join(shardsDir, name), { force: true });
+  }
+}
+
 // Publishes the hot projection of `body` (a full body without its checksum) when its text differs from line/hot.json,
 // so a tick that changes nothing for the live line leaves the file and its identity as they are.
 function reconcileHot(dir, line, body, now) {
@@ -239,44 +279,92 @@ function reconcileHot(dir, line, body, now) {
 }
 
 // Caller holds the writer lock. No source locks may be held while sampling the inventory.
+// Publication order: write new shards (temp, fsync, rename) and sync line/shards/; replace manifest (temp, fsync, inventory
+// check, rename); sync line/ and the state directory; remove unreferenced shards and stale temp files.
 // The hot projection follows the full one: it is published after it, from the same body, also when the full one is unchanged.
 export function reconcileActivity(dir, line, { rebuild = false, now = Date.now() } = {}) {
-  for (const name of fs.readdirSync(line)) {
-    if (TEMP.test(name)) fs.rmSync(path.join(line, name), { force: true });
-  }
+  const shardsDir = path.join(line, SHARDS);
+  cleanupTemps(line, shardsDir);
   const prior = readActivity(dir);
   if (prior.status === "newer") return "newer";
-  const old = rebuild ? null : prior.cache;
+  const old = rebuild || prior.status !== "valid" ? null : prior.cache;
+  const oldShards = rebuild || prior.status !== "valid" ? new Map() : new Map(prior.manifest.meta.shards.map((s) => [s.key, s]));
   const inventory = () => sampleSource(() => activityInventory(dir));
   const files = inventory();
   if (files === undefined) return "changed";
   if (files === null) return "unsupported";
   if (old && same(old.meta.files, files)) {
-    // The previous writer may have exited after rename, before the directory syncs.
+    // The previous writer may have exited after rename, before the directory syncs or unreferenced shard removal.
+    if (fs.existsSync(shardsDir)) syncDir(shardsDir, { strict: true });
     syncPublication(dir, line);
+    removeUnreferencedShards(shardsDir, new Set(prior.manifest.meta.shards.map((s) => s.name)));
     // The day moves and issues close between ticks, so the hot projection is checked again.
     reconcileHot(dir, line, { meta: old.meta, runs: old.runs, events: old.events }, now);
     return "unchanged";
   }
+  const byKey = new Map();
+  for (const file of files) {
+    const key = shardKeyOf(file.path);
+    if (!key) return "unsupported";
+    const list = byKey.get(key);
+    if (list) list.push(file);
+    else byKey.set(key, [file]);
+  }
   const identities = new Map(old?.meta.files.map((file) => [file.path, file]));
   const groups = new Map([...(old?.runs ?? []), ...(old?.events ?? [])].map((group) => [group.path, group]));
+  const manifestEntries = [];
+  const newShards = [];
   const runs = [];
   const events = [];
-  for (const file of files) {
-    const rel = file.path;
-    const isArchive = runArchivePath.test(rel);
-    const isRun = isArchive || runPath.test(rel);
-    let group = groups.get(rel);
-    if (!group || !same(identities.get(rel), file)) {
-      const text = sampleSource(() => fs.readFileSync(path.join(dir, rel), "utf8"));
-      if (text === undefined) return "changed";
-      group = isArchive ? { path: rel, rows: compactArchive(text) } : isRun ? { path: rel, row: compactRun(text) } : { path: rel, rows: compactEvents(text) };
+  for (const key of [...byKey.keys()].sort()) {
+    const shardFiles = byKey.get(key);
+    const prev = oldShards.get(key);
+    if (prev && same(prev.files, shardFiles)) {
+      manifestEntries.push(prev);
+      for (const file of shardFiles) {
+        const group = groups.get(file.path);
+        const isRun = runArchivePath.test(file.path) || runPath.test(file.path);
+        (isRun ? runs : events).push(group);
+      }
+      continue;
     }
-    (isRun ? runs : events).push(group);
+    const shardRuns = [];
+    const shardEvents = [];
+    for (const file of shardFiles) {
+      const rel = file.path;
+      const isArchive = runArchivePath.test(rel);
+      const isRun = isArchive || runPath.test(rel);
+      let group = groups.get(rel);
+      if (!group || !same(identities.get(rel), file)) {
+        const text = sampleSource(() => fs.readFileSync(path.join(dir, rel), "utf8"));
+        if (text === undefined) return "changed";
+        group = isArchive ? { path: rel, rows: compactArchive(text) } : isRun ? { path: rel, row: compactRun(text) } : { path: rel, rows: compactEvents(text) };
+      }
+      (isRun ? shardRuns : shardEvents).push(group);
+      (isRun ? runs : events).push(group);
+    }
+    const shardBody = { meta: { v: VERSION, files: shardFiles }, runs: shardRuns, events: shardEvents };
+    const shardChecksum = digest(JSON.stringify(shardBody));
+    const shardText = JSON.stringify({ ...shardBody, checksum: shardChecksum });
+    const textHash = digest(shardText);
+    const name = `${key}.${textHash}.json`;
+    newShards.push({ key, name, text: shardText });
+    manifestEntries.push({ key, files: shardFiles, name, checksum: textHash });
   }
+  fs.mkdirSync(shardsDir, { recursive: true });
+  for (const shard of newShards) {
+    if (rebuild || !fs.existsSync(path.join(shardsDir, shard.name))) {
+      writeShard(shardsDir, shard.key, shard.name, shard.text);
+    }
+  }
+  syncDir(shardsDir, { strict: true });
+  const manifestMeta = { v: VERSION, shards: manifestEntries };
+  const manifestText = JSON.stringify({ meta: manifestMeta, checksum: digest(JSON.stringify({ meta: manifestMeta })) });
+  if (!publish(dir, line, FILE, manifestText, () => same(files, inventory()))) return "changed";
+  removeUnreferencedShards(shardsDir, new Set(manifestEntries.map((s) => s.name)));
+  runs.sort(groupOrder);
+  events.sort(groupOrder);
   const body = { meta: { v: VERSION, files }, runs, events };
-  const checksum = digest(JSON.stringify(body));
-  if (!publish(dir, line, FILE, JSON.stringify({ ...body, checksum }), () => same(files, inventory()))) return "changed";
   reconcileHot(dir, line, body, now);
   return "published";
 }

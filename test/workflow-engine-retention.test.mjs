@@ -160,13 +160,21 @@ test("daily retention reconciles surviving paths and preserves both binding refe
   st.events.append({ kind: "run.quota_reconciled", run: "expired" }, Date.parse(iso(1)));
   fs.writeFileSync(path.join(st.dir, "events", "2026-12-14.jsonl"), "");
   assert.equal(updateActivity(st.dir), "published");
+  const shardsDir = path.join(st.dir, "line", "shards");
+  const beforeShards = new Map(readActivity(st.dir).manifest.meta.shards.map((s) => [s.key, { name: s.name, ino: fs.statSync(path.join(shardsDir, s.name), { bigint: true }).ino }]));
   assert.equal(retention(engine, at).first, "2026-12-13");
-  const { cache } = readActivity(st.dir);
+  const afterRetention = readActivity(st.dir);
+  const { cache } = afterRetention;
   assert.deepEqual(cache.meta.files, activityInventory(st.dir));
   assert.deepEqual(cache.runs.map((r) => r.row.run), ["edge", "turn", "agent", "indexed"]);
   assert.deepEqual(cache.events.map((e) => e.path), ["events/2026-12-13.jsonl", "events/2026-12-14.jsonl"]);
   assert.deepEqual(cache.events[0].rows.map((r) => r.event.run), ["expired", "expired"]);
   assert.deepEqual(cache.events[1].rows, []);
+  // Expired day shard is removed; surviving unchanged day shards keep their name and inode.
+  assert.equal(fs.existsSync(path.join(shardsDir, beforeShards.get("2026-12-12").name)), false);
+  const retained13 = afterRetention.manifest.meta.shards.find((s) => s.key === "2026-12-13");
+  assert.deepEqual({ name: retained13.name, ino: fs.statSync(path.join(shardsDir, retained13.name), { bigint: true }).ino }, beforeShards.get("2026-12-13"));
+  assert.deepEqual(fs.readdirSync(shardsDir).sort(), afterRetention.manifest.meta.shards.map((s) => s.name).sort());
   assert.equal(updateActivity(st.dir, { rebuild: true }), "published");
   assert.deepEqual(readActivity(st.dir).cache, cache);
 

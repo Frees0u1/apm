@@ -1,15 +1,21 @@
 // The line history readers over the activity projection (state/activity.mjs activitySource): the same output as the source
 // fold, also after retention and rebuild, and a read-only fallback to the source fold. No port, no socket.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { createLineReader, fsLineDeps } from "../server/line.ts";
+import { PROJECTION_VERSION } from "../shared/line-history.mjs";
 import { lineAt, lineBrief, lineEvents } from "../workflow/lib/engine/history.mjs";
 import { createRun, newRun, transition } from "../workflow/lib/engine/runs.mjs";
-import { updateActivity } from "../workflow/lib/engine/state/activity.mjs";
+import { readActivity, updateActivity } from "../workflow/lib/engine/state/activity.mjs";
 import { filesState, readOnlyState } from "../workflow/lib/engine/state/files.mjs";
 import { writeJson } from "../workflow/lib/engine/store.mjs";
+
+const cli = fileURLToPath(new URL("../bin/apm-flow.mjs", import.meta.url));
 
 const T0 = Date.parse("2026-12-10T10:00:00Z");
 const DAY = 1440;
@@ -303,13 +309,19 @@ test("the range starts at the earliest event day file, empty days included, or a
 // Each case spoils the projection; the readers then fold the source and leave the directory as it was.
 const spoil = {
   "a missing file": (dir) => fs.rmSync(path.join(dir, "line", "activity.json")),
+  "a missing shard": (dir) => {
+    const shards = path.join(dir, "line", "shards");
+    const [first] = fs.readdirSync(shards);
+    fs.rmSync(path.join(shards, first));
+  },
   "a bad checksum": (dir) => {
     const file = path.join(dir, "line", "activity.json");
     const cache = JSON.parse(fs.readFileSync(file, "utf8"));
     cache.checksum = "0".repeat(64);
     fs.writeFileSync(file, JSON.stringify(cache));
   },
-  "a newer version": (dir) => fs.writeFileSync(path.join(dir, "line", "activity.json"), JSON.stringify({ meta: { v: 2 } })),
+  "an older v2 version": (dir) => fs.writeFileSync(path.join(dir, "line", "activity.json"), JSON.stringify({ meta: { v: 2, files: [] }, runs: [], events: [], checksum: "0".repeat(64) })),
+  "a newer version": (dir) => fs.writeFileSync(path.join(dir, "line", "activity.json"), JSON.stringify({ meta: { v: PROJECTION_VERSION + 1 } })),
   "a source append after publication": (dir) => fs.appendFileSync(path.join(dir, "events", "2026-12-10.jsonl"), `${JSON.stringify({ at: iso(min(80)), kind: "merged", pr: 99, issue: 9 })}\n`),
   "a new source file after publication": (dir) => fs.writeFileSync(path.join(dir, "events", "2026-12-11.jsonl"), ""),
 };
@@ -376,4 +388,73 @@ test("a run record in a day folder and a claimed copy keep the newer one, and th
   assert.equal(run.times.updated, "2026-12-10T03:00:00Z");
   assert.equal(run.result.findings.length, 2);
   assert.deepEqual(projected.runs().map((r) => r.times.updated), readOnlyState(withoutProjection(t, dir)).runs().map((r) => r.times.updated));
+});
+
+test("v3 sharded equivalence: lineAt, lineBrief, engine line and rebuild-line match the source fold on CLI and board paths", async (t) => {
+  const repo = temp(t);
+  const home = temp(t);
+  assert.equal(spawnSync("git", ["init", "-q"], { cwd: repo }).status, 0);
+  const slug = `local-${path.basename(repo)}`;
+  const dir = path.join(home, "apm", slug);
+  fs.mkdirSync(dir, { recursive: true });
+  const env = { ...process.env, XDG_STATE_HOME: home };
+  const runCli = (...args) => {
+    const res = spawnSync(process.execPath, [cli, ...args], { cwd: repo, env, encoding: "utf8" });
+    assert.equal(res.status, 0, res.stderr);
+    return res.stdout;
+  };
+
+  // Multi-day history with run archives, legacy events, duplicate lines, and flat + _migrating runs.
+  const state = filesState(dir);
+  walk(state, finish("p1", "planner", 7, null, -2 * DAY, { status: "planned" }, routed));
+  walk(state, finish("i1", "implementer", 7, 30, -DAY, { status: "awaiting-approval" }, routed));
+  walk(state, finish("v1", "verifier", 7, 30, 0, { status: "pass" }));
+  state.events.append({ kind: "merged", pr: 30, issue: 7, title: "Seven", sha: "abc" }, min(20));
+  // Pack older runs into runs/archive/<day>.json.
+  assert.ok(state.pack({ at: min(60) }) >= 1, "at least one run archived");
+  // Add legacy events (with duplicate line) and legacy flat + _migrating runs.
+  const firstEvent = fs.readFileSync(path.join(dir, "events", "2026-12-10.jsonl"), "utf8").split("\n")[0];
+  fs.writeFileSync(path.join(dir, "events.1.jsonl"), `${firstEvent}\n${JSON.stringify({ at: iso(min(5)), kind: "merged", pr: 31, issue: 8, title: "Eight", sha: "e1" })}\n`);
+  fs.writeFileSync(path.join(dir, "events.jsonl"), `${firstEvent}\n`);
+  fs.mkdirSync(path.join(dir, "runs", "_migrating"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "runs", "flat.json"), JSON.stringify({ v: 2, run: "flat", role: "planner", state: "recorded", ref: { issue: 8, pr: null }, times: { admitted: iso(min(1)), updated: iso(min(2)) }, result: { status: "planned" } }));
+  fs.writeFileSync(path.join(dir, "runs", "_migrating", "flat.json"), JSON.stringify({ v: 2, run: "flat", role: "planner", state: "recorded", ref: { issue: 8, pr: null }, times: { admitted: iso(min(1)), updated: iso(min(3)) }, result: { status: "planned" } }));
+
+  // Build via `engine rebuild-line`.
+  runCli("engine", "rebuild-line");
+  const read = readActivity(dir);
+  assert.equal(read.status, "valid");
+  assert.ok(read.manifest.meta.shards.length >= 3, "multiple day shards plus current shard");
+
+  const atIso = iso(min(60));
+  const projected = readOnlyState(dir);
+  assert.equal(projected.projection, true);
+  const folded = readOnlyState(withoutProjection(t, dir));
+  assert.equal(folded.projection, false);
+
+  // Direct API equivalence.
+  assert.deepEqual(lineAt(projected, atIso), lineAt(folded, atIso));
+  for (const issue of [7, 8]) assert.deepEqual(lineBrief(projected, { issue }), lineBrief(folded, { issue }));
+
+  // CLI `engine line` equivalence.
+  const cliAt = JSON.parse(runCli("engine", "line", "--at", atIso));
+  assert.deepEqual(cliAt, JSON.parse(JSON.stringify(lineAt(folded, atIso))));
+  for (const issue of [7, 8]) {
+    const cliBrief = JSON.parse(runCli("engine", "line", "--brief", "--issue", String(issue)));
+    assert.deepEqual(cliBrief, JSON.parse(JSON.stringify(lineBrief(folded, { issue }))));
+  }
+
+  // Board reader equivalence (no CLI fallback).
+  const cliCalls = [];
+  const deps = {
+    ...fsLineDeps(async (_r, args) => { cliCalls.push(args); throw new Error("unexpected CLI call"); }, () => {}, path.join(home, "apm")),
+    stateDir: () => dir,
+    now: () => min(60),
+  };
+  const board = createLineReader(deps);
+  assert.deepEqual(JSON.parse(JSON.stringify(await board.lineAt("local/repo"))), JSON.parse(JSON.stringify(lineAt(folded, atIso))));
+  for (const issue of [7, 8]) {
+    assert.deepEqual(JSON.parse(JSON.stringify(await board.lineBrief("local/repo", issue))), JSON.parse(JSON.stringify(lineBrief(folded, { issue }))));
+  }
+  assert.deepEqual(cliCalls, []);
 });

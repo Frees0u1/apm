@@ -11,7 +11,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { stateBase, stateDirOf } from "./agents.ts";
-import { checkProjection, lineAt, lineBrief, projectionSource, type LineProjection, type LineSource } from "../shared/line-history.mjs";
+import { checkProjection, lineAt, lineBrief, loadProjection, projectionSource, type LineProjection, type LineSource } from "../shared/line-history.mjs";
 import { ignore } from "../shared/ignore.mjs";
 import { STATE_VERSION } from "../shared/state-version.mjs";
 
@@ -76,6 +76,20 @@ export function createLineReader(deps: LineDeps) {
       return null;
     }
   };
+  const parseFullProjection = (text: string, dir: string): { cache: LineProjection } | { why: string; missingShard?: boolean } => {
+    try {
+      JSON.parse(text);
+    } catch (e) {
+      ignore("the reason is returned as data: not JSON", e);
+      return { why: "not JSON" };
+    }
+    const loaded = loadProjection(text, (shardName) => deps.read(`${dir}/line/shards/${shardName}`), digest);
+    if (loaded.status === "valid") return { cache: loaded.cache };
+    if (loaded.status === "newer") return { why: "newer format" };
+    if (loaded.status === "old") return { why: "older format" };
+    if (loaded.status === "missing-shard") return { why: "missing a shard", missingShard: true };
+    return { why: "invalid" };
+  };
   // The entry for the files' current identity (the projection file `name` and state.json): built once, then reused until
   // one changes. A file is read and parsed only here, so the full file is parsed only when a read needs it.
   function entryOf(repo: string, name: string): Entry {
@@ -85,6 +99,8 @@ export function createLineReader(deps: LineDeps) {
     const hit = entries.get(keyOf(repo, name));
     if (hit && hit.id === id) return hit;
     let source: LineSource | null = null;
+    let cacheEntry = true;
+    const dir = deps.stateDir(repo);
     const file = fileOf(repo, name);
     const text = projection === null || !file ? null : deps.read(file);
     const version = stateVersion(repo);
@@ -93,11 +109,10 @@ export function createLineReader(deps: LineDeps) {
     } else if (text === null) {
       if (projection !== null) deps.log(`line ${repo}: ${name} is unreadable; reading through the CLI`);
     } else {
-      const parsed = parseProjection(text);
+      const parsed = name === FULL && dir ? parseFullProjection(text, dir) : parseProjection(text);
       if ("cache" in parsed) {
         // The retained review record of one PR for a `review.planned` event without its own reason, cached for the life
         // of this entry (a legacy zero-reviewer plan versus an unknown one). A missing or unreadable record is unknown.
-        const dir = deps.stateDir(repo);
         const reviews = new Map<number, { planned: number; why: string } | null>();
         const reviewOf = (pr: number) => {
           if (!reviews.has(pr)) {
@@ -120,10 +135,12 @@ export function createLineReader(deps: LineDeps) {
         source = { ...projectionSource(parsed.cache), snapshot: () => deps.snapshot(repo), reviewOf };
       } else {
         deps.log(`line ${repo}: ${name} is ${parsed.why}; reading through the CLI`);
+        if ("missingShard" in parsed && parsed.missingShard) cacheEntry = false;
       }
     }
     const entry: Entry = { id, projection, source };
-    entries.set(keyOf(repo, name), entry);
+    if (cacheEntry) entries.set(keyOf(repo, name), entry);
+    else entries.delete(keyOf(repo, name));
     return entry;
   }
   // One read: the fold over the projection, else one CLI call (its answer is not kept: a live read asks for a new time each
