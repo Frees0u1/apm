@@ -2793,6 +2793,13 @@ test("the node form of apm-flow counts only for the kit script or the worktree s
     assert.notEqual(run(role, "cd sub && node bin/apm-flow.mjs version").decision, "approve", role);
   }
   assert.equal(run("reviewer", "node /path/x/bin/apm-flow.mjs version").rule === "manifest:version", false);
+  // The whole script argument counts, and what the line writes must be what runs (reviewer findings).
+  for (const line of ["node bin/apm-flow.mjs.bak version", "npx node /path/x/bin/apm-flow.mjs version", "node 'bin/apm-flow.mjs version'",
+    "env -C sub node bin/apm-flow.mjs version", "env --chdir=sub node bin/apm-flow.mjs version", "cd sub && node bin/apm-flow.mjs version || true",
+    'B=bin; node "$B/apm-flow.mjs" version', "node {bin,x}/apm-flow.mjs version"]) {
+    assert.notEqual(run("reviewer", line).decision, "approve", line);
+    assert.notEqual(run("reviewer", line).rule, "manifest:version", line);
+  }
   // A symlinked script: only its real path counts.
   const real = (map) => (p) => map[p] ?? p;
   assert.notEqual(run("reviewer", "node bin/apm-flow.mjs version", { realpath: real({ [own]: "/elsewhere/evil.mjs" }) }).decision, "approve");
