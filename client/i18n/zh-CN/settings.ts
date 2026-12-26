@@ -217,6 +217,8 @@ const settings: Partial<Record<MessageKey, Message>> = {
   "settings.perm.counting": "正在统计最近 7 天的请求…",
   "settings.perm.matches": "匹配最近 7 天 {total} 条请求中的 {matched} 条。",
   "settings.perm.unjudged": "{n} 条未判定：没有可检查它们的工作树。",
+  "settings.perm.skipped": "{n} 条未计入：日志中的信息不足，无法重建。",
+  "settings.perm.hiddenRules": "已隐藏 {n} 条内置规则",
   "settings.perm.countFailed": "无法统计请求：{error}",
   "settings.apm.savedTo": "已保存到 {name}",
   "settings.apm.saveTitle": { other: "将 {count} 项更改保存到 {name}？" },

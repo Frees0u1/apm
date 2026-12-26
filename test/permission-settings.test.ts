@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addInput, canSave, editChanges, emptyForm, formErrors, formOf, groupRules, limits, patchForm, previewable, readOnlyCount } from "../client/permission-settings.ts";
+import { addInput, canSave, choices, editChanges, emptyForm, formErrors, formOf, groupRules, limits, patchForm, previewable, readOnlyCount } from "../client/permission-settings.ts";
 import type { PermissionEntry, RuleList } from "../shared/permission-panel.ts";
 
 const entry = (o: Partial<PermissionEntry>): PermissionEntry => ({ id: "perm-1", role: "implementer", match: "npm pack *", grammar: "glob", decision: "ask", scope: "local", source: "entries", ...o });
@@ -49,6 +49,10 @@ test("limits: role and scope stay on an edit; a grant stays an allow; a repo ent
   assert.deepEqual([edit.roleFixed, edit.scopeFixed, edit.decisionFixed], [true, true, false]);
   assert.equal(limits(entry({ source: "grants" }), "local").decisionFixed, true);
   assert.deepEqual([limits(null, "repo").noExpiry, limits(null, "repo").repoOnlyRoles], [true, true]);
+  // A profile rule is saved locally but is a rule: the store refuses an expiry on it.
+  const profileRule = entry({ id: "rule-profile-a", grammar: "rule", match: "command npm test", source: "profile:fast" });
+  assert.equal(limits(profileRule, "local").noExpiry, true);
+  assert.equal(limits(entry({}), "local").noExpiry, false);
 });
 
 test("formErrors: an empty match, a repo entry for every role and a repo expiry are refused", () => {
@@ -87,6 +91,15 @@ test("canSave: an edit with no change, or a form with an error, cannot be saved"
   assert.equal(canSave({ ...formOf(e), match: " " }, e), false);
   assert.equal(canSave({ ...emptyForm("implementer"), match: "npm *" }, null), true);
   assert.equal(canSave(emptyForm("implementer"), null), false);
+});
+
+test("choices: a new entry offers every choice; an edit shows the fixed role and scope alone, and a grant shows Allow alone", () => {
+  const fresh = choices(null, emptyForm("planner"));
+  assert.deepEqual([fresh.decisions, fresh.scopes, fresh.expiries], [["allow", "ask", "deny"], ["local", "repo"], ["none", "1h", "1d", "7d"]]);
+  assert.equal(fresh.roles.length, 8);
+  const grant = entry({ source: "grants", decision: "allow", until: "2099-01-01T00:00:00Z" });
+  const c = choices(grant, formOf(grant));
+  assert.deepEqual([c.decisions, c.roles, c.scopes, c.expiries[0]], [["allow"], ["implementer"], ["local"], "keep"]);
 });
 
 test("previewable: a new, valid entry only", () => {

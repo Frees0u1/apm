@@ -224,6 +224,8 @@ export const settingsMessages = {
   "settings.perm.counting": "Counting requests of the last 7 days…",
   "settings.perm.matches": "Matches {matched} of {total} requests of the last 7 days.",
   "settings.perm.unjudged": "{n} not judged: no worktree to check them in.",
+  "settings.perm.skipped": "{n} not counted: the log has too little detail to rebuild them.",
+  "settings.perm.hiddenRules": "{n} built-in rules hidden",
   "settings.perm.countFailed": "Could not count requests: {error}",
   "settings.apm.savedTo": "Saved to {name}",
   "settings.apm.saveTitle": { one: "Save {count} change to {name}?", other: "Save {count} changes to {name}?" },

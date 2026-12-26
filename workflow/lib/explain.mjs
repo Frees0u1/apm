@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import { covers, coversUnit, decide, normalize, pathWords, patternFor, readableMatch, unitsOf } from "./broker.mjs";
 import { matches } from "./rules.mjs";
+import { unwrapShellC } from "./shell-loop.mjs";
 import { validateEntry } from "./config/permission-entries.mjs";
 import { parseCommand, simples } from "./parse-cmd.mjs";
 import { rolePolicy } from "./policy.mjs";
@@ -57,9 +58,25 @@ export function formatExplain(e) {
   return rows.filter(([, v]) => v).map(([k, v]) => `${k ? `${k}:`.padEnd(12) : " ".repeat(12)}${v}`).join("\n");
 }
 
+// The request an event's subject stands for, or null when it cannot be rebuilt.
+function rebuild(ev, key, all) {
+  const { subject } = ev;
+  const m = /^(Read|Edit|Write) (.+)$/.exec(subject);
+  if (m) return { id: key, name: "execute", kind: "tool", input: {}, detail: { type: m[1] === "Read" ? "read" : "edit", filePath: m[2] } };
+  if (all) {
+    const mcp = /^mcp ([^/\s]+)\/(\S+)$/.exec(subject);
+    if (mcp) return { id: key, name: `mcp__${mcp[1]}__${mcp[2]}`, kind: "tool", input: {} };
+    if (/^(Read|Edit|Write)$/.test(subject)) return null;
+  }
+  if ((/^[^:]+: /.test(subject) && ev.rule === "unknown") || /^needs:(?!command)/.test(String(ev.rule))) return null;
+  return { id: key, name: "Bash", kind: "tool", input: { command: subject } };
+}
+
 // The requests of the event log, one per request id (the first decision), rebuilt from their subject. An event whose
 // subject is not a command or a Read/Edit of a path cannot be rebuilt and is counted as skipped.
-export function replayRequests(dir, { since = null } = {}) {
+// `all` (the candidate preview) also rebuilds an MCP call from its recorded `mcp <server>/<tool>` subject, and counts a bare
+// tool name (a denial summary: `Read` with no path) as skipped, since neither can be judged as a shell command.
+export function replayRequests(dir, { since = null, all = false } = {}) {
   const roles = new Map(listRuns(dir).map((r) => [r.run, { role: r.role, provider: r.provider, cwd: r.cwd ?? null }]));
   const seen = new Set();
   const out = [];
@@ -70,8 +87,7 @@ export function replayRequests(dir, { since = null } = {}) {
     seen.add(key);
     const who = ev.run ? roles.get(ev.run) : { role: ev.role ?? "supervisor", provider: ev.provider ?? null, cwd: null };
     if (!who || !ev.subject) { skipped++; continue; }
-    const m = /^(Read|Edit|Write) (.+)$/.exec(ev.subject);
-    const request = m ? { id: key, name: "execute", kind: "tool", input: {}, detail: { type: m[1] === "Read" ? "read" : "edit", filePath: m[2] } } : (/^[^:]+: /.test(ev.subject) && ev.rule === "unknown") || /^needs:(?!command)/.test(String(ev.rule)) ? null : { id: key, name: "Bash", kind: "tool", input: { command: ev.subject } };
+    const request = rebuild(ev, key, all);
     if (!request) { skipped++; continue; }
     out.push({ ...who, ev, request });
   }
@@ -109,22 +125,27 @@ export function replay({ config, grants = [], dir, since = null }) {
 export function replayCandidate({ config, dir, since = null, candidate }) {
   const errors = validateEntry({ ...candidate, scope: candidate.scope ?? "local" });
   if (errors.length) throw new Error(`candidate entry: ${errors.join("; ")}`);
-  const repo = candidate.scope === "repo";
-  const { requests, skipped } = replayRequests(dir, { since });
+  const { requests, skipped } = replayRequests(dir, { since, all: true });
+  // The total counts the requests the entry could apply to: a request of another role is not in it.
+  const mine = requests.filter((r) => candidate.role === "*" || candidate.role === r.role);
   let matched = 0;
   let unjudged = 0;
-  for (const r of requests) {
-    if (candidate.role !== "*" && candidate.role !== r.role) continue;
+  for (const r of mine) {
     if (r.role !== "supervisor" && (!r.cwd || !isDir(r.cwd))) { unjudged++; continue; }
-    const req = normalize(r.request, r.provider);
-    const units = unitsOf(req, brokerContext(config, { role: r.role, provider: r.provider, cwd: r.cwd, state: dir, request: r.request }));
-    const hit = repo ? units.some((u) => matches(candidate.match, u)) : (() => {
-      const g = { role: candidate.role, pattern: candidate.match, decision: candidate.decision };
-      return covers(g, r, req) || coversUnit(g, r, req, units);
-    })();
-    if (hit) matched++;
+    const ctx = brokerContext(config, { role: r.role, provider: r.provider, cwd: r.cwd, state: dir, request: r.request });
+    if (candidateHits(candidate, r, r.request, ctx)) matched++;
   }
-  return { matched, total: requests.length, unjudged, skipped, range: stateOf(dir).range() };
+  return { matched, total: mine.length, unjudged, skipped, range: stateOf(dir).range() };
+}
+
+// Whether the candidate covers the request, or the command inside `sh -c '…'` (the broker judges that inner command first).
+function candidateHits(candidate, r, request, ctx) {
+  const req = normalize(request, r.provider);
+  const units = unitsOf(req, ctx);
+  const g = { role: candidate.role, pattern: candidate.match, decision: candidate.decision };
+  if (candidate.scope === "repo" ? units.some((u) => matches(candidate.match, u)) : covers(g, r, req) || coversUnit(g, r, req, units)) return true;
+  const inner = req.kind === "command" ? unwrapShellC(req.command) : null;
+  return inner !== null && candidateHits(candidate, r, { ...request, input: { ...request.input, command: inner } }, ctx);
 }
 
 const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };

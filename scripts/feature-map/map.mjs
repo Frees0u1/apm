@@ -276,7 +276,7 @@ export const GROUPS = [
   { view: "Permission chip", file: "PermissionSettings.tsx", component: "Chip", note: "A role, decision, scope or expiry choice.", controls: [["Choice", "{label}"]] },
   {
     view: "Permission rule", file: "PermissionSettings.tsx", component: "RuleLine",
-    controls: [["Edit", '{t("settings.perm.editA11y", { decision, role: who, pattern: row.pattern })}'], ["Remove", '{t("settings.perm.removeA11y", { decision, role: who, pattern: row.pattern })}']],
+    controls: [["Edit", '{t("settings.perm.editA11y", { decision: decisionText, role: who, pattern: row.pattern })}'], ["Remove", '{t("settings.perm.removeA11y", { decision: decisionText, role: who, pattern: row.pattern })}']],
   },
   {
     view: "Permission entry sheet", file: "PermissionSettings.tsx", component: "EntrySheet", sheets: [["Permission entry sheet", '{t(editing ? "settings.perm.editTitle" : "settings.perm.addTitle")}']],

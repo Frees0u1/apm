@@ -38,9 +38,20 @@ export const emptyForm = (role: string): Form => ({ role: role || "implementer",
 export const formOf = (e: PermissionEntry): Form => ({ role: e.role, scope: e.scope, decision: e.decision, match: e.match, reason: e.reason ?? "", expiry: e.until ? "keep" : "none" });
 
 // What the store allows on an edit (workflow/lib/config/store.mjs): the role and the scope of an entry stay, and an entry of the
-// old `grants` list stays an allow. A repository entry has no `*` role and no expiry.
+// old `grants` list stays an allow. A repository entry has no `*` role and no expiry, and neither has any rule (also a profile's,
+// which is saved on this machine): the store refuses `until` on a rule.
 export function limits(entry: PermissionEntry | null, scope: PermissionScope) {
-  return { roleFixed: !!entry, scopeFixed: !!entry, decisionFixed: entry?.source === "grants", repoOnlyRoles: scope === "repo", noExpiry: scope === "repo" };
+  return { roleFixed: !!entry, scopeFixed: !!entry, decisionFixed: entry?.source === "grants", repoOnlyRoles: scope === "repo", noExpiry: scope === "repo" || entry?.grammar === "rule" };
+}
+
+const ROLES = ["implementer", "setup", "verifier", "reviewer", "planner", "follow-up", "supervisor", "*"];
+
+// The chips each group of the sheet offers. On an edit the role and the scope show their fixed value alone, and an old grant
+// shows Allow alone. The expiry offers "keep" while the entry has one.
+export function choices(entry: PermissionEntry | null, f: Form) {
+  const decisions = limits(entry, f.scope).decisionFixed ? (["allow"] as PermissionDecision[]) : [...PERMISSION_DECISIONS];
+  const expiries: Expiry[] = [...(entry?.until ? (["keep"] as const) : []), "none", "1h", "1d", "7d"];
+  return { decisions, roles: entry ? [f.role] : ROLES, scopes: entry ? [f.scope] : (["local", "repo"] as PermissionScope[]), expiries };
 }
 
 // A change of the form. A repository entry has no expiry, so moving to that scope drops the one chosen.
