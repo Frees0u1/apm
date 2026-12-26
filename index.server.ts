@@ -38,7 +38,7 @@ import { draftRequestSpec, ensureDraftWorkspace } from "./server/paseo-workspace
 import { createWebhook, newWebhookSecret } from "./server/webhook";
 import { settingsRpc } from "@getpaseo/plugin";
 import { createWebBoard, type WebHandler, type WebHandlerDef, type WebSettingsStore } from "./server/web-board";
-import { moduleDir } from "./server/stats";
+import { webBuilder } from "./server/web-build";
 import { createNotices } from "./server/notices";
 import { buildAbout } from "./server/about";
 
@@ -220,12 +220,15 @@ export default function contribute(server: PluginServerContext) {
       return (await client.invokePluginRpc("apm", settingsRpc(id).write.name, { revision, values })) as Awaited<ReturnType<WebSettingsStore["write"]>>;
     },
   });
+  // The page is built into the plugin cache folder when web.enabled turns on, and served from there.
+  const webDir = join(cache, "web");
   const webBoard = createWebBoard({
     settings: readSettings,
     handlers: () => registry,
     stores: { apm: webStore("apm", settingsStore, "web"), "apm-view": webStore("apm-view", viewStore) },
     paseo: async () => (await paseoConn()).api,
-    staticDir: join(moduleDir(import.meta.url) ?? ".", "web"),
+    staticDir: webDir,
+    build: webBuilder(webDir),
     log: (m) => console.warn(m),
   });
   void webBoard.apply();
