@@ -46,6 +46,13 @@ test("config and health: engine.slowTickSeconds defaults to 60 and buildHealth r
   assert.equal("slowTickSeconds" in buildHealth(base), false);
 });
 
+test("config and health: engine.minTickGapSeconds defaults to 10 and buildHealth records it (#2021)", () => {
+  assert.equal(kitDefaults().engine.minTickGapSeconds, 10);
+  const base = { host: "h", ended: 2000, started: 1000, errors: [], runs: {}, snapshotAt: null, intervalSeconds: 30 };
+  assert.equal(buildHealth({ ...base, minTickGapSeconds: 0 }).minTickGapSeconds, 0);
+  assert.equal("minTickGapSeconds" in buildHealth(base), false);
+});
+
 test("doctor: the engine check warns on a slow last tick and is ok on a fast one", (t) => {
   const slow = engineCheck(scratch(t, health({ durationMs: 41_000, slowTickSeconds: 30 })), NOW);
   assert.deepEqual([slow.ok, slow.level], [false, "warn"]);

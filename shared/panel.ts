@@ -361,7 +361,7 @@ export type SupervisorInbox = z.infer<typeof supervisorInboxSchema>;
 export const panelSchema = z.object({
   at: z.string(),
   health: z.object({
-    host: z.string().optional(), lastTick: z.string().optional(), durationMs: z.number().optional(), error: z.string().nullable().optional(), intervalSeconds: z.number().optional(),
+    host: z.string().optional(), lastTick: z.string().optional(), durationMs: z.number().optional(), error: z.string().nullable().optional(), intervalSeconds: z.number().optional(), minTickGapSeconds: z.number().optional(),
     rateLimit: z.object({ limit: z.number(), remaining: z.number(), resetAt: z.string().nullable().optional(), cost: z.number().nullable().optional(), identity: z.string().optional() }).nullable().optional(),
     rateLimitBackoff: z.object({ attempts: z.number(), until: z.string(), at: z.string().optional() }).nullable().optional(),
   }).passthrough().nullable(),
