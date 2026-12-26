@@ -116,7 +116,9 @@ export function upgradeConfig(raw: unknown): unknown {
 }
 
 // Plugin-level settings only, stored by Paseo (host scope). Workflow rules live in each repository's .github/apm.yml.
-export const settingsSchema = z.object({
+// The base object keeps `.pick` working (zod 4 refuses it on an object with a refinement); the exported schema adds the
+// cross-field check.
+const settingsBase = z.object({
   // The boards merge every repository listed here; empty means not set up yet.
   repos: z.array(repoName).default([]).transform(uniqRepos),
   // Which logged-in gh account to act as; empty = the active one. GH_TOKEN/GITHUB_TOKEN in the environment are
@@ -150,7 +152,19 @@ export const settingsSchema = z.object({
     // Push notifications for a PR ready for approval, a merge and an issue entering Blocked; off by default.
     notify: z.boolean().default(false),
   }).refine((w) => !w.enabled || w.secret.length > 0, { path: ["secret"], message: "Set a secret: GitHub signs each delivery with it" }).prefault({}),
+  // The web board (docs/board.md "Web server"): an HTTP server in this process that gives the board data to a browser.
+  // Off by default. host must be a private address unless allowPublic is true (server/web-board.ts).
+  web: z.object({
+    enabled: z.boolean().default(false),
+    host: z.string().trim().min(1, "Enter an address to listen on").default("127.0.0.1"),
+    port: z.number().int("Use a whole number").min(1, "Use a port from 1 to 65535").max(65535, "Use a port from 1 to 65535").default(8790),
+    allowPublic: z.boolean().default(false),
+  }).prefault({}),
 });
+export const settingsSchema = settingsBase.refine(
+  (s) => !(s.web.enabled && s.webhook.enabled && s.web.port === s.webhook.port && sameName(s.web.host, s.webhook.host)),
+  { path: ["web", "port"], message: "Use a port that the webhook does not use" },
+);
 export type Settings = z.infer<typeof settingsSchema>;
 // The one-time import: the old file's repos and gh account fill empty settings; either way it is never read again.
 export const importLegacy = (current: Settings, found: Pick<Settings, "repos" | "ghUser" | "ghPath"> | null): Settings =>
@@ -511,14 +525,14 @@ export const ghAccounts = defineRpc({ name: "apm.gh.accounts", input: z.object({
 // Checked before the settings are saved: repositories this gh login cannot read.
 export const checkRepos = defineRpc({
   name: "apm.repos.check",
-  input: settingsSchema.pick({ repos: true, ghUser: true, ghPath: true }),
+  input: settingsBase.pick({ repos: true, ghUser: true, ghPath: true }),
   output: z.object({ missing: z.array(z.string()) }),
 });
 // The old ~/.config/apm/config.json (or APM_CONFIG), for the one-time import; null when there is none.
 export const legacyConfig = defineRpc({
   name: "apm.legacy",
   input: z.object({}),
-  output: z.object({ found: settingsSchema.pick({ repos: true, ghUser: true, ghPath: true }).nullable(), path: z.string(), error: z.string().nullable() }),
+  output: z.object({ found: settingsBase.pick({ repos: true, ghUser: true, ghPath: true }).nullable(), path: z.string(), error: z.string().nullable() }),
 });
 export const repoWorkflowSchema = z.object({
   repo: z.string(),
