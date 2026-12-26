@@ -21,6 +21,7 @@ import os from "node:os";
 import path from "node:path";
 import { waitMsOf } from "./asktimeout.mjs";
 import { rolePolicy } from "../policy.mjs";
+import { roleRules } from "../config/permission-entries.mjs";
 import { configuredSkills } from "../skill-names.mjs";
 import { globalNpmRoot, kitReadPaths, PACKAGE_ROOT, readableDirs } from "../skills.mjs";
 import { npmScriptsContext } from "./npm-scripts.mjs";
@@ -136,7 +137,7 @@ const runWorktrees = (state, root) => [...new Set(listRuns(state).map((r) => r.c
 // `request` (optional) is the request to be judged: with an `npm run` command the context carries the npm scripts.
 export function brokerContext(config, { role, provider, cwd, state, request = null }) {
   const supervisor = role === "supervisor";
-  const ctx = { ...hostContext(config.root), commands: config.commands, checks: config.checks, verification: config.verification, skills: configuredSkills(config), rules: config.permissions?.rules?.[role], state, kit: provider ? kitReadPaths(config, provider) : [], readable: readableDirs(config), trustedDomains: config.permissions?.trustedDomains, loopbackPorts: config.permissions?.loopbackPorts, reservedPorts: reservedLoopbackPorts(), repo: config.root, worktree: supervisor ? null : cwd, ...(supervisor ? { worktrees: runWorktrees(state, config.root) } : {}) };
+  const ctx = { ...hostContext(config.root), commands: config.commands, checks: config.checks, verification: config.verification, skills: configuredSkills(config), rules: roleRules(config, role), state, kit: provider ? kitReadPaths(config, provider) : [], readable: readableDirs(config), trustedDomains: config.permissions?.trustedDomains, loopbackPorts: config.permissions?.loopbackPorts, reservedPorts: reservedLoopbackPorts(), repo: config.root, worktree: supervisor ? null : cwd, ...(supervisor ? { worktrees: runWorktrees(state, config.root) } : {}) };
   // Only the supervisor on Claude edits its auto-memory without a question (rule `memory-write`).
   const memoryDir = supervisor ? providerFor(provider)?.memoryDir?.(config.root, ctx.home) : null;
   if (memoryDir) ctx.memoryDir = memoryDir;
@@ -149,6 +150,9 @@ function runFor(dir, { run = null, agentId = null } = {}) {
   if (agentId) return listRuns(stateOf(dir)).find((r) => r.backend?.agentId === agentId) ?? null;
   return null;
 }
+
+// The local layer of the broker: the user's grants and entries in force (store.localPermissions); a store with only grants() still works.
+export const localLayer = (engine) => engine.store?.localPermissions?.() ?? engine.store?.grants?.() ?? [];
 
 // Whether an active unattended-allow runtime entry covers the run (by run id or by role).
 export const unattendedFor = (engine, r) => (engine.store?.runtime?.({ kind: "unattended-allow" }) ?? []).some((e) => (e.run ? e.run === r.run : e.role === r.role));
@@ -285,6 +289,9 @@ export function buildAskRecord(q, d, provider, now, existing = null, where = {})
     pattern: isNativeQuestion(q) || intake ? null : patternFor(q, provider),
     at,
     ...(intake ? { held: d.held, draft: intakeDraft(q, provider, where) } : {}),
+    // A user's own ask: "Always allow" answers once (answer-target.mjs).
+    ...(d.held === "user-ask" ? { held: d.held } : {}),
+    ...(d.userAsk ? { userAsk: true } : {}),
     ...(existing?.deliveryError ? { deliveryError: existing.deliveryError } : {}),
   };
   if (isNativeQuestion(q)) {
@@ -345,8 +352,8 @@ const decideFor = (engine, r, request, ctx) => {
   }
 };
 const decideOnce = (engine, r, request, ctx) => {
-  const full = { ...hostContext(ctx.repo), unattended: unattendedFor(engine, r), commands: engine.config?.commands, checks: engine.config?.checks, verification: engine.config?.verification, skills: configuredSkills(engine.config), rules: engine.config?.permissions?.rules?.[r.role], state: engine.dir, kit: r.provider ? kitReadPaths(engine.config, r.provider) : [], readable: readableDirs(engine.config), trustedDomains: engine.config?.permissions?.trustedDomains, loopbackPorts: engine.config?.permissions?.loopbackPorts, reservedPorts: reservedLoopbackPorts(), ...ctx };
-  return decide({ run: { role: r.role, provider: r.provider }, policy: rolePolicy(engine.config, r.role), grants: engine.store ? engine.store.grants() : [], request, ctx: withNpmScripts(full, request) });
+  const full = { ...hostContext(ctx.repo), unattended: unattendedFor(engine, r), commands: engine.config?.commands, checks: engine.config?.checks, verification: engine.config?.verification, skills: configuredSkills(engine.config), rules: roleRules(engine.config, r.role, engine.now?.()), now: engine.now?.(), state: engine.dir, kit: r.provider ? kitReadPaths(engine.config, r.provider) : [], readable: readableDirs(engine.config), trustedDomains: engine.config?.permissions?.trustedDomains, loopbackPorts: engine.config?.permissions?.loopbackPorts, reservedPorts: reservedLoopbackPorts(), ...ctx };
+  return decide({ run: { role: r.role, provider: r.provider }, policy: rolePolicy(engine.config, r.role), grants: localLayer(engine), request, ctx: withNpmScripts(full, request) });
 };
 
 const MAX_RUN_DENIALS = 20;

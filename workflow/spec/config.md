@@ -85,10 +85,12 @@ Storage:
 - `until` must parse as an ISO time. `permissionEntries()` leaves out an expired entry, and an entry whose `until` does not parse, unless `includeExpired` is set. A write refuses an `until` that does not parse.
 - `addPermissionEntry`, `editPermissionEntry` and `removePermissionEntry` write. Scope `local` writes `entries` in `permissions.yml`. Scope `repo` writes `.github/apm.example.yml` in the working tree. Editing or removing an old rule writes the file that holds the rule. A write validates the whole result first, writes atomically under the store lock, keeps YAML comments and records the event `permission.entry.add`, `permission.entry.edit` or `permission.entry.remove`. A grant stays an allow: to give it another decision, remove it and add an entry.
 
-This change only defines and stores the entries. The decision order, the `until` check at decision time and the use of the `*` role in the broker come with #2122. Until then, the broker ignores `until` on a rule and ignores the key `*`:
+The broker applies the entries ([permissions.md](permissions.md), section 4, tier 1). It reads `permissions.yml` through `localPermissions()` (the grants and the entries in force, as glob items) and the rules through `roleRules(config, role, now)` (the rules of the role, then the `*` rules, without the ones past `until`). The strictest local item wins: `deny`, then `ask`, then `allow`. The broker reads the clock for each decision, so an item past `until` has no effect.
 
-- A rule with `until` applies with no expiry. The store therefore refuses `until` on a rule (`addPermissionEntry` with scope `repo`, and `editPermissionEntry` of a rule). Use a local entry for a timed permission. A rule that a person writes by hand with `until` still applies with no expiry.
-- The key `*` in `permissions.rules` has no effect. An older apm-flow also reports it as a config error, because its list of role keys has no `*`. The store therefore refuses the role `*` in a repository rule. A `*` rule that a person writes by hand into a shared file needs this apm-flow version or later on every machine that reads the file. A local entry (`entries` in `permissions.yml`) can use `*`.
+An older apm-flow ignores `until` on a rule and reports the key `*` as a config error, because its list of role keys has no `*`. The store therefore keeps two refusals:
+
+- The store refuses `until` on a rule in a repository file (`addPermissionEntry` with scope `repo`, and `editPermissionEntry` of a rule). Use a local entry for a timed permission. A rule that a person writes by hand with `until` expires on this apm-flow version, but an older one applies it with no expiry.
+- The store refuses the role `*` in a repository rule. A `*` rule that a person writes by hand into a shared file needs this apm-flow version or later on every machine that reads the file. A local entry (`entries` in `permissions.yml`) can use `*`.
 
 **Migration.** `apm-flow migrate` is a one-time import from v1, a dry run unless `--apply`:
 
