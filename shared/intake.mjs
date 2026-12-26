@@ -129,7 +129,7 @@ export function reconcileTypeDiscrepancy(discrepancy, observed, githubState) {
 // The modes a draft may name: the labels of the `mode` group, without Epic (the command sets it) and Manual.
 // The drafting agent never gets them: SUGGESTED_GROUPS stays priority and area.
 const NOT_REQUESTABLE_MODES = ["Epic", "Manual"];
-export const modeNamesOf = (catalog) => catalog.filter((l) => l.group === "mode" && !NOT_REQUESTABLE_MODES.some((n) => sameName(n, l.name))).map((l) => l.name);
+const modeNamesOf = (catalog) => catalog.filter((l) => l.group === "mode" && !NOT_REQUESTABLE_MODES.some((n) => sameName(n, l.name))).map((l) => l.name);
 // { mode, error } for a raw `mode` value: mode is the catalog spelling, or null when none was asked for.
 function resolveMode(raw, catalog) {
   if (raw == null || String(raw).trim() === "") return { mode: null, error: null };
