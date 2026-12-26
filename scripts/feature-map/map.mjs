@@ -337,6 +337,23 @@ export const GROUPS = [
   },
 ];
 
+// Names for controls that a design proposes and the client does not have yet (workflow/spec/design-review.md). They stay
+// out of FEATURES. When the client adds a control, move its name to GROUPS and remove it here: the test fails while a
+// name is in both.
+export const PROPOSED = [
+  {
+    title: "Follow-up", design: 2059, implement: 2063, prototype: "design/follow-ups.html",
+    names: [
+      "For you › Follow-up", "Needs you › Report", "Recently merged row › Follow-up",
+      "Follow-up › Needs you", "Follow-up › Add", "Follow-up › Open subject", "Follow-up › Open report", "Follow-up › Pause all", "Follow-up › Resume all",
+      "Add follow-up › Title", "Add follow-up › Issue or PR", "Add follow-up › Question", "Add follow-up › Add",
+      "Schedule › Schedule", "Schedule › Days", "Schedule › Daily", "Schedule › Weekdays", "Schedule › Local time", "Schedule › Save", "Schedule › Cancel",
+      "Report › Latest report", "Report › History", "Report › Report now", "Report › Schedule", "Report › Edit schedule",
+      "Report › Remove", "Report › Yes, remove", "Report › Keep", "Report › Close",
+    ],
+  },
+];
+
 // The flat entries the test and the renderer use: { name, kind, view, file, component, match, count }.
 export const FEATURES = GROUPS.flatMap((g) => [
   ...(g.sheets ?? []).map(([name, match, count = 1]) => ({ name, kind: "view", view: g.view, file: g.file, component: g.component, match, count })),

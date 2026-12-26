@@ -71,7 +71,12 @@ test("supervisor reads a decoded file through a pipe; every write or file form k
     assert.equal(explainJson("supervisor", `${api} | base64 ${flag} | grep -n x`).decision, "allow", flag);
   }
   assert.equal(explainJson("supervisor", "gh pr diff 1 --repo o/r | grep -n x").decision, "allow");
-  for (const line of ["gh pr diff 1 --repo o/r > .apm/tmp/pr.diff", "base64 -d > x", "base64 -d -o x", "base64 --decode file", "base64 -i file -d"]) {
+  // The supervisor has no worktree, so a read saved to any file is denied with the pipe hint, not asked.
+  for (const line of ["gh pr diff 1 --repo o/r > .apm/tmp/pr.diff", "gh pr diff 1 --repo o/r > /tmp/pr.diff", "base64 -d > x"]) {
+    const d = explainJson("supervisor", line);
+    assert.deepEqual([d.decision, d.rule], ["deny", "rule:redirect-outside"], line);
+  }
+  for (const line of [ "base64 -d -o x", "base64 --decode file", "base64 -i file -d"]) {
     assert.equal(explainJson("supervisor", line).decision, "ask", line);
   }
   assert.equal(explainJson("supervisor", "awk 1 /private/tmp/pr.diff").decision, "ask");

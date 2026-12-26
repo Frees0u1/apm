@@ -3,7 +3,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { GROUPS, FEATURES } from "./map.mjs";
+import { GROUPS, FEATURES, PROPOSED } from "./map.mjs";
 
 const cell = (s) => s.replaceAll("|", "\\|");
 
@@ -22,6 +22,13 @@ export function renderMap() {
     for (const f of FEATURES.filter((x) => x.view === g.view && x.component === g.component)) {
       out.push(`| ${cell(f.name)}${f.count > 1 ? ` (×${f.count})` : ""} | ${f.kind} |`);
     }
+  }
+  for (const p of PROPOSED) {
+    out.push(
+      "", `## Proposed controls for ${p.title} (#${p.design})`, "",
+      `These names apply to the [prototype](${p.prototype}) only. Move them to the live map in #${p.implement}.`, "",
+      ...p.names.map((n) => `- ${cell(n)}`),
+    );
   }
   return out.join("\n") + "\n";
 }
