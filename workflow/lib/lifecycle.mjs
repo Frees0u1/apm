@@ -25,6 +25,7 @@ export const ENGINE_MOVES = {
   "cli-pr-label": { pr: true, note: "apm-flow pr-label" },
   "publish-handover": { from: ["Working", "PendingDesign"], to: ["PendingReview", "PendingDesign"], note: "the publisher after it posts an implementer's awaiting-approval or design-review report; PendingDesign only moves on to PendingReview, for a PR that is no longer a draft" },
   "publish-handover-pr": { pr: true, note: "the publisher labels the PR the same way" },
+  "sync-handover-pr": { pr: true, note: "the engine tick labels a Working PR like its issue when the issue is in PendingDesign or PendingReview and the PR's draft state and newest phase marker match" },
   "planner-unblock": { from: ["Blocked"], to: ["Ready"], note: "a plan arrives on a Blocked issue" },
   "planner-split-block": { from: ["Backlog", "Triage", "Ready"], to: ["Blocked"], note: "a planner's split filed its children: the parent waits as a task breakdown" },
   "ask-restore": {

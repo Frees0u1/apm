@@ -43,6 +43,7 @@ import { COMMENT_MAX, commentBody } from "./comment-body.mjs";
 import { assertPublicText } from "../../../server/github-privacy.mjs";
 import { stopAgent } from "./stop.mjs";
 import { fileChildren, filedChildren } from "../children.mjs";
+import { openPrForIssue } from "./link.mjs";
 
 // The states that approve an issue as work: a split's children are filed in the parent's.
 const APPROVED = ["Ready", "Backlog"];
@@ -79,6 +80,9 @@ export async function botGh(config, root = config.root, { token = appToken, make
   return make(root, { env: { ...env, GH_TOKEN: await token(repoSlug(root)) } });
 }
 
+// The open PRs, for the handover lookup: the gh layer's list, or `gh pr list` when the layer has none.
+const openPrsOf = (g) => (typeof g.openPrs === "function" ? g.openPrs() : g.json("pr", "list", "--state", "open", "--limit", "200", "--json", "number,headRefName,isCrossRepository,isDraft,closingIssuesReferences")) || [];
+
 // The html_url in what `gh api -X POST .../comments` printed; null when it printed something else.
 function commentUrl(out) {
   try {
@@ -103,11 +107,27 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
     if (strict.errors.length) throw new Error(`run ${run.run}: the comment would not parse: ${strict.errors.join("; ")}`);
     const planned = run.role === "planner" && report.status === "planned" ? extractPlan(body, planOptions(config, { issueType: run.issueType })) : null;
     if (planned && !planned.plan) throw new Error(`run ${run.run}: invalid plan: ${planned.errors.join("; ")}`);
-    const target = targetOf(run);
+    let target = targetOf(run);
     const out = { published: true, target, comment: null, verdict: null, archived: false };
     if (target) {
       const g = await ghOf();
-      const pr = run.ref?.pr ?? report.pr;
+      let pr = run.ref?.pr ?? report.pr;
+      // A handover with no PR on the run or in the report (the first turn starts with none): the open PR of the issue
+      // takes the marked comment and the label, so the board's Accept and the `design-ok` signal find them. A gh
+      // failure throws and the next tick retries; "no PR" is only an empty list.
+      const handoverIssue = run.ref?.issue ?? report.issue;
+      let missingPr = false;
+      if (!pr && run.role === "implementer" && handoverIssue && ["awaiting-approval", "design-review"].includes(report.status)) {
+        const found = openPrForIssue(openPrsOf(g), handoverIssue, config, { preferDraft: report.status === "design-review" ? true : null });
+        if (found) {
+          pr = found.number;
+          target = pr;
+          out.target = pr;
+          out.pr = pr;
+        } else {
+          missingPr = report.status === "design-review";
+        }
+      }
       let suppressed = false;
       if (run.role === "verifier" && report.status === "pass" && pr) {
         const live = livePrHead(g, pr);
@@ -151,7 +171,12 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
         // After the marked comment, so a maintainer who sees the new label has a comment whose marker is older than
         // theirs. Only a state that is still Working moves: a retry, or a worker that already moved it, changes nothing.
         const handover = run.role === "implementer" ? { "awaiting-approval": "PendingReview", "design-review": "PendingDesign" }[report.status] : null;
-        if (handover) {
+        if (handover && missingPr) {
+          // The draft cannot be accepted from a comment on the issue: the issue stays Working, and the engine stalls the
+          // binding on this error (tick.mjs), so the board shows a card instead of a silent success.
+          out.missingPr = true;
+          out.stateError = `no open PR found for #${issue}: the design-review comment is on the issue, so the draft cannot be accepted`;
+        } else if (handover) {
           try {
             // An awaiting-approval handover also moves a PendingDesign target when the PR is no longer a draft: the
             // design was accepted (Ready for review) and nothing else moves it on.
@@ -306,7 +331,7 @@ export async function publish(engine, runs) {
       // A follow-up run never reaches GitHub (its text can be private): the engine archives the agent and moves the run on.
       const res = r.role === "follow-up" ? await archiveLocal(engine, r) : await engine.publisher(r);
       if (res?.published) {
-        transition(engineState(engine), r.run, "published", { delivery: { ...(r.delivery || {}), published: res, publishError: null, publishFailures: 0 }, ...recordPublishReconciliation(engine, r, res, now), ...(res.archived ? { archived: new Date(now).toISOString() } : {}) }, now);
+        transition(engineState(engine), r.run, "published", { delivery: { ...(r.delivery || {}), published: res, publishError: null, publishFailures: 0 }, ...(res.pr && !r.ref?.pr ? { ref: { ...r.ref, pr: res.pr } } : {}), ...recordPublishReconciliation(engine, r, res, now),...(res.archived ? { archived: new Date(now).toISOString() } : {}) }, now);
         out.push({ run: r.run, to: "published", target: res.target ?? null });
       }
     } catch (e) {
