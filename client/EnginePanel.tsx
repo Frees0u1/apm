@@ -9,6 +9,7 @@ import {
 } from "../shared/contracts";
 import type { Act } from "./act";
 import { FeedGate } from "./FeedGate";
+import { OldDataMark } from "./OldDataMark";
 import { EngineControlSheet, useControlForm } from "./EngineControl";
 import { foldedRows, rateLimitText, type FoldKey, type StoppedRun } from "./engine-text";
 import { EngineChips } from "./EngineChips";
@@ -43,7 +44,7 @@ type Props = { repo: string; data: EngineStatus | null; gate?: FeedGateState; ru
 
 export function EnginePanel(p: Props) {
   const t = useT();
-  return p.data ? <EngineBody {...p} data={p.data} /> : <FeedGate gate={p.gate} what={t("engine.statusWhat")} skeleton={<Skeleton h={72} r={radius.panel} />} />;
+  return p.data ? <><OldDataMark gate={p.gate} what={t("engine.statusWhat")} /><EngineBody {...p} data={p.data} /></> : <FeedGate gate={p.gate} what={t("engine.statusWhat")} skeleton={<Skeleton h={72} r={radius.panel} />} />;
 }
 
 function EngineBody(p: Props & { data: EngineStatus }) {
