@@ -84,6 +84,8 @@ type Messages = {
   readonly "kit.decision.quotaHandoff.runFresh.effect": string;
   readonly "kit.decision.quotaHandoff.bindingFresh.effect": string;
   readonly "kit.decision.quotaHandoff.runWait.effect": string;
+  readonly "kit.decision.quotaHandoff.stale.question": string;
+  readonly "kit.decision.quotaHandoff.staleWait.effect": string;
   readonly "kit.decision.quotaHandoff.binding.question": string;
   readonly "kit.decision.quotaHandoff.bindingMove.effect": string;
   readonly "kit.decision.quotaHandoff.bindingWait.effect": string;
@@ -202,6 +204,7 @@ type Messages = {
   readonly "kit.panel.status.run.running": string;
   readonly "kit.panel.status.run.waitingOnYou": string;
   readonly "kit.panel.status.run.queuedQuota": string;
+  readonly "kit.panel.status.run.queuedStale": string;
   readonly "kit.panel.status.run.queuedResume": string;
   readonly "kit.panel.status.run.suspendedWaiting": string;
   readonly "kit.panel.status.run.lost": string;

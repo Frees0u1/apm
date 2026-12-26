@@ -15,6 +15,7 @@ export function runPill(state: string, run?: Pick<RunRow, "queueReason" | "userW
       ? { word: say(tr, "kit.panel.status.run.queuedResume", "queued: resume"), icon: "Clock", family: "ready" }
       : { word: say(tr, "kit.panel.status.run.suspendedWaiting", "suspended: waiting on you"), icon: "Hand", family: "blocked" };
   }
+  if (state === "suspended" && run?.queueReason?.kind === "stale-credentials") return { word: say(tr, "kit.panel.status.run.queuedStale", "queued: stale credentials"), icon: "Clock", family: "ready" };
   const pill = Object.hasOwn(RUN_PILLS, state) ? RUN_PILLS[state]! : { icon: "Circle" };
   const english = pill.word ?? state;
   const key = Object.hasOwn(RUN_WORD_KEYS, state) ? RUN_WORD_KEYS[state] : undefined;

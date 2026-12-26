@@ -1,7 +1,7 @@
 // Follow-ups: the record, its validation, the schedule and the remove event, on the in-memory state (no directory).
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addFollowUp, getFollowUp, listFollowUps, removeFollowUp, scheduleFollowUp } from "../workflow/lib/engine/follow-ups.mjs";
+import { addFollowUp, formatFollowUp, getFollowUp, listFollowUps, markFollowUpSeen, removeFollowUp, scheduleFollowUp } from "../workflow/lib/engine/follow-ups.mjs";
 import { exportAll } from "../workflow/lib/engine/state/common.mjs";
 import { memoryState } from "../workflow/lib/engine/state/index.mjs";
 
@@ -14,7 +14,7 @@ test("add stores the epic fields and returns ids in sequence", () => {
   const a = addFollowUp(st, input, { by: "maintainer", now: NOW });
   const b = addFollowUp(st, { title: "t", question: "q" }, { by: "maintainer", now: NOW });
   assert.deepEqual([a.id, b.id], ["fu-1", "fu-2"]);
-  assert.deepEqual(getFollowUp(st, "fu-1"), { id: "fu-1", title: "Does #12 land?", question: "Did the PR merge?", subject: 12, hints: ["check CI"], schedule: null, scheduleOn: false, until: "2027-01-31", createdBy: "maintainer", createdAt: "2026-12-26T10:00:00.000Z", lastReportAt: null, nextReportAt: null, lastSkip: null, reports: [] });
+  assert.deepEqual(getFollowUp(st, "fu-1"), { id: "fu-1", title: "Does #12 land?", question: "Did the PR merge?", subject: 12, hints: ["check CI"], schedule: null, scheduleOn: false, until: "2027-01-31", createdBy: "maintainer", createdAt: "2026-12-26T10:00:00.000Z", lastReportAt: null, nextReportAt: null, lastSkip: null, reports: [], seenAt: null });
   assert.equal(listFollowUps(st).length, 2);
   assert.ok("follow-ups" in exportAll(st));
 });
@@ -74,7 +74,7 @@ test("the handler accepts only sub-commands the manifest scopes: writes are the 
   const src = readFileSync(new URL("../workflow/lib/cli/local.mjs", import.meta.url), "utf8");
   const body = src.slice(src.indexOf("export async function followUp"), src.indexOf("export async function mcp"));
   const subs = [...body.matchAll(/sub === "([a-z-]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(subs.sort(), ["add", "list", "remove", "report", "schedule", "show"]);
+  assert.deepEqual(subs.sort(), ["add", "list", "remove", "report", "schedule", "seen", "show"]);
   for (const sub of ["add", "schedule", "remove", "report"]) assert.deepEqual(lookup("follow-up", sub).roles, ["supervisor"], sub);
   for (const sub of ["list", "show"]) assert.ok(lookup("follow-up", sub).roles.includes("implementer"), sub);
 });
@@ -114,4 +114,52 @@ test("record: reports append, the last 20 stay, lastReportAt is set, and a remov
   assert.equal(recordFollowUpReport(st, f.id, { status: "done", summary: "late", changes: [], action: null }, { run: "r22", now: NOW }), null);
   assert.equal(st.events.read({ kind: "follow-up.report-dropped" }).length, 1);
   assert.equal(listFollowUps(st).length, 0);
+});
+
+test("add with a schedule stores it on, checks it like schedule does, and an old record reads seenAt as null (#2146 AC-2)", () => {
+  const st = memoryState({ now: () => NOW });
+  const f = addFollowUp(st, { ...input, schedule: { time: "22:00", days: "thu,mon" } });
+  assert.deepEqual([f.schedule, f.scheduleOn, f.nextReportAt], [{ time: "22:00", days: ["mon", "thu"] }, true, null]);
+  assert.deepEqual(addFollowUp(st, { ...input, schedule: { time: "7:05" } }).schedule, { time: "07:05", days: ["daily"] });
+  const none = addFollowUp(st, input);
+  assert.deepEqual([none.schedule, none.scheduleOn], [null, false]);
+  for (const bad of [{ time: "24:00" }, { time: "09:00", days: "funday" }]) assert.throws(() => addFollowUp(st, { ...input, schedule: bad }), code("INVALID_FOLLOW_UP"));
+  assert.equal(listFollowUps(st).length, 3, "a refused add stores nothing");
+  assert.equal(getFollowUp(st, "fu-1").seenAt, null);
+});
+
+test("seen sets seenAt inside the lock, keeps the rest, writes no event and refuses an unknown id (#2146 AC-1)", () => {
+  const st = memoryState({ now: () => NOW });
+  addFollowUp(st, input);
+  const before = getFollowUp(st, "fu-1");
+  const seen = markFollowUpSeen(st, "fu-1", { now: NOW + 5000 });
+  assert.equal(seen.seenAt, "2026-12-26T10:00:05.000Z");
+  assert.deepEqual({ ...getFollowUp(st, "fu-1"), seenAt: null }, before);
+  assert.equal(st.events.read({}).length, 0);
+  assert.throws(() => markFollowUpSeen(st, "fu-9"), code("NO_FOLLOW_UP"));
+  assert.match(formatFollowUp(getFollowUp(st, "fu-1")), /seen: 2026-12-26T10:00:05.000Z/);
+  assert.doesNotMatch(formatFollowUp(before), /seen:/);
+});
+
+test("seen does not lose a report stored before it, and a report after it stays unseen (#2146 AC-1)", async () => {
+  const { recordFollowUpReport } = await import("../workflow/lib/engine/follow-ups.mjs");
+  const st = memoryState({ now: () => NOW });
+  addFollowUp(st, input);
+  recordFollowUpReport(st, "fu-1", { status: "done", summary: "s", changes: [], action: null }, { run: "r1", now: NOW });
+  markFollowUpSeen(st, "fu-1", { now: NOW + 1000 });
+  recordFollowUpReport(st, "fu-1", { status: "done", summary: "s2", changes: [], action: null }, { run: "r2", now: NOW + 2000 });
+  const rec = getFollowUp(st, "fu-1");
+  assert.equal(rec.reports.length, 2);
+  assert.equal(rec.seenAt, "2026-12-26T10:00:01.000Z");
+});
+
+test("the CLI: seen and add --at/--days (#2146 AC-1, AC-2)", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("../workflow/lib/cli/local.mjs", import.meta.url), "utf8");
+  const body = src.slice(src.indexOf("export async function followUp"), src.indexOf("export async function mcp"));
+  assert.match(body, /sub === "seen"/);
+  assert.match(body, /--days needs --at/);
+  const { lookup } = await import("../workflow/lib/manifest.mjs");
+  assert.deepEqual(lookup("follow-up", "seen").roles, [], "no worker role marks a report as seen");
+  assert.deepEqual(lookup("follow-up", "seen").caps, ["state"]);
 });
