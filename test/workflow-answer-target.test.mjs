@@ -6,9 +6,13 @@ import os from "node:os";
 import path from "node:path";
 import { kitDefaults } from "../shared/config-schema.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
+import { permissionMatch } from "../workflow/lib/explain.mjs";
+import { normalize, requestFromSubject } from "../workflow/lib/broker-request.mjs";
+import { coversEntry } from "../workflow/lib/broker.mjs";
 import * as implementers from "../workflow/lib/engine/implementers.mjs";
 import { pendingPermissions } from "../workflow/lib/engine/panel.mjs";
-import { answerPermission, brokerRequests, pendingAsks } from "../workflow/lib/engine/permissions.mjs";
+import { answerPermission, brokerRequests, formatPermissionAnswer, pendingAsks } from "../workflow/lib/engine/permissions.mjs";
+import { runEngineActionCli } from "../workflow/lib/engine/cli.mjs";
 import { createRun, newRun, readRun, transition, updateRun } from "../workflow/lib/engine/runs.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
@@ -82,6 +86,123 @@ async function failThenAnswer({ engine, backend, tick }, { answer, read, send })
 }
 
 const answerEvents = (engine) => readEvents(engine.dir, { kind: "permission.answer" });
+
+test("#2173 subject reconstruction preserves the broker's tool kinds", () => {
+  for (const [name, input] of [
+    ["Bash", { command: "git status" }], ["Read", { file_path: "a" }], ["Edit", { file_path: "b" }],
+    ["WebFetch", { url: "https://example.com/" }], ["Skill", { skill: "review" }],
+    ["Task", { subagent_type: "reviewer" }], ["mcp__server__tool", {}],
+  ]) {
+    const req = normalize({ name, input }, "claude");
+    const rebuilt = requestFromSubject(req.subject, { provider: "claude" });
+    assert.equal(rebuilt.kind, req.kind, name);
+    const entry = { role: "*", pattern: req.kind === "fetch" ? "fetch example.com" : req.subject };
+    assert.equal(coversEntry(entry, {}, rebuilt), coversEntry(entry, {}, req), name);
+  }
+  assert.equal(requestFromSubject("Unknown", { rule: "needs:tool" }).kind, "other");
+  // An unlisted skill waits as needs:tool/Skill, and the broker still covers it as kind `skill`.
+  const skill = normalize({ name: "Skill", input: { skill: "review" } }, "claude");
+  const rebuiltSkill = requestFromSubject(skill.subject, { provider: "claude", rule: "needs:tool/Skill" });
+  assert.equal(rebuiltSkill.kind, "skill");
+  assert.equal(coversEntry({ role: "*", pattern: "Skill review" }, {}, rebuiltSkill), true);
+  // A fetch with two different URLs has no URL: no `fetch <host>` entry covers it.
+  const two = normalize({ name: "WebFetch", input: { url: "https://a.com/", Url: "https://b.com/" } }, "claude");
+  const rebuiltTwo = requestFromSubject(two.subject, { provider: "claude" });
+  assert.equal(rebuiltTwo.url, null);
+  assert.equal(coversEntry({ role: "*", pattern: "fetch a.com" }, {}, rebuiltTwo), coversEntry({ role: "*", pattern: "fetch a.com" }, {}, two));
+  assert.equal(coversEntry({ role: "*", pattern: "fetch a.com" }, {}, rebuiltTwo), false);
+  // A second URL with no scheme (`Url: "b.com"`) is ambiguous too.
+  const bare = normalize({ name: "WebFetch", input: { url: "https://a.com/", Url: "b.com" } }, "claude");
+  assert.equal(requestFromSubject(bare.subject, { provider: "claude" }).url, null);
+  // A fetch with a query keeps its URL.
+  const asked = normalize({ name: "WebFetch", input: { url: "https://a.com/", query: "the page title" } }, "claude");
+  assert.equal(coversEntry({ role: "*", pattern: "fetch a.com" }, {}, requestFromSubject(asked.subject, { provider: "claude" })), true);
+});
+
+test("#2173 entry flags reject other answers before delivery", async (t) => {
+  const { dir, engine, backend, startRun } = setup(t);
+  const { run } = startRun();
+  const pending = pendingSet();
+  pending.asks["req-once"].kind = "question";
+  pending.asks["req-deny"].held = "intake-file";
+  updateRun(dir, run, pending, T0);
+  const opts = { by: "alice", backend, entry: { pattern: "curl *" } };
+  for (const id of ["req-once", "req-deny"]) {
+    await assert.rejects(answerPermission(engine, run, id, "always", opts), { code: "INVALID_ANSWER" });
+  }
+  for (const [id, answer] of [[run, "once"], ["supervisor", "always"]]) {
+    await assert.rejects(runEngineActionCli({
+      sub: "permission", id, request: "req-always", answer, dir,
+      option: (key) => key === "--role" ? "*" : null,
+    }), { code: "INVALID_ANSWER" });
+  }
+  assert.equal(backend.sent.length, 0);
+  assert.equal(fs.existsSync(engine.store.permissionsFile), false);
+});
+
+test("#2173 match counts each request once and checks the pending subject", (t) => {
+  const { dir, engine, startRun } = setup(t);
+  const { run, role, provider } = startRun();
+  updateRun(dir, run, pendingSet(), T0);
+  const event = { kind: "permission", run, role, provider, request: "a", subject: "git status && npm test" };
+  for (const at of [T0 - 1, T0]) engine.state.events.append(event, at);
+  engine.state.events.append({ ...event, request: "b" }, T0 - 8 * 24 * HOUR);
+  const entry = { role, pattern: "npm *", decision: "deny" };
+  assert.ok(coversEntry(entry, event, requestFromSubject(event.subject)));
+  assert.deepEqual(permissionMatch(dir, entry, T0), { count: 1, window: "7d", coversRequest: null });
+  assert.deepEqual(permissionMatch(dir, { ...entry, run, request: "req-once" }, T0), { count: 1, window: "7d", coversRequest: false });
+  assert.equal(permissionMatch(dir, { role, pattern: "curl *", run, request: "req-once" }, T0).coversRequest, true);
+  assert.equal(permissionMatch(dir, { ...entry, decision: "allow" }, T0).count, 0);
+});
+
+test("#2173 repo rules require one role and a command", async (t) => {
+  const { root, dir, engine, backend, startRun } = setup(t);
+  fs.mkdirSync(path.join(root, ".github"), { recursive: true });
+  fs.writeFileSync(path.join(root, ".github/apm.example.yml"), "permissions: {}\n");
+  const { run } = startRun();
+  updateRun(dir, run, pendingSet(), T0);
+  backend.fail = false;
+  const send = (fields) => answerPermission(engine, run, "req-always", "always", { backend, by: "alice", entry: { scope: "repo", pattern: "curl *", ...fields } });
+  for (const fields of [{ role: "*" }, { until: iso(T0 + HOUR) }, { pattern: "Read *" }]) {
+    await assert.rejects(send(fields), { code: "INVALID_ANSWER" });
+  }
+  // A request that is not a command: a pattern that covers it is still refused for the repository.
+  const pending = pendingSet();
+  pending.asks["req-once"].subject = "Read a.txt";
+  updateRun(dir, run, pending, T0);
+  await assert.rejects(answerPermission(engine, run, "req-once", "always", { backend, by: "alice", entry: { scope: "repo", pattern: "Read *" } }), { code: "INVALID_ANSWER" });
+  assert.equal(backend.sent.length, 0);
+  await send({});
+  assert.match(fs.readFileSync(path.join(root, ".github/apm.example.yml"), "utf8"), /command curl \*/);
+});
+
+test("#2173 edited entries settle live and bound requests by decision", async (t) => {
+  for (const bound of [false, true]) {
+    const { engine, backend, bind, startRun, dir } = setup(t);
+    backend.fail = false;
+    const run = bound ? "run-gone" : startRun().run;
+    if (bound) {
+      bind(1670, { agentId: "agent-bound", run });
+      implementers.editBinding(engine.state, 1670, (cur) => ({ ...cur, ...pendingSet() }), T0);
+    } else updateRun(dir, run, pendingSet(), T0);
+    const send = (id, entry) => answerPermission(engine, run, id, "always", { by: "alice", backend, entry });
+    await assert.rejects(send("req-deny", { pattern: "git *" }), { code: "INVALID_ANSWER" });
+    assert.equal(backend.sent.length, 0);
+    for (const [index, decision] of ["deny", "ask", "allow"].entries()) {
+      const id = `req-${ANSWERS[index]}`;
+      const res = await send(id, { decision, pattern: "curl *" });
+      assert.equal(res.grant.decision, decision);
+      // The log and the result name what the answer did, so stats do not count a deny entry as an always-allow.
+      const effective = { deny: "deny", ask: "once", allow: "always" }[decision];
+      assert.equal(res.answer, effective);
+      assert.equal(answerEvents(engine).findLast((e) => e.request === id).answer, effective);
+      assert.match(formatPermissionAnswer(res, run), decision === "deny" ? /^denied / : /^allowed /);
+      const rec = bound ? implementers.readBinding(engine.state, 1670) : readRun(dir, run);
+      assert.equal(rec.permissions[id], decision === "deny" ? "deny" : "approve");
+      assert.equal(backend.sent.at(-1).response.behavior, decision === "deny" ? "deny" : "allow");
+    }
+  }
+});
 
 test("#1670 AC-1/AC-2: a run's ordinary answer that cannot be sent keeps deliveryError, survives a broker tick, and settles on retry", async (t) => {
   const ctx = setup(t);
@@ -243,10 +364,14 @@ test("#2122 AC-7: always on a request held by a user ask is answered once and wr
   // A user ask that is held for another reason too (`held` names that reason) carries the `userAsk` flag.
   const now = readRun(dir, r.run);
   updateRun(dir, r.run, { permissions: { ...now.permissions, "req-flag": "pending" }, asks: { ...now.asks, "req-flag": { ...askOf("always"), held: "escapes-worktree", userAsk: true } } }, T0);
-  assert.equal((await answerPermission(engine, r.run, "req-flag", "always", { by: "alice", backend })).grant, null);
+  const edited = await answerPermission(engine, r.run, "req-flag", "always", { by: "alice", backend, entry: { decision: "allow" } });
+  assert.equal(edited.grant, null);
+  assert.match(edited.notice, /no grant was written/);
   assert.equal(store.grants().length, 0);
   // An ordinary request still writes its grant.
   const plain = await answerPermission(engine, r.run, "req-plain", "always", { by: "alice", backend });
   assert.ok(plain.grant);
+  assert.match(plain.grant.id, /^grant-/);
+  assert.equal(formatPermissionAnswer(plain, "run"), `allowed request req-plain of run; grant ${plain.grant.id} (implementer: ${ask.pattern}) applies under every profile`);
   assert.equal(store.grants().length, 1);
 });

@@ -278,6 +278,23 @@ test("empty commands.test: the skill and the verifier use one skip line and judg
   assert.match(read("skills/apm-work-issue/SKILL.md"), /The skip applies only when `commands\.test` is empty on the default branch\./, "implementer judges the default branch's value");
 });
 
+test("sandbox refusal: skill, card example, guide and spec say a reply cannot grant it (#2181)", () => {
+  const repoRoot = path.dirname(KIT_ROOT);
+  const read = (rel) => fs.readFileSync(path.join(repoRoot, rel), "utf8");
+  const skill = read("skills/apm-work-issue/SKILL.md");
+  assert.match(skill, /broker request that a maintainer can grant opens a permission card/);
+  assert.match(skill, /A reply on a `needs-user` card cannot override either of them/);
+  const blocked = read("skills/apm-work-issue/references/blocked.md");
+  assert.match(blocked, /## Sandbox refusal/);
+  assert.match(blocked, /index\.lock': Operation not permitted/, "card example uses the #2160 refusal");
+  assert.match(blocked, /回复无法修改沙箱/, "example question says a reply cannot change the sandbox");
+  assert.match(blocked, /It does not ask for permission/);
+  assert.match(blocked, /gh issue list --search/, "defect filing rule");
+  assert.match(blocked, /recommend `Blocked` until a kit fix/);
+  assert.match(read("docs/workflow.md"), /A reply on the card cannot change a broker denial or a refusal by the provider sandbox/);
+  assert.match(read("workflow/spec/report.md"), /A reply cannot change a broker denial or a refusal by the provider sandbox/);
+});
+
 test("skill and permissions spec name .apm/tmp as the scratch folder and keep the system temp area held (#2042)", () => {
   const repoRoot = path.dirname(KIT_ROOT);
   const read =(rel) => fs.readFileSync(path.join(repoRoot, rel), "utf8");

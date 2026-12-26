@@ -334,6 +334,10 @@ export function formatPermissionAnswer(res, target) {
   if (res.filing) return res.answer === "deny" ? `declined the filing ${res.request} of ${target}` : `filed #${res.number}${res.again ? " (it was already filed)" : ""} for request ${res.request} of ${target}`;
   if (res.answer === "answer") return `answered question ${res.request} of ${target}`;
   const grantRole = res.grant ? (res.grant.role ?? "supervisor") : null;
+  if (res.grant?.match) {
+    const { decision, id, match } = res.grant;
+    return `${decision === "deny" ? "denied" : "allowed"} request ${res.request} of ${target} with entry ${id} (${grantRole}: ${decision} ${match})`;
+  }
   return `${res.answer === "deny" ? "denied" : "allowed"} request ${res.request} of ${target}${res.grant ? `; grant ${res.grant.id} (${grantRole}: ${res.grant.pattern}) applies under every profile` : ""}`;
 }
 
@@ -750,8 +754,7 @@ export async function answerPermission(engine, run, requestId, answer, opts) {
   checkAnswer(answer, opts.resolutionBy);
   const st = engineState(engine);
   const filing = readFiling(st, run, requestId);
-  if (filing && opts.resolutionBy === "supervisor") throw Object.assign(new Error("a filing waits for the maintainer; the supervisor cannot answer it"), { code: "INVALID_ANSWER" });
-  if (filing) return answerFiling(engine, filing, answer, { by: opts.by, note: opts.note ?? null, draft: opts.draft ?? null });
+  if (filing) return answerHeldRequest(engine, filing, answer, opts);
   if (opts.draft != null) throw Object.assign(new Error("an edited draft goes only with once, on a held filing"), { code: "INVALID_ANSWER" });
   const r = readRun(st, run);
   if (r && !isTerminal(r) && r.permissions?.[requestId] === "pending") return answerTarget(engine, runAnswerTarget(engine, r, requestId), requestId, answer, opts);
@@ -767,6 +770,11 @@ export async function answerPermission(engine, run, requestId, answer, opts) {
 }
 
 const REPORT_TAIL = "Say so in your report instead of working around it.";
+function answerHeldRequest(engine, filing, answer, opts) {
+  if (opts.entry) throw Object.assign(new Error("filings do not accept entries"), { code: "INVALID_ANSWER" });
+  if (opts.resolutionBy === "supervisor") throw Object.assign(new Error("a filing waits for the maintainer; the supervisor cannot answer it"), { code: "INVALID_ANSWER" });
+  return answerFiling(engine, filing, answer, { by: opts.by, note: opts.note ?? null, draft: opts.draft ?? null });
+}
 // The answerTarget() adapter of a live run: "always" writes a grant for the run's role before the send (alwaysAllow); an
 // answer to a user-wait-suspended run with no free role slot is queued; settling also ends the user-wait suspension.
 function runAnswerTarget(engine, r, requestId) {
@@ -783,6 +791,7 @@ function runAnswerTarget(engine, r, requestId) {
   return {
     ask,
     handle: r.backend,
+    run: r,
     event: { run: r.run, role: r.role, provider: r.provider ?? null },
     result: { run: r.run },
     denyTail: REPORT_TAIL,
@@ -807,6 +816,7 @@ function bindingAnswerTarget(engine, b, run, handle, requestId) {
     ask,
     handle,
     event: { run, issue: b.issue, role: "implementer", provider: b.provider ?? b.agent?.provider ?? null },
+    run: { role: "implementer", provider: b.provider ?? b.agent?.provider },
     result: { run, issue: b.issue },
     denyTail: REPORT_TAIL,
     grant: (a, by) => {

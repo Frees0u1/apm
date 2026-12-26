@@ -1,5 +1,24 @@
 # Headless permissions
 
+## Edit a permission answer
+
+Use `apm-flow engine permission <run> <request> always` to save the usual grant.
+Use one or more of these flags to save an entry instead.
+
+- `--pattern <glob>` defaults to the proposed pattern.
+- `--role <role|*>` defaults to the worker's role.
+- `--decision allow|ask|deny` defaults to `allow`. Allow approves the request. Ask approves it once. Deny refuses it.
+- `--scope local|repo` defaults to `local`. Repo saves a `command <glob>` rule in `.github/apm.example.yml`. It requires a command, a named role and no expiry.
+
+The entry must cover the pending request. For ask and deny, a match on one command in a joined line suffices.
+If your own ask rule holds the request, an allow answer approves it once without saving an entry.
+These flags apply only to worker permissions.
+
+Run `apm-flow permissions match --role <role|*> --pattern <glob> [--decision allow|ask|deny] [--run <id> --request <id>] --json` to preview a pattern.
+The command counts distinct run and request pairs in the last seven days.
+The output has the form `{"count":2,"window":"7d","coversRequest":null}`.
+Supply both IDs to get a boolean for the pending request.
+
 ## Role-based access control
 
 Every agent runs as one role (`implementer`, `verifier`, `planner`, `reviewer`, `setup`, or `supervisor`). Each role may do only what its job requires:
