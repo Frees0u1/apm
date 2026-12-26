@@ -33,7 +33,7 @@ export function GitHubGroup(p: {
   const saved = p.data.settings;
   const kind = githubKind(q.data, saved.ghUser, p.data.login);
   const rows = accountRows(q.data?.accounts ?? [], p.ghUser);
-  const stale = p.errors.ghUser ?? staleAccountError(q.data, saved.ghUser);
+  const stale = p.errors.ghUser ?? staleAccountError(q.data, saved.ghUser, t);
   const recheck = () => {
     const path = p.ghPath.trim();
     if (path && path !== checked) setChecked(path); else void q.refetch();

@@ -13,16 +13,16 @@
 
 export const GROUPS = [
   // ── Board shell ──────────────────────────────────────────────
-  { view: "Board", file: "Screen.tsx", component: "ApmScreen", controls: [["Reset APM settings", "Reset APM settings"]] },
-  { view: "Toolbar", file: "Screen.tsx", component: "Toolbar", controls: [["Refresh", "Refresh"], ["Settings", "Settings"], ["View tabs", "Views"]] },
+  { view: "Board", file: "Screen.tsx", component: "ApmScreen", controls: [["Reset APM settings", '{t("shell.resetSettingsA11y")}']] },
+  { view: "Toolbar", file: "Screen.tsx", component: "Toolbar", controls: [["Refresh", '{t("common.refresh")}'], ["Settings", '{t("settings.board.title")}'], ["View tabs", '{t("shell.tabsA11y")}']] },
   {
-    view: "Repository title", file: "RepoTitle.tsx", component: "RepoTitle", sheets: [["Repository sheet", "Repository"]],
-    controls: [["Repository", "Repository: "], ["Repository choice", "{r}"]],
+    view: "Repository title", file: "RepoTitle.tsx", component: "RepoTitle", sheets: [["Repository sheet", '{t("shell.repo.title")}']],
+    controls: [["Repository", '{t("shell.repo.changeA11y", { repo: p.repo })}'], ["Repository choice", "{r}"]],
   },
   { view: "Onboarding", file: "SettingsView.tsx", component: "Onboarding", controls: [["Connect repository", '{t("settings.board.connectA11y")}']] },
 
   // ── Tasks ────────────────────────────────────────────────────
-  { view: "Tasks", file: "TaskBoard.tsx", component: "TaskBoard", sheets: [["Move sheet", "{picking ? `#${picking.number}` : t(\"tasks.move.title\")}"]], controls: [["Move target", "{columnTitle(s)}"], ["Move sheet action", "{`${t.message({ key: SHEET_ACTION_KEYS[a.kind] }, a.label)} #${picking.number}`}"]] },
+  { view: "Tasks", file: "TaskBoard.tsx", component: "TaskBoard", sheets: [["Move sheet", "{picking ? `#${picking.number}` : t(\"tasks.move.title\")}"]], controls: [["Move target", "{columnTitle(s, t)}"], ["Move sheet action", "{`${t.message({ key: SHEET_ACTION_KEYS[a.kind] }, a.label)} #${picking.number}`}"]] },
   { view: "Block dialog", file: "TaskBoard.tsx", component: "BlockBody", sheets: [["Block dialog", "{t(\"tasks.block.title\", { ref: refOf(target, multi) })}"]], controls: [["Cancel", "{t(\"common.cancel\")}"], ["Block", "{t(\"tasks.block.a11y\", { ref: refOf(target, multi) })}"]] },
   { view: "Multiline field", file: "TaskBoard.tsx", component: "Multiline", controls: [["Text field", "{label}"]] },
   {
@@ -77,7 +77,7 @@ export const GROUPS = [
   // The one error-with-Retry of every view that waits on a subscription (docs/board.md, Loading): Needs you, Providers,
   // Engine, Runtime, Runs, Tasks, the Agents line and Requests show it in place of their skeleton.
   { view: "Feed loading", file: "FeedGate.tsx", component: "FeedRetry", controls: [["Retry", "{t(\"common.retryWhat\", { what })}"]] },
-  { view: "Columns", file: "Board.tsx", component: "Board", controls: [["Column", "{col.name && col.name !== col.title ? col.name : undefined}"], ["Open repository", "Open "]] },
+  { view: "Columns", file: "Board.tsx", component: "Board", controls: [["Column", "{col.name && col.name !== col.title ? col.name : undefined}"], ["Open repository", '{t("board.openOnGithub", { repo })}']] },
   { view: "Column tabs", file: "Board.tsx", component: "Pills", controls: [["Column tab", "(no label)"]] },
 
   // ── Needs you ────────────────────────────────────────────────
@@ -265,7 +265,7 @@ export const GROUPS = [
   },
 
   // ── Sidebar ──────────────────────────────────────────────────
-  { view: "Rich sidebar", file: "Sidebar.tsx", component: "RichSidebar", controls: [["Engine and supervisor", "{state}"], ["Retry", "Retry the sidebar summary"], ["Count", "{`${t.label} ${t.value}`}"], ["Today", "{today}"], ["New request", "New request"]] },
+  { view: "Rich sidebar", file: "Sidebar.tsx", component: "RichSidebar", controls: [["Engine and supervisor", "{state}"], ["Retry", '{t("sidebar.retryA11y")}'], ["Count", "{`${tile.label} ${tile.value}`}"], ["Today", "{today}"], ["New request", '{t("sidebar.newRequest")}']] },
 
   // ── Settings ─────────────────────────────────────────────────
   {
@@ -318,15 +318,15 @@ export const GROUPS = [
   {
     view: "Stats", file: "Stats.tsx", component: "StatsView",
     controls: [
-      ["Choose checkout", "Choose checkout"], ["Window", "Window"], ["Window toggle", "{WINDOW_TEXT[next].show}"], ["Show 30 days", "{WINDOW_TEXT[\"30d\"].show}"],
+      ["Choose checkout", '{t("stats.chooseCheckout")}'], ["Window", '{t("stats.windowA11y")}'], ["Window toggle", "{t(`stats.window.show.${next}`)}"], ["Show 30 days", '{t("stats.window.show.30d")}'],
     ],
   },
   // ── Docs ─────────────────────────────────────────────────────
-  { view: "Docs", file: "Docs.tsx", component: "DocsView", controls: [["Back to files", "Back to the file list"]] },
-  { view: "Docs file list", file: "Docs.tsx", component: "FileList", controls: [["Open file", "Open "]] },
+  { view: "Docs", file: "Docs.tsx", component: "DocsView", controls: [["Back to files", '{t("docs.backToList")}']] },
+  { view: "Docs file list", file: "Docs.tsx", component: "FileList", controls: [["Open file", '{t("docs.openFile", { path: f.path })}']] },
   {
     view: "Stats checkout", file: "Stats.tsx", component: "CheckoutRow",
-    controls: [["Change", "Change checkout"], ["Checkout path", "Checkout path of "], ["Save", "Save the checkout path"], ["Use found", "Clear the path and use the checkout found"], ["Cancel", "Cancel"]],
+    controls: [["Change", '{t("stats.checkout.changeA11y")}'], ["Checkout path", '{t("stats.checkout.pathLabel", { repo })}'], ["Save", '{t("stats.checkout.saveA11y")}'], ["Use found", '{t("stats.checkout.useFoundA11y")}'], ["Cancel", '{t("common.cancel")}']],
   },
 ];
 

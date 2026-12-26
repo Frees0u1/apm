@@ -169,9 +169,3 @@ export function statsView(runs: StatsRun[], page: { offset: number; limit: numbe
 
 // The next longer window, for the "no runs" state's button; null after All.
 export const longerWindow = (w: StatsWindow): StatsWindow | null => STATS_WINDOWS[STATS_WINDOWS.indexOf(w) + 1] ?? null;
-export const WINDOW_TEXT: Record<StatsWindow, { last: string; show: string }> = {
-  "24h": { last: "in the last 24 hours", show: "Show 24 hours" },
-  "7d": { last: "in the last 7 days", show: "Show 7 days" },
-  "30d": { last: "in the last 30 days", show: "Show 30 days" },
-  all: { last: "yet", show: "Show all time" },
-};

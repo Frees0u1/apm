@@ -2,6 +2,7 @@ import { FlatList, Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Animated, Platform, RefreshControl, Text, View, type ScrollView as NativeScrollView, type ViewStyle } from "react-native";
 import { keyOf } from "../shared/contracts";
+import { useT } from "./i18n";
 import { useAnimatedValue, useCardMotion, useEnter, useFlowScroll, usePresence, type Entry } from "./motion";
 import { Banner, HAIRLINE, LoadError, open, TABULAR, UiContext, useUi, Press, Skeleton, Slot } from "./kit";
 import { DropGlow, StateMark } from "./Marks";
@@ -34,14 +35,16 @@ const GAP = space[4];
 // Wide: one board that scrolls both ways; the column headers stick to the top and each lane header to the left edge.
 // Compact: one column at a time (pill switcher), split into a section per repository.
 export function Board<T extends { repo: string; number: number }>(p: {
-  cols: Col<T>[]; width: number; noun: string; query: BoardQuery; picked?: string; onPick(k: string): void; render(t: T): ReactNode;
+  cols: Col<T>[]; width: number; noun: "issues" | "prs"; query: BoardQuery; picked?: string; onPick(k: string): void; render(t: T): ReactNode;
   // Shown instead of the columns when the read succeeded and no repository has an item.
   empty?: ReactNode;
   // A Move-sheet move landed in this column (a new object per move): the wide board scrolls to it when it is off screen.
   reveal?: { col: string };
 }) {
   const ui = useUi();
+  const t = useT();
   const { c, compact } = ui;
+  const noun = t(`board.noun.${p.noun}`);
   const repos = useContext(ReposContext);
   const { canvas, card } = boardSurfaces(ui.base);
   // Text that sits on the canvas itself (headers, counts, notes) reads at 4.5:1 on the canvas and the card.
@@ -79,8 +82,8 @@ export function Board<T extends { repo: string; number: number }>(p: {
   const stray = repoErrors.filter((e) => !repos.includes(e.repo));
   const top = q.error || stray.length ? (
     <View style={{ padding: compact ? space[3] : space[4], paddingBottom: 0, gap: space[2] }}>
-      {q.error ? <LoadError what={p.noun} error={q.error} onRetry={() => void q.refetch()} /> : null}
-      {stray.map((e) => <Banner key={e.repo} text={`Couldn't load ${p.noun} from ${e.repo}`} detail={e.message} onRetry={() => void q.refetch()} />)}
+      {q.error ? <LoadError what={noun} error={q.error} onRetry={() => void q.refetch()} /> : null}
+      {stray.map((e) => <Banner key={e.repo} text={t("board.loadFailedFrom", { noun, repo: e.repo })} detail={e.message} onRetry={() => void q.refetch()} />)}
     </View>
   ) : null;
   if (!q.data && !loading) return top;
@@ -88,11 +91,11 @@ export function Board<T extends { repo: string; number: number }>(p: {
     return <View style={{ flex: 1, backgroundColor: canvas }}><ScrollView contentContainerStyle={{ padding: compact ? space[3] : space[4] }}>{p.empty}</ScrollView></View>;
   }
   const count = (col: Col<T>) => (loading ? "–" : String(col.items.length));
-  const inLane = (col: Col<T>, repo: string) => col.items.filter((t) => t.repo === repo);
+  const inLane = (col: Col<T>, repo: string) => col.items.filter((item) => item.repo === repo);
   const has = (col: Col<T>, repo: string) => col.has?.(repo) ?? true;
   const laneTotal = (repo: string) => p.cols.reduce((n, col) => n + inLane(col, repo).length, 0);
   const errorsOf = (repo: string) => repoErrors.filter((e) => e.repo === repo).map((e, i) => (
-    <Banner key={i} text={`Couldn't load ${p.noun} from ${repo}`} detail={e.message} onRetry={() => void q.refetch()} />
+    <Banner key={i} text={t("board.loadFailedFrom", { noun, repo })} detail={e.message} onRetry={() => void q.refetch()} />
   ));
 
   if (compact) {
@@ -106,8 +109,8 @@ export function Board<T extends { repo: string; number: number }>(p: {
       if (!sel) continue;
       const items = inLane(sel, repo);
       const shownHere = compactCards.shown.filter((e) => e.item.repo === repo);
-      if (!has(sel, repo)) rows.push({ key: `n:${repo}`, note: `Not a state in ${repo}` });
-      else if (!items.length && !shownHere.length) rows.push({ key: `n:${repo}`, note: `No ${p.noun} in ${sel.title}` });
+      if (!has(sel, repo)) rows.push({ key: `n:${repo}`, note: t("board.notStateIn", { repo }) });
+      else if (!items.length && !shownHere.length) rows.push({ key: `n:${repo}`, note: t("board.noneIn", { noun, title: sel.title }) });
       else for (const entry of shownHere) rows.push({ key: entry.key, entry });
     }
     const heads = rows.flatMap((r, i) => (r.head ? [i] : []));
@@ -152,7 +155,7 @@ export function Board<T extends { repo: string; number: number }>(p: {
   const pinned = { transform: [{ translateX: scrollX }] };
   const cell = (col: Col<T>, repo: string) => {
     if (!has(col, repo)) {
-      return <Text style={{ width: p.width, fontSize: type.meta.fontSize, color: muted, paddingHorizontal: space[1], paddingVertical: space[2] + optical }}>Not a state here</Text>;
+      return <Text style={{ width: p.width, fontSize: type.meta.fontSize, color: muted, paddingHorizontal: space[1], paddingVertical: space[2] + optical }}>{t("board.notStateHere")}</Text>;
     }
     const items = inLane(col, repo);
     const target = !!col.target?.(repo);
@@ -199,13 +202,13 @@ export function Board<T extends { repo: string; number: number }>(p: {
             return (
               <View key={repo} style={{ paddingTop: space[4], marginTop: i ? space[2] : 0, borderTopWidth: i ? 1 : 0, borderColor: c.border, gap: space[2] }}>
                 <Animated.View style={[{ height: 40, flexDirection: "row", alignItems: "center", gap: space[3], alignSelf: "flex-start" }, pinned]}>
-                  <Press accessibilityRole="link" accessibilityLabel={`Open ${repo} on GitHub`} onPress={() => open(`https://github.com/${repo}`)} hover={false}
+                  <Press accessibilityRole="link" accessibilityLabel={t("board.openOnGithub", { repo })} onPress={() => open(`https://github.com/${repo}`)} hover={false}
                     style={(l) => ({ flexDirection: "row", alignItems: "center", gap: space[1], borderRadius: radius.control, backgroundColor: l.hovered || l.pressed ? step : "transparent" })}>
                     <Text accessibilityRole="header" numberOfLines={1} style={{ fontSize: type.title.fontSize, fontWeight: "600", color: c.foreground }}>{repo}</Text>
                     <Icon name="ExternalLink" size={12} color={c.foregroundMuted} />
                   </Press>
                   <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: muted, fontVariant: TABULAR }}>
-                    {loading ? "–" : laneTotal(repo)} {p.noun === "issues" ? (laneTotal(repo) === 1 ? "issue" : "issues") : laneTotal(repo) === 1 ? "PR" : "PRs"}
+                    {loading ? "–" : laneTotal(repo)} {t(`board.unit.${p.noun}`, { count: laneTotal(repo) })}
                   </Text>
                 </Animated.View>
                 {errs.length ? <Animated.View style={[{ gap: space[2], maxWidth: 720 }, pinned]}>{errs}</Animated.View> : null}
@@ -304,12 +307,13 @@ export function TitleLink({ title, url, label }: { title: string; url: string; l
 // What a card's work is at: the kit chip, so it reads before the muted text beside it.
 export function ManualBadge() {
   const { c } = useUi();
+  const t = useT();
   const tone = useTone()(MANUAL_FAMILY);
   return (
-    <View accessible accessibilityLabel="Manual mode: maintainer-managed"
+    <View accessible accessibilityLabel={t("board.manual.a11y")}
       style={{ height: 20, flexDirection: "row", alignItems: "center", gap: space[1], borderWidth: 1, borderColor: tone?.border ?? c.border, backgroundColor: tone?.chip ?? c.surface2, borderRadius: radius.pill, paddingHorizontal: space[2] }}>
       <Icon name="Hand" size={11} color={tone?.dot ?? c.foreground} />
-      <Text style={{ fontSize: type.caption.fontSize, fontWeight: type.caption.fontWeight, color: tone?.muted ?? c.foreground }}>Manual</Text>
+      <Text style={{ fontSize: type.caption.fontSize, fontWeight: type.caption.fontWeight, color: tone?.muted ?? c.foreground }}>{t("board.manual.label")}</Text>
     </View>
   );
 }
