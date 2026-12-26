@@ -32,6 +32,8 @@ type Messages = {
   readonly "kit.decision.stalled.retryMerge.effect": string;
   readonly "kit.decision.stalled.retryOrphan.label": string;
   readonly "kit.decision.stalled.retryOrphan.effect": string;
+  readonly "kit.decision.stalled.retryHandoverSync.label": string;
+  readonly "kit.decision.stalled.retryHandoverSync.effect": string;
   readonly "kit.decision.stalled.retryRole.label": string;
   readonly "kit.decision.stalled.retryRole.effect": string;
   readonly "kit.decision.stalled.fresh.label": string;

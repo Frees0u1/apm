@@ -35,7 +35,7 @@ import { readBinding } from "./implementers.mjs";
 import { ACTIVE_STATES, hasHandle, OPEN_STATES, transition, updateRun } from "./runs.mjs";
 import { ciState } from "./snapshot.mjs";
 import { subscriptionOf } from "./subscription.mjs";
-import { closesOpenIssue, prLink } from "./link.mjs";
+import { closesOpenIssue, openPrForIssue, prLink } from "./link.mjs";
 import { mergedChecker, readMerges, syncOf, WAIVED_VERDICT } from "./merge.mjs";
 import { latestApproval } from "./merge-queue.mjs";
 import { runtimeGates } from "./admit.mjs";
@@ -75,11 +75,25 @@ const reportReask = (run, planProblem, rejected, role) =>
 
 // An implementer's `design-review` report on a PR that is no longer a draft: the design is accepted already, so the
 // handover is refused and asked again (null when it stands). Any gh failure lets the report stand.
+// The PR of a handover: the run's, the report's, else the issue's open PR (the one the publisher would post on).
+// Null when there is none, or when gh cannot answer synchronously.
+function handoverPrOf(engine, r, report) {
+  const named = r.ref?.pr ?? report.pr ?? null;
+  if (named) return named;
+  const list = typeof engine.gh.openPrs === "function" ? engine.gh.openPrs() : engine.gh.json("pr", "list", "--state", "open", "--limit", "200", "--json", "number,headRefName,isCrossRepository,isDraft,closingIssuesReferences");
+  if (list && typeof list.then === "function") {
+    list.catch((e) => ignore("async gh not supported synchronously", e));
+    return null;
+  }
+  return openPrForIssue(list || [], r.ref?.issue ?? report.issue, engine.config)?.number ?? null;
+}
+
 export function designHandoverRefusal(engine, r, report) {
   if (r.role !== "implementer" || report?.status !== "design-review") return null;
-  const pr = r.ref?.pr ?? report.pr;
-  if (!pr || !engine.gh) return null;
+  if (!engine.gh) return null;
   try {
+    const pr = handoverPrOf(engine, r, report);
+    if (!pr) return null;
     const view = engine.gh.json("pr", "view", String(pr), "--json", "isDraft");
     if (view && typeof view.then === "function") {
       view.catch((e) => ignore("async gh.json not supported synchronously", e));

@@ -11,7 +11,7 @@ import { phaseOf } from "../shared/markers.mjs";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import { cliEngine } from "../workflow/lib/engine/cli.mjs";
-import { excludeOutbox, outboxDir, outboxReport, pendingReviewJobs, readOutbox, reask, verifierTimeouts } from "../workflow/lib/engine/delivery.mjs";
+import { designHandoverRefusal, excludeOutbox, outboxDir, outboxReport, pendingReviewJobs, readOutbox, reask, verifierTimeouts } from "../workflow/lib/engine/delivery.mjs";
 import { reportContract } from "../workflow/lib/engine/launcher.mjs";
 import { archiveAfterPublish, botGh, COMMENT_MAX, commentBody, makePublisher, targetOf } from "../workflow/lib/engine/publisher.mjs";
 import * as impl from "../workflow/lib/engine/implementers.mjs";
@@ -338,6 +338,73 @@ test("publisher: an implementer's handover report is posted with its marker firs
   assert.deepEqual(events, ["comment 30"], "a state that is no longer Working is left alone");
   // A session with old skill text starts with another phase marker: only the engine's marker is left.
   assert.equal(phaseOf(commentBody("<!-- apm:awaiting-approval -->\nDraft.", { v: 1, run: "r", role: "implementer", issue: 12, pr: 30, status: "design-review", next: "maintainer", needs: null, summary: "s" })), "design-review");
+});
+
+// A handover with no PR on the run or in the report: the open PR of the issue takes the comment and the label.
+function handoverGh(prs, labels = { 12: ["Working"], 30: ["Working"] }) {
+  const events = [];
+  return {
+    events,
+    issueItems: () => [],
+    openPrs: () => prs,
+    comment(n) { events.push(`comment ${n}`); return JSON.stringify({ html_url: "https://example.test/c" }); },
+    json(...args) {
+      if (args[0] === "api") return { labels: (labels[Number(/issues\/(\d+)/.exec(args[1])[1])] || []).map((name) => ({ name })) };
+      return null;
+    },
+    setState(n, _states, to) { events.push(`label ${n} ${to}`); },
+    gh() { return ""; },
+    list: () => [],
+  };
+}
+const nullPrRun = (status) => ({ run: `r-${status}`, role: "implementer", ref: { issue: 12, pr: null }, result: { v: 1, run: `r-${status}`, role: "implementer", issue: 12, pr: null, status, next: status === "design-review" ? "maintainer" : "verify", needs: null, summary: "s" }, delivery: { text: "Draft." } });
+
+test("publisher: a handover with pr null in the run and the report finds the PR by its branch, and posts and labels there (#2131)", async () => {
+  for (const [status, label] of [["design-review", "PendingDesign"], ["awaiting-approval", "PendingReview"]]) {
+    const gh = handoverGh([{ number: 29, headRefName: "other", isDraft: false, isCrossRepository: false }, { number: 30, headRefName: "agent/issue-12", isDraft: status === "design-review", isCrossRepository: false }, { number: 31, headRefName: "agent/issue-12", isDraft: false, isCrossRepository: true }]);
+    const out = await makePublisher({ config: base, gh })(nullPrRun(status));
+    assert.deepEqual(gh.events, ["comment 30", `label 12 ${label}`, `label 30 ${label}`], status);
+    assert.equal(out.pr, 30);
+    assert.equal(out.target, 30);
+  }
+});
+
+test("publisher: a handover with pr null finds the PR by its closing reference when no branch matches (#2131)", async () => {
+  const gh = handoverGh([{ number: 40, headRefName: "feature/x", isDraft: true, isCrossRepository: false, closingIssuesReferences: { nodes: [{ number: 12 }] } }]);
+  const out = await makePublisher({ config: base, gh })(nullPrRun("design-review"));
+  assert.equal(out.pr, 40);
+  assert.deepEqual(gh.events.slice(0, 1), ["comment 40"]);
+  // Two closing PRs are ambiguous: none is chosen.
+  const two = handoverGh([40, 41].map((number) => ({ number, headRefName: `f/${number}`, isDraft: true, isCrossRepository: false, closingIssuesReferences: [{ number: 12 }] })));
+  assert.equal((await makePublisher({ config: base, gh: two })(nullPrRun("design-review"))).missingPr, true);
+});
+
+test("publisher: a design-review handover with no open PR leaves the issue Working and reports a state error (#2131)", async () => {
+  const gh = handoverGh([]);
+  const out = await makePublisher({ config: base, gh })(nullPrRun("design-review"));
+  assert.equal(out.missingPr, true);
+  assert.match(out.stateError, /no open PR found for #12/);
+  assert.deepEqual(gh.events, ["comment 12"], "the issue keeps its label");
+  // An awaiting-approval handover with no PR still moves the issue, as before.
+  const second = handoverGh([]);
+  await makePublisher({ config: base, gh: second })(nullPrRun("awaiting-approval"));
+  assert.deepEqual(second.events, ["comment 12", "label 12 PendingReview"]);
+});
+
+test("collect: a design-review report with pr null is refused when the issue's open PR is no longer a draft", () => {
+  const views = [];
+  const engine = { config: base, gh: { openPrs: () => [{ number: 30, headRefName: "agent/issue-12", isDraft: false, isCrossRepository: false }], json: (...a) => (views.push(a[2]), { isDraft: false }) } };
+  const run = { role: "implementer", ref: { issue: 12, pr: null } };
+  assert.match(designHandoverRefusal(engine, run, { status: "design-review", pr: null, issue: 12 }), /PR #30 is Ready for review/);
+  assert.deepEqual(views, ["30"]);
+  engine.gh.openPrs = () => [];
+  assert.equal(designHandoverRefusal(engine, run, { status: "design-review", pr: null, issue: 12 }), null, "no PR: the report stands");
+});
+
+test("publisher: a gh failure while it looks for the PR is thrown, so the next tick retries (#2131)", async () => {
+  const gh = { ...handoverGh([]), openPrs: () => { throw new Error("gh: HTTP 502"); } };
+  await assert.rejects(makePublisher({ config: base, gh })(nullPrRun("design-review")), /HTTP 502/);
+  assert.deepEqual(gh.events, [], "nothing is posted before the lookup");
 });
 
 test("publisher refuses a private report before any GitHub call", async () => {
