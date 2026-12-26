@@ -57,10 +57,10 @@ export function useBoardSubscription<InputSchema extends ZodType, EventSchema ex
   const notifyOnly = Boolean(options?.notifyOnly);
 
   // Keep a stable reference for caller input so shallow-equal object literals do not reset the watcher.
-  const [target, setTarget] = useState({ contract, input, notifyOnly });
+  const [target, setTarget] = useState({ contract, input, notifyOnly, cachedAtStart: options?.cachedAtStart });
   const [view, setView] = useState<ViewState>({ attempt: 0, status: "connecting", error: null, stalled: false });
   if (target.contract !== contract || target.notifyOnly !== notifyOnly || !shallowEqualRecord(target.input, input)) {
-    setTarget({ contract, input, notifyOnly });
+    setTarget({ contract, input, notifyOnly, cachedAtStart: options?.cachedAtStart });
     setView({ attempt: 0, status: "connecting", error: null, stalled: false });
   }
   const stableInput = target.input;
@@ -127,11 +127,15 @@ export function useBoardSubscription<InputSchema extends ZodType, EventSchema ex
     stateRef.current = reset.state;
     applyTimer(reset.actions, dispatch);
     firstPushRef.current = trackTiming ? tabTimings.startSub(target.contract.name, trackTiming.split(",")) : null;
+    if (target.cachedAtStart) {
+      firstPushRef.current?.end("cached");
+      firstPushRef.current = null;
+    }
     return () => {
       clearTimer();
       firstPushRef.current = null;
     };
-  }, [target.contract, target.notifyOnly, stableInput, trackTiming, applyTimer, clearTimer, dispatch]);
+  }, [target.contract, target.notifyOnly, target.cachedAtStart, stableInput, trackTiming, applyTimer, clearTimer, dispatch]);
 
   useEffect(() => {
     unmountedRef.current = false;

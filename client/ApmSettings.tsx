@@ -18,6 +18,7 @@ import { useConfirm } from "./useConfirm";
 import { cssEscaper, type FocusDoc } from "./focus-opener";
 import { contentWidth, optical, radius, space, type } from "./tokens";
 import { useRequests } from "./Requests";
+import { PermissionSettings } from "./PermissionSettings";
 import { nowMs, useNow } from "./useNow";
 
 type Edits = Record<string, unknown>;
@@ -109,7 +110,8 @@ export function ApmConfigPage({ repo, focus, onBack, onDirty }: { repo: string; 
             const { steppers, rest } = g === "Capacity" ? capacityRows(rows.get(g) ?? []) : { steppers: [], rest: rows.get(g) ?? [] };
             return (
               <SettingGroup key={g} title={t(GROUP_TITLE[g])}>
-                {g === "Permissions" ? <Grants repo={repo} view={v} toast={toast} onChanged={refresh} /> : null}
+                {g === "Permissions" && v.permissionRules ? <PermissionSettings repo={repo} view={v} toast={toast} onChanged={refresh} /> : null}
+                {g === "Permissions" && !v.permissionRules ? <Grants repo={repo} view={v} toast={toast} onChanged={refresh} /> : null}
                 {steppers.map((r) => (
                   <CapacityRow key={r.key} row={r} edit={r.key in edits ? edits[r.key] : undefined} onEdit={(val) => editKey(r, val)}
                     onMenu={(anchor) => setMenu({ row: r, anchor })} onOverride={() => setOverriding({ row: r, initial: r.key in edits ? edits[r.key] : undefined })} />

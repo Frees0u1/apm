@@ -17,7 +17,7 @@ import { useT } from "./i18n";
 import { Btn, InlineError, MONO, msg, Sheet, Skeleton, useUi } from "./kit";
 import { RunDiagnostics } from "./RunDenials";
 import { RunAvatar, runTitle, StatePill } from "./run-ui";
-import { briefActions, briefView, handOffText, headlineAge, headlineText, staleCredentialsText, type BriefRow, type BriefTarget } from "./task-brief";
+import { briefActions, briefView, handOffText, headlineAge, headlineText, carriesDiagnostics, staleCredentialsText, withDiagnostics, type BriefRow, type BriefTarget } from "./task-brief";
 import { optical, radius, space, type } from "./tokens";
 import { useConfirm } from "./useConfirm";
 import { useNow } from "./useNow";
@@ -111,16 +111,21 @@ function SingleRun(p: Body) {
           ))}
         </View>
       )}
-      <Selected {...p} />
+      <Selected {...p} detail={shown} />
     </>
   );
 }
 
 // The selected run's delivery and actions: only for the run the brief selects, never for another run of the timeline, and
-// only when the runs feed holds its row.
-function Selected(p: Body) {
-  const r = p.t.row;
-  if (!r) return null;
+// only when the runs feed holds its row. The feed row is compact (no `checked`, `evidence` or `denials`): the delivery and
+// denials come from the run's own record (`apm.run.get`), which a run with no issue already reads for its events (`detail`).
+// While the record loads, or when its read fails, the feed row stands.
+function Selected(p: Body & { detail?: Shown<RunDetail> | null }) {
+  const get = useRpc(runGet);
+  const row = p.t.row;
+  const own = useKeyedRead(p.detail === undefined && row && !carriesDiagnostics(row) ? readKey(p.t) : null, () => get({ repo: p.repo, run: row!.run }) as Promise<RunDetail>);
+  if (!row) return null;
+  const r = withDiagnostics(row, (p.detail === undefined ? own : p.detail)?.data?.run);
   const act = briefActions(r, p.t.run);
   return (
     <>

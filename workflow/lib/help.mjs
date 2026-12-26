@@ -14,8 +14,8 @@ Setup
                                             with the exact command at anything that needs you, and ends with what is left
   init [--maintainer <login>] [--force]     write ${EXAMPLE_PATH} (shared), issue forms and PR template, and
                                             create and activate your local profile "default" when none is active
-  init --propose [--json]                   detect the stack and print proposed checks, a CI workflow and lint
-                                            presets; writes nothing
+  init --propose [--json]                   detect the stack and print proposed checks, a CI workflow, lint
+                                            presets and permission entries (print only)
   init --checks                             add the proposed checks to ${EXAMPLE_PATH} when it has none
   init --ci [--force]                       write the proposed CI workflow when it is missing (--force replaces it)
   config [--json] [--sources|--view]       the effective config: ${EXAMPLE_PATH}, then the active local profile,
@@ -129,10 +129,14 @@ Setup
   permissions rules [<role>] [--json]       the effective rules of a role (or of each role) in the order the broker
                                             checks them: decision, pattern, layer (tier0, grant, config, kit,
                                             capability, runtime), source and file
-  permissions replay [--since <time>] [--json]
+  permissions replay [--since <time|7d|12h>] [--json]
                                             the requests that waited for you (the event log) again under today's rules
                                             and grants, each in its run's recorded worktree: what is now allowed,
                                             denied, or would still ask; requests with no worktree are counted apart
+  permissions replay --match <pattern> [--role <role|*>] [--decision allow|ask|deny] [--scope local|repo]
+                     [--since <time|7d|12h>] [--json]
+                                            how many of those requests a new entry would match (every request, not only
+                                            the ones that waited), judged with the broker's own matchers
   permissions match --role <role|*> --pattern <glob> [--decision allow|ask|deny] [--run <id> --request <id>] [--json]
                                             count distinct requests in 7 days and check an optional pending request
   permissions ls [--json]                   permission grants ("always allow"), applied under every profile

@@ -149,8 +149,31 @@ const out = {
     },
     profiles: [{ name: activeProfile, kind: "local", active: true, file: `${activeProfile}.yml` }, { name: "repo:fast", kind: "template", active: false, file: "fast.yml" }],
     grants: [{ id: "g1", role: "implementer", pattern: "npm test", by: "maintainer", at: "2026-12-09T10:00:00Z" }],
+    // The permission panel: the effective list of two roles and the user entries behind some of its rows. A base without the panel ignores both.
+    permissionRules: ["implementer", "planner"].map((role) => ({
+      role, policy: role === "planner" ? "read" : "implement",
+      entries: [
+        { order: 1, layer: "tier0", decision: "deny", pattern: "invariant:credentials", source: "kit", file: "workflow/lib/rules.mjs" },
+        { order: 2, layer: "tier0", decision: "deny", pattern: "invariant:merge-engine-only", source: "kit", file: "workflow/lib/rules.mjs" },
+        { order: 3, layer: "entry", decision: "deny", pattern: "npm publish *", source: "entry", file: "permissions.yml", note: "perm-a1b2c3; any role" },
+        { order: 4, layer: "entry", decision: "ask", pattern: "curl *", source: "entry", file: "permissions.yml", note: "perm-d4e5f6" },
+        { order: 5, layer: "grant", decision: "allow", pattern: "npm test", source: "grant", file: "permissions.yml", note: "g1" },
+        { order: 6, layer: "config", decision: "allow", pattern: "command npm view *", source: "repo", file: null },
+        { order: 7, layer: "kit", decision: "allow", pattern: "read-search", source: "kit", file: "workflow/lib/rules.mjs" },
+        { order: 8, layer: "capability", decision: "ask", pattern: "install", source: "kit", file: "workflow/lib/policy.mjs", note: `policy ${role === "planner" ? "read" : "implement"}` },
+      ],
+    })),
+    permissionEntries: [
+      { id: "perm-a1b2c3", role: "*", match: "npm publish *", grammar: "glob", decision: "deny", scope: "local", source: "entries", reason: "Publishing is a release step", by: "maintainer" },
+      { id: "perm-d4e5f6", role: "implementer", match: "curl *", grammar: "glob", decision: "ask", scope: "local", source: "entries", until: "2026-12-12T09:00:00Z" },
+      { id: "g1", role: "implementer", match: "npm test", grammar: "glob", decision: "allow", scope: "local", source: "grants", legacy: true, by: "maintainer" },
+      { id: "rule-repo-implementer-1a2b3c", role: "implementer", match: "command npm view *", grammar: "rule", decision: "allow", scope: "repo", source: "repo", legacy: true },
+    ],
   },
   "apm.profile.save": { ok: true },
+  // The match count of the Add permission entry sheet. The names are strings so a --ref run still builds against a base without the RPC.
+  "apm.permissions.replay": { matched: 3, total: 41, unjudged: 0, skipped: 0 },
+  "apm.permissions.entry.add": { ok: true, message: "added" },
   // The review sheet of the first PR to review: a long summary, so the pinned footer is visible, and the actions it can take.
   [prSummary.name]: {
     headSha: "abc5100", stats: "+412 −96 in 14 files", checks: ["build · pass", "lint · pass", "typecheck · pass", "test · pass"],
@@ -436,7 +459,7 @@ const inboxAll = inboxSchema.parse(scenario === "quiet" || scenario.startsWith("
   mergeQueue: scenario === "queue-paused" ? { ...mergeQueue, paused: "main is red: the Release workflow failed on the last merge; fix main, then resume the queue" } : mergeQueue,
 });
 // The scenario "decision-card": one decision card with all four actions (Show actions, Details, Start discussion, Open chat) and no other card.
-const inbox = scenario === "decision-card"
+const inbox = scenario === "decision-card" || scenario === "kept"
   ? { ...inboxAll, permissions: [], decisions: inboxAll.decisions.filter((d) => d.id === "d-7"), noVerdict: [], toApprove: [] }
   : inboxAll;
 // The scenario "failed": two failed requests (an agent failure and a GitHub failure); Clear removes one.

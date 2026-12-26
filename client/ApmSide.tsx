@@ -11,6 +11,7 @@ import { answered } from "./answered";
 import type { Act } from "./act";
 import { useBoardSubscription } from "./board-subscription";
 import { FeedGate } from "./FeedGate";
+import { OldDataMark } from "./OldDataMark";
 import { useT } from "./i18n";
 import { Btn, InlineError, open, Skeleton, TABULAR, useUi } from "./kit";
 import { Group, Row, Title } from "./panel-kit";
@@ -41,6 +42,7 @@ export function Runtime({ repo, entries: serverEntries, error, gate, a }: { repo
   );
   return (
     <View style={{ gap: space[4] }}>
+      <OldDataMark gate={gate} what={t("engine.runtime.what")} />
       {holds.length ? (
         <View style={{ gap: space[2] }}>
           <Title text={t("engine.runtime.holds")} count={holds.length} />

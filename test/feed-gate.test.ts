@@ -3,7 +3,7 @@
 // resubscribe driver with a fake subscribe and a fake clock.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { feedGate as gateOf, mergeGates, noPanelText as panelText, STALLED_TEXT } from "../client/feed-gate.ts";
+import { feedGate as gateOf, matchesRepo, savedFeed, savedText, mergeGates, noPanelText as panelText, STALLED_TEXT } from "../client/feed-gate.ts";
 import { t } from "../client/i18n/index.ts";
 import { createBoardSubscriptionDriver, STALL_MS, type DriverClock, type DriverObserver } from "../client/feed-watch.ts";
 import type { FeedGateState } from "../shared/cards.ts";
@@ -11,6 +11,17 @@ import type { FeedGateState } from "../shared/cards.ts";
 // The functions under test take the translate function; the tests read the English text.
 const feedGate = (s: Parameters<typeof gateOf>[1], hasData: boolean) => gateOf(t, s, hasData);
 const noPanelText = (status: Parameters<typeof panelText>[1]) => panelText(t, status);
+
+test("saved data stays visible through a stall or error until a fresh event", () => {
+  const stalled = { status: "live", stalled: true, error: null } as const;
+  const failed = { status: "error", stalled: false, error: new Error("offline") } as const;
+  assert.equal(gateOf(t, stalled, true, true).error, t(STALLED_TEXT));
+  assert.equal(gateOf(t, failed, true, true).error, "offline");
+  for (const state of [stalled, failed]) {
+    assert.deepEqual(gateOf(t, state, true, false), { state: "data", error: null });
+  }
+  assert.equal(savedText(t, 0, 300_000), "Saved 5 min ago");
+});
 
 function fakeClock(start = 1_000) {
   let now = start;
@@ -115,4 +126,14 @@ test("mergeGates: failed wins, then loading; its Retry retries every feed withou
   assert.deepEqual([m.state, m.error], ["failed", "down"]);
   m.retry();
   assert.deepEqual(calls, ["b", "c"]);
+});
+
+test("a switch accepts only events of the new repository", () => {
+  const old = { repo: "a/one" };
+  const next = { repo: "B/Two" };
+  assert.equal(matchesRepo("b/two", old), false);
+  assert.equal(matchesRepo("b/two", next), true);
+  assert.equal(savedFeed("b/two", { value: old, savedAt: 1 }).keptAt, null);
+  assert.equal(savedFeed("b/two", { value: next, savedAt: 1 }).keptAt, 1);
+  assert.equal(savedFeed("b/two", null).keptAt, null);
 });
