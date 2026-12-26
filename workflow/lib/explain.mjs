@@ -1,17 +1,39 @@
 // `apm-flow permissions explain` and `permissions replay` (design 7.5): what the broker would do with a request, and
 // what it would do today with the requests it saw before. Both call broker.decide, so they cannot disagree with it.
 import fs from "node:fs";
-import { covers, coversUnit, decide, normalize, pathWords, patternFor, readableMatch, unitsOf } from "./broker.mjs";
+import { covers, coversEntry, coversUnit, decide, normalize, pathWords, patternFor, readableMatch, unitsOf } from "./broker.mjs";
 import { matches } from "./rules.mjs";
 import { unwrapShellC } from "./shell-loop.mjs";
-import { validateEntry } from "./config/permission-entries.mjs";
 import { parseCommand, simples } from "./parse-cmd.mjs";
 import { rolePolicy } from "./policy.mjs";
 import { readEvents } from "./engine/store.mjs";
 import { stateOf } from "./engine/state/index.mjs";
 import { formatRange } from "./engine/state/common.mjs";
-import { listRuns } from "./engine/runs.mjs";
-import { brokerContext } from "./engine/permissions.mjs";
+import { listRuns, readRun } from "./engine/runs.mjs";
+import { brokerContext, findBindingForPermission } from "./engine/permissions.mjs";
+import { requestFromSubject } from "./broker-request.mjs";
+import { validateEntry } from "./config/permission-entries.mjs";
+
+export function permissionMatch(dir, { role, pattern, decision = "allow", run, request }, now = Date.now()) {
+  const errors = validateEntry({ role, match: pattern, decision });
+  if (errors.length) throw new Error(errors.join(", "));
+  if (Boolean(run) !== Boolean(request)) throw new Error("use --run and --request together");
+  const entry = { role, pattern, decision };
+  const hits = (record, ask) => coversEntry(entry, record, requestFromSubject(ask.subject, { provider: record.provider, rule: ask.rule }));
+  const seen = new Set();
+  for (const event of readEvents(dir, { kind: "permission", since: now - 7 * 86400000 }, { migrate: false })) {
+    if (event.request != null && Date.parse(event.at) <= now && hits(event, event)) seen.add(JSON.stringify([event.run, event.request]));
+  }
+  let coversRequest = null;
+  if (run) {
+    const live = readRun(dir, run);
+    const binding = findBindingForPermission(stateOf(dir), run, request);
+    const record = live?.permissions?.[request] === "pending" ? live : binding && { ...binding, role: "implementer" };
+    const ask = record?.asks?.[request];
+    coversRequest = Boolean(ask && record.permissions?.[request] === "pending" && hits(record, ask));
+  }
+  return { count: seen.size, window: "7d", coversRequest };
+}
 
 const TIERS = ["tier-0 (hard invariant)", "tier-1 (grant or configured rule)", "tier-2 (kit default)", "tier-3 (manifest and capabilities)"];
 
