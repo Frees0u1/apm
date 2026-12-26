@@ -82,7 +82,7 @@ test("cli v2: profile new --from a template copies it once; use, set, diff again
   const schema = JSON.parse(ok(config(root, "schema")));
   assert.equal(schema.$schema, "https://json-schema.org/draft/2020-12/schema");
   assert.equal(schema.properties.postMerge, undefined);
-  assert.deepEqual(Object.keys(schema.properties.permissions.properties), ["rules", "askTimeout", "askTimeoutFatal", "readable", "trustedDomains", "policies", "repeatedDenials"]);
+  assert.deepEqual(Object.keys(schema.properties.permissions.properties), ["rules", "askTimeout", "askTimeoutFatal", "readable", "trustedDomains", "loopbackPorts", "policies", "repeatedDenials"]);
 });
 
 test("cli v2: every template makes a valid profile, and codebuddy-only routes no role to another provider (A8)", () => {
