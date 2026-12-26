@@ -62,7 +62,7 @@ export function Runtime({ repo, entries: serverEntries, error, gate, a }: { repo
             {entries.map((e, i) => (
               <Row key={e.id} first={i === 0} icon={e.kind === "override" ? "SlidersHorizontal" : "Pause"} iconColor={e.kind === "override" && !e.expired ? c.statusWarning : undefined}
                 title={runtimeWhat(e)} strike={e.expired} tag={e.kind}
-                meta={[e.reason, e.expired ? t("engine.runtime.expired") : untilText(e.until, now), t("engine.runtime.by", { who: e.by })].filter(Boolean).join(" · ")}
+                meta={[e.reason, e.expired ? t("engine.runtime.expired") : untilText(e.until, now, t), t("engine.runtime.by", { who: e.by })].filter(Boolean).join(" · ")}
                 right={e.expired ? undefined : actions(e)} />
             ))}
           </Group>
@@ -89,7 +89,7 @@ export function RecentActivity({ repo }: { repo: string }) {
           {rows.map((r, i) => (
             <Row key={`${r.at}-${i}`} first={i === 0} onPress={r.target !== null ? () => open(`https://github.com/${repo}/issues/${r.target}`) : undefined} label={r.target !== null ? t("engine.activity.openGithubA11y", { target: r.target }) : undefined}
               icon="Webhook" title={r.target !== null ? `${r.event} #${r.target}` : r.event}
-              right={<Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{ago(r.at, now)}</Text>} />
+              right={<Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{ago(r.at, now, t)}</Text>} />
           ))}
         </Group>
       )}

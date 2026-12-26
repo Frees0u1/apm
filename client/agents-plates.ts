@@ -19,10 +19,11 @@ import { STATIONS, type Crate, type CrateIdle, type EngineHead, type LineData, t
 import { hasIssueEngineWait, type RepoEngineSnapshot } from "../shared/cards.ts";
 import { laneState, type LaneIssue } from "./agents-line.ts";
 import { engineChips } from "../shared/engine-chips.ts";
-import { ENGINE, MERGE_STAGES, ago, engineHeader, isQuotaPause, panelSupervisorMode, type EngineStatus, type MergeEntry, type RunRow, type RuntimeEntry } from "../shared/panel.ts";
-import type { MessageKey } from "./i18n/catalogs/en.ts";
+import type { Translator } from "./i18n/index.ts";
+import { ENGINE, MERGE_STAGES, ago, engineHeader, engineWord, isQuotaPause, panelSupervisorMode, type EngineStatus, type MergeEntry, type RunRow, type RuntimeEntry } from "../shared/panel.ts";
 
-type Translate = (key: MessageKey, values?: Record<string, string | number>) => string;
+// `t` of `useT()`: it also renders the shared helpers' text (`ago`, `engineHeader`, `engineWord`) in the board language.
+type Translate = Translator;
 
 const ROLE: Record<Exclude<Station, "merge" | "approval">, string> = { plan: "planner", implement: "implementer", review: "reviewer", verify: "verifier" };
 const LIVE_RUN = new Set(["starting", "running", "waiting"]);
@@ -111,7 +112,7 @@ const holds = (runtime: readonly RuntimeEntry[] | null) => (runtime ?? []).filte
 // The booth: the Engine panel header's word and tone, then the facts. `live`: the webhook listener covers the repository
 // (null: not read, the fact is left out).
 export function booth(status: EngineStatus, runtime: readonly RuntimeEntry[] | null, live: boolean | null, now: number, t: Translate): EngineHead {
-  const head = engineHeader(status, now);
+  const head = engineHeader(status, now, t);
   const facts: string[] = [];
   // A quota line already names the provider, its usage and the resume time, as the Engine panel header does.
   const chips = engineChips(status, runtime, live, now);
@@ -119,12 +120,12 @@ export function booth(status: EngineStatus, runtime: readonly RuntimeEntry[] | n
   // A running engine's line is not a fact here, but its warning chips (a slow tick, runs that need attention) are.
   else facts.push(...chips.filter((x) => x.key === "slow" || x.key === "attention").map((x) => x.label));
   const tick = status.panel?.health?.lastTick;
-  if (tick) facts.push(t("agents.booth.tick", { ago: ago(tick, now) }));
+  if (tick) facts.push(t("agents.booth.tick", { ago: ago(tick, now, t) }));
   const n = holds(runtime);
   if (n) facts.push(t("agents.booth.holds", { count: n }));
   if (live !== null) facts.push(t(live ? "agents.booth.liveOn" : "agents.booth.liveOff"));
   // The booth draws the chips; `facts` stays its accessible label.
-  return { word: ENGINE[head.state].word, tone: TONE[ENGINE[head.state].color], facts, chips, running: MOVING.has(head.state) };
+  return { word: engineWord(head.state, t), tone: TONE[ENGINE[head.state].color], facts, chips, running: MOVING.has(head.state) };
 }
 
 // The history's line with the plates and the booth of the engine now. Before the status feed's first event the history's

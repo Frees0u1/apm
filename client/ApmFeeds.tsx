@@ -24,10 +24,10 @@ export function SupervisorSays({ narrative, facts }: { narrative: Narrative | nu
   const toggle = (key: string) => setOpenKey((s) => { const n = new Set(s); if (!n.delete(key)) n.add(key); return n; });
   // A pressed row shows the full title and one line of detail: a narrative row its time and sender, a fact its kind, its
   // issue or PR and how long it has stood.
-  const said = narrative ? [ago(narrative.at, now), narrative.by].filter(Boolean).join(" · ") : "";
+  const said = narrative ? [ago(narrative.at, now, t), narrative.by].filter(Boolean).join(" · ") : "";
   return (
     <View style={{ gap: space[2] }}>
-      <Title text={t("common.supervisor")} right={narrative ? <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{ago(narrative.at, now)}</Text> : undefined} />
+      <Title text={t("common.supervisor")} right={narrative ? <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{ago(narrative.at, now, t)}</Text> : undefined} />
       <Group>
         {parts.map(([id, labelKey, text], i) => {
           const label = t(labelKey);
@@ -41,7 +41,7 @@ export function SupervisorSays({ narrative, facts }: { narrative: Narrative | nu
           const key = `fact:${f.key}`;
           const expanded = openKey.has(key);
           const ref = f.pr ? `PR #${f.pr}` : f.issue ? `#${f.issue}` : null;
-          const meta = expanded ? [f.kind, ref, f.since ? t("engine.supervisorSays.since", { ago: ago(f.since, now) }) : null].filter(Boolean).join(" · ") : undefined;
+          const meta = expanded ? [f.kind, ref, f.since ? t("engine.supervisorSays.since", { ago: ago(f.since, now, t) }) : null].filter(Boolean).join(" · ") : undefined;
           return <Row key={key} first={!parts.length && i === 0} expanded={expanded} onPress={() => toggle(key)} label={f.text} icon="Eye" title={f.text} meta={meta} />;
         })}
       </Group>

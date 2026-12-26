@@ -441,7 +441,7 @@ test("liveLine: a plan-only crate shows while a planner runs, once a job is queu
 });
 
 test("liveLine: waitsOnYou and paused-plate checks do not compare translated strings (#1968)", () => {
-  const fakeT = (key: string) => `[alt:${key}]`;
+  const fakeT = Object.assign((key: string) => `[alt:${key}]`, { message: (_msg: unknown, fallback: string) => fallback });
   const issues = new Map([[1, li("Working")], [2, li("Working")]]);
   const crates = [ic(1, { station: "review" }), ic(2, { station: "plan" })];
   const out = liveLineRaw(

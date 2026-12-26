@@ -60,3 +60,7 @@ export function renderFrom(lookup, tag, msg, fallback) {
 export function renderMessage(tag, msg, fallback) {
   return renderFrom(sharedLookup.lookup, tag, msg, fallback);
 }
+
+// A shared helper that builds board text takes one of these as an optional last parameter. The client passes its `t`
+// from `useT()`, which has the same `message` method. ENGLISH returns the English fallback the helper built.
+export const ENGLISH = { message: (_msg, fallback) => fallback };

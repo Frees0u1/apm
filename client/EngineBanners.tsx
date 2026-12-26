@@ -16,7 +16,7 @@ export function EngineBanners({ data, a, repo, onCreateSupervisor, onBindClaim }
   const t = useT();
   const now = useNow(1000);
   if (!data) return null;
-  const h = engineHeader(data, now);
+  const h = engineHeader(data, now, t);
   const failed = data.panel?.preflight?.failed ?? [];
   const stale = data.panel?.supervisor?.stale ?? null;
   const healthError = data.panel?.health?.error ?? null;
@@ -25,7 +25,7 @@ export function EngineBanners({ data, a, repo, onCreateSupervisor, onBindClaim }
     : null;
   let staleText: string | null = null;
   if (stale) {
-    const oldest = ago(stale.oldestAt, now);
+    const oldest = ago(stale.oldestAt, now, t);
     staleText = briefError
       ? t("engine.banner.staleBriefsError", { pending: stale.pending, oldest, error: briefError })
       : t("engine.banner.staleBriefs", { pending: stale.pending, oldest });
