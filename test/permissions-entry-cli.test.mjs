@@ -187,5 +187,5 @@ test("old formats: no warning when every entry is current", () => {
 });
 
 test("flags: the entry group accepts its flags", () => {
-  for (const f of ["--role", "--match", "--decision", "--scope", "--for", "--until", "--no-until", "--reason", "--no-reason", "--provider", "--all", "--json"]) assert.ok(f in FLAGS["permissions entry"], f);
+  for (const f of ["--role", "--match", "--decision", "--scope", "--for", "--until", "--no-until", "--reason", "--no-reason", "--provider", "--by", "--all", "--json"]) assert.ok(f in FLAGS["permissions entry"], f);
 });

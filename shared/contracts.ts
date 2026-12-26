@@ -7,11 +7,13 @@ import { sameName } from "./helpers.mjs";
 import { WATCHED_EVENT_LIST } from "./webhook-events.mjs";
 import { isoTimeSchema, lineAtSchema, lineBriefSchema } from "./agents-line.ts";
 import { askDraftSchema, attentionPageSchema, configViewSchema, engineStatusSchema, forYouFeedSchema, handbackCheckResultSchema, inboxSchema, intakeDraftEditSchema, mergedPageSchema, narrativeSchema, notifyLogSchema, runsFeedSchema, runsPageSchema, runtimeFeedSchema, sourceSchema, usageSampleSchema } from "./panel.ts";
+import { permissionEntryInput, replayPreviewSchema } from "./permission-panel.ts";
 import { intakeSchema, submitSchema, labelSchema, MAX_IMAGES, requestIdPattern, requestImageSchema, requestRowSchema, typeDiscrepancySchema } from "./request.ts";
 
 export * from "./request.ts";
 export * from "./stats.ts";
 export * from "./panel.ts";
+export * from "./permission-panel.ts";
 export * from "./engine-chips.ts";
 export * from "./cards.ts";
 export * from "./waiting.ts";
@@ -345,6 +347,12 @@ export const profileNew = defineRpc({ name: "apm.profile.new", input: repoIn.ext
 export const profileSave = defineRpc({ name: "apm.profile.save", input: repoIn.extend({ name: z.string().min(1), changes: z.record(z.string(), z.unknown()) }), output: ok });
 export const overrideAdd = defineRpc({ name: "apm.override.add", input: repoIn.extend({ key: z.string().min(1), value: z.unknown(), for: z.string().min(1), reason: z.string().min(1) }), output: ok });
 export const grantRevoke = defineRpc({ name: "apm.grant.revoke", input: repoIn.extend({ id: z.string() }), output: ok });
+// The permission panel's writes (`apm-flow permissions entry add|edit|remove`) and its 7-day match preview
+// (`permissions replay --match`). An edit keeps the entry's role and scope, so it takes neither.
+export const permissionEntryAdd = defineRpc({ name: "apm.permissions.entry.add", input: repoIn.extend({ entry: permissionEntryInput }), output: ok });
+export const permissionEntryEdit = defineRpc({ name: "apm.permissions.entry.edit", input: repoIn.extend({ id: z.string().min(1), changes: permissionEntryInput.pick({ match: true, decision: true, reason: true }).partial().extend({ for: z.string().min(1).optional(), until: z.string().min(1).nullable().optional(), noReason: z.boolean().optional() }) }), output: ok });
+export const permissionEntryRemove = defineRpc({ name: "apm.permissions.entry.remove", input: repoIn.extend({ id: z.string().min(1) }), output: ok });
+export const permissionReplay = defineRpc({ name: "apm.permissions.replay", input: repoIn.extend({ entry: permissionEntryInput.pick({ role: true, match: true, decision: true, scope: true }) }), output: replayPreviewSchema });
 
 // One repository's workflow, resolved from its .github/apm.yml (server/workflow.ts). Defaults are the kit's.
 export const workflowSchema = z.object({
