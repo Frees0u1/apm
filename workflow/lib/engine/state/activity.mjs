@@ -543,7 +543,9 @@ export function reconcileActivity(dir, line, { rebuild = false, now = Date.now()
   for (const file of files) {
     const key = shardKeyOf(file.path);
     if (!key) return "unsupported";
-    byKey.set(key, [...(byKey.get(key) ?? []), file]);
+    const list = byKey.get(key);
+    if (list) list.push(file);
+    else byKey.set(key, [file]);
   }
   const manifestEntries = [];
   const newShards = [];

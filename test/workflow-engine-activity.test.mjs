@@ -474,6 +474,8 @@ test("the hot text from the shard index equals the text of hotBody over the full
   write(dir, day(10), jsonl([{ at: "2026-12-10T01:00:00Z", kind: "supervisor.created", mode: "a" }, { at: "2026-12-10T02:00:00Z", kind: "supervisor.mode", mode: "m1" }]));
   write(dir, day(11), jsonl([{ at: "2026-12-11T01:00:00Z", kind: "supervisor.off" }, { at: "2026-12-11T02:00:00Z", kind: "supervisor.mode", mode: "m2" }]));
   write(dir, "events.jsonl", jsonl([{ at: "2026-12-12T01:00:00Z", kind: "note", run: "gone" }]));
+  // A supervisor row after the tick time: the rule skips it for the newest row, but it is a row of the last day's window.
+  write(dir, day(25), jsonl([{ at: "2026-12-25T01:00:00Z", kind: "supervisor.off" }]));
   const snapshot = (issues) => write(dir, snapshotFile, JSON.stringify({ v: 1, issues: issues.map((number) => ({ number })), prs: [] }));
   snapshot([7]);
   assert.equal(updateActivity(dir, { now }), "published");
@@ -488,7 +490,7 @@ test("the hot text from the shard index equals the text of hotBody over the full
   assert.equal(kept(30), true, "the later record in the fold decides the PR");
   assert.equal(kept(31), false);
   assert.equal(hot.events.some((e) => e.kind === "merged" && e.pr === 70), true, "the PR links to issue 8 through an old merged event");
-  assert.equal(hot.events.filter((e) => e.kind.startsWith("supervisor")).map((e) => e.at).join(), "2026-12-11T01:00:00Z,2026-12-11T02:00:00Z");
+  assert.equal(hot.events.filter((e) => e.kind.startsWith("supervisor")).map((e) => e.at).join(), "2026-12-11T01:00:00Z,2026-12-11T02:00:00Z,2026-12-25T01:00:00Z");
   assert.equal(hot.events.some((e) => e.run === "gone"), false);
   // Every tick shape matches: an append to the current day, a later day, other open issues, a snapshot without issues, none.
   fs.appendFileSync(path.join(dir, day(19)), jsonl([{ at: "2026-12-19T22:00:00Z", kind: "note", issue: 12 }]));
