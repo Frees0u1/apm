@@ -8,8 +8,8 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
   aboutView, acceptDesign, agentStats, supervisorSummary,docsList, docsRead, apmSettings, apmView, approvePr, requestChangesPr, boardChanges, boardIssues, boardIssuePreview, boardPrs, boardPrPreview, checkCheckouts, checkRepos, ghAccounts, commentIssue, clearRequest, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
   reopenRequest, refreshRequests, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, reviseRequest, selfApprovePr, setRequestType, statsCheckouts, submitRequest, toggleManual, undoRequest, whoami,
-  sidebarSummary, configExplain, configGet, decideRpc, discussDecision, engineStatus, engineTickNow, forYouFeed, grantRevoke, inbox, nonBlockingSet, notifyLog, overrideAdd, supervisorStart, supervisorBindClaim, supervisorMode, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
-  profileUse, providerPause, runCancel, lineAt, lineBrief, lineChanged, runGet, runHandoff, mergedPage, runRetry, runsFeed, runsPage, attentionPage, runtimeExtend, runtimeFeed, runtimeRelease, followUpReport, followUpRemove, followUpSeen, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume, webhookNewSecret, webhookStatus, preferencesGet, preferencesSet,
+  sidebarSummary, configExplain, configGet, decideRpc, discussDecision, engineStatus, engineTickNow, forYouFeed, grantRevoke, inbox, nonBlockingSet, notifyLog, outboxList, overrideAdd, supervisorStart, supervisorBindClaim, supervisorMode, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
+  profileUse, providerPause, quotaHistory, runCancel, lineAt, lineBrief, lineChanged, runGet, runHandoff, mergedPage, runRetry, runsFeed, runsPage, attentionPage, runtimeExtend, runtimeFeed, runtimeRelease, followUpReport, followUpRemove, followUpSeen, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume, webhookNewSecret, webhookStatus, preferencesGet, preferencesSet,
 } from "./shared/contracts";
 import { readPreferences, writePreferences } from "./server/preferences.mjs";
 import * as board from "./server/board";
@@ -324,7 +324,9 @@ export default function contribute(server: PluginServerContext) {
     });
   });
   // A feed that cannot start rejects its handler, so the subscriber hears the error and the hook retries.
-  const watchPart = (part: Part) => feedHandler<{ repo: string }, unknown>(({ repo }, push, signal) => apm.watch(repo, part, push, signal));
+  const watchPart = (part: Part) =>
+    feedHandler<{ repo: string; compact?: boolean }, unknown>(({ repo, compact }, push, signal) =>
+      apm.watch(repo, part, push, signal, compact ? { compact: true } : undefined));
   handle(engineStatus, watchPart("status"));
   handle(inbox, watchPart("inbox"));
   handle(runsFeed, watchPart("runs"));
@@ -334,6 +336,8 @@ export default function contribute(server: PluginServerContext) {
   handle(configGet, ({ repo }) => apm.config(repo));
   handle(configExplain, ({ repo, key }) => apm.explain(repo, key));
   handle(notifyLog, ({ repo }) => apm.notifyLog(repo));
+  handle(outboxList, ({ repo }) => apm.outboxList(repo));
+  handle(quotaHistory, ({ repo, provider }) => apm.quotaHistory(repo, provider));
   handle(runGet,({ repo, run }) => apm.run(repo, run));
   handle(mergedPage, ({ repo, before, exclude }) => apm.mergedPage(repo, before, exclude));
   handle(runsPage,({ repo, before }) => apm.runsPage(repo, before));

@@ -36,10 +36,11 @@ import { contentWidth, space } from "./tokens";
 const NO_VIEWS: readonly string[] = [];
 const AGENTS_VIEW: readonly string[] = ["agents"];
 const APM_VIEW: readonly string[] = ["apm"];
-function useFeed<T>(sub: Parameters<typeof useBoardSubscription>[0], repo: string, views: readonly string[] = NO_VIEWS) {
+function useFeed<T>(sub: Parameters<typeof useBoardSubscription>[0], repo: string, views: readonly string[] = NO_VIEWS, compact?: boolean) {
   const t = useT();
   const [data, setData] = useState<{ repo: string; value: T } | null>(null);
-  const state = useBoardSubscription(sub, { repo }, (e) => setData({ repo, value: e as T }), { trackTiming: views });
+  const input = useMemo(() => (compact ? { repo, compact: true } : { repo }), [repo, compact]);
+  const state = useBoardSubscription(sub, input, (e) => setData({ repo, value: e as T }), { trackTiming: views });
   const value = data?.repo === repo ? data.value : null;
   const g = feedGate(t, state, value !== null);
   const gate = useMemo<FeedGateState>(() => ({ state: g.state, error: g.error, retry: state.retry }), [g.state, g.error, state.retry]);
@@ -48,7 +49,7 @@ function useFeed<T>(sub: Parameters<typeof useBoardSubscription>[0], repo: strin
 // Agents › Lite reads the same two feeds as the Engine panel: the live runs (with the rows' paging fields) and the runtime holds.
 export const useRunsFeed = (repo: string) => useFeed<{ runs: RunRow[]; runsMore: number; runsCursor: string | null; error: string | null }>(runsFeed as never, repo, ALL_VIEWS);
 export const useRuntimeFeed = (repo: string) => useFeed<{ entries: RuntimeEntry[]; error: string | null }>(runtimeFeed as never, repo, ALL_VIEWS);
-const useEngineStatus = (repo: string, views?: readonly string[]) => useFeed<EngineStatus>(engineStatus as never, repo, views);
+const useEngineStatus = (repo: string, views?: readonly string[]) => useFeed<EngineStatus>(engineStatus as never, repo, views, true);
 // The For you model of the repository (`apm.for-you`, server/for-you.ts): Needs you and the For you badge read it.
 export const useForYouFeed = (repo: string, views?: readonly string[]) => useFeed<ForYouFeed>(forYouFeed as never, repo, views);
 // The shell's part: the status (Supervisor outbox, APM, Agents) and the inbox (the engine chip, the Tasks cards, the answered cards).
