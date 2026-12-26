@@ -19,6 +19,7 @@ import { bypassesGithubPrivacyWrapper } from "./broker-privacy.mjs";
 import { SPAWN_AGENT, SPAWN_AGENT_TEXT, apmFlowCommand, classify, classifyPart, ghApiCap, outputOutside, prepare, redirectedRead, tempRead, unsafePart } from "./broker-classify.mjs";
 import { cdTarget, expands, inMemoryDir, inRecordedWorktree, inTree, knownOutside, ownProjectDir, readTarget, readable } from "./broker-paths.mjs";
 import { sedScripts } from "./broker-sed.mjs";
+import { isActive } from "./config/permission-entries.mjs";
 import { covers, isNativeQuestion, normalize, reportQuestion } from "./broker-request.mjs";
 import { ownTaskDirs } from "./task-dir.mjs";
 import { cleanHost, hostIn } from "./fetch-host.mjs";
@@ -395,10 +396,13 @@ function heldWait(worst, { invariantText, spawn, escaping, intake }) {
   return why ? { held: "unreadable", heldWhy: why } : { held: "escapes-worktree" };
 }
 
+const hasUserAsk = (ds) => ds.some((d) => d.decision === "pending" && d.tier === 1);
+
 // The rules and the manifest settle the units; the strictest part decides: a deny beats a wait, a wait beats an approval.
 function settle(env, out) {
   const { run, policy, req, units, ctx, invariantText } = env;
-  const rules = [...(ctx.rules || []).map((r) => ({ ...r, tier: 1 })), ...(KIT_RULES[run.role] || []).map((r) => ({ ...r, tier: 2 }))];
+  // A configured rule past its `until` has no effect, whatever list the caller built (the clock is read for each decision).
+  const rules = [...(ctx.rules || []).filter((r) => isActive(r, now(ctx))).map((r) => ({ ...r, tier: 1 })), ...(KIT_RULES[run.role] || []).map((r) => ({ ...r, tier: 2 }))];
   const ds = units.map((u) => unitDecision(u, rules, run, policy));
   const worst = ds.find((d) => d.decision === "deny") || ds.find((d) => d.decision === "pending");
   // An unattended-allow entry settles what would wait for the maintainer; a deny (Tier 0, a rule, a manifest) never yields.
@@ -408,9 +412,11 @@ function settle(env, out) {
   if (spawn && pending && (KIT_RULES[run.role] || []).some((r) => r.match === "spawn-agent" && r.decision === "deny")) return out("deny", "rule:spawn-agent");
   const escaping = units.filter((u, i) => u.escapes && ds[i].decision === "pending");
   const intake = ds.some((d) => d.decision === "pending" && INTAKE_MATCH.test(d.rule.replace(/^rule:/, "")));
-  if (pending && ctx.unattended && !spawn && !escaping.length && !intake) return out("approve", "unattended-allow", { cap: worst.cap, tier: 3 });
-  const held = heldWait(worst, { invariantText, spawn, escaping, intake });
-  if (worst) return out(worst.decision, worst.rule, { cap: worst.cap, tier: worst.tier, ...(held ?? {}) });
+  // A configured `ask` rule is the user's own decision (tier 1; the kit's and the manifest's waits are tier 2 and 3): it stays a wait.
+  const userAsk = pending && hasUserAsk(ds);
+  if (pending && ctx.unattended && !spawn && !escaping.length && !intake && !userAsk) return out("approve", "unattended-allow", { cap: worst.cap, tier: 3 });
+  const held = { ...(heldWait(worst, { invariantText, spawn, escaping, intake }) ?? (userAsk ? { held: "user-ask" } : {})), ...(userAsk ? { userAsk: true } : {}) };
+  if (worst) return out(worst.decision, worst.rule, { cap: worst.cap, tier: worst.tier, ...held });
   return out("approve", [...new Set(ds.map((d) => d.rule))].join(" + "), { cap: ds[0].cap, tier: Math.max(...ds.map((d) => d.tier)) });
 }
 
@@ -443,9 +449,39 @@ export function decide({ run, policy, grants = [], request, ctx = {} }) {
   if (text.credentials) return out("deny", "invariant:credentials", { tier: 0 });
   // Leaving plan mode only hands the plan back to the user: no side effect, allowed for every role.
   if (req.kind === "other" && req.subject === "plan: ExitPlanMode") return out("approve", "kit:exit-plan-mode");
-  const grant = req.kind === "other" ? null : grants.find((g) => covers(g, run, req));
-  if (grant) return out("approve", `grant:${grant.id}`, { grant: grant.id, tier: 1 });
-  return settle({ run, policy, req, units, ctx, invariantText: text.invariantText }, out);
+  const hit = req.kind === "other" ? null : strictest(grants.filter((g) => isActive(g, now(ctx)) && (covers(g, run, req) || coversUnit(g, run, req, units))));
+  return viaLocalLayer(hit, { run, policy, req, units, ctx, invariantText: text.invariantText }, out);
+}
+
+// A glob covers a joined or redirected line only by its exact text, so an `ask` or `deny` entry would miss
+// `git status && npm view x`. Such an entry also matches each command of the line. An allow never does.
+const coversUnit = (g, run, req, units) => (g.decision ?? "allow") !== "allow" && req.kind === "command" && units.some((u) => {
+  const text = u.kind === "command" && u.words?.length ? u.words.join(" ") : null;
+  return text !== null && covers(g, run, { ...req, command: text, subject: text });
+});
+
+// Tier 1a: what the strictest local item (a grant or a user entry) decides, else the rules and the manifest.
+function viaLocalLayer(hit, env, out) {
+  if (hit && !hit.entry) return out("approve", `grant:${hit.id}`, { grant: hit.id, tier: 1 });
+  if (hit?.decision === "allow") return out("approve", `entry:${hit.id}`, { tier: 1 });
+  if (hit?.decision === "deny") return out("deny", `entry:${hit.id}`, { tier: 1 });
+  const res = settle(env, out);
+  // A user's ask waits for the maintainer: no unattended-allow settles it. A deny of one unit (a kit rule, the manifest) still wins.
+  if (hit && res.decision !== "deny") return out("pending", `entry:${hit.id}`, { tier: 1, held: res.held ?? "user-ask", userAsk: true, ...(res.heldWhy ? { heldWhy: res.heldWhy } : {}) });
+  return res;
+}
+
+// The local layer's items: a grant has no `decision` (allow); an entry has one. The strictest covering item decides.
+const now = (ctx) => (typeof ctx.now === "number" ? ctx.now : Date.now());
+const STRICTNESS = ["deny", "ask", "allow"];
+function strictest(items) {
+  let best = null;
+  for (const g of items) {
+    const decision = g.decision ?? "allow";
+    const item = { ...g, decision, entry: g.source ? g.source === "entries" : g.decision !== undefined };
+    if (!best || STRICTNESS.indexOf(decision) < STRICTNESS.indexOf(best.decision)) best = item;
+  }
+  return best;
 }
 
 // Tier 3: one classified unit against the manifest and the role's capabilities: { decision, rule, cap }.

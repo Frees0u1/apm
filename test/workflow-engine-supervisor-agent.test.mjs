@@ -538,6 +538,19 @@ test("supervisor: an autopilot brief to an agent with no rights carries no appro
   assert.match(supervisorBrief({ ...base }), /qualified PR approvals/, "the authorized agent keeps the duties");
 });
 
+test("supervisor: a rule of the maintainer for a gated command comes before the autopilot approval", async (t) => {
+  const { dir, engine } = setup(t);
+  setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
+  bindAuthorizedAgent(dir, "bound", { now: T0 });
+  engine.config.permissions = { rules: { supervisor: [{ match: "command apm-flow supervisor approve *", decision: "deny" }] } };
+  const out = [];
+  const backend = { respondToPermission: async (h, id, response) => out.push(response) };
+  const request = { id: "q-gated", name: "Bash", kind: "tool", input: { command: "apm-flow supervisor approve 12 --head abc123 --reason ok" } };
+  await brokerSupervisor(engine, { handle: { agentId: "bound" }, view: { labels: { "apm.role": "supervisor" }, requests: [request] } }, backend);
+  assert.equal(out[0].behavior, "deny");
+  assert.equal(engine.state.events.read({ kind: "permission" }).find((e) => e.request === "q-gated").rule, "rule:command apm-flow supervisor approve *");
+});
+
 test("supervisor: gated commands are approved for the bound agent in plain form and refused with their cause otherwise (#1514 AC-2, AC-3)", async (t) => {
   const { dir, engine } = setup(t);
   setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });

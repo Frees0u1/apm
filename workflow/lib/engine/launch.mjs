@@ -5,6 +5,9 @@ import { ignore } from "../../../shared/ignore.mjs";
 import { typeOf } from "../protocol.mjs";
 import { runLabels, runTitle, withPr } from "./backend.mjs";
 import { preapprovedTools } from "../rules.mjs";
+import { roleRules } from "../config/permission-entries.mjs";
+import { grantCovers } from "../config/store.mjs";
+import { localLayer } from "./permissions.mjs";
 import { confineWorktree, launchChanged } from "./confine.mjs";
 import { prepareWorktree } from "./seed.mjs";
 import { cancelStaleVerifierLaunch, excludeOutbox } from "./delivery.mjs";
@@ -192,7 +195,7 @@ export async function createAgent(engine, run, backend, built) {
       run: run.run, title: agentTitle, workspaceTitle: built.workspaceTitle ?? null, cwd: built.cwd, worktree: built.worktree ?? null, worktreeKey: built.worktreeKey ?? null, project: built.project ?? null,
       prompt: built.prompt, ...(attachments ? { attachments } : {}), outputSchema: built.outputSchema ?? null,
       provider: decision.paseo?.provider ?? decision.provider, model: decision.paseo?.model ?? decision.model, thinking: decision.paseo?.thinking ?? decision.thinking,
-      mode: decision.permission?.mode, preapproved: preapprovedTools(engine.config?.permissions?.rules?.[job.role]), labels: runLabels(run), metadata: { "apm.run": run.run, ...(run.repo ? { "apm.repo": run.repo } : {}) }, idempotencyKey: run.run,
+      mode: decision.permission?.mode, preapproved: preapprovedTools(roleRules(engine.config, job.role, engine.now?.()), { blocks: (server, tool) => localLayer(engine).some((l) => l.decision && l.decision !== "allow" && grantCovers(l, job.role, `mcp ${server}/${tool}`)) }), labels: runLabels(run), metadata: { "apm.run": run.run, ...(run.repo ? { "apm.repo": run.repo } : {}) }, idempotencyKey: run.run,
       preConfine,
     });
   } catch (error) {

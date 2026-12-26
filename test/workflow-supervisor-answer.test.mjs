@@ -450,3 +450,13 @@ test("reviewer finding #1 (#1910): a busy supervisor.json write after answerPerm
   assert.equal(answers(s.dir).length, 1);
   assert.equal(readEvents(s.dir).filter((e) => e.kind === "supervisor.answer-failed").length, 0);
 });
+
+test("#2122 AC-5: supervisor answer refuses allow for a request held by the user's own ask, and deny still works", async (t) => {
+  const s = setup(t);
+  s.config.permissions = { ...s.config.permissions, rules: { implementer: [{ match: "command curl *", decision: "ask" }] } };
+  s.seedRun();
+  await assert.rejects(s.call({}), /user-ask/);
+  assert.equal(s.responses.length, 0);
+  const res = await s.call({ answer: "deny", reason: "not needed" });
+  assert.equal(res.answer, "deny");
+});

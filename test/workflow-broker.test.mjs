@@ -343,6 +343,160 @@ test("broker: state-changing paseo and npm forms, other options and a page fetch
   assert.equal(ask("implementer", bash("cp x /usr/local/lib/node_modules/x")).decision, "pending");
 });
 
+test("broker: read-only go, pip and uv registry queries are approved for every role with read (#2113)", (t) => {
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "apm-broker-reg-")));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const wt = path.join(tmp, "wt");
+  const outside = path.join(tmp, "outside");
+  fs.mkdirSync(path.join(wt, "sub", "inner"), { recursive: true });
+  fs.mkdirSync(path.join(wt, ".git"), { recursive: true });
+  fs.mkdirSync(outside, { recursive: true });
+  fs.symlinkSync(outside, path.join(wt, "escape"));
+  const realpath = (p) => { try { return fs.realpathSync(p); } catch { return null; } };
+  const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
+  const rctx = { ...ctx, worktree: wt, repo: wt, realpath, isDir, npmScripts: { tree: null, base: null, npmrcSame: true }, registryConfig: { goSame: true, uvSame: true } };
+  const askr = (role, cmd, c = rctx) => decide({ run: { role, provider: "codebuddy" }, policy: rolePolicy({}, role), grants: [], request: bash(cmd), ctx: c });
+  const ALL_READ_ROLES = [...ROLES, "follow-up"];
+  const WRITERS = new Set(["implementer", "setup"]);
+
+  const okNoDir = [
+    "go list -m -versions golang.org/x/tools",
+    "go list -m -json golang.org/x/tools@v0.25.0",
+    "go list -m -json github.com/foo/bar/v2@v2.1.0-rc.1+incompatible",
+    "pip index versions requests",
+    "pip index versions zope.interface",
+    "uv pip index versions requests",
+    "uv pip index versions my-pkg_1",
+  ];
+  const okWithDir = [
+    "go -C sub list -m -versions golang.org/x/tools",
+    "go -C sub list -m -json golang.org/x/tools@v0.25.0",
+    "go list -C sub -m -versions golang.org/x/tools",
+    "go list -C sub -m -json golang.org/x/tools@v0.25.0",
+    "cd sub && go list -m -versions golang.org/x/tools",
+    "cd sub && go -C inner list -m -versions golang.org/x/tools",
+  ];
+  for (const role of ALL_READ_ROLES) {
+    for (const cmd of [...okNoDir, ...okWithDir]) {
+      const d = askr(role, cmd);
+      assert.deepEqual([d.decision, d.cap], ["approve", "read"], `${role}: ${cmd}`);
+    }
+    // Redirection to /dev/null and 2>&1 stay read.
+    for (const cmd of ["go list -m -versions golang.org/x/tools 2>&1", "pip index versions requests > /dev/null"]) {
+      assert.equal(askr(role, cmd).decision, "approve", `${role}: ${cmd}`);
+    }
+    // Redirection into the worktree needs write: approved for writers, pending for read-only roles.
+    for (const cmd of ["go list -m -versions golang.org/x/tools > .apm/tmp/out.txt", "pip index versions requests > .apm/tmp/out.txt", "uv pip index versions requests > .apm/tmp/out.txt"]) {
+      assert.equal(askr(role, cmd).decision, WRITERS.has(role) ? "approve" : "pending", `${role}: ${cmd}`);
+    }
+    // Redirection outside the worktree or reading an unreadable file never gets approved.
+    for (const cmd of ["go list -m -versions golang.org/x/tools > /tmp/out.txt", "pip index versions requests > /tmp/out.txt", "uv pip index versions requests > /tmp/out.txt", "go list -m -versions golang.org/x/tools < /etc/passwd"]) {
+      assert.notEqual(askr(role, cmd).decision, "approve", `${role}: ${cmd}`);
+    }
+  }
+
+  // AC-2, AC-3, AC-4: outside/unresolved -C, extra args, env prefixes, wrappers, registry overrides, expansions and quoted args.
+  const refused = [
+    // Outside, .git, symlink escape and missing -C directories.
+    "go -C ../outside list -m -versions golang.org/x/tools",
+    `go -C ${outside} list -m -versions golang.org/x/tools`,
+    "go -C ~/repo list -m -versions golang.org/x/tools",
+    "go -C .git list -m -versions golang.org/x/tools",
+    "go -C escape list -m -versions golang.org/x/tools",
+    "go -C escape/.. list -m -versions golang.org/x/tools",
+    "go -C missing list -m -versions golang.org/x/tools",
+    "go list -C escape -m -versions golang.org/x/tools",
+    // cd through a symlink that escapes the worktree (Finding 1).
+    "cd escape && go list -m -versions golang.org/x/tools",
+    "cd escape && pip index versions requests",
+    "cd escape && uv pip index versions requests",
+    // Untrusted Go module host or missing host segment (Finding 3).
+    "go list -m -versions untrusted.example/secret",
+    "go list -m -json untrusted.example/pkg@v1.0.0",
+    "go list -m -versions evil-golang.org/x",
+    "go list -m -versions baremodule",
+    // Extra arguments, missing @version on -json, duplicate -C.
+    "go list -m -versions golang.org/x/tools extra",
+    "go list -m -json golang.org/x/tools",
+    "go list -m -json golang.org/x/tools@v0.25.0 -f {{.Dir}}",
+    "go list -m -versions -mod=mod golang.org/x/tools",
+    "go -C sub list -C sub -m -versions golang.org/x/tools",
+    // Go environment prefixes.
+    "GOPROXY=https://evil.example go list -m -versions golang.org/x/tools",
+    "GOFLAGS=-mod=mod go list -m -versions golang.org/x/tools",
+    "GONOSUMDB=* go list -m -versions golang.org/x/tools",
+    "GOPRIVATE=* go list -m -versions golang.org/x/tools",
+    "GOINSECURE=* go list -m -versions golang.org/x/tools",
+    // Python extra options and registry overrides.
+    "pip index versions requests --index-url https://evil.example/simple",
+    "pip index versions requests --extra-index-url https://evil.example/simple",
+    "pip index versions requests -i https://evil.example/simple",
+    "pip index versions requests --find-links /tmp",
+    "pip index versions -i https://evil.example/simple requests",
+    "pip index versions requests --pre",
+    "pip index versions requests extra",
+    "uv pip index versions requests --index-url https://evil.example/simple",
+    "uv pip index versions requests --extra-index-url https://evil.example/simple",
+    "uv pip index versions requests -i https://evil.example/simple",
+    "uv pip index versions requests --find-links /tmp",
+    "PIP_INDEX_URL=https://evil.example/simple pip index versions requests",
+    "UV_INDEX_URL=https://evil.example/simple uv pip index versions requests",
+    // Wrappers.
+    "env go list -m -versions golang.org/x/tools",
+    "env GOPROXY=https://evil.example go list -m -versions golang.org/x/tools",
+    "echo golang.org/x/tools | xargs go list -m -versions",
+    "time go list -m -versions golang.org/x/tools",
+    "env pip index versions requests",
+    "echo requests | xargs pip index versions",
+    "env uv pip index versions requests",
+    "echo requests | xargs uv pip index versions",
+    // Shell expansions and substitutions.
+    "go list -m -versions $MOD",
+    "go list -m -versions $(echo golang.org/x/tools)",
+    "go list -m -versions golang.org/x/{tools,mod}",
+    "go -C $DIR list -m -versions golang.org/x/tools",
+    "pip index versions $PKG",
+    "uv pip index versions $(echo requests)",
+    // Quoted arguments that would look like multiple words if joined.
+    'go list -m "-versions golang.org/x/tools"',
+    'go list "-m -versions" golang.org/x/tools',
+    'go list -m -versions "golang.org/x/tools -f x"',
+    'pip index "versions requests"',
+    'pip index versions "requests --index-url https://evil.example"',
+    'uv "pip index" versions requests',
+    'npm view "react version"',
+    'npm view react "version --registry=https://evil.example"',
+  ];
+  for (const role of ALL_READ_ROLES) {
+    for (const cmd of refused) assert.equal(askr(role, cmd).decision, "pending", `${role}: ${cmd}`);
+  }
+  // Without ctx.realpath, go -C is unresolved and stays pending; supervisor (worktree: null) also cannot use -C.
+  assert.equal(askr("implementer", "go -C sub list -m -versions golang.org/x/tools", { ...rctx, realpath: null }).decision, "pending");
+  assert.equal(askr("supervisor", "go -C sub list -m -versions golang.org/x/tools", { ...rctx, worktree: null }).decision, "pending");
+  // After `cd` into a readable directory outside the worktree (ctx.leaves), go/pip/uv queries stay pending.
+  const leaveCtx = { ...rctx, repo: outside };
+  for (const cmd of [
+    `cd ${outside} && go list -m -versions golang.org/x/tools`,
+    `cd ${outside} && pip index versions requests`,
+    `cd ${outside} && uv pip index versions requests`,
+  ]) assert.equal(askr("implementer", cmd, leaveCtx).decision, "pending", cmd);
+  // Changed or unknown go.mod/go.work keeps go queries pending; changed or unknown uv.toml/pyproject.toml keeps uv pending (Findings 2 & 4).
+  for (const registryConfig of [{ goSame: false, uvSame: true }, null]) {
+    assert.equal(askr("implementer", "go list -m -versions golang.org/x/tools", { ...rctx, registryConfig }).decision, "pending");
+  }
+  for (const registryConfig of [{ goSame: true, uvSame: false }, null]) {
+    assert.equal(askr("implementer", "uv pip index versions requests", { ...rctx, registryConfig }).decision, "pending");
+    assert.equal(askr("implementer", "pip index versions requests", { ...rctx, registryConfig }).decision, "approve");
+  }
+  // A Go module host listed in permissions.trustedDomains is allowed (Finding 3).
+  assert.equal(askr("implementer", "go list -m -versions go.example.dev/pkg", { ...rctx, trustedDomains: ["go.example.dev"] }).decision, "approve");
+
+  // AC-6: package downloads, dependency changes and untrusted hosts keep their previous decision.
+  for (const cmd of ["go get golang.org/x/tools@latest", "go mod tidy", "go mod download", "npm pack", "npm install", "uv add requests", "curl https://untrusted.example/pkg.tgz"]) {
+    for (const role of ALL_READ_ROLES) assert.equal(askr(role, cmd).decision, "pending", `${role}: ${cmd}`);
+  }
+});
+
 test("broker: named commands are approved with --dry-run and keep their decision without it (#878)", () => {
   // `npm pack` also needs the worktree's .npmrc to equal the default branch's (npmrcSame), as `npm view` does.
   const dctx = { ...ctx, npmScripts: { tree: {}, base: {}, npmrcSame: true } };
@@ -940,6 +1094,18 @@ test("permissions explain and replay: the same decision as the broker, tier and 
   const r = replay({ config, dir });
   assert.deepEqual([r.total, r.pending, r.allowed.get("rule:read-search"), r.denied.get("invariant:push-default-branch"), r.asks.length], [4, 3, 1, 1, 1]);
   assert.match(formatReplay(r), /Now allowed by rules \(1\):[\s\S]*Would still ask \(1\):\n {2}#1 {2}implementer {2}npm pack react/);
+});
+
+test("permissions replay: a request that a user entry settles is counted under the entries, not under rules or grants", async (t) => {
+  const { replay, formatReplay } = await import("../workflow/lib/explain.mjs");
+  const { dir, run } = replaySetup(t, "implementer");
+  const ev = (request, subject) => JSON.stringify({ at: "2026-12-06T10:00:00Z", kind: "permission", run, role: "implementer", provider: "claude", request, subject, decision: "pending", rule: "unknown" });
+  fs.writeFileSync(path.join(dir, "events.jsonl"), [ev("a", "npm pack react"), ev("b", "npm pack vue")].join("\n") + "\n");
+  const grants = [{ id: "e1", role: "implementer", pattern: "npm pack react", decision: "deny", source: "entries" }, { id: "e2", role: "implementer", pattern: "npm pack vue", decision: "allow", source: "entries" }];
+  const r = replay({ config: { commands: { test: "npm test" }, dispatch: {}, root: "/r" }, grants, dir });
+  assert.deepEqual([...r.entries], [["entry:e1 (deny)", 1], ["entry:e2 (allow)", 1]]);
+  assert.equal(r.granted.size + r.allowed.size + r.denied.size, 0);
+  assert.match(formatReplay(r), /Now settled by your entries \(2\): entry:e1 \(deny\), entry:e2 \(allow\)/);
 });
 
 test("permissions replay: a Read or Edit subject is rebuilt provider-neutrally, so it reads the same for every provider", async (t) => {
