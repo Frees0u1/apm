@@ -13,8 +13,8 @@ import { openPrForIssue } from "./link.mjs";
 import { runtimeGates } from "./admit.mjs";
 import { clearStall, readStalls, recordStall } from "./stalls.mjs";
 
-export const DRIFT = "handover-pr-drift";
-export const driftKey = (issue) => `${DRIFT}:${issue}`;
+const DRIFT = "handover-pr-drift";
+const driftKey = (issue) => `${DRIFT}:${issue}`;
 
 // What a PR must look like before it takes the issue's label: its draft state and its newest phase marker.
 const EXPECTED = { PendingDesign: { draft: true, phase: "design-review" }, PendingReview: { draft: false, phase: "awaiting-approval" } };
