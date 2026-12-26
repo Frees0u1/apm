@@ -68,6 +68,36 @@ test("no provider: no job, lastSkip with the reason, an event, and the next time
   assert.equal(getFollowUp(state, "fu-1").lastSkip, null);
 });
 
+// No providerStatus stub: usage data goes through recoveryProviderStatus -> usageProviderStatus with the quota settings.
+// The values follow test/workflow-engine-quota-admission.test.mjs: pausePercent 90 (the kit default), a normal working
+// reading of 45% on the 5h window, a high reading of 96%, and a usage report that is fresh for one hour.
+test("the real quota guard: a normal reading queues, a high reading skips, and the hold ends when the window resets (AC-2)", async () => {
+  const HOUR = 3600_000;
+  const config = { quota: { enabled: true, pausePercent: 90, startWorkPercent: null, providers: { claude: { enabled: true, pausePercent: 90 } } } };
+  const { state, engine } = setup({ config });
+  const usage = (usedPct, fetchedAt, resetsAt) => ({ v: 1, at: iso(fetchedAt), providers: { claude: { status: "available", fetchedAt: iso(fetchedAt), windows: [{ id: "five_hour", label: "5h", usedPct, resetsAt: iso(resetsAt) }], error: null } } });
+  addFollowUp(state, { title: "second", question: "q" });
+  scheduleFollowUp(state, "fu-1", { time: "09:00" });
+  scheduleFollowUp(state, "fu-2", { time: "09:40" });
+  await scheduleStep(engine); // sets both times for tomorrow
+  // Normal reading: below 90%, so the due report queues.
+  engine.clock = local(2026, 12, 27, 9, 5);
+  state.doc("usage").set(usage(45, engine.clock, engine.clock + 3 * HOUR));
+  assert.deepEqual(await scheduleStep(engine), [{ id: "fu-1", queued: true }]);
+  // High reading: over 90%, so the due report skips and names the window and its reset time.
+  engine.clock = local(2026, 12, 28, 9, 5);
+  const resetsAt = engine.clock + 25 * 60_000;
+  state.doc("usage").set(usage(96, engine.clock, resetsAt));
+  const [skipped] = await scheduleStep(engine);
+  assert.equal(skipped.queued, false);
+  assert.match(skipped.reason, /no quota: claude 5h 96% >= 90%, resets /);
+  assert.equal(queued(state).filter((e) => e.job.followUp === "fu-1").length, 1, "no second job for fu-1");
+  // The window resets at 09:30. Nothing is changed by hand: the 09:40 time of fu-2 is due, the report queues.
+  engine.clock = local(2026, 12, 28, 9, 45);
+  assert.ok(engine.clock > resetsAt);
+  assert.deepEqual(await scheduleStep(engine), [{ id: "fu-2", queued: true }]);
+});
+
 test("a provider pause and a dispatch-wide pause skip with a reason (AC-2)", async () => {
   const entries = [{ kind: "pause", provider: "claude", by: "maintainer", reason: "holiday" }];
   const store = { runtime: () => entries };
