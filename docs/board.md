@@ -482,7 +482,7 @@ The store keeps no secret or token. It refuses a value whose text holds a creden
 The store uses `localStorage` when the browser has it and it works. Without `localStorage`, the data stays in memory only and a reload of the board clears it. A write that fails, for example when the quota is full, is ignored.
 
 Tab opens shows `cached` when a feed starts with a saved event. The feed still waits for its first live event.
-
+When you switch repositories, the board checks the repository name in each saved and live event. It ignores events from other repositories.
 
 ### Kept reads
 
@@ -503,6 +503,4 @@ The kept state ends with the first fresh answer of that read. It also ends when 
 
 **Tab opens.** A kept read that supplied the open is one `cached` entry. The fresh read that follows does not add a second entry for the same read.
 
-
-
-The screenshot scenario `kept` makes the Before and After pictures. It fills the kept store, and it holds the reads and feeds open and fails the For you feed. Use `npm run screenshots -- --scenarios kept --views tasks,reviews,stats,docs`.
+The screenshot scenario `kept` fills the store and holds the tab reads and feeds open. The For you feed fails. Use `npm run screenshots -- --scenarios kept --views tasks,reviews,stats,docs`.

@@ -766,7 +766,6 @@ export function NeedsYou(p: {
   const marks = p.sources.filter(actionsLocked).map((s) => (
     <View key={s.repo}>
       <OldDataMark gate={mergeGates(s.stale ? s.gate : null, s.inboxStale ? s.inboxGate : null)} what={t("needsYou.waitsIn", { repo: s.repo })} />
-
     </View>
   ));
   const anyHandled = p.sources.some((s) => s.needsYou?.handled?.length);
