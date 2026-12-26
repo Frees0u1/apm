@@ -389,7 +389,7 @@ const inboxAll = inboxSchema.parse(scenario === "quiet" || scenario.startsWith("
   mergeQueue: scenario === "queue-paused" ? { ...mergeQueue, paused: "main is red: the Release workflow failed on the last merge; fix main, then resume the queue" } : mergeQueue,
 });
 // The scenario "decision-card": one decision card with all four actions (Show actions, Details, Start discussion, Open chat) and no other card.
-const inbox = scenario === "decision-card"
+const inbox = scenario === "decision-card" || scenario === "kept"
   ? { ...inboxAll, permissions: [], decisions: inboxAll.decisions.filter((d) => d.id === "d-7"), noVerdict: [], toApprove: [] }
   : inboxAll;
 // The scenario "failed": two failed requests (an agent failure and a GitHub failure); Clear removes one.

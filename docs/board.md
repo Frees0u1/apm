@@ -82,6 +82,10 @@ The title names the repository the board shows. With several repositories it is 
 - **Failed.** The feed has no data, and it failed, closed, or stalled (no first event in 15 s). The view shows an inline error and a **Retry** button in place of the skeleton. A stall says `No answer yet`. **Retry** starts a new subscription, and the view shows its skeleton again.
 - **Data.** An event arrived. The view shows the data. An event that arrives after the stall also replaces the error. No **Retry** is necessary.
 
+- **Saved data.** The view shows the last saved event and its age. If the feed fails or stalls, the error and **Retry** appear above the data. The first live event replaces the saved event and clears the mark and error.
+
+In **Needs you**, the board disables decisions, discussion, questions, intake and permission answers while either the inbox or For you shows saved data. Both feeds must deliver a live event to enable these actions.
+
 The views and their feeds:
 
 | View | Feed |
@@ -440,14 +444,14 @@ To copy the times, press **Copy diagnostics** in About. The text ends with the s
 
 ### Kept data
 
-The board keeps the last good answer of some feeds and reads on the device. A tab can show this answer at once while the live answer is on its way. The store is `client/kept-data.ts`. This change adds the store only. The tabs do not use it yet.
+The board keeps the last good answer of some feeds and reads on the device. A tab can show this answer at once while the live answer is on its way. The store is `client/kept-data.ts`. The five feeds use the store. Tab reads still wait for their answers.
 
 The store keeps these contracts and no others:
 
 - Feeds: `engineStatus`, `inbox`, `runsFeed`, `runtimeFeed` and `forYouFeed`.
 - Reads: `boardIssues`, `boardPrs`, `boardIssuePreview`, `boardPrPreview`, `lineAt`, `attentionPage`, `runsPage`, `docsList`, `agentStats`, `supervisorSummary` and `whoami`.
 
-The key of an entry is `apm.kept.v1:<repository>:<contract>`, so each repository has its own entry for each contract. A new answer replaces the old entry. The store gives an entry back only when its value matches the schema of the contract. The store deletes an entry that is older than 7 days, that does not match the schema, or that is not valid JSON.
+The board uses the lower-case repository name for feeds. The key of an entry is `apm.kept.v1:<repository>:<contract>`, so each repository has its own entry for each contract. A new answer replaces the old entry. The store gives an entry back only when its value matches the schema of the contract. The store deletes an entry that is older than 7 days, that does not match the schema, or that is not valid JSON.
 
 The store has these limits:
 
@@ -459,4 +463,4 @@ The store keeps no secret or token. It refuses a value whose text holds a creden
 
 The store uses `localStorage` when the browser has it and it works. Without `localStorage`, the data stays in memory only and a reload of the board clears it. A write that fails, for example when the quota is full, is ignored.
 
-A tab open can record a kept read as `cached`, as it does for a feed that already held data.
+Tab opens shows `cached` when a feed starts with a saved event. The feed still waits for its first live event.

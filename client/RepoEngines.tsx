@@ -5,7 +5,7 @@
 // It shares the same cached `engine panel --live --json` read as EngineChip on the server (server/apm.ts).
 // The shell also keeps the For you model (`apm.for-you`) of the selected repository: Needs you, In flight and the For you badge read it.
 import { createContext, useContext, useEffect, useMemo, useSyncExternalStore, type ReactNode } from "react";
-import { inboxItems, type EngineStatus, type InFlightRow, type RepoEngineSnapshot } from "../shared/contracts";
+import { inboxItems, type FeedGateState, type EngineStatus, type InFlightRow, type RepoEngineSnapshot } from "../shared/contracts";
 import type { MergedRow } from "../shared/panel.ts";
 import { useForYouFeed, useShellEngine, useTabEngine } from "./Apm";
 import { answered } from "./answered";
@@ -26,6 +26,10 @@ export const RepoEnginesContext = createContext<Map<string, RepoEngineSnapshot>>
 // (a source the server could not read; the model holds what the other sources gave). `feedError` is why the subscription
 // failed or stalled before its first push; `retry` opens it again.
 export type ForYouShown = {
+  stale?: boolean;
+  inboxStale?: boolean;
+  gate?: FeedGateState;
+  inboxGate?: FeedGateState;
   needsYou: NeedsYouModel | null; inFlight: InFlightRow[] | null; recentlyMerged: MergedRow[]; acted: InFlightActed[]; error: string | null; feedError: string | null; retry?: () => void;
 };
 export const ForYouContext = createContext<Map<string, ForYouShown>>(new Map());
@@ -43,8 +47,8 @@ const FOR_YOU_VIEW: readonly string[] = ["reviews"];
 export function RepoEnginesProvider({ repo, children }: { repo: string; children: ReactNode }) {
   const snap = useShellEngine(repo);
   useEffect(() => {
-    if (snap.inbox) answered.settleInbox(repo, snap.inbox); // ignores a failed read: its empty lists say nothing about the cards
-  }, [repo, snap.inbox]);
+    if (snap.inbox && !snap.gates.inbox.stale) answered.settleInbox(repo, snap.inbox); // ignores a failed read: its empty lists say nothing about the cards
+  }, [repo, snap.inbox, snap.gates.inbox.stale]);
   // The cards the user just answered stay out of every inbox reader, and out of the For you model below, until the engine drops them (client/answered.ts).
   const version = useSyncExternalStore(answered.subscribe, answered.version);
   const shown = useMemo(() => {
@@ -67,6 +71,8 @@ export function RepoEnginesProvider({ repo, children }: { repo: string; children
     const acted = applied.actedPrs(k);
     const needs = feed ? answered.overlayNeedsYou(k, feed.forYou.needsYou) : null;
     const value: ForYouShown = {
+      stale: forYou.stale, inboxStale: snap.gates.inbox.stale,
+      gate: forYou.gate, inboxGate: snap.gates.inbox,
       needsYou: needs ? dropNeeds(needs, (it) => it.kind === "pr" && acted.has(it.pr)) : null,
       inFlight: feed?.forYou.inFlight ?? null,
       recentlyMerged: feed?.forYou.recentlyMerged ?? [],
@@ -76,7 +82,7 @@ export function RepoEnginesProvider({ repo, children }: { repo: string; children
       retry: forYou.gate.retry,
     };
     return new Map<string, ForYouShown>([[k, value]]);
-  }, [repo, forYou.data, forYou.gate, version, actVersion]);
+  }, [repo, forYou.data, forYou.gate, snap.gates.inbox, version, actVersion]);
   return (
     <RepoEnginesContext.Provider value={shown}>
       <ForYouContext.Provider value={forYouShown}>{children}</ForYouContext.Provider>

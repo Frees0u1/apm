@@ -16,13 +16,13 @@ type T = ReturnType<typeof useT>;
 export const STALLED_TEXT = "common.feed.stalled" satisfies MessageKey;
 const CLOSED_TEXT = "common.feed.closed" satisfies MessageKey;
 
-export function feedGate(t: T, s: FeedWatchView, hasData: boolean): FeedGateResult {
-  if (hasData) return { state: "data", error: null };
+export function feedGate(t: T, s: FeedWatchView, hasData: boolean, stale = false): FeedGateResult {
+  if (hasData && !stale) return { state: "data", error: null };
   // The transport wraps an RPC error ("Request failed: <reason> requestType=… code=…"); the view shows the reason.
   if (s.status === "error") return { state: "failed", error: s.error?.message ? errorText(s.error.message) : t(CLOSED_TEXT) };
   if (s.status === "closed") return { state: "failed", error: t(CLOSED_TEXT) };
   if (s.stalled) return { state: "failed", error: t(STALLED_TEXT) };
-  return { state: "loading", error: null };
+  return { state: hasData ? "data" : "loading", error: null };
 }
 
 // A status event with no engine panel is data that a panel view cannot show: the panel read failed (error), or this host
@@ -43,5 +43,12 @@ export function mergeGates(...gates: (FeedGateState | null | undefined)[]): Feed
   if (failed) state = "failed";
   else if (loading) state = "loading";
   const retry = () => { for (const g of known) if (g.state !== "data") g.retry(); };
-  return { state, error: failed?.error ?? null, retry };
+  const saved = known.flatMap((g) => g.stale && g.keptAt != null ? [g.keptAt] : []);
+  const age = saved.length ? { stale: true, keptAt: Math.min(...saved) } : {};
+  return { ...age, state, error: failed?.error ?? null, retry };
+}
+
+export function savedText(t: T, keptAt: number, now: number) {
+  const minutes = Math.max(0, Math.floor((now - keptAt) / 60_000));
+  return minutes ? t("common.feed.saved", { minutes }) : t("common.feed.justSaved");
 }

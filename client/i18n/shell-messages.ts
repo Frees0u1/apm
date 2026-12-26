@@ -4,6 +4,7 @@
 import type { Message } from "../../shared/i18n/catalogs/en.mjs";
 
 export const shellMessages = {
+  "common.feed.justSaved": "Saved less than a minute ago",
   // Stats KPI tiles (client/stats-kpis.ts).
   "stats.kpi.merged": "Merged PRs",
   "stats.kpi.cycle": "Median cycle time",

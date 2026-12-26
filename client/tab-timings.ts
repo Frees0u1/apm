@@ -37,7 +37,7 @@ export type TabOpenRecord = {
 };
 
 // What a read or a subscription reports when it ends. A handle belongs to the open that started it: it never writes to a newer one.
-export type PartHandle = { end(status?: Exclude<PartStatus, "pending" | "cached">): void };
+export type PartHandle = { end(status?: Exclude<PartStatus, "pending">): void };
 const NO_HANDLE: PartHandle = { end() {} };
 
 export function createTabTimings(deps: { now(): number } = { now: () => performance.now() }) {

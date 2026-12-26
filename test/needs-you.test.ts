@@ -3,11 +3,18 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { APPLIED_TTL_MS, createApplied } from "../client/applied.ts";
-import { CATEGORY_TAG, dropNeeds, filterNeeds, hideNoteForMark, needsFilter, needsPrKeys, NO_COUNTS, prKey, showLegacySupervisorNote, SUPERVISOR_STATUS_TAG, sumCounts, supervisorTagLabel } from "../client/needs-you.ts";
+import { actionsLocked, CATEGORY_TAG, dropNeeds, filterNeeds, hideNoteForMark, needsFilter, needsPrKeys, NO_COUNTS, prKey, showLegacySupervisorNote, SUPERVISOR_STATUS_TAG, sumCounts, supervisorTagLabel } from "../client/needs-you.ts";
 import { t } from "../client/i18n/index.ts";
 import forYouZhCN from "../client/i18n/zh-CN/for-you.ts";
 import { classifyForYou } from "../shared/for-you.mjs";
 import type { ForYou } from "../shared/panel.ts";
+
+test("either saved feed locks answers until both feeds are fresh", () => {
+  assert.equal(actionsLocked({ stale: true, inboxStale: true }), true);
+  assert.equal(actionsLocked({ stale: false, inboxStale: true }), true);
+  assert.equal(actionsLocked({ stale: true, inboxStale: false }), true);
+  assert.equal(actionsLocked({ stale: false, inboxStale: false }), false);
+});
 
 const counts = (over: Partial<typeof NO_COUNTS>) => ({ ...NO_COUNTS, ...over });
 
