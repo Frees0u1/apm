@@ -62,7 +62,7 @@ Paseo reports each provider account's usage windows. On every tick, the engine c
 When the quota guard is enabled (`apm-flow quota set --enabled true`):
 
 - A provider over `quota.pausePercent` is paused until its window resets, and admission falls back to the next provider for that role.
-- For each guarded pool with fresh usage, subtract 5 percentage points from session headroom for each pending turn and each start that the provider read does not cover. Only a read strictly after the start covers it, even if the turn ended. Admission and Backlog require more than 5 points left. If counted starts cause a wait, the engine requests a fresh read at most once per minute per pool. Other providers can take the work.
+- For each guarded pool with fresh usage, subtract 5 percentage points from session headroom for each pending turn and each start that the provider read does not cover. Only a read strictly after the start covers it, even if the turn ended. Admission and Backlog require more than 5 points left. When counted starts refuse a job, or stop a Backlog issue that the engine could promote, the engine requests a fresh read of the held pool. It requests at most once per minute per pool. A start on another pool requests no read. Other providers can take the work.
 - New work can use an available fallback provider.
 - The supervisor waits for its existing provider.
 - An active run that receives an explicit Antigravity quota rejection waits for its pool and resumes in the original agent (see [session recovery](workflow.md#session-recovery)).
