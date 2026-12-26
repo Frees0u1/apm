@@ -6,7 +6,7 @@ import test from "node:test";
 import { formatEngineStatus } from "../workflow/lib/engine/cli.mjs";
 import { tick } from "../workflow/lib/engine/tick.mjs";
 import { makeGh, setGhStep, withGhMeter } from "../workflow/lib/github.mjs";
-import { setup } from "./engine-tick-helper.mjs";
+import { attachStore, setup } from "./engine-tick-helper.mjs";
 
 const TOKEN = "ghp_" + "a".repeat(30);
 
@@ -98,4 +98,12 @@ test("tick: engine.json holds the gh totals, by step and by kind; status prints 
   delete health.gh;
   fs.writeFileSync(path.join(dir, "engine.json"), JSON.stringify(health));
   assert.doesNotMatch(formatEngineStatus(dir, [], now, { currentVersion: "0.7.1" }), /gh calls/);
+});
+
+test("hard-off tick: engine.json holds a gh record too (AC-3)", async (t) => {
+  const { dir, engine } = setup(t);
+  attachStore(t, engine).addRuntime({ kind: "pause", hard: true, drain: false, by: "alice", reason: "stop" });
+  const result = await tick(engine);
+  assert.equal(result.hardOff, true);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, "engine.json"), "utf8")).gh, { calls: 0, ms: 0, steps: {}, kinds: {} });
 });
