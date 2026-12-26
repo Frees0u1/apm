@@ -72,6 +72,10 @@ function checkedMessage(msg, field) {
 // options: [{id, label, labelMsg?, effect, effectMsg?}], maintainerOnly?, run?, context? }. `key` names the situation: while a
 // request with the same key is open it is returned as it is; an open one of the same kind and target with another key is
 // superseded by the new one. Returns { created, decision, superseded }.
+function canReplace(same, req) {
+  return req.replaceOpen && !same.options.some((o) => o.id === "fresh");
+}
+
 export function requestDecision(st, req, now = Date.now()) {
   if (!DECISION_KINDS.includes(req.kind)) throw new Error(`a decision kind is one of ${DECISION_KINDS.join(", ")}`);
   if (!req.key) throw new Error("a decision request needs a key");
@@ -98,7 +102,7 @@ export function requestDecision(st, req, now = Date.now()) {
   return state.lock("decisions", () => {
     const all = state.decisions.all();
     const same = all.find((d) => d.status === "open" && d.key === req.key);
-    if (same) return { created: false, decision: same, superseded: null };
+    if (same && !canReplace(same, req)) return { created: false, decision: same, superseded: null };
     const seq = state.decisions.nextSeq();
     const id = `d-${seq}`;
     const at = new Date(now).toISOString();

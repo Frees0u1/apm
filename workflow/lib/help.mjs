@@ -370,6 +370,8 @@ Work
                                             an implementer handed over)
   quota [--json]                            each provider of the active profile: its usage windows from Paseo (cached by
                                             the engine every tick), the pause threshold and any provider pause
+  quota restored <provider> [--by <name>] [--json]
+                                            check quota after an account change and restart waiting work on fresh agents
   quota set [--enabled true|false] [--pause <1-100>] [--backlog <1-100>] [--provider <name>]
                                             update quota settings in your active local profile
   corrections <pr>                          check the PR body's Corrections and Reviewer findings tables: every row names

@@ -103,6 +103,7 @@ export const FLAGS = {
   "report parse": { "--pr": true, "--issue": true, "--json": false, "--role": true, "--since": true, "--run": true },
   "report template": { "--role": true, "--status": true, "--issue": true, "--pr": true, "--head": true },
   quota: { "--json": false },
+  "quota restored": { "--json": false, "--by": true },
   "quota set": { "--enabled": true, "--pause": true, "--backlog": true, "--provider": true, "--json": false },
   corrections: { "--body-file": true, "--base": true },
   artifacts: { "--body-file": true, "--base": true, "--design": false },
