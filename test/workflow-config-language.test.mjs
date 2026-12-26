@@ -25,6 +25,18 @@ test("language: preserve the exact text outside the move", () => {
   }
 });
 
+test("language: keep short comment indents and an empty intake mapping", () => {
+  for (const comment of ["# Text language", "### Text language", " # Text language"]) {
+    const { root, store } = setup({ example: `intake: # Input: text\n${comment}\n  language: en\n` });
+    applyLanguage(store);
+    assert.equal(read(path.join(root, ".github", "apm.example.yml")),
+      `intake: {} # Input: text\nsubmit:\n  ${comment.trimStart()}\n  language: en\n`);
+  }
+  const { root, store } = setup({ example: 'intake:\n  language: ""' });
+  applyLanguage(store);
+  assert.equal(read(path.join(root, ".github", "apm.example.yml")), "intake: {}");
+});
+
 test("language: refuse unsafe mappings and references", () => {
   for (const example of [
     "intake: {language: en}\n",
@@ -33,6 +45,9 @@ test("language: refuse unsafe mappings and references", () => {
     "default: &lang en\nintake:\n  language: *lang\n",
   ]) {
     const { root, store } = setup({ example });
+    const plan = planLanguage(store);
+    assert.deepEqual(plan.files, []);
+    assert.match(formatLanguage(plan), /blocked: .*edit it by hand/);
     assert.throws(() => applyLanguage(store), /edit it by hand/);
     assert.equal(read(path.join(root, ".github", "apm.example.yml")), example);
   }

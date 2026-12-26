@@ -15,9 +15,11 @@ function removePair(lines, pair, line) {
   const key = line(pair.key.range[0]);
   const indent = lines[key].search(/\S/);
   let start = key;
-  while (pair.key.commentBefore && start && lines[start - 1].trimStart().startsWith("#")) start--;
+  // YAML can attach the first comment to the mapping instead of its first key.
+  while (start && lines[start - 1].trimStart().startsWith("#")) start--;
   const end = endLine(pair.value, line);
-  const block = lines.slice(start, end).map(s => s.slice(indent));
+  const padding = new RegExp(`^ {0,${indent}}`);
+  const block = lines.slice(start, end).map(s => s.replace(padding, ""));
   return { start, end, block, indent };
 }
 
@@ -47,8 +49,7 @@ function ensureSection(lines, parent, { key, after }, block, line) {
   return { at, block: body };
 }
 
-export function spliceKey(text, move, { source, oldKey, section, newKey }) {
-  const doc = YAML.parseDocument(text);
+export function spliceKey(text, doc, move, { source, oldKey, section, newKey }) {
   const map = doc.get(source, true);
   const pair = map?.items?.find(p => p.key.value === oldKey);
   const edited = doc.clone();
@@ -79,6 +80,12 @@ export function spliceKey(text, move, { source, oldKey, section, newKey }) {
     const header = parent.items.find(p => p.key.value === section);
     insertion = { at: line(header.key.range[0]), block: indentBlock(comments, indent) };
   }
+  if (map.items.length === 1 && parent === doc.contents) {
+    const header = doc.contents.items.find(p => p.value === map);
+    const index = line(header.key.range[0]);
+    const colon = header.key.range[1] - text.lastIndexOf("\n", header.key.range[0] - 1) - 1;
+    lines[index] = lines[index].slice(0, colon) + lines[index].slice(colon).replace(/^:/, ": {}");
+  }
   lines.splice(start, end - start);
   if (insertion) {
     const at = insertion.at >= end ? insertion.at - (end - start) : insertion.at;
@@ -86,5 +93,5 @@ export function spliceKey(text, move, { source, oldKey, section, newKey }) {
   }
   const next = lines.join(newline);
   if (!isDeepStrictEqual(YAML.parse(next), YAML.parse(String(edited)))) throw new Error("Data mismatch");
-  return next;
+  return { action, next };
 }

@@ -48,20 +48,25 @@ export function moveLanguageKey(doc) {
 
 // What still names the old key: { repo, files: [{ file, kind, action }], errors, branches }.
 // `gh` (optional) lists the open PR branches whose example file still has it.
-export function planLanguage(store, { gh = null } = {}) {
+export function planLanguage(store, { gh = null, edits } = {}) {
   const files = [];
   const errors = [];
   const file = path.join(store.root, EXAMPLE);
   let doc = null;
+  let text;
   try {
-    doc = YAML.parseDocument(fs.readFileSync(file, "utf8"));
+    text = fs.readFileSync(file, "utf8");
+    doc = YAML.parseDocument(text);
   } catch {
     doc = null;
   }
   if (doc && !doc.errors.length) {
     try {
-      const action = moveLanguageKey(doc);
-      if (action) files.push({ file, kind: "example", action });
+      const edit = spliceKey(text, doc, moveLanguageKey, { source: "intake", oldKey: "language", section: "submit", newKey: "language" });
+      if (edit) {
+        files.push({ file, kind: "example", action: edit.action });
+        edits?.set(file, edit.next);
+      }
     } catch (e) {
       errors.push(`example apm.example.yml: ${e.message}; edit it by hand (move intake.language to submit.language)`);
     }
@@ -85,16 +90,11 @@ export function formatLanguage(plan, { applied = false } = {}) {
 // Writes the plan, listed again from the file. Returns { files } count.
 export function applyLanguage(store) {
   const done = { files: 0 };
-  for (const c of planLanguage(store).files) {
-    const text = fs.readFileSync(c.file, "utf8");
-    let next;
-    try {
-      next = spliceKey(text, moveLanguageKey, { source: "intake", oldKey: "language", section: "submit", newKey: "language" });
-    } catch {
-      throw new Error(`${c.file}: could not change intake.language without breaking the file; edit it by hand`);
-    }
-    if (next === null) continue;
-    atomicWrite(c.file, next);
+  const edits = new Map();
+  const plan = planLanguage(store, { edits });
+  if (plan.errors.length) throw new Error(plan.errors[0]);
+  for (const c of plan.files) {
+    atomicWrite(c.file, edits.get(c.file));
     done.files += 1;
   }
   return done;
