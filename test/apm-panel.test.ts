@@ -2293,5 +2293,8 @@ test("apm server: Always allow sends no entry flag; the card's editor sends --pa
   assert.deepEqual(await apm.permissionMatch("acme/widgets", { role: "implementer", pattern: "npm pack *", decision: "allow", run: "r1", request: "q1" }), { count: 2, window: "7d", coversRequest: true });
   assert.deepEqual(await apm.permissionMatch("acme/widgets", { role: "*", pattern: "npm *" }), { count: 0, window: "7d", coversRequest: null });
   assert.equal(f.calls.every((c) => !c.args.includes("--by")), true, "the count is a read");
+  for (const c of f.calls) {
+    for (const a of c.args.filter((x) => x.startsWith("--"))) assert.ok(a in FLAGS["permissions match"], `permissions match does not accept ${a}`);
+  }
   await assert.rejects(apm.permissionMatch("acme/other", { role: "*", pattern: "x" }), /not one of the configured repositories/);
 });
