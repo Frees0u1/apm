@@ -161,12 +161,14 @@ test("old formats: grant, ls and revoke keep their output; the warning is a sepa
   assert.match(ls.out, new RegExp(`^${id}  implementer: cat \\*  \\(alice, `));
   assert.doesNotMatch(ls.out, /warning/);
   assert.deepEqual(grantsList(store, { json: true }).json, store.grants());
-  assert.match(ls.warn, /^warning: old permission formats in use: 1 grant\(s\) in permissions\.yml and 1 rule\(s\) with no id\./);
-  assert.match(ls.warn, /keep working/);
-  assert.match(ls.warn, /id:/);
-  assert.match(ls.warn, /permissions entry add/);
-  assert.equal(entryList(store).warn, ls.warn);
-  assert.equal(entryList(store, { json: true }).warn, ls.warn);
+  assert.equal(ls.warn, undefined, "grantsList stays the data call the board reads; the CLI adds the warning");
+  const warn = legacyWarning(store);
+  assert.match(warn, /^warning: old permission formats in use: 1 grant\(s\) in permissions\.yml and 1 rule\(s\) with no id\./);
+  assert.match(warn, /keep working/);
+  assert.match(warn, /id:/);
+  assert.match(warn, /permissions entry add/);
+  assert.equal(entryList(store).warn, warn);
+  assert.equal(entryList(store, { json: true }).warn, warn);
   assert.deepEqual([read(exampleFile), read(store.permissionsFile)], before);
   assert.equal(grantRevoke(store, id, { by: "alice" }).out, `revoked ${id} (implementer: cat *)`);
 });
@@ -176,7 +178,6 @@ test("old formats: no warning when every entry is current", () => {
   assert.equal(legacyWarning(store), undefined);
   assert.equal(add(store, { role: "implementer", match: "rm *", decision: "deny" }).warn, undefined);
   assert.equal(entryList(store).warn, undefined);
-  assert.equal(grantsList(store).warn, undefined);
 });
 
 test("flags: the entry group accepts its flags", () => {

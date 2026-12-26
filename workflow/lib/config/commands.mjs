@@ -485,9 +485,8 @@ export function configView(store, { primary } = {}) {
 // --- permission grants
 export function grantsList(store, { json = false } = {}) {
   const grants = store.grants();
-  const warn = legacyWarning(store);
-  if (json) return { json: grants, warn };
-  return { out: grants.length ? grants.map(describeGrant).join("\n") : "no permission grants", warn };
+  if (json) return { json: grants };
+  return { out: grants.length ? grants.map(describeGrant).join("\n") : "no permission grants" };
 }
 
 // One warning for the old formats (a grant, a rule with no id), or undefined. It goes to stderr and no file changes. A

@@ -101,7 +101,8 @@ async function permissionsRules(cli, k, policy) {
 function permissionsGrants(cli, { v2ctx, byLogin }, v2) {
   const { cmd, sub, option } = cli;
   const { store, root } = v2ctx();
-  if (sub === "ls" || sub === "list") return cli.emit(cmd, () => v2.grantsList(store, { json: cli.flag("--json") }));
+  // The migration warning is for this command only: `config --view --json` (a board poll) reads grantsList without it.
+  if (sub === "ls" || sub === "list") return cli.emit(cmd, () => ({ ...v2.grantsList(store, { json: cli.flag("--json") }), warn: v2.legacyWarning(store) }));
   const by = byLogin(root);
   if (sub === "revoke") return cli.emit(cmd, () => v2.grantRevoke(store, cli.arg(2), { by }));
   return cli.emit(cmd, () => v2.grantAdd(store, { role: option("--role"), pattern: option("--pattern"), reason: option("--reason"), provider: option("--provider"), by, for: option("--for"), until: option("--until") }));
