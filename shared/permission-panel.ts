@@ -37,3 +37,11 @@ export const permissionEntryInput = z.object({
   for: z.string().min(1).optional(), until: z.string().min(1).optional(), reason: z.string().optional(),
 });
 export type PermissionEntryInput = z.infer<typeof permissionEntryInput>;
+
+// The 7-day match count of an edited pattern on a permission card (`permissions match --json`). `coversRequest` is null
+// when no run and request were given.
+export const permissionMatchSchema = z.object({ count: z.number(), window: z.string(), coversRequest: z.boolean().nullable() });
+export type PermissionMatch = z.infer<typeof permissionMatchSchema>;
+
+// The edited entry of "Always allow" on a permission card: each field is sent only when it is set.
+export type PermissionAnswerEntry = { pattern?: string; decision?: PermissionDecision; role?: string; scope?: PermissionScope };

@@ -2272,3 +2272,26 @@ test("apm server: compact status event omits outbox, models and window histories
   ctl1.abort();
   ctl2.abort();
 });
+
+test("apm server: Always allow sends no entry flag; the card's editor sends --pattern, --decision, --role and --scope; the match count is a read", async () => {
+  const f = fakes();
+  f.outputs["permissions match --role implementer --pattern npm pack * --decision allow --run r1 --request q1 --json"] = { count: 2, window: "7d", coversRequest: true };
+  f.outputs["permissions match --role * --pattern npm * --json"] = { count: 0, window: "7d", coversRequest: null };
+  const apm = createApm(f.deps);
+  await apm.permission("acme/widgets", "r1", "q1", "always");
+  await apm.permission("acme/widgets", "r1", "q1", "always", undefined, undefined, undefined, undefined, {});
+  await apm.permission("acme/widgets", "r1", "q1", "always", undefined, undefined, undefined, undefined, { pattern: "npm pack *", decision: "deny", role: "*", scope: "local" });
+  for (const c of f.calls) {
+    for (const a of c.args.filter((x) => x.startsWith("--"))) assert.ok(a in FLAGS["engine permission"], `engine permission does not accept ${a}`);
+  }
+  assert.deepEqual(f.calls.map((c) => c.args), [
+    ["engine", "permission", "r1", "q1", "always", "--by", "alice"],
+    ["engine", "permission", "r1", "q1", "always", "--by", "alice"],
+    ["engine", "permission", "r1", "q1", "always", "--pattern", "npm pack *", "--decision", "deny", "--role", "*", "--scope", "local", "--by", "alice"],
+  ]);
+  f.calls.length = 0;
+  assert.deepEqual(await apm.permissionMatch("acme/widgets", { role: "implementer", pattern: "npm pack *", decision: "allow", run: "r1", request: "q1" }), { count: 2, window: "7d", coversRequest: true });
+  assert.deepEqual(await apm.permissionMatch("acme/widgets", { role: "*", pattern: "npm *" }), { count: 0, window: "7d", coversRequest: null });
+  assert.equal(f.calls.every((c) => !c.args.includes("--by")), true, "the count is a read");
+  await assert.rejects(apm.permissionMatch("acme/other", { role: "*", pattern: "x" }), /not one of the configured repositories/);
+});

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { APPLIED_TTL_MS, createApplied } from "../client/applied.ts";
-import { actionsLocked, CATEGORY_TAG, dropNeeds, filterNeeds, hideNoteForMark, needsFilter, needsPrKeys, NO_COUNTS, prKey, showLegacySupervisorNote, SUPERVISOR_STATUS_TAG, sumCounts, supervisorTagLabel } from "../client/needs-you.ts";
+import { actionsLocked, CATEGORY_TAG, dropNeeds, entryFormOf, entryMatchKey, entryRespondFields, entryRoles, entrySaveReady, filterNeeds, patchEntryForm, hideNoteForMark, needsFilter, needsPrKeys, NO_COUNTS, prKey, showLegacySupervisorNote, SUPERVISOR_STATUS_TAG, sumCounts, supervisorTagLabel } from "../client/needs-you.ts";
 import { t } from "../client/i18n/index.ts";
 import forYouZhCN from "../client/i18n/zh-CN/for-you.ts";
 import { classifyForYou } from "../shared/for-you.mjs";
@@ -171,4 +171,52 @@ test("a fetch permission card names the domain on Always allow, in English and C
   // The zh-CN part is not a registered catalog yet: read its messages directly.
   assert.equal(forYouZhCN["needsYou.permission.alwaysAllowDomain"], "始终允许 {domain}");
   assert.equal(forYouZhCN["needsYou.permission.alwaysAllow"], "始终允许");
+});
+
+test("the entry editor starts at what Always allow saves, and every role choice is the run's role or all roles", () => {
+  assert.deepEqual(entryFormOf({ pattern: "npm pack *", role: "implementer" }), { pattern: "npm pack *", decision: "allow", role: "implementer", scope: "local" });
+  assert.deepEqual(entryRoles("implementer"), ["implementer", "*"]);
+  assert.deepEqual(entryRoles("*"), ["*"]);
+});
+
+test("choosing all roles moves a repository scope back to local, because the engine refuses that pair", () => {
+  const form = patchEntryForm(entryFormOf({ pattern: "npm *", role: "implementer" }), { scope: "repo" });
+  assert.equal(form.scope, "repo");
+  assert.equal(patchEntryForm(form, { role: "*" }).scope, "local");
+  assert.equal(patchEntryForm(form, { decision: "deny" }).scope, "repo");
+});
+
+test("Save needs a pattern and an answer for the current fields that says the pattern covers the request (AC-4)", () => {
+  const form = entryFormOf({ pattern: "npm pack *", role: "implementer" });
+  const key = entryMatchKey(form);
+  assert.equal(entrySaveReady(form, null), false, "count still loading");
+  assert.equal(entrySaveReady(form, { key, count: 2, coversRequest: true }), true);
+  assert.equal(entrySaveReady(form, { key, count: 2, coversRequest: false }), false, "pattern does not cover the request");
+  assert.equal(entrySaveReady(form, { key, count: 2, coversRequest: null }), false, "no run and request to judge");
+  assert.equal(entrySaveReady(form, { key, error: "boom" }), false, "failed read");
+  // A late answer for an older pattern does not enable Save for the current one.
+  const edited = patchEntryForm(form, { pattern: "npm view *" });
+  assert.equal(entrySaveReady(edited, { key, count: 2, coversRequest: true }), false);
+  assert.equal(entrySaveReady({ ...form, pattern: "  " }, { key: entryMatchKey({ ...form, pattern: "  " }), count: 0, coversRequest: true }), false, "empty pattern");
+  // The scope does not change the count, so it does not change the key.
+  assert.equal(entryMatchKey(patchEntryForm(form, { scope: "repo" })), key);
+});
+
+test("Save sends all four fields with the pattern trimmed; Always allow sends none and keeps its confirmation (AC-1, AC-2)", () => {
+  assert.deepEqual(entryRespondFields({ pattern: " npm pack * ", decision: "ask", role: "*", scope: "local" }), { pattern: "npm pack *", decision: "ask", role: "*", scope: "local" });
+  const src = readFileSync(new URL("../client/NeedsYou.tsx", import.meta.url), "utf8");
+  assert.match(src, /p\.respond\(\{ repo, run: q\.run, request: q\.request, answer: "always" \}\), t\("needsYou\.permission\.allowedInAll"/);
+  assert.match(src, /if \(confirm\.press\(key\) !== "confirm"\) return;/);
+  assert.match(src, /answer: "always", \.\.\.entryRespondFields\(form\)/);
+});
+
+test("the entry editor strings exist in English and Chinese, terse and without placeholders the other side lacks (AC-5)", () => {
+  for (const k of ["editEntry", "editEntryA11y", "entrySave", "entrySaved", "entryCounting", "entryCount", "entryCountFailed", "entryNoCover"] as const) {
+    const key = `needsYou.permission.${k}` as const;
+    const en = t(key, { pattern: "p", count: 3, error: "e" });
+    assert.ok(en && en !== key, key);
+    assert.ok(forYouZhCN[key], `zh-CN ${key}`);
+    assert.ok(en.length <= 40, `${key} stays short`);
+  }
+  assert.equal(t("needsYou.permission.entryCount", { count: 3 }), "3 in 7 days");
 });

@@ -173,6 +173,8 @@ const out = {
   "apm.profile.save": { ok: true },
   // The match count of the Add permission entry sheet. The names are strings so a --ref run still builds against a base without the RPC.
   "apm.permissions.replay": { matched: 3, total: 41, unjudged: 0, skipped: 0 },
+  // The match count of the entry editor on a permission card (`--open "Edit entry"` shows it open).
+  "apm.permissions.match": { count: 4, window: "7d", coversRequest: true },
   "apm.permissions.entry.add": { ok: true, message: "added" },
   // The review sheet of the first PR to review: a long summary, so the pinned footer is visible, and the actions it can take.
   [prSummary.name]: {

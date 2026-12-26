@@ -274,7 +274,14 @@ The For you tab opens with **Needs you**. Needs you shows the `needsYou` part of
 
 - **PR**: a PR to review (the former **To review** rows), or a held PR. A PR card shows `#n title`, a meta line with the server's reason and the issues of the PR (for example `Awaiting approval · #1914`), and **Review**, which opens the review sheet. The reason follows the board language. The text of a hold stays as the engine wrote it.
 - **Question**: an `ask` card or a question of a worker.
-- **Approval**: a permission request.
+- **Approval**: a permission request. A command card has **Deny**, **Allow once** and **Always allow**. **Always allow** saves an allow entry with the proposed pattern for the role of the run, and it asks for a second press. A card with a pattern also has **Edit** next to **Always allow**. **Edit** opens an inline editor with these fields:
+  - The pattern field. It starts with the proposed pattern.
+  - The decision: allow, ask or deny.
+  - The role: the role of the run, or all roles.
+  - The scope: this machine or the repository. The repository scope is off when the role is all roles.
+  - The match count: how many requests of the last 7 days the pattern matches (`apm.permissions.match`).
+
+  **Save** sends the edited pattern, decision, role and scope with the answer (`apm.permission.respond` with `answer: "always"`). It stays off while the pattern is empty, while the count loads, and while the engine does not report that the pattern covers this request. A count for an older pattern never turns **Save** on. If the engine refuses the entry, the card shows the refusal inline and the editor stays open. **Cancel** closes the editor. **Always allow** does not change: it sends no entry field.
 - **Run**: any other decision card, for example a **Quota wait** card. A Quota wait card appears when a run, or a queued implementer turn whose pinned provider is paused, has waited 2 hours for quota while another provider of its role has quota and is not paused. The card appears at once when the known quota reset is 60 minutes away or more. It has **Move to <provider>** and **Wait for <provider>**.
 - **Follow-up**: a follow-up whose latest report has the status **Needs attention** or **Done** and came after the last report that you opened. The card shows the title, the status, the age and the action of the report. **Report** opens the report in the [follow-up list](#follow-up-list-and-report). The card leaves **Needs you** when you open the report, from the card or from the list.
 
