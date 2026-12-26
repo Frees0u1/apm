@@ -10,7 +10,7 @@ export type ForYouRecords = {
   bindings: ReadonlyMap<number, ForYouBindingLike>;
   reviews: ReadonlyMap<number, ForYouReviewLike>;
 };
-type InboxPart = Partial<Pick<Panel, "decisions" | "permissions" | "noVerdict" | "mergeQueue" | "supervisorMode" | "supervisorInbox">> | null;
+type InboxPart = Partial<Pick<Panel, "followUps" | "decisions" | "permissions" | "noVerdict" | "mergeQueue" | "supervisorMode" | "supervisorInbox">> | null;
 type RunsPart = Partial<Pick<Panel, "runs" | "queued">> | null;
 
 // The placement input of one board PR. The approval is the PR's own fact (`approved`), not its column: live engine work
@@ -52,10 +52,12 @@ export function forYouInput(prs: readonly Pr[], inbox: InboxPart, runs: RunsPart
     reviews: records.reviews,
     supervisorMode: inbox?.supervisorMode ?? null,
     supervisorInbox: inbox?.supervisorInbox ?? null,
+    followUps: inbox?.followUps ?? [],
   };
 }
 
 // The model, checked against the shared schema before any push.
 export function forYouOf(prs: readonly Pr[], inbox: InboxPart, runs: RunsPart, records: ForYouRecords): ForYou {
-  return forYouSchema.parse(classifyForYou(forYouInput(prs, inbox, runs, records)));
+  // The follow-up rows ride along for the list; the classifier reads them for the Needs you cards.
+  return forYouSchema.parse({ ...classifyForYou(forYouInput(prs, inbox, runs, records)), followUps: inbox?.followUps ?? [] });
 }

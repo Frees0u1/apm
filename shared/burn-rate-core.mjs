@@ -9,15 +9,21 @@ export function baseSample(before, at) {
   return before.find((s) => s.at >= at - SPEED_SPAN_MS) ?? before.filter((s) => s.at >= at - FALLBACK_MS).pop();
 }
 
-export function currentSpeed(w, now) {
+export function windowSpeedSample(w) {
   // Only the readings after the last drop (a reset) count.
   let samples = [...(w?.history ?? [])].sort((a, b) => a.at - b.at);
   for (let i = samples.length - 1; i > 0; i--) {
     if (samples[i].usedPercent < samples[i - 1].usedPercent) { samples = samples.slice(i); break; }
   }
   const newest = samples[samples.length - 1];
-  if (!newest || now - newest.at > STALE_MS) return null;
+  if (!newest) return null;
   const base = baseSample(samples.slice(0, -1), newest.at);
   if (!base || newest.at <= base.at) return null;
-  return { perMinute: Math.max(0, (newest.usedPercent - base.usedPercent) / ((newest.at - base.at) / MINUTE)) };
+  return { perMinute: Math.max(0, (newest.usedPercent - base.usedPercent) / ((newest.at - base.at) / MINUTE)), at: newest.at };
+}
+
+export function currentSpeed(w, now) {
+  const s = windowSpeedSample(w);
+  if (!s || now - s.at > STALE_MS) return null;
+  return { perMinute: s.perMinute };
 }

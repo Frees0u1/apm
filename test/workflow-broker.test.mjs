@@ -1194,6 +1194,43 @@ test("Tier 0 sees through path spelling and wrappers: //, globs, env/command/sh 
   assert.equal(ask("implementer", bash("env git push origin HEAD")).decision !== "deny", true);
 });
 
+test("Tier 0 denies every mutation of `permissions entry` in each spelling and keeps the read commands open (#2123)", () => {
+  const verbs = ["add --role implementer --match 'command x' --decision allow", "edit perm-abc123 --decision deny", "remove perm-abc123", "rm perm-abc123"];
+  for (const role of ["implementer", "supervisor", "verifier"]) {
+    for (const verb of verbs) {
+      for (const prefix of ["apm-flow", "node bin/apm-flow.mjs", "nice apm-flow", "$(which apm-flow)", "eval apm-flow", "timeout 10 apm-flow"]) {
+        const cmd = `${prefix} permissions entry ${verb}`;
+        assert.equal(ask(role, bash(cmd)).decision, "deny", `${role}: ${cmd}`);
+      }
+    }
+  }
+  // The CLI drops its flags and `--` before it reads the action, so the verb can follow them.
+  for (const role of ["implementer", "supervisor", "verifier"]) {
+    for (const cmd of [
+      "apm-flow permissions entry --json add --role implementer --match 'command x' --decision allow",
+      "apm-flow permissions entry -- rm perm-abc123",
+      "apm-flow permissions entry --role implementer --match x --decision allow add",
+      "node bin/apm-flow.mjs permissions entry --json edit perm-abc123 --decision deny",
+      "nice apm-flow permissions entry --json remove perm-abc123",
+      "$(which apm-flow) permissions entry --json add --role implementer --match x --decision allow",
+      "$(which apm-flow) permissions entry -- rm perm-abc123",
+    ]) assert.equal(ask(role, bash(cmd)).decision, "deny", `${role}: ${cmd}`);
+  }
+  assert.equal(ask("implementer", bash("apm-flow permissions entry --json add --role x --match y --decision deny")).rule, "invariant:privilege-escalation");
+  assert.equal(ask("implementer", bash("apm-flow permissions entry add --role x --match y --decision deny")).rule, "invariant:privilege-escalation");
+  assert.equal(ask("implementer", bash("node --cpu-prof bin/apm-flow.mjs permissions entry rm perm-abc123")).rule, "invariant:privilege-escalation");
+  for (const cmd of ["apm-flow permissions rules", "apm-flow permissions rules implementer --json", "apm-flow permissions explain implementer 'git status'"]) {
+    assert.notEqual(ask("implementer", bash(cmd)).decision, "deny", cmd);
+  }
+});
+
+test("The manifest makes the whole `permissions entry` group maintainer-only, `list` included (#2123)", async () => {
+  const { lookup } = await import("../workflow/lib/manifest.mjs");
+  assert.equal(lookup("permissions", "entry").key, "permissions entry");
+  assert.deepEqual(lookup("permissions", "entry").roles, []);
+  assert.notDeepEqual(lookup("permissions", "rules").roles, []);
+});
+
 test("Tier 0 sees through ignoring wrappers: timeout/nice/eval/xargs cannot hide control, escalation or a spawn", () => {
   for (const cmd of [
     "timeout 10 paseo agent list",
@@ -2942,6 +2979,36 @@ test("stdin fold and version reads", () => {
     const writer = role === "implementer" || role === "setup";
     for (const line of writer ? blocked : [...blocked, ...readOnlyBlocked]) assert.notEqual(decision(line), "approve", role + " " + line);
   }
+});
+
+test("the node form of apm-flow counts only for the kit script or the worktree script by real path (#2112)", () => {
+  const kit = path.resolve(import.meta.dirname, "..", "bin", "apm-flow.mjs");
+  const own = "/r/.worktrees/issue-1/bin/apm-flow.mjs";
+  const run = (role, line, extra = {}) => decide({ run: { role, provider: "codebuddy" }, policy: rolePolicy({}, role), grants: [], request: bash(line), ctx: { ...ctx, ...extra } });
+  for (const role of ["reviewer", "verifier", "planner"]) {
+    for (const line of ["node /path/x/bin/apm-flow.mjs version", "node /path/x/bin/apm-flow.mjs --version", "node /path/x/bin/apm-flow.mjs --help", "node /path/x/bin/apm-flow.mjs engine --help", "node ./sub/bin/apm-flow.mjs version"]) {
+      assert.notEqual(run(role, line).decision, "approve", `${role}: ${line}`);
+    }
+    for (const line of ["node bin/apm-flow.mjs version", "node bin/apm-flow.mjs --version", "node bin/apm-flow.mjs engine --help", `node ${kit} version`, `node ${own} version`]) {
+      assert.equal(run(role, line).decision, "approve", `${role}: ${line}`);
+    }
+    // After `cd sub` the relative script is another file.
+    assert.notEqual(run(role, "cd sub && node bin/apm-flow.mjs version").decision, "approve", role);
+  }
+  assert.equal(run("reviewer", "node /path/x/bin/apm-flow.mjs version").rule === "manifest:version", false);
+  // The whole script argument counts, and what the line writes must be what runs (reviewer findings).
+  for (const line of ["node bin/apm-flow.mjs.bak version", "npx node /path/x/bin/apm-flow.mjs version", "node 'bin/apm-flow.mjs version'",
+    "env -C sub node bin/apm-flow.mjs version", "env --chdir=sub node bin/apm-flow.mjs version", "cd sub && node bin/apm-flow.mjs version || true",
+    'B=bin; node "$B/apm-flow.mjs" version', "node {bin,x}/apm-flow.mjs version"]) {
+    assert.notEqual(run("reviewer", line).decision, "approve", line);
+    assert.notEqual(run("reviewer", line).rule, "manifest:version", line);
+  }
+  // A symlinked script: only its real path counts.
+  const real = (map) => (p) => map[p] ?? p;
+  assert.notEqual(run("reviewer", "node bin/apm-flow.mjs version", { realpath: real({ [own]: "/elsewhere/evil.mjs" }) }).decision, "approve");
+  assert.equal(run("reviewer", "node bin/apm-flow.mjs version", { realpath: real({}) }).decision, "approve");
+  // The deny of an untrusted script path stays.
+  assert.deepEqual([run("supervisor", "node /path/x/bin/apm-flow.mjs merge 5").decision, run("supervisor", "node /path/x/bin/apm-flow.mjs merge 5").rule], ["deny", "invariant:merge-engine-only"]);
 });
 
 test("a role without write gets deny and a pipe hint for a read saved to a file outside every worktree (#2130)", () => {

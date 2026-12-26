@@ -267,6 +267,8 @@ const apm: Partial<Record<MessageKey, Message>> = {
   "agents.line.readError": "无法读取引擎的记录",
   "agents.line.liveUpdatesStopped": "实时更新已停止：{error}",
   "agents.line.liveUpdatesWhat": "实时更新",
+  "agents.line.inboxStopped": "收件箱不可用：{error}",
+  "agents.line.inboxWhat": "收件箱",
   "agents.line.live": "实时",
   "agents.booth.supervisorLabel": "监督者，{mode}模式，{state}",
   "agents.booth.supervisorTitle": "监督者，{mode}",
