@@ -22,6 +22,7 @@ import { chromium } from "playwright-core";
 import { ignore } from "../../shared/ignore.mjs";
 import { firstLine } from "../../shared/helpers.mjs";
 import { missingHarnessMessage, parseAgentStates, resolveAgentStates } from "./ref-agents.mjs";
+import { i18nStubPlugin, parseLangArg, patternFromTemplate, tabKeyFor, trPage as tr } from "./lang.mjs";
 import { readPage, waitForSettled } from "./settle.mjs";
 
 // An Agents shot waits until every crate, lane, robot box, stamp and mark has stopped moving (only the robot bob differs).
@@ -58,8 +59,6 @@ let agentStates = views.includes("agents") ? list(args.states, AGENT_STATES.join
 const boardViews = views.filter((v) => v !== "agents" && v !== "sidebar");
 const LABEL = { tasks: "Tasks", reviews: "For you", apm: "APM", stats: "Stats", docs: "Docs" };
 const LABEL_KEY = { tasks: "shell.tab.tasks", reviews: "shell.tab.reviews", apm: "shell.tab.apm", stats: "shell.tab.stats", docs: "shell.tab.docs" };
-const tr = (page, key, fallback) => page.evaluate(([k, fb]) => (typeof globalThis.__t === "function" ? globalThis.__t(k) : fb), [key, fallback]);
-const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // settings opens the gear; apm-config and stats-checkout open from the APM and Stats views. Before a ref that predates them,
 // each falls back to where the same thing lived (the gear's APM pane, the Agent statistics group), so Before and After show one subject.
 // review-sheet: the sheet of the first PR to review; -confirm: after one press of Approve; -approved: right after confirming.
@@ -69,13 +68,9 @@ const FRAMES = list(args.frames, "");
 const EXIT_STATE = { "exit-ship": "live&then=ship", "exit-plan": "planned-shut&then=plan" };
 const MOTIONS = ["normal", "reduce"], FRAME_NAMES = ["press", "view", "sheet", "move", "move-sheet", "count", "settings", "agents", "exit-ship", "exit-plan"];
 if (args.motion && !MOTIONS.includes(args.motion)) { console.error(`--motion takes ${MOTIONS.join(" or ")}, not "${args.motion}".`); process.exit(1); }
-let lang = null;
-if ("lang" in args) {
-  let canonical = null;
-  try { canonical = args.lang ? Intl.getCanonicalLocales(args.lang)[0] ?? null : null; } catch (e) { ignore("invalid BCP 47 tag rejected below", e); }
-  if (!canonical || canonical !== args.lang) { console.error(`--lang takes a canonical BCP 47 tag (for example en or zh-CN), not "${args.lang ?? ""}".`); process.exit(1); }
-  lang = canonical;
-}
+const parsedLang = parseLangArg(args);
+if (!parsedLang.ok) { console.error(parsedLang.error); process.exit(1); }
+const lang = parsedLang.lang;
 const langParam = lang ? `&lang=${encodeURIComponent(lang)}` : "";
 const badFrames = FRAMES.filter((n) => !FRAME_NAMES.includes(n));
 if (badFrames.length) { console.error(`Unknown --frames ${badFrames.join(",")}; use ${FRAME_NAMES.join(",")}.`); process.exit(1); }
@@ -94,13 +89,17 @@ const failures = [];
 async function openAgents(page, view, compact) {
   await page.reload();
   await page.waitForTimeout(800);
-  await page.getByText(LABEL.tasks, { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
+  await page.getByText(await tr(page, LABEL_KEY.tasks, LABEL.tasks), { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
   await page.waitForTimeout(400);
-  if (compact) { await page.getByText("In progress", { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep); await page.waitForTimeout(800); }
-  await page.getByRole("button", { name: /^(4 agents on #44, show all|Agents on #44: .*\. Open)$/ }).first().click({ timeout: 3000 });
+  if (compact) { await page.getByText(await tr(page, "tasks.column.working", "In progress"), { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep); await page.waitForTimeout(800); }
+  const showAll = await tr(page, "agents.countShowAll", "4 agents on #44, show all", { count: 4, ref: "#44" });
+  const onRef = await tr(page, "agents.onRef", "Agents on #44", { ref: "#44" });
+  const openBtn = new RegExp(`^(${patternFromTemplate(showAll, {}, false).source}|${patternFromTemplate(onRef, {}, false).source}[:：].*|Agents on #44: .*)`);
+  await page.getByRole("button", { name: openBtn }).first().click({ timeout: 3000 });
   await page.waitForTimeout(600);
   if (view !== "agent-profile") return;
-  await page.getByRole("dialog").getByRole("button", { name: /^Profile of / }).first().click({ timeout: 3000 });
+  const profileRe = patternFromTemplate(await tr(page, "agents.profile.a11y", "Profile of __WHO__", { who: "__WHO__" }), { __WHO__: ".+" }, false);
+  await page.getByRole("dialog").getByRole("button", { name: profileRe }).first().click({ timeout: 3000 });
   await page.waitForTimeout(600);
 }
 
@@ -114,7 +113,11 @@ async function recordFrames(browser, tmp, name, size, theme) {
   await page.waitForTimeout(1200);
   if (line) await settle(page);
   const click = (n) => page.getByRole("button", { name: n }).first().click({ timeout: 3000 });
-  const tab = (n) => page.getByText(n, { exact: true }).first().click({ timeout: 3000 });
+  const tab = async (n) => {
+    const key = tabKeyFor(n);
+    const label = key ? await tr(page, key, n) : n;
+    await page.getByText(label, { exact: true }).first().click({ timeout: 3000 });
+  };
   const base = path.join(out, `${name}${name === "view" ? "-" + (args.to ?? "Stats").toLowerCase() : ""}-${size}${line ? "" : `-${theme}`}${reduce ? "-reduce" : ""}`);
   const times = [];
   let t0 = 0, i = 0;
@@ -139,29 +142,38 @@ async function recordFrames(browser, tmp, name, size, theme) {
   } else if (name === "sheet") {
     await shoot(1); await click(await tr(page, "requests.compose.title", "New request")); await shoot(10); await page.keyboard.press("Escape"); await shoot(10);
   } else if (name === "move") {
+    const inProgress = await tr(page, "tasks.column.working", "In progress");
+    const moveRe = patternFromTemplate(await tr(page, "tasks.card.moveA11y", "Move #__NUM__", { number: "__NUM__" }), { __NUM__: "\\d+" });
     await tab("Tasks"); await page.waitForTimeout(800);
-    if (s.compact) { await page.getByText("Working", { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep); await page.waitForTimeout(800); } // a phone shows one column at a time
+    if (s.compact) { await page.getByText(inProgress, { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep); await page.waitForTimeout(800); } // a phone shows one column at a time
     await shoot(1);
-    await click(/^Move #\d+/); await page.waitForTimeout(500);
-    await page.getByText("In progress", { exact: true }).last().click({ timeout: 3000 });
+    await click(moveRe); await page.waitForTimeout(500);
+    await page.getByText(inProgress, { exact: true }).last().click({ timeout: 3000 });
     await shoot(30); // the 600 ms round trip, then the move and the settle
   } else if (name === "move-sheet") {
+    const inProgress = await tr(page, "tasks.column.working", "In progress");
+    const moveRe = patternFromTemplate(await tr(page, "tasks.card.moveA11y", "Move #__NUM__", { number: "__NUM__" }), { __NUM__: "\\d+" });
     await tab("Tasks"); await page.waitForTimeout(800);
-    if (s.compact) { await page.getByText("Working", { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep); await page.waitForTimeout(800); }
+    if (s.compact) { await page.getByText(inProgress, { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep); await page.waitForTimeout(800); }
     await shoot(1); // the card footer
-    await click(/^Move #\d+/); await page.waitForTimeout(700);
+    await click(moveRe); await page.waitForTimeout(700);
     await shoot(1); // the open sheet with its action rows
   } else if (name === "exit-ship" || name === "exit-plan") {
     // The line moves one step (harness ?then=): crate 223 ships, or crate 214 finishes Plan. The frames film the exit.
     await shoot(1); await page.evaluate("window.__next()"); await shoot(60);
   } else if (name === "agents") {
     // Issue history: type 219 in the footer, then Open: the task brief of issue 219 opens.
-    await page.getByLabel("Issue history issue number").first().fill("219", { timeout: 3000 });
-    await shoot(1); await click("Open issue history"); await shoot(30);
+    await page.getByLabel(await tr(page, "agents.history.inputA11y", "Issue history issue number")).first().fill("219", { timeout: 3000 });
+    await shoot(1); await click(await tr(page, "agents.history.openA11y", "Open issue history")); await shoot(30);
   } else if (name === "count" && s.compact) {
     throw new Error("count is wide only: the phone layout has no Answer button in the fixture inbox");
   } else if (name === "count") {
-    await shoot(1); await click(/^Answer d-7: Keep an alias/); await shoot(30); // the 600 ms round trip, then the answer and the count change
+    const answerRe = patternFromTemplate(
+      await tr(page, "needsYou.decision.answerA11y", "Answer d-7: Keep an alias, __ANY__", { id: "d-7", label: "Keep an alias", effect: "__ANY__" }),
+      { __ANY__: ".*" },
+      false,
+    );
+    await shoot(1); await click(answerRe); await shoot(30); // the 600 ms round trip, then the answer and the count change
   }
   fs.writeFileSync(`${base}-frames.json`, JSON.stringify(times));
   console.log(`${base}-NN.png (${i} frames)`);
@@ -221,8 +233,8 @@ try {
       "react-native": "react-native-web",
       "@getpaseo/plugin/client/ui": path.join(dir, "shim-ui.tsx"),
       "@getpaseo/plugin/client": path.join(dir, "shim-client.tsx"),
-      ...(hasI18n ? {} : { "../../client/i18n/index.ts": i18nStub }),
     },
+    plugins: i18nStubPlugin(hasI18n, i18nStub),
     resolveExtensions: [".web.tsx", ".web.ts", ".tsx", ".ts", ".web.js", ".mjs", ".js", ".json"],
     loader: { ".ttf": "dataurl", ".png": "dataurl", ".svg": "dataurl" },
   });
@@ -271,7 +283,7 @@ try {
         await page.reload();
         await page.waitForTimeout(800);
         const newReq = await tr(page, "requests.compose.title", "New request");
-        const reqsRe = new RegExp(`^${escapeRegExp(await tr(page, "requests.indicator.idle", "Requests"))}`);
+        const reqsRe = patternFromTemplate(`${await tr(page, "requests.indicator.idle", "Requests")}__ANY__`, { __ANY__: ".*" });
         // The button sits in the Requests sheet when no sidebar shows it.
         if (!(await page.getByRole("button", { name: newReq }).count())) {
           await page.getByRole("button", { name: reqsRe }).first().click({ timeout: 3000 });
@@ -282,15 +294,15 @@ try {
       } else if (view === "request-preview") {
         await page.reload();
         await page.waitForTimeout(800);
-        const reqsRe = new RegExp(`^${escapeRegExp(await tr(page, "requests.indicator.idle", "Requests"))}`);
+        const reqsRe = patternFromTemplate(`${await tr(page, "requests.indicator.idle", "Requests")}__ANY__`, { __ANY__: ".*" });
         await page.getByRole("button", { name: reqsRe }).first().click({ timeout: 3000 });
         await page.waitForTimeout(400);
-        await page.getByRole("button", { name: await tr(page, "requests.row.previewOpenA11y", "Preview draft before filing") }).first().click({ timeout: 3000 });
+        await page.getByRole("button", { name: await tr(page, "requests.previewA11y", "Preview draft before filing") }).first().click({ timeout: 3000 });
         await page.waitForTimeout(600);
       } else if (view === "requests-list") {
         await page.reload();
         await page.waitForTimeout(800);
-        const reqsRe = new RegExp(`^${escapeRegExp(await tr(page, "requests.indicator.idle", "Requests"))}`);
+        const reqsRe = patternFromTemplate(`${await tr(page, "requests.indicator.idle", "Requests")}__ANY__`, { __ANY__: ".*" });
         await page.getByRole("button", { name: reqsRe }).first().click({ timeout: 3000 });
         await page.waitForTimeout(600);
       } else if (view === "agents-sheet" || view === "agent-profile") {
@@ -324,7 +336,11 @@ try {
         }
         if (view === "settings-live") { await page.getByLabel(await tr(page, "settings.live.actionSetUpA11y", "Set up live updates")).first().click({ timeout: 3000 }); await page.waitForTimeout(400); }
         // A base without the notifications page keeps showing Settings, so Before and After share the entry point.
-        if (view === "settings-notifications") { await page.getByLabel(/^Open the notifications of /).first().click({ timeout: 3000 }).catch(optionalStep); await page.waitForTimeout(600); }
+        if (view === "settings-notifications") {
+          const notifRe = patternFromTemplate(await tr(page, "settings.board.openNotifications", "Open the notifications of __REPO__", { repo: "__REPO__" }), { __REPO__: ".+" });
+          await page.getByLabel(notifRe).first().click({ timeout: 3000 }).catch(optionalStep);
+          await page.waitForTimeout(600);
+        }
         if (view === "settings-about") { await page.getByLabel(await tr(page, "settings.board.aboutA11y", "Open About")).first().click({ timeout: 3000 }); await page.waitForTimeout(400); }
       } else await page.getByText(await tr(page, LABEL_KEY[view], LABEL[view]), { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
       for (const text of openText ? openText.split(">") : []) {
