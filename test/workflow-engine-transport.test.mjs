@@ -2,7 +2,7 @@
 // A fake PaseoApi and a fake reconnect: no sockets.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { paseoBackend, RECONNECT_BACKOFF_MS } from "../workflow/lib/engine/backends/paseo.mjs";
+import { paseoBackend, RECONNECT_BACKOFF_MS } from "../workflow/lib/engine/backends/test-support.mjs";
 import { isTransientStartError } from "../workflow/lib/engine/launch.mjs";
 import { isTransportError } from "../shared/transport.mjs";
 

@@ -10,7 +10,7 @@ import { ackSupervisorEvents } from "./engine/supervisor.mjs";
 import { stateOf } from "./engine/state/index.mjs";
 import { parseSince, supervisorDay, SUPERVISOR_LOOKBACK_MS } from "./stats.mjs";
 import { readEvents } from "./engine/store.mjs";
-import { withPaseo } from "./engine/backends/paseo.mjs";
+import { withBackend } from "./engine/backends/factory.mjs";
 import { readNarrative, readWatch, writeNarrative } from "./engine/watch.mjs";
 
 const USAGE = "supervisor start [--force] | mode [idle|copilot|autopilot] [--authorize] | approve <pr> --head <sha> [--reason <t>] | allow --role <worker> [--for <dur>] [--reason <t>] | answer <run> <request> allow|deny|ask --reason <t> | checkpoint | claim [--id <yours>] [--force] | release <id> | status | ack <id...> [--reason <t>] | say --now <t> --stuck <t> --needs <t> | defect <issue> --title <t> | summary [--json] [--since <iso>] | dead-letters [--json] | watch [--json]";
@@ -96,19 +96,14 @@ function allow({ dir, root, paseoAgentId, option, fail, configStore, print }) {
   }
 }
 
-// Async: the answer goes to the agent over the engine's Paseo connection, always closed afterwards.
-async function answer({ dir, root, rest, paseoAgentId, option, fail, ctx, configStore, print, connectPaseo, paseoBackendOf }) {
+// Async: the answer goes to the agent through the backend factory, which disposes and closes afterwards.
+async function answer({ dir, root, rest, paseoAgentId, option, fail, ctx, configStore, print, withBackend: openBackend = withBackend }) {
   const [run, request, reply] = rest.filter((a, i) => !a.startsWith("--") && rest[i - 1] !== "--reason");
   try {
-    return await withPaseo(connectPaseo, async (paseo) => {
-      const backend = paseoBackendOf(paseo);
-      try {
-        const res = await answerPermissionGated({ dir, config: ctx().config, store: configStore(root), run, request, answer: reply, reason: option("--reason", ""), paseoAgentId, backend });
-        if (res.answer === "ask") return print(`noted request ${res.request} of ${run} for the maintainer`);
-        return print(`${res.answer === "deny" ? "denied" : "allowed once"} request ${res.request} of ${run}`);
-      } finally {
-        backend?.dispose?.();
-      }
+    return await openBackend({}, async (backend) => {
+      const res = await answerPermissionGated({ dir, config: ctx().config, store: configStore(root), run, request, answer: reply, reason: option("--reason", ""), paseoAgentId, backend });
+      if (res.answer === "ask") return print(`noted request ${res.request} of ${run} for the maintainer`);
+      return print(`${res.answer === "deny" ? "denied" : "allowed once"} request ${res.request} of ${run}`);
     });
   } catch (e) {
     return fail(e.message);
@@ -246,8 +241,8 @@ const SUB_COMMANDS = {
   watch,
 };
 
-export function runSupervisorCli({ sub, rest, root, dir, paseoAgentId, env = process.env, flag, option, fail, ctx, configStore, runPreflight, defaultProbe, print, errPrint, connectPaseo, paseoBackendOf }) {
+export function runSupervisorCli({ sub, rest, root, dir, paseoAgentId, env = process.env, flag, option, fail, ctx, configStore, runPreflight, defaultProbe, print, errPrint, withBackend: openBackend }) {
   const handler = Object.hasOwn(SUB_COMMANDS, sub || "status") ? SUB_COMMANDS[sub || "status"] : null;
   if (!handler) return fail(USAGE);
-  return handler({ sub, rest, root, dir, paseoAgentId, env, flag, option, fail, ctx, configStore, runPreflight, defaultProbe, print, errPrint, connectPaseo, paseoBackendOf });
+  return handler({ sub, rest, root, dir, paseoAgentId, env, flag, option, fail, ctx, configStore, runPreflight, defaultProbe, print, errPrint, withBackend: openBackend });
 }
