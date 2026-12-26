@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { coherence, validateValue } from "../shared/config-schema.mjs";
-import { detectStacks, proposeBaseline } from "../workflow/lib/stack.mjs";
+import { detectStacks, detectWebUi, formatProposal, proposeBaseline } from "../workflow/lib/stack.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
 import { useLocalProfile } from "./profile-helper.mjs";
 
@@ -73,9 +73,62 @@ test("stack: no marker file is an empty proposal, not an error", () => {
   const dir = fixture({ "README.md": "x" });
   try {
     const p = proposeBaseline(dir);
-    assert.deepEqual(p, { stacks: [], checks: {}, ci: { path: ".github/workflows/apm-checks.yml", text: "" }, presets: [] });
+    assert.deepEqual(p, { stacks: [], checks: {}, ci: { path: ".github/workflows/apm-checks.yml", text: "" }, presets: [], verification: [] });
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+const tree = (files) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-ui-"));
+  for (const [name, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+    fs.writeFileSync(path.join(dir, name), text);
+  }
+  return dir;
+};
+
+test("detectWebUi: UI folders, HTML templates and a front-end dependency count; dependency folders and plain repositories do not (#2070 AC-1)", () => {
+  const cases = [
+    [{ "client/app.js": "" }, ["client/**"]],
+    [{ "templates/a/index.html": "" }, ["templates/**/*.html"]],
+    [{ "public/index.html": "" }, ["public/**/*.html"]],
+    [{ "package.json": JSON.stringify({ dependencies: { react: "1" } }), "src/a.js": "" }, ["src/**"]],
+    [{ "package.json": JSON.stringify({ dependencies: { react: "1" } }), "client/a.js": "" }, ["client/**"]],
+    [{ "demos/app/package.json": JSON.stringify({ devDependencies: { vite: "1" } }) }, ["demos/app/**"]],
+    [{ "node_modules/x/index.html": "", "README.md": "" }, []],
+    [{ "templates/readme.txt": "" }, []],
+  ];
+  for (const [files, want] of cases) {
+    const dir = tree(files);
+    try {
+      assert.deepEqual(detectWebUi(dir), want, Object.keys(files).join(","));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test("stack: a web UI gets a screenshots verification entry that passes the schema, also with no stack marker (#2070 AC-1, AC-2)", () => {
+  const dir = tree({ "templates/index.html": "" });
+  try {
+    const p = proposeBaseline(dir);
+    assert.deepEqual(p.stacks, []);
+    assert.deepEqual(p.verification.map((v) => [v.name, v.paths, v.command]), [["screenshots", ["templates/**/*.html"], "./scripts/screenshots.sh"]]);
+    assert.deepEqual(validateValue({ verification: p.verification }).errors, []);
+    assert.deepEqual(coherence({ verification: p.verification }), []);
+    assert.match(formatProposal(p), /Proposed verification entry[\s\S]*repository must add the capture script/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  const npm = tree({ "package.json": NPM, "client/a.js": "" });
+  try {
+    const p = proposeBaseline(npm);
+    assert.equal(p.verification[0].command, "npm run screenshots");
+    assert.match(formatProposal(p), /Proposed checks[\s\S]*Proposed verification entry/);
+    assert.deepEqual(coherence({ verification: p.verification }), []);
+  } finally {
+    fs.rmSync(npm, { recursive: true, force: true });
   }
 });
 
@@ -109,6 +162,29 @@ test("init: plain init and --propose write no checks, workflow or preset", () =>
     assert.equal(fs.readFileSync(path.join(repo, ".github", "apm.example.yml"), "utf8"), before);
     assert.ok(!fs.existsSync(path.join(repo, ".github", "workflows")));
     assert.ok(!fs.existsSync(path.join(repo, ".golangci.yml")));
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("init --propose (text and --json) proposes the verification entry for a UI with no stack; --checks and --ci write none (#2070 AC-1)", () => {
+  const repo = repoWith({});
+  try {
+    fs.mkdirSync(path.join(repo, "web"));
+    fs.writeFileSync(path.join(repo, "web", "index.html"), "");
+    const before = fs.readFileSync(path.join(repo, ".github", "apm.example.yml"), "utf8");
+    const r = cliIn(repo, "init", "--propose");
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /Proposed verification entry/);
+    assert.match(r.stdout, /paths: web\/\*\*/);
+    const j = JSON.parse(cliIn(repo, "init", "--propose", "--json").stdout);
+    assert.equal(j.verification[0].name, "screenshots");
+    for (const flag of ["--checks", "--ci"]) {
+      const w = cliIn(repo, "init", flag);
+      assert.equal(w.status, 0, w.stderr);
+      assert.match(w.stdout, /nothing to propose/);
+    }
+    assert.equal(fs.readFileSync(path.join(repo, ".github", "apm.example.yml"), "utf8"), before);
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }
