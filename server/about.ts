@@ -38,7 +38,10 @@ export function redact(text: string, opts: Home = {}): string {
   const { user, uid } = opts.user !== undefined || opts.uid !== undefined ? { user: opts.user, uid: opts.uid } : machineUser();
   const temp = machineTempPath({ user, uid }, "gi");
   // The exact home folder goes first: the general patterns below stop at a space, and a home name can contain one.
-  let out = home ? text.replace(new RegExp(`${escape(home)}[^\\n"'\`]*`, "g"), REDACTED) : text;
+  // A temp path with the user name or user id goes before the configured values: a checkout below the temp root would
+  // otherwise lose the root, and the pattern would no longer see the token after it.
+  const source = temp ? text.replace(temp, REDACTED) : text;
+  let out = home ? source.replace(new RegExp(`${escape(home)}[^\\n"'\`]*`, "g"), REDACTED) : source;
   // Short values are left alone: as a substring they would redact common words and show which word the value is.
   for (const v of [...(opts.scrub ?? [])].filter((s) => s.length >= 8).sort((a, b) => b.length - a.length)) out = out.split(v).join(REDACTED);
   out = out
@@ -46,7 +49,6 @@ export function redact(text: string, opts: Home = {}): string {
     .replace(/\bBearer\s+[A-Za-z0-9._~-]{20,}/gi, REDACTED)
     .replace(/(?:\/Users\/|\/home\/)[^\s"'`]*|[A-Za-z]:\\Users\\[^\s"'`]*/gi, REDACTED)
     .replace(new RegExp(`(?:${LOCAL_CONFIG_PATTERN})[^\\s"'\`]*`, "gi"), REDACTED)
-    .replace(temp ?? /(?!)/g, REDACTED)
     .replace(/\b(?:localhost|0\.0\.0\.0|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})\b(?::\d+)?/gi, REDACTED);
   if (hostname && hostname.length > 3) out = out.replace(new RegExp(escape(hostname), "gi"), REDACTED);
   return out.split("\n").map((line) => (privateContent(line, { home, hostname, user, uid }).length ? REDACTED : line)).join("\n");

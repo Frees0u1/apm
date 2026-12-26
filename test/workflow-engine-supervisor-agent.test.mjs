@@ -641,6 +641,7 @@ test("supervisor: inline intake filing is approved with autopilot-intake for bou
   assert.equal(privateDraft.ev?.rule, "filing-private");
   assert.match(privateDraft.response?.message, /\(local configuration\)/);
   assert.ok(!privateDraft.response?.message.includes("folders"));
+  assert.ok(!JSON.stringify(privateDraft.ev).includes("folders"), "the permission event holds no refused text");
   assert.equal(privateDraft.ask, undefined);
   // A generic example path in the root temp folder is held as before.
   const tempExample = await run("bound", `HTTPS_PROXY=http://proxy.example:8080 apm-flow request file --title T --body 'echo -o ${["", "tmp", "x"].join("/")} | xargs sort' --type Bug --state Triage`);

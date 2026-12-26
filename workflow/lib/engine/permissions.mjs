@@ -257,7 +257,7 @@ export function holdIntake(engine, r, q, d, now) {
     if (e.code !== "PRIVATE_CONTENT") throw e;
     kinds = e.kinds;
   }
-  if (kinds.length) return { ...d, decision: "deny", rule: "filing-private", filing: "private", response: { ...privateResponse(kinds), ...actionFor(q, "deny") } };
+  if (kinds.length) return { ...d, subject: "apm-flow request file (private content)", decision: "deny", rule: "filing-private", filing: "private", response: { ...privateResponse(kinds), ...actionFor(q, "deny") } };
   const st = engineState(engine);
   // A request held before (the send of the answer failed, and the next pass decides it again) keeps its record: the
   // maintainer may have answered it meanwhile, and a new record would open it again.

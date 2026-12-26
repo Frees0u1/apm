@@ -14,12 +14,18 @@ export function machineUser() {
 // Paths into local configuration and the per-user temp folder. A generic path in the root temp folder is not here: see machineTempPath.
 export const LOCAL_CONFIG_PATTERN = "~\\/(?:\\.paseo|\\.config|\\.local|\\.ssh|\\.aws)\\/|\\/opt\\/homebrew\\/|\\/usr\\/local\\/Cellar\\/|(?<![A-Za-z0-9._-])\\/(?:private\\/)?var\\/folders\\/";
 
-// A path in the root temp folder that holds the user name or the user id of this machine as a whole token. Short values
-// are left out: they would match common words and numbers. Returns null when there is no value to look for.
+// A path in the root temp folder that holds the user name or the user id of this machine as a whole token. A user name
+// shorter than three characters is left out: it would match common words. A user id is always a whole token. Returns
+// null when there is no value to look for. A path in quotes may hold spaces and runs to the closing quote; an unquoted
+// path ends at a space.
 export function machineTempPath({ user, uid }, flags = "i") {
-  const tokens = [user, uid].map((v) => String(v ?? "")).filter((v) => v.length >= 3 && v !== "-1").map((v) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const name = String(user ?? "");
+  const id = Number.isInteger(uid) && uid >= 0 ? String(uid) : "";
+  const tokens = [name.length >= 3 ? name : "", id].filter(Boolean).map((v) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
   if (!tokens.length) return null;
-  return new RegExp(`(?<![A-Za-z0-9._-])\\/(?:private\\/)?tmp\\/[^\\s"'\\x60]*?(?<![A-Za-z0-9])(?:${tokens.join("|")})(?![A-Za-z0-9])[^\\s"'\\x60]*`, flags);
+  const root = "\\/(?:private\\/)?tmp\\/";
+  const token = `(?<![A-Za-z0-9])(?:${tokens.join("|")})(?![A-Za-z0-9])`;
+  return new RegExp(`(?<=["'\\x60])${root}[^"'\\x60\\n]*?${token}[^"'\\x60\\n]*|(?<![A-Za-z0-9._-])${root}[^\\s"'\\x60]*?${token}[^\\s"'\\x60]*`, flags);
 }
 
 // Categories only. The rejected values must not appear in diagnostics.

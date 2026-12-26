@@ -63,6 +63,11 @@ test("redact: a generic temp path stays; a temp path with the user name or user 
     assert.equal(out, "see <redacted> now", text);
     assert.deepEqual(privateContent(out, opts), []);
   }
+  assert.equal(redact('see "/tmp/build logs/tool-501/f" now', opts), "see \"<redacted>\" now");
+  // A configured checkout below the temp root does not hide the user id that follows it.
+  const checkout = redact("failed at /tmp/work/tool-501/log", { ...opts, scrub: ["/tmp/work/"] });
+  assert.ok(!checkout.includes("501"), checkout);
+  assert.deepEqual(privateContent(checkout, opts), []);
 });
 
 test("a short secret does not redact the allowlisted text, and a home path with a space is removed whole", async () => {
