@@ -23,6 +23,38 @@ export function renderMap() {
       out.push(`| ${cell(f.name)}${f.count > 1 ? ` (×${f.count})` : ""} | ${f.kind} |`);
     }
   }
+  // Keep proposals out of FEATURES until the client has the corresponding sites.
+  out.push(
+    "", "## Proposed controls for Follow-up (#2059)", "",
+    "These names apply to the [prototype](design/follow-ups.html) only. Move them to the live map in #2063.", "",
+    "- For you › Follow-up",
+    "- Needs you › Report",
+    "- Recently merged row › Follow-up",
+    "- Follow-up › Needs you",
+    "- Follow-up › Add",
+    "- Follow-up › Open subject",
+    "- Follow-up › Open report",
+    "- Follow-up › Pause all",
+    "- Follow-up › Resume all",
+    "- Add follow-up › Title",
+    "- Add follow-up › Issue or PR",
+    "- Add follow-up › Question",
+    "- Add follow-up › Add",
+    "- Schedule › Schedule",
+    "- Schedule › Days",
+    "- Schedule › Local time",
+    "- Schedule › Save",
+    "- Schedule › Cancel",
+    "- Report › Latest report",
+    "- Report › History",
+    "- Report › Report now",
+    "- Report › Schedule",
+    "- Report › Edit schedule",
+    "- Report › Remove",
+    "- Report › Yes, remove",
+    "- Report › Keep",
+    "- Report › Close",
+  );
   return out.join("\n") + "\n";
 }
 

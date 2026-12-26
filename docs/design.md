@@ -1902,3 +1902,27 @@ The dependencies of `server/docs.ts` (`git`, `realpath`, open, file identity) ar
 ### 11.5 Not in this design
 
 Relative links between docs, relative images, editing, a `.md` panel in the file tree of Paseo and any new dependency.
+
+## 12. Follow-up proposal (#2059)
+
+Only the maintainer accepts this draft by converting the PR to Ready for review. Issue #2063 implements the accepted design. The [proposed names](board-feature-map.md#proposed-controls-for-follow-up-2059) stay separate from live controls until then.
+
+Open the [prototype](design/follow-ups.html) at 1280 × 800 or 390 × 844. Append `?view=inbox` for **For you**. Other views are `list` (default), `empty`, `add`, `report`, `history`, `running`, `skip`, `done`, `edit`, `paused` and `confirm`. Add `&lang=zh` for 简体中文 and `&theme=dark` for dark mode. The prototype uses sample data and the screenshot palette. Changes last until reload. **Report now** stops at the running state.
+
+### 12.1 Entry and reports
+
+**For you › Follow-up** (长期追踪) opens the list for the selected repository. **Add** asks for a title, an optional issue or PR number, a question and a schedule. Enter a closed issue by number. This keeps the action available when the issue leaves Tasks. **Recently merged row › Follow-up** fills the PR number and title. The separate title link still opens GitHub.
+
+Each new report replaces the latest result in its row. **Needs attention** and **Done** also appear in **Needs you** with the action and a **Report** button. **On track** and **Unknown** appear in the list. Select the title to read the summary, changes and action. Select a date in **History** for an earlier report. Keep up to 20 reports per item. Show the report beside the list on wide screens and in a sheet on phones.
+
+### 12.2 Schedule and removal
+
+Use local days and time. The examples show daily and weekday schedules. A new item without a schedule starts in manual mode. **Edit schedule** sets a time. The switch preserves that time when off. **Pause all** replaces each active next time with **Paused**. **Resume all** restores the next due times for enabled schedules only. **Report now** remains available during a schedule pause. Only one report can run at a time.
+
+Keep the last report and its time during a run or a skip. Show the skip time, quota reason and next due time separately. **Done** suggests removal. Only **Remove** followed by **Yes, remove** stops reports. **Keep** cancels removal. The event log retains the history. Reports stay local.
+
+| Trigger | Feedback | Reduced motion |
+|---|---|---|
+| Press a button | Scale to 0.97 | No scale |
+| Open a form or report sheet | Rise 12 px and fade in | Fade only |
+| Select Remove | Show confirmation in place | Fade only |

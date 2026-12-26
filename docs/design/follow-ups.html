@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>APM · Follow-up</title>
+<!-- Design #2059. For you opens the list. Add also accepts a closed issue.
+     Recently merged has a separate shortcut that supplies the PR number. -->
+<style>
+  :root {
+    --page:#fff; --panel:#f4f4f5; --sub:#ebebed; --line:#d4d4d8; --ink:#18181b;
+    --muted:#60606c; --accent:#316aff; --contrast:white; --good:#20744a; --warn:#946000; --bad:#ad3933;
+    --rise:12px; --press:.97;
+  }
+  .dark {
+    color-scheme:dark;
+    --page:#18181b; --panel:#202024; --sub:#2d2d32; --line:#404047; --ink:#fafafa;
+    --muted:#b2b2bd; --accent:#709cff; --contrast:#09090b; --good:#78cd9c; --warn:#f3c076; --bad:#ff938b;
+  }
+  * { box-sizing:border-box }
+  body { margin:0; color:var(--ink); background:var(--page); font:13px/18px system-ui,sans-serif; font-variant-numeric:tabular-nums }
+  header,main { padding:0 16px }
+  header { border-bottom:1px solid var(--line) }
+  h1,h2,h3,p { margin:0; overflow-wrap:anywhere }
+  h1 { font-size:20px; line-height:26px; letter-spacing:-.5px }
+  h2 { font-size:15px; line-height:20px }
+  h3,.title { font-size:14px; line-height:20px; font-weight:600 }
+  small,.muted { color:var(--muted); font-size:12px; font-weight:400 }
+  .row,nav,footer { display:flex; align-items:center; gap:8px }
+  .wrap,footer { flex-wrap:wrap }
+  .grow { flex:1; min-width:0 }
+  .bar { min-height:56px }
+  .brand { padding:3px; border-radius:6px; background:color-mix(in srgb,var(--accent) 10%,transparent); color:var(--accent) }
+  nav { overflow:auto; gap:0; color:var(--muted); scrollbar-width:none }
+  nav>* { padding:8px 12px; white-space:nowrap; font:600 14px/20px system-ui }
+  nav button { border-radius:6px 6px 0 0; color:var(--ink); box-shadow:inset 0 -2px }
+  .count { background:var(--ink); color:var(--page); border-radius:20px; padding:2px 6px; font-size:11px }
+  button,a,summary { cursor:pointer; color:inherit }
+  a { text-underline-offset:3px }
+  button { background:var(--sub); font:600 13px/18px system-ui; padding:7px 12px; border:0; border-radius:6px; transition:transform 150ms ease-out }
+  button:enabled:hover,summary:hover { background-color:color-mix(in srgb,currentColor 10%,var(--sub)) }
+  button:active { transform:scale(var(--press)) }
+  :focus-visible { outline:2px solid var(--accent); outline-offset:-2px }
+  button.primary,button.primary:hover { background:var(--accent); color:var(--contrast) }
+  button:disabled { opacity:.65; cursor:default }
+  .quiet { background:transparent; padding-inline:8px }
+  .danger { color:var(--bad) }
+  .grid { display:grid; grid-template-columns:minmax(0,1.4fr) minmax(360px,1fr); gap:16px; align-items:start }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:12px; overflow:hidden }
+  .line { padding:12px 16px }
+  .line+.line,footer,details { border-top:1px solid var(--line) }
+  .selected { box-shadow:inset 3px 0 var(--accent); background:color-mix(in srgb,var(--accent) 7%,var(--panel)) }
+  .item { display:grid; grid-template-columns:1fr auto; gap:4px 12px; align-items:center }
+  .item button { text-align:left; border-radius:0; padding:0; background:transparent; overflow-wrap:anywhere }
+  .item small { grid-column:1/-1; display:flex; gap:4px 16px; flex-wrap:wrap }
+  .tag { display:inline-flex; align-items:center; gap:6px; font-size:12px; font-weight:600 }
+  .tag::before { content:""; width:7px; height:7px; border-radius:50%; background:currentColor }
+  .attention,.skip { color:var(--warn) }
+  .track,.done { color:var(--good) }
+  .unknown { color:var(--muted) }
+  .report { padding:16px; display:grid; gap:16px }
+  .report h3 { margin-bottom:4px }
+  .report p { line-height:20px }
+  .report section { padding:12px; border-radius:8px; background:var(--page) }
+  .report section p+p { margin-top:8px }
+  summary { padding:12px 0 }
+  details p { padding-bottom:12px }
+  footer { padding-top:12px }
+  .empty { padding:48px 16px; text-align:center }
+  .empty h2 { margin-bottom:16px }
+  dialog { width:min(480px,95%); max-height:94dvh; padding:0; background:var(--panel); color:inherit;
+    border:1px solid var(--line); border-radius:12px; box-shadow:0 12px 40px #0002 }
+  dialog::backdrop { background:#08081066 }
+  dialog[open] { animation:enter 240ms ease-out }
+  .confirm { animation:enter 150ms ease-out }
+  @keyframes enter { from { opacity:0; transform:translateY(var(--rise)) } }
+  form { padding:20px; display:grid; gap:16px }
+  label { display:grid; gap:6px; font-weight:600 }
+  input,textarea,select { font:400 14px/20px system-ui; padding:10px; color:inherit; background:var(--page);
+    border:1px solid var(--line); border-radius:6px; width:100%; min-width:0 }
+  input[type=checkbox] { width:18px; height:18px; accent-color:var(--accent) }
+  .filters span { font-size:11px; padding:1px 8px; border-radius:20px; background:var(--sub) }
+  .filters span:first-child { background:var(--ink); color:var(--page) }
+  .filters { margin-bottom:8px; flex-wrap:wrap }
+  @media(max-width:900px) {
+    .grid { display:block }
+    header,main { padding:0 12px }
+    .wide { display:none }
+    .line { padding:12px }
+    nav>* { padding-inline:8px }
+    button,.item button,summary { min-height:44px }
+    .item { gap:0 8px }
+    .item small { gap:2px 12px }
+    .bar { min-height:56px }
+    dialog { margin:auto auto 0; width:100%; max-width:none; border-radius:16px 16px 0 0 }
+    form { padding:16px }
+  }
+  @keyframes fade { from { opacity:0 } }
+  @media(prefers-reduced-motion:reduce) {
+    button:active { transform:none }
+    dialog[open],.confirm { animation-name:fade }
+  }
+</style>
+<header></header>
+<main></main>
+<dialog aria-labelledby="sheet"></dialog>
+<script>
+  const params = new URLSearchParams(location.search);
+  const zh = params.get("lang") === "zh";
+  const t = (en, cn) => zh ? cn : en;
+  document.documentElement.lang = t("en","zh-CN");
+  document.documentElement.classList.toggle("dark", params.get("theme") === "dark");
+  const view = params.get("view");
+  const compact = matchMedia("(max-width:900px)");
+  const dialog = document.querySelector("dialog");
+  const main = document.querySelector("main");
+  const follow = t("Follow-up","长期追踪");
+  const add = t("Add","添加");
+  const cancel = t("Cancel","取消");
+  const state = { attention:t("Needs attention","需关注"), done:t("Done","已完成"),
+    track:t("On track","进展正常"), unknown:t("Unknown","未知") };
+  const daily = t("Daily","每天");
+  const weekdays = t("Weekdays","工作日");
+  const merged = t("Board: show merge queue rows","看板：显示合并队列");
+  // Local fixture time is Friday, 11 December at 18:00.
+  const date = day => t("Dec " + day, "12月" + day + "日");
+  const samples = [
+    ["attention",203,t("Merge queue delays","合并队列延迟"),"16:00","22:00",
+      t("Do merges finish within ten minutes?","合并能否在十分钟内完成？"),
+      t("Three merges took more than ten minutes.","三次合并用时超过十分钟。"),
+      t("Median wait rose from 6 to 12 min.","等待时间中位数从 6 分钟升至 12 分钟。"),
+      t("Check the slow jobs on #203.","检查 #203 中耗时较长的任务。"),
+      t("All eight merges finished within ten minutes.","八次合并均在十分钟内完成。")],
+    ["done",207,t("Live updates rollout","实时更新上线"),"15:20","21:00",
+      t("Are all clients on the new flow?","所有客户端都已切换到新流程吗？"),
+      t("All 24 clients use the new flow.","24 个客户端均已切换。"),
+      t("The last two clients switched today.","最后两个客户端今天完成了切换。"),
+      t("Remove this follow-up.","移除此项长期追踪。"),
+      t("Two clients still use the old flow.","两个客户端仍使用旧流程。")],
+    ["track",null,t("Weekly agent cost","每周智能体费用"),"14:30","19:00",
+      t("Is the weekly cost below $80?","每周费用低于 80 美元吗？"),
+      t("This week’s total is $54.","本周共花费 54 美元。"),
+      t("Costs fell by $6.","费用下降了 6 美元。"),t("None","无"),t("Total cost was $60.","共花费 60 美元。")],
+    ["unknown",57,t("Queue documentation","队列文档"),"09:00","17:00",
+      t("Did support requests fall?","支持请求减少了吗？"),
+      t("No support data since Tuesday.","周二以来无支持数据。"),
+      t("The daily export stopped.","每日导出已停止。"),t("Check the export.","检查导出任务。"),
+      t("Five requests this week.","本周有五个请求。")]
+  ];
+  let items = view === "empty" ? [] : samples.map(([status,subject,title,last,time,question,summary,changes,action,previous],i) =>
+    ({status,subject,title,last,time,question,summary,changes,action,previous,timeAtHistory:time,on:i!==1,days:i===3?weekdays:daily,skip:i===3}));
+  let current = items[view==="done" || view==="confirm" ? 1 : view==="skip" ? 3 : view==="running" ? 2 : 0];
+  let paused = view==="paused";
+  let inbox = view==="inbox";
+  if (view==="running") current.running = true;
+
+  function escapeText(text) {
+    return text.replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;");
+  }
+  function tag(x) {
+    return x.status ? `<span class="tag ${x.status}">${state[x.status]}</span>` : t("No reports","暂无报告");
+  }
+  const link = n => n ? `<a href="https://github.com/acme/widgets/issues/${n}">#${n}</a>` : "";
+  const toggle = x => x.on ? t("On","开") : t("Off","关");
+  const last = x => x.last ? date(11)+" · "+x.last : "—";
+  function next(x) {
+    if (!x.on) return "—";
+    if (paused) return t("Paused","已暂停");
+    const day = x.time > "18:00" ? 11 : x.days===weekdays ? 14 : 12;
+    return date(day)+" · "+x.time;
+  }
+  function activity(x) {
+    if (x.running) return t("Running…","生成中…");
+    if (x.skip) return t("Skipped at 17:00 · No quota","17:00 已跳过 · 配额不足");
+    return "";
+  }
+  function row(x,i) {
+    return `<div class="line item ${x===current && !compact.matches?"selected":""}">
+      <div class="row">${link(x.subject)}<button class="title grow" onclick="openReport(${i})">${escapeText(x.title)}</button></div>
+      ${tag(x)}
+      <small><span>${t("Last","上次")} ${last(x)}</span><span>${t("Next","下次")} ${next(x)}</span>
+        <span>${t("Schedule","定时")} · ${toggle(x)}</span></small>
+      ${activity(x)?`<small class="skip">${activity(x)}</small>`:""}
+    </div>`;
+  }
+  function report(x) {
+    return `<article class="report panel">
+      <div>
+        <div class="row"><h2 id="sheet" class="grow">${escapeText(x.title)} ${link(x.subject)}</h2>
+          ${compact.matches?`<button class="quiet" onclick="dialog.close()">${t("Close","关闭")}</button>`:""}</div>
+        <p class="muted">${escapeText(x.question)}</p>
+      </div>
+      <div class="row wrap"><button class="primary" onclick="runNow()" ${items.some(item=>item.running)?"disabled":""}>
+        ${x.running?t("Running…","生成中…"):t("Report now","立即生成报告")}</button>
+        <span role="status" class="skip">${x.running?"":activity(x)}</span></div>
+      <section>
+        <div class="row"><h3 class="grow">${t("Latest report","最新报告")}</h3>${tag(x)} <small>${last(x)}</small></div>
+        ${x.status?`<p>${x.summary}</p><p><b>${t("Changes","变化")}</b>　${x.changes}</p>
+          <p><b>${t("Action","操作")}</b>　${x.action}</p>`:""}
+      </section>
+      ${x.previous?`<div><h3>${t("History","历史报告")}</h3>
+        <details ${view==="history"?"open":""}><summary>${date(10)} · ${x.timeAtHistory}　${state.track}</summary>
+        <p>${x.previous}</p></details></div>`:""}
+      <div><div class="row wrap">
+        <h3 class="grow">${t("Schedule","定时")} · ${x.time ? x.days+" "+x.time : t("Manual","手动")}</h3>
+        ${x.time?`
+        <button role="switch" aria-label="${t("Schedule","定时")}" aria-checked="${x.on}" onclick="current.on=!current.on; refresh()">${toggle(x)}</button>
+        `:""}
+        <button class="quiet" onclick="edit(true)">${t("Edit schedule","编辑定时")}</button>
+      </div><small>${t("Next","下次")}　${next(x)}</small></div>
+      <footer>${removal(false)}</footer>
+    </article>`;
+  }
+  function removal(confirming) {
+    return confirming ? `<div class="row confirm"><button class="danger" onclick="removeItem()">${t("Yes, remove","确认移除")}</button>
+      <button class="quiet" onclick="confirmRemoval(false)">${t("Keep","保留")}</button></div>` :
+      `<button id="remove" class="danger quiet" onclick="confirmRemoval(true)">${t("Remove","移除")}</button>`;
+  }
+  function render() {
+    const alerts = items.filter(x=>["attention","done"].includes(x.status));
+    const count = 18+alerts.length;
+    document.querySelector("header").innerHTML = `
+      <div class="row bar">
+        <svg class="brand" width="28" height="28" viewBox="0 0 22 22" aria-hidden="true"><path stroke="currentColor" stroke-width="3" fill="none" d="M1 15l4-4 3 2 4-6 4 6 2-2 3 4"/></svg>
+        <h1 class="grow">acme/widgets</h1><span class="muted wide">${t("Outbox　4 min ago　　 Requests","发件箱　4 分钟前　　 请求")}</span>
+      </div>
+      <nav><button onclick="inbox=true; render()">${t("For you","待办")} <span class="count">${count}</span></button>
+        ${t(["Agents","Tasks","Stats","Docs","APM"],["智能体","任务","统计","文档","APM"]).map(s=>"<span>"+s+"</span>").join("")}</nav>`;
+    if (inbox) {
+      main.innerHTML = `<div class="row bar"><h2 class="grow">${t("Needs you","待处理")}　<small>${count}</small></h2>
+        <button onclick="inbox=false; render()">${follow}　${items.length} ›</button></div>
+        <div class="row filters"><span>${t("All","全部")} ${count}</span><span>PR 6</span><span>${t("Questions","问题")} 4</span><span>${t("Approvals","审批")} 5</span><span>${t("Runs","运行")} 3</span></div>
+        <div class="panel">${alerts.map(x=>`<div class="line row">
+          <div class="grow"><div class="row wrap">${tag(x)}<small>${follow} · ${x.last}</small></div>
+          <h3>${x.title}</h3><p>${x.action}</p></div>
+          <button onclick="openReport(${items.indexOf(x)})">${t("Report","报告")}</button></div>`).join("")}
+          <div class="line"><h3>#73 ${t("Settings: merge the two theme stores · planner asks","设置：合并主题存储 · 规划提问")}</h3>
+          <small>${t("maintainer only · 2 min ago","仅限维护者 · 2 分钟前")}</small></div>
+        </div>`;
+      return;
+    }
+    main.innerHTML = `<div class="row bar">
+      <button class="quiet" onclick="inbox=true; render()">‹ ${t("Needs you","待处理")}</button>
+      <h2 class="grow">${follow}　<small>${items.length}</small></h2>
+      ${items.length?`<button id="add" class="primary" onclick="edit()">＋ ${add}</button>`:""}</div>
+      <div class="grid"><div>
+      ${items.length?`<div class="panel">${items.map(row).join("")}</div>
+        <div class="row line"><span class="grow ${paused?"skip":"muted"}">${paused?t("All schedules paused","全部定时已暂停"):t("Local time","当地时间")}</span>
+        <button class="quiet" onclick="paused=!paused; render()">${paused?t("Resume all","全部恢复"):t("Pause all","全部暂停")}</button></div>`:
+        `<div class="panel empty"><h2>${t("No follow-ups","暂无长期追踪")}</h2><button id="add" class="primary" onclick="edit()">＋ ${add}</button></div>`}
+      <div class="row bar"><h2>${t("Recently merged","最近合并")}</h2></div>
+      <div class="row line panel"><a class="grow title" href="https://github.com/acme/widgets/pull/58">#58　${merged}</a>
+        <small class="wide">5b7c129 · ${t("3 min ago","3 分钟前")}</small>
+        <button onclick="edit(false,58)">＋ ${follow}</button></div>
+      </div>${current && !compact.matches ? report(current):""}</div>`;
+  }
+  function refresh() {
+    render();
+    if (dialog.querySelector("form")) dialog.close();
+    dialog.replaceChildren();
+    if (compact.matches && current) {
+      dialog.innerHTML = report(current);
+      if (!dialog.open) dialog.showModal();
+    }
+  }
+  function openReport(index) {
+    inbox = false;
+    current = items[index];
+    refresh();
+  }
+  function confirmRemoval(value) {
+    const footer = document.querySelector(".report footer");
+    footer.innerHTML = removal(value);
+    footer.querySelector("button").focus();
+  }
+  function removeItem() {
+    items.splice(items.indexOf(current),1);
+    current = items[0];
+    dialog.close();
+    render();
+  }
+  function runNow() {
+    current.running = true;
+    current.skip = false;
+    refresh();
+  }
+  function edit(editing=false,subject="") {
+    const x = editing ? current : {time:"22:00",days:daily,on:true};
+    if (document.querySelector(".report .confirm")) confirmRemoval(false);
+    dialog.close();
+    dialog.innerHTML = `<form>
+      <h1 id="sheet">${editing?t("Edit schedule","编辑定时"):t("Add follow-up","添加长期追踪")}</h1>
+      ${editing?`<h3>${escapeText(x.title)}</h3>`:`
+        <label>${t("Title","标题")}<input required name="title" value="${subject?merged:""}"></label>
+        <label>${t("Issue or PR (optional)","议题或 PR（可选）")}<input name="subject" inputmode="numeric" pattern="[1-9][0-9]*" value="${subject}"></label>
+        <label>${t("Question","问题")}<textarea required rows="2" name="question">${view==="add" && subject?t("Do all queued PRs appear on the board?","看板是否显示所有排队中的 PR？"):""}</textarea></label>`}
+      <label class="row"><input name="on" type="checkbox" ${x.on?"checked":""}>${t("Schedule","定时")}</label>
+      <div class="row"><label class="grow">${t("Days","日期")}<select name="days"><option>${daily}</option>
+        <option ${x.days===weekdays?"selected":""}>${weekdays}</option></select></label>
+        <label class="grow">${t("Local time","当地时间")}<input required name="time" type="time" value="${x.time || "22:00"}"></label></div>
+      <footer><span class="grow"></span><button type="button" onclick="dialog.requestClose()">${cancel}</button>
+        <button class="primary">${editing?t("Save","保存"):add}</button></footer></form>`;
+    dialog.querySelector("form").onsubmit = event => {
+      event.preventDefault();
+      const data = new FormData(event.target);
+      Object.assign(x, {days:data.get("days"),time:data.get("time"),on:data.has("on")});
+      if (!editing) {
+        if (!x.on) x.time = null;
+        Object.assign(x, {title:data.get("title"),subject:data.get("subject"),question:data.get("question")});
+        items.unshift(x);
+        current = x;
+      }
+      refresh();
+    };
+    dialog.showModal();
+  }
+  dialog.oncancel = event => {
+    if (compact.matches && dialog.querySelector("form") && !dialog.querySelector("textarea")) {
+      event.preventDefault();
+      refresh();
+    }
+  };
+  dialog.onclose = () => { if (!dialog.open) dialog.replaceChildren() };
+  compact.onchange = () => { dialog.close(); dialog.replaceChildren(); render() };
+  render();
+  if (["add","edit"].includes(view)) edit(view==="edit",58);
+  if (compact.matches && ["report","running","skip","done","history","confirm"].includes(view)) openReport(items.indexOf(current));
+  if (view==="confirm") confirmRemoval(true);
+</script>
+</html>
