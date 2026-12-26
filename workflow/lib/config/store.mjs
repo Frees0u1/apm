@@ -415,6 +415,14 @@ export class ConfigStore {
   permissionEntries({ includeExpired = false } = {}) {
     return this.#permissionList({ repoRaw: repoLayer(this.root, this.stateDir).raw, includeExpired });
   }
+  // The local layer the broker decides with: the grants in force (allow) and the local entries in force, as glob items
+  // `{id, role, pattern, decision, provider?, until?, source}` (an item for another repository is left out). Entries come
+  // from permissions.yml alone, so a broken repository file never hides a user's ask or deny.
+  localPermissions() {
+    const perm = fs.existsSync(this.permissionsFile) ? parseYamlFile(this.permissionsFile, "permissions.yml") : {};
+    const list = normalizeEntries({ grants: perm.grants, entries: perm.entries, slug: this.slug });
+    return activeEntries(list, { now: this.now() }).map((e) => Object.fromEntries(Object.entries({ id: e.id, role: e.role, pattern: e.match, decision: e.decision, provider: e.provider, until: e.until, source: e.source }).filter(([, v]) => v !== undefined)));
+  }
   #permissionList({ repoRaw, includeExpired }) {
     const name = this.active();
     const profile = name && this.hasProfile(name) ? { name, raw: parseYamlFile(this.profileFile(name), `profile ${name}`) } : null;

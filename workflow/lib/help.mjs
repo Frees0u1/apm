@@ -66,8 +66,10 @@ Setup
   undefer <issue>                           remove the issue's deferral
   rules add <text> [--for <dur>|--until <time>] [--scope <text>] | ls [--json] | rm|done <id>
                                             standing maintainer instructions
-  follow-up add --title <t> --question <q> [--subject <n>] [--hint <text>]... [--until <YYYY-MM-DD>] [--by <who>]
+  follow-up add --title <t> --question <q> [--subject <n>] [--hint <text>]... [--until <YYYY-MM-DD>]
+                [--at <HH:MM> [--days daily|mon,tue,...]] [--by <who>]
   follow-up list [--json] | show <id> [--json] | remove <id> [--by <who>]
+  follow-up seen <id> [--by <who>]          mark the latest report as read
   follow-up schedule <id> --at <HH:MM> [--days daily|mon,tue,...] | --off | --on
   follow-up report <id> [--json]            queue one read-only run that answers the question and stores its report
                                             questions the maintainer wants answered again; kept in the engine state,
@@ -135,6 +137,14 @@ Setup
   permissions grant --role <role|*> --pattern <glob> [--for <dur>|--until <time>] [--reason <text>]
                                             record a grant
   permissions revoke <id>                   remove a grant
+  permissions entry add --role <role|*> --match <pattern> --decision allow|ask|deny [--scope local|repo]
+                    [--for <dur>|--until <time>] [--reason <text>] [--provider <name>] [--json]
+                                            add an allow, ask or deny entry (default scope local: permissions.yml)
+  permissions entry list [--all] [--json]   the entries of every source with stable IDs (--all: also expired ones)
+  permissions entry edit <id> [--match <pattern>] [--decision <d>] [--for <dur>|--until <time>|--no-until]
+                    [--reason <text>|--no-reason] [--json]
+                                            change one entry (the role and the scope stay)
+  permissions entry remove|rm <id> [--json] remove one entry from the file it lives in
   permissions run <claude|codex|codebuddy|muse> -- <native arguments...>
                                             launch that provider with this repository's local profile
   skills install|update|uninstall|list --provider <name> [--scope user|project] [--force]

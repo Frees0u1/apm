@@ -10,7 +10,8 @@ import { useT, type MessageKey } from "./i18n";
 import { Group, Title } from "./panel-kit";
 import { InlineError, msg, open, Press, Sheet, Skeleton, TABULAR, useUi } from "./kit";
 import { radius, space, type } from "./tokens";
-import { timeRpc } from "./useTabTiming";
+import { keptOptions, keptSince, readKept } from "./kept-read";
+import { KeptMark } from "./KeptMark";
 
 const FOR_YOU_VIEW: readonly string[] = ["reviews"];
 export const SUPERVISOR_DAY_KEY = ["apm", "supervisor-day"] as const;
@@ -72,16 +73,19 @@ export function SupervisorDay({ repo }: { repo: string }) {
   const t = useT();
   const read = useRpc(supervisorSummary);
   const [popup, setPopup] = useState(false);
+  const key = [...SUPERVISOR_DAY_KEY, repo] as const;
   const q = useQuery({
-    queryKey: [...SUPERVISOR_DAY_KEY, repo],
-    queryFn: async () => {
-      const r = await timeRpc(supervisorSummary, () => read({ repo, refresh: forceNext || undefined }), FOR_YOU_VIEW);
+    queryKey: key,
+    queryFn: async (ctx) => {
+      const r = await readKept(ctx, { repo, contract: supervisorSummary, views: FOR_YOU_VIEW, good: (v) => v.status === "ok" }, () => read({ repo, refresh: forceNext || undefined }));
       // A failed summary is an error with its message, so Retry reads again.
       if (r.status === "error") throw new Error(r.message);
       return r;
     },
     refetchInterval: REFRESH_MS,
+    ...keptOptions({ key, repo, name: supervisorSummary.name, schema: supervisorSummary.output, staleMs: 0 }),
   });
+  const keptAt = keptSince(key, q);
   const shell = { gap: space[2], marginTop: space[3] } as const;
   if (q.error && !q.data) {
     return (
@@ -100,6 +104,7 @@ export function SupervisorDay({ repo }: { repo: string }) {
   return (
     <View style={shell}>
       <Title text={t("supervisor.day.title")} />
+      <KeptMark at={keptAt} inset={false} />
       <Group>
         <Press accessibilityRole="button" accessibilityLabel={t("supervisor.day.summary", { figures: supervisorFigures(day).map((f) => `${f.value} ${t(f.labelKey).toLowerCase()}`).join(", ") })}
           onPress={() => setPopup(true)} style={{ paddingHorizontal: space[4], paddingVertical: space[3], minHeight: 44 }}>

@@ -70,7 +70,7 @@ The Agents title row is the same in **Full flow** and **Lite**. The row is full 
 
 The title names the repository the board shows. With several repositories it is a button: press it to pick another from the list. The list shows no counts and the title shows no dot: the board reads only the selected repository. For you (with **Needs you** and **In flight**), Tasks, APM, Stats, the Requests chip and list, and the APM configuration page all show that one repository. A switch of repository changes all of them together. Your choice is remembered, and each open board keeps its own. A link or notification that names a configured repository selects it first. The list of repositories stays in Settings.
 
-**Reads by tab.** Every tab keeps three reads of the selected repository open: the engine status (the Supervisor outbox), the inbox (the engine chip, the Tasks cards and the answered cards) and the For you model (`apm.for-you`: Needs you and the For you badge). The For you model keeps the server's PR list fresh while the board is open: at most one PR list read per 60 s for each repository, shared with the board's PR list. For you and Tasks also open the live runs and the runtime holds of the selected repository. They close these reads when you open another tab. Agents opens its own engine reads: Full flow reads the line and the issues list (the state of each issue and the dispatch order of the planned lanes, the same read as Tasks), and Lite reads the live runs, the runtime holds and the Runs sections. Stats, Docs and Settings open no run or runtime read. The webhook status has one shared read with one 10-second interval. Live updates, Recent activity and the Agents live marker use it.
+**Reads by tab.** The shell keeps three subscriptions open for the selected repository on every tab: the engine status (`apm.engine.status` with `compact: true`), the inbox (`apm.inbox`), and the For you model (`apm.for-you`). The Supervisor outbox, APM, and Agents read the shell engine status and inbox from `RepoEnginesContext` instead of opening duplicate subscriptions. A compact status event omits `panel.outbox` and `panel.models`, adds `panel.outboxSummary` (`count`, `newestAt`), and replaces each quota window's 12-hour `history` array with a scalar `speed` (`{ perMinute, at } | null`). Opening the Outbox sheet loads the messages with `apm.outbox.list`. Opening a quota speed chart loads the provider's 12-hour history with `apm.quota.history`. Both RPCs read the cached status part and start no new engine read. The For you model keeps the server's PR list fresh while the board is open, with at most one PR list read per 60 s per repository. Each tab adds only its own feeds and closes them when you open another tab. For you and Tasks add the live runs (`apm.runs`) and runtime holds (`apm.runtime`). Agents Full flow adds the live runs, runtime holds, the line (`apm.line.at` and `apm.line.changed`), and the shared issues list. Agents Lite adds the live runs, runtime holds, and the on-demand Runs sections. APM adds the live runs, runtime holds, and the Runs paging RPCs. Stats, Docs, and Settings open no run or runtime feed. The webhook status has one shared read with one 10-second interval for Live updates, Recent activity, and the Agents live marker.
 
 **Subscription heartbeat.** On every board subscription, the server sends a heartbeat (`heartbeatEvent()` of `shared/heartbeat.ts`) every `HEARTBEAT_MS` (15 s), also with no data change. The server starts the heartbeat only after the subscription opens. The server stops the heartbeat when the subscriber leaves. A heartbeat does not change the data events: the server still does not send an equal data event twice. The event schema of each subscription in `shared/contracts.ts` accepts the heartbeat (`withHeartbeat`). `test/board-heartbeat.test.ts` fails for a subscription whose event schema has no `withHeartbeat`.
 
@@ -87,18 +87,19 @@ The views and their feeds:
 | View | Feed |
 |---|---|
 | Needs you | `apm.for-you` |
+| Follow-up list | `apm.for-you` (rows) and `apm.runs` (Running, Queued) |
 | Providers | `apm.engine.status` and `apm.runtime` |
 | APM Engine panel | `apm.engine.status` |
 | Runtime | `apm.runtime` |
 | Runs (Agents › Lite) | `apm.runs` and `apm.engine.status` |
 | Tasks | `apm.runs` and `apm.runtime` |
-| Agents line | `apm.line.changed` |
+| Agents line | `apm.line.changed` and `apm.inbox` |
 | Rich sidebar and title with multiple repositories | `apm.sidebar` |
 | Requests list | `apm.requests` |
 
-Tasks shows one error row with **Retry** above the columns, and the board stays usable. The Agents line shows `Live updates stopped` with **Retry** and keeps the line on screen. The rich sidebar shows **Unavailable** and a **Retry** row. Runs needs the engine panel in the status event. When the panel read failed, or this host has no checkout of the repository, Runs shows `Couldn't show the runs:` and the reason, with no skeleton. An error text shows only the reason, without the transport wrapper (`Request failed: … requestType=…`).
+Tasks shows one error row with **Retry** above the columns, and the board stays usable. The Agents line shows `Live updates stopped` with **Retry** when `apm.line.changed` fails and keeps the line on screen. It also shows `Inbox unavailable` with **Retry** when the shell `apm.inbox` subscription fails before its first event. The rich sidebar shows **Unavailable** and a **Retry** row. Runs needs the engine panel in the status event. When the panel read failed, or this host has no checkout of the repository, Runs shows `Couldn't show the runs:` and the reason, with no skeleton. An error text shows only the reason, without the transport wrapper (`Request failed: … requestType=…`).
 
-The toolbar shows the **Outbox** for that repository. It has no status for live updates, quota or the engine; the engine state is in the APM panel, and what waits on you is in the For you badge. Press **Outbox** (an icon on a phone) to open a sheet with the messages the supervisor sent you with `apm-flow supervisor say`, newest first. Each message shows its age, who sent it and its **Now**, **Stuck** and **Needs you** parts in full. The engine keeps the newest 50. With no message the sheet says `No messages from the supervisor`. The outbox has no unread count, and a message opens nothing.
+The toolbar shows the **Outbox** for that repository. It has no status for live updates, quota or the engine. The engine state is in the APM panel, and what waits on you is in the For you badge. On a compact status event, the button reads the count and newest time from `panel.outboxSummary`. Press **Outbox** (an icon on a phone) to open a sheet with the messages the supervisor sent you with `apm-flow supervisor say`, newest first. The sheet loads the messages on demand with `apm.outbox.list` on a compact event, or shows the inline `panel.outbox` on a full event. Each message shows its age, who sent it and its **Now**, **Stuck** and **Needs you** parts in full. The engine keeps the newest 50. With no message the sheet says `No messages from the supervisor`. The outbox has no unread count, and a message opens nothing.
 
 In **Requests**, a failed request has **Clear**, **Edit** and **Retry**. **Clear** removes that one failed request from the list for good. It files nothing on GitHub and changes no issue. On a phone the Requests button shows `1 failed` in words when a request failed.
 
@@ -271,8 +272,9 @@ The For you tab opens with **Needs you**. Needs you shows the `needsYou` part of
 - **Question**: an `ask` card or a question of a worker.
 - **Approval**: a permission request.
 - **Run**: any other decision card, for example a **Quota wait** card. A Quota wait card appears when a run, or a queued implementer turn whose pinned provider is paused, has waited 2 hours for quota while another provider of its role has quota and is not paused. The card appears at once when the known quota reset is 60 minutes away or more. It has **Move to <provider>** and **Wait for <provider>**.
+- **Follow-up**: a follow-up whose latest report has the status **Needs attention** or **Done** and came after the last report that you opened. The card shows the title, the status, the age and the action of the report. **Report** opens the report in the [follow-up list](#follow-up-list-and-report). The card leaves **Needs you** when you open the report, from the card or from the list.
 
-Each card shows its category as a short tag (PR, Question, Approval or Run). The heading shows the total. When two or more categories have items, a filter row shows under the heading: **All** first, then one chip with its count for each category that has items, in the order PRs, Questions, Approvals, Runs. **All** is the default. When the selected category has no item left, the filter goes back to **All**. The board keeps the selection for the session only, not in the settings. While the model loads, the heading and a skeleton show. A read error shows the heading and an inline error. When the model loaded with no error and nothing needs you, the group is one line: a check and `Nothing needs you`. The For you badge on the tab shows the same total as the heading. A card that you answered leaves the list, the counts and the total at once (`client/answered.ts`). The tab no longer shows a standalone **No pull requests** message. Below **Needs you** sits **In flight**.
+Each card shows its category as a short tag (PR, Question, Approval, Run or Follow-up). The heading shows the total. When two or more categories have items, a filter row shows under the heading: **All** first, then one chip with its count for each category that has items, in the order PRs, Questions, Approvals, Runs, Follow-ups. **All** is the default. When the selected category has no item left, the filter goes back to **All**. The board keeps the selection for the session only, not in the settings. While the model loads, the heading and a skeleton show. A read error shows the heading and an inline error. When the model loaded with no error and nothing needs you, the group is one line: a check and `Nothing needs you`. The For you badge on the tab shows the same total as the heading. A card that you answered leaves the list, the counts and the total at once (`client/answered.ts`). The tab no longer shows a standalone **No pull requests** message. Below **Needs you** sits **In flight**.
 
 **Supervisor status (autopilot only).** When the supervisor mode is `autopilot`, the server adds a `supervisorStatus` to each Needs you item (`shared/for-you.mjs`). The card shows it as one tag beside the category tag. The client does not derive a state. The tag has an icon and a label:
 
@@ -320,6 +322,22 @@ One shared rule (`shared/review-placement.mjs`), keyed by repository, PR number,
 On the **Needs you** hand-back card (an `ask` with `context.role` `handback`), the title is `#<n> <title> · Hand back`, the **Use my session** note field is labeled **Agent ID**, and the reason the engine refused the last agent ID shows on its own line (the decision's `refused` field in `apm-flow engine panel --json`).
 
 **Decision cards.** A decision card shows one question and a short set of comparable choices. Each choice shows its identifier and label (an A to F or number id reads as `C. label`), its effect, and its pros and cons beside its own control. The recommended choice carries the mark and the reason. The reason shows one time. **Show actions** opens a compact wrapping row of the fixed engine buttons (Reply, Park, Give up, Use my session, and Close issue as not planned). **Hide actions** closes it. Each engine button keeps its effect in its accessible label and omits the inline effect text. An info icon sits next to each engine button. Press the icon to toggle that button's effect line below the row. Only one effect line opens at a time. **Give up** and **Close issue as not planned** ask for a second confirmation press and use the danger button when armed. **Close issue as not planned** is never the primary choice. **Start discussion** (`apm.decision.discuss`) is separate from **Open chat**. It starts or reopens a temporary Paseo agent session in safe or planning mode with the question, choices, trade-offs, and linked issue and PR titles. The decision stays open, and the original worker stays untouched. A record without pros, cons, or a reason still renders and still answers.
+
+### Follow-up list and report
+
+A follow-up is a question that the engine answers again and again (`apm-flow follow-up`, [engine.md](../workflow/spec/engine.md)). The design is in [design.md §12](design.md#12-follow-up-design-2059). The board keeps no follow-up record. It reads the follow-up rows of the For you model (`apm.for-you`, field `followUps`) and writes only through `apm-flow follow-up report`, `follow-up remove` and `follow-up seen`, and through the profile save.
+
+**For you › Follow-up** (above **Needs you**) opens the list of the selected repository. **Needs you** (in the list heading) goes back. The list stays open when you change tab. A jump to **Needs you** from the sidebar or a notification closes it.
+
+- **Row.** The row shows the subject link (**Open subject**, the issue or PR on GitHub), the title (**Open report**), the status of the latest report, and a meta line with the time of the last report, the next time and the schedule state. The schedule state is **Manual** (no schedule), **On** or **Off** (a schedule that the switch keeps). A row with no report shows **No reports**.
+- **Report.** On a wide screen, the report shows beside the list. On a phone, it shows in a sheet with **Close**. It has the title, **Report now**, the **Latest report** (summary, changes and action), **History** and the schedule line. **History** lists up to 20 reports, newest first. Select a date to read that report. **Latest report** goes back to the newest one.
+- **Report now** runs `apm-flow follow-up report <id>`. While a run for the item is live, the button shows **Running…** and is disabled. While a job waits in the queue, it shows **Queued** and is disabled. The board reads both from the live runs (`ref.followUp` of a run of the role `follow-up`) and the queue (`followUp` of a queued job). When the engine refuses a second job for the item (`queued: false`), the button shows **Queued** and no error. A panel from an older engine has neither field: no item shows Running or Queued, and the engine refusal still shows Queued.
+- **Skip line.** After a skipped scheduled report, the row shows the skip time and a label: **No quota**, **Paused**, **Already queued** or **No provider**. The label comes from the category of `lastSkip.reason`. When the reason joins several targets with `; `, the first part decides. The next due time shows apart, in the meta line.
+- **Pause all** and **Resume all** write `followUps.schedule` (`false` or `true`) to the active profile with the profile save. During a pause, each active next time shows **Paused**. After **Resume all**, an enabled item whose stored next time has passed shows **Due now**. The engine then gives it one catch-up report. Without an active profile, both buttons are off and a line says why.
+- **Remove** asks first. **Yes, remove** runs `apm-flow follow-up remove <id>`. **Keep** cancels. The confirmation fades in place. While a write for the item runs, **Remove**, **Yes, remove**, **Keep** and **Report now** are off. A failed write shows its error inside the phone sheet. The sheet closes when its item leaves the list.
+- **Open report.** When you open a report from the list or from the **Needs you** card, the board runs `apm-flow follow-up seen <id>`. The card leaves **Needs you** at once. A refusal brings it back with the message.
+
+The add form, the schedule editor (**Edit schedule**, **Days**, **Local time**), the schedule switch and the **Recently merged** shortcut are not on the board yet (#2148). The [feature map](board-feature-map.md) names each control.
 
 ### Tasks cards, progress, and avatars
 
@@ -440,7 +458,7 @@ To copy the times, press **Copy diagnostics** in About. The text ends with the s
 
 ### Kept data
 
-The board keeps the last good answer of some feeds and reads on the device. A tab can show this answer at once while the live answer is on its way. The store is `client/kept-data.ts`. This change adds the store only. The tabs do not use it yet.
+The board keeps the last good answer of some feeds and reads on the device. A tab can show this answer at once while the live answer is on its way. The store is `client/kept-data.ts`. The tabs use it for the reads in [Kept reads](#kept-reads). The feeds do not use it yet.
 
 The store keeps these contracts and no others:
 
@@ -460,3 +478,26 @@ The store keeps no secret or token. It refuses a value whose text holds a creden
 The store uses `localStorage` when the browser has it and it works. Without `localStorage`, the data stays in memory only and a reload of the board clears it. A write that fails, for example when the quota is full, is ignored.
 
 A tab open can record a kept read as `cached`, as it does for a feed that already held data.
+
+### Kept reads
+
+These reads of the tabs start from the kept answer: `boardIssues`, `boardPrs`, `boardIssuePreview`, `boardPrPreview`, `lineAt`, the first page of `attentionPage` and of `runsPage`, `docsList`, `agentStats`, `supervisorSummary` and `whoami`. The code is `client/kept-read.ts`. Each read works in this order:
+
+1. The tab shows the kept answer at once. The answer must match the schema of its contract. A miss uses the normal loading path.
+2. The read starts at once, also when the kept answer is younger than the stale time of the read.
+3. A good fresh answer replaces the kept answer and is stored. An answer that holds a repository error inside a successful call is not stored. The older entry stays the last good answer. For an issue or PR list, such an answer counts as a failed refresh: the kept rows and the old-data mark stay, and the view shows the error with Retry.
+4. A failed fresh read keeps the kept answer on screen. The view shows the error with **Retry**. A successful **Retry** removes the error and the mark.
+
+The kept state ends with the first fresh answer of that read. It also ends when the fresh answer equals the kept answer.
+
+`agentStats` keeps one entry for each repository. The entry holds the window with the figures. Stats uses the entry only when the window is the one on screen. An entry with an unknown window is a miss. The store does not keep a saved read that the server marks `stale`. The first page of a Runs section is kept in the same way. A later page is never stored and never replaces the first page. Kept history rows show no **Show more** button, because their cursor comes from an earlier read.
+
+**Old-data mark.** A view that draws kept data shows one muted line, `Old data from 3m ago` (`client/KeptMark.tsx`). It shows on For you, Tasks, Agents › Full flow, Agents › Lite (above the Runs panel), Stats (in place of the Updated time), Docs and the Supervisor today section of For you. The mark goes with the first fresh answer. It stays while a fresh read fails. The signed-in name (`whoami`) has no mark. It is a label only.
+
+**PR actions.** The For you list can show kept PR rows. The review sheet opens on them to read. The sheet offers no **Approve**, **Approve own PR**, **Accept design** or **Request changes** from kept rows. The actions return after the first fresh read of the list for the repository in this session. The sheet checks this again when you press an action. This check also covers the **Retry** of a failed action and the **Send** of a revise message. Tasks shows kept issues as cards without actions, as it shows the local snapshot. What you did earlier is settled only against a fresh list.
+
+**Tab opens.** A kept read that supplied the open is one `cached` entry. The fresh read that follows does not add a second entry for the same read.
+
+Kept data of a feed (`engineStatus`, `inbox`, `runsFeed`, `runtimeFeed` and `forYouFeed`) is not used by a tab yet.
+
+The screenshot scenario `kept` makes the Before and After pictures. It fills the kept store, and it holds the reads of the tabs open. Use `npm run screenshots -- --scenarios kept --views tasks,reviews,stats,docs`.

@@ -8,7 +8,7 @@ import { admit, gatherAdmitContext, providerDropped, runtimeGates } from "./admi
 import { runTitle, stateFromAgent, withPr } from "./backend.mjs";
 import { heldRun, turnKey } from "./delivery.mjs";
 import { requeueStoppedRuns, stoppedSnapshot } from "./control.mjs";
-import { providerFetchedAt, readUsage, usageProviderStatus } from "./quota.mjs";
+import { providerFetchedAt, readUsage, usageAvailable, usageProviderStatus } from "./quota.mjs";
 import { hasHandle, isActive, listRuns, ownsTarget, QUOTA_RESUME_GONE, transition, updateRun } from "./runs.mjs";
 import { readBinding, requeueTurn, stallKey, unstallBinding } from "./implementers.mjs";
 import { clearStall, readStalls } from "./stalls.mjs";
@@ -413,6 +413,19 @@ export async function reconcileHistoricalQuotaRuns(engine, snap, now = engine.no
 export function queueReasonOf(run) {
   if (run?.state !== "suspended" || !run?.suspension) return null;
   const s = run.suspension;
+  if (s.staleCredentials) {
+    return {
+      substate: "queued: stale credentials",
+      kind: "stale-credentials",
+      pool: s.pool,
+      provider: run.provider ?? null,
+      observedAt: s.observedAt ?? run.times?.updated ?? null,
+      retryAt: null,
+      resetsAt: null,
+      failures: s.failures ?? 1,
+      detail: `usage shows ${s.pool} available, but the turn failed with a quota error: the agent's credentials may be stale`,
+    };
+  }
   return {
     substate: s.substate ?? "queued: quota",
     kind: "quota",
@@ -435,17 +448,39 @@ function liftRunStalls(state, r, now) {
 // has quota again, however long that takes. Only the maintainer moves it elsewhere (control.mjs handOffRun).
 export function suspendRun(engine, run, rejection, turn) {
   const now = engine.now();
-  recordQuotaRejection(engine.dir, rejection, now);
   // `since` is when the run began waiting: a failed resume probe (the run was resumed, its turn ended on quota again:
   // `quotaProbe` and `quotaSince` are still set) suspends it again, which must not restart the clock of the maintainer's
   // hand-off card (quota-waits.mjs). A probe that succeeds clears `quotaProbe`.
   const waiting = run.state === "suspended" ? run.suspension?.since ?? run.suspension?.observedAt : run.quotaProbe ? run.quotaSince : null;
   const since = waiting ?? new Date(now).toISOString();
-  const suspension = { ...rejection, observedAt: new Date(now).toISOString(), since, failedTurn: turn?.id ?? turn?.at ?? null, intent: null };
+  // A maintainer's `wait` answer on a stale card (`staleWaived` = that wait episode's `since`) takes the error as a real wall
+  // for the rest of the episode.
+  const stale = run.staleWaived && run.staleWaived === since ? null : staleCredentialsOf(engine, run, rejection, now);
+  // A stale suspension holds the pool only for a short backoff (it grows with repeated failures): the reset in the error may
+  // belong to an old account, but an error that usage windows do not measure must not let admission start run after run.
+  recordQuotaRejection(engine.dir, stale ? { ...rejection, retryAt: now + Math.min(30, 2 ** Math.min(rejection.failures - 1, 5)) * 60_000, resetsAt: null } : rejection, now);
+  const suspension = { ...rejection, observedAt: new Date(now).toISOString(), since, failedTurn: turn?.id ?? turn?.at ?? null, intent: null, ...(stale ? { staleCredentials: stale } : {}) };
   const queueReason = queueReasonOf({ state: "suspended", provider: run.provider, times: run.times, suspension });
-  const next = transition(engineState(engine), run.run, "suspended", { note: `queued: quota on ${rejection.pool}`, suspension, queueReason }, now);
-  engineState(engine).events.append({ kind: "run.suspended", run: run.run, pool: rejection.pool }, now);
+  const next = transition(engineState(engine), run.run, "suspended", { note: stale ? "queued: stale credentials" : `queued: quota on ${rejection.pool}`, suspension, queueReason }, now);
+  engineState(engine).events.append({ kind: stale ? "run.stale_credentials" : "run.suspended", run: run.run, pool: rejection.pool, ...(stale ? stale : {}) }, now);
   return next;
+}
+
+// A usage read counts as "fresh" for the stale-credentials test when it is at most this old at the failure. The value is a
+// chosen limit, not a measured one: a read older than a few ticks cannot tell a stale account from a pool that filled up
+// during a long turn.
+export const STALE_CREDENTIALS_WINDOW_MS = 10 * 60_000;
+
+// { usageFetchedAt } when a quota failure contradicts a fresh usage read that shows the pool available: the agent's
+// credentials are then the old account's, and the reset the error reports is not this account's. Null otherwise.
+// The provider's own `fetchedAt` is the read time (never `usage.at`, the tick write time).
+function staleCredentialsOf(engine, run, rejection, now) {
+  const usage = readUsage(engineState(engine));
+  const target = rejection.pool ?? run.provider;
+  const fetchedAt = Date.parse(providerFetchedAt(usage, target) ?? "");
+  if (!Number.isFinite(fetchedAt) || fetchedAt > now || now - fetchedAt > STALE_CREDENTIALS_WINDOW_MS) return null;
+  if (!usageAvailable(engine.config, usage, target, now)) return null;
+  return { usageFetchedAt: new Date(fetchedAt).toISOString() };
 }
 
 // A suspended implementer turn whose session cannot resume goes back to the issue's inbox: the next turn takes the
@@ -706,6 +741,9 @@ export async function resumeSuspended(engine, snap, resumeCreate, { rateLimited 
     try {
       if (await supersededStep(step)) continue;
       if (await giveWayStep(step, gates)) continue;
+      // A stale-credentials run never resumes by itself: the same agent would fail again and loop. Its card, `quota
+      // restored` or a `wait` answer (which clears the mark) moves it on.
+      if (hold.staleCredentials) continue;
       await resumeStep(step, resumeCreate, { rateLimited, skillsDrift });
     } catch (e) {
       // One run's backend error must not stall every later suspended run this tick. The intent is left alone

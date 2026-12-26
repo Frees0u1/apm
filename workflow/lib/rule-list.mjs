@@ -6,6 +6,7 @@ import { ignore } from "../../shared/ignore.mjs";
 import { getIn,resolveConfig, setIn } from "./config/resolve.mjs";
 import { CAPABILITY_NAMES, FORBIDDEN_UNLESS_GRANTED, rolePolicy } from "./policy.mjs";
 import { KIT_RULES, TIER0_INVARIANTS } from "./rules.mjs";
+import { roleRules } from "./config/permission-entries.mjs";
 
 const KIT_RULES_FILE = "workflow/lib/rules.mjs";
 const KIT_POLICY_FILE = "workflow/lib/policy.mjs";
@@ -68,12 +69,15 @@ export function effectiveRules({ config, layers = [], grants = [], unattended = 
 
 const tierZeroRows = (role) => TIER0_INVARIANTS.filter((i) => !i.except.includes(role)).map((i) => ({ layer: "tier0", decision: "deny", pattern: `invariant:${i.name}`, source: "kit", file: KIT_RULES_FILE }));
 
-const grantRows = (grants, role, file) => grants.filter((g) => g.role === role || g.role === "*").map((g) => ({ layer: "grant", decision: "allow", pattern: g.pattern, source: "grant", file: file ?? null, note: join(g.id, g.role === "*" ? "any role" : null, g.provider ? `provider ${g.provider}` : null, untilNote(g.until)) }));
+// The local layer, strictest first (deny, ask, allow), as the broker decides: a grant is an allow, an entry has its own decision.
+const STRICT = ["deny", "ask", "allow"];
+const grantRows = (grants, role, file) => grants.filter((g) => g.role === role || g.role === "*").map((g) => ({ ...g, decision: g.decision ?? "allow" })).sort((a, b) => STRICT.indexOf(a.decision) - STRICT.indexOf(b.decision)).map((g) => ({ layer: g.source === "entries" ? "entry" : "grant", decision: g.decision, pattern: g.pattern, source: g.source === "entries" ? "entry" : "grant", file: file ?? null, note: join(g.id, g.role === "*" ? "any role" : null, g.provider ? `provider ${g.provider}` : null, untilNote(g.until)) }));
 
-const configRows = (config, layers, role) => (config?.permissions?.rules?.[role] ?? []).map((rule) => {
-  const from = ruleSource(layers, role, rule);
-  return { layer: "config", decision: rule.decision, pattern: rule.match, source: from.source, file: from.file ?? null };
-});
+// The role's rules, then the `*` rules, without the ones past `until` (as the broker reads them).
+const configRows = (config, layers, role) => [role, "*"].filter((key, i) => i === 0 || key !== role).flatMap((key) => roleRules({ permissions: { rules: { [key]: config?.permissions?.rules?.[key] } } }, key).map((rule) => {
+  const from = ruleSource(layers, key, rule);
+  return { layer: "config", decision: rule.decision, pattern: rule.match, source: from.source, file: from.file ?? null, note: join(key === "*" ? "any role" : null, untilNote(rule.until)) };
+}));
 
 // The kit allow rules whose capability is fixed. The broker (`narrowed` in broker.mjs) drops such a rule when the role's
 // policy lacks that capability, so the request falls to the capability rows. Other allow rules (`local-command`,

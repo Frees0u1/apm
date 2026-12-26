@@ -28,6 +28,7 @@ import { useTasksSource, HighlightContext } from "./board-context";
 import { TAB } from "./tab-timings.ts";
 import { useTabFirstContent } from "./useTabTiming";
 import { Board, refOf, TitleLink, ManualBadge } from "./Board";
+import { KeptMark } from "./KeptMark";
 import { useT } from "./i18n";
 
 /* ---------- Tasks: columns are state labels; drag (web) or Move swaps the label ---------- */
@@ -40,7 +41,7 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
   const toast = useToast();
   const qc = useQueryClient();
   // The full list, or the local preview while it has not answered or a read failed (client/board-context.ts).
-  const { q, readOnly, snapshotAt } = useTasksSource();
+  const { q, readOnly, snapshotAt, keptAt } = useTasksSource();
   useTabFirstContent(!q.isLoading, { label: TAB.tasks });
   // Columns and the blocked label come from the repositories' own workflow files, through the server.
   // Until they load, the default states give the board its column headers and loading blocks.
@@ -182,6 +183,7 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
     <AgentsProvider items={q.data?.issues ?? NO_ISSUES} supervisors={q.data?.supervisors ?? NO_SUPERVISORS} openAgent={openAgent}>
       <View style={{ flex: 1 }}>
       <PreviewNote at={snapshotAt} />
+      <KeptMark at={keptAt} />
       {/* The cards read the runs and runtime feeds for their actions; one that failed or stalled shows one row with Retry and does not block the board. */}
       {[...engines].map(([k, e]) => {
         const gate = mergeGates(e.feeds?.runs, e.feeds?.runtime);

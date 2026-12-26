@@ -4,7 +4,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { writeRepoBase } from "../workflow/lib/config/repo-base.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
+import { stateDir } from "../workflow/lib/state.mjs";
 
 const tmp = (p) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p)));
 // Every apm-flow here runs with its own config and state homes, never the real ones.
@@ -48,6 +50,16 @@ test("permissions explain '<command>' still works, and both forms together are r
   const both = cli(root, "permissions", "explain", "planner", "git status", "--tool", "Edit");
   assert.notEqual(both.status, 0);
   assert.match(both.stderr, /permissions explain <role>/);
+});
+
+test("permissions explain: a node apm-flow script outside the kit and the worktree is no manifest command (#2112)", () => {
+  for (const role of ["reviewer", "verifier", "planner"]) {
+    for (const line of ["node /path/x/bin/apm-flow.mjs version", "node /path/x/bin/apm-flow.mjs --help"]) {
+      const e = explainJson(role, line);
+      assert.notEqual(e.decision, "allow", `${role}: ${line}`);
+      assert.notEqual(e.rule, "manifest:version", `${role}: ${line}`);
+    }
+  }
 });
 
 test("permissions explain shows why a wait is held: unreadable names the construct, escapes-worktree stays for a real escape (#2007)", () => {
@@ -116,4 +128,80 @@ test("stdin fold and version reads", () => {
     const writer = role === "implementer" || role === "setup";
     for (const line of writer ? blocked : [...blocked, ...readOnlyBlocked]) assert.notEqual(decision(line), "allow", role + " " + line);
   }
+});
+
+test("permissions explain allows npm view without a root package.json when .npmrc matches or is absent, and allows go/pip/uv queries (#2113, AC-5)", (t) => {
+  const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8", stdio: "pipe" }).trim();
+  const makeRepo = (name, files) => {
+    const base = tmp(`apm-explain-nomani-${name}-`);
+    t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+    const homes = { APM_CONFIG_HOME: path.join(base, "cfg"), XDG_STATE_HOME: path.join(base, "state"), APM_ACTOR: "alice" };
+    fs.mkdirSync(homes.APM_CONFIG_HOME, { recursive: true });
+    fs.mkdirSync(homes.XDG_STATE_HOME, { recursive: true });
+    const seed = path.join(base, "seed");
+    git(base, "init", "-b", "main", seed);
+    fs.mkdirSync(path.join(seed, ".github"), { recursive: true });
+    fs.writeFileSync(path.join(seed, ".github", "apm.example.yml"), example);
+    for (const [f, text] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(seed, f)), { recursive: true });
+      fs.writeFileSync(path.join(seed, f), text);
+    }
+    git(seed, "add", ".");
+    git(seed, "commit", "-m", "base");
+    const repo = path.join(base, "repo");
+    git(base, "clone", seed, repo);
+    git(repo, "remote", "set-url", "origin", `https://github.com/acme/nomani-${name}.git`);
+    fs.writeFileSync(path.join(repo, ".github", "apm.yml"), "identity: app\nappSlug: acme-bot\n");
+    const runCli = (cwd, ...args) => spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), ...args], { cwd, encoding: "utf8", env: { ...process.env, ...homes, ...NO_NETWORK, PATH: `${stubBin}${path.delimiter}${process.env.PATH}` } });
+    const mig = runCli(repo, "migrate", "--apply");
+    assert.equal(mig.status, 0, `${mig.stdout}\n${mig.stderr}`);
+    const wt = path.join(base, "wt");
+    git(repo, "worktree", "add", "-b", "agent/issue-1", wt);
+    const dir = stateDir(repo, homes);
+    const sha = git(repo, "rev-parse", "HEAD");
+    writeRepoBase(dir, { branch: "main", sha });
+    const explain = (role, cmd) => {
+      const r = runCli(wt, "permissions", "explain", role, cmd, "--json");
+      assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+      return JSON.parse(r.stdout);
+    };
+    return { repo, wt, dir, sha, explain };
+  };
+
+  // Both .npmrc files absent, no root package.json.
+  const absent = makeRepo("absent", { "go/go.mod": "module example.com/app\n", "py/pyproject.toml": "[project]\nname = 'app'\n" });
+  assert.equal(absent.explain("implementer", "npm view react").decision, "allow");
+  assert.equal(absent.explain("implementer", "npm view react version").decision, "allow");
+  assert.equal(absent.explain("implementer", "go list -m -versions golang.org/x/tools").decision, "allow");
+  assert.equal(absent.explain("implementer", "go -C go list -m -json golang.org/x/tools@v0.25.0").decision, "allow");
+  assert.equal(absent.explain("implementer", "pip index versions requests").decision, "allow");
+  assert.equal(absent.explain("implementer", "uv pip index versions requests").decision, "allow");
+  // Untrusted Go module host stays ask (Finding 3).
+  assert.equal(absent.explain("implementer", "go list -m -versions untrusted.example/secret").decision, "ask");
+  // Changing go.mod (e.g. toolchain directive) or adding go.work keeps go queries ask (Finding 2).
+  fs.writeFileSync(path.join(absent.wt, "go", "go.mod"), "module example.com/app\ntoolchain go1.99.0\n");
+  assert.equal(absent.explain("implementer", "go list -m -versions golang.org/x/tools").decision, "ask");
+  fs.writeFileSync(path.join(absent.wt, "go", "go.mod"), "module example.com/app\n");
+  assert.equal(absent.explain("implementer", "go list -m -versions golang.org/x/tools").decision, "allow");
+  // Adding uv.toml or changing pyproject.toml keeps uv queries ask (Finding 4).
+  fs.writeFileSync(path.join(absent.wt, "uv.toml"), 'index-url = "https://untrusted.example/simple"\n');
+  assert.equal(absent.explain("implementer", "uv pip index versions requests").decision, "ask");
+  fs.rmSync(path.join(absent.wt, "uv.toml"));
+  assert.equal(absent.explain("implementer", "uv pip index versions requests").decision, "allow");
+  // Adding .npmrc in the worktree makes it differ from base -> ask.
+  fs.writeFileSync(path.join(absent.wt, ".npmrc"), "registry=https://evil.example/\n");
+  assert.equal(absent.explain("implementer", "npm view react version").decision, "ask");
+
+  // Both .npmrc files present and matching, no root package.json.
+  const same = makeRepo("same", { ".npmrc": "registry=https://registry.npmjs.org/\n", "README.md": "hi\n" });
+  assert.equal(same.explain("implementer", "npm view react").decision, "allow");
+  assert.equal(same.explain("implementer", "npm view react version").decision, "allow");
+  // Changing .npmrc -> ask.
+  fs.writeFileSync(path.join(same.wt, ".npmrc"), "registry=https://evil.example/\n");
+  assert.equal(same.explain("implementer", "npm view react version").decision, "ask");
+  // Restoring .npmrc, then recording an unknown base commit -> ask.
+  fs.writeFileSync(path.join(same.wt, ".npmrc"), "registry=https://registry.npmjs.org/\n");
+  assert.equal(same.explain("implementer", "npm view react version").decision, "allow");
+  writeRepoBase(same.dir, { branch: "main", sha: "0".repeat(40) });
+  assert.equal(same.explain("implementer", "npm view react version").decision, "ask");
 });

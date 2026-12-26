@@ -223,3 +223,25 @@ test("#1670 AC-6: the panel, the supervisor panel and the watch keep their permi
   const facts = computeWatch(engine, null, T0).filter((f) => f.kind === "permission" || f.kind === "orphaned-session").map((f) => f.key);
   assert.deepEqual(facts, [`permission:${r1.run}:q1`, `permission:${r1.run}:q5`, "permission:run-11:q3", `permission:${r1.run}:q5`, `permission:${r1.run}:q4`]);
 });
+
+test("#2122 AC-7: always on a request held by a user ask is answered once and writes no grant", async (t) => {
+  const { dir, engine, backend, store, startRun } = setup(t);
+  backend.fail = false;
+  const r = startRun();
+  const ask = { ...askOf("always"), held: "user-ask", rule: "entry:perm-1" };
+  updateRun(dir, r.run, { permissions: { "req-held": "pending", "req-plain": "pending" }, asks: { "req-held": ask, "req-plain": askOf("always") } }, T0);
+  const held = await answerPermission(engine, r.run, "req-held", "always", { by: "alice", backend });
+  assert.equal(held.grant, null);
+  assert.match(held.notice, /no grant was written/);
+  assert.equal(store.grants().length, 0);
+  assert.equal(backend.sent.at(-1).response.behavior, "allow");
+  // A user ask that is held for another reason too (`held` names that reason) carries the `userAsk` flag.
+  const now = readRun(dir, r.run);
+  updateRun(dir, r.run, { permissions: { ...now.permissions, "req-flag": "pending" }, asks: { ...now.asks, "req-flag": { ...askOf("always"), held: "escapes-worktree", userAsk: true } } }, T0);
+  assert.equal((await answerPermission(engine, r.run, "req-flag", "always", { by: "alice", backend })).grant, null);
+  assert.equal(store.grants().length, 0);
+  // An ordinary request still writes its grant.
+  const plain = await answerPermission(engine, r.run, "req-plain", "always", { by: "alice", backend });
+  assert.ok(plain.grant);
+  assert.equal(store.grants().length, 1);
+});

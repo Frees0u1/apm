@@ -4,7 +4,29 @@
 // Used by the board server, CLI status (`workflow/lib/status.mjs`) and shared panel helpers.
 import { placePrReview } from "./review-placement.mjs";
 
-export const FOR_YOU_CATEGORIES = ["question", "approval", "run", "pr"];
+export const FOR_YOU_CATEGORIES = ["question", "approval", "run", "pr", "followUp"];
+
+// A follow-up gives one item when its latest report needs the maintainer (`needs-attention` or `done`) and came
+// strictly after `seenAt`. The key holds the report time, so a later report is a new card.
+const FOLLOW_UP_ATTENTION = new Set(["needs-attention", "done"]);
+function classifyFollowUps(followUps = [], isAutopilot) {
+  const items = [];
+  for (const f of followUps) {
+    const report = Array.isArray(f.reports) ? f.reports.at(-1) : null;
+    if (!report || !FOLLOW_UP_ATTENTION.has(report.status)) continue;
+    const seen = f.seenAt ? Date.parse(f.seenAt) : NaN;
+    if (Number.isFinite(seen) && !(Date.parse(report.at) > seen)) continue;
+    items.push({
+      key: `f:${f.id}:${report.at}`,
+      category: "followUp",
+      kind: "followUp",
+      followUp: { id: f.id, title: f.title, subject: f.subject ?? null },
+      report,
+      ...(isAutopilot ? { supervisorStatus: OUT_OF_SCOPE } : {}),
+    });
+  }
+  return items.sort((a, b) => String(b.report.at).localeCompare(String(a.report.at)));
+}
 
 // In-flight stages ordered by distance to merge (closest first).
 export const IN_FLIGHT_STAGES = [
@@ -388,6 +410,7 @@ export function classifyForYou(input = {}) {
   } = input ?? {};
 
   const isAutopilot = supervisorMode === "autopilot";
+  const followUpItems = classifyFollowUps(input?.followUps, isAutopilot);
   const { questionItems, approvalItems, runItems } = classifyInbox(permissions, decisions, isAutopilot, supervisorInbox);
   const { mqPrs, mqHolds, queuePositions } = buildQueueIndex(mergeQueue);
   const ctx = { mergeQueue, runs, queued, noVerdict, bindings, reviews, mqPrs, mqHolds, queuePositions, isAutopilot, supervisorInbox };
@@ -413,14 +436,16 @@ export function classifyForYou(input = {}) {
     ...newestFirst(approvalItems, itemAt),
     ...newestFirst(runItems, itemAt),
     ...prItems,
+    ...followUpItems,
   ];
   const counts = {
     question: questionItems.length,
     approval: approvalItems.length,
     run: runItems.length,
     pr: prItems.length,
+    followUp: followUpItems.length,
   };
-  const total = counts.question + counts.approval + counts.run + counts.pr;
+  const total = counts.question + counts.approval + counts.run + counts.pr + counts.followUp;
   const handled = filterHandled(isAutopilot, supervisorInbox, items);
 
   // The 2 newest merges of the record's tail. A PR in this list never shows in In flight.

@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-119 views, 332 sites.
+125 views, 347 sites.
 
 ## Board
 
@@ -181,6 +181,55 @@ Component `MergedRowView` in `client/RecentlyMerged.tsx`.
 |---|---|
 | Recently merged row › Open merged PR on GitHub | control |
 
+## For you
+
+Component `FollowUpEntry` in `client/FollowUps.tsx`.
+
+| Name | Kind |
+|---|---|
+| For you › Follow-up | control |
+
+## Follow-up
+
+Component `FollowUps` in `client/FollowUps.tsx`.
+
+| Name | Kind |
+|---|---|
+| Report sheet | view |
+| Follow-up › Needs you | control |
+| Follow-up › Pause all | control |
+| Follow-up › Resume all | control |
+
+## Follow-up
+
+Component `ItemRow` in `client/FollowUps.tsx`.
+
+| Name | Kind |
+|---|---|
+| Follow-up › Open subject | control |
+| Follow-up › Open report | control |
+
+## Report
+
+Component `RemoveRow` in `client/FollowUps.tsx`.
+
+| Name | Kind |
+|---|---|
+| Report › Remove | control |
+| Report › Yes, remove | control |
+| Report › Keep | control |
+
+## Report
+
+Component `ReportPane` in `client/FollowUps.tsx`.
+
+| Name | Kind |
+|---|---|
+| Report › Close | control |
+| Report › Report now | control |
+| Report › Latest report | control |
+| Report › History | control |
+
 ## PR preview
 
 Component `PrPreviewList` in `client/ReviewBoard.tsx`.
@@ -311,6 +360,14 @@ Component `MergeHoldCard` in `client/NeedsYou.tsx`.
 | Name | Kind |
 |---|---|
 | Needs you › Open review | control |
+
+## Needs you
+
+Component `FollowUpCard` in `client/NeedsYou.tsx`.
+
+| Name | Kind |
+|---|---|
+| Needs you › Report | control |
 
 ## Needs you
 
@@ -1172,15 +1229,8 @@ Component `CheckoutRow` in `client/Stats.tsx`.
 
 These names apply to the [prototype](design/follow-ups.html) only. Move them to the live map in #2063.
 
-- For you › Follow-up
-- Needs you › Report
 - Recently merged row › Follow-up
-- Follow-up › Needs you
 - Follow-up › Add
-- Follow-up › Open subject
-- Follow-up › Open report
-- Follow-up › Pause all
-- Follow-up › Resume all
 - Add follow-up › Title
 - Add follow-up › Issue or PR
 - Add follow-up › Question
@@ -1192,12 +1242,5 @@ These names apply to the [prototype](design/follow-ups.html) only. Move them to 
 - Schedule › Local time
 - Schedule › Save
 - Schedule › Cancel
-- Report › Latest report
-- Report › History
-- Report › Report now
 - Report › Schedule
 - Report › Edit schedule
-- Report › Remove
-- Report › Yes, remove
-- Report › Keep
-- Report › Close

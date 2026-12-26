@@ -56,7 +56,7 @@ test("dropNeeds takes items out and counts the categories and the total again; n
   assert.equal(model.total, 3);
   const out = dropNeeds(model, (it) => it.kind === "pr" && it.pr === 7);
   assert.equal(out.total, 2);
-  assert.deepEqual(out.counts, { pr: 0, question: 1, approval: 1, run: 0 });
+  assert.deepEqual(out.counts, { pr: 0, question: 1, approval: 1, run: 0, followUp: 0 });
   assert.equal(dropNeeds(model, () => false), model);
 });
 
@@ -108,7 +108,7 @@ test("an older ask with only rule question is a Question, as the engine counts i
   const ask = { run: "r1", request: "q1", rule: "question", subject: "Which one?" };
   const model = classifyForYou({ permissions: [ask] } as never).needsYou as ForYou["needsYou"];
   assert.equal(model.items[0].category, "question");
-  assert.deepEqual(model.counts, { pr: 0, question: 1, approval: 0, run: 0 });
+  assert.deepEqual(model.counts, { pr: 0, question: 1, approval: 0, run: 0, followUp: 0 });
 });
 
 // Reviewer finding 2: a PR approved at its head stays out of Needs you while the engine hold still asks for approval.
@@ -139,9 +139,9 @@ test("actedPrs names the PRs of one repository with a live PR act; a refusal or 
 });
 
 test("sumCounts adds the models of several repositories; every category has a tag", () => {
-  assert.deepEqual(sumCounts([counts({ pr: 1, run: 2 }), counts({ pr: 3, approval: 1 })]), { pr: 4, question: 0, approval: 1, run: 2 });
+  assert.deepEqual(sumCounts([counts({ pr: 1, run: 2 }), counts({ pr: 3, approval: 1 })]), { pr: 4, question: 0, approval: 1, run: 2, followUp: 0 });
   assert.deepEqual(sumCounts([]), NO_COUNTS);
-  assert.deepEqual(Object.values(CATEGORY_TAG).map((key) => t(key)), ["PR", "Question", "Approval", "Run"]);
+  assert.deepEqual(Object.values(CATEGORY_TAG).map((key) => t(key)), ["PR", "Question", "Approval", "Run", "Follow-up"]);
 });
 
 test("a card keeps its draft and focus when the language changes: no React key or answer index holds a translated string", () => {
