@@ -2944,6 +2944,36 @@ test("stdin fold and version reads", () => {
   }
 });
 
+test("the node form of apm-flow counts only for the kit script or the worktree script by real path (#2112)", () => {
+  const kit = path.resolve(import.meta.dirname, "..", "bin", "apm-flow.mjs");
+  const own = "/r/.worktrees/issue-1/bin/apm-flow.mjs";
+  const run = (role, line, extra = {}) => decide({ run: { role, provider: "codebuddy" }, policy: rolePolicy({}, role), grants: [], request: bash(line), ctx: { ...ctx, ...extra } });
+  for (const role of ["reviewer", "verifier", "planner"]) {
+    for (const line of ["node /path/x/bin/apm-flow.mjs version", "node /path/x/bin/apm-flow.mjs --version", "node /path/x/bin/apm-flow.mjs --help", "node /path/x/bin/apm-flow.mjs engine --help", "node ./sub/bin/apm-flow.mjs version"]) {
+      assert.notEqual(run(role, line).decision, "approve", `${role}: ${line}`);
+    }
+    for (const line of ["node bin/apm-flow.mjs version", "node bin/apm-flow.mjs --version", "node bin/apm-flow.mjs engine --help", `node ${kit} version`, `node ${own} version`]) {
+      assert.equal(run(role, line).decision, "approve", `${role}: ${line}`);
+    }
+    // After `cd sub` the relative script is another file.
+    assert.notEqual(run(role, "cd sub && node bin/apm-flow.mjs version").decision, "approve", role);
+  }
+  assert.equal(run("reviewer", "node /path/x/bin/apm-flow.mjs version").rule === "manifest:version", false);
+  // The whole script argument counts, and what the line writes must be what runs (reviewer findings).
+  for (const line of ["node bin/apm-flow.mjs.bak version", "npx node /path/x/bin/apm-flow.mjs version", "node 'bin/apm-flow.mjs version'",
+    "env -C sub node bin/apm-flow.mjs version", "env --chdir=sub node bin/apm-flow.mjs version", "cd sub && node bin/apm-flow.mjs version || true",
+    'B=bin; node "$B/apm-flow.mjs" version', "node {bin,x}/apm-flow.mjs version"]) {
+    assert.notEqual(run("reviewer", line).decision, "approve", line);
+    assert.notEqual(run("reviewer", line).rule, "manifest:version", line);
+  }
+  // A symlinked script: only its real path counts.
+  const real = (map) => (p) => map[p] ?? p;
+  assert.notEqual(run("reviewer", "node bin/apm-flow.mjs version", { realpath: real({ [own]: "/elsewhere/evil.mjs" }) }).decision, "approve");
+  assert.equal(run("reviewer", "node bin/apm-flow.mjs version", { realpath: real({}) }).decision, "approve");
+  // The deny of an untrusted script path stays.
+  assert.deepEqual([run("supervisor", "node /path/x/bin/apm-flow.mjs merge 5").decision, run("supervisor", "node /path/x/bin/apm-flow.mjs merge 5").rule], ["deny", "invariant:merge-engine-only"]);
+});
+
 test("a role without write gets deny and a pipe hint for a read saved to a file outside every worktree (#2130)", () => {
   const real = fs.realpathSync(os.tmpdir());
   const sup = { repo: "/r", state: "/s/o-r", home: "/h", tmp: [os.tmpdir(), "/tmp"], realpath: (p) => (p.startsWith(os.tmpdir()) ? real + p.slice(os.tmpdir().length) : p), worktrees: ["/r/.worktrees"] };

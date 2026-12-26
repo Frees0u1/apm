@@ -45,12 +45,15 @@ export const TABS = [
     { name: "boardIssues", kind: "rpc", token: "boardIssues", file: "client/board-context.ts", startedBy: "client/TaskBoard.tsx" },
     ...PRS,
   ] },
-  // Agents starts its own copy of the four engine feeds (client/AgentsTab.tsx useRepoEngineSnapshot); the shell's two are shared.
+  // Agents reads status and inbox from the shell (RepoEnginesContext) and opens only runs, runtime and the line.
   { tab: "Agents", reads: [
     ...TAB_ENGINE,
     { name: "lineAt", kind: "rpc", token: "lineAt", file: "client/AgentsTab.tsx" },
   ] },
+  // APM reads status from the shell (RepoEnginesContext) and opens runs, runtime and the paging RPCs.
   { tab: "APM", reads: [
+    { name: "runsFeed", kind: "sub", token: "runsFeed", file: "client/Apm.tsx" },
+    { name: "runtimeFeed", kind: "sub", token: "runtimeFeed", file: "client/Apm.tsx" },
     { name: "attentionPage", kind: "rpc", token: "attentionPage", file: "client/useRunsPaging.ts", startedBy: "client/RunsMore.tsx" },
     { name: "runsPage", kind: "rpc", token: "runsPage", file: "client/useRunsPaging.ts", startedBy: "client/RunsMore.tsx" },
   ] },
