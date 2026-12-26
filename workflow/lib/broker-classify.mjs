@@ -573,11 +573,26 @@ function redirectedRead(part, ctx) {
   const bare = { ...part, redirects: part.redirects.filter((r) => !writes.includes(r)) };
   return !unsafePart(bare, ctx) && isPlainRead(classifyPart(bare, ctx)) ? writes.map((r) => r.target) : null;
 }
+// The words of a part that may name a file: not the command, and not a script or pattern. The word after the program of
+// `awk`, `jq`, `sed`, `grep` and `rg`, up to the first word that is no option, is text or code (`awk '/tmp/{system("id")}'`).
+// The value of `-e`, `-f`, `-F`, `-v` and their long forms is text or a program too.
+const SCRIPT_READS = /^(?:awk|gawk|mawk|jq|sed|grep|egrep|fgrep|rg)$/;
+const VALUE_OPTION = /^(?:-[A-Za-z]*[efFv]|--(?:expression|regexp|file|assign|arg|argjson))$/;
+// A file word has plain path characters only: program text has a space, a quote, a brace or a `;` (`awk -F : '/tmp/;{…}'`).
+const PATHISH = /^(?:\$\{?TMPDIR\}?)?[\w./+@%:=,-]*$/;
+function fileWordAt(words, i, first) {
+  if (i <= first || !PATHISH.test(words[i])) return false;
+  if (!SCRIPT_READS.test(path.basename(words[first]))) return true;
+  let script = first + 1;
+  while (script < words.length && words[script].startsWith("-")) script++;
+  return i > script && !VALUE_OPTION.test(words[i - 1]);
+}
 // A plain read that names a path in the system temporary area which the run may not read: the part is a read once
 // each such word is replaced by a readable one. Words the run may read (its own task output) stay as they are.
 function tempRead(part, ctx) {
+  const first = part.words.length - withoutWrappers(part.words).length;
   let hit = false;
-  const words = part.words.map((w) => (inTempArea(w, ctx) && !readable(w, ctx) ? ((hit = true), ".") : w));
+  const words = part.words.map((w, i) => (fileWordAt(part.words, i, first) && inTempArea(w, ctx) && !readable(w, ctx) ? ((hit = true), ".") : w));
   return hit && isPlainRead(classifyPart({ ...part, words }, ctx));
 }
 

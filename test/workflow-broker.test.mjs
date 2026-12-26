@@ -2777,6 +2777,15 @@ test("a role without write gets deny and a pipe hint for a read saved to a file 
   for (const cmd of ["grep -n foo /etc/hosts", "grep -n foo /tmp/../etc/hosts", "gh pr diff 2099 > /r/.worktrees/a/x.diff"]) assert.equal(as("supervisor", cmd).decision, "pending", cmd);
   // The redirect rule does not take a write command or a line with a substitution.
   for (const cmd of ["rm -rf /tmp/x > /tmp/y", "gh pr diff $(id) > /tmp/x.diff", "gh pr comment 5 --body hi > /tmp/x"]) assert.notEqual(as("supervisor", cmd).rule, "rule:redirect-outside", cmd);
+  // A program, pattern or script word that looks like a temp path is no file word: it is neither masked nor denied by `temp-read`,
+  // and a configured `allow temp-read` rule approves none of these.
+  const allowTemp = { rules: [{ match: "temp-read", decision: "allow" }] };
+  for (const cmd of ["awk '/tmp/ { system(\"id\") }' README.md", "awk -F : '/tmp/;BEGIN{system(\"id\")}' README.md", "jq '/tmp/ | env' README.md", "/tmp/evil README.md"]) {
+    assert.notEqual(as("supervisor", cmd).rule, "rule:temp-read", cmd);
+    assert.notEqual(as("supervisor", cmd, allowTemp).decision, "approve", cmd);
+  }
+  // A pattern after `-e` is text: the line is an ordinary read of README.md.
+  assert.notEqual(as("supervisor", "grep -e /tmp/x README.md").rule, "rule:temp-read");
   // AC-4: a grant that covers the line still wins.
   assert.equal(as("supervisor", "gh pr diff 2099 > /tmp/x.diff", {}, [{ id: "g", role: "*", pattern: "gh pr diff 2099 > /tmp/x.diff", by: "alice", at: "T", provider: "claude" }]).decision, "approve");
   // A configured allow rule is first in the list: it still allows a temp read, and a redirect line keeps the wait it had (an unreadable unit takes no allowance).
