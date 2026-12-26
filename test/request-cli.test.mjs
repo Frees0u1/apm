@@ -297,8 +297,9 @@ describe("apm-flow request check CLI", () => {
 
 // A fake gh over an in-memory repository: no real network. `failCreate` makes POST throw after the issue is stored,
 // as a timeout does when GitHub did write the issue.
-function fakeRepo({ failCreate = false, failMessage = "gh api failed (exit unknown): timeout", dropType = false, dropLabels = [], rejectType = "", existing = [] } = {}) {
+function fakeRepo({ failCreate = false, failMessage = "gh api failed (exit unknown): timeout", dropType = false, dropLabels = [], failReadback = false, rejectType = "", existing = [] } = {}) {
   const issues = [...existing];
+  let readbackFailed = !failReadback;
   const calls = [];
   const gh = (args, input) => {
     calls.push({ args, input });
@@ -314,6 +315,10 @@ function fakeRepo({ failCreate = false, failMessage = "gh api failed (exit unkno
       return JSON.stringify({ number: n, html_url: `https://github.com/acme/app/issues/${n}` });
     }
     if (args[1] === "graphql") {
+      if (!readbackFailed) {
+        readbackFailed = true;
+        throw new Error("gh api failed (exit unknown): timeout");
+      }
       const n = Number(args.find((x) => x.startsWith("number=")).slice(7));
       const i = issues.find((x) => x.number === n);
       return JSON.stringify({ data: { repository: { issue: { number: i.number, url: i.html_url, title: i.title, state: "OPEN", body: i.body, issueType: i.type ? { name: i.type } : null, labels: { nodes: i.labels.map((name) => ({ name })) }, milestone: null, parent: null, projectItems: { nodes: [] } } } } });
@@ -366,6 +371,18 @@ describe("a draft with a mode", () => {
     assert.deepEqual(r.differences.map((d) => [d.field, d.requested]), [["label", "Design"]]);
     assert.deepEqual(r.recovery, ["gh api -X POST repos/acme/app/issues/100/labels -f 'labels[]=Design'"]);
     assert.match(formatFile(r), /recover: gh api -X POST/);
+  });
+
+  it("after a failed readback the retry is the same request file, which still reports a dropped mode label", () => {
+    const repo = fakeRepo({ failReadback: true, dropLabels: ["Design"] });
+    const first = fileRequest(draft, { gh: repo.gh, config: MODE_CONFIG, repo: "acme/app", requestId: "mode-4" });
+    assert.equal(first.ok, false);
+    assert.match(first.retry, /^run the same command again with --request-id mode-4;/);
+    assert.doesNotMatch(first.retry, /request verify/);
+    const again = fileRequest(draft, { gh: repo.gh, config: MODE_CONFIG, repo: "acme/app", requestId: "mode-4" });
+    assert.equal(again.ok, false);
+    assert.deepEqual(again.differences.map((d) => [d.field, d.requested]), [["label", "Design"]]);
+    assert.equal(repo.posts(), 1);
   });
 
   it("a retry with the same request id creates no second issue and sends the label once", () => {

@@ -239,12 +239,16 @@ function createIssue(payload, { gh, repo, id }) {
 const missingLabelDifferences = (have, wanted) =>
   wanted.filter((w) => w && !have.some((l) => sameName(l, w))).map((w) => ({ field: "label", requested: w, observed: null, message: `label: requested "${w}", observed none` }));
 
-function readBackIssue(number, requested, { gh, config, repo, created, wantLabels }) {
+// After a failed readback, `request verify` cannot check a requested mode label (it has no label option). With a mode
+// wanted, the retry is the same `request file` again: it finds the issue by its marker and reads it back in full.
+const rerunRetry = (id) => `run the same command again with --request-id ${id}; it finds the issue by its marker and reads it back in full, with the mode label`;
+
+function readBackIssue(number, requested, { gh, config, repo, created, wantLabels, rerunId = null }) {
   let verify;
   try {
     verify = verifyRequest(number, requested, { gh, config, repo });
   } catch (e) {
-    const retry = ["apm-flow request verify", number, ...(requested.type ? ["--type", shq(requested.type)] : []), "--state", shq(requested.state), ...(requested.priority ? ["--priority", shq(requested.priority)] : [])].join(" ");
+    const retry = rerunId ? rerunRetry(rerunId) : ["apm-flow request verify", number, ...(requested.type ? ["--type", shq(requested.type)] : []), "--state", shq(requested.state), ...(requested.priority ? ["--priority", shq(requested.priority)] : [])].join(" ");
     return { number, ok: false, errors: [`readback failed: ${e.message}`], retry };
   }
   const moved = !created && verify.observed.state && !INTAKE_STATES.some((s) => sameName(s, verify.observed.state));
@@ -308,7 +312,7 @@ function fileEpic(draft, { gh, config, repo, requestId, since }) {
     const requested = { type: it.type, state: n.state, ...(priority ? { priority } : {}), parent: epic.number, dependencies: deps };
     // An item an earlier run created (found by its marker) is not created now, and may be past intake.
     const madeNow = Boolean(now) && !now.reused;
-    const r = readBackIssue(nums[it.key], requested, { gh, config, repo, created: madeNow, wantLabels: [it.size, it.mode] });
+    const r = readBackIssue(nums[it.key], requested, { gh, config, repo, created: madeNow, wantLabels: [it.size, it.mode], rerunId: it.mode ? id : null });
     // Native relations are best effort at create time: report a blocked-by relation that failed (the parent check covers the sub-issue).
     // A reused item may have the relation already, and GitHub refuses a duplicate: the Depends on lines carry the check.
     const relations = now?.reused ? [] : (now?.relationErrors ?? []).filter((m) => !m.startsWith("sub-issue"));
@@ -353,7 +357,7 @@ export function fileRequest(draft, { gh, config, repo, requestId, since, upstrea
     verify = verifyRequest(found.number, { ...requested, ...(priority ? { priority } : {}) }, { gh, config, repo });
   } catch (e) {
     if (upstream) return { ...base, ok: true, stage: "readback", upstream: true, differences: [], recovery: [], note: `readback failed: ${e.message}` };
-    const retry = ["apm-flow request verify", found.number, ...(n.type ? ["--type", shq(n.type)] : []), "--state", shq(n.state), ...(priority ? ["--priority", shq(priority)] : [])].join(" ");
+    const retry = n.mode ? rerunRetry(id) : ["apm-flow request verify", found.number, ...(n.type ? ["--type", shq(n.type)] : []), "--state", shq(n.state), ...(priority ? ["--priority", shq(priority)] : [])].join(" ");
     return { ...base, ok: false, stage: "readback", errors: [`readback failed: ${e.message}`], retry };
   }
   verify = { ...verify, differences: [...verify.differences, ...missingLabelDifferences(verify.labels, [n.mode])] };

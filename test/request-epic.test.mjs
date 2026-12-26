@@ -37,7 +37,8 @@ const DRAFT = {
 const ID = "ep-1";
 
 // A fake gh over an in-memory repository. `crash(call)` returns true once to make that write throw AFTER it took effect.
-function fakeRepo({ crash = () => false, dropRelations = false, refuseDuplicate = false } = {}) {
+function fakeRepo({ crash = () => false, dropRelations = false, refuseDuplicate = false, failReadbackOf = 0 } = {}) {
+  let graphqlCalls = 0;
   const issues = [];
   const relations = new Set();
   const calls = [];
@@ -60,6 +61,8 @@ function fakeRepo({ crash = () => false, dropRelations = false, refuseDuplicate 
     };
     if (a.startsWith("api user")) return "maintainer";
     if (args[1] === "graphql") {
+      graphqlCalls += 1;
+      if (failReadbackOf === graphqlCalls) throw new Error("gh api failed (exit unknown): timeout");
       const i = byNum(args.find((x) => x.startsWith("number=")).slice(7));
       return JSON.stringify({ data: { repository: { issue: { number: i.number, url: i.html_url, title: i.title, state: "OPEN", body: i.body, issueType: i.type ? { name: i.type } : null, labels: { nodes: i.labels.map((name) => ({ name })) }, milestone: null, parent: parents.has(i.number) ? { number: parents.get(i.number) } : null, projectItems: { nodes: [] } } } } });
     }
@@ -316,6 +319,17 @@ describe("epic items with a mode", () => {
     assert.deepEqual(a.differences.map((d) => [d.field, d.requested]), [["label", "Size:S"], ["label", "Explore"]]);
     assert.ok(a.recovery.includes("gh api -X POST repos/acme/app/issues/101/labels -f 'labels[]=Size:S'"));
     assert.ok(a.recovery.includes("gh api -X POST repos/acme/app/issues/101/labels -f 'labels[]=Explore'"));
+  });
+
+  it("a failed readback of an item with a mode retries with request file, not request verify", () => {
+    // The 2nd readback is item a (the epic is read first); a has a mode, so its retry must reread the mode label.
+    const repo = fakeRepo({ failReadbackOf: 2 });
+    const r = runModes(repo);
+    assert.equal(r.ok, false);
+    const a = r.items.find((i) => i.key === "a");
+    assert.match(a.retry, /^run the same command again with --request-id ep-1;/);
+    assert.doesNotMatch(a.retry, /request verify/);
+    assert.equal(r.items.find((i) => i.key === "b").retry, undefined);
   });
 
   it("a retry after a partial filing reuses the items and sends each mode label once", () => {
