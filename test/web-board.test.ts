@@ -93,12 +93,17 @@ async function setup(web: Record<string, unknown> = {}) {
     write: async (revision, values) => { writes.push([revision, values]); return revision === "r1" ? { status: "saved", revision: "r2", values } : { status: "conflict", error: "stale" }; },
     subscribe: (fn) => { listeners.add(fn as never); return () => listeners.delete(fn as never); },
   };
+  const lockedStore: WebSettingsStore = {
+    ...store,
+    locked: "web",
+    read: async () => ({ status: "ready", revision: "r1", values: { a: 1, web: { enabled: true, host: "10.0.0.1", port: 8790, allowPublic: false } } }),
+  };
   const dir = await mkdtemp(join(tmpdir(), "web-board-"));
   const logs: string[] = [];
   const board = createWebBoard({
     settings: async () => settings,
     handlers: () => handlers,
-    stores: { apm: store },
+    stores: { apm: store, locked: lockedStore },
     paseo: async () => ({ fake: true }),
     staticDir: join(dir, "build"),
     log: (m) => logs.push(m),
@@ -317,4 +322,28 @@ test("index.server.ts registers each handler through the local handle, which cal
   const src = await readFile(new URL("../index.server.ts", import.meta.url), "utf8");
   assert.equal(src.match(/server\.handle\b/g)?.length, 1, "only the wrapper touches server.handle");
   assert.ok(src.match(/^ {2}handle\(/gm)!.length > 50);
+});
+
+test("a web write cannot change the locked web settings: the address guard stays off the page's reach", async () => {
+  const t = await setup();
+  const put = (values: unknown) => t.net.request(t.key, { method: "PUT", path: "/api/settings/locked", headers: t.ok, body: JSON.stringify({ revision: "r1", values }) });
+  const web = { enabled: true, host: "10.0.0.1", port: 8790, allowPublic: false };
+  for (const bad of [{ a: 1, web: { ...web, allowPublic: true, host: "0.0.0.0" } }, { a: 1, web: { ...web, port: 9 } }, { a: 1 }, { a: 1, web: null }]) {
+    assert.equal((await put(bad)).status, 400, JSON.stringify(bad));
+  }
+  assert.deepEqual(t.writes, []);
+  assert.equal((await put({ a: 2, web })).status, 200);
+  assert.deepEqual(t.writes, [["r1", { a: 2, web }]]);
+});
+
+test("a host in long IPv6 form matches the shortest form that a browser sends", async () => {
+  assert.equal(originAllowed({ host: "0:0:0:0:0:0:0:1", port: 8790 }, { host: "[::1]:8790", origin: "http://[::1]:8790" }), true);
+  assert.equal(originAllowed({ host: "FD00:0:0::1", port: 8790 }, { host: "[fd00::1]:8790" }), true);
+  assert.equal(originAllowed({ host: "[::1]", port: 8790 }, { host: "[0:0:0:0:0:0:0:1]:8790" }), true);
+  assert.equal(originAllowed({ host: "0:0:0:0:0:0:0:1", port: 8790 }, { host: "[::2]:8790" }), false);
+  assert.equal(originAllowed({ host: "0:0:0:0:0:0:0:1", port: 8790 }, { host: "[::1]:8791" }), false);
+  const t = await setup({ host: "0:0:0:0:0:0:0:1" });
+  assert.equal(t.board.status().address, "[::1]:8790");
+  const r = await t.net.request(t.key, { method: "POST", path: "/api/rpc/apm.test.echo", headers: { host: "[::1]:8790" }, body: '{"repo":"a/b"}' });
+  assert.equal(r.status, 200);
 });

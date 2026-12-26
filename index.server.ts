@@ -211,7 +211,8 @@ export default function contribute(server: PluginServerContext) {
   void webhook.apply();
   // The web board (docs/board.md "Web server"): the browser reads the stores through the plugin's own settings API; a
   // write goes through the daemon like a plugin surface's write, so revisions and validation stay Paseo's.
-  const webStore = (id: string, store: { read: WebSettingsStore["read"]; subscribe: WebSettingsStore["subscribe"] }): WebSettingsStore => ({
+  const webStore = (id: string, store: { read: WebSettingsStore["read"]; subscribe: WebSettingsStore["subscribe"] }, locked?: string): WebSettingsStore => ({
+    locked,
     read: () => store.read(),
     subscribe: (fn) => store.subscribe(fn),
     write: async (revision, values) => {
@@ -222,7 +223,7 @@ export default function contribute(server: PluginServerContext) {
   const webBoard = createWebBoard({
     settings: readSettings,
     handlers: () => registry,
-    stores: { apm: webStore("apm", settingsStore), "apm-view": webStore("apm-view", viewStore) },
+    stores: { apm: webStore("apm", settingsStore, "web"), "apm-view": webStore("apm-view", viewStore) },
     paseo: async () => (await paseoConn()).api,
     staticDir: join(moduleDir(import.meta.url) ?? ".", "web"),
     log: (m) => console.warn(m),

@@ -3,6 +3,7 @@
 // guards stand in front of it: the bind address must be private (unless web.allowPublic), and each API request must
 // name the configured address in Host and, when it has an Origin, the same address there.
 import { isIP } from "node:net";
+import { isDeepStrictEqual } from "node:util";
 import { createServer as httpServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { readFile, stat } from "node:fs/promises";
 import { extname, join, resolve, sep } from "node:path";
@@ -25,6 +26,9 @@ export type WebHandler = { def: WebHandlerDef; fn: (input: never, ctx: WebHandle
 type WebSettingsState = { status: "ready"; revision: string; values: unknown } | { status: "invalid"; revision: string; error: string };
 export type WebSettingsStore = {
   read(): Promise<WebSettingsState>;
+  // A top-level key that a web write must leave as stored (`web` of the apm store): the page cannot switch off its own
+  // address guard. Only the plugin's Settings surface changes it.
+  locked?: string;
   write(revision: string, values: unknown): Promise<{ status: "saved" | "conflict" | "invalid" } & Record<string, unknown>>;
   subscribe(listener: (state: WebSettingsState) => void): () => void;
 };
@@ -90,16 +94,27 @@ export function isPrivateAddress(host: string): boolean {
 
 // ---- Host and Origin checks ----
 
+// The canonical host and port text, the form a browser sends in Host: lower case, and an IPv6 address in its shortest
+// form in brackets (0:0:0:0:0:0:0:1 becomes [::1]). The same step runs on the setting and on the Host header.
+const canonical = (hostPort: string): string | null => {
+  try {
+    return new URL(`http://${hostPort}`).host;
+  } catch (e) {
+    ignore("an address that does not parse matches no request", e);
+    return null;
+  }
+};
 const authority = (config: Pick<WebConfig, "host" | "port">) => {
   const bare = config.host.trim().replace(/^\[|\]$/g, "").toLowerCase();
-  return `${isIP(bare) === 6 ? `[${bare}]` : bare}:${config.port}`;
+  const text = `${isIP(bare) === 6 ? `[${bare}]` : bare}:${config.port}`;
+  return canonical(text) ?? text;
 };
 
 // True when the request names this server in Host and, if it sends an Origin, in the http origin too.
 export function originAllowed(config: Pick<WebConfig, "host" | "port">, headers: Record<string, string | string[] | undefined>): boolean {
   const want = authority(config);
   const host = headers.host;
-  if (typeof host !== "string" || host.toLowerCase() !== want) return false;
+  if (typeof host !== "string" || canonical(host) !== want) return false;
   const origin = headers.origin;
   if (origin === undefined) return true;
   return typeof origin === "string" && origin.toLowerCase() === `http://${want}`;
@@ -251,6 +266,13 @@ export function createWebBoard(deps: WebBoardDeps) {
     if (!body) return;
     const v = body.value as { revision?: unknown; values?: unknown } | undefined;
     if (!v || typeof v.revision !== "string" || !("values" in v)) return reply(res, 400, "Send { revision, values }");
+    if (store.locked) {
+      const now = await store.read();
+      const field = (x: unknown) => (x && typeof x === "object" ? (x as Record<string, unknown>)[store.locked!] : undefined);
+      if (now.status !== "ready" || !isDeepStrictEqual(field(now.values), field(v.values))) {
+        return reply(res, 400, `The ${store.locked} settings can only be changed in the plugin Settings`);
+      }
+    }
     const out = await store.write(v.revision, v.values);
     const code = { saved: 200, conflict: 409, invalid: 400 }[out.status];
     json(res, code, out);
