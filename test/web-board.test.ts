@@ -341,6 +341,9 @@ test("a host in long IPv6 form matches the shortest form that a browser sends", 
   assert.equal(originAllowed({ host: "FD00:0:0::1", port: 8790 }, { host: "[fd00::1]:8790" }), true);
   assert.equal(originAllowed({ host: "[::1]", port: 8790 }, { host: "[0:0:0:0:0:0:0:1]:8790" }), true);
   assert.equal(originAllowed({ host: "0:0:0:0:0:0:0:1", port: 8790 }, { host: "[::2]:8790" }), false);
+  for (const host of ["127.0.0.1:8790/x", "u@127.0.0.1:8790", "127.0.0.1:8790?a", "127.0.0.1:8790 x", "127.0.0.1:8790\\x"]) {
+    assert.equal(originAllowed({ host: "127.0.0.1", port: 8790 }, { host }), false, host);
+  }
   assert.equal(originAllowed({ host: "0:0:0:0:0:0:0:1", port: 8790 }, { host: "[::1]:8791" }), false);
   const t = await setup({ host: "0:0:0:0:0:0:0:1" });
   assert.equal(t.board.status().address, "[::1]:8790");

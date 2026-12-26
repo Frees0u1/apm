@@ -114,7 +114,8 @@ const authority = (config: Pick<WebConfig, "host" | "port">) => {
 export function originAllowed(config: Pick<WebConfig, "host" | "port">, headers: Record<string, string | string[] | undefined>): boolean {
   const want = authority(config);
   const host = headers.host;
-  if (typeof host !== "string" || canonical(host) !== want) return false;
+  // A Host that carries a path, query, user or space is not a host and port, whatever URL would make of it.
+  if (typeof host !== "string" || /[\s/?#@\\]/.test(host) || canonical(host) !== want) return false;
   const origin = headers.origin;
   if (origin === undefined) return true;
   return typeof origin === "string" && origin.toLowerCase() === `http://${want}`;
