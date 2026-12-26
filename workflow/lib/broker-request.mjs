@@ -46,9 +46,13 @@ function fromCommand(rawCommand, tool, tools) {
 
 function fetchOrAgent({ tool, tools, input, detail }) {
   if (tools.fetch.includes(tool)) {
-    const url = first(input.url, input.Url) ?? null;
+    // `url` (Claude WebFetch) and `Url` (agy read_url_content) name the same thing. A request with both keys set to
+    // different values has no URL the broker can trust: the tool may fetch the other one. It has no URL, so it waits.
+    const urls = [...new Set([input.url, input.Url].filter((v) => v != null))];
+    const ambiguous = urls.length > 1;
+    const url = ambiguous ? null : urls[0] ?? null;
     const query = first(input.query, input.Query) ?? null;
-    return { kind: "fetch", url, query, subject: label(tool, url, query) };
+    return { kind: "fetch", url, query, ...(ambiguous ? { ambiguous: true } : {}), subject: label(tool, ambiguous ? urls.join(" ") : url, query) };
   }
   const detailAgent = detail.type === "sub_agent";
   if (!detailAgent && !tools.subagent.includes(tool)) return null;
@@ -118,7 +122,7 @@ export function patternFor(request, provider = null) {
   if (isNativeQuestion(request)) return null;
   const req = normalize(request, provider);
   // A page fetch leaves `fetch <host>` (a clean https URL), else no pattern: the card offers Deny and Allow once.
-  if (req.kind === "fetch" && req.url) return fetchPattern(req.url);
+  if (req.kind === "fetch" && (req.url || req.ambiguous)) return fetchPattern(req.url);
   if (req.kind !== "command") return req.subject;
   if (tooSpecific(req.command) || !isPlain(req.command)) return null;
   const words = req.command.split(/\s+/);

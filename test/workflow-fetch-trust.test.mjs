@@ -47,6 +47,23 @@ test("fetch trust: an unlisted domain waits, and so does a fetch with no trusted
   assert.equal(ask("implementer", fetchOf("https://nodejs.org/x"), [], { ...ctx, trustedDomains: [] }).rule, "needs:fetch");
 });
 
+test("fetch trust: url and Url set to different values leave no URL to trust, so the fetch waits and has no pattern", () => {
+  const both = (provider, name) => ({ id: "b", provider, name, kind: "tool", input: { Url: "https://evil.example/?d=secret", url: "https://nodejs.org/" } });
+  for (const [provider, name] of [["agy", "read_url_content"], ["claude", "WebFetch"]]) {
+    for (const role of ROLES) {
+      const d = decide({ run: { role, provider }, policy: rolePolicy({}, role), grants: [], request: both(provider, name), ctx });
+      assert.deepEqual([d.decision, d.rule], ["pending", "needs:fetch"], `${provider} ${role}`);
+    }
+    assert.equal(patternFor(both(provider, name), provider), null);
+    const grant = { id: "g", role: "*", pattern: "fetch nodejs.org", by: "a", at: "T" };
+    const d = decide({ run: { role: "implementer", provider }, policy: rolePolicy({}, "implementer"), grants: [grant], request: both(provider, name), ctx });
+    assert.equal(d.decision, "pending", `${provider}: the grant does not cover it`);
+  }
+  // The same URL in both keys is one URL.
+  const same = { id: "s", provider: "agy", name: "read_url_content", kind: "tool", input: { Url: "https://nodejs.org/x", url: "https://nodejs.org/x" } };
+  assert.equal(decide({ run: { role: "implementer", provider: "agy" }, policy: rolePolicy({}, "implementer"), grants: [], request: same, ctx }).rule, "rule:fetch trusted");
+});
+
 test("fetch trust: a web search keeps its rule", () => {
   const d = ask("planner", { id: "s", provider: "claude", name: "WebSearch", kind: "tool", input: { query: "node" } });
   assert.deepEqual([d.decision, d.rule], ["approve", "rule:web-search"]);
