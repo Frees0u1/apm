@@ -942,6 +942,18 @@ test("permissions explain and replay: the same decision as the broker, tier and 
   assert.match(formatReplay(r), /Now allowed by rules \(1\):[\s\S]*Would still ask \(1\):\n {2}#1 {2}implementer {2}npm pack react/);
 });
 
+test("permissions replay: a request that a user entry settles is counted under the entries, not under rules or grants", async (t) => {
+  const { replay, formatReplay } = await import("../workflow/lib/explain.mjs");
+  const { dir, run } = replaySetup(t, "implementer");
+  const ev = (request, subject) => JSON.stringify({ at: "2026-12-06T10:00:00Z", kind: "permission", run, role: "implementer", provider: "claude", request, subject, decision: "pending", rule: "unknown" });
+  fs.writeFileSync(path.join(dir, "events.jsonl"), [ev("a", "npm pack react"), ev("b", "npm pack vue")].join("\n") + "\n");
+  const grants = [{ id: "e1", role: "implementer", pattern: "npm pack react", decision: "deny", source: "entries" }, { id: "e2", role: "implementer", pattern: "npm pack vue", decision: "allow", source: "entries" }];
+  const r = replay({ config: { commands: { test: "npm test" }, dispatch: {}, root: "/r" }, grants, dir });
+  assert.deepEqual([...r.entries], [["entry:e1 (deny)", 1], ["entry:e2 (allow)", 1]]);
+  assert.equal(r.granted.size + r.allowed.size + r.denied.size, 0);
+  assert.match(formatReplay(r), /Now settled by your entries \(2\): entry:e1 \(deny\), entry:e2 \(allow\)/);
+});
+
 test("permissions replay: a Read or Edit subject is rebuilt provider-neutrally, so it reads the same for every provider", async (t) => {
   const { replay } = await import("../workflow/lib/explain.mjs");
   const { dir, run, wt } = replaySetup(t, "implementer");

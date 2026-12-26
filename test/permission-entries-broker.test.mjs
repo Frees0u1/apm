@@ -5,7 +5,7 @@ import { decide } from "../workflow/lib/broker.mjs";
 import { roleRules } from "../workflow/lib/config/permission-entries.mjs";
 import { effectiveRules } from "../workflow/lib/rule-list.mjs";
 import { preapprovedTools } from "../workflow/lib/rules.mjs";
-import { explain, replay } from "../workflow/lib/explain.mjs";
+import { explain } from "../workflow/lib/explain.mjs";
 import { rolePolicy } from "../workflow/lib/policy.mjs";
 
 const ctx = { worktree: "/r/.worktrees/issue-1", repo: "/r", commands: { test: "npm test" }, checks: {}, verification: [] };
@@ -112,5 +112,4 @@ test("AC-8: explain, replay and the rule list show the entries the engine uses",
   const local = rows.filter((r) => r.layer === "entry");
   assert.deepEqual(local.map((r) => [r.decision, r.pattern]), [["deny", "npm view *"], ["ask", "npm audit *"]]);
   assert.ok(rows.some((r) => r.layer === "config" && r.pattern === "command npm ls" && /any role/.test(r.note)));
-  assert.equal(typeof replay, "function");
 });
