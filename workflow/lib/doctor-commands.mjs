@@ -60,11 +60,20 @@ export function commandsTestCheck(config) {
 }
 
 // verification.ui: the repository has a web UI (files only) and no `verification` entry covers it, so the implementer
-// has no allowed capture command for screenshots. A warning that names `apm-flow init --propose`.
+// has no allowed capture command for screenshots. A warning that names `apm-flow init --propose`. An entry covers a UI
+// glob when one of its paths matches a sample file of the glob or starts inside the same folder (`client/**/*.tsx`
+// covers `client/**`). A covering entry whose command is a `./` script that does not exist is a warning too: the
+// proposal's placeholder `./scripts/screenshots.sh` is no capture command until the repository adds it.
 export function verificationUiCheck(config, root) {
   const ui = detectWebUi(root);
   const entries = Array.isArray(config?.verification) ? config.verification : [];
-  const uncovered = ui.filter((g) => !entries.some((e) => (Array.isArray(e?.paths) ? e.paths : []).some((p) => path.matchesGlob(uiSample(g), p))));
+  const covers = (e, g) => {
+    const folder = g.slice(0, g.indexOf("*"));
+    return (Array.isArray(e?.paths) ? e.paths : []).some((p) => path.matchesGlob(uiSample(g), p) || (folder && p.startsWith(folder)));
+  };
+  const uncovered = ui.filter((g) => !entries.some((e) => covers(e, g)));
+  const missing = entries.filter((e) => ui.some((g) => covers(e, g)) && /^\.\//.test(checkProgram(String(e.command ?? ""))) && !fs.existsSync(path.resolve(root, checkProgram(e.command))));
+  if (!uncovered.length && missing.length) return check("verification.ui", false, `verification entry ${missing.map((e) => `${e.name}: \`${checkProgram(e.command)}\` does not exist`).join(", ")}: the implementer has no capture command to run`, "add the capture script that the verification command names", "warn");
   if (!uncovered.length) return check("verification.ui", true, ui.length ? `a verification entry covers the web UI (${ui.join(", ")})` : "no web UI found", "", "warn");
   return check("verification.ui", false, `web UI at ${uncovered.join(", ")} has no verification entry: a change there has no allowed capture command for screenshots`, "run `apm-flow init --propose` and add the proposed verification entry to .github/apm.example.yml by PR", "warn");
 }

@@ -58,6 +58,17 @@ test("verificationUiCheck: a web UI with no matching verification entry is a war
     const match = [{ name: "shots", paths: ["client/**"], artifact: "a", command: "npm run screenshots" }];
     assert.equal(verificationUiCheck({ verification: match }, dir).ok, true);
     assert.equal(verificationUiCheck({}, dir).ok, false);
+    // An extension-scoped entry covers the folder.
+    const ext = [{ name: "shots", paths: ["client/**/*.tsx", "client/**/*.css"], artifact: "a", command: "npm run screenshots" }];
+    assert.equal(verificationUiCheck({ verification: ext }, dir).ok, true);
+    // A covering entry whose ./ script is missing warns, and passes once the script exists.
+    const script = [{ name: "shots", paths: ["client/**"], artifact: "a", command: "./scripts/screenshots.sh" }];
+    const gone = verificationUiCheck({ verification: script }, dir);
+    assert.equal(gone.ok, false);
+    assert.match(gone.detail, /\.\/scripts\/screenshots\.sh. does not exist/);
+    fs.mkdirSync(path.join(dir, "scripts"));
+    fs.writeFileSync(path.join(dir, "scripts", "screenshots.sh"), "");
+    assert.equal(verificationUiCheck({ verification: script }, dir).ok, true);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
