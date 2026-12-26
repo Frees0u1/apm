@@ -2664,17 +2664,17 @@ test("stdin fold and version reads", () => {
       " --spaces", " --width=200", " --width 200"].map((option) => "fold" + option),
   ];
   const blocked = [
-    "fold -w 200 /etc/passwd", "fold file", "fold --", "echo /etc/passwd | xargs fold -w 200",
-    "echo x | fold > file", "npx apm-flow --version", "apm-flow --version extra",
-    "apm-flow --version > file", "env fold", "env apm-flow --version",
+    "fold -w 200 /etc/passwd", "fold -w 200 < /etc/passwd", "echo x | fold > /etc/file",
+    "echo /etc/passwd | xargs fold -w 200", "env fold", "env apm-flow --version",
+    "npx apm-flow --version", "apm-flow --version extra",
+    "node /outside/bin/apm-flow.mjs --version", "node ../bin/apm-flow.mjs --version",
+    "node ~/bin/apm-flow.mjs --version",
   ];
+  const readOnlyBlocked = ["fold file", "fold --", "echo x | fold > file", "apm-flow --version > file"];
   for (const role of ROLES) {
     const decision = (line) => ask(role, bash(line)).decision;
     for (const line of allowed) assert.equal(decision(line), "approve", role + " " + line);
-    if (role === "implementer" || role === "setup") {
-      assert.notEqual(decision("echo x | fold > /etc/file"), "approve");
-      continue;
-    }
-    for (const line of blocked) assert.notEqual(decision(line), "approve", role + " " + line);
+    const writer = role === "implementer" || role === "setup";
+    for (const line of writer ? blocked : [...blocked, ...readOnlyBlocked]) assert.notEqual(decision(line), "approve", role + " " + line);
   }
 });

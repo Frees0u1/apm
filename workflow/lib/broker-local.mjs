@@ -125,6 +125,8 @@ function argsLocal(words, env, ctx) {
 }
 
 function isLocal(part, all, ctx) {
+  // A wrapper can add file operands to fold after the broker checks the arguments.
+  if (all[0] === "fold" && part.words[0] !== "fold") return false;
   if (blockedPart(part, all, ctx)) return false;
   const program = localProgram(all, ctx);
   if (!program || blockedProgram(all, program)) return false;

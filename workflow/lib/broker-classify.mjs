@@ -88,7 +88,7 @@ export function apmFlowCommand(cmd) {
   const m = /^(?:npx\s+)?(?:apm-flow|node\s+(?:\S*\/)?bin\/apm-flow\.mjs)(?:\s+(\S+))?(?:\s+([a-z][\w-]*))?/.exec(cmd);
   return m ? [m[1] || "help", m[2] || null] : null;
 }
-const APM_VERSION = /^(?:apm-flow|node (?:\S*\/)?bin\/apm-flow\.mjs) --version$/;
+const APM_VERSION = /^(?:apm-flow|node (?:\.\/)?bin\/apm-flow\.mjs) --version$/;
 const APM_HELP = /^(?:apm-flow|node\s+(?:\S*\/)?bin\/apm-flow\.mjs)(?: [a-z][\w-]*){0,2} (?:--help|-h)$/;
 // The capability a normalized request needs, or null when the broker cannot tell. ctx: { worktree, repo, checks (config `checks`), verification (config `verification`), commands:
 // { test, setup } }. A command naming an apm-flow command answers { apm: entry } instead.
