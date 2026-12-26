@@ -55,7 +55,7 @@ export const GROUPS = [
   { view: "Recently merged row", file: "RecentlyMerged.tsx", component: "MergedRowView", controls: [["Open merged PR on GitHub", "{label}"]] },
   { view: "For you", file: "FollowUps.tsx", component: "FollowUpEntry", controls: [["Follow-up", '{t("followUp.entryA11y", { count })}']] },
   {
-    view: "Follow-up", file: "FollowUps.tsx", component: "FollowUps", sheets: [["Report sheet", "{current.title}"]],
+    view: "Follow-up", file: "FollowUps.tsx", component: "FollowUps", sheets: [["Report sheet", "{sheetRow.title}"]],
     controls: [["Needs you", '{t("followUp.backA11y")}'], ["Pause all", '{t("followUp.pauseAllA11y")}'], ["Resume all", '{t("followUp.resumeAllA11y")}']],
   },
   { view: "Follow-up", file: "FollowUps.tsx", component: "ItemRow", controls: [["Open subject", '{t("followUp.openSubject", { n: f.subject })}'], ["Open report", '{t("followUp.openReport", { title: f.title })}']] },

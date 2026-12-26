@@ -161,11 +161,15 @@ test("AC-1: every follow-up action runs `apm-flow follow-up` through write(), an
   const apm = createApm(deps);
   const queued = await apm.followUpReport(REPO, "fu-1");
   assert.equal(queued.queued, true);
+  // The JSON is pretty-printed, so the last line is `}`: the message comes from the parsed answer.
+  assert.equal(queued.message, "Queued a report run for fu-1.");
   assert.deepEqual(calls[0], ["follow-up", "report", "fu-1", "--json", "--by", "alice"]);
   out = JSON.stringify({ queued: false, followUp: "fu-1", why: "a job for fu-1 is already queued" }, null, 2);
   const refused = await apm.followUpReport(REPO, "fu-1");
   assert.deepEqual([refused.queued, refused.why], [false, "a job for fu-1 is already queued"]);
-  await apm.followUpSeen(REPO, "fu-1");
+  assert.equal(refused.message, "a job for fu-1 is already queued");
+  // A plain write returns the ok contract only: no raw CLI output leaves the server.
+  assert.deepEqual(await apm.followUpSeen(REPO, "fu-1"), { ok: true, message: "ok" });
   await apm.followUpRemove(REPO, "fu-1");
   assert.deepEqual(calls.slice(2).map((a) => a.slice(0, 3)), [["follow-up", "seen", "fu-1"], ["follow-up", "remove", "fu-1"]]);
   // The RPC input takes a follow-up id only, so no flag reaches the command.

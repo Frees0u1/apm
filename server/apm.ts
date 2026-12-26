@@ -633,22 +633,28 @@ export function createApm(deps: ApmDeps) {
   }
 
   // A write: the repository is selected, the checkout exists, and the CLI runs with the maintainer's login.
-  async function writeIn(repo: string, checkout: string, args: string[]): Promise<{ ok: true; message: string; output: string }> {
+  async function writeRawIn(repo: string, checkout: string, args: string[]): Promise<string> {
     drop(repo);
     const by = await deps.login();
     try {
-      const out = await deps.cli(checkout, [...args, "--by", by]);
-      return { ok: true, message: out.trim().split("\n").at(-1) ?? "", output: out };
+      return await deps.cli(checkout, [...args, "--by", by]);
     } finally {
       changed(repo);
       deps.nudge(repo);
     }
   }
-  async function write(repo: string, args: string[]): Promise<{ ok: true; message: string; output: string }> {
+  async function writeIn(repo: string, checkout: string, args: string[]): Promise<{ ok: true; message: string }> {
+    const out = await writeRawIn(repo, checkout, args);
+    return { ok: true, message: out.trim().split("\n").at(-1) ?? "" };
+  }
+  async function checkoutFor(repo: string): Promise<string> {
     await deps.checkRepo(repo);
     const checkout = await deps.checkoutOf(repo);
     if (!checkout) throw fail("kit.server.no-checkout", { repo }, `No checkout of ${repo} on this host.`);
-    return writeIn(repo, checkout, args);
+    return checkout;
+  }
+  async function write(repo: string, args: string[]): Promise<{ ok: true; message: string }> {
+    return writeIn(repo, await checkoutFor(repo), args);
   }
   const checkValue = (key: string, value: unknown) => {
     const errors = changeErrors(key, value);
@@ -810,9 +816,11 @@ export function createApm(deps: ApmDeps) {
     // The follow-up actions: each runs `apm-flow follow-up`. The board keeps no follow-up record of its own.
     // `report` queues one run. A refusal of the engine (a job or a live run for the item exists) is no error: `queued` is false.
     async followUpReport(repo: string, id: string) {
-      const res = await write(repo, ["follow-up", "report", id, "--json"]);
-      const parsed = JSON.parse(res.output) as { queued: boolean; why?: string };
-      return { ok: true as const, message: res.message, queued: parsed.queued, ...(parsed.why ? { why: parsed.why } : {}) };
+      const out = await writeRawIn(repo, await checkoutFor(repo), ["follow-up", "report", id, "--json"]);
+      const parsed = JSON.parse(out) as { queued: boolean; why?: string };
+      // The JSON is pretty-printed over several lines, so the message comes from the parsed answer, not the last line.
+      const message = parsed.queued ? `Queued a report run for ${id}.` : (parsed.why ?? `Queued nothing for ${id}.`);
+      return { ok: true as const, message, queued: parsed.queued, ...(parsed.why ? { why: parsed.why } : {}) };
     },
     followUpRemove: (repo: string, id: string) => write(repo, ["follow-up", "remove", id]),
     followUpSeen: (repo: string, id: string) => write(repo, ["follow-up", "seen", id]),

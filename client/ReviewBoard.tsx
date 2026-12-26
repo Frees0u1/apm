@@ -117,6 +117,13 @@ export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent
   const setFollow = (v: { open: boolean; id: string | null }) => setKept({ repo: key, ...v });
   const followUps = forYou.get(key)?.followUps ?? NO_FOLLOW_UPS;
   const followOpen = follow.open;
+  // A jump to Needs you (sidebar or notification) closes the follow-up list, or the cards it scrolls to would not be on screen.
+  const seenNonce = useRef(needs.nonce);
+  useEffect(() => {
+    if (needs.nonce === seenNonce.current) return;
+    seenNonce.current = needs.nonce;
+    setKept({ repo: key, open: false, id: null });
+  }, [needs.nonce, key, setKept]);
   const pad = compact ? space[3] : space[4];
   // The local preview lists every open PR as a GitHub link, so In flight stays out while it shows. In flight comes from
   // the For you model, so it does not wait for the PR list; a row the list does not have yet opens GitHub.

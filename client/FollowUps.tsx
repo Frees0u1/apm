@@ -110,7 +110,7 @@ function ReportBody({ r }: { r: FollowUpReport }) {
 }
 
 // Remove asks first: Yes, remove runs `follow-up remove`, Keep leaves the item as it is. The confirmation fades in place.
-function RemoveRow({ title, onRemove }: { title: string; onRemove(): void }) {
+function RemoveRow({ title, busy, onRemove }: { title: string; busy: boolean; onRemove(): void }) {
   const t = useT();
   const { reduceMotion } = useUi();
   const [confirming, setConfirming] = useState(false);
@@ -119,18 +119,18 @@ function RemoveRow({ title, onRemove }: { title: string; onRemove(): void }) {
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2], alignItems: "center" }}>
       {enter.mounted ? (
         <Animated.View style={[enter.style, { flexDirection: "row", gap: space[2] }]}>
-          <Btn kind="danger" label={t("followUp.yesRemove")} a11y={t("followUp.yesRemoveA11y", { title })} onPress={onRemove} />
-          <Btn kind="quiet" label={t("followUp.keep")} a11y={t("followUp.keepA11y", { title })} onPress={() => setConfirming(false)} />
+          <Btn kind="danger" disabled={busy} label={t("followUp.yesRemove")} a11y={t("followUp.yesRemoveA11y", { title })} onPress={onRemove} />
+          <Btn kind="quiet" disabled={busy} label={t("followUp.keep")} a11y={t("followUp.keepA11y", { title })} onPress={() => setConfirming(false)} />
         </Animated.View>
-      ) : <Btn kind="quiet" icon="Trash2" label={t("followUp.remove")} a11y={t("followUp.removeA11y", { title })} onPress={() => setConfirming(true)} />}
+      ) : <Btn kind="quiet" disabled={busy} icon="Trash2" label={t("followUp.remove")} a11y={t("followUp.removeA11y", { title })} onPress={() => setConfirming(true)} />}
     </View>
   );
 }
 
 // The report of one item: the question, Report now, the latest report (or an earlier one picked from History), the schedule
 // line and Remove. The parent keys it by the item, so its picked date and confirmation reset when another item opens.
-function ReportPane({ f, env, busy, onReport, onRemove, onClose }: {
-  f: FollowUpRow; env: RowEnv; busy: boolean; onReport(): void; onRemove(): void; onClose?(): void;
+function ReportPane({ f, env, busy, failure, onReport, onRemove, onClose }: {
+  f: FollowUpRow; env: RowEnv; busy: boolean; failure: string | null; onReport(): void; onRemove(): void; onClose?(): void;
 }) {
   const { c } = useUi();
   const t = useT();
@@ -181,7 +181,8 @@ function ReportPane({ f, env, busy, onReport, onRemove, onClose }: {
       <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>
         {t("followUp.scheduleLine", { state: t(SCHEDULE_LABEL[scheduleState(f)]) })}{f.schedule ? ` · ${f.schedule.days.join(",")} ${f.schedule.time}` : ""}{next ? ` · ${t("followUp.next", { time: next })}` : ""}
       </Text>
-      <RemoveRow title={f.title} onRemove={onRemove} />
+      {failure ? <InlineError text={failure} /> : null}
+      <RemoveRow title={f.title} busy={busy} onRemove={onRemove} />
     </View>
   );
 }
@@ -214,8 +215,14 @@ export function FollowUps({ repo, rows, selectedId, onSelect, onBack }: { repo: 
   }, [asked]);
   const env: RowEnv = { repo, paused, now, stateOf: (f) => reportRunState(f.id, engine?.runs, engine?.queued, asked[f.id] !== undefined && now - asked[f.id] < BRIDGE_MS) };
   const current = selectedRow(rows, selectedId);
+  // The phone sheet opens only for the item that was picked: it closes when that item leaves the list.
+  const sheetRow = compact ? rows.find((r) => r.id === selectedId) ?? null : null;
+  const select = (id: string | null) => {
+    setFailure(null);
+    onSelect(id);
+  };
   const openRow = (f: FollowUpRow) => {
-    onSelect(f.id);
+    select(f.id);
     markSeen(repo, f.id, unseenCardKey(f));
   };
   const reportNow = async (f: FollowUpRow) => {
@@ -237,7 +244,7 @@ export function FollowUps({ repo, rows, selectedId, onSelect, onBack }: { repo: 
     try {
       await remove({ repo, id: f.id });
       toast.show(t("followUp.removed", { title: f.title }), { variant: "success" });
-      onSelect(null);
+      select(null);
     } catch (e) {
       setFailure(msg(e));
     } finally {
@@ -258,8 +265,10 @@ export function FollowUps({ repo, rows, selectedId, onSelect, onBack }: { repo: 
       setWriting(null);
     }
   };
-  const pane = (onClose?: () => void): ReactNode => current ? (
-    <ReportPane key={current.id} f={current} env={env} busy={writing === current.id} onReport={() => void reportNow(current)} onRemove={() => void removeRow(current)} onClose={onClose} />
+  // `inSheet`: the failure shows inside the sheet, because the page behind a modal sheet is not seen.
+  const pane = (row: FollowUpRow | null, inSheet: boolean): ReactNode => row ? (
+    <ReportPane key={row.id} f={row} env={env} busy={writing === row.id} failure={inSheet ? failure : null}
+      onReport={() => void reportNow(row)} onRemove={() => void removeRow(row)} onClose={inSheet ? () => select(null) : undefined} />
   ) : null;
   const list = (
     <View style={{ gap: space[2], flex: 1, minWidth: 0 }}>
@@ -281,16 +290,16 @@ export function FollowUps({ repo, rows, selectedId, onSelect, onBack }: { repo: 
     <View style={{ gap: space[2] }}>
       <Title text={t("followUp.title")} count={rows.length} beside={null}
         right={<Btn kind="quiet" icon="ChevronLeft" label={t("followUp.back")} a11y={t("followUp.backA11y")} onPress={onBack} />} />
-      {failure ? <InlineError text={failure} /> : null}
+      {failure && !sheetRow ? <InlineError text={failure} /> : null}
       {compact ? (
         <>
           {list}
-          {current && selectedId ? <Sheet title={current.title} open onOpenChange={(o) => { if (!o) onSelect(null); }} contentContainerStyle={{ gap: space[4] }}><>{pane(() => onSelect(null))}</></Sheet> : null}
+          {sheetRow ? <Sheet title={sheetRow.title} open onOpenChange={(o) => { if (!o) select(null); }} contentContainerStyle={{ gap: space[4] }}><>{pane(sheetRow, true)}</></Sheet> : null}
         </>
       ) : (
         <View style={{ flexDirection: "row", alignItems: "flex-start", gap: space[4] }}>
           {list}
-          <View style={{ flex: 1, minWidth: 0 }}>{pane()}</View>
+          <View style={{ flex: 1, minWidth: 0 }}>{pane(current, false)}</View>
         </View>
       )}
     </View>
