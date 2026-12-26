@@ -110,6 +110,22 @@ export function createEngineHost(deps: EngineHostDeps) {
     void p.finally(() => active.delete(p));
   };
 
+  // The running plugin is older than the one on disk (a plugin update that no reload has applied yet). The board code runs
+  // as it was loaded and the ticks go on, so this is a warning, logged once for each on-disk version and again when it clears.
+  let loggedPluginDrift: string | null = null;
+  const checkPluginDrift = () => {
+    const expected = deps.expectedVersion?.() ?? null;
+    if (deps.pluginVersion && expected && deps.pluginVersion !== expected) {
+      if (loggedPluginDrift !== expected) {
+        deps.log(`engine host: version drift (plugin ${deps.pluginVersion}, on disk ${expected}); ticks go on; run \`paseo plugin reload apm\``);
+        loggedPluginDrift = expected;
+      }
+    } else if (loggedPluginDrift) {
+      deps.log("engine host: version drift cleared");
+      loggedPluginDrift = null;
+    }
+  };
+
   // How long a tick of this repository must still wait for the minimum gap after the previous tick ended (0 before the first tick).
   const gapLeft = (r: { lastEnded: number | null; gapMs: number }) => (r.lastEnded === null ? 0 : Math.max(0, r.lastEnded + r.gapMs - deps.now()));
 
@@ -215,6 +231,7 @@ export function createEngineHost(deps: EngineHostDeps) {
         r.lastLoggedDrift = null;
       }
     }
+    checkPluginDrift();
     if (!repos.has(repo)) return;
     // A pending forced refresh (or promised re-read) wakes the engine when it is due and the rate-limit window is over.
     const dueIn = r.refresh ? 0 : r.recheckAt !== null ? Math.max(0, r.recheckAt - deps.now()) : null;
@@ -252,10 +269,7 @@ export function createEngineHost(deps: EngineHostDeps) {
     async start() {
       if (!stopped) return;
       stopped = false;
-      const expected = deps.expectedVersion?.() ?? null;
-      if (deps.pluginVersion && expected && deps.pluginVersion !== expected) {
-        deps.log(`engine host: version drift (plugin ${deps.pluginVersion}, on disk ${expected}); run \`paseo plugin reload apm\``);
-      }
+      checkPluginDrift();
       await sync();
     },
     // Starts no new tick, runs a broker pass that is waiting, then resolves when the running ones end, or after `waitMs` (default: the tick

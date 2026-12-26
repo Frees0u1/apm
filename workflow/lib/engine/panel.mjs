@@ -36,7 +36,7 @@ import { stateOf } from "./state/index.mjs";
 import { queuedRefusal, verifierRefusalText } from "./store.mjs";
 import { readReview, reviewHold } from "./reviews.mjs";
 import { engineAlerts, engineStale, readHealth, readQueue } from "./tick.mjs";
-import { engineVersionCheck } from "../preflight.mjs";
+import { engineVersionCheck, stateWarningCheck } from "../preflight.mjs";
 import { nonBlockingState } from "./non-blocking.mjs";
 import { hostThrottle } from "./host-load.mjs";
 import { attentionRuns, queuedList, recentPromotions } from "./cli.mjs";
@@ -364,10 +364,9 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
 
   const versionCheck = engineVersionCheck(health);
   // engine.version is judged live below; the cached engine check is left out too: the live header and alerts show engine health.
-  const cachedFailed = (preflight?.results || []).filter((c) => !c.ok && c.id !== "engine.version" && c.id !== "engine").map((c) => ({ id: c.id, level: c.level ?? "error", detail: c.detail ?? "", fix: c.fix ?? null, command: c.command ?? null }));
-  const liveFailed = versionCheck && !versionCheck.ok
-    ? [{ id: versionCheck.id, level: versionCheck.level ?? "error", detail: versionCheck.detail ?? "", fix: versionCheck.fix ?? null, command: versionCheck.command ?? null }]
-    : [];
+  const cachedFailed = (preflight?.results || []).filter((c) => !c.ok && c.id !== "engine.version" && c.id !== "engine" && c.id !== "state.version").map((c) => ({ id: c.id, level: c.level ?? "error", detail: c.detail ?? "", fix: c.fix ?? null, command: c.command ?? null }));
+  const liveFailed = [versionCheck, stateWarningCheck(health)].filter((c) => c && !c.ok)
+    .map((c) => ({ id: c.id, level: c.level ?? "error", detail: c.detail ?? "", fix: c.fix ?? null, command: c.command ?? null }));
   const panelPreflight = preflight
     ? { at: preflight.at ?? null, failed: [...cachedFailed, ...liveFailed] }
     : liveFailed.length
@@ -648,10 +647,9 @@ function liveReads({ config, dir, state = filesState(dir), store = null, now = D
   c.preflight = once(() => {
     const preflight = st.doc("preflight").get();
     const versionCheck = engineVersionCheck(c.health());
-    const cachedFailed = (preflight?.results || []).filter((x) => !x.ok && x.id !== "engine.version" && x.id !== "engine").map((x) => ({ id: x.id, level: x.level ?? "error", detail: x.detail ?? "", fix: x.fix ?? null, command: x.command ?? null }));
-    const liveFailed = versionCheck && !versionCheck.ok
-      ? [{ id: versionCheck.id, level: versionCheck.level ?? "error", detail: versionCheck.detail ?? "", fix: versionCheck.fix ?? null, command: versionCheck.command ?? null }]
-      : [];
+    const cachedFailed = (preflight?.results || []).filter((x) => !x.ok && x.id !== "engine.version" && x.id !== "engine" && x.id !== "state.version").map((x) => ({ id: x.id, level: x.level ?? "error", detail: x.detail ?? "", fix: x.fix ?? null, command: x.command ?? null }));
+    const liveFailed = [versionCheck, stateWarningCheck(c.health())].filter((x) => x && !x.ok)
+      .map((x) => ({ id: x.id, level: x.level ?? "error", detail: x.detail ?? "", fix: x.fix ?? null, command: x.command ?? null }));
     return preflight
       ? { at: preflight.at ?? null, failed: [...cachedFailed, ...liveFailed] }
       : liveFailed.length
