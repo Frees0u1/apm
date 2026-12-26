@@ -199,7 +199,7 @@ function markEchoExit(units) {
 // The construct of a line the broker could not read, named for the maintainer and the worker.
 function unreadableWhy(command) {
   const head = command.trim();
-  if (/^for\b[^;\n]*\bin\s+\$\(/.test(head)) return "a for loop over a command substitution that the broker cannot write out: it writes one out only when every use of the loop variable is a whole double-quoted word of echo or printf, or the pattern of grep after -e or --";
+  if (/(?:^|&&|;|\n)\s*for\b[^;\n]*\bin\s+\$\(/.test(head)) return "a for loop over a command substitution that the broker cannot write out: it writes one out only when every use of the loop variable is a whole double-quoted word of echo or printf, or the pattern of grep after -e or --";
   if (/\b(?:for|while|until|case)\b/.test(head)) return "a shell loop or case that the broker cannot write out";
   if (head.includes("<<")) return "a here-document that the broker cannot read";
   return "a shell line that the broker cannot read";
