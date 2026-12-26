@@ -85,6 +85,22 @@ test("a feed already recorded in the open is not marked cached again", () => {
   assert.equal(tt.snapshot()[0].subs[0].status, "pending");
 });
 
+test("a read can be marked cached: it lands in the RPC list, and a feed of the same name is a separate part", () => {
+  const k = clock();
+  const tt = make(k);
+  tt.ensure("tasks|a/b", "Tasks", "a/b");
+  const id = tt.currentId()!;
+  tt.markCached(id, "apm.issues", "rpc");
+  tt.markCached(id, "apm.issues", "rpc");
+  tt.markCached(id, "apm.issues");
+  tt.markReady(id);
+  tt.markDrawn(id);
+  const [r] = tt.snapshot();
+  assert.deepEqual(r.rpcs, [{ name: "apm.issues", ms: 0, status: "cached" }]);
+  assert.deepEqual(r.subs, [{ name: "apm.issues", ms: 0, status: "cached" }]);
+  assert.equal(r.lastDataMs, 0);
+});
+
 test("a repeated start of a subscription finds its part; two reads of one name are two parts", () => {
   const tt = make(clock());
   tt.ensure("apm|a/b", "APM", "a/b");
