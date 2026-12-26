@@ -24,7 +24,7 @@ Set the supervisor's provider, model, and reasoning effort in your local profile
 - `supervisor.delivery.maxDeliveries`: how many times the engine delivers one unacked event. Default `3`. The minimum is `1` and the maximum is `10`.
 - `supervisor.delivery.windowMinutes`: minutes after the first delivery at which an unacked event becomes a dead letter. Default `60`.
 
-The defaults apply when you set no `supervisor` key. A supervisor agent that a different kit version created is also over its limit. After an upgrade or hot update, the next due brief goes to a fresh agent that loads the new skills. You do not restart the supervisor.
+The defaults apply when you set no `supervisor` key. A supervisor agent that a different kit version created is also over its limit. After an upgrade or hot update, the next due brief goes to a fresh agent that loads the new skills. You do not restart the engine's own agent. The engine never replaces your own claiming session, so restart that chat yourself to load the new skills.
 
 When a brief is due and the engine's own agent is idle and over a limit, the engine archives the agent and starts a new one on the same provider. The new agent has an empty conversation. Its first prompt holds the rules, all open decisions, and the current watch facts. The engine does not replace a busy agent or your own claiming session. A `supervisor.handoff` event with `reason: "rotated"` records each replacement.
 

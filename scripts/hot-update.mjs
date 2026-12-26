@@ -285,5 +285,5 @@ if (!dry) {
 
 // main must still be clean (nothing above writes to it).
 if (!dry && treeState(git).tracked.length) fail("main is no longer clean");
-console.log(`\nhot-update: updated${dry ? " (dry run)" : ""}${doctorOk ? "" : ", but doctor reported failures above"}. The engine starts a fresh supervisor at the next due brief, and it loads the new skills.`);
+console.log(`\nhot-update: updated${dry ? " (dry run)" : ""}${doctorOk ? "" : ", but doctor reported failures above"}. The engine starts a fresh supervisor at the next due brief, and it loads the new skills. If you run the supervisor in your own chat (a claim), the engine never replaces that chat: restart it to load the new skills.`);
 process.exitCode = doctorOk ? 0 : 1;
