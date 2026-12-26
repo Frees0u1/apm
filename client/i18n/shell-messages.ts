@@ -6,6 +6,9 @@ import { followUpMessages } from "./follow-up-messages.ts";
 
 export const shellMessages = {
   ...followUpMessages,
+  // The old-data mark over a view that draws the last good answer while the fresh one is on its way (client/KeptMark.tsx).
+  "kept.mark": "Old data from {age} ago",
+  "kept.mark.a11y": "Showing old data from {age} ago. It updates when the new answer arrives.",
   // Stats KPI tiles (client/stats-kpis.ts).
   "stats.kpi.merged": "Merged PRs",
   "stats.kpi.cycle": "Median cycle time",

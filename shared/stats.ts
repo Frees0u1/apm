@@ -102,6 +102,10 @@ export const agentStats = defineRpc({
   ]),
 });
 
+// The kept answer of `apm.stats` (client/kept-read.ts): one window per repository, stored with its figures. An entry whose
+// window is not one of STATS_WINDOWS is a miss.
+export const keptStatsSchema = z.object({ window: z.enum(STATS_WINDOWS), data: agentStatsOk });
+
 // The supervisor's day (`apm-flow supervisor summary --json`, supervisorDay in workflow/lib/stats.mjs): counts of the supervisor's
 // swaps and its permission and code decisions, and the process-defect issues it filed, each once.
 export const supervisorDaySchema = z.object({

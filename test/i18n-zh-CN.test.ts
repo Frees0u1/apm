@@ -16,7 +16,7 @@ const PARTS: Record<string, { messages: object; prefixes: string[] }> = {
   "for-you": { messages: forYou, prefixes: ["needsYou.", "review.", "supervisor.", "inFlight.", "merged.", "followUp."] },
   tasks: { messages: tasks, prefixes: ["tasks.", "brief.", "requests."] },
   apm: { messages: apm, prefixes: ["engine.", "runs.", "agents."] },
-  shell: { messages: shell, prefixes: ["stats.", "shell.", "sidebar.", "docs.", "board.", "kit."] },
+  shell: { messages: shell, prefixes: ["stats.", "shell.", "sidebar.", "docs.", "board.", "kept.", "kit."] },
 };
 // The parts that have every English key of their prefixes. A child adds its part here when it is done.
 const complete = ["settings", "tasks", "for-you", "apm", "shell"];

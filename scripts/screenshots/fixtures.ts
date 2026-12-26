@@ -203,6 +203,16 @@ const out = {
   },
 } as Record<string, unknown>;
 const board = (method: string) => method === boardIssues.name || method === boardPrs.name || method.startsWith("apm.docs.");
+// The scenario "kept" (docs/board.md "Kept data"): the board reads of the tabs never answer, as in a slow refresh, and the kept
+// store of this repository holds their fixture answers. A client that keeps nothing shows loading blocks there; one that keeps
+// them shows the answers with the old-data mark. The pairs are the store name (client/kept-data.ts) and the answer.
+const KEPT_WINDOW = "7d"; // DEFAULT_WINDOW: the window Stats opens on
+// The reads that hang in this scenario besides `board`: the previews, the Stats figures and the supervisor's day. The login read answers.
+const keptMethods = new Set(["apm.issues.preview", "apm.prs.preview", agentStats.name, "apm.supervisor.summary"]);
+export const keptAnswers = (): [string, unknown][] => (scenario !== "kept" ? [] : [
+  ["boardIssues", out[boardIssues.name]], ["boardPrs", out[boardPrs.name]], ["boardIssuePreview", out["apm.issues.preview"]], ["boardPrPreview", out["apm.prs.preview"]],
+  ["docsList", out["apm.docs.list"]], ["agentStats", { window: KEPT_WINDOW, data: out[agentStats.name] }], ["supervisorSummary", out["apm.supervisor.summary"]], ["whoami", out[whoami.name]],
+]);
 // The second repository's own cards, so the picker has something to switch to.
 if (scenario === "repos") {
   const docs = (number: number, title: string, state: string) => ({ ...issue(number, title, state), repo: REPO2, url: `https://github.com/${REPO2}/issues/${number}` });
@@ -714,7 +724,7 @@ export const fixtureFor = (method: string, input?: unknown): unknown => {
   }
   if (method === "apm.runs.page") return historyPage((input as { before?: string } | undefined)?.before);
   if (!(method in out)) throw new Error(`No screenshot fixture for ${method}`);
-  if (scenario === "loading" && board(method)) return new Promise(() => {});
+  if ((scenario === "loading" || scenario === "kept") && (board(method) || (scenario === "kept" && keptMethods.has(method)))) return new Promise(() => {});
   if (scenario === "error" && board(method)) throw new Error("GitHub returned 502");
   if (scenario === "empty" && method === boardIssues.name) return { ...(out[method] as object), issues: [] };
   if (scenario === "empty" && method === boardPrs.name) return { ...(out[method] as object), prs: [] };

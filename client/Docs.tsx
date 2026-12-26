@@ -13,6 +13,8 @@ import { DOCS_KEY, refreshDocs, useUserRefresh } from "./refresh";
 import { contentWidth, radius, space, type } from "./tokens";
 import { TAB } from "./tab-timings.ts";
 import { timeRpc, useTabFirstContent } from "./useTabTiming";
+import { keptOptions, keptSince, readKept } from "./kept-read";
+import { KeptMark } from "./KeptMark";
 
 const DOCS_VIEW: readonly string[] = ["docs"];
 
@@ -27,8 +29,13 @@ export function DocsView({ repo, open, onOpen }: { repo: string; open: string | 
   const listY = useRef(0);
   const restore = useRef(false);
   const listRef = useRef<NativeScrollView | null>(null);
-  const files = useQuery({ queryKey: [...DOCS_KEY, "list", repo], queryFn: () => timeRpc(docsList, () => list({ repo }), DOCS_VIEW) });
+  const listKey = [...DOCS_KEY, "list", repo] as const;
+  const files = useQuery({
+    queryKey: listKey, queryFn: (ctx) => readKept(ctx, { repo, contract: docsList, views: DOCS_VIEW, good: (r) => r.status === "ok" }, () => list({ repo })),
+    ...keptOptions({ key: listKey, repo, name: docsList.name, schema: docsList.output, staleMs: 0 }),
+  });
   const data = files.data;
+  const keptAt = keptSince(listKey, files);
   useTabFirstContent(data !== undefined || !!files.error, { label: TAB.docs });
   const paths = data?.status === "ok" ? data.files : [];
   // A file that is no longer tracked (the list changed) is not read again. A wide screen opens the first file; a phone shows the list first.
@@ -47,7 +54,14 @@ export function DocsView({ repo, open, onOpen }: { repo: string; open: string | 
   }
   if (!paths.length) return <Pad><Empty title={t("docs.empty.title")} text={t("docs.empty.text", { repo })} /></Pad>;
 
-  const listing = <FileList paths={paths} current={current} onPick={pick} />;
+  // The old-data mark and a failed read of the list sit over the files; the files of the kept list stay.
+  const notice = (
+    <>
+      <KeptMark at={keptAt} inset={false} />
+      {files.error ? <Banner text={t("docs.listFailed", { error: msg(files.error) })} onRetry={() => void files.refetch()} /> : null}
+    </>
+  );
+  const listing = <View style={{ gap: space[3] }}>{notice}<FileList paths={paths} current={current} onPick={pick} /></View>;
   const reader = current === null ? null : (
     <Reader path={current} loading={doc.isLoading} error={doc.error ? msg(doc.error) : null} text={doc.data?.path === current ? doc.data.text : null} onRetry={() => void doc.refetch()} />
   );

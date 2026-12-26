@@ -38,6 +38,7 @@ import { listHeld } from "./login";
 import { useTone, refOf, ManualBadge } from "./Board";
 import { TAB } from "./tab-timings.ts";
 import { useTabFirstContent } from "./useTabTiming";
+import { KeptMark } from "./KeptMark";
 
 /* ---------- For you: Needs you, In flight and a review sheet (docs/design.md 2.3, server/logic.ts prColumn) ---------- */
 
@@ -70,8 +71,9 @@ export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent
     const timer = setTimeout(() => setNow(Date.now()), left + 1000);
     return () => clearTimeout(timer);
   }, [previewAt]);
-  const view = prsView({ data: q.data, failed: listHeld({ listError: !!q.error, loginHeld: loginFailed, retrying }), loading: q.isLoading, repo, preview, now });
-  const listedPrs = view.kind === "full" ? q.data?.prs ?? NO_PRS : NO_PRS;
+  const view = prsView({ data: q.data, failed: listHeld({ listError: !!q.error, loginHeld: loginFailed, retrying }), loading: q.isLoading, repo, preview, now, kept: q.keptAt !== null });
+  // Kept rows (the last good answer, client/kept-read.ts) open the sheet to read, but the sheet offers no action from them.
+  const listedPrs = view.kind === "full" || view.kind === "kept" ? q.data?.prs ?? NO_PRS : NO_PRS;
   const prs = useMemo(() => reviewsWhileVerifying(listedPrs, engines), [listedPrs, engines]);
   const { focus: focusPr, consume } = useContext(FocusPrContext);
   const [sel, setSel] = useState<{ key: string; snapshot: Pr } | null>(null);
@@ -126,6 +128,7 @@ export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent
     <AgentsProvider items={prs} supervisors={q.data?.supervisors ?? NO_SUPERVISORS} openAgent={openAgent}>
       <ScrollView ref={scroller} style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: space[2], paddingBottom: space[6], gap: space[1] }}
         refreshControl={compact ? <RefreshControl refreshing={pull.refreshing} onRefresh={pull.start} tintColor={c.foregroundMuted} /> : undefined}>
+        {view.kind === "kept" ? <KeptMark at={q.keptAt} inset={false} /> : null}
         {q.error ? <LoadError what={t("review.loadWhat")} error={q.error} onRetry={retry} />
           : loginFailed ? <Banner text={t("review.loginFailed")} onRetry={retry} /> : null}
         {errors.map((e) => <Banner key={e.repo} text={t("review.repoLoadFailed", { repo: e.repo })} detail={e.message} onRetry={retry} />)}
@@ -152,7 +155,7 @@ export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent
         {sources[0] ? <ProvidersPanel key={sources[0].repo} repo={sources[0].repo} snapshot={engines.get(sources[0].repo.toLowerCase())} onOpenProfile={onOpenProfile} /> : null}
         {sources[0] ? <SupervisorDay repo={sources[0].repo} /> : null}
       </ScrollView>
-      {live ? <ReviewSheet key={sel!.key} pr={live} listed={!!listed} onClose={() => setSel(null)} /> : null}
+      {live ? <ReviewSheet key={sel!.key} pr={live} listed={!!listed && view.kind === "full"} canSend={() => !q.keptNow()} onClose={() => setSel(null)} /> : null}
     </AgentsProvider>
   );
 }
@@ -200,7 +203,7 @@ function confirmLabel(confirm: ReturnType<typeof approvalConfirmation>, verb: st
 // The review sheet holds the one action, in two steps and pinned to the head commit: Approve on a code review, or
 // Accept on a design review (marks the draft Ready for review). On your own PRs (GitHub forbids self-approval)
 // Approve posts the repository's approve comment instead. Hooks stay out here, in the component that renders the Sheet.
-function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose(): void }) {
+function ReviewSheet({ pr, listed, canSend, onClose }: { pr: Pr; listed: boolean; canSend(): boolean; onClose(): void }) {
   const selfApprove = pr.selfApprove ?? "";
   const { c, compact, multi, reduceMotion } = useUi();
   const qc = useQueryClient();
@@ -273,6 +276,13 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
   // is pending and remounts when it is rolled back, and a fresh useMutation there knows nothing of it. Only the newest
   // action counts, so a later success clears it; a refused action for an older head goes once the head moved on.
   const { last, failed } = usePrAct(pr);
+  // The one place an action leaves the sheet (confirm, Retry and Send): it asks the list at the moment of the press, so an
+  // open sheet cannot send while the list shows only kept data (client/kept-read.ts).
+  const send = (act: PrAct) => {
+    if (!canSend()) return false;
+    mut.mutate(act);
+    return true;
+  };
   // Pending comes from the same place: after a refetch brings the card back to To review, the fresh `mut` is idle while
   // the first request still runs, and the buttons must not allow a second one.
   const pending = last?.status === "pending";
@@ -310,7 +320,7 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
   // and retrying never need a scroll.
   const footer = (
     <>
-      {failed ? <InlineError text={stale ? staleMessage(failed.variables.kind) : msg(failed.error)} onRetry={canRetryAct(!!stale, listed) ? () => { mut.mutate(failed.variables); if (failed.variables.kind !== "revise") onClose(); } : undefined} /> : null}
+      {failed ? <InlineError text={stale ? staleMessage(failed.variables.kind) : msg(failed.error)} onRetry={canRetryAct(!!stale, listed) ? () => { if (send(failed.variables) && failed.variables.kind !== "revise") onClose(); } : undefined} /> : null}
       {sent ? <Text accessibilityLabel={t("review.sheet.sentMessage")} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{sent}</Text> : null}
       {boxOpen ? <Multiline label={t("review.sheet.message")} hideLabel autoFocus initial={text} onChange={setText} /> : null}
       {notice.mounted && confirm.warning ? (
@@ -343,7 +353,7 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
             <>
               <Btn kind="quiet" label={t("common.cancel")} a11y={t("review.sheet.cancelRevise")} onPress={() => { setWriting(false); setText(""); }} />
               <Btn kind="primary" label={t("review.sheet.send")} a11y={t("review.sheet.sendA11y", { n: pr.number })} disabled={!text.trim()}
-                onPress={() => { setWriting(false); mut.mutate({ kind: "revise", headSha: sha, body: text.trim() }); }} />
+                onPress={() => { setWriting(false); send({ kind: "revise", headSha: sha, body: text.trim() }); }} />
             </>
           ) : null}
           {boxOpen || pending || !confirming ? null : <Btn kind="quiet" label={t("common.cancel")} a11y={t(design ? "review.sheet.cancelAccepting" : "review.sheet.cancelApproval")} onPress={pin.clear} />}
@@ -355,7 +365,7 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
             <Btn kind={confirming || pending ? confirm.confirmKind : own ? "primary" : "secondary"} icon={confirming || pending ? undefined : "Check"} disabled={pending} shrink
               a11y={confirming ? confirm.confirmA11y : t(design ? "review.sheet.acceptA11y" : "review.sheet.approveA11y", { n: pr.number })}
               label={pending ? t(ACT_PENDING[last!.variables!.kind]) : confirming ? confirmLabel(confirm, verb, t) : verb}
-              onPress={() => { if (confirmSha !== null) { mut.mutate({ kind: confirm.actionKind, headSha: confirmSha }); onClose(); } else { clearActErrors(qc, actKey); pin.press(sha); } }} />
+              onPress={() => { if (confirmSha !== null) { if (send({ kind: confirm.actionKind, headSha: confirmSha })) onClose(); } else { clearActErrors(qc, actKey); pin.press(sha); } }} />
           ) : null}
         </View>
         ) : null}
