@@ -184,6 +184,8 @@ export default function contribute(server: PluginServerContext) {
     notify: (n) => server.notifications.send(n),
     language: () => readPreferences(process.env).language ?? "en",
     log: (m) => console.warn(m),
+    now: Date.now,
+    wait: (ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
   });
   const webhook = createWebhook({
     settings: readSettings,

@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, mock, test } from "node:test";
 import { settingsSchema, GH_SIGNED_OUT, type Settings } from "../shared/contracts.ts";
-import { approvePr, issuePreview, listIssues, listPrs, prPreview, requestChangesPr, selfApprovePr, warmListReads } from "../server/board.ts";
+import { approvePr, issuePreview, listIssues, listPrs, noticeSnapshot, prPreview, requestChangesPr, selfApprovePr, warmListReads } from "../server/board.ts";
 import { useStore } from "../server/config.ts";
 import { cachedLogin } from "../server/gh.ts";
 import { clearWorkflowCache, forgetWorkflow, listWorkflow, peekWorkflow, readWorkflows, repoWorkflow } from "../server/workflow.ts";
@@ -30,6 +30,8 @@ if [ -n "$FAIL" ]; then echo "$FAIL" >&2; exit 1; fi
 case "$1 $2" in
   "api user") echo "$LOGIN" ;;
   "pr comment") ;;
+  "pr list") echo '[]' ;;
+  "issue list") case "$*" in *--label*) echo '[]' ;; *) cat "$D/issues" ;; esac ;;
   "api graphql") if [ -e "$D/graphql" ]; then cat "$D/graphql"; else echo "graphql refused" >&2; exit 1; fi ;;
   "issue view") echo '{"body":"per-item body","comments":[]}' ;;
   "api -X") echo '{}' ;;
@@ -53,7 +55,7 @@ function rig(opts: { snapshot?: boolean } = {}) {
   fs.writeFileSync(ghPath, SCRIPT, { mode: 0o755 });
   const repo = `acme/lists${n++}`;
   const put = (name: string, text: string) => fs.writeFileSync(path.join(dir, name), text);
-  put("calls", ""); put("login", "alice"); put("contents", CONFIG("boss")); put("prauthor", "alice");
+  put("calls", ""); put("issues", "[]"); put("login", "alice"); put("contents", CONFIG("boss")); put("prauthor", "alice");
   process.env.FAKE_GH_DIR = dir;
   const values: Settings = { ...settingsSchema.parse({}), repos: [repo], ghPath };
   useStore({ read: async () => ({ status: "valid", values }) } as never);
@@ -578,4 +580,30 @@ test("forgetFormats drops the cached formats of one repository (#1665)", async (
   forgetFormats(t.repo);
   await repoFormats(t.repo);
   assert.equal(t.calls().length, first + 1, "read again after the forget");
+});
+
+// A live read with an epic (number 50, open items 51 and 52) and a plain blocked issue (53). The batch holds the epic and
+// the blocked issue, never the epic's items.
+function epicRig() {
+  const t = rig();
+  const at = "2026-01-01T00:00:00Z";
+  const issue = (number: number, ...labels: string[]) => ({ number, title: `Issue ${number}`, url: `https://example.test/${number}`, labels: labels.map((name) => ({ name })), updatedAt: at });
+  t.put("issues", JSON.stringify([issue(50, "Epic", "Blocked"), issue(51, "Ready"), issue(52, "Ready"), issue(53, "Blocked")]));
+  const epicBody = "- [ ] #51 One <!-- apm:child a -->\n- [ ] #52 Two <!-- apm:child b -->";
+  t.put("graphql", JSON.stringify({ data: { repository: { i50: { ...node("50"), body: epicBody }, i53: node("53") } } }));
+  return t;
+}
+
+test("the notifier read makes no view call for the open items of an epic and still leaves the epic out of blocked (#2023 AC-1, AC-2)", async () => {
+  const t = epicRig();
+  const snap = await noticeSnapshot(t.repo);
+  assert.equal(t.calls(/^issue view/).length, 0);
+  assert.deepEqual(snap.blocked.map((b) => b.number), [53]);
+});
+
+test("the board list still reads the body of each open epic item (#2023 AC-3)", async () => {
+  const t = epicRig();
+  const { items } = await listIssues();
+  assert.deepEqual(t.calls(/^issue view/).map((c) => c.split(" ")[2]).sort(), ["51", "52"]);
+  assert.equal(items.find((i) => i.number === 50)?.epic?.total, 2);
 });

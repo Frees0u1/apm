@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { settingsSchema } from "../shared/contracts.ts";
-import { createNotices, diffNotices, latestVerifierVerdict, type Notice, type Snapshot } from "../server/notices.ts";
+import { createNotices, diffNotices, NOTICE_MIN_INTERVAL_MS, latestVerifierVerdict, type Notice, type Snapshot } from "../server/notices.ts";
 
 const pr = (number: number, headSha = "a", ready = false) => ({ number, title: `PR ${number}`, headSha, ready });
 const snap = (prs: Snapshot["prs"] = [], blocked: Snapshot["blocked"] = []): Snapshot => ({ prs, blocked });
@@ -63,6 +63,8 @@ function harness(over: Over = {}) {
   const bodies: string[] = [];
   const reads: number[] = [];
   const logs: string[] = [];
+  const waits: number[] = [];
+  const clock: { t: number; hold: Promise<void> | null } = { t: 1_000_000, hold: null };
   let state = snap();
   let enabled = over.enabled ?? true;
   const notices = createNotices({
@@ -74,8 +76,11 @@ function harness(over: Over = {}) {
     notify: async (n) => { sent.push(n.title + " " + n.key); opened.push(n.open.params); bodies.push(n.body); },
     language: () => over.language ?? "en",
     log: (m) => { logs.push(m); },
+    // A fake clock: a wait ends at once and moves the time on, so a test never sleeps. `hold` keeps a wait open.
+    now: () => clock.t,
+    wait: async (ms) => { waits.push(ms); if (clock.hold) await clock.hold; clock.t += ms; },
   });
-  return { notices, sent, opened, bodies, recorded, logs, reads, set: (s: Snapshot) => { state = s; }, enable: (v: boolean) => { enabled = v; } };
+  return { notices, sent, opened, bodies, recorded, logs, reads, clock, waits, set: (s: Snapshot) => { state = s; }, enable: (v: boolean) => { enabled = v; } };
 }
 
 // One notice of each board event: PR 1 ready, PR 2 merged (it leaves the list), issue 3 blocked.
@@ -221,4 +226,85 @@ test("a read that finishes after notifications went off is not saved", async () 
   s = snap([pr(1, "a", true)]);
   await h.notices.onChange(R);
   assert.deepEqual(h.sent, []);
+});
+
+test("a read starts no sooner than the minimum interval after the previous read started (#2023 AC-4)", async () => {
+  const h = harness();
+  await h.notices.onChange(R);
+  h.clock.t += 4_000;
+  await h.notices.onChange(R);
+  assert.equal(h.reads.length, 2);
+  assert.deepEqual(h.waits, [NOTICE_MIN_INTERVAL_MS - 4_000]);
+  // Past the interval: no wait.
+  h.clock.t += NOTICE_MIN_INTERVAL_MS;
+  await h.notices.onChange(R);
+  assert.equal(h.reads.length, 3);
+  assert.equal(h.waits.length, 1);
+});
+
+test("a burst inside the interval costs one read at its end, and that read sees the newest change (#2023 AC-5)", async () => {
+  const h = harness();
+  h.set(snap([pr(1)]));
+  await h.notices.onChange(R);
+  let open!: () => void;
+  h.clock.hold = new Promise<void>((r) => { open = r; });
+  h.set(snap([pr(1, "a", true)]));
+  const calls = [h.notices.onChange(R), h.notices.onChange(R), h.notices.onChange(R)];
+  await new Promise((r) => setImmediate(r));
+  assert.equal(h.reads.length, 1, "no read while the interval runs");
+  open();
+  await Promise.all(calls);
+  assert.equal(h.reads.length, 2);
+  assert.deepEqual(h.sent, ["Ready for approval o/r#1:ready:a"]);
+});
+
+test("a burst during a running read is one more read, which also waits for the interval (#2023 AC-5)", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  let n = 0;
+  const h = harness({ read: async () => { if (n++ === 0) await gate; return snap(); } });
+  const calls = [h.notices.onChange(R), h.notices.onChange(R), h.notices.onChange(R)];
+  await new Promise((r) => setImmediate(r));
+  h.clock.t += 3_000;
+  release();
+  await Promise.all(calls);
+  assert.equal(h.reads.length, 2);
+  assert.deepEqual(h.waits, [NOTICE_MIN_INTERVAL_MS - 3_000]);
+});
+
+test("a waiting read checks that notifications are still on: none went off, nothing is saved (#2023 AC-6)", async () => {
+  const h = harness();
+  h.set(snap([pr(1)]));
+  await h.notices.onChange(R);
+  let open!: () => void;
+  h.clock.hold = new Promise<void>((r) => { open = r; });
+  const p = h.notices.onChange(R);
+  await new Promise((r) => setImmediate(r));
+  h.enable(false);
+  open();
+  await p;
+  assert.equal(h.reads.length, 1);
+  // Turned on again: the first read only records, so what changed while it was off is not announced.
+  h.enable(true);
+  h.clock.hold = null;
+  h.set(snap([pr(1, "a", true)]));
+  await h.notices.onChange(R);
+  assert.deepEqual(h.sent, []);
+});
+
+test("a clock that steps back makes the wait at most one interval", async () => {
+  const h = harness();
+  await h.notices.onChange(R);
+  h.clock.t -= 3_600_000;
+  await h.notices.onChange(R);
+  assert.equal(h.reads.length, 2);
+  assert.deepEqual(h.waits, [NOTICE_MIN_INTERVAL_MS]);
+});
+
+test("each repository has its own interval", async () => {
+  const h = harness();
+  await h.notices.onChange(R);
+  await h.notices.onChange("o/other");
+  assert.equal(h.reads.length, 2);
+  assert.deepEqual(h.waits, []);
 });
