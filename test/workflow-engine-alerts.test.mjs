@@ -26,7 +26,7 @@ function scratch(t, h) {
 test("engineAlerts: slow tick, stale heartbeat, fast tick, no health", () => {
   assert.deepEqual(engineAlerts(null, NOW), []);
   assert.deepEqual(engineAlerts(health(), NOW), []);
-  assert.deepEqual(engineAlerts(health({ durationMs: 41_000, slowTickSeconds: 30 }), NOW), [{ kind: "slow-tick", text: "last tick took 41 s (limit 30 s)" }]);
+  assert.deepEqual(engineAlerts(health({ durationMs: 41_000, slowTickSeconds: 30 }), NOW), [{ kind: "slow-tick", text: "last tick took 41 s (limit 30 s)", msg: { key: "kit.panel.status.header.slowTick", vars: { seconds: 41, limit: 30 } } }]);
   // At the limit is not slow.
   assert.deepEqual(engineAlerts(health({ durationMs: 60_000 }), NOW), []);
   const stale = engineAlerts(health({ lastTick: new Date(NOW - 200_000).toISOString() }), NOW);
