@@ -64,7 +64,7 @@ function fakeNet() {
       end(text?: string) { if (text) frames.push(text); return res; },
     });
     handler(req, res as unknown as ServerResponse);
-    return { frames, status: () => status, hangUp: () => (req as unknown as EventEmitter).emit("close") };
+    return { frames, status: () => status, hangUp: () => res.emit("close") };
   };
   return { createServer, request, stream, open, listens };
 }
@@ -218,6 +218,7 @@ test("an unknown RPC or subscription gets 404, and the wrong method 405; a subsc
   assert.equal((await t.net.request(t.key, { path: "/api/sub/apm.test.echo", headers: t.ok })).status, 404);
   assert.equal((await t.net.request(t.key, { path: "/api/rpc/apm.test.echo", headers: t.ok })).status, 405);
   assert.equal((await t.net.request(t.key, { path: "/api/nothing", headers: t.ok })).status, 404);
+  assert.equal((await t.net.request(t.key, { path: "/api/rpc/%E0%A4%A", headers: t.ok })).status, 400);
 });
 
 test("a subscription parses ?input= with the schema, sends pushed events as SSE, and a closed connection aborts the signal", async () => {

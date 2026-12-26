@@ -168,7 +168,7 @@ export function createWebBoard(deps: WebBoardDeps) {
 
   // An SSE response: headers now, then one `data:` frame per event, a comment frame as heartbeat. The signal aborts when
   // the connection closes, whichever side closed it.
-  function openStream(req: IncomingMessage, res: ServerResponse) {
+  function openStream(res: ServerResponse) {
     const abort = new AbortController();
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive", "x-accel-buffering": "no" });
     streams++;
@@ -179,7 +179,7 @@ export function createWebBoard(deps: WebBoardDeps) {
       streams--;
       clearTimer(beat);
     };
-    req.on("close", done);
+    // Only the response closes with the connection: a request's own `close` can fire when its body ends.
     res.on("close", done);
     const send = async (event: unknown) => {
       if (abort.signal.aborted) return;
@@ -218,7 +218,7 @@ export function createWebBoard(deps: WebBoardDeps) {
     const parsed = entry.def.input.safeParse(raw);
     if (!parsed.success) return reply(res, 400, `Bad input: ${parsed.error.message}`);
     if (streams >= MAX_STREAMS) return reply(res, 503, "Busy", { connection: "close" });
-    const stream = openStream(req, res);
+    const stream = openStream(res);
     try {
       const paseo = await deps.paseo();
       const out = (entry.fn as (i: unknown, c: WebHandlerContext) => unknown)(parsed.data, { push: stream.send, signal: stream.signal, paseo });
@@ -239,7 +239,7 @@ export function createWebBoard(deps: WebBoardDeps) {
     if (parts.length === 2 && parts[1] === "stream") {
       if (req.method !== "GET") return reply(res, 405, "Use GET", { allow: "GET" });
       if (streams >= MAX_STREAMS) return reply(res, 503, "Busy", { connection: "close" });
-      const stream = openStream(req, res);
+      const stream = openStream(res);
       const off = store.subscribe((state) => void stream.send(state));
       stream.signal.addEventListener("abort", off, { once: true });
       return;
@@ -259,7 +259,13 @@ export function createWebBoard(deps: WebBoardDeps) {
   async function api(config: WebConfig, url: URL, req: IncomingMessage, res: ServerResponse) {
     // 403 before any route, body read or handler: a wrong Host or a cross-origin page reaches nothing.
     if (!originAllowed(config, req.headers)) return reply(res, 403, "Forbidden");
-    const parts = url.pathname.split("/").slice(2).map((p) => decodeURIComponent(p));
+    let parts: string[];
+    try {
+      parts = url.pathname.split("/").slice(2).map((p) => decodeURIComponent(p));
+    } catch (e) {
+      ignore("the 400 reply is the answer to a bad path", e);
+      return reply(res, 400, "Bad path");
+    }
     const [kind, ...rest] = parts;
     if (kind === "rpc" && rest.length === 1) return rpc(rest[0], req, res);
     if (kind === "sub" && rest.length === 1) return subscription(rest[0], url, req, res);
