@@ -8,6 +8,7 @@ import { check } from "./doctor.mjs";
 import { ignore } from "../../shared/ignore.mjs";
 import { DEFAULT_DOMAINS, checkEntries } from "../../shared/config-schema.mjs";
 import { pathsOverlap } from "./plan.mjs";
+import { detectWebUi, uiSample } from "./stack.mjs";
 
 // The workflow files of the repository, [{ file, text }].
 export function listWorkflows(root, read) {
@@ -56,6 +57,16 @@ function workflowCommands(workflows) {
 export function commandsTestCheck(config) {
   const test = typeof config?.commands?.test === "string" ? config.commands.test.trim() : "";
   return check("commands.test", Boolean(test), test ? `full test command: ${test}` : "commands.test is empty: the implementer skips the full test before each handover", "set commands.test in the repository config (.github/apm.example.yml), for example `npm test` or `go test ./...`", "warn");
+}
+
+// verification.ui: the repository has a web UI (files only) and no `verification` entry covers it, so the implementer
+// has no allowed capture command for screenshots. A warning that names `apm-flow init --propose`.
+export function verificationUiCheck(config, root) {
+  const ui = detectWebUi(root);
+  const entries = Array.isArray(config?.verification) ? config.verification : [];
+  const uncovered = ui.filter((g) => !entries.some((e) => (Array.isArray(e?.paths) ? e.paths : []).some((p) => path.matchesGlob(uiSample(g), p))));
+  if (!uncovered.length) return check("verification.ui", true, ui.length ? `a verification entry covers the web UI (${ui.join(", ")})` : "no web UI found", "", "warn");
+  return check("verification.ui", false, `web UI at ${uncovered.join(", ")} has no verification entry: a change there has no allowed capture command for screenshots`, "run `apm-flow init --propose` and add the proposed verification entry to .github/apm.example.yml by PR", "warn");
 }
 
 // checks.resolve and checks.ci: a configured `checks` command whose program does not resolve on this machine, and one

@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { blockedCheck, checksCheck, commandsTestCheck, depsCheck, depsState, pluginPinCheck, reviewPathsCheck, runDoctor } from "../workflow/lib/doctor.mjs";
+import { blockedCheck, checksCheck, commandsTestCheck, depsCheck, depsState, pluginPinCheck, reviewPathsCheck, runDoctor, verificationUiCheck } from "../workflow/lib/doctor.mjs";
 import { DEFAULT_DOMAINS } from "../shared/config-schema.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
 import { useLocalProfile } from "./profile-helper.mjs";
@@ -40,6 +40,27 @@ test("commandsTestCheck: an empty or blank commands.test is one warning with the
   const set = commandsTestCheck({ commands: { test: "go test ./..." } });
   assert.deepEqual([set.ok, set.level, set.fix], [true, "warn", null]);
   assert.match(set.detail, /go test \.\/\.\.\./);
+});
+
+test("verificationUiCheck: a web UI with no matching verification entry is a warning naming init --propose; a match or no UI passes (#2070 AC-3)", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-vui-"));
+  try {
+    assert.equal(verificationUiCheck({ verification: [] }, dir).ok, true);
+    fs.mkdirSync(path.join(dir, "client"));
+    fs.writeFileSync(path.join(dir, "client", "app.js"), "");
+    const warn = verificationUiCheck({ verification: [] }, dir);
+    assert.equal(warn.id, "verification.ui");
+    assert.equal(warn.ok, false);
+    assert.equal(warn.level, "warn");
+    assert.match(warn.fix, /apm-flow init --propose/);
+    const other = [{ name: "x", paths: ["docs/**"], artifact: "a", command: "c" }];
+    assert.equal(verificationUiCheck({ verification: other }, dir).ok, false);
+    const match = [{ name: "shots", paths: ["client/**"], artifact: "a", command: "npm run screenshots" }];
+    assert.equal(verificationUiCheck({ verification: match }, dir).ok, true);
+    assert.equal(verificationUiCheck({}, dir).ok, false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("checksCheck: a program that does not resolve is a warning naming the check", () => {
