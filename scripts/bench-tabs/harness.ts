@@ -161,12 +161,13 @@ export async function openSession(t: Target): Promise<Session> {
 
   // A method of an object that a module built, looked up in the read, so one missing method only fails its own read.
   const aw = (name: string) => need<(...a: unknown[]) => Promise<unknown>>(apm, name, "server/apm.ts apm");
-  const part = (p: "status" | "inbox" | "runs" | "runtime") => () => firstEvent((push, signal) => aw("watch")(t.repo, p, push, signal) as Promise<void>);
+  const part = (p: "status" | "inbox" | "runs" | "runtime", opts?: { compact?: boolean }) =>
+    () => firstEvent((push, signal) => aw("watch")(t.repo, p, push, signal, opts) as Promise<void>);
   // The same arguments as the client: Stats asks for no issue rows, the history pages start at the first page.
   // Each read returns what its handler in index.server.ts sends, so the bytes match the wire: whoami, boardPrs, boardIssues
   // and docsList reshape the server answer there, and the same shape is built here.
   const readsOf: Record<string, () => Promise<unknown>> = {
-    engineStatus: part("status"),
+    engineStatus: part("status", { compact: true }),
     inbox: part("inbox"),
     runsFeed: part("runs"),
     runtimeFeed: part("runtime"),

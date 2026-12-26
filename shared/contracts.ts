@@ -6,7 +6,7 @@ import { AGENT_ROLES } from "./agents.ts";
 import { sameName } from "./helpers.mjs";
 import { WATCHED_EVENT_LIST } from "./webhook-events.mjs";
 import { isoTimeSchema, lineAtSchema, lineBriefSchema } from "./agents-line.ts";
-import { askDraftSchema, attentionPageSchema, configViewSchema, engineStatusSchema, forYouFeedSchema, handbackCheckResultSchema, inboxSchema, intakeDraftEditSchema, mergedPageSchema, notifyLogSchema, runsFeedSchema, runsPageSchema, runtimeFeedSchema, sourceSchema } from "./panel.ts";
+import { askDraftSchema, attentionPageSchema, configViewSchema, engineStatusSchema, forYouFeedSchema, handbackCheckResultSchema, inboxSchema, intakeDraftEditSchema, mergedPageSchema, narrativeSchema, notifyLogSchema, runsFeedSchema, runsPageSchema, runtimeFeedSchema, sourceSchema, usageSampleSchema } from "./panel.ts";
 import { intakeSchema, submitSchema, labelSchema, MAX_IMAGES, requestIdPattern, requestImageSchema, requestRowSchema, typeDiscrepancySchema } from "./request.ts";
 
 export * from "./request.ts";
@@ -179,6 +179,7 @@ export const apmView = defineSettings({ id: "apm-view", scope: "host", version: 
 /* ---------- The APM status panel (docs/design.md section 9) ---------- */
 
 const repoIn = z.object({ repo: z.string() });
+const compactRepoIn = repoIn.extend({ compact: z.boolean().optional() });
 // A result message in the board language: a `kit.*` catalog key and its values; the English `message` stays beside it.
 const wireMessageSchema = z.object({ key: z.string(), vars: z.record(z.string(), z.union([z.string(), z.number()])).optional() });
 const ok = z.object({ ok: z.literal(true), message: z.string(), msg: wireMessageSchema.optional() });
@@ -203,13 +204,13 @@ export type StartWorkResult = z.infer<typeof startWorkResultSchema>;
 // Reads: one subscription per part, each pushed again after a write and every few seconds while the panel is open.
 // Every subscription's event schema accepts the heartbeat too (`withHeartbeat`, docs/board.md "Subscription heartbeat"):
 // the server sends one every HEARTBEAT_MS and test/board-heartbeat.test.ts refuses a subscription without it.
-export const engineStatus = defineSubscription({ name: "apm.engine.status", input: repoIn, event: withHeartbeat(engineStatusSchema) });
-export const inbox = defineSubscription({ name: "apm.inbox", input: repoIn, event: withHeartbeat(inboxSchema) });
-export const runsFeed = defineSubscription({ name: "apm.runs", input: repoIn, event: withHeartbeat(runsFeedSchema) });
-export const runtimeFeed = defineSubscription({ name: "apm.runtime", input: repoIn, event: withHeartbeat(runtimeFeedSchema) });
+export const engineStatus = defineSubscription({ name: "apm.engine.status", input: compactRepoIn, event: withHeartbeat(engineStatusSchema) });
+export const inbox = defineSubscription({ name: "apm.inbox", input: compactRepoIn, event: withHeartbeat(inboxSchema) });
+export const runsFeed = defineSubscription({ name: "apm.runs", input: compactRepoIn, event: withHeartbeat(runsFeedSchema) });
+export const runtimeFeed = defineSubscription({ name: "apm.runtime", input: compactRepoIn, event: withHeartbeat(runtimeFeedSchema) });
 // The For you model (Needs you and In flight) of one repository: the PR list joined with the inbox and runs parts. An
 // engine change pushes it again from the kept PR list; only its timer and a board change read the PR list again.
-export const forYouFeed = defineSubscription({ name: "apm.for-you", input: repoIn, event: withHeartbeat(forYouFeedSchema) });
+export const forYouFeed = defineSubscription({ name: "apm.for-you", input: compactRepoIn, event: withHeartbeat(forYouFeedSchema) });
 // The rich sidebar (docs/board.md "Sidebar"): the board repositories' panels, totalled. dayStart: the client's local midnight (epoch ms).
 export const sidebarSummarySchema = z.object({
   repos: z.number(),
@@ -226,6 +227,19 @@ export const sidebarSummary = defineSubscription({ name: "apm.sidebar", input: z
 export const configGet = defineRpc({ name: "apm.config.get", input: repoIn, output: configViewSchema });
 export const configExplain = defineRpc({ name: "apm.config.explain", input: repoIn.extend({ key: z.string().min(1) }), output: z.object({ key: z.string(), value: z.unknown().optional(), chain: z.array(sourceSchema).optional(), leaves: z.record(z.string(), z.array(sourceSchema)).optional() }) });
 export const notifyLog = defineRpc({ name: "apm.notify.log", input: repoIn, output: z.object({ entries: notifyLogSchema }) });
+export const outboxList = defineRpc({ name: "apm.outbox.list", input: repoIn, output: z.object({ messages: z.array(narrativeSchema) }) });
+export const quotaHistory = defineRpc({
+  name: "apm.quota.history",
+  input: repoIn.extend({ provider: z.string().min(1) }),
+  output: z.object({
+    windows: z.array(z.object({
+      id: z.string().nullish(),
+      name: z.string(),
+      pool: z.string().nullish(),
+      history: z.array(usageSampleSchema),
+    })),
+  }),
+});
 export const runGet = defineRpc({ name: "apm.run.get", input: repoIn.extend({ run: z.string() }), output: z.object({ run: z.record(z.string(), z.unknown()), events: z.array(z.record(z.string(), z.unknown())) }) });
 // The next page of the Runs list's All filter: the first page with no `before` (50 non-pinned rows with `more` and
 // `cursor`), then older than `before` (the feed's runsCursor, then the last page's cursor). A `before` that names no

@@ -1,10 +1,10 @@
 // Quota speed: how fast a provider's session window fills now, in percent of the window per minute (docs/design.md 9.2a).
 // Pure steps over the panel's provider blocks; the board's speed gauge draws from them.
 import type { ProviderBlock } from "./panel.ts";
-import { baseSample, currentSpeed, FALLBACK_MS, SPEED_SPAN_MS, STALE_MS, type CurrentSpeed, type UsageSample } from "./burn-rate-core.mjs";
+import { baseSample, currentSpeed, FALLBACK_MS, SPEED_SPAN_MS, STALE_MS, windowSpeedSample, type CurrentSpeed, type UsageSample, type WindowSpeedSample } from "./burn-rate-core.mjs";
 
-export { currentSpeed, FALLBACK_MS, SPEED_SPAN_MS, STALE_MS };
-export type { CurrentSpeed, UsageSample };
+export { currentSpeed, FALLBACK_MS, SPEED_SPAN_MS, STALE_MS, windowSpeedSample };
+export type { CurrentSpeed, UsageSample, WindowSpeedSample };
 
 const MINUTE = 60_000;
 const HOUR = 3600_000;
@@ -81,11 +81,29 @@ export function providerSpeeds(providers: ProviderBlock[], now: number): Provide
   return out;
 }
 export type QuotaWindow = NonNullable<ProviderBlock["quota"]>["windows"][number];
+// Stamp of the open compact session windows for on-demand quota history refreshes: null when no open chart needs
+// `apm.quota.history` (closed, or inline `history` is already present), otherwise changes whenever an open window's
+// `speed.at` or `usedPercent` advances so an open chart refreshes as new samples arrive.
+export function compactHistoryStamp(provider: ProviderBlock, openKeys: ReadonlySet<string>): string | null {
+  if (!openKeys.size) return null;
+  const open = (provider.quota?.windows ?? []).filter(
+    (w) => isSessionWindow(w) && w.history === undefined && openKeys.has(`${provider.name}:${w.pool ?? ""}`),
+  );
+  if (!open.length) return null;
+  return open.map((w) => `${w.id ?? ""}\0${w.name}\0${w.pool ?? ""}\0${w.speed?.at ?? ""}\0${w.usedPercent ?? ""}`).join("\n");
+}
+
 // The same for a given set of windows (one agy pool): its session window and speed, null with no session window.
 export function windowSpeed(provider: string, windows: QuotaWindow[], now: number): ProviderSpeed | null {
   const w = windows.find(isSessionWindow);
   if (!w) return null;
-  return { provider, window: w.name, usedPercent: w.usedPercent, speed: currentSpeed(w, now) };
+  let speed: CurrentSpeed | null = null;
+  if (w.history !== undefined) {
+    speed = currentSpeed(w, now);
+  } else if (w.speed && now - w.speed.at <= STALE_MS) {
+    speed = { perMinute: w.speed.perMinute };
+  }
+  return { provider, window: w.name, usedPercent: w.usedPercent, speed };
 }
 // The speed in words: "0.52", "1.6", "12" (percent of the window per minute).
 // A positive value under 0.01 reads "<0.01", never "0.00".
