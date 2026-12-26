@@ -1,63 +1,6 @@
-// The launcher backend interface. The engine core never imports Paseo: a backend is an
-// object with these methods. Paseo is the only backend implemented; the in-memory fake (backends/memory.mjs)
-// stands in for it in tests. Any other backend (a detached CLI process, a subagent inside another host) implements
-// this interface and nothing else: the engine does not change for it.
-//
-//   kind                     "paseo" | "memory" | the name of another backend
-//   create(spec)             -> { kind, agentId, workspaceId?, cwd? } the handle (cwd: the agent's worktree, where the
-//                               engine reads the outbox, delivery.mjs). spec: { run, title, cwd, worktree?,
-//                               worktreeKey? (worktree.mode "existing", path: a folder that already holds the branch:
-//                               start there, request no checkout), provider, model, thinking, mode, prompt, attachments?, outputSchema?,
-//                               labels, metadata, idempotencyKey, project? } (idempotencyKey = run id: a retried create returns the same agent;
-//                               project: { name, root }, the repository's agents project: a role's own checkout (planner, reviewer,
-//                               verifier) is attached to it as a workspace, and the implementer's new or existing worktree is made
-//                               in it; the backend never registers the checkout as a project of its own.
-//                               primaryProject: true, set for the supervisor: `cwd` (the repository root) is attached as a
-//                               directory workspace of the project that already has it as its root, never one made here)
-//                               preConfine?: a callback the backend MUST invoke with the agent's worktree directory
-//                               BEFORE the agent starts (the engine passes it on every create; a backend that makes
-//                               the worktree calls it with the directory it just created, a backend that does not
-//                               calls it with spec.cwd). The callback writes the role's confinement settings into the
-//                               worktree so the agent's first turn is already confined; a backend that starts the
-//                               agent first leaves the first turn unconfined. It returns the provider's create options
-//                               (Paseo providerOptions, or null) which the backend passes to the agent it creates.
-//   list({ labels, runs })   -> [{ handle, labels, status, pendingPermissions, archived }], every agent carrying the
-//                               labels (Paseo: agents.list by label over the engine's own daemon connection).
-//                               status: "initializing" | "running" | "idle" | "error" | "closed"
-//   status(handle)           -> one agent in list()'s shape, or null when the backend has no such agent
-//   lastTurn(handle)         -> { id?, text, at } | null, the final assistant turn (the first report source)
-//   skillsLoaded(handle, { since, skillsDirs, provider? }) -> { skills: [{ name, via, at }], truncated } | null
-//                               (optional; the skills the run loaded since `since`, or null when the provider's skill-load
-//                               format is unsupported or unobservable)
-//   send(handle, text, opts?) -> continues the agent with a message (re-ask for a report, supervisor briefs)
-//   respondToPermission(handle, requestId, response)
-//                            -> answers a pending permission request ({ behavior: "allow" | "deny", message? })
-//   archive(handle)          -> archives the agent (after published; never autoArchive)
-//   cancel?(handle)          -> optional: stops a running agent's turn (Paseo: DaemonClient.cancelAgent). The cleanup of a
-//                               finished issue cancels a running or initializing agent before it archives it.
-//   archiveWorkspace?(id)    -> optional: archives a workspace (Paseo keeps a worktree with uncommitted changes).
-//   listWorkspaces?()        -> optional: every workspace as [{ id, directory, projectId }]; fails rather than return a
-//                               cut-off list. With listProjects, deleteProject and archiveWorkspace it lets the cleanup
-//                               of issue N find what lies inside N's paths (its worktrees, its run checkouts, its
-//                               agents' working directories) and remove it.
-//   listProjects?()          -> optional: every project as [{ id, path }].
-//   ensureProject?({ name, root }) -> optional: the id of the project backed by directory `root`, made (and named) when it
-//                               does not exist. Needed for a spec with `project`; create refuses one without it.
-//   deleteProject?(projectId) -> optional: deletes a project and its workspaces (Paseo: DaemonClient.removeProject). Only
-//                               called after the git worktree at the project's path is removed or gone. A backend that
-//                               lacks any of these methods skips that step.
-//   forkContext?(handle)     -> optional: returns a handoff attachment carrying the agent's conversation context for a
-//                               replacement agent (Paseo: client.buildAgentForkContext), or null when unavailable.
-//   sessionModeId?(target, mode) -> optional: the backend's mode id for an APM permission mode on a provider target
-//                               (compared with an agent's modeId), or null when the provider has none.
-//   setMode?(handle, modeId) -> optional: switches a live agent's permission mode (Paseo: set_agent_mode) and returns
-//                               its view, or null when it cannot. The engine switches a bound implementer whose role
-//                               policy changed, instead of replacing it; never into a bypass mode.
-//   rename?(handle, { title, workspaceTitle }) -> optional: sets the agent's name and its workspace's name. The engine
-//                               calls it when a turn goes to a bound session and the run's name changed (a PR now exists).
-//                               Best effort: a failure only costs the name.
-//   dispose?()               -> optional: unsubscribes every live timeline subscription and clears the backend's
-//                               in-memory caches. Idempotent; callers run it before closing the backend connection.
+// The launcher backend interface. The contract is in backend.d.mts (the types, with each rule as JSDoc) and in
+// test/backend-conformance.test.mjs (the rules that types cannot say, run against every backend). A new backend must pass
+// the suite. The engine core never imports Paseo; the in-memory fake (backends/memory.mjs) stands in for it in tests.
 //
 // The engine always collects the report itself (lastTurn); no backend relies on a worker posting its own report.
 // Hook events (agent.turn.after, agent.close.after) are hints only; they are lost while the plugin reloads.

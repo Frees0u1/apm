@@ -293,6 +293,10 @@ const inboxAll = inboxSchema.parse(scenario === "quiet" || scenario.startsWith("
     run: "supervisor", request: "q-sup", role: "supervisor", provider: "claude", model: null,
     ref: null, agentId: "agent-o", subject: "git fetch origin", rule: "policy:default-deny", pattern: "git fetch *", at: ago(2 * minute),
   }, {
+    // A page fetch outside the trusted domains: Always allow names the domain.
+    run: "r-fetch", request: "q-fetch", role: "implementer", provider: "claude", model: "claude-sonnet",
+    ref: { issue: 703, pr: null }, agentId: "a6", subject: "WebFetch https://wavesurfer.xyz/docs/", rule: "needs:fetch", pattern: "fetch wavesurfer.xyz", at: ago(2 * minute),
+  }, {
     run: "r2", request: "q-note", role: "implementer", provider: "claude", model: "claude-sonnet",
     ref: { issue: 701, pr: null }, agentId: "a2", subject: "node .apm/tmp/migrate.mjs", rule: "policy:default-deny", pattern: null, at: ago(3 * minute),
     supervisor: { note: "the script calls an unknown host; maintainer decides", by: "supervisor:a1b2c3d4", at: ago(2 * minute) },

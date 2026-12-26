@@ -21,6 +21,7 @@
 // Delivery (collect, the verifier timeout, the PendingReview rule) lives in delivery.mjs.
 // }
 import os from "node:os";
+import { setGhStep, withGhMeter } from "../github.mjs";
 import { hasManualLabel, issueFromBranch } from "../protocol.mjs";
 import { hasActiveTest } from "../test-slot.mjs";
 import { formatLine, routeOf } from "../report.mjs";
@@ -588,7 +589,7 @@ export async function tick(engine) {
   if (!got.ok) return { skipped: "lease", holder: got.holder, errors: [] };
   try {
     // The steps read the run records once, into the per-tick cache (state/common.mjs, runs.withCache).
-    return await quiescedTick(engineState(engine), engine.now(), () => brokerPass(engine)) ?? await engineState(engine).runs.withCache(() => tickOnce(engine), { now: engine.now });
+    return await quiescedTick(engineState(engine), engine.now(), () => brokerPass(engine)) ?? await engineState(engine).runs.withCache(() => withGhMeter((meter) => tickOnce(engine, meter)), { now: engine.now });
   } finally {
     releaseLease(engineState(engine), got.lease);
   }
@@ -599,7 +600,7 @@ function yieldToEventLoop() {
   return new Promise((resolve) => setImmediate(resolve));
 }
 
-async function tickOnce(engine) {
+async function tickOnce(engine, meter) {
   const started = engine.now();
   const errors = [];
   // Each step gives the event loop one turn first (no state lock is held at a step boundary), so due timers such as the
@@ -609,7 +610,8 @@ async function tickOnce(engine) {
   const timed = async (name, fn) => {
     await yieldLoop();
     const t0 = engine.now();
-    try { return await fn(); } finally { steps[name] = (steps[name] ?? 0) + (engine.now() - t0); }
+    setGhStep(name);
+    try { return await fn(); } finally { steps[name] = (steps[name] ?? 0) + (engine.now() - t0); setGhStep("other"); }
   };
   const step = async (name, fn, fallback) => {
     try { return await timed(name, fn); } catch (e) {
@@ -619,7 +621,7 @@ async function tickOnce(engine) {
     }
   };
   const result = { at: new Date(started).toISOString(), hints: (engine.hints || []).length };
-  if (activeDispatchPause(engine.store)?.hard) return hardOffTick(engine, { result, started, errors, step, steps, readSnapshot, recordMergeQueue, readHealth, defaultInterval: DEFAULT_INTERVAL_SECONDS, hostname: os.hostname() });
+  if (activeDispatchPause(engine.store)?.hard) return hardOffTick(engine, { result, started, errors, step, steps, gh: meter && (() => meter.record()), readSnapshot, recordMergeQueue, readHealth, defaultInterval: DEFAULT_INTERVAL_SECONDS, hostname: os.hostname() });
   // Every tick folds an event log of the pre-day layout into day files; the first tick on an older state upgrades it once (docs/architecture-v3 section 18).
   if (!engine.dryRun) { await step("migrate-events", () => engineState(engine).events.migrate(), 0); await step("retention", () => retention(engine, started), null); result.upgraded = await step("upgrade", () => upgradeState(engineState(engine), { now: started, maxVersion: engine.maxStateVersion ?? STATE_VERSION }), null); }
   // Grants past their `until` go like expired runtime entries; so do the detached checkouts of runs that are over (and any no run names, left by a crash).
@@ -635,6 +637,7 @@ async function tickOnce(engine) {
   let snap = null;
   await yieldLoop();
   const snapStart = engine.now();
+  setGhStep("snapshot");
   if (engine.github && prevBackoff?.until && Date.parse(prevBackoff.until) > started) {
     rateLimited = true;
     rateLimitBackoff = prevBackoff;
@@ -658,6 +661,7 @@ async function tickOnce(engine) {
     }
   }
   steps.snapshot = (steps.snapshot ?? 0) + (engine.now() - snapStart);
+  setGhStep("other");
   result.snapshot = snap ? { at: snap.at, issues: snap.issues.length, prs: snap.prs.length } : null;
   if (rateLimited) result.rateLimited = rateLimitBackoff;
   // A pause or resume of one piece of work (work.mjs): first, so the hold is up before anything below starts work.
@@ -796,7 +800,7 @@ async function tickOnce(engine) {
   const rateLimit = snap?.rateLimit ?? prevHealth?.rateLimit ?? null;
   const deliveryErrors = Array.isArray(result.supervisor?.deliveryErrors) ? result.supervisor.deliveryErrors : [];
   const health = buildHealth({
-    host: engine.host ?? os.hostname(), ended, started, errors, steps, runs: counts, snapshotAt: snap?.at ?? null,
+    host: engine.host ?? os.hostname(), ended, started, errors, steps, gh: meter?.record(), runs: counts, snapshotAt: snap?.at ?? null,
     intervalSeconds: engine.intervalSeconds ?? DEFAULT_INTERVAL_SECONDS, minTickGapSeconds: engine.minTickGapSeconds, slowTickSeconds: engine.slowTickSeconds ?? DEFAULT_SLOW_TICK_SECONDS, skillsDrift: tickSkillsDrift, rateLimit, rateLimitBackoff, deliveryErrors,
   });
   try {
@@ -825,7 +829,12 @@ export function engineAlerts(health, now = Date.now()) {
   }
   const limit = health.slowTickSeconds ?? DEFAULT_SLOW_TICK_SECONDS;
   if (typeof health.durationMs === "number" && health.durationMs > limit * 1000) {
-    alerts.push({ kind: "slow-tick", text: `last tick took ${Math.round(health.durationMs / 1000)} s (limit ${limit} s)` });
+    const seconds = Math.round(health.durationMs / 1000);
+    alerts.push({
+      kind: "slow-tick",
+      text: `last tick took ${seconds} s (limit ${limit} s)`,
+      msg: { key: "kit.panel.status.header.slowTick", vars: { seconds, limit } },
+    });
   }
   return alerts;
 }

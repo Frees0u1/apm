@@ -181,6 +181,7 @@ type Messages = {
   readonly "kit.panel.status.header.decisionsWait": Plural;
   readonly "kit.panel.status.header.reauthorize": string;
   readonly "kit.panel.status.header.attention": string;
+  readonly "kit.panel.status.header.slowTick": string;
   readonly "kit.panel.status.quota.unavailable": string;
   readonly "kit.panel.status.provider.pausedQuota": string;
   readonly "kit.panel.status.provider.paused": string;

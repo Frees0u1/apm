@@ -121,7 +121,7 @@ test("broker: a request no rule matches waits under a rule that names the capabi
   assert.match(unparsed.rule, /^needs:/);
   for (const r of [cmd, unparsed]) assert.doesNotMatch(r.rule, /[ =$()"'?]|https?:/);
   // A grant from patternFor still approves each of the requests.
-  for (const [req, expected] of [[bash("npm pack puppeteer"), "npm pack *"], [fetchReq, "WebFetch https://secret.example/x?token=1"], [mcpReq, "mcp figma/get_design_context"]]) {
+  for (const [req, expected] of [[bash("npm pack puppeteer"), "npm pack *"], [fetchReq, "fetch secret.example"], [mcpReq, "mcp figma/get_design_context"]]) {
     const pattern = patternFor(req);
     assert.equal(pattern, expected);
     const res = ask("implementer", req, [{ id: "g1", role: "*", pattern, by: "a", at: "T" }]);
