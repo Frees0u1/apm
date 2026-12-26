@@ -15,10 +15,10 @@ import { allDecisions, answeredDecisions, dismissDecisions, markApplied, request
 import { authorizedMaintainer } from "./asks.mjs";
 import { runtimeGates } from "./admit.mjs";
 import { parseTarget } from "../providers.mjs";
-import { clearQuotaRejection, deliveryOf } from "./recovery.mjs";
+import { clearQuotaRejection, deliveryOf, queueReasonOf, recordQuotaRejection } from "./recovery.mjs";
 import { freshSession, listBindings, moveImplementer, readBinding, refusalOf } from "./implementers.mjs";
-import { providerFetchedAt, quotaCheck, quotaSettingsFor, readUsage } from "./quota.mjs";
-import { isActive, listRuns, readRun } from "./runs.mjs";
+import { providerFetchedAt, quotaCheck, quotaSettingsFor, readUsage, usageAvailable } from "./quota.mjs";
+import { isActive, listRuns, readRun, updateRun } from "./runs.mjs";
 import { engineState } from "./state/index.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { firstLine } from "../../../shared/helpers.mjs";
@@ -75,9 +75,11 @@ function pausedFilter(engine) {
 function freshOption(engine, paused, target, { since, now, run }) {
   const usage = readUsage(engineState(engine));
   if (paused(target) || !(Date.parse(providerFetchedAt(usage, target)) > since)) return null;
-  const pct = quotaSettingsFor(engine.config, target).pausePercent;
-  const check = quotaCheck(engine.config, usage, target, pct, { now, weeklyPct: pct });
-  if (check.over || check.detail === "usage unknown" || check.detail === "no windows") return null;
+  if (!usageAvailable(engine.config, usage, target, now)) return null;
+  return freshChoice(Boolean(run));
+}
+
+function freshChoice(run) {
   return {
     id: "fresh", label: "Continue here (fresh agent)",
     labelMsg: { key: "kit.decision.quotaHandoff.fresh.label" },
@@ -106,6 +108,44 @@ function titleOf(snap, issue, pr) {
   return item?.title ?? null;
 }
 
+// A run suspended as stale credentials (usage shows the pool available, the turn failed for quota) gets its card at once:
+// the 2-hour rule and the need for another provider do not apply, because the run never resumes by itself. The key names
+// the suspension (`observedAt`), so the card opens again after an earlier `wait` answer on the same run.
+function openStale(engine, snap, run, { known, paused, now }) {
+  const hold = run.suspension;
+  const key = `quota-handoff:${run.run}@stale:${hold.observedAt}`;
+  if (known.some((d) => d.key === key && d.status !== "superseded")) return null;
+  const pool = hold.pool ?? run.provider;
+  const targets = handoffTargets(engine, run, now).filter((t) => t.available && !paused(t.target)).slice(0, 8);
+  const own = modelOf(run);
+  const provider = parseTarget(run.provider ?? "").provider;
+  const issue = run.ref?.issue ?? null;
+  const pr = run.ref?.pr ?? null;
+  const title = titleOf(snap, issue, pr);
+  const options = targets.map((t, n) => ({
+    id: `model-${n + 1}`, label: `Move to ${t.target}`,
+    labelMsg: { key: "kit.decision.handoff.move.label", vars: { target: t.target } },
+    effect: `cancels the waiting ${run.role} run ${run.run} and continues the work on ${t.target}`,
+    effectMsg: { key: "kit.decision.quotaHandoff.runMove.effect", vars: { role: String(run.role), run: String(run.run), target: t.target } },
+  }));
+  const extra = paused(pool) ? [] : [freshChoice(true)];
+  const { decision } = requestDecision(engineState(engine), {
+    kind: QUOTA_HANDOFF, key, target: `run-${run.run}`, ref: { issue, pr }, run: run.run, maintainerOnly: true, ...(title ? { title } : {}),
+    question: `The ${run.role} run ${run.run} failed with a quota error, but usage shows ${pool} available: its agent probably holds the credentials of an old account. Run \`apm-flow quota restored ${provider}\` after you sign in again, or choose below.`,
+    questionMsg: { key: "kit.decision.quotaHandoff.stale.question", vars: { role: String(run.role), run: String(run.run), pool: String(pool), provider } },
+    facts: { original: own, proposed: own, quota: `${own}: ${hold.detail ?? `${pool} quota exhausted`}; usage read ${hold.staleCredentials.usageFetchedAt} shows ${pool} available` },
+    replaceOpen: true,
+    options: [...options, ...extra, {
+      id: "wait", label: `Wait for ${run.provider}`,
+      labelMsg: { key: "kit.decision.handoff.wait.label", vars: { provider: String(run.provider) } },
+      effect: `treats the error as a real quota wall: run ${run.run} waits on ${own} until the reset it reported`,
+      effectMsg: { key: "kit.decision.quotaHandoff.staleWait.effect", vars: { run: String(run.run), own } },
+    }],
+    context: { provider: run.provider, run: run.run, role: run.role, issue, pr, stale: true, since: hold.since ?? hold.observedAt, targets: Object.fromEntries(options.map((o, n) => [o.id, targets[n].target])) },
+  }, now);
+  return decision.id;
+}
+
 async function openDue(engine, snap, now, resetOf) {
   const opened = [];
   const paused = pausedFilter(engine);
@@ -114,6 +154,15 @@ async function openDue(engine, snap, now, resetOf) {
     const hold = run.suspension;
     if (!hold || run.goneAt) continue;
     if (await deliveryOf(engine, run) === "delivered") continue; // its agent has the resume message and works
+    if (hold.staleCredentials) {
+      const id = openStale(engine, snap, run, { known, paused, now });
+      if (id) opened.push(id);
+      continue;
+    }
+    // A `wait` answer on a stale-credentials card is the maintainer's choice to wait: the normal card is not asked again.
+    // Only for this wait episode: a later wall of the same run (another `since`) gets its normal card.
+    const episode = hold.since ?? hold.observedAt;
+    if (known.some((d) => d.key.startsWith(`${keyOf(run.run)}@stale:`) && d.answer?.option === "wait" && d.context?.since === episode)) continue;
     const since = Date.parse(hold.since ?? hold.observedAt ?? "");
     // Only the pool that resume waits on (resumeStep checks hold.pool): a bare provider target would match every pool.
     const reset = resetOf([hold.pool ?? run.provider], hold.resetsAt);
@@ -238,10 +287,36 @@ async function applyRunAnswer(engine, d, run, target) {
   return true;
 }
 
+// A `wait` answer on a stale-credentials card: the maintainer takes the error as a real quota wall. The pool rejection the
+// stale suspension skipped is recorded now and the mark goes, so the normal quota wait (resumeStep) takes the run.
+function applyStaleWait(engine, d, now) {
+  const st = engineState(engine);
+  const run = readRun(st, d.run);
+  const hold = run?.state === "suspended" ? run.suspension : null;
+  if (!hold?.staleCredentials) {
+    markApplied(st, d.id, "ignored:NOT_WAITING", now);
+    return;
+  }
+  const { staleCredentials, ...rest } = hold;
+  // With no stated reset the backoff of the failure has often passed by now: count it again from the answer, or the run
+  // would resume at once. `staleWaived` makes the next failure of this wait episode a real wall, never stale again.
+  if (!rest.resetsAt) rest.retryAt = now + Math.min(30, 2 ** Math.min((rest.failures ?? 1) - 1, 5)) * 60_000;
+  recordQuotaRejection(engine.dir, rest, now);
+  const suspension = { ...rest, substate: undefined };
+  const queueReason = queueReasonOf({ state: "suspended", provider: run.provider, times: run.times, suspension });
+  updateRun(st, run.run, { note: `queued: quota on ${rest.pool}`, suspension, queueReason, staleWaived: rest.since ?? rest.observedAt }, now);
+  st.events.append({ kind: "run.stale_credentials_cleared", run: run.run, pool: rest.pool, by: d.answer.by || "maintainer" }, now);
+  markApplied(st, d.id, "wait", now);
+}
+
 async function applyAnswers(engine, now) {
   const applied = [];
   for (const d of answeredDecisions(engineState(engine)).filter((x) => x.kind === QUOTA_HANDOFF)) {
     if (!authorizedMaintainer(engine, d.answer)) continue; // applyDecision reopens an answer that is not a maintainer's
+    if (d.context?.stale && d.answer.option === "wait") {
+      applyStaleWait(engine, d, now);
+      continue;
+    }
     const fresh = d.answer.option === "fresh";
     const target = fresh ? d.context.provider : d.context?.targets?.[d.answer.option];
     if (!target) {
