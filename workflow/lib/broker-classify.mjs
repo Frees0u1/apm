@@ -11,7 +11,7 @@ import { npmRunScript } from "./broker-npm.mjs";
 import { READ_UNSAFE, SORT_WRITE, cdTarget, dataEnv, expands, findStarts, inScratch, inTree, pathWords, readTarget, readable, sedPrint } from "./broker-paths.mjs";
 import { lookup } from "./manifest.mjs";
 import { fileReads, fileWrites, literalWords, parseCommand, simples, stripGitGlobals } from "./parse-cmd.mjs";
-import { NPM_ROOT, NPM_VIEW, PASEO_READ, dryRunQuery, helpQuery, isQuery, providerInfoQuery } from "./read-queries.mjs";
+import { NPM_ROOT, NPM_VIEW, PASEO_READ, dryRunQuery, goRegistryQuery, helpQuery, isQuery, npmViewQuery, providerInfoQuery, pyRegistryQuery } from "./read-queries.mjs";
 import { optionCommands, plainTiming, runs, withoutNodeProfiling, withoutWrappers } from "./rules.mjs";
 import { isInside } from "./paths.mjs";
 import { dotGlob, inDoubleQuotes, writeOut } from "./shell-loop.mjs";
@@ -430,6 +430,39 @@ function requiresDirectCall(words) {
   return words[0] === "base64" || words[0] === "fold" || APM_VERSION.test(words.join(" "));
 }
 
+// Resolve a Go `-C <dir>` physically from the effective working directory (`ctx.cwd` or `ctx.worktree`) and verify
+// that both the lexical path and its real path lie inside the worktree, outside `.git`.
+function physicalDir(dir, base, ctx) {
+  let cur = path.isAbsolute(dir) ? path.sep : base;
+  for (const seg of dir.split("/")) {
+    if (seg === "" || seg === ".") continue;
+    if (seg === "..") {
+      const real = ctx.realpath(cur);
+      if (real === null) return null;
+      cur = path.dirname(real);
+    } else {
+      cur = path.join(cur, seg);
+    }
+  }
+  return ctx.realpath(cur);
+}
+function goDirInWorktree(dir, ctx) {
+  const base = "cwd" in ctx ? ctx.cwd : ctx.worktree;
+  if (!ctx.worktree || ctx.leaves || !base || !ctx.realpath || !dir || /[*?[]/.test(dir) || !inTree(dir, ctx)) return false;
+  const realRoot = ctx.realpath(ctx.worktree);
+  const realDir = physicalDir(dir, base, ctx);
+  if (!realRoot || !realDir || !isInside(realDir, realRoot)) return false;
+  if (path.relative(realRoot, realDir).split(path.sep)[0].toLowerCase() === ".git") return false;
+  return !ctx.isDir || ctx.isDir(realDir);
+}
+function registryQuery(part, ctx) {
+  if (part.env.length || ctx.leaves) return null;
+  if (pyRegistryQuery(part.words)) return { cap: "read" };
+  const go = goRegistryQuery(part.words);
+  if (!go) return null;
+  return go.dir === null || goDirInWorktree(go.dir, ctx) ? { cap: "read" } : null;
+}
+
 function classifyGit(part, git, ctx) {
   const same = git.words.length === part.words.length;
   // A git read told to write its output to a file in the worktree is a write there, as a redirect would make it.
@@ -438,12 +471,16 @@ function classifyGit(part, git, ctx) {
     const c = classifyWords(out.rest.join(" "), { ...ctx, npmScripts: null }, out.rest, null);
     return c?.cap === "read" && !c.redirect && outputInTree(out.target, git, ctx) ? { cap: "write", redirect: true } : null;
   }
-  // `npm run` and the paseo and npm queries are judged only as the part's own command: a wrapper (`env npm_config_…=x npm run`, `env -C`, `xargs`) is dropped by withoutWrappers.
-  if (!same && isQuery(git.words.join(" "))) return null;
+  // `npm run` and the paseo, npm, go and python queries are judged only as the part's own command: a wrapper (`env npm_config_…=x npm run`, `env -C`, `xargs`) is dropped by withoutWrappers.
+  if (!same && isQuery(git.words.join(" "), git.words)) return null;
   // The listing `find` is the part's own command too: `xargs` adds words from stdin (`-delete`, `-exec`, a path) and `env -C` changes the directory.
   if (!same && git.words[0] === "find") return null;
   // The `base64` decode filter likewise: `xargs` adds stdin words (`-o <path>`, a file operand) that the exact-line shape never saw.
   if (!same && requiresDirectCall(git.words)) return null;
+  if (same) {
+    const reg = registryQuery(part, ctx);
+    if (reg) return reg;
+  }
   const c = classifyWords(git.words.join(" "), same ? ctx : { ...ctx, npmScripts: null }, git.words, same ? literalWords(part) : null);
   return c && ["git", "push"].includes(c.cap) && leavesWorktree(git, ctx) ? null : c;
 }
@@ -542,7 +579,7 @@ function byShape(cmd, ctx, words) {
   const hit = CLASSIFIERS.find(([re]) => re.test(cmd));
   if (!hit) return null;
   const [re, cap] = hit;
-  if (re === NPM_VIEW && ctx.npmScripts?.npmrcSame !== true) return null; // the registry may come from a changed .npmrc
+  if (re === NPM_VIEW && (ctx.npmScripts?.npmrcSame !== true || (words && !npmViewQuery(words)))) return null; // the registry may come from a changed .npmrc
   const c = cap === "gh-api" ? ghApiCap(cmd) : cap;
   if (refused(c, cmd, words, ctx)) return null;
   return GIT_PIN.test(cmd) ? { cap: c, pin: true } : { cap: c };
