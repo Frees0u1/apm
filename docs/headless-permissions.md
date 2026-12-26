@@ -118,6 +118,12 @@ Agents act as your `gh` login by default. Configure `identity: app` so they act 
 
 ## Rules, invariants, and tooling
 
+Run `apm-flow init --propose` to see the rules. Add only the rules you choose to `permissions.rules.implementer` in `.github/apm.example.yml` by PR.
+The text and JSON proposals include permission entries for the implementer. No init flag writes these entries.
+The rules use fixed folder paths and omit install and download commands. Check the arguments and scripts before you allow a rule.
+For Python, init detects uv from `uv.lock`, `uv.toml`, or a `[tool.uv]` or `[tool.uv.*]` section in `pyproject.toml`.
+The command `uv run` can sync the environment. To prevent this, add `--no-sync` after `uv run` in the rule and the command.
+
 ### Extra readable directories
 
 `permissions.readable` (in shared config or your local profile; lists merge) lists absolute directories (`~/...` allowed) that every role may read like its worktree (`cat`, `grep`, `sed -n`, `ls`, `cd`, and Read/Grep/Glob tools), such as a sibling project. The skills directories of every built-in provider (`~/.claude/skills`, `~/.gemini/config/skills`, `~/.codebuddy/skills`, the opencode and muse skills under `~/.config`, the shared `~/.agents/skills`) and the `skills` directory of each installed Claude plugin version (`~/.claude/plugins/cache/<marketplace>/<plugin>/<version>/skills`) are already readable for every role, whatever provider runs it; the rest of the plugins directory stays closed. The global npm root (`npm root -g`) is already readable by real path (no `..` or symlinks out), but not writable or executable.
