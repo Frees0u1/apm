@@ -88,6 +88,7 @@ export function apmFlowCommand(cmd) {
   const m = /^(?:npx\s+)?(?:apm-flow|node\s+(?:\S*\/)?bin\/apm-flow\.mjs)(?:\s+(\S+))?(?:\s+([a-z][\w-]*))?/.exec(cmd);
   return m ? [m[1] || "help", m[2] || null] : null;
 }
+const APM_VERSION = /^(?:apm-flow|node (?:\S*\/)?bin\/apm-flow\.mjs) --version$/;
 const APM_HELP = /^(?:apm-flow|node\s+(?:\S*\/)?bin\/apm-flow\.mjs)(?: [a-z][\w-]*){0,2} (?:--help|-h)$/;
 // The capability a normalized request needs, or null when the broker cannot tell. ctx: { worktree, repo, checks (config `checks`), verification (config `verification`), commands:
 // { test, setup } }. A command naming an apm-flow command answers { apm: entry } instead.
@@ -438,6 +439,7 @@ function classifyGit(part, git, ctx) {
   // The listing `find` is the part's own command too: `xargs` adds words from stdin (`-delete`, `-exec`, a path) and `env -C` changes the directory.
   if (!same && git.words[0] === "find") return null;
   // The `base64` decode filter likewise: `xargs` adds stdin words (`-o <path>`, a file operand) that the exact-line shape never saw.
+  if (!same && (git.words[0] === "fold" || APM_VERSION.test(git.words.join(" ")))) return null;
   if (!same && git.words[0] === "base64") return null;
   const c = classifyWords(git.words.join(" "), same ? ctx : { ...ctx, npmScripts: null }, git.words, same ? literalWords(part) : null);
   return c && ["git", "push"].includes(c.cap) && leavesWorktree(git, ctx) ? null : c;
@@ -486,9 +488,19 @@ function testRead(words, ctx) {
 // ENVIRON and ARGV through a built string) and `@` (indirect calls, `@include`) are out for the same reason.
 const awkRead = (words, literal, ctx) => awkReadOf(words, literal, (f) => readable(f, ctx));
 
-// The programs with a check of their own: awk, jq, `[` and `test`. Undefined for any other program.
+function foldFilter(words) {
+  for (let i = 1; i < words.length; i++) {
+    const option = words[i];
+    if (/^(?:-[bs]+|--bytes|--spaces|-[bs]*w\d+|--width=\d+)$/.test(option)) continue;
+    if (/^(?:-[bs]*w|--width)$/.test(option) && /^\d+$/.test(words[++i])) continue;
+    return false;
+  }
+  return true;
+}
+
 function byProgram(words, literal, ctx) {
   if (!words) return undefined;
+  if (words[0] === "fold" && foldFilter(words)) return { cap: "read" };
   if (/^(?:awk|gawk|mawk)$/.test(words[0])) return awkRead(words, literal, ctx) ? { cap: "read" } : null;
   if (words[0] === "find") {
     const starts = findStarts(words, literal);
@@ -536,6 +548,7 @@ function byShape(cmd, ctx, words) {
 function classifyWords(cmd, ctx, words = null, literal = null) {
   const apm = apmFlowCommand(cmd);
   // `apm-flow [<cmd> [<sub>]] --help|-h` prints the usage and exits before the command runs (bin/cli.mjs checkArgs).
+  if (apm && APM_VERSION.test(cmd)) return { apm: lookup("version"), name: "version" };
   if (apm && APM_HELP.test(cmd)) return { apm: lookup("help"), name: "help" };
   if (apm) return { apm: lookup(apm[0], apm[1]), name: apm.filter(Boolean).join(" ") };
   const program = byProgram(words, literal, ctx);

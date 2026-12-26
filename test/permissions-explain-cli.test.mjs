@@ -89,3 +89,26 @@ test("the explain hint never holds the text null (#2072)", () => {
   assert.ok(!String(bare.hint).includes("null"), bare.hint);
   assert.ok(!String(bare.hint).includes('match: "command'), bare.hint);
 });
+
+test("stdin fold and version reads", () => {
+  const allowed = [
+    "gh pr diff 1 --repo o/r | grep x | fold -w 200",
+    "apm-flow --version", "node bin/apm-flow.mjs --version",
+    ...["", " -b", " -s", " -w 200", " -w200", " -bsw 200", " --bytes",
+      " --spaces", " --width=200", " --width 200"].map((option) => "fold" + option),
+  ];
+  const blocked = [
+    "fold -w 200 /etc/passwd", "fold file", "fold --", "echo /etc/passwd | xargs fold -w 200",
+    "echo x | fold > file", "npx apm-flow --version", "apm-flow --version extra",
+    "apm-flow --version > file", "env fold", "env apm-flow --version",
+  ];
+  for (const role of ["supervisor"]) {
+    const decision = (line) => explainJson(role, line).decision;
+    for (const line of allowed) assert.equal(decision(line), "allow", role + " " + line);
+    if (role === "implementer") {
+      assert.notEqual(decision("echo x | fold > /etc/file"), "allow");
+      continue;
+    }
+    for (const line of blocked) assert.notEqual(decision(line), "allow", role + " " + line);
+  }
+});
