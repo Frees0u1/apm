@@ -36,6 +36,8 @@ const turn = () => new Promise((res) => setImmediate(res));
 function apmWith(timers: ReturnType<typeof fakeTimers>, over: Partial<ApmDeps> = {}) {
   const deps = {
     // No checkout: every part read is an empty read, so each event is valid and the same on every read.
+    prs: async () => [],
+    records: () => ({ bindings: new Map(), reviews: new Map() }),
     checkoutOf: async () => null,
     host: () => null,
     cli: async () => "",
@@ -191,6 +193,7 @@ test("apm.sidebar: sidebarHandler sends a heartbeat every HEARTBEAT_MS with no s
   const ended = sidebarHandler(async () => ["acme/widgets"], apm.watchSidebar)({ dayStart: NOW - 3600_000 }, { push: rec.push, signal: ctl.signal });
   await turn();
   assert.equal(rec.data(), 1, "the first summary is pushed");
+  assert.equal(timers.live.size, 2, "the sidebar shares the read timer for all parts");
   await checkBeats(contracts.sidebarSummary.name, rec, timers, ctl, FALLBACK_MS);
   await ended;
 });

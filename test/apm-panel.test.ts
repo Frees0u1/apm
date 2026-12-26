@@ -8,7 +8,7 @@ import { renderMessage } from "../shared/i18n/render.mjs";
 import { panelSupervisorMode, type LiveSidebar } from "../shared/panel.ts";
 import { createLineReader } from "../server/line.ts";
 import { t } from "../client/i18n/index.ts";
-import { localDayStart, sidebarView } from "../client/sidebarView.ts";
+import { localDayStart, otherRepoNeeds, sidebarView } from "../client/sidebarView.ts";
 import { createRunsTracker, type FetchRunsSections, type PageResult, type SectionsSnap } from "../client/runsSections.ts";
 import { configExplain, notifyLog, profileDiff, queuedJobsFor, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume } from "../shared/contracts.ts";
 import {
@@ -955,21 +955,25 @@ const hostOf = (running: boolean, error: string | null = null) => ({ checkout: "
 const decision = (id: string) => ({ id, kind: "stalled", question: "Retry?", facts: null, options: [{ id: "retry", label: "Retry", effect: "runs again" }, { id: "hold", label: "Hold", effect: "holds" }], ref: { pr: 137 }, run: null, at: iso(0), maintainerOnly: false, recommendation: null });
 
 // The sidebar's read of a repository (`panel-sidebar`), cut from a whole panel fixture.
+const counts = (needs: number, flight = 0) => ({
+  needsYou: { items: [], handled: [], counts: { question: needs, approval: 0, run: 0, pr: 0 }, total: needs },
+  inFlight: Array<never>(flight), recentlyMerged: [],
+});
 const side = (checkout: string, p: Panel) => ({ checkout, panel: null, side: partJson("panel-sidebar", p) as LiveSidebar, error: null });
 
 test("sidebarOf: totals the repositories and counts today from dayStart", () => {
   const a = panel({ decisions: [decision("d-1"), decision("d-2")], toApprove: [{ pr: 1, title: null, head: null }], runs: [run(), run({ run: "r2", state: "done" })], day: { opened: [DAY - 1, DAY, NOW - 1000], merged: [DAY - 5, NOW - 2000] } });
   const b = panel({ supervisorMode: "autopilot", decisions: [decision("d-3")], toApprove: [{ pr: 2, title: null, head: null }, { pr: 3, title: null, head: null }], runs: [run({ run: "r3" })], day: { opened: [NOW - 5], merged: [] }, runtime: [{ id: "pause-1", kind: "pause", at: iso(0), by: "alice", drain: false, hard: true }] });
   const s = sidebarOf([
-    { repo: "acme/widgets", read: side("/x", a), host: hostOf(false) },
-    { repo: "acme/gadgets", read: side("/y", b), host: hostOf(false) },
+    { repo: "acme/widgets", forYou: counts(2, 1), read: side("/x", a), host: hostOf(false) },
+    { repo: "acme/gadgets", forYou: counts(1, 2), read: side("/y", b), host: hostOf(false) },
   ], DAY);
-  assert.deepEqual(s, { repos: 2, engine: { running: 1, stopped: 1, error: 0 }, supervisor: { idle: 0, copilot: 1, autopilot: 1, offline: 0 }, decisions: 3, toApprove: 3, running: 2, todayOpened: 3, todayMerged: 1, errors: [] });
+  assert.deepEqual(s, { repos: 2, engine: { running: 1, stopped: 1, error: 0 }, supervisor: { idle: 0, copilot: 1, autopilot: 1, offline: 0 }, needsYou: 3, inFlight: 3, byRepo: [{ repo: "acme/widgets", needsYou: 2, inFlight: 1 }, { repo: "acme/gadgets", needsYou: 1, inFlight: 2 }], running: 2, todayOpened: 3, todayMerged: 1, errors: [] });
 });
 
 test("sidebarOf: an engine is on unless an all-provider pause is set (host.running is only true during a tick); a stale panel is an error", () => {
   const pause = (over: object) => ({ id: "pause-1", kind: "pause" as const, at: iso(0), by: "alice", ...over });
-  const state = (p: Panel) => sidebarOf([{ repo: "acme/widgets", read: side("/x", p), host: hostOf(false) }], DAY).engine;
+  const state = (p: Panel) => sidebarOf([{ repo: "acme/widgets", forYou: counts(0), read: side("/x", p), host: hostOf(false) }], DAY).engine;
   assert.deepEqual(state(panel()), { running: 1, stopped: 0, error: 0 });
   assert.deepEqual(state(panel({ runtime: [pause({ drain: false, hard: true })] })), { running: 0, stopped: 1, error: 0 });
   assert.deepEqual(state(panel({ runtime: [pause({ expired: true })] })), { running: 1, stopped: 0, error: 0 }, "an expired pause is over");
@@ -980,14 +984,14 @@ test("sidebarOf: an engine is on unless an all-provider pause is set (host.runni
 test("sidebarOf: a repository whose panel read failed is an engine error and the others still count", () => {
   const ok = panel({ decisions: [decision("d-1")], day: { opened: [NOW], merged: [NOW] } });
   const s = sidebarOf([
-    { repo: "acme/widgets", read: side("/x", ok), host: hostOf(true) },
-    { repo: "acme/broken", read: { checkout: "/y", panel: null, side: null, error: "engine panel failed" }, host: hostOf(true) },
+    { repo: "acme/widgets", forYou: counts(1), read: side("/x", ok), host: hostOf(true) },
+    { repo: "acme/broken", forYou: counts(0), read: { checkout: "/y", panel: null, side: null, error: "engine panel failed" }, host: hostOf(true) },
   ], DAY);
-  assert.deepEqual([s.engine, s.decisions, s.todayOpened, s.todayMerged, s.errors], [{ running: 1, stopped: 0, error: 1 }, 1, 1, 1, [{ repo: "acme/broken", message: "engine panel failed" }]]);
+  assert.deepEqual([s.engine, s.needsYou, s.todayOpened, s.todayMerged, s.errors], [{ running: 1, stopped: 0, error: 1 }, 1, 1, 1, [{ repo: "acme/broken", message: "engine panel failed" }]]);
 });
 
 test("sidebarOf: a supervisor is offline only when its mode needs an agent now", () => {
-  const sup = (over: Partial<Panel>) => Object.entries(sidebarOf([{ repo: "acme/widgets", read: side("/x", panel(over)), host: hostOf(false) }], DAY).supervisor).find(([, n]) => n)?.[0];
+  const sup = (over: Partial<Panel>) => Object.entries(sidebarOf([{ repo: "acme/widgets", forYou: counts(0), read: side("/x", panel(over)), host: hostOf(false) }], DAY).supervisor).find(([, n]) => n)?.[0];
   assert.equal(sup({ supervisorMode: "idle", supervisor: null }), "idle");
   assert.equal(sup({ supervisorMode: "autopilot" }), "autopilot");
   assert.equal(sup({ supervisorMode: "autopilot", supervisor: null }), "offline");
@@ -995,11 +999,11 @@ test("sidebarOf: a supervisor is offline only when its mode needs an agent now",
   assert.equal(sup({ supervisorMode: "copilot", supervisor: null, decisions: [decision("d-1")] }), "offline");
 });
 
-const summary = { repos: 2, engine: { running: 2, stopped: 0, error: 0 }, supervisor: { idle: 0, copilot: 0, autopilot: 2, offline: 0 }, decisions: 3, toApprove: 0, running: 2, todayOpened: 5, todayMerged: 1, errors: [] };
+const summary = { repos: 2, engine: { running: 2, stopped: 0, error: 0 }, supervisor: { idle: 0, copilot: 0, autopilot: 2, offline: 0 }, needsYou: 3, inFlight: 0, byRepo: [{ repo: "a", needsYou: 1, inFlight: 0 }, { repo: "b", needsYou: 2, inFlight: 0 }], running: 2, todayOpened: 5, todayMerged: 1, errors: [] };
 
 test("sidebarView: the counts; only a count above zero is live", () => {
   const v = sidebarView(summary, false, t);
-  assert.deepEqual(v.tiles.map((tile) => [tile.label, tile.value, tile.live]), [["Decide", "3", true], ["Approve", "0", false], ["Running", "2", true]]);
+  assert.deepEqual(v.tiles.map((tile) => [tile.label, tile.value, tile.live]), [["Needs you", "3", true], ["In flight", "0", false], ["Running", "2", true]]);
   assert.deepEqual(v.today.map((tile) => [tile.label, tile.value]), [["Issues opened today", "5"], ["PRs merged today", "1"]]);
 });
 
@@ -1019,6 +1023,13 @@ test("sidebarView: a placeholder before the first summary; a failed subscription
   assert.deepEqual(all(sidebarView(null, false, t)), ["…", "…", "…", "…", "…", "…"]);
   assert.deepEqual(all(sidebarView(summary, true, t)), ["Unavailable", "–", "–", "–", "–", "–"]);
   assert.ok(sidebarView(summary, true, t).tiles.every((tile) => !tile.live));
+});
+
+test("otherRepoNeeds excludes the current repository and clears counts on failure", () => {
+  const read = (failed: boolean) => otherRepoNeeds(summary, failed, ["a", "b"], "a");
+  assert.deepEqual(read(false), { total: 2, counts: new Map([["b", 2]]) });
+  assert.deepEqual(read(true), { total: 0, counts: new Map() });
+  assert.equal(otherRepoNeeds(null, false, ["a", "b"], "a").total, 0);
 });
 
 test("localDayStart: the local midnight", () => {
@@ -1055,7 +1066,7 @@ test("sidebarHandler: the subscription stays open past a slow panel read and end
   f.outputs["engine panel --live --json"] = panel({ live: true, decisions: [decision("d-9")] });
   await apm.retry("acme/widgets", "r1");
   await turn();
-  assert.equal((s.got.events.at(-1) as { decisions: number }).decisions, 1, "later changes still arrive");
+  assert.equal((s.got.events.at(-1) as { needsYou: number }).needsYou, 1, "later changes still arrive");
   s.release();
   await s.ended;
   assert.equal(s.got.closed, "done");
@@ -1080,15 +1091,15 @@ test("watchSidebar: a write to one repository reads only that repository again",
   const apm = createApm(f.deps);
   const ctl = new AbortController();
   await apm.watchSidebar(["acme/widgets", "acme/gadgets"], DAY, () => {}, ctl.signal);
-  assert.deepEqual(f.calls.map((c) => c.checkout).sort(), ["/src/gadgets", "/src/widgets"]);
+  assert.deepEqual(f.calls.map((c) => c.checkout).sort(), [...Array(3).fill("/src/gadgets"), ...Array(3).fill("/src/widgets")]);
   await apm.retry("acme/widgets", "r1");
   await new Promise((res) => setTimeout(res, 10));
   const panelReads = f.calls.filter((c) => c.args[1] === "panel").map((c) => c.checkout);
-  assert.deepEqual(panelReads.sort(), ["/src/gadgets", "/src/widgets", "/src/widgets"], "the other repository stays cached");
+  assert.deepEqual(panelReads.sort(), [...Array(3).fill("/src/gadgets"), ...Array(6).fill("/src/widgets")], "the other repository stays cached");
   ctl.abort();
 });
 
-test("watchSidebar: reads only the sidebar part, never the whole live panel, pushes only a changed summary, and runs nothing but engine panel", async () => {
+test("watchSidebar: reads the sidebar, inbox and runs parts, never the whole live panel, pushes only a changed summary, and runs nothing but engine panel", async () => {
   const f = fakes();
   const apm = createApm(f.deps);
   const pushed: unknown[] = [];
@@ -1096,7 +1107,7 @@ test("watchSidebar: reads only the sidebar part, never the whole live panel, pus
   const ctl = new AbortController();
   await apm.watch("acme/widgets", "status", (e) => void statusPushed.push(e), ctl.signal);
   await apm.watchSidebar(["acme/widgets"], DAY, (e) => void pushed.push(e), ctl.signal);
-  assert.deepEqual(f.calls.map((c) => c.args.join(" ")), ["engine panel --live --part status --json", "engine panel --live --part sidebar --json"], "each reads only its own part");
+  assert.deepEqual(f.calls.map((c) => c.args.join(" ")), ["engine panel --live --part status --json", "engine panel --live --part sidebar --json", "engine panel --live --part inbox --json", "engine panel --live --part runs --json"], "each reads only its own part");
   assert.equal(pushed.length, 1);
   // The sidebar's read timer: the last timer is its heartbeat, armed after it.
   f.timers[f.timers.length - 2]();
@@ -1105,7 +1116,7 @@ test("watchSidebar: reads only the sidebar part, never the whole live panel, pus
   f.outputs["engine panel --live --json"] = panel({ live: true, decisions: [decision("d-9")] });
   await apm.retry("acme/widgets", "r1");
   await new Promise((res) => setTimeout(res, 10));
-  assert.equal((pushed.at(-1) as { decisions: number }).decisions, 1, "a write to the repository pushes at once");
+  assert.equal((pushed.at(-1) as { needsYou: number }).needsYou, 1, "a write to the repository pushes at once");
   ctl.abort();
 });
 
@@ -1122,7 +1133,7 @@ test("board reads: board open and APM open read each part of the live panel once
   await apm.watch("acme/widgets", "runs", push, ctl.signal);
   await apm.watch("acme/widgets", "runtime", push, ctl.signal);
   assert.equal(pushed.length, 5);
-  assert.deepEqual(f.calls.map((c) => c.args.join(" ")), ["sidebar", "status", "inbox", "runs", "runtime"].map((part) => `engine panel --live --part ${part} --json`), "one read for each part");
+  assert.deepEqual(f.calls.map((c) => c.args.join(" ")), ["sidebar", "inbox", "runs", "status", "runtime"].map((part) => `engine panel --live --part ${part} --json`), "one read for each part");
   assert.ok(!f.calls.some((c) => c.args[1] === "runs"), "no history page and no attention page at open");
   ctl.abort();
 });
@@ -1163,11 +1174,11 @@ test("live panel parity: the shared feed and the sidebar keep their counts on th
   assert.deepEqual(liveRuns, { repo: "acme/widgets", runs: liveRows, runsTotal: liveRows.length, runsMore: 0, runsCursor: null, queued, error: null });
   assert.deepEqual(fullRuns.runs, [...liveRows, ...historyRows]);
   assert.deepEqual(liveRuns.queued, fullRuns.queued, "queued jobs stay equal");
-  const fullSide = sidebarOf([{ repo: "acme/widgets", read: side("/x", full), host }], DAY);
-  const liveSide = sidebarOf([{ repo: "acme/widgets", read: side("/x", live), host }], DAY);
-  assert.deepEqual([liveSide.engine, liveSide.decisions, liveSide.toApprove, liveSide.running, liveSide.todayOpened, liveSide.todayMerged],
-    [fullSide.engine, fullSide.decisions, fullSide.toApprove, fullSide.running, fullSide.todayOpened, fullSide.todayMerged],
-    "the sidebar keeps engine, decisions, toApprove, running, opened-today and merged-today");
+  const fullSide = sidebarOf([{ repo: "acme/widgets", forYou: counts(0), read: side("/x", full), host }], DAY);
+  const liveSide = sidebarOf([{ repo: "acme/widgets", forYou: counts(0), read: side("/x", live), host }], DAY);
+  assert.deepEqual([liveSide.engine, liveSide.running, liveSide.todayOpened, liveSide.todayMerged],
+    [fullSide.engine, fullSide.running, fullSide.todayOpened, fullSide.todayMerged],
+    "the sidebar keeps engine, running, opened-today and merged-today");
 });
 
 test("panel from an older engine: only overseer and overseerMode still read as the supervisor and its mode", () => {
@@ -1326,8 +1337,9 @@ test("apm server: after a write no last read from before it is pushed, including
 test("watchSidebar: pushes the last reads at once when every repository has one, and waits for the fresh reads when one has none (#950)", async () => {
   const h = held();
   const apm = createApm({ ...h.deps, checkoutOf: async (repo) => `/src/${repo.split("/")[1]}` });
-  await apm.read("acme/widgets", "sidebar", true);
-  await apm.read("acme/gadgets", "sidebar", true);
+  const warm = new AbortController();
+  await apm.watchSidebar(["acme/widgets", "acme/gadgets"], DAY, () => {}, warm.signal);
+  warm.abort();
   h.clockAt.now += 4_000;
   let release = h.hold();
   const got: unknown[] = [];

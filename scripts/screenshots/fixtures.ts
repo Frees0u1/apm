@@ -460,8 +460,8 @@ const apmEvents = {
   "apm.inbox": inbox,
   // The sidebar's states: loading sends nothing, quiet has only zeros, error has a failed engine.
   "apm.sidebar": scenario === "loading" ? undefined : scenario === "quiet"
-    ? { repos: 1, engine: { running: 1, stopped: 0, error: 0 }, supervisor: { idle: 1, copilot: 0, autopilot: 0, offline: 0 }, decisions: 0, toApprove: 0, running: 0, todayOpened: 0, todayMerged: 0, errors: [] }
-    : { repos: 2, engine: scenario === "error" ? { running: 1, stopped: 0, error: 1 } : { running: 2, stopped: 0, error: 0 }, supervisor: scenario === "error" ? { idle: 0, copilot: 0, autopilot: 1, offline: 1 } : { idle: 0, copilot: 0, autopilot: 2, offline: 0 }, decisions: 2, toApprove: 3, running: 4, todayOpened: 12, todayMerged: 23, errors: [] },
+    ? { repos: 1, engine: { running: 1, stopped: 0, error: 0 }, supervisor: { idle: 1, copilot: 0, autopilot: 0, offline: 0 }, needsYou: 0, inFlight: 0, byRepo: [{ repo: REPO, needsYou: 0, inFlight: 0 }], running: 0, todayOpened: 0, todayMerged: 0, errors: [] }
+    : { repos: 2, engine: scenario === "error" ? { running: 1, stopped: 0, error: 1 } : { running: 2, stopped: 0, error: 0 }, supervisor: scenario === "error" ? { idle: 0, copilot: 0, autopilot: 1, offline: 1 } : { idle: 0, copilot: 0, autopilot: 2, offline: 0 }, needsYou: 5, inFlight: 3, byRepo: [{ repo: REPO, needsYou: 3, inFlight: 2 }, { repo: REPO2, needsYou: 2, inFlight: 1 }], running: 4, todayOpened: 12, todayMerged: 23, errors: [] },
   "apm.runs": runsFeedSchema.parse({
     repo: REPO, error: null, runsTotal: 3, runsMore: 0, runsCursor: null,
     queued: [
@@ -543,7 +543,18 @@ const forYouEvent = () => {
   } as Parameters<typeof classifyForYou>[0]);
   return { repo: REPO, forYou, error: null };
 };
-apmEvents["apm.for-you"] = forYouEvent();
+const initialForYou = forYouEvent();
+apmEvents["apm.for-you"] = initialForYou;
+if (scenario === "repos") {
+  const { forYou } = initialForYou;
+  const needsYou = forYou.needsYou.total;
+  const inFlight = forYou.inFlight.length;
+  apmEvents["apm.sidebar"] = {
+    ...apmEvents["apm.sidebar"] as object,
+    needsYou: needsYou + 2, inFlight: inFlight + 1,
+    byRepo: [{ repo: REPO, needsYou, inFlight }, { repo: REPO2, needsYou: 2, inFlight: 1 }],
+  };
+}
 // The on-demand Runs sections (client/useRunsPaging.ts): the attention page holds the live feed's waiting run, and
 // the history pages the ended runs the live feed no longer carries. The first page reads with no `before`; a page
 // with a `before` reads older than it, and an unknown one restarts at the first page.
