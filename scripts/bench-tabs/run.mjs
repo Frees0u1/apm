@@ -13,9 +13,9 @@ import { promisify } from "node:util";
 import { ignore } from "../../shared/ignore.mjs";
 import { identitySettings } from "../../workflow/lib/config.mjs";
 import { resolveGhLogin, WRAPPER_DIR } from "../../workflow/lib/identity.mjs";
-import { renderFirst, renderHeader, renderNotes, renderTable, summarize } from "./format.mjs";
+import { renderBytes, renderFirst, renderHeader, renderNotes, renderTable, summarize } from "./format.mjs";
 import { IDENTITY_MODES, resolveBenchIdentity } from "./identity.mjs";
-import { FIRST_CONTENT, readsOfTab, TAB_NAMES, WORKER_READS } from "./reads.mjs";
+import { FIRST_CONTENT, readsOfTab, SHELL, TAB_NAMES, TABS, WORKER_READS } from "./reads.mjs";
 import { remoteRepo } from "../../server/logic.ts";
 import { primaryOf, readRepoRegistry } from "../../server/stats.ts";
 
@@ -100,7 +100,7 @@ async function measure(sides, target) {
     for (const s of sides.keys()) {
       const why = na[s] ?? failed[s].at(-1);
       if (na[s] || !runs[s].length) {
-        outs[s][tab] = { cold: null, warm: null, slowest: null, reads: [], skipped: [], na: na[s] ? names.map((name) => ({ name, why })) : [], errors: na[s] ? [] : names.map((name) => ({ name, why })), warnings: [] };
+        outs[s][tab] = { cold: null, warm: null, slowest: null, bytes: null, reads: [], skipped: [], na: na[s] ? names.map((name) => ({ name, why })) : [], errors: na[s] ? [] : names.map((name) => ({ name, why })), warnings: [] };
         continue;
       }
       const warnings = [...failed[s]];
@@ -180,12 +180,18 @@ const meta = {
 
 const table = renderTable(tabs, tree, base);
 const first = renderFirst(tabs, tree, base);
+const kinds = new Map([...SHELL, ...TABS.flatMap((t) => t.reads)].map((r) => [r.name, r.kind]));
+const bytes = renderBytes(tabs, tree, base, (name) => kinds.get(name));
 const notes = renderNotes(tabs, [["tree", tree], ...(base ? [["ref", base]] : [])]);
 const md = [
   ...renderHeader(meta),
   "",
   table,
   ...(first ? ["", first] : []),
+  "",
+  "Bytes of the answer of each RPC read and of the first event of each subscription (UTF-8 JSON, cold, median of the runs); the tab total is the sum of its reads.",
+  "",
+  bytes,
   ...(notes ? ["", notes] : []),
   "",
 ].join("\n");

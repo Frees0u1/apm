@@ -39,6 +39,7 @@ import { parseTarget } from "../providers.mjs";
 import { denialsClause, evidenceText } from "./evidence.mjs";
 import { collect, excludeOutbox, heldRun, pendingReviewJobs, routeVerifierReconciliation, stopRedVerifiers, verifierTimeouts } from "./delivery.mjs";
 import { publish, PUBLISH_SIGNAL_AFTER } from "./publisher.mjs";
+import { syncHandoverPrs } from "./handover-sync.mjs";
 import { getFollowUp, recordFollowUpReport, scheduleStep, unknownReport } from "./follow-ups.mjs";
 import { emitNotify } from "../notify.mjs";
 import { nonBlockingStep } from "./non-blocking.mjs";
@@ -452,6 +453,14 @@ function routeFollowUp(ctx, r) {
   routed.push({ run: r.run, next: "none" });
 }
 
+// A design-review handover the publisher could not tie to an open PR: the binding stalls with the reason. True when it did.
+function stallMissingPr({ engine, closedRuns, now }, r, res, bound) {
+  const published = r.delivery?.published;
+  if (!bound || res.status !== "design-review" || !published?.missingPr || closedRuns?.has(r.run)) return false;
+  stallBinding(engine.state, bound, `the design-review handover of run ${r.run} has no open PR: ${published.stateError}`, now, { run: r.run });
+  return true;
+}
+
 // A run with a result: reconcile a verifier pass, or settle the turn and pick the next step.
 function routeReported(ctx, r) {
   const { engine, runs, snap, closedRuns, jobs, sigs, routed, now } = ctx;
@@ -474,7 +483,9 @@ function routeReported(ctx, r) {
   const bound = r.role === "implementer" ? r.ref?.issue ?? res.issue ?? null : null;
   settleReportedTurn(engine, r, res, bound, now);
   settleAsks(engine, r, res, now);
-  const next = reportedNext(ctx, r, res, rt, bound);
+  // A design-review handover the publisher could not tie to an open PR (publisher.mjs): the draft cannot be accepted, so
+  // the binding stalls with the reason and the board shows a card, not a quiet success.
+  const next = stallMissingPr(ctx, r, res, bound) ? "stall" : reportedNext(ctx, r, res, rt, bound);
   const pr = handoverPr(ctx, r, res);
   finishRun(engine, r, { routed: { at: new Date(now).toISOString(), next }, ...(pr ? { ref: { ...r.ref, pr } } : {}), ...(closedRuns?.has(r.run) ? { note: `settled without stalling: ${closedRuns.get(r.run)}` } : {}), ...waitPatch(r, res, now) }, now);
   routed.push({ run: r.run, next });
@@ -764,6 +775,8 @@ async function tickOnce(engine, meter) {
   const reviewers = await step("reviewers", () => reviewStep(engine, snap, listRuns(engineState(engine))), { jobs: [], sent: [], stalled: [], released: [] });
   result.reviewers = { jobs: reviewers.jobs.map((j) => `${j.pr}/${j.review.slot}`), sent: reviewers.sent, stalled: reviewers.stalled, released: reviewers.released };
   result.conflicts = await step("conflict", () => conflictEvents(engine, snap), []); // after the reviewers: held while they are out, then joins their review-fix turn
+  // A PR still Working while its issue waits in PendingDesign or PendingReview (a handover that missed it) gets the issue's label (handover-sync.mjs).
+  result.handoverSync = rateLimited ? [] : await step("handover-pr-sync", () => syncHandoverPrs(engine, snap), []);
   // Every PendingReview PR has a verdict for its head or a live verifier; otherwise a verifier job (admit decides).
   const review = await step("pending-review", () => pendingReviewJobs(engine, snap, listRuns(engineState(engine)), [...readQueue(engineState(engine)).map((q) => q.job), ...routed.jobs]), []);
   result.reviewJobs = review.map((j) => j.pr);
