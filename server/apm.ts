@@ -15,6 +15,7 @@ import { firstLine as textFirstLine } from "../shared/helpers.mjs";
 import { renderMessage } from "../shared/i18n/render.mjs";
 import type { LineChanged, Pr, SidebarSummary } from "../shared/contracts.ts";
 import { HEARTBEAT_MS, heartbeatEvent, type HeartbeatEvent } from "../shared/heartbeat.ts";
+import { deltaSequencer } from "../shared/feed-delta.ts";
 import type { createLineReader } from "./line.ts";
 import { parseCliJson, type ReadArgs, type WorkerOp } from "./apm-worker.ts";
 import { compactInbox, compactRuns, compactRuntime } from "./compact.ts";
@@ -423,16 +424,17 @@ export function createApm(deps: ApmDeps) {
 
   // A subscription: pushes the part now, every PUSH_MS (FALLBACK_MS when the engine host serves the repository), and right after a write to the repository, until aborted.
   // Every subscription here also sends a heartbeat every HEARTBEAT_MS once it is open (`heartbeat`).
-  async function watch(repo: string, part: Part, push: (event: unknown) => Promise<void> | void, signal: AbortSignal, opts?: { compact?: boolean }) {
+  async function watch(repo: string, part: Part, push: (event: unknown) => Promise<void> | void, signal: AbortSignal, opts?: { compact?: boolean; delta?: boolean }) {
     await deps.checkRepo(repo);
     if (signal.aborted) return;
     let last = "";
+    const wire = deltaSequencer(Boolean(opts?.delta));
     const emit = async (r: Read, now: number) => {
       const event = partOf(repo, part, r, deps.host(repo), opts?.compact ? { now, compact: true } : now);
       const key = JSON.stringify({ ...event, at: undefined });
       if (key === last || signal.aborted) return;
       last = key;
-      await Promise.resolve(push(event)).catch((e) => ignore("the subscriber is gone; the abort ends the watch", e));
+      await Promise.resolve(push(wire(event))).catch((e) => ignore("the subscriber is gone; the abort ends the watch", e));
     };
     const send = async (fresh = false) => {
       if (signal.aborted) return;
@@ -503,10 +505,11 @@ export function createApm(deps: ApmDeps) {
     }
   }
 
-  async function watchForYou(repo: string, push: (event: ForYouFeed | HeartbeatEvent) => Promise<void> | void, signal: AbortSignal, opts?: { compact?: boolean }) {
+  async function watchForYou(repo: string, push: (event: ForYouFeed | HeartbeatEvent) => Promise<void> | void, signal: AbortSignal, opts?: { compact?: boolean; delta?: boolean }) {
     await deps.checkRepo(repo);
     if (signal.aborted) return;
     let last = "";
+    const wire = deltaSequencer(Boolean(opts?.delta));
     const send = async ({ fresh = false, list = false } = {}) => {
       if (signal.aborted) return;
       // The PR list first, the parts after it: a slow list read must not push parts older than a push that went out
@@ -520,7 +523,7 @@ export function createApm(deps: ApmDeps) {
       const key = JSON.stringify(event);
       if (key === last || signal.aborted) return;
       last = key;
-      await Promise.resolve(push(event as ForYouFeed)).catch((e) => ignore("the subscriber is gone; the abort ends the watch", e));
+      await Promise.resolve(push(wire(event) as ForYouFeed)).catch((e) => ignore("the subscriber is gone; the abort ends the watch", e));
     };
     await subscribeLoop({
       repo,
