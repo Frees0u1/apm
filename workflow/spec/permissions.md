@@ -317,8 +317,12 @@ An active allow rule or an unscoped local allowance for the shape closes the car
 
 When the broker denies the same role the same safe normalized shape at least `permissions.repeatedDenials.threshold` times (default `2`) within `permissions.repeatedDenials.window` (default `"24h"`, `null` disables), `workflow/lib/engine/rule-gaps.mjs` opens one deduplicated maintainer-only `rule-gap` decision card per `(role, shape)` with two options:
 
-- **Allow** (`allow`) writes a local permission entry for the role. Use `apm-flow decide <id> allow --pattern 'uv run pytest'` to edit the pattern. The engine checks the edit when you answer and again before it writes the entry.
-- **Ignore** (`ignore`): closes the card. No new card opens for that `(role, shape)` while the decision record exists. Retention removes the record after `state.keepDays` ([engine.md](engine.md)). To allow the shape later, add a grant with `apm-flow permissions grant`.
+- **Allow** (`allow`) writes a local permission entry (`decision: allow`) for the role. It is an entry, not a grant. To undo it, run `apm-flow permissions entry list` and `apm-flow permissions entry remove <id>`. `apm-flow permissions revoke` does not see it. Use `apm-flow decide <id> allow --pattern 'uv run pytest *'` to edit the pattern. The edit must keep the program word of the card shape (the server and tool of an MCP shape, the host of a fetch shape) and must cover the shape. Otherwise `decide` refuses it with `BAD_PATTERN`, and the engine applies a card with such a pattern as `rejected-unsafe`. The engine checks the edit when you answer and again before it writes the entry.
+- **Ignore** (`ignore`): closes the card. No new card opens for that `(role, shape)` while the decision record exists. Retention removes the record after `state.keepDays` ([engine.md](engine.md)). To allow the shape later, run `apm-flow permissions entry add`.
+
+A pattern for a command that starts another program (`run`, `exec`, `x` and `dlx` subcommands) keeps that program in the shape: `uv run pytest` gives `uv run pytest *`. The engine proposes no shape when that program is missing, a shell or an interpreter.
+
+The `permission` event records `held` for a held wait. An answer from before this change has no such record, so a held wait of that time can still count.
 
 Only a denial that no rule chose on purpose counts as a rule gap. The rule label of the denial tells which:
 

@@ -16,7 +16,7 @@
 import { firstLine, shortSha } from "../../../shared/helpers.mjs";
 import { engineState, stateOf } from "./state/index.mjs";
 import { grantPatternForShape } from "../denial-shape.mjs";
-import { proposalShape, validateProposalPattern } from "../proposal-shape.mjs";
+import { patternMatchesShape, proposalShape } from "../proposal-shape.mjs";
 import { hasManualLabel, issueFromBranch } from "../protocol.mjs";
 import { roleProviders } from "../providers.mjs";
 import { COMPLETED, verifiedFor } from "../verdict.mjs";
@@ -427,7 +427,7 @@ export function applyDecision(engine, d, { authorized, now = engine.now() }) {
     const proposed = d.context?.source === "once" ? proposalShape(shape, role)?.pattern : grantPatternForShape(shape);
     const safePattern = d.answer.pattern === undefined ? d.context?.pattern ?? proposed : d.answer.pattern;
     if (d.answer.pattern === undefined && safePattern !== proposed) return done("rejected-unsafe");
-    if (d.answer.pattern !== undefined && !validateProposalPattern(safePattern, role)) return done("rejected-unsafe");
+    if (d.answer.pattern !== undefined && !patternMatchesShape(safePattern, role, shape)) return done("rejected-unsafe");
     if (!role || !proposed || !safePattern || String(rule ?? "").startsWith("invariant:") || d.context?.tier === 0) {
       return done("rejected-unsafe");
     }

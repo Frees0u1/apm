@@ -56,7 +56,7 @@ describe("once answers", () => {
     assert.equal(card.context.count, 3);
     assert.equal(card.context.source, "once");
     assert.equal(card.context.pattern, "go -C backend test *");
-    for (const pattern of ["", "*", "sh -c *", "gh pr merge *", "go test /Users/example"]) {
+    for (const pattern of ["", "*", "sh -c *", "gh pr merge *", "go test /Users/example", "git *", "rm *", "go test *", "make *", "uv run bash *"]) {
       assert.throws(() => decide(engine.state, id, "allow", { pattern }), { code: "BAD_PATTERN" });
     }
     assert.throws(() => decide(engine.state, id, "ignore", { pattern: "go test" }), { code: "BAD_PATTERN" });
@@ -102,9 +102,19 @@ describe("once answers", () => {
     engine.state.events.append(answer, engine.now() - 1);
     const [id] = openRuleGapDecisions(engine);
     const d = decide(engine.state, id, "allow", { by: "alice", now: engine.now() });
-    d.answer.pattern = "*";
-    applyDecision(engine, d, { authorized: true, now: engine.now() });
-    assert.deepEqual(engine.store.localPermissions(), []);
+    for (const pattern of ["*", "git *", "go test *"]) {
+      d.answer.pattern = pattern;
+      applyDecision(engine, d, { authorized: true, now: engine.now() });
+      assert.deepEqual(engine.store.localPermissions(), [], pattern);
+    }
+  });
+
+  it("does not count an older answer to a held wait", (t) => {
+    const engine = makeEngine({ threshold: 1 });
+    t.after(engine.cleanup);
+    engine.state.events.append({ ...answer, kind: "permission", decision: "pending", request: "h", held: "escapes-worktree" }, engine.now() - 1);
+    engine.state.events.append({ kind: "permission.answer", answer: "once", run: answer.run, request: "h", subject: answer.subject }, engine.now() - 1);
+    assert.deepEqual(openRuleGapDecisions(engine), []);
   });
 });
 

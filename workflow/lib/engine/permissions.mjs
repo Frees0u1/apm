@@ -376,7 +376,7 @@ export function onPermission(engine, target, request, ctx = {}) {
   // A held filing is answered at once; the run does not wait (see holdIntake).
   const d = holdsFiling(decided) ? holdIntake(engine, r, request, decided, now) : decided;
   const subject = eventSubject(request, r.provider, d);
-  engineState(engine).events.append({ kind: "permission", run: r.run, role: r.role, provider: r.provider ?? null, request: request.id ?? null, decision: d.decision, rule: d.rule, tier: d.tier ?? null, subject }, now);
+  engineState(engine).events.append({ kind: "permission", run: r.run, role: r.role, provider: r.provider ?? null, request: request.id ?? null, decision: d.decision, rule: d.rule, tier: d.tier ?? null, subject, ...(d.held ? { held: d.held } : {}) }, now);
   if (d.decision === "deny" && !d.filing) {
     updateRun(engineState(engine), r.run, (cur) => ({ denials: mergeDenial(cur.denials, subject, d.rule) }), now);
   }
@@ -563,7 +563,7 @@ async function brokerBindingRequests(engine, b, agent, backend) {
     decideFirst: (q, at) => {
       const decided = decideFor(engine, r, q, ctx);
       const d = holdsFiling(decided) ? holdIntake(engine, r, q, decided, at) : decided;
-      engineState(engine).events.append({ kind: "permission", run: r.run, issue: b.issue, role: r.role, provider: r.provider, request: q.id, decision: d.decision, rule: d.rule, tier: d.tier ?? null, subject: eventSubject(q, r.provider, d) }, at);
+      engineState(engine).events.append({ kind: "permission", run: r.run, issue: b.issue, role: r.role, provider: r.provider, request: q.id, decision: d.decision, rule: d.rule, tier: d.tier ?? null, subject: eventSubject(q, r.provider, d), ...(d.held ? { held: d.held } : {}) }, at);
       return d;
     },
     buildAsk: (q, d, existing, where, at) => buildAskRecord(q, d, r.provider, at, existing, where),

@@ -16,7 +16,7 @@ import { assertPublicText } from "../../../server/github-privacy.mjs";
 import { sameName } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { isMaintainer } from "../protocol.mjs";
-import { validateProposalPattern } from "../proposal-shape.mjs";
+import { patternMatchesShape } from "../proposal-shape.mjs";
 import { supervisorModeOf } from "../supervisor-mode.mjs";
 import { checkedSubscription, parseOn } from "./subscription.mjs";
 import { stateOf } from "./state/index.mjs";
@@ -195,8 +195,8 @@ export function decide(st, id, option, { pattern, note = null, by = null, fromAg
       if (fromAgent) throw err(`option ${o.id} of decision ${id} is the maintainer's (it starts a new agent or gives the work up); recommend it instead`, "MAINTAINER_ONLY");
       if (checkMaintainer && !isMaintainer(by, maintainers)) throw err(`option ${o.id} of decision ${id} is maintainer-only: ${notMaintainer(by, maintainers)}`, "MAINTAINER_ONLY");
     }
-    if (pattern !== undefined && (d.kind !== "rule-gap" || o.id !== "allow" || !validateProposalPattern(pattern, d.context?.role))) {
-      throw err("Use a safe pattern with Allow on a rule-gap decision.", "BAD_PATTERN");
+    if (pattern !== undefined && (d.kind !== "rule-gap" || o.id !== "allow" || !patternMatchesShape(pattern, d.context?.role, d.context?.shape))) {
+      throw err("Use a safe pattern that covers the shape of the card, with Allow on a rule-gap decision.", "BAD_PATTERN");
     }
     if (o.needsNote && !String(note || "").trim()) throw err(`option ${o.id} of decision ${id} needs the answer in --note`, "NOTE_REQUIRED");
     // The engine posts the note to GitHub: refuse private text now, while the maintainer can still write it again.
