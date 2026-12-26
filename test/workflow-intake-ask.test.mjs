@@ -446,6 +446,19 @@ test("held filing: an unreadable draft is denied at once with the reason and not
   assert.match(none.responses[0].response.message, /no working directory/);
 });
 
+test("held filing: a draft the privacy check refuses is denied at once with the category, and a generic temp path is held", async (t) => {
+  const refused = await held(t, "apm-flow request file --title T --body 'log in /var/folders/ab/T/x.log' --type Bug --state Triage");
+  assert.equal(refused.filings().length, 0);
+  assert.equal(refused.responses.length, 1);
+  assert.equal(refused.responses[0].response.behavior, "deny");
+  assert.match(refused.responses[0].response.message, /\(local configuration\)/);
+  assert.ok(!refused.responses[0].response.message.includes("folders"));
+  assert.equal(readRun(refused.dir, refused.run).state, "running");
+  const generic = await held(t, "apm-flow request file --title T --body 'echo -o /tmp/x | xargs sort' --type Bug --state Triage");
+  assert.equal(generic.filings().length, 1);
+  assert.equal(generic.filings()[0].status, "held");
+});
+
 test("held filing: onPermission of a worker returns the held answer and does not move the run to waiting", async (t) => {
   const h = await held(t, FILE);
   const d = onPermission(h.engine, { run: h.run }, bash(FILE, "perm-x"), { worktree: readRun(h.dir, h.run).cwd, repo: h.dir });
