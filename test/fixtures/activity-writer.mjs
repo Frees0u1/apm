@@ -17,6 +17,9 @@ if (step === "lock") {
     fs.writeSync(1, "locked\n");
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30000);
   });
+} else if (step === "update") {
+  // One normal tick in a fresh process, at the time in `target` (ms).
+  updateActivity(dir, { now: Number(target) });
 } else if (step === "delete") {
   const rm = fs.rmSync;
   fs.rmSync = (file, ...args) => {

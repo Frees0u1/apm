@@ -57,6 +57,16 @@ test("npm run behind a wrapper is not the plain form: env assignments, env -C an
   assert.equal(run("npm run trace").decision, "approve");
 });
 
+test("without a root package.json the .npmrc fact alone decides npm view and keeps npm run pending (#2017, AC-1, AC-4, AC-5)", () => {
+  const same = { tree: null, base: null, npmrcSame: true };
+  const changed = { tree: null, base: null, npmrcSame: false };
+  for (const cmd of ["npm view react version", "npm pack --dry-run --ignore-scripts", "npm help install", "npm --version", "npm install --help"]) {
+    assert.deepEqual([run(cmd, { npmScripts: same }).decision, run(cmd, { npmScripts: same }).cap], ["approve", "read"], cmd);
+    assert.equal(run(cmd, { npmScripts: changed }).decision, "pending", cmd);
+  }
+  assert.equal(run("npm run trace", { npmScripts: same }).decision, "pending");
+});
+
 test("the broker decides from ctx alone: no repository on disk is read (#671, AC-3)", () => {
   const d = run("npm run trace", { extra: { worktree: "/nonexistent/wt", repo: "/nonexistent" } });
   assert.equal(d.decision, "approve");
