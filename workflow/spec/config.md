@@ -285,7 +285,7 @@ Each key has exactly one home. Each file answers one question.
 |---|---|---|
 | `.github/apm/config.yml` (committed, replaces `.github/apm.example.yml`) | How does this repository work? | a PR |
 | `<config home>/settings.yml` (one file for all repositories on the machine) | Who am I, and what does this machine have? | the maintainer, `apm-flow settings`, or the board's Settings |
-| `<config home>/profiles/<name>.yml` (one set for the machine) | Which models do the work, and how many at a time? | `apm-flow profile use`, `profile set` and `profile edit`, or the board's APM configuration page |
+| `<config home>/profiles/<name>.yml` (one set for the machine) | Which models do the work, and how many at a time? | `apm-flow profile new`, `profile set` and `profile edit`, or the board's APM configuration page. `profile use` writes the selection in `settings.yml`, not a profile file. |
 | `<config home>/repos/<owner>/<repo>/runtime.json` | What is temporary? | the CLI only |
 
 Two more local files stay as they are. They hold records, not config keys:
@@ -371,6 +371,7 @@ profiles:
 - An entry in `profiles.repos` that names a missing profile is a config error for that repository only.
 - When `profiles` selects no profile for a repository, the repository has no run policy. This is the same as a repository with no active profile now. The load fails, and the error names `apm-flow profile use`.
 - `apm-flow profile ls` lists the machine profiles, marks `default` and names the repositories that use each profile.
+- **In the window (section P7), for a repository that is not migrated.** While `<config home>/repos/<owner>/<repo>/active` exists, the loader reads that file and not `profiles`. So `profile use` and the board switch write `active` for that repository, as they do now, and give warning W3. They do not write `settings.yml`. Without this rule, a switch would change a file that the loader of that repository does not read.
 
 **`dispatch.capacity` in a profile that many repositories use.** The caps apply to each repository on its own. Two repositories that use a profile with `capacity.implementer: 2` can run 4 implementers at one time. The same is true for `dispatch.maxOpenIssues` and `dispatch.backlog.maxPerRun`. The host load guard (`engine.hostLoad`) and the quota guard limit the machine as a whole. A repository that needs other caps uses another profile.
 
@@ -405,7 +406,7 @@ The effective config merges these layers. A later layer wins.
 | 4 | `profile:<name>` | the profile that section P3 selects |
 | 5 | `runtime` | the `override` entries of `runtime.json` |
 
-Layers 1 to 4 never set the same key, because each key has one home. So the order matters only for the kit defaults, for layer 3 over layer 2, and for the runtime overrides. The `host` layer goes away. `preferences.json` goes away, and `report.language` lives in `settings.yml`. A runtime override of a key with the home `repo` stays refused.
+Layers 1, 2 and 4 never set the same key, because each key has one home. Layer 3 sets only the keys of layer 2 that section P4 accepts. So the order matters only for the kit defaults, for layer 3 over layer 2, and for the runtime overrides. The `host` layer goes away. `preferences.json` goes away, and `report.language` lives in `settings.yml`. A runtime override of a key with the home `repo` stays refused.
 
 `apm-flow config explain <key>` prints the value, the home file of the key and any runtime override:
 
@@ -451,7 +452,7 @@ When both files exist, the reader uses the new file and gives warning W2. A read
 | Board-only mode (`WORKFLOW_FILES` in `server/workflow.ts`) | The old path, then `.github/apm.yml` | The new path first. |
 | A linked worktree, and a primary checkout with no record | The working tree | Both paths in the working tree. |
 
-**Rollout order.** A kit from before the change reads only `.github/apm.example.yml`. So merge the rename PR of a repository only after this condition is true: every machine and every CI job of the repository runs a kit that reads both paths. `apm-flow migrate` prints this rule. `apm-flow doctor` warns `config.layout` while the old path is in use.
+**Rollout order.** A kit from before the change reads only `.github/apm.example.yml`. So the rename PR of a repository waits for one condition. Every machine and every CI job of the repository must run a kit that reads both paths. `apm-flow migrate` prints this rule. `apm-flow doctor` warns `config.layout` while the old path is in use.
 
 ### P7. Migration and compatibility
 
@@ -468,7 +469,7 @@ When both files exist, the reader uses the new file and gives warning W2. A read
 2. Split each old profile by the table of section P2 into a settings part, a profile part, a repo part and its local rules (`permissions.rules`).
 3. Merge the settings parts of the active profiles of all repositories, and `preferences.json`, into one `settings.yml`. The conflict rules are below. The settings part of a profile that is not active was not in force. When it differs from the merged value, the dry run lists it as dropped.
 4. Write each profile part to `<config home>/profiles/<name>.yml`. A name with the same profile part in two repositories gives one file. A name with another profile part in two repositories is a conflict.
-5. Write `profiles`. `default` is the active profile of most repositories. The dry run prints it, and `--default <name>` changes it. Each repository with another active profile gets an entry in `profiles.repos`.
+5. Write `profiles`. `default` is the active profile of most repositories. The dry run prints it, and `--default <name>` changes it. When two or more profiles have the same highest count, the dry run lists them as a conflict, and `--apply` needs `--default <name>`. Each repository with another active profile gets an entry in `profiles.repos`.
 6. Move the `permissions.rules` of the active profile of each repository into the `rules` map of the `permissions.yml` of that repository (section P10). The rules of the other profiles were not in force. The dry run lists them and does not copy them.
 7. List the repo part. For each key with the home `repo` in a profile, the dry run prints the value of the profile and the value of the repository file. An equal value is dropped with a note. For another value, the note says: change `.github/apm/config.yml` by PR, or drop the value. `migrate` never writes a profile value into the repository file.
 8. In the current checkout, rename `.github/apm.example.yml` to `.github/apm/config.yml` in the working tree. The command does not commit. It prints the rollout order of section P6. The dry run names the open PRs whose branch still has the old path.
@@ -517,7 +518,7 @@ The maintainer answers each conflict in one of these ways:
 | `workflow/lib/stack.mjs` (`init --propose`, `--checks`, `--ci`) | Writes checks into the old path. Texts name the old path. | The new path. |
 | `workflow/lib/cli/setup.mjs` (`init`, `setup`) | Writes the old file and a `default` profile for the repository | Writes `.github/apm/config.yml`. Writes `settings.yml` from a settings template when the file does not exist. Selects a machine profile. |
 | `workflow/lib/identity.mjs`, `workflow/lib/cli/identity.mjs` (`identity keys`) | Writes `identity` into the active profile | Writes `settings.yml`. |
-| `apm-flow quota set` | Writes `quota` into a profile | Writes `settings.yml`. |
+| `apm-flow quota set` (`workflow/lib/cli/config.mjs`) | Writes `quota` and, with `--backlog`, `dispatch.backlog.quotaPercent` into the active profile | Writes `quota` into `settings.yml`. `--backlog` writes `dispatch.backlog.quotaPercent` into the profile that section P3 selects for the repository. |
 | `apm-flow override add` | Runtime entries | No change. |
 | `workflow/lib/doctor.mjs`, `workflow/lib/doctor-commands.mjs` | The `config` line names the old path. Fix texts name it. | The new files. The new warning `config.layout`. |
 | `workflow/lib/repos.mjs` | Finds checkouts by file name | Adds the new path. |
@@ -543,7 +544,7 @@ The maintainer answers each conflict in one of these ways:
 
 ### P9. The board
 
-- **Profile switch.** The APM view keeps a profile switch for each repository. The switch writes only `profiles.repos.<owner/repo>` of that repository. The RPC `apm.profile.use` runs `apm-flow profile use <name> --repo <owner/repo>`, with `--drain` when the maintainer chooses it, as now. The switch takes effect at the next engine tick of that repository, because the tick loads the config again. Other repositories do not change.
+- **Profile switch.** The APM view keeps a profile switch for each repository. The switch writes only `profiles.repos.<owner/repo>` of that repository. The RPC `apm.profile.use` runs `apm-flow profile use <name> --repo <owner/repo>`, with `--drain` when the maintainer chooses it, as now. The switch takes effect at the next engine tick of that repository, because the tick loads the config again. Other repositories do not change. For a repository that is not migrated, the switch writes `active` during the window (section P3).
 - **Profile list.** The board lists the machine profiles. Each profile shows the repositories that use it.
 - **Settings.** The Language row writes `report.language` in `settings.yml`. The RPC keeps its name `apm.preferences.set`, so an older client keeps working. The server keeps the other keys and the comments of the file, and replaces the file in one rename under the lock.
 - **APM configuration page.** Each row shows the home of its key and saves there. A profile key saves with `profile edit --changes`. A settings key saves with `settings edit --changes`. A repository key stays read-only, with the new path and "change it by PR".
@@ -559,7 +560,7 @@ The maintainer answers each conflict in one of these ways:
   - `rules` (new, optional): `rules.<role or *>: [{match, decision, id?, until?, reason?, by?, at?}]`, in the grammar of `permissions.rules`. Only the step `layout` writes it, from the rules of an old profile. `entry edit` and `entry remove` change it. `entry add --scope local` still writes `entries`. An older apm-flow ignores the list.
 - **The other `permissions.*` keys** have the homes of section P2.
 - **Scopes of `workflow/lib/config/permission-entries.mjs`.** Scope `repo` is a rule in `.github/apm/config.yml`. Scope `local` is an item in `permissions.yml`: a grant, an entry or a rule. The source `profile:<name>` goes away after the step `layout`. In the window, it still reads an old profile. The new source `local-rules` names an item of the `rules` list.
-- **Order for the broker.** The local rules come before the rules of the repository, as the rules of a profile do now (`prepend`). So the step `layout` does not change a decision.
+- **Order for the broker.** The items of the `rules` list join the first-match rule list of the role (`roleRules`). They come before the rules of the repository, as the rules of a profile do now (`prepend`). They never join `localPermissions()`, where the strictest item wins. So the step `layout` does not change a decision. Example: a profile rule `allow` before a repository rule `deny` for the same command gives `allow` now, and it gives `allow` after the step.
 - **#2118 and #2119.** The card answer of #2173 writes `entries` (scope `local`) or the repository file (scope `repo`). Only the name of the repository file changes, and the order of section P6 finds it. The proposal of #2175 writes the same `entries`. Its threshold and window keys get the home `settings`, as `permissions.repeatedDenials` does. The path of `permissions.yml` and the forms of `grants` and `entries` do not change.
 
 ### P11. Proposed items (a proposal only)
