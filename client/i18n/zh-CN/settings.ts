@@ -344,6 +344,8 @@ const settings: Partial<Record<MessageKey, Message>> = {
   "common.openOnGithub": "在 GitHub 上打开",
   "common.feed.stalled": "尚无响应",
   "common.feed.closed": "连接已关闭",
+  "common.feed.saved": "保存于 {minutes} 分钟前",
+  "common.feed.justSaved": "保存于不到一分钟前",
   "common.feed.noCheckout": "这台主机没有 {repo} 的检出目录",
   "common.all": "全部",
   "common.close": "关闭",

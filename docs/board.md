@@ -82,6 +82,10 @@ The title names the repository the board shows. With several repositories it is 
 - **Failed.** The feed has no data, and it failed, closed, or stalled (no first event in 15 s). The view shows an inline error and a **Retry** button in place of the skeleton. A stall says `No answer yet`. **Retry** starts a new subscription, and the view shows its skeleton again.
 - **Data.** An event arrived. The view shows the data. An event that arrives after the stall also replaces the error. No **Retry** is necessary.
 
+- **Saved data.** The view shows the last saved event and its age. If the feed fails or stalls, the error and **Retry** appear above the data. The first live event replaces the saved event and clears the mark and error.
+
+In **Needs you**, the board disables decisions, discussion, questions, intake and permission answers while either the inbox or For you shows saved data. Both feeds must deliver a live event to enable these actions.
+
 The views and their feeds:
 
 | View | Feed |
@@ -460,14 +464,14 @@ To copy the times, press **Copy diagnostics** in About. The text ends with the s
 
 ### Kept data
 
-The board keeps the last good answer of some feeds and reads on the device. A tab can show this answer at once while the live answer is on its way. The store is `client/kept-data.ts`. The tabs use it for the reads in [Kept reads](#kept-reads). The feeds do not use it yet.
+The board keeps the last good answer of some feeds and reads on the device. A tab can show this answer at once while the live answer is on its way. The store is `client/kept-data.ts`. The tabs use it for the reads in [Kept reads](#kept-reads). The five feeds use it too.
 
 The store keeps these contracts and no others:
 
 - Feeds: `engineStatus`, `inbox`, `runsFeed`, `runtimeFeed` and `forYouFeed`.
 - Reads: `boardIssues`, `boardPrs`, `boardIssuePreview`, `boardPrPreview`, `lineAt`, `attentionPage`, `runsPage`, `docsList`, `agentStats`, `supervisorSummary` and `whoami`.
 
-The key of an entry is `apm.kept.v1:<repository>:<contract>`, so each repository has its own entry for each contract. A new answer replaces the old entry. The store gives an entry back only when its value matches the schema of the contract. The store deletes an entry that is older than 7 days, that does not match the schema, or that is not valid JSON.
+The board uses the lower-case repository name for feeds. The key of an entry is `apm.kept.v1:<repository>:<contract>`, so each repository has its own entry for each contract. A new answer replaces the old entry. The store gives an entry back only when its value matches the schema of the contract. The store deletes an entry that is older than 7 days, that does not match the schema, or that is not valid JSON.
 
 The store has these limits:
 
@@ -479,7 +483,8 @@ The store keeps no secret or token. It refuses a value whose text holds a creden
 
 The store uses `localStorage` when the browser has it and it works. Without `localStorage`, the data stays in memory only and a reload of the board clears it. A write that fails, for example when the quota is full, is ignored.
 
-A tab open can record a kept read as `cached`, as it does for a feed that already held data.
+Tab opens shows `cached` when a feed starts with a saved event. The feed still waits for its first live event.
+When you switch repositories, the board checks the repository name in each saved and live event. It ignores events from other repositories.
 
 ### Kept reads
 
@@ -500,6 +505,4 @@ The kept state ends with the first fresh answer of that read. It also ends when 
 
 **Tab opens.** A kept read that supplied the open is one `cached` entry. The fresh read that follows does not add a second entry for the same read.
 
-Kept data of a feed (`engineStatus`, `inbox`, `runsFeed`, `runtimeFeed` and `forYouFeed`) is not used by a tab yet.
-
-The screenshot scenario `kept` makes the Before and After pictures. It fills the kept store, and it holds the reads of the tabs open. Use `npm run screenshots -- --scenarios kept --views tasks,reviews,stats,docs`.
+The screenshot scenario `kept` fills the store and holds the tab reads and feeds open. The For you feed fails. Use `npm run screenshots -- --scenarios kept --views tasks,reviews,stats,docs`.

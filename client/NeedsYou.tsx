@@ -12,9 +12,11 @@ import type { ForYouItem, SupervisorCardStatus, SupervisorHandled } from "../sha
 import { useAct, type Act } from "./act";
 import { useT, type MessageKey, type Translate, type Translator } from "./i18n";
 import { FeedRetry } from "./FeedGate";
+import { OldDataMark } from "./OldDataMark";
+import { mergeGates } from "./feed-gate";
+import { actionsLocked, CATEGORY_TAG, filterNeeds, hideNoteForMark, needsFilter, showLegacySupervisorNote, SUPERVISOR_STATUS_TAG, sumCounts, supervisorTagLabel, type NeedsFilter } from "./needs-you";
 import { useMarkSeen } from "./FollowUps";
 import { statusText } from "./follow-ups";
-import { CATEGORY_TAG, filterNeeds, hideNoteForMark, needsFilter, showLegacySupervisorNote, SUPERVISOR_STATUS_TAG, sumCounts, supervisorTagLabel, type NeedsFilter } from "./needs-you";
 import type { ForYouShown } from "./RepoEngines";
 import { Group, Meta, Row, Title } from "./panel-kit";
 import { Btn, Chip, IconButton, INPUT_FONT_COMPACT, InlineError, MONO, Press, Skeleton, useUi } from "./kit";
@@ -84,6 +86,7 @@ const useRespondRpc = () => useRpc(permissionRespond);
 // What every card gets from NeedsYou. The state lives in NeedsYou, not in the cards: one busy flag turns off the buttons of
 // all cards, and what the user typed outlives a tab switch (client/kept.ts). A card reads and writes it through this object.
 type CardEnv = Rpcs & {
+  locked: boolean;
   repo: string;
   // The key of the card in the inbox, `repo:item key`: the key of every kept answer and busy flag.
   cardKey: string;
@@ -222,7 +225,7 @@ function QuestionCard({ p, q }: { p: CardEnv; q: Ask }) {
                       const active = picked.includes(opt.label);
                       return (
                         <Btn key={opt.label} kind={active ? "accent" : "secondary"} label={item.multiSelect ? `${active ? "✓ " : ""}${opt.label}` : opt.label}
-                          a11y={t(item.multiSelect ? "needsYou.question.toggle" : "needsYou.question.select", { option: opt.label, question: shownQuestion(item.question) })} disabled={!!busy}
+                          a11y={t(item.multiSelect ? "needsYou.question.toggle" : "needsYou.question.select", { option: opt.label, question: shownQuestion(item.question) })} disabled={p.locked || !!busy}
                           onPress={() => toggleOption(item.question, opt.label, item.multiSelect)} />
                       );
                     })}
@@ -252,7 +255,7 @@ function QuestionCard({ p, q }: { p: CardEnv; q: Ask }) {
       </View>
       {p.failure(repo, key)}
       {p.actions(<>
-        <Btn kind="accent" label={t(q.deliveryError ? "needsYou.question.retrySend" : "needsYou.question.send")} a11y={t("needsYou.question.sendA11y", { who })} disabled={!!busy || !ready}
+        <Btn kind="accent" label={t(q.deliveryError ? "needsYou.question.retrySend" : "needsYou.question.send")} a11y={t("needsYou.question.sendA11y", { who })} disabled={p.locked || !!busy || !ready}
           onPress={() => void p.send(repo, key, () => p.respond({ repo, run: q.run, request: q.request, answer: "answer", answers: built }), t("needsYou.question.sent")).then((ok) => {
             if (ok) {
               setQSel((prev) => { const next = { ...prev }; delete next[key]; return next; });
@@ -279,7 +282,7 @@ function IntakeButtons({ p, q, d, st, stale }: { p: CardEnv; q: Ask; d: NonNulla
     const sendEdited = () => void p.send(repo, key, () => p.respond({ repo, run: q.run, request: q.request, answer: "once", shown: d, draft: { title: st.title, labels: labelList(st.labels), body: st.body } }), t("needsYou.intake.filedEdited")).then((ok) => { if (ok) setIntakeOf(key, null); });
     return (
       <>
-        <Btn kind="accent" label={t("needsYou.intake.fileEdited")} a11y={t("needsYou.intake.fileEditedA11y", { who })} disabled={!!busy || !st.title.trim() || stale} onPress={sendEdited} />
+        <Btn kind="accent" label={t("needsYou.intake.fileEdited")} a11y={t("needsYou.intake.fileEditedA11y", { who })} disabled={p.locked || !!busy || !st.title.trim() || stale} onPress={sendEdited} />
         <Btn kind="quiet" label={t("common.cancel")} a11y={t("needsYou.intake.cancelEdit")} onPress={() => setIntakeOf(key, null)} />
       </>
     );
@@ -287,7 +290,7 @@ function IntakeButtons({ p, q, d, st, stale }: { p: CardEnv; q: Ask; d: NonNulla
   if (st.form === "decline") {
     return (
       <>
-        <Btn kind="danger" label={t("needsYou.intake.sendDecline")} a11y={t("needsYou.intake.declineA11y", { who })} disabled={!!busy}
+        <Btn kind="danger" label={t("needsYou.intake.sendDecline")} a11y={t("needsYou.intake.declineA11y", { who })} disabled={p.locked || !!busy}
           onPress={() => void p.send(repo, key, () => p.respond({ repo, run: q.run, request: q.request, answer: "deny", ...(st.note.trim() ? { note: st.note.trim() } : {}) }), t("needsYou.intake.declined")).then((ok) => { if (ok) setIntakeOf(key, null); })} />
         <Btn kind="quiet" label={t("common.cancel")} a11y={t("needsYou.intake.cancelDecline")} onPress={() => setIntakeOf(key, null)} />
       </>
@@ -296,9 +299,9 @@ function IntakeButtons({ p, q, d, st, stale }: { p: CardEnv; q: Ask; d: NonNulla
   const can = intakeButtonState(d, !!busy);
   return (
     <>
-      <Btn kind="accent" label={t("needsYou.intake.file")} a11y={t("needsYou.intake.fileA11y", { who })} disabled={!can.file} onPress={() => void p.send(repo, key, () => p.respond({ repo, run: q.run, request: q.request, answer: "once", shown: d }), t("needsYou.intake.filed"))} />
-      <Btn kind="secondary" label={t("needsYou.intake.edit")} a11y={t("needsYou.intake.editA11y", { who })} disabled={!can.edit} onPress={() => open("edit")} />
-      <Btn kind="danger" label={t("needsYou.intake.decline")} a11y={t("needsYou.intake.declineA11y", { who })} disabled={!can.decline} onPress={() => open("decline")} />
+      <Btn kind="accent" label={t("needsYou.intake.file")} a11y={t("needsYou.intake.fileA11y", { who })} disabled={p.locked || !can.file} onPress={() => void p.send(repo, key, () => p.respond({ repo, run: q.run, request: q.request, answer: "once", shown: d }), t("needsYou.intake.filed"))} />
+      <Btn kind="secondary" label={t("needsYou.intake.edit")} a11y={t("needsYou.intake.editA11y", { who })} disabled={p.locked || !can.edit} onPress={() => open("edit")} />
+      <Btn kind="danger" label={t("needsYou.intake.decline")} a11y={t("needsYou.intake.declineA11y", { who })} disabled={p.locked || !can.decline} onPress={() => open("decline")} />
     </>
   );
 }
@@ -388,11 +391,11 @@ function PermissionCard({ p, q }: { p: CardEnv; q: Ask }) {
       {showLegacySupervisorNote(q.supervisor?.note, p.status) ? <View style={{ paddingLeft: space[7] - space[1] }}><Meta text={t("supervisor.legacyNote", { note: q.supervisor!.note ?? "" })} /></View> : null}
       {p.failure(repo, key)}
       {p.actions(<>
-        <Btn kind="danger" label={t("needsYou.permission.deny")} a11y={t("needsYou.permission.denyA11y", { subject: q.subject ?? "" })} disabled={!!busy} onPress={() => void p.send(repo, key, () => p.respond({ repo, run: q.run, request: q.request, answer: "deny" }), t("needsYou.permission.denied"))} />
-        <Btn kind="secondary" label={t("needsYou.permission.allowOnce")} a11y={t("needsYou.permission.allowOnceA11y", { subject: q.subject ?? "" })} disabled={!!busy} onPress={() => void p.send(repo, key,() => p.respond({ repo, run: q.run, request: q.request, answer: "once" }), t("needsYou.permission.allowedOnce"))} />
+        <Btn kind="danger" label={t("needsYou.permission.deny")} a11y={t("needsYou.permission.denyA11y", { subject: q.subject ?? "" })} disabled={p.locked || !!busy} onPress={() => void p.send(repo, key, () => p.respond({ repo, run: q.run, request: q.request, answer: "deny" }), t("needsYou.permission.denied"))} />
+        <Btn kind="secondary" label={t("needsYou.permission.allowOnce")} a11y={t("needsYou.permission.allowOnceA11y", { subject: q.subject ?? "" })} disabled={p.locked || !!busy} onPress={() => void p.send(repo, key,() => p.respond({ repo, run: q.run, request: q.request, answer: "once" }), t("needsYou.permission.allowedOnce"))} />
         {/* A script-like command has no pattern worth remembering: only Deny and Allow once. */}
         {q.pattern === null ? null : (
-          <Btn kind={always ? "accent" : "secondary"} label={always ? t("needsYou.permission.allowInAll", { what: q.pattern ?? q.subject }) : alwaysLabel(t, q.pattern)} a11y={always ? t("needsYou.permission.alwaysConfirmA11y", { pattern: q.pattern ?? "", role: q.role }) : t("needsYou.permission.alwaysA11y", { pattern: q.pattern ?? "" })} disabled={!!busy}
+          <Btn kind={always ? "accent" : "secondary"} label={always ? t("needsYou.permission.allowInAll", { what: q.pattern ?? q.subject }) : alwaysLabel(t, q.pattern)} a11y={always ? t("needsYou.permission.alwaysConfirmA11y", { pattern: q.pattern ?? "", role: q.role }) : t("needsYou.permission.alwaysA11y", { pattern: q.pattern ?? "" })} disabled={p.locked || !!busy}
             onPress={() => {
               if (confirm.press(key) !== "confirm") return;
               void p.send(repo, key, () => p.respond({ repo, run: q.run, request: q.request, answer: "always" }), t("needsYou.permission.allowedInAll", { role: q.role }));
@@ -507,8 +510,9 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
       kind="quiet"
       label={t("needsYou.decision.startDiscussion")}
       a11y={t("needsYou.decision.startDiscussionFor", { id: d.id })}
-      disabled={!!busy}
+      disabled={p.locked || !!busy}
       onPress={() => {
+        if (p.locked) return;
         clearDiscussError(key);
         void a.act(`${key}:discuss`, async () => {
           const res = await discuss({ repo, id: d.id });
@@ -525,18 +529,18 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
   const workflowButton = (o: DecisionOption) => {
     const isRec = recommendedWorkflow?.id === o.id;
     const a11y = t(isRec ? "needsYou.decision.answerRecA11y" : "needsYou.decision.answerA11y", { id: d.id, label: optionLabel(o), effect: renderedEffect(o) });
-    if (o.id !== "drop") return <Btn kind={isRec ? "accent" : "secondary"} label={optionLabel(o)} a11y={a11y} disabled={!!busy} onPress={() => answer(o)} />;
-    if (!isArmed(confirmDrop.armed, repo, d.id)) return <Btn kind={isRec ? "accent" : "quiet"} label={optionLabel(o)} a11y={a11y} disabled={!!busy} onPress={() => confirmDrop.press(confirmKey(repo, d.id))} />;
+    if (o.id !== "drop") return <Btn kind={isRec ? "accent" : "secondary"} label={optionLabel(o)} a11y={a11y} disabled={p.locked || !!busy} onPress={() => answer(o)} />;
+    if (!isArmed(confirmDrop.armed, repo, d.id)) return <Btn kind={isRec ? "accent" : "quiet"} label={optionLabel(o)} a11y={a11y} disabled={p.locked || !!busy} onPress={() => confirmDrop.press(confirmKey(repo, d.id))} />;
     return (
-      <Btn kind="danger" label={t("needsYou.decision.dropConfirm", { label: optionLabel(o) })} a11y={t("needsYou.decision.confirmA11y", { id: d.id, label: optionLabel(o) })} disabled={!!busy}
+      <Btn kind="danger" label={t("needsYou.decision.dropConfirm", { label: optionLabel(o) })} a11y={t("needsYou.decision.confirmA11y", { id: d.id, label: optionLabel(o) })} disabled={p.locked || !!busy}
         onPress={() => { confirmDrop.clear(); void p.send(repo, key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${renderedLabel(o)}`); }} />
     );
   };
   // The control of Close issue as not planned: asks to confirm first, then sends the close decision.
   const closeButton = (o: DecisionOption) =>
     !isArmed(confirmClose.armed, repo, d.id)
-      ? <Btn kind="quiet" label={optionLabel(o)} a11y={t("needsYou.decision.answerA11y", { id: d.id, label: optionLabel(o), effect: renderedEffect(o) })} disabled={!!busy} onPress={() => confirmClose.press(confirmKey(repo, d.id))} />
-      : <Btn kind="danger" label={t("needsYou.decision.confirm", { label: optionLabel(o) })} a11y={t("needsYou.decision.confirmA11y", { id: d.id, label: optionLabel(o) })} disabled={!!busy}
+      ? <Btn kind="quiet" label={optionLabel(o)} a11y={t("needsYou.decision.answerA11y", { id: d.id, label: optionLabel(o), effect: renderedEffect(o) })} disabled={p.locked || !!busy} onPress={() => confirmClose.press(confirmKey(repo, d.id))} />
+      : <Btn kind="danger" label={t("needsYou.decision.confirm", { label: optionLabel(o) })} a11y={t("needsYou.decision.confirmA11y", { id: d.id, label: optionLabel(o) })} disabled={p.locked || !!busy}
         onPress={() => { confirmClose.clear(); void p.send(repo, key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${renderedLabel(o)}`); }} />;
   return (
     <Row first={p.first} icon={d.maintainerOnly ? "ShieldAlert" : "CircleHelp"} iconColor={d.maintainerOnly ? c.statusWarning : c.foreground} tag={p.tag} {...sup}
@@ -549,7 +553,7 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
         {d.refused ? <InlineError text={t("needsYou.decision.refused", { reason: d.refused })} /> : null}
         {f?.failure?.denials?.length ? <Meta text={t("needsYou.decision.brokerDenied", { list: f.failure.denials.map((x) => `${x.shape} (${x.rule})`).join(", ") })} /> : null}
         {renderOptions(choices, (o) => (
-          <Btn kind={primary?.id === o.id ? "accent" : "secondary"} label={optionLabel(o)} a11y={t("needsYou.decision.answerA11y", { id: d.id, label: optionLabel(o), effect: renderedEffect(o) })} disabled={!!busy}
+          <Btn kind={primary?.id === o.id ? "accent" : "secondary"} label={optionLabel(o)} a11y={t("needsYou.decision.answerA11y", { id: d.id, label: optionLabel(o), effect: renderedEffect(o) })} disabled={p.locked || !!busy}
             onPress={() => answer(o)} />
         ))}
       </View>
@@ -597,7 +601,7 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
           <TextInput key={`${key}:${noting.id}`} multiline autoFocus defaultValue={note} onChangeText={setNote} accessibilityLabel={noteLabel} placeholder={agentId ? t("needsYou.decision.agentId") : t("needsYou.decision.yourAnswer", { label: notingLabel })} textAlignVertical="top"
             style={{ minHeight: 64, padding: space[2] + optical, borderRadius: radius.control, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground, fontSize: compact ? INPUT_FONT_COMPACT : type.title.fontSize }} />
           {p.actions(<>
-            <Btn kind="accent" label={t("needsYou.decision.send")} a11y={t("needsYou.decision.sendFor", { label: notingLabel, id: d.id })} disabled={!!busy || !note.trim()}
+            <Btn kind="accent" label={t("needsYou.decision.send")} a11y={t("needsYou.decision.sendFor", { label: notingLabel, id: d.id })} disabled={p.locked || !!busy || !note.trim()}
               onPress={() => void p.send(repo, key, () => decide({ repo, id: d.id, option: noting.id, note: note.trim() }), `${d.id}: ${notingLabel}`).then((ok) => { if (ok) { setNoteFor(null); setNote(""); } })} />
             <Btn kind="quiet" label={t("common.cancel")} a11y={t("needsYou.decision.cancelNote", { id: d.id })} onPress={() => { setNoteFor(null); setNote(""); }} />
           </>)}
@@ -759,9 +763,15 @@ export function NeedsYou(p: {
   // A source that failed to read: its push names the source the server could not read, or its subscription failed
   // before the first push. Only a feed with no model yet gets Retry: a push that reports its own error is the server's answer.
   const errors = p.sources.map((s) => ({ repo: s.repo, error: s.error ?? (s.needsYou ? null : s.feedError ?? null), retry: s.needsYou ? undefined : s.retry })).filter((s) => s.error);
+  const marks = p.sources.filter(actionsLocked).map((s) => (
+    <View key={s.repo}>
+      <OldDataMark gate={mergeGates(s.stale ? s.gate : null, s.inboxStale ? s.inboxGate : null)} what={t("needsYou.waitsIn", { repo: s.repo })} />
+    </View>
+  ));
   const anyHandled = p.sources.some((s) => s.needsYou?.handled?.length);
-  if (!all.length && !errors.length && !loaded) return <View style={{ gap: space[2] }}><Title text={t("needsYou.title")} /><Skeleton h={88} r={radius.panel} /></View>;
+  if (!all.length && !errors.length && !loaded) return <View style={{ gap: space[2] }}><Title text={t("needsYou.title")} />{marks}<Skeleton h={88} r={radius.panel} /></View>;
   if (!all.length && !anyHandled && !errors.length) {
+    if (marks.length) return <View>{marks}<Meta text={t("needsYou.empty")} /></View>;
     return (
       <View accessible accessibilityLabel={t("needsYou.empty")} style={{ flexDirection: "row", alignItems: "center", gap: space[2], minHeight: 28 }}>
         <Icon name="Check" size={16} color={c.statusSuccess} />
@@ -774,6 +784,8 @@ export function NeedsYou(p: {
   const busy = a.busy;
   // An answer takes its card out of Needs you at once (client/answered.ts); a refusal brings the card back with the server's message.
   const send = (repo: string, key: string, fn: () => Promise<{ message?: string }>, done: string) => {
+    const source = p.sources.find((s) => s.repo === repo);
+    if (!source || actionsLocked(source)) return Promise.resolve(false);
     const id = answered.answer(repo, key.slice(repo.length + 1));
     const cardKey = key.slice(repo.length + 1);
     return a.act(key, fn, done, (m) => { answered.drop(id); answered.fail(repo, cardKey, m); });
@@ -796,12 +808,13 @@ export function NeedsYou(p: {
     if (!("card" in e)) return <HandledCard key={`${repo}:handled:${e.h.key}`} h={e.h} first={i === 0} tagged={tagged} now={now} />;
     const it = e.card.it;
     const cardKey = `${repo}:${it.key}`;
-    const env: CardEnv = { ...shared, repo, cardKey, tag: t(CATEGORY_TAG[it.category]), status: it.supervisorStatus, first: i === 0, tagged };
+    const env: CardEnv = { ...shared, locked: actionsLocked(e.card.src), repo, cardKey, tag: t(CATEGORY_TAG[it.category]), status: it.supervisorStatus, first: i === 0, tagged };
     return <NeedsCardView key={cardKey} p={env} it={it} />;
   };
   return (
     <View style={{ gap: space[2] }}>
       <Title text={t("needsYou.title")} count={total} />
+      {marks}
       {filter.chips.length ? <FilterRow chips={filter.chips} active={filter.active} onPick={setSelected} /> : null}
       {errors.map((s) => {
         const text = t(multi ? "needsYou.readFailedIn" : "needsYou.readFailed", { repo: s.repo, error: s.error ?? "" });

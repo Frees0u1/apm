@@ -1619,6 +1619,16 @@ test("paseo usage({ force }): force-refreshes matching manual reports within MAN
   assert.equal(forced.manualRefreshAt["rep-agy"], currentNow);
   assert.equal(forced.manualRefreshAt["rep-codex"], recentRefreshAt["rep-codex"]);
 
+  // A targeted read also refreshes automatic reports by ID.
+  const automatic = paseoBackend(fakeApi(), { client: {
+    listUsageReports: async (opts) => {
+      if (opts?.forceRefresh) refreshCalls.push(opts.reportIds);
+      return { reports: makeReports().map((report) => ({ ...report, refresh: "automatic" })) };
+    },
+  } });
+  await automatic.usage({ providers: ["codex"], force: ["codex"] });
+  assert.deepEqual(refreshCalls.pop(), ["rep-codex"]);
+
   // Next tick without force still respects MANUAL_USAGE_REFRESH_MS.
   currentNow += 60_000;
   await b.usage({ providers: ["agy", "codex"], lastManualRefreshAt: forced.manualRefreshAt });

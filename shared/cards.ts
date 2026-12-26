@@ -36,7 +36,7 @@ export const PRIMARY_ACTION_KEYS: Record<PrimaryAction["kind"], KitMessageKey> =
 
 // The loading state of one board subscription (client/feed-gate.ts): "data" once it delivered, "failed" when it has
 // no data and errored, closed or stalled (no first event in STALL_MS), else "loading". `retry` opens a new subscription.
-export type FeedGateState = { state: "data" | "loading" | "failed"; error: string | null; retry(): void };
+export type FeedGateState = { stale?: boolean; keptAt?: number | null; state: "data" | "loading" | "failed"; error: string | null; retry(): void };
 
 export type RepoEngineSnapshot = {
   status: EngineStatus | null;
