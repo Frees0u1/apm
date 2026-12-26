@@ -367,7 +367,8 @@ export const panelSchema = z.object({
   }).passthrough().nullable(),
   stale: z.boolean().nullable(),
   // Engine health alerts (workflow/lib/engine/tick.mjs engineAlerts); absent in a panel from an older engine.
-  alerts: z.array(z.object({ kind: z.enum(["stale", "slow-tick"]), text: z.string() })).optional(),
+  // `msg` is absent in a panel from an older engine; callers fall back to `text`.
+  alerts: z.array(z.object({ kind: z.enum(["stale", "slow-tick"]), text: z.string(), msg: wireMessageSchema.optional() })).optional(),
   overseerMode: z.enum(["on", "recommend", "off"]).optional(), // legacy: a panel from an older engine
   supervisorMode: z.enum(["idle", "copilot", "autopilot"]).optional(),
   supervisorDeadLetters: z.number().optional(), // events the supervisor never acked within the delivery window
@@ -710,7 +711,11 @@ export function engineHeader(s: EngineStatus, now: number, tr: Translate = ENGLI
           : msg("kit.panel.status.header.reauthorize", "re-authorize to start");
     return { state: "supervisor-missing", line: msg("kit.panel.status.header.noSupervisorAgent", `no supervisor agent · ${detail}`, { detail }) };
   }
-  const slow = p?.alerts?.find((a) => a.kind === "slow-tick")?.text;
+  const slowAlert = p?.alerts?.find((a) => a.kind === "slow-tick");
+  let slow: string | undefined;
+  if (slowAlert) {
+    slow = slowAlert.msg ? msg(slowAlert.msg.key as KitMessageKey, slowAlert.text, slowAlert.msg.vars) : slowAlert.text;
+  }
   const attention = p?.attention ?? 0;
   return { state: "running", line: [tick, slow, supervisor, msg("kit.panel.status.header.attention", `${attention} need attention`, { count: attention })].filter(Boolean).join(" · ") };
 }

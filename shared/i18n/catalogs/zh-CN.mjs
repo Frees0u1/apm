@@ -181,6 +181,7 @@ export default {
     "kit.panel.status.header.decisionsWait": { other: "{count} 个决定在等待" },
     "kit.panel.status.header.reauthorize": "重新授权后启动",
     "kit.panel.status.header.attention": "{count} 项需要处理",
+    "kit.panel.status.header.slowTick": "上次心跳用时 {seconds} 秒（上限 {limit} 秒）",
     "kit.panel.status.quota.unavailable": "不可用",
     "kit.panel.status.provider.pausedQuota": "已暂停 · 额度",
     "kit.panel.status.provider.paused": "已暂停",

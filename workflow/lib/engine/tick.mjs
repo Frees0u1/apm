@@ -825,7 +825,12 @@ export function engineAlerts(health, now = Date.now()) {
   }
   const limit = health.slowTickSeconds ?? DEFAULT_SLOW_TICK_SECONDS;
   if (typeof health.durationMs === "number" && health.durationMs > limit * 1000) {
-    alerts.push({ kind: "slow-tick", text: `last tick took ${Math.round(health.durationMs / 1000)} s (limit ${limit} s)` });
+    const seconds = Math.round(health.durationMs / 1000);
+    alerts.push({
+      kind: "slow-tick",
+      text: `last tick took ${seconds} s (limit ${limit} s)`,
+      msg: { key: "kit.panel.status.header.slowTick", vars: { seconds, limit } },
+    });
   }
   return alerts;
 }
