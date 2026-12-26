@@ -111,6 +111,9 @@ test("#2173 subject reconstruction preserves the broker's tool kinds", () => {
   assert.equal(rebuiltTwo.url, null);
   assert.equal(coversEntry({ role: "*", pattern: "fetch a.com" }, {}, rebuiltTwo), coversEntry({ role: "*", pattern: "fetch a.com" }, {}, two));
   assert.equal(coversEntry({ role: "*", pattern: "fetch a.com" }, {}, rebuiltTwo), false);
+  // A second URL with no scheme (`Url: "b.com"`) is ambiguous too.
+  const bare = normalize({ name: "WebFetch", input: { url: "https://a.com/", Url: "b.com" } }, "claude");
+  assert.equal(requestFromSubject(bare.subject, { provider: "claude" }).url, null);
   // A fetch with a query keeps its URL.
   const asked = normalize({ name: "WebFetch", input: { url: "https://a.com/", query: "the page title" } }, "claude");
   assert.equal(coversEntry({ role: "*", pattern: "fetch a.com" }, {}, requestFromSubject(asked.subject, { provider: "claude" })), true);
@@ -163,6 +166,11 @@ test("#2173 repo rules require one role and a command", async (t) => {
   for (const fields of [{ role: "*" }, { until: iso(T0 + HOUR) }, { pattern: "Read *" }]) {
     await assert.rejects(send(fields), { code: "INVALID_ANSWER" });
   }
+  // A request that is not a command: a pattern that covers it is still refused for the repository.
+  const pending = pendingSet();
+  pending.asks["req-once"].subject = "Read a.txt";
+  updateRun(dir, run, pending, T0);
+  await assert.rejects(answerPermission(engine, run, "req-once", "always", { backend, by: "alice", entry: { scope: "repo", pattern: "Read *" } }), { code: "INVALID_ANSWER" });
   assert.equal(backend.sent.length, 0);
   await send({});
   assert.match(fs.readFileSync(path.join(root, ".github/apm.example.yml"), "utf8"), /command curl \*/);

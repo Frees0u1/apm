@@ -116,10 +116,9 @@ export function requestFromSubject(subject, { provider, rule } = {}) {
     return { kind: "mcp", server, tool: name, subject };
   }
   if (tools.fetch.includes(tool)) {
-    // The subject is `<tool> <url> [query]`. A second URL in place of a query means two different URLs (normalize marks
-    // that request ambiguous): it has no URL.
-    const [, next] = value.split(/\s+/);
-    return /^[a-z][a-z\d+.-]*:\/\//i.test(next ?? "") ? { kind: "fetch", url: null, ambiguous: true, subject } : { kind: "fetch", url: value, subject };
+    // The subject of a fetch holds the URL alone (label() drops the query when a URL is set). A value with whitespace is
+    // two different URLs (normalize marks that request ambiguous) or a query with no URL: it has no URL.
+    return /\s/.test(value.trim()) ? { kind: "fetch", url: null, ambiguous: true, subject } : { kind: "fetch", url: value, subject };
   }
   if (tools.subagent.includes(tool)) return { kind: "sub_agent", subAgentType: value, subject };
   if (tools.read.includes(tool) || tool === "Read") return { kind: "read", path: value, subject };
