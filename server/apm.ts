@@ -131,11 +131,11 @@ export function partOf(repo: string, part: Part, r: Read, host: HostState | null
 // The sidebar totals the For you models and panel-sidebar reads. Today counts the panel's
 // times at or after dayStart. A failed panel read counts as an engine error.
 
-type SidebarItem = { repo: string; read: Read; host: HostState | null; forYou: ForYou };
+type SidebarItem = { repo: string; read: Read; host: HostState | null; forYou: ForYou; error?: string | null };
 
 export function sidebarOf(items: SidebarItem[], dayStart: number): SidebarSummary {
   const out: SidebarSummary = { repos: items.length, engine: { running: 0, stopped: 0, error: 0 }, supervisor: { idle: 0, copilot: 0, autopilot: 0, offline: 0 }, needsYou: 0, inFlight: 0, byRepo: [], running: 0, todayOpened: 0, todayMerged: 0, errors: [] };
-  for (const { repo, read: r, host, forYou } of items) {
+  for (const { repo, read: r, host, forYou, error } of items) {
     const needsYou = forYou.needsYou.total;
     const inFlight = forYou.inFlight.length;
     out.byRepo.push({ repo, needsYou, inFlight });
@@ -143,7 +143,7 @@ export function sidebarOf(items: SidebarItem[], dayStart: number): SidebarSummar
     out.inFlight += inFlight;
     const s = r.side ?? null;
     // On unless the panel shows an all-provider pause (the board's "off"); host.running is only true during a tick.
-    const message = r.error ?? host?.error ?? (s?.stale ? "no tick for three intervals" : null);
+    const message = r.error ?? host?.error ?? (s?.stale ? "no tick for three intervals" : error);
     if (message) {
       out.engine.error++;
       out.errors.push({ repo, message });
@@ -549,7 +549,7 @@ export function createApm(deps: ApmDeps) {
       await Promise.resolve(push(event)).catch((e) => ignore("the subscriber is gone; the abort ends the watch", e));
     };
     const item = (repo: string, side: Read, inbox: Read, runs: Read): SidebarItem =>
-      ({ repo, read: side, host: deps.host(repo), forYou: model(repo, inbox, runs).forYou });
+      ({ read: side, host: deps.host(repo), ...model(repo, inbox, runs) });
     const send = async (list = false) => {
       if (signal.aborted) return;
       await Promise.all(repos.map(async (repo) => {

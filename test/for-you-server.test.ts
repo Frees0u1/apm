@@ -78,6 +78,35 @@ async function subscribe(f: ReturnType<typeof fakes>) {
   return { apm, pushed, ctl };
 }
 
+test("sidebar reports a failed first PR read even when the sidebar panel succeeds", async () => {
+  const f = fakes();
+  f.state.prsError = "gh: HTTP 502";
+  const read = f.deps.read;
+  const apm = createApm({
+    ...f.deps,
+    read: (checkout, op, args) => op === "panel-sidebar"
+      ? Promise.resolve({
+        at: AT, stale: false, paused: false, supervisorMode: "idle", supervisorOnline: false,
+        decisions: 0, supervisorDecisions: 0, toApprove: 0, runs: 1, day: { opened: [], merged: [] },
+      })
+      : read(checkout, op, args),
+  });
+  const ctl = new AbortController();
+  const events: unknown[] = [];
+  await apm.watchSidebar([REPO], 0, (e) => void events.push(e), ctl.signal);
+  const first = sidebarSummarySchema.parse(events[0]);
+  assert.equal(first.running, 1);
+  assert.deepEqual(first.errors, [{ repo: REPO, message: "gh: HTTP 502" }]);
+  assert.equal(first.engine.error, 1);
+  f.state.prsError = null;
+  apm.prsChanged(REPO);
+  await settle();
+  const recovered = sidebarSummarySchema.parse(events.at(-1));
+  assert.deepEqual(recovered.errors, []);
+  assert.equal(recovered.needsYou, 1);
+  ctl.abort();
+});
+
 test("sidebar shares the For you PR list, including changes, and releases its listener", async () => {
   const f = fakes();
   const { apm, pushed, ctl } = await subscribe(f);
