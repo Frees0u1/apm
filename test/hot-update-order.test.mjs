@@ -32,3 +32,8 @@ test("hot-update: the marker is lifted on failure and on exit", () => {
   assert.match(src, /process\.on\("exit", lift\)/);
   assert.match(src, /\["SIGINT", "SIGTERM"\][\s\S]*?lift\(\);\s*process\.exit\(130\)/);
 });
+
+test("hot-update: the end line names the engine's fresh supervisor and the restart of a claiming chat (#2124)", () => {
+  assert.match(src, /starts a fresh supervisor at the next due brief/);
+  assert.match(src, /your own chat \(a claim\)[^`]*restart it/);
+});

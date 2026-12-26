@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import YAML from "yaml";
-import { KIT_ROOT, docSkillFor, parseConfig } from "../workflow/lib/config.mjs";
+import { KIT_ROOT, docSkillFor, parseConfig, validateConfig } from "../workflow/lib/config.mjs";
 import { designSkillsCheck, docSkillsCheck, selfReviewSkillCheck } from "../workflow/lib/doctor.mjs";
 import { checkIssues, planSync } from "../workflow/lib/labels.mjs";
 
@@ -208,4 +208,12 @@ test("config: provider tiers, models and roles", () => {
   assert.match(withProviders("{claude: {tiers: {standard: deep, deep: opus}}}"), /tiers.standard: "deep" is another tier/);
   // A key whose body is commented out is unset, not an error.
   assert.equal(withProviders("{claude: {tiers: null, models: null, roles: null}}"), "");
+});
+
+test("supervisor defaults apply with no supervisor key; explicit values stay (#2124 AC-1)", () => {
+  for (const { config } of [parseConfig(""), validateConfig({})]) {
+    assert.deepEqual([config.supervisor.rotateAfterBriefs, config.supervisor.rotateAfterHours], [20, 12]);
+  }
+  const { config } = parseConfig("supervisor:\n  rotateAfterBriefs: 0\n  provider: claude\n");
+  assert.deepEqual([config.supervisor.rotateAfterBriefs, config.supervisor.rotateAfterHours, config.supervisor.provider], [0, 12, "claude"]);
 });

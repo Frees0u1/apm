@@ -10,12 +10,14 @@
 // re-exports the names callers use.
 import path from "node:path";
 import { trackDirs } from "./broker-dirs.mjs";
+import { SHELL_SETTERS } from "./broker-vars.mjs";
 import { unquoted } from "./broker-text.mjs";
 import { figmaUpload } from "./broker-figma.mjs";
+import { loopbackCurl } from "./broker-loopback.mjs";
 import { SPAWN_IN_CODE, escapes, isLocal, outsideRead, ownProcess, skillRun, treeFiles, treeLink } from "./broker-local.mjs";
 import { bypassesGithubPrivacyWrapper } from "./broker-privacy.mjs";
-import { SPAWN_AGENT, SPAWN_AGENT_TEXT, apmFlowCommand, classify, classifyPart, ghApiCap, outputOutside, prepare, unsafePart } from "./broker-classify.mjs";
-import { cdTarget, expands, inMemoryDir, inTree, knownOutside, ownProjectDir, readTarget, readable } from "./broker-paths.mjs";
+import { SPAWN_AGENT, SPAWN_AGENT_TEXT, apmFlowCommand, classify, classifyPart, ghApiCap, outputOutside, prepare, redirectedRead, tempRead, unsafePart } from "./broker-classify.mjs";
+import { cdTarget, expands, inMemoryDir, inRecordedWorktree, inTree, knownOutside, ownProjectDir, readTarget, readable } from "./broker-paths.mjs";
 import { sedScripts } from "./broker-sed.mjs";
 import { covers, isNativeQuestion, normalize, reportQuestion } from "./broker-request.mjs";
 import { ownTaskDirs } from "./task-dir.mjs";
@@ -27,7 +29,7 @@ import { unwrapShellC, expandLoop } from "./shell-loop.mjs";
 import { FORBIDDEN_UNLESS_GRANTED } from "./policy.mjs";
 import { providerInfoQuery } from "./read-queries.mjs";
 import { needsRule } from "./needs-rule.mjs";
-import { DENY_HINTS, KIT_RULES, UNREADABLE_COMMAND, firstRule, invariant, optionCommands, plainTiming, runs, scanText, withoutWrappers } from "./rules.mjs";
+import { DENY_HINTS, KIT_RULES, UNREADABLE_COMMAND, firstRule, invariant, optionCommands, plainTiming, runs, scanText, throughXargs, withoutWrappers } from "./rules.mjs";
 
 export { expandLoop };
 export { MAX_GRANT_PATTERN, covers, isNativeQuestion, normalize, patternFor, reportQuestion, tooSpecific } from "./broker-request.mjs";
@@ -89,8 +91,9 @@ function isMedia(words, bad, partCtx, scratch) {
 }
 
 // Whether the part is a local command (broker-local.mjs): one no other check names, whose paths stay in the worktree.
+// A command behind `xargs` is not local from its visible words: xargs adds stdin words (a path outside the worktree, `sort -o`). Only the `xargs sh -c` form that xargsScript read (`xargsOk`) is.
 const isLocalPart = (part, f, partCtx) =>
-  !f.c && !f.media && !part.braced && !f.opts.length && plainTiming(part.words) && ((!!part.xargsOk && !!partCtx.worktree && !partCtx.leaves) || isLocal(part, withoutWrappers(part.words), partCtx));
+  !f.c && !f.media && !part.braced && !f.opts.length && plainTiming(part.words) && ((!!part.xargsOk && !!partCtx.worktree && !partCtx.leaves) || (!throughXargs(part.words) && isLocal(part, withoutWrappers(part.words), partCtx)));
 
 // A `sed -i` whose every file word names a file in the supervisor's memory directory (rule `memory-write`). The script
 // is in the grammar of broker-sed.mjs (no `w`, `r`, `e`, no `-f`), the part has no redirect, variable or substitution, and
@@ -149,7 +152,25 @@ function commandUnit(part, partCtx, f, figma) {
     leaves: !!partCtx.leaves,
     envCmds: optionCommands([], part.env), envNames: part.env.map((entry) => entry.name),
     rawScan: opts.includes(UNREADABLE_COMMAND),
-    unsafe: (bad || !git || opts.length > 0) && !local, figma,
+    unsafe: (bad || !git || opts.length > 0) && !local, figma, loopback: !!f.loopback,
+    redirectOutside: !!f.redirectOutside, tempRead: !!f.tempRead,
+  };
+}
+
+// A read whose output goes to a file outside the run's worktree and the recorded worktrees (rule `redirect-outside`).
+// After a `cd` out of the worktree a relative target names another place: that line keeps its wait. A run with no
+// worktree (the supervisor) has no place a redirect may land in, so a `cd` changes nothing there.
+function redirectsOutside(part, partCtx) {
+  if (partCtx.leaves && partCtx.worktree) return false;
+  const targets = redirectedRead(part, partCtx);
+  return !!targets && targets.every((t) => !inTree(t, partCtx) && !inRecordedWorktree(t, partCtx));
+}
+// The flags of the rules `redirect-outside` and `temp-read` (rules.mjs): a read saved to a file outside every worktree,
+// and a plain read of a file in the system temp area that the run may not read.
+function savedReads(part, partCtx, { bad, unnamed, git, local, opts }) {
+  return {
+    redirectOutside: bad && !opts.length && redirectsOutside(part, partCtx),
+    tempRead: unnamed && !!git && !local && tempRead(part, partCtx),
   };
 }
 
@@ -174,7 +195,9 @@ function unitIn(part, idx, cand, cands, env) {
   const outside = unnamed && !!git && !local && outsideRead(withoutWrappers(words), partCtx);
   const skill = local && skillRun(part, withoutWrappers(part.words), partCtx);
   const outputOut = !bad && !!git && !opts.length && outputOutside(git, partCtx);
-  return commandUnit(part, partCtx, { c, media, opts, files, proc, link, local, skill, outside, words, bad, git, outputOutside: outputOut }, figma);
+  const saved = savedReads(part, partCtx, { bad, unnamed, git, local, opts });
+  const loopback = loopbackCurl(part, partCtx);
+  return commandUnit(part, partCtx, { c, media, opts, files, proc, link, local, skill, outside, words, bad, git, outputOutside: outputOut, loopback, ...saved }, figma);
 }
 
 const rank = (u) => (!u.c && !u.local && !u.treeFiles && !u.ownProcess && !u.treeLink && !u.scratch ? 3 : u.unsafe ? 2 : u.cap === "read" ? 0 : 1);
@@ -184,12 +207,12 @@ function hiddenOf(a, b) {
   if (a.escapes && b.escapes) return a.hidden && b.hidden ? a.hidden : null;
   return (a.escapes ? a.hidden : b.hidden) || null;
 }
-const worstUnit = (us) => us.reduce((a, b) => ({ ...(rank(b) > rank(a) ? b : a), hidden: hiddenOf(a, b), escapes: a.escapes || b.escapes, outside: a.outside || b.outside, outputOutside: a.outputOutside || b.outputOutside, leaves: a.leaves || b.leaves, memory: a.memory && b.memory }));
+const worstUnit = (us) => us.reduce((a, b) => ({ ...(rank(b) > rank(a) ? b : a), hidden: hiddenOf(a, b), escapes: a.escapes || b.escapes, outside: a.outside || b.outside, outputOutside: a.outputOutside || b.outputOutside, leaves: a.leaves || b.leaves, memory: a.memory && b.memory, loopback: a.loopback && b.loopback, redirectOutside: a.redirectOutside && b.redirectOutside, tempRead: a.tempRead && b.tempRead }));
 
 // A line of commands that ends in `echo $?` and whose other parts only read: the echo is marked `echoExitOk`.
 const isEchoExit = (u) => u.kind === "command" && u.words[0] === "echo" && !u.unsafe && u.words.some((w) => w.includes("$?")) &&
   u.words.every((w) => !expands(w.replace(/\$\?|\$\{\?\}/g, "")));
-const isReadOnlyUnit = (u) => !u.unsafe && (u.c?.cap === "read" || u.c?.cap === "gh-read" || (!!u.c?.apm && !u.c.redirect && u.c.apm.caps.every((cap) => cap === "read" || cap === "gh-read")));
+const isReadOnlyUnit = (u) => !u.unsafe && (u.c?.cap === "read" || u.c?.cap === "gh-read" || (!!u.c?.apm && !u.c.redirect && !u.c.xargs && u.c.apm.caps.every((cap) => cap === "read" || cap === "gh-read")));
 function markEchoExit(units) {
   if (units.length > 1 && units.some(isEchoExit) && units.every((u) => isEchoExit(u) || isReadOnlyUnit(u))) {
     for (const u of units) if (isEchoExit(u)) u.echoExitOk = true;
@@ -210,11 +233,12 @@ function commandUnits(req, ctx) {
   if (!prep) return [{ kind: "command", words: req.command.split(/\s+/), cmd: req.command, c: null, unsafe: true, unparsed: true, escapes: true, hidden: unreadableWhy(req.command) }];
   const parts = [...prep.parts, ...prep.extras];
   const leaves = leavesTree(parts, ctx);
+  const hasSetter = parts.some((p) => SHELL_SETTERS.test(withoutWrappers(p.words)[0] ?? ""));
   // A list of `;`, `&&` and newlines is followed part by part (broker-dirs.mjs).
   const dirsOf = trackDirs(prep, ctx, req.command, { cdTarget, expands, inTree, simples, withoutWrappers });
   const env = {
     ctx, leaves, dirsOf,
-    baseCtx: { ...ctx, staysPut: !parts.some((p) => CD_PROGRAM.test(p.words[0])), leaves },
+    baseCtx: { ...ctx, staysPut: !parts.some((p) => CD_PROGRAM.test(p.words[0])), leaves, hasSetter },
     scratch: ctx.worktree ? path.join(ctx.worktree, ".apm") : null,
     figma: figmaUpload(prep.tree, prep.extras, ctx),
   };
@@ -317,12 +341,12 @@ const RULE_DECISION = new Map([["ask", "pending"], ["allow", "approve"]]);
 
 // A kit default never allows more than the role's policy (pinning the PR head is the one step a read-only role takes beyond it): a profile that narrows `permissions.policies` still narrows.
 // The kit's free Figma MCP tools write to the user's Figma account, so they need the policy's `write` too.
-function narrowed(r, u, figma, policy) {
+function narrowed(r, u, needsWrite, policy) {
   if (r?.tier !== 2 || r.decision !== "allow") return r;
   // A skill's script (rule `skill-script`) is the tool a read-only role was given: the rule refuses a write redirect, so the
   // `write` the local command carries does not need the policy's `write`.
   if (u.skill && r.match === "skill-script") return r;
-  if ((u.cap || figma) && !u.pin && !r.beyondPolicy && !policy.caps.includes(figma ? "write" : u.cap)) return null;
+  if ((u.cap || needsWrite) && !u.pin && !r.beyondPolicy && !policy.caps.includes(needsWrite ? "write" : u.cap)) return null;
   return u.kind === "mcp" && !r.beyondPolicy && !policy.caps.includes("write") ? null : r;
 }
 
@@ -334,12 +358,14 @@ function unitDecision(u, rules, run, policy) {
   let r = firstRule(rules, u);
   // The recognized Figma upload is the one exception, and only for its own rule (it needs the policy's `write` below).
   const figma = !!u.figma && r?.match === "figma-upload";
+  // A loopback curl to a declared port passes only for its own rule (and needs the policy's `write` below).
+  const loopback = !!u.loopback && r?.match === "loopback-curl";
   // The memory edit is the other: its `sed -i` unit is marked only after every file word passed (memorySed).
   const memory = !!u.memory && r?.match === "memory-write";
   // A filing that holds a substitution is still asked: a wait grants nothing, and the card shows the whole line.
   const intake = INTAKE_MATCH.test(r?.match ?? "");
-  if (u.unsafe && r?.decision !== "deny" && !figma && !memory && !intake) r = null;
-  r = narrowed(r, u, figma, policy);
+  if (u.unsafe && r?.decision !== "deny" && !figma && !loopback && !memory && !intake) r = null;
+  r = narrowed(r, u, figma || loopback, policy);
   if (!r) return { ...judge(u, run, policy), tier: 3 };
   return { decision: RULE_DECISION.get(r.decision) ?? "deny", rule: `rule:${r.match}`, cap: u.cap || null, tier: r.tier };
 }
@@ -429,6 +455,8 @@ function judge(u, run, policy) {
   if ("apm" in c) {
     if (!c.apm) return out("pending", "needs:command/apm-flow");
     if (!allows(c.apm, run.role)) return out("deny", `manifest:${c.apm.key}`);
+    // Behind `xargs` the command name is all the broker sees: stdin words can add the subcommand (`echo merge 1 | xargs apm-flow`).
+    if (c.xargs) return out("pending", "needs:command/apm-flow");
     // The output goes to a file in the worktree: the role needs `write` as for any redirect, else it waits.
     if (c.redirect && !policy.caps.includes("write")) return out("pending", `policy:${policy.policy}/no-write`, "write");
     return out("approve", `manifest:${c.apm.key}`);

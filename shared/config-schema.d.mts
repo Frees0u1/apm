@@ -83,6 +83,8 @@ export const EPIC_LABEL_DEF: { name: "Epic"; group: "mode"; color: string; descr
 export const RUNTIME_KINDS: RuntimeEntry["kind"][];
 export const POLICY_NAMES: string[];
 export const CAPABILITY_NAMES: string[];
+export const DEFAULT_RESERVED_LOOPBACK_PORTS: number[];
+export function reservedLoopbackPorts(env?: Record<string, string | undefined>): number[];
 export const DEFAULT_DOMAINS: { name: string; paths: string[]; focus: string }[];
 export const SCHEMA: SchemaNode;
 export const STOPPED_RUN: SchemaNode;
@@ -102,6 +104,6 @@ export function kitDefaults(n?: SchemaNode): Record<string, unknown>;
 export function suggest(word: string, candidates: string[]): string | null;
 export function validateValue(value: unknown, n?: SchemaNode, at?: string[]): Checked;
 export function misplacedKeys(value: unknown, allowed: Scope[], n?: SchemaNode, at?: string[], inherited?: Scope): string[];
-export function coherence(config: unknown): string[];
+export function coherence(config: unknown, env?: Record<string, string | undefined>): string[];
 export function toJsonSchema(n?: SchemaNode, top?: boolean): Record<string, unknown>;
 export function validateRuntimeEntry(e: unknown): string[];

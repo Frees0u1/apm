@@ -22,7 +22,7 @@ const SPECIAL = /^(?:PWD|OLDPWD|_|NODE_.*|TMPDIR|TMP|TEMP|TERM|USER|LOGNAME|LANG
 export const neverFollow = (name) => LOADER_ENV.test(name) || PROGRAM_ENV.test(name) || SPECIAL.test(name);
 
 // A shell word that sets or exports a name for what runs after it: no assignment on such a line is followed.
-const SHELL_SETTERS = /^(?:export|set|declare|typeset|readonly|local|unset|eval|source|\.)$/;
+export const SHELL_SETTERS = /^(?:export|set|declare|typeset|readonly|local|unset|eval|source|\.)$/;
 
 // Whether a part is only plain assignments (`A=1 B="$PWD/x"`): no program, redirect, substitution or brace.
 export const bareAssignment = (part) => part.env.length > 0 && !part.words.length && !part.subs.length && !part.redirects.length && !part.hasSubstitution && !part.hasBrace;

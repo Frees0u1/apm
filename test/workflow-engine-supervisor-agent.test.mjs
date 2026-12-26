@@ -26,6 +26,8 @@ import { bindAuthorizedAgent, bindClaimedAgent, isAuthorizedAgent, readMode, set
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
 import { HELD_TEXT, heldFilings, readFilings } from "../workflow/lib/engine/filings.mjs";
 import { kitDefaults } from "../shared/config-schema.mjs";
+import { VERSION } from "../workflow/lib/skills.mjs";
+import { validateConfig } from "../workflow/lib/config.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
@@ -74,7 +76,7 @@ test("supervisor: created without an approval when a decision is open, then brie
   assert.match(spec.prompt, /Never land on Fridays/);
   assert.match(spec.prompt, /apm-flow decide d-1 <retry\|hold>/);
   assert.match(spec.prompt, /apm-flow decide recommend/);
-  assert.deepEqual(readSession(dir).agent, { kind: "memory", agentId: agent.handle.agentId, provider: "claude", at: new Date(T0).toISOString(), briefs: 1 });
+  assert.deepEqual(readSession(dir).agent, { kind: "memory", agentId: agent.handle.agentId, provider: "claude", at: new Date(T0).toISOString(), briefs: 1, version: VERSION });
   assert.equal(decisions.readDecision(dir, d1.id).briefed.agentId, agent.handle.agentId);
   assert.equal(await briefSupervisor(engine), null, "a decision is briefed once");
 
@@ -1343,6 +1345,54 @@ test("supervisor: kit-default rotation limits rotate the autopilot-bound agent a
   const next = await briefSupervisor(engine);
   assert.equal(next.created, true);
   assert.equal(engine.state.events.read({ kind: "supervisor.authorized" }).at(-1).reason, "rotation");
+});
+
+test("supervisor: with no supervisor key the loaded config rotates a bound agent over 20 briefs, only once idle (#2124 AC-2)", async (t) => {
+  const { dir, mem, engine } = setup(t);
+  const loaded = validateConfig({}).config.supervisor;
+  engine.config = { ...engine.config, supervisor: loaded };
+  setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
+  ask(dir, "run:r0:lost");
+  const first = await briefSupervisor(engine);
+  editSession(dir, (cur) => ({ ...cur, agent: { ...cur.agent, briefs: 25 } }), T0);
+  mem.agents.get(first.agentId).status = "running";
+  for (const n of [1, 2]) {
+    ask(dir, `run:r${n}:lost`);
+    const res = await briefSupervisor(engine);
+    assert.notEqual(res?.created, true, "no rotation while busy");
+    assert.equal(readMode(dir).authorizedAgentId, first.agentId);
+  }
+  idle(mem, first.agentId);
+  const next = await briefSupervisor(engine);
+  assert.equal(next.created, true);
+  assert.notEqual(next.agentId, first.agentId);
+  assert.equal(mem.agents.get(next.agentId).spec.attachments, undefined, "no forked conversation");
+  const authorized = engine.state.events.read({ kind: "supervisor.authorized" }).at(-1);
+  assert.deepEqual([authorized.agentId, authorized.reason], [next.agentId, "rotation"]);
+  const handoff = engine.state.events.read({ kind: "supervisor.handoff" }).at(-1);
+  assert.deepEqual([handoff.reason, handoff.hasContext], ["rotated", false]);
+});
+
+test("supervisor: an agent record of another kit version, or with none, rotates once (#2124 AC-3)", async (t) => {
+  for (const version of ["0.0.1", undefined]) {
+    const { dir, mem, engine } = setup(t);
+    engine.config = { ...engine.config, supervisor: validateConfig({}).config.supervisor };
+    setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
+    ask(dir, "run:r0:lost");
+    const first = await briefSupervisor(engine);
+    editSession(dir, (cur) => ({ ...cur, agent: { ...cur.agent, version } }), T0);
+    idle(mem, first.agentId);
+    ask(dir, "run:r1:lost");
+    const next = await briefSupervisor(engine);
+    assert.equal(next.created, true);
+    assert.notEqual(next.agentId, first.agentId);
+    assert.equal(readSession(dir).agent.version, VERSION);
+    idle(mem, next.agentId);
+    ask(dir, "run:r2:lost");
+    const again = await briefSupervisor(engine);
+    assert.notEqual(again?.created, true, "the replacement does not rotate again");
+    assert.equal(readMode(dir).authorizedAgentId, next.agentId);
+  }
 });
 
 test("transferAuthorizedAgent: moves the binding only from the named agent, in autopilot, with no click pending (#1064 AC-6)", (t) => {

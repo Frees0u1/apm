@@ -188,6 +188,14 @@ review:
 #   trustedDomains:
 #     - docs.example.com
 #
+# permissions.loopbackPorts: TCP ports (1 to 65535) on loopback (127.0.0.1, [::1], localhost) that the implementer may
+# reach with curl (rule loopback-curl). Lists add up across the repository config and a local profile. Reserved ports
+# (6767 Paseo daemon, 8790 web board default, 8787 webhook default, and PASEO_LISTEN) are always refused. Do not list a
+# port that the board or another local control service uses. Example:
+# permissions:
+#   loopbackPorts:
+#     - 3000
+#
 # Overrides for the built-in provider adapters (agy, claude, codex, codebuddy). Placeholders: {prompt} {model} {cwd}.
 # An argument whose placeholder expands to an empty value is dropped.
 # Model tiers (suggested; copy what you want into your local profile): `apm-flow model <issue|role>` prints the
