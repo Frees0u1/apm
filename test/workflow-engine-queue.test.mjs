@@ -500,7 +500,7 @@ test("capacity: cap > 1 allows other runs up to cap and unrelated roles while on
   assert.equal(runs.listRuns(dir, { role: "verifier", pr: 20 }).at(-1)?.state, "running", "unrelated verifier role is unaffected");
 });
 
-test("promoteBacklog: weekly 77%-91% promotes nothing; session 66% promotes at most one issue per tick", async (t) => {
+test("promoteBacklog: weekly 77%-91% promotes nothing; session 61% promotes at most one issue per tick", async (t) => {
   const { mem, engine } = setup(t, {
     issues: [
       { ...issue(40, ["Backlog", "Priority:P1", "Size:S"]), user: { login: "alice", type: "User" }, type: { name: "Bug" } },
@@ -537,7 +537,7 @@ test("promoteBacklog: weekly 77%-91% promotes nothing; session 66% promotes at m
   const t1 = await tick(engine);
   assert.deepEqual(t1.promoted, [], "77% weekly usage promotes nothing");
 
-  // Session usage at 66% with 0 running turns: promotes the first issue, then +1 planned turn pushes 66% + 5% = 71% >= 70% so the second waits.
+  // Session usage at 61% with 0 running turns: promotes the first issue, then +1 planned turn pushes 61% + 10% = 71% >= 70% so the second waits.
   mem.setUsage({
     providers: [
       {
@@ -545,7 +545,7 @@ test("promoteBacklog: weekly 77%-91% promotes nothing; session 66% promotes at m
         status: "available",
         fetchedAt: new Date(T0 - 60_000).toISOString(),
         windows: [
-          { id: "five_hour", label: "5h", usedPct: 66, resetsAt: new Date(T0 + 3 * 3600_000).toISOString() },
+          { id: "five_hour", label: "5h", usedPct: 61, resetsAt: new Date(T0 + 3 * 3600_000).toISOString() },
           { id: "seven_day", label: "7d", usedPct: 40, resetsAt: new Date(T0 + 5 * 86400_000).toISOString() },
         ],
         error: null,
@@ -553,11 +553,11 @@ test("promoteBacklog: weekly 77%-91% promotes nothing; session 66% promotes at m
     ],
   });
   const t2 = await tick(engine);
-  assert.deepEqual(t2.promoted.map((p) => p.issue), [40], "66% session usage promotes at most one issue");
+  assert.deepEqual(t2.promoted.map((p) => p.issue), [40], "61% session usage promotes at most one issue");
   assert.equal(ghCalls.filter(([kind]) => kind === "state").length, 1);
 });
 
-test("promoteBacklog: +1 planned turn adds 5% on top of burn-speed estimate across same-tick promotions", async (t) => {
+test("promoteBacklog: +1 planned turn adds 5% with a covered start across same-tick promotions", async (t) => {
   const { dir, mem, engine } = setup(t, {
     issues: [
       { ...issue(50, ["Backlog", "Priority:P1", "Size:S"]), user: { login: "alice", type: "User" }, type: { name: "Bug" } },
@@ -598,7 +598,7 @@ test("promoteBacklog: +1 planned turn adds 5% on top of burn-speed estimate acro
         status: "available",
         fetchedAt: new Date(T0 - MIN).toISOString(),
         windows: [
-          { id: "five_hour", label: "5h", usedPct: 55, resetsAt: new Date(T0 + 3 * 3600_000).toISOString() },
+          { id: "five_hour", label: "5h", usedPct: 60, resetsAt: new Date(T0 + 3 * 3600_000).toISOString() },
           { id: "seven_day", label: "7d", usedPct: 30, resetsAt: new Date(T0 + 5 * 86400_000).toISOString() },
         ],
         error: null,
@@ -606,9 +606,9 @@ test("promoteBacklog: +1 planned turn adds 5% on top of burn-speed estimate acro
     ],
   });
 
-  // 55% + 10% (speed) = 65% < 70% -> promotes first issue; +1 planned turn adds 5% -> 55% + 15% = 70% >= 70% -> second waits.
+  // The read covers the active turn. Only one promotion fits below 70%.
   const t1 = await tick(engine);
-  assert.deepEqual(t1.promoted.map((p) => p.issue), [50], "second candidate waits because +1 planned turn adds 5% above speed estimate");
+  assert.deepEqual(t1.promoted.map((p) => p.issue), [50], "second candidate waits because +1 planned turn adds 5% to the next turn");
 });
 
 

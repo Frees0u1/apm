@@ -9,6 +9,7 @@ import { dragReducer, mustCloseSheets, noDrag, noOverlays, overlaysReducer } fro
 import { AlreadyRunningDialog } from "./AlreadyRunningDialog";
 import { Draggable, DropZone } from "./dnd";
 import { mergeGates } from "./feed-gate";
+import { OldDataMark } from "./OldDataMark";
 import { FeedGate } from "./FeedGate";
 import { moveDirection, recordTravel } from "./motion";
 import { Btn, Chip, INPUT_FONT_COMPACT, InlineError, MONO, msg, open, PickRow, Sheet, useLastValue, useUi, Press, Card, Empty } from "./kit";
@@ -186,7 +187,8 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
       <KeptMark at={keptAt} />
       {/* The cards read the runs and runtime feeds for their actions; one that failed or stalled shows one row with Retry and does not block the board. */}
       {[...engines].map(([k, e]) => {
-        const gate = mergeGates(e.feeds?.runs, e.feeds?.runtime);
+        const gate = mergeGates(e.feeds?.inbox, e.feeds?.status, e.feeds?.runs, e.feeds?.runtime);
+        if (gate?.stale) return <FeedRow key={k}><OldDataMark gate={gate} what={k} /></FeedRow>;
         return gate?.state === "failed" ? <FeedRow key={k}><FeedGate gate={gate} what={t("tasks.feed.runsAndHolds")} /></FeedRow> : null;
       })}
       <Board

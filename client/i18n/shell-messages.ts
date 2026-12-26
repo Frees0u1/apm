@@ -5,6 +5,8 @@ import type { Message } from "../../shared/i18n/catalogs/en.mjs";
 import { followUpMessages } from "./follow-up-messages.ts";
 
 export const shellMessages = {
+  "common.feed.saved": "Saved {minutes} min ago",
+  "common.feed.justSaved": "Saved less than a minute ago",
   ...followUpMessages,
   // The old-data mark over a view that draws the last good answer while the fresh one is on its way (client/KeptMark.tsx).
   "kept.mark": "Old data from {age} ago",

@@ -8,6 +8,10 @@ import { coherence, validateValue } from "../shared/config-schema.mjs";
 import { detectStacks, detectWebUi, formatProposal, proposeBaseline } from "../workflow/lib/stack.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
 import { useLocalProfile } from "./profile-helper.mjs";
+import { ConfigStore } from "../workflow/lib/config/store.mjs";
+import { repoSlug } from "../workflow/lib/state.mjs";
+import { validateEntry } from "../workflow/lib/config/permission-entries.mjs";
+import { matches } from "../workflow/lib/rules.mjs";
 
 // Fixture repositories are files only: no toolchain ever runs.
 const fixture = (files) => {
@@ -32,6 +36,25 @@ test("stack: each stack gets the expected checks, CI workflow and presets", () =
       const p = proposeBaseline(dir);
       assert.deepEqual(p.stacks.map((s) => s.stack), [stack]);
       assert.deepEqual(p.checks, checks, stack);
+      const expected = {
+        go: ["go test", "go vet", "golangci-lint run"],
+        maven: ["mvn -B test", "mvn -B verify"],
+        gradle: ["./gradlew test", "./gradlew check"],
+        npm: ["npm run lint", "npm run test"],
+        rust: ["cargo test", "cargo clippy", "cargo fmt --check"],
+        python: ["pytest", "ruff check"],
+      };
+      assert.deepEqual(p.permissions.map(e => e.match), expected[stack].map(cmd => `command ${cmd} *`));
+      for (const entry of p.permissions) {
+        assert.equal(entry.stack, stack);
+        assert.equal(entry.role, "implementer");
+        assert.equal(entry.decision, "allow");
+        assert.ok(entry.reason);
+        assert.deepEqual(validateEntry(entry), []);
+        const { match, decision, reason } = entry;
+        assert.deepEqual(validateValue({ permissions: { rules: { implementer: [{ match, decision, reason }] } } }).errors, []);
+        assert.ok(matches(match, { kind: "command", words: match.slice(8, -1).concat("src").split(" ") }));
+      }
       assert.match(p.ci.text, setup, stack);
       assert.equal(p.ci.path, ".github/workflows/apm-checks.yml");
       assert.deepEqual(p.presets.map((x) => x.name), preset ? [preset] : [], stack);
@@ -49,6 +72,7 @@ test("stack: npm proposes only the scripts package.json defines", () => {
   const dir = fixture({ "package.json": JSON.stringify({ scripts: { build: "x" } }) });
   try {
     assert.deepEqual(proposeBaseline(dir).checks, {});
+    assert.deepEqual(proposeBaseline(dir).permissions, []);
     fs.writeFileSync(path.join(dir, "package.json"), "not json");
     assert.deepEqual(proposeBaseline(dir).checks, {});
   } finally {
@@ -73,7 +97,7 @@ test("stack: no marker file is an empty proposal, not an error", () => {
   const dir = fixture({ "README.md": "x" });
   try {
     const p = proposeBaseline(dir);
-    assert.deepEqual(p, { stacks: [], checks: {}, ci: { path: ".github/workflows/apm-checks.yml", text: "" }, presets: [], verification: [] });
+    assert.deepEqual(p, { stacks: [], checks: {}, ci: { path: ".github/workflows/apm-checks.yml", text: "" }, presets: [], verification: [], permissions: [] });
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -144,10 +168,28 @@ const repoWith = (files) => {
 };
 const cliIn = (cwd, ...args) => spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), ...args], { cwd, encoding: "utf8" });
 
+test("stack: uv markers change permissions only", () => {
+  for (const files of [{"uv.lock": ""}, {"uv.toml": ""}, {"pyproject.toml": "[tool.uv]"}, {"pyproject.toml": "[tool.uv.sources]"}]) {
+    const dir = fixture({ "pyproject.toml": "", ...files });
+    try {
+      const p = proposeBaseline(dir);
+      assert.deepEqual(p.checks, { lint: "ruff check .", test: "pytest" });
+      assert.deepEqual(p.permissions.map(e => e.match), ["command uv run pytest *", "command uv run ruff check *"]);
+      assert.match(formatProposal(p), /--no-sync/);
+      assert.ok(!p.permissions.some(e => matches(e.match, { kind: "command", words: ["uv", "run", "--with", "pkg", "pytest", "src"] })));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
 test("init: plain init and --propose write no checks, workflow or preset", () => {
   const repo = repoWith({ "go.mod": "module x\n" });
   try {
     const before = fs.readFileSync(path.join(repo, ".github", "apm.example.yml"), "utf8");
+    const store = new ConfigStore({ root: repo, slug: repoSlug(repo) });
+    const profile = store.profileFile("default");
+    const local = fs.readFileSync(profile, "utf8");
     const plain = cliIn(repo, "init", "--maintainer", "alice");
     assert.equal(plain.status, 0, plain.stderr);
     assert.match(plain.stdout, /detected go: `apm-flow init --propose`/);
@@ -159,9 +201,22 @@ test("init: plain init and --propose write no checks, workflow or preset", () =>
     assert.match(r.stdout, /golangci-lint with errcheck/);
     const j = cliIn(repo, "init", "--propose", "--json");
     assert.equal(JSON.parse(j.stdout).checks.test, "go test ./...");
+    assert.deepEqual(JSON.parse(j.stdout).permissions, proposeBaseline(repo).permissions);
+    for (const e of JSON.parse(j.stdout).permissions) {
+      assert.ok(r.stdout.includes([e.stack, e.role, e.decision, e.match, e.reason].join(" | ")));
+    }
+    assert.match(r.stdout, /permissions entry add --scope repo/);
     assert.equal(fs.readFileSync(path.join(repo, ".github", "apm.example.yml"), "utf8"), before);
     assert.ok(!fs.existsSync(path.join(repo, ".github", "workflows")));
     assert.ok(!fs.existsSync(path.join(repo, ".golangci.yml")));
+    for (const flag of ["--checks", "--ci"]) {
+      const result = cliIn(repo, "init", flag);
+      assert.equal(result.status, 0, result.stderr);
+      const config = fs.readFileSync(path.join(repo, ".github", "apm.example.yml"), "utf8");
+      assert.ok(!config.includes("command go test *"));
+    }
+    assert.equal(fs.readFileSync(profile, "utf8"), local);
+    assert.ok(!fs.existsSync(store.permissionsFile));
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }

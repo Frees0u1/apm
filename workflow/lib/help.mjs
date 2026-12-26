@@ -14,8 +14,8 @@ Setup
                                             with the exact command at anything that needs you, and ends with what is left
   init [--maintainer <login>] [--force]     write ${EXAMPLE_PATH} (shared), issue forms and PR template, and
                                             create and activate your local profile "default" when none is active
-  init --propose [--json]                   detect the stack and print proposed checks, a CI workflow and lint
-                                            presets; writes nothing
+  init --propose [--json]                   detect the stack and print proposed checks, a CI workflow, lint
+                                            presets and permission entries (print only)
   init --checks                             add the proposed checks to ${EXAMPLE_PATH} when it has none
   init --ci [--force]                       write the proposed CI workflow when it is missing (--force replaces it)
   config [--json] [--sources|--view]       the effective config: ${EXAMPLE_PATH}, then the active local profile,
