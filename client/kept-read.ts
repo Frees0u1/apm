@@ -75,9 +75,6 @@ type Kept<T> = { repo: string; contract: { name: string }; views: readonly strin
 export async function readKept<T>(ctx: { queryKey: QueryKey; client?: QueryClient }, how: Kept<T>, run: () => Promise<T>): Promise<T> {
   const { repo, contract, views, good = () => true, store = (v: T) => v } = how;
   const value = await timeRpc(contract, run, views, readsKept(ctx));
-  // The answer is fresh from here, in the same turn that query-core stores it. The seed goes now, not only by the update time: a
-  // fresh answer that lands in the same millisecond as the kept entry, or equals it, still ends the kept state.
-  seeds.delete(idOf(ctx.queryKey));
   if (repo && good(value)) keptPut(repo, keptKey(contract.name), store(value));
   return value;
 }

@@ -14,7 +14,12 @@ import { agentStats, boardPrs, keptStatsSchema, whoami } from "../shared/contrac
 
 const src = (file: string) => readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
 // The tests name an entry by the RPC name, as the hooks do.
-const keptPut = (repo: string, rpcName: string, value: unknown) => storePut(repo, keptKey(rpcName), value);
+// The entry is from an earlier session: it is a few milliseconds old when a test reads it, so a fresh answer has a later time.
+const keptPut = (repo: string, rpcName: string, value: unknown) => {
+  const ok = storePut(repo, keptKey(rpcName), value);
+  for (const start = Date.now(); Date.now() - start < 3;) { /* wait */ }
+  return ok;
+};
 const keptGet = <T>(repo: string, rpcName: string, schema: Parameters<typeof storeGet<T>>[2]) => storeGet(repo, keptKey(rpcName), schema);
 const tick = () => new Promise((resolve) => setTimeout(resolve, 15));
 let n = 0;
