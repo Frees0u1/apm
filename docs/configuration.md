@@ -180,7 +180,13 @@ apm-flow defer 135 --reason "size it first" --until-label 'Size:*'
 apm-flow rules add "Size:S first, then M"
 apm-flow runtime ls
 apm-flow permissions ls                     # "always allow" grants, applied under every profile
+apm-flow permissions entry list [--all]     # every permission entry, with stable IDs
+apm-flow permissions entry add --role implementer --match "rm *" --decision deny --for 7d
+apm-flow permissions entry edit <id> --decision ask
+apm-flow permissions entry remove <id>
 ```
+
+`permissions entry` is for the maintainer only. No agent role can run it. Use `--scope repo` on `add` to write a rule into `.github/apm.example.yml`. The default scope is `local` (`permissions.yml`). `--for` and `--until` work for a local entry only. `edit` cannot change the role or the scope. To move an entry, remove it and add another. `rm` is an alias of `remove`. When your files hold old formats (a grant, or a rule with no `id`), `permissions entry` and `permissions ls` write one migration warning to stderr. The old formats keep working and no file changes. To migrate, give each rule an `id:` and add new ask and deny entries with `permissions entry add`.
 
 Every write is validated before saving. A repository fact in a profile, or a role targeting a provider the profile does not allow, is refused with a reason. Writes happen atomically under a lock and are recorded in the state directory's event log.
 
@@ -246,7 +252,7 @@ balancer:
 Configure role rules and timeouts in your local profile or in `.github/apm.example.yml` (see [headless-permissions.md](headless-permissions.md)):
 
 - `permissions.rules.<role>`: adds allow, ask, or deny rules for a role. Use the key `*` for every role. A rule may also carry `id`, `until` (an ISO time), `reason`, `by` and `at`.
-- Permission entries: the grants in `permissions.yml`, the rules in your profile and the rules in `.github/apm.example.yml` read as one list of entries. Each entry has a role (or `*`), a match, a decision (`allow`, `ask` or `deny`), a scope (`repo` or `local`), an optional `until`, `reason`, `by` and `at`, and a stable ID. Each source keeps its own match syntax. `grants` in `permissions.yml` stay allow-only. New ask and deny entries go to `entries` in the same file. An old rule with no `id` gets a derived ID. A change that matches two entries is refused. The broker applies entries and `until` from #2122. Until then, a rule with `until` applies with no expiry, and the key `*` has no effect. An older apm-flow rejects `*` in `permissions.rules` as a config error, so do not write it into a shared file yet. Use a local entry for a timed permission or one for every role (see [workflow/spec/config.md](../workflow/spec/config.md)).
+- Permission entries: the grants in `permissions.yml`, the rules in your profile and the rules in `.github/apm.example.yml` read as one list of entries. Each entry has a role (or `*`), a match, a decision (`allow`, `ask` or `deny`), a scope (`repo` or `local`), an optional `until`, `reason`, `by` and `at`, and a stable ID. Each source keeps its own match syntax. `grants` in `permissions.yml` stay allow-only. New ask and deny entries go to `entries` in the same file. An old rule with no `id` gets a derived ID. A change that matches two entries is refused. The broker applies your local entries first (the strictest item wins), then the rules of the role, then the rules for `*`. A rule or entry has no effect after its `until`. An `ask` from you always waits for you. An older apm-flow rejects `*` in `permissions.rules` as a config error and ignores `until`, so a shared file with them needs this apm-flow version on every machine. Use a local entry for a timed permission or one for every role (see [workflow/spec/config.md](../workflow/spec/config.md)).
 - `permissions.readable`: lists extra directories every role may read. The skills directories of the built-in providers and of installed Claude plugins are always readable, with no entry.
 - `permissions.askTimeout` (default `5m`): notifies you once about an unanswered permission request. In `autopilot` it sends no push while the supervisor can act, because the supervisor settles routine requests first.
 - `permissions.askTimeoutFatal` (default `60m`): notifies you a second time while the run keeps waiting.

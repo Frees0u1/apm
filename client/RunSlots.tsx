@@ -21,14 +21,14 @@ const runWords = (r: RunRow) => (r.title ? `${runName(r)}, ${r.title}` : runName
 const nothingKey = (filter: RunFilter): MessageKey => (filter === "attention" ? "runs.empty.attention" : "runs.empty.active");
 
 type More = { count: number; loading: boolean; error: string | null; onPress(): void };
-type Section = { rows: RunRow[] | null; loading: boolean; error: string | null; more: number };
+type Section = { rows: RunRow[] | null; loading: boolean; error: string | null; more: number; keptAt?: number | null };
 type Props = {
   data: RunRow[] | null; status: EngineStatus | null; me: string | null; more: More;
   // The runs and status feeds' loading gate: a failed or stalled feed shows its error with Retry in place of the skeleton.
   gate?: FeedGateState | null;
   filter: RunFilter; onFilter(f: RunFilter): void;
   attention: Section & { onRetry(): void };
-  history: { rows: RunRow[] | null; loading: boolean; error: string | null; onRetry(): void };
+  history: { rows: RunRow[] | null; loading: boolean; error: string | null; kept?: boolean; onRetry(): void };
   onOpen(r: RunRow): void; openAgent?: (agentId: string) => void; onSettings(): void;
 };
 type Shown = { run: RunRow; anchor: { x: number; y: number; width: number; height: number } | null };
@@ -50,6 +50,8 @@ export function RunSlotsPanel(p: Props) {
   const holding = slotRuns(slots);
   // Before the attention rows arrive, when their read fails, and while rows past the one page stay unread, the live
   // panel's attention count names the filter.
+  // A failed first read shows its error with Retry; with kept rows (the last good answer, client/kept-read.ts) the rows stay under it.
+  const attentionFailed = !!p.attention.error && ((p.attention.rows ?? []).length === 0 || p.attention.keptAt != null);
   const attentionCount = attentionLabelCount(p.attention.rows, p.attention.error, p.attention.more, p.status.panel.attention ?? 0);
   // Active counts what Active shows: the runs that fill a cell.
   const label = (f: RunFilter) => (
@@ -82,29 +84,30 @@ export function RunSlotsPanel(p: Props) {
       ) : null}
       {empty ? <Muted text={t(nothingKey(filter))} /> : null}
       {filter === "attention" ? (
-        p.attention.error && (p.attention.rows ?? []).length === 0 ? (
-          <InlineError text={t("runs.attention.loadFailed", { error: p.attention.error })} onRetry={p.attention.onRetry} />
-        ) : p.attention.rows === null ? (
-          <Skeleton h={68} r={radius.panel} />
-        ) : !empty ? (
-          <Group>
-            {p.attention.rows.map((r, i) => (
-              <Row key={r.run} first={i === 0} onPress={() => p.onOpen(r)} label={t("runs.attention.openA11y", { run: runWords(r), state: runPill(r.state, r, t).word })}>
-                <View style={{ flexDirection: "row", gap: space[3], alignItems: "center" }}>
-                  <RunAvatar r={r} />
-                  <AttentionText r={r} now={now} />
-                  <StatePill state={r.state} run={r} />
-                </View>
-              </Row>
-            ))}
-          </Group>
-        ) : null
+        <>
+          {attentionFailed ? <InlineError text={t("runs.attention.loadFailed", { error: p.attention.error! })} onRetry={p.attention.onRetry} /> : null}
+          {p.attention.rows === null ? (
+            <Skeleton h={68} r={radius.panel} />
+          ) : !empty && (!attentionFailed || p.attention.keptAt != null) ? (
+            <Group>
+              {p.attention.rows.map((r, i) => (
+                <Row key={r.run} first={i === 0} onPress={() => p.onOpen(r)} label={t("runs.attention.openA11y", { run: runWords(r), state: runPill(r.state, r, t).word })}>
+                  <View style={{ flexDirection: "row", gap: space[3], alignItems: "center" }}>
+                    <RunAvatar r={r} />
+                    <AttentionText r={r} now={now} />
+                    <StatePill state={r.state} run={r} />
+                  </View>
+                </Row>
+              ))}
+            </Group>
+          ) : null}
+        </>
       ) : null}
       {filter === "all" ? (
         <View style={{ gap: space[2] }}>
           <Ended runs={ended} selected={shown?.run.run ?? null} onOpen={open} />
           {p.history.rows === null ? <Skeleton h={68} r={radius.panel} /> : null}
-          {p.history.error && (p.history.rows ?? []).length === 0 ? (
+          {p.history.error && ((p.history.rows ?? []).length === 0 || p.history.kept) ? (
             <InlineError text={t("runs.history.loadFailed", { error: p.history.error })} onRetry={p.history.onRetry} />
           ) : null}
           <RunsMore {...p.more} />

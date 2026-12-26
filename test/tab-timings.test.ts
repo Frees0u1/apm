@@ -8,6 +8,8 @@ import { fileURLToPath } from "node:url";
 import { privateContent } from "../server/github-privacy.mjs";
 import { ALL_VIEWS, createTabTimings, formatTabTimingsText, MAX_TAB_OPENS } from "../client/tab-timings.ts";
 
+  assert.match(src("client/Apm.tsx"), /const current = data.key === key \? data : seed\(\)/);
+  assert.match(src("client/Apm.tsx"), /const keptAt = current.keptAt/);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const src = (file: string) => fs.readFileSync(path.join(root, file), "utf8");
 
@@ -241,7 +243,7 @@ test("each tab marks its first content, the screen starts the opens, and the eng
     ["client/AgentsLite.tsx", /useTabFirstContent\(/],
     ["client/Stats.tsx", /useTabFirstContent\(!loading/],
     ["client/Docs.tsx", /useTabFirstContent\(data !== undefined/],
-    ["client/Apm.tsx", /useTabFirstContent\(status\.data !== null/],
+    ["client/Apm.tsx", /useTabFirstContent\(status !== null/],
   ];
   for (const [file, re] of marks) assert.match(src(file), re, file);
   assert.match(src("client/Apm.tsx"), /\{ trackTiming: views, cachedAtStart: stale \}/);
@@ -277,14 +279,46 @@ test("a read or a push that another view waits for, or that no view waits for, i
 
 test("the shell polls name their view or none, and For you marks the feed cached only when it held data at the open", () => {
   for (const file of ["client/board-context.ts", "client/useWebhookStatus.ts", "client/SupervisorDay.tsx", "client/useRunsPaging.ts", "client/Stats.tsx", "client/Docs.tsx", "client/AgentsTab.tsx"]) {
-    const lines = src(file).split("\n").filter((l) => l.includes("timeRpc(") && !l.startsWith("import"));
+    // A kept read (client/kept-read.ts) times through readKept, which names the views in its `views` field.
+    const lines = src(file).split("\n").filter((l) => (l.includes("timeRpc(") || l.includes("readKept(")) && !l.startsWith("import"));
     assert.ok(lines.length > 0, file);
-    for (const l of lines) assert.match(l, /VIEWS?\)/, `${file}: every timeRpc names its views: ${l.trim()}`);
+    for (const l of lines) assert.match(l, /VIEWS?\b/, `${file}: every timeRpc names its views: ${l.trim()}`);
   }
   assert.match(src("client/RepoEngines.tsx"), /useForYouFeed\(repo, FOR_YOU_VIEW\)/);
+  assert.match(src("client/RepoEngines.tsx"), /ENGINE_STATUS_VIEWS.*=.*\["apm", "agents"\]/);
+  assert.match(src("client/RepoEngines.tsx"), /useShellEngine\(repo, ENGINE_STATUS_VIEWS\)/);
   assert.match(src("client/ReviewBoard.tsx"), /fedAtOpen \? "apm\.for-you" : undefined/);
+  for (const f of ["client/Apm.tsx", "client/AgentsLite.tsx", "client/AgentsTab.tsx"]) {
+    assert.match(src(f), /fedAtOpen \? "apm\.engine\.status" : undefined/, f);
+    assert.match(src(f), /useSharedSubTiming\("apm\.engine\.status",/, f);
+  }
   assert.match(src("client/Screen.tsx"), /tabTimings\.reset\(\)/);
   assert.match(src("client/Screen.tsx"), /if \(!boardShown\) tabTimings\.ensure\(null\)/);
+});
+
+test("switching to APM or Agents before the shell's first status push still records the push on that open", () => {
+  const k = clock();
+  const tt = createTabTimings(k);
+  // Shell subscription starts while Tasks is open: not recorded on Tasks.
+  tt.ensure("tasks|a/b", "Tasks", "a/b", "tasks");
+  const shellHandle = tt.startSub("apm.engine.status", ["apm", "agents"]);
+  // User switches to APM before the first push arrives: APM registers a shared-sub timing part.
+  k.at(1050);
+  tt.ensure("apm|a/b", "APM", "a/b", "apm");
+  const apmHandle = tt.startSub("apm.engine.status", ["apm"]);
+  // First push arrives at 1120 ms: both handles end, APM records 70 ms before ready/drawn.
+  k.at(1120);
+  shellHandle.end("ok");
+  apmHandle.end("ok");
+  const id = tt.currentId()!;
+  tt.markReady(id, "APM");
+  k.at(1130);
+  tt.markDrawn(id);
+  const [apm, tasks] = tt.snapshot();
+  assert.deepEqual(tasks.subs, []);
+  assert.deepEqual(apm.subs, [{ name: "apm.engine.status", ms: 70, status: "ok" }]);
+  assert.equal(apm.lastDataMs, 70);
+  assert.equal(apm.renderMs, 10);
 });
 
 test("timeRpc records the round trip of a read on the running open, and the word error for a read that throws", async () => {

@@ -105,12 +105,16 @@ export function formatPromotion(p, now = Date.now()) {
   return `${what} · ${p.why}${p.quota ? ` · ${p.quota}` : ""} · ${age(p.at, now)} ago`;
 }
 
+// The follow-up id of a follow-up report job; the board shows Queued on that item from it.
+const followUpOf = (e) => e.job?.followUp ?? e.followUp ?? null;
+
 export function normalizeQueued(entries) {
   return (entries || []).map((e) => ({
     role: e.job?.role ?? e.role ?? null,
     phase: e.job?.phase ?? e.phase ?? null,
     issue: e.job?.issue ?? e.issue ?? null,
     pr: e.job?.pr ?? e.pr ?? null,
+    followUp: followUpOf(e),
     attempt: e.job?.attempt ?? e.attempt ?? 1,
     at: e.at ?? null,
     reasons: Array.isArray(e.reasons) ? e.reasons : [],

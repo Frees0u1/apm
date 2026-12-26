@@ -603,7 +603,7 @@ function rulesChecks(config, { root, slug, dir }) {
   const add = (r) => r && results.push(r);
   try {
     const store = new ConfigStore({ root, slug });
-    add(rulesGapsCheck(config, { grants: store.grants(), cwd: root, state: dir }));
+    add(rulesGapsCheck(config, { grants: store.localPermissions(), cwd: root, state: dir }));
     add(grantsCheck(store.grants()));
     add(readableCheck(config));
     add(notifyCheck(config));

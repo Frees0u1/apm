@@ -3,10 +3,9 @@
 // subscription the server pushes (server/apm.ts); every write is an RPC that answers with what the CLI said.
 import { useRpc } from "@getpaseo/plugin/client";
 import { ScrollView, useToast, type ToastApi } from "@getpaseo/plugin/client/ui";
-import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
 import { RefreshControl, View } from "react-native";
-import { ignore } from "../shared/ignore.mjs";
 import {
   engineStatus, forYouFeed, inbox, runsFeed, runtimeFeed, supervisorBindClaim, supervisorStart, whoami,
   type EngineStatus, type FeedGateState, type RepoEngineSnapshot, type RuntimeEntry,
@@ -14,7 +13,7 @@ import {
 import { keptGet, keptPut, type KEPT_CONTRACTS } from "./kept-data";
 import type { ZodType } from "zod";
 import { engineStatusSchema, inboxSchema, runsFeedSchema, runtimeFeedSchema, forYouFeedSchema } from "../shared/contracts";
-import { feedGate, mergeGates } from "./feed-gate";
+import { feedGate, mergeGates, matchesRepo, savedFeed } from "./feed-gate";
 import { useT } from "./i18n";
 import { useAct, type Act } from "./act";
 import { useBoardSubscription } from "./board-subscription";
@@ -23,9 +22,11 @@ import { RecentActivity, Runtime } from "./ApmSide";
 import { EngineBanners } from "./EngineBanners";
 import { EnginePanel } from "./EnginePanel";
 import { useUi } from "./kit";
-import { refreshApm, useUserRefresh } from "./refresh";
+import { keptOptions, readKept } from "./kept-read";
+import { LIST_GC_MS, refreshApm, useUserRefresh } from "./refresh";
+import { useShellFeeds } from "./RepoEngines";
 import { ALL_VIEWS, TAB } from "./tab-timings.ts";
-import { timeRpc, useTabFirstContent } from "./useTabTiming";
+import { useSharedSubTiming, useTabFirstContent } from "./useTabTiming";
 import { contentWidth, space } from "./tokens";
 
 /* ---------- Data ---------- */
@@ -37,22 +38,26 @@ import { contentWidth, space } from "./tokens";
 const NO_VIEWS: readonly string[] = [];
 const AGENTS_VIEW: readonly string[] = ["agents"];
 const APM_VIEW: readonly string[] = ["apm"];
-function useFeed<T>(sub: Parameters<typeof useBoardSubscription>[0], repo: string, name: keyof typeof KEPT_CONTRACTS, schema: ZodType<T>, views: readonly string[] = NO_VIEWS) {
+function useFeed<T extends { repo: string }>(sub: Parameters<typeof useBoardSubscription>[0], repo: string, name: keyof typeof KEPT_CONTRACTS, schema: ZodType<T>, views: readonly string[] = NO_VIEWS) {
   const t = useT();
   const key = repo.toLowerCase();
   const seed = (): { key: string; value: T | null; keptAt: number | null } => {
     const saved = keptGet(key, name, schema);
-    return { key, value: saved?.value ?? null, keptAt: saved?.savedAt ?? null };
+    return savedFeed(key, saved);
   };
   const [data, setData] = useState(seed);
-  if (data.key !== key) setData(seed());
-  const keptAt = data.keptAt;
+  const current = data.key === key ? data : seed();
+  if (current !== data) setData(current);
+  const keptAt = current.keptAt;
   const stale = keptAt !== null;
-  const state = useBoardSubscription(sub, { repo }, (e) => {
+  const compact = name === "engineStatus";
+  const input = useMemo(() => (compact ? { repo, compact: true } : { repo }), [repo, compact]);
+  const state = useBoardSubscription(sub, input, (e) => {
+    if (!matchesRepo(key, e as T)) return;
     keptPut(key, name, e);
     setData({ key, value: e as T, keptAt: null });
   }, { trackTiming: views, cachedAtStart: stale });
-  const value = data.value;
+  const value = current.value;
   const g = feedGate(t, state, value !== null, stale);
   const gate = useMemo<FeedGateState>(() => ({ stale, keptAt, state: g.state, error: g.error, retry: state.retry }), [stale, keptAt, g.state, g.error, state.retry]);
   return { data: value, state, gate, stale, keptAt };
@@ -60,14 +65,14 @@ function useFeed<T>(sub: Parameters<typeof useBoardSubscription>[0], repo: strin
 // Agents › Lite reads the same two feeds as the Engine panel: the live runs (with the rows' paging fields) and the runtime holds.
 export const useRunsFeed = (repo: string) => useFeed(runsFeed as never, repo, "runsFeed", runsFeedSchema, ALL_VIEWS);
 export const useRuntimeFeed = (repo: string) => useFeed(runtimeFeed as never, repo, "runtimeFeed", runtimeFeedSchema, ALL_VIEWS);
-export const useEngineStatus = (repo: string, views?: readonly string[]) => useFeed(engineStatus as never, repo, "engineStatus", engineStatusSchema, views);
+const useEngineStatus = (repo: string, views?: readonly string[]) => useFeed(engineStatus as never, repo, "engineStatus", engineStatusSchema, views);
 // The For you model of the repository (`apm.for-you`, server/for-you.ts): Needs you and the For you badge read it.
 export const useForYouFeed = (repo: string, views?: readonly string[]) => useFeed(forYouFeed as never, repo, "forYouFeed", forYouFeedSchema, views);
 // The shell's part: the status (Supervisor outbox) and the inbox (the engine chip, the Tasks cards, the answered cards).
-type ShellEngine =Pick<RepoEngineSnapshot, "status" | "inbox" | "inboxError"> & { gates: { status: FeedGateState; inbox: FeedGateState } };
+export type ShellEngine = Pick<RepoEngineSnapshot, "status" | "inbox" | "inboxError"> & { gates: { status: FeedGateState; inbox: FeedGateState } };
 export function useShellEngine(repo: string, views?: readonly string[]): ShellEngine {
   const status = useEngineStatus(repo, views);
-  const box = useFeed(inbox as never, repo, "inbox", inboxSchema, views);
+  const box = useFeed(inbox as never, repo, "inbox", inboxSchema);
   return {
     status: status.data,
     inbox: box.data,
@@ -77,7 +82,7 @@ export function useShellEngine(repo: string, views?: readonly string[]): ShellEn
   };
 }
 // The part that For you, Tasks and Agents open: the live runs, the queued jobs and the runtime holds.
-type TabEngine =Pick<RepoEngineSnapshot, "runs" | "queued" | "runtime" | "runtimeError"> & { gates: { runs: FeedGateState; runtime: FeedGateState } };
+type TabEngine = Pick<RepoEngineSnapshot, "runs" | "queued" | "runtime" | "runtimeError"> & { gates: { runs: FeedGateState; runtime: FeedGateState } };
 export function useTabEngine(repo: string): TabEngine {
   const runs = useFeed(runsFeed as never, repo, "runsFeed", runsFeedSchema, ALL_VIEWS);
   const runtime = useFeed(runtimeFeed as never, repo, "runtimeFeed", runtimeFeedSchema, ALL_VIEWS);
@@ -89,21 +94,25 @@ export function useTabEngine(repo: string): TabEngine {
   };
 }
 export function useRepoEngineSnapshot(repo: string): RepoEngineSnapshot {
-  const { gates: shellGates, ...shell } = useShellEngine(repo, AGENTS_VIEW);
+  const { gates: shellGates, ...shell } = useShellFeeds(repo);
   const { gates: tabGates, ...tab } = useTabEngine(repo);
   return { ...shell, ...tab, feeds: { ...shellGates, ...tabGates } };
 }
 
 // The maintainer's gh login, so a run they started reads "started by you".
-export function useMe(): string | null {
+// The last good name is kept per repository (client/kept-read.ts), so the label is there at once; a failed read keeps it.
+const ME_STALE_MS = 5 * 60_000;
+export function useMe(repo: string): string | null {
   const fetch = useRpc(whoami);
-  const [me, setMe] = useState<string | null>(null);
-  useEffect(() => {
-    let live = true;
-    timeRpc(whoami, () => fetch({}), AGENTS_VIEW).then((r) => live && setMe(r.user)).catch((e) => ignore("the signed-in name is only a label; the view works without it", e));
-    return () => { live = false; };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps -- run once on mount; the rpc function is new every render
-  return me;
+  const key = ["apm", "me", repo] as const;
+  const q = useQuery({
+    queryKey: key,
+    // The signed-in name is only a label: a failed read leaves it empty and the view works without it.
+    queryFn: (ctx) => readKept(ctx, { repo, contract: whoami, views: AGENTS_VIEW, good: (r) => r.user !== null && r.error === null }, () => fetch({})),
+    retry: false, gcTime: LIST_GC_MS,
+    ...keptOptions({ key, repo, name: whoami.name, schema: whoami.output, staleMs: ME_STALE_MS }),
+  });
+  return q.data?.user ?? null;
 }
 
 /* ---------- The APM view (9.2) ---------- */
@@ -123,10 +132,12 @@ export function ApmView(p: { repo: string; onSettings(repo: string): void; openA
 function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: string) => void; onSettings(): void }) {
   const { c, compact } = useUi();
   const qc = useQueryClient();
-  const status = useEngineStatus(p.repo, APM_VIEW);
+  const { status, gates } = useShellFeeds(p.repo);
+  const [fedAtOpen] = useState(() => status !== null);
   const feed = useRunsFeed(p.repo);
   const runtime = useRuntimeFeed(p.repo);
-  useTabFirstContent(status.data !== null || status.gate.state === "failed", { label: TAB.apm });
+  useSharedSubTiming("apm.engine.status", status !== null, gates.status.state === "failed", APM_VIEW);
+  useTabFirstContent(status !== null || gates.status.state === "failed", { label: TAB.apm, cached: fedAtOpen ? "apm.engine.status" : undefined });
   const a = useAct(p.toast);
   const startSupervisor = useRpc(supervisorStart);
   const bindClaim = useRpc(supervisorBindClaim);
@@ -134,14 +145,14 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
   const pull = useUserRefresh(() => refreshApm(qc));
   // The Engine panel counts the live runs from the feed; the Runs panel itself is in Agents › Lite.
   // A failed or stalled status feed shows its error with Retry where the Engine panel's skeleton stood (FeedGate).
-  const engine = <EnginePanel repo={p.repo} data={status.data} gate={status.data ? mergeGates(status.gate, feed.gate) ?? status.gate : status.gate} runs={feed.data?.runs ?? null} a={a} openAgent={p.openAgent} onSettings={p.onSettings} />;
-  const side = <SidePanels repo={p.repo} status={status.data} runtime={runtime.data} gate={runtime.gate} a={a} />;
+  const engine = <EnginePanel repo={p.repo} data={status} gate={status ? mergeGates(gates.status, feed.gate) ?? gates.status : gates.status} runs={feed.data?.runs ?? null} a={a} openAgent={p.openAgent} onSettings={p.onSettings} />;
+  const side = <SidePanels repo={p.repo} status={status} runtime={runtime.data} gate={runtime.gate} a={a} />;
   const gap = compact ? space[4] : space[5];
   return (
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: compact ? space[3] : space[6], paddingTop: space[2], paddingBottom: space[7] }}
       refreshControl={compact ? <RefreshControl refreshing={pull.refreshing} onRefresh={pull.start} tintColor={c.foregroundMuted} /> : undefined}>
       <View style={{ width: "100%", maxWidth: contentWidth.panel, alignSelf: "center", gap }}>
-        <EngineBanners data={status.data} a={a} repo={p.repo} onCreateSupervisor={() => startSupervisor({ repo: p.repo })} onBindClaim={() => bindClaim({ repo: p.repo })} />
+        <EngineBanners data={status} a={a} repo={p.repo} onCreateSupervisor={() => startSupervisor({ repo: p.repo })} onBindClaim={() => bindClaim({ repo: p.repo })} />
         <View style={{ gap }}>{engine}{side}</View>
       </View>
     </ScrollView>

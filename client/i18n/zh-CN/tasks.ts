@@ -147,6 +147,7 @@ const tasks: Partial<Record<MessageKey, Message>> = {
   "brief.handOff.waiting": "等待 {pool} 额度",
   "brief.handOff.waitingResets": "等待 {pool} 额度 · {resets}重置",
   "brief.handOff.itsProvider": "其提供方",
+  "brief.handOff.stale": "用量显示 {pool} 可用，但本轮因额度被拒。凭据可能已过期？运行 `apm-flow quota restored {provider}`",
   "brief.handOff.to": "交接给 {target}",
   "brief.handOff.toNoQuota": "交接给 {target}（无额度）",
   "brief.handOff.a11y": "将 {run} 交接给 {target}",

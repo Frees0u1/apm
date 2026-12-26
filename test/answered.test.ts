@@ -47,7 +47,7 @@ test("overlayNeedsYou: an answered card leaves the model, and the counts and the
   a.answer("o/r", "p:r1:q1", T);
   const shown = a.overlayNeedsYou("o/r", model, T + 1);
   assert.deepEqual(shown.items.map((i) => i.key), ["d:d2", "pr:7"]);
-  assert.deepEqual(shown.counts, { question: 0, approval: 0, run: 1, pr: 1 });
+  assert.deepEqual(shown.counts, { question: 0, approval: 0, run: 1, pr: 1, followUp: 0 });
   assert.equal(shown.total, 2);
   // Another repository's answers and an expired record change nothing.
   assert.equal(a.overlayNeedsYou("o/other", model, T + 1), model);

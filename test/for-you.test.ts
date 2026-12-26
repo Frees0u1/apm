@@ -6,6 +6,7 @@ import {
   FOR_YOU_CATEGORIES,
   IN_FLIGHT_STAGES,
   queueCompare,
+  type ForYouFollowUpItem,
   type ForYouPrInput,
 } from "../shared/for-you.mjs";
 import {
@@ -73,7 +74,7 @@ test("AC-1: shared/for-you.mjs has zero Node imports and handles empty input", (
     needsYou: {
       items: [],
       handled: [],
-      counts: { question: 0, approval: 0, run: 0, pr: 0 },
+      counts: { question: 0, approval: 0, run: 0, pr: 0, followUp: 0 },
       total: 0,
     },
     inFlight: [],
@@ -173,12 +174,13 @@ test("AC-2 & AC-3: Needs you categories, order (question, approval, run, pr), ne
   assert.doesNotThrow(() => forYouSchema.parse(result));
 
   // Category counts and total.
-  assert.deepEqual(FOR_YOU_CATEGORIES, ["question", "approval", "run", "pr"]);
+  assert.deepEqual(FOR_YOU_CATEGORIES, ["question", "approval", "run", "pr", "followUp"]);
   assert.deepEqual(result.needsYou.counts, {
     question: 3, // d-ask-old, r1:q1, r2:q2
     approval: 2, // r3:p1, r4:p2
     run: 7, // 6 known run kinds + 1 unknown kind
     pr: 4, // 201 (ready), 202 (needsYou hold), 203 (outside-APM hold), 299 (orphan hold)
+    followUp: 0,
   });
   assert.equal(result.needsYou.total, 16);
   assert.equal(result.needsYou.items.length, 16);
@@ -633,4 +635,37 @@ test("#1938 review: a Manual PR with a no-agent Working hold and red CI, a verif
   const managed = { ...hold, needsYou: false };
   const out = classifyForYou({ prs: [{ ...base, manual: false, checks: "fail" as const }], mergeQueue: { paused: null, prs: [], holds: [managed] } });
   assert.equal(out.needsYou.items.length, 0);
+});
+
+test("#2146 AC-4: a follow-up card for an unseen needs-attention or done report, and the counts", () => {
+  const rep = (status: string, at: string) => ({ at, run: null, status, summary: `s ${status}`, changes: [], action: null });
+  const base = { id: "fu-1", title: "Does #12 land?", subject: 12 };
+  const model = (followUps: unknown[], supervisorMode: "autopilot" | null = null) => classifyForYou({ followUps: followUps as never, supervisorMode });
+  const cards = (m: ReturnType<typeof classifyForYou>) => m.needsYou.items.filter((i): i is ForYouFollowUpItem => i.kind === "followUp");
+
+  // An unseen needs-attention or done report is one card with the key of its time.
+  for (const status of ["needs-attention", "done"]) {
+    const m = model([{ ...base, seenAt: null, reports: [rep("on-track", "2026-12-26T08:00:00Z"), rep(status, "2026-12-26T09:00:00Z")] }]);
+    assert.deepEqual(cards(m).map((i) => i.key), ["f:fu-1:2026-12-26T09:00:00Z"], status);
+    assert.deepEqual(m.needsYou.counts, { question: 0, approval: 0, run: 0, pr: 0, followUp: 1 });
+    assert.equal(m.needsYou.total, 1);
+    assert.deepEqual(cards(m)[0].followUp, { id: "fu-1", title: "Does #12 land?", subject: 12 });
+  }
+  // A record without seenAt (an older engine) counts as unseen.
+  assert.equal(cards(model([{ id: "fu-2", title: "t", reports: [rep("done", "2026-12-26T09:00:00Z")] }])).length, 1);
+  // Seen: no card, also when the report has the same time as the mark.
+  assert.equal(cards(model([{ ...base, seenAt: "2026-12-26T09:00:01Z", reports: [rep("needs-attention", "2026-12-26T09:00:00Z")] }])).length, 0);
+  assert.equal(cards(model([{ ...base, seenAt: "2026-12-26T09:00:00Z", reports: [rep("done", "2026-12-26T09:00:00Z")] }])).length, 0);
+  // A later report after the mark is a card again.
+  const later = model([{ ...base, seenAt: "2026-12-26T09:00:01Z", reports: [rep("needs-attention", "2026-12-26T09:00:00Z"), rep("done", "2026-12-26T10:00:00Z")] }]);
+  assert.deepEqual(cards(later).map((i) => i.key), ["f:fu-1:2026-12-26T10:00:00Z"]);
+  // The latest report decides: on-track and unknown give no card, and so does a record with no report.
+  for (const status of ["on-track", "unknown"]) assert.equal(cards(model([{ ...base, seenAt: null, reports: [rep("needs-attention", "2026-12-26T08:00:00Z"), rep(status, "2026-12-26T09:00:00Z")] }])).length, 0, status);
+  assert.equal(model([{ ...base, seenAt: null, reports: [] }]).needsYou.total, 0);
+  // Autopilot: every active card carries a status, and a follow-up is out of the supervisor's scope.
+  const auto = model([{ ...base, seenAt: null, reports: [rep("done", "2026-12-26T09:00:00Z")] }], "autopilot");
+  assert.equal(cards(auto)[0].supervisorStatus?.state, "out-of-scope");
+  // Newest report first.
+  const two = model([{ ...base, seenAt: null, reports: [rep("done", "2026-12-26T08:00:00Z")] }, { id: "fu-2", title: "t", seenAt: null, reports: [rep("done", "2026-12-26T09:00:00Z")] }]);
+  assert.deepEqual(cards(two).map((i) => i.key), ["f:fu-2:2026-12-26T09:00:00Z", "f:fu-1:2026-12-26T08:00:00Z"]);
 });

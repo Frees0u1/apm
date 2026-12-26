@@ -286,6 +286,14 @@ export function quotaCheck(config, usage, target, pct, nowOrOpts = Date.now()) {
   return { over: false, used: Math.max(0, ...u.windows.filter((w) => !isLongWindow(w)).map((w) => w.usedPct)), pct, resetsAt: null, detail: shown };
 }
 
+// Whether the usage of a pool is known and below its pause threshold: the provider shows quota left. Unknown usage and a
+// provider with no windows are not "available" (the same test as the `fresh` option of a quota card).
+export function usageAvailable(config, usage, target, now = Date.now()) {
+  const pct = quotaSettingsFor(config, target).pausePercent;
+  const check = quotaCheck(config, usage, target, pct, { now, weeklyPct: pct });
+  return !(check.over || check.detail === "usage unknown" || check.detail === "no windows");
+}
+
 // The providerStatus admit() calls: unavailable when the guard is on and a window is over the threshold (for a new
 // implementation, the lower of it and quota.startWorkPercent). Under admission: true, also applies the running-turn
 // estimate and per-pool burst pacing (skipped for resumeRun).

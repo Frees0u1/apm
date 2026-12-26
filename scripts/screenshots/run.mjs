@@ -423,7 +423,7 @@ try {
     }
     // brief-*: press a crate or a robot of issue 219, so the picture shows the task brief it opens.
     if (state.startsWith("brief")) {
-      const targetRe = state === "brief-robot"
+      const targetRe = state === "brief-robot" || state === "brief-stale"
         ? new RegExp(patternFromTemplate(await tr(page, "agents.booth.repoRobotOpenA11y", "__WHO__, __STATE__. Open", { who: "__WHO__", state: "__STATE__" }), { __WHO__: ".*implementer.*", __STATE__: ".*" }).source, "i")
         : patternFromTemplate(await tr(page, "agents.crate.openA11y", "__LABEL__. Open", { label: "__LABEL__" }), { __LABEL__: "#219 .*" });
       await page.getByRole("button", { name: targetRe }).first().click();

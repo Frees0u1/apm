@@ -103,6 +103,12 @@ test("codex: the launch options are Paseo's providerOptions of the role's sandbo
   const writer = compile(config, "implementer", "codex", { gitcommon: "/r/.git" });
   assert.deepEqual(writer.launch, { sandbox_mode: "workspace-write", sandbox_workspace_write: { network_access: true, writable_roots: ["/r/.git"] } });
   assert.deepEqual(writer.args, ["--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true", "-c", 'sandbox_workspace_write.writable_roots=["/r/.git"]']);
+  // A linked worktree: Codex makes its own git directory read-only, which overrides the writable common one, so both are roots.
+  const linked = compile(config, "implementer", "codex", { gitcommon: "/r/.git", gitdir: "/r/.git/worktrees/w" });
+  assert.deepEqual(linked.launch.sandbox_workspace_write.writable_roots, ["/r/.git", "/r/.git/worktrees/w"]);
+  assert.ok(linked.args.includes('sandbox_workspace_write.writable_roots=["/r/.git","/r/.git/worktrees/w"]'));
+  // A primary checkout has an empty {gitdir}: only {gitcommon}.
+  assert.deepEqual(compile(config, "implementer", "codex", { gitcommon: "/r/.git", gitdir: "" }).launch.sandbox_workspace_write.writable_roots, ["/r/.git"]);
   // The headless command line stays read-only; an engine run must still write its scratch files and outbox under .apm/.
   const planner = compile(config, "planner", "codex", { gitcommon: "/r/.git" });
   assert.deepEqual(planner.args, ["--sandbox", "read-only"]);

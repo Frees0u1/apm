@@ -411,8 +411,8 @@ test("panel: queued lists every queue.json job with its refusal reasons, or none
   const p = panelState({ config, dir, store, now: T0 });
   assert.equal(p.queue, 2);
   assert.deepEqual(p.queued, [
-    { role: "implementer", phase: "revise", issue: 246, pr: 246, attempt: 2, at, reasons: ["capacity: 1 of 1 implementer slots busy"], selfClearing: false },
-    { role: "verifier", phase: null, issue: null, pr: 144, attempt: 1, at, reasons: [], selfClearing: false },
+    { role: "implementer", phase: "revise", issue: 246, pr: 246, followUp: null, attempt: 2, at, reasons: ["capacity: 1 of 1 implementer slots busy"], selfClearing: false },
+    { role: "verifier", phase: null, issue: null, pr: 144, followUp: null, attempt: 1, at, reasons: [], selfClearing: false },
   ]);
   // A job a maintainer start replaced keeps its old selfClearing but has no reasons yet: not self-clearing until admission refuses it again.
   writeJson(path.join(dir, "queue.json"), { v: 1, jobs: [{ key: "a", job: { role: "implementer", issue: 246, phase: "revise" }, at, reasons: [], selfClearing: true }] });
@@ -829,7 +829,7 @@ test("live panel parts: each part equals its slice of the whole live panel, and 
   const head = { v: 1, live: true, at: whole.at };
   const statusKeys = ["health", "stale", "alerts", "supervisorMode", "supervisorDeadLetters", "supervisor", "preflight", "nonBlocking", "hostThrottle", "profile", "runtime", "narrative", "outbox", "watch", "models", "decisions", "permissions", "mergeQueue", "attention", "capacity", "providers", "queue"];
   assert.deepEqual(strip(liveStatusPart(input)), strip({ ...head, ...slice(statusKeys), liveRuns: 2 }));
-  assert.deepEqual(strip(liveInboxPart(input)), strip({ ...head, ...slice(["decisions", "permissions", "noVerdict", "mergeQueue", "supervisorMode", "supervisorInbox"]) }));
+  assert.deepEqual(strip(liveInboxPart(input)), strip({ ...head, ...slice(["followUps", "decisions", "permissions", "noVerdict", "mergeQueue", "supervisorMode", "supervisorInbox"]) }));
   assert.deepEqual(strip(liveRunsPart(input)), strip({ ...head, ...slice(["runs", "runsTotal", "runsMore", "runsCursor", "queued"]) }));
   assert.deepEqual(strip(liveRuntimePart(input)), strip({ ...head, ...slice(["runtime", "runtimeError"]) }));
   assert.deepEqual(strip(liveSidebarPart(input)), strip({
@@ -838,7 +838,7 @@ test("live panel parts: each part equals its slice of the whole live panel, and 
   }));
   assert.equal(liveSidebarPart(input).paused, true, "the fixture's all-provider pause shows");
   assert.equal(whole.decisions.length, 1);
-  assert.deepEqual(Object.keys(whole), ["v", "live", "at", "health", "stale", "alerts", "supervisorMode", "supervisorDeadLetters", "supervisorInbox", "supervisor", "preflight", "nonBlocking", "hostThrottle", "profile", "runtime", "runtimeError", "paused", "narrative", "outbox", "watch", "stalls", "models", "decisions", "permissions", "noVerdict", "toApprove", "mergeQueue", "runs", "day", "runsTotal", "runsMore", "runsCursor", "attention", "capacity", "providers", "queue", "queued", "signals", "promotions", "relays"], "the whole live panel keeps its fields in their order");
+  assert.deepEqual(Object.keys(whole), ["v", "live", "at", "health", "stale", "alerts", "supervisorMode", "supervisorDeadLetters", "supervisorInbox", "followUps", "supervisor", "preflight", "nonBlocking", "hostThrottle", "profile", "runtime", "runtimeError", "paused", "narrative", "outbox", "watch", "stalls", "models", "decisions", "permissions", "noVerdict", "toApprove", "mergeQueue", "runs", "day", "runsTotal", "runsMore", "runsCursor", "attention", "capacity", "providers", "queue", "queued", "signals", "promotions", "relays"], "the whole live panel keeps its fields in their order");
 });
 
 test("live panel parts: the sidebar and inbox parts read no provider usage and the sidebar builds no run rows, no runtime list and no models (#1559)", (t) => {
@@ -1179,4 +1179,40 @@ test("live panel in autopilot: supervisorInbox is populated without reading even
   assert.equal(liveInboxPart({ config, dir, store, now: T0 + 1 }).supervisorInbox, null);
   setMode(dir, "idle", { by: "alice", now: T0 + 2 });
   assert.equal(liveInboxPart({ config, dir, store, now: T0 + 2 }).supervisorInbox, null);
+});
+
+test("the inbox part and the live panel carry the follow-up rows without question and hints, and the schemas accept a panel without them (#2146 AC-3)", async (t) => {
+  const { addFollowUp, markFollowUpSeen, recordFollowUpReport } = await import("../workflow/lib/engine/follow-ups.mjs");
+  const { liveInboxSchema } = await import("../shared/panel.ts");
+  const { input, engine } = partsFixture(t);
+  assert.deepEqual(liveInboxPart(input).followUps, [], "no record gives an empty list");
+  addFollowUp(engine.state, { title: "Does #12 land?", question: "private question", hints: ["private hint"], subject: "12", schedule: { time: "22:00", days: "mon,thu" } }, { now: T0 });
+  recordFollowUpReport(engine.state, "fu-1", { status: "needs-attention", summary: "CI is red", changes: ["a"], action: "fix it" }, { run: "r1", now: T0 });
+  markFollowUpSeen(engine.state, "fu-1", { now: T0 + 1000 });
+  const rows = liveInboxPart(input).followUps;
+  assert.deepEqual(livePanelState(input).followUps, rows);
+  assert.equal(rows.length, 1);
+  assert.deepEqual(Object.keys(rows[0]), ["id", "title", "subject", "schedule", "scheduleOn", "nextReportAt", "lastSkip", "seenAt", "reports"]);
+  assert.deepEqual([rows[0].id, rows[0].subject, rows[0].schedule, rows[0].scheduleOn, rows[0].seenAt], ["fu-1", 12, { time: "22:00", days: ["mon", "thu"] }, true, new Date(T0 + 1000).toISOString()]);
+  assert.equal(rows[0].reports[0].status, "needs-attention");
+  assert.doesNotMatch(JSON.stringify(rows), /private/);
+  const inbox = JSON.parse(JSON.stringify(liveInboxPart(input)));
+  assert.doesNotThrow(() => liveInboxSchema.parse(inbox));
+  const { followUps, ...old } = inbox;
+  assert.ok(followUps);
+  assert.doesNotThrow(() => liveInboxSchema.parse(old), "a panel from an older engine has no followUps");
+  const whole = JSON.parse(JSON.stringify(livePanelState(input)));
+  delete whole.followUps;
+  assert.doesNotThrow(() => panelSchema.parse(whole));
+});
+
+test("a stored record without lastSkip or seenAt reads both as null, and both panel schemas accept it (#2146)", async (t) => {
+  const { liveInboxSchema } = await import("../shared/panel.ts");
+  const { input, engine } = partsFixture(t);
+  // The shape before lastSkip and seenAt: JSON drops an absent field.
+  engine.state.doc("follow-ups").set({ v: 1, seq: 1, followUps: [{ id: "fu-1", title: "old", question: "q", subject: null, hints: [], schedule: null, scheduleOn: false, until: null, createdBy: null, createdAt: new Date(T0).toISOString(), lastReportAt: null, nextReportAt: null, reports: [] }] });
+  const [row] = liveInboxPart(input).followUps;
+  assert.deepEqual([row.lastSkip, row.seenAt], [null, null]);
+  assert.doesNotThrow(() => liveInboxSchema.parse(JSON.parse(JSON.stringify(liveInboxPart(input)))));
+  assert.doesNotThrow(() => panelSchema.parse(JSON.parse(JSON.stringify(livePanelState(input)))));
 });

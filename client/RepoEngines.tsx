@@ -5,9 +5,9 @@
 // It shares the same cached `engine panel --live --json` read as EngineChip on the server (server/apm.ts).
 // The shell also keeps the For you model (`apm.for-you`) of the selected repository: Needs you, In flight and the For you badge read it.
 import { createContext, useContext, useEffect, useMemo, useSyncExternalStore, type ReactNode } from "react";
-import { inboxItems, type FeedGateState, type EngineStatus, type InFlightRow, type RepoEngineSnapshot } from "../shared/contracts";
-import type { MergedRow } from "../shared/panel.ts";
-import { useForYouFeed, useShellEngine, useTabEngine } from "./Apm";
+import { inboxItems, type EngineStatus, type FeedGateState, type InFlightRow, type RepoEngineSnapshot } from "../shared/contracts";
+import type { FollowUpRow, MergedRow } from "../shared/panel.ts";
+import { useForYouFeed, useShellEngine, useTabEngine, type ShellEngine } from "./Apm";
 import { answered } from "./answered";
 import { applied } from "./applied";
 import { actedCards, type InFlightActed } from "./in-flight";
@@ -30,7 +30,7 @@ export type ForYouShown = {
   inboxStale?: boolean;
   gate?: FeedGateState;
   inboxGate?: FeedGateState;
-  needsYou: NeedsYouModel | null; inFlight: InFlightRow[] | null; recentlyMerged: MergedRow[]; acted: InFlightActed[]; error: string | null; feedError: string | null; retry?: () => void;
+  needsYou: NeedsYouModel | null; inFlight: InFlightRow[] | null; recentlyMerged: MergedRow[]; followUps: FollowUpRow[]; acted: InFlightActed[]; error: string | null; feedError: string | null; retry?: () => void;
 };
 export const ForYouContext = createContext<Map<string, ForYouShown>>(new Map());
 
@@ -40,12 +40,30 @@ export function useEngineWaits(repo: string, data: EngineStatus | null): number 
   return inboxNow && !inboxNow.error ? inboxItems(inboxNow).length : data?.counts.waits ?? 0;
 }
 
-// Only a For you open waits for the For you feed (client/tab-timings.ts); the other shell feeds are no part of any open.
+// The shell feeds (status, inbox and their gates) of the selected repository, read from RepoEnginesContext so views do not
+// open duplicate subscriptions. Falls back to a loading gate when no provider entry exists yet.
+const LOADING_GATE: FeedGateState = { state: "loading", error: null, retry: () => {} };
+export function useShellFeeds(repo: string): ShellEngine {
+  const entry = useContext(RepoEnginesContext).get(repo.toLowerCase());
+  return {
+    status: entry?.status ?? null,
+    inbox: entry?.inbox ?? null,
+    inboxError: entry?.inboxError ?? null,
+    gates: {
+      status: entry?.feeds?.status ?? LOADING_GATE,
+      inbox: entry?.feeds?.inbox ?? LOADING_GATE,
+    },
+  };
+}
+
+// Only a For you open waits for the For you feed, and only APM and Agents opens wait for the engine status feed
+// (client/tab-timings.ts); the inbox shell feed is no part of any open.
 const FOR_YOU_VIEW: readonly string[] = ["reviews"];
+const ENGINE_STATUS_VIEWS: readonly string[] = ["apm", "agents"];
 
 // The shell part, for the selected repository only. The `answered` overlay and settleInbox stay here, so every tab sees them.
 export function RepoEnginesProvider({ repo, children }: { repo: string; children: ReactNode }) {
-  const snap = useShellEngine(repo);
+  const snap = useShellEngine(repo, ENGINE_STATUS_VIEWS);
   useEffect(() => {
     if (snap.inbox && !snap.gates.inbox.stale) answered.settleInbox(repo, snap.inbox); // ignores a failed read: its empty lists say nothing about the cards
   }, [repo, snap.inbox, snap.gates.inbox.stale]);
@@ -76,6 +94,7 @@ export function RepoEnginesProvider({ repo, children }: { repo: string; children
       needsYou: needs ? dropNeeds(needs, (it) => it.kind === "pr" && acted.has(it.pr)) : null,
       inFlight: feed?.forYou.inFlight ?? null,
       recentlyMerged: feed?.forYou.recentlyMerged ?? [],
+      followUps: feed?.forYou.followUps ?? [],
       acted: actedCards(needs, acted),
       error: feed?.error ?? null,
       feedError: forYou.gate.state === "failed" ? forYou.gate.error : null,

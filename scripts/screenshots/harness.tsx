@@ -8,9 +8,12 @@ import { PluginRpcProvider } from "../../node_modules/@getpaseo/plugin/dist/clie
 import { ApmScreen } from "../../client/Screen.tsx";
 import { RichSidebar } from "../../client/Sidebar.tsx";
 import { setLanguage, t } from "../../client/i18n/index.ts";
-import { REPO, ACTS, act, eventFor, fixtureFor, scenario } from "./fixtures.ts";
+import { keptPut } from "../../client/kept-data.ts";
+import { ACTS, act, eventFor, fixtureFor, keptAnswers, REPO, scenario } from "./fixtures.ts";
 
 const q = new URLSearchParams(location.search);
+// The scenario "kept": the answers of an earlier session are in the kept store before the screen mounts (fixtures.ts keptAnswers).
+for (const [name, answer] of keptAnswers()) keptPut(REPO, name, answer);
 const lang = q.get("lang");
 if (lang) setLanguage(lang);
 (window as unknown as { __t?: typeof t }).__t = t;

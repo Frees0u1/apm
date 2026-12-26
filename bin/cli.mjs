@@ -91,6 +91,7 @@ function handlerContext({ parsed, env, cwd, stdout, stderr }) {
       errPrint(e.message);
       exit(1);
     }
+    if (r.warn) errPrint(r.warn);
     if (r.json !== undefined) print(JSON.stringify(r.json, null, 2));
     else if (r.out) print(r.out);
     if (r.exit) exit(r.exit);

@@ -10,7 +10,7 @@ import { createLineReader } from "../server/line.ts";
 import { t } from "../client/i18n/index.ts";
 import { localDayStart, otherRepoNeeds, sidebarView } from "../client/sidebarView.ts";
 import { createRunsTracker, type FetchRunsSections, type PageResult, type SectionsSnap } from "../client/runsSections.ts";
-import { configExplain, notifyLog, profileDiff, queuedJobsFor, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume } from "../shared/contracts.ts";
+import { configExplain, engineStatus, forYouFeed, inbox, notifyLog, outboxList, profileDiff, queuedJobsFor, quotaHistory, runsFeed, runtimeFeed, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume } from "../shared/contracts.ts";
 import {
   canCancel, canStepDown, capacityOverride, capacityRows, stepMin, stepText, stepValue, eventText, changeErrors, attentionLabelCount, clock, configRows, engineHeader, filterRuns, formatNonBlockingWait, isCurrent, joinPage, livePanelSchema, needsAttention, panelSchema, parseNonBlockingWait, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeEntrySchema, runtimeWhat, holdRelease, holdWho, splitHolds, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, runSlots, slotRuns, endedRuns, runCaption, slotWhere, cellPlan, runsEmpty, sourceBadge, userWaitSuspendedRuns,
   decisionSchema, engineStatusSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, mergeEntrySchema, prCardMeta, mergeQueueSchema, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
@@ -498,6 +498,9 @@ test("panel view: run filters and pills", () => {
   assert.deepEqual(filterRuns(runs, "attention").map((r) => r.run), ["r2"]);
   assert.equal(filterRuns(runs, "all").length, 4);
   assert.deepEqual([runPill("waiting").family, runPill("running").family, runPill("lost").outline, runPill("no_report").word], ["blocked", "working", "statusDanger", "no report"]);
+  // A run suspended as stale credentials says so; any other suspended run stays "queued: quota" (AC-4).
+  const stale = { queueReason: { substate: "queued: stale credentials", kind: "stale-credentials", pool: "claude" } };
+  assert.deepEqual([runPill("suspended", stale).word, runPill("suspended", { queueReason: { ...stale.queueReason, kind: "quota" } }).word], ["queued: stale credentials", "queued: quota"]);
 });
 
 test("panel view: every open decision kind is a Needs-you card; an ask keeps its worker and each option's needsNote (#573)", () => {
@@ -2120,4 +2123,107 @@ test("apm server: result messages carry a kit key beside the English text, and e
   // An unknown tag falls back to English.
   const odd = fakes({ language: () => "xx" });
   await assert.rejects(createApm(odd.deps).startWork("acme/empty", 1), /No checkout of acme\/empty on this host\./);
+});
+
+test("apm server: compact status event omits outbox, models and window histories, keeps full event unchanged, and serves outboxList and quotaHistory from cache (#2157)", async () => {
+  const MIN = 60_000;
+  const histA = [{ at: NOW - 10 * MIN, usedPercent: 10 }, { at: NOW - 5 * MIN, usedPercent: 25 }, { at: NOW, usedPercent: 40 }];
+  const histB = [{ at: NOW - 15 * MIN, usedPercent: 20 }, { at: NOW - 5 * MIN, usedPercent: 30 }];
+  const outboxMsgs = [
+    { at: iso(10_000), by: "sup-1", now: "working on #2157", stuck: "nothing", needs: "none", watch: null },
+    { at: iso(60_000), by: "sup-1", now: "started", stuck: "nothing", needs: "none", watch: null },
+  ];
+  const fullPanel = panel({
+    live: true,
+    outbox: outboxMsgs,
+    models: [{ role: "implementer", provider: "claude", model: "sonnet", runs: 2, noReport: 0, rate: 0 }],
+    providers: [
+      {
+        name: "agy",
+        allowed: true,
+        running: [],
+        pause: null,
+        quota: {
+          error: null,
+          windows: [
+            { id: "five_hour", name: "Session", usedPercent: 40, resetsAt: iso(-3600_000), pool: "gemini", blocked: false, history: histA },
+            { id: "seven_day", name: "Weekly", usedPercent: 12, resetsAt: iso(-7200_000), pool: "gemini", blocked: false, history: [{ at: NOW, usedPercent: 12 }] },
+          ],
+          poolWindows: {
+            "agy:gemini": [{ id: "five_hour", name: "Session", usedPercent: 40, resetsAt: iso(-3600_000), pool: "gemini", blocked: false, history: histA }],
+            "agy:claude-gpt": [{ id: "five_hour", name: "Session", usedPercent: 30, resetsAt: iso(-3600_000), pool: "claude-gpt", blocked: false, history: histB }],
+          },
+        },
+      },
+    ],
+  });
+
+  // Subscription input schemas all accept optional `compact`.
+  for (const sub of [engineStatus, inbox, runsFeed, runtimeFeed, forYouFeed]) {
+    assert.deepEqual(sub.input.parse({ repo: "acme/widgets" }), { repo: "acme/widgets" });
+    assert.deepEqual(sub.input.parse({ repo: "acme/widgets", compact: true }), { repo: "acme/widgets", compact: true });
+  }
+
+  // Full event stays unchanged and parses with engineStatusSchema.
+  const host = { checkout: "/src/widgets", running: false, lastTick: NOW - 12_000, error: null };
+  const readObj = { checkout: "/src/widgets", panel: fullPanel, error: null };
+  const fullEvent = partOf("acme/widgets", "status", readObj, host, NOW) as EngineStatus;
+  assert.equal("outbox" in fullEvent.panel!, true);
+  assert.equal("models" in fullEvent.panel!, true);
+  assert.equal("outboxSummary" in fullEvent.panel!, false);
+  assert.deepEqual(fullEvent.panel!.outbox, outboxMsgs);
+  assert.equal(fullEvent.panel!.models.length, 1);
+  assert.deepEqual(fullEvent.panel!.providers[0].quota!.windows[0].history, histA);
+  assert.equal("speed" in fullEvent.panel!.providers[0].quota!.windows[0], false);
+  assert.doesNotThrow(() => engineStatusSchema.parse(fullEvent));
+
+  // Compact event omits outbox, models, and window histories; adds outboxSummary and per-window speed.
+  const compactEvent = partOf("acme/widgets", "status", readObj, host, { now: NOW, compact: true }) as EngineStatus;
+  assert.equal("outbox" in compactEvent.panel!, false);
+  assert.equal("models" in compactEvent.panel!, false);
+  assert.deepEqual(compactEvent.panel!.outboxSummary, { count: 2, newestAt: outboxMsgs[0].at });
+  const cQuota = compactEvent.panel!.providers[0].quota!;
+  assert.equal("history" in cQuota.windows[0], false);
+  assert.deepEqual(cQuota.windows[0].speed, { perMinute: 3, at: NOW });
+  assert.equal("history" in cQuota.windows[1], false);
+  assert.equal(cQuota.windows[1].speed, null);
+  assert.equal("history" in cQuota.poolWindows!["agy:gemini"][0], false);
+  assert.deepEqual(cQuota.poolWindows!["agy:gemini"][0].speed, { perMinute: 3, at: NOW });
+  assert.equal("history" in cQuota.poolWindows!["agy:claude-gpt"][0], false);
+  assert.deepEqual(cQuota.poolWindows!["agy:claude-gpt"][0].speed, { perMinute: 1, at: NOW - 5 * MIN });
+  const parsedCompact = engineStatusSchema.parse(compactEvent);
+  assert.deepEqual(parsedCompact.panel!.outboxSummary, { count: 2, newestAt: outboxMsgs[0].at });
+  assert.deepEqual(parsedCompact.panel!.outbox, []);
+  assert.deepEqual(parsedCompact.panel!.models, []);
+
+  // Empty outbox gives { count: 0, newestAt: null }.
+  const emptyCompact = partOf("acme/widgets", "status", { checkout: "/src/widgets", panel: panel({ live: true, outbox: [] }), error: null }, host, { now: NOW, compact: true }) as EngineStatus;
+  assert.deepEqual(emptyCompact.panel!.outboxSummary, { count: 0, newestAt: null });
+
+  // Compact watch, full watch, outboxList and quotaHistory all share one cached status read within READ_TTL_MS.
+  const f = fakes();
+  f.outputs["engine panel --live --json"] = fullPanel;
+  const apm = createApm(f.deps);
+  const ctl1 = new AbortController();
+  const ctl2 = new AbortController();
+  const gotCompact: EngineStatus[] = [];
+  const gotFull: EngineStatus[] = [];
+  await apm.watch("acme/widgets", "status", (e) => { gotCompact.push(e as EngineStatus); }, ctl1.signal, { compact: true });
+  await apm.watch("acme/widgets", "status", (e) => { gotFull.push(e as EngineStatus); }, ctl2.signal);
+  assert.equal(f.calls.length, 1, "compact and full subscribers share one cached status read");
+  assert.equal("outbox" in gotCompact[0].panel!, false);
+  assert.equal("outbox" in gotFull[0].panel!, true);
+
+  const list = outboxList.output.parse(await apm.outboxList("acme/widgets"));
+  assert.deepEqual(list.messages, outboxMsgs);
+  const hist = quotaHistory.output.parse(await apm.quotaHistory("acme/widgets", "agy"));
+  assert.equal(hist.windows.length, 3, "windows + unique poolWindows entries");
+  assert.deepEqual(hist.windows.find((w) => w.pool === "gemini" && w.id === "five_hour")?.history, histA);
+  assert.deepEqual(hist.windows.find((w) => w.pool === "claude-gpt")?.history, histB);
+  assert.deepEqual(await apm.quotaHistory("acme/widgets", "unknown"), { windows: [] });
+  assert.equal(f.calls.length, 1, "outboxList and quotaHistory start no new engine read within READ_TTL_MS");
+  await assert.rejects(apm.outboxList("evil/repo"), /not one of the configured repositories/);
+  await assert.rejects(apm.quotaHistory("evil/repo", "agy"), /not one of the configured repositories/);
+  ctl1.abort();
+  ctl2.abort();
 });

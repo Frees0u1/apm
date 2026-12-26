@@ -8,6 +8,15 @@ import type { SubscriptionStatus } from "./feed-watch.ts";
 import { errorText } from "./format.ts";
 import type { MessageKey, useT } from "./i18n/index.ts";
 
+export function matchesRepo(key: string, event: { repo: string }) {
+  return event.repo.toLowerCase() === key;
+}
+
+export function savedFeed<T extends { repo: string }>(key: string, saved: { value: T; savedAt: number } | null) {
+  if (saved && matchesRepo(key, saved.value)) return { key, value: saved.value, keptAt: saved.savedAt };
+  return { key, value: null, keptAt: null };
+}
+
 type FeedWatchView = { status: SubscriptionStatus; error: Error | null; stalled: boolean };
 type FeedGateResult = Omit<FeedGateState, "retry">;
 type T = ReturnType<typeof useT>;

@@ -266,6 +266,9 @@ export function headlineText(t: T, r: RunRow, startedBy: string, ageText: string
 // The Hand off line: the pool, and the reset time when there is one.
 export const handOffText = (t: T, pool: string, resets: string | null): string => (resets ? t("brief.handOff.waitingResets", { pool, resets }) : t("brief.handOff.waiting", { pool }));
 
+// The Hand off line of a stale-credentials run: usage shows the pool available, the turn was refused for quota; the command clears it.
+export const staleCredentialsText = (t: T, pool: string, provider: string): string => t("brief.handOff.stale", { pool, provider });
+
 // A run with no issue (a setup run) has no item to read: the sheet shows the single run's events.
 export const briefIssue = (row: RunRow | null): number | null => row?.ref?.issue ?? null;
 

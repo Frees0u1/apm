@@ -64,9 +64,19 @@ export function createTabTimings(deps: { now(): number } = { now: () => performa
 
   // `views` names the views that wait for the read or the push. A read that another view starts, or that the shell starts for
   // every view (a poll of the PR list while Docs is open), is not part of this open.
-  const startPart = (kind: PartKind, name: string, views: readonly string[]): PartHandle => {
+  // `cached`: the read refreshes kept data that the open already draws. It is recorded as one cached part, taken before the
+  // refresh can claim the name, and the refresh itself is not timed.
+  const startPart = (kind: PartKind, name: string, views: readonly string[], cached = false): PartHandle => {
     const open = current;
     if (!open || open.drawnAt !== null || !views.includes(open.view)) return NO_HANDLE;
+    if (cached) {
+      if (!open.parts.some((p) => p.kind === kind && p.name === name) && open.parts.length < MAX_PARTS) {
+        const at = deps.now();
+        open.parts.push({ kind, name, startedAt: at, endedAt: at, status: "cached" });
+        emit();
+      }
+      return NO_HANDLE;
+    }
     // A subscription starts once for an open (a remount or a repeated effect finds its part).
     let part = kind === "sub" ? open.parts.find((p) => p.kind === "sub" && p.name === name && p.status === "pending") : undefined;
     if (!part) {
@@ -122,7 +132,7 @@ export function createTabTimings(deps: { now(): number } = { now: () => performa
     // An open inside a view (Agents switches between Full flow and Lite).
     begin,
     currentId: (): number | null => current?.id ?? null,
-    startRpc: (name: string, views: readonly string[]): PartHandle => startPart("rpc", name, views),
+    startRpc: (name: string, views: readonly string[], cached = false): PartHandle => startPart("rpc", name, views, cached),
     startSub: (name: string, views: readonly string[]): PartHandle => startPart("sub", name, views),
     // A subscription (a shell feed) or a read (kept data) that held data when the open began: recorded as cached, when the open
     // has no part of that kind and name.

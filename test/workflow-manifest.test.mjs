@@ -184,7 +184,7 @@ test("validateRules: names the rules a provider would never match or read differ
 
 test("compile: codex gets sandbox arguments, agy action rules; a profile override changes the result; problems are named", () => {
   assert.deepEqual(compile({}, "planner", "codex", vars).args, ["--sandbox", "read-only"]);
-  assert.deepEqual(compile({}, "implementer", "codex", vars).args, ["--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true", "-c", 'sandbox_workspace_write.writable_roots=["/r/.git"]']);
+  assert.deepEqual(compile({}, "implementer", "codex", vars).args, ["--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true", "-c", 'sandbox_workspace_write.writable_roots=["/r/.git","/r/.git/worktrees/issue-1"]']);
   const agy = compile({}, "implementer", "agy", vars);
   assert.equal(agy.mode, "accept-edits");
   assert.ok(agy.settings.permissions.allow.includes("write_file(/r/.worktrees/issue-1)") && agy.settings.permissions.allow.includes("command(apm-flow pr-label)"));

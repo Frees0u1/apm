@@ -3,7 +3,7 @@
 // resubscribe driver with a fake subscribe and a fake clock.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { feedGate as gateOf, savedText, mergeGates, noPanelText as panelText, STALLED_TEXT } from "../client/feed-gate.ts";
+import { feedGate as gateOf, matchesRepo, savedFeed, savedText, mergeGates, noPanelText as panelText, STALLED_TEXT } from "../client/feed-gate.ts";
 import { t } from "../client/i18n/index.ts";
 import { createBoardSubscriptionDriver, STALL_MS, type DriverClock, type DriverObserver } from "../client/feed-watch.ts";
 import type { FeedGateState } from "../shared/cards.ts";
@@ -126,4 +126,14 @@ test("mergeGates: failed wins, then loading; its Retry retries every feed withou
   assert.deepEqual([m.state, m.error], ["failed", "down"]);
   m.retry();
   assert.deepEqual(calls, ["b", "c"]);
+});
+
+test("a switch accepts only events of the new repository", () => {
+  const old = { repo: "a/one" };
+  const next = { repo: "B/Two" };
+  assert.equal(matchesRepo("b/two", old), false);
+  assert.equal(matchesRepo("b/two", next), true);
+  assert.equal(savedFeed("b/two", { value: old, savedAt: 1 }).keptAt, null);
+  assert.equal(savedFeed("b/two", { value: next, savedAt: 1 }).keptAt, 1);
+  assert.equal(savedFeed("b/two", null).keptAt, null);
 });
