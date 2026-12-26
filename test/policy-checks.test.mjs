@@ -94,7 +94,7 @@ test("checks: the main branch's allow and deny lists hold for this repository's 
       assert.ok(added.every(isCheckRule), `${key} added: ${added.filter((r) => !isCheckRule(r)).join(", ")}`);
     }
   }
-  // Codex gained the linked worktree's git directory ({gitdir}) as a second writable root since main's args were recorded (#2166).
+  // Codex gained the linked worktree's git directory ({gitdir}) as a second writable root since main's args were recorded.
   const gdRoot = (args) => args?.map((a) => a.replace('writable_roots=["gc"]', 'writable_roots=["gc","gd"]'));
   for (const provider of ["codex", "muse"]) for (const role of POLICY_ROLES) assert.deepEqual(compile(config, role, provider, v).args ?? null, gdRoot((golden[`${provider}/${role}`] ?? golden[`${provider}/planner`]).args), `${provider}/${role}`);
   const kit = agyKitSpec(config);
