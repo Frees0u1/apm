@@ -34,8 +34,8 @@ export function Runtime({ repo, entries: serverEntries, error, gate, a }: { repo
   const { holds, rest: entries } = splitHolds(all);
   const actions = (e: RuntimeEntry) => (
     <>
-      {typeof e.until === "string" ? <Btn kind="quiet" label={t("engine.runtime.extendHour")} a11y={t("engine.runtime.extendHourA11y", { what: runtimeWhat(e) })} disabled={!!a.busy} onPress={() => { const to = new Date(Date.parse(e.until as string) + 3600_000).toISOString(); const id = answered.extend(repo, e.id, to); void a.act(e.id, () => extend({ repo, id: e.id, for: to }), undefined, () => answered.drop(id)); }} /> : null}
-      <Btn kind="quiet" label={runtimeAction(e)} a11y={`${runtimeAction(e)}: ${runtimeWhat(e)}`} disabled={!!a.busy}
+      {typeof e.until === "string" ? <Btn kind="quiet" label={t("engine.runtime.extendHour")} a11y={t("engine.runtime.extendHourA11y", { what: runtimeWhat(e, t) })} disabled={!!a.busy} onPress={() => { const to = new Date(Date.parse(e.until as string) + 3600_000).toISOString(); const id = answered.extend(repo, e.id, to); void a.act(e.id, () => extend({ repo, id: e.id, for: to }), undefined, () => answered.drop(id)); }} /> : null}
+      <Btn kind="quiet" label={runtimeAction(e, t)} a11y={`${runtimeAction(e, t)}: ${runtimeWhat(e, t)}`} disabled={!!a.busy}
         onPress={() => { const id = answered.release(repo, e.id); void a.act(e.id, () => release({ repo, id: e.id }), undefined, () => answered.drop(id)); }} />
     </>
   );
@@ -46,9 +46,9 @@ export function Runtime({ repo, entries: serverEntries, error, gate, a }: { repo
           <Title text={t("engine.runtime.holds")} count={holds.length} />
           <Group>
             {holds.map((e, i) => (
-              <Row key={e.id} first={i === 0} icon="Pause" title={[runtimeWhat(e), e.title].filter(Boolean).join(" · ")}
-                meta={[e.reason, holdWho(e)].filter(Boolean).join(" · ")} right={actions(e)}>
-                <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{holdRelease(e, now)}</Text>
+              <Row key={e.id} first={i === 0} icon="Pause" title={[runtimeWhat(e, t), e.title].filter(Boolean).join(" · ")}
+                meta={[e.reason, holdWho(e, t)].filter(Boolean).join(" · ")} right={actions(e)}>
+                <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{holdRelease(e, now, t)}</Text>
               </Row>
             ))}
           </Group>
@@ -61,7 +61,7 @@ export function Runtime({ repo, entries: serverEntries, error, gate, a }: { repo
           <Group>
             {entries.map((e, i) => (
               <Row key={e.id} first={i === 0} icon={e.kind === "override" ? "SlidersHorizontal" : "Pause"} iconColor={e.kind === "override" && !e.expired ? c.statusWarning : undefined}
-                title={runtimeWhat(e)} strike={e.expired} tag={e.kind}
+                title={runtimeWhat(e, t)} strike={e.expired} tag={e.kind}
                 meta={[e.reason, e.expired ? t("engine.runtime.expired") : untilText(e.until, now, t), t("engine.runtime.by", { who: e.by })].filter(Boolean).join(" · ")}
                 right={e.expired ? undefined : actions(e)} />
             ))}

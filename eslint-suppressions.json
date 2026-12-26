@@ -712,7 +712,7 @@
       "count": 3
     },
     "no-nested-ternary": {
-      "count": 13
+      "count": 10
     }
   },
   "shared/progress.ts": {
