@@ -187,11 +187,12 @@ export function detectWebUi(root) {
   for (const d of UI_DIRS) if (top.includes(d)) add(`${d}/**`);
   if (top.includes("templates") && hasHtml(root, "templates")) add("templates/**/*.html");
   for (const d of ["public", "static"]) if (top.includes(d) && hasHtml(root, d)) add(`${d}/**/*.html`);
-  if (hasUiDependency(root, "")) add(top.includes("src") ? "src/**" : "**");
   for (const one of top) {
     if (hasUiDependency(root, one)) add(`${one}/**`);
     else for (const two of subdirs(root, one)) if (hasUiDependency(root, two)) add(`${two}/**`);
   }
+  // A front-end dependency in the root package.json names no folder: it counts only when nothing else was found.
+  if (!paths.length && hasUiDependency(root, "")) add(top.includes("src") ? "src/**" : "**");
   return paths;
 }
 

@@ -94,6 +94,7 @@ test("detectWebUi: UI folders, HTML templates and a front-end dependency count; 
     [{ "templates/a/index.html": "" }, ["templates/**/*.html"]],
     [{ "public/index.html": "" }, ["public/**/*.html"]],
     [{ "package.json": JSON.stringify({ dependencies: { react: "1" } }), "src/a.js": "" }, ["src/**"]],
+    [{ "package.json": JSON.stringify({ dependencies: { react: "1" } }), "client/a.js": "" }, ["client/**"]],
     [{ "demos/app/package.json": JSON.stringify({ devDependencies: { vite: "1" } }) }, ["demos/app/**"]],
     [{ "node_modules/x/index.html": "", "README.md": "" }, []],
     [{ "templates/readme.txt": "" }, []],
