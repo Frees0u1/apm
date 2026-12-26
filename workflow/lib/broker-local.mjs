@@ -25,11 +25,16 @@ export const SPAWN_IN_CODE = /(?:^|[\s;&|(`'"[,])(?:\S*\/)?(?:claude|codex|agy|a
 // npx options that could install (`-p`, `--yes`, `-c`) are not local. Returns the words the path checks read, or null.
 // ctx.binExists is the caller's disk check (hostContext); without it nothing is known to be installed.
 const localBin = (name, ctx) => /^[\w@][\w@.-]*$/.test(name) && Boolean(ctx.binExists?.(path.join(ctx.worktree, "node_modules", ".bin", name)));
+// `uv run python <skill script> <args>` and `uv run python3 …` take the decision of `python3 <skill script> <args>`: the
+// program is the words from `python`. Only this exact prefix counts (no uv option, no other uv command), and the word right
+// after the interpreter is a skill script (kitScript), so no option, `-c` or project script follows. Else null: uv stays not local.
+const uvSkillRun = (words, ctx) => words[1] === "run" && words[0] === "uv" && /^python3?$/.test(words[2] || "") && kitScript(words[3] ?? "", ctx) ? words.slice(2) : null;
 function localProgram(words, ctx) {
   const name = path.basename(words[0]);
   // `chmod` with a plain mode only (`+x`, `-x`, `u+x`, three or four octal digits with no special bit), no option, and files.
   if (name === "chmod") return words[0] === "chmod" && /^(?:[+-]x|u\+x|[0-7]{3}|0[0-7]{3})$/.test(words[1] || "") && words.length > 2 && !words.slice(2).some((w) => w.startsWith("-")) ? words : null;
   if (name === "npm" && words[1] === "pkg" && /^(?:get|set|delete|fix)$/.test(words[2] || "")) return words.slice(2);
+  if (name === "uv") return uvSkillRun(words, ctx);
   let rest = name === "npx" ? words.slice(1) : name === "npm" && words[1] === "exec" ? words.slice(2) : null;
   if (!rest) return NOT_LOCAL.test(name) ? null : words;
   while (/^(?:--no-install|--no|--offline|--)$/.test(rest[0] || "")) rest = rest.slice(1);
@@ -154,7 +159,7 @@ function skillRun(part, all, ctx) {
   if (fileWrites(part).length || all.length !== part.words.length) return false;
   if (!isLocal(part, all, ctx)) return false;
   const program = localProgram(all, ctx);
-  if (!program || program.length !== all.length || !INTERPRETER.test(path.basename(program[0]))) return false;
+  if (!program || program.length !== all.length - (all[0] === "uv" ? 2 : 0) || !INTERPRETER.test(path.basename(program[0]))) return false;
   return kitScript(program[1] ?? "", ctx);
 }
 // A plain read (not git) whose path words include one known to lie outside every readable directory. Option words are
