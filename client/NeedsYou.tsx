@@ -448,7 +448,9 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
       setNote("");
       return setNoteFor({ key, option: o.id });
     }
-    void p.send(repo, key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${renderedLabel(o)}`);
+    // A note typed for this option goes with a tap on its own button, so the text is never dropped.
+    const typed = noting?.id === o.id ? note.trim() : "";
+    void p.send(repo, key, () => decide({ repo, id: d.id, option: o.id, ...(typed ? { note: typed } : {}) }), `${d.id}: ${renderedLabel(o)}`);
   };
   // One choice and its control: the identifier plus label (an A to F or number id reads as `C. label`),
   // the effect, and the pros and cons when the record has them. An old record shows its effect only.
