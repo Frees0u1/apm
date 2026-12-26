@@ -843,6 +843,33 @@ export function createApm(deps: ApmDeps) {
       return replayPreviewSchema.parse(json);
     },
     // The follow-up actions: each runs `apm-flow follow-up`. The board keeps no follow-up record of its own.
+    // `add` and `schedule` pass `--json` and return concise messages so raw CLI text never leaves the server.
+    async followUpAdd(repo: string, input: { title: string; question: string; subject?: number; at?: string; days?: string }) {
+      const args = [
+        "follow-up", "add",
+        "--title", input.title.trim(),
+        "--question", input.question.trim(),
+        ...(input.subject !== undefined ? ["--subject", String(input.subject)] : []),
+        ...(input.at !== undefined ? ["--at", input.at] : []),
+        ...(input.days !== undefined ? ["--days", input.days] : []),
+        "--json",
+      ];
+      const out = await writeRawIn(repo, await checkoutFor(repo), args);
+      const parsed = JSON.parse(out) as { id?: unknown };
+      if (typeof parsed?.id !== "string" || !/^fu-\d+$/.test(parsed.id)) throw new Error("apm-flow follow-up add returned no follow-up id.");
+      return { ok: true as const, id: parsed.id, message: `Added ${parsed.id}.` };
+    },
+    async followUpSchedule(repo: string, id: string, change: { at: string; days: string } | { on: boolean }) {
+      const args = "on" in change
+        ? ["follow-up", "schedule", id, change.on ? "--on" : "--off", "--json"]
+        : ["follow-up", "schedule", id, "--at", change.at, "--days", change.days, "--json"];
+      const out = await writeRawIn(repo, await checkoutFor(repo), args);
+      JSON.parse(out);
+      const message = "on" in change
+        ? `Turned schedule ${change.on ? "on" : "off"} for ${id}.`
+        : `Updated schedule for ${id}.`;
+      return { ok: true as const, message };
+    },
     // `report` queues one run. A refusal of the engine (a job or a live run for the item exists) is no error: `queued` is false.
     async followUpReport(repo: string, id: string) {
       const out = await writeRawIn(repo, await checkoutFor(repo), ["follow-up", "report", id, "--json"]);

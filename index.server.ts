@@ -9,7 +9,7 @@ import {
   aboutView, acceptDesign, agentStats, supervisorSummary,docsList, docsRead, apmSettings, apmView, approvePr, requestChangesPr, boardChanges, boardIssues, boardIssuePreview, boardPrs, boardPrPreview, checkCheckouts, checkRepos, ghAccounts, commentIssue, clearRequest, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
   reopenRequest, refreshRequests, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, reviseRequest, selfApprovePr, setRequestType, statsCheckouts, submitRequest, toggleManual, undoRequest, whoami,
   sidebarSummary, configExplain, configGet, decideRpc, discussDecision, engineStatus, engineTickNow, forYouFeed, grantRevoke, inbox, nonBlockingSet, permissionEntryAdd, permissionEntryEdit, permissionEntryRemove, permissionReplay, notifyLog, outboxList, overrideAdd, supervisorStart, supervisorBindClaim, supervisorMode, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
-  profileUse, providerPause, quotaHistory, runCancel, lineAt, lineBrief, lineChanged, runGet, runHandoff, mergedPage, runRetry, runsFeed, runsPage, attentionPage, runtimeExtend, runtimeFeed, runtimeRelease, followUpReport, followUpRemove, followUpSeen, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume, webhookNewSecret, webhookStatus, preferencesGet, preferencesSet,
+  profileUse, providerPause, quotaHistory, runCancel, lineAt, lineBrief, lineChanged, runGet, runHandoff, mergedPage, runRetry, runsFeed, runsPage, attentionPage, runtimeExtend, runtimeFeed, runtimeRelease, followUpAdd, followUpSchedule, followUpReport, followUpRemove, followUpSeen, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume, webhookNewSecret, webhookStatus, preferencesGet, preferencesSet,
 } from "./shared/contracts";
 import { readPreferences, writePreferences } from "./server/preferences.mjs";
 import * as board from "./server/board";
@@ -369,6 +369,8 @@ export default function contribute(server: PluginServerContext) {
   handle(engineTickNow, ({ repo }) => apm.tickNow(repo));
   handle(startWork, ({ repo, issue }) => apm.startWork(repo, issue));
   handle(workPause, ({ repo, issue, reason }) => apm.pauseWork(repo, issue, reason));
+  handle(followUpAdd, ({ repo, title, question, subject, at, days }) => apm.followUpAdd(repo, { title, question, subject, at, days }));
+  handle(followUpSchedule, (input) => apm.followUpSchedule(input.repo, input.id, "on" in input ? { on: input.on } : { at: input.at, days: input.days }));
   handle(followUpReport, ({ repo, id }) => apm.followUpReport(repo, id));
   handle(followUpRemove, ({ repo, id }) => apm.followUpRemove(repo, id));
   handle(followUpSeen, ({ repo, id }) => apm.followUpSeen(repo, id));
