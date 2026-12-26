@@ -8,7 +8,7 @@ import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { FORBIDDEN, MANDATED } from "../workflow/lib/named-commands.mjs";
 import { compile, POLICY_ROLES, policyProblems } from "../workflow/lib/policy.mjs";
-import codex, { validateRulesText } from "../workflow/lib/providers/codex.mjs";
+import codex, { parseAllowRules, validateRulesText } from "../workflow/lib/providers/codex.mjs";
 import { capabilityGaps } from "../workflow/lib/providers/index.mjs";
 import { invariant } from "../workflow/lib/rules.mjs";
 
@@ -141,4 +141,32 @@ test("codex: the rules folder is a Tier 0 deny in the broker and in the Claude a
     const deny = compile(config, "implementer", provider, vars).settings.permissions.deny;
     assert.ok(deny.includes("Edit(**/.codex/rules/**)"), provider);
   }
+});
+
+test("codex: parseAllowRules extracts allow rules across formats and ignores forbidden, prompt and comments", () => {
+  const sample = [
+    '# prefix_rule(pattern=["rm", "-rf"], decision="allow")',
+    'prefix_rule(pattern=["git", "push"], decision="allow")',
+    'prefix_rule(',
+    '    decision = \'allow\',',
+    '    pattern = ["npm", "publish",], # trailing comma',
+    '    justification = """multi-line "quoted" note""",',
+    ')',
+    'prefix_rule(pattern=["git", ["reset", "clean"]], decision="allow")',
+    'prefix_rule(pattern=["gh", "pr", "merge"], decision="forbidden")',
+    'prefix_rule(pattern=["apm-flow", "request", "file"], decision="prompt")',
+    'helper.prefix_rule(pattern=["docker", "push"], decision="allow")',
+    'prefix_rule(pattern=["git", "push"], decision="allow")',
+    'prefix_rule(pattern=["echo", "hello world"], decision="allow")',
+    'prefix_rule(pattern=["git", "merge"])',
+    'prefix_rule(["cargo", "publish"])',
+    'prefix_rule(["git", "rebase"], decision="allow")',
+    'prefix_rule(["git", "stash"], decision="forbidden")',
+  ].join("\n");
+  assert.deepEqual(
+    parseAllowRules(sample).map((r) => r.command),
+    ["git push", "npm publish", "git reset", "git clean", "echo 'hello world'", "git merge", "cargo publish", "git rebase"],
+  );
+  assert.deepEqual(parseAllowRules(""), []);
+  assert.deepEqual(parseAllowRules('prefix_rule(pattern=[], decision="allow")'), []);
 });

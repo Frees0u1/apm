@@ -48,6 +48,160 @@ export const RULES_FILE = ".codex/rules/apm.rules";
 // and the broker holds the request for the maintainer.
 const DECISIONS = ["forbidden", "prompt"];
 const RULE_LINE = /^prefix_rule\(pattern=(\[.*\]), decision="([^"]*)"\)$/;
+const MAX_PATTERN_EXPANSIONS = 64;
+const SHELL_UNSAFE = /[\s"'\\$`|&;<>()[\]{}*?~#]/;
+const ESCAPES = { n: "\n", t: "\t", r: "\r" };
+
+function quoteArg(word) {
+  if (!word) return "''";
+  return SHELL_UNSAFE.test(word) ? `'${word.replace(/'/g, "'\\''")}'` : word;
+}
+
+function readStringToken(text, start, raw) {
+  let i = raw ? start + 1 : start;
+  const quote = text[i];
+  const delim = text.startsWith(quote.repeat(3), i) ? quote.repeat(3) : quote;
+  i += delim.length;
+  let value = "";
+  while (i < text.length && !text.startsWith(delim, i)) {
+    if (!raw && text[i] === "\\" && i + 1 < text.length) {
+      const esc = text[++i];
+      value += ESCAPES[esc] ?? esc;
+      i++;
+    } else {
+      value += text[i++];
+    }
+  }
+  return { token: { kind: "str", value }, next: i < text.length ? i + delim.length : i };
+}
+
+// Tokenize a Starlark execpolicy file into identifiers, string literals and punctuation, skipping `#` comments.
+function tokenizeRules(text) {
+  const tokens = [];
+  for (let i = 0; i < text.length;) {
+    const ch = text[i];
+    if (/\s/.test(ch)) { i++; continue; }
+    if (ch === "#") { i = text.indexOf("\n", i); if (i < 0) break; continue; }
+    const raw = (ch === "r" || ch === "R") && (text[i + 1] === '"' || text[i + 1] === "'");
+    if (raw || ch === '"' || ch === "'") {
+      const { token, next } = readStringToken(text, i, raw);
+      tokens.push(token);
+      i = next;
+      continue;
+    }
+    if (/[A-Za-z_]/.test(ch)) {
+      let j = i + 1;
+      while (j < text.length && /[A-Za-z0-9_]/.test(text[j])) j++;
+      tokens.push({ kind: "ident", value: text.slice(i, j) });
+      i = j;
+      continue;
+    }
+    tokens.push({ kind: "punct", value: ch });
+    i++;
+  }
+  return tokens;
+}
+
+const isPunct = (t, ch) => t?.kind === "punct" && t.value === ch;
+
+// Split tokens at top-level commas (outside nested brackets).
+function splitTopLevel(tokens) {
+  const parts = [];
+  let cur = [];
+  let depth = 0;
+  for (const t of tokens) {
+    if (t.kind === "punct" && "([{".includes(t.value)) depth++;
+    else if (t.kind === "punct" && ")]}".includes(t.value)) depth--;
+    if (depth === 0 && isPunct(t, ",")) {
+      if (cur.length) parts.push(cur);
+      cur = [];
+    } else {
+      cur.push(t);
+    }
+  }
+  if (cur.length) parts.push(cur);
+  return parts;
+}
+
+function parsePatternSlot(item) {
+  if (item.length === 1 && item[0].kind === "str" && item[0].value) return [item[0].value];
+  if (item.length < 2 || !isPunct(item[0], "[") || !isPunct(item.at(-1), "]")) return null;
+  const alts = splitTopLevel(item.slice(1, -1));
+  if (!alts.length || !alts.every((a) => a.length === 1 && a[0].kind === "str" && a[0].value)) return null;
+  return alts.map((a) => a[0].value);
+}
+
+function expandSlots(slots) {
+  let expanded = [[]];
+  for (const slot of slots) {
+    const next = [];
+    for (const prefix of expanded) {
+      for (const word of slot) {
+        if (next.length >= MAX_PATTERN_EXPANSIONS) break;
+        next.push([...prefix, word]);
+      }
+    }
+    expanded = next;
+  }
+  return expanded;
+}
+
+// Parse a Starlark pattern list: strings and alternation lists of strings, e.g. ["git", ["push", "reset"]].
+function parsePatternValue(tokens) {
+  if (tokens.length < 2 || !isPunct(tokens[0], "[") || !isPunct(tokens.at(-1), "]")) return [];
+  const items = splitTopLevel(tokens.slice(1, -1));
+  if (!items.length) return [];
+  const slots = items.map(parsePatternSlot);
+  return slots.every(Boolean) ? expandSlots(slots) : [];
+}
+
+function findMatchingParen(tokens, start) {
+  let depth = 1;
+  for (let j = start; j < tokens.length; j++) {
+    if (isPunct(tokens[j], "(")) depth++;
+    else if (isPunct(tokens[j], ")")) depth--;
+    if (depth === 0) return j;
+  }
+  return -1;
+}
+
+function parseRuleCall(innerTokens) {
+  const kw = new Map();
+  let positionalPattern = null;
+  for (const [idx, part] of splitTopLevel(innerTokens).entries()) {
+    if (part.length >= 3 && part[0].kind === "ident" && isPunct(part[1], "=")) kw.set(part[0].value, part.slice(2));
+    else if (idx === 0) positionalPattern = part;
+  }
+  const dec = kw.get("decision");
+  // In Codex execpolicy Starlark, `decision` defaults to "allow" when omitted.
+  if (dec !== undefined && (dec.length !== 1 || dec[0].kind !== "str" || dec[0].value !== "allow")) return [];
+  return parsePatternValue(kw.get("pattern") ?? positionalPattern ?? []);
+}
+
+// Extract user-level `prefix_rule(..., decision="allow")` entries from a Codex `.rules` file.
+// Returns [{ words, command }], deduplicated by command. Read-only parser: never throws on malformed user files.
+export function parseAllowRules(text) {
+  if (typeof text !== "string" || !text.includes("prefix_rule")) return [];
+  const tokens = tokenizeRules(text);
+  const seen = new Set();
+  const out = [];
+  for (let i = 0; i < tokens.length; i++) {
+    if (tokens[i].kind !== "ident" || tokens[i].value !== "prefix_rule") continue;
+    if (i > 0 && isPunct(tokens[i - 1], ".")) continue;
+    if (!isPunct(tokens[i + 1], "(")) continue;
+    const end = findMatchingParen(tokens, i + 2);
+    if (end < 0) break;
+    for (const words of parseRuleCall(tokens.slice(i + 2, end))) {
+      const command = words.map(quoteArg).join(" ");
+      if (!seen.has(command)) {
+        seen.add(command);
+        out.push({ words, command });
+      }
+    }
+    i = end;
+  }
+  return out;
+}
 
 // The execpolicy text of a role: the `Bash(x:*)` deny rules of the shared tool rules (Tier 0, the missing-capability
 // denies and the manifest's denied `apm-flow` commands) as argv-prefix `forbidden` rules; a rule on a path or another tool
@@ -132,6 +286,15 @@ export default {
   compile,
   validateRules: validateRulesText,
   launchOptions: (compiled) => compiled.launch ?? null,
+  // User-level execpolicy rules Codex loads on engine runs (app-server has no flag to skip them). Read-only: APM never
+  // edits or deletes files in this folder.
+  userRules: {
+    name: "Codex",
+    dir: (env = {}, home = "") => path.join(env.CODEX_HOME || path.join(home, ".codex"), "rules"),
+    displayDir: "$CODEX_HOME/rules",
+    ext: ".rules",
+    parseAllowRules,
+  },
   // The text files the engine writes whole into a run's worktree: APM owns them, so a worktree reused by another role
   // keeps none of the old role's rules.
   worktreeFiles: (compiled) => (typeof compiled.rules === "string" ? [{ rel: RULES_FILE, text: compiled.rules }] : []),
