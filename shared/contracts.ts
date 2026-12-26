@@ -312,9 +312,31 @@ export const engineTickNow = defineRpc({ name: "apm.engine.tick", input: repoIn,
 // work, or returns alreadyRunning with the live run's metadata when the same implementer run is already active.
 export const startWork = defineRpc({ name: "apm.work.start", input: repoIn.extend({ issue: z.number().int().positive() }), output: startWorkResultSchema });
 // Pause, resume and close one piece of work (an issue and its PR) through `apm-flow work`. Close is for good, so it needs a reason.
-// The follow-up actions through `apm-flow follow-up report|remove|seen`. Report answers `queued: false` with the engine's
-// reason when a job or a live run for the item exists: that is no error, the item already shows Queued or Running.
-const followUpIn = repoIn.extend({ id: z.string().regex(/^fu-\d+$/) });
+// The follow-up actions through `apm-flow follow-up add|schedule|report|remove|seen`. Report answers `queued: false`
+// with the engine's reason when a job or a live run for the item exists: that is no error, the item already shows Queued or Running.
+const followUpId = z.string().regex(/^fu-\d+$/);
+const followUpTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
+const followUpDays = z.string().regex(/^(daily|(mon|tue|wed|thu|fri|sat|sun)(,(mon|tue|wed|thu|fri|sat|sun))*)$/);
+const followUpIn = repoIn.extend({ id: followUpId });
+export const followUpAdd = defineRpc({
+  name: "apm.follow-up.add",
+  input: repoIn.extend({
+    title: z.string().trim().min(1),
+    question: z.string().trim().min(1),
+    subject: z.number().int().positive().optional(),
+    at: followUpTime.optional(),
+    days: followUpDays.optional(),
+  }).refine((v) => v.days === undefined || v.at !== undefined, { message: "days needs at", path: ["days"] }),
+  output: ok.extend({ id: followUpId }),
+});
+export const followUpSchedule = defineRpc({
+  name: "apm.follow-up.schedule",
+  input: z.union([
+    followUpIn.extend({ at: followUpTime, days: followUpDays }).strict(),
+    followUpIn.extend({ on: z.boolean() }).strict(),
+  ]),
+  output: ok,
+});
 export const followUpReport = defineRpc({ name: "apm.follow-up.report", input: followUpIn, output: ok.extend({ queued: z.boolean(), why: z.string().optional() }) });
 export const followUpRemove = defineRpc({ name: "apm.follow-up.remove", input: followUpIn, output: ok });
 export const followUpSeen = defineRpc({ name: "apm.follow-up.seen", input: followUpIn, output: ok });

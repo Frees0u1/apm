@@ -19,6 +19,7 @@ import { inFlightShown } from "./in-flight";
 import { RecentlyMerged } from "./RecentlyMerged";
 import type { FollowUpRow, MergedRow } from "../shared/panel.ts";
 import { FollowUpEntry, FollowUps } from "./FollowUps";
+import { AddFollowUpSheet } from "./FollowUpForms";
 import { useKept } from "./kept";
 import { ForYouContext, RepoEnginesContext, type ForYouShown } from "./RepoEngines";
 import { AgentRow, AgentsProvider } from "./Agents";
@@ -117,6 +118,7 @@ export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent
   const setFollow = (v: { open: boolean; id: string | null }) => setKept({ repo: key, ...v });
   const followUps = forYou.get(key)?.followUps ?? NO_FOLLOW_UPS;
   const followOpen = follow.open;
+  const [addDraft, setAddDraft] = useState<{ subject?: number; title?: string } | null>(null);
   // A jump to Needs you (sidebar or notification) closes the follow-up list, or the cards it scrolls to would not be on screen.
   const seenNonce = useRef(needs.nonce);
   useEffect(() => {
@@ -140,7 +142,7 @@ export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent
           : loginFailed ? <Banner text={t("review.loginFailed")} onRetry={retry} /> : null}
         {errors.map((e) => <Banner key={e.repo} text={t("review.repoLoadFailed", { repo: e.repo })} detail={e.message} onRetry={retry} />)}
         {followOpen ? (
-          <FollowUps repo={repo} rows={followUps} selectedId={follow.id} onSelect={(id) => setFollow({ open: true, id })} onBack={() => setFollow({ open: false, id: null })} />
+          <FollowUps repo={repo} rows={followUps} selectedId={follow.id} addOpen={addDraft !== null} onSelect={(id) => setFollow({ open: true, id })} onAdd={() => setAddDraft({})} onBack={() => setFollow({ open: false, id: null })} />
         ) : (
           <>
             <View style={{ flexDirection: "row", justifyContent: "flex-end" }}>
@@ -158,11 +160,12 @@ export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent
             {body}
           </>
         )}
-        {view.kind === "preview" ? null : <RecentlyMerged repo={repo} model={forYou.get(repo.toLowerCase())?.recentlyMerged ?? NO_MERGED_ROWS} />}
+        {view.kind === "preview" ? null : <RecentlyMerged repo={repo} model={forYou.get(repo.toLowerCase())?.recentlyMerged ?? NO_MERGED_ROWS} onFollowUp={(row) => setAddDraft({ subject: row.pr, title: row.title ?? "" })} />}
         {sources[0] ? <ProvidersPanel key={sources[0].repo} repo={sources[0].repo} snapshot={engines.get(sources[0].repo.toLowerCase())} onOpenProfile={onOpenProfile} /> : null}
         {sources[0] ? <SupervisorDay repo={sources[0].repo} /> : null}
       </ScrollView>
       {live ? <ReviewSheet key={sel!.key} pr={live} listed={!!listed && view.kind === "full"} canSend={() => !q.keptNow()} onClose={() => setSel(null)} /> : null}
+      {addDraft ? <AddFollowUpSheet repo={repo} initialSubject={addDraft.subject} initialTitle={addDraft.title} onAdded={(id) => { setAddDraft(null); setFollow({ open: true, id }); }} onClose={() => setAddDraft(null)} /> : null}
     </AgentsProvider>
   );
 }

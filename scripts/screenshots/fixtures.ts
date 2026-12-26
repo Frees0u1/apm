@@ -151,6 +151,9 @@ const out = {
     grants: [{ id: "g1", role: "implementer", pattern: "npm test", by: "maintainer", at: "2026-12-09T10:00:00Z" }],
   },
   "apm.profile.save": { ok: true },
+  "apm.follow-up.add": { ok: true, id: "fu-6", message: "Added fu-6." },
+  "apm.follow-up.schedule": { ok: true, message: "Updated schedule." },
+  "apm.follow-up.seen": { ok: true, message: "ok" },
   // The review sheet of the first PR to review: a long summary, so the pinned footer is visible, and the actions it can take.
   [prSummary.name]: {
     headSha: "abc5100", stats: "+412 −96 in 14 files", checks: ["build · pass", "lint · pass", "typecheck · pass", "test · pass"],
@@ -251,7 +254,7 @@ const followUpRows = followUpScenario ? [
     reports: [followUpReport("done", 3, "All 24 clients use the new flow.", ["The last two clients switched today."], "Remove this follow-up.")],
   },
   {
-    id: "fu-3", title: "Weekly agent cost", subject: null, schedule: { time: "14:30", days: ["mon"] }, scheduleOn: false, nextReportAt: null, lastSkip: null, seenAt: null,
+    id: "fu-3", title: "Weekly agent cost", subject: null, schedule: { time: "14:30", days: ["mon", "thu"] }, scheduleOn: false, nextReportAt: null, lastSkip: null, seenAt: null,
     reports: [followUpReport("on-track", 30, "This week's total is $54.", ["Costs fell by $6."], null)],
   },
   {

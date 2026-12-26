@@ -8,9 +8,12 @@ import { forYouOf } from "../server/for-you.ts";
 import { createAnswered } from "../client/answered.ts";
 import { dropNeeds } from "../client/needs-you.ts";
 import {
-  followUpCardKey, latestReport, nextShown, reportRunState, reportsNewestFirst, scheduleState, selectedRow, skipKind, unseenCardKey, HISTORY_MAX,
+  applyDayPreset, expandDays, followUpCardKey, formatScheduleDays, latestReport, nextShown, normalizeLocalTime, parseSubjectNumber,
+  reportRunState, reportsNewestFirst, scheduleState, selectedRow, serializeDays, skipKind, toggleDay, unseenCardKey, HISTORY_MAX,
 } from "../client/follow-ups.ts";
-import { followUpRemove, followUpReport, followUpSeen, forYouFeedSchema, queuedJobSchema, runRowSchema, type ForYouFeed } from "../shared/contracts.ts";
+import { followUpAdd, followUpRemove, followUpReport, followUpSchedule, followUpSeen, forYouFeedSchema, queuedJobSchema, runRowSchema, type ForYouFeed } from "../shared/contracts.ts";
+import { createI18n } from "../client/i18n/index.ts";
+import { CATALOGS } from "../client/i18n/catalogs/index.ts";
 import { forYouSchema, type FollowUpRow } from "../shared/panel.ts";
 
 // The engine CLI has no type declarations; only the queued-entry step is needed here.
@@ -177,4 +180,109 @@ test("AC-1: every follow-up action runs `apm-flow follow-up` through write(), an
     assert.equal(rpc.input.safeParse({ repo: REPO, id: "--json" }).success, false);
     assert.equal(rpc.input.safeParse({ repo: REPO, id: "fu-12" }).success, true);
   }
+});
+
+test("AC-1 (#2148): followUpAdd and followUpSchedule each run one apm-flow command with strict validation and clean responses", async () => {
+  const calls: string[][] = [];
+  const deps = {
+    checkoutOf: async () => "/src/widgets", host: () => null, nudge: () => {}, checkRepo: async (r: string) => r, login: async () => "alice",
+    cli: async (_c: string, args: string[]) => {
+      calls.push(args);
+      if (args[1] === "add") return JSON.stringify({ id: "fu-7", title: "Merge queue", question: "secret question", hints: ["private"] }, null, 2);
+      if (args[1] === "schedule") return JSON.stringify({ id: args[2], question: "secret question", scheduleOn: true }, null, 2);
+      return "ok";
+    },
+    line: { forgetRepo: () => {} }, setTimer: () => 0, clearTimer: () => {}, now: () => 0,
+    records: () => ({ bindings: new Map(), reviews: new Map() }), language: () => null,
+  } as unknown as ApmDeps;
+  const apm = createApm(deps);
+
+  // Add without schedule or subject (Manual item).
+  const manual = await apm.followUpAdd(REPO, { title: "  Docs search  ", question: "  Do people use it?  " });
+  assert.deepEqual(manual, { ok: true, id: "fu-7", message: "Added fu-7." });
+  assert.deepEqual(calls[0], ["follow-up", "add", "--title", "Docs search", "--question", "Do people use it?", "--json", "--by", "alice"]);
+  assert.ok(!manual.message.includes("secret question"), "no raw CLI output in response");
+
+  // Add with subject and custom schedule.
+  const scheduled = await apm.followUpAdd(REPO, { title: "Queue delays", question: "Under 10 min?", subject: 58, at: "22:00", days: "mon,thu" });
+  assert.deepEqual(scheduled, { ok: true, id: "fu-7", message: "Added fu-7." });
+  assert.deepEqual(calls[1], ["follow-up", "add", "--title", "Queue delays", "--question", "Under 10 min?", "--subject", "58", "--at", "22:00", "--days", "mon,thu", "--json", "--by", "alice"]);
+
+  // Edit schedule keeps the custom day set.
+  const edited = await apm.followUpSchedule(REPO, "fu-7", { at: "09:30", days: "mon,thu" });
+  assert.deepEqual(edited, { ok: true, message: "Updated schedule for fu-7." });
+  assert.deepEqual(calls[2], ["follow-up", "schedule", "fu-7", "--at", "09:30", "--days", "mon,thu", "--json", "--by", "alice"]);
+
+  // Schedule On/Off switch keeps the stored schedule.
+  const turnedOff = await apm.followUpSchedule(REPO, "fu-7", { on: false });
+  assert.deepEqual(turnedOff, { ok: true, message: "Turned schedule off for fu-7." });
+  assert.deepEqual(calls[3], ["follow-up", "schedule", "fu-7", "--off", "--json", "--by", "alice"]);
+  const turnedOn = await apm.followUpSchedule(REPO, "fu-7", { on: true });
+  assert.deepEqual(turnedOn, { ok: true, message: "Turned schedule on for fu-7." });
+  assert.deepEqual(calls[4], ["follow-up", "schedule", "fu-7", "--on", "--json", "--by", "alice"]);
+
+  // Strict Zod validation rejects invalid inputs and flag injection.
+  assert.equal(followUpAdd.input.safeParse({ repo: REPO, title: "   ", question: "Q?" }).success, false);
+  assert.equal(followUpAdd.input.safeParse({ repo: REPO, title: "T", question: "" }).success, false);
+  assert.equal(followUpAdd.input.safeParse({ repo: REPO, title: "T", question: "Q?", subject: 0 }).success, false);
+  assert.equal(followUpAdd.input.safeParse({ repo: REPO, title: "T", question: "Q?", days: "mon,thu" }).success, false, "days requires at");
+  assert.equal(followUpAdd.input.safeParse({ repo: REPO, title: "T", question: "Q?", at: "25:00", days: "daily" }).success, false);
+  assert.equal(followUpAdd.input.safeParse({ repo: REPO, title: "T", question: "Q?", at: "09:00", days: "--on" }).success, false);
+  assert.equal(followUpAdd.input.safeParse({ repo: REPO, title: "T", question: "Q?", at: "09:00", days: "mon,thu" }).success, true);
+
+  assert.equal(followUpSchedule.input.safeParse({ repo: REPO, id: "--on", on: true }).success, false);
+  assert.equal(followUpSchedule.input.safeParse({ repo: REPO, id: "fu-1", at: "09:00", days: "mon", on: true }).success, false, "cannot mix at/days with on");
+  assert.equal(followUpSchedule.input.safeParse({ repo: REPO, id: "fu-1", at: "09:00", days: "funday" }).success, false);
+  assert.equal(followUpSchedule.input.safeParse({ repo: REPO, id: "fu-1", at: "09:00", days: "mon,thu" }).success, true);
+  assert.equal(followUpSchedule.input.safeParse({ repo: REPO, id: "fu-1", on: false }).success, true);
+});
+
+test("AC-2 (#2148): day-set helpers cover Daily, Weekdays, toggles, custom set round-trip, time and subject validation", () => {
+  // Daily and Weekdays shortcuts.
+  const daily = applyDayPreset("daily");
+  assert.equal(daily.length, 7);
+  assert.equal(serializeDays(daily), "daily");
+  const weekdays = applyDayPreset("weekdays");
+  assert.deepEqual(weekdays, ["mon", "tue", "wed", "thu", "fri"]);
+  assert.equal(serializeDays(weekdays), "mon,tue,wed,thu,fri");
+
+  // Custom set round-trip: engine stored mon,thu expands and serializes unchanged.
+  const custom = expandDays(["thu", "mon"]);
+  assert.deepEqual(custom, ["mon", "thu"]);
+  assert.equal(serializeDays(custom), "mon,thu");
+  assert.deepEqual(expandDays(["daily"]), daily);
+  assert.deepEqual(expandDays(null), daily);
+
+  // Individual day toggle keeps week order and rejects an empty set.
+  const toggled = toggleDay(custom, "wed");
+  assert.deepEqual(toggled, ["mon", "wed", "thu"]);
+  assert.equal(serializeDays(toggled), "mon,wed,thu");
+  const removed = toggleDay(toggleDay(custom, "mon"), "thu");
+  assert.deepEqual(removed, []);
+  assert.equal(serializeDays(removed), null);
+
+  // Display formatting for en and zh-CN.
+  const enI18n = createI18n(CATALOGS);
+  const zhI18n = createI18n(CATALOGS);
+  zhI18n.setLanguage("zh-CN");
+  assert.equal(formatScheduleDays(["daily"], enI18n.t), "Daily");
+  assert.equal(formatScheduleDays(["mon", "tue", "wed", "thu", "fri"], enI18n.t), "Weekdays");
+  assert.equal(formatScheduleDays(["mon", "thu"], enI18n.t), "Mon, Thu");
+  assert.equal(formatScheduleDays(["mon", "thu"], zhI18n.t), "周一、周四");
+
+  // Local time normalization.
+  assert.equal(normalizeLocalTime("9:05"), "09:05");
+  assert.equal(normalizeLocalTime("00:00"), "00:00");
+  assert.equal(normalizeLocalTime("23:59"), "23:59");
+  assert.equal(normalizeLocalTime("24:00"), null);
+  assert.equal(normalizeLocalTime("12:60"), null);
+  assert.equal(normalizeLocalTime("noon"), null);
+
+  // Optional positive integer subject number (closed issues work by number).
+  assert.deepEqual(parseSubjectNumber(""), { ok: true, value: undefined });
+  assert.deepEqual(parseSubjectNumber("  58 "), { ok: true, value: 58 });
+  assert.deepEqual(parseSubjectNumber("#207"), { ok: true, value: 207 });
+  assert.deepEqual(parseSubjectNumber("0"), { ok: false });
+  assert.deepEqual(parseSubjectNumber("-3"), { ok: false });
+  assert.deepEqual(parseSubjectNumber("12a"), { ok: false });
 });

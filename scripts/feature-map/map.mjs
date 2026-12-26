@@ -52,11 +52,11 @@ export const GROUPS = [
   { view: "In flight row", file: "InFlight.tsx", component: "InFlightRowView", controls: [["Open agent, review or GitHub", "{label}"]] },
   { view: "Recently merged", file: "RecentlyMerged.tsx", component: "RecentlyMerged", controls: [["Collapse or expand", '{shown ? t("merged.collapse") : t("merged.expand")}']] },
   { view: "Recently merged pager", file: "RecentlyMerged.tsx", component: "Pager", controls: [["Newer or older merges", "{label}"]] },
-  { view: "Recently merged row", file: "RecentlyMerged.tsx", component: "MergedRowView", controls: [["Open merged PR on GitHub", "{label}"]] },
+  { view: "Recently merged row", file: "RecentlyMerged.tsx", component: "MergedRowView", controls: [["Open merged PR on GitHub", "{label}"], ["Follow-up", '{t("merged.followUpA11y", { pr: row.pr })}']] },
   { view: "For you", file: "FollowUps.tsx", component: "FollowUpEntry", controls: [["Follow-up", '{t("followUp.entryA11y", { count })}']] },
   {
     view: "Follow-up", file: "FollowUps.tsx", component: "FollowUps", sheets: [["Report sheet", "{sheetRow.title}"]],
-    controls: [["Needs you", '{t("followUp.backA11y")}'], ["Pause all", '{t("followUp.pauseAllA11y")}'], ["Resume all", '{t("followUp.resumeAllA11y")}']],
+    controls: [["Needs you", '{t("followUp.backA11y")}'], ["Add", '{t("followUp.addA11y")}', 2], ["Pause all", '{t("followUp.pauseAllA11y")}'], ["Resume all", '{t("followUp.resumeAllA11y")}']],
   },
   { view: "Follow-up", file: "FollowUps.tsx", component: "ItemRow", controls: [["Open subject", '{t("followUp.openSubject", { n: f.subject })}'], ["Open report", '{t("followUp.openReport", { title: f.title })}']] },
   { view: "Report", file: "FollowUps.tsx", component: "RemoveRow", controls: [["Remove", '{t("followUp.removeA11y", { title })}'], ["Yes, remove", '{t("followUp.yesRemoveA11y", { title })}'], ["Keep", '{t("followUp.keepA11y", { title })}']] },
@@ -65,7 +65,28 @@ export const GROUPS = [
     controls: [
       ["Close", '{t("followUp.closeA11y", { title: f.title })}'], ["Report now", '{t("followUp.reportNowA11y", { title: f.title })}'], ["Latest report", '{t("followUp.latestA11y")}'],
       ["History", '{t("followUp.historyOpen", { time: whenText(r.at), status: statusText(r.status, t) })}'],
+      ["Schedule", '{t("followUp.scheduleSwitchA11y", { title: f.title })}'], ["Edit schedule", '{t("followUp.editScheduleA11y", { title: f.title })}'],
     ],
+  },
+  {
+    view: "Schedule", file: "FollowUpForms.tsx", component: "ScheduleFields",
+    controls: [
+      ["Schedule", '{t("followUp.form.schedule")}'], ["Days", "{t(DAY_LABEL[day])}"], ["Daily", '{t("followUp.days.dailyA11y")}'],
+      ["Weekdays", '{t("followUp.days.weekdaysA11y")}'], ["Local time", '{t("followUp.form.localTime")}'],
+    ],
+  },
+  {
+    view: "Add follow-up", file: "FollowUpForms.tsx", component: "AddFollowUpSheet",
+    sheets: [["Add follow-up sheet", '{t("followUp.add.title")}']],
+    controls: [
+      ["Cancel", '{t("common.cancel")}'], ["Add", '{t("followUp.add.submitA11y")}'],
+      ["Title", '{t("followUp.form.title")}'], ["Issue or PR", '{t("followUp.form.subject")}'], ["Question", '{t("followUp.form.question")}'],
+    ],
+  },
+  {
+    view: "Schedule", file: "FollowUpForms.tsx", component: "EditScheduleSheet",
+    sheets: [["Edit schedule sheet", '{t("followUp.editSchedule.title")}']],
+    controls: [["Cancel", '{t("common.cancel")}'], ["Save", '{t("followUp.editSchedule.saveA11y")}']],
   },
   { view: "PR preview", file: "ReviewBoard.tsx", component: "PrPreviewList", controls: [["Open PR on GitHub", '{t("review.snapshot.open", { n: p.number, title: p.title })}']] },
   { view: "For you", file: "ProvidersPanel.tsx", component: "ProvidersPanel", controls: [["Active profile", '{t("engine.providers.profileLinkA11y", { profile })}'], ["Providers", '{inherited ? t("engine.providers.resumeInheritedA11y", { target, key }) : t("engine.providers.toggleA11y", { verb, key })}']] },
@@ -355,18 +376,7 @@ export const GROUPS = [
 // Names for controls that a design proposes and the client does not have yet (workflow/spec/design-review.md). They stay
 // out of FEATURES. When the client adds a control, move its name to GROUPS and remove it here: the test fails while a
 // name is in both.
-export const PROPOSED = [
-  {
-    title: "Follow-up", design: 2059, implement: 2063, prototype: "design/follow-ups.html",
-    names: [
-      "Recently merged row › Follow-up",
-      "Follow-up › Add",
-      "Add follow-up › Title", "Add follow-up › Issue or PR", "Add follow-up › Question", "Add follow-up › Add",
-      "Schedule › Schedule", "Schedule › Days", "Schedule › Daily", "Schedule › Weekdays", "Schedule › Local time", "Schedule › Save", "Schedule › Cancel",
-      "Report › Schedule", "Report › Edit schedule",
-    ],
-  },
-];
+export const PROPOSED = [];
 
 // The flat entries the test and the renderer use: { name, kind, view, file, component, match, count }.
 export const FEATURES = GROUPS.flatMap((g) => [

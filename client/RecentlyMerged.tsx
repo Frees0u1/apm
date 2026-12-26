@@ -9,7 +9,7 @@ import { mergedPage } from "../shared/contracts";
 import { MERGED_PAGE, type MergedRow } from "../shared/panel.ts";
 import { shortSha } from "../shared/helpers.mjs";
 import { age } from "./format";
-import { InlineError, open as openUrl, Press, TABULAR, MONO, useUi } from "./kit";
+import { Btn, InlineError, open as openUrl, Press, TABULAR, MONO, useUi } from "./kit";
 import { reduced, springTo, useAnimatedValue, useEnter } from "./motion";
 import { useT } from "./i18n";
 import { Group, Title } from "./panel-kit";
@@ -17,7 +17,7 @@ import { hasNewer, hasOlder, mergedRows, NO_MERGED, oldestAt, pageOf, withPage, 
 import { radius, space, type } from "./tokens";
 import { useNow } from "./useNow";
 
-export function RecentlyMerged({ repo, model }: { repo: string; model: readonly MergedRow[] }) {
+export function RecentlyMerged({ repo, model, onFollowUp }: { repo: string; model: readonly MergedRow[]; onFollowUp(row: MergedRow): void }) {
   const { c, reduceMotion } = useUi();
   const t = useT();
   const fetchPage = useRpc(mergedPage);
@@ -68,7 +68,7 @@ export function RecentlyMerged({ repo, model }: { repo: string; model: readonly 
       {enter.mounted ? (
         <Animated.View style={enter.style}>
           <Group>
-            {page.map((r, i) => <MergedRowView key={r.pr} repo={repo} row={r} first={i === 0} now={now} />)}
+            {page.map((r, i) => <MergedRowView key={r.pr} repo={repo} row={r} first={i === 0} now={now} onFollowUp={onFollowUp} />)}
             <View style={{ borderTopWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", justifyContent: "flex-end", paddingHorizontal: space[2] }}>
               <Pager icon="ChevronLeft" label={t("merged.newer")} disabled={!hasNewer(s) || busy} onPress={() => update((cur) => ({ ...cur, page: Math.max(0, cur.page - 1) }))} />
               <Pager icon="ChevronRight" label={t("merged.older")} disabled={!hasOlder(rows, s) || busy} onPress={() => void older()} />
@@ -91,21 +91,24 @@ function Pager({ icon, label, disabled, onPress }: { icon: string; label: string
   );
 }
 
-function MergedRowView({ repo, row, first, now }: { repo: string; row: MergedRow; first: boolean; now: number }) {
+function MergedRowView({ repo, row, first, now, onFollowUp }: { repo: string; row: MergedRow; first: boolean; now: number; onFollowUp(row: MergedRow): void }) {
   const { c } = useUi();
   const t = useT();
   const small = { fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight } as const;
   const sha = row.sha ? shortSha(row.sha) : null;
   const label = t(sha ? "merged.row.labelCommit" : "merged.row.label", { pr: row.pr, title: row.title ? ` ${row.title}` : "", sha: sha ?? "", age: age(row.at, now) });
   return (
-    <Press accessibilityRole="link" accessibilityLabel={label} onPress={() => openUrl(`https://github.com/${repo}/pull/${row.pr}`)}
-      style={{ minHeight: 44, paddingHorizontal: space[4], paddingVertical: space[2], borderTopWidth: first ? 0 : 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: space[2] }}>
-      <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: c.foreground }}>
-        <Text style={{ color: c.foregroundMuted, fontVariant: TABULAR }}>#{row.pr}</Text>{row.title ? ` ${row.title}` : ""}
-      </Text>
-      <View style={{ flex: 1 }} />
-      {sha ? <Text style={{ ...small, color: c.foregroundMuted, fontFamily: MONO }}>{sha}</Text> : null}
-      <Text style={{ ...small, color: c.foregroundMuted, fontVariant: TABULAR }}>{age(row.at, now)}</Text>
-    </Press>
+    <View style={{ minHeight: 44, paddingHorizontal: space[4], paddingVertical: space[2], borderTopWidth: first ? 0 : 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: space[2] }}>
+      <Press accessibilityRole="link" accessibilityLabel={label} onPress={() => openUrl(`https://github.com/${repo}/pull/${row.pr}`)}
+        style={{ flex: 1, minWidth: 0, minHeight: 36, flexDirection: "row", alignItems: "center", gap: space[2] }}>
+        <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: c.foreground }}>
+          <Text style={{ color: c.foregroundMuted, fontVariant: TABULAR }}>#{row.pr}</Text>{row.title ? ` ${row.title}` : ""}
+        </Text>
+        <View style={{ flex: 1 }} />
+        {sha ? <Text style={{ ...small, color: c.foregroundMuted, fontFamily: MONO }}>{sha}</Text> : null}
+        <Text style={{ ...small, color: c.foregroundMuted, fontVariant: TABULAR }}>{age(row.at, now)}</Text>
+      </Press>
+      <Btn kind="quiet" icon="Plus" label={t("merged.followUp")} a11y={t("merged.followUpA11y", { pr: row.pr })} onPress={() => onFollowUp(row)} />
+    </View>
   );
 }

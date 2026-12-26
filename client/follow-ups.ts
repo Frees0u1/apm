@@ -87,3 +87,66 @@ export const statusText = (status: string, t: Translate): string => (STATUS_LABE
 // Local date and time of a report or a due time (design 12.2 uses local days and time).
 export const whenText = (iso: string): string => new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 export const clockText = (iso: string): string => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+// Day-set and form helpers (design 12.2): expand engine schedule days, toggle individual days, apply Daily or Weekdays
+// shortcuts, serialize 7 days as "daily" and 1..6 days in week order, format stored day sets, and validate time and subject.
+export const FOLLOW_UP_DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
+export type FollowUpDay = (typeof FOLLOW_UP_DAYS)[number];
+const WEEKDAYS: readonly FollowUpDay[] = ["mon", "tue", "wed", "thu", "fri"];
+export const DEFAULT_SCHEDULE_TIME = "22:00";
+
+export const DAY_LABEL: Record<FollowUpDay, MessageKey> = {
+  mon: "followUp.day.mon", tue: "followUp.day.tue", wed: "followUp.day.wed", thu: "followUp.day.thu",
+  fri: "followUp.day.fri", sat: "followUp.day.sat", sun: "followUp.day.sun",
+};
+
+export function expandDays(days: readonly string[] | null | undefined): FollowUpDay[] {
+  if (!days?.length || days.some((d) => d.toLowerCase() === "daily")) return [...FOLLOW_UP_DAYS];
+  const set = new Set(days.map((d) => d.toLowerCase()));
+  return FOLLOW_UP_DAYS.filter((d) => set.has(d));
+}
+
+export function applyDayPreset(preset: "daily" | "weekdays"): FollowUpDay[] {
+  return preset === "daily" ? [...FOLLOW_UP_DAYS] : [...WEEKDAYS];
+}
+
+export function toggleDay(selected: readonly FollowUpDay[], day: FollowUpDay): FollowUpDay[] {
+  const set = new Set(selected);
+  if (set.has(day)) set.delete(day);
+  else set.add(day);
+  return FOLLOW_UP_DAYS.filter((d) => set.has(d));
+}
+
+export function serializeDays(selected: readonly FollowUpDay[]): string | null {
+  const set = new Set(selected);
+  const ordered = FOLLOW_UP_DAYS.filter((d) => set.has(d));
+  if (!ordered.length) return null;
+  if (ordered.length === FOLLOW_UP_DAYS.length) return "daily";
+  return ordered.join(",");
+}
+
+export function formatScheduleDays(days: readonly string[], t: Translate): string {
+  const ordered = expandDays(days);
+  if (ordered.length === FOLLOW_UP_DAYS.length) return t("followUp.days.daily");
+  if (ordered.length === WEEKDAYS.length && WEEKDAYS.every((d, i) => ordered[i] === d)) return t("followUp.days.weekdays");
+  return ordered.map((d) => t(DAY_LABEL[d])).join(t("followUp.days.separator"));
+}
+
+export function normalizeLocalTime(raw: string): string | null {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(raw.trim());
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (h > 23 || min > 59) return null;
+  return `${String(h).padStart(2, "0")}:${m[2]}`;
+}
+
+export function parseSubjectNumber(raw: string): { ok: true; value: number | undefined } | { ok: false } {
+  const trimmed = raw.trim();
+  if (!trimmed) return { ok: true, value: undefined };
+  const clean = trimmed.startsWith("#") ? trimmed.slice(1) : trimmed;
+  if (!/^[1-9]\d*$/.test(clean)) return { ok: false };
+  const n = Number(clean);
+  if (!Number.isSafeInteger(n)) return { ok: false };
+  return { ok: true, value: n };
+}
