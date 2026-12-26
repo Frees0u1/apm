@@ -56,3 +56,47 @@ export function compat(stamp, build) {
   if (stamp.contract && build.contract) return stamp.contract !== build.contract ? "contract" : same ? "same" : "build";
   return same ? "same" : "contract";
 }
+
+// Where a stamped version (installed skills, the running engine's engine.json) stands against the running build, for the
+// gates that may go on with an older one (workflow/spec/engine.md, "Version gates"). Returns "same", "older", "newer",
+// "major" (another major version) or "unknown" (a version that does not parse). Order: release base X.Y.Z, then the
+// commit count of a dev build (X.Y.Z-<n>.<hash>); a release and an old CI build count as 0. Two different builds with
+// equal keys cannot be ordered, so they are "unknown": the caller fails closed.
+// Only the three formats that this kit writes parse: a release `X.Y.Z`, a dev build `X.Y.Z-<n>.<hash>` and an old CI
+// build `X.Y.Z-ci.<n>.g<hash>`. Any other suffix is "unknown".
+const KEY = /^(\d+)\.(\d+)\.(\d+)(?:-(?:(\d+)\.g?[0-9a-f]{7,40}|ci\.\d+\.g[0-9a-f]{7,40}))?$/;
+const keyOf = (v) => {
+  const m = KEY.exec(v || "");
+  return m ? { parts: [Number(m[1]), Number(m[2]), Number(m[3])], count: m[4] === undefined ? 0 : Number(m[4]) } : null;
+};
+
+// The same order on the release base X.Y.Z alone: a build that differs only in its commit count or its stamp format is "same".
+function baseRelation(stamped, running) {
+  const a = keyOf(stamped);
+  const b = keyOf(running);
+  if (!a || !b) return "unknown";
+  if (a.parts[0] !== b.parts[0]) return "major";
+  for (let i = 1; i < 3; i += 1) if (a.parts[i] !== b.parts[i]) return a.parts[i] < b.parts[i] ? "older" : "newer";
+  return "same";
+}
+
+export function versionRelation(stamped, running) {
+  const base = baseRelation(stamped, running);
+  if (base !== "same") return base;
+  const a = keyOf(stamped);
+  const b = keyOf(running);
+  if (a.count !== b.count) return a.count < b.count ? "older" : "newer";
+  return stamped === running ? "same" : "unknown";
+}
+
+// Whether a stamped build (installed skills, the engine's engine.json) may run with this build. stamp and build:
+// { version, commit?, contract? }. "ok": the same build, or another build of one kit contract on the same release base.
+// "older": another contract, but an older build of the same major version, which still works (a warning). "blocked": a
+// newer release base, another major version, a version that does not parse, or another contract that is not older. A
+// kit contract that matches does not excuse a newer or unreadable version.
+export function stampStatus(stamp, build) {
+  const base = baseRelation(stamp.version, build.version);
+  if (base === "newer" || base === "major" || base === "unknown") return "blocked";
+  if (compat(stamp, build) !== "contract") return "ok";
+  return versionRelation(stamp.version, build.version) === "older" ? "older" : "blocked";
+}

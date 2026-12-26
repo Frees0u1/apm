@@ -29,7 +29,7 @@ import { acquireLease, LEASE, LEASE_MS, quiescedTick, releaseLease } from "./lea
 import { scan, signalKeys, summarize } from "../status.mjs";
 import { admit, gatherAdmitContext } from "./admit.mjs";
 import { stateFromAgent } from "./backend.mjs";
-import { buildHealth, hardOffTick, pauseSignalsFor } from "./control.mjs";
+import { buildHealth, hardOffTick, pauseSignalsFor, stateWarningOf } from "./control.mjs";
 import { askTimeouts } from "./asktimeout.mjs";
 import { confineStale, confineWorktree, sharedFolders } from "./confine.mjs";
 import { editSession, readSession } from "../supervisor-session.mjs";
@@ -825,7 +825,7 @@ async function tickOnce(engine, meter) {
   const deliveryErrors = Array.isArray(result.supervisor?.deliveryErrors) ? result.supervisor.deliveryErrors : [];
   const health = buildHealth({
     host: engine.host ?? os.hostname(), ended, started, errors, steps, gh: meter?.record(), runs: counts, snapshotAt: snap?.at ?? null,
-    intervalSeconds: engine.intervalSeconds ?? DEFAULT_INTERVAL_SECONDS, minTickGapSeconds: engine.minTickGapSeconds, slowTickSeconds: engine.slowTickSeconds ?? DEFAULT_SLOW_TICK_SECONDS, skillsDrift: tickSkillsDrift, rateLimit, rateLimitBackoff, deliveryErrors,
+    intervalSeconds: engine.intervalSeconds ?? DEFAULT_INTERVAL_SECONDS, minTickGapSeconds: engine.minTickGapSeconds, slowTickSeconds: engine.slowTickSeconds ?? DEFAULT_SLOW_TICK_SECONDS, skillsDrift: tickSkillsDrift, rateLimit, rateLimitBackoff, deliveryErrors, stateWarning: stateWarningOf(engine),
   });
   try {
     engineState(engine).health.set(health);
