@@ -1470,6 +1470,31 @@
           "description": "replace a role policy's capability list (workflow/spec/permissions.md)",
           "default": {}
         },
+        "repeatedAllows": {
+          "type": "object",
+          "properties": {
+            "threshold": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Number of once answers for the same role and shape before a rule-gap card opens",
+              "default": 3
+            },
+            "window": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\d+(\\.\\d+)?(s|m|h|d)$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Time window for once answers. Set null to disable detection.",
+              "default": "24h"
+            }
+          },
+          "description": "Propose a local allow entry for repeated once answers to rule gaps"
+        },
         "repeatedDenials": {
           "type": "object",
           "properties": {
