@@ -16,7 +16,7 @@ import { checkProjection, PROJECTION_VERSION, projectionSource } from "../shared
 const load = async (file: string) => import(file);
 const { lineAt, lineBrief } = await load("../workflow/lib/engine/history.mjs");
 const { createRun, newRun, transition } = await load("../workflow/lib/engine/runs.mjs");
-const { updateActivity } = await load("../workflow/lib/engine/state/activity.mjs");
+const { updateActivity, readActivity } = await load("../workflow/lib/engine/state/activity.mjs");
 const { filesState, readOnlyState } = await load("../workflow/lib/engine/state/files.mjs");
 
 const REPO = "acme/widgets";
@@ -123,13 +123,15 @@ test("an unchanged projection is read once for all line reads, a changed one aga
   assert.ok(after.entries.some((e: { run?: string }) => e.run === "v1"));
 });
 
-test("a missing, invalid or newer projection takes one CLI call per read, and says why", async (t) => {
+test("a missing, invalid, older or newer projection takes one CLI call per read, and says why", async (t) => {
   const { base, dir } = fixture(t);
   const file = path.join(dir, "line", "activity.json");
   const hot = path.join(dir, "line", "hot.json");
   const good = fs.readFileSync(file, "utf8");
-  // Without a snapshot the hot projection keeps every row: the two files hold the same text.
-  assert.equal(fs.readFileSync(hot, "utf8"), good);
+  const goodHot = fs.readFileSync(hot, "utf8");
+  const assembled = readActivity(dir).cache;
+  // Without a snapshot the hot projection keeps every row of the assembled projection.
+  assert.deepEqual(JSON.parse(goodHot), { ...assembled, checksum: digest(JSON.stringify(assembled)) });
   const answer = { answer: "from the CLI" };
   const { line, calls, logs } = reader(base, () => answer);
   const bad = (text: string | null) => { for (const f of [file, hot]) if (text === null) fs.rmSync(f); else fs.writeFileSync(f, text); };
@@ -146,7 +148,12 @@ test("a missing, invalid or newer projection takes one CLI call per read, and sa
   assert.deepEqual(calls.at(-1), ["engine", "line", "--brief", "--issue", "7"]);
   assert.match(logs.at(-1) ?? "", /is invalid/);
 
-  bad(JSON.stringify({ ...JSON.parse(good), meta: { v: PROJECTION_VERSION + 1, files: [] } }));
+  bad(JSON.stringify({ meta: { v: PROJECTION_VERSION - 1, files: [] }, runs: [], events: [], checksum: "0".repeat(64) }));
+  await line.lineBrief(REPO, 7);
+  assert.deepEqual(calls.at(-1), ["engine", "line", "--brief", "--issue", "7"]);
+  assert.match(logs.at(-1) ?? "", /older format/);
+
+  bad(JSON.stringify({ ...JSON.parse(good), meta: { v: PROJECTION_VERSION + 1, shards: [] } }));
   await line.lineAt(REPO);
   assert.deepEqual(calls.at(-1), ["engine", "line", "--at", LIVE]);
   assert.match(logs.at(-1) ?? "", /newer format/);
@@ -154,15 +161,46 @@ test("a missing, invalid or newer projection takes one CLI call per read, and sa
   bad("{");
   await line.lineAt(REPO);
   assert.match(logs.at(-1) ?? "", /not JSON/);
-  assert.equal(calls.length, 5);
-  assert.ok("cache" in parseProjection(good));
+  assert.equal(calls.length, 6);
+  assert.ok("cache" in parseProjection(goodHot));
 });
 
-test("a state directory of a newer version, a v1 file with an unknown key, and a fold that throws all read through the CLI", async (t) => {
+test("a missing or invalid shard falls back to the CLI for the brief and recovers once present", async (t) => {
+  const { base, dir } = fixture(t);
+  const shardsDir = path.join(dir, "line", "shards");
+  const [shardName] = fs.readdirSync(shardsDir);
+  const shardPath = path.join(shardsDir, shardName);
+  const shardRaw = fs.readFileSync(shardPath, "utf8");
+  const answer = { answer: "from the CLI" };
+  const { line, calls, logs } = reader(base, () => answer);
+
+  // Missing shard: falls back to CLI with a log line, and recovers as soon as the shard is back.
+  fs.rmSync(shardPath);
+  assert.deepEqual(await line.lineBrief(REPO, 7), answer);
+  assert.equal(calls.length, 1);
+  assert.match(logs.at(-1) ?? "", /missing a shard/);
+  fs.writeFileSync(shardPath, shardRaw);
+  const brief = jsonOf(await line.lineBrief(REPO, 7));
+  assert.equal(brief.issue, 7);
+  assert.equal(calls.length, 1, "recovers without a CLI call");
+
+  // Tampered shard: falls back to CLI with an invalid log line.
+  const tampered = reader(base, () => answer);
+  fs.writeFileSync(shardPath, shardRaw.replace('"runs":[', '"runs":[null,'));
+  assert.deepEqual(await tampered.line.lineBrief(REPO, 7), answer);
+  assert.equal(tampered.calls.length, 1);
+  assert.match(tampered.logs.at(-1) ?? "", /is invalid/);
+});
+
+test("a state directory of a newer version, a shard with an unknown key, and a fold that throws all read through the CLI", async (t) => {
   const { base, dir } = fixture(t);
   const answer = { answer: "from the CLI" };
   const file = path.join(dir, "line", "activity.json");
-  const good = fs.readFileSync(file, "utf8");
+  const shardsDir = path.join(dir, "line", "shards");
+  const [shardName] = fs.readdirSync(shardsDir);
+  const shardPath = path.join(shardsDir, shardName);
+  const goodManifest = fs.readFileSync(file, "utf8");
+  const goodShard = fs.readFileSync(shardPath, "utf8");
 
   // A state.json above the version this build reads (the CLI refuses it with "Incompatible APM state format").
   fs.writeFileSync(path.join(dir, "state.json"), JSON.stringify({ v: 99 }));
@@ -172,19 +210,32 @@ test("a state directory of a newer version, a v1 file with an unknown key, and a
   assert.match(newer.logs.at(-1) ?? "", /state directory is at version 99/);
   fs.rmSync(path.join(dir, "state.json"));
 
-  // The CLI calls such a file invalid (an event key outside the allowlist, though the checksum is right).
-  const cache = JSON.parse(good);
-  cache.events[0].rows[0].event.surprise = 1;
-  const { checksum: _drop, ...body } = cache;
-  fs.writeFileSync(file, JSON.stringify({ ...body, checksum: createHash("sha256").update(JSON.stringify({ meta: body.meta, runs: body.runs, events: body.events }), "utf8").digest("hex") }));
+  // The CLI calls such a shard invalid (an event key outside the allowlist, though the checksums match).
+  const shard = JSON.parse(goodShard);
+  shard.events[0].rows[0].event.surprise = 1;
+  const { checksum: _drop, ...shardBody } = shard;
+  const badShardText = JSON.stringify({ ...shardBody, checksum: digest(JSON.stringify({ meta: shardBody.meta, runs: shardBody.runs, events: shardBody.events })) });
+  const badShardHash = digest(badShardText);
+  const badShardName = `${shardName.split(".")[0]}.${badShardHash}.json`;
+  fs.rmSync(shardPath);
+  fs.writeFileSync(path.join(shardsDir, badShardName), badShardText);
+  const manifest = JSON.parse(goodManifest);
+  manifest.meta.shards[0].name = badShardName;
+  manifest.meta.shards[0].checksum = badShardHash;
+  manifest.checksum = digest(JSON.stringify({ meta: manifest.meta }));
+  fs.writeFileSync(file, JSON.stringify(manifest));
   const strict = reader(base, () => answer);
   await strict.line.lineBrief(REPO, 7);
   assert.equal(strict.calls.length, 1);
   assert.match(strict.logs.at(-1) ?? "", /invalid/);
   assert.equal(readOnlyState(dir).projection, false, "the CLI reads the source for it too");
 
+  // Restore valid manifest and shard.
+  fs.rmSync(path.join(shardsDir, badShardName));
+  fs.writeFileSync(shardPath, goodShard);
+  fs.writeFileSync(file, goodManifest);
+
   // A fold that throws is not the caller's mistake: the CLI answers, and keeps answering until the file changes.
-  fs.writeFileSync(file, good);
   const calls: string[][] = [];
   const logs: string[] = [];
   const base2 = pinned(async (_r, args) => { calls.push(args); return answer; }, (m) => logs.push(m), base);
@@ -205,7 +256,7 @@ test("a state directory of a newer version, a v1 file with an unknown key, and a
 
 test("the projection source builds its unfiltered events and runs once", async (t) => {
   const { dir } = fixture(t);
-  const cache = JSON.parse(fs.readFileSync(path.join(dir, "line", "activity.json"), "utf8"));
+  const { cache } = readActivity(dir);
   const source = projectionSource(cache);
   assert.equal(source.events({}), source.events({}));
   assert.equal(source.runs(), source.runs());
@@ -248,9 +299,9 @@ function hotFixture(t: TestContext) {
 }
 
 test("the hot projection drops the old rows of a closed issue and keeps the last day and every row of an open issue", async (t) => {
-  const { read } = hotFixture(t);
+  const { dir, read } = hotFixture(t);
   const hot = read("hot.json");
-  const full = read("activity.json");
+  const full = readActivity(dir).cache;
   assert.equal(checkProjection(hot, digest), "valid");
   assert.deepEqual(hot.meta, full.meta, "the same format and the same source files");
   assert.deepEqual(hot.runs.map((g: { path: string }) => g.path), full.runs.map((g: { path: string }) => g.path));
@@ -322,7 +373,8 @@ test("the writer rewrites the hot projection only when its text changes, also wh
   assert.equal(fs.readFileSync(file, "utf8"), text);
   fs.rmSync(path.join(dir, "snapshot.json"));
   assert.equal(updateActivity(dir, { now: NOW }), "unchanged");
-  assert.equal(fs.readFileSync(file, "utf8"), fs.readFileSync(path.join(dir, "line", "activity.json"), "utf8"));
+  const full = readActivity(dir).cache;
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { ...full, checksum: digest(JSON.stringify(full)) });
 });
 
 test("the live line reads only the hot file and keys the push on it; the full file is parsed once, only for a brief", async (t) => {

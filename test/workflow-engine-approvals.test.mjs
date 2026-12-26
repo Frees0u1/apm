@@ -421,8 +421,9 @@ test("lineEvents and lineBrief give the matched approval the same actor as the c
   assert.equal(lineBrief(state, { issue: 7 }).entries.find((e) => e.kind === "approval").role, "supervisor");
 });
 
-test("a v1 projection is invalid under v2 and the source fold still reads", () => {
-  assert.equal(PROJECTION_VERSION, 2);
+test("older projection versions are not valid under v3 and the source fold still reads", () => {
+  assert.equal(PROJECTION_VERSION, 3);
   const digest = (text) => text;
   assert.equal(checkProjection({ meta: { v: 1, files: [] }, runs: [], events: [], checksum: "x" }, digest), "invalid");
+  assert.equal(checkProjection({ meta: { v: 2, files: [] }, runs: [], events: [], checksum: "x" }, digest), "invalid");
 });

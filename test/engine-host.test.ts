@@ -48,7 +48,8 @@ function setup(results: Record<string, () => HostTick | Promise<HostTick>>, repo
   return { host, clock, ticks, logs, setRepos: (r: string[]) => (list = r) };
 }
 
-const ok = (intervalSeconds = 30): HostTick => ({ errors: [], health: { intervalSeconds } });
+// The tests below that are not about the minimum gap run with no gap (health.minTickGapSeconds: 0), as before the gap existed.
+const ok = (intervalSeconds = 30, minTickGapSeconds = 0): HostTick => ({ errors: [], health: { intervalSeconds, minTickGapSeconds } });
 
 test("engine host: each repository ticks on its own interval; a failing one never stalls another", async () => {
   const { host, clock, ticks, logs } = setup({
@@ -76,7 +77,7 @@ test("engine host: each repository ticks on its own interval; a failing one neve
 
 test("engine host: a step error is the repository's error; a nudge ticks early; a removed repository stops", async () => {
   const { host, clock, ticks, setRepos } = setup({
-    "acme/a": () => ({ errors: [{ step: "snapshot", error: "gh: 502" }], health: { intervalSeconds: 30 } }),
+    "acme/a": () => ({ errors: [{ step: "snapshot", error: "gh: 502" }], health: { intervalSeconds: 30, minTickGapSeconds: 0 } }),
     "acme/b": () => ok(30),
   });
   await host.start();
@@ -116,6 +117,131 @@ test("engine host: a nudge during a tick ticks again right after it", async () =
   await clock.advance(2_000);
   assert.equal(ticks.length, 2);
   void host.stop();
+});
+
+// A host whose ticks take no time on the fake clock; `gap` is what the CLI reports as engine.minTickGapSeconds (undefined: an older CLI).
+function gapHost(gap: number | undefined, fail = () => false) {
+  const clock = fakeClock();
+  const calls: string[] = [];
+  const broker: number[] = [];
+  const host = createEngineHost({
+    repos: async () => ["acme/a"],
+    checkoutOf: async (repo) => `/src/${repo}`,
+    tick: async (_checkout, opts) => {
+      calls.push(`${clock.now()}:${opts?.snapshotMaxAgeSec ?? 0}`);
+      if (fail()) throw new Error("tick failed");
+      return { errors: [], health: { intervalSeconds: 30, ...(gap === undefined ? {} : { minTickGapSeconds: gap }) } };
+    },
+    broker: async () => void broker.push(clock.now()),
+    snapshotMaxAgeSec: () => 600,
+    setTimer: clock.setTimer, clearTimer: clock.clearTimer, now: clock.now, log: () => {},
+    nudgeMs: 2_000, syncMs: 600_000, refreshMinMs: 0,
+  });
+  return { host, clock, calls, broker };
+}
+
+test("engine host: no tick starts sooner than the minimum gap after the last one ended, after a success and after a failure (#2021)", async () => {
+  let failing = false;
+  const { host, clock, calls } = gapHost(10, () => failing);
+  await host.start();
+  await clock.advance(0);
+  assert.deepEqual(calls.splice(0).map((c) => c.split(":")[0]), ["0"]); // the first tick starts at once
+  await clock.advance(3_000);
+  host.nudge("acme/a");
+  await clock.advance(6_999);
+  assert.equal(calls.length, 0); // a nudge 3 s after the tick waits for 10 s
+  await clock.advance(1);
+  assert.deepEqual(calls.splice(0).map((c) => c.split(":")[0]), ["10000"]);
+  failing = true;
+  host.nudge("acme/a");
+  await clock.advance(2_000);
+  assert.equal(calls.length, 0);
+  await clock.advance(8_000);
+  assert.deepEqual(calls.splice(0).map((c) => c.split(":")[0]), ["20000"]); // the failed tick at 20 s
+  host.nudge("acme/a");
+  await clock.advance(9_999);
+  assert.equal(calls.length, 0); // a failed tick counts too
+  await clock.advance(1);
+  assert.deepEqual(calls.splice(0).map((c) => c.split(":")[0]), ["30000"]);
+  void host.stop();
+});
+
+test("engine host: nudges inside the gap, also during a running tick, cause one tick at the gap's end (#2021)", async () => {
+  const clock = fakeClock();
+  const calls: number[] = [];
+  let release: () => void = () => {};
+  let hold = false;
+  const host = createEngineHost({
+    repos: async () => ["acme/a"],
+    checkoutOf: async (repo) => `/src/${repo}`,
+    tick: async () => {
+      calls.push(clock.now());
+      if (hold) await new Promise<void>((done) => { release = done; });
+      return ok(30, 10);
+    },
+    setTimer: clock.setTimer, clearTimer: clock.clearTimer, now: clock.now, log: () => {},
+    nudgeMs: 2_000, syncMs: 600_000,
+  });
+  await host.start();
+  await clock.advance(0);
+  calls.length = 0;
+  for (let i = 0; i < 5; i++) { host.nudge("acme/a"); await clock.advance(1_000); }
+  assert.deepEqual(calls, []);
+  await clock.advance(5_000);
+  assert.deepEqual(calls.splice(0), [10_000]); // five nudges, one tick, at the end of the gap
+  // A nudge during a running tick: the next tick is a gap after that tick ended.
+  hold = true;
+  await clock.advance(30_000);
+  assert.deepEqual(calls.splice(0), [40_000]); // the routine tick, 30 s after the one at 10 s
+  host.nudge("acme/a");
+  host.nudge("acme/a");
+  await clock.advance(4_000);
+  hold = false;
+  release();
+  await clock.advance(0);
+  assert.deepEqual(calls, []);
+  await clock.advance(9_999);
+  assert.deepEqual(calls, []);
+  await clock.advance(1);
+  assert.deepEqual(calls.splice(0), [54_000]);
+  void host.stop();
+});
+
+test("engine host: a refresh nudge inside the gap is still a forced refresh on the coalesced tick; the broker is not delayed (#2021)", async () => {
+  const { host, clock, calls, broker } = gapHost(10);
+  await host.start();
+  await clock.advance(0);
+  calls.length = 0;
+  await clock.advance(1_000);
+  host.nudge("acme/a", { refreshGithub: true });
+  host.nudge("acme/a");
+  host.brokerNow("acme/a");
+  await clock.advance(100);
+  assert.deepEqual(broker, [1_050]); // the gap does not hold the broker: its pass ran after its own 50 ms
+  await clock.advance(8_900);
+  assert.deepEqual(calls, ["10000:0"]); // forced: no snapshotMaxAgeSec
+  void host.stop();
+});
+
+test("engine host: a gap of 0 keeps the 2 s nudge; a CLI without the field gets the 10 s default and keeps the last known gap (#2021)", async () => {
+  const zero = gapHost(0);
+  await zero.host.start();
+  await zero.clock.advance(0);
+  zero.calls.length = 0;
+  zero.host.nudge("acme/a");
+  await zero.clock.advance(2_000);
+  assert.equal(zero.calls.length, 1);
+  void zero.host.stop();
+  const old = gapHost(undefined);
+  await old.host.start();
+  await old.clock.advance(0);
+  old.calls.length = 0;
+  old.host.nudge("acme/a");
+  await old.clock.advance(9_999);
+  assert.equal(old.calls.length, 0);
+  await old.clock.advance(1);
+  assert.equal(old.calls.length, 1);
+  void old.host.stop();
 });
 
 test("engine host: with live webhooks routine ticks reuse the cached snapshot; a repository nudge with refreshGithub forces one for that repository only", async () => {

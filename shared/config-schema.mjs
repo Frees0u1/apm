@@ -195,6 +195,7 @@ export const SCHEMA = obj({
   ),
   engine: obj({
     intervalSeconds: int({ default: 30, min: 5 }),
+    minTickGapSeconds: int({ default: 10, min: 0, doc: "the engine host starts a tick of a repository at least this many seconds after the previous tick of that repository ended; nudges inside the gap share one tick at its end; 0 = no gap" }),
     cleanupArchivesPerTick: int({ default: 3, min: 1, doc: "how many leftover Paseo workspaces of closed issues one closed-issue cleanup sweep archives; the rest wait for the next tick" }),
     slowTickSeconds: int({ default: 60, min: 5, doc: "a tick that takes longer than this many seconds raises a slow-tick alert in apm-flow status, doctor and the board" }),
     startRetry: obj({

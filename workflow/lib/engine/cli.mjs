@@ -28,7 +28,7 @@ import { exportAll, formatRange } from "./state/common.mjs";
 
 // `apm-flow state export`: every record kind of the state in `dir`, as one JSON document.
 export const exportState = (dir, store = null) => JSON.stringify(exportAll(stateOf(dir), store), null, 2);
-import { DEFAULT_INTERVAL_SECONDS, DEFAULT_SLOW_TICK_SECONDS, engineAlerts, readHealth, readQueue } from "./tick.mjs";
+import { DEFAULT_INTERVAL_SECONDS, DEFAULT_MIN_TICK_GAP_SECONDS, DEFAULT_SLOW_TICK_SECONDS, engineAlerts, readHealth, readQueue } from "./tick.mjs";
 
 // The engine `apm-flow engine tick` runs. Without a backend it starts nothing: admitted work becomes a `ready` signal.
 // With one (`engine tick --paseo`, how the board's engine host runs every tick) the launcher starts admitted work on
@@ -64,6 +64,7 @@ export function cliEngine(config, gh, dir, { store = null, refresh = true, snaps
     skillsDrift: () => skillsDrift(config, config.root),
     offlineDoctorOk: () => failures(runDoctor({ cwd: config.root, offline: true, dir })).length === 0,
     intervalSeconds: config.engine?.intervalSeconds ?? DEFAULT_INTERVAL_SECONDS,
+    minTickGapSeconds: config.engine?.minTickGapSeconds ?? DEFAULT_MIN_TICK_GAP_SECONDS,
     slowTickSeconds: config.engine?.slowTickSeconds ?? DEFAULT_SLOW_TICK_SECONDS,
   };
 }

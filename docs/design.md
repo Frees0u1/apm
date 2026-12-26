@@ -1776,13 +1776,23 @@ Two costs must go:
 
 ##### Files and update
 
-Use one replaceable file, `line/activity.json`, under the state directory. It contains `{meta: {v: 2, files}, runs, events, checksum}`. The checksum covers the UTF-8 JSON of the other three fields in that order (SHA-256). One rename publishes the facts and their watermark together. Each update rewrites this compact file, but parses only changed source files. Version 2 adds the `decidedAt` event key for approval decisions; an older reader reports the file as newer and folds the source instead.
+Use a small v3 manifest file, `line/activity.json`, and immutable content-addressed shard files under `line/shards/`. The manifest holds `{meta: {v: 3, shards: [{key, files, name, checksum}]}, checksum}`. The manifest checksum is the SHA-256 hex of the UTF-8 JSON of `{meta}`.
+
+Each shard file lives at `line/shards/<key>.<sha>.json`, where `<sha>` is the SHA-256 hex of the shard file's UTF-8 text. Each shard holds a self-contained body `{meta: {v: 3, files}, runs, events, checksum}`. The shard checksum is the SHA-256 hex of the UTF-8 JSON of `{meta, runs, events}`. Each manifest entry stores `name: "<key>.<sha>.json"` and `checksum: <sha>`.
+
+Shard keys group source files by UTC day:
+- `<YYYY-MM-DD>` holds `events/<day>.jsonl`, `runs/<day>/*.json` and `runs/archive/<day>.json`.
+- `current` holds flat `runs/*.json` (not `runs/active.json`), `runs/_migrating/*.json`, `events.1.jsonl` and `events.jsonl`.
+
+Each reader validates the manifest (`checkManifest`) and each referenced shard (`checkShard` and the text SHA-256), then assembles `{meta: {v: 3, files}, runs, events}` with `groupOrder`. `groupOrder` restores the inventory order: dated run folders newest day first, run archives newest day first, flat legacy runs, `_migrating` runs, event day files oldest day first, `events.1.jsonl`, then `events.jsonl`. A stable sort keeps the file order inside each shard. `line/hot.json` keeps a self-contained v3 body `{meta: {v: 3, files}, runs, events, checksum}` with no shards.
+
+A v2 `line/activity.json` reads as `old`. Readers fall back to the source or CLI, and the next writer rebuilds it once into v3. A manifest with `meta.v > 3` reads as `newer` and stays unchanged.
 
 - `files` is the ordered source inventory. Each entry holds a relative path and decimal strings for device, inode, size in bytes, mtime and ctime in nanoseconds. Include every event day, even an empty one, and every record path in `runsStore.peek` order. Include the two legacy event paths when present, and top-level and claimed legacy run files. Exclude the active index. Use this check on local filesystems with reliable file identities, atomic record replacement and append-only event files. If identity or change detection is unreliable, use the source.
 - `runs` holds one compact row per record path before deduplication. Keep the version, run ID, role, phase, profile, ref, provider, model, attempt, state, times, note, backend agent ID, result status, head and finding count. Preserve missing values. Apply the same duplicate rule as `state/files.mjs:90–102` before filtering for version 2. Keep source order for history and use `byAdmitted` for stats (`state/common.mjs:168`).
 - `events` groups rows by source path in file order. Keep the fields used by all three history functions, including move notes, quota reconciliation, permissions, holds, supervisor actions, merge steps and issue closure or cleanup. Keep a digest of each original line before field selection. As in `store.mjs:292–321`, skip invalid lines, remove exact duplicates across the ordered input and sort stably by parsed time. Do this at read time so removal of one file can expose a duplicate in another. Keep distinct lines with identical projected fields.
 
-Compare the entire inventory on each tick. Reuse rows only for unchanged files. Replace all rows of each new or changed file, even for yesterday or an incomplete last line. Drop absent paths. This makes file size a separate watermark for each day without a cursor into a torn line. Repeat the inventory after reading and before publication. Discard the candidate on a race or I/O error and retry on the next tick. Never treat a failed listing as an empty directory.
+Compare the entire inventory on each tick and group it by shard key. Keep the manifest entry of each shard whose `files` identities did not change, without rewriting that shard file. For each changed shard, reuse rows for unchanged files and replace all rows of each new or changed file, even for yesterday or an incomplete last line. Drop absent paths. Repeat the inventory after reading and before manifest publication. Discard the candidate on a race or I/O error and retry on the next tick. Never treat a failed listing as an empty directory.
 
 ##### Rebuild, prune and recovery
 
@@ -1792,17 +1802,18 @@ Serialize CLI rebuild, tick update and daily prune with an exclusive OS advisory
 
 Daily prune first runs the source rules in `state/common.mjs:252–281` and `state/files.mjs:359–368`. The first kept UTC day is today minus (`state.keepDays` − 1) days. Keep older indexed runs and both binding references (`agent.run` and `turn.run`). Other dated records expire by admission day. Event files expire by file day. Reconcile against what actually survives, including a late append that recreates a source day. Never restore a day from cached data alone.
 
-**Crash tests for #1272.** Stop the writer at each step. Compare the recovered update with a clean rebuild on the same sources. In every step a reader uses the published file only if it passes the checks below.
+**Crash tests for #1272 and #2024.** Stop the writer at each step. Compare the recovered update with a clean rebuild on the same sources. In every step a reader uses the published projection only if the manifest and every referenced shard pass the checks below.
 
-1. Create `line/`, open the lock file and acquire the lock. A crash leaves the old file or no file. The next writer acquires the lock and removes abandoned temporary files.
+1. Create `line/`, open the lock file and acquire the lock. A crash leaves the old projection or none. The next writer acquires the lock and removes abandoned temporary files in `line/` and `line/shards/`.
 2. During prune, stop after each source deletion. A missing record or event file invalidates the old inventory. Readers fold the remaining source. The next writer reconciles what remains. The next scheduled prune completes any outstanding deletions.
-3. Create a unique `line/activity.<nonce>.tmp` exclusively. Write the candidate, flush it to disk and close it. Test empty, partial and complete temporary files. Readers ignore them. The next writer discards them and repeats the source comparison.
-4. Rename the temporary file over `activity.json` atomically after the final inventory check. Readers see the old or new file as a unit. The next writer checks the visible file against the source, including any intervening append.
-5. Sync `line/`, then sync its parent state directory to persist the entry for `line/`. Release the lock. Test power loss before and after each sync, including first publication. Until both syncs succeed, the file or directory can disappear. Readers then fold the source and the next writer rebuilds. After both syncs succeed, the new file survives on filesystems that honor directory sync. A leftover lock file has no owner after exit.
+3. For each changed shard, create a unique `line/shards/<key>.<nonce>.tmp` exclusively. Write the shard body, fsync it, close it and rename it to `line/shards/<key>.<sha>.json`. Then sync `line/shards/`. Readers ignore unreferenced shards and temporary files.
+4. Create a unique `line/activity.<nonce>.tmp` exclusively. Write the manifest, fsync it and close it. Repeat the source inventory check while holding the writer lock. Rename the temporary file over `line/activity.json` atomically. Readers see the old or new manifest as a unit.
+5. Sync `line/`, then sync its parent state directory to persist the entry for `line/`.
+6. Remove shard files in `line/shards/` that the manifest does not reference, and remove stale shard temporary files. Release the lock. Test power loss before and after each fsync, rename, directory sync and removal step, including first publication and replacement. On an unchanged inventory, the next writer still syncs the directories and removes any unreferenced shards left by an earlier crash.
 
 ##### Readers and retention tests
 
-Keep the state version guard in `readOnlyState` (`state/files.mjs:260–271`). For one request, read one complete projection between two source inventories. Require version 2, valid schema, checksum, matching row groups and the same ordered watermark in both inventories. On any failure discard the entire projection. Use the linear source fold for history and the sorted version 2 records from `peek` for delivery. Readers create no files, take no locks and perform no repairs or migrations.
+Keep the state version guard in `readOnlyState` (`state/files.mjs:260–271`). For one request, read the manifest and its referenced shards through `loadProjection` between two source inventories. Require version 3, valid manifest and shard schemas, checksums, matching row groups and the same ordered watermark in both inventories. On any failure (including a missing shard or an older v2 file), discard the entire projection. Use the linear source fold for history and the sorted version 2 records from `peek` for delivery. Readers create no files, take no locks and perform no repairs or migrations.
 
 **Delivery merges (#1274).** `deliveryFrom` reads merge events from the source files even when the projection supplies run facts. The read-only query preserves repeated events and leaves the source files in place.
 
