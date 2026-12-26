@@ -327,10 +327,15 @@ const SIZE_RULES = new Set(["complexity", "max-depth", "no-nested-ternary", "max
 const recordedRules = () =>
   new Set(Object.values(JSON.parse(fs.readFileSync(path.join(repo, "eslint-suppressions.json"), "utf8"))).flatMap((r) => Object.keys(r)));
 
-const RECORDED = new Set(["apm/no-provider-branch", "apm/no-ui-literal"]);
-test("eslint-suppressions.json suppresses only apm/no-provider-branch, apm/no-ui-literal and the function-size rules", () => {
+const RECORDED = new Set(["apm/no-provider-branch"]);
+test("eslint-suppressions.json suppresses only apm/no-provider-branch and the function-size rules", () => {
   // Empty once every site is fixed; the file stays so the ratchet is still configured.
   assert.deepEqual([...recordedRules()].filter((rule) => !RECORDED.has(rule) && !SIZE_RULES.has(rule)), []);
+});
+
+// The ui-literal ratchet is closed: a new literal is fixed, never recorded.
+test("eslint-suppressions.json records no apm/no-ui-literal site", () => {
+  assert.equal(recordedRules().has("apm/no-ui-literal"), false);
 });
 
 const settingsPath = (ms) => ms.filter((m) => m.ruleId === "apm/no-settings-path");
@@ -573,6 +578,7 @@ test("no-ui-literal lets keys, t(), comparisons, imports, literal types and othe
 test("no-ui-literal exempts client/i18n/ and files outside client/", async () => {
   const code = 'export const a = { title: "Nothing here" };\n';
   assert.deepEqual(await uiLiteral(code, "client/i18n/catalogs/en.ts"), []);
+  assert.equal((await uiLiteral(code, "index.client.tsx")).length, 1, "the plugin entry is checked");
   assert.deepEqual(await uiLiteral(code, "server/x.mjs"), []);
   assert.deepEqual(await uiLiteral(code, "shared/x.mjs"), []);
 });

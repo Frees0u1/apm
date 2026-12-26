@@ -38,7 +38,7 @@ export function RichSidebar(props: PluginSidebarItemProps) {
   const feed = useBoardSubscription(sidebarSummary as never, { dayStart }, (e) => setSummary(e as SidebarSummary));
   // A failed or closed feed drops the old numbers; a stall before the first summary counts as failed too (client/feed-gate.ts).
   const t = useT();
-  const view = sidebarView(summary, feed.status === "error" || feed.status === "closed" || feedGate(t, feed, summary !== null).state === "failed");
+  const view = sidebarView(summary, feed.status === "error" || feed.status === "closed" || feedGate(t, feed, summary !== null).state === "failed", t);
   const reduceMotion = useReduceMotion();
   const ui = useMemo<Ui>(
     () => ({ c: theme.colors, base: theme.colors, compact: layout.compact, touch: layout.compact || layout.platform !== "web", reduceMotion, multi: false }),
@@ -60,37 +60,37 @@ export function RichSidebar(props: PluginSidebarItemProps) {
       <View style={{ marginHorizontal: ui.compact ? optical : space[2], marginTop: space[1], marginBottom: space[2], padding: space[1], borderRadius: radius.panel, borderWidth: HAIRLINE, borderColor: c.border, backgroundColor: card }}>
         <Press accessibilityRole="button" accessibilityLabel={state} title={state} onPress={go("apm")} hitSlop={ui.touch ? { top: 6, bottom: 6 } : undefined} style={{ ...line, minHeight: 32, justifyContent: "space-between", gap: space[2] }}>
           {view.status.map((x) => (
-            <View key={x.part} style={pair}>
-              <Icon name={x.part === "Engine" ? "Cpu" : "Bot"} size={14} color={tones[x.tone]} />
+            <View key={x.id} style={pair}>
+              <Icon name={x.id === "engine" ? "Cpu" : "Bot"} size={14} color={tones[x.tone]} />
               <Text numberOfLines={1} style={{ ...type.meta, color: x.tone === "error" ? c.foreground : muted, fontVariant: TABULAR }}>{x.text}</Text>
             </View>
           ))}
         </Press>
         {view.failed ? (
-          <Press accessibilityRole="button" accessibilityLabel="Retry the sidebar summary" onPress={feed.retry} style={{ ...line, minHeight: ui.touch ? 44 : 28, gap: space[1] + optical }}>
+          <Press accessibilityRole="button" accessibilityLabel={t("sidebar.retryA11y")} onPress={feed.retry} style={{ ...line, minHeight: ui.touch ? 44 : 28, gap: space[1] + optical }}>
             <Icon name="RefreshCw" size={12} color={muted} />
-            <Text numberOfLines={1} style={{ ...type.meta, color: c.foreground, textDecorationLine: "underline" }}>Retry</Text>
+            <Text numberOfLines={1} style={{ ...type.meta, color: c.foreground, textDecorationLine: "underline" }}>{t("common.retry")}</Text>
           </Press>
         ) : null}
         <View style={{ flexDirection: "row" }}>
-          {view.tiles.map((t) => {
-            const { shape, state: kind, view: target } = TILES[t.id];
+          {view.tiles.map((tile) => {
+            const { shape, state: kind, view: target } = TILES[tile.id];
             return (
-              <Press key={t.id} accessibilityRole="button" accessibilityLabel={`${t.label} ${t.value}`} onPress={go(target)}
+              <Press key={tile.id} accessibilityRole="button" accessibilityLabel={`${tile.label} ${tile.value}`} onPress={go(target)}
                 style={{ flexBasis: 0, flexGrow: 1, minWidth: 0, minHeight: ui.touch ? 48 : 52, alignItems: "center", justifyContent: "center", gap: optical, borderRadius: radius.card }}>
                 <View style={pair}>
-                  <Icon icon={stateIcon(shape, t.live ? stateFamily(kind) : null, dark, t.live ? undefined : muted)} size={12} />
-                  <Text style={{ ...type.heading, color: t.live ? c.foreground : muted, fontVariant: TABULAR }}>{t.value}</Text>
+                  <Icon icon={stateIcon(shape, tile.live ? stateFamily(kind) : null, dark, tile.live ? undefined : muted)} size={12} />
+                  <Text style={{ ...type.heading, color: tile.live ? c.foreground : muted, fontVariant: TABULAR }}>{tile.value}</Text>
                 </View>
-                <Text numberOfLines={1} style={{ ...type.meta, color: muted }}>{t.label}</Text>
+                <Text numberOfLines={1} style={{ ...type.meta, color: muted }}>{tile.label}</Text>
               </Press>
             );
           })}
         </View>
         <View style={{ flexDirection: "row", alignItems: "center" }}>
-          <Press accessibilityRole="button" accessibilityLabel="New request" onPress={() => openScreen({ screenId: ID, params: { compose: String(Date.now()) } })} style={{ ...line, flexShrink: 1, minWidth: 0, gap: space[1] + optical }}>
+          <Press accessibilityRole="button" accessibilityLabel={t("sidebar.newRequest")} onPress={() => openScreen({ screenId: ID, params: { compose: String(Date.now()) } })} style={{ ...line, flexShrink: 1, minWidth: 0, gap: space[1] + optical }}>
             <Icon name="Plus" size={12} color={muted} />
-            <Text numberOfLines={1} style={{ ...type.meta, color: muted, flexShrink: 1 }}>New request</Text>
+            <Text numberOfLines={1} style={{ ...type.meta, color: muted, flexShrink: 1 }}>{t("sidebar.newRequest")}</Text>
           </Press>
           <View style={{ flexGrow: 1 }} />
           <Press accessibilityRole="button" accessibilityLabel={today} title={today} onPress={go("stats")} style={{ ...line, flexShrink: 0, gap: space[3] }}>

@@ -1,6 +1,7 @@
 // The state icon of a Tasks column and card (docs/design.md "Design direction", Color): the shape alone tells the
 // state, the family's hue (client/tint.ts) only adds to it, so state never relies on color alone.
 import type { PluginSvgIcon } from "@getpaseo/plugin";
+import type { MessageKey, Translate } from "./i18n/index.ts";
 import { iconColor, type Family } from "./tint.ts";
 
 export type StateShape = "dashed" | "ring" | "half" | "threeQuarter" | "blocked" | "dotted";
@@ -17,8 +18,11 @@ const SHAPE_OF_STATE = new Map<string, StateShape>([
 ]);
 
 // The plain column name of a kit state; every other state keeps its own name.
-const TITLES: Record<string, string> = { ready: "Ready", working: "In progress", pendingreview: "In review" };
-export const columnTitle = (state: string): string => TITLES[state.toLowerCase()] ?? state;
+const TITLE_KEYS = new Map<string, MessageKey>([["ready", "tasks.column.ready"], ["working", "tasks.column.working"], ["pendingreview", "tasks.column.pendingreview"]]);
+export const columnTitle = (state: string, t: Translate): string => {
+  const key = TITLE_KEYS.get(state.toLowerCase());
+  return key ? t(key) : state;
+};
 
 // Drawn in a 16 x 16 box. The colors are baked in: the host draws an inline SVG as it is.
 const RING = (color: string, extra = "") => `<circle cx="8" cy="8" r="6.25" fill="none" stroke="${color}" stroke-width="1.5"${extra}/>`;

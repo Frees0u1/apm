@@ -18,6 +18,7 @@ const LOG_KEY = (repo: string) => ["apm", "notify-log", repo];
 export function NotificationsView({ repo, onBack, onShowIssue }: { repo: string; onBack(): void; onShowIssue(repo: string, number: number): void }) {
   const { c, compact } = useUi();
   const t = useT();
+  const channelOptions = CHANNELS.map((o) => ({ value: o.value, label: t(o.labelKey) }));
   const readConfig = useRpc(configGet);
   const readLog = useRpc(notifyLog);
   const config = useQuery({ queryKey: CONFIG_KEY(repo), queryFn: () => readConfig({ repo }) });
@@ -77,7 +78,7 @@ export function NotificationsView({ repo, onBack, onShowIssue }: { repo: string;
                 return (
                   <SettingRow key={row.id} label={row.id} inline mono wrapLabel note={note}>
                     <View style={{ width: compact ? 168 : 216, opacity: s?.pending ? 0.6 : 1 }}>
-                      <Segmented options={CHANNELS} a11y={t("settings.notifications.channelOf", { id: row.id })} disabled={!view.profile || !!s?.pending}
+                      <Segmented options={channelOptions} a11y={t("settings.notifications.channelOf", { id: row.id })} disabled={!view.profile || !!s?.pending}
                         value={shownChannel(channelOf(view.config, row.id), s)} onChange={(ch) => void write(row.id, ch)} />
                     </View>
                   </SettingRow>

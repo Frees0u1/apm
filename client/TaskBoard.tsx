@@ -191,7 +191,7 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
         noun="issues" width={272} query={q} picked={picked} onPick={onPick} reveal={reveal}
         empty={<Empty title={t("tasks.empty")} />}
         cols={columns.map(([state, items]) => ({
-          key: state, title: state === NONE ? t("tasks.state.none") : columnTitle(state), name: state === NONE ? t("tasks.state.none") : state, items, family: families.get(state) ?? null,
+          key: state, title: state === NONE ? t("tasks.state.none") : columnTitle(state, t), name: state === NONE ? t("tasks.state.none") : state, items, family: families.get(state) ?? null,
           shape: stateShape(state === NONE ? null : state, blockedLabels),
           // A state the repository's workflow lacks is not a cell there (No state is in every repository).
           has: (repo: string) => {
@@ -210,7 +210,7 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
           },
         }))}
         render={(i: Issue) => (
-          <IssueCard issue={i} icon={{ shape: stateShape(i.state === null ? null : columnOf(i.state, statesOf(i)), blockedLabels), family: i.state === null ? null : families.get(columnOf(i.state, statesOf(i))) ?? null, label: i.state === null ? t("tasks.state.none") : columnTitle(columnOf(i.state, statesOf(i))) }} states={statesOf(i)} stage={issueStage(i.state, statesOf(i))} working={i.state !== null && columnOf(i.state, statesOf(i)) === "Working"} blocked={!readOnly && !!blocked && i.state === blocked} readOnly={readOnly}
+          <IssueCard issue={i} icon={{ shape: stateShape(i.state === null ? null : columnOf(i.state, statesOf(i)), blockedLabels), family: i.state === null ? null : families.get(columnOf(i.state, statesOf(i))) ?? null, label: i.state === null ? t("tasks.state.none") : columnTitle(columnOf(i.state, statesOf(i)), t) }} states={statesOf(i)} stage={issueStage(i.state, statesOf(i))} working={i.state !== null && columnOf(i.state, statesOf(i)) === "Working"} blocked={!readOnly && !!blocked && i.state === blocked} readOnly={readOnly}
             pausing={pausing.includes(keyOf(i))} onResume={() => workWrite(i, "Resume")}
             moving={moving.includes(keyOf(i))} starting={starting.includes(keyOf(i))} prs={prs} openAgent={openAgent}
             onMove={() => dispatch({ type: "openMove", key: keyOf(i) })} onReady={() => moveTo(keyOf(i), "Ready")} onStart={() => startMut.mutate({ repo: i.repo, issue: i.number, from: i.state })}
@@ -222,7 +222,7 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
       <Sheet title={picking ? `#${picking.number}` : t("tasks.move.title")} open={!!pickingKey} onOpenChange={(o) => { if (!o) dispatch({ type: "close", which: "pickingKey" }); }} contentContainerStyle={{ padding: space[2], gap: 0 }}>
           {/* Every column in board order; the card's state is checked, and steps the state machine forbids are disabled. */}
           {picking ? cols.map((s) => (
-            <PickRow key={s} label={columnTitle(s)} current={picking.state === s} disabled={!pickingKey || !canMoveTo(picking.state, s, statesOf(picking))}
+            <PickRow key={s} label={columnTitle(s, t)} current={picking.state === s} disabled={!pickingKey || !canMoveTo(picking.state, s, statesOf(picking))}
               onPress={() => { const k = keyOf(picking); dispatch({ type: "close", which: "pickingKey" }); setReveal({ col: s }); moveTo(k, s); }} />
           )) : null}
           {/* Then the work actions the card used to carry. The engine comes from this component: the sheet's portal host has no RepoEnginesContext. */}
