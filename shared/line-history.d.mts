@@ -11,7 +11,16 @@ export type LineSource = {
   reviewOf?(pr: number): { planned: number; why: string } | null;
 };
 export type LineProjection = { meta: { v: number; files: unknown[] }; runs: { path: string; row?: Record<string, unknown> | null; rows?: (Record<string, unknown> | null)[] }[]; events: { path: string; rows: { digest: string; event: Record<string, unknown> }[] }[] };
-export type ShardEntry = { key: string; files: unknown[]; name: string; checksum: string };
+export type ShardIndex = {
+  issues: (string | number)[];
+  prs: (string | number)[];
+  runs: (string | number)[];
+  open: (string | number)[];
+  latest: number | null;
+  links: { path: string; pr: string | number; issue: string | number }[];
+  supervisor: { agent?: { t: number; digest: string }; mode?: { t: number; digest: string } };
+};
+export type ShardEntry = { key: string; files: unknown[]; name: string; checksum: string; index?: ShardIndex };
 export type LineManifest = { meta: { v: number; shards: ShardEntry[] }; checksum: string };
 export type LoadProjectionResult =
   | { status: "valid"; cache: LineProjection; manifest: LineManifest }
@@ -28,6 +37,8 @@ export function groupOrder(a: string | { path: string }, b: string | { path: str
 export function checkProjection(cache: unknown, digest: (text: string) => string): "valid" | "newer" | "invalid";
 export function checkShard(body: unknown, digest: (text: string) => string): "valid" | "newer" | "invalid";
 export function checkManifest(manifest: unknown, digest: (text: string) => string): "valid" | "newer" | "old" | "invalid";
+export function loadManifest(manifestText: string, digest: (text: string) => string): { status: "valid"; manifest: LineManifest } | { status: "invalid" | "newer" | "old" };
+export function parseShard(raw: unknown, entry: ShardEntry, digest: (text: string) => string, options?: { verify?: boolean }):(LineProjection & { checksum: string }) | null;
 export function loadProjection(manifestText: string, readShard: (name: string) => string | null | undefined, digest: (text: string) => string): LoadProjectionResult;
 export function projectionSource(cache: LineProjection, today?: () => string): Omit<LineSource, "snapshot">;
 export function lineAt(state: LineSource, t: string | number): unknown;
