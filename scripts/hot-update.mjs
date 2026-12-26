@@ -18,6 +18,8 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { describeRefresh, refreshRepoBase } from "../workflow/lib/config/repo-base.mjs";
 import { discoverableProviders } from "../workflow/lib/providers.mjs";
+import { inspectCheckout, readRegistry } from "../workflow/lib/repos.mjs";
+import { checkRegisteredConfigs, formatRegisteredConfigs, runConfigCheck } from "./lib/registry-config-check.mjs";
 import { treeState } from "./lib/tree-state.mjs";
 import { shortSha } from "../shared/helpers.mjs";
 
@@ -145,6 +147,16 @@ const cliOf = (dir) => path.join(dir, "bin", "apm-flow.mjs");
 // invalid stops the update now ("nothing was changed"), not after the CLI and skills are swapped. `labels sync` is
 // idempotent and is the command that reads the config first.
 if (pluginOn) {
+  // Every registered repository first: the engine ticks all of them with the new CLI, and the check is read only.
+  const registered = readRegistry().repos;
+  console.log("$ apm-flow config check --json (staged copy, in the primary checkout of each registered repository)");
+  if (dry) for (const r of registered) console.log(`  ${r.slug}: ${r.path}`);
+  else {
+    const exec = (args, cwd) => execFileSync("node", [cliOf(staging), ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 60_000 });
+    const result = checkRegisteredConfigs({ entries: registered, inspect: (dir) => inspectCheckout(dir), check: (dir) => runConfigCheck(exec, dir) });
+    console.log(formatRegisteredConfigs(result));
+    if (result.failed.length) fail(`the config check failed in ${result.failed.length} registered repositor${result.failed.length === 1 ? "y" : "ies"}; no install, skill or plugin was changed`);
+  }
   console.log("$ apm-flow labels sync (staged copy: config check; it only adds or updates labels)");
   if (!dry) {
     try {
