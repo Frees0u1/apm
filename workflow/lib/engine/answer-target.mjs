@@ -122,17 +122,23 @@ async function send(engine, target, id, response, backend) {
 const answerTail = (a, grant) => ({ ...(a.reason ? { reason: a.reason } : {}), ...(grant ? { grant: grant.id } : {}) });
 const answersOf = (a) => (a.cleaned ? { answers: a.cleaned } : {});
 
+// What the answer did to the request. An edited entry that denies or asks settles the request as deny or once, so the
+// event, the stats and the board count that word and not `always`.
+const EFFECTIVE = { deny: "deny", ask: "once" };
+const effectiveAnswer = (a) => (a.answer === "always" && EFFECTIVE[a.entry?.decision]) || a.answer;
+
 // Logs the `permission.answer` event and returns the answer's result.
 function recordAnswer(engine, target, a, grant, queued) {
   const at = engine.now();
-  const timing = target.timed === false ? {} : { waitMs: waitMsOf(target.ask, at), resolution: `${a.resolutionBy}:${a.answer}` };
-  engineState(engine).events.append({ kind: "permission.answer", ...target.event, request: a.id, answer: a.answer, ...answersOf(a), by: a.by, subject: target.ask?.subject ?? null, ...timing, ...(queued ? { queued: true } : {}), ...answerTail(a, grant) }, at);
-  return { ...target.result, request: a.id, answer: a.answer, ...answersOf(a), grant, ...(queued ? { queued: true } : {}) };
+  const answer = effectiveAnswer(a);
+  const timing = target.timed === false ? {} : { waitMs: waitMsOf(target.ask, at), resolution: `${a.resolutionBy}:${answer}` };
+  engineState(engine).events.append({ kind: "permission.answer", ...target.event, request: a.id, answer, ...answersOf(a), by: a.by, subject: target.ask?.subject ?? null, ...timing, ...(queued ? { queued: true } : {}), ...answerTail(a, grant) }, at);
+  return { ...target.result, request: a.id, answer, ...answersOf(a), grant, ...(queued ? { queued: true } : {}) };
 }
 
 // Keeps the answer on the run as its `pendingResume`; nothing is sent until a role slot is free.
 function queueAnswer(engine, target, a, { decision, response, grant }) {
-  target.queue.write({ requestId: a.id, answer: a.answer, decision, response, ...answersOf(a), by: a.by, at: new Date(engine.now()).toISOString(), ...answerTail(a, grant) });
+  target.queue.write({ requestId: a.id, answer: effectiveAnswer(a), decision, response, ...answersOf(a), by: a.by, at: new Date(engine.now()).toISOString(), ...answerTail(a, grant) });
   // The run ended before the write: it wrote nothing (the end closed the ask), so no answer is recorded.
   refuseIfEnded(target, a.id);
   return recordAnswer(engine, target, a, grant, true);

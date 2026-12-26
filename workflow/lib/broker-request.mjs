@@ -104,16 +104,23 @@ export const covers = (grant, { role, provider }, req) => {
   return grantCovers(grant, role, req.subject);
 };
 export function requestFromSubject(subject, { provider, rule } = {}) {
-  if (!subject || rule === "question" || rule === "report-question" || rule?.startsWith("needs:tool")) return { kind: "other", subject };
+  if (!subject || rule === "question" || rule === "report-question") return { kind: "other", subject };
   const [tool] = subject.split(" ");
   const value = subject.slice(tool.length + 1);
+  // An unlisted skill waits as needs:tool/Skill, yet the broker covers it as kind `skill`.
+  if (tool === "Skill") return { kind: "skill", name: value, subject };
+  if (rule?.startsWith("needs:tool")) return { kind: "other", subject };
   const tools = toolsFor(provider);
   if (tool === "mcp") {
     const [server, name] = value.split("/");
     return { kind: "mcp", server, tool: name, subject };
   }
-  if (tool === "Skill") return { kind: "skill", name: value, subject };
-  if (tools.fetch.includes(tool)) return { kind: "fetch", url: value, subject };
+  if (tools.fetch.includes(tool)) {
+    // The subject is `<tool> <url> [query]`. A second URL in place of a query means two different URLs (normalize marks
+    // that request ambiguous): it has no URL.
+    const [, next] = value.split(/\s+/);
+    return /^[a-z][a-z\d+.-]*:\/\//i.test(next ?? "") ? { kind: "fetch", url: null, ambiguous: true, subject } : { kind: "fetch", url: value, subject };
+  }
   if (tools.subagent.includes(tool)) return { kind: "sub_agent", subAgentType: value, subject };
   if (tools.read.includes(tool) || tool === "Read") return { kind: "read", path: value, subject };
   if (tools.edit.includes(tool) || tool === "Edit") return { kind: "edit", path: value, subject };

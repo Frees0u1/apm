@@ -100,6 +100,20 @@ test("#2173 subject reconstruction preserves the broker's tool kinds", () => {
     assert.equal(coversEntry(entry, {}, rebuilt), coversEntry(entry, {}, req), name);
   }
   assert.equal(requestFromSubject("Unknown", { rule: "needs:tool" }).kind, "other");
+  // An unlisted skill waits as needs:tool/Skill, and the broker still covers it as kind `skill`.
+  const skill = normalize({ name: "Skill", input: { skill: "review" } }, "claude");
+  const rebuiltSkill = requestFromSubject(skill.subject, { provider: "claude", rule: "needs:tool/Skill" });
+  assert.equal(rebuiltSkill.kind, "skill");
+  assert.equal(coversEntry({ role: "*", pattern: "Skill review" }, {}, rebuiltSkill), true);
+  // A fetch with two different URLs has no URL: no `fetch <host>` entry covers it.
+  const two = normalize({ name: "WebFetch", input: { url: "https://a.com/", Url: "https://b.com/" } }, "claude");
+  const rebuiltTwo = requestFromSubject(two.subject, { provider: "claude" });
+  assert.equal(rebuiltTwo.url, null);
+  assert.equal(coversEntry({ role: "*", pattern: "fetch a.com" }, {}, rebuiltTwo), coversEntry({ role: "*", pattern: "fetch a.com" }, {}, two));
+  assert.equal(coversEntry({ role: "*", pattern: "fetch a.com" }, {}, rebuiltTwo), false);
+  // A fetch with a query keeps its URL.
+  const asked = normalize({ name: "WebFetch", input: { url: "https://a.com/", query: "the page title" } }, "claude");
+  assert.equal(coversEntry({ role: "*", pattern: "fetch a.com" }, {}, requestFromSubject(asked.subject, { provider: "claude" })), true);
 });
 
 test("#2173 entry flags reject other answers before delivery", async (t) => {
@@ -170,6 +184,10 @@ test("#2173 edited entries settle live and bound requests by decision", async (t
       const id = `req-${ANSWERS[index]}`;
       const res = await send(id, { decision, pattern: "curl *" });
       assert.equal(res.grant.decision, decision);
+      // The log and the result name what the answer did, so stats do not count a deny entry as an always-allow.
+      const effective = { deny: "deny", ask: "once", allow: "always" }[decision];
+      assert.equal(res.answer, effective);
+      assert.equal(answerEvents(engine).findLast((e) => e.request === id).answer, effective);
       assert.match(formatPermissionAnswer(res, run), decision === "deny" ? /^denied / : /^allowed /);
       const rec = bound ? implementers.readBinding(engine.state, 1670) : readRun(dir, run);
       assert.equal(rec.permissions[id], decision === "deny" ? "deny" : "approve");
