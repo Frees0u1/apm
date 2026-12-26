@@ -205,6 +205,7 @@ export default {
     "kit.panel.status.run.running": "running",
     "kit.panel.status.run.waitingOnYou": "waiting on you",
     "kit.panel.status.run.queuedQuota": "queued: quota",
+    "kit.panel.status.run.queuedStale": "queued: stale credentials",
     "kit.panel.status.run.queuedResume": "queued: resume",
     "kit.panel.status.run.suspendedWaiting": "suspended: waiting on you",
     "kit.panel.status.run.lost": "lost",

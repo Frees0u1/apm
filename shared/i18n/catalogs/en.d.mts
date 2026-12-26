@@ -204,6 +204,7 @@ type Messages = {
   readonly "kit.panel.status.run.running": string;
   readonly "kit.panel.status.run.waitingOnYou": string;
   readonly "kit.panel.status.run.queuedQuota": string;
+  readonly "kit.panel.status.run.queuedStale": string;
   readonly "kit.panel.status.run.queuedResume": string;
   readonly "kit.panel.status.run.suspendedWaiting": string;
   readonly "kit.panel.status.run.lost": string;

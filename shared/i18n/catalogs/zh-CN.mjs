@@ -204,6 +204,7 @@ export default {
     "kit.panel.status.run.running": "运行中",
     "kit.panel.status.run.waitingOnYou": "等你处理",
     "kit.panel.status.run.queuedQuota": "排队：等额度",
+    "kit.panel.status.run.queuedStale": "排队：凭据可能过期",
     "kit.panel.status.run.queuedResume": "排队：待恢复",
     "kit.panel.status.run.suspendedWaiting": "已挂起：等你处理",
     "kit.panel.status.run.lost": "已丢失",

@@ -498,6 +498,9 @@ test("panel view: run filters and pills", () => {
   assert.deepEqual(filterRuns(runs, "attention").map((r) => r.run), ["r2"]);
   assert.equal(filterRuns(runs, "all").length, 4);
   assert.deepEqual([runPill("waiting").family, runPill("running").family, runPill("lost").outline, runPill("no_report").word], ["blocked", "working", "statusDanger", "no report"]);
+  // A run suspended as stale credentials says so; any other suspended run stays "queued: quota" (AC-4).
+  const stale = { queueReason: { substate: "queued: stale credentials", kind: "stale-credentials", pool: "claude" } };
+  assert.deepEqual([runPill("suspended", stale).word, runPill("suspended", { queueReason: { ...stale.queueReason, kind: "quota" } }).word], ["queued: stale credentials", "queued: quota"]);
 });
 
 test("panel view: every open decision kind is a Needs-you card; an ask keeps its worker and each option's needsNote (#573)", () => {
