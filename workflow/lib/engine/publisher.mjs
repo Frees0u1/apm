@@ -63,7 +63,7 @@ function blockBreakdown(g, issue) {
 // When the agent is archived after its report is published: always for the read-only and one-shot roles; never for the
 // implementer, whose session stays bound to the issue until it is merged or closed (implementers.mjs); for the others
 // unless the report hands a question or a failure to someone (the maintainer may want to look at the agent).
-export const ARCHIVE = { verifier: "always", reviewer: "always", implementer: "never", planner: "done", setup: "done" };
+export const ARCHIVE = { verifier: "always", reviewer: "always", implementer: "never", planner: "done", setup: "done", "follow-up": "always" };
 export const archiveAfterPublish = (role, status) => (ARCHIVE[role] === "always" ? true : ARCHIVE[role] === "done" ? !["needs-user", "failed"].includes(status) : false);
 
 // Kept here for existing importers.
@@ -239,6 +239,22 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
   };
 }
 
+// The "publication" of a follow-up run: no GitHub call. The agent is archived (ARCHIVE) and its outbox removed.
+async function archiveLocal(engine, r) {
+  const out = { published: true, target: null, comment: null, local: true, archived: false };
+  const backend = engine.backends?.[r.backend?.kind];
+  if (backend && r.backend?.agentId && archiveAfterPublish(r.role, r.result?.status)) {
+    try {
+      await stopAgent(backend, r.backend, r);
+      out.archived = true;
+      removeOutbox(r);
+    } catch (e) {
+      out.archiveError = firstLine(e);
+    }
+  }
+  return out;
+}
+
 // Publish: each reported run through engine.publisher. Without a publisher, a report stays `reported` and is still
 // routed. From the PUBLISH_SIGNAL_AFTER-th failure in a row the tick queues a `run` signal.
 export const PUBLISH_SIGNAL_AFTER = 3;
@@ -287,7 +303,8 @@ export async function publish(engine, runs) {
   const out = [];
   for (const r of runs.filter((x) => x.state === "reported")) {
     try {
-      const res = await engine.publisher(r);
+      // A follow-up run never reaches GitHub (its text can be private): the engine archives the agent and moves the run on.
+      const res = r.role === "follow-up" ? await archiveLocal(engine, r) : await engine.publisher(r);
       if (res?.published) {
         transition(engineState(engine), r.run, "published", { delivery: { ...(r.delivery || {}), published: res, publishError: null, publishFailures: 0 }, ...recordPublishReconciliation(engine, r, res, now), ...(res.archived ? { archived: new Date(now).toISOString() } : {}) }, now);
         out.push({ run: r.run, to: "published", target: res.target ?? null });

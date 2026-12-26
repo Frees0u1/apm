@@ -114,6 +114,8 @@ export default {
     "kit.decision.hostFault.wait.effect": "保留此故障直到首次成功启动将其清除；如果故障持续存在，此卡片将在 {minutes} 分钟后再次出现",
     "kit.notify.report.needs-you.title": "APM 需要你处理",
     "kit.notify.report.status.title": "APM 状态",
+    "kit.notify.follow-up.report.title": "跟进报告",
+    "kit.notify.follow-up.needs-you.title": "跟进需要你处理",
     "kit.notify.engine.host-overloaded.title": "{repo}：主机过载，已 {minutes} 分钟未开始新工作",
     "kit.notify.engine.host-overloaded.message": "{reason}。进行中的工作会继续。请查看主机负载，或修改 engine.hostLoad（运行 apm-flow runtime ls 查看暂停状态）。",
     "kit.notify.permission.waiting.title": "{repo}：{what} 正在等待",

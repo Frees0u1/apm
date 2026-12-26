@@ -115,6 +115,8 @@ export default {
     "kit.decision.hostFault.wait.effect": "keeps the fault until the first start that works clears it; this card comes back after {minutes} minutes if the fault still stands",
     "kit.notify.report.needs-you.title": "APM needs you",
     "kit.notify.report.status.title": "APM status",
+    "kit.notify.follow-up.report.title": "Follow-up report",
+    "kit.notify.follow-up.needs-you.title": "Follow-up needs you",
     "kit.notify.engine.host-overloaded.title": "{repo}: no new work for {minutes}m, the host is overloaded",
     "kit.notify.engine.host-overloaded.message": "{reason}. Work in progress goes on. Look at what loads the host, or change engine.hostLoad (apm-flow runtime ls shows the pause).",
     "kit.notify.permission.waiting.title": "{repo}: {what} is waiting",

@@ -9,15 +9,15 @@ import { NOTIFY_EVENTS, notifyEvent, renderNotify } from "../shared/notify-event
 
 const config = { notify: ["notify-test", "{title}", "{message}"] };
 
-test("catalog: eleven frozen events with unique ids and valid fields", () => {
-  assert.equal(NOTIFY_EVENTS.length, 11);
+test("catalog: thirteen frozen events with unique ids and valid fields", () => {
+  assert.equal(NOTIFY_EVENTS.length, 13);
   assert.ok(Object.isFrozen(NOTIFY_EVENTS));
   assert.equal(new Set(NOTIFY_EVENTS.map((e) => e.id)).size, NOTIFY_EVENTS.length);
   for (const e of NOTIFY_EVENTS) {
     assert.ok(Object.isFrozen(e));
     assert.deepEqual(Object.keys(e).sort(), ["category", "channel", "id", "needsYou", "severity", "template"]);
     assert.equal(typeof e.template, "function", e.id);
-    assert.match(e.id, /^[a-z]+\.[a-z-]+$/);
+    assert.match(e.id, /^[a-z-]+\.[a-z-]+$/);
     assert.ok(["high", "normal", "info"].includes(e.severity), e.id);
     assert.equal(typeof e.needsYou, "boolean");
     assert.equal(e.channel, "push");
@@ -34,7 +34,7 @@ test("templates: each event returns kit.notify.* messages or plain pass-through 
     if (typeof raw.message === "object") assert.match(raw.message.key, /^kit\.notify\./, e.id);
     const bare = renderNotify(e.id, { ...vars, ref: null }, "en");
     assert.ok(bare.title && bare.message, e.id);
-    if (e.category === "report" || e.id === "engine.stalled" || e.id === "engine.host-overloaded" || e.id === "supervisor.reauth-needed") continue;
+    if (e.category === "report" || e.category === "follow-up" || e.id === "engine.stalled" || e.id === "engine.host-overloaded" || e.id === "supervisor.reauth-needed") continue;
     const pr = renderNotify(e.id, { ...vars, ref: { kind: "pr", number: 12 } }, "en");
     assert.match(`${pr.title} ${pr.message}`, /PR #12/, e.id);
     const issue = renderNotify(e.id, { ...vars, ref: { kind: "issue", number: 9 } }, "en");
@@ -81,7 +81,7 @@ test("renderNotify: renders zh-CN, falls back to English for unknown tags, and l
 
 test("spec: the table in workflow/spec/notify.md equals the catalog", () => {
   const spec = fs.readFileSync(path.join(KIT_ROOT, "spec", "notify.md"), "utf8");
-  const rows = [...spec.matchAll(/^\| `([^`]+)` \| [^|]+ \| (\w+) \| (\w+) \| (true|false) \|$/gm)].map((m) => ({ id: m[1], category: m[2], severity: m[3], needsYou: m[4] === "true" }));
+  const rows = [...spec.matchAll(/^\| `([^`]+)` \| [^|]+ \| ([\w-]+) \| (\w+) \| (true|false) \|$/gm)].map((m) => ({ id: m[1], category: m[2], severity: m[3], needsYou: m[4] === "true" }));
   assert.deepEqual(rows, NOTIFY_EVENTS.map(({ id, category, severity, needsYou }) => ({ id, category, severity, needsYou })));
 });
 
@@ -109,7 +109,7 @@ test("single path: sendNotify is not exported and no file outside notify.mjs cal
   walk(KIT_ROOT);
   assert.deepEqual(hits, []);
   // Every catalog event has a sender: its id is named in a module other than the catalog.
-  const lib = ["notify.mjs", "engine/asktimeout.mjs", "engine/supervisor.mjs", "engine/supervisor-agent.mjs", "engine/host-load.mjs"].map((f) => fs.readFileSync(path.join(KIT_ROOT, "lib", f), "utf8")).join("\n");
+  const lib = ["notify.mjs", "engine/asktimeout.mjs", "engine/supervisor.mjs", "engine/supervisor-agent.mjs", "engine/host-load.mjs", "engine/tick.mjs"].map((f) => fs.readFileSync(path.join(KIT_ROOT, "lib", f), "utf8")).join("\n");
   // The board events are sent by server/notices.ts, through `notify emit`.
   const board = fs.readFileSync(path.join(KIT_ROOT, "..", "server", "notices.ts"), "utf8");
   for (const e of NOTIFY_EVENTS) assert.ok((e.category === "board" ? board : lib).includes(`"${e.id}"`), `${e.id} has a sender`);

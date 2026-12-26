@@ -475,7 +475,8 @@
               "planner",
               "verifier",
               "reviewer",
-              "setup"
+              "setup",
+              "follow-up"
             ]
           },
           "default": {}
@@ -513,7 +514,8 @@
               "planner",
               "verifier",
               "reviewer",
-              "setup"
+              "setup",
+              "follow-up"
             ]
           },
           "description": "running agents allowed per role; implementer also bounds the default dispatch.backlog.maxPerRun",
@@ -763,7 +765,8 @@
                 "verifier",
                 "reviewer",
                 "planner",
-                "setup"
+                "setup",
+                "follow-up"
               ]
             }
           },
@@ -883,7 +886,8 @@
                       "verifier",
                       "reviewer",
                       "planner",
-                      "setup"
+                      "setup",
+                      "follow-up"
                     ]
                   }
                 },
@@ -1010,6 +1014,8 @@
             "enum": [
               "report.needs-you",
               "report.status",
+              "follow-up.report",
+              "follow-up.needs-you",
               "engine.stalled",
               "engine.host-overloaded",
               "permission.waiting",
@@ -1327,6 +1333,7 @@
               "verifier",
               "reviewer",
               "planner",
+              "follow-up",
               "supervisor"
             ]
           },

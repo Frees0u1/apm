@@ -33,7 +33,7 @@ test("config schema: unknown keys are warnings with a suggestion, wrong types ar
   assert.ok(r.warnings.some((w) => w.startsWith("reprot: unknown key (did you mean report?)")));
   assert.ok(r.errors.some((e) => e.startsWith("dispatch.capacity.implementer: a whole number")));
   assert.ok(r.errors.includes("quota.pausePercent: at most 100"));
-  assert.deepEqual(validateValue({ dispatch: { roles: { implementor: "claude" } } }).errors, ['dispatch.roles.implementor: "implementor" is not one of implementer, planner, verifier, reviewer, setup (did you mean implementer?)']);
+  assert.deepEqual(validateValue({ dispatch: { roles: { implementor: "claude" } } }).errors, ['dispatch.roles.implementor: "implementor" is not one of implementer, planner, verifier, reviewer, setup, follow-up (did you mean implementer?)']);
   assert.equal(suggest("zzz", ["report"]), null);
   // Open provider blocks accept adapter keys the kit does not list.
   assert.deepEqual(validateValue({ providers: { claude: { someNewKey: 1, tiers: { light: "haiku" } } } }), { errors: [], warnings: [] });

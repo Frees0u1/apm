@@ -69,6 +69,7 @@ Setup
   follow-up add --title <t> --question <q> [--subject <n>] [--hint <text>]... [--until <YYYY-MM-DD>] [--by <who>]
   follow-up list [--json] | show <id> [--json] | remove <id> [--by <who>]
   follow-up schedule <id> --at <HH:MM> [--days daily|mon,tue,...] | --off | --on
+  follow-up report <id> [--json]            queue one read-only run that answers the question and stores its report
                                             questions the maintainer wants answered again; kept in the engine state,
                                             never written to GitHub
   runtime ls [--json] [--all] | prune     every runtime entry with its expiry; prune drops expired ones

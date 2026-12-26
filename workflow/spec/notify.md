@@ -8,6 +8,8 @@ The kit sends every push notification through one function, `emitNotify` (`workf
 |---|---|---|---|---|
 | `report.needs-you` | report, when the maintainer must act | report | high | true |
 | `report.status` | report, in all other cases | report | info | false |
+| `follow-up.report` | engine, when a follow-up run stored a report with status `on-track` or `unknown` ([engine.md](engine.md), Follow-ups) | follow-up | info | false |
+| `follow-up.needs-you` | engine, when a follow-up run stored a report with status `needs-attention` or `done` | follow-up | high | true |
 | `engine.stalled` | report, when the stall line is the only line, and for each plugin reload (Stopped engine) | engine | high | true |
 | `engine.host-overloaded` | engine, when it extends a host load pause that has held for 30 minutes, one time in 24 hours for each pause ([engine.md](engine.md), Host load guard) | engine | high | true |
 | `permission.waiting` | permission wait reaches `permissions.askTimeout` | permission | normal | true |
@@ -47,6 +49,7 @@ Each event in `NOTIFY_EVENTS` has a `template` function. The function takes the 
 | event | `vars` |
 |---|---|
 | `report.needs-you`, `report.status` | `summary` |
+| `follow-up.report`, `follow-up.needs-you` | `summary` (the agent's), `title` (the follow-up's, optional) |
 | `engine.stalled` | `summary`, `needs` |
 | `engine.host-overloaded` | `repo`, `minutes`, `reason` |
 | `permission.waiting`, `permission.still-waiting` | `run`, `role`, `waitMin`, `subject` |
@@ -54,6 +57,8 @@ Each event in `NOTIFY_EVENTS` has a `template` function. The function takes the 
 | `supervisor.reauth-needed` | none |
 | `pr.ready`, `pr.merged` | `subject` (the PR title) |
 | `issue.blocked` | `subject` (the issue title), `needed` (the first line of what the issue needs, optional) |
+
+The title of a follow-up event is "Follow-up report" or "Follow-up needs you". The message is the follow-up title, a colon and the summary. The notification stays on the local machine. It never goes to GitHub.
 
 The title of `engine.stalled` is "APM needs you" when `needs` is true, and "APM status" in all other cases.
 
