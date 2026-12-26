@@ -1,0 +1,64 @@
+// The zh-CN parts (client/i18n/zh-CN): each part holds its own prefixes, keeps the kept terms and placeholders,
+// and a part in `complete` has every English key of its prefixes. The catalog is not registered yet.
+import assert from "node:assert/strict";
+import test from "node:test";
+import en from "../client/i18n/catalogs/en.ts";
+import sharedEn from "../shared/i18n/catalogs/en.mjs";
+import apm from "../client/i18n/zh-CN/apm.ts";
+import forYou from "../client/i18n/zh-CN/for-you.ts";
+import settings from "../client/i18n/zh-CN/settings.ts";
+import shell from "../client/i18n/zh-CN/shell.ts";
+import tasks from "../client/i18n/zh-CN/tasks.ts";
+import { formProblems } from "./i18n-catalog-check.ts";
+
+const PARTS: Record<string, { messages: object; prefixes: string[] }> = {
+  settings: { messages: settings, prefixes: ["settings.", "common.", "i18n.", "about."] },
+  "for-you": { messages: forYou, prefixes: ["needsYou.", "review.", "supervisor.", "inFlight.", "merged."] },
+  tasks: { messages: tasks, prefixes: ["tasks.", "brief.", "requests."] },
+  apm: { messages: apm, prefixes: ["engine.", "runs.", "agents."] },
+  shell: { messages: shell, prefixes: ["stats.", "shell.", "sidebar.", "docs.", "board.", "kit."] },
+};
+// The parts that have every English key of their prefixes. A child adds its part here when it is done.
+const complete = ["settings"];
+
+// The English keys of the board client: all of them, minus the shared `kit.*` keys that the board server and engine own.
+const sharedKeys = new Set(Object.keys(sharedEn.messages));
+const clientKeys = Object.keys(en.messages).filter((k) => !sharedKeys.has(k));
+const partOf = (key: string): string[] => Object.keys(PARTS).filter((p) => PARTS[p].prefixes.some((x) => key.startsWith(x)));
+
+test("each English client key belongs to exactly one part", () => {
+  const segments = new Set(clientKeys.map((k) => k.split(".")[0] + "."));
+  for (const segment of segments) {
+    const owners = Object.keys(PARTS).filter((p) => PARTS[p].prefixes.includes(segment));
+    assert.equal(owners.length, 1, `prefix ${segment} is in ${owners.length} parts`);
+  }
+  for (const key of clientKeys) assert.equal(partOf(key).length, 1, `key ${key} is in ${partOf(key).length} parts`);
+});
+
+test("no part has a key outside its prefixes or a key that English lacks", () => {
+  for (const [name, part] of Object.entries(PARTS)) {
+    for (const key of Object.keys(part.messages)) {
+      assert.ok(key in en.messages, `${name}: key ${key} is not in English`);
+      assert.deepEqual(partOf(key), [name], `${name}: key ${key} is outside its prefixes`);
+    }
+  }
+});
+
+test("each part keeps the kept terms and the placeholders of English", () => {
+  for (const [name, part] of Object.entries(PARTS)) assert.deepEqual(formProblems(`zh-CN/${name}`, part.messages, en.messages), [], name);
+});
+
+test("each complete part has every English client key of its prefixes", () => {
+  for (const name of complete) {
+    const have = PARTS[name].messages;
+    const missing = clientKeys.filter((k) => partOf(k)[0] === name && !(k in have));
+    assert.deepEqual(missing, [], `${name} lacks keys`);
+  }
+});
+
+test("the settings part has no extra key, and its plural values have only the other form", () => {
+  assert.equal(Object.keys(settings).length, clientKeys.filter((k) => partOf(k)[0] === "settings").length);
+  for (const [key, value] of Object.entries(settings)) {
+    if (typeof value !== "string") assert.deepEqual(Object.keys(value), ["other"], key);
+  }
+});
