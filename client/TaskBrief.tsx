@@ -16,8 +16,8 @@ import type { Act } from "./act";
 import { useT } from "./i18n";
 import { Btn, InlineError, MONO, msg, Sheet, Skeleton, useUi } from "./kit";
 import { RunDiagnostics } from "./RunDenials";
-import { RunAvatar, runAge, runTitle, StatePill } from "./run-ui";
-import { briefActions, briefView, handOffText, headlineText, type BriefRow, type BriefTarget } from "./task-brief";
+import { RunAvatar, runTitle, StatePill } from "./run-ui";
+import { briefActions, briefView, handOffText, headlineAge, headlineText, type BriefRow, type BriefTarget } from "./task-brief";
 import { optical, radius, space, type } from "./tokens";
 import { useConfirm } from "./useConfirm";
 import { useNow } from "./useNow";
@@ -193,7 +193,7 @@ function Dashed({ text, label }: { text: string; label?: string }) {
 function RunHeadline({ r, me, now }: { r: RunRow; me: string | null; now: number }) {
   const t = useT();
   const { c } = useUi();
-  const h = headlineText(t, r, startedByText(r, me, t), runAge(r, now, t));
+  const h = headlineText(t, r, startedByText(r, me, t), headlineAge(r, now, t));
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
       <RunAvatar r={r} />
