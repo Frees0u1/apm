@@ -77,4 +77,13 @@ test("patternFromTemplate and tabKeyFor match both English and zh-CN word orders
 
   const profileZh = patternFromTemplate("__WHO__ 的档案", { __WHO__: ".+" }, false);
   assert.match("Claude 的档案，运行中", profileZh);
+
+  const reviewZh = patternFromTemplate("评审 PR #__NUM__", { __NUM__: "\\d+" });
+  assert.match("评审 PR #51", reviewZh);
+
+  const apmCfgZh = patternFromTemplate("配置档案 __NAME__，__OV__。打开 APM 配置", { __NAME__: ".*", __OV__: ".*" });
+  assert.match("配置档案 claude-only，1 项覆盖。打开 APM 配置", apmCfgZh);
+
+  const crateZh = patternFromTemplate("__LABEL__。打开", { __LABEL__: "#219 .*" });
+  assert.match("#219 Board: layout。打开", crateZh);
 });

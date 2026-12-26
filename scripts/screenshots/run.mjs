@@ -129,8 +129,18 @@ async function recordFrames(browser, tmp, name, size, theme) {
       await page.waitForTimeout(25);
     }
   };
+  const ensureNewRequest = async () => {
+    const newReq = await tr(page, "requests.compose.title", "New request");
+    if (!(await page.getByRole("button", { name: newReq }).count())) {
+      const reqsRe = patternFromTemplate(`${await tr(page, "requests.indicator.idle", "Requests")}__ANY__`, { __ANY__: ".*" });
+      await page.getByRole("button", { name: reqsRe }).first().click({ timeout: 3000 });
+      await page.waitForTimeout(400);
+    }
+    return newReq;
+  };
   if (name === "press") {
-    const b = page.getByRole("button", { name: await tr(page, "requests.compose.title", "New request") }).first();
+    const newReq = await ensureNewRequest();
+    const b = page.getByRole("button", { name: newReq }).first();
     await shoot(1);
     await b.hover(); await page.mouse.down(); await shoot(5); await page.mouse.up(); await shoot(6);
   } else if (name === "view") {
@@ -140,7 +150,8 @@ async function recordFrames(browser, tmp, name, size, theme) {
   } else if (name === "settings") {
     await shoot(1); await page.getByLabel(await tr(page, "settings.board.title", "Settings"), { exact: true }).first().click({ timeout: 3000 }); await shoot(12);
   } else if (name === "sheet") {
-    await shoot(1); await click(await tr(page, "requests.compose.title", "New request")); await shoot(10); await page.keyboard.press("Escape"); await shoot(10);
+    const newReq = await ensureNewRequest();
+    await shoot(1); await click(newReq); await shoot(10); await page.keyboard.press("Escape"); await shoot(10);
   } else if (name === "move") {
     const inProgress = await tr(page, "tasks.column.working", "In progress");
     const moveRe = patternFromTemplate(await tr(page, "tasks.card.moveA11y", "Move #__NUM__", { number: "__NUM__" }), { __NUM__: "\\d+" });
@@ -262,20 +273,24 @@ try {
         // Each review-sheet view starts from a fresh page: open Reviews, press Review on the first card, then go as far as the view says.
         await page.reload();
         await page.waitForTimeout(800);
-        await page.getByText(LABEL.reviews, { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
+        await page.getByText(await tr(page, LABEL_KEY.reviews, LABEL.reviews), { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
         await page.waitForTimeout(400);
-        await page.getByRole("button", { name: /^Review PR/ }).first().click({ timeout: 3000 }).catch(optionalStep);
+        const reviewRe = patternFromTemplate(await tr(page, "needsYou.reviewPr", "Review PR #__NUM__", { n: "__NUM__" }), { __NUM__: "\\d+" });
+        await page.getByRole("button", { name: reviewRe }).first().click({ timeout: 3000 }).catch(optionalStep);
         await page.waitForTimeout(600);
         if (view === "review-sheet-revise") {
-          await page.getByRole("button", { name: /^Request changes on PR #\d+$/ }).first().click({ timeout: 3000 }).catch(optionalStep);
-          await page.getByLabel("Message", { exact: true }).first().fill("Rename the flag and keep the old name as an alias.").catch(optionalStep);
+          const reviseRe = patternFromTemplate(await tr(page, "review.sheet.reviseA11y", "Request changes on PR #__NUM__", { n: "__NUM__" }), { __NUM__: "\\d+" });
+          await page.getByRole("button", { name: reviseRe }).first().click({ timeout: 3000 }).catch(optionalStep);
+          await page.getByLabel(await tr(page, "review.sheet.message", "Message"), { exact: true }).first().fill("Rename the flag and keep the old name as an alias.").catch(optionalStep);
           await page.waitForTimeout(300);
         } else if (view !== "review-sheet") {
-          await page.getByRole("button", { name: /^Approve PR #\d+$/ }).first().click({ timeout: 3000 }).catch(optionalStep);
+          const approveRe = patternFromTemplate(await tr(page, "review.sheet.approveA11y", "Approve PR #__NUM__", { n: "__NUM__" }), { __NUM__: "\\d+" });
+          await page.getByRole("button", { name: approveRe }).first().click({ timeout: 3000 }).catch(optionalStep);
           await page.waitForTimeout(300);
         }
         if (view === "review-sheet-approved") {
-          await page.getByRole("button", { name: /^Approve PR #\d+ at commit/ }).first().click({ timeout: 3000 }).catch(optionalStep);
+          const confirmRe = patternFromTemplate(await tr(page, "review.approval.approveA11y", "Approve PR #__NUM__ at commit __SHA__", { n: "__NUM__", sha: "__SHA__" }), { __NUM__: "\\d+", __SHA__: ".+" });
+          await page.getByRole("button", { name: confirmRe }).first().click({ timeout: 3000 }).catch(optionalStep);
           await page.waitForTimeout(50); // the shot follows 600 ms later, inside the old sheet's 800 ms result line
         }
       } else if (view === "request") {
@@ -312,14 +327,24 @@ try {
         // that predates it has the old place instead (the gear's APM pane, the Agent statistics group of Settings).
         await page.reload();
         await page.waitForTimeout(800);
-        await page.getByText(view === "apm-config" ? LABEL.apm : LABEL.stats, { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
+        const tabLabel = view === "apm-config" ? await tr(page, LABEL_KEY.apm, LABEL.apm) : await tr(page, LABEL_KEY.stats, LABEL.stats);
+        await page.getByText(tabLabel, { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
         await page.waitForTimeout(400);
-        const opener = view === "apm-config" ? page.getByLabel(/^Profile .*\. Open (Settings|the APM configuration)$/) : page.getByRole("button", { name: /^(Change|Choose) checkout$/ });
+        const profileOpen = patternFromTemplate(await tr(page, "engine.profile.openA11y", "Profile __NAME__, __OV__. Open the APM configuration", { name: "__NAME__", overrides: "__OV__" }), { __NAME__: ".*", __OV__: ".*" }, false);
+        const changeCk = await tr(page, "stats.checkout.changeA11y", "Change checkout");
+        const chooseCk = await tr(page, "stats.chooseCheckout", "Choose checkout");
+        const opener = view === "apm-config"
+          ? page.getByLabel(new RegExp(`^(${profileOpen.source}|Profile .*\\. Open (Settings|the APM configuration))$`))
+          : page.getByRole("button", { name: new RegExp(`^(${patternFromTemplate(changeCk, {}, false).source}|${patternFromTemplate(chooseCk, {}, false).source})$`) });
         // On a phone the Profile row sits under the closed Details row.
-        if (view === "apm-config" && !(await opener.count())) { await page.getByLabel(/^Details, /).first().click({ timeout: 3000 }).catch(optionalStep); await page.waitForTimeout(300); }
+        if (view === "apm-config" && !(await opener.count())) {
+          const detailsRe = patternFromTemplate(await tr(page, "engine.row.detailsA11y", "Details, __NAMES__", { names: "__NAMES__" }), { __NAMES__: ".*" });
+          await page.getByLabel(detailsRe).first().click({ timeout: 3000 }).catch(optionalStep);
+          await page.waitForTimeout(300);
+        }
         if (await opener.count()) await opener.first().click({ timeout: 3000 });
         else {
-          await page.getByLabel("Settings", { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
+          await page.getByLabel(await tr(page, "settings.board.title", "Settings"), { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
           await page.waitForTimeout(300);
           if (view === "apm-config") await page.getByLabel("Settings pane").getByRole("tab", { name: "APM", exact: true }).click({ timeout: 3000 }).catch(optionalStep);
           else await page.getByLabel(/^Checkout path of /).first().scrollIntoViewIfNeeded({ timeout: 3000 }).catch(optionalStep);
@@ -398,7 +423,10 @@ try {
     }
     // brief-*: press a crate or a robot of issue 219, so the picture shows the task brief it opens.
     if (state.startsWith("brief")) {
-      await page.getByRole("button", { name: state === "brief-robot" ? /implementer.*Open$/i : /^#219 .*Open$/ }).first().click();
+      const targetRe = state === "brief-robot"
+        ? new RegExp(patternFromTemplate(await tr(page, "agents.booth.repoRobotOpenA11y", "__WHO__, __STATE__. Open", { who: "__WHO__", state: "__STATE__" }), { __WHO__: ".*implementer.*", __STATE__: ".*" }).source, "i")
+        : patternFromTemplate(await tr(page, "agents.crate.openA11y", "__LABEL__. Open", { label: "__LABEL__" }), { __LABEL__: "#219 .*" });
+      await page.getByRole("button", { name: targetRe }).first().click();
       await page.waitForTimeout(1200);
     }
     await settle(page);
