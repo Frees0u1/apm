@@ -182,6 +182,7 @@ export default {
     "kit.panel.status.header.decisionsWait": { one: "{count} decision wait", other: "{count} decisions wait" },
     "kit.panel.status.header.reauthorize": "re-authorize to start",
     "kit.panel.status.header.attention": "{count} need attention",
+    "kit.panel.status.header.slowTick": "last tick took {seconds} s (limit {limit} s)",
     "kit.panel.status.quota.unavailable": "unavailable",
     "kit.panel.status.provider.pausedQuota": "paused · quota",
     "kit.panel.status.provider.paused": "paused",

@@ -1,6 +1,7 @@
 // The list of catalogs. Data only: a new language is its catalog file plus one entry here.
 // Shared `kit.*` messages for each tag are merged into the client catalog of that tag.
 import en, { type Message } from "./en.ts";
+import zhCN from "./zh-CN.ts";
 import type { Catalog } from "../index.ts";
 import type { KitMessageKey } from "../../../shared/i18n/catalogs/en.mjs";
 import sharedZhCN from "../../../shared/i18n/catalogs/zh-CN.mjs";
@@ -28,4 +29,4 @@ export function mergeSharedCatalogs(
   });
 }
 
-export const CATALOGS: readonly Catalog[] = mergeSharedCatalogs([en], SHARED_CATALOGS);
+export const CATALOGS: readonly Catalog[] = mergeSharedCatalogs([en, zhCN], SHARED_CATALOGS);

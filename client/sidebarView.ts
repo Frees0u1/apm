@@ -5,7 +5,7 @@ import type { Translate } from "./i18n/index.ts";
 // tooltip and to a screen reader; text is the state alone.
 export type SidebarStatus = { id: "engine" | "supervisor"; part: string; text: string; tone: "on" | "off" | "error" | "unknown" };
 // live: the count is above zero. Only a live tile gets its color; a zero is muted.
-export type SidebarTile = { id: "decisions" | "approve" | "running"; label: string; value: string; live: boolean };
+export type SidebarTile = { id: "needsYou" | "inFlight" | "running"; label: string; value: string; live: boolean };
 // failed: the feed failed, closed or stalled; the sidebar shows Unavailable and a Retry.
 export type SidebarView = { failed: boolean; status: SidebarStatus[]; tiles: SidebarTile[]; today: { id: "opened" | "merged"; label: string; value: string; live: boolean }[] };
 
@@ -19,7 +19,7 @@ export function sidebarView(s: SidebarSummary | null, failed: boolean, t: Transl
     failed,
     status: known ? [engineOf(known, t), supervisorOf(known, t)]
       : [{ id: "engine", part: t("sidebar.part.engine"), text: failed ? t("sidebar.unavailable") : value(undefined), tone: failed ? "error" : "unknown" }],
-    tiles: [tile("decisions", known?.decisions), tile("approve", known?.toApprove), tile("running", known?.running)],
+    tiles: [tile("needsYou", known?.needsYou), tile("inFlight", known?.inFlight), tile("running", known?.running)],
     today: [
       { id: "opened", label: t("sidebar.today.opened"), value: value(known?.todayOpened), live: !!known?.todayOpened },
       { id: "merged", label: t("sidebar.today.merged"), value: value(known?.todayMerged), live: !!known?.todayMerged },
@@ -45,6 +45,16 @@ function supervisorOf({ supervisor: n }: SidebarSummary, t: Translate): SidebarS
   const mode = (["offline", "autopilot", "copilot", "idle"] as const).find((m) => n[m] > 0)!;
   const text = n[mode] < total ? t(`sidebar.supervisor.share.${mode}`, { count: n[mode], total }) : t(`sidebar.supervisor.${mode}`);
   return { id, part, text, tone: mode === "offline" ? "error" : mode === "idle" ? "off" : "on" };
+}
+
+export function otherRepoNeeds(summary: SidebarSummary | null, failed: boolean, repos: string[], currentRepo: string) {
+  const counts = new Map<string, number>();
+  if (!failed && summary) {
+    for (const { repo, needsYou } of summary.byRepo) {
+      if (repo !== currentRepo && repos.includes(repo)) counts.set(repo, needsYou);
+    }
+  }
+  return { counts, total: [...counts.values()].reduce((sum, n) => sum + n, 0) };
 }
 
 // The start of the client's local calendar day, in epoch ms.

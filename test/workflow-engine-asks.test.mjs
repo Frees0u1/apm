@@ -995,14 +995,15 @@ test("#703: open implementer ask decision blocks merge refusal, snapshot conflic
   const prObj = () => ({
     ...bare(730, 703),
     headRefOid: head,
-    mergeable,
+    mergeable: phase === "review" ? mergeable : "MERGEABLE",
     statusCheckRollup: [{ name: "ci", status: "COMPLETED", conclusion: "SUCCESS" }],
-    reviewItems: [{ login: "alice", approved: true, commit: head, at: "2026-12-06T09:00:00Z" }],
+    reviewItems: phase === "review" ? [{ login: "alice", approved: true, commit: head, at: "2026-12-06T09:00:00Z" }] : [],
     comments: [],
   });
   let phase = "pick";
+  let prOpen = false; // the implementer opens its PR before it hands over, so the snapshot shows it at the handover tick
   const currentIssue = () => issue(703, [phase === "pick" ? "Ready" : "PendingReview"]);
-  const currentPrs = () => (phase === "pick" ? [] : [prObj()]);
+  const currentPrs = () => (phase === "pick" && !prOpen ? [] : [prObj()]);
   const { dir, mem, engine, advance } = setup(t, {
     issues: [currentIssue()],
     prs: currentPrs(),
@@ -1030,6 +1031,7 @@ test("#703: open implementer ask decision blocks merge refusal, snapshot conflic
   // Start and bind the implementer via the normal initial turn, then hand over to PendingReview.
   const t0 = await tick(engine);
   const initRun = t0.started[0].run;
+  prOpen = true;
   advance(5_000);
   mem.finish(initRun, report({
     run: initRun, role: "implementer", issue: 703, pr: 730,

@@ -243,6 +243,7 @@ test("CLI: `supervisor answer` parses its arguments, answers, and always closes 
 const heldCases = () => [
   [{ id: "p-inv", name: "Bash", input: { command: "node ./ship.mjs 'echo gh pr merge 992'" } }, /invariant-text/],
   [{ id: "p-out", name: "Bash", input: { command: "touch /elsewhere/file" } }, /escapes-worktree/],
+  [{ id: "p-unread", name: "Bash", input: { command: 'for k in $(grep -o x f | tr -d " "); do grep -rqF "$k" client || echo "$k"; done' } }, /unreadable: a for loop over a command substitution/],
   [{ id: "p-spawn", name: "Agent", input: { subagent_type: "general-purpose", description: "look around" } }, /agent-spawn/],
   [{ id: "p-err", name: "Bash", get input() { if (this.reads++ === 0) throw new Error("boom"); return { command: "git status" }; }, reads: 0 }, /could not judge/],
 ];

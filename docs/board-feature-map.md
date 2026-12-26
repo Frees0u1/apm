@@ -26,7 +26,9 @@ Component `Toolbar` in `client/Screen.tsx`.
 
 ## Repository title
 
-Component `RepoTitle` in `client/RepoTitle.tsx`.
+Component `RepositoryPicker` in `client/RepoTitle.tsx`.
+
+The title shows the Needs you total for other repositories. The sheet shows each other repository’s count. Zero counts stay hidden.
 
 | Name | Kind |
 |---|---|
@@ -965,7 +967,7 @@ Component `RichSidebar` in `client/Sidebar.tsx`.
 |---|---|
 | Rich sidebar › Engine and supervisor | control |
 | Rich sidebar › Retry | control |
-| Rich sidebar › Count | control |
+| Rich sidebar › Needs you, In flight and Running | control |
 | Rich sidebar › Today | control |
 | Rich sidebar › New request | control |
 

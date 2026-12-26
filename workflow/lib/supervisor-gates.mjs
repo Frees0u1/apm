@@ -256,7 +256,7 @@ export async function answerPermissionGated({ dir, config, store, run, request, 
     if (filing) throw refuse("this request waits for the maintainer (intake-file); the supervisor cannot answer it");
     if (answer === "allow") {
       if (brokerError) throw refuse(`the broker could not judge this request (${d.rule}); only the maintainer can allow it`);
-      if (d.held) throw refuse(`this request waits for the maintainer (${d.held}); the supervisor can deny it but cannot allow it`);
+      if (d.held) throw refuse(`this request waits for the maintainer (${d.held}${d.heldWhy ? `: ${d.heldWhy}` : ""}); the supervisor can deny it but cannot allow it`);
     }
 
     res = await answerPermission(engine, run, request, answer === "allow" ? "once" : "deny", { by, backend, reason: why, resolutionBy: "supervisor" });
