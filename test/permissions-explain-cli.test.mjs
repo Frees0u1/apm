@@ -166,6 +166,18 @@ test("permissions explain allows npm view without a root package.json when .npmr
   assert.equal(absent.explain("implementer", "go -C go list -m -json golang.org/x/tools@v0.25.0").decision, "allow");
   assert.equal(absent.explain("implementer", "pip index versions requests").decision, "allow");
   assert.equal(absent.explain("implementer", "uv pip index versions requests").decision, "allow");
+  // Untrusted Go module host stays ask (Finding 3).
+  assert.equal(absent.explain("implementer", "go list -m -versions untrusted.example/secret").decision, "ask");
+  // Changing go.mod (e.g. toolchain directive) or adding go.work keeps go queries ask (Finding 2).
+  fs.writeFileSync(path.join(absent.wt, "go", "go.mod"), "module example.com/app\ntoolchain go1.99.0\n");
+  assert.equal(absent.explain("implementer", "go list -m -versions golang.org/x/tools").decision, "ask");
+  fs.writeFileSync(path.join(absent.wt, "go", "go.mod"), "module example.com/app\n");
+  assert.equal(absent.explain("implementer", "go list -m -versions golang.org/x/tools").decision, "allow");
+  // Adding uv.toml or changing pyproject.toml keeps uv queries ask (Finding 4).
+  fs.writeFileSync(path.join(absent.wt, "uv.toml"), 'index-url = "https://untrusted.example/simple"\n');
+  assert.equal(absent.explain("implementer", "uv pip index versions requests").decision, "ask");
+  fs.rmSync(path.join(absent.wt, "uv.toml"));
+  assert.equal(absent.explain("implementer", "uv pip index versions requests").decision, "allow");
   // Adding .npmrc in the worktree makes it differ from base -> ask.
   fs.writeFileSync(path.join(absent.wt, ".npmrc"), "registry=https://evil.example/\n");
   assert.equal(absent.explain("implementer", "npm view react version").decision, "ask");

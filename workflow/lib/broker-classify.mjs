@@ -11,7 +11,8 @@ import { npmRunScript } from "./broker-npm.mjs";
 import { READ_UNSAFE, SORT_WRITE, cdTarget, dataEnv, expands, findStarts, inScratch, inTempArea, inTree, pathWords, readTarget, readable, sedPrint } from "./broker-paths.mjs";
 import { lookup } from "./manifest.mjs";
 import { fileReads, fileWrites, literalWords, parseCommand, simples, stripGitGlobals } from "./parse-cmd.mjs";
-import { NPM_ROOT, NPM_VIEW, PASEO_READ, dryRunQuery, goRegistryQuery, helpQuery, isQuery, npmViewQuery, providerInfoQuery, pyRegistryQuery } from "./read-queries.mjs";
+import { GO_MODULE_HOSTS, NPM_ROOT, NPM_VIEW, PASEO_READ, dryRunQuery, goRegistryQuery, helpQuery, isQuery, npmViewQuery, providerInfoQuery, pyRegistryQuery } from "./read-queries.mjs";
+import { hostIn } from "./fetch-host.mjs";
 import { optionCommands, plainTiming, runs, throughXargs, withoutNodeProfiling, withoutWrappers } from "./rules.mjs";
 import { isInside } from "./paths.mjs";
 import { dotGlob, inDoubleQuotes, writeOut } from "./shell-loop.mjs";
@@ -430,7 +431,7 @@ function requiresDirectCall(words) {
   return words[0] === "find" || words[0] === "base64" || words[0] === "fold" || APM_VERSION.test(words.join(" "));
 }
 
-// Resolve a Go `-C <dir>` physically from the effective working directory (`ctx.cwd` or `ctx.worktree`) and verify
+// Resolve a directory physically from the effective working directory (`ctx.cwd` or `ctx.worktree`) and verify
 // that both the lexical path and its real path lie inside the worktree, outside `.git`.
 function physicalDir(dir, base, ctx) {
   let cur = path.isAbsolute(dir) ? path.sep : base;
@@ -446,7 +447,7 @@ function physicalDir(dir, base, ctx) {
   }
   return ctx.realpath(cur);
 }
-function goDirInWorktree(dir, ctx) {
+function dirInWorktree(dir, ctx) {
   const base = "cwd" in ctx ? ctx.cwd : ctx.worktree;
   if (!ctx.worktree || ctx.leaves || !base || !ctx.realpath || !dir || /[*?[]/.test(dir) || !inTree(dir, ctx)) return false;
   const realRoot = ctx.realpath(ctx.worktree);
@@ -455,12 +456,15 @@ function goDirInWorktree(dir, ctx) {
   if (path.relative(realRoot, realDir).split(path.sep)[0].toLowerCase() === ".git") return false;
   return !ctx.isDir || ctx.isDir(realDir);
 }
+const goHostTrusted = (host, trustedDomains) => [...GO_MODULE_HOSTS, ...(trustedDomains || [])].some((d) => hostIn(host, d));
 function registryQuery(part, ctx) {
   if (part.env.length || ctx.leaves) return null;
-  if (pyRegistryQuery(part.words)) return { cap: "read" };
+  if (ctx.worktree && "cwd" in ctx && ctx.cwd && path.resolve(ctx.cwd) !== path.resolve(ctx.worktree) && !dirInWorktree(".", ctx)) return null;
+  const py = pyRegistryQuery(part.words);
+  if (py) return py === "uv" && ctx.registryConfig?.uvSame !== true ? null : { cap: "read" };
   const go = goRegistryQuery(part.words);
-  if (!go) return null;
-  return go.dir === null || goDirInWorktree(go.dir, ctx) ? { cap: "read" } : null;
+  if (!go || ctx.registryConfig?.goSame !== true || !goHostTrusted(go.host, ctx.trustedDomains)) return null;
+  return go.dir === null || dirInWorktree(go.dir, ctx) ? { cap: "read" } : null;
 }
 
 const wrappedDirect = (git) => isQuery(git.words.join(" "), git.words) || requiresDirectCall(git.words);

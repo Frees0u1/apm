@@ -28,13 +28,19 @@ export const NPM_ROOT = /^npm root(?: -g| --global)?$/;
 
 // Read-only Go module registry queries: `go list -m -versions <module>` and `go list -m -json <module>@<version>`,
 // with or without `-C <dir>` (checked by the caller to stay inside the worktree). Individual words are matched so one
-// quoted argument cannot pass as several words.
-const GO_MODULE = /^[A-Za-z0-9][A-Za-z0-9._-]*(?:\/[A-Za-z0-9][A-Za-z0-9._-]*)*$/;
+// quoted argument cannot pass as several words. A module path must carry a host segment (at least one `/`) so the caller
+// can verify the host against trusted module hosts and `permissions.trustedDomains` (default GOPROXY falls back to `direct`).
+export const GO_MODULE_HOSTS = ["golang.org", "github.com", "gopkg.in", "google.golang.org", "go.uber.org", "k8s.io", "sigs.k8s.io", "cloud.google.com"];
+const GO_MODULE = /^[A-Za-z0-9][A-Za-z0-9._-]*(?:\/[A-Za-z0-9][A-Za-z0-9._-]*)+$/;
 const GO_VERSION = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/;
-const isGoModule = (w) => GO_MODULE.test(w) && !w.includes("..");
-const isGoModuleVersion = (w) => {
+const goModuleHost = (w) => {
+  if (!GO_MODULE.test(w) || w.includes("..")) return null;
+  return w.slice(0, w.indexOf("/")).toLowerCase();
+};
+const goModuleVersionHost = (w) => {
   const parts = w.split("@");
-  return parts.length === 2 && isGoModule(parts[0]) && GO_VERSION.test(parts[1]) && !parts[1].includes("..");
+  if (parts.length !== 2 || !GO_VERSION.test(parts[1]) || parts[1].includes("..")) return null;
+  return goModuleHost(parts[0]);
 };
 export function goRegistryQuery(words) {
   if (!Array.isArray(words) || words[0] !== "go") return null;
@@ -56,24 +62,31 @@ export function goRegistryQuery(words) {
     return null;
   }
   if (rest.length !== 3 || rest[0] !== "-m") return null;
-  if (rest[1] === "-versions" && isGoModule(rest[2])) return { dir };
-  if (rest[1] === "-json" && isGoModuleVersion(rest[2])) return { dir };
+  if (rest[1] === "-versions") {
+    const host = goModuleHost(rest[2]);
+    return host ? { dir, host } : null;
+  }
+  if (rest[1] === "-json") {
+    const host = goModuleVersionHost(rest[2]);
+    return host ? { dir, host } : null;
+  }
   return null;
 }
 
 // Read-only Python registry queries: `pip index versions <package>` and `uv pip index versions <package>`.
 // Extra options (including `--index-url`, `--extra-index-url`, `-i` and `--find-links`) are refused.
+// Returns "pip", "uv" or null.
 const PY_PACKAGE = /^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/;
 const isPyPackage = (w) => PY_PACKAGE.test(w) && !w.includes("..");
 export function pyRegistryQuery(words) {
-  if (!Array.isArray(words)) return false;
-  if (words.length === 4 && words[0] === "pip" && words[1] === "index" && words[2] === "versions") return isPyPackage(words[3]);
-  if (words.length === 5 && words[0] === "uv" && words[1] === "pip" && words[2] === "index" && words[3] === "versions") return isPyPackage(words[4]);
-  return false;
+  if (!Array.isArray(words)) return null;
+  if (words.length === 4 && words[0] === "pip" && words[1] === "index" && words[2] === "versions") return isPyPackage(words[3]) ? "pip" : null;
+  if (words.length === 5 && words[0] === "uv" && words[1] === "pip" && words[2] === "index" && words[3] === "versions") return isPyPackage(words[4]) ? "uv" : null;
+  return null;
 }
 
 export const isQuery = (cmd, words = null) =>
-  PASEO_READ.test(cmd) || NPM_VIEW.test(cmd) || NPM_ROOT.test(cmd) || (Array.isArray(words) && (goRegistryQuery(words) !== null || pyRegistryQuery(words)));
+  PASEO_READ.test(cmd) || NPM_VIEW.test(cmd) || NPM_ROOT.test(cmd) || (Array.isArray(words) && (goRegistryQuery(words) !== null || pyRegistryQuery(words) !== null));
 
 // A provider CLI asked only for its version or help: the bare provider name and exactly one such argument. A path
 // (`./codex`) or a package runner (`npx codex`) is not this form: it may be any binary, or one that is downloaded.

@@ -354,7 +354,7 @@ test("broker: read-only go, pip and uv registry queries are approved for every r
   fs.symlinkSync(outside, path.join(wt, "escape"));
   const realpath = (p) => { try { return fs.realpathSync(p); } catch { return null; } };
   const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
-  const rctx = { ...ctx, worktree: wt, repo: wt, realpath, isDir, npmScripts: { tree: null, base: null, npmrcSame: true } };
+  const rctx = { ...ctx, worktree: wt, repo: wt, realpath, isDir, npmScripts: { tree: null, base: null, npmrcSame: true }, registryConfig: { goSame: true, uvSame: true } };
   const askr = (role, cmd, c = rctx) => decide({ run: { role, provider: "codebuddy" }, policy: rolePolicy({}, role), grants: [], request: bash(cmd), ctx: c });
   const ALL_READ_ROLES = [...ROLES, "follow-up"];
   const WRITERS = new Set(["implementer", "setup"]);
@@ -373,6 +373,7 @@ test("broker: read-only go, pip and uv registry queries are approved for every r
     "go -C sub list -m -json golang.org/x/tools@v0.25.0",
     "go list -C sub -m -versions golang.org/x/tools",
     "go list -C sub -m -json golang.org/x/tools@v0.25.0",
+    "cd sub && go list -m -versions golang.org/x/tools",
     "cd sub && go -C inner list -m -versions golang.org/x/tools",
   ];
   for (const role of ALL_READ_ROLES) {
@@ -405,6 +406,15 @@ test("broker: read-only go, pip and uv registry queries are approved for every r
     "go -C escape/.. list -m -versions golang.org/x/tools",
     "go -C missing list -m -versions golang.org/x/tools",
     "go list -C escape -m -versions golang.org/x/tools",
+    // cd through a symlink that escapes the worktree (Finding 1).
+    "cd escape && go list -m -versions golang.org/x/tools",
+    "cd escape && pip index versions requests",
+    "cd escape && uv pip index versions requests",
+    // Untrusted Go module host or missing host segment (Finding 3).
+    "go list -m -versions untrusted.example/secret",
+    "go list -m -json untrusted.example/pkg@v1.0.0",
+    "go list -m -versions evil-golang.org/x",
+    "go list -m -versions baremodule",
     // Extra arguments, missing @version on -json, duplicate -C.
     "go list -m -versions golang.org/x/tools extra",
     "go list -m -json golang.org/x/tools",
@@ -470,6 +480,16 @@ test("broker: read-only go, pip and uv registry queries are approved for every r
     `cd ${outside} && pip index versions requests`,
     `cd ${outside} && uv pip index versions requests`,
   ]) assert.equal(askr("implementer", cmd, leaveCtx).decision, "pending", cmd);
+  // Changed or unknown go.mod/go.work keeps go queries pending; changed or unknown uv.toml/pyproject.toml keeps uv pending (Findings 2 & 4).
+  for (const registryConfig of [{ goSame: false, uvSame: true }, null]) {
+    assert.equal(askr("implementer", "go list -m -versions golang.org/x/tools", { ...rctx, registryConfig }).decision, "pending");
+  }
+  for (const registryConfig of [{ goSame: true, uvSame: false }, null]) {
+    assert.equal(askr("implementer", "uv pip index versions requests", { ...rctx, registryConfig }).decision, "pending");
+    assert.equal(askr("implementer", "pip index versions requests", { ...rctx, registryConfig }).decision, "approve");
+  }
+  // A Go module host listed in permissions.trustedDomains is allowed (Finding 3).
+  assert.equal(askr("implementer", "go list -m -versions go.example.dev/pkg", { ...rctx, trustedDomains: ["go.example.dev"] }).decision, "approve");
 
   // AC-6: package downloads, dependency changes and untrusted hosts keep their previous decision.
   for (const cmd of ["go get golang.org/x/tools@latest", "go mod tidy", "go mod download", "npm pack", "npm install", "uv add requests", "curl https://untrusted.example/pkg.tgz"]) {
