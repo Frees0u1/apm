@@ -6,7 +6,11 @@ import { filesState, retention } from "../../workflow/lib/engine/state/index.mjs
 
 const [dir, step, target] = process.argv.slice(2);
 const line = path.join(dir, "line");
+const shards = path.join(line, "shards");
 const crash = () => process.kill(process.pid, "SIGKILL");
+const inShards = (file) => typeof file === "string" && file.startsWith(`${shards}${path.sep}`);
+const isManifestTmp = (file) => typeof file === "string" && file.startsWith(`${line}${path.sep}activity.`) && file.endsWith(".tmp");
+const isShardTmp = (file) => inShards(file) && file.endsWith(".tmp");
 
 if (step === "lock") {
   withActivityLock(dir, () => {
@@ -25,15 +29,23 @@ if (step === "lock") {
   const write = fs.writeFileSync;
   const sync = fs.fsyncSync;
   const rename = fs.renameSync;
+  const rm = fs.rmSync;
   const files = new Map();
+  let manifestRenamed = false;
   fs.openSync = (file, flags, ...args) => {
     const fd = open(file, flags, ...args);
     files.set(fd, file);
-    if (flags === "wx" && step === "empty") crash();
+    if (flags === "wx" && isShardTmp(file) && step === "shard-empty") crash();
+    if (flags === "wx" && isManifestTmp(file) && step === "manifest-empty") crash();
     return fd;
   };
   fs.writeFileSync = (fd, data, ...args) => {
-    if (typeof fd === "number" && files.get(fd)?.endsWith(".tmp") && step === "partial") {
+    const file = typeof fd === "number" ? files.get(fd) : null;
+    if (isShardTmp(file) && step === "shard-partial") {
+      write(fd, data.slice(0, 12), ...args);
+      crash();
+    }
+    if (isManifestTmp(file) && step === "manifest-partial") {
       write(fd, data.slice(0, 12), ...args);
       crash();
     }
@@ -41,15 +53,28 @@ if (step === "lock") {
   };
   fs.fsyncSync = (fd) => {
     const file = files.get(fd);
-    const stage = file === dir ? "parent" : file === line ? "line" : "temp";
+    const stage = file === dir ? "parent"
+      : file === line ? (manifestRenamed ? "line" : "shards-parent")
+        : file === shards ? "shards-dir"
+          : isShardTmp(file) ? "shard-temp"
+            : isManifestTmp(file) ? "manifest-temp"
+              : "other";
     if (step === `before-${stage}`) crash();
     sync(fd);
     if (step === `after-${stage}`) crash();
   };
   fs.renameSync = (from, to) => {
-    if (step === "before-rename") crash();
+    const kind = inShards(to) ? "shard-rename" : to === path.join(line, "activity.json") ? "manifest-rename" : "other";
+    if (step === `before-${kind}`) crash();
     rename(from, to);
-    if (step === "after-rename") crash();
+    if (kind === "manifest-rename") manifestRenamed = true;
+    if (step === `after-${kind}`) crash();
   };
-  updateActivity(dir, { rebuild: true });
+  fs.rmSync = (file, ...args) => {
+    const isUnreferencedShard = inShards(file) && file.endsWith(".json");
+    if (isUnreferencedShard && step === "before-remove") crash();
+    rm(file, ...args);
+    if (isUnreferencedShard && step === "after-remove") crash();
+  };
+  updateActivity(dir, { rebuild: target !== "incremental" });
 }

@@ -13,7 +13,7 @@
 import { providerOf } from "./provider-of.mjs";
 
 // The projection's format and source live in shared/line-projection.mjs; this module keeps them under their old names.
-export { checkProjection, EVENT_KEYS, HOLD_KEYS, PROJECTION_VERSION, projectionSource, RUN_ARCHIVE_PATH, RUN_KEYS, RUN_PATH } from "./line-projection.mjs";
+export { checkManifest, checkProjection, checkShard, EVENT_KEYS, groupOrder, HOLD_KEYS, loadProjection, PROJECTION_VERSION, projectionSource, RUN_ARCHIVE_PATH, RUN_KEYS, RUN_PATH, shardKeyOf } from "./line-projection.mjs";
 
 export const STATIONS = ["plan", "implement", "review", "verify", "approval", "merge"];
 const STATION_OF = { planner: "plan", implementer: "implement", verifier: "verify", reviewer: "review" };

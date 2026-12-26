@@ -10,14 +10,25 @@ export type LineSource = {
   // only for a `review.planned` event without its own reason, to tell a recorded zero-reviewer plan from an unknown one.
   reviewOf?(pr: number): { planned: number; why: string } | null;
 };
-export type LineProjection = { meta: { v: number; files: unknown[] }; runs: { path: string; row: Record<string, unknown> | null }[]; events: { path: string; rows: { digest: string; event: Record<string, unknown> }[] }[] };
+export type LineProjection = { meta: { v: number; files: unknown[] }; runs: { path: string; row?: Record<string, unknown> | null; rows?: (Record<string, unknown> | null)[] }[]; events: { path: string; rows: { digest: string; event: Record<string, unknown> }[] }[] };
+export type ShardEntry = { key: string; files: unknown[]; name: string; checksum: string };
+export type LineManifest = { meta: { v: number; shards: ShardEntry[] }; checksum: string };
+export type LoadProjectionResult =
+  | { status: "valid"; cache: LineProjection; manifest: LineManifest }
+  | { status: "invalid" | "newer" | "old" | "missing-shard" };
 export const STATIONS: string[];
 export const PROJECTION_VERSION: number;
 export const RUN_KEYS: string[];
 export const EVENT_KEYS: string[];
 export const HOLD_KEYS: string[];
 export const RUN_PATH: RegExp;
+export const RUN_ARCHIVE_PATH: RegExp;
+export function shardKeyOf(rel: string): string | null;
+export function groupOrder(a: string | { path: string }, b: string | { path: string }): number;
 export function checkProjection(cache: unknown, digest: (text: string) => string): "valid" | "newer" | "invalid";
+export function checkShard(body: unknown, digest: (text: string) => string): "valid" | "newer" | "invalid";
+export function checkManifest(manifest: unknown, digest: (text: string) => string): "valid" | "newer" | "old" | "invalid";
+export function loadProjection(manifestText: string, readShard: (name: string) => string | null | undefined, digest: (text: string) => string): LoadProjectionResult;
 export function projectionSource(cache: LineProjection, today?: () => string): Omit<LineSource, "snapshot">;
 export function lineAt(state: LineSource, t: string | number): unknown;
 export function lineEvents(state: LineSource, filter?: { since?: string | null; until?: string | null; issue?: number | null; sinceMerge?: number | null }): unknown;

@@ -163,11 +163,11 @@ Autonomy relaxations (fewer reviewers or fewer maintainer approvals) wait on the
 
 **Activity projection**
 
-The engine writes `line/activity.json` in the repository's state directory. It holds an ordered source inventory, compact run and event facts, and a checksum. Each normal tick reads new or changed source files. Daily retention removes facts for files that expire under `state.keepDays`.
+The engine writes a v3 manifest at `line/activity.json` and immutable shard files under `line/shards/<key>.<sha>.json` in the repository's state directory. One shard covers each UTC day (`events/<day>.jsonl`, `runs/<day>/*.json` and `runs/archive/<day>.json`), and one `current` shard holds undated runs and legacy event files. Each normal tick writes only the shards whose source files changed, syncs `line/shards/`, replaces the manifest atomically, syncs `line/` and the state directory, and removes unreferenced shards. Daily retention removes shards for days that expire under `state.keepDays`.
 
-The engine also writes `line/hot.json`, a smaller copy in the same format. It keeps the facts of the last day and of the open issues. The Agents tab reads the live line from this file. Thus the Shipped belt and the Shipped count cover the merges of the last day. Issue history, Stats and the CLI read `line/activity.json`.
+The engine also writes `line/hot.json`, a self-contained v3 body with no shards. It keeps the facts of the last day and of the open issues. The Agents tab reads the live line from this file. Thus the Shipped belt and the Shipped count cover the merges of the last day. Issue history, Stats and the CLI read `line/activity.json` and its shards.
 
-Run `apm-flow engine rebuild-line` to rebuild the projection from the persisted files. If the command reports `BUSY`, wait for the other writer to finish. If the command reports a source change, retry the rebuild.
+Run `apm-flow engine rebuild-line` to rebuild all shards and the manifest from the persisted files and remove unreferenced shards. If the command reports `BUSY`, wait for the other writer to finish. If the command reports a source change, retry the rebuild.
 
 The projection requires a supported local filesystem and Python 3 for OS locking. The engine still prunes source files if the locking helper fails or times out. The history and stats commands continue to read the source files.
 

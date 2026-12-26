@@ -1,6 +1,6 @@
-// The activity projection (`line/activity.json`, docs/design.md 10.12.2): its format, the check both readers apply, and
-// the read-only source over a valid projection that the line history fold (shared/line-history.mjs) reads. It imports
-// no Node built-in.
+// The activity projection (`line/activity.json` and `line/shards/`, docs/design.md 10.12.2): the v3 manifest and shard
+// format, the self-contained hot projection format, the checks both readers apply, and the read-only source over a valid
+// projection that the line history fold (shared/line-history.mjs) reads. It imports no Node built-in.
 import { utcDay } from "./helpers.mjs";
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -70,8 +70,8 @@ export function projectionSource(cache, today = () => utcDay(Date.now())) {
   return { events, runs, range, immutable: true };
 }
 
-// The projection's format (docs/design.md 10.12.2): the keys a compact row may hold, and the check both readers apply.
-export const PROJECTION_VERSION = 2;
+// The projection's format (docs/design.md 10.12.2): the keys a compact row may hold, and the checks both readers apply.
+export const PROJECTION_VERSION = 3;
 export const RUN_KEYS = ["v", "run", "role", "phase", "profile", "ref", "provider", "model", "attempt", "state", "times", "note", "backend", "result"];
 export const EVENT_KEYS = [
   "at", "kind", "type", "run", "from", "to", "note", "issue", "pr", "title", "pool", "requeued",
@@ -84,7 +84,12 @@ export const HOLD_KEYS = ["kind", "id", "issue", "pr", "by", "paused", "reason"]
 const IDENTITY_KEYS = ["dev", "ino", "size", "mtimeNs", "ctimeNs"];
 export const RUN_PATH = /^runs\/(?:(?:\d{4}-\d{2}-\d{2}|_migrating)\/)?[^/]+\.json$/;
 export const RUN_ARCHIVE_PATH = /^runs\/archive\/\d{4}-\d{2}-\d{2}\.json$/;
+const DATED_RUN_PATH = /^runs\/(\d{4}-\d{2}-\d{2})\/[^/]+\.json$/;
+const FLAT_RUN_PATH = /^runs\/(?!active\.json$)[^/]+\.json$/;
+const MIGRATING_RUN_PATH = /^runs\/_migrating\/[^/]+\.json$/;
+const DATED_EVENT_PATH = /^events\/(\d{4}-\d{2}-\d{2})\.jsonl$/;
 const EVENT_PATH = /^(?:events\/\d{4}-\d{2}-\d{2}|events(?:\.1)?)\.jsonl$/;
+const SHARD_KEY = /^(?:\d{4}-\d{2}-\d{2}|current)$/;
 const HEX = /^[0-9a-f]{64}$/;
 const DECIMAL = /^-?(?:0|[1-9]\d*)$/;
 const fits = (row, keys) => object(row) && Object.keys(row).every((key) => keys.includes(key));
@@ -96,9 +101,49 @@ const validEvent = (row) => object(row) && typeof row.digest === "string" && HEX
   fits(row.event, EVENT_KEYS) && (!Object.hasOwn(row.event, "entry") || fits(row.event.entry, HOLD_KEYS));
 const validGroups = (groups, paths, valid) => Array.isArray(groups) && groups.length === paths.length &&
   groups.every((group, index) => object(group) && group.path === paths[index] && valid(group));
+const validIdentity = (file) => object(file) && typeof file.path === "string" &&
+  IDENTITY_KEYS.every((key) => typeof file[key] === "string" && DECIMAL.test(file[key])) &&
+  file.ino !== "0" && file.ctimeNs !== "0" && !file.size.startsWith("-");
+const sameIdentities = (a, b) => a.length === b.length && a.every((x, i) => x.path === b[i].path && IDENTITY_KEYS.every((k) => x[k] === b[i][k]));
 
-// "valid", "newer" (a format this build does not read) or "invalid" for a parsed `line/activity.json`. `digest(text)` is the
-// SHA-256 hex of a string (the caller's own: this module imports no Node built-in). A newer format is detected before any v1 field is read.
+// The shard key of a source path: the UTC day for dated run folders, run archives and event day files; "current" for
+// undated runs, `_migrating` runs and legacy event files; null for any other path.
+export function shardKeyOf(rel) {
+  if (typeof rel !== "string") return null;
+  if (DATED_RUN_PATH.test(rel)) return rel.slice(5, 15);
+  if (RUN_ARCHIVE_PATH.test(rel)) return rel.slice(13, 23);
+  if (DATED_EVENT_PATH.test(rel)) return rel.slice(7, 17);
+  if (FLAT_RUN_PATH.test(rel) || MIGRATING_RUN_PATH.test(rel) || rel === "events.1.jsonl" || rel === "events.jsonl") return "current";
+  return null;
+}
+
+// Comparator that restores the v2 inventory order across assembled shards: dated run folders newest day first, then run
+// archives newest day first, then flat legacy runs, then `_migrating` runs, then event day files oldest day first, then
+// `events.1.jsonl`, then `events.jsonl`. A stable sort keeps the order of files within each shard.
+const groupRank = (rel) => {
+  if (DATED_RUN_PATH.test(rel)) return [0, rel.slice(5, 15)];
+  if (RUN_ARCHIVE_PATH.test(rel)) return [1, rel.slice(13, 23)];
+  if (FLAT_RUN_PATH.test(rel)) return [2, ""];
+  if (MIGRATING_RUN_PATH.test(rel)) return [3, ""];
+  if (DATED_EVENT_PATH.test(rel)) return [4, rel.slice(7, 17)];
+  if (rel === "events.1.jsonl") return [5, ""];
+  return [6, ""];
+};
+export function groupOrder(a, b) {
+  const pa = typeof a === "string" ? a : a.path;
+  const pb = typeof b === "string" ? b : b.path;
+  const [ra, da] = groupRank(pa);
+  const [rb, db] = groupRank(pb);
+  if (ra !== rb) return ra - rb;
+  if (da === db) return 0;
+  if (ra === 0 || ra === 1) return da < db ? 1 : -1;
+  if (ra === 4) return da < db ? -1 : 1;
+  return 0;
+}
+
+// "valid", "newer" (a format this build does not read) or "invalid" for a parsed self-contained projection body (such as
+// `line/hot.json` or a single shard). `digest(text)` is the SHA-256 hex of a string (the caller's own: this module imports
+// no Node built-in). A newer format is detected before any field is read.
 export function checkProjection(cache, digest) {
   const { meta, runs, events, checksum } = cache ?? {};
   if (Number.isInteger(meta?.v) && meta.v > PROJECTION_VERSION) return "newer";
@@ -107,9 +152,7 @@ export function checkProjection(cache, digest) {
   const runPaths = [];
   const eventPaths = [];
   for (const file of meta.files) {
-    if (!object(file) || typeof file.path !== "string" || seen.has(file.path) ||
-        !IDENTITY_KEYS.every((key) => typeof file[key] === "string" && DECIMAL.test(file[key])) ||
-        file.ino === "0" || file.ctimeNs === "0" || file.size.startsWith("-")) return "invalid";
+    if (!validIdentity(file) || seen.has(file.path)) return "invalid";
     if ((RUN_PATH.test(file.path) || RUN_ARCHIVE_PATH.test(file.path)) && file.path !== "runs/active.json") runPaths.push(file.path);
     else if (EVENT_PATH.test(file.path)) eventPaths.push(file.path);
     else return "invalid";
@@ -119,4 +162,68 @@ export function checkProjection(cache, digest) {
       !validGroups(events, eventPaths, (group) => Array.isArray(group.rows) && group.rows.every(validEvent)) ||
       digest(JSON.stringify({ meta, runs, events })) !== checksum) return "invalid";
   return "valid";
+}
+
+// Validates a single shard body ({ meta: { v: 3, files }, runs, events, checksum }).
+export function checkShard(body, digest) {
+  return checkProjection(body, digest);
+}
+
+// "valid", "newer", "old" or "invalid" for a parsed v3 manifest (`line/activity.json`).
+export function checkManifest(manifest, digest) {
+  const { meta, checksum } = manifest ?? {};
+  if (Number.isInteger(meta?.v) && meta.v > PROJECTION_VERSION) return "newer";
+  if (Number.isInteger(meta?.v) && meta.v >= 1 && meta.v < PROJECTION_VERSION) return "old";
+  if (meta?.v !== PROJECTION_VERSION || !Array.isArray(meta.shards) || typeof checksum !== "string" || !HEX.test(checksum)) return "invalid";
+  const seenKeys = new Set();
+  const seenPaths = new Set();
+  for (const entry of meta.shards) {
+    if (!object(entry) || typeof entry.key !== "string" || !SHARD_KEY.test(entry.key) || seenKeys.has(entry.key) ||
+        typeof entry.checksum !== "string" || !HEX.test(entry.checksum) ||
+        entry.name !== `${entry.key}.${entry.checksum}.json` ||
+        !Array.isArray(entry.files) || entry.files.length === 0) return "invalid";
+    for (const file of entry.files) {
+      if (!validIdentity(file) || seenPaths.has(file.path) || shardKeyOf(file.path) !== entry.key) return "invalid";
+      seenPaths.add(file.path);
+    }
+    seenKeys.add(entry.key);
+  }
+  if (digest(JSON.stringify({ meta })) !== checksum) return "invalid";
+  return "valid";
+}
+
+// Pure loader for a v3 sharded projection: parses `manifestText`, checks the manifest, reads each referenced shard via
+// `readShard(name)`, checks each shard's digest, body and file list, and assembles the v2-shaped cache in inventory order.
+// Returns `{ status: "valid", cache, manifest }`, or `{ status: "invalid" | "newer" | "old" | "missing-shard" }`.
+export function loadProjection(manifestText, readShard, digest) {
+  let manifest;
+  try {
+    manifest = JSON.parse(manifestText);
+  } catch {
+    return { status: "invalid" };
+  }
+  const status = checkManifest(manifest, digest);
+  if (status !== "valid") return { status };
+  const files = [];
+  const runs = [];
+  const events = [];
+  for (const entry of manifest.meta.shards) {
+    const raw = readShard(entry.name);
+    if (raw === null || raw === undefined) return { status: "missing-shard" };
+    if (typeof raw !== "string" || digest(raw) !== entry.checksum) return { status: "invalid" };
+    let shard;
+    try {
+      shard = JSON.parse(raw);
+    } catch {
+      return { status: "invalid" };
+    }
+    if (checkShard(shard, digest) !== "valid" || !sameIdentities(shard.meta.files, entry.files)) return { status: "invalid" };
+    files.push(...shard.meta.files);
+    runs.push(...shard.runs);
+    events.push(...shard.events);
+  }
+  files.sort(groupOrder);
+  runs.sort(groupOrder);
+  events.sort(groupOrder);
+  return { status: "valid", cache: { meta: { v: PROJECTION_VERSION, files }, runs, events }, manifest };
 }
