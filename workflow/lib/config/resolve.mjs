@@ -120,10 +120,19 @@ export function repoLayer(root, stateDir, { fromBase = false } = {}) {
   try {
     raw = YAML.parse(text) ?? {};
   } catch (e) {
-    throw new Error(`${label}: not valid YAML: ${firstLine(e)}`);
+    throw baseInvalid(`${label}: not valid YAML: ${firstLine(e)}`, base);
   }
-  if (!isObj(raw)) throw new Error(`${label}: the file must be a mapping`);
+  if (!isObj(raw)) throw baseInvalid(`${label}: the file must be a mapping`, base);
   return { raw, file: label };
+}
+
+// The error of a repository config that is invalid at the recorded base commit. The first line carries the hint, because
+// the board and the engine host show one line. `engine tick` reads the code and records a newer commit (repo-base.mjs).
+export const BASE_HINT = "the engine records the newest default-branch commit on its next tick; to record it now: apm-flow resume";
+export function baseInvalid(message, base) {
+  const [first, ...rest] = message.split("\n");
+  const head = first.endsWith(":") ? `${first.slice(0, -1)} (${BASE_HINT}):` : `${first} (${BASE_HINT})`;
+  return Object.assign(new Error([head, ...rest].join("\n")), { code: "REPO_BASE_INVALID", base: { branch: base.branch, sha: base.sha } });
 }
 
 // Returns { config, sources, layers, profile, warnings, errors, revision }.

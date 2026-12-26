@@ -7,10 +7,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { configStore, EXAMPLE_PATH } from "../workflow/lib/config.mjs";
+import { configStore, EXAMPLE_PATH, loadConfig } from "../workflow/lib/config.mjs";
 import { resume } from "../workflow/lib/config/commands.mjs";
 import { stateDirOf } from "../workflow/lib/config/paths.mjs";
-import { readRepoBase, refreshRepoBase, writeRepoBase } from "../workflow/lib/config/repo-base.mjs";
+import { loadWithBaseRefresh, readRepoBase, refreshRepoBase, writeRepoBase } from "../workflow/lib/config/repo-base.mjs";
+import { configChecks } from "../workflow/lib/doctor.mjs";
 import { explain, resolveConfig } from "../workflow/lib/config/resolve.mjs";
 import { useLocalProfile } from "./profile-helper.mjs";
 
@@ -109,4 +110,64 @@ test("AC-3: a dispatch-wide resume refreshes the record, a provider resume does 
   const failing = resume(store, { by: "alice", refresh: () => ({ error: "unreachable" }) });
   assert.match(failing.out, /resumed: dispatch\nwarning: .*unreachable/);
   assert.equal(store.runtime({ kind: "pause" }).length, 0, "the resume still happened");
+});
+
+// The tick's config step (loadWithBaseRefresh) moves an invalid recorded base.
+const BAD = "intake: [unclosed\n";
+function invalidBase(t) {
+  const fx = fixture(t);
+  const bad = fx.push(BAD);
+  writeRepoBase(fx.dir, { branch: "main", sha: bad });
+  const refresh = () => refreshRepoBase(fx.root, fx.dir, { gh: fx.gh });
+  return { ...fx, bad, refresh, load: () => loadConfig(fx.root) };
+}
+
+test("AC-4: an invalid config at the recorded base fails with a code and a first line that names the commit and the hand command", (t) => {
+  const fx = invalidBase(t);
+  assert.throws(fx.load, (e) => {
+    assert.equal(e.code, "REPO_BASE_INVALID");
+    assert.deepEqual(e.base, { branch: "main", sha: fx.bad });
+    const first = e.message.split("\n")[0];
+    assert.match(first, new RegExp(`origin/main@${fx.bad.slice(0, 12)}`));
+    assert.match(first, /apm-flow resume/);
+    return true;
+  });
+});
+
+test("AC-1, AC-6: a fix on origin is recorded by the tick's config step and the config loads", (t) => {
+  const fx = invalidBase(t);
+  const tip = fx.push(withNotify("renamed"));
+  const r = loadWithBaseRefresh(fx.load, fx.root, fx.dir, { refresh: fx.refresh });
+  assert.deepEqual(r.refreshed, { from: fx.bad, to: tip, branch: "main" });
+  assert.deepEqual(r.config.notify, ["renamed"]);
+  assert.equal(readRepoBase(fx.dir).sha, tip);
+});
+
+test("AC-2, AC-6: with no new origin commit the record stays, a forged ref is not used, and the error is thrown with the hint", (t) => {
+  const fx = invalidBase(t);
+  fs.writeFileSync(path.join(fx.root, EXAMPLE_PATH), BASE);
+  git(fx.root, "commit", "-qam", "local fix");
+  git(fx.root, "update-ref", "refs/remotes/origin/main", git(fx.root, "rev-parse", "HEAD"));
+  assert.throws(() => loadWithBaseRefresh(fx.load, fx.root, fx.dir, { refresh: fx.refresh }), (e) => e.code === "REPO_BASE_INVALID" && /apm-flow resume/.test(e.message.split("\n")[0]));
+  assert.equal(readRepoBase(fx.dir).sha, fx.bad);
+});
+
+test("AC-2: a failed refresh keeps the record and adds its error to the thrown one", (t) => {
+  const fx = invalidBase(t);
+  assert.throws(() => loadWithBaseRefresh(fx.load, fx.root, fx.dir, { refresh: () => ({ error: "unreachable" }) }), /not valid YAML[\s\S]*unreachable/);
+  assert.equal(readRepoBase(fx.dir).sha, fx.bad);
+});
+
+test("AC-3: a valid load fetches nothing, and an error without the code is not retried", (t) => {
+  const fx = fixture(t);
+  const refresh = () => assert.fail("no refresh");
+  assert.equal(loadWithBaseRefresh(() => loadConfig(fx.root), fx.root, fx.dir, { refresh }).refreshed, null);
+  assert.throws(() => loadWithBaseRefresh(() => { throw new Error("other"); }, fx.root, fx.dir, { refresh }), /other/);
+});
+
+test("AC-5: doctor names the recorded commit and apm-flow resume for an invalid base", (t) => {
+  const fx = invalidBase(t);
+  const c = configChecks(fx.root).results.find((r) => r.id === "config");
+  assert.equal(c.ok, false);
+  assert.match(c.fix, new RegExp(`${fx.bad.slice(0, 12)}.*apm-flow resume`));
 });

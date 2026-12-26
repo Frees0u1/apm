@@ -45,4 +45,23 @@ export function refreshRepoBase(root, dirOrState = stateDir(root), { gh = repoSl
   }
 }
 
+// Load the config; when it is invalid at the recorded base commit (code REPO_BASE_INVALID), record the current
+// default-branch commit once, through refreshRepoBase, and load again if the record moved. A fix that merged after
+// the record was taken then takes effect with no maintainer step. A valid load fetches nothing. Only the engine tick
+// calls this: panel reads, the broker and the other commands stay fetch-free.
+// Returns { config, refreshed } (refreshed: { from, to } or null). Throws the first error when the record did not move
+// (with the refresh error added when the refresh failed), or the error of the second load.
+export function loadWithBaseRefresh(load, root, dirOrState = stateDir(root), { refresh = refreshRepoBase } = {}) {
+  try {
+    return { config: load(), refreshed: null };
+  } catch (e) {
+    if (e?.code !== "REPO_BASE_INVALID") throw e;
+    const from = readRepoBase(dirOrState);
+    const r = refresh(root, dirOrState);
+    if (r.error) throw Object.assign(e, { message: `${e.message}\n(the default branch could not be recorded: ${r.error})` });
+    if (r.sha === from?.sha) throw e;
+    return { config: load(), refreshed: { from: from?.sha ?? null, to: r.sha, branch: r.branch } };
+  }
+}
+
 export const describeRefresh = (r) => (r.error ? `warning: the default branch could not be recorded (${r.error}); the engine keeps the previous record` : `recorded origin/${r.branch}@${shortSha(r.sha, 12)} as the base of the repository config`);
