@@ -342,7 +342,8 @@ export const forYouCategorySchema = z.enum(FOR_YOU_CATEGORIES as [typeof FOR_YOU
 export const supervisorHandledSchema = z.object({
   key: z.string(),
   kind: z.enum(["permission", "decision", "pr"]),
-  category: forYouCategorySchema,
+  // The supervisor never handles a follow-up card, so a handled card has no `followUp` category.
+  category: forYouCategorySchema.exclude(["followUp"]),
   title: z.string().nullable(),
   summary: z.string().nullable(),
   ref: z.object({ issue: z.number().nullable().optional(), pr: z.number().nullable().optional() }).nullable().default(null),
@@ -358,8 +359,27 @@ export const supervisorInboxSchema = z.object({
 });
 export type SupervisorInbox = z.infer<typeof supervisorInboxSchema>;
 
+// One follow-up record for the board (workflow/lib/engine/panel.mjs `followUpRows`). It leaves out `question` and `hints`.
+export const followUpReportSchema = z.object({
+  at: z.string(), run: z.string().nullable().optional(), status: z.string(), summary: z.string(), changes: z.array(z.string()).default([]), action: z.string().nullable().default(null), error: z.string().optional(),
+});
+export const followUpRowSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  subject: z.number().nullable(),
+  schedule: z.object({ time: z.string(), days: z.array(z.string()) }).nullable(),
+  scheduleOn: z.boolean(),
+  nextReportAt: z.string().nullable(),
+  lastSkip: z.object({ at: z.string(), reason: z.string() }).nullable(),
+  seenAt: z.string().nullable(),
+  reports: z.array(followUpReportSchema),
+});
+export type FollowUpRow = z.infer<typeof followUpRowSchema>;
+
 export const panelSchema = z.object({
   at: z.string(),
+  // The follow-up records; absent in a panel from an older engine.
+  followUps: z.array(followUpRowSchema).optional(),
   health: z.object({
     host: z.string().optional(), lastTick: z.string().optional(), durationMs: z.number().optional(), error: z.string().nullable().optional(), intervalSeconds: z.number().optional(), minTickGapSeconds: z.number().optional(),
     rateLimit: z.object({ limit: z.number(), remaining: z.number(), resetAt: z.string().nullable().optional(), cost: z.number().nullable().optional(), identity: z.string().optional() }).nullable().optional(),
@@ -449,7 +469,7 @@ export type LivePanel = z.infer<typeof livePanelSchema>;
 // The parts of the live panel (`engine panel --live --part <name>`, the `panel-<name>` ops of `engine serve`): the fields
 // of `livePanelState` that one subscription reads. `liveRuns` counts the live runs (the status part carries no run rows).
 export const liveStatusSchema = panelSchema.pick({ at: true, health: true, stale: true, alerts: true, supervisorMode: true, supervisorDeadLetters: true, supervisor: true, nonBlocking: true, hostThrottle: true, preflight: true, profile: true, runtime: true, narrative: true, outbox: true, watch: true, models: true, decisions: true, permissions: true, mergeQueue: true, attention: true, capacity: true, providers: true, queue: true }).extend({ liveRuns: z.number() });
-export const liveInboxSchema = panelSchema.pick({ at: true, decisions: true, permissions: true, noVerdict: true, mergeQueue: true, supervisorMode: true, supervisorInbox: true });
+export const liveInboxSchema = panelSchema.pick({ at: true, followUps: true, decisions: true, permissions: true, noVerdict: true, mergeQueue: true, supervisorMode: true, supervisorInbox: true });
 export const inFlightStageSchema = z.enum(IN_FLIGHT_STAGES as [typeof IN_FLIGHT_STAGES[number], ...typeof IN_FLIGHT_STAGES[number][]]);
 export const forYouItemSchema = z.discriminatedUnion("kind", [
   z.object({
@@ -532,6 +552,7 @@ export const forYouSchema = z.object({
       approval: z.number(),
       run: z.number(),
       pr: z.number(),
+      followUp: z.number().optional(), // the classifier counts follow-up cards; the board feed does not carry them yet
     }),
     total: z.number(),
   }),
