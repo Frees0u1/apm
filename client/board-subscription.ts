@@ -50,7 +50,9 @@ const toView = (s: FeedWatchState): ViewState => ({ attempt: s.attempt, status: 
 export function useBoardSubscription<InputSchema extends ZodType, EventSchema extends ZodType>(
   contract: PluginSubscriptionContract<InputSchema, EventSchema>,
   input: WireInput<ZodInput<InputSchema>>,
-  onEvent: (event: Exclude<ZodOutput<EventSchema>, HeartbeatEvent>) => void,
+  // Returns "resubscribe" for an event that does not fit the feed's state (a delta, shared/feed-delta.ts): the hook then
+  // opens a new subscription, whose first event is full.
+  onEvent: (event: Exclude<ZodOutput<EventSchema>, HeartbeatEvent>) => void | "resubscribe",
   options?: FeedWatchOptions,
 ): BoardSubscriptionState {
   const onEventRef = useLatest(onEvent);
@@ -161,7 +163,7 @@ export function useBoardSubscription<InputSchema extends ZodType, EventSchema ex
       dispatch({ type: "event" });
       firstPushRef.current?.end("ok");
       firstPushRef.current = null;
-      onEventRef.current(raw as Exclude<ZodOutput<EventSchema>, HeartbeatEvent>);
+      if (onEventRef.current(raw as Exclude<ZodOutput<EventSchema>, HeartbeatEvent>) === "resubscribe") dispatch({ type: "retry" });
     },
     [dispatch, onEventRef],
   );
