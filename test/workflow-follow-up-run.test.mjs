@@ -8,7 +8,7 @@ import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import { reask } from "../workflow/lib/engine/delivery.mjs";
-import { addFollowUp, getFollowUp, queueFollowUpReport, removeFollowUp } from "../workflow/lib/engine/follow-ups.mjs";
+import { addFollowUp, getFollowUp, queueFollowUpReport, removeFollowUp, scheduleFollowUp } from "../workflow/lib/engine/follow-ups.mjs";
 import { capacityFor } from "../workflow/lib/engine/admit.mjs";
 import { continuationJobFromStopped, retryRun, stoppedSnapshot } from "../workflow/lib/engine/control.mjs";
 import { createLauncher, rolePrompt } from "../workflow/lib/engine/launcher.mjs";
@@ -71,6 +71,20 @@ test("start: the tick starts the job as a follow-up run with the follow-up id (A
   assert.deepEqual([s.built[0].job.role, s.built[0].job.followUp, s.built[0].job.issue ?? null], ["follow-up", f.id, null]);
   const r = liveRuns(s)[0];
   assert.deepEqual([r.role, r.phase, r.ref.followUp, r.ref.issue], ["follow-up", "follow-up", f.id, null]);
+});
+
+test("schedule: the tick sets the time, then starts one run when the time is due (#2062)", async (t) => {
+  const s = setup(t);
+  const f = add(s);
+  scheduleFollowUp(s.engine.state, f.id, { time: "09:00" });
+  assert.equal((await tick(s.engine)).started.length, 0, "the first tick only sets the time");
+  const next = Date.parse(getFollowUp(s.engine.state, f.id).nextReportAt);
+  assert.ok(next > s.engine.now());
+  s.advance(next - s.engine.now() + 60_000);
+  const res = await tick(s.engine);
+  assert.equal(res.started.length, 1);
+  assert.deepEqual(res.followUpSchedule, [{ id: f.id, queued: true }]);
+  assert.equal(liveRuns(s).length, 1);
 });
 
 test("capacity: one follow-up run is live, also when the config sets a higher value; the second job waits (AC-8)", async (t) => {
