@@ -153,7 +153,7 @@ test("About Web board row reports off, listening, refusal, bind error, build err
   }
   assert.deepEqual(privateContent(refused.text, HOME), []);
 
-  // Refusal with short non-private IP (< 8 chars)
+  // Refusal and bind error with short non-private IP (< 8 chars)
   const shortIp = await buildAbout(deps({
     settings: async () => seeded({ web: { enabled: true, host: "8.8.8.8", port: 9090, allowPublic: false } }),
     web: () => ({ listening: false, address: null, error: "Refused to listen on 8.8.8.8: it is not a private address" }),
@@ -162,6 +162,14 @@ test("About Web board row reports off, listening, refusal, bind error, build err
     assert.ok(!text.includes("8.8.8.8") && !text.includes("9090"), text);
   }
   assert.deepEqual(privateContent(shortIp.text, HOME), []);
+  const shortIpBind = await buildAbout(deps({
+    settings: async () => seeded({ web: { enabled: true, host: "8.8.8.8", port: 9090, allowPublic: true } }),
+    web: () => ({ listening: false, address: null, error: "Cannot listen on 8.8.8.8:9090: EADDRINUSE" }),
+  }), HOME);
+  for (const text of [shortIpBind.text, webRow(shortIpBind).problem ?? ""]) {
+    assert.ok(!text.includes("8.8.8.8") && !text.includes("9090"), text);
+  }
+  assert.deepEqual(privateContent(shortIpBind.text, HOME), []);
 
   // Bind error with custom address and port
   const bindErr = await buildAbout(deps({

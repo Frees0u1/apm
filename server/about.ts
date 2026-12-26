@@ -68,11 +68,17 @@ export async function buildAbout(deps: AboutDeps, opts: Home = {}): Promise<Abou
   // Texts that a failed command or file read produced are scrubbed of the configured values too.
   opts = await settings.then((s) => {
     const webBare = s.web.host.replace(/^\[|\]$/g, "");
+    const webScrub = [`${s.web.host}:${s.web.port}`];
+    if (webBare.includes(":")) webScrub.push(`[${webBare}]:${s.web.port}`);
+    if (s.web.host !== defaults.web.host) {
+      webScrub.push(s.web.host);
+      if (s.web.host.length < 8) webScrub.push(`listen on ${s.web.host}:${s.web.port}`, `listen on ${s.web.host}`);
+      if (webBare !== s.web.host) webScrub.push(webBare);
+    }
     return {
       ...opts,
       scrub: [s.webhook.secret, s.webhook.publicUrl, `${s.webhook.host}:${s.webhook.port}`, ...(s.webhook.host === defaults.webhook.host ? [] : [s.webhook.host]),
-        `${s.web.host}:${s.web.port}`, ...(webBare.includes(":") ? [`[${webBare}]:${s.web.port}`] : []),
-        ...(s.web.host === defaults.web.host ? [] : [s.web.host, `listen on ${s.web.host}`, ...(webBare !== s.web.host ? [webBare] : [])]),
+        ...webScrub,
         ...(s.ghPath === defaults.ghPath ? [] : [s.ghPath]), ...Object.values(s.statsCheckouts)],
     };
   }, () => opts);
