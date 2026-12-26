@@ -1,8 +1,9 @@
-// The browser transport (web/transport.ts) against the routes of server/web-board.ts: RPC writes, subscriptions and the
-// settings client. Fake fetch and fake EventSource: no test opens a real port (CONTRIBUTING.md "Tests").
+// The browser transport (web/transport.ts) against the routes of server/web-board.ts: RPC writes, the multiplexed
+// subscription stream and the settings client. Fake fetch and fake EventSource: no test opens a real port
+// (CONTRIBUTING.md "Tests").
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createInvoke, createSettingsClient, createSubscribe, type EventSourceFactory, type EventSourceLike, type FetchLike } from "../web/transport.ts";
+import { createInvoke, createMux, createSettingsClient, type EventSourceFactory, type EventSourceLike, type FetchLike } from "../web/transport.ts";
 
 type Call = { url: string; init?: { method?: string; headers?: Record<string, string>; body?: string } };
 const fakeFetch = (reply: (c: Call) => { status: number; body: string }) => {
@@ -29,6 +30,18 @@ class FakeSource implements EventSourceLike {
 }
 const factory = FakeSource as unknown as EventSourceFactory;
 const fresh = () => { FakeSource.all = []; return FakeSource.all; };
+const tick = () => new Promise((r) => setImmediate(r));
+const ok = () => ({ status: 200, body: '{"ok":true}' });
+const posted = (calls: Call[]) => calls.filter((c) => c.init?.method === "POST").map((c) => [c.url, JSON.parse(c.init?.body ?? "null")]);
+
+// A mux with a fake fetch that accepts every command; the stream opens and names its session.
+function setup(reply: (c: Call) => { status: number; body: string } = ok) {
+  const sources = fresh();
+  const { fetchFn, calls } = fakeFetch(reply);
+  const mux = createMux(factory, fetchFn);
+  const open = () => { sources[sources.length - 1].push({ session: "sess" }); };
+  return { sources, calls, mux, open };
+}
 
 test("invoke POSTs the JSON input to /api/rpc/<name> and returns the reply, for a move and for an answer", async () => {
   const { fetchFn, calls } = fakeFetch((c) => ({ status: 200, body: JSON.stringify({ ok: true, url: c.url }) }));
@@ -57,104 +70,160 @@ test("invoke encodes the name and rejects with the text of a reply that is not 2
   await assert.rejects(invoke("down", {}), { message: "HTTP 500" });
 });
 
-test("subscribe opens /api/sub/<name>?input=<json> and sends each event to the handler without a reload", async () => {
-  const sources = fresh();
+test("every subscription shares one stream: it opens on the first subscription, and each add is posted once the session is named", async () => {
+  const { sources, calls, mux, open } = setup();
   const events: unknown[] = [];
-  const closes: unknown[] = [];
-  const subscribe = createSubscribe(factory);
-  // The three feeds of the board: inbox, engine status and webhook status.
-  const names = ["apm.inbox.feed", "apm.engine.status", "apm.webhook.status"];
-  const handles = names.map((n, i) => subscribe(n, { repo: "o/r", i }, { event: (e) => events.push([n, e]), closed: (e) => closes.push(e) }));
-  assert.deepEqual(sources.map((s) => s.url), names.map((n, i) => `/api/sub/${n}?input=${encodeURIComponent(JSON.stringify({ repo: "o/r", i }))}`));
-  sources.forEach((s, i) => { s.push({ n: i }); s.push({ n: i + 10 }); });
-  await Promise.all(handles.map((h) => h.ready));
-  assert.deepEqual(events, [
-    [names[0], { n: 0 }], [names[0], { n: 10 }],
-    [names[1], { n: 1 }], [names[1], { n: 11 }],
-    [names[2], { n: 2 }], [names[2], { n: 12 }],
-  ]);
-  assert.deepEqual(closes, []);
+  // The three feeds of the board: inbox, engine status and webhook status, plus a fourth with the same name and input.
+  const names = ["apm.inbox", "apm.engine.status", "apm.webhook.status", "apm.engine.status"];
+  names.forEach((n, i) => mux.subscribe(n, { repo: "o/r" }, { event: (e) => events.push([i, e]), closed() {} }));
+  assert.equal(sources.length, 1, "one connection for all of them");
+  assert.equal(sources[0].url, "/api/stream");
+  assert.deepEqual(calls, [], "nothing is posted before the session is known");
+  open();
+  assert.deepEqual(posted(calls), names.map((n, i) => ["/api/stream/sess", { add: { id: `s${i + 1}`, name: n, input: { repo: "o/r" } } }]));
+  sources[0].push({ id: "s2", event: { n: 1 } });
+  sources[0].push({ id: "s1", event: { n: 2 } });
+  sources[0].push({ id: "s2", event: { n: 3 } });
+  assert.deepEqual(events, [[1, { n: 1 }], [0, { n: 2 }], [1, { n: 3 }]], "each frame goes to its own subscription, without a reload");
+  const later = mux.subscribe("apm.runs", {}, { event() {}, closed() {} });
+  await tick();
+  assert.equal(sources.length, 1);
+  assert.deepEqual(posted(calls).at(-1), ["/api/stream/sess", { add: { id: "s5", name: "apm.runs", input: {} } }]);
+  later();
 });
 
-test("ready resolves on the first event, not before", async () => {
-  const sources = fresh();
-  const h = createSubscribe(factory)("apm.x", {}, { event() {}, closed() {} });
-  let resolved = false;
-  void h.ready.then(() => { resolved = true; });
-  await new Promise((r) => setImmediate(r));
-  assert.equal(resolved, false);
-  sources[0].push({ hello: 1 });
-  await h.ready;
-  assert.equal(resolved, true);
+test("ready resolves on the first event of its own subscription, not before", async () => {
+  const { sources, mux, open } = setup();
+  const a = mux.subscribe("apm.a", {}, { event() {}, closed() {} });
+  const b = mux.subscribe("apm.b", {}, { event() {}, closed() {} });
+  let ra = false, rb = false;
+  void a.ready.then(() => { ra = true; });
+  void b.ready.then(() => { rb = true; });
+  open();
+  await tick();
+  assert.deepEqual([ra, rb], [false, false]);
+  sources[0].push({ id: "s2", event: { hello: 1 } });
+  await b.ready;
+  await tick();
+  assert.deepEqual([ra, rb], [false, true]);
 });
 
-test("an error before the first event rejects ready and closes the observer; the stream is closed", async () => {
-  const sources = fresh();
-  const closes: (Error | undefined)[] = [];
-  const h = createSubscribe(factory)("apm.x", {}, { event() { assert.fail("no event"); }, closed: (e) => closes.push(e) });
-  sources[0].fail();
-  await assert.rejects(h.ready, /stream closed/);
-  assert.equal(closes.length, 1);
-  assert.equal(sources[0].closed, true);
-});
-
-test("an { error } frame is an error: it rejects ready before the first event and closes after it", async () => {
-  let sources = fresh();
+test("an { id, error } frame rejects ready before the first event and goes to closed after it, for that subscription only", async () => {
+  const { sources, mux, open } = setup();
   const before: (Error | undefined)[] = [];
-  const a = createSubscribe(factory)("apm.x", {}, { event() { assert.fail("an error frame is no event"); }, closed: (e) => before.push(e) });
-  sources[0].push({ error: "the handler failed" });
-  await assert.rejects(a.ready, { message: "the handler failed" });
-  assert.equal(before[0]?.message, "the handler failed");
-
-  sources = fresh();
+  const a = mux.subscribe("apm.a", {}, { event() { assert.fail("an error frame is no event"); }, closed: (e) => before.push(e) });
   const got: unknown[] = [];
   const after: (Error | undefined)[] = [];
-  const b = createSubscribe(factory)("apm.x", {}, { event: (e) => got.push(e), closed: (e) => after.push(e) });
-  sources[0].push({ n: 1 });
+  const b = mux.subscribe("apm.b", {}, { event: (e) => got.push(e), closed: (e) => after.push(e) });
+  const other: unknown[] = [];
+  mux.subscribe("apm.c", {}, { event: (e) => other.push(e), closed() { assert.fail("the other subscription stays"); } });
+  open();
+  sources[0].push({ id: "s1", error: "the handler failed" });
+  await assert.rejects(a.ready, { message: "the handler failed" });
+  assert.equal(before[0]?.message, "the handler failed");
+  sources[0].push({ id: "s2", event: { n: 1 } });
   await b.ready;
-  sources[0].push({ error: "gone" });
+  sources[0].push({ id: "s2", error: "gone" });
   assert.deepEqual(got, [{ n: 1 }]);
   assert.equal(after[0]?.message, "gone");
-  assert.equal(sources[0].closed, true);
+  sources[0].push({ id: "s3", event: { n: 9 } });
+  assert.deepEqual(other, [{ n: 9 }]);
+  assert.equal(sources[0].closed, false, "the stream stays for the others");
 });
 
-test("an event that merely has an error key among others is an event", async () => {
-  const sources = fresh();
+test("an event whose data has an error key is an event; only a frame with an error key beside the id fails", async () => {
+  const { sources, mux, open } = setup();
   const got: unknown[] = [];
-  createSubscribe(factory)("apm.x", {}, { event: (e) => got.push(e), closed() {} });
-  sources[0].push({ error: "a field", n: 1 });
+  mux.subscribe("apm.x", {}, { event: (e) => got.push(e), closed() { assert.fail("not closed"); } });
+  open();
+  sources[0].push({ id: "s1", event: { error: "a field", n: 1 } });
   assert.deepEqual(got, [{ error: "a field", n: 1 }]);
 });
 
-test("a frame that is not JSON ends the stream with an error", async () => {
-  const sources = fresh();
+test("a { id, closed } frame ends that subscription without an error; ready resolves when it ended with no event", async () => {
+  const { sources, mux, open } = setup();
+  const closes: unknown[] = [];
+  const h = mux.subscribe("apm.x", {}, { event() {}, closed: (e) => closes.push(e) });
+  open();
+  sources[0].push({ id: "s1", closed: true });
+  await h.ready;
+  assert.deepEqual(closes, [undefined]);
+});
+
+test("a failed add (the server refuses it) ends that subscription with the server text", async () => {
+  const { mux, open } = setup((c) => (JSON.parse(c.init?.body ?? "{}").add?.name === "apm.nope" ? { status: 404, body: "Unknown subscription" } : ok()));
   const closes: (Error | undefined)[] = [];
-  const h = createSubscribe(factory)("apm.x", {}, { event() {}, closed: (e) => closes.push(e) });
+  const bad = mux.subscribe("apm.nope", {}, { event() {}, closed: (e) => closes.push(e) });
+  const good = mux.subscribe("apm.good", {}, { event() {}, closed() { assert.fail("the good one stays"); } });
+  open();
+  await assert.rejects(bad.ready, { message: "Unknown subscription" });
+  assert.equal(closes[0]?.message, "Unknown subscription");
+  void good;
+});
+
+test("a lost stream ends every subscription with an error, rejects ready of those without an event, and the next subscription opens a new stream", async () => {
+  const { sources, mux, open } = setup();
+  const closes: (Error | undefined)[] = [];
+  const a = mux.subscribe("apm.a", {}, { event() {}, closed: (e) => closes.push(e) });
+  const b = mux.subscribe("apm.b", {}, { event() {}, closed: (e) => closes.push(e) });
+  open();
+  sources[0].push({ id: "s2", event: 1 });
+  await b.ready;
+  sources[0].fail();
+  await assert.rejects(a.ready, /stream closed/);
+  assert.equal(closes.length, 2);
+  assert.equal(sources[0].closed, true);
+  mux.subscribe("apm.c", {}, { event() {}, closed() {} });
+  assert.equal(sources.length, 2, "a new stream, not the reconnect of EventSource");
+});
+
+test("a frame that is not JSON ends the stream and its subscriptions with an error", async () => {
+  const { sources, mux, open } = setup();
+  const closes: (Error | undefined)[] = [];
+  const h = mux.subscribe("apm.x", {}, { event() {}, closed: (e) => closes.push(e) });
+  open();
   sources[0].push("not json");
   await assert.rejects(h.ready, /not JSON/);
   assert.equal(closes.length, 1);
+  assert.equal(sources[0].closed, true);
 });
 
-test("the unsubscribe function closes the stream and later frames and errors reach nobody", async () => {
-  const sources = fresh();
+test("the unsubscribe function posts a remove, later frames reach nobody, and the last one closes the stream", async () => {
+  const { sources, calls, mux, open } = setup();
   const got: unknown[] = [];
   const closes: unknown[] = [];
-  const h = createSubscribe(factory)("apm.x", {}, { event: (e) => got.push(e), closed: (e) => closes.push(e) });
-  sources[0].push({ n: 1 });
-  h();
-  assert.equal(sources[0].closed, true);
-  sources[0].push({ n: 2 });
-  sources[0].fail();
+  const a = mux.subscribe("apm.a", {}, { event: (e) => got.push(e), closed: (e) => closes.push(e) });
+  const b = mux.subscribe("apm.b", {}, { event() {}, closed() {} });
+  open();
+  sources[0].push({ id: "s1", event: { n: 1 } });
+  a();
+  assert.deepEqual(posted(calls).at(-1), ["/api/stream/sess", { remove: "s1" }]);
+  sources[0].push({ id: "s1", event: { n: 2 } });
   assert.deepEqual(got, [{ n: 1 }]);
   assert.deepEqual(closes, []);
-  await h.release();
+  await tick();
+  assert.equal(sources[0].closed, false, "one subscription is left");
+  await b.release();
+  await tick();
+  assert.equal(sources[0].closed, true);
+});
+
+test("a subscription replaced in the same turn (its input changed) keeps the stream", async () => {
+  const { sources, mux, open } = setup();
+  const first = mux.subscribe("apm.a", { n: 1 }, { event() {}, closed() {} });
+  open();
+  first();
+  mux.subscribe("apm.a", { n: 2 }, { event() {}, closed() {} });
+  await tick();
+  assert.equal(sources.length, 1);
+  assert.equal(sources[0].closed, false);
 });
 
 test("the settings client reads, and writes { revision, values }", async () => {
   const { fetchFn, calls } = fakeFetch((c) => (c.init?.method === "PUT"
     ? { status: 200, body: JSON.stringify({ status: "saved", revision: "r2", values: { a: 2 } }) }
     : { status: 200, body: JSON.stringify({ status: "ready", revision: "r1", values: { a: 1 } }) }));
-  const settings = createSettingsClient(fetchFn, factory);
+  const settings = createSettingsClient(fetchFn, createMux(factory, fetchFn));
   assert.deepEqual(await settings.read("apm"), { status: "ready", revision: "r1", values: { a: 1 } });
   assert.deepEqual(await settings.write("apm", "r1", { a: 2 }), { status: "saved", revision: "r2", values: { a: 2 } });
   assert.equal(calls[0].url, "/api/settings/apm");
@@ -166,7 +235,7 @@ test("the settings client reads, and writes { revision, values }", async () => {
 test("the settings client reports 409 as a conflict, 400 as invalid (JSON or text), and throws on other failures", async () => {
   let reply = { status: 409, body: JSON.stringify({ status: "conflict", error: "stale" }) };
   const { fetchFn } = fakeFetch(() => reply);
-  const settings = createSettingsClient(fetchFn, factory);
+  const settings = createSettingsClient(fetchFn, createMux(factory, fetchFn));
   assert.deepEqual(await settings.write("apm", "r0", {}), { status: "conflict", error: "stale" });
   reply = { status: 400, body: JSON.stringify({ status: "invalid", error: "bad port" }) };
   assert.deepEqual(await settings.write("apm", "r1", {}), { status: "invalid", error: "bad port" });
@@ -178,15 +247,18 @@ test("the settings client reports 409 as a conflict, 400 as invalid (JSON or tex
   await assert.rejects(settings.read("nope"), { message: "Unknown settings" });
 });
 
-test("the settings client follows /api/settings/<id>/stream and applies each state", async () => {
-  const sources = fresh();
+test("the settings client follows a store on the shared stream and applies each state", async () => {
+  const { sources, calls, mux, open } = setup();
+  const { fetchFn } = fakeFetch(() => ({ status: 200, body: "{}" }));
   const states: unknown[] = [];
   const closes: unknown[] = [];
-  const { fetchFn } = fakeFetch(() => ({ status: 200, body: "{}" }));
-  const off = createSettingsClient(fetchFn, factory).watch("apm-view", (s) => states.push(s), (e) => closes.push(e));
-  assert.equal(sources[0].url, "/api/settings/apm-view/stream");
-  sources[0].push({ status: "ready", revision: "r2", values: { repo: "o/r" } });
-  sources[0].push({ status: "invalid", revision: "r3", error: "bad" });
+  const off = createSettingsClient(fetchFn, mux).watch("apm-view", (s) => states.push(s), (e) => closes.push(e));
+  mux.subscribe("apm.x", {}, { event() {}, closed() {} });
+  assert.equal(sources.length, 1, "the settings watch uses the same stream");
+  open();
+  assert.deepEqual(posted(calls)[0], ["/api/stream/sess", { add: { id: "s1", settings: "apm-view" } }]);
+  sources[0].push({ id: "s1", event: { status: "ready", revision: "r2", values: { repo: "o/r" } } });
+  sources[0].push({ id: "s1", event: { status: "invalid", revision: "r3", error: "bad" } });
   assert.deepEqual(states, [{ status: "ready", revision: "r2", values: { repo: "o/r" } }, { status: "invalid", revision: "r3", error: "bad" }]);
   sources[0].fail();
   assert.equal(closes.length, 1, "a lost stream is reported once");

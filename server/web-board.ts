@@ -2,6 +2,7 @@
 // browser through the handlers that index.server.ts registers. Every board write runs as this host's gh login, so two
 // guards stand in front of it: the bind address must be private (unless web.allowPublic), and each API request must
 // name the configured address in Host and, when it has an Origin, the same address there.
+import { randomUUID } from "node:crypto";
 import { isIP } from "node:net";
 import { isDeepStrictEqual } from "node:util";
 import { createServer as httpServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -52,6 +53,7 @@ type WebBoardDeps = {
 
 const HEARTBEAT_MS = 15_000;
 const MAX_STREAMS = 32;
+const MAX_MUX_SUBS = 64; // subscriptions on one multiplexed stream
 
 // ---- Address classification ----
 
@@ -267,6 +269,83 @@ export function createWebBoard(deps: WebBoardDeps) {
     }
   }
 
+  // The multiplexed stream: one event stream carries every subscription of a page (a browser opens at most 6 connections
+  // to one origin, and a page with more streams than that leaves no connection for its RPC calls). `GET /api/stream` opens
+  // it and its first frame names the session; `POST /api/stream/<session>` adds or removes one subscription. A frame is
+  // `{ id, event }`, `{ id, error }` (the subscription failed) or `{ id, closed: true }` (its handler finished).
+  type MuxSession = { send(frame: unknown): Promise<void>; signal: AbortSignal; subs: Map<string, AbortController> };
+  const sessions = new Map<string, MuxSession>();
+
+  function muxOpen(req: IncomingMessage, res: ServerResponse) {
+    if (req.method !== "GET") return reply(res, 405, "Use GET", { allow: "GET" });
+    if (streams >= MAX_STREAMS) return reply(res, 503, "Busy", { connection: "close" });
+    const stream = openStream(res);
+    const id = randomUUID();
+    const session: MuxSession = { send: stream.send, signal: stream.signal, subs: new Map() };
+    sessions.set(id, session);
+    stream.signal.addEventListener("abort", () => {
+      for (const c of session.subs.values()) c.abort();
+      session.subs.clear();
+      sessions.delete(id);
+    }, { once: true });
+    void stream.send({ session: id });
+  }
+
+  async function muxCommand(sessionId: string, req: IncomingMessage, res: ServerResponse) {
+    if (req.method !== "POST") return reply(res, 405, "Use POST", { allow: "POST" });
+    const session = sessions.get(sessionId);
+    if (!session) return reply(res, 404, "Unknown stream");
+    const body = await readJson(req, res);
+    if (!body) return;
+    const v = body.value as { add?: { id?: unknown; name?: unknown; input?: unknown; settings?: unknown }; remove?: unknown } | undefined;
+    if (typeof v?.remove === "string") {
+      session.subs.get(v.remove)?.abort();
+      session.subs.delete(v.remove);
+      return json(res, 200, { ok: true });
+    }
+    const add = v?.add;
+    if (!add || typeof add.id !== "string" || add.id === "" || add.id.length > 64) return reply(res, 400, "Send { add: { id, name, input } } or { remove: id }");
+    return muxAdd(session, { ...add, id: add.id }, res);
+  }
+
+  async function muxAdd(session: MuxSession, add: { id: string; name?: unknown; input?: unknown; settings?: unknown }, res: ServerResponse) {
+    const id = add.id;
+    if (session.signal.aborted) return reply(res, 404, "Unknown stream");
+    if (session.subs.has(id)) return reply(res, 409, "Subscription id in use");
+    if (session.subs.size >= MAX_MUX_SUBS) return reply(res, 503, "Busy", { connection: "close" });
+    const ctrl = new AbortController();
+    const send = async (frame: unknown) => { if (!ctrl.signal.aborted) await session.send(frame); };
+    if (typeof add.settings === "string") {
+      const store = Object.hasOwn(deps.stores, add.settings) ? deps.stores[add.settings] : undefined;
+      if (!store) return reply(res, 404, "Unknown settings");
+      session.subs.set(id, ctrl);
+      const off = store.subscribe((state) => void send({ id, event: state }));
+      ctrl.signal.addEventListener("abort", off, { once: true });
+      return json(res, 200, { ok: true });
+    }
+    const entry = typeof add.name === "string" ? deps.handlers().get(add.name) : undefined;
+    if (!entry || !entry.def.event) return reply(res, 404, "Unknown subscription");
+    const parsed = entry.def.input.safeParse(add.input ?? {});
+    if (!parsed.success) return reply(res, 400, `Bad input: ${parsed.error.message}`);
+    session.subs.set(id, ctrl);
+    // The reply goes first: the page has registered the subscription before it posted, so a frame may follow at once.
+    json(res, 200, { ok: true });
+    try {
+      const paseo = await deps.paseo();
+      const out = (entry.fn as (i: unknown, c: WebHandlerContext) => unknown)(parsed.data, { push: (event) => send({ id, event }), signal: ctrl.signal, paseo });
+      // Same rule as server.handle: a handler that returns a promise closes the subscription when it settles.
+      if (out instanceof Promise) {
+        await out;
+        await send({ id, closed: true });
+        if (session.subs.get(id) === ctrl) session.subs.delete(id);
+      }
+    } catch (e) {
+      deps.log(`web: ${String(add.name)}: ${(e as Error).message}`);
+      await send({ id, error: (e as Error).message });
+      if (session.subs.get(id) === ctrl) session.subs.delete(id);
+    }
+  }
+
   async function settingsRoute(parts: string[], req: IncomingMessage, res: ServerResponse) {
     const store = Object.hasOwn(deps.stores, parts[0] ?? "") ? deps.stores[parts[0]] : undefined;
     if (!store) return reply(res, 404, "Unknown settings");
@@ -310,6 +389,8 @@ export function createWebBoard(deps: WebBoardDeps) {
     const [kind, ...rest] = parts;
     if (kind === "rpc" && rest.length === 1) return rpc(rest[0], req, res);
     if (kind === "sub" && rest.length === 1) return subscription(rest[0], url, req, res);
+    if (kind === "stream" && rest.length === 0) return muxOpen(req, res);
+    if (kind === "stream" && rest.length === 1) return muxCommand(rest[0], req, res);
     if (kind === "settings" && rest.length >= 1) return settingsRoute(rest, req, res);
     return reply(res, 404);
   }

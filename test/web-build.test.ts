@@ -24,7 +24,7 @@ test("buildWeb writes index.html and app.js, and a second build replaces them an
     assert.ok(app.length > 100_000, "the bundle holds the board");
     // The page talks to the server routes; the SDK's own client entry (which needs the Paseo app) is not in it.
     assert.match(app, /\/api\/rpc\//);
-    assert.match(app, /\/api\/sub\//);
+    assert.match(app, /\/api\/stream/);
     assert.match(app, /\/api\/settings\//);
     await buildWeb(out);
     assert.deepEqual((await readdir(out)).sort(), ["app.js", "index.html"]);

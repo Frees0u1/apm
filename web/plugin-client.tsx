@@ -4,13 +4,15 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ZodType } from "zod";
 import type { SettingsDefinition } from "@getpaseo/plugin";
 import type { SettingsState } from "@getpaseo/plugin/client";
-import { createInvoke, createSettingsClient, createSubscribe, type EventSourceFactory, type FetchLike, type SettingsRead } from "./transport.ts";
+import { createInvoke, createMux, createSettingsClient, type EventSourceFactory, type FetchLike, type SettingsRead } from "./transport.ts";
 export { useRpc, useSubscription } from "../node_modules/@getpaseo/plugin/dist/client/rpc-context.js";
 
 const fetchApi: FetchLike = (url, init) => fetch(url, init);
 export const invoke = createInvoke(fetchApi);
-export const subscribe = createSubscribe(EventSource as unknown as EventSourceFactory);
-const settingsApi = createSettingsClient(fetchApi, EventSource as unknown as EventSourceFactory);
+// One event stream carries every subscription and settings watch of the page (see web/transport.ts).
+const mux = createMux(EventSource as unknown as EventSourceFactory, fetchApi);
+export const subscribe = mux.subscribe;
+const settingsApi = createSettingsClient(fetchApi, mux);
 
 const RECONNECT_MS = 3000;
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));

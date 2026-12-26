@@ -1,6 +1,6 @@
 // The two palettes of the browser page: the host tokens that the board reads from `theme.colors`. The page follows the
 // system color scheme (prefers-color-scheme); there is no setting for it.
-export type Colors = {
+type Colors = {
   surface0: string; surface1: string; surface2: string; border: string; foreground: string; foregroundMuted: string;
   accent: string; accentForeground: string; statusSuccess: string; statusWarning: string; statusDanger: string;
 };
