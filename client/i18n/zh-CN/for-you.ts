@@ -194,6 +194,8 @@ const forYou: Partial<Record<MessageKey, Message>> = {
   "needsYou.decision.hideDetailsFor": "隐藏 {id} 的详情",
   "needsYou.decision.whatDoes": "{label} 的作用",
   "needsYou.decision.yourAnswer": "{label}：你的答复",
+  "needsYou.decision.optionalNote": "{label}：备注（可选）",
+  "needsYou.decision.addNoteFor": "给 {label} 添加备注",
   "needsYou.decision.send": "发送",
   "needsYou.decision.sendFor": "为 {id} 发送 {label}",
   "needsYou.decision.cancelNote": "取消给 {id} 的备注",
