@@ -8,7 +8,7 @@ import { bareAssignment, followPlain, looseSafe, plainLine, unresolved, zshSuffi
 import { SPAWN_IN_CODE } from "./broker-local.mjs";
 import { checkEntries } from "../../shared/config-schema.mjs";
 import { npmRunScript } from "./broker-npm.mjs";
-import { READ_UNSAFE, SORT_WRITE, cdTarget, dataEnv, expands, findStarts, inScratch, inTree, pathWords, readTarget, readable, sedPrint } from "./broker-paths.mjs";
+import { READ_UNSAFE, SORT_WRITE, cdTarget, dataEnv, expands, findStarts, inScratch, inTempArea, inTree, pathWords, readTarget, readable, sedPrint } from "./broker-paths.mjs";
 import { lookup } from "./manifest.mjs";
 import { fileReads, fileWrites, literalWords, parseCommand, simples, stripGitGlobals } from "./parse-cmd.mjs";
 import { NPM_ROOT, NPM_VIEW, PASEO_READ, dryRunQuery, helpQuery, isQuery, providerInfoQuery } from "./read-queries.mjs";
@@ -564,4 +564,36 @@ function classifyWords(cmd, ctx, words = null, literal = null) {
   if (/^cd(?: |$)/.test(cmd) && !cdTarget(words || cmd.split(/\s+/))) return null;
   return byShape(cmd, ctx, words);
 }
-export { CLASSIFIERS, SPAWN_AGENT, SPAWN_AGENT_TEXT, ghApiCap, classifyPart, outputOutside, prepare, unsafePart };
+// A read that only a redirect into a file makes unsafe: the part is a `read` or `gh-read` with its file redirects taken
+// away, and has no substitution, brace or non-data variable. Returns the target words, or null for any other part.
+const isPlainRead = (c) => !!c && !("apm" in c) && (c.cap === "read" || c.cap === "gh-read");
+function redirectedRead(part, ctx) {
+  const writes = fileWrites(part);
+  if (!writes.length) return null;
+  const bare = { ...part, redirects: part.redirects.filter((r) => !writes.includes(r)) };
+  return !unsafePart(bare, ctx) && isPlainRead(classifyPart(bare, ctx)) ? writes.map((r) => r.target) : null;
+}
+// The words of a part that may name a file: not the command, and not a script or pattern. The word after the program of
+// `awk`, `jq`, `sed`, `grep` and `rg`, up to the first word that is no option, is text or code (`awk '/tmp/{system("id")}'`).
+// The value of `-e`, `-f`, `-F`, `-v` and their long forms is text or a program too.
+const SCRIPT_READS = /^(?:awk|gawk|mawk|jq|sed|grep|egrep|fgrep|rg)$/;
+const VALUE_OPTION = /^(?:-[A-Za-z]*[efFv]|--(?:expression|regexp|file|assign|arg|argjson))$/;
+// A file word has plain path characters only: program text has a space, a quote, a brace or a `;` (`awk -F : '/tmp/;{…}'`).
+const PATHISH = /^(?:\$\{?TMPDIR\}?)?[\w./+@%:=,-]*$/;
+function fileWordAt(words, i, first) {
+  if (i <= first || !PATHISH.test(words[i])) return false;
+  if (!SCRIPT_READS.test(path.basename(words[first]))) return true;
+  let script = first + 1;
+  while (script < words.length && words[script].startsWith("-")) script++;
+  return i > script && !VALUE_OPTION.test(words[i - 1]);
+}
+// A plain read that names a path in the system temporary area which the run may not read: the part is a read once
+// each such word is replaced by a readable one. Words the run may read (its own task output) stay as they are.
+function tempRead(part, ctx) {
+  const first = part.words.length - withoutWrappers(part.words).length;
+  let hit = false;
+  const words = part.words.map((w, i) => (fileWordAt(part.words, i, first) && inTempArea(w, ctx) && !readable(w, ctx) ? ((hit = true), ".") : w));
+  return hit && isPlainRead(classifyPart({ ...part, words }, ctx));
+}
+
+export { CLASSIFIERS, SPAWN_AGENT, SPAWN_AGENT_TEXT, ghApiCap, classifyPart, outputOutside, prepare, redirectedRead, tempRead, unsafePart };

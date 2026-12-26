@@ -240,7 +240,21 @@ const inTree = (w, ctx) => {
   return isInside(file, ctx.worktree) && !inGitDir(file, ctx);
 };
 
-export { ARITH, FOLLOW_LINKS, PLAIN_READS, READ_UNSAFE, SORT_WRITE, cdTarget, dataEnv, expands, findStarts, inGitDir, inScratch, inTree, knownOutside, readable, readTarget, sedPrint, withPwd };
+// Whether a path word names a place in the system temporary area: ctx.tmp and the real paths of its entries (macOS /tmp
+// is a link), or a literal `$TMPDIR` / `${TMPDIR}` prefix. Nothing else may expand, and no `..` stays in the word.
+const TMPDIR_WORD = /^\$(?:TMPDIR|\{TMPDIR\})(\/.*)?$/;
+const inTempArea = (w, ctx) => {
+  if (!ctx.tmp?.length || w.includes("~") || w.split("/").includes("..")) return false;
+  const m = TMPDIR_WORD.exec(w);
+  if (m) return !expands(m[1] ?? "");
+  if (expands(w) || !path.isAbsolute(w)) return false;
+  const file = path.resolve(w);
+  return ctx.tmp.flatMap((t) => [t, ctx.realpath?.(t)]).filter(Boolean).some((d) => isInside(file, d));
+};
+// Whether an absolute path word lies in one of the supervisor's recorded run worktrees (ctx.worktrees).
+const inRecordedWorktree = (w, ctx) => path.isAbsolute(w) && !w.includes("~") && !expands(w) && (ctx.worktrees || []).some((d) => isInside(path.resolve(w), d));
+
+export { ARITH, FOLLOW_LINKS, inRecordedWorktree, inTempArea, PLAIN_READS, READ_UNSAFE, SORT_WRITE, cdTarget, dataEnv, expands, findStarts, inGitDir, inScratch, inTree, knownOutside, readable, readTarget, sedPrint, withPwd };
 // Whether a `NAME=value` in front of a command only sets data. A harmless editor (`GIT_EDITOR=true`) is data. NODE_PATH
 // is data when every `:`-separated entry is a readable directory (not a read-only one: node loads code from it). Any
 // other value may not expand, except `$PWD`, and a value that is a path (starts with `/` or `.`, has a `..` segment or a

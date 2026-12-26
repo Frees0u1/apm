@@ -16,8 +16,8 @@ import { figmaUpload } from "./broker-figma.mjs";
 import { loopbackCurl } from "./broker-loopback.mjs";
 import { SPAWN_IN_CODE, escapes, isLocal, outsideRead, ownProcess, skillRun, treeFiles, treeLink } from "./broker-local.mjs";
 import { bypassesGithubPrivacyWrapper } from "./broker-privacy.mjs";
-import { SPAWN_AGENT, SPAWN_AGENT_TEXT, apmFlowCommand, classify, classifyPart, ghApiCap, outputOutside, prepare, unsafePart } from "./broker-classify.mjs";
-import { cdTarget, expands, inMemoryDir, inTree, knownOutside, ownProjectDir, readTarget, readable } from "./broker-paths.mjs";
+import { SPAWN_AGENT, SPAWN_AGENT_TEXT, apmFlowCommand, classify, classifyPart, ghApiCap, outputOutside, prepare, redirectedRead, tempRead, unsafePart } from "./broker-classify.mjs";
+import { cdTarget, expands, inMemoryDir, inRecordedWorktree, inTree, knownOutside, ownProjectDir, readTarget, readable } from "./broker-paths.mjs";
 import { sedScripts } from "./broker-sed.mjs";
 import { covers, isNativeQuestion, normalize, reportQuestion } from "./broker-request.mjs";
 import { ownTaskDirs } from "./task-dir.mjs";
@@ -152,6 +152,24 @@ function commandUnit(part, partCtx, f, figma) {
     envCmds: optionCommands([], part.env), envNames: part.env.map((entry) => entry.name),
     rawScan: opts.includes(UNREADABLE_COMMAND),
     unsafe: (bad || !git || opts.length > 0) && !local, figma, loopback: !!f.loopback,
+    redirectOutside: !!f.redirectOutside, tempRead: !!f.tempRead,
+  };
+}
+
+// A read whose output goes to a file outside the run's worktree and the recorded worktrees (rule `redirect-outside`).
+// After a `cd` out of the worktree a relative target names another place: that line keeps its wait. A run with no
+// worktree (the supervisor) has no place a redirect may land in, so a `cd` changes nothing there.
+function redirectsOutside(part, partCtx) {
+  if (partCtx.leaves && partCtx.worktree) return false;
+  const targets = redirectedRead(part, partCtx);
+  return !!targets && targets.every((t) => !inTree(t, partCtx) && !inRecordedWorktree(t, partCtx));
+}
+// The flags of the rules `redirect-outside` and `temp-read` (rules.mjs): a read saved to a file outside every worktree,
+// and a plain read of a file in the system temp area that the run may not read.
+function savedReads(part, partCtx, { bad, unnamed, git, local, opts }) {
+  return {
+    redirectOutside: bad && !opts.length && redirectsOutside(part, partCtx),
+    tempRead: unnamed && !!git && !local && tempRead(part, partCtx),
   };
 }
 
@@ -176,8 +194,9 @@ function unitIn(part, idx, cand, cands, env) {
   const outside = unnamed && !!git && !local && outsideRead(withoutWrappers(words), partCtx);
   const skill = local && skillRun(part, withoutWrappers(part.words), partCtx);
   const outputOut = !bad && !!git && !opts.length && outputOutside(git, partCtx);
+  const saved = savedReads(part, partCtx, { bad, unnamed, git, local, opts });
   const loopback = loopbackCurl(part, partCtx);
-  return commandUnit(part, partCtx, { c, media, opts, files, proc, link, local, skill, outside, words, bad, git, outputOutside: outputOut, loopback }, figma);
+  return commandUnit(part, partCtx, { c, media, opts, files, proc, link, local, skill, outside, words, bad, git, outputOutside: outputOut, loopback, ...saved }, figma);
 }
 
 const rank = (u) => (!u.c && !u.local && !u.treeFiles && !u.ownProcess && !u.treeLink && !u.scratch ? 3 : u.unsafe ? 2 : u.cap === "read" ? 0 : 1);
@@ -187,7 +206,7 @@ function hiddenOf(a, b) {
   if (a.escapes && b.escapes) return a.hidden && b.hidden ? a.hidden : null;
   return (a.escapes ? a.hidden : b.hidden) || null;
 }
-const worstUnit = (us) => us.reduce((a, b) => ({ ...(rank(b) > rank(a) ? b : a), hidden: hiddenOf(a, b), escapes: a.escapes || b.escapes, outside: a.outside || b.outside, outputOutside: a.outputOutside || b.outputOutside, leaves: a.leaves || b.leaves, memory: a.memory && b.memory, loopback: a.loopback && b.loopback }));
+const worstUnit = (us) => us.reduce((a, b) => ({ ...(rank(b) > rank(a) ? b : a), hidden: hiddenOf(a, b), escapes: a.escapes || b.escapes, outside: a.outside || b.outside, outputOutside: a.outputOutside || b.outputOutside, leaves: a.leaves || b.leaves, memory: a.memory && b.memory, loopback: a.loopback && b.loopback, redirectOutside: a.redirectOutside && b.redirectOutside, tempRead: a.tempRead && b.tempRead }));
 
 // A line of commands that ends in `echo $?` and whose other parts only read: the echo is marked `echoExitOk`.
 const isEchoExit = (u) => u.kind === "command" && u.words[0] === "echo" && !u.unsafe && u.words.some((w) => w.includes("$?")) &&
