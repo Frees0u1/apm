@@ -157,7 +157,7 @@ export type InFlightRow = {
  */
 export type ForYouModel = {
   needsYou: {
-    items: ForYouItem[];
+    items: (ForYouItem | ForYouFollowUpItem)[];
     handled?: SupervisorHandled[];
     counts: ForYouCounts;
     total: number;

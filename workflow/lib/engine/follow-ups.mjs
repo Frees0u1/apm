@@ -81,9 +81,9 @@ export function addFollowUp(state, input, { by, now = Date.now() } = {}) {
   return added;
 }
 
-// A record from before `seenAt` existed reads as not seen.
-const withSeen = (f) => ({ ...f, seenAt: f.seenAt ?? null });
-export const listFollowUps = (state) => read(state).followUps.map(withSeen);
+// A record from before `seenAt` or `lastSkip` existed reads both as `null`.
+const withDefaults = (f) => ({ ...f, seenAt: f.seenAt ?? null, lastSkip: f.lastSkip ?? null });
+export const listFollowUps = (state) => read(state).followUps.map(withDefaults);
 export const getFollowUp = (state, id) => listFollowUps(state).find((f) => f.id === id) ?? null;
 
 // Marks the maintainer's read of the record: sets `seenAt`, inside the document's lock. Writes no event.

@@ -29,7 +29,7 @@ test("AC-4: In flight keeps the server order, and a PR in Needs you is never an 
     ],
     mergeQueue: { prs: [{ pr: 3, head: H, stage: "next", position: 1, why: "ready", needsYou: false }], holds: [], merged: [] },
   } as unknown as Parameters<typeof classifyForYou>[0]);
-  const sources = [{ repo: REPO, needsYou: forYou.needsYou, inFlight: forYou.inFlight }];
+  const sources = [{ repo: REPO, needsYou: forYou.needsYou as never, inFlight: forYou.inFlight }];
   const shown = inFlightShown(sources, needsPrKeys(sources));
   assert.deepEqual(prs(shown), forYou.inFlight.map((r) => r.pr), "the rows are the server's, in its order");
   assert.equal(prs(shown)[0], 3, "the queued PR leads: it is closest to merge");

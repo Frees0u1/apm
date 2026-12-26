@@ -1205,3 +1205,14 @@ test("the inbox part and the live panel carry the follow-up rows without questio
   delete whole.followUps;
   assert.doesNotThrow(() => panelSchema.parse(whole));
 });
+
+test("a stored record without lastSkip or seenAt reads both as null, and both panel schemas accept it (#2146)", async (t) => {
+  const { liveInboxSchema } = await import("../shared/panel.ts");
+  const { input, engine } = partsFixture(t);
+  // The shape before lastSkip and seenAt: JSON drops an absent field.
+  engine.state.doc("follow-ups").set({ v: 1, seq: 1, followUps: [{ id: "fu-1", title: "old", question: "q", subject: null, hints: [], schedule: null, scheduleOn: false, until: null, createdBy: null, createdAt: new Date(T0).toISOString(), lastReportAt: null, nextReportAt: null, reports: [] }] });
+  const [row] = liveInboxPart(input).followUps;
+  assert.deepEqual([row.lastSkip, row.seenAt], [null, null]);
+  assert.doesNotThrow(() => liveInboxSchema.parse(JSON.parse(JSON.stringify(liveInboxPart(input)))));
+  assert.doesNotThrow(() => panelSchema.parse(JSON.parse(JSON.stringify(livePanelState(input)))));
+});

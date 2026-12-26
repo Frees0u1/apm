@@ -6,6 +6,7 @@ import {
   FOR_YOU_CATEGORIES,
   IN_FLIGHT_STAGES,
   queueCompare,
+  type ForYouFollowUpItem,
   type ForYouPrInput,
 } from "../shared/for-you.mjs";
 import {
@@ -640,7 +641,7 @@ test("#2146 AC-4: a follow-up card for an unseen needs-attention or done report,
   const rep = (status: string, at: string) => ({ at, run: null, status, summary: `s ${status}`, changes: [], action: null });
   const base = { id: "fu-1", title: "Does #12 land?", subject: 12 };
   const model = (followUps: unknown[], supervisorMode: "autopilot" | null = null) => classifyForYou({ followUps: followUps as never, supervisorMode });
-  const cards = (m: ReturnType<typeof classifyForYou>) => m.needsYou.items.filter((i) => i.category === ("followUp" as never));
+  const cards = (m: ReturnType<typeof classifyForYou>) => m.needsYou.items.filter((i): i is ForYouFollowUpItem => i.kind === "followUp");
 
   // An unseen needs-attention or done report is one card with the key of its time.
   for (const status of ["needs-attention", "done"]) {
@@ -648,7 +649,7 @@ test("#2146 AC-4: a follow-up card for an unseen needs-attention or done report,
     assert.deepEqual(cards(m).map((i) => i.key), ["f:fu-1:2026-12-26T09:00:00Z"], status);
     assert.deepEqual(m.needsYou.counts, { question: 0, approval: 0, run: 0, pr: 0, followUp: 1 });
     assert.equal(m.needsYou.total, 1);
-    assert.deepEqual((cards(m)[0] as unknown as { followUp: unknown }).followUp, { id: "fu-1", title: "Does #12 land?", subject: 12 });
+    assert.deepEqual(cards(m)[0].followUp, { id: "fu-1", title: "Does #12 land?", subject: 12 });
   }
   // A record without seenAt (an older engine) counts as unseen.
   assert.equal(cards(model([{ id: "fu-2", title: "t", reports: [rep("done", "2026-12-26T09:00:00Z")] }])).length, 1);
@@ -663,7 +664,7 @@ test("#2146 AC-4: a follow-up card for an unseen needs-attention or done report,
   assert.equal(model([{ ...base, seenAt: null, reports: [] }]).needsYou.total, 0);
   // Autopilot: every active card carries a status, and a follow-up is out of the supervisor's scope.
   const auto = model([{ ...base, seenAt: null, reports: [rep("done", "2026-12-26T09:00:00Z")] }], "autopilot");
-  assert.equal((cards(auto)[0] as unknown as { supervisorStatus: { state: string } }).supervisorStatus.state, "out-of-scope");
+  assert.equal(cards(auto)[0].supervisorStatus?.state, "out-of-scope");
   // Newest report first.
   const two = model([{ ...base, seenAt: null, reports: [rep("done", "2026-12-26T08:00:00Z")] }, { id: "fu-2", title: "t", seenAt: null, reports: [rep("done", "2026-12-26T09:00:00Z")] }]);
   assert.deepEqual(cards(two).map((i) => i.key), ["f:fu-2:2026-12-26T09:00:00Z", "f:fu-1:2026-12-26T08:00:00Z"]);
