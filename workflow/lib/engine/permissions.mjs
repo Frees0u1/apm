@@ -26,7 +26,7 @@ import { npmScriptsContext } from "./npm-scripts.mjs";
 import { BYPASS_MODES, providerFor } from "../providers/index.mjs";
 import { isTerminal, listRuns, readRun, transition, updateRun } from "./runs.mjs";
 import { hasFreeRoleSlot } from "./non-blocking.mjs";
-import { editBinding, listBindings, readBinding } from "./implementers.mjs";
+import { editBinding, listBindings, readBinding, refusalOf } from "./implementers.mjs";
 import { stateFromAgent } from "./backend.mjs";
 import { enqueue, permissionKey } from "./signals.mjs";
 import { brokerTarget } from "./broker-target.mjs";
@@ -381,7 +381,7 @@ function queuedPatch(cur, requestId, pendingResume) {
 }
 
 // Whether an answer to run record `rec` must wait: the run is suspended on a user wait and no `role` slot is free.
-const mustQueue = (engine, rec, role) => Boolean(rec.userWaitSuspended) && !hasFreeRoleSlot(listRuns(engineState(engine)), role, engine.config);
+const mustQueue = (engine, rec, role) => Boolean(rec.userWaitSuspended) && !hasFreeRoleSlot(listRuns(engineState(engine)), role, engine.config, engineState(engine));
 
 // Queues a broker re-decision on a user-wait-suspended run when no role slot is free.
 function queueSuspendedResume(engine, r, q, again) {
@@ -605,6 +605,31 @@ export function noteBypass(engine, r, agent) {
   engineState(engine).events.append({ kind: mode ? "permission.bypass_detected" : "permission.bypass_cleared", run: r.run, mode }, engine.now());
 }
 
+// How long a bound session may run in the backend with no engine run and no queued turn before the engine cancels it.
+export const ORPHAN_STOP_MS = 10 * 60 * 1000;
+
+// Cancels the running turn of an orphaned bound session (never archives it) once it has been orphaned for
+// ORPHAN_STOP_MS, has no turn that dispatchTurns would send to claim it (an event in the inbox of a stalled, paused or
+// waiting binding, or one that admission refuses, claims nothing) and waits on no permission request. A failed cancel
+// leaves the state as it is, so the next tick tries again. A dry run writes and cancels nothing.
+async function stopStaleOrphan(engine, b, handle, backend, { left, now }) {
+  const since = Date.parse(readBinding(engineState(engine), b.issue)?.orphanLive?.at ?? "");
+  const claims = b.inbox?.length && !b.stall && !b.paused && !b.wait && !refusalOf(b);
+  if (engine.dryRun || left > 0 || claims || !(now - since >= ORPHAN_STOP_MS) || typeof backend.cancel !== "function") return;
+  try {
+    await backend.cancel(handle);
+  } catch (e) {
+    ignore("cancelling an orphaned session failed; the next tick tries again", e);
+    return;
+  }
+  editBinding(engineState(engine), b.issue, (cur, raw) => {
+    if (!raw || !cur.orphanLive) return null;
+    delete cur.orphanLive;
+    return cur;
+  }, now);
+  engineState(engine).events.append({ kind: "implementer.orphan-stopped", issue: b.issue, agent: b.agent.agentId, orphanedSince: new Date(since).toISOString() }, now);
+}
+
 // Reconciles bound, unarchived implementer sessions not covered by a LIVE run via direct backend.status() point lookups:
 // brokers live pending permissions under the implementer role policy, records orphaned-live sessions, and clears stale
 // permission/orphan state when the session is archived, vanished, or covered by a live run again.
@@ -641,6 +666,7 @@ export async function reconcileBoundSessions(engine, kind, backend, coveredAgent
       }, now);
       out.runs++;
       out.pending += left;
+      await stopStaleOrphan(engine, b, handle, backend, { left, now });
     } else if (b.orphanLive) {
       editBinding(engineState(engine), b.issue, (cur, raw) => {
         if (!raw || !cur.orphanLive) return null;

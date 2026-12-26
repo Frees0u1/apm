@@ -319,7 +319,7 @@ export function handOffIssues(engine, { issue = null, from = null, to = null, by
   });
 }
 
-export function buildHealth({ host, ended, started, errors, steps = null, runs, snapshotAt, intervalSeconds, minTickGapSeconds, slowTickSeconds, skillsDrift = [], rateLimit = null, rateLimitBackoff = null, deliveryErrors = [] }) {
+export function buildHealth({ host, ended, started, errors, steps = null, gh = null, runs, snapshotAt, intervalSeconds, minTickGapSeconds, slowTickSeconds, skillsDrift = [], rateLimit = null, rateLimitBackoff = null, deliveryErrors = [] }) {
   const briefLines = (Array.isArray(deliveryErrors) ? deliveryErrors : []).map((e) => `supervisor brief ${e.id}: ${e.error} (try ${e.attempts} of ${e.max ?? 5})`);
   const parts = [...(errors.length ? errors.map((e) => `${e.step}: ${e.error}`) : []), ...briefLines];
   return {
@@ -328,6 +328,7 @@ export function buildHealth({ host, ended, started, errors, steps = null, runs, 
     ...(minTickGapSeconds != null ? { minTickGapSeconds } : {}),
     ...(slowTickSeconds != null ? { slowTickSeconds } : {}),
     ...(steps ? { steps } : {}),
+    ...(gh ? { gh } : {}),
     cliVersion: VERSION, commit: COMMIT, contract: CONTRACT, root: PACKAGE_ROOT,
     ...(skillsDrift.length ? { skillsDrift } : {}),
     ...(rateLimit ? { rateLimit } : {}),
@@ -348,7 +349,7 @@ export function pauseSignalsFor(pauseEntry, liveCount) {
   return [{ key: `engine:pause:${pauseEntry.id}`, kind: "engine", text, ref: null }];
 }
 
-export async function hardOffTick(engine, { result, started, errors, step, steps, readSnapshot, recordMergeQueue, readHealth, defaultInterval, hostname }) {
+export async function hardOffTick(engine, { result, started, errors, step, steps, gh, readSnapshot, recordMergeQueue, readHealth, defaultInterval, hostname }) {
   result.hardStopped = await step("hard-off", () => enforceHardOff(engine), []);
   result.started = [];
   result.hardOff = true;
@@ -361,7 +362,7 @@ export async function hardOffTick(engine, { result, started, errors, step, steps
   for (const r of listRuns(engineState(engine))) counts[r.state] = (counts[r.state] || 0) + 1;
   const prevHealth = readHealth(engineState(engine));
   const health = buildHealth({
-    host: engine.host ?? hostname, ended, started, errors, steps, runs: counts, snapshotAt: prevHealth?.snapshotAt ?? null,
+    host: engine.host ?? hostname, ended, started, errors, steps, gh: gh?.(), runs: counts, snapshotAt: prevHealth?.snapshotAt ?? null,
     intervalSeconds: engine.intervalSeconds ?? defaultInterval, minTickGapSeconds: engine.minTickGapSeconds, slowTickSeconds: engine.slowTickSeconds, skillsDrift: engine.skillsDrift?.() ?? [], rateLimit: prevHealth?.rateLimit ?? null,
   });
   try { engineState(engine).health.set(health); } catch (e) { ignore("health write failed", e); }
