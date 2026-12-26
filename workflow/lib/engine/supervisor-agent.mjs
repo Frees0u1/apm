@@ -20,7 +20,7 @@ import { actionFor, decide, normalize, unitsOf } from "../broker.mjs";
 import { apmFlowCommand, prepare } from "../broker-classify.mjs";
 import { matches } from "../rules.mjs";
 import { normalizeDenialShape } from "../denial-shape.mjs";
-import { brokerContext, buildAskRecord, holdIntake, holdsFiling, intakeLine, permissionSignalText, readIntake, unattendedFor } from "./permissions.mjs";
+import { brokerContext, buildAskRecord, holdIntake, holdsFiling, intakeLine, localLayer, permissionSignalText, readIntake, unattendedFor } from "./permissions.mjs";
 import { answerFiling, readFiling } from "./filings.mjs";
 import { repoSlug } from "../state.mjs";
 import { VERSION } from "../skills.mjs";
@@ -327,7 +327,7 @@ function autopilotIntake(d, q, provider, ctx, root) {
 }
 
 function supervisorDecider(engine, { supMode, authorized, agentId, running, provider }) {
-  const grants = engine.store ? engine.store.grants() : [];
+  const grants = localLayer(engine);
   const basePolicy = rolePolicy(engine.config, "supervisor");
   const effectivePolicy = supMode === "copilot" ? { ...basePolicy, caps: basePolicy.caps.filter((c) => c === "read" || c === "gh-read") } : basePolicy;
   const ctx = {

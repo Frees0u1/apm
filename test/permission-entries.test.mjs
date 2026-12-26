@@ -263,3 +263,15 @@ test("store: comments and old grants in permissions.yml survive an entry write",
   assert.deepEqual(store.grants().map((g) => g.id), ["grant-111111"]);
   assert.equal(store.permissionEntries().length >= 5, true);
 });
+
+test("store: localPermissions lists the grants and entries in force as glob items and drops the expired ones", () => {
+  const { store, advance } = setup();
+  fs.mkdirSync(path.dirname(store.permissionsFile), { recursive: true });
+  fs.writeFileSync(store.permissionsFile, "grants:\n  - { id: grant-111111, role: '*', pattern: 'cat *', by: alice, at: '2026-12-01T00:00:00Z' }\n");
+  store.addPermissionEntry({ role: "implementer", match: "rm *", decision: "deny", by: "alice", until: "2026-12-26T11:00:00Z" });
+  store.addPermissionEntry({ role: "*", match: "ls *", decision: "ask", by: "alice", provider: "codex" });
+  const rows = () => store.localPermissions().map((e) => [e.source, e.decision, e.pattern, e.provider ?? null]);
+  assert.deepEqual(rows(), [["grants", "allow", "cat *", null], ["entries", "deny", "rm *", null], ["entries", "ask", "ls *", "codex"]]);
+  advance(2 * 3600_000);
+  assert.deepEqual(rows().map((r) => r[2]), ["cat *", "ls *"]);
+});
