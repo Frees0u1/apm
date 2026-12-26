@@ -168,11 +168,11 @@ export async function openSession(t: Target): Promise<Session> {
   // and docsList reshape the server answer there, and the same shape is built here.
   const readsOf: Record<string, () => Promise<unknown>> = {
     engineStatus: part("status", { compact: true }),
-    inbox: part("inbox"),
-    runsFeed: part("runs"),
-    runtimeFeed: part("runtime"),
+    inbox: part("inbox", { compact: true }),
+    runsFeed: part("runs", { compact: true }),
+    runtimeFeed: part("runtime", { compact: true }),
     // The For you model: the PR list joined with the inbox and runs parts (server/apm.ts watchForYou).
-    forYouFeed: () => firstEvent((push, signal) => aw("watchForYou")(t.repo, push, signal) as Promise<void>),
+    forYouFeed: () => firstEvent((push, signal) => aw("watchForYou")(t.repo, push, signal, { compact: true }) as Promise<void>),
     // The client sends dayStart (midnight); the handler (apm.ts sidebarHandler) lists the configured repositories.
     sidebarSummary: () => firstEvent((push, signal) => aw("watchSidebar")([t.repo], new Date().setHours(0, 0, 0, 0), push, signal) as Promise<void>),
     whoami: async () => ({ user: await need<() => Promise<unknown>>(gh, "cachedLogin", "server/gh.ts")(), error: null }),

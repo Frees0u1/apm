@@ -270,6 +270,21 @@ export const GROUPS = [
   { view: "Explain sheet", file: "ApmSettings.tsx", component: "ExplainSheet", sheets: [["Explain sheet", '{k ? t("settings.apm.explainKey", { key: k }) : t("settings.apm.explain")}']] },
   { view: "Grants", file: "ApmSettings.tsx", component: "Grants", controls: [["Revoke", '{t("settings.apm.revokeA11y", { role: g.role, pattern: g.pattern })}']] },
   {
+    view: "Permission settings", file: "PermissionSettings.tsx", component: "PermissionSettings", note: "One role at a time: the Allow, Ask and Deny lists in broker order. Built-in rows stay hidden until shown.",
+    controls: [["Add entry", '{t("settings.perm.add")}'], ["Show or hide built-in rules", '{showBuiltIn ? t("settings.perm.hideBuiltIn") : t("settings.perm.showBuiltIn", { n: hidden })}']],
+  },
+  { view: "Permission chip", file: "PermissionSettings.tsx", component: "Chip", note: "A role, decision, scope or expiry choice.", controls: [["Choice", "{label}"]] },
+  {
+    view: "Permission rule", file: "PermissionSettings.tsx", component: "RuleLine",
+    controls: [["Edit", '{t("settings.perm.editA11y", { decision: decisionText, role: who, pattern: row.pattern })}'], ["Remove", '{t("settings.perm.removeA11y", { decision: decisionText, role: who, pattern: row.pattern })}']],
+  },
+  {
+    view: "Permission entry sheet", file: "PermissionSettings.tsx", component: "EntrySheet", sheets: [["Permission entry sheet", '{t(editing ? "settings.perm.editTitle" : "settings.perm.addTitle")}']],
+    controls: [
+      ["Cancel", '{t("common.cancel")}'], ["Save", '{t(editing ? "settings.perm.saveChanges" : "settings.perm.save")}'], ["Pattern", '{t("settings.perm.pattern")}'], ["Reason", '{t("settings.perm.reason")}'],
+    ],
+  },
+  {
     view: "Save dialog", file: "ApmSettings.tsx", component: "SaveDialog",
     sheets: [["Save dialog", '{done ? t("settings.apm.savedTo", { name }) : t("settings.apm.saveTitle", { count: keys.length, name })}']],
     controls: [["Close", '{t("common.close")}'], ["Cancel", '{t("common.cancel")}'], ["Save", '{t("settings.apm.saveTo", { name })}']],

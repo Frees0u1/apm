@@ -100,6 +100,8 @@ An entry whose hold is `verifier-needs-user` or `refused` and that has an open `
 | `refused` | the branch is updated and the new head approved | stand-alone PR only |
 | `syncing` | GitHub merges the default branch into the branch and the checks pass on the new head (stage `syncing`, queued with a `step`) | no |
 
+**On the board wire.** A compact `apm.inbox` event (`compact: true`) keeps only the merge entry fields that the placement and the Agents plates read. The queue holds `prs` and `holds`. It has no `recent`, no `merged` and no `snapshotAt`. Each entry holds `pr`, `head`, `stage` and `needsYou`. It also holds `position`, `until` and `outside` when set. An entry in `holds`, and an entry in `prs` with a stage outside `merging`, `syncing`, `next`, `backing-off` and `held`, also hold `why`. An entry in stage `held` holds `why` too, because `placePrReview` words the reason `Held: <why>` from it. A PR therefore has the same placement from a compact event and from a full event. A subscription without `compact` receives the whole record view.
+
 ## 3b. The For you model
 
 The board server serves the For you model of one repository on the `apm.for-you` subscription (`server/for-you.ts`). The shared classifier `classifyForYou` (`shared/for-you.mjs`) builds the model, and the server checks it with `forYouSchema` (`shared/panel.ts`) before each push. The model is `{ needsYou: { items, handled, counts, total }, inFlight, recentlyMerged }`:
