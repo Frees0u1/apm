@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -9,6 +10,60 @@ import { labelNames } from "../../shared/queue-order.mjs";
 // Every GitHub call goes through the gh CLI from PATH, run inside the repository so {owner}/{repo} resolve.
 // Identity is whatever gh is signed in as (or GH_TOKEN, e.g. from the app-identity wrappers). `env` replaces the
 // environment gh runs with (the engine's publisher passes the App's GH_TOKEN, engine/publisher.mjs).
+// `gh api` flags that take a value; the value is not the endpoint.
+const API_VALUE_FLAGS = new Set(["-X", "--method", "-H", "--header", "-f", "--raw-field", "-F", "--field", "--input", "-q", "--jq", "-t", "--template", "--hostname", "--cache", "--preview", "-p"]);
+
+// The kind of one gh call, for the meter: the first two words that are not flags (`pr view`, `issue edit`).
+// `api graphql` stays; `api` with a REST path is `api rest`, since the path holds issue and PR numbers.
+// Nothing else of argv goes into the key.
+function ghCallKey(args) {
+  const words = [];
+  for (let i = 0; i < args.length && words.length < 2; i++) {
+    const a = String(args[i]);
+    if (a.startsWith("-")) {
+      if (words[0] === "api" && API_VALUE_FLAGS.has(a)) i++;
+      continue;
+    }
+    words.push(a);
+  }
+  if (words[0] === "api" && words.length > 1) return words[1] === "graphql" ? "api graphql" : "api rest";
+  return words.join(" ") || "gh";
+}
+
+// One meter per tick (engine/tick.mjs): the count and wall time of every gh call made inside withGhMeter, in total,
+// by tick step and by kind. A call outside a meter records nothing.
+const meterStore = new AsyncLocalStorage();
+
+export function withGhMeter(fn) {
+  const meter = { calls: 0, ms: 0, steps: {}, kinds: {}, step: "other" };
+  const bump = (bucket, key, ms) => {
+    const e = (bucket[key] ??= { calls: 0, ms: 0 });
+    e.calls += 1;
+    e.ms += ms;
+  };
+  meter.add = (kind, ms) => {
+    meter.calls += 1;
+    meter.ms += ms;
+    bump(meter.steps, meter.step, ms);
+    bump(meter.kinds, kind, ms);
+  };
+  meter.record = () => ({ calls: meter.calls, ms: meter.ms, steps: meter.steps, kinds: meter.kinds });
+  return meterStore.run(meter, () => fn(meter));
+}
+
+// Names the tick step the next gh calls count under. No meter: nothing happens.
+export function setGhStep(name) {
+  const meter = meterStore.getStore();
+  if (meter) meter.step = name;
+}
+
+function metered(args, run) {
+  const meter = meterStore.getStore();
+  if (!meter) return run();
+  const t0 = Date.now();
+  try { return run(); } finally { meter.add(ghCallKey(args), Date.now() - t0); }
+}
+
 export function formatGhError(args, err) {
   const code = err?.status ?? err?.code ?? "unknown";
   const sub = args.slice(0, 2).filter((a) => !a.startsWith("-")).join(" ") || "gh";
@@ -24,7 +79,7 @@ export function formatGhError(args, err) {
   return new Error(`gh ${sub} failed (exit ${code}): ${detail}`);
 }
 
-export function makeGh(root, { env } = {}) {
+export function makeGh(root, { env, runner = execFileSync } = {}) {
   // The privacy check reads files from `root`, where gh runs.
   const readFile = (name) => {
     const file = path.resolve(root, name);
@@ -35,7 +90,7 @@ export function makeGh(root, { env } = {}) {
   const gh = (...args) => {
     checkGhWrite(args, { readFile });
     try {
-      return execFileSync("gh", args, { cwd: root, encoding: "utf8", maxBuffer: 64 << 20, stdio: ["ignore", "pipe", "pipe"], ...(env ? { env } : {}) }).trim();
+      return metered(args, () => runner("gh", args, { cwd: root, encoding: "utf8", maxBuffer: 64 << 20, stdio: ["ignore", "pipe", "pipe"], ...(env ? { env } : {}) })).trim();
     } catch (err) {
       throw formatGhError(args, err);
     }
@@ -51,7 +106,7 @@ export function makeGh(root, { env } = {}) {
       const fileArgs = args.map((a, i) => (a === "-" && args[i - 1] === "--input") ? file : a === "--input=-" ? `--input=${file}` : a);
       checkGhWrite(fileArgs, { readFile });
       try {
-        return execFileSync("gh", fileArgs, { cwd: root, encoding: "utf8", maxBuffer: 64 << 20, stdio: ["ignore", "pipe", "pipe"], ...(env ? { env } : {}) }).trim();
+        return metered(args, () => runner("gh", fileArgs, { cwd: root, encoding: "utf8", maxBuffer: 64 << 20, stdio: ["ignore", "pipe", "pipe"], ...(env ? { env } : {}) })).trim();
       } catch (err) {
         throw formatGhError(args, err);
       }

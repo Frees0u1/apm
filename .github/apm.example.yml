@@ -180,6 +180,14 @@ review:
 #   readable:
 #     - ~/src/sibling-project
 #
+# permissions.trustedDomains: host names whose https pages every role may fetch with no question, and their subdomains.
+# Lowercase host names only: no scheme, port, path or wildcard. The kit already lists official documentation and
+# package-registry sites (nodejs.org, pypi.org, ...); lists add up. A URL with a user name or password, a port other
+# than 443 or an http: scheme still waits. Example:
+# permissions:
+#   trustedDomains:
+#     - docs.example.com
+#
 # Overrides for the built-in provider adapters (agy, claude, codex, codebuddy). Placeholders: {prompt} {model} {cwd}.
 # An argument whose placeholder expands to an empty value is dropped.
 # Model tiers (suggested; copy what you want into your local profile): `apm-flow model <issue|role>` prints the

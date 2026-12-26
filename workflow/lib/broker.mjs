@@ -19,6 +19,7 @@ import { cdTarget, expands, inMemoryDir, inTree, knownOutside, ownProjectDir, re
 import { sedScripts } from "./broker-sed.mjs";
 import { covers, isNativeQuestion, normalize, reportQuestion } from "./broker-request.mjs";
 import { ownTaskDirs } from "./task-dir.mjs";
+import { cleanHost, hostIn } from "./fetch-host.mjs";
 import { allows } from "./manifest.mjs";
 import { simples, stripGitGlobals } from "./parse-cmd.mjs";
 import { isInside } from "./paths.mjs";
@@ -359,6 +360,12 @@ function settle(env, out) {
   return out("approve", [...new Set(ds.map((d) => d.rule))].join(" + "), { cap: ds[0].cap, tier: Math.max(...ds.map((d) => d.tier)) });
 }
 
+// The facts of a page fetch: its clean host (or null) and whether that host is, or is under, a trusted domain.
+const trustedFetch = (url, domains = []) => {
+  const host = cleanHost(url);
+  return { host, trusted: !!host && domains.some((d) => hostIn(host, d)) };
+};
+
 export function decide({ run, policy, grants = [], request, ctx = {} }) {
   const req = normalize(request, run.provider);
   const out = (decision, rule, extra = {}) => ({
@@ -374,6 +381,8 @@ export function decide({ run, policy, grants = [], request, ctx = {} }) {
   const units = unitsOf(req, ctx);
   // A skill unit is configured when its exact name is in ctx.skills (the `skill configured` rule reads this).
   for (const u of units) if (u.kind === "skill") u.configured = (ctx.skills || []).includes(u.name);
+  // A page fetch is trusted when its URL has a clean host (https, no credentials, port 443) in ctx.trustedDomains (the `fetch trusted` rule reads this).
+  for (const u of units) if (u.kind === "fetch" && u.url) Object.assign(u, trustedFetch(u.url, ctx.trustedDomains));
   const rule = tierZero(units, run, ctx);
   if (rule) return out("deny", rule, { tier: 0 });
   const text = wholeLine(req, units, run, ctx);
