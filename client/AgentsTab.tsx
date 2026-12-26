@@ -63,6 +63,7 @@ function FullFlow({ repo, openAgent, full, onFull, modeSwitch }: { repo: string;
   const fetchLine = useRpc(lineAt);
   const line = useQuery({ queryKey: [...LINE_KEY, repo, "at"], queryFn: () => timeRpc(lineAt, () => fetchLine({ repo }), AGENTS_VIEW), staleTime: 0 });
   const snap = useRepoEngineSnapshot(repo);
+  const [fedAtOpen] = useState(() => snap.status !== null);
   // The issue states and the Tasks dispatch order, for the lane groups (the issues query is shared with Tasks).
   const issues = useLaneIssues(repo);
   const toast = useToast();
@@ -108,7 +109,7 @@ function FullFlow({ repo, openAgent, full, onFull, modeSwitch }: { repo: string;
     [frames.cur, sStatus, sInbox, sRuns, sQueued, sRuntime, live, clockNow, t, issues],
   );
   const fresh = useMemo(() => arrivals(frames.prev, shown ?? NO_DATA, issues), [frames.prev, shown, issues]);
-  useTabFirstContent(shown !== null || !!line.error, { label: TAB.full });
+  useTabFirstContent(shown !== null || !!line.error, { label: TAB.full, cached: fedAtOpen ? "apm.engine.status" : undefined });
 
   // The push feed has no data of its own: it fails when it errored, closed or never opened within STALL_MS.
   const pushGate = feedGate(t, feed, false);

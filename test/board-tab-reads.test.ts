@@ -39,11 +39,15 @@ test("each PR act reads the For you PR list again at once, and the shown model l
   assert.match(src("client/RepoEngines.tsx"), /applied\.actedPrs\(k\)/);
 });
 
-test("For you, Tasks and Agents open the runs and runtime feeds; Stats, Docs and the settings pages list none", () => {
-  for (const t of ["For you", "Tasks", "Agents"]) assert.ok(tab(t).includes("runsFeed") && tab(t).includes("runtimeFeed"), t);
-  // The APM view subscribes its own two feeds (client/Apm.tsx StatusTab); its list is not part of this change.
+test("For you, Tasks, Agents and APM open the runs and runtime feeds; Stats, Docs and the settings pages list none", () => {
+  for (const t of ["For you", "Tasks", "Agents", "APM"]) assert.ok(tab(t).includes("runsFeed") && tab(t).includes("runtimeFeed"), t);
   for (const t of ["Stats", "Docs", "APM config", "About"]) {
     assert.ok(!tab(t).includes("runsFeed") && !tab(t).includes("runtimeFeed"), t);
+  }
+  // Status and inbox belong to the shell only, never to a tab.
+  for (const t of TABS) {
+    const r = names(t.reads);
+    assert.ok(!r.includes("engineStatus") && !r.includes("inbox"), `${t.tab} lists shell feeds`);
   }
 });
 
@@ -63,9 +67,36 @@ test("the shell part reads one repository; the tab part mounts only around For y
   const engines = src("client/RepoEngines.tsx");
   assert.equal(engines.match(/useShellEngine\(/g)?.length, 1);
   assert.equal(engines.match(/useTabEngine\(/g)?.length, 1);
-  // The only other user of the full snapshot is the Agents tab, which is not shared with the shell.
+  // The only user of the full snapshot is Agents Full flow, which reads status and inbox from RepoEnginesContext.
   const users = clientFiles.filter((f) => /\buseRepoEngineSnapshot\(/.test(src(f)) && f !== "client/Apm.tsx");
   assert.deepEqual(users, ["client/AgentsTab.tsx"]);
+});
+
+test("only the shell opens engineStatus and inbox; outbox, APM, Agents Full and Agents Lite read RepoEnginesContext", () => {
+  // No client file outside client/RepoEngines.tsx and the definitions in client/Apm.tsx calls useEngineStatus, useShellEngine or useFeed<Inbox>.
+  for (const f of clientFiles) {
+    const s = src(f);
+    if (f !== "client/Apm.tsx") {
+      assert.doesNotMatch(s, /\buseEngineStatus\(/, `${f} opens its own engineStatus subscription`);
+      assert.doesNotMatch(s, /useFeed<Inbox>\(/, `${f} opens its own inbox subscription`);
+    }
+    if (f !== "client/Apm.tsx" && f !== "client/RepoEngines.tsx") {
+      assert.doesNotMatch(s, /\buseShellEngine\(/, `${f} opens its own shell engine subscriptions`);
+    }
+  }
+  // Inside client/Apm.tsx, useEngineStatus and useFeed<Inbox> are called only in useShellEngine, and useShellEngine is never called.
+  const apm = src("client/Apm.tsx");
+  assert.equal(apm.match(/\buseEngineStatus\(/g)?.length, 1);
+  assert.equal(apm.match(/useFeed<Inbox>\(/g)?.length, 1);
+  assert.equal(apm.match(/\buseShellEngine\(/g)?.length, 1); // definition only
+  // The four views read the shell feeds through useShellFeeds (from RepoEnginesContext, lowercase key).
+  const engines = src("client/RepoEngines.tsx");
+  assert.match(engines, /export function useShellFeeds\(repo: string\)[^}]*useContext\(RepoEnginesContext\)\.get\(repo\.toLowerCase\(\)\)/);
+  assert.match(src("client/SupervisorOutbox.tsx"), /\buseShellFeeds\(/);
+  assert.match(src("client/AgentsLite.tsx"), /\buseShellFeeds\(/);
+  assert.match(apm, /function useRepoEngineSnapshot\(repo: string\): RepoEngineSnapshot \{[^;]*useShellFeeds\(repo\)/);
+  assert.match(apm, /function StatusTab\([^)]*\)[^]*?useShellFeeds\(p\.repo\)/);
+  assert.match(src("client/AgentsTab.tsx"), /\buseRepoEngineSnapshot\(repo\)/);
 });
 
 test("the repository title reads no repository's inbox", () => {

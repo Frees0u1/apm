@@ -234,7 +234,7 @@ test("each tab marks its first content, the screen starts the opens, and the eng
     ["client/AgentsLite.tsx", /useTabFirstContent\(/],
     ["client/Stats.tsx", /useTabFirstContent\(!loading/],
     ["client/Docs.tsx", /useTabFirstContent\(data !== undefined/],
-    ["client/Apm.tsx", /useTabFirstContent\(status\.data !== null/],
+    ["client/Apm.tsx", /useTabFirstContent\(status !== null/],
   ];
   for (const [file, re] of marks) assert.match(src(file), re, file);
   assert.match(src("client/Apm.tsx"), /\{ trackTiming: views \}/);
@@ -275,7 +275,12 @@ test("the shell polls name their view or none, and For you marks the feed cached
     for (const l of lines) assert.match(l, /VIEWS?\)/, `${file}: every timeRpc names its views: ${l.trim()}`);
   }
   assert.match(src("client/RepoEngines.tsx"), /useForYouFeed\(repo, FOR_YOU_VIEW\)/);
+  assert.match(src("client/RepoEngines.tsx"), /ENGINE_STATUS_VIEWS.*=.*\["apm", "agents"\]/);
+  assert.match(src("client/RepoEngines.tsx"), /useShellEngine\(repo, ENGINE_STATUS_VIEWS\)/);
   assert.match(src("client/ReviewBoard.tsx"), /fedAtOpen \? "apm\.for-you" : undefined/);
+  for (const f of ["client/Apm.tsx", "client/AgentsLite.tsx", "client/AgentsTab.tsx"]) {
+    assert.match(src(f), /fedAtOpen \? "apm\.engine\.status" : undefined/, f);
+  }
   assert.match(src("client/Screen.tsx"), /tabTimings\.reset\(\)/);
   assert.match(src("client/Screen.tsx"), /if \(!boardShown\) tabTimings\.ensure\(null\)/);
 });
