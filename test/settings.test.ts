@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { boardSettingsDirty, checkoutPatch, draftingChoice, isRepoSwitch, keepCheckouts, isAutomatic, settingsSchema, type BoardDraft } from "../shared/contracts.ts";
+import { boardSettingsDirty, checkoutPatch, draftingChoice, isRepoSwitch, keepCheckouts, isAutomatic, settingsSchema, webBoardUrl, type BoardDraft } from "../shared/contracts.ts";
 import { menuPlacement } from "../client/tokens.ts";
 
 const saved = settingsSchema.parse({ repos: ["a/b"], ghUser: "me", statsCheckouts: { "a/b": "/x" } });
@@ -16,8 +16,19 @@ test("boardSettingsDirty: true when any field differs", () => {
     { requests: { provider: "claude", model: "" } }, { requests: { provider: "", model: "m" } },
     { webhook: { ...saved.webhook, enabled: true } }, { webhook: { ...saved.webhook, notify: true } },
     { sidebar: "rich" },
+    { web: { ...saved.web, enabled: true } }, { web: { ...saved.web, host: "100.64.1.2" } },
+    { web: { ...saved.web, port: 9000 } }, { web: { ...saved.web, allowPublic: true } },
   ];
   for (const p of patches) assert.equal(boardSettingsDirty(saved, draft(p)), true, JSON.stringify(p));
+});
+
+test("webBoardUrl: formats IPv4, hostnames, trimmed input, and bracketed IPv6", () => {
+  assert.equal(webBoardUrl({ host: "127.0.0.1", port: 8790 }), "http://127.0.0.1:8790");
+  assert.equal(webBoardUrl({ host: "localhost", port: 8790 }), "http://localhost:8790");
+  assert.equal(webBoardUrl({ host: " 100.64.1.2 ", port: 9090 }), "http://100.64.1.2:9090");
+  assert.equal(webBoardUrl({ host: "::1", port: 8790 }), "http://[::1]:8790");
+  assert.equal(webBoardUrl({ host: "fd00::1", port: 9000 }), "http://[fd00::1]:9000");
+  assert.equal(webBoardUrl({ host: "[::1]", port: 8790 }), "http://[::1]:8790");
 });
 
 test("settings: sidebar defaults to lite, also for stored settings without the key (#868)", () => {
