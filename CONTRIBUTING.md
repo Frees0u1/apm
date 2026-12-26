@@ -29,7 +29,7 @@ This repository uses its own workflow ([.github/apm.example.yml](.github/apm.exa
 
 ## Process rules
 
-These three rules come from the host overload incident of 2026-12-23 ([report](docs/reports/host-overload-2026-12-23.md)). Each rule closes a gap that let a mistake through.
+Rules 1 to 3 come from the host overload incident of 2026-12-23 ([report](docs/reports/host-overload-2026-12-23.md)). Rule 4 comes from epic #2089. Each rule closes a gap that let a mistake through.
 
 1. **A guard that stops or holds work has two tests.** A guard is a pause, a hold or a limit that acts on a measured host or runtime reading (load, memory, quota, rate). A fixed cap or a mutex has no such reading and is no guard here. A PR that adds or changes a guard has these tests:
    - One test uses readings that match real work on a normal host. The guard must not stop work.
@@ -39,7 +39,9 @@ These three rules come from the host overload incident of 2026-12-23 ([report](d
 2. **A time or a speed-up names the load.** A PR, issue or report that gives a measured time or speed-up as evidence (a set value, such as a timeout or an interval, is not one) states the host load at the time of the measurement. It gives the load average and the CPU busy share. It also gives the number of runs. A before and after comparison uses the same load. If the loads differ, the text says so and claims no saving.
 3. **A hotfix merges after its review findings are fixed.** If the maintainer merges earlier on purpose, a follow-up issue lists each open finding before the merge. The PR links that issue. The engine already holds the merge of an engine PR while its reviewer findings are open. This rule covers a PR that the maintainer merges by hand.
 
-The verifier and the reviewers check rules 1 and 2 on the PRs they apply to ([apm-verifier](agents/apm-verifier.md)).
+4. **A user-visible change keeps backward compatibility.** Users exist, so an old config key, state layout, CLI flag, marker or skill contract keeps working. If it cannot, the change shows a warning that names the migration. A version or form that the kit cannot read safely still fails closed, and the message gives the reason and the fix. A PR that breaks an old form has the old path, the warning and a test with the old input. The PR body records each break.
+
+The verifier and the reviewers check rules 1, 2 and 4 on the PRs they apply to ([apm-verifier](agents/apm-verifier.md)).
 
 ## Changing a skill safely
 

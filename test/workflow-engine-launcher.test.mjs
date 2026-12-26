@@ -80,6 +80,9 @@ test("launcher: the prompt names the role's work and carries the report contract
   assert.match(rv, /Rule 1:.*guard that pauses, holds or limits work on a measured host or runtime reading.*lifts by itself.*source of the realistic values.*A fixed cap or a mutex is no trigger/);
   // The trigger of rule 2 is a measured figure in the diff or the PR body, never a set value, and the PR body is named as a place to read.
   assert.match(rv, /Rule 2: a measured time or speed-up.*in the diff.*gh pr view <pr> --json body.*host load and the number of runs.*same load.*timeout or an interval, is no trigger/);
+  // Rule 3 is the backward-compatibility rule: a changed existing form needs the old path with a warning, and a break without one is a finding.
+  assert.match(rv, /Check three rules/);
+  assert.match(rv, /Rule 3: a diff that changes an existing config key, state layout, CLI flag, marker or skill contract.*warning that names the migration.*no warning or no migration is a finding/);
   // A problem outside the PR is filed inline (a reviewer writes no file) and a decline is no failure.
   assert.match(rv, /apm-flow request file.*--title.*--body.*--type.*--state Triage.*Write no draft file/);
   assert.match(rv, /single quotes/);
