@@ -2,6 +2,7 @@
 // Pure, like broker.mjs.
 import { CLASSIFIERS, apmFlowCommand, classify } from "./broker-classify.mjs";
 import { grantCovers } from "./config/store.mjs";
+import { cleanHost, fetchPattern, grantDomain, hostIn } from "./fetch-host.mjs";
 import { parseCommand } from "./parse-cmd.mjs";
 import { OPTION_ROLES } from "./report.mjs";
 import { providerFor, toolsFor } from "./providers/index.mjs";
@@ -89,6 +90,12 @@ export function normalize(request = {}, provider = null) {
 // exactly that command line.
 export const covers = (grant, { role, provider }, req) => {
   if (grant.provider && provider && grant.provider !== provider) return false;
+  // A `fetch <domain>` grant covers a page fetch by its parsed host (the domain or a subdomain), never by the subject glob.
+  const domain = grantDomain(grant.pattern);
+  if (domain) {
+    const host = req.kind === "fetch" ? cleanHost(req.url) : null;
+    return !!host && hostIn(host, domain) && (grant.role === "*" || grant.role === role);
+  }
   if (req.kind === "command" && !isPlain(req.command)) return (grant.role === "*" || grant.role === role) && grant.pattern === req.command;
   return grantCovers(grant, role, req.subject);
 };
@@ -110,6 +117,8 @@ export const tooSpecific = (command) => /\n/.test(command) || command.length > M
 export function patternFor(request, provider = null) {
   if (isNativeQuestion(request)) return null;
   const req = normalize(request, provider);
+  // A page fetch leaves `fetch <host>` (a clean https URL), else no pattern: the card offers Deny and Allow once.
+  if (req.kind === "fetch" && req.url) return fetchPattern(req.url);
   if (req.kind !== "command") return req.subject;
   if (tooSpecific(req.command) || !isPlain(req.command)) return null;
   const words = req.command.split(/\s+/);

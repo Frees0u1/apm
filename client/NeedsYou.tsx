@@ -360,6 +360,12 @@ function IntakeCard({ p, q, d }: { p: CardEnv; q: Ask; d: NonNullable<Ask["draft
   );
 }
 
+// The Always allow label: a page fetch leaves the pattern `fetch <domain>` and the button names the domain.
+function alwaysLabel(t: Translate, pattern: string | null | undefined): string {
+  const domain = /^fetch (\S+)$/.exec(pattern ?? "")?.[1];
+  return domain ? t("needsYou.permission.alwaysAllowDomain", { domain }) : t("needsYou.permission.alwaysAllow");
+}
+
 // A worker asks to run a command: Deny, Allow once and, for a command with a pattern, Always allow behind its own confirmation.
 function PermissionCard({ p, q }: { p: CardEnv; q: Ask }) {
   const { c } = useUi();
@@ -381,7 +387,7 @@ function PermissionCard({ p, q }: { p: CardEnv; q: Ask }) {
         <Btn kind="secondary" label={t("needsYou.permission.allowOnce")} a11y={t("needsYou.permission.allowOnceA11y", { subject: q.subject ?? "" })} disabled={!!busy} onPress={() => void p.send(repo, key,() => p.respond({ repo, run: q.run, request: q.request, answer: "once" }), t("needsYou.permission.allowedOnce"))} />
         {/* A script-like command has no pattern worth remembering: only Deny and Allow once. */}
         {q.pattern === null ? null : (
-          <Btn kind={always ? "accent" : "secondary"} label={always ? t("needsYou.permission.allowInAll", { what: q.pattern ?? q.subject }) : t("needsYou.permission.alwaysAllow")} a11y={always ? t("needsYou.permission.alwaysConfirmA11y", { pattern: q.pattern ?? "", role: q.role }) : t("needsYou.permission.alwaysA11y", { pattern: q.pattern ?? "" })} disabled={!!busy}
+          <Btn kind={always ? "accent" : "secondary"} label={always ? t("needsYou.permission.allowInAll", { what: q.pattern ?? q.subject }) : alwaysLabel(t, q.pattern)} a11y={always ? t("needsYou.permission.alwaysConfirmA11y", { pattern: q.pattern ?? "", role: q.role }) : t("needsYou.permission.alwaysA11y", { pattern: q.pattern ?? "" })} disabled={!!busy}
             onPress={() => {
               if (confirm.press(key) !== "confirm") return;
               void p.send(repo, key, () => p.respond({ repo, run: q.run, request: q.request, answer: "always" }), t("needsYou.permission.allowedInAll", { role: q.role }));
