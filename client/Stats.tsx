@@ -6,7 +6,7 @@ import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-quer
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Platform, RefreshControl, Text, View, type TextStyle } from "react-native";
 import {
-  agentStats, apmSettings, checkCheckouts, checkoutPatch, longerWindow, statsCheckouts, tokenTotal,
+  agentStats, apmSettings, checkCheckouts, checkoutPatch, keptStatsSchema as keptStats, longerWindow, statsCheckouts, tokenTotal,
   type AgentStats, type DeliveryStats, type PermissionFlow, type StatsRow, type StatsWindow,
 } from "../shared/contracts";
 import { useT, type MessageKey, type Translate } from "./i18n/index.ts";
@@ -22,6 +22,8 @@ import { checkoutSourceText, kpiScaled, kpis, kpiText, statsState, trendPath, up
 import { contentWidth, optical, radius, space, type } from "./tokens";
 import { TAB } from "./tab-timings.ts";
 import { timeRpc, useTabFirstContent } from "./useTabTiming";
+import { keptOptions, keptSince, readKept } from "./kept-read";
+import { KeptMark } from "./KeptMark";
 
 export const STATS_KEY = ["apm", "stats"];
 const CHECKOUTS_KEY = ["apm", "stats-checkouts"];
@@ -64,17 +66,22 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
   const remember = useFocusReturn(choosing);
   const fetch = useRpc(agentStats);
   const repo = p.repo;
+  const key = [...STATS_KEY, repo, p.window] as const;
   const q = useQuery({
-    queryKey: [...STATS_KEY, repo, p.window],
+    queryKey: key,
     // The view shows no issue rows, so it asks for none and the server reads no issue titles.
-    queryFn: () => timeRpc(agentStats, () => fetch({ repo, window: p.window, issues: { offset: 0, limit: 0 }, refresh: forceNext || undefined }), STATS_VIEW),
-    staleTime: STATS_STALE_MS,
+    // The kept entry holds one window per repository with its figures: another window is a miss. A saved read the server
+    // sent while it reads fresh figures (`stale`) is no good answer to keep.
+    queryFn: (ctx) => readKept(ctx, { repo, contract: agentStats, views: STATS_VIEW, good: (r) => r.status === "ok" && !r.stale, store: (r) => ({ window: p.window, data: r }) },
+      () => fetch({ repo, window: p.window, issues: { offset: 0, limit: 0 }, refresh: forceNext || undefined })),
+    ...keptOptions({ key, repo, name: agentStats.name, schema: keptStats, staleMs: STATS_STALE_MS, pick: (s) => (s.window === p.window ? s.data : null) }),
     // The server answered with its last saved read while it reads fresh figures: ask again, silently, until they arrive.
     refetchInterval: (query) => (query.state.data?.status === "ok" && query.state.data.stale ? STALE_POLL_MS : false),
     // While a new window loads the previous figures stay; another repository's never stand in.
     placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[2] === repo ? prev : undefined),
   });
   const data = q.data;
+  const keptAt = keptSince(key, q);
   // A save from the empty state unmounts that Choose checkout button once figures arrive: focus then goes to Change checkout on the row (web only).
   const wasEmpty = useRef(false);
   const isEmpty = data?.status === "no-checkout";
@@ -150,7 +157,9 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
               <Segmented options={WINDOW_OPTIONS.map((o) => ({ value: o.value, label: t(o.labelKey) }))} value={p.window} onChange={p.onWindow} a11y={t("stats.windowA11y")} />
             </View>
             <View style={{ flex: 1 }} />
-            {shown || updating ? (
+            {/* Kept figures say they are old where "Updated" would say when they were computed. */}
+            <KeptMark at={keptAt} inset={false} tight />
+            {keptAt === null && (shown || updating) ? (
               <Text aria-live="polite" style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{updating ? t("stats.updating") : updatedText(shown!.computedAt, t)}</Text>
             ) : null}
           </View>

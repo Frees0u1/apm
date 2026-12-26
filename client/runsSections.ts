@@ -6,21 +6,28 @@
 import { isCurrent, joinPage, rowOfRecord, type RunFilter, type RunRow, type SectionAsk } from "../shared/contracts.ts";
 
 export type PageResult = { runs: RunRow[]; more: number; cursor: string | null; restarted?: boolean };
+// `cached`: the first page is read while kept rows of it are on screen (the Tab opens record then lists the read as cached).
 export type FetchRunsSections = {
-  attentionPage(repo: string): Promise<PageResult>;
-  runsPage(repo: string, before?: string): Promise<PageResult>;
+  attentionPage(repo: string, cached: boolean): Promise<PageResult>;
+  runsPage(repo: string, before?: string, cached?: boolean): Promise<PageResult>;
   runRecord(repo: string, run: string): Promise<unknown>;
 };
-export type SectionSnap = { runs: RunRow[]; more: number; cursor: string | null; loading: boolean; error: string | null };
+// The first page of a section that the last good answer of an earlier read kept (client/kept-read.ts), with its save time.
+export type KeptPages = {
+  get(repo: string, section: "attention" | "history"): { page: PageResult; savedAt: number } | null;
+  put(repo: string, section: "attention" | "history", page: PageResult): void;
+};
+// `keptAt`: the save time while the rows are kept rows (not yet replaced by a fresh first page), else null.
+export type SectionSnap = { runs: RunRow[]; more: number; cursor: string | null; loading: boolean; error: string | null; keptAt: number | null };
 export type SectionsSnap = { attention: SectionSnap | null; history: SectionSnap | null };
 
 type Tracked = SectionSnap & { forAsk: SectionAsk };
 
-const bare = (forAsk: SectionAsk): Tracked => ({ forAsk, runs: [], more: 0, cursor: null, loading: true, error: null });
+const bare = (forAsk: SectionAsk): Tracked => ({ forAsk, runs: [], more: 0, cursor: null, loading: true, error: null, keptAt: null });
 const shown = (s: Tracked | null): SectionSnap | null =>
-  s === null ? null : { runs: s.runs, more: s.more, cursor: s.cursor, loading: s.loading, error: s.error };
+  s === null ? null : { runs: s.runs, more: s.more, cursor: s.cursor, loading: s.loading, error: s.error, keptAt: s.keptAt };
 
-export function createRunsTracker(fetch: FetchRunsSections, emit: (snap: SectionsSnap) => void, formatError: (e: unknown) => string) {
+export function createRunsTracker(fetch: FetchRunsSections, emit: (snap: SectionsSnap) => void, formatError: (e: unknown) => string, kept?: KeptPages) {
   let cur: SectionAsk = { repo: "", filter: "active", base: "" };
   let liveIds: Set<string> = new Set();
   let attention: Tracked | null = null;
@@ -46,15 +53,17 @@ export function createRunsTracker(fetch: FetchRunsSections, emit: (snap: Section
       dropAttention(req);
       return;
     }
-    attention = { forAsk: req, runs: [...page.runs], more: page.more, cursor: page.cursor, loading: false, error: null };
+    attention = { forAsk: req, runs: [...page.runs], more: page.more, cursor: page.cursor, loading: false, error: null, keptAt: null };
+    kept?.put(req.repo, "attention", page);
     push();
   };
+  // A failed first read keeps the kept rows on screen, with the error (the view shows it with Retry); without kept rows it is the bare error.
   const failAttention = (req: SectionAsk, e: unknown) => {
     if (!isCurrent(req, cur)) {
       dropAttention(req);
       return;
     }
-    attention = { ...bare(req), loading: false, error: formatError(e) };
+    attention = attention?.forAsk === req && attention.keptAt !== null ? { ...attention, loading: false, error: formatError(e) } : { ...bare(req), loading: false, error: formatError(e) };
     push();
   };
   const settleHistory = (req: SectionAsk, page: PageResult) => {
@@ -64,7 +73,8 @@ export function createRunsTracker(fetch: FetchRunsSections, emit: (snap: Section
       dropHistory(req);
       return;
     }
-    history = { forAsk: req, runs: joinPage([], [...page.runs], page.restarted, liveIds), more: page.more, cursor: page.cursor, loading: false, error: null };
+    history = { forAsk: req, runs: joinPage([], [...page.runs], page.restarted, liveIds), more: page.more, cursor: page.cursor, loading: false, error: null, keptAt: null };
+    kept?.put(req.repo, "history", page);
     push();
   };
   const failHistory = (req: SectionAsk, e: unknown) => {
@@ -72,8 +82,15 @@ export function createRunsTracker(fetch: FetchRunsSections, emit: (snap: Section
       dropHistory(req);
       return;
     }
-    history = { ...bare(req), loading: false, error: formatError(e) };
+    history = history?.forAsk === req && history.keptAt !== null ? { ...history, loading: false, error: formatError(e) } : { ...bare(req), loading: false, error: formatError(e) };
     push();
+  };
+  // The section's first state: the kept first page while the fresh one is read (rows shown, `loading` false), else the bare loader.
+  const seed = (req: SectionAsk, section: "attention" | "history", live: Set<string>): Tracked => {
+    const k = kept?.get(req.repo, section);
+    if (!k) return bare(req);
+    const runs = section === "history" ? joinPage([], [...k.page.runs], k.page.restarted, live) : [...k.page.runs];
+    return { forAsk: req, runs, more: k.page.more, cursor: k.page.cursor, loading: false, error: null, keptAt: k.savedAt };
   };
 
   return {
@@ -86,18 +103,18 @@ export function createRunsTracker(fetch: FetchRunsSections, emit: (snap: Section
       if (history !== null && (history.forAsk.repo !== repo || history.forAsk.base !== base)) history = null;
       if (filter === "attention" && attention === null) {
         const req: SectionAsk = { repo, filter, base };
-        attention = bare(req);
+        attention = seed(req, "attention", liveIds);
         push();
-        void fetch.attentionPage(repo).then(
+        void fetch.attentionPage(repo, attention.keptAt !== null).then(
           (p) => settleAttention(req, p),
           (e) => failAttention(req, e),
         );
       }
       if (filter === "all" && history === null) {
         const req: SectionAsk = { repo, filter, base };
-        history = bare(req);
+        history = seed(req, "history", liveIds);
         push();
-        void fetch.runsPage(repo).then(
+        void fetch.runsPage(repo, undefined, history.keptAt !== null).then(
           (p) => settleHistory(req, p),
           (e) => failHistory(req, e),
         );
@@ -105,7 +122,8 @@ export function createRunsTracker(fetch: FetchRunsSections, emit: (snap: Section
     },
     showMore() {
       const h = history;
-      if (cur.filter !== "all" || !h || h.loading || h.forAsk.base !== cur.base || (h.cursor === null && h.runs.length > 0)) return;
+      // Kept rows have a cursor from an earlier read: a later page waits for the fresh first page.
+      if (cur.filter !== "all" || !h || h.loading || h.keptAt !== null || h.forAsk.base !== cur.base || (h.cursor === null && h.runs.length > 0)) return;
       const req = h.forAsk;
       const before = h.cursor ?? undefined;
       history = { ...h, loading: true, error: null };
@@ -113,7 +131,7 @@ export function createRunsTracker(fetch: FetchRunsSections, emit: (snap: Section
       void fetch.runsPage(req.repo, ...(before ? [before] : [])).then(
         (p) => {
           if (!isCurrent(req, cur)) return;
-          history = { forAsk: req, runs: joinPage(h.runs, [...p.runs], p.restarted, liveIds), more: p.more, cursor: p.cursor, loading: false, error: null };
+          history = { forAsk: req, runs: joinPage(h.runs, [...p.runs], p.restarted, liveIds), more: p.more, cursor: p.cursor, loading: false, error: null, keptAt: null };
           push();
         },
         (e) => {

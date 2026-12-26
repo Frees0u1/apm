@@ -12,6 +12,7 @@ import { agentWho, stateWord, visibleAgents, type CardAgent } from "../shared/ag
 import { boothChips, type RunRow, type RuntimeEntry } from "../shared/contracts";
 import { EngineChips } from "./EngineChips";
 import { FeedRetry } from "./FeedGate";
+import { KeptMark } from "./KeptMark";
 import type { Act } from "./act";
 import { AgentProfile } from "./Agents";
 import { crateBrief, issueBrief, robotBrief, shipBrief, type BriefTarget } from "./task-brief";
@@ -64,7 +65,8 @@ const REST = { restDisplacementThreshold: 0.5, restSpeedThreshold: 0.5 };
 export type BriefEnv = { repo: string; runs: RunRow[] | null; runtime: RuntimeEntry[] | null; me: string | null; a: Act; toast: ToastApi };
 // `push`: the line's push feed (apm.line.changed) failed or stalled, so the line no longer follows the engine until Retry.
 // `inboxError`: the shell's inbox feed failed or stalled before its first event; Retry retries the shell subscription.
-type LineProps = { data: LineData | null; issues?: ReadonlyMap<number, LaneIssue>; loading: boolean; error: string | null; onRetry(): void; push?: { error: string | null; retry(): void } | null; inboxError?: { error: string | null; retry(): void } | null; fresh: Arrivals; brief: BriefEnv; openAgent?: (agentId: string) => void; full?: boolean; onFull?(next: boolean): void; modeSwitch?: ReactNode };
+// `keptAt`: the save time while the line on screen is kept data (client/kept-read.ts).
+type LineProps = { keptAt?: number | null; data: LineData | null; issues?: ReadonlyMap<number, LaneIssue>; loading: boolean; error: string | null; onRetry(): void; push?: { error: string | null; retry(): void } | null; inboxError?: { error: string | null; retry(): void } | null; fresh: Arrivals; brief: BriefEnv; openAgent?: (agentId: string) => void; full?: boolean; onFull?(next: boolean): void; modeSwitch?: ReactNode };
 
 export function AgentsLine(p: LineProps) {
   const ui = useUi();
@@ -140,6 +142,7 @@ function Line(p: LineProps & { onRobot(a: CardAgent, c: Crate | null): void; onC
       </AgentsTitleRow>
       <Booth head={p.data?.engine ?? null} repo={p.data?.repo ?? []} supervisor={p.data?.supervisor ?? null} profile={p.profile} onProfile={p.onProfile} openAgent={p.openAgent} onRobot={onRobot} loading={p.loading} error={!!p.error && !p.data} />
       {p.error ? <View style={{ paddingHorizontal: compact ? space[3] : space[4], paddingBottom: space[2] }}><Banner text={t("agents.line.readError")} detail={p.error} onRetry={p.onRetry} /></View> : null}
+      <KeptMark at={p.keptAt ?? null} />
       <PushBanner push={p.push} inboxError={p.inboxError} />
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: space[2] }}>
         <View style={{ paddingHorizontal: compact ? 0 : space[4] }}>

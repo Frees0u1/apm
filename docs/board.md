@@ -440,7 +440,7 @@ To copy the times, press **Copy diagnostics** in About. The text ends with the s
 
 ### Kept data
 
-The board keeps the last good answer of some feeds and reads on the device. A tab can show this answer at once while the live answer is on its way. The store is `client/kept-data.ts`. This change adds the store only. The tabs do not use it yet.
+The board keeps the last good answer of some feeds and reads on the device. A tab can show this answer at once while the live answer is on its way. The store is `client/kept-data.ts`. The tabs use it for the reads in [Kept reads](#kept-reads). The feeds do not use it yet.
 
 The store keeps these contracts and no others:
 
@@ -460,3 +460,26 @@ The store keeps no secret or token. It refuses a value whose text holds a creden
 The store uses `localStorage` when the browser has it and it works. Without `localStorage`, the data stays in memory only and a reload of the board clears it. A write that fails, for example when the quota is full, is ignored.
 
 A tab open can record a kept read as `cached`, as it does for a feed that already held data.
+
+### Kept reads
+
+These reads of the tabs start from the kept answer: `boardIssues`, `boardPrs`, `boardIssuePreview`, `boardPrPreview`, `lineAt`, the first page of `attentionPage` and of `runsPage`, `docsList`, `agentStats`, `supervisorSummary` and `whoami`. The code is `client/kept-read.ts`. Each read works in this order:
+
+1. The tab shows the kept answer at once. The answer must match the schema of its contract. A miss uses the normal loading path.
+2. The read starts at once, also when the kept answer is younger than the stale time of the read.
+3. A good fresh answer replaces the kept answer and is stored. An answer that holds a repository error inside a successful call is not stored. The older entry stays the last good answer. For an issue or PR list, such an answer counts as a failed refresh: the kept rows and the old-data mark stay, and the view shows the error with Retry.
+4. A failed fresh read keeps the kept answer on screen. The view shows the error with **Retry**. A successful **Retry** removes the error and the mark.
+
+The kept state ends with the first fresh answer of that read. It also ends when the fresh answer equals the kept answer.
+
+`agentStats` keeps one entry for each repository. The entry holds the window with the figures. Stats uses the entry only when the window is the one on screen. An entry with an unknown window is a miss. The store does not keep a saved read that the server marks `stale`. The first page of a Runs section is kept in the same way. A later page is never stored and never replaces the first page. Kept history rows show no **Show more** button, because their cursor comes from an earlier read.
+
+**Old-data mark.** A view that draws kept data shows one muted line, `Old data from 3m ago` (`client/KeptMark.tsx`). It shows on For you, Tasks, Agents › Full flow, Agents › Lite (above the Runs panel), Stats (in place of the Updated time), Docs and the Supervisor today section of For you. The mark goes with the first fresh answer. It stays while a fresh read fails. The signed-in name (`whoami`) has no mark. It is a label only.
+
+**PR actions.** The For you list can show kept PR rows. The review sheet opens on them to read. The sheet offers no **Approve**, **Approve own PR**, **Accept design** or **Request changes** from kept rows. The actions return after the first fresh read of the list for the repository in this session. The sheet checks this again when you press an action. This check also covers the **Retry** of a failed action and the **Send** of a revise message. Tasks shows kept issues as cards without actions, as it shows the local snapshot. What you did earlier is settled only against a fresh list.
+
+**Tab opens.** A kept read that supplied the open is one `cached` entry. The fresh read that follows does not add a second entry for the same read.
+
+Kept data of a feed (`engineStatus`, `inbox`, `runsFeed`, `runtimeFeed` and `forYouFeed`) is not used by a tab yet.
+
+The screenshot scenario `kept` makes the Before and After pictures. It fills the kept store, and it holds the reads of the tabs open. Use `npm run screenshots -- --scenarios kept --views tasks,reviews,stats,docs`.

@@ -24,7 +24,8 @@ import { liveLine } from "./agents-plates";
 import { useLatest } from "./useLatest";
 import { useNow } from "./useNow";
 import { TAB, tabTimings } from "./tab-timings.ts";
-import { timeRpc, useSharedSubTiming, useTabFirstContent } from "./useTabTiming";
+import { useSharedSubTiming, useTabFirstContent } from "./useTabTiming";
+import { keptOptions, keptSince, readKept } from "./kept-read";
 import { useWebhookStatus } from "./useWebhookStatus";
 
 export const LINE_KEY = ["apm", "line"] as const;
@@ -61,14 +62,18 @@ export function AgentsTab({ repo, openAgent, full, onFull, openRun, liteRequest,
 function FullFlow({ repo, openAgent, full, onFull, modeSwitch }: { repo: string; openAgent?: (agentId: string) => void; full: boolean; onFull(next: boolean): void; modeSwitch: ReactNode }) {
   const t = useT();
   const fetchLine = useRpc(lineAt);
-  const line = useQuery({ queryKey: [...LINE_KEY, repo, "at"], queryFn: () => timeRpc(lineAt, () => fetchLine({ repo }), AGENTS_VIEW), staleTime: 0 });
+  const lineKey = [...LINE_KEY, repo, "at"] as const;
+  const line = useQuery({
+    queryKey: lineKey, queryFn: (ctx) => readKept(ctx, { repo, contract: lineAt, views: AGENTS_VIEW }, () => fetchLine({ repo })),
+    ...keptOptions({ key: lineKey, repo, name: lineAt.name, schema: lineAt.output, staleMs: 0 }),
+  });
   const snap = useRepoEngineSnapshot(repo);
   const [fedAtOpen] = useState(() => snap.status !== null);
   // The issue states and the Tasks dispatch order, for the lane groups (the issues query is shared with Tasks).
   const issues = useLaneIssues(repo);
   const toast = useToast();
   const a = useAct(toast);
-  const me = useMe();
+  const me = useMe(repo);
   // The server says when the line moved (`apm.line.changed`: a tick ended and the projection changed). That is the reason to
   // read again; the engine status feed is not (it pushes every 10 s). A read in progress is not cancelled (its CLI command
   // would still run), and it may have started before the change: a push that arrives while a read runs is kept, and one
@@ -118,7 +123,7 @@ function FullFlow({ repo, openAgent, full, onFull, modeSwitch }: { repo: string;
   const inboxGate = snap.feeds?.inbox;
   const inboxError = inboxGate?.state === "failed" ? { error: snap.inboxError ?? inboxGate.error, retry: inboxGate.retry } : null;
   return (
-    <AgentsLine data={shown} issues={issues} loading={!shown && line.isLoading} error={line.error ? message(line.error) : null} onRetry={() => void line.refetch()} push={push} inboxError={inboxError} fresh={fresh} openAgent={openAgent} full={full} onFull={onFull} modeSwitch={modeSwitch}
+    <AgentsLine keptAt={keptSince(lineKey, line)} data={shown} issues={issues} loading={!shown && line.isLoading} error={line.error ? message(line.error) : null} onRetry={() => void line.refetch()} push={push} inboxError={inboxError} fresh={fresh} openAgent={openAgent} full={full} onFull={onFull} modeSwitch={modeSwitch}
       brief={{ repo, runs: snap.runs, runtime: snap.runtime, me, a, toast }} />
   );
 }

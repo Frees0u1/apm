@@ -1,9 +1,11 @@
-// zh-CN: the shell part. Keys of the prefixes stats., shell., sidebar., docs., board. and the client kit. keys.
+// zh-CN: the shell part. Keys of the prefixes stats., shell., sidebar., docs., board., kept. and the client kit. keys.
 // AI, Agent, PR and Rebase stay in English. A plural value has one form, `other`.
 import type { MessageKey } from "../index.ts";
 import type { Message } from "../catalogs/en.ts";
 
 const shell: Partial<Record<MessageKey, Message>> = {
+  "kept.mark": "旧数据，{age}前",
+  "kept.mark.a11y": "正在显示{age}前的旧数据。新数据到达后会更新。",
   "stats.kpi.merged": "已合并的 PR",
   "stats.kpi.cycle": "周期时间中位数",
   "stats.kpi.firstPass": "verifier 一次通过率",
