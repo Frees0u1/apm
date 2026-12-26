@@ -7,8 +7,8 @@ import { renderToString } from "react-dom/server";
 import { CATALOGS } from "../client/i18n/catalogs/index.ts";
 import en from "../client/i18n/catalogs/en.ts";
 import { availableLanguages, createI18n, getLanguage, setLanguage, t, useT, type Catalog, type MessageKey } from "../client/i18n/index.ts";
-import type { Message } from "../client/i18n/catalogs/en.ts";
 import { KEPT_TERMS, keptTermsIn } from "../client/i18n/glossary.ts";
+import { catalogProblems } from "./i18n-catalog-check.ts";
 
 const zhCN: Catalog = { meta: { tag: "zh-CN", name: "简体中文" }, messages: { "i18n.sample.title": "看板" } };
 const zh: Catalog = { meta: { tag: "zh", name: "中文" }, messages: { "i18n.sample.greeting": "你好，{name}" } };
@@ -23,27 +23,6 @@ test("every catalog file in the folder is in the list", () => {
   assert.deepEqual(files.map((f) => f.replace(/\.ts$/, "")).sort(), tags);
 });
 
-// One line for each problem of a catalog against English: a missing key, an extra key, or a kept term that a translation drops.
-function catalogProblems(catalog: { meta: { tag: string }; messages: object }, english: { messages: object }): string[] {
-  const tag = catalog.meta.tag;
-  const have = catalog.messages as Record<string, Message>;
-  const source = english.messages as Record<string, Message>;
-  const problems: string[] = [];
-  for (const key of Object.keys(source)) if (!(key in have)) problems.push(`${tag}: missing key ${key}`);
-  for (const key of Object.keys(have)) if (!(key in source)) problems.push(`${tag}: extra key ${key}`);
-  const forms = (m: Message): Record<string, string> => (typeof m === "string" ? { other: m } : m);
-  for (const key of Object.keys(have)) {
-    if (!(key in source)) continue;
-    const sourceForms = forms(source[key]);
-    for (const [form, text] of Object.entries(forms(have[key]))) {
-      for (const term of keptTermsIn(sourceForms[form] ?? sourceForms.other)) {
-        if (!keptTermsIn(text).includes(term)) problems.push(`${tag}: key ${key} lacks kept term ${term}`);
-      }
-    }
-  }
-  return problems;
-}
-
 test("every catalog has a canonical tag", () => {
   for (const c of CATALOGS) assert.equal(Intl.getCanonicalLocales(c.meta.tag)[0], c.meta.tag, `tag ${c.meta.tag}`);
 });
@@ -52,10 +31,20 @@ test("every catalog is complete: all English keys, no extra key, every kept term
   for (const c of CATALOGS) assert.deepEqual(catalogProblems(c, en), [], c.meta.tag);
 });
 
+test("the catalog check reports a dropped placeholder and an added placeholder", () => {
+  const english = { messages: { a: "Hello, {name}", b: { one: "{count} item", other: "{count} items of {owner}" } } };
+  const tag = { tag: "xx" };
+  assert.deepEqual(catalogProblems({ meta: tag, messages: { a: "你好", b: { other: "{count} 项，{owner}" } } }, english), ["xx: key a lacks placeholder {name}"]);
+  assert.deepEqual(catalogProblems({ meta: tag, messages: { a: "你好，{name}，{user}", b: { one: "一项", other: "{count} 项，{owner}" } } }, english), [
+    "xx: key a adds placeholder {user}",
+    "xx: key b lacks placeholder {count}",
+  ]);
+});
+
 test("the catalog check reports a missing key, an extra key and a dropped kept term", () => {
   const english = { messages: { a: "Open a PR", b: { one: "{count} Agent", other: "{count} Agent tasks" }, c: "Plain" } };
   const tag = { tag: "xx" };
-  assert.deepEqual(catalogProblems({ meta: tag, messages: { a: "打开PR", b: "x" } }, english), ["xx: missing key c", "xx: key b lacks kept term Agent"]);
+  assert.deepEqual(catalogProblems({ meta: tag, messages: { a: "打开PR", b: "{count}" } }, english), ["xx: missing key c", "xx: key b lacks kept term Agent"]);
   assert.deepEqual(catalogProblems({ meta: tag, messages: { a: "打开PR", b: { one: "{count} Agent", other: "{count} Agent" }, c: "x", d: "y" } }, english), ["xx: extra key d"]);
   assert.deepEqual(catalogProblems({ meta: tag, messages: { a: "打开拉取请求", b: { few: "{count} 个", other: "{count} Agent" }, c: "x" } }, english), [
     "xx: key a lacks kept term PR",
