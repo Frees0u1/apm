@@ -53,15 +53,17 @@ const subjectOf = (value) => {
   return n;
 };
 
-// Adds a follow-up and returns it. input: { title, question, subject, hints, until }.
+// Adds a follow-up and returns it. input: { title, question, subject, hints, until, schedule: { time, days } }.
+// A schedule is checked like `scheduleFollowUp` checks it and stored on; the tick sets `nextReportAt`.
 export function addFollowUp(state, input, { by, now = Date.now() } = {}) {
+  const schedule = input.schedule ? { time: parseTime(input.schedule.time), days: parseDays(input.schedule.days) } : null;
   const record = {
     title: text(input.title, "title"),
     question: text(input.question, "question"),
     subject: subjectOf(input.subject),
     hints: (input.hints ?? []).map((h) => text(h, "hint")),
-    schedule: null,
-    scheduleOn: false,
+    schedule,
+    scheduleOn: schedule !== null,
     until: input.until == null ? null : parseDate(input.until),
     createdBy: by ?? null,
     createdAt: new Date(now).toISOString(),
@@ -79,8 +81,22 @@ export function addFollowUp(state, input, { by, now = Date.now() } = {}) {
   return added;
 }
 
-export const listFollowUps = (state) => read(state).followUps;
-export const getFollowUp = (state, id) => read(state).followUps.find((f) => f.id === id) ?? null;
+// A record from before `seenAt` existed reads as not seen.
+const withSeen = (f) => ({ ...f, seenAt: f.seenAt ?? null });
+export const listFollowUps = (state) => read(state).followUps.map(withSeen);
+export const getFollowUp = (state, id) => listFollowUps(state).find((f) => f.id === id) ?? null;
+
+// Marks the maintainer's read of the record: sets `seenAt`, inside the document's lock. Writes no event.
+export function markFollowUpSeen(state, id, { now = Date.now() } = {}) {
+  let out;
+  edit(state, (doc) => {
+    const cur = doc.followUps.find((f) => f.id === id);
+    if (!cur) throw missing(id);
+    out = { ...cur, seenAt: new Date(now).toISOString() };
+    return { ...doc, followUps: doc.followUps.map((f) => (f.id === id ? out : f)) };
+  });
+  return out;
+}
 
 // change: { time, days } sets the schedule and turns it on; { on: true|false } turns an existing schedule on or off.
 // Every change clears `nextReportAt`: the tick calculates it again from now, so a time of an old schedule never starts a report.
@@ -309,6 +325,7 @@ export function formatFollowUp(f) {
     `  last report: ${f.lastReportAt ?? "never"}`,
     ...(f.schedule && f.scheduleOn ? [`  next report: ${f.nextReportAt ?? "not set yet"}`] : []),
     ...(f.lastSkip ? [`  last skip: ${f.lastSkip.at} ${f.lastSkip.reason}`] : []),
+    ...(f.seenAt ? [`  seen: ${f.seenAt}`] : []),
   ].join("\n");
 }
 

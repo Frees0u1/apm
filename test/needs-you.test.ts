@@ -108,7 +108,7 @@ test("an older ask with only rule question is a Question, as the engine counts i
   const ask = { run: "r1", request: "q1", rule: "question", subject: "Which one?" };
   const model = classifyForYou({ permissions: [ask] } as never).needsYou as ForYou["needsYou"];
   assert.equal(model.items[0].category, "question");
-  assert.deepEqual(model.counts, { pr: 0, question: 1, approval: 0, run: 0 });
+  assert.deepEqual(model.counts, { pr: 0, question: 1, approval: 0, run: 0, followUp: 0 });
 });
 
 // Reviewer finding 2: a PR approved at its head stays out of Needs you while the engine hold still asks for approval.
