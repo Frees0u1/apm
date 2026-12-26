@@ -28,7 +28,7 @@ export function runLabels(run) {
 // later adds its number (`reviewer2`). The task is the title without its `[<agent>]` tag. A retry adds ` · attempt N`
 // after the task. The machine-readable facts are the apm.* labels, never the name: no code reads a name.
 export const RUN_TITLE_MAX = 80;
-const ROLE_KEYS = { planner: "plan", implementer: "impl", verifier: "verify", reviewer: "reviewer", setup: "setup" };
+const ROLE_KEYS = { planner: "plan", implementer: "impl", verifier: "verify", reviewer: "reviewer", setup: "setup", "follow-up": "follow-up" };
 const roleKey = (run) => {
   const key = ROLE_KEYS[run.role] ?? run.role;
   return run.role === "reviewer" && run.review?.slot > 0 ? `${key}${run.review.slot + 1}` : key;
@@ -39,8 +39,8 @@ function taskText(title = "") {
   return task.length > RUN_TITLE_MAX ? `${task.slice(0, RUN_TITLE_MAX - 1).trimEnd()}…` : task;
 }
 export function runTitle(run, title = "") {
-  const { issue = null, pr = null } = run.ref ?? {};
-  const prefix = [issue ? `#${issue}` : null, pr ? `PR${pr}` : null, roleKey(run)].filter(Boolean).join("/");
+  const { issue = null, pr = null, followUp = null } = run.ref ?? {};
+  const prefix = [issue ? `#${issue}` : null, pr ? `PR${pr}` : null, followUp, roleKey(run)].filter(Boolean).join("/");
   const task = !issue && !pr ? "" : taskText(title);
   const parts = [task ? `${prefix} ${task}` : prefix];
   if ((run.attempt ?? 1) > 1) parts.push(`attempt ${run.attempt}`);

@@ -30,11 +30,13 @@ The kit's policies, and the roles that use them:
 
 | Policy | Capabilities | Roles |
 | --- | --- | --- |
-| `read` | read, gh-read | planner |
+| `read` | read, gh-read | planner, follow-up |
 | `review` | read, gh-read | reviewer, verifier |
 | `implement` | read, test, write, git, push, gh-read, gh-write | implementer |
 | `setup` | read, write, git, push, gh-read, gh-write | setup |
 | `supervisor` | read, gh-read, gh-write, state | supervisor |
+
+The `follow-up` role ([engine.md](engine.md), Follow-up run) reads only. Its broker rules are the planner's read set with one change: `intake-file` is a plain deny, with no inline allow and no ask. It can run the read commands of every role. `apm-flow follow-up report` is a state write that only the supervisor and the maintainer run.
 
 `primary`, `install`, `paseo-plugin` and `admin` are in no kit policy. There is no merge capability: no agent merges (the engine process does, [merge.md](merge.md)); Tier 0 refuses `gh pr merge`, the merge API and `apm-flow merge` to every role whatever its policy, in the broker and in each provider's compiled deny rules. A local profile replaces a policy's list with `permissions.policies.<policy>: [capabilities]` ([config.md](config.md)); a grant (section 4) allows one kind of request.
 

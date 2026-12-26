@@ -14,8 +14,8 @@ import { safeRelPath } from "./safe-rel-path.mjs";
 import { DEFAULT_TRUSTED_DOMAINS, DOMAIN_PATTERN } from "./trusted-domains.mjs";
 
 export const KNOWN_PROVIDERS =["claude", "codex", "agy", "codebuddy", "opencode", "muse"];
-export const DISPATCH_ROLES = ["implementer", "planner", "verifier", "reviewer", "setup"];
-export const MODEL_ROLES = ["verifier", "reviewer", "planner", "setup"];
+export const DISPATCH_ROLES = ["implementer", "planner", "verifier", "reviewer", "setup", "follow-up"];
+export const MODEL_ROLES = ["verifier", "reviewer", "planner", "setup", "follow-up"];
 export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
 export const PERMISSION_MODES = ["accept-edits", "auto", "plan"];
 export const SCHEDULE_JOBS = ["report", "audit"];
@@ -27,7 +27,7 @@ export const EPIC_LABEL_DEF = { name: EPIC_LABEL, group: "mode", color: "3E4B9E"
 export const RUNTIME_KINDS =["override", "pause", "hold", "defer", "rule", "unattended-allow", "drain"];
 // Permission policies and capabilities (the kit's lists and the compiler: workflow/lib/policy.mjs).
 export const RULE_DECISIONS = ["allow", "ask", "deny"];
-export const RULE_ROLES = ["implementer", "setup", "verifier", "reviewer", "planner", "supervisor"];
+export const RULE_ROLES = ["implementer", "setup", "verifier", "reviewer", "planner", "follow-up", "supervisor"];
 export const POLICY_NAMES = ["read", "review", "implement", "setup", "supervisor"];
 export const CAPABILITY_NAMES = ["read", "test", "write", "git", "push", "gh-read", "gh-write", "state", "primary", "install", "paseo-plugin", "admin"];
 

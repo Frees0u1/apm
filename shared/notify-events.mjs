@@ -11,12 +11,16 @@ const whatOf = ({ ref, run, role }) => [refText(ref) ?? run, role].filter(Boolea
 const event = (id, category, severity, needsYou, template) => Object.freeze({ id, category, severity, needsYou, channel: "push", template });
 
 const report = (key) => ({ summary }) => ({ title: { key }, message: summary });
+const followUp = (key) => ({ summary, title }) => ({ title: { key }, message: [title, summary].filter(Boolean).join(": ") });
 const waiting = (key) => ({ waitMin, subject, ...rest }) => ({ key, vars: { what: whatOf(rest), waitMin, subject } });
 
 export const NOTIFY_EVENTS = Object.freeze([
   event("report.needs-you", "report", "high", true, report("kit.notify.report.needs-you.title")),
   event("report.status", "report", "info", false, report("kit.notify.report.status.title")),
   // The stall push also carries the summary: its title follows whether a decision waits on the maintainer (`needs`).
+  // A follow-up run's report (workflow/spec/engine.md, Follow-ups): `summary` is the agent's, `title` the follow-up's.
+  event("follow-up.report", "follow-up", "info", false, followUp("kit.notify.follow-up.report.title")),
+  event("follow-up.needs-you", "follow-up", "high", true, followUp("kit.notify.follow-up.needs-you.title")),
   event("engine.stalled", "engine", "high", true, (v) => report(v.needs ? "kit.notify.report.needs-you.title" : "kit.notify.report.status.title")(v)),
   event("engine.host-overloaded", "engine", "high", true, ({ repo, minutes, reason }) => ({
     title: { key: "kit.notify.engine.host-overloaded.title", vars: { repo, minutes } },

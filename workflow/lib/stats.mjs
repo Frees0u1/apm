@@ -58,6 +58,7 @@ const ROLE_MATCHERS = [
   ["verifier", [/apm-verifier|\bverify (?:PR|pull request)\b|\bverifier\b/i]],
   ["reviewer", [/code-review|review the changes|\breview(?:er)? slice|\breview round|\bround[ -]\d (?:code[ -])?review/i]],
   ["planner", [/\bplanner\b/i]],
+  ["follow-up", [/read-only follow-up run/i]],
 ];
 
 // Role, phase and numbers from a prompt. null when the text says nothing about an APM role.

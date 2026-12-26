@@ -1154,11 +1154,6 @@
       "count": 1
     }
   },
-  "workflow/lib/engine/runs.mjs": {
-    "no-nested-ternary": {
-      "count": 1
-    }
-  },
   "workflow/lib/engine/seed.mjs": {
     "complexity": {
       "count": 1

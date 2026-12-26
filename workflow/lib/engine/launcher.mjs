@@ -20,6 +20,7 @@ import { COMMIT, VERSION } from "../skills.mjs";
 import { handoverRange, readBinding, turnText } from "./implementers.mjs";
 import { readReview, reviewSummary } from "./reviews.mjs";
 import { listRuns } from "./runs.mjs";
+import { FOLLOW_UP_FENCE, FOLLOW_UP_SCHEMA, FOLLOW_UP_STATUSES, getFollowUp } from "./follow-ups.mjs";
 import { skillHints, skillsOf } from "../skill-check.mjs";
 import { SIGNALS } from "./subscription.mjs";
 import { readSnapshot } from "./snapshot.mjs";
@@ -173,6 +174,21 @@ function taskLines(job, config) {
         `Report \`reviewed\` with \`head\` (the full SHA you reviewed), \`focus\` and \`findings\` (empty when you found nothing); \`failed\` only when you could not review at all.`,
       ];
     }
+    case "follow-up": {
+      // The role brief: a follow-up run needs no skill. job.followUpRecord is the record the launcher read.
+      const f = job.followUpRecord ?? {};
+      const last = f.reports?.at(-1);
+      return [
+        `You are a read-only follow-up run. Answer the question of follow-up ${job.followUp}${f.title ? ` "${f.title}"` : ""} once, and report.`,
+        `Question: ${f.question ?? "(the record has no question)"}`,
+        `Subject: ${f.subject == null ? "none" : `issue or PR #${f.subject}`}`,
+        ...(f.hints?.length ? ["Hints:", ...f.hints.map((h) => `- ${h}`)] : []),
+        last ? `Last report (${last.at}): status ${last.status}; ${last.summary}${last.action ? `; action: ${last.action}` : ""}` : "Last report: none, this is the first.",
+        "You are in your own checkout of the default branch. Read only: write nothing to GitHub (no comment, label, review or issue), edit no file, run no `apm-flow request file`. Use `gh` and `git` to read.",
+        "If you find a new problem, put it in `action`. Do not file it yourself.",
+        `End your final message with one \`\`\`${FOLLOW_UP_FENCE} JSON block (see below). \`changes\` lists what changed since the last report, or is empty.`,
+      ];
+    }
     default:
       throw new Error(`the engine has no report envelope for the ${job.role} role`);
   }
@@ -250,6 +266,15 @@ export function maintainerDecisions(all, job, maintainers) {
 // A continued turn in a live session APM created (`job.continued`) got the schema in the session's first prompt, so one
 // pointer line replaces the schema; the envelope line (run id, statuses) and the outbox rule stay.
 export function reportContract(job, run, stablePrefix = false) {
+  if (job.role === "follow-up") {
+    return [
+      "## Your answer",
+      "",
+      "Nothing you write goes to GitHub: the engine reads your answer and stores it. Use repository-relative paths; put no token or private machine detail in it.",
+      `Your final message ends with exactly one \`\`\`${FOLLOW_UP_FENCE} fenced JSON block, nothing after it. Set "run": "${run}"; status is one of ${FOLLOW_UP_STATUSES.join(", ")}; summary is a non-empty string; changes is a list of strings; action is a string or null.`,
+      ...(job.continued ? [] : ["The block follows this JSON Schema:", "", "```json", JSON.stringify(FOLLOW_UP_SCHEMA), "```"]),
+    ].join("\n");
+  }
   if (!ROUTES[job.role]) throw new Error(`the engine has no report envelope for the ${job.role} role`);
   const intro = [
     "## Your report",
@@ -277,6 +302,11 @@ export function reportContract(job, run, stablePrefix = false) {
 // drops it for the others). Its strict mode needs every property required and no conditional keywords, so this is the
 // role's envelope flattened: one role, its statuses, run fixed.
 export function codexOutputSchema(job, run) {
+  // Strict mode: every property required, no conditional keywords, run fixed. A follow-up's `action` is nullable already.
+  if (job.role === "follow-up") {
+    const { $schema, title, ...schema } = FOLLOW_UP_SCHEMA;
+    return { ...schema, properties: { ...schema.properties, v: { type: "integer", enum: [1] }, run: { type: "string", enum: [run] }, action: { type: ["string", "null"] } } };
+  }
   const routes = ROUTES[job.role];
   const nullable = (type) => ({ type: [type, "null"] });
   const subscribe = { type: ["object", "null"], additionalProperties: false, required: ["signal", "target"], properties: { signal: { type: "string", enum: SIGNALS }, target: nullable("integer") } };
@@ -379,9 +409,10 @@ export function createLauncher(config, dir, { state = filesState(dir), backend =
       const isDesign = issueLabels.includes("Design");
       const hints = job.role === "implementer" && provider ? skillHints({ config, provider, design: isDesign }) : null;
       const preflightOn = config.handoverPreflight === true;
+      const followUpRecord = job.role === "follow-up" ? getFollowUp(state, job.followUp) : null;
       const common = {
         prompt: rolePrompt({
-          ...job, ...(provider ? { provider } : {}), phase: decision.job?.phase ?? job.phase, ...(verify ? { verify } : {}), ...(hints ? { skillHints: { ...hints, isDesign } } : {}), ...(wt?.spec?.mode === "existing" ? { heldBranch: wt.spec.branch } : {}),
+          ...job, ...(provider ? { provider } : {}), ...(followUpRecord ? { followUpRecord } : {}), phase: decision.job?.phase ?? job.phase, ...(verify ? { verify } : {}), ...(hints ? { skillHints: { ...hints, isDesign } } : {}), ...(wt?.spec?.mode === "existing" ? { heldBranch: wt.spec.branch } : {}),
           handoverPreflight: preflightOn,
         }, run.run, config),
         // The agent's name carries the issue's title whenever the run has an issue (the PR's title only for a PR without one).
