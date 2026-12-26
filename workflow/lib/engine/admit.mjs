@@ -18,7 +18,7 @@ import { toPaseo } from "./models.mjs";
 import { balancing, loadOf, pickProvider } from "./balancer.mjs";
 import { readUsage } from "./quota.mjs";
 import { activeByRole, listRuns, ownsTarget, refOf, ROLE_PHASE, RUN_ROLES } from "./runs.mjs";
-import { activeBindings, listBindings, sourceOf } from "./implementers.mjs";
+import { activeBindings, listBindings, readBinding, sourceOf } from "./implementers.mjs";
 import { openDecisions } from "./decisions.mjs";
 import { readWorks } from "./work.mjs";
 import { parseReviewCause, reviewerHeadOf, reviewerPrOf, reviewerSlotOf } from "./reviews.mjs";
@@ -124,7 +124,8 @@ function capacityGates(job, ctx, reasons) {
   const role = job.role;
   const cap = ctx.capacity?.[role] ?? capacityFor(config, role);
   const busy = ctx.active?.[role] ?? 0;
-  if (busy >= cap) reasons.push(`capacity: ${busy} of ${cap} ${role} slots busy`);
+  // The turn of a binding whose session is already live in the backend claims that session: it takes no new slot.
+  if (busy >= cap && !ctx.orphanTurn) reasons.push(`capacity: ${busy} of ${cap} ${role} slots busy`);
   if (role === "implementer" && isNewWork(job) && ctx.bound && !ctx.bound.has(job.issue)) {
     const open = maxOpenIssuesFor(config);
     const held = ctx.activeBound?.size ?? ctx.bound.size;
@@ -354,6 +355,13 @@ export function runtimeGates(store, { issue = null } = {}) {
   return out;
 }
 
+// The issues whose bound session is live in the backend with no live implementer run (`orphanLive`). Each takes one
+// implementer slot. `exceptIssue` leaves out the issue whose own turn is judged.
+export function orphanSlots(state, runs, exceptIssue = null) {
+  const covered = new Set(runs.filter((r) => r.role === "implementer" && ownsTarget(r)).map((r) => r.ref?.issue));
+  return listBindings(state).filter((b) => b.orphanLive && b.issue !== exceptIssue && !covered.has(b.issue)).map((b) => b.issue);
+}
+
 // Everything admit() needs. config is the effective config, dir the state directory (run registry), store the
 // ConfigStore (runtime layer). opts: { gh, job, now, issue,
 // openIssues, providerStatus }. ctx.plan is the plan gate's input (plan.mjs planState, plus `split`) for a new
@@ -362,6 +370,12 @@ export function gatherAdmitContext(config, dir, { state = filesState(dir), store
   const runs = listRuns(state);
   const activeRuns = runs.filter(ownsTarget).map((r) => ({ role: r.role, ref: refOf(r), pr: reviewerPrOf(r), run: r.run, slot: reviewerSlotOf(r), head: reviewerHeadOf(r), cause: r.startedBy?.cause ?? null }));
   const active = activeByRole(runs);
+  // A bound session live in the backend with no live run is a busy implementer slot for every other job. The turn of
+  // that same binding claims the session instead (capacityGates), unless it starts a new agent: a fresh session or an
+  // approved replacement takes a slot like any other start.
+  const mine = job.role === "implementer" && job.turn ? readBinding(state, job.issue) : null;
+  const orphanTurn = Boolean(mine?.orphanLive && !mine.freshSession && !mine.replaceApproved && orphanSlots(state, runs).includes(job.issue));
+  active.implementer = (active.implementer ?? 0) + orphanSlots(state, runs, job.issue).length;
   let prObj = pr;
   if (prObj === undefined && gh && job.pr) {
     try {
@@ -437,7 +451,7 @@ export function gatherAdmitContext(config, dir, { state = filesState(dir), store
     ? readWorks(state).find((w) => (w.action === "pause" || w.action === "close") && w.issue === job.issue) ?? null
     : null;
   return {
-    config, now, runs, activeRuns, active, bound: new Set(listBindings(state).map((b) => b.issue)),
+    config, now, runs, activeRuns, active, orphanTurn, bound: new Set(listBindings(state).map((b) => b.issue)),
     activeBound: new Set(activeBindings(state, runs).map((b) => b.issue)), plan, openDecision, pendingPause,
     ...runtimeGates(store, { issue: iss && job.issue ? { ...iss, number: iss.number ?? job.issue } : null }),
     issue: iss ?? null, pr: prObj ?? null, openIssues: open ?? null,

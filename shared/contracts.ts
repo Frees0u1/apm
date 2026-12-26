@@ -135,7 +135,7 @@ const settingsBase = z.object({
   // from Paseo's workspaces. Not `stats`, which in a repository's config names stats.prices.
   statsCheckouts: z.record(z.string(), z.string()).default({}),
   // The sidebar entry (docs/board.md "Sidebar"): lite is the icon row alone and reads nothing; rich adds a row each for the
-  // engine, open decisions, PRs to approve, runs and merges today, totalled over every board repository.
+  // engine, Needs you, In flight, runs and merges today, totalled over every board repository.
   sidebar: z.enum(["lite", "rich"]).default("lite"),
   // GitHub webhooks (docs/board.md "Live updates"): a listener on this host that GitHub reaches through a reverse
   // proxy or tunnel you run. Off by default; the board then only polls. host 127.0.0.1 accepts local connections only;
@@ -216,7 +216,9 @@ export const sidebarSummarySchema = z.object({
   engine: z.object({ running: z.number(), stopped: z.number(), error: z.number() }),
   // Repositories per supervisor mode; offline: the mode needs its agent now and none is online.
   supervisor: z.object({ idle: z.number(), copilot: z.number(), autopilot: z.number(), offline: z.number() }),
-  decisions: z.number(), toApprove: z.number(), running: z.number(), todayOpened: z.number(), todayMerged: z.number(),
+  needsYou: z.number(), inFlight: z.number(),
+  byRepo: z.array(z.object({ repo: z.string(), needsYou: z.number(), inFlight: z.number() })),
+  running: z.number(), todayOpened: z.number(), todayMerged: z.number(),
   errors: z.array(z.object({ repo: z.string(), message: z.string() })),
 });
 export type SidebarSummary = z.infer<typeof sidebarSummarySchema>;

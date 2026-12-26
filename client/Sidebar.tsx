@@ -5,7 +5,7 @@ import { useMemo, useState } from "react";
 import { Text, View } from "react-native";
 import { sidebarSummary, type SidebarSummary } from "../shared/contracts";
 import { apmSidebarIcon } from "./brand-svg";
-import { feedGate } from "./feed-gate";
+
 import { useT } from "./i18n";
 import { HAIRLINE, Press, TABULAR, UiContext, type Ui } from "./kit";
 import { useReduceMotion } from "./motion";
@@ -19,8 +19,8 @@ const ID = "apm";
 
 // Each tile's icon is the board's icon of the state it counts, and a press opens the view that lists it (Screen.tsx params).
 const TILES: Record<SidebarTile["id"], { shape: StateShape; state: string; view: string }> = {
-  decisions: { shape: "blocked", state: "blocked", view: "needs" },
-  approve: { shape: "threeQuarter", state: "pendingreview", view: "reviews" },
+  needsYou: { shape: "blocked", state: "blocked", view: "needs" },
+  inFlight: { shape: "threeQuarter", state: "pendingreview", view: "reviews" },
   running: { shape: "half", state: "working", view: "running" },
 };
 
@@ -31,14 +31,20 @@ export function EntryRow({ theme, currentScreen, openScreen }: PluginSidebarItem
 
 // The rich sidebar (docs/design.md 2.7): the APM row and one panel. It mounts only in rich mode: lite opens no subscription.
 // A new local day resubscribes with the new start of the day.
-export function RichSidebar(props: PluginSidebarItemProps) {
-  const { theme, layout, openScreen } = props;
+export function useSidebarSummary() {
   const dayStart = localDayStart(useNow(60_000));
   const [summary, setSummary] = useState<SidebarSummary | null>(null);
   const feed = useBoardSubscription(sidebarSummary as never, { dayStart }, (e) => setSummary(e as SidebarSummary));
-  // A failed or closed feed drops the old numbers; a stall before the first summary counts as failed too (client/feed-gate.ts).
+  const failed = feed.status === "error" || feed.status === "closed" || feed.stalled;
+  if (failed && summary) setSummary(null);
+  return { summary, failed, feed };
+}
+
+export function RichSidebar(props: PluginSidebarItemProps) {
+  const { theme, layout, openScreen } = props;
+  const { summary, failed, feed } = useSidebarSummary();
   const t = useT();
-  const view = sidebarView(summary, feed.status === "error" || feed.status === "closed" || feedGate(t, feed, summary !== null).state === "failed", t);
+  const view = sidebarView(summary, failed, t);
   const reduceMotion = useReduceMotion();
   const ui = useMemo<Ui>(
     () => ({ c: theme.colors, base: theme.colors, compact: layout.compact, touch: layout.compact || layout.platform !== "web", reduceMotion, multi: false }),
@@ -77,7 +83,7 @@ export function RichSidebar(props: PluginSidebarItemProps) {
             const { shape, state: kind, view: target } = TILES[tile.id];
             return (
               <Press key={tile.id} accessibilityRole="button" accessibilityLabel={`${tile.label} ${tile.value}`} onPress={go(target)}
-                style={{ flexBasis: 0, flexGrow: 1, minWidth: 0, minHeight: ui.touch ? 48 : 52, alignItems: "center", justifyContent: "center", gap: optical, borderRadius: radius.card }}>
+                style={{ flexBasis: 0, flexGrow: tile.id === "needsYou" ? 1.25 : 1, minWidth: 0, minHeight: ui.touch ? 48 : 52, alignItems: "center", justifyContent: "center", gap: optical, borderRadius: radius.card }}>
                 <View style={pair}>
                   <Icon icon={stateIcon(shape, tile.live ? stateFamily(kind) : null, dark, tile.live ? undefined : muted)} size={12} />
                   <Text style={{ ...type.heading, color: tile.live ? c.foreground : muted, fontVariant: TABULAR }}>{tile.value}</Text>

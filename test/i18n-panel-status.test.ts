@@ -1,12 +1,12 @@
 // The engine status words and the engine header line of shared/panel.ts in the board language (kit.panel.status.*).
 // Each helper with no translator gives English. A translator built on the English catalog must give the same text, so the
 // catalog cannot drift from the literals. The zh-CN translator leaves no English part in a line, except text the engine
-// writes itself (the slow-tick alert, the pause reason, an error) and glossary terms.
+// writes itself (the pause reason, an error, or a slow-tick alert from an older engine with no message) and glossary terms.
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ENGLISH, renderMessage, type Translate } from "../shared/i18n/render.mjs";
 import {
-  age, ago, capacityOverride, clock, engineHeader, engineWord, ENGINE_STATES, providerWord, quotaText, runPill, startedByText, untilText,
+  age, ago, capacityOverride, clock, engineHeader, engineWord, ENGINE_STATES, panelSchema, providerWord, quotaText, runPill, startedByText, untilText,
   type EngineStatus, type RunRow,
 } from "../shared/panel.ts";
 
@@ -54,7 +54,8 @@ const BRANCHES: Record<string, EngineStatus> = {
   runningIdle: status({}, { supervisorMode: "idle", attention: 0 }),
   runningSeen: status({}, { supervisor: { online: false, seen: at(90_000) }, supervisorMode: "copilot" }),
   runningNone: status({}, { supervisor: null, supervisorMode: "copilot" }),
-  runningSlow: status({}, { alerts: [{ kind: "slow-tick", text: "last tick took 41 s" }] }),
+  runningSlow: status({}, { alerts: [{ kind: "slow-tick", text: "last tick took 41 s (limit 60 s)", msg: { key: "kit.panel.status.header.slowTick", vars: { seconds: 41, limit: 60 } } }] }),
+  runningSlowLegacy: status({}, { alerts: [{ kind: "slow-tick", text: "last tick took 41 s (limit 60 s)" }] }),
 };
 
 test("every header branch reads the same through ENGLISH and through the English catalog", () => {
@@ -88,8 +89,8 @@ test("a zh-CN header line has no English part left", () => {
   assert.equal(line("running"), "心跳 12 秒前 · 监督者 copilot · 2 项需要处理");
   assert.equal(line("runningIdle"), "心跳 12 秒前 · 监督者空闲 · 0 项需要处理");
   assert.equal(line("runningSeen"), "心跳 12 秒前 · 监督者最后出现于 2 分钟前 · 0 项需要处理");
-  // The slow-tick text is the engine's own English string (workflow/lib/engine/tick.mjs). It has no message key yet.
-  assert.equal(line("runningSlow"), "心跳 12 秒前 · last tick took 41 s · 监督者 copilot · 0 项需要处理");
+  assert.equal(line("runningSlow"), "心跳 12 秒前 · 上次心跳用时 41 秒（上限 60 秒） · 监督者 copilot · 0 项需要处理");
+  assert.equal(line("runningSlowLegacy"), "心跳 12 秒前 · last tick took 41 s (limit 60 s) · 监督者 copilot · 0 项需要处理");
   assert.equal(line("runningNone"),"心跳 12 秒前 · 没有监督者 · 0 项需要处理");
   assert.equal(line("drainingOne"), "收尾中：还剩 1 个运行 · 由 alice · release");
   assert.equal(line("drainingMany"), "收尾中：还剩 3 个运行 · 由 alice");
@@ -174,4 +175,13 @@ test("provider, quota, capacity, run pill and started-by words", () => {
   assert.equal(startedByText(by({ kind: "board", by: "alice" }), "bob", zh), "alice");
   assert.equal(startedByText(by({ kind: "supervisor", by: "s1" }), null, zh), "监督者 s1");
   assert.equal(startedByText(by({ kind: "overseer" }), null, zh), "监督者");
+});
+
+test("panelSchema alerts accepts an optional msg and still accepts an alert without msg", () => {
+  const withMsg = [{ kind: "slow-tick", text: "last tick took 41 s (limit 60 s)", msg: { key: "kit.panel.status.header.slowTick", vars: { seconds: 41, limit: 60 } } }];
+  const withoutMsg = [{ kind: "slow-tick", text: "last tick took 41 s (limit 60 s)" }];
+  const noVars = [{ kind: "slow-tick", text: "last tick took 41 s (limit 60 s)", msg: { key: "kit.panel.status.header.slowTick" } }];
+  assert.deepEqual(panelSchema.shape.alerts.parse(withMsg), withMsg);
+  assert.deepEqual(panelSchema.shape.alerts.parse(withoutMsg), withoutMsg);
+  assert.deepEqual(panelSchema.shape.alerts.parse(noVars), noVars);
 });

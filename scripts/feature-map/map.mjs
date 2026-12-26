@@ -16,8 +16,8 @@ export const GROUPS = [
   { view: "Board", file: "Screen.tsx", component: "ApmScreen", controls: [["Reset APM settings", '{t("shell.resetSettingsA11y")}']] },
   { view: "Toolbar", file: "Screen.tsx", component: "Toolbar", controls: [["Refresh", '{t("common.refresh")}'], ["Settings", '{t("settings.board.title")}'], ["View tabs", '{t("shell.tabsA11y")}']] },
   {
-    view: "Repository title", file: "RepoTitle.tsx", component: "RepoTitle", sheets: [["Repository sheet", '{t("shell.repo.title")}']],
-    controls: [["Repository", '{t("shell.repo.changeA11y", { repo: p.repo })}'], ["Repository choice", "{r}"]],
+    view: "Repository title", file: "RepoTitle.tsx", component: "RepositoryPicker", note: "The title shows the Needs you total for other repositories. The sheet shows each other repository’s count. Zero counts stay hidden.", sheets: [["Repository sheet", '{t("shell.repo.title")}']],
+    controls: [["Repository", '{total ? t("shell.repo.changeCountA11y", { repo: p.repo, count: total }) : t("shell.repo.changeA11y", { repo: p.repo })}'], ["Repository choice", '{count ? t("shell.repo.rowCountA11y", { repo: r, count }) : r}']],
   },
   { view: "Onboarding", file: "SettingsView.tsx", component: "Onboarding", controls: [["Connect repository", '{t("settings.board.connectA11y")}']] },
 
@@ -265,7 +265,7 @@ export const GROUPS = [
   },
 
   // ── Sidebar ──────────────────────────────────────────────────
-  { view: "Rich sidebar", file: "Sidebar.tsx", component: "RichSidebar", controls: [["Engine and supervisor", "{state}"], ["Retry", '{t("sidebar.retryA11y")}'], ["Count", "{`${tile.label} ${tile.value}`}"], ["Today", "{today}"], ["New request", '{t("sidebar.newRequest")}']] },
+  { view: "Rich sidebar", file: "Sidebar.tsx", component: "RichSidebar", controls: [["Engine and supervisor", "{state}"], ["Retry", '{t("sidebar.retryA11y")}'], ["Needs you, In flight and Running", "{`${tile.label} ${tile.value}`}"], ["Today", "{today}"], ["New request", '{t("sidebar.newRequest")}']] },
 
   // ── Settings ─────────────────────────────────────────────────
   {

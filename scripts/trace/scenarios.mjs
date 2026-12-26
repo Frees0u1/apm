@@ -37,14 +37,14 @@ const SCENARIOS = [
       { label: "a Ready issue starts an implementer", issues: [["Ready"]] },
       { label: "the implementer asks for a permission", act: (c) => c.mem.ask(c.run("implementer")) },
       { label: "the maintainer answers it in Paseo", act: (c) => c.mem.answer(c.run("implementer")) },
-      { label: "the implementer ends with an awaiting-approval report; routing starts the verifier", act: (c) => c.mem.finish(c.run("implementer"), reportText({ role: "implementer", issue: 12, pr: 30, status: "awaiting-approval", next: "verify" }), c.at()) },
+      { label: "the implementer ends with an awaiting-approval report; routing starts the verifier", prs: true, act: (c) => c.mem.finish(c.run("implementer"), reportText({ role: "implementer", issue: 12, pr: 30, status: "awaiting-approval", next: "verify" }), c.at()) },
     ],
   },
   {
     name: "verifier-pass",
     steps: [
       { label: "a Ready issue starts an implementer", issues: [["Ready"]] },
-      { label: "the implementer hands over; the verifier starts", act: (c) => c.mem.finish(c.run("implementer"), reportText({ role: "implementer", issue: 12, pr: 30, status: "awaiting-approval", next: "verify" }), c.at()) },
+      { label: "the implementer hands over; the verifier starts", prs: true, act: (c) => c.mem.finish(c.run("implementer"), reportText({ role: "implementer", issue: 12, pr: 30, status: "awaiting-approval", next: "verify" }), c.at()) },
       { label: "the verifier passes the head", act: (c) => c.mem.finish(c.run("verifier"), reportText({ role: "verifier", issue: 12, pr: 30, status: "pass", next: "maintainer", head: HEAD }), c.at()) },
     ],
   },
@@ -52,7 +52,7 @@ const SCENARIOS = [
     name: "verifier-fail",
     steps: [
       { label: "a Ready issue starts an implementer", issues: [["Ready"]] },
-      { label: "the implementer hands over; the verifier starts", act: (c) => c.mem.finish(c.run("implementer"), reportText({ role: "implementer", issue: 12, pr: 30, status: "awaiting-approval", next: "verify" }), c.at()) },
+      { label: "the implementer hands over; the verifier starts", prs: true, act: (c) => c.mem.finish(c.run("implementer"), reportText({ role: "implementer", issue: 12, pr: 30, status: "awaiting-approval", next: "verify" }), c.at()) },
       { label: "the verifier fails the head", act: (c) => c.mem.finish(c.run("verifier"), reportText({ role: "verifier", issue: 12, pr: 30, status: "fail", next: "implementer", head: HEAD }), c.at()) },
     ],
   },
