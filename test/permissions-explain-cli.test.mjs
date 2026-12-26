@@ -75,6 +75,10 @@ test("supervisor reads a decoded file through a pipe; every write or file form k
     assert.equal(explainJson("supervisor", line).decision, "ask", line);
   }
   assert.equal(explainJson("supervisor", "awk 1 /private/tmp/pr.diff").decision, "ask");
+  // xargs adds stdin words to the decode command (`-o <path>`, a file operand), so it is no bare filter.
+  for (const line of ["echo -o x | xargs base64 -d", "echo f | xargs base64 -d"]) {
+    assert.equal(explainJson("supervisor", line).decision, "ask", line);
+  }
 });
 
 test("the explain hint never holds the text null (#2072)", () => {

@@ -437,6 +437,8 @@ function classifyGit(part, git, ctx) {
   if (!same && isQuery(git.words.join(" "))) return null;
   // The listing `find` is the part's own command too: `xargs` adds words from stdin (`-delete`, `-exec`, a path) and `env -C` changes the directory.
   if (!same && git.words[0] === "find") return null;
+  // The `base64` decode filter likewise: `xargs` adds stdin words (`-o <path>`, a file operand) that the exact-line shape never saw.
+  if (!same && git.words[0] === "base64") return null;
   const c = classifyWords(git.words.join(" "), same ? ctx : { ...ctx, npmScripts: null }, git.words, same ? literalWords(part) : null);
   return c && ["git", "push"].includes(c.cap) && leavesWorktree(git, ctx) ? null : c;
 }
