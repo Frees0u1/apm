@@ -199,6 +199,21 @@ export function withoutWrappers(words) {
   }
 }
 
+// Whether a wrapper of the chain is `xargs`: it adds words from stdin to the command, and the broker cannot see them.
+export function throughXargs(words) {
+  let w = words;
+  while (w.length) {
+    const head = cmdName(w[0]);
+    const skip = WRAPPERS[head];
+    if (!skip) return false;
+    if (head === "xargs") return true;
+    const next = skip(w);
+    if (next.length === w.length) return false;
+    w = next;
+  }
+  return false;
+}
+
 // Whether every `time` of the wrapper chain has no option or only `-p`. `withoutWrappers` looks through any one option
 // (so the deny rules see the command behind it); the classification approves only the plain forms: `-o file` writes a
 // file and `-v` or `--` are not known to do less.

@@ -12,7 +12,7 @@ import { READ_UNSAFE, SORT_WRITE, cdTarget, dataEnv, expands, findStarts, inScra
 import { lookup } from "./manifest.mjs";
 import { fileReads, fileWrites, literalWords, parseCommand, simples, stripGitGlobals } from "./parse-cmd.mjs";
 import { NPM_ROOT, NPM_VIEW, PASEO_READ, dryRunQuery, helpQuery, isQuery, providerInfoQuery } from "./read-queries.mjs";
-import { optionCommands, plainTiming, runs, withoutNodeProfiling, withoutWrappers } from "./rules.mjs";
+import { optionCommands, plainTiming, runs, throughXargs, withoutNodeProfiling, withoutWrappers } from "./rules.mjs";
 import { isInside } from "./paths.mjs";
 import { dotGlob, inDoubleQuotes, writeOut } from "./shell-loop.mjs";
 
@@ -427,7 +427,7 @@ function outputOutside(git, ctx) {
 
 // The class of the part's words, git's safe global options removed.
 function requiresDirectCall(words) {
-  return words[0] === "base64" || words[0] === "fold" || APM_VERSION.test(words.join(" "));
+  return words[0] === "find" || words[0] === "base64" || words[0] === "fold" || APM_VERSION.test(words.join(" "));
 }
 
 function classifyGit(part, git, ctx) {
@@ -440,11 +440,12 @@ function classifyGit(part, git, ctx) {
   }
   // `npm run` and the paseo and npm queries are judged only as the part's own command: a wrapper (`env npm_config_…=x npm run`, `env -C`, `xargs`) is dropped by withoutWrappers.
   if (!same && isQuery(git.words.join(" "))) return null;
-  // The listing `find` is the part's own command too: `xargs` adds words from stdin (`-delete`, `-exec`, a path) and `env -C` changes the directory.
-  if (!same && git.words[0] === "find") return null;
-  // The `base64` decode filter likewise: `xargs` adds stdin words (`-o <path>`, a file operand) that the exact-line shape never saw.
+  // The listing `find` and the `base64` decode filter are the part's own command too: `xargs` adds words from stdin (`-delete`, `-exec`, `-o <path>`, a path) and `env -C` changes the directory.
   if (!same && requiresDirectCall(git.words)) return null;
   const c = classifyWords(git.words.join(" "), same ? ctx : { ...ctx, npmScripts: null }, git.words, same ? literalWords(part) : null);
+  // No command behind `xargs` has a class from its visible words: the stdin words (`sort -o <path>`, a second `uniq` operand, a file for `cat`) are not visible here. The `xargs sh -c` form is approved through `xargsOk`, not through this class.
+  // An apm-flow command keeps its manifest answer: the manifest judges the command name, which xargs cannot change, and a role it does not allow is denied.
+  if (!same && throughXargs(part.words)) return c && "apm" in c ? c : null;
   return c && ["git", "push"].includes(c.cap) && leavesWorktree(git, ctx) ? null : c;
 }
 

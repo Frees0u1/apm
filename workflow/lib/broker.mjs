@@ -29,7 +29,7 @@ import { unwrapShellC, expandLoop } from "./shell-loop.mjs";
 import { FORBIDDEN_UNLESS_GRANTED } from "./policy.mjs";
 import { providerInfoQuery } from "./read-queries.mjs";
 import { needsRule } from "./needs-rule.mjs";
-import { DENY_HINTS, KIT_RULES, UNREADABLE_COMMAND, firstRule, invariant, optionCommands, plainTiming, runs, scanText, withoutWrappers } from "./rules.mjs";
+import { DENY_HINTS, KIT_RULES, UNREADABLE_COMMAND, firstRule, invariant, optionCommands, plainTiming, runs, scanText, throughXargs, withoutWrappers } from "./rules.mjs";
 
 export { expandLoop };
 export { MAX_GRANT_PATTERN, covers, isNativeQuestion, normalize, patternFor, reportQuestion, tooSpecific } from "./broker-request.mjs";
@@ -91,8 +91,9 @@ function isMedia(words, bad, partCtx, scratch) {
 }
 
 // Whether the part is a local command (broker-local.mjs): one no other check names, whose paths stay in the worktree.
+// A command behind `xargs` is not local from its visible words: xargs adds stdin words (a path outside the worktree, `sort -o`). Only the `xargs sh -c` form that xargsScript read (`xargsOk`) is.
 const isLocalPart = (part, f, partCtx) =>
-  !f.c && !f.media && !part.braced && !f.opts.length && plainTiming(part.words) && ((!!part.xargsOk && !!partCtx.worktree && !partCtx.leaves) || isLocal(part, withoutWrappers(part.words), partCtx));
+  !f.c && !f.media && !part.braced && !f.opts.length && plainTiming(part.words) && ((!!part.xargsOk && !!partCtx.worktree && !partCtx.leaves) || (!throughXargs(part.words) && isLocal(part, withoutWrappers(part.words), partCtx)));
 
 // A `sed -i` whose every file word names a file in the supervisor's memory directory (rule `memory-write`). The script
 // is in the grammar of broker-sed.mjs (no `w`, `r`, `e`, no `-f`), the part has no redirect, variable or substitution, and
