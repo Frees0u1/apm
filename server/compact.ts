@@ -8,7 +8,7 @@ import { FINISHED_STATES, needsAttention, type Inbox, type MergeEntry, type Merg
 type Obj = Record<string, unknown>;
 
 // A copy of `o` without the keys whose value is null, undefined or an empty list. `keep` names keys that stay as they are.
-export function dropEmpty<T extends Obj>(o: T, keep: readonly string[] = []): Partial<T> {
+function dropEmpty<T extends Obj>(o: T, keep: readonly string[] = []): Partial<T> {
   const out: Obj = {};
   for (const [k, v] of Object.entries(o)) {
     if (!keep.includes(k) && (v === null || v === undefined || (Array.isArray(v) && v.length === 0))) continue;
@@ -82,7 +82,7 @@ export function compactRuns(e: RunsEvent): Obj {
 // an override, so `false` and null stay there.
 const RUNTIME_UNUSED = ["scope", "stall", "autoResumeOnQuota", "quotaArmed", "quotaTargets", "stopped"];
 const RUNTIME_FLAGS = ["drain", "noNew", "hard", "expired", "paused", "closing"];
-export function compactRuntimeEntry(e: RuntimeEntry): Obj {
+function compactRuntimeEntry(e: RuntimeEntry): Obj {
   const out: Obj = {};
   for (const [k, v] of Object.entries(e)) {
     if (RUNTIME_UNUSED.includes(k) || v === undefined) continue;
