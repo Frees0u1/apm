@@ -18,7 +18,8 @@ import type { createLineReader } from "./line.ts";
 import { parseCliJson, type ReadArgs, type WorkerOp } from "./apm-worker.ts";
 import { forYouOf, type ForYouRecords } from "./for-you.ts";
 import { lineAtSchema, lineBriefSchema } from "../shared/agents-line.ts";
-import { attentionPageSchema, changeErrors, configViewSchema, handbackCheckSchema, inboxItems, liveInboxSchema, liveRunsSchema, liveRuntimeSchema, liveSidebarSchema, liveStatusSchema, mergedPageSchema, MERGED_PAGE, notifyLogSchema, panelSupervisorMode, parseNonBlockingWait, RUNS_PAGE, runsPageSchema, type ConfigView, type EngineStatus, type AskDraft, type ForYou, type ForYouFeed, type HostState, type Inbox, type IntakeDraftEdit, type LiveSidebar, type Panel } from "../shared/panel.ts";
+import { windowSpeedSample, type QuotaWindow, type UsageSample } from "../shared/burn-rate.ts";
+import { attentionPageSchema, changeErrors, configViewSchema, handbackCheckSchema, inboxItems, liveInboxSchema, liveRunsSchema, liveRuntimeSchema, liveSidebarSchema, liveStatusSchema, mergedPageSchema, MERGED_PAGE, notifyLogSchema, panelSupervisorMode, parseNonBlockingWait, RUNS_PAGE, runsPageSchema, type ConfigView, type EngineStatus, type AskDraft, type ForYou, type ForYouFeed, type HostState, type Inbox, type IntakeDraftEdit, type LiveSidebar, type Panel, type ProviderBlock } from "../shared/panel.ts";
 
 export type ApmDeps = {
   // The repository's checkout on this host, or null.
@@ -110,16 +111,53 @@ export function inboxCount(p: Pick<Panel, "decisions" | "permissions" | "mergeQu
   return inboxItems(p).length;
 }
 
+function compactWindow(w: QuotaWindow): QuotaWindow {
+  const { history: _history, ...rest } = w;
+  return { ...rest, speed: windowSpeedSample(w) };
+}
+
+function compactProvider(prov: ProviderBlock): ProviderBlock {
+  if (!prov.quota) return prov;
+  const poolWindows = prov.quota.poolWindows
+    ? Object.fromEntries(Object.entries(prov.quota.poolWindows).map(([k, ws]) => [k, ws.map(compactWindow)]))
+    : undefined;
+  return {
+    ...prov,
+    quota: {
+      ...prov.quota,
+      windows: prov.quota.windows.map(compactWindow),
+      ...(poolWindows !== undefined ? { poolWindows } : {}),
+    },
+  };
+}
+
 // The part of a read each subscription pushes.
-export function partOf(repo: string, part: Part, r: Read, host: HostState | null, now: number) {
+export function partOf(repo: string, part: Part, r: Read, host: HostState | null, at: number | { now: number; compact?: boolean }) {
+  const now = typeof at === "number" ? at : at.now;
+  const compact = typeof at === "number" ? false : Boolean(at.compact);
   const p = r.panel;
   const decisions = p?.decisions ?? [];
   if (part === "inbox") return { repo, decisions: p?.decisions ?? [], permissions: p?.permissions ?? [], noVerdict: p?.noVerdict ?? [], mergeQueue: p?.mergeQueue ?? null, supervisorMode: p?.supervisorMode, supervisorInbox: p?.supervisorInbox ?? null, error: r.error } satisfies Inbox;
   if (part === "runs") return { repo, runs: p?.runs ?? [], runsTotal: p?.runsTotal ?? 0, runsMore: p?.runsMore ?? 0, runsCursor: p?.runsCursor ?? null, queued: p?.queued ?? [], error: r.error };
   if (part === "runtime") return { repo, entries: p?.runtime ?? [], error: r.error ?? p?.runtimeError ?? null };
+  let statusPanel: EngineStatus["panel"] = null;
+  if (p) {
+    if (compact) {
+      const outbox = p.outbox ?? [];
+      statusPanel = {
+        health: p.health, stale: p.stale, alerts: p.alerts, supervisorMode: panelSupervisorMode(p), supervisorDeadLetters: p.supervisorDeadLetters ?? 0, supervisor: p.supervisor ?? p.overseer ?? null, nonBlocking: p.nonBlocking, hostThrottle: p.hostThrottle ?? null, preflight: p.preflight, profile: p.profile,
+        providers: p.providers ? p.providers.map(compactProvider) : p.providers,
+        capacity: p.capacity, attention: p.attention, queue: p.queue, narrative: p.narrative ?? null,
+        outboxSummary: { count: outbox.length, newestAt: outbox[0]?.at ?? null },
+        watch: p.watch,
+      } as EngineStatus["panel"];
+    } else {
+      statusPanel = { health: p.health, stale: p.stale, alerts: p.alerts, supervisorMode: panelSupervisorMode(p), supervisorDeadLetters: p.supervisorDeadLetters ?? 0, supervisor: p.supervisor ?? p.overseer ?? null, nonBlocking: p.nonBlocking, hostThrottle: p.hostThrottle ?? null, preflight: p.preflight, profile: p.profile, providers: p.providers, capacity: p.capacity, attention: p.attention, queue: p.queue, narrative: p.narrative ?? null, outbox: p.outbox ?? [], watch: p.watch, models: p.models ?? [] } as EngineStatus["panel"];
+    }
+  }
   const status: EngineStatus = {
     repo, at: new Date(now).toISOString(), host: host ?? (r.checkout ? { checkout: r.checkout, running: false, lastTick: null, error: null } : null), error: r.error,
-    panel: p ? { health: p.health, stale: p.stale, alerts: p.alerts, supervisorMode: panelSupervisorMode(p), supervisorDeadLetters: p.supervisorDeadLetters ?? 0, supervisor: p.supervisor ?? p.overseer ?? null, nonBlocking: p.nonBlocking, hostThrottle: p.hostThrottle ?? null, preflight: p.preflight, profile: p.profile, providers: p.providers, capacity: p.capacity, attention: p.attention, queue: p.queue, narrative: p.narrative ?? null, outbox: p.outbox ?? [], watch: p.watch, models: p.models ?? [] } as EngineStatus["panel"] : null,
+    panel: statusPanel,
     pauses: (p?.runtime ?? []).filter((e) => e.kind === "pause"),
     overrides: (p?.runtime ?? []).filter((e) => e.kind === "override"),
     openDecisions: decisions.filter((d) => (d.notifySupervisor ?? d.notifyOverseer) !== false).length,
@@ -374,12 +412,12 @@ export function createApm(deps: ApmDeps) {
 
   // A subscription: pushes the part now, every PUSH_MS (FALLBACK_MS when the engine host serves the repository), and right after a write to the repository, until aborted.
   // Every subscription here also sends a heartbeat every HEARTBEAT_MS once it is open (`heartbeat`).
-  async function watch(repo: string, part: Part, push: (event: unknown) => Promise<void> | void, signal: AbortSignal) {
+  async function watch(repo: string, part: Part, push: (event: unknown) => Promise<void> | void, signal: AbortSignal, opts?: { compact?: boolean }) {
     await deps.checkRepo(repo);
     if (signal.aborted) return;
     let last = "";
     const emit = async (r: Read, now: number) => {
-      const event = partOf(repo, part, r, deps.host(repo), now);
+      const event = partOf(repo, part, r, deps.host(repo), opts?.compact ? { now, compact: true } : now);
       const key = JSON.stringify({ ...event, at: undefined });
       if (key === last || signal.aborted) return;
       last = key;
@@ -651,6 +689,36 @@ export function createApm(deps: ApmDeps) {
     explain: async (repo: string, key: string) => (await readOnly(repo, ["config", "explain", key, "--json"])).json as { key: string; value?: unknown },
     // The notification log, newest first (`notify log --json`): read when the page opens, so the one-shot CLI is enough.
     notifyLog: async (repo: string) => ({ entries: notifyLogSchema.parse((await readOnly(repo, ["notify", "log", "--json"])).json) }),
+    // On-demand supervisor outbox messages from the cached status part (starts no new engine read within READ_TTL_MS).
+    async outboxList(repo: string) {
+      await deps.checkRepo(repo);
+      const snap = await read(repo, "status");
+      if (snap.error) throw new Error(snap.error);
+      return { messages: snap.panel?.outbox ?? [] };
+    },
+    // On-demand 12-hour quota window history for one provider from the cached status part (starts no new engine read within READ_TTL_MS).
+    async quotaHistory(repo: string, provider: string) {
+      await deps.checkRepo(repo);
+      const snap = await read(repo, "status");
+      if (snap.error) throw new Error(snap.error);
+      const prov = snap.panel?.providers?.find((p) => p.name === provider);
+      if (!prov?.quota) return { windows: [] };
+      const seen = new Set<string>();
+      const windows: { id: string | null; name: string; pool: string | null; history: UsageSample[] }[] = [];
+      const add = (w: QuotaWindow) => {
+        const id = w.id ?? null;
+        const pool = w.pool ?? null;
+        const key = `${id ?? ""}\0${w.name}\0${pool ?? ""}`;
+        if (seen.has(key)) return;
+        seen.add(key);
+        windows.push({ id, name: w.name, pool, history: w.history ?? [] });
+      };
+      for (const w of prov.quota.windows) add(w);
+      for (const ws of Object.values(prov.quota.poolWindows ?? {})) {
+        for (const w of ws) add(w);
+      }
+      return { windows };
+    },
     // The first history page reads with no `before`; a `before` that names no stored run restarts at the first page.
     runsPage: async (repo: string, before?: string) => runsPageSchema.parse(await pollRead(repo, "runs", { all: true, since: "24h", ...(before ? { before } : {}), limit: RUNS_PAGE })),
     // One older page of Recently merged (MERGED_PAGE rows): the merges before `before`, newest first. GitHub cannot sort by merge
