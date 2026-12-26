@@ -167,12 +167,15 @@ function findMatchingParen(tokens, start) {
 
 function parseRuleCall(innerTokens) {
   const kw = new Map();
-  for (const part of splitTopLevel(innerTokens)) {
+  let positionalPattern = null;
+  for (const [idx, part] of splitTopLevel(innerTokens).entries()) {
     if (part.length >= 3 && part[0].kind === "ident" && isPunct(part[1], "=")) kw.set(part[0].value, part.slice(2));
+    else if (idx === 0) positionalPattern = part;
   }
   const dec = kw.get("decision");
-  if (dec?.length !== 1 || dec[0].kind !== "str" || dec[0].value !== "allow") return [];
-  return parsePatternValue(kw.get("pattern") ?? []);
+  // In Codex execpolicy Starlark, `decision` defaults to "allow" when omitted.
+  if (dec !== undefined && (dec.length !== 1 || dec[0].kind !== "str" || dec[0].value !== "allow")) return [];
+  return parsePatternValue(kw.get("pattern") ?? positionalPattern ?? []);
 }
 
 // Extract user-level `prefix_rule(..., decision="allow")` entries from a Codex `.rules` file.

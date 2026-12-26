@@ -158,10 +158,14 @@ test("codex: parseAllowRules extracts allow rules across formats and ignores for
     'helper.prefix_rule(pattern=["docker", "push"], decision="allow")',
     'prefix_rule(pattern=["git", "push"], decision="allow")',
     'prefix_rule(pattern=["echo", "hello world"], decision="allow")',
+    'prefix_rule(pattern=["git", "merge"])',
+    'prefix_rule(["cargo", "publish"])',
+    'prefix_rule(["git", "rebase"], decision="allow")',
+    'prefix_rule(["git", "stash"], decision="forbidden")',
   ].join("\n");
   assert.deepEqual(
     parseAllowRules(sample).map((r) => r.command),
-    ["git push", "npm publish", "git reset", "git clean", "echo 'hello world'"],
+    ["git push", "npm publish", "git reset", "git clean", "echo 'hello world'", "git merge", "cargo publish", "git rebase"],
   );
   assert.deepEqual(parseAllowRules(""), []);
   assert.deepEqual(parseAllowRules('prefix_rule(pattern=[], decision="allow")'), []);

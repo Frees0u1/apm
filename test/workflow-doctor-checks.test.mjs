@@ -319,6 +319,7 @@ test("codex.userRules: asks the broker per Codex role, warns on unapproved allow
   const rulesFile = path.join(rulesDir, "default.rules");
   const content = [
     'prefix_rule(pattern=["git", "status"], decision="allow")',
+    'prefix_rule(pattern=["git", "diff"], decision="allow")',
     'prefix_rule(pattern=["git", "push"], decision="allow")',
     'prefix_rule(pattern=["git", "commit", "-m"], decision="allow")',
     'prefix_rule(pattern=["npm", "publish"], decision="allow")',
@@ -342,6 +343,8 @@ test("codex.userRules: asks the broker per Codex role, warns on unapproved allow
   assert.doesNotMatch(warn.detail, /`git status`/);
   assert.doesNotMatch(warn.detail, /`gh pr merge`/);
   assert.doesNotMatch(warn.detail, /`apm-flow request file`/);
+  // `git diff` is approved by the broker as a bare command, but a prefix also allows `--output=<path>` outside the sandbox.
+  assert.match(warn.detail, /`git diff` \([^)]*implementer[^)]*\)/);
   assert.match(warn.detail, /`git push` \([^)]*planner[^)]*reviewer[^)]*verifier[^)]*\)/);
   assert.match(warn.detail, /`npm publish` \([^)]*implementer[^)]*\)/);
   assert.match(warn.detail, /`cargo publish` \([^)]*implementer[^)]*\)/);
@@ -378,12 +381,31 @@ test("codex.userRules: asks the broker per Codex role, warns on unapproved allow
   });
   assert.match(granted.detail, /`docker push` \(supervisor\)/);
 
-  // Rules file with only approved commands passes.
+  // Rules file with only safe read prefixes passes.
   const safeDir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-codex-safe-"));
   t.after(() => fs.rmSync(safeDir, { recursive: true, force: true }));
-  fs.writeFileSync(path.join(safeDir, "default.rules"), 'prefix_rule(pattern=["git", "status"], decision="allow")\n');
+  fs.writeFileSync(
+    path.join(safeDir, "default.rules"),
+    [
+      'prefix_rule(pattern=["git", "status"], decision="allow")',
+      'prefix_rule(pattern=["git", "rev-parse"], decision="allow")',
+      'prefix_rule(pattern=["git", "merge-base"], decision="allow")',
+      'prefix_rule(pattern=["git", "ls-files"], decision="allow")',
+    ].join("\n") + "\n",
+  );
   const ok = providerUserRulesCheck(allCodex, "codex", { rulesDir: safeDir, cwd: repo });
   assert.deepEqual([ok.id, ok.ok, ok.level, ok.fix], ["codex.userRules", true, "warn", null]);
+
+  // An unreadable .rules file warns and names the file instead of reporting ok.
+  const unreadable = providerUserRulesCheck(allCodex, "codex", {
+    rulesDir: safeDir,
+    cwd: repo,
+    read: () => { throw new Error("EACCES"); },
+  });
+  assert.equal(unreadable.id, "codex.userRules");
+  assert.equal(unreadable.ok, false);
+  assert.equal(unreadable.level, "warn");
+  assert.match(unreadable.detail, /could not read 1 file\(s\) in \$CODEX_HOME\/rules: default\.rules/);
 });
 
 test("runDoctor emits codex.userRules when Codex is configured", (t) => {

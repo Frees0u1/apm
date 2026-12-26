@@ -9,11 +9,15 @@ import { brokerContext, requestFor } from "./explain.mjs";
 import { POLICY_ROLES, rolePolicy } from "./policy.mjs";
 import { parseTarget, roleProviders } from "./providers.mjs";
 import { PROVIDER_IDS, providerFor } from "./providers/index.mjs";
+import { SAFE_READ_PREFIXES } from "./providers/tool-rules.mjs";
 import { supervisorCandidates } from "./engine/supervisor-agent.mjs";
 import { stateDir } from "./state.mjs";
 
 const MAX_SHOWN = 10;
 const REGISTRY_COMMANDS = new Set(["npm", "go", "pip", "uv"]);
+const SAFE_PREFIX_WORDS = SAFE_READ_PREFIXES.map((cmd) => cmd.split(" "));
+
+const isSafeReadPrefix = (words) => SAFE_PREFIX_WORDS.some((p) => words.length >= p.length && p.every((w, i) => words[i] === w));
 
 // Roles in the current config that can run on `provider` (worker roles via roleProviders, supervisor via candidates).
 function rolesForProvider(config, provider) {
@@ -24,26 +28,29 @@ function rolesForProvider(config, provider) {
 }
 
 function readRuleFiles(dir, ext, { exists, readdir, read }) {
-  if (!exists(dir)) return { readable: true, texts: [] };
+  if (!exists(dir)) return { readable: true, texts: [], unread: [] };
   let names;
   try {
     names = readdir(dir);
   } catch (e) {
     ignore(`cannot list user rules directory ${dir}`, e);
-    return { readable: false, texts: [] };
+    return { readable: false, texts: [], unread: [] };
   }
   const files = [...names].filter((n) => typeof n === "string" && n.endsWith(ext)).sort();
   const texts = [];
+  const unread = [];
   for (const name of files) {
     const full = path.join(dir, name);
     try {
       const text = read(full);
       if (typeof text === "string") texts.push(text);
+      else unread.push(name);
     } catch (e) {
       ignore(`cannot read user rules file ${name}`, e);
+      unread.push(name);
     }
   }
-  return { readable: true, texts };
+  return { readable: true, texts, unread };
 }
 
 function collectAllowRules(texts, parseAllowRules) {
@@ -76,7 +83,12 @@ function findUnapproved(allowRules, { config, provider, roles, grants, cwd, stat
         return decide({ run: { role: rs.role, provider }, policy: rs.policy, grants, request, ctx }).decision !== "approve";
       })
       .map((rs) => rs.role);
-    if (blockedRoles.length) unapproved.push({ command: rule.command, roles: blockedRoles });
+    // An argv prefix also allows arbitrary trailing options outside the sandbox (for example `git diff --output=...`).
+    // Only the safe read prefixes (SAFE_READ_PREFIXES) have no option that writes or runs a program; every other
+    // allow rule warns, using the broker result to name unapproved roles (or all Codex roles when all approve the bare prefix).
+    if (blockedRoles.length || !isSafeReadPrefix(rule.words)) {
+      unapproved.push({ command: rule.command, roles: blockedRoles.length ? blockedRoles : roles });
+    }
   }
   return unapproved;
 }
@@ -92,17 +104,24 @@ function resolveOpts(config, opts) {
   return { grants: opts.grants ?? [], cwd, state, env, home, exists, readdir, read, rulesDir: opts.rulesDir ?? null };
 }
 
-function formatWarning(id, spec, provider, unapproved) {
+function formatWarning(id, spec, provider, unapproved, unread) {
   const display = spec.displayDir || "$CODEX_HOME/rules";
   const ext = spec.ext || ".rules";
-  const shown = unapproved.slice(0, MAX_SHOWN).map((u) => `\`${u.command}\` (${u.roles.join(", ")})`).join("; ");
-  const more = unapproved.length > MAX_SHOWN ? `; and ${unapproved.length - MAX_SHOWN} more` : "";
   const label = spec.name || provider;
+  const parts = [];
+  if (unapproved.length) {
+    const shown = unapproved.slice(0, MAX_SHOWN).map((u) => `\`${u.command}\` (${u.roles.join(", ")})`).join("; ");
+    const more = unapproved.length > MAX_SHOWN ? `; and ${unapproved.length - MAX_SHOWN} more` : "";
+    parts.push(`${unapproved.length} user-level allow rule(s) in ${display} skip the sandbox and broker: ${shown}${more}`);
+  }
+  if (unread.length) {
+    parts.push(`could not read ${unread.length} file(s) in ${display}: ${unread.join(", ")}`);
+  }
   return {
     id,
     ok: false,
     level: "warn",
-    detail: `${unapproved.length} user-level allow rule(s) in ${display} skip the sandbox and broker: ${shown}${more}`,
+    detail: parts.join("; "),
     fix: `Review ${display}/*${ext} and remove allow rules that ${label} engine runs must not bypass. If you remove a rule, ${label} asks again for that command in every project, also outside APM. APM never edits the rules file.`,
   };
 }
@@ -118,16 +137,14 @@ export function providerUserRulesCheck(config, provider, opts = {}) {
   const r = resolveOpts(config, opts);
   const id = `${provider}.userRules`;
   const display = spec.displayDir || "$CODEX_HOME/rules";
-  const { readable, texts } = readRuleFiles(r.rulesDir ?? spec.dir(r.env, r.home), spec.ext || ".rules", r);
+  const { readable, texts, unread } = readRuleFiles(r.rulesDir ?? spec.dir(r.env, r.home), spec.ext || ".rules", r);
   if (!readable) return { id, ok: true, level: "warn", detail: `not checked: ${display} is not readable in this session`, fix: null };
 
   const allowRules = collectAllowRules(texts, spec.parseAllowRules);
+  const unapproved = allowRules.length ? findUnapproved(allowRules, { config, provider, roles, grants: r.grants, cwd: r.cwd, state: r.state }) : [];
+  if (unapproved.length || unread.length) return formatWarning(id, spec, provider, unapproved, unread);
   if (!allowRules.length) return { id, ok: true, level: "warn", detail: `no user-level allow rules in ${display}`, fix: null };
-
-  const unapproved = findUnapproved(allowRules, { config, provider, roles, grants: r.grants, cwd: r.cwd, state: r.state });
-  if (!unapproved.length) return { id, ok: true, level: "warn", detail: `${allowRules.length} user-level allow rule(s) in ${display}, all approved by the broker`, fix: null };
-
-  return formatWarning(id, spec, provider, unapproved);
+  return { id, ok: true, level: "warn", detail: `${allowRules.length} user-level allow rule(s) in ${display}, all approved by the broker`, fix: null };
 }
 
 // Run user-rules checks for every registered provider that defines a userRules hook and runs at least one role.
