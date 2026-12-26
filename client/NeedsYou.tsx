@@ -450,7 +450,9 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
     }
     // A note typed for this option goes with a tap on its own button, so the text is never dropped.
     const typed = noting?.id === o.id ? note.trim() : "";
-    void p.send(repo, key, () => decide({ repo, id: d.id, option: o.id, ...(typed ? { note: typed } : {}) }), `${d.id}: ${renderedLabel(o)}`);
+    void p.send(repo, key, () => decide({ repo, id: d.id, option: o.id, ...(typed ? { note: typed } : {}) }), `${d.id}: ${renderedLabel(o)}`).then((ok) => {
+      if (ok && noting?.id === o.id) { setNoteFor(null); setNote(""); }
+    });
   };
   // One choice and its control: the identifier plus label (an A to F or number id reads as `C. label`),
   // the effect, and the pros and cons when the record has them. An old record shows its effect only.
@@ -555,7 +557,7 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
         {d.refused ? <InlineError text={t("needsYou.decision.refused", { reason: d.refused })} /> : null}
         {f?.failure?.denials?.length ? <Meta text={t("needsYou.decision.brokerDenied", { list: f.failure.denials.map((x) => `${x.shape} (${x.rule})`).join(", ") })} /> : null}
         {renderOptions(choices, (o) => (
-          <View style={{ flexDirection: "row", alignItems: "center", gap: optical }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: optical, maxWidth: "100%" }}>
             <Btn kind={primary?.id === o.id ? "accent" : "secondary"} label={optionLabel(o)} a11y={t("needsYou.decision.answerA11y", { id: d.id, label: optionLabel(o), effect: renderedEffect(o) })} disabled={p.locked || !!busy}
               onPress={() => answer(o)} />
             {optionalNote(d, o) ? (
