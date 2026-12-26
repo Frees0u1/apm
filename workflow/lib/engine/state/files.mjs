@@ -25,6 +25,7 @@ const SINGLE_FILES = {
   "supervisor-outbox": "supervisor-outbox.json",
   usage: "usage.json",
   "usage-history": "usage-history.json",
+  "quota-refresh": "quota-refresh.json",
   "quota-rejections": "quota-rejections.json",
   preflight: "preflight.json",
   seen: "blocked-seen.json",

@@ -395,3 +395,25 @@ test("for-you server: forwards autopilot supervisorMode, supervisorInbox, and mi
   assert.equal(pushed[0].forYou.needsYou.total, 2);
   ctl.abort();
 });
+
+test("for-you server: a compact subscription gets the compact model, a plain one the full model, from the same cached reads (AC-3)", async () => {
+  const f = fakes();
+  f.state.decisions = [ask("d-1")];
+  const apm = createApm(f.deps);
+  const full: ForYouFeed[] = [];
+  const compact: ForYouFeed[] = [];
+  const ctl = new AbortController();
+  await apm.watchForYou(REPO, (e) => void (isHeartbeat(e) || full.push(e)), ctl.signal);
+  await apm.watchForYou(REPO, (e) => void (isHeartbeat(e) || compact.push(e)), ctl.signal, { compact: true });
+  assert.equal(full.length, 1);
+  assert.equal(compact.length, 1);
+  // The full event is what the schema accepts unchanged; the compact one is smaller and parses to the same cards.
+  assert.deepEqual(forYouFeed.event.parse(full[0]), full[0]);
+  assert.ok(JSON.stringify(compact[0]).length < JSON.stringify(full[0]).length);
+  const parsed = forYouFeed.event.parse(compact[0]) as ForYouFeed;
+  assert.deepEqual(parsed.forYou.needsYou.items.map((i) => i.key), full[0].forYou.needsYou.items.map((i) => i.key));
+  assert.deepEqual(parsed.forYou.needsYou.counts, full[0].forYou.needsYou.counts);
+  assert.equal("code" in compact[0].forYou.needsYou.items.find((i) => i.kind === "pr")!, false);
+  assert.equal("code" in full[0].forYou.needsYou.items.find((i) => i.kind === "pr")!, true);
+  ctl.abort();
+});

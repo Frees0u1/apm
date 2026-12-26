@@ -62,7 +62,14 @@ const OPS = {
   },
   "config-view": (_args, { d, root }) => {
     const primary = d.primaryRoot(root);
-    return d.configView(d.configStore(root), { primary }).json;
+    // A config that does not load is what this page reports (`sources` carries the errors): it only loses the permission lists.
+    let config;
+    try {
+      config = d.loadConfig(root);
+    } catch {
+      config = undefined;
+    }
+    return d.configView(d.configStore(root), { primary, config }).json;
   },
 };
 

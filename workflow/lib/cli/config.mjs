@@ -24,8 +24,15 @@ export async function config(cli) {
   if (sub && !sub.startsWith("-")) cli.fail(await cli.usage(cmd));
   const view = flag("--view");
   if (view || flag("--sources")) {
-    const { store, primary } = v2ctx();
-    return cli.emit(cmd, () => (view ? v2.configView(store, { primary }) : v2.configSources(store, { json: flag("--json"), primary })));
+    const { store, primary, root } = v2ctx();
+    const loaded = () => {
+      try {
+        return loadConfig(root);
+      } catch {
+        return undefined; // the view reports the broken config itself; it only loses the permission lists
+      }
+    };
+    return cli.emit(cmd, () => (view ? v2.configView(store, { primary, config: loaded() }) : v2.configSources(store, { json: flag("--json"), primary })));
   }
   const repoConfig = loadRepoConfig();
   const { root, files, ...effective } = repoConfig;
@@ -54,9 +61,22 @@ function permissionsPolicy(cli, { repoRoot, loadConfig, policy, agy, parseTarget
 }
 
 // What the broker does with the requests it saw before (design 7.5).
-function permissionsReplay(cli, { config: repoConfig, store, dir, permExplain }) {
+// --since is an ISO time or a duration (7d, 12h). With --match the command previews a candidate entry instead.
+async function permissionsReplay(cli, { config: repoConfig, store, dir, permExplain }) {
   const since = cli.option("--since", null);
-  const r = permExplain.replay({ config: repoConfig, grants: store.localPermissions(), dir, since });
+  const from = /^\d+[dh]$/.test(since ?? "") ? (await lib("stats")).parseSince(since) : since;
+  const match = cli.option("--match", null);
+  if (match !== null) {
+    const candidate = { role: cli.option("--role", "*"), match, decision: cli.option("--decision", "allow"), scope: cli.option("--scope", "local") };
+    let r;
+    try {
+      r = permExplain.replayCandidate({ config: repoConfig, dir, since: from, candidate });
+    } catch (e) {
+      return cli.fail(e.message);
+    }
+    return cli.print(cli.flag("--json") ? JSON.stringify(r, null, 2) : `${candidate.decision} ${candidate.role}: ${match} [${candidate.scope}] matches ${r.matched} of ${r.total} requests${since ? ` since ${since}` : ""}${r.unjudged ? `; ${r.unjudged} not judged, worktree unknown or gone` : ""}${r.skipped ? `; ${r.skipped} could not be rebuilt` : ""}`);
+  }
+  const r = permExplain.replay({ config: repoConfig, grants: store.localPermissions(), dir, since: from });
   if (cli.flag("--json")) return cli.print(JSON.stringify({ ...r, allowed: [...r.allowed], denied: [...r.denied], granted: [...r.granted], entries: [...r.entries], unjudged: [...r.unjudged] }, null, 2));
   return cli.print(permExplain.formatReplay(r, { profile: store.active() ?? "default", since }));
 }

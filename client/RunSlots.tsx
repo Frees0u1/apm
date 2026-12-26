@@ -41,8 +41,9 @@ export function RunSlotsPanel(p: Props) {
   const now = useNow(1000);
   // The cells always come from the live feed rows: attention and history sections never move them.
   const slots = useMemo(() => (p.data && p.status?.panel ? runSlots(p.status.panel.capacity, p.data) : null), [p.data, p.status?.panel]);
-  // The card follows its run's newest row, and shows no more when the feed no longer lists the run.
-  const live = shown ? p.data?.find((r) => r.run === shown.run.run) ?? null : null;
+  // The card follows its run's newest row, and shows no more when the feed no longer lists the run. A compact feed leaves out
+  // a finished run that holds no slot: the card of an ended cell then follows the row of the All · 24 h history.
+  const live = shown ? p.data?.find((r) => r.run === shown.run.run) ?? p.history.rows?.find((r) => r.run === shown.run.run) ?? null : null;
   // A status with no panel never fills the cells: say why, and no skeleton.
   const noPanel = noPanelText(t, p.status);
   if (noPanel) return <View style={{ gap: space[2] }}><Title text={t("runs.title")} /><InlineError text={t("runs.noPanel", { reason: noPanel })} /></View>;
