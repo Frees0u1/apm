@@ -57,6 +57,62 @@ export const STALE_KEYS = {
   "intake.language": staleMessage("intake.language", "submit.language"),
 };
 const REMOVED_KEYS = ["maxImplementers"];
+
+// A key the schema renamed: reading a config that still has it is a warning and its value goes to the new key
+// (applyRenamedKeys); writing it stays refused (STALE_KEYS).
+export const RENAMED_KEYS = {
+  "dispatch.maxImplementers": "dispatch.capacity.implementer",
+  "intake.language": "submit.language",
+};
+// An old value that carries no setting: the repository wrote it as "no language", so the new key keeps its default.
+const EMPTY_OLD_VALUE = { "intake.language": (v) => v === "" || v === null };
+
+// The raw mapping of one config layer with every renamed key moved to its new name (a copy; the input stays as it
+// was). Returns { raw, warnings, found }: found lists the old keys that were present. A new key set in the same
+// layer wins over the old one. Run it on each layer before the layers merge, so a profile's old key still overrides
+// the repository's new key.
+export function applyRenamedKeys(raw) {
+  const warnings = [];
+  const found = [];
+  if (!isObj(raw)) return { raw, warnings, found };
+  // A parent of the new key that holds a bad value (capacity: 7) stops the rename: the old key stays as it is, so the
+  // normal check still reports both the bad parent and the old key.
+  const badParent = (to) => {
+    let at = raw;
+    for (const p of splitKey(to).slice(0, -1)) {
+      at = at?.[p];
+      if (at !== undefined && at !== null && !isObj(at)) return true;
+    }
+    return false;
+  };
+  const present = Object.keys(RENAMED_KEYS).filter((from) => {
+    const [head, key] = splitKey(from);
+    return isObj(raw[head]) && raw[head][key] !== undefined && !badParent(RENAMED_KEYS[from]);
+  });
+  if (!present.length) return { raw, warnings, found };
+  const out = structuredClone(raw);
+  for (const from of present) {
+    const to = RENAMED_KEYS[from];
+    const [head, key] = splitKey(from);
+    const toPath = splitKey(to);
+    const value = out[head][key];
+    delete out[head][key];
+    if (!Object.keys(out[head]).length) delete out[head];
+    found.push(from);
+    let target = out;
+    for (const p of toPath.slice(0, -1)) target = isObj(target?.[p]) ? target[p] : undefined;
+    const fix = "run `apm-flow migrate` to rewrite the file";
+    if (target?.[toPath.at(-1)] !== undefined) warnings.push(`${from}: renamed to ${to}, and ${to} is set too; ${to} wins and ${from} is ignored; ${fix}`);
+    else if (EMPTY_OLD_VALUE[from]?.(value)) warnings.push(`${from}: renamed to ${to}; its empty value is dropped and ${to} keeps its default; ${fix}`);
+    else {
+      let at = out;
+      for (const p of toPath.slice(0, -1)) at = isObj(at[p]) ? at[p] : (at[p] = {});
+      at[toPath.at(-1)] = value;
+      warnings.push(`${from}: renamed to ${to}; its value is used as ${to}; ${fix}`);
+    }
+  }
+  return { raw: out, warnings, found };
+}
 // The refusal for a key that is not in the schema: a removed key names its migration.
 export const notAKey = (key, hint = "") => STALE_KEYS[Array.isArray(key) ? key.join(".") : String(key)] ?? `${key}: not a config key${hint}`;
 
@@ -367,6 +423,12 @@ export function validateValue(value, n = SCHEMA, at = []) {
     return r.errors.length === 0;
   };
   if (value === undefined) return { errors, warnings };
+  // A whole config: a renamed key is a warning, and its value is checked under the new name.
+  if (n === SCHEMA && !at.length) {
+    const r = applyRenamedKeys(value);
+    warnings.push(...r.warnings);
+    value = r.raw;
+  }
   CHECKS[n.t]?.(value, n, { errors, warnings, where, at, check });
   return { errors, warnings };
 }

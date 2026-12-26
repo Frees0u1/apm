@@ -46,20 +46,48 @@ function loadConfig(store) {
   return validateConfig(r.config).config;
 }
 
-test("capacity: every layer and runtime entry with dispatch.maxImplementers is an error that names apm-flow migrate", () => {
+test("capacity: an old dispatch.maxImplementers in any layer is a warning that applies its value; writes still refuse it", () => {
   const { store } = setup({ example: withOldKey(3) });
   profile(store, "p", "dispatch:\n  maxImplementers: 2\n");
-  const profileErrors = resolveConfig(store, { profile: "p", runtime: false }).errors;
-  assert.ok(profileErrors.some((e) => /^profile p: dispatch\.maxImplementers: removed; run `apm-flow migrate`/.test(e)), profileErrors.join());
-  assert.match(validateConfig({ maintainers: ["alice"], dispatch: { maxImplementers: 3 } }).errors.join(), /apm-flow migrate/, "the merged config (the repository layer) is refused");
-  assert.throws(() => store.writeProfileText("q", "dispatch:\n  maxImplementers: 2\n", { by: "alice" }), /apm-flow migrate/);
+  const r = resolveConfig(store, { profile: "p", runtime: false, includeKit: false });
+  assert.deepEqual(r.errors, []);
+  assert.ok(r.warnings.some((w) => /^profile p: dispatch\.maxImplementers: renamed to dispatch\.capacity\.implementer; .*apm-flow migrate/.test(w)), r.warnings.join());
+  assert.ok(r.warnings.some((w) => /apm\.example\.yml: dispatch\.maxImplementers: renamed to/.test(w)), "the repository layer warns too");
+  assert.equal(r.config.dispatch.capacity.implementer, 2, "the profile's old key still overrides the repository's old key");
+  const merged = validateConfig({ maintainers: ["alice"], dispatch: { maxImplementers: 3 } });
+  assert.deepEqual(merged.errors.filter((e) => /dispatch|maxImplementers/.test(e)), [], "the label errors of this bare input are not about the key");
+  assert.equal(merged.config.dispatch.capacity.implementer, 3);
+  assert.match(merged.warnings.join(), /apm-flow migrate/);
+  assert.throws(() => store.writeProfileText("q", "dispatch:\n  maxImplementers: 2\n", { by: "alice" }), /dispatch\.capacity\.implementer.*|apm-flow migrate/);
   assert.throws(() => store.editProfile("p", "dispatch.maxImplementers", 2, { by: "alice" }), /apm-flow migrate/);
   assert.throws(() => store.addRuntime({ kind: "override", key: "dispatch.maxImplementers", value: 1, reason: "x", by: "alice" }), /apm-flow migrate/);
-  // A runtime override already on disk makes the resolved config invalid.
-  fs.writeFileSync(store.runtimeFile, JSON.stringify({ version: 1, entries: [{ id: "o1", kind: "override", at: "2026-12-18T09:00:00Z", by: "alice", key: "dispatch.maxImplementers", value: 1 }] }));
+  // A runtime override already on disk applies to the new key, with a warning, and the new key's own override wins.
+  fs.writeFileSync(store.runtimeFile, JSON.stringify({ version: 1, entries: [
+    { id: "o2", kind: "override", at: "2026-12-18T09:00:00Z", by: "alice", key: "dispatch.capacity.implementer", value: 4 },
+    { id: "o1", kind: "override", at: "2026-12-18T09:00:00Z", by: "alice", key: "dispatch.maxImplementers", value: 1 },
+  ] }));
   store.use("p", "alice");
-  assert.ok(resolveConfig(store).errors.some((e) => /^runtime o1: dispatch\.maxImplementers: removed; run `apm-flow migrate`/.test(e)));
-  assert.throws(() => loadConfig(store), /apm-flow migrate/);
+  const live = resolveConfig(store, { includeKit: false });
+  assert.deepEqual(live.errors, []);
+  assert.ok(live.warnings.some((w) => /^runtime o1: dispatch\.maxImplementers is renamed to dispatch\.capacity\.implementer/.test(w)));
+  assert.equal(live.config.dispatch.capacity.implementer, 4);
+  assert.equal(loadConfig(store).dispatch.capacity.implementer, 4);
+});
+
+test("capacity: both keys in one layer keep the new key and warn about the conflict", () => {
+  const { store } = setup();
+  profile(store, "p", "dispatch:\n  maxImplementers: 9\n  capacity:\n    implementer: 3\n");
+  const r = resolveConfig(store, { profile: "p", runtime: false, includeKit: false });
+  assert.deepEqual(r.errors, []);
+  assert.equal(r.config.dispatch.capacity.implementer, 3);
+  assert.ok(r.warnings.some((w) => /dispatch\.maxImplementers: renamed to dispatch\.capacity\.implementer, and dispatch\.capacity\.implementer is set too; .*apm-flow migrate/.test(w)));
+});
+
+test("capacity: a bad value on the old key is still an error", () => {
+  const { store } = setup();
+  profile(store, "p", "dispatch:\n  maxImplementers: many\n");
+  const r = resolveConfig(store, { profile: "p", runtime: false });
+  assert.ok(r.errors.some((e) => /dispatch\.capacity\.implementer: a whole number/.test(e)), r.errors.join());
 });
 
 test("capacity: a profile that sets only capacity.implementer sets the cap everywhere; the default is 5 and other roles keep theirs", () => {
@@ -77,12 +105,12 @@ test("capacity: a profile that sets only capacity.implementer sets the cap every
   assert.equal(capacityFor(cfg, "planner"), 2);
 });
 
-test("capacity: loading a config never removes the old key (upgradeProfiles leaves it for migrate)", () => {
+test("capacity: loading a config never removes the old key (upgradeProfiles leaves it for migrate), and its value applies", () => {
   const { store } = setup();
   profile(store, "p", "dispatch:\n  maxImplementers: 2\n");
   store.use("p", "alice");
   assert.deepEqual(upgradeProfiles(store, NOW), []);
-  assert.throws(() => loadConfig(store), /apm-flow migrate/);
+  assert.equal(loadConfig(store).dispatch.capacity.implementer, 2);
   assert.match(read(store.profileFile("p")), /maxImplementers: 2/);
 });
 

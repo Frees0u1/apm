@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import YAML from "yaml";
-import { GRANT, misplacedKeys, nodeAt, notAKey, PERMISSION_ENTRY, RULE_DECISIONS, RUNTIME_KINDS, splitKey, validateRuntimeEntry, validateValue } from "../../../shared/config-schema.mjs";
+import { applyRenamedKeys, GRANT, misplacedKeys, nodeAt, notAKey, PERMISSION_ENTRY, RULE_DECISIONS, RUNTIME_KINDS, STALE_KEYS, splitKey, validateRuntimeEntry, validateValue } from "../../../shared/config-schema.mjs";
 import { activeEntries, normalizeEntries, selectEntry, validateEntry } from "./permission-entries.mjs";
 import { KIT_TEMPLATES_DIR, PROFILE_NAME, TEMPLATES_DIR, repoConfigDir, stateDirOf } from "./paths.mjs";
 // A cycle with resolve.mjs, used only at call time: a profile write is checked against the effective config.
@@ -55,9 +55,11 @@ export function parseUntil(value, now = Date.now()) {
 export const isExpired = (entry, now = Date.now()) => typeof entry?.until === "string" && Date.parse(entry.until) <= now;
 
 // Checks one profile's raw mapping: types, unknown keys, and keys a profile may not hold (repository facts).
+// A renamed key (RENAMED_KEYS) is a warning here, and its value is checked and placed under the new name.
 export function validateProfile(raw, label) {
-  const { extends: ext, ...values } = isObj(raw) ? raw : {};
-  const { errors, warnings } = validateValue(isObj(raw) ? values : raw);
+  const { extends: ext, ...own } = isObj(raw) ? raw : {};
+  const { raw: values } = applyRenamedKeys(own);
+  const { errors, warnings } = validateValue(isObj(raw) ? own : raw);
   const out = { errors: errors.map((e) => `${label}: ${e}`), warnings: warnings.map((w) => `${label}: ${w}`) };
   // A profile is complete on its own: a base it once named would silently stop applying, so say so.
   if (ext !== undefined) out.errors.push(`${label}: extends is not supported; a profile is complete on its own (copy a template with apm-flow profile new <name> --from repo:<template>)`);
@@ -178,7 +180,8 @@ export class ConfigStore {
   }
 
   // The body of writeProfileText; the caller holds the lock, so a read-modify-write (editProfile) is one step.
-  #writeProfileLocked(name, text, { by, replace = false, event = "profile.write" } = {}) {
+  // keep: old keys the text may hold, because its source (a copied profile or template) already holds them.
+  #writeProfileLocked(name, text, { by, replace = false, event = "profile.write", keep = [] } = {}) {
     const file = this.profileFile(name);
     let raw;
     try {
@@ -188,6 +191,14 @@ export class ConfigStore {
     }
     if (!isObj(raw)) throw new Error(`profile ${name}: must be a mapping`);
     const { errors } = validateProfile(raw, `profile ${name}`);
+    // Reading an old key only warns; a write must not add one (a key the file has already stays, until apm-flow migrate).
+    const kept = [...keep];
+    try {
+      kept.push(...applyRenamedKeys(fs.existsSync(file) ? YAML.parse(fs.readFileSync(file, "utf8")) : null).found);
+    } catch (e) {
+      ignore("an unreadable current file keeps no old key", e);
+    }
+    for (const k of applyRenamedKeys(raw).found) if (!kept.includes(k)) errors.push(`profile ${name}: ${STALE_KEYS[k]}`);
     if (!errors.length) errors.push(...this.#newEffectiveErrors(name, raw));
     if (errors.length) throw new Error(`not written:\n- ${errors.join("\n- ")}`);
     if (fs.existsSync(file) && !replace) throw new Error(`profile ${name} exists; not replaced`);
