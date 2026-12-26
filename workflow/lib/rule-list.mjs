@@ -68,7 +68,7 @@ export function effectiveRules({ config, layers = [], grants = [], unattended = 
 
 const tierZeroRows = (role) => TIER0_INVARIANTS.filter((i) => !i.except.includes(role)).map((i) => ({ layer: "tier0", decision: "deny", pattern: `invariant:${i.name}`, source: "kit", file: KIT_RULES_FILE }));
 
-const grantRows = (grants, role, file) => grants.filter((g) => g.role === role || g.role === "*").map((g) => ({ layer: "grant", decision: "allow", pattern: g.pattern, source: "grant", file: file ?? null, note: join(g.id, g.role === "*" ? "any role" : null, untilNote(g.until)) }));
+const grantRows = (grants, role, file) => grants.filter((g) => g.role === role || g.role === "*").map((g) => ({ layer: "grant", decision: "allow", pattern: g.pattern, source: "grant", file: file ?? null, note: join(g.id, g.role === "*" ? "any role" : null, g.provider ? `provider ${g.provider}` : null, untilNote(g.until)) }));
 
 const configRows = (config, layers, role) => (config?.permissions?.rules?.[role] ?? []).map((rule) => {
   const from = ruleSource(layers, role, rule);

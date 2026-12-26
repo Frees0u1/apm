@@ -24,7 +24,7 @@ test("the Tier 0 list names every invariant that invariant() and tierZero() can 
 
 test("every role lists its entries in broker order, and the supervisor leaves out the two work invariants", () => {
   const config = { permissions: { rules: { implementer: [rule("command foo *", "allow")] } } };
-  const grants = [{ id: "grant-1", role: "implementer", pattern: "command bar *", until: "2030-01-01T00:00:00Z" }, { id: "grant-2", role: "*", pattern: "command baz *" }, { id: "grant-3", role: "planner", pattern: "command no *" }];
+  const grants = [{ id: "grant-1", role: "implementer", pattern: "command bar *", until: "2030-01-01T00:00:00Z" }, { id: "grant-2", role: "*", pattern: "command baz *", provider: "codex" }, { id: "grant-3", role: "planner", pattern: "command no *" }];
   const unattended = [{ id: "run-1", role: "implementer", until: "2030-01-01T00:00:00Z", by: "alice" }, { id: "run-2", role: "planner" }];
   for (const role of POLICY_ROLES) {
     const list = effectiveRules({ config, grants, unattended, role });
@@ -45,6 +45,7 @@ test("every role lists its entries in broker order, and the supervisor leaves ou
   assert.deepEqual(grantRows.map((e) => e.pattern), ["command bar *", "command baz *"], "grants for the role or `*`");
   assert.match(grantRows[0].note, /grant-1.*until 2030/);
   assert.equal(grantRows[0].file, "g.yml");
+  assert.match(grantRows[1].note, /grant-2.*any role.*provider codex/);
   const run = impl.entries.filter((e) => e.layer === "runtime");
   assert.equal(run.length, 1);
   assert.equal(run[0].decision, "allow");
