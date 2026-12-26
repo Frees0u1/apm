@@ -603,6 +603,25 @@ test("engine host: logs deduplicated version and skills drift on startup and tic
   void host.stop();
 });
 
+test("engine host: a config warning is logged once for each change and never becomes the repository's error (#2092)", async () => {
+  const clock = fakeClock();
+  const logs: string[] = [];
+  const warning = "intake.language: renamed to submit.language; its value is used as submit.language; run `apm-flow migrate` to rewrite the file";
+  let health: HostTick["health"] = { intervalSeconds: 30, configWarnings: [warning] };
+  const host = createEngineHost({ repos: async () => ["acme/widgets"], checkoutOf: async () => "/repo", tick: async () => ({ errors: [], health }), log: (m) => logs.push(m), ...clock });
+  await host.start();
+  await clock.advance(0);
+  await clock.advance(30_000);
+  const warned = logs.filter((l) => /engine acme\/widgets: config warning: /.test(l));
+  assert.equal(warned.length, 1, "the same warning is logged once");
+  assert.ok(warned[0].includes(warning));
+  assert.equal(host.status().find((r) => r.repo === "acme/widgets")?.error, null, "a warning sets no error");
+  health = { intervalSeconds: 30 };
+  await clock.advance(30_000);
+  assert.equal(logs.filter((l) => /config warning cleared/.test(l)).length, 1);
+  void host.stop();
+});
+
 test("engine host: plugin drift is a warning once per on-disk version, at start and mid-run, and the ticks go on (#2093)", async () => {
   const clock = fakeClock();
   const logs: string[] = [];

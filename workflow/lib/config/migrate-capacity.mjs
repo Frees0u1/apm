@@ -8,6 +8,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import YAML from "yaml";
+import { spliceKey } from "./yaml-splice.mjs";
 import { staleBranches } from "./stale-branches.mjs";
 import { atomicWrite } from "../atomic-write.mjs";
 
@@ -49,20 +50,25 @@ const staleOverride = (e) => e.kind === "override" && (e.key === OLD_KEY || (e.k
 
 // What still names the old key: { repo, files: [{ file, kind, action }], runtime: [{ id, key, value }], errors, branches }.
 // `gh` (optional) lists the open PR branches whose example file still has it.
-export function planCapacity(store, { gh = null } = {}) {
+export function planCapacity(store, { gh = null, edits } = {}) {
   const files = [];
   const errors = [];
   const add = (file, kind) => {
     let doc;
+    let text;
     try {
-      doc = YAML.parseDocument(fs.readFileSync(file, "utf8"));
+      text = fs.readFileSync(file, "utf8");
+      doc = YAML.parseDocument(text);
     } catch {
       return;
     }
     if (doc.errors.length) return;
     try {
-      const action = moveCapacityKey(doc);
-      if (action) files.push({ file, kind, action });
+      const edit = spliceKey(text, doc, moveCapacityKey, { source: "dispatch", oldKey: OLD, section: "capacity", newKey: "implementer" });
+      if (edit) {
+        files.push({ file, kind, action: edit.action });
+        edits?.set(file, edit.next);
+      }
     } catch (e) {
       errors.push(`${kind} ${path.basename(file)}: ${e.message}; edit it by hand (move dispatch.maxImplementers to dispatch.capacity.implementer)`);
     }
@@ -98,18 +104,15 @@ export function formatCapacity(plan, { applied = false } = {}) {
 export function applyCapacity(store, { now = () => Date.now(), by } = {}) {
   const stamp = new Date(now()).toISOString().replace(/[-:]/g, "").replace(/\..*/, "");
   const done = { files: 0, runtime: 0 };
-  for (const c of planCapacity(store).files) {
-    const text = fs.readFileSync(c.file, "utf8");
-    const doc = YAML.parseDocument(text);
-    if (!moveCapacityKey(doc)) continue;
-    const next = String(doc);
-    if (YAML.parseDocument(next).errors.length) throw new Error(`${c.file}: could not change dispatch.maxImplementers without breaking the file; edit it by hand`);
+  const edits = new Map();
+  const plan = planCapacity(store, { edits });
+  for (const c of plan.files) {
     // The tracked files (the example, the templates) have git; a local profile does not.
     if (c.kind === "profile") fs.copyFileSync(c.file, `${c.file}.bak-${stamp}`);
-    atomicWrite(c.file, next);
+    atomicWrite(c.file, edits.get(c.file));
     done.files += 1;
   }
-  for (const r of planCapacity(store).runtime) {
+  for (const r of plan.runtime) {
     if (r.key === OLD_KEY) done.runtime += store.removeRuntime(r.id, { by, reason: "migrated: dispatch.maxImplementers is dispatch.capacity.implementer" }).length;
     else done.runtime += store.updateRuntime(r.id, (e) => ({ ...e, value: overrideValue(e.value) })) ? 1 : 0;
   }

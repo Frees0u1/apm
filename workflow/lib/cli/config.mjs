@@ -360,6 +360,17 @@ export async function quota(cli) {
   const { config: repoConfig } = k.ctx();
   const json = cli.flag("--json");
   if (sub === "set") return quotaSet(cli, k, { repoConfig, resolveProvider, json });
+  if (sub === "restored") {
+    const provider = cli.arg(2);
+    if (!provider || cli.positional(2).length !== 1) return cli.fail(await cli.usage(cmd));
+    resolveProvider(repoConfig, provider);
+    const { restoreProviderQuota } = await lib("engine/control");
+    const dir = k.stateDir(k.primaryRoot(repoConfig.root));
+    const by = cli.option("--by") || k.byLogin(repoConfig.root);
+    const result = await cli.withBackend({ optional: true, cliUsage: true }, (backend) =>
+      restoreProviderQuota({ dir, config: repoConfig, store: k.configStore(repoConfig.root), now: Date.now, backends: { paseo: backend } }, provider, { by, backend }));
+    return cli.print(json ? JSON.stringify(result, null, 2) : `${provider}: provider restart ${result.restart}. Restarted runs: ${result.restarted.join(", ") || "none"}. Skipped: ${result.skipped.join(", ") || "none"}.`);
+  }
   if (sub && !sub.startsWith("-")) cli.fail(await cli.usage(cmd));
   // Read only: the engine caches Paseo's usage report and writes or clears quota pauses every tick.
   const dir = k.stateDir(k.primaryRoot(repoConfig.root));

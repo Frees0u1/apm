@@ -4,7 +4,9 @@ import test from "node:test";
 import * as decisions from "../workflow/lib/engine/decisions.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
-import { QUOTA_HANDOFF_FAR_RESET_MS } from "../workflow/lib/engine/quota-waits.mjs";
+import { quotaWaitStep, QUOTA_HANDOFF_FAR_RESET_MS } from "../workflow/lib/engine/quota-waits.mjs";
+import { normalizeUsage, writeUsage } from "../workflow/lib/engine/quota.mjs";
+import { attachStore } from "./engine-tick-helper.mjs";
 import { clearQuotaRejection, recordQuotaRejection } from "../workflow/lib/engine/recovery.mjs";
 import * as implementers from "../workflow/lib/engine/implementers.mjs";
 import { tick } from "../workflow/lib/engine/tick.mjs";
@@ -62,6 +64,29 @@ test("a run suspended for 2 hours while another provider has quota opens one mai
   await tick(engine);
   assert.equal(handoffCards(dir).length, 1, "a wait answer opens no second card");
 });
+
+for (const scenario of ["stale", "at threshold", "paused", "wait", "dismissed", "available"]) {
+  test(`fresh option after a quota wait with ${scenario} usage or card state`, async (t) => {
+    const { dir, engine, advance, snapshot } = await mixedSuspended(t, { banner: LONG });
+    const store = attachStore(t, engine);
+    engine.config.quota = { enabled: true, pausePercent: 80 };
+    await quotaWaitStep(engine, snapshot);
+    const [card] = handoffCards(dir);
+    const since = isoIn(engine, 0);
+    advance(1000);
+    if (scenario === "paused") store.addRuntime({ kind: "pause", provider: "agy", by: "alice", reason: "hold" });
+    if (scenario === "wait") decisions.decide(dir, card.id, "wait", { by: "alice", maintainers: ["alice"] });
+    if (scenario === "dismissed") decisions.dismissDecisions(dir, (d) => d.id === card.id, "closed", engine.now());
+    writeUsage(dir, normalizeUsage({ providers: [{
+      providerId: "antigravity", status: "available", fetchedAt: scenario === "stale" ? since : isoIn(engine, 0),
+      windows: [{ id: "gemini", label: "Gemini", usedPct: scenario === "at threshold" ? 80 : 79 }],
+    }] }, engine.now()));
+    await quotaWaitStep(engine, snapshot);
+    const cards = handoffCards(dir);
+    assert.equal(cards.length, scenario === "available" ? 2 : 1);
+    assert.equal(cards.some((d) => d.options.some((o) => o.id === "fresh")), scenario === "available");
+  });
+}
 
 test("a Move answer on the card hands the run off like the CLI; the card is dismissed when the run leaves suspended", async (t) => {
   const { dir, engine, advance, run } = await mixedSuspended(t);

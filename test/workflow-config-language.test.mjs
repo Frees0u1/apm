@@ -16,6 +16,43 @@ const tmp = (p) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p)));
 const TEMPLATE = fs.readFileSync(new URL("../workflow/templates/apm.example.yml", import.meta.url), "utf8").replace("[octocat]", "[alice]");
 const read = (file) => fs.readFileSync(file, "utf8");
 
+test("language: preserve the exact text outside the move", () => {
+  const fixture = (name) => read(new URL(`./fixtures/migrate-language/${name}.yml`, import.meta.url));
+  for (const format of [s => s, s => s.trimEnd().replaceAll("\n", "\r\n")]) {
+    const { root, store } = setup({ example: format(fixture("before")) });
+    applyLanguage(store);
+    assert.equal(read(path.join(root, ".github", "apm.example.yml")), format(fixture("after")));
+  }
+});
+
+test("language: keep short comment indents and an empty intake mapping", () => {
+  for (const comment of ["# Text language", "### Text language", " # Text language"]) {
+    const { root, store } = setup({ example: `intake: # Input: text\n${comment}\n  language: en\n` });
+    applyLanguage(store);
+    assert.equal(read(path.join(root, ".github", "apm.example.yml")),
+      `intake: {} # Input: text\nsubmit:\n  ${comment.trimStart()}\n  language: en\n`);
+  }
+  const { root, store } = setup({ example: 'intake:\n  language: ""' });
+  applyLanguage(store);
+  assert.equal(read(path.join(root, ".github", "apm.example.yml")), "intake: {}");
+});
+
+test("language: refuse unsafe mappings and references", () => {
+  for (const example of [
+    "intake: {language: en}\n",
+    "intake:\n  language: en\nsubmit: {other: true}\n",
+    "intake:\n  language: &lang en\n",
+    "default: &lang en\nintake:\n  language: *lang\n",
+  ]) {
+    const { root, store } = setup({ example });
+    const plan = planLanguage(store);
+    assert.deepEqual(plan.files, []);
+    assert.match(formatLanguage(plan), /blocked: .*edit it by hand/);
+    assert.throws(() => applyLanguage(store), /edit it by hand/);
+    assert.equal(read(path.join(root, ".github", "apm.example.yml")), example);
+  }
+});
+
 // The template as a repository from before the change wrote it: `intake.language` and no `submit`.
 const SUBMIT = /# The language of GitHub text[\s\S]*?\nsubmit:\n {2}language: en\n/;
 const old = (language, extra = "") => TEMPLATE.replace(SUBMIT, "").replace(/(intake:\n {2}state: Triage[^\n]*\n)/, `$1  language: ${language}${extra}\n`);
@@ -38,10 +75,17 @@ test("language: the template sets submit.language and has no intake.language", (
   assert.equal(parseConfig(TEMPLATE).config.submit.language, "en");
 });
 
-test("language: the old template has intake.language, and the config refuses it with the migration", () => {
+test("language: the old template has intake.language, and the config loads it with a warning that applies its value", () => {
   const text = old("zh-CN");
   assert.match(YAML.parse(text).intake.language, /zh-CN/);
-  assert.ok(parseConfig(text).errors.some((e) => /^intake\.language: removed; run `apm-flow migrate` to move it to submit\.language/.test(e)));
+  const r = parseConfig(text);
+  assert.deepEqual(r.errors, []);
+  assert.ok(r.warnings.some((e) => /^intake\.language: renamed to submit\.language; .*apm-flow migrate/.test(e)));
+  assert.equal(r.config.submit.language, "zh-CN");
+  // An empty old value keeps the default; a bad one is an error under the new name.
+  assert.equal(parseConfig(old("")).config.submit.language, "en");
+  assert.deepEqual(parseConfig(old("")).errors, []);
+  assert.ok(parseConfig(old("English")).errors.some((e) => /^submit\.language: /.test(e)));
 });
 
 test("language: moveLanguageKey moves a value, drops an empty one and one that submit.language outranks", () => {

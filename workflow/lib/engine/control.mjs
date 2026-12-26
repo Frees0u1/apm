@@ -10,7 +10,11 @@ import { COMMIT, CONTRACT, PACKAGE_ROOT, VERSION } from "../skills.mjs";
 import { allParticipatingTargets, parseTarget, roleProviders } from "../providers.mjs";
 import { providerDropped, runtimeGates } from "./admit.mjs";
 import { approveReplacement, listBindings, moveImplementer, readBinding } from "./implementers.mjs";
-import { recoveryProviderStatus } from "./recovery.mjs";
+import { clearQuotaRejection, deliveryOf, recoveryProviderStatus } from "./recovery.mjs";
+import { freshSession, postEvent, requeueTurn, refusalOf } from "./implementers.mjs";
+import { refreshProviderUsage } from "./quota.mjs";
+import { usageProviderId } from "./models.mjs";
+import { dismissDecisions } from "./decisions.mjs";
 import { relinkReviewer } from "./reviews.mjs";
 import { ACTIVE_STATES, hasHandle, listRuns, ownsTarget, readRun, transition, updateRun } from "./runs.mjs";
 import { filesState } from "./state/index.mjs";
@@ -213,16 +217,103 @@ export async function handOffRun(engine, run, { to = null, by, backend = null })
   if (r.role === "implementer" && issue && readBinding(st, issue)) {
     moveImplementer({ ...engine, state: st }, issue, pick.target, { by, why: `handed off by ${by}`, pr: r.ref?.pr ?? null }, now);
   } else {
-    // A planned reviewer keeps its scope and slot: findings of the new run reach the implementer. Relinked before the
-    // run is cancelled, so a run its slot has moved past is refused with nothing done.
-    const link = r.role === "reviewer" ? relinkReviewer(st, r, now) : null;
-    await cancelRun(engine, run, { by, backend, note: `handed off to ${pick.target} by ${by}` });
-    const job = { role: r.role, issue, pr: r.ref?.pr ?? null, ...(r.ref?.followUp ? { followUp: r.ref.followUp } : {}), phase: r.phase, attempt: (r.attempt ?? 1) + 1, cause: r.run, provider: pick.target, pinned: true };
-    if (r.role === "reviewer") Object.assign(job, link ?? (r.review ? { review: r.review } : {}));
-    enqueueJobs(engine.dir, [job], now);
+    await replaceWaitingRun(engine, r, pick.target, { by, backend, why: `handed off to ${pick.target} by ${by}` });
+
   }
   engineState(engine).events.append({ kind: "run.handoff", run, by, to: pick.target }, now);
   return { run, to: pick.target, available: pick.available };
+}
+
+async function replaceWaitingRun(engine, r, provider, { by, backend, why }) {
+  const st = engineState(engine);
+  const now = engine.now();
+  const issue = r.ref?.issue ?? null;
+  const link = r.role === "reviewer" ? relinkReviewer(st, r, now) : null;
+  await cancelRun(engine, r.run, { by, backend, note: why });
+  const job = { role: r.role, issue, pr: r.ref?.pr ?? null, ...(r.ref?.followUp ? { followUp: r.ref.followUp } : {}), phase: r.phase, attempt: (r.attempt ?? 1) + 1, cause: r.run, provider, pinned: true };
+  if (r.role === "reviewer") Object.assign(job, link ?? (r.review ? { review: r.review } : {}));
+  enqueueJobs(engine.dir, [job], now);
+}
+
+export async function restartRunFresh(engine, run, { by, backend, why }) {
+  const st = engineState(engine);
+  const r = readRun(st, run);
+  if (!r || r.state !== "suspended" || await deliveryOf(engine, r) !== "none") return false;
+  if (readRun(st, run)?.state !== "suspended") return false;
+  const now = engine.now();
+  const issue = r.ref?.issue;
+  if (r.role === "implementer" && issue && readBinding(st, issue)) {
+    await cancelRun(engine, run, { by, backend, note: why });
+    const binding = requeueTurn(st, r, why, now, { countRecovery: false });
+    freshSession(st, issue, by, now);
+    if (!binding.inbox.length) postEvent(st, issue, { kind: binding.pr ? "revise" : "implement", source: "maintainer", text: why }, now);
+  } else {
+    await replaceWaitingRun(engine, r, r.provider, { by, backend, why });
+  }
+  clearQuotaRejection(st, r.suspension?.pool ?? r.provider, now);
+  return true;
+}
+
+async function restartIfIdle(engine, base, backend) {
+  if (!backend.restartProvider) return "skipped: backend has no restart method";
+  for (const run of listRuns(engineState(engine))) {
+    if (parseTarget(run.provider ?? "").provider !== base) continue;
+    if (ACTIVE_STATES.includes(run.state)) return "skipped: live run";
+    if (run.state === "suspended" && await deliveryOf(engine, run) !== "none") return "skipped: possible resume delivery";
+  }
+  // Check the whole daemon, including agents outside this repository.
+  let agents;
+  try {
+    agents = await backend.list();
+  } catch (error) {
+    ignore("cannot check provider activity", error);
+    return "skipped: cannot check backend agents";
+  }
+  if (!Array.isArray(agents)) return "skipped: cannot check backend agents";
+  for (const agent of agents) {
+    if (agent.archived || (["idle", "closed", "error"].includes(agent.status) && !agent.pendingPermissions)) continue;
+    const provider = parseTarget(agent.provider ?? "").provider;
+    if (!provider || usageProviderId(provider) === usageProviderId(base)) return "skipped: live backend agent";
+  }
+  await backend.restartProvider(base);
+  return "restarted";
+}
+
+export async function restoreProviderQuota(engine, provider, { by, backend, now = engine.now() }) {
+  const { dir, config, store } = engine;
+  const result = await refreshProviderUsage({ config, dir, backend, provider, now, restoring: true });
+  if (!result.refreshed) throw new Error(result.reason);
+  const st = engineState(engine);
+  const matches = (target) => target === provider || target?.startsWith(`${provider}:`);
+  const base = parseTarget(provider).provider;
+  const runs = listRuns(st);
+  const restart = await restartIfIdle(engine, base, backend);
+
+  store.removeRuntime((e) => e.kind === "pause" && matches(e.provider) && e.by === "engine" && e.reason?.startsWith("quota:"), { by, reason: "quota restored" });
+  for (const pool of Object.keys(st.doc("quota-rejections").get({}) ?? {})) {
+    if (matches(pool)) clearQuotaRejection(st, pool, now);
+  }
+  const restarted = [];
+  const skipped = [];
+  for (const r of runs) {
+    if (r.state !== "suspended" || !matches(r.provider)) continue;
+    try {
+      const done = await restartRunFresh(engine, r.run, { by, backend, why: "quota restored" });
+      (done ? restarted : skipped).push(r.run);
+    } catch (error) {
+      if (!["SUPERSEDED", "NOT_WAITING", "ENDED"].includes(error.code)) throw error;
+      skipped.push(r.run);
+    }
+  }
+  const issues = new Set();
+  for (const b of listBindings(st)) {
+    if (b.turn || !matches(refusalOf(b)?.pinWait?.provider)) continue;
+    freshSession(st, b.issue, by, now);
+    issues.add(b.issue);
+  }
+  dismissDecisions(st, (d) => d.kind === "quota-handoff" &&
+    (d.run ? restarted.includes(d.run) : issues.has(d.context?.issue) && matches(d.context?.provider)), "quota restored", now);
+  return { provider, restart, restarted, skipped };
 }
 
 // The pauses that apply to a target, its own and its base provider's, as admission reads them (admit.mjs pausesOf).
@@ -322,13 +413,23 @@ export function handOffIssues(engine, { issue = null, from = null, to = null, by
   });
 }
 
+// The config warnings of the engine's config (a renamed key is the usual one): they ride on health and never stop a tick.
+// The warning about an unreadable recorded commit has its own doctor check, so it is left out here.
+export const configWarningsOf = (config) => [...new Set((config?.v2?.warnings ?? []).filter((w) => !/recorded commit/.test(w)))];
+
 // The warning for a state directory that is older than this build but still readable (state/version.mjs), or null.
 export function stateWarningOf(engine) {
   const dir = engineState(engine)?.dir;
   return typeof dir === "string" ? stateVersionWarning(dir) : null;
 }
 
-export function buildHealth({ host, ended, started, errors, steps = null, gh = null, runs, snapshotAt, intervalSeconds, minTickGapSeconds, slowTickSeconds, skillsDrift = [], rateLimit = null, rateLimitBackoff = null, deliveryErrors = [], stateWarning = null }) {
+// The health fields for the warnings: each one is left out when it is empty, so the health of a clean engine is unchanged.
+const warningFields = (configWarnings, stateWarning) => ({
+  ...(configWarnings.length ? { configWarnings } : {}),
+  ...(stateWarning ? { stateWarning } : {}),
+});
+
+export function buildHealth({ host, ended, started, errors, steps = null, gh = null, runs, snapshotAt, intervalSeconds, minTickGapSeconds, slowTickSeconds, skillsDrift = [], rateLimit = null, rateLimitBackoff = null, deliveryErrors = [], stateWarning = null, configWarnings = [] }) {
   const briefLines = (Array.isArray(deliveryErrors) ? deliveryErrors : []).map((e) => `supervisor brief ${e.id}: ${e.error} (try ${e.attempts} of ${e.max ?? 5})`);
   const parts = [...(errors.length ? errors.map((e) => `${e.step}: ${e.error}`) : []), ...briefLines];
   return {
@@ -340,7 +441,7 @@ export function buildHealth({ host, ended, started, errors, steps = null, gh = n
     ...(gh ? { gh } : {}),
     cliVersion: VERSION, commit: COMMIT, contract: CONTRACT, root: PACKAGE_ROOT,
     ...(skillsDrift.length ? { skillsDrift } : {}),
-    ...(stateWarning ? { stateWarning } : {}),
+    ...warningFields(configWarnings, stateWarning),
     ...(rateLimit ? { rateLimit } : {}),
     ...(rateLimitBackoff ? { rateLimitBackoff } : {}),
   };
@@ -373,7 +474,7 @@ export async function hardOffTick(engine, { result, started, errors, step, steps
   const prevHealth = readHealth(engineState(engine));
   const health = buildHealth({
     host: engine.host ?? hostname, ended, started, errors, steps, gh: gh?.(), runs: counts, snapshotAt: prevHealth?.snapshotAt ?? null,
-    intervalSeconds: engine.intervalSeconds ?? defaultInterval, minTickGapSeconds: engine.minTickGapSeconds, slowTickSeconds: engine.slowTickSeconds, skillsDrift: engine.skillsDrift?.() ?? [], rateLimit: prevHealth?.rateLimit ?? null, stateWarning: stateWarningOf(engine),
+    intervalSeconds: engine.intervalSeconds ?? defaultInterval, minTickGapSeconds: engine.minTickGapSeconds, slowTickSeconds: engine.slowTickSeconds, skillsDrift: engine.skillsDrift?.() ?? [], rateLimit: prevHealth?.rateLimit ?? null, stateWarning: stateWarningOf(engine), configWarnings: configWarningsOf(engine.config),
   });
   try { engineState(engine).health.set(health); } catch (e) { ignore("health write failed", e); }
   return { ...result, errors, durationMs: health.durationMs, health };

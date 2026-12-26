@@ -650,6 +650,7 @@ export function paseoBackend(initialApi, { client: initialClient = null, reconne
 
   return {
     kind: PASEO_KIND,
+    ...(typeof client?.restartProvider === "function" ? { restartProvider: (provider) => client.restartProvider(toPaseo(provider).provider) } : {}),
     async sessionModeId(target, mode) {
       return (await modeOf(toPaseo(target).provider, mode)).modeId;
     },

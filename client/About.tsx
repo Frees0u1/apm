@@ -166,7 +166,7 @@ function Workflows() {
         else if (formats.isLoading) formatsValue = "…";
         return (
           <SettingGroup key={w.repo} title={q.data.workflows.length > 1 ? t("settings.about.workflowRepo", { repo: w.repo }) : t("settings.about.workflow")}>
-            <SettingRow label={t("settings.about.file")} error={w.error} trailing={w.file ? <Btn kind="secondary" label={t("common.open")} a11y={t("settings.about.openFile", { file: w.file, repo: w.repo })} onPress={() => open(w.url)} /> : null}>
+            <SettingRow label={t("settings.about.file")} error={w.error} note={w.warning ? note(w.warning) : null} trailing={w.file ? <Btn kind="secondary" label={t("common.open")} a11y={t("settings.about.openFile", { file: w.file, repo: w.repo })} onPress={() => open(w.url)} /> : null}>
               {value(w.file ?? t("settings.about.notConfigured"))}
             </SettingRow>
             <SettingRow label={t("settings.about.states")}>{value(w.workflow.stateLabels.join(", "))}</SettingRow>
