@@ -36,6 +36,9 @@ import { connectBoard } from "./server/paseo-connection";
 import { stateDirOf } from "./server/apm-paths.mjs";
 import { draftRequestSpec, ensureDraftWorkspace } from "./server/paseo-workspace.mjs";
 import { createWebhook, newWebhookSecret } from "./server/webhook";
+import { settingsRpc } from "@getpaseo/plugin";
+import { createWebBoard, type WebHandler, type WebHandlerDef, type WebSettingsStore } from "./server/web-board";
+import { moduleDir } from "./server/stats";
 import { createNotices } from "./server/notices";
 import { buildAbout } from "./server/about";
 
@@ -79,7 +82,14 @@ export default function contribute(server: PluginServerContext) {
   useStore(settingsStore);
   board.warmListReads();
   // Board view choices (the selected repository), stored apart from the settings the Settings form edits.
-  server.registerSettings(apmView);
+  const viewStore = server.registerSettings(apmView);
+  // Every handler is recorded here as well as given to Paseo, so the web board server (server/web-board.ts) calls the
+  // same handlers a plugin surface calls.
+  const registry = new Map<string, WebHandler>();
+  const handle = ((def: WebHandlerDef, fn: WebHandler["fn"]) => {
+    registry.set(def.name, { def, fn });
+    (server.handle as (d: WebHandlerDef, f: WebHandler["fn"]) => void)(def, fn);
+  }) as PluginServerContext["handle"];
   // Agent statistics (docs/design.md section 8).
   const stats = createStats({
     settings: readSettings,
@@ -199,6 +209,27 @@ export default function contribute(server: PluginServerContext) {
   });
   webhookLive = (repo) => webhook.liveFor(repo);
   void webhook.apply();
+  // The web board (docs/board.md "Web server"): the browser reads the stores through the plugin's own settings API; a
+  // write goes through the daemon like a plugin surface's write, so revisions and validation stay Paseo's.
+  const webStore = (id: string, store: { read: WebSettingsStore["read"]; subscribe: WebSettingsStore["subscribe"] }, locked?: string): WebSettingsStore => ({
+    locked,
+    read: () => store.read(),
+    subscribe: (fn) => store.subscribe(fn),
+    write: async (revision, values) => {
+      const { client } = await paseoConn();
+      return (await client.invokePluginRpc("apm", settingsRpc(id).write.name, { revision, values })) as Awaited<ReturnType<WebSettingsStore["write"]>>;
+    },
+  });
+  const webBoard = createWebBoard({
+    settings: readSettings,
+    handlers: () => registry,
+    stores: { apm: webStore("apm", settingsStore, "web"), "apm-view": webStore("apm-view", viewStore) },
+    paseo: async () => (await paseoConn()).api,
+    staticDir: join(moduleDir(import.meta.url) ?? ".", "web"),
+    log: (m) => console.warn(m),
+  });
+  void webBoard.apply();
+  const stopWebSettings = settingsStore.subscribe(() => void webBoard.apply());
   const stopSettings = settingsStore.subscribe(() => void webhook.apply().then(async () => {
     if (!(await notifyOn())) notices.clear();
     for (const fn of watchers) fn({ version, live: webhook.status().listening, repo: null, events: [] });
@@ -288,28 +319,28 @@ export default function contribute(server: PluginServerContext) {
   const watchPart = (part: Part) => ({ repo }: { repo: string }, { push, signal }: { push(e: unknown): Promise<void>; signal: AbortSignal }) => {
     void apm.watch(repo, part, push, signal).catch((e) => console.warn(`apm ${part} ${repo}: ${(e as Error).message}`));
   };
-  server.handle(engineStatus, watchPart("status"));
-  server.handle(inbox, watchPart("inbox"));
-  server.handle(runsFeed, watchPart("runs"));
-  server.handle(runtimeFeed, watchPart("runtime"));
-  server.handle(forYouFeed, ({ repo }, { push, signal }) => {
+  handle(engineStatus, watchPart("status"));
+  handle(inbox, watchPart("inbox"));
+  handle(runsFeed, watchPart("runs"));
+  handle(runtimeFeed, watchPart("runtime"));
+  handle(forYouFeed, ({ repo }, { push, signal }) => {
     void apm.watchForYou(repo, push, signal).catch((e) => console.warn(`apm for-you ${repo}: ${(e as Error).message}`));
   });
-  server.handle(sidebarSummary, sidebarHandler(async () => (await readSettings()).repos, apm.watchSidebar));
-  server.handle(configGet, ({ repo }) => apm.config(repo));
-  server.handle(configExplain, ({ repo, key }) => apm.explain(repo, key));
-  server.handle(notifyLog, ({ repo }) => apm.notifyLog(repo));
-  server.handle(runGet,({ repo, run }) => apm.run(repo, run));
-  server.handle(mergedPage, ({ repo, before, exclude }) => apm.mergedPage(repo, before, exclude));
-  server.handle(runsPage,({ repo, before }) => apm.runsPage(repo, before));
-  server.handle(attentionPage, ({ repo, before, limit }) => apm.attentionPage(repo, before, limit));
-  server.handle(lineChanged, ({ repo }, { push, signal }) => {
+  handle(sidebarSummary, sidebarHandler(async () => (await readSettings()).repos, apm.watchSidebar));
+  handle(configGet, ({ repo }) => apm.config(repo));
+  handle(configExplain, ({ repo, key }) => apm.explain(repo, key));
+  handle(notifyLog, ({ repo }) => apm.notifyLog(repo));
+  handle(runGet,({ repo, run }) => apm.run(repo, run));
+  handle(mergedPage, ({ repo, before, exclude }) => apm.mergedPage(repo, before, exclude));
+  handle(runsPage,({ repo, before }) => apm.runsPage(repo, before));
+  handle(attentionPage, ({ repo, before, limit }) => apm.attentionPage(repo, before, limit));
+  handle(lineChanged, ({ repo }, { push, signal }) => {
     void apm.watchLine(repo, push, signal).catch((e) => console.warn(`apm line ${repo}: ${(e as Error).message}`));
   });
-  server.handle(lineAt, ({ repo }) => apm.lineAt(repo));
-  server.handle(lineBrief, ({ repo, issue }) => apm.lineBrief(repo, issue));
-  server.handle(profileDiff, ({ repo, a, b }) => apm.diff(repo, a, b));
-  server.handle(profileExport, ({ repo, name }) => apm.exportProfile(repo, name));
+  handle(lineAt, ({ repo }) => apm.lineAt(repo));
+  handle(lineBrief, ({ repo, issue }) => apm.lineBrief(repo, issue));
+  handle(profileDiff, ({ repo, a, b }) => apm.diff(repo, a, b));
+  handle(profileExport, ({ repo, name }) => apm.exportProfile(repo, name));
   const discussion = createDiscussion({
     checkRepo,
     checkoutOf: async (repo) => stats.checkout(await paseoApi(), repo),
@@ -322,31 +353,31 @@ export default function contribute(server: PluginServerContext) {
     snapshot: repoSnapshot,
     titles: issueTitles,
   });
-  server.handle(decideRpc, ({ repo, id, option, note }) => apm.decide(repo, id, option, note));
-  server.handle(discussDecision, ({ repo, id }, { paseo }) => discussion.start(paseo, repo, id));
-  server.handle(permissionRespond, ({ repo, run, request, answer, answers, note, draft, shown }) => apm.permission(repo, run, request, answer, answers, note, draft, shown));
-  server.handle(runRetry, ({ repo, run }) => apm.retry(repo, run));
-  server.handle(runCancel, ({ repo, run }) => apm.cancel(repo, run));
-  server.handle(runHandoff, ({ repo, run, to }) => apm.handoff(repo, run, to));
-  server.handle(providerPause, ({ repo, provider, pause, now, reason, restartStopped, dropRuns }) => apm.pause(repo, { provider, pause, now, reason, restartStopped, dropRuns }));
-  server.handle(engineTickNow, ({ repo }) => apm.tickNow(repo));
-  server.handle(startWork, ({ repo, issue }) => apm.startWork(repo, issue));
-  server.handle(workPause, ({ repo, issue, reason }) => apm.pauseWork(repo, issue, reason));
-  server.handle(workResume, ({ repo, issue }) => apm.resumeWork(repo, issue));
-  server.handle(workClose, ({ repo, issue, reason }) => apm.closeWork(repo, issue, reason));
-  server.handle(workHandbackCheck, ({ repo, number }) => apm.handbackCheck(repo, number));
-  server.handle(workHandback, ({ repo, number, agent, anyway }) => apm.handback(repo, number, { agent, anyway }));
-  server.handle(supervisorStart, ({ repo }) => apm.startSupervisor(repo));
-  server.handle(supervisorBindClaim, ({ repo }) => apm.bindSupervisorClaim(repo));
-  server.handle(supervisorMode,({ repo, mode }) => apm.setSupervisorMode(repo, mode));
-  server.handle(nonBlockingSet, ({ repo, enabled, wait }) => apm.setNonBlocking(repo, { enabled, wait }));
-  server.handle(runtimeRelease, ({ repo, id }) => apm.release(repo, id));
-  server.handle(runtimeExtend, ({ repo, id, for: f }) => apm.extend(repo, id, f));
-  server.handle(profileUse, ({ repo, name, drain }) => apm.use(repo, name, drain));
-  server.handle(profileNew, ({ repo, name, from }) => apm.newProfile(repo, name, from));
-  server.handle(profileSave, ({ repo, name, changes }) => apm.save(repo, name, changes));
-  server.handle(overrideAdd, ({ repo, key, value, for: f, reason }) => apm.override(repo, key, value, f, reason));
-  server.handle(grantRevoke, ({ repo, id }) => apm.revoke(repo, id));
+  handle(decideRpc, ({ repo, id, option, note }) => apm.decide(repo, id, option, note));
+  handle(discussDecision, ({ repo, id }, { paseo }) => discussion.start(paseo, repo, id));
+  handle(permissionRespond, ({ repo, run, request, answer, answers, note, draft, shown }) => apm.permission(repo, run, request, answer, answers, note, draft, shown));
+  handle(runRetry, ({ repo, run }) => apm.retry(repo, run));
+  handle(runCancel, ({ repo, run }) => apm.cancel(repo, run));
+  handle(runHandoff, ({ repo, run, to }) => apm.handoff(repo, run, to));
+  handle(providerPause, ({ repo, provider, pause, now, reason, restartStopped, dropRuns }) => apm.pause(repo, { provider, pause, now, reason, restartStopped, dropRuns }));
+  handle(engineTickNow, ({ repo }) => apm.tickNow(repo));
+  handle(startWork, ({ repo, issue }) => apm.startWork(repo, issue));
+  handle(workPause, ({ repo, issue, reason }) => apm.pauseWork(repo, issue, reason));
+  handle(workResume, ({ repo, issue }) => apm.resumeWork(repo, issue));
+  handle(workClose, ({ repo, issue, reason }) => apm.closeWork(repo, issue, reason));
+  handle(workHandbackCheck, ({ repo, number }) => apm.handbackCheck(repo, number));
+  handle(workHandback, ({ repo, number, agent, anyway }) => apm.handback(repo, number, { agent, anyway }));
+  handle(supervisorStart, ({ repo }) => apm.startSupervisor(repo));
+  handle(supervisorBindClaim, ({ repo }) => apm.bindSupervisorClaim(repo));
+  handle(supervisorMode,({ repo, mode }) => apm.setSupervisorMode(repo, mode));
+  handle(nonBlockingSet, ({ repo, enabled, wait }) => apm.setNonBlocking(repo, { enabled, wait }));
+  handle(runtimeRelease, ({ repo, id }) => apm.release(repo, id));
+  handle(runtimeExtend, ({ repo, id, for: f }) => apm.extend(repo, id, f));
+  handle(profileUse, ({ repo, name, drain }) => apm.use(repo, name, drain));
+  handle(profileNew, ({ repo, name, from }) => apm.newProfile(repo, name, from));
+  handle(profileSave, ({ repo, name, changes }) => apm.save(repo, name, changes));
+  handle(overrideAdd, ({ repo, key, value, for: f, reason }) => apm.override(repo, key, value, f, reason));
+  handle(grantRevoke, ({ repo, id }) => apm.revoke(repo, id));
   // Hook events are hints only (spike S1): an APM run's turn, close or permission request ticks its repository's engine
   // early (without forcing a GitHub snapshot refresh when live webhooks are active). A supervisor's turn or close also
   // pushes fresh panel state immediately and nudges the engine (with a signal-rate-limited GitHub refresh on turn).
@@ -361,29 +392,29 @@ export default function contribute(server: PluginServerContext) {
   const stopPermission = server.addHook("agent.permission.before", async ({ agent }) => {
     await hooks.onPermissionBefore(agent);
   });
-  server.handle(submitRequest, ({ repo, cwd, text, requestId, images, provider }, { paseo }) => intake.submit(paseo, { repo, cwd, text, requestId, images, provider }));
-  server.handle(confirmRequest, ({ requestId }, { paseo }) => intake.confirm(paseo, requestId));
-  server.handle(reviseRequest, async ({ requestId, feedback }, { paseo }) => {
+  handle(submitRequest, ({ repo, cwd, text, requestId, images, provider }, { paseo }) => intake.submit(paseo, { repo, cwd, text, requestId, images, provider }));
+  handle(confirmRequest, ({ requestId }, { paseo }) => intake.confirm(paseo, requestId));
+  handle(reviseRequest, async ({ requestId, feedback }, { paseo }) => {
     await intake.revise(paseo, requestId, feedback);
     return { ok: true as const };
   });
-  server.handle(discardRequest, async ({ requestId }, { paseo }) => {
+  handle(discardRequest, async ({ requestId }, { paseo }) => {
     await intake.discard(paseo, requestId);
     return { ok: true as const };
   });
-  server.handle(retryRequest, async ({ requestId }, { paseo }) => {
+  handle(retryRequest, async ({ requestId }, { paseo }) => {
     await intake.retry(paseo, requestId);
     return { ok: true as const };
   });
-  server.handle(clearRequest, async ({ requestId }, { paseo }) => {
+  handle(clearRequest, async ({ requestId }, { paseo }) => {
     await intake.clear(paseo, requestId);
     return { ok: true as const };
   });
-  server.handle(undoRequest, ({ requestId }, { paseo }) => intake.undo(paseo, requestId));
-  server.handle(reopenRequest, ({ requestId }, { paseo }) => intake.reopen(paseo, requestId));
-  server.handle(setRequestType, ({ requestId }, { paseo }) => intake.setType(paseo, requestId));
-  server.handle(requestProviders, ({ provider }, { paseo }) => intake.providers(paseo, provider));
-  server.handle(repoFormats, async ({ fresh }) => {
+  handle(undoRequest, ({ requestId }, { paseo }) => intake.undo(paseo, requestId));
+  handle(reopenRequest, ({ requestId }, { paseo }) => intake.reopen(paseo, requestId));
+  handle(setRequestType, ({ requestId }, { paseo }) => intake.setType(paseo, requestId));
+  handle(requestProviders, ({ provider }, { paseo }) => intake.providers(paseo, provider));
+  handle(repoFormats, async ({ fresh }) => {
     const { repos } = await readSettings();
     if (fresh) clearFormatCache();
     const results = await Promise.allSettled(repos.map(formatsOf));
@@ -394,20 +425,20 @@ export default function contribute(server: PluginServerContext) {
     };
   });
   const feedTimers = { setTimer: (fn: () => void, ms: number) => setTimeout(fn, ms), clearTimer: (h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>) };
-  server.handle(requestsFeed, requestsFeedHandler(intake.subscribe, feedTimers));
-  server.handle(boardChanges, boardChangesHandler(watchers, () => ({ version, live: webhook.status().listening, repo: null, events: [] }), feedTimers));
-  server.handle(webhookStatus, () => webhook.status());
-  server.handle(webhookNewSecret, () => ({ secret: newWebhookSecret() }));
-  server.handle(preferencesGet, () => ({ language: readPreferences(process.env).language }));
-  server.handle(preferencesSet, ({ language }) => {
+  handle(requestsFeed, requestsFeedHandler(intake.subscribe, feedTimers));
+  handle(boardChanges, boardChangesHandler(watchers, () => ({ version, live: webhook.status().listening, repo: null, events: [] }), feedTimers));
+  handle(webhookStatus, () => webhook.status());
+  handle(webhookNewSecret, () => ({ secret: newWebhookSecret() }));
+  handle(preferencesGet, () => ({ language: readPreferences(process.env).language }));
+  handle(preferencesSet, ({ language }) => {
     writePreferences(process.env, { language });
     return { ok: true as const };
   });
-  server.handle(refreshRequests, async (_input, { paseo }) => {
+  handle(refreshRequests, async (_input, { paseo }) => {
     await intake.refresh(paseo);
     return { ok: true as const };
   });
-  server.handle(whoami, async () => {
+  handle(whoami, async () => {
     try {
       return { user: await cachedLogin(), error: null };
     } catch (e) {
@@ -417,12 +448,12 @@ export default function contribute(server: PluginServerContext) {
     }
   });
   // Read-only list of the signed-in gh accounts (login and active only); `ghPath` tests a path before it is saved.
-  server.handle(ghAccounts, async ({ ghPath }) => {
+  handle(ghAccounts, async ({ ghPath }) => {
     const path = ghPath ?? (await readSettings()).ghPath;
     return listAccounts(path, async () => (await gh(["api", "user", "--jq", ".login"], undefined, { ghUser: "", ghPath: path })).trim() || null);
   });
   // Every repository must exist and be readable with this gh login before the settings are saved.
-  server.handle(checkRepos, async ({ repos, ghUser, ghPath }) => {
+  handle(checkRepos, async ({ repos, ghUser, ghPath }) => {
     const failed = await Promise.all(repos.map((repo) =>
       gh(["repo", "view", repo, "--json", "name"], undefined, { ghUser, ghPath }).then(() => null, (e: Error) => {
         if (e.message === GH_SIGNED_OUT) throw e;
@@ -430,14 +461,14 @@ export default function contribute(server: PluginServerContext) {
       })));
     return { missing: failed.filter((r): r is string => !!r) };
   });
-  server.handle(legacyConfig, () => readLegacy());
+  handle(legacyConfig, () => readLegacy());
   // The configs come from the one-minute cache; fresh (a Refresh) reads every file from GitHub again.
-  server.handle(repoWorkflows, async ({ fresh }) => {
+  handle(repoWorkflows, async ({ fresh }) => {
     const { repos } = await readSettings();
     return { workflows: await readWorkflows(repos, fresh) };
   });
   // Read-only: the effective settings with their sources, and the redacted diagnostics text (server/about.ts).
-  server.handle(aboutView, ({ fresh }, { paseo }) => buildAbout({
+  handle(aboutView, ({ fresh }, { paseo }) => buildAbout({
     settings: readSettings,
     login: cachedLogin,
     webhook: () => webhook.status(),
@@ -445,39 +476,39 @@ export default function contribute(server: PluginServerContext) {
     workflows: (repos) => readWorkflows(repos, fresh),
     version: () => pluginVersion,
   }));
-  server.handle(listRepos, async () =>({ repos: await board.listRepos() }));
-  server.handle(boardIssues, async ({ repo, fresh }) => {
+  handle(listRepos, async () =>({ repos: await board.listRepos() }));
+  handle(boardIssues, async ({ repo, fresh }) => {
     const { items, errors, states, repoStates, blocked, blockedLabels, supervisors, repos } = await board.listIssues(repo, fresh);
     return { issues: items, repos, errors, states, repoStates, blocked, blockedLabels, supervisors };
   });
-  server.handle(boardIssuePreview, ({ repo }) => board.issuePreview(repo));
-  server.handle(moveIssue, ({ repo, number, to, reason, needed }) => board.moveIssue(repo, number, to, { reason, needed }));
-  server.handle(commentIssue, async ({ repo, number, body, unblock }) => ({
+  handle(boardIssuePreview, ({ repo }) => board.issuePreview(repo));
+  handle(moveIssue, ({ repo, number, to, reason, needed }) => board.moveIssue(repo, number, to, { reason, needed }));
+  handle(commentIssue, async ({ repo, number, body, unblock }) => ({
     movedTo: await board.replyBlocked(repo, number, body, !!unblock),
   }));
-  server.handle(toggleManual, async ({ repo, kind, number, manual }) => {
+  handle(toggleManual, async ({ repo, kind, number, manual }) => {
     const res = await board.setManual(repo, kind, number, manual);
     engines.nudge(repo, { refreshGithub: true });
     return res;
   });
-  server.handle(boardPrs, async ({ fresh, repo }) => {
+  handle(boardPrs, async ({ fresh, repo }) => {
     const { items, errors, supervisors, repos } = await board.listPrs(fresh, repo);
     return { prs: items, repos, errors, supervisors };
   });
-  server.handle(boardPrPreview, ({ repo }) => board.prPreview(repo));
+  handle(boardPrPreview, ({ repo }) => board.prPreview(repo));
   // A PR act moves the PR in the For you model: its PR list is read again at once, not after PR_LIST_MS.
   const prAct = async (repo: string, act: Promise<void>) => {
     await act;
     apm.prsChanged(repo);
     return { ok: true as const };
   };
-  server.handle(approvePr, ({ repo, number, headSha }) => prAct(repo, board.approvePr(repo, number, headSha)));
-  server.handle(requestChangesPr, ({ repo, number, headSha, body }) => prAct(repo, board.requestChangesPr(repo, number, headSha, body)));
-  server.handle(selfApprovePr, ({ repo, number, headSha }) => prAct(repo, board.selfApprovePr(repo, number, headSha)));
-  server.handle(acceptDesign, ({ repo, number, headSha }) => prAct(repo, board.acceptDesign(repo, number, headSha)));
-  server.handle(prSummary, ({ repo, number }) => board.summarize(repo, number));
-  server.handle(agentStats, (input, { paseo }) => stats.agentStats(paseo, input));
-  server.handle(supervisorSummary, (input, { paseo }) => stats.supervisorSummary(paseo, input));
+  handle(approvePr, ({ repo, number, headSha }) => prAct(repo, board.approvePr(repo, number, headSha)));
+  handle(requestChangesPr, ({ repo, number, headSha, body }) => prAct(repo, board.requestChangesPr(repo, number, headSha, body)));
+  handle(selfApprovePr, ({ repo, number, headSha }) => prAct(repo, board.selfApprovePr(repo, number, headSha)));
+  handle(acceptDesign, ({ repo, number, headSha }) => prAct(repo, board.acceptDesign(repo, number, headSha)));
+  handle(prSummary, ({ repo, number }) => board.summarize(repo, number));
+  handle(agentStats, (input, { paseo }) => stats.agentStats(paseo, input));
+  handle(supervisorSummary, (input, { paseo }) => stats.supervisorSummary(paseo, input));
   // The Docs view: the tracked Markdown files of a configured repository's checkout on this host.
   const docs = createDocs({
     tracked: async (cwd) => (await run("git", ["-C", cwd, "ls-files", "-z", "--", "*.md"], { maxBuffer: 64 * 1024 * 1024, encoding: "buffer" })).stdout,
@@ -505,17 +536,17 @@ export default function contribute(server: PluginServerContext) {
     if (!(await readSettings()).repos.includes(repo)) throw new Error(`${repo} is not one of the configured repositories.`);
     return docs.checkout(await stats.checkout(await paseoApi(), repo), repo);
   };
-  server.handle(docsList, async ({ repo }) => {
+  handle(docsList, async ({ repo }) => {
     const checkout = await docsCheckout(repo);
     return checkout ? { status: "ok" as const, files: await docs.list(checkout) } : { status: "no-checkout" as const };
   });
-  server.handle(docsRead, async ({ repo, path }) => {
+  handle(docsRead, async ({ repo, path }) => {
     const checkout = await docsCheckout(repo);
     if (!checkout) throw new Error(`No checkout of ${repo} on this host.`);
     return docs.read(checkout, path);
   });
-  server.handle(statsCheckouts, (_input, { paseo }) => stats.checkouts(paseo));
-  server.handle(checkCheckouts, ({ checkouts }) => stats.check(checkouts));
+  handle(statsCheckouts, (_input, { paseo }) => stats.checkouts(paseo));
+  handle(checkCheckouts, ({ checkouts }) => stats.check(checkouts));
   return () => {
     stopHook();
     stopClose();
@@ -529,6 +560,8 @@ export default function contribute(server: PluginServerContext) {
     const ended = engines.stop();
     void stopSettings();
     void webhook.stop();
+    void stopWebSettings();
+    void webBoard.stop();
     return ended.then(() => connection?.then((c) => c.close(), () => {}));
   };
 }
