@@ -331,7 +331,7 @@ export default function contribute(server: PluginServerContext) {
   handle(inbox, watchPart("inbox"));
   handle(runsFeed, watchPart("runs"));
   handle(runtimeFeed, watchPart("runtime"));
-  handle(forYouFeed, feedHandler(({ repo }: { repo: string }, push, signal) => apm.watchForYou(repo, push, signal)));
+  handle(forYouFeed, feedHandler(({ repo, compact }: { repo: string; compact?: boolean }, push, signal) => apm.watchForYou(repo, push, signal, compact ? { compact: true } : undefined)));
   handle(sidebarSummary, sidebarHandler(async () => (await readSettings()).repos, apm.watchSidebar));
   handle(configGet, ({ repo }) => apm.config(repo));
   handle(configExplain, ({ repo, key }) => apm.explain(repo, key));

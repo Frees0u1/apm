@@ -88,6 +88,18 @@ export function parseValue(text: string, key: string): unknown {
     return text;
   }
 }
+// Override for a while: the choices of the override form and the CLI's --for/--until value for each.
+export const OVERRIDE_FOR = ["1h", "2h", "tomorrow", "custom"] as const;
+export type OverrideFor = (typeof OVERRIDE_FOR)[number];
+// A duration, tomorrow 09:00 local time, or what the maintainer typed.
+export function overrideUntil(choice: OverrideFor, custom: string, now: number): string {
+  if (choice === "1h" || choice === "2h") return choice;
+  if (choice === "custom") return custom.trim();
+  const d = new Date(now);
+  d.setDate(d.getDate() + 1);
+  d.setHours(9, 0, 0, 0);
+  return d.toISOString();
+}
 // The schema's errors for setting key to value (the confirm dialog shows them inline; the server checks again).
 export function changeErrors(key: string, value: unknown): string[] {
   const n = nodeAt(key);
