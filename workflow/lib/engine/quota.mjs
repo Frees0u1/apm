@@ -18,7 +18,7 @@ import { ignore } from "../../../shared/ignore.mjs";
 import { PROVIDERS, normalizeTargets, parseTarget, resolveProvider, roleProviders } from "../providers.mjs";
 import { DISPATCH_ROLES } from "../protocol.mjs";
 import { requeueStoppedRuns } from "./control.mjs";
-import { paseoProviderId } from "./models.mjs";
+import { usageProviderId } from "./models.mjs";
 import { holdsSlot, isActive, listRuns } from "./runs.mjs";
 import { allDecisions, requestDecision } from "./decisions.mjs";
 import { isHostLoadPause } from "./host-load.mjs";
@@ -82,7 +82,7 @@ export const writeUsage = (dir, usage) => stateOf(dir).doc("usage").set(usage);
 // The target provider's own usage observation timestamp, without falling back to the tick write time `usage.at`.
 export function providerFetchedAt(usage, target) {
   const base = parseTarget(target).provider;
-  return usage?.providers?.[paseoProviderId(base)]?.fetchedAt ?? null;
+  return usage?.providers?.[usageProviderId(base)]?.fetchedAt ?? null;
 }
 
 // Whether a usage window ({ id, label }) belongs to a quotaGroup: its id or label names one of the group's words.
@@ -111,7 +111,7 @@ export function poolOfWindow(config, name, w) {
 // too old).
 export function usageFor(config, usage, target, now = Date.now()) {
   const base = parseTarget(target).provider;
-  const u = usage?.providers?.[paseoProviderId(base)];
+  const u = usage?.providers?.[usageProviderId(base)];
   if (!u || u.status === "unavailable" || u.status === "error") return null;
   const at = Date.parse(u.fetchedAt || usage.at);
   if (!(now - at < USAGE_MAX_AGE_MS)) return null;
@@ -210,7 +210,7 @@ export function runningTurnEstimate(config, usage, target, runs, { usageHistory 
   let perMinute = null;
   if (started > 0) {
     const u = usageFor(config, usage, target, now);
-    const histWindows = usageHistory?.providers?.[paseoProviderId(parseTarget(target).provider)]?.windows || {};
+    const histWindows = usageHistory?.providers?.[usageProviderId(parseTarget(target).provider)]?.windows || {};
     for (const w of (u?.windows || []).filter((win) => !isLongWindow(win))) {
       const speed = currentSpeed({ history: histWindows[w.id] }, now);
       if (speed && (perMinute == null || speed.perMinute > perMinute)) perMinute = speed.perMinute;
@@ -534,7 +534,7 @@ export async function refreshQuota(engine) {
   const now = engine.now();
   const backend = Object.values(engine.backends || {}).find((b) => typeof b.usage === "function");
   const prev = readUsage(engineState(engine));
-  const wantedProviders = [...new Set(profileProviders(engine.config).map((t) => paseoProviderId(parseTarget(t).provider)))];
+  const wantedProviders = [...new Set(profileProviders(engine.config).map((t) => usageProviderId(parseTarget(t).provider)))];
   const report = backend ? await backend.usage({ providers: wantedProviders, lastManualRefreshAt: prev?.manualRefreshAt || {}, cliUsage: prev?.cliUsage || {} }) : null;
   const usage = report ? normalizeUsage(report, now) : prev;
   if (report) {
