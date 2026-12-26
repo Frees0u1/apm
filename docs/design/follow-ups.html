@@ -185,7 +185,7 @@
   function report(x) {
     return `<article class="report panel">
       <div>
-        <div class="row"><h2 id="sheet" class="grow">${escapeText(x.title)} ${link(x.subject)}</h2>
+        <div class="row"><h2 ${compact.matches?'id="sheet"':""} class="grow">${escapeText(x.title)} ${link(x.subject)}</h2>
           ${compact.matches?`<button class="quiet" onclick="dialog.close()">${t("Close","关闭")}</button>`:""}</div>
         <p class="muted">${escapeText(x.question)}</p>
       </div>
