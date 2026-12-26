@@ -24,7 +24,8 @@ const complete = ["settings"];
 // The English keys of the board client: all of them, minus the shared `kit.*` keys that the board server and engine own.
 const sharedKeys = new Set(Object.keys(sharedEn.messages));
 const clientKeys = Object.keys(en.messages).filter((k) => !sharedKeys.has(k));
-const partOf = (key: string): string[] => Object.keys(PARTS).filter((p) => PARTS[p].prefixes.some((x) => key.startsWith(x)));
+const clientKeySet = new Set(clientKeys);
+const partOf =(key: string): string[] => Object.keys(PARTS).filter((p) => PARTS[p].prefixes.some((x) => key.startsWith(x)));
 
 test("each English client key belongs to exactly one part", () => {
   const segments = new Set(clientKeys.map((k) => k.split(".")[0] + "."));
@@ -38,10 +39,16 @@ test("each English client key belongs to exactly one part", () => {
 test("no part has a key outside its prefixes or a key that English lacks", () => {
   for (const [name, part] of Object.entries(PARTS)) {
     for (const key of Object.keys(part.messages)) {
-      assert.ok(key in en.messages, `${name}: key ${key} is not in English`);
+      assert.ok(clientKeySet.has(key), `${name}: key ${key} is not a client key of English`);
       assert.deepEqual(partOf(key), [name], `${name}: key ${key} is outside its prefixes`);
     }
   }
+});
+
+test("a shared kit key is not a client key, so a part that holds one fails check 2", () => {
+  const shared = Object.keys(sharedEn.messages)[0];
+  assert.ok(shared in en.messages, "the shared key is in the English catalog");
+  assert.equal(clientKeySet.has(shared), false);
 });
 
 test("each part keeps the kept terms and the placeholders of English", () => {
