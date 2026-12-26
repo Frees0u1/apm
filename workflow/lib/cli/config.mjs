@@ -1,6 +1,6 @@
 // The configuration and run-policy commands: config, permissions, profile, override, pause/resume, defer/undefer,
 // rules, runtime, quota and model. bin/cli.mjs dispatches here from its COMMAND_TABLE and passes the handler context
-// (the parsed command line, fail, usage, emit, kit, timing, paseoOrFail, print and the other shared helpers).
+// (the parsed command line, fail, usage, emit, kit, timing, withBackend, print and the other shared helpers).
 import { loadChecked } from "../kit-intact.mjs";
 import os from "node:os";
 import path from "node:path";
@@ -189,19 +189,16 @@ function quotaTargetsOf(cli, { k, m }, { dir, store, firstLine }) {
   return quotaTargets;
 }
 
-// pause --now stops the live runs too: over the engine's Paseo connection, or on the next tick without one.
+// pause --now stops the live runs too: through the backend factory, or on the next tick without a connection.
 async function stopLiveRuns(cli, { k, m }, { dir, store, res }) {
-  const { paseoOrFail } = cli;
+  const { withBackend } = cli;
   const live = m.listRuns(dir).filter((r) => m.ACTIVE_STATES.includes(r.state));
-  let paseo = null;
-  if (live.some((r) => r.backend?.kind === "paseo" && r.backend.agentId)) {
-    try {
-      paseo = await paseoOrFail(); // checks the kit too: live agents must not be stopped through a partly installed client
-    } catch (e) {
-      k.ignore("no Paseo daemon reachable: the pause is recorded without touching live agents", e);
-    }
-  }
-  await m.withPaseo(() => paseo, () => m.withBackend(paseo ? m.paseoBackend(paseo.api, { client: paseo.client, log: (msg) => cli.errPrint(msg) }) : null, async (backend) => {
+  const hasLivePaseo = live.some((r) => r.backend?.kind === "paseo" && r.backend.agentId);
+  await withBackend({
+    enabled: hasLivePaseo,
+    optional: true,
+    onOptionalError: (e) => k.ignore("no Paseo daemon reachable: the pause is recorded without touching live agents", e),
+  }, async (backend) => {
     const { stopped, deferred } = await m.stopRunsForHardOff(
       { dir, now: () => Date.now() },
       res.entry,
@@ -211,7 +208,7 @@ async function stopLiveRuns(cli, { k, m }, { dir, store, res }) {
     if (stopped.length) lines.push(`stopped ${stopped.length} live ${runsWord(stopped.length)}: ${stopped.map((s) => `${s.run} (${s.role} ${runTarget(s)})`).join(", ")}`);
     if (deferred.length) lines.push(`${deferred.length} live Paseo ${runsWord(deferred.length)} will be stopped on the next engine tick (Paseo daemon unreachable from CLI)`);
     cli.print(lines.join("\n"));
-  }));
+  });
 }
 
 async function pause(cli, { k, v2, m }, { store, root, provider, by }) {
@@ -228,8 +225,8 @@ async function pause(cli, { k, v2, m }, { store, root, provider, by }) {
 }
 
 export async function pauseResume(cli) {
-  const [k, v2, { refreshRepoBase }, { requeueStoppedRuns, stopRunsForHardOff }, { ACTIVE_STATES, listRuns }, { overQuotaTargets, heldQuotaTargets, readUsage }, { paseoBackend, withBackend, withPaseo }, { firstLine }] = await Promise.all([cli.kit(), lib("config/commands"), lib("config/repo-base"), lib("engine/control"), lib("engine/runs"), lib("engine/quota"), lib("engine/backends/paseo"), need("../../../shared/helpers.mjs")]);
-  const m = { refreshRepoBase, requeueStoppedRuns, stopRunsForHardOff, ACTIVE_STATES, listRuns, overQuotaTargets, heldQuotaTargets, readUsage, paseoBackend, withBackend, withPaseo, firstLine };
+  const [k, v2, { refreshRepoBase }, { requeueStoppedRuns, stopRunsForHardOff }, { ACTIVE_STATES, listRuns }, { overQuotaTargets, heldQuotaTargets, readUsage }, { firstLine }] = await Promise.all([cli.kit(), lib("config/commands"), lib("config/repo-base"), lib("engine/control"), lib("engine/runs"), lib("engine/quota"), need("../../../shared/helpers.mjs")]);
+  const m = { refreshRepoBase, requeueStoppedRuns, stopRunsForHardOff, ACTIVE_STATES, listRuns, overQuotaTargets, heldQuotaTargets, readUsage, firstLine };
   const { store, root, primary } = k.v2ctx();
   if (cli.sub && !cli.sub.startsWith("-")) cli.fail(await cli.usage(cli.cmd));
   const scope = { store, root, primary, provider: cli.option("--provider"), by: k.byLogin(root) };

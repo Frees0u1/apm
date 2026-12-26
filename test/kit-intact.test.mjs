@@ -61,34 +61,37 @@ const fnSource = (src, decl) => {
 test("engine broker and tick check the kit after the backend connects and before they act", async () => {
   const { readFileSync } = await import("node:fs");
   const src = readFileSync(new URL("../bin/cli.mjs", import.meta.url), "utf8");
-  // Every Paseo connect goes through paseoOrFail, which checks the kit once the backend is up.
-  assert.match(src, /const paseoOrFail = async \(\) => \(await lib\("engine\/backends\/paseo"\)\)\.connectEngine\(\)\.then\(\(p\) => \(assertKitIntact\(\), p\)/);
-  // The engine handlers take paseoOrFail from the handler context bin/cli.mjs builds; they define no connect of their own.
-  assert.match(src, /function handlerContext\([^)]*\) \{[\s\S]*?return \{[^\n]*\bpaseoOrFail\b/);
+  // Every backend connection goes through openBackend/withBackend, which passes assertKitIntact to the factory.
+  assert.match(src, /const openBackend = async \(opts, fn\) => \{[\s\S]*?lib\("engine\/backends\/factory"\)[\s\S]*?withBackend\(\{ checkKit: assertKitIntact, fail, \.\.\.opts \}, fn\)/);
+  // The engine handlers take withBackend from the handler context bin/cli.mjs builds; they define no connect of their own.
+  assert.match(src, /function handlerContext\([^)]*\) \{[\s\S]*?return \{[^\n]*\bwithBackend\b/);
+  const factorySrc = readFileSync(new URL("../workflow/lib/engine/backends/factory.mjs", import.meta.url), "utf8");
+  assert.ok(factorySrc.indexOf("checkKit?.()") > factorySrc.indexOf("withPaseo(open,"), "factory checks the kit after connecting");
+  assert.ok(factorySrc.indexOf("checkKit?.()") < factorySrc.indexOf("withDisposedBackend(backend, fn)"), "factory checks the kit before using the backend");
   const engine = (await handlerSources())["engine.mjs"];
   const broker = fnSource(engine, "async function broker(");
-  assert.match(broker, /const \{ paseoOrFail \} = cli;/);
-  assert.ok(broker.indexOf("withPaseo(paseoOrFail,") >= 0 && broker.indexOf("withPaseo(paseoOrFail,") < broker.indexOf("brokerPass("));
+  assert.match(broker, /const \{ withBackend \} = cli;/);
+  assert.ok(broker.indexOf("withBackend(") >= 0 && broker.indexOf("withBackend(") < broker.indexOf("brokerPass("));
   const tick = fnSource(engine, "async function tick(");
-  assert.match(tick, /const \{ paseoOrFail \} = cli;/);
-  assert.ok(tick.indexOf("paseoOrFail()") >= 0 && tick.indexOf("paseoOrFail()") < tick.indexOf("engineTick("));
+  assert.match(tick, /const \{ withBackend \} = cli;/);
+  assert.ok(tick.indexOf("withBackend(") >= 0 && tick.indexOf("withBackend(") < tick.indexOf("engineTick("));
 });
 
 test("the permission answer path and pause --now check the kit after they connect", async () => {
   const { readFileSync } = await import("node:fs");
   const src = readFileSync(new URL("../bin/cli.mjs", import.meta.url), "utf8");
-  // No command opens a connection on its own: pause --now and the permission answer path connect through the guarded paseoOrFail.
-  assert.equal([...src.matchAll(/connectEngine\(/g)].length, 1, "connectEngine is called only inside paseoOrFail");
+  // No command opens a connection on its own: pause --now and the permission answer path connect through the guarded withBackend.
+  assert.doesNotMatch(src, /connectEngine\(/, "bin/cli.mjs opens connections only through the backend factory");
   const handlers = await handlerSources();
   for (const [name, handler] of Object.entries(handlers)) {
-    assert.doesNotMatch(handler, /connectEngine|paseoOrFail = /, `${name} connects only through the context's paseoOrFail`);
+    assert.doesNotMatch(handler, /connectEngine|openBackend = /, `${name} connects only through the context's withBackend`);
   }
   const stopLive = fnSource(handlers["config.mjs"], "async function stopLiveRuns(");
-  assert.match(stopLive, /const \{ paseoOrFail \} = cli;/);
-  assert.match(stopLive, /paseo = await paseoOrFail\(\);/);
-  assert.match(fnSource(handlers["engine.mjs"], "async function runAction("), /connect: paseoOrFail,/);
+  assert.match(stopLive, /const \{ withBackend \} = cli;/);
+  assert.match(stopLive, /await withBackend\(/);
+  assert.match(fnSource(handlers["engine.mjs"], "async function runAction("), /withBackend,/);
   const cliSrc = readFileSync(new URL("../workflow/lib/engine/cli.mjs", import.meta.url), "utf8");
-  assert.match(cliSrc, /return await connect\(\);/);
+  assert.match(cliSrc, /openBackend\(/);
   assert.doesNotMatch(cliSrc, /connectEngine/);
 });
 

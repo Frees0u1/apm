@@ -66,7 +66,12 @@ Setup
   undefer <issue>                           remove the issue's deferral
   rules add <text> [--for <dur>|--until <time>] [--scope <text>] | ls [--json] | rm|done <id>
                                             standing maintainer instructions
-  runtime ls [--json] [--all] | prune       every runtime entry with its expiry; prune drops expired ones
+  follow-up add --title <t> --question <q> [--subject <n>] [--hint <text>]... [--until <YYYY-MM-DD>] [--by <who>]
+  follow-up list [--json] | show <id> [--json] | remove <id> [--by <who>]
+  follow-up schedule <id> --at <HH:MM> [--days daily|mon,tue,...] | --off | --on
+                                            questions the maintainer wants answered again; kept in the engine state,
+                                            never written to GitHub
+  runtime ls [--json] [--all] | prune     every runtime entry with its expiry; prune drops expired ones
   runtime allow --run <id>|--role <role> --for <dur>|--until <time> --reason <text>
                                             let the broker approve what would wait for you (Tier 0 invariants and
                                             deny rules still hold); always expires
@@ -134,8 +139,9 @@ Setup
   request check [--file <path|->] [--title <t>] [--body <b> | --body-file <path|->] [--type <t>] [--state <s>] [--label <l>]... [--upstream [--no-env]] [--json]
                                             validate an intake draft against the repository config (--upstream: the
                                             config of apm-flow's own repository); exits 1 on errors. Only Triage or
-                                            Backlog, priority and area labels pass. A draft with "items"
-                                            (key, title, body, type?, size?, dependsOn) is an epic draft
+                                            Backlog, priority and area labels pass. A draft may name "mode"
+                                            (Design or Explore) when the user asks. A draft with "items"
+                                            (key, title, body, type?, size?, mode?, dependsOn) is an epic draft
   request file [--file <path|->] [--title <t>] [--body <b> | --body-file <path|->] [--type <t>] [--state <s>] [--label <l>]... [--request-id <id>] [--since <ISO>] [--upstream [--no-env]] [--json]
                                             validate, create the intake issue once (a retry with the same
                                             --request-id finds it by its marker), read it back; exits 1 on any

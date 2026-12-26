@@ -8,7 +8,8 @@ import test from "node:test";
 import { ignore } from "../shared/ignore.mjs";
 import { assertBackend } from "../workflow/lib/engine/backend.mjs";
 import { agentProject, draftRequestWorkspace } from "../workflow/lib/engine/agent-projects.mjs";
-import { agentView, connectEngine, finalTurn, MANUAL_USAGE_REFRESH_MS, markAgentTitle, paseoBackend, pickMode, usageFromMuseCli, withBackend, withPaseo } from "../workflow/lib/engine/backends/paseo.mjs";
+import { withBackend as factoryWithBackend } from "../workflow/lib/engine/backends/factory.mjs";
+import { agentView, connectEngine, finalTurn, MANUAL_USAGE_REFRESH_MS, markAgentTitle, paseoBackend, pickMode, usageFromMuseCli, withBackend, withPaseo } from "../workflow/lib/engine/backends/test-support.mjs";
 import { connectPaseo, ownerSocket, paseoUrl, readCredential } from "../server/paseo-connect.mjs";
 import { DRAFT_REQUEST_TITLE, draftRequestSpec, ensureDraftWorkspace } from "../server/paseo-workspace.mjs";
 
@@ -1370,8 +1371,11 @@ test("owners call backend.dispose() before paseo.close() on shutdown (#1666)", a
     configStore: () => ({}),
     print: () => {},
     errPrint: () => {},
-    connectPaseo: async () => ({ api: {}, client: {}, close: async () => supOrder.push("close") }),
-    paseoBackendOf: () => ({ dispose: () => supOrder.push("dispose") }),
+    withBackend: (opts, fn) => factoryWithBackend({
+      ...opts,
+      connect: async () => ({ api: {}, client: {}, close: async () => supOrder.push("close") }),
+      backendOf: () => ({ dispose: () => supOrder.push("dispose") }),
+    }, fn),
   });
   assert.deepEqual(supOrder, ["dispose", "close"]);
 
@@ -1386,14 +1390,18 @@ test("owners call backend.dispose() before paseo.close() on shutdown (#1666)", a
     dirOf: () => "/tmp/no-dir",
     login: () => "stranger",
     env: {},
-    connectPaseo: async () => ({ api: {}, client: {}, close: async () => hbOrder.push("close") }),
-    makeEngine: () => ({ config: { root: "/tmp/no-repo", maintainers: [] }, backends: { paseo: { dispose: () => hbOrder.push("dispose") } } }),
+    withBackend: (opts, fn) => factoryWithBackend({
+      ...opts,
+      connect: async () => ({ api: {}, client: {}, close: async () => hbOrder.push("close") }),
+      backendOf: () => ({ dispose: () => hbOrder.push("dispose") }),
+    }, fn),
+    makeEngine: (backend) => ({ config: { root: "/tmp/no-repo", maintainers: [] }, backends: { paseo: backend } }),
     print: () => {},
     errPrint: () => {},
   });
   assert.deepEqual(hbOrder, ["dispose", "close"]);
 
-  // 3. workflow/lib/engine/cli.mjs: runEngineActionCli disposes the backend before close on both withPaseo paths.
+  // 3. workflow/lib/engine/cli.mjs: runEngineActionCli disposes the backend before close on both withBackend paths.
   const cliOrder = [];
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-paseo-cli-"));
   try {
@@ -1434,12 +1442,12 @@ test("owners call backend.dispose() before paseo.close() on shutdown (#1666)", a
   wbOrder.length = 0;
   await assert.rejects(withPaseo(async () => ({ close: async () => wbOrder.push("close") }), () => withBackend({ dispose: () => wbOrder.push("dispose") }, async () => { throw new Error("fail"); })), /fail/);
   assert.deepEqual(wbOrder, ["dispose", "close"]);
-  // The five CLI sites that build a backend themselves: merge (workflow/lib/cli/work.mjs), broker, tick and project
+  // The five CLI sites that open a backend themselves: merge (workflow/lib/cli/work.mjs), broker, tick and project
   // (workflow/lib/cli/engine.mjs), and pause/resume (workflow/lib/cli/config.mjs).
   const sites = { "../workflow/lib/cli/work.mjs": 1, "../workflow/lib/cli/engine.mjs": 3, "../workflow/lib/cli/config.mjs": 1 };
   for (const [file, count] of Object.entries(sites)) {
     const src = fs.readFileSync(new URL(file, import.meta.url), "utf8");
-    assert.equal([...src.matchAll(/withBackend\(/g)].length, count, `${file}: every direct paseoBackend site wraps the backend in withBackend`);
+    assert.equal([...src.matchAll(/withBackend\(/g)].length, count, `${file}: every direct backend site opens through withBackend`);
   }
 });
 

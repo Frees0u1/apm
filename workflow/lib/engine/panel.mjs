@@ -28,7 +28,7 @@ import { activeByRole, holdsSlot, isActive, listRuns, ownsTarget } from "./runs.
 import { listBindings } from "./implementers.mjs";
 import { pendingAsks } from "./permissions.mjs";
 import { filingAsk, heldFilings } from "./filings.mjs";
-import { paseoProviderId } from "./models.mjs";
+import { usageProviderId } from "./models.mjs";
 import { pendingSignals } from "./signals.mjs";
 import { ciState, LOCAL_DAY_MS, readSnapshot } from "./snapshot.mjs";
 import { verifiedFor } from "../verdict.mjs";
@@ -162,7 +162,7 @@ function providers(config, dir, runs, pauses, now) {
     const blocked = blockedWindows(config, usage, mine, now);
     const withHistory = (w) => ({
       ...windowBlock(config, name, w, blocked),
-      history: history[paseoProviderId(name)]?.windows?.[w.id] ?? [],
+      history: history[usageProviderId(name)]?.windows?.[w.id] ?? [],
     });
     const poolUsage = mine.filter((target) => parseTarget(target).pool)
       .map((target) => [target, usageFor(config, usage, target, now)]);
