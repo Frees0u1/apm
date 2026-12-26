@@ -19,7 +19,7 @@ const PARTS: Record<string, { messages: object; prefixes: string[] }> = {
   shell: { messages: shell, prefixes: ["stats.", "shell.", "sidebar.", "docs.", "board.", "kit."] },
 };
 // The parts that have every English key of their prefixes. A child adds its part here when it is done.
-const complete = ["settings", "shell"];
+const complete = ["settings", "tasks", "shell"];
 
 // The English keys of the board client: all of them, minus the shared `kit.*` keys that the board server and engine own.
 const sharedKeys = new Set(Object.keys(sharedEn.messages));
@@ -63,12 +63,19 @@ test("each complete part has every English client key of its prefixes", () => {
   }
 });
 
-test("each complete part has no extra key, and its plural values have only the other form", () => {
+test("each complete part has no extra key, and a plural English key has a value with only the other form", () => {
   for (const name of complete) {
     const have = PARTS[name].messages as Record<string, Message>;
-    assert.equal(Object.keys(have).length, clientKeys.filter((k) => partOf(k)[0] === name).length, `${name} key count`);
+    assert.equal(Object.keys(have).length, clientKeys.filter((k) => partOf(k)[0] === name).length, `${name}: key count`);
     for (const [key, value] of Object.entries(have)) {
       if (typeof value !== "string") assert.deepEqual(Object.keys(value), ["other"], `${name}: ${key}`);
+    }
+    for (const key of clientKeys) {
+      const source = (en.messages as Record<string, Message>)[key];
+      if (partOf(key)[0] !== name || typeof source === "string") continue;
+      const value = have[key];
+      assert.equal(typeof value, "object", `${name}: plural key ${key} is not an object`);
+      assert.deepEqual(Object.keys(value as object), ["other"], `${name}: plural key ${key}`);
     }
   }
 });
