@@ -39,7 +39,7 @@ export function fileChildren(g, config, parent, number, children, state, { trail
     let made = prior ? { number: prior } : null;
     if (!made) {
       const text = [c.body.trim(), `Part of #${number}.`, ...deps.map((n) => `Depends on #${n}`), itemTrailer?.(c.key)].filter(Boolean).join("\n\n");
-      const labels = [state, sizeLabel(c.size, sizes), ...inherited].filter(Boolean);
+      const labels = [state, sizeLabel(c.size, sizes), c.mode, ...inherited].filter(Boolean);
       made = g.json("api", "-X", "POST", "repos/{owner}/{repo}/issues", "-f", `title=${c.title}`, "-f", `body=${text}`, ...labels.flatMap((l) => ["-f", `labels[]=${l}`]));
       if (!made?.number) throw new Error(`filing child ${c.key} of #${number} returned no issue`);
       if (made.id) ids.set(made.number, made.id);

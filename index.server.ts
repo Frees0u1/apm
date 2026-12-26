@@ -475,6 +475,7 @@ export default function contribute(server: PluginServerContext) {
     settings: readSettings,
     login: cachedLogin,
     webhook: () => webhook.status(),
+    web: () => webBoard.status(),
     checkouts: async () => (await stats.checkouts(paseo)).checkouts,
     workflows: (repos) => readWorkflows(repos, fresh),
     version: () => pluginVersion,
