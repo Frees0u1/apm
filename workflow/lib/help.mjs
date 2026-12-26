@@ -137,6 +137,14 @@ Setup
   permissions grant --role <role|*> --pattern <glob> [--for <dur>|--until <time>] [--reason <text>]
                                             record a grant
   permissions revoke <id>                   remove a grant
+  permissions entry add --role <role|*> --match <pattern> --decision allow|ask|deny [--scope local|repo]
+                    [--for <dur>|--until <time>] [--reason <text>] [--provider <name>] [--json]
+                                            add an allow, ask or deny entry (default scope local: permissions.yml)
+  permissions entry list [--all] [--json]   the entries of every source with stable IDs (--all: also expired ones)
+  permissions entry edit <id> [--match <pattern>] [--decision <d>] [--for <dur>|--until <time>|--no-until]
+                    [--reason <text>|--no-reason] [--json]
+                                            change one entry (the role and the scope stay)
+  permissions entry remove|rm <id> [--json] remove one entry from the file it lives in
   permissions run <claude|codex|codebuddy|muse> -- <native arguments...>
                                             launch that provider with this repository's local profile
   skills install|update|uninstall|list --provider <name> [--scope user|project] [--force]
