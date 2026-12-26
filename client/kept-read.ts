@@ -67,14 +67,22 @@ function readsKept(ctx: { queryKey: QueryKey; client?: QueryClient }): boolean {
 // A list answer with no repository error inside it: the only list answer that is kept.
 export const noErrors = <T extends { errors: readonly unknown[] }>(r: T) => r.errors.length === 0;
 
+// The text of the first repository error of a list answer, or null when it has none. A list read passes it as `failure`.
+export const listFailure = <T extends { errors: readonly { message: string }[] }>(r: T): string | null => r.errors[0]?.message ?? null;
+
 // The query function of a kept read: it times the read (as cached while it refreshes kept data) and stores a good answer.
 // `good` tells a good answer from one that carries an error inside a successful call (a list with a repository error is not
-// stored, and the older entry stays the last good one). `store` is the stored form of the answer when it is not the answer itself.
-// `views` are the views that wait for the read (client/tab-timings.ts).
-type Kept<T> = { repo: string; contract: { name: string }; views: readonly string[]; good?(value: T): boolean; store?(value: T): unknown };
+// stored, and the older entry stays the last good one). `failure` gives the text of such an error: while the query holds kept
+// data, the read then throws it, so the kept rows and the mark stay and the view shows the error with Retry (an answer with an
+// error would replace the kept data and clear the kept state). `store` is the stored form of the answer when it is not the
+// answer itself. `views` are the views that wait for the read (client/tab-timings.ts).
+type Kept<T> = { repo: string; contract: { name: string }; views: readonly string[]; good?(value: T): boolean; failure?(value: T): string | null; store?(value: T): unknown };
 export async function readKept<T>(ctx: { queryKey: QueryKey; client?: QueryClient }, how: Kept<T>, run: () => Promise<T>): Promise<T> {
-  const { repo, contract, views, good = () => true, store = (v: T) => v } = how;
-  const value = await timeRpc(contract, run, views, readsKept(ctx));
+  const { repo, contract, views, good = () => true, failure, store = (v: T) => v } = how;
+  const kept = readsKept(ctx);
+  const value = await timeRpc(contract, run, views, kept);
   if (repo && good(value)) keptPut(repo, keptKey(contract.name), store(value));
+  const failed = kept && !good(value) ? failure?.(value) : null;
+  if (failed) throw new Error(failed);
   return value;
 }

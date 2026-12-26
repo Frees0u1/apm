@@ -467,7 +467,7 @@ These reads of the tabs start from the kept answer: `boardIssues`, `boardPrs`, `
 
 1. The tab shows the kept answer at once. The answer must match the schema of its contract. A miss uses the normal loading path.
 2. The read starts at once, also when the kept answer is younger than the stale time of the read.
-3. A good fresh answer replaces the kept answer and is stored. An answer that holds a repository error inside a successful call is not stored. The older entry stays the last good answer.
+3. A good fresh answer replaces the kept answer and is stored. An answer that holds a repository error inside a successful call is not stored. The older entry stays the last good answer. For an issue or PR list, such an answer counts as a failed refresh: the kept rows and the old-data mark stay, and the view shows the error with Retry.
 4. A failed fresh read keeps the kept answer on screen. The view shows the error with **Retry**. A successful **Retry** removes the error and the mark.
 
 The kept state ends with the first fresh answer of that read. It also ends when the fresh answer equals the kept answer.

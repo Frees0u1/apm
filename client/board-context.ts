@@ -5,7 +5,7 @@ import { boardIssuePreview, boardIssues, boardPrPreview, boardPrs } from "../sha
 import { applied, type IssueList, type PrList } from "./applied";
 import { issuesShown, issuesView, PREVIEW_MAX_AGE_MS, scopeIssues } from "./repo-scope";
 import { laneIssues, type LaneIssue } from "./agents-line";
-import { isKeptAt, keptNow as keptNowOf, keptOptions, keptSince, noErrors, readKept } from "./kept-read";
+import { isKeptAt, keptNow as keptNowOf, keptOptions, keptSince, listFailure, noErrors, readKept } from "./kept-read";
 import { LIST_GC_MS, LIST_STALE_MS, LIVE_REFRESH_MS, REFRESH_MS } from "./refresh";
 
 // The views that wait for each read (client/tab-timings.ts): the PR list is For you's, the issue list Tasks' and the Agents lanes'.
@@ -30,7 +30,7 @@ function useIssues() {
   const key = ["apm", "issues", repo] as const;
   const q = useQuery({
     queryKey: key,
-    queryFn: (ctx) => { const f = fresh.current; fresh.current = false; return readKept(ctx, { repo, contract: boardIssues, views: ISSUE_VIEWS, good: noErrors }, () => list(f ? { fresh: true, repo } : { repo })); },
+    queryFn: (ctx) => { const f = fresh.current; fresh.current = false; return readKept(ctx, { repo, contract: boardIssues, views: ISSUE_VIEWS, good: noErrors, failure: listFailure }, () => list(f ? { fresh: true, repo } : { repo })); },
     refetchInterval: ms, gcTime: LIST_GC_MS, select,
     ...keptOptions({ key, repo, name: boardIssues.name, schema: boardIssues.output, staleMs: LIST_STALE_MS }),
   });
@@ -53,7 +53,7 @@ export function useLaneIssues(repo: string): Map<number, LaneIssue> | undefined 
   const ms = useRefreshMs();
   const key = ["apm", "issues", repo] as const;
   const q = useQuery({
-    queryKey: key, queryFn: (ctx) => readKept(ctx, { repo, contract: boardIssues, views: ISSUE_VIEWS, good: noErrors }, () => list({ repo })), refetchInterval: ms, gcTime: LIST_GC_MS, enabled: !!repo,
+    queryKey: key, queryFn: (ctx) => readKept(ctx, { repo, contract: boardIssues, views: ISSUE_VIEWS, good: noErrors, failure: listFailure }, () => list({ repo })), refetchInterval: ms, gcTime: LIST_GC_MS, enabled: !!repo,
     ...keptOptions({ key, repo, name: boardIssues.name, schema: boardIssues.output, staleMs: LIST_STALE_MS }),
   });
   return useMemo(() => (q.data ? laneIssues(q.data.issues) : undefined), [q.data]);
@@ -82,7 +82,7 @@ export function usePrs(enabled: boolean, ms: number, repo: string) {
   const key = ["apm", "prs", repo] as const;
   const q = useQuery({
     queryKey: key,
-    queryFn: (ctx) => { const f = fresh.current; fresh.current = false; return readKept(ctx, { repo, contract: boardPrs, views: FOR_YOU_VIEW, good: noErrors }, () => list(f ? { fresh: true, repo } : { repo })); },
+    queryFn: (ctx) => { const f = fresh.current; fresh.current = false; return readKept(ctx, { repo, contract: boardPrs, views: FOR_YOU_VIEW, good: noErrors, failure: listFailure }, () => list(f ? { fresh: true, repo } : { repo })); },
     refetchInterval: ms, gcTime: LIST_GC_MS, enabled, select,
     ...keptOptions({ key, repo, name: boardPrs.name, schema: boardPrs.output, staleMs: LIST_STALE_MS }),
   });

@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { QueryClient, QueryObserver, type QueryKey } from "@tanstack/react-query";
 import { keptGet as storeGet, keptPut as storePut } from "../client/kept-data.ts";
-import { isKeptAt, keptKey, keptNow, keptOptions, keptSince, noErrors, readKept } from "../client/kept-read.ts";
+import { isKeptAt, keptKey, keptNow, keptOptions, keptSince, listFailure, noErrors, readKept } from "../client/kept-read.ts";
 import { issuesView, prsView } from "../client/repo-scope.ts";
 import { createRunsTracker, type KeptPages, type PageResult } from "../client/runsSections.ts";
 import { createTabTimings, tabTimings } from "../client/tab-timings.ts";
@@ -127,6 +127,35 @@ test("a list with a repository error inside a good call is not stored, and the o
   const next = { ...good, prs: [] as never[], repos: [repo, "other/x"] };
   await qc.fetchQuery({ queryKey: key, staleTime: 0, queryFn: (ctx) => readKept(ctx, { repo, contract: boardPrs, views: ["reviews"], good: noErrors }, async () => next) });
   assert.deepEqual(keptGet(repo, boardPrs.name, boardPrs.output)?.value.repos, [repo, "other/x"]);
+});
+
+test("a kept list whose refresh answers with a repository error keeps its rows, the mark and the PR guard, with the error and Retry", async () => {
+  const repo = repoName();
+  const good = { prs: [], repos: [repo], errors: [], supervisors: [] };
+  keptPut(repo, boardPrs.name, good);
+  const bad = { ...good, errors: [{ repo, message: "rate limited" }] };
+  const qc = new QueryClient();
+  const key: QueryKey = ["apm", "prs", repo];
+  let answer: { prs: never[]; repos: string[]; errors: { repo: string; message: string }[]; supervisors: never[] } = bad;
+  const observer = new QueryObserver(qc, {
+    queryKey: key, retry: false,
+    queryFn: (ctx) => readKept(ctx, { repo, contract: boardPrs, views: ["reviews"], good: noErrors, failure: listFailure }, async () => answer),
+    ...keptOptions({ key, repo, name: boardPrs.name, schema: boardPrs.output, staleMs: 60_000 }),
+  });
+  const stop = observer.subscribe(() => undefined);
+  await tick();
+  const failed = observer.getCurrentResult();
+  assert.equal(failed.error?.message, "rate limited");
+  assert.deepEqual(failed.data, good);
+  assert.notEqual(keptSince(key, failed), null);
+  assert.equal(keptNow(qc, key), true);
+  answer = good;
+  await observer.refetch();
+  const ok = observer.getCurrentResult();
+  assert.equal(ok.error, null);
+  assert.equal(keptSince(key, ok), null);
+  assert.equal(keptNow(qc, key), false);
+  stop();
 });
 
 test("Stats keeps one window per repository: another window is a miss, and an unknown window is a miss", () => {
