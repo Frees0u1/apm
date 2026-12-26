@@ -78,6 +78,8 @@ const DEFAULTS = {
   notify: [],
   notifications: { events: {}, quietHours: null, mergeWindow: "30m", rateLimit: null },
   labels: [],
+  // The engine replaces its supervisor agent at these limits; 0 turns one off (shared/config-schema.mjs holds the docs).
+  supervisor: { rotateAfterBriefs: 20, rotateAfterHours: 12, delivery: { maxDeliveries: 3, windowMinutes: 60 } },
 };
 
 const isObj = (v) => v && typeof v === "object" && !Array.isArray(v);
@@ -119,7 +121,8 @@ export function parseConfig(text) {
 export function validateConfig(input) {
   const { raw, warnings } = applyRenamedKeys(input);
   const c ={ ...DEFAULTS, ...raw };
-  for (const k of ["commands", "dispatch", "quota", "schedule", "review", "board", "report", "designSkills", "docSkills", "selfReview", "intake", "submit", "stats", "balancer"]) c[k] = { ...DEFAULTS[k], ...(isObj(raw[k]) ? raw[k] : {}) };
+  for (const k of ["commands", "dispatch", "quota", "schedule", "review", "board", "report", "designSkills", "docSkills", "selfReview", "intake", "submit", "stats", "balancer", "supervisor"]) c[k] = { ...DEFAULTS[k], ...(isObj(raw[k]) ? raw[k] : {}) };
+  c.supervisor.delivery = { ...DEFAULTS.supervisor.delivery, ...(isObj(raw.supervisor?.delivery) ? raw.supervisor.delivery : {}) };
   c.dispatch.backlog = { ...DEFAULTS.dispatch.backlog, ...(isObj(raw.dispatch?.backlog) ? raw.dispatch.backlog : {}) };
   c.dispatch.nonBlocking = { ...DEFAULTS.dispatch.nonBlocking, ...(isObj(raw.dispatch?.nonBlocking) ? raw.dispatch.nonBlocking : {}) };
   c.dispatch.roles = isObj(raw.dispatch?.roles) ? { ...raw.dispatch.roles } : {};

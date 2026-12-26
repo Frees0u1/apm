@@ -70,7 +70,7 @@ The board trusts the verdict label on GitHub (`apm-flow verdict <pr>` repairs ma
 
 ## Output language
 
-Two settings choose the language of each output. `submit.language` is the language of the repository and its GitHub trail (repo scope, default `en`). `report.language` is the language of the maintainer (host scope, default `en`; see [config.md](config.md)). The engine writes both resolved values into the brief of every role (`languageRule` in [`workflow/lib/engine/language-rule.mjs`](../lib/engine/language-rule.mjs)). Each role skill and [agents/apm-verifier.md](../../agents/apm-verifier.md) carries the same rule in the same words (`LANGUAGE_RULE` in that file; a test checks the wording).
+Two settings choose the language of each output. `submit.language` is the language of the repository and its GitHub trail (the repository default in `.github/apm.example.yml`, default `en`; a profile or a runtime override can replace it). `report.language` is the language of the maintainer (host scope, default `en`; see [config.md](config.md)). The engine writes both resolved values into the brief of every role (`languageRule` in [`workflow/lib/engine/language-rule.mjs`](../lib/engine/language-rule.mjs)). Each role skill and [agents/apm-verifier.md](../../agents/apm-verifier.md) carries the same rule in the same words (`LANGUAGE_RULE` in that file; a test checks the wording).
 
 | Output | Setting |
 |---|---|
