@@ -438,6 +438,18 @@ export function invariant(unit, role, ctx = {}) {
   return null;
 }
 
+// Every Tier 0 name the broker can answer, in the order it checks them, as { name, except: [roles the invariant leaves out] }
+// (`apm-flow permissions rules` lists them; test/permissions-rules-cli.test.mjs keeps the list whole). `credentials` comes first
+// (`invariant`), the word invariants follow (the table above), then `gh-env-template` (`invariant`) and
+// `github-privacy-wrapper` (broker.mjs tierZero). This list changes no decision.
+const SUPERVISOR_MAY = new Set(["approve-work-maintainer-only", "blocked-engine-only"]);
+export const TIER0_INVARIANTS = [
+  "credentials",
+  ...WORD_INVARIANTS.map(([name]) => name),
+  "gh-env-template",
+  "github-privacy-wrapper",
+].map((name) => ({ name, except: SUPERVISOR_MAY.has(name) ? ["supervisor"] : [] }));
+
 // What `match` means. Named predicates read the unit the broker built; `command <words> *` and `mcp <server>/<glob>` are
 // patterns. unit.cap is the capability the broker classified a command as; unit.pin, unit.scratch, unit.inWorktree and
 // unit.git are set by the broker.
