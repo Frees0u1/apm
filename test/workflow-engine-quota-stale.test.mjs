@@ -1,5 +1,5 @@
-// A quota failure while a fresh usage read shows the provider available: the run is suspended as stale credentials, with no
-// pool rejection, no resume by itself and a card at once (workflow/lib/engine/recovery.mjs suspendRun, quota-waits.mjs).
+// A quota failure while a fresh usage read shows the provider available: the run is suspended as stale credentials, with only a
+// short pool backoff, no resume by itself and a card at once (workflow/lib/engine/recovery.mjs suspendRun, quota-waits.mjs).
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as decisions from "../workflow/lib/engine/decisions.mjs";
@@ -24,7 +24,7 @@ const usageOf = (dir, engine, { agoMs = 0, usedPct = 10 } = {}) => {
 
 const stale = (t, opts) => mixedSuspended(t, { banner: LONG, prepare: ({ dir, engine }) => usageOf(dir, engine, opts) });
 
-test("a quota failure under fresh available usage suspends the run as stale credentials and records no rejection (AC-1)", async (t) => {
+test("a quota failure under fresh available usage suspends the run as stale credentials and records only a short backoff (AC-1)", async (t) => {
   const { dir, engine, advance, run } = await stale(t);
   const r = runs.readRun(dir, run);
   assert.equal(r.state, "suspended");
