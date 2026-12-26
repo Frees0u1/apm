@@ -116,6 +116,7 @@ test("backlog: Paseo usage below quotaPercent opens Backlog; unknown usage or th
   assert.equal(backlogBudget(quotaOn, withWeekly(20, 77), now).ok, false);
   assert.match(backlogBudget(quotaOn, withWeekly(20, 91), now).note, /7d 91% >= 70%/);
   assert.equal(backlogBudget(quotaOn, withWeekly(20, 69), now).ok, true);
+  assert.equal(backlogBudget(quotaOn, withWeekly(65, 30), now).ok, false);
 
   // A pending turn leaves too little room for the next promotion.
   assert.equal(backlogBudget(quotaOn, withWeekly(61, 30), now, { runs: [] }).ok, true);
@@ -296,4 +297,3 @@ test("backlog type diagnostics: excluded line stays when budget or capacity stop
   const emptyTypes = pool({ ...base, issueTypes: [] }, fakeGh(issues, []), { ok: true, note: "x" });
   assert.ok(!emptyTypes.notes.some((n) => n.startsWith("Backlog excluded")));
 });
-  assert.equal(backlogBudget(quotaOn, withWeekly(65, 30), now).ok, false);
