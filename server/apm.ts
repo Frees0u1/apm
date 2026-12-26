@@ -16,7 +16,8 @@ import type { LineChanged, Pr, SidebarSummary } from "../shared/contracts.ts";
 import { HEARTBEAT_MS, heartbeatEvent, type HeartbeatEvent } from "../shared/heartbeat.ts";
 import type { createLineReader } from "./line.ts";
 import { parseCliJson, type ReadArgs, type WorkerOp } from "./apm-worker.ts";
-import { forYouOf, type ForYouRecords } from "./for-you.ts";
+import { compactInbox, compactRuns, compactRuntime } from "./compact.ts";
+import { compactForYou, forYouOf, type ForYouRecords } from "./for-you.ts";
 import { lineAtSchema, lineBriefSchema } from "../shared/agents-line.ts";
 import { windowSpeedSample, type QuotaWindow, type UsageSample } from "../shared/burn-rate.ts";
 import { attentionPageSchema, changeErrors, configViewSchema, handbackCheckSchema, inboxItems, liveInboxSchema, liveRunsSchema, liveRuntimeSchema, liveSidebarSchema, liveStatusSchema, mergedPageSchema, MERGED_PAGE, notifyLogSchema, panelSupervisorMode, parseNonBlockingWait, RUNS_PAGE, runsPageSchema, type ConfigView, type EngineStatus, type AskDraft, type ForYou, type ForYouFeed, type HostState, type Inbox, type IntakeDraftEdit, type LiveSidebar, type Panel, type ProviderBlock } from "../shared/panel.ts";
@@ -137,9 +138,18 @@ export function partOf(repo: string, part: Part, r: Read, host: HostState | null
   const compact = typeof at === "number" ? false : Boolean(at.compact);
   const p = r.panel;
   const decisions = p?.decisions ?? [];
-  if (part === "inbox") return { repo, decisions: p?.decisions ?? [], permissions: p?.permissions ?? [], noVerdict: p?.noVerdict ?? [], mergeQueue: p?.mergeQueue ?? null, supervisorMode: p?.supervisorMode, supervisorInbox: p?.supervisorInbox ?? null, error: r.error } satisfies Inbox;
-  if (part === "runs") return { repo, runs: p?.runs ?? [], runsTotal: p?.runsTotal ?? 0, runsMore: p?.runsMore ?? 0, runsCursor: p?.runsCursor ?? null, queued: p?.queued ?? [], error: r.error };
-  if (part === "runtime") return { repo, entries: p?.runtime ?? [], error: r.error ?? p?.runtimeError ?? null };
+  if (part === "inbox") {
+    const inbox = { repo, decisions: p?.decisions ?? [], permissions: p?.permissions ?? [], noVerdict: p?.noVerdict ?? [], mergeQueue: p?.mergeQueue ?? null, supervisorMode: p?.supervisorMode, supervisorInbox: p?.supervisorInbox ?? null, error: r.error } satisfies Inbox;
+    return compact ? compactInbox(inbox) : inbox;
+  }
+  if (part === "runs") {
+    const runs = { repo, runs: p?.runs ?? [], runsTotal: p?.runsTotal ?? 0, runsMore: p?.runsMore ?? 0, runsCursor: p?.runsCursor ?? null, queued: p?.queued ?? [], error: r.error };
+    return compact ? compactRuns(runs) : runs;
+  }
+  if (part === "runtime") {
+    const runtime = { repo, entries: p?.runtime ?? [], error: r.error ?? p?.runtimeError ?? null };
+    return compact ? compactRuntime(runtime) : runtime;
+  }
   let statusPanel: EngineStatus["panel"] = null;
   if (p) {
     if (compact) {
@@ -492,7 +502,7 @@ export function createApm(deps: ApmDeps) {
     }
   }
 
-  async function watchForYou(repo: string, push: (event: ForYouFeed | HeartbeatEvent) => Promise<void> | void, signal: AbortSignal) {
+  async function watchForYou(repo: string, push: (event: ForYouFeed | HeartbeatEvent) => Promise<void> | void, signal: AbortSignal, opts?: { compact?: boolean }) {
     await deps.checkRepo(repo);
     if (signal.aborted) return;
     let last = "";
@@ -504,11 +514,12 @@ export function createApm(deps: ApmDeps) {
       if (signal.aborted) return;
       const [inboxRead, runsRead] = await Promise.all([read(repo, "inbox", fresh), read(repo, "runs", fresh)]);
       if (signal.aborted) return;
-      const event = model(repo, inboxRead, runsRead);
+      const full = model(repo, inboxRead, runsRead);
+      const event = opts?.compact ? { ...full, forYou: compactForYou(full.forYou) } : full;
       const key = JSON.stringify(event);
       if (key === last || signal.aborted) return;
       last = key;
-      await Promise.resolve(push(event)).catch((e) => ignore("the subscriber is gone; the abort ends the watch", e));
+      await Promise.resolve(push(event as ForYouFeed)).catch((e) => ignore("the subscriber is gone; the abort ends the watch", e));
     };
     await subscribeLoop({
       repo,

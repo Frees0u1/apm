@@ -47,16 +47,16 @@ function useFeed<T>(sub: Parameters<typeof useBoardSubscription>[0], repo: strin
   return { data: value, state, gate };
 }
 // Agents › Lite reads the same two feeds as the Engine panel: the live runs (with the rows' paging fields) and the runtime holds.
-export const useRunsFeed = (repo: string) => useFeed<{ runs: RunRow[]; runsMore: number; runsCursor: string | null; error: string | null }>(runsFeed as never, repo, ALL_VIEWS);
-export const useRuntimeFeed = (repo: string) => useFeed<{ entries: RuntimeEntry[]; error: string | null }>(runtimeFeed as never, repo, ALL_VIEWS);
+export const useRunsFeed = (repo: string) => useFeed<{ runs: RunRow[]; runsMore: number; runsCursor: string | null; error: string | null }>(runsFeed as never, repo, ALL_VIEWS, true);
+export const useRuntimeFeed = (repo: string) => useFeed<{ entries: RuntimeEntry[]; error: string | null }>(runtimeFeed as never, repo, ALL_VIEWS, true);
 const useEngineStatus = (repo: string, views?: readonly string[]) => useFeed<EngineStatus>(engineStatus as never, repo, views, true);
 // The For you model of the repository (`apm.for-you`, server/for-you.ts): Needs you and the For you badge read it.
-export const useForYouFeed = (repo: string, views?: readonly string[]) => useFeed<ForYouFeed>(forYouFeed as never, repo, views);
+export const useForYouFeed = (repo: string, views?: readonly string[]) => useFeed<ForYouFeed>(forYouFeed as never, repo, views, true);
 // The shell's part: the status (Supervisor outbox, APM, Agents) and the inbox (the engine chip, the Tasks cards, the answered cards).
 export type ShellEngine = Pick<RepoEngineSnapshot, "status" | "inbox" | "inboxError"> & { gates: { status: FeedGateState; inbox: FeedGateState } };
 export function useShellEngine(repo: string, statusViews?: readonly string[]): ShellEngine {
   const status = useEngineStatus(repo, statusViews);
-  const box = useFeed<Inbox>(inbox as never, repo);
+  const box = useFeed<Inbox>(inbox as never, repo, NO_VIEWS, true);
   return {
     status: status.data,
     inbox: box.data,
@@ -68,8 +68,8 @@ export function useShellEngine(repo: string, statusViews?: readonly string[]): S
 // The part that For you, Tasks and Agents open: the live runs, the queued jobs and the runtime holds.
 type TabEngine = Pick<RepoEngineSnapshot, "runs" | "queued" | "runtime" | "runtimeError"> & { gates: { runs: FeedGateState; runtime: FeedGateState } };
 export function useTabEngine(repo: string): TabEngine {
-  const runs = useFeed<{ runs: RunRow[]; queued?: QueuedJob[]; error: string | null }>(runsFeed as never, repo, ALL_VIEWS);
-  const runtime = useFeed<{ entries: RuntimeEntry[]; error: string | null }>(runtimeFeed as never, repo, ALL_VIEWS);
+  const runs = useFeed<{ runs: RunRow[]; queued?: QueuedJob[]; error: string | null }>(runsFeed as never, repo, ALL_VIEWS, true);
+  const runtime = useFeed<{ entries: RuntimeEntry[]; error: string | null }>(runtimeFeed as never, repo, ALL_VIEWS, true);
   return {
     runs: runs.data?.runs ?? null, queued: runs.data?.queued ?? null,
     runtime: runtime.data?.entries ?? null,

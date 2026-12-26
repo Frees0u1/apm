@@ -269,6 +269,22 @@ export const handOffText = (t: T, pool: string, resets: string | null): string =
 // The Hand off line of a stale-credentials run: usage shows the pool available, the turn was refused for quota; the command clears it.
 export const staleCredentialsText = (t: T, pool: string, provider: string): string => t("brief.handOff.stale", { pool, provider });
 
+// A compact `apm.runs` row has no delivery detail (`source` and the errors stay; `checked`, `evidence` and `denials` go).
+// The brief reads the whole run with `apm.run.get` and draws its delivery and denials from that record, as the engine's panel
+// row shows them (workflow/lib/engine/panel.mjs `slimRun`). While the record loads, or when the read fails, the feed row stands.
+const text = (v: unknown): string | null => (typeof v === "string" ? v : null);
+export function withDiagnostics(row: RunRow, record: Record<string, unknown> | null | undefined): RunRow {
+  if (!record) return row;
+  const d = record.delivery && typeof record.delivery === "object" ? record.delivery as Record<string, unknown> : null;
+  const denials = Array.isArray(record.denials) && record.denials.length ? record.denials as NonNullable<RunRow["denials"]> : null;
+  const delivery: RunRow["delivery"] = d ? {
+    source: text(d.source), checked: d.checked ?? null, lastError: text(d.lastError),
+    publishError: text(d.publishError) ?? text((d.published as { stateError?: unknown } | null | undefined)?.stateError),
+    evidence: Array.isArray(d.evidence) ? d.evidence as NonNullable<NonNullable<RunRow["delivery"]>["evidence"]> : null,
+  } : row.delivery;
+  return { ...row, delivery, denials };
+}
+
 // A run with no issue (a setup run) has no item to read: the sheet shows the single run's events.
 export const briefIssue = (row: RunRow | null): number | null => row?.ref?.issue ?? null;
 

@@ -2,7 +2,7 @@
 // engine's live inbox and runs parts and its implementer and review records, classified by the shared classifier
 // (shared/for-you.mjs) that `apm-flow status` also uses. Pure: server/apm.ts reads the sources and keeps the PR list.
 import { classifyForYou, type ForYouBindingLike, type ForYouInput, type ForYouPrInput, type ForYouReviewLike } from "../shared/for-you.mjs";
-import { forYouSchema, type ForYou, type Panel } from "../shared/panel.ts";
+import { forYouSchema, type ForYou, type FollowUpRow, type ForYouItem, type InFlightMerge, type Panel } from "../shared/panel.ts";
 import type { Pr } from "../shared/contracts.ts";
 
 // The engine records the classifier reads per PR: the implementer bindings by issue, the review records by PR.
@@ -53,6 +53,56 @@ export function forYouInput(prs: readonly Pr[], inbox: InboxPart, runs: RunsPart
     supervisorMode: inbox?.supervisorMode ?? null,
     supervisorInbox: inbox?.supervisorInbox ?? null,
     followUps: inbox?.followUps ?? [],
+  };
+}
+
+type Obj = Record<string, unknown>;
+const without = (o: object, keys: readonly string[]): Obj => Object.fromEntries(Object.entries(o).filter(([k]) => !keys.includes(k)));
+
+// The merge facts of an In flight row without the null ones; a moving stage shows its step, so it sends no reason or clearing.
+const MOVING = new Set(["merging", "syncing", "next"]);
+function compactMerge(stage: string, m: InFlightMerge | null): InFlightMerge | null {
+  if (!m) return null;
+  const moving = MOVING.has(stage);
+  const out = Object.fromEntries(Object.entries(m).filter(([k, v]) => v !== null && v !== undefined && !(moving && (k === "why" || k === "clears"))));
+  return Object.keys(out).length ? (out as InFlightMerge) : null;
+}
+
+// A follow-up row without its null fields and without the report fields no view reads (`run`, `error`, an empty change list
+// and a null action). Every report stays: the report view lists the history.
+function compactFollowUp(f: FollowUpRow): Obj {
+  const { reports, ...rest } = f;
+  const row = Object.fromEntries(Object.entries(rest).filter(([k, v]) => v !== null && !(k === "scheduleOn" && v === false)));
+  return {
+    ...row,
+    reports: reports.map((r) => ({ at: r.at, status: r.status, summary: r.summary, ...(r.changes.length ? { changes: r.changes } : {}), ...(r.action ? { action: r.action } : {}) })),
+  };
+}
+
+function compactItem(it: ForYouItem): Obj {
+  switch (it.kind) {
+    case "permission": return { ...it, ask: { ...it.ask, ...(it.ask.question ? { question: without(it.ask.question, ["input"]) } : {}) } };
+    case "decision": return { ...it, decision: without(it.decision, ["notifySupervisor", "notifyOverseer"]) };
+    case "pr": return without(it, ["hold", "code", "draft", "updatedAt"]);
+    case "mergeHold": {
+      const { pr, issue, head, approvedHead, stage, why, needsYou } = it.entry;
+      return { ...it, entry: { pr, ...(issue == null ? {} : { issue }), head, ...(approvedHead == null ? {} : { approvedHead }), stage, why, needsYou } };
+    }
+    case "followUp": return { ...it, report: { at: it.report.at, status: it.report.status, ...(it.report.action ? { action: it.report.action } : {}) } };
+  }
+}
+
+// The model of a compact `apm.for-you` event: what the views read (client/NeedsYou.tsx, client/InFlight.tsx, the Recently
+// merged and follow-up lists), with each empty list and null fact left out. The schema in shared/panel.ts defaults every field
+// this leaves out.
+export function compactForYou(m: ForYou): Obj {
+  const { needsYou, inFlight, followUps, recentlyMerged } = m;
+  const handled = (needsYou.handled ?? []).map((h) => without(h, ["ref", "pr", "head"]));
+  return {
+    needsYou: { items: needsYou.items.map(compactItem), ...(handled.length ? { handled } : {}), counts: needsYou.counts, total: needsYou.total },
+    ...(inFlight.length ? { inFlight: inFlight.map((r) => ({ pr: r.pr, title: r.title, stage: r.stage, ...(compactMerge(r.stage, r.merge) ? { merge: compactMerge(r.stage, r.merge) } : {}), issues: r.issues })) } : {}),
+    ...(followUps?.length ? { followUps: followUps.map(compactFollowUp) } : {}),
+    ...(recentlyMerged.length ? { recentlyMerged } : {}),
   };
 }
 
