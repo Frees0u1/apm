@@ -366,11 +366,13 @@ export async function verifierTimeouts(engine, runs) {
 // the PR red or CONFLICTING (the ci-red and conflict steps post the implementer's event later in the tick than reconcile
 // and resume run). A verifier also waits for pending checks and for the reviewer gate; on a red head it gets
 // { red: true, why }: the job is dropped (the implementer fixes the checks, and the next handover makes a new one).
-// A PR the snapshot does not show is left to admit().
+// A PR the snapshot does not show is left to admit() for a reviewer. A verifier waits: reviewStep has not seen the PR
+// yet, so its planned reviewers are not recorded (a verifier routed in the same tick as the PR's creation). The hold clears
+// by itself once the snapshot shows the PR; openTarget drops the job if the PR is gone for good.
 export function startHold(engine, snap, job) {
   const pr = snap?.prs?.find((p) => p.number === job.pr);
-  if (!pr) return null;
   const verifier = job.role === "verifier";
+  if (!pr) return verifier && job.pr ? { why: `PR #${job.pr} is not in the snapshot yet` } : null;
   const head = shortSha(pr.headRefOid, 12);
   const ci = ciState(pr);
   if (verifier && ci === "red") return { red: true, why: `CI is red on head ${head}` };
@@ -381,7 +383,7 @@ export function startHold(engine, snap, job) {
   if (b?.inbox?.length) return { why: `the implementer of #${issue} has ${b.inbox.length} event${b.inbox.length === 1 ? "" : "s"} waiting` };
   if (ci === "red") return { why: subscriptionOf(b?.wait)?.signal === "main-green" ? `CI is red only because main is red; waiting on main CI` : `CI is red on head ${head}; the implementer is sent to fix it` };
   if (pr.mergeable === "CONFLICTING") return { why: `PR #${pr.number} conflicts with the default branch; ${issue ? "the implementer is sent to sync it" : "outside APM, so nobody syncs it"}` };
-  const gate = verifier && engine.dir ? reviewGate(engine.state, job.pr, issue) : null;
+  const gate = verifier && engine.dir ? reviewGate(engine.state, job.pr, issue, pr.isDraft) : null;
   if (gate) return { why: `reviewer gate: ${gate}` };
   return null;
 }

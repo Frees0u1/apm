@@ -346,6 +346,26 @@ test("reviewHold: a missing reviewer does not clear by itself (#835)", async (t)
   assert.equal(reviewHold(filesState(dir), 30, 12).selfClearing, false);
 });
 
+test("a bound PR with no review record holds the verifier until reviewStep records it; the planned reviewer is queued first (#2015)", async (t) => {
+  const { dir, engine, snap } = setup(t, ONE);
+  const state = filesState(dir);
+  // AC-2: a bound issue's PR with no record holds, by itself; a draft PR and an unbound issue do not.
+  assert.deepEqual(reviewHold(state, 30, 12), { why: "the reviewers of PR #30 are not recorded yet", selfClearing: true });
+  assert.equal(reviewHold(state, 30, 12, true), null);
+  assert.equal(reviewHold(state, 30, null), null);
+  assert.equal(reviewHold(state, 30, 99), null);
+  // AC-1: the verifier waits for a PR the snapshot does not show, and for the missing record; a reviewer job keeps the old rule.
+  const verifier = { role: "verifier", issue: 12, pr: 30 };
+  assert.match(startHold(engine, { issues: [], prs: [] }, verifier).why, /PR #30 is not in the snapshot yet/);
+  assert.equal(startHold(engine, { issues: [], prs: [] }, { role: "reviewer", issue: 12, pr: 30 }), null);
+  assert.match(startHold(engine, snap(), verifier).why, /reviewer gate: the reviewers of PR #30 are not recorded yet/);
+  // AC-4: the next tick records the plan and queues the reviewer; the verifier still waits on it.
+  const out = await reviewStep(engine, snap(), []);
+  assert.equal(out.jobs.length, 1);
+  assert.equal(readReview(state, 30).planned, 1);
+  assert.match(startHold(engine, snap(), verifier).why, /waiting for 1 of 1 reviewer/);
+});
+
 test("retryRun and handOffRun keep a planned reviewer's slot, so the findings reach the implementer (#835)", async (t) => {
   const { retryRun } = await import("../workflow/lib/engine/control.mjs");
   const { readQueue } = await import("../workflow/lib/engine/store.mjs");

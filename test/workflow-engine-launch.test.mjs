@@ -14,7 +14,7 @@ import * as decisions from "../workflow/lib/engine/decisions.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import * as signals from "../workflow/lib/engine/signals.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
-import { readEvents } from "../workflow/lib/engine/store.mjs";
+import { readEvents, writeJson } from "../workflow/lib/engine/store.mjs";
 import { attentionRuns } from "../workflow/lib/engine/cli.mjs";
 import * as implementers from "../workflow/lib/engine/implementers.mjs";
 import { readStalls } from "../workflow/lib/engine/stalls.mjs";
@@ -255,7 +255,14 @@ test("start hold: a verifier waiting on the hold does not time out; without a sn
   await reconcile(engine, runs.listRuns(dir), null);
   assert.equal(runs.readRun(dir, r.run).state, "starting");
   assert.match(runs.readRun(dir, r.run).note, /no GitHub snapshot/);
-  // The hold lifted and the PR head moved on (f..., not a...): the verifier is cancelled, not created for the old head.
+  // No review record yet:the verifier still waits, and a snapshot without the PR holds it too.
+  await reconcile(engine, runs.listRuns(dir), snap);
+  assert.equal(runs.readRun(dir, r.run).state, "starting");
+  assert.match(runs.readRun(dir, r.run).note, /reviewers of PR #30 are not recorded yet/);
+  await reconcile(engine, runs.listRuns(dir), { issues: snap.issues, prs: [] });
+  assert.match(runs.readRun(dir, r.run).note, /PR #30 is not in the snapshot yet/);
+  // The record is written (a plan with no reviewer): the hold lifted and the PR head moved on (f..., not a...): the verifier is cancelled, not created for the old head.
+  writeJson(path.join(dir, "reviews", "pr-30.json"), { v: 1, pr: 30, issue: 12, planned: 0, h0: "f".repeat(40), sent: true, slots: [] });
   await reconcile(engine, runs.listRuns(dir), snap);
   assert.equal(runs.readRun(dir, r.run).state, "cancelled");
 });
