@@ -193,7 +193,7 @@ const worstUnit = (us) => us.reduce((a, b) => ({ ...(rank(b) > rank(a) ? b : a),
 // A line of commands that ends in `echo $?` and whose other parts only read: the echo is marked `echoExitOk`.
 const isEchoExit = (u) => u.kind === "command" && u.words[0] === "echo" && !u.unsafe && u.words.some((w) => w.includes("$?")) &&
   u.words.every((w) => !expands(w.replace(/\$\?|\$\{\?\}/g, "")));
-const isReadOnlyUnit = (u) => !u.unsafe && (u.c?.cap === "read" || u.c?.cap === "gh-read" || (!!u.c?.apm && !u.c.redirect && !u.c.xargs &&u.c.apm.caps.every((cap) => cap === "read" || cap === "gh-read")));
+const isReadOnlyUnit = (u) => !u.unsafe && (u.c?.cap === "read" || u.c?.cap === "gh-read" || (!!u.c?.apm && !u.c.redirect && !u.c.xargs && u.c.apm.caps.every((cap) => cap === "read" || cap === "gh-read")));
 function markEchoExit(units) {
   if (units.length > 1 && units.some(isEchoExit) && units.every((u) => isEchoExit(u) || isReadOnlyUnit(u))) {
     for (const u of units) if (isEchoExit(u)) u.echoExitOk = true;
