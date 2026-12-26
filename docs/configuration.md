@@ -91,7 +91,7 @@ The steps and the reasons are in [the config spec](../workflow/spec/config.md#mi
 
 ### Migrating the implementer cap
 
-The key `dispatch.maxImplementers` is removed. Use `dispatch.capacity.implementer`; the default is 5. A config layer or a runtime override that still has the old key is invalid, and the error names `apm-flow migrate`. Run it as a dry run first, then with `--apply`:
+The key `dispatch.maxImplementers` is removed. Use `dispatch.capacity.implementer`; the default is 5. A config layer or a runtime override that still has the old key is invalid, and the error names `apm-flow migrate`. The migration changes only the lines for the old and new keys. It keeps the format of other lines and comments. Run it as a dry run first, then with `--apply`:
 
 - It moves the value to `dispatch.capacity.implementer` in every local profile and in `.github/apm.example.yml`. The v1 import does the same for a v1 `.github/apm.yml` when it copies the file into a profile, and never edits that file. The step drops the old key when the new key is set. Comments stay.
 - It keeps a `.bak-<stamp>` copy of each changed file, except the tracked example file.

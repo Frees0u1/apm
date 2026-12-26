@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import YAML from "yaml";
+import { spliceKey } from "./yaml-splice.mjs";
 import { staleBranches } from "./stale-branches.mjs";
 import { atomicWrite } from "../atomic-write.mjs";
 
@@ -85,10 +86,14 @@ export function formatLanguage(plan, { applied = false } = {}) {
 export function applyLanguage(store) {
   const done = { files: 0 };
   for (const c of planLanguage(store).files) {
-    const doc = YAML.parseDocument(fs.readFileSync(c.file, "utf8"));
-    if (!moveLanguageKey(doc)) continue;
-    const next = String(doc);
-    if (YAML.parseDocument(next).errors.length) throw new Error(`${c.file}: could not change intake.language without breaking the file; edit it by hand`);
+    const text = fs.readFileSync(c.file, "utf8");
+    let next;
+    try {
+      next = spliceKey(text, moveLanguageKey, { source: "intake", oldKey: "language", section: "submit", newKey: "language" });
+    } catch {
+      throw new Error(`${c.file}: could not change intake.language without breaking the file; edit it by hand`);
+    }
+    if (next === null) continue;
     atomicWrite(c.file, next);
     done.files += 1;
   }

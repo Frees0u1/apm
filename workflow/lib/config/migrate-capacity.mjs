@@ -8,6 +8,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import YAML from "yaml";
+import { spliceKey } from "./yaml-splice.mjs";
 import { staleBranches } from "./stale-branches.mjs";
 import { atomicWrite } from "../atomic-write.mjs";
 
@@ -100,10 +101,13 @@ export function applyCapacity(store, { now = () => Date.now(), by } = {}) {
   const done = { files: 0, runtime: 0 };
   for (const c of planCapacity(store).files) {
     const text = fs.readFileSync(c.file, "utf8");
-    const doc = YAML.parseDocument(text);
-    if (!moveCapacityKey(doc)) continue;
-    const next = String(doc);
-    if (YAML.parseDocument(next).errors.length) throw new Error(`${c.file}: could not change dispatch.maxImplementers without breaking the file; edit it by hand`);
+    let next;
+    try {
+      next = spliceKey(text, moveCapacityKey, { source: "dispatch", oldKey: OLD, section: "capacity", newKey: "implementer" });
+    } catch {
+      throw new Error(`${c.file}: could not change dispatch.maxImplementers without breaking the file; edit it by hand`);
+    }
+    if (next === null) continue;
     // The tracked files (the example, the templates) have git; a local profile does not.
     if (c.kind === "profile") fs.copyFileSync(c.file, `${c.file}.bak-${stamp}`);
     atomicWrite(c.file, next);

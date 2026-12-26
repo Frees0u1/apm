@@ -16,6 +16,14 @@ const tmp = (p) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p)));
 
 // A valid repository config: the kit's template.
 const TEMPLATE = fs.readFileSync(new URL("../workflow/templates/apm.example.yml", import.meta.url), "utf8").replace("[octocat]", "[alice]");
+
+test("capacity: insert after a block scalar before the next comment", () => {
+  const example = "maintainers: [alice]    # Owners\ndispatch:\n  maxImplementers: 4    # Limit\n  capacity:\n    note: |\n      Text\n# Review\nreview: {}\n";
+  const { root, store } = setup({ example });
+  applyCapacity(store);
+  assert.equal(read(path.join(root, ".github", "apm.example.yml")),
+    "maintainers: [alice]    # Owners\ndispatch:\n  capacity:\n    note: |\n      Text\n    implementer: 4    # Limit\n# Review\nreview: {}\n");
+});
 const CAP = "capacity:\n    implementer: 5\n";
 const withOldKey = (value) => TEMPLATE.replace(CAP, `maxImplementers: ${value}\n`);
 
