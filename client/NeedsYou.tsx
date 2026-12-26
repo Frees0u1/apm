@@ -7,10 +7,10 @@ import { Icon, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useKept } from "./kept";
 import { Text, View } from "react-native";
-import { actorText, ago, decideRpc, discussDecision, holdMeta, holdTitle, permissionRespond, prCardMeta, refText } from "../shared/contracts";
+import { actorText, age, ago, decideRpc, discussDecision, holdMeta, holdTitle, permissionRespond, prCardMeta, refText } from "../shared/contracts";
 import type { ForYouItem, SupervisorCardStatus, SupervisorHandled } from "../shared/panel.ts";
 import { useAct, type Act } from "./act";
-import { useT, type MessageKey, type Translate } from "./i18n";
+import { useT, type MessageKey, type Translate, type Translator } from "./i18n";
 import { FeedRetry } from "./FeedGate";
 import { CATEGORY_TAG, filterNeeds, hideNoteForMark, needsFilter, showLegacySupervisorNote, SUPERVISOR_STATUS_TAG, sumCounts, supervisorTagLabel, type NeedsFilter } from "./needs-you";
 import type { ForYouShown } from "./RepoEngines";
@@ -143,7 +143,7 @@ function SupervisorNote({ p }: { p: CardEnv }) {
   return p.status?.note ? <View style={{ paddingLeft: space[7] - space[1] }}><Meta text={p.status.note} /></View> : null;
 }
 
-const waitingMeta = (q: Ask, now: number, t: Translate) => [q.provider, q.model, q.at ? t("needsYou.waiting", { age: ago(q.at, now).replace(" ago", "") }) : null];
+const waitingMeta = (q: Ask, now: number, t: Translator) => [q.provider, q.model, q.at ? t("needsYou.waiting", { age: age(q.at, now, t) }) : null];
 
 // A native question of a worker: one block for each question, with its options and a free-text answer.
 function QuestionCard({ p, q }: { p: CardEnv; q: Ask }) {
@@ -201,7 +201,7 @@ function QuestionCard({ p, q }: { p: CardEnv; q: Ask }) {
       <SupervisorNote p={p} />
       <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
         {q.deliveryError ? (
-          <InlineError text={t("needsYou.question.deliveryFailed", { age: ago(q.deliveryError.at, p.now), message: q.deliveryError.message })} />
+          <InlineError text={t("needsYou.question.deliveryFailed", { age: ago(q.deliveryError.at, p.now, t), message: q.deliveryError.message })} />
         ) : null}
         {questions.map((item) => {
           const picked = sel[item.question] ?? [];
@@ -372,7 +372,7 @@ function PermissionCard({ p, q }: { p: CardEnv; q: Ask }) {
   return (
     <Row first={p.first} icon="ShieldQuestion" iconColor={c.statusDanger} tag={p.tag} {...sup}
       title={<>{p.strong(t("needsYou.permission.asks", { who }))}{q.subject ? <Text selectable style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground, backgroundColor: c.surface2, borderRadius: radius.control - optical, paddingHorizontal: space[1] }}>{q.subject}</Text> : null}</>}
-      meta={p.tagged([q.provider, q.model, q.at ? t("needsYou.waiting", { age: ago(q.at, p.now).replace(" ago", "") }) : null, q.rule ? t("needsYou.permission.rule", { rule: q.rule }) : null].filter(Boolean).join(" · "))}>
+      meta={p.tagged([q.provider, q.model, q.at ? t("needsYou.waiting", { age: age(q.at, p.now, t) }) : null, q.rule ? t("needsYou.permission.rule", { rule: q.rule }) : null].filter(Boolean).join(" · "))}>
       <SupervisorNote p={p} />
       {showLegacySupervisorNote(q.supervisor?.note, p.status) ? <View style={{ paddingLeft: space[7] - space[1] }}><Meta text={t("supervisor.legacyNote", { note: q.supervisor!.note ?? "" })} /></View> : null}
       {p.failure(repo, key)}
@@ -530,7 +530,7 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
   return (
     <Row first={p.first} icon={d.maintainerOnly ? "ShieldAlert" : "CircleHelp"} iconColor={d.maintainerOnly ? c.statusWarning : c.foreground} tag={p.tag} {...sup}
       title={p.strong(who)}
-      meta={p.tagged([d.maintainerOnly ? t("needsYou.decision.maintainerOnly") : null, ago(d.at, p.now)].filter(Boolean).join(" · "))}>
+      meta={p.tagged([d.maintainerOnly ? t("needsYou.decision.maintainerOnly") : null, ago(d.at, p.now, t)].filter(Boolean).join(" · "))}>
       {/* An escalated status carries the recommendation's reason as its note. Hide it only when a visible choice shows the same reason. */}
       {hideNoteForMark(p.status?.note, marked, !!recommendedWorkflow) ? null : <SupervisorNote p={p} />}
       <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
@@ -611,7 +611,7 @@ function PrCard({ p, it }: { p: CardEnv; it: PrItem }) {
   const t = useT();
   const review = <Btn kind="secondary" label={t("needsYou.review")} a11y={t("needsYou.reviewPr", { n: it.pr })} disabled={!p.canOpenReview(p.repo, it.pr)} onPress={() => p.onOpenReview(p.repo, it.pr)} />;
   const sup = useSupervisorRow(p.status);
-  return <Row first={p.first} icon="GitPullRequest" iconColor={c.statusSuccess} tag={p.tag} {...sup} title={p.strong(`#${it.pr}${it.title ? ` ${it.title}` : ""}`)} meta={p.tagged(prCardMeta(it))} right={review}><SupervisorNote p={p} /></Row>;
+  return <Row first={p.first} icon="GitPullRequest" iconColor={c.statusSuccess} tag={p.tag} {...sup} title={p.strong(`#${it.pr}${it.title ? ` ${it.title}` : ""}`)} meta={p.tagged(prCardMeta({ ...it, reason: t.message(it.reasonMsg, it.reason) }))} right={review}><SupervisorNote p={p} /></Row>;
 }
 
 // The one card of a Needs you item: a worker's question, a held issue filing or a command to run, a decision, a merge
@@ -636,7 +636,7 @@ function HandledCard({ h, first, tagged, now }: { h: SupervisorHandled; first: b
   return (
     <Row first={first} icon="CircleCheck" iconColor={c.statusSuccess} tag={t(CATEGORY_TAG[h.category])} {...sup}
       title={<Text numberOfLines={2} style={{ flexShrink: 1, fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: c.foregroundMuted }}>{title}</Text>}
-      meta={tagged([h.title && h.summary ? h.summary : null, h.supervisorStatus.note, ago(h.at, now)].filter(Boolean).join(" · "))} />
+      meta={tagged([h.title && h.summary ? h.summary : null, h.supervisorStatus.note, ago(h.at, now, t)].filter(Boolean).join(" · "))} />
   );
 }
 

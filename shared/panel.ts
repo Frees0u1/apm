@@ -6,6 +6,8 @@ import { poolName } from "./burn-rate.ts";
 import { shortSha as rawShortSha } from "./helpers.mjs";
 import { FOR_YOU_CATEGORIES, IN_FLIGHT_STAGES } from "./for-you.mjs";
 import { showValue } from "./panel-settings.ts";
+import { ENGLISH, type Translate, type Values } from "./i18n/render.mjs";
+import type { KitMessageKey } from "./i18n/catalogs/en.mjs";
 export {
   CONFIG_GROUPS, capacityRows, canStepDown, changeErrors, configRows, groupOf, isStepperKey, parseValue, showValue, stepMin, stepText, stepValue, valueAt,
   type ConfigGroup, type ConfigRow,
@@ -470,6 +472,7 @@ export const forYouItemSchema = z.discriminatedUnion("kind", [
     pr: z.number(),
     title: z.string().nullable(),
     reason: z.string(),
+    reasonMsg: wireMessageSchema.optional(),
     code: z.string(),
     draft: z.boolean(),
     issues: z.array(z.number()),
@@ -484,6 +487,7 @@ export const forYouItemSchema = z.discriminatedUnion("kind", [
     pr: z.number(),
     title: z.string().nullable(),
     reason: z.string(),
+    reasonMsg: wireMessageSchema.optional(),
     entry: mergeEntrySchema,
     supervisorStatus: supervisorCardStatusSchema.optional(),
   }),
@@ -511,6 +515,7 @@ export const inFlightRowSchema = z.object({
   title: z.string().nullable(),
   stage: inFlightStageSchema,
   reason: z.string(),
+  reasonMsg: wireMessageSchema.optional(),
   position: z.number(),
   merge: inFlightMergeSchema.nullable(),
   issues: z.array(z.number()),
@@ -594,23 +599,43 @@ export const ENGINE: Record<EngineState, { icon: string; word: string; color: "s
   unset: { icon: "CircleHelp", word: "Not set up", color: "foregroundMuted" },
 };
 
-// "12 s ago", "3 min ago", "2 h ago", "4 d ago".
-export function ago(iso: string | number | null | undefined, now: number): string {
+// The helpers below take an optional translator as the last parameter. With none, they return the English text.
+// Each builds its English text first, then sends the message with the parts already rendered with the same `tr`.
+const say = (tr: Translate, key: KitMessageKey, fallback: string, vars?: Values) => tr.message({ key, vars }, fallback);
+const plural = (n: number, one: string, other: string) => (n === 1 ? one : other);
+
+// The state word of the engine header: "Running", "No new work", …
+export const engineWord = (state: EngineState, tr: Translate = ENGLISH) => say(tr, `kit.panel.status.state.${state}`, ENGINE[state].word);
+
+// "12 s", "3 min", "2 h", "4 d"; "never" when there is no time.
+export function age(iso: string | number | null | undefined, now: number, tr: Translate = ENGLISH): string {
   const t = typeof iso === "number" ? iso : iso ? Date.parse(iso) : NaN;
-  if (!Number.isFinite(t)) return "never";
+  if (!Number.isFinite(t)) return say(tr, "kit.panel.status.never", "never");
   const s = Math.max(0, Math.round((now - t) / 1000));
-  if (s < 60) return `${s} s ago`;
-  if (s < 3600) return `${Math.round(s / 60)} min ago`;
-  if (s < 172800) return `${Math.round(s / 3600)} h ago`;
-  return `${Math.round(s / 86400)} d ago`;
+  if (s < 60) return say(tr, "kit.panel.status.age.s", `${s} s`, { n: s });
+  if (s < 3600) return say(tr, "kit.panel.status.age.min", `${Math.round(s / 60)} min`, { n: Math.round(s / 60) });
+  if (s < 172800) return say(tr, "kit.panel.status.age.h", `${Math.round(s / 3600)} h`, { n: Math.round(s / 3600) });
+  return say(tr, "kit.panel.status.age.d", `${Math.round(s / 86400)} d`, { n: Math.round(s / 86400) });
+}
+// "12 s ago", "3 min ago", "2 h ago", "4 d ago"; "never" when there is no time.
+export function ago(iso: string | number | null | undefined, now: number, tr: Translate = ENGLISH): string {
+  const t = typeof iso === "number" ? iso : iso ? Date.parse(iso) : NaN;
+  const a = age(iso, now, tr);
+  return Number.isFinite(t) ? say(tr, "kit.panel.status.ago", `${age(iso, now)} ago`, { age: a }) : a;
 }
 // "17:20" today, else "Mon 17:20".
-export function clock(iso: string, now: number): string {
+export function clock(iso: string, now: number, tr: Translate = ENGLISH): string {
   const d = new Date(iso);
   const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-  return new Date(now).toDateString() === d.toDateString() ? hm : `${d.toLocaleDateString("en", { weekday: "short" })} ${hm}`;
+  if (new Date(now).toDateString() === d.toDateString()) return hm;
+  const day = say(tr, `kit.panel.status.weekday.${d.getDay() as 0 | 1 | 2 | 3 | 4 | 5 | 6}`, d.toLocaleDateString("en", { weekday: "short" }));
+  return say(tr, "kit.panel.status.clock.day", `${d.toLocaleDateString("en", { weekday: "short" })} ${hm}`, { day, time: hm });
 }
-export const untilText = (u: RuntimeEntry["until"], now: number) => (u == null ? "no expiry" : typeof u === "string" ? `until ${clock(u, now)}` : `until labelled ${u.labelled}`);
+export function untilText(u: RuntimeEntry["until"], now: number, tr: Translate = ENGLISH): string {
+  if (u == null) return say(tr, "kit.panel.status.until.none", "no expiry");
+  if (typeof u === "string") return say(tr, "kit.panel.status.until.time", `until ${clock(u, now)}`, { time: clock(u, now, tr) });
+  return say(tr, "kit.panel.status.until.labelled", `until labelled ${u.labelled}`, { label: u.labelled });
+}
 
 export const SUPERVISOR_MODES = ["idle", "copilot", "autopilot"] as const;
 export type SupervisorMode = (typeof SUPERVISOR_MODES)[number];
@@ -618,62 +643,76 @@ export const panelSupervisorMode = (p?: { supervisorMode?: SupervisorMode; overs
   p?.supervisorMode ?? (p?.overseerMode === "off" ? "idle" : p?.overseerMode === "on" ? "autopilot" : "copilot");
 
 // The header's state and its detail line; the first rule that matches wins.
-export function engineHeader(s: EngineStatus, now: number): { state: EngineState; line: string } {
+export function engineHeader(s: EngineStatus, now: number, tr: Translate = ENGLISH): { state: EngineState; line: string } {
   const p = s.panel;
-  const tick = p?.health?.lastTick ? `tick ${ago(p.health.lastTick, now)}` : null;
+  const msg = (key: KitMessageKey, fallback: string, vars?: Values) => say(tr, key, fallback, vars);
+  const tick = p?.health?.lastTick ? msg("kit.panel.status.header.tick", `tick ${ago(p.health.lastTick, now)}`, { ago: ago(p.health.lastTick, now, tr) }) : null;
   const mode = panelSupervisorMode(p);
   const sup = p?.supervisor;
-  const supervisor = mode === "idle" ? "supervisor idle" : sup ? (sup.online ? `supervisor ${mode}` : `supervisor seen ${ago(sup.seen, now)}`) : "no supervisor";
-  if (!s.host?.checkout && !p?.health) return { state: "unset", line: s.error ?? "no APM engine for this repository on this host" };
+  const supervisor = mode === "idle" ? msg("kit.panel.status.header.supervisorIdle", "supervisor idle")
+    : sup ? (sup.online ? msg("kit.panel.status.header.supervisorMode", `supervisor ${mode}`, { mode }) : msg("kit.panel.status.header.supervisorSeen", `supervisor seen ${ago(sup.seen, now)}`, { ago: ago(sup.seen, now, tr) }))
+    : msg("kit.panel.status.header.noSupervisor", "no supervisor");
+  if (!s.host?.checkout && !p?.health) return { state: "unset", line: s.error ?? msg("kit.panel.status.header.noEngine", "no APM engine for this repository on this host") };
   const failed = s.host?.error || p?.health?.error || s.error;
-  if (!p?.health && !failed) return { state: "unset", line: "the engine has not ticked in this repository yet" };
+  if (!p?.health && !failed) return { state: "unset", line: msg("kit.panel.status.header.notTicked", "the engine has not ticked in this repository yet") };
   if (failed || p?.stale) {
-    const when = p?.health?.lastTick ? ` · stale since ${clock(p.health.lastTick, now)}` : "";
-    return { state: "error", line: `${failed ? `last tick failed: ${failed}` : "no tick for three intervals"}${when}` };
+    const what = failed ? msg("kit.panel.status.header.tickFailed", `last tick failed: ${failed}`, { error: failed }) : msg("kit.panel.status.header.noTick", "no tick for three intervals");
+    const when = p?.health?.lastTick ? msg("kit.panel.status.header.staleSince", `stale since ${clock(p.health.lastTick, now)}`, { time: clock(p.health.lastTick, now, tr) }) : null;
+    return { state: "error", line: [what, when].filter(Boolean).join(" · ") };
   }
   const all = s.pauses.find((e) => !e.provider && !e.expired);
   if (all) {
-    const reason = all.reason ? ` · ${all.reason}` : "";
-    const until = typeof all.until === "string" ? ` · ${untilText(all.until, now)}` : "";
+    const reason = all.reason || null;
+    const until = typeof all.until === "string" ? untilText(all.until, now, tr) : null;
+    const by = msg("kit.panel.status.header.by", `by ${all.by}`, { who: all.by });
+    const runs = s.counts.runs;
     if (all.noNew) {
-      const active = s.counts.runs > 0 ? `${s.counts.runs} ${s.counts.runs === 1 ? "run" : "runs"} active · ` : "";
-      return { state: "no-new", line: `no new work: finishing in-flight · ${active}by ${all.by}${until}${reason}` };
+      const active = runs > 0 ? msg("kit.panel.status.header.runsActive", `${runs} ${plural(runs, "run", "runs")} active`, { count: runs }) : null;
+      return { state: "no-new", line: [msg("kit.panel.status.header.noNew", "no new work: finishing in-flight"), active, by, until, reason].filter(Boolean).join(" · ") };
     }
-    if (!all.hard && s.counts.runs > 0) {
-      return { state: "draining", line: `draining: ${s.counts.runs} ${s.counts.runs === 1 ? "run" : "runs"} left · by ${all.by}${until}${reason}` };
+    if (!all.hard && runs > 0) {
+      return { state: "draining", line: [msg("kit.panel.status.header.draining", `draining: ${runs} ${plural(runs, "run", "runs")} left`, { count: runs }), by, until, reason].filter(Boolean).join(" · ") };
     }
+    const offVars = { time: clock(all.at, now, tr), who: all.by };
     if (typeof all.until === "string") {
-      return { state: "paused", line: `off since ${clock(all.at, now)} by ${all.by} ${untilText(all.until, now)}${reason}` };
+      const off = msg("kit.panel.status.header.offSinceUntil", `off since ${clock(all.at, now)} by ${all.by} ${untilText(all.until, now)}`, { ...offVars, until: untilText(all.until, now, tr) });
+      return { state: "paused", line: [off, reason].filter(Boolean).join(" · ") };
     }
     const stoppedCount = all.stopped?.length ?? 0;
-    const stoppedNote = stoppedCount ? ` · ${stoppedCount} stopped ${stoppedCount === 1 ? "run" : "runs"}` : "";
-    return { state: "stopped", line: `off since ${clock(all.at, now)} by ${all.by}${all.hard ? " (hard off)" : ""}${reason}${stoppedNote}` };
+    const stoppedNote = stoppedCount ? msg("kit.panel.status.header.stoppedRuns", `${stoppedCount} stopped ${plural(stoppedCount, "run", "runs")}`, { count: stoppedCount }) : null;
+    const off = `${msg("kit.panel.status.header.offSince", `off since ${clock(all.at, now)} by ${all.by}`, offVars)}${all.hard ? ` ${msg("kit.panel.status.header.hardOff", "(hard off)")}` : ""}`;
+    return { state: "stopped", line: [off, reason, stoppedNote].filter(Boolean).join(" · ") };
   }
   const allowed = p?.providers.filter((x) => x.allowed) ?? [];
   if (allowed.length && allowed.every((x) => x.pause && !isQuotaPause(x.pause))) {
     const first = allowed[0].pause!;
-    return { state: "paused", line: `every provider paused: ${allowed.map((x) => `${x.name} ${untilText(x.pause!.until, now)}`).join(", ")}${first.reason ? ` · ${first.reason}` : ""}` };
+    const list = (t: Translate) => allowed.map((x) => `${x.name} ${untilText(x.pause!.until, now, t)}`).join(", ");
+    return { state: "paused", line: [msg("kit.panel.status.header.providersPaused", `every provider paused: ${list(ENGLISH)}`, { list: list(tr) }), first.reason || null].filter(Boolean).join(" · ") };
   }
   // Every allowed provider paused or out for quota, at least one for quota: admission starts nothing.
   if (allowed.length && allowed.every((x) => x.pause || quotaOut(x))) {
     const out = allowed.filter(quotaOut);
     const resumes = out.map((x) => (x.pause && typeof x.pause.until === "string" ? x.pause.until : x.status?.resetsAt)).filter((t): t is string => !!t).sort()[0];
-    return { state: "quota", line: `quota: ${out.map(quotaText).join(", ")}${resumes ? ` · resumes ${clock(resumes, now)}` : ""}` };
+    const list = (t: Translate) => out.map((x) => quotaText(x, t)).join(", ");
+    const head = msg("kit.panel.status.header.quota", `quota: ${list(ENGLISH)}`, { list: list(tr) });
+    return { state: "quota", line: [head, resumes ? msg("kit.panel.status.header.resumes", `resumes ${clock(resumes, now)}`, { time: clock(resumes, now, tr) }) : null].filter(Boolean).join(" · ") };
   }
   if (mode !== "idle" && !sup?.online && (s.openDecisions > 0 || mode === "autopilot")) {
     const waiting = sup?.waiting === "quota";
     const pending = Boolean(sup?.authorizePending);
+    const n = s.openDecisions;
     const detail = waiting
-      ? (pending ? "authorized · waiting for provider quota" : "waiting for provider quota")
+      ? (pending ? msg("kit.panel.status.header.authorizedWaiting", "authorized · waiting for provider quota") : msg("kit.panel.status.header.waitingQuota", "waiting for provider quota"))
       : pending
-        ? "starting · authorization pending"
-        : s.openDecisions > 0
-          ? `${s.openDecisions} decision${s.openDecisions === 1 ? "" : "s"} wait`
-          : "re-authorize to start";
-    return { state: "supervisor-missing", line: `no supervisor agent · ${detail}` };
+        ? msg("kit.panel.status.header.startingAuth", "starting · authorization pending")
+        : n > 0
+          ? msg("kit.panel.status.header.decisionsWait", `${n} ${plural(n, "decision wait", "decisions wait")}`, { count: n })
+          : msg("kit.panel.status.header.reauthorize", "re-authorize to start");
+    return { state: "supervisor-missing", line: msg("kit.panel.status.header.noSupervisorAgent", `no supervisor agent · ${detail}`, { detail }) };
   }
   const slow = p?.alerts?.find((a) => a.kind === "slow-tick")?.text;
-  return { state: "running", line: [tick, slow, supervisor, `${p?.attention ?? 0} need attention`].filter(Boolean).join(" · ") };
+  const attention = p?.attention ?? 0;
+  return { state: "running", line: [tick, slow, supervisor, msg("kit.panel.status.header.attention", `${attention} need attention`, { count: attention })].filter(Boolean).join(" · ") };
 }
 
 // The provider pause the engine writes and clears from Paseo's usage (workflow/lib/engine/quota.mjs): by engine,
@@ -684,25 +723,32 @@ export const quotaOut = (x: ProviderBlock) => isQuotaPause(x.pause) || (!x.pause
 
 // A provider out for quota, as the header and its block say it: `claude 5h 92%` (the windows at or over the
 // threshold), else the gate's or the pause's detail.
-export function quotaText(x: ProviderBlock): string {
+export function quotaText(x: ProviderBlock, tr: Translate = ENGLISH): string {
   const at = x.status?.pausePercent;
   const over = at == null ? [] : (x.quota?.windows ?? []).filter((w) => (w.usedPercent ?? 0) >= at);
   if (over.length) return `${x.name} ${over.map((w) => `${w.name} ${Math.round(w.usedPercent ?? 0)}%`).join(", ")}`;
   if (isQuotaPause(x.pause)) return `${x.name} ${x.pause!.reason!.replace(/^quota:\s*/, "")}`;
-  return `${x.name} ${x.status?.detail ?? "unavailable"}`;
+  return `${x.name} ${x.status?.detail ?? say(tr, "kit.panel.status.quota.unavailable", "unavailable")}`;
 }
 // The provider block's state word: paused for quota, paused by someone, not in profile, or allowed.
-export function providerWord(x: ProviderBlock): { text: string; tone: "warning" | "muted" | "success" } {
-  if (quotaOut(x)) return { text: "paused · quota", tone: "warning" };
-  if (x.pause) return { text: `paused${x.pause.reason ? ` · ${x.pause.reason}` : ""}`, tone: "warning" };
-  if (!x.allowed) return { text: "not in profile", tone: x.running.length ? "warning" : "muted" };
-  return { text: "allowed", tone: "success" };
+export function providerWord(x: ProviderBlock, tr: Translate = ENGLISH): { text: string; tone: "warning" | "muted" | "success" } {
+  if (quotaOut(x)) return { text: say(tr, "kit.panel.status.provider.pausedQuota", "paused · quota"), tone: "warning" };
+  if (x.pause) {
+    const reason = x.pause.reason;
+    return { text: reason ? say(tr, "kit.panel.status.provider.pausedReason", `paused · ${reason}`, { reason }) : say(tr, "kit.panel.status.provider.paused", "paused"), tone: "warning" };
+  }
+  if (!x.allowed) return { text: say(tr, "kit.panel.status.provider.notInProfile", "not in profile"), tone: x.running.length ? "warning" : "muted" };
+  return { text: say(tr, "kit.panel.status.provider.allowed", "allowed"), tone: "success" };
 }
 
 // The Capacity row's override marker (`override → 1 until 18:00`): a live override of dispatch.capacity.<role>.
-export function capacityOverride(role: string, overrides: RuntimeEntry[], now: number): string | null {
+export function capacityOverride(role: string, overrides: RuntimeEntry[], now: number, tr: Translate = ENGLISH): string | null {
   const e = overrides.find((x) => !x.expired && x.key === `dispatch.capacity.${role}`);
-  return e ? `override → ${showValue(e.value)}${e.until ? ` ${untilText(e.until, now)}` : ""}` : null;
+  if (!e) return null;
+  const value = showValue(e.value);
+  return e.until
+    ? say(tr, "kit.panel.status.overrideUntil", `override → ${value} ${untilText(e.until, now)}`, { value, until: untilText(e.until, now, tr) })
+    : say(tr, "kit.panel.status.override", `override → ${value}`, { value });
 }
 
 /* ---------- Needs you ---------- */
@@ -835,33 +881,8 @@ export function joinPage(kept: RunRow[], page: RunRow[], restarted: boolean | un
   }
   return next;
 }
-// The state pill: word plus icon. family: a client/tint.ts state family name; outline: a status token
-// drawn as a 1px outline and text; neither: muted.
-export type Pill = { word: string; icon: string; family?: "working" | "blocked" | "ready"; outline?: "statusDanger" };
-export function runPill(state: string, run?: Pick<RunRow, "queueReason" | "userWaitSuspended"> | null): Pill {
-  if (state === "waiting" && run?.userWaitSuspended) {
-    return run.userWaitSuspended.pendingResume
-      ? { word: "queued: resume", icon: "Clock", family: "ready" }
-      : { word: "suspended: waiting on you", icon: "Hand", family: "blocked" };
-  }
-  const pill = Object.hasOwn(RUN_PILLS, state) ? RUN_PILLS[state]! : { icon: "Circle" };
-  return { ...pill, word: pill.word ?? state };
-}
-const RUN_PILLS: Record<string, Omit<Pill, "word"> & { word?: string }> = {
-  queued: { icon: "Clock", family: "ready" }, starting: { icon: "Clock", family: "ready" },
-  running: { word: "running", icon: "Activity", family: "working" },
-  waiting: { word: "waiting on you", icon: "Hand", family: "blocked" },
-  suspended: { word: "queued: quota", icon: "Clock", family: "ready" },
-  lost: { word: "lost", icon: "CircleDashed", outline: "statusDanger" },
-  no_report: { word: "no report", icon: "FileX", outline: "statusDanger" },
-  failed: { word: "failed", icon: "CircleX", outline: "statusDanger" },
-  ended: { icon: "Hourglass" }, reported: { icon: "Hourglass" },
-  published: { word: "published", icon: "Check" },
-  recorded: { word: "done", icon: "Check" },
-  cancelled: { word: "cancelled", icon: "Ban" },
-};
-export const startedByText = (r: RunRow, me: string | null) =>
-  !r.startedBy || r.startedBy.kind === "engine" ? "engine" : r.startedBy.by && r.startedBy.by === me ? "you" : r.startedBy.kind === "overseer" || r.startedBy.kind === "supervisor" ? `supervisor${r.startedBy.by ? ` ${r.startedBy.by}` : ""}` : r.startedBy.by ?? r.startedBy.kind;
+// The state pill and the "started by" word: shared/run-pill.ts.
+export { runPill, startedByText, type Pill } from "./run-pill.ts";
 export const canRetry = (r: RunRow) => ["failed", "lost", "no_report", "cancelled"].includes(r.state);
 // Only a run that still works can be cancelled: cancelling an ended or published one would drop its report.
 // Only a run waiting for quota is handed off, and only by the maintainer (the engine waits in place).

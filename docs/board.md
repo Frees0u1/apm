@@ -237,7 +237,7 @@ intake:
 
 The For you tab opens with **Needs you**. Needs you shows the `needsYou` part of the server's For you model (`apm.for-you`, [merge.md §3b](../workflow/spec/merge.md#3b-the-for-you-model)). The client keeps the server's items, order and categories:
 
-- **PR**: a PR to review (the former **To review** rows), or a held PR. A PR card shows `#n title`, a meta line with the server's reason and the issues of the PR (for example `Awaiting approval · #1914`), and **Review**, which opens the review sheet.
+- **PR**: a PR to review (the former **To review** rows), or a held PR. A PR card shows `#n title`, a meta line with the server's reason and the issues of the PR (for example `Awaiting approval · #1914`), and **Review**, which opens the review sheet. The reason follows the board language. The text of a hold stays as the engine wrote it.
 - **Question**: an `ask` card or a question of a worker.
 - **Approval**: a permission request.
 - **Run**: any other decision card, for example a **Quota wait** card. A Quota wait card appears when a run, or a queued implementer turn whose pinned provider is paused, has waited 2 hours for quota while another provider of its role has quota and is not paused. The card appears at once when the known quota reset is 60 minutes away or more. It has **Move to <provider>** and **Wait for <provider>**.

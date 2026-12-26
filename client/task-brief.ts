@@ -161,7 +161,7 @@ function runNode(t: T, e: RunEntry, i: number, c: { now: number; me: string | nu
     ...e.permissionWaits.map((w): BriefWait => ({ kind: "permission", text: permissionText(t, w, c.me), label: `${permissionText(t, w, c.me)}${w.subject ? `: ${w.subject}` : ""}` })),
   ];
   const title = briefTitle(t, e, c.reason);
-  const time = clock(e.at, c.now);
+  const time = clock(e.at, c.now, t);
   return {
     kind: "node", key: `${i}:${e.run}`, at: e.at, time, badge: badgeOf(e.role, e.provider), avatar: null, title, detail: runDetail(t, e),
     label: [time, title, e.stale ? olderHead(t, e, "brief.label.readOlderHead", "brief.label.readOlderHeadNoSha") : null, ...waits.map((w) => w.label)].filter(Boolean).join(", "),
@@ -192,7 +192,7 @@ function approvalWords(t: T, e: Exclude<Entry, RunEntry>, me: string | null): { 
 
 // An item event: the engine's steps wear the engine badge (a merged PR the merge purple), the rest their kind's badge.
 function eventNode(t: T, e: Exclude<Entry, RunEntry>, i: number, now: number, me: string | null): BriefRow {
-  const time = clock(e.at, now);
+  const time = clock(e.at, now, t);
   const words = e.kind === "approval" ? approvalWords(t, e, me) : null;
   const title = words?.title ?? capital(e.text);
   return { kind: "node", key: `${i}:${e.kind}`, at: e.at, time, badge: eventBadge(e), avatar: words?.avatar ?? null, title, detail: null, label: `${time}, ${title}`, fail: e.kind === "fail", run: null, selected: false, waits: [] };
@@ -235,7 +235,7 @@ export function briefView(t: T, brief: LineBrief, pressed: string | null, now: n
       prevEnd = Math.max(prevEnd ?? -Infinity, Date.parse(e.at));
     }
   }
-  for (const s of spans) if (!s.done && s.to === null) rows.push({ kind: "gap", text: t("brief.wait.waitingForYou", { time: clock(s.from, now) }) });
+  for (const s of spans) if (!s.done && s.to === null) rows.push({ kind: "gap", text: t("brief.wait.waitingForYou", { time: clock(s.from, now, t) }) });
   return { rows, selected };
 }
 

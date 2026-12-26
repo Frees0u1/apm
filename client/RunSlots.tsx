@@ -72,7 +72,7 @@ export function RunSlotsPanel(p: Props) {
       <Title text={t("runs.title")} right={compact ? null : pills} />
       {compact ? pills : null}
       {slots.map((s) => (
-        <RoleGroup key={s.role} s={s} override={capacityOverride(s.role, p.status!.overrides, now)} selected={shown?.run.run ?? null} filter={filter}
+        <RoleGroup key={s.role} s={s} override={capacityOverride(s.role, p.status!.overrides, now, t)} selected={shown?.run.run ?? null} filter={filter}
           onChange={p.onSettings} onOpen={open} />
       ))}
       {filter !== "attention" && suspended.length > 0 ? (
@@ -87,7 +87,7 @@ export function RunSlotsPanel(p: Props) {
         ) : !empty ? (
           <Group>
             {p.attention.rows.map((r, i) => (
-              <Row key={r.run} first={i === 0} onPress={() => p.onOpen(r)} label={t("runs.attention.openA11y", { run: runWords(r), state: runPill(r.state, r).word })}>
+              <Row key={r.run} first={i === 0} onPress={() => p.onOpen(r)} label={t("runs.attention.openA11y", { run: runWords(r), state: runPill(r.state, r, t).word })}>
                 <View style={{ flexDirection: "row", gap: space[3], alignItems: "center" }}>
                   <RunAvatar r={r} />
                   <AttentionText r={r} now={now} />
@@ -137,7 +137,7 @@ function AttentionText({ r, now }: { r: RunRow; now: number }) {
   return (
     <View style={{ flex: 1, minWidth: 0, gap: space[1] }}>
       <Text numberOfLines={1} style={{ fontSize: type.title.fontSize, fontWeight: "600", color: c.foreground }}>{r.title ?? runName(r)}</Text>
-      <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{[r.title ? runName(r) : null, r.role, uwsNote, runAge(r, now)].filter(Boolean).join(" · ")}</Text>
+      <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{[r.title ? runName(r) : null, r.role, uwsNote, runAge(r, now, t)].filter(Boolean).join(" · ")}</Text>
     </View>
   );
 }
@@ -154,9 +154,9 @@ function SuspendedRuns({ runs, now, onOpen }: { runs: RunRow[]; now: number; onO
           const uws = r.userWaitSuspended!;
           const reason = uws.pendingResume
             ? t("runs.suspended.answeredResumeWhenSlot")
-            : t("runs.suspended.waitingDetail", { reason: uws.reason, wait: formatNonBlockingWait(uws.thresholdMinutes), ago: ago(uws.since, now) });
+            : t("runs.suspended.waitingDetail", { reason: uws.reason, wait: formatNonBlockingWait(uws.thresholdMinutes), ago: ago(uws.since, now, t) });
           return (
-            <Row key={r.run} first={i === 0} onPress={() => onOpen(r)} label={t("runs.suspended.openA11y", { run: runWords(r), state: runPill(r.state, r).word })}>
+            <Row key={r.run} first={i === 0} onPress={() => onOpen(r)} label={t("runs.suspended.openA11y", { run: runWords(r), state: runPill(r.state, r, t).word })}>
               <View style={{ flexDirection: "row", gap: space[3], alignItems: "center" }}>
                 <RunAvatar r={r} />
                 <View style={{ flex: 1, minWidth: 0, gap: space[1] }}>
@@ -238,7 +238,7 @@ function Cell(p: { r: RunRow; over: boolean; leaving: boolean; fresh: boolean; s
   return (
     <RunPresence leaving={p.leaving} fresh={p.fresh} onGone={p.onGone} onSettled={p.onSettled}>
       <View ref={box} collapsable={false} style={{ alignItems: "center", gap: space[1], width: CELL + space[3] }}>
-        <Press accessibilityRole="button" accessibilityLabel={t("runs.cell.a11y", { run: runWords(r), state: runPill(r.state, r).word })} aria-expanded={p.selected} disabled={p.leaving}
+        <Press accessibilityRole="button" accessibilityLabel={t("runs.cell.a11y", { run: runWords(r), state: runPill(r.state, r, t).word })} aria-expanded={p.selected} disabled={p.leaving}
           onPress={() => (box.current ? box.current.measureInWindow((x, y, width, height) => p.onOpen({ x, y, width, height })) : p.onOpen(null))}
           style={{ width: CELL, height: CELL, borderRadius: radius.card, alignItems: "center", justifyContent: "center", backgroundColor: c.surface0,
             borderWidth: p.selected ? 2 : 1, borderStyle: attention ? "dashed" : "solid", borderColor: p.selected ? c.foreground : border }}>
@@ -271,7 +271,7 @@ function EndedCell({ r, selected, onOpen }: { r: RunRow; selected: boolean; onOp
   const box = useRef<View>(null);
   return (
     <View ref={box} collapsable={false} style={{ alignItems: "center", gap: space[1], width: CELL + space[3], opacity: 0.7 }}>
-      <Press accessibilityRole="button" accessibilityLabel={t("runs.ended.a11y", { run: runWords(r), state: runPill(r.state, r).word })} aria-expanded={selected}
+      <Press accessibilityRole="button" accessibilityLabel={t("runs.ended.a11y", { run: runWords(r), state: runPill(r.state, r, t).word })} aria-expanded={selected}
         onPress={() => (box.current ? box.current.measureInWindow((x, y, width, height) => onOpen({ x, y, width, height })) : onOpen(null))}
         style={{ width: CELL, height: CELL, borderRadius: radius.card, alignItems: "center", justifyContent: "center", backgroundColor: c.surface1, borderWidth: selected ? 2 : 1, borderColor: selected ? c.foreground : c.border }}>
         <RunAvatar r={r} />
@@ -287,7 +287,7 @@ function Card(p: { run: RunRow; where: string; anchor: Shown["anchor"]; me: stri
   const t = useT();
   const r = p.run;
   const name = t("runs.card.title", { name: runName(r) });
-  const menuLabel = `${name}: ${r.title ?? runPill(r.state, r).word}`;
+  const menuLabel = `${name}: ${r.title ?? runPill(r.state, r, t).word}`;
   const body = (
     <View style={{ gap: space[3] }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
@@ -299,7 +299,7 @@ function Card(p: { run: RunRow; where: string; anchor: Shown["anchor"]; me: stri
       <View style={{ gap: space[1] }}>
         <Fact k={t("common.role")} v={p.where} />
         <Fact k={t("common.agent")} v={[r.provider, r.model].filter(Boolean).join(" · ") || t("common.unknown")} />
-        <Fact k={t("runs.card.started")} v={t("runs.card.startedValue", { age: runAge(r, p.now), who: startedByText(r, p.me) })} />
+        <Fact k={t("runs.card.started")} v={t("runs.card.startedValue", { age: runAge(r, p.now, t), who: startedByText(r, p.me, t) })} />
       </View>
     </View>
   );

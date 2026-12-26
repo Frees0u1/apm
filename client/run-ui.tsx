@@ -2,7 +2,8 @@
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useLayoutEffect, useState, type ReactNode } from "react";
 import { Animated, Text, View } from "react-native";
-import { ago, runAvatarState, runLabel, runPill, type RunRow } from "../shared/contracts";
+import { age, runAvatarState, runLabel, runPill, type RunRow } from "../shared/contracts";
+import { useT, type Translator } from "./i18n";
 import { isAgentRole, providerOf } from "../shared/agents";
 import { ProviderAvatar } from "./Agents";
 import { useT } from "./i18n";
@@ -17,7 +18,8 @@ import { avatar, radius, space, type } from "./tokens";
 type PillLook = { word: string; icon: string; fg: string; dot: string; border: string; bg: string };
 function usePillLook(state: string, run?: RunRow | null): PillLook {
   const { c, base } = useUi();
-  const pill = runPill(state, run);
+  const tr = useT();
+  const pill = runPill(state, run, tr);
   const tone = pill.family ? cachedTone(base, stateFamily(pill.family)) : null;
   const fg = pill.outline ? c[pill.outline] : tone ? c.foreground : c.foregroundMuted;
   return { word: pill.word, icon: pill.icon, fg, dot: tone ? tone.dot : fg, border: pill.outline ? c[pill.outline] : tone ? tone.border : "transparent", bg: tone ? tone.chip : pill.outline ? c.surface0 : c.surface2 };
@@ -76,7 +78,7 @@ export function RunAvatar({ r }: { r: RunRow }) {
 }
 
 export const runTitle = (r: RunRow) => runLabel(r.ref, r.role, " · ");
-export const runAge = (r: RunRow, now: number) => ago(r.times.started ?? r.times.admitted ?? null, now).replace(" ago", "");
+export const runAge = (r: RunRow, now: number, t: Translator) => age(r.times.started ?? r.times.admitted ?? null, now, t);
 
 // One run row inside the presence list: it glides in when the feed adds the run and fades out on the exit curve when the feed
 // drops it; a leaving row cannot be pressed.

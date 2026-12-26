@@ -35,3 +35,7 @@ export function renderFrom(
 ): string;
 
 export function renderMessage(tag: string, msg: WireMessage | null | undefined, fallback: string): string;
+
+export type Translate = { message(msg: EngineMessage, fallback: string): string };
+
+export const ENGLISH: Translate;

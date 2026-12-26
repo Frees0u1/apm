@@ -4,7 +4,7 @@ import { copyText, Icon } from "@getpaseo/plugin/client/ui";
 import { useState, type ReactNode } from "react";
 import { Text, View } from "react-native";
 import {
-  canCancel, ENGINE, engineChips, engineHeader, engineTickNow, nonBlockingSet, panelSupervisorMode, parseProviderReason, providerPause, supervisorMode, supervisorStart,
+  canCancel, ENGINE, engineChips, engineHeader, engineTickNow, engineWord, nonBlockingSet, panelSupervisorMode, parseProviderReason, providerPause, supervisorMode, supervisorStart,
   type EngineStatus, type FeedGateState, type RunRow,
 } from "../shared/contracts";
 import type { Act } from "./act";
@@ -55,7 +55,7 @@ function EngineBody(p: Props & { data: EngineStatus }) {
   const [setup, setSetup] = useState(false);
   const form = useControlForm();
   const now = useNow(1000);
-  const h = engineHeader(p.data, now);
+  const h = engineHeader(p.data, now, t);
   const s = ENGINE[h.state];
   const sup = p.data.panel?.supervisor;
   const busy = !!p.a.busy;
@@ -74,9 +74,9 @@ function EngineBody(p: Props & { data: EngineStatus }) {
     <View style={{ gap: space[2] }}>
       <Title text={t("engine.title")} right={
         <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
-          <View accessibilityLabel={t("engine.stateA11y", { state: s.word })} style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
+          <View accessibilityLabel={t("engine.stateA11y", { state: engineWord(h.state, t) })} style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
             <Icon name={s.icon} size={14} color={c[s.color]} />
-            <Text style={{ fontSize: type.body.fontSize, fontWeight: "600", color: c[s.color] }}>{s.word}</Text>
+            <Text style={{ fontSize: type.body.fontSize, fontWeight: "600", color: c[s.color] }}>{engineWord(h.state, t)}</Text>
           </View>
         </View>} />
       <EngineRows {...p} h={h} now={now} actions={actions} />

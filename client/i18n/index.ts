@@ -9,7 +9,7 @@ export type { MessageKey };
 export type Catalog = { meta: { tag: string; name: string }; messages: Partial<Record<MessageKey, Message>> };
 // The type of `t` and of the function `useT()` returns: a pure helper takes one as a parameter.
 export type Translate = (key: MessageKey, values?: Values) => string;
-type Translator = Translate & {
+export type Translator = Translate & {
   message: (msg: WireMessage | null | undefined, fallback: string) => string;
 };
 
