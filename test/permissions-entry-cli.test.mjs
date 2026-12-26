@@ -110,6 +110,12 @@ test("edit: each invalid edit throws and leaves every file unchanged", () => {
     [grant.id, { decision: "deny" }, /allow-only/],
     [rule.id, { for: "1h" }, /until/],
     ["perm-nothere", { match: "x" }, /no permission entry/],
+    [local.id, { role: "verifier" }, /role cannot change/],
+    [local.id, { role: "verifier", match: "rm -rf *" }, /role cannot change/],
+    [local.id, { scope: "repo" }, /scope cannot change/],
+    [local.id, { scope: "repo", match: "rm -rf *" }, /scope cannot change/],
+    [rule.id, { role: "verifier", match: "command x" }, /role cannot change/],
+    [grant.id, { scope: "repo" }, /scope cannot change/],
     [local.id, { noUntil: true, for: "1h" }, /--no-until/],
     [local.id, { noReason: true, reason: "x" }, /--no-reason/],
   ];

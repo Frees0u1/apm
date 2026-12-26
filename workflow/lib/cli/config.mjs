@@ -119,7 +119,7 @@ function permissionsEntries(cli, { v2ctx, byLogin }, v2) {
   const by = byLogin(root);
   if (action === "remove") return cli.emit(cmd, () => v2.entryRemove(store, cli.arg(3), { by, json }));
   if (action === "edit") {
-    return cli.emit(cmd, () => v2.entryEdit(store, cli.arg(3), { match: option("--match"), decision: option("--decision"), for: option("--for"), until: option("--until"), noUntil: cli.flag("--no-until"), reason: option("--reason"), noReason: cli.flag("--no-reason"), by, json }));
+    return cli.emit(cmd, () => v2.entryEdit(store, cli.arg(3), { role: option("--role"), scope: option("--scope"), match: option("--match"), decision: option("--decision"), for: option("--for"), until: option("--until"), noUntil: cli.flag("--no-until"), reason: option("--reason"), noReason: cli.flag("--no-reason"), by, json }));
   }
   return cli.emit(cmd, () => v2.entryAdd(store, { role: option("--role"), match: option("--match"), decision: option("--decision"), scope: option("--scope", "local"), reason: option("--reason"), provider: option("--provider"), by, for: option("--for"), until: option("--until"), json }));
 }

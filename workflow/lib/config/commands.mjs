@@ -536,16 +536,14 @@ export function entryAdd(store, { role, match, decision, scope = "local", reason
   return { ...(json ? { json: entryJson(e) } : { out: `added ${describeEntryLine(e, store.now())}` }), warn: legacyWarning(store) };
 }
 
-export function entryEdit(store, id, { match, decision, for: forDur, until: untilTime, noUntil = false, reason, noReason = false, by, json = false } = {}) {
+// --role and --scope are read only so the store can refuse them with its own message: an entry keeps its role and scope.
+export function entryEdit(store, id, { role, scope, match, decision, for: forDur, until: untilTime, noUntil = false, reason, noReason = false, by, json = false } = {}) {
   if (!id) throw usage(entryUsage.edit);
   if ((forDur ?? untilTime) !== undefined && noUntil) throw usage("permissions entry edit: --no-until cannot go with --for or --until");
   if (reason !== undefined && noReason) throw usage("permissions entry edit: --no-reason cannot go with --reason");
-  const changes = {};
-  if (match !== undefined) changes.match = match;
-  if (decision !== undefined) changes.decision = decision;
-  if ((forDur ?? untilTime) !== undefined) changes.until = parseUntil(forDur ?? untilTime, store.now());
+  const given = { role, scope, match, decision, reason, until: (forDur ?? untilTime) === undefined ? undefined : parseUntil(forDur ?? untilTime, store.now()) };
+  const changes = Object.fromEntries(Object.entries(given).filter(([, v]) => v !== undefined));
   if (noUntil) changes.until = null;
-  if (reason !== undefined) changes.reason = reason;
   if (noReason) changes.reason = null;
   const e = store.editPermissionEntry(id, changes, { by });
   return { ...(json ? { json: entryJson(e) } : { out: `edited ${describeEntryLine(e, store.now())}` }), warn: legacyWarning(store) };
