@@ -2,7 +2,7 @@
 // the bundled apm-flow (server/apm.ts, with fakes), and the pure view steps the client draws from (shared/panel.ts).
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createApm, FALLBACK_MS, inboxCount, LAST_READ_MAX_MS, partOf, PUSH_MS, refusalOf, sidebarHandler, sidebarOf, subscribeLoop, type ApmDeps } from "../server/apm.ts";
+import { createApm, FALLBACK_MS, feedHandler, inboxCount, LAST_READ_MAX_MS, partOf, PUSH_MS, refusalOf, sidebarHandler, sidebarOf, subscribeLoop, type ApmDeps } from "../server/apm.ts";
 import { fallbackArgs } from "../server/apm-worker.ts";
 import { renderMessage } from "../shared/i18n/render.mjs";
 import { panelSupervisorMode, type LiveSidebar } from "../shared/panel.ts";
@@ -1084,6 +1084,60 @@ test("sidebarHandler: unreadable settings close the subscription with the error"
   const s = subscribeSidebar(sidebarHandler(async () => { throw new Error("APM settings are invalid"); }, apm.watchSidebar));
   await s.ended;
   assert.equal(s.got.closed, "APM settings are invalid");
+});
+
+// The feeds of index.server.ts, each started the way the server starts it.
+function feedStarts(apm: ReturnType<typeof createApm>): [string, ReturnType<typeof feedHandler<{ repo: string }, unknown>>][] {
+  const parts = (["status", "inbox", "runs", "runtime"] as const).map((part): [string, ReturnType<typeof feedHandler<{ repo: string }, unknown>>] =>
+    [part, feedHandler<{ repo: string }, unknown>(({ repo }, push, signal) => apm.watch(repo, part, push, signal))]);
+  return [
+    ...parts,
+    ["for-you", feedHandler<{ repo: string }, unknown>(({ repo }, push, signal) => apm.watchForYou(repo, push, signal))],
+    ["line", feedHandler<{ repo: string }, unknown>(({ repo }, push, signal) => apm.watchLine(repo, push, signal))],
+  ];
+}
+
+function subscribeFeed(handler: ReturnType<typeof feedHandler<{ repo: string }, unknown>>, repo: string) {
+  const ctl = new AbortController();
+  const got: { events: unknown[]; closed: string | null } = { events: [], closed: null };
+  const close = (why: string) => { got.closed = why; ctl.abort(); };
+  const push = async (e: unknown) => { if (!ctl.signal.aborted) got.events.push(e); };
+  const ended = handler({ repo }, { push, signal: ctl.signal }).then(() => close("done"), (e: Error) => close(e.message));
+  return { got, ended, release: () => ctl.abort() };
+}
+
+test("feedHandler: a feed that cannot start closes the subscription with the error (#2068)", async () => {
+  const apm = createApm(fakes().deps);
+  for (const [name, handler] of feedStarts(apm)) {
+    const s = subscribeFeed(handler, "acme/gone");
+    await s.ended;
+    assert.equal(s.got.closed, "acme/gone is not one of the configured repositories.", name);
+    assert.equal(s.got.events.length, 0, name);
+  }
+});
+
+test("feedHandler: a started feed stays open past its first push and ends when the subscriber leaves (#2068)", async () => {
+  const turn = () => new Promise((res) => setImmediate(res));
+  for (const name of ["status", "inbox", "runs", "runtime", "for-you", "line"]) {
+    const apm = createApm(fakes().deps);
+    const handler = feedStarts(apm).find(([n]) => n === name)![1];
+    const s = subscribeFeed(handler, "acme/widgets");
+    await turn();
+    await turn();
+    assert.equal(s.got.closed, null, `${name}: open after the start`);
+    s.release();
+    await s.ended;
+    assert.equal(s.got.closed, "done", name);
+  }
+});
+
+test("feedHandler: a subscriber that left before the start starts no watch (#2068)", async () => {
+  let started = 0;
+  const handler = feedHandler<{ repo: string }, unknown>(async () => { started++; });
+  const ctl = new AbortController();
+  ctl.abort();
+  await handler({ repo: "acme/widgets" }, { push: async () => {}, signal: ctl.signal });
+  assert.equal(started, 0);
 });
 
 test("watchSidebar: a write to one repository reads only that repository again", async () => {
