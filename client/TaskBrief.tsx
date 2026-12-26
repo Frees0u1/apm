@@ -17,7 +17,7 @@ import { useT } from "./i18n";
 import { Btn, InlineError, MONO, msg, Sheet, Skeleton, useUi } from "./kit";
 import { RunDiagnostics } from "./RunDenials";
 import { RunAvatar, runTitle, StatePill } from "./run-ui";
-import { briefActions, briefView, handOffText, headlineAge, headlineText, type BriefRow, type BriefTarget } from "./task-brief";
+import { briefActions, briefView, handOffText, headlineAge, headlineText, staleCredentialsText, type BriefRow, type BriefTarget } from "./task-brief";
 import { optical, radius, space, type } from "./tokens";
 import { useConfirm } from "./useConfirm";
 import { useNow } from "./useNow";
@@ -248,7 +248,9 @@ function HandOff(p: Body & { r: RunRow }) {
   return (
     <View style={{ gap: space[2] }}>
       <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>
-        {handOffText(t, r.queueReason?.pool ?? r.provider ?? t("brief.handOff.itsProvider"), r.queueReason?.resetsAt ? clock(r.queueReason.resetsAt, p.now, t) : null)}
+        {r.queueReason?.kind === "stale-credentials"
+          ? staleCredentialsText(t, r.queueReason.pool, (r.provider ?? r.queueReason.pool).split(":")[0]!)
+          : handOffText(t, r.queueReason?.pool ?? r.provider ?? t("brief.handOff.itsProvider"), r.queueReason?.resetsAt ? clock(r.queueReason.resetsAt, p.now, t) : null)}
       </Text>
       {targets.length ? (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>

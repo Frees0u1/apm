@@ -83,6 +83,8 @@ export default {
     "kit.decision.quotaHandoff.runFresh.effect": "Restart this run on the same provider with a fresh agent",
     "kit.decision.quotaHandoff.bindingFresh.effect": "Start the waiting turn on the same provider with a fresh agent",
     "kit.decision.quotaHandoff.runWait.effect": "keeps run {run} waiting on {own} until its quota returns; this card is not asked again",
+    "kit.decision.quotaHandoff.stale.question": "The {role} run {run} failed with a quota error, but usage shows {pool} available: its agent probably holds the credentials of an old account. Run `apm-flow quota restored {provider}` after you sign in again, or choose below.",
+    "kit.decision.quotaHandoff.staleWait.effect": "treats the error as a real quota wall: run {run} waits on {own} until the reset it reported",
     "kit.decision.quotaHandoff.binding.question": "The implementer turn of #{issue} has waited for {own} since {since}; {proposed} has quota now.",
     "kit.decision.quotaHandoff.bindingMove.effect": "moves #{issue}'s implementer to {target}: its waiting turn runs there",
     "kit.decision.quotaHandoff.bindingWait.effect": "keeps the turn waiting on {own} until it is usable again; this card is not asked again",

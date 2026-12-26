@@ -82,6 +82,8 @@ export default {
     "kit.decision.quotaHandoff.runFresh.effect": "在同一提供方用新代理重启此运行",
     "kit.decision.quotaHandoff.bindingFresh.effect": "在同一提供方用新代理启动等待中的轮次",
     "kit.decision.quotaHandoff.runWait.effect": "让运行 {run} 继续在 {own} 上等待直至额度恢复；此卡片不再询问",
+    "kit.decision.quotaHandoff.stale.question": "{role} 运行 {run} 因额度错误失败，但用量显示 {pool} 可用：其代理很可能仍持有旧账号的凭据。重新登录后运行 `apm-flow quota restored {provider}`，或在下方选择。",
+    "kit.decision.quotaHandoff.staleWait.effect": "把该错误当作真实的额度上限：运行 {run} 在 {own} 上等待至其报告的重置时间",
     "kit.decision.quotaHandoff.binding.question": "#{issue} 的 implementer 轮次自 {since} 起一直在等待 {own}；{proposed} 现有可用额度。",
     "kit.decision.quotaHandoff.bindingMove.effect": "将 #{issue} 的 implementer 移至 {target}：其等待中的轮次将在那里运行",
     "kit.decision.quotaHandoff.bindingWait.effect": "让该轮次继续在 {own} 上等待直至再次可用；此卡片不再询问",
