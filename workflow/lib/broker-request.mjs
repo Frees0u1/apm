@@ -9,7 +9,7 @@ import { providerFor, toolsFor } from "./providers/index.mjs";
 
 // Whether a grant or "Always allow" may use a glob for this line: only a plain one-command line, never one that
 // joins or hides commands.
-const isPlain = (cmd) => {
+export const isPlain = (cmd) => {
   const t = parseCommand(cmd);
   return !!t && t.kind === "simple" && !t.hasSubstitution && !t.redirects.length;
 };

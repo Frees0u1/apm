@@ -443,7 +443,7 @@ export async function answerSupervisorPermission(engine, requestId, answer, opts
   return answerTarget(engine, {
     ask: perms.asks?.[requestId] ?? null,
     handle: { kind: opts.backend.kind, agentId: perms.agentId },
-    event: { run: null, role: "supervisor" },
+    event: { run: null, role: "supervisor", agentId: perms.agentId, provider: perms.asks?.[requestId]?.provider ?? null },
     result: {},
     timed: false,
     denyTail: "Say so instead of working around it.",

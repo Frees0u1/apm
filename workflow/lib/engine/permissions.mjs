@@ -285,12 +285,14 @@ export function buildAskRecord(q, d, provider, now, existing = null, where = {})
   const base = {
     subject: d.subject,
     rule: d.rule,
+    tier: d.tier ?? null,
+    provider: provider ?? null,
     // A filing is answered once: "Always allow" writes no grant (no pattern).
     pattern: isNativeQuestion(q) || intake ? null : patternFor(q, provider),
     at,
     ...(intake ? { held: d.held, draft: intakeDraft(q, provider, where) } : {}),
     // A user's own ask: "Always allow" answers once (answer-target.mjs).
-    ...(d.held === "user-ask" ? { held: d.held } : {}),
+    ...(!intake && d.held ? { held: d.held } : {}),
     ...(d.userAsk ? { userAsk: true } : {}),
     ...(existing?.deliveryError ? { deliveryError: existing.deliveryError } : {}),
   };
@@ -781,7 +783,7 @@ function runAnswerTarget(engine, r, requestId) {
   return {
     ask,
     handle: r.backend,
-    event: { run: r.run },
+    event: { run: r.run, role: r.role, provider: r.provider ?? null },
     result: { run: r.run },
     denyTail: REPORT_TAIL,
     grant: (a, by) => alwaysAllow(engine, { run: r.run }, { id: requestId }, { by, pattern: a?.pattern ?? null }),
@@ -804,7 +806,7 @@ function bindingAnswerTarget(engine, b, run, handle, requestId) {
   return {
     ask,
     handle,
-    event: { run, issue: b.issue },
+    event: { run, issue: b.issue, role: "implementer", provider: b.provider ?? b.agent?.provider ?? null },
     result: { run, issue: b.issue },
     denyTail: REPORT_TAIL,
     grant: (a, by) => {

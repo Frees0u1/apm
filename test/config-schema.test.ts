@@ -181,6 +181,12 @@ test("config schema: permissions.loopbackPorts defaults to [] and rejects out-of
   assert.ok(paseoErrs.some((e) => e.includes("7000") && /reserved/i.test(e)), `coherence refuses PASEO_LISTEN port: ${paseoErrs.join("; ")}`);
 });
 
+test("repeatedAllows has an independent threshold and window", () => {
+  assert.partialDeepStrictEqual(kitDefaults().permissions, { repeatedAllows: { threshold: 3, window: "24h" } });
+  assert.deepEqual(validateValue({ permissions: { repeatedAllows: { window: null } } }).errors, []);
+  assert.ok(validateValue({ permissions: { repeatedAllows: { threshold: 0 } } }).errors.length);
+});
+
 test("config schema: workflow/spec/config.schema.json is generated from the schema", () => {
   const file = JSON.parse(fs.readFileSync(path.join(ROOT, "workflow", "spec", "config.schema.json"), "utf8")) as { properties: Record<string, Record<string, unknown>> };
   assert.deepEqual(file, toJsonSchema(), "regenerate workflow/spec/config.schema.json from toJsonSchema()");

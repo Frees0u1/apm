@@ -240,7 +240,7 @@ function answerDecision(cli, { engineDecisions, ctx, ignore }, { dir, by, fromAg
   const { option, positional, fail, print } = cli;
   const note = option("--note", null);
   const [id, choice] = positional(1);
-  if (!id || !choice) fail("decide <id> <option> [--note <text>] [--on <signal>[:<number>]] | decide recommend <id> <option> --why <text> | decide list [--all] [--json]");
+  if (!id || !choice) fail("decide <id> <option> [--pattern <pattern>] [--note <text>] [--on <signal>[:<number>]] | decide recommend <id> <option> --why <text> | decide list [--all] [--json]");
   let maintainers = [];
   try {
     maintainers = ctx().config?.maintainers ?? [];
@@ -248,10 +248,10 @@ function answerDecision(cli, { engineDecisions, ctx, ignore }, { dir, by, fromAg
     ignore("no readable config: no one is a maintainer, so maintainer-only answers are refused", e);
   }
   try {
-    const d = engineDecisions.decide(dir, id, choice, { note, by, fromAgent, on: option("--on", null), supervisorMode: engineDecisions.configuredSupervisorMode(() => ctx().config, dir), maintainers });
+    const d = engineDecisions.decide(dir, id, choice, { pattern: option("--pattern", undefined), note, by, fromAgent, on: option("--on", null), supervisorMode: engineDecisions.configuredSupervisorMode(() => ctx().config, dir), maintainers });
     return print(`${d.id}: ${d.answer.option}${d.answer.on ? ` until ${d.answer.on.signal}${d.answer.on.target ? ` #${d.answer.on.target}` : ""}` : ""}${d.answer.note ? ` (${d.answer.note})` : ""}; the engine applies it on its next tick`);
   } catch (e) {
-    if (["NO_DECISION", "ANSWERED", "BAD_OPTION", "MAINTAINER_ONLY", "NOTE_REQUIRED", "BAD_ON", "SUPERVISOR_MODE", "PRIVATE_NOTE"].includes(e.code)) fail(e.message);
+    if (["NO_DECISION", "ANSWERED", "BAD_OPTION", "MAINTAINER_ONLY", "NOTE_REQUIRED", "BAD_ON", "SUPERVISOR_MODE", "PRIVATE_NOTE", "BAD_PATTERN"].includes(e.code)) fail(e.message);
     throw e;
   }
 }
@@ -260,6 +260,9 @@ export async function decide(cli) {
   const { sub, flag, positional, fail, emit, kit } = cli;
   const [{ ctx, stateDir, primaryRoot, repoRoot, ignore }, { stateOf, formatDecisions }, { showDecision }, engineDecisions, ident] = await Promise.all([kit(), lib("engine/cli"), lib("engine/reads"), lib("engine/decisions"), lib("identity")]);
   const dir = stateDir(primaryRoot(repoRoot()));
+  if (["list", "show", "recommend"].includes(sub) && cli.option("--pattern", undefined) !== undefined) {
+    fail("--pattern requires an Allow answer on a rule-gap card.");
+  }
   if (sub === "list") return listDecisions(cli, { stateOf, formatDecisions, engineDecisions }, dir);
   if (sub === "show") return emit("decide show", () => showDecision(dir, positional(2)[0], flag("--json")));
   const { env } = cli;

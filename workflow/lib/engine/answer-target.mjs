@@ -122,7 +122,9 @@ const answersOf = (a) => (a.cleaned ? { answers: a.cleaned } : {});
 function recordAnswer(engine, target, a, grant, queued) {
   const at = engine.now();
   const timing = target.timed === false ? {} : { waitMs: waitMsOf(target.ask, at), resolution: `${a.resolutionBy}:${a.answer}` };
-  engineState(engine).events.append({ kind: "permission.answer", ...target.event, request: a.id, answer: a.answer, ...answersOf(a), by: a.by, subject: target.ask?.subject ?? null, ...timing, ...(queued ? { queued: true } : {}), ...answerTail(a, grant) }, at);
+  engineState(engine).events.append({ kind: "permission.answer", ...target.event,
+    rule: target.ask?.rule ?? null, tier: target.ask?.tier ?? null, held: target.ask?.held ?? null,
+    request: a.id, answer: a.answer, ...answersOf(a), by: a.by, subject: target.ask?.subject ?? null, ...timing, ...(queued ? { queued: true } : {}), ...answerTail(a, grant) }, at);
   return { ...target.result, request: a.id, answer: a.answer, ...answersOf(a), grant, ...(queued ? { queued: true } : {}) };
 }
 

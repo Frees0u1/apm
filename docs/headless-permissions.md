@@ -17,6 +17,11 @@ Routine workflow commands run without asking you. Hard invariants stay locked fo
 
 Anything outside a role's policy waits for you. You can allow it once, add a rule, or grant temporary unattended access.
 
+When you or the supervisor allow the same request shape once three times in 24 hours, APM can suggest a local rule.
+Check the count and pattern on the rule-gap card. Select **Allow** to save the pattern or **Ignore** to stop proposals for that role and shape.
+To restrict the pattern to one command, run `apm-flow decide <id> allow --pattern 'uv run pytest'`.
+APM skips held requests and requests that a rule already covers. Set `permissions.repeatedAllows.window` to `null` to turn off these proposals.
+
 ### Confinement and invariants
 
 Only the implementer uses and is confined to the issue worktree. A planner, reviewer, or verifier runs in a detached checkout under the engine's state directory so it never touches the implementer's settings or `HEAD`.

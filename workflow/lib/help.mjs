@@ -274,6 +274,7 @@ Work
                                             plan gate for a new implementer, provider policy), in one place, and the provider, model, thinking and permission
                                             it would get; starts nothing. Exit 0 admitted, 3 refused
   decide <id> <option> [--note <text>] [--by <login>] [--on <signal>[:<n>]]
+  decide <id> allow --pattern <pattern>      set the local allow pattern for a rule-gap card
                                             answer an engine decision request (stalled: the supervisor or the
                                             maintainer; implementer-handoff, quota-handoff: the maintainer only);
                                             --on, for an option that can wait, waits for a signal: main-green,

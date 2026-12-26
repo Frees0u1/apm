@@ -93,6 +93,7 @@ type Messages = {
   readonly "kit.decision.merge.reply.effect": string;
   readonly "kit.decision.merge.drop.effect": string;
   readonly "kit.decision.ruleGap.question": string;
+  readonly "kit.decision.ruleGap.once.question": string;
   readonly "kit.decision.ruleGap.allow.label": string;
   readonly "kit.decision.ruleGap.allow.effect": string;
   readonly "kit.decision.ruleGap.ignore.label": string;
