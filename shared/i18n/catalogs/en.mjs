@@ -34,6 +34,8 @@ export default {
     "kit.decision.stalled.retryMerge.effect": "tries merging PR #{pr} again on the next check if it is still ready",
     "kit.decision.stalled.retryOrphan.label": "Resume work",
     "kit.decision.stalled.retryOrphan.effect": "starts an implementer on #{issue} to pick up from the latest state on GitHub",
+    "kit.decision.stalled.retryHandoverSync.label": "Check the label again",
+    "kit.decision.stalled.retryHandoverSync.effect": "checks the label of PR #{pr} against its issue again on the next tick",
     "kit.decision.stalled.retryRole.label": "Run {role} again",
     "kit.decision.stalled.retryRole.effect": "starts a fresh {role} run for {target} when a provider is available",
     "kit.decision.stalled.fresh.label": "Start fresh from GitHub",

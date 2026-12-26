@@ -1,6 +1,7 @@
-// Read-only queries of `paseo` and `npm`, each one anchored pattern. They take only the options named here: `--host`,
-// `--home`, `--registry`, a follow option or any other leaves the form unclassified. A caller must also refuse them behind
-// a wrapper (`env X=1 paseo ls`, `xargs`), which adds what the pattern never saw (`isQuery`).
+// Read-only queries of `paseo`, `npm`, `go`, `pip` and `uv`, each one anchored pattern or exact word check. They take
+// only the options named here: `--host`, `--home`, `--registry`, `--index-url`, a follow option or any other leaves the
+// form unclassified. A caller must also refuse them behind a wrapper (`env X=1 paseo ls`, `xargs`), which adds what the
+// pattern never saw (`isQuery`).
 const OUT = "(?: (?:--json|-q|--quiet|--no-headers|--no-color|-o (?:table|json|yaml)|--format[ =](?:table|json|yaml)))*";
 const ID = "[\\w][\\w.-]*";
 // The top-level commands of paseo: for any other first word the CLI may open a directory of that name as a project, even
@@ -15,8 +16,77 @@ export const PASEO_READ = new RegExp(
 // `npm view` asks the registry that `--registry` or the worktree's `.npmrc` names: only `--json`, a package name that
 // is not an option, and (checked by the caller) an `.npmrc` equal to the default branch's.
 export const NPM_VIEW = /^npm view (?:@\w[\w.-]*\/)?\w[\w.-]*(?:@[\w.^~<>=*-]+)?(?: [A-Za-z_][\w.[\]-]*)*(?: --json)?$/;
+const NPM_VIEW_PKG = /^(?:@\w[\w.-]*\/)?\w[\w.-]*(?:@[\w.^~<>=*-]+)?$/;
+const NPM_VIEW_FIELD = /^[A-Za-z_][\w.[\]-]*$/;
+export function npmViewQuery(words) {
+  if (!Array.isArray(words) || words.length < 3 || words[0] !== "npm" || words[1] !== "view") return false;
+  if (!NPM_VIEW_PKG.test(words[2])) return false;
+  const end = words.length > 3 && words[words.length - 1] === "--json" ? words.length - 1 : words.length;
+  return words.slice(3, end).every((w) => NPM_VIEW_FIELD.test(w));
+}
 export const NPM_ROOT = /^npm root(?: -g| --global)?$/;
-export const isQuery = (cmd) => PASEO_READ.test(cmd) || NPM_VIEW.test(cmd) || NPM_ROOT.test(cmd);
+
+// Read-only Go module registry queries: `go list -m -versions <module>` and `go list -m -json <module>@<version>`,
+// with or without `-C <dir>` (checked by the caller to stay inside the worktree). Individual words are matched so one
+// quoted argument cannot pass as several words. A module path must carry a host segment (at least one `/`) so the caller
+// can verify the host against trusted module hosts and `permissions.trustedDomains` (default GOPROXY falls back to `direct`).
+export const GO_MODULE_HOSTS = ["golang.org", "github.com", "gopkg.in", "google.golang.org", "go.uber.org", "k8s.io", "sigs.k8s.io", "cloud.google.com"];
+const GO_MODULE = /^[A-Za-z0-9][A-Za-z0-9._-]*(?:\/[A-Za-z0-9][A-Za-z0-9._-]*)+$/;
+const GO_VERSION = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/;
+const goModuleHost = (w) => {
+  if (!GO_MODULE.test(w) || w.includes("..")) return null;
+  return w.slice(0, w.indexOf("/")).toLowerCase();
+};
+const goModuleVersionHost = (w) => {
+  const parts = w.split("@");
+  if (parts.length !== 2 || !GO_VERSION.test(parts[1]) || parts[1].includes("..")) return null;
+  return goModuleHost(parts[0]);
+};
+export function goRegistryQuery(words) {
+  if (!Array.isArray(words) || words[0] !== "go") return null;
+  let dir = null;
+  let rest;
+  if (words[1] === "-C") {
+    if (words.length < 4 || !words[2] || words[2].startsWith("-") || words[3] !== "list") return null;
+    dir = words[2];
+    rest = words.slice(4);
+  } else if (words[1] === "list") {
+    if (words[2] === "-C") {
+      if (words.length < 4 || !words[3] || words[3].startsWith("-")) return null;
+      dir = words[3];
+      rest = words.slice(4);
+    } else {
+      rest = words.slice(2);
+    }
+  } else {
+    return null;
+  }
+  if (rest.length !== 3 || rest[0] !== "-m") return null;
+  if (rest[1] === "-versions") {
+    const host = goModuleHost(rest[2]);
+    return host ? { dir, host } : null;
+  }
+  if (rest[1] === "-json") {
+    const host = goModuleVersionHost(rest[2]);
+    return host ? { dir, host } : null;
+  }
+  return null;
+}
+
+// Read-only Python registry queries: `pip index versions <package>` and `uv pip index versions <package>`.
+// Extra options (including `--index-url`, `--extra-index-url`, `-i` and `--find-links`) are refused.
+// Returns "pip", "uv" or null.
+const PY_PACKAGE = /^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/;
+const isPyPackage = (w) => PY_PACKAGE.test(w) && !w.includes("..");
+export function pyRegistryQuery(words) {
+  if (!Array.isArray(words)) return null;
+  if (words.length === 4 && words[0] === "pip" && words[1] === "index" && words[2] === "versions") return isPyPackage(words[3]) ? "pip" : null;
+  if (words.length === 5 && words[0] === "uv" && words[1] === "pip" && words[2] === "index" && words[3] === "versions") return isPyPackage(words[4]) ? "uv" : null;
+  return null;
+}
+
+export const isQuery = (cmd, words = null) =>
+  PASEO_READ.test(cmd) || NPM_VIEW.test(cmd) || NPM_ROOT.test(cmd) || (Array.isArray(words) && (goRegistryQuery(words) !== null || pyRegistryQuery(words) !== null));
 
 // A provider CLI asked only for its version or help: the bare provider name and exactly one such argument. A path
 // (`./codex`) or a package runner (`npx codex`) is not this form: it may be any binary, or one that is downloaded.

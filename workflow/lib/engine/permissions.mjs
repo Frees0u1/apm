@@ -25,6 +25,7 @@ import { roleRules } from "../config/permission-entries.mjs";
 import { configuredSkills } from "../skill-names.mjs";
 import { globalNpmRoot, kitReadPaths, PACKAGE_ROOT, readableDirs } from "../skills.mjs";
 import { npmScriptsContext } from "./npm-scripts.mjs";
+import { registryConfigContext } from "./registry-config.mjs";
 import { BYPASS_MODES, providerFor } from "../providers/index.mjs";
 import { isTerminal, listRuns, readRun, transition, updateRun } from "./runs.mjs";
 import { hasFreeRoleSlot } from "./non-blocking.mjs";
@@ -123,7 +124,10 @@ export const hostContext = (repo) => {
   return { home: os.homedir(), defaultBranch: defaultBranchOf(repo), binExists: (p) => fs.existsSync(p), readOnly: npmRoot ? [npmRoot] : [], realpath: realpathOrNull, glob: globOrNull,lexists: lexistsOf, isDir: isDirOf, uid: process.getuid?.() ?? null, tmp: [...new Set([os.tmpdir(), "/tmp"])] };
 };
 
-const withNpmScripts = (ctx, request) => ({ ...ctx, npmScripts: npmScriptsContext({ worktree: ctx.worktree, repo: ctx.repo, defaultBranch: ctx.defaultBranch, state: ctx.state, command: request?.input?.command }) });
+const withNpmScripts = (ctx, request) => {
+  const args = { worktree: ctx.worktree, repo: ctx.repo, defaultBranch: ctx.defaultBranch, state: ctx.state, command: request?.input?.command };
+  return { ...ctx, npmScripts: npmScriptsContext(args), registryConfig: registryConfigContext(args) };
+};
 
 // The distinct worktrees of the repository's run records (the supervisor may read them), never the primary checkout.
 const runWorktrees = (state, root) => [...new Set(listRuns(state).map((r) => r.cwd).filter((c) => c && c !== root))];
