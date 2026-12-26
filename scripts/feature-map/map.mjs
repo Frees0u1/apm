@@ -196,7 +196,7 @@ export const GROUPS = [
   { view: "Runs", file: "RunSlots.tsx", component: "Cell", controls: [["Slot", '{t("runs.cell.a11y", { run: runWords(r), state: runPill(r.state, r, t).word })}']] },
   { view: "Runs", file: "RunSlots.tsx", component: "EndedCell", controls: [["Ended run", '{t("runs.ended.a11y", { run: runWords(r), state: runPill(r.state, r, t).word })}']] },
   { view: "Run card", file: "RunSlots.tsx", component: "Card", sheets: [["Run card", "{name}"]], controls: [["Open run", '{t("runs.card.openRunA11y", { name: runName(r) })}'], ["Open conversation", '{t("runs.card.openConversationA11y")}'], ["Card", "{menuLabel}"]] },
-  { view: "Runtime", file: "ApmSide.tsx", component: "Runtime", controls: [["Extend", '{t("engine.runtime.extendHourA11y", { what: runtimeWhat(e) })}'], ["Override action", "{`${runtimeAction(e)}: ${runtimeWhat(e)}`}"]] },
+  { view: "Runtime", file: "ApmSide.tsx", component: "Runtime", controls: [["Extend", '{t("engine.runtime.extendHourA11y", { what: runtimeWhat(e, t) })}'], ["Override action", "{`${runtimeAction(e, t)}: ${runtimeWhat(e, t)}`}"]] },
   { view: "Agent row", file: "Agents.tsx", component: "AgentRow", controls: [["Agent", "{label}", 2], ["Show all agents", '{t("agents.countShowAll", { count: list.length, ref: refText })}']] },
   { view: "Agent profile", file: "Agents.tsx", component: "AgentProfile", sheets: [["Agent profile sheet", '{t("agents.profile.title")}']], controls: [["Open agent", "{agentLabel(a, p.refText, true)}"]] },
   { view: "Agents sheet", file: "Agents.tsx", component: "AgentsSheet", sheets: [["Agents sheet", "{p.title}"]] },
