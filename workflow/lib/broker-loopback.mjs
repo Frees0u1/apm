@@ -13,6 +13,7 @@ const METHOD_VAL = /^[A-Za-z][A-Za-z0-9_-]*$/;
 const LOOPBACK_URL = /^(https?):\/\/(127\.0\.0\.1|\[::1\]|localhost):([1-9]\d{0,4})(?:[/?#]|$)/i;
 const FORM_NAME = /^[\w.-]+$/;
 const FORM_FILE = /^[@<](?:"([^"]+)"|([^";,]+))(?:;(?:type=[\w.+/-]+|filename=[\w.-]+))*$/;
+const WRITE_OUT_OK = /^(?:[^%]|%%|%\{[A-Za-z0-9_.-]+\})*$/;
 const SHELL_META = /[$`\\*?[\]{}~]/;
 
 const hasGit = (p) => p.split(/[/\\]/).some((s) => s.toLowerCase() === ".git");
@@ -78,6 +79,7 @@ const isIntOpt = (val) => INT_VAL.test(val);
 const isNumOpt = (val) => NUM_VAL.test(val);
 const isMethodOpt = (val, idx, literal) => literal(idx) && METHOD_VAL.test(val);
 const isPlainTextOpt = (val, idx, literal) => literal(idx) && !val.startsWith("@");
+const isWriteOutOpt = (val, idx, literal) => literal(idx) && !val.startsWith("@") && WRITE_OUT_OK.test(val);
 const isDataOpt = (val, idx, literal, treeFile) => literal(idx) && (!val.startsWith("@") || treeFile(val.slice(1)));
 const isLiteralOpt = (_val, idx, literal) => literal(idx);
 const isUploadOpt = (val, idx, literal, treeFile) => literal(idx) && treeFile(val);
@@ -91,7 +93,7 @@ const OPT_CHECKS = new Map([
   ["--connect-timeout", isNumOpt],
   ["-X", isMethodOpt],
   ["-H", isPlainTextOpt],
-  ["-w", isPlainTextOpt],
+  ["-w", isWriteOutOpt],
   ["-d", isDataOpt],
   ["--data", isDataOpt],
   ["--data-binary", isDataOpt],
@@ -116,7 +118,8 @@ function consumeFlag(words, i, literal, treeFile) {
 }
 
 const validPart = (part, ctx) =>
-  !!ctx?.worktree && !ctx.leaves && part?.kind === "simple" && part.words?.[0] === "curl" &&
+  !!ctx?.worktree && !ctx.leaves && !ctx.hasSetter && part?.kind === "simple" && part.words?.[0] === "curl" &&
+  (part.words[1] === "-q" || part.words[1] === "--disable") &&
   !part.env.length && !part.redirects.length && !part.hasSubstitution && !part.hasBrace && !part.subs.length;
 
 export function loopbackCurl(part, ctx) {
@@ -134,7 +137,7 @@ export function loopbackCurl(part, ctx) {
 
   let urls = 0;
   let endOpts = false;
-  for (let i = 1; i < words.length; i++) {
+  for (let i = 2; i < words.length; i++) {
     const word = words[i];
     if (!endOpts && word === "--") { endOpts = true; continue; }
     if (!endOpts && word.startsWith("-")) {

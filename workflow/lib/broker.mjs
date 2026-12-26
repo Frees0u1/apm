@@ -10,6 +10,7 @@
 // re-exports the names callers use.
 import path from "node:path";
 import { trackDirs } from "./broker-dirs.mjs";
+import { SHELL_SETTERS } from "./broker-vars.mjs";
 import { unquoted } from "./broker-text.mjs";
 import { figmaUpload } from "./broker-figma.mjs";
 import { loopbackCurl } from "./broker-loopback.mjs";
@@ -212,11 +213,12 @@ function commandUnits(req, ctx) {
   if (!prep) return [{ kind: "command", words: req.command.split(/\s+/), cmd: req.command, c: null, unsafe: true, unparsed: true, escapes: true, hidden: unreadableWhy(req.command) }];
   const parts = [...prep.parts, ...prep.extras];
   const leaves = leavesTree(parts, ctx);
+  const hasSetter = parts.some((p) => SHELL_SETTERS.test(withoutWrappers(p.words)[0] ?? ""));
   // A list of `;`, `&&` and newlines is followed part by part (broker-dirs.mjs).
   const dirsOf = trackDirs(prep, ctx, req.command, { cdTarget, expands, inTree, simples, withoutWrappers });
   const env = {
     ctx, leaves, dirsOf,
-    baseCtx: { ...ctx, staysPut: !parts.some((p) => CD_PROGRAM.test(p.words[0])), leaves },
+    baseCtx: { ...ctx, staysPut: !parts.some((p) => CD_PROGRAM.test(p.words[0])), leaves, hasSetter },
     scratch: ctx.worktree ? path.join(ctx.worktree, ".apm") : null,
     figma: figmaUpload(prep.tree, prep.extras, ctx),
   };
