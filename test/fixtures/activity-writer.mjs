@@ -31,6 +31,7 @@ if (step === "lock") {
   const rename = fs.renameSync;
   const rm = fs.rmSync;
   const files = new Map();
+  let manifestRenamed = false;
   fs.openSync = (file, flags, ...args) => {
     const fd = open(file, flags, ...args);
     files.set(fd, file);
@@ -53,7 +54,7 @@ if (step === "lock") {
   fs.fsyncSync = (fd) => {
     const file = files.get(fd);
     const stage = file === dir ? "parent"
-      : file === line ? "line"
+      : file === line ? (manifestRenamed ? "line" : "shards-parent")
         : file === shards ? "shards-dir"
           : isShardTmp(file) ? "shard-temp"
             : isManifestTmp(file) ? "manifest-temp"
@@ -66,6 +67,7 @@ if (step === "lock") {
     const kind = inShards(to) ? "shard-rename" : to === path.join(line, "activity.json") ? "manifest-rename" : "other";
     if (step === `before-${kind}`) crash();
     rename(from, to);
+    if (kind === "manifest-rename") manifestRenamed = true;
     if (step === `after-${kind}`) crash();
   };
   fs.rmSync = (file, ...args) => {

@@ -230,6 +230,15 @@ function publish(dir, line, name, text, ready = () => true) {
   }
 }
 
+function hasValidShard(file, expectedHash) {
+  try {
+    return digest(fs.readFileSync(file, "utf8")) === expectedHash;
+  } catch (error) {
+    if (error.code === "ENOENT") return false;
+    throw error;
+  }
+}
+
 function writeShard(shardsDir, key, name, text) {
   const tmp = path.join(shardsDir, `${key}.${randomUUID()}.tmp`);
   const fd = fs.openSync(tmp, "wx", 0o600);
@@ -348,16 +357,18 @@ export function reconcileActivity(dir, line, { rebuild = false, now = Date.now()
     const shardText = JSON.stringify({ ...shardBody, checksum: shardChecksum });
     const textHash = digest(shardText);
     const name = `${key}.${textHash}.json`;
-    newShards.push({ key, name, text: shardText });
+    newShards.push({ key, name, checksum: textHash, text: shardText });
     manifestEntries.push({ key, files: shardFiles, name, checksum: textHash });
   }
-  fs.mkdirSync(shardsDir, { recursive: true });
+  const createdShardsDir = Boolean(fs.mkdirSync(shardsDir, { recursive: true }));
   for (const shard of newShards) {
-    if (rebuild || !fs.existsSync(path.join(shardsDir, shard.name))) {
+    const target = path.join(shardsDir, shard.name);
+    if (rebuild || prior.status !== "valid" || !hasValidShard(target, shard.checksum)) {
       writeShard(shardsDir, shard.key, shard.name, shard.text);
     }
   }
   syncDir(shardsDir, { strict: true });
+  if (createdShardsDir) syncDir(line, { strict: true });
   const manifestMeta = { v: VERSION, shards: manifestEntries };
   const manifestText = JSON.stringify({ meta: manifestMeta, checksum: digest(JSON.stringify({ meta: manifestMeta })) });
   if (!publish(dir, line, FILE, manifestText, () => same(files, inventory()))) return "changed";

@@ -8,7 +8,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { checkManifest, checkProjection, checkShard, loadProjection, PROJECTION_VERSION } from "../shared/line-history.mjs";
-import { activityInventory, readActivity, updateActivity } from "../workflow/lib/engine/state/activity.mjs";
+import { activityInventory, activitySource, readActivity, updateActivity } from "../workflow/lib/engine/state/activity.mjs";
 import { filesState, retention } from "../workflow/lib/engine/state/index.mjs";
 import { tick } from "../workflow/lib/engine/tick.mjs";
 import { setup } from "./engine-tick-helper.mjs";
@@ -156,6 +156,79 @@ test("appending one event to the current day file leaves earlier-day and current
   rebuildMatches(dir);
 });
 
+test("a corrupted shard under its content-hash name is rewritten by a normal non-rebuild tick", (t) => {
+  const dir = temp(t);
+  write(dir, yesterday, `${event}\n`);
+  write(dir, today, `${event}\n`);
+  assert.equal(updateActivity(dir), "published");
+  const entry = readActivity(dir).manifest.meta.shards.find((s) => s.key === "2026-12-20");
+  const shardPath = path.join(shardsDir(dir), entry.name);
+  // Corrupt the shard bytes in place while keeping its content-addressed filename.
+  fs.writeFileSync(shardPath, "");
+  assert.equal(readActivity(dir).status, "invalid");
+  assert.equal(activitySource(dir), null);
+  // A normal (non-rebuild) tick must overwrite the corrupt shard and restore a valid projection.
+  assert.equal(updateActivity(dir), "published");
+  assert.equal(readActivity(dir).status, "valid");
+  assert.ok(activitySource(dir) !== null);
+  assert.equal(updateActivity(dir), "unchanged");
+  rebuildMatches(dir);
+});
+
+test("creating line/shards/ syncs line/ after line/shards/ and before the manifest rename", (t) => {
+  const dir = temp(t);
+  write(dir, today, `${event}\n`);
+  const lineDir = path.join(dir, "line");
+  const shards = shardsDir(dir);
+  const manifest = activity(dir);
+  const fds = new Map();
+  const order = [];
+  const open = fs.openSync;
+  const close = fs.closeSync;
+  const sync = fs.fsyncSync;
+  const rename = fs.renameSync;
+  const openMock = t.mock.method(fs, "openSync", (file, ...args) => {
+    const fd = open(file, ...args);
+    fds.set(fd, file);
+    return fd;
+  });
+  const closeMock = t.mock.method(fs, "closeSync", (fd) => {
+    fds.delete(fd);
+    return close(fd);
+  });
+  const syncMock = t.mock.method(fs, "fsyncSync", (fd) => {
+    const file = fds.get(fd);
+    if (file === shards) order.push("sync:shards");
+    else if (file === lineDir) order.push("sync:line");
+    else if (file === dir) order.push("sync:dir");
+    return sync(fd);
+  });
+  const renameMock = t.mock.method(fs, "renameSync", (from, to) => {
+    if (to === manifest) order.push("rename:manifest");
+    return rename(from, to);
+  });
+  try {
+    assert.equal(updateActivity(dir), "published");
+    const firstShardsSync = order.indexOf("sync:shards");
+    const manifestRename = order.indexOf("rename:manifest");
+    const preManifestLineSync = order.slice(firstShardsSync + 1, manifestRename).indexOf("sync:line");
+    assert.ok(firstShardsSync >= 0, `expected sync:shards in ${order.join(", ")}`);
+    assert.ok(manifestRename > firstShardsSync, `expected rename:manifest after sync:shards in ${order.join(", ")}`);
+    assert.ok(preManifestLineSync >= 0, `expected sync:line between sync:shards and rename:manifest in ${order.join(", ")}`);
+    // Subsequent incremental publish when line/shards/ already exists does not need the extra pre-manifest line/ sync.
+    order.length = 0;
+    fs.appendFileSync(path.join(dir, today), `${JSON.stringify({ at: new Date(at + 1000).toISOString(), kind: "merged", pr: 1, issue: 1 })}\n`);
+    assert.equal(updateActivity(dir), "published");
+    const nextRename = order.indexOf("rename:manifest");
+    assert.equal(order.slice(0, nextRename).includes("sync:line"), false, `unexpected pre-manifest sync:line in ${order.join(", ")}`);
+  } finally {
+    openMock.mock.restore();
+    closeMock.mock.restore();
+    syncMock.mock.restore();
+    renameMock.mock.restore();
+  }
+});
+
 test("both writer paths rebuild unusable caches, treat v2 as old and preserve a newer projection", (t) => {
   const dir = temp(t);
   write(dir, today, `${event}\n`);
@@ -239,6 +312,7 @@ test("recovery after each publication step matches a clean rebuild", async (t) =
   const preManifest = new Set([
     "shard-empty", "shard-partial", "before-shard-temp", "after-shard-temp",
     "before-shard-rename", "after-shard-rename", "before-shards-dir", "after-shards-dir",
+    "before-shards-parent", "after-shards-parent",
     "manifest-empty", "manifest-partial", "before-manifest-temp", "after-manifest-temp",
     "before-manifest-rename",
   ]);
@@ -250,7 +324,9 @@ test("recovery after each publication step matches a clean rebuild", async (t) =
     "before-line", "after-line", "before-parent", "after-parent",
   ];
   for (const first of [true, false]) {
-    const steps = first ? baseSteps : [...baseSteps, "before-remove", "after-remove"];
+    const steps = first
+      ? [...baseSteps.slice(0, 8), "before-shards-parent", "after-shards-parent", ...baseSteps.slice(8)]
+      : [...baseSteps, "before-remove", "after-remove"];
     for (const step of steps) {
       await t.test(`${first ? "first publication" : "replacement"}: ${step}`, (sub) => {
         const dir = temp(sub);
