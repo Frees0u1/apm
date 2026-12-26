@@ -359,8 +359,6 @@ const clientMessages = {
   "common.openOnGithub": "Open on GitHub",
   "common.feed.stalled": "No answer yet",
   "common.feed.closed": "The connection closed",
-
-
   "common.feed.noCheckout": "This host has no checkout of {repo}",
 
   // tasks.*: the Tasks view, its sheets and toasts.
