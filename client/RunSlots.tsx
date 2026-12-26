@@ -109,7 +109,7 @@ export function RunSlotsPanel(p: Props) {
         </View>
       ) : null}
       {p.status.panel.stale ? <StaleLine /> : null}
-      {shown && live ? <Card run={live} where={slotWhere(slots, live)} anchor={compact ? null : shown.anchor} me={p.me} now={now} onClose={() => setShown(null)}
+      {shown && live ? <Card run={live} where={slotWhere(slots, live, t)} anchor={compact ? null : shown.anchor} me={p.me} now={now} onClose={() => setShown(null)}
         onRun={() => { setShown(null); p.onOpen(live); }}
         onConversation={live.agentId && p.openAgent ? () => { setShown(null); p.openAgent!(live.agentId!); } : undefined} /> : null}
     </View>

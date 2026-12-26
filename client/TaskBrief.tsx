@@ -106,7 +106,7 @@ function SingleRun(p: Body) {
           {shown.data.events.filter((e) => e.kind !== "run.update").map((e, i) => (
             <View key={i} style={{ flexDirection: "row", gap: space[3] }}>
               <Text style={{ width: TIME_W, fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{e.at ? clock(e.at, p.now, t) : ""}</Text>
-              <Text selectable style={{ flex: 1, fontSize: type.body.fontSize, color: e.to && FAILED_STATES.includes(e.to) ? c.statusDanger : c.foreground }}>{eventText(e)}</Text>
+              <Text selectable style={{ flex: 1, fontSize: type.body.fontSize, color: e.to && FAILED_STATES.includes(e.to) ? c.statusDanger : c.foreground }}>{eventText(e, t)}</Text>
             </View>
           ))}
         </View>

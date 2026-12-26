@@ -167,7 +167,7 @@ export function DiscardEditsDialog({ leaving, onKeep, onDiscard, action }: { lea
 export function SourceBadge({ source }: { source: Source | "grant" }) {
   const { c } = useUi();
   const t = useT();
-  const b = sourceBadge(source, useNow());
+  const b = sourceBadge(source, useNow(), t);
   return (
     <View accessibilityLabel={t("common.source", { origin: b.text })} style={{ alignSelf: "center", height: 20, paddingHorizontal: space[2], borderRadius: radius.pill, justifyContent: "center", backgroundColor: c.surface2, borderWidth: 1, borderColor: b.kind === "override" ? c.statusWarning : "transparent" }}>
       <Text numberOfLines={1} style={{ fontSize: type.caption.fontSize, fontWeight: type.caption.fontWeight, color: b.kind === "override" ? c.statusWarning : b.kind === "kit" || b.kind === "repo" || b.kind === "host" ? c.foregroundMuted : c.foreground }}>{b.text}</Text>
@@ -387,7 +387,7 @@ function OverridesStrip({ repo, view, toast, onChanged }: { repo: string; view: 
         <SettingRow key={e.id} label={e.key ?? ""} mono wrapLabel
           trailing={<Btn kind="quiet" label={t("settings.apm.remove")} a11y={t("settings.apm.removeA11y", { key: e.key ?? "" })} state={flight.busy(`rm:${e.id}`) ? "busy" : undefined} disabled={flight.busy(`rm:${e.id}`)}
             onPress={() => void flight.run(`rm:${e.id}`, () => release({ repo, id: e.id })).then((ran) => { if (ran) { toast.show(t("settings.apm.overrideRemoved"), { variant: "success" }); onChanged(); } }, (err) => toast.error(msg(err)))} />}>
-          <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{[runtimeWhat(e), untilText(e.until, now, t), t("settings.apm.by", { name: e.by }), e.reason].filter(Boolean).join(" · ")}</Text>
+          <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{[runtimeWhat(e, t), untilText(e.until, now, t), t("settings.apm.by", { name: e.by }), e.reason].filter(Boolean).join(" · ")}</Text>
         </SettingRow>
       ))}
     </SettingGroup>
