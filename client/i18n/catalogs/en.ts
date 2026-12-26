@@ -504,6 +504,7 @@ const clientMessages = {
   "brief.handOff.waiting": "Waiting for {pool} quota",
   "brief.handOff.waitingResets": "Waiting for {pool} quota · resets {resets}",
   "brief.handOff.itsProvider": "its provider",
+  "brief.handOff.stale": "Usage shows {pool} available, but the turn was refused for quota. Stale credentials? Run `apm-flow quota restored {provider}`",
   "brief.handOff.to": "Hand off to {target}",
   "brief.handOff.toNoQuota": "Hand off to {target} (no quota)",
   "brief.handOff.a11y": "Hand off {run} to {target}",

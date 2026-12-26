@@ -12,6 +12,7 @@ import { createRoot } from "react-dom/client";
 import { PluginRpcProvider } from "../../node_modules/@getpaseo/plugin/dist/client/rpc-context.js";
 import { AgentsTab } from "../../client/AgentsTab.tsx";
 import { FACTORY } from "../../client/AgentsLine.tsx";
+import { RepoEnginesProvider } from "../../client/RepoEngines.tsx";
 import { setLanguage, t } from "../../client/i18n/index.ts";
 import { UiContext, type Ui } from "../../client/kit.tsx";
 import { keptWrite } from "../../client/kept.ts";
@@ -105,7 +106,11 @@ const client = new QueryClient({ defaultOptions: { queries: { retry: false } } }
 // The Board screen owns the full screen flag (it hides its toolbar); this page has no toolbar, so the flag only moves the control.
 function Page() {
   const [full, setFull] = useState(false);
-  return <AgentsTab repo="acme/widgets" full={full} onFull={setFull} />;
+  return (
+    <RepoEnginesProvider repo="acme/widgets">
+      <AgentsTab repo="acme/widgets" full={full} onFull={setFull} />
+    </RepoEnginesProvider>
+  );
 }
 
 createRoot(document.getElementById("root")!).render(
