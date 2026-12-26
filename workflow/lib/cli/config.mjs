@@ -107,6 +107,22 @@ function permissionsGrants(cli, { v2ctx, byLogin }, v2) {
   return cli.emit(cmd, () => v2.grantAdd(store, { role: option("--role"), pattern: option("--pattern"), reason: option("--reason"), provider: option("--provider"), by, for: option("--for"), until: option("--until") }));
 }
 
+// permissions entry add|list|edit|remove (rm): the entries of every source, written to the file each comes from.
+function permissionsEntries(cli, { v2ctx, byLogin }, v2) {
+  const { cmd, option } = cli;
+  const action = cli.arg(2) === "rm" ? "remove" : cli.arg(2);
+  if (!v2.ENTRY_ACTIONS.includes(action)) cli.fail(`permissions entry add|list|edit|remove (rm)  (unknown action "${action ?? ""}")`);
+  const { store, root } = v2ctx();
+  const json = cli.flag("--json");
+  if (action === "list") return cli.emit(cmd, () => v2.entryList(store, { all: cli.flag("--all"), json }));
+  const by = byLogin(root);
+  if (action === "remove") return cli.emit(cmd, () => v2.entryRemove(store, cli.arg(3), { by, json }));
+  if (action === "edit") {
+    return cli.emit(cmd, () => v2.entryEdit(store, cli.arg(3), { match: option("--match"), decision: option("--decision"), for: option("--for"), until: option("--until"), noUntil: cli.flag("--no-until"), reason: option("--reason"), noReason: cli.flag("--no-reason"), by, json }));
+  }
+  return cli.emit(cmd, () => v2.entryAdd(store, { role: option("--role"), match: option("--match"), decision: option("--decision"), scope: option("--scope", "local"), reason: option("--reason"), provider: option("--provider"), by, for: option("--for"), until: option("--until"), json }));
+}
+
 // The provider's own permission file: init writes it, path prints it, run launches the provider with it.
 async function permissionsNative(cli, { repoRoot }, perms) {
   const { cmd, sub } = cli;
@@ -133,6 +149,7 @@ export async function permissions(cli) {
   if (sub === "policy") return permissionsPolicy(cli, { repoRoot: k.repoRoot, loadConfig: k.loadConfig, policy, agy, parseTarget });
   if (sub === "rules") return permissionsRules(cli, k, policy);
   if (sub === "explain" || sub === "replay") return permissionsExplain(cli, k, { policy, permExplain, parseTarget, supervisorChoice });
+  if (sub === "entry") return permissionsEntries(cli, k, v2);
   if (["ls", "list", "grant", "revoke"].includes(sub)) return permissionsGrants(cli, k, v2);
   return permissionsNative(cli, k, perms);
 }

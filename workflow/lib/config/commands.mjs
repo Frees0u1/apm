@@ -17,6 +17,7 @@ import { badge, checkAll, explain, getIn, resolveConfig, setIn } from "./resolve
 import { allParticipatingProviders } from "../providers.mjs";
 import { describeEntry } from "./runtime.mjs";
 import { ConfigStore, parseUntil } from "./store.mjs";
+import { isActive, legacyEntries } from "./permission-entries.mjs";
 
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 const usage = (text) => Object.assign(new Error(text), { usage: true });
@@ -484,8 +485,77 @@ export function configView(store, { primary } = {}) {
 // --- permission grants
 export function grantsList(store, { json = false } = {}) {
   const grants = store.grants();
-  if (json) return { json: grants };
-  return { out: grants.length ? grants.map(describeGrant).join("\n") : "no permission grants" };
+  const warn = legacyWarning(store);
+  if (json) return { json: grants, warn };
+  return { out: grants.length ? grants.map(describeGrant).join("\n") : "no permission grants", warn };
+}
+
+// One warning for the old formats (a grant, a rule with no id), or undefined. It goes to stderr and no file changes. A
+// repository file that cannot be read gives no warning: the old commands worked without reading it.
+export function legacyWarning(store) {
+  let old;
+  try {
+    old = legacyEntries(store.permissionEntries({ includeExpired: true }));
+  } catch {
+    return undefined;
+  }
+  const grants = old.filter((e) => e.source === "grants").length;
+  const rules = old.length - grants;
+  if (!old.length) return undefined;
+  const parts = [grants ? `${grants} grant(s) in permissions.yml` : "", rules ? `${rules} rule(s) with no id` : ""].filter(Boolean);
+  return `warning: old permission formats in use: ${parts.join(" and ")}. They keep working and no file was changed. To migrate: give each rule an \`id:\` in its file, and add new ask and deny entries with \`apm-flow permissions entry add\`.`;
+}
+
+// --- permission entries (permissions entry add|list|edit|remove)
+const entryUsage = {
+  add: "permissions entry add --role <role|*> --match <pattern> --decision allow|ask|deny [--scope local|repo] [--for <dur>|--until <time>] [--reason <text>] [--provider <name>] [--json]",
+  list: "permissions entry list [--all] [--json]",
+  edit: "permissions entry edit <id> [--match <pattern>] [--decision allow|ask|deny] [--for <dur>|--until <time>|--no-until] [--reason <text>|--no-reason] [--json]",
+  remove: "permissions entry remove <id> [--json]",
+};
+export const ENTRY_ACTIONS = Object.keys(entryUsage);
+
+// One line: id, decision, role, match, where it lives, until when, why and who.
+export function describeEntryLine(e, now = Date.now()) {
+  const where = e.scope === "repo" ? `repo${e.source === "repo" ? "" : ` (${e.source})`}` : `local (${e.source})`;
+  const expired = e.until && !isActive(e, now) ? " [expired]" : "";
+  return `${e.id}  ${e.decision}  ${e.role}: ${e.match}  [${where}]${e.until ? ` until ${e.until}${expired}` : ""}${e.reason ? `  "${e.reason}"` : ""}${e.by ? `  (${e.by})` : ""}`;
+}
+const entryJson = ({ locator, ...rest }) => rest;
+
+export function entryList(store, { all = false, json = false } = {}) {
+  const list = store.permissionEntries({ includeExpired: all });
+  const warn = legacyWarning(store);
+  if (json) return { json: list.map(entryJson), warn };
+  const now = store.now();
+  return { out: list.length ? list.map((e) => describeEntryLine(e, now)).join("\n") : "no permission entries", warn };
+}
+
+export function entryAdd(store, { role, match, decision, scope = "local", reason, provider, by, for: forDur, until: untilTime, json = false } = {}) {
+  if (!role || !match || !decision) throw usage(entryUsage.add);
+  const e = store.addPermissionEntry({ role, match, decision, scope, until: parseUntil(forDur ?? untilTime, store.now()) ?? undefined, reason, provider, by });
+  return { ...(json ? { json: entryJson(e) } : { out: `added ${describeEntryLine(e, store.now())}` }), warn: legacyWarning(store) };
+}
+
+export function entryEdit(store, id, { match, decision, for: forDur, until: untilTime, noUntil = false, reason, noReason = false, by, json = false } = {}) {
+  if (!id) throw usage(entryUsage.edit);
+  if ((forDur ?? untilTime) !== undefined && noUntil) throw usage("permissions entry edit: --no-until cannot go with --for or --until");
+  if (reason !== undefined && noReason) throw usage("permissions entry edit: --no-reason cannot go with --reason");
+  const changes = {};
+  if (match !== undefined) changes.match = match;
+  if (decision !== undefined) changes.decision = decision;
+  if ((forDur ?? untilTime) !== undefined) changes.until = parseUntil(forDur ?? untilTime, store.now());
+  if (noUntil) changes.until = null;
+  if (reason !== undefined) changes.reason = reason;
+  if (noReason) changes.reason = null;
+  const e = store.editPermissionEntry(id, changes, { by });
+  return { ...(json ? { json: entryJson(e) } : { out: `edited ${describeEntryLine(e, store.now())}` }), warn: legacyWarning(store) };
+}
+
+export function entryRemove(store, id, { by, json = false } = {}) {
+  if (!id) throw usage(entryUsage.remove);
+  const e = store.removePermissionEntry(id, { by });
+  return { ...(json ? { json: entryJson(e) } : { out: `removed ${e.id} (${e.decision} ${e.role}: ${e.match})` }), warn: legacyWarning(store) };
 }
 
 // One line: id, role, pattern, then who, when, until when and why.

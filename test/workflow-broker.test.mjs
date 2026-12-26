@@ -1194,6 +1194,30 @@ test("Tier 0 sees through path spelling and wrappers: //, globs, env/command/sh 
   assert.equal(ask("implementer", bash("env git push origin HEAD")).decision !== "deny", true);
 });
 
+test("Tier 0 denies every mutation of `permissions entry` in each spelling and keeps the read commands open (#2123)", () => {
+  const verbs = ["add --role implementer --match 'command x' --decision allow", "edit perm-abc123 --decision deny", "remove perm-abc123", "rm perm-abc123"];
+  for (const role of ["implementer", "supervisor", "verifier"]) {
+    for (const verb of verbs) {
+      for (const prefix of ["apm-flow", "node bin/apm-flow.mjs", "nice apm-flow", "$(which apm-flow)", "eval apm-flow", "timeout 10 apm-flow"]) {
+        const cmd = `${prefix} permissions entry ${verb}`;
+        assert.equal(ask(role, bash(cmd)).decision, "deny", `${role}: ${cmd}`);
+      }
+    }
+  }
+  assert.equal(ask("implementer", bash("apm-flow permissions entry add --role x --match y --decision deny")).rule, "invariant:privilege-escalation");
+  assert.equal(ask("implementer", bash("node --cpu-prof bin/apm-flow.mjs permissions entry rm perm-abc123")).rule, "invariant:privilege-escalation");
+  for (const cmd of ["apm-flow permissions rules", "apm-flow permissions rules implementer --json", "apm-flow permissions explain implementer 'git status'"]) {
+    assert.notEqual(ask("implementer", bash(cmd)).decision, "deny", cmd);
+  }
+});
+
+test("The manifest makes the whole `permissions entry` group maintainer-only, `list` included (#2123)", async () => {
+  const { lookup } = await import("../workflow/lib/manifest.mjs");
+  assert.equal(lookup("permissions", "entry").key, "permissions entry");
+  assert.deepEqual(lookup("permissions", "entry").roles, []);
+  assert.notDeepEqual(lookup("permissions", "rules").roles, []);
+});
+
 test("Tier 0 sees through ignoring wrappers: timeout/nice/eval/xargs cannot hide control, escalation or a spawn", () => {
   for (const cmd of [
     "timeout 10 paseo agent list",
