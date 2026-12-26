@@ -71,7 +71,7 @@ function fakeNet() {
 
 const tick = () => new Promise((r) => setImmediate(r));
 
-async function setup(web: Record<string, unknown> = {}) {
+async function setup(web: Record<string, unknown> = {}, build?: () => Promise<void>) {
   const net = fakeNet();
   let settings = settingsSchema.parse({ web: { enabled: true, ...web } });
   const calls: string[] = [];
@@ -106,6 +106,7 @@ async function setup(web: Record<string, unknown> = {}) {
     stores: { apm: store, locked: lockedStore },
     paseo: async () => ({ fake: true }),
     staticDir: join(dir, "build"),
+    build,
     log: (m) => logs.push(m),
     setTimer: () => 1,
     clearTimer: () => {},
@@ -349,4 +350,86 @@ test("a host in long IPv6 form matches the shortest form that a browser sends", 
   assert.equal(t.board.status().address, "[::1]:8790");
   const r = await t.net.request(t.key, { method: "POST", path: "/api/rpc/apm.test.echo", headers: { host: "[::1]:8790" }, body: '{"repo":"a/b"}' });
   assert.equal(r.status, 200);
+});
+
+// A build the test finishes by hand.
+function deferredBuild() {
+  const calls = { n: 0 };
+  let ok!: () => void;
+  let fail!: (e: Error) => void;
+  const next = () => new Promise<void>((a, b) => { ok = a; fail = b; });
+  return { calls, build: () => { calls.n++; return next(); }, ok: () => ok(), fail: (m: string) => fail(new Error(m)) };
+}
+
+test("turning web.enabled on starts the page build; a page request gets 503 while it runs and the page after it", async () => {
+  const b = deferredBuild();
+  const t = await setup({}, b.build);
+  assert.equal(b.calls.n, 1);
+  const during = await t.net.request(t.key, { path: "/" });
+  assert.equal(during.status, 503);
+  assert.match(during.body, /building/);
+  assert.equal(t.board.status().listening, true, "the server listens while the page builds");
+  assert.equal(t.board.status().error, null);
+  assert.equal((await t.net.request(t.key, { method: "POST", path: "/api/rpc/apm.test.echo", headers: t.ok, body: '{"repo":"a/b"}' })).status, 200, "the API does not wait for the page");
+  await mkdir(join(t.dir, "build"), { recursive: true });
+  await writeFile(join(t.dir, "build", "index.html"), "<html>board</html>");
+  b.ok();
+  await tick();
+  const after = await t.net.request(t.key, { path: "/" });
+  assert.equal(after.status, 200);
+  assert.equal(after.body, "<html>board</html>");
+  assert.equal(t.board.status().error, null);
+});
+
+test("a failed build gives 503 with the error, shows it in the status, and is tried again when the server is turned on again", async () => {
+  const b = deferredBuild();
+  const t = await setup({}, b.build);
+  b.fail("esbuild is missing");
+  await tick();
+  const failed = await t.net.request(t.key, { path: "/" });
+  assert.equal(failed.status, 503);
+  assert.match(failed.body, /build failed: esbuild is missing/);
+  assert.match(t.board.status().error ?? "", /build failed: esbuild is missing/);
+  assert.equal(b.calls.n, 1);
+  assert.ok(t.logs.some((l) => /build failed/.test(l)));
+
+  t.set({ enabled: false });
+  await t.board.apply();
+  assert.equal(t.board.status().error, null);
+  t.set({ enabled: true });
+  await t.board.apply();
+  assert.equal(b.calls.n, 2, "the next enable builds again");
+  assert.match((await t.net.request(t.key, { path: "/" })).body, /building/);
+  await mkdir(join(t.dir, "build"), { recursive: true });
+  await writeFile(join(t.dir, "build", "index.html"), "<html>board</html>");
+  b.ok();
+  await tick();
+  assert.equal((await t.net.request(t.key, { path: "/" })).status, 200);
+  assert.equal(t.board.status().error, null);
+});
+
+test("the build runs once per process: a restart on a new port does not build again, and a running build is not doubled", async () => {
+  const b = deferredBuild();
+  const t = await setup({ port: 9001 }, b.build);
+  t.set({ port: 9002 });
+  await t.board.apply();
+  assert.equal(b.calls.n, 1, "a build in progress is not started twice");
+  b.ok();
+  await tick();
+  t.set({ port: 9003 });
+  await t.board.apply();
+  t.set({ enabled: false });
+  await t.board.apply();
+  t.set({ enabled: true, port: 9004 });
+  await t.board.apply();
+  assert.equal(b.calls.n, 1, "a finished build stays");
+});
+
+test("a disabled server or a refused address starts no build", async () => {
+  const off = deferredBuild();
+  await setup({ enabled: false }, off.build);
+  assert.equal(off.calls.n, 0);
+  const refused = deferredBuild();
+  await setup({ host: "8.8.8.8" }, refused.build);
+  assert.equal(refused.calls.n, 0);
 });

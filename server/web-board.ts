@@ -40,6 +40,9 @@ type WebBoardDeps = {
   paseo(): Promise<unknown>;
   // The folder of the browser build; a missing folder or index.html gives 503.
   staticDir: string;
+  // Builds the page into staticDir. It starts the first time the settings turn the server on; while it runs, and after it
+  // failed, a page request gets 503. A failed build is tried again the next time the settings apply with the server on.
+  build?: () => Promise<void>;
   log(message: string): void;
   setTimer?(fn: () => void, ms: number): unknown;
   clearTimer?(handle: unknown): void;
@@ -143,6 +146,21 @@ export function createWebBoard(deps: WebBoardDeps) {
   const enqueue = (fn: () => Promise<void>) => (queue = queue.then(fn, fn));
   let inFlight = 0;
   let streams = 0;
+  // The page build: one promise at a time, done once per process, its failure kept until the next try.
+  let building: Promise<void> | null = null;
+  let built = false;
+  let buildError: string | null = null;
+  const startBuild = () => {
+    if (!deps.build || built || building) return;
+    buildError = null;
+    building = deps.build().then(
+      () => { built = true; },
+      (e) => {
+        buildError = `The board web build failed: ${(e as Error).message}`;
+        deps.log(`web: ${buildError}`);
+      },
+    ).finally(() => { building = null; });
+  };
 
   const reply = (res: ServerResponse, code: number, text = "", headers: Record<string, string | number> = {}) => {
     res.writeHead(code, { "content-type": "text/plain; charset=utf-8", "content-length": Buffer.byteLength(text), "cache-control": "no-store", ...headers });
@@ -298,6 +316,8 @@ export function createWebBoard(deps: WebBoardDeps) {
 
   async function serveStatic(url: URL, req: IncomingMessage, res: ServerResponse) {
     if (req.method !== "GET" && req.method !== "HEAD") return reply(res, 405, "Use GET", { allow: "GET, HEAD" });
+    if (building) return reply(res, 503, "The board web page is building: reload in a moment", { "retry-after": 5 });
+    if (buildError) return reply(res, 503, buildError);
     const root = resolve(deps.staticDir);
     let rel: string;
     try {
@@ -363,12 +383,13 @@ export function createWebBoard(deps: WebBoardDeps) {
       if (running && same(running, config)) return;
       await closeNow();
       error = null;
-      if (!config.enabled) return;
+      if (!config.enabled) { buildError = null; return; }
       if (!config.allowPublic && !isPrivateAddress(config.host)) {
         error = `Refused to listen on ${config.host}: it is not a private address. Use a private address or turn on allowPublic`;
         deps.log(`web: ${error}`);
         return;
       }
+      startBuild();
       const bare = config.host.trim().replace(/^\[|\]$/g, "");
       const opts = { requestTimeout: REQUEST_TIMEOUT_MS, headersTimeout: HEADERS_TIMEOUT_MS, connectionsCheckingInterval: CHECK_INTERVAL_MS };
       const next = createServer(opts, (req, res) => {
@@ -393,6 +414,6 @@ export function createWebBoard(deps: WebBoardDeps) {
     });
   }
 
-  const status = (): WebBoardStatus => ({ listening: !!server?.listening, address, error });
+  const status = (): WebBoardStatus => ({ listening: !!server?.listening, address, error: error ?? buildError });
   return { apply, stop, status };
 }
