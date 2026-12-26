@@ -1904,3 +1904,40 @@ The dependencies of `server/docs.ts` (`git`, `realpath`, open, file identity) ar
 ### 11.5 Not in this design
 
 Relative links between docs, relative images, editing, a `.md` panel in the file tree of Paseo and any new dependency.
+
+## 12. Follow-up design (#2059)
+
+The maintainer accepted this design on 2026-12-26 in PR #2069. Issue #2063 implements it on the board. The [proposed names](board-feature-map.md#proposed-controls-for-follow-up-2059) stay separate from live controls until #2063 adds the controls.
+
+Open the [prototype](design/follow-ups.html) at 1280 × 800 or 390 × 844. Append `?view=inbox` for **For you**. Other views are `list` (default), `empty`, `add`, `report`, `history`, `running`, `queued`, `skip`, `done`, `edit`, `paused`, `resumed` and `confirm`. Add `&lang=zh` for 简体中文 and `&theme=dark` for dark mode. The prototype uses sample data and the screenshot palette. Changes last until reload. **Report now** stops at the running or queued state.
+
+### 12.1 Entry and reports
+
+**For you › Follow-up** (长期追踪) opens the list for the selected repository. **Add** asks for a title, an optional issue or PR number, a question and a schedule. Enter a closed issue by number. This keeps the action available when the issue leaves Tasks. **Recently merged row › Follow-up** fills the PR number and title. The separate title link still opens GitHub.
+
+Each new report replaces the latest result in its row. **Needs attention** and **Done** also appear in **Needs you** with the action and a **Report** button. A card leaves **Needs you** when the maintainer opens its report, from the card or from the list. A later **Needs attention** or **Done** report shows the card again. #2063 stores the time of the last opened report for each item. **On track** and **Unknown** appear in the list. Select the title to read the summary, changes and action. Select a date in **History** for an earlier report. Keep up to 20 reports per item. Show the report beside the list on wide screens and in a sheet on phones.
+
+### 12.2 Schedule and removal
+
+Use local days and time. **Days** has one toggle for each day, with **Daily** and **Weekdays** as shortcuts. The toggles show any set that the engine stores, for example `mon,thu`. A save keeps that set. A new item without a schedule is **Manual**. **Edit schedule** sets the days and a time. The switch keeps the schedule when it is off. The list and the report use the same words: **Manual** when there is no schedule, **On** or **Off** when there is one.
+
+**Report now** stays available during a schedule pause and when the schedule is off. One report runs at a time. While a report runs, **Report now** on a different item queues its report and shows **Queued**. On the item that runs or waits, the button shows **Running…** or **Queued** and is disabled. The engine refuses a second job for the same item.
+
+**Pause all** sets `followUps.schedule: false`, and each active next time shows **Paused**. The engine keeps each stored next time during the pause. After **Resume all**, an enabled item whose next time passed during the pause shows **Due now**. At the next tick, it gets one catch-up report and then moves to its next time. The catch-up reports run one at a time. An edit or a change of the switch clears the stored time, so the item waits for its next time.
+
+Keep the last report and its time during a run or a skip. Show the skip time, the skip label and the next due time separately. The label comes from the category of `lastSkip.reason`. When the reason joins several targets with `; `, use its first part.
+
+| `lastSkip.reason` | Label | 中文 |
+|---|---|---|
+| `no quota: …` | No quota | 配额不足 |
+| `paused: …` or `<target> paused: …` | Paused | 已暂停 |
+| `a job for <id> is already queued` or `a run for <id> is already live …` | Already queued | 已在队列中 |
+| `no provider` | No provider | 无可用模型 |
+
+**Done** suggests removal. A **Done** report does not change the schedule. Only **Remove** followed by **Yes, remove** stops reports. **Keep** cancels removal. The event log keeps the history. Reports stay local.
+
+| Trigger | Feedback | Reduced motion |
+|---|---|---|
+| Press a button | Scale to 0.97 | No scale |
+| Open a form or report sheet | Rise 12 px and fade in | Fade only |
+| Select Remove | Show confirmation in place | Fade only |

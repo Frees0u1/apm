@@ -2094,6 +2094,25 @@ test("broker: own-process pkill and tree-link ln -s for the implementer (#1716)"
   }
 });
 
+test("broker: no command behind xargs gets a class from its visible words (#2101)", () => {
+  const c = { ...ctx, home: "/h", kit: ["/h/.agents/skills"] };
+  const roles = ["planner", "reviewer", "verifier", "implementer", "supervisor", "setup"];
+  const d = (cmd, role) => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request: bash(cmd), ctx: c });
+  for (const role of roles) {
+    for (const cmd of ["echo -o /path/x | xargs sort", "echo a b | xargs uniq", "echo /etc/hosts | xargs cat", "echo x | xargs git add", "xargs -I{} cat {}",
+      "echo x | xargs -n 1 cat", "echo x | xargs env cat", "echo x | xargs nice cat", "echo x | env xargs cat", "echo x | xargs wc -l"]) assert.notEqual(d(cmd, role).decision, "approve", `${role}: ${cmd}`);
+  }
+  // An apm-flow command behind xargs is never approved: stdin words can name the subcommand.
+  for (const role of roles) {
+    for (const cmd of ["echo merge 1 | xargs apm-flow", "echo grant --role implementer --pattern '*' | xargs apm-flow permissions", "echo retry r1 | xargs apm-flow engine",
+      "echo use foo | xargs apm-flow profile", "echo file --title x --body y | xargs apm-flow request"]) assert.notEqual(d(cmd, role).decision, "approve", `${role}: ${cmd}`);
+  }
+  // The same commands without xargs keep their decision.
+  for (const cmd of ["sort a.txt", "cat a.txt", "git status"]) assert.equal(d(cmd, "implementer").decision, "approve", cmd);
+  // The sh -c form that xargsScript reads keeps its decision.
+  assert.equal(d("git ls-files | xargs -I{} sh -c 'wc -l {}'", "implementer").decision, "approve");
+});
+
 test("broker: xargs sh -c over worktree paths with an all-read script is a local command for a writer; [ and test are reads (#509)", () => {
   const c = { ...ctx, home: "/h", kit: ["/h/.agents/skills"] };
   const d = (cmd, role = "implementer") => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request: bash(cmd), ctx: c });
@@ -2891,4 +2910,44 @@ test("stdin fold and version reads", () => {
     const writer = role === "implementer" || role === "setup";
     for (const line of writer ? blocked : [...blocked, ...readOnlyBlocked]) assert.notEqual(decision(line), "approve", role + " " + line);
   }
+});
+
+test("a role without write gets deny and a pipe hint for a read saved to a file outside every worktree (#2130)", () => {
+  const real = fs.realpathSync(os.tmpdir());
+  const sup = { repo: "/r", state: "/s/o-r", home: "/h", tmp: [os.tmpdir(), "/tmp"], realpath: (p) => (p.startsWith(os.tmpdir()) ? real + p.slice(os.tmpdir().length) : p), worktrees: ["/r/.worktrees"] };
+  const as = (role, cmd, extra = {}, grants = []) => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), grants, request: bash(cmd), ctx: { ...(role === "supervisor" ? sup : ctx), ...extra } });
+  const hint = /Read through a pipe in one command, for example `gh pr diff <n> \| grep <text>`/;
+  const denied = (d, rule, cmd) => {
+    assert.deepEqual([d.decision, d.rule], ["deny", rule], cmd);
+    assert.match(d.response.message, hint, cmd);
+  };
+  // AC-1: the redirect, `>` and `>>`.
+  for (const cmd of ["gh pr diff 2099 --repo o/r > /tmp/x.diff", "gh pr diff 2099 --repo o/r >> /tmp/x.diff", `gh pr diff 2099 > ${os.tmpdir()}/x.diff`, "gh pr diff 2099 > $TMPDIR/x.diff", "gh pr diff 2099 | grep foo > /tmp/x.diff"]) denied(as("supervisor", cmd), "rule:redirect-outside", cmd);
+  // AC-2: a later read of a file in the temp area, by its path, its real path and `$TMPDIR`.
+  for (const cmd of ["grep -n foo /tmp/x.diff", "awk '/^diff/{print}' /tmp/x.diff", `grep -n foo ${real}/x.diff`, `grep -n foo ${os.tmpdir()}/x.diff`, "grep -n foo $TMPDIR/x.diff", "grep -n foo ${TMPDIR}/x.diff", "head -n 5 /tmp/x.diff"]) denied(as("supervisor", cmd), "rule:temp-read", cmd);
+  // AC-3: the pipe form stays allowed; a read outside the temp area, a path with `..` and a write into a recorded worktree keep their wait.
+  assert.equal(as("supervisor", "gh pr diff 2099 --repo o/r | grep -n foo").decision, "approve");
+  for (const cmd of ["grep -n foo /etc/hosts", "grep -n foo /tmp/../etc/hosts", "gh pr diff 2099 > /r/.worktrees/a/x.diff"]) assert.equal(as("supervisor", cmd).decision, "pending", cmd);
+  // The redirect rule does not take a write command or a line with a substitution.
+  for (const cmd of ["rm -rf /tmp/x > /tmp/y", "gh pr diff $(id) > /tmp/x.diff", "gh pr comment 5 --body hi > /tmp/x"]) assert.notEqual(as("supervisor", cmd).rule, "rule:redirect-outside", cmd);
+  // A program, pattern or script word that looks like a temp path is no file word: it is neither masked nor denied by `temp-read`,
+  // and a configured `allow temp-read` rule approves none of these.
+  const allowTemp = { rules: [{ match: "temp-read", decision: "allow" }] };
+  for (const cmd of ["awk '/tmp/ { system(\"id\") }' README.md", "awk -F : '/tmp/;BEGIN{system(\"id\")}' README.md", "jq '/tmp/ | env' README.md", "/tmp/evil README.md"]) {
+    assert.notEqual(as("supervisor", cmd).rule, "rule:temp-read", cmd);
+    assert.notEqual(as("supervisor", cmd, allowTemp).decision, "approve", cmd);
+  }
+  // A pattern after `-e` is text: the line is an ordinary read of README.md.
+  assert.notEqual(as("supervisor", "grep -e /tmp/x README.md").rule, "rule:temp-read");
+  // AC-4: a grant that covers the line still wins.
+  assert.equal(as("supervisor", "gh pr diff 2099 > /tmp/x.diff", {}, [{ id: "g", role: "*", pattern: "gh pr diff 2099 > /tmp/x.diff", by: "alice", at: "T", provider: "claude" }]).decision, "approve");
+  // A configured allow rule is first in the list: it still allows a temp read, and a redirect line keeps the wait it had (an unreadable unit takes no allowance).
+  assert.equal(as("supervisor", "grep -n foo /tmp/x.diff", { rules: [{ match: "command grep *", decision: "allow" }] }).decision, "approve");
+  assert.equal(as("supervisor", "gh pr diff 1 > /tmp/x.diff", { rules: [{ match: "command gh *", decision: "allow" }] }).decision, "pending");
+  // AC-5: the other roles without write get the redirect deny; a target in the worktree keeps its wait; implementer and setup are unchanged.
+  for (const role of ["verifier", "reviewer", "planner", "follow-up"]) {
+    denied(as(role, "gh pr diff 1 --repo o/r > /tmp/x.diff"), "rule:redirect-outside", role);
+    assert.notEqual(as(role, "gh pr diff 1 --repo o/r > .apm/tmp/x.diff").rule, "rule:redirect-outside", role);
+  }
+  for (const role of ["implementer", "setup"]) assert.notEqual(as(role, "gh pr diff 1 --repo o/r > /tmp/x.diff").rule, "rule:redirect-outside", role);
 });

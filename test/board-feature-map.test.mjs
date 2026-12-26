@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { FEATURES } from "../scripts/feature-map/map.mjs";
+import { FEATURES, PROPOSED } from "../scripts/feature-map/map.mjs";
 import { renderMap } from "../scripts/feature-map/render.mjs";
 import { matchOf, scanClient } from "../scripts/feature-map/scan.mjs";
 
@@ -43,6 +43,16 @@ test("feature names are unique", () => {
   for (const f of FEATURES) {
     assert.ok(!seen.has(f.name), `duplicate feature name: ${f.name}`);
     seen.add(f.name);
+  }
+});
+
+test("a proposed name is unique and is not a live feature name", () => {
+  const live = new Set(FEATURES.map((f) => f.name));
+  const seen = new Set();
+  for (const name of PROPOSED.flatMap((p) => p.names)) {
+    assert.ok(!seen.has(name), `duplicate proposed name: ${name}`);
+    assert.ok(!live.has(name), `${name} is live and proposed: remove it from PROPOSED in scripts/feature-map/map.mjs`);
+    seen.add(name);
   }
 });
 

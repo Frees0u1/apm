@@ -8,11 +8,11 @@ import { bareAssignment, followPlain, looseSafe, plainLine, unresolved, zshSuffi
 import { SPAWN_IN_CODE } from "./broker-local.mjs";
 import { checkEntries } from "../../shared/config-schema.mjs";
 import { npmRunScript } from "./broker-npm.mjs";
-import { READ_UNSAFE, SORT_WRITE, cdTarget, dataEnv, expands, findStarts, inScratch, inTree, pathWords, readTarget, readable, sedPrint } from "./broker-paths.mjs";
+import { READ_UNSAFE, SORT_WRITE, cdTarget, dataEnv, expands, findStarts, inScratch, inTempArea, inTree, pathWords, readTarget, readable, sedPrint } from "./broker-paths.mjs";
 import { lookup } from "./manifest.mjs";
 import { fileReads, fileWrites, literalWords, parseCommand, simples, stripGitGlobals } from "./parse-cmd.mjs";
 import { NPM_ROOT, NPM_VIEW, PASEO_READ, dryRunQuery, goRegistryQuery, helpQuery, isQuery, npmViewQuery, providerInfoQuery, pyRegistryQuery } from "./read-queries.mjs";
-import { optionCommands, plainTiming, runs, withoutNodeProfiling, withoutWrappers } from "./rules.mjs";
+import { optionCommands, plainTiming, runs, throughXargs, withoutNodeProfiling, withoutWrappers } from "./rules.mjs";
 import { isInside } from "./paths.mjs";
 import { dotGlob, inDoubleQuotes, writeOut } from "./shell-loop.mjs";
 
@@ -427,7 +427,7 @@ function outputOutside(git, ctx) {
 
 // The class of the part's words, git's safe global options removed.
 function requiresDirectCall(words) {
-  return words[0] === "base64" || words[0] === "fold" || APM_VERSION.test(words.join(" "));
+  return words[0] === "find" || words[0] === "base64" || words[0] === "fold" || APM_VERSION.test(words.join(" "));
 }
 
 // Resolve a Go `-C <dir>` physically from the effective working directory (`ctx.cwd` or `ctx.worktree`) and verify
@@ -463,6 +463,8 @@ function registryQuery(part, ctx) {
   return go.dir === null || goDirInWorktree(go.dir, ctx) ? { cap: "read" } : null;
 }
 
+const wrappedDirect = (git) => isQuery(git.words.join(" "), git.words) || requiresDirectCall(git.words);
+
 function classifyGit(part, git, ctx) {
   const same = git.words.length === part.words.length;
   // A git read told to write its output to a file in the worktree is a write there, as a redirect would make it.
@@ -471,17 +473,14 @@ function classifyGit(part, git, ctx) {
     const c = classifyWords(out.rest.join(" "), { ...ctx, npmScripts: null }, out.rest, null);
     return c?.cap === "read" && !c.redirect && outputInTree(out.target, git, ctx) ? { cap: "write", redirect: true } : null;
   }
-  // `npm run` and the paseo, npm, go and python queries are judged only as the part's own command: a wrapper (`env npm_config_…=x npm run`, `env -C`, `xargs`) is dropped by withoutWrappers.
-  if (!same && isQuery(git.words.join(" "), git.words)) return null;
-  // The listing `find` is the part's own command too: `xargs` adds words from stdin (`-delete`, `-exec`, a path) and `env -C` changes the directory.
-  if (!same && git.words[0] === "find") return null;
-  // The `base64` decode filter likewise: `xargs` adds stdin words (`-o <path>`, a file operand) that the exact-line shape never saw.
-  if (!same && requiresDirectCall(git.words)) return null;
-  if (same) {
-    const reg = registryQuery(part, ctx);
-    if (reg) return reg;
-  }
+  // `npm run`, the paseo/npm/go/python queries, `find` and `base64` are judged only as the part's own command: a wrapper (`env`, `xargs`) adds words or env that the pattern never saw.
+  if (!same && wrappedDirect(git)) return null;
+  const reg = same ? registryQuery(part, ctx) : null;
+  if (reg) return reg;
   const c = classifyWords(git.words.join(" "), same ? ctx : { ...ctx, npmScripts: null }, git.words, same ? literalWords(part) : null);
+  // No command behind `xargs` has a class from its visible words: the stdin words (`sort -o <path>`, a second `uniq` operand, a file for `cat`) are not visible here. The `xargs sh -c` form is approved through `xargsOk`, not through this class.
+  // An apm-flow command keeps a manifest deny for its visible words, but never an approval: `xargs` can add the subcommand (`echo merge 1 | xargs apm-flow`). `judge` makes it wait.
+  if (!same && throughXargs(part.words)) return c && "apm" in c ? { ...c, xargs: true } : null;
   return c && ["git", "push"].includes(c.cap) && leavesWorktree(git, ctx) ? null : c;
 }
 
@@ -601,4 +600,36 @@ function classifyWords(cmd, ctx, words = null, literal = null) {
   if (/^cd(?: |$)/.test(cmd) && !cdTarget(words || cmd.split(/\s+/))) return null;
   return byShape(cmd, ctx, words);
 }
-export { CLASSIFIERS, SPAWN_AGENT, SPAWN_AGENT_TEXT, ghApiCap, classifyPart, outputOutside, prepare, unsafePart };
+// A read that only a redirect into a file makes unsafe: the part is a `read` or `gh-read` with its file redirects taken
+// away, and has no substitution, brace or non-data variable. Returns the target words, or null for any other part.
+const isPlainRead = (c) => !!c && !("apm" in c) && (c.cap === "read" || c.cap === "gh-read");
+function redirectedRead(part, ctx) {
+  const writes = fileWrites(part);
+  if (!writes.length) return null;
+  const bare = { ...part, redirects: part.redirects.filter((r) => !writes.includes(r)) };
+  return !unsafePart(bare, ctx) && isPlainRead(classifyPart(bare, ctx)) ? writes.map((r) => r.target) : null;
+}
+// The words of a part that may name a file: not the command, and not a script or pattern. The word after the program of
+// `awk`, `jq`, `sed`, `grep` and `rg`, up to the first word that is no option, is text or code (`awk '/tmp/{system("id")}'`).
+// The value of `-e`, `-f`, `-F`, `-v` and their long forms is text or a program too.
+const SCRIPT_READS = /^(?:awk|gawk|mawk|jq|sed|grep|egrep|fgrep|rg)$/;
+const VALUE_OPTION = /^(?:-[A-Za-z]*[efFv]|--(?:expression|regexp|file|assign|arg|argjson))$/;
+// A file word has plain path characters only: program text has a space, a quote, a brace or a `;` (`awk -F : '/tmp/;{…}'`).
+const PATHISH = /^(?:\$\{?TMPDIR\}?)?[\w./+@%:=,-]*$/;
+function fileWordAt(words, i, first) {
+  if (i <= first || !PATHISH.test(words[i])) return false;
+  if (!SCRIPT_READS.test(path.basename(words[first]))) return true;
+  let script = first + 1;
+  while (script < words.length && words[script].startsWith("-")) script++;
+  return i > script && !VALUE_OPTION.test(words[i - 1]);
+}
+// A plain read that names a path in the system temporary area which the run may not read: the part is a read once
+// each such word is replaced by a readable one. Words the run may read (its own task output) stay as they are.
+function tempRead(part, ctx) {
+  const first = part.words.length - withoutWrappers(part.words).length;
+  let hit = false;
+  const words = part.words.map((w, i) => (fileWordAt(part.words, i, first) && inTempArea(w, ctx) && !readable(w, ctx) ? ((hit = true), ".") : w));
+  return hit && isPlainRead(classifyPart({ ...part, words }, ctx));
+}
+
+export { CLASSIFIERS, SPAWN_AGENT, SPAWN_AGENT_TEXT, ghApiCap, classifyPart, outputOutside, prepare, redirectedRead, tempRead, unsafePart };
