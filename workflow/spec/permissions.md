@@ -235,9 +235,9 @@ How requests are read:
   1. `tier0`: the Tier 0 invariants (`TIER0_INVARIANTS` in `rules.mjs`). All are `deny`. The `supervisor` list leaves out `approve-work-maintainer-only` and `blocked-engine-only`.
   2. `grant`: the grants for the role or for `*`. All are `allow`. The note gives the grant id and its `until`.
   3. `config`: `permissions.rules.<role>` in the merge order (a later layer's rules come first). The source is the highest layer that holds the rule: `repo`, `profile` or `runtime`.
-  4. `kit`: `KIT_RULES[role]`. The note marks `beyondPolicy` entries.
+  4. `kit`: `KIT_RULES[role]`. The note marks `beyondPolicy` entries. The broker drops a kit `allow` rule when the role policy lacks the capability of the rule, so the list leaves it out. For example, `git-push agent-branch` is not listed when `permissions.policies.implement` has no `push`. This applies to the rules with a fixed capability (`write worktree`, `git-push agent-branch`, `git-worktree`, `gh-write`, `git-read`, `gh-read` and `read-search`).
   5. `capability`: the capabilities of the role policy. A capability in the policy is `allow`. A capability in `FORBIDDEN_UNLESS_GRANTED` that the policy lacks is `deny`. Any other capability is `ask`. When `permissions.policies.<policy>` replaces the kit list, the source is the layer that sets it.
-  6. `runtime`: the active `unattended-allow` entries of the role. They are `allow` and settle asks only, never a deny. Entries for one run are not listed.
+  6. `runtime`: the active `unattended-allow` entries of the role. They are `allow` and settle asks only, never a deny. An entry with a `run` applies to that run only, so the list leaves it out.
 
   Each entry shows `decision` (`allow`, `ask` or `deny`), `pattern`, `layer`, `source` (`kit`, `repo`, `profile`, `grant` or `runtime`) and `file`. The text output shows one block per role and one line per entry. The manifest entry for `rules` is `read`. An unknown role fails and names the valid roles. The list does not show manifest decisions for `apm-flow` commands, `permissions.readable` directories or `permissions.trustedDomains`.
 

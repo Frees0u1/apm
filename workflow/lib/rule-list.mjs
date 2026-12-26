@@ -59,7 +59,7 @@ export function effectiveRules({ config, layers = [], grants = [], unattended = 
     ...tierZeroRows(role),
     ...grantRows(grants, role, files.grants),
     ...configRows(config, layers, role),
-    ...kitRows(role),
+    ...kitRows(role, policy),
     ...capabilityRows(policy, policySource(layers, policy.policy)),
     ...runtimeRows(unattended, role, files.runtime),
   ];
@@ -75,7 +75,13 @@ const configRows = (config, layers, role) => (config?.permissions?.rules?.[role]
   return { layer: "config", decision: rule.decision, pattern: rule.match, source: from.source, file: from.file ?? null };
 });
 
-const kitRows = (role) => (KIT_RULES[role] ?? []).map((rule) => ({ layer: "kit", decision: rule.decision, pattern: rule.match, source: "kit", file: KIT_RULES_FILE, note: rule.beyondPolicy ? "allowed beyond the policy's capabilities" : undefined }));
+// The kit allow rules whose capability is fixed. The broker (`narrowed` in broker.mjs) drops such a rule when the role's
+// policy lacks that capability, so the request falls to the capability rows. Other allow rules (`local-command`,
+// `skill-script`, `beyondPolicy` ones) have no fixed capability and are always listed.
+const RULE_CAPABILITY = { "write worktree": "write", "git-push agent-branch": "push", "git-worktree": "git", "gh-write": "gh-write", "git-read": "read", "gh-read": "gh-read", "read-search": "read" };
+const narrowedOut = (rule, policy) => rule.decision === "allow" && !rule.beyondPolicy && RULE_CAPABILITY[rule.match] !== undefined && !policy.caps.includes(RULE_CAPABILITY[rule.match]);
+
+const kitRows = (role, policy) => (KIT_RULES[role] ?? []).filter((rule) => !narrowedOut(rule, policy)).map((rule) => ({ layer: "kit", decision: rule.decision, pattern: rule.match, source: "kit", file: KIT_RULES_FILE, note: rule.beyondPolicy ? "allowed beyond the policy's capabilities" : undefined }));
 
 // A capability in the policy is allowed; one the broker forbids unless granted is denied; any other asks.
 function capabilityRows(policy, own) {
@@ -84,7 +90,7 @@ function capabilityRows(policy, own) {
   return decided.map(([cap, decision]) => ({ layer: "capability", decision, pattern: cap, source: own.source, file: own.file ?? null, note: `policy ${policy.policy}` }));
 }
 
-const runtimeRows = (unattended, role, file) => unattended.filter((e) => e.role === role).map((e) => ({ layer: "runtime", decision: "allow", pattern: "unattended-allow", source: "runtime", file: file ?? null, note: join("settles asks, never a deny", e.id, e.by ? `by ${e.by}` : null, untilNote(e.until)) }));
+const runtimeRows = (unattended, role, file) => unattended.filter((e) => !e.run && e.role === role).map((e) => ({ layer: "runtime", decision: "allow", pattern: "unattended-allow", source: "runtime", file: file ?? null, note: join("settles asks, never a deny", e.id, e.by ? `by ${e.by}` : null, untilNote(e.until)) }));
 
 // One block per role: the order, the decision, the pattern, the layer and the source, plus the file for a source other than the kit.
 export function formatRules(lists) {
