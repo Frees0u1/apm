@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "APM follow-up report",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["v", "run", "status", "summary", "changes", "action"],
+  "properties": {
+    "v": { "const": 1 },
+    "run": { "type": "string", "pattern": "^[\\w.:-]{1,64}$" },
+    "status": { "enum": ["on-track", "needs-attention", "done", "unknown"] },
+    "summary": { "type": "string", "minLength": 1 },
+    "changes": { "type": "array", "items": { "type": "string" } },
+    "action": { "anyOf": [{ "type": "string" }, { "type": "null" }] }
+  }
+}

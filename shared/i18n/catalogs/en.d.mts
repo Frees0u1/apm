@@ -114,6 +114,8 @@ type Messages = {
   readonly "kit.decision.hostFault.wait.effect": string;
   readonly "kit.notify.report.needs-you.title": string;
   readonly "kit.notify.report.status.title": string;
+  readonly "kit.notify.follow-up.report.title": string;
+  readonly "kit.notify.follow-up.needs-you.title": string;
   readonly "kit.notify.engine.host-overloaded.title": string;
   readonly "kit.notify.engine.host-overloaded.message": string;
   readonly "kit.notify.permission.waiting.title": string;

@@ -39,6 +39,8 @@ import { parseTarget } from "../providers.mjs";
 import { denialsClause, evidenceText } from "./evidence.mjs";
 import { collect, excludeOutbox, heldRun, pendingReviewJobs, routeVerifierReconciliation, stopRedVerifiers, verifierTimeouts } from "./delivery.mjs";
 import { publish, PUBLISH_SIGNAL_AFTER } from "./publisher.mjs";
+import { getFollowUp, recordFollowUpReport, unknownReport } from "./follow-ups.mjs";
+import { emitNotify } from "../notify.mjs";
 import { nonBlockingStep } from "./non-blocking.mjs";
 export { publish, PUBLISH_SIGNAL_AFTER };
 import { answeredDecisions } from "./decisions.mjs";
@@ -436,10 +438,25 @@ function handoverPr({ engine, snap }, r, res) {
   return res.pr || readBinding(engine.state, issue)?.pr || onBranch?.number || null;
 }
 
+// A follow-up run's report: stored on its record and told to the maintainer; nothing goes to GitHub, and no job follows.
+function routeFollowUp(ctx, r) {
+  const { engine, routed, now } = ctx;
+  const res = r.result;
+  const id = r.ref?.followUp;
+  const stored = id ? recordFollowUpReport(engine.state, id, res, { run: r.run, now }) : null;
+  if (stored) {
+    const eventId = ["needs-attention", "done"].includes(res.status) ? "follow-up.needs-you" : "follow-up.report";
+    emitNotify(engine.config, eventId, { summary: res.summary, title: getFollowUp(engine.state, id)?.title ?? id }, { dir: engine.dir, now, repo: engine.repo, key: `${eventId} ${r.run}`, windowMs: 0 });
+  }
+  finishRun(engine, r, { routed: { at: new Date(now).toISOString(), next: "none" } }, now);
+  routed.push({ run: r.run, next: "none" });
+}
+
 // A run with a result: reconcile a verifier pass, or settle the turn and pick the next step.
 function routeReported(ctx, r) {
   const { engine, runs, snap, closedRuns, jobs, sigs, routed, now } = ctx;
   const res = r.result;
+  if (r.role === "follow-up") return routeFollowUp(ctx, r);
   const rt = routeOf(res);
   if (!rt) return;
   settleLoopCards(engine, r, res, now);
@@ -480,6 +497,11 @@ function endedImplementerNext(ctx, r, what) {
 function routeEnded(ctx, r) {
   const { engine, closedRuns, jobs, sigs, routed, now } = ctx;
   const what = endedWhat(r);
+  // A follow-up run that was lost or failed to start stores an `unknown` report: no stall, no decision card, no retry.
+  if (r.role === "follow-up") {
+    routeFollowUp(ctx, { ...r, result: unknownReport(r.run, what) });
+    return;
+  }
   sigs.push({ key: `run:${r.run}:${r.state}`, kind: "run", text: `${r.ref?.pr && r.role !== "implementer" ? `PR #${r.ref.pr}` : `#${r.ref?.issue}`} ${r.role} ${r.state} (run ${r.run})`, ref: r.ref });
   let next;
   if (r.startedBy?.kind === "orphan") {

@@ -197,7 +197,7 @@ test("model tiers: labels and roles name a tier or a model id; they resolve thro
   assert.equal(modelForRole(mine, "planner"), "opus-next");
   assert.equal(modelForRole(mine, "setup"), "haiku");
   assert.equal(modelForRole(mine, "verifier"), "sonnet");
-  assert.deepEqual(MODEL_ROLES, ["verifier", "reviewer", "planner", "setup"]);
+  assert.deepEqual(MODEL_ROLES, ["verifier", "reviewer", "planner", "setup", "follow-up"]);
   // The dispatcher: implementers (including revise) use the issue's model.
 });
 

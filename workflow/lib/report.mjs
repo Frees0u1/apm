@@ -263,7 +263,8 @@ export function reportDetails(text) {
 const ref = (r) => (r.issue ? `#${r.issue}` : r.pr ? `PR #${r.pr}` : "setup");
 // One line for the supervisor: `#12 implementer awaiting-approval -> verify`.
 export const formatLine = (r) => `${ref(r)} ${r.role} ${r.status} -> ${r.next}${r.needs ? ` · needs: ${r.needs.replace(/\s+/g, " ")}` : ""}`;
-export const routeOf = (r) => ROUTES[r.role][r.status];
+// A follow-up run's result is no envelope (follow-ups.mjs): it has no route.
+export const routeOf = (r) => ROUTES[r.role]?.[r.status];
 
 // The comment that carries the report on GitHub: the marker, then the agent's message (details first, block last).
 // Local file links (an agent's inline images are file:// attachments on its machine) never render on GitHub and leak a
