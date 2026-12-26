@@ -84,6 +84,20 @@ function permissionsExplain(cli, k, m) {
   return cli.print(asJson ? JSON.stringify(e, null, 2) : permExplain.formatExplain(e));
 }
 
+// The effective rule list of one role, or of each role, in the order the broker checks it.
+async function permissionsRules(cli, k, policy) {
+  const { repoRoot, loadConfig, configStore } = k;
+  const ruleList = await lib("rule-list");
+  const root = repoRoot();
+  const config = loadConfig(root);
+  const store = configStore(root);
+  const [role] = cli.positional(2);
+  if (role !== undefined && !policy.POLICY_ROLES.includes(role)) cli.fail(`permissions rules [<role>] [--json]  (unknown role "${role}"; roles: ${policy.POLICY_ROLES.join(", ")})`);
+  const shared = { config, layers: ruleList.ruleLayers(store), grants: store.grants(), unattended: store.runtime({ kind: "unattended-allow" }), files: { grants: store.permissionsFile, runtime: store.runtimeFile } };
+  const lists = (role ? [role] : policy.POLICY_ROLES).map((r) => ruleList.effectiveRules({ ...shared, role: r }));
+  return cli.print(cli.flag("--json") ? JSON.stringify(role ? lists[0] : lists, null, 2) : ruleList.formatRules(lists));
+}
+
 function permissionsGrants(cli, { v2ctx, byLogin }, v2) {
   const { cmd, sub, option } = cli;
   const { store, root } = v2ctx();
@@ -117,6 +131,7 @@ export async function permissions(cli) {
   const { sub } = cli;
   const [k, v2, policy, agy, permExplain, { parseTarget }, { supervisorChoice }, perms] = await Promise.all([cli.kit(), lib("config/commands"), lib("policy"), lib("agysettings"), lib("explain"), lib("providers"), lib("engine/supervisor-agent"), lib("permissions")]);
   if (sub === "policy") return permissionsPolicy(cli, { repoRoot: k.repoRoot, loadConfig: k.loadConfig, policy, agy, parseTarget });
+  if (sub === "rules") return permissionsRules(cli, k, policy);
   if (sub === "explain" || sub === "replay") return permissionsExplain(cli, k, { policy, permExplain, parseTarget, supervisorChoice });
   if (["ls", "list", "grant", "revoke"].includes(sub)) return permissionsGrants(cli, k, v2);
   return permissionsNative(cli, k, perms);
