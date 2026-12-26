@@ -29,7 +29,7 @@ import { unwrapShellC, expandLoop } from "./shell-loop.mjs";
 import { FORBIDDEN_UNLESS_GRANTED } from "./policy.mjs";
 import { providerInfoQuery } from "./read-queries.mjs";
 import { needsRule } from "./needs-rule.mjs";
-import { DENY_HINTS, KIT_RULES, UNREADABLE_COMMAND, firstRule, invariant, optionCommands, plainTiming, runs, scanText, withoutWrappers } from "./rules.mjs";
+import { DENY_HINTS, KIT_RULES, UNREADABLE_COMMAND, firstRule, invariant, optionCommands, plainTiming, runs, scanText, throughXargs, withoutWrappers } from "./rules.mjs";
 
 export { expandLoop };
 export { MAX_GRANT_PATTERN, covers, isNativeQuestion, normalize, patternFor, reportQuestion, tooSpecific } from "./broker-request.mjs";
@@ -91,8 +91,9 @@ function isMedia(words, bad, partCtx, scratch) {
 }
 
 // Whether the part is a local command (broker-local.mjs): one no other check names, whose paths stay in the worktree.
+// A command behind `xargs` is not local from its visible words: xargs adds stdin words (a path outside the worktree, `sort -o`). Only the `xargs sh -c` form that xargsScript read (`xargsOk`) is.
 const isLocalPart = (part, f, partCtx) =>
-  !f.c && !f.media && !part.braced && !f.opts.length && plainTiming(part.words) && ((!!part.xargsOk && !!partCtx.worktree && !partCtx.leaves) || isLocal(part, withoutWrappers(part.words), partCtx));
+  !f.c && !f.media && !part.braced && !f.opts.length && plainTiming(part.words) && ((!!part.xargsOk && !!partCtx.worktree && !partCtx.leaves) || (!throughXargs(part.words) && isLocal(part, withoutWrappers(part.words), partCtx)));
 
 // A `sed -i` whose every file word names a file in the supervisor's memory directory (rule `memory-write`). The script
 // is in the grammar of broker-sed.mjs (no `w`, `r`, `e`, no `-f`), the part has no redirect, variable or substitution, and
@@ -211,7 +212,7 @@ const worstUnit = (us) => us.reduce((a, b) => ({ ...(rank(b) > rank(a) ? b : a),
 // A line of commands that ends in `echo $?` and whose other parts only read: the echo is marked `echoExitOk`.
 const isEchoExit = (u) => u.kind === "command" && u.words[0] === "echo" && !u.unsafe && u.words.some((w) => w.includes("$?")) &&
   u.words.every((w) => !expands(w.replace(/\$\?|\$\{\?\}/g, "")));
-const isReadOnlyUnit = (u) => !u.unsafe && (u.c?.cap === "read" || u.c?.cap === "gh-read" || (!!u.c?.apm && !u.c.redirect && u.c.apm.caps.every((cap) => cap === "read" || cap === "gh-read")));
+const isReadOnlyUnit = (u) => !u.unsafe && (u.c?.cap === "read" || u.c?.cap === "gh-read" || (!!u.c?.apm && !u.c.redirect && !u.c.xargs && u.c.apm.caps.every((cap) => cap === "read" || cap === "gh-read")));
 function markEchoExit(units) {
   if (units.length > 1 && units.some(isEchoExit) && units.every((u) => isEchoExit(u) || isReadOnlyUnit(u))) {
     for (const u of units) if (isEchoExit(u)) u.echoExitOk = true;
@@ -454,6 +455,8 @@ function judge(u, run, policy) {
   if ("apm" in c) {
     if (!c.apm) return out("pending", "needs:command/apm-flow");
     if (!allows(c.apm, run.role)) return out("deny", `manifest:${c.apm.key}`);
+    // Behind `xargs` the command name is all the broker sees: stdin words can add the subcommand (`echo merge 1 | xargs apm-flow`).
+    if (c.xargs) return out("pending", "needs:command/apm-flow");
     // The output goes to a file in the worktree: the role needs `write` as for any redirect, else it waits.
     if (c.redirect && !policy.caps.includes("write")) return out("pending", `policy:${policy.policy}/no-write`, "write");
     return out("approve", `manifest:${c.apm.key}`);

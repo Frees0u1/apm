@@ -1960,6 +1960,25 @@ test("broker: own-process pkill and tree-link ln -s for the implementer (#1716)"
   }
 });
 
+test("broker: no command behind xargs gets a class from its visible words (#2101)", () => {
+  const c = { ...ctx, home: "/h", kit: ["/h/.agents/skills"] };
+  const roles = ["planner", "reviewer", "verifier", "implementer", "supervisor", "setup"];
+  const d = (cmd, role) => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request: bash(cmd), ctx: c });
+  for (const role of roles) {
+    for (const cmd of ["echo -o /path/x | xargs sort", "echo a b | xargs uniq", "echo /etc/hosts | xargs cat", "echo x | xargs git add", "xargs -I{} cat {}",
+      "echo x | xargs -n 1 cat", "echo x | xargs env cat", "echo x | xargs nice cat", "echo x | env xargs cat", "echo x | xargs wc -l"]) assert.notEqual(d(cmd, role).decision, "approve", `${role}: ${cmd}`);
+  }
+  // An apm-flow command behind xargs is never approved: stdin words can name the subcommand.
+  for (const role of roles) {
+    for (const cmd of ["echo merge 1 | xargs apm-flow", "echo grant --role implementer --pattern '*' | xargs apm-flow permissions", "echo retry r1 | xargs apm-flow engine",
+      "echo use foo | xargs apm-flow profile", "echo file --title x --body y | xargs apm-flow request"]) assert.notEqual(d(cmd, role).decision, "approve", `${role}: ${cmd}`);
+  }
+  // The same commands without xargs keep their decision.
+  for (const cmd of ["sort a.txt", "cat a.txt", "git status"]) assert.equal(d(cmd, "implementer").decision, "approve", cmd);
+  // The sh -c form that xargsScript reads keeps its decision.
+  assert.equal(d("git ls-files | xargs -I{} sh -c 'wc -l {}'", "implementer").decision, "approve");
+});
+
 test("broker: xargs sh -c over worktree paths with an all-read script is a local command for a writer; [ and test are reads (#509)", () => {
   const c = { ...ctx, home: "/h", kit: ["/h/.agents/skills"] };
   const d = (cmd, role = "implementer") => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request: bash(cmd), ctx: c });
