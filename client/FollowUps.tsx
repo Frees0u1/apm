@@ -7,16 +7,17 @@ import { Icon, useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useContext, useEffect, useState, type ReactNode } from "react";
 import { Animated, Text, View } from "react-native";
-import { configGet, followUpRemove, followUpReport, followUpSeen, profileSave } from "../shared/contracts";
+import { configGet, followUpRemove, followUpReport, followUpSchedule, followUpSeen, profileSave } from "../shared/contracts";
 import { valueAt, type FollowUpRow } from "../shared/panel.ts";
 import { answered } from "./answered";
 import { RepoEnginesContext } from "./RepoEngines";
 import { useT, type Translate } from "./i18n";
-import { Btn, Empty, InlineError, msg, open, Press, Sheet, useUi } from "./kit";
+import { Btn, Empty, InlineError, msg, open, Press, Sheet, Switch, useUi } from "./kit";
 import {
-  clockText, latestReport, nextShown, reportRunState, reportsNewestFirst, scheduleState, SCHEDULE_LABEL, selectedRow, skipKind, SKIP_LABEL, statusText, unseenCardKey, whenText,
+  clockText, formatScheduleDays, latestReport, nextShown, reportRunState, reportsNewestFirst, scheduleState, SCHEDULE_LABEL, selectedRow, skipKind, SKIP_LABEL, statusText, unseenCardKey, whenText,
   type FollowUpReport, type NextShown,
 } from "./follow-ups";
+import { EditScheduleSheet } from "./FollowUpForms";
 import { useEnter } from "./motion";
 import { Group, Title } from "./panel-kit";
 import { optical, radius, space, type } from "./tokens";
@@ -127,14 +128,27 @@ function RemoveRow({ title, busy, onRemove }: { title: string; busy: boolean; on
   );
 }
 
+function scheduleHeading(f: FollowUpRow, t: Translate): string {
+  return f.schedule
+    ? t("followUp.scheduleSummary", { days: formatScheduleDays(f.schedule.days, t), time: f.schedule.time })
+    : t("followUp.scheduleLine", { state: t(SCHEDULE_LABEL[scheduleState(f)]) });
+}
+
+function reportActionLabel(state: "running" | "queued" | null, t: Translate): string {
+  if (state === "running") return t("followUp.running");
+  if (state === "queued") return t("followUp.queued");
+  return t("followUp.reportNow");
+}
+
 // The report of one item: the question, Report now, the latest report (or an earlier one picked from History), the schedule
 // line and Remove. The parent keys it by the item, so its picked date and confirmation reset when another item opens.
-function ReportPane({ f, env, busy, failure, onReport, onRemove, onClose }: {
-  f: FollowUpRow; env: RowEnv; busy: boolean; failure: string | null; onReport(): void; onRemove(): void; onClose?(): void;
+function ReportPane({ f, env, busy, failure, onReport, onRemove, onToggleSchedule, onEditSchedule, onClose }: {
+  f: FollowUpRow; env: RowEnv; busy: boolean; failure: string | null; onReport(): void; onRemove(): void; onToggleSchedule(on: boolean): void; onEditSchedule(): void; onClose?(): void;
 }) {
-  const { c } = useUi();
+  const { c, reduceMotion } = useUi();
   const t = useT();
   const [picked, setPicked] = useState<string | null>(null);
+  const enter = useEnter(true, { appear: !!onClose, distance: 12, reduceMotion });
   const reports = reportsNewestFirst(f);
   const shown = reports.find((r) => r.at === picked) ?? reports[0] ?? null;
   const earlier = shown !== null && shown !== reports[0];
@@ -143,7 +157,7 @@ function ReportPane({ f, env, busy, failure, onReport, onRemove, onClose }: {
   const next = nextText(nextShown(f, env.paused, env.now), t);
   const head = { fontSize: type.section.fontSize, lineHeight: type.section.lineHeight, fontWeight: type.section.fontWeight, color: c.foreground } as const;
   return (
-    <View style={{ gap: space[4], padding: space[4], borderRadius: radius.panel, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1 }}>
+    <Animated.View style={[onClose ? enter.style : null, { gap: space[4], padding: space[4], borderRadius: radius.panel, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1 }]}>
       <View style={{ gap: space[1] }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
           <Text accessibilityRole="header" style={{ ...head, flex: 1 }}>{f.title}</Text>
@@ -152,7 +166,7 @@ function ReportPane({ f, env, busy, failure, onReport, onRemove, onClose }: {
         {f.subject !== null ? <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>#{f.subject}</Text> : null}
       </View>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2], alignItems: "center" }}>
-        <Btn kind="primary" disabled={state !== null || busy} label={state ? t(state === "running" ? "followUp.running" : "followUp.queued") : t("followUp.reportNow")}
+        <Btn kind="primary" disabled={state !== null || busy} label={reportActionLabel(state, t)}
           a11y={t("followUp.reportNowA11y", { title: f.title })} onPress={onReport} />
         {!state && activity ? <Text accessibilityLiveRegion="polite" style={{ fontSize: type.meta.fontSize, color: c.statusWarning }}>{activity}</Text> : null}
       </View>
@@ -178,32 +192,32 @@ function ReportPane({ f, env, busy, failure, onReport, onRemove, onClose }: {
           ))}
         </View>
       ) : null}
-      <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>
-        {t("followUp.scheduleLine", { state: t(SCHEDULE_LABEL[scheduleState(f)]) })}{f.schedule ? ` · ${f.schedule.days.join(",")} ${f.schedule.time}` : ""}{next ? ` · ${t("followUp.next", { time: next })}` : ""}
-      </Text>
+      <View style={{ gap: space[1] }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2] }}>
+          <Text style={{ flex: 1, fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, fontWeight: "600", color: c.foreground }}>
+            {scheduleHeading(f, t)}
+          </Text>
+          {f.schedule ? (
+            <Switch value={f.scheduleOn} onValueChange={onToggleSchedule} label={t("followUp.scheduleSwitchA11y", { title: f.title })} disabled={busy} />
+          ) : null}
+          <Btn kind="quiet" disabled={busy} label={t("followUp.editSchedule")} a11y={t("followUp.editScheduleA11y", { title: f.title })} onPress={onEditSchedule} />
+        </View>
+        {next ? <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{t("followUp.next", { time: next })}</Text> : null}
+      </View>
       {failure ? <InlineError text={failure} /> : null}
       <RemoveRow title={f.title} busy={busy} onRemove={onRemove} />
-    </View>
+    </Animated.View>
   );
 }
 
-// The follow-up list of the selected repository: its rows, Pause all or Resume all, and the report of the open row.
-export function FollowUps({ repo, rows, selectedId, onSelect, onBack }: { repo: string; rows: readonly FollowUpRow[]; selectedId: string | null; onSelect(id: string | null): void; onBack(): void }) {
-  const { c, compact } = useUi();
+function useFollowUpActions(repo: string, profile: string | null, onClearedSelection: () => void) {
   const t = useT();
   const toast = useToast();
   const qc = useQueryClient();
-  const now = useNow(1000);
-  const engine = useContext(RepoEnginesContext).get(repo.toLowerCase());
-  const readConfig = useRpc(configGet);
   const save = useRpc(profileSave);
   const report = useRpc(followUpReport);
   const remove = useRpc(followUpRemove);
-  const markSeen = useMarkSeen();
-  const config = useQuery({ queryKey: CONFIG_KEY(repo), queryFn: () => readConfig({ repo }) });
-  const paused = valueAt(config.data?.config, "followUps.schedule") === false;
-  const profile = config.data?.profile ?? null;
-  // The engine's own answer to Report now (queued, or refused because a job exists) shows Queued until the live feeds say more.
+  const scheduleRpc = useRpc(followUpSchedule);
   const [asked, setAsked] = useState<Record<string, number>>({});
   const [failure, setFailure] = useState<string | null>(null);
   const [writing, setWriting] = useState<string | null>(null);
@@ -213,62 +227,85 @@ export function FollowUps({ repo, rows, selectedId, onSelect, onBack }: { repo: 
     const timer = setTimeout(() => setAsked((a) => Object.fromEntries(Object.entries(a).filter(([, at]) => Date.now() - at < BRIDGE_MS))), BRIDGE_MS);
     return () => clearTimeout(timer);
   }, [asked]);
-  const env: RowEnv = { repo, paused, now, stateOf: (f) => reportRunState(f.id, engine?.runs, engine?.queued, asked[f.id] !== undefined && now - asked[f.id] < BRIDGE_MS) };
-  const current = selectedRow(rows, selectedId);
-  // The phone sheet opens only for the item that was picked: it closes when that item leaves the list.
-  const sheetRow = compact ? rows.find((r) => r.id === selectedId) ?? null : null;
-  const select = (id: string | null) => {
+  const runWrite = async (key: string, work: () => Promise<void>) => {
     setFailure(null);
+    setWriting(key);
+    try {
+      await work();
+    } catch (e) {
+      setFailure(msg(e));
+    } finally {
+      setWriting(null);
+    }
+  };
+  const reportNow = (f: FollowUpRow) => runWrite(f.id, async () => {
+    const r = await report({ repo, id: f.id });
+    setAsked((a) => ({ ...a, [f.id]: Date.now() }));
+    toast.show(t(r.queued ? "followUp.reportQueued" : "followUp.reportBusy", { title: f.title }), { variant: "success" });
+  });
+  const removeRow = (f: FollowUpRow) => runWrite(f.id, async () => {
+    await remove({ repo, id: f.id });
+    toast.show(t("followUp.removed", { title: f.title }), { variant: "success" });
+    onClearedSelection();
+  });
+  const toggleRowSchedule = (f: FollowUpRow, on: boolean) => runWrite(f.id, async () => {
+    await scheduleRpc({ repo, id: f.id, on });
+    toast.show(t(on ? "followUp.scheduleTurnedOn" : "followUp.scheduleTurnedOff", { title: f.title }), { variant: "success" });
+  });
+  const setSchedule = (on: boolean) => {
+    if (!profile) return Promise.resolve();
+    return runWrite("schedule", async () => {
+      await save({ repo, name: profile, changes: { "followUps.schedule": on } });
+      await qc.refetchQueries({ queryKey: CONFIG_KEY(repo) });
+      toast.show(t(on ? "followUp.resumedDone" : "followUp.pausedDone"), { variant: "success" });
+    });
+  };
+  return { asked, failure, writing, clearFailure: () => setFailure(null), reportNow, removeRow, toggleRowSchedule, setSchedule };
+}
+
+function findRow(rows: readonly FollowUpRow[], id: string | null): FollowUpRow | null {
+  return id ? rows.find((r) => r.id === id) ?? null : null;
+}
+
+function activePhoneSheet(rows: readonly FollowUpRow[], selectedId: string | null, compact: boolean, blocked: boolean): FollowUpRow | null {
+  return compact && !blocked ? findRow(rows, selectedId) : null;
+}
+
+// The follow-up list of the selected repository: its rows, Pause all or Resume all, and the report of the open row.
+export function FollowUps({ repo, rows, selectedId, addOpen, onSelect, onAdd, onBack }: {
+  repo: string; rows: readonly FollowUpRow[]; selectedId: string | null; addOpen: boolean; onSelect(id: string | null): void; onAdd(): void; onBack(): void;
+}) {
+  const { c, compact } = useUi();
+  const t = useT();
+  const now = useNow(1000);
+  const engine = useContext(RepoEnginesContext).get(repo.toLowerCase());
+  const readConfig = useRpc(configGet);
+  const markSeen = useMarkSeen();
+  const config = useQuery({ queryKey: CONFIG_KEY(repo), queryFn: () => readConfig({ repo }) });
+  const paused = valueAt(config.data?.config, "followUps.schedule") === false;
+  const profile = config.data?.profile ?? null;
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const actions = useFollowUpActions(repo, profile, () => onSelect(null));
+  const env: RowEnv = { repo, paused, now, stateOf: (f) => reportRunState(f.id, engine?.runs, engine?.queued, actions.asked[f.id] !== undefined && now - actions.asked[f.id] < BRIDGE_MS) };
+  const current = selectedRow(rows, selectedId);
+  const editRow = findRow(rows, editingId);
+  // The phone sheet opens only for the item that was picked, and hides while Add or Edit schedule is open so two modals never stack.
+  const sheetRow = activePhoneSheet(rows, selectedId, compact, addOpen || editRow !== null);
+  const scheduleDisabled = !profile || actions.writing === "schedule";
+  const select = (id: string | null) => {
+    actions.clearFailure();
     onSelect(id);
   };
   const openRow = (f: FollowUpRow) => {
     select(f.id);
     markSeen(repo, f.id, unseenCardKey(f));
   };
-  const reportNow = async (f: FollowUpRow) => {
-    setFailure(null);
-    setWriting(f.id);
-    try {
-      const r = await report({ repo, id: f.id });
-      setAsked((a) => ({ ...a, [f.id]: Date.now() }));
-      toast.show(t(r.queued ? "followUp.reportQueued" : "followUp.reportBusy", { title: f.title }), { variant: "success" });
-    } catch (e) {
-      setFailure(msg(e));
-    } finally {
-      setWriting(null);
-    }
-  };
-  const removeRow = async (f: FollowUpRow) => {
-    setFailure(null);
-    setWriting(f.id);
-    try {
-      await remove({ repo, id: f.id });
-      toast.show(t("followUp.removed", { title: f.title }), { variant: "success" });
-      select(null);
-    } catch (e) {
-      setFailure(msg(e));
-    } finally {
-      setWriting(null);
-    }
-  };
-  const setSchedule = async (on: boolean) => {
-    if (!profile) return;
-    setFailure(null);
-    setWriting("schedule");
-    try {
-      await save({ repo, name: profile, changes: { "followUps.schedule": on } });
-      await qc.refetchQueries({ queryKey: CONFIG_KEY(repo) });
-      toast.show(t(on ? "followUp.resumedDone" : "followUp.pausedDone"), { variant: "success" });
-    } catch (e) {
-      setFailure(msg(e));
-    } finally {
-      setWriting(null);
-    }
-  };
   // `inSheet`: the failure shows inside the sheet, because the page behind a modal sheet is not seen.
   const pane = (row: FollowUpRow | null, inSheet: boolean): ReactNode => row ? (
-    <ReportPane key={row.id} f={row} env={env} busy={writing === row.id} failure={inSheet ? failure : null}
-      onReport={() => void reportNow(row)} onRemove={() => void removeRow(row)} onClose={inSheet ? () => select(null) : undefined} />
+    <ReportPane key={row.id} f={row} env={env} busy={actions.writing === row.id} failure={inSheet ? actions.failure : null}
+      onReport={() => void actions.reportNow(row)} onRemove={() => void actions.removeRow(row)}
+      onToggleSchedule={(on) => void actions.toggleRowSchedule(row, on)} onEditSchedule={() => setEditingId(row.id)}
+      onClose={inSheet ? () => select(null) : undefined} />
   ) : null;
   const list = (
     <View style={{ gap: space[2], flex: 1, minWidth: 0 }}>
@@ -278,19 +315,28 @@ export function FollowUps({ repo, rows, selectedId, onSelect, onBack }: { repo: 
           <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], paddingHorizontal: space[2] }}>
             <Text style={{ flex: 1, fontSize: type.meta.fontSize, color: paused ? c.statusWarning : c.foregroundMuted }}>{paused ? t("followUp.allPaused") : t("followUp.localTime")}</Text>
             {paused
-              ? <Btn kind="quiet" disabled={!profile || writing === "schedule"} label={t("followUp.resumeAll")} a11y={t("followUp.resumeAllA11y")} onPress={() => void setSchedule(true)} />
-              : <Btn kind="quiet" disabled={!profile || writing === "schedule"} label={t("followUp.pauseAll")} a11y={t("followUp.pauseAllA11y")} onPress={() => void setSchedule(false)} />}
+              ? <Btn kind="quiet" disabled={scheduleDisabled} label={t("followUp.resumeAll")} a11y={t("followUp.resumeAllA11y")} onPress={() => void actions.setSchedule(true)} />
+              : <Btn kind="quiet" disabled={scheduleDisabled} label={t("followUp.pauseAll")} a11y={t("followUp.pauseAllA11y")} onPress={() => void actions.setSchedule(false)} />}
           </View>
           {!profile && config.data ? <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted, paddingHorizontal: space[2] }}>{t("followUp.noProfile")}</Text> : null}
         </>
-      ) : <Empty title={t("followUp.empty")} icon="ClipboardList" />}
+      ) : (
+        <Empty title={t("followUp.empty")} icon="ClipboardList">
+          <Btn kind="accent" icon="Plus" label={t("followUp.add")} a11y={t("followUp.addA11y")} onPress={onAdd} />
+        </Empty>
+      )}
     </View>
   );
   return (
     <View style={{ gap: space[2] }}>
       <Title text={t("followUp.title")} count={rows.length} beside={null}
-        right={<Btn kind="quiet" icon="ChevronLeft" label={t("followUp.back")} a11y={t("followUp.backA11y")} onPress={onBack} />} />
-      {failure && !sheetRow ? <InlineError text={failure} /> : null}
+        right={(
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+            <Btn kind="quiet" icon="ChevronLeft" label={t("followUp.back")} a11y={t("followUp.backA11y")} onPress={onBack} />
+            {rows.length ? <Btn kind="accent" icon="Plus" label={t("followUp.add")} a11y={t("followUp.addA11y")} onPress={onAdd} /> : null}
+          </View>
+        )} />
+      {actions.failure && !sheetRow ? <InlineError text={actions.failure} /> : null}
       {compact ? (
         <>
           {list}
@@ -302,6 +348,7 @@ export function FollowUps({ repo, rows, selectedId, onSelect, onBack }: { repo: 
           <View style={{ flex: 1, minWidth: 0 }}>{pane(current, false)}</View>
         </View>
       )}
+      {editRow ? <EditScheduleSheet key={editRow.id} repo={repo} row={editRow} onSaved={() => setEditingId(null)} onClose={() => setEditingId(null)} /> : null}
     </View>
   );
 }

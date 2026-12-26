@@ -171,6 +171,9 @@ const out = {
     ],
   },
   "apm.profile.save": { ok: true },
+  "apm.follow-up.add": { ok: true, id: "fu-6", message: "Added fu-6." },
+  "apm.follow-up.schedule": { ok: true, message: "Updated schedule." },
+  "apm.follow-up.seen": { ok: true, message: "ok" },
   // The match count of the Add permission entry sheet. The names are strings so a --ref run still builds against a base without the RPC.
   "apm.permissions.replay": { matched: 3, total: 41, unjudged: 0, skipped: 0 },
   // The match count of the entry editor on a permission card (`--open "Edit entry"` shows it open).
@@ -276,7 +279,7 @@ const followUpRows = followUpScenario ? [
     reports: [followUpReport("done", 3, "All 24 clients use the new flow.", ["The last two clients switched today."], "Remove this follow-up.")],
   },
   {
-    id: "fu-3", title: "Weekly agent cost", subject: null, schedule: { time: "14:30", days: ["mon"] }, scheduleOn: false, nextReportAt: null, lastSkip: null, seenAt: null,
+    id: "fu-3", title: "Weekly agent cost", subject: null, schedule: { time: "14:30", days: ["mon", "thu"] }, scheduleOn: false, nextReportAt: null, lastSkip: null, seenAt: null,
     reports: [followUpReport("on-track", 30, "This week's total is $54.", ["Costs fell by $6."], null)],
   },
   {

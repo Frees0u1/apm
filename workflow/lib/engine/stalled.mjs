@@ -16,6 +16,7 @@
 import { firstLine, shortSha } from "../../../shared/helpers.mjs";
 import { engineState, stateOf } from "./state/index.mjs";
 import { grantPatternForShape } from "../denial-shape.mjs";
+import { patternMatchesShape, proposalShape } from "../proposal-shape.mjs";
 import { hasManualLabel, issueFromBranch } from "../protocol.mjs";
 import { roleProviders } from "../providers.mjs";
 import { COMPLETED, verifiedFor } from "../verdict.mjs";
@@ -415,7 +416,7 @@ export function applyDecision(engine, d, { authorized, now = engine.now() }) {
   }
   // A quota wait's hand-off: a maintainer's answer is carried out by the quota-waits step (quota-waits.mjs); any other is reopened.
   if (d.kind === "quota-handoff") return authorized ? [] : reject();
-  // A repeated-denial rule gap: `allow` writes a safe grant, `ignore` stops new cards for its key (rule-gaps.mjs).
+  // Allow writes a local entry. Ignore stops new cards for this key.
   if (d.kind === "rule-gap") {
     if (!authorized) return reject();
     if (opt === "ignore") return done("ignore");
@@ -423,13 +424,21 @@ export function applyDecision(engine, d, { authorized, now = engine.now() }) {
     const role = d.context?.role;
     const shape = d.context?.shape;
     const rule = d.context?.rule;
-    const safePattern = grantPatternForShape(shape);
-    if (!role || !safePattern || String(rule ?? "").startsWith("invariant:") || d.context?.tier === 0) {
+    const proposed = d.context?.source === "once" ? proposalShape(shape, role)?.pattern : grantPatternForShape(shape);
+    const safePattern = d.answer.pattern === undefined ? d.context?.pattern ?? proposed : d.answer.pattern;
+    if (d.answer.pattern === undefined && safePattern !== proposed) return done("rejected-unsafe");
+    if (d.answer.pattern !== undefined && !patternMatchesShape(safePattern, role, shape)) return done("rejected-unsafe");
+    if (!role || !proposed || !safePattern || String(rule ?? "").startsWith("invariant:") || d.context?.tier === 0) {
       return done("rejected-unsafe");
     }
     // A card a deliberate deny opened (before the gap allowlist, or answered before its dismissal) writes no grant.
     if (!isGapRule(rule)) return done("rejected-not-a-gap");
-    engine.store?.addGrant?.({ role, pattern: safePattern, by, reason: `rule-gap decision ${d.id}` });
+    const reason = `rule-gap decision ${d.id}`;
+    if (engine.store?.addPermissionEntry) {
+      engine.store.addPermissionEntry({ role, match: safePattern, decision: "allow", scope: "local", by, reason });
+    } else {
+      engine.store?.addGrant?.({ role, pattern: safePattern, by, reason });
+    }
     return done(`allow:${safePattern}`);
   }
   // A worker's question: a maintainer's answer is carried out by the ask step (asks.mjs); any other is reopened.

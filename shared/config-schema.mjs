@@ -312,6 +312,13 @@ export const SCHEMA = obj({
       trustedDomains: list(str({ pattern: DOMAIN_PATTERN }), { additive: true, default: DEFAULT_TRUSTED_DOMAINS, doc: "host names (lowercase, no scheme, port, path or wildcard) whose https pages every role may fetch, with their subdomains; the kit lists official documentation and package-registry sites (workflow/spec/permissions.md)" }),
       loopbackPorts: list(int({ min: 1, max: 65535 }), { additive: true, default: [], doc: "TCP ports (1 to 65535) on loopback (127.0.0.1, [::1], localhost) that the implementer may reach with curl; never list a board, webhook or Paseo daemon port (6767, 8787, 8790 and PASEO_LISTEN are always refused) (workflow/spec/permissions.md)" }),
       policies: map(list(oneOf(CAPABILITY_NAMES)), { keys: POLICY_NAMES, default: {}, doc: "replace a role policy's capability list (workflow/spec/permissions.md)" }),
+      repeatedAllows: obj(
+        {
+          threshold: int({ default: 3, min: 1, doc: "Number of once answers for the same role and shape before a rule-gap card opens" }),
+          window: union([str({ pattern: "^\\d+(\\.\\d+)?(s|m|h|d)$" }), node("null")], { default: "24h", doc: "Time window for once answers. Set null to disable detection." }),
+        },
+        { doc: "Propose a local allow entry for repeated once answers to rule gaps" },
+      ),
       repeatedDenials: obj(
         {
           threshold: int({ default: 2, min: 1, doc: "identical rule-gap broker denials (needs:, or policy: of a capability not forbidden outright) for the same role and shape within the window before opening one rule-gap decision card" }),
