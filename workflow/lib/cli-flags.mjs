@@ -24,6 +24,7 @@ export const FLAGS = {
   resume: { "--provider": true, "--all": false, "--restart-stopped": false, "--drop-stopped": false, "--drop": true, "--by": true },
   defer: { "--reason": true, "--for": true, "--until": true, "--until-label": true, "--by": true },
   undefer: { "--by": true },
+  "follow-up": { "--title": true, "--question": true, "--subject": true, "--hint": true, "--until": true, "--by": true, "--at": true, "--days": true, "--off": false, "--on": false, "--json": false },
   rules: { "--for": true, "--until": true, "--scope": true, "--reason": true, "--by": true, "--json": false },
   runtime: { "--json": false, "--all": false, "--by": true },
   "runtime allow": { "--run": true, "--role": true, "--for": true, "--until": true, "--reason": true },

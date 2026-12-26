@@ -32,6 +32,7 @@ The engine reads and writes the queue (`queue.json`), health (`engine.json`), th
 | `card-facts.json` | `{ v: 1, at, runs }`: the compact run rows the board reads for its cards, so the board opens no run record of a finished run. `at` is the snapshot time. `runs` holds one compact row per run that refers to an open issue or PR (an issue number from an open PR branch counts): agent runs with `backend.agentId` admitted in the last two UTC days, and every verifier run of an open PR. Each row keeps `v`, `run`, `role`, `phase`, `ref`, `state`, `provider`, `attempt`, `times` (`admitted`, `starting`, `started`, `updated`), `backend.agentId`, `targetHead`, `result` (`status`, `head`), `wait`, `routed.next`, `reconciliation.status`, `suspension` and `note`. Written every tick that has a snapshot, after the dispatch-order step (a dry run writes none). The board merges these rows with the live index (`runs/active.json`); when the file is missing, unreadable, of another version, older than 15 minutes, or the state directory is newer than the build reads, the board uses the bounded scan. A failed write is a step error and does not stop the tick. `pendingReviewJobs` reads the same rows for the current-head verifier facts |
 | `merge-queue.json` | the merge queue record, written every tick after the merge step (a dry run writes none): `prs`: the PRs that can merge now (stages `merging`, `next`, `backing-off`, `held`); `holds`: every other PR in review or approved, with why it has not merged and what clears it; `prs` is a FIFO (`enqueuedAt`, `position`) that the merge step walks head first, and `recent` lists the leaves of the last 15 minutes; `recentMerged` lists the merges of the last 15 minutes and at least the 2 newest, so the queue view reads no event log; a PR entering `prs` appends a `merge.queue.added` event, a PR leaving it without merging a `merge.queue.removed` event; each entry says whether it is outside the agent branch scheme (`outside`, `linkedBy`, `linkedIssue`) and the PRs it duplicates (`duplicateOf`) ([merge.md](merge.md) section 3a). The snapshot's PRs carry `closes` (their closing issue references): a PR outside the branch scheme that closes exactly one open issue gets a verifier through it (not when the PR or that issue is `Manual`: no verifier, and no verdict needed to merge), never an implementer |
 | `filings.json` | the held filings of worker runs (see "Held filings"): `{ v, filings: [{ id, run, request, role, ref, repo, upstream, requestId, draft, facts, status, at, number?, deliveryError? }] }`. A record outlives its run and its checkout. The engine keeps the newest 50 closed records |
+| `follow-ups.json` | the follow-ups (see "Follow-ups"): `{ v, seq, followUps: [{ id, title, question, subject, hints, schedule, scheduleOn, until, createdBy, createdAt, lastReportAt, nextReportAt, reports }] }` |
 | `drops.json` | work the maintainer gave up (a `drop` answer) that the drop step has still to carry out: `{ v, drops: [{ issue, pr, by, decision, reason, at, error }] }` |
 | `stalls.json` | stall facts the engine recorded (`{ v, stalls: [{ key, kind, issue, pr, reason, at }] }`): work that cannot go on by rule until the maintainer's next instruction |
 | `engine.lease` | the single-engine lease: `host`, `pid`, `at` of the tick in progress |
@@ -342,6 +343,25 @@ A worker run that runs `apm-flow request file` can need the maintainer to approv
 - **List.** `pendingPermissions` (the board panel, `engine asks`, signal expiry) adds every held record as an ask with `held: "intake-file"` and `draft`. The record keeps its signal until it closes.
 - **Answer.** `apm-flow engine permission <run> <request> once|deny` finds the record first. It does not need the agent, and it is not refused when the run ended. `once` files with `fileRequest` and the bot identity. The record then holds `status: "filed"` and the issue number, and `filing.filed` is logged. A failed filing keeps the record held with a `deliveryError`. `deny` closes the record with `filing.declined`. The engine sends the agent nothing after the hold.
 - **Safe retry.** The record keeps the request id. `fileRequest` writes it in the issue as a marker and looks for it before it creates, so a repeated answer, or a retry after an uncertain create, never files a second issue.
+
+## Follow-ups
+
+A follow-up is a question that the maintainer wants answered again and again. The engine keeps all follow-ups in one state document, `follow-ups.json`. The document stays in the engine state. No command in this section reads or writes GitHub, because the text can be private.
+
+- **Document.** `{ v: 1, seq, followUps: [...] }`. `seq` counts the ids that the engine gave out. The engine never reuses an id after a remove.
+- **Record.** `id` (`fu-<seq>`), `title`, `question`, `subject` (an issue or PR number, or `null`), `hints` (a list of strings), `schedule` (`null`, or `{ time: "HH:MM", days: ["daily"] | ["mon", ...] }`), `scheduleOn`, `until` (`YYYY-MM-DD`, or `null`), `createdBy`, `createdAt`, `lastReportAt`, `nextReportAt` and `reports`. A new record has `schedule: null`, `scheduleOn: false` and no report. These commands never set `nextReportAt`.
+- **Lock.** Each write runs inside `state.doc("follow-ups").update`, which holds the lock of the document. The CLI and the engine cannot overwrite each other. The in-memory backend serves the document, so a test needs no directory.
+- **Event.** `remove` appends one `follow-up.removed` event with `id`, `title` and `by`, inside the same lock. `add` and `schedule` write no event.
+
+| Command | Does |
+|---|---|
+| `apm-flow follow-up add --title <t> --question <q> [--subject <n>] [--hint <text>]... [--until <YYYY-MM-DD>] [--by <who>]` | checks the fields and prints the new id. It refuses an empty title or question, a `--subject` that is not a positive integer and an `--until` that is not a real date |
+| `apm-flow follow-up list [--json]`, `show <id> [--json]` | print the records. An unknown id exits 2 |
+| `apm-flow follow-up schedule <id> --at <HH:MM> [--days daily\|mon,tue,...]` | sets the time and the days (default `daily`) and sets `scheduleOn` to true |
+| `apm-flow follow-up schedule <id> --off \| --on` | changes `scheduleOn` only. `--on` fails when the record has no schedule |
+| `apm-flow follow-up remove <id> [--by <who>]` | removes the record and writes the event |
+
+Every role can run `list` and `show`. Only the supervisor and the maintainer run `add`, `schedule` and `remove` ([permissions.md](permissions.md)).
 
 ## Tick
 
