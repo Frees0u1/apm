@@ -96,10 +96,10 @@ export function createMux(EventSourceCtor: EventSourceFactory, fetchFn: FetchLik
   const send = (id: string, sub: Sub) => {
     if (sub.posted || !session) return;
     sub.posted = true;
-    post({ add: { id, ...sub.spec } }).then(
-      async (res) => { if (!res.ok) end(id, failure(res.status, await res.text())); },
-      (e) => end(id, e instanceof Error ? e : new Error(String(e))),
-    );
+    // A failure of the POST and a failure while reading the text of its answer both end the subscription.
+    post({ add: { id, ...sub.spec } })
+      .then(async (res) => { if (!res.ok) end(id, failure(res.status, await res.text())); })
+      .catch((e) => end(id, e instanceof Error ? e : new Error(String(e))));
   };
 
   const connect = () => {
@@ -164,7 +164,7 @@ type Mux = ReturnType<typeof createMux>;
 // ---- Settings ----
 
 export type SettingsRead = { status: "ready"; revision: string; values: unknown } | { status: "invalid"; revision: string; error: string };
-type SettingsWrite = { status: "saved"; revision: string; values: unknown } | { status: "conflict"; error: string } | { status: "invalid"; error: string };
+export type SettingsWrite ={ status: "saved"; revision: string; values: unknown } | { status: "conflict"; error: string } | { status: "invalid"; error: string };
 
 export function createSettingsClient(fetchFn: FetchLike, mux: Pick<Mux, "watchSettings">, base = "") {
   const url = (id: string) => `${base}/api/settings/${encodeURIComponent(id)}`;
@@ -188,5 +188,81 @@ export function createSettingsClient(fetchFn: FetchLike, mux: Pick<Mux, "watchSe
       throw failure(res.status, text);
     },
     watch: (id: string, onState: (state: SettingsRead) => void, onClosed: (error?: Error) => void) => mux.watchSettings(id, onState, onClosed),
+  };
+}
+
+// ---- The settings of one store, as the page sees them ----
+
+type SettingsRaw = { status: "loading" } | { status: "error"; error: string } | SettingsRead;
+type SettingsView = { raw: SettingsRaw; saving: boolean; saveError: string | null };
+const RECONNECT_MS = 3000;
+const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+// The state of one settings store for every hook that reads it. The server sends the current state when it registers the
+// watch (first frame), and then each change, so the first frame and a reconnect need no separate read. `seq` counts the
+// states that came from the stream or from a saved write: a read or a write answer that started before the latest one
+// is older, and is dropped. The watch starts with the first listener and ends with the last.
+export function createSettingsModel(client: Pick<ReturnType<typeof createSettingsClient>, "read" | "write" | "watch">, id: string, timers: { set(fn: () => void, ms: number): unknown; clear(handle: unknown): void } = { set: (fn, ms) => setTimeout(fn, ms), clear: (h) => clearTimeout(h as ReturnType<typeof setTimeout>) }) {
+  const initial: SettingsView = { raw: { status: "loading" }, saving: false, saveError: null };
+  let view = initial;
+  let seq = 0;
+  let live = false;
+  let off: (() => void) | null = null;
+  let timer: unknown = null;
+  const listeners = new Set<() => void>();
+  const set = (patch: Partial<SettingsView>) => { view = { ...view, ...patch }; listeners.forEach((fn) => fn()); };
+  const fromServer = (raw: SettingsRaw) => { seq++; set({ raw }); };
+
+  const follow = () => {
+    off = client.watch(id, fromServer, (error) => {
+      if (!live) return;
+      // A lost stream shows an error only while nothing was loaded; loaded values stay on screen. It opens again.
+      if (view.raw.status === "loading") set({ raw: { status: "error", error: error?.message ?? "The board server stream closed" } });
+      timer = timers.set(follow, RECONNECT_MS);
+    });
+  };
+
+  return {
+    getSnapshot: () => view,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      if (listeners.size === 1) { live = true; follow(); }
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size > 0) return;
+        live = false;
+        off?.();
+        if (timer) timers.clear(timer);
+        timer = null;
+        view = initial;
+      };
+    },
+    // Reads the store again (a Retry, or after a conflict). An answer that a newer state overtook is dropped.
+    async reload() {
+      const at = seq;
+      try {
+        const raw = await client.read(id);
+        if (seq === at) fromServer(raw);
+      } catch (e) {
+        if (seq === at) set({ raw: { status: "error", error: messageOf(e) } });
+      }
+    },
+    // Saves a whole document against the revision on display. Never throws. When a state came from the stream while the
+    // write ran (this write's own change, or another window's later one), that state is newer than the answer.
+    async write(values: unknown, revision: string): Promise<boolean> {
+      const at = seq;
+      set({ saving: true, saveError: null });
+      try {
+        const out = await client.write(id, revision, values);
+        if (out.status !== "saved") { set({ saving: false, saveError: out.error }); return false; }
+        const newest = seq === at;
+        if (newest) seq++;
+        set(newest ? { saving: false, raw: { status: "ready", revision: out.revision, values: out.values } } : { saving: false });
+        return true;
+      } catch (e) {
+        set({ saving: false, saveError: messageOf(e) });
+        return false;
+      }
+    },
   };
 }

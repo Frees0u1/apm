@@ -19,7 +19,7 @@ test("buildWeb writes index.html and app.js, and a second build replaces them an
     const out = join(parent, "web");
     await buildWeb(out);
     assert.deepEqual((await readdir(out)).sort(), ["app.js", "index.html"]);
-    assert.match(await readFile(join(out, "index.html"), "utf8"), /<script src="app\.js">/);
+    assert.match(await readFile(join(out, "index.html"), "utf8"), /<script src="\/app\.js">/);
     const app = await readFile(join(out, "app.js"), "utf8");
     assert.ok(app.length > 100_000, "the bundle holds the board");
     // The page talks to the server routes; the SDK's own client entry (which needs the Paseo app) is not in it.

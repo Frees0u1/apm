@@ -87,9 +87,10 @@ async function setup(web: Record<string, unknown> = {}, build?: () => Promise<vo
     pushes.push(ctx.push({ hello: input.repo }));
   }) as WebHandler["fn"] });
   const listeners = new Set<(s: never) => void>();
+  const hold: { gate: Promise<void> | null } = { gate: null }; // a test sets it to hold the read of the `apm` store
   const writes: unknown[] = [];
   const store: WebSettingsStore = {
-    read: async () => ({ status: "ready", revision: "r1", values: { a: 1 } }),
+    read: async () => { if (hold.gate) await hold.gate; return { status: "ready", revision: "r1", values: { a: 1 } }; },
     write: async (revision, values) => { writes.push([revision, values]); return revision === "r1" ? { status: "saved", revision: "r2", values } : { status: "conflict", error: "stale" }; },
     subscribe: (fn) => { listeners.add(fn as never); return () => listeners.delete(fn as never); },
   };
@@ -116,7 +117,7 @@ async function setup(web: Record<string, unknown> = {}, build?: () => Promise<vo
   const host = settings.web.host;
   const key = `${host}:${settings.web.port}`;
   const ok = { host: key };
-  return { board, net, key, ok, calls, aborted, writes, listeners, dir, logs, handlers, set: (w: Record<string, unknown>) => { settings = settingsSchema.parse({ web: { enabled: true, ...w } }); }, pushes };
+  return { board, net, key, ok, calls, aborted, writes, listeners, dir, logs, handlers, hold, set: (w: Record<string, unknown>) => { settings = settingsSchema.parse({ web: { enabled: true, ...w } }); }, pushes };
 }
 
 test("isPrivateAddress allows loopback, RFC 1918, carrier-grade NAT, IPv6 unique local and link-local", () => {
@@ -263,6 +264,8 @@ test("the multiplexed stream names its session, then carries the events of each 
   assert.deepEqual(t.calls, ["sub:x/y"]);
 
   assert.equal((await cmd({ add: { id: "b", settings: "apm" } })).status, 200);
+  await tick();
+  assert.deepEqual(frameOf(s.frames.at(-1)!), { id: "b", event: { status: "ready", revision: "r1", values: { a: 1 } } }, "the first frame is the current state");
   t.listeners.forEach((fn) => fn({ status: "ready", revision: "r2", values: {} } as never));
   await tick();
   assert.deepEqual(frameOf(s.frames.at(-1)!), { id: "b", event: { status: "ready", revision: "r2", values: {} } });
@@ -271,6 +274,21 @@ test("the multiplexed stream names its session, then carries the events of each 
   assert.deepEqual(t.aborted, [true], "a removed subscription's handler is aborted");
   assert.equal((await cmd({ remove: "b" })).status, 200);
   assert.equal(t.listeners.size, 0, "a removed settings watch leaves the store");
+  s.hangUp();
+});
+
+test("a settings watch sends the current state first, but a change that came while it was read goes alone", async () => {
+  const t = await setup();
+  const s = t.net.stream(t.key, "/api/stream", t.ok);
+  await tick();
+  const session = String(frameOf(s.frames[0]).session);
+  let release!: () => void;
+  t.hold.gate = new Promise<void>((r) => { release = r; });
+  await t.net.request(t.key, { method: "POST", path: `/api/stream/${session}`, headers: t.ok, body: JSON.stringify({ add: { id: "w", settings: "apm" } }) });
+  t.listeners.forEach((fn) => fn({ status: "ready", revision: "r3", values: { a: 3 } } as never)); // a save by another window
+  release();
+  await tick();
+  assert.deepEqual(s.frames.slice(1).map(frameOf), [{ id: "w", event: { status: "ready", revision: "r3", values: { a: 3 } } }], "the older read is not sent after it");
   s.hangUp();
 });
 

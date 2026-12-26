@@ -319,9 +319,19 @@ export function createWebBoard(deps: WebBoardDeps) {
       const store = Object.hasOwn(deps.stores, add.settings) ? deps.stores[add.settings] : undefined;
       if (!store) return reply(res, 404, "Unknown settings");
       session.subs.set(id, ctrl);
-      const off = store.subscribe((state) => void send({ id, event: state }));
+      // The watch is registered first, then the current state is read, so no change falls between the two. A change that
+      // came while the read ran is newer than the read: it goes alone.
+      let changed = false;
+      const off = store.subscribe((state) => { changed = true; void send({ id, event: state }); });
       ctrl.signal.addEventListener("abort", off, { once: true });
-      return json(res, 200, { ok: true });
+      json(res, 200, { ok: true });
+      try {
+        const now = await store.read();
+        if (!changed) await send({ id, event: now });
+      } catch (e) {
+        await send({ id, error: (e as Error).message });
+      }
+      return;
     }
     const entry = typeof add.name === "string" ? deps.handlers().get(add.name) : undefined;
     if (!entry || !entry.def.event) return reply(res, 404, "Unknown subscription");
