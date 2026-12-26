@@ -82,7 +82,7 @@ export function RepoEnginesProvider({ repo, children }: { repo: string; children
       retry: forYou.gate.retry,
     };
     return new Map<string, ForYouShown>([[k, value]]);
-  }, [repo, forYou.data, forYou.gate, snap.gates.inbox, version, actVersion]);
+  }, [repo, forYou.data, forYou.stale, forYou.gate, snap.gates.inbox, version, actVersion]);
   return (
     <RepoEnginesContext.Provider value={shown}>
       <ForYouContext.Provider value={forYouShown}>{children}</ForYouContext.Provider>

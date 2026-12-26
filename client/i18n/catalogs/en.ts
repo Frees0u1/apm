@@ -359,7 +359,7 @@ const clientMessages = {
   "common.openOnGithub": "Open on GitHub",
   "common.feed.stalled": "No answer yet",
   "common.feed.closed": "The connection closed",
-  "common.feed.saved": "Saved {minutes} min ago",
+
 
   "common.feed.noCheckout": "This host has no checkout of {repo}",
 
