@@ -297,8 +297,9 @@ describe("apm-flow request check CLI", () => {
 
 // A fake gh over an in-memory repository: no real network. `failCreate` makes POST throw after the issue is stored,
 // as a timeout does when GitHub did write the issue.
-function fakeRepo({ failCreate = false, failMessage = "gh api failed (exit unknown): timeout", dropType = false, rejectType = "", existing = [] } = {}) {
+function fakeRepo({ failCreate = false, failMessage = "gh api failed (exit unknown): timeout", dropType = false, dropLabels = [], failReadback = false, rejectType = "", existing = [] } = {}) {
   const issues = [...existing];
+  let readbackFailed = !failReadback;
   const calls = [];
   const gh = (args, input) => {
     calls.push({ args, input });
@@ -309,11 +310,15 @@ function fakeRepo({ failCreate = false, failMessage = "gh api failed (exit unkno
       // rejectType: a repository that refuses the issue type before it writes anything (the message is the error).
       if (rejectType && p.type) throw new Error(rejectType);
       const n = 100 + issues.length;
-      issues.push({ number: n, html_url: `https://github.com/acme/app/issues/${n}`, title: p.title, body: p.body, labels: p.labels, type: dropType ? null : (p.type ?? null) });
+      issues.push({ number: n, html_url: `https://github.com/acme/app/issues/${n}`, title: p.title, body: p.body, labels: p.labels.filter((l) => !dropLabels.includes(l)), type: dropType ? null : (p.type ?? null) });
       if (failCreate) throw new Error(failMessage);
       return JSON.stringify({ number: n, html_url: `https://github.com/acme/app/issues/${n}` });
     }
     if (args[1] === "graphql") {
+      if (!readbackFailed) {
+        readbackFailed = true;
+        throw new Error("gh api failed (exit unknown): timeout");
+      }
       const n = Number(args.find((x) => x.startsWith("number=")).slice(7));
       const i = issues.find((x) => x.number === n);
       return JSON.stringify({ data: { repository: { issue: { number: i.number, url: i.html_url, title: i.title, state: "OPEN", body: i.body, issueType: i.type ? { name: i.type } : null, labels: { nodes: i.labels.map((name) => ({ name })) }, milestone: null, parent: null, projectItems: { nodes: [] } } } } });
@@ -324,6 +329,72 @@ function fakeRepo({ failCreate = false, failMessage = "gh api failed (exit unkno
   return { gh, issues, calls, posts: () => calls.filter((c) => c.input !== undefined).length };
 }
 const DRAFT = { title: "Fix retry", body: "Details", type: "Bug", labels: ["Priority:P2"] };
+
+const MODE_CONFIG = {
+  ...STANDARD_CONFIG,
+  labels: [...STANDARD_CONFIG.labels, { name: "Explore", group: "mode" }, { name: "Design", group: "mode" }, { name: "Manual", group: "mode" }, { name: "Epic", group: "mode" }],
+};
+
+describe("a draft with a mode", () => {
+  const draft = { ...DRAFT, mode: "design" };
+  it("accepts the catalog modes, with the catalog spelling, and refuses Epic, Manual and unknown values with the allowed list", () => {
+    const ok = validateIntakeDraft(draft, MODE_CONFIG);
+    assert.equal(ok.ok, true, ok.errors.join("; "));
+    assert.equal(ok.normalized.mode, "Design");
+    assert.deepEqual(ok.normalized.createLabels, ["Triage", "Priority:P2", "Design"]);
+    for (const bad of ["Epic", "Manual", "Rush"]) {
+      const r = validateIntakeDraft({ ...DRAFT, mode: bad }, MODE_CONFIG);
+      assert.equal(r.ok, false);
+      assert.ok(r.errors.some((e) => e.includes(`unknown mode "${bad}"`) && e.includes("allowed: Explore, Design")), r.errors.join("; "));
+    }
+    assert.equal(validateIntakeDraft(DRAFT, MODE_CONFIG).normalized.mode, null);
+    assert.match(formatCheck(checkRequest(draft, MODE_CONFIG)), /; mode: Design\)$/);
+  });
+
+  it("still refuses a mode in the labels list", () => {
+    const r = validateIntakeDraft({ ...DRAFT, labels: ["Design"] }, MODE_CONFIG);
+    assert.equal(r.ok, false);
+    assert.ok(r.errors.some((e) => /not an allowed intake label/.test(e)));
+  });
+
+  it("sends the mode label in the create request", () => {
+    const repo = fakeRepo();
+    const r = fileRequest(draft, { gh: repo.gh, config: MODE_CONFIG, repo: "acme/app", requestId: "mode-1" });
+    assert.equal(r.ok, true, formatFile(r));
+    assert.deepEqual(JSON.parse(repo.calls.find((c) => c.input).input).labels, ["Triage", "Priority:P2", "Design"]);
+  });
+
+  it("reports a missing mode label as a difference with a recover command", () => {
+    const repo = fakeRepo({ dropLabels: ["Design"] });
+    const r = fileRequest(draft, { gh: repo.gh, config: MODE_CONFIG, repo: "acme/app", requestId: "mode-2" });
+    assert.equal(r.ok, false);
+    assert.deepEqual(r.differences.map((d) => [d.field, d.requested]), [["label", "Design"]]);
+    assert.deepEqual(r.recovery, ["gh api -X POST repos/acme/app/issues/100/labels -f 'labels[]=Design'"]);
+    assert.match(formatFile(r), /recover: gh api -X POST/);
+  });
+
+  it("after a failed readback the retry is the same request file, which still reports a dropped mode label", () => {
+    const repo = fakeRepo({ failReadback: true, dropLabels: ["Design"] });
+    const first = fileRequest(draft, { gh: repo.gh, config: MODE_CONFIG, repo: "acme/app", requestId: "mode-4" });
+    assert.equal(first.ok, false);
+    assert.match(first.retry, /^run the same command again with --request-id mode-4;/);
+    assert.doesNotMatch(first.retry, /request verify/);
+    const again = fileRequest(draft, { gh: repo.gh, config: MODE_CONFIG, repo: "acme/app", requestId: "mode-4" });
+    assert.equal(again.ok, false);
+    assert.deepEqual(again.differences.map((d) => [d.field, d.requested]), [["label", "Design"]]);
+    assert.equal(repo.posts(), 1);
+  });
+
+  it("a retry with the same request id creates no second issue and sends the label once", () => {
+    const repo = fakeRepo({ failCreate: true });
+    const first = fileRequest(draft, { gh: repo.gh, config: MODE_CONFIG, repo: "acme/app", requestId: "mode-3" });
+    assert.equal(first.uncertain, true);
+    const second = fileRequest(draft, { gh: repo.gh, config: MODE_CONFIG, repo: "acme/app", requestId: "mode-3" });
+    assert.equal(second.ok, true);
+    assert.equal(repo.posts(), 1);
+    assert.equal(repo.issues[0].labels.filter((l) => l === "Design").length, 1);
+  });
+});
 
 describe("fileRequest", () => {
   it("creates once with the marker on the last line, then reads back ok", () => {
