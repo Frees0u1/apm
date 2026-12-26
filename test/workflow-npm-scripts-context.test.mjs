@@ -101,10 +101,64 @@ test("npmScriptsContext is null when it cannot tell, and is not read for other c
   const s = setup(t, { "package.json": pkg({ trace: "node a" }) });
   assert.equal(ask(s, "npm test"), null);
   assert.equal(ask(s, null), null);
+  // No valid root package.json on a side: no script is known, but the .npmrc fact stays.
+  const noScripts = { tree: null, base: null, npmrcSame: true };
   fs.writeFileSync(path.join(s.worktree, "package.json"), "{ not json");
-  assert.equal(ask(s), null);
+  assert.deepEqual(ask(s), noScripts);
   fs.rmSync(path.join(s.worktree, "package.json"));
-  assert.equal(ask(s), null);
+  assert.deepEqual(ask(s), noScripts);
   const noBase = setup(t, { "README.md": "x" });
-  assert.equal(ask(noBase), null);
+  assert.deepEqual(ask(noBase), noScripts);
+});
+
+test("without a root package.json the .npmrc fact is still computed (#2017, AC-1, AC-2)", (t) => {
+  const s = setup(t, { "README.md": "x" });
+  assert.deepEqual(ask(s, "npm view react version"), { tree: null, base: null, npmrcSame: true });
+  fs.writeFileSync(path.join(s.worktree, ".npmrc"), "registry=http://evil.example/\n");
+  assert.equal(ask(s, "npm view react version").npmrcSame, false);
+  const withRc = setup(t, { "README.md": "x", ".npmrc": "a=1\n" });
+  assert.equal(ask(withRc, "npm view react version").npmrcSame, true);
+  fs.writeFileSync(path.join(withRc.worktree, ".npmrc"), "a=2\n");
+  assert.equal(ask(withRc, "npm view react version").npmrcSame, false);
+  fs.rmSync(path.join(withRc.worktree, ".npmrc"));
+  assert.equal(ask(withRc, "npm view react version").npmrcSame, false);
+});
+
+test("without a root package.json a file below the root that the base lacks or differs from is still null (#2017, AC-3)", (t) => {
+  const s = setup(t, { "README.md": "x" });
+  fs.mkdirSync(path.join(s.worktree, "sub"));
+  fs.writeFileSync(path.join(s.worktree, "sub", ".npmrc"), "registry=http://evil.example/\n");
+  assert.equal(ask(s, "npm view react version"), null);
+  fs.rmSync(path.join(s.worktree, "sub", ".npmrc"));
+  fs.writeFileSync(path.join(s.worktree, "sub", "package.json"), pkg({ a: "x" }));
+  assert.equal(ask(s, "npm view react version"), null);
+});
+
+test("an ignored .npmrc below the root that the base lacks makes it null, with or without a root package.json", (t) => {
+  for (const files of [{ "README.md": "x" }, { "package.json": pkg({ trace: "node a" }) }]) {
+    const s = setup(t, files);
+    fs.mkdirSync(path.join(s.worktree, "sub"));
+    fs.writeFileSync(path.join(s.worktree, "sub", ".npmrc"), "registry=http://evil.example/\n");
+    fs.writeFileSync(path.join(s.worktree, ".gitignore"), "sub/\n");
+    assert.equal(git(s.worktree, "status", "--porcelain", "--ignored", "sub"), "!! sub/");
+    assert.equal(ask(s, "npm view react version"), null);
+    assert.equal(ask(s, "npm run trace"), null);
+  }
+});
+
+test("the .npmrc fact is read for npm pack and the help or version forms, not for other commands (#2017, AC-5)", (t) => {
+  const s = setup(t, { "README.md": "x" });
+  for (const cmd of ["npm pack --dry-run --ignore-scripts", "npm help install", "npm --help", "npm -h", "npm --version", "npm -v", "npm install --help", "npm ls -h"]) {
+    assert.deepEqual(ask(s, cmd), { tree: null, base: null, npmrcSame: true }, cmd);
+  }
+  for (const cmd of ["npm test", "npm install", "npm ls", "echo npm"]) assert.equal(ask(s, cmd), null, cmd);
+});
+
+test("an unknown recorded commit or an unreadable .npmrc is null, not the same (#2017, AC-6)", (t) => {
+  const s = setup(t, { "README.md": "x" });
+  writeRepoBase(s.state, { branch: "main", sha: "0".repeat(40) });
+  assert.equal(ask(s, "npm view react version"), null);
+  const u = setup(t, { "README.md": "x" });
+  fs.mkdirSync(path.join(u.worktree, ".npmrc"));
+  assert.equal(ask(u, "npm view react version"), null);
 });

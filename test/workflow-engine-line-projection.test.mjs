@@ -2,13 +2,14 @@
 // fold, also after retention and rebuild, and a read-only fallback to the source fold. No port, no socket.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { createLineReader, fsLineDeps } from "../server/line.ts";
-import { PROJECTION_VERSION } from "../shared/line-history.mjs";
+import { checkManifest, PROJECTION_VERSION } from "../shared/line-history.mjs";
 import { lineAt, lineBrief, lineEvents } from "../workflow/lib/engine/history.mjs";
 import { createRun, newRun, transition } from "../workflow/lib/engine/runs.mjs";
 import { readActivity, updateActivity } from "../workflow/lib/engine/state/activity.mjs";
@@ -457,4 +458,35 @@ test("v3 sharded equivalence: lineAt, lineBrief, engine line and rebuild-line ma
     assert.deepEqual(JSON.parse(JSON.stringify(await board.lineBrief("local/repo", issue))), JSON.parse(JSON.stringify(lineBrief(folded, { issue }))));
   }
   assert.deepEqual(cliCalls, []);
+});
+
+test("checkManifest accepts an entry with a valid shard index or none, and refuses a malformed index", (t) => {
+  const dir = temp(t);
+  fs.mkdirSync(path.join(dir, "events"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "events", "2026-12-10.jsonl"), `${JSON.stringify({ at: iso(T0), kind: "supervisor.mode", mode: "x", issue: 7, run: "r" })}\n`);
+  assert.equal(updateActivity(dir), "published");
+  const manifest = readActivity(dir).manifest;
+  const [entry] = manifest.meta.shards;
+  assert.deepEqual(Object.keys(entry.index).sort(), ["issues", "latest", "links", "open", "prs", "runs", "supervisor"]);
+  assert.deepEqual(entry.index.issues, [7]);
+  assert.equal(entry.index.latest, T0);
+  const sha = (text) => createHash("sha256").update(text, "utf8").digest("hex");
+  const check = (change) => {
+    const copy = JSON.parse(JSON.stringify(manifest));
+    change(copy.meta.shards[0]);
+    copy.checksum = sha(JSON.stringify({ meta: copy.meta }));
+    return checkManifest(copy, sha);
+  };
+  assert.equal(checkManifest(manifest, sha), "valid");
+  assert.equal(check((e) => delete e.index), "valid", "an entry from before the index");
+  for (const [name, change] of Object.entries({
+    "not an object": (e) => { e.index = []; },
+    "issues not a list": (e) => { e.index.issues = "7"; },
+    "an object among the runs": (e) => { e.index.runs.push({}); },
+    "latest not a number": (e) => { e.index.latest = "now"; },
+    "a link without a PR": (e) => { e.index.links = [{ path: "events/2026-12-10.jsonl", issue: 1 }]; },
+    "a link with a path outside the projection": (e) => { e.index.links = [{ path: "../x", pr: 1, issue: 1 }]; },
+    "a supervisor kind that does not exist": (e) => { e.index.supervisor = { other: { t: 1, digest: "0".repeat(64) } }; },
+    "a supervisor digest that is not a hash": (e) => { e.index.supervisor = { mode: { t: 1, digest: "x" } }; },
+  })) assert.equal(check(change), "invalid", name);
 });
