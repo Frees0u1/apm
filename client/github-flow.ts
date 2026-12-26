@@ -1,4 +1,5 @@
 import type { GhAccountsResult } from "../shared/contracts";
+import type { Translate } from "./i18n/index.ts";
 import type { LoginState } from "./login";
 
 // What the GitHub group of Settings shows (docs/design.md 2.4.2). Pure, so node tests cover every branch.
@@ -28,8 +29,8 @@ export function accountRows(accounts: GhAccountsResult["accounts"], chosen: stri
 }
 
 // The error beside the choice for a saved account that is no longer signed in.
-export const staleAccountError = (result: GhAccountsResult | undefined, saved: string): string | null =>
-  result?.json && !result.error && result.accounts.length && saved && !result.accounts.some((a) => a.login === saved) ? `${saved} is not signed in to gh` : null;
+export const staleAccountError = (result: GhAccountsResult | undefined, saved: string, t: Translate): string | null =>
+  result?.json && !result.error && result.accounts.length && saved && !result.accounts.some((a) => a.login === saved) ? t("shell.staleAccount", { user: saved }) : null;
 
 // Where a refused Save shows: a repository gh cannot read is the account's or the path's fault when either changed from what is saved.
 export function refusedField(saved: { ghUser: string; ghPath: string }, draft: { ghUser: string; ghPath: string }): "ghUser" | "ghPath" | "repos" {

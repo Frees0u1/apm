@@ -803,11 +803,6 @@ export function keepCheckouts(saved: Record<string, string>, repos: string[]): R
   const names = repos.map((r) => r.toLowerCase());
   return Object.fromEntries(Object.entries(saved).filter(([r]) => names.includes(r.toLowerCase())));
 }
-// The line under a repository's checkout in Stats: which checkout is in use and how it was found.
-export function checkoutSourceText(found: { path: string | null; source: "settings" | "registry" | "workspace" | null } | undefined): string {
-  if (!found?.path) return "No checkout found on this host";
-  return found.source === "settings" ? "Path you set" : found.source === "registry" ? "From this machine's repository list" : "From the Paseo workspace";
-}
 const shellQuote = (v: string) => `'${v.replace(/'/g, `'\\''`)}'`;
 // The command that creates the webhook of one repository, or updates the one with this URL (`apm-flow webhook setup`).
 // It carries the secret in the environment, never in argv, and it is only copied.

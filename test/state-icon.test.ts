@@ -4,6 +4,7 @@ import { findSvgIconProblem } from "@getpaseo/plugin";
 import { DEFAULT_STATES } from "../shared/contracts.ts";
 import { columnTitle, stateIcon, stateShape, type StateShape } from "../client/state-icon.ts";
 import { boardFamilies, columnFamily, contrast, hoverStep, iconColor, mutedOn, parse, stateFamily } from "../client/tint.ts";
+import { t } from "../client/i18n/index.ts";
 import { boardSurfaces } from "../client/tokens.ts";
 
 // Paseo's built-in light theme and default dark theme (docs/design.md 1.1).
@@ -20,8 +21,8 @@ test("every kit state has its own icon shape, and the plain column names are Rea
   assert.equal(stateShape("NeedsUser", ["NeedsUser"]), "blocked"); // a repository's own blocked label
   assert.equal(stateShape("Shipping"), "ring");
   assert.equal(stateShape(null), "ring");
-  assert.deepEqual(["Ready", "Working", "PendingReview"].map(columnTitle), ["Ready", "In progress", "In review"]);
-  assert.deepEqual(["Triage", "Blocked", "Backlog", "PendingDesign", "Shipping"].map(columnTitle), ["Triage", "Blocked", "Backlog", "PendingDesign", "Shipping"]);
+  assert.deepEqual(["Ready", "Working", "PendingReview"].map((s) => columnTitle(s, t)), ["Ready", "In progress", "In review"]);
+  assert.deepEqual(["Triage", "Blocked", "Backlog", "PendingDesign", "Shipping"].map((s) => columnTitle(s, t)),["Triage", "Blocked", "Backlog", "PendingDesign", "Shipping"]);
 });
 
 test("each shape draws a different, valid, self-contained SVG, in either theme", () => {

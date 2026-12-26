@@ -12,7 +12,7 @@ export {
   CONFIG_GROUPS, capacityRows, canStepDown, changeErrors, configRows, groupOf, isStepperKey, parseValue, showValue, stepMin, stepText, stepValue, valueAt,
   type ConfigGroup, type ConfigRow,
 } from "./panel-settings.ts";
-import { formatNonBlockingWait, nonBlockingSchema, userWaitSuspendedSchema } from "./non-blocking.ts";
+import { nonBlockingSchema, userWaitSuspendedSchema } from "./non-blocking.ts";
 export {
   formatNonBlockingWait, NON_BLOCKING_DEFAULT_MINUTES, NON_BLOCKING_MAX_MINUTES, NON_BLOCKING_MIN_MINUTES,
   nonBlockingSchema, parseNonBlockingWait, userWaitSuspendedSchema,
@@ -774,10 +774,15 @@ export function inboxItems(i: Pick<Inbox, "decisions" | "permissions"> & { merge
 const shortSha = (s: string | null | undefined) => rawShortSha(s) || "-";
 // The hold card's title and meta. "approved" only when the approval covers the current head: a Blocked hold is
 // checked before any approval, so the entry can carry an older approval or none.
-export const holdTitle = (e: MergeEntry) => `PR #${e.pr} ${e.approvedHead && e.approvedHead === e.head ? "approved, held" : "held"}: ${e.why}`;
+export const holdTitle = (e: MergeEntry, tr: Translate = ENGLISH) => e.approvedHead && e.approvedHead === e.head
+  ? say(tr, "kit.panel.holds.titleApproved", `PR #${e.pr} approved, held: ${e.why}`, { pr: e.pr, why: e.why })
+  : say(tr, "kit.panel.holds.titleHeld", `PR #${e.pr} held: ${e.why}`, { pr: e.pr, why: e.why });
 // The meta shows only what the title does not say: a stale approval, and the issue.
-export const holdMeta = (e: MergeEntry) => [
-  e.approvedHead && e.approvedHead !== e.head ? `approved ${shortSha(e.approvedHead)} (stale)` : null, e.issue ? `#${e.issue}` : null,
+export const holdMeta = (e: MergeEntry, tr: Translate = ENGLISH) => [
+  e.approvedHead && e.approvedHead !== e.head
+    ? say(tr, "kit.panel.holds.staleApproval", `approved ${shortSha(e.approvedHead)} (stale)`, { sha: shortSha(e.approvedHead) })
+    : null,
+  e.issue ? `#${e.issue}` : null,
 ].filter(Boolean).join(" · ");
 // The PR card's meta: the server's reason and the PR's issues. The reason already says what the PR waits on, hold included.
 export const prCardMeta = (it: { reason: string; issues: number[] }) => [it.reason, it.issues.map((n) => `#${n}`).join(" ") || null].filter(Boolean).join(" · ");
@@ -833,13 +838,15 @@ export const runCaption = (r: RunRow): string => {
   return n ? `#${n}` : r.role;
 };
 // The Role row of the run card, from the run's newest row: its slot, or why it holds none.
-export function slotWhere(slots: RoleSlots[], r: RunRow): string {
+export function slotWhere(slots: RoleSlots[], r: RunRow, tr: Translate = ENGLISH): string {
   const s = slots.find((x) => x.role === r.role);
   const i = s ? s.filled.findIndex((f) => f.run === r.run) : -1;
-  if (s && i >= 0) return `${s.role}, slot ${i + 1} of ${s.max}`;
-  if (r.userWaitSuspended?.pendingResume) return `${r.role}, answered — queued to resume when a slot opens`;
-  if (r.userWaitSuspended) return `${r.role}, suspended waiting on you (slot released)`;
-  return FINISHED_STATES.includes(r.state) ? "ended, holds no slot" : `${r.role}, holds no slot`;
+  if (s && i >= 0) return say(tr, "kit.panel.runs.slot.inSlot", `${s.role}, slot ${i + 1} of ${s.max}`, { role: s.role, n: i + 1, max: s.max });
+  if (r.userWaitSuspended?.pendingResume) return say(tr, "kit.panel.runs.slot.queuedResume", `${r.role}, answered — queued to resume when a slot opens`, { role: r.role });
+  if (r.userWaitSuspended) return say(tr, "kit.panel.runs.slot.suspended", `${r.role}, suspended waiting on you (slot released)`, { role: r.role });
+  return FINISHED_STATES.includes(r.state)
+    ? say(tr, "kit.panel.runs.slot.ended", "ended, holds no slot")
+    : say(tr, "kit.panel.runs.slot.noSlot", `${r.role}, holds no slot`, { role: r.role });
 }
 // For the cells of one role in order, where `leaving[i]` is true while a run's exit plays: a leaving cell keeps its place but
 // takes no slot, so a cell is `over` only when `max` runs that stay come before it, and the divider sits before the first such cell.
@@ -893,11 +900,19 @@ export const canCancel = (r: RunRow) => ["queued", "starting", "running", "waiti
 
 // The source badge: kit, repo, profile: <name>, grant · all profiles, override · until 18:00.
 export type Badge = { text: string; kind: "kit" | "repo" | "host" | "profile" | "grant" | "override" };
-export function sourceBadge(s: Source | "grant", now: number): Badge {
-  if (s === "grant") return { text: "grant · all profiles", kind: "grant" };
-  if (s.layer === "runtime") return { text: `override · ${s.until ? untilText(s.until, now).replace(/^until /, "until ") : "no expiry"}`, kind: "override" };
-  if (s.layer === "profile") return { text: `profile: ${s.profile ?? "?"}`, kind: "profile" };
-  if (s.layer === "host") return { text: "board settings", kind: "host" };
+export function sourceBadge(s: Source | "grant", now: number, tr: Translate = ENGLISH): Badge {
+  if (s === "grant") return { text: say(tr, "kit.panel.runs.source.grant", "grant · all profiles"), kind: "grant" };
+  if (s.layer === "runtime") {
+    const text = s.until
+      ? say(tr, "kit.panel.runs.source.overrideUntil", `override · ${untilText(s.until, now)}`, { until: untilText(s.until, now, tr) })
+      : say(tr, "kit.panel.runs.source.overrideNoExpiry", "override · no expiry");
+    return { text, kind: "override" };
+  }
+  if (s.layer === "profile") {
+    const profile = s.profile ?? "?";
+    return { text: say(tr, "kit.panel.runs.source.profile", `profile: ${profile}`, { profile }), kind: "profile" };
+  }
+  if (s.layer === "host") return { text: say(tr, "kit.panel.runs.source.host", "board settings"), kind: "host" };
   return { text: s.layer, kind: s.layer };
 }
 
@@ -917,34 +932,8 @@ export function overrideUntil(choice: OverrideFor, custom: string, now: number):
 
 /* ---------- Runtime entries ---------- */
 
-// What an entry does, as its row's title: `capacity.implementer = 1`, `claude paused`, `#135`, `PR #110`, the rule.
-export const runtimeWhat = (e: RuntimeEntry): string => RUNTIME_WHAT[e.kind](e);
-const RUNTIME_WHAT: Record<RuntimeEntry["kind"], (e: RuntimeEntry) => string> = {
-  override: (e) => `${(e.key ?? "").replace(/^dispatch\./, "")} = ${showValue(e.value)}`,
-  pause: (e) => (e.provider && `${e.provider} paused`) || (e.hard && "engine off (hard off)") || (e.drain && "engine draining") || "dispatch paused",
-  defer: (e) => `#${e.issue}`,
-  hold: (e) => (e.pr ? `PR #${e.pr}` : `#${e.issue}`),
-  rule: (e) => e.text ?? "",
-  drain: (e) => `${e.provider} draining`,
-  "unattended-allow": (e) => (e.run && `unattended-allow · run ${e.run}`) || (e.role && `unattended-allow · ${e.role}`) || "unattended-allow",
-};
-// The Holds section: a hold that has not expired, against the rest of the runtime entries.
-export function splitHolds(entries: RuntimeEntry[]): { holds: RuntimeEntry[]; rest: RuntimeEntry[] } {
-  const isHold = (e: RuntimeEntry) => e.kind === "hold" && !e.expired;
-  return { holds: entries.filter(isHold), rest: entries.filter((e) => !isHold(e)) };
-}
-// Who set a hold: "by supervisor after decision d-245".
-export const holdWho = (e: RuntimeEntry) => `by ${e.by}${e.decision ? ` after decision ${e.decision}` : ""}`;
-const holdWork = (e: RuntimeEntry) => (e.pr ? `PR #${e.pr}` : `#${e.issue}`);
-// What releasing does and when it is safe, from what the hold records (release signal, time or waitFor); else says none is recorded.
-export function holdRelease(e: RuntimeEntry, now: number): string {
-  const does = `Releasing lets the engine start work on ${holdWork(e)} again.`;
-  const when = e.release ? `Lifts itself when ${e.release.signal}${e.release.target ? ` #${e.release.target}` : ""}.`
-    : typeof e.until === "string" ? `Lifts itself at ${clock(e.until, now)}.`
-    : e.waitFor?.length && !e.closing ? `Resumes when ${e.waitFor.map((n) => `#${n}`).join(", ")} completes.`
-    : "No release condition recorded.";
-  return `${does} ${when}`;
-}
+// Runtime entry, hold release and run timeline text helpers: shared/panel-runtime.ts.
+export { eventText, holdRelease, holdWho, runtimeAction, runtimeWhat, splitHolds, type RunDetail } from "./panel-runtime.ts";
 // One run's read (`engine run --json`) and the words of one event on its timeline.
 // A run's registry record (apm.run.get) as a Runs list row, for a run the feed does not carry; null when it does not fit.
 export function rowOfRecord(r: Record<string, unknown>): RunRow | null {
@@ -960,18 +949,3 @@ export function rowOfRecord(r: Record<string, unknown>): RunRow | null {
   });
   return parsed.success ? parsed.data : null;
 }
-export type RunDetail = { run: Record<string, unknown>; events: { at?: string; kind?: string; from?: string | null; to?: string; note?: string; by?: string; decision?: string; rule?: string; subject?: string; answer?: string; provider?: string | null; model?: string | null; why?: string; thresholdMinutes?: number; reason?: string }[] };
-type RunEvent = RunDetail["events"][number];
-const EVENT_TEXT: Record<string, (e: RunEvent) => string> = {
-  "run.created": (e) => `created${e.provider ? ` on ${e.provider}${e.model ? ` (${e.model})` : ""}` : ""}${e.why ? ` · ${e.why}` : ""}`,
-  run: (e) => `${e.from ? `${e.from} → ` : ""}${e.to}${e.note ? ` · ${e.note}` : ""}`,
-  permission: (e) => `permission ${e.decision}: ${e.subject}${e.decision === "deny" && e.rule ? ` (${e.rule})` : ""}`,
-  "permission.answer": (e) => `${e.by} answered ${e.answer}: ${e.subject ?? ""}`,
-  "non-blocking.suspend": (e) => `suspended waiting on you${e.thresholdMinutes ? ` after ${formatNonBlockingWait(e.thresholdMinutes)}` : ""} (slot released)`,
-  "non-blocking.resume": (e) => `resumed after answer${e.answer ? ` (${e.answer})` : ""}`,
-  "non-blocking.clear": (e) => `suspension cleared${e.reason ? ` (${e.reason})` : ""}`,
-  "run.cancel": (e) => `cancelled by ${e.by}`, "run.retry": (e) => `retry queued by ${e.by}`,
-};
-export const eventText = (e: RunEvent) => (e.kind !== undefined && Object.hasOwn(EVENT_TEXT, e.kind) ? EVENT_TEXT[e.kind]!(e) : e.kind ?? "");
-// The row's action word: rules are marked done, deferrals undone, the rest released.
-export const runtimeAction = (e: RuntimeEntry) => (e.kind === "rule" ? "Done" : e.kind === "defer" ? "Undefer" : "Release");

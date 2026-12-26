@@ -7,6 +7,7 @@ import { useEffect, useRef } from "react";
 import { RefreshControl, Text, View, type ScrollView as NativeScrollView } from "react-native";
 import { docsList, docsRead } from "../shared/contracts";
 import { docsCurrent, docsStale, groupDocs, readErrorText } from "./docs-groups";
+import { useT } from "./i18n";
 import { Banner, Btn, Empty, MONO, msg, Press, Skeleton, useUi } from "./kit";
 import { DOCS_KEY, refreshDocs, useUserRefresh } from "./refresh";
 import { contentWidth, radius, space, type } from "./tokens";
@@ -19,6 +20,7 @@ const DOCS_VIEW: readonly string[] = ["docs"];
 // The open file lives in Screen, so a tab switch keeps it.
 export function DocsView({ repo, open, onOpen }: { repo: string; open: string | null; onOpen(path: string | null): void }) {
   const { c, compact } = useUi();
+  const t = useT();
   const list = useRpc(docsList);
   const read = useRpc(docsRead);
   // The phone list's scroll offset, kept while the view stays mounted. `restore` is set when the list is left and cleared once the offset is back.
@@ -38,12 +40,12 @@ export function DocsView({ repo, open, onOpen }: { repo: string; open: string | 
   useEffect(() => { if (stale) onOpen(null); }, [stale, onOpen]);
   const doc = useQuery({ queryKey: [...DOCS_KEY, "read", repo, current], queryFn: () => timeRpc(docsRead, () => read({ repo, path: current! }), DOCS_VIEW), enabled: current !== null });
 
-  if (files.error && !data) return <Pad><Banner text={`Couldn't list the docs: ${msg(files.error)}`} onRetry={() => void files.refetch()} /></Pad>;
-  if (!data) return <Pad><View aria-busy accessibilityLabel="Loading docs" style={{ gap: space[2] }}><Skeleton h={40} r={radius.panel} /><Skeleton h={40} r={radius.panel} /><Skeleton h={40} r={radius.panel} /></View></Pad>;
+  if (files.error && !data) return <Pad><Banner text={t("docs.listFailed", { error: msg(files.error) })} onRetry={() => void files.refetch()} /></Pad>;
+  if (!data) return <Pad><View aria-busy accessibilityLabel={t("docs.loadingA11y")} style={{ gap: space[2] }}><Skeleton h={40} r={radius.panel} /><Skeleton h={40} r={radius.panel} /><Skeleton h={40} r={radius.panel} /></View></Pad>;
   if (data.status === "no-checkout") {
-    return <Pad><Empty title={`No checkout of ${repo} on this host`} text={`Docs are read from a checkout on this machine. Open a checkout of ${repo} as a Paseo workspace, or choose its path in Stats.`} /></Pad>;
+    return <Pad><Empty title={t("docs.noCheckout.title", { repo })} text={t("docs.noCheckout.text", { repo })} /></Pad>;
   }
-  if (!paths.length) return <Pad><Empty title="No Markdown files" text={`${repo} has no tracked .md file in its checkout on this host.`} /></Pad>;
+  if (!paths.length) return <Pad><Empty title={t("docs.empty.title")} text={t("docs.empty.text", { repo })} /></Pad>;
 
   const listing = <FileList paths={paths} current={current} onPick={pick} />;
   const reader = current === null ? null : (
@@ -55,7 +57,7 @@ export function DocsView({ repo, open, onOpen }: { repo: string; open: string | 
     return current ? (
       <View style={{ flex: 1 }}>
         <View style={{ alignItems: "flex-start", paddingHorizontal: space[3], paddingVertical: space[1], borderBottomWidth: 1, borderColor: c.border }}>
-          <Btn kind="quiet" icon="ChevronLeft" label="Files" a11y="Back to the file list" onPress={() => pick(null)} />
+          <Btn kind="quiet" icon="ChevronLeft" label={t("docs.files")} a11y={t("docs.backToList")} onPress={() => pick(null)} />
         </View>
         <Pad key={current}>{reader}</Pad>
       </View>
@@ -91,15 +93,16 @@ function Pad({ children, scroller, onScroll, onSize }: { children: React.ReactNo
 
 function FileList(p: { paths: string[]; current: string | null; onPick(path: string): void }) {
   const { c, touch } = useUi();
+  const t = useT();
   return (
-    <View accessibilityLabel="Docs files" style={{ gap: space[4] }}>
-      {groupDocs(p.paths).map((g) => (
+    <View accessibilityLabel={t("docs.filesA11y")} style={{ gap: space[4] }}>
+      {groupDocs(p.paths, t).map((g) => (
         <View key={g.dir} style={{ gap: space[1] }}>
           <Text accessibilityRole="header" style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foregroundMuted, paddingHorizontal: space[2] }}>{g.title}</Text>
           {g.files.map((f) => {
             const on = f.path === p.current;
             return (
-              <Press key={f.path} accessibilityRole="button" accessibilityLabel={`Open ${f.path}`} accessibilityState={{ selected: on }} onPress={() => p.onPick(f.path)}
+              <Press key={f.path} accessibilityRole="button" accessibilityLabel={t("docs.openFile", { path: f.path })} accessibilityState={{ selected: on }} onPress={() => p.onPick(f.path)}
                 style={{ minHeight: touch ? 44 : 32, justifyContent: "center", paddingHorizontal: space[2], borderRadius: radius.control, backgroundColor: on ? c.surface2 : "transparent" }}>
                 <Text numberOfLines={1} style={{ fontSize: type.body.fontSize, fontWeight: on ? "600" : "400", color: c.foreground }}>{f.name}</Text>
               </Press>
@@ -113,11 +116,12 @@ function FileList(p: { paths: string[]; current: string | null; onPick(path: str
 
 function Reader(p: { path: string; loading: boolean; error: string | null; text: string | null; onRetry(): void }) {
   const { c } = useUi();
+  const t = useT();
   return (
     <View style={{ gap: space[3] }}>
       <Text selectable style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{p.path}</Text>
-      {p.error ? <Banner text={readErrorText(p.path, p.error)} onRetry={p.onRetry} />
-        : p.text === null || p.loading ? <View aria-busy accessibilityLabel={`Loading ${p.path}`} style={{ gap: space[2] }}><Skeleton h={24} r={radius.control} /><Skeleton h={96} r={radius.panel} /></View>
+      {p.error ? <Banner text={readErrorText(p.path, p.error, t)} onRetry={p.onRetry} />
+        : p.text === null || p.loading ? <View aria-busy accessibilityLabel={t("docs.loadingFile", { path: p.path })} style={{ gap: space[2] }}><Skeleton h={24} r={radius.control} /><Skeleton h={96} r={radius.panel} /></View>
         : <Markdown>{p.text}</Markdown>}
     </View>
   );

@@ -1,6 +1,7 @@
 import { type RepoEngineSnapshot } from "../shared/cards.ts";
 import type { Pr } from "../shared/contracts";
 import type { PrActKind } from "./applied.ts";
+import type { Translate } from "./i18n/index.ts";
 import { placePrReview } from "../shared/review-placement.mjs";
 import { shortSha } from "../shared/helpers.mjs";
 
@@ -60,13 +61,13 @@ export function errorText(message: string): string {
 // engine merges an approved head (the progress line says where it stands).
 // In Working the chip says what an agent is doing, so only for a PR in the workflow, and an unlabeled PR is only
 // marked when it is a draft. A blocked PR waits on the maintainer, not on an agent.
-export const stageOf = (pr: Pick<Pr, "column" | "draft" | "state" | "blocked"> & { verifying?: boolean }): string | null =>
-  pr.column === "review" ? (pr.draft ? "Design review" : "Code review")
+export const stageOf = (pr: Pick<Pr, "column" | "draft" | "state" | "blocked"> & { verifying?: boolean }, t: Translate): string | null =>
+  pr.column === "review" ? t(pr.draft ? "review.stage.designReview" : "review.stage.codeReview")
   : pr.column !== "working" ? null
-  : pr.blocked ? "Waiting on maintainer"
-  : pr.verifying ? "Verification"
-  : !pr.state ? (pr.draft ? "Draft" : null)
-  : pr.draft ? "Designing" : "Coding";
+  : pr.blocked ? t("review.stage.waiting")
+  : pr.verifying ? t("review.stage.verification")
+  : !pr.state ? (pr.draft ? t("review.stage.draft") : null)
+  : t(pr.draft ? "review.stage.designing" : "review.stage.coding");
 
 // Reconcile the server's PR list with live engine feeds (mergeQueue, runs, queued, noVerdict) via the shared
 // placement module, and keep the optimistic-approval overlay. It is a view helper for the review sheet (its stage chip
@@ -137,6 +138,7 @@ export type ApprovalConfirm = {
 export function approvalConfirmation(
   pr: Pick<Pr, "number" | "draft" | "mine" | "selfApprove" | "verdict" | "headSha">,
   headSha: string,
+  t: Translate,
 ): ApprovalConfirm {
   const sha7 = shortSha(headSha);
   const design = pr.draft;
@@ -147,30 +149,29 @@ export function approvalConfirmation(
   if (!design && verdict === "none") {
     return {
       warning: true,
-      notice: "No verifier verdict for this commit",
+      notice: t("review.approval.noVerdict"),
       sha7,
       comment,
       confirmKind: "warning",
-      confirmLabel: "Approve anyway",
+      confirmLabel: t("review.approval.anyway"),
       confirmA11y: comment
-        ? `Approve anyway: comment ${comment} on your PR #${pr.number} at commit ${sha7} (no verifier verdict)`
-        : `Approve anyway: PR #${pr.number} at commit ${sha7} (no verifier verdict)`,
+        ? t("review.approval.anywayCommentA11y", { comment, n: pr.number, sha: sha7 })
+        : t("review.approval.anywayA11y", { n: pr.number, sha: sha7 }),
       actionKind,
     };
   }
-  const verb = design ? "Accept" : "Approve";
   return {
     warning: false,
     notice: null,
     sha7,
     comment,
     confirmKind: "accent",
-    confirmLabel: comment ? `Comment ${comment}` : `${verb} ${sha7}`,
+    confirmLabel: comment ? t("review.approval.comment", { comment }) : t(design ? "review.approval.accept" : "review.approval.approve", { sha: sha7 }),
     confirmA11y: design
-      ? `Accept design PR #${pr.number} at commit ${sha7}`
+      ? t("review.approval.acceptA11y", { n: pr.number, sha: sha7 })
       : comment
-        ? `Comment ${comment} on your PR #${pr.number} at commit ${sha7}`
-        : `Approve PR #${pr.number} at commit ${sha7}`,
+        ? t("review.approval.commentA11y", { comment, n: pr.number, sha: sha7 })
+        : t("review.approval.approveA11y", { n: pr.number, sha: sha7 }),
     actionKind,
   };
 }

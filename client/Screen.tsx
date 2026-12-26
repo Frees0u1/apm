@@ -36,12 +36,14 @@ import { refreshSupervisorDay, SUPERVISOR_DAY_KEY } from "./SupervisorDay";
 import { initialNav, navReducer, type BoardView } from "./screen-nav";
 import { TAB, tabTimings } from "./tab-timings.ts";
 import { useBoardLanguage } from "./language";
+import { useT } from "./i18n";
 
 // The tab order: a view enters from the side of the tab that was chosen (the settings page is not a tab, so it fades in).
 const VIEW_ORDER: readonly string[] = ["reviews", "agents", "tasks", "stats", "docs", "apm"];
 
 export function ApmScreen({ theme, layout, params, navigation }: PluginScreenProps) {
   const reduceMotion = useReduceMotion();
+  const t = useT();
   const qc = useQueryClient();
   const [compose, setCompose] = useState<{ open: number; list: number; preview: { id: string; nonce: number } | null }>({ open: 0, list: 0, preview: null });
   const store = useSettings(apmSettings);
@@ -176,7 +178,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   const data: ConfigData | null = settings && (who.data || login === "pending" || (login === "failed" && configured)) ? {
     settings, login, user: who.data?.user ?? null, error: who.data?.error ?? (login === "failed" ? msg(who.error) : null),
     save: async (next) => {
-      if (store.status !== "ready" || !(await store.save(next, store.revision))) throw new Error("Couldn't save the settings. They may have changed elsewhere; reopen Settings and try again.");
+      if (store.status !== "ready" || !(await store.save(next, store.revision))) throw new Error(t("shell.settingsSaveFailed"));
     },
   } : null;
   const retry = () => { void store.reload(); void who.refetch(); };
@@ -190,8 +192,8 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   });
   useEffect(() => {
     if (!highlight) return;
-    const t = setTimeout(() => dispatch({ type: "clearHighlight" }), 2000);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => dispatch({ type: "clearHighlight" }), 2000);
+    return () => clearTimeout(timer);
   }, [highlight]);
   // Screen params from a notification, the command center or the sidebar: issue (+repo), preview, requests, compose, view. An effect: showIssue also invalidates a query.
   const paramKey = JSON.stringify(params ?? {});
@@ -214,12 +216,12 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   else if (store.status === "error" || store.status === "invalid") {
     body = (
       <View style={{ padding: space[4] }}>
-        <Banner text={`Couldn't load settings: ${store.error}`} onRetry={retry}>
-          {store.status === "invalid" ? <Btn kind="secondary" label="Reset settings" a11y="Reset APM settings" onPress={() => void store.reset()} /> : null}
+        <Banner text={t("shell.settingsLoadFailed", { error: store.error })} onRetry={retry}>
+          {store.status === "invalid" ? <Btn kind="secondary" label={t("shell.resetSettings")} a11y={t("shell.resetSettingsA11y")} onPress={() => void store.reset()} /> : null}
         </Banner>
       </View>
     );
-  } else if (gate === "login-failed" || !data) body = <View style={{ padding: space[4] }}><LoadError what="your GitHub login" error={who.error} onRetry={retry} /></View>;
+  } else if (gate === "login-failed" || !data) body = <View style={{ padding: space[4] }}><LoadError what={t("shell.githubLogin")} error={who.error} onRetry={retry} /></View>;
   else if (gate === "onboarding") body = <Onboarding data={data} onRetry={retry} />;
   else {
     const pick = (k: string) => setPicked((p) => ({ ...p, [view]: k }));
@@ -291,6 +293,7 @@ const REFRESH_KEY: Record<BoardView, string> = { tasks: "issues", stats: "stats"
 
 function Toolbar(p: { view: BoardView | null; repos: string[]; repo: string; onRepo(repo: string): void; settings: boolean; onView(v: BoardView): void; onSettings(): void }) {
   const { c, compact } = useUi();
+  const t = useT();
   const forYou = useContext(ForYouContext);
   // The For you count is the Needs you total of the selected repository's model, less the answered cards; the shell
   // reads no other repository.
@@ -320,12 +323,12 @@ function Toolbar(p: { view: BoardView | null; repos: string[]; repo: string; onR
         {one ? <SupervisorOutbox repo={one} /> : null}
         <RequestsIndicator />
         {compact ? null : (
-          <IconButton icon="RefreshCw" label="Refresh" busy={press.refreshing} onPress={press.start} />
+          <IconButton icon="RefreshCw" label={t("common.refresh")} busy={press.refreshing} onPress={press.start} />
         )}
-        <IconButton icon="Settings" label="Settings" pressed={p.settings} onPress={p.onSettings} />
+        <IconButton icon="Settings" label={t("settings.board.title")} pressed={p.settings} onPress={p.onSettings} />
       </View>
-      <Tabs a11y="Views" value={p.view} onChange={p.onView}
-        options={[{ value: "reviews", label: "For you", count: badge }, { value: "agents", label: "Agents" }, { value: "tasks", label: "Tasks" }, { value: "stats", label: "Stats" }, { value: "docs", label: "Docs" }, { value: "apm", label: "APM" }]} />
+      <Tabs a11y={t("shell.tabsA11y")} value={p.view} onChange={p.onView}
+        options={[{ value: "reviews", label: t("shell.tab.reviews"), count: badge }, { value: "agents", label: t("shell.tab.agents") }, { value: "tasks", label: t("shell.tab.tasks") }, { value: "stats", label: t("shell.tab.stats") }, { value: "docs", label: t("shell.tab.docs") }, { value: "apm", label: t("shell.tab.apm") }]} />
     </View>
   );
 }

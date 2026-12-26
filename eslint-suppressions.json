@@ -31,20 +31,14 @@
     }
   },
   "client/Board.tsx": {
-    "apm/no-ui-literal": {
-      "count": 10
-    },
     "complexity": {
       "count": 1
     },
     "no-nested-ternary": {
-      "count": 4
+      "count": 3
     }
   },
   "client/Docs.tsx": {
-    "apm/no-ui-literal": {
-      "count": 11
-    },
     "no-nested-ternary": {
       "count": 1
     }
@@ -107,11 +101,6 @@
       "count": 2
     }
   },
-  "client/RepoTitle.tsx": {
-    "apm/no-ui-literal": {
-      "count": 2
-    }
-  },
   "client/Requests.tsx": {
     "complexity": {
       "count": 3
@@ -137,9 +126,6 @@
     }
   },
   "client/Screen.tsx": {
-    "apm/no-ui-literal": {
-      "count": 13
-    },
     "complexity": {
       "count": 1
     },
@@ -157,15 +143,7 @@
       "count": 1
     }
   },
-  "client/Sidebar.tsx": {
-    "apm/no-ui-literal": {
-      "count": 4
-    }
-  },
   "client/Stats.tsx": {
-    "apm/no-ui-literal": {
-      "count": 51
-    },
     "complexity": {
       "count": 2
     },
@@ -204,25 +182,12 @@
       "count": 3
     }
   },
-  "client/brand.tsx": {
-    "apm/no-ui-literal": {
-      "count": 2
-    }
-  },
-  "client/docs-groups.ts": {
-    "apm/no-ui-literal": {
-      "count": 2
-    }
-  },
   "client/engine-text.ts": {
     "complexity": {
       "count": 1
     }
   },
   "client/format.ts": {
-    "apm/no-ui-literal": {
-      "count": 5
-    },
     "complexity": {
       "count": 1
     },
@@ -230,15 +195,7 @@
       "count": 7
     }
   },
-  "client/github-flow.ts": {
-    "apm/no-ui-literal": {
-      "count": 1
-    }
-  },
   "client/kit.tsx": {
-    "apm/no-ui-literal": {
-      "count": 8
-    },
     "complexity": {
       "count": 2
     },
@@ -252,25 +209,16 @@
     }
   },
   "client/notifications.ts": {
-    "apm/no-ui-literal": {
-      "count": 3
-    },
     "no-nested-ternary": {
       "count": 2
     }
   },
   "client/run-ui.tsx": {
-    "apm/no-ui-literal": {
-      "count": 1
-    },
     "no-nested-ternary": {
       "count": 3
     }
   },
   "client/sidebarView.ts": {
-    "apm/no-ui-literal": {
-      "count": 8
-    },
     "no-nested-ternary": {
       "count": 2
     }
@@ -281,9 +229,6 @@
     }
   },
   "client/stats-kpis.ts": {
-    "apm/no-ui-literal": {
-      "count": 8
-    },
     "no-nested-ternary": {
       "count": 3
     }
@@ -675,7 +620,7 @@
   },
   "shared/contracts.ts": {
     "no-nested-ternary": {
-      "count": 3
+      "count": 2
     }
   },
   "shared/intake.mjs": {
@@ -712,7 +657,7 @@
       "count": 3
     },
     "no-nested-ternary": {
-      "count": 13
+      "count": 10
     }
   },
   "shared/progress.ts": {

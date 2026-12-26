@@ -258,7 +258,7 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
   // While the action runs the list already shows the PR as merging or ready, so the button stays for the "…ing" label.
   const canAct = (canActOn(pr) || pending) && listed;
   const confirming = canAct && confirmSha !== null;
-  const confirm = approvalConfirmation(pr, activeSha);
+  const confirm = approvalConfirmation(pr, activeSha, t);
   // A plain confirmation falls back after 5 s; a warning one, and one whose action runs, stays armed.
   const { setMs } = pin;
   useEffect(() => { setMs(confirming && !confirm.warning && !pending ? 5000 : null); }, [setMs, confirming, confirm.warning, pending]);
@@ -275,7 +275,7 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
   const pill = pr.column === "working" || pr.column === "revise" || pr.column === "merge" || (pr.column === "review" && pr.state !== "PendingReview" && pr.state !== "PendingDesign") ? pr.state : null;
   // The pill takes its own state's tone, not the section's: a revised PR in To review still reads as Working.
   const pillTone = toneFor(stateFamily(pill, pr.blocked ? pill : null));
-  const stage = stageOf(pr);
+  const stage = stageOf(pr, t);
   // The confirm grows from the pressed button on `glide`: its notice enters with it.
   const noticeShown = confirming && confirm.warning;
   const notice = useEnter(noticeShown, { reduceMotion });

@@ -123,7 +123,8 @@ const issueView = async (details: ReturnType<typeof detailLoader>, repo: string,
   (await details.get(number)) ?? ghJson<{ comments: Comment[]; body: string }>(["issue", "view", String(number), "-R", repo, "--json", "comments,body"]);
 
 // live: read from GitHub, never from the engine's cached snapshot (the notifier must see the change that just happened).
-async function repoIssues(repo: string, config: Workflow, live = false): Promise<Issue[]> {
+// epicItems: false skips the body read of each open epic item (the live read only); an epic then has no item breakdowns.
+async function repoIssues(repo: string, config: Workflow, live = false, epicItems = true): Promise<Issue[]> {
   const blocked = blockedLabel(config);
   const marker = markerRegex(config.blocked.markerPattern);
   const snap = live ? null : repoSnapshot(repo);
@@ -183,7 +184,8 @@ async function repoIssues(repo: string, config: Workflow, live = false): Promise
     const epicBodies = new Map(await Promise.all(epicIssues.map(async (i) => [i.number, (await issueView(details, repo, i.number)).body] as const)));
     const byNum = new Map(issues.map((i) => [i.number, i]));
     const split = new Map<number, Issue["breakdown"]>();
-    const listed = new Set([...epicBodies.values()].flatMap(epicItemNumbers));
+    // The notifier only needs to know an issue is an epic: it asks for no item bodies.
+    const listed = new Set(epicItems ? [...epicBodies.values()].flatMap(epicItemNumbers) : []);
     await Promise.all([...listed].map(async (n) => {
       const item = byNum.get(n);
       if (!item) return;
@@ -589,7 +591,7 @@ export async function listRepos(): Promise<Repo[]> {
 export async function noticeSnapshot(repo: string): Promise<Snapshot> {
   const { workflow } = await repoWorkflow(repo);
   const me = await whoami();
-  const [prs, issues] = await Promise.all([repoPrs(repo, workflow, me, true), repoIssues(repo, workflow, true)]);
+  const [prs, issues] = await Promise.all([repoPrs(repo, workflow, me, true), repoIssues(repo, workflow, true, false)]);
   const blocked = blockedLabel(workflow);
   const snap = repoSnapshot(repo);
   const snapPrs = new Map((snap?.prs ?? []).map((p) => [p.number, p]));
