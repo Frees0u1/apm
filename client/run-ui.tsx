@@ -6,7 +6,6 @@ import { age, runAvatarState, runLabel, runPill, type RunRow } from "../shared/c
 import { useT, type Translator } from "./i18n";
 import { isAgentRole, providerOf } from "../shared/agents";
 import { ProviderAvatar } from "./Agents";
-import { useT } from "./i18n";
 import { useUi } from "./kit";
 import { exitMs, useAnimatedValue, useRowMotion } from "./motion";
 import { cachedTone, stateFamily } from "./tint";
