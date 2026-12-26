@@ -292,6 +292,15 @@ test("a waiting read checks that notifications are still on: none went off, noth
   assert.deepEqual(h.sent, []);
 });
 
+test("a clock that steps back makes the wait at most one interval", async () => {
+  const h = harness();
+  await h.notices.onChange(R);
+  h.clock.t -= 3_600_000;
+  await h.notices.onChange(R);
+  assert.equal(h.reads.length, 2);
+  assert.deepEqual(h.waits, [NOTICE_MIN_INTERVAL_MS]);
+});
+
 test("each repository has its own interval", async () => {
   const h = harness();
   await h.notices.onChange(R);

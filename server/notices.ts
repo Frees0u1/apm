@@ -154,10 +154,11 @@ export function createNotices(deps: NoticeDeps) {
     return p;
   }
 
-  // Milliseconds until the repository may be read again: the interval counts from the start of its previous read.
+  // Milliseconds until the repository may be read again: the interval counts from the start of its previous read. The
+  // wall clock can step back, so the wait never exceeds one interval.
   const untilNext = (repo: string) => {
     const at = startedAt.get(repo);
-    return at === undefined ? 0 : at + NOTICE_MIN_INTERVAL_MS - deps.now();
+    return at === undefined ? 0 : Math.min(at + NOTICE_MIN_INTERVAL_MS - deps.now(), NOTICE_MIN_INTERVAL_MS);
   };
 
   async function onChange(repo: string): Promise<void> {
