@@ -350,20 +350,32 @@ const speaksProtocol = (pkgJson: string | null) => {
     return false;
   }
 };
+// The global CLI when it speaks this board's protocol. One that does not is never run, because it lacks this board's
+// commands: the bundled copy is the safe read, and `mismatch` says so, with the fix.
+function globalChoice(root: string | null, exists: (file: string) => boolean, read: (file: string) => string | null): { cli: string | null; mismatch: string | null } {
+  const global = root ? join(root, "apm", "bin", "apm-flow.mjs") : null;
+  if (!root || !global || !exists(global)) return { cli: null, mismatch: null };
+  if (speaksProtocol(read(join(root, "apm", "package.json")))) return { cli: global, mismatch: null };
+  return { cli: null, mismatch: `the global apm-flow at ${global} does not speak engine host protocol ${ENGINE_HOST_PROTOCOL}, so the bundled copy runs; update it (npm i -g apm) or update and reload the plugin (paseo plugin update apm --yes, then paseo plugin reload apm)` };
+}
 let lastChoice: string | null = null;
 export async function locateEngineCli(opts: { npmRoot?: () => Promise<string | null>; read?: (file: string) => string | null; exists?: (file: string) => boolean; bundled?: () => Promise<string | null>; env?: Record<string, string | undefined>; log?: (line: string) => void } = {}): Promise<string | null> {
   const exists = opts.exists ?? existsSync;
   const override = (opts.env ?? process.env).APM_ENGINE_CLI;
   const bundled = opts.bundled ?? (() => locateCli());
   let cli: string | null;
+  let mismatch: string | null = null;
   if (override && override !== "bundled") cli = exists(override) ? override : null;
   else {
     const root = override === "bundled" ? null : await (opts.npmRoot ?? globalNpmRoot)().catch((e) => { ignore("global npm root unavailable; no global engine CLI", e); return null; });
-    const global = root ? join(root, "apm", "bin", "apm-flow.mjs") : null;
-    cli = global && exists(global) && speaksProtocol((opts.read ?? readTextOrNull)(join(root!, "apm", "package.json"))) ? global : await bundled();
+    const found = globalChoice(root, exists, opts.read ?? readTextOrNull);
+    cli = found.cli ?? await bundled();
+    mismatch = found.mismatch;
   }
   if (cli !== lastChoice) {
-    (opts.log ?? ((line: string) => console.warn(line)))(`engine host: apm-flow is ${cli ?? "not found"}${override ? ` (APM_ENGINE_CLI=${override})` : ""}`);
+    const log = opts.log ?? ((line: string) => console.warn(line));
+    log(`engine host: apm-flow is ${cli ?? "not found"}${override ? ` (APM_ENGINE_CLI=${override})` : ""}`);
+    if (mismatch) log(`engine host: warning: ${mismatch}`);
     lastChoice = cli;
   }
   return cli;

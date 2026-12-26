@@ -5,6 +5,7 @@
 import fs from "node:fs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { engineState, stateOf } from "./state/index.mjs";
+import { stateVersionWarning } from "./state/version.mjs";
 import { COMMIT, CONTRACT, PACKAGE_ROOT, VERSION } from "../skills.mjs";
 import { allParticipatingTargets, parseTarget, roleProviders } from "../providers.mjs";
 import { providerDropped, runtimeGates } from "./admit.mjs";
@@ -321,7 +322,13 @@ export function handOffIssues(engine, { issue = null, from = null, to = null, by
   });
 }
 
-export function buildHealth({ host, ended, started, errors, steps = null, gh = null, runs, snapshotAt, intervalSeconds, minTickGapSeconds, slowTickSeconds, skillsDrift = [], rateLimit = null, rateLimitBackoff = null, deliveryErrors = [] }) {
+// The warning for a state directory that is older than this build but still readable (state/version.mjs), or null.
+export function stateWarningOf(engine) {
+  const dir = engineState(engine)?.dir;
+  return typeof dir === "string" ? stateVersionWarning(dir) : null;
+}
+
+export function buildHealth({ host, ended, started, errors, steps = null, gh = null, runs, snapshotAt, intervalSeconds, minTickGapSeconds, slowTickSeconds, skillsDrift = [], rateLimit = null, rateLimitBackoff = null, deliveryErrors = [], stateWarning = null }) {
   const briefLines = (Array.isArray(deliveryErrors) ? deliveryErrors : []).map((e) => `supervisor brief ${e.id}: ${e.error} (try ${e.attempts} of ${e.max ?? 5})`);
   const parts = [...(errors.length ? errors.map((e) => `${e.step}: ${e.error}`) : []), ...briefLines];
   return {
@@ -333,6 +340,7 @@ export function buildHealth({ host, ended, started, errors, steps = null, gh = n
     ...(gh ? { gh } : {}),
     cliVersion: VERSION, commit: COMMIT, contract: CONTRACT, root: PACKAGE_ROOT,
     ...(skillsDrift.length ? { skillsDrift } : {}),
+    ...(stateWarning ? { stateWarning } : {}),
     ...(rateLimit ? { rateLimit } : {}),
     ...(rateLimitBackoff ? { rateLimitBackoff } : {}),
   };
@@ -365,7 +373,7 @@ export async function hardOffTick(engine, { result, started, errors, step, steps
   const prevHealth = readHealth(engineState(engine));
   const health = buildHealth({
     host: engine.host ?? hostname, ended, started, errors, steps, gh: gh?.(), runs: counts, snapshotAt: prevHealth?.snapshotAt ?? null,
-    intervalSeconds: engine.intervalSeconds ?? defaultInterval, minTickGapSeconds: engine.minTickGapSeconds, slowTickSeconds: engine.slowTickSeconds, skillsDrift: engine.skillsDrift?.() ?? [], rateLimit: prevHealth?.rateLimit ?? null,
+    intervalSeconds: engine.intervalSeconds ?? defaultInterval, minTickGapSeconds: engine.minTickGapSeconds, slowTickSeconds: engine.slowTickSeconds, skillsDrift: engine.skillsDrift?.() ?? [], rateLimit: prevHealth?.rateLimit ?? null, stateWarning: stateWarningOf(engine),
   });
   try { engineState(engine).health.set(health); } catch (e) { ignore("health write failed", e); }
   return { ...result, errors, durationMs: health.durationMs, health };

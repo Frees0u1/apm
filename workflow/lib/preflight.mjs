@@ -22,7 +22,8 @@ import { allParticipatingProviders, settingsFiles } from "./providers.mjs";
 import { capabilityGaps, providerFor, SETTINGS_PROVIDERS } from "./providers/index.mjs";
 import { describeOrphan, findOrphans, mergeKeptOrphans, snapshotProblem } from "./orphans.mjs";
 import { readJson, writeJson } from "./state.mjs";
-import { compat } from "./devversion.mjs";
+import { compat, versionRelation } from "./devversion.mjs";
+import { stateVersionWarning } from "./engine/state/version.mjs";
 import { COMMIT, CONTRACT, PACKAGE_ROOT, VERSION } from "./skills.mjs";
 
 export const PREFLIGHT = "preflight.json";
@@ -151,25 +152,41 @@ export const hotUpdateNote = (q) => `hot update in progress (engine quiesced unt
 // another one is the plugin's bundled copy, a global install of another npm prefix, or this CLI is a checkout.
 export function engineVersionCheck(health, currentVersion = VERSION, quiet = null, { commit = currentVersion === VERSION ? COMMIT : null, contract = currentVersion === VERSION ? CONTRACT : null, root = currentVersion === VERSION ? PACKAGE_ROOT : null } = {}) {
   const current = { version: currentVersion, commit, contract };
-  const drift = skillsDriftTexts(health?.skillsDrift);
+  const entries = Array.isArray(health?.skillsDrift) ? health.skillsDrift.filter(Boolean) : [];
+  // Skills of an older build of the same major version still work (blocking: false); a string entry cannot be judged.
+  const drift = skillsDriftTexts(entries.filter((d) => typeof d === "string" || d.blocking !== false));
+  const olderDrift = skillsDriftTexts(entries.filter((d) => typeof d !== "string" && d.blocking === false));
   const relation = health?.cliVersion ? compat({ version: health.cliVersion, commit: health.commit, contract: health.contract }, current) : "same";
+  // A running engine of an older build of the same major version works with this CLI: a warning that names the fix.
+  const engineOlder = relation === "contract" && versionRelation(health.cliVersion, currentVersion) === "older";
   const elsewhere = Boolean(health?.root && root && health.root !== root);
   const builds = `running engine is ${health?.cliVersion}${health?.commit ? ` at ${health.commit}` : ""}${elsewhere ? ` from ${health.root}` : ""}, on-disk CLI is ${currentVersion}`;
   const align = elsewhere
     ? `the engine ticks with another apm-flow than this one (${health.root}); the engine host takes the global install of the npm on the Paseo daemon's PATH when it speaks the board's protocol, else the plugin's bundled copy (paseo plugin logs apm shows the choice): install the same build there, or update the plugin (paseo plugin update apm --yes)`
     : "the next engine tick runs this CLI; if this stays, paseo plugin reload apm";
-  if (relation === "contract" || drift.length) {
+  const blocked = relation === "contract" && !engineOlder;
+  if (blocked || drift.length) {
     const parts = [
-      ...(relation === "contract" ? [builds] : []),
+      ...(blocked ? [builds] : []),
       ...(drift.length ? [`skills drift: ${drift.join("; ")}`] : []),
     ];
     if (quiet) return check("engine.version", false, `${hotUpdateNote(quiet)}; ${parts.join("; ")}`, "wait for the hot update to finish", "warn");
-    if (relation !== "contract") return check("engine.version", false, parts.join("; "), "apm-flow skills update for each provider named above", "error");
+    if (!blocked) return check("engine.version", false, parts.join("; "), "apm-flow skills update for each provider named above", "error");
     return check("engine.version", false, parts.join("; "), align, "error", elsewhere ? null : "paseo plugin reload apm");
   }
+  if (engineOlder) return check("engine.version", false, `${quiet ? `${hotUpdateNote(quiet)}; ` : ""}${builds}; an older build of the same major version, so runs go on${olderDrift.length ? `; older skills: ${olderDrift.join("; ")}` : ""}`, align, "warn", elsewhere ? null : "paseo plugin reload apm");
+  if (olderDrift.length) return check("engine.version", false, `older skills still work, so runs go on: ${olderDrift.join("; ")}`, "apm-flow skills update for each provider named above", "warn");
   if (relation === "build") return check("engine.version", false, `${builds}; same kit contract ${current.contract}, so runs go on`, align, "warn");
   if (!health?.cliVersion) return check("engine.version", true, health ? "engine.json predates cliVersion" : "no engine.json yet");
   return check("engine.version", true, `engine CLI ${health.cliVersion} matches on-disk ${currentVersion}`);
+}
+
+// An older state directory with no live record that needs a rewrite is read as it is: a warning that names apm-flow migrate.
+// A newer one, or an older one with such a record, stops the engine itself (state/version.mjs), so this check passes then.
+export function stateVersionCheck(dir) {
+  const warning = stateVersionWarning(dir);
+  if (!warning) return check("state.version", true, "state layout is current or new");
+  return check("state.version", false, warning, "apm-flow pause, then apm-flow migrate and apm-flow migrate --apply", "warn");
 }
 
 // What APM made on this machine that no open issue, running run or live request claims (orphans.mjs). Without an engine
@@ -214,6 +231,7 @@ export function preflightChecks({ config, root = config.root, dir, probe, now = 
     policiesCheck(config, root, home),
     engineCheck(dir, now),
     engineVersionCheck(readHealth(dir), VERSION, quiesced(dir, now)),
+    stateVersionCheck(dir),
     orphansCheck(config, dir, probe.run, { now }),
     ...(rlCheck ? [rlCheck] : []),
   ];

@@ -4,13 +4,32 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { baseVersion, buildCommit, compat, devVersion, SEMVER } from "../workflow/lib/devversion.mjs";
+import { baseVersion, buildCommit, compat, devVersion, SEMVER, versionRelation } from "../workflow/lib/devversion.mjs";
 
 test("dev version: the full base version, then the commits since it and the short hash", () => {
   assert.equal(devVersion({ tag: "v0.5.0", packageVersion: "0.5.0", count: 13, hash: "0211f54" }), "0.5.0-13.0211f54");
   assert.equal(devVersion({ tag: "v0.6.2", packageVersion: "0.6.2", count: 1, hash: "ABCDEF1" }), "0.6.2-1.abcdef1");
   // No release tag yet: package.json's version is the base.
   assert.equal(devVersion({ tag: null, packageVersion: "0.5.0", count: 40, hash: "1a2b3c4" }), "0.5.0-40.1a2b3c4");
+});
+
+test("version relation: older and same go on; newer, another major version and unparseable fail closed (#2093)", () => {
+  assert.equal(versionRelation("0.7.0", "0.7.1"), "older");
+  assert.equal(versionRelation("0.6.9", "0.7.0"), "older");
+  assert.equal(versionRelation("0.7.2", "0.7.1"), "newer");
+  assert.equal(versionRelation("0.7.1", "0.7.1"), "same");
+  // Dev builds order by the commits since the release; a release is the start of its own count.
+  assert.equal(versionRelation("0.7.3-54.411a4a2", "0.7.3-60.abcdef1"), "older");
+  assert.equal(versionRelation("0.7.3", "0.7.3-1.abcdef1"), "older");
+  assert.equal(versionRelation("0.7.3-60.abcdef1", "0.7.3"), "newer");
+  assert.equal(versionRelation("0.7.3-54.411a4a2", "0.7.3-54.411a4a2"), "same");
+  assert.equal(versionRelation("1.0.0", "0.7.1"), "major");
+  assert.equal(versionRelation("0.7.1", "1.0.0"), "major");
+  assert.equal(versionRelation("garbage", "0.7.1"), "unknown");
+  assert.equal(versionRelation(null, "0.7.1"), "unknown");
+  assert.equal(versionRelation("0.7.1", undefined), "unknown");
+  // Two different builds that cannot be ordered (one base, no commit count) are not "older".
+  assert.equal(versionRelation("0.7.1-ci.5.gabcdef1", "0.7.1"), "unknown");
 });
 
 test("dev version: the tagged release has a plain version", () => {

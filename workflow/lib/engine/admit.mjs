@@ -10,6 +10,7 @@
 // caller should know without refusing (a fallback provider, a thinking level mapped down).
 import { ignore } from "../../../shared/ignore.mjs";
 import { labelNames } from "../../../shared/queue-order.mjs";
+import { skillsDriftText } from "../../../shared/skills-drift.mjs";
 import { hasManualLabel, isEpic, issueDependencies, issueFromBranch, modelChoice, modelForRole, effortForRole } from "../protocol.mjs";
 import { modeFor, rolePolicy } from "../policy.mjs";
 import { allParticipatingProviders, resolveProvider, roleProviders, parseTarget } from "../providers.mjs";
@@ -276,10 +277,13 @@ export function admit(job, ctx) {
   dispatchGates(job, ctx, refuse);
 
   // 1b. Skills/CLI version drift (hot-update window): hold non-setup runs until skills match the CLI version.
-  if (role !== "setup" && ctx.skillsDrift?.length) {
-    const items = ctx.skillsDrift.map((d) => (typeof d === "string" ? d : d.detail || `${d.provider} (${d.installed} != ${d.cli})`));
-    refuse(`skills drift: ${items.join("; ")}`, true);
-  }
+  // Skills of an older build of the same major version (blocking: false) only add a note. A string entry (an older
+  // engine.json) cannot be judged and blocks.
+  const drift = ctx.skillsDrift ?? [];
+  const textOf = (d) => skillsDriftText(d);
+  const blockingDrift = drift.filter((d) => typeof d === "string" || d.blocking !== false);
+  if (role !== "setup" && blockingDrift.length) refuse(`skills drift: ${blockingDrift.map(textOf).join("; ")}`, true);
+  else if (role !== "setup" && drift.length) notes.push(`older skills still work: ${drift.map(textOf).join("; ")}`);
 
   // 2. One live run per role and target.
   const ref = refOf({ ref: { issue: job.issue ?? null, pr: job.pr ?? null, followUp: job.followUp ?? null } });

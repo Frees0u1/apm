@@ -56,3 +56,22 @@ export function compat(stamp, build) {
   if (stamp.contract && build.contract) return stamp.contract !== build.contract ? "contract" : same ? "same" : "build";
   return same ? "same" : "contract";
 }
+
+// Where a stamped version (installed skills, the running engine's engine.json) stands against the running build, for the
+// gates that may go on with an older one (workflow/spec/engine.md, "Version gates"). Returns "same", "older", "newer",
+// "major" (another major version) or "unknown" (a version that does not parse). Order: release base X.Y.Z, then the
+// commit count of a dev build (X.Y.Z-<n>.<hash>); a release and an old CI build count as 0. Two different builds with
+// equal keys cannot be ordered, so they are "unknown": the caller fails closed.
+export function versionRelation(stamped, running) {
+  const key = (v) => {
+    const m = /^(\d+)\.(\d+)\.(\d+)(?:-(\d+)\.g?[0-9a-f]{7,40})?(?:-.*)?$/.exec(v || "");
+    return m ? { parts: [Number(m[1]), Number(m[2]), Number(m[3])], count: m[4] === undefined ? 0 : Number(m[4]) } : null;
+  };
+  const a = key(stamped);
+  const b = key(running);
+  if (!a || !b) return "unknown";
+  if (a.parts[0] !== b.parts[0]) return "major";
+  for (let i = 1; i < 3; i += 1) if (a.parts[i] !== b.parts[i]) return a.parts[i] < b.parts[i] ? "older" : "newer";
+  if (a.count !== b.count) return a.count < b.count ? "older" : "newer";
+  return stamped === running ? "same" : "unknown";
+}
