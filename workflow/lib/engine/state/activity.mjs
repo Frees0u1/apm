@@ -68,7 +68,7 @@ export function readActivity(dir) {
 }
 
 // Reads and checks the manifest only, not its shards: `{ status: "valid", manifest }` or `{ status }` as `readActivity`.
-export function readManifest(dir) {
+function readManifest(dir) {
   try {
     return loadManifest(fs.readFileSync(path.join(dir, "line", FILE), "utf8"), digest);
   } catch (error) {
@@ -214,7 +214,7 @@ const scalar = (v) => typeof v === "string" || (typeof v === "number" && Number.
 // - latest: the newest event time or run time (ms), or null;
 // - links: the PR to issue pairs, with the group path, in fold order;
 // - supervisor: the newest supervisor start or stop (`agent`) and the newest mode row (`mode`), as `{ t, digest }`.
-export function shardIndex(shard) {
+function shardIndex(shard) {
   const ix = { issues: new Set(), prs: new Set(), runs: new Set(), open: new Set(), links: [], supervisor: {}, latest: null };
   for (const group of shard.runs) {
     for (const r of Array.isArray(group.rows) ? group.rows : [group.row]) if (object(r) && r.run) indexRun(ix, group.path, r);
