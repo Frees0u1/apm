@@ -35,7 +35,8 @@ export function openPrForIssue(prs, issue, config, { preferDraft = null } = {}) 
   const prefix = config?.branchPrefix;
   const onBranch = prefix ? pick(open.filter((p) => issueFromBranch(prefix, p.headRefName) === issue)) : null;
   if (onBranch) return onBranch;
-  const closing = open.filter((p) => (p.closes || (p.closingIssuesReferences?.nodes ?? p.closingIssuesReferences ?? []).map((c) => c.number ?? c)).includes(issue));
+  // Like prLink: a PR on another issue's branch belongs to that issue, even when it also closes this one.
+  const closing = open.filter((p) => !(prefix && issueFromBranch(prefix, p.headRefName))).filter((p) => (p.closes || (p.closingIssuesReferences?.nodes ?? p.closingIssuesReferences ?? []).map((c) => c.number ?? c)).includes(issue));
   return pick(closing);
 }
 

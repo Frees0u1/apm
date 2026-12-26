@@ -915,6 +915,23 @@ test("tick: a Working PR that cannot take its issue's label records a handover-p
   assert.deepEqual(readStalls(engine.state).filter((s) => s.kind === "handover-pr-drift").map((s) => s.issue), [12]);
 });
 
+test("tick: a drift that stays records its stall once, with one stall event (#2131)", async (t) => {
+  const { engine } = setup(t, {
+    issues: [issue(14, ["PendingReview"])],
+    prs: [handoverPr(32, 14, { draft: false, marker: null })],
+  });
+  const { gh } = syncGh();
+  engine.gh = gh;
+  await tick(engine);
+  const first = readStalls(engine.state).find((s) => s.kind === "handover-pr-drift");
+  const events = () => readEvents(engine.dir).filter((e) => e.kind === "stall" && e.key === "handover-pr-drift:14").length;
+  assert.equal(events(), 1);
+  await tick(engine);
+  await tick(engine);
+  assert.equal(events(), 1, "later ticks add no stall event");
+  assert.equal(readStalls(engine.state).find((s) => s.kind === "handover-pr-drift").at, first.at, "the stall keeps its first time");
+});
+
 test("handover PR check: a Manual issue, and one with live work, are left alone (#2131)", async (t) => {
   const { engine, snapshot } = setup(t, {
     issues: [issue(12, ["PendingDesign", "Manual"]), issue(13, ["PendingReview"])],

@@ -377,6 +377,11 @@ test("publisher: a handover with pr null finds the PR by its closing reference w
   // Two closing PRs are ambiguous: none is chosen.
   const two = handoverGh([40, 41].map((number) => ({ number, headRefName: `f/${number}`, isDraft: true, isCrossRepository: false, closingIssuesReferences: [{ number: 12 }] })));
   assert.equal((await makePublisher({ config: base, gh: two })(nullPrRun("design-review"))).missingPr, true);
+  // A PR on another issue's branch belongs to that issue, even when it also closes this one.
+  const other = handoverGh([{ number: 50, headRefName: "agent/issue-100", isDraft: true, isCrossRepository: false, closingIssuesReferences: [{ number: 100 }, { number: 12 }] }]);
+  const res = await makePublisher({ config: base, gh: other })(nullPrRun("design-review"));
+  assert.equal(res.missingPr, true);
+  assert.deepEqual(other.events, ["comment 12"], "nothing is posted or labeled on the other issue's PR");
 });
 
 test("publisher: a design-review handover with no open PR leaves the issue Working and reports a state error (#2131)", async () => {

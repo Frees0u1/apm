@@ -69,7 +69,10 @@ export function syncHandoverPrs(engine, snap) {
       continue;
     }
     drifting.add(issue);
-    recordStall(state, { key: driftKey(issue), kind: DRIFT, role: "implementer", issue, pr: pr.number, reason: driftReason(issue, label, pr, phase) }, now);
+    // Record once: a new record each tick would reset the stall's age and raise a new stall event every time.
+    const reason = driftReason(issue, label, pr, phase);
+    const known = readStalls(state).some((s) => s.key === driftKey(issue) && s.pr === pr.number && s.reason === reason);
+    if (!known) recordStall(state, { key: driftKey(issue), kind: DRIFT, role: "implementer", issue, pr: pr.number, reason }, now);
   }
   for (const s of readStalls(state)) if (s.kind === DRIFT && !drifting.has(s.issue)) clearStall(state, s.key, now, "the PR label matches its issue, or the work moved on");
   return moved;
