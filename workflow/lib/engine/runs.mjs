@@ -22,7 +22,8 @@ export const TERMINAL_STATES = ["recorded", "failed", "lost", "no_report", "canc
 // States whose report still has to reach routing (the engine collects, publishes and routes them).
 export const OPEN_STATES = ["suspended", "ended", "reported", "published"];
 export const OWNING_STATES = [...ACTIVE_STATES, "suspended"];
-export const ownsTarget = (r) => OWNING_STATES.includes(r?.state);
+// A follow-up run keeps its target also while `ended`: collect may still re-ask it, which makes it `running` again.
+export const ownsTarget = (r) => OWNING_STATES.includes(r?.state) || (r?.role === "follow-up" && r.state === "ended");
 
 // from -> allowed next states. Every state may be cancelled until terminal; lost is reachable from any live state.
 export const TRANSITIONS = {
@@ -211,7 +212,8 @@ export const holdsSlot = (r) => isActive(r) && !r.userWaitSuspended && (r.state 
 export function activeByRole(runs) {
   const out = {};
   for (const r of runs) {
-    if (holdsSlot(r)) out[r.role] = (out[r.role] || 0) + 1;
+    // The one follow-up slot is held from admission until the report is read (`ended` and `suspended` included).
+    if (r.role === "follow-up" ? ownsTarget(r) : holdsSlot(r)) out[r.role] = (out[r.role] || 0) + 1;
   }
   return out;
 }

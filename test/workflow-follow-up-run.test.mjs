@@ -10,6 +10,7 @@ import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import { reask } from "../workflow/lib/engine/delivery.mjs";
 import { addFollowUp, getFollowUp, queueFollowUpReport, removeFollowUp } from "../workflow/lib/engine/follow-ups.mjs";
 import { capacityFor } from "../workflow/lib/engine/admit.mjs";
+import { continuationJobFromStopped, retryRun, stoppedSnapshot } from "../workflow/lib/engine/control.mjs";
 import { createLauncher, rolePrompt } from "../workflow/lib/engine/launcher.mjs";
 import { makePublisher } from "../workflow/lib/engine/publisher.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
@@ -201,4 +202,40 @@ test("lost: a follow-up run whose agent is gone stores `unknown`: no stall card,
   assert.match(rep.error, /was lost/);
   assert.equal(readQueueLen(s), 0, "no retry job");
   assert.deepEqual(filesState(s.dir).events.read({ kind: "decision" }), []);
+});
+
+test("slot: an ended run (a re-ask may follow) still holds the one follow-up slot and its id", async (t) => {
+  const s = setup(t);
+  const [a, b] = [add(s, "A"), add(s, "B")];
+  await queueFollowUpReport(s.engine.state, a.id);
+  await tick(s.engine);
+  const first = liveRuns(s)[0];
+  runs.transition(s.dir, first.run, "ended", {}, s.engine.now());
+  assert.match((await queueFollowUpReport(s.engine.state, a.id)).why, /already live/);
+  await queueFollowUpReport(s.engine.state, b.id);
+  await tick(s.engine);
+  assert.equal(liveRuns(s).length, 1, "no second run while the first awaits its re-ask");
+  assert.equal(readQueueLen(s), 1);
+  runs.transition(s.dir, first.run, "ended", {}, s.engine.now());
+  runs.transition(s.dir, first.run, "suspended", {}, s.engine.now());
+  await tick(s.engine);
+  assert.equal(liveRuns(s).length, 1, "a suspended run holds the slot too");
+});
+
+test("retry: a retried or handed-off follow-up run keeps its follow-up id, so the new job is not dropped", async (t) => {
+  const s = setup(t);
+  const f = add(s);
+  await queueFollowUpReport(s.engine.state, f.id);
+  await tick(s.engine);
+  const first = liveRuns(s)[0];
+  s.mem.remove(first.run);
+  for (let i = 0; i < 3; i++) { s.advance(31_000); await tick(s.engine); }
+  const job = retryRun(s.dir, first.run, { by: "maintainer", now: s.engine.now() });
+  assert.equal(job.followUp, f.id);
+  await tick(s.engine);
+  const second = liveRuns(s).find((r) => r.run !== first.run);
+  assert.equal(second?.ref.followUp, f.id);
+  const snap = stoppedSnapshot(second);
+  assert.equal(snap.followUp, f.id);
+  assert.equal(continuationJobFromStopped(snap).followUp, f.id);
 });
