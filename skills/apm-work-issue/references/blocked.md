@@ -19,6 +19,23 @@ Post this comment, then hand back `needs-user`. Never set `Blocked` yourself. Th
 <a question the maintainer can answer directly, or options "A. … / B. …, reply A or B">
 ```
 
+## Sandbox refusal
+
+Use this section when the provider sandbox refused a command of your own work. The command result shows it, for example `fatal: Unable to create '<git dir>/index.lock': Operation not permitted`. A missing broker event is not proof. Do not treat a broker denial as a sandbox refusal. A broker request that a maintainer can grant opens a permission card, so wait for the answer.
+
+A reply on a `needs-user` card cannot change the provider sandbox or a broker denial. Do not ask the maintainer to allow the action. Do this:
+
+1. Record the command, the error text and the path. Replace each private path prefix with a placeholder such as `<git dir>`.
+2. Name a permitted next step, for example a command that needs no write to that path. If none exists, recommend `Blocked` until a kit fix.
+3. Search for a duplicate with `gh issue list --search "<error text>"`. If a defect exists, cite its number. If none exists, file a kit `Bug` with the evidence. Use the filing rule of your role (Phase 1, step 5).
+4. Hand back `needs-user`. The `needs` question says that the provider sandbox refused the action, that a reply cannot change the sandbox, and asks which next step to take. It does not ask for permission.
+
+Example `needs` (`report.language` `zh-CN`) for the refusal of `git commit` in #2160:
+
+```
+provider 沙箱拒绝了 `git commit`（`fatal: Unable to create '<git dir>/index.lock': Operation not permitted`）。回复无法修改沙箱。请选择下一步：A. 等待内核修复（#2166）后继续；B. 改用不需写入该路径的步骤。
+```
+
 ## Recheck an earlier block
 
 An `apm:blocked` or `apm:needs-user` comment marks an earlier block. A reply alone makes the issue eligible again. Check every maintainer input against the newest **Needed**. If the **Needed** has no answer, post a fresh `<!-- apm:blocked -->` comment that says what you read and what is missing. Hand back `needs-user`. Stop.
