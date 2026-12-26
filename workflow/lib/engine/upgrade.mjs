@@ -35,7 +35,7 @@ export function upgradeState(dir, { now = Date.now(), maxVersion = STATE_VERSION
   // Without apm-flow migrate, the stamp stops at the last version that needs no rewrite of live records. An older state
   // that no live record ties to the old state name runs on at that version, with a warning (stateVersionWarning).
   // A directory with no version record is new (assertStateMigrated refused one with live old-state records): it starts current.
-  const target = migrated || !state.doc("version").get() ? STATE_VERSION : Math.min(STATE_VERSION, UNMIGRATED_STAMP);
+  const target = migrated || !state.doc("version").get() ? STATE_VERSION : UNMIGRATED_STAMP;
   const initial = state.doc("version").get()?.v ?? 0;
   checkRecorded(initial);
   if (initial >= target) return null;
