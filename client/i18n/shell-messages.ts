@@ -2,8 +2,10 @@
 // Kept apart from en.ts so neither file passes the file-size limit; en.ts spreads it.
 // A value is a string or a plural object ({ one, other, ... }); `{name}` marks a value from `t(key, values)`.
 import type { Message } from "../../shared/i18n/catalogs/en.mjs";
+import { followUpMessages } from "./follow-up-messages.ts";
 
 export const shellMessages = {
+  ...followUpMessages,
   // The old-data mark over a view that draws the last good answer while the fresh one is on its way (client/KeptMark.tsx).
   "kept.mark": "Old data from {age} ago",
   "kept.mark.a11y": "Showing old data from {age} ago. It updates when the new answer arrives.",

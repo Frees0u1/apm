@@ -372,7 +372,7 @@ Every role can run `list` and `show`. Only the supervisor and the maintainer run
 
 The word "follow-up" has a second meaning in this spec: an event in the inbox of a bound implementer. The two are different. The role `follow-up` is the run of this section.
 
-- **Job.** `{ role: "follow-up", followUp: <id> }`, with no issue and no PR. The queue key and the duplicate check include the follow-up id, so two follow-ups do not count as one. A queued job whose record was removed is dropped.
+- **Job.** `{ role: "follow-up", followUp: <id> }`, with no issue and no PR. The queue key and the duplicate check include the follow-up id, so two follow-ups do not count as one. A queued job whose record was removed is dropped. The `queued` list of `engine panel` has the field `followUp` (the id, else `null`) in the entry of such a job. The `ref` of a run row has `followUp` too. The board shows **Running…** and **Queued** from these two fields. An older engine sends neither field.
 - **Capacity.** The role has the capacity 1. A higher `dispatch.capacity.follow-up` is clamped to 1, so at most one follow-up run is live. A second job waits in the queue. The slot and the duplicate check hold from admission until the report is read, so an `ended` run (a re-ask may follow) and a `suspended` run keep them.
 - **Retry.** A retry, a hand-off and a resume after a hard off keep the follow-up id in the new job.
 - **Start.** The tick admits and starts the job like any other. The run has a detached checkout of the default branch. The role brief names the title, the question, the subject, the hints and the last stored report (`at`, `status`, `summary`, `action`). The role needs no skill.

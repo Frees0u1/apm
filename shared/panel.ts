@@ -21,7 +21,8 @@ export {
 
 /* ---------- Shapes ---------- */
 
-const ref = z.object({ issue: z.number().nullable().optional(), pr: z.number().nullable().optional() }).nullable();
+// `followUp`: the id of the follow-up a `follow-up` run reports on (absent in a panel from an older engine).
+const ref = z.object({ issue: z.number().nullable().optional(), pr: z.number().nullable().optional(), followUp: z.string().nullable().optional() }).nullable();
 const untilSchema = z.union([z.string(), z.object({ labelled: z.string() })]).nullable().optional();
 
 export const stoppedRunSchema = z.object({
@@ -306,6 +307,8 @@ export type MergeQueue = z.infer<typeof mergeQueueSchema>;
 // A job waiting in the engine's queue.json (panel `queued`): `reasons` is admission's refusal, empty until its first try.
 export const queuedJobSchema = z.object({
   role: z.string().nullable(), phase: z.string().nullable().default(null), issue: z.number().nullable().default(null), pr: z.number().nullable().default(null),
+  // The follow-up a `follow-up` job reports on; null for other jobs and in a panel from an older engine.
+  followUp: z.string().nullable().optional(),
   attempt: z.number().default(1), at: z.string().nullable().default(null), reasons: z.array(z.string()).default([]), selfClearing: z.boolean().default(false),
 });
 export type QueuedJob = z.infer<typeof queuedJobSchema>;
@@ -518,6 +521,15 @@ export const forYouItemSchema = z.discriminatedUnion("kind", [
     entry: mergeEntrySchema,
     supervisorStatus: supervisorCardStatusSchema.optional(),
   }),
+  // A follow-up whose latest report needs the maintainer (needs-attention or done) and came after `seenAt`.
+  z.object({
+    key: z.string(),
+    category: z.literal("followUp"),
+    kind: z.literal("followUp"),
+    followUp: z.object({ id: z.string(), title: z.string(), subject: z.number().nullable() }),
+    report: followUpReportSchema,
+    supervisorStatus: supervisorCardStatusSchema.optional(),
+  }),
 ]);
 export type ForYouItem = z.infer<typeof forYouItemSchema>;
 export const inFlightMergeSchema = z.object({
@@ -558,11 +570,13 @@ export const forYouSchema = z.object({
       approval: z.number(),
       run: z.number(),
       pr: z.number(),
-      followUp: z.number().optional(), // the classifier counts follow-up cards; the board feed does not carry them yet
+      followUp: z.number().optional(), // absent in a model that has no follow-up part
     }),
     total: z.number(),
   }),
   inFlight: z.array(inFlightRowSchema),
+  // The follow-up records of the repository for the list (apm.for-you); absent in a panel from an older engine.
+  followUps: z.array(followUpRowSchema).optional(),
   // The 2 newest merges, newest first. `at` is an ISO time.
   recentlyMerged: z.array(mergedRowSchema).default([]),
 });

@@ -312,6 +312,12 @@ export const engineTickNow = defineRpc({ name: "apm.engine.tick", input: repoIn,
 // work, or returns alreadyRunning with the live run's metadata when the same implementer run is already active.
 export const startWork = defineRpc({ name: "apm.work.start", input: repoIn.extend({ issue: z.number().int().positive() }), output: startWorkResultSchema });
 // Pause, resume and close one piece of work (an issue and its PR) through `apm-flow work`. Close is for good, so it needs a reason.
+// The follow-up actions through `apm-flow follow-up report|remove|seen`. Report answers `queued: false` with the engine's
+// reason when a job or a live run for the item exists: that is no error, the item already shows Queued or Running.
+const followUpIn = repoIn.extend({ id: z.string().regex(/^fu-\d+$/) });
+export const followUpReport = defineRpc({ name: "apm.follow-up.report", input: followUpIn, output: ok.extend({ queued: z.boolean(), why: z.string().optional() }) });
+export const followUpRemove = defineRpc({ name: "apm.follow-up.remove", input: followUpIn, output: ok });
+export const followUpSeen = defineRpc({ name: "apm.follow-up.seen", input: followUpIn, output: ok });
 export const workPause = defineRpc({ name: "apm.work.pause", input: repoIn.extend({ issue: z.number().int().positive(), reason: z.string().optional() }), output: ok });
 export const workResume = defineRpc({ name: "apm.work.resume", input: repoIn.extend({ issue: z.number().int().positive() }), output: ok });
 export const workClose = defineRpc({ name: "apm.work.close", input: repoIn.extend({ issue: z.number().int().positive(), reason: z.string().trim().min(1) }), output: ok });

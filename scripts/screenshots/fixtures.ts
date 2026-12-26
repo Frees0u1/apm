@@ -140,7 +140,7 @@ const out = {
   [agentStats.name]: agentStatsOk.parse(scenario === "alltime" ? { ...statsFixture(), since: null, delivery: null } : scenario === "nodelivery" ? { ...statsFixture(), delivery: null } : statsFixture()),
   [configGet.name]: {
     repo: REPO, profile: activeProfile, revision: "r1", warnings: [RENAMED_WARNING], errors: [], file: `profiles/${activeProfile}.yml`,
-    config: { dispatch: { capacity: { implementer: 2, planner: 1, verifier: 2 }, maxOpenIssues: null, provider: top3 ? "codex" : "claude", ...(top3 ? { providers: ["codex", "claude", "agy:gemini"] } : {}), permissionMode: "accept-edits", backlog: { enabled: true } }, quota: { enabled: true, pausePercent: 90 }, review: { maxReviewers: 1 }, maintainers: ["maintainer"], notifications: { events: { "pr.merged": { channel: "inbox" }, "report.status": { channel: "off" }, "engine.stalled": { channel: "push", modes: { autopilot: "inbox" } } } } },
+    config: { dispatch: { capacity: { implementer: 2, planner: 1, verifier: 2 }, maxOpenIssues: null, provider: top3 ? "codex" : "claude", ...(top3 ? { providers: ["codex", "claude", "agy:gemini"] } : {}), permissionMode: "accept-edits", backlog: { enabled: true } }, quota: { enabled: true, pausePercent: 90 }, review: { maxReviewers: 1 }, maintainers: ["maintainer"], ...(scenario === "follow-ups-paused" ? { followUps: { schedule: false } } : {}), notifications: { events: { "pr.merged": { channel: "inbox" }, "report.status": { channel: "off" }, "engine.stalled": { channel: "push", modes: { autopilot: "inbox" } } } } },
     sources: {
       "dispatch.capacity.implementer": { layer: "runtime", id: "o1", by: "maintainer", reason: "land one at a time", until: "2026-12-11T18:00:00Z" },
       "dispatch.capacity.planner": { layer: "profile", profile: activeProfile }, "dispatch.capacity.verifier": { layer: "kit" }, "dispatch.maxOpenIssues": { layer: "kit" },
@@ -229,6 +229,43 @@ if (scenario === "repos") {
 // not know (the merge queue) is stripped there.
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 const minute = 60_000;
+// The follow-up scenarios (docs/design.md section 12): follow-ups (the list, a report with History, a no-quota skip), follow-ups-running,
+// follow-ups-queued, follow-ups-paused (Pause all: each active next time shows Paused) and follow-ups-resumed (the times passed: Due now).
+// Open the list with `--open "Open the follow-up list"`, then for the removal confirmation `--open "Open the follow-up list > Remove"`.
+const followUpScenario = scenario.startsWith("follow-ups");
+const hour = 3600_000;
+const followUpReport = (status: string, hoursAgo: number, summary: string, changes: string[], action: string | null) => ({ at: ago(hoursAgo * hour), run: null, status, summary, changes, action });
+const stillWaiting = scenario === "follow-ups-paused" || scenario === "follow-ups-resumed";
+const nextAt = (hoursAhead: number) => new Date(Date.now() + (stillWaiting ? -3 : hoursAhead) * hour).toISOString();
+const followUpRows = followUpScenario ? [
+  {
+    id: "fu-1", title: "Do all queued PRs appear on the board?", subject: 58, schedule: { time: "09:00", days: ["daily"] }, scheduleOn: true, nextReportAt: nextAt(20), lastSkip: null, seenAt: null,
+    reports: [
+      followUpReport("on-track", 50, "All eight queued PRs appear on the board.", ["No change since the last report."], null),
+      followUpReport("needs-attention", 26, "Three queued PRs are missing from the board.", ["Two PRs left the queue.", "One PR has no issue link."], "Check the issue links of #203, #207 and #211."),
+      followUpReport("needs-attention", 2, "One queued PR is still missing from the board.", ["Two of three PRs came back."], "Check the issue link of #211."),
+    ],
+  },
+  {
+    id: "fu-2", title: "Live updates rollout", subject: 207, schedule: { time: "15:20", days: ["daily"] }, scheduleOn: true, nextReportAt: nextAt(6), lastSkip: null, seenAt: null,
+    reports: [followUpReport("done", 3, "All 24 clients use the new flow.", ["The last two clients switched today."], "Remove this follow-up.")],
+  },
+  {
+    id: "fu-3", title: "Weekly agent cost", subject: null, schedule: { time: "14:30", days: ["mon"] }, scheduleOn: false, nextReportAt: null, lastSkip: null, seenAt: null,
+    reports: [followUpReport("on-track", 30, "This week's total is $54.", ["Costs fell by $6."], null)],
+  },
+  {
+    id: "fu-4", title: "Queue documentation", subject: 57, schedule: { time: "09:00", days: ["mon", "tue", "wed", "thu", "fri"] }, scheduleOn: true, nextReportAt: nextAt(22),
+    lastSkip: { at: ago(4 * hour), reason: "no quota: claude 98%; codex paused: manual" }, seenAt: null,
+    reports: [followUpReport("unknown", 40, "No support data since Tuesday.", ["The daily export stopped."], "Check the export.")],
+  },
+  { id: "fu-5", title: "Docs search usage", subject: null, schedule: null, scheduleOn: false, nextReportAt: null, lastSkip: null, seenAt: null, reports: [] },
+] : [];
+const followUpRun = scenario === "follow-ups-running" || scenario === "follow-ups-queued" ? [{
+  run: "r9", role: "follow-up", phase: "follow-up", ref: { issue: null, pr: null, followUp: scenario === "follow-ups-queued" ? "fu-3" : "fu-1" }, state: "running", attempt: 1, provider: "claude", model: "sonnet", startedBy: { kind: "maintainer" },
+  times: { admitted: ago(minute), updated: ago(4_000) }, note: null, agentId: "a9", title: null, slot: true, result: null, delivery: null, routed: null,
+}] : [];
+const followUpQueued = scenario === "follow-ups-queued" ? [{ role: "follow-up", phase: "follow-up", issue: null, pr: null, followUp: "fu-1", attempt: 1, at: ago(30_000), reasons: [], selfClearing: false }] : [];
 const entry = (pr: number, stage: string, why: string, over: object = {}) =>
   // The head is the fixture PR's head (pr() above), so the For you model matches a queued PR to its entry.
   ({ pr, issue: pr * 10, title: `Change ${pr}`, head: `abc${pr}00`, approvedHead: `abc${pr}00`, approvedBy: "maintainer", approvedVia: "maintainer", stage, why, clears: null, needsYou: false, attempts: null, until: null, ...over });
@@ -481,12 +518,13 @@ const apmEvents = {
   "apm.runs": runsFeedSchema.parse({
     repo: REPO, error: null, runsTotal: 3, runsMore: 0, runsCursor: null,
     queued: [
+      ...followUpQueued,
       { role: "implementer", phase: "revise", issue: 43, pr: null, attempt: 1, at: ago(4 * minute), reasons: ["capacity: 2 of 2 implementer slots busy"], selfClearing: false },
       { role: "verifier", phase: null, issue: null, pr: 66, attempt: 1, at: ago(2 * minute), reasons: ["verifier not started: claude paused (quota)"], selfClearing: true },
       { role: "implementer", phase: "revise", issue: 530, pr: 53, attempt: 1, at: ago(3 * minute), reasons: ["capacity: 2 of 2 implementer slots busy"], selfClearing: false },
       { role: "implementer", phase: "ci-fix", issue: 686, pr: 687, attempt: 1, at: ago(2 * minute), reasons: ["capacity: 2 of 2 implementer slots busy"], selfClearing: false },
     ],
-    runs: [{
+    runs: [...followUpRun, {
       run: "r1", role: "implementer", phase: "implement", ref: { issue: 70, pr: null }, state: "running", attempt: 1, provider: "claude", model: "sonnet", startedBy: { kind: "engine" },
       times: { admitted: ago(5 * minute), updated: ago(5_000) }, note: null, agentId: "a1", title: "Board: show merge queue rows", slot: true, result: null, delivery: null, routed: null,
     }, {
@@ -556,8 +594,9 @@ const forYouEvent = () => {
     prs, decisions: box.decisions, permissions: box.permissions, noVerdict: box.noVerdict, mergeQueue: box.mergeQueue,
     runs: runs.runs, queued: runs.queued ?? [], bindings: new Map(), reviews: new Map(),
     ...(scenario === "autopilot" ? { supervisorMode: "autopilot", supervisorInbox: autopilotInbox } : {}),
+    followUps: followUpRows,
   } as Parameters<typeof classifyForYou>[0]);
-  return { repo: REPO, forYou, error: null };
+  return { repo: REPO, forYou: { ...forYou, followUps: followUpRows }, error: null };
 };
 const initialForYou = forYouEvent();
 apmEvents["apm.for-you"] = initialForYou;
