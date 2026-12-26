@@ -74,6 +74,7 @@ function doingOf(s) {
     case "planner": return "The planner";
     case "merge": return "The merge";
     case "orphan": return "The work";
+    case "handover-pr-drift": return "The engine's label check";
     default: return `The ${s.retry?.job?.role ?? s.kind}`;
   }
 }
@@ -144,6 +145,12 @@ function retryOption(s, original) {
         label: "Resume work", labelMsg: { key: "kit.decision.stalled.retryOrphan.label" },
         effect: `starts an implementer on #${s.issue} to pick up from the latest state on GitHub`,
         effectMsg: { key: "kit.decision.stalled.retryOrphan.effect", vars: { issue: s.issue } },
+      };
+    case "handover-pr-drift":
+      return {
+        label: "Check the label again", labelMsg: { key: "kit.decision.stalled.retryHandoverSync.label" },
+        effect: `checks the label of PR #${s.pr} against its issue again on the next tick`,
+        effectMsg: { key: "kit.decision.stalled.retryHandoverSync.effect", vars: { pr: s.pr } },
       };
     default: {
       const role = s.retry?.job?.role ?? s.kind;

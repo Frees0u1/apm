@@ -15,6 +15,7 @@ import { stateOf, filesState } from "../workflow/lib/engine/state/index.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
 import * as implementers from "../workflow/lib/engine/implementers.mjs";
 import { readStalls } from "../workflow/lib/engine/stalls.mjs";
+import { syncHandoverPrs } from "../workflow/lib/engine/handover-sync.mjs";
 import { readReview } from "../workflow/lib/engine/reviews.mjs";
 import { endQuiesce, quiesced, quiescedTick, startQuiesce } from "../workflow/lib/engine/quiesce.mjs";
 import { releaseLease } from "../workflow/lib/engine/lease.mjs";
@@ -866,4 +867,76 @@ test("autoResumeUnpushed: once only, and never without commits on no remote (#19
   implementers.beginTurn(state, 12, { run: "r3", kind: "implement" }, 5);
   implementers.endTurn(state, 12, "r3", "awaiting-approval", 6);
   assert.equal(implementers.readBinding(state, 12).counts.unpushedResumes, 0);
+});
+
+// A handover that missed its PR leaves the PR Working while the issue is PendingDesign or PendingReview.
+const handoverPr = (number, issueNo, { draft, marker, labels = ["Working"] }) => ({
+  ...bare(number, issueNo), isDraft: draft, labels: labels.map((name) => ({ name })),
+  comments: marker ? [{ body: `<!-- apm:report -->\n<!-- apm:${marker} -->\nHandover.`, at: "2026-12-06T09:00:00Z", login: "apm-bot[bot]", bot: true }] : [],
+});
+const syncGh = () => {
+  const moves = [];
+  return { moves, gh: { json: () => null, setState: (n, _states, to) => moves.push([n, to]) } };
+};
+
+test("tick: a Working PR takes the PendingDesign or PendingReview label of its issue when its draft state and phase marker match (#2131)", async (t) => {
+  const { engine } = setup(t, {
+    issues: [issue(12, ["PendingDesign"]), issue(13, ["PendingReview"])],
+    prs: [handoverPr(30, 12, { draft: true, marker: "design-review" }), handoverPr(31, 13, { draft: false, marker: "awaiting-approval" })],
+  });
+  const { moves, gh } = syncGh();
+  engine.gh = gh;
+  const res = await tick(engine);
+  assert.deepEqual(moves.sort((a, b) => a[0] - b[0]), [[30, "PendingDesign"], [31, "PendingReview"]]);
+  assert.deepEqual(res.handoverSync.map((m) => m.pr).sort(), [30, 31]);
+  assert.deepEqual(readStalls(engine.state), []);
+});
+
+test("tick: a Working PR that cannot take its issue's label records a handover-pr-drift stall, which clears when the drift ends (#2131)", async (t) => {
+  const { engine, snapshot } = setup(t, {
+    issues: [issue(12, ["PendingDesign"]), issue(14, ["PendingReview"]), issue(15, ["PendingReview"])],
+    prs: [
+      handoverPr(30, 12, { draft: false, marker: "design-review" }), // accepted already, but the issue says PendingDesign
+      handoverPr(32, 14, { draft: false, marker: null }), // no phase marker
+      handoverPr(33, 15, { draft: false, marker: "awaiting-approval", labels: ["PendingReview"] }), // already labeled
+    ],
+  });
+  const { moves, gh } = syncGh();
+  engine.gh = gh;
+  await tick(engine);
+  assert.deepEqual(moves, []);
+  const stalls = readStalls(engine.state).filter((s) => s.kind === "handover-pr-drift");
+  assert.deepEqual(stalls.map((s) => [s.issue, s.pr]).sort(), [[12, 30], [14, 32]]);
+  assert.match(stalls.find((s) => s.issue === 14).reason, /newest phase marker is missing/);
+  // The maintainer labels PR 32 by hand: its stall is cleared on the next tick.
+  snapshot.prs[1] = handoverPr(32, 14, { draft: false, marker: null, labels: ["PendingReview"] });
+  engine.github = { refresh: () => ({ ...snapshot, at: new Date(engine.now()).toISOString() }) };
+  await tick(engine);
+  assert.deepEqual(readStalls(engine.state).filter((s) => s.kind === "handover-pr-drift").map((s) => s.issue), [12]);
+});
+
+test("handover PR check: a Manual issue, and one with live work, are left alone (#2131)", async (t) => {
+  const { engine, snapshot } = setup(t, {
+    issues: [issue(12, ["PendingDesign", "Manual"]), issue(13, ["PendingReview"])],
+    prs: [handoverPr(30, 12, { draft: true, marker: "design-review" }), handoverPr(31, 13, { draft: false, marker: "awaiting-approval" })],
+  });
+  const { moves, gh } = syncGh();
+  engine.gh = gh;
+  runs.createRun(engine.state, { ...runs.newRun({ run: "live", role: "implementer", issue: 13, pr: 31 }), state: "reported" });
+  assert.deepEqual(syncHandoverPrs(engine, snapshot), []);
+  assert.deepEqual(moves, []);
+});
+
+test("tick: a design-review handover with no open PR stalls the implementer with the reason (#2131)", async (t) => {
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
+  engine.publisher = async () => ({ published: true, target: 12, comment: "posted", missingPr: true, stateError: "no open PR found for #12" });
+  const run = (await tick(engine)).started[0].run;
+  mem.finish(run, report({ run, role: "implementer", issue: 12, pr: null, status: "design-review", next: "maintainer" }));
+  advance(30_000);
+  await tick(engine);
+  advance(30_000);
+  await tick(engine);
+  assert.equal(runs.readRun(dir, run).routed.next, "stall");
+  assert.match(implementers.readBinding(filesState(dir), 12).stall.reason, /design-review handover of run .* has no open PR: no open PR found for #12/);
+  assert.ok(readStalls(engine.state).some((s) => s.issue === 12 && s.kind === "implementer"));
 });

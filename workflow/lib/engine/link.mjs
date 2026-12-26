@@ -21,6 +21,24 @@ export function prLink(pr, snap, config) {
   return taken ? { issue: null, via: null } : { issue, via: "closes" };
 }
 
+// The open PR an issue's handover belongs to, from a list of open PRs (gh `pr list` or the snapshot): the PR on the
+// branch `<branchPrefix><issue>` first, else the one PR that closes the issue (`closes` or `closingIssuesReferences`).
+// A cross-repository PR never counts. Null when there is none, or when several closing PRs leave it ambiguous.
+// `preferDraft` (a design-review handover) and `preferDraft: false` narrow several candidates by their draft state.
+export function openPrForIssue(prs, issue, config, { preferDraft = null } = {}) {
+  const open = (prs || []).filter((p) => p && !p.isCrossRepository);
+  const pick = (list) => {
+    if (list.length <= 1) return list[0] ?? null;
+    const narrowed = preferDraft == null ? list : list.filter((p) => Boolean(p.isDraft) === preferDraft);
+    return narrowed.length === 1 ? narrowed[0] : null;
+  };
+  const prefix = config?.branchPrefix;
+  const onBranch = prefix ? pick(open.filter((p) => issueFromBranch(prefix, p.headRefName) === issue)) : null;
+  if (onBranch) return onBranch;
+  const closing = open.filter((p) => (p.closes || (p.closingIssuesReferences?.nodes ?? p.closingIssuesReferences ?? []).map((c) => c.number ?? c)).includes(issue));
+  return pick(closing);
+}
+
 // Whether the PR's branch maps to no issue and it closes an open issue that is not Manual, whoever else names that
 // issue. The merge gate uses this, not prLink: another PR appearing on the issue later must never lift the verdict
 // requirement. Manual work gets no verifier (nothing could clear the hold), so a Manual PR, or one that closes only

@@ -1,0 +1,76 @@
+// The handover PR label check (workflow/spec/engine.md, "Handover PR sync"). A handover moves the issue and its PR
+// together (publisher.mjs). When the PR was missed (the report named no PR), the issue is in PendingDesign or
+// PendingReview while its open PR is still Working, so the maintainer's review list and the supervisor watch, which read
+// the PR label, do not show it. Each tick this step labels such a PR like its issue when that is safe, and otherwise
+// records a `handover-pr-drift` stall that names the reason. A stall whose drift ended is cleared.
+import { labelNames } from "../../../shared/queue-order.mjs";
+import { phaseOf } from "../../../shared/markers.mjs";
+import { pausedWork } from "../config/runtime.mjs";
+import { hasManualLabel, STATES } from "../protocol.mjs";
+import { snapshotGh } from "./snapshot.mjs";
+import { workFacts } from "./blocked.mjs";
+import { openPrForIssue } from "./link.mjs";
+import { runtimeGates } from "./admit.mjs";
+import { clearStall, readStalls, recordStall } from "./stalls.mjs";
+
+export const DRIFT = "handover-pr-drift";
+export const driftKey = (issue) => `${DRIFT}:${issue}`;
+
+// What a PR must look like before it takes the issue's label: its draft state and its newest phase marker.
+const EXPECTED = { PendingDesign: { draft: true, phase: "design-review" }, PendingReview: { draft: false, phase: "awaiting-approval" } };
+
+// The newest phase marker in the PR's comments, or null.
+function newestPhase(gh, pr) {
+  const phased = gh.issueItems(pr.number).filter((i) => phaseOf(i.body)).sort((a, b) => String(a.at).localeCompare(String(b.at))).at(-1);
+  return phased ? phaseOf(phased.body) : null;
+}
+
+const driftReason = (issue, label, pr, phase) => {
+  const want = EXPECTED[label];
+  const has = `${pr.isDraft ? "a draft" : "ready for review"}, and its newest phase marker is ${phase ? `apm:${phase}` : "missing"}`;
+  return `#${issue} is ${label}, but PR #${pr.number} is still Working and cannot take that label by itself: it is ${has} (it needs ${want.draft ? "a draft" : "ready for review"} and apm:${want.phase})`;
+};
+
+// The open issues in a handover state that a tick may touch (not Manual, Epic, held or paused), each with its state.
+function candidates(engine, snap) {
+  const held = engine.store ? runtimeGates(engine.store).held : [];
+  const paused = engine.store ? pausedWork(engine.store) : [];
+  return (snap.issues || []).flatMap((issue) => {
+    const labels = labelNames(issue);
+    const label = ["PendingDesign", "PendingReview"].find((s) => labels.includes(s));
+    const skipped = !label || hasManualLabel(issue) || labels.includes("Epic") || held.some((h) => h.issue === issue.number) || paused.some((p) => p.issue === issue.number);
+    return skipped ? [] : [{ issue: issue.number, label }];
+  });
+}
+
+// Returns the PRs it labeled: [{ issue, pr, state }]. A dry run labels nothing and records nothing.
+export function syncHandoverPrs(engine, snap) {
+  if (!snap || !engine.gh || engine.dryRun) return [];
+  const { state, config } = engine;
+  const { live } = workFacts({ dir: engine.dir, state });
+  const gh = snapshotGh(engine.gh, snap);
+  const held = engine.store ? runtimeGates(engine.store).held : [];
+  const now = engine.now();
+  const drifting = new Set();
+  const moved = [];
+  for (const { issue, label } of candidates(engine, snap)) {
+    const want = EXPECTED[label];
+    const pr = openPrForIssue(snap.prs, issue, config, { preferDraft: want.draft });
+    if (!pr || !labelNames(pr).includes("Working") || hasManualLabel(pr) || held.some((h) => h.pr === pr.number)) continue;
+    // Work is about to start or end on it: change nothing, and keep a stall already recorded until the work is done.
+    if (live(issue, pr.number)) {
+      drifting.add(issue);
+      continue;
+    }
+    const phase = newestPhase(gh, pr);
+    if (Boolean(pr.isDraft) === want.draft && phase === want.phase) {
+      engine.gh.setState(pr.number, STATES, label); // lifecycle: sync-handover-pr
+      moved.push({ issue, pr: pr.number, state: label });
+      continue;
+    }
+    drifting.add(issue);
+    recordStall(state, { key: driftKey(issue), kind: DRIFT, role: "implementer", issue, pr: pr.number, reason: driftReason(issue, label, pr, phase) }, now);
+  }
+  for (const s of readStalls(state)) if (s.kind === DRIFT && !drifting.has(s.issue)) clearStall(state, s.key, now, "the PR label matches its issue, or the work moved on");
+  return moved;
+}

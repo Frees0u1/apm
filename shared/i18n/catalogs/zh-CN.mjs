@@ -33,6 +33,8 @@ export default {
     "kit.decision.stalled.retryMerge.effect": "如果 PR #{pr} 仍处于就绪状态，将在下次检查时重试合并",
     "kit.decision.stalled.retryOrphan.label": "恢复工作",
     "kit.decision.stalled.retryOrphan.effect": "在 #{issue} 上启动 implementer，从 GitHub 最新状态继续",
+    "kit.decision.stalled.retryHandoverSync.label": "重新检查标签",
+    "kit.decision.stalled.retryHandoverSync.effect": "下次检查时，重新核对 PR #{pr} 与其 issue 的标签",
     "kit.decision.stalled.retryRole.label": "重新运行 {role}",
     "kit.decision.stalled.retryRole.effect": "在有可用 provider 时为 {target} 启动新的 {role} 运行",
     "kit.decision.stalled.fresh.label": "从 GitHub 重新开始",
