@@ -6,8 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { Missing, openSession } from "../scripts/bench-tabs/harness.ts";
-import { median, renderFirst, renderHeader, renderNotes, renderTable, summarize } from "../scripts/bench-tabs/format.mjs";
+import { jsonBytes, Missing, openSession } from "../scripts/bench-tabs/harness.ts";
+import { median, renderBytes, renderFirst, renderHeader, renderNotes, renderTable, summarize } from "../scripts/bench-tabs/format.mjs";
 import { resolveBenchIdentity } from "../scripts/bench-tabs/identity.mjs";
 import { FIRST_CONTENT, NOT_TIMED, SHELL, TAB_NAMES, TABS } from "../scripts/bench-tabs/reads.mjs";
 
@@ -99,6 +99,53 @@ test("summarize: warnings pass through and mark the cell, so a dropped run is ne
   assert.match(renderTable(["Docs"], { Docs: s }, null), /\| Docs \| 5 ms\* \| 2 ms\* \|/);
 });
 
+test("jsonBytes: the UTF-8 length of the JSON text, multibyte text included, 0 for no JSON text", () => {
+  assert.equal(jsonBytes({ a: 1 }), 7);
+  assert.equal(jsonBytes("é"), 4); // "\"é\"": two quotes and a two-byte letter
+  assert.equal(jsonBytes("日本"), 8); // two quotes and two three-byte letters
+  assert.equal(jsonBytes(undefined), 0);
+});
+
+test("summarize: bytes are the median per read and the median over runs of the tab sum", () => {
+  const run = (x, y) => ({ cold: { x: { ms: 1, bytes: x }, y: { ms: 2, bytes: y }, z: { ms: 3, bytes: 9999 } }, warm: {} });
+  // z is a shell read and never counts.
+  const s = summarize([run(100, 10), run(300, 30), run(200, 20)], ["x", "y"]);
+  assert.deepEqual(s.reads.map((r) => [r.name, r.bytes]), [["x", 200], ["y", 20]]);
+  assert.equal(s.bytes, 220);
+  // Runs without bytes (an older child) give null, and the timing fields are the same.
+  const none = summarize([{ cold: { x: { ms: 4 } }, warm: {} }], ["x"]);
+  assert.equal(none.bytes, null);
+  assert.equal(none.reads[0].bytes, null);
+  assert.equal(none.cold, 4);
+});
+
+const kindOf = (n) => (n === "feed" ? "sub" : "rpc");
+const bytesOf = (total, ...reads) => ({ bytes: total, reads: reads.map(([name, b]) => ({ name, ms: 1, bytes: b })) });
+
+test("renderBytes: a total row and a row per read, labelled answer or first event, in B or KB", () => {
+  const a = bytesOf(2348, ["feed", 300], ["list", 2048]);
+  assert.equal(renderBytes(["Docs"], { Docs: a }, null, kindOf), [
+    "| Tab | Read | Bytes |",
+    "|---|---|---:|",
+    "| Docs | total | 2.3 KB |",
+    "| Docs | feed (first event) | 300 B |",
+    "| Docs | list (answer) | 2.0 KB |",
+  ].join("\n"));
+});
+
+test("renderBytes: with a base it shows before, after and the change with the percent", () => {
+  const a = bytesOf(1500, ["feed", 500], ["list", 1000]);
+  const b = bytesOf(2500, ["feed", 500], ["list", 2000]);
+  const rows = renderBytes(["Docs"], { Docs: a }, { Docs: b }, kindOf).split("\n");
+  assert.equal(rows[0], "| Tab | Read | Bytes before | Bytes after | Bytes change |");
+  assert.equal(rows[2], "| Docs | total | 2.4 KB | 1.5 KB | -1000 B (-40%) |");
+  assert.equal(rows[3], "| Docs | feed (first event) | 500 B | 500 B | 0 B (0%) |");
+  assert.equal(rows[4], "| Docs | list (answer) | 2.0 KB | 1000 B | -1000 B (-50%) |");
+  // A tab, or a read, that the ref lacks is n/a before; a side with no bytes is –.
+  assert.match(renderBytes(["Docs"], { Docs: a }, {}, kindOf).split("\n")[2], /\| Docs \| total \| n\/a \| 1\.5 KB \| – \|/);
+  assert.match(renderBytes(["Docs"], { Docs: a }, { Docs: bytesOf(null) }, kindOf).split("\n")[3], /\| Docs \| feed \(first event\) \| n\/a \| 500 B \| – \|/);
+});
+
 const all = [{ tab: "Shell", reads: SHELL }, ...TABS];
 const read = (file) => fs.readFileSync(path.join(root, file), "utf8");
 
@@ -160,6 +207,17 @@ test("openSession: one missing method makes only its own read n/a", async () => 
     const s = await openSession({ root: dir, cli: "none", repo: "o/r", checkout: dir });
     await s.readsOf.runsPage();
     await assert.rejects(s.readsOf.attentionPage(), Missing);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("openSession: a read returns its value, so its UTF-8 bytes can be counted", async () => {
+  const dir = stubRoot({ "server/apm.ts": "export const createApm = () => ({ runsPage: async () => ({ title: '日本' }), watch: async (_r, _p, push) => push({ n: 1 }) });" });
+  try {
+    const s = await openSession({ root: dir, cli: "none", repo: "o/r", checkout: dir });
+    assert.equal(jsonBytes(await s.readsOf.runsPage()), 18); // {"title":"日本"}: 12 ASCII bytes and 6 for two letters
+    assert.deepEqual(await s.readsOf.engineStatus(), { n: 1 });
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

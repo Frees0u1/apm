@@ -24,18 +24,22 @@ type Mod = Record<string, Fn>;
 type Obj = Record<string, Fn>;
 
 // `workers` is how many warm workers are alive now: 0 after a worker read means the reads went through the one-run fallback.
-type Session = { readsOf: Record<string, () => Promise<void>>; workers(): number; log: string[]; stop(): void };
+// A read resolves with the value that goes on the wire (an RPC answer or the first pushed event); child.ts counts its bytes.
+type Session = { readsOf: Record<string, () => Promise<unknown>>; workers(): number; log: string[]; stop(): void };
 export type Target = { root: string; cli: string; repo: string; checkout: string };
 
+/** The UTF-8 bytes of the JSON text of a value; a value with no JSON text (undefined) is 0 bytes. */
+export const jsonBytes = (value: unknown): number => Buffer.byteLength(JSON.stringify(value) ?? "", "utf8");
+
 // A watch settles at its first pushed event; a read error that the panel reports in the event counts as a failure.
-async function firstEvent(start: (push: (e: unknown) => void, signal: AbortSignal) => Promise<void>): Promise<void> {
+async function firstEvent(start: (push: (e: unknown) => void, signal: AbortSignal) => Promise<void>): Promise<unknown> {
   const ctl = new AbortController();
   try {
-    await new Promise<void>((resolve, reject) => {
+    return await new Promise<unknown>((resolve, reject) => {
       const done = (e: unknown) => {
         const error = (e as { error?: unknown } | null)?.error;
         if (typeof error === "string" && error) reject(new Error(error));
-        else resolve();
+        else resolve(e);
       };
       start(done, ctl.signal).catch(reject);
     });
@@ -159,7 +163,9 @@ export async function openSession(t: Target): Promise<Session> {
   const aw = (name: string) => need<(...a: unknown[]) => Promise<unknown>>(apm, name, "server/apm.ts apm");
   const part = (p: "status" | "inbox" | "runs" | "runtime") => () => firstEvent((push, signal) => aw("watch")(t.repo, p, push, signal) as Promise<void>);
   // The same arguments as the client: Stats asks for no issue rows, the history pages start at the first page.
-  const readsOf: Record<string, () => Promise<void>> = {
+  // Each read returns what its handler in index.server.ts sends, so the bytes match the wire: whoami, boardPrs, boardIssues
+  // and docsList reshape the server answer there, and the same shape is built here.
+  const readsOf: Record<string, () => Promise<unknown>> = {
     engineStatus: part("status"),
     inbox: part("inbox"),
     runsFeed: part("runs"),
@@ -168,24 +174,32 @@ export async function openSession(t: Target): Promise<Session> {
     forYouFeed: () => firstEvent((push, signal) => aw("watchForYou")(t.repo, push, signal) as Promise<void>),
     // The client sends dayStart (midnight); the handler (apm.ts sidebarHandler) lists the configured repositories.
     sidebarSummary: () => firstEvent((push, signal) => aw("watchSidebar")([t.repo], new Date().setHours(0, 0, 0, 0), push, signal) as Promise<void>),
-    whoami: async () => { await need<() => Promise<unknown>>(gh, "cachedLogin", "server/gh.ts")(); },
-    boardPrs: async () => { await need<(fresh?: boolean, repo?: string) => Promise<unknown>>(board, "listPrs", "server/board.ts")(false, t.repo); },
-    boardPrPreview: async () => { await need<(repo: string) => Promise<unknown>>(board, "prPreview", "server/board.ts")(t.repo); },
-    boardIssuePreview: async () => { await need<(repo: string) => Promise<unknown>>(board, "issuePreview", "server/board.ts")(t.repo); },
-    boardIssues: async () => { await need<(repo?: string) => Promise<unknown>>(board, "listIssues", "server/board.ts")(t.repo); },
-    attentionPage: async () => { await aw("attentionPage")(t.repo); },
-    runsPage: async () => { await aw("runsPage")(t.repo); },
-    lineAt: async () => { await aw("lineAt")(t.repo); },
+    whoami: async () => ({ user: await need<() => Promise<unknown>>(gh, "cachedLogin", "server/gh.ts")(), error: null }),
+    boardPrs: async () => {
+      const { items, errors, supervisors, repos } = await need<(fresh?: boolean, repo?: string) => Promise<Record<string, unknown>>>(board, "listPrs", "server/board.ts")(false, t.repo);
+      return { prs: items, repos, errors, supervisors };
+    },
+    boardPrPreview: async () => need<(repo: string) => Promise<unknown>>(board, "prPreview", "server/board.ts")(t.repo),
+    boardIssuePreview: async () => need<(repo: string) => Promise<unknown>>(board, "issuePreview", "server/board.ts")(t.repo),
+    boardIssues: async () => {
+      const { items, errors, states, repoStates, blocked, blockedLabels, supervisors, repos } = await need<(repo?: string) => Promise<Record<string, unknown>>>(board, "listIssues", "server/board.ts")(t.repo);
+      return { issues: items, repos, errors, states, repoStates, blocked, blockedLabels, supervisors };
+    },
+    attentionPage: async () => aw("attentionPage")(t.repo),
+    runsPage: async () => aw("runsPage")(t.repo),
+    lineAt: async () => aw("lineAt")(t.repo),
     agentStats: async () => {
       const r = await need<(p: unknown, a: unknown) => Promise<unknown>>(stats, "agentStats", "server/stats.ts stats")(paseo, { repo: t.repo, window: "7d", issues: { offset: 0, limit: 0 } }) as { status: string; message: string };
       if (r.status === "error") throw new Error(r.message);
       if (r.status === "no-checkout") throw new Error("no checkout for the stats read");
+      return r;
     },
-    statsCheckouts: async () => { await need<(p: unknown) => Promise<unknown>>(stats, "checkouts", "server/stats.ts stats")(paseo); },
+    statsCheckouts: async () => need<(p: unknown) => Promise<unknown>>(stats, "checkouts", "server/stats.ts stats")(paseo),
     supervisorSummary: async () => {
       const r = await need<(p: unknown, a: unknown) => Promise<unknown>>(stats, "supervisorSummary", "server/stats.ts stats")(paseo, { repo: t.repo }) as { status: string; message: string };
       if (r.status === "error") throw new Error(r.message);
       if (r.status === "no-checkout") throw new Error("no checkout for the supervisor summary read");
+      return r;
     },
     // index.server.ts docsCheckout: the checkout is found, then checked against the repository.
     docsList: async () => {
@@ -193,18 +207,17 @@ export async function openSession(t: Target): Promise<Session> {
       const docsList = need<(c: string) => Promise<unknown>>(docs, "list", "server/docs.ts docs");
       const checkout = (await docsCheckout(await checkoutOf(), t.repo)) as string | null;
       if (!checkout) throw new Error(`No checkout of ${t.repo} on this host.`);
-      await docsList(checkout);
+      return { status: "ok", files: await docsList(checkout) };
     },
-    configGet: async () => { await aw("config")(t.repo); },
+    configGet: async () => aw("config")(t.repo),
     // The handler reads the workflow cache: the first open reads GitHub, a warm open does not. A ref from before
     // `readWorkflows` cleared the cache on every open, so it keeps that path and a `--ref` run times its real cost.
     repoWorkflows: async () => {
       if (typeof workflowMod.readWorkflows === "function") {
-        await (workflowMod.readWorkflows as (repos: string[], fresh?: boolean) => Promise<unknown>)([t.repo]);
-        return;
+        return (workflowMod.readWorkflows as (repos: string[], fresh?: boolean) => Promise<unknown>)([t.repo]);
       }
       if (typeof workflowMod.clearWorkflowCache === "function") workflowMod.clearWorkflowCache();
-      await need<(repos: string[]) => Promise<unknown>>(workflowMod, "allWorkflows", "server/workflow.ts")([t.repo]);
+      return need<(repos: string[]) => Promise<unknown>>(workflowMod, "allWorkflows", "server/workflow.ts")([t.repo]);
     },
   };
   return { readsOf, workers: () => (typeof worker.workerCount === "function" ? (worker.workerCount() as number) : -1), log: workerLog, stop: () => { if (typeof worker.stop === "function") worker.stop(); } };
