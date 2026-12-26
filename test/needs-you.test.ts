@@ -5,6 +5,7 @@ import test from "node:test";
 import { APPLIED_TTL_MS, createApplied } from "../client/applied.ts";
 import { CATEGORY_TAG, dropNeeds, filterNeeds, hideNoteForMark, needsFilter, needsPrKeys, NO_COUNTS, prKey, showLegacySupervisorNote, SUPERVISOR_STATUS_TAG, sumCounts, supervisorTagLabel } from "../client/needs-you.ts";
 import { t } from "../client/i18n/index.ts";
+import forYouZhCN from "../client/i18n/zh-CN/for-you.ts";
 import { classifyForYou } from "../shared/for-you.mjs";
 import type { ForYou } from "../shared/panel.ts";
 
@@ -149,4 +150,16 @@ test("a card keeps its draft and focus when the language changes: no React key o
   assert.match(src, /const input = \(labelKey: MessageKey,/);
   assert.match(src, /key=\{`\$\{key\}:\$\{labelKey\}`\}/);
   assert.match(src, /question: q\.subject \|\| FALLBACK_QUESTION,/);
+});
+
+test("a fetch permission card names the domain on Always allow, in English and Chinese; other cards keep the plain label", () => {
+  const src = readFileSync(new URL("../client/NeedsYou.tsx", import.meta.url), "utf8");
+  assert.match(src, /\/\^fetch \(\\S\+\)\$\/\.exec\(pattern \?\? ""\)\?\.\[1\];/);
+  assert.match(src, /domain \? t\("needsYou\.permission\.alwaysAllowDomain", \{ domain \}\) : t\("needsYou\.permission\.alwaysAllow"\)/);
+  assert.match(src, /: alwaysLabel\(t, q\.pattern\)\}/);
+  assert.equal(t("needsYou.permission.alwaysAllowDomain", { domain: "nodejs.org" }), "Always allow nodejs.org");
+  assert.equal(t("needsYou.permission.alwaysAllow"), "Always allow");
+  // The zh-CN part is not a registered catalog yet: read its messages directly.
+  assert.equal(forYouZhCN["needsYou.permission.alwaysAllowDomain"], "始终允许 {domain}");
+  assert.equal(forYouZhCN["needsYou.permission.alwaysAllow"], "始终允许");
 });

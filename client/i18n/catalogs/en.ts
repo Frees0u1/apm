@@ -749,6 +749,7 @@ const clientMessages = {
   "needsYou.permission.allowOnceA11y": "Allow once: {subject}",
   "needsYou.permission.allowedOnce": "Allowed once",
   "needsYou.permission.alwaysAllow": "Always allow",
+  "needsYou.permission.alwaysAllowDomain": "Always allow {domain}",
   "needsYou.permission.allowInAll": "Allow {what} in all profiles",
   "needsYou.permission.alwaysConfirmA11y": "Confirm: always allow {pattern} for the {role} in all profiles",
   "needsYou.permission.alwaysA11y": "Always allow: {pattern}",
