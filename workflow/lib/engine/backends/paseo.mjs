@@ -849,12 +849,14 @@ export function paseoBackend(initialApi, { client: initialClient = null, reconne
           if (currentNow - ts >= MANUAL_USAGE_REFRESH_MS || !reportIds.has(id)) manualRefreshAt.delete(id);
         }
         const allowed = Array.isArray(opts?.providers) ? new Set(opts.providers) : null;
+        const forced = Array.isArray(opts?.force) ? new Set(opts.force) : null;
         const priorRefresh = opts?.lastManualRefreshAt && typeof opts.lastManualRefreshAt === "object" ? opts.lastManualRefreshAt : {};
         const mergedRefresh = { ...priorRefresh };
         for (const [id, ts] of manualRefreshAt) mergedRefresh[id] = Math.max(Number(mergedRefresh[id] ?? -Infinity), ts);
         const staleIds = reports.filter((r) => {
           if (r?.refresh !== "manual" || typeof r.id !== "string" || !r.id) return false;
           if (allowed && !allowed.has(r.sourceId)) return false;
+          if (forced?.has(r.sourceId)) return true;
           const last = Number(mergedRefresh[r.id] ?? -Infinity);
           if (Number.isFinite(last) && currentNow - last < MANUAL_USAGE_REFRESH_MS) return false;
           const at = Date.parse(r.successfulAt ?? r.fetchedAt ?? "");
