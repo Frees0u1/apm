@@ -89,3 +89,26 @@ test("the explain hint never holds the text null (#2072)", () => {
   assert.ok(!String(bare.hint).includes("null"), bare.hint);
   assert.ok(!String(bare.hint).includes('match: "command'), bare.hint);
 });
+
+test("stdin fold and version reads", () => {
+  const allowed = [
+    "gh pr diff 1 --repo o/r | grep x | fold -w 200",
+    "apm-flow --version", "node bin/apm-flow.mjs --version",
+    ...["", " -b", " -s", " -w 200", " -w200", " -bsw 200", " --bytes",
+      " --spaces", " --width=200", " --width 200"].map((option) => "fold" + option),
+  ];
+  const blocked = [
+    "fold -w 200 /etc/passwd", "fold -w 200 < /etc/passwd", "echo x | fold > /etc/file",
+    "echo /etc/passwd | xargs fold -w 200", "env fold", "env apm-flow --version",
+    "npx apm-flow --version", "apm-flow --version extra",
+    "node /outside/bin/apm-flow.mjs --version", "node ../bin/apm-flow.mjs --version",
+    "node ~/bin/apm-flow.mjs --version",
+  ];
+  const readOnlyBlocked = ["fold file", "fold --", "echo x | fold > file", "apm-flow --version > file"];
+  for (const role of ["supervisor", "implementer", "setup"]) {
+    const decision = (line) => explainJson(role, line).decision;
+    for (const line of allowed) assert.equal(decision(line), "allow", role + " " + line);
+    const writer = role === "implementer" || role === "setup";
+    for (const line of writer ? blocked : [...blocked, ...readOnlyBlocked]) assert.notEqual(decision(line), "allow", role + " " + line);
+  }
+});
