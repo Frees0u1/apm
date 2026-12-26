@@ -169,6 +169,7 @@ export function formatEngineStatus(dir, runs, now = Date.now(), { currentVersion
   const lines = [
     h ? `Engine       last tick ${age(h.lastTick, now)} ago on ${h.host} (${h.durationMs} ms)${engineAlerts(h, now).map((a) => ` · ${a.text}`).join("")}${h.error ? ` · error: ${h.error}` : ""}` : "Engine       no tick yet (apm-flow engine tick)",
     ...(slowest.length ? [`Slowest      ${slowest.map(([n, ms]) => `${n} ${ms} ms`).join(" · ")}`] : []),
+    ...(h?.gh ? [`gh calls     ${h.gh.calls} calls · ${h.gh.ms} ms (last tick)`] : []),
     ...(quiet ? [`Quiesced     until ${quiet.until}${quiet.reason ? ` (${quiet.reason})` : ""}: no tick runs a step`] : []),
     ...(versionLine ? [versionLine] : []),
     `Snapshot    ${h?.snapshotAt ? `${age(h.snapshotAt, now)} old` : "none"}`,
