@@ -129,7 +129,7 @@ test("a missing or corrupt history reads as empty; the quota step still runs", a
 });
 
 test("the plan a provider reports (Team 5x, plus) travels from the report to the panel's quota; none stays null", async () => {
-  const { usageFromReports } = await import("../workflow/lib/engine/backends/paseo.mjs");
+  const { usageFromReports } = await import("../workflow/lib/engine/backends/test-support.mjs");
   const { usageFor } = await import("../workflow/lib/engine/quota.mjs");
   const win = { id: "five_hour", label: "Session", usedPct: 20, resetsAt: new Date(T0 + 60 * MIN).toISOString() };
   const usage = normalizeUsage(usageFromReports({ reports: [
