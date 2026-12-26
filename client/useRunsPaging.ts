@@ -8,12 +8,23 @@ import { useRpc } from "@getpaseo/plugin/client";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { attentionPage, filterRuns, runGet, runsPage, type AttentionPage, type RunDetail, type RunFilter, type RunRow, type RunsPage } from "../shared/contracts";
 import { msg } from "./kit";
-import { createRunsTracker, type SectionsSnap } from "./runsSections.ts";
+import { createRunsTracker, type KeptPages, type SectionsSnap } from "./runsSections.ts";
+import { keptGet, keptPut } from "./kept-data.ts";
+import { keptKey } from "./kept-read.ts";
 import { useLatest } from "./useLatest";
 import { timeRpc } from "./useTabTiming";
 
 // The Runs sections are Agents › Lite's (client/tab-timings.ts).
 const AGENTS_VIEW: readonly string[] = ["agents"];
+
+// The first page of each section is kept per repository (client/kept-read.ts): the store holds the answer of the contract.
+const KEPT_PAGES: KeptPages = {
+  get: (repo, section) => {
+    const hit = section === "attention" ? keptGet(repo, keptKey(attentionPage.name), attentionPage.output) : keptGet(repo, keptKey(runsPage.name), runsPage.output);
+    return hit ? { page: hit.value, savedAt: hit.savedAt } : null;
+  },
+  put: (repo, section, page) => { keptPut(repo, keptKey(section === "attention" ? attentionPage.name : runsPage.name), page); },
+};
 
 type Feed = { runs: RunRow[]; runsMore: number; runsCursor: string | null; error: string | null };
 
@@ -42,12 +53,13 @@ export function useRunsPaging(repo: string, feed: Feed | null, filter: RunFilter
   // The tracker starts the reads; the guards inside it drop late answers. It stays for the life of this hook.
   const [tracker] = useState(() => createRunsTracker(
     {
-      attentionPage: (r) => timeRpc(attentionPage, () => rpc.attentionCall({ repo: r }), AGENTS_VIEW) as Promise<AttentionPage>,
-      runsPage: (r, before) => timeRpc(runsPage, () => (before === undefined ? rpc.page({ repo: r }) : rpc.page({ repo: r, before })), AGENTS_VIEW) as Promise<RunsPage>,
+      attentionPage: (r, cached) => timeRpc(attentionPage, () => rpc.attentionCall({ repo: r }), AGENTS_VIEW, cached) as Promise<AttentionPage>,
+      runsPage: (r, before, cached) => timeRpc(runsPage, () => (before === undefined ? rpc.page({ repo: r }) : rpc.page({ repo: r, before })), AGENTS_VIEW, cached) as Promise<RunsPage>,
       runRecord: (r, run) => rpc.get({ repo: r, run }).then((d) => (d as RunDetail).run),
     },
     setSnap,
     msg,
+    KEPT_PAGES,
   ));
   // `snap` is a dependency too: the tracker drops a section whose answer arrived under an old key (`dropAttention`,
   // `dropHistory`) and pushes, and the next select reads it again under the current key. Select is idempotent.
@@ -94,9 +106,12 @@ export function useRunsPaging(repo: string, feed: Feed | null, filter: RunFilter
       error: filter === "attention" ? attention?.error ?? null : null,
       // Rows past the one page stay unread; the label keeps the live panel attention count while any remain.
       more: attention?.more ?? 0,
+      keptAt: filter === "attention" ? attention?.keptAt ?? null : null,
     },
     historyRows: history?.runs ?? null,
     historyLoading: filter === "all" && history === null,
-    more: { count: history?.more ?? 0, loading: history?.loading ?? false, error: history?.error ?? null, onPress: () => { tracker.showMore(); } },
+    historyKeptAt: filter === "all" ? history?.keptAt ?? null : null,
+    // Kept rows have no "more" yet: the cursor is from an earlier read (the tracker also refuses it).
+    more: { count: history?.keptAt ? 0 : history?.more ?? 0, loading: history?.loading ?? false, error: history?.error ?? null, onPress: () => { tracker.showMore(); } },
   };
 }
