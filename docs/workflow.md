@@ -125,6 +125,7 @@ Divide the cumulative agent time your account can sustain by the agent time spen
 After an account change, sign in to the new account. Run `apm-flow quota restored <provider>`, for example `apm-flow quota restored agy`.
 Check the output for skipped runs and the provider restart status. If the refresh fails or a window reaches the pause threshold, the command stops without changing state.
 The engine keeps maintainer pauses. It starts fresh agents for suspended work on the same provider. It skips a run if the old agent may have received a resume message.
+The command keeps the cards for skipped runs. It skips the provider restart if another repository uses the provider or the backend cannot confirm that it is idle.
 
 For one waiting run or issue, select **Continue here (fresh agent)** on its quota card. This option requires a recent usage report below the threshold and an unpaused provider.
 

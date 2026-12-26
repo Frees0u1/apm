@@ -13,6 +13,7 @@ import { approveReplacement, listBindings, moveImplementer, readBinding } from "
 import { clearQuotaRejection, deliveryOf, recoveryProviderStatus } from "./recovery.mjs";
 import { freshSession, postEvent, requeueTurn, refusalOf } from "./implementers.mjs";
 import { refreshProviderUsage } from "./quota.mjs";
+import { usageProviderId } from "./models.mjs";
 import { dismissDecisions } from "./decisions.mjs";
 import { relinkReviewer } from "./reviews.mjs";
 import { ACTIVE_STATES, hasHandle, listRuns, ownsTarget, readRun, transition, updateRun } from "./runs.mjs";
@@ -253,6 +254,31 @@ export async function restartRunFresh(engine, run, { by, backend, why }) {
   return true;
 }
 
+async function restartIfIdle(engine, base, backend) {
+  if (!backend.restartProvider) return "skipped: backend has no restart method";
+  for (const run of listRuns(engineState(engine))) {
+    if (parseTarget(run.provider ?? "").provider !== base) continue;
+    if (ACTIVE_STATES.includes(run.state)) return "skipped: live run";
+    if (run.state === "suspended" && await deliveryOf(engine, run) !== "none") return "skipped: possible resume delivery";
+  }
+  // Check the whole daemon, including agents outside this repository.
+  let agents;
+  try {
+    agents = await backend.list();
+  } catch (error) {
+    ignore("cannot check provider activity", error);
+    return "skipped: cannot check backend agents";
+  }
+  if (!Array.isArray(agents)) return "skipped: cannot check backend agents";
+  for (const agent of agents) {
+    if (agent.archived || (["idle", "closed", "error"].includes(agent.status) && !agent.pendingPermissions)) continue;
+    const provider = parseTarget(agent.provider ?? "").provider;
+    if (!provider || usageProviderId(provider) === usageProviderId(base)) return "skipped: live backend agent";
+  }
+  await backend.restartProvider(base);
+  return "restarted";
+}
+
 export async function restoreProviderQuota(engine, provider, { by, backend, now = engine.now() }) {
   const { dir, config, store } = engine;
   const result = await refreshProviderUsage({ config, dir, backend, provider, now, restoring: true });
@@ -261,13 +287,7 @@ export async function restoreProviderQuota(engine, provider, { by, backend, now 
   const matches = (target) => target === provider || target?.startsWith(`${provider}:`);
   const base = parseTarget(provider).provider;
   const runs = listRuns(st);
-  const live = runs.some((r) => ACTIVE_STATES.includes(r.state) && parseTarget(r.provider ?? "").provider === base);
-  let restart = "skipped: backend has no restart method";
-  if (live) restart = "skipped: live run";
-  else if (backend.restartProvider) {
-    await backend.restartProvider(base);
-    restart = "restarted";
-  }
+  const restart = await restartIfIdle(engine, base, backend);
 
   store.removeRuntime((e) => e.kind === "pause" && matches(e.provider) && e.by === "engine" && e.reason?.startsWith("quota:"), { by, reason: "quota restored" });
   for (const pool of Object.keys(st.doc("quota-rejections").get({}) ?? {})) {
@@ -277,15 +297,23 @@ export async function restoreProviderQuota(engine, provider, { by, backend, now 
   const skipped = [];
   for (const r of runs) {
     if (r.state !== "suspended" || !matches(r.provider)) continue;
-    const done = await restartRunFresh(engine, r.run, { by, backend, why: "quota restored" });
-    (done ? restarted : skipped).push(r.run);
+    try {
+      const done = await restartRunFresh(engine, r.run, { by, backend, why: "quota restored" });
+      (done ? restarted : skipped).push(r.run);
+    } catch (error) {
+      if (!["SUPERSEDED", "NOT_WAITING", "ENDED"].includes(error.code)) throw error;
+      skipped.push(r.run);
+    }
   }
+  const issues = new Set();
   for (const b of listBindings(st)) {
-    if (!b.turn && matches(refusalOf(b)?.pinWait?.provider)) freshSession(st, b.issue, by, now);
+    if (b.turn || !matches(refusalOf(b)?.pinWait?.provider)) continue;
+    freshSession(st, b.issue, by, now);
+    issues.add(b.issue);
   }
-  dismissDecisions(st, (d) => d.kind === "quota-handoff" && matches(d.context?.provider ?? runs.find((r) => r.run === d.run)?.provider), "quota restored", now);
+  dismissDecisions(st, (d) => d.kind === "quota-handoff" &&
+    (d.run ? restarted.includes(d.run) : issues.has(d.context?.issue) && matches(d.context?.provider)), "quota restored", now);
   return { provider, restart, restarted, skipped };
-
 }
 
 // The pauses that apply to a target, its own and its base provider's, as admission reads them (admit.mjs pausesOf).
