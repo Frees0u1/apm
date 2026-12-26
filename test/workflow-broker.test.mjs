@@ -2735,3 +2735,26 @@ test("git revert and a git --output file inside the worktree are writes; outside
     assert.deepEqual([ask("implementer", bash(cmd)).decision, ask("implementer", bash(cmd)).rule], ["deny", "rule:git-output outside"], cmd);
   }
 });
+
+test("stdin fold and version reads", () => {
+  const allowed = [
+    "gh pr diff 1 --repo o/r | grep x | fold -w 200",
+    "apm-flow --version", "node bin/apm-flow.mjs --version",
+    ...["", " -b", " -s", " -w 200", " -w200", " -bsw 200", " --bytes",
+      " --spaces", " --width=200", " --width 200"].map((option) => "fold" + option),
+  ];
+  const blocked = [
+    "fold -w 200 /etc/passwd", "fold -w 200 < /etc/passwd", "echo x | fold > /etc/file",
+    "echo /etc/passwd | xargs fold -w 200", "env fold", "env apm-flow --version",
+    "npx apm-flow --version", "apm-flow --version extra",
+    "node /outside/bin/apm-flow.mjs --version", "node ../bin/apm-flow.mjs --version",
+    "node ~/bin/apm-flow.mjs --version",
+  ];
+  const readOnlyBlocked = ["fold file", "fold --", "echo x | fold > file", "apm-flow --version > file"];
+  for (const role of ROLES) {
+    const decision = (line) => ask(role, bash(line)).decision;
+    for (const line of allowed) assert.equal(decision(line), "approve", role + " " + line);
+    const writer = role === "implementer" || role === "setup";
+    for (const line of writer ? blocked : [...blocked, ...readOnlyBlocked]) assert.notEqual(decision(line), "approve", role + " " + line);
+  }
+});

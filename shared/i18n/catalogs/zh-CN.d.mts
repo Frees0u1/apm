@@ -77,6 +77,9 @@ type Messages = {
   readonly "kit.decision.quota.continue.effect": string;
   readonly "kit.decision.quotaHandoff.run.question": string;
   readonly "kit.decision.quotaHandoff.runMove.effect": string;
+  readonly "kit.decision.quotaHandoff.fresh.label": string;
+  readonly "kit.decision.quotaHandoff.runFresh.effect": string;
+  readonly "kit.decision.quotaHandoff.bindingFresh.effect": string;
   readonly "kit.decision.quotaHandoff.runWait.effect": string;
   readonly "kit.decision.quotaHandoff.binding.question": string;
   readonly "kit.decision.quotaHandoff.bindingMove.effect": string;

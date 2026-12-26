@@ -59,6 +59,8 @@ function printTick(cli, r) {
   const prom = r.promoted?.length ? ` · promoted ${r.promoted.length}` : "";
   cli.print(`tick ${r.durationMs} ms · snapshot ${r.snapshot ? `${r.snapshot.issues} issues, ${r.snapshot.prs} PRs` : "none"} · reconciled ${r.reconciled.length} · collected ${r.collected.length} · routed ${r.routed.length} · admitted ${r.admitted.length}${prom} · new signals ${r.signals.length}`);
   for (const e of r.errors) cli.errPrint(`error in ${e.step}: ${e.error}`);
+  // A config warning is no error: the tick ran, and the exit code stays 0.
+  for (const w of r.health?.configWarnings ?? []) cli.errPrint(`warning: config: ${w}`);
 }
 
 async function tick(cli, { primaryRoot, configStore, stateDir }) {

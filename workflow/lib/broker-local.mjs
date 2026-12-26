@@ -132,6 +132,8 @@ function argsLocal(words, env, ctx) {
 }
 
 function isLocal(part, all, ctx) {
+  // A wrapper can add file operands to fold after the broker checks the arguments.
+  if (all[0] === "fold" && part.words[0] !== "fold") return false;
   if (blockedPart(part, all, ctx)) return false;
   // The uv form is the part's own program word, spelled `uv` (`all[0]` is the name with its directory removed, so
   // `scripts/uv` would pass), with no wrapper (`env UV_INDEX=… uv`) and no variable in front. uv reads its own `UV_*`

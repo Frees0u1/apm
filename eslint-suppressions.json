@@ -934,7 +934,7 @@
   },
   "workflow/lib/engine/control.mjs": {
     "complexity": {
-      "count": 2
+      "count": 1
     },
     "no-nested-ternary": {
       "count": 1

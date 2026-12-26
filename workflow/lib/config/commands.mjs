@@ -3,7 +3,7 @@
 // { out, json?, exit? }; bin/apm-flow.mjs parses the arguments and prints.
 import fs from "node:fs";
 import YAML from "yaml";
-import { joinKey, nodeAt, splitKey, toJsonSchema } from "../../../shared/config-schema.mjs";
+import { applyRenamedKeys, joinKey, nodeAt, splitKey, toJsonSchema } from "../../../shared/config-schema.mjs";
 import { firstLine, utcDay } from "../../../shared/helpers.mjs";
 import { applyMigration, formatMigration, planMigration } from "./migrate.mjs";
 import { makeGh } from "../github.mjs";
@@ -275,12 +275,15 @@ export function profileDropProvider(store, provider, name, { by } = {}) {
 export function profileNew(store, name, { from, force = false, by } = {}) {
   if (!name) throw usage("profile new <name> [--from repo:<template>|<local>]");
   let text = `# Local profile ${name}: run policy for this repository on this machine (workflow/spec/config.md).\n{}\n`;
+  // The old keys of the source: a copy adds none, so the write does not refuse them.
+  let keep = [];
   if (from) {
     const src = store.readRef(from);
     const body = fs.readFileSync(src.file, "utf8");
     text = src.kind === "template" ? `# Local profile ${name}, copied from the template ${from} on ${utcDay(store.now())}.\n${body}` : body;
+    keep = applyRenamedKeys(src.raw).found;
   }
-  const file = store.writeProfileText(name, text, { by, replace: force, event: "profile.new" });
+  const file = store.writeProfileText(name, text, { by, replace: force, event: "profile.new", keep });
   return { out: `wrote ${file}${store.active() ? "" : `\nactivate it with apm-flow profile use ${name}`}` };
 }
 
@@ -557,7 +560,7 @@ export function migrate(store, { apply = false, force = false, name = "default",
     if (languageIsEmpty(language[i])) return;
     failed.push(...language[i].errors.map((e) => `${language[i].repo}: ${e}`));
     try {
-      languageDone.push({ repo: language[i].repo, ...applyLanguage(t.store) });
+      if (language[i].files.length) languageDone.push({ repo: language[i].repo, ...applyLanguage(t.store) });
       lines.push(formatLanguage(language[i], { applied: true }));
     } catch (e) {
       failed.push(String(e.message));

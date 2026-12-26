@@ -45,8 +45,9 @@ test("config: the CLI and the board accept and reject the same intake, issueType
     ["intake: {state: Backlog, guidance: \"Name the screen.\"}", false],
     ["intake: {state: Ready}", true],
     ["intake: {state: Working}", true],
-    ["intake: {language: zh-CN}", true],
-    ["intake: {language: \"\"}", true],
+    ["intake: {language: zh-CN}\nsubmit: null", false],
+    ["intake: {language: \"\"}\nsubmit: null", false],
+    ["intake: {language: English}\nsubmit: null", true],
     ["submit: {language: zh-CN}", false],
     ["submit: {language: en-US}", false],
     ["submit: {language: \"\"}", true],
@@ -73,11 +74,24 @@ test("config: the CLI and the board accept and reject the same intake, issueType
   assert.equal(cliBoth.length, 2, cliBoth.join(" | "));
   const boardBoth = resolveWorkflow(both).error;
   for (const e of cliBoth) assert.ok(boardBoth.includes(e), `the board gives "${e}"`);
-  // intake.language is retired: both refuse it with the same words, which name the migration.
-  const stale = withKeys("intake: {state: Triage, language: en}");
-  const cliStale = parseConfig(stale).errors.find((e) => e.startsWith("intake.language"));
-  assert.match(cliStale, /apm-flow migrate.*submit\.language/);
-  assert.ok(resolveWorkflow(stale).error.includes(cliStale), "the board gives the CLI's message");
+  // intake.language is renamed: both warn with the same words, which name the migration, and both use its value.
+  const stale = withKeys("intake: {state: Triage, language: zh-CN}\nsubmit: null");
+  const cliStale = parseConfig(stale);
+  assert.deepEqual(cliStale.errors.filter((e) => /^(intake|submit)/.test(e)), []);
+  assert.match(cliStale.warnings[0], /^intake\.language: renamed to submit\.language; .*apm-flow migrate/);
+  assert.equal(cliStale.config.submit.language, "zh-CN");
+  const boardStale = resolveWorkflow(stale);
+  assert.equal(boardStale.error, null);
+  assert.ok(boardStale.warning.includes(cliStale.warnings[0]), "the board gives the CLI's message");
+  assert.equal(boardStale.workflow.submit.language, "zh-CN");
+  // Both keys set: the new key wins on both sides.
+  const conflict = withKeys("intake: {language: zh-CN}\nsubmit: {language: en}");
+  assert.equal(parseConfig(conflict).config.submit.language, "en");
+  assert.equal(resolveWorkflow(conflict).workflow.submit.language, "en");
+  assert.match(resolveWorkflow(conflict).warning, /submit\.language is set too/);
+  // An empty old value is dropped with a warning: the default stays.
+  assert.equal(parseConfig(withKeys("intake: {language: \"\"}\nsubmit: null")).config.submit.language, "en");
+  assert.equal(resolveWorkflow(withKeys("intake: {language: \"\"}\nsubmit: null")).workflow.submit.language, "en");
   // A label in no known group: both name it, and the board keeps the other labels.
   const doc = YAML.parse(template);
   doc.labels.push({ name: "Odd", group: "nope", color: "000000" });
