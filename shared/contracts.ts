@@ -545,6 +545,8 @@ export const repoWorkflowSchema = z.object({
   url: z.string(),
   // Problems in the file; the values in effect fall back to defaults for the keys named here.
   error: z.string().nullable(),
+  // A renamed key that the file still has: its value applies under the new name. Optional, so an older board build still parses it.
+  warning: z.string().nullable().optional(),
   workflow: workflowSchema,
 });
 export type RepoWorkflow = z.infer<typeof repoWorkflowSchema>;

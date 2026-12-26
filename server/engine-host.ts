@@ -29,7 +29,7 @@ export function readOnDiskVersion(): string | null {
   }
 }
 
-export type HostTick = { skipped?: string; errors: { step: string; error: string }[]; health?: { intervalSeconds?: number; minTickGapSeconds?: number; cliVersion?: string | null; skillsDrift?: (string | { provider?: string; scope?: string; count?: number; installed?: string; cli?: string; detail?: string })[] } | null };
+export type HostTick = { skipped?: string; errors: { step: string; error: string }[]; health?: { intervalSeconds?: number; minTickGapSeconds?: number; cliVersion?: string | null; configWarnings?: string[]; skillsDrift?: (string | { provider?: string; scope?: string; count?: number; installed?: string; cli?: string; detail?: string })[] } | null };
 export type TickOptions = { snapshotMaxAgeSec?: number };
 export type NudgeOptions = { refreshGithub?: boolean; signal?: boolean };
 
@@ -90,7 +90,7 @@ export function createEngineHost(deps: EngineHostDeps) {
   const brokerMs = deps.brokerMs ?? 50;
   const brokering = new Map<string, { timer: unknown; again: boolean; running: boolean; pass?: () => Promise<void> }>();
   const refreshMinMs = deps.refreshMinMs ?? FORCED_REFRESH_MIN_MS;
-  const repos = new Map<string, RepoState & { timer: unknown; lastEnded: number | null; gapMs: number; again: boolean; refresh: boolean; urgent: boolean; urgentAt: number[]; recheckAt: number | null; lastForced: number | null; lastLoggedError: string | null; repeatCount: number; lastLoggedDrift: string | null }>();
+  const repos = new Map<string, RepoState & { timer: unknown; lastEnded: number | null; gapMs: number; again: boolean; refresh: boolean; urgent: boolean; urgentAt: number[]; recheckAt: number | null; lastForced: number | null; lastLoggedError: string | null; repeatCount: number; lastLoggedDrift: string | null; lastLoggedConfig: string | null }>();
   const signalRefreshMinMs = deps.signalRefreshMinMs ?? SIGNAL_REFRESH_MIN_MS;
   // The least time since the last forced refresh before the next one: a signal delivery (urgent) has the shorter limit.
   // A busy repository's CI would keep the short limit going all day, so only URGENT_MAX signal refreshes fit in any
@@ -164,6 +164,7 @@ export function createEngineHost(deps: EngineHostDeps) {
     let interval = DEFAULT_INTERVAL_MS;
     let observedHealth = false;
     let tickDrift: string | null = null;
+    let tickConfigWarnings: string | null = null;
     try {
       r.checkout = await deps.checkoutOf(repo);
       if (!r.checkout) throw new Error(`no local checkout of ${repo} on this host`);
@@ -182,6 +183,7 @@ export function createEngineHost(deps: EngineHostDeps) {
         // only installed skills that do not work with it are drift.
         const skillsDrift = skillsDriftTexts(res.health.skillsDrift);
         tickDrift = skillsDrift.length ? `skills drift: ${skillsDrift.join("; ")}` : null;
+        tickConfigWarnings = res.health.configWarnings?.length ? res.health.configWarnings.join("; ") : null;
       }
     } catch (e) {
       r.error = (e as Error).message ?? String(e);
@@ -221,6 +223,14 @@ export function createEngineHost(deps: EngineHostDeps) {
       r.repeatCount = 0;
     }
     if (observedHealth) {
+      // A config warning is logged once for each change and never sets the repository's error.
+      if (tickConfigWarnings && tickConfigWarnings !== r.lastLoggedConfig) {
+        deps.log(`engine ${repo}: config warning: ${tickConfigWarnings}`);
+        r.lastLoggedConfig = tickConfigWarnings;
+      } else if (!tickConfigWarnings && r.lastLoggedConfig) {
+        deps.log(`engine ${repo}: config warning cleared`);
+        r.lastLoggedConfig = null;
+      }
       if (tickDrift) {
         if (tickDrift !== r.lastLoggedDrift) {
           deps.log(`engine ${repo}: version drift (${tickDrift})`);
@@ -258,7 +268,7 @@ export function createEngineHost(deps: EngineHostDeps) {
     }
     for (const repo of list) {
       if (repos.has(repo)) continue;
-      const r = { repo, checkout: null, running: false, lastTick: null, error: null, nextAt: null, timer: null, lastEnded: null as number | null, gapMs: DEFAULT_MIN_TICK_GAP_MS, again: false, refresh: true, urgent: false, urgentAt: [], recheckAt: null, lastForced: null as number | null, lastLoggedError: null as string | null, repeatCount: 0, lastLoggedDrift: null as string | null };
+      const r = { repo, checkout: null, running: false, lastTick: null, error: null, nextAt: null, timer: null, lastEnded: null as number | null, gapMs: DEFAULT_MIN_TICK_GAP_MS, again: false, refresh: true, urgent: false, urgentAt: [], recheckAt: null, lastForced: null as number | null, lastLoggedError: null as string | null, repeatCount: 0, lastLoggedDrift: null as string | null, lastLoggedConfig: null as string | null };
       repos.set(repo, r);
       schedule(r, 0);
     }

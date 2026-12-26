@@ -75,10 +75,17 @@ test("language: the template sets submit.language and has no intake.language", (
   assert.equal(parseConfig(TEMPLATE).config.submit.language, "en");
 });
 
-test("language: the old template has intake.language, and the config refuses it with the migration", () => {
+test("language: the old template has intake.language, and the config loads it with a warning that applies its value", () => {
   const text = old("zh-CN");
   assert.match(YAML.parse(text).intake.language, /zh-CN/);
-  assert.ok(parseConfig(text).errors.some((e) => /^intake\.language: removed; run `apm-flow migrate` to move it to submit\.language/.test(e)));
+  const r = parseConfig(text);
+  assert.deepEqual(r.errors, []);
+  assert.ok(r.warnings.some((e) => /^intake\.language: renamed to submit\.language; .*apm-flow migrate/.test(e)));
+  assert.equal(r.config.submit.language, "zh-CN");
+  // An empty old value keeps the default; a bad one is an error under the new name.
+  assert.equal(parseConfig(old("")).config.submit.language, "en");
+  assert.deepEqual(parseConfig(old("")).errors, []);
+  assert.ok(parseConfig(old("English")).errors.some((e) => /^submit\.language: /.test(e)));
 });
 
 test("language: moveLanguageKey moves a value, drops an empty one and one that submit.language outranks", () => {

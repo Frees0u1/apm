@@ -304,6 +304,18 @@ test("tick: health goes to engine.json; a failing step is recorded and the other
   assert.equal(engineStale(null), true);
 });
 
+test("tick: config warnings go to health, set no error, and a clean config leaves the field out", async (t) => {
+  const { dir, engine } = setup(t, { issues: [issue(12, ["Ready"])] });
+  await tick(engine);
+  assert.equal("configWarnings" in readHealth(dir), false);
+  const warning = "intake.language: renamed to submit.language; its value is used as submit.language; run `apm-flow migrate` to rewrite the file";
+  Object.defineProperty(engine.config, "v2", { value: { warnings: [warning] }, enumerable: false, configurable: true });
+  const r = await tick(engine);
+  assert.deepEqual(r.errors, []);
+  assert.deepEqual(readHealth(dir).configWarnings, [warning]);
+  assert.equal(readHealth(dir).error, null);
+});
+
 test("collect: a report naming another run, issue or PR does not mark this run reported", async (t) => {
   const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
   const run = (await tick(engine)).started[0].run;

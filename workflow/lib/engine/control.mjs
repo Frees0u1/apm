@@ -413,13 +413,23 @@ export function handOffIssues(engine, { issue = null, from = null, to = null, by
   });
 }
 
+// The config warnings of the engine's config (a renamed key is the usual one): they ride on health and never stop a tick.
+// The warning about an unreadable recorded commit has its own doctor check, so it is left out here.
+export const configWarningsOf = (config) => [...new Set((config?.v2?.warnings ?? []).filter((w) => !/recorded commit/.test(w)))];
+
 // The warning for a state directory that is older than this build but still readable (state/version.mjs), or null.
 export function stateWarningOf(engine) {
   const dir = engineState(engine)?.dir;
   return typeof dir === "string" ? stateVersionWarning(dir) : null;
 }
 
-export function buildHealth({ host, ended, started, errors, steps = null, gh = null, runs, snapshotAt, intervalSeconds, minTickGapSeconds, slowTickSeconds, skillsDrift = [], rateLimit = null, rateLimitBackoff = null, deliveryErrors = [], stateWarning = null }) {
+// The health fields for the warnings: each one is left out when it is empty, so the health of a clean engine is unchanged.
+const warningFields = (configWarnings, stateWarning) => ({
+  ...(configWarnings.length ? { configWarnings } : {}),
+  ...(stateWarning ? { stateWarning } : {}),
+});
+
+export function buildHealth({ host, ended, started, errors, steps = null, gh = null, runs, snapshotAt, intervalSeconds, minTickGapSeconds, slowTickSeconds, skillsDrift = [], rateLimit = null, rateLimitBackoff = null, deliveryErrors = [], stateWarning = null, configWarnings = [] }) {
   const briefLines = (Array.isArray(deliveryErrors) ? deliveryErrors : []).map((e) => `supervisor brief ${e.id}: ${e.error} (try ${e.attempts} of ${e.max ?? 5})`);
   const parts = [...(errors.length ? errors.map((e) => `${e.step}: ${e.error}`) : []), ...briefLines];
   return {
@@ -431,7 +441,7 @@ export function buildHealth({ host, ended, started, errors, steps = null, gh = n
     ...(gh ? { gh } : {}),
     cliVersion: VERSION, commit: COMMIT, contract: CONTRACT, root: PACKAGE_ROOT,
     ...(skillsDrift.length ? { skillsDrift } : {}),
-    ...(stateWarning ? { stateWarning } : {}),
+    ...warningFields(configWarnings, stateWarning),
     ...(rateLimit ? { rateLimit } : {}),
     ...(rateLimitBackoff ? { rateLimitBackoff } : {}),
   };
@@ -464,7 +474,7 @@ export async function hardOffTick(engine, { result, started, errors, step, steps
   const prevHealth = readHealth(engineState(engine));
   const health = buildHealth({
     host: engine.host ?? hostname, ended, started, errors, steps, gh: gh?.(), runs: counts, snapshotAt: prevHealth?.snapshotAt ?? null,
-    intervalSeconds: engine.intervalSeconds ?? defaultInterval, minTickGapSeconds: engine.minTickGapSeconds, slowTickSeconds: engine.slowTickSeconds, skillsDrift: engine.skillsDrift?.() ?? [], rateLimit: prevHealth?.rateLimit ?? null, stateWarning: stateWarningOf(engine),
+    intervalSeconds: engine.intervalSeconds ?? defaultInterval, minTickGapSeconds: engine.minTickGapSeconds, slowTickSeconds: engine.slowTickSeconds, skillsDrift: engine.skillsDrift?.() ?? [], rateLimit: prevHealth?.rateLimit ?? null, stateWarning: stateWarningOf(engine), configWarnings: configWarningsOf(engine.config),
   });
   try { engineState(engine).health.set(health); } catch (e) { ignore("health write failed", e); }
   return { ...result, errors, durationMs: health.durationMs, health };
