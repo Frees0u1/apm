@@ -626,6 +626,24 @@ test("a cut or missing cold shard that no hot row reads is found within a day an
   expectHot(dir, now + 26 * 3600_000);
 });
 
+test("the first tick of a fresh process checks every cold shard once", (t) => {
+  const dir = temp(t);
+  const now = Date.parse("2026-12-20T12:00:00Z");
+  write(dir, "events/2026-12-01.jsonl", `${JSON.stringify({ at: "2026-12-01T00:00:00Z", kind: "note", issue: 5 })}\n`);
+  write(dir, today, `${event}\n`);
+  write(dir, snapshotFile, JSON.stringify({ issues: [] }));
+  assert.equal(updateActivity(dir, { now }), "published");
+  const cold = readActivity(dir).manifest.meta.shards.find((s) => s.key === "2026-12-01");
+  const file = path.join(shardsDir(dir), cold.name);
+  fs.writeFileSync(file, fs.readFileSync(file, "utf8").slice(0, 20));
+  // This process wrote the shard and holds a check for it, so it does not look again within the day.
+  assert.equal(updateActivity(dir, { now }), "unchanged");
+  const child = spawnSync(process.execPath, [writer, dir, "update", String(now)], { encoding: "utf8" });
+  assert.equal(child.status, 0, child.stderr);
+  assert.equal(readActivity(dir).status, "valid");
+  expectHot(dir, now);
+});
+
 test("a hot row that needs an unreadable shard makes the writer rebuild the shards", (t) => {
   const dir = temp(t);
   const now = Date.parse("2026-12-20T12:00:00Z");
