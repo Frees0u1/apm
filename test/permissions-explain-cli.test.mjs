@@ -205,3 +205,19 @@ test("permissions explain allows npm view without a root package.json when .npmr
   writeRepoBase(same.dir, { branch: "main", sha: "0".repeat(40) });
   assert.equal(same.explain("implementer", "npm view react version").decision, "ask");
 });
+
+test("permissions replay --match previews a candidate entry; --since takes a duration; plain replay is unchanged (#2117)", () => {
+  const json = cli(root, "permissions", "replay", "--match", "npm pack *", "--role", "implementer", "--decision", "ask", "--since", "7d", "--json");
+  assert.equal(json.status, 0, `${json.stdout}\n${json.stderr}`);
+  const r = JSON.parse(json.stdout);
+  assert.deepEqual(Object.keys(r).sort(), ["matched", "range", "skipped", "total", "unjudged"]);
+  const text = cli(root, "permissions", "replay", "--match", "npm pack *", "--since", "12h");
+  assert.equal(text.status, 0, text.stderr);
+  assert.match(text.stdout, /^allow \*: npm pack \* \[local\] matches \d+ of \d+ requests since 12h/);
+  const bad = cli(root, "permissions", "replay", "--match", "x", "--decision", "maybe");
+  assert.notEqual(bad.status, 0);
+  assert.match(bad.stderr, /decision: one of/);
+  const plain = cli(root, "permissions", "replay", "--since", "7d", "--json");
+  assert.equal(plain.status, 0, plain.stderr);
+  assert.ok("allowed" in JSON.parse(plain.stdout));
+});

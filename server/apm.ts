@@ -10,13 +10,15 @@
 // test/apm-panel.test.ts drives it with fakes.
 import { LIVE_RUN_STATES } from "../shared/cards.ts";
 import { ignore } from "../shared/ignore.mjs";
+import { replayPreviewSchema, type PermissionEntryInput } from "../shared/permission-panel.ts";
 import { firstLine as textFirstLine } from "../shared/helpers.mjs";
 import { renderMessage } from "../shared/i18n/render.mjs";
 import type { LineChanged, Pr, SidebarSummary } from "../shared/contracts.ts";
 import { HEARTBEAT_MS, heartbeatEvent, type HeartbeatEvent } from "../shared/heartbeat.ts";
 import type { createLineReader } from "./line.ts";
 import { parseCliJson, type ReadArgs, type WorkerOp } from "./apm-worker.ts";
-import { forYouOf, type ForYouRecords } from "./for-you.ts";
+import { compactInbox, compactRuns, compactRuntime } from "./compact.ts";
+import { compactForYou, forYouOf, type ForYouRecords } from "./for-you.ts";
 import { lineAtSchema, lineBriefSchema } from "../shared/agents-line.ts";
 import { windowSpeedSample, type QuotaWindow, type UsageSample } from "../shared/burn-rate.ts";
 import { attentionPageSchema, changeErrors, configViewSchema, handbackCheckSchema, inboxItems, liveInboxSchema, liveRunsSchema, liveRuntimeSchema, liveSidebarSchema, liveStatusSchema, mergedPageSchema, MERGED_PAGE, notifyLogSchema, panelSupervisorMode, parseNonBlockingWait, RUNS_PAGE, runsPageSchema, type ConfigView, type EngineStatus, type AskDraft, type ForYou, type ForYouFeed, type HostState, type Inbox, type IntakeDraftEdit, type LiveSidebar, type Panel, type ProviderBlock } from "../shared/panel.ts";
@@ -137,9 +139,18 @@ export function partOf(repo: string, part: Part, r: Read, host: HostState | null
   const compact = typeof at === "number" ? false : Boolean(at.compact);
   const p = r.panel;
   const decisions = p?.decisions ?? [];
-  if (part === "inbox") return { repo, decisions: p?.decisions ?? [], permissions: p?.permissions ?? [], noVerdict: p?.noVerdict ?? [], mergeQueue: p?.mergeQueue ?? null, supervisorMode: p?.supervisorMode, supervisorInbox: p?.supervisorInbox ?? null, error: r.error } satisfies Inbox;
-  if (part === "runs") return { repo, runs: p?.runs ?? [], runsTotal: p?.runsTotal ?? 0, runsMore: p?.runsMore ?? 0, runsCursor: p?.runsCursor ?? null, queued: p?.queued ?? [], error: r.error };
-  if (part === "runtime") return { repo, entries: p?.runtime ?? [], error: r.error ?? p?.runtimeError ?? null };
+  if (part === "inbox") {
+    const inbox = { repo, decisions: p?.decisions ?? [], permissions: p?.permissions ?? [], noVerdict: p?.noVerdict ?? [], mergeQueue: p?.mergeQueue ?? null, supervisorMode: p?.supervisorMode, supervisorInbox: p?.supervisorInbox ?? null, error: r.error } satisfies Inbox;
+    return compact ? compactInbox(inbox) : inbox;
+  }
+  if (part === "runs") {
+    const runs = { repo, runs: p?.runs ?? [], runsTotal: p?.runsTotal ?? 0, runsMore: p?.runsMore ?? 0, runsCursor: p?.runsCursor ?? null, queued: p?.queued ?? [], error: r.error };
+    return compact ? compactRuns(runs) : runs;
+  }
+  if (part === "runtime") {
+    const runtime = { repo, entries: p?.runtime ?? [], error: r.error ?? p?.runtimeError ?? null };
+    return compact ? compactRuntime(runtime) : runtime;
+  }
   let statusPanel: EngineStatus["panel"] = null;
   if (p) {
     if (compact) {
@@ -492,7 +503,7 @@ export function createApm(deps: ApmDeps) {
     }
   }
 
-  async function watchForYou(repo: string, push: (event: ForYouFeed | HeartbeatEvent) => Promise<void> | void, signal: AbortSignal) {
+  async function watchForYou(repo: string, push: (event: ForYouFeed | HeartbeatEvent) => Promise<void> | void, signal: AbortSignal, opts?: { compact?: boolean }) {
     await deps.checkRepo(repo);
     if (signal.aborted) return;
     let last = "";
@@ -504,11 +515,12 @@ export function createApm(deps: ApmDeps) {
       if (signal.aborted) return;
       const [inboxRead, runsRead] = await Promise.all([read(repo, "inbox", fresh), read(repo, "runs", fresh)]);
       if (signal.aborted) return;
-      const event = model(repo, inboxRead, runsRead);
+      const full = model(repo, inboxRead, runsRead);
+      const event = opts?.compact ? { ...full, forYou: compactForYou(full.forYou) } : full;
       const key = JSON.stringify(event);
       if (key === last || signal.aborted) return;
       last = key;
-      await Promise.resolve(push(event)).catch((e) => ignore("the subscriber is gone; the abort ends the watch", e));
+      await Promise.resolve(push(event as ForYouFeed)).catch((e) => ignore("the subscriber is gone; the abort ends the watch", e));
     };
     await subscribeLoop({
       repo,
@@ -683,13 +695,13 @@ export function createApm(deps: ApmDeps) {
     forgetRepo,
     read,
     async config(repo: string): Promise<ConfigView> {
-      const view = (await pollRead(repo, "config-view")) as { sources: unknown; profiles: unknown; grants: unknown };
-      const { profiles, grants } = view;
+      const view = (await pollRead(repo, "config-view")) as { sources: unknown; profiles: unknown; grants: unknown; permissionRules?: unknown; permissionEntries?: unknown };
+      const { profiles, grants, permissionRules, permissionEntries } = view;
       const s = view.sources as { profile: { name: string } | null; revision: string; config: Record<string, unknown>; sources: Record<string, unknown>; warnings: string[]; errors: string[] };
       const list = (profiles as { profiles: { name: string; kind: string; active: boolean; file: string }[] }).profiles;
       return configViewSchema.parse({
         repo, profile: s.profile?.name ?? null, revision: s.revision, config: s.config, sources: s.sources, warnings: s.warnings, errors: s.errors,
-        profiles: list, grants, file: list.find((p) => p.active)?.file ?? null,
+        profiles: list, grants, file: list.find((p) => p.active)?.file ?? null, permissionRules, permissionEntries,
       });
     },
     explain: async (repo: string, key: string) => (await readOnly(repo, ["config", "explain", key, "--json"])).json as { key: string; value?: unknown },
@@ -813,6 +825,23 @@ export function createApm(deps: ApmDeps) {
       return write(repo, ["override", "add", key, JSON.stringify(value), "--for", forWhat, "--reason", reason]);
     },
     revoke: (repo: string, id: string) => write(repo, ["permissions", "revoke", id]),
+    // The permission panel: each write is one `permissions entry` command run with the maintainer's login; the store
+    // checks the limits (role and scope stay on an edit, a repo entry has no `*` role and no expiry) and its message
+    // reaches the form. The match count is a read (`permissions replay --match`) over the last 7 days.
+    async permissionAdd(repo: string, e: PermissionEntryInput) {
+      if (e.for && e.until) throw new Error("Give an expiry as a duration or a time, not both.");
+      return write(repo, ["permissions", "entry", "add", "--role", e.role, "--match", e.match, "--decision", e.decision, "--scope", e.scope, ...(e.for ? ["--for", e.for] : []), ...(e.until ? ["--until", e.until] : []), ...(e.reason ? ["--reason", e.reason] : [])]);
+    },
+    async permissionEdit(repo: string, id: string, c: { match?: string; decision?: string; reason?: string; for?: string; until?: string | null; noReason?: boolean }) {
+      if (c.for && c.until) throw new Error("Give an expiry as a duration or a time, not both.");
+      if (c.reason && c.noReason) throw new Error("Give a reason or clear it, not both.");
+      return write(repo, ["permissions", "entry", "edit", id, ...(c.match ? ["--match", c.match] : []), ...(c.decision ? ["--decision", c.decision] : []), ...(c.reason ? ["--reason", c.reason] : []), ...(c.noReason ? ["--no-reason"] : []), ...(c.for ? ["--for", c.for] : []), ...(c.until ? ["--until", c.until] : []), ...(c.until === null ? ["--no-until"] : [])]);
+    },
+    permissionRemove: (repo: string, id: string) => write(repo, ["permissions", "entry", "remove", id]),
+    async permissionReplay(repo: string, e: Pick<PermissionEntryInput, "role" | "match" | "decision" | "scope">) {
+      const { json } = await readOnly(repo, ["permissions", "replay", "--match", e.match, "--role", e.role, "--decision", e.decision, "--scope", e.scope, "--since", "7d", "--json"]);
+      return replayPreviewSchema.parse(json);
+    },
     // The follow-up actions: each runs `apm-flow follow-up`. The board keeps no follow-up record of its own.
     // `add` and `schedule` pass `--json` and return concise messages so raw CLI text never leaves the server.
     async followUpAdd(repo: string, input: { title: string; question: string; subject?: number; at?: string; days?: string }) {

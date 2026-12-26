@@ -8,7 +8,7 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
   aboutView, acceptDesign, agentStats, supervisorSummary,docsList, docsRead, apmSettings, apmView, approvePr, requestChangesPr, boardChanges, boardIssues, boardIssuePreview, boardPrs, boardPrPreview, checkCheckouts, checkRepos, ghAccounts, commentIssue, clearRequest, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
   reopenRequest, refreshRequests, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, reviseRequest, selfApprovePr, setRequestType, statsCheckouts, submitRequest, toggleManual, undoRequest, whoami,
-  sidebarSummary, configExplain, configGet, decideRpc, discussDecision, engineStatus, engineTickNow, forYouFeed, grantRevoke, inbox, nonBlockingSet, notifyLog, outboxList, overrideAdd, supervisorStart, supervisorBindClaim, supervisorMode, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
+  sidebarSummary, configExplain, configGet, decideRpc, discussDecision, engineStatus, engineTickNow, forYouFeed, grantRevoke, inbox, nonBlockingSet, permissionEntryAdd, permissionEntryEdit, permissionEntryRemove, permissionReplay, notifyLog, outboxList, overrideAdd, supervisorStart, supervisorBindClaim, supervisorMode, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
   profileUse, providerPause, quotaHistory, runCancel, lineAt, lineBrief, lineChanged, runGet, runHandoff, mergedPage, runRetry, runsFeed, runsPage, attentionPage, runtimeExtend, runtimeFeed, runtimeRelease, followUpAdd, followUpSchedule, followUpReport, followUpRemove, followUpSeen, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume, webhookNewSecret, webhookStatus, preferencesGet, preferencesSet,
 } from "./shared/contracts";
 import { readPreferences, writePreferences } from "./server/preferences.mjs";
@@ -331,7 +331,7 @@ export default function contribute(server: PluginServerContext) {
   handle(inbox, watchPart("inbox"));
   handle(runsFeed, watchPart("runs"));
   handle(runtimeFeed, watchPart("runtime"));
-  handle(forYouFeed, feedHandler(({ repo }: { repo: string }, push, signal) => apm.watchForYou(repo, push, signal)));
+  handle(forYouFeed, feedHandler(({ repo, compact }: { repo: string; compact?: boolean }, push, signal) => apm.watchForYou(repo, push, signal, compact ? { compact: true } : undefined)));
   handle(sidebarSummary, sidebarHandler(async () => (await readSettings()).repos, apm.watchSidebar));
   handle(configGet, ({ repo }) => apm.config(repo));
   handle(configExplain, ({ repo, key }) => apm.explain(repo, key));
@@ -389,6 +389,10 @@ export default function contribute(server: PluginServerContext) {
   handle(profileSave, ({ repo, name, changes }) => apm.save(repo, name, changes));
   handle(overrideAdd, ({ repo, key, value, for: f, reason }) => apm.override(repo, key, value, f, reason));
   handle(grantRevoke, ({ repo, id }) => apm.revoke(repo, id));
+  handle(permissionEntryAdd, ({ repo, entry }) => apm.permissionAdd(repo, entry));
+  handle(permissionEntryEdit, ({ repo, id, changes }) => apm.permissionEdit(repo, id, changes));
+  handle(permissionEntryRemove, ({ repo, id }) => apm.permissionRemove(repo, id));
+  handle(permissionReplay, ({ repo, entry }) => apm.permissionReplay(repo, entry));
   // Hook events are hints only (spike S1): an APM run's turn, close or permission request ticks its repository's engine
   // early (without forcing a GitHub snapshot refresh when live webhooks are active). A supervisor's turn or close also
   // pushes fresh panel state immediately and nudges the engine (with a signal-rate-limited GitHub refresh on turn).

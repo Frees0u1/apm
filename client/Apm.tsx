@@ -50,8 +50,8 @@ function useFeed<T extends { repo: string }>(sub: Parameters<typeof useBoardSubs
   if (current !== data) setData(current);
   const keptAt = current.keptAt;
   const stale = keptAt !== null;
-  const compact = name === "engineStatus";
-  const input = useMemo(() => (compact ? { repo, compact: true } : { repo }), [repo, compact]);
+  // Every feed of the shell and the tabs asks for the compact event (server/compact.ts).
+  const input = useMemo(() => ({ repo, compact: true }), [repo]);
   const state = useBoardSubscription(sub, input, (e) => {
     if (!matchesRepo(key, e as T)) return;
     keptPut(key, name, e);

@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-128 views, 366 sites.
+132 views, 376 sites.
 
 ## Board
 
@@ -1029,6 +1029,48 @@ Component `Grants` in `client/ApmSettings.tsx`.
 | Name | Kind |
 |---|---|
 | Grants › Revoke | control |
+
+## Permission settings
+
+Component `PermissionSettings` in `client/PermissionSettings.tsx`.
+
+One role at a time: the Allow, Ask and Deny lists in broker order. Built-in rows stay hidden until shown.
+
+| Name | Kind |
+|---|---|
+| Permission settings › Add entry | control |
+| Permission settings › Show or hide built-in rules | control |
+
+## Permission chip
+
+Component `Chip` in `client/PermissionSettings.tsx`.
+
+A role, decision, scope or expiry choice.
+
+| Name | Kind |
+|---|---|
+| Permission chip › Choice | control |
+
+## Permission rule
+
+Component `RuleLine` in `client/PermissionSettings.tsx`.
+
+| Name | Kind |
+|---|---|
+| Permission rule › Edit | control |
+| Permission rule › Remove | control |
+
+## Permission entry sheet
+
+Component `EntrySheet` in `client/PermissionSettings.tsx`.
+
+| Name | Kind |
+|---|---|
+| Permission entry sheet | view |
+| Permission entry sheet › Cancel | control |
+| Permission entry sheet › Save | control |
+| Permission entry sheet › Pattern | control |
+| Permission entry sheet › Reason | control |
 
 ## Save dialog
 
