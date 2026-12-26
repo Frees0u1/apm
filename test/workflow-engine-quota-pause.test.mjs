@@ -239,3 +239,71 @@ test("refreshProviderUsage reports over-threshold windows with reset time when s
   assert.match(result.over[0].detail, /5h 95% >= 90%, resets /);
   assert.equal(result.over[0].resetsAt, Date.parse(reset));
 });
+
+test("refreshProviderUsage returns refreshed: false without overwriting usage.json when forced refresh fails (#2073)", async (t) => {
+  const { engine } = guarded(t);
+  const now = engine.now();
+  const reset = inAnHour(engine);
+  const priorTs = now - 20 * 60_000;
+  writeUsage(engine.dir, normalizeUsage({
+    fetchedAt: new Date(priorTs).toISOString(),
+    providers: [{ providerId: "claude", status: "available", fetchedAt: new Date(priorTs).toISOString(), windows: [{ id: "5h", label: "5h", usedPct: 95, resetsAt: reset }] }],
+    manualRefreshAt: { "rep-claude": priorTs },
+  }, priorTs));
+  const fakeBackend = {
+    async usage() {
+      return {
+        fetchedAt: new Date(priorTs).toISOString(),
+        providers: [{ providerId: "claude", status: "available", fetchedAt: new Date(priorTs).toISOString(), windows: [{ id: "5h", label: "5h", usedPct: 95, resetsAt: reset }] }],
+        manualRefreshAt: { "rep-claude": priorTs },
+        forced: { refreshed: [], error: "credentials expired" },
+      };
+    },
+  };
+  const result = await refreshProviderUsage({ config: engine.config, dir: engine.dir, backend: fakeBackend, provider: "claude", now });
+  assert.deepEqual(result, { refreshed: false, reason: "credentials expired" });
+  assert.equal(readUsage(engine.dir).manualRefreshAt["rep-claude"], priorTs);
+});
+
+test("a pause kept by resume --provider lifts by itself on a lower reading or after resetsAt without maintainer action (#2073)", async (t) => {
+  const { engine, store } = guarded(t);
+  const now = engine.now();
+  const reset = inAnHour(engine, 20 * 60_000);
+  const overUsage = normalizeUsage({
+    fetchedAt: new Date(now).toISOString(),
+    providers: [{ providerId: "claude", status: "available", fetchedAt: new Date(now).toISOString(), windows: [{ id: "5h", label: "5h", usedPct: 95, resetsAt: reset }] }],
+  }, now);
+  writeUsage(engine.dir, overUsage);
+  syncQuotaPauses(engine.config, store, overUsage, now);
+  assert.equal(store.runtime({ kind: "pause" }).filter((e) => e.provider === "claude").length, 1);
+
+  // resume --provider refreshes usage, sees 95% >= 90%, and keeps the pause.
+  const kept = await refreshProviderUsage({
+    config: engine.config,
+    dir: engine.dir,
+    backend: { usage: async () => ({ fetchedAt: new Date(now).toISOString(), providers: [{ providerId: "claude", status: "available", fetchedAt: new Date(now).toISOString(), windows: [{ id: "5h", label: "5h", usedPct: 95, resetsAt: reset }] }] }) },
+    provider: "claude",
+    now,
+  });
+  assert.equal(kept.over.length, 1);
+  assert.equal(store.runtime({ kind: "pause" }).filter((e) => e.provider === "claude").length, 1);
+
+  // 1. A later tick reading below pausePercent clears the kept pause automatically.
+  const lowUsage = normalizeUsage({
+    fetchedAt: new Date(now + 60_000).toISOString(),
+    providers: [{ providerId: "claude", status: "available", fetchedAt: new Date(now + 60_000).toISOString(), windows: [{ id: "5h", label: "5h", usedPct: 0, resetsAt: reset }] }],
+  }, now + 60_000);
+  const clearedByDrop = syncQuotaPauses(engine.config, store, lowUsage, now + 60_000);
+  assert.equal(clearedByDrop.length, 1);
+  assert.equal(clearedByDrop[0].action, "clear");
+  assert.equal(store.runtime({ kind: "pause" }).filter((e) => e.provider === "claude").length, 0);
+
+  // 2. Re-pause and keep: once time passes resetsAt (even before a new reading replaces the window), syncQuotaPauses clears it.
+  syncQuotaPauses(engine.config, store, overUsage, now);
+  assert.equal(store.runtime({ kind: "pause" }).filter((e) => e.provider === "claude").length, 1);
+  const afterReset = Date.parse(reset) + 60_000;
+  const clearedByReset = syncQuotaPauses(engine.config, store, overUsage, afterReset);
+  assert.equal(clearedByReset.length, 1);
+  assert.equal(clearedByReset[0].action, "clear");
+  assert.equal(store.runtime({ kind: "pause" }).filter((e) => e.provider === "claude").length, 0);
+});

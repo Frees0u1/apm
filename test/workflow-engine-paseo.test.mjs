@@ -1624,3 +1624,59 @@ test("paseo usage({ force }): force-refreshes matching manual reports within MAN
   await b.usage({ providers: ["agy", "codex"], lastManualRefreshAt: forced.manualRefreshAt });
   assert.deepEqual(refreshCalls, [["rep-agy"]]);
 });
+
+test("paseo usage({ force }): a failed forced refresh reports forced.error and does not stamp manualRefreshAt (#2073)", async () => {
+  const currentNow = Date.parse("2026-12-26T04:38:00Z");
+  const priorTs = currentNow - 20 * 60_000;
+  const cachedReports = [
+    {
+      id: "rep-agy",
+      sourceId: "antigravity",
+      refresh: "manual",
+      fetchedAt: new Date(priorTs).toISOString(),
+      report: { status: "available", windows: [{ id: "5h", label: "5h", usedPct: 98, resetsAt: "2026-12-26T09:00:00Z" }] },
+    },
+  ];
+  const client = {
+    listUsageReports: async (opts) => {
+      if (opts?.forceRefresh) throw new Error("credentials expired");
+      return { reports: cachedReports };
+    },
+  };
+  const b = paseoBackend(fakeApi(), { client, now: () => currentNow });
+  const res = await b.usage({ providers: ["antigravity"], force: ["antigravity"], lastManualRefreshAt: { "rep-agy": priorTs } });
+  assert.deepEqual(res.forced, { refreshed: [], error: "credentials expired" });
+  assert.equal(res.manualRefreshAt["rep-agy"], priorTs, "failed forced refresh does not advance manualRefreshAt");
+});
+
+test("paseo usage({ force }): bypasses CLI_USAGE_TTL_MS for forced CLI-probed providers (muse) (#2073)", async () => {
+  let currentNow = Date.parse("2026-12-26T04:38:00Z");
+  let probeCalls = 0;
+  let usedPct = 95;
+  const cliUsage = async () => {
+    probeCalls++;
+    return JSON.stringify({
+      schemaVersion: 1,
+      allowance: {
+        window: { usedPercent: usedPct, resetsAtMs: Date.parse("2026-12-26T09:00:00Z") },
+      },
+    });
+  };
+  const b = paseoBackend(fakeApi(), { client: { listUsageReports: async () => ({ reports: [] }) }, cliUsage, now: () => currentNow });
+
+  const first = await b.usage({ providers: ["muse"] });
+  assert.equal(probeCalls, 1);
+  assert.equal(first.providers.find((p) => p.providerId === "muse").windows[0].usedPct, 95);
+
+  // 2 minutes later (within CLI_USAGE_TTL_MS): without force, cached 95% is returned.
+  currentNow += 2 * 60_000;
+  usedPct = 0;
+  const cached = await b.usage({ providers: ["muse"], cliUsage: first.cliUsage });
+  assert.equal(probeCalls, 1);
+  assert.equal(cached.providers.find((p) => p.providerId === "muse").windows[0].usedPct, 95);
+
+  // With force: ["muse"], skips both cliCache and prior cliUsage TTL and reads fresh 0%.
+  const forced = await b.usage({ providers: ["muse"], force: ["muse"], cliUsage: first.cliUsage });
+  assert.equal(probeCalls, 2);
+  assert.equal(forced.providers.find((p) => p.providerId === "muse").windows[0].usedPct, 0);
+});

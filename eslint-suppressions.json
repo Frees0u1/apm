@@ -886,9 +886,6 @@
     "complexity": {
       "count": 5
     },
-    "max-depth": {
-      "count": 1
-    },
     "no-nested-ternary": {
       "count": 3
     }

@@ -596,6 +596,7 @@ export async function refreshProviderUsage({ config, dir, backend, provider, now
     return { refreshed: false, reason: firstLine(e) || "usage fetch failed" };
   }
   if (!report) return { refreshed: false, reason: "no usage report" };
+  if (report.forced?.error) return { refreshed: false, reason: firstLine(report.forced.error) };
   const next = normalizeUsage(report, now);
   const usage = mergeUsage(prev, next);
   writeUsage(state, usage);
