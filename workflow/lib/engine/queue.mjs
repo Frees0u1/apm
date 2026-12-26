@@ -192,7 +192,8 @@ export async function fill(engine, jobs, snap, { rateLimited = false, blocked, s
   let newStarts = 0;
   for (const entry of [...queued, ...ready.map((j) => ({ key: null, job: j }))]) {
     const { key } = entry;
-    const providerStatus = recoveryProviderStatus(engine, engine.now(), { extraRuns, blocked });
+    const probed = new Set();
+    const providerStatus = recoveryProviderStatus(engine, engine.now(), { extraRuns, blocked: probed });
     let { job } = entry;
     // A follow-up job whose record was removed meanwhile is dropped: there is nothing left to ask.
     if (job.role === "follow-up" && !getFollowUp(engine.state, job.followUp)) {
@@ -249,6 +250,7 @@ export async function fill(engine, jobs, snap, { rateLimited = false, blocked, s
     const d = admit(job, ctx);
     if (key) why.set(key, { reasons: d.reasons, selfClearing: d.selfClearing }); // an admitted job that stays queued (no launcher) keeps no stale refusal
     if (!d.ok) {
+      flushQuotaRefusal(blocked, probed, d);
       out.refused.push({ job, reasons: d.reasons });
       if (key && d.reasons.some((r) => r.startsWith("already running") || r.startsWith("manual:"))) done.add(key);
       continue;
@@ -267,6 +269,13 @@ export async function fill(engine, jobs, snap, { rateLimited = false, blocked, s
   }
   if (!engine.dryRun) editQueue(engineState(engine), (q) => q.filter((x) => !done.has(x.key)).map((x) => (why.has(x.key) ? { ...x, reasons: why.get(x.key).reasons, selfClearing: Boolean(why.get(x.key).selfClearing) } : x)));
   return out;
+}
+
+// The pools a running-turn estimate held back during one job's admission probe go to the tick's refresh set only when
+// admit() refused that job for quota. A job that started, or one refused for another reason, forces no refresh.
+function flushQuotaRefusal(blocked, probed, decision) {
+  if (!blocked || !probed.size) return;
+  if (decision.reasons.some((r) => r.startsWith("quota:") || /^no \S+ provider available/.test(r))) for (const t of probed) blocked.add(t);
 }
 
 // The next turn of every bound implementer with events waiting (implementers.mjs): one turn at a time; events that
@@ -304,10 +313,12 @@ async function dispatchTurns(engine, snap, out, extra, extraRuns, open, { blocke
       ...(b.provider ? { provider: b.provider, model: b.model, effort: b.thinking ?? null, pinned: true } : {}),
     };
     const issue = snap ? snap.issues.find((i) => i.number === b.issue) ?? null : undefined;
-    const ctx = gatherAdmitContext(engine.config, engine.dir, { state: engine.state, store: engine.store ?? null, job, now, issue, pr: prObj, openIssues: open, providerStatus: recoveryProviderStatus(engine, now, { extraRuns, blocked }), skillsDrift });
+    const probed = new Set();
+    const ctx = gatherAdmitContext(engine.config, engine.dir, { state: engine.state, store: engine.store ?? null, job, now, issue, pr: prObj, openIssues: open, providerStatus: recoveryProviderStatus(engine, now, { extraRuns, blocked: probed }), skillsDrift });
     for (const [role, n] of Object.entries(extra)) ctx.active[role] = (ctx.active[role] || 0) + n;
     const d = admit(job, ctx);
     if (!d.ok) {
+      flushQuotaRefusal(blocked, probed, d);
       out.refused.push({ job, reasons: d.reasons });
       const pinStall = pinnedStallReason(engine.config, ctx, b.provider, d.reasons); // only a model change ends it: a handoff decision; else the binding keeps the refusal's reasons
       if (!engine.dryRun) pinStall ? stallBinding(engine.state, b.issue, pinStall, now, { ask: "implementer-handoff" }) : setRefusal(engine.state, b.issue, { kind: plan.kind, reasons: d.reasons, selfClearing: d.selfClearing, pinWait: d.pinWait?.provider ?? null }, now);
@@ -354,8 +365,9 @@ export async function promoteBacklog(engine, snap, filled = null, blocked) {
 
   const st = engineState(engine);
   const usage = readUsage(st);
+  const estimateBlocked = new Set();
   const checkBudget = (plannedRuns) => {
-    let b = backlogBudget(engine.config, usage, now, { pausedProviders: gates.paused.providers, runs: plannedRuns, blocked });
+    let b = backlogBudget(engine.config, usage, now, { pausedProviders: gates.paused.providers, runs: plannedRuns, blocked: estimateBlocked });
     if (b.ok && engine.providerStatus) {
       const avail = roleProviders(engine.config, "implementer").find((t) => {
         const paused = gates.paused.providers[t] ?? gates.paused.providers[parseTarget(t).provider] ?? null;
@@ -373,9 +385,14 @@ export async function promoteBacklog(engine, snap, filled = null, blocked) {
       .map((a) => ({ state: "queued", role: a.job?.role ?? "implementer", provider: a.decision.provider, times: { admitted: new Date(now).toISOString() } })),
   ];
   let budget = checkBudget(plannedRuns);
-  if (!budget.ok) return [];
-
   const labeler = typeof engine.gh?.labeler === "function" ? (n) => engine.gh.labeler(n, "Backlog") : () => null;
+  // A pool the estimate held back is refreshed only when the hold stops a Backlog issue that could be promoted.
+  const flushBlocked = () => { for (const t of estimateBlocked) blocked?.add(t); };
+  if (!budget.ok) {
+    if (estimateBlocked.size && backlogList(engine, snap, skip, { labeler }).candidates.length) flushBlocked();
+    return [];
+  }
+
   const { eligible, candidates: ordered } = backlogList(engine, snap, skip, { labeler });
   const candidates = ordered.slice(0, room);
   if (!candidates.length) return [];
@@ -386,7 +403,10 @@ export async function promoteBacklog(engine, snap, filled = null, blocked) {
   for (const c of candidates) {
     if (out.length > 0) {
       budget = checkBudget(plannedRuns);
-      if (!budget.ok) break;
+      if (!budget.ok) {
+        flushBlocked();
+        break;
+      }
     }
     writer.setState(c.issue.number, STATES, "Ready"); // lifecycle: tick-promote
     const why = `rank ${c.rank} of ${eligible.length}: ${c.why}`;

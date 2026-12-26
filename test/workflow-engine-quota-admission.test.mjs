@@ -281,3 +281,69 @@ test("launcher-less dry-run / extraRuns: in-tick admissions trigger quota estima
   assert.equal(t1.refused.length, 1);
   assert.match(t1.refused[0].reasons.join("; "), /clears by itself/);
 });
+
+const seedStarted = (engine, id, provider) => {
+  const T0 = engine.now();
+  runs.createRun(engine.state, makeRun(id, provider, "running", { startedAt: T0 - MIN, admittedAt: T0 - MIN }), T0);
+};
+
+const mixedUsage = (T0, claudeGpt5h) => ({
+  providers: [{
+    providerId: "antigravity",
+    status: "available",
+    fetchedAt: iso(T0 - 2 * MIN),
+    windows: [
+      { id: "gemini_5h", label: "Gemini 5h", usedPct: 20, resetsAt: iso(T0 + 3 * 3600_000) },
+      { id: "claude_gpt_5h", label: "Claude/GPT 5h", usedPct: claudeGpt5h, resetsAt: iso(T0 + 3 * 3600_000) },
+    ],
+    error: null,
+  }],
+});
+
+const trackRequests = (mem) => {
+  const requests = [];
+  const usage = mem.usage.bind(mem);
+  mem.usage = (opts) => {
+    if (opts.force) requests.push(opts.force);
+    return usage(opts);
+  };
+  return requests;
+};
+
+const poolConfig = (providers, extra = {}) => ({
+  ...agyCfg,
+  dispatch: { ...agyCfg.dispatch, providers, roles: { implementer: providers }, capacity: { implementer: 5 }, ...extra },
+});
+
+test("A start on one pool forces no refresh of another pool that the estimate holds back", async (t) => {
+  const { mem, engine } = setup(t, { issues: [issue(10, ["Ready"])] });
+  engine.config = poolConfig(["agy:gemini", "agy:claude-gpt"]);
+  mem.setUsage(mixedUsage(engine.now(), 61));
+  seedStarted(engine, "seed-claude-gpt", "agy:claude-gpt");
+  const requests = trackRequests(mem);
+  const t1 = await tick(engine);
+  assert.equal(t1.started.length, 1);
+  assert.deepEqual(requests, [], "the job started on the free pool");
+});
+
+test("A job refused for quota refreshes the pool that the estimate holds back", async (t) => {
+  const { mem, engine } = setup(t, { issues: [issue(10, ["Ready"])] });
+  engine.config = poolConfig(["agy:claude-gpt"]);
+  mem.setUsage(mixedUsage(engine.now(), 61));
+  seedStarted(engine, "seed-claude-gpt", "agy:claude-gpt");
+  const requests = trackRequests(mem);
+  const t1 = await tick(engine);
+  assert.equal(t1.started.length, 0);
+  assert.equal(t1.refused.length, 1, JSON.stringify(t1.refused));
+  assert.deepEqual(requests, [["antigravity"]], JSON.stringify(t1.refused));
+});
+
+test("Backlog with no candidate forces no refresh", async (t) => {
+  const { mem, engine } = setup(t, { issues: [] });
+  engine.config = poolConfig(["agy:claude-gpt"], { backlog: { ...agyCfg.dispatch.backlog, enabled: true, quotaPercent: 70 } });
+  mem.setUsage(mixedUsage(engine.now(), 61));
+  seedStarted(engine, "seed-claude-gpt", "agy:claude-gpt");
+  const requests = trackRequests(mem);
+  await tick(engine);
+  assert.deepEqual(requests, [], "no Backlog issue waits on a fresh read");
+});
