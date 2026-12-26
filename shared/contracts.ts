@@ -9,6 +9,7 @@ import { WATCHED_EVENT_LIST } from "./webhook-events.mjs";
 import { isoTimeSchema, lineAtSchema, lineBriefSchema } from "./agents-line.ts";
 import { askDraftSchema, attentionPageSchema, configViewSchema, engineStatusSchema, forYouFeedSchema, handbackCheckResultSchema, inboxSchema, intakeDraftEditSchema, mergedPageSchema, narrativeSchema, notifyLogSchema, runsFeedSchema, runsPageSchema, runtimeFeedSchema, sourceSchema, usageSampleSchema } from "./panel.ts";
 import { permissionEntryInput, replayPreviewSchema } from "./permission-panel.ts";
+import { daysNeedAt, followUpAddShape, followUpAtDays, followUpId } from "./follow-up-panel.ts";
 import { intakeSchema, submitSchema, labelSchema, MAX_IMAGES, requestIdPattern, requestImageSchema, requestRowSchema, typeDiscrepancySchema } from "./request.ts";
 
 export * from "./request.ts";
@@ -317,9 +318,15 @@ export const engineTickNow = defineRpc({ name: "apm.engine.tick", input: repoIn,
 // work, or returns alreadyRunning with the live run's metadata when the same implementer run is already active.
 export const startWork = defineRpc({ name: "apm.work.start", input: repoIn.extend({ issue: z.number().int().positive() }), output: startWorkResultSchema });
 // Pause, resume and close one piece of work (an issue and its PR) through `apm-flow work`. Close is for good, so it needs a reason.
-// The follow-up actions through `apm-flow follow-up report|remove|seen`. Report answers `queued: false` with the engine's
-// reason when a job or a live run for the item exists: that is no error, the item already shows Queued or Running.
-const followUpIn = repoIn.extend({ id: z.string().regex(/^fu-\d+$/) });
+// The follow-up actions through `apm-flow follow-up add|schedule|report|remove|seen`. Report answers `queued: false`
+// with the engine's reason when a job or a live run for the item exists: that is no error, the item already shows Queued or Running.
+const followUpIn = repoIn.extend({ id: followUpId });
+export const followUpAdd = defineRpc({ name: "apm.follow-up.add", input: repoIn.extend(followUpAddShape).refine(daysNeedAt, { message: "days needs at", path: ["days"] }), output: ok.extend({ id: followUpId }) });
+export const followUpSchedule = defineRpc({
+  name: "apm.follow-up.schedule",
+  input: z.union([followUpIn.extend(followUpAtDays).strict(), followUpIn.extend({ on: z.boolean() }).strict()]),
+  output: ok,
+});
 export const followUpReport = defineRpc({ name: "apm.follow-up.report", input: followUpIn, output: ok.extend({ queued: z.boolean(), why: z.string().optional() }) });
 export const followUpRemove = defineRpc({ name: "apm.follow-up.remove", input: followUpIn, output: ok });
 export const followUpSeen = defineRpc({ name: "apm.follow-up.seen", input: followUpIn, output: ok });

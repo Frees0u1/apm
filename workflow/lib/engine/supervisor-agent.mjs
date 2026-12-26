@@ -387,7 +387,7 @@ export async function brokerSupervisor(engine, found, backend) {
   };
   const appendEvent = (q, d, again) => {
     const subject = d.decision === "deny" && !d.filing ? normalizeDenialShape(normalize(q, running), d) : d.subject;
-    engineState(engine).events.append({ kind: "permission", run: null, role: "supervisor", provider, agentId, request: q.id, decision: d.decision, rule: d.rule, tier: d.tier ?? null, subject, ...(again ? { again: true } : {}) }, now);
+    engineState(engine).events.append({ kind: "permission", run: null, role: "supervisor", provider, agentId, request: q.id, decision: d.decision, rule: d.rule, tier: d.tier ?? null, subject, ...(d.held ? { held: d.held } : {}), ...(again ? { again: true } : {}) }, now);
   };
   return brokerTarget(engine, {
     handle: found.handle,
@@ -443,7 +443,7 @@ export async function answerSupervisorPermission(engine, requestId, answer, opts
   return answerTarget(engine, {
     ask: perms.asks?.[requestId] ?? null,
     handle: { kind: opts.backend.kind, agentId: perms.agentId },
-    event: { run: null, role: "supervisor" },
+    event: { run: null, role: "supervisor", agentId: perms.agentId, provider: perms.asks?.[requestId]?.provider ?? null },
     result: {},
     timed: false,
     denyTail: "Say so instead of working around it.",

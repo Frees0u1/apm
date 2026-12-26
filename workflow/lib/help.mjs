@@ -137,6 +137,8 @@ Setup
                      [--since <time|7d|12h>] [--json]
                                             how many of those requests a new entry would match (every request, not only
                                             the ones that waited), judged with the broker's own matchers
+  permissions match --role <role|*> --pattern <glob> [--decision allow|ask|deny] [--run <id> --request <id>] [--json]
+                                            count distinct requests in 7 days and check an optional pending request
   permissions ls [--json]                   permission grants ("always allow"), applied under every profile
   permissions grant --role <role|*> --pattern <glob> [--for <dur>|--until <time>] [--reason <text>]
                                             record a grant
@@ -277,11 +279,13 @@ Work
                                             deferrals, one run per target, capacity per role, dependencies, the
                                             plan gate for a new implementer, provider policy), in one place, and the provider, model, thinking and permission
                                             it would get; starts nothing. Exit 0 admitted, 3 refused
-  decide <id> <option> [--note <text>] [--by <login>] [--on <signal>[:<n>]]
+  decide <id> <option> [--note <text>] [--by <login>] [--on <signal>[:<n>]] [--pattern <pattern>]
                                             answer an engine decision request (stalled: the supervisor or the
                                             maintainer; implementer-handoff, quota-handoff: the maintainer only);
                                             --on, for an option that can wait, waits for a signal: main-green,
-                                            issue-closed:<n>, pr-merged:<n>, pr-closed:<n> or pr-ci-finished:<n>
+                                            issue-closed:<n>, pr-merged:<n>, pr-closed:<n> or pr-ci-finished:<n>;
+                                            --pattern, only with allow on a rule-gap card, edits the local allow
+                                            pattern (it must cover the shape of the card)
   decide recommend <id> <option> --why <text>
                                             store the supervisor's recommendation on an open decision (shown in the
                                             brief and on the board; it answers nothing)
@@ -345,8 +349,9 @@ Work
                                             list the issues pinned to a provider that cannot take work and why; with
                                             --yes, re-pin them to another provider of the profile
   engine permission <run|supervisor> <request> deny|once|always|answer [--note <text>] [--answers '<json>'] [--draft '<json>'] [--shown '<json>'] [--by <login>]
-                                            answer a permission request the broker left to the maintainer; always
-                                            writes a grant applied under every profile; --note gives the reason of a deny
+                                            always: [--pattern <glob>] [--decision allow|ask|deny] [--role <role|*>] [--scope local|repo]
+                                            always saves a grant without these flags, or an entry with them.
+                                            ask approves once, deny refuses the request. --note gives the reason of a deny
   engine ack <key>... [--by <who>]          ack queued signals
   pr-assets push <pr> <file...> [--agent <name>]
                                             put image files (png, jpg, gif, webp, svg) from inside the worktree on

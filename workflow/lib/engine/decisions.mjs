@@ -16,6 +16,7 @@ import { assertPublicText } from "../../../server/github-privacy.mjs";
 import { sameName } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { isMaintainer } from "../protocol.mjs";
+import { patternMatchesShape } from "../proposal-shape.mjs";
 import { supervisorModeOf } from "../supervisor-mode.mjs";
 import { checkedSubscription, parseOn } from "./subscription.mjs";
 import { stateOf } from "./state/index.mjs";
@@ -177,7 +178,7 @@ const openOne = (state, id) => {
 const notMaintainer = (by, maintainers) =>
   !maintainers.length ? "the configured maintainers could not be read (fix the config)" : by ? `"${by}" is not in configured maintainers (${maintainers.join(", ")})` : `no GitHub login: sign in with gh as one of the configured maintainers (${maintainers.join(", ")})`;
 
-export function decide(st, id, option, { note = null, by = null, fromAgent = false, on = null, supervisorMode = "autopilot", maintainers = null, now = Date.now() } = {}) {
+export function decide(st, id, option, { pattern, note = null, by = null, fromAgent = false, on = null, supervisorMode = "autopilot", maintainers = null, now = Date.now() } = {}) {
   const state = stateOf(st);
   return state.lock("decisions", () => {
     const d = openOne(state, id);
@@ -193,6 +194,9 @@ export function decide(st, id, option, { note = null, by = null, fromAgent = fal
     if (o.maintainerOnly) {
       if (fromAgent) throw err(`option ${o.id} of decision ${id} is the maintainer's (it starts a new agent or gives the work up); recommend it instead`, "MAINTAINER_ONLY");
       if (checkMaintainer && !isMaintainer(by, maintainers)) throw err(`option ${o.id} of decision ${id} is maintainer-only: ${notMaintainer(by, maintainers)}`, "MAINTAINER_ONLY");
+    }
+    if (pattern !== undefined && (d.kind !== "rule-gap" || o.id !== "allow" || !patternMatchesShape(pattern, d.context?.role, d.context?.shape))) {
+      throw err("Use a safe pattern that covers the shape of the card, with Allow on a rule-gap decision.", "BAD_PATTERN");
     }
     if (o.needsNote && !String(note || "").trim()) throw err(`option ${o.id} of decision ${id} needs the answer in --note`, "NOTE_REQUIRED");
     // The engine posts the note to GitHub: refuse private text now, while the maintainer can still write it again.
@@ -215,7 +219,7 @@ export function decide(st, id, option, { note = null, by = null, fromAgent = fal
         if (checkMaintainer && !isMaintainer(by, maintainers)) throw err(`decision ${id}: --on releases the hold into a maintainer-only retry: ${notMaintainer(by, maintainers)}`, "MAINTAINER_ONLY");
       }
     }
-    const next = { ...d, status: "answered", answer: { option: o.id, note: note || null, by, ...(fromAgent ? { fromAgent: true } : {}), ...(sub ? { on: { signal: sub.signal, target: sub.target } } : {}), at: new Date(now).toISOString(), applied: null } };
+    const next = { ...d, status: "answered", answer: { option: o.id, ...(pattern === undefined ? {} : { pattern }), note: note || null, by, ...(fromAgent ? { fromAgent: true } : {}), ...(sub ? { on: { signal: sub.signal, target: sub.target } } : {}), at: new Date(now).toISOString(), applied: null } };
     state.decisions.put(next);
     state.events.append({ kind: "decision.answer", id, option: o.id, by, ...(note ? { note } : {}) }, now);
     return next;

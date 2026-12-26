@@ -21,7 +21,7 @@ The worker's final message ends with one fenced `apm-report` block. Readers take
 | `issue`, `pr` | Positive integers or `null`. At least one must be set, except for `setup`. |
 | `status` | Closed list per role (Routing table below). |
 | `next` | Fixed by `role` and `status` (Routing table below); a mismatch is invalid. |
-| `needs` | Non-empty question for the maintainer when `status` is `needs-user`; otherwise `null`. |
+| `needs` | Non-empty question for the maintainer when `status` is `needs-user`; otherwise `null`. A reply cannot change a broker denial or a refusal by the provider sandbox. For such a refusal, `needs` says that the provider sandbox refused the action and asks for the next step, not for permission. A request that a maintainer can grant uses a permission card. |
 | `summary` | Single line, 1–120 characters (`SUMMARY_MAX`). |
 | `run` | Optional. Run id from the worker prompt (`^[\w.:-]{1,64}$`, `RUN_ID`). The publisher injects it into the posted block. A block naming another run does not count for this run; legacy blocks without `run` remain readable. |
 | `head` | Full 40-character lowercase hex SHA of a PR head commit (`HEAD_ROLES`: `verifier`, `implementer`, `reviewer`). Required on `verifier` `pass`/`fail`/`needs-user` and `reviewer` `reviewed` (a verifier report holds only the head it names); optional on other `verifier`/`reviewer` statuses and on `implementer` (set on `awaiting-approval` to record the handover head). Forbidden on `planner` and `setup`. |

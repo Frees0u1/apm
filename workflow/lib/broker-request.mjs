@@ -9,7 +9,7 @@ import { providerFor, toolsFor } from "./providers/index.mjs";
 
 // Whether a grant or "Always allow" may use a glob for this line: only a plain one-command line, never one that
 // joins or hides commands.
-const isPlain = (cmd) => {
+export const isPlain = (cmd) => {
   const t = parseCommand(cmd);
   return !!t && t.kind === "simple" && !t.hasSubstitution && !t.redirects.length;
 };
@@ -103,6 +103,30 @@ export const covers = (grant, { role, provider }, req) => {
   if (req.kind === "command" && !isPlain(req.command)) return (grant.role === "*" || grant.role === role) && grant.pattern === req.command;
   return grantCovers(grant, role, req.subject);
 };
+export function requestFromSubject(subject, { provider, rule } = {}) {
+  if (!subject || rule === "question" || rule === "report-question") return { kind: "other", subject };
+  const [tool] = subject.split(" ");
+  const value = subject.slice(tool.length + 1);
+  // An unlisted skill waits as needs:tool/Skill, yet the broker covers it as kind `skill`.
+  if (tool === "Skill") return { kind: "skill", name: value, subject };
+  if (rule?.startsWith("needs:tool")) return { kind: "other", subject };
+  const tools = toolsFor(provider);
+  if (tool === "mcp") {
+    const [server, name] = value.split("/");
+    return { kind: "mcp", server, tool: name, subject };
+  }
+  if (tools.fetch.includes(tool)) {
+    // The subject of a fetch holds the URL alone (label() drops the query when a URL is set). A value with whitespace is
+    // two different URLs (normalize marks that request ambiguous) or a query with no URL: it has no URL.
+    return /\s/.test(value.trim()) ? { kind: "fetch", url: null, ambiguous: true, subject } : { kind: "fetch", url: value, subject };
+  }
+  if (tools.subagent.includes(tool)) return { kind: "sub_agent", subAgentType: value, subject };
+  if (tools.read.includes(tool) || tool === "Read") return { kind: "read", path: value, subject };
+  if (tools.edit.includes(tool) || tool === "Edit") return { kind: "edit", path: value, subject };
+  if (tool.endsWith(":") || /^(?:other|question|sub_agent|Fetch|mcp)$/.test(subject)) return { kind: "other", subject };
+  return { kind: "command", command: subject, subject };
+}
+
 export const isNativeQuestion = (request) => request?.kind === "question" || request?.name === "AskUserQuestion" || request?.toolName === "AskUserQuestion";
 export function reportQuestion(run, request) {
   return OPTION_ROLES.includes(run.role) &&

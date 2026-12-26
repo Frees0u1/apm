@@ -285,12 +285,14 @@ export function buildAskRecord(q, d, provider, now, existing = null, where = {})
   const base = {
     subject: d.subject,
     rule: d.rule,
+    tier: d.tier ?? null,
+    provider: provider ?? null,
     // A filing is answered once: "Always allow" writes no grant (no pattern).
     pattern: isNativeQuestion(q) || intake ? null : patternFor(q, provider),
     at,
     ...(intake ? { held: d.held, draft: intakeDraft(q, provider, where) } : {}),
     // A user's own ask: "Always allow" answers once (answer-target.mjs).
-    ...(d.held === "user-ask" ? { held: d.held } : {}),
+    ...(!intake && d.held ? { held: d.held } : {}),
     ...(d.userAsk ? { userAsk: true } : {}),
     ...(existing?.deliveryError ? { deliveryError: existing.deliveryError } : {}),
   };
@@ -332,6 +334,10 @@ export function formatPermissionAnswer(res, target) {
   if (res.filing) return res.answer === "deny" ? `declined the filing ${res.request} of ${target}` : `filed #${res.number}${res.again ? " (it was already filed)" : ""} for request ${res.request} of ${target}`;
   if (res.answer === "answer") return `answered question ${res.request} of ${target}`;
   const grantRole = res.grant ? (res.grant.role ?? "supervisor") : null;
+  if (res.grant?.match) {
+    const { decision, id, match } = res.grant;
+    return `${decision === "deny" ? "denied" : "allowed"} request ${res.request} of ${target} with entry ${id} (${grantRole}: ${decision} ${match})`;
+  }
   return `${res.answer === "deny" ? "denied" : "allowed"} request ${res.request} of ${target}${res.grant ? `; grant ${res.grant.id} (${grantRole}: ${res.grant.pattern}) applies under every profile` : ""}`;
 }
 
@@ -374,7 +380,7 @@ export function onPermission(engine, target, request, ctx = {}) {
   // A held filing is answered at once; the run does not wait (see holdIntake).
   const d = holdsFiling(decided) ? holdIntake(engine, r, request, decided, now) : decided;
   const subject = eventSubject(request, r.provider, d);
-  engineState(engine).events.append({ kind: "permission", run: r.run, role: r.role, provider: r.provider ?? null, request: request.id ?? null, decision: d.decision, rule: d.rule, tier: d.tier ?? null, subject }, now);
+  engineState(engine).events.append({ kind: "permission", run: r.run, role: r.role, provider: r.provider ?? null, request: request.id ?? null, decision: d.decision, rule: d.rule, tier: d.tier ?? null, subject, ...(d.held ? { held: d.held } : {}) }, now);
   if (d.decision === "deny" && !d.filing) {
     updateRun(engineState(engine), r.run, (cur) => ({ denials: mergeDenial(cur.denials, subject, d.rule) }), now);
   }
@@ -561,7 +567,7 @@ async function brokerBindingRequests(engine, b, agent, backend) {
     decideFirst: (q, at) => {
       const decided = decideFor(engine, r, q, ctx);
       const d = holdsFiling(decided) ? holdIntake(engine, r, q, decided, at) : decided;
-      engineState(engine).events.append({ kind: "permission", run: r.run, issue: b.issue, role: r.role, provider: r.provider, request: q.id, decision: d.decision, rule: d.rule, tier: d.tier ?? null, subject: eventSubject(q, r.provider, d) }, at);
+      engineState(engine).events.append({ kind: "permission", run: r.run, issue: b.issue, role: r.role, provider: r.provider, request: q.id, decision: d.decision, rule: d.rule, tier: d.tier ?? null, subject: eventSubject(q, r.provider, d), ...(d.held ? { held: d.held } : {}) }, at);
       return d;
     },
     buildAsk: (q, d, existing, where, at) => buildAskRecord(q, d, r.provider, at, existing, where),
@@ -748,8 +754,7 @@ export async function answerPermission(engine, run, requestId, answer, opts) {
   checkAnswer(answer, opts.resolutionBy);
   const st = engineState(engine);
   const filing = readFiling(st, run, requestId);
-  if (filing && opts.resolutionBy === "supervisor") throw Object.assign(new Error("a filing waits for the maintainer; the supervisor cannot answer it"), { code: "INVALID_ANSWER" });
-  if (filing) return answerFiling(engine, filing, answer, { by: opts.by, note: opts.note ?? null, draft: opts.draft ?? null });
+  if (filing) return answerHeldRequest(engine, filing, answer, opts);
   if (opts.draft != null) throw Object.assign(new Error("an edited draft goes only with once, on a held filing"), { code: "INVALID_ANSWER" });
   const r = readRun(st, run);
   if (r && !isTerminal(r) && r.permissions?.[requestId] === "pending") return answerTarget(engine, runAnswerTarget(engine, r, requestId), requestId, answer, opts);
@@ -765,6 +770,11 @@ export async function answerPermission(engine, run, requestId, answer, opts) {
 }
 
 const REPORT_TAIL = "Say so in your report instead of working around it.";
+function answerHeldRequest(engine, filing, answer, opts) {
+  if (opts.entry) throw Object.assign(new Error("filings do not accept entries"), { code: "INVALID_ANSWER" });
+  if (opts.resolutionBy === "supervisor") throw Object.assign(new Error("a filing waits for the maintainer; the supervisor cannot answer it"), { code: "INVALID_ANSWER" });
+  return answerFiling(engine, filing, answer, { by: opts.by, note: opts.note ?? null, draft: opts.draft ?? null });
+}
 // The answerTarget() adapter of a live run: "always" writes a grant for the run's role before the send (alwaysAllow); an
 // answer to a user-wait-suspended run with no free role slot is queued; settling also ends the user-wait suspension.
 function runAnswerTarget(engine, r, requestId) {
@@ -781,7 +791,8 @@ function runAnswerTarget(engine, r, requestId) {
   return {
     ask,
     handle: r.backend,
-    event: { run: r.run },
+    run: r,
+    event: { run: r.run, role: r.role, provider: r.provider ?? null },
     result: { run: r.run },
     denyTail: REPORT_TAIL,
     grant: (a, by) => alwaysAllow(engine, { run: r.run }, { id: requestId }, { by, pattern: a?.pattern ?? null }),
@@ -804,7 +815,8 @@ function bindingAnswerTarget(engine, b, run, handle, requestId) {
   return {
     ask,
     handle,
-    event: { run, issue: b.issue },
+    event: { run, issue: b.issue, role: "implementer", provider: b.provider ?? b.agent?.provider ?? null },
+    run: { role: "implementer", provider: b.provider ?? b.agent?.provider },
     result: { run, issue: b.issue },
     denyTail: REPORT_TAIL,
     grant: (a, by) => {

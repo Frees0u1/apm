@@ -1,5 +1,24 @@
 # Headless permissions
 
+## Edit a permission answer
+
+Use `apm-flow engine permission <run> <request> always` to save the usual grant.
+Use one or more of these flags to save an entry instead.
+
+- `--pattern <glob>` defaults to the proposed pattern.
+- `--role <role|*>` defaults to the worker's role.
+- `--decision allow|ask|deny` defaults to `allow`. Allow approves the request. Ask approves it once. Deny refuses it.
+- `--scope local|repo` defaults to `local`. Repo saves a `command <glob>` rule in `.github/apm.example.yml`. It requires a command, a named role and no expiry.
+
+The entry must cover the pending request. For ask and deny, a match on one command in a joined line suffices.
+If your own ask rule holds the request, an allow answer approves it once without saving an entry.
+These flags apply only to worker permissions.
+
+Run `apm-flow permissions match --role <role|*> --pattern <glob> [--decision allow|ask|deny] [--run <id> --request <id>] --json` to preview a pattern.
+The command counts distinct run and request pairs in the last seven days.
+The output has the form `{"count":2,"window":"7d","coversRequest":null}`.
+Supply both IDs to get a boolean for the pending request.
+
 ## Role-based access control
 
 Every agent runs as one role (`implementer`, `verifier`, `planner`, `reviewer`, `setup`, or `supervisor`). Each role may do only what its job requires:
@@ -16,6 +35,11 @@ Routine workflow commands run without asking you. Hard invariants stay locked fo
 - No moving an issue to `Ready` or `Backlog` (agents file new issues in `Triage` for you to approve).
 
 Anything outside a role's policy waits for you. You can allow it once, add a rule, or grant temporary unattended access.
+
+When you or the supervisor allow the same request shape once three times in 24 hours, APM can suggest a local rule.
+Check the count and pattern on the rule-gap card. Select **Allow** to save the pattern as a local permission entry, or **Ignore** to stop proposals for that role and shape. To undo an Allow, run `apm-flow permissions entry list`, then `apm-flow permissions entry remove <id>`. To allow an ignored shape later, run `apm-flow permissions entry add`.
+To restrict the pattern to one command, run `apm-flow decide <id> allow --pattern 'uv run pytest'`.
+APM skips held requests and requests that a rule already covers. Set `permissions.repeatedAllows.window` to `null` to turn off these proposals.
 
 ### Confinement and invariants
 
