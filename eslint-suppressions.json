@@ -1271,7 +1271,7 @@
       "count": 1
     },
     "no-nested-ternary": {
-      "count": 4
+      "count": 3
     }
   },
   "workflow/lib/github.mjs": {
