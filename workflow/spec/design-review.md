@@ -17,6 +17,12 @@ These rules apply to the **first design review and every revision** of a design 
 
 7. **After the accept, no more `design-review`.** When the PR is no longer a draft, the design is accepted. The engine refuses a `design-review` report from the implementer for that PR and asks again. The implementer implements the accepted design on the same PR and then hands back `awaiting-approval`. A design-only issue with no code left hands back `awaiting-approval` at once. The publisher then moves a PR and issue that still carry `PendingDesign` to `PendingReview` ([states.md](states.md)).
 
+### Names for proposed controls
+
+Use the live feature map names for existing controls. For a new control, add its `View › Name` to `PROPOSED` in `scripts/feature-map/map.mjs`, with the design issue and the implementation issue. Regenerate the map. The renderer puts each proposal in its own section, out of the live site counts and checks. When the client adds the control, move its name to the live map and remove it from `PROPOSED`. `test/board-feature-map.test.mjs` fails while a name is both live and proposed.
+
+For example, #2059 proposes [Follow-up](../../docs/board-feature-map.md#proposed-controls-for-follow-up-2059) for #2063. Only the maintainer can accept the design by converting the draft to Ready for review.
+
 ## 2. Hosting screenshots
 
 GitHub's attachment upload (`gh pr edit --attach`, `gh pr create --attach`) rejects GitHub App installation tokens with HTTP 404, which `gh` reports as "attaching files requires write access to the repository" regardless of App permissions ([cli/cli issue #14309](https://github.com/cli/cli/issues/14309)). Agents operating under `identity: app` therefore host screenshots on the `pr-assets` branch after opening the draft PR.
