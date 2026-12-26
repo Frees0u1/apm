@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { age, approvalConfirmation, enterChoice, errorText, firstLine, matchesRepo, neededPreview, reviewsWhileVerifying, stageOf } from "../client/format.ts";
+import { t } from "../client/i18n/index.ts";
 import { bodyExcerpt } from "../server/logic.ts";
 import { inboxSchema, runsFeedSchema } from "../shared/panel.ts";
 
@@ -56,15 +57,15 @@ test("error text drops the RPC transport wrapper", () => {
 
 test("stageOf: a blocked PR waits on the maintainer; an approved PR has no stage (the engine merges it)", () => {
   const pr = { column: "working", draft: false, state: "Blocked", blocked: true } as const;
-  assert.equal(stageOf(pr), "Waiting on maintainer");
-  assert.equal(stageOf({ ...pr, state: "Working", blocked: false }), "Coding");
-  assert.equal(stageOf({ ...pr, column: "merge", state: "PendingReview", blocked: false }), null);
-  assert.equal(stageOf({ ...pr, column: "review", blocked: false, state: "PendingReview" }), "Code review");
+  assert.equal(stageOf(pr, t), "Waiting on maintainer");
+  assert.equal(stageOf({ ...pr, state: "Working", blocked: false }, t), "Coding");
+  assert.equal(stageOf({ ...pr, column: "merge", state: "PendingReview", blocked: false }, t), null);
+  assert.equal(stageOf({ ...pr, column: "review", blocked: false, state: "PendingReview" }, t), "Code review");
 });
 
 test("approvalConfirmation: missing verifier verdict warns on regular and self-approval", () => {
   const sha = "3f9c1e2abcdef1234567890";
-  const regular = approvalConfirmation({ number: 135, draft: false, mine: false, selfApprove: null, verdict: "none", headSha: sha }, sha);
+  const regular = approvalConfirmation({ number: 135, draft: false, mine: false, selfApprove: null, verdict: "none", headSha: sha }, sha, t);
   assert.deepEqual(regular, {
     warning: true,
     notice: "No verifier verdict for this commit",
@@ -76,7 +77,7 @@ test("approvalConfirmation: missing verifier verdict warns on regular and self-a
     actionKind: "approve",
   });
 
-  const own = approvalConfirmation({ number: 135, draft: false, mine: true, selfApprove: "/approve", verdict: "none", headSha: sha }, sha);
+  const own = approvalConfirmation({ number: 135, draft: false, mine: true, selfApprove: "/approve", verdict: "none", headSha: sha }, sha, t);
   assert.deepEqual(own, {
     warning: true,
     notice: "No verifier verdict for this commit",
@@ -90,7 +91,7 @@ test("approvalConfirmation: missing verifier verdict warns on regular and self-a
 
   // Summary loaded a newer head commit than the PR card's passing verdict: treat as no verdict.
   const newerSha = "bbb2222abcdef1234567890";
-  const stalePass = approvalConfirmation({ number: 135, draft: false, mine: false, selfApprove: null, verdict: "pass", headSha: sha }, newerSha);
+  const stalePass = approvalConfirmation({ number: 135, draft: false, mine: false, selfApprove: null, verdict: "pass", headSha: sha }, newerSha, t);
   assert.equal(stalePass.warning, true);
   assert.equal(stalePass.sha7, "bbb2222");
   assert.equal(stalePass.confirmKind, "warning");
@@ -99,7 +100,7 @@ test("approvalConfirmation: missing verifier verdict warns on regular and self-a
 
 test("approvalConfirmation: passing verdict, verdicts disabled, and draft design Accept keep accent confirmation", () => {
   const sha = "3f9c1e2abcdef1234567890";
-  const passed = approvalConfirmation({ number: 135, draft: false, mine: false, selfApprove: null, verdict: "pass", headSha: sha }, sha);
+  const passed = approvalConfirmation({ number: 135, draft: false, mine: false, selfApprove: null, verdict: "pass", headSha: sha }, sha, t);
   assert.deepEqual(passed, {
     warning: false,
     notice: null,
@@ -111,7 +112,7 @@ test("approvalConfirmation: passing verdict, verdicts disabled, and draft design
     actionKind: "approve",
   });
 
-  const passedOwn = approvalConfirmation({ number: 135, draft: false, mine: true, selfApprove: "/approve", verdict: "pass", headSha: sha }, sha);
+  const passedOwn = approvalConfirmation({ number: 135, draft: false, mine: true, selfApprove: "/approve", verdict: "pass", headSha: sha }, sha, t);
   assert.deepEqual(passedOwn, {
     warning: false,
     notice: null,
@@ -123,18 +124,18 @@ test("approvalConfirmation: passing verdict, verdicts disabled, and draft design
     actionKind: "own",
   });
 
-  const verdictsOff = approvalConfirmation({ number: 135, draft: false, mine: false, selfApprove: null, verdict: null, headSha: sha }, sha);
+  const verdictsOff = approvalConfirmation({ number: 135, draft: false, mine: false, selfApprove: null, verdict: null, headSha: sha }, sha, t);
   assert.equal(verdictsOff.warning, false);
   assert.equal(verdictsOff.confirmKind, "accent");
   assert.equal(verdictsOff.confirmLabel, "Approve 3f9c1e2");
 
-  const verdictsOffOwn = approvalConfirmation({ number: 135, draft: false, mine: true, selfApprove: "/approve", verdict: null, headSha: sha }, sha);
+  const verdictsOffOwn = approvalConfirmation({ number: 135, draft: false, mine: true, selfApprove: "/approve", verdict: null, headSha: sha }, sha, t);
   assert.equal(verdictsOffOwn.warning, false);
   assert.equal(verdictsOffOwn.confirmKind, "accent");
   assert.equal(verdictsOffOwn.confirmLabel, "Comment /approve");
   assert.equal(verdictsOffOwn.actionKind, "own");
 
-  const draftDesign = approvalConfirmation({ number: 135, draft: true, mine: false, selfApprove: null, verdict: "none", headSha: sha }, sha);
+  const draftDesign = approvalConfirmation({ number: 135, draft: true, mine: false, selfApprove: null, verdict: "none", headSha: sha }, sha, t);
   assert.deepEqual(draftDesign, {
     warning: false,
     notice: null,

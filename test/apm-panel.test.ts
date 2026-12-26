@@ -7,6 +7,7 @@ import { fallbackArgs } from "../server/apm-worker.ts";
 import { renderMessage } from "../shared/i18n/render.mjs";
 import { panelSupervisorMode, type LiveSidebar } from "../shared/panel.ts";
 import { createLineReader } from "../server/line.ts";
+import { t } from "../client/i18n/index.ts";
 import { localDayStart, sidebarView } from "../client/sidebarView.ts";
 import { createRunsTracker, type FetchRunsSections, type PageResult, type SectionsSnap } from "../client/runsSections.ts";
 import { configExplain, notifyLog, profileDiff, queuedJobsFor, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume } from "../shared/contracts.ts";
@@ -997,13 +998,13 @@ test("sidebarOf: a supervisor is offline only when its mode needs an agent now",
 const summary = { repos: 2, engine: { running: 2, stopped: 0, error: 0 }, supervisor: { idle: 0, copilot: 0, autopilot: 2, offline: 0 }, decisions: 3, toApprove: 0, running: 2, todayOpened: 5, todayMerged: 1, errors: [] };
 
 test("sidebarView: the counts; only a count above zero is live", () => {
-  const v = sidebarView(summary);
-  assert.deepEqual(v.tiles.map((t) => [t.label, t.value, t.live]), [["Decide", "3", true], ["Approve", "0", false], ["Running", "2", true]]);
-  assert.deepEqual(v.today.map((t) => [t.label, t.value]), [["Issues opened today", "5"], ["PRs merged today", "1"]]);
+  const v = sidebarView(summary, false, t);
+  assert.deepEqual(v.tiles.map((tile) => [tile.label, tile.value, tile.live]), [["Decide", "3", true], ["Approve", "0", false], ["Running", "2", true]]);
+  assert.deepEqual(v.today.map((tile) => [tile.label, tile.value]), [["Issues opened today", "5"], ["PRs merged today", "1"]]);
 });
 
 test("sidebarView: the header names the engine's and the supervisor's state", () => {
-  const status = (over: Partial<typeof summary>) => sidebarView({ ...summary, ...over }).status.map((x) => [x.part, x.text, x.tone]);
+  const status = (over: Partial<typeof summary>) => sidebarView({ ...summary, ...over }, false, t).status.map((x) => [x.part, x.text, x.tone]);
   const sup = { idle: 0, copilot: 0, autopilot: 0, offline: 0 };
   assert.deepEqual(status({}), [["Engine", "On", "on"], ["Supervisor", "Autopilot", "on"]]);
   assert.deepEqual(status({ engine: { running: 1, stopped: 1, error: 0 }, supervisor: { ...sup, idle: 2 } }), [["Engine", "1/2 on", "off"], ["Supervisor", "Idle", "off"]]);
@@ -1015,9 +1016,9 @@ test("sidebarView: the header names the engine's and the supervisor's state", ()
 
 test("sidebarView: a placeholder before the first summary; a failed subscription says so and keeps no old number", () => {
   const all = (v: ReturnType<typeof sidebarView>) => [...v.status, ...v.tiles, ...v.today].map((x) => ("text" in x ? x.text : x.value));
-  assert.deepEqual(all(sidebarView(null)), ["…", "…", "…", "…", "…", "…"]);
-  assert.deepEqual(all(sidebarView(summary, true)), ["Unavailable", "–", "–", "–", "–", "–"]);
-  assert.ok(sidebarView(summary, true).tiles.every((t) => !t.live));
+  assert.deepEqual(all(sidebarView(null, false, t)), ["…", "…", "…", "…", "…", "…"]);
+  assert.deepEqual(all(sidebarView(summary, true, t)), ["Unavailable", "–", "–", "–", "–", "–"]);
+  assert.ok(sidebarView(summary, true, t).tiles.every((tile) => !tile.live));
 });
 
 test("localDayStart: the local midnight", () => {

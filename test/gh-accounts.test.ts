@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { ghAccountsResult, settingsSchema } from "../shared/contracts.ts";
 import { listAccounts, parseGhAccounts } from "../server/gh.ts";
 import { accountRows, githubKind, refusedField, staleAccountError } from "../client/github-flow.ts";
+import { t } from "../client/i18n/index.ts";
 
 // No real gh: the runner is injected.
 const entry = (login: string, active: boolean, extra: object = {}) => ({ state: "success", active, host: "github.com", login, token: "gho_SECRET", scopes: "repo", gitProtocol: "https", tokenSource: "keyring", ...extra });
@@ -111,7 +112,7 @@ test("githubKind: offline is not signed out; an older gh with no account is sign
   assert.equal(githubKind(offline, "", "signed-in"), "single");
   assert.equal(githubKind(offline, "me", "signed-in"), "single");
   assert.equal(githubKind({ ...offline, accounts: [me] }, "other", "signed-in"), "single");
-  assert.equal(staleAccountError({ ...offline, accounts: [me] }, "other"), null);
+  assert.equal(staleAccountError({ ...offline, accounts: [me] }, "other", t), null);
   assert.equal(githubKind(res([], false), "", "signed-out"), "signed-out");
   assert.equal(githubKind(res([], false), "", "signed-in"), "typed");
 });
@@ -129,10 +130,10 @@ test("saved ghUser and ghPath select the matching row and the Advanced value aft
 test("a saved account that is signed out is a selected row with an error beside the choice (AC-3, AC-4)", () => {
   const rows = accountRows([me], "gone");
   assert.deepEqual(rows.accounts[0], { login: "gone", active: false, current: true, signedOut: true });
-  assert.equal(staleAccountError(res([me]), "gone"), "gone is not signed in to gh");
-  assert.equal(staleAccountError(res([me]), "me"), null);
-  assert.equal(staleAccountError(res([me]), ""), null);
-  assert.equal(staleAccountError(res([]), "gone"), null);
+  assert.equal(staleAccountError(res([me]), "gone", t), "gone is not signed in to gh");
+  assert.equal(staleAccountError(res([me]), "me", t), null);
+  assert.equal(staleAccountError(res([me]), "", t), null);
+  assert.equal(staleAccountError(res([]), "gone", t), null);
 });
 
 test("a refused Save shows beside the account or path that changed (AC-6)", () => {

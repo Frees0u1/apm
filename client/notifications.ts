@@ -1,6 +1,7 @@
 // The notifications page (docs/board.md): which channel each catalog event has now.
 import { joinKey } from "../shared/config-schema.mjs";
 import { NOTIFY_EVENTS } from "../shared/notify-events.mjs";
+import type { MessageKey } from "./i18n/index.ts";
 
 type NotifyChannel = "push" | "inbox" | "off";
 export const NOTIFY_ROWS = NOTIFY_EVENTS.map((e) => ({ id: e.id, category: e.category }));
@@ -12,7 +13,9 @@ const eventsOf = (config: Record<string, unknown>): Record<string, EventConfig |
 // The base channel of one event in the effective config; an event with no entry sends a push (the catalog default).
 export const channelOf = (config: Record<string, unknown>, id: string): NotifyChannel => eventsOf(config)[id]?.channel ?? "push";
 
-export const CHANNELS: { value: NotifyChannel; label: string }[] = [{ value: "push", label: "push" }, { value: "inbox", label: "inbox" }, { value: "off", label: "off" }];
+export const CHANNELS: { value: NotifyChannel; labelKey: MessageKey }[] = [
+  { value: "push", labelKey: "shell.channel.push" }, { value: "inbox", labelKey: "shell.channel.inbox" }, { value: "off", labelKey: "shell.channel.off" },
+];
 export type { NotifyChannel };
 
 // The profile key of one event's channel. joinKey writes a dotted id in the bracket form: notifications.events["pr.ready"].channel.

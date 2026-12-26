@@ -2,6 +2,7 @@
 // which state the view shows. No React, so tests load it directly.
 import type { AgentStats, DeliveryStats } from "../shared/stats.ts";
 import { age } from "./format.ts";
+import type { MessageKey, Translate } from "./i18n/index.ts";
 
 export type KpiKey = "merged" | "cycleMedianMs" | "firstPassRate" | "findingsPerPr";
 export type Kpi = { key: KpiKey; label: string; value: number | null; text: string; change: string | null; good: boolean | null; trend: (number | null)[] };
@@ -12,11 +13,11 @@ const percent = (x: number) => `${Math.round(x * 100)}%`;
 const signed = (d: number, f: (x: number) => string) => `${d > 0 ? "+" : d < 0 ? "−" : "±"}${f(Math.abs(d))}`;
 
 // step: the smallest change the tile can show (1 PR, 1 minute, 1 point, 0.1 finding). A smaller change rounds to zero.
-const SPEC: Record<KpiKey, { label: string; text(v: number): string; diff(d: number): string; step: number; lowerIsBetter: boolean }> = {
-  merged: { label: "Merged PRs", text: (v) => String(v), diff: (d) => String(d), step: 1, lowerIsBetter: false },
-  cycleMedianMs: { label: "Median cycle time", text: hours, diff: hours, step: 30_000, lowerIsBetter: true },
-  firstPassRate: { label: "First-pass verifier", text: percent, diff: (d) => `${Math.round(d * 100)} pts`, step: 0.005, lowerIsBetter: false },
-  findingsPerPr: { label: "Reviewer findings", text: (v) => `${num(v)} / PR`, diff: num, step: 0.05, lowerIsBetter: true },
+const SPEC: Record<KpiKey, { labelKey: MessageKey; text(v: number, t: Translate): string; diff(d: number, t: Translate): string; step: number; lowerIsBetter: boolean }> = {
+  merged: { labelKey: "stats.kpi.merged", text: (v) => String(v), diff: (d) => String(d), step: 1, lowerIsBetter: false },
+  cycleMedianMs: { labelKey: "stats.kpi.cycle", text: hours, diff: hours, step: 30_000, lowerIsBetter: true },
+  firstPassRate: { labelKey: "stats.kpi.firstPass", text: percent, diff: (d, t) => t("stats.kpi.points", { n: Math.round(d * 100) }), step: 0.005, lowerIsBetter: false },
+  findingsPerPr: { labelKey: "stats.kpi.findings", text: (v, t) => t("stats.kpi.perPr", { n: num(v) }), diff: num, step: 0.05, lowerIsBetter: true },
 };
 export const KPI_KEYS = Object.keys(SPEC) as KpiKey[];
 
@@ -24,11 +25,11 @@ export const KPI_KEYS = Object.keys(SPEC) as KpiKey[];
 // after: kpiScaled turns a figure into that integer, kpiText turns the integer back into the tile's text.
 const SCALE: Record<KpiKey, number> = { merged: 1, cycleMedianMs: 1 / 6e4, firstPassRate: 100, findingsPerPr: 10 };
 export const kpiScaled = (key: KpiKey, value: number) => Math.round(value * SCALE[key]);
-export const kpiText = (key: KpiKey, scaled: number) => SPEC[key].text(scaled / SCALE[key]);
+export const kpiText = (key: KpiKey, scaled: number, t: Translate) => SPEC[key].text(scaled / SCALE[key], t);
 
 // The four tiles. A change figure is hidden when the previous window has no merged PR (its runs may be pruned, so every
 // merge would read as growth) and when either side is null. `good` is null for no change or no figure.
-export function kpis(d: DeliveryStats): Kpi[] {
+export function kpis(d: DeliveryStats, t: Translate): Kpi[] {
   const showChange = d.previous.merged > 0;
   return KPI_KEYS.map((key) => {
     const s = SPEC[key];
@@ -36,8 +37,8 @@ export function kpis(d: DeliveryStats): Kpi[] {
     const delta = showChange ? d.change[key] : null;
     const zero = delta !== null && Math.abs(delta) < s.step;
     return {
-      key, label: s.label, value, text: value === null ? "–" : s.text(value),
-      change: delta === null ? null : zero ? "±0" : signed(delta, s.diff),
+      key, label: t(s.labelKey), value, text: value === null ? "–" : s.text(value, t),
+      change: delta === null ? null : zero ? "±0" : signed(delta, (x) => s.diff(x, t)),
       good: delta === null || zero ? null : s.lowerIsBetter ? delta < 0 : delta > 0,
       trend: d.series.map((x) => x[key]),
     };
@@ -45,7 +46,7 @@ export function kpis(d: DeliveryStats): Kpi[] {
 }
 
 // The age line: "Updated just now" under one minute, else "Updated 2m ago".
-export const updatedText = (iso: string, now = Date.now()) => (now - Date.parse(iso) < 60_000 ? "Updated just now" : `Updated ${age(iso, now)} ago`);
+export const updatedText = (iso: string, t: Translate, now = Date.now()) => (now - Date.parse(iso) < 60_000 ? t("stats.updated.now") : t("stats.updated.ago", { age: age(iso, now) }));
 
 // The trend as an SVG path in a w×h box. Non-null observations connect at their day x-positions into one continuous
 // line across null gaps without dipping to 0. Fewer than two non-null points return "" so no isolated dot renders.
@@ -60,6 +61,12 @@ export function trendPath(points: (number | null)[], w: number, h: number): stri
   const y = (v: number) => (hi === lo ? h / 2 : h - pad - ((v - lo) * (h - 2 * pad)) / (hi - lo));
   const f = (n: number) => Number(n.toFixed(2));
   return observed.map((p, idx) => `${idx === 0 ? "M" : "L"}${f(x(p.i))} ${f(y(p.v))}`).join(" ");
+}
+
+// The line under a repository's checkout in Stats: which checkout is in use and how it was found.
+export function checkoutSourceText(found: { path: string | null; source: "settings" | "registry" | "workspace" | null } | undefined, t: Translate): string {
+  if (!found?.path) return t("stats.checkout.source.none");
+  return t(`stats.checkout.source.${found.source ?? "workspace"}`);
 }
 
 export type StatsState = "ready" | "empty" | "all-time" | "no-delivery";
