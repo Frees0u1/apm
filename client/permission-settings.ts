@@ -4,7 +4,7 @@ import { PERMISSION_DECISIONS, type PermissionDecision, type PermissionEntry, ty
 
 // A row of a role's list; `entry` is the user entry behind it when the maintainer may edit or remove it.
 export type PanelRow = { row: RuleRow; entry: PermissionEntry | null };
-export type RoleLists = Record<PermissionDecision, PanelRow[]>;
+type RoleLists = Record<PermissionDecision, PanelRow[]>;
 
 // Only these layers hold what a user wrote. The kit's rules, the Tier 0 invariants, the capability rows and the runtime rows are read-only.
 const USER_LAYERS = new Set(["entry", "grant", "config"]);
@@ -46,7 +46,7 @@ export function limits(entry: PermissionEntry | null, scope: PermissionScope) {
 // A change of the form. A repository entry has no expiry, so moving to that scope drops the one chosen.
 export const patchForm = (f: Form, patch: Partial<Form>): Form => ({ ...f, ...patch, ...(patch.scope === "repo" ? { expiry: "none" as const } : {}) });
 
-export type FormError = "match" | "repoRole" | "repoExpiry";
+type FormError = "match" | "repoRole" | "repoExpiry";
 export function formErrors(f: Form): FormError[] {
   const out: FormError[] = [];
   if (!f.match.trim()) out.push("match");
