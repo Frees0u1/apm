@@ -49,10 +49,13 @@ export function loadUpstreamConfig(gh, repo, root) {
   } catch (e) {
     throw new Error(`cannot read ${EXAMPLE_PATH} of ${repo}: ${e.message}`);
   }
-  const { config, errors } = parseConfig(String(text));
+  const { config, errors, warnings } = parseConfig(String(text));
   if (!config || errors.length) throw new Error(`invalid ${EXAMPLE_PATH} of ${repo}: ${errors.join("; ") || "no config"}`);
-  return { ...config, root };
+  return withWarnings({ ...config, root }, warnings.map((w) => `${repo}: ${w}`));
 }
+
+// The config warnings ride on a non-enumerable property, the way loadConfig carries them (config.v2.warnings).
+const withWarnings = (config, warnings) => Object.defineProperty(config, "v2", { value: { warnings }, enumerable: false });
 
 // Extract unique dependency issue numbers from an issue body using config.dependsPattern.
 export function extractDependencies(body, dependsPattern = DEFAULT_DEPENDS_PATTERN) {
@@ -534,15 +537,15 @@ export function loadRequestConfig(root, env = process.env) {
   } catch {
     const exampleFile = path.join(root, EXAMPLE_PATH);
     if (!fs.existsSync(exampleFile)) throw new Error(`missing ${EXAMPLE_PATH}`);
-    const { config, errors } = parseConfig(fs.readFileSync(exampleFile, "utf8"));
+    const { config, errors, warnings } = parseConfig(fs.readFileSync(exampleFile, "utf8"));
     if (!config || errors.length) throw new Error(errors.join("; ") || `invalid ${EXAMPLE_PATH}`);
-    return { ...config, root };
+    return withWarnings({ ...config, root }, warnings.map((w) => `${EXAMPLE_PATH}: ${w}`));
   }
 }
 
 // `kit` is { packageRoot, version } of the installed CLI. `rootFor(upstream)` gives the directory gh runs in: the
 // repository root, or (with --upstream, which needs no local repository) the current directory outside one.
-export function runRequestCli({ sub, rootFor, kit, flag, option, options, positional, fail, makeGh, repoSlug, log, cwd = process.cwd(), env = process.env }) {
+export function runRequestCli({ sub, rootFor, kit, flag, option, options, positional, fail, makeGh, repoSlug, log, warn = (m) => process.stderr.write(`${m}\n`), cwd = process.cwd(), env = process.env }) {
   const upstream = flag("--upstream");
   if (upstream && sub === "verify") fail("apm-flow request verify: --upstream applies to 'request check' and 'request file' only");
   let root;
@@ -564,6 +567,8 @@ export function runRequestCli({ sub, rootFor, kit, flag, option, options, positi
   } catch (e) {
     fail(`apm-flow request ${sub}: ${e.message}`);
   }
+  // A config warning never stops the request and never reaches stdout (--json stays one JSON document).
+  for (const w of new Set((config.v2?.warnings ?? []).filter((x) => / renamed to /.test(x)))) warn(`apm-flow request ${sub}: config warning: ${w}`);
   const jsonOut = flag("--json");
   const filePath = option("--file", "");
   const readJsonFile = (p) => {

@@ -81,11 +81,12 @@ test("config schema: coherence keeps roles and reviewers inside the allowed prov
   assert.deepEqual(coherence({ dispatch: { provider: "claude", roles: { reviewer: ["codex"] } } }), []);
 });
 
-test("config schema: dispatch.maxImplementers is a stale-key error that names apm-flow migrate", () => {
+test("config schema: dispatch.maxImplementers is a warning that names apm-flow migrate; a bad value is still an error", () => {
   const r = validateValue({ dispatch: { maxImplementers: 2 } });
-  assert.deepEqual(r.warnings, []);
-  assert.equal(r.errors.length, 1);
-  assert.match(r.errors[0], /^dispatch\.maxImplementers: removed; run `apm-flow migrate` .* dispatch\.capacity\.implementer$/);
+  assert.deepEqual(r.errors, []);
+  assert.equal(r.warnings.length, 1);
+  assert.match(r.warnings[0], /^dispatch\.maxImplementers: renamed to dispatch\.capacity\.implementer; .*`apm-flow migrate`/);
+  assert.match(validateValue({ dispatch: { maxImplementers: "two" } }).errors[0], /^dispatch\.capacity\.implementer: a whole number/);
   assert.equal((kitDefaults().dispatch as { capacity: { implementer: number } }).capacity.implementer, 5);
 });
 

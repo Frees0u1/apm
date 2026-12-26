@@ -1,6 +1,6 @@
 import YAML from "yaml";
 import { BLOCKED_TEMPLATE, DEFAULT_WORKFLOW, INTAKE_STATES, LABEL_GROUPS, LANGUAGE_TAG, unblockProblem, workflowSchema, type RepoWorkflow, type Workflow } from "../shared/contracts.ts";
-import { STALE_KEYS } from "../shared/config-schema.mjs";
+import { applyRenamedKeys } from "../shared/config-schema.mjs";
 import { staleStateErrors } from "../shared/state-rename.mjs";
 import { ignore } from "../shared/ignore.mjs";
 import { firstLine } from "../shared/helpers.mjs";
@@ -19,16 +19,20 @@ type Raw = Record<string, unknown>;
 const obj = (v: unknown): Raw | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Raw) : null);
 
 // Missing file (null) -> the defaults. Invalid YAML -> the defaults and an error. A bad key -> that key's
-// default and an error naming it; the other keys still apply.
-export function resolveWorkflow(text: string | null): { workflow: Workflow; error: string | null } {
-  if (text === null) return { workflow: DEFAULT_WORKFLOW, error: null };
+// default and an error naming it; the other keys still apply. A renamed key (intake.language) is a warning, not an
+// error: its value applies under the new name, the way the CLI reads it (shared/config-schema.mjs applyRenamedKeys).
+export function resolveWorkflow(text: string | null): { workflow: Workflow; error: string | null; warning: string | null } {
+  if (text === null) return { workflow: DEFAULT_WORKFLOW, error: null, warning: null };
   let doc: Raw | null;
   try {
     doc = obj(YAML.parse(text) ?? {});
     if (!doc) throw new Error("not a mapping");
   } catch (e) {
-    return { workflow: DEFAULT_WORKFLOW, error: `${WORKFLOW_FILE} is not valid YAML (${firstLine(e)}); using defaults` };
+    return { workflow: DEFAULT_WORKFLOW, error: `${WORKFLOW_FILE} is not valid YAML (${firstLine(e)}); using defaults`, warning: null };
   }
+  const renamed = applyRenamedKeys(doc);
+  doc = renamed.raw;
+  const warning = renamed.warnings.length ? `${WORKFLOW_FILE}: ${renamed.warnings.join("; ")}` : null;
   const board = obj(doc.board) ?? {};
   // The same rules as the CLI's validator (workflow/lib/config.mjs), checked before the schema: a test keeps them aligned.
   const errors: string[] = [];
@@ -76,10 +80,6 @@ export function resolveWorkflow(text: string | null): { workflow: Workflow; erro
         errors.push("intake.state: Triage or Backlog, and one of the state labels");
         delete intake.state;
       }
-      if (intake.language !== undefined) {
-        errors.push(STALE_KEYS["intake.language"]);
-        delete intake.language;
-      }
       if (intake.guidance !== undefined && typeof intake.guidance !== "string") {
         errors.push("intake.guidance: a string");
         delete intake.guidance;
@@ -122,7 +122,7 @@ export function resolveWorkflow(text: string | null): { workflow: Workflow; erro
         (candidate.blocked as Raw).unblockTo = undefined;
         continue;
       }
-      return { workflow: parsed.data, error: errors.length ? `${WORKFLOW_FILE}: ${errors.join("; ")}; using defaults for these` : null };
+      return { workflow: parsed.data, error: errors.length ? `${WORKFLOW_FILE}: ${errors.join("; ")}; using defaults for these` : null, warning };
     }
     // Drop every field with a problem, then try again with its default.
     for (const issue of parsed.error.issues) {
@@ -134,7 +134,7 @@ export function resolveWorkflow(text: string | null): { workflow: Workflow; erro
       else candidate[top] = undefined;
     }
   }
-  return { workflow: DEFAULT_WORKFLOW, error: `${WORKFLOW_FILE}: ${errors.join("; ")}; using defaults` };
+  return { workflow: DEFAULT_WORKFLOW, error: `${WORKFLOW_FILE}: ${errors.join("; ")}; using defaults`, warning };
 }
 
 const TTL_MS = 60_000;
@@ -188,9 +188,9 @@ async function fetchWorkflow(repo: string): Promise<RepoWorkflow> {
       if (!/^Not Found$|HTTP 404/.test((e as Error).message)) throw e;
       continue;
     }
-    const { workflow, error } = resolveWorkflow(text);
-    return { repo, source: "file", file, url: `https://github.com/${repo}/blob/HEAD/${file}`, error, workflow };
+    const { workflow, error, warning } = resolveWorkflow(text);
+    return { repo, source: "file", file, url: `https://github.com/${repo}/blob/HEAD/${file}`, error, warning, workflow };
   }
-  const { workflow, error } = resolveWorkflow(null);
-  return { repo, source: "defaults", file: null, url: `https://github.com/${repo}`, error, workflow };
+  const { workflow, error, warning } = resolveWorkflow(null);
+  return { repo, source: "defaults", file: null, url: `https://github.com/${repo}`, error, warning, workflow };
 }

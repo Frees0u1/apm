@@ -266,7 +266,7 @@ test("legacy file: imported once, only gh and repos, never over settings already
 });
 
 test("repository workflow: missing file means defaults without an error", () => {
-  assert.deepEqual(resolveWorkflow(null), { workflow: DEFAULT_WORKFLOW, error: null });
+  assert.deepEqual(resolveWorkflow(null), { workflow: DEFAULT_WORKFLOW, error: null, warning: null });
 });
 
 test("repository workflow: a partial file overrides only what it sets", () => {

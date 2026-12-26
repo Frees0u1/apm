@@ -62,7 +62,9 @@ test("config: the repository config with the active local profile; a worktree sh
   fs.writeFileSync(store.profileFile("default"), "dispatch: {capacity: {implementer: 0}}\n");
   assert.equal(loadConfig(root).dispatch.capacity.implementer, 0, "0 is valid for the schema and for the load alike");
   fs.writeFileSync(store.profileFile("default"), "dispatch: {maxImplementers: 2}\n");
-  assert.throws(() => loadConfig(root), /profile default is invalid:\n- profile default: dispatch\.maxImplementers: removed; run `apm-flow migrate`/);
+  const old = loadConfig(root);
+  assert.equal(old.dispatch.capacity.implementer, 2, "the old key's value applies");
+  assert.ok(old.v2.warnings.some((w) => /^profile default: dispatch\.maxImplementers: renamed to dispatch\.capacity\.implementer; .*apm-flow migrate/.test(w)));
 });
 
 test("init: writes the shared example and creates and activates your local profile; never replaces it", () => {

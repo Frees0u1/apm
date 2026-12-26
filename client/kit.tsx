@@ -220,15 +220,17 @@ export function IconButton(p: { icon: string; label: string; onPress(): void; bu
 }
 
 // `detail` is the cause (a status, the server's words), muted after the short message.
-export function Banner({ text, detail, onRetry, retryLabel, children }: { text: string; detail?: string; onRetry?(): void; retryLabel?: string; children?: ReactNode }) {
+// tone "warning": a notice that stops nothing (a renamed config key), in the warning colour.
+export function Banner({ text, detail, onRetry, retryLabel, tone = "danger", children }: { text: string; detail?: string; onRetry?(): void; retryLabel?: string; tone?: "danger" | "warning"; children?: ReactNode }) {
   const { c, reduceMotion } = useUi();
   const t = useT();
   const retry = retryLabel ?? t("common.retry");
   const enter = useEnter(true, { appear: true, reduceMotion });
+  const accent = tone === "warning" ? c.statusWarning : c.statusDanger;
   return (
-    <Animated.View accessibilityRole="alert" style={[enter.style, { backgroundColor: c.surface1, borderWidth: 1, borderColor: c.statusDanger, borderRadius: radius.card, paddingVertical: space[2] + optical, paddingHorizontal: space[3], gap: space[2] }]}>
+    <Animated.View accessibilityRole={tone === "warning" ? "text" : "alert"} style={[enter.style, { backgroundColor: c.surface1, borderWidth: 1, borderColor: accent, borderRadius: radius.card, paddingVertical: space[2] + optical, paddingHorizontal: space[3], gap: space[2] }]}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
-        <Icon name="AlertCircle" size={16} color={c.statusDanger} />
+        <Icon name="AlertCircle" size={16} color={accent} />
         <Text style={{ flex: 1, fontSize: type.body.fontSize, color: c.foreground }}>
           {text}{detail ? <Text style={{ color: c.foregroundMuted }}>{` · ${detail}`}</Text> : null}
         </Text>
