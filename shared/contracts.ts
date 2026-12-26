@@ -8,6 +8,7 @@ import { WATCHED_EVENT_LIST } from "./webhook-events.mjs";
 import { isoTimeSchema, lineAtSchema, lineBriefSchema } from "./agents-line.ts";
 import { askDraftSchema, attentionPageSchema, configViewSchema, engineStatusSchema, forYouFeedSchema, handbackCheckResultSchema, inboxSchema, intakeDraftEditSchema, mergedPageSchema, narrativeSchema, notifyLogSchema, runsFeedSchema, runsPageSchema, runtimeFeedSchema, sourceSchema, usageSampleSchema } from "./panel.ts";
 import { permissionEntryInput, replayPreviewSchema } from "./permission-panel.ts";
+import { daysNeedAt, followUpAddShape, followUpAtDays, followUpId } from "./follow-up-panel.ts";
 import { intakeSchema, submitSchema, labelSchema, MAX_IMAGES, requestIdPattern, requestImageSchema, requestRowSchema, typeDiscrepancySchema } from "./request.ts";
 
 export * from "./request.ts";
@@ -316,29 +317,11 @@ export const startWork = defineRpc({ name: "apm.work.start", input: repoIn.exten
 // Pause, resume and close one piece of work (an issue and its PR) through `apm-flow work`. Close is for good, so it needs a reason.
 // The follow-up actions through `apm-flow follow-up add|schedule|report|remove|seen`. Report answers `queued: false`
 // with the engine's reason when a job or a live run for the item exists: that is no error, the item already shows Queued or Running.
-const followUpId = z.string().regex(/^fu-\d+$/);
-const followUpTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
-const followUpDays = z.string().regex(/^(daily|(mon|tue|wed|thu|fri|sat|sun)(,(mon|tue|wed|thu|fri|sat|sun))*)$/);
-// bin/cli.mjs checkArgs refuses any option value matching /^--[a-z]|^-[a-zA-Z]$/ as an unexpected flag.
-const followUpText = z.string().trim().min(1).refine((s) => !/^--[a-z]|^-[a-zA-Z]$/.test(s), "Value cannot start with a CLI flag");
 const followUpIn = repoIn.extend({ id: followUpId });
-export const followUpAdd = defineRpc({
-  name: "apm.follow-up.add",
-  input: repoIn.extend({
-    title: followUpText,
-    question: followUpText,
-    subject: z.number().int().positive().optional(),
-    at: followUpTime.optional(),
-    days: followUpDays.optional(),
-  }).refine((v) => v.days === undefined || v.at !== undefined, { message: "days needs at", path: ["days"] }),
-  output: ok.extend({ id: followUpId }),
-});
+export const followUpAdd = defineRpc({ name: "apm.follow-up.add", input: repoIn.extend(followUpAddShape).refine(daysNeedAt, { message: "days needs at", path: ["days"] }), output: ok.extend({ id: followUpId }) });
 export const followUpSchedule = defineRpc({
   name: "apm.follow-up.schedule",
-  input: z.union([
-    followUpIn.extend({ at: followUpTime, days: followUpDays }).strict(),
-    followUpIn.extend({ on: z.boolean() }).strict(),
-  ]),
+  input: z.union([followUpIn.extend(followUpAtDays).strict(), followUpIn.extend({ on: z.boolean() }).strict()]),
   output: ok,
 });
 export const followUpReport = defineRpc({ name: "apm.follow-up.report", input: followUpIn, output: ok.extend({ queued: z.boolean(), why: z.string().optional() }) });
