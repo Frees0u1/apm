@@ -3,6 +3,7 @@
 // that looks like a secret is never written, and every limit (entry size, total size, age) is a named constant. The store
 // is free of React and takes its storage and clock as arguments, so Node tests run it with a fake of each.
 import type { ZodType } from "zod";
+import { hasCredential } from "../shared/credential.mjs";
 import { ignore } from "../shared/ignore.mjs";
 import {
   agentStats, attentionPage, boardIssuePreview, boardIssues, boardPrPreview, boardPrs, docsList, engineStatus, forYouFeed, inbox,
@@ -10,9 +11,9 @@ import {
 } from "../shared/contracts.ts";
 
 export const KEPT_PREFIX = "apm.kept.v1:";
-export const KEPT_ENTRY_MAX_BYTES = 256 * 1024;
-export const KEPT_TOTAL_MAX_BYTES = 2 * 1024 * 1024;
-export const KEPT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const KEPT_ENTRY_MAX_BYTES = 256 * 1024;
+const KEPT_TOTAL_MAX_BYTES = 2 * 1024 * 1024;
+const KEPT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 // The contracts the store keeps, by the name a key carries. The names come from the contract objects of shared/contracts.ts, so
 // a renamed contract is a type error here and cannot drift from this list.
@@ -20,11 +21,10 @@ export const KEPT_CONTRACTS = {
   engineStatus, inbox, runsFeed, runtimeFeed, forYouFeed,
   boardIssues, boardPrs, boardIssuePreview, boardPrPreview, lineAt, attentionPage, runsPage, docsList, agentStats, supervisorSummary, whoami,
 } as const;
-export type KeptName = keyof typeof KEPT_CONTRACTS;
-const isKeptName = (name: string): name is KeptName => Object.hasOwn(KEPT_CONTRACTS, name);
+const isKeptName = (name: string): name is keyof typeof KEPT_CONTRACTS => Object.hasOwn(KEPT_CONTRACTS, name);
 
-// A value whose text holds one of these is not written: a token that reached a board answer must not reach device storage.
-const SECRET = /ghp_|github_pat_|gho_|xox[abprs]-|Bearer |-----BEGIN/;
+// A value whose text holds a credential (shared/credential.mjs: a token prefix with a token body) is not written: a token that
+// reached a board answer must not reach device storage. Text that only names a prefix, such as "ghp_", is kept.
 
 export type KeptStorage = {
   getItem(key: string): string | null;
@@ -72,8 +72,26 @@ export function createKeptData(deps: { storage?: KeptStorage; now?(): number; li
   const keyOf = (repo: string, name: string) => `${KEPT_PREFIX}${repo}:${name}`;
   // Every storage call is guarded: a storage that throws (private mode, a revoked permission) behaves as an empty one.
   const safe = <T>(run: () => T, fallback: T): T => { try { return run(); } catch { return fallback; } };
-  const remove = (key: string) => safe(() => storage.removeItem(key), undefined);
+  // The size and the save time of each kept entry, built once on the first put and kept up to date by this store's own puts and
+  // removes, so a put reads no entry and parses none to find out whether the total cap is reached. Another tab's write is not
+  // in it until this store next touches that key.
+  let index: Map<string, { at: number; size: number }> | null = null;
+  const remove = (key: string) => { index?.delete(key); safe(() => storage.removeItem(key), undefined); };
   const raw = (key: string) => safe(() => storage.getItem(key), null);
+  function ensureIndex() {
+    if (index) return index;
+    const built = new Map<string, { at: number; size: number }>();
+    for (const k of safe(() => storage.keys(), [] as string[])) {
+      if (!k.startsWith(KEPT_PREFIX)) continue;
+      const text = raw(k);
+      if (text === null) continue;
+      let at = 0;
+      try { at = Number((JSON.parse(text) as Partial<Stored> | null)?.savedAt) || 0; } catch (e) { ignore("an entry that is not JSON counts as the oldest and goes first", e); }
+      built.set(k, { at, size: text.length });
+    }
+    index = built;
+    return built;
+  }
 
   function parse(key: string): Stored | null {
     const text = raw(key);
@@ -102,16 +120,14 @@ export function createKeptData(deps: { storage?: KeptStorage; now?(): number; li
     return entry;
   }
 
-  // Frees room for `need` more bytes: the oldest entries go first.
+  // Frees room for `need` more bytes: the oldest entries go first. It returns at once when the new entry fits.
   function makeRoom(need: number, keep: string) {
-    const rows = safe(() => storage.keys(), [] as string[])
-      .filter((k) => k.startsWith(KEPT_PREFIX) && k !== keep)
-      .map((k) => ({ k, size: (raw(k) ?? "").length, at: parse(k)?.savedAt ?? 0 }))
-      .sort((a, b) => a.at - b.at);
-    let total = rows.reduce((n, r) => n + r.size, 0) + need;
-    for (const r of rows) {
+    const rows = [...ensureIndex()].filter(([k]) => k !== keep);
+    let total = rows.reduce((n, [, r]) => n + r.size, 0) + need;
+    if (total <= limits.totalBytes) return;
+    for (const [k, r] of rows.sort((a, b) => a[1].at - b[1].at)) {
       if (total <= limits.totalBytes) break;
-      remove(r.k);
+      remove(k);
       total -= r.size;
     }
   }
@@ -126,14 +142,16 @@ export function createKeptData(deps: { storage?: KeptStorage; now?(): number; li
     keptPut(repo: string, name: string, value: unknown): boolean {
       if (!isKeptName(name)) return false;
       const key = keyOf(repo, name);
+      const at = now();
       let text: string | undefined;
-      try { text = JSON.stringify({ savedAt: now(), value } satisfies Stored); } catch { text = undefined; }
-      if (text === undefined || SECRET.test(text) || text.length > limits.entryBytes || text.length > limits.totalBytes) {
+      try { text = JSON.stringify({ savedAt: at, value } satisfies Stored); } catch { text = undefined; }
+      if (text === undefined || hasCredential(text) || text.length > limits.entryBytes || text.length > limits.totalBytes) {
         remove(key);
         return false;
       }
       makeRoom(text.length, key);
       try { storage.setItem(key, text); } catch { return false; }
+      ensureIndex().set(key, { at, size: text.length });
       return true;
     },
     keptAge(repo: string, name: string): number | null {
@@ -143,5 +161,4 @@ export function createKeptData(deps: { storage?: KeptStorage; now?(): number; li
   };
 }
 
-export const keptData = createKeptData();
-export const { keptGet, keptPut, keptAge } = keptData;
+export const { keptGet, keptPut, keptAge } = createKeptData();

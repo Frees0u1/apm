@@ -455,7 +455,7 @@ The store has these limits:
 - All entries together are at most 2 MB. When a new entry does not fit, the store deletes the oldest entries first.
 - An entry is at most 7 days old.
 
-The store keeps no secret or token. It refuses a value whose text holds `ghp_`, `github_pat_`, `gho_`, `xoxa-`, `xoxb-`, `xoxp-`, `xoxr-`, `xoxs-`, `Bearer ` or `-----BEGIN`. When it refuses a value, it also deletes an older entry under the same key, so an old answer does not stay as the last good answer.
+The store keeps no secret or token. It refuses a value whose text holds a credential. It uses the same credential check as the publication guard (`shared/credential.mjs`): a GitHub token (`ghp_`, `ghs_`, `ghu_`, `gho_`, `ghr_`, `github_pat_`), a bearer token in any letter case, an `sk-` key, a private key header, and the AWS, Slack, Google, npm and GitLab key formats. A prefix alone is not a credential. Text that only names `ghp_` or `Bearer ` is kept. When the store refuses a value, it also deletes an older entry under the same key, so an old answer does not stay as the last good answer.
 
 The store uses `localStorage` when the browser has it and it works. Without `localStorage`, the data stays in memory only and a reload of the board clears it. A write that fails, for example when the quota is full, is ignored.
 

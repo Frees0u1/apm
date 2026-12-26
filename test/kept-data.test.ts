@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { z } from "zod";
 import {
-  browserStorage, createKeptData, KEPT_CONTRACTS, KEPT_PREFIX, memoryStorage, type KeptLimits, type KeptStorage,
+  browserStorage, createKeptData, keptAge, keptGet, keptPut, KEPT_CONTRACTS, KEPT_PREFIX, memoryStorage, type KeptLimits, type KeptStorage,
 } from "../client/kept-data.ts";
 import { whoami } from "../shared/contracts.ts";
 
@@ -41,14 +41,46 @@ test("the fixed list is built from the contract objects", () => {
   assert.equal(kept.keptGet("a/b", "decideRpc", z.unknown()), null);
 });
 
-test("a value that looks like a secret is refused, and an older entry under its key is deleted", () => {
+test("a value that holds a credential is refused, and an older entry under its key is deleted", () => {
   const { storage, kept } = make();
-  for (const text of ["ghp_abc", "github_pat_abc", "gho_abc", "xoxb-1", "Bearer abc", "-----BEGIN KEY"]) {
+  const body = "A1b2C3d4E5f6G7h8I9j0K1l2";
+  for (const text of [
+    `ghp_${body}`, `ghs_${body}`, `ghu_${body}`, `gho_${body}`, `github_pat_${body}`, `xoxb-1234567890-${body}`,
+    `Bearer ${body}`, `authorization: bearer ${body}`, `sk-${body}`, "AKIA0123456789ABCDEF", `glpat-${body}`, `npm_${"a1B2".repeat(9)}`,
+    "-----BEGIN RSA PRIVATE KEY-----",
+  ]) {
     kept.keptPut("a/b", "whoami", value);
     assert.equal(storage.keys().length, 1);
-    assert.equal(kept.keptPut("a/b", "whoami", { user: text, error: null }), false, text);
+    assert.equal(kept.keptPut("a/b", "whoami", { user: `see ${text} here`, error: null }), false, text);
     assert.deepEqual(storage.keys(), [], text);
   }
+});
+
+test("text that only names a token prefix is kept", () => {
+  const { kept } = make();
+  const prose = { user: "the guard refuses ghp_, github_pat_ and Bearer  and a -----BEGIN header", error: null };
+  assert.equal(kept.keptPut("a/b", "whoami", prose), true);
+  assert.deepEqual(kept.keptGet("a/b", "whoami", schema)?.value, prose);
+});
+
+test("a put reads and parses no entry while the total cap has room, and the index sees the puts of this store", () => {
+  const { storage, kept } = make();
+  kept.keptPut("a/1", "whoami", value);
+  let reads = 0;
+  const counted: KeptStorage = { ...storage, getItem: (k) => { reads++; return storage.getItem(k); } };
+  const k2 = createKeptData({ storage: counted });
+  k2.keptPut("a/2", "whoami", value);
+  const first = reads;
+  assert.equal(first, 1);
+  k2.keptPut("a/3", "whoami", value);
+  k2.keptPut("a/3", "whoami", value);
+  assert.equal(reads, first);
+});
+
+test("the default instance works with no browser storage", () => {
+  assert.equal(keptPut("a/default", "whoami", value), true);
+  assert.deepEqual(keptGet("a/default", "whoami", schema)?.value, value);
+  assert.ok((keptAge("a/default", "whoami") ?? -1) >= 0);
 });
 
 test("without localStorage the adapter is memory; a localStorage that throws falls back to memory too", () => {
