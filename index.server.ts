@@ -359,7 +359,7 @@ export default function contribute(server: PluginServerContext) {
     snapshot: repoSnapshot,
     titles: issueTitles,
   });
-  handle(decideRpc, ({ repo, id, option, note }) => apm.decide(repo, id, option, note));
+  handle(decideRpc, ({ repo, id, option, note, pattern }) => apm.decide(repo, id, option, note, pattern));
   handle(discussDecision, ({ repo, id }, { paseo }) => discussion.start(paseo, repo, id));
   handle(permissionRespond, ({ repo, run, request, answer, answers, note, draft, shown }) => apm.permission(repo, run, request, answer, answers, note, draft, shown));
   handle(runRetry, ({ repo, run }) => apm.retry(repo, run));

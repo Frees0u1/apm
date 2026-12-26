@@ -379,6 +379,7 @@ Component `PermissionCard` in `client/NeedsYou.tsx`.
 | Needs you › Allow once | control |
 | Needs you › Always allow | control |
 | Needs you › Cancel | control |
+| Needs you › Rule-gap pattern | control |
 
 ## Needs you
 

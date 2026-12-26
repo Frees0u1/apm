@@ -10,7 +10,7 @@ import { createLineReader } from "../server/line.ts";
 import { t } from "../client/i18n/index.ts";
 import { localDayStart, otherRepoNeeds, sidebarView } from "../client/sidebarView.ts";
 import { createRunsTracker, type FetchRunsSections, type PageResult, type SectionsSnap } from "../client/runsSections.ts";
-import { configExplain, engineStatus, forYouFeed, inbox, notifyLog, outboxList, profileDiff, queuedJobsFor, quotaHistory, runsFeed, runtimeFeed, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume } from "../shared/contracts.ts";
+import { configExplain, decideRpc, engineStatus, forYouFeed, inbox, notifyLog, outboxList, profileDiff, queuedJobsFor, quotaHistory, runsFeed, runtimeFeed, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume } from "../shared/contracts.ts";
 import {
   canCancel, canStepDown, capacityOverride, capacityRows, stepMin, stepText, stepValue, eventText, changeErrors, attentionLabelCount, clock, configRows, engineHeader, filterRuns, formatNonBlockingWait, isCurrent, joinPage, livePanelSchema, needsAttention, panelSchema, parseNonBlockingWait, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeEntrySchema, runtimeWhat, holdRelease, holdWho, splitHolds, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, runSlots, slotRuns, endedRuns, runCaption, slotWhere, cellPlan, runsEmpty, sourceBadge, userWaitSuspendedRuns,
   decisionSchema, engineStatusSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, mergeEntrySchema, prCardMeta, mergeQueueSchema, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
@@ -120,6 +120,20 @@ test("apm server: every write checks the repository, runs the CLI in the checkou
   ]);
   assert.equal(f.nudges(), 5);
   await assert.rejects(apm.cancel("acme/empty", "r1"), /No checkout of acme\/empty/);
+});
+
+test("apm server: decide adds --pattern only when a pattern is set, and decideRpc takes it as optional", async () => {
+  assert.equal(decideRpc.input.safeParse({ repo: "acme/widgets", id: "d-1", option: "allow" }).success, true);
+  assert.deepEqual(decideRpc.input.parse({ repo: "acme/widgets", id: "d-1", option: "allow", pattern: "git fetch *" }).pattern, "git fetch *");
+  const f = fakes();
+  const apm = createApm(f.deps);
+  await apm.decide("acme/widgets", "d-1", "allow", undefined, "uv run pytest *");
+  await apm.decide("acme/widgets", "d-1", "ignore");
+  assert.deepEqual(f.calls.map((c) => c.args), [
+    ["decide", "d-1", "allow", "--pattern", "uv run pytest *", "--by", "alice"],
+    ["decide", "d-1", "ignore", "--by", "alice"],
+  ]);
+  for (const c of f.calls) for (const a of c.args.filter((x) => x.startsWith("--"))) assert.ok(a in FLAGS.decide, `decide does not accept ${a}`);
 });
 
 test("apm server: pause, resume and close run `apm-flow work` with --by; close needs a reason", async () => {

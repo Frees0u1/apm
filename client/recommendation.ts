@@ -67,6 +67,22 @@ export function optionalNote(d: { kind: string }, o: { id: string; needsNote?: b
   return d.kind === "ask" && o.id !== "close" && !WORKFLOW_OPTION_IDS.has(o.id) && !o.needsNote;
 }
 
+// The pattern a rule-gap card shows in its field: the draft the user typed for the same proposed pattern, else the proposal.
+// A draft typed for an older proposal is dropped when the engine proposes a new pattern.
+export function ruleGapDraft(d: { context?: { pattern?: string | null } | null }, kept: { base: string; text: string } | undefined): string {
+  const proposed = d.context?.pattern ?? "";
+  return kept && kept.base === proposed ? kept.text : proposed;
+}
+
+// The fields a card sends with `apm.decide` besides the id: the option, and for Allow on a rule-gap card the trimmed
+// pattern from the field. Returns null when Allow has a blank pattern (the card keeps Allow off). Ignore and every
+// other card send no pattern.
+export function ruleGapDecideInput(d: { kind: string }, optionId: string, draft: string): { option: string; pattern?: string } | null {
+  if (d.kind !== "rule-gap" || optionId !== "allow") return { option: optionId };
+  const pattern = draft.trim();
+  return pattern ? { option: optionId, pattern } : null;
+}
+
 // How the decision card groups its options: the comparable choices stay open, the workflow controls (Reply, Park,
 // Give up, Use my session) sit apart under the actions disclosure, and Close issue as not planned stands alone with
 // its confirmation. The primary choice is the recommended choice when the recommendation names one, else the first
