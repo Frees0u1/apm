@@ -2,15 +2,20 @@
 // frames, per agy pool: the fuel-gauge dial (weekly ring outside, session ring inside, each filled by what is left; the Fable
 // row under it) and the speed gauge (the pool's session speed on a ring with 5 h and 1 h marks). Static: the figures only change with a
 // new report, so nothing animates.
+import { useRpc } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Text, View } from "react-native";
+import { quotaHistory } from "../shared/contracts";
+import { FeedRetry } from "./FeedGate";
+import { errorText } from "./format";
 import { providerMeta } from "./engine-text";
 import { useT } from "./i18n";
 import { Press, TABULAR, useUi } from "./kit";
 import { heatColor, mutedOn } from "./tint";
 import { space, type } from "./tokens";
-import { isSessionWindow, speedHeat, speedHourText, speedLabel, speedSeries, windowSpeed } from "../shared/burn-rate.ts";
+import { useLatest } from "./useLatest";
+import { isSessionWindow, speedHeat, speedHourText, speedLabel, speedSeries, windowSpeed, type UsageSample } from "../shared/burn-rate.ts";
 import type { ProviderBlock } from "../shared/panel.ts";
 import { gaugePosition, dialCentre, dialLabel, dialReset, dialRings, dialSvg, fableRow, quotaDials, resetIn, speedChartSvg, speedGaugeSvg, unknownDialSvg, type DialColors } from "../shared/quota-gauge.ts";
 
@@ -19,10 +24,41 @@ const METER_WIDTH = 64; // room for the reset countdown below the ring
 
 const FABLE_METER_WIDTH = 108; // a dial with a Fable row is wider, so "fable: 100% left" fits on one line
 
-export function QuotaMeters({ provider, now, inheritedTarget }: { provider: ProviderBlock; now: number; inheritedTarget?: string }) {
+type QuotaHistoryWindow = { id?: string | null; name: string; pool?: string | null; history: UsageSample[] };
+
+export function QuotaMeters({ repo, provider, now, inheritedTarget }: { repo?: string; provider: ProviderBlock; now: number; inheritedTarget?: string }) {
   const { c } = useUi();
   const t = useT();
+  const fetchHistory = useLatest(useRpc(quotaHistory));
   const [chartKeys, setChartKeys] = useState<ReadonlySet<string>>(new Set());
+  const [historyState, setHistoryState] = useState<{ repo: string; provider: string; windows: QuotaHistoryWindow[] } | null>(null);
+  const [historyError, setHistoryError] = useState<{ key: string; text: string } | null>(null);
+  const [historyAttempt, setHistoryAttempt] = useState(0);
+  const needsHistory = Boolean(
+    repo &&
+    chartKeys.size > 0 &&
+    (provider.quota?.windows ?? []).some((w) => isSessionWindow(w) && w.history === undefined && chartKeys.has(`${provider.name}:${w.pool ?? ""}`)),
+  );
+  const requestKey = `${repo ?? ""}\0${provider.name}\0${historyAttempt}`;
+  useEffect(() => {
+    if (!needsHistory || !repo) return;
+    let live = true;
+    fetchHistory.current({ repo, provider: provider.name }).then(
+      (res) => {
+        if (!live) return;
+        setHistoryError(null);
+        setHistoryState({ repo, provider: provider.name, windows: res.windows });
+      },
+      (err: unknown) => {
+        if (!live) return;
+        setHistoryError({ key: requestKey, text: errorText(err instanceof Error ? err.message : String(err)) });
+      },
+    );
+    return () => { live = false; };
+  }, [needsHistory, repo, provider.name, requestKey, fetchHistory]);
+
+  const loadedWindows = historyState && historyState.repo === repo && historyState.provider === provider.name ? historyState.windows : null;
+  const shownError = needsHistory && historyError?.key === requestKey ? historyError.text : null;
   const colors: DialColors = { track: c.surface2, success: c.statusSuccess, warning: c.statusWarning, danger: c.statusDanger, unknown: c.foregroundMuted };
   const dials = quotaDials(provider);
   const caption = providerMeta(provider, now, t, inheritedTarget);
@@ -66,7 +102,11 @@ export function QuotaMeters({ provider, now, inheritedTarget }: { provider: Prov
           const chartKey = `${provider.name}:${d.key}`;
           const showChart = chartKeys.has(chartKey);
           const sessionWin = poolWindows.find(isSessionWindow);
-          const segments = sessionWin ? speedSeries(sessionWin, now) : [];
+          const historyWin = sessionWin && sessionWin.history === undefined && loadedWindows
+            ? loadedWindows.find((hw) => (hw.id ?? null) === (sessionWin.id ?? null) && hw.name === sessionWin.name && (hw.pool ?? null) === (sessionWin.pool ?? null))
+              ?? loadedWindows.find((hw) => hw.name === sessionWin.name && (hw.pool ?? null) === (sessionWin.pool ?? null))
+            : undefined;
+          const segments = sessionWin ? speedSeries(historyWin ? { history: historyWin.history } : sessionWin, now) : [];
           const hasPoints = segments.some((seg) => seg.length > 0);
           const toggleChart = () => setChartKeys((prev) => { const next = new Set(prev); if (next.has(chartKey)) next.delete(chartKey); else next.add(chartKey); return next; });
           const speedFace = !row ? null : showChart
@@ -80,6 +120,9 @@ export function QuotaMeters({ provider, now, inheritedTarget }: { provider: Prov
           );
         })}
       </View>
+      {shownError ? (
+        <FeedRetry text={t("common.loadFailed", { what: provider.name, error: shownError })} what={provider.name} onRetry={() => setHistoryAttempt((n) => n + 1)} />
+      ) : null}
       {caption.text ? (
         <Text style={{ ...type.caption, textAlign: "center", color: caption.warning ? c.statusWarning : c.foregroundMuted, fontVariant: TABULAR }}>
           {caption.text}

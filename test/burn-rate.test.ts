@@ -245,3 +245,20 @@ test("speedLabel: the speed in percent per hour and the used percent; no red lin
   assert.doesNotMatch(speedLabel(unknown), /0% used/);
   for (const r of [busy, none, unknown]) assert.doesNotMatch(speedLabel(r), /NaN|Infinity|projected|×|per minute|red line/);
 });
+
+test("windowSpeed: compact speed scalar applies STALE_MS on the client when history is absent", () => {
+  const fresh = { id: "five_hour", name: "Session", usedPercent: 40, resetsAt: at(2 * H), speed: { perMinute: 2.5, at: NOW - 10 * MIN } };
+  const boundary = { id: "five_hour", name: "Session", usedPercent: 40, resetsAt: at(2 * H), speed: { perMinute: 2.5, at: NOW - 20 * MIN } };
+  const stale = { id: "five_hour", name: "Session", usedPercent: 40, resetsAt: at(2 * H), speed: { perMinute: 2.5, at: NOW - 20 * MIN - 1 } };
+  const missing = { id: "five_hour", name: "Session", usedPercent: 40, resetsAt: at(2 * H), speed: null };
+  assert.deepEqual(windowSpeed("claude", [fresh], NOW)?.speed, { perMinute: 2.5 });
+  assert.deepEqual(windowSpeed("claude", [boundary], NOW)?.speed, { perMinute: 2.5 });
+  assert.equal(windowSpeed("claude", [stale], NOW)?.speed, null);
+  assert.equal(windowSpeed("claude", [missing], NOW)?.speed, null);
+  // Inline history takes precedence over a compact scalar when both are present.
+  const both = { id: "five_hour", name: "Session", usedPercent: 40, resetsAt: at(2 * H), history: hist([10, 10], [0, 40]), speed: { perMinute: 99, at: NOW } };
+  assert.equal(near(windowSpeed("claude", [both], NOW)!.speed!.perMinute), 3);
+  // windowSpeedSample returns { perMinute, at } from the newest sample without checking now.
+  assert.deepEqual(burnRate.windowSpeedSample({ history: hist([35, 10], [25, 40]) }), { perMinute: 3, at: NOW - 25 * MIN });
+  assert.equal(burnRate.windowSpeedSample({ history: hist([0, 40]) }), null);
+});

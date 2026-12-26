@@ -167,10 +167,13 @@ export const intakeDraftEditSchema = z.object({ title: z.string().optional(), ty
 export type IntakeDraftEdit = z.infer<typeof intakeDraftEditSchema>;
 export type Decision = z.infer<typeof decisionSchema>;
 
-// history: the engine's recent readings of the window (5-minute samples, up to 12 hours); an older engine sends none.
+// history: the engine's recent readings of the window (5-minute samples, up to 12 hours); an older engine or a compact
+// status event sends none. speed: the scalar burn speed from those readings, sent by a compact status event so the
+// client can still apply the 20-minute staleness rule without the full history.
 export const usageSampleSchema = z.object({ at: z.number(), usedPercent: z.number() });
+export const windowSpeedSchema = z.object({ perMinute: z.number(), at: z.number() });
 // pool: the agy pool the window bills to (null when none); blocked: the quota gate treats it as unusable. Both optional for an older engine.
-const windowSchema = z.object({ id: z.string().nullish(), name: z.string(), usedPercent: z.number().nullable(), resetsAt: z.string().nullable(), pool: z.string().nullish(), blocked: z.boolean().nullish(), history: z.array(usageSampleSchema).optional() });
+const windowSchema = z.object({ id: z.string().nullish(), name: z.string(), usedPercent: z.number().nullable(), resetsAt: z.string().nullable(), pool: z.string().nullish(), blocked: z.boolean().nullish(), history: z.array(usageSampleSchema).optional(), speed: windowSpeedSchema.nullable().optional() });
 export const providerSchema = z.object({
   name: z.string(), allowed: z.boolean(), running: z.array(z.object({ run: z.string(), role: z.string(), ref, provider: z.string().nullable().optional() })),
   targets: z.array(z.string()).optional(),
@@ -436,10 +439,13 @@ export type Panel = z.infer<typeof panelSchema>;
 export const hostSchema = z.object({ checkout: z.string().nullable(), running: z.boolean(), lastTick: z.number().nullable(), error: z.string().nullable() });
 export type HostState = z.infer<typeof hostSchema>;
 
+export const outboxSummarySchema = z.object({ count: z.number(), newestAt: z.string().nullable() });
+export type OutboxSummary = z.infer<typeof outboxSummarySchema>;
+
 // apm.engine.status: the header, providers and capacity. error: the panel could not be read (the CLI failed).
 export const engineStatusSchema = z.object({
   repo: z.string(), at: z.string(), host: hostSchema.nullable(), error: z.string().nullable(),
-  panel: panelSchema.pick({ health: true, stale: true, alerts: true, supervisorMode: true, supervisorDeadLetters: true, supervisor: true, nonBlocking: true, hostThrottle: true, preflight: true, profile: true, providers: true, capacity: true, attention: true, queue: true, narrative: true, outbox: true, watch: true, models: true }).nullable(),
+  panel: panelSchema.pick({ health: true, stale: true, alerts: true, supervisorMode: true, supervisorDeadLetters: true, supervisor: true, nonBlocking: true, hostThrottle: true, preflight: true, profile: true, providers: true, capacity: true, attention: true, queue: true, narrative: true, outbox: true, watch: true, models: true }).extend({ outboxSummary: outboxSummarySchema.optional() }).nullable(),
   pauses: z.array(runtimeEntrySchema),
   overrides: z.array(runtimeEntrySchema),
   openDecisions: z.number(), // only the decisions routed to the supervisor (notifySupervisor is not false)

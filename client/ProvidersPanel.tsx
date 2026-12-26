@@ -83,7 +83,7 @@ export function ProvidersPanel({ snapshot, repo, onOpenProfile }: { snapshot?: R
                     </View>
                   </Press>
                 </View>
-                <QuotaMeters provider={block} now={now} inheritedTarget={inherited ? target : undefined} />
+                <QuotaMeters repo={repo} provider={block} now={now} inheritedTarget={inherited ? target : undefined} />
               </View>
             );
           })}
