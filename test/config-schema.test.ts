@@ -90,6 +90,16 @@ test("config schema: dispatch.maxImplementers is a warning that names apm-flow m
   assert.equal((kitDefaults().dispatch as { capacity: { implementer: number } }).capacity.implementer, 5);
 });
 
+test("config schema: submit.language is a repository default that a profile or a runtime override can replace (#2128)", () => {
+  assert.equal(scopeOf("submit.language"), "any");
+  assert.deepEqual(misplacedKeys({ submit: { language: "zh-CN" } }, ["policy"]), []);
+  assert.deepEqual(validateValue({ submit: { language: "zh-CN" } }), { errors: [], warnings: [] });
+  assert.match(validateValue({ submit: { language: "Chinese" } }).errors[0], /^submit\.language: /);
+  const base = { id: "x", at: "2026-12-06T10:00:00Z", by: "alice", kind: "override", key: "submit.language", until: "2026-12-06T18:00:00Z" };
+  assert.deepEqual(validateRuntimeEntry({ ...base, value: "zh-CN" }), []);
+  assert.ok(validateRuntimeEntry({ ...base, value: "Chinese" }).length);
+});
+
 test("config schema: runtime entries are typed by kind", () => {
   const base = { id: "x", at: "2026-12-06T10:00:00Z", by: "alice" };
   assert.deepEqual(validateRuntimeEntry({ ...base, kind: "override", key: "dispatch.capacity.implementer", value: 1, until: "2026-12-06T18:00:00Z" }), []);

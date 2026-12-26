@@ -127,11 +127,11 @@
         "language": {
           "type": "string",
           "pattern": "^[a-z]{2,3}(-[A-Za-z0-9]+)*$",
-          "description": "the language of GitHub text and repository documents that agents and the board write for this repository (a BCP 47 tag such as en or zh-CN); it also picks the docSkills entry for a document with no language tag in its file name",
+          "description": "the language of GitHub text and repository documents that agents and the board write for this repository (a BCP 47 tag such as en or zh-CN); it also picks the docSkills entry for a document with no language tag in its file name. The value in the shared file is the repository default; a profile or a runtime override can replace it",
           "default": "en"
         }
       },
-      "x-apm-scope": "repo"
+      "x-apm-scope": "any"
     },
     "nativeStatus": {
       "type": "boolean",

@@ -179,6 +179,22 @@ export function listWorkflow(repo: string): Promise<RepoWorkflow> {
   return Promise.resolve(last);
 }
 
+// submit.language is a repository default that a profile or a runtime override can replace, so the effective value comes
+// from the config view of the checkout. With no checkout, a failed read or a value that is not a language tag, the
+// repository file value stays. This never throws.
+export type LanguageRead = (repo: string) => Promise<string | null | undefined>;
+export async function withEffectiveLanguage(w: RepoWorkflow, read: LanguageRead): Promise<RepoWorkflow> {
+  try {
+    const language = await read(w.repo);
+    if (typeof language !== "string" || !LANGUAGE_TAG.test(language) || language === w.workflow.submit.language) return w;
+    return { ...w, workflow: { ...w.workflow, submit: { ...w.workflow.submit, language } } };
+  } catch (e) {
+    ignore("a failed config read keeps the repository value of submit.language", e);
+    return w;
+  }
+}
+export const withEffectiveLanguages = (list: RepoWorkflow[], read: LanguageRead) => Promise.all(list.map((w) => withEffectiveLanguage(w, read)));
+
 async function fetchWorkflow(repo: string): Promise<RepoWorkflow> {
   for (const file of WORKFLOW_FILES) {
     let text: string;
