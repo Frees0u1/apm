@@ -15,6 +15,9 @@ export function median(xs) {
  * among them). The tab time of a run is its slowest read; the result is the median over the runs.
  * `firstOf` (optional) lists reads by preference: the first content of a run is the cold time of the first of them that
  * gave one, so a side without the preferred read is timed by the next. `first` is the median, null when none gave a time.
+ * A read of a run can also carry `bytes` (the UTF-8 JSON size of its answer or first event). Each entry of `reads` has
+ * `bytes`, the median of the cold bytes over the runs, and the summary has `bytes`, the median over the runs of the sum of
+ * the cold bytes of the tab's reads. Both are null when no run gave bytes.
  */
 export function summarize(runs, names, warnings = [], firstOf = []) {
   const phase = (key) => {
@@ -22,12 +25,18 @@ export function summarize(runs, names, warnings = [], firstOf = []) {
     const tab = median(perRun.filter((x) => x.length).map((x) => Math.max(...x)));
     const reads = names.flatMap((n) => {
       const ms = runs.flatMap((r) => (r[key]?.[n] && "ms" in r[key][n] ? [r[key][n].ms] : []));
-      return ms.length ? [{ name: n, ms: median(ms) }] : [];
+      const bytes = runs.flatMap((r) => (typeof r[key]?.[n]?.bytes === "number" ? [r[key][n].bytes] : []));
+      return ms.length ? [{ name: n, ms: median(ms), bytes: median(bytes) }] : [];
     });
     return { tab, reads };
   };
   const cold = phase("cold"), warm = phase("warm");
   const slowest = cold.reads.reduce((a, b) => (b.ms > (a?.ms ?? -1) ? b : a), null);
+  // The bytes of a tab: the sum of the cold bytes of its reads in a run, the median over the runs.
+  const perRunBytes = runs.flatMap((r) => {
+    const xs = names.flatMap((n) => (typeof r.cold?.[n]?.bytes === "number" ? [r.cold[n].bytes] : []));
+    return xs.length ? [xs.reduce((a, b) => a + b, 0)] : [];
+  });
   const notes = (field) => [...new Map(names.flatMap((n) => runs.flatMap((r) => {
     const x = r.cold?.[n];
     return x && field in x ? [[n, x[field]]] : [];
@@ -35,7 +44,7 @@ export function summarize(runs, names, warnings = [], firstOf = []) {
   const firstRead = (r) => firstOf.find((n) => r.cold?.[n] && "ms" in r.cold[n]);
   const firsts = runs.flatMap((r) => { const n = firstRead(r); return n ? [r.cold[n].ms] : []; });
   const first = firstOf.length ? { ms: median(firsts), read: runs.map(firstRead).find(Boolean) ?? null } : null;
-  return { cold: cold.tab, warm: warm.tab, first, slowest, reads: cold.reads, skipped: notes("skipped"), na: notes("na"), errors: notes("error"), warnings };
+  return { cold: cold.tab, warm: warm.tab, first, slowest: slowest && { name: slowest.name, ms: slowest.ms }, bytes: median(perRunBytes), reads: cold.reads, skipped: notes("skipped"), na: notes("na"), errors: notes("error"), warnings };
 }
 
 const ms = (x) => (x === null || x === undefined ? "–" : `${Math.round(x)} ms`);
@@ -74,6 +83,44 @@ export function renderFirst(tabs, tree, base) {
   return tabs.filter((t) => tree[t]?.first).map((t) => (base
     ? `- ${t} first content (cold): ${one(base[t])} before, ${one(tree[t])} after`
     : `- ${t} first content (cold): ${one(tree[t])}`)).join("\n");
+}
+
+// Bytes: "B" below 1024, else "KB" with one decimal. null (no bytes) is "–".
+const size = (x) => {
+  if (x === "n/a") return x;
+  if (x === null || x === undefined) return "–";
+  return x < 1024 ? `${Math.round(x)} B` : `${(x / 1024).toFixed(1)} KB`;
+};
+const sizeDelta = (a, b) => {
+  if (a === null || b === null || a === undefined || b === undefined) return "–";
+  const d = b - a, plus = d > 0 ? "+" : "";
+  return `${d < 0 ? "-" : plus}${size(Math.abs(d))} (${a ? `${plus}${Math.round((d / a) * 100)}%` : "–"})`;
+};
+
+/**
+ * The Bytes table: per tab one total row (the sum of its reads, cold) and one row per read, labelled "answer" (an rpc) or
+ * "first event" (a sub). `kindOf(name)` gives "rpc" or "sub". `tree` and `base` are as in renderTable; with `base` the table
+ * has before, after and change columns. A tab or read that one side lacks is "n/a" there.
+ */
+export function renderBytes(tabs, tree, base, kindOf) {
+  const rows = [];
+  const label = (name) => (kindOf(name) === "sub" ? "first event" : "answer");
+  const line = (tab, what, a, b) => rows.push(base
+    ? `| ${tab} | ${what} | ${size(b)} | ${size(a)} | ${a === "n/a" || b === "n/a" ? "–" : sizeDelta(b, a)} |`
+    : `| ${tab} | ${what} | ${size(a)} |`);
+  for (const t of tabs) {
+    const a = tree[t], b = base?.[t];
+    line(t, "total", a ? a.bytes : "n/a", b ? b.bytes : "n/a");
+    const names = [...new Set([...(a?.reads ?? []), ...(b?.reads ?? [])].map((r) => r.name))];
+    for (const n of names) {
+      const ra = a?.reads.find((r) => r.name === n), rb = b?.reads.find((r) => r.name === n);
+      line(t, `${n} (${label(n)})`, ra ? ra.bytes : "n/a", rb ? rb.bytes : "n/a");
+    }
+  }
+  const head = base
+    ? ["| Tab | Read | Bytes before | Bytes after | Bytes change |", "|---|---|---:|---:|---:|"]
+    : ["| Tab | Read | Bytes |", "|---|---|---:|"];
+  return [...head, ...rows].join("\n");
 }
 
 /** The two header lines of the Markdown output. meta.identity names who ran the GitHub reads: "person" or "app". */
