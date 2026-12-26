@@ -272,10 +272,11 @@ export async function fill(engine, jobs, snap, { rateLimited = false, blocked, s
 }
 
 // The pools a running-turn estimate held back during one job's admission probe go to the tick's refresh set only when
-// admit() refused that job for quota. A job that started, or one refused for another reason, forces no refresh.
+// admit() refused that job for quota alone. A job that started, or one that another gate also refuses (role capacity,
+// a hold), forces no refresh: a fresh read would not release it.
 function flushQuotaRefusal(blocked, probed, decision) {
-  if (!blocked || !probed.size) return;
-  if (decision.reasons.some((r) => r.startsWith("quota:") || /^no \S+ provider available/.test(r))) for (const t of probed) blocked.add(t);
+  if (!blocked || !probed.size || !decision.reasons.length) return;
+  if (decision.reasons.every((r) => r.startsWith("quota:") || /^no \S+ provider available/.test(r))) for (const t of probed) blocked.add(t);
 }
 
 // The next turn of every bound implementer with events waiting (implementers.mjs): one turn at a time; events that

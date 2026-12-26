@@ -338,6 +338,18 @@ test("A job refused for quota refreshes the pool that the estimate holds back", 
   assert.deepEqual(requests, [["antigravity"]], JSON.stringify(t1.refused));
 });
 
+test("A job that role capacity also refuses forces no refresh of an estimate-held pool", async (t) => {
+  const { mem, engine } = setup(t, { issues: [issue(10, ["Ready"])] });
+  engine.config = { ...poolConfig(["agy:claude-gpt"]), dispatch: { ...poolConfig(["agy:claude-gpt"]).dispatch, capacity: { implementer: 1 } } };
+  mem.setUsage(mixedUsage(engine.now(), 61));
+  seedStarted(engine, "seed-claude-gpt", "agy:claude-gpt");
+  const requests = trackRequests(mem);
+  const t1 = await tick(engine);
+  assert.equal(t1.started.length, 0);
+  assert.ok(t1.refused.some((r) => r.reasons.some((s) => /capacity/.test(s)) && r.reasons.some((s) => /quota|provider available/.test(s))), JSON.stringify(t1.refused));
+  assert.deepEqual(requests, [], "a fresh read would not free the slot");
+});
+
 test("Backlog with no candidate forces no refresh", async (t) => {
   const { mem, engine } = setup(t, { issues: [] });
   engine.config = poolConfig(["agy:claude-gpt"], { backlog: { ...agyCfg.dispatch.backlog, enabled: true, quotaPercent: 70 } });
