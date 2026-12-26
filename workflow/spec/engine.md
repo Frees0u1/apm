@@ -462,12 +462,22 @@ Code: `engine/reviews.mjs`; design: [docs/architecture-v3](../../docs/architectu
 
 ## Backend interface
 
-A backend (`engine/backend.mjs`) has `kind` and:
+The contract of a backend is `engine/backend.d.mts` (the types, with each rule as JSDoc) and the conformance suite `test/backend-conformance.test.mjs`. Each backend has a harness in `test/backend-conformance-helper.mjs`. The suite runs every rule against the in-memory backend and against the Paseo backend on a fake daemon API. A new backend must pass the suite. The suite checks these rules:
+
+- `list()` throws when it cannot read the full list. It never returns a cut-off list.
+- `status()` returns null for a missing agent. It throws for any other read error.
+- `lastFailure.turnId` names the turn that failed.
+- `create()` with the same `idempotencyKey` returns the same handle.
+- `create()` calls `preConfine` before the agent starts.
+- `archive()` refuses a handle with `external: true`. It throws the code `EXTERNAL`.
+- `dispose()` can run two times without an error. The suite skips this rule for a backend that has no `dispose`.
+
+The table shows the methods. A backend (`engine/backend.mjs`) has `kind` and:
 
 | Method | Returns |
 |---|---|
-| `create(spec)` | the handle `{ kind, agentId, workspaceId?, cwd? }` (`cwd`: the agent's worktree, where the outbox is read; a backend that makes the worktree returns it). `spec`: `run`, `title` (the agent's name: `#<issue>/PR<pr>/<role> <task>`, see Names), `workspaceTitle` (the workspace's name), `cwd`, `worktree`, `worktreeKey`, `prompt`, `outputSchema`, `provider`, `model`, `thinking` (Paseo terms), `mode`, `labels`, `metadata` (`apm.run`), `idempotencyKey` (= run id, so a retried create returns the same agent) |
-| `list({ labels, runs })` | `[{ handle, labels, status, pendingPermissions, requests, archived }]` for every agent carrying the labels; `status` is `initializing`, `running`, `idle`, `error` or `closed`; `requests` are the pending permission requests |
+| `create(spec)` | the handle `{ kind, agentId, workspaceId?, cwd?, sessionKey?, external? }` (`cwd`: the agent's worktree, where the outbox is read; a backend that makes the worktree returns it). `spec`: `run`, `title` (the agent's name: `#<issue>/PR<pr>/<role> <task>`, see Names), `workspaceTitle` (the workspace's name), `cwd`, `worktree`, `worktreeKey`, `prompt`, `outputSchema`, `provider`, `model`, `thinking` (Paseo terms), `mode`, `labels`, `metadata` (`apm.run`), `idempotencyKey` (= run id, so a retried create returns the same agent), `project`, `primaryProject`, `preConfine` (a callback that the backend calls with the agent's worktree directory before the agent starts) |
+| `list({ labels, runs })` | `[{ handle, labels, status, pendingPermissions, requests, archived, lastFailure }]` for every agent carrying the labels; `status` is `initializing`, `running`, `idle`, `error` or `closed`; `requests` are the pending permission requests; `lastFailure` is `{ error, turnId?, provider?, code?, diagnostic? }` or null |
 | `status(handle)` | one agent in `list`'s shape, or null |
 | `lastTurn(handle)` | `{ id?, text, at }` or null: the final assistant message, the first delivery source |
 | `send(handle, text, options?)` | continues the agent with a stable message ID and optional queue policy |
@@ -477,7 +487,8 @@ A backend (`engine/backend.mjs`) has `kind` and:
 | `sessionModeId?(target, mode)` | the backend's mode id for an APM permission mode on a provider (compared with an agent's `modeId`), or null |
 | `setMode?(handle, modeId)` | switches a live agent's permission mode (Paseo `set_agent_mode`) and returns its view; the engine uses it for a bound implementer whose role policy changed |
 | `respondToPermission(handle, requestId, response)` | answers a pending permission request (`{ behavior: "allow" \| "deny", message? }`) |
-| `archive(handle)` | archives the agent; the engine archives after `published`, never with `autoArchive` (spike S5) |
+| `archive(handle)` | archives the agent; the engine archives after `published`, never with `autoArchive` (spike S5). It refuses a handle with `external: true` |
+| `skillsLoaded?`, `cancel?`, `archiveWorkspace?`, `listWorkspaces?`, `listProjects?`, `ensureProject?`, `deleteProject?`, `rename?` | optional methods. The engine finds each one with `typeof`, so a backend that lacks one skips that step. `backend.d.mts` describes each |
 | `usage(opts?)` (optional) | the provider accounts' usage windows (Paseo's per-account usage reports, `client.listUsageReports`, what `paseo usage ls` prints; each carries its own fetch time. Reports marked `refresh: "manual"` — such as Antigravity — are force-refreshed by report ID at most once per 15 minutes when the provider is in the active profile and its report is stale or past a window's `resetsAt`, with the last refresh time persisted in `usage.json` across ticks. The legacy `providers.listUsage` stamps every provider with the oldest source's time and is only the fallback) |
 | `dispose()` (optional) | unsubscribes every timeline listener and clears the in-memory caches of the backend. A second call does nothing. Each caller runs it before it closes the backend connection |
 

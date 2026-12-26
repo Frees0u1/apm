@@ -8,6 +8,7 @@ export function memoryBackend({ kind = "memory" } = {}) {
   const projects = [];
   const deletedProjects = [];
   const calls = []; // [method, id] in call order: archive, cancel, archiveWorkspace, deleteProject
+  const readFailures = { list: null, status: null };
   let seq = 0;
   let turnSeq = 0;
   let usageReport = { fetchedAt: new Date(0).toISOString(), providers: [] };
@@ -35,11 +36,13 @@ export function memoryBackend({ kind = "memory" } = {}) {
       return handle;
     },
     list({ labels = {} } = {}) {
+      if (readFailures.list) throw readFailures.list;
       return [...agents.values()]
         .filter((a) => Object.entries(labels).every(([k, v]) => a.labels[k] === v))
         .map(view);
     },
     status(h) {
+      if (readFailures.status) throw readFailures.status;
       const a = get(h);
       return a ? view(a) : null;
     },
@@ -127,6 +130,12 @@ export function memoryBackend({ kind = "memory" } = {}) {
       return usageReport;
     },
     // Test controls.
+    // Makes list() and status() throw, as a backend does that cannot read the daemon: failReads({ list: new Error("..."),
+    // status: new Error("...") }); failReads({}) clears both. A backend never answers a failed read with a short list.
+    failReads({ list = null, status = null } = {}) {
+      readFailures.list = list;
+      readFailures.status = status;
+    },
     setUsage(report) {
       usageReport = report;
     },
