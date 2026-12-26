@@ -17,7 +17,8 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import { connectPaseo } from "../../../../server/paseo-connect.mjs";
-import { ensureAgentProject, listAllWorkspaces } from "../../../../server/paseo-workspace.mjs";
+import { agentProjectName, DRAFT_REQUEST_TITLE, ensureAgentProject, listAllWorkspaces } from "../../../../server/paseo-workspace.mjs";
+export { agentProjectName, DRAFT_REQUEST_TITLE };
 import { acceptsOutputSchema, BYPASS_MODES, hasObservableSkills, paseoModeAlias, PROVIDER_IDS, providerFor } from "../../providers/index.mjs";
 import { realPath } from "../../paths.mjs";
 import { toPaseo } from "../models.mjs";
@@ -151,7 +152,7 @@ function museSkillName(content) {
 // call (`detail.filePath === "read_skill"` with `<read-skill-result name="..." status="ok">`), a read of
 // `<skillsDir>/<name>/SKILL.md` (agy), or a shell command naming that file (Codex). Entries before `since` are ignored.
 // One result per name, the first load. [{ name, via, at }].
-export function skillsIn(entries = [], { since = null, skillsDirs = [] } = {}) {
+function skillsIn(entries = [], { since = null, skillsDirs = [] } = {}) {
   const from = since ? Date.parse(since) : NaN;
   const home = (process.env.HOME || os.homedir() || "").replace(/\\/g, "/").replace(/\/+$/, "");
   const dirs = skillsDirs
@@ -261,11 +262,11 @@ export function usageFromMuseCli(stdout, providerId = "muse", now = Date.now()) 
 }
 
 // The real runner of a usage probe: the CLI's stdout, or a throw (missing binary, non-zero exit, timeout).
-export const CLI_USAGE_TIMEOUT_MS = 10_000;
+const CLI_USAGE_TIMEOUT_MS = 10_000;
 export const cliUsageRunner = () => (command, args) => new Promise((resolve, reject) => {
   execFile(command, args, { timeout: CLI_USAGE_TIMEOUT_MS, maxBuffer: 1 << 20 }, (err, stdout) => (err ? reject(err) : resolve(String(stdout))));
 });
-export const CLI_USAGE_TTL_MS = 5 * 60_000;
+const CLI_USAGE_TTL_MS = 5 * 60_000;
 
 // The waits before each reconnect of a read that failed on a broken connection: at most this many tries, 3.5 s in all.
 export const RECONNECT_BACKOFF_MS = [500, 1000, 2000];

@@ -11,7 +11,6 @@ import { COMMANDS } from "../workflow/lib/manifest.mjs";
 // modules under workflow/lib/cli/ load through here too, and each has its own `need` for what it loads.
 const need = (spec) => loadChecked(() => import(spec));
 const lib = (name) => need(`../workflow/lib/${name}.mjs`);
-const { firstLine } = await need("../shared/helpers.mjs");
 const { CliExit, isCliExit } = await lib("cli-exit");
 const usage = async (cmd) => (await lib("help")).usage(cmd);
 // The real path of the entry file, for a command that starts apm-flow again (setup, schedule). It comes from the kit's
@@ -54,8 +53,11 @@ async function checkArgs(cmd, args, print) {
   if (bad.length) fail(`apm-flow ${cmd}: unknown flag ${bad.join(", ")} (put \`--\` before a value that starts with -)\n${await usage(cmd)}`);
 }
 
-// The engine's own Paseo connection, or the command ends with why there is none.
-const paseoOrFail = async () => (await lib("engine/backends/paseo")).connectEngine().then((p) => (assertKitIntact(), p), (e) => fail(e?.code === "NO_SDK" ? e.message : `could not connect to the Paseo daemon: ${firstLine(e?.message || e)}`));
+// Opens a backend through the factory, checking the kit after connecting and before use.
+const openBackend = async (opts, fn) => {
+  const { withBackend } = await lib("engine/backends/factory");
+  return withBackend({ checkKit: assertKitIntact, fail, ...opts }, fn);
+};
 
 // What every handler gets: the parsed command line with its read views, and the shared helpers. Built for each call:
 // the views read that call's own parse, and print, errPrint and write go to that call's own streams. A handler module
@@ -93,9 +95,12 @@ function handlerContext({ parsed, env, cwd, stdout, stderr }) {
     else if (r.out) print(r.out);
     if (r.exit) exit(r.exit);
   }
+  const withBackend = (opts, fn) => (typeof opts === "function"
+    ? openBackend({ log: (m) => errPrint(m) }, opts)
+    : openBackend({ log: (m) => errPrint(m), ...opts }, fn));
   const timing = () => ({ for: option("--for"), until: option("--until"), untilLabel: option("--until-label") });
   const readStdin = () => fs.readFileSync(0, "utf8");
-  return { cmd: parsed.cmd, sub: parsed.sub, rest: parsed.rest, parsed, flag, option, options, positional, arg, fail, usage, emit, kit, timing, readStdin, paseoOrFail, print, errPrint, write, stdout, stderr, env, cwd, exit, bin: BIN };
+  return { cmd: parsed.cmd, sub: parsed.sub, rest: parsed.rest, parsed, flag, option, options, positional, arg, fail, usage, emit, kit, timing, readStdin, withBackend, print, errPrint, write, stdout, stderr, env, cwd, exit, bin: BIN };
 }
 
 async function helpCommand(cli) {
@@ -129,6 +134,7 @@ const COMMAND_TABLE = {
   undefer: async (cli) => (await lib("cli/config")).defer(cli),
   rules: async (cli) => (await lib("cli/config")).rules(cli),
   runtime: async (cli) => (await lib("cli/config")).runtime(cli),
+  "follow-up": async (cli) => (await lib("cli/local")).followUp(cli),
   migrate: async (cli) => (await lib("cli/local")).migrate(cli),
   model: async (cli) => (await lib("cli/config")).model(cli),
   doctor: async (cli) => (await lib("cli/local")).doctor(cli),

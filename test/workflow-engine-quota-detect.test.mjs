@@ -4,7 +4,7 @@ import test from "node:test";
 import * as decisions from "../workflow/lib/engine/decisions.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
-import { usageFromMuseCli } from "../workflow/lib/engine/backends/paseo.mjs";
+import { usageFromMuseCli } from "../workflow/lib/engine/backends/test-support.mjs";
 import { normalizeUsage, quotaCheck } from "../workflow/lib/engine/quota.mjs";
 import { quotaRejection } from "../workflow/lib/engine/recovery.mjs";
 import { tick } from "../workflow/lib/engine/tick.mjs";
@@ -140,7 +140,7 @@ test("a continued run on an agent that still shows an old quota error is asked f
 test("quota: a fresh usage report clears a quota rejection early, before its retry time", async (t) => {
   const { normalizeUsage, writeUsage } = await import("../workflow/lib/engine/quota.mjs");
   const { recordQuotaRejection, recoveryProviderStatus } = await import("../workflow/lib/engine/recovery.mjs");
-  const { usageFromReports } = await import("../workflow/lib/engine/backends/paseo.mjs");
+  const { usageFromReports } = await import("../workflow/lib/engine/backends/test-support.mjs");
   const { dir, engine, advance } = setup(t, { issues: [] });
   engine.config = { ...engine.config, quota: { ...engine.config.quota, enabled: true, pausePercent: 90 } };
   // A rejection observed now, with a 30-minute backoff.

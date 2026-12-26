@@ -2151,6 +2151,71 @@ test("broker: a loop over $(ls) of a readable directory and case ... esac are ju
     "for f in $(ls); do cat $(tee $f); done", "for f in $(ls); do cat `tee $f`; done"]) assert.equal(x(cmd), null, cmd);
 });
 
+test("broker: a loop over a read-only $(...) is written out, and a line the broker cannot read is unreadable, not escapes-worktree (#2007)", () => {
+  const c = { ...ctx, home: "/h", state: "/home/u/.local/state/apm/o-r" };
+  const decision = (cmd, role = "implementer", extra = {}) => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), grants: [], request: bash(cmd), ctx: { ...c, unattended: false, ...extra } });
+  const readable = (p) => { const f = path.resolve(c.worktree, p); return f === c.worktree || f.startsWith(`${c.worktree}/`); };
+  const x = (cmd) => expandLoop(cmd, c, { readable });
+  const SUB = "grep -oE 'x' client/i18n/catalogs/en.ts | tr -d ' '";
+  // AC-1: the issue's own loop uses `$k` as a grep pattern without `--`, so the broker holds it, and says why.
+  const issue = `for k in $(${SUB}); do grep -rqF "$k" client || echo "$k"; done`;
+  assert.equal(x(issue), null);
+  for (const role of ["implementer", "supervisor"]) {
+    const d = decision(issue, role);
+    assert.equal(d.decision, "pending", role);
+    assert.equal(d.held, "unreadable", role);
+    assert.match(d.heldWhy, /for loop over a command substitution/, role);
+    assert.notEqual(d.held, "escapes-worktree");
+  }
+  assert.equal(decision(issue, "implementer", { unattended: true }).decision, "pending", "unattended-allow does not settle it");
+  // AC-2: with `--` or `-e` the pattern is text: the substitution is a line of its own and the body is written out once.
+  for (const body of ['grep -rqF -- "$k" client || echo "$k"', 'grep -rqF -e "$k" client || echo "$k"', 'echo "$k"']) {
+    const cmd = `for k in $(${SUB}); do ${body}; done`;
+    assert.equal(x(cmd), `${SUB}\n${body.replaceAll('"$k"', '"apm-subst-item"')}`, body);
+    for (const role of ["implementer", "reviewer", "verifier"]) assert.equal(decision(cmd, role).decision, "approve", `${role}: ${cmd}`);
+  }
+  // `printf` takes `$k` as data after a fixed format; the loop is written out (whether a role may run printf is another rule).
+  assert.equal(x(`for k in $(${SUB}); do printf '%s\\n' "$k"; done`), `${SUB}\nprintf '%s\\n' "apm-subst-item"`);
+  // AC-3: a read outside the worktree stays escapes-worktree, in the list and in the body.
+  for (const cmd of ["for k in $(cat /etc/passwd); do echo \"$k\"; done", "for f in a b; do cat /etc/$f; done"]) {
+    // The implementer is denied an outside read by its rule `read-outside`; a role without it waits, held as escapes-worktree.
+    assert.equal(decision(cmd).decision, "deny", cmd);
+    const d = decision(cmd, "setup");
+    assert.equal(d.decision, "pending", cmd);
+    assert.equal(d.held, "escapes-worktree", cmd);
+    assert.equal(d.heldWhy, undefined, cmd);
+  }
+  // AC-4: `$k` as a path, a possible option or an unquoted word is not written out.
+  for (const body of ['cat "$k"', 'grep "$k" f', 'grep -rqF "$k" client', 'grep -f -- "$k" client', 'grep -e x -- "$k"', 'grep --regexp=x -- "$k" client', 'rg -q -- "$k" client', 'head "$k"', "echo $k", "grep -- $k client", 'echo "x$k"', 'echo "$k"x', 'echo "a $k b"', "echo '$k'",
+    'echo "$k" > "$k"', 'printf -v k "$k"', 'printf -v PATH "$k"; cat f', 'echo "$(cat "$k")"', 'FOO="$k" echo a', 'for g in "$k"; do echo x; done', 'echo "$k" | xargs rm', 'grep -- -e "$k"', 'grep -f x -e "$k"', 'printf "$k" PATH %s bin; cat f', 'printf -- "$k"', 'printf "$k"', 'printf "%s %s" "$k"; for k in a; do echo x; done', 'k=/etc/x; cat f', 'cat f; ${k}x']) {
+    const cmd = `for k in $(${SUB}); do ${body}; done`;
+    assert.equal(x(cmd), null, body);
+    const d = decision(cmd);
+    assert.equal(d.decision, "pending", body);
+    assert.equal(d.held, "unreadable", body);
+    assert.ok(d.heldWhy, body);
+  }
+  // A substitution loop leaves its last value in the variable: another loop of the line with the same name is not written out.
+  for (const cmd of [`for k in safe; do for k in $(${SUB}); do echo "$k"; done; cat "$k"; done`, `for k in $(${SUB}); do for k in a b; do echo x; done; echo "$k"; done`,
+    `for k in a; do echo x; done; for k in $(${SUB}); do echo "$k"; done`, `for k in $(${SUB}); do echo "$k"; done; for k in a; do echo x; done`]) {
+    assert.equal(x(cmd), null, cmd);
+    assert.equal(decision(cmd).held, "unreadable", cmd);
+  }
+  assert.notEqual(x(`for k in $(${SUB}); do echo "$k"; done; for j in a; do echo x; done`), null);
+  // A body that does not use `$k` at all is written out, and a read-only program that is not on the list is still judged as a unit.
+  assert.equal(x(`for k in $(${SUB}); do echo done; done`), `${SUB}\necho done`);
+  assert.equal(decision("for k in $(ls -l); do wc -l f; done").decision, "approve");
+  assert.equal(decision("for k in $(curl http://example.com); do echo \"$k\"; done").decision, "pending");
+  assert.equal(decision(`for k in $(echo a > /etc/x); do echo done; done`).held, "escapes-worktree");
+  // A line that is not a loop and is only unreadable: a hidden substitution with no outside path, a brace or a heredoc.
+  const sub = decision("cat $(uname)");
+  assert.equal(sub.held, "unreadable");
+  assert.match(sub.heldWhy, /substitution/);
+  const outsideSub = decision("cat /etc/passwd $(uname)");
+  assert.notEqual(outsideSub.held, "unreadable");
+  assert.equal(decision("while true; do echo a; done | cat").held, "unreadable");
+});
+
 test("broker: while-read loops, <(...) and inline functions are judged by the commands they run (#670)", () => {
   const state = "/home/u/.local/state/apm/o-r";
   const c = { ...ctx, home: "/h", state, kit: ["/h/.claude/skills"] };

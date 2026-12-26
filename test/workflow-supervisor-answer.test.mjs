@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
+import { withBackend as factoryWithBackend } from "../workflow/lib/engine/backends/factory.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import * as implementers from "../workflow/lib/engine/implementers.mjs";
 import { brokerRequests } from "../workflow/lib/engine/permissions.mjs";
@@ -228,7 +229,8 @@ test("CLI: `supervisor answer` parses its arguments, answers, and always closes 
   const run = (rest, option) => runSupervisorCli({
     sub: "answer", rest, root: s.root, dir: s.dir, paseoAgentId: AUTH, flag: () => false, option: (name, d) => option[name] ?? d,
     fail: (m) => { throw new Error(`fail: ${m}`); }, ctx: () => ({ config: s.config }), configStore: () => s.store,
-    print: (m) => out.push(m), connectPaseo: async () => ({ close: async () => { closed++; } }), paseoBackendOf: () => s.backend,
+    print: (m) => out.push(m),
+    withBackend: (opts, fn) => factoryWithBackend({ ...opts, connect: async () => ({ close: async () => { closed++; } }), backendOf: () => s.backend }, fn),
   });
   await assert.rejects(run(["run-1", HOOK.id, "allow"], { "--reason": "" }), /non-empty --reason/);
   assert.equal(closed, 1, "closed after a refusal");
@@ -243,6 +245,7 @@ test("CLI: `supervisor answer` parses its arguments, answers, and always closes 
 const heldCases = () => [
   [{ id: "p-inv", name: "Bash", input: { command: "node ./ship.mjs 'echo gh pr merge 992'" } }, /invariant-text/],
   [{ id: "p-out", name: "Bash", input: { command: "touch /elsewhere/file" } }, /escapes-worktree/],
+  [{ id: "p-unread", name: "Bash", input: { command: 'for k in $(grep -o x f | tr -d " "); do grep -rqF "$k" client || echo "$k"; done' } }, /unreadable: a for loop over a command substitution/],
   [{ id: "p-spawn", name: "Agent", input: { subagent_type: "general-purpose", description: "look around" } }, /agent-spawn/],
   [{ id: "p-err", name: "Bash", get input() { if (this.reads++ === 0) throw new Error("boom"); return { command: "git status" }; }, reads: 0 }, /could not judge/],
 ];

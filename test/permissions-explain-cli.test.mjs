@@ -49,3 +49,18 @@ test("permissions explain '<command>' still works, and both forms together are r
   assert.notEqual(both.status, 0);
   assert.match(both.stderr, /permissions explain <role>/);
 });
+
+test("permissions explain shows why a wait is held: unreadable names the construct, escapes-worktree stays for a real escape (#2007)", () => {
+  const loop = 'for k in $(grep -o x f | tr -d " "); do grep -rqF "$k" client || echo "$k"; done';
+  const held = explainJson("implementer", loop);
+  assert.equal(held.decision, "ask");
+  assert.equal(held.held, "unreadable");
+  assert.match(held.heldWhy, /for loop over a command substitution/);
+  const text = cli(root, "permissions", "explain", "implementer", loop);
+  assert.match(text.stdout, /held: +unreadable/);
+  assert.match(text.stdout, /held why: +a for loop over a command substitution/);
+  const safe = explainJson("implementer", loop.replace('-rqF "$k"', '-rqF -- "$k"'));
+  assert.equal(safe.decision, "allow");
+  assert.equal(safe.held, null);
+  assert.equal(explainJson("setup", "touch /elsewhere/file").held, "escapes-worktree");
+});
