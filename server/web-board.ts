@@ -13,23 +13,23 @@ import {
   CHECK_INTERVAL_MS, HEADERS_TIMEOUT_MS, MAX_BODY, MAX_IN_FLIGHT, REQUEST_TIMEOUT_MS, type Listener, type ServerOptions,
 } from "./webhook.ts";
 
-export type WebConfig = Settings["web"];
-export type WebBoardStatus = { listening: boolean; address: string | null; error: string | null };
+type WebConfig = Settings["web"];
+type WebBoardStatus = { listening: boolean; address: string | null; error: string | null };
 
 // One registered handler: a request-reply RPC, or a subscription (its definition has an `event` schema).
 export type WebHandlerDef = { name: string; input: ZodType; event?: ZodType };
-export type WebHandlerContext = { push(event: unknown): Promise<void>; signal: AbortSignal; paseo: unknown };
+type WebHandlerContext = { push(event: unknown): Promise<void>; signal: AbortSignal; paseo: unknown };
 export type WebHandler = { def: WebHandlerDef; fn: (input: never, ctx: WebHandlerContext) => unknown };
 
 // A settings store the browser may read, write and watch (the stores of index.server.ts: `apm` and `apm-view`).
-export type WebSettingsState = { status: "ready"; revision: string; values: unknown } | { status: "invalid"; revision: string; error: string };
+type WebSettingsState = { status: "ready"; revision: string; values: unknown } | { status: "invalid"; revision: string; error: string };
 export type WebSettingsStore = {
   read(): Promise<WebSettingsState>;
   write(revision: string, values: unknown): Promise<{ status: "saved" | "conflict" | "invalid" } & Record<string, unknown>>;
   subscribe(listener: (state: WebSettingsState) => void): () => void;
 };
 
-export type WebBoardDeps = {
+type WebBoardDeps = {
   settings(): Promise<Pick<Settings, "web">>;
   handlers(): ReadonlyMap<string, WebHandler>;
   stores: Readonly<Record<string, WebSettingsStore>>;
@@ -43,8 +43,8 @@ export type WebBoardDeps = {
   createServer?: (opts: ServerOptions, handler: (req: IncomingMessage, res: ServerResponse) => void) => Listener;
 };
 
-export const HEARTBEAT_MS = 15_000;
-export const MAX_STREAMS = 32;
+const HEARTBEAT_MS = 15_000;
+const MAX_STREAMS = 32;
 
 // ---- Address classification ----
 
