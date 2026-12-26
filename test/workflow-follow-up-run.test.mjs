@@ -186,3 +186,19 @@ test("launcher: build gives a follow-up job the record, a default-branch checkou
   assert.deepEqual(built.outputSchema.required, ["v", "run", "status", "summary", "changes", "action"]);
   assert.deepEqual(built.outputSchema.properties.run.enum, ["r9"]);
 });
+
+test("lost: a follow-up run whose agent is gone stores `unknown`: no stall card, no retry job", async (t) => {
+  const s = setup(t);
+  const f = add(s);
+  await queueFollowUpReport(s.engine.state, f.id);
+  await tick(s.engine);
+  const r = liveRuns(s)[0];
+  s.mem.remove(r.run);
+  for (let i = 0; i < 3; i++) { s.advance(31_000); await tick(s.engine); }
+  assert.equal(runs.readRun(s.dir, r.run).state, "lost");
+  const [rep] = getFollowUp(s.engine.state, f.id).reports;
+  assert.equal(rep.status, "unknown");
+  assert.match(rep.error, /was lost/);
+  assert.equal(readQueueLen(s), 0, "no retry job");
+  assert.deepEqual(filesState(s.dir).events.read({ kind: "decision" }), []);
+});
