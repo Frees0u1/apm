@@ -56,8 +56,8 @@ function permissionsPolicy(cli, { repoRoot, loadConfig, policy, agy, parseTarget
 // What the broker does with the requests it saw before (design 7.5).
 function permissionsReplay(cli, { config: repoConfig, store, dir, permExplain }) {
   const since = cli.option("--since", null);
-  const r = permExplain.replay({ config: repoConfig, grants: store.grants(), dir, since });
-  if (cli.flag("--json")) return cli.print(JSON.stringify({ ...r, allowed: [...r.allowed], denied: [...r.denied], granted: [...r.granted], unjudged: [...r.unjudged] }, null, 2));
+  const r = permExplain.replay({ config: repoConfig, grants: store.localPermissions(), dir, since });
+  if (cli.flag("--json")) return cli.print(JSON.stringify({ ...r, allowed: [...r.allowed], denied: [...r.denied], granted: [...r.granted], entries: [...r.entries], unjudged: [...r.unjudged] }, null, 2));
   return cli.print(permExplain.formatReplay(r, { profile: store.active() ?? "default", since }));
 }
 
@@ -80,7 +80,7 @@ function permissionsExplain(cli, k, m) {
     cli.fail("--input must be JSON");
   }
   const roleProvider = () => (role === "supervisor" ? repoConfig.supervisor?.provider || supervisorChoice(repoConfig).provider : repoConfig.dispatch.provider);
-  const e = permExplain.explain({ config: repoConfig, grants: store.grants(), role, provider: parseTarget(providerOpt ?? roleProvider()).provider, command, tool, input, cwd: path.resolve(cwdOpt), state: dir });
+  const e = permExplain.explain({ config: repoConfig, grants: store.localPermissions(), role, provider: parseTarget(providerOpt ?? roleProvider()).provider, command, tool, input, cwd: path.resolve(cwdOpt), state: dir });
   return cli.print(asJson ? JSON.stringify(e, null, 2) : permExplain.formatExplain(e));
 }
 
@@ -93,7 +93,7 @@ async function permissionsRules(cli, k, policy) {
   const store = configStore(root);
   const [role] = cli.positional(2);
   if (role !== undefined && !policy.POLICY_ROLES.includes(role)) cli.fail(`permissions rules [<role>] [--json]  (unknown role "${role}"; roles: ${policy.POLICY_ROLES.join(", ")})`);
-  const shared = { config, layers: ruleList.ruleLayers(store), grants: store.grants(), unattended: store.runtime({ kind: "unattended-allow" }), files: { grants: store.permissionsFile, runtime: store.runtimeFile } };
+  const shared = { config, layers: ruleList.ruleLayers(store), grants: store.localPermissions(), unattended: store.runtime({ kind: "unattended-allow" }), files: { grants: store.permissionsFile, runtime: store.runtimeFile } };
   const lists = (role ? [role] : policy.POLICY_ROLES).map((r) => ruleList.effectiveRules({ ...shared, role: r }));
   return cli.print(cli.flag("--json") ? JSON.stringify(role ? lists[0] : lists, null, 2) : ruleList.formatRules(lists));
 }

@@ -646,12 +646,19 @@ export const firstRule = (rules, unit) => {
 
 // The MCP tools a role's `allow mcp <server>/<tool>` rules name outright (no wildcard), as Paseo's toolPolicy.preapproved
 // schema expects (`{ kind: "mcp", server, tool }`): the provider then never asks about them (design 7.3). Wildcard rules stay with the broker.
-export const preapprovedTools = (rules) => {
+// The provider never asks about a preapproved tool, so a preapproval ignores what the broker would decide later. It
+// therefore leaves out a rule with `until` (the provider never expires it) and every tool that an `ask` or `deny` rule
+// can match, or that `blocks(server, tool)` reports (the local ask and deny entries; the caller owns that grammar).
+export const preapprovedTools = (rules, { blocks = () => false } = {}) => {
   const seen = new Set();
   const out = [];
+  const stricter = (rules || []).filter((r) => r && r.decision !== "allow");
   for (const r of rules || []) {
-    const m = r?.decision === "allow" && /^mcp ([^/*\s]+)\/([^*\s]+)$/.exec(r.match);
+    const m = r?.decision === "allow" && r.until === undefined && /^mcp ([^/*\s]+)\/([^*\s]+)$/.exec(r.match);
     if (!m) continue;
+    const unit = { kind: "mcp", server: m[1], tool: m[2] };
+    // A Tier 0 invariant (the Paseo control tools) is never preapproved, whatever a rule allows.
+    if (invariant(unit, null) || stricter.some((s) => matches(s.match, unit)) || blocks(m[1], m[2])) continue;
     const key = `${m[1]}/${m[2]}`;
     if (seen.has(key)) continue;
     seen.add(key);
