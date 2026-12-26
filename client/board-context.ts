@@ -5,7 +5,7 @@ import { boardIssuePreview, boardIssues, boardPrPreview, boardPrs } from "../sha
 import { applied, type IssueList, type PrList } from "./applied";
 import { issuesShown, issuesView, PREVIEW_MAX_AGE_MS, scopeIssues } from "./repo-scope";
 import { laneIssues, type LaneIssue } from "./agents-line";
-import { timeRpc } from "./useTabTiming";
+import { isKeptAt, keptNow as keptNowOf, keptOptions, keptSince, noErrors, readKept } from "./kept-read";
 import { LIST_GC_MS, LIST_STALE_MS, LIVE_REFRESH_MS, REFRESH_MS } from "./refresh";
 
 // The views that wait for each read (client/tab-timings.ts): the PR list is For you's, the issue list Tasks' and the Agents lanes'.
@@ -27,19 +27,22 @@ function useIssues() {
   // Keyed by repository: the server reads only the selected one, and each repository keeps its own cache entry.
   // A Retry reads the config again on the server; the flag lasts for that one fetch.
   const fresh = useRef(false);
+  const key = ["apm", "issues", repo] as const;
   const q = useQuery({
-    queryKey: ["apm", "issues", repo],
-    queryFn: () => { const f = fresh.current; fresh.current = false; return timeRpc(boardIssues, () => list(f ? { fresh: true, repo } : { repo }), ISSUE_VIEWS); },
-    refetchInterval: ms, staleTime: LIST_STALE_MS, gcTime: LIST_GC_MS, select,
+    queryKey: key,
+    queryFn: (ctx) => { const f = fresh.current; fresh.current = false; return readKept(ctx, { repo, contract: boardIssues, views: ISSUE_VIEWS, good: noErrors }, () => list(f ? { fresh: true, repo } : { repo })); },
+    refetchInterval: ms, gcTime: LIST_GC_MS, select,
+    ...keptOptions({ key, repo, name: boardIssues.name, schema: boardIssues.output, staleMs: LIST_STALE_MS }),
   });
   const qc = useQueryClient();
   useEffect(() => {
     const raw = qc.getQueryData<IssueList>(["apm", "issues", repo]);
-    if (raw) applied.settleIssues(raw, Date.now(), [repo]);
+    // A kept list is the answer of an earlier session: what the user did since is settled only against a fresh one.
+    if (raw && !isKeptAt(["apm", "issues", repo], q.dataUpdatedAt)) applied.settleIssues(raw, Date.now(), [repo]);
   }, [qc, repo, q.dataUpdatedAt]);
   const { refetch } = q;
   const retry = useCallback(() => { fresh.current = true; return refetch(); }, [refetch]);
-  return { ...q, retry };
+  return { ...q, retry, keptAt: keptSince(key, q) };
 }
 
 // What the Agents line reads of the issues: per issue its state, its tracker mark and its place in the Tasks dispatch order
@@ -48,7 +51,11 @@ function useIssues() {
 export function useLaneIssues(repo: string): Map<number, LaneIssue> | undefined {
   const list = useRpc(boardIssues);
   const ms = useRefreshMs();
-  const q = useQuery({ queryKey: ["apm", "issues", repo], queryFn: () => timeRpc(boardIssues, () => list({ repo }), ISSUE_VIEWS), refetchInterval: ms, staleTime: LIST_STALE_MS, gcTime: LIST_GC_MS, enabled: !!repo });
+  const key = ["apm", "issues", repo] as const;
+  const q = useQuery({
+    queryKey: key, queryFn: (ctx) => readKept(ctx, { repo, contract: boardIssues, views: ISSUE_VIEWS, good: noErrors }, () => list({ repo })), refetchInterval: ms, gcTime: LIST_GC_MS, enabled: !!repo,
+    ...keptOptions({ key, repo, name: boardIssues.name, schema: boardIssues.output, staleMs: LIST_STALE_MS }),
+  });
   return useMemo(() => (q.data ? laneIssues(q.data.issues) : undefined), [q.data]);
 }
 
@@ -56,8 +63,14 @@ export function useLaneIssues(repo: string): Map<number, LaneIssue> | undefined 
 // answer for another repository lands in its own entry.
 function useIssuePreview(repo: string) {
   const read = useRpc(boardIssuePreview);
-  return useQuery({ queryKey: ["apm", "issues-preview", repo], queryFn: () => timeRpc(boardIssuePreview, () => read({ repo }), TASKS_VIEW), enabled: !!repo, staleTime: LIST_STALE_MS, gcTime: LIST_GC_MS });
+  const key = ["apm", "issues-preview", repo] as const;
+  return useQuery({
+    queryKey: key, queryFn: (ctx) => readKept(ctx, { repo, contract: boardIssuePreview, views: TASKS_VIEW, good: hasPreview }, () => read({ repo })), enabled: !!repo, gcTime: LIST_GC_MS,
+    ...keptOptions({ key, repo, name: boardIssuePreview.name, schema: boardIssuePreview.output, staleMs: LIST_STALE_MS }),
+  });
 }
+// A preview read with no snapshot (null) is no answer to keep.
+const hasPreview = <T extends { preview: unknown }>(r: T) => r.preview !== null;
 // ApmScreen sits outside LiveContext, so it passes the interval (the same one useIssues reads from the context).
 export function usePrs(enabled: boolean, ms: number, repo: string) {
   const list = useRpc(boardPrs);
@@ -66,19 +79,25 @@ export function usePrs(enabled: boolean, ms: number, repo: string) {
   // What the user just did is laid over the server's list until the server shows it (client/applied.ts).
   const version = useSyncExternalStore(applied.subscribe, applied.version);
   const select = useCallback((d: PrList) => applied.overlayPrs(d), [version]); // eslint-disable-line react-hooks/exhaustive-deps -- re-selects when a record is added or dropped
+  const key = ["apm", "prs", repo] as const;
   const q = useQuery({
-    queryKey: ["apm", "prs", repo],
-    queryFn: () => { const f = fresh.current; fresh.current = false; return timeRpc(boardPrs, () => list(f ? { fresh: true, repo } : { repo }), FOR_YOU_VIEW); },
-    refetchInterval: ms, staleTime: LIST_STALE_MS, gcTime: LIST_GC_MS, enabled, select,
+    queryKey: key,
+    queryFn: (ctx) => { const f = fresh.current; fresh.current = false; return readKept(ctx, { repo, contract: boardPrs, views: FOR_YOU_VIEW, good: noErrors }, () => list(f ? { fresh: true, repo } : { repo })); },
+    refetchInterval: ms, gcTime: LIST_GC_MS, enabled, select,
+    ...keptOptions({ key, repo, name: boardPrs.name, schema: boardPrs.output, staleMs: LIST_STALE_MS }),
   });
   const qc = useQueryClient();
   useEffect(() => {
     const raw = qc.getQueryData<PrList>(["apm", "prs", repo]);
-    if (raw) applied.settlePrs(raw, Date.now(), [repo]);
+    // A kept list is the answer of an earlier session: what the user did since is settled only against a fresh one.
+    if (raw && !isKeptAt(["apm", "prs", repo], q.dataUpdatedAt)) applied.settlePrs(raw, Date.now(), [repo]);
   }, [qc, repo, q.dataUpdatedAt]);
   const { refetch } = q;
   const retry = useCallback(() => { fresh.current = true; return refetch(); }, [refetch]);
-  return { ...q, retry };
+  // `keptAt`: the save time while the list on screen is kept data. `keptNow` asks the cache at the moment of a write: a PR action
+  // sends only after a fresh answer of this repository, not from a render that was kept.
+  const keptNow = useCallback(() => keptNowOf(qc, ["apm", "prs", repo]), [qc, repo]);
+  return { ...q, retry, keptAt: keptSince(key, q), keptNow };
 }
 
 const NO_SUPERVISORS: { repo: string; agentId: string }[] = [];
@@ -100,21 +119,25 @@ export function useTasksSource() {
     const t = setTimeout(() => setNow(Date.now()), left <= 0 ? 0 : left + 1000);
     return () => clearTimeout(t);
   }, [previewAt]);
-  const view = issuesView({ data: list.data, failed: !!list.error, loading: list.isLoading, repo, preview: preview.data, now });
+  const view = issuesView({ data: list.data, failed: !!list.error, loading: list.isLoading, repo, preview: preview.data, now, kept: list.keptAt !== null });
   const previewData = view.kind === "preview" ? view.preview : null;
   const data = useMemo(() => issuesShown(view.kind, previewData, list.data, NO_SUPERVISORS), [view.kind, previewData, list.data]);
   const { retry } = list;
   const { refetch } = preview;
   const q = { ...list, isLoading: view.kind === "loading", data, refetch: () => { void refetch(); return retry(); } };
   // Only a full, error-free list brings the actions: a failed read with no valid preview shows no card either.
-  return { q, readOnly: view.kind !== "full", snapshotAt: previewData?.at ?? null };
+  return { q, readOnly: view.kind !== "full", snapshotAt: previewData?.at ?? null, keptAt: view.kind === "kept" ? list.keptAt : null };
 }
 
 // The local preview of one repository's PRs (the engine's snapshot, no login or config), keyed by repository so a late
 // answer for another repository lands in its own entry.
 export function usePrPreview(repo: string) {
   const read = useRpc(boardPrPreview);
-  return useQuery({ queryKey: ["apm", "prs-preview", repo], queryFn: () => timeRpc(boardPrPreview, () => read({ repo }), FOR_YOU_VIEW), enabled: !!repo, staleTime: LIST_STALE_MS, gcTime: LIST_GC_MS });
+  const key = ["apm", "prs-preview", repo] as const;
+  return useQuery({
+    queryKey: key, queryFn: (ctx) => readKept(ctx, { repo, contract: boardPrPreview, views: FOR_YOU_VIEW, good: hasPreview }, () => read({ repo })), enabled: !!repo, gcTime: LIST_GC_MS,
+    ...keptOptions({ key, repo, name: boardPrPreview.name, schema: boardPrPreview.output, staleMs: LIST_STALE_MS }),
+  });
 }
 
 // The issue a New request just filed: its card is outlined for 2 s (docs/design.md 6.4 step 7).

@@ -270,9 +270,10 @@ test("a read or a push that another view waits for, or that no view waits for, i
 
 test("the shell polls name their view or none, and For you marks the feed cached only when it held data at the open", () => {
   for (const file of ["client/board-context.ts", "client/useWebhookStatus.ts", "client/SupervisorDay.tsx", "client/useRunsPaging.ts", "client/Stats.tsx", "client/Docs.tsx", "client/AgentsTab.tsx"]) {
-    const lines = src(file).split("\n").filter((l) => l.includes("timeRpc(") && !l.startsWith("import"));
+    // A kept read (client/kept-read.ts) times through readKept, which names the views in its `views` field.
+    const lines = src(file).split("\n").filter((l) => (l.includes("timeRpc(") || l.includes("readKept(")) && !l.startsWith("import"));
     assert.ok(lines.length > 0, file);
-    for (const l of lines) assert.match(l, /VIEWS?\)/, `${file}: every timeRpc names its views: ${l.trim()}`);
+    for (const l of lines) assert.match(l, /VIEWS?\b/, `${file}: every timeRpc names its views: ${l.trim()}`);
   }
   assert.match(src("client/RepoEngines.tsx"), /useForYouFeed\(repo, FOR_YOU_VIEW\)/);
   assert.match(src("client/ReviewBoard.tsx"), /fedAtOpen \? "apm\.for-you" : undefined/);

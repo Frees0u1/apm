@@ -3,10 +3,9 @@
 // subscription the server pushes (server/apm.ts); every write is an RPC that answers with what the CLI said.
 import { useRpc } from "@getpaseo/plugin/client";
 import { ScrollView, useToast, type ToastApi } from "@getpaseo/plugin/client/ui";
-import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
 import { RefreshControl, View } from "react-native";
-import { ignore } from "../shared/ignore.mjs";
 import {
   engineStatus, forYouFeed, inbox, runsFeed, runtimeFeed, supervisorBindClaim, supervisorStart, whoami,
   type EngineStatus, type FeedGateState, type Inbox, type QueuedJob, type RepoEngineSnapshot, type RunRow, type RuntimeEntry,
@@ -21,9 +20,10 @@ import { RecentActivity, Runtime } from "./ApmSide";
 import { EngineBanners } from "./EngineBanners";
 import { EnginePanel } from "./EnginePanel";
 import { useUi } from "./kit";
-import { refreshApm, useUserRefresh } from "./refresh";
+import { LIST_GC_MS, refreshApm, useUserRefresh } from "./refresh";
 import { ALL_VIEWS, TAB } from "./tab-timings.ts";
-import { timeRpc, useTabFirstContent } from "./useTabTiming";
+import { useTabFirstContent } from "./useTabTiming";
+import { keptOptions, readKept } from "./kept-read";
 import { contentWidth, space } from "./tokens";
 
 /* ---------- Data ---------- */
@@ -82,15 +82,19 @@ export function useRepoEngineSnapshot(repo: string): RepoEngineSnapshot {
 }
 
 // The maintainer's gh login, so a run they started reads "started by you".
-export function useMe(): string | null {
+// The last good name is kept per repository (client/kept-read.ts), so the label is there at once; a failed read keeps it.
+const ME_STALE_MS = 5 * 60_000;
+export function useMe(repo: string): string | null {
   const fetch = useRpc(whoami);
-  const [me, setMe] = useState<string | null>(null);
-  useEffect(() => {
-    let live = true;
-    timeRpc(whoami, () => fetch({}), AGENTS_VIEW).then((r) => live && setMe(r.user)).catch((e) => ignore("the signed-in name is only a label; the view works without it", e));
-    return () => { live = false; };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps -- run once on mount; the rpc function is new every render
-  return me;
+  const key = ["apm", "me", repo] as const;
+  const q = useQuery({
+    queryKey: key,
+    // The signed-in name is only a label: a failed read leaves it empty and the view works without it.
+    queryFn: (ctx) => readKept(ctx, { repo, contract: whoami, views: AGENTS_VIEW, good: (r) => r.user !== null && r.error === null }, () => fetch({})),
+    retry: false, gcTime: LIST_GC_MS,
+    ...keptOptions({ key, repo, name: whoami.name, schema: whoami.output, staleMs: ME_STALE_MS }),
+  });
+  return q.data?.user ?? null;
 }
 
 /* ---------- The APM view (9.2) ---------- */

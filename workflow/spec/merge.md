@@ -127,7 +127,7 @@ Placement in the classifier, the client live feeds and the engine panel (`toAppr
 
 ## 4. What an approval authorizes
 
-A maintainer's approval of a PR's head authorizes the engine to merge that commit and clean up after it, nothing else: no change to the branch, no deploy, no change to repository settings, labels or workflows, no other PR. Tier 0 ([permissions.md](permissions.md)) forbids every agent to run `gh pr merge`, the merge API or `apm-flow merge`, and to push to the default branch, whatever its policy or grants; only the engine process merges.
+A maintainer's approval of a PR's head authorizes the engine to merge that commit and clean up after it, nothing else: no change to the branch, no deploy, no change to repository settings, labels or workflows, no other PR. The board gives the approval only from a fresh answer. When the PR list on screen is kept data (the last good answer of an earlier session, docs/board.md "Kept data"), the board does not send **Approve**, **Approve own PR**, **Accept design** or **Request changes**. The board sends them after the first fresh read of the list for that repository. Tier 0 ([permissions.md](permissions.md)) forbids every agent to run `gh pr merge`, the merge API or `apm-flow merge`, and to push to the default branch, whatever its policy or grants; only the engine process merges.
 
 ## 5. Formal releases
 

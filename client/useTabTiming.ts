@@ -4,9 +4,9 @@ import { tabTimings } from "./tab-timings.ts";
 
 // Runs a read of the board and records its round trip on the tab open that is running, when the open is one of `views`, the views
 // that wait for this read. A read that starts after the open drew (a background poll), or that the shell starts for every view,
-// records nothing.
-export async function timeRpc<T>(contract: { name: string }, run: () => Promise<T>, views: readonly string[]): Promise<T> {
-  const handle = tabTimings.startRpc(contract.name, views);
+// records nothing. `cached` is a read that refreshes kept data (client/kept-read.ts): the open records it as cached, not timed.
+export async function timeRpc<T>(contract: { name: string }, run: () => Promise<T>, views: readonly string[], cached = false): Promise<T> {
+  const handle = tabTimings.startRpc(contract.name, views, cached);
   try {
     const value = await run();
     handle.end("ok");
