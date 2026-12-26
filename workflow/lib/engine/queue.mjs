@@ -4,7 +4,7 @@ import { labelNames } from "../../../shared/queue-order.mjs";
 import { conditionMet } from "../config/runtime.mjs";
 import { backlogCandidates, issueFromBranch, marker, STATES } from "../protocol.mjs";
 import { parseTarget, roleProviders } from "../providers.mjs";
-import { admit, capacityFor, isNewWork, pinnedStallReason, gatherAdmitContext, maxOpenIssuesFor, runtimeGates } from "./admit.mjs";
+import { admit, capacityFor, isNewWork, orphanSlots, pinnedStallReason, gatherAdmitContext, maxOpenIssuesFor, runtimeGates } from "./admit.mjs";
 import { hostStartsLeft, recordHostStart } from "./host-load.mjs";
 import { checkVerifierStartHead, startHold } from "./delivery.mjs";
 import { openDecisions } from "./decisions.mjs";
@@ -330,7 +330,7 @@ export async function promoteBacklog(engine, snap, filled = null) {
 
   const runs = listRuns(engineState(engine));
   const cap = capacityFor(engine.config, "implementer");
-  const activeImpl = activeByRole(runs).implementer || 0;
+  const activeImpl = (activeByRole(runs).implementer || 0) + orphanSlots(engineState(engine), runs).length;
   const admittedImpl = (filled?.admitted || []).filter((a) => a.job?.role === "implementer").length;
   // A new issue also needs room under dispatch.maxOpenIssues (bindings in the active queue; waiting ones take none).
   const free = Math.max(0, Math.min(cap - activeImpl, maxOpenIssuesFor(engine.config) - activeBindings(engine.state, runs).length) - admittedImpl);
