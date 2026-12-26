@@ -280,9 +280,35 @@ test("the shell polls name their view or none, and For you marks the feed cached
   assert.match(src("client/ReviewBoard.tsx"), /fedAtOpen \? "apm\.for-you" : undefined/);
   for (const f of ["client/Apm.tsx", "client/AgentsLite.tsx", "client/AgentsTab.tsx"]) {
     assert.match(src(f), /fedAtOpen \? "apm\.engine\.status" : undefined/, f);
+    assert.match(src(f), /useSharedSubTiming\("apm\.engine\.status",/, f);
   }
   assert.match(src("client/Screen.tsx"), /tabTimings\.reset\(\)/);
   assert.match(src("client/Screen.tsx"), /if \(!boardShown\) tabTimings\.ensure\(null\)/);
+});
+
+test("switching to APM or Agents before the shell's first status push still records the push on that open", () => {
+  const k = clock();
+  const tt = createTabTimings(k);
+  // Shell subscription starts while Tasks is open: not recorded on Tasks.
+  tt.ensure("tasks|a/b", "Tasks", "a/b", "tasks");
+  const shellHandle = tt.startSub("apm.engine.status", ["apm", "agents"]);
+  // User switches to APM before the first push arrives: APM registers a shared-sub timing part.
+  k.at(1050);
+  tt.ensure("apm|a/b", "APM", "a/b", "apm");
+  const apmHandle = tt.startSub("apm.engine.status", ["apm"]);
+  // First push arrives at 1120 ms: both handles end, APM records 70 ms before ready/drawn.
+  k.at(1120);
+  shellHandle.end("ok");
+  apmHandle.end("ok");
+  const id = tt.currentId()!;
+  tt.markReady(id, "APM");
+  k.at(1130);
+  tt.markDrawn(id);
+  const [apm, tasks] = tt.snapshot();
+  assert.deepEqual(tasks.subs, []);
+  assert.deepEqual(apm.subs, [{ name: "apm.engine.status", ms: 70, status: "ok" }]);
+  assert.equal(apm.lastDataMs, 70);
+  assert.equal(apm.renderMs, 10);
 });
 
 test("timeRpc records the round trip of a read on the running open, and the word error for a read that throws", async () => {

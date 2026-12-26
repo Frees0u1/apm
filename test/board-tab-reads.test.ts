@@ -97,6 +97,9 @@ test("only the shell opens engineStatus and inbox; outbox, APM, Agents Full and 
   assert.match(apm, /function useRepoEngineSnapshot\(repo: string\): RepoEngineSnapshot \{[^;]*useShellFeeds\(repo\)/);
   assert.match(apm, /function StatusTab\([^)]*\)[^]*?useShellFeeds\(p\.repo\)/);
   assert.match(src("client/AgentsTab.tsx"), /\buseRepoEngineSnapshot\(repo\)/);
+  // Agents Full surfaces a failed shell inbox with Retry wired to the shell subscription's retry.
+  assert.match(src("client/AgentsTab.tsx"), /inboxGate\?\.state === "failed"[^;]*retry: inboxGate\.retry/);
+  assert.match(src("client/AgentsLine.tsx"), /inboxError \?[^]*?FeedRetry[^]*?onRetry=\{inboxError\.retry\}/);
 });
 
 test("the repository title reads no repository's inbox", () => {

@@ -20,7 +20,9 @@ import { TaskBrief } from "./TaskBrief";
 import { contentWidth, space } from "./tokens";
 import { useRunsPaging } from "./useRunsPaging";
 import { TAB } from "./tab-timings.ts";
-import { useTabFirstContent } from "./useTabTiming";
+import { useSharedSubTiming, useTabFirstContent } from "./useTabTiming";
+
+const LITE_VIEW: readonly string[] = ["agents"];
 
 type Props = { repo: string; openAgent?: (agentId: string) => void; openRun?: { run: string; nonce: number } | null; onConsumeOpenRun?(): void; modeSwitch: ReactNode; onSettings?(): void };
 
@@ -40,6 +42,7 @@ export function AgentsLite(p: Props) {
   const { live, attention, historyRows, historyLoading, more, retry } = useRunsPaging(p.repo, feed.data, filter, { request: p.openRun, onRow: setSheet, onConsume: p.onConsumeOpenRun });
   useEffect(() => { setLiteRetry(retry); return () => setLiteRetry(null); }, [retry]);
   // The first content is the runs panel with the engine status in it, or the error that replaces it.
+  useSharedSubTiming("apm.engine.status", status !== null, gates.status.state === "failed", LITE_VIEW);
   useTabFirstContent((!!live && !!status?.panel) || mergeGates(feed.gate, gates.status)?.state === "failed", { label: TAB.lite, cached: fedAtOpen ? "apm.engine.status" : undefined });
   // A phone pull reads again the Runs section on screen (the feeds are live).
   const pull = useUserRefresh(() => { retry(); return Promise.resolve(); });

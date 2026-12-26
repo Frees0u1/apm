@@ -24,7 +24,7 @@ import { useUi } from "./kit";
 import { refreshApm, useUserRefresh } from "./refresh";
 import { useShellFeeds } from "./RepoEngines";
 import { ALL_VIEWS, TAB } from "./tab-timings.ts";
-import { timeRpc, useTabFirstContent } from "./useTabTiming";
+import { timeRpc, useSharedSubTiming, useTabFirstContent } from "./useTabTiming";
 import { contentWidth, space } from "./tokens";
 
 /* ---------- Data ---------- */
@@ -35,6 +35,7 @@ import { contentWidth, space } from "./tokens";
 // A feed that the shell keeps for every view names none, or only the view that waits for it.
 const NO_VIEWS: readonly string[] = [];
 const AGENTS_VIEW: readonly string[] = ["agents"];
+const APM_VIEW: readonly string[] = ["apm"];
 function useFeed<T>(sub: Parameters<typeof useBoardSubscription>[0], repo: string, views: readonly string[] = NO_VIEWS) {
   const t = useT();
   const [data, setData] = useState<{ repo: string; value: T } | null>(null);
@@ -114,6 +115,7 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
   const [fedAtOpen] = useState(() => status !== null);
   const feed = useRunsFeed(p.repo);
   const runtime = useRuntimeFeed(p.repo);
+  useSharedSubTiming("apm.engine.status", status !== null, gates.status.state === "failed", APM_VIEW);
   useTabFirstContent(status !== null || gates.status.state === "failed", { label: TAB.apm, cached: fedAtOpen ? "apm.engine.status" : undefined });
   const a = useAct(p.toast);
   const startSupervisor = useRpc(supervisorStart);
