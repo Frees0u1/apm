@@ -1116,18 +1116,61 @@ test("feedHandler: a feed that cannot start closes the subscription with the err
   }
 });
 
-test("feedHandler: a started feed stays open past its first push and ends when the subscriber leaves (#2068)", async () => {
+test("feedHandler: a started feed stays open past its first push, gets a later change and ends when the subscriber leaves (#2068)", async () => {
   const turn = () => new Promise((res) => setImmediate(res));
   for (const name of ["status", "inbox", "runs", "runtime", "for-you", "line"]) {
-    const apm = createApm(fakes().deps);
+    let id = "a";
+    const f = fakes();
+    const apm = createApm({ ...f.deps, line: { ...f.deps.line, identityOf: () => id, servedIdentity: () => undefined } });
     const handler = feedStarts(apm).find(([n]) => n === name)![1];
     const s = subscribeFeed(handler, "acme/widgets");
-    await turn();
-    await turn();
+    for (let i = 0; i < 5; i++) await turn();
+    // The line feed sends nothing at open; every other feed sends its first read.
+    const first = name === "line" ? 0 : 1;
+    assert.equal(s.got.events.length, first, `${name}: the first push`);
     assert.equal(s.got.closed, null, `${name}: open after the start`);
+    // A change after the start: a decision, a run and a pause reach every panel part.
+    f.outputs["engine panel --live --json"] = panel({
+      live: true, decisions: [decision("d-9")], runs: [run(), run({ run: "r2", ref: { issue: 99, pr: null } })], runsTotal: 2,
+      runtime: [{ id: "rt-1", kind: "pause", provider: "codebuddy", reason: "test", by: "alice", at: iso(0), until: null }],
+    });
+    id = "b";
+    await apm.retry("acme/widgets", "r1");
+    apm.lineTicked("acme/widgets");
+    for (let i = 0; i < 5; i++) await turn();
+    assert.equal(s.got.events.length, first + 1, `${name}: a later change arrives`);
+    assert.equal(s.got.closed, null, `${name}: still open after the change`);
     s.release();
     await s.ended;
     assert.equal(s.got.closed, "done", name);
+  }
+});
+
+test("feedHandler: a subscriber that leaves while the feed starts settles the handler with no error and leaves no timer (#2068)", async () => {
+  const turn = () => new Promise((res) => setImmediate(res));
+  // Two places where the start waits: the repository check and the first read (the line feed has no read).
+  for (const gate of ["checkRepo", "read"] as const) {
+    for (const name of ["status", "inbox", "runs", "runtime", "for-you", "line"]) {
+      if (gate === "read" && name === "line") continue;
+      let release!: () => void;
+      const held = new Promise<void>((r) => { release = r; });
+      const active = new Set<number>();
+      let tid = 0;
+      const f = fakes({
+        checkRepo: async (repo) => { if (gate === "checkRepo") await held; return repo; },
+        setTimer: (fn) => { const id = ++tid; active.add(id); void fn; return id; },
+        clearTimer: (h) => { active.delete(h as number); },
+      });
+      const apm = createApm({ ...f.deps, read: async (c, op, a) => { if (gate === "read") await held; return readVia(f.deps.cli)(c, op, a); } });
+      const handler = feedStarts(apm).find(([n]) => n === name)![1];
+      const s = subscribeFeed(handler, "acme/widgets");
+      await turn();
+      s.release();
+      release();
+      await s.ended;
+      assert.equal(s.got.closed, "done", `${name} (${gate}): settles with no error`);
+      assert.equal(active.size, 0, `${name} (${gate}): no timer left`);
+    }
   }
 });
 
