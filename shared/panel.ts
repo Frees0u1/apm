@@ -6,11 +6,12 @@ import { poolName } from "./burn-rate.ts";
 import { shortSha as rawShortSha } from "./helpers.mjs";
 import { FOR_YOU_CATEGORIES, IN_FLIGHT_STAGES } from "./for-you.mjs";
 import { showValue } from "./panel-settings.ts";
+import { permissionEntrySchema, ruleListSchema } from "./permission-panel.ts";
 import { ENGLISH, type Translate, type Values } from "./i18n/render.mjs";
 import type { KitMessageKey } from "./i18n/catalogs/en.mjs";
 export {
-  CONFIG_GROUPS, capacityRows, canStepDown, changeErrors, configRows, groupOf, isStepperKey, parseValue, showValue, stepMin, stepText, stepValue, valueAt,
-  type ConfigGroup, type ConfigRow,
+  CONFIG_GROUPS, OVERRIDE_FOR, capacityRows, canStepDown, changeErrors, configRows, groupOf, isStepperKey, overrideUntil, parseValue, showValue, stepMin, stepText, stepValue, valueAt,
+  type ConfigGroup, type ConfigRow, type OverrideFor,
 } from "./panel-settings.ts";
 import { nonBlockingSchema, userWaitSuspendedSchema } from "./non-blocking.ts";
 export {
@@ -63,21 +64,22 @@ export type QueueReason = z.infer<typeof queueReasonSchema>;
 export const denialSchema = z.object({ shape: z.string(), rule: z.string() });
 export type Denial = z.infer<typeof denialSchema>;
 
+// A compact `apm.runs` row leaves out each null field (`compactRun` in server/compact.ts), so each one defaults to null here.
 export const runRowSchema = z.object({
-  run: z.string(), role: z.string(), phase: z.string().nullable().optional(), ref, state: z.string(), attempt: z.number(),
-  provider: z.string().nullable(), model: z.string().nullable(),
+  run: z.string(), role: z.string(), phase: z.string().nullable().optional(), ref: ref.default(null), state: z.string(), attempt: z.number(),
+  provider: z.string().nullable().default(null), model: z.string().nullable().default(null),
   // The title of the issue or PR the run works on, and whether the run holds a capacity slot (older engines send neither).
   title: z.string().nullable().optional(), slot: z.boolean().optional(),
-  startedBy: z.object({ kind: z.string(), cause: z.string().nullable().optional(), by: z.string().optional() }).passthrough().nullable(),
-  times: z.record(z.string(), z.string().nullable()), note: z.string().nullable(), agentId: z.string().nullable(),
-  result: z.object({ status: z.string().nullable(), summary: z.string().nullable() }).nullable(),
+  startedBy: z.object({ kind: z.string(), cause: z.string().nullable().optional(), by: z.string().optional() }).passthrough().nullable().default(null),
+  times: z.record(z.string(), z.string().nullable()), note: z.string().nullable().default(null), agentId: z.string().nullable().default(null),
+  result: z.object({ status: z.string().nullable().default(null), summary: z.string().nullable().default(null) }).nullable().default(null),
   delivery: z.object({
-    source: z.string().nullable(), checked: z.unknown().nullable().optional(), lastError: z.string().nullable(), publishError: z.string().nullable(),
+    source: z.string().nullable().default(null), checked: z.unknown().nullable().optional(), lastError: z.string().nullable().default(null), publishError: z.string().nullable().default(null),
     // What each turn that ended without a report left behind (workflow/lib/engine/evidence.mjs).
     evidence: z.array(z.object({ at: z.string(), seconds: z.number().nullable(), text: z.string().nullable(), error: z.string().nullable() })).nullable().optional(),
-  }).nullable(),
+  }).nullable().default(null),
   denials: z.array(denialSchema).nullable().optional(),
-  routed: z.object({ at: z.string().optional(), next: z.string().optional(), by: z.string().optional() }).passthrough().nullable(),
+  routed: z.object({ at: z.string().optional(), next: z.string().optional(), by: z.string().optional() }).passthrough().nullable().default(null),
   queueReason: queueReasonSchema.nullable().optional(),
   // A run waiting for quota: the other providers of the profile it can be handed off to, with their quota now.
   handoff: z.array(z.object({ target: z.string(), available: z.boolean(), detail: z.string().nullable() })).nullable().optional(),
@@ -96,13 +98,15 @@ const wireMessageSchema = z.object({
   vars: z.record(z.string(), z.union([z.string(), z.number()])).optional(),
 });
 
+// A compact `apm.inbox` card (`compactInbox` in server/compact.ts) keeps only `id`, `ref`, `at` and `notifySupervisor`, so the
+// other fields default here: the shell reads the inbox for counts and placement, and the Needs you card reads `apm.for-you`.
 export const decisionSchema = z.object({
-  id: z.string(), kind: z.string(), title: z.string().nullable().optional(), titleMsg: wireMessageSchema.nullable().optional(),
-  question: z.string(), questionMsg: wireMessageSchema.nullable().optional(),
+  id: z.string(), kind: z.string().default(""), title: z.string().nullable().optional(), titleMsg: wireMessageSchema.nullable().optional(),
+  question: z.string().default(""), questionMsg: wireMessageSchema.nullable().optional(),
   // Why the engine refused the last answer (it reopened the card); `question` still ends with the same line.
   refused: z.string().nullable().optional(),
-  facts: z.object({ original: z.string().nullable(), proposed: z.string().nullable(), quota: z.string().nullable(), failure: z.object({ summary: z.string().nullable(), error: z.string().nullable(), run: z.string().nullable(), report: z.string().nullable(), denials: z.array(denialSchema).nullish() }).nullish() }).nullable(),
-  options: z.array(z.object({ id: z.string(), label: z.string(), labelMsg: wireMessageSchema.nullable().optional(), effect: z.string(), effectMsg: wireMessageSchema.nullable().optional(), maintainerOnly: z.boolean().optional(), needsNote: z.boolean().optional(), pros: z.array(z.string()).optional(), cons: z.array(z.string()).optional() })), ref, run: z.string().nullable(), agentId: z.string().nullable().optional(), at: z.string(),
+  facts: z.object({ original: z.string().nullable(), proposed: z.string().nullable(), quota: z.string().nullable(), failure: z.object({ summary: z.string().nullable(), error: z.string().nullable(), run: z.string().nullable(), report: z.string().nullable(), denials: z.array(denialSchema).nullish() }).nullish() }).nullable().default(null),
+  options: z.array(z.object({ id: z.string(), label: z.string(), labelMsg: wireMessageSchema.nullable().optional(), effect: z.string(), effectMsg: wireMessageSchema.nullable().optional(), maintainerOnly: z.boolean().optional(), needsNote: z.boolean().optional(), pros: z.array(z.string()).optional(), cons: z.array(z.string()).optional() })).default([]), ref, run: z.string().nullable().default(null), agentId: z.string().nullable().optional(), at: z.string(),
   context: z.object({
     role: z.string().nullable().optional(),
     shape: z.string().nullable().optional(),
@@ -110,7 +114,7 @@ export const decisionSchema = z.object({
     count: z.number().nullable().optional(),
     rule: z.string().nullable().optional(),
   }).nullable().optional(),
-  maintainerOnly: z.boolean(), notifySupervisor: z.boolean().optional(), notifyOverseer: z.boolean().optional(), recommendation: z.object({ option: z.string(), why: z.string(), by: z.string().nullable(), at: z.string() }).nullable(),
+  maintainerOnly: z.boolean().default(false), notifySupervisor: z.boolean().optional(), notifyOverseer: z.boolean().optional(), recommendation: z.object({ option: z.string(), why: z.string(), by: z.string().nullable(), at: z.string() }).nullable().default(null),
 });
 // What `apm-flow work handback <n> --check --json` prints (workflow/lib/engine/handback-check.mjs): the agent the engine
 // would bind, why it refuses, the evidence the PR body lacks, the state problems, what the engine will do and the
@@ -150,9 +154,10 @@ export const askDeliveryErrorSchema = z.object({
 // The draft a held filing would file; the board sends it back with the answer as what the maintainer saw.
 export const askDraftSchema = z.object({ repo: z.string().nullable(), title: z.string().nullable().optional(), type: z.string().nullable().optional(), labels: z.array(z.string()).optional(), body: z.string().nullable().optional(), error: z.string().optional(), file: z.string().nullable().optional(), noEdit: z.string().nullable().optional() });
 export type AskDraft = z.infer<typeof askDraftSchema>;
+// A compact `apm.inbox` permission keeps `run`, `request`, `role`, `ref` and `at`; the other fields default.
 export const askSchema = z.object({
-  run: z.string(), request: z.string(), role: z.string(), provider: z.string().nullable(), model: z.string().nullable(), ref, agentId: z.string().nullable(),
-  subject: z.string().nullable(), rule: z.string().nullable(), pattern: z.string().nullable(), at: z.string().nullable(),
+  run: z.string(), request: z.string(), role: z.string(), provider: z.string().nullable().default(null), model: z.string().nullable().default(null), ref, agentId: z.string().nullable().default(null),
+  subject: z.string().nullable().default(null), rule: z.string().nullable().default(null), pattern: z.string().nullable().default(null), at: z.string().nullable().default(null),
   kind: z.enum(["permission", "question"]).optional(),
   question: askQuestionSchema.nullable().optional(),
   deliveryError: askDeliveryErrorSchema.nullable().optional(),
@@ -281,9 +286,10 @@ export const HOLD_STAGES = [...MERGE_STAGES, "refused", "stale-approval", "await
 export const MERGE_ATTEMPTS = 5;
 export const mergeEntrySchema = z.object({
   pr: z.number(), issue: z.number().nullable().optional(), title: z.string().nullable().optional(),
-  head: z.string().nullable(), approvedHead: z.string().nullable(), approvedBy: z.string().nullable().optional(),
+  head: z.string().nullable(), approvedHead: z.string().nullable().default(null), approvedBy: z.string().nullable().optional(),
   approvedVia: z.enum(["supervisor", "maintainer"]).nullable().optional(),
-  stage: z.enum(HOLD_STAGES), why: z.string(), clears: z.string().nullable().optional(), needsYou: z.boolean(),
+  // A compact `apm.inbox` entry sends `why` only where the placement reads it (a hold, or a queue entry in stage `held`).
+  stage: z.enum(HOLD_STAGES), why: z.string().default(""), clears: z.string().nullable().optional(), needsYou: z.boolean(),
   step: z.object({ n: z.number(), of: z.number(), doing: z.string() }).nullable().optional(),
   attempts: z.number().nullable().optional(), until: z.string().nullable().optional(), partial: z.boolean().optional(),
   // A PR whose branch maps to no issue (no implementer), the issue its closing reference links it to (a verifier runs
@@ -295,7 +301,7 @@ export const mergeEntrySchema = z.object({
 });
 export type MergeEntry = z.infer<typeof mergeEntrySchema>;
 export const mergeQueueSchema = z.object({
-  v: z.number().optional(), at: z.string().nullable().optional(), snapshotAt: z.string().nullable(), paused: z.string().nullable().optional(),
+  v: z.number().optional(), at: z.string().nullable().optional(), snapshotAt: z.string().nullable().default(null), paused: z.string().nullable().optional(),
   prs: z.array(mergeEntrySchema),
   holds: z.array(mergeEntrySchema).default([]),
   // The PRs that left the queue in the last 15 minutes, with the reason.
@@ -306,7 +312,7 @@ export type MergeQueue = z.infer<typeof mergeQueueSchema>;
 
 // A job waiting in the engine's queue.json (panel `queued`): `reasons` is admission's refusal, empty until its first try.
 export const queuedJobSchema = z.object({
-  role: z.string().nullable(), phase: z.string().nullable().default(null), issue: z.number().nullable().default(null), pr: z.number().nullable().default(null),
+  role: z.string().nullable().default(null), phase: z.string().nullable().default(null), issue: z.number().nullable().default(null), pr: z.number().nullable().default(null),
   // The follow-up a `follow-up` job reports on; null for other jobs and in a panel from an older engine.
   followUp: z.string().nullable().optional(),
   attempt: z.number().default(1), at: z.string().nullable().default(null), reasons: z.array(z.string()).default([]), selfClearing: z.boolean().default(false),
@@ -357,8 +363,7 @@ export const supervisorHandledSchema = z.object({
   head: z.string().nullable().default(null),
   at: z.string(),
   supervisorStatus: supervisorCardStatusSchema,
-});
-export type SupervisorHandled = z.infer<typeof supervisorHandledSchema>;
+});export type SupervisorHandled = z.infer<typeof supervisorHandledSchema>;
 export const supervisorInboxSchema = z.object({
   byKey: z.record(z.string(), supervisorCardStatusSchema),
   handled: z.array(supervisorHandledSchema),
@@ -367,18 +372,19 @@ export type SupervisorInbox = z.infer<typeof supervisorInboxSchema>;
 
 // One follow-up record for the board (workflow/lib/engine/panel.mjs `followUpRows`). It leaves out `question` and `hints`.
 export const followUpReportSchema = z.object({
-  at: z.string(), run: z.string().nullable().optional(), status: z.string(), summary: z.string(), changes: z.array(z.string()).default([]), action: z.string().nullable().default(null), error: z.string().optional(),
+  at: z.string(), run: z.string().nullable().optional(), status: z.string(), summary: z.string().default(""), changes: z.array(z.string()).default([]), action: z.string().nullable().default(null), error: z.string().optional(),
 });
 export const followUpRowSchema = z.object({
   id: z.string(),
   title: z.string(),
-  subject: z.number().nullable(),
-  schedule: z.object({ time: z.string(), days: z.array(z.string()) }).nullable(),
-  scheduleOn: z.boolean(),
-  nextReportAt: z.string().nullable(),
-  lastSkip: z.object({ at: z.string(), reason: z.string() }).nullable(),
-  seenAt: z.string().nullable(),
-  reports: z.array(followUpReportSchema),
+  // A compact row (`compactFollowUp` in server/for-you.ts) leaves out each null field and the report fields no view reads.
+  subject: z.number().nullable().default(null),
+  schedule: z.object({ time: z.string(), days: z.array(z.string()) }).nullable().default(null),
+  scheduleOn: z.boolean().default(false),
+  nextReportAt: z.string().nullable().default(null),
+  lastSkip: z.object({ at: z.string(), reason: z.string() }).nullable().default(null),
+  seenAt: z.string().nullable().default(null),
+  reports: z.array(followUpReportSchema).default([]),
 });
 export type FollowUpRow = z.infer<typeof followUpRowSchema>;
 
@@ -411,7 +417,7 @@ export const panelSchema = z.object({
   runtimeError: z.string().nullable(),
   decisions: z.array(decisionSchema),
   permissions: z.array(askSchema),
-  noVerdict: z.array(z.object({ pr: z.number(), issue: z.number().nullable(), title: z.string().nullable(), since: z.string().nullable(), waiting: z.string().nullable().default(null), selfClearing: z.boolean().default(false) })),
+  noVerdict: z.array(z.object({ pr: z.number(), issue: z.number().nullable().default(null), title: z.string().nullable().default(null), since: z.string().nullable().default(null), waiting: z.string().nullable().default(null), selfClearing: z.boolean().default(false) })),
   toApprove: z.array(z.object({ pr: z.number(), title: z.string().nullable(), head: z.string().nullable() })),
   mergeQueue: mergeQueueSchema.nullable().default(null),
   runs: z.array(runRowSchema),
@@ -455,9 +461,11 @@ export const engineStatusSchema = z.object({
   counts: z.object({ runs: z.number(), waits: z.number() }),
 });
 export type EngineStatus = z.infer<typeof engineStatusSchema>;
-export const inboxSchema = z.object({ repo: z.string(), decisions: z.array(decisionSchema), permissions: z.array(askSchema), noVerdict: panelSchema.shape.noVerdict, mergeQueue: mergeQueueSchema.nullable().default(null), supervisorMode: panelSchema.shape.supervisorMode, supervisorInbox: supervisorInboxSchema.nullable().optional(), error: z.string().nullable() });
+// A compact event (`compact: true`, server/compact.ts) leaves out each empty or default field, so each one defaults here:
+// both a compact and a full event parse with the same schema.
+export const inboxSchema = z.object({ repo: z.string(), decisions: z.array(decisionSchema).default([]), permissions: z.array(askSchema).default([]), noVerdict: panelSchema.shape.noVerdict.default([]), mergeQueue: mergeQueueSchema.nullable().default(null), supervisorMode: panelSchema.shape.supervisorMode, supervisorInbox: supervisorInboxSchema.nullable().optional(), error: z.string().nullable().default(null) });
 export type Inbox = z.infer<typeof inboxSchema>;
-export const runsFeedSchema = z.object({ repo: z.string(), runs: z.array(runRowSchema), runsTotal: z.number().default(0), runsMore: z.number().default(0), runsCursor: z.string().nullable().default(null), queued: z.array(queuedJobSchema).default([]), error: z.string().nullable() });
+export const runsFeedSchema = z.object({ repo: z.string(), runs: z.array(runRowSchema).default([]), runsTotal: z.number().default(0), runsMore: z.number().default(0), runsCursor: z.string().nullable().default(null), queued: z.array(queuedJobSchema).default([]), error: z.string().nullable().default(null) });
 // How many older runs one `apm.runs.page` reads.
 export const RUNS_PAGE = 50;
 // One page of older runs (`engine runs --rows`): `more` runs remain after it, `cursor` is where the next page starts.
@@ -503,11 +511,12 @@ export const forYouItemSchema = z.discriminatedUnion("kind", [
     title: z.string().nullable(),
     reason: z.string(),
     reasonMsg: wireMessageSchema.optional(),
-    code: z.string(),
-    draft: z.boolean(),
+    // A compact `apm.for-you` item (`compactForYou` in server/for-you.ts) leaves out `code`, `draft` and `hold`, which no view reads.
+    code: z.string().default(""),
+    draft: z.boolean().default(false),
     issues: z.array(z.number()),
-    updatedAt: z.string().nullable(),
-    hold: mergeEntrySchema.nullable(),
+    updatedAt: z.string().nullable().default(null),
+    hold: mergeEntrySchema.nullable().default(null),
     supervisorStatus: supervisorCardStatusSchema.optional(),
   }),
   z.object({
@@ -532,15 +541,16 @@ export const forYouItemSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 export type ForYouItem = z.infer<typeof forYouItemSchema>;
+// A compact row leaves out each null fact, so each one defaults to null.
 export const inFlightMergeSchema = z.object({
-  why: z.string().nullable(),
+  why: z.string().nullable().default(null),
   // What clears the hold; optional so a feed of an older engine still parses.
   clears: z.string().nullable().optional(),
-  until: z.string().nullable(),
-  step: z.object({ n: z.number(), of: z.number(), doing: z.string() }).nullable(),
-  attempts: z.number().nullable(),
-  position: z.number().nullable(),
-  paused: z.string().nullable(),
+  until: z.string().nullable().default(null),
+  step: z.object({ n: z.number(), of: z.number(), doing: z.string() }).nullable().default(null),
+  attempts: z.number().nullable().default(null),
+  position: z.number().nullable().default(null),
+  paused: z.string().nullable().default(null),
 });
 export type InFlightMerge = z.infer<typeof inFlightMergeSchema>;
 // One merged PR of the Recently merged section. A page of older merges (`apm.merged.page`) has the same rows.
@@ -553,14 +563,16 @@ export const inFlightRowSchema = z.object({
   pr: z.number(),
   title: z.string().nullable(),
   stage: inFlightStageSchema,
-  reason: z.string(),
+  // A compact row leaves out `reason`, `reasonMsg`, `position` and `updatedAt`, which the In flight list does not read.
+  reason: z.string().default(""),
   reasonMsg: wireMessageSchema.optional(),
-  position: z.number(),
-  merge: inFlightMergeSchema.nullable(),
+  position: z.number().default(0),
+  merge: inFlightMergeSchema.nullable().default(null),
   issues: z.array(z.number()),
-  updatedAt: z.string().nullable(),
+  updatedAt: z.string().nullable().default(null),
 });
 export type InFlightRow = z.infer<typeof inFlightRowSchema>;
+// A compact `apm.for-you` model leaves out empty `handled`, `followUps` and `recentlyMerged` lists (they default here).
 export const forYouSchema = z.object({
   needsYou: z.object({
     items: z.array(forYouItemSchema),
@@ -574,7 +586,7 @@ export const forYouSchema = z.object({
     }),
     total: z.number(),
   }),
-  inFlight: z.array(inFlightRowSchema),
+  inFlight: z.array(inFlightRowSchema).default([]),
   // The follow-up records of the repository for the list (apm.for-you); absent in a panel from an older engine.
   followUps: z.array(followUpRowSchema).optional(),
   // The 2 newest merges, newest first. `at` is an ISO time.
@@ -598,7 +610,7 @@ export type LiveInbox = z.infer<typeof liveInboxSchema>;
 export type LiveRuns = z.infer<typeof liveRunsSchema>;
 export type LiveRuntime = z.infer<typeof liveRuntimeSchema>;
 export type LiveSidebar = z.infer<typeof liveSidebarSchema>;
-export const runtimeFeedSchema = z.object({ repo: z.string(), entries: z.array(runtimeEntrySchema), error: z.string().nullable() });
+export const runtimeFeedSchema = z.object({ repo: z.string(), entries: z.array(runtimeEntrySchema).default([]), error: z.string().nullable().default(null) });
 
 // One link of a value's chain (`config --sources`, `config explain`): the layer and what qualifies it.
 export const sourceSchema = z.object({
@@ -622,6 +634,8 @@ export const configViewSchema = z.object({
   repo: z.string(), profile: z.string().nullable(), revision: z.string(), config: z.record(z.string(), z.unknown()),
   sources: z.record(z.string(), sourceSchema), warnings: z.array(z.string()), errors: z.array(z.string()),
   profiles: z.array(profileEntrySchema), grants: z.array(grantSchema), file: z.string().nullable(),
+  // The permission panel's data; an older apm-flow sends neither, and the page then shows the grants alone.
+  permissionRules: z.array(ruleListSchema).optional(), permissionEntries: z.array(permissionEntrySchema).optional(),
 });
 export type ConfigView = z.infer<typeof configViewSchema>;
 
@@ -960,20 +974,6 @@ export function sourceBadge(s: Source | "grant", now: number, tr: Translate = EN
   }
   if (s.layer === "host") return { text: say(tr, "kit.panel.runs.source.host", "board settings"), kind: "host" };
   return { text: s.layer, kind: s.layer };
-}
-
-/* ---------- Override for a while ---------- */
-
-export const OVERRIDE_FOR = ["1h", "2h", "tomorrow", "custom"] as const;
-export type OverrideFor = (typeof OVERRIDE_FOR)[number];
-// The CLI's --for/--until value: a duration, tomorrow 09:00 local time, or what the maintainer typed.
-export function overrideUntil(choice: OverrideFor, custom: string, now: number): string {
-  if (choice === "1h" || choice === "2h") return choice;
-  if (choice === "custom") return custom.trim();
-  const d = new Date(now);
-  d.setDate(d.getDate() + 1);
-  d.setHours(9, 0, 0, 0);
-  return d.toISOString();
 }
 
 /* ---------- Runtime entries ---------- */

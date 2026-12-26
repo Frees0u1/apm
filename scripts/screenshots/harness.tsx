@@ -42,14 +42,25 @@ const invoke = async (method: string, input?: unknown) => {
 };
 // A subscription pushes its fixture event once (the APM view's four feeds); the others stay quiet.
 // The scenario "feeds-down" refuses every subscription, so each view shows its error with Retry (docs/board.md, Loading).
+const savedFeeds = new Map([
+  ["apm.engine.status", "engineStatus"], ["apm.inbox", "inbox"], ["apm.runs", "runsFeed"],
+  ["apm.runtime", "runtimeFeed"], ["apm.for-you", "forYouFeed"],
+]);
+if (scenario === "kept") {
+  for (const [wire, name] of savedFeeds) {
+    const entry = { savedAt: Date.now() - 300_000, value: eventFor(wire) };
+    localStorage.setItem(`apm.kept.v1:${REPO}:${name}`, JSON.stringify(entry));
+  }
+}
 const subscribe = ((name: string, _input: unknown, h: { event(e: unknown): void }) => {
+  if (scenario === "kept" && name === "apm.for-you") throw new Error("the board server did not answer");
   if (scenario === "feeds-down") throw new Error("the board server did not answer");
   const e = eventFor(name);
   let live = true;
   const push = (x: unknown) => live && h.event(x);
   if (!handlers.has(name)) handlers.set(name, new Set());
   handlers.get(name)!.add(push);
-  if (e !== undefined) setTimeout(() => push(e), 0);
+  if (e !== undefined && !(scenario === "kept" && savedFeeds.has(name))) setTimeout(() => push(e), 0);
   return Object.assign(() => { live = false; handlers.get(name)?.delete(push); }, { ready: Promise.resolve() });
 }) as never;
 const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

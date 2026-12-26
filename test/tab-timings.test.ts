@@ -27,6 +27,13 @@ function clock() {
   return { now: () => t, at: (n: number) => { t = n; } };
 }
 
+test("a saved feed ends its own pending part as cached", () => {
+  const tt = make(clock());
+  tt.ensure("tasks|a/b");
+  tt.startSub("apm.runs").end("cached");
+  assert.match(formatTabTimingsText(tt.snapshot()), /apm.runs cached/);
+});
+
 test("one open divides into the RPC round trip, the first push and the render time", () => {
   const k = clock();
   const tt = make(k);
@@ -237,7 +244,9 @@ test("each tab marks its first content, the screen starts the opens, and the eng
     ["client/Apm.tsx", /useTabFirstContent\(status !== null/],
   ];
   for (const [file, re] of marks) assert.match(src(file), re, file);
-  assert.match(src("client/Apm.tsx"), /\{ trackTiming: views \}/);
+  assert.match(src("client/Apm.tsx"), /const current = data.key === key \? data : seed\(\)/);
+  assert.match(src("client/Apm.tsx"), /const keptAt = current.keptAt/);
+  assert.match(src("client/Apm.tsx"), /\{ trackTiming: views, cachedAtStart: stale \}/);
   assert.match(src("client/AgentsTab.tsx"), /tabTimings\.begin\(/);
   assert.match(src("client/board-subscription.ts"), /tabTimings\.startSub\(/);
 });

@@ -4,6 +4,7 @@ import { useMemo, useRef, useState } from "react";
 import { Text, View } from "react-native";
 import { ago, attentionLabelCount, capacityOverride, cellPlan, endedRuns, formatNonBlockingWait, needsAttention, refText, RUN_FILTERS, runCaption, runPill, runSlots, runsEmpty, slotRuns, slotWhere, startedByText, userWaitSuspendedRuns, type EngineStatus, type FeedGateState, type RoleSlots, type RunFilter, type RunRow } from "../shared/contracts";
 import { FeedGate } from "./FeedGate";
+import { OldDataMark } from "./OldDataMark";
 import { noPanelText } from "./feed-gate";
 import { useT, type MessageKey } from "./i18n";
 import { Group, Row, Title } from "./panel-kit";
@@ -40,8 +41,9 @@ export function RunSlotsPanel(p: Props) {
   const now = useNow(1000);
   // The cells always come from the live feed rows: attention and history sections never move them.
   const slots = useMemo(() => (p.data && p.status?.panel ? runSlots(p.status.panel.capacity, p.data) : null), [p.data, p.status?.panel]);
-  // The card follows its run's newest row, and shows no more when the feed no longer lists the run.
-  const live = shown ? p.data?.find((r) => r.run === shown.run.run) ?? null : null;
+  // The card follows its run's newest row, and shows no more when the feed no longer lists the run. A compact feed leaves out
+  // a finished run that holds no slot: the card of an ended cell then follows the row of the All · 24 h history.
+  const live = shown ? p.data?.find((r) => r.run === shown.run.run) ?? p.history.rows?.find((r) => r.run === shown.run.run) ?? null : null;
   // A status with no panel never fills the cells: say why, and no skeleton.
   const noPanel = noPanelText(t, p.status);
   if (noPanel) return <View style={{ gap: space[2] }}><Title text={t("runs.title")} /><InlineError text={t("runs.noPanel", { reason: noPanel })} /></View>;
@@ -71,6 +73,7 @@ export function RunSlotsPanel(p: Props) {
   const empty = runsEmpty(filter, attentionCount, holding.size, suspended.length);
   return (
     <View style={{ gap: space[2] }}>
+      <OldDataMark gate={p.gate} what={t("runs.what")} />
       <Title text={t("runs.title")} right={compact ? null : pills} />
       {compact ? pills : null}
       {slots.map((s) => (

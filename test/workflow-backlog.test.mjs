@@ -116,13 +116,14 @@ test("backlog: Paseo usage below quotaPercent opens Backlog; unknown usage or th
   assert.equal(backlogBudget(quotaOn, withWeekly(20, 77), now).ok, false);
   assert.match(backlogBudget(quotaOn, withWeekly(20, 91), now).note, /7d 91% >= 70%/);
   assert.equal(backlogBudget(quotaOn, withWeekly(20, 69), now).ok, true);
+  assert.equal(backlogBudget(quotaOn, withWeekly(65, 30), now).ok, false);
 
-  // Session window at 66% allows Backlog with 0 running turns, refuses with 1 running turn (+5% = 71% >= 70%).
-  assert.equal(backlogBudget(quotaOn, withWeekly(66, 30), now, { runs: [] }).ok, true);
+  // A pending turn leaves too little room for the next promotion.
+  assert.equal(backlogBudget(quotaOn, withWeekly(61, 30), now, { runs: [] }).ok, true);
   const running = [{ run: "r1", state: "running", role: "implementer", provider: "claude" }];
-  const withRunning = backlogBudget(quotaOn, withWeekly(66, 30), now, { runs: running });
+  const withRunning = backlogBudget(quotaOn, withWeekly(61, 30), now, { runs: running });
   assert.equal(withRunning.ok, false);
-  assert.match(withRunning.note, /5h 66% \+ est 5% \(1 running\) = 71% >= 70%/);
+  assert.match(withRunning.note, /estimate 5% .* >= 70%/);
 
   // Model-specific Fable weekly window at 75% does not block Backlog when claude does not use a Fable model,
   // but still blocks at 100%, or at 75% when claude's configured models include Fable.
