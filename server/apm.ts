@@ -128,15 +128,22 @@ export function partOf(repo: string, part: Part, r: Read, host: HostState | null
   return status;
 }
 
-// The rich sidebar's summary: the repositories' sidebar reads (`panel-sidebar`) totalled. "Today" counts the 24 h panel's
-// times at or after dayStart. A repository whose read failed counts as an engine error and adds nothing else; the others
-// still count.
-export function sidebarOf(items: { repo: string; read: Read; host: HostState | null }[], dayStart: number): SidebarSummary {
-  const out: SidebarSummary = { repos: items.length, engine: { running: 0, stopped: 0, error: 0 }, supervisor: { idle: 0, copilot: 0, autopilot: 0, offline: 0 }, decisions: 0, toApprove: 0, running: 0, todayOpened: 0, todayMerged: 0, errors: [] };
-  for (const { repo, read: r, host } of items) {
+// The sidebar totals the For you models and panel-sidebar reads. Today counts the panel's
+// times at or after dayStart. A failed panel read counts as an engine error.
+
+type SidebarItem = { repo: string; read: Read; host: HostState | null; forYou: ForYou; error?: string | null };
+
+export function sidebarOf(items: SidebarItem[], dayStart: number): SidebarSummary {
+  const out: SidebarSummary = { repos: items.length, engine: { running: 0, stopped: 0, error: 0 }, supervisor: { idle: 0, copilot: 0, autopilot: 0, offline: 0 }, needsYou: 0, inFlight: 0, byRepo: [], running: 0, todayOpened: 0, todayMerged: 0, errors: [] };
+  for (const { repo, read: r, host, forYou, error } of items) {
+    const needsYou = forYou.needsYou.total;
+    const inFlight = forYou.inFlight.length;
+    out.byRepo.push({ repo, needsYou, inFlight });
+    out.needsYou += needsYou;
+    out.inFlight += inFlight;
     const s = r.side ?? null;
     // On unless the panel shows an all-provider pause (the board's "off"); host.running is only true during a tick.
-    const message = r.error ?? host?.error ?? (s?.stale ? "no tick for three intervals" : null);
+    const message = r.error ?? host?.error ?? (s?.stale ? "no tick for three intervals" : error);
     if (message) {
       out.engine.error++;
       out.errors.push({ repo, message });
@@ -147,8 +154,6 @@ export function sidebarOf(items: { repo: string; read: Read; host: HostState | n
     // As the engine header says it: copilot needs its agent only when a decision waits for it.
     const needed = mode === "autopilot" || (mode === "copilot" && s.supervisorDecisions > 0);
     out.supervisor[needed && !s.supervisorOnline ? "offline" : mode]++;
-    out.decisions += s.decisions;
-    out.toApprove += s.toApprove;
     out.running += s.runs;
     out.todayOpened += s.day.opened.filter((t) => t >= dayStart).length;
     out.todayMerged += s.day.merged.filter((t) => t >= dayStart).length;
@@ -156,16 +161,25 @@ export function sidebarOf(items: { repo: string; read: Read; host: HostState | n
   return out;
 }
 
-// The rich sidebar's subscription handler. Paseo closes a subscription when the promise its handler returned settles, so
-// this one stays pending until the subscriber leaves. A failure rejects it: the client then hears the error.
-export function sidebarHandler(repos: () => Promise<string[]>, watch: ReturnType<typeof createApm>["watchSidebar"]) {
-  return async ({ dayStart }: { dayStart: number }, { push, signal }: { push(event: SidebarSummary | HeartbeatEvent): Promise<void>; signal: AbortSignal }): Promise<void> => {
-    const list = await repos();
+// The subscription handler of a feed. Paseo closes a subscription when the promise its handler returned settles, so
+// this one stays pending until the subscriber leaves. A failure of `start` rejects it: the client then hears the error.
+// `start` returns once the watch runs; the watch itself ends at the abort.
+export function feedHandler<I, E>(start: (input: I, push: (event: E) => Promise<void>, signal: AbortSignal) => Promise<void>) {
+  return async (input: I, { push, signal }: { push(event: E): Promise<void>; signal: AbortSignal }): Promise<void> => {
     // An aborted signal fires no more event: a watch started now would never be cleaned up.
     if (signal.aborted) return;
-    await watch(list, dayStart, push, signal);
+    await start(input, push, signal);
     if (!signal.aborted) await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
   };
+}
+
+// The rich sidebar's subscription handler: the settings are read first, so an unreadable file reaches the subscriber.
+export function sidebarHandler(repos: () => Promise<string[]>, watch: ReturnType<typeof createApm>["watchSidebar"]) {
+  return feedHandler<{ dayStart: number }, SidebarSummary | HeartbeatEvent>(async ({ dayStart }, push, signal) => {
+    const list = await repos();
+    if (signal.aborted) return;
+    await watch(list, dayStart, push, signal);
+  });
 }
 
 // The liveness signal of an open subscription (docs/board.md "Subscription heartbeat"): one `heartbeatEvent()` every
@@ -430,6 +444,16 @@ export function createApm(deps: ApmDeps) {
     return run;
   }
   const prsListeners = new Map<string, Set<() => void>>();
+  function model(repo: string, inboxRead: Read, runsRead: Read): ForYouFeed {
+    const kept = prLists.get(repo);
+    try {
+      const forYou = forYouOf(kept?.prs ?? [], inboxRead.panel, runsRead.panel, deps.records(repo));
+      return { repo, forYou, error: kept?.error ?? inboxRead.error ?? runsRead.error };
+    } catch (e) {
+      return { repo, forYou: EMPTY_FOR_YOU, error: firstLine(e) };
+    }
+  }
+
   async function watchForYou(repo: string, push: (event: ForYouFeed | HeartbeatEvent) => Promise<void> | void, signal: AbortSignal) {
     await deps.checkRepo(repo);
     if (signal.aborted) return;
@@ -442,14 +466,7 @@ export function createApm(deps: ApmDeps) {
       if (signal.aborted) return;
       const [inboxRead, runsRead] = await Promise.all([read(repo, "inbox", fresh), read(repo, "runs", fresh)]);
       if (signal.aborted) return;
-      const kept = prLists.get(repo);
-      let event: ForYouFeed;
-      try {
-        const forYou = forYouOf(kept?.prs ?? [], inboxRead.panel, runsRead.panel, deps.records(repo));
-        event = { repo, forYou, error: kept?.error ?? inboxRead.error ?? runsRead.error };
-      } catch (e) {
-        event = { repo, forYou: EMPTY_FOR_YOU, error: firstLine(e) };
-      }
+      const event = model(repo, inboxRead, runsRead);
       const key = JSON.stringify(event);
       if (key === last || signal.aborted) return;
       last = key;
@@ -468,7 +485,11 @@ export function createApm(deps: ApmDeps) {
     });
     if (signal.aborted) return;
     // A board change (a webhook burst, a new board state after a tick) reads the PR list again.
-    const onPrs = () => void send({ list: true });
+    listenPrs(repo, () => void send({ list: true }), signal);
+    heartbeat(push, signal, deps.setTimer, deps.clearTimer);
+  }
+
+  function listenPrs(repo: string, onPrs: () => void, signal: AbortSignal) {
     let set = prsListeners.get(repo);
     if (!set) prsListeners.set(repo, (set = new Set()));
     set.add(onPrs);
@@ -477,7 +498,6 @@ export function createApm(deps: ApmDeps) {
       mine.delete(onPrs);
       if (mine.size === 0 && prsListeners.get(repo) === mine) prsListeners.delete(repo);
     }, { once: true });
-    heartbeat(push, signal, deps.setTimer, deps.clearTimer);
   }
   // A board change: one new PR list read for the repository, then each subscription pushes from it.
   const prsChanged = (repo: string) => {
@@ -530,35 +550,47 @@ export function createApm(deps: ApmDeps) {
   async function watchSidebar(repos: string[], dayStart: number, push: (event: SidebarSummary | HeartbeatEvent) => Promise<void> | void, signal: AbortSignal) {
     if (signal.aborted) return;
     let last = "";
-    const emit = async (items: { repo: string; read: Read; host: HostState | null }[]) => {
+    const emit = async (items: SidebarItem[]) => {
       const event = sidebarOf(items, dayStart);
       const key = JSON.stringify(event);
       if (key === last || signal.aborted) return;
       last = key;
       await Promise.resolve(push(event)).catch((e) => ignore("the subscriber is gone; the abort ends the watch", e));
     };
-    const send = async (fresh = false) => {
+    const item = (repo: string, side: Read, inbox: Read, runs: Read): SidebarItem =>
+      ({ read: side, host: deps.host(repo), ...model(repo, inbox, runs) });
+    const send = async (list = false) => {
       if (signal.aborted) return;
-      await emit(await Promise.all(repos.map(async (repo) => ({ repo, read: await read(repo, "sidebar", fresh), host: deps.host(repo) }))));
+      await Promise.all(repos.map(async (repo) => {
+        if (list || prLists.get(repo)?.at == null) await readPrList(repo, false);
+      }));
+      if (signal.aborted) return;
+      const parts = await Promise.all(repos.map((repo) =>
+        Promise.all([read(repo, "sidebar"), read(repo, "inbox"), read(repo, "runs")])));
+      if (!signal.aborted) await emit(parts.map((reads, i) => item(repos[i], ...reads)));
     };
     await subscribeLoop({
       repo: repos,
       listeners,
       interval: () => (repos.every((repo) => deps.host(repo)) ? FALLBACK_MS : PUSH_MS),
-      onTick: () => send(),
-      // changed(repo) already dropped that repository's cached read, so only it is read again.
+      onTick: () => send(true),
       onChange: () => void send(),
       onStart: async () => {
-        // The last good reads first, only when every repository has a usable one; otherwise wait for the fresh reads.
-        const priors = repos.map((repo) => ({ repo, prior: usable(repo, "sidebar") }));
-        if (priors.every((p) => p.prior)) await emit(priors.map((p) => ({ repo: p.repo, read: p.prior!.value, host: deps.host(p.repo) })));
-        if (signal.aborted) return;
-        await send();
+        const priors = repos.map((repo) => {
+          const side = usable(repo, "sidebar");
+          const inbox = usable(repo, "inbox");
+          const runs = usable(repo, "runs");
+          if (side && inbox && runs && prLists.get(repo)?.prs) return item(repo, side.value, inbox.value, runs.value);
+        });
+        if (priors.every((p) => p !== undefined)) await emit(priors);
+        await send(true);
       },
       signal,
       setTimer: deps.setTimer,
       clearTimer: deps.clearTimer,
     });
+    if (signal.aborted) return;
+    for (const repo of repos) listenPrs(repo, () => void send(true), signal);
     heartbeat(push, signal, deps.setTimer, deps.clearTimer);
   }
 

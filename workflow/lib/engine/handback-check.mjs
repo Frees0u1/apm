@@ -7,7 +7,7 @@ import { missingArtifacts } from "../artifacts.mjs";
 import { hasManualLabel, issueFromBranch } from "../protocol.mjs";
 import { readPrInputs } from "../prbody.mjs";
 import { verdictFor } from "../verdict.mjs";
-import { withPaseo } from "./backends/paseo.mjs";
+import { withBackend } from "./backends/factory.mjs";
 import { checkExternal, suggestAgents } from "./handback.mjs";
 import { defaultGit, findIssueWorktree, sameFolder } from "./worktrees.mjs";
 import { requestWork } from "./work.mjs";
@@ -131,8 +131,8 @@ export function formatHandback(r, { issue = r.state.issue, check = false } = {})
 export const HANDBACK_USAGE = "work handback <issue|pr> [--agent <id> | --no-agent] [--anyway] [--check [--json]]";
 
 // The command line, with bin/apm-flow.mjs helpers passed in: { target, flag, option, fail, ctx, dirOf, login, env,
-// connectPaseo, makeEngine, print, errPrint }. Returns the exit code.
-export async function handbackCli({ target: raw, flag, option, fail, ctx, dirOf, login, env, connectPaseo, makeEngine, print, errPrint }) {
+// withBackend, makeEngine, print, errPrint }. Returns the exit code.
+export async function handbackCli({ target: raw, flag, option, fail, ctx, dirOf, login, env, withBackend: openBackend = withBackend, makeEngine, print, errPrint }) {
   const target = String(raw ?? "").replace(/^#/, "");
   if (!/^\d+$/.test(target)) fail(HANDBACK_USAGE);
   const check = flag("--check");
@@ -145,13 +145,9 @@ export async function handbackCli({ target: raw, flag, option, fail, ctx, dirOf,
   const dir = dirOf(config);
   const agentId = env.PASEO_AGENT_ID || null;
   const who = login();
-  const r = await withPaseo(connectPaseo, async (paseo) => {
-    const engine = makeEngine(paseo, config, gh, dir);
-    try {
-      return await handbackCheck(engine, gh, { target: Number(target), agent, noAgent, anyway, caller: { login: who, role: env.APM_ROLE || null, agentId } });
-    } finally {
-      for (const backend of Object.values(engine?.backends ?? {})) backend?.dispose?.();
-    }
+  const r = await openBackend({}, async (backend) => {
+    const engine = makeEngine(backend, config, gh, dir);
+    return handbackCheck(engine, gh, { target: Number(target), agent, noAgent, anyway, caller: { login: who, role: env.APM_ROLE || null, agentId } });
   });
   if (check) {
     print(asJson ? JSON.stringify(r, null, 2) : formatHandback(r, { check: true }));

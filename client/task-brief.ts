@@ -3,7 +3,7 @@
 import { isAgentRole, PROVIDER_COLOR, providerOf, ROLE_ICON, ROLE_LABEL, type AgentRole, type CardAgent } from "../shared/agents.ts";
 import { FACTORY } from "./agents-line.ts";
 import type { LineBrief, ShipItem } from "../shared/agents-line.ts";
-import { canCancel, canHandOff, canRetry, clock, type RunRow } from "../shared/panel.ts";
+import { age, canCancel, canHandOff, canRetry, clock, type RunRow } from "../shared/panel.ts";
 import { shortSha } from "../shared/helpers.mjs";
 import type { MessageKey, useT } from "./i18n/index.ts";
 
@@ -247,10 +247,18 @@ export function briefActions(row: RunRow | null, selected: string | null): Brief
   return { retry: canRetry(row), handOff: canHandOff(row), cancel: canCancel(row), open: !!row.agentId };
 }
 
+// The run's age for the brief headline, or null when the run has no start or admit time.
+export function headlineAge(r: RunRow, now: number, t: T): string | null {
+  const at = r.times.started ?? r.times.admitted ?? null;
+  if (at === null) return null;
+  const ts = typeof at === "number" ? at : Date.parse(at);
+  return Number.isFinite(ts) ? age(ts, now, t) : null;
+}
+
 // The brief's headline in two lines: who and when first, then the run's meta (provider, model, attempt, run id).
-export function headlineText(t: T, r: RunRow, startedBy: string, age: string): { who: string; meta: string } {
+export function headlineText(t: T, r: RunRow, startedBy: string, ageText: string | null): { who: string; meta: string } {
   return {
-    who: age === "never" ? t("brief.headline.started", { by: startedBy }) : t("brief.headline.startedAgo", { by: startedBy, age }),
+    who: ageText === null ? t("brief.headline.started", { by: startedBy }) : t("brief.headline.startedAgo", { by: startedBy, age: ageText }),
     meta: [t("brief.headline.run", { run: r.run }), [r.provider, r.model].filter(Boolean).join(" · "), t("brief.headline.attempt", { attempt: r.attempt })].filter(Boolean).join(" · "),
   };
 }

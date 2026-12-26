@@ -22,6 +22,7 @@ import { activeBindings, clearRefusal, setRefusal, turnOver, dropStale, endTurn,
 import { readQueue } from "./store.mjs";
 import { engineState, stateOf } from "./state/index.mjs";
 import { launch } from "./launch.mjs";
+import { getFollowUp } from "./follow-ups.mjs";
 
 
 // The durable job queue: jobs routing made (a verifier to start, a retry) survive a refusal (capacity, quota, a hold)
@@ -193,6 +194,12 @@ export async function fill(engine, jobs, snap, { rateLimited = false, skillsDrif
     const { key } = entry;
     const providerStatus = recoveryProviderStatus(engine, engine.now(), { extraRuns });
     let { job } = entry;
+    // A follow-up job whose record was removed meanwhile is dropped: there is nothing left to ask.
+    if (job.role === "follow-up" && !getFollowUp(engine.state, job.followUp)) {
+      if (key) done.add(key);
+      out.dropped.push({ job, reason: `follow-up ${job.followUp} was removed` });
+      continue;
+    }
     // A retry, or any job queued before this snapshot was taken (its target must show in it if the work is still open):
     // a verifier queued for a PR that has since merged must not start. A job queued this tick is taken as is.
     if (snap && key && (job.continuation || Date.parse(entry.at ?? snap.at) < Date.parse(snap.at))) {

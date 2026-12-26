@@ -63,7 +63,7 @@ export async function launch(engine, job, decision, snap = null, { rateLimited =
   const turnOf = job.role === "implementer" && job.issue;
   const phase = turnOf ? (job.turn?.kind ?? (TURN_KINDS.includes(job.phase) ? job.phase : job.pr ? "revise" : "implement")) : decision.job.phase;
   let record = newRun({
-    repo: engine.repo, issue: job.issue, pr: job.pr, role: job.role, phase, attempt: job.attempt ?? 1,
+    repo: engine.repo, issue: job.issue, pr: job.pr, followUp: job.followUp, role: job.role, phase, attempt: job.attempt ?? 1,
     provider: decision.provider, model: decision.model, thinking: decision.thinking, permission: decision.permission, profile: engine.store?.active?.() ?? null,
     startedBy: { kind: "engine", cause: job.cause ?? null, ...(job.force ? { force: true } : {}) }, backend: { kind: backend.kind },
   }, now);

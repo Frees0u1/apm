@@ -303,6 +303,21 @@ test("admit: skillsDrift refuses non-setup jobs with selfClearing: true and exem
   assert.equal(setupJob.ok, true, setupJob.reasons.join("; "));
 });
 
+test("admit: skills of an older build (blocking: false) add a note and do not refuse; a string or blocking entry still refuses (#2093)", () => {
+  const older = { provider: "claude", scope: "user", count: 2, installed: "0.1.0", cli: "0.2.0", blocking: false, detail: "claude (2 unit(s) built for 0.1.0, CLI is 0.2.0)" };
+  const ok = admit({ role: "verifier", pr: 12 }, ctxOf({ skillsDrift: [older] }));
+  assert.equal(ok.ok, true, ok.reasons.join("; "));
+  assert.match(ok.notes.join("; "), /older skills still work: claude/);
+  const mixed = admit({ role: "verifier", pr: 12 }, ctxOf({ skillsDrift: [older, { ...older, provider: "agy", blocking: true, detail: "agy (newer)" }] }));
+  assert.equal(mixed.ok, false);
+  assert.match(mixed.reasons.join("; "), /skills drift: agy \(newer\)/);
+  assert.doesNotMatch(mixed.reasons.join("; "), /claude \(2/);
+  // An entry of an older engine.json (a string) cannot be judged: it blocks.
+  const legacy = admit({ role: "verifier", pr: 12 }, ctxOf({ skillsDrift: ["claude: drift"] }));
+  assert.equal(legacy.ok, false);
+  assert.equal(legacy.selfClearing, true);
+});
+
 test("admit + gatherAdmitContext: plan gate refuses size-label mismatch and live GraphQL body edits, while bound turns pass (#481)", (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-admit-plan-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

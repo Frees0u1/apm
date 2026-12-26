@@ -15,6 +15,7 @@ test("hot-update: builds, then quiesce --wait, then install/skills/swap/reload, 
   const order = [
     at("node scripts/pack-main.mjs"),
     at("npm\", [\"ci\", \"--include=dev\""),
+    at("checkRegisteredConfigs({"),
     at("[cliOf(staging), \"labels\", \"sync\"]"),
     at("quiesce([\"--for\", \"15m\", \"--reason\", \"hot-update\", \"--wait\"])"),
     at("run(\"npm\", [\"install\", \"-g\", archive])"),

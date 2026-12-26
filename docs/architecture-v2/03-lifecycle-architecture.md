@@ -40,7 +40,7 @@ The core is a plain Node library in `workflow/lib/engine/` with no Paseo import,
 | Seam | Implemented in v2 | Kept as an interface only |
 |---|---|---|
 | Engine host | APM Paseo plugin server: one timer per repository, each tick the bundled `apm-flow engine tick --paseo` in the repository's checkout (the plugin bundle cannot import the CLI library, and a child process keeps a failing tick out of the board) | — |
-| Launcher backend | Paseo agent (`agents.create`) | the `Backend` interface (3.3): a detached-process or host-subagent backend can implement it later without touching the engine |
+| Launcher backend | Paseo agent (`agents.create`), opened through `workflow/lib/engine/backends/factory.mjs` (`withBackend`) | the `Backend` interface (3.3): a detached-process or host-subagent backend can implement it later without touching the engine |
 | Delivery | report in the last message, then the outbox file (3.4) | — |
 | Wake-up | engine `send` to the overseer agent | — |
 
@@ -129,6 +129,7 @@ The result is `{ok, provider, model, thinking, permission, reasons[]}`. `--dry-r
   - Workers never use `autoArchive`: the engine archives after `published`, so the timeline stays readable for delivery (spike S5).
   - Labels: `apm.repo`, `apm.issue`, `apm.pr`, `apm.role`, `apm.run`. Metadata: the run record id. `idempotencyKey` = run id.
   - Workers are top-level and visible. The title format is fixed: `[apm:verifier PR #144] …`.
+- **Backend factory.** Engine and CLI callers open and close backends through `withBackend` in `workflow/lib/engine/backends/factory.mjs`. The factory selects `paseo` by default, rejects unknown kinds before connecting, runs the kit check after connecting, and disposes the backend before closing the connection. Only `workflow/lib/engine/backends/` imports Paseo code.
 - **Other backends: interface only.** `Backend` has `create(run)`, `list({labels})`, `status(handle)`, `lastTurn(handle)`, `send(handle, text)`, `respondToPermission(...)` and `archive(handle)`. v2 implements it for Paseo only. A detached-process or host-subagent backend can be added later behind the same interface; nothing in the engine refers to one.
 
 New phases: `plan`, `review` and `verify` join `implement`, `revise` and `land`. `dispatch`, `spawn` and `watch` are retired.

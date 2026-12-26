@@ -7,14 +7,16 @@ import {
   type AboutGroup, type AboutRow, type AboutView, type RepoWorkflow, type Settings,
 } from "../shared/contracts.ts";
 import { sameName } from "../shared/helpers.mjs";
-import { privateContent } from "./github-privacy.mjs";
+import { LOCAL_CONFIG_PATTERN, machineTempPath, machineUser, privateContent } from "./github-privacy.mjs";
 import type { WebhookStatus } from "./webhook.ts";
+import type { WebBoardStatus } from "./web-board.ts";
 
 export type AboutDeps = {
   settings(): Promise<Settings>;
   // The signed-in gh login; null when gh is not signed in; rejects with any other failure (for example no gh at the path).
   login(): Promise<string | null>;
   webhook(): WebhookStatus;
+  web(): WebBoardStatus;
   checkouts(): Promise<{ repo: string; path: string | null; source: "settings" | "registry" | "workspace" | null }[]>;
   workflows(repos: string[]): Promise<RepoWorkflow[]>;
   // The board plugin's version; the bundled apm-flow ships in the same package, so it is the same version.
@@ -22,7 +24,7 @@ export type AboutDeps = {
 };
 // home and hostname default to this machine's. `scrub` lists values from the settings (the secret, a custom listener
 // address, the Payload URL, a custom gh path, checkout paths) that are removed from any text wherever they appear.
-export type Home = { home?: string; hostname?: string; scrub?: string[] };
+export type Home = { home?: string; hostname?: string; user?: string; uid?: number; scrub?: string[] };
 
 const REDACTED = "<redacted>";
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -33,18 +35,23 @@ const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 export function redact(text: string, opts: Home = {}): string {
   const home = opts.home ?? os.homedir();
   const hostname = opts.hostname ?? os.hostname();
+  const { user, uid } = opts.user !== undefined || opts.uid !== undefined ? { user: opts.user, uid: opts.uid } : machineUser();
+  const temp = machineTempPath({ user, uid }, "gi");
   // The exact home folder goes first: the general patterns below stop at a space, and a home name can contain one.
-  let out = home ? text.replace(new RegExp(`${escape(home)}[^\\n"'\`]*`, "g"), REDACTED) : text;
+  // A temp path with the user name or user id goes before the configured values: a checkout below the temp root would
+  // otherwise lose the root, and the pattern would no longer see the token after it.
+  const source = temp ? text.replace(temp, REDACTED) : text;
+  let out = home ? source.replace(new RegExp(`${escape(home)}[^\\n"'\`]*`, "g"), REDACTED) : source;
   // Short values are left alone: as a substring they would redact common words and show which word the value is.
   for (const v of [...(opts.scrub ?? [])].filter((s) => s.length >= 8).sort((a, b) => b.length - a.length)) out = out.split(v).join(REDACTED);
   out = out
     .replace(/\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,})\b/gi, REDACTED)
     .replace(/\bBearer\s+[A-Za-z0-9._~-]{20,}/gi, REDACTED)
     .replace(/(?:\/Users\/|\/home\/)[^\s"'`]*|[A-Za-z]:\\Users\\[^\s"'`]*/gi, REDACTED)
-    .replace(/(?:~\/(?:\.paseo|\.config|\.local|\.ssh|\.aws)\/|\/opt\/homebrew\/|\/usr\/local\/Cellar\/|(?<![A-Za-z0-9._-])\/(?:private\/)?(?:tmp|var\/folders)\/)[^\s"'`]*/gi, REDACTED)
-    .replace(/\b(?:localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})\b(?::\d+)?/gi, REDACTED);
+    .replace(new RegExp(`(?:${LOCAL_CONFIG_PATTERN})[^\\s"'\`]*`, "gi"), REDACTED)
+    .replace(/\b(?:localhost|0\.0\.0\.0|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})\b(?::\d+)?/gi, REDACTED);
   if (hostname && hostname.length > 3) out = out.replace(new RegExp(escape(hostname), "gi"), REDACTED);
-  return out.split("\n").map((line) => (privateContent(line, { home, hostname }).length ? REDACTED : line)).join("\n");
+  return out.split("\n").map((line) => (privateContent(line, { home, hostname, user, uid }).length ? REDACTED : line)).join("\n");
 }
 
 const row = (r: Partial<AboutRow> & Pick<AboutRow, "label" | "value" | "copy">): AboutRow => ({ source: null, problem: null, repair: null, ...r });
@@ -64,11 +71,22 @@ export async function buildAbout(deps: AboutDeps, opts: Home = {}): Promise<Abou
   // The settings are read once; every group that needs them awaits the same read, so a failure reaches each of them.
   const defaults = settingsSchema.parse({});
   // Texts that a failed command or file read produced are scrubbed of the configured values too.
-  opts = await settings.then((s) => ({
-    ...opts,
-    scrub: [s.webhook.secret, s.webhook.publicUrl, `${s.webhook.host}:${s.webhook.port}`, ...(s.webhook.host === defaults.webhook.host ? [] : [s.webhook.host]),
-      ...(s.ghPath === defaults.ghPath ? [] : [s.ghPath]), ...Object.values(s.statsCheckouts)],
-  }), () => opts);
+  opts = await settings.then((s) => {
+    const webBare = s.web.host.replace(/^\[|\]$/g, "");
+    const webScrub = [`${s.web.host}:${s.web.port}`];
+    if (webBare.includes(":")) webScrub.push(`[${webBare}]:${s.web.port}`);
+    if (s.web.host !== defaults.web.host) {
+      webScrub.push(s.web.host);
+      if (s.web.host.length < 8) webScrub.push(`listen on ${s.web.host}:${s.web.port}`, `listen on ${s.web.host}`);
+      if (webBare !== s.web.host) webScrub.push(webBare);
+    }
+    return {
+      ...opts,
+      scrub: [s.webhook.secret, s.webhook.publicUrl, `${s.webhook.host}:${s.webhook.port}`, ...(s.webhook.host === defaults.webhook.host ? [] : [s.webhook.host]),
+        ...webScrub,
+        ...(s.ghPath === defaults.ghPath ? [] : [s.ghPath]), ...Object.values(s.statsCheckouts)],
+    };
+  }, () => opts);
 
   const github = read(opts, async () => {
     const s = await settings;
@@ -79,10 +97,15 @@ export async function buildAbout(deps: AboutDeps, opts: Home = {}): Promise<Abou
     } catch (e) {
       failure = message(e) === GH_SIGNED_OUT ? null : message(e);
     }
+    let accountSource: AboutRow["source"] = null;
+    if (login) accountSource = s.ghUser ? "user" : "detected";
+    let accountCopy = "not signed in";
+    if (login) accountCopy = "signed in";
+    else if (failure) accountCopy = "can't read";
     return [
       row({
-        label: "Account", source: login ? (s.ghUser ? "user" : "detected") : null,
-        value: login ?? (failure ? "Can't read the account" : "Not signed in"), copy: login ? "signed in" : failure ? "can't read" : "not signed in",
+        label: "Account", source: accountSource,
+        value: login ?? (failure ? "Can't read the account" : "Not signed in"), copy: accountCopy,
         problem: login ? null : failure ?? "gh is not signed in", repair: login ? null : "github",
       }),
       row({ label: "gh command", value: s.ghPath, copy: s.ghPath === defaults.ghPath ? "default" : "custom", source: s.ghPath === defaults.ghPath ? "default" : "user" }),
@@ -113,7 +136,9 @@ export async function buildAbout(deps: AboutDeps, opts: Home = {}): Promise<Abou
     return repos.flatMap((repo) => {
       const c = found.find((x) => sameName(x.repo, repo));
       const w = flows.find((x) => sameName(x.repo, repo));
-      const via = c?.source === "settings" ? "user" : c?.source ? "detected" : null;
+      let via: AboutRow["source"] = null;
+      if (c?.source === "settings") via = "user";
+      else if (c?.source) via = "detected";
       return [
         row({
           label: `${repo} checkout`, value: c?.path ?? "Not found", copy: c?.path ? `found (${c.source})` : "not found", source: c?.path ? via : null,
@@ -129,7 +154,26 @@ export async function buildAbout(deps: AboutDeps, opts: Home = {}): Promise<Abou
 
   const apm = read(opts, async () => {
     const v = deps.version();
-    return [row({ label: "Board plugin and apm-flow", value: v ?? "Unknown", copy: v ?? "unknown", source: "detected" })];
+    const rows: AboutRow[] = [row({ label: "Board plugin and apm-flow", value: v ?? "Unknown", copy: v ?? "unknown", source: "detected" })];
+    const w = await settings.then((s) => s.web, () => null);
+    if (w) {
+      const status = deps.web();
+      const dw = defaults.web;
+      const standard = w.host === dw.host && w.port === dw.port;
+      const addr = standard ? "default" : "custom";
+      let value = "Not listening";
+      let copy = `not listening (${addr})`;
+      if (!w.enabled) {
+        value = "Off";
+        copy = "off";
+      } else if (status.listening) {
+        value = status.address ? `Listening on ${status.address}` : "Listening";
+        copy = `listening (${addr})`;
+      }
+      const problem = status.error ?? (w.enabled && !status.listening ? "The web board listener is not running" : null);
+      rows.push(row({ label: "Web board", value, copy, source: w.enabled ? "user" : "default", problem, repair: problem ? "web" : null }));
+    }
+    return rows;
   });
 
   const [g, l, r, a] = await Promise.all([github, live, repository, apm]);

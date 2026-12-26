@@ -8,7 +8,7 @@ import { firstLine, shortSha } from "../../../shared/helpers.mjs";
 import fs from "node:fs";
 import YAML from "yaml";
 import path from "node:path";
-import { coherence, isBelow, joinKey, kitDefaults, misplacedKeys, nodeAt, splitKey, STALE_KEYS, validateValue } from "../../../shared/config-schema.mjs";
+import { applyRenamedKeys, coherence, isBelow, joinKey, kitDefaults, misplacedKeys, nodeAt, RENAMED_KEYS, splitKey, validateValue } from "../../../shared/config-schema.mjs";
 import { fileStamp, git, immutable, isPrimaryCheckout } from "../git-facts.mjs";
 import { preferencesPath, stateDirOf } from "./paths.mjs";
 import { readPreferences } from "../../../server/preferences.mjs";
@@ -120,10 +120,22 @@ export function repoLayer(root, stateDir, { fromBase = false } = {}) {
   try {
     raw = YAML.parse(text) ?? {};
   } catch (e) {
-    throw new Error(`${label}: not valid YAML: ${firstLine(e)}`);
+    throw baseInvalid(`${label}: not valid YAML: ${firstLine(e)}`, base);
   }
-  if (!isObj(raw)) throw new Error(`${label}: the file must be a mapping`);
+  if (!isObj(raw)) throw baseInvalid(`${label}: the file must be a mapping`, base);
   return { raw, file: label };
+}
+
+// The error of a repository config that is invalid at the recorded base commit. The hint is on the first line (a reader
+// of the whole message) and on the last line, because the engine host shows only the last line of stderr. A one-line
+// message has both in one line. `engine tick` reads the code and records a newer commit (repo-base.mjs).
+export const BASE_HINT = "the engine records the newest default-branch commit on its next tick; to record it now: apm-flow resume";
+export function baseInvalid(message, base) {
+  const [first, ...rest] = message.split("\n");
+  const head = first.endsWith(":") ? `${first.slice(0, -1)} (${BASE_HINT}):` : `${first} (${BASE_HINT})`;
+  const lines = [head, ...rest];
+  if (rest.length) lines.push(`recorded commit origin/${base.branch}@${shortSha(base.sha, 12)}: ${BASE_HINT}`);
+  return Object.assign(new Error(lines.join("\n")), { code: "REPO_BASE_INVALID", base: { branch: base.branch, sha: base.sha } });
 }
 
 // Returns { config, sources, layers, profile, warnings, errors, revision }.
@@ -198,7 +210,14 @@ function resolveFresh(store, { includeKit = true, profile, runtime = true, fromB
   const repo = repoLayer(store.root, stateDirOf(store.slug, store.env), { fromBase });
   note.transient = repo.transient === true;
   if (repo.warning) warnings.push(repo.warning);
-  if (repo.raw) add(repo.raw, { layer: "repo", file: repo.file });
+  if (repo.raw) {
+    // A renamed key moves to its new name before the layers merge; the warning names the file.
+    const renamed = applyRenamedKeys(repo.raw);
+    // The working-tree layer's file is an absolute path: name it relative, as loadConfig and checkAll do.
+    const name = path.isAbsolute(repo.file) ? EXAMPLE_PATH : repo.file;
+    warnings.push(...renamed.warnings.map((w) => `${name}: ${w}`));
+    add(renamed.raw, { layer: "repo", file: repo.file });
+  }
 
   // The host layer: the language the board's Settings chose, between the repository and the profile.
   const host = hostLayer(store.env, warnings);
@@ -213,14 +232,14 @@ function resolveFresh(store, { includeKit = true, profile, runtime = true, fromB
       const v = validateProfile(p.raw, label);
       errors.push(...v.errors);
       warnings.push(...v.warnings);
-      add(p.raw, { layer: "profile", profile: p.kind === "template" ? `repo:${p.name}` : p.name, file: p.file });
+      add(applyRenamedKeys(p.raw).raw, { layer: "profile", profile: p.kind === "template" ? `repo:${p.name}` : p.name, file: p.file });
     } catch (e) {
       errors.push(e.message);
     }
     profileInfo = { name: active };
   }
 
-  if (runtime) applyOverrides(store, config, { sources, layers, warnings, errors });
+  if (runtime) applyOverrides(store, config, { sources, layers, warnings });
   followHandoverPreflight(config, sources);
 
   const effective = validateValue(config);
@@ -240,20 +259,21 @@ function followHandoverPreflight(config, sources) {
 
 // Applies the active runtime overrides to config in place (the last layer). An unreadable runtime.json and a key that
 // cannot be overridden become warnings, so a broken file never stops a command that only reads the config.
-export function applyOverrides(store, config, { sources = new Map(), layers = [], warnings = [], errors = [] } = {}) {
+export function applyOverrides(store, config, { sources = new Map(), layers = [], warnings = [] } = {}) {
   let entries = [];
   try {
     entries = store.runtime({ kind: "override" });
   } catch (e) {
     warnings.push(`runtime overrides not applied: ${e.message}`);
   }
-  for (const e of entries) {
-    const stale = STALE_KEYS[joinKey(splitKey(e.key))];
-    if (stale) {
-      errors.push(`runtime ${e.id}: ${stale}`);
-      continue;
-    }
-    const n = nodeAt(e.key);
+  const isOld = (e) => RENAMED_KEYS[joinKey(splitKey(e.key))] !== undefined;
+  for (const e of [...entries.filter(isOld), ...entries.filter((x) => !isOld(x))]) {
+    // An override that was written before a rename applies to the new key, with a warning; an override on the new
+    // key, applied later in the list, wins over it.
+    const oldKey = joinKey(splitKey(e.key));
+    const key = RENAMED_KEYS[oldKey] ?? e.key;
+    if (key !== e.key) warnings.push(`runtime ${e.id}: ${oldKey} is renamed to ${key}; its value is used as ${key}; run \`apm-flow migrate\` to drop the old override`);
+    const n = nodeAt(key);
     if (!n || n.scope === "repo") {
       warnings.push(`runtime ${e.id}: ${e.key} cannot be overridden; ignored`);
       continue;
@@ -261,7 +281,7 @@ export function applyOverrides(store, config, { sources = new Map(), layers = []
     const src = { layer: "runtime", id: e.id, until: e.until ?? null, by: e.by, reason: e.reason ?? "" };
     layers.push(src);
     const wrapped = {};
-    setIn(wrapped, e.key, e.value);
+    setIn(wrapped, key, e.value);
     mergeInto(config, sources, wrapped, src);
   }
   return { config, warnings };
@@ -308,6 +328,8 @@ export function checkAll(store) {
     try {
       const r = resolveConfig(store, { profile: name, runtime: false });
       errors.push(...r.errors.map((e) => (e.startsWith("profile") ? e : `profile ${name}: ${e}`)));
+      // The repository's own warnings are listed once above; keep the ones of the profile.
+      warnings.push(...r.warnings.filter((w) => w.startsWith("profile")));
     } catch (e) {
       errors.push(e.message);
     }

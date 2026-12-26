@@ -1,6 +1,6 @@
 // The configuration and run-policy commands: config, permissions, profile, override, pause/resume, defer/undefer,
 // rules, runtime, quota and model. bin/cli.mjs dispatches here from its COMMAND_TABLE and passes the handler context
-// (the parsed command line, fail, usage, emit, kit, timing, paseoOrFail, print and the other shared helpers).
+// (the parsed command line, fail, usage, emit, kit, timing, withBackend, print and the other shared helpers).
 import { loadChecked } from "../kit-intact.mjs";
 import os from "node:os";
 import path from "node:path";
@@ -84,6 +84,20 @@ function permissionsExplain(cli, k, m) {
   return cli.print(asJson ? JSON.stringify(e, null, 2) : permExplain.formatExplain(e));
 }
 
+// The effective rule list of one role, or of each role, in the order the broker checks it.
+async function permissionsRules(cli, k, policy) {
+  const { repoRoot, loadConfig, configStore } = k;
+  const ruleList = await lib("rule-list");
+  const root = repoRoot();
+  const config = loadConfig(root);
+  const store = configStore(root);
+  const [role] = cli.positional(2);
+  if (role !== undefined && !policy.POLICY_ROLES.includes(role)) cli.fail(`permissions rules [<role>] [--json]  (unknown role "${role}"; roles: ${policy.POLICY_ROLES.join(", ")})`);
+  const shared = { config, layers: ruleList.ruleLayers(store), grants: store.grants(), unattended: store.runtime({ kind: "unattended-allow" }), files: { grants: store.permissionsFile, runtime: store.runtimeFile } };
+  const lists = (role ? [role] : policy.POLICY_ROLES).map((r) => ruleList.effectiveRules({ ...shared, role: r }));
+  return cli.print(cli.flag("--json") ? JSON.stringify(role ? lists[0] : lists, null, 2) : ruleList.formatRules(lists));
+}
+
 function permissionsGrants(cli, { v2ctx, byLogin }, v2) {
   const { cmd, sub, option } = cli;
   const { store, root } = v2ctx();
@@ -117,6 +131,7 @@ export async function permissions(cli) {
   const { sub } = cli;
   const [k, v2, policy, agy, permExplain, { parseTarget }, { supervisorChoice }, perms] = await Promise.all([cli.kit(), lib("config/commands"), lib("policy"), lib("agysettings"), lib("explain"), lib("providers"), lib("engine/supervisor-agent"), lib("permissions")]);
   if (sub === "policy") return permissionsPolicy(cli, { repoRoot: k.repoRoot, loadConfig: k.loadConfig, policy, agy, parseTarget });
+  if (sub === "rules") return permissionsRules(cli, k, policy);
   if (sub === "explain" || sub === "replay") return permissionsExplain(cli, k, { policy, permExplain, parseTarget, supervisorChoice });
   if (["ls", "list", "grant", "revoke"].includes(sub)) return permissionsGrants(cli, k, v2);
   return permissionsNative(cli, k, perms);
@@ -156,6 +171,35 @@ async function runtimeCall(cli, call) {
 const runsWord = (n) => (n === 1 ? "run" : "runs");
 const runTarget = (j) => (j.pr ? `PR #${j.pr}` : `#${j.issue}`);
 
+async function refreshBeforeResume(cli, { k, m }, { root, provider }) {
+  let config;
+  try {
+    config = k.ctx().config;
+  } catch (e) {
+    cli.errPrint(`warning: usage not refreshed (${m.firstLine(e)}); resuming with the cached usage`);
+    return true;
+  }
+  const dir = k.stateDir(root);
+  let connectErr = null;
+  const result = await cli.withBackend({
+    optional: true,
+    cliUsage: true,
+    onOptionalError: (e) => { connectErr = e; },
+  }, async (backend) => {
+    if (!backend) return { refreshed: false, reason: connectErr ? m.firstLine(connectErr) : "Paseo daemon unreachable" };
+    return m.refreshProviderUsage({ config, dir, backend, provider });
+  });
+  if (!result.refreshed) {
+    cli.errPrint(`warning: usage not refreshed (${result.reason}); resuming with the cached usage`);
+    return true;
+  }
+  if (result.over.length) {
+    for (const item of result.over) cli.errPrint(`kept pause for ${item.target}: ${item.detail}`);
+    return false;
+  }
+  return true;
+}
+
 async function resume(cli, { k, v2, m }, { store, root, primary, provider, by }) {
   const { flag } = cli;
   const all = flag("--all");
@@ -164,6 +208,7 @@ async function resume(cli, { k, v2, m }, { store, root, primary, provider, by })
   const dropRaw = cli.option("--drop", "");
   if (restartStopped && dropStopped) cli.fail("--restart-stopped and --drop-stopped cannot both be set");
   if (provider && (restartStopped || dropStopped || dropRaw)) cli.fail("--restart-stopped, --drop-stopped and --drop cannot be combined with --provider");
+  if (provider && !(await refreshBeforeResume(cli, { k, m }, { root, provider }))) return cli.exit(1);
   const drop = dropRaw ? dropRaw.split(",").map((s) => s.trim()).filter(Boolean) : [];
   const matches = (e) => e.kind === "pause" && (all || (e.provider || null) === (provider || null));
   const stopped = store.runtime({ kind: "pause" }).filter((e) => !e.provider && matches(e)).flatMap((e) => (Array.isArray(e.stopped) ? e.stopped : []));
@@ -189,19 +234,16 @@ function quotaTargetsOf(cli, { k, m }, { dir, store, firstLine }) {
   return quotaTargets;
 }
 
-// pause --now stops the live runs too: over the engine's Paseo connection, or on the next tick without one.
+// pause --now stops the live runs too: through the backend factory, or on the next tick without a connection.
 async function stopLiveRuns(cli, { k, m }, { dir, store, res }) {
-  const { paseoOrFail } = cli;
+  const { withBackend } = cli;
   const live = m.listRuns(dir).filter((r) => m.ACTIVE_STATES.includes(r.state));
-  let paseo = null;
-  if (live.some((r) => r.backend?.kind === "paseo" && r.backend.agentId)) {
-    try {
-      paseo = await paseoOrFail(); // checks the kit too: live agents must not be stopped through a partly installed client
-    } catch (e) {
-      k.ignore("no Paseo daemon reachable: the pause is recorded without touching live agents", e);
-    }
-  }
-  await m.withPaseo(() => paseo, () => m.withBackend(paseo ? m.paseoBackend(paseo.api, { client: paseo.client, log: (msg) => cli.errPrint(msg) }) : null, async (backend) => {
+  const hasLivePaseo = live.some((r) => r.backend?.kind === "paseo" && r.backend.agentId);
+  await withBackend({
+    enabled: hasLivePaseo,
+    optional: true,
+    onOptionalError: (e) => k.ignore("no Paseo daemon reachable: the pause is recorded without touching live agents", e),
+  }, async (backend) => {
     const { stopped, deferred } = await m.stopRunsForHardOff(
       { dir, now: () => Date.now() },
       res.entry,
@@ -211,7 +253,7 @@ async function stopLiveRuns(cli, { k, m }, { dir, store, res }) {
     if (stopped.length) lines.push(`stopped ${stopped.length} live ${runsWord(stopped.length)}: ${stopped.map((s) => `${s.run} (${s.role} ${runTarget(s)})`).join(", ")}`);
     if (deferred.length) lines.push(`${deferred.length} live Paseo ${runsWord(deferred.length)} will be stopped on the next engine tick (Paseo daemon unreachable from CLI)`);
     cli.print(lines.join("\n"));
-  }));
+  });
 }
 
 async function pause(cli, { k, v2, m }, { store, root, provider, by }) {
@@ -228,8 +270,8 @@ async function pause(cli, { k, v2, m }, { store, root, provider, by }) {
 }
 
 export async function pauseResume(cli) {
-  const [k, v2, { refreshRepoBase }, { requeueStoppedRuns, stopRunsForHardOff }, { ACTIVE_STATES, listRuns }, { overQuotaTargets, heldQuotaTargets, readUsage }, { paseoBackend, withBackend, withPaseo }, { firstLine }] = await Promise.all([cli.kit(), lib("config/commands"), lib("config/repo-base"), lib("engine/control"), lib("engine/runs"), lib("engine/quota"), lib("engine/backends/paseo"), need("../../../shared/helpers.mjs")]);
-  const m = { refreshRepoBase, requeueStoppedRuns, stopRunsForHardOff, ACTIVE_STATES, listRuns, overQuotaTargets, heldQuotaTargets, readUsage, paseoBackend, withBackend, withPaseo, firstLine };
+  const [k, v2, { refreshRepoBase }, { requeueStoppedRuns, stopRunsForHardOff }, { ACTIVE_STATES, listRuns }, { overQuotaTargets, heldQuotaTargets, readUsage, refreshProviderUsage }, { firstLine }] = await Promise.all([cli.kit(), lib("config/commands"), lib("config/repo-base"), lib("engine/control"), lib("engine/runs"), lib("engine/quota"), need("../../../shared/helpers.mjs")]);
+  const m = { refreshRepoBase, requeueStoppedRuns, stopRunsForHardOff, ACTIVE_STATES, listRuns, overQuotaTargets, heldQuotaTargets, readUsage, refreshProviderUsage, firstLine };
   const { store, root, primary } = k.v2ctx();
   if (cli.sub && !cli.sub.startsWith("-")) cli.fail(await cli.usage(cli.cmd));
   const scope = { store, root, primary, provider: cli.option("--provider"), by: k.byLogin(root) };
@@ -318,6 +360,17 @@ export async function quota(cli) {
   const { config: repoConfig } = k.ctx();
   const json = cli.flag("--json");
   if (sub === "set") return quotaSet(cli, k, { repoConfig, resolveProvider, json });
+  if (sub === "restored") {
+    const provider = cli.arg(2);
+    if (!provider || cli.positional(2).length !== 1) return cli.fail(await cli.usage(cmd));
+    resolveProvider(repoConfig, provider);
+    const { restoreProviderQuota } = await lib("engine/control");
+    const dir = k.stateDir(k.primaryRoot(repoConfig.root));
+    const by = cli.option("--by") || k.byLogin(repoConfig.root);
+    const result = await cli.withBackend({ optional: true, cliUsage: true }, (backend) =>
+      restoreProviderQuota({ dir, config: repoConfig, store: k.configStore(repoConfig.root), now: Date.now, backends: { paseo: backend } }, provider, { by, backend }));
+    return cli.print(json ? JSON.stringify(result, null, 2) : `${provider}: provider restart ${result.restart}. Restarted runs: ${result.restarted.join(", ") || "none"}. Skipped: ${result.skipped.join(", ") || "none"}.`);
+  }
   if (sub && !sub.startsWith("-")) cli.fail(await cli.usage(cmd));
   // Read only: the engine caches Paseo's usage report and writes or clears quota pauses every tick.
   const dir = k.stateDir(k.primaryRoot(repoConfig.root));

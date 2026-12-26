@@ -126,6 +126,19 @@ export function reconcileTypeDiscrepancy(discrepancy, observed, githubState) {
   return { requested: discrepancy.requested, observed };
 }
 
+// The modes a draft may name: the labels of the `mode` group, without Epic (the command sets it) and Manual.
+// The drafting agent never gets them: SUGGESTED_GROUPS stays priority and area.
+const NOT_REQUESTABLE_MODES = ["Epic", "Manual"];
+const modeNamesOf = (catalog) => catalog.filter((l) => l.group === "mode" && !NOT_REQUESTABLE_MODES.some((n) => sameName(n, l.name))).map((l) => l.name);
+// { mode, error } for a raw `mode` value: mode is the catalog spelling, or null when none was asked for.
+function resolveMode(raw, catalog) {
+  if (raw == null || String(raw).trim() === "") return { mode: null, error: null };
+  const names = modeNamesOf(catalog);
+  const want = String(raw).trim();
+  const mode = names.find((m) => sameName(m, want)) ?? null;
+  return mode ? { mode, error: null } : { mode: null, error: `unknown mode "${want}" (allowed: ${names.join(", ") || "none"})` };
+}
+
 // Validate an intake draft against the repository config (labels, issueTypes, intake).
 // Rejects multiple labels in any single-value group (priority, by catalog group), unknown or missing native type
 // when issueTypes is non-empty, states outside INTAKE_STATES or unconfigured in the catalog, and unconfigured or
@@ -183,6 +196,10 @@ export function validateIntakeDraft(draft, config) {
     errors.push(`conflicting labels: ${labelConflictText(checked.conflicts)}`);
   }
 
+  // Mode: optional, only when the maintainer asks (the labels list still refuses it).
+  const modeResult = resolveMode(draft?.mode, catalog);
+  if (modeResult.error) errors.push(modeResult.error);
+
   return {
     ok: errors.length === 0,
     errors,
@@ -192,20 +209,24 @@ export function validateIntakeDraft(draft, config) {
       type: normalizedType,
       state: normalizedState,
       labels: checked.labels,
-      createLabels: createLabels(normalizedState, checked.labels),
+      mode: modeResult.mode,
+      createLabels: createLabels(normalizedState, modeResult.mode ? [...checked.labels, modeResult.mode] : checked.labels),
     },
   };
 }
 
-// An epic draft is an intake draft plus `items: [{ key, title, body, type?, size?, dependsOn? }]`. The epic gets the
+// An epic draft is an intake draft plus `items: [{ key, title, body, type?, size?, mode?, dependsOn? }]`. The epic gets the
 // Epic label (the same name as EPIC_LABEL in workflow/lib/protocol.mjs); each item is filed under it and inherits its
 // priority and area. Items do not nest: an item may not be an epic. `dependsOn` lists the keys of earlier items and
 // issue numbers. The default size list is the one in workflow/lib/plan.mjs.
 export const EPIC_ITEM_LABEL = "Epic";
 const ITEM_KEY = /^[A-Za-z0-9-]+$/;
 export function validateEpicDraft(draft, config) {
-  const head = validateIntakeDraft(draft, config);
+  // The epic itself takes no mode: it gets Epic, which excludes Explore and Design (workflow/spec/labels.md).
+  const hasEpicMode = draft?.mode != null && String(draft.mode).trim() !== "";
+  const head = validateIntakeDraft(hasEpicMode ? { ...draft, mode: undefined } : draft, config);
   const errors = [...head.errors];
+  if (hasEpicMode) errors.push("the epic takes no mode (it gets the Epic label): set `mode` on an item");
   const catalog = Array.isArray(config?.labels) ? config.labels : [];
   const issueTypes = Array.isArray(config?.issueTypes) ? config.issueTypes : [];
   const sizes = catalog.filter((l) => l.group === "size").map((l) => l.name);
@@ -249,6 +270,8 @@ export function validateEpicDraft(draft, config) {
         size = sizeNames.find((s) => s.toLowerCase() === want || s.split(":").pop().toLowerCase() === want) ?? null;
         if (!size) errors.push(`${name}: unknown size "${it.size}" (allowed: ${sizeNames.join(", ")})`);
       }
+      const modeResult = resolveMode(it.mode, catalog);
+      if (modeResult.error) errors.push(`${name}: ${modeResult.error}`);
       const dependsOn = [];
       for (const d of it.dependsOn === undefined ? [] : Array.isArray(it.dependsOn) ? it.dependsOn : [null]) {
         if (typeof d === "number" && Number.isInteger(d) && d > 0) dependsOn.push(d);
@@ -256,7 +279,7 @@ export function validateEpicDraft(draft, config) {
         else errors.push(`${name}: dependsOn "${d}" is not the key of an earlier item or an issue number`);
       }
       if (key) seen.push(key);
-      items.push({ key, title, body, type, size, dependsOn });
+      items.push({ key, title, body, type, size, mode: modeResult.mode, dependsOn });
     });
   }
   return { ok: errors.length === 0, errors, normalized: { ...head.normalized, items } };

@@ -446,6 +446,21 @@ test("held filing: an unreadable draft is denied at once with the reason and not
   assert.match(none.responses[0].response.message, /no working directory/);
 });
 
+test("held filing: a draft the privacy check refuses is denied at once with the category, and a generic temp path is held", async (t) => {
+  const refused = await held(t, "apm-flow request file --title T --body 'log in /var/folders/ab/T/x.log' --type Bug --state Triage");
+  assert.equal(refused.filings().length, 0);
+  assert.equal(refused.responses.length, 1);
+  assert.equal(refused.responses[0].response.behavior, "deny");
+  assert.match(refused.responses[0].response.message, /\(local configuration\)/);
+  assert.ok(!refused.responses[0].response.message.includes("folders"));
+  assert.equal(readRun(refused.dir, refused.run).state, "running");
+  const epic = await held(t, FILE, { draft: { title: "E", body: "B", type: "Task", state: "Triage", labels: ["Epic"], items: [{ key: "a", title: "A", body: "see /var/folders/ab/T/x.log", type: "Task" }] } });
+  assert.equal(epic.filings().length, 0, "an epic item is checked too");
+  const generic = await held(t, "apm-flow request file --title T --body 'echo -o /tmp/x | xargs sort' --type Bug --state Triage");
+  assert.equal(generic.filings().length, 1);
+  assert.equal(generic.filings()[0].status, "held");
+});
+
 test("held filing: onPermission of a worker returns the held answer and does not move the run to waiting", async (t) => {
   const h = await held(t, FILE);
   const d = onPermission(h.engine, { run: h.run }, bash(FILE, "perm-x"), { worktree: readRun(h.dir, h.run).cwd, repo: h.dir });
@@ -656,4 +671,19 @@ test("intake edit: the engine permission usage line names --draft, and the optio
   assert.equal(parseDraftOption(null), null);
   assert.deepEqual(parseDraftOption('{"title":"T"}'), { title: "T" });
   assert.throws(() => parseDraftOption("{"), { code: "INVALID_DRAFT" });
+});
+
+test("intake ask: the follow-up role is denied every filing form, with no held card", () => {
+  const forms = [INLINE, INLINE_NODE, FILE, "apm-flow request file --title 'x' --body 'y' --type Bug --state Triage --upstream o/r", `cd .apm/tmp && ${FILE}`, 'apm-flow request file --file d.json --body "$(cat notes.md)"'];
+  for (const provider of ["claude", "codebuddy", "codex", "agy"]) {
+    for (const command of forms) {
+      for (const extra of [{}, { unattended: true }]) {
+        const d = decideFor("follow-up", command, extra, provider);
+        assert.equal(d.decision, "deny", `${provider}: ${command}`);
+        assert.equal(d.rule, "rule:intake-file", `${provider}: ${command}`);
+        assert.equal(d.held, undefined, `${provider}: ${command}`);
+      }
+    }
+  }
+  assert.equal(decideFor("follow-up", "apm-flow request check --title t --body b --type Bug --state Triage").decision, "approve");
 });

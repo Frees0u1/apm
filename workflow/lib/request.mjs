@@ -49,10 +49,13 @@ export function loadUpstreamConfig(gh, repo, root) {
   } catch (e) {
     throw new Error(`cannot read ${EXAMPLE_PATH} of ${repo}: ${e.message}`);
   }
-  const { config, errors } = parseConfig(String(text));
+  const { config, errors, warnings } = parseConfig(String(text));
   if (!config || errors.length) throw new Error(`invalid ${EXAMPLE_PATH} of ${repo}: ${errors.join("; ") || "no config"}`);
-  return { ...config, root };
+  return withWarnings({ ...config, root }, warnings.map((w) => `${repo}: ${w}`));
 }
+
+// The config warnings ride on a non-enumerable property, the way loadConfig carries them (config.v2.warnings).
+const withWarnings = (config, warnings) => Object.defineProperty(config, "v2", { value: { warnings }, enumerable: false });
 
 // Extract unique dependency issue numbers from an issue body using config.dependsPattern.
 export function extractDependencies(body, dependsPattern = DEFAULT_DEPENDS_PATTERN) {
@@ -235,19 +238,25 @@ function createIssue(payload, { gh, repo, id }) {
 
 // An issue found by its marker may have moved on (the engine set Ready). Its state is no longer the intake state,
 // and that is no difference to repair: report it as found and never suggest moving it back.
-function readBackIssue(number, requested, { gh, config, repo, created, wantLabel }) {
+// One label difference for each wanted label the issue lacks, so a missing size cannot hide a missing mode.
+const missingLabelDifferences = (have, wanted) =>
+  wanted.filter((w) => w && !have.some((l) => sameName(l, w))).map((w) => ({ field: "label", requested: w, observed: null, message: `label: requested "${w}", observed none` }));
+
+// After a failed readback, `request verify` cannot check a requested mode label (it has no label option). With a mode
+// wanted, the retry is the same `request file` again: it finds the issue by its marker and reads it back in full.
+const rerunRetry = (id) => `run the same command again with --request-id ${id}; it finds the issue by its marker and reads it back in full, with the mode label`;
+
+function readBackIssue(number, requested, { gh, config, repo, created, wantLabels, rerunId = null }) {
   let verify;
   try {
     verify = verifyRequest(number, requested, { gh, config, repo });
   } catch (e) {
-    const retry = ["apm-flow request verify", number, ...(requested.type ? ["--type", shq(requested.type)] : []), "--state", shq(requested.state), ...(requested.priority ? ["--priority", shq(requested.priority)] : [])].join(" ");
+    const retry = rerunId ? rerunRetry(rerunId) : ["apm-flow request verify", number, ...(requested.type ? ["--type", shq(requested.type)] : []), "--state", shq(requested.state), ...(requested.priority ? ["--priority", shq(requested.priority)] : [])].join(" ");
     return { number, ok: false, errors: [`readback failed: ${e.message}`], retry };
   }
   const moved = !created && verify.observed.state && !INTAKE_STATES.some((s) => sameName(s, verify.observed.state));
   const differences = moved ? verify.differences.filter((d) => d.field !== "state") : [...verify.differences];
-  if (wantLabel && !verify.labels.some((l) => sameName(l, wantLabel))) {
-    differences.push({ field: "label", requested: wantLabel, observed: null, message: `label: requested "${wantLabel}", observed none` });
-  }
+  differences.push(...missingLabelDifferences(verify.labels, wantLabels));
   const recovery = recoveryActionsFor(differences, { repo, number, requested });
   return { number, url: verify.url, ok: differences.length === 0, observed: verify.observed, differences, recovery, ...(moved ? { note: `the issue is already in state ${verify.observed.state}; the state was left as it is` } : {}) };
 }
@@ -299,14 +308,14 @@ function fileEpic(draft, { gh, config, repo, requestId, since }) {
   const nums = { ...filedChildren(epic.body), ...Object.fromEntries(filed.map((f) => [f.key, f.issue])) };
   const priorityNames = (config.labels ?? []).filter((l) => l.group === "priority").map((l) => l.name);
   const priority = n.labels.find((l) => priorityNames.includes(l));
-  const epicRead = readBackIssue(epic.number, { type: n.type, state: n.state, ...(priority ? { priority } : {}) }, { gh, config, repo, created, wantLabel: EPIC_ITEM_LABEL });
+  const epicRead = readBackIssue(epic.number, { type: n.type, state: n.state, ...(priority ? { priority } : {}) }, { gh, config, repo, created, wantLabels: [EPIC_ITEM_LABEL] });
   const items = n.items.map((it) => {
     const now = filed.find((f) => f.key === it.key);
     const deps = it.dependsOn.map((d) => (typeof d === "number" ? d : nums[d]));
     const requested = { type: it.type, state: n.state, ...(priority ? { priority } : {}), parent: epic.number, dependencies: deps };
     // An item an earlier run created (found by its marker) is not created now, and may be past intake.
     const madeNow = Boolean(now) && !now.reused;
-    const r = readBackIssue(nums[it.key], requested, { gh, config, repo, created: madeNow, wantLabel: it.size });
+    const r = readBackIssue(nums[it.key], requested, { gh, config, repo, created: madeNow, wantLabels: [it.size, it.mode], rerunId: it.mode ? id : null });
     // Native relations are best effort at create time: report a blocked-by relation that failed (the parent check covers the sub-issue).
     // A reused item may have the relation already, and GitHub refuses a duplicate: the Depends on lines carry the check.
     const relations = now?.reused ? [] : (now?.relationErrors ?? []).filter((m) => !m.startsWith("sub-issue"));
@@ -351,9 +360,10 @@ export function fileRequest(draft, { gh, config, repo, requestId, since, upstrea
     verify = verifyRequest(found.number, { ...requested, ...(priority ? { priority } : {}) }, { gh, config, repo });
   } catch (e) {
     if (upstream) return { ...base, ok: true, stage: "readback", upstream: true, differences: [], recovery: [], note: `readback failed: ${e.message}` };
-    const retry = ["apm-flow request verify", found.number, ...(n.type ? ["--type", shq(n.type)] : []), "--state", shq(n.state), ...(priority ? ["--priority", shq(priority)] : [])].join(" ");
+    const retry = n.mode ? rerunRetry(id) : ["apm-flow request verify", found.number, ...(n.type ? ["--type", shq(n.type)] : []), "--state", shq(n.state), ...(priority ? ["--priority", shq(priority)] : [])].join(" ");
     return { ...base, ok: false, stage: "readback", errors: [`readback failed: ${e.message}`], retry };
   }
+  verify = { ...verify, differences: [...verify.differences, ...missingLabelDifferences(verify.labels, [n.mode])] };
   // GitHub refused the type (HTTP 422) and the create went on without it. A PATCH of the type would meet the same
   // refusal, so no recovery command is printed for it: the type has to be added to the repository first.
   const refusedNote = typeRefused ? `GitHub refused type ${typeRefused} (HTTP 422); the issue was filed without it. Add the type to the repository or organization, then set it by hand` : "";
@@ -403,6 +413,7 @@ export function formatCheck(result) {
     const parts = [`state: ${n.state}`];
     if (n.type) parts.push(`type: ${n.type}`);
     if (n.labels.length) parts.push(`labels: ${n.labels.join(", ")}`);
+    if (n.mode) parts.push(`mode: ${n.mode}`);
     if (n.items) parts.push(`epic with ${n.items.length} item${n.items.length === 1 ? "" : "s"}: ${n.items.map((i) => i.key).join(", ")}`);
     return `ok (${parts.join("; ")})`;
   }
@@ -526,15 +537,15 @@ export function loadRequestConfig(root, env = process.env) {
   } catch {
     const exampleFile = path.join(root, EXAMPLE_PATH);
     if (!fs.existsSync(exampleFile)) throw new Error(`missing ${EXAMPLE_PATH}`);
-    const { config, errors } = parseConfig(fs.readFileSync(exampleFile, "utf8"));
+    const { config, errors, warnings } = parseConfig(fs.readFileSync(exampleFile, "utf8"));
     if (!config || errors.length) throw new Error(errors.join("; ") || `invalid ${EXAMPLE_PATH}`);
-    return { ...config, root };
+    return withWarnings({ ...config, root }, warnings.map((w) => `${EXAMPLE_PATH}: ${w}`));
   }
 }
 
 // `kit` is { packageRoot, version } of the installed CLI. `rootFor(upstream)` gives the directory gh runs in: the
 // repository root, or (with --upstream, which needs no local repository) the current directory outside one.
-export function runRequestCli({ sub, rootFor, kit, flag, option, options, positional, fail, makeGh, repoSlug, log, cwd = process.cwd(), env = process.env }) {
+export function runRequestCli({ sub, rootFor, kit, flag, option, options, positional, fail, makeGh, repoSlug, log, warn = (m) => process.stderr.write(`${m}\n`), cwd = process.cwd(), env = process.env }) {
   const upstream = flag("--upstream");
   if (upstream && sub === "verify") fail("apm-flow request verify: --upstream applies to 'request check' and 'request file' only");
   let root;
@@ -556,6 +567,8 @@ export function runRequestCli({ sub, rootFor, kit, flag, option, options, positi
   } catch (e) {
     fail(`apm-flow request ${sub}: ${e.message}`);
   }
+  // A config warning never stops the request and never reaches stdout (--json stays one JSON document).
+  for (const w of new Set((config.v2?.warnings ?? []).filter((x) => / renamed to /.test(x)))) warn(`apm-flow request ${sub}: config warning: ${w}`);
   const jsonOut = flag("--json");
   const filePath = option("--file", "");
   const readJsonFile = (p) => {

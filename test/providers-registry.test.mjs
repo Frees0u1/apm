@@ -8,8 +8,8 @@ import { KNOWN_PROVIDERS } from "../shared/config-schema.mjs";
 import { PROVIDER_ALIASES, providerOf } from "../shared/provider-of.mjs";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { alignMode } from "../workflow/lib/engine/recovery.mjs";
-import { paseoProviderId } from "../workflow/lib/engine/models.mjs";
-import { paseoBackend } from "../workflow/lib/engine/backends/paseo.mjs";
+import { usageProviderId } from "../workflow/lib/engine/models.mjs";
+import { paseoBackend } from "../workflow/lib/engine/backends/test-support.mjs";
 import { COMPILED_PROVIDERS } from "../workflow/lib/policy.mjs";
 import { applyPermissionMode, PROVIDERS, settingsFiles } from "../workflow/lib/providers.mjs";
 import { pathEnvFile } from "../workflow/lib/identity.mjs";
@@ -25,17 +25,17 @@ test("registry: the provider ids agree with the config schema, and an unknown pr
   assert.deepEqual(PROVIDER_IDS, KNOWN_PROVIDERS);
   for (const id of PROVIDER_IDS) assert.equal(providerFor(id).id, id);
   assert.equal(providerFor("my-custom-agent"), null);
-  assert.equal(paseoProviderId("my-custom-agent"), "my-custom-agent", "a profile-only provider keeps its own id as the Paseo id");
+  assert.equal(usageProviderId("my-custom-agent"), "my-custom-agent", "a profile-only provider keeps its own id as the usage key");
 });
 
-test("registry: the board's provider aliases cover every adapter whose Paseo id differs from its id", () => {
-  for (const id of PROVIDER_IDS) assert.equal(providerOf(paseoProviderId(id)), id, `${id} reads back from its Paseo id`);
-  const differing = Object.fromEntries(PROVIDER_IDS.filter((id) => paseoProviderId(id) !== id).map((id) => [paseoProviderId(id), id]));
+test("registry: the board's provider aliases cover every adapter whose usage id differs from its id", () => {
+  for (const id of PROVIDER_IDS) assert.equal(providerOf(usageProviderId(id)), id, `${id} reads back from its usage id`);
+  const differing = Object.fromEntries(PROVIDER_IDS.filter((id) => usageProviderId(id) !== id).map((id) => [usageProviderId(id), id]));
   assert.deepEqual({ ...PROVIDER_ALIASES }, differing);
 });
 
-test("registry: Paseo ids, mode words and local profiles match the values the callers had before", () => {
-  assert.deepEqual(Object.fromEntries(PROVIDER_IDS.map((id) => [id, paseoProviderId(id)])), { claude: "claude", codex: "codex", agy: "antigravity", codebuddy: "codebuddy-code", opencode: "opencode", muse: "muse" });
+test("registry: usage ids, mode words and local profiles match the values the callers had before", () => {
+  assert.deepEqual(Object.fromEntries(PROVIDER_IDS.map((id) => [id, usageProviderId(id)])), { claude: "claude", codex: "codex", agy: "antigravity", codebuddy: "codebuddy-code", opencode: "opencode", muse: "muse" });
   assert.deepEqual(Object.fromEntries(PROVIDER_IDS.map((id) => [id, providerFor(id).modes.cli ?? null])), {
     claude: { "accept-edits": "acceptEdits", auto: "auto", plan: "plan" },
     codex: null,

@@ -69,6 +69,15 @@ export const settingsMessages = {
   "settings.board.private": "Private",
   "settings.board.more": "{count} more",
 
+  // Web board (client/SettingsView.tsx).
+  "settings.web.title": "Web board",
+  "settings.web.enable": "Enable",
+  "settings.web.listenAddress": "Listen address",
+  "settings.web.port": "Port",
+  "settings.web.allowPublic": "Allow public address",
+  "settings.web.url": "URL to open",
+  "settings.web.copyUrlA11y": "Copy the web board URL",
+
   // APM configuration (client/ApmSettings.tsx).
   "settings.apm.group.providers": "Providers and policy",
   "settings.apm.group.roles": "Roles and models",
@@ -282,6 +291,8 @@ export const settingsMessages = {
   "settings.about.apmWhat": "the APM version",
   "settings.about.fixGithub": "Fix in Settings",
   "settings.about.fixGithubA11y": "Fix in Settings: GitHub",
+  "settings.about.fixWeb": "Fix in Settings",
+  "settings.about.fixWebA11y": "Fix in Settings: Web board",
   "settings.about.openLive": "Open Live updates",
   "settings.about.setStats": "Set in Stats",
   "settings.about.setStatsA11y": "Set the checkout in Stats",

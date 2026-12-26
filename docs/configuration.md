@@ -11,11 +11,13 @@ APM reads configuration from two sources and layers them together:
 
 Between these two sits a small **host** layer. The board's Settings write the language of reports to `~/.config/apm/preferences.json` (or `$APM_CONFIG_HOME/preferences.json`). That file holds `{"language": "zh-CN"}` and serves every repository on the machine. The language becomes `report.language` above the repository config and below your profile, so a profile or an override still wins. A missing file, an invalid tag and invalid JSON add no layer. `apm-flow config explain report.language` shows the layer as `host`, and the board names it "board settings".
 
-The **`submit.language`** key of the committed example sets the language of GitHub text and repository documents for the repository. The default is `en`. It replaces `intake.language`: run `apm-flow migrate` to move an old value. The board drafts new requests in this language, and `docSkills` uses it for a document with no language tag in its file name. `report.language` sets the language of decision cards, supervisor reports, notifications and replies to you. The [Output language table](../workflow/spec/report.md#output-language) maps each output to `submit.language` or `report.language`. The engine writes both resolved values in the brief of every role.
+The **`submit.language`** key of the committed example sets the language of GitHub text and repository documents for the repository. The default is `en`. It replaces `intake.language`. A config that still has `intake.language` loads with a warning, and the value applies to `submit.language`. Run `apm-flow migrate` to move it. The board drafts new requests in this language, and `docSkills` uses it for a document with no language tag in its file name. `report.language` sets the language of decision cards, supervisor reports, notifications and replies to you. The [Output language table](../workflow/spec/report.md#output-language) maps each output to `submit.language` or `report.language`. The engine writes both resolved values in the brief of every role.
 
 Run `apm-flow config` to print the effective result. `apm-flow init` creates the `default` profile and makes it active. For stack-specific `checks` and CI proposals, see [setup.md](setup.md#manual-setup-and-stack-checks).
 
 `commands.test` has no default, and `apm-flow init` writes no test command. The repository sets its own full test command. When `commands.test` is empty on the default branch, the implementer skips the full-test step before each handover and writes a warning line in the PR body. The verifier accepts that line. The verifier reads the default branch's value, never the PR's copy. A PR that empties or changes `commands.test` needs a maintainer request. `apm-flow doctor` warns until you set the command. A repository that relied on the old `npm test` default sets `commands.test: npm test`. See [config.md](../workflow/spec/config.md).
+
+A repository with a web UI and no `verification` entry gets a proposal from `apm-flow init --propose` (printed only, with placeholder `artifact` and `command`: the repository must add the capture script). `apm-flow doctor` warns (`verification.ui`) until an entry's `paths` match the UI. The planner asks the maintainer before work starts when a screenshot criterion has no matching entry.
 
 This repository's `verification` list has four entries:
 
@@ -55,7 +57,7 @@ docSkills: {en: asd-ste100, zh-CN: my-zh-writing-skill}
 
 In the primary checkout, the engine and broker read `.github/apm.example.yml` at the default-branch commit the engine last fetched (recorded in `repo-base.json` in the state directory whenever a planner, reviewer, or verifier checkout is created, and by `apm-flow migrate --apply` and a dispatch-wide `apm-flow resume`, which fetch the default branch first). A primary checkout that fell behind still runs the current repository config. `apm-flow config explain` shows `origin/main@<sha>:.github/apm.example.yml` as the source.
 
-This reference refreshes when those checkouts start, not on every tick. Linked worktrees, and a primary checkout with no recorded base yet, read their own working-tree file. `apm-flow config check` validates the file in your working tree. `apm-flow doctor` instead checks the recorded copy in a linked worktree too, so a PR that renames a state does not fail it; it warns `config.tree` when the checkout's own file is invalid for the installed `apm-flow`. `apm-flow doctor` warns `repo.checkout` when the primary checkout is on the default branch and behind it; run `git merge --ff-only origin/main` there.
+This reference refreshes when those checkouts start, not on every tick. One exception exists. When the config at the recorded commit is invalid, the next `engine tick` records the newest default-branch commit one time and loads the config again. A merged fix then takes effect with no maintainer step. The error names the recorded commit (`origin/main@<sha12>`) and `apm-flow resume`. That command records the newest commit by hand. `apm-flow doctor` gives the same fix. Linked worktrees, and a primary checkout with no recorded base yet, read their own working-tree file. `apm-flow config check` validates the file in your working tree. `apm-flow doctor` instead checks the recorded copy in a linked worktree too, so a PR that renames a state does not fail it; it warns `config.tree` when the checkout's own file is invalid for the installed `apm-flow`. `apm-flow doctor` warns `repo.checkout` when the primary checkout is on the default branch and behind it; run `git merge --ff-only origin/main` there.
 
 ### Worktree seeding (`worktreeSeeds`)
 
@@ -83,13 +85,13 @@ The state `PendingPick` is called `Ready` now. `apm-flow migrate` changes the re
 - It creates the label `Ready` and moves the open issues and PRs from `PendingPick` to `Ready`. The old label stays for closed items.
 - It rewrites the live engine state, every local profile (with a backup) and `.github/apm.example.yml`. Finished runs, answered decisions and the event log stay as written.
 - It runs as a dry run until you pass `--apply`. `--apply` needs a dispatch-wide pause (`apm-flow pause`) and refuses while the engine holds its lease. `--all` does every registered repository.
-- Until you run it, the engine refuses the old state directory and every config that lists `PendingPick` fails with a message that names the command. Merge the default branch into open branches after the config change lands.
+- Until you run it, the engine refuses an old state directory only when a live record still names `PendingPick`. An old state directory with no such record runs with a warning that names the command. Every config that lists `PendingPick` fails with a message that names the command. Merge the default branch into open branches after the config change lands.
 
 The steps and the reasons are in [the config spec](../workflow/spec/config.md#migration-of-the-state-name). The rollout order is in `.github/apm/post-merge.md`.
 
 ### Migrating the implementer cap
 
-The key `dispatch.maxImplementers` is removed. Use `dispatch.capacity.implementer`; the default is 5. A config layer or a runtime override that still has the old key is invalid, and the error names `apm-flow migrate`. Run it as a dry run first, then with `--apply`:
+The key `dispatch.maxImplementers` is renamed. Use `dispatch.capacity.implementer`; the default is 5. A config layer or a runtime override that still has the old key loads with a warning, and its value applies to the new key. If the same layer sets both keys, the new key wins and the warning names the conflict. A command that writes a key (`apm-flow profile set`, `apm-flow profile edit`, `apm-flow override add` and the board) refuses the old key and names the new key. `apm-flow config check`, `apm-flow doctor`, `apm-flow request`, the engine and the board show the warning and continue. Run `apm-flow migrate` to rewrite the files. The migration changes only the lines for the old and new keys. It keeps the format of other lines and comments. The dry run lists files that need a manual edit. The migration skips these files and continues with other files and runtime overrides. Run it as a dry run first, then with `--apply`:
 
 - It moves the value to `dispatch.capacity.implementer` in every local profile and in `.github/apm.example.yml`. The v1 import does the same for a v1 `.github/apm.yml` when it copies the file into a profile, and never edits that file. The step drops the old key when the new key is set. Comments stay.
 - It keeps a `.bak-<stamp>` copy of each changed file, except the tracked example file.
@@ -173,6 +175,7 @@ apm-flow pause --reason "away" --for 3h     # graceful off (drain): live runs fi
 apm-flow pause --now --reason "release"     # hard off: cancel and archive live runs now, keeping worktrees and queue
 apm-flow resume                             # turn back on; add --drop-stopped or --drop <run,...> to skip stopped runs (a dropped planner run is replaced on the next tick unless the issue is held, deferred or Manual)
 apm-flow pause --provider codex --for 1h    # codex gets no work; admission falls back to the next provider
+apm-flow resume --provider codex            # refresh codex usage and clear its pause when below threshold (keeps the pause if still over, warns if Paseo is unreachable)
 apm-flow defer 135 --reason "size it first" --until-label 'Size:*'
 apm-flow rules add "Size:S first, then M"
 apm-flow runtime ls
@@ -302,6 +305,10 @@ Each provider defines model tiers (`light`, `standard`, `deep`), optional reason
 - **Unsized issues:** The supervisor reads and labels issues without a `Size:` label (`S`, `M`, or `L`); `apm-flow pool` marks them `[no Size label]`. Unsized work runs as `M` (`models.default: M` — on Claude, `sonnet` then `opus` at `efforts.M: medium`; on `agy:gemini`, `gemini-4-neon-medium` then `gemini-4-neon-high`), never the deepest setting by accident. `apm-flow doctor` warns when an implementer's `models.default` starts deeper than its `M` entry.
 - **Antigravity (`agy`) effort and settings:** Built-in `agy` commands do not pass `--effort` because `agy` model names already encode depth (for example `gemini-4-neon-medium`). `apm-flow model` reports the implied effort, and `apm-flow doctor` warns (`agy.effort.<target>`) if a configured `agy` command passes `--effort` with a depth-suffixed model. An `agy` review run gets its role permission rules plus `.github/apm/agy-settings.json` ([headless-permissions.md](headless-permissions.md)), so another machine needs no hand-edited `~/.gemini` file.
 
+After an account change, run `apm-flow quota restored <provider>` to refresh usage and clear engine quota pauses and rejections for that provider.
+A base name includes all its pools. A pool name limits the work to that pool.
+The command checks each applicable window against `pausePercent`. See [Quota waits and handoff](workflow.md#quota-waits-and-handoff).
+
 Set `dispatch.providers` and `dispatch.roles` in your profile (`apm-flow profile set`), and adjust quota thresholds with `apm-flow quota set`:
 
 ```yaml
@@ -363,6 +370,7 @@ Usage comes from Paseo (`paseo usage ls`); APM starts no provider CLI to read it
 - Backlog promotion checks the lowest of `dispatch.backlog.quotaPercent` (default `70`), `quota.pausePercent`, and `quota.startWorkPercent` (each can be set per provider under `quota.providers.<provider>`) against both weekly windows and estimated session windows, counting each earlier promotion in the same tick as `+1` planned turn.
 - Admission falls back down the role's ordered list (`dispatch.roles.<role>`, else `dispatch.providers`, else `[dispatch.provider]`), switching model, effort, and permissions together and never launching an unlisted provider.
 - Once usage drops under the threshold, the engine lifts its own pause. A manual pause (`apm-flow pause --provider <p>`) stays until you run `apm-flow resume --provider <p>`.
+- `apm-flow resume --provider <p>` forces a fresh usage read for that provider before it clears the pause. A stale cached report then does not pause the provider again on the next tick. When refreshed usage is still at or above `pausePercent`, the command keeps the pause, exits non-zero, and prints the window, percent, and reset time. When Paseo cannot be reached or returns no usage report, the command prints a warning with the reason and clears the pause.
 - Paseo reports no Muse usage. For Muse, the engine runs `muse usage --json` on the engine host (Muse 1.4.13 or later). It reads the session window and the weekly window, and caches the result for 5 minutes. Windows that Paseo measures win over the CLI.
 - Usage that nobody can read counts as unknown: CodeBuddy, OpenCode, and Muse with no signed-in or no current CLI. A report older than one hour is also unknown. The provider stays available and `apm-flow doctor` warns. The Muse 429 banner stays as the fallback.
 - APM never posts quota comments on GitHub. Inspect quota with `apm-flow quota`, `apm-flow status`, or `apm-flow supervisor start`.

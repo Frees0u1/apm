@@ -1,6 +1,6 @@
 // The work commands: `apm-flow supervisor`, `merge`, `start`, `say`, `status`, `pool`, `promote`, `hold`, `work`,
 // `verdict`, `admit` and `decide`. bin/cli.mjs dispatches here from its COMMAND_TABLE and passes the handler context
-// (the parsed command line, fail, kit, paseoOrFail, print and the other shared helpers).
+// (the parsed command line, fail, kit, withBackend, print and the other shared helpers).
 import { loadChecked } from "../kit-intact.mjs";
 import os from "node:os";
 
@@ -9,14 +9,12 @@ import os from "node:os";
 const need = (spec) => loadChecked(() => import(spec));
 const lib = (name) => need(`../${name}.mjs`);
 
-const paseoBackendOf = (cli, paseoBackend, paseo) => paseoBackend(paseo.api, { client: paseo.client, log: (m) => cli.errPrint(m) });
-
 export async function supervisor(cli) {
-  const { sub, rest, flag, option, fail, kit, paseoOrFail, print, errPrint } = cli;
-  const [{ repoRoot, primaryRoot, stateDir, configStore, ctx }, { runSupervisorCli }, { preflight: runPreflight }, { defaultProbe }, { paseoBackend }] = await Promise.all([kit(), lib("supervisor-cli"), lib("preflight"), lib("doctor"), lib("engine/backends/paseo")]);
+  const { sub, rest, flag, option, fail, kit, withBackend, print, errPrint } = cli;
+  const [{ repoRoot, primaryRoot, stateDir, configStore, ctx }, { runSupervisorCli }, { preflight: runPreflight }, { defaultProbe }] = await Promise.all([kit(), lib("supervisor-cli"), lib("preflight"), lib("doctor")]);
   const root = repoRoot();
   const dir = stateDir(primaryRoot(root));
-  const code = await runSupervisorCli({ sub, rest, root, dir, paseoAgentId: cli.env.PASEO_AGENT_ID || null, env: cli.env, flag, option, fail, ctx, configStore, runPreflight, defaultProbe, print, errPrint, connectPaseo: paseoOrFail, paseoBackendOf: (paseo) => paseoBackendOf(cli, paseoBackend, paseo) });
+  const code = await runSupervisorCli({ sub, rest, root, dir, paseoAgentId: cli.env.PASEO_AGENT_ID || null, env: cli.env, flag, option, fail, ctx, configStore, runPreflight, defaultProbe, print, errPrint, withBackend });
   return typeof code === "number" ? code : 0;
 }
 
@@ -25,15 +23,15 @@ const MERGE_EXIT = { merged: 0, "not-ready": 3 };
 // The engine's merge for one PR, by hand (workflow/spec/merge.md): the same gate (the maintainer approved the
 // head, no Fail verdict on it, green checks) and the same merge and cleanup, with the bot identity.
 export async function merge(cli) {
-  const { sub, flag, fail, kit, paseoOrFail, print } = cli;
+  const { sub, flag, fail, kit, withBackend, print } = cli;
   if (!/^\d+$/.test(sub || "")) fail("merge <pr> [--paseo] [--json]");
-  const [{ ctx, primaryRoot, stateDir, configStore }, { cliEngine }, { botGh }, { describeMerge, mergeNow }, { paseoBackend, withBackend, withPaseo }] = await Promise.all([kit(), lib("engine/cli"), lib("engine/publisher"), lib("engine/merge"), lib("engine/backends/paseo")]);
+  const [{ ctx, primaryRoot, stateDir, configStore }, { cliEngine }, { botGh }, { describeMerge, mergeNow }] = await Promise.all([kit(), lib("engine/cli"), lib("engine/publisher"), lib("engine/merge")]);
   const { config, gh } = ctx();
   const dir = stateDir(primaryRoot(config.root));
-  const r = await withPaseo(() => (flag("--paseo") ? paseoOrFail() : null), (paseo) => withBackend(paseo ? paseoBackendOf(cli, paseoBackend, paseo) : null, async (backend) => {
+  const r = await withBackend({ enabled: flag("--paseo") }, async (backend) => {
     const engine = cliEngine(config, gh, dir, { store: configStore(config.root), refresh: false, backend });
     return mergeNow(engine, Number(sub), { gh: await botGh(config), read: gh });
-  }));
+  });
   if (flag("--json")) print(JSON.stringify(r, null, 2));
   else print(describeMerge(r));
   return Object.hasOwn(MERGE_EXIT, r.state) ? MERGE_EXIT[r.state] : 1;
@@ -163,10 +161,10 @@ export async function hold(cli) {
 }
 
 export async function work(cli) {
-  const { cmd, sub, flag, option, arg, fail, emit, kit, paseoOrFail, print, errPrint } = cli;
-  const [{ v2ctx, byLogin, ctx, stateDir, primaryRoot, repoRoot, configStore }, { handbackCli }, { workCommand: runWork }, { cliEngine }, { paseoBackend }, ident] = await Promise.all([kit(), lib("engine/handback-check"), lib("engine/work"), lib("engine/cli"), lib("engine/backends/paseo"), lib("identity")]);
+  const { cmd, sub, flag, option, arg, fail, emit, kit, withBackend, print, errPrint } = cli;
+  const [{ v2ctx, byLogin, ctx, stateDir, primaryRoot, repoRoot, configStore }, { handbackCli }, { workCommand: runWork }, { cliEngine }, ident] = await Promise.all([kit(), lib("engine/handback-check"), lib("engine/work"), lib("engine/cli"), lib("identity")]);
   const { store, root } = v2ctx();
-  return sub === "handback" ? handbackCli({ target: arg(2), flag, option, fail, ctx, dirOf: (config) => stateDir(primaryRoot(config.root)), env: cli.env, login: () => ident.resolveGhLogin({ cwd: repoRoot() }), connectPaseo: paseoOrFail, print, errPrint, makeEngine: (paseo, config, gh, dir) => cliEngine(config, gh, dir, { store: configStore(config.root), refresh: false, backend: paseoBackendOf(cli, paseoBackend, paseo) }) }) : emit(cmd, () => runWork(store, stateDir(primaryRoot(root)), { sub, issue: arg(2), by: byLogin(root), reason: option("--reason"), waitFor: option("--wait-for") }));
+  return sub === "handback" ? handbackCli({ target: arg(2), flag, option, fail, ctx, dirOf: (config) => stateDir(primaryRoot(config.root)), env: cli.env, login: () => ident.resolveGhLogin({ cwd: repoRoot() }), withBackend, print, errPrint, makeEngine: (backend, config, gh, dir) => cliEngine(config, gh, dir, { store: configStore(config.root), refresh: false, backend }) }) : emit(cmd, () => runWork(store, stateDir(primaryRoot(root)), { sub, issue: arg(2), by: byLogin(root), reason: option("--reason"), waitFor: option("--wait-for") }));
 }
 
 export async function verdict(cli) {

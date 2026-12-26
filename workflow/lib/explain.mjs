@@ -34,14 +34,24 @@ export function explain({ config, grants = [], role, provider = "claude", comman
   return {
     readable: entries.length ? entries.join(", ") : null,
     decision: d.decision === "approve" ? "allow" : d.decision === "pending" ? "ask" : "deny",
-    tier: TIERS[d.tier ?? 3], rule: d.rule, subject: d.subject, parsed,
+    tier: TIERS[d.tier ?? 3], rule: d.rule, held: d.held ?? null, heldWhy: d.heldWhy ?? null, subject: d.subject, parsed,
     capability: cap ? `${cap} (${rolePolicy(config, role).caps.includes(cap) ? "in" : "not in"} policy: ${policy.policy})` : null,
-    hint: d.decision === "pending" && req.kind === "command" ? `add { match: "command ${patternFor(request, provider)}", decision: allow } under permissions.rules.${role}, or answer "Always allow"` : null,
+    hint: d.decision === "pending" && req.kind === "command" ? hintFor(d.rule, patternFor(request, provider), role) : null,
   };
 }
 
+// The pending-line hint. A line with no grant pattern (patternFor is null) proposes `command <program> *` when the rule
+// names a plain program (`needs:command/<program>`), else only "Allow once": never the text `null`.
+function hintFor(rule, pattern, role) {
+  const program = /^needs:command\/([\w.+-]+)$/.exec(String(rule))?.[1];
+  const match = pattern ?? (program ? `${program} *` : null);
+  if (!match) return 'answer "Allow once"; no rule pattern fits this line';
+  const add = `add { match: "command ${match}", decision: allow } under permissions.rules.${role}`;
+  return pattern ? `${add}, or answer "Always allow"` : `${add}, or answer "Allow once"`;
+}
+
 export function formatExplain(e) {
-  const rows = [["decision", e.decision], ["tier", e.tier], ["rule", e.rule], ...e.parsed.map((p, i) => [i ? "" : "parsed", p]), ["capability", e.capability], ["readable", e.readable], ["hint", e.hint]];
+  const rows = [["decision", e.decision], ["tier", e.tier], ["rule", e.rule], ["held", e.held], ["held why", e.heldWhy], ...e.parsed.map((p, i) => [i ? "" : "parsed", p]), ["capability", e.capability], ["readable", e.readable], ["hint", e.hint]];
   return rows.filter(([, v]) => v).map(([k, v]) => `${k ? `${k}:`.padEnd(12) : " ".repeat(12)}${v}`).join("\n");
 }
 

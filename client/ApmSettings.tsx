@@ -96,6 +96,7 @@ export function ApmConfigPage({ repo, focus, onBack, onDirty }: { repo: string; 
             <Text accessibilityRole="header" accessibilityLabel={t("settings.apm.pageTitle", { repo })} numberOfLines={1} style={{ flex: 1, fontSize: type.heading.fontSize, lineHeight: type.heading.lineHeight, fontWeight: type.heading.fontWeight, color: c.foreground }}>{compact ? repo : t("settings.apm.pageTitle", { repo })}</Text>
           </View>
           {v.errors.map((e) => <Banner key={e} text={e} />)}
+          {v.warnings.filter((w) => / renamed to /.test(w)).map((w) => <Banner key={w} text={w} tone="warning" />)}
           <View onLayout={focus === "profile" ? (e) => {
             if (didFocus.current || !scroller.current) return;
             didFocus.current = true;

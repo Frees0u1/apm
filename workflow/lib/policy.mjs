@@ -50,7 +50,7 @@ export const POLICIES = {
 };
 
 // Every role an agent can have, and its policy.
-export const ROLE_POLICY = { planner: "read", reviewer: "review", verifier: "review", implementer: "implement", setup: "setup", supervisor: "supervisor" };
+export const ROLE_POLICY = { planner: "read", reviewer: "review", verifier: "review", implementer: "implement", setup: "setup", "follow-up": "read", supervisor: "supervisor" };
 export const POLICY_ROLES = Object.keys(ROLE_POLICY);
 
 // Capabilities a broker denies outright when the role's policy lacks them ("clearly forbidden": a verifier editing

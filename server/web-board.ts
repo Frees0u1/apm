@@ -2,6 +2,7 @@
 // browser through the handlers that index.server.ts registers. Every board write runs as this host's gh login, so two
 // guards stand in front of it: the bind address must be private (unless web.allowPublic), and each API request must
 // name the configured address in Host and, when it has an Origin, the same address there.
+import { randomUUID } from "node:crypto";
 import { isIP } from "node:net";
 import { isDeepStrictEqual } from "node:util";
 import { createServer as httpServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -15,7 +16,7 @@ import {
 } from "./webhook.ts";
 
 type WebConfig = Settings["web"];
-type WebBoardStatus = { listening: boolean; address: string | null; error: string | null };
+export type WebBoardStatus = { listening: boolean; address: string | null; error: string | null };
 
 // One registered handler: a request-reply RPC, or a subscription (its definition has an `event` schema).
 export type WebHandlerDef = { name: string; input: ZodType; event?: ZodType };
@@ -40,6 +41,9 @@ type WebBoardDeps = {
   paseo(): Promise<unknown>;
   // The folder of the browser build; a missing folder or index.html gives 503.
   staticDir: string;
+  // Builds the page into staticDir. It starts the first time the settings turn the server on; while it runs, and after it
+  // failed, a page request gets 503. A failed build is tried again the next time the settings apply with the server on.
+  build?: () => Promise<void>;
   log(message: string): void;
   setTimer?(fn: () => void, ms: number): unknown;
   clearTimer?(handle: unknown): void;
@@ -49,6 +53,7 @@ type WebBoardDeps = {
 
 const HEARTBEAT_MS = 15_000;
 const MAX_STREAMS = 32;
+const MAX_MUX_SUBS = 64; // subscriptions on one multiplexed stream
 
 // ---- Address classification ----
 
@@ -143,6 +148,21 @@ export function createWebBoard(deps: WebBoardDeps) {
   const enqueue = (fn: () => Promise<void>) => (queue = queue.then(fn, fn));
   let inFlight = 0;
   let streams = 0;
+  // The page build: one promise at a time, done once per process, its failure kept until the next try.
+  let building: Promise<void> | null = null;
+  let built = false;
+  let buildError: string | null = null;
+  const startBuild = () => {
+    if (!deps.build || built || building) return;
+    buildError = null;
+    building = deps.build().then(
+      () => { built = true; },
+      (e) => {
+        buildError = `The board web build failed: ${(e as Error).message}`;
+        deps.log(`web: ${buildError}`);
+      },
+    ).finally(() => { building = null; });
+  };
 
   const reply = (res: ServerResponse, code: number, text = "", headers: Record<string, string | number> = {}) => {
     res.writeHead(code, { "content-type": "text/plain; charset=utf-8", "content-length": Buffer.byteLength(text), "cache-control": "no-store", ...headers });
@@ -249,6 +269,93 @@ export function createWebBoard(deps: WebBoardDeps) {
     }
   }
 
+  // The multiplexed stream: one event stream carries every subscription of a page (a browser opens at most 6 connections
+  // to one origin, and a page with more streams than that leaves no connection for its RPC calls). `GET /api/stream` opens
+  // it and its first frame names the session; `POST /api/stream/<session>` adds or removes one subscription. A frame is
+  // `{ id, event }`, `{ id, error }` (the subscription failed) or `{ id, closed: true }` (its handler finished).
+  type MuxSession = { send(frame: unknown): Promise<void>; signal: AbortSignal; subs: Map<string, AbortController> };
+  const sessions = new Map<string, MuxSession>();
+
+  function muxOpen(req: IncomingMessage, res: ServerResponse) {
+    if (req.method !== "GET") return reply(res, 405, "Use GET", { allow: "GET" });
+    if (streams >= MAX_STREAMS) return reply(res, 503, "Busy", { connection: "close" });
+    const stream = openStream(res);
+    const id = randomUUID();
+    const session: MuxSession = { send: stream.send, signal: stream.signal, subs: new Map() };
+    sessions.set(id, session);
+    stream.signal.addEventListener("abort", () => {
+      for (const c of session.subs.values()) c.abort();
+      session.subs.clear();
+      sessions.delete(id);
+    }, { once: true });
+    void stream.send({ session: id });
+  }
+
+  async function muxCommand(sessionId: string, req: IncomingMessage, res: ServerResponse) {
+    if (req.method !== "POST") return reply(res, 405, "Use POST", { allow: "POST" });
+    const session = sessions.get(sessionId);
+    if (!session) return reply(res, 404, "Unknown stream");
+    const body = await readJson(req, res);
+    if (!body) return;
+    const v = body.value as { add?: { id?: unknown; name?: unknown; input?: unknown; settings?: unknown }; remove?: unknown } | undefined;
+    if (typeof v?.remove === "string") {
+      session.subs.get(v.remove)?.abort();
+      session.subs.delete(v.remove);
+      return json(res, 200, { ok: true });
+    }
+    const add = v?.add;
+    if (!add || typeof add.id !== "string" || add.id === "" || add.id.length > 64) return reply(res, 400, "Send { add: { id, name, input } } or { remove: id }");
+    return muxAdd(session, { ...add, id: add.id }, res);
+  }
+
+  async function muxAdd(session: MuxSession, add: { id: string; name?: unknown; input?: unknown; settings?: unknown }, res: ServerResponse) {
+    const id = add.id;
+    if (session.signal.aborted) return reply(res, 404, "Unknown stream");
+    if (session.subs.has(id)) return reply(res, 409, "Subscription id in use");
+    if (session.subs.size >= MAX_MUX_SUBS) return reply(res, 503, "Busy", { connection: "close" });
+    const ctrl = new AbortController();
+    const send = async (frame: unknown) => { if (!ctrl.signal.aborted) await session.send(frame); };
+    if (typeof add.settings === "string") {
+      const store = Object.hasOwn(deps.stores, add.settings) ? deps.stores[add.settings] : undefined;
+      if (!store) return reply(res, 404, "Unknown settings");
+      session.subs.set(id, ctrl);
+      // The watch is registered first, then the current state is read, so no change falls between the two. A change that
+      // came while the read ran is newer than the read: it goes alone.
+      let changed = false;
+      const off = store.subscribe((state) => { changed = true; void send({ id, event: state }); });
+      ctrl.signal.addEventListener("abort", off, { once: true });
+      json(res, 200, { ok: true });
+      try {
+        const now = await store.read();
+        if (!changed) await send({ id, event: now });
+      } catch (e) {
+        await send({ id, error: (e as Error).message });
+      }
+      return;
+    }
+    const entry = typeof add.name === "string" ? deps.handlers().get(add.name) : undefined;
+    if (!entry || !entry.def.event) return reply(res, 404, "Unknown subscription");
+    const parsed = entry.def.input.safeParse(add.input ?? {});
+    if (!parsed.success) return reply(res, 400, `Bad input: ${parsed.error.message}`);
+    session.subs.set(id, ctrl);
+    // The reply goes first: the page has registered the subscription before it posted, so a frame may follow at once.
+    json(res, 200, { ok: true });
+    try {
+      const paseo = await deps.paseo();
+      const out = (entry.fn as (i: unknown, c: WebHandlerContext) => unknown)(parsed.data, { push: (event) => send({ id, event }), signal: ctrl.signal, paseo });
+      // Same rule as server.handle: a handler that returns a promise closes the subscription when it settles.
+      if (out instanceof Promise) {
+        await out;
+        await send({ id, closed: true });
+        if (session.subs.get(id) === ctrl) session.subs.delete(id);
+      }
+    } catch (e) {
+      deps.log(`web: ${String(add.name)}: ${(e as Error).message}`);
+      await send({ id, error: (e as Error).message });
+      if (session.subs.get(id) === ctrl) session.subs.delete(id);
+    }
+  }
+
   async function settingsRoute(parts: string[], req: IncomingMessage, res: ServerResponse) {
     const store = Object.hasOwn(deps.stores, parts[0] ?? "") ? deps.stores[parts[0]] : undefined;
     if (!store) return reply(res, 404, "Unknown settings");
@@ -292,12 +399,16 @@ export function createWebBoard(deps: WebBoardDeps) {
     const [kind, ...rest] = parts;
     if (kind === "rpc" && rest.length === 1) return rpc(rest[0], req, res);
     if (kind === "sub" && rest.length === 1) return subscription(rest[0], url, req, res);
+    if (kind === "stream" && rest.length === 0) return muxOpen(req, res);
+    if (kind === "stream" && rest.length === 1) return muxCommand(rest[0], req, res);
     if (kind === "settings" && rest.length >= 1) return settingsRoute(rest, req, res);
     return reply(res, 404);
   }
 
   async function serveStatic(url: URL, req: IncomingMessage, res: ServerResponse) {
     if (req.method !== "GET" && req.method !== "HEAD") return reply(res, 405, "Use GET", { allow: "GET, HEAD" });
+    if (building) return reply(res, 503, "The board web page is building: reload in a moment", { "retry-after": 5 });
+    if (buildError) return reply(res, 503, buildError);
     const root = resolve(deps.staticDir);
     let rel: string;
     try {
@@ -363,12 +474,13 @@ export function createWebBoard(deps: WebBoardDeps) {
       if (running && same(running, config)) return;
       await closeNow();
       error = null;
-      if (!config.enabled) return;
+      if (!config.enabled) { buildError = null; return; }
       if (!config.allowPublic && !isPrivateAddress(config.host)) {
         error = `Refused to listen on ${config.host}: it is not a private address. Use a private address or turn on allowPublic`;
         deps.log(`web: ${error}`);
         return;
       }
+      startBuild();
       const bare = config.host.trim().replace(/^\[|\]$/g, "");
       const opts = { requestTimeout: REQUEST_TIMEOUT_MS, headersTimeout: HEADERS_TIMEOUT_MS, connectionsCheckingInterval: CHECK_INTERVAL_MS };
       const next = createServer(opts, (req, res) => {
@@ -393,6 +505,6 @@ export function createWebBoard(deps: WebBoardDeps) {
     });
   }
 
-  const status = (): WebBoardStatus => ({ listening: !!server?.listening, address, error });
+  const status = (): WebBoardStatus => ({ listening: !!server?.listening, address, error: error ?? buildError });
   return { apply, stop, status };
 }

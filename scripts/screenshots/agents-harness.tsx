@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 // The Agents tab page (docs/design.md section 10): the real AgentsTab on a fake RPC and subscription that answer from
 // agents-fixtures.ts, outside ApmScreen. A separate entry from harness.tsx, so `--ref` (Before images of a commit without
-// the line) still builds. ?state=live|engine|warnings|backoff|crowded|many|empty|loading|error|stale|history|history-invalid &compact=1 &motion=reduce.
+// the line) still builds. ?state=live|engine|warnings|backoff|crowded|many|empty|loading|error|stale|history|history-invalid &compact=1 &motion=reduce &lang=<tag>.
 // `history`: run.mjs types 219 in the footer's Issue history and opens it, so the picture shows the task brief of issue 219.
 // `history-invalid`: run.mjs types 0 and presses Open, so the picture shows the footer's error.
 // `stale`: the first read works, the engine then pushes twice and the reads after it fail (the line stays under the banner).
@@ -12,12 +12,16 @@ import { createRoot } from "react-dom/client";
 import { PluginRpcProvider } from "../../node_modules/@getpaseo/plugin/dist/client/rpc-context.js";
 import { AgentsTab } from "../../client/AgentsTab.tsx";
 import { FACTORY } from "../../client/AgentsLine.tsx";
+import { setLanguage, t } from "../../client/i18n/index.ts";
 import { UiContext, type Ui } from "../../client/kit.tsx";
 import { keptWrite } from "../../client/kept.ts";
 import { AGENT_STATES, agentsFixture, dispatchIssues, engineFeeds, NOW, type AgentsState } from "./agents-fixtures.ts";
 import type { LineData } from "../../client/agents-line.ts";
 
 const q = new URLSearchParams(location.search);
+const lang = q.get("lang");
+if (lang) setLanguage(lang);
+(window as unknown as { __t?: typeof t }).__t = t;
 const compact = q.get("compact") === "1";
 const asked = (AGENT_STATES as readonly string[]).includes(q.get("state") ?? "") ? (q.get("state") as AgentsState) : "live";
 // `lite`: the Lite mode of the tab (the Runs panel alone) on the live data. A kept mode is what the switch writes.

@@ -59,6 +59,9 @@ const CLASSIFIERS = [
   [/^uniq(?: -[cdui]+)*(?: [^\s-]\S*)?$/, "read"],
   [/^cmp(?: -[slb]+)* [^\s-]\S* [^\s-]\S*$/, "read"],
   [/^md5(?: -[qrs]+)*(?: [^\s-]\S*)*$/, "read"],
+  // `base64` as a stdin-to-stdout decode filter (`gh api … --jq .content | base64 -d | grep …`): only the bare decode
+  // flag, so no file operand, `-i`/`-o` or `--input`/`--output` form is a read. A redirect makes the part a write.
+  [/^base64 (-d|-D|--decode)$/, "read"],
   [/^cd( |$)/, "read"], // to a readable directory (the paths check below); then npm's read-only questions
   [/^npm (ls|list|explain|why)\b/, "read"],
   [NPM_ROOT, "read"], [NPM_VIEW, "read"],
@@ -85,6 +88,7 @@ export function apmFlowCommand(cmd) {
   const m = /^(?:npx\s+)?(?:apm-flow|node\s+(?:\S*\/)?bin\/apm-flow\.mjs)(?:\s+(\S+))?(?:\s+([a-z][\w-]*))?/.exec(cmd);
   return m ? [m[1] || "help", m[2] || null] : null;
 }
+const APM_VERSION = /^(?:apm-flow|node (?:\.\/)?bin\/apm-flow\.mjs) --version$/;
 const APM_HELP = /^(?:apm-flow|node\s+(?:\S*\/)?bin\/apm-flow\.mjs)(?: [a-z][\w-]*){0,2} (?:--help|-h)$/;
 // The capability a normalized request needs, or null when the broker cannot tell. ctx: { worktree, repo, checks (config `checks`), verification (config `verification`), commands:
 // { test, setup } }. A command naming an apm-flow command answers { apm: entry } instead.
@@ -422,6 +426,10 @@ function outputOutside(git, ctx) {
 }
 
 // The class of the part's words, git's safe global options removed.
+function requiresDirectCall(words) {
+  return words[0] === "base64" || words[0] === "fold" || APM_VERSION.test(words.join(" "));
+}
+
 function classifyGit(part, git, ctx) {
   const same = git.words.length === part.words.length;
   // A git read told to write its output to a file in the worktree is a write there, as a redirect would make it.
@@ -434,6 +442,8 @@ function classifyGit(part, git, ctx) {
   if (!same && isQuery(git.words.join(" "))) return null;
   // The listing `find` is the part's own command too: `xargs` adds words from stdin (`-delete`, `-exec`, a path) and `env -C` changes the directory.
   if (!same && git.words[0] === "find") return null;
+  // The `base64` decode filter likewise: `xargs` adds stdin words (`-o <path>`, a file operand) that the exact-line shape never saw.
+  if (!same && requiresDirectCall(git.words)) return null;
   const c = classifyWords(git.words.join(" "), same ? ctx : { ...ctx, npmScripts: null }, git.words, same ? literalWords(part) : null);
   return c && ["git", "push"].includes(c.cap) && leavesWorktree(git, ctx) ? null : c;
 }
@@ -481,9 +491,19 @@ function testRead(words, ctx) {
 // ENVIRON and ARGV through a built string) and `@` (indirect calls, `@include`) are out for the same reason.
 const awkRead = (words, literal, ctx) => awkReadOf(words, literal, (f) => readable(f, ctx));
 
-// The programs with a check of their own: awk, jq, `[` and `test`. Undefined for any other program.
+function foldFilter(words) {
+  for (let i = 1; i < words.length; i++) {
+    const option = words[i];
+    if (/^(?:-[bs]+|--bytes|--spaces|-[bs]*w\d+|--width=\d+)$/.test(option)) continue;
+    if (/^(?:-[bs]*w|--width)$/.test(option) && /^\d+$/.test(words[++i])) continue;
+    return false;
+  }
+  return true;
+}
+
 function byProgram(words, literal, ctx) {
   if (!words) return undefined;
+  if (words[0] === "fold" && foldFilter(words)) return { cap: "read" };
   if (/^(?:awk|gawk|mawk)$/.test(words[0])) return awkRead(words, literal, ctx) ? { cap: "read" } : null;
   if (words[0] === "find") {
     const starts = findStarts(words, literal);
@@ -531,6 +551,7 @@ function byShape(cmd, ctx, words) {
 function classifyWords(cmd, ctx, words = null, literal = null) {
   const apm = apmFlowCommand(cmd);
   // `apm-flow [<cmd> [<sub>]] --help|-h` prints the usage and exits before the command runs (bin/cli.mjs checkArgs).
+  if (apm && APM_VERSION.test(cmd)) return { apm: lookup("version"), name: "version" };
   if (apm && APM_HELP.test(cmd)) return { apm: lookup("help"), name: "help" };
   if (apm) return { apm: lookup(apm[0], apm[1]), name: apm.filter(Boolean).join(" ") };
   const program = byProgram(words, literal, ctx);

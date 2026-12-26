@@ -8,8 +8,9 @@ import tseslint from "typescript-eslint";
 
 const SOURCE_GLOBS = ["*.js", "*.mjs", "*.cjs", "*.ts", "*.tsx", "*.mts"];
 const EXTENSIONS = [".mjs", ".js", ".cjs", ".ts", ".tsx", ".mts"];
-// The plugin entry files and the ESLint config are loaded by an outside host, not imported.
-const ENTRY = /(^|\/)(index\.[^/]+\.tsx?|eslint\.config\.mjs)$/;
+// The plugin entry files and the ESLint config are loaded by an outside host, not imported. The two web adapters stand in
+// for the Paseo client packages: web/build.mjs aliases the package names to them.
+const ENTRY = /(^|\/)(index\.[^/]+\.tsx?|eslint\.config\.mjs|web\/plugin-(client|ui)\.tsx)$/;
 const SKIP_KEYS = new Set(["parent", "loc", "range", "tokens", "comments"]);
 const ALL = Symbol("all");
 // A declaration that stands for a runtime value, so a `.d.mts` entry for it needs an export in the paired `.mjs`.

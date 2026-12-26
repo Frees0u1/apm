@@ -155,16 +155,80 @@ export function ciTemplate(stacks, checks) {
   return `${lines.join("\n")}\n`;
 }
 
+// Web UI detection: the paths of a repository's user interface, as globs, from files only. A folder named like a
+// front end, HTML templates and a package.json with a front-end dependency count. Dependency and build folders are
+// skipped and the search stays as deep as `detectStacks` (two folders down).
+const UI_DIRS = ["client", "frontend", "web", "ui"];
+const UI_DEPS = ["react", "vue", "svelte", "@angular/core", "next", "vite"];
+
+function hasHtml(root, rel, depth = 3) {
+  let entries;
+  try {
+    entries = fs.readdirSync(path.join(root, rel), { withFileTypes: true });
+  } catch {
+    return false;
+  }
+  return entries.some((e) => (e.isFile() ? e.name.endsWith(".html") : depth > 1 && e.isDirectory() && !e.name.startsWith(".") && !SKIP_DIRS.has(e.name) && hasHtml(root, `${rel}/${e.name}`, depth - 1)));
+}
+
+function hasUiDependency(root, dir) {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(root, dir, "package.json"), "utf8"));
+    return UI_DEPS.some((d) => pkg?.dependencies?.[d] || pkg?.devDependencies?.[d]);
+  } catch {
+    return false;
+  }
+}
+
+export function detectWebUi(root) {
+  const paths = [];
+  const add = (glob) => paths.includes(glob) || paths.push(glob);
+  const top = subdirs(root, "");
+  for (const d of UI_DIRS) if (top.includes(d)) add(`${d}/**`);
+  if (top.includes("templates") && hasHtml(root, "templates")) add("templates/**/*.html");
+  for (const d of ["public", "static"]) if (top.includes(d) && hasHtml(root, d)) add(`${d}/**/*.html`);
+  for (const one of top) {
+    if (hasUiDependency(root, one)) add(`${one}/**`);
+    else for (const two of subdirs(root, one)) if (hasUiDependency(root, two)) add(`${two}/**`);
+  }
+  // A front-end dependency in the root package.json names no folder: it counts only when nothing else was found.
+  if (!paths.length && hasUiDependency(root, "")) add(top.includes("src") ? "src/**" : "**");
+  return paths;
+}
+
+// A file path that a glob from `detectWebUi` matches, to test it against the `paths` of a verification entry.
+export const uiSample = (glob) => glob.replace(/\*\*\//g, "").replace(/\*+/g, "x");
+
+const SCREENSHOT_ARTIFACT = "labeled Before and After screenshots of the views the change affects, from the capture command";
+
+function proposeVerification(root, stacks) {
+  const paths = detectWebUi(root);
+  if (!paths.length) return [];
+  const command = stacks.some((s) => s.stack === "npm" && !s.dir) ? "npm run screenshots" : "./scripts/screenshots.sh";
+  return [{ name: "screenshots", paths, artifact: SCREENSHOT_ARTIFACT, command }];
+}
+
 export function proposeBaseline(root) {
   const stacks = detectStacks(root);
   const checks = mergeChecks(stacks.map(({ stack, dir }) => ({ stack, dir, checks: STACKS[stack].checks(root, dir) })));
   const seen = new Set();
   const presets = stacks.filter(({ stack }) => !seen.has(stack) && seen.add(stack)).flatMap(({ stack }) => STACKS[stack].presets.map((p) => ({ stack, ...p })));
-  return { stacks, checks, ci: { path: CI_PATH, text: stacks.length ? ciTemplate(stacks, checks) : "" }, presets };
+  return { stacks, checks, ci: { path: CI_PATH, text: stacks.length ? ciTemplate(stacks, checks) : "" }, presets, verification: proposeVerification(root, stacks) };
+}
+
+export const NO_STACK = "No stack detected (no go.mod, pom.xml, build.gradle, package.json, Cargo.toml or pyproject.toml): nothing to propose.";
+
+function formatVerification(entries) {
+  const out = ["Proposed verification entry (printed only; add it to .github/apm.example.yml by PR when you choose it):"];
+  for (const v of entries) {
+    out.push(`  name: ${v.name}`, `  paths: ${v.paths.join(", ")}`, `  command: ${v.command}`, `  artifact: ${v.artifact}`);
+    out.push(`  The repository must add the capture script or command that \`${v.command}\` names. The command and the artifact text are placeholders.`);
+  }
+  return out;
 }
 
 export function formatProposal(p) {
-  if (!p.stacks.length) return "No stack detected (no go.mod, pom.xml, build.gradle, package.json, Cargo.toml or pyproject.toml): nothing to propose.";
+  if (!p.stacks.length) return p.verification.length ? formatVerification(p.verification).join("\n") : NO_STACK;
   const out = [`Detected: ${p.stacks.map((s) => `${s.stack} (${s.marker})`).join(", ")}`, "", "Proposed checks (apm-flow init --checks writes them to .github/apm.example.yml):"];
   const names = Object.keys(p.checks);
   if (!names.length) out.push("  none (no package.json defines a typecheck, lint or test script)");
@@ -177,5 +241,6 @@ export function formatProposal(p) {
     out.push("", "Recommended lint presets (never written by init; enable them yourself):");
     for (const x of p.presets) out.push(`  ${x.stack}: ${x.name}: ${x.text}`);
   }
+  if (p.verification.length) out.push("", ...formatVerification(p.verification));
   return out.join("\n");
 }

@@ -33,7 +33,7 @@ test("config schema: unknown keys are warnings with a suggestion, wrong types ar
   assert.ok(r.warnings.some((w) => w.startsWith("reprot: unknown key (did you mean report?)")));
   assert.ok(r.errors.some((e) => e.startsWith("dispatch.capacity.implementer: a whole number")));
   assert.ok(r.errors.includes("quota.pausePercent: at most 100"));
-  assert.deepEqual(validateValue({ dispatch: { roles: { implementor: "claude" } } }).errors, ['dispatch.roles.implementor: "implementor" is not one of implementer, planner, verifier, reviewer, setup (did you mean implementer?)']);
+  assert.deepEqual(validateValue({ dispatch: { roles: { implementor: "claude" } } }).errors, ['dispatch.roles.implementor: "implementor" is not one of implementer, planner, verifier, reviewer, setup, follow-up (did you mean implementer?)']);
   assert.equal(suggest("zzz", ["report"]), null);
   // Open provider blocks accept adapter keys the kit does not list.
   assert.deepEqual(validateValue({ providers: { claude: { someNewKey: 1, tiers: { light: "haiku" } } } }), { errors: [], warnings: [] });
@@ -81,11 +81,12 @@ test("config schema: coherence keeps roles and reviewers inside the allowed prov
   assert.deepEqual(coherence({ dispatch: { provider: "claude", roles: { reviewer: ["codex"] } } }), []);
 });
 
-test("config schema: dispatch.maxImplementers is a stale-key error that names apm-flow migrate", () => {
+test("config schema: dispatch.maxImplementers is a warning that names apm-flow migrate; a bad value is still an error", () => {
   const r = validateValue({ dispatch: { maxImplementers: 2 } });
-  assert.deepEqual(r.warnings, []);
-  assert.equal(r.errors.length, 1);
-  assert.match(r.errors[0], /^dispatch\.maxImplementers: removed; run `apm-flow migrate` .* dispatch\.capacity\.implementer$/);
+  assert.deepEqual(r.errors, []);
+  assert.equal(r.warnings.length, 1);
+  assert.match(r.warnings[0], /^dispatch\.maxImplementers: renamed to dispatch\.capacity\.implementer; .*`apm-flow migrate`/);
+  assert.match(validateValue({ dispatch: { maxImplementers: "two" } }).errors[0], /^dispatch\.capacity\.implementer: a whole number/);
   assert.equal((kitDefaults().dispatch as { capacity: { implementer: number } }).capacity.implementer, 5);
 });
 

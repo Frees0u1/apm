@@ -49,3 +49,66 @@ test("permissions explain '<command>' still works, and both forms together are r
   assert.notEqual(both.status, 0);
   assert.match(both.stderr, /permissions explain <role>/);
 });
+
+test("permissions explain shows why a wait is held: unreadable names the construct, escapes-worktree stays for a real escape (#2007)", () => {
+  const loop = 'for k in $(grep -o x f | tr -d " "); do grep -rqF "$k" client || echo "$k"; done';
+  const held = explainJson("implementer", loop);
+  assert.equal(held.decision, "ask");
+  assert.equal(held.held, "unreadable");
+  assert.match(held.heldWhy, /for loop over a command substitution/);
+  const text = cli(root, "permissions", "explain", "implementer", loop);
+  assert.match(text.stdout, /held: +unreadable/);
+  assert.match(text.stdout, /held why: +a for loop over a command substitution/);
+  const safe = explainJson("implementer", loop.replace('-rqF "$k"', '-rqF -- "$k"'));
+  assert.equal(safe.decision, "allow");
+  assert.equal(safe.held, null);
+  assert.equal(explainJson("setup", "touch /elsewhere/file").held, "escapes-worktree");
+});
+
+test("supervisor reads a decoded file through a pipe; every write or file form keeps its ask (#2072)", () => {
+  const api = "gh api repos/o/r/contents/a.mjs --jq .content";
+  for (const flag of ["-d", "-D", "--decode"]) {
+    assert.equal(explainJson("supervisor", `${api} | base64 ${flag} | grep -n x`).decision, "allow", flag);
+  }
+  assert.equal(explainJson("supervisor", "gh pr diff 1 --repo o/r | grep -n x").decision, "allow");
+  for (const line of ["gh pr diff 1 --repo o/r > .apm/tmp/pr.diff", "base64 -d > x", "base64 -d -o x", "base64 --decode file", "base64 -i file -d"]) {
+    assert.equal(explainJson("supervisor", line).decision, "ask", line);
+  }
+  assert.equal(explainJson("supervisor", "awk 1 /private/tmp/pr.diff").decision, "ask");
+  // xargs adds stdin words to the decode command (`-o <path>`, a file operand), so it is no bare filter.
+  for (const line of ["echo -o x | xargs base64 -d", "echo f | xargs base64 -d"]) {
+    assert.equal(explainJson("supervisor", line).decision, "ask", line);
+  }
+});
+
+test("the explain hint never holds the text null (#2072)", () => {
+  const joined = explainJson("supervisor", "base64 -d -o x");
+  assert.ok(joined.hint && !joined.hint.includes("null"), joined.hint);
+  assert.match(joined.hint, /command base64 \*/);
+  const bare = explainJson("supervisor", "$(echo base64) -d -o x");
+  assert.ok(!String(bare.hint).includes("null"), bare.hint);
+  assert.ok(!String(bare.hint).includes('match: "command'), bare.hint);
+});
+
+test("stdin fold and version reads", () => {
+  const allowed = [
+    "gh pr diff 1 --repo o/r | grep x | fold -w 200",
+    "apm-flow --version", "node bin/apm-flow.mjs --version",
+    ...["", " -b", " -s", " -w 200", " -w200", " -bsw 200", " --bytes",
+      " --spaces", " --width=200", " --width 200"].map((option) => "fold" + option),
+  ];
+  const blocked = [
+    "fold -w 200 /etc/passwd", "fold -w 200 < /etc/passwd", "echo x | fold > /etc/file",
+    "echo /etc/passwd | xargs fold -w 200", "env fold", "env apm-flow --version",
+    "npx apm-flow --version", "apm-flow --version extra",
+    "node /outside/bin/apm-flow.mjs --version", "node ../bin/apm-flow.mjs --version",
+    "node ~/bin/apm-flow.mjs --version",
+  ];
+  const readOnlyBlocked = ["fold file", "fold --", "echo x | fold > file", "apm-flow --version > file"];
+  for (const role of ["supervisor", "implementer", "setup"]) {
+    const decision = (line) => explainJson(role, line).decision;
+    for (const line of allowed) assert.equal(decision(line), "allow", role + " " + line);
+    const writer = role === "implementer" || role === "setup";
+    for (const line of writer ? blocked : [...blocked, ...readOnlyBlocked]) assert.notEqual(decision(line), "allow", role + " " + line);
+  }
+});

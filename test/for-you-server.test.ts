@@ -6,7 +6,7 @@ import test from "node:test";
 import { createApm, PR_LIST_MS, PUSH_MS, type ApmDeps } from "../server/apm.ts";
 import { forYouPr } from "../server/for-you.ts";
 import { HEARTBEAT_MS, isHeartbeat } from "../shared/heartbeat.ts";
-import { forYouFeed, prSchema, type Decision, type ForYouFeed, type Pr, type RunRow } from "../shared/contracts.ts";
+import { sidebarSummarySchema, forYouFeed, prSchema, type Decision, type ForYouFeed, type Pr, type RunRow } from "../shared/contracts.ts";
 
 const REPO = "acme/widgets";
 const AT = "2026-12-24T10:00:00.000Z";
@@ -77,6 +77,61 @@ async function subscribe(f: ReturnType<typeof fakes>) {
   await apm.watchForYou(REPO, (e) => void (isHeartbeat(e) || pushed.push(e)), ctl.signal);
   return { apm, pushed, ctl };
 }
+
+test("sidebar reports a failed first PR read even when the sidebar panel succeeds", async () => {
+  const f = fakes();
+  f.state.prsError = "gh: HTTP 502";
+  const read = f.deps.read;
+  const apm = createApm({
+    ...f.deps,
+    read: (checkout, op, args) => op === "panel-sidebar"
+      ? Promise.resolve({
+        at: AT, stale: false, paused: false, supervisorMode: "idle", supervisorOnline: false,
+        decisions: 0, supervisorDecisions: 0, toApprove: 0, runs: 1, day: { opened: [], merged: [] },
+      })
+      : read(checkout, op, args),
+  });
+  const ctl = new AbortController();
+  const events: unknown[] = [];
+  await apm.watchSidebar([REPO], 0, (e) => void events.push(e), ctl.signal);
+  const first = sidebarSummarySchema.parse(events[0]);
+  assert.equal(first.running, 1);
+  assert.deepEqual(first.errors, [{ repo: REPO, message: "gh: HTTP 502" }]);
+  assert.equal(first.engine.error, 1);
+  f.state.prsError = null;
+  apm.prsChanged(REPO);
+  await settle();
+  const recovered = sidebarSummarySchema.parse(events.at(-1));
+  assert.deepEqual(recovered.errors, []);
+  assert.equal(recovered.needsYou, 1);
+  ctl.abort();
+});
+
+test("sidebar shares the For you PR list, including changes, and releases its listener", async () => {
+  const f = fakes();
+  const { apm, pushed, ctl } = await subscribe(f);
+  const sidebar = new AbortController();
+  const events: unknown[] = [];
+  await apm.watchSidebar([REPO], 0, (e) => void (isHeartbeat(e) || events.push(e)), sidebar.signal);
+  const model = pushed[0].forYou;
+  const first = sidebarSummarySchema.parse(events[0]);
+  assert.equal(first.needsYou, model.needsYou.total);
+  assert.equal(first.inFlight, model.inFlight.length);
+  assert.equal(f.prsCalls(), 1);
+  f.state.clock += PR_LIST_MS;
+  apm.changed(REPO);
+  await settle();
+  assert.equal(f.prsCalls(), 1);
+  f.state.prs = [pr({ checks: "pending" })];
+  apm.prsChanged(REPO);
+  await settle();
+  assert.equal(f.prsCalls(), 2);
+  assert.equal(sidebarSummarySchema.parse(events.at(-1)).inFlight, 1);
+  ctl.abort();
+  sidebar.abort();
+  apm.prsChanged(REPO);
+  assert.equal(f.prsCalls(), 2);
+});
 
 test("for-you server: apm.for-you pushes the model checked by the shared schema (AC-1)", async () => {
   assert.equal(forYouFeed.name, "apm.for-you");

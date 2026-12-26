@@ -15,6 +15,7 @@
     "index.server.tsx",
     "client/",
     "server/",
+    "web/",
     "shared/",
     "bin/",
     "workflow/",

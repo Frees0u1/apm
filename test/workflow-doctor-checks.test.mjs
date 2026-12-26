@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { blockedCheck, checksCheck, commandsTestCheck, depsCheck, depsState, pluginPinCheck, reviewPathsCheck, runDoctor } from "../workflow/lib/doctor.mjs";
+import { blockedCheck, checksCheck, commandsTestCheck, depsCheck, depsState, pluginPinCheck, reviewPathsCheck, runDoctor, verificationUiCheck } from "../workflow/lib/doctor.mjs";
 import { DEFAULT_DOMAINS } from "../shared/config-schema.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
 import { useLocalProfile } from "./profile-helper.mjs";
@@ -40,6 +40,38 @@ test("commandsTestCheck: an empty or blank commands.test is one warning with the
   const set = commandsTestCheck({ commands: { test: "go test ./..." } });
   assert.deepEqual([set.ok, set.level, set.fix], [true, "warn", null]);
   assert.match(set.detail, /go test \.\/\.\.\./);
+});
+
+test("verificationUiCheck: a web UI with no matching verification entry is a warning naming init --propose; a match or no UI passes (#2070 AC-3)", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-vui-"));
+  try {
+    assert.equal(verificationUiCheck({ verification: [] }, dir).ok, true);
+    fs.mkdirSync(path.join(dir, "client"));
+    fs.writeFileSync(path.join(dir, "client", "app.js"), "");
+    const warn = verificationUiCheck({ verification: [] }, dir);
+    assert.equal(warn.id, "verification.ui");
+    assert.equal(warn.ok, false);
+    assert.equal(warn.level, "warn");
+    assert.match(warn.fix, /apm-flow init --propose/);
+    const other = [{ name: "x", paths: ["docs/**"], artifact: "a", command: "c" }];
+    assert.equal(verificationUiCheck({ verification: other }, dir).ok, false);
+    const match = [{ name: "shots", paths: ["client/**"], artifact: "a", command: "npm run screenshots" }];
+    assert.equal(verificationUiCheck({ verification: match }, dir).ok, true);
+    assert.equal(verificationUiCheck({}, dir).ok, false);
+    // An extension-scoped entry covers the folder.
+    const ext = [{ name: "shots", paths: ["client/**/*.tsx", "client/**/*.css"], artifact: "a", command: "npm run screenshots" }];
+    assert.equal(verificationUiCheck({ verification: ext }, dir).ok, true);
+    // A covering entry whose ./ script is missing warns, and passes once the script exists.
+    const script = [{ name: "shots", paths: ["client/**"], artifact: "a", command: "./scripts/screenshots.sh" }];
+    const gone = verificationUiCheck({ verification: script }, dir);
+    assert.equal(gone.ok, false);
+    assert.match(gone.detail, /\.\/scripts\/screenshots\.sh. does not exist/);
+    fs.mkdirSync(path.join(dir, "scripts"));
+    fs.writeFileSync(path.join(dir, "scripts", "screenshots.sh"), "");
+    assert.equal(verificationUiCheck({ verification: script }, dir).ok, true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("checksCheck: a program that does not resolve is a warning naming the check", () => {
@@ -163,7 +195,7 @@ test("runDoctor threads active and expired quiesce markers into skills drift che
     });
     const skillPath = path.join(skillsDir, "apm-work-issue", "SKILL.md");
     fs.mkdirSync(path.dirname(skillPath), { recursive: true });
-    fs.writeFileSync(skillPath, "---\nname: apm-work-issue\nmetadata:\n  version: 0.0.1\n  contract: old\n---\n");
+    fs.writeFileSync(skillPath, "---\nname: apm-work-issue\nmetadata:\n  version: 99.0.0\n  contract: old\n---\n");
     const probe = {
       run: (c) => (c === "git" ? { ok: true, out: "git version 2.45.0" } : c === "gh" ? { ok: true, out: "gh version 2.69.0" } : { ok: true, out: "1.0.0" }),
       which: () => "/usr/local/bin/x",

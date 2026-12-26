@@ -1328,6 +1328,86 @@ test("broker: a skill script and a listing find are decided the same in every ro
   }
 });
 
+test("broker: `uv run python <skill script>` is decided like `python3 <skill script>` (#2108)", () => {
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "apm-skills-")));
+  try {
+    const skills = path.join(home, ".claude", "skills");
+    const outside = path.join(home, "elsewhere");
+    for (const f of [path.join(skills, "s", "scripts", "x.py"), path.join(outside, "c.py")]) {
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      fs.writeFileSync(f, "");
+    }
+    fs.symlinkSync(outside, path.join(skills, "link"));
+    const builtin = [{ entry: skills, source: "built-in skills", dirs: [skills, fs.realpathSync(skills)], checked: true }];
+    const wt = path.join(home, ".paseo", "worktrees", "x", "agent-issue-1");
+    fs.mkdirSync(wt, { recursive: true });
+    // The host's realpath gives null for a name that does not exist.
+    const realpath = (p) => { try { return fs.realpathSync(p); } catch { return null; } };
+    const ctx = { worktree: wt, repo: path.join(home, "r"), home, defaultBranch: "main", realpath, readable: builtin, kit: [skills] };
+    const askr = (role, command, extra = {}) => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request: bash(command), ctx: { ...ctx, ...extra } });
+    const readRoles = ["planner", "verifier", "reviewer"];
+    const script = "~/.claude/skills/s/scripts/x.py";
+    // AC-1: a writer gets the decision of `python3`. A read role keeps waiting: uv syncs the worktree's project first, and
+    // a build backend or a path dependency in a PR's pyproject.toml runs code from the PR.
+    fs.writeFileSync(path.join(wt, "pyproject.toml"), "[project]\nname = \"x\"\n");
+    for (const role of ["implementer", "setup"]) {
+      for (const py of ["python", "python3"]) {
+        for (const args of [".apm/tmp/plan.md", "'a b.md' \"q.md\""]) {
+          const d = askr(role, `uv run ${py} ${script} ${args}`);
+          const direct = askr(role, `python3 ${script} ${args}`);
+          assert.deepEqual([d.decision, d.rule], [direct.decision, direct.rule], `${role}: ${py} ${args}`);
+          assert.deepEqual([d.decision, d.rule], ["approve", "rule:local-command"], `${role}: ${py} ${args}`);
+        }
+      }
+    }
+    for (const role of readRoles) {
+      for (const py of ["python", "python3"]) assert.notEqual(askr(role, `uv run ${py} ${script} .apm/tmp/plan.md`).decision, "approve", `${role}: ${py}`);
+    }
+    // AC-2: outside arguments, URLs and redirects get the decision of `python3` for a writer; the supervisor gets no approval.
+    for (const role of ["implementer", "setup"]) {
+      for (const tail of ["~/elsewhere/c.py", "/etc/hosts", "https://example.com/x", "file:///etc/hosts", "x.md > .apm/tmp/out.txt", "x.md >> y.md", "$X"]) {
+        const d = askr(role, `uv run python ${script} ${tail}`);
+        const direct = askr(role, `python3 ${script} ${tail}`);
+        // A wait names the program in its rule (`needs:command/uv`), so only the decision is compared.
+        assert.equal(d.decision, direct.decision, `${role}: ${tail}`);
+      }
+    }
+    assert.notEqual(askr("supervisor", `uv run python ${script} x.md`).decision, "approve");
+    // AC-3: an option before python or before the script, no script, other uv commands and outer wrappers keep waiting.
+    const waits = [
+      `uv run --with requests python ${script}`, `uv run --index https://x.test python ${script}`, `uv run --python 3.12 python ${script}`,
+      `uv run --script ${script}`, `uv --offline run python ${script}`, `uv run python -i ${script}`, `uv run python -c 'print(1)'`,
+      "uv run python", "uv run python -", `uv run ${script}`, `uv run pytest ${script}`, `uv sync ${script}`, `uv pip install ${script}`,
+      `uv tool run python ${script}`, `uv run python ${script} && uv sync`, `uv run python3.12 ${script}`,
+      // A uv variable names the program to run or the index to install from.
+      `UV_PYTHON=.apm/tmp/py uv run python ${script}`, `UV_INDEX=https://x.test/simple uv run python ${script}`, `UV_NO_SYNC=1 uv run python ${script}`,
+    ];
+    for (const role of [...readRoles, "implementer", "setup"]) {
+      for (const c of waits) assert.notEqual(askr(role, c).decision, "approve", `${role}: ${c}`);
+      // A wrapper (a variable after `env` too) and a program that is not named `uv` but ends in `/uv`: the part is not the uv form.
+      for (const w of [
+        "env", "env UV_INDEX=https://x.test/simple", "env UV_PYTHON=.apm/tmp/py", "env -C /etc", "time -p", "nice",
+        "./uv run python", "scripts/uv run python", "/tmp/x/uv run python", ".apm/tmp/uv run python", "~/.local/bin/uv run python",
+      ]) {
+        const c = w.endsWith("python") ? `${w} ${script}` : `${w} uv run python ${script}`;
+        assert.notEqual(askr(role, c).decision, "approve", `${role}: ${c}`);
+      }
+    }
+    // An outer xargs is a wrapper too: `xargs python3 <skill script>` is approved for a writer, the uv form waits.
+    for (const role of [...readRoles, "implementer", "setup"]) assert.notEqual(askr(role, `echo x | xargs uv run python ${script}`).decision, "approve", role);
+    // AC-4: a project script, a script outside the skills directories, a link out, `..`, an expansion and a missing real path.
+    for (const role of [...readRoles, "implementer", "setup"]) {
+      for (const c of [
+        "uv run python scripts/x.py", "uv run python .apm/tmp/x.py", "uv run python ~/elsewhere/c.py", "uv run python ~/.claude/skills/link/c.py",
+        "uv run python ~/.claude/skills/s/../link/c.py", "uv run python ~/.claude/skills/$X/scripts/x.py", "uv run python ~/.claude/skills/s/scripts/missing.py",
+      ]) assert.notEqual(askr(role, c).decision, "approve", `${role}: ${c}`);
+      assert.notEqual(askr(role, `uv run python ${script}`, { realpath: undefined }).decision, "approve", `${role}: no realpath`);
+    }
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test("broker: an unclosed [ in a line's text is a literal, not a broken glob that throws (#298)", () => {
   const lctx = { worktree: "/h/.paseo/worktrees/x/agent-issue-1", repo: "/r", home: "/h", defaultBranch: "main" };
   const askl = (command) => decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), request: bash(command), ctx: lctx });
@@ -2151,6 +2231,78 @@ test("broker: a loop over $(ls) of a readable directory and case ... esac are ju
     "for f in $(ls); do cat $(tee $f); done", "for f in $(ls); do cat `tee $f`; done"]) assert.equal(x(cmd), null, cmd);
 });
 
+test("broker: a measuring run in .apm/tmp is not held, the same run in the system temp area is (#2042)", () => {
+  const decision = (cmd) => decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), grants: [], request: bash(cmd), ctx: { ...ctx, unattended: false } });
+  const steps = (dir) => [`node ${dir}/bench.mjs ${dir}/scratch`, `node --cpu-prof --cpu-prof-dir ${dir}/prof ${dir}/bench.mjs ${dir}/scratch`, `rm -rf ${dir}/prof`];
+  for (const cmd of steps(".apm/tmp")) assert.notEqual(decision(cmd).held, "escapes-worktree", cmd);
+  for (const cmd of [...steps("/tmp/apm-bench"), ...steps("$TMPDIR/apm-bench")]) assert.equal(decision(cmd).held, "escapes-worktree", cmd);
+});
+
+test("broker: a loop over a read-only $(...) is written out, and a line the broker cannot read is unreadable, not escapes-worktree (#2007)", () => {
+  const c = { ...ctx, home: "/h", state: "/home/u/.local/state/apm/o-r" };
+  const decision = (cmd, role = "implementer", extra = {}) => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), grants: [], request: bash(cmd), ctx: { ...c, unattended: false, ...extra } });
+  const readable = (p) => { const f = path.resolve(c.worktree, p); return f === c.worktree || f.startsWith(`${c.worktree}/`); };
+  const x = (cmd) => expandLoop(cmd, c, { readable });
+  const SUB = "grep -oE 'x' client/i18n/catalogs/en.ts | tr -d ' '";
+  // AC-1: the issue's own loop uses `$k` as a grep pattern without `--`, so the broker holds it, and says why.
+  const issue = `for k in $(${SUB}); do grep -rqF "$k" client || echo "$k"; done`;
+  assert.equal(x(issue), null);
+  for (const role of ["implementer", "supervisor"]) {
+    const d = decision(issue, role);
+    assert.equal(d.decision, "pending", role);
+    assert.equal(d.held, "unreadable", role);
+    assert.match(d.heldWhy, /for loop over a command substitution/, role);
+    assert.notEqual(d.held, "escapes-worktree");
+  }
+  assert.equal(decision(issue, "implementer", { unattended: true }).decision, "pending", "unattended-allow does not settle it");
+  // AC-2: with `--` or `-e` the pattern is text: the substitution is a line of its own and the body is written out once.
+  for (const body of ['grep -rqF -- "$k" client || echo "$k"', 'grep -rqF -e "$k" client || echo "$k"', 'echo "$k"']) {
+    const cmd = `for k in $(${SUB}); do ${body}; done`;
+    assert.equal(x(cmd), `${SUB}\n${body.replaceAll('"$k"', '"apm-subst-item"')}`, body);
+    for (const role of ["implementer", "reviewer", "verifier"]) assert.equal(decision(cmd, role).decision, "approve", `${role}: ${cmd}`);
+  }
+  // `printf` takes `$k` as data after a fixed format; the loop is written out (whether a role may run printf is another rule).
+  assert.equal(x(`for k in $(${SUB}); do printf '%s\\n' "$k"; done`), `${SUB}\nprintf '%s\\n' "apm-subst-item"`);
+  // AC-3: a read outside the worktree stays escapes-worktree, in the list and in the body.
+  for (const cmd of ["for k in $(cat /etc/passwd); do echo \"$k\"; done", "for f in a b; do cat /etc/$f; done"]) {
+    // The implementer is denied an outside read by its rule `read-outside`; a role without it waits, held as escapes-worktree.
+    assert.equal(decision(cmd).decision, "deny", cmd);
+    const d = decision(cmd, "setup");
+    assert.equal(d.decision, "pending", cmd);
+    assert.equal(d.held, "escapes-worktree", cmd);
+    assert.equal(d.heldWhy, undefined, cmd);
+  }
+  // AC-4: `$k` as a path, a possible option or an unquoted word is not written out.
+  for (const body of ['cat "$k"', 'grep "$k" f', 'grep -rqF "$k" client', 'grep -f -- "$k" client', 'grep -e x -- "$k"', 'grep --regexp=x -- "$k" client', 'rg -q -- "$k" client', 'head "$k"', "echo $k", "grep -- $k client", 'echo "x$k"', 'echo "$k"x', 'echo "a $k b"', "echo '$k'",
+    'echo "$k" > "$k"', 'printf -v k "$k"', 'printf -v PATH "$k"; cat f', 'echo "$(cat "$k")"', 'FOO="$k" echo a', 'for g in "$k"; do echo x; done', 'echo "$k" | xargs rm', 'grep -- -e "$k"', 'grep -f x -e "$k"', 'printf "$k" PATH %s bin; cat f', 'printf -- "$k"', 'printf "$k"', 'printf "%s %s" "$k"; for k in a; do echo x; done', 'k=/etc/x; cat f', 'cat f; ${k}x']) {
+    const cmd = `for k in $(${SUB}); do ${body}; done`;
+    assert.equal(x(cmd), null, body);
+    const d = decision(cmd);
+    assert.equal(d.decision, "pending", body);
+    assert.equal(d.held, "unreadable", body);
+    assert.ok(d.heldWhy, body);
+  }
+  // A substitution loop leaves its last value in the variable: another loop of the line with the same name is not written out.
+  for (const cmd of [`for k in safe; do for k in $(${SUB}); do echo "$k"; done; cat "$k"; done`, `for k in $(${SUB}); do for k in a b; do echo x; done; echo "$k"; done`,
+    `for k in a; do echo x; done; for k in $(${SUB}); do echo "$k"; done`, `for k in $(${SUB}); do echo "$k"; done; for k in a; do echo x; done`]) {
+    assert.equal(x(cmd), null, cmd);
+    assert.equal(decision(cmd).held, "unreadable", cmd);
+  }
+  assert.notEqual(x(`for k in $(${SUB}); do echo "$k"; done; for j in a; do echo x; done`), null);
+  // A body that does not use `$k` at all is written out, and a read-only program that is not on the list is still judged as a unit.
+  assert.equal(x(`for k in $(${SUB}); do echo done; done`), `${SUB}\necho done`);
+  assert.equal(decision("for k in $(ls -l); do wc -l f; done").decision, "approve");
+  assert.equal(decision("for k in $(curl http://example.com); do echo \"$k\"; done").decision, "pending");
+  assert.equal(decision(`for k in $(echo a > /etc/x); do echo done; done`).held, "escapes-worktree");
+  // A line that is not a loop and is only unreadable: a hidden substitution with no outside path, a brace or a heredoc.
+  const sub = decision("cat $(uname)");
+  assert.equal(sub.held, "unreadable");
+  assert.match(sub.heldWhy, /substitution/);
+  const outsideSub = decision("cat /etc/passwd $(uname)");
+  assert.notEqual(outsideSub.held, "unreadable");
+  assert.equal(decision("while true; do echo a; done | cat").held, "unreadable");
+});
+
 test("broker: while-read loops, <(...) and inline functions are judged by the commands they run (#670)", () => {
   const state = "/home/u/.local/state/apm/o-r";
   const c = { ...ctx, home: "/h", state, kit: ["/h/.claude/skills"] };
@@ -2581,5 +2733,28 @@ test("git revert and a git --output file inside the worktree are writes; outside
   }
   for (const cmd of ["git -C sub diff --output=/tmp/x.txt", "git -C sub diff --output=~/x.txt", "git -C sub diff --output=$HOME/x.txt"]) {
     assert.deepEqual([ask("implementer", bash(cmd)).decision, ask("implementer", bash(cmd)).rule], ["deny", "rule:git-output outside"], cmd);
+  }
+});
+
+test("stdin fold and version reads", () => {
+  const allowed = [
+    "gh pr diff 1 --repo o/r | grep x | fold -w 200",
+    "apm-flow --version", "node bin/apm-flow.mjs --version",
+    ...["", " -b", " -s", " -w 200", " -w200", " -bsw 200", " --bytes",
+      " --spaces", " --width=200", " --width 200"].map((option) => "fold" + option),
+  ];
+  const blocked = [
+    "fold -w 200 /etc/passwd", "fold -w 200 < /etc/passwd", "echo x | fold > /etc/file",
+    "echo /etc/passwd | xargs fold -w 200", "env fold", "env apm-flow --version",
+    "npx apm-flow --version", "apm-flow --version extra",
+    "node /outside/bin/apm-flow.mjs --version", "node ../bin/apm-flow.mjs --version",
+    "node ~/bin/apm-flow.mjs --version",
+  ];
+  const readOnlyBlocked = ["fold file", "fold --", "echo x | fold > file", "apm-flow --version > file"];
+  for (const role of ROLES) {
+    const decision = (line) => ask(role, bash(line)).decision;
+    for (const line of allowed) assert.equal(decision(line), "approve", role + " " + line);
+    const writer = role === "implementer" || role === "setup";
+    for (const line of writer ? blocked : [...blocked, ...readOnlyBlocked]) assert.notEqual(decision(line), "approve", role + " " + line);
   }
 });

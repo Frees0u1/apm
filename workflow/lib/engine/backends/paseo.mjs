@@ -17,7 +17,8 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import { connectPaseo } from "../../../../server/paseo-connect.mjs";
-import { ensureAgentProject, listAllWorkspaces } from "../../../../server/paseo-workspace.mjs";
+import { agentProjectName, DRAFT_REQUEST_TITLE, ensureAgentProject, listAllWorkspaces } from "../../../../server/paseo-workspace.mjs";
+export { agentProjectName, DRAFT_REQUEST_TITLE };
 import { acceptsOutputSchema, BYPASS_MODES, hasObservableSkills, paseoModeAlias, PROVIDER_IDS, providerFor } from "../../providers/index.mjs";
 import { realPath } from "../../paths.mjs";
 import { toPaseo } from "../models.mjs";
@@ -151,7 +152,7 @@ function museSkillName(content) {
 // call (`detail.filePath === "read_skill"` with `<read-skill-result name="..." status="ok">`), a read of
 // `<skillsDir>/<name>/SKILL.md` (agy), or a shell command naming that file (Codex). Entries before `since` are ignored.
 // One result per name, the first load. [{ name, via, at }].
-export function skillsIn(entries = [], { since = null, skillsDirs = [] } = {}) {
+function skillsIn(entries = [], { since = null, skillsDirs = [] } = {}) {
   const from = since ? Date.parse(since) : NaN;
   const home = (process.env.HOME || os.homedir() || "").replace(/\\/g, "/").replace(/\/+$/, "");
   const dirs = skillsDirs
@@ -261,11 +262,11 @@ export function usageFromMuseCli(stdout, providerId = "muse", now = Date.now()) 
 }
 
 // The real runner of a usage probe: the CLI's stdout, or a throw (missing binary, non-zero exit, timeout).
-export const CLI_USAGE_TIMEOUT_MS = 10_000;
+const CLI_USAGE_TIMEOUT_MS = 10_000;
 export const cliUsageRunner = () => (command, args) => new Promise((resolve, reject) => {
   execFile(command, args, { timeout: CLI_USAGE_TIMEOUT_MS, maxBuffer: 1 << 20 }, (err, stdout) => (err ? reject(err) : resolve(String(stdout))));
 });
-export const CLI_USAGE_TTL_MS = 5 * 60_000;
+const CLI_USAGE_TTL_MS = 5 * 60_000;
 
 // The waits before each reconnect of a read that failed on a broken connection: at most this many tries, 3.5 s in all.
 export const RECONNECT_BACKOFF_MS = [500, 1000, 2000];
@@ -280,9 +281,11 @@ export function paseoBackend(initialApi, { client: initialClient = null, reconne
   // The newest CLI usage read per provider, a success or a failure, for CLI_USAGE_TTL_MS: { at (ms), entry }. Each tick
   // may run in a new process, so the caller keeps it (usage.json `cliUsage`) and passes it back as opts.cliUsage.
   const cliCache = new Map();
-  const cliEntry = async (adapter, prior) => {
-    const hit = [cliCache.get(adapter.id), prior].filter((h) => Number.isFinite(h?.at)).sort((a, b) => b.at - a.at)[0];
-    if (hit && now() - hit.at < CLI_USAGE_TTL_MS && now() >= hit.at) { cliCache.set(adapter.id, hit); return hit.entry; }
+  const cliEntry = async (adapter, prior, force = false) => {
+    if (!force) {
+      const hit = [cliCache.get(adapter.id), prior].filter((h) => Number.isFinite(h?.at)).sort((a, b) => b.at - a.at)[0];
+      if (hit && now() - hit.at < CLI_USAGE_TTL_MS && now() >= hit.at) { cliCache.set(adapter.id, hit); return hit.entry; }
+    }
     let entry = null;
     try {
       entry = usageFromMuseCli(await cliUsage(adapter.usageProbe.command, adapter.usageProbe.args), adapter.paseoId, now());
@@ -293,7 +296,7 @@ export function paseoBackend(initialApi, { client: initialClient = null, reconne
     return entry;
   };
   // Paseo's measured windows win; the CLI entry fills a provider Paseo reports no measured window for.
-  const withCliUsage = async (result, wanted = null, prior = {}) => {
+  const withCliUsage = async (result, wanted = null, prior = {}, forced = null) => {
     if (!cliUsage) return result;
     const providers = result?.providers ?? [];
     const added = [];
@@ -303,7 +306,7 @@ export function paseoBackend(initialApi, { client: initialClient = null, reconne
       if (!adapter?.usageProbe || (wanted && !wanted.has(adapter.paseoId))) continue;
       const own = providers.find((p) => p.providerId === adapter.paseoId);
       if (own?.windows?.some((w) => typeof w?.usedPct === "number" || typeof w?.remainingPct === "number")) continue;
-      const entry = await cliEntry(adapter, prior?.[adapter.id]);
+      const entry = await cliEntry(adapter, prior?.[adapter.id], Boolean(forced?.has(adapter.paseoId)));
       state[adapter.id] = cliCache.get(adapter.id);
       if (entry) added.push(entry);
     }
@@ -647,6 +650,7 @@ export function paseoBackend(initialApi, { client: initialClient = null, reconne
 
   return {
     kind: PASEO_KIND,
+    ...(typeof client?.restartProvider === "function" ? { restartProvider: (provider) => client.restartProvider(toPaseo(provider).provider) } : {}),
     async sessionModeId(target, mode) {
       return (await modeOf(toPaseo(target).provider, mode)).modeId;
     },
@@ -817,7 +821,12 @@ export function paseoBackend(initialApi, { client: initialClient = null, reconne
     async usage(opts = {}) {
       const result = await paseoUsage(opts);
       // A daemon without the usage RPC (null) still gets the CLI windows of a provider that has a probe.
-      return withCliUsage(result, Array.isArray(opts?.providers) ? new Set(opts.providers) : null, opts?.cliUsage);
+      return withCliUsage(
+        result,
+        Array.isArray(opts?.providers) ? new Set(opts.providers) : null,
+        opts?.cliUsage,
+        Array.isArray(opts?.force) ? new Set(opts.force) : null,
+      );
     },
     dispose() {
       for (const sub of subscriptions.values()) {
@@ -832,6 +841,47 @@ export function paseoBackend(initialApi, { client: initialClient = null, reconne
       cliCache.clear();
     },
   };
+
+  function restoreRefreshTimestamps(ids, prevManual, prevMerged, mergedRefresh) {
+    for (const id of ids) {
+      if (prevManual.get(id) === undefined) manualRefreshAt.delete(id);
+      else manualRefreshAt.set(id, prevManual.get(id));
+      if (prevMerged.get(id) === undefined) delete mergedRefresh[id];
+      else mergedRefresh[id] = prevMerged.get(id);
+    }
+  }
+
+  async function refreshStaleReports({ payload, reports, staleIds, forcedIds, currentNow, mergedRefresh }) {
+    let outPayload = payload;
+    let forcedResult = null;
+    const prevManual = new Map(staleIds.map((id) => [id, manualRefreshAt.get(id)]));
+    const prevMerged = new Map(staleIds.map((id) => [id, mergedRefresh[id]]));
+    for (const id of staleIds) {
+      manualRefreshAt.set(id, currentNow);
+      mergedRefresh[id] = currentNow;
+    }
+    try {
+      const refreshed = await client.listUsageReports({ forceRefresh: true, reportIds: staleIds });
+      const byId = new Map((refreshed?.reports || []).filter((r) => r?.id).map((r) => [r.id, r]));
+      if (byId.size) outPayload = { ...payload, reports: reports.map((r) => byId.get(r.id) ?? r) };
+      if (forcedIds.size) {
+        const refreshedForced = [...forcedIds].filter((id) => byId.has(id));
+        const missingForced = [...forcedIds].filter((id) => !byId.has(id));
+        restoreRefreshTimestamps(missingForced, prevManual, prevMerged, mergedRefresh);
+        forcedResult = {
+          refreshed: refreshedForced,
+          ...(missingForced.length ? { error: `forced refresh returned no report for ${missingForced.join(", ")}` } : {}),
+        };
+      }
+    } catch (e) {
+      log(`usage manual refresh: ${e.message}; keeping cached reports`);
+      if (forcedIds.size) {
+        restoreRefreshTimestamps(forcedIds, prevManual, prevMerged, mergedRefresh);
+        forcedResult = { refreshed: [], error: e.message || "usage manual refresh failed" };
+      }
+    }
+    return { outPayload, forcedResult };
+  }
 
   async function paseoUsage(opts) {
     const beforeNow = now();
@@ -848,34 +898,33 @@ export function paseoBackend(initialApi, { client: initialClient = null, reconne
           if (currentNow - ts >= MANUAL_USAGE_REFRESH_MS || !reportIds.has(id)) manualRefreshAt.delete(id);
         }
         const allowed = Array.isArray(opts?.providers) ? new Set(opts.providers) : null;
+        const forced = Array.isArray(opts?.force) ? new Set(opts.force) : null;
         const priorRefresh = opts?.lastManualRefreshAt && typeof opts.lastManualRefreshAt === "object" ? opts.lastManualRefreshAt : {};
         const mergedRefresh = { ...priorRefresh };
         for (const [id, ts] of manualRefreshAt) mergedRefresh[id] = Math.max(Number(mergedRefresh[id] ?? -Infinity), ts);
+        const forcedIds = new Set();
         const staleIds = reports.filter((r) => {
           if (r?.refresh !== "manual" || typeof r.id !== "string" || !r.id) return false;
           if (allowed && !allowed.has(r.sourceId)) return false;
+          if (forced?.has(r.sourceId)) {
+            forcedIds.add(r.id);
+            return true;
+          }
           const last = Number(mergedRefresh[r.id] ?? -Infinity);
           if (Number.isFinite(last) && currentNow - last < MANUAL_USAGE_REFRESH_MS) return false;
           const at = Date.parse(r.successfulAt ?? r.fetchedAt ?? "");
           if (!Number.isFinite(at) || currentNow - at >= MANUAL_USAGE_REFRESH_MS) return true;
           return (r.report?.windows || []).some((w) => w?.resetsAt && Date.parse(w.resetsAt) <= currentNow);
         }).map((r) => r.id);
-        let outPayload = payload;
-        if (staleIds.length) {
-          for (const id of staleIds) {
-            manualRefreshAt.set(id, currentNow);
-            mergedRefresh[id] = currentNow;
-          }
-          try {
-            const refreshed = await client.listUsageReports({ forceRefresh: true, reportIds: staleIds });
-            const byId = new Map((refreshed?.reports || []).filter((r) => r?.id).map((r) => [r.id, r]));
-            if (byId.size) outPayload = { ...payload, reports: reports.map((r) => byId.get(r.id) ?? r) };
-          } catch (e) {
-            log(`usage manual refresh: ${e.message}; keeping cached reports`);
-          }
-        }
+        const { outPayload, forcedResult } = staleIds.length
+          ? await refreshStaleReports({ payload, reports, staleIds, forcedIds, currentNow, mergedRefresh })
+          : { outPayload: payload, forcedResult: null };
         const result = usageFromReports(outPayload);
-        return Object.keys(mergedRefresh).length ? { ...result, manualRefreshAt: mergedRefresh } : result;
+        return {
+          ...result,
+          ...(Object.keys(mergedRefresh).length ? { manualRefreshAt: mergedRefresh } : {}),
+          ...(forcedResult ? { forced: forcedResult } : {}),
+        };
       } catch (e) {
         log(`usage reports: ${e.message}; using the provider list`);
       }

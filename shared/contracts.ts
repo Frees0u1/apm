@@ -135,7 +135,7 @@ const settingsBase = z.object({
   // from Paseo's workspaces. Not `stats`, which in a repository's config names stats.prices.
   statsCheckouts: z.record(z.string(), z.string()).default({}),
   // The sidebar entry (docs/board.md "Sidebar"): lite is the icon row alone and reads nothing; rich adds a row each for the
-  // engine, open decisions, PRs to approve, runs and merges today, totalled over every board repository.
+  // engine, Needs you, In flight, runs and merges today, totalled over every board repository.
   sidebar: z.enum(["lite", "rich"]).default("lite"),
   // GitHub webhooks (docs/board.md "Live updates"): a listener on this host that GitHub reaches through a reverse
   // proxy or tunnel you run. Off by default; the board then only polls. host 127.0.0.1 accepts local connections only;
@@ -216,7 +216,9 @@ export const sidebarSummarySchema = z.object({
   engine: z.object({ running: z.number(), stopped: z.number(), error: z.number() }),
   // Repositories per supervisor mode; offline: the mode needs its agent now and none is online.
   supervisor: z.object({ idle: z.number(), copilot: z.number(), autopilot: z.number(), offline: z.number() }),
-  decisions: z.number(), toApprove: z.number(), running: z.number(), todayOpened: z.number(), todayMerged: z.number(),
+  needsYou: z.number(), inFlight: z.number(),
+  byRepo: z.array(z.object({ repo: z.string(), needsYou: z.number(), inFlight: z.number() })),
+  running: z.number(), todayOpened: z.number(), todayMerged: z.number(),
   errors: z.array(z.object({ repo: z.string(), message: z.string() })),
 });
 export type SidebarSummary = z.infer<typeof sidebarSummarySchema>;
@@ -543,6 +545,8 @@ export const repoWorkflowSchema = z.object({
   url: z.string(),
   // Problems in the file; the values in effect fall back to defaults for the keys named here.
   error: z.string().nullable(),
+  // A renamed key that the file still has: its value applies under the new name. Optional, so an older board build still parses it.
+  warning: z.string().nullable().optional(),
   workflow: workflowSchema,
 });
 export type RepoWorkflow = z.infer<typeof repoWorkflowSchema>;
@@ -749,8 +753,8 @@ export const webhookStatus = defineRpc({
 // built on the server from an allowlist (server/about.ts); `copy` of a row is its part of that text.
 export const aboutSource = z.enum(["default", "detected", "user"]);
 export type AboutSource = z.infer<typeof aboutSource>;
-// The flow that repairs a problem: Settings › GitHub, the Live updates flow, or Stats (the checkout override).
-export const aboutRepair = z.enum(["github", "live", "stats"]);
+// The flow that repairs a problem: Settings › GitHub, Settings › Web board, the Live updates flow, or Stats (the checkout override).
+export const aboutRepair = z.enum(["github", "live", "stats", "web"]);
 export type AboutRepair = z.infer<typeof aboutRepair>;
 export const aboutRow = z.object({
   label: z.string(), value: z.string(), copy: z.string(), source: aboutSource.nullable(),
@@ -794,12 +798,20 @@ export function draftingChoice(value: Settings["requests"], pick: DraftingPick):
 }
 // The fields the Settings form edits.
 // `statsCheckouts` is not among them: the Stats view saves it on its own (checkoutPatch), so a Board save never writes it back.
-export type BoardDraft = Pick<Settings, "repos" | "ghUser" | "ghPath" | "requests" | "webhook" | "sidebar">;
+export type BoardDraft = Pick<Settings, "repos" | "ghUser" | "ghPath" | "requests" | "webhook" | "sidebar" | "web">;
 // True when the Settings form differs from the saved settings.
 export function boardSettingsDirty(saved: BoardDraft, draft: BoardDraft): boolean {
   return saved.sidebar !== draft.sidebar || saved.repos.join("\n") !== draft.repos.join("\n") || saved.ghUser !== draft.ghUser || saved.ghPath !== draft.ghPath
     || saved.requests.provider !== draft.requests.provider || saved.requests.model !== draft.requests.model
-    || saved.webhook.notify !== draft.webhook.notify || webhookDirty(saved.webhook, draft.webhook);
+    || saved.webhook.notify !== draft.webhook.notify || webhookDirty(saved.webhook, draft.webhook)
+    || saved.web.enabled !== draft.web.enabled || saved.web.host !== draft.web.host
+    || saved.web.port !== draft.web.port || saved.web.allowPublic !== draft.web.allowPublic;
+}
+// The HTTP URL of the web board for the configured listen address and port (IPv6 literals are bracketed).
+export function webBoardUrl(web: Pick<Settings["web"], "host" | "port">): string {
+  const bare = web.host.trim().replace(/^\[|\]$/g, "");
+  const host = bare.includes(":") ? `[${bare}]` : bare;
+  return `http://${host}:${web.port}`;
 }
 // The `statsCheckouts` value after Stats sets (or, with an empty path, clears) the override of one repository. Keys match
 // the repository case-insensitively, like the server lookup, and the path is stored trimmed. Other repositories stay as saved.

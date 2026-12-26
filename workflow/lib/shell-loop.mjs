@@ -55,6 +55,13 @@ const BASENAME_SUB = /\$\(basename +(?:"\$\{(\w+)\}"|"\$(\w+)"|\$\{(\w+)\}|\$(\w
 // `for NAME in $(ls [-1ArtScu...] [dir] [| head -N])`: [2] the options, [3] the directory.
 const LS_HEAD = /^for ((?!_(?![a-z0-9_]))[a-z_][a-z0-9_]*) in \$\(ls((?: +-[1ArtScu]+)*)(?: +([\w./:@=+%,~][\w./:@=+%,~-]*))?(?: *\| *head +(?:-n +|-)[1-9]\d*)?\)$/;
 const DIR_WORD = /^[\w./:@=+%,~][\w./:@=+%,~-]*$/;
+// `for NAME in $(<command>)`: [1] the name, [2] the command (its `$(` must close at the last character: checked with subEnd).
+const SUB_HEAD = new RegExp(String.raw`^for (${NAME}) in \$\((.+)\)$`);
+// What `$NAME` of a substitution loop stands for: opaque text, so it is never a path (see limitSub).
+const SUB_ITEM = "apm-subst-item";
+// The options of a `grep` before a `--` that take no value: a word after `--` is then the pattern, not a file.
+// (`rg` is not a LIST_PROGRAMS program, so a body with it is not written out.)
+const GREP_FLAGS = /^-[rRqFiwxvclLnshHIaEGPozZbTuU]+$/;
 // A listed file name may look like an option (`--files0-from=x`): where the body uses `$NAME`, it only runs these.
 const LIST_PROGRAMS = new Set(["cat", "head", "tail", "wc", "grep", "ls", "stat", "echo", "printf", "tr", "cut"]);
 const readOnlyPrograms = (cmd) => {
@@ -83,6 +90,31 @@ const refsOf = (cmd, name) => [...cmd.matchAll(new RegExp(`\\$\\{${name}\\}|\\$$
 // Whether a loop in `items` (at any depth) has a list word that names `$name`.
 const usedInList = (items, name) => items.some((it) => (it.assign || "cmd" in it ? false : it.arms ? it.arms.some((a) => usedInList(a, name)) : (!it.lsLine && it.words.some((w) => new RegExp(`\\$\\{?${name}(?![A-Za-z0-9_])`).test(w))) || usedInList(it.body, name)));
 const cmdsOf = (items) => items.flatMap((it) => (it.assign ? [] : "cmd" in it ? [it.cmd] : it.arms ? it.arms.flatMap(cmdsOf) : cmdsOf(it.body)));
+// The output of a loop's substitution is any text (`/etc/passwd`, `-f/etc/x`), so `$name` of a substitution loop may stand
+// only where text is harmless: a whole double-quoted word of `echo` or `printf` (not `printf -v`), or the pattern of a
+// `grep` (the word after `-e`, or the first word after `--` when every option before it takes no value). Every
+// reference of the command must be one of these: a reference in a path, a redirect, an assignment, a substitution or
+// glued to other text is counted as not allowed.
+function subRefsOk(name, cmd) {
+  const refs = refsOf(cmd, name);
+  if (!refs.length) return true;
+  if (!refs.every((r) => r.quoted && r.whole) || /\$\(|`/.test(cmd)) return false;
+  const tree = parseCommand(cmd);
+  if (!tree) return false;
+  const exact = new Set([`$${name}`, `\${${name}}`]);
+  let allowed = 0;
+  for (const s of simples(tree)) {
+    const [prog] = s.words;
+    s.words.forEach((w, i) => {
+      if (i === 0 || !exact.has(w)) return;
+      // `printf "$k" -v PATH`: a reference in the format position, or after an option-like format, could be `-v`.
+      if (prog === "echo" || (prog === "printf" && i >= 2 && !s.words[1].startsWith("-") && !exact.has(s.words[1]))) allowed++;
+      // Every word before `-e` or `--` is a flag that takes no value: `grep -- -e "$k"` opens `$k` as a file.
+      else if (prog === "grep" && (s.words[i - 1] === "-e" || s.words[i - 1] === "--") && s.words.slice(1, i - 1).every((o) => GREP_FLAGS.test(o))) allowed++;
+    });
+  }
+  return allowed === refs.length;
+}
 // A body assignment `name=$v`, `name=${v}`, `name=${v%pat}` or `name=${v#pat}` (one pair of double quotes allowed): [1] the
 // assigned name, [2] the source name (`${..}` form), [3] `%` or `#`, [4] the pattern, [5] the source name (`$v` form).
 const ASSIGN = /^([a-z][a-z0-9_]*)=(?:"(.*)"|(.*))$/;
@@ -253,6 +285,7 @@ export function writeOut(command, ctx = {}, opts = {}) {
   let waits = 0;
   let usesTrim = /\$\{\w+[%#]/.test(text);
   const loopNames = new Set();
+  const subNames = new Set();
   const assigned = new Set();
   const fail = () => { throw FAIL; };
   // `name=$v` / `name=${v%pat}` in a loop body: an item { assign, src, op, pat }, or null for any other text.
@@ -342,6 +375,13 @@ export function writeOut(command, ctx = {}, opts = {}) {
     if (!refs.every((r) => r.whole) || !cmds.every(readOnlyPrograms)) fail();
     if (refs.some((r) => !r.quoted) && !opts.readable(path.dirname(dir))) fail();
   };
+  // A `for NAME in $(<command>)` body: no list word of an inner loop and no other way to set the name, and every use of
+  // `$NAME` is one subRefsOk allows, in a body of read-only programs.
+  const limitSub = (name, body) => {
+    const cmds = cmdsOf(body);
+    if (usedInList(body, name) || cmds.some((c) => misuses(c, name))) fail();
+    if (cmds.some((c) => refsOf(c, name).length) && !(cmds.every(readOnlyPrograms) && cmds.every((c) => subRefsOk(name, c)))) fail();
+  };
   // The commands and loops up to the `done` of the loop being read (or the end of the text at the top level).
   const parse = (inLoop) => {
     const items = [];
@@ -382,12 +422,18 @@ export function writeOut(command, ctx = {}, opts = {}) {
       if (wh || /^for\b/.test(t)) {
         const ls = LS_HEAD.exec(wh ? `for ${wh[2]} in $(${wh[1]})` : t);
         if (wh && !ls) fail();
-        const m = ls ?? FOR_HEAD.exec(t);
+        const sub = !ls && !wh ? SUB_HEAD.exec(t) : null;
+        const m = ls ?? sub ?? FOR_HEAD.exec(t);
         if (!m || (segs[pos].sep !== ";" && segs[pos].sep !== "\n")) fail();
         let words;
         let lsLine = null;
         const cwdAtLoop = cwd;
-        if (ls) {
+        if (sub) {
+          // The substitution runs once, as a line of its own: each of its commands is judged as a unit.
+          if (subEnd(t, t.indexOf("$(")) !== t.length - 1) fail();
+          words = [SUB_ITEM];
+          lsLine = sub[2];
+        } else if (ls) {
           const listed = ls[3] ? dirOf(ls[3]) : cwd;
           if (!cwd || !listed || !opts.readable?.(cwd) || !opts.readable(listed)) fail();
           words = [path.join(cwd, "ls-item")];
@@ -404,10 +450,14 @@ export function writeOut(command, ctx = {}, opts = {}) {
         if (rest) segs[pos] = { ...doSeg, text: rest }; else pos++;
         loops++;
         if (assigned.has(m[1]) || neverFollow(m[1])) fail();
+        // A substitution loop leaves its last value in the variable: no other loop of the line may use the same name.
+        if ((sub && loopNames.has(m[1])) || subNames.has(m[1])) fail();
+        if (sub) subNames.add(m[1]);
         loopNames.add(m[1]);
         const body = parse(true);
         const assigns = body.filter((b) => b.assign);
-        if (ls) limitBody(m[1], body, cwdAtLoop);
+        if (sub) limitSub(m[1], body);
+        else if (ls) limitBody(m[1], body, cwdAtLoop);
         else if (usedInList(body, m[1]) || assigns.some((a) => a.src === m[1]) || cmdsOf(body).some((c) => new RegExp(`\\$\\(basename +"?\\$\\{?${m[1]}(?![A-Za-z0-9_])|\\$\\{${m[1]}[%#]`).test(c))) {
           // An inner list word, a trim or a `$(basename $d)` is filled from the loop's own word, so nothing in the body may set the variable again
           // (`d=..`, `read d`, `printf -v d`, `${d:=x}`): every mention must be a plain `$d`, `${d}` or a trim.

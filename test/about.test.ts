@@ -20,6 +20,7 @@ const deps = (over: Partial<AboutDeps> = {}): AboutDeps => ({
   settings: async () => seeded(),
   login: async () => "alice",
   webhook: () => status,
+  web: () => ({ listening: false, address: null, error: null }),
   checkouts: async () => [{ repo: "acme/app", path: "/Users/alice/src/app", source: "settings" }],
   workflows: async () => [{ repo: "acme/app", source: "file", file: ".github/apm.example.yml", url: "", error: null, workflow: undefined as never }],
   version: () => "1.2.3",
@@ -51,6 +52,22 @@ test("redact: a value the patterns miss is dropped with its whole line when priv
     live: { ok: false, error: `down at 127.0.0.1:8787 ${TOKEN}`, rows: [] }, repository: { ok: true, error: null, rows: [] }, apm: { ok: true, error: null, rows: [] },
   }, HOME);
   assert.deepEqual(privateContent(text, HOME), []);
+});
+
+test("redact: a generic temp path stays; a temp path with the user name or user id, and the per-user temp folder, are redacted (#2100)", () => {
+  const opts = { ...HOME, user: "alice", uid: 501 };
+  const generic = "run echo -o /tmp/x | xargs sort";
+  assert.equal(redact(generic, opts), generic);
+  for (const text of ["see /tmp/alice/log now", "see /tmp/tool-501/log now", "see /var/folders/ab/T/log now"]) {
+    const out = redact(text, opts);
+    assert.equal(out, "see <redacted> now", text);
+    assert.deepEqual(privateContent(out, opts), []);
+  }
+  assert.equal(redact('see "/tmp/build logs/tool-501/f" now', opts), "see \"<redacted>\" now");
+  // A configured checkout below the temp root does not hide the user id that follows it.
+  const checkout = redact("failed at /tmp/work/tool-501/log", { ...opts, scrub: ["/tmp/work/"] });
+  assert.ok(!checkout.includes("501"), checkout);
+  assert.deepEqual(privateContent(checkout, opts), []);
 });
 
 test("a short secret does not redact the allowlisted text, and a home path with a space is removed whole", async () => {
@@ -97,7 +114,99 @@ test("one failed read gives that group an error and leaves the others", async ()
   // A settings failure reaches the three groups that need it, not the version.
   const view = await buildAbout(deps({ settings: async () => { throw new Error("store unavailable"); } }), HOME);
   assert.deepEqual([view.github.ok, view.live.ok, view.repository.ok, view.apm.ok], [false, false, false, true]);
+  assert.equal(view.apm.rows[0]?.label, "Board plugin and apm-flow");
   assert.equal(view.secretSet, false);
+});
+
+test("About Web board row reports off, listening, refusal, bind error, build error while listening, and redacts custom addresses", async () => {
+  const webRow = (v: Awaited<ReturnType<typeof buildAbout>>) => v.apm.rows.find((r) => r.label === "Web board")!;
+
+  // Off (default)
+  const off = await buildAbout(deps(), HOME);
+  assert.deepEqual(webRow(off), { label: "Web board", value: "Off", copy: "off", source: "default", problem: null, repair: null });
+
+  // Listening on default address
+  const def = await buildAbout(deps({
+    settings: async () => seeded({ web: { enabled: true, host: "127.0.0.1", port: 8790, allowPublic: false } }),
+    web: () => ({ listening: true, address: "127.0.0.1:8790", error: null }),
+  }), HOME);
+  assert.deepEqual(webRow(def), { label: "Web board", value: "Listening on 127.0.0.1:8790", copy: "listening (default)", source: "user", problem: null, repair: null });
+
+  // Listening on custom Tailscale address
+  const custom = await buildAbout(deps({
+    settings: async () => seeded({ web: { enabled: true, host: "100.64.12.34", port: 9090, allowPublic: false } }),
+    web: () => ({ listening: true, address: "100.64.12.34:9090", error: null }),
+  }), HOME);
+  assert.equal(webRow(custom).value, "Listening on 100.64.12.34:9090");
+  assert.equal(webRow(custom).copy, "listening (custom)");
+  assert.equal(webRow(custom).problem, null);
+  assert.equal(webRow(custom).repair, null);
+  assert.match(custom.text, /Web board: listening \(custom\) \(user\)/);
+  assert.ok(!custom.text.includes("100.64.12.34") && !custom.text.includes("9090"), custom.text);
+  assert.deepEqual(privateContent(custom.text, HOME), []);
+
+  // Build error while listening
+  const buildErr = await buildAbout(deps({
+    settings: async () => seeded({ web: { enabled: true, host: "100.64.12.34", port: 9090, allowPublic: false } }),
+    web: () => ({ listening: true, address: "100.64.12.34:9090", error: "Build failed in /Users/alice/apm: missing esbuild" }),
+  }), HOME);
+  assert.equal(webRow(buildErr).value, "Listening on 100.64.12.34:9090");
+  assert.equal(webRow(buildErr).repair, "web");
+  assert.ok(webRow(buildErr).problem && !webRow(buildErr).problem!.includes("/Users/alice"));
+  assert.ok(!buildErr.text.includes("100.64.12.34") && !buildErr.text.includes("/Users/alice"), buildErr.text);
+  assert.deepEqual(privateContent(buildErr.text, HOME), []);
+
+  // Refusal with private host
+  const refused = await buildAbout(deps({
+    settings: async () => seeded({ web: { enabled: true, host: "box.tailnet.internal", port: 9090, allowPublic: false } }),
+    web: () => ({ listening: false, address: null, error: "Refused to listen on box.tailnet.internal: it is not a private address" }),
+  }), HOME);
+  assert.equal(webRow(refused).value, "Not listening");
+  assert.equal(webRow(refused).copy, "not listening (custom)");
+  assert.equal(webRow(refused).repair, "web");
+  for (const text of [refused.text, webRow(refused).problem ?? ""]) {
+    assert.ok(!text.includes("box.tailnet.internal") && !text.includes("9090"), text);
+  }
+  assert.deepEqual(privateContent(refused.text, HOME), []);
+
+  // Refusal and bind error with short non-private IP (< 8 chars)
+  const shortIp = await buildAbout(deps({
+    settings: async () => seeded({ web: { enabled: true, host: "8.8.8.8", port: 9090, allowPublic: false } }),
+    web: () => ({ listening: false, address: null, error: "Refused to listen on 8.8.8.8: it is not a private address" }),
+  }), HOME);
+  for (const text of [shortIp.text, webRow(shortIp).problem ?? ""]) {
+    assert.ok(!text.includes("8.8.8.8") && !text.includes("9090"), text);
+  }
+  assert.deepEqual(privateContent(shortIp.text, HOME), []);
+  const shortIpBind = await buildAbout(deps({
+    settings: async () => seeded({ web: { enabled: true, host: "8.8.8.8", port: 9090, allowPublic: true } }),
+    web: () => ({ listening: false, address: null, error: "Cannot listen on 8.8.8.8:9090: EADDRINUSE" }),
+  }), HOME);
+  for (const text of [shortIpBind.text, webRow(shortIpBind).problem ?? ""]) {
+    assert.ok(!text.includes("8.8.8.8") && !text.includes("9090"), text);
+  }
+  assert.deepEqual(privateContent(shortIpBind.text, HOME), []);
+
+  // Bind error with custom address and port
+  const bindErr = await buildAbout(deps({
+    settings: async () => seeded({ web: { enabled: true, host: "100.64.12.34", port: 9090, allowPublic: false } }),
+    web: () => ({ listening: false, address: null, error: "Cannot listen on 100.64.12.34:9090: EADDRINUSE" }),
+  }), HOME);
+  assert.equal(webRow(bindErr).value, "Not listening");
+  assert.equal(webRow(bindErr).repair, "web");
+  for (const text of [bindErr.text, webRow(bindErr).problem ?? ""]) {
+    assert.ok(!text.includes("100.64.12.34") && !text.includes("9090"), text);
+  }
+  assert.deepEqual(privateContent(bindErr.text, HOME), []);
+
+  // Stopped listener when enabled without explicit error
+  const stopped = await buildAbout(deps({
+    settings: async () => seeded({ web: { enabled: true, host: "127.0.0.1", port: 8790, allowPublic: false } }),
+    web: () => ({ listening: false, address: null, error: null }),
+  }), HOME);
+  assert.equal(webRow(stopped).value, "Not listening");
+  assert.equal(webRow(stopped).problem, "The web board listener is not running");
+  assert.equal(webRow(stopped).repair, "web");
 });
 
 test("the same stored settings give the same view from fresh deps, as after a restart", async () => {

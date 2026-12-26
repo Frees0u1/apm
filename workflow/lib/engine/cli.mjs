@@ -3,10 +3,10 @@ import { ignore } from "../../../shared/ignore.mjs";
 import { listBindings, refusedEntries } from "./implementers.mjs";
 import { repoSlug } from "../state.mjs";
 import { failures, runDoctor, skillsDrift } from "../doctor.mjs";
-import { engineVersionCheck } from "../preflight.mjs";
+import { engineVersionCheck, stateWarningCheck } from "../preflight.mjs";
 import { VERSION } from "../skills.mjs";
 import { cancelRun, handOffIssues, handOffRun, pickHandoffTarget, pinnedHandoffs } from "./control.mjs";
-import { paseoBackend, withPaseo } from "./backends/paseo.mjs";
+import { DEFAULT_BACKEND_KIND, isBackendKind, withBackend } from "./backends/factory.mjs";
 import { answerSupervisorPermission } from "./supervisor-agent.mjs";
 import { answerPermission, formatPermissionAnswer, parseAnswersOption, parseDraftOption, resolvePermissionTarget } from "./permissions.mjs";
 import { readFiling } from "./filings.mjs";
@@ -133,7 +133,8 @@ export function formatQueuedJob(entry) {
 
 export function formatStatusSections({ dir, live, attention, queued, pauses, stoppedRuns, held, promotions, currentVersion = VERSION }) {
   const v = engineVersionCheck(readHealth(dir), currentVersion, quiesced(dir));
-  const driftText = v && !v.ok ? `\n\nEngine version drift:\n  ${v.detail}\n  fix: ${v.fix}` : "";
+  const s = stateWarningCheck(readHealth(dir));
+  const driftText = `${v && !v.ok ? `\n\nEngine version drift:\n  ${v.detail}\n  fix: ${v.fix}` : ""}${s ? `\n\nState version:\n  ${s.detail}\n  fix: ${s.fix}` : ""}`;
   const liveText = live.length ? `\n\nRuns:\n${live.map((r) => `  ${formatRun(r)}`).join("\n")}` : "";
   const runsText = attention.length ? `\n\nRuns needing attention:\n${attention.map((r) => `  ${formatRun(r)}`).join("\n")}` : "";
   const queuedText = queued.length ? `\n\nQueued:\n${queued.map((q) => `  ${formatQueuedJob(q)}`).join("\n")}` : "";
@@ -172,7 +173,8 @@ export function formatEngineStatus(dir, runs, now = Date.now(), { currentVersion
     ...(h?.gh ? [`gh calls     ${h.gh.calls} calls · ${h.gh.ms} ms (last tick)`] : []),
     ...(quiet ? [`Quiesced     until ${quiet.until}${quiet.reason ? ` (${quiet.reason})` : ""}: no tick runs a step`] : []),
     ...(versionLine ? [versionLine] : []),
-    `Snapshot    ${h?.snapshotAt ? `${age(h.snapshotAt, now)} old` : "none"}`,
+    ...(h?.stateWarning ? [`State        ${h.stateWarning}`] : []),
+    `Snapshot   ${h?.snapshotAt ? `${age(h.snapshotAt, now)} old` : "none"}`,
     ...(ghLine ? [ghLine] : []),
     `Runs         ${Object.keys(counts).length ? Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(", ") : "none"}`,
     `Queue        ${queued.length} job(s) waiting to start`,
@@ -318,72 +320,75 @@ function handoffText({ issue, from, to, yes, json, runId, engine, by, fail }, co
   }
 }
 
-// `engine cancel|permission|handoff <run>`: acts on the run's agent over the engine's own Paseo connection, which
-// withPaseo closes on every exit, a refusal through fail() included. `connect` opens the guarded connection (it throws
-// when there is none); only `permission` needs one, so cancel and handoff go on without it. Returns the text to print.
-export async function runEngineActionCli({ sub, id, request, answer, dir, root, by, option, flag, fail, connect, loadConfig, store, filingGh = null, backendOf = (paseo) => (paseo ? paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) : null) }) {
+const ACTION_ERRORS = new Set(["NO_RUN", "ENDED", "NOT_PENDING", "NOT_WAITING", "NO_TARGET", "INVALID_ANSWER", "INVALID_DRAFT"]);
+
+async function executeRunAction({ sub, id, request, answer, by, option, flag, fail, engine, backend }) {
+  try {
+    if (sub === "handoff") {
+      const res = await handOffRun(engine, id, { to: option("--to") || null, by, backend });
+      if (flag("--json")) return JSON.stringify(res);
+      return `run ${id} handed off to ${res.to}${res.available ? "" : " (it has no quota yet either; the work waits there)"}`;
+    }
+    if (sub === "cancel") {
+      const next = await cancelRun(engine, id, { by, backend });
+      return `run ${id} cancelled${next.note?.includes("failed") ? ` (${next.note})` : ""}`;
+    }
+    if (!backend) fail(`run ${id} has no Paseo agent to answer`);
+    const res = await answerPermission(engine, id, request, answer, { by, backend, answers: parseAnswersOption(answer, option("--answers", "")), note: option("--note", null), draft: parseDraftOption(option("--draft", null)) });
+    return formatPermissionAnswer(res, `run ${id}`);
+  } catch (e) {
+    if (ACTION_ERRORS.has(e.code)) fail(e.message);
+    throw e;
+  }
+}
+
+const FILING_ERRORS = new Set(["NOT_PENDING", "INVALID_ANSWER", "INVALID_DRAFT", "FILING_FAILED"]);
+const SUPERVISOR_ERRORS = new Set(["NOT_PENDING", "INVALID_ANSWER"]);
+
+async function answerHeldFiling({ engine, filingRun, request, answer, by, option, fail, label }) {
+  try {
+    const res = await answerPermission(engine, filingRun, request, answer, { by, note: option("--note", null), draft: parseDraftOption(option("--draft", null)) });
+    return formatPermissionAnswer(res, label);
+  } catch (e) {
+    if (FILING_ERRORS.has(e.code)) fail(e.message);
+    throw e;
+  }
+}
+
+async function answerSupervisorAsk({ openBackend, backendOpts, engineOf, request, answer, by, option, fail }) {
+  return openBackend(backendOpts(), async (backend) => {
+    try {
+      const res = await answerSupervisorPermission(engineOf(), request, answer, { by, backend, answers: parseAnswersOption(answer, option("--answers", "")), note: option("--note", null) });
+      return formatPermissionAnswer(res, "the supervisor");
+    } catch (e) {
+      if (SUPERVISOR_ERRORS.has(e.code)) fail(e.message);
+      throw e;
+    }
+  });
+}
+
+// `engine cancel|permission|handoff <run>`: acts on the run's agent through the backend factory, which disposes the
+// backend and closes the connection on every exit, a refusal through fail() included. Only `permission` requires a
+// connection, so cancel and handoff go on without one. Returns the text to print.
+export async function runEngineActionCli({ sub, id, request, answer, dir, root, by, option, flag, fail, withBackend: openBackend = withBackend, connect = null, backendOf = null, loadConfig, store, filingGh = null }) {
   const engineOf = () => ({ dir, config: loadConfig(root), store, now: () => Date.now(), ...(filingGh ? { filingGh } : {}) });
+  const backendOpts = (extra = {}) => ({ fail, ...(connect ? { connect } : {}), ...(backendOf ? { backendOf } : {}), ...extra });
   const supervisorAsk = sub === "permission" && (id === "supervisor" || id === "overseer");
   // A held filing is answered by the engine alone: no agent, and its run (or the supervisor session) may be gone.
   const filingRun = supervisorAsk ? "supervisor" : id;
   if (sub === "permission" && readFiling(stateOf(dir), filingRun, request)) {
-    try {
-      const res = await answerPermission(engineOf(), filingRun, request, answer, { by, note: option("--note", null), draft: parseDraftOption(option("--draft", null)) });
-      return formatPermissionAnswer(res, supervisorAsk ? "the supervisor" : `run ${id}`);
-    } catch (e) {
-      if (["NOT_PENDING", "INVALID_ANSWER", "INVALID_DRAFT", "FILING_FAILED"].includes(e.code)) fail(e.message);
-      throw e;
-    }
+    return answerHeldFiling({ engine: engineOf(), filingRun, request, answer, by, option, fail, label: supervisorAsk ? "the supervisor" : `run ${id}` });
   }
-  if (supervisorAsk) {
-    return withPaseo(connect, async (paseo) => {
-      const backend = backendOf(paseo);
-      try {
-        const res = await answerSupervisorPermission(engineOf(), request, answer, { by, backend, answers: parseAnswersOption(answer, option("--answers", "")), note: option("--note", null) });
-        return formatPermissionAnswer(res, "the supervisor");
-      } catch (e) {
-        if (["NOT_PENDING", "INVALID_ANSWER"].includes(e.code)) fail(e.message);
-        throw e;
-      } finally {
-        backend?.dispose?.();
-      }
-    });
-  }
+  if (supervisorAsk) return answerSupervisorAsk({ openBackend, backendOpts, engineOf, request, answer, by, option, fail });
   const r = sub === "permission" ? resolvePermissionTarget(dir, id, request) : readRun(dir, id);
   if (!r) fail(`no run ${id}`);
-  const wantsPaseo = r.backend?.kind === "paseo" && r.backend.agentId;
-  const connectOptional = async () => {
-    if (!wantsPaseo) return null;
-    try {
-      return await connect();
-    } catch (e) {
-      if (sub === "permission") throw e;
-      return null;
-    }
-  };
-  return withPaseo(connectOptional, async (paseo) => {
-    const backend = backendOf(paseo);
-    const engine = engineOf();
-    try {
-      if (sub === "handoff") {
-        const res = await handOffRun(engine, id, { to: option("--to") || null, by, backend });
-        if (flag("--json")) return JSON.stringify(res);
-        return `run ${id} handed off to ${res.to}${res.available ? "" : " (it has no quota yet either; the work waits there)"}`;
-      }
-      if (sub === "cancel") {
-        const next = await cancelRun(engine, id, { by, backend });
-        return `run ${id} cancelled${next.note && next.note.includes("failed") ? ` (${next.note})` : ""}`;
-      }
-      if (!backend) fail(`run ${id} has no Paseo agent to answer`);
-      const res = await answerPermission(engine, id, request, answer, { by, backend, answers: parseAnswersOption(answer, option("--answers", "")), note: option("--note", null), draft: parseDraftOption(option("--draft", null)) });
-      return formatPermissionAnswer(res, `run ${id}`);
-    } catch (e) {
-      if (["NO_RUN", "ENDED", "NOT_PENDING", "NOT_WAITING", "NO_TARGET", "INVALID_ANSWER", "INVALID_DRAFT"].includes(e.code)) fail(e.message);
-      throw e;
-    } finally {
-      backend?.dispose?.();
-    }
-  });
+  const kind = r.backend?.kind ?? null;
+  const wantsBackend = Boolean(kind && isBackendKind(kind) && r.backend.agentId);
+  return openBackend(backendOpts({
+    kind: wantsBackend ? kind : DEFAULT_BACKEND_KIND,
+    enabled: wantsBackend,
+    optional: sub !== "permission",
+  }), (backend) => executeRunAction({ sub, id, request, answer, by, option, flag, fail, engine: engineOf(), backend }));
 }
 
 export { ACTIVE_STATES };

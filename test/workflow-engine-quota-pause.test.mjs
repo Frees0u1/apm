@@ -1,8 +1,8 @@
 // The engine pauses itself while every provider of the profile is quota-paused.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { pause } from "../workflow/lib/config/commands.mjs";
-import { syncEngineQuotaPause } from "../workflow/lib/engine/quota.mjs";
+import { pause, resume } from "../workflow/lib/config/commands.mjs";
+import { normalizeUsage, readUsage, refreshProviderUsage, syncEngineQuotaPause, syncQuotaPauses, writeUsage } from "../workflow/lib/engine/quota.mjs";
 import { supervisorQuiet } from "../workflow/lib/engine/supervisor-agent.mjs";
 import { tick } from "../workflow/lib/engine/tick.mjs";
 import { attachStore, issue, setup } from "./engine-tick-helper.mjs";
@@ -149,4 +149,161 @@ test("while the pause stands nothing starts and the supervisor is quiet until it
   advance(30_000);
   await tick(engine);
   assert.equal(dispatchPauses(store).length, 0);
+});
+
+test("refreshProviderUsage refreshes a stale cache before resume so syncQuotaPauses writes no second pause and keeps manualRefreshAt/cliUsage (#2073)", async (t) => {
+  const { engine, store } = guarded(t);
+  const now = engine.now();
+  const reset = inAnHour(engine);
+  // Configure a pooled provider (agy:gemini) so target->Paseo id mapping is exercised too.
+  engine.config = {
+    ...engine.config,
+    dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"] },
+    quota: { ...engine.config.quota, enabled: true, pausePercent: 90 },
+  };
+  const staleUsage = {
+    ...normalizeUsage({
+      fetchedAt: new Date(now - 2 * 60_000).toISOString(),
+      providers: [
+        { providerId: "antigravity", status: "available", fetchedAt: new Date(now - 2 * 60_000).toISOString(), windows: [{ id: "gemini-5h", label: "Gemini 5h", usedPct: 98, resetsAt: reset }] },
+        { providerId: "muse", status: "available", fetchedAt: new Date(now - 60_000).toISOString(), windows: [{ id: "5h", label: "5h", usedPct: 12, resetsAt: reset }] },
+      ],
+      manualRefreshAt: { "rep-agy": now - 2 * 60_000, "rep-codex": now - 3 * 60_000 },
+      cliUsage: { muse: { at: now - 60_000, entry: { providerId: "muse", status: "available", windows: [{ id: "5h", label: "5h", usedPct: 12, resetsAt: reset }] } } },
+    }, now - 2 * 60_000),
+  };
+  writeUsage(engine.dir, staleUsage);
+
+  // Without refreshing usage first, clearing the pause and running syncQuotaPauses re-pauses immediately from the stale cache.
+  syncQuotaPauses(engine.config, store, readUsage(engine.dir), now);
+  assert.equal(store.runtime({ kind: "pause" }).filter((e) => e.provider === "agy:gemini").length, 1);
+  resume(store, { provider: "agy:gemini", by: "alice" });
+  const repaused = syncQuotaPauses(engine.config, store, readUsage(engine.dir), now);
+  assert.equal(repaused.length, 1);
+  assert.equal(repaused[0].action, "pause");
+
+  // With refreshProviderUsage: backend receives force: ["antigravity"], writes fresh 0% usage while keeping manualRefreshAt/cliUsage/other providers.
+  const seenOpts = [];
+  const fakeBackend = {
+    async usage(opts) {
+      seenOpts.push(opts);
+      const isForced = Array.isArray(opts?.force) && opts.force.includes("antigravity");
+      return {
+        fetchedAt: new Date(now).toISOString(),
+        providers: [
+          { providerId: "antigravity", status: "available", fetchedAt: new Date(now).toISOString(), windows: [{ id: "gemini-5h", label: "Gemini 5h", usedPct: isForced ? 0 : 98, resetsAt: reset }] },
+        ],
+        manualRefreshAt: { ...(opts?.lastManualRefreshAt || {}), "rep-agy": now },
+      };
+    },
+  };
+  const refreshed = await refreshProviderUsage({ config: engine.config, dir: engine.dir, backend: fakeBackend, provider: "agy", now });
+  assert.equal(refreshed.refreshed, true);
+  assert.deepEqual(refreshed.over, []);
+  assert.deepEqual(seenOpts[0].providers, ["antigravity"]);
+  assert.deepEqual(seenOpts[0].force, ["antigravity"]);
+  assert.equal(seenOpts[0].lastManualRefreshAt["rep-agy"], now - 2 * 60_000);
+  assert.ok(seenOpts[0].cliUsage.muse);
+
+  // Fresh usage.json kept prior manualRefreshAt, cliUsage and other providers.
+  const saved = readUsage(engine.dir);
+  assert.equal(saved.providers.antigravity.windows[0].usedPct, 0);
+  assert.equal(saved.providers.muse.windows[0].usedPct, 12);
+  assert.equal(saved.manualRefreshAt["rep-agy"], now);
+  assert.equal(saved.manualRefreshAt["rep-codex"], now - 3 * 60_000);
+  assert.ok(saved.cliUsage.muse);
+
+  // After clearing the pause, a following syncQuotaPauses writes no new pause.
+  resume(store, { provider: "agy:gemini", by: "alice" });
+  const after = syncQuotaPauses(engine.config, store, readUsage(engine.dir), now);
+  assert.deepEqual(after, []);
+  assert.equal(store.runtime({ kind: "pause" }).filter((e) => e.provider === "agy:gemini").length, 0);
+});
+
+test("refreshProviderUsage reports over-threshold windows with reset time when still at or above pausePercent (#2073)", async (t) => {
+  const { engine } = guarded(t);
+  const now = engine.now();
+  const reset = inAnHour(engine);
+  const fakeBackend = {
+    async usage() {
+      return {
+        fetchedAt: new Date(now).toISOString(),
+        providers: [{ providerId: "claude", status: "available", fetchedAt: new Date(now).toISOString(), windows: [{ id: "5h", label: "5h", usedPct: 95, resetsAt: reset }] }],
+      };
+    },
+  };
+  const result = await refreshProviderUsage({ config: engine.config, dir: engine.dir, backend: fakeBackend, provider: "claude", now });
+  assert.equal(result.refreshed, true);
+  assert.equal(result.over.length, 1);
+  assert.equal(result.over[0].target, "claude");
+  assert.match(result.over[0].detail, /5h 95% >= 90%, resets /);
+  assert.equal(result.over[0].resetsAt, Date.parse(reset));
+});
+
+test("refreshProviderUsage returns refreshed: false without overwriting usage.json when forced refresh fails (#2073)", async (t) => {
+  const { engine } = guarded(t);
+  const now = engine.now();
+  const reset = inAnHour(engine);
+  const priorTs = now - 20 * 60_000;
+  writeUsage(engine.dir, normalizeUsage({
+    fetchedAt: new Date(priorTs).toISOString(),
+    providers: [{ providerId: "claude", status: "available", fetchedAt: new Date(priorTs).toISOString(), windows: [{ id: "5h", label: "5h", usedPct: 95, resetsAt: reset }] }],
+    manualRefreshAt: { "rep-claude": priorTs },
+  }, priorTs));
+  const fakeBackend = {
+    async usage() {
+      return {
+        fetchedAt: new Date(priorTs).toISOString(),
+        providers: [{ providerId: "claude", status: "available", fetchedAt: new Date(priorTs).toISOString(), windows: [{ id: "5h", label: "5h", usedPct: 95, resetsAt: reset }] }],
+        manualRefreshAt: { "rep-claude": priorTs },
+        forced: { refreshed: [], error: "credentials expired" },
+      };
+    },
+  };
+  const result = await refreshProviderUsage({ config: engine.config, dir: engine.dir, backend: fakeBackend, provider: "claude", now });
+  assert.deepEqual(result, { refreshed: false, reason: "credentials expired" });
+  assert.equal(readUsage(engine.dir).manualRefreshAt["rep-claude"], priorTs);
+});
+
+test("a pause kept by resume --provider lifts by itself on a lower reading or after resetsAt without maintainer action (#2073)", async (t) => {
+  const { engine, store } = guarded(t);
+  const now = engine.now();
+  const reset = inAnHour(engine, 20 * 60_000);
+  const overUsage = normalizeUsage({
+    fetchedAt: new Date(now).toISOString(),
+    providers: [{ providerId: "claude", status: "available", fetchedAt: new Date(now).toISOString(), windows: [{ id: "5h", label: "5h", usedPct: 95, resetsAt: reset }] }],
+  }, now);
+  writeUsage(engine.dir, overUsage);
+  syncQuotaPauses(engine.config, store, overUsage, now);
+  assert.equal(store.runtime({ kind: "pause" }).filter((e) => e.provider === "claude").length, 1);
+
+  // resume --provider refreshes usage, sees 95% >= 90%, and keeps the pause.
+  const kept = await refreshProviderUsage({
+    config: engine.config,
+    dir: engine.dir,
+    backend: { usage: async () => ({ fetchedAt: new Date(now).toISOString(), providers: [{ providerId: "claude", status: "available", fetchedAt: new Date(now).toISOString(), windows: [{ id: "5h", label: "5h", usedPct: 95, resetsAt: reset }] }] }) },
+    provider: "claude",
+    now,
+  });
+  assert.equal(kept.over.length, 1);
+  assert.equal(store.runtime({ kind: "pause" }).filter((e) => e.provider === "claude").length, 1);
+
+  // 1. A later tick reading below pausePercent clears the kept pause automatically.
+  const lowUsage = normalizeUsage({
+    fetchedAt: new Date(now + 60_000).toISOString(),
+    providers: [{ providerId: "claude", status: "available", fetchedAt: new Date(now + 60_000).toISOString(), windows: [{ id: "5h", label: "5h", usedPct: 0, resetsAt: reset }] }],
+  }, now + 60_000);
+  const clearedByDrop = syncQuotaPauses(engine.config, store, lowUsage, now + 60_000);
+  assert.equal(clearedByDrop.length, 1);
+  assert.equal(clearedByDrop[0].action, "clear");
+  assert.equal(store.runtime({ kind: "pause" }).filter((e) => e.provider === "claude").length, 0);
+
+  // 2. Re-pause and keep: once time passes resetsAt (even before a new reading replaces the window), syncQuotaPauses clears it.
+  syncQuotaPauses(engine.config, store, overUsage, now);
+  assert.equal(store.runtime({ kind: "pause" }).filter((e) => e.provider === "claude").length, 1);
+  const afterReset = Date.parse(reset) + 60_000;
+  const clearedByReset = syncQuotaPauses(engine.config, store, overUsage, afterReset);
+  assert.equal(clearedByReset.length, 1);
+  assert.equal(clearedByReset[0].action, "clear");
+  assert.equal(store.runtime({ kind: "pause" }).filter((e) => e.provider === "claude").length, 0);
 });

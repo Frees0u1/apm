@@ -1,5 +1,5 @@
 // The zh-CN parts (client/i18n/zh-CN): each part holds its own prefixes, keeps the kept terms and placeholders,
-// and a part in `complete` has every English key of its prefixes. The catalog is not registered yet.
+// and a part in `complete` has every English key of its prefixes.
 import assert from "node:assert/strict";
 import test from "node:test";
 import en, { type Message } from "../client/i18n/catalogs/en.ts";

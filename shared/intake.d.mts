@@ -23,6 +23,7 @@ export type IntakeDraftInput = {
   type?: string | null;
   state?: string | null;
   labels?: readonly string[] | null;
+  mode?: string | null;
 };
 
 export type IntakeDraftValidation = {
@@ -34,6 +35,7 @@ export type IntakeDraftValidation = {
     type: string | null;
     state: string;
     labels: string[];
+    mode: string | null;
     createLabels: string[];
   };
 };

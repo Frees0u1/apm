@@ -1,0 +1,255 @@
+// The follow-up run: queue, start, answer, re-ask, store, notify. Everything runs on the memory backend and a
+// temporary state directory; the fake gh layer counts calls, and a follow-up run must make none.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
+import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
+import { reask } from "../workflow/lib/engine/delivery.mjs";
+import { addFollowUp, getFollowUp, queueFollowUpReport, removeFollowUp, scheduleFollowUp } from "../workflow/lib/engine/follow-ups.mjs";
+import { capacityFor } from "../workflow/lib/engine/admit.mjs";
+import { continuationJobFromStopped, retryRun, stoppedSnapshot } from "../workflow/lib/engine/control.mjs";
+import { createLauncher, rolePrompt } from "../workflow/lib/engine/launcher.mjs";
+import { makePublisher } from "../workflow/lib/engine/publisher.mjs";
+import * as runs from "../workflow/lib/engine/runs.mjs";
+import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
+import { filesState } from "../workflow/lib/engine/state/index.mjs";
+import { tick } from "../workflow/lib/engine/tick.mjs";
+
+const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
+const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
+const config = { ...base, notify: ["notify-test", "{title}", "{message}"], dispatch: { ...base.dispatch, provider: "claude", providers: [], roles: {}, capacity: { implementer: 1 } } };
+const answer = (run, over = {}) => `Looked.\n\n\`\`\`apm-follow-up\n${JSON.stringify({ v: 1, run, status: "on-track", summary: "All good.", changes: ["PR merged"], action: null, ...over })}\n\`\`\`\n`;
+
+function setup(t, { capacity = null } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-fu-"));
+  const wt = fs.mkdtempSync(path.join(os.tmpdir(), "apm-fu-wt-"));
+  t.after(() => [dir, wt].forEach((d) => fs.rmSync(d, { recursive: true, force: true })));
+  let clock = Date.parse("2026-12-26T10:00:00Z");
+  const mem = memoryBackend();
+  const snapshot = { v: 1, repo: "acme/widgets", at: new Date(clock).toISOString(), defaultBranch: "main", issues: [], prs: [] };
+  writeSnapshot(dir, snapshot);
+  const calls = [];
+  const gh = new Proxy({}, { get: (_, name) => (...args) => (calls.push([String(name), ...args]), null) });
+  const built = [];
+  const cfg = capacity ? { ...config, dispatch: { ...config.dispatch, capacity: { ...config.dispatch.capacity, ...capacity } } } : config;
+  const engine = {
+    dir, state: filesState(dir), config: cfg, repo: "acme/widgets", now: () => clock, backends: { memory: mem }, gh: null,
+    launcher: { backend: "memory", build: (job, d, run) => (built.push({ job, run: run.run }), { prompt: "answer it", cwd: wt, title: "" }) },
+    github: { refresh: () => ({ ...snapshot, at: new Date(clock).toISOString() }) },
+  };
+  engine.publisher = makePublisher({ config: cfg, gh: () => gh, backends: engine.backends });
+  return { dir, wt, mem, engine, calls, built, advance: (ms) => (clock += ms) };
+}
+const add = (s, title = "Does it land?") => addFollowUp(s.engine.state, { title, question: "Did the PR merge?", subject: "12", hints: ["check CI"] }, { by: "maintainer" });
+const liveRuns = (s) => runs.listRuns(s.dir).filter((r) => r.role === "follow-up");
+const notifyLog = (s) => filesState(s.dir).doc("notify").get({ log: [] }).log;
+
+test("queue: an unknown id throws; one job per id; a queued or live run queues nothing (AC-1)", async (t) => {
+  const s = setup(t);
+  await assert.rejects(() => queueFollowUpReport(s.engine.state, "fu-9"), (e) => e.code === "NO_FOLLOW_UP");
+  const f = add(s);
+  const first = await queueFollowUpReport(s.engine.state, f.id, { by: "maintainer" });
+  assert.equal(first.queued, true);
+  assert.match((await queueFollowUpReport(s.engine.state, f.id)).why, /already queued/);
+  const other = add(s, "Another");
+  assert.equal((await queueFollowUpReport(s.engine.state, other.id)).queued, true, "a second id has its own key");
+  await tick(s.engine);
+  const r = liveRuns(s).find((x) => x.ref.followUp === f.id);
+  assert.ok(r);
+  assert.match((await queueFollowUpReport(s.engine.state, f.id)).why, /already live/);
+});
+
+test("start: the tick starts the job as a follow-up run with the follow-up id (AC-2)", async (t) => {
+  const s = setup(t);
+  const f = add(s);
+  await queueFollowUpReport(s.engine.state, f.id);
+  const res = await tick(s.engine);
+  assert.equal(res.started.length, 1);
+  assert.deepEqual([s.built[0].job.role, s.built[0].job.followUp, s.built[0].job.issue ?? null], ["follow-up", f.id, null]);
+  const r = liveRuns(s)[0];
+  assert.deepEqual([r.role, r.phase, r.ref.followUp, r.ref.issue], ["follow-up", "follow-up", f.id, null]);
+});
+
+test("schedule: the tick sets the time, then starts one run when the time is due (#2062)", async (t) => {
+  const s = setup(t);
+  const f = add(s);
+  scheduleFollowUp(s.engine.state, f.id, { time: "09:00" });
+  assert.equal((await tick(s.engine)).started.length, 0, "the first tick only sets the time");
+  const next = Date.parse(getFollowUp(s.engine.state, f.id).nextReportAt);
+  assert.ok(next > s.engine.now());
+  s.advance(next - s.engine.now() + 60_000);
+  const res = await tick(s.engine);
+  assert.equal(res.started.length, 1);
+  assert.deepEqual(res.followUpSchedule, [{ id: f.id, queued: true }]);
+  assert.equal(liveRuns(s).length, 1);
+});
+
+test("capacity: one follow-up run is live, also when the config sets a higher value; the second job waits (AC-8)", async (t) => {
+  const s = setup(t, { capacity: { "follow-up": 3 } });
+  assert.equal(capacityFor(s.engine.config, "follow-up"), 1);
+  assert.equal(capacityFor({ dispatch: { capacity: { "follow-up": 0 } } }, "follow-up"), 0);
+  const [a, b] = [add(s, "A"), add(s, "B")];
+  await queueFollowUpReport(s.engine.state, a.id);
+  await queueFollowUpReport(s.engine.state, b.id);
+  await tick(s.engine);
+  assert.equal(liveRuns(s).length, 1);
+  assert.equal(readQueueLen(s), 1, "the second job stays queued");
+});
+const readQueueLen = (s) => filesState(s.dir).queue.get({ v: 1, jobs: [] }).jobs.length;
+
+test("answer: a valid answer is stored, notifies once, and makes no GitHub call (AC-6, AC-7, AC-9)", async (t) => {
+  const s = setup(t);
+  const f = add(s);
+  await queueFollowUpReport(s.engine.state, f.id);
+  await tick(s.engine);
+  const r = liveRuns(s)[0];
+  s.mem.finish(r.run, answer(r.run, { summary: "Merged.", status: "done", action: "Close it" }));
+  for (let i = 0; i < 4; i++) { s.advance(31_000); await tick(s.engine); }
+  const rec = getFollowUp(s.engine.state, f.id);
+  assert.equal(rec.reports.length, 1);
+  assert.deepEqual([rec.reports[0].status, rec.reports[0].summary, rec.reports[0].action, rec.reports[0].run], ["done", "Merged.", "Close it", r.run]);
+  assert.equal(rec.lastReportAt, rec.reports[0].at);
+  assert.equal(runs.readRun(s.dir, r.run).state, "recorded");
+  assert.deepEqual(s.calls, [], "no GitHub call");
+  const sent = notifyLog(s).filter((e) => e.event.startsWith("follow-up."));
+  assert.deepEqual(sent.map((e) => e.event), ["follow-up.needs-you"]);
+  assert.match(sent[0].message, /Does it land\?: Merged\./);
+  assert.ok(filesState(s.dir).events.read({ kind: "follow-up.reported" }).length === 1);
+});
+
+test("answer: on-track sends the info event", async (t) => {
+  const s = setup(t);
+  const f = add(s);
+  await queueFollowUpReport(s.engine.state, f.id);
+  await tick(s.engine);
+  const r = liveRuns(s)[0];
+  s.mem.finish(r.run, answer(r.run));
+  for (let i = 0; i < 4; i++) { s.advance(31_000); await tick(s.engine); }
+  assert.deepEqual(notifyLog(s).map((e) => e.event), ["follow-up.report"]);
+});
+
+test("re-ask: a bad answer gets one re-ask, then `unknown` is stored; the run is not no_report and no card opens (AC-5)", async (t) => {
+  const s = setup(t);
+  const f = add(s);
+  await queueFollowUpReport(s.engine.state, f.id);
+  await tick(s.engine);
+  const r = liveRuns(s)[0];
+  s.mem.finish(r.run, "no block here");
+  s.advance(31_000);
+  await tick(s.engine);
+  assert.equal(s.mem.sent.length, 1);
+  assert.equal(s.mem.sent[0].text, reask(r.run, null, null, "follow-up"));
+  s.mem.finish(r.run, answer(r.run, { status: "great" }));
+  for (let i = 0; i < 5; i++) { s.advance(131_000); await tick(s.engine); }
+  assert.equal(s.mem.sent.length, 1, "only one re-ask");
+  const got = runs.readRun(s.dir, r.run);
+  assert.notEqual(got.state, "no_report");
+  assert.equal(got.state, "recorded");
+  const [rep] = getFollowUp(s.engine.state, f.id).reports;
+  assert.equal(rep.status, "unknown");
+  assert.match(rep.error, /status must be one of/);
+  assert.deepEqual(filesState(s.dir).events.read({ kind: "decision" }), []);
+  assert.deepEqual(notifyLog(s).map((e) => e.event), ["follow-up.report"]);
+});
+
+test("store: a report for a removed follow-up is dropped with an event (AC-6)", async (t) => {
+  const s = setup(t);
+  const f = add(s);
+  await queueFollowUpReport(s.engine.state, f.id);
+  await tick(s.engine);
+  const r = liveRuns(s)[0];
+  removeFollowUp(s.engine.state, f.id, { by: "maintainer" });
+  s.mem.finish(r.run, answer(r.run));
+  for (let i = 0; i < 4; i++) { s.advance(31_000); await tick(s.engine); }
+  assert.equal(filesState(s.dir).events.read({ kind: "follow-up.report-dropped" }).length, 1);
+  assert.deepEqual(notifyLog(s), [], "nothing was stored, so nothing is told");
+});
+
+test("queue: a queued job whose follow-up was removed is dropped", async (t) => {
+  const s = setup(t);
+  const f = add(s);
+  await queueFollowUpReport(s.engine.state, f.id);
+  removeFollowUp(s.engine.state, f.id, { by: "maintainer" });
+  const res = await tick(s.engine);
+  assert.equal(res.started.length, 0);
+  assert.equal(readQueueLen(s), 0);
+});
+
+test("brief: the prompt holds the question, subject, hints and last report; the contract names the block and schema (AC-2, AC-10)", () => {
+  const followUpRecord = { id: "fu-1", title: "Lands?", question: "Did it merge?", subject: 12, hints: ["check CI"], reports: [{ at: "2026-12-25T10:00:00.000Z", status: "on-track", summary: "Waiting for CI.", action: "Re-run CI" }] };
+  const prompt = rolePrompt({ role: "follow-up", followUp: "fu-1", followUpRecord, provider: "claude" }, "r1", config);
+  for (const part of ["Did it merge?", "issue or PR #12", "check CI", "status on-track; Waiting for CI.; action: Re-run CI", "```apm-follow-up", '"run": "r1"', "Read only", "$schema"]) assert.ok(prompt.includes(part), part);
+  assert.ok(!prompt.includes("apm-report"), "no apm-report envelope");
+  const first = rolePrompt({ role: "follow-up", followUp: "fu-2", followUpRecord: { ...followUpRecord, reports: [] }, provider: "claude" }, "r2", config);
+  assert.match(first, /Last report: none/);
+});
+
+test("launcher: build gives a follow-up job the record, a default-branch checkout and the strict output schema", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-fu-l-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const state = filesState(dir);
+  const f = addFollowUp(state, { title: "T", question: "Q?" }, { by: "maintainer" });
+  const seen = [];
+  const launcher = createLauncher(config, dir, { state, snapshot: () => ({ repo: "acme/widgets", defaultBranch: "main", issues: [], prs: [] }), checkout: (...args) => (seen.push(args.at(-1)), "/tmp/co") });
+  const built = launcher.build({ role: "follow-up", followUp: f.id }, { provider: "claude" }, { run: "r9", repo: "acme/widgets" });
+  assert.deepEqual(seen, [{ branch: "main" }]);
+  assert.equal(built.cwd, "/tmp/co");
+  assert.match(built.prompt, /Question: Q\?/);
+  assert.deepEqual(built.outputSchema.required, ["v", "run", "status", "summary", "changes", "action"]);
+  assert.deepEqual(built.outputSchema.properties.run.enum, ["r9"]);
+});
+
+test("lost: a follow-up run whose agent is gone stores `unknown`: no stall card, no retry job", async (t) => {
+  const s = setup(t);
+  const f = add(s);
+  await queueFollowUpReport(s.engine.state, f.id);
+  await tick(s.engine);
+  const r = liveRuns(s)[0];
+  s.mem.remove(r.run);
+  for (let i = 0; i < 3; i++) { s.advance(31_000); await tick(s.engine); }
+  assert.equal(runs.readRun(s.dir, r.run).state, "lost");
+  const [rep] = getFollowUp(s.engine.state, f.id).reports;
+  assert.equal(rep.status, "unknown");
+  assert.match(rep.error, /was lost/);
+  assert.equal(readQueueLen(s), 0, "no retry job");
+  assert.deepEqual(filesState(s.dir).events.read({ kind: "decision" }), []);
+});
+
+test("slot: an ended run (a re-ask may follow) still holds the one follow-up slot and its id", async (t) => {
+  const s = setup(t);
+  const [a, b] = [add(s, "A"), add(s, "B")];
+  await queueFollowUpReport(s.engine.state, a.id);
+  await tick(s.engine);
+  const first = liveRuns(s)[0];
+  runs.transition(s.dir, first.run, "ended", {}, s.engine.now());
+  assert.match((await queueFollowUpReport(s.engine.state, a.id)).why, /already live/);
+  await queueFollowUpReport(s.engine.state, b.id);
+  await tick(s.engine);
+  assert.equal(liveRuns(s).length, 1, "no second run while the first awaits its re-ask");
+  assert.equal(readQueueLen(s), 1);
+  runs.transition(s.dir, first.run, "ended", {}, s.engine.now());
+  runs.transition(s.dir, first.run, "suspended", {}, s.engine.now());
+  await tick(s.engine);
+  assert.equal(liveRuns(s).length, 1, "a suspended run holds the slot too");
+});
+
+test("retry: a retried or handed-off follow-up run keeps its follow-up id, so the new job is not dropped", async (t) => {
+  const s = setup(t);
+  const f = add(s);
+  await queueFollowUpReport(s.engine.state, f.id);
+  await tick(s.engine);
+  const first = liveRuns(s)[0];
+  s.mem.remove(first.run);
+  for (let i = 0; i < 3; i++) { s.advance(31_000); await tick(s.engine); }
+  const job = retryRun(s.dir, first.run, { by: "maintainer", now: s.engine.now() });
+  assert.equal(job.followUp, f.id);
+  await tick(s.engine);
+  const second = liveRuns(s).find((r) => r.run !== first.run);
+  assert.equal(second?.ref.followUp, f.id);
+  const snap = stoppedSnapshot(second);
+  assert.equal(snap.followUp, f.id);
+  assert.equal(continuationJobFromStopped(snap).followUp, f.id);
+});

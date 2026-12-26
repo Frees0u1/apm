@@ -22,7 +22,8 @@ export const TERMINAL_STATES = ["recorded", "failed", "lost", "no_report", "canc
 // States whose report still has to reach routing (the engine collects, publishes and routes them).
 export const OPEN_STATES = ["suspended", "ended", "reported", "published"];
 export const OWNING_STATES = [...ACTIVE_STATES, "suspended"];
-export const ownsTarget = (r) => OWNING_STATES.includes(r?.state);
+// A follow-up run keeps its target also while `ended`: collect may still re-ask it, which makes it `running` again.
+export const ownsTarget = (r) => OWNING_STATES.includes(r?.state) || (r?.role === "follow-up" && r.state === "ended");
 
 // from -> allowed next states. Every state may be cancelled until terminal; lost is reachable from any live state.
 export const TRANSITIONS = {
@@ -43,7 +44,7 @@ export const TRANSITIONS = {
   cancelled: [],
 };
 
-export const ROLE_PHASE = { implementer: "implement", verifier: "verify", planner: "plan", reviewer: "review", setup: "setup" };
+export const ROLE_PHASE = { implementer: "implement", verifier: "verify", planner: "plan", reviewer: "review", setup: "setup", "follow-up": "follow-up" };
 export const RUN_ROLES = Object.keys(ROLE_PHASE);
 const TIME_OF = { queued: "admitted", starting: "starting", running: "started", ended: "ended", reported: "reported", published: "published", recorded: "recorded", failed: "ended", lost: "ended", no_report: "ended", cancelled: "ended" };
 const RUN_ID = /^[\w.:-]{1,64}$/;
@@ -52,8 +53,12 @@ export const canTransition = (from, to) => Boolean(TRANSITIONS[from]?.includes(t
 export const isActive = (r) => ACTIVE_STATES.includes(r?.state);
 export const isTerminal = (r) => TERMINAL_STATES.includes(r?.state);
 
-// A run's target as people read it: `#<issue>`, else `PR #<pr>`, else the role's own (setup).
-export const refOf = (r) => (r.ref?.issue ? `#${r.ref.issue}` : r.ref?.pr ? `PR #${r.ref.pr}` : "setup");
+// A run's target as people read it: `#<issue>`, else `PR #<pr>`, else the follow-up's id, else the role's own (setup).
+export function refOf(r) {
+  if (r.ref?.issue) return `#${r.ref.issue}`;
+  if (r.ref?.pr) return `PR #${r.ref.pr}`;
+  return r.ref?.followUp ? `follow-up ${r.ref.followUp}` : "setup";
+}
 
 // A new record (not written). fields: repo, issue, pr, role, phase?, attempt?, provider, model, thinking, permission,
 // startedBy, backend, config, run?.
@@ -67,7 +72,7 @@ export function newRun(fields, now = Date.now()) {
     v: 2,
     run,
     repo: fields.repo ?? null,
-    ref: { issue: fields.issue ?? null, pr: fields.pr ?? null },
+    ref: { issue: fields.issue ?? null, pr: fields.pr ?? null, ...(fields.followUp ? { followUp: fields.followUp } : {}) },
     role,
     phase: fields.phase ?? ROLE_PHASE[role],
     attempt: fields.attempt ?? 1,
@@ -207,7 +212,8 @@ export const holdsSlot = (r) => isActive(r) && !r.userWaitSuspended && (r.state 
 export function activeByRole(runs) {
   const out = {};
   for (const r of runs) {
-    if (holdsSlot(r)) out[r.role] = (out[r.role] || 0) + 1;
+    // The one follow-up slot is held from admission until the report is read (`ended` and `suspended` included).
+    if (r.role === "follow-up" ? ownsTarget(r) : holdsSlot(r)) out[r.role] = (out[r.role] || 0) + 1;
   }
   return out;
 }

@@ -71,7 +71,7 @@ function fakeNet() {
 
 const tick = () => new Promise((r) => setImmediate(r));
 
-async function setup(web: Record<string, unknown> = {}) {
+async function setup(web: Record<string, unknown> = {}, build?: () => Promise<void>) {
   const net = fakeNet();
   let settings = settingsSchema.parse({ web: { enabled: true, ...web } });
   const calls: string[] = [];
@@ -87,9 +87,10 @@ async function setup(web: Record<string, unknown> = {}) {
     pushes.push(ctx.push({ hello: input.repo }));
   }) as WebHandler["fn"] });
   const listeners = new Set<(s: never) => void>();
+  const hold: { gate: Promise<void> | null } = { gate: null }; // a test sets it to hold the read of the `apm` store
   const writes: unknown[] = [];
   const store: WebSettingsStore = {
-    read: async () => ({ status: "ready", revision: "r1", values: { a: 1 } }),
+    read: async () => { if (hold.gate) await hold.gate; return { status: "ready", revision: "r1", values: { a: 1 } }; },
     write: async (revision, values) => { writes.push([revision, values]); return revision === "r1" ? { status: "saved", revision: "r2", values } : { status: "conflict", error: "stale" }; },
     subscribe: (fn) => { listeners.add(fn as never); return () => listeners.delete(fn as never); },
   };
@@ -106,6 +107,7 @@ async function setup(web: Record<string, unknown> = {}) {
     stores: { apm: store, locked: lockedStore },
     paseo: async () => ({ fake: true }),
     staticDir: join(dir, "build"),
+    build,
     log: (m) => logs.push(m),
     setTimer: () => 1,
     clearTimer: () => {},
@@ -115,7 +117,7 @@ async function setup(web: Record<string, unknown> = {}) {
   const host = settings.web.host;
   const key = `${host}:${settings.web.port}`;
   const ok = { host: key };
-  return { board, net, key, ok, calls, aborted, writes, listeners, dir, logs, set: (w: Record<string, unknown>) => { settings = settingsSchema.parse({ web: { enabled: true, ...w } }); }, pushes };
+  return { board, net, key, ok, calls, aborted, writes, listeners, dir, logs, handlers, hold, set: (w: Record<string, unknown>) => { settings = settingsSchema.parse({ web: { enabled: true, ...w } }); }, pushes };
 }
 
 test("isPrivateAddress allows loopback, RFC 1918, carrier-grade NAT, IPv6 unique local and link-local", () => {
@@ -188,6 +190,8 @@ test("a wrong Host or a cross-origin Origin gets 403 on RPC, subscription and se
     ["GET", "/api/settings/apm", ""],
     ["PUT", "/api/settings/apm", '{"revision":"r1","values":{}}'],
     ["GET", "/api/settings/apm/stream", ""],
+    ["GET", "/api/stream", ""],
+    ["POST", "/api/stream/some-session", '{"add":{"id":"s1","name":"apm.test.feed","input":{"repo":"a/b"}}}'],
   ];
   for (const [method, path, body] of routes) {
     for (const headers of [{ host: "evil.example:8790" }, { host: t.key, origin: "http://evil.example" }, {}] as Record<string, string>[]) {
@@ -241,6 +245,123 @@ test("a subscription parses ?input= with the schema, sends pushed events as SSE,
   assert.deepEqual(t.aborted, []);
   s.hangUp();
   assert.deepEqual(t.aborted, [true]);
+});
+
+const frameOf = (s: string) => JSON.parse(s.replace(/^data: /, "")) as Record<string, unknown>;
+
+test("the multiplexed stream names its session, then carries the events of each added subscription and settings store", async () => {
+  const t = await setup();
+  const s = t.net.stream(t.key, "/api/stream", t.ok);
+  await tick();
+  assert.equal(s.status(), 200);
+  const session = String(frameOf(s.frames[0]).session);
+  assert.ok(session.length > 10);
+  const cmd = (body: unknown, sid = session) => t.net.request(t.key, { method: "POST", path: `/api/stream/${sid}`, headers: t.ok, body: JSON.stringify(body) });
+
+  assert.equal((await cmd({ add: { id: "a", name: "apm.test.feed", input: { repo: "x/y" } } })).status, 200);
+  await tick();
+  assert.deepEqual(s.frames.slice(1).map(frameOf), [{ id: "a", event: { hello: "x/y" } }]);
+  assert.deepEqual(t.calls, ["sub:x/y"]);
+
+  assert.equal((await cmd({ add: { id: "b", settings: "apm" } })).status, 200);
+  await tick();
+  assert.deepEqual(frameOf(s.frames.at(-1)!), { id: "b", event: { status: "ready", revision: "r1", values: { a: 1 } } }, "the first frame is the current state");
+  t.listeners.forEach((fn) => fn({ status: "ready", revision: "r2", values: {} } as never));
+  await tick();
+  assert.deepEqual(frameOf(s.frames.at(-1)!), { id: "b", event: { status: "ready", revision: "r2", values: {} } });
+
+  assert.equal((await cmd({ remove: "a" })).status, 200);
+  assert.deepEqual(t.aborted, [true], "a removed subscription's handler is aborted");
+  assert.equal((await cmd({ remove: "b" })).status, 200);
+  assert.equal(t.listeners.size, 0, "a removed settings watch leaves the store");
+  s.hangUp();
+});
+
+test("a settings watch sends the current state first, but a change that came while it was read goes alone", async () => {
+  const t = await setup();
+  const s = t.net.stream(t.key, "/api/stream", t.ok);
+  await tick();
+  const session = String(frameOf(s.frames[0]).session);
+  let release!: () => void;
+  t.hold.gate = new Promise<void>((r) => { release = r; });
+  await t.net.request(t.key, { method: "POST", path: `/api/stream/${session}`, headers: t.ok, body: JSON.stringify({ add: { id: "w", settings: "apm" } }) });
+  t.listeners.forEach((fn) => fn({ status: "ready", revision: "r3", values: { a: 3 } } as never)); // a save by another window
+  release();
+  await tick();
+  assert.deepEqual(s.frames.slice(1).map(frameOf), [{ id: "w", event: { status: "ready", revision: "r3", values: { a: 3 } } }], "the older read is not sent after it");
+  s.hangUp();
+});
+
+test("closing the multiplexed stream aborts every subscription on it and forgets the session", async () => {
+  const t = await setup();
+  const s = t.net.stream(t.key, "/api/stream", t.ok);
+  await tick();
+  const session = String(frameOf(s.frames[0]).session);
+  const cmd = (body: unknown) => t.net.request(t.key, { method: "POST", path: `/api/stream/${session}`, headers: t.ok, body: JSON.stringify(body) });
+  await cmd({ add: { id: "a", name: "apm.test.feed", input: { repo: "x/y" } } });
+  await cmd({ add: { id: "b", name: "apm.test.feed", input: { repo: "x/z" } } });
+  await cmd({ add: { id: "c", settings: "apm" } });
+  await tick();
+  assert.equal(t.listeners.size, 1);
+  s.hangUp();
+  assert.deepEqual(t.aborted, [true, true]);
+  assert.equal(t.listeners.size, 0);
+  assert.equal((await cmd({ add: { id: "d", name: "apm.test.feed", input: { repo: "x/y" } } })).status, 404);
+});
+
+test("the multiplexed stream refuses what the single routes refuse, and a duplicate id", async () => {
+  const t = await setup();
+  const s = t.net.stream(t.key, "/api/stream", t.ok);
+  await tick();
+  const session = String(frameOf(s.frames[0]).session);
+  const cmd = (body: unknown, method = "POST", sid = session) => t.net.request(t.key, { method, path: `/api/stream/${sid}`, headers: t.ok, body: typeof body === "string" ? body : JSON.stringify(body) });
+  assert.equal((await cmd({ add: { id: "a", name: "apm.test.echo" } })).status, 404, "an RPC is no subscription");
+  assert.equal((await cmd({ add: { id: "a", name: "apm.nope" } })).status, 404);
+  assert.equal((await cmd({ add: { id: "a", settings: "nope" } })).status, 404);
+  assert.equal((await cmd({ add: { id: "a", name: "apm.test.feed", input: { repo: 1 } } })).status, 400, "a bad input does not run the handler");
+  assert.equal((await cmd({ add: { name: "apm.test.feed" } })).status, 400);
+  assert.equal((await cmd("{")).status, 400);
+  assert.deepEqual(t.calls, []);
+  assert.equal((await cmd({ add: { id: "a", name: "apm.test.feed", input: { repo: "x/y" } } })).status, 200);
+  assert.equal((await cmd({ add: { id: "a", name: "apm.test.feed", input: { repo: "x/y" } } })).status, 409);
+  assert.equal((await cmd({}, "GET")).status, 405);
+  assert.equal((await cmd({}, "POST", "unknown")).status, 404);
+  assert.equal((await t.net.request(t.key, { method: "POST", path: "/api/stream", headers: t.ok })).status, 405);
+  s.hangUp();
+});
+
+test("on the multiplexed stream a failing handler sends an error frame and a settled one a closed frame", async () => {
+  const t = await setup();
+  t.handlers.set("apm.test.boom", { def: { name: "apm.test.boom", input: z.object({}), event: z.unknown() }, fn: (async () => { throw new Error("it broke"); }) as WebHandler["fn"] });
+  t.handlers.set("apm.test.once", { def: { name: "apm.test.once", input: z.object({}), event: z.unknown() }, fn: (async (_i: unknown, ctx: { push(e: unknown): Promise<void> }) => { await ctx.push({ n: 1 }); }) as WebHandler["fn"] });
+  const s = t.net.stream(t.key, "/api/stream", t.ok);
+  await tick();
+  const session = String(frameOf(s.frames[0]).session);
+  const cmd = (body: unknown) => t.net.request(t.key, { method: "POST", path: `/api/stream/${session}`, headers: t.ok, body: JSON.stringify(body) });
+  await cmd({ add: { id: "x", name: "apm.test.boom" } });
+  await cmd({ add: { id: "y", name: "apm.test.once" } });
+  await tick();
+  await tick();
+  const frames = s.frames.slice(1).map(frameOf);
+  assert.deepEqual(frames.filter((f) => f.id === "x"), [{ id: "x", error: "it broke" }]);
+  assert.deepEqual(frames.filter((f) => f.id === "y"), [{ id: "y", event: { n: 1 } }, { id: "y", closed: true }]);
+  assert.ok(t.logs.some((l) => /it broke/.test(l)));
+  s.hangUp();
+});
+
+test("a multiplexed stream counts as one open stream, and a page is capped in subscriptions", async () => {
+  const t = await setup();
+  const open = Array.from({ length: 32 }, () => t.net.stream(t.key, "/api/stream", t.ok));
+  await tick();
+  assert.ok(open.every((s) => s.status() === 200));
+  assert.equal((await t.net.request(t.key, { path: "/api/stream", headers: t.ok })).status, 503);
+  open.slice(1).forEach((s) => s.hangUp());
+  const session = String(frameOf(open[0].frames[0]).session);
+  let last = 0;
+  for (let i = 0; i < 65; i++) {
+    last = (await t.net.request(t.key, { method: "POST", path: `/api/stream/${session}`, headers: t.ok, body: JSON.stringify({ add: { id: `s${i}`, settings: "apm" } }) })).status;
+  }
+  assert.equal(last, 503, "the 65th subscription is refused");
 });
 
 test("open streams are capped, and a closed one frees its place", async () => {
@@ -349,4 +470,86 @@ test("a host in long IPv6 form matches the shortest form that a browser sends", 
   assert.equal(t.board.status().address, "[::1]:8790");
   const r = await t.net.request(t.key, { method: "POST", path: "/api/rpc/apm.test.echo", headers: { host: "[::1]:8790" }, body: '{"repo":"a/b"}' });
   assert.equal(r.status, 200);
+});
+
+// A build the test finishes by hand.
+function deferredBuild() {
+  const calls = { n: 0 };
+  let ok!: () => void;
+  let fail!: (e: Error) => void;
+  const next = () => new Promise<void>((a, b) => { ok = a; fail = b; });
+  return { calls, build: () => { calls.n++; return next(); }, ok: () => ok(), fail: (m: string) => fail(new Error(m)) };
+}
+
+test("turning web.enabled on starts the page build; a page request gets 503 while it runs and the page after it", async () => {
+  const b = deferredBuild();
+  const t = await setup({}, b.build);
+  assert.equal(b.calls.n, 1);
+  const during = await t.net.request(t.key, { path: "/" });
+  assert.equal(during.status, 503);
+  assert.match(during.body, /building/);
+  assert.equal(t.board.status().listening, true, "the server listens while the page builds");
+  assert.equal(t.board.status().error, null);
+  assert.equal((await t.net.request(t.key, { method: "POST", path: "/api/rpc/apm.test.echo", headers: t.ok, body: '{"repo":"a/b"}' })).status, 200, "the API does not wait for the page");
+  await mkdir(join(t.dir, "build"), { recursive: true });
+  await writeFile(join(t.dir, "build", "index.html"), "<html>board</html>");
+  b.ok();
+  await tick();
+  const after = await t.net.request(t.key, { path: "/" });
+  assert.equal(after.status, 200);
+  assert.equal(after.body, "<html>board</html>");
+  assert.equal(t.board.status().error, null);
+});
+
+test("a failed build gives 503 with the error, shows it in the status, and is tried again when the server is turned on again", async () => {
+  const b = deferredBuild();
+  const t = await setup({}, b.build);
+  b.fail("esbuild is missing");
+  await tick();
+  const failed = await t.net.request(t.key, { path: "/" });
+  assert.equal(failed.status, 503);
+  assert.match(failed.body, /build failed: esbuild is missing/);
+  assert.match(t.board.status().error ?? "", /build failed: esbuild is missing/);
+  assert.equal(b.calls.n, 1);
+  assert.ok(t.logs.some((l) => /build failed/.test(l)));
+
+  t.set({ enabled: false });
+  await t.board.apply();
+  assert.equal(t.board.status().error, null);
+  t.set({ enabled: true });
+  await t.board.apply();
+  assert.equal(b.calls.n, 2, "the next enable builds again");
+  assert.match((await t.net.request(t.key, { path: "/" })).body, /building/);
+  await mkdir(join(t.dir, "build"), { recursive: true });
+  await writeFile(join(t.dir, "build", "index.html"), "<html>board</html>");
+  b.ok();
+  await tick();
+  assert.equal((await t.net.request(t.key, { path: "/" })).status, 200);
+  assert.equal(t.board.status().error, null);
+});
+
+test("the build runs once per process: a restart on a new port does not build again, and a running build is not doubled", async () => {
+  const b = deferredBuild();
+  const t = await setup({ port: 9001 }, b.build);
+  t.set({ port: 9002 });
+  await t.board.apply();
+  assert.equal(b.calls.n, 1, "a build in progress is not started twice");
+  b.ok();
+  await tick();
+  t.set({ port: 9003 });
+  await t.board.apply();
+  t.set({ enabled: false });
+  await t.board.apply();
+  t.set({ enabled: true, port: 9004 });
+  await t.board.apply();
+  assert.equal(b.calls.n, 1, "a finished build stays");
+});
+
+test("a disabled server or a refused address starts no build", async () => {
+  const off = deferredBuild();
+  await setup({ enabled: false }, off.build);
+  assert.equal(off.calls.n, 0);
+  const refused = deferredBuild();
+  await setup({ host: "8.8.8.8" }, refused.build);
+  assert.equal(refused.calls.n, 0);
 });

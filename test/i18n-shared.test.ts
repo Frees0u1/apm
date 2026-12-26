@@ -132,7 +132,7 @@ test("EngineMessage.key rejects unknown keys at typecheck time", () => {
 });
 
 test("client merge adds kit.* keys to t and useT without changing availableLanguages", () => {
-  assert.deepEqual(availableLanguages(), [{ tag: "en", name: "English" }]);
+  assert.deepEqual(availableLanguages(), [{ tag: "en", name: "English" }, { tag: "zh-CN", name: "简体中文" }]);
   assert.equal(t("kit.sample.title"), renderMessage("en", { key: "kit.sample.title" }, "fb"));
   assert.equal(t("kit.sample.greeting", { name: "Ada" }), renderMessage("en", { key: "kit.sample.greeting", vars: { name: "Ada" } }, "fb"));
   assert.equal(t("kit.sample.items", { count: 1 }), renderMessage("en", { key: "kit.sample.items", vars: { count: 1 } }, "fb"));

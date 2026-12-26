@@ -15,6 +15,7 @@ export const SHELL = [
   { name: "inbox", kind: "sub", token: "inbox", file: "client/Apm.tsx", startedBy: "client/RepoEngines.tsx" },
   // The For you model: Needs you, In flight and the For you badge, which shows on every tab.
   { name: "forYouFeed", kind: "sub", token: "forYouFeed", file: "client/Apm.tsx", startedBy: "client/RepoEngines.tsx" },
+  // Rich sidebar and the title when the board has multiple repositories share the server reads.
   { name: "sidebarSummary", kind: "sub", token: "sidebarSummary", file: "client/Sidebar.tsx" },
   { name: "whoami", kind: "rpc", token: "whoami", file: "client/Screen.tsx" },
 ];

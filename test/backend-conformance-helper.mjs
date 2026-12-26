@@ -13,7 +13,7 @@
 //   started()               true once the backend has started an agent
 //   archives()              the number of agents the backend archived
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
-import { paseoBackend } from "../workflow/lib/engine/backends/paseo.mjs";
+import { paseoBackend } from "../workflow/lib/engine/backends/test-support.mjs";
 
 export const baseSpec = (extra = {}) => ({
   run: "r1", title: "[apm:implementer #1] Contract", cwd: "/repo",

@@ -16,42 +16,22 @@ import { NEW_STATE, OLD_STATE, renameInText, renameInValue } from "../../../shar
 import { sameName } from "../../../shared/helpers.mjs";
 import { acquireLease, releaseLease } from "../engine/lease.mjs";
 import { editBinding, readBinding } from "../engine/implementers.mjs";
-import { indexed } from "../engine/state/common.mjs";
-import { STATE_VERSION, hasStateRecords, readStateVersion, stateDirExists } from "../engine/state/version.mjs";
+import { STATE_VERSION, hasStateRecords, liveStateDocs, readStateVersion, stateDirExists } from "../engine/state/version.mjs";
 import { upgradeState } from "../engine/upgrade.mjs";
 import { stateOf } from "../engine/state/index.mjs";
 import { readJson, writeJson } from "../state.mjs";
 import { staleBranches } from "./stale-branches.mjs";
 import { atomicWrite } from "../atomic-write.mjs";
 
-const DAY = /^\d{4}-\d{2}-\d{2}$/;
-const SINGLE_DOCS = ["queue.json", "works.json", "stalls.json", "snapshot.json", "drops.json", "merge-queue.json"];
-const list = (d) => {
-  try {
-    return fs.readdirSync(d);
-  } catch {
-    return [];
-  }
-};
 const isOld = (n) => sameName(n, OLD_STATE);
 
 // The live state documents that name the old state: [{ file, value, count }].
 export function stateTargets(dir) {
   const out = [];
-  const add = (file, keep) => {
-    const doc = readJson(file, null);
-    if (doc === null || (keep && !keep(doc))) return;
+  for (const { file, doc } of liveStateDocs(dir)) {
     const { value, count } = renameInValue(doc);
     if (count) out.push({ file, value, count });
-  };
-  for (const f of SINGLE_DOCS) add(path.join(dir, f));
-  for (const f of list(path.join(dir, "implementers")).filter((n) => n.endsWith(".json"))) add(path.join(dir, "implementers", f));
-  for (const f of list(path.join(dir, "decisions")).filter((n) => n.endsWith(".json"))) add(path.join(dir, "decisions", f), (d) => d.status === "open");
-  for (const f of list(path.join(dir, "signals")).filter((n) => n.endsWith(".json"))) add(path.join(dir, "signals", f), (s) => !s.ack);
-  const runs = path.join(dir, "runs");
-  const live = (r) => r && typeof r === "object" && r.run && indexed(r);
-  for (const f of list(runs).filter((n) => n.endsWith(".json") && n !== "active.json")) add(path.join(runs, f), live);
-  for (const d of list(runs).filter((n) => DAY.test(n))) for (const f of list(path.join(runs, d)).filter((n) => n.endsWith(".json"))) add(path.join(runs, d, f), live);
+  }
   return out;
 }
 

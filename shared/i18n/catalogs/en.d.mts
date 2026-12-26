@@ -78,6 +78,9 @@ type Messages = {
   readonly "kit.decision.quota.continue.effect": string;
   readonly "kit.decision.quotaHandoff.run.question": string;
   readonly "kit.decision.quotaHandoff.runMove.effect": string;
+  readonly "kit.decision.quotaHandoff.fresh.label": string;
+  readonly "kit.decision.quotaHandoff.runFresh.effect": string;
+  readonly "kit.decision.quotaHandoff.bindingFresh.effect": string;
   readonly "kit.decision.quotaHandoff.runWait.effect": string;
   readonly "kit.decision.quotaHandoff.binding.question": string;
   readonly "kit.decision.quotaHandoff.bindingMove.effect": string;
@@ -114,6 +117,8 @@ type Messages = {
   readonly "kit.decision.hostFault.wait.effect": string;
   readonly "kit.notify.report.needs-you.title": string;
   readonly "kit.notify.report.status.title": string;
+  readonly "kit.notify.follow-up.report.title": string;
+  readonly "kit.notify.follow-up.needs-you.title": string;
   readonly "kit.notify.engine.host-overloaded.title": string;
   readonly "kit.notify.engine.host-overloaded.message": string;
   readonly "kit.notify.permission.waiting.title": string;
@@ -181,6 +186,7 @@ type Messages = {
   readonly "kit.panel.status.header.decisionsWait": Plural;
   readonly "kit.panel.status.header.reauthorize": string;
   readonly "kit.panel.status.header.attention": string;
+  readonly "kit.panel.status.header.slowTick": string;
   readonly "kit.panel.status.quota.unavailable": string;
   readonly "kit.panel.status.provider.pausedQuota": string;
   readonly "kit.panel.status.provider.paused": string;

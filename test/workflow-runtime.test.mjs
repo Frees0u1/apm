@@ -293,12 +293,18 @@ test("doctor: versions and skill drift evaluation", () => {
   const ok = evaluateSkills("claude", [{ scope: "user", units: [u("0.2.0"), u("0.2.0")] }, { scope: "project", units: [u(null), u(null)] }], "0.2.0", true);
   assert.ok(ok.ok);
   const drift = evaluateSkills("claude", [{ scope: "user", units: [u("0.1.0"), u("0.1.0")] }, { scope: "project", units: [u(null), u(null)] }], "0.2.0", true);
-  assert.ok(!drift.ok && drift.fix === "apm-flow skills update --provider claude --scope user");
+  // Skills of an older build of the same major version still work: a warning that names the fix, not an error.
+  assert.ok(!drift.ok && drift.level === "warn" && drift.fix === "apm-flow skills update --provider claude --scope user");
+  // Newer skills, another major version and a version that does not parse fail closed.
+  for (const v of ["0.3.0", "1.0.0", "garbage"]) {
+    const closed = evaluateSkills("claude", [{ scope: "user", units: [u(v), u(v)] }, { scope: "project", units: [u(null), u(null)] }], "0.2.0", true);
+    assert.deepEqual([closed.ok, closed.level, closed.fix], [false, "error", "apm-flow skills update --provider claude --scope user"], v);
+  }
   const quiet = { until: "2026-12-21T14:00:00.000Z", reason: "upgrade" };
-  const driftQuiet = evaluateSkills("claude", [{ scope: "user", units: [u("0.1.0"), u("0.1.0")] }, { scope: "project", units: [u(null), u(null)] }], "0.2.0", true, null, null, quiet);
+  const driftQuiet = evaluateSkills("claude", [{ scope: "user", units: [u("0.3.0"), u("0.3.0")] }, { scope: "project", units: [u(null), u(null)] }], "0.2.0", true, null, null, quiet);
   assert.equal(driftQuiet.ok, false);
   assert.equal(driftQuiet.level, "error");
-  assert.match(driftQuiet.detail, /^hot update in progress \(engine quiesced until 2026-12-21T14:00:00\.000Z: upgrade\); 2 installed unit\(s\) built for 0\.1\.0, CLI is 0\.2\.0$/);
+  assert.match(driftQuiet.detail, /^hot update in progress \(engine quiesced until 2026-12-21T14:00:00\.000Z: upgrade\); 2 installed unit\(s\) built for 0\.3\.0, CLI is 0\.2\.0$/);
   assert.match(driftQuiet.fix, /wait for the hot update to finish/);
   assert.match(driftQuiet.fix, /apm-flow doctor --offline/);
   // Same base, different builds (a git checkout CLI at 0.2.0 and a CI tarball CLI at 0.2.0-ci.NNN): no drift either way.
@@ -348,6 +354,25 @@ test("doctor: versions and skill drift evaluation", () => {
   assert.equal(found[0].installed, "0.1.0");
   assert.equal(found[0].cli, "0.2.0");
   assert.match(found[0].detail, /claude.*0\.1\.0.*0\.2\.0/);
+  // Older skills of the same major version are not blocking (admission goes on); newer, another major version and unparseable ones block.
+  assert.equal(found[0].blocking, false);
+  for (const v of ["0.3.0", "1.0.0", "garbage"]) {
+    const blocking = skillsDrift(driftCfg, "/tmp/repo", { version: "0.2.0", installedFn: (_cfg, name, scope) => (name === "claude" && scope === "user" ? [u(v)] : [u(null)]) });
+    assert.deepEqual(blocking.map((d) => d.blocking), [true], v);
+  }
+  // A matching kit contract does not excuse a newer, another-major or unparseable stamp, in both checks.
+  const withC1 = (v) => ({ ...u(v), contract: "c1" });
+  for (const v of ["1.0.0", "0.3.0", "0.2.0-"]) {
+    const entries = skillsDrift(driftCfg, "/tmp/repo", { version: "0.2.0", contract: "c1", installedFn: (_cfg, name, scope) => (name === "claude" && scope === "user" ? [withC1(v)] : [u(null)]) });
+    assert.deepEqual(entries.map((d) => d.blocking), [true], v);
+    const check = evaluateSkills("claude", [{ scope: "user", units: [withC1(v)] }, { scope: "project", units: [u(null)] }], "0.2.0", true, null, "c1");
+    assert.deepEqual([check.ok, check.level], [false, "error"], v);
+  }
+  // Older skills in one scope and newer ones in the other: one entry for each, and each fix names its own scope.
+  const split = skillsDrift(driftCfg, "/tmp/repo", { version: "0.2.0", installedFn: (_cfg, name, scope) => (name === "claude" ? (scope === "user" ? [u("0.1.0")] : [u("0.3.0")]) : [u(null)]) });
+  assert.deepEqual(split.map((d) => [d.scope, d.blocking, d.installed]), [["user", false, "0.1.0"], ["project", true, "0.3.0"]]);
+  assert.match(split[1].detail, /--scope project/);
+  assert.match(split[0].detail, /--scope user/);
   const synced = skillsDrift(driftCfg, "/tmp/repo", {
     version: "0.2.0",
     installedFn: (_cfg, name, scope) => (name === "claude" && scope === "user" ? [u("0.2.0")] : [u(null)]),

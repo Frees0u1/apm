@@ -1,6 +1,6 @@
 // `apm-flow engine`: the engine's tick, broker, reads and run controls. bin/cli.mjs dispatches here from its
-// COMMAND_TABLE and passes the handler context (the parsed command line, fail, kit, paseoOrFail, print and the other
-// shared helpers). Every Paseo connect goes through the context's paseoOrFail, which checks the kit after it connects.
+// COMMAND_TABLE and passes the handler context (the parsed command line, fail, kit, withBackend, print and the other
+// shared helpers). Every backend connection goes through the context's withBackend, which checks the kit after connecting.
 import { loadChecked } from "../kit-intact.mjs";
 import os from "node:os";
 
@@ -11,8 +11,6 @@ const lib = (name) => need(`../${name}.mjs`);
 
 const USAGE = "engine broker --paseo [--agent <id>] [--json] | tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json] | quiesce [--for <dur>] [--reason <text>] [--wait [--timeout <dur>]] | quiesce --off | non-blocking [--on|--off] [--wait <duration|minutes>] [--by <who>] [--json] | status [--json] | panel [--live] [--json] | runs [--all] [--state <s,...>] [--json] [--rows [--attention] [--since <ISO|24h>] [--before <run>] [--limit <n>]] | asks [--json] | serve --stdio | run <id> [--json] | signals [--all] [--json] | line --at <ISO> [--json] | line --events [--since <ISO>] [--issue <n>] [--since-merge <pr>] [--json] | line --brief --issue <n> [--json] | project | ack <key>... [--by <who>] | cancel <run> [--by <who>] | retry <run> [--by <who>] | handoff <run> [--to <provider>] [--json] [--by <who>] | handoff --issue <n> | --from <provider> [--to <provider>] [--yes] [--json] [--by <who>] | permission <run|supervisor> <request> deny|once|always [--by <who>] [--note <text>] [--draft '<json>' (once, a held issue filing: the edited title, type, labels, body)] [--shown '<json>' (a held issue filing: the draft the answer was read against)]";
 
-const backendOf = (cli, paseo, { paseoBackend, ...extra }) => paseoBackend(paseo.api, { client: paseo.client, ...extra, log: (m) => cli.errPrint(m) });
-
 async function nonBlocking(cli, { primaryRoot, stateDir }) {
   const [{ ctx, byLogin }, { runNonBlockingCli }] = await Promise.all([cli.kit(), lib("engine/cli")]);
   return cli.print(runNonBlockingCli({ on: cli.flag("--on"), off: cli.flag("--off"), wait: cli.option("--wait", null), by: cli.option("--by", null), json: cli.flag("--json"), loadCtx: ctx, stateDirOf: stateDir, primaryRootOf: primaryRoot, byLoginOf: byLogin, fail: cli.fail }));
@@ -20,17 +18,17 @@ async function nonBlocking(cli, { primaryRoot, stateDir }) {
 
 // The fast path: answer pending permission requests from local state, no GitHub call (design 7.3).
 async function broker(cli, { primaryRoot, configStore, stateDir }) {
-  const { paseoOrFail } = cli;
+  const { withBackend } = cli;
   if (!cli.flag("--paseo")) cli.fail("engine broker --paseo [--agent <id>] [--json]");
-  const [{ ctx }, { cliEngine }, { paseoBackend, withBackend, withPaseo }, { brokerPass }] = await Promise.all([cli.kit(), lib("engine/cli"), lib("engine/backends/paseo"), lib("engine/tick")]);
+  const [{ ctx }, { cliEngine }, { brokerPass }] = await Promise.all([cli.kit(), lib("engine/cli"), lib("engine/tick")]);
   const { config } = ctx();
   const dir = stateDir(primaryRoot(config.root));
-  await withPaseo(paseoOrFail, (paseo) => withBackend(backendOf(cli, paseo, { paseoBackend }), async (backend) => {
+  await withBackend({}, async (backend) => {
     const engine = cliEngine(config, null, dir, { store: configStore(config.root), refresh: false, backend });
     const r = await brokerPass(engine, { agent: cli.option("--agent", null) });
     if (cli.flag("--json")) cli.print(JSON.stringify(r));
     else cli.print(`broker: ${r.runs} ${r.runs === 1 ? "run" : "runs"} checked, ${r.pending} waiting for you`);
-  }));
+  });
   return 0;
 }
 
@@ -61,18 +59,25 @@ function printTick(cli, r) {
   const prom = r.promoted?.length ? ` · promoted ${r.promoted.length}` : "";
   cli.print(`tick ${r.durationMs} ms · snapshot ${r.snapshot ? `${r.snapshot.issues} issues, ${r.snapshot.prs} PRs` : "none"} · reconciled ${r.reconciled.length} · collected ${r.collected.length} · routed ${r.routed.length} · admitted ${r.admitted.length}${prom} · new signals ${r.signals.length}`);
   for (const e of r.errors) cli.errPrint(`error in ${e.step}: ${e.error}`);
+  // A config warning is no error: the tick ran, and the exit code stays 0.
+  for (const w of r.health?.configWarnings ?? []) cli.errPrint(`warning: config: ${w}`);
 }
 
 async function tick(cli, { primaryRoot, configStore, stateDir }) {
-  const { paseoOrFail } = cli;
-  const [{ ctx }, { cliEngine }, { paseoBackend, cliUsageRunner, withBackend, withPaseo }, { tick: engineTick }, { botGh }, { firstLine }] = await Promise.all([cli.kit(), lib("engine/cli"), lib("engine/backends/paseo"), lib("engine/tick"), lib("engine/publisher"), need("../../../shared/helpers.mjs")]);
+  const { withBackend } = cli;
+  const [kit, { cliEngine }, { tick: engineTick }, { botGh }, { firstLine }, { loadWithBaseRefresh, describeRefresh }] = await Promise.all([cli.kit(), lib("engine/cli"), lib("engine/tick"), lib("engine/publisher"), need("../../../shared/helpers.mjs"), lib("config/repo-base")]);
   const snapshotMaxAgeMs = snapshotMaxAge(cli);
-  const { config, gh } = ctx();
+  // The tick alone records a newer default-branch commit when the config at the recorded one is invalid: a merged fix
+  // then takes effect with no maintainer step (workflow/spec/config.md).
+  const root = kit.repoRoot();
+  const { config, refreshed } = loadWithBaseRefresh(() => kit.loadRepoConfig(root), root, stateDir(primaryRoot(root)));
+  if (refreshed) cli.errPrint(describeRefresh({ branch: refreshed.branch, sha: refreshed.to }));
+  const gh = kit.makeGh(config.root);
   const { readGh, readIdentity } = await readsAs(cli, { config, gh, botGh, firstLine });
   const dir = stateDir(primaryRoot(config.root));
   // --paseo: start admitted work as Paseo agents over the engine's own daemon connection (the board's engine
   // host runs every tick this way); without it the tick starts nothing.
-  const r = await withPaseo(() => (cli.flag("--paseo") ? paseoOrFail() : null), (paseo) => withBackend(paseo ? backendOf(cli, paseo, { paseoBackend, reconnect: paseo.reconnect, cliUsage: cliUsageRunner() }) : null, (backend) => engineTick(cliEngine(config, readGh, dir, { store: configStore(config.root), refresh: !cli.flag("--no-refresh"), snapshotMaxAgeMs, readIdentity, backend }))));
+  const r = await withBackend({ enabled: cli.flag("--paseo"), reconnect: true, cliUsage: true }, (backend) => engineTick(cliEngine(config, readGh, dir, { store: configStore(config.root), refresh: !cli.flag("--no-refresh"), snapshotMaxAgeMs, readIdentity, backend })));
   printTick(cli, r);
   return r.errors.length ? 1 : 0;
 }
@@ -104,14 +109,14 @@ async function retry(cli, { repoRoot }, dir) {
   }
 }
 
-// cancel, permission and handoff <run> act on the run's agent, over the engine's own Paseo connection.
+// cancel, permission and handoff <run> act on the run's agent through the backend factory.
 async function runAction(cli, { repoRoot, loadConfig, configStore }, dir) {
-  const { sub, paseoOrFail } = cli;
+  const { sub, withBackend } = cli;
   const [{ byLogin }, { runEngineActionCli }] = await Promise.all([cli.kit(), lib("engine/cli")]);
   const root = repoRoot();
   const [id, request, answer] = cli.positional(2);
   if (!id || (sub === "permission" && (!request || !answer))) cli.fail(USAGE);
-  return cli.print(await runEngineActionCli({ sub, id, request, answer, dir, root, by: byLogin(root), option: cli.option, flag: cli.flag, fail: cli.fail, connect: paseoOrFail, loadConfig, store: configStore(root) }));
+  return cli.print(await runEngineActionCli({ sub, id, request, answer, dir, root, by: byLogin(root), option: cli.option, flag: cli.flag, fail: cli.fail, withBackend, loadConfig, store: configStore(root) }));
 }
 
 // handoff --issue <n> or --from <provider> moves bound work to another provider; handoff <run> acts on one run.
@@ -126,13 +131,13 @@ async function handoff(cli, base, dir) {
 
 // The repository's Paseo project for the engine's role checkouts (`<repo>/agents`), made if missing; setup runs this.
 async function project(cli, { repoRoot }, dir) {
-  const { paseoOrFail } = cli;
-  const [{ agentProject }, { paseoBackend, withBackend, withPaseo }, { repoSlug }] = await Promise.all([lib("engine/agent-projects"), lib("engine/backends/paseo"), lib("state")]);
-  return withPaseo(paseoOrFail, (paseo) => withBackend(backendOf(cli, paseo, { paseoBackend }), async (backend) => {
+  const { withBackend } = cli;
+  const [{ agentProject }, { repoSlug }] = await Promise.all([lib("engine/agent-projects"), lib("state")]);
+  return withBackend({}, async (backend) => {
     const p = agentProject(dir, repoSlug(repoRoot()));
     await backend.ensureProject(p);
     return cli.print(`Paseo project ready: ${p.name}`);
-  }));
+  });
 }
 
 async function ack(cli, _base, dir) {

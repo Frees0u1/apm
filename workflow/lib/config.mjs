@@ -8,10 +8,11 @@ import { DISPATCH_ROLES, EFFORT_LEVELS, MODEL_ROLES, PERMISSION_MODES, STATES, V
 import { gitCommonDir, repoRoot as factsRepoRoot } from "./git-facts.mjs";
 import { repoSlug, statePath } from "./state.mjs";
 import { DEFAULT_DOMAINS } from "./review.mjs";
-import { DEFAULT_CRITICAL_PATHS, KNOWN_PROVIDERS, STALE_KEYS } from "../../shared/config-schema.mjs";
+import { applyRenamedKeys, DEFAULT_CRITICAL_PATHS, KNOWN_PROVIDERS } from "../../shared/config-schema.mjs";
 import { staleStateErrors } from "../../shared/state-rename.mjs";
 import { firstLine } from "../../shared/helpers.mjs";
-import { resolveConfig } from "./config/resolve.mjs";
+import { baseInvalid, resolveConfig } from "./config/resolve.mjs";
+import { readRepoBase } from "./config/repo-base.mjs";
 import { ConfigStore } from "./config/store.mjs";
 import { upgradeProfiles } from "./config/upgrade.mjs";
 
@@ -103,19 +104,21 @@ export function readYaml(text, name) {
   return raw;
 }
 
-// Returns { config, errors }: defaults filled in, every problem listed (not just the first).
+// Returns { config, errors, warnings }: defaults filled in, every problem listed (not just the first). A renamed key
+// (RENAMED_KEYS) is a warning and its value is used under the new name.
 export function parseConfig(text) {
   let raw;
   try {
     raw = readYaml(text, "config");
   } catch (e) {
-    return { config: null, errors: [e.message.replace(/^config: /, "")] };
+    return { config: null, errors: [e.message.replace(/^config: /, "")], warnings: [] };
   }
   return validateConfig(raw);
 }
 
-export function validateConfig(raw) {
-  const c = { ...DEFAULTS, ...raw };
+export function validateConfig(input) {
+  const { raw, warnings } = applyRenamedKeys(input);
+  const c ={ ...DEFAULTS, ...raw };
   for (const k of ["commands", "dispatch", "quota", "schedule", "review", "board", "report", "designSkills", "docSkills", "selfReview", "intake", "submit", "stats", "balancer"]) c[k] = { ...DEFAULTS[k], ...(isObj(raw[k]) ? raw[k] : {}) };
   c.dispatch.backlog = { ...DEFAULTS.dispatch.backlog, ...(isObj(raw.dispatch?.backlog) ? raw.dispatch.backlog : {}) };
   c.dispatch.nonBlocking = { ...DEFAULTS.dispatch.nonBlocking, ...(isObj(raw.dispatch?.nonBlocking) ? raw.dispatch.nonBlocking : {}) };
@@ -125,7 +128,7 @@ export function validateConfig(raw) {
   const errors = [];
   const targets = providerTargets(c);
   for (const check of SECTION_CHECKS) check(c, raw, errors, targets);
-  return { config: c, errors };
+  return { config: c, errors, warnings };
 }
 
 // A provider target is "name" or "name:pool"; it is known when the kit or providers.<name> defines it.
@@ -220,7 +223,6 @@ function checkPools(name, pv, checkProviderBlock, errors) {
 }
 
 function checkDispatchLimits(c, raw, errors) {
-  if (raw.dispatch?.maxImplementers !== undefined) errors.push(STALE_KEYS["dispatch.maxImplementers"]);
   const cap = c.dispatch.capacity;
   if (!isObj(cap) || Object.values(cap).some((n) => !Number.isInteger(n) || n < 0)) errors.push("dispatch.capacity: a mapping of role to a whole number of at least 0");
   const open = c.dispatch.maxOpenIssues;
@@ -359,7 +361,6 @@ function checkIntake(c, raw, errors, states) {
   }
   const known = states.length ? states : STATES;
   if (!["Triage", "Backlog"].includes(c.intake.state) || !known.includes(c.intake.state)) errors.push("intake.state: Triage or Backlog, and one of the state labels");
-  if (raw.intake?.language !== undefined) errors.push(STALE_KEYS["intake.language"]);
   if (typeof c.intake.guidance !== "string") errors.push("intake.guidance: a string");
 }
 
@@ -529,12 +530,24 @@ export function loadConfig(root = repoRoot(), { fromBase = false, env = process.
   // Read from the recorded commit, which has no such file: the tree's file was never parsed, so it is not the source.
   else if (fromBase && !repoSrc) files.example = null;
   const names = [repoSrc && (path.isAbsolute(repoSrc) ? EXAMPLE_PATH : repoSrc), `profile ${profile}`].filter(Boolean).join(" + ");
-  if (r.errors.length) throw new Error(`${names} is invalid:\n- ${r.errors.join("\n- ")}`);
+  // An invalid repository layer read from the recorded base commit gets a code and a hint: a fix that merges later
+  // takes effect only when the record moves (config/repo-base.mjs, loadWithBaseRefresh). A valid layer with an invalid
+  // profile gets neither: a newer commit cannot fix a profile.
+  const repoLayerInvalid = () => {
+    const only = resolveConfig(store, { includeKit: true, profile: null, runtime: false, fromBase });
+    return only.errors.length > 0 || validateConfig(only.config).errors.length > 0;
+  };
+  const invalid = (list) => {
+    const message = `${names} is invalid:\n- ${list.join("\n- ")}`;
+    const base = repoSrc && !path.isAbsolute(repoSrc) ? readRepoBase(statePath(root, env)) : null;
+    return base && repoLayerInvalid() ? baseInvalid(message, base) : new Error(message);
+  };
+  if (r.errors.length) throw invalid(r.errors);
   files.profile = store.profileFile(profile);
-  const { config, errors } = validateConfig(r.config);
-  if (errors.length) throw new Error(`${names} is invalid:\n- ${errors.join("\n- ")}`);
+  const { config, errors, warnings: own } = validateConfig(r.config);
+  if (errors.length) throw invalid(errors);
   const out = { ...config, maintainers: resolveMaintainers(config.maintainers, repoSlug(root)), root, files };
-  Object.defineProperty(out, "v2", { value: { profile: r.profile, revision: r.revision, warnings: r.warnings }, enumerable: false });
+  Object.defineProperty(out, "v2", { value: { profile: r.profile, revision: r.revision, warnings: [...r.warnings, ...own] }, enumerable: false });
   return out;
 }
 

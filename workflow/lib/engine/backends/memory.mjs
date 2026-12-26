@@ -1,6 +1,6 @@
 // An in-memory backend with the launcher interface (../backend.mjs), for tests and the acceptance scenarios. A test
 // drives the agents: say(), finish(), fail(), ask(), answer(), remove().
-export function memoryBackend({ kind = "memory" } = {}) {
+export function memoryBackend({ kind = "memory", restartProvider } = {}) {
   const agents = new Map();
   const sent = [];
   const archivedWorkspaces = [];
@@ -17,6 +17,7 @@ export function memoryBackend({ kind = "memory" } = {}) {
   const view = (a) => ({ handle: a.handle, title: a.title ?? a.spec?.title ?? null, labels: a.labels, metadata: a.metadata ?? {}, provider: a.provider ?? null, model: a.model ?? null, status: a.status, pendingPermissions: a.pendingPermissions + a.requests.length, requests: [...a.requests], archived: a.archived, modeId: a.modeId ?? null, sessionKey: a.sessionKey ?? null, lastError: a.lastError ?? null, lastFailure: a.lastFailure ?? null });
   return {
     kind,
+    ...(restartProvider ? { restartProvider } : {}),
     agents,
     sent,
     archivedWorkspaces,

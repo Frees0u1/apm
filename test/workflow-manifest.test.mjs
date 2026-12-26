@@ -210,7 +210,7 @@ test("compile: codex gets sandbox arguments, agy action rules; a profile overrid
 test("generated templates: the kit's agy rules and the example profiles come from the policies", () => {
   const spec = agyKitSpec();
   assert.deepEqual(validateSettings(spec), []);
-  assert.deepEqual(Object.keys(spec.roles).sort(), ["implementer", "planner", "reviewer", "setup", "supervisor", "verifier"]);
+  assert.deepEqual(Object.keys(spec.roles).sort(), ["follow-up", "implementer", "planner", "reviewer", "setup", "supervisor", "verifier"]);
   assert.ok(Object.values(spec.roles).every((caps) => !caps.includes("merge")));
   assert.ok(exampleProfile("claude").permissions.allow.every((r) => r.startsWith("Bash(")));
   assert.ok(exampleProfile("codebuddy").permissions.allow.includes("Bash(gh pr comment:*)"));

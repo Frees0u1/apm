@@ -29,7 +29,7 @@ import { createDocs } from "./server/docs";
 import { createStats, fileSavedReads, locateEngineCli, primaryOf, readRepoRegistry, runBundled, runSupervisorSummary } from "./server/stats";
 import { createApmWorker, installedVersionOf } from "./server/apm-worker";
 import { createEngineHost, LIVE_SNAPSHOT_MAX_AGE_SEC, readOnDiskVersion, runCli, runEngineBroker, runEngineTick } from "./server/engine-host";
-import { createApm, sidebarHandler, type Part } from "./server/apm";
+import { createApm, feedHandler, sidebarHandler, type Part } from "./server/apm";
 import { boardChangesHandler, requestsFeedHandler, type BoardChange } from "./server/feeds";
 import { createLineReader, fsLineDeps } from "./server/line";
 import { connectBoard } from "./server/paseo-connection";
@@ -38,7 +38,7 @@ import { draftRequestSpec, ensureDraftWorkspace } from "./server/paseo-workspace
 import { createWebhook, newWebhookSecret } from "./server/webhook";
 import { settingsRpc } from "@getpaseo/plugin";
 import { createWebBoard, type WebHandler, type WebHandlerDef, type WebSettingsStore } from "./server/web-board";
-import { moduleDir } from "./server/stats";
+import { webBuilder } from "./server/web-build";
 import { createNotices } from "./server/notices";
 import { buildAbout } from "./server/about";
 
@@ -220,12 +220,15 @@ export default function contribute(server: PluginServerContext) {
       return (await client.invokePluginRpc("apm", settingsRpc(id).write.name, { revision, values })) as Awaited<ReturnType<WebSettingsStore["write"]>>;
     },
   });
+  // The page is built into the plugin cache folder when web.enabled turns on, and served from there.
+  const webDir = join(cache, "web");
   const webBoard = createWebBoard({
     settings: readSettings,
     handlers: () => registry,
     stores: { apm: webStore("apm", settingsStore, "web"), "apm-view": webStore("apm-view", viewStore) },
     paseo: async () => (await paseoConn()).api,
-    staticDir: join(moduleDir(import.meta.url) ?? ".", "web"),
+    staticDir: webDir,
+    build: webBuilder(webDir),
     log: (m) => console.warn(m),
   });
   void webBoard.apply();
@@ -316,16 +319,13 @@ export default function contribute(server: PluginServerContext) {
       }
     });
   });
-  const watchPart = (part: Part) => ({ repo }: { repo: string }, { push, signal }: { push(e: unknown): Promise<void>; signal: AbortSignal }) => {
-    void apm.watch(repo, part, push, signal).catch((e) => console.warn(`apm ${part} ${repo}: ${(e as Error).message}`));
-  };
+  // A feed that cannot start rejects its handler, so the subscriber hears the error and the hook retries.
+  const watchPart = (part: Part) => feedHandler<{ repo: string }, unknown>(({ repo }, push, signal) => apm.watch(repo, part, push, signal));
   handle(engineStatus, watchPart("status"));
   handle(inbox, watchPart("inbox"));
   handle(runsFeed, watchPart("runs"));
   handle(runtimeFeed, watchPart("runtime"));
-  handle(forYouFeed, ({ repo }, { push, signal }) => {
-    void apm.watchForYou(repo, push, signal).catch((e) => console.warn(`apm for-you ${repo}: ${(e as Error).message}`));
-  });
+  handle(forYouFeed, feedHandler(({ repo }: { repo: string }, push, signal) => apm.watchForYou(repo, push, signal)));
   handle(sidebarSummary, sidebarHandler(async () => (await readSettings()).repos, apm.watchSidebar));
   handle(configGet, ({ repo }) => apm.config(repo));
   handle(configExplain, ({ repo, key }) => apm.explain(repo, key));
@@ -334,9 +334,7 @@ export default function contribute(server: PluginServerContext) {
   handle(mergedPage, ({ repo, before, exclude }) => apm.mergedPage(repo, before, exclude));
   handle(runsPage,({ repo, before }) => apm.runsPage(repo, before));
   handle(attentionPage, ({ repo, before, limit }) => apm.attentionPage(repo, before, limit));
-  handle(lineChanged, ({ repo }, { push, signal }) => {
-    void apm.watchLine(repo, push, signal).catch((e) => console.warn(`apm line ${repo}: ${(e as Error).message}`));
-  });
+  handle(lineChanged, feedHandler(({ repo }: { repo: string }, push, signal) => apm.watchLine(repo, push, signal)));
   handle(lineAt, ({ repo }) => apm.lineAt(repo));
   handle(lineBrief, ({ repo, issue }) => apm.lineBrief(repo, issue));
   handle(profileDiff, ({ repo, a, b }) => apm.diff(repo, a, b));
@@ -472,6 +470,7 @@ export default function contribute(server: PluginServerContext) {
     settings: readSettings,
     login: cachedLogin,
     webhook: () => webhook.status(),
+    web: () => webBoard.status(),
     checkouts: async () => (await stats.checkouts(paseo)).checkouts,
     workflows: (repos) => readWorkflows(repos, fresh),
     version: () => pluginVersion,

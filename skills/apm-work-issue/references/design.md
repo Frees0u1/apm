@@ -19,6 +19,7 @@ Read this file before your first edit in `Design` mode, in a design-draft revise
 - Never commit a screenshot to the branch of the PR. `gh --attach` refuses GitHub App tokens: do not use it.
 - The push to `pr-assets` can fail. Block after such a failure and say the failure in the block.
 - The verifier fails a UI PR without the images.
+- Read `verification` from `apm-flow config`. When no entry has `paths` that match your change, run your capture command one time. Use the plain command that the plan or the repository names. The broker then asks the maintainer. Never hand back "no allowed command" without that request. If the maintainer refuses, block and name the refused command.
 - For a UI change, when the `oil-motion-effect` skill is installed, design the motion with it, run its check script and review frame screenshots (the `verification` command with `--frames`, and `--motion reduce`). Name the skill in the hand-back, or give the reason you did not use it. This is a recommendation and not a gate: the verifier and the supervisor do not check it.
 
 ## Figma link

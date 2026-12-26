@@ -12,7 +12,15 @@ import { VERDICT_LABELS, issueFromBranch } from "../protocol.mjs";
 import { BLOCKED_STATE, DESIGN_STATE, placePrReview, REVIEW_STATE, WORKING_STATE } from "../../../shared/review-placement.mjs";
 import { allParticipatingTargets, parseTarget } from "../providers.mjs";
 import { capacityFor } from "./admit.mjs";
-import { handoffTargets } from "./control.mjs";
+import { configWarningsOf, handoffTargets } from "./control.mjs";
+
+// The config warnings (a renamed key) as one preflight warn entry, read live from the config the panel was built with,
+// so they show before the first doctor run too. A cached doctor result with the same id already shows them.
+const configWarnEntry = (config, cachedFailed) => {
+  const warnings = configWarningsOf(config);
+  if (!warnings.length || cachedFailed.some((x) => x.id === "config.warn")) return [];
+  return [{ id: "config.warn", level: "warn", detail: warnings.join("; "), fix: warnings.some((w) => /apm-flow migrate/.test(w)) ? "run apm-flow migrate" : null, command: null }];
+};
 import { allDecisions, openDecisions, showDecisions } from "./decisions.mjs";
 import { supervisorModeOf, readMode } from "../supervisor-mode.mjs";
 import { supervisorAvailability, supervisorCandidates } from "./supervisor-agent.mjs";
@@ -28,7 +36,7 @@ import { activeByRole, holdsSlot, isActive, listRuns, ownsTarget } from "./runs.
 import { listBindings } from "./implementers.mjs";
 import { pendingAsks } from "./permissions.mjs";
 import { filingAsk, heldFilings } from "./filings.mjs";
-import { paseoProviderId } from "./models.mjs";
+import { usageProviderId } from "./models.mjs";
 import { pendingSignals } from "./signals.mjs";
 import { ciState, LOCAL_DAY_MS, readSnapshot } from "./snapshot.mjs";
 import { verifiedFor } from "../verdict.mjs";
@@ -36,7 +44,7 @@ import { stateOf } from "./state/index.mjs";
 import { queuedRefusal, verifierRefusalText } from "./store.mjs";
 import { readReview, reviewHold } from "./reviews.mjs";
 import { engineAlerts, engineStale, readHealth, readQueue } from "./tick.mjs";
-import { engineVersionCheck } from "../preflight.mjs";
+import { engineVersionCheck, stateWarningCheck } from "../preflight.mjs";
 import { nonBlockingState } from "./non-blocking.mjs";
 import { hostThrottle } from "./host-load.mjs";
 import { attentionRuns, queuedList, recentPromotions } from "./cli.mjs";
@@ -162,7 +170,7 @@ function providers(config, dir, runs, pauses, now) {
     const blocked = blockedWindows(config, usage, mine, now);
     const withHistory = (w) => ({
       ...windowBlock(config, name, w, blocked),
-      history: history[paseoProviderId(name)]?.windows?.[w.id] ?? [],
+      history: history[usageProviderId(name)]?.windows?.[w.id] ?? [],
     });
     const poolUsage = mine.filter((target) => parseTarget(target).pool)
       .map((target) => [target, usageFor(config, usage, target, now)]);
@@ -364,10 +372,10 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
 
   const versionCheck = engineVersionCheck(health);
   // engine.version is judged live below; the cached engine check is left out too: the live header and alerts show engine health.
-  const cachedFailed = (preflight?.results || []).filter((c) => !c.ok && c.id !== "engine.version" && c.id !== "engine").map((c) => ({ id: c.id, level: c.level ?? "error", detail: c.detail ?? "", fix: c.fix ?? null, command: c.command ?? null }));
-  const liveFailed = versionCheck && !versionCheck.ok
-    ? [{ id: versionCheck.id, level: versionCheck.level ?? "error", detail: versionCheck.detail ?? "", fix: versionCheck.fix ?? null, command: versionCheck.command ?? null }]
-    : [];
+  const cachedFailed = (preflight?.results || []).filter((c) => !c.ok && c.id !== "engine.version" && c.id !== "engine" && c.id !== "state.version").map((c) => ({ id: c.id, level: c.level ?? "error", detail: c.detail ?? "", fix: c.fix ?? null, command: c.command ?? null }));
+  const liveFailed = [versionCheck, stateWarningCheck(health)].filter((c) => c && !c.ok)
+    .map((c) => ({ id: c.id, level: c.level ?? "error", detail: c.detail ?? "", fix: c.fix ?? null, command: c.command ?? null }));
+  liveFailed.push(...configWarnEntry(config, cachedFailed));
   const panelPreflight = preflight
     ? { at: preflight.at ?? null, failed: [...cachedFailed, ...liveFailed] }
     : liveFailed.length
@@ -648,10 +656,10 @@ function liveReads({ config, dir, state = filesState(dir), store = null, now = D
   c.preflight = once(() => {
     const preflight = st.doc("preflight").get();
     const versionCheck = engineVersionCheck(c.health());
-    const cachedFailed = (preflight?.results || []).filter((x) => !x.ok && x.id !== "engine.version" && x.id !== "engine").map((x) => ({ id: x.id, level: x.level ?? "error", detail: x.detail ?? "", fix: x.fix ?? null, command: x.command ?? null }));
-    const liveFailed = versionCheck && !versionCheck.ok
-      ? [{ id: versionCheck.id, level: versionCheck.level ?? "error", detail: versionCheck.detail ?? "", fix: versionCheck.fix ?? null, command: versionCheck.command ?? null }]
-      : [];
+    const cachedFailed = (preflight?.results || []).filter((x) => !x.ok && x.id !== "engine.version" && x.id !== "engine" && x.id !== "state.version").map((x) => ({ id: x.id, level: x.level ?? "error", detail: x.detail ?? "", fix: x.fix ?? null, command: x.command ?? null }));
+    const liveFailed = [versionCheck, stateWarningCheck(c.health())].filter((x) => x && !x.ok)
+      .map((x) => ({ id: x.id, level: x.level ?? "error", detail: x.detail ?? "", fix: x.fix ?? null, command: x.command ?? null }));
+    liveFailed.push(...configWarnEntry(config, cachedFailed));
     return preflight
       ? { at: preflight.at ?? null, failed: [...cachedFailed, ...liveFailed] }
       : liveFailed.length

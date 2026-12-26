@@ -9,7 +9,7 @@ import path from "node:path";
 import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
-import { paseoBackend } from "../workflow/lib/engine/backends/paseo.mjs";
+import { paseoBackend } from "../workflow/lib/engine/backends/test-support.mjs";
 import { cliEngine } from "../workflow/lib/engine/cli.mjs";
 import { readBinding } from "../workflow/lib/engine/implementers.mjs";
 import { queueStart, startJob, worktreeFor } from "../workflow/lib/engine/launcher.mjs";

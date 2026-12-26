@@ -16,8 +16,11 @@ import { bindAgent, beginTurn, readBinding } from "../workflow/lib/engine/implem
 import { acquireLease, releaseLease } from "../workflow/lib/engine/lease.mjs";
 import { createRun, newRun, readRun, updateRun } from "../workflow/lib/engine/runs.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
-import { tick } from "../workflow/lib/engine/tick.mjs";
-import { STATE_NEEDS_MIGRATION, STATE_VERSION } from "../workflow/lib/engine/upgrade.mjs";
+import { readHealth, tick } from "../workflow/lib/engine/tick.mjs";
+import { assertStateMigrated, INCOMPATIBLE_STATE_VERSION, STATE_NEEDS_MIGRATION, STATE_VERSION, upgradeState } from "../workflow/lib/engine/upgrade.mjs";
+import { stateVersionWarning } from "../workflow/lib/engine/state/version.mjs";
+import { formatEngineStatus, formatStatusSections } from "../workflow/lib/engine/cli.mjs";
+import { stateVersionCheck } from "../workflow/lib/preflight.mjs";
 import { enqueue } from "../workflow/lib/engine/signals.mjs";
 import { requestDecision } from "../workflow/lib/engine/decisions.mjs";
 import { readJson, writeJson } from "../workflow/lib/state.mjs";
@@ -331,6 +334,97 @@ test("review 1 and 2: the rename runs first; a v1 file does not block it or chan
   run(fy, { apply: true, by: "alice" });
   assert.equal(fy.store.active(), "main");
   assert.equal(fy.store.hasProfile("default"), false);
+});
+
+// A state directory of an older version whose live records do not name the old state: only finished runs and the event log do.
+function cleanOldState(t, v) {
+  const dir = tmp(t);
+  createRun(dir, newRun({ repo: "acme/widgets", role: "verifier", pr: 9, run: "done1", provider: "claude", model: "sonnet" }, T0), T0);
+  updateRun(dir, "done1", { state: "recorded", routed: { at: new Date(T0).toISOString(), next: "none" }, note: `was ${OLD}` }, T0);
+  fs.mkdirSync(path.join(dir, "events"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "events", "2026-12-16.jsonl"), `${JSON.stringify({ at: "2026-12-16T00:00:00Z", kind: "note", text: `${OLD} was the state` })}\n`);
+  writeJson(path.join(dir, "state.json"), { v, at: "2026-12-01T00:00:00Z", changes: [] });
+  return dir;
+}
+
+test("AC-1 (#2093): an older state with no live old-state record ticks with a warning that names apm-flow migrate, and stays below 5", async (t) => {
+  for (const v of [2, 4]) {
+    const dir = cleanOldState(t, v);
+    assert.equal(assertStateMigrated(dir), v);
+    assert.match(stateVersionWarning(dir), /apm-flow migrate/);
+    const res = await tick({ dir, config: { repo: "acme/widgets", dispatch: {} }, now: () => T0, host: "h" });
+    assert.match(res.health.stateWarning, /version \d.*apm-flow migrate --apply/, `version ${v}`);
+    assert.equal(readHealth(dir).stateWarning, res.health.stateWarning);
+    // The older steps ran, but only apm-flow migrate stamps the renamed state's version.
+    assert.equal(readJson(path.join(dir, "state.json")).v, 4, `version ${v}`);
+    assert.match(formatEngineStatus(dir, [], T0), /State {8}.*apm-flow migrate/);
+    const check = stateVersionCheck(dir);
+    assert.deepEqual([check.id, check.ok, check.level], ["state.version", false, "warn"]);
+    assert.match(check.fix, /apm-flow migrate --apply/);
+    // The warning stays tick after tick, and the migration then clears it.
+    await tick({ dir, config: { repo: "acme/widgets", dispatch: {} }, now: () => T0 + 60_000, host: "h" });
+    assert.equal(readJson(path.join(dir, "state.json")).v, 4);
+  }
+  // A current state, and a new directory, have no warning.
+  const fresh = tmp(t);
+  const res = await tick({ dir: fresh, config: { repo: "acme/widgets", dispatch: {} }, now: () => T0, host: "h" });
+  assert.equal(res.health.stateWarning, undefined);
+  assert.equal(stateVersionCheck(fresh).ok, true);
+});
+
+test("AC-1 (#2093): a live record that names the old state refuses; a newer state refuses with the reason and the fix", async (t) => {
+  const fx = fixture(t);
+  assert.throws(() => assertStateMigrated(fx.dir), (e) => e.code === STATE_NEEDS_MIGRATION && /live record still names the state PendingPick/.test(e.message) && /apm-flow migrate --apply/.test(e.message));
+  // One live record is enough, in each place the migration rewrites.
+  const dir = cleanOldState(t, 4);
+  writeJson(path.join(dir, "queue.json"), { items: [{ issue: 8, state: OLD }] });
+  assert.throws(() => assertStateMigrated(dir), (e) => e.code === STATE_NEEDS_MIGRATION);
+  fs.rmSync(path.join(dir, "queue.json"));
+  assert.equal(assertStateMigrated(dir), 4);
+  // Without state.json a live old-state record refuses too.
+  const bare = cleanOldState(t, 4);
+  fs.rmSync(path.join(bare, "state.json"));
+  assert.equal(assertStateMigrated(bare), null);
+  writeJson(path.join(bare, "works.json"), { works: [{ state: OLD }] });
+  assert.throws(() => assertStateMigrated(bare), (e) => e.code === STATE_NEEDS_MIGRATION);
+  const newer = cleanOldState(t, STATE_VERSION + 1);
+  await assert.rejects(() => tick({ dir: newer, config: { repo: "acme/widgets", dispatch: {} }, now: () => T0, host: "h" }), (e) => e.code === INCOMPATIBLE_STATE_VERSION && /Install or update apm-flow/.test(e.message));
+  assert.equal(stateVersionWarning(newer), null);
+});
+
+test("review (#2093): the live-record scan trusts no run index, reads claimed files, and covers a state object and the doctor check", async (t) => {
+  // A live run that names the old state, in a day folder that a stale index {} does not list.
+  const stale = cleanOldState(t, 4);
+  createRun(stale, newRun({ repo: "acme/widgets", role: "implementer", issue: 7, run: "live2", provider: "claude", model: "sonnet" }, T0), T0);
+  updateRun(stale, "live2", { note: `back in ${OLD}` }, T0);
+  writeJson(path.join(stale, "runs", "active.json"), {});
+  assert.throws(() => assertStateMigrated(stale), (e) => e.code === STATE_NEEDS_MIGRATION);
+  assert.ok(stateTargets(stale).some((s) => s.file.includes("live2")));
+  // A run that a crashed migration left in the claim folder.
+  const claimed = cleanOldState(t, 4);
+  fs.mkdirSync(path.join(claimed, "runs", "_migrating"), { recursive: true });
+  writeJson(path.join(claimed, "runs", "_migrating", "live3.json"), { v: 1, run: "live3", state: "running", note: OLD });
+  assert.throws(() => assertStateMigrated(claimed), (e) => e.code === STATE_NEEDS_MIGRATION);
+  assert.ok(stateTargets(claimed).some((s) => s.file.includes("_migrating")));
+  // upgradeState on a files backend object refuses like a path does, and stamps nothing.
+  const bare = cleanOldState(t, 4);
+  fs.rmSync(path.join(bare, "state.json"));
+  writeJson(path.join(bare, "queue.json"), { items: [{ issue: 8, state: OLD }] });
+  assert.throws(() => upgradeState(filesState(bare), { now: T0 }), (e) => e.code === STATE_NEEDS_MIGRATION);
+  assert.equal(fs.existsSync(path.join(bare, "state.json")), false);
+  // The doctor check reports the gate's refusal as an error with the reason and the fix.
+  const refused = stateVersionCheck(bare);
+  assert.deepEqual([refused.ok, refused.level], [false, "error"]);
+  assert.match(refused.detail, /live record still names/);
+  assert.match(refused.fix, /apm-flow migrate --apply/);
+  const newer = stateVersionCheck(cleanOldState(t, STATE_VERSION + 1));
+  assert.deepEqual([newer.ok, newer.level], [false, "error"]);
+  assert.match(newer.fix, /update apm-flow/);
+  // apm-flow status carries the state warning of the last tick.
+  const older = cleanOldState(t, 4);
+  await tick({ dir: older, config: { repo: "acme/widgets", dispatch: {} }, now: () => T0, host: "h" });
+  const sections = formatStatusSections({ dir: older, live: [], attention: [], queued: [], pauses: [], stoppedRuns: [], held: [], promotions: [] });
+  assert.match(sections.driftText, /State version:\n.*apm-flow migrate --apply/s);
 });
 
 test("review 3 and 4: every version below 5, and records without state.json, are refused; the migration runs the older steps", async (t) => {

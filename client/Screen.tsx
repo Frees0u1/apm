@@ -318,7 +318,7 @@ function Toolbar(p: { view: BoardView | null; repos: string[]; repo: string; onR
   return (
     <View style={{ paddingHorizontal: compact ? space[3] : space[4], borderBottomWidth: 1, borderColor: c.border }}>
       <View style={{ minHeight: compact ? 52 : 56, flexDirection: "row", alignItems: "center", gap: space[2] }}>
-        <RepoTitle repos={p.repos} repo={p.repo} onRepo={p.onRepo} />
+        <RepoTitle key={JSON.stringify(p.repos)} repos={p.repos} repo={p.repo} onRepo={p.onRepo} />
         <View style={{ flex: 1 }} />
         {one ? <SupervisorOutbox repo={one} /> : null}
         <RequestsIndicator />

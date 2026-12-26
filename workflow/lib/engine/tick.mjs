@@ -29,7 +29,7 @@ import { acquireLease, LEASE, LEASE_MS, quiescedTick, releaseLease } from "./lea
 import { scan, signalKeys, summarize } from "../status.mjs";
 import { admit, gatherAdmitContext } from "./admit.mjs";
 import { stateFromAgent } from "./backend.mjs";
-import { buildHealth, hardOffTick, pauseSignalsFor } from "./control.mjs";
+import { buildHealth, configWarningsOf, hardOffTick, pauseSignalsFor, stateWarningOf } from "./control.mjs";
 import { askTimeouts } from "./asktimeout.mjs";
 import { confineStale, confineWorktree, sharedFolders } from "./confine.mjs";
 import { editSession, readSession } from "../supervisor-session.mjs";
@@ -39,6 +39,8 @@ import { parseTarget } from "../providers.mjs";
 import { denialsClause, evidenceText } from "./evidence.mjs";
 import { collect, excludeOutbox, heldRun, pendingReviewJobs, routeVerifierReconciliation, stopRedVerifiers, verifierTimeouts } from "./delivery.mjs";
 import { publish, PUBLISH_SIGNAL_AFTER } from "./publisher.mjs";
+import { getFollowUp, recordFollowUpReport, scheduleStep, unknownReport } from "./follow-ups.mjs";
+import { emitNotify } from "../notify.mjs";
 import { nonBlockingStep } from "./non-blocking.mjs";
 export { publish, PUBLISH_SIGNAL_AFTER };
 import { answeredDecisions } from "./decisions.mjs";
@@ -436,10 +438,25 @@ function handoverPr({ engine, snap }, r, res) {
   return res.pr || readBinding(engine.state, issue)?.pr || onBranch?.number || null;
 }
 
+// A follow-up run's report: stored on its record and told to the maintainer; nothing goes to GitHub, and no job follows.
+function routeFollowUp(ctx, r) {
+  const { engine, routed, now } = ctx;
+  const res = r.result;
+  const id = r.ref?.followUp;
+  const stored = id ? recordFollowUpReport(engine.state, id, res, { run: r.run, now }) : null;
+  if (stored) {
+    const eventId = ["needs-attention", "done"].includes(res.status) ? "follow-up.needs-you" : "follow-up.report";
+    emitNotify(engine.config, eventId, { summary: res.summary, title: getFollowUp(engine.state, id)?.title ?? id }, { dir: engine.dir, now, repo: engine.repo, key: `${eventId} ${r.run}`, windowMs: 0 });
+  }
+  finishRun(engine, r, { routed: { at: new Date(now).toISOString(), next: "none" } }, now);
+  routed.push({ run: r.run, next: "none" });
+}
+
 // A run with a result: reconcile a verifier pass, or settle the turn and pick the next step.
 function routeReported(ctx, r) {
   const { engine, runs, snap, closedRuns, jobs, sigs, routed, now } = ctx;
   const res = r.result;
+  if (r.role === "follow-up") return routeFollowUp(ctx, r);
   const rt = routeOf(res);
   if (!rt) return;
   settleLoopCards(engine, r, res, now);
@@ -480,6 +497,11 @@ function endedImplementerNext(ctx, r, what) {
 function routeEnded(ctx, r) {
   const { engine, closedRuns, jobs, sigs, routed, now } = ctx;
   const what = endedWhat(r);
+  // A follow-up run that was lost or failed to start stores an `unknown` report: no stall, no decision card, no retry.
+  if (r.role === "follow-up") {
+    routeFollowUp(ctx, { ...r, result: unknownReport(r.run, what) });
+    return;
+  }
   sigs.push({ key: `run:${r.run}:${r.state}`, kind: "run", text: `${r.ref?.pr && r.role !== "implementer" ? `PR #${r.ref.pr}` : `#${r.ref?.issue}`} ${r.role} ${r.state} (run ${r.run})`, ref: r.ref });
   let next;
   if (r.startedBy?.kind === "orphan") {
@@ -750,6 +772,8 @@ async function tickOnce(engine, meter) {
   const planned = await step("planning", () => planJobs(engine, snap, listRuns(engineState(engine)), [...readQueue(engineState(engine)).map((q) => q.job), ...routed.jobs, ...signalled]), []);
   Object.assign(result, { planJobs: planned.map((j) => j.issue), readySkipped: readySkipped(engine, snap, readyFromSnapshot(snap, engine.config, listRuns(engineState(engine))), planned) });
   result.sized = rateLimited ? [] : await step("plan-sizes", () => sizeFromPlans(engine, snap), []);
+  // Scheduled follow-up reports: a due record queues one job (when a provider can start), so fill admits it in this tick.
+  result.followUpSchedule = await step("follow-up-schedule", () => scheduleStep(engine), []);
   // 4. Fill (when GitHub is rate-limited, still persist routed/signalled jobs to queue.json so none are lost,
   //    but start nothing until the backoff expires).
   const incomingJobs = [...routed.jobs, ...answered, ...signalled, ...reviewers.jobs, ...review, ...planned];
@@ -801,7 +825,7 @@ async function tickOnce(engine, meter) {
   const deliveryErrors = Array.isArray(result.supervisor?.deliveryErrors) ? result.supervisor.deliveryErrors : [];
   const health = buildHealth({
     host: engine.host ?? os.hostname(), ended, started, errors, steps, gh: meter?.record(), runs: counts, snapshotAt: snap?.at ?? null,
-    intervalSeconds: engine.intervalSeconds ?? DEFAULT_INTERVAL_SECONDS, minTickGapSeconds: engine.minTickGapSeconds, slowTickSeconds: engine.slowTickSeconds ?? DEFAULT_SLOW_TICK_SECONDS, skillsDrift: tickSkillsDrift, rateLimit, rateLimitBackoff, deliveryErrors,
+    intervalSeconds: engine.intervalSeconds ?? DEFAULT_INTERVAL_SECONDS, minTickGapSeconds: engine.minTickGapSeconds, slowTickSeconds: engine.slowTickSeconds ?? DEFAULT_SLOW_TICK_SECONDS, skillsDrift: tickSkillsDrift, rateLimit, rateLimitBackoff, deliveryErrors, stateWarning: stateWarningOf(engine), configWarnings: configWarningsOf(engine.config),
   });
   try {
     engineState(engine).health.set(health);
@@ -829,7 +853,12 @@ export function engineAlerts(health, now = Date.now()) {
   }
   const limit = health.slowTickSeconds ?? DEFAULT_SLOW_TICK_SECONDS;
   if (typeof health.durationMs === "number" && health.durationMs > limit * 1000) {
-    alerts.push({ kind: "slow-tick", text: `last tick took ${Math.round(health.durationMs / 1000)} s (limit ${limit} s)` });
+    const seconds = Math.round(health.durationMs / 1000);
+    alerts.push({
+      kind: "slow-tick",
+      text: `last tick took ${seconds} s (limit ${limit} s)`,
+      msg: { key: "kit.panel.status.header.slowTick", vars: { seconds, limit } },
+    });
   }
   return alerts;
 }

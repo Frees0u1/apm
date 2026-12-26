@@ -40,6 +40,7 @@ import { mergedChecker, readMerges, syncOf, WAIVED_VERDICT } from "./merge.mjs";
 import { latestApproval } from "./merge-queue.mjs";
 import { runtimeGates } from "./admit.mjs";
 import { clearStall, readStalls, recordStall } from "./stalls.mjs";
+import { FOLLOW_UP_FENCE, followUpReportIn, unknownReport } from "./follow-ups.mjs";
 
 import { withEvidence } from "./evidence.mjs";
 import { cancelByEngine, stopAgent, stopForCancel } from "./stop.mjs";
@@ -61,7 +62,11 @@ export const DEFAULT_VERIFIER_TIMEOUT_MINUTES = 20;
 // instead of sending the same block again. The missing or rejected block's re-ask carries the full JSON Schema: a
 // continued turn's instructions only point to it (launcher.mjs reportContract).
 const schemaText = () => `\n\nThe block follows this JSON Schema:\n\n\`\`\`json\n${JSON.stringify(reportSchema())}\n\`\`\``;
+const followUpReask = (run, rejected) =>
+  `Your run ended without a valid answer${rejected ? ` (yours was rejected: ${rejected})` : ""}. Respond again with only your final answer: one \`\`\`${FOLLOW_UP_FENCE} fenced JSON block as your instructions describe, with "run": "${run}", nothing else. Do not write any file and do not post anything to GitHub.`;
 export const reask = (run, planProblem = null, rejected = null, role = null) =>
+  role === "follow-up" ? followUpReask(run, rejected) : reportReask(run, planProblem, rejected, role);
+const reportReask = (run, planProblem, rejected, role) =>
   planProblem
     ? `Your plan was not accepted: ${planProblem}. Respond again with your whole report: the plan with its corrected \`\`\`${PLAN_FENCE} block, then the \`\`\`${FENCE} block, nothing after it. If it is too long for a message, write it to ${outboxRel(run)} in your worktree and still end with the block.`
     : role === "verifier"
@@ -110,6 +115,7 @@ export function reportMatches(report, r) {
 // and belongs to the run; `why` then says what is wrong. A planner's `planned` report counts only with a valid plan
 // block above it (plan.mjs, checked against config); `plan` then names the plan's problems.
 export function reportIn(text, r, config = null) {
+  if (r.role === "follow-up") return followUpReportIn(text, r);
   if (text == null) return { report: null, text: null, why: "nothing to read" };
   const { report, errors } = extractReport(text, { lenient: true });
   if (reportMatches(report, r) && r.role === "planner" && report.status === "planned") {
@@ -238,6 +244,7 @@ export async function collect(engine, runs) {
     let at = turn?.at ?? null;
     // The problem of a block that was there but invalid, for the re-ask (null when there was no block to fix).
     const rejectedWhy = (f) => (f.why && f.why !== "nothing to read" && !f.why.startsWith(`no \`\`\``) ? f.why : null);
+    const followUp = r.role === "follow-up";
     let rejected = null;
     if (!found.report) {
       why.push(`last message: ${turn ? found.why : "no last message"}`);
@@ -266,8 +273,9 @@ export async function collect(engine, runs) {
         continue;
       }
       try {
-        // The exact body the publisher will post (report fields included, local links stripped).
-        assertPublicText(commentBody(found.text, { ...found.report, run: r.run }));
+        // The exact body the publisher will post (report fields included, local links stripped). A follow-up report
+        // never goes to GitHub, so the gate does not apply to it.
+        if (!followUp) assertPublicText(commentBody(found.text, { ...found.report, run: r.run }));
       } catch (e) {
         privacyRefusal = firstLine(e);
       }
@@ -306,7 +314,8 @@ export async function collect(engine, runs) {
     const asks = r.delivery?.asks ?? 0;
     const lastError = privacyRefusal ?? designRefusal ?? why.join("; ");
     const planProblem = found.plan ?? null;
-    if (asks < (engine.reasks ?? 2)) {
+    // A follow-up run gets one re-ask, then its answer is stored as `unknown` (no no_report run, no decision card).
+    if (asks < (followUp ? 1 : (engine.reasks ?? 2))) {
       const intent = r.delivery?.askIntent ?? { id: messageId(r.run, `report:${asks + 1}`), at: new Date(now).toISOString(), previousTurn: turn ? turnKey(turn) : null };
       if (!r.delivery?.askIntent) updateRun(engineState(engine), r.run, { delivery: { ...(r.delivery || {}), askIntent: intent } }, now);
       try {
@@ -325,6 +334,10 @@ export async function collect(engine, runs) {
       }
       transition(engineState(engine), r.run, "running", { delivery: { ...(r.delivery || {}), asks: asks + 1, lastError, refusal: designRefusal ?? r.delivery?.refusal ?? null, checked, evidence: privacyRefusal ? (r.delivery?.evidence ?? []) : withEvidence(r, stale ? null : turn, now), askedAt: intent.at, failedTurn: intent.previousTurn, askIntent: null, idleObservedAt: null } }, now);
       out.push({ run: r.run, to: "running", ...(privacyRefusal ? { sanitize: asks + 1 } : { reask: asks + 1 }) });
+    } else if (followUp) {
+      const error = lastError || "no answer";
+      transition(engineState(engine), r.run, "reported", { result: unknownReport(r.run, error), skills: await readSkills(engine, backend, r), delivery: { ...(r.delivery || {}), source: "none", path: null, at: new Date(now).toISOString(), text: "", checked, lastError: error } }, now);
+      out.push({ run: r.run, to: "reported", source: "none", unknown: true });
     } else {
       transition(engineState(engine), r.run, "no_report", { note: `no report: ${lastError}`, skills: await readSkills(engine, backend, r), delivery: { ...(r.delivery || {}), checked, lastError, refusal: designRefusal ?? r.delivery?.refusal ?? null, evidence: privacyRefusal ? (r.delivery?.evidence ?? []) : withEvidence(r, stale ? null : turn, now) } }, now);
       out.push({ run: r.run, to: "no_report", checked });

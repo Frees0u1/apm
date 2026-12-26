@@ -7,7 +7,7 @@ import path from "node:path";
 import { AGY_SETTINGS_PATH, commandValueWarnings, effectiveSpec, isAgy, renderProblems, settingsSource, wildcardRules } from "./agysettings.mjs";
 import { EXAMPLE_PATH, KIT_ROOT, loadConfig, memoryFile, repoRoot } from "./config.mjs";
 import { isPrimaryCheckout } from "./config/resolve.mjs";
-import { buildCommit, compat } from "./devversion.mjs";
+import { buildCommit, stampStatus } from "./devversion.mjs";
 import { configuredWrapperLocations, GH_HELPER_RE, isAgentSession, isWrapperDir, LEVEL, appDir, missingPermissions, requiredPermissions } from "./identity.mjs";
 import { labelDrift } from "./labels.mjs";
 import { checkMemory } from "./memory.mjs";
@@ -39,9 +39,9 @@ import { checkEntries } from "../../shared/config-schema.mjs";
 import { firstLine, shortSha } from "../../shared/helpers.mjs";
 import { labelNames } from "../../shared/queue-order.mjs";
 import { repoSlug, stateDir } from "./state.mjs";
-import { checksCheck, commandsTestCheck, listWorkflows, reviewPathsCheck, trackedFiles } from "./doctor-commands.mjs";
+import { checksCheck, commandsTestCheck, listWorkflows, reviewPathsCheck, trackedFiles, verificationUiCheck } from "./doctor-commands.mjs";
 
-export { checksCheck, commandsTestCheck, reviewPathsCheck };
+export { checksCheck, commandsTestCheck, reviewPathsCheck, verificationUiCheck };
 
 const SETUP = "run the apm-setup skill";
 
@@ -156,7 +156,11 @@ export function evaluateSkills(provider, scopes, version, required, commit = nul
   const owned = present.filter((u) => !isConflict(u));
   if (!required && !owned.length) return null;
   const complete = scopes.find(({ units }) => units.every((u) => u.version && !isConflict(u)));
-  const drift = present.filter((u) => compat(u, { version, commit, contract }) === "contract");
+  // Skills of an older build of the same major version still work with this CLI: a warning, not a stop. A newer build,
+  // another major version or a version that does not parse fails closed, also with a matching kit contract.
+  const status = (u) => stampStatus(u, { version, commit, contract });
+  const drift = present.filter((u) => status(u) === "blocked");
+  const olderDrift = present.filter((u) => status(u) === "older");
   if (drift.length) {
     const scope = drift[0].scope;
     const base = `${drift.length} installed unit(s) built for ${drift[0].version}, CLI is ${version}`;
@@ -185,6 +189,9 @@ export function evaluateSkills(provider, scopes, version, required, commit = nul
     if (!required && !present.length) return null;
     return check(`skills.${provider}`, false, present.length ? "partly installed" : "not installed", `apm-flow skills install --provider ${provider} --scope user`);
   }
+  if (olderDrift.length) {
+    return check(`skills.${provider}`, false, `${olderDrift.length} installed unit(s) built for the older ${olderDrift[0].version}, CLI is ${version}; they still work, so runs go on`, `apm-flow skills update --provider ${provider} --scope ${olderDrift[0].scope}`, "warn");
+  }
   return check(`skills.${provider}`, true, `${complete.scope} scope, version ${version}`);
 }
 
@@ -206,19 +213,18 @@ export function skillsDrift(config, root = config?.root, { version = VERSION, co
       continue;
     }
     const present = scopes.flatMap(({ scope, units }) => units.filter((u) => u.version).map((u) => ({ ...u, scope })));
-    const drift = present.filter((u) => compat(u, { version, commit, contract }) === "contract");
-    if (drift.length) {
-      // Usually the skills lag behind the CLI. When the engine host found another copy than the shell's apm-flow (another
-      // npm prefix, or the plugin's bundled copy), engine.version names it: install the skills from that copy.
-      const fix = `apm-flow skills update --provider ${name} --scope ${drift[0].scope}, run with the apm-flow the engine uses (engine.version names it)`;
-      out.push({
-        provider: name,
-        scope: drift[0].scope,
-        count: drift.length,
-        installed: drift[0].version,
-        cli: version,
-        detail: `${name} (${drift.length} unit(s) built for ${drift[0].version}, CLI is ${version}; fix: ${fix})`,
-      });
+    // One entry for each scope and each kind, so every entry names the version and the scope that its fix updates.
+    // blocking: false for skills of an older build of the same major version (they still work: a warning that names the
+    // fix); true for a newer build, another major version or one that does not parse (admission refuses).
+    for (const { scope } of scopes) {
+      for (const blocking of [true, false]) {
+        const drift = present.filter((u) => u.scope === scope && stampStatus(u, { version, commit, contract }) === (blocking ? "blocked" : "older"));
+        if (!drift.length) continue;
+        // Usually the skills lag behind the CLI. When the engine host found another copy than the shell's apm-flow (another
+        // npm prefix, or the plugin's bundled copy), engine.version names it: install the skills from that copy.
+        const fix = `apm-flow skills update --provider ${name} --scope ${scope}, run with the apm-flow the engine uses (engine.version names it)`;
+        out.push({ provider: name, scope, count: drift.length, installed: drift[0].version, cli: version, blocking, detail: `${name} (${drift.length} unit(s) built for ${drift[0].version}, CLI is ${version}; fix: ${fix})` });
+      }
     }
   }
   return out;
@@ -347,7 +353,7 @@ function toolChecks(p, { offline }) {
 }
 
 // { config, results }: config is null when it cannot be loaded, and results then holds the failing config check.
-function configChecks(cwd) {
+export function configChecks(cwd) {
   const results = [];
   const add = (r) => r && results.push(r);
   let config;
@@ -360,6 +366,9 @@ function configChecks(cwd) {
     add(check("config", true, `${[src && `${EXAMPLE_PATH} (${fromTree ? "working tree" : src})`, `profile ${config.v2.profile.name}`].filter(Boolean).join(" + ")} valid`));
     // The base was recorded but could not be read: doctor judged the tree, say so.
     for (const w of config.v2.warnings.filter((x) => /recorded commit/.test(x))) add(check("config.base", false, w, "apm-flow fetches the default branch again on the next planner, reviewer or verifier start", "warn"));
+    // Any other config warning (a renamed key is the usual one) shows here and never fails doctor.
+    const other = config.v2.warnings.filter((x) => !/recorded commit/.test(x));
+    if (other.length) add(check("config.warn", false, other.join("; "), other.some((x) => /apm-flow migrate/.test(x)) ? "run apm-flow migrate" : "edit the config to remove the warning", "warn"));
     if (isPrimaryCheckout(config.root) === false && !fromTree) {
       try {
         loadConfig(config.root);
@@ -368,7 +377,10 @@ function configChecks(cwd) {
       }
     }
   } catch (e) {
-    add(check("config", false, e.message, e.code === "NO_PROFILE" ? "apm-flow migrate --apply (after a dry run), or apm-flow init" : `${SETUP}, or \`apm-flow init\``));
+    let fix = `${SETUP}, or \`apm-flow init\``;
+    if (e.code === "NO_PROFILE") fix = "apm-flow migrate --apply (after a dry run), or apm-flow init";
+    if (e.code === "REPO_BASE_INVALID") fix = `the config at the recorded commit ${shortSha(e.base.sha, 12)} of ${e.base.branch} is invalid. If a fix merged, run apm-flow resume to record the newest default-branch commit (the engine does it on its next tick). Otherwise fix the config on ${e.base.branch}`;
+    add(check("config", false, e.message, fix));
     return { config: null, results };
   }
   return { config, results };
@@ -609,6 +621,7 @@ function toolingChecks(config, p, { root, read, dir, now }) {
   const results = [];
   const add = (r) => r && results.push(r);
   add(commandsTestCheck(config));
+  add(verificationUiCheck(config, root));
   for (const r of checksCheck(config.checks, { root, which: p.which, exists: p.exists, workflows: (p.listWorkflows || listWorkflows)(root, read) })) add(r);
   for (const r of depsCheck(config, { root, exists: p.exists, mtime: p.mtime ?? (() => null) })) add(r);
   add(reviewPathsCheck(config.review, (p.trackedFiles || trackedFiles)(root)));

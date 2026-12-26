@@ -73,6 +73,7 @@ for (const [id, c] of Object.entries(fixture.cases)) {
     assert.equal(r.normalized.state, c.check.state);
     assert.deepEqual(r.normalized.labels, c.check.labels);
     assert.match(formatCheck(r), /^ok \(/);
+    if (c.check.itemModes) assert.deepEqual(r.normalized.items.map((i) => i.mode), c.check.itemModes);
     if (c.check.output) {
       assert.equal(formatCheck(r), c.check.output);
       assert.ok(EXAMPLES_MD.includes(c.check.output), "examples.md states the exact check output");

@@ -3,11 +3,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import { readJson } from "../store.mjs";
-import { NEW_STATE, OLD_STATE } from "../../../../shared/state-rename.mjs";
+import { indexed } from "./common.mjs";
+import { NEW_STATE, OLD_STATE, renameInValue } from "../../../../shared/state-rename.mjs";
 import { STATE_VERSION } from "../../../../shared/state-version.mjs";
 
-// Version 5: a state was renamed. A directory at version 4 holds the old name in live records, so
-// the engine refuses it until `apm-flow migrate --apply` rewrote them and stamped version 5.
+// Version 5: a state was renamed. A directory at version 4 may hold the old name in live records: the engine refuses it
+// then, until `apm-flow migrate --apply` rewrote them and stamped version 5. Without such a record the directory
+// reads as it is, with a warning that names apm-flow migrate.
 export { STATE_VERSION };
 export const STATE_NEEDS_MIGRATION = "STATE_NEEDS_MIGRATION";
 export const INCOMPATIBLE_STATE_VERSION = "INCOMPATIBLE_STATE_VERSION";
@@ -59,12 +61,58 @@ export function hasStateRecords(dir) {
   return ["runs", "implementers", "decisions", "signals"].some((n) => scan(path.join(dir, n), 0));
 }
 
-// Refuses a directory that did not go through apm-flow migrate: any recorded version below the current one, or old-state records
-// with no state.json at all. A directory with neither starts at the current version.
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const SINGLE_DOCS = ["queue.json", "works.json", "stalls.json", "snapshot.json", "drops.json", "merge-queue.json"];
+const list = (d) => {
+  try {
+    return fs.readdirSync(d);
+  } catch {
+    return [];
+  }
+};
+const jsonFiles = (d) => list(d).filter((n) => n.endsWith(".json"));
+
+// The live state documents: [{ file, doc }]. Live means a document the engine reads again: the single documents, the
+// implementer bindings, open decisions, open signals, and runs that are live or not yet routed. Finished runs,
+// answered decisions, acknowledged signals and the event log are history. Every day folder is read, and so are the
+// files a run-store migration claimed (runs/_migrating): the run index (runs/active.json) may be stale after an
+// interrupted migration, so it is not trusted here.
+export function liveStateDocs(dir) {
+  const out = [];
+  const add = (file, keep) => {
+    const doc = readJson(file, null);
+    if (doc !== null && (!keep || keep(doc))) out.push({ file, doc });
+  };
+  for (const f of SINGLE_DOCS) add(path.join(dir, f));
+  for (const f of jsonFiles(path.join(dir, "implementers"))) add(path.join(dir, "implementers", f));
+  for (const f of jsonFiles(path.join(dir, "decisions"))) add(path.join(dir, "decisions", f), (d) => d.status === "open");
+  for (const f of jsonFiles(path.join(dir, "signals"))) add(path.join(dir, "signals", f), (s) => !s.ack);
+  const runs = path.join(dir, "runs");
+  const live = (r) => r && typeof r === "object" && r.run && indexed(r);
+  for (const f of jsonFiles(runs).filter((n) => n !== "active.json")) add(path.join(runs, f), live);
+  for (const f of jsonFiles(path.join(runs, "_migrating"))) add(path.join(runs, "_migrating", f), live);
+  for (const d of list(runs).filter((n) => DAY.test(n))) for (const f of jsonFiles(path.join(runs, d))) add(path.join(runs, d, f), live);
+  return out;
+}
+
+// Whether a live record still names the old state: the one data change that no older reader can handle.
+const hasLiveOldState = (dir) => liveStateDocs(dir).some(({ doc }) => renameInValue(doc).count > 0);
+
+// The reason and the fix for an older state directory that can still be read: a message that names apm-flow migrate,
+// or null when the directory is current, new or newer.
+export function stateVersionWarning(dir) {
+  const recorded = readStateVersion(dir);
+  if (recorded === null || recorded >= STATE_VERSION) return null;
+  return `APM state ${dir} is at version ${recorded}, this build writes version ${STATE_VERSION}. No live record needs a rewrite, so the engine goes on; run apm-flow migrate (dry run), then apm-flow migrate --apply to stamp version ${STATE_VERSION}`;
+}
+
+// Refuses a directory whose live records still need apm-flow migrate: a live record that names the old state, in a
+// directory below the current version or with no state.json. An older directory with no such record is read as it is
+// (stateVersionWarning). A directory with neither starts at the current version.
 export function assertStateMigrated(dir) {
   const recorded = readStateVersion(dir);
-  if (recorded === null ? hasStateRecords(dir) : recorded < STATE_VERSION) {
-    const err = new Error(`APM state ${dir} is at version ${recorded ?? "none"}: the state ${OLD_STATE} was renamed to ${NEW_STATE}. Pause dispatch, then run apm-flow migrate (dry run) and apm-flow migrate --apply; the engine starts no work until then.`);
+  if ((recorded === null || recorded < STATE_VERSION) && hasLiveOldState(dir)) {
+    const err = new Error(`APM state ${dir} is at version ${recorded ?? "none"} and a live record still names the state ${OLD_STATE}, which was renamed to ${NEW_STATE}. Pause dispatch, then run apm-flow migrate (dry run) and apm-flow migrate --apply; the engine starts no work until then.`);
     err.code = STATE_NEEDS_MIGRATION;
     err.recorded = recorded;
     err.dir = dir;

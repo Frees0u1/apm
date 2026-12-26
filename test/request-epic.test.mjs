@@ -37,7 +37,8 @@ const DRAFT = {
 const ID = "ep-1";
 
 // A fake gh over an in-memory repository. `crash(call)` returns true once to make that write throw AFTER it took effect.
-function fakeRepo({ crash = () => false, dropRelations = false, refuseDuplicate = false } = {}) {
+function fakeRepo({ crash = () => false, dropRelations = false, refuseDuplicate = false, failReadbackOf = 0 } = {}) {
+  let graphqlCalls = 0;
   const issues = [];
   const relations = new Set();
   const calls = [];
@@ -60,6 +61,8 @@ function fakeRepo({ crash = () => false, dropRelations = false, refuseDuplicate 
     };
     if (a.startsWith("api user")) return "maintainer";
     if (args[1] === "graphql") {
+      graphqlCalls += 1;
+      if (failReadbackOf === graphqlCalls) throw new Error("gh api failed (exit unknown): timeout");
       const i = byNum(args.find((x) => x.startsWith("number=")).slice(7));
       return JSON.stringify({ data: { repository: { issue: { number: i.number, url: i.html_url, title: i.title, state: "OPEN", body: i.body, issueType: i.type ? { name: i.type } : null, labels: { nodes: i.labels.map((name) => ({ name })) }, milestone: null, parent: parents.has(i.number) ? { number: parents.get(i.number) } : null, projectItems: { nodes: [] } } } } });
     }
@@ -258,6 +261,87 @@ describe("request file: epic drafts", () => {
     assert.deepEqual(b.differences.map((d) => d.field), ["type", "parent", "label"]);
     assert.ok(b.recovery.includes("gh api -X PATCH repos/acme/app/issues/102 -f type=Task"));
     assert.ok(b.recovery.includes("gh api -X POST repos/acme/app/issues/102/labels -f 'labels[]=Size:L'"));
+  });
+});
+
+describe("epic items with a mode", () => {
+  const MODE_CONFIG = { ...CONFIG, labels: [...CONFIG.labels, { name: "Explore", group: "mode" }, { name: "Design", group: "mode" }, { name: "Manual", group: "mode" }] };
+  const withModes = () => {
+    const d = structuredClone(DRAFT);
+    d.items[0].mode = "explore";
+    d.items[1].mode = "Design";
+    return d;
+  };
+  const runModes = (repo, draft = withModes()) => fileRequest(draft, { gh: repo.gh, config: MODE_CONFIG, repo: "acme/app", requestId: ID });
+
+  it("normalizes each item mode with the catalog spelling and refuses Epic, Manual and unknown modes", () => {
+    const ok = checkRequest(withModes(), MODE_CONFIG);
+    assert.equal(ok.ok, true, ok.errors?.join("; "));
+    assert.deepEqual(ok.normalized.items.map((i) => i.mode), ["Explore", "Design"]);
+    for (const bad of ["Epic", "Manual", "Rush"]) {
+      const d = withModes();
+      d.items[0].mode = bad;
+      const r = validateEpicDraft(d, MODE_CONFIG);
+      assert.equal(r.ok, false);
+      assert.ok(r.errors.some((e) => e.includes(`item 1 (a): unknown mode "${bad}"`) && e.includes("allowed: Explore, Design")), r.errors.join("; "));
+    }
+  });
+
+  it("refuses a mode on the epic itself before any write", () => {
+    const d = withModes();
+    d.mode = "Design";
+    const r = validateEpicDraft(d, MODE_CONFIG);
+    assert.equal(r.ok, false);
+    assert.ok(r.errors.some((e) => /the epic takes no mode/.test(e)));
+    const repo = fakeRepo();
+    const filed = runModes(repo, d);
+    assert.equal(filed.stage, "validate");
+    assert.equal(repo.calls.length, 0);
+  });
+
+  it("creates the epic with Epic only and each item with its own size and mode", () => {
+    const repo = fakeRepo();
+    const r = runModes(repo);
+    assert.equal(r.ok, true, formatFile(r));
+    const [epic, a, b] = repo.issues;
+    assert.deepEqual(epic.labels, ["Triage", "Priority:P2", "Area:Kit", "Epic"]);
+    assert.deepEqual(a.labels, ["Triage", "Size:S", "Explore", "Priority:P2", "Area:Kit"]);
+    assert.deepEqual(b.labels, ["Triage", "Size:L", "Design", "Priority:P2", "Area:Kit"]);
+  });
+
+  it("reports a missing size and a missing mode as two differences with a recover command each", () => {
+    const repo = fakeRepo();
+    runModes(repo);
+    repo.issues[1].labels = repo.issues[1].labels.filter((l) => l !== "Size:S" && l !== "Explore");
+    const again = runModes(repo);
+    assert.equal(again.ok, false);
+    const a = again.items.find((i) => i.key === "a");
+    assert.deepEqual(a.differences.map((d) => [d.field, d.requested]), [["label", "Size:S"], ["label", "Explore"]]);
+    assert.ok(a.recovery.includes("gh api -X POST repos/acme/app/issues/101/labels -f 'labels[]=Size:S'"));
+    assert.ok(a.recovery.includes("gh api -X POST repos/acme/app/issues/101/labels -f 'labels[]=Explore'"));
+  });
+
+  it("a failed readback of an item with a mode retries with request file, not request verify", () => {
+    // The 2nd readback is item a (the epic is read first); a has a mode, so its retry must reread the mode label.
+    const repo = fakeRepo({ failReadbackOf: 2 });
+    const r = runModes(repo);
+    assert.equal(r.ok, false);
+    const a = r.items.find((i) => i.key === "a");
+    assert.match(a.retry, /^run the same command again with --request-id ep-1;/);
+    assert.doesNotMatch(a.retry, /request verify/);
+    assert.equal(r.items.find((i) => i.key === "b").retry, undefined);
+  });
+
+  it("a retry after a partial filing reuses the items and sends each mode label once", () => {
+    const repo = fakeRepo({ crash: (a) => a.includes("title=Second") });
+    const first = runModes(repo);
+    assert.equal(first.ok, false);
+    const again = runModes(repo);
+    assert.equal(again.ok, true, formatFile(again));
+    assert.equal(repo.issues.length, 3);
+    const created = repo.calls.filter((c) => c.a.startsWith("api -X POST repos/acme/app/issues -f"));
+    assert.equal(created.filter((c) => c.a.includes("labels[]=Explore")).length, 1);
+    assert.equal(created.filter((c) => c.a.includes("labels[]=Design")).length, 1);
   });
 });
 

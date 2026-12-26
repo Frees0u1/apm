@@ -10,14 +10,14 @@
 // A bound implementer's turn that waits in the inbox (no run: nothing suspended) because its pinned provider is paused or
 // out of quota gets the same card on the same timing, targeted at the issue and keyed by issue and provider; a `Move`
 // answer re-pins the binding like an implementer-handoff answer. The card is dismissed when the turn no longer waits.
-import { handOffRun, handoffTargets, pausesOn } from "./control.mjs";
+import { restartRunFresh, handOffRun, handoffTargets, pausesOn } from "./control.mjs";
 import { allDecisions, answeredDecisions, dismissDecisions, markApplied, requestDecision } from "./decisions.mjs";
 import { authorizedMaintainer } from "./asks.mjs";
 import { runtimeGates } from "./admit.mjs";
 import { parseTarget } from "../providers.mjs";
-import { deliveryOf } from "./recovery.mjs";
-import { listBindings, moveImplementer, readBinding, refusalOf } from "./implementers.mjs";
-import { quotaCheck, quotaSettingsFor, readUsage } from "./quota.mjs";
+import { clearQuotaRejection, deliveryOf } from "./recovery.mjs";
+import { freshSession, listBindings, moveImplementer, readBinding, refusalOf } from "./implementers.mjs";
+import { providerFetchedAt, quotaCheck, quotaSettingsFor, readUsage } from "./quota.mjs";
 import { isActive, listRuns, readRun } from "./runs.mjs";
 import { engineState } from "./state/index.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
@@ -72,26 +72,61 @@ function pausedFilter(engine) {
   return (t) => pausesOn(gates, t) !== "";
 }
 
+function freshOption(engine, paused, target, { since, now, run }) {
+  const usage = readUsage(engineState(engine));
+  if (paused(target) || !(Date.parse(providerFetchedAt(usage, target)) > since)) return null;
+  const pct = quotaSettingsFor(engine.config, target).pausePercent;
+  const check = quotaCheck(engine.config, usage, target, pct, { now, weeklyPct: pct });
+  if (check.over || check.detail === "usage unknown" || check.detail === "no windows") return null;
+  return {
+    id: "fresh", label: "Continue here (fresh agent)",
+    labelMsg: { key: "kit.decision.quotaHandoff.fresh.label" },
+    effect: run ? "Restart this run on the same provider with a fresh agent" : "Start the waiting turn on the same provider with a fresh agent",
+    effectMsg: { key: run ? "kit.decision.quotaHandoff.runFresh.effect" : "kit.decision.quotaHandoff.bindingFresh.effect" },
+  };
+}
+
+function canOpen(known, key, fresh) {
+  const old = known.filter((d) => d.key === key && d.status !== "superseded");
+  return !old.length || (fresh && old.every((d) => d.status === "open" && !d.options.some((o) => o.id === "fresh")));
+}
+
+function availability(targets, fresh, provider, own) {
+  const available = targets.map((t) => t.target);
+  const details = available.map((target) => `${target} available`);
+  if (fresh) {
+    available.push(provider);
+    details.push(`${own} available`);
+  }
+  return { proposed: available.join(" or "), details: details.join(", "), extra: fresh ? [fresh] : [] };
+}
+
+function titleOf(snap, issue, pr) {
+  const item = snap?.issues?.find((i) => i.number === issue) ?? snap?.prs?.find((p) => p.number === pr);
+  return item?.title ?? null;
+}
+
 async function openDue(engine, snap, now, resetOf) {
   const opened = [];
   const paused = pausedFilter(engine);
-  const known = new Set(allDecisions(engineState(engine)).map((d) => d.key));
+  const known = allDecisions(engineState(engine));
   for (const run of listRuns(engineState(engine), { state: "suspended" })) {
     const hold = run.suspension;
-    if (!hold || run.goneAt || known.has(keyOf(run.run))) continue;
+    if (!hold || run.goneAt) continue;
     if (await deliveryOf(engine, run) === "delivered") continue; // its agent has the resume message and works
     const since = Date.parse(hold.since ?? hold.observedAt ?? "");
     // Only the pool that resume waits on (resumeStep checks hold.pool): a bare provider target would match every pool.
     const reset = resetOf([hold.pool ?? run.provider], hold.resetsAt);
     if (!Number.isFinite(since) || !handoffDue(since, reset, now)) continue;
     const targets = handoffTargets(engine, run, now).filter((t) => t.available && !paused(t.target)).slice(0, 8);
-    if (!targets.length) continue;
+    const fresh = freshOption(engine, paused, hold.pool ?? run.provider, { since, now, run });
+    if ((!targets.length && !fresh) || !canOpen(known, keyOf(run.run), fresh)) continue;
     const issue = run.ref?.issue ?? null;
     const pr = run.ref?.pr ?? null;
-    const title = (issue ? snap?.issues?.find((i) => i.number === issue)?.title : null) ?? (pr ? snap?.prs?.find((p) => p.number === pr)?.title : null) ?? null;
+    const title = titleOf(snap, issue, pr);
     const own = modelOf(run);
     const sinceText = String(hold.since ?? hold.observedAt);
-    const proposed = targets.map((t) => t.target).join(" or ");
+    const { proposed, details, extra } = availability(targets, fresh, run.provider, own);
     const options = targets.map((t, n) => ({
       id: `model-${n + 1}`, label: `Move to ${t.target}`,
       labelMsg: { key: "kit.decision.handoff.move.label", vars: { target: t.target } },
@@ -104,14 +139,15 @@ async function openDue(engine, snap, now, resetOf) {
       kind: QUOTA_HANDOFF, key: keyOf(run.run), target: `run-${run.run}`, ref: { issue, pr }, run: run.run, maintainerOnly: true, ...(title ? { title } : {}),
       question: `The ${run.role} run ${run.run} has waited for ${own} quota since ${sinceText}; ${proposed} has quota now.`,
       questionMsg: { key: "kit.decision.quotaHandoff.run.question", vars: { role: String(run.role), run: String(run.run), own, since: sinceText, proposed } },
-      facts: { original: own, proposed, quota: `${own} unavailable (${hold.detail ?? `${hold.pool} quota exhausted`})${resetNote(reset)}; ${targets.map((t) => `${t.target} available`).join(", ")}` },
-      options: [...options, {
+      facts: { original: own, proposed, quota: `${own} wait (${hold.detail ?? `${hold.pool} quota exhausted`})${resetNote(reset)}; ${details}` },
+      replaceOpen: Boolean(fresh),
+      options: [...options, ...extra, {
         id: "wait", label: `Wait for ${run.provider}`,
         labelMsg: { key: "kit.decision.handoff.wait.label", vars: { provider: String(run.provider) } },
         effect: `keeps run ${run.run} waiting on ${own} until its quota returns; this card is not asked again`,
         effectMsg: { key: "kit.decision.quotaHandoff.runWait.effect", vars: { run: String(run.run), own } },
       }],
-      context: { run: run.run, role: run.role, issue, pr, targets: Object.fromEntries(options.map((o, n) => [o.id, targets[n].target])) },
+      context: { provider: run.provider, run: run.run, role: run.role, issue, pr, targets: Object.fromEntries(options.map((o, n) => [o.id, targets[n].target])) },
     }, now);
     opened.push(decision.id);
   }
@@ -128,21 +164,22 @@ const issueKeyOf = (issue, wait) => `quota-handoff:issue-${issue}@${wait.provide
 function openDueBindings(engine, snap, now, resetOf) {
   const opened = [];
   const st = engineState(engine);
-  const known = new Set(allDecisions(st).map((d) => d.key));
+  const known = allDecisions(st);
   // A suspended implementer run of the issue has its own run card (openDue); a paused target would not take the turn.
   const suspended = new Set(listRuns(st, { state: "suspended" }).filter((r) => r.role === "implementer").map((r) => r.ref?.issue));
   const paused = pausedFilter(engine);
   for (const b of listBindings(st)) {
     const wait = pinWaitOf(b);
-    if (!wait || wait.provider !== b.provider || suspended.has(b.issue) || known.has(issueKeyOf(b.issue, wait))) continue;
+    if (!wait || wait.provider !== b.provider || suspended.has(b.issue)) continue;
     const since = Date.parse(wait.since ?? "");
     const reset = resetOf([b.provider]);
     if (!Number.isFinite(since) || !handoffDue(since, reset, now)) continue;
     const targets = handoffTargets(engine, { role: "implementer", provider: b.provider }, now).filter((t) => t.available && !paused(t.target)).slice(0, 8);
-    if (!targets.length) continue;
-    const title = snap?.issues?.find((i) => i.number === b.issue)?.title ?? null;
+    const fresh = freshOption(engine, paused, b.provider, { since, now });
+    if ((!targets.length && !fresh) || !canOpen(known, issueKeyOf(b.issue, wait), fresh)) continue;
+    const title = titleOf(snap, b.issue, b.pr);
     const own = `${b.provider}${b.model ? `/${b.model}` : ""}`;
-    const proposed = targets.map((t) => t.target).join(" or ");
+    const { proposed, details, extra } = availability(targets, fresh, b.provider, own);
     const options = targets.map((t, n) => ({
       id: `model-${n + 1}`, label: `Move to ${t.target}`,
       labelMsg: { key: "kit.decision.handoff.move.label", vars: { target: t.target } },
@@ -153,8 +190,9 @@ function openDueBindings(engine, snap, now, resetOf) {
       kind: QUOTA_HANDOFF, key: issueKeyOf(b.issue, wait), target: `issue-${b.issue}`, ref: { issue: b.issue, pr: b.pr ?? null }, run: null, maintainerOnly: true, ...(title ? { title } : {}),
       question: `The implementer turn of #${b.issue} has waited for ${own} since ${wait.since}; ${proposed} has quota now.`,
       questionMsg: { key: "kit.decision.quotaHandoff.binding.question", vars: { issue: b.issue, own, since: String(wait.since), proposed } },
-      facts: { original: own, proposed, quota: `${own} unavailable (${b.refusal.reasons.join("; ")})${resetNote(reset)}; ${targets.map((t) => `${t.target} available`).join(", ")}` },
-      options: [...options, {
+      facts: { original: own, proposed, quota: `${own} wait (${b.refusal.reasons.join("; ")})${resetNote(reset)}; ${details}` },
+      replaceOpen: Boolean(fresh),
+      options: [...options, ...extra, {
         id: "wait", label: `Wait for ${b.provider}`,
         labelMsg: { key: "kit.decision.handoff.wait.label", vars: { provider: String(b.provider) } },
         effect: `keeps the turn waiting on ${own} until it is usable again; this card is not asked again`,
@@ -178,16 +216,34 @@ function applyIssueAnswer(engine, d, target, now) {
     return null;
   }
   const by = d.answer.by || "maintainer";
+  if (d.answer.option === "fresh") {
+    clearQuotaRejection(st, b.provider, now);
+    freshSession(st, issue, by, now);
+    markApplied(st, d.id, "fresh", now);
+    return { decision: d.id, issue, to: target };
+  }
   moveImplementer({ ...engine, state: st }, issue, target, { by, why: `decision ${d.id}`, pr: d.ref?.pr ?? null }, now);
   markApplied(st, d.id, `repin:${target}`, now);
   return { decision: d.id, issue, to: target };
+}
+
+async function applyRunAnswer(engine, d, run, target) {
+  const by = d.answer.by || "maintainer";
+  const backend = engine.backends?.[run?.backend?.kind] ?? null;
+  if (d.answer.option === "fresh") {
+    if (run?.state !== "suspended") throw Object.assign(new Error("run left suspended"), { code: "NOT_WAITING" });
+    return restartRunFresh(engine, d.run, { by, backend, why: `decision ${d.id}` });
+  }
+  await handOffRun(engine, d.run, { to: target, by, backend });
+  return true;
 }
 
 async function applyAnswers(engine, now) {
   const applied = [];
   for (const d of answeredDecisions(engineState(engine)).filter((x) => x.kind === QUOTA_HANDOFF)) {
     if (!authorizedMaintainer(engine, d.answer)) continue; // applyDecision reopens an answer that is not a maintainer's
-    const target = d.context?.targets?.[d.answer.option];
+    const fresh = d.answer.option === "fresh";
+    const target = fresh ? d.context.provider : d.context?.targets?.[d.answer.option];
     if (!target) {
       markApplied(engineState(engine), d.id, d.answer.option.toLowerCase(), now);
       continue;
@@ -202,8 +258,8 @@ async function applyAnswers(engine, now) {
     // run then would free its target while the old agent still works on it.
     if (settling(run) || (run?.state === "suspended" && await deliveryOf(engine, run) !== "none")) continue;
     try {
-      await handOffRun(engine, d.run, { to: target, by: d.answer.by || "maintainer", backend: engine.backends?.[run?.backend?.kind] ?? null });
-      markApplied(engineState(engine), d.id, `handoff:${target}`, now);
+      if (!await applyRunAnswer(engine, d, run, target)) continue;
+      markApplied(engineState(engine), d.id, fresh ? "fresh" : `handoff:${target}`, now);
       applied.push({ decision: d.id, run: d.run, to: target });
     } catch (e) {
       // The run left `suspended` or the target is no longer a provider of the profile: the answer is moot. Any other

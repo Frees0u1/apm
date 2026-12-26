@@ -174,7 +174,8 @@ function walk(dir, rel = "") {
 function initProposals(cli, { root, example, force, EXAMPLE_PATH }, { formatProposal, proposeBaseline, atomicWrite, YAML }) {
   const p = proposeBaseline(root);
   if (cli.flag("--propose")) return cli.print(cli.flag("--json") ? JSON.stringify(p, null, 2) : formatProposal(p));
-  if (!p.stacks.length) return cli.print(formatProposal(p));
+  // --checks and --ci write only stack proposals: a repository with a UI and no stack has nothing for them.
+  if (!p.stacks.length) return cli.print(formatProposal({ ...p, verification: [] }));
   if (cli.flag("--checks")) {
     if (!fs.existsSync(example)) cli.fail(`${EXAMPLE_PATH} is missing. Run apm-flow init first.`);
     const doc = YAML.parseDocument(fs.readFileSync(example, "utf8"));

@@ -14,6 +14,9 @@
       { "name": "Size:M", "group": "size" },
       { "name": "Size:L", "group": "size" },
       { "name": "Epic", "group": "mode" },
+      { "name": "Design", "group": "mode" },
+      { "name": "Explore", "group": "mode" },
+      { "name": "Manual", "group": "mode" },
       { "name": "Area:Kit", "group": "area" },
       { "name": "Area:Board", "group": "area" }
     ]
@@ -25,7 +28,7 @@
     "draft-only": { "check": { "ok": true, "state": "Triage", "labels": ["Priority:P2"] }, "file": null },
     "duplicate": { "check": { "ok": true, "state": "Triage", "labels": [] }, "file": null, "search": "filter area", "existing": [{ "number": 321, "title": "Board: filter cards by area label", "state": "open", "url": "https://github.com/acme/app/issues/321" }] },
     "missing-type": { "check": { "ok": true, "state": "Triage", "labels": ["Priority:P2"] }, "file": { "ok": false, "created": true, "dropType": true, "differences": ["type"], "recovery": ["gh api -X PATCH repos/acme/app/issues/100 -f type=Feature"] } },
-    "epic": { "check": { "ok": true, "state": "Triage", "labels": ["Priority:P2", "Area:Board"], "output": "ok (state: Triage; type: Feature; labels: Priority:P2, Area:Board; epic with 2 items: control, tests)" }, "file": { "ok": true, "epic": true } },
+    "epic": { "check": { "ok": true, "state": "Triage", "labels": ["Priority:P2", "Area:Board"], "output": "ok (state: Triage; type: Feature; labels: Priority:P2, Area:Board; epic with 2 items: control, tests)", "itemModes": [null, "Design"] }, "file": { "ok": true, "epic": true } },
     "uncertain-write": { "check": { "ok": true, "state": "Triage", "labels": ["Priority:P2"] }, "file": { "requestId": "example-req-1", "failCreate": true } }
   }
 }

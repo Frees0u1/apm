@@ -224,7 +224,7 @@ const tasks: Partial<Record<MessageKey, Message>> = {
   "requests.compose.agentA11y": "起草 Agent：{label}。更改",
   "requests.compose.agentLight": "{label} · 轻量模型，低思考强度",
   "requests.compose.agentModel": "{label} · {model}",
-  "requests.compose.agentModelThinking": "{label} · {model} · {thinking}思考强度",
+  "requests.compose.agentModelThinking": "{label} · {model} · {thinking} 思考强度",
   "requests.compose.suggestedMark": "（建议）",
   "requests.compose.suggested": "建议",
   "requests.compose.usageUnknown": "用量未知",

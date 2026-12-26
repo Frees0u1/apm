@@ -13,11 +13,16 @@ import { ABOUT_KEY, FORMATS_KEY, refreshAbout, takeFresh, useUserRefresh, WORKFL
 
 // About (docs/design.md 2.4.2): one step from Settings, read-only. What is in effect on this host, where each value comes
 // from, what is wrong and which flow repairs it. Settings keeps its form mounted behind this view, so Back returns to an
-// unsaved draft. A problem's button opens its repair: Settings (the GitHub group in view), the Live updates flow or Stats.
-export function About({ onBack, onFixGitHub, onLive, onStats, pad, repo }: { onBack(): void; onFixGitHub(): void; onLive(): void; onStats(): void; pad: number; repo: string }) {
+// unsaved draft. A problem's button opens its repair: Settings (the GitHub or Web board group in view), the Live updates flow or Stats.
+export function About({ onBack, onFixGitHub, onFixWeb, onLive, onStats, pad, repo }: { onBack(): void; onFixGitHub(): void; onFixWeb(): void; onLive(): void; onStats(): void; pad: number; repo: string }) {
   const { c, compact } = useUi();
   const t = useT();
-  const onRepair = (to: AboutRepair) => (to === "github" ? onFixGitHub() : to === "live" ? onLive() : onStats());
+  const onRepair = (to: AboutRepair) => {
+    if (to === "github") return onFixGitHub();
+    if (to === "web") return onFixWeb();
+    if (to === "live") return onLive();
+    return onStats();
+  };
   const toast = useToast();
   const fetch = useRpc(aboutView);
   const q = useQuery({ queryKey: ABOUT_KEY, queryFn: () => fetch({}) });
@@ -29,6 +34,18 @@ export function About({ onBack, onFixGitHub, onLive, onStats, pad, repo }: { onB
   const copy = () => {
     if (q.data) void copyText([q.data.text, formatTabTimingsText(opens)].filter(Boolean).join("\n\n")).then(() => toast.show(t("settings.about.copied")), () => toast.error(t("settings.about.copyFailed")));
   };
+  let groups = <LoadError what={t("settings.about.title")} error={q.error} onRetry={() => void q.refetch()} />;
+  if (q.isLoading) groups = <Skeleton h={56} />;
+  else if (q.data) {
+    groups = (
+      <>
+        <Group title={t("settings.about.github")} what={t("settings.about.githubWhat")} g={q.data.github} onRepair={onRepair} onRetry={() => void q.refetch()} />
+        <Group title={t("settings.about.live")} what={t("settings.about.liveWhat")} g={q.data.live} onRepair={onRepair} onRetry={() => void q.refetch()} />
+        <Group title={t("settings.about.repository")} what={t("settings.about.repositoryWhat")} g={q.data.repository} onRepair={onRepair} onRetry={() => void q.refetch()} />
+        <Group title={t("settings.about.apm")} what={t("settings.about.apmWhat")} g={q.data.apm} onRepair={onRepair} onRetry={() => void q.refetch()} />
+      </>
+    );
+  }
   return (
     <View style={{ flex: 1 }}>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: space[2], paddingBottom: space[7] }}>
@@ -39,16 +56,7 @@ export function About({ onBack, onFixGitHub, onLive, onStats, pad, repo }: { onB
             <Btn kind="secondary" icon="RefreshCw" label={refresh.refreshing ? t("common.refreshing") : t("common.refresh")} a11y={t("settings.about.refreshA11y")} disabled={refresh.refreshing} onPress={refresh.start} />
             <Btn kind="secondary" icon="Copy" label={compact ? t("settings.about.copyShort") : t("settings.about.copy")} a11y={t("settings.about.copy")} disabled={!q.data} onPress={copy} />
           </View>
-          {q.isLoading ? <Skeleton h={56} />
-            : !q.data ? <LoadError what={t("settings.about.title")} error={q.error} onRetry={() => void q.refetch()} />
-            : (
-              <>
-                <Group title={t("settings.about.github")} what={t("settings.about.githubWhat")} g={q.data.github} onRepair={onRepair} onRetry={() => void q.refetch()} />
-                <Group title={t("settings.about.live")} what={t("settings.about.liveWhat")} g={q.data.live} onRepair={onRepair} onRetry={() => void q.refetch()} />
-                <Group title={t("settings.about.repository")} what={t("settings.about.repositoryWhat")} g={q.data.repository} onRepair={onRepair} onRetry={() => void q.refetch()} />
-                <Group title={t("settings.about.apm")} what={t("settings.about.apmWhat")} g={q.data.apm} onRepair={onRepair} onRetry={() => void q.refetch()} />
-              </>
-            )}
+          {groups}
           <Workflows />
           <RepositoryValues repo={repo} />
           <TabOpens opens={opens} />
@@ -78,6 +86,7 @@ const REPAIR_LABEL: Record<AboutRepair, { labelKey: MessageKey; a11yKey: Message
   github: { labelKey: "settings.about.fixGithub", a11yKey: "settings.about.fixGithubA11y" },
   live: { labelKey: "settings.about.openLive", a11yKey: "settings.about.openLive" },
   stats: { labelKey: "settings.about.setStats", a11yKey: "settings.about.setStatsA11y" },
+  web: { labelKey: "settings.about.fixWeb", a11yKey: "settings.about.fixWebA11y" },
 };
 
 // One group of the diagnostics. A group that failed to read shows its own error with Retry; the others still show.
@@ -150,10 +159,14 @@ function Workflows() {
     <>
       {q.data.workflows.map((w) => {
         const f = formats.data?.formats.find((x) => x.repo === w.repo);
-        const source = f ? (f.source === "repository" ? ".github/ISSUE_TEMPLATE" : t("settings.about.kitForms")) : undefined;
+        let source: string | undefined;
+        if (f) source = f.source === "repository" ? ".github/ISSUE_TEMPLATE" : t("settings.about.kitForms");
+        let formatsValue = t("common.unknownCap");
+        if (f) formatsValue = f.names.join(", ") || t("common.none");
+        else if (formats.isLoading) formatsValue = "…";
         return (
           <SettingGroup key={w.repo} title={q.data.workflows.length > 1 ? t("settings.about.workflowRepo", { repo: w.repo }) : t("settings.about.workflow")}>
-            <SettingRow label={t("settings.about.file")} error={w.error} trailing={w.file ? <Btn kind="secondary" label={t("common.open")} a11y={t("settings.about.openFile", { file: w.file, repo: w.repo })} onPress={() => open(w.url)} /> : null}>
+            <SettingRow label={t("settings.about.file")} error={w.error} note={w.warning ? note(w.warning) : null} trailing={w.file ? <Btn kind="secondary" label={t("common.open")} a11y={t("settings.about.openFile", { file: w.file, repo: w.repo })} onPress={() => open(w.url)} /> : null}>
               {value(w.file ?? t("settings.about.notConfigured"))}
             </SettingRow>
             <SettingRow label={t("settings.about.states")}>{value(w.workflow.stateLabels.join(", "))}</SettingRow>
@@ -161,7 +174,7 @@ function Workflows() {
             <SettingRow label={t("settings.about.approveOwn")}>{value(w.workflow.selfApprove || t("common.off"))}</SettingRow>
             <SettingRow label={t("settings.about.verdictPattern")}>{value(w.workflow.verdictPattern)}</SettingRow>
             <SettingRow label={t("settings.about.issueFormats")} error={f?.error} note={source ? note(t("settings.about.from", { source })) : null}>
-              {value(f ? f.names.join(", ") || t("common.none") : formats.isLoading ? "…" : t("common.unknownCap"))}
+              {value(formatsValue)}
             </SettingRow>
             <SettingRow label={t("settings.about.landIn")} note={w.workflow.intake.state === "Backlog" ? note(t("settings.about.landInNote")) : null}>
               {value(w.workflow.intake.state)}

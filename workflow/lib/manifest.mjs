@@ -5,7 +5,7 @@
 // table, so no permission template lists apm-flow commands by hand. test/workflow-manifest.test.mjs fails when a
 // command of bin/apm-flow.mjs has no entry, or when a role's policy lacks a capability its commands need.
 
-const WORKERS = ["implementer", "verifier", "reviewer", "planner", "setup"];
+const WORKERS = ["implementer", "verifier", "reviewer", "planner", "setup", "follow-up"];
 const ALL = [...WORKERS, "supervisor"];
 const WRITERS = ["implementer", "setup"];
 const SUPERVISOR = ["supervisor"];
@@ -30,6 +30,7 @@ export const MANIFEST = {
   defer: e(["state"], SUPERVISOR),
   undefer: e(["state"], SUPERVISOR),
   rules: e(["read"], ALL, { add: e(["state"], SUPERVISOR), rm: e(["state"], SUPERVISOR), done: e(["state"], SUPERVISOR) }),
+  "follow-up": e(["read"], ALL, { add: e(["state"], SUPERVISOR), schedule: e(["state"], SUPERVISOR), remove: e(["state"], SUPERVISOR), report: e(["state"], SUPERVISOR) }),
   runtime: e(["read"], ALL, { prune: e(["state"], SUPERVISOR), rm: e(["state"], SUPERVISOR), extend: e(["state"], SUPERVISOR), allow: admin }),
   migrate: admin,
   model: read,
@@ -38,7 +39,7 @@ export const MANIFEST = {
   test: e(["test"], ["implementer"]),
   // Removes worktrees, branches, folders and Paseo items: only the maintainer runs it.
   cleanup: admin,
-  permissions: e(["read"], ALL, { init: admin, grant: admin, revoke: admin, run: admin, explain: read, replay: read }),
+  permissions: e(["read"], ALL, { init: admin, grant: admin, revoke: admin, run: admin, explain: read, replay: read, rules: read }),
   // `skills check <pr>`: the skills the PR requires against the skills its issue's implementer runs loaded (skill-check.mjs).
   skills: e(["admin"], NONE, { list: read, check: e(["read", "gh-read"], ["implementer", "verifier", "supervisor"]) }),
   labels: e(["admin", "gh-write"], NONE, { check: e(["read", "gh-read"], ALL) }),

@@ -27,6 +27,72 @@ export async function repos(cli) {
   return print(json ? JSON.stringify(result, null, 2) : r.formatRepos(result));
 }
 
+// `apm-flow follow-up`: the follow-up records in the engine state. Nothing here calls GitHub.
+export async function followUp(cli) {
+  const { sub, flag, option, options, arg, fail, emit, kit, env } = cli;
+  const [{ stateDir, primaryRoot, repoRoot }, fu, { stateOf }] = await Promise.all([kit(), lib("engine/follow-ups"), lib("engine/state/index")]);
+  const state = stateOf(stateDir(primaryRoot(repoRoot())));
+  const json = flag("--json");
+  const by = option("--by", env.APM_ROLE || "maintainer");
+  const id = arg(2);
+  const needId = () => (id ? id : fail("follow-up: this command needs a follow-up id"));
+  const run = (fn) => emit("follow-up", () => {
+    try {
+      return fn();
+    } catch (e) {
+      if (e.code === "INVALID_FOLLOW_UP" || e.code === "NO_FOLLOW_UP") fail(`apm-flow follow-up: ${e.message}`);
+      throw e;
+    }
+  });
+  if (sub === "add") {
+    return run(() => {
+      const f = fu.addFollowUp(state, { title: option("--title"), question: option("--question"), subject: option("--subject"), hints: options("--hint"), until: option("--until") }, { by });
+      return json ? { json: f } : { out: f.id };
+    });
+  }
+  if (sub === "list") return run(() => (json ? { json: fu.listFollowUps(state) } : { out: fu.formatFollowUpList(fu.listFollowUps(state)) }));
+  if (sub === "show") {
+    return run(() => {
+      const f = fu.getFollowUp(state, needId());
+      if (!f) fail(`apm-flow follow-up: no follow-up ${id}`);
+      return json ? { json: f } : { out: fu.formatFollowUp(f) };
+    });
+  }
+  if (sub === "schedule") {
+    return run(() => {
+      needId();
+      const on = flag("--on");
+      const off = flag("--off");
+      const at = option("--at");
+      if ([on, off, at !== undefined].filter(Boolean).length !== 1) fail("apm-flow follow-up: schedule takes exactly one of --at <HH:MM>, --off or --on");
+      const f = fu.scheduleFollowUp(state, id, at !== undefined ? { time: at, days: option("--days") } : { on });
+      return json ? { json: f } : { out: fu.formatFollowUp(f) };
+    });
+  }
+  if (sub === "report") {
+    // Queues one follow-up run; the engine's next tick starts it. An unknown id exits 1.
+    needId();
+    let res;
+    try {
+      res = await fu.queueFollowUpReport(state, id, { by });
+    } catch (e) {
+      // An unknown id exits 1, like `show`.
+      if (e.code !== "INVALID_FOLLOW_UP" && e.code !== "NO_FOLLOW_UP") throw e;
+      return emit("follow-up", () => { throw new Error(`apm-flow follow-up: ${e.message}`); });
+    }
+    return emit("follow-up", () => (json
+      ? { json: res.queued ? { queued: true, followUp: id } : { queued: false, followUp: id, why: res.why } }
+      : { out: res.queued ? `queued a report run for ${id}` : `queued nothing: ${res.why}` }));
+  }
+  if (sub === "remove") {
+    return run(() => {
+      const f = fu.removeFollowUp(state, needId(), { by });
+      return { out: `removed ${f.id}  ${f.title}` };
+    });
+  }
+  return fail(await cli.usage(cli.cmd));
+}
+
 export async function mcp(cli) {
   const { flag, option, options, positional, fail, print } = cli;
   const [servers, mcpAuth] = await Promise.all([lib("mcp"), lib("mcp-auth")]);

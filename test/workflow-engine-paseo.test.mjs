@@ -8,7 +8,8 @@ import test from "node:test";
 import { ignore } from "../shared/ignore.mjs";
 import { assertBackend } from "../workflow/lib/engine/backend.mjs";
 import { agentProject, draftRequestWorkspace } from "../workflow/lib/engine/agent-projects.mjs";
-import { agentView, connectEngine, finalTurn, MANUAL_USAGE_REFRESH_MS, markAgentTitle, paseoBackend, pickMode, usageFromMuseCli, withBackend, withPaseo } from "../workflow/lib/engine/backends/paseo.mjs";
+import { withBackend as factoryWithBackend } from "../workflow/lib/engine/backends/factory.mjs";
+import { agentView, connectEngine, finalTurn, MANUAL_USAGE_REFRESH_MS, markAgentTitle, paseoBackend, pickMode, usageFromMuseCli, withBackend, withPaseo } from "../workflow/lib/engine/backends/test-support.mjs";
 import { connectPaseo, ownerSocket, paseoUrl, readCredential } from "../server/paseo-connect.mjs";
 import { DRAFT_REQUEST_TITLE, draftRequestSpec, ensureDraftWorkspace } from "../server/paseo-workspace.mjs";
 
@@ -1370,8 +1371,11 @@ test("owners call backend.dispose() before paseo.close() on shutdown (#1666)", a
     configStore: () => ({}),
     print: () => {},
     errPrint: () => {},
-    connectPaseo: async () => ({ api: {}, client: {}, close: async () => supOrder.push("close") }),
-    paseoBackendOf: () => ({ dispose: () => supOrder.push("dispose") }),
+    withBackend: (opts, fn) => factoryWithBackend({
+      ...opts,
+      connect: async () => ({ api: {}, client: {}, close: async () => supOrder.push("close") }),
+      backendOf: () => ({ dispose: () => supOrder.push("dispose") }),
+    }, fn),
   });
   assert.deepEqual(supOrder, ["dispose", "close"]);
 
@@ -1386,14 +1390,18 @@ test("owners call backend.dispose() before paseo.close() on shutdown (#1666)", a
     dirOf: () => "/tmp/no-dir",
     login: () => "stranger",
     env: {},
-    connectPaseo: async () => ({ api: {}, client: {}, close: async () => hbOrder.push("close") }),
-    makeEngine: () => ({ config: { root: "/tmp/no-repo", maintainers: [] }, backends: { paseo: { dispose: () => hbOrder.push("dispose") } } }),
+    withBackend: (opts, fn) => factoryWithBackend({
+      ...opts,
+      connect: async () => ({ api: {}, client: {}, close: async () => hbOrder.push("close") }),
+      backendOf: () => ({ dispose: () => hbOrder.push("dispose") }),
+    }, fn),
+    makeEngine: (backend) => ({ config: { root: "/tmp/no-repo", maintainers: [] }, backends: { paseo: backend } }),
     print: () => {},
     errPrint: () => {},
   });
   assert.deepEqual(hbOrder, ["dispose", "close"]);
 
-  // 3. workflow/lib/engine/cli.mjs: runEngineActionCli disposes the backend before close on both withPaseo paths.
+  // 3. workflow/lib/engine/cli.mjs: runEngineActionCli disposes the backend before close on both withBackend paths.
   const cliOrder = [];
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-paseo-cli-"));
   try {
@@ -1427,19 +1435,19 @@ test("owners call backend.dispose() before paseo.close() on shutdown (#1666)", a
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 
-  // 4. withBackend disposes before withPaseo closes on both return and throw, and all 5 direct CLI sites use it.
+  // 4. withBackend disposes before withPaseo closes on both return and throw, and all 7 direct CLI sites use it.
   const wbOrder = [];
   await withPaseo(async () => ({ close: async () => wbOrder.push("close") }), () => withBackend({ dispose: () => wbOrder.push("dispose") }, async () => "ok"));
   assert.deepEqual(wbOrder, ["dispose", "close"]);
   wbOrder.length = 0;
   await assert.rejects(withPaseo(async () => ({ close: async () => wbOrder.push("close") }), () => withBackend({ dispose: () => wbOrder.push("dispose") }, async () => { throw new Error("fail"); })), /fail/);
   assert.deepEqual(wbOrder, ["dispose", "close"]);
-  // The five CLI sites that build a backend themselves: merge (workflow/lib/cli/work.mjs), broker, tick and project
-  // (workflow/lib/cli/engine.mjs), and pause/resume (workflow/lib/cli/config.mjs).
-  const sites = { "../workflow/lib/cli/work.mjs": 1, "../workflow/lib/cli/engine.mjs": 3, "../workflow/lib/cli/config.mjs": 1 };
+  // The seven CLI sites that open a backend themselves: merge (workflow/lib/cli/work.mjs), broker, tick and project
+  // (workflow/lib/cli/engine.mjs), and pause, resume and quota restored (workflow/lib/cli/config.mjs).
+  const sites = { "../workflow/lib/cli/work.mjs": 1, "../workflow/lib/cli/engine.mjs": 3, "../workflow/lib/cli/config.mjs": 3 };
   for (const [file, count] of Object.entries(sites)) {
     const src = fs.readFileSync(new URL(file, import.meta.url), "utf8");
-    assert.equal([...src.matchAll(/withBackend\(/g)].length, count, `${file}: every direct paseoBackend site wraps the backend in withBackend`);
+    assert.equal([...src.matchAll(/withBackend\(/g)].length, count, `${file}: every direct backend site opens through withBackend`);
   }
 });
 
@@ -1553,4 +1561,122 @@ test("ensureDraftWorkspace: creates and titles APM/draft-request in <repo>/agent
   assert.equal(fifthCreates.length, 2);
   assert.notEqual(fifthCreates[0][1].idempotencyKey, fifthCreates[1][1].idempotencyKey);
   assert.ok(calls.some((c) => c[0] === "setTitle" && c[1] === "ws-3" && c[2] === "APM/draft-request"));
+});
+
+test("paseo usage({ force }): force-refreshes matching manual reports within MANUAL_USAGE_REFRESH_MS without changing the tick throttle (#2073)", async () => {
+  let currentNow = Date.parse("2026-12-26T04:38:00Z");
+  const refreshCalls = [];
+  let cachedAgyPct = 98;
+  const freshAgyPct = 0;
+  const makeReports = () => [
+    {
+      id: "rep-agy",
+      sourceId: "agy",
+      refresh: "manual",
+      fetchedAt: new Date(currentNow - 2 * 60_000).toISOString(),
+      report: { status: "available", windows: [{ id: "5h", label: "5h", usedPct: cachedAgyPct, resetsAt: "2026-12-26T09:00:00Z" }] },
+    },
+    {
+      id: "rep-codex",
+      sourceId: "codex",
+      refresh: "manual",
+      fetchedAt: new Date(currentNow - 2 * 60_000).toISOString(),
+      report: { status: "available", windows: [{ id: "5h", label: "5h", usedPct: 40, resetsAt: "2026-12-26T09:00:00Z" }] },
+    },
+  ];
+  const client = {
+    listUsageReports: async (opts) => {
+      if (opts?.forceRefresh) {
+        refreshCalls.push(opts.reportIds);
+        cachedAgyPct = freshAgyPct;
+        return {
+          reports: [
+            {
+              id: "rep-agy",
+              sourceId: "agy",
+              refresh: "manual",
+              fetchedAt: new Date(currentNow).toISOString(),
+              report: { status: "available", windows: [{ id: "5h", label: "5h", usedPct: freshAgyPct, resetsAt: "2026-12-26T09:00:00Z" }] },
+            },
+          ],
+        };
+      }
+      return { reports: makeReports() };
+    },
+  };
+  const b = paseoBackend(fakeApi(), { client, now: () => currentNow });
+  const recentRefreshAt = { "rep-agy": currentNow - 2 * 60_000, "rep-codex": currentNow - 2 * 60_000 };
+
+  // Without force: throttle skips both reports within MANUAL_USAGE_REFRESH_MS.
+  const throttled = await b.usage({ providers: ["agy", "codex"], lastManualRefreshAt: recentRefreshAt });
+  assert.deepEqual(refreshCalls, []);
+  assert.equal(throttled.providers.find((p) => p.providerId === "agy").windows[0].usedPct, 98);
+
+  // With force: ["agy"]: force-refreshes rep-agy even within MANUAL_USAGE_REFRESH_MS, leaving rep-codex untouched.
+  const forced = await b.usage({ providers: ["agy"], force: ["agy"], lastManualRefreshAt: recentRefreshAt });
+  assert.deepEqual(refreshCalls, [["rep-agy"]]);
+  assert.equal(forced.providers.find((p) => p.providerId === "agy").windows[0].usedPct, 0);
+  assert.equal(forced.manualRefreshAt["rep-agy"], currentNow);
+  assert.equal(forced.manualRefreshAt["rep-codex"], recentRefreshAt["rep-codex"]);
+
+  // Next tick without force still respects MANUAL_USAGE_REFRESH_MS.
+  currentNow += 60_000;
+  await b.usage({ providers: ["agy", "codex"], lastManualRefreshAt: forced.manualRefreshAt });
+  assert.deepEqual(refreshCalls, [["rep-agy"]]);
+});
+
+test("paseo usage({ force }): a failed forced refresh reports forced.error and does not stamp manualRefreshAt (#2073)", async () => {
+  const currentNow = Date.parse("2026-12-26T04:38:00Z");
+  const priorTs = currentNow - 20 * 60_000;
+  const cachedReports = [
+    {
+      id: "rep-agy",
+      sourceId: "antigravity",
+      refresh: "manual",
+      fetchedAt: new Date(priorTs).toISOString(),
+      report: { status: "available", windows: [{ id: "5h", label: "5h", usedPct: 98, resetsAt: "2026-12-26T09:00:00Z" }] },
+    },
+  ];
+  const client = {
+    listUsageReports: async (opts) => {
+      if (opts?.forceRefresh) throw new Error("credentials expired");
+      return { reports: cachedReports };
+    },
+  };
+  const b = paseoBackend(fakeApi(), { client, now: () => currentNow });
+  const res = await b.usage({ providers: ["antigravity"], force: ["antigravity"], lastManualRefreshAt: { "rep-agy": priorTs } });
+  assert.deepEqual(res.forced, { refreshed: [], error: "credentials expired" });
+  assert.equal(res.manualRefreshAt["rep-agy"], priorTs, "failed forced refresh does not advance manualRefreshAt");
+});
+
+test("paseo usage({ force }): bypasses CLI_USAGE_TTL_MS for forced CLI-probed providers (muse) (#2073)", async () => {
+  let currentNow = Date.parse("2026-12-26T04:38:00Z");
+  let probeCalls = 0;
+  let usedPct = 95;
+  const cliUsage = async () => {
+    probeCalls++;
+    return JSON.stringify({
+      schemaVersion: 1,
+      allowance: {
+        window: { usedPercent: usedPct, resetsAtMs: Date.parse("2026-12-26T09:00:00Z") },
+      },
+    });
+  };
+  const b = paseoBackend(fakeApi(), { client: { listUsageReports: async () => ({ reports: [] }) }, cliUsage, now: () => currentNow });
+
+  const first = await b.usage({ providers: ["muse"] });
+  assert.equal(probeCalls, 1);
+  assert.equal(first.providers.find((p) => p.providerId === "muse").windows[0].usedPct, 95);
+
+  // 2 minutes later (within CLI_USAGE_TTL_MS): without force, cached 95% is returned.
+  currentNow += 2 * 60_000;
+  usedPct = 0;
+  const cached = await b.usage({ providers: ["muse"], cliUsage: first.cliUsage });
+  assert.equal(probeCalls, 1);
+  assert.equal(cached.providers.find((p) => p.providerId === "muse").windows[0].usedPct, 95);
+
+  // With force: ["muse"], skips both cliCache and prior cliUsage TTL and reads fresh 0%.
+  const forced = await b.usage({ providers: ["muse"], force: ["muse"], cliUsage: first.cliUsage });
+  assert.equal(probeCalls, 2);
+  assert.equal(forced.providers.find((p) => p.providerId === "muse").windows[0].usedPct, 0);
 });

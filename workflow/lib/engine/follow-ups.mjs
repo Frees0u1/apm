@@ -1,0 +1,319 @@
+// Follow-ups (spec: workflow/spec/engine.md, "Follow-ups"). A follow-up is a question the maintainer wants answered
+// again and again (one record in the `follow-ups` state document). The record lives in the engine state only: nothing
+// here reads or writes GitHub, because the text can be private.
+import { utcDay } from "../../../shared/helpers.mjs";
+import { listRuns, ownsTarget } from "./runs.mjs";
+import { readQueue } from "./store.mjs";
+import { engineState, stateOf } from "./state/index.mjs";
+
+const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+const invalid = (message) => Object.assign(new Error(message), { code: "INVALID_FOLLOW_UP" });
+const missing = (id) => Object.assign(new Error(`no follow-up ${id}`), { code: "NO_FOLLOW_UP" });
+
+const EMPTY = { v: 1, seq: 0, followUps: [] };
+const read = (state) => {
+  const doc = stateOf(state).doc("follow-ups").get(null);
+  return { ...EMPTY, ...doc, followUps: doc?.followUps ?? [] };
+};
+// Every change runs inside the document's lock, so the CLI and the engine never overwrite each other.
+const edit = (state, fn) => stateOf(state).doc("follow-ups").update((doc) => fn({ ...EMPTY, ...doc, followUps: [...(doc?.followUps ?? [])] }));
+
+const text = (value, name) => {
+  const s = typeof value === "string" ? value.trim() : "";
+  if (!s) throw invalid(`${name} must not be empty`);
+  return s;
+};
+
+function parseDate(value, name = "until") {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value ?? "")) throw invalid(`${name} must be a date as YYYY-MM-DD`);
+  const d = new Date(`${value}T00:00:00Z`);
+  if (Number.isNaN(d.getTime()) || utcDay(d) !== value) throw invalid(`${name} is not a valid date: ${value}`);
+  return value;
+}
+
+function parseTime(value) {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(value ?? "");
+  if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) throw invalid(`time must be HH:MM from 00:00 to 23:59, not ${value}`);
+  return `${m[1].padStart(2, "0")}:${m[2]}`;
+}
+
+// "daily" (or nothing) is every day; otherwise a comma list of mon..sun, kept in week order.
+function parseDays(value) {
+  if (value == null || value === "daily") return ["daily"];
+  const names = String(value).toLowerCase().split(",").map((d) => d.trim());
+  const bad = names.filter((d) => !DAYS.includes(d));
+  if (!names.length || bad.length) throw invalid(`days must be "daily" or a list of ${DAYS.join(", ")}, not ${bad.join(",") || value}`);
+  return DAYS.filter((d) => names.includes(d));
+}
+
+const subjectOf = (value) => {
+  if (value == null) return null;
+  const n = /^\d+$/.test(String(value)) ? Number(value) : NaN;
+  if (!Number.isInteger(n) || n < 1) throw invalid(`subject must be a positive issue or PR number, not ${value}`);
+  return n;
+};
+
+// Adds a follow-up and returns it. input: { title, question, subject, hints, until }.
+export function addFollowUp(state, input, { by, now = Date.now() } = {}) {
+  const record = {
+    title: text(input.title, "title"),
+    question: text(input.question, "question"),
+    subject: subjectOf(input.subject),
+    hints: (input.hints ?? []).map((h) => text(h, "hint")),
+    schedule: null,
+    scheduleOn: false,
+    until: input.until == null ? null : parseDate(input.until),
+    createdBy: by ?? null,
+    createdAt: new Date(now).toISOString(),
+    lastReportAt: null,
+    nextReportAt: null,
+    lastSkip: null,
+    reports: [],
+  };
+  let added;
+  edit(state, (doc) => {
+    const seq = doc.seq + 1;
+    added = { id: `fu-${seq}`, ...record };
+    return { ...doc, seq, followUps: [...doc.followUps, added] };
+  });
+  return added;
+}
+
+export const listFollowUps = (state) => read(state).followUps;
+export const getFollowUp = (state, id) => read(state).followUps.find((f) => f.id === id) ?? null;
+
+// change: { time, days } sets the schedule and turns it on; { on: true|false } turns an existing schedule on or off.
+// Every change clears `nextReportAt`: the tick calculates it again from now, so a time of an old schedule never starts a report.
+export function scheduleFollowUp(state, id, change) {
+  let out;
+  edit(state, (doc) => {
+    const cur = doc.followUps.find((f) => f.id === id);
+    if (!cur) throw missing(id);
+    let next;
+    if (change.time !== undefined) next = { ...cur, schedule: { time: parseTime(change.time), days: parseDays(change.days) }, scheduleOn: true, nextReportAt: null };
+    else if (change.on === true && !cur.schedule) throw invalid(`${id} has no schedule; set one with --at HH:MM`);
+    else if (typeof change.on === "boolean") next = { ...cur, scheduleOn: change.on, nextReportAt: null };
+    else throw invalid("schedule needs --at HH:MM, --off or --on");
+    out = next;
+    return { ...doc, followUps: doc.followUps.map((f) => (f.id === id ? next : f)) };
+  });
+  return out;
+}
+
+// Removes the record and writes one event with its id and title, both inside the document's lock.
+export function removeFollowUp(state, id, { by, now = Date.now() } = {}) {
+  const st = stateOf(state);
+  let gone;
+  edit(st, (doc) => {
+    gone = doc.followUps.find((f) => f.id === id);
+    if (!gone) throw missing(id);
+    st.events.append({ kind: "follow-up.removed", id: gone.id, title: gone.title, by: by ?? null }, now);
+    return { ...doc, followUps: doc.followUps.filter((f) => f.id !== id) };
+  });
+  return gone;
+}
+
+// ---- The follow-up run: queue, report check, store ----
+
+export const FOLLOW_UP_FENCE = "apm-follow-up";
+export const FOLLOW_UP_STATUSES = ["on-track", "needs-attention", "done", "unknown"];
+// A record keeps this many reports, newest last.
+export const REPORTS_KEPT = 20;
+const RUN_ID = /^[\w.:-]{1,64}$/;
+
+// The report's JSON Schema. workflow/spec/follow-up-report.schema.json is this object (a test compares them); the prompt
+// carries it, and Codex enforces it as the output schema (launcher.mjs).
+export const FOLLOW_UP_SCHEMA = {
+  $schema: "https://json-schema.org/draft/2020-12/schema",
+  title: "APM follow-up report",
+  type: "object",
+  additionalProperties: false,
+  required: ["v", "run", "status", "summary", "changes", "action"],
+  properties: {
+    v: { const: 1 },
+    run: { type: "string", pattern: "^[\\w.:-]{1,64}$" },
+    status: { enum: FOLLOW_UP_STATUSES },
+    summary: { type: "string", minLength: 1 },
+    changes: { type: "array", items: { type: "string" } },
+    action: { anyOf: [{ type: "string" }, { type: "null" }] },
+  },
+};
+
+// Queues one follow-up run for `id` (the tick starts it). Queues nothing, and says why, while a job or a live run for the
+// same id exists. { queued: true, job } or { queued: false, why }. Throws NO_FOLLOW_UP for an unknown id.
+export async function queueFollowUpReport(state, id, { by, now = Date.now() } = {}) {
+  if (!getFollowUp(state, id)) throw missing(id);
+  const live = listRuns(state).find((r) => r.role === "follow-up" && r.ref?.followUp === id && ownsTarget(r));
+  if (live) return { queued: false, why: `a run for ${id} is already live (run ${live.run})` };
+  if (readQueue(state).some((e) => e.job?.role === "follow-up" && e.job.followUp === id)) return { queued: false, why: `a job for ${id} is already queued` };
+  // Loaded here: queue.mjs reads follow-up records, so a static import would be a cycle.
+  const { enqueueJobs } = await import("./queue.mjs");
+  const job = { role: "follow-up", followUp: id, phase: "follow-up", cause: `follow-up:${id}@${new Date(now).toISOString()}`, ...(by ? { by } : {}) };
+  enqueueJobs(state, [job], now);
+  return { queued: true, job };
+}
+
+// ---- The schedule: the tick queues a report when a time is due ----
+
+// The first time strictly after `now` (ms) that matches `schedule` ({ time: "HH:MM", days }), in the local time zone of the
+// host. A time that does not exist on a day (DST) moves to the valid time that Date picks. Returns an ISO string.
+export function nextOccurrence(schedule, now) {
+  const [h, m] = schedule.time.split(":").map(Number);
+  const wanted = schedule.days[0] === "daily" ? null : schedule.days;
+  const from = new Date(now);
+  for (let i = 0; i <= 7; i++) {
+    const day = new Date(from.getFullYear(), from.getMonth(), from.getDate() + i);
+    if (wanted && !wanted.includes(DAYS[(day.getDay() + 6) % 7])) continue;
+    const at = new Date(day.getFullYear(), day.getMonth(), day.getDate(), h, m);
+    if (at.getTime() > now) return at.toISOString();
+  }
+  throw new Error(`no next time for schedule ${schedule.time} ${schedule.days.join(",")}`);
+}
+
+// Why no provider of the role `follow-up` can start a run now, or null when one can. The same facts as admission: a
+// dispatch-wide pause, the engine's own quota pause, a pause of a provider, the quota guard of each target.
+async function noStartReason(engine, now) {
+  const [{ roleProviders, parseTarget }, { runtimeGates }, { recoveryProviderStatus }, { isEngineQuotaDispatchPause }, { activeDispatchPause }] = await Promise.all([
+    import("../providers.mjs"), import("./admit.mjs"), import("./recovery.mjs"), import("./quota.mjs"), import("./work-stops.mjs"),
+  ]);
+  const gates = runtimeGates(engine.store ?? null);
+  if (gates.paused.all) return `paused: ${gates.paused.all}`;
+  if (isEngineQuotaDispatchPause(activeDispatchPause(engine.store ?? null))) return "no quota: every provider is out of quota";
+  const status = recoveryProviderStatus(engine, now);
+  const reasons = [];
+  for (const target of roleProviders(engine.config, "follow-up")) {
+    const paused = gates.paused.providers[target] ?? gates.paused.providers[parseTarget(target).provider] ?? null;
+    if (paused) { reasons.push(`${target} paused: ${paused}`); continue; }
+    const s = status(target, { role: "follow-up", admission: true });
+    if (s?.available === false) { reasons.push(`no quota: ${target}${s.detail ? ` ${s.detail}` : ""}`); continue; }
+    return null;
+  }
+  return reasons.join("; ") || "no provider";
+}
+
+// The tick step `follow-up-schedule`. For each record with its schedule on: a missing `nextReportAt` is set to the next
+// occurrence (no report then); a due one gets exactly one report, however many times passed, and moves to the next
+// occurrence after now. The move happens first, in the lock of the document, so a due time is never used twice. The
+// report is queued only when a provider of the role can start; else the record keeps `lastSkip` and the event
+// `follow-up.skipped` says why. `followUps.schedule: false` turns the step off (on-demand reports still run).
+// Returns [{ id, queued, reason? }] for the records that were due.
+export async function scheduleStep(engine) {
+  if (engine.dryRun || engine.config?.followUps?.schedule === false) return [];
+  const st = engineState(engine);
+  const now = engine.now?.() ?? Date.now();
+  const out = [];
+  for (const rec of listFollowUps(st)) {
+    if (!rec.schedule || !rec.scheduleOn) continue;
+    let due = false;
+    edit(st, (doc) => {
+      const cur = doc.followUps.find((f) => f.id === rec.id);
+      if (!cur?.schedule || !cur.scheduleOn) return doc;
+      const at = cur.nextReportAt == null ? NaN : Date.parse(cur.nextReportAt);
+      if (Number.isFinite(at) && at > now) return doc;
+      due = Number.isFinite(at);
+      return { ...doc, followUps: doc.followUps.map((f) => (f.id === rec.id ? { ...cur, nextReportAt: nextOccurrence(cur.schedule, now) } : f)) };
+    });
+    if (!due) continue;
+    const why = await noStartReason(engine, now);
+    const queued = why ? { queued: false, why } : await queueFollowUpReport(st, rec.id, { by: "schedule", now });
+    const lastSkip = queued.queued ? null : { at: new Date(now).toISOString(), reason: queued.why };
+    edit(st, (doc) => {
+      if (!doc.followUps.some((f) => f.id === rec.id)) return doc;
+      if (lastSkip) st.events.append({ kind: "follow-up.skipped", id: rec.id, reason: lastSkip.reason }, now);
+      return { ...doc, followUps: doc.followUps.map((f) => (f.id === rec.id ? { ...f, lastSkip } : f)) };
+    });
+    out.push({ id: rec.id, queued: queued.queued, ...(lastSkip ? { reason: lastSkip.reason } : {}) });
+  }
+  return out;
+}
+
+// The problems of a follow-up report (empty when it is valid). The same rules as workflow/spec/follow-up-report.schema.json.
+const FIELD_CHECKS = {
+  v: [(x) => x === 1, "v must be 1"],
+  run: [(x) => typeof x === "string" && RUN_ID.test(x), "run must be a run id"],
+  status: [(x) => FOLLOW_UP_STATUSES.includes(x), `status must be one of ${FOLLOW_UP_STATUSES.join(", ")}`],
+  summary: [(x) => typeof x === "string" && x.length >= 1, "summary must be a non-empty string"],
+  changes: [(x) => Array.isArray(x) && x.every((c) => typeof c === "string"), "changes must be an array of strings"],
+  action: [(x) => x === null || typeof x === "string", "action must be a string or null"],
+};
+
+export function validateFollowUpReport(report, { run = null } = {}) {
+  if (report === null || typeof report !== "object" || Array.isArray(report)) return ["the report must be a JSON object"];
+  const fields = Object.keys(FIELD_CHECKS);
+  const errors = [
+    ...Object.keys(report).filter((k) => !fields.includes(k)).map((k) => `unknown field ${k}`),
+    ...fields.filter((k) => !(k in report)).map((k) => `${k} is required`),
+    ...fields.filter((k) => k in report && !FIELD_CHECKS[k][0](report[k])).map((k) => FIELD_CHECKS[k][1]),
+  ];
+  if (run && typeof report.run === "string" && RUN_ID.test(report.run) && report.run !== run) errors.push(`run must be ${run}`);
+  return errors;
+}
+
+// The last ```apm-follow-up block of `text` (or the whole text as a bare JSON object: Codex answers under outputSchema).
+// { report, errors }.
+export function extractFollowUpReport(text) {
+  const source = String(text ?? "").replace(/\r\n?/g, "\n");
+  const blocks = [...source.matchAll(new RegExp("```" + FOLLOW_UP_FENCE + "[ \\t]*\\n([\\s\\S]*?)\\n?```", "g"))];
+  const bare = !blocks.length && /^\{[\s\S]*\}$/.test(source.trim()) ? source.trim() : null;
+  if (!blocks.length && !bare) return { report: null, errors: [`no \`\`\`${FOLLOW_UP_FENCE} block`] };
+  try {
+    return { report: JSON.parse(bare ?? blocks.at(-1)[1]), errors: [] };
+  } catch (e) {
+    return { report: null, errors: [`the ${FOLLOW_UP_FENCE} block is not JSON: ${e.message}`] };
+  }
+}
+
+// The report of follow-up run `r` in `text`, in the shape delivery.mjs reportIn returns: { report, text, why }.
+export function followUpReportIn(text, r) {
+  if (text == null) return { report: null, text: null, why: "nothing to read" };
+  const { report, errors } = extractFollowUpReport(text);
+  if (!report) return { report: null, text: null, why: errors.join("; ") };
+  const problems = validateFollowUpReport(report, { run: r.run });
+  if (problems.length) return { report: null, text: null, why: problems.join("; ") };
+  return { report: { ...report, role: "follow-up" }, text: String(text), why: null };
+}
+
+// What a run keeps when its agent gave no valid answer after the re-ask: a report with status `unknown` and the reason.
+export const unknownReport = (run, error) => ({ v: 1, run, role: "follow-up", status: "unknown", summary: `No valid answer from the follow-up run: ${error}`.slice(0, 500), changes: [], action: null, error });
+
+// Stores one report on the record, inside the document's lock: appends it, keeps the last REPORTS_KEPT, sets `lastReportAt`
+// and writes the event `follow-up.reported`. A record removed meanwhile stores nothing and writes `follow-up.report-dropped`.
+// Returns the stored entry, or null when it was dropped.
+export function recordFollowUpReport(state, id, report, { run, now = Date.now() } = {}) {
+  const st = stateOf(state);
+  let stored = null;
+  edit(st, (doc) => {
+    const cur = doc.followUps.find((f) => f.id === id);
+    if (!cur) {
+      st.events.append({ kind: "follow-up.report-dropped", id, run: run ?? null }, now);
+      return doc;
+    }
+    const at = new Date(now).toISOString();
+    stored = { at, run: run ?? report.run ?? null, status: report.status, summary: report.summary, changes: report.changes ?? [], action: report.action ?? null, ...(report.error ? { error: report.error } : {}) };
+    st.events.append({ kind: "follow-up.reported", id, run: stored.run, status: stored.status }, now);
+    return { ...doc, followUps: doc.followUps.map((f) => (f.id === id ? { ...cur, reports: [...cur.reports, stored].slice(-REPORTS_KEPT), lastReportAt: at } : f)) };
+  });
+  return stored;
+}
+
+export function formatFollowUp(f) {
+  const sched = f.schedule ? `${f.schedule.time} ${f.schedule.days.join(",")} (${f.scheduleOn ? "on" : "off"})` : "none";
+  return [
+    `${f.id}  ${f.title}`,
+    `  question: ${f.question}`,
+    `  subject: ${f.subject == null ? "none" : `#${f.subject}`}`,
+    ...(f.hints.length ? [`  hints: ${f.hints.join("; ")}`] : []),
+    `  schedule: ${sched}`,
+    `  until: ${f.until ?? "none"}`,
+    `  created: ${f.createdAt}${f.createdBy ? ` by ${f.createdBy}` : ""}`,
+    `  last report: ${f.lastReportAt ?? "never"}`,
+    ...(f.schedule && f.scheduleOn ? [`  next report: ${f.nextReportAt ?? "not set yet"}`] : []),
+    ...(f.lastSkip ? [`  last skip: ${f.lastSkip.at} ${f.lastSkip.reason}`] : []),
+  ].join("\n");
+}
+
+const scheduleLabel = (f) => {
+  if (!f.schedule) return "no schedule";
+  return f.scheduleOn ? `${f.schedule.time} ${f.schedule.days.join(",")}` : "schedule off";
+};
+export const formatFollowUpList = (all) => (all.length ? all.map((f) => `${f.id}  ${f.title}  [${scheduleLabel(f)}]`).join("\n") : "no follow-ups");

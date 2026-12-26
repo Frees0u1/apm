@@ -88,13 +88,16 @@ const top3 = scenario === "providers-top3" || scenario === "providers-top3-pause
 const noProfile = scenario === "providers-no-profile";
 const activeProfile = top3 ? "Top3" : "claude-only";
 export const LOGIN_DELAY_MS = 3000;
+// A shared config that still has the renamed key intake.language (what the CLI reports and the board shows).
+const RENAMED_WARNING = ".github/apm.example.yml: intake.language: renamed to submit.language; its value is used as submit.language; run `apm-flow migrate` to rewrite the file";
 export const REPO2 = "acme/docs-site";
 export const settings = settingsSchema.parse({ repos: scenario === "onboarding" || scenario === "signedout" ? [] : scenario === "repos" ? [REPO, REPO2] : [REPO], ...(scenario === "gh-stale" ? { ghUser: "maintainer-old" } : {}) });
 const out = {
   [whoami.name]: { user: "maintainer", error: null },
   [listRepos.name]: { repos: [] },
   [GH_ACCOUNTS]: { accounts: [{ login: "maintainer", active: true }], json: true, missing: false, error: null },
-  [repoWorkflows.name]: { workflows: [{ repo: REPO, source: "defaults", file: null, url: `https://github.com/${REPO}`, error: null, workflow: DEFAULT_WORKFLOW }] },
+  // The shared file still has intake.language: the board warns and applies its value (a base without `warning` ignores it).
+  [repoWorkflows.name]: { workflows: [{ repo: REPO, source: "file", file: ".github/apm.example.yml", url: `https://github.com/${REPO}/blob/HEAD/.github/apm.example.yml`, error: null, warning: `the APM config: ${RENAMED_WARNING.replace(/^[^:]+: /, "")}`, workflow: DEFAULT_WORKFLOW }] },
   // Settings and About: the status reads; the APM configuration page and About's repository values: the configuration of one repository.
   [requestProviders.name]: { providers: [{ id: "claude", label: "Claude", mode: "plan", available: true, usedPct: 20, suggested: true }, { id: "codex", label: "Codex", mode: "plan", available: true, usedPct: 55, suggested: false }], current: "claude", suggestion: { provider: "claude", model: "haiku", modelLabel: "Haiku", thinking: "low" }, models: [{ id: "opus", label: "Opus" }] },
   [repoFormats.name]: { formats: [{ repo: REPO, source: "kit", names: ["Bug", "Feature", "Task"], error: null }] },
@@ -115,7 +118,10 @@ const out = {
       { label: `${REPO} checkout`, value: "/work/widgets", copy: "found (workspace)", source: "detected", problem: null, repair: null },
       { label: `${REPO} workflow file`, value: "Not configured, using defaults", copy: "defaults", source: "default", problem: null, repair: null },
     ] },
-    apm: { ok: true, error: null, rows: [{ label: "Board plugin and apm-flow", value: "0.7.1", copy: "0.7.1", source: "detected", problem: null, repair: null }] },
+    apm: { ok: true, error: null, rows: [
+      { label: "Board plugin and apm-flow", value: "0.7.1", copy: "0.7.1", source: "detected", problem: null, repair: null },
+      { label: "Web board", value: "Off", copy: "off", source: "default", problem: null, repair: null },
+    ] },
     secretSet: false,
     text: "APM board diagnostics",
   }),
@@ -133,7 +139,7 @@ const out = {
   [statsCheckouts.name]: { checkouts: [{ repo: REPO, path: "/work/widgets", source: "workspace" }] },
   [agentStats.name]: agentStatsOk.parse(scenario === "alltime" ? { ...statsFixture(), since: null, delivery: null } : scenario === "nodelivery" ? { ...statsFixture(), delivery: null } : statsFixture()),
   [configGet.name]: {
-    repo: REPO, profile: activeProfile, revision: "r1", warnings: [], errors: [], file: `profiles/${activeProfile}.yml`,
+    repo: REPO, profile: activeProfile, revision: "r1", warnings: [RENAMED_WARNING], errors: [], file: `profiles/${activeProfile}.yml`,
     config: { dispatch: { capacity: { implementer: 2, planner: 1, verifier: 2 }, maxOpenIssues: null, provider: top3 ? "codex" : "claude", ...(top3 ? { providers: ["codex", "claude", "agy:gemini"] } : {}), permissionMode: "accept-edits", backlog: { enabled: true } }, quota: { enabled: true, pausePercent: 90 }, review: { maxReviewers: 1 }, maintainers: ["maintainer"], notifications: { events: { "pr.merged": { channel: "inbox" }, "report.status": { channel: "off" }, "engine.stalled": { channel: "push", modes: { autopilot: "inbox" } } } } },
     sources: {
       "dispatch.capacity.implementer": { layer: "runtime", id: "o1", by: "maintainer", reason: "land one at a time", until: "2026-12-11T18:00:00Z" },
@@ -460,8 +466,8 @@ const apmEvents = {
   "apm.inbox": inbox,
   // The sidebar's states: loading sends nothing, quiet has only zeros, error has a failed engine.
   "apm.sidebar": scenario === "loading" ? undefined : scenario === "quiet"
-    ? { repos: 1, engine: { running: 1, stopped: 0, error: 0 }, supervisor: { idle: 1, copilot: 0, autopilot: 0, offline: 0 }, decisions: 0, toApprove: 0, running: 0, todayOpened: 0, todayMerged: 0, errors: [] }
-    : { repos: 2, engine: scenario === "error" ? { running: 1, stopped: 0, error: 1 } : { running: 2, stopped: 0, error: 0 }, supervisor: scenario === "error" ? { idle: 0, copilot: 0, autopilot: 1, offline: 1 } : { idle: 0, copilot: 0, autopilot: 2, offline: 0 }, decisions: 2, toApprove: 3, running: 4, todayOpened: 12, todayMerged: 23, errors: [] },
+    ? { repos: 1, engine: { running: 1, stopped: 0, error: 0 }, supervisor: { idle: 1, copilot: 0, autopilot: 0, offline: 0 }, needsYou: 0, inFlight: 0, byRepo: [{ repo: REPO, needsYou: 0, inFlight: 0 }], running: 0, todayOpened: 0, todayMerged: 0, errors: [] }
+    : { repos: 2, engine: scenario === "error" ? { running: 1, stopped: 0, error: 1 } : { running: 2, stopped: 0, error: 0 }, supervisor: scenario === "error" ? { idle: 0, copilot: 0, autopilot: 1, offline: 1 } : { idle: 0, copilot: 0, autopilot: 2, offline: 0 }, needsYou: 5, inFlight: 3, byRepo: [{ repo: REPO, needsYou: 3, inFlight: 2 }, { repo: REPO2, needsYou: 2, inFlight: 1 }], running: 4, todayOpened: 12, todayMerged: 23, errors: [] },
   "apm.runs": runsFeedSchema.parse({
     repo: REPO, error: null, runsTotal: 3, runsMore: 0, runsCursor: null,
     queued: [
@@ -543,7 +549,18 @@ const forYouEvent = () => {
   } as Parameters<typeof classifyForYou>[0]);
   return { repo: REPO, forYou, error: null };
 };
-apmEvents["apm.for-you"] = forYouEvent();
+const initialForYou = forYouEvent();
+apmEvents["apm.for-you"] = initialForYou;
+if (scenario === "repos") {
+  const { forYou } = initialForYou;
+  const needsYou = forYou.needsYou.total;
+  const inFlight = forYou.inFlight.length;
+  apmEvents["apm.sidebar"] = {
+    ...apmEvents["apm.sidebar"] as object,
+    needsYou: needsYou + 2, inFlight: inFlight + 1,
+    byRepo: [{ repo: REPO, needsYou, inFlight }, { repo: REPO2, needsYou: 2, inFlight: 1 }],
+  };
+}
 // The on-demand Runs sections (client/useRunsPaging.ts): the attention page holds the live feed's waiting run, and
 // the history pages the ended runs the live feed no longer carries. The first page reads with no `before`; a page
 // with a `before` reads older than it, and an unknown one restarts at the first page.

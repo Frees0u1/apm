@@ -438,6 +438,18 @@ export function invariant(unit, role, ctx = {}) {
   return null;
 }
 
+// Every Tier 0 name the broker can answer, in the order it checks them, as { name, except: [roles the invariant leaves out] }
+// (`apm-flow permissions rules` lists them; test/permissions-rules-cli.test.mjs keeps the list whole). `credentials` comes first
+// (`invariant`), the word invariants follow (the table above), then `gh-env-template` (`invariant`) and
+// `github-privacy-wrapper` (broker.mjs tierZero). This list changes no decision.
+const SUPERVISOR_MAY = new Set(["approve-work-maintainer-only", "blocked-engine-only"]);
+export const TIER0_INVARIANTS = [
+  "credentials",
+  ...WORD_INVARIANTS.map(([name]) => name),
+  "gh-env-template",
+  "github-privacy-wrapper",
+].map((name) => ({ name, except: SUPERVISOR_MAY.has(name) ? ["supervisor"] : [] }));
+
 // What `match` means. Named predicates read the unit the broker built; `command <words> *` and `mcp <server>/<glob>` are
 // patterns. unit.cap is the capability the broker classified a command as; unit.pin, unit.scratch, unit.inWorktree and
 // unit.git are set by the broker.
@@ -662,6 +674,8 @@ export const KIT_RULES = {
   reviewer: [...deny(...BAD_FORMS), INTAKE_ASK, ...allow(...READ, "skill-script", "git-pin-head"), ...deny("write worktree", "write outside-worktree", "git-worktree", "spawn-agent", "read-outside")],
   // The planner only reads, except an ordinary inline intake filing on this repository (`beyondPolicy` because planner has no `gh-write`); the engine files a split's children from its plan (publisher.mjs).
   planner: [...deny(...BAD_FORMS), { match: "intake-file inline", decision: "allow", beyondPolicy: true }, INTAKE_ASK, ...allow(...READ, "skill-script"), ...deny("gh-write", "write worktree", "write outside-worktree", "spawn-agent", "read-outside")],
+  // The follow-up run only reads. It files nothing: `intake-file` is a plain deny (no inline allow, no ask), because its text can be private and the engine holds a filing for the maintainer.
+  "follow-up": [...deny(...BAD_FORMS, "intake-file"), ...allow(...READ), ...deny("gh-write", "write worktree", "write outside-worktree", "spawn-agent", "read-outside")],
   // The supervisor also reads Paseo state (list_*, get_*, inspect_*); control and write tools keep their decision.
   supervisor: [...deny(...BAD_FORMS), INTAKE_ASK, ...allow(...READ, "gh-write"), { match: "git-sync", decision: "allow", beyondPolicy: true }, ...PASEO_READ.map((match) => ({ match, decision: "allow", beyondPolicy: true })), { match: "memory-write", decision: "allow", beyondPolicy: true }, ...deny("write worktree", "write outside-worktree", "spawn-agent")],
 };

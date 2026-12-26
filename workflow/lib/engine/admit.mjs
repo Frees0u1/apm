@@ -10,6 +10,7 @@
 // caller should know without refusing (a fallback provider, a thinking level mapped down).
 import { ignore } from "../../../shared/ignore.mjs";
 import { labelNames } from "../../../shared/queue-order.mjs";
+import { skillsDriftText } from "../../../shared/skills-drift.mjs";
 import { hasManualLabel, isEpic, issueDependencies, issueFromBranch, modelChoice, modelForRole, effortForRole } from "../protocol.mjs";
 import { modeFor, rolePolicy } from "../policy.mjs";
 import { allParticipatingProviders, resolveProvider, roleProviders, parseTarget } from "../providers.mjs";
@@ -27,7 +28,7 @@ import { isSplit, issueSize, planState } from "../plan.mjs";
 
 // Concurrent runs per role: dispatch.capacity.<role> from the effective config; without it the role takes these kit
 // defaults.
-export const DEFAULT_CAPACITY = { implementer: 5, planner: 2, verifier: 3, reviewer: 4, setup: 1 };
+export const DEFAULT_CAPACITY = { implementer: 5, planner: 2, verifier: 3, reviewer: 4, setup: 1, "follow-up": 1 };
 // The roles that start work on an issue (dependencies, deferrals and no-new-work drain apply to them).
 const STARTS_WORK = ["implementer", "planner"];
 // A new-issue start (not a turn of a bound implementer, a PR-attached run, or a continuation of in-flight work).
@@ -35,7 +36,11 @@ export const isNewWork = (job) => STARTS_WORK.includes(job.role) && (job.phase ?
 
 // Capacity counts runs only: for implementers, the ones running a turn. A bound implementer waiting for its next turn
 // takes no slot; dispatch.maxOpenIssues bounds how many issues hold a binding (default twice the implementer cap).
-export const capacityFor = (config, role) => config.dispatch?.capacity?.[role] ?? DEFAULT_CAPACITY[role] ?? 1;
+// The follow-up role never runs two at once, whatever the config says: its runs read one shared question list.
+export const capacityFor = (config, role) => {
+  const cap = config.dispatch?.capacity?.[role] ?? DEFAULT_CAPACITY[role] ?? 1;
+  return role === "follow-up" ? Math.min(cap, 1) : cap;
+};
 export const maxOpenIssuesFor = (config) => config.dispatch?.maxOpenIssues ?? 2 * capacityFor(config, "implementer");
 
 // Checks the job's shape. Returns the problems (usage errors), empty when fine.
@@ -44,7 +49,7 @@ export function jobProblems(job) {
   if (!RUN_ROLES.includes(job.role)) p.push(`role is one of ${RUN_ROLES.join(", ")}`);
   if (job.issue != null && !(job.issue > 0)) p.push("issue: a number");
   if (job.pr != null && !(job.pr > 0)) p.push("pr: a number");
-  if (!job.issue && !job.pr && job.role !== "setup") p.push("an issue or a PR is required");
+  if (!job.issue && !job.pr && job.role !== "setup" && !(job.role === "follow-up" && job.followUp)) p.push(job.role === "follow-up" ? "followUp is required" : "an issue or a PR is required");
   if (["verifier", "reviewer"].includes(job.role) && !job.pr) p.push(`the ${job.role} works on a PR: pr is required`);
   return p;
 }
@@ -272,13 +277,16 @@ export function admit(job, ctx) {
   dispatchGates(job, ctx, refuse);
 
   // 1b. Skills/CLI version drift (hot-update window): hold non-setup runs until skills match the CLI version.
-  if (role !== "setup" && ctx.skillsDrift?.length) {
-    const items = ctx.skillsDrift.map((d) => (typeof d === "string" ? d : d.detail || `${d.provider} (${d.installed} != ${d.cli})`));
-    refuse(`skills drift: ${items.join("; ")}`, true);
-  }
+  // Skills of an older build of the same major version (blocking: false) only add a note. A string entry (an older
+  // engine.json) cannot be judged and blocks.
+  const drift = ctx.skillsDrift ?? [];
+  const textOf = (d) => skillsDriftText(d);
+  const blockingDrift = drift.filter((d) => typeof d === "string" || d.blocking !== false);
+  if (role !== "setup" && blockingDrift.length) refuse(`skills drift: ${blockingDrift.map(textOf).join("; ")}`, true);
+  else if (role !== "setup" && drift.length) notes.push(`older skills still work: ${drift.map(textOf).join("; ")}`);
 
   // 2. One live run per role and target.
-  const ref = refOf({ ref: { issue: job.issue ?? null, pr: job.pr ?? null } });
+  const ref = refOf({ ref: { issue: job.issue ?? null, pr: job.pr ?? null, followUp: job.followUp ?? null } });
   const dup = duplicateRun(job, ctx, ref);
   if (dup) reasons.push(`already running: ${ref} ${role}${dup.run ? ` (run ${dup.run})` : ""}`);
 

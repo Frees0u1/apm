@@ -20,6 +20,7 @@ import { COMMIT, VERSION } from "../skills.mjs";
 import { handoverRange, readBinding, turnText } from "./implementers.mjs";
 import { readReview, reviewSummary } from "./reviews.mjs";
 import { listRuns } from "./runs.mjs";
+import { FOLLOW_UP_FENCE, FOLLOW_UP_SCHEMA, FOLLOW_UP_STATUSES, getFollowUp } from "./follow-ups.mjs";
 import { skillHints, skillsOf } from "../skill-check.mjs";
 import { SIGNALS } from "./subscription.mjs";
 import { readSnapshot } from "./snapshot.mjs";
@@ -167,10 +168,25 @@ function taskLines(job, config) {
         `Review head ${r.head ?? "the PR's current head"} exactly: \`git fetch origin\`, then check out that commit in this checkout (detached; it is your own, not the issue's worktree). Read the issue's plan (\`<!-- apm:plan -->\` on the issue) and the diff against the base.`,
         "Read only: no edits, commits, pushes, GitHub comments or labels; run no tests or builds. You see neither the implementer's self-review nor other reviewers; do not ask for them.",
         "Do not put a local home path, a token or a private machine detail in your report. Use repository-relative paths for files. The privacy guard checks your report when the engine receives it, and again before publication. If it finds private information, the engine sends you a message in the same session that names only the category. Then send the same report again with the private information removed. Do not review again.",
-        "Check two rules, only when their trigger is in the change. Rule 1: a PR that adds or changes a guard that pauses, holds or limits work on a measured host or runtime reading (load, memory, quota, rate) needs a test with readings that match real work on a normal host, a test that shows the guard lifts by itself, and the source of the realistic values in the PR body. A fixed cap or a mutex is no trigger. Rule 2: a measured time or speed-up given as evidence, in the diff (a report file too) or in the PR body (`gh pr view <pr> --json body`), must name the host load and the number of runs, and a before and after comparison must use the same load. A set value, such as a timeout or an interval, is no trigger. A missing item is a finding.",
+        "Check three rules, only when their trigger is in the change. Rule 1: a PR that adds or changes a guard that pauses, holds or limits work on a measured host or runtime reading (load, memory, quota, rate) needs a test with readings that match real work on a normal host, a test that shows the guard lifts by itself, and the source of the realistic values in the PR body. A fixed cap or a mutex is no trigger. Rule 2: a measured time or speed-up given as evidence, in the diff (a report file too) or in the PR body (`gh pr view <pr> --json body`), must name the host load and the number of runs, and a before and after comparison must use the same load. A set value, such as a timeout or an interval, is no trigger. Rule 4: a diff that changes an existing config key, state layout, CLI flag, marker or skill contract must keep the old form working with a warning that names the migration, a test with the old input, and a record of the break in the PR body. A form that the kit cannot read safely may instead fail closed with the reason and the fix. A missing item is a finding.",
         "Report findings only: each with file, line (or null), a concrete scenario that goes wrong, and the smallest suggestion. Do not rank them, do not say whether they must be fixed, no style nits. The implementer addresses every finding, so report only what holds up when you read the code.",
         "You can find a new problem that is not part of this PR or its plan. Do not fix it and do not drop it. Search for a duplicate with `gh issue list --search`. Run `apm-flow request check` and then `apm-flow request file` with the draft inline: `--title`, `--body`, `--type` and `--state Triage`. Write no draft file. Put `--title` and `--body` in single quotes. Set no size, mode or other state label. The engine holds the filing for the maintainer and answers at once. Continue your review. The engine files the issue after the maintainer approves. Do not run `apm-flow request file` again for this draft. A decline is not a failure. Name the held filing in your report text, not as a finding.",
         `Report \`reviewed\` with \`head\` (the full SHA you reviewed), \`focus\` and \`findings\` (empty when you found nothing); \`failed\` only when you could not review at all.`,
+      ];
+    }
+    case "follow-up": {
+      // The role brief: a follow-up run needs no skill. job.followUpRecord is the record the launcher read.
+      const f = job.followUpRecord ?? {};
+      const last = f.reports?.at(-1);
+      return [
+        `You are a read-only follow-up run. Answer the question of follow-up ${job.followUp}${f.title ? ` "${f.title}"` : ""} once, and report.`,
+        `Question: ${f.question ?? "(the record has no question)"}`,
+        `Subject: ${f.subject == null ? "none" : `issue or PR #${f.subject}`}`,
+        ...(f.hints?.length ? ["Hints:", ...f.hints.map((h) => `- ${h}`)] : []),
+        last ? `Last report (${last.at}): status ${last.status}; ${last.summary}${last.action ? `; action: ${last.action}` : ""}` : "Last report: none, this is the first.",
+        "You are in your own checkout of the default branch. Read only: write nothing to GitHub (no comment, label, review or issue), edit no file, run no `apm-flow request file`. Use `gh` and `git` to read.",
+        "If you find a new problem, put it in `action`. Do not file it yourself.",
+        `End your final message with one \`\`\`${FOLLOW_UP_FENCE} JSON block (see below). \`changes\` lists what changed since the last report, or is empty.`,
       ];
     }
     default:
@@ -250,6 +266,15 @@ export function maintainerDecisions(all, job, maintainers) {
 // A continued turn in a live session APM created (`job.continued`) got the schema in the session's first prompt, so one
 // pointer line replaces the schema; the envelope line (run id, statuses) and the outbox rule stay.
 export function reportContract(job, run, stablePrefix = false) {
+  if (job.role === "follow-up") {
+    return [
+      "## Your answer",
+      "",
+      "Nothing you write goes to GitHub: the engine reads your answer and stores it. Use repository-relative paths; put no token or private machine detail in it.",
+      `Your final message ends with exactly one \`\`\`${FOLLOW_UP_FENCE} fenced JSON block, nothing after it. Set "run": "${run}"; status is one of ${FOLLOW_UP_STATUSES.join(", ")}; summary is a non-empty string; changes is a list of strings; action is a string or null.`,
+      ...(job.continued ? [] : ["The block follows this JSON Schema:", "", "```json", JSON.stringify(FOLLOW_UP_SCHEMA), "```"]),
+    ].join("\n");
+  }
   if (!ROUTES[job.role]) throw new Error(`the engine has no report envelope for the ${job.role} role`);
   const intro = [
     "## Your report",
@@ -277,6 +302,11 @@ export function reportContract(job, run, stablePrefix = false) {
 // drops it for the others). Its strict mode needs every property required and no conditional keywords, so this is the
 // role's envelope flattened: one role, its statuses, run fixed.
 export function codexOutputSchema(job, run) {
+  // Strict mode: every property required, no conditional keywords, run fixed. A follow-up's `action` is nullable already.
+  if (job.role === "follow-up") {
+    const { $schema, title, ...schema } = FOLLOW_UP_SCHEMA;
+    return { ...schema, properties: { ...schema.properties, v: { type: "integer", enum: [1] }, run: { type: "string", enum: [run] }, action: { type: ["string", "null"] } } };
+  }
   const routes = ROUTES[job.role];
   const nullable = (type) => ({ type: [type, "null"] });
   const subscribe = { type: ["object", "null"], additionalProperties: false, required: ["signal", "target"], properties: { signal: { type: "string", enum: SIGNALS }, target: nullable("integer") } };
@@ -379,9 +409,10 @@ export function createLauncher(config, dir, { state = filesState(dir), backend =
       const isDesign = issueLabels.includes("Design");
       const hints = job.role === "implementer" && provider ? skillHints({ config, provider, design: isDesign }) : null;
       const preflightOn = config.handoverPreflight === true;
+      const followUpRecord = job.role === "follow-up" ? getFollowUp(state, job.followUp) : null;
       const common = {
         prompt: rolePrompt({
-          ...job, ...(provider ? { provider } : {}), phase: decision.job?.phase ?? job.phase, ...(verify ? { verify } : {}), ...(hints ? { skillHints: { ...hints, isDesign } } : {}), ...(wt?.spec?.mode === "existing" ? { heldBranch: wt.spec.branch } : {}),
+          ...job, ...(provider ? { provider } : {}), ...(followUpRecord ? { followUpRecord } : {}), phase: decision.job?.phase ?? job.phase, ...(verify ? { verify } : {}), ...(hints ? { skillHints: { ...hints, isDesign } } : {}), ...(wt?.spec?.mode === "existing" ? { heldBranch: wt.spec.branch } : {}),
           handoverPreflight: preflightOn,
         }, run.run, config),
         // The agent's name carries the issue's title whenever the run has an issue (the PR's title only for a PR without one).

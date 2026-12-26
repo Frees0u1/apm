@@ -4,6 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { CLI_COMMANDS } from "../workflow/lib/lint.mjs";
+import { pauseResume } from "../workflow/lib/cli/config.mjs";
+import { CliExit } from "../workflow/lib/cli-exit.mjs";
 import { BY, HOMES, cli, config, identitySettings, lib, loadConfig, ok, profile, repo, stateDirOf, stateOf, storeFor } from "./config-v2-cli-helper.mjs";
 
 test("cli v2: migrate (dry run, then apply), then loadConfig reads the profile; .github/apm.yml is never read again", () => {
@@ -72,6 +74,9 @@ test("cli v2: quota set writes the active local profile, not .github/apm.yml", (
   ok(profile(root, "new", ["mine"]));
   ok(profile(root, "use", ["mine"]));
   ok(cli(root, "quota", "set", "--enabled", "true", "--pause", "80"));
+  const invalid = cli(root, "quota", "restored", "unknown-provider", "--json");
+  assert.equal(invalid.status, 1);
+  assert.match(invalid.stderr, /Unknown provider/);
   assert.equal(fs.existsSync(path.join(root, ".github", "apm.yml")), false);
   const c = loadConfig(root);
   assert.equal(c.quota.pausePercent, 80);
@@ -94,4 +99,114 @@ test("cli v2: a broken runtime.json leaves the config readable without its overr
   assert.notEqual(r.status, 0);
   assert.match(r.stderr, /Nothing was changed/);
   assert.equal(fs.readFileSync(path.join(HOMES.APM_CONFIG_HOME, "repos", "acme", "brokenruntime", "runtime.json"), "utf8"), "{broken");
+});
+
+test("cli v2: resume --provider refreshes usage, keeps pause when still over, warns when Paseo is unreachable, and leaves dispatch-wide resume unchanged (#2073)", async () => {
+  const root = repo("resume-refresh");
+  ok(profile(root, "new", ["default"]));
+  ok(profile(root, "use", ["default"]));
+  ok(cli(root, "quota", "set", "--enabled", "true", "--pause", "90"));
+  const store = storeFor(root);
+  const dir = stateDirOf("acme/resume-refresh");
+  const reset = new Date(Date.now() + 3_600_000).toISOString().replace(/\.\d+Z$/, "Z");
+
+  async function runResume({ provider, withBackend }) {
+    const stdout = [];
+    const stderr = [];
+    let code = 0;
+    const fakeCli = {
+      cmd: "resume",
+      sub: undefined,
+      flag: () => false,
+      option: (name, fallback) => (name === "--provider" ? provider : fallback),
+      fail: (msg) => { throw Object.assign(new Error(msg), { exitCode: 2 }); },
+      usage: async () => "usage",
+      kit: async () => ({
+        v2ctx: () => ({ store, root, primary: root }),
+        ctx: () => ({ config: loadConfig(root) }),
+        stateDir: () => dir,
+        byLogin: () => BY,
+      }),
+      withBackend,
+      print: (...a) => stdout.push(a.join(" ")),
+      errPrint: (...a) => stderr.push(a.join(" ")),
+      exit: (c) => { throw new CliExit(c); },
+    };
+    try {
+      await pauseResume(fakeCli);
+    } catch (e) {
+      if (e instanceof CliExit) code = e.code;
+      else throw e;
+    }
+    return { code, stdout: stdout.join("\n"), stderr: stderr.join("\n") };
+  }
+
+  // 1. Still over pausePercent: keeps pause, exits non-zero, prints window, percent and reset.
+  ok(lib(root, "pause", { provider: "claude", by: BY, reason: "quota: 5h 95% >= 90%" }));
+  const overRes = await runResume({
+    provider: "claude",
+    withBackend: async (_opts, fn) => fn({
+      usage: async () => ({
+        fetchedAt: new Date().toISOString(),
+        providers: [{ providerId: "claude", status: "available", fetchedAt: new Date().toISOString(), windows: [{ id: "5h", label: "5h", usedPct: 95, resetsAt: reset }] }],
+      }),
+    }),
+  });
+  assert.equal(overRes.code, 1);
+  assert.match(overRes.stderr, new RegExp(`kept pause for claude: 5h 95% >= 90%, resets ${reset}`));
+  assert.equal(store.runtime({ kind: "pause" }).filter((e) => e.provider === "claude").length, 1, "pause stays");
+
+  // 2. Below pausePercent after force-refresh: clears pause and writes fresh usage.json.
+  const okRes = await runResume({
+    provider: "claude",
+    withBackend: async (_opts, fn) => fn({
+      usage: async (opts) => {
+        assert.deepEqual(opts.force, ["claude"]);
+        return {
+          fetchedAt: new Date().toISOString(),
+          providers: [{ providerId: "claude", status: "available", fetchedAt: new Date().toISOString(), windows: [{ id: "5h", label: "5h", usedPct: 10, resetsAt: reset }] }],
+        };
+      },
+    }),
+  });
+  assert.equal(okRes.code, 0);
+  assert.match(okRes.stdout, /resumed: claude/);
+  assert.equal(okRes.stderr, "");
+  assert.equal(store.runtime({ kind: "pause" }).filter((e) => e.provider === "claude").length, 0);
+
+  // 3. Paseo unreachable: warns with reason and resumes as now.
+  ok(lib(root, "pause", { provider: "claude", by: BY, reason: "quota" }));
+  const warnRes = await runResume({
+    provider: "claude",
+    withBackend: async (opts, fn) => {
+      opts.onOptionalError?.(new Error("connect ECONNREFUSED"));
+      return fn(null);
+    },
+  });
+  assert.equal(warnRes.code, 0);
+  assert.match(warnRes.stderr, /warning: usage not refreshed \(connect ECONNREFUSED\); resuming with the cached usage/);
+  assert.match(warnRes.stdout, /resumed: claude/);
+  assert.equal(store.runtime({ kind: "pause" }).filter((e) => e.provider === "claude").length, 0);
+
+  // 4. No usage report: warns with reason and resumes as now.
+  ok(lib(root, "pause", { provider: "claude", by: BY, reason: "quota" }));
+  const noRepRes = await runResume({
+    provider: "claude",
+    withBackend: async (_opts, fn) => fn({ usage: async () => null }),
+  });
+  assert.equal(noRepRes.code, 0);
+  assert.match(noRepRes.stderr, /warning: usage not refreshed \(no usage report\); resuming with the cached usage/);
+  assert.match(noRepRes.stdout, /resumed: claude/);
+  assert.equal(store.runtime({ kind: "pause" }).filter((e) => e.provider === "claude").length, 0);
+
+  // 5. Dispatch-wide resume (no --provider) does not connect to Paseo.
+  ok(lib(root, "pause", { by: BY, reason: "away" }));
+  let backendCalled = false;
+  const wideRes = await runResume({
+    provider: undefined,
+    withBackend: async () => { backendCalled = true; },
+  });
+  assert.equal(wideRes.code, 0);
+  assert.equal(backendCalled, false);
+  assert.match(wideRes.stdout, /resumed: dispatch/);
 });
