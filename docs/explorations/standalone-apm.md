@@ -88,7 +88,7 @@ Each item names the code that depends on Paseo today. The sizes are S (hours), M
 
 **Size.** M. S for a provider whose CLI prints windows as JSON.
 
-**Main risk.** A wrong or old number can pause work or let work exceed a limit. The wrong direction depends on the error. **Unknown:** whether each provider has a stable way to read its usage windows, and whether that way needs a login or token. The documentation and CLI help of each provider settle it. A check of the account types (subscription or API key) is also needed.
+**Main risk.** A number that is too high pauses work without need. A number that is too low or too old lets work run past a provider limit. **Unknown:** whether each provider has a stable way to read its usage windows, and whether that way needs a login or token. The documentation and CLI help of each provider settle it. A check of the account types (subscription or API key) is also needed.
 
 ### 6. Provider and mode ids
 
