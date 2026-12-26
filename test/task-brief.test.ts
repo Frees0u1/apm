@@ -6,7 +6,7 @@ import { FACTORY } from "../client/agents-line.ts";
 import { CATALOGS } from "../client/i18n/catalogs/index.ts";
 import { createI18n, t } from "../client/i18n/index.ts";
 import type { RunRow } from "../shared/contracts.ts";
-import { badgeOf, OTHER, handOffText, headlineAge, headlineText, briefActions, briefIssue, briefView, crateBrief, issueBrief, robotBrief, rowBrief, selectedRun, span, type BriefRow } from "../client/task-brief.ts";
+import { badgeOf, OTHER, handOffText, staleCredentialsText, headlineAge, headlineText, briefActions, briefIssue, briefView, crateBrief, issueBrief, robotBrief, rowBrief, selectedRun, span, type BriefRow } from "../client/task-brief.ts";
 
 const T = Date.parse("2026-12-18T10:00:00.000Z");
 const iso = (min: number) => new Date(T + min * 60_000).toISOString();
@@ -348,6 +348,13 @@ test("the headline omits the age when a run has no timestamp in zh-CN and keeps 
 test("the Hand off line has no helper sentence and drops the reset part without a time", () => {
   assert.equal(handOffText(t, "claude", "14:20"), "Waiting for claude quota · resets 14:20");
   assert.equal(handOffText(t, "claude", null), "Waiting for claude quota");
+});
+
+test("the Hand off line of a stale-credentials run names the conflict and the clearing command, in English and zh-CN (AC-4)", () => {
+  assert.equal(staleCredentialsText(t, "claude", "claude"), "Usage shows claude available, but the turn was refused for quota. Stale credentials? Run `apm-flow quota restored claude`");
+  const i18n = createI18n(CATALOGS);
+  i18n.setLanguage("zh-CN");
+  assert.match(staleCredentialsText(i18n.t, "claude", "claude"), /可用.*`apm-flow quota restored claude`/);
 });
 
 test("durations read short: seconds, minutes, hours, days", () => {

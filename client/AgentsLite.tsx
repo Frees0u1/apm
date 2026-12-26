@@ -6,12 +6,13 @@ import { useEffect, useState, type ReactNode } from "react";
 import { RefreshControl, View } from "react-native";
 import type { RunFilter, RunRow } from "../shared/contracts";
 import { useAct } from "./act";
-import { useEngineStatus, useMe, useRunsFeed, useRuntimeFeed } from "./Apm";
+import { useMe, useRunsFeed, useRuntimeFeed } from "./Apm";
 import { setLiteRetry } from "./agents-line";
 import { AgentsTitleRow } from "./AgentsTitleRow";
 import { mergeGates } from "./feed-gate";
 import { useUi } from "./kit";
 import { useUserRefresh } from "./refresh";
+import { useShellFeeds } from "./RepoEngines";
 import { runTitle } from "./run-ui";
 import { RunSlotsPanel } from "./RunSlots";
 import { rowBrief } from "./task-brief";
@@ -20,9 +21,8 @@ import { contentWidth, space } from "./tokens";
 import { useRunsPaging } from "./useRunsPaging";
 import { KeptMark } from "./KeptMark";
 import { TAB } from "./tab-timings.ts";
-import { useTabFirstContent } from "./useTabTiming";
+import { useSharedSubTiming, useTabFirstContent } from "./useTabTiming";
 
-// The views that wait for the engine status here (client/tab-timings.ts).
 const LITE_VIEW: readonly string[] = ["agents"];
 
 type Props = { repo: string; openAgent?: (agentId: string) => void; openRun?: { run: string; nonce: number } | null; onConsumeOpenRun?(): void; modeSwitch: ReactNode; onSettings?(): void };
@@ -32,7 +32,8 @@ export function AgentsLite(p: Props) {
   const toast = useToast();
   const a = useAct(toast);
   const me = useMe(p.repo);
-  const status = useEngineStatus(p.repo, LITE_VIEW);
+  const { status, gates } = useShellFeeds(p.repo);
+  const [fedAtOpen] = useState(() => status !== null);
   const feed = useRunsFeed(p.repo);
   const runtime = useRuntimeFeed(p.repo);
   const [sheet, setSheet] = useState<RunRow | null>(null);
@@ -42,7 +43,8 @@ export function AgentsLite(p: Props) {
   const { live, attention, historyRows, historyLoading, historyKeptAt, more, retry } = useRunsPaging(p.repo, feed.data, filter, { request: p.openRun, onRow: setSheet, onConsume: p.onConsumeOpenRun });
   useEffect(() => { setLiteRetry(retry); return () => setLiteRetry(null); }, [retry]);
   // The first content is the runs panel with the engine status in it, or the error that replaces it.
-  useTabFirstContent((!!live && !!status.data?.panel) || mergeGates(feed.gate, status.gate)?.state === "failed", { label: TAB.lite });
+  useSharedSubTiming("apm.engine.status", status !== null, gates.status.state === "failed", LITE_VIEW);
+  useTabFirstContent((!!live && !!status?.panel) || mergeGates(feed.gate, gates.status)?.state === "failed", { label: TAB.lite, cached: fedAtOpen ? "apm.engine.status" : undefined });
   // A phone pull reads again the Runs section on screen (the feeds are live).
   const pull = useUserRefresh(() => { retry(); return Promise.resolve(); });
   return (
@@ -52,7 +54,7 @@ export function AgentsLite(p: Props) {
         refreshControl={compact ? <RefreshControl refreshing={pull.refreshing} onRefresh={pull.start} tintColor={c.foregroundMuted} /> : undefined}>
         <View style={{ width: "100%", maxWidth: contentWidth.panel, alignSelf: "center", gap: compact ? space[4] : space[5] }}>
           <KeptMark at={attention.keptAt ?? historyKeptAt} inset={false} />
-          <RunSlotsPanel data={live} status={status.data} gate={mergeGates(feed.gate, status.gate)} me={me} more={more} filter={filter} onFilter={setFilter}
+          <RunSlotsPanel data={live} status={status} gate={mergeGates(feed.gate, gates.status)} me={me} more={more} filter={filter} onFilter={setFilter}
             attention={{ ...attention, onRetry: retry }} history={{ rows: historyRows, loading: historyLoading, error: more.error, kept: historyKeptAt !== null, onRetry: retry }}
             onOpen={setSheet} openAgent={p.openAgent} onSettings={p.onSettings ?? (() => {})} />
         </View>

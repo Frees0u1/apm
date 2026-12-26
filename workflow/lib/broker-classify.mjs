@@ -2,6 +2,7 @@
 // substitution and variable resolution of a shell line, and the per-part classification. Pure, like broker.mjs.
 // classifyPart, prepare, resolve and isReadPart call each other, so they live in this one module.
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { awkRead as awkReadOf } from "./broker-awk.mjs";
 import { jqRead } from "./broker-jq.mjs";
 import { bareAssignment, followPlain, looseSafe, plainLine, unresolved, zshSuffix } from "./broker-vars.mjs";
@@ -84,7 +85,42 @@ const ghApiCap = (cmd) => (/\s(-X|--method)\s*(?!GET\b)\S+|\s(-[fF]\S*|--field\b
 const GH_WEB = /\s(-w\S*|--web\b)/;
 const GH_TEMPLATE = /\s(-[qt]\S*|--jq\b|--template\b)/;
 const GH_ENV = /\benv\b|\$ENV|getenv/i;
-// `apm-flow <cmd> [<sub>]` (also `node bin/apm-flow.mjs`, `npx apm-flow`): [cmd, sub] or null.
+// The kit's own apm-flow script (workflow/lib/ -> ../../bin).
+const KIT_SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "bin", "apm-flow.mjs");
+// The `node <script> …` form counts as apm-flow only when the script is the kit script or `bin/apm-flow.mjs` at the root of the
+// worktree, by real path: any other script is a plain `node <script>` line. A relative word is taken from the line's directory
+// (ctx.cwd, after a `cd`) or the worktree. A word that expands, holds `~` or has a `..` segment is never trusted.
+// The whole script argument must be the script (`bin/apm-flow.mjs.bak` and `'bin/apm-flow.mjs version'` are other files), and
+// `npx node <script>` is judged the same way. Fail closed: a script word that a variable, a substitution or a brace expanded
+// (ctx.apmScript.rewritten), and a relative one when the directory is not known (after `env -C`, or after a `cd` the broker
+// cannot follow: ctx.apmScript.dirUnknown), are not trusted.
+// Other forms (`apm-flow`, `npx apm-flow`) are not a script path and pass.
+function trustedApmScript(cmd, ctx, words) {
+  const w = words || cmd.split(/\s+/);
+  const at = w[0] === "npx" ? 1 : 0;
+  if (w[at] === "apm-flow") return true;
+  const word = w[at] === "node" ? w[at + 1] : undefined;
+  if (!word || !/^(?:\S*\/)?bin\/apm-flow\.mjs$/.test(word) || ctx.apmScript?.rewritten) return false;
+  if (expands(word) || word.includes("~") || word.split("/").includes("..")) return false;
+  const relative = !path.isAbsolute(word);
+  if (relative && ctx.apmScript?.dirUnknown) return false;
+  // A role with no worktree (the supervisor) runs in the repository.
+  const tree = ctx.worktree || ctx.repo;
+  const base = "cwd" in ctx ? ctx.cwd : tree;
+  if (relative && !base) return false;
+  return sameScript(path.resolve(base || "/", word), tree, ctx);
+}
+function sameScript(script, tree, ctx) {
+  const own = tree ? path.join(tree, "bin", "apm-flow.mjs") : null;
+  // A script that exists counts by its real path: a symlink to another file does not. One that does not exist cannot run.
+  const real = ctx.realpath?.(script) ?? null;
+  if (real === null) return script === KIT_SCRIPT || script === own;
+  const realTree = tree ? ctx.realpath(tree) : null;
+  return real === (ctx.realpath(KIT_SCRIPT) ?? KIT_SCRIPT) || (!!realTree && real === path.join(realTree, "bin", "apm-flow.mjs"));
+}
+// `apm-flow <cmd> [<sub>]` (also `node bin/apm-flow.mjs`, `npx apm-flow`): [cmd, sub] or null. It matches a node script path
+// of any directory on purpose: the callers that deny or ask use it, where a broad match is safer. `classifyWords` approves
+// the node form only for a trusted script (`trustedApmScript`).
 export function apmFlowCommand(cmd) {
   const m = /^(?:npx\s+)?(?:apm-flow|node\s+(?:\S*\/)?bin\/apm-flow\.mjs)(?:\s+(\S+))?(?:\s+([a-z][\w-]*))?/.exec(cmd);
   return m ? [m[1] || "help", m[2] || null] : null;
@@ -208,7 +244,7 @@ function placeSubs(part, values) {
   const safe = part.subsReadable && part.subs.every((sub, i) => subSafe(part, sub, values[i], inWords.has(i)));
   if (!safe) return { ...part, words: part.words.map(text), env: part.env.map((e) => ({ ...e, value: text(e.value) })) };
   const fill = (s) => s.replace(MARK, (m, n) => values[at(n)]?.path ?? m);
-  return { ...part, hasSubstitution: false, words: part.words.map(fill), env: part.env.map((e) => ({ ...e, value: fill(e.value) })) };
+  return { ...part, hasSubstitution: false, rewritten: true, words: part.words.map(fill), env: part.env.map((e) => ({ ...e, value: fill(e.value) })) };
 }
 
 // A variable stands for its path in an assignment value, and in a word only when the program takes paths and every
@@ -223,7 +259,8 @@ function withScope(p, part, scope) {
     const ok = scope.has(`plain:${n}`) ? seen[n] === quoted + (part.urefs[n] ?? 0) && (seen[n] === quoted || looseSafe(scope.get(n))) : seen[n] === quoted;
     return takesPaths(p) && ok && !(b && zshSuffix(str, off + m.length)) ? scope.get(n) ?? m : m;
   };
-  return { ...p, words: p.words.map((w, i) => (i ? w.replace(REF, inWord) : w)), env: p.env.map((e) => ({ ...e, value: e.value.replace(REF, (m, a, b) => (scope.has(`plain:${a ?? b}`) ? m : scope.get(a ?? b) ?? m)) })) };
+  const words = p.words.map((w, i) => (i ? w.replace(REF, inWord) : w));
+  return { ...p, rewritten: p.rewritten || words.some((w, i) => w !== p.words[i]), words, env: p.env.map((e) => ({ ...e, value: e.value.replace(REF, (m, a, b) => (scope.has(`plain:${a ?? b}`) ? m : scope.get(a ?? b) ?? m)) })) };
 }
 
 // Whether the part only assigns the values of substitutions that run nothing but reads.
@@ -488,10 +525,21 @@ function classifyGit(part, git, ctx) {
   return c && ["git", "push"].includes(c.cap) && leavesWorktree(git, ctx) ? null : c;
 }
 
-function classifyPart(part, ctx) {
-  const settled = settledPart(part, ctx);
+// What the node apm-flow script check (trustedApmScript) cannot see from the words of the command alone.
+// `rewritten`: a variable, a substitution or a brace changed the words. `dirUnknown`: a wrapper option moves the directory
+// (`env -C`, `--chdir`, `-S`), or the line has a `cd` that the broker did not follow (no ctx.cwd).
+function apmScriptFacts(part, ctx) {
+  const front = part.words.slice(0, part.words.length - withoutWrappers(part.words).length);
+  const rewritten = !!(part.rewritten || part.braced || part.hasBrace);
+  const dirUnknown = front.some((w) => /^(?:-C|--chdir|-S|--split-string)/.test(w)) || (ctx.staysPut === false && !("cwd" in ctx));
+  return rewritten || dirUnknown ? { ...ctx, apmScript: { rewritten, dirUnknown } } : ctx;
+}
+
+function classifyPart(part, ctx0) {
+  const settled = settledPart(part, ctx0);
   if (settled !== undefined) return settled;
   if (!plainTiming(part.words)) return null;
+  const ctx = apmScriptFacts(part, ctx0);
   const stripped = stripGitGlobals(withoutWrappers(part.words));
   if (!stripped || (stripped.dir && !readable(stripped.dir, ctx))) return null;
   const words = withoutNodeProfiling(stripped.words, (d) => inScratch(d, ctx));
@@ -589,7 +637,7 @@ function byShape(cmd, ctx, words) {
 }
 
 function classifyWords(cmd, ctx, words = null, literal = null) {
-  const apm = apmFlowCommand(cmd);
+  const apm = apmFlowCommand(cmd) && trustedApmScript(cmd, ctx, words) ? apmFlowCommand(cmd) : null;
   // `apm-flow [<cmd> [<sub>]] --help|-h` prints the usage and exits before the command runs (bin/cli.mjs checkArgs).
   if (apm && APM_VERSION.test(cmd)) return { apm: lookup("version"), name: "version" };
   if (apm && APM_HELP.test(cmd)) return { apm: lookup("help"), name: "help" };

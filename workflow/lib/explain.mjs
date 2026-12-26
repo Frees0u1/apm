@@ -82,7 +82,7 @@ export function replayRequests(dir, { since = null } = {}) {
 export function replay({ config, grants = [], dir, since = null }) {
   const { requests, skipped } = replayRequests(dir, { since });
   const was = requests.filter((r) => r.ev.decision === "pending");
-  const groups = { allowed: new Map(), denied: new Map(), granted: new Map(), asks: [], unjudged: new Map() };
+  const groups = { allowed: new Map(), denied: new Map(), granted: new Map(), entries: new Map(), asks: [], unjudged: new Map() };
   const bump = (m, k) => m.set(k, (m.get(k) || 0) + 1);
   for (const r of was) {
     const cwd = r.cwd;
@@ -91,7 +91,8 @@ export function replay({ config, grants = [], dir, since = null }) {
       if (!isDir(cwd)) { bump(groups.unjudged, "worktree gone"); continue; }
     }
     const d = decide({ run: { role: r.role, provider: r.provider }, policy: rolePolicy(config, r.role), grants, request: r.request, ctx: brokerContext(config, { role: r.role, provider: r.provider, cwd, state: dir, request: r.request }) });
-    if (d.decision === "approve") bump(d.grant ? groups.granted : groups.allowed, d.grant ? d.rule : d.rule);
+    if (d.decision !== "pending" && d.rule.startsWith("entry:")) bump(groups.entries, `${d.rule} (${d.decision === "approve" ? "allow" : "deny"})`);
+    else if (d.decision === "approve") bump(d.grant ? groups.granted : groups.allowed, d.grant ? d.rule : d.rule);
     else if (d.decision === "deny") bump(groups.denied, d.rule);
     else groups.asks.push({ role: r.role, subject: d.subject, waitMs: r.ev.waitMs ?? null });
   }
@@ -107,6 +108,7 @@ export function formatReplay(r, { profile = "default", since = null } = {}) {
   if (r.allowed.size) lines.push(`Now allowed by rules (${sum(r.allowed)}):`, `  ${groupLine(r.allowed)}`);
   if (r.denied.size) lines.push(`Now denied (${sum(r.denied)}):`, `  ${groupLine(r.denied)}`);
   if (r.granted.size) lines.push(`Now allowed by grants (${sum(r.granted)}): ${[...r.granted.keys()].join(", ")}`);
+  if (r.entries?.size) lines.push(`Now settled by your entries (${sum(r.entries)}): ${[...r.entries.keys()].join(", ")}`);
   lines.push(r.asks.length ? `Would still ask (${r.asks.length}):` : "Would still ask: none");
   r.asks.forEach((a, i) => lines.push(`  #${i + 1}  ${a.role}  ${a.subject}${a.waitMs ? `  (waited ${Math.round(a.waitMs / 1000)}s)` : ""}`));
   if (r.unjudged.size) lines.push(`Not judged, worktree unknown or gone (${sum(r.unjudged)}): ${groupLine(r.unjudged)}`);

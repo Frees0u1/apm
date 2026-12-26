@@ -5,19 +5,19 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Text, View } from "react-native";
 import { ago, type Narrative } from "../shared/contracts";
-import { useEngineStatus } from "./Apm";
 import { useT, type MessageKey } from "./i18n";
 import { Press, Sheet, TABULAR, useUi } from "./kit";
+import { useShellFeeds } from "./RepoEngines";
 import { optical, radius, space, type } from "./tokens";
 import { useNow } from "./useNow";
 
 export function SupervisorOutbox({ repo }: { repo: string }) {
   const { c, compact } = useUi();
   const t = useT();
-  const { data } = useEngineStatus(repo);
+  const { status } = useShellFeeds(repo);
   const now = useNow();
   const [open, setOpen] = useState(false);
-  const messages = data?.panel?.outbox ?? [];
+  const messages = status?.panel?.outbox ?? [];
   const newest = messages[0];
   const label = newest ? t("supervisor.outbox.summary", { count: messages.length, age: ago(newest.at, now, t) }) : t("supervisor.outbox.summaryEmpty");
   return (

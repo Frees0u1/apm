@@ -142,7 +142,7 @@ test("for-you server: apm.for-you pushes the model checked by the shared schema 
   assert.deepEqual(forYouFeed.event.parse(pushed[0]), pushed[0]);
   assert.equal(pushed[0].error, null);
   assert.deepEqual(pushed[0].forYou.needsYou.items.map((i) => i.key), ["pr:10"]);
-  assert.deepEqual(pushed[0].forYou.needsYou.counts, { question: 0, approval: 0, run: 0, pr: 1 });
+  assert.deepEqual(pushed[0].forYou.needsYou.counts, { question: 0, approval: 0, run: 0, pr: 1, followUp: 0 });
   ctl.abort();
   await assert.rejects(createApm(f.deps).watchForYou("evil/repo", () => {}, new AbortController().signal), /not one of/);
 });

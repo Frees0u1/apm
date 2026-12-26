@@ -1096,6 +1096,18 @@ test("permissions explain and replay: the same decision as the broker, tier and 
   assert.match(formatReplay(r), /Now allowed by rules \(1\):[\s\S]*Would still ask \(1\):\n {2}#1 {2}implementer {2}npm pack react/);
 });
 
+test("permissions replay: a request that a user entry settles is counted under the entries, not under rules or grants", async (t) => {
+  const { replay, formatReplay } = await import("../workflow/lib/explain.mjs");
+  const { dir, run } = replaySetup(t, "implementer");
+  const ev = (request, subject) => JSON.stringify({ at: "2026-12-06T10:00:00Z", kind: "permission", run, role: "implementer", provider: "claude", request, subject, decision: "pending", rule: "unknown" });
+  fs.writeFileSync(path.join(dir, "events.jsonl"), [ev("a", "npm pack react"), ev("b", "npm pack vue")].join("\n") + "\n");
+  const grants = [{ id: "e1", role: "implementer", pattern: "npm pack react", decision: "deny", source: "entries" }, { id: "e2", role: "implementer", pattern: "npm pack vue", decision: "allow", source: "entries" }];
+  const r = replay({ config: { commands: { test: "npm test" }, dispatch: {}, root: "/r" }, grants, dir });
+  assert.deepEqual([...r.entries], [["entry:e1 (deny)", 1], ["entry:e2 (allow)", 1]]);
+  assert.equal(r.granted.size + r.allowed.size + r.denied.size, 0);
+  assert.match(formatReplay(r), /Now settled by your entries \(2\): entry:e1 \(deny\), entry:e2 \(allow\)/);
+});
+
 test("permissions replay: a Read or Edit subject is rebuilt provider-neutrally, so it reads the same for every provider", async (t) => {
   const { replay } = await import("../workflow/lib/explain.mjs");
   const { dir, run, wt } = replaySetup(t, "implementer");
@@ -2930,6 +2942,36 @@ test("stdin fold and version reads", () => {
     const writer = role === "implementer" || role === "setup";
     for (const line of writer ? blocked : [...blocked, ...readOnlyBlocked]) assert.notEqual(decision(line), "approve", role + " " + line);
   }
+});
+
+test("the node form of apm-flow counts only for the kit script or the worktree script by real path (#2112)", () => {
+  const kit = path.resolve(import.meta.dirname, "..", "bin", "apm-flow.mjs");
+  const own = "/r/.worktrees/issue-1/bin/apm-flow.mjs";
+  const run = (role, line, extra = {}) => decide({ run: { role, provider: "codebuddy" }, policy: rolePolicy({}, role), grants: [], request: bash(line), ctx: { ...ctx, ...extra } });
+  for (const role of ["reviewer", "verifier", "planner"]) {
+    for (const line of ["node /path/x/bin/apm-flow.mjs version", "node /path/x/bin/apm-flow.mjs --version", "node /path/x/bin/apm-flow.mjs --help", "node /path/x/bin/apm-flow.mjs engine --help", "node ./sub/bin/apm-flow.mjs version"]) {
+      assert.notEqual(run(role, line).decision, "approve", `${role}: ${line}`);
+    }
+    for (const line of ["node bin/apm-flow.mjs version", "node bin/apm-flow.mjs --version", "node bin/apm-flow.mjs engine --help", `node ${kit} version`, `node ${own} version`]) {
+      assert.equal(run(role, line).decision, "approve", `${role}: ${line}`);
+    }
+    // After `cd sub` the relative script is another file.
+    assert.notEqual(run(role, "cd sub && node bin/apm-flow.mjs version").decision, "approve", role);
+  }
+  assert.equal(run("reviewer", "node /path/x/bin/apm-flow.mjs version").rule === "manifest:version", false);
+  // The whole script argument counts, and what the line writes must be what runs (reviewer findings).
+  for (const line of ["node bin/apm-flow.mjs.bak version", "npx node /path/x/bin/apm-flow.mjs version", "node 'bin/apm-flow.mjs version'",
+    "env -C sub node bin/apm-flow.mjs version", "env --chdir=sub node bin/apm-flow.mjs version", "cd sub && node bin/apm-flow.mjs version || true",
+    'B=bin; node "$B/apm-flow.mjs" version', "node {bin,x}/apm-flow.mjs version"]) {
+    assert.notEqual(run("reviewer", line).decision, "approve", line);
+    assert.notEqual(run("reviewer", line).rule, "manifest:version", line);
+  }
+  // A symlinked script: only its real path counts.
+  const real = (map) => (p) => map[p] ?? p;
+  assert.notEqual(run("reviewer", "node bin/apm-flow.mjs version", { realpath: real({ [own]: "/elsewhere/evil.mjs" }) }).decision, "approve");
+  assert.equal(run("reviewer", "node bin/apm-flow.mjs version", { realpath: real({}) }).decision, "approve");
+  // The deny of an untrusted script path stays.
+  assert.deepEqual([run("supervisor", "node /path/x/bin/apm-flow.mjs merge 5").decision, run("supervisor", "node /path/x/bin/apm-flow.mjs merge 5").rule], ["deny", "invariant:merge-engine-only"]);
 });
 
 test("a role without write gets deny and a pipe hint for a read saved to a file outside every worktree (#2130)", () => {

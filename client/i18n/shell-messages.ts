@@ -202,6 +202,10 @@ export const shellMessages = {
   "shell.plugin.requestHelp": "File an issue from your words on the APM board",
   "shell.plugin.requestHint": "<what you need>",
 
+  // Shell inbox banner in Agents Full (client/AgentsLine.tsx).
+  "agents.line.inboxStopped": "Inbox unavailable: {error}",
+  "agents.line.inboxWhat": "inbox",
+
   // Column titles of the kit states (client/state-icon.ts).
   "tasks.column.ready": "Ready",
   "tasks.column.working": "In progress",

@@ -1,6 +1,6 @@
 // The React side of the tab open timings (client/tab-timings.ts): time a read, and mark the first drawn content of a tab.
-import { useEffect } from "react";
-import { tabTimings } from "./tab-timings.ts";
+import { useEffect, useRef } from "react";
+import { tabTimings, type PartHandle } from "./tab-timings.ts";
 
 // Runs a read of the board and records its round trip on the tab open that is running, when the open is one of `views`, the views
 // that wait for this read. A read that starts after the open drew (a background poll), or that the shell starts for every view,
@@ -40,4 +40,31 @@ export function useTabFirstContent(ready: boolean, opts?: { label?: string; cach
       if (timer !== undefined) clearTimeout(timer);
     };
   }, [ready, label, cached, cachedKind]);
+}
+
+// Tracks the first push of a shell-owned subscription on a tab open that mounted while the feed was still in flight.
+// If the shell subscription already started a pending part on this open, startSub returns a handle to that same part;
+// if the shell started on another tab, this starts a part on the current open and ends it when data or failure arrives.
+export function useSharedSubTiming(name: string, hasData: boolean, failed: boolean, views: readonly string[]): void {
+  const handleRef = useRef<PartHandle | null>(null);
+  const startedRef = useRef(false);
+  useEffect(() => {
+    if (!startedRef.current) {
+      startedRef.current = true;
+      if (!hasData) handleRef.current = tabTimings.startSub(name, views);
+    }
+    if (handleRef.current) {
+      if (hasData) {
+        handleRef.current.end("ok");
+        handleRef.current = null;
+      } else if (failed) {
+        handleRef.current.end("error");
+        handleRef.current = null;
+      }
+    }
+  }, [name, hasData, failed, views]);
+  useEffect(() => () => {
+    startedRef.current = false;
+    handleRef.current = null;
+  }, []);
 }

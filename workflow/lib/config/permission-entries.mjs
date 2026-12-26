@@ -22,6 +22,15 @@ export function isActive(entry, now = Date.now()) {
   return !Number.isNaN(t) && t > now;
 }
 
+// The configured rules that apply to one role at `now`: the role's own rules, then the `*` rules, each in file order,
+// without the rules past `until`. The one list every caller of the broker builds (engine, supervisor, explain, doctor).
+export function roleRules(config, role, now = Date.now()) {
+  const rules = config?.permissions?.rules;
+  const own = Array.isArray(rules?.[role]) ? rules[role] : [];
+  const any = role !== "*" && Array.isArray(rules?.["*"]) ? rules["*"] : [];
+  return [...own, ...any].filter((r) => isObj(r) && isActive(r, now));
+}
+
 const short = (...parts) => crypto.createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 6);
 
 // The selector of a rule that has no `id`: its source, role and a short hash of its match and decision. Two equal rules

@@ -46,8 +46,19 @@ export async function followUp(cli) {
   });
   if (sub === "add") {
     return run(() => {
-      const f = fu.addFollowUp(state, { title: option("--title"), question: option("--question"), subject: option("--subject"), hints: options("--hint"), until: option("--until") }, { by });
+      const at = option("--at");
+      const days = option("--days");
+      if (at === undefined && days !== undefined) fail("apm-flow follow-up: --days needs --at <HH:MM>");
+      const schedule = at === undefined ? undefined : { time: at, days };
+      const f = fu.addFollowUp(state, { title: option("--title"), question: option("--question"), subject: option("--subject"), hints: options("--hint"), until: option("--until"), schedule }, { by });
       return json ? { json: f } : { out: f.id };
+    });
+  }
+  if (sub === "seen") {
+    // Marks the report as read by the maintainer. `--by` is accepted like on the other writes and is not stored.
+    return run(() => {
+      const f = fu.markFollowUpSeen(state, needId());
+      return json ? { json: f } : { out: `seen ${f.id}  ${f.title}` };
     });
   }
   if (sub === "list") return run(() => (json ? { json: fu.listFollowUps(state) } : { out: fu.formatFollowUpList(fu.listFollowUps(state)) }));

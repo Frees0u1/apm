@@ -1,7 +1,16 @@
 import type { Ask, Decision, MergeEntry, MergeQueue, SupervisorCardStatus, SupervisorHandled, SupervisorInbox, SupervisorMode } from "./panel.ts";
 import type { PrPlacementCode, PrPlacementInput, QueuedJobLike, ReasonMessage, RunLike } from "./review-placement.mjs";
 
-export type ForYouCategory = "question" | "approval" | "run" | "pr";
+export type ForYouCategory = "question" | "approval" | "run" | "pr" | "followUp";
+
+/** The part of a follow-up record that the classifier reads (the `followUps` rows of the inbox part). */
+export type ForYouFollowUpInput = {
+  id: string;
+  title: string;
+  subject?: number | null;
+  seenAt?: string | null;
+  reports?: readonly { at: string; status: string; summary: string; changes: string[]; action: string | null; run?: string | null; error?: string }[];
+};
 
 export type InFlightStage =
   | "merging"
@@ -63,9 +72,23 @@ export type ForYouInput = {
     | null;
   supervisorMode?: SupervisorMode | null;
   supervisorInbox?: SupervisorInbox | null;
+  followUps?: readonly ForYouFollowUpInput[];
 };
 
 export type ForYouCounts = Record<ForYouCategory, number>;
+
+/**
+ * The card of a follow-up report that the maintainer has not seen. It is in `needsYou.items` at run time when the
+ * input has `followUps`. `ForYouItem` leaves it out until the board feed and the card carry it.
+ */
+export type ForYouFollowUpItem = {
+  key: string;
+  category: "followUp";
+  kind: "followUp";
+  followUp: { id: string; title: string; subject: number | null };
+  report: NonNullable<ForYouFollowUpInput["reports"]>[number];
+  supervisorStatus?: SupervisorCardStatus;
+};
 
 export type ForYouItem =
   | { key: string; category: "question" | "approval"; kind: "permission"; ask: Ask; supervisorStatus?: SupervisorCardStatus }
@@ -134,7 +157,7 @@ export type InFlightRow = {
  */
 export type ForYouModel = {
   needsYou: {
-    items: ForYouItem[];
+    items: (ForYouItem | ForYouFollowUpItem)[];
     handled?: SupervisorHandled[];
     counts: ForYouCounts;
     total: number;

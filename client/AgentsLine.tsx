@@ -64,8 +64,9 @@ const REST = { restDisplacementThreshold: 0.5, restSpeedThreshold: 0.5 };
 // runtime, who the maintainer is, and the action runner.
 export type BriefEnv = { repo: string; runs: RunRow[] | null; runtime: RuntimeEntry[] | null; me: string | null; a: Act; toast: ToastApi };
 // `push`: the line's push feed (apm.line.changed) failed or stalled, so the line no longer follows the engine until Retry.
+// `inboxError`: the shell's inbox feed failed or stalled before its first event; Retry retries the shell subscription.
 // `keptAt`: the save time while the line on screen is kept data (client/kept-read.ts).
-type LineProps = { keptAt?: number | null; data: LineData | null; issues?: ReadonlyMap<number, LaneIssue>; loading: boolean; error: string | null; onRetry(): void; push?: { error: string | null; retry(): void } | null; fresh: Arrivals; brief: BriefEnv; openAgent?: (agentId: string) => void; full?: boolean; onFull?(next: boolean): void; modeSwitch?: ReactNode };
+type LineProps = { keptAt?: number | null; data: LineData | null; issues?: ReadonlyMap<number, LaneIssue>; loading: boolean; error: string | null; onRetry(): void; push?: { error: string | null; retry(): void } | null; inboxError?: { error: string | null; retry(): void } | null; fresh: Arrivals; brief: BriefEnv; openAgent?: (agentId: string) => void; full?: boolean; onFull?(next: boolean): void; modeSwitch?: ReactNode };
 
 export function AgentsLine(p: LineProps) {
   const ui = useUi();
@@ -104,14 +105,16 @@ export function AgentsLine(p: LineProps) {
   );
 }
 
-function PushBanner({ push }: { push?: { error: string | null; retry(): void } | null }) {
+function PushBanner({ push, inboxError }: { push?: { error: string | null; retry(): void } | null; inboxError?: { error: string | null; retry(): void } | null }) {
   const { compact } = useUi();
   const t = useT();
-  if (!push) return null;
+  if (!push && !inboxError) return null;
+  const pad = { paddingHorizontal: compact ? space[3] : space[4], paddingBottom: space[2] };
   return (
-    <View style={{ paddingHorizontal: compact ? space[3] : space[4], paddingBottom: space[2] }}>
-      <FeedRetry text={t("agents.line.liveUpdatesStopped", { error: push.error ?? "" })} what={t("agents.line.liveUpdatesWhat")} onRetry={push.retry} />
-    </View>
+    <>
+      {push ? <View style={pad}><FeedRetry text={t("agents.line.liveUpdatesStopped", { error: push.error ?? "" })} what={t("agents.line.liveUpdatesWhat")} onRetry={push.retry} /></View> : null}
+      {inboxError ? <View style={pad}><FeedRetry text={t("agents.line.inboxStopped", { error: inboxError.error ?? "" })} what={t("agents.line.inboxWhat")} onRetry={inboxError.retry} /></View> : null}
+    </>
   );
 }
 
@@ -140,7 +143,7 @@ function Line(p: LineProps & { onRobot(a: CardAgent, c: Crate | null): void; onC
       <Booth head={p.data?.engine ?? null} repo={p.data?.repo ?? []} supervisor={p.data?.supervisor ?? null} profile={p.profile} onProfile={p.onProfile} openAgent={p.openAgent} onRobot={onRobot} loading={p.loading} error={!!p.error && !p.data} />
       {p.error ? <View style={{ paddingHorizontal: compact ? space[3] : space[4], paddingBottom: space[2] }}><Banner text={t("agents.line.readError")} detail={p.error} onRetry={p.onRetry} /></View> : null}
       <KeptMark at={p.keptAt ?? null} />
-      <PushBanner push={p.push} />
+      <PushBanner push={p.push} inboxError={p.inboxError} />
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: space[2] }}>
         <View style={{ paddingHorizontal: compact ? 0 : space[4] }}>
           <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>

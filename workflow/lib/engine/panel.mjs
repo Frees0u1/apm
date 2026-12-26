@@ -41,6 +41,7 @@ import { pendingSignals } from "./signals.mjs";
 import { ciState, LOCAL_DAY_MS, readSnapshot } from "./snapshot.mjs";
 import { verifiedFor } from "../verdict.mjs";
 import { stateOf } from "./state/index.mjs";
+import { listFollowUps } from "./follow-ups.mjs";
 import { queuedRefusal, verifierRefusalText } from "./store.mjs";
 import { readReview, reviewHold } from "./reviews.mjs";
 import { engineAlerts, engineStale, readHealth, readQueue } from "./tick.mjs";
@@ -721,9 +722,14 @@ export function liveStatusPart(input) {
   };
 }
 
+// The follow-up records for the board: no `question` and no `hints` (the board shows titles and reports).
+const followUpRows = (st) => listFollowUps(st).map((f) => ({
+  id: f.id, title: f.title, subject: f.subject, schedule: f.schedule, scheduleOn: f.scheduleOn, nextReportAt: f.nextReportAt, lastSkip: f.lastSkip, seenAt: f.seenAt, reports: f.reports,
+}));
+
 export function liveInboxPart(input) {
   const c = liveReads(input);
-  return { ...c.head(), decisions: c.decisions(), permissions: c.permissions(), noVerdict: c.noVerdict(), mergeQueue: c.mergeQueue(), supervisorMode: c.supMode(), supervisorInbox: c.supervisorInbox() };
+  return { ...c.head(), followUps: followUpRows(c.st), decisions: c.decisions(), permissions: c.permissions(), noVerdict: c.noVerdict(), mergeQueue: c.mergeQueue(), supervisorMode: c.supMode(), supervisorInbox: c.supervisorInbox() };
 }
 
 export function liveRunsPart(input) {
@@ -795,6 +801,7 @@ export function livePanelState(input) {
     supervisorMode: c.supMode(),
     supervisorDeadLetters: c.supervisorDeadLetters(),
     supervisorInbox: c.supervisorInbox(),
+    followUps: followUpRows(c.st),
     supervisor: c.supervisor(),
     preflight: c.preflight(),
     nonBlocking: c.nonBlocking(),
