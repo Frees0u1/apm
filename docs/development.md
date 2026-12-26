@@ -163,6 +163,12 @@ Each read starts as the board starts it. The checkout is found on every read, an
 
 The Tasks tab also has a first-content time under the table. It is the time of `boardIssuePreview` (the local issue preview). A ref that has no `boardIssuePreview` is timed by `boardIssues`, so a `--ref` run compares the first cards of each side. All reads of the tab still run and count in the tab time.
 
+The command also measures the size of each answer. For each RPC read, it counts the bytes of the answer. For each subscription, it counts the bytes of the first pushed event. A size is the UTF-8 length of `JSON.stringify` of the value. A value with no JSON text counts 0 bytes. The harness returns the shape that the handler in `index.server.ts` sends. The handlers of `whoami`, `boardPrs`, `boardIssues` and `docsList` change the server answer, and the harness builds the same shape. The size is the JSON text only. It has no transport framing and no later pushes. The child process counts the bytes after all reads of a pass have their time, so the count does not change a timing.
+
+`tabs.md` has a Bytes table after the timing table. Each tab has one `total` row and one row for each read. The label of a read is `answer` (an RPC) or `first event` (a subscription). The `total` row is the sum of the cold bytes of the reads of the tab. A size below 1024 bytes shows in `B`. A larger size shows in `KB` with one decimal. A read that returns no bytes shows `–`. With `--ref`, the table has before, after and change columns. The change shows the difference and its percent. A tab or read that the ref does not have is `n/a` before.
+
+`tabs.json` has the same data. Each entry of `reads` has `bytes`, the median over the runs of the cold bytes of that read. Each tab summary has `bytes`, the median over the runs of the sum of the cold bytes of its reads. A value is `null` when no run gave bytes.
+
 - **Cold**: a new process. The warm worker and all caches are empty. Every run starts a new process, and the table shows the median. For Stats, cold means a new process with the saved read of the board on disk (`board-stats/` in the state base), as after a board server restart. The first open on a machine with no saved read waits for the CLI, so run the benchmark twice and use the second table. A `--ref` from before the saved read has none, so it shows the time of the CLI read.
 - **Warm**: the second open of the same tab in the same process. The worker and the caches are filled.
 
