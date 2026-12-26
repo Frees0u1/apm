@@ -9,14 +9,31 @@ import os from "node:os";
 import path from "node:path";
 import { imageKind, pushPrAssets } from "../workflow/lib/prassets.mjs";
 
-const options = { home: "/Users/example", hostname: "machine.example.local" };
+const options = { home: "/Users/example", hostname: "machine.example.local", user: "alice", uid: 501 };
+test("a generic example path in the root temp folder passes; one with this machine's user or uid does not (#2100)", () => {
+  for (const text of ["echo -o /tmp/x | xargs sort", "/tmp/apm-report.md", "/private/tmp/apm-report.md", "/tmp/a/b/c.log", "/tmp/alicexyz/f", "/tmp/x-5011/f", "see /tmp/x and 501"]) assert.deepEqual(privateContent(text, options), [], text);
+  assert.deepEqual(privateContent("cat /tmp/x/alice", options), ["local configuration"]);
+  assert.deepEqual(privateContent("cat /tmp/tool_501", options), ["local configuration"]);
+  // A short user name is not looked for: it would match common words. A short user id is, as a whole token.
+  assert.deepEqual(privateContent("/tmp/al/f", { ...options, user: "al", uid: -1 }), []);
+  assert.deepEqual(privateContent("/tmp/tool-42/f", { ...options, user: "al", uid: 42 }), ["local configuration"]);
+  assert.deepEqual(privateContent("/tmp/tool-420/f", { ...options, user: "al", uid: 42 }), []);
+  // A quoted path may hold spaces and runs to the closing quote; an unquoted path ends at a space.
+  assert.deepEqual(privateContent('cat "/tmp/build logs/tool-501/f"', options), ["local configuration"]);
+  assert.deepEqual(privateContent("cat '/tmp/build logs/alice'", options), ["local configuration"]);
+  assert.deepEqual(privateContent('cat "/tmp/build logs/f" and tool-501', options), []);
+  assert.deepEqual(privateContent("cat /tmp/build logs/tool-501/f", options), []);
+  assert.deepEqual(privateContent("/tmp/f", { ...options, user: "", uid: -1 }), []);
+});
 test("rejects private information without reproducing it in the error", () => {
   for (const [input, category] of [
     ["/Users/example/project/report.txt", "home path"],
     ["/home/other/work/file", "home path"],
-    ["/tmp/apm-report.md", "local configuration"],
-    ["/private/tmp/apm-report.md", "local configuration"],
+    ["/tmp/apm-501/report.md", "local configuration"],
+    ["/private/tmp/apm-501/report.md", "local configuration"],
+    ["/tmp/alice/report.md", "local configuration"],
     ["/var/folders/ab/cd/T/apm.log", "local configuration"],
+    ["/private/var/folders/ab/cd/T/apm.log", "local configuration"],
     ["machine.example.local", "local hostname"],
     ["192.168.12.4", "local network address"],
     ["ghp_" + "A".repeat(30), "credential"],
