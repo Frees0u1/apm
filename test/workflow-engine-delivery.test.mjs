@@ -11,7 +11,7 @@ import { phaseOf } from "../shared/markers.mjs";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import { cliEngine } from "../workflow/lib/engine/cli.mjs";
-import { excludeOutbox, outboxDir, outboxReport, pendingReviewJobs, readOutbox, reask, verifierTimeouts } from "../workflow/lib/engine/delivery.mjs";
+import { designHandoverRefusal, excludeOutbox, outboxDir, outboxReport, pendingReviewJobs, readOutbox, reask, verifierTimeouts } from "../workflow/lib/engine/delivery.mjs";
 import { reportContract } from "../workflow/lib/engine/launcher.mjs";
 import { archiveAfterPublish, botGh, COMMENT_MAX, commentBody, makePublisher, targetOf } from "../workflow/lib/engine/publisher.mjs";
 import * as impl from "../workflow/lib/engine/implementers.mjs";
@@ -389,6 +389,16 @@ test("publisher: a design-review handover with no open PR leaves the issue Worki
   const second = handoverGh([]);
   await makePublisher({ config: base, gh: second })(nullPrRun("awaiting-approval"));
   assert.deepEqual(second.events, ["comment 12", "label 12 PendingReview"]);
+});
+
+test("collect: a design-review report with pr null is refused when the issue's open PR is no longer a draft", () => {
+  const views = [];
+  const engine = { config: base, gh: { openPrs: () => [{ number: 30, headRefName: "agent/issue-12", isDraft: false, isCrossRepository: false }], json: (...a) => (views.push(a[2]), { isDraft: false }) } };
+  const run = { role: "implementer", ref: { issue: 12, pr: null } };
+  assert.match(designHandoverRefusal(engine, run, { status: "design-review", pr: null, issue: 12 }), /PR #30 is Ready for review/);
+  assert.deepEqual(views, ["30"]);
+  engine.gh.openPrs = () => [];
+  assert.equal(designHandoverRefusal(engine, run, { status: "design-review", pr: null, issue: 12 }), null, "no PR: the report stands");
 });
 
 test("publisher: a gh failure while it looks for the PR is thrown, so the next tick retries (#2131)", async () => {
