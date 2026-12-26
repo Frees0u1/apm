@@ -1094,17 +1094,17 @@
           "minimum": 5,
           "default": 30
         },
-        "cleanupArchivesPerTick": {
-          "type": "integer",
-          "minimum": 1,
-          "description": "how many leftover Paseo workspaces of closed issues one closed-issue cleanup sweep archives; the rest wait for the next tick",
-          "default": 3
-        },
         "minTickGapSeconds": {
           "type": "integer",
           "minimum": 0,
           "description": "the engine host starts a tick of a repository at least this many seconds after the previous tick of that repository ended; nudges inside the gap share one tick at its end; 0 = no gap",
           "default": 10
+        },
+        "cleanupArchivesPerTick": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "how many leftover Paseo workspaces of closed issues one closed-issue cleanup sweep archives; the rest wait for the next tick",
+          "default": 3
         },
         "slowTickSeconds": {
           "type": "integer",
@@ -1367,6 +1367,27 @@
           },
           "description": "absolute directories (or ~/…) every role may read, as it reads its worktree; never written or run from; credential directories stay denied (workflow/spec/permissions.md)",
           "default": []
+        },
+        "trustedDomains": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z]([a-z0-9-]*[a-z0-9])?$"
+          },
+          "description": "host names (lowercase, no scheme, port, path or wildcard) whose https pages every role may fetch, with their subdomains; the kit lists official documentation and package-registry sites (workflow/spec/permissions.md)",
+          "default": [
+            "developer.mozilla.org",
+            "nodejs.org",
+            "docs.github.com",
+            "www.npmjs.com",
+            "registry.npmjs.org",
+            "pypi.org",
+            "docs.python.org",
+            "www.typescriptlang.org",
+            "react.dev",
+            "reactnative.dev",
+            "code.claude.com"
+          ]
         },
         "policies": {
           "type": "object",

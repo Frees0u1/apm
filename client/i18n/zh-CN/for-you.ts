@@ -89,6 +89,7 @@ const forYou: Partial<Record<MessageKey, Message>> = {
   "needsYou.permission.allowOnceA11y": "允许一次：{subject}",
   "needsYou.permission.allowedOnce": "已允许一次",
   "needsYou.permission.alwaysAllow": "始终允许",
+  "needsYou.permission.alwaysAllowDomain": "始终允许 {domain}",
   "needsYou.permission.allowInAll": "在所有配置档中允许 {what}",
   "needsYou.permission.alwaysConfirmA11y": "确认：在所有配置档中始终允许 {role} 使用 {pattern}",
   "needsYou.permission.alwaysA11y": "始终允许：{pattern}",

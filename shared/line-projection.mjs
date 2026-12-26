@@ -169,6 +169,16 @@ export function checkShard(body, digest) {
   return checkProjection(body, digest);
 }
 
+// The optional per-shard index of a manifest entry (docs/design.md 10.12.2): what the hot projection needs to choose the
+// shards to read. A reader that does not know it ignores it; an entry without it reads as "not indexed".
+const scalar = (v) => typeof v === "string" || (typeof v === "number" && Number.isFinite(v));
+const scalars = (list) => Array.isArray(list) && list.every(scalar);
+const validLink = (l) => object(l) && typeof l.path === "string" && (RUN_PATH.test(l.path) || RUN_ARCHIVE_PATH.test(l.path) || EVENT_PATH.test(l.path)) && scalar(l.pr) && scalar(l.issue);
+const validSupervisor = (s) => object(s) && Object.entries(s).every(([kind, row]) => (kind === "agent" || kind === "mode") &&
+  object(row) && Number.isFinite(row.t) && typeof row.digest === "string" && HEX.test(row.digest));
+const validIndex = (ix) => object(ix) && scalars(ix.issues) && scalars(ix.prs) && scalars(ix.runs) && scalars(ix.open) &&
+  (ix.latest === null || Number.isFinite(ix.latest)) && Array.isArray(ix.links) && ix.links.every(validLink) && validSupervisor(ix.supervisor);
+
 // "valid", "newer", "old" or "invalid" for a parsed v3 manifest (`line/activity.json`).
 export function checkManifest(manifest, digest) {
   const { meta, checksum } = manifest ?? {};
@@ -181,7 +191,8 @@ export function checkManifest(manifest, digest) {
     if (!object(entry) || typeof entry.key !== "string" || !SHARD_KEY.test(entry.key) || seenKeys.has(entry.key) ||
         typeof entry.checksum !== "string" || !HEX.test(entry.checksum) ||
         entry.name !== `${entry.key}.${entry.checksum}.json` ||
-        !Array.isArray(entry.files) || entry.files.length === 0) return "invalid";
+        !Array.isArray(entry.files) || entry.files.length === 0 ||
+        (Object.hasOwn(entry, "index") && !validIndex(entry.index))) return "invalid";
     for (const file of entry.files) {
       if (!validIdentity(file) || seenPaths.has(file.path) || shardKeyOf(file.path) !== entry.key) return "invalid";
       seenPaths.add(file.path);
@@ -192,10 +203,8 @@ export function checkManifest(manifest, digest) {
   return "valid";
 }
 
-// Pure loader for a v3 sharded projection: parses `manifestText`, checks the manifest, reads each referenced shard via
-// `readShard(name)`, checks each shard's digest, body and file list, and assembles the v2-shaped cache in inventory order.
-// Returns `{ status: "valid", cache, manifest }`, or `{ status: "invalid" | "newer" | "old" | "missing-shard" }`.
-export function loadProjection(manifestText, readShard, digest) {
+// Parses and checks `manifestText` only. Returns `{ status: "valid", manifest }` or `{ status: "invalid" | "newer" | "old" }`.
+export function loadManifest(manifestText, digest) {
   let manifest;
   try {
     manifest = JSON.parse(manifestText);
@@ -203,21 +212,41 @@ export function loadProjection(manifestText, readShard, digest) {
     return { status: "invalid" };
   }
   const status = checkManifest(manifest, digest);
-  if (status !== "valid") return { status };
+  return status === "valid" ? { status, manifest } : { status };
+}
+
+// The parsed body of one shard from its text, or null when the text does not match its manifest entry: the digest of the
+// text, the body checks and the file list. With `verify: false` the body checks are left out: the digest of the text, which
+// the entry checks and the name carries, already says that the text is the one the writer made. The writer reads the shards
+// of its own manifest that way; a reader of another process verifies.
+export function parseShard(raw, entry, digest, { verify = true } = {}) {
+  if (typeof raw !== "string" || digest(raw) !== entry.checksum) return null;
+  let shard;
+  try {
+    shard = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!object(shard) || !object(shard.meta) || !Array.isArray(shard.meta.files) || !Array.isArray(shard.runs) || !Array.isArray(shard.events)) return null;
+  if (verify && checkShard(shard, digest) !== "valid") return null;
+  return sameIdentities(shard.meta.files, entry.files) ? shard : null;
+}
+
+// Pure loader for a v3 sharded projection: parses `manifestText`, checks the manifest, reads each referenced shard via
+// `readShard(name)`, checks each shard's digest, body and file list, and assembles the v2-shaped cache in inventory order.
+// Returns `{ status: "valid", cache, manifest }`, or `{ status: "invalid" | "newer" | "old" | "missing-shard" }`.
+export function loadProjection(manifestText, readShard, digest) {
+  const loaded = loadManifest(manifestText, digest);
+  if (loaded.status !== "valid") return loaded;
+  const { manifest } = loaded;
   const files = [];
   const runs = [];
   const events = [];
   for (const entry of manifest.meta.shards) {
     const raw = readShard(entry.name);
     if (raw === null || raw === undefined) return { status: "missing-shard" };
-    if (typeof raw !== "string" || digest(raw) !== entry.checksum) return { status: "invalid" };
-    let shard;
-    try {
-      shard = JSON.parse(raw);
-    } catch {
-      return { status: "invalid" };
-    }
-    if (checkShard(shard, digest) !== "valid" || !sameIdentities(shard.meta.files, entry.files)) return { status: "invalid" };
+    const shard = parseShard(raw, entry, digest);
+    if (shard === null) return { status: "invalid" };
     files.push(...shard.meta.files);
     runs.push(...shard.runs);
     events.push(...shard.events);
