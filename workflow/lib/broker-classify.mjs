@@ -444,8 +444,8 @@ function classifyGit(part, git, ctx) {
   if (!same && requiresDirectCall(git.words)) return null;
   const c = classifyWords(git.words.join(" "), same ? ctx : { ...ctx, npmScripts: null }, git.words, same ? literalWords(part) : null);
   // No command behind `xargs` has a class from its visible words: the stdin words (`sort -o <path>`, a second `uniq` operand, a file for `cat`) are not visible here. The `xargs sh -c` form is approved through `xargsOk`, not through this class.
-  // An apm-flow command keeps its manifest answer: the manifest judges the command name, which xargs cannot change, and a role it does not allow is denied.
-  if (!same && throughXargs(part.words)) return c && "apm" in c ? c : null;
+  // An apm-flow command keeps a manifest deny for its visible words, but never an approval: `xargs` can add the subcommand (`echo merge 1 | xargs apm-flow`). `judge` makes it wait.
+  if (!same && throughXargs(part.words)) return c && "apm" in c ? { ...c, xargs: true } : null;
   return c && ["git", "push"].includes(c.cap) && leavesWorktree(git, ctx) ? null : c;
 }
 
