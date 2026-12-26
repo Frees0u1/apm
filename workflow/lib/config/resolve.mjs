@@ -213,7 +213,9 @@ function resolveFresh(store, { includeKit = true, profile, runtime = true, fromB
   if (repo.raw) {
     // A renamed key moves to its new name before the layers merge; the warning names the file.
     const renamed = applyRenamedKeys(repo.raw);
-    warnings.push(...renamed.warnings.map((w) => `${repo.file}: ${w}`));
+    // The working-tree layer's file is an absolute path: name it relative, as loadConfig and checkAll do.
+    const name = path.isAbsolute(repo.file) ? EXAMPLE_PATH : repo.file;
+    warnings.push(...renamed.warnings.map((w) => `${name}: ${w}`));
     add(renamed.raw, { layer: "repo", file: repo.file });
   }
 

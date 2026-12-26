@@ -73,9 +73,19 @@ export function applyRenamedKeys(raw) {
   const warnings = [];
   const found = [];
   if (!isObj(raw)) return { raw, warnings, found };
+  // A parent of the new key that holds a bad value (capacity: 7) stops the rename: the old key stays as it is, so the
+  // normal check still reports both the bad parent and the old key.
+  const badParent = (to) => {
+    let at = raw;
+    for (const p of splitKey(to).slice(0, -1)) {
+      at = at?.[p];
+      if (at !== undefined && at !== null && !isObj(at)) return true;
+    }
+    return false;
+  };
   const present = Object.keys(RENAMED_KEYS).filter((from) => {
     const [head, key] = splitKey(from);
-    return isObj(raw[head]) && raw[head][key] !== undefined;
+    return isObj(raw[head]) && raw[head][key] !== undefined && !badParent(RENAMED_KEYS[from]);
   });
   if (!present.length) return { raw, warnings, found };
   const out = structuredClone(raw);

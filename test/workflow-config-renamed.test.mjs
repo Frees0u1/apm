@@ -10,7 +10,7 @@ import { panelSchema } from "../shared/panel.ts";
 import { applyRenamedKeys, kitDefaults, RENAMED_KEYS, validateValue } from "../shared/config-schema.mjs";
 import { changeErrors } from "../shared/panel-settings.ts";
 import { loadConfig, parseConfig } from "../workflow/lib/config.mjs";
-import { configCheck } from "../workflow/lib/config/commands.mjs";
+import { configCheck, profileNew } from "../workflow/lib/config/commands.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { runDoctor } from "../workflow/lib/doctor.mjs";
 import { buildHealth, configWarningsOf } from "../workflow/lib/engine/control.mjs";
@@ -78,11 +78,40 @@ test("renamed keys: an unknown key is still a warning and a bad value on a renam
   assert.match(v.errors.join(), /^dispatch\.capacity\.implementer: a whole number/);
 });
 
+test("renamed keys: a bad value in the parent of the new key is not hidden by the rename (AC-6)", () => {
+  for (const [input, parent, old] of [
+    [{ dispatch: { maxImplementers: 3, capacity: 7 } }, "dispatch.capacity", "dispatch.maxImplementers"],
+    [{ intake: { language: "zh-CN" }, submit: "en" }, "submit", "intake.language"],
+  ]) {
+    const r = applyRenamedKeys(input);
+    assert.equal(r.raw, input, "nothing is moved");
+    assert.deepEqual([r.warnings, r.found], [[], []]);
+    const v = validateValue(input);
+    assert.ok(v.errors.some((e) => e.startsWith(`${parent}:`)), `${parent} is reported: ${v.errors.join(" | ")}`);
+    assert.ok(v.errors.some((e) => e.startsWith(`${old}: removed`)), `${old} is reported`);
+  }
+  assert.deepEqual(applyRenamedKeys({ dispatch: { maxImplementers: 3, capacity: null } }).raw, { dispatch: { capacity: { implementer: 3 } } }, "an empty capacity is no bad value");
+});
+
+test("renamed keys: profile new copies a template or profile that holds an old key (AC-3)", (t) => {
+  const dir = repo(t, TEMPLATE);
+  fs.mkdirSync(path.join(dir, ".github", "apm", "profiles"), { recursive: true });
+  fs.writeFileSync(path.join(dir, ".github", "apm", "profiles", "x.yml"), "dispatch:\n  provider: claude\n  maxImplementers: 2\n");
+  const store = new ConfigStore({ root: dir, slug: "octo/repo", env: process.env });
+  profileNew(store, "mine", { from: "repo:x", by: "alice" });
+  assert.match(fs.readFileSync(store.profileFile("mine"), "utf8"), /maxImplementers: 2/);
+  fs.writeFileSync(store.profileFile("local"), "dispatch:\n  provider: claude\n  maxImplementers: 3\n");
+  profileNew(store, "again", { from: "local", by: "alice" });
+  assert.match(fs.readFileSync(store.profileFile("again"), "utf8"), /maxImplementers: 3/);
+  assert.throws(() => store.writeProfileText("fresh", "dispatch:\n  maxImplementers: 2\n", { by: "alice" }), /apm-flow migrate/, "a new text still cannot add the key");
+});
+
 test("renamed keys: loadConfig loads the fixture and a profile's old key, with the warnings on config.v2 (AC-1)", (t) => {
   const dir = repo(t, FIXTURE.replace("[octocat]", "[alice]"), "dispatch:\n  provider: claude\n  capacity:\n    verifier: 2\n");
   const c = loadConfig(dir);
   assert.equal(c.submit.language, "en");
-  assert.ok(c.v2.warnings.some((w) => /intake\.language: renamed to submit\.language/.test(w)));
+  assert.ok(c.v2.warnings.some((w) => /^\.github\/apm\.example\.yml: intake\.language: renamed to submit\.language/.test(w)), "the file is named relative to the repository");
+  assert.ok(c.v2.warnings.every((w) => !w.includes(dir)), "no local path in a warning");
   const store = new ConfigStore({ root: dir, slug: "octo/repo", env: process.env });
   // A profile written before the rename keeps its value over the repository's.
   fs.writeFileSync(store.profileFile("default"), "dispatch:\n  provider: claude\n  maxImplementers: 2\n");

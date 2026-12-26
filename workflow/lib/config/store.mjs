@@ -179,7 +179,8 @@ export class ConfigStore {
   }
 
   // The body of writeProfileText; the caller holds the lock, so a read-modify-write (editProfile) is one step.
-  #writeProfileLocked(name, text, { by, replace = false, event = "profile.write" } = {}) {
+  // keep: old keys the text may hold, because its source (a copied profile or template) already holds them.
+  #writeProfileLocked(name, text, { by, replace = false, event = "profile.write", keep = [] } = {}) {
     const file = this.profileFile(name);
     let raw;
     try {
@@ -190,9 +191,9 @@ export class ConfigStore {
     if (!isObj(raw)) throw new Error(`profile ${name}: must be a mapping`);
     const { errors } = validateProfile(raw, `profile ${name}`);
     // Reading an old key only warns; a write must not add one (a key the file has already stays, until apm-flow migrate).
-    let kept = [];
+    const kept = [...keep];
     try {
-      kept = applyRenamedKeys(fs.existsSync(file) ? YAML.parse(fs.readFileSync(file, "utf8")) : null).found;
+      kept.push(...applyRenamedKeys(fs.existsSync(file) ? YAML.parse(fs.readFileSync(file, "utf8")) : null).found);
     } catch (e) {
       ignore("an unreadable current file keeps no old key", e);
     }
