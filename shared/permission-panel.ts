@@ -43,5 +43,15 @@ export type PermissionEntryInput = z.infer<typeof permissionEntryInput>;
 export const permissionMatchSchema = z.object({ count: z.number(), window: z.string(), coversRequest: z.boolean().nullable() });
 export type PermissionMatch = z.infer<typeof permissionMatchSchema>;
 
+// The input of the match read: the role, pattern and decision of the edit, and the run and request it must cover.
+export const permissionMatchShape = {
+  role: z.string().min(1), pattern: z.string().min(1), decision: z.enum(PERMISSION_DECISIONS).optional(), run: z.string().optional(), request: z.string().optional(),
+};
+
+// The optional entry fields of `apm.permission.respond` (the card's editor). The engine refuses them for any answer but `always`.
+export const permissionAnswerEntryShape = {
+  pattern: z.string().min(1).optional(), decision: z.enum(PERMISSION_DECISIONS).optional(), role: z.string().min(1).optional(), scope: z.enum(PERMISSION_SCOPES).optional(),
+};
+
 // The edited entry of "Always allow" on a permission card: each field is sent only when it is set.
 export type PermissionAnswerEntry = { pattern?: string; decision?: PermissionDecision; role?: string; scope?: PermissionScope };

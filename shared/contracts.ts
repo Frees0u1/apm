@@ -7,7 +7,7 @@ import { sameName } from "./helpers.mjs";
 import { WATCHED_EVENT_LIST } from "./webhook-events.mjs";
 import { isoTimeSchema, lineAtSchema, lineBriefSchema } from "./agents-line.ts";
 import { askDraftSchema, attentionPageSchema, configViewSchema, engineStatusSchema, forYouFeedSchema, handbackCheckResultSchema, inboxSchema, intakeDraftEditSchema, mergedPageSchema, narrativeSchema, notifyLogSchema, runsFeedSchema, runsPageSchema, runtimeFeedSchema, sourceSchema, usageSampleSchema } from "./panel.ts";
-import { PERMISSION_DECISIONS, PERMISSION_SCOPES, permissionEntryInput, permissionMatchSchema, replayPreviewSchema } from "./permission-panel.ts";
+import { permissionAnswerEntryShape, permissionEntryInput, permissionMatchShape, permissionMatchSchema, replayPreviewSchema } from "./permission-panel.ts";
 import { daysNeedAt, followUpAddShape, followUpAtDays, followUpId } from "./follow-up-panel.ts";
 import { intakeSchema, submitSchema, labelSchema, MAX_IMAGES, requestIdPattern, requestImageSchema, requestRowSchema, typeDiscrepancySchema } from "./request.ts";
 
@@ -288,20 +288,11 @@ export const permissionRespond = defineRpc({
     note: z.string().optional(),
     draft: intakeDraftEditSchema.optional(),
     shown: askDraftSchema.optional(),
-    // The edited entry of "Always allow" (the card's editor). Each field is sent only when it is set; the engine refuses them
-    // for any answer but `always` on a worker permission.
-    pattern: z.string().min(1).optional(),
-    decision: z.enum(PERMISSION_DECISIONS).optional(),
-    role: z.string().min(1).optional(),
-    scope: z.enum(PERMISSION_SCOPES).optional(),
+    ...permissionAnswerEntryShape,
   }),
   output: ok,
 });
-export const permissionMatch = defineRpc({
-  name: "apm.permissions.match",
-  input: repoIn.extend({ role: z.string().min(1), pattern: z.string().min(1), decision: z.enum(PERMISSION_DECISIONS).optional(), run: z.string().optional(), request: z.string().optional() }),
-  output: permissionMatchSchema,
-});
+export const permissionMatch = defineRpc({ name: "apm.permissions.match", input: repoIn.extend(permissionMatchShape), output: permissionMatchSchema });
 export const runRetry = defineRpc({ name: "apm.run.retry", input: repoIn.extend({ run: z.string() }), output: ok });
 export const runCancel = defineRpc({ name: "apm.run.cancel", input: repoIn.extend({ run: z.string() }), output: ok });
 export const runHandoff = defineRpc({ name: "apm.run.handoff", input: repoIn.extend({ run: z.string(), to: z.string().optional() }), output: ok });
