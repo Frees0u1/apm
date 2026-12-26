@@ -64,3 +64,28 @@ test("permissions explain shows why a wait is held: unreadable names the constru
   assert.equal(safe.held, null);
   assert.equal(explainJson("setup", "touch /elsewhere/file").held, "escapes-worktree");
 });
+
+test("supervisor reads a decoded file through a pipe; every write or file form keeps its ask (#2072)", () => {
+  const api = "gh api repos/o/r/contents/a.mjs --jq .content";
+  for (const flag of ["-d", "-D", "--decode"]) {
+    assert.equal(explainJson("supervisor", `${api} | base64 ${flag} | grep -n x`).decision, "allow", flag);
+  }
+  assert.equal(explainJson("supervisor", "gh pr diff 1 --repo o/r | grep -n x").decision, "allow");
+  for (const line of ["gh pr diff 1 --repo o/r > .apm/tmp/pr.diff", "base64 -d > x", "base64 -d -o x", "base64 --decode file", "base64 -i file -d"]) {
+    assert.equal(explainJson("supervisor", line).decision, "ask", line);
+  }
+  assert.equal(explainJson("supervisor", "awk 1 /private/tmp/pr.diff").decision, "ask");
+  // xargs adds stdin words to the decode command (`-o <path>`, a file operand), so it is no bare filter.
+  for (const line of ["echo -o x | xargs base64 -d", "echo f | xargs base64 -d"]) {
+    assert.equal(explainJson("supervisor", line).decision, "ask", line);
+  }
+});
+
+test("the explain hint never holds the text null (#2072)", () => {
+  const joined = explainJson("supervisor", "base64 -d -o x");
+  assert.ok(joined.hint && !joined.hint.includes("null"), joined.hint);
+  assert.match(joined.hint, /command base64 \*/);
+  const bare = explainJson("supervisor", "$(echo base64) -d -o x");
+  assert.ok(!String(bare.hint).includes("null"), bare.hint);
+  assert.ok(!String(bare.hint).includes('match: "command'), bare.hint);
+});

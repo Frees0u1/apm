@@ -11,7 +11,8 @@ import { DEFAULT_DOMAINS } from "./review.mjs";
 import { DEFAULT_CRITICAL_PATHS, KNOWN_PROVIDERS, STALE_KEYS } from "../../shared/config-schema.mjs";
 import { staleStateErrors } from "../../shared/state-rename.mjs";
 import { firstLine } from "../../shared/helpers.mjs";
-import { resolveConfig } from "./config/resolve.mjs";
+import { baseInvalid, resolveConfig } from "./config/resolve.mjs";
+import { readRepoBase } from "./config/repo-base.mjs";
 import { ConfigStore } from "./config/store.mjs";
 import { upgradeProfiles } from "./config/upgrade.mjs";
 
@@ -529,10 +530,22 @@ export function loadConfig(root = repoRoot(), { fromBase = false, env = process.
   // Read from the recorded commit, which has no such file: the tree's file was never parsed, so it is not the source.
   else if (fromBase && !repoSrc) files.example = null;
   const names = [repoSrc && (path.isAbsolute(repoSrc) ? EXAMPLE_PATH : repoSrc), `profile ${profile}`].filter(Boolean).join(" + ");
-  if (r.errors.length) throw new Error(`${names} is invalid:\n- ${r.errors.join("\n- ")}`);
+  // An invalid repository layer read from the recorded base commit gets a code and a hint: a fix that merges later
+  // takes effect only when the record moves (config/repo-base.mjs, loadWithBaseRefresh). A valid layer with an invalid
+  // profile gets neither: a newer commit cannot fix a profile.
+  const repoLayerInvalid = () => {
+    const only = resolveConfig(store, { includeKit: true, profile: null, runtime: false, fromBase });
+    return only.errors.length > 0 || validateConfig(only.config).errors.length > 0;
+  };
+  const invalid = (list) => {
+    const message = `${names} is invalid:\n- ${list.join("\n- ")}`;
+    const base = repoSrc && !path.isAbsolute(repoSrc) ? readRepoBase(statePath(root, env)) : null;
+    return base && repoLayerInvalid() ? baseInvalid(message, base) : new Error(message);
+  };
+  if (r.errors.length) throw invalid(r.errors);
   files.profile = store.profileFile(profile);
   const { config, errors } = validateConfig(r.config);
-  if (errors.length) throw new Error(`${names} is invalid:\n- ${errors.join("\n- ")}`);
+  if (errors.length) throw invalid(errors);
   const out = { ...config, maintainers: resolveMaintainers(config.maintainers, repoSlug(root)), root, files };
   Object.defineProperty(out, "v2", { value: { profile: r.profile, revision: r.revision, warnings: r.warnings }, enumerable: false });
   return out;

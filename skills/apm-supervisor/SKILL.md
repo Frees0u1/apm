@@ -27,7 +27,7 @@ Work from `apm-flow` commands and the board snapshot. Do not run ad-hoc scripts 
 | one decision | `apm-flow decide show <id> [--json]` (`decide list --all --json` for all) |
 | pending permission requests | `apm-flow engine asks [--json]` |
 | what the engine sees | `apm-flow supervisor watch`, `apm-flow engine panel --json`, `apm-flow status --json` |
-| a PR or an issue | `gh pr view <n> --json title,state,headRefOid,isDraft,reviewDecision,labels`, `gh pr checks <n>` |
+| a PR, an issue, a diff or a file at a ref | `gh pr view <n> --json title,state,headRefOid,isDraft,reviewDecision,labels`, `gh pr checks <n>`. Read a diff through a pipe (`gh pr diff <n> \| grep <text>`), never into a file: you have no `write`. Read a file with `gh api -H "Accept: application/vnd.github.raw" repos/<r>/contents/<path>?ref=<ref>` or `git show <ref>:<path>`. |
 
 ## 1. Start
 
