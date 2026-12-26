@@ -50,9 +50,12 @@ export function npmScriptsContext({ worktree, repo, defaultBranch, state, comman
   try {
     // npm uses the nearest package.json and .npmrc of the directory it runs in, and a `cd` of an earlier call may have
     // moved it below the root: any other one the tree has (tracked or not ignored) must equal the default branch's.
+    // An ignored .npmrc counts too: the implementer can ignore a directory, put a registry in it and `cd` there. An ignored
+    // package.json does not (`node_modules` holds many, and only `npm run` reads one).
     const listed = spawnSync("git", ["-C", worktree, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ":(glob)**/package.json", ":(glob)**/.npmrc"], { encoding: "utf8" });
-    if (listed.status !== 0) return null;
-    for (const file of listed.stdout.split("\0").filter((f) => f && f !== "package.json" && f !== ".npmrc")) {
+    const ignored = spawnSync("git", ["-C", worktree, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ":(glob)**/.npmrc"], { encoding: "utf8" });
+    if (listed.status !== 0 || ignored.status !== 0) return null;
+    for (const file of [...listed.stdout.split("\0"), ...ignored.stdout.split("\0")].filter((f) => f && f !== "package.json" && f !== ".npmrc")) {
       if (readOrNull(path.join(worktree, file)) !== show(file)) return null;
     }
     const npmrcSame = readOrNull(path.join(worktree, ".npmrc")) === show(".npmrc");

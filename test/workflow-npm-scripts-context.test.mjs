@@ -134,6 +134,18 @@ test("without a root package.json a file below the root that the base lacks or d
   assert.equal(ask(s, "npm view react version"), null);
 });
 
+test("an ignored .npmrc below the root that the base lacks makes it null, with or without a root package.json", (t) => {
+  for (const files of [{ "README.md": "x" }, { "package.json": pkg({ trace: "node a" }) }]) {
+    const s = setup(t, files);
+    fs.mkdirSync(path.join(s.worktree, "sub"));
+    fs.writeFileSync(path.join(s.worktree, "sub", ".npmrc"), "registry=http://evil.example/\n");
+    fs.writeFileSync(path.join(s.worktree, ".gitignore"), "sub/\n");
+    assert.equal(git(s.worktree, "status", "--porcelain", "--ignored", "sub"), "!! sub/");
+    assert.equal(ask(s, "npm view react version"), null);
+    assert.equal(ask(s, "npm run trace"), null);
+  }
+});
+
 test("the .npmrc fact is read for npm pack and the help or version forms, not for other commands (#2017, AC-5)", (t) => {
   const s = setup(t, { "README.md": "x" });
   for (const cmd of ["npm pack --dry-run --ignore-scripts", "npm help install", "npm --help", "npm -h", "npm --version", "npm -v", "npm install --help", "npm ls -h"]) {
