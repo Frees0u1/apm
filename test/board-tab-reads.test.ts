@@ -34,7 +34,7 @@ test("each PR act reads the For you PR list again at once, and the shown model l
   const server = src("index.server.ts");
   assert.match(server, /const prAct = async[^]*?apm\.prsChanged\(repo\)/);
   for (const rpc of ["approvePr", "requestChangesPr", "selfApprovePr", "acceptDesign"]) {
-    assert.match(server, new RegExp(`server\\.handle\\(${rpc}, [^\\n]*prAct\\(repo, board\\.${rpc}\\(`), rpc);
+    assert.match(server, new RegExp(`\\bhandle\\(${rpc},[^\\n]*prAct\\(repo, board\\.${rpc}\\(`), rpc);
   }
   assert.match(src("client/RepoEngines.tsx"), /applied\.actedPrs\(k\)/);
 });
