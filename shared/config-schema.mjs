@@ -28,6 +28,8 @@ export const RUNTIME_KINDS =["override", "pause", "hold", "defer", "rule", "unat
 // Permission policies and capabilities (the kit's lists and the compiler: workflow/lib/policy.mjs).
 export const RULE_DECISIONS = ["allow", "ask", "deny"];
 export const RULE_ROLES = ["implementer", "setup", "verifier", "reviewer", "planner", "follow-up", "supervisor"];
+// A rules key: a role, or `*` for every role.
+export const RULE_KEYS = [...RULE_ROLES, "*"];
 export const POLICY_NAMES = ["read", "review", "implement", "setup", "supervisor"];
 export const CAPABILITY_NAMES = ["read", "test", "write", "git", "push", "gh-read", "gh-write", "state", "primary", "install", "paseo-plugin", "admin"];
 // Loopback ports that the broker never allows (Paseo daemon, APM web board, webhook default), plus PASEO_LISTEN.
@@ -303,7 +305,7 @@ export const SCHEMA = obj({
   }, { scope: "policy", doc: "the supervisor agent's provider, model (default: the provider's middle tier) and reasoning effort, and when the engine replaces its agent with a fresh one; the live mode (idle, copilot, autopilot) lives in runtime state (supervisor-mode.json)" }),
   permissions: obj(
     {
-      rules: map(list(obj({ match: str({ min: 1 }), decision: oneOf(RULE_DECISIONS) }, { required: ["match", "decision"] }), { prepend: true }), { keys: RULE_ROLES, default: {}, doc: "ordered rules per role, first match wins; a later layer's rules come first and the kit's defaults last (workflow/spec/permissions.md)" }),
+      rules: map(list(obj({ match: str({ min: 1 }), decision: oneOf(RULE_DECISIONS), id: str({ min: 1 }), until: str({ min: 1 }), reason: str(), by: str({ min: 1 }), at: str({ min: 1 }) }, { required: ["match", "decision"] }), { prepend: true }), { keys: RULE_KEYS, default: {}, doc: "ordered rules per role (`*` = every role), first match wins; a later layer's rules come first and the kit's defaults last. An item may carry id, until, reason, by and at. Until the broker reads them, until gives no expiry and `*` has no effect (workflow/spec/config.md, workflow/spec/permissions.md)" }),
       askTimeout: union([str({ pattern: "^\\d+(\\.\\d+)?(s|m|h|d)$" }), node("null")], { default: "5m", doc: "notify once when a permission request has waited this long for the maintainer (30s, 5m, 1h; null = never)" }),
       askTimeoutFatal: union([str({ pattern: "^\\d+(\\.\\d+)?(s|m|h|d)$" }), node("null")], { default: "60m", doc: "notify a second time about a permission request that waited this long; the run keeps waiting (null = no second notification)" }),
       readable: list(str({ min: 1 }), { additive: true, default: [], doc: "absolute directories (or ~/…) every role may read, as it reads its worktree; never written or run from; credential directories stay denied (workflow/spec/permissions.md)" }),
@@ -717,4 +719,7 @@ export function validateRuntimeEntry(e) {
 }
 
 // Permission grants: "always allow" answers, applied under every profile.
+// A local permission entry of any decision (permissions.yml `entries`). `grants` stays allow-only: an older reader
+// approves every item there, so a stored ask or deny never goes into it.
+export const PERMISSION_ENTRY = obj({ id: str({ min: 1 }), role: str({ min: 1 }), pattern: str({ min: 1 }), decision: oneOf(RULE_DECISIONS), by: str({ min: 1 }), at: str({ min: 1 }), reason: str(), provider: str(), scope: obj({ repo: str({ min: 1 }) }), until: str({ min: 1 }) });
 export const GRANT = obj({ id: str({ min: 1 }), role: str({ min: 1 }), pattern: str({ min: 1 }), by: str({ min: 1 }), at: str({ min: 1 }), reason: str(), provider: str(), scope: obj({ repo: str({ min: 1 }) }), until: str({ min: 1 }) });

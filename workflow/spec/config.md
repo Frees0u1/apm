@@ -64,6 +64,32 @@ When quota data has no pool names, the provider tile shows its provider-wide pau
 
 **Permission grants** live in `…/repos/<owner>/<repo>/permissions.yml` as `grants: [{id, role, pattern, by, at, reason?}]`: an "always allow" for a role (`*` for any) and a command glob. They apply under every profile, so switching profile never revokes one. `apm-flow permissions ls|grant|revoke` manages them.
 
+**Permission entries.** All permission settings that a user writes read as one list of entries. The module `workflow/lib/config/permission-entries.mjs` builds the list. `ConfigStore.permissionEntries()` returns it. Each entry has these fields:
+
+| Field | Meaning |
+|---|---|
+| `id` | Stable ID (see below). |
+| `role` | A role, or `*` for every role. |
+| `match` and `grammar` | The match text and its grammar. `rule` is the grammar of `permissions.rules` (the predicates and the `command …` and `mcp …` forms of `matches()` in `workflow/lib/rules.mjs`). `glob` is the command glob of `grantCovers()`. Each source keeps its own grammar. Nothing translates one grammar into the other. |
+| `decision` | `allow`, `ask` or `deny`. |
+| `scope` | `repo`: a rule in `.github/apm.example.yml`, shared by PR. `local`: a rule in the active profile, or an item in `permissions.yml`. |
+| `source` | `repo`, `profile:<name>`, `grants` or `entries`. |
+| `until`, `reason`, `by`, `at` | Optional metadata. `until` is an ISO time. |
+| `legacy` | `true` for a grant and for a rule with no `id`. The model reports it as data. A later change prints the warning. |
+
+Storage:
+
+- A rule item in `permissions.rules.<role>` (repository or profile) accepts the optional fields `id`, `until`, `reason`, `by` and `at`. The key `*` applies to every role. An old item `{match, decision}` stays valid and keeps its order.
+- `permissions.yml` keeps `grants` as it is. `grants` is allow-only: an older apm-flow approves every item in it. New allow, ask and deny entries go to a separate `entries` list: `{id, role, pattern, decision, by, at, reason?, provider?, until?, scope?}`. `pattern` is a glob. `scope: {repo}` limits an item to one repository, as for a grant.
+- A new entry gets the ID `perm-<hex>`. A grant keeps its `grant-<hex>` ID. A rule with no `id` is selected by a derived ID: `rule-<repo|profile>-<role|any>-<hash>`. The hash covers the role, the match and the decision. A selector that matches two or more entries is refused with an error that names them. Nothing is written then.
+- `until` must parse as an ISO time. `permissionEntries()` leaves out an expired entry, and an entry whose `until` does not parse, unless `includeExpired` is set. A write refuses an `until` that does not parse.
+- `addPermissionEntry`, `editPermissionEntry` and `removePermissionEntry` write. Scope `local` writes `entries` in `permissions.yml`. Scope `repo` writes `.github/apm.example.yml` in the working tree. Editing or removing an old rule writes the file that holds the rule. A write validates the whole result first, writes atomically under the store lock, keeps YAML comments and records the event `permission.entry.add`, `permission.entry.edit` or `permission.entry.remove`. A grant stays an allow: to give it another decision, remove it and add an entry.
+
+This change only defines and stores the entries. The decision order, the `until` check at decision time and the use of the `*` role in the broker come with #2122. Until then, the broker ignores `until` on a rule and ignores the key `*`:
+
+- A rule with `until` applies with no expiry. The store therefore refuses `until` on a rule (`addPermissionEntry` with scope `repo`, and `editPermissionEntry` of a rule). Use a local entry for a timed permission. A rule that a person writes by hand with `until` still applies with no expiry.
+- The key `*` in `permissions.rules` has no effect. An older apm-flow also reports it as a config error, because its list of role keys has no `*`. The store therefore refuses the role `*` in a repository rule. A `*` rule that a person writes by hand into a shared file needs this apm-flow version or later on every machine that reads the file. A local entry (`entries` in `permissions.yml`) can use `*`.
+
 **Migration.** `apm-flow migrate` is a one-time import from v1, a dry run unless `--apply`:
 
 - `.github/apm.yml` (or nothing, when it is absent) becomes the local profile `default` (`--name` for another) and is made active. Repository facts found in it are listed, for a PR, and left out. Retired keys are dropped with a note: `preMerge` and `postMerge` (the merge only merges and cleans up), `dispatch.timeoutMinutes`, `dispatch.cooldownMinutes` and `dispatch` in `schedule.jobs` (the engine runs the loop); the note names the v1 `dispatch` launchd or systemd unit (`apm-flow.<owner>-<repo>.dispatch`) to remove by hand, since `apm-flow schedule` no longer knows that job.

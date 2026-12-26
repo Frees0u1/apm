@@ -1329,6 +1329,25 @@
                     "ask",
                     "deny"
                   ]
+                },
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "until": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "by": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "at": {
+                  "type": "string",
+                  "minLength": 1
                 }
               },
               "required": [
@@ -1345,10 +1364,11 @@
               "reviewer",
               "planner",
               "follow-up",
-              "supervisor"
+              "supervisor",
+              "*"
             ]
           },
-          "description": "ordered rules per role, first match wins; a later layer's rules come first and the kit's defaults last (workflow/spec/permissions.md)",
+          "description": "ordered rules per role (`*` = every role), first match wins; a later layer's rules come first and the kit's defaults last. An item may carry id, until, reason, by and at. Until the broker reads them, until gives no expiry and `*` has no effect (workflow/spec/config.md, workflow/spec/permissions.md)",
           "default": {}
         },
         "askTimeout": {
