@@ -60,6 +60,13 @@ export function decisionOptionParts(
 
 const WORKFLOW_OPTION_IDS = new Set(["reply", "block", "park", "hold", "wait", "drop", "mine"]);
 
+// Whether an option takes an optional note beside its own button: a worker choice of an ask card. Workflow options,
+// the close option and an option that needs a note (it has its own note rule) never do, and neither does a card of
+// the engine, where a handler may use the note as a reason or ignore it.
+export function optionalNote(d: { kind: string }, o: { id: string; needsNote?: boolean }): boolean {
+  return d.kind === "ask" && o.id !== "close" && !WORKFLOW_OPTION_IDS.has(o.id) && !o.needsNote;
+}
+
 // How the decision card groups its options: the comparable choices stay open, the workflow controls (Reply, Park,
 // Give up, Use my session) sit apart under the actions disclosure, and Close issue as not planned stands alone with
 // its confirmation. The primary choice is the recommended choice when the recommendation names one, else the first
