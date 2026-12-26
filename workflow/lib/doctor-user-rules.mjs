@@ -16,7 +16,7 @@ const MAX_SHOWN = 10;
 const REGISTRY_COMMANDS = new Set(["npm", "go", "pip", "uv"]);
 
 // Roles in the current config that can run on `provider` (worker roles via roleProviders, supervisor via candidates).
-export function rolesForProvider(config, provider) {
+function rolesForProvider(config, provider) {
   return POLICY_ROLES.filter((role) => {
     const targets = role === "supervisor" ? supervisorCandidates(config) : roleProviders(config, role);
     return targets.some((t) => parseTarget(t).provider === provider);

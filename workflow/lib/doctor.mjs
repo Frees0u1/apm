@@ -42,7 +42,7 @@ import { repoSlug, stateDir } from "./state.mjs";
 import { checksCheck, commandsTestCheck, listWorkflows, reviewPathsCheck, trackedFiles, verificationUiCheck } from "./doctor-commands.mjs";
 import { providerUserRulesCheck, providerUserRulesChecks } from "./doctor-user-rules.mjs";
 
-export { checksCheck, commandsTestCheck, providerUserRulesCheck, providerUserRulesChecks, reviewPathsCheck, verificationUiCheck };
+export { checksCheck, commandsTestCheck, providerUserRulesCheck, reviewPathsCheck, verificationUiCheck };
 
 const SETUP = "run the apm-setup skill";
 
