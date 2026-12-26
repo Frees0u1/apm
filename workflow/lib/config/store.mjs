@@ -6,10 +6,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import YAML from "yaml";
-import { GRANT, misplacedKeys, nodeAt, notAKey, RUNTIME_KINDS, splitKey, validateRuntimeEntry, validateValue } from "../../../shared/config-schema.mjs";
+import { GRANT, misplacedKeys, nodeAt, notAKey, PERMISSION_ENTRY, RULE_DECISIONS, RUNTIME_KINDS, splitKey, validateRuntimeEntry, validateValue } from "../../../shared/config-schema.mjs";
+import { activeEntries, normalizeEntries, selectEntry, validateEntry } from "./permission-entries.mjs";
 import { KIT_TEMPLATES_DIR, PROFILE_NAME, TEMPLATES_DIR, repoConfigDir, stateDirOf } from "./paths.mjs";
 // A cycle with resolve.mjs, used only at call time: a profile write is checked against the effective config.
-import { resolveConfig } from "./resolve.mjs";
+import { EXAMPLE_PATH, repoLayer, resolveConfig } from "./resolve.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { firstLine, sameName } from "../../../shared/helpers.mjs";
 import { atomicWrite } from "../atomic-write.mjs";
@@ -394,6 +395,167 @@ export class ConfigStore {
       return removed;
     });
   }
+
+  // --- permission entries: the one model over repository rules, profile rules, grants and local entries
+  // (permission-entries.mjs). `grants` stays allow-only: an older reader approves every item there, so a new ask or deny
+  // entry goes to `entries` in the same file, and a rule keeps living in the file it comes from.
+  // Reads: the repository rules come from the recorded default-branch commit, like the config the engine applies.
+  // Entries for another repository are left out. includeExpired: also the entries past `until`.
+  permissionEntries({ includeExpired = false } = {}) {
+    return this.#permissionList({ repoRaw: repoLayer(this.root, this.stateDir).raw, includeExpired });
+  }
+  #permissionList({ repoRaw, includeExpired }) {
+    const name = this.active();
+    const profile = name && this.hasProfile(name) ? { name, raw: parseYamlFile(this.profileFile(name), `profile ${name}`) } : null;
+    const perm = fs.existsSync(this.permissionsFile) ? parseYamlFile(this.permissionsFile, "permissions.yml") : {};
+    const list = normalizeEntries({ repoRules: repoRaw?.permissions?.rules, profileRules: profile?.raw.permissions?.rules, profile: profile?.name, grants: perm.grants, entries: perm.entries, slug: this.slug });
+    return activeEntries(list, { now: this.now(), includeExpired });
+  }
+  // A write selects from the working tree's repository file, the file it edits.
+  #treeEntries() {
+    const file = this.#repoRulesFile();
+    return this.#permissionList({ repoRaw: fs.existsSync(file) ? parseYamlFile(file, EXAMPLE_PATH) : {}, includeExpired: true });
+  }
+  #repoRulesFile() {
+    return path.join(this.root, EXAMPLE_PATH);
+  }
+  // The file, its label and its validator for the source of an entry.
+  #entryTarget(source) {
+    if (source === "repo") return { file: this.#repoRulesFile(), label: EXAMPLE_PATH, kind: "config" };
+    if (source.startsWith("profile:")) {
+      const name = source.slice(8);
+      return { file: this.profileFile(name), label: `profile ${name}`, kind: "profile" };
+    }
+    return { file: this.permissionsFile, label: "permissions.yml", kind: "permissions" };
+  }
+  // Writes the edited document when it has no error that the file did not already have, so an unrelated old problem never
+  // blocks a write and a bad entry never reaches the file.
+  #writeEntryDoc(target, doc) {
+    const text = String(doc);
+    const found = (raw) => entryFileErrors(target, raw);
+    let before = [];
+    try {
+      if (fs.existsSync(target.file)) before = found(parseYamlFile(target.file, target.label));
+    } catch (e) {
+      ignore("a file that cannot be read has no earlier errors to subtract", e);
+    }
+    const errors = found(YAML.parse(text) ?? {}).filter((e) => !before.includes(e));
+    if (errors.length) throw new Error(`not written:\n- ${errors.join("\n- ")}`);
+    atomicWrite(target.file, text.endsWith("\n") ? text : `${text}\n`);
+  }
+  #entryDoc(target) {
+    if (fs.existsSync(target.file)) return YAML.parseDocument(fs.readFileSync(target.file, "utf8"));
+    if (target.kind === "permissions") return YAML.parseDocument("# Permission grants and entries (apm-flow permissions ls|revoke). `grants` only allow; `entries` allow, ask or deny.\nentries: []\n");
+    throw new Error(`${target.label} does not exist`);
+  }
+  // The YAML sequence an entry lives in, from its locator.
+  #entrySeq(doc, entry) {
+    const at = entry.locator.list.split(".");
+    const seq = doc.getIn(at, true);
+    if (!YAML.isSeq(seq) || !seq.items[entry.locator.index]) throw new Error(`${entry.id}: the entry is no longer in its file; nothing was changed`);
+    return seq;
+  }
+
+  addPermissionEntry({ role, match, decision, scope = "local", until, reason, by, provider } = {}) {
+    const entry = { role, match, decision, scope, until: until || undefined, reason: reason || undefined, by, provider: provider || undefined };
+    const errors = validateEntry(entry);
+    if (!by) errors.push("by: required");
+    if (scope === "repo" && provider) errors.push("provider: a repository rule has no provider");
+    if (errors.length) throw new Error(`not added:\n- ${errors.join("\n- ")}`);
+    return withLock(this.dir, () => {
+      const used = new Set(this.#treeEntries().map((e) => e.id));
+      let id;
+      do id = `perm-${crypto.randomBytes(3).toString("hex")}`;
+      while (used.has(id));
+      const at = new Date(this.now()).toISOString();
+      const repoScope = scope === "repo";
+      const target = this.#entryTarget(repoScope ? "repo" : "entries");
+      const doc = this.#entryDoc(target);
+      const item = repoScope
+        ? { match, decision, id, ...(until ? { until } : {}), ...(reason ? { reason } : {}), by, at }
+        : { id, role, pattern: match, decision, by, at, ...(reason ? { reason } : {}), ...(provider ? { provider } : {}), ...(until ? { until } : {}), ...(this.slug ? { scope: { repo: this.slug } } : {}) };
+      const path_ = repoScope ? ["permissions", "rules", role] : ["entries"];
+      const seq = doc.getIn(path_, true);
+      if (YAML.isSeq(seq)) seq.add(doc.createNode(item));
+      else doc.setIn(path_, [item]);
+      this.#writeEntryDoc(target, doc);
+      const added = this.#treeEntries().find((e) => e.id === id);
+      this.event("permission.entry.add", { entry: added ?? { id, ...item } });
+      return added;
+    });
+  }
+
+  // changes: match, decision, until, reason (null or "" removes until and reason). The role and the scope stay: to move
+  // an entry, remove it and add another. A grant stays an allow; to change its decision, remove it and add an entry.
+  editPermissionEntry(selector, changes = {}, { by } = {}) {
+    const keys = Object.keys(changes);
+    const bad = keys.filter((k) => !["match", "decision", "until", "reason"].includes(k));
+    if (bad.length) throw new Error(`not edited: ${bad.join(", ")} cannot change (match, decision, until and reason can)`);
+    if (!keys.length) throw new Error("not edited: no changes");
+    return withLock(this.dir, () => {
+      const cur = selectEntry(this.#treeEntries(), selector);
+      const next = { ...cur };
+      for (const k of keys) {
+        if (changes[k] === null || changes[k] === "") delete next[k];
+        else next[k] = changes[k];
+      }
+      const errors = validateEntry(next);
+      if (cur.source === "grants" && next.decision !== "allow") errors.push("decision: a grant is allow-only; remove it and add an entry");
+      if (errors.length) throw new Error(`not edited:\n- ${errors.join("\n- ")}`);
+      const target = this.#entryTarget(cur.source);
+      const doc = this.#entryDoc(target);
+      const node = this.#entrySeq(doc, cur).items[cur.locator.index];
+      const glob = cur.grammar === "glob";
+      for (const k of keys) {
+        const field = glob && k === "match" ? "pattern" : k;
+        if (next[k] === undefined) node.delete(field);
+        else node.set(field, next[k]);
+      }
+      this.#writeEntryDoc(target, doc);
+      const edited = this.#treeEntries().find((e) => e.source === cur.source && e.locator.list === cur.locator.list && e.locator.index === cur.locator.index);
+      this.event("permission.entry.edit", { id: cur.id, to: edited?.id, changes, by });
+      return edited;
+    });
+  }
+
+  // Returns the removed entry. An old rule is removed from the file it comes from.
+  removePermissionEntry(selector, { by } = {}) {
+    return withLock(this.dir, () => {
+      const cur = selectEntry(this.#treeEntries(), selector);
+      const target = this.#entryTarget(cur.source);
+      const doc = this.#entryDoc(target);
+      this.#entrySeq(doc, cur).items.splice(cur.locator.index, 1);
+      this.#writeEntryDoc(target, doc);
+      this.event("permission.entry.remove", { id: cur.id, entry: cur, by });
+      return cur;
+    });
+  }
+}
+
+// The errors of one raw file of a permission write, as "key: message" strings.
+function entryFileErrors({ kind, label }, raw) {
+  if (kind === "config") return validateValue(raw).errors.map((e) => `${label}: ${e}`);
+  if (kind === "profile") return validateProfile(raw, label).errors;
+  const errors = [];
+  const ids = [];
+  for (const [list, schema] of [["grants", GRANT], ["entries", PERMISSION_ENTRY]]) {
+    if (raw[list] !== undefined && !Array.isArray(raw[list])) errors.push(`${label}: ${list} must be a list`);
+    for (const [i, item] of (Array.isArray(raw[list]) ? raw[list] : []).entries()) {
+      errors.push(...validateValue(item, schema, [list, String(i)]).errors.map((e) => `${label}: ${e}`));
+      if (list === "entries") errors.push(...localEntryErrors(item, `${label}: entries.${i}`));
+      if (item?.id) ids.push(item.id);
+    }
+  }
+  for (const id of new Set(ids.filter((x, i) => ids.indexOf(x) !== i))) errors.push(`${label}: id ${id} is used twice`);
+  return errors;
+}
+
+// The fields a stored `entries` item needs beyond its schema: the required ones, a decision and an ISO until.
+function localEntryErrors(item, at) {
+  const errors = ["role", "pattern", "by"].filter((k) => !item?.[k]).map((k) => `${at}.${k}: required`);
+  if (!RULE_DECISIONS.includes(item?.decision)) errors.push(`${at}.decision: one of ${RULE_DECISIONS.join(", ")}`);
+  if (item?.until !== undefined && validateEntry({ role: "*", match: "x", decision: "allow", until: item.until }).length) errors.push(`${at}.until: not an ISO time`);
+  return errors;
 }
 
 // Whether a grant covers a command line: the pattern is a glob over the whole command (`npm view *`).
