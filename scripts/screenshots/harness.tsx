@@ -1,15 +1,19 @@
 /// <reference lib="dom" />
 // The page the screenshot script opens: the real ApmScreen on react-native-web, the SDK's RPC hooks on fixture data.
 // ?view=sidebar draws the rich sidebar entry on its own, at the host's sidebar width (&width=<px>).
-// ?view=tasks|reviews|apm|stats|docs  &theme=light|dark  &compact=1 for a phone layout.
+// ?view=tasks|reviews|apm|stats|docs  &theme=light|dark  &compact=1 for a phone layout  &lang=<tag>.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRoot } from "react-dom/client";
 import { PluginRpcProvider } from "../../node_modules/@getpaseo/plugin/dist/client/rpc-context.js";
 import { ApmScreen } from "../../client/Screen.tsx";
 import { RichSidebar } from "../../client/Sidebar.tsx";
+import { setLanguage, t } from "../../client/i18n/index.ts";
 import { ACTS, act, eventFor, fixtureFor, scenario } from "./fixtures.ts";
 
 const q = new URLSearchParams(location.search);
+const lang = q.get("lang");
+if (lang) setLanguage(lang);
+(window as unknown as { __t?: typeof t }).__t = t;
 const dark = q.get("theme") === "dark";
 const colors = dark
   ? { surface0: "#18181b", surface1: "#1f1f23", surface2: "#27272a", border: "#3f3f46", foreground: "#fafafa", foregroundMuted: "#a1a1aa", accent: "#6d9bff", accentForeground: "#0b0b0d", statusSuccess: "#34d399", statusWarning: "#fbbf24", statusDanger: "#f87171" }
@@ -24,6 +28,8 @@ const handlers = new Map<string, Set<(e: unknown) => void>>();
 // Like the server, the call takes a round trip (the card shows "Moving…" meanwhile); the change applies when it settles and the event follows the answer.
 const ROUND_TRIP_MS = 600;
 const invoke = async (method: string, input?: unknown) => {
+  if (method === "apm.preferences.get") return { language: lang };
+  if (method === "apm.preferences.set") return { ok: true };
   if (!ACTS.has(method)) return await fixtureFor(method, input);
   await new Promise((r) => setTimeout(r, ROUND_TRIP_MS));
   const done = act(method, (input ?? {}) as Record<string, unknown>);
