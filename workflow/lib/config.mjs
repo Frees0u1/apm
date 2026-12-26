@@ -531,11 +531,16 @@ export function loadConfig(root = repoRoot(), { fromBase = false, env = process.
   else if (fromBase && !repoSrc) files.example = null;
   const names = [repoSrc && (path.isAbsolute(repoSrc) ? EXAMPLE_PATH : repoSrc), `profile ${profile}`].filter(Boolean).join(" + ");
   // An invalid repository layer read from the recorded base commit gets a code and a hint: a fix that merges later
-  // takes effect only when the record moves (config/repo-base.mjs, loadWithBaseRefresh).
+  // takes effect only when the record moves (config/repo-base.mjs, loadWithBaseRefresh). A valid layer with an invalid
+  // profile gets neither: a newer commit cannot fix a profile.
+  const repoLayerInvalid = () => {
+    const only = resolveConfig(store, { includeKit: true, profile: null, runtime: false, fromBase });
+    return only.errors.length > 0 || validateConfig(only.config).errors.length > 0;
+  };
   const invalid = (list) => {
     const message = `${names} is invalid:\n- ${list.join("\n- ")}`;
     const base = repoSrc && !path.isAbsolute(repoSrc) ? readRepoBase(statePath(root, env)) : null;
-    return base ? baseInvalid(message, base) : new Error(message);
+    return base && repoLayerInvalid() ? baseInvalid(message, base) : new Error(message);
   };
   if (r.errors.length) throw invalid(r.errors);
   files.profile = store.profileFile(profile);

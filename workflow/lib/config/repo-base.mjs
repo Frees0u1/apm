@@ -58,7 +58,12 @@ export function loadWithBaseRefresh(load, root, dirOrState = stateDir(root), { r
     if (e?.code !== "REPO_BASE_INVALID") throw e;
     const from = readRepoBase(dirOrState);
     const r = refresh(root, dirOrState);
-    if (r.error) throw Object.assign(e, { message: `${e.message}\n(the default branch could not be recorded: ${r.error})` });
+    if (r.error) {
+      // The refresh error goes before the last line: the last line of stderr is the one the engine host shows.
+      const lines = e.message.split("\n");
+      const last = lines.length > 1 ? [lines.pop()] : [];
+      throw Object.assign(e, { message: [...lines, `(the default branch could not be recorded: ${r.error}. To record it by hand: apm-flow resume)`, ...last].join("\n") });
+    }
     if (r.sha === from?.sha) throw e;
     return { config: load(), refreshed: { from: from?.sha ?? null, to: r.sha, branch: r.branch } };
   }

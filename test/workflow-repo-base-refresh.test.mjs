@@ -12,6 +12,7 @@ import { resume } from "../workflow/lib/config/commands.mjs";
 import { stateDirOf } from "../workflow/lib/config/paths.mjs";
 import { loadWithBaseRefresh, readRepoBase, refreshRepoBase, writeRepoBase } from "../workflow/lib/config/repo-base.mjs";
 import { configChecks } from "../workflow/lib/doctor.mjs";
+import { parseTick } from "../server/engine-host.ts";
 import { explain, resolveConfig } from "../workflow/lib/config/resolve.mjs";
 import { useLocalProfile } from "./profile-helper.mjs";
 
@@ -163,6 +164,38 @@ test("AC-3: a valid load fetches nothing, and an error without the code is not r
   const refresh = () => assert.fail("no refresh");
   assert.equal(loadWithBaseRefresh(() => loadConfig(fx.root), fx.root, fx.dir, { refresh }).refreshed, null);
   assert.throws(() => loadWithBaseRefresh(() => { throw new Error("other"); }, fx.root, fx.dir, { refresh }), /other/);
+});
+
+test("a valid repository layer with an invalid profile is a plain error: no code, no refresh", (t) => {
+  const fx = fixture(t);
+  fs.writeFileSync(configStore(fx.root).profileFile("default"), "dispatch: 5\n");
+  const refresh = () => assert.fail("no refresh");
+  assert.throws(() => loadWithBaseRefresh(() => loadConfig(fx.root), fx.root, fx.dir, { refresh }), (e) => e.code === undefined && /is invalid/.test(e.message));
+});
+
+test("the last line of the error, the only one the engine host shows, names the recorded commit and apm-flow resume", (t) => {
+  const fx = invalidBase(t);
+  fx.push("maintainers: 5\n"); // a valid mapping whose value fails validation: the message has more than one line
+  const bad = git(fx.root, "rev-parse", "HEAD");
+  writeRepoBase(fx.dir, { branch: "main", sha: bad });
+  const shown = (e) => {
+    try {
+      parseTick("", e.message);
+    } catch (x) {
+      return x.message;
+    }
+    return "";
+  };
+  for (const refresh of [() => ({ sha: bad, branch: "main" }), () => ({ error: "unreachable" })]) {
+    try {
+      loadWithBaseRefresh(fx.load, fx.root, fx.dir, { refresh });
+      assert.fail("must throw");
+    } catch (e) {
+      assert.equal(e.code, "REPO_BASE_INVALID");
+      assert.ok(e.message.split("\n").length > 1, "a multi-line message");
+      assert.match(shown(e), new RegExp(`origin/main@${bad.slice(0, 12)}.*apm-flow resume`));
+    }
+  }
 });
 
 test("AC-5: doctor names the recorded commit and apm-flow resume for an invalid base", (t) => {
