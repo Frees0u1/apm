@@ -17,7 +17,9 @@ import { needsPrKeys } from "./needs-you";
 import { InFlight } from "./InFlight";
 import { inFlightShown } from "./in-flight";
 import { RecentlyMerged } from "./RecentlyMerged";
-import type { MergedRow } from "../shared/panel.ts";
+import type { FollowUpRow, MergedRow } from "../shared/panel.ts";
+import { FollowUpEntry, FollowUps } from "./FollowUps";
+import { useKept } from "./kept";
 import { ForYouContext, RepoEnginesContext, type ForYouShown } from "./RepoEngines";
 import { AgentRow, AgentsProvider } from "./Agents";
 import { useHandBack } from "./HandBack";
@@ -44,7 +46,8 @@ const canActOn = (pr: Pr) => pr.column === "review" && (pr.draft || !pr.mine || 
 
 const NO_MERGED_ROWS: MergedRow[] = [];
 // A repository the shell has no For you model for yet.
-const NO_FOR_YOU: ForYouShown = { needsYou: null, inFlight: null, recentlyMerged: [], acted: [], error: null, feedError: null };
+const NO_FOLLOW_UPS: FollowUpRow[] = [];
+const NO_FOR_YOU: ForYouShown = { needsYou: null, inFlight: null, recentlyMerged: [], followUps: NO_FOLLOW_UPS, acted: [], error: null, feedError: null };
 
 export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent, onOpenProfile }: {
   q: ReturnType<typeof usePrs>; repo: string; preview: PreviewRead | undefined; loginFailed: boolean; retrying: boolean;
@@ -104,6 +107,14 @@ export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent
   useEffect(() => {
     if (needs.nonce) scroller.current?.scrollTo({ y: needsY.current, animated: !reduceMotion });
   }, [needs.nonce, reduceMotion]);
+  // The follow-up list replaces the For you cards while it is open (design 12.1); the open view survives a tab switch (client/kept.ts).
+  // The kept value names its repository, so another repository shows the cards.
+  const [kept, setKept] = useKept<{ repo: string; open: boolean; id: string | null }>("followUp.view", { repo: "", open: false, id: null });
+  const key = repo.toLowerCase();
+  const follow = kept.repo === key ? kept : { repo: key, open: false, id: null };
+  const setFollow = (v: { open: boolean; id: string | null }) => setKept({ repo: key, ...v });
+  const followUps = forYou.get(key)?.followUps ?? NO_FOLLOW_UPS;
+  const followOpen = follow.open;
   const pad = compact ? space[3] : space[4];
   // The local preview lists every open PR as a GitHub link, so In flight stays out while it shows. In flight comes from
   // the For you model, so it does not wait for the PR list; a row the list does not have yet opens GitHub.
@@ -118,15 +129,25 @@ export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent
         {q.error ? <LoadError what={t("review.loadWhat")} error={q.error} onRetry={retry} />
           : loginFailed ? <Banner text={t("review.loginFailed")} onRetry={retry} /> : null}
         {errors.map((e) => <Banner key={e.repo} text={t("review.repoLoadFailed", { repo: e.repo })} detail={e.message} onRetry={retry} />)}
-        <View onLayout={(e) => { needsY.current = e.nativeEvent.layout.y; }}>
-          <NeedsYou
-            sources={sources}
-            openAgent={openAgent}
-            canOpenReview={(repo, n) => !!prOf(repo, n)}
-            onOpenReview={(repo, n) => { const pr = prOf(repo, n); if (pr) open(pr); }}
-          />
-        </View>
-        {body}
+        {followOpen ? (
+          <FollowUps repo={repo} rows={followUps} selectedId={follow.id} onSelect={(id) => setFollow({ open: true, id })} onBack={() => setFollow({ open: false, id: null })} />
+        ) : (
+          <>
+            <View style={{ flexDirection: "row", justifyContent: "flex-end" }}>
+              <FollowUpEntry count={followUps.length} onOpen={() => setFollow({ open: true, id: null })} />
+            </View>
+            <View onLayout={(e) => { needsY.current = e.nativeEvent.layout.y; }}>
+              <NeedsYou
+                sources={sources}
+                openAgent={openAgent}
+                canOpenReview={(repo, n) => !!prOf(repo, n)}
+                onOpenReview={(repo, n) => { const pr = prOf(repo, n); if (pr) open(pr); }}
+                onOpenFollowUp={(_, id) => setFollow({ open: true, id })}
+              />
+            </View>
+            {body}
+          </>
+        )}
         {view.kind === "preview" ? null : <RecentlyMerged repo={repo} model={forYou.get(repo.toLowerCase())?.recentlyMerged ?? NO_MERGED_ROWS} />}
         {sources[0] ? <ProvidersPanel key={sources[0].repo} repo={sources[0].repo} snapshot={engines.get(sources[0].repo.toLowerCase())} onOpenProfile={onOpenProfile} /> : null}
         {sources[0] ? <SupervisorDay repo={sources[0].repo} /> : null}

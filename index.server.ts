@@ -9,7 +9,7 @@ import {
   aboutView, acceptDesign, agentStats, supervisorSummary,docsList, docsRead, apmSettings, apmView, approvePr, requestChangesPr, boardChanges, boardIssues, boardIssuePreview, boardPrs, boardPrPreview, checkCheckouts, checkRepos, ghAccounts, commentIssue, clearRequest, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
   reopenRequest, refreshRequests, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, reviseRequest, selfApprovePr, setRequestType, statsCheckouts, submitRequest, toggleManual, undoRequest, whoami,
   sidebarSummary, configExplain, configGet, decideRpc, discussDecision, engineStatus, engineTickNow, forYouFeed, grantRevoke, inbox, nonBlockingSet, notifyLog, overrideAdd, supervisorStart, supervisorBindClaim, supervisorMode, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
-  profileUse, providerPause, runCancel, lineAt, lineBrief, lineChanged, runGet, runHandoff, mergedPage, runRetry, runsFeed, runsPage, attentionPage, runtimeExtend, runtimeFeed, runtimeRelease, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume, webhookNewSecret, webhookStatus, preferencesGet, preferencesSet,
+  profileUse, providerPause, runCancel, lineAt, lineBrief, lineChanged, runGet, runHandoff, mergedPage, runRetry, runsFeed, runsPage, attentionPage, runtimeExtend, runtimeFeed, runtimeRelease, followUpReport, followUpRemove, followUpSeen, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume, webhookNewSecret, webhookStatus, preferencesGet, preferencesSet,
 } from "./shared/contracts";
 import { readPreferences, writePreferences } from "./server/preferences.mjs";
 import * as board from "./server/board";
@@ -365,6 +365,9 @@ export default function contribute(server: PluginServerContext) {
   handle(engineTickNow, ({ repo }) => apm.tickNow(repo));
   handle(startWork, ({ repo, issue }) => apm.startWork(repo, issue));
   handle(workPause, ({ repo, issue, reason }) => apm.pauseWork(repo, issue, reason));
+  handle(followUpReport, ({ repo, id }) => apm.followUpReport(repo, id));
+  handle(followUpRemove, ({ repo, id }) => apm.followUpRemove(repo, id));
+  handle(followUpSeen, ({ repo, id }) => apm.followUpSeen(repo, id));
   handle(workResume, ({ repo, issue }) => apm.resumeWork(repo, issue));
   handle(workClose, ({ repo, issue, reason }) => apm.closeWork(repo, issue, reason));
   handle(workHandbackCheck, ({ repo, number }) => apm.handbackCheck(repo, number));

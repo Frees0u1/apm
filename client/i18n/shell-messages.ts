@@ -2,8 +2,10 @@
 // Kept apart from en.ts so neither file passes the file-size limit; en.ts spreads it.
 // A value is a string or a plural object ({ one, other, ... }); `{name}` marks a value from `t(key, values)`.
 import type { Message } from "../../shared/i18n/catalogs/en.mjs";
+import { followUpMessages } from "./follow-up-messages.ts";
 
 export const shellMessages = {
+  ...followUpMessages,
   // Stats KPI tiles (client/stats-kpis.ts).
   "stats.kpi.merged": "Merged PRs",
   "stats.kpi.cycle": "Median cycle time",

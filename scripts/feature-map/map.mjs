@@ -53,6 +53,20 @@ export const GROUPS = [
   { view: "Recently merged", file: "RecentlyMerged.tsx", component: "RecentlyMerged", controls: [["Collapse or expand", '{shown ? t("merged.collapse") : t("merged.expand")}']] },
   { view: "Recently merged pager", file: "RecentlyMerged.tsx", component: "Pager", controls: [["Newer or older merges", "{label}"]] },
   { view: "Recently merged row", file: "RecentlyMerged.tsx", component: "MergedRowView", controls: [["Open merged PR on GitHub", "{label}"]] },
+  { view: "For you", file: "FollowUps.tsx", component: "FollowUpEntry", controls: [["Follow-up", '{t("followUp.entryA11y", { count })}']] },
+  {
+    view: "Follow-up", file: "FollowUps.tsx", component: "FollowUps", sheets: [["Report sheet", "{current.title}"]],
+    controls: [["Needs you", '{t("followUp.backA11y")}'], ["Pause all", '{t("followUp.pauseAllA11y")}'], ["Resume all", '{t("followUp.resumeAllA11y")}']],
+  },
+  { view: "Follow-up", file: "FollowUps.tsx", component: "ItemRow", controls: [["Open subject", '{t("followUp.openSubject", { n: f.subject })}'], ["Open report", '{t("followUp.openReport", { title: f.title })}']] },
+  { view: "Report", file: "FollowUps.tsx", component: "RemoveRow", controls: [["Remove", '{t("followUp.removeA11y", { title })}'], ["Yes, remove", '{t("followUp.yesRemoveA11y", { title })}'], ["Keep", '{t("followUp.keepA11y", { title })}']] },
+  {
+    view: "Report", file: "FollowUps.tsx", component: "ReportPane",
+    controls: [
+      ["Close", '{t("followUp.closeA11y", { title: f.title })}'], ["Report now", '{t("followUp.reportNowA11y", { title: f.title })}'], ["Latest report", '{t("followUp.latestA11y")}'],
+      ["History", '{t("followUp.historyOpen", { time: whenText(r.at), status: statusText(r.status, t) })}'],
+    ],
+  },
   { view: "PR preview", file: "ReviewBoard.tsx", component: "PrPreviewList", controls: [["Open PR on GitHub", '{t("review.snapshot.open", { n: p.number, title: p.title })}']] },
   { view: "For you", file: "ProvidersPanel.tsx", component: "ProvidersPanel", controls: [["Active profile", '{t("engine.providers.profileLinkA11y", { profile })}'], ["Providers", '{inherited ? t("engine.providers.resumeInheritedA11y", { target, key }) : t("engine.providers.toggleA11y", { verb, key })}']] },
   { view: "Supervisor today", file: "SupervisorDay.tsx", component: "SupervisorDay", controls: [["Open defect list", '{t("supervisor.day.summary", { figures: supervisorFigures(day).map((f) => `${f.value} ${t(f.labelKey).toLowerCase()}`).join(", ") })}']] },
@@ -85,6 +99,7 @@ export const GROUPS = [
   { view: "Needs you", file: "NeedsYou.tsx", component: "FilterRow", controls: [["Filter chip", "{`${t(chip.labelKey)}, ${chip.count}`}"]] },
   { view: "Needs you", file: "NeedsYou.tsx", component: "PrCard", controls: [["Review PR", '{t("needsYou.reviewPr", { n: it.pr })}']] },
   { view: "Needs you", file: "NeedsYou.tsx", component: "MergeHoldCard", controls: [["Open review", '{t("needsYou.openReviewOf", { n: e.pr })}']] },
+  { view: "Needs you", file: "NeedsYou.tsx", component: "FollowUpCard", controls: [["Report", '{t("needsYou.followUp.reportA11y", { title: it.followUp.title })}']] },
   {
     view: "Needs you", file: "NeedsYou.tsx", component: "PermissionCard",
     controls: [
@@ -344,12 +359,11 @@ export const PROPOSED = [
   {
     title: "Follow-up", design: 2059, implement: 2063, prototype: "design/follow-ups.html",
     names: [
-      "For you › Follow-up", "Needs you › Report", "Recently merged row › Follow-up",
-      "Follow-up › Needs you", "Follow-up › Add", "Follow-up › Open subject", "Follow-up › Open report", "Follow-up › Pause all", "Follow-up › Resume all",
+      "Recently merged row › Follow-up",
+      "Follow-up › Add",
       "Add follow-up › Title", "Add follow-up › Issue or PR", "Add follow-up › Question", "Add follow-up › Add",
       "Schedule › Schedule", "Schedule › Days", "Schedule › Daily", "Schedule › Weekdays", "Schedule › Local time", "Schedule › Save", "Schedule › Cancel",
-      "Report › Latest report", "Report › History", "Report › Report now", "Report › Schedule", "Report › Edit schedule",
-      "Report › Remove", "Report › Yes, remove", "Report › Keep", "Report › Close",
+      "Report › Schedule", "Report › Edit schedule",
     ],
   },
 ];

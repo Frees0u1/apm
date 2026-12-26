@@ -12,6 +12,8 @@ import type { ForYouItem, SupervisorCardStatus, SupervisorHandled } from "../sha
 import { useAct, type Act } from "./act";
 import { useT, type MessageKey, type Translate, type Translator } from "./i18n";
 import { FeedRetry } from "./FeedGate";
+import { useMarkSeen } from "./FollowUps";
+import { statusText } from "./follow-ups";
 import { CATEGORY_TAG, filterNeeds, hideNoteForMark, needsFilter, showLegacySupervisorNote, SUPERVISOR_STATUS_TAG, sumCounts, supervisorTagLabel, type NeedsFilter } from "./needs-you";
 import type { ForYouShown } from "./RepoEngines";
 import { Group, Meta, Row, Title } from "./panel-kit";
@@ -72,6 +74,7 @@ type Ask = Extract<ForYouItem, { kind: "permission" }>["ask"];
 type Decision = Extract<ForYouItem, { kind: "decision" }>["decision"];
 type Hold = Extract<ForYouItem, { kind: "mergeHold" }>["entry"];
 type PrItem = Extract<ForYouItem, { kind: "pr" }>;
+type FollowUpItem = Extract<ForYouItem, { kind: "followUp" }>;
 type Setter<T> = (next: T | ((prev: T) => T)) => void;
 type Rpcs = { decide: ReturnType<typeof useDecideRpc>; discuss: ReturnType<typeof useDiscussRpc>; respond: ReturnType<typeof useRespondRpc> };
 const useDecideRpc = () => useRpc(decideRpc);
@@ -95,6 +98,8 @@ type CardEnv = Rpcs & {
   openAgent?: (agentId: string) => void;
   canOpenReview(repo: string, pr: number): boolean;
   onOpenReview(repo: string, pr: number): void;
+  // Report on a follow-up card: marks the report as read (the card leaves) and opens it in the follow-up list.
+  openFollowUp(repo: string, id: string, cardKey: string): void;
   // A card names its repository when the board lists several; every action passes its own repository explicitly.
   tagged(meta: string): string;
   send(repo: string, key: string, fn: () => Promise<{ message?: string }>, done: string): Promise<boolean>;
@@ -620,9 +625,26 @@ function PrCard({ p, it }: { p: CardEnv; it: PrItem }) {
   return <Row first={p.first} icon="GitPullRequest" iconColor={c.statusSuccess} tag={p.tag} {...sup} title={p.strong(`#${it.pr}${it.title ? ` ${it.title}` : ""}`)} meta={p.tagged(prCardMeta({ ...it, reason: t.message(it.reasonMsg, it.reason) }))} right={review}><SupervisorNote p={p} /></Row>;
 }
 
+// A follow-up report that needs the maintainer: the follow-up's title, its status and age, the action, and Report. Report takes
+// the card out of Needs you (`follow-up seen`) and opens the report in the follow-up list.
+function FollowUpCard({ p, it }: { p: CardEnv; it: FollowUpItem }) {
+  const { c } = useUi();
+  const t = useT();
+  const done = it.report.status === "done";
+  const sup = useSupervisorRow(p.status);
+  const open = <Btn kind="secondary" label={t("needsYou.followUp.report")} a11y={t("needsYou.followUp.reportA11y", { title: it.followUp.title })} onPress={() => p.openFollowUp(p.repo, it.followUp.id, it.key)} />;
+  return (
+    <Row first={p.first} icon={done ? "CircleCheck" : "TriangleAlert"} iconColor={done ? c.statusSuccess : c.statusWarning} tag={p.tag} {...sup} title={p.strong(it.followUp.title)}
+      meta={p.tagged([statusText(it.report.status, t), ago(it.report.at, p.now, t)].join(" · "))} right={open}>
+      {it.report.action ? <View style={{ paddingLeft: space[7] - space[1] }}><Meta text={it.report.action} /></View> : null}
+    </Row>
+  );
+}
+
 // The one card of a Needs you item: a worker's question, a held issue filing or a command to run, a decision, a merge
-// hold, or a PR to review.
+// hold, a PR to review, or a follow-up report.
 function NeedsCardView({ p, it }: { p: CardEnv; it: ForYouItem }) {
+  if (it.kind === "followUp") return <FollowUpCard p={p} it={it} />;
   if (it.kind === "decision") return <DecisionCard p={p} d={it.decision} />;
   if (it.kind === "mergeHold") return <MergeHoldCard p={p} e={it.entry} />;
   if (it.kind === "pr") return <PrCard p={p} it={it} />;
@@ -653,6 +675,7 @@ type NeedsEntry = { card: NeedsCard } | { repo: string; h: SupervisorHandled };
 function itemName(it: ForYouItem, t: Translate): string {
   if (it.kind === "mergeHold") return t("needsYou.item.held", { n: it.pr });
   if (it.kind === "pr") return t("needsYou.item.pr", { n: it.pr });
+  if (it.kind === "followUp") return t("needsYou.item.followUp");
   if (it.kind === "decision") return it.decision.id;
   return t("needsYou.item.permission");
 }
@@ -678,11 +701,13 @@ export function NeedsYou(p: {
   openAgent?: (agentId: string) => void;
   canOpenReview(repo: string, pr: number): boolean;
   onOpenReview(repo: string, pr: number): void;
+  onOpenFollowUp(repo: string, id: string): void;
 }) {
   const { c, compact } = useUi();
   const t = useT();
   const toast = useToast();
   const a = useAct(toast);
+  const markSeen = useMarkSeen();
   const decide = useDecideRpc();
   const discuss = useDiscussRpc();
   const respond = useRespondRpc();
@@ -759,6 +784,7 @@ export function NeedsYou(p: {
   // The one busy flag, the kept answers and their setters go to every card; the card brings its own repository and key.
   const shared = {
     decide, discuss, respond, now, busy, a, openAgent: p.openAgent, canOpenReview: p.canOpenReview, onOpenReview: p.onOpenReview,
+    openFollowUp: (repo: string, id: string, cardKey: string) => { markSeen(repo, id, cardKey); p.onOpenFollowUp(repo, id); },
     send, failure, strong, actions,
     qSel, setQSel, qText, setQText, qReset, setQReset, intake, setIntakeOf, confirm,
     openMenu, setOpenMenu, openDetails, setOpenDetails, confirmDrop, confirmClose,

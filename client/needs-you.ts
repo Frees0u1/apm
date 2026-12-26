@@ -8,6 +8,8 @@ export type NeedsYouModel = ForYou["needsYou"];
 type NeedsCategory = ForYouItem["category"];
 export type NeedsFilter = "all" | NeedsCategory;
 type NeedsCounts = Record<NeedsCategory, number>;
+// What a model carries: `followUp` is absent in a model from a server with no follow-up part.
+type ModelCounts = Omit<NeedsCounts, "followUp"> & { followUp?: number };
 
 // The chips after All, in their order, and the short tag each card shows.
 // The labels are catalog keys: a component translates them with `useT()` while it renders.
@@ -16,14 +18,15 @@ const NEEDS_CHIPS: readonly { key: NeedsCategory; labelKey: MessageKey }[] = [
   { key: "question", labelKey: "needsYou.filter.questions" },
   { key: "approval", labelKey: "needsYou.filter.approvals" },
   { key: "run", labelKey: "needsYou.filter.runs" },
+  { key: "followUp", labelKey: "needsYou.filter.followUps" },
 ];
-export const CATEGORY_TAG: Record<NeedsCategory, MessageKey> = { pr: "needsYou.tag.pr", question: "needsYou.tag.question", approval: "needsYou.tag.approval", run: "needsYou.tag.run" };
+export const CATEGORY_TAG: Record<NeedsCategory, MessageKey> = { pr: "needsYou.tag.pr", question: "needsYou.tag.question", approval: "needsYou.tag.approval", run: "needsYou.tag.run", followUp: "needsYou.tag.followUp" };
 
-export const NO_COUNTS: NeedsCounts = { pr: 0, question: 0, approval: 0, run: 0 };
+export const NO_COUNTS: NeedsCounts = { pr: 0, question: 0, approval: 0, run: 0, followUp: 0 };
 
 // The counts of several repositories' models together.
-export const sumCounts = (all: readonly NeedsCounts[]): NeedsCounts =>
-  all.reduce<NeedsCounts>((sum, n) => ({ pr: sum.pr + n.pr, question: sum.question + n.question, approval: sum.approval + n.approval, run: sum.run + n.run }), NO_COUNTS);
+export const sumCounts = (all: readonly ModelCounts[]): NeedsCounts =>
+  all.reduce<NeedsCounts>((sum, n) => ({ pr: sum.pr + n.pr, question: sum.question + n.question, approval: sum.approval + n.approval, run: sum.run + n.run, followUp: sum.followUp + (n.followUp ?? 0) }), NO_COUNTS);
 
 // The filter row and the active filter. All (the total) leads, then one chip per category with a count above 0. With
 // fewer than two such categories there is no row and All is active. A selection whose category has no item is All.
