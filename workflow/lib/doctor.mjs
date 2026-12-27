@@ -30,6 +30,7 @@ import { FORBIDDEN, MANDATED, promptCommandDrift } from "./named-commands.mjs";
 import { rolePrompt } from "./engine/launcher.mjs";
 import { BYPASS_MODES, providerFor } from "./providers/index.mjs";
 import { COMPILED_PROVIDERS, checkCommands, compile, POLICY_ROLES, rolePolicy } from "./policy.mjs";
+import { hostLoadConfig, readFseventsdRss } from "./engine/host-load.mjs";
 import { quiesced } from "./engine/quiesce.mjs";
 import { confineStale, sharedFolders } from "./engine/confine.mjs";
 import { readSession } from "./supervisor-session.mjs";
@@ -319,8 +320,19 @@ function dnsCheck(resolves) {
   return check("host.dns", resolves, resolves ? `${GITHUB_HOST} resolves` : `this process cannot resolve ${GITHUB_HOST}: no GitHub call can work`, "check the network. If other programs resolve names, this process is in an old login session: quit Paseo, start it again from the current login session, and run apm-flow doctor in a new terminal");
 }
 
+// host.fseventsd: the macOS file event daemon can grow to many GB after a burst of file events and does not recover
+// until a restart. A warning only. No result for a reading that is missing (another system, a failed read), a limit of 0
+// and a probe without `fseventsdRss`.
+export function fseventsdCheck(config, p) {
+  const limit = hostLoadConfig(config).fseventsdMaxMB;
+  const reading = limit > 0 && p.fseventsdRss ? p.fseventsdRss() : null;
+  if (!Number.isFinite(reading?.rssMB)) return null;
+  const over = reading.rssMB > limit;
+  return check("host.fseventsd", !over, `fseventsd uses ${reading.rssMB} MB of memory (limit ${limit} MB)`, "run `sudo killall fseventsd` (needs root, so you run it; macOS restarts the daemon at once)", "warn");
+}
+
 // The probe doctor and the preflight use on this machine.
-export const defaultProbe = (cwd = process.cwd()) => ({ run: (c, a) => probeRun(c, a, cwd), which: (c) => firstLine(probeRun("sh", ["-c", 'command -v "$1"', "_", c]).out), exists: fs.existsSync, mtime: statMtime, resolves: resolvesName, whichAll: (c) => (spawnSync("sh", ["-c", 'which -a "$1"', "_", c], { encoding: "utf8" }).stdout || "").split("\n") });
+export const defaultProbe = (cwd = process.cwd()) => ({ fseventsdRss: readFseventsdRss, run: (c, a) => probeRun(c, a, cwd), which: (c) => firstLine(probeRun("sh", ["-c", 'command -v "$1"', "_", c]).out), exists: fs.existsSync, mtime: statMtime, resolves: resolvesName, whichAll: (c) => (spawnSync("sh", ["-c", 'which -a "$1"', "_", c], { encoding: "utf8" }).stdout || "").split("\n") });
 
 // runDoctor runs the groups below in this order. Each group returns its check results; a null result is dropped.
 // A failed config load stops doctor after the tool checks and the config check.
@@ -623,6 +635,7 @@ function rulesChecks(config, { root, slug, dir, exists, readdir, read }) {
 function toolingChecks(config, p, { root, read, dir, now }) {
   const results = [];
   const add = (r) => r && results.push(r);
+  add(fseventsdCheck(config, p));
   add(commandsTestCheck(config));
   add(verificationUiCheck(config, root));
   for (const r of checksCheck(config.checks, { root, which: p.which, exists: p.exists, workflows: (p.listWorkflows || listWorkflows)(root, read) })) add(r);

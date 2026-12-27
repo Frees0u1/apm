@@ -46,7 +46,30 @@ export function hostLoadConfig(config) {
     maxLoadPerCore: typeof c.maxLoadPerCore === "number" && c.maxLoadPerCore > 0 ? c.maxLoadPerCore : 4,
     memoryPressure: ["warn", "critical", "off"].includes(c.memoryPressure) ? c.memoryPressure : "warn",
     holdMinutes: Number.isInteger(c.holdMinutes) && c.holdMinutes >= 1 ? c.holdMinutes : 10,
+    fseventsdMaxMB: Number.isInteger(c.fseventsdMaxMB) && c.fseventsdMaxMB >= 0 ? c.fseventsdMaxMB : 1024,
   };
+}
+
+// The resident memory of the macOS file event daemon `fseventsd`, in MB, from the output of `ps -axo rss=,comm=`
+// (rss in KB). null when no line names fseventsd. The command may be a full path.
+export function parseFseventsdRss(out) {
+  for (const line of String(out ?? "").split("\n")) {
+    const m = /^\s*(\d+)\s+(.+?)\s*$/.exec(line);
+    if (m && m[2].split("/").pop() === "fseventsd") return { rssMB: Math.round(Number(m[1]) / 1024) };
+  }
+  return null;
+}
+
+// The fseventsd memory now: { rssMB }, or null on another system, after a failed read or when no daemon runs. It grows to
+// many GB after a burst of file events and does not recover until a restart, so doctor and the board tell the maintainer.
+export function readFseventsdRss() {
+  if (process.platform !== "darwin") return null;
+  try {
+    return parseFseventsdRss(execFileSync("/bin/ps", ["-axo", "rss=,comm="], { encoding: "utf8", timeout: 2000 }));
+  } catch (e) {
+    ignore("fseventsd memory unknown: no warning", e);
+    return null;
+  }
 }
 
 // The host now: { cpu, load5, cores, memoryPressure }. `cpu` is { busy, total }: the CPU time of every core since boot,
@@ -171,10 +194,36 @@ function settled(mine, reading, cfg) {
   return !hostOverload(reading, cfg, RECOVER_SHARE).length;
 }
 
+// Stores the fseventsd reading of this tick: { at, rssMB, limitMB }, or null (no reading, no limit, a throwing probe). A
+// signal only: no pause and no event, and it does not depend on `engine.hostLoad.enabled`.
+// An engine without `fseventsdReading` (a bare `engine tick`, a test) records nothing. A failure never breaks the tick.
+function recordFseventsd(engine, now) {
+  if (typeof engine.fseventsdReading !== "function") return;
+  const limitMB = hostLoadConfig(engine.config).fseventsdMaxMB;
+  let reading = null;
+  try {
+    reading = limitMB > 0 ? engine.fseventsdReading() : null;
+  } catch (e) {
+    ignore("fseventsd memory unknown: no warning, the tick goes on", e);
+  }
+  const next = Number.isFinite(reading?.rssMB) ? { at: new Date(now).toISOString(), rssMB: reading.rssMB, limitMB } : null;
+  const doc = engineState(engine).doc(HOST_DOC);
+  if (next || doc.get({})?.fseventsd) doc.update((cur) => ({ ...cur, fseventsd: next }));
+}
+
+// The fseventsd reading while it is over its limit and newer than MAX_WINDOW_MS, else null. `where`: as hostThrottle.
+export function hostFseventsd(where, now) {
+  const f = stateOf(where).doc(HOST_DOC).get({})?.fseventsd;
+  if (!f || !(now - Date.parse(f.at) < MAX_WINDOW_MS) || !(f.rssMB > f.limitMB)) return null;
+  return { at: f.at, rssMB: f.rssMB, limitMB: f.limitMB };
+}
+
 // Writes, extends and removes the engine's host load pause. Returns { action: "pause"|"extend"|"clear", detail } or null.
 export function syncHostLoadPause(engine, now = engine.now?.() ?? Date.now()) {
   const store = engine.store;
-  if (!store || typeof engine.hostReading !== "function") return null;
+  if (!store) return null;
+  recordFseventsd(engine, now);
+  if (typeof engine.hostReading !== "function") return null;
   const cfg = hostLoadConfig(engine.config);
   const entries = store.runtime({ kind: "pause" });
   const mine = entries.find(isHostLoadPause);

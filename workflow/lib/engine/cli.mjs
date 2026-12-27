@@ -21,7 +21,7 @@ import { ghMergedFacts } from "./merge.mjs";
 import { createLauncher } from "./launcher.mjs";
 import { freshSnapshot, refreshSnapshot } from "./snapshot.mjs";
 import { filesState, stateOf } from "./state/index.mjs";
-import { readHostLoad } from "./host-load.mjs";
+import { readFseventsdRss, readHostLoad } from "./host-load.mjs";
 import { quiesced } from "./quiesce.mjs";
 export { filesState, stateOf };
 import { exportAll, formatRange } from "./state/common.mjs";
@@ -57,6 +57,7 @@ export function cliEngine(config, gh, dir, { store = null, refresh = true, snaps
     cleanup: Boolean(backend),
     // And only the engine host reads the host load (host-load.mjs).
     hostReading: backend ? readHostLoad : null,
+    fseventsdReading: backend ? readFseventsdRss : null,
     github: refresh ? {
       refresh: () => (snapshotMaxAgeMs > 0 ? freshSnapshot(dir, { repo, maxAgeMs: snapshotMaxAgeMs, now: now() }) : null) ?? refreshSnapshot(dir, gh, config.root, { now, identity }),
     } : null,

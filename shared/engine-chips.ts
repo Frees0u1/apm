@@ -20,8 +20,11 @@ export function engineChips(s: EngineStatus, runtime: readonly RuntimeEntry[] | 
   if (state === "error") return errorChips(s, now);
   const lastTick = s.panel?.health?.lastTick;
   const holds = (runtime ?? []).filter((e) => e.kind === "hold" && !e.expired).length;
+  // The fseventsd memory (host-load.mjs hostFseventsd): a signal beside the state, so it shows during a pause too.
+  const fsevents = s.panel?.hostFseventsd;
   return [
     ...stateChips(state, s, now),
+    ...(fsevents ? [chip("fseventsd", `fseventsd ${(fsevents.rssMB / 1024).toFixed(1)} GB: run sudo killall fseventsd`, "warn", "Gauge")] : []),
     ...(holds ? [chip("holds", `${holds} ${holds === 1 ? "hold" : "holds"}`, "warn", "CirclePause")] : []),
     ...(live === false ? [chip("live", "Live updates off", "warn", "WifiOff")] : []),
     ...(lastTick ? [chip("tick", `Tick ${ago(lastTick, now)}`, "muted")] : []),

@@ -155,8 +155,11 @@ engine:
     maxLoadPerCore: 4      # 5 minute load average divided by the number of cores; a coarse second limit
     memoryPressure: warn   # macOS memory pressure level: warn, critical, or off
     holdMinutes: 10        # how long one pause lasts; the engine extends it while the overload stays
+    fseventsdMaxMB: 1024   # fseventsd memory in MB above which doctor and the board warn; 0 = no warning
     testSlots: null        # how many `apm-flow test` runs go at one time on the host; 0 = no limit; null = 1 per 6 cores
 ```
+
+`fseventsdMaxMB` does not affect the guard. On macOS the engine reads the memory of the file event daemon `fseventsd` each tick. That daemon can grow to many GB after a burst of file events, and it does not recover by itself. When the memory is above the limit, `apm-flow doctor` shows the warning `host.fseventsd`, and the board shows a chip such as `fseventsd 9.2 GB: run sudo killall fseventsd`. The command needs root, so you run it. The warning pauses nothing and never fails doctor. `0` turns the warning off. On another system, or when `ps` fails, there is no warning.
 
 `testSlots` does not affect the guard. It limits the full test runs of the implementers: `apm-flow test` runs `commands.test` in the checkout root, and it first waits for a free slot that all checkouts of the host share. Use a whole number of 0 or more. `0` turns the slot off. `null` gives one slot for each 6 cores, and at least 1. `CI` set also turns the slot off. When `commands.test` is empty, `apm-flow test` prints a warning, takes no slot and exits 0. See [Test slots](development.md#test-slots).
 

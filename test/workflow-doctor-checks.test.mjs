@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { blockedCheck, checksCheck, commandsTestCheck, depsCheck, depsState, pluginPinCheck, providerUserRulesCheck, reviewPathsCheck, runDoctor, verificationUiCheck } from "../workflow/lib/doctor.mjs";
+import { blockedCheck, checksCheck, commandsTestCheck, depsCheck, depsState, fseventsdCheck, pluginPinCheck, providerUserRulesCheck, reviewPathsCheck, runDoctor, verificationUiCheck } from "../workflow/lib/doctor.mjs";
 import { DEFAULT_DOMAINS } from "../shared/config-schema.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
 import { useLocalProfile } from "./profile-helper.mjs";
@@ -285,6 +285,24 @@ test("host.dns: doctor names a process with no name resolution and its fix; --of
   assert.deepEqual(asked, ["api.github.com", "api.github.com"]);
   assert.equal(dns({ probe: probe(false), offline: true }), undefined);
   assert.equal(dns({ probe: { run: () => ({ ok: false, out: "" }), which: () => "" } }), undefined, "a probe without the resolver skips the check");
+});
+
+test("host.fseventsd: doctor warns over the limit and names the fix and root; it never fails doctor (#2264)", (t) => {
+  const cwd = orderRepo("apm-doctor-fsevents-");
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  const probe = (fseventsdRss) => ({ ...orderProbe, ...(fseventsdRss ? { fseventsdRss } : {}) });
+  const found = (p) => runDoctor({ cwd, probe: p, offline: true }).find((r) => r.id === "host.fseventsd");
+  const big = found(probe(() => ({ rssMB: 9216 })));
+  assert.equal(big.ok, false);
+  assert.equal(big.level, "warn");
+  assert.match(big.detail, /9216 MB.*limit 1024 MB/);
+  assert.match(big.fix, /sudo killall fseventsd/);
+  assert.match(big.fix, /needs root/);
+  assert.equal(found(probe(() => ({ rssMB: 300 }))).ok, true, "under the limit");
+  assert.equal(found(probe(() => null)), undefined, "no reading: no result");
+  assert.equal(found(probe()), undefined, "a probe without the reader skips the check");
+  assert.equal(fseventsdCheck({ engine: { hostLoad: { fseventsdMaxMB: 0 } } }, probe(() => ({ rssMB: 9216 }))), null, "limit 0 turns it off");
+  assert.equal(fseventsdCheck({ engine: { hostLoad: { fseventsdMaxMB: 100 } } }, probe(() => ({ rssMB: 150 }))).ok, false, "the key sets the limit");
 });
 
 test("reviewPathsCheck: warns for a critical path or an own domain glob that matches no tracked file", () => {
