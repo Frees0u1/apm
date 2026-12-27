@@ -149,7 +149,7 @@ test("approvalConfirmation: passing verdict, verdicts disabled, and draft design
 });
 
 test("Reviews places routine verification in Working and keeps completed verdicts and manual reviews in place", () => {
-  const pr = (number: number) => ({ repo: "O/R", number, column: "review" as const, draft: false, verdict: "none" as const, manual: false });
+  const pr = (number: number) => ({ repo: "O/R", number, column: "review" as const, draft: false, verdict: "none" as const, manual: false, managed: true });
   const pending = { pr: 1, issue: null, title: null, since: null };
   const inbox = inboxSchema.parse({ repo: "o/r", decisions: [], permissions: [], noVerdict: [pending, { ...pending, pr: 4 }, { ...pending, pr: 5 }], error: null });
   const { runs, queued } = runsFeedSchema.parse({
