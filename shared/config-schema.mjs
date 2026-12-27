@@ -861,8 +861,11 @@ export function validateRuntimeEntry(e, { repoFile } = {}) {
     else if (!n) errors.push(`runtime override: "${e.key}" is not a config key`);
     else if (n.scope === "repo") errors.push(`runtime override: "${e.key}" is a repository fact; change it in ${repoFile ?? ".github/apm.example.yml"} by PR`);
     // A value that reaches a key of the home `repo` counts too, also when the key named is a parent (`dispatch.backlog`).
-    else if (repoFile && keysOfHome(e.value, "repo", e.key).length) errors.push(`runtime override: "${keysOfHome(e.value, "repo", e.key)[0]}" is a repository fact; change it in ${repoFile} by PR`);
-    else errors.push(...validateValue(e.value, n, splitKey(e.key)).errors);
+    else {
+      const [hit] = repoFile ? keysOfHome(e.value, "repo", e.key) : [];
+      if (hit) errors.push(`runtime override: "${hit}" is a repository fact; change it in ${repoFile} by PR`);
+      else errors.push(...validateValue(e.value, n, splitKey(e.key)).errors);
+    }
   }
   return errors;
 }
