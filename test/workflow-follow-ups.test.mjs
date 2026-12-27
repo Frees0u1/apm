@@ -214,8 +214,10 @@ test("seen --at marks the report on screen only: a newer report stays unseen and
   assert.equal(markFollowUpSeen(st, "fu-1", { now: NOW + 9000, at: later }).seenAt, later);
   // Without --at the current time stands, as before.
   assert.equal(markFollowUpSeen(st, "fu-1", { now: NOW + 9000 }).seenAt, new Date(NOW + 9000).toISOString());
-  // An invalid time is refused and stores nothing.
+  // An invalid time, and a time later than now, are refused and store nothing.
   assert.throws(() => markFollowUpSeen(st, "fu-1", { at: "not a time" }), code("INVALID_FOLLOW_UP"));
+  assert.throws(() => markFollowUpSeen(st, "fu-1", { now: NOW + 9000, at: new Date(NOW + 9001).toISOString() }), code("INVALID_FOLLOW_UP"));
+  assert.equal(markFollowUpSeen(st, "fu-1", { now: NOW + 9000, at: new Date(NOW + 9000).toISOString() }).seenAt, new Date(NOW + 9000).toISOString(), "an at equal to now is fine");
   assert.equal(getFollowUp(st, "fu-1").seenAt, new Date(NOW + 9000).toISOString());
 });
 
