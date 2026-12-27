@@ -18,24 +18,33 @@ You do not watch each agent session or copy prompts between them. Agents cannot 
 
 ## Why APM
 
-- **Use all of your subscriptions.** Many agents work at the same time. When one account reaches its quota, the work moves to another account. This repository merged 51 PRs in 24 hours.[^throughput]
-- **Every change gets checked.** Each change gets local tests, an independent review, a verifier check and GitHub CI. Only the commit that you approve merges.[^merge]
+- **Agents work as a team.** A planner, an implementer, reviewers and a verifier hand one issue to each other. The agent that writes the code never reviews its own work.
+- **Every change gets checked.** Each change gets local tests, an independent review, a verifier check and GitHub CI. You approve one exact commit, and the engine merges it on a fresh `main`.[^merge]
+- **Use all of your subscriptions.** Six agent CLIs share the work.[^providers] When one account reaches its quota, the next one continues. This repository merged 51 PRs in 24 hours.[^throughput]
+- **A supervisor keeps the work moving.** In Copilot mode it advises on each decision. In Autopilot mode it answers routine requests, approves qualified PRs and wakes you only when it must.[^supervisor]
+- **You set the rules.** Each role gets only the access it needs. You add `allow`, `ask` and `deny` entries. No agent can push to `main` or merge.[^permissions]
+- **It learns.** A bug fix comes with the check that would have caught the bug, when such a check is possible. The verifier keeps the lessons. You name the skills that each job must use, and the verifier checks that each run used them.
 - **GitHub stays the record.** Issue states, review comments and approvals are labels and comments in GitHub. Your team needs no new tool.
-- **Use the agents you have.** APM supports Claude Code, Codex, CodeBuddy Code, Antigravity CLI, OpenCode, Muse and custom CLIs.[^providers]
-- **Each role gets only the access it needs.** APM blocks a push to `main` and a merge by an agent.[^permissions]
-- **A supervisor agent watches the work.** It reports progress, gives advice, and can answer routine requests for you.[^supervisor]
 
 ## From issue to merged code
 
-![Delivery flow: queue, dispatch, implementation and tests, review and verification, maintainer approval, merge and cleanup](docs/assets/readme-delivery-flow-en.png)
+![One issue from Ready to merged. The planner, implementer, reviewers and verifier hand off the work. The engine runs each step, and you approve one exact commit. Below: the three supervisor modes. In Idle you answer every request. In Copilot the supervisor advises. In Autopilot it answers routine requests](docs/assets/readme-delivery-flow-en.png)
 
 1. **Dispatch.** Move an issue to `Ready`. The engine selects it by priority and dependencies and starts an agent.[^dispatch]
 2. **Build and review.** The agent writes code and runs tests in its own Git worktree, then opens a PR. Other agents review and verify the PR.
-3. **Merge.** You approve on the board. The engine merges the PR, closes the issue and cleans up. When an agent needs a decision, it asks you on the board. Other work continues.
+3. **Merge.** You approve on the board, or the supervisor approves in Autopilot mode. The engine merges the PR, closes the issue and cleans up. When an agent needs a decision, it asks on the board. Other work continues.
+
+## Highlights
+
+| | |
+|---|---|
+| <img alt="Roles, not prompts: each agent gets a role and only the permissions of that role" src="docs/assets/readme-feature-roles-en.jpg"> | <img alt="Approved, merged, cleaned up: the engine lands each PR on a fresh main, one at a time" src="docs/assets/readme-feature-ship-en.jpg"> |
+| <img alt="Every agent, one pool: six agent CLIs share the work, and the next one continues when one runs out of quota" src="docs/assets/readme-feature-pool-en.jpg"> | <img alt="It runs while you sleep: the supervisor modes Idle, Copilot and Autopilot, with an Autopilot log" src="docs/assets/readme-feature-supervisor-en.jpg"> |
+| <img alt="It learns: a fix ships with the check that catches it, and the verifier remembers the lesson" src="docs/assets/readme-feature-learns-en.jpg"> | <img alt="Your skills, enforced: the config names the skills each job must use, and the verifier checks the evidence" src="docs/assets/readme-feature-skills-en.jpg"> |
 
 ## The board
 
-One board shows the progress, decisions and PRs of all your repositories. It also works on a phone.
+One board shows the progress, decisions and PRs of all your repositories. It works on a phone and in a browser, in English or Simplified Chinese.
 
 | Agents: where each issue is | For you: what waits for you |
 |---|---|
@@ -84,9 +93,9 @@ To contribute, read [Contributing](CONTRIBUTING.md), [Agent instructions](AGENTS
 [^paseo]: The APM engine and the board run as a Paseo plugin. The `apm-flow` CLI works without Paseo for setup, status and configuration. The delivery loop needs Paseo.
 [^throughput]: The APM bot opened 41 of the 51 PRs. One Pro-tier account can merge about 4–8 small PRs per day (an estimate). See [Throughput](docs/workflow.md#throughput) for the measurement method.
 [^merge]: The engine merges only when the verifier passes and CI is green on the current `main`. See the [merge spec](workflow/spec/merge.md).
-[^providers]: Each role can use a different provider, model and quota pool, with automatic fallback. See the [provider reference](docs/configuration.md#provider-reference).
+[^providers]: APM supports Claude Code, Codex, CodeBuddy Code, Antigravity CLI, OpenCode, Muse and custom CLIs. Each role can use a different provider, model and quota pool, with automatic fallback. See the [provider reference](docs/configuration.md#provider-reference).
 [^permissions]: The permission rules apply whatever the prompt says. Agents write to GitHub through a GitHub App, not through your personal account. Each GitHub post passes a privacy check.
 [^supervisor]: The supervisor has three modes: `idle` (off), `copilot` (advice only) and `autopilot` (it answers routine permission requests and approves qualified PRs under strict rules).
 [^dispatch]: The engine reads queue priority, dependencies, free capacity and provider quota. It sends a large issue to a planner agent first.
-[^screenshots]: `npm run screenshots` makes the screenshots from fixture data. `scripts/readme-hero/render.mjs` makes the top image.
+[^screenshots]: `npm run screenshots` makes the screenshots from fixture data. `scripts/readme-hero/render.mjs` makes the top image, and `scripts/readme-flow/render.mjs` makes the delivery image. The Highlights images are frames of the APM promo video.
 [^setup]: If `apm-flow setup` prints `STOP`, do its instruction and run it again. Then ask your agent to run the `apm-setup` skill. To update the plugin, run `paseo plugin update apm --ref v<version>`.

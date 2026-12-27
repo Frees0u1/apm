@@ -1,0 +1,139 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #F5F6F8; --ink: #0B1933; --body: #4A5468; --foot: #9097A6; --line: #E3E7EE;
+    --midnight: #0F1F6B; --blue: #3B82F6; --g2: #69A5FF; --amber: #F59E0B; --green: #10B981; --red: #EF6A6A;
+    --grad: linear-gradient(100deg, #0F1F6B 0%, #3B82F6 55%, #69A5FF 100%);
+  }
+  html, body { width: 1600px; height: 1300px; overflow: hidden; }
+  body {
+    font-family: "Inter", -apple-system, "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", sans-serif;
+    color: var(--ink); background: var(--bg); position: relative;
+  }
+  .glow { position: absolute; inset: 0; background: radial-gradient(55% 40% at 50% 30%, rgba(59,130,246,.10), transparent 70%), radial-gradient(45% 35% at 50% 86%, rgba(59,130,246,.07), transparent 70%); }
+  .grad { background-image: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+
+  header { position: absolute; top: 58px; left: 0; right: 0; text-align: center; }
+  .label { color: var(--body); font-size: 22px; font-weight: 600; letter-spacing: -.2px; }
+  h1 { font-size: 76px; font-weight: 800; letter-spacing: -2.6px; line-height: 1.08; margin-top: 8px; }
+  .zh h1 { letter-spacing: 0; }
+  .line { margin-top: 14px; font-size: 22px; color: var(--ink); font-weight: 500; }
+
+  /* engine rail */
+  .rail { position: absolute; left: 90px; right: 90px; top: 300px; height: 40px; display: flex; align-items: center; }
+  .rail .tag { flex: none; font: 700 13px/1 "SF Mono", Menlo, ui-monospace, monospace; letter-spacing: 1.6px; color: #fff; background: var(--grad); padding: 9px 12px; border-radius: 9px; }
+  .rail .bar { flex: 1; height: 2px; margin-left: 14px; background: linear-gradient(90deg, rgba(59,130,246,.55), rgba(105,165,255,.25)); position: relative; }
+  .rail .note { position: absolute; right: 0; top: -26px; font-size: 15px; color: var(--body); font-weight: 500; }
+
+  /* stage track */
+  .track { position: absolute; left: 90px; right: 90px; top: 356px; display: grid; grid-template-columns: repeat(7, 1fr); gap: 14px; }
+  .stage { position: relative; background: #fff; border-radius: 22px; padding: 22px 18px 20px; box-shadow: 0 10px 28px rgba(15,31,107,.08), 0 0 0 1px rgba(15,31,107,.05); text-align: center; height: 246px; }
+  .stage.you { background: linear-gradient(180deg, #FFFFFF, #F1F6FF); box-shadow: 0 10px 28px rgba(15,31,107,.10), 0 0 0 2px rgba(59,130,246,.45); }
+  .stage .av { height: 58px; display: flex; justify-content: center; align-items: flex-end; gap: 4px; }
+  .stage .name { margin-top: 14px; font-size: 26px; font-weight: 800; letter-spacing: -.6px; }
+  .stage .role { margin-top: 4px; font-size: 15px; font-weight: 700; }
+  .stage .desc { margin-top: 10px; font-size: 15px; line-height: 1.38; color: var(--body); }
+  .stage .dot { position: absolute; top: -24px; left: 50%; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; background: var(--blue); box-shadow: 0 0 0 4px rgba(59,130,246,.16); }
+  .stage .dot::after { content: ""; position: absolute; left: 4px; top: 10px; width: 2px; height: 14px; background: rgba(59,130,246,.35); }
+  .arrow { position: absolute; top: 474px; width: 14px; height: 2px; background: rgba(15,31,107,.28); }
+  .arrow::after { content: ""; position: absolute; right: -1px; top: -4px; border: 5px solid transparent; border-left: 7px solid rgba(15,31,107,.35); border-right: 0; }
+
+  /* rework loop + needs-you lane */
+  svg.loops { position: absolute; left: 0; top: 0; overflow: visible; }
+  .loopnote { position: absolute; font-size: 15px; font-weight: 600; color: #C2410C; text-align: center; }
+  .asknote { position: absolute; font-size: 15px; font-weight: 600; color: var(--blue); }
+
+  /* modes */
+  .modes-h { position: absolute; top: 740px; left: 0; right: 0; text-align: center; }
+  .modes-h .t { font-size: 40px; font-weight: 800; letter-spacing: -1.2px; }
+  .zh .modes-h .t { letter-spacing: 0; }
+  .modes-h .s { margin-top: 8px; font-size: 19px; color: var(--body); font-weight: 500; }
+  .modes { position: absolute; left: 90px; right: 90px; top: 860px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 26px; }
+  .mode { background: #fff; border-radius: 24px; padding: 26px 26px 22px; box-shadow: 0 10px 28px rgba(15,31,107,.08), 0 0 0 1px rgba(15,31,107,.05); height: 330px; position: relative; }
+  .mode.auto { box-shadow: 0 14px 34px rgba(15,31,107,.12), 0 0 0 2px rgba(59,130,246,.5); }
+  .mode .top { display: flex; align-items: center; justify-content: space-between; }
+  .mode .mname { font: 700 14px/1 "SF Mono", Menlo, ui-monospace, monospace; letter-spacing: 1.6px; color: var(--body); text-transform: uppercase; }
+  .mode .who { display: flex; gap: 6px; align-items: flex-end; }
+  .mode .big { margin-top: 12px; font-size: 32px; font-weight: 800; letter-spacing: -.9px; line-height: 1.12; }
+  .zh .mode .big { letter-spacing: 0; }
+  .mode .rows { margin-top: 12px; display: grid; gap: 6px; }
+  .mode .r { display: flex; gap: 10px; font-size: 15px; line-height: 1.35; color: var(--body); }
+  .mode .r b { flex: none; width: 92px; color: var(--ink); font-weight: 700; }
+
+  /* mini decision card */
+  .card { position: absolute; left: 26px; right: 26px; bottom: 22px; border-radius: 14px; background: #F7F9FC; border: 1px solid var(--line); padding: 12px 14px; font-size: 13.5px; }
+  .card .h { font-weight: 700; color: var(--ink); display: flex; gap: 8px; align-items: center; }
+  .card .h code { font: 600 12.5px "SF Mono", Menlo, ui-monospace, monospace; background: #EEF2F8; padding: 1px 6px; border-radius: 6px; color: var(--ink); }
+  .card .btns { margin-top: 9px; display: flex; gap: 8px; align-items: center; }
+  .btn { font-weight: 600; font-size: 12.5px; padding: 5px 11px; border-radius: 8px; border: 1px solid #D8DEE8; color: var(--ink); background: #fff; }
+  .btn.deny { color: #C0392B; border-color: #F2C4C0; }
+  .btn.on { background: var(--blue); border-color: var(--blue); color: #fff; box-shadow: 0 0 0 3px rgba(59,130,246,.18); }
+  .card .adv { margin-top: 8px; font-size: 12.5px; color: #1E40AF; background: #EAF2FF; border-radius: 8px; padding: 6px 9px; }
+  .card .done { display: flex; gap: 8px; align-items: center; color: var(--ink); font-weight: 600; }
+  .card .done + .done { margin-top: 7px; }
+  .card .done em { font-style: normal; color: var(--foot); font-weight: 500; font-family: "SF Mono", Menlo, ui-monospace, monospace; font-size: 12px; }
+  .ping { margin-left: auto; font-size: 12px; font-weight: 600; color: #B45309; background: #FEF3C7; padding: 3px 8px; border-radius: 999px; }
+
+  .foot { position: absolute; left: 140px; right: 140px; bottom: 30px; text-align: center; color: var(--foot); font-size: 15px; line-height: 1.5; }
+</style>
+</head>
+<body>
+<div class="glow"></div>
+<header>
+  <div class="label" id="label"></div>
+  <h1 class="grad" id="h1"></h1>
+  <div class="line" id="line"></div>
+</header>
+<div class="rail"><span class="tag" id="engineTag"></span><div class="bar"><span class="note" id="engineNote"></span></div></div>
+<div class="track" id="track"></div>
+<svg class="loops" id="loops" width="1600" height="1300"></svg>
+<div class="loopnote" id="loopNote"></div>
+<div class="asknote" id="askNote"></div>
+<div class="modes-h"><div class="t" id="modesT"></div><div class="s" id="modesS"></div></div>
+<div class="modes" id="modes"></div>
+<div class="foot" id="foot"></div>
+<script>
+const C = window.COPY;
+if (C.lang === "zh") document.body.classList.add("zh");
+const COL = { you: "#0F1F6B", planner: "#E07A4F", impl: "#2BB3A3", reviewer: "#5B8DEF", verifier: "#8B5CF6", engine: "#3B82F6", sup: "#E5B43C", off: "#C9CED8" };
+const robot = (col, s = 46, wait = false) => `<svg width="${s}" height="${s * 1.15}" viewBox="0 0 40 46"><line x1="20" y1="2" x2="20" y2="9" stroke="${col}" stroke-width="2"/><circle cx="20" cy="3" r="3" fill="${wait ? "#F59E0B" : "#10B981"}"/><rect x="4" y="9" width="32" height="22" rx="7" fill="${col}"/><rect x="9" y="14" width="22" height="11" rx="4" fill="#15161A"/><circle cx="15" cy="19.5" r="2.4" fill="#E8F1FF"/><circle cx="25" cy="19.5" r="2.4" fill="#E8F1FF"/><rect x="11" y="33" width="18" height="9" rx="3" fill="${col}" opacity=".75"/></svg>`;
+const person = (s = 46, col = COL.you) => `<svg width="${s}" height="${s * 1.15}" viewBox="0 0 40 46"><circle cx="20" cy="13" r="9" fill="${col}"/><path d="M3 44c0-10 7.6-17 17-17s17 7 17 17z" fill="${col}"/></svg>`;
+const gear = (s = 46) => `<svg width="${s}" height="${s * 1.15}" viewBox="0 0 40 46"><defs><linearGradient id="gg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0F1F6B"/><stop offset="1" stop-color="#69A5FF"/></linearGradient></defs><g transform="translate(20 25)"><path fill="url(#gg)" d="M-3.5-19h7l1.2 5.2 4.6 1.9 4.6-2.8 4.9 4.9-2.8 4.6 1.9 4.6 5.2 1.2v7l-5.2 1.2-1.9 4.6 2.8 4.6-4.9 4.9-4.6-2.8-4.6 1.9-1.2 5.2h-7l-1.2-5.2-4.6-1.9-4.6 2.8-4.9-4.9 2.8-4.6-1.9-4.6-5.2-1.2v-7l5.2-1.2 1.9-4.6-2.8-4.6 4.9-4.9 4.6 2.8 4.6-1.9z"/><circle r="6.5" fill="#fff"/></g></svg>`;
+const check = (col = "#10B981") => `<svg width="18" height="18" viewBox="0 0 24 24"><circle cx="12" cy="12" r="11" fill="${col}"/><path d="M7 12.5l3.2 3.2L17 9" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const $ = (id) => document.getElementById(id);
+for (const k of ["label", "h1", "line", "engineTag", "engineNote", "loopNote", "askNote", "modesT", "modesS", "foot"]) $(k).innerHTML = C[k];
+
+const av = { you: person(), planner: robot(COL.planner), impl: robot(COL.impl), reviewer: robot(COL.reviewer, 40) + robot(COL.reviewer, 40), verifier: robot(COL.verifier), engine: gear() };
+const roleCol = { you: COL.you, planner: COL.planner, impl: COL.impl, reviewer: COL.reviewer, verifier: COL.verifier, engine: COL.engine };
+$("track").innerHTML = C.stages.map(([key, name, role, desc]) => `<div class="stage ${key === "you" ? "you" : ""}"><span class="dot"></span><div class="av">${av[key]}</div><div class="name">${name}</div><div class="role" style="color:${roleCol[key]}">${role}</div><div class="desc">${desc}</div></div>`).join("");
+
+// arrows between stage cards, rework loop (Review/Verify back to Build), and the decision lane under the track
+const cards = [...document.querySelectorAll(".stage")].map((e) => e.getBoundingClientRect());
+for (let i = 0; i < cards.length - 1; i++) {
+  const a = document.createElement("div"); a.className = "arrow";
+  a.style.left = `${cards[i].right - 1}px`; a.style.width = `${cards[i + 1].left - cards[i].right + 1}px`;
+  document.body.appendChild(a);
+}
+const cx = (r) => (r.left + r.right) / 2, bot = cards[0].bottom;
+const build = cards[2], review = cards[3], verify = cards[4], plan = cards[1];
+const yLoop = bot + 46;
+let svg = `<defs><marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#EA7A3B"/></marker><marker id="ab" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#3B82F6"/></marker></defs>`;
+svg += `<path d="M ${cx(verify)} ${bot + 6} V ${yLoop} H ${cx(build)} V ${bot + 10}" fill="none" stroke="#EA7A3B" stroke-width="2.4" stroke-dasharray="7 6" marker-end="url(#ah)"/>`;
+svg += `<path d="M ${cx(review)} ${bot + 6} V ${yLoop}" fill="none" stroke="#EA7A3B" stroke-width="2.4" stroke-dasharray="7 6"/>`;
+$("loopNote").style.left = `${cx(build) - 40}px`; $("loopNote").style.width = `${cx(verify) - cx(build) + 80}px`; $("loopNote").style.top = `${yLoop + 8}px`;
+// decision lane: questions from Plan, Build, Review go down to the modes section
+const yAsk = 712;
+for (const r of [plan, build]) svg += `<path d="M ${cx(r) - 34} ${bot + 6} V ${yAsk - 2}" fill="none" stroke="#3B82F6" stroke-width="2" stroke-dasharray="2 5" stroke-linecap="round" marker-end="url(#ab)" opacity=".75"/>`;
+$("askNote").style.left = `${cx(plan) - 260}px`; $("askNote").style.top = `${yAsk - 30}px`; $("askNote").style.width = "200px"; $("askNote").style.textAlign = "right";
+$("loops").innerHTML = svg;
+
+const whoIcons = { idle: person(30) + robot(COL.off, 28), copilot: person(30) + robot(COL.sup, 28), auto: robot(COL.sup, 30) + person(26, "#C9CED8") };
+$("modes").innerHTML = C.modes.map((m) => `<div class="mode ${m.key === "auto" ? "auto" : ""}"><div class="top"><span class="mname">${m.name}</span><span class="who">${whoIcons[m.key]}</span></div><div class="big ${m.key === "auto" ? "grad" : ""}">${m.big}</div><div class="rows"><div class="r"><b>${C.supLabel}</b><span>${m.sup}</span></div><div class="r"><b>${C.youLabel}</b><span>${m.you}</span></div></div><div class="card">${m.card}</div></div>`).join("");
+window.CHECK = check;
+</script>
+</body>
+</html>
