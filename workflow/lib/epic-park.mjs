@@ -43,6 +43,10 @@ export function setEpicParked({ gh, config, issue, parked, env = process.env, lo
   const refused = authorize({ config, env, loginOf });
   if (refused) throw new Error(refused);
   if (!Number.isInteger(issue) || issue <= 0) throw new Error("the target is an issue number (a positive integer)");
+  // gh follows GH_REPO over the checkout. The maintainer check and the snapshot belong to the checkout's repository.
+  const repo = repoSlug(config.root);
+  const override = String(env.GH_REPO ?? "").trim().replace(/^https?:\/\/[^/]+\//, "").replace(/\.git$/, "");
+  if (override && override.toLowerCase() !== repo.toLowerCase()) throw new Error(`GH_REPO names ${override}, but this checkout is ${repo}; unset GH_REPO`);
   let view;
   try {
     view = gh.json("issue", "view", String(issue), "--json", "number,state,labels");
@@ -62,7 +66,7 @@ export function setEpicParked({ gh, config, issue, parked, env = process.env, lo
   }
   if (dir) {
     try {
-      patchSnapshot(dir, repoSlug(config.root), issue, parked ? [...have, PARKED_LABEL] : have.filter((l) => l !== PARKED_LABEL));
+      patchSnapshot(dir, repo, issue, parked ? [...have, PARKED_LABEL] : have.filter((l) => l !== PARKED_LABEL));
     } catch (e) {
       ignore("the label is written on GitHub; a busy or unreadable snapshot is refetched at the next refresh", e);
     }

@@ -9,6 +9,7 @@ import { parkedWork } from "../workflow/lib/parked.mjs";
 import { readSnapshot, writeSnapshot, SNAPSHOT_VERSION } from "../workflow/lib/engine/snapshot.mjs";
 import { repoSlug } from "../workflow/lib/state.mjs";
 import { MANIFEST } from "../workflow/lib/manifest.mjs";
+import { runCli } from "./cli-run-helper.mjs";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "apm-epic-root-"));
 const config = { maintainers: ["alice"], root };
@@ -136,6 +137,33 @@ test("a snapshot that cannot be updated does not fail a write that already succe
   const gh = fakeGh(epicView());
   assert.deepEqual(run(gh, { dir: file }), { issue: 5, parked: true, changed: true });
   assert.equal(writes(gh).length, 1);
+});
+
+test("a GH_REPO for another repository is refused before any gh call; the checkout's own repository is fine", () => {
+  const gh = fakeGh(epicView());
+  assert.throws(() => run(gh, { env: { GH_REPO: "other/repo" } }), /GH_REPO names other\/repo/);
+  assert.equal(gh.calls.length, 0);
+  const own = fakeGh(epicView());
+  assert.equal(run(own, { env: { GH_REPO: repoSlug(root).toUpperCase() } }).changed, true);
+  assert.equal(run(fakeGh(epicView()), { env: { GH_REPO: `https://github.com/${repoSlug(root)}.git` } }).changed, true);
+});
+
+test("CLI: --json is an accepted flag, and the target must be exactly one number", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "apm-epic-cli-"));
+  try {
+    for (const argv of [["epic", "park", "-5", "6"], ["epic", "release", "5", "6"], ["epic", "park"], ["epic", "park", "x"], ["epic", "toggle", "5"]]) {
+      const r = await runCli(argv, { cwd });
+      assert.notEqual(r.code, 0, argv.join(" "));
+      assert.match(r.stderr, /epic park <n> \[--json\] \| epic release <n> \[--json\]/, argv.join(" "));
+    }
+    for (const argv of [["epic", "park", "5", "--json"], ["epic", "release", "5", "--json"]]) {
+      const r = await runCli(argv, { cwd });
+      assert.doesNotMatch(r.stderr, /unknown flag/, argv.join(" "));
+      assert.doesNotMatch(r.stderr, /epic park <n> \[--json\] \| epic release/, "the arguments are valid; the failure is the missing repository");
+    }
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
+  }
 });
 
 test("the manifest gives epic to no role", () => {
