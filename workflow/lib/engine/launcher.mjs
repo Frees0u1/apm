@@ -22,7 +22,7 @@ import { COMMIT, VERSION } from "../skills.mjs";
 import { handoverRange, readBinding, turnText } from "./implementers.mjs";
 import { readReview, reviewSummary } from "./reviews.mjs";
 import { listRuns } from "./runs.mjs";
-import { FOLLOW_UP_FENCE, FOLLOW_UP_SCHEMA, FOLLOW_UP_STATUSES, getFollowUp } from "./follow-ups.mjs";
+import { FOLLOW_UP_FENCE, FOLLOW_UP_SCHEMA, FOLLOW_UP_STATUSES, REPORT_LIMITS as L, getFollowUp } from "./follow-ups.mjs";
 import { skillHints, skillsOf } from "../skill-check.mjs";
 import { SIGNALS } from "./subscription.mjs";
 import { readSnapshot } from "./snapshot.mjs";
@@ -180,6 +180,8 @@ function taskLines(job, config) {
       ];
     }
     case "follow-up": {
+      // The last report in one line. A v2 report adds what waited on the maintainer; an old entry (no `v`) has the v1 fields.
+      const lastReportLine = (r) => `Last report (${r.at}): status ${r.status}; ${r.summary}${r.needsYou?.length ? `; needs you: ${r.needsYou.map((n) => n.reason).join(" / ")}` : ""}${r.action ? `; action: ${r.action}` : ""}`;
       // The role brief: a follow-up run needs no skill. job.followUpRecord is the record the launcher read.
       const f = job.followUpRecord ?? {};
       const last = f.reports?.at(-1);
@@ -188,10 +190,13 @@ function taskLines(job, config) {
         `Question: ${f.question ?? "(the record has no question)"}`,
         `Subject: ${f.subject == null ? "none" : `issue or PR #${f.subject}`}`,
         ...(f.hints?.length ? ["Hints:", ...f.hints.map((h) => `- ${h}`)] : []),
-        last ? `Last report (${last.at}): status ${last.status}; ${last.summary}${last.action ? `; action: ${last.action}` : ""}` : "Last report: none, this is the first.",
+        last ? lastReportLine(last) : "Last report: none, this is the first.",
         "You are in your own checkout of the default branch. Read only: write nothing to GitHub (no comment, label, review or issue), edit no file, run no `apm-flow request file`. Use `gh` and `git` to read.",
         "If you find a new problem, put it in `action`. Do not file it yourself.",
-        `End your final message with one \`\`\`${FOLLOW_UP_FENCE} JSON block (see below). \`changes\` lists what changed since the last report, or is empty.`,
+        `End your final message with one \`\`\`${FOLLOW_UP_FENCE} JSON block (see below), format v2. The maintainer reads it on a phone, so keep every line short and put the numbers in the parts, not in prose.`,
+        `Parts: \`summary\` is one headline of one line (no line break) and at most ${L.summary} characters. \`needsYou\` lists at most ${L.needsYou} things that wait on the maintainer, each with a \`reason\` and an \`action\` (at most ${L.reason} and ${L.action} characters) and a \`ref\` (\`{ kind: "issue" or "pr", number }\`, or null).`,
+        `\`items\` lists at most ${L.items} issues or PRs, each with \`ref\`, \`title\` (at most ${L.title}), \`stage\` (${L.stage}), \`blocker\` (${L.blocker}, or null) and \`next\` (${L.next}). Never repeat a full issue title: shorten it. \`metrics\` lists at most ${L.metrics} figures, each \`label\` (${L.label}) and \`value\` (${L.value}, with its unit or trend).`,
+        `\`changes\` lists at most ${L.changes} lines of ${L.change} characters: what changed since the last report, or empty. Each array can be empty. A limit counts characters. A report over a limit is refused.`,
       ];
     }
     default:
@@ -285,7 +290,7 @@ export function reportContract(job, run, stablePrefix = false) {
       "## Your answer",
       "",
       "Nothing you write goes to GitHub: the engine reads your answer and stores it. Use repository-relative paths; put no token or private machine detail in it.",
-      `Your final message ends with exactly one \`\`\`${FOLLOW_UP_FENCE} fenced JSON block, nothing after it. Set "run": "${run}"; status is one of ${FOLLOW_UP_STATUSES.join(", ")}; summary is a non-empty string; changes is a list of strings; action is a string or null.`,
+      `Your final message ends with exactly one \`\`\`${FOLLOW_UP_FENCE} fenced JSON block, nothing after it. Set "run": "${run}"; v is 2; status is one of ${FOLLOW_UP_STATUSES.join(", ")}; give every field of the schema: summary, needsYou, items, metrics, changes and action (null when there is no new problem). Obey each length and count limit.`,
       ...(job.continued ? [] : ["The block follows this JSON Schema:", "", "```json", JSON.stringify(FOLLOW_UP_SCHEMA), "```"]),
     ].join("\n");
   }
@@ -319,7 +324,7 @@ export function codexOutputSchema(job, run) {
   // Strict mode: every property required, no conditional keywords, run fixed. A follow-up's `action` is nullable already.
   if (job.role === "follow-up") {
     const { $schema, title, ...schema } = FOLLOW_UP_SCHEMA;
-    return { ...schema, properties: { ...schema.properties, v: { type: "integer", enum: [1] }, run: { type: "string", enum: [run] }, action: { type: ["string", "null"] } } };
+    return { ...schema, properties: { ...schema.properties, v: { type: "integer", enum: [2] }, run: { type: "string", enum: [run] } } };
   }
   const routes = ROUTES[job.role];
   const nullable = (type) => ({ type: [type, "null"] });

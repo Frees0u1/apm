@@ -8,13 +8,13 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useContext, useEffect, useState, type ReactNode } from "react";
 import { Animated, Text, View } from "react-native";
 import { configGet, followUpRemove, followUpReport, followUpSchedule, followUpSeen, profileSave } from "../shared/contracts";
-import { valueAt, type FollowUpRow } from "../shared/panel.ts";
+import { valueAt, type FollowUpRef, type FollowUpRow } from "../shared/panel.ts";
 import { answered } from "./answered";
 import { RepoEnginesContext } from "./RepoEngines";
 import { useT, type Translate } from "./i18n";
 import { Btn, Empty, InlineError, msg, open, Press, Sheet, Switch, useUi } from "./kit";
 import {
-  clockText, formatScheduleDays, latestReport, nextShown, reportRunState, reportsNewestFirst, scheduleState, SCHEDULE_LABEL, selectedRow, skipKind, SKIP_LABEL, statusText, unseenCardKey, whenText,
+  clockText, formatScheduleDays, isV2Report, latestReport, nextShown, REF_LABEL, refUrl, reportRunState, reportsNewestFirst, scheduleState, SCHEDULE_LABEL, selectedRow, skipKind, SKIP_LABEL, statusText, unseenCardKey, whenText,
   type FollowUpReport, type NextShown,
 } from "./follow-ups";
 import { EditScheduleSheet } from "./FollowUpForms";
@@ -96,16 +96,87 @@ function ItemRow({ f, first, selected, env, onOpen }: { f: FollowUpRow; first: b
   );
 }
 
-// The summary, the changes and the action of one report.
-function ReportBody({ r }: { r: FollowUpReport }) {
+// The number of an issue or a PR, a link to its GitHub page in the selected repository.
+function RefLink({ repo, target }: { repo: string; target: FollowUpRef }) {
+  const { c } = useUi();
+  const t = useT();
+  return (
+    <Press accessibilityRole="link" accessibilityLabel={t(REF_LABEL[target.kind], { n: target.number })} hitSlop={6} onPress={() => open(refUrl(repo, target))}>
+      <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.accent }}>#{target.number}</Text>
+    </Press>
+  );
+}
+
+function ReportGroup({ title, children }: { title: string; children: ReactNode }) {
+  const { c } = useUi();
+  return (
+    <View style={{ gap: space[1] }}>
+      <Text accessibilityRole="header" style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, fontWeight: "600", color: c.foregroundMuted }}>{title}</Text>
+      {children}
+    </View>
+  );
+}
+
+// One report. A v2 report shows its headline, then Needs you, changes, items, metrics and the action, each in its own group and
+// with no group when it is empty. Text wraps: no line needs a horizontal scroll. A v1 entry shows its summary, changes and action.
+function ReportBody({ r, repo }: { r: FollowUpReport; repo: string }) {
   const { c } = useUi();
   const t = useT();
   const text = { fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground } as const;
+  const muted = { fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted } as const;
+  const wrap = { flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", columnGap: space[2] } as const;
+  if (!isV2Report(r)) {
+    return (
+      <View style={{ gap: space[1] }}>
+        <Text style={text}>{r.summary}</Text>
+        <Text style={text}><Text style={{ fontWeight: "600" }}>{t("followUp.changes")}  </Text>{r.changes.length ? r.changes.join(" ") : t("followUp.none")}</Text>
+        <Text style={text}><Text style={{ fontWeight: "600" }}>{t("followUp.action")}  </Text>{r.action ?? t("followUp.none")}</Text>
+      </View>
+    );
+  }
   return (
-    <View style={{ gap: space[1] }}>
-      <Text style={text}>{r.summary}</Text>
-      <Text style={text}><Text style={{ fontWeight: "600" }}>{t("followUp.changes")}  </Text>{r.changes.length ? r.changes.join(" ") : t("followUp.none")}</Text>
-      <Text style={text}><Text style={{ fontWeight: "600" }}>{t("followUp.action")}  </Text>{r.action ?? t("followUp.none")}</Text>
+    <View style={{ gap: space[3] }}>
+      <Text style={{ ...text, fontWeight: "600" }}>{r.summary}</Text>
+      {r.needsYou.length ? (
+        <ReportGroup title={t("followUp.needsYou")}>
+          {r.needsYou.map((n, i) => (
+            <View key={i} style={{ gap: space[1] }}>
+              <View style={wrap}>
+                {n.ref ? <RefLink repo={repo} target={n.ref} /> : null}
+                <Text style={{ ...text, flexShrink: 1 }}>{n.reason}</Text>
+              </View>
+              <Text style={{ ...muted, flexShrink: 1 }}>{n.action}</Text>
+            </View>
+          ))}
+        </ReportGroup>
+      ) : null}
+      {r.changes.length ? <ReportGroup title={t("followUp.changes")}>{r.changes.map((x, i) => <Text key={i} style={text}>{x}</Text>)}</ReportGroup> : null}
+      {r.items.length ? (
+        <ReportGroup title={t("followUp.items")}>
+          {r.items.map((it, i) => (
+            <View key={i} style={{ gap: space[1] }}>
+              <View style={wrap}>
+                <RefLink repo={repo} target={it.ref} />
+                <Text style={{ ...text, flexShrink: 1 }}>{it.title}</Text>
+                <Text style={muted}>{it.stage}</Text>
+              </View>
+              {it.blocker ? <Text style={{ ...muted, color: c.statusWarning }}>{t("followUp.blocker")}  {it.blocker}</Text> : null}
+              <Text style={muted}>{t("followUp.nextStep")}  {it.next}</Text>
+            </View>
+          ))}
+        </ReportGroup>
+      ) : null}
+      {r.metrics.length ? (
+        <ReportGroup title={t("followUp.metrics")}>
+          {r.metrics.map((m, i) => (
+            <View key={i} style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", columnGap: space[3] }}>
+              <Text style={{ ...muted, flexShrink: 1 }}>{m.label}</Text>
+              <Text style={{ ...text, fontWeight: "600", flexShrink: 1 }}>{m.value}</Text>
+            </View>
+          ))}
+        </ReportGroup>
+      ) : null}
+      {r.action ? <ReportGroup title={t("followUp.action")}><Text style={text}>{r.action}</Text></ReportGroup> : null}
     </View>
   );
 }
@@ -176,7 +247,7 @@ function ReportPane({ f, env, busy, failure, onReport, onRemove, onToggleSchedul
           {shown ? <StatusTag status={shown.status} /> : null}
           {earlier ? <Btn kind="quiet" label={t("followUp.latest")} a11y={t("followUp.latestA11y")} onPress={() => setPicked(null)} /> : null}
         </View>
-        {shown ? <ReportBody r={shown} /> : <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{t("followUp.noReports")}</Text>}
+        {shown ? <ReportBody r={shown} repo={env.repo} /> : <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{t("followUp.noReports")}</Text>}
       </View>
       {reports.length > 1 ? (
         <View style={{ gap: space[1] }}>

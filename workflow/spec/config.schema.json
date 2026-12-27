@@ -11,6 +11,7 @@
         "minLength": 1
       },
       "x-apm-scope": "repo",
+      "x-apm-home": "repo",
       "description": "GitHub logins whose signals count; @owner is the origin owner",
       "default": []
     },
@@ -20,33 +21,39 @@
         "app"
       ],
       "x-apm-scope": "policy",
+      "x-apm-home": "settings",
       "default": "human"
     },
     "appSlug": {
       "type": "string",
       "x-apm-scope": "policy",
+      "x-apm-home": "settings",
       "default": ""
     },
     "agentPrefix": {
       "type": "boolean",
       "x-apm-scope": "repo",
+      "x-apm-home": "repo",
       "default": true
     },
     "handoverPreflight": {
       "type": "boolean",
       "x-apm-scope": "repo",
+      "x-apm-home": "repo",
       "description": "Add the advisory handover preflight to implementer implementation and reviewer-findings turns",
       "default": true
     },
     "skillPreflight": {
       "type": "boolean",
       "x-apm-scope": "repo",
+      "x-apm-home": "repo",
       "description": "Add the skill pre-check to the advisory handover preflight; without handoverPreflight: true it has no effect",
       "default": true
     },
     "promptLayoutExperiment": {
       "type": "boolean",
       "x-apm-scope": "repo",
+      "x-apm-home": "repo",
       "description": "Retired no-op from the concluded stable prompt prefix experiment (original layout is always used)",
       "default": false
     },
@@ -54,11 +61,13 @@
       "type": "string",
       "minLength": 1,
       "x-apm-scope": "repo",
+      "x-apm-home": "repo",
       "default": "agent/issue-"
     },
     "worktreeDir": {
       "type": "string",
       "x-apm-scope": "repo",
+      "x-apm-home": "repo",
       "default": ".worktrees"
     },
     "worktreeSeeds": {
@@ -91,12 +100,14 @@
         ]
       },
       "x-apm-scope": "repo",
+      "x-apm-home": "repo",
       "description": "repo-relative directories to clone from the primary checkout into new implementer worktrees with copy-on-write; each entry is a path string or { path, lockfiles }",
       "default": []
     },
     "dependsPattern": {
       "type": "string",
       "x-apm-scope": "repo",
+      "x-apm-home": "repo",
       "default": "Depends on #(\\d+)"
     },
     "issueTypes": {
@@ -105,6 +116,7 @@
         "type": "string"
       },
       "x-apm-scope": "repo",
+      "x-apm-home": "repo",
       "default": []
     },
     "intake": {
@@ -119,7 +131,8 @@
           "default": ""
         }
       },
-      "x-apm-scope": "repo"
+      "x-apm-scope": "repo",
+      "x-apm-home": "repo"
     },
     "submit": {
       "type": "object",
@@ -131,11 +144,13 @@
           "default": "en"
         }
       },
-      "x-apm-scope": "any"
+      "x-apm-scope": "any",
+      "x-apm-home": "repo"
     },
     "nativeStatus": {
       "type": "boolean",
       "x-apm-scope": "repo",
+      "x-apm-home": "repo",
       "default": false
     },
     "commands": {
@@ -155,7 +170,8 @@
           "default": ""
         }
       },
-      "x-apm-scope": "repo"
+      "x-apm-scope": "repo",
+      "x-apm-home": "repo"
     },
     "checks": {
       "type": "object",
@@ -192,6 +208,7 @@
         "pattern": "^[a-z][a-z0-9-]*$"
       },
       "x-apm-scope": "repo",
+      "x-apm-home": "repo",
       "description": "the repository's own checks, name to one plain command (for example typecheck: go vet ./...), or to {command, paths} for a check that applies only when the diff touches one of the paths globs; the implementer runs them and its policy pre-allows them",
       "default": {}
     },
@@ -230,6 +247,7 @@
         ]
       },
       "x-apm-scope": "repo",
+      "x-apm-home": "repo",
       "description": "what a change under some paths must show: a unique name (the PR body's `Verification: <name>` section), the artifact the PR body carries and the one plain command that makes it (for example paths client/** and artifact Before/After screenshots from npm run screenshots); the verifier reads it, the implementer runs the command, and the broker treats it as a test",
       "default": []
     },
@@ -249,7 +267,8 @@
           "default": []
         }
       },
-      "x-apm-scope": "any"
+      "x-apm-scope": "any",
+      "x-apm-home": "repo"
     },
     "docSkills": {
       "type": "object",
@@ -260,6 +279,7 @@
         "pattern": "^[a-z]{2,3}(-[A-Za-z0-9]+)*$"
       },
       "x-apm-scope": "any",
+      "x-apm-home": "repo",
       "description": "language tag (en, zh-CN) to the writing skill for text in that language; an empty value turns that language off",
       "default": {}
     },
@@ -272,6 +292,7 @@
         }
       },
       "x-apm-scope": "any",
+      "x-apm-home": "repo",
       "description": "when true, the implementer runs ponytail-review before handover and records a Self-review entry, and the verifier checks both the entry and the ponytail-review skill-load evidence"
     },
     "followUps": {
@@ -283,7 +304,8 @@
           "default": true
         }
       },
-      "x-apm-scope": "policy"
+      "x-apm-scope": "policy",
+      "x-apm-home": "settings"
     },
     "schedule": {
       "type": "object",
@@ -309,7 +331,8 @@
           "default": true
         }
       },
-      "x-apm-scope": "policy"
+      "x-apm-scope": "policy",
+      "x-apm-home": "settings"
     },
     "review": {
       "type": "object",
@@ -321,12 +344,14 @@
             "minLength": 1
           },
           "x-apm-scope": "policy",
+          "x-apm-home": "profile",
           "default": []
         },
         "maxReviewers": {
           "type": "integer",
           "minimum": 1,
           "x-apm-scope": "policy",
+          "x-apm-home": "profile",
           "default": 2
         },
         "domains": {
@@ -355,6 +380,7 @@
             ]
           },
           "x-apm-scope": "repo",
+          "x-apm-home": "repo",
           "default": [
             {
               "name": "frontend",
@@ -400,6 +426,7 @@
             "minLength": 1
           },
           "x-apm-scope": "repo",
+          "x-apm-home": "repo",
           "description": "globs whose change needs at least one reviewer in the plan",
           "default": []
         }
@@ -410,6 +437,7 @@
       "type": "string",
       "pattern": "^\\S+$",
       "x-apm-scope": "repo",
+      "x-apm-home": "repo",
       "default": "/approve"
     },
     "report": {
@@ -421,11 +449,13 @@
           "default": "en"
         }
       },
-      "x-apm-scope": "policy"
+      "x-apm-scope": "policy",
+      "x-apm-home": "settings"
     },
     "verifierMemory": {
       "type": "string",
       "x-apm-scope": "repo",
+      "x-apm-home": "repo",
       "default": ".github/apm/verifier-memory.md"
     },
     "board": {
@@ -444,7 +474,8 @@
           "default": ""
         }
       },
-      "x-apm-scope": "repo"
+      "x-apm-scope": "repo",
+      "x-apm-home": "repo"
     },
     "dispatch": {
       "type": "object",
@@ -498,6 +529,7 @@
             "auto",
             "plan"
           ],
+          "x-apm-home": "settings",
           "default": "accept-edits"
         },
         "maxOpenIssues": {
@@ -564,6 +596,7 @@
               "items": {
                 "type": "string"
               },
+              "x-apm-home": "repo",
               "default": []
             }
           }
@@ -584,10 +617,12 @@
               "default": 15
             }
           },
+          "x-apm-home": "settings",
           "description": "Non-blocking mode: release role capacity and maxOpenIssues slots when work waits on the maintainer past waitMinutes"
         }
       },
-      "x-apm-scope": "policy"
+      "x-apm-scope": "policy",
+      "x-apm-home": "profile"
     },
     "balancer": {
       "type": "object",
@@ -608,7 +643,8 @@
           "default": 50
         }
       },
-      "x-apm-scope": "policy"
+      "x-apm-scope": "policy",
+      "x-apm-home": "profile"
     },
     "quota": {
       "type": "object",
@@ -677,7 +713,8 @@
           "default": {}
         }
       },
-      "x-apm-scope": "policy"
+      "x-apm-scope": "policy",
+      "x-apm-home": "settings"
     },
     "stats": {
       "type": "object",
@@ -712,7 +749,8 @@
           "default": {}
         }
       },
-      "x-apm-scope": "policy"
+      "x-apm-scope": "policy",
+      "x-apm-home": "settings"
     },
     "providers": {
       "type": "object",
@@ -751,7 +789,8 @@
                   "minItems": 1
                 }
               ]
-            }
+            },
+            "x-apm-home": "profile"
           },
           "roles": {
             "type": "object",
@@ -779,7 +818,8 @@
                 "setup",
                 "follow-up"
               ]
-            }
+            },
+            "x-apm-home": "profile"
           },
           "efforts": {
             "type": "object",
@@ -791,7 +831,8 @@
                 "xhigh",
                 "max"
               ]
-            }
+            },
+            "x-apm-home": "profile"
           },
           "quotaGroup": {
             "type": "string"
@@ -872,7 +913,8 @@
                         "minItems": 1
                       }
                     ]
-                  }
+                  },
+                  "x-apm-home": "profile"
                 },
                 "roles": {
                   "type": "object",
@@ -900,7 +942,8 @@
                       "setup",
                       "follow-up"
                     ]
-                  }
+                  },
+                  "x-apm-home": "profile"
                 },
                 "efforts": {
                   "type": "object",
@@ -912,7 +955,8 @@
                       "xhigh",
                       "max"
                     ]
-                  }
+                  },
+                  "x-apm-home": "profile"
                 },
                 "quotaGroup": {
                   "type": "string"
@@ -962,6 +1006,7 @@
         }
       },
       "x-apm-scope": "policy",
+      "x-apm-home": "settings",
       "default": {}
     },
     "notify": {
@@ -970,6 +1015,7 @@
         "type": "string"
       },
       "x-apm-scope": "policy",
+      "x-apm-home": "settings",
       "default": []
     },
     "notifications": {
@@ -1101,6 +1147,7 @@
         }
       },
       "x-apm-scope": "policy",
+      "x-apm-home": "settings",
       "description": "which notifications push, which only go to the inbox and which stay off (workflow/spec/notify.md)"
     },
     "engine": {
@@ -1224,7 +1271,8 @@
           "description": "the host load guard: no new work while the host is overloaded"
         }
       },
-      "x-apm-scope": "policy"
+      "x-apm-scope": "policy",
+      "x-apm-home": "settings"
     },
     "state": {
       "type": "object",
@@ -1236,7 +1284,8 @@
           "default": 30
         }
       },
-      "x-apm-scope": "policy"
+      "x-apm-scope": "policy",
+      "x-apm-home": "settings"
     },
     "verifier": {
       "type": "object",
@@ -1253,7 +1302,8 @@
           "default": 2
         }
       },
-      "x-apm-scope": "policy"
+      "x-apm-scope": "policy",
+      "x-apm-home": "settings"
     },
     "supervisor": {
       "type": "object",
@@ -1307,6 +1357,7 @@
         }
       },
       "x-apm-scope": "policy",
+      "x-apm-home": "settings",
       "description": "the supervisor agent's provider, model (default: the provider's middle tier) and reasoning effort, and when the engine replaces its agent with a fresh one; the live mode (idle, copilot, autopilot) lives in runtime state (supervisor-mode.json)"
     },
     "permissions": {
@@ -1368,6 +1419,7 @@
               "*"
             ]
           },
+          "x-apm-home": "repo",
           "description": "ordered rules per role (`*` = every role), first match wins; a later layer's rules come first and the kit's defaults last. An item may carry id, until, reason, by and at. A rule past its until has no effect, and `*` rules come after the role's rules. An older apm-flow ignores until and rejects `*` (workflow/spec/config.md, workflow/spec/permissions.md)",
           "default": {}
         },
@@ -1381,6 +1433,7 @@
               "type": "null"
             }
           ],
+          "x-apm-home": "settings",
           "description": "notify once when a permission request has waited this long for the maintainer (30s, 5m, 1h; null = never)",
           "default": "5m"
         },
@@ -1394,6 +1447,7 @@
               "type": "null"
             }
           ],
+          "x-apm-home": "settings",
           "description": "notify a second time about a permission request that waited this long; the run keeps waiting (null = no second notification)",
           "default": "60m"
         },
@@ -1403,6 +1457,7 @@
             "type": "string",
             "minLength": 1
           },
+          "x-apm-home": "settings",
           "description": "absolute directories (or ~/…) every role may read, as it reads its worktree; never written or run from; credential directories stay denied (workflow/spec/permissions.md)",
           "default": []
         },
@@ -1412,6 +1467,7 @@
             "type": "string",
             "pattern": "^([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z]([a-z0-9-]*[a-z0-9])?$"
           },
+          "x-apm-home": "repo",
           "description": "host names (lowercase, no scheme, port, path or wildcard) whose https pages every role may fetch, with their subdomains; the kit lists official documentation and package-registry sites (workflow/spec/permissions.md)",
           "default": [
             "developer.mozilla.org",
@@ -1434,6 +1490,7 @@
             "minimum": 1,
             "maximum": 65535
           },
+          "x-apm-home": "settings",
           "description": "TCP ports (1 to 65535) on loopback (127.0.0.1, [::1], localhost) that the implementer may reach with curl; never list a board, webhook or Paseo daemon port (6767, 8787, 8790 and PASEO_LISTEN are always refused) (workflow/spec/permissions.md)",
           "default": []
         },
@@ -1467,6 +1524,7 @@
               "supervisor"
             ]
           },
+          "x-apm-home": "settings",
           "description": "replace a role policy's capability list (workflow/spec/permissions.md)",
           "default": {}
         },
@@ -1493,6 +1551,7 @@
               "default": "24h"
             }
           },
+          "x-apm-home": "settings",
           "description": "Propose a local allow entry for repeated once answers to rule gaps"
         },
         "repeatedDenials": {
@@ -1518,6 +1577,7 @@
               "default": "24h"
             }
           },
+          "x-apm-home": "settings",
           "description": "detect repeated identical rule-gap broker denials (not deliberate forbidden-capability, kit, configured or manifest denies) and raise one rule-gap decision card per (role, shape)"
         }
       },
@@ -1563,6 +1623,7 @@
         ]
       },
       "x-apm-scope": "repo",
+      "x-apm-home": "repo",
       "default": []
     }
   }

@@ -1,4 +1,4 @@
-// npm run screenshots [-- --out <dir> --views tasks,reviews,agents,sidebar --states live,history --themes light,dark --sizes wide,phone --ref origin/main --lang zh-CN --motion reduce --frames press,view,sheet,move,count,settings,agents --to Stats --from "For you"]
+// npm run screenshots [-- --out <dir> --views tasks,reviews,agents,sidebar --states live,history --themes light,dark --sizes wide,phone --ref origin/main --lang zh-CN --motion reduce --frames press,view,sheet,move,follow-up-report,count,settings,agents --to Stats --from "For you"]
 // Renders client/ (the real ApmScreen on react-native-web, fixture data, no Paseo) in the installed Chrome and writes one
 // PNG per view, size and theme to <dir> (default .apm/tmp/shots), named <view>-<size>-<theme>.png. With --ref <git ref> the
 // client and shared code come from that commit (for the Before images) and this checkout's script and fixtures render it.
@@ -9,7 +9,7 @@
 // useReduceMotion reads), so translate and scale must land at once and only fades remain. Without it motion is as shipped.
 // --frames press,view,sheet,move,count records one interaction as a numbered frame sequence instead of one picture per view:
 // <name>-<size>-<theme>-<NN>.png every ~40 ms, with frames.json (the time of each frame in ms from the start of the action). press holds
-// a button down and lets go, view switches to the tab --to names (default Stats) from the tab --from names (default For you), settings opens the gear pane, sheet opens and closes New request, move moves a card to another state
+// a button down and lets go, view switches to the tab --to names (default Stats) from the tab --from names (default For you), settings opens the gear pane, sheet opens and closes New request, follow-up-report opens the follow-up list and its report (the `follow-ups` scenario), move moves a card to another state
 // through the Move sheet, count answers a decision so the Reviews count changes, agents types issue 219 in the Agents footer's
 // Issue history and opens its task brief (agents-<size>-NN.png: the line has one theme, so the name has none). The sheet frames show the screenshot stand-in, not
 // the Paseo host sheet.
@@ -31,6 +31,7 @@ const settle = (page) => waitForSettled(() => page.evaluate(readPage));
 // A click or scroll that only opens a view's extra state: when the control is not there, the shot shows the view as it is.
 const optionalStep = (e) => ignore("optional UI step; the shot shows the view as it is when the control is missing", e);
 
+/* global document, window */ // the --check-overflow function runs in the page
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const argv = process.argv.slice(2);
 const args = Object.fromEntries(argv.flatMap((a, i) => (a.startsWith("--") ? [[a.slice(2), argv[i + 1]]] : [])));
@@ -66,7 +67,7 @@ const LABEL_KEY = { tasks: "shell.tab.tasks", reviews: "shell.tab.reviews", apm:
 const FRAMES = list(args.frames, "");
 // The page states of the exit frames (agents-harness.tsx, ?then=).
 const EXIT_STATE = { "exit-ship": "live&then=ship", "exit-plan": "planned-shut&then=plan" };
-const MOTIONS = ["normal", "reduce"], FRAME_NAMES = ["press", "view", "sheet", "move", "move-sheet", "count", "settings", "permissions", "agents", "exit-ship", "exit-plan"];
+const MOTIONS = ["normal", "reduce"], FRAME_NAMES = ["press", "view", "sheet", "move", "move-sheet", "follow-up-report", "count", "settings", "permissions", "agents", "exit-ship", "exit-plan"];
 if (args.motion && !MOTIONS.includes(args.motion)) { console.error(`--motion takes ${MOTIONS.join(" or ")}, not "${args.motion}".`); process.exit(1); }
 const parsedLang = parseLangArg(args);
 if (!parsedLang.ok) { console.error(parsedLang.error); process.exit(1); }
@@ -148,7 +149,7 @@ async function recordFrames(browser, tmp, name, size, theme) {
   const line = name === "agents" || name.startsWith("exit-"); // the Agents tab page: one theme of its own, so its files carry no theme
   const page = await browser.newPage({ viewport: { width: s.width, height: s.height }, deviceScaleFactor: 1, reducedMotion: reduce ? "reduce" : "no-preference" });
   page.on("pageerror", (e) => failures.push(e.stack || String(e)));
-  await page.goto(line ? `file://${path.join(tmp, "agents.html")}?state=${EXIT_STATE[name] ?? "live"}${s.compact ? "&compact=1" : ""}${langParam}` : `file://${path.join(tmp, "index.html")}?theme=${theme}${s.compact ? "&compact=1" : ""}${langParam}`);
+  await page.goto(line ? `file://${path.join(tmp, "agents.html")}?state=${EXIT_STATE[name] ?? "live"}${s.compact ? "&compact=1" : ""}${langParam}` : `file://${path.join(tmp, "index.html")}?theme=${theme}${s.compact ? "&compact=1" : ""}${name === "follow-up-report" ? "&scenario=follow-ups" : ""}${langParam}`);
   await page.waitForTimeout(1200);
   if (line) await settle(page);
   const click = (n) => page.getByRole("button", { name: n }).first().click({ timeout: 3000 });
@@ -197,6 +198,14 @@ async function recordFrames(browser, tmp, name, size, theme) {
   } else if (name === "sheet") {
     const newReq = await ensureNewRequest();
     await shoot(1); await click(newReq); await shoot(10); await page.keyboard.press("Escape"); await shoot(10);
+  } else if (name === "follow-up-report") {
+    // The follow-up report of the `follow-ups` scenario opens from the list: on a wide screen beside it, on a phone in a sheet.
+    await shoot(1);
+    await page.getByLabel(/^Open the follow-up list/).first().click({ timeout: 3000 });
+    await page.waitForTimeout(400);
+    await shoot(1);
+    await page.getByLabel("Open the report of Do all queued PRs appear on the board?").first().click({ timeout: 3000 });
+    await shoot(14);
   } else if (name === "move") {
     const inProgress = await tr(page, "tasks.column.working", "In progress");
     const moveRe = patternFromTemplate(await tr(page, "tasks.card.moveA11y", "Move #__NUM__", { number: "__NUM__" }), { __NUM__: "\\d+" });
@@ -416,6 +425,22 @@ try {
           break;
         }
         if (!found) throw new Error(`No screenshot scroll target in ${view}: ${scrollTargets.join(", ")}`);
+      }
+      // --check-overflow "<first text>,<last text>": fails the run when an element inside the smallest container that holds both texts
+      // sticks out of the right edge of the viewport (a line that needs a sideways scroll).
+      if (args["check-overflow"]) {
+        const [first, last] = args["check-overflow"].split(",").map((t) => t.trim());
+        const wide = await page.evaluate(([x, y]) => {
+          const byText = (t) => [...document.querySelectorAll("body *")].find((el) => el.children.length === 0 && el.textContent?.trim() === t);
+          const start = byText(x), end = byText(y);
+          let box = start;
+          while (box && end && !box.contains(end)) box = box.parentElement;
+          if (!start || !end || !box) return ["no container for the texts"];
+          return [box, ...box.querySelectorAll("*")].filter((el) => el.getBoundingClientRect().right > window.innerWidth + 1 && el.getBoundingClientRect().width > 0)
+            .slice(0, 5).map((el) => `${el.tagName} ${Math.round(el.getBoundingClientRect().right)}px "${(el.textContent ?? "").slice(0, 40)}"`);
+        }, [first, last]);
+        console.log(`overflow ${size} ${theme}: ${wide.length ? wide.join("; ") : "none"}`);
+        if (wide.length) failures.push(`overflow ${size} ${theme}: ${wide.join("; ")}`);
       }
       const file = path.join(out, `${[scenario, view].filter(Boolean).join("-")}-${size}-${theme}${openText ? "-open" : ""}${reduce ? "-reduce" : ""}.png`);
       await page.screenshot({ path: file });

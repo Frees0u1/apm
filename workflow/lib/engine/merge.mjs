@@ -36,7 +36,7 @@ import { verifierOverrideOf } from "./verifier-loop.mjs";
 import { runtimeGates } from "./admit.mjs";
 import { deliveryFacts } from "./delivery-facts.mjs";
 import { postEvent, readBinding, refusalText, syncMainText, unbind } from "./implementers.mjs";
-import { closesOpenIssue } from "./link.mjs";
+import { closesOpenIssue, refersTo } from "./link.mjs";
 
 // What the gate reports when no verdict was needed or given. Never carried over a sync as a real verdict.
 export const WAIVED_VERDICT = "approved without a verdict";
@@ -215,13 +215,13 @@ export async function mergerOf(engine) {
 // `gh pr view --json files` stops at 100 files; a larger PR's files come from the paginated REST list.
 export function ghMergedFacts(gh) {
   return (pr) => {
-    const p = gh.json("pr", "view", String(pr), "--json", "state,title,mergeCommit,baseRefName,files,changedFiles,mergedAt");
+    const p = gh.json("pr", "view", String(pr), "--json", "state,title,body,mergeCommit,baseRefName,files,changedFiles,mergedAt,closingIssuesReferences");
     let files = (p.files || []).map((f) => f.path);
     if (p.state === "MERGED" && p.changedFiles > files.length) {
       const pages = gh.json("api", `repos/{owner}/{repo}/pulls/${pr}/files?per_page=100`, "--paginate", "--slurp") || [];
       files = pages.flat().map((f) => f.filename);
     }
-    return { merged: p.state === "MERGED", sha: p.mergeCommit?.oid ?? null, title: p.title ?? null, base: p.baseRefName ?? null, files, mergedAt: p.mergedAt ?? null };
+    return { merged: p.state === "MERGED", sha: p.mergeCommit?.oid ?? null, title: p.title ?? null, body: p.body ?? null, closes: (p.closingIssuesReferences || []).map((c) => c.number), base: p.baseRefName ?? null, files, mergedAt: p.mergedAt ?? null };
   };
 }
 const factsOf = async (engine, gh, pr) => (engine.mergedFacts ? engine.mergedFacts(pr) : ghMergedFacts(gh)(pr));
@@ -462,17 +462,32 @@ async function cleanUp(engine, gh, rec, facts) {
     });
   }
   let issue = null;
+  // A merge of a stage: the PR refers to the issue (`Refs #n`) and does not close it, so the issue stays open and a
+  // planner plans what is left (the same `apm:stage-accepted` record a stage card writes).
+  // A closing keyword in the body counts too, so a lagging GitHub read of the closing references never keeps a finished issue open.
+  // Facts saved before `closes` existed (a merged record resumed after an upgrade) have no list: they close, as before.
+  const closing = rec.issue && ((facts.closes || []).includes(rec.issue) || new RegExp(`\\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\\s*:?\\s+#${rec.issue}\\b`, "i").test(facts.body ?? ""));
+  const stage = Boolean(rec.issue) && Array.isArray(facts.closes) && !closing && refersTo(facts.body, rec.issue, { title: facts.title ?? "" });
+  let staged = false;
   if (rec.issue) {
     await step(`close issue #${rec.issue}`, () => {
       const i = gh.json("api", `repos/{owner}/{repo}/issues/${rec.issue}`);
       issue = i ?? null;
+      // Only an open issue waits for the next stage; a closed one takes the close path below (label cleared, tracker checked).
+      if (stage && i?.state === "open") {
+        const posted = gh.issueItems(rec.issue).some((c) => (c.body || "").includes(`Merged stage PR #${rec.pr} `) && /<!--\s*apm:stage-accepted\s*-->/.test(c.body || ""));
+        if (!posted) gh.comment(rec.issue, `${marker("stage-accepted")}\nMerged stage PR #${rec.pr} at ${facts.sha ?? "(unknown)"} by the APM engine. It refers to #${rec.issue} without closing it: a planner plans the work that is left.`);
+        gh.setState(rec.issue, STATES, "Ready"); // lifecycle: merge-stage
+        staged = true;
+        return;
+      }
       if (i?.state === "open") {
         gh.comment(rec.issue, `${marker("done")}\nMerged in PR #${rec.pr} at ${facts.sha ?? "(unknown)"} by the APM engine.`);
         gh.gh("issue", "close", String(rec.issue));
       }
       gh.setState(rec.issue, STATES, null); // lifecycle: merge-close
     });
-    await step(`close the tracker of #${rec.issue}`, () => closeFinishedTracker(gh, rec.issue));
+    if (!staged) await step(`close the tracker of #${rec.issue}`, () => closeFinishedTracker(gh, rec.issue));
   }
   await step(`clear the state of PR #${rec.pr}`, () => gh.setState(rec.pr, STATES, null)); // lifecycle: merge-close-pr
   let memory = null;

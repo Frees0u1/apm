@@ -84,6 +84,8 @@ Setup
                                             one-time migrations, a dry run unless --apply. The state rename (docs/configuration.md):
                                             the label, open issues and PRs, live engine state and config;
                                             --apply needs a dispatch-wide pause; --all does every registered repository.
+                                            The grant step moves each grant of permissions.yml to an allow entry (needs no pause;
+                                            apm-flow before 0.7.4 ignores entries).
                                             The v1 import (only without an active profile): ${CONFIG_PATH} into a local profile (default
                                             "default", made active), PAUSED*, deferred.txt, holds/ and override*.json
                                             into runtime entries, open agents.md lines into runs in state lost; dry

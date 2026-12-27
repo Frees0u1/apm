@@ -3,6 +3,7 @@
 // No Node imports: the client loads it. The RPC contracts are in contracts.ts.
 import { z } from "zod";
 import { poolName } from "./burn-rate.ts";
+import { followUpRefSchema, followUpReportSchema, type FollowUpRef } from "./follow-up-report.ts";
 import { shortSha as rawShortSha } from "./helpers.mjs";
 import { FOR_YOU_CATEGORIES, IN_FLIGHT_STAGES } from "./for-you.mjs";
 import { showValue } from "./panel-settings.ts";
@@ -371,9 +372,7 @@ export const supervisorInboxSchema = z.object({
 export type SupervisorInbox = z.infer<typeof supervisorInboxSchema>;
 
 // One follow-up record for the board (workflow/lib/engine/panel.mjs `followUpRows`). It leaves out `question` and `hints`.
-export const followUpReportSchema = z.object({
-  at: z.string(), run: z.string().nullable().optional(), status: z.string(), summary: z.string().default(""), changes: z.array(z.string()).default([]), action: z.string().nullable().default(null), error: z.string().optional(),
-});
+export { followUpReportSchema, followUpRefSchema, type FollowUpRef };
 export const followUpRowSchema = z.object({
   id: z.string(),
   title: z.string(),
