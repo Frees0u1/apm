@@ -2236,6 +2236,11 @@ test("broker: busybox/toybox xargs and GNU parallel are never local-command, esc
     "echo /etc/hosts | busybox env xargs cat",
     "echo /etc/hosts | /usr/bin/parallel -j4 cat",
     "echo /etc/hosts | env parallel -j4 cat",
+    "echo /etc/hosts | exec -a worker parallel cat",
+    "echo /etc/hosts | exec -c -a worker parallel cat",
+    "echo /etc/hosts | stdbuf -o L busybox xargs cat",
+    "echo /etc/hosts | stdbuf --output L toybox xargs cat",
+    "echo /etc/hosts | stdbuf -i 0 -o L parallel cat",
     "echo /etc/hosts | busybox env -S 'xargs cat'",
     "echo /etc/hosts | toybox -- eval 'xargs cat'",
   ];

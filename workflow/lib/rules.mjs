@@ -158,9 +158,23 @@ const WRAPPERS = {
   command: (w) => w.slice(/^--?/.test(w[1] ?? "") ? 2 : 1),
   nohup: (w) => w.slice(1),
   time: (w) => w.slice(/^--?/.test(w[1] ?? "") ? 2 : 1),
-  exec: (w) => w.slice(/^--?/.test(w[1] ?? "") ? 2 : 1),
+  exec: (w) => {
+    let i = 1;
+    while (i < w.length && w[i].startsWith("-")) {
+      if (w[i] === "--") { i += 1; break; }
+      i += /^-[cl]*a$/.test(w[i]) ? 2 : 1;
+    }
+    return w.slice(i);
+  },
   nice: (w) => w.slice(w[1] === "-n" ? 3 : /^-\d+$/.test(w[1] ?? "") ? 2 : 1),
-  stdbuf: (w) => { let i = 1; while (w[i]?.startsWith("-")) i += 1; return w.slice(i); },
+  stdbuf: (w) => {
+    let i = 1;
+    while (i < w.length && w[i].startsWith("-")) {
+      if (w[i] === "--") { i += 1; break; }
+      i += /^(?:-[ioe]|--(?:input|output|error))$/.test(w[i]) ? 2 : 1;
+    }
+    return w.slice(i);
+  },
   timeout: (w) => {
     let i = 1;
     while (i < w.length && w[i].startsWith("-")) i += /^(?:-s|--signal|-k|--kill-after)$/.test(w[i]) ? 2 : 1;
