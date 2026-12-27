@@ -35,6 +35,10 @@ const STARTS_WORK = ["implementer", "planner"];
 // A new-issue start (not a turn of a bound implementer, a PR-attached run, or a continuation of in-flight work).
 export const isNewWork = (job) => STARTS_WORK.includes(job.role) && (job.phase ?? ROLE_PHASE[job.role]) === ROLE_PHASE[job.role] && !job.pr && !job.continuation && !job.turn;
 
+// A start the parked-epic rule judges: new work, and also any planner start for an issue, with or without a PR
+// (`apm-flow start planner 10 --pr 30` still plans issue 10).
+const startsParkable = (job) => isNewWork(job) || (job.role === "planner" && !job.continuation && !job.turn);
+
 // Capacity counts runs only: for implementers, the ones running a turn. A bound implementer waiting for its next turn
 // takes no slot; dispatch.maxOpenIssues bounds how many issues hold a binding (default twice the implementer cap).
 // The follow-up role never runs two at once, whatever the config says: its runs read one shared question list.
@@ -118,7 +122,7 @@ function unforcedGates(job, ctx, reasons) {
 // parked epic, or on its split child, never starts. --force does not skip it. A bound turn is not new work. When the
 // open issues could not be read, eligibility is unknown and the start waits.
 function parkedGate(job, ctx, reasons) {
-  if (!isNewWork(job) || !job.issue) return;
+  if (!startsParkable(job) || !job.issue) return;
   if (ctx.parkedUnknown) reasons.push(`parked: cannot read the open issues to check Epic:Parked for #${job.issue}`);
   else if (ctx.parked?.has(job.issue)) reasons.push(`${parkedReason(ctx.parked, job.issue)}: new work on #${job.issue} waits until Epic:Parked is removed`);
 }
@@ -385,7 +389,7 @@ export function orphanSlots(state, runs, exceptIssue = null) {
 // ConfigStore (runtime layer). opts: { gh, job, now, issue,
 // openIssues, providerStatus }. ctx.plan is the plan gate's input (plan.mjs planState, plus `split`) for a new
 // implementer, null otherwise.
-export function gatherAdmitContext(config, dir, { state = filesState(dir), store = null, gh = null, job = {}, now = Date.now(), issue = undefined, pr = undefined, openIssues = undefined, parked = undefined, providerStatus = null, skillsDrift = [] } = {}) {
+export function gatherAdmitContext(config, dir, { state = filesState(dir), store = null, gh = null, job = {}, now = Date.now(), issue = undefined, pr = undefined, openIssues = undefined, parked = undefined, requireParked = false, providerStatus = null, skillsDrift = [] } = {}) {
   const runs = listRuns(state);
   const activeRuns = runs.filter(ownsTarget).map((r) => ({ role: r.role, ref: refOf(r), pr: reviewerPrOf(r), run: r.run, slot: reviewerSlotOf(r), head: reviewerHeadOf(r), cause: r.startedBy?.cause ?? null }));
   const active = activeByRole(runs);
@@ -435,9 +439,12 @@ export function gatherAdmitContext(config, dir, { state = filesState(dir), store
   // The parked-epic lookup: the caller's (the tick passes its snapshot's), else a live read of the open issues for new
   // work. A failed read leaves it unknown, which the gate reports.
   let parkedUnknown = false;
-  if (parked === undefined && gh && job.issue && isNewWork(job) && typeof gh.openIssues === "function") {
+  // `requireParked` (a tick that has no snapshot): with no reader either, eligibility is unknown too.
+  if (parked === undefined && job.issue && startsParkable(job) && (requireParked || gh)) {
     try {
-      parked = parkedWork(gh.openIssues());
+      if (typeof gh?.openIssues !== "function") {
+        if (requireParked) throw new Error("no open-issue reader");
+      } else parked = parkedWork(gh.openIssues());
     } catch {
       parkedUnknown = true;
     }

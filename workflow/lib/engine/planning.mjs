@@ -117,7 +117,15 @@ export const readySkipped = (engine, snap, ready, queuedJobs = []) => {
   for (const i of snap.issues.filter((x) => labelNames(x).includes("Ready") && !inReady.has(x.number))) {
     const st = planState(i, engine.config);
     const dep = dependenciesOf(i, engine.config.dependsPattern, i.number).find((n) => open.has(n));
-    const reason = hasManualLabel(i) ? "Manual" : isEpic(i) ? "epic" : parkedReason(parked, i.number) ?? (linked.has(i.number) ? "a PR is open" : st.ok && isSplit(st.plan, engine.config) ? "split tracker" : dep ? `waiting on #${dep}` : null);
+    // The park shows beside any other reason: the epic is named for every affected Ready issue.
+    const reasons = [
+      hasManualLabel(i) && "Manual",
+      isEpic(i) && "epic",
+      linked.has(i.number) && "a PR is open",
+      st.ok && isSplit(st.plan, engine.config) && "split tracker",
+      dep && `waiting on #${dep}`,
+    ].filter(Boolean);
+    const reason = [reasons[0], parkedReason(parked, i.number)].filter(Boolean).join("; ");
     if (reason) out.push({ issue: i.number, reason });
   }
   return out;

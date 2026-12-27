@@ -168,6 +168,36 @@ test("AC-2: fill refuses a queued start on parked work, with force too, and name
   assert.deepEqual(filled.refused.map((r) => [r.job.issue, r.reasons.some((x) => x.startsWith("parked epic #1:"))]), [[10, true], [12, true]]);
 });
 
+test("review: a planner start with a PR is judged too, and with no snapshot and no reader eligibility is unknown", async (t) => {
+  const parked = parkedWork(parkedTree());
+  const ctx = { config, active: {}, activeRuns: [], providerStatus: () => ({ available: true }), deferred: new Map(), held: [], issue: { number: 10, labels: [{ name: "Ready" }], body: "" }, pr: null, openIssues: new Set(), plan: { ok: true }, parked };
+  assert.match(admit({ role: "planner", issue: 10, pr: 30 }, ctx).reasons.join("\n"), /parked epic #1/);
+  assert.equal(admit({ role: "implementer", issue: 10, pr: 30 }, ctx).ok, true, "an implementer attached to a PR is not new work");
+  const { engine } = engineFor(t, parkedTree());
+  const filled = await fill({ ...engine, dryRun: true }, [{ role: "planner", issue: 20, phase: "plan" }], null);
+  assert.match(filled.refused[0].reasons.join("\n"), /parked: cannot read the open issues/);
+  const live = await fill({ ...engine, dryRun: true, gh: { json: () => null, openIssues: () => parkedTree() } }, [{ role: "planner", issue: 10, phase: "plan" }], null);
+  assert.match(live.refused[0].reasons.join("\n"), /parked epic #1/);
+});
+
+test("review: a snapshot a verifier check refreshes gives the later jobs its own parked map", async (t) => {
+  const { engine } = engineFor(t, []);
+  const A = "a".repeat(40);
+  const B = "b".repeat(40);
+  const pr = (head) => ({ number: 30, title: "PR", headRefName: "agent/issue-5", headRefOid: head, labels: [], isDraft: false });
+  const before = { at: "2026-03-01T00:00:00Z", issues: parkedTree(["Backlog", "Epic"]), prs: [pr(A)] };
+  const after = { at: "2026-03-01T00:00:01Z", issues: parkedTree(), prs: [pr(B)] };
+  const e = { ...engine, dryRun: true, gh: { json: () => ({ headRefOid: B }) }, github: { refresh: async () => after } };
+  const filled = await fill(e, [{ role: "verifier", pr: 30, issue: 5, phase: "verify" }, { role: "planner", issue: 10, phase: "plan" }], before);
+  assert.match(filled.refused.find((r) => r.job.role === "planner").reasons.join("\n"), /parked epic #1/);
+});
+
+test("review: a Ready split child that is also Manual still names the parked epic in readySkipped", (t) => {
+  const tree = parkedTree().map((i) => (i.number === 10 ? { ...i, labels: [{ name: "Ready" }, { name: "Manual" }] } : i));
+  const { engine, snap } = engineFor(t, tree);
+  assert.deepEqual(readySkipped(engine, snap, readyFromSnapshot(snap, config), []).map((s) => [s.issue, s.reason]).find(([n]) => n === 10), [10, "Manual; parked epic #1"]);
+});
+
 function trackerGh(issues) {
   const calls = [];
   return {

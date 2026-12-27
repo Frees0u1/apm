@@ -176,7 +176,9 @@ export async function fill(engine, jobs, snap, { rateLimited = false, blocked, s
   });
   const why = new Map();
   const open = snap ? new Set(snap.issues.map((i) => i.number)) : undefined;
-  const parked = snap ? parkedWork(snap.issues) : undefined;
+  // Rebuilt whenever a job's check replaces the snapshot. Without a snapshot admission reads the open issues live
+  // (engine.gh) and refuses a new start when it cannot.
+  let parked = snap ? parkedWork(snap.issues) : undefined;
   const extra = {};
   const extraRuns = [];
   const fillRuns = listRuns(engineState(engine));
@@ -234,6 +236,7 @@ export async function fill(engine, jobs, snap, { rateLimited = false, blocked, s
     if (job.role === "verifier" && job.pr && pr?.headRefOid) {
       const checked = await checkVerifierStartHead(engine, job, pr, snap, { rateLimited });
       ({ snap, pr } = checked);
+      if (snap) parked = parkedWork(snap.issues);
       if (checked.defer) { out.refused.push({ job, reasons: [checked.defer] }); if (key) why.set(key, { reasons: [checked.defer] }); continue; }
     }
     const hold = (job.role === "verifier" || job.role === "reviewer") && snap ? startHold(engine, snap, job) : null;
@@ -247,7 +250,7 @@ export async function fill(engine, jobs, snap, { rateLimited = false, blocked, s
     }
     const issueNum = job.issue ?? (pr && engine.config?.branchPrefix ? issueFromBranch(engine.config.branchPrefix, pr.headRefName) : null);
     const issue = snap && issueNum ? snap.issues.find((i) => i.number === issueNum) ?? null : undefined;
-    const ctx = gatherAdmitContext(engine.config, engine.dir, { state: engine.state, store: engine.store ?? null, job, now: engine.now(), issue, pr, openIssues: open, parked, providerStatus, skillsDrift });
+    const ctx = gatherAdmitContext(engine.config, engine.dir, { state: engine.state, store: engine.store ?? null, job, now: engine.now(), issue, pr, openIssues: open, parked, gh: snap ? null : engine.gh ?? null, requireParked: !snap, providerStatus, skillsDrift });
     for (const [role, n] of Object.entries(extra)) ctx.active[role] = (ctx.active[role] || 0) + n;
     if (hostStarts) ctx.hostStarts = { ...hostStarts, left: hostStarts.left - newStarts };
     const d = admit(job, ctx);
