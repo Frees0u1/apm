@@ -16,7 +16,8 @@ import { engineStatusSchema, inboxSchema, runsFeedSchema, runtimeFeedSchema, for
 import { createFeedReceiver } from "../shared/feed-delta";
 import { feedGate, mergeGates, matchesRepo, savedFeed } from "./feed-gate";
 import { useT } from "./i18n";
-import { useAct, type Act } from "./act";
+import { useAct, useLockedAct, type Act } from "./act";
+import { surfaceLocked } from "./kept-locks";
 import { useBoardSubscription } from "./board-subscription";
 import { SupervisorSays } from "./ApmFeeds";
 import { RecentActivity, Runtime } from "./ApmSide";
@@ -144,6 +145,7 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
   useSharedSubTiming("apm.engine.status", status !== null, gates.status.state === "failed", APM_VIEW);
   useTabFirstContent(status !== null || gates.status.state === "failed", { label: TAB.apm, cached: fedAtOpen ? "apm.engine.status" : undefined });
   const a = useAct(p.toast);
+  const bannerWrites = useLockedAct(a, surfaceLocked("engineBanners", { status: gates.status }));
   const startSupervisor = useRpc(supervisorStart);
   const bindClaim = useRpc(supervisorBindClaim);
   // A phone pull reads again what the view pulls (the feeds are live): the Recent activity query.
@@ -157,7 +159,7 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: compact ? space[3] : space[6], paddingTop: space[2], paddingBottom: space[7] }}
       refreshControl={compact ? <RefreshControl refreshing={pull.refreshing} onRefresh={pull.start} tintColor={c.foregroundMuted} /> : undefined}>
       <View style={{ width: "100%", maxWidth: contentWidth.panel, alignSelf: "center", gap }}>
-        <EngineBanners data={status} a={a} repo={p.repo} onCreateSupervisor={() => startSupervisor({ repo: p.repo })} onBindClaim={() => bindClaim({ repo: p.repo })} />
+        <EngineBanners data={status} a={a} writes={bannerWrites} repo={p.repo} onCreateSupervisor={() => startSupervisor({ repo: p.repo })} onBindClaim={() => bindClaim({ repo: p.repo })} />
         <View style={{ gap }}>{engine}{side}</View>
       </View>
     </ScrollView>

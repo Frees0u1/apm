@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { AGY_SETTINGS_PATH, commandValueWarnings, effectiveSpec, isAgy, renderProblems, settingsSource, wildcardRules } from "./agysettings.mjs";
-import { EXAMPLE_PATH, KIT_ROOT, loadConfig, memoryFile, repoRoot } from "./config.mjs";
+import { configFiles, EXAMPLE_PATH, KIT_ROOT, loadConfig, memoryFile, repoRoot } from "./config.mjs";
 import { isPrimaryCheckout } from "./config/resolve.mjs";
 import { buildCommit, stampStatus } from "./devversion.mjs";
 import { configuredWrapperLocations, GH_HELPER_RE, isAgentSession, isWrapperDir, LEVEL, appDir, missingPermissions, requiredPermissions } from "./identity.mjs";
@@ -30,6 +30,7 @@ import { FORBIDDEN, MANDATED, promptCommandDrift } from "./named-commands.mjs";
 import { rolePrompt } from "./engine/launcher.mjs";
 import { BYPASS_MODES, providerFor } from "./providers/index.mjs";
 import { COMPILED_PROVIDERS, checkCommands, compile, POLICY_ROLES, rolePolicy } from "./policy.mjs";
+import { hostLoadConfig, readFseventsdRss } from "./engine/host-load.mjs";
 import { quiesced } from "./engine/quiesce.mjs";
 import { confineStale, sharedFolders } from "./engine/confine.mjs";
 import { readSession } from "./supervisor-session.mjs";
@@ -319,8 +320,19 @@ function dnsCheck(resolves) {
   return check("host.dns", resolves, resolves ? `${GITHUB_HOST} resolves` : `this process cannot resolve ${GITHUB_HOST}: no GitHub call can work`, "check the network. If other programs resolve names, this process is in an old login session: quit Paseo, start it again from the current login session, and run apm-flow doctor in a new terminal");
 }
 
+// host.fseventsd: the macOS file event daemon can grow to many GB after a burst of file events and does not recover
+// until a restart. A warning only. No result for a reading that is missing (another system, a failed read), a limit of 0
+// and a probe without `fseventsdRss`.
+export function fseventsdCheck(config, p) {
+  const limit = hostLoadConfig(config).fseventsdMaxMB;
+  const reading = limit > 0 && p.fseventsdRss ? p.fseventsdRss() : null;
+  if (!Number.isFinite(reading?.rssMB)) return null;
+  const over = reading.rssMB > limit;
+  return check("host.fseventsd", !over, `fseventsd uses ${reading.rssMB} MB of memory (limit ${limit} MB)`, "run `sudo killall fseventsd` (needs root, so you run it; macOS restarts the daemon at once)", "warn");
+}
+
 // The probe doctor and the preflight use on this machine.
-export const defaultProbe = (cwd = process.cwd()) => ({ run: (c, a) => probeRun(c, a, cwd), which: (c) => firstLine(probeRun("sh", ["-c", 'command -v "$1"', "_", c]).out), exists: fs.existsSync, mtime: statMtime, resolves: resolvesName, whichAll: (c) => (spawnSync("sh", ["-c", 'which -a "$1"', "_", c], { encoding: "utf8" }).stdout || "").split("\n") });
+export const defaultProbe = (cwd = process.cwd()) => ({ fseventsdRss: readFseventsdRss, run: (c, a) => probeRun(c, a, cwd), which: (c) => firstLine(probeRun("sh", ["-c", 'command -v "$1"', "_", c]).out), exists: fs.existsSync, mtime: statMtime, resolves: resolvesName, whichAll: (c) => (spawnSync("sh", ["-c", 'which -a "$1"', "_", c], { encoding: "utf8" }).stdout || "").split("\n") });
 
 // runDoctor runs the groups below in this order. Each group returns its check results; a null result is dropped.
 // A failed config load stops doctor after the tool checks and the config check.
@@ -364,7 +376,9 @@ export function configChecks(cwd) {
     config = loadConfig(repoRoot(cwd), { fromBase: true });
     const src = config.files.example;
     const fromTree = src && path.isAbsolute(src);
-    add(check("config", true, `${[src && `${EXAMPLE_PATH} (${fromTree ? "working tree" : src})`, `profile ${config.v2.profile.name}`].filter(Boolean).join(" + ")} valid`));
+    // The file that was read: the working-tree path, or the path inside the label `origin/<branch>@<sha>:<path>`.
+    const srcPath = src && (fromTree ? path.relative(config.root, src) : src.slice(src.indexOf(":") + 1));
+    add(check("config", true, `${[src && `${srcPath} (${fromTree ? "working tree" : src})`, `profile ${config.v2.profile.name}`].filter(Boolean).join(" + ")} valid`));
     // The base was recorded but could not be read: doctor judged the tree, say so.
     for (const w of config.v2.warnings.filter((x) => /recorded commit/.test(x))) add(check("config.base", false, w, "apm-flow fetches the default branch again on the next planner, reviewer or verifier start", "warn"));
     // Any other config warning (a renamed key is the usual one) shows here and never fails doctor.
@@ -374,7 +388,8 @@ export function configChecks(cwd) {
       try {
         loadConfig(config.root);
       } catch (e) {
-        add(check("config.tree", false, `this checkout's ${EXAMPLE_PATH} is invalid for the installed apm-flow; the PR changes the shared config, doctor checked the recorded default-branch copy instead: ${e.message.replace(/\s+/g, " ")}`, "CI tests the PR's config with the PR's code; no action here", "warn"));
+        const treeFile = configFiles(config.root).example;
+        add(check("config.tree", false, `this checkout's ${treeFile ? path.relative(config.root, treeFile) : EXAMPLE_PATH} is invalid for the installed apm-flow; the PR changes the shared config, doctor checked the recorded default-branch copy instead: ${e.message.replace(/\s+/g, " ")}`, "CI tests the PR's config with the PR's code; no action here", "warn"));
       }
     }
   } catch (e) {
@@ -623,6 +638,7 @@ function rulesChecks(config, { root, slug, dir, exists, readdir, read }) {
 function toolingChecks(config, p, { root, read, dir, now }) {
   const results = [];
   const add = (r) => r && results.push(r);
+  add(fseventsdCheck(config, p));
   add(commandsTestCheck(config));
   add(verificationUiCheck(config, root));
   for (const r of checksCheck(config.checks, { root, which: p.which, exists: p.exists, workflows: (p.listWorkflows || listWorkflows)(root, read) })) add(r);

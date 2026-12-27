@@ -305,6 +305,7 @@ A pending request marks the run `waiting` with `waitReason: "permission"` and qu
 | `hooks.paths` | a hook command in the Claude Code or CodeBuddy settings (user or repository) names a file that does not exist |
 | `policies` | a role's policy does not compile for a participating provider; compiled against a sample Paseo worktree (`~/.paseo/worktrees/x/agent-issue-0`) and a sample local one (`<worktreeDir>/issue-0`), so a deny rule covering either fails |
 | `host.dns` | this process cannot resolve `api.github.com`, so no GitHub call can work. On macOS a Paseo daemon that survived a restart of the login session has no name resolution: the fix is to start Paseo again from the current login session. Not run with `--offline` |
+| `host.fseventsd` | warn only, never fails doctor: the macOS `fseventsd` daemon uses more resident memory than `engine.hostLoad.fseventsdMaxMB` (default 1024). The fix is `sudo killall fseventsd`, which needs root, so the maintainer runs it. No result on another system, after a failed `ps` read, or with a limit of 0 |
 | `github.quota` | the GitHub GraphQL budget is low, or the engine backs off after a rate limit (warning) |
 | `orphans` | an agent or worktree that APM made has no owner (warning; fix: `apm-flow cleanup --orphans`) |
 | `engine` | `engine.json` is stale (Paseo does not restart a crashed plugin); a warning when the engine never ticked, and a warning when the last tick took longer than `engine.slowTickSeconds` |

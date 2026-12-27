@@ -57,7 +57,7 @@ export async function followUp(cli) {
   if (sub === "seen") {
     // Marks the report as read by the maintainer. `--by` is accepted like on the other writes and is not stored.
     return run(() => {
-      const f = fu.markFollowUpSeen(state, needId());
+      const f = fu.markFollowUpSeen(state, needId(), { at: option("--at") });
       return json ? { json: f } : { out: `seen ${f.id}  ${f.title}` };
     });
   }
@@ -253,6 +253,13 @@ export async function stats(cli) {
   if (!runStats.GROUP_BY.includes(by)) fail(`apm-flow stats: --by is one of ${runStats.GROUP_BY.join(", ")}`);
   let since;
   try { since = runStats.parseSince(option("--since", "30d")); } catch (e) { fail(`apm-flow stats: ${e.message}`); }
+  // --tabs reads only the board's tab open log in the state directory (no GitHub, no write); the default window is 14 days.
+  if (flag("--tabs")) {
+    let tabsSince;
+    try { tabsSince = runStats.parseSince(option("--since", "14d")); } catch (e) { fail(`apm-flow stats: ${e.message}`); }
+    const [{ stateOf }, { tabsReport }] = await Promise.all([lib("engine/state/index"), lib("tab-stats")]);
+    return print(tabsReport(stateOf(statePath(primaryRoot(config.root))), { since: tabsSince, json: flag("--json") }));
+  }
   // --flow reads only the engine's run registry: turns per PR, handover to verifier, handovers no verifier ran on.
   if (flag("--flow")) return print(flowReport(listEngineRuns(stateDir(primaryRoot(config.root))), { since: since || 0, json: flag("--json") }));
   const runs = runStats.collect(config, { root: primaryRoot(config.root), since });

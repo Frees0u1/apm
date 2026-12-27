@@ -7,7 +7,8 @@ import {
   canCancel, ENGINE, engineChips, engineHeader, engineTickNow, engineWord, nonBlockingSet, panelSupervisorMode, parseProviderReason, providerPause, supervisorMode, supervisorStart,
   type EngineStatus, type FeedGateState, type RunRow,
 } from "../shared/contracts";
-import type { Act } from "./act";
+import { useLockedAct, type Act } from "./act";
+import { surfaceLocked } from "./kept-locks";
 import { FeedGate } from "./FeedGate";
 import { OldDataMark } from "./OldDataMark";
 import { EngineControlSheet, useControlForm } from "./EngineControl";
@@ -44,7 +45,9 @@ type Props = { repo: string; data: EngineStatus | null; gate?: FeedGateState; ru
 
 export function EnginePanel(p: Props) {
   const t = useT();
-  return p.data ? <><OldDataMark gate={p.gate} what={t("engine.statusWhat")} /><EngineBody {...p} data={p.data} /></> : <FeedGate gate={p.gate} what={t("engine.statusWhat")} skeleton={<Skeleton h={72} r={radius.panel} />} />;
+  // The gate is the merge of the status and runs feeds: kept data in either turns every write of the panel off (client/kept-locks.ts).
+  const a = useLockedAct(p.a, surfaceLocked("enginePanel", { status: p.gate }));
+  return p.data ? <><OldDataMark gate={p.gate} what={t("engine.statusWhat")} /><EngineBody {...p} a={a} data={p.data} /></> : <FeedGate gate={p.gate} what={t("engine.statusWhat")} skeleton={<Skeleton h={72} r={radius.panel} />} />;
 }
 
 function EngineBody(p: Props & { data: EngineStatus }) {
@@ -59,7 +62,7 @@ function EngineBody(p: Props & { data: EngineStatus }) {
   const h = engineHeader(p.data, now, t);
   const s = ENGINE[h.state];
   const sup = p.data.panel?.supervisor;
-  const busy = !!p.a.busy;
+  const busy = !!p.a.busy || p.a.locked;
   const allPause = p.data.pauses.find((e) => !e.provider && !e.expired) ?? null;
   const stoppedRuns: StoppedRun[] = allPause?.stopped ?? [];
   const runsLoading = p.runs === null;
@@ -69,7 +72,7 @@ function EngineBody(p: Props & { data: EngineStatus }) {
     <EngineActions
       state={h.state} canControl={CONTROL_STATES.includes(h.state) || isOffOrDraining} isOffOrDraining={isOffOrDraining} menuOpen={form.menu !== "closed"} busy={busy}
       supervisorId={sup?.agentId || sup?.previousAgentId || undefined} openAgent={p.openAgent}
-      onControl={form.open} onTick={() => void p.a.act("tick", () => tick({ repo: p.repo }))} onStart={() => void p.a.act("start", () => start({ repo: p.repo }))} onSetup={() => setSetup(true)} />
+      onControl={() => { if (!p.a.stillLocked()) form.open(); }} onTick={() => void p.a.act("tick", () => tick({ repo: p.repo }))} onStart={() => void p.a.act("start", () => start({ repo: p.repo }))} onSetup={() => setSetup(true)} />
   );
   return (
     <View style={{ gap: space[2] }}>
@@ -129,14 +132,14 @@ function EngineRows(p: Props & { data: EngineStatus; h: ReturnType<typeof engine
       {p.actions}
       {p.h.state !== "unset" ? (
         <Row icon="Bot" title={t("common.supervisor")} right={
-          <SupervisorModeSwitch mode={panelSupervisorMode(panel)} disabled={!!p.a.busy} onSelect={(m) => void p.a.act(`supervisor:${m}`, () => setMode({ repo: p.repo, mode: m }))} />
+          <SupervisorModeSwitch mode={panelSupervisorMode(panel)} disabled={!!p.a.busy || p.a.locked} onSelect={(m) => void p.a.act(`supervisor:${m}`, () => setMode({ repo: p.repo, mode: m }))} />
         } />
       ) : null}
       {p.h.state !== "unset" ? (
         <Row icon="FastForward" title={t("engine.row.nonBlocking")} right={
           <NonBlockingControl
             state={panel?.nonBlocking}
-            disabled={!!p.a.busy}
+            disabled={!!p.a.busy || p.a.locked}
             onToggle={(enabled) => void p.a.act(`non-blocking:${enabled ? "on" : "off"}`, () => setNonBlocking({ repo: p.repo, enabled }))}
             onSaveWait={(wait) => void p.a.act(`non-blocking:wait:${wait}`, () => setNonBlocking({ repo: p.repo, wait }))}
           />

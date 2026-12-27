@@ -1286,6 +1286,12 @@
               "description": "how long the engine's host load pause lasts; the engine extends it while the host stays overloaded and removes it when the host recovers",
               "default": 10
             },
+            "fseventsdMaxMB": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "the resident memory of the macOS fseventsd daemon, in MB, above which apm-flow doctor and the board warn that `sudo killall fseventsd` is needed; a signal only, it pauses nothing; 0 turns the warning off",
+              "default": 1024
+            },
             "testSlots": {
               "anyOf": [
                 {

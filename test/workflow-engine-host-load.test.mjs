@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { pause } from "../workflow/lib/config/commands.mjs";
 import { admit, gatherAdmitContext } from "../workflow/lib/engine/admit.mjs";
-import { cpuWindow, hostOverload, hostLoadConfig, hostThrottle, isHostLoadPause, startBudget, syncHostLoadPause } from "../workflow/lib/engine/host-load.mjs";
+import { cpuWindow, hostFseventsd, hostOverload, hostLoadConfig, hostThrottle, isHostLoadPause, parseFseventsdRss, readFseventsdRss, startBudget, syncHostLoadPause } from "../workflow/lib/engine/host-load.mjs";
 import { liveStatusPart } from "../workflow/lib/engine/panel.mjs";
 import { tick } from "../workflow/lib/engine/tick.mjs";
 import { readNotifyLog } from "../workflow/lib/notify.mjs";
@@ -338,4 +338,56 @@ test("a pause of 30 minutes on a host that is calm again sends nothing", (t) => 
   assert.equal(syncHostLoadPause(engine).action, "clear");
   assert.equal(dispatchPauses(store).length, 0);
   assert.equal(readNotifyLog(dir).length, 0);
+});
+
+const PS = "  4096 /sbin/launchd\n 9437184 /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/FSEvents.framework/Versions/A/Support/fseventsd\n   120 /usr/libexec/fseventsd-helper\n";
+
+test("parseFseventsdRss reads the memory from ps output by the command basename (#2264)", () => {
+  assert.deepEqual(parseFseventsdRss(PS), { rssMB: 9216 });
+  assert.deepEqual(parseFseventsdRss("1024 fseventsd\n"), { rssMB: 1 });
+  assert.equal(parseFseventsdRss("  4096 /sbin/launchd\n   120 /usr/libexec/fseventsd-helper\n"), null, "no fseventsd line");
+  assert.equal(parseFseventsdRss(""), null);
+  assert.equal(parseFseventsdRss(undefined), null);
+});
+
+test("readFseventsdRss gives null on a system that is not macOS (#2264)", (t) => {
+  const real = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { value: "linux" });
+  t.after(() => Object.defineProperty(process, "platform", real));
+  assert.equal(readFseventsdRss(), null);
+});
+
+test("each tick records the fseventsd reading; a null or throwing probe records null and the tick goes on (#2264)", async (t) => {
+  const { engine, advance, store } = guarded(t, calm);
+  engine.config = { ...engine.config, engine: { ...engine.config.engine, hostLoad: { fseventsdMaxMB: 1024 } } };
+  let reading = { rssMB: 9216 };
+  engine.fseventsdReading = () => { if (reading === "throw") throw new Error("ps failed"); return reading; };
+  const now = () => engine.now();
+  assert.equal((await tick(engine)).hostPause, null);
+  assert.deepEqual(hostFseventsd(engine.state, now()), { at: new Date(now()).toISOString(), rssMB: 9216, limitMB: 1024 });
+  advance(60_000);
+  reading = { rssMB: 800 };
+  await tick(engine);
+  assert.equal(hostFseventsd(engine.state, now()), null, "under the limit: not exposed");
+  reading = { rssMB: 9216 };
+  advance(60_000);
+  await tick(engine);
+  assert.ok(hostFseventsd(engine.state, now()));
+  assert.equal(hostFseventsd(engine.state, now() + 16 * 60_000), null, "a reading older than 15 minutes is dropped");
+  reading = "throw";
+  advance(60_000);
+  const r = await tick(engine);
+  assert.equal(r.hostPause, null);
+  assert.equal(hostFseventsd(engine.state, now()), null, "a throwing probe records null");
+  assert.equal(dispatchPauses(store).length, 0, "a signal only: no pause");
+  reading = null;
+  advance(60_000);
+  await tick(engine);
+  assert.equal(hostFseventsd(engine.state, now()), null);
+  engine.config = { ...engine.config, engine: { ...engine.config.engine, hostLoad: { fseventsdMaxMB: 0 } } };
+  reading = { rssMB: 9216 };
+  advance(60_000);
+  await tick(engine);
+  assert.equal(hostFseventsd(engine.state, now()), null, "limit 0 turns it off");
+  assert.equal(hostLoadConfig({}).fseventsdMaxMB, 1024);
 });

@@ -1,5 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { readPrInputs } from "../workflow/lib/prbody.mjs";
 import { missingArtifacts, parseVerificationSections } from "../workflow/lib/artifacts.mjs";
 
@@ -67,8 +71,57 @@ test("artifacts: PR mode reads the paged file list and the base branch's config 
   assert.equal(got.files.length, 121, "every page of the file list");
   assert.deepEqual(missingArtifacts(got.verification, got.files, got.body).length, 1);
   assert.ok(calls.some((c) => c.includes("pulls/7/files")));
-  assert.ok(calls.some((c) => c.includes("contents/.github/apm.example.yml?ref=release%2F1")));
+  assert.ok(calls.some((c) => c.includes("contents/.github/apm/config.yml?ref=release%2F1")), "the new path is asked first");
+  assert.ok(!calls.some((c) => c.includes("apm.example.yml")), "the old path is not asked when the new file exists");
   assert.throws(() => readPrInputs({ root: "/nonexistent", gh, sub: "x", bodyFile: "", base: "", usage: "usage text" }), /usage text/);
+});
+
+test("artifacts: PR mode asks the old path only on a 404 of the new path; another error stops", () => {
+  const yaml = "verification:\n  - name: engine-trace\n    paths: [workflow/lib/broker.mjs]\n    artifact: a\n    command: x\n";
+  const make = (failNew) => {
+    const calls = [];
+    const gh = {
+      json: (...args) => {
+        calls.push(args.join(" "));
+        if (args[0] === "pr") return { body: "", baseRefName: "main" };
+        if (args[1].includes("apm/config.yml")) throw Object.assign(new Error("gh failed"), { stderr: failNew });
+        return { content: Buffer.from(yaml).toString("base64") };
+      },
+      list: () => [{ filename: "workflow/lib/broker.mjs" }],
+    };
+    return { gh, calls };
+  };
+  const old = make("gh: Not Found (HTTP 404)");
+  const got = readPrInputs({ root: "/nonexistent", gh: old.gh, sub: "7", bodyFile: "", base: "", usage: "u", withEntries: true });
+  assert.equal(got.verification[0].name, "engine-trace");
+  assert.ok(old.calls.some((c) => c.includes("contents/.github/apm.example.yml?ref=main")));
+  const broken = make("gh: HTTP 500");
+  assert.throws(() => readPrInputs({ root: "/nonexistent", gh: broken.gh, sub: "7", bodyFile: "", base: "", usage: "u", withEntries: true }), /gh failed/);
+  assert.ok(!broken.calls.some((c) => c.includes("apm.example.yml")), "no fallback after a real error");
+  const none = { json: (...a) => { if (a[0] === "pr") return { body: "", baseRefName: "main" }; throw Object.assign(new Error("x"), { stderr: "HTTP 404" }); }, list: () => [] };
+  assert.throws(() => readPrInputs({ root: "/nonexistent", gh: none, sub: "7", bodyFile: "", base: "", usage: "u", withEntries: true }), /neither .github\/apm\/config\.yml nor/);
+});
+
+test("artifacts: --body-file reads the base ref in the same order with git show", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "apm-art-"));
+  const git = (...a) => execFileSync("git", a, { cwd: root, stdio: "ignore" });
+  try {
+    git("init", "-q", "-b", "main");
+    git("config", "user.email", "t@example.com");
+    git("config", "user.name", "t");
+    fs.mkdirSync(path.join(root, ".github", "apm"), { recursive: true });
+    fs.writeFileSync(path.join(root, ".github", "apm", "config.yml"), "verification:\n  - name: new-one\n    paths: [a]\n    artifact: a\n    command: x\n");
+    fs.writeFileSync(path.join(root, "body.md"), "body");
+    git("add", ".");
+    git("commit", "-q", "-m", "c");
+    const got = readPrInputs({ root, gh: null, sub: "", bodyFile: path.join(root, "body.md"), base: "HEAD", usage: "u", withEntries: true });
+    assert.equal(got.verification[0].name, "new-one");
+    git("mv", ".github/apm/config.yml", ".github/apm.example.yml");
+    git("commit", "-q", "-m", "old");
+    assert.equal(readPrInputs({ root, gh: null, sub: "", bodyFile: path.join(root, "body.md"), base: "HEAD", usage: "u", withEntries: true }).verification[0].name, "new-one");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("artifacts: sections are found by heading or bold line only", () => {

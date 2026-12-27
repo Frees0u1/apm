@@ -12,7 +12,7 @@ import { followUpReportSchema, forYouFeedSchema, forYouSchema, inboxItems, inbox
 
 const AT = "2026-12-24T10:00:00.000Z";
 const REPO = "acme/widgets";
-const size = (v: unknown) => JSON.stringify(v).length;
+const size = (v: unknown) => Buffer.byteLength(JSON.stringify(v));
 
 const decision = (id: string, over: Record<string, unknown> = {}) => ({
   id, kind: "ask", question: "Which option?", facts: { original: "a", proposed: "b", quota: null, failure: null },
@@ -221,7 +221,7 @@ test("compact for-you keeps an empty action of a follow-up report and drops only
   assert.equal((card(null).needsYou.items[0] as { report: { action: string | null } }).report.action, null);
 });
 
-test("compact for-you keeps every v2 part of the latest report and of the history, and leaves out empty groups", () => {
+test("compact for-you keeps only the newest report of a follow-up, chosen by time and not by position, with every v2 part", () => {
   const model = forYouModel();
   const v2 = {
     at: AT, status: "needs-attention", v: 2, summary: "Two wait on you.", changes: ["PR 4 merged"], action: "Look at #9",
@@ -231,11 +231,32 @@ test("compact for-you keeps every v2 part of the latest report and of the histor
   };
   const older = { ...v2, at: "2026-12-23T10:00:00.000Z", needsYou: [], items: [], metrics: [], changes: [], action: null };
   const legacy = { at: "2026-12-22T10:00:00.000Z", status: "on-track", summary: "old", changes: ["c"], action: null, needsYou: [], items: [], metrics: [] };
-  const compact = forYouSchema.parse(compactForYou({ ...model, followUps: [{ ...model.followUps![0], reports: [legacy, older, v2] }], needsYou: { ...model.needsYou, items: [] } }));
-  assert.deepEqual(compact.followUps![0].reports, [legacy, older, v2].map((r) => followUpReportSchema.parse(r)));
+  for (const reports of [[legacy, older, v2], [v2, legacy, older], [older, v2, legacy]]) {
+    const compact = forYouSchema.parse(compactForYou({ ...model, followUps: [{ ...model.followUps![0], reports }], needsYou: { ...model.needsYou, items: [] } }));
+    assert.deepEqual(compact.followUps![0].reports, [followUpReportSchema.parse(v2)]);
+  }
   // An empty group is left out of the wire event, and the legacy entry carries no `v`.
-  const wire = compactForYou({ ...model, followUps: [{ ...model.followUps![0], reports: [legacy, older] }], needsYou: { ...model.needsYou, items: [] } }) as { followUps: { reports: Record<string, unknown>[] }[] };
-  const [l, o] = wire.followUps[0].reports;
-  assert.deepEqual(Object.keys(l).sort(), ["at", "changes", "status", "summary"]);
-  assert.deepEqual(Object.keys(o).sort(), ["at", "status", "summary", "v"]);
+  const wireOf = (reports: unknown[]) => (compactForYou({ ...model, followUps: [{ ...model.followUps![0], reports }], needsYou: { ...model.needsYou, items: [] } } as never) as { followUps: { reports: Record<string, unknown>[] }[] }).followUps[0].reports;
+  assert.deepEqual(wireOf([legacy]).map((r) => Object.keys(r).sort()), [["at", "changes", "status", "summary"]]);
+  assert.deepEqual(wireOf([legacy, older]).map((r) => Object.keys(r).sort()), [["at", "status", "summary", "v"]]);
+  assert.deepEqual(wireOf([]), []);
+});
+
+test("compact for-you first event with 5 follow-ups of 20 reports each stays under 10 KB (#2255)", () => {
+  const model = forYouModel();
+  // About 1.5 KB of mixed CJK and ASCII text for each report. The latest report of each row is the floor of the event, so five
+  // rows of 2 to 3 KB would already pass 10 KB; the history (19 more reports each) is what the cut removes.
+  const text = "本周有两个 PR 等你批准：#101 与 #102，CI 全绿但 verifier 尚未给出结论。".repeat(8);
+  const reports = Array.from({ length: 20 }, (_, i) => ({
+    at: new Date(Date.parse(AT) - i * 3_600_000).toISOString(), status: "needs-attention", v: 2, summary: text, changes: [text.slice(0, 200)], action: "Look at #101",
+    needsYou: [{ ref: { kind: "pr" as const, number: 101 }, reason: text.slice(0, 120), action: "Approve" }], items: [], metrics: [{ label: "Asks", value: "4" }],
+  }));
+  assert.ok(size(reports[0]) > 1200, `one report is ${size(reports[0])} B`);
+  const followUps = Array.from({ length: 5 }, (_, i) => ({ ...model.followUps![0], id: `fu-${i + 1}`, title: `Follow-up ${i + 1}`, reports }));
+  const full = { ...model, followUps, needsYou: { ...model.needsYou, items: [] } };
+  const event = { repo: REPO, forYou: compactForYou(full), error: null };
+  assert.ok(size(event) < 10_000, `the first event is ${size(event)} B`);
+  assert.ok(size({ repo: REPO, forYou: full, error: null }) > 100_000, "the full event keeps every report");
+  const parsed = forYouFeedSchema.parse(event);
+  assert.deepEqual(parsed.forYou.followUps!.map((f) => f.reports.length), [1, 1, 1, 1, 1]);
 });

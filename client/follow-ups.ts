@@ -32,6 +32,30 @@ export const HISTORY_MAX = 20;
 export const reportsNewestFirst = (f: Pick<FollowUpRow, "reports">): FollowUpReport[] =>
   [...f.reports].sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, HISTORY_MAX);
 
+// A compact feed row carries only the latest report; the history loads with `apm.follow-up.reports`. A row with more than one
+// report came from an old server (or a full event) and already holds the history, so it needs no read. A row with no report
+// has no history either: the server keeps the newest report when one exists.
+export const needsHistoryLoad = (f: Pick<FollowUpRow, "reports">): boolean => f.reports.length === 1;
+// The reports to show: the loaded history, plus the feed's own reports (the feed is newer than a read in flight, and wins on a
+// shared `at`).
+export function mergeHistory(feed: readonly FollowUpReport[], loaded: readonly FollowUpReport[] | null): FollowUpReport[] {
+  if (!loaded) return [...feed];
+  const feedAt = new Set(feed.map((r) => r.at));
+  return [...feed, ...loaded.filter((r) => !feedAt.has(r.at))];
+}
+
+// What the report view shows of the history for one load key (repo, id, latest report time, attempt): the feed's reports with the
+// loaded ones, the loading flag, and the error. A load of another key (an older latest report) still shows while the new one runs.
+export type HistoryLoaded = { repo: string; id: string; key: string; reports: FollowUpReport[] };
+export function historyState(
+  p: { repo: string; f: Pick<FollowUpRow, "id" | "reports">; key: string; loaded: HistoryLoaded | null; failed: { key: string; error: string } | null },
+): { reports: FollowUpReport[]; loading: boolean; error: string | null } {
+  const enabled = needsHistoryLoad(p.f);
+  const own = p.loaded && p.loaded.repo === p.repo && p.loaded.id === p.f.id ? p.loaded : null;
+  const error = enabled && p.failed && p.failed.key === p.key ? p.failed.error : null;
+  return { reports: mergeHistory(p.f.reports, enabled ? own?.reports ?? null : null), loading: enabled && own?.key !== p.key && error === null, error };
+}
+
 // The skip label from the category of `lastSkip.reason` (design 12.2): the first part when the reason joins targets with `; `.
 // The engine's wording (workflow/lib/engine/follow-ups.mjs): `no quota: …`, `paused: …`, `<target> paused: …`, `no provider`,
 // and the already-queued reasons of the report queue. A reason of no known category has no label: the view shows its text.
