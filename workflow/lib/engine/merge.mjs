@@ -465,26 +465,29 @@ async function cleanUp(engine, gh, rec, facts) {
   // A merge of a stage: the PR refers to the issue (`Refs #n`) and does not close it, so the issue stays open and a
   // planner plans what is left (the same `apm:stage-accepted` record a stage card writes).
   // A closing keyword in the body counts too, so a lagging GitHub read of the closing references never keeps a finished issue open.
+  // Facts saved before `closes` existed (a merged record resumed after an upgrade) have no list: they close, as before.
   const closing = rec.issue && ((facts.closes || []).includes(rec.issue) || new RegExp(`\\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\\s*:?\\s+#${rec.issue}\\b`, "i").test(facts.body ?? ""));
-  const stage = Boolean(rec.issue) && !closing && refersTo(facts.body, rec.issue, { title: facts.title ?? "" });
-  if (rec.issue && stage) {
-    await step(`keep issue #${rec.issue} open for the next stage`, () => {
-      issue = gh.json("api", `repos/{owner}/{repo}/issues/${rec.issue}`) ?? null;
-      const posted = gh.issueItems(rec.issue).some((c) => (c.body || "").includes(`Merged stage PR #${rec.pr} `) && /<!--\s*apm:stage-accepted\s*-->/.test(c.body || ""));
-      if (!posted) gh.comment(rec.issue, `${marker("stage-accepted")}\nMerged stage PR #${rec.pr} at ${facts.sha ?? "(unknown)"} by the APM engine. It refers to #${rec.issue} without closing it: a planner plans the work that is left.`);
-      if (issue?.state === "open") gh.setState(rec.issue, STATES, "Ready"); // lifecycle: merge-stage
-    });
-  } else if (rec.issue) {
+  const stage = Boolean(rec.issue) && Array.isArray(facts.closes) && !closing && refersTo(facts.body, rec.issue, { title: facts.title ?? "" });
+  let staged = false;
+  if (rec.issue) {
     await step(`close issue #${rec.issue}`, () => {
       const i = gh.json("api", `repos/{owner}/{repo}/issues/${rec.issue}`);
       issue = i ?? null;
+      // Only an open issue waits for the next stage; a closed one takes the close path below (label cleared, tracker checked).
+      if (stage && i?.state === "open") {
+        const posted = gh.issueItems(rec.issue).some((c) => (c.body || "").includes(`Merged stage PR #${rec.pr} `) && /<!--\s*apm:stage-accepted\s*-->/.test(c.body || ""));
+        if (!posted) gh.comment(rec.issue, `${marker("stage-accepted")}\nMerged stage PR #${rec.pr} at ${facts.sha ?? "(unknown)"} by the APM engine. It refers to #${rec.issue} without closing it: a planner plans the work that is left.`);
+        gh.setState(rec.issue, STATES, "Ready"); // lifecycle: merge-stage
+        staged = true;
+        return;
+      }
       if (i?.state === "open") {
         gh.comment(rec.issue, `${marker("done")}\nMerged in PR #${rec.pr} at ${facts.sha ?? "(unknown)"} by the APM engine.`);
         gh.gh("issue", "close", String(rec.issue));
       }
       gh.setState(rec.issue, STATES, null); // lifecycle: merge-close
     });
-    await step(`close the tracker of #${rec.issue}`, () => closeFinishedTracker(gh, rec.issue));
+    if (!staged) await step(`close the tracker of #${rec.issue}`, () => closeFinishedTracker(gh, rec.issue));
   }
   await step(`clear the state of PR #${rec.pr}`, () => gh.setState(rec.pr, STATES, null)); // lifecycle: merge-close-pr
   let memory = null;

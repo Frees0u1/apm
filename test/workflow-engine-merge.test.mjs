@@ -189,6 +189,26 @@ test("merge step: a cleanup retry posts the stage comment once", async (t) => {
   assert.deepEqual(gh.states, [[12, "Ready"], [30, null]]);
 });
 
+test("merge step: a Refs PR whose issue is already closed takes the close path: no stage comment, label cleared", async (t) => {
+  const gh = fakeGh({ body: "Refs #12", closes: [] });
+  gh.issue.state = "closed";
+  const { engine } = engineFor(t, gh);
+  await mergeStep(engine, snapOf([prOf()]));
+  assert.deepEqual(gh.comments.filter(([n]) => n === 12), [], "no stage comment on a closed issue");
+  assert.ok(!gh.calls.includes("issue close 12"));
+  assert.deepEqual(gh.states, [[12, null], [30, null]]);
+});
+
+test("merge step: facts saved before `closes` existed close the issue, even with (#n) in the title", async (t) => {
+  const gh = fakeGh();
+  const legacy = { merged: true, sha: "c".repeat(40), title: "Add export (#12)", base: "main", files: ["a.js"] };
+  const { engine } = engineFor(t, gh, { mergedFacts: () => legacy });
+  await mergeStep(engine, snapOf([prOf()]));
+  assert.ok(gh.calls.includes("issue close 12"));
+  assert.match(gh.comments.find(([n]) => n === 12)[1], /^<!-- apm:done -->/);
+  assert.deepEqual(gh.states, [[12, null], [30, null]]);
+});
+
 test("merge step: a PR with Closes, or with no reference to the issue, still closes it", async (t) => {
   for (const [body, closes] of [["Closes #12", [12]], ["Refs #12\n\nCloses #12", [12]], ["Does a thing.", []], ["Closes #12 (lagging closing references)", []]]) {
     const gh = fakeGh({ body, closes });
