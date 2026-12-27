@@ -251,6 +251,22 @@ Survey of button-click flows:
 
 In the review sheet, **Revise** (not shown on your own PRs) submits a GitHub **Request changes** review on the head you saw; the PR moves to **In flight** as **Changes requested** at once.
 
+### PR images in the review sheet
+
+The review sheet shows the first 1,500 characters of the PR body. The description
+starts at a maximum height of 240 pixels. Expand it to read more of the excerpt.
+The local preview gives you links to GitHub.
+
+**Viewer proposal for #2226.** On a phone or desktop, show thumbnails in body
+order below the description. Read the full body to find images beyond the excerpt.
+Select a thumbnail to open the image. Use **Fit**, **100%**, zoom and **Next**
+to inspect details. On a phone, pinch to zoom and drag to pan. Keep the controls
+within reach. Close the viewer to return to the same place in the sheet.
+
+The proposed server would use your GitHub login to read images from the PR's
+own folder on `pr-assets`. For attachments, open the GitHub link. If a load
+fails, offer **Retry** for that image and keep the other images available.
+
 ### New request
 
 Open the **Requests** inbox icon in the top-right header (it shows on phone and wide screens, also with no requests) and tap **New request** in the sheet. Or use **New request** in the command center, `/request [words]` in an agent composer, or **New request** in the rich sidebar panel. In the compose form, check the **Repository** (it starts as the one the board shows; change it to file elsewhere), describe what you need, and tap **Draft**. On web and desktop you can attach up to 5 images (PNG, JPEG, WebP, or GIF, 3 MB each) for the drafting agent only (never uploaded to GitHub).

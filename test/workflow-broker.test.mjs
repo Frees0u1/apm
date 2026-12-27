@@ -968,16 +968,75 @@ test("pr-assets push: files land on the pr-assets branch under pr-<n>/, the push
   fs.mkdirSync(path.join(work, "shots"), { recursive: true });
   sh(work, "init", "-q");
   sh(work, "remote", "add", "origin", remote);
-  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-  fs.writeFileSync(path.join(work, "shots", "a.png"), Buffer.concat([png, Buffer.from("A")]));
-  fs.writeFileSync(path.join(work, "shots", "b.png"), Buffer.concat([png, Buffer.from("B")]));
-  const urls = pushPrAssets({ cwd: work, pr: 7, files: ["shots/a.png"], agent: "claude" });
+  const { crc32, deflateSync } = await import("node:zlib");
+  const png = fs.readFileSync(new URL("../docs/design/brief-phone.png", import.meta.url));
+  // A removable text chunk leaves every pixel in the screenshot intact.
+  const chunk = Buffer.alloc(4096);
+  chunk.writeUInt32BE(chunk.length - 12);
+  chunk.write("tEXtComment\0", 4);
+  chunk.fill(32, 16, chunk.length - 4);
+  chunk.writeUInt32BE(crc32(chunk.subarray(4, -4)), chunk.length - 4);
+  const original = Buffer.concat([png.subarray(0, 33), chunk, png.subarray(33)]);
+  for (const name of ["a.png", "b.png"]) fs.writeFileSync(path.join(work, "shots", name), original);
+  const read = (pr, name) => execFileSync("git", ["show", `pr-assets:pr-${pr}/${name}`], { cwd: remote });
+  const marker = path.join(remote, "rejected");
+  fs.writeFileSync(path.join(remote, "hooks/pre-receive"), `#!/bin/sh
+test -f rejected && exit 0
+touch rejected
+exit 1
+`, { mode: 0o755 });
+  const logs = [];
+  let calls = 0;
+  const urls = pushPrAssets({
+    cwd: work, pr: 7, files: ["shots/a.png"], agent: "claude", log: message => logs.push(message),
+    runOptimizer(tool, args, options) {
+      calls++;
+      assert.equal(tool, "oxipng");
+      assert.deepEqual(args, ["-o", "2", "--stdout", "-"]);
+      assert.deepEqual(options.stdio, ["pipe", "pipe", "ignore"]);
+      assert.deepEqual(options.input, original);
+      return { status: 0, stdout: png };
+    },
+  });
+  assert.ok(fs.existsSync(marker));
+  assert.equal(calls, 1);
+  assert.ok(logs.some(message => message.includes("push attempt 1")));
+  assert.ok(logs.some(message => message.includes(`${original.length} bytes -> ${png.length} bytes`)));
+  assert.deepEqual(read(7, "a.png"), png);
   assert.deepEqual(urls, ["https://github.com/acme/widgets/blob/pr-assets/pr-7/a.png?raw=true"]);
   // A second PR's files go on top of the first, never touching its folder.
-  pushPrAssets({ cwd: work, pr: 8, files: ["shots/b.png"], agent: "claude" });
-  assert.deepEqual(sh(remote, "ls-tree", "-r", "--name-only", "pr-assets").trim().split("\n"), ["pr-7/a.png", "pr-8/b.png"]);
+  logs.length = 0;
+  pushPrAssets({
+    cwd: work, pr: 8, files: ["shots/a.png", "shots/b.png"], agent: "claude",
+    log: message => logs.push(message), runOptimizer: () => ({ error: { code: "ENOENT" } }),
+  });
+  assert.equal(logs.filter(message => message.includes("oxipng")).length, 1);
+  for (const name of ["a.png", "b.png"]) assert.deepEqual(read(8, name), original);
   assert.match(sh(remote, "log", "-1", "--format=%s", "pr-assets"), /^\[claude\] Screenshots for PR #8/);
   assert.throws(() => pushPrAssets({ cwd: work, pr: 9, files: ["shots/missing.png"] }), /not a readable file/);
+  const svg = Buffer.from("<svg/>");
+  fs.writeFileSync(path.join(work, "shots/icon.svg"), svg);
+  const resized = Buffer.from(png);
+  resized.writeUInt32BE(1, 16);
+  resized.writeUInt32BE(crc32(resized.subarray(12, 29)), 29);
+  // A valid zlib stream with only one scanline cannot fill the interlaced image.
+  const header = Buffer.from(png.subarray(0, 33));
+  header[28] = 1;
+  header.writeUInt32BE(crc32(header.subarray(12, 29)), 29);
+  const compressed = deflateSync(Buffer.alloc(1 + 3 * header.readUInt32BE(16)));
+  const idat = Buffer.alloc(12 + compressed.length);
+  idat.writeUInt32BE(compressed.length);
+  idat.write("IDAT", 4);
+  compressed.copy(idat, 8);
+  idat.writeUInt32BE(crc32(idat.subarray(4, -4)), idat.length - 4);
+  const interlaced = Buffer.concat([header, idat, png.subarray(-12)]);
+  for (const stdout of [png.subarray(0, 33), resized, interlaced, Buffer.concat([original, png]), png]) {
+    const pr = stdout === png ? 12 : 9;
+    const status = stdout === png ? 1 : 0;
+    pushPrAssets({ cwd: work, pr, files: ["shots/b.png", "shots/icon.svg"], runOptimizer: () => ({ status, stdout }) });
+    assert.deepEqual(read(pr, "b.png"), original);
+    assert.deepEqual(read(pr, "icon.svg"), svg);
+  }
 });
 
 test("scratch: excludeOutbox creates <worktree>/.apm/tmp and keeps it out of git", async (t) => {
