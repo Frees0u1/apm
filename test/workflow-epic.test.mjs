@@ -7,6 +7,7 @@ import test from "node:test";
 import { EPIC_LABEL, EPIC_LABEL_DEF } from "../shared/config-schema.mjs";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { admit, gatherAdmitContext } from "../workflow/lib/engine/admit.mjs";
+import { fill } from "../workflow/lib/engine/queue.mjs";
 import { PARKED_LABEL, parkedReason, parkedWork } from "../workflow/lib/parked.mjs";
 import { unexplainedBlocked } from "../workflow/lib/engine/blocked.mjs";
 import { planJobs, readySkipped } from "../workflow/lib/engine/planning.mjs";
@@ -159,6 +160,12 @@ test("AC-3: a queued planner for parked work takes no planner slot", (t) => {
   assert.deepEqual(planJobs(small, snap, [], queued).map((j) => j.issue), [20]);
   const unrelated = [{ role: "planner", issue: 21 }];
   assert.deepEqual(planJobs(small, snap, [], unrelated), []);
+});
+
+test("AC-2: fill refuses a queued start on parked work, with force too, and names the epic", async (t) => {
+  const { engine, snap } = engineFor(t, parkedTree());
+  const filled = await fill({ ...engine, dryRun: true }, [{ role: "planner", issue: 10, phase: "plan" }, { role: "implementer", issue: 12, phase: "implement", force: true }], { ...snap, at: "2026-03-01T00:00:00Z", prs: [] });
+  assert.deepEqual(filled.refused.map((r) => [r.job.issue, r.reasons.some((x) => x.startsWith("parked epic #1:"))]), [[10, true], [12, true]]);
 });
 
 function trackerGh(issues) {
