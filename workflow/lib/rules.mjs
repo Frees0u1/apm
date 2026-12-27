@@ -224,8 +224,9 @@ export function wrapsCodeString(words) {
     if (!skip) return false;
     if (head === "eval" && w.length > 1) return true;
     if (head === "env") {
-      for (let i = 1; i < w.length && (w[i].startsWith("-") || /^[A-Za-z_]\w*=/.test(w[i])); i += 1) {
+      for (let i = 1; i < w.length && w[i] !== "--" && (w[i].startsWith("-") || /^[A-Za-z_]\w*=/.test(w[i])); i += 1) {
         if (/^(?:-[A-Za-z]*S|--split-string)/.test(w[i])) return true;
+        if (/^(?:-u|--unset|-C|--chdir)$/.test(w[i])) i += 1; // the value word is not an option
       }
     }
     const next = skip(w);
