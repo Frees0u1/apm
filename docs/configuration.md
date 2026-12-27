@@ -176,10 +176,25 @@ engine:
     maxLoadPerCore: 4      # 5 minute load average divided by the number of cores; a coarse second limit
     memoryPressure: warn   # macOS memory pressure level: warn, critical, or off
     holdMinutes: 10        # how long one pause lasts; the engine extends it while the overload stays
+    fseventsdMaxMB: 1024   # fseventsd memory in MB above which doctor and the board warn; 0 = no warning
     testSlots: null        # how many `apm-flow test` runs go at one time on the host; 0 = no limit; null = 1 per 6 cores
+    testRunner: host       # host or container: where `apm-flow test` runs `commands.test`
 ```
 
+`fseventsdMaxMB` does not affect the guard. On macOS the engine reads the memory of the file event daemon `fseventsd` each tick. That daemon can grow to many GB after a burst of file events, and it does not recover by itself. When the memory is above the limit, `apm-flow doctor` shows the warning `host.fseventsd`, and the board shows a chip such as `fseventsd 9.2 GB: run sudo killall fseventsd`. The command needs root, so you run it. The warning pauses nothing and never fails doctor. `0` turns the warning off. On another system, or when `ps` fails, there is no warning.
+
 `testSlots` does not affect the guard. It limits the full test runs of the implementers: `apm-flow test` runs `commands.test` in the checkout root, and it first waits for a free slot that all checkouts of the host share. Use a whole number of 0 or more. `0` turns the slot off. `null` gives one slot for each 6 cores, and at least 1. `CI` set also turns the slot off. When `commands.test` is empty, `apm-flow test` prints a warning, takes no slot and exits 0. See [Test slots](development.md#test-slots).
+
+`testRunner: container` makes `apm-flow test` run `commands.test` in a Linux container, on a copy of the checkout that lives in the container. The default `host` keeps the old behavior. The container runtime is a Docker-compatible CLI (`docker`). If no runtime answers, or the container does not start, `apm-flow test` prints one warning line that names the reason and runs the command on the host. The repository key `testContainer` in `.github/apm.example.yml` tunes the container:
+
+```yaml
+testContainer:
+  image: node:22         # an image; or `dockerfile: path/in/repo/Dockerfile`, never both
+  setup: npm ci          # the install command; default: commands.setup, else `npm ci`
+  outputs: [coverage]    # repository-relative paths that the kit copies back after the run
+```
+
+With no `image` and no `dockerfile`, the kit builds `node:<major>` (from `engines.node` in `package.json`) with `git` and `python3`. See the container runner in [Test slots](development.md#test-slots).
 
 Over a limit, the engine writes a pause of its own. `apm-flow runtime ls` and the board show it with a reason such as `host: CPU 93% busy (limit 85%)`. The engine removes the pause when the CPU share and the load are back at 80% of their limits or less. The CPU share is the main limit: a test run starts many short processes, and they raise the load average far above the number of cores on a CPU that is not full. When the pause has held for 30 minutes, the engine tells you one time (`engine.host-overloaded`). A pause for memory pressure lasts its full `holdMinutes`. `apm-flow resume` removes it earlier, but the next tick writes it again while the overload stays: to work through an overload, raise the limits or set `enabled: false`. The engine leaves your own pause as it is. Set the keys in a local profile (policy scope).
 

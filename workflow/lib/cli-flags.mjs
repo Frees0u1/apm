@@ -115,7 +115,7 @@ export const FLAGS = {
   "request verify": { "--file": true, "--type": true, "--state": true, "--priority": true, "--parent": true, "--milestone": true, "--project": true, "--depends-on": true, "--json": false },
   review: { "--base": true, "--json": false },
   "agy-settings": { "--role": true, "--cwd": true },
-  stats: { "--since": true, "--by": true, "--json": false, "--quality": false, "--flow": false, "--limit": true },
+  stats: { "--since": true, "--by": true, "--json": false, "--quality": false, "--flow": false, "--tabs": false, "--limit": true },
   schedule: { "--format": true },
   hooks: { "--provider": true, "--scope": true },
   memory: { "--section": true, "--pr": true, "--issue": true },

@@ -65,9 +65,12 @@ export const GROUPS = [
     view: "Report", file: "FollowUps.tsx", component: "ReportPane",
     controls: [
       ["Close", '{t("followUp.closeA11y", { title: f.title })}'], ["Report now", '{t("followUp.reportNowA11y", { title: f.title })}'], ["Latest report", '{t("followUp.latestA11y")}'],
-      ["History", '{t("followUp.historyOpen", { time: whenText(r.at), status: statusText(r.status, t) })}'],
-      ["Schedule", '{t("followUp.scheduleSwitchA11y", { title: f.title })}'], ["Edit schedule", '{t("followUp.editScheduleA11y", { title: f.title })}'],
     ],
+  },
+  { view: "Report", file: "FollowUps.tsx", component: "HistoryList", controls: [["History", '{t("followUp.historyOpen", { time: whenText(r.at), status: statusText(r.status, t) })}']] },
+  {
+    view: "Report", file: "FollowUps.tsx", component: "ScheduleRow",
+    controls: [["Schedule", '{t("followUp.scheduleSwitchA11y", { title: f.title })}'], ["Edit schedule", '{t("followUp.editScheduleA11y", { title: f.title })}']],
   },
   {
     view: "Schedule", file: "FollowUpForms.tsx", component: "ScheduleFields",

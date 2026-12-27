@@ -502,6 +502,18 @@ test("config store: several profile keys in one validated write; runtime extend 
   assert.throws(() => store.extendRuntime("nope", later), /no runtime entry nope/);
 });
 
+test("runtime extend refuses an end earlier than the stored one and leaves the entry unchanged; a later end still extends (#2253 AC-4)", (t) => {
+  const { store } = setup(t);
+  const stored = new Date(T0 + 3600_000).toISOString();
+  const e = store.addRuntime({ kind: "pause", until: stored, by: "alice" });
+  const earlier = new Date(T0 + 1800_000).toISOString();
+  assert.throws(() => store.extendRuntime(e.id, earlier, { by: "alice" }), (err) => err.message.includes(stored) && err.message.includes(`runtime rm ${e.id}`));
+  assert.equal(store.runtime({ kind: "pause" })[0].until, stored, "the refused extend changes nothing");
+  assert.equal(store.extendRuntime(e.id, stored, { by: "alice" }).until, stored, "the same end is no shortening");
+  const later = new Date(T0 + 7200_000).toISOString();
+  assert.equal(store.extendRuntime(e.id, later, { by: "engine" }).until, later, "the engine's host-load extend always moves the end later");
+});
+
 test("permissions: a pending request is decided again each tick; a grant added since settles it without the maintainer (live acceptance)", async (t) => {
   const { dir, store, config, backend, engine, start } = setup(t);
   const r = start({ issue: 171, role: "implementer" });
@@ -827,7 +839,7 @@ test("live panel parts: each part equals its slice of the whole live panel, and 
   const strip = (v) => JSON.parse(JSON.stringify(v));
   const slice = (keys) => Object.fromEntries(keys.map((k) => [k, whole[k]]));
   const head = { v: 1, live: true, at: whole.at };
-  const statusKeys = ["health", "stale", "alerts", "supervisorMode", "supervisorDeadLetters", "supervisor", "preflight", "nonBlocking", "hostThrottle", "profile", "runtime", "narrative", "outbox", "watch", "models", "decisions", "permissions", "mergeQueue", "attention", "capacity", "providers", "queue"];
+  const statusKeys = ["health", "stale", "alerts", "supervisorMode", "supervisorDeadLetters", "supervisor", "preflight", "nonBlocking", "hostThrottle", "hostFseventsd", "profile", "runtime", "narrative", "outbox", "watch", "models", "decisions", "permissions", "mergeQueue", "attention", "capacity", "providers", "queue"];
   assert.deepEqual(strip(liveStatusPart(input)), strip({ ...head, ...slice(statusKeys), liveRuns: 2 }));
   assert.deepEqual(strip(liveInboxPart(input)), strip({ ...head, ...slice(["followUps", "decisions", "permissions", "noVerdict", "mergeQueue", "supervisorMode", "supervisorInbox"]) }));
   assert.deepEqual(strip(liveRunsPart(input)), strip({ ...head, ...slice(["runs", "runsTotal", "runsMore", "runsCursor", "queued"]) }));
@@ -838,7 +850,7 @@ test("live panel parts: each part equals its slice of the whole live panel, and 
   }));
   assert.equal(liveSidebarPart(input).paused, true, "the fixture's all-provider pause shows");
   assert.equal(whole.decisions.length, 1);
-  assert.deepEqual(Object.keys(whole), ["v", "live", "at", "health", "stale", "alerts", "supervisorMode", "supervisorDeadLetters", "supervisorInbox", "followUps", "supervisor", "preflight", "nonBlocking", "hostThrottle", "profile", "runtime", "runtimeError", "paused", "narrative", "outbox", "watch", "stalls", "models", "decisions", "permissions", "noVerdict", "toApprove", "mergeQueue", "runs", "day", "runsTotal", "runsMore", "runsCursor", "attention", "capacity", "providers", "queue", "queued", "signals", "promotions", "relays"], "the whole live panel keeps its fields in their order");
+  assert.deepEqual(Object.keys(whole), ["v", "live", "at", "health", "stale", "alerts", "supervisorMode", "supervisorDeadLetters", "supervisorInbox", "followUps", "supervisor", "preflight", "nonBlocking", "hostThrottle", "hostFseventsd", "profile", "runtime", "runtimeError", "paused", "narrative", "outbox", "watch", "stalls", "models", "decisions", "permissions", "noVerdict", "toApprove", "mergeQueue", "runs", "day", "runsTotal", "runsMore", "runsCursor", "attention", "capacity", "providers", "queue", "queued", "signals", "promotions", "relays"], "the whole live panel keeps its fields in their order");
 });
 
 test("live panel parts: the sidebar and inbox parts read no provider usage and the sidebar builds no run rows, no runtime list and no models (#1559)", (t) => {

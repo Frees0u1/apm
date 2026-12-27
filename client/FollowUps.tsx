@@ -6,13 +6,15 @@ import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useContext, useEffect, useState, type ReactNode } from "react";
-import { Animated, Text, View } from "react-native";
+import { Animated, Text, View, type TextStyle } from "react-native";
 import { configGet, followUpRemove, followUpReport, followUpSchedule, followUpSeen, profileSave } from "../shared/contracts";
 import { valueAt, type FollowUpRef, type FollowUpRow } from "../shared/panel.ts";
 import { answered } from "./answered";
 import { RepoEnginesContext } from "./RepoEngines";
 import { useT, type Translate } from "./i18n";
-import { Btn, Empty, InlineError, msg, open, Press, Sheet, Switch, useUi } from "./kit";
+import { FeedRetry } from "./FeedGate";
+import { Btn, Empty, InlineError, msg, open, Press, Sheet, Skeleton, Switch, useUi } from "./kit";
+import { useFollowUpHistory } from "./useFollowUpHistory";
 import {
   clockText, formatScheduleDays, isV2Report, latestReport, nextShown, REF_LABEL, refUrl, reportRunState, reportsNewestFirst, scheduleState, SCHEDULE_LABEL, selectedRow, skipKind, SKIP_LABEL, statusText, unseenCardKey, whenText,
   type FollowUpReport, type NextShown,
@@ -21,6 +23,7 @@ import { EditScheduleSheet } from "./FollowUpForms";
 import { useEnter } from "./motion";
 import { Group, Title } from "./panel-kit";
 import { optical, radius, space, type } from "./tokens";
+import { useLatest } from "./useLatest";
 import { useNow } from "./useNow";
 
 const CONFIG_KEY = (repo: string) => ["apm", "config", repo];
@@ -28,13 +31,16 @@ const CONFIG_KEY = (repo: string) => ["apm", "config", repo];
 const BRIDGE_MS = 20_000;
 
 // Opening a report takes its card out of Needs you: the card leaves at once (client/answered.ts) and `follow-up seen` stores the
-// read. A refusal brings the card back with the message. `cardKey` is null when the report has no card.
+// read, up to the time of the report on screen (`at`: the engine never marks a newer report as read). A refusal brings the card
+// back with the message. `cardKey` is null when the report has no card. Kept data stores no read: the report opens, and the card
+// stays until it is opened on live data. `stillLocked` asks again at the press.
 export function useMarkSeen() {
   const seen = useRpc(followUpSeen);
   const toast = useToast();
-  return (repo: string, id: string, cardKey: string | null) => {
+  return (repo: string, id: string, cardKey: string | null, at: string | null, stillLocked: () => boolean) => {
+    if (at === null || stillLocked()) return;
     const rec = cardKey ? answered.answer(repo, cardKey) : undefined;
-    seen({ repo, id }).catch((e) => {
+    seen({ repo, id, at }).catch((e) => {
       answered.drop(rec);
       toast.error(msg(e));
     });
@@ -182,7 +188,7 @@ function ReportBody({ r, repo }: { r: FollowUpReport; repo: string }) {
 }
 
 // Remove asks first: Yes, remove runs `follow-up remove`, Keep leaves the item as it is. The confirmation fades in place.
-function RemoveRow({ title, busy, onRemove }: { title: string; busy: boolean; onRemove(): void }) {
+function RemoveRow({ title, busy, locked, onRemove }: { title: string; busy: boolean; locked: boolean; onRemove(): void }) {
   const t = useT();
   const { reduceMotion } = useUi();
   const [confirming, setConfirming] = useState(false);
@@ -191,10 +197,10 @@ function RemoveRow({ title, busy, onRemove }: { title: string; busy: boolean; on
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2], alignItems: "center" }}>
       {enter.mounted ? (
         <Animated.View style={[enter.style, { flexDirection: "row", gap: space[2] }]}>
-          <Btn kind="danger" disabled={busy} label={t("followUp.yesRemove")} a11y={t("followUp.yesRemoveA11y", { title })} onPress={onRemove} />
+          <Btn kind="danger" disabled={busy || locked} label={t("followUp.yesRemove")} a11y={t("followUp.yesRemoveA11y", { title })} onPress={onRemove} />
           <Btn kind="quiet" disabled={busy} label={t("followUp.keep")} a11y={t("followUp.keepA11y", { title })} onPress={() => setConfirming(false)} />
         </Animated.View>
-      ) : <Btn kind="quiet" disabled={busy} icon="Trash2" label={t("followUp.remove")} a11y={t("followUp.removeA11y", { title })} onPress={() => setConfirming(true)} />}
+      ) : <Btn kind="quiet" disabled={busy || locked} icon="Trash2" label={t("followUp.remove")} a11y={t("followUp.removeA11y", { title })} onPress={() => setConfirming(true)} />}
     </View>
   );
 }
@@ -211,16 +217,60 @@ function reportActionLabel(state: "running" | "queued" | null, t: Translate): st
   return t("followUp.reportNow");
 }
 
+// The earlier reports. A compact feed has only the latest, so the list shows a loading row, or the error with Retry, while the history loads.
+function HistoryList({ reports, shown, history, onPick, head }: {
+  reports: FollowUpReport[]; shown: FollowUpReport | null; history: { loading: boolean; error: string | null; retry(): void }; onPick(at: string): void; head: TextStyle;
+}) {
+  const { c } = useUi();
+  const t = useT();
+  if (reports.length <= 1 && !history.loading && !history.error) return null;
+  return (
+    <View style={{ gap: space[1] }}>
+      <Text accessibilityRole="header" style={head}>{t("followUp.history")}</Text>
+      {history.error ? <FeedRetry text={t("common.loadFailed", { what: t("followUp.history"), error: history.error })} what={t("followUp.history")} onRetry={history.retry} /> : null}
+      {history.loading && reports.length <= 1 ? <Skeleton h={36} r={radius.control} /> : null}
+      {reports.slice(1).map((r) => (
+        <Press key={r.at} accessibilityRole="button" accessibilityLabel={t("followUp.historyOpen", { time: whenText(r.at), status: statusText(r.status, t) })} accessibilityState={{ selected: shown === r }}
+          onPress={() => onPick(r.at)} style={{ minHeight: 36, justifyContent: "center", paddingHorizontal: space[2], borderRadius: radius.control, backgroundColor: shown === r ? c.surface2 : "transparent" }}>
+          <View style={{ flexDirection: "row", gap: space[2] }}>
+            <Text style={{ fontSize: type.body.fontSize, color: c.foreground }}>{whenText(r.at)}</Text>
+            <StatusTag status={r.status} />
+          </View>
+        </Press>
+      ))}
+    </View>
+  );
+}
+
+// The schedule line of one item: its summary, the on/off switch, Edit schedule and the next time. `off` turns the writes off.
+function ScheduleRow({ f, next, off, onToggle, onEdit }: { f: FollowUpRow; next: string | null; off: boolean; onToggle(on: boolean): void; onEdit(): void }) {
+  const { c } = useUi();
+  const t = useT();
+  return (
+    <View style={{ gap: space[1] }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2] }}>
+        <Text style={{ flex: 1, fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, fontWeight: "600", color: c.foreground }}>
+          {scheduleHeading(f, t)}
+        </Text>
+        {f.schedule ? <Switch value={f.scheduleOn} onValueChange={onToggle} label={t("followUp.scheduleSwitchA11y", { title: f.title })} disabled={off} /> : null}
+        <Btn kind="quiet" disabled={off} label={t("followUp.editSchedule")} a11y={t("followUp.editScheduleA11y", { title: f.title })} onPress={onEdit} />
+      </View>
+      {next ? <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{t("followUp.next", { time: next })}</Text> : null}
+    </View>
+  );
+}
+
 // The report of one item: the question, Report now, the latest report (or an earlier one picked from History), the schedule
 // line and Remove. The parent keys it by the item, so its picked date and confirmation reset when another item opens.
-function ReportPane({ f, env, busy, failure, onReport, onRemove, onToggleSchedule, onEditSchedule, onClose }: {
-  f: FollowUpRow; env: RowEnv; busy: boolean; failure: string | null; onReport(): void; onRemove(): void; onToggleSchedule(on: boolean): void; onEditSchedule(): void; onClose?(): void;
+function ReportPane({ f, env, busy, locked, failure, onReport, onRemove, onToggleSchedule, onEditSchedule, onClose }: {
+  f: FollowUpRow; env: RowEnv; busy: boolean; locked: boolean; failure: string | null; onReport(): void; onRemove(): void; onToggleSchedule(on: boolean): void; onEditSchedule(): void; onClose?(): void;
 }) {
   const { c, reduceMotion } = useUi();
   const t = useT();
   const [picked, setPicked] = useState<string | null>(null);
   const enter = useEnter(true, { appear: !!onClose, distance: 12, reduceMotion });
-  const reports = reportsNewestFirst(f);
+  const history = useFollowUpHistory(env.repo, f);
+  const reports = reportsNewestFirst({ reports: history.reports });
   const shown = reports.find((r) => r.at === picked) ?? reports[0] ?? null;
   const earlier = shown !== null && shown !== reports[0];
   const state = env.stateOf(f);
@@ -237,7 +287,7 @@ function ReportPane({ f, env, busy, failure, onReport, onRemove, onToggleSchedul
         {f.subject !== null ? <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>#{f.subject}</Text> : null}
       </View>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2], alignItems: "center" }}>
-        <Btn kind="primary" disabled={state !== null || busy} label={reportActionLabel(state, t)}
+        <Btn kind="primary" disabled={state !== null || busy || locked} label={reportActionLabel(state, t)}
           a11y={t("followUp.reportNowA11y", { title: f.title })} onPress={onReport} />
         {!state && activity ? <Text accessibilityLiveRegion="polite" style={{ fontSize: type.meta.fontSize, color: c.statusWarning }}>{activity}</Text> : null}
       </View>
@@ -249,39 +299,17 @@ function ReportPane({ f, env, busy, failure, onReport, onRemove, onToggleSchedul
         </View>
         {shown ? <ReportBody r={shown} repo={env.repo} /> : <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{t("followUp.noReports")}</Text>}
       </View>
-      {reports.length > 1 ? (
-        <View style={{ gap: space[1] }}>
-          <Text accessibilityRole="header" style={head}>{t("followUp.history")}</Text>
-          {reports.slice(1).map((r) => (
-            <Press key={r.at} accessibilityRole="button" accessibilityLabel={t("followUp.historyOpen", { time: whenText(r.at), status: statusText(r.status, t) })} accessibilityState={{ selected: shown === r }}
-              onPress={() => setPicked(r.at)} style={{ minHeight: 36, justifyContent: "center", paddingHorizontal: space[2], borderRadius: radius.control, backgroundColor: shown === r ? c.surface2 : "transparent" }}>
-              <View style={{ flexDirection: "row", gap: space[2] }}>
-                <Text style={{ fontSize: type.body.fontSize, color: c.foreground }}>{whenText(r.at)}</Text>
-                <StatusTag status={r.status} />
-              </View>
-            </Press>
-          ))}
-        </View>
-      ) : null}
-      <View style={{ gap: space[1] }}>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2] }}>
-          <Text style={{ flex: 1, fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, fontWeight: "600", color: c.foreground }}>
-            {scheduleHeading(f, t)}
-          </Text>
-          {f.schedule ? (
-            <Switch value={f.scheduleOn} onValueChange={onToggleSchedule} label={t("followUp.scheduleSwitchA11y", { title: f.title })} disabled={busy} />
-          ) : null}
-          <Btn kind="quiet" disabled={busy} label={t("followUp.editSchedule")} a11y={t("followUp.editScheduleA11y", { title: f.title })} onPress={onEditSchedule} />
-        </View>
-        {next ? <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{t("followUp.next", { time: next })}</Text> : null}
-      </View>
+      <HistoryList reports={reports} shown={shown} history={history} onPick={setPicked} head={head} />
+      <ScheduleRow f={f} next={next} off={busy || locked} onToggle={onToggleSchedule} onEdit={onEditSchedule} />
       {failure ? <InlineError text={failure} /> : null}
-      <RemoveRow title={f.title} busy={busy} onRemove={onRemove} />
+      <RemoveRow title={f.title} busy={busy} locked={locked} onRemove={onRemove} />
     </Animated.View>
   );
 }
 
-function useFollowUpActions(repo: string, profile: string | null, onClearedSelection: () => void) {
+// `stillLocked` is the kept-data lock read at the press (client/kept-locks.ts): Report now, Remove and the schedule switch do
+// nothing while it holds. Pause all, Resume all and Add write from the config and the profile, not from kept data.
+function useFollowUpActions(repo: string, profile: string | null, stillLocked: () => boolean, onClearedSelection: () => void) {
   const t = useT();
   const toast = useToast();
   const qc = useQueryClient();
@@ -309,17 +337,17 @@ function useFollowUpActions(repo: string, profile: string | null, onClearedSelec
       setWriting(null);
     }
   };
-  const reportNow = (f: FollowUpRow) => runWrite(f.id, async () => {
+  const reportNow = (f: FollowUpRow) => stillLocked() ? Promise.resolve() : runWrite(f.id, async () => {
     const r = await report({ repo, id: f.id });
     setAsked((a) => ({ ...a, [f.id]: Date.now() }));
     toast.show(t(r.queued ? "followUp.reportQueued" : "followUp.reportBusy", { title: f.title }), { variant: "success" });
   });
-  const removeRow = (f: FollowUpRow) => runWrite(f.id, async () => {
+  const removeRow = (f: FollowUpRow) => stillLocked() ? Promise.resolve() : runWrite(f.id, async () => {
     await remove({ repo, id: f.id });
     toast.show(t("followUp.removed", { title: f.title }), { variant: "success" });
     onClearedSelection();
   });
-  const toggleRowSchedule = (f: FollowUpRow, on: boolean) => runWrite(f.id, async () => {
+  const toggleRowSchedule = (f: FollowUpRow, on: boolean) => stillLocked() ? Promise.resolve() : runWrite(f.id, async () => {
     await scheduleRpc({ repo, id: f.id, on });
     toast.show(t(on ? "followUp.scheduleTurnedOn" : "followUp.scheduleTurnedOff", { title: f.title }), { variant: "success" });
   });
@@ -343,9 +371,13 @@ function activePhoneSheet(rows: readonly FollowUpRow[], selectedId: string | nul
 }
 
 // The follow-up list of the selected repository: its rows, Pause all or Resume all, and the report of the open row.
-export function FollowUps({ repo, rows, selectedId, addOpen, onSelect, onAdd, onBack }: {
-  repo: string; rows: readonly FollowUpRow[]; selectedId: string | null; addOpen: boolean; onSelect(id: string | null): void; onAdd(): void; onBack(): void;
+export function FollowUps({ repo, rows, locked, selectedId, addOpen, onSelect, onAdd, onBack }: {
+  repo: string; rows: readonly FollowUpRow[]; locked: boolean; selectedId: string | null; addOpen: boolean; onSelect(id: string | null): void; onAdd(): void; onBack(): void;
 }) {
+  // `locked`: the list shows kept data. Reading stays on; the writes that act on a value on screen go off, and the ref lets a handler
+  // ask again at the press.
+  const lockRef = useLatest(locked);
+  const stillLocked = () => lockRef.current;
   const { c, compact } = useUi();
   const t = useT();
   const now = useNow(1000);
@@ -356,7 +388,7 @@ export function FollowUps({ repo, rows, selectedId, addOpen, onSelect, onAdd, on
   const paused = valueAt(config.data?.config, "followUps.schedule") === false;
   const profile = config.data?.profile ?? null;
   const [editingId, setEditingId] = useState<string | null>(null);
-  const actions = useFollowUpActions(repo, profile, () => onSelect(null));
+  const actions = useFollowUpActions(repo, profile, stillLocked, () => onSelect(null));
   const env: RowEnv = { repo, paused, now, stateOf: (f) => reportRunState(f.id, engine?.runs, engine?.queued, actions.asked[f.id] !== undefined && now - actions.asked[f.id] < BRIDGE_MS) };
   const current = selectedRow(rows, selectedId);
   const editRow = findRow(rows, editingId);
@@ -369,11 +401,11 @@ export function FollowUps({ repo, rows, selectedId, addOpen, onSelect, onAdd, on
   };
   const openRow = (f: FollowUpRow) => {
     select(f.id);
-    markSeen(repo, f.id, unseenCardKey(f));
+    markSeen(repo, f.id, unseenCardKey(f), latestReport(f)?.at ?? null, stillLocked);
   };
   // `inSheet`: the failure shows inside the sheet, because the page behind a modal sheet is not seen.
   const pane = (row: FollowUpRow | null, inSheet: boolean): ReactNode => row ? (
-    <ReportPane key={row.id} f={row} env={env} busy={actions.writing === row.id} failure={inSheet ? actions.failure : null}
+    <ReportPane key={row.id} f={row} env={env} busy={actions.writing === row.id} locked={locked} failure={inSheet ? actions.failure : null}
       onReport={() => void actions.reportNow(row)} onRemove={() => void actions.removeRow(row)}
       onToggleSchedule={(on) => void actions.toggleRowSchedule(row, on)} onEditSchedule={() => setEditingId(row.id)}
       onClose={inSheet ? () => select(null) : undefined} />
