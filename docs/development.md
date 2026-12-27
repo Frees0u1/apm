@@ -87,6 +87,55 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
 
 ### Board i18n
 
+#### Simplified Chinese translation guide
+
+1. **Find every use before translation.** Record each key, component and control type.
+   Trace direct calls, key maps and shared messages to the control that displays the text.
+   For example, follow `PRIMARY_ACTION_KEYS` from `shared/cards.ts` to the button in `TaskBoard.tsx`.
+   Translate the user's action in context. If a key serves different purposes, use separate keys.
+2. **Fit the control.** Use two to four Chinese characters for navigation, tabs and buttons where possible.
+   Reserve full sentences for hints, dialogs and errors. Check that short labels fit without wrapping or truncation.
+
+   | Control | Length | Example |
+   |---|---|---|
+   | Navigation | 2–4 characters | 需要你 |
+   | Tab | 2–4 characters | 任务 |
+   | Primary button | 2–4 characters | 起草 |
+   | Placeholder | Short phrase | Issue 编号 |
+   | Empty state | One short line | 流水线上没有工作 |
+   | Tooltip | One short phrase | 监督者，{mode} |
+   | Accessibility label | Short phrase with action and target | 清除失败的请求 |
+   | Hint | One sentence | 请选择检出目录。 |
+   | Dialog | One sentence per question | 是否放弃草稿？ |
+   | Error | Short sentences with cause and recovery | 无法起草请求。请重试。 |
+
+3. **Use one term for each meaning.** Check all uses on the same screen.
+
+   | English | zh-CN | Context |
+   |---|---|---|
+   | Workspace | 工作区 | Paseo checkout source |
+   | Pipeline | 流水线 | The Agents view calls this a line in English |
+   | Token | Token | Usage count in Stats |
+   | Draft | 草稿 | A request or PR in draft form |
+   | Draft | 起草 | Create a draft |
+   | Archive | 归档 | Archive a session |
+   | Reset | 重置 | Restore a setting or reset a quota |
+   | Clear | 清除 | Remove an entry, such as a failed request |
+
+   A hold that ends is a status change. Describe it as 挂起已解除.
+4. **Preserve technical text.** Keep commands and CLI flags such as `apm-flow engine quiesce --wait`.
+   Keep environment variables such as `APM_CONFIG_HOME`, API fields such as `stateLabels` and shortcuts such as `Ctrl+Enter`.
+   Preserve paths, placeholders, brand names (Paseo, GitHub, APM) and the glossary terms AI, Agent, PR and Rebase.
+   Follow the [label rules](../workflow/spec/labels.md) for literal and runtime names.
+   Keep `Backlog`, `Triage`, `Ready`, `Working`, `PendingDesign`, `PendingReview`, `Blocked`,
+   `Explore`, `Design`, `Manual`, `Epic` and `Epic:Parked` exactly as written.
+   Keep the full names for `Priority:*`, `Size:*`, `Area:*`, `Verdict:*`, `Source:*` and repository labels.
+   Use the actual suffix in place of `*`. Keep `PendingPick` only in historical quotes. The current name is `Ready`.
+   Translate ordinary words such as ready in 草稿已就绪 and design in 评审设计.
+   Add each corrected label reference to `labelNames` in `test/i18n-zh-CN.test.ts` in the same change.
+
+#### Catalogs and lookup
+
 `client/i18n/` is the only i18n module of the board. Client code gets each string by a key from the catalog of the active language. The default language is English (`en`).
 
 - **Catalog format**: Each language has one TypeScript file in `client/i18n/catalogs/`, named by the language tag (`en.ts`, `zh-CN.ts`). The file default-exports `{ meta: { tag, name }, messages }`. `name` is the name of the language in that language, for example `English`. A message is a string or a plural object `{ zero?, one?, two?, few?, many?, other }`. `other` is required. The catalog is a TypeScript file and not JSON, because the Paseo build of `client/` takes only relative TypeScript imports.
