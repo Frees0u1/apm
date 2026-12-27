@@ -47,7 +47,7 @@ import { readReview, reviewHold } from "./reviews.mjs";
 import { engineAlerts, engineStale, readHealth, readQueue } from "./tick.mjs";
 import { engineVersionCheck, stateWarningCheck } from "../preflight.mjs";
 import { nonBlockingState } from "./non-blocking.mjs";
-import { hostThrottle } from "./host-load.mjs";
+import { hostFseventsd, hostThrottle } from "./host-load.mjs";
 import { attentionRuns, queuedList, recentPromotions } from "./cli.mjs";
 import { recentRelays } from "./relay.mjs";
 import { CARD_FACTS_MAX_AGE_MS, CARD_FACTS_VERSION } from "../../../shared/card-facts.mjs";
@@ -413,6 +413,7 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
     preflight: panelPreflight,
     nonBlocking: nonBlockingState(state, config),
     hostThrottle: hostThrottle(state, now),
+    hostFseventsd: hostFseventsd(state, now),
     profile: { name: store?.active() ?? null, overrides: live.filter((e) => e.kind === "override").length },
     runtime: runtime.entries,
     runtimeError: runtime.error,
@@ -684,6 +685,7 @@ function liveReads({ config, dir, state = filesState(dir), store = null, now = D
   c.head = once(() => ({ v: 1, live: true, at: new Date(now).toISOString() }));
   c.nonBlocking = once(() => nonBlockingState(st, config));
   c.hostThrottle = once(() => hostThrottle(st, now));
+  c.hostFseventsd = once(() => hostFseventsd(st, now));
   c.attention = once(() => attentionRuns(c.runs()).length);
   c.models = once(() => reportRates(c.runs(), now));
   c.alerts = once(() => engineAlerts(c.health(), now));
@@ -706,6 +708,7 @@ export function liveStatusPart(input) {
     preflight: c.preflight(),
     nonBlocking: c.nonBlocking(),
     hostThrottle: c.hostThrottle(),
+    hostFseventsd: c.hostFseventsd(),
     profile: c.profile(),
     runtime: c.runtime().entries,
     narrative: readNarrative(input.dir),
@@ -807,6 +810,7 @@ export function livePanelState(input) {
     preflight: c.preflight(),
     nonBlocking: c.nonBlocking(),
     hostThrottle: c.hostThrottle(),
+    hostFseventsd: c.hostFseventsd(),
     profile: c.profile(),
     runtime: c.runtime().entries,
     runtimeError: c.runtime().error,
