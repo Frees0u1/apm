@@ -684,6 +684,9 @@ const NAMED = {
   "skill-script": (u) => u.kind === "command" && !!u.local && !!u.skill,
   "figma-upload": (u) => u.kind === "command" && !!u.figma,
   "loopback-curl": (u) => u.kind === "command" && !!u.loopback,
+  // A curl that `loopback-curl` would allow with `-q` (or `--disable`) first: denied with the corrected command, never asked
+  // (the broker marks `loopbackNoQ` with that text, broker-loopback.mjs loopbackCurlFix).
+  "loopback-curl no-q": (u) => u.kind === "command" && !!u.loopbackNoQ,
   // The supervisor's own auto-memory files (the broker sets `memory` only with ctx.memoryDir): an edit, or a `sed -i`.
   "memory-write": (u) => (u.kind === "edit" || u.kind === "command") && !!u.memory,
   install: (u) => u.kind === "command" && u.cap === "install",
@@ -750,6 +753,7 @@ export const DENY_HINTS = {
   "temp-read": NO_FILE_HINT,
   "read-outside": "That path is outside every directory you may read. Say so in your report if you need a file outside.",
   "pkill outside": "Only `pkill -f '<your worktree name>/.apm/tmp/<name>'` is allowed, with at most one signal word before `-f` (`pkill -TERM -f …`), no word after the pattern and no redirect to a file: start the processes you need to stop from a script under .apm/tmp, and stop them by that path. Do not stop other processes.",
+  "loopback-curl no-q": "A `curl` to your own server on a declared loopback port needs `-q` (or `--disable`) as its first argument, so that curl reads no .curlrc.",
   "ln outside": "A symbolic link is allowed only when the link and the real path of its target are both inside your worktree and outside .git, and the link does not name an existing directory. Copy the file with `cp` instead, or say in your report why you need a link to a path outside.",
   "blocked-engine-only": "Never set Blocked yourself. Keep the current phase label and hand back a needs-user report so the engine opens a decision card.",
 };
@@ -763,7 +767,7 @@ const FIGMA_FREE = ["whoami", "generate_figma_design", "send_code_to_figma", "cr
 // The read-only Paseo MCP tools. `capture_terminal` is not among them: it can show terminal content.
 const PASEO_READ = ["list_*", "get_*", "inspect_*"].map((t) => `mcp paseo/${t}`);
 export const KIT_RULES = {
-  implementer: [...deny("echo-exit-code", "inline-script outside", "shell-c", "heredoc-write outside", "git-output outside"), INTAKE_ASK, ...allow(...READ, "write worktree", "scratch-media", "figma-upload", "loopback-curl", "local-command", "skill-script", "tree-files", "own-process", "tree-link", "git-worktree", "git-push agent-branch", "gh-write", ...FIGMA_FREE), { match: "spawn-agent", decision: "ask" }, { match: "install", decision: "ask" }, ...deny("write outside-worktree", "read-outside", "pkill outside", "ln outside")],
+  implementer: [...deny("echo-exit-code", "inline-script outside", "shell-c", "heredoc-write outside", "git-output outside"), INTAKE_ASK, ...allow(...READ, "write worktree", "scratch-media", "figma-upload", "loopback-curl", "local-command", "skill-script", "tree-files", "own-process", "tree-link", "git-worktree", "git-push agent-branch", "gh-write", ...FIGMA_FREE), { match: "spawn-agent", decision: "ask" }, { match: "install", decision: "ask" }, ...deny("write outside-worktree", "read-outside", "pkill outside", "ln outside", "loopback-curl no-q")],
   setup: [...deny(...BAD_FORMS), INTAKE_ASK, ...allow(...READ, "write worktree", "scratch-media", "local-command", "skill-script", "git-worktree", "git-push agent-branch", "gh-write"), { match: "spawn-agent", decision: "ask" }, { match: "install", decision: "ask" }, ...deny("write outside-worktree")],
   verifier: [...deny(...BAD_FORMS, "redirect-outside"), INTAKE_ASK, ...allow(...READ, "skill-script", "git-pin-head", "scratch-media"), ...deny("write worktree", "write outside-worktree", "git-worktree", "gh-write", "spawn-agent", "read-outside")],
   reviewer: [...deny(...BAD_FORMS, "redirect-outside"), INTAKE_ASK, ...allow(...READ, "skill-script", "git-pin-head"), ...deny("write worktree", "write outside-worktree", "git-worktree", "spawn-agent", "read-outside")],

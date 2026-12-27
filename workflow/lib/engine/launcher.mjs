@@ -4,6 +4,7 @@
 // next tick, so every start goes through admit() and this launcher.
 import fs from "node:fs";
 import path from "node:path";
+import { reservedLoopbackPorts } from "../../../shared/config-schema.mjs";
 import { shortSha } from "../../../shared/helpers.mjs";
 import { labelNames } from "../../../shared/queue-order.mjs";
 import { KIT_ROOT } from "../config.mjs";
@@ -142,6 +143,7 @@ function taskLines(job, config) {
         `You are in this issue's worktree${branch ? ` on branch ${job.heldBranch ?? branch}` : ""}. Do not switch the branch of the primary checkout.`,
         ...(job.turn ? ["", ...turnText(job.turn)] : []),
         ...skillLines(job.skillHints, phase === "implement" || job.skillHints?.isDesign),
+        ...loopbackLines(config),
         ...(job.handoverPreflight && (phase === "implement" || reviewerFindings) ? PREFLIGHT_LINES(reviewerFindings, { skills: config.skillPreflight === true, selfReview: config.selfReview?.enabled === true }) : []),
       ];
     }
@@ -200,6 +202,15 @@ function taskLines(job, config) {
     default:
       throw new Error(`the engine has no report envelope for the ${job.role} role`);
   }
+}
+
+// The loopback line of an implementer turn: the declared ports (`permissions.loopbackPorts`, minus the reserved ones) and
+// the one `curl` form the broker allows for them (rule `loopback-curl`). No usable port: no line.
+function loopbackLines(config) {
+  const reserved = new Set(reservedLoopbackPorts());
+  const ports = [...new Set(config.permissions?.loopbackPorts ?? [])].filter((p) => Number.isInteger(p) && p >= 1 && p <= 65535 && !reserved.has(p));
+  if (!ports.length) return [];
+  return [`To reach your own server on loopback port${ports.length > 1 ? "s" : ""} ${ports.join(", ")}, put \`-q\` first: \`curl -q -s http://127.0.0.1:${ports[0]}/…\`. A \`curl\` without \`-q\` or \`--disable\` as its first argument is denied.`];
 }
 
 // The skill line of an implementer turn: which configured, installed skill to load for which kind of change, before the

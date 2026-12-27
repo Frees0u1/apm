@@ -84,6 +84,8 @@ Setup
                                             one-time migrations, a dry run unless --apply. The state rename (docs/configuration.md):
                                             the label, open issues and PRs, live engine state and config;
                                             --apply needs a dispatch-wide pause; --all does every registered repository.
+                                            The grant step moves each grant of permissions.yml to an allow entry (needs no pause;
+                                            apm-flow before 0.7.4 ignores entries).
                                             The v1 import (only without an active profile): ${CONFIG_PATH} into a local profile (default
                                             "default", made active), PAUSED*, deferred.txt, holds/ and override*.json
                                             into runtime entries, open agents.md lines into runs in state lost; dry
@@ -345,9 +347,10 @@ Work
   engine handoff <run> [--to <provider>] [--json] [--by <login>]
                                             hand a run waiting for quota to another provider of the profile (default:
                                             the first with quota); an implementer's issue is re-pinned there
-  engine handoff --issue <n> | --from <provider> [--to <provider>] [--yes] [--json] [--by <login>]
-                                            list the issues pinned to a provider that cannot take work and why; with
-                                            --yes, re-pin them to another provider of the profile
+  engine handoff --issue <n> | --from <provider> | --job <queue key> | --pr <n> [--to <provider>] [--yes] [--json] [--by <login>]
+                                            list the issues pinned to a provider that cannot take work, and the
+                                            queued jobs fixed to one (--issue also lists them), and why; with --yes,
+                                            re-pin them to another provider of the profile
   engine permission <run|supervisor> <request> deny|once|always|answer [--note <text>] [--answers '<json>'] [--draft '<json>'] [--shown '<json>'] [--by <login>]
                                             always: [--pattern <glob>] [--decision allow|ask|deny] [--role <role|*>] [--scope local|repo]
                                             always saves a grant without these flags, or an entry with them.

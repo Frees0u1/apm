@@ -9,6 +9,7 @@ import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { admit, capacityFor, dependenciesOf, formatAdmit, gatherAdmitContext, maxOpenIssuesFor, runtimeGates } from "../workflow/lib/engine/admit.mjs";
 import { balancing } from "../workflow/lib/engine/balancer.mjs";
 import { toPaseo } from "../workflow/lib/engine/models.mjs";
+import { enqueueJobs } from "../workflow/lib/engine/queue.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
@@ -68,6 +69,84 @@ test("admit: provider policy, quota fallback, a named provider is never swapped,
   assert.match(none.reasons.join(), /no implementer provider available/);
   const paused = admit({ role: "implementer", issue: 1 }, ctxOf({ paused: { all: null, providers: { claude: "until reset", codex: "x" } } }));
   assert.match(paused.reasons.join(), /no implementer provider available \(claude paused \(until reset\)/);
+});
+
+test("admit: an engine-queued reviewer names a preferred provider; a paused one gives way to the next provider (#2233)", () => {
+  const rev = { role: "reviewer", issue: 9, pr: 41, cause: "review:pr-41:0:0", review: { slot: 0, head: "a".repeat(40) } };
+  const pausedCodex = { paused: { all: null, providers: { codex: "maintainer pause, by a" } } };
+  // AC-10: the job names a paused provider while another reviewer provider can take work: it starts there.
+  const d = admit({ ...rev, prefer: "codex" }, ctxOf(pausedCodex));
+  assert.equal(d.ok, true, d.reasons.join("; "));
+  assert.equal(d.provider, "claude");
+  assert.match(d.providerReason, /fallback to claude: codex paused \(maintainer pause, by a\)/);
+  // The preferred provider takes the job when it can.
+  const kept = admit({ ...rev, prefer: "codex" }, ctxOf());
+  assert.equal(kept.provider, "codex");
+  assert.equal(kept.providerReason, null);
+  // AC-7: out of quota counts the same.
+  const status = (t) => (t === "codex" ? { available: false, detail: "92% >= 90%" } : ok());
+  assert.equal(admit({ ...rev, prefer: "codex" }, ctxOf({ providerStatus: status })).provider, "claude");
+  // AC-2: a job queued before `prefer` existed (provider, no pinned, no force, engine source) is a preference too.
+  const legacy = admit({ ...rev, provider: "codex" }, ctxOf(pausedCodex));
+  assert.equal(legacy.ok, true, legacy.reasons.join("; "));
+  assert.equal(legacy.provider, "claude");
+  // A pinned job, a forced one and a maintainer's `start --provider` keep their provider and wait.
+  for (const [name, job] of [["pinned", { ...rev, provider: "codex", pinned: true }], ["maintainer", { ...rev, provider: "codex", cause: "start" }], ["agent", { ...rev, provider: "codex", cause: "start:agent:x" }]]) {
+    const fixed = admit(job, ctxOf(pausedCodex));
+    assert.equal(fixed.ok, false, name);
+    assert.equal(fixed.provider, "codex", name);
+    assert.match(fixed.reasons.join(), /paused: codex/, name);
+  }
+  // AC-3: a provider that left the effective reviewer list is no longer asked for.
+  const narrowed = { ...config, dispatch: { ...config.dispatch, roles: { reviewer: ["claude"] } } };
+  const out = admit({ ...rev, prefer: "codex" }, ctxOf({ config: narrowed }));
+  assert.equal(out.provider, "claude");
+  assert.match(out.providerReason, /fallback to claude: codex is not among the reviewer providers \(claude\)/);
+  // The reviewer still keeps apart from the implementer's provider when the preferred one gives way.
+  const apart = admit({ ...rev, prefer: "claude", avoid: "claude" }, ctxOf({ paused: { all: null, providers: { claude: "x" } } }));
+  assert.equal(apart.provider, "codex");
+  // A job with no `avoid` (queued before it was written with `prefer`) takes it from the issue's binding.
+  const three = { ...config, dispatch: { ...config.dispatch, roles: { reviewer: ["codex", "claude", "agy:gemini"] } } };
+  const viaBinding = admit({ ...rev, prefer: "codex" }, ctxOf({ config: three, ...pausedCodex, implementerProvider: "claude" }));
+  assert.equal(viaBinding.provider, "agy:gemini", viaBinding.reasons.join("; "));
+  assert.match(viaBinding.providerReason, /reviewer apart from claude; fallback to agy:gemini: codex paused/);
+  assert.equal(admit({ ...rev, prefer: "codex" }, ctxOf({ config: three, ...pausedCodex })).provider, "claude", "without a binding the next provider of the list takes it");
+});
+
+test("admit: the start intent of a reviewer run keeps the run's provider: it is never swapped (#2233)", () => {
+  const intent = { role: "reviewer", issue: 9, pr: 41, cause: "review:pr-41:0:0", provider: "codex", continuation: true, resumeRun: "r1", review: { slot: 0, head: "a".repeat(40) } };
+  const d = admit(intent, ctxOf({ paused: { all: null, providers: { codex: "maintainer pause, by a" } } }));
+  assert.equal(d.ok, false);
+  assert.equal(d.provider, "codex");
+  assert.match(d.reasons.join(), /paused: codex/);
+});
+
+test("admit: a fallback that puts two reviewers of one PR on one provider says so (#2233)", () => {
+  const rev = { role: "reviewer", issue: 9, pr: 41, cause: "review:pr-41:1:0", prefer: "codex", review: { slot: 1, head: "a".repeat(40) } };
+  const pausedCodex = { paused: { all: null, providers: { codex: "x" } } };
+  const shared = admit(rev, ctxOf({ ...pausedCodex, reviewerProviders: [{ pr: 41, slot: 0, provider: "claude" }] }));
+  assert.equal(shared.provider, "claude");
+  assert.match(shared.providerReason, /reviewers of PR #41 share claude/);
+  assert.match(shared.notes.join(), /reviewers of PR #41 share claude/);
+  // Its own slot, another PR and another provider are not sharing.
+  for (const used of [[{ pr: 41, slot: 1, provider: "claude" }], [{ pr: 42, slot: 0, provider: "claude" }], [{ pr: 41, slot: 0, provider: "codex" }]]) {
+    assert.doesNotMatch(admit(rev, ctxOf({ ...pausedCodex, reviewerProviders: used })).providerReason, /share/);
+  }
+});
+
+test("gatherAdmitContext: the providers of the PR's other reviewers are live runs and queued jobs with a fixed provider (#2233)", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-admit-share-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const now = Date.now();
+  const live = runs.newRun({ repo: "a/b", issue: 9, pr: 41, role: "reviewer", provider: "claude", startedBy: { kind: "engine", cause: "review:pr-41:0:0" }, review: { slot: 0, head: "a".repeat(40) } }, now);
+  runs.createRun(dir, live, now);
+  runs.transition(dir, live.run, "starting", {}, now);
+  const job = { role: "reviewer", issue: 9, pr: 41, cause: "review:pr-41:2:0", prefer: "codex", review: { slot: 2, head: "a".repeat(40) } };
+  const fixed = { role: "reviewer", issue: 9, pr: 41, cause: "review:pr-41:1:0", provider: "codex", pinned: true, review: { slot: 1, head: "a".repeat(40) } };
+  const preferred = { role: "reviewer", issue: 9, pr: 41, cause: "review:pr-41:3:0", prefer: "claude", review: { slot: 3, head: "a".repeat(40) } };
+  enqueueJobs(dir, [fixed, preferred]);
+  const ctx = gatherAdmitContext(config, dir, { job, now, providerStatus: ok });
+  assert.deepEqual(ctx.reviewerProviders.map((x) => [x.slot, x.provider]), [[0, "claude"], [1, "codex"]], "a preference in the queue is not a fixed use");
 });
 
 test("admit: dependencies come from the body by dependsPattern, without the issue itself", () => {
@@ -210,7 +289,7 @@ test("admit: selfClearing is true only when every refusal clears by itself (quot
     ["deferral", impl, { deferred: new Map([[1, "x"]]) }],
     ["dependency", impl, { issue: { labels: [], body: "Depends on #3" }, openIssues: new Set([3]) }],
     ["plan", impl, { plan: { ok: false, reason: "none" } }],
-    ["policy", { ...job, provider: "gemini" }, {}],
+    ["policy", { ...job, provider: "gemini", cause: "start" }, {}], // a maintainer's start names its provider: fixed
     ["already running", job, { activeRuns: [{ role: "reviewer", ref: "#9", run: "x", slot: null }] }],
   ]) {
     const alone = admit(j, ctxOf(extra));
