@@ -228,10 +228,13 @@ function subValues(part, ctx, scope, extras, depth) {
 // the next word as their value. `gh api` is not here: an argument of it can change the HTTP method. -q/--jq and -t/--template
 // are not here either: a dynamic filter or template can read the environment. -w/--web opens a browser.
 const GH_SUB_COMMAND = /^gh (?:(?:pr|issue) (?:view|list|diff|checks|status)|run (?:view|list)|repo view)$/;
-const GH_VALUE_OPTION = /^(?:--branch|-b|--repo|-R|--limit|-L|--status|-s|--state|--event|-e|--commit|--user|-u|--author|-A|--label|-l|--base|-B|--head|-H|--assignee|-a|--search|-S|--json)$/;
+// Long options only, plus `-R`: a short option such as `-a` means a value in one subcommand and a flag in another.
+const GH_VALUE_OPTION = /^(?:--(?:branch|repo|limit|status|state|event|commit|user|author|label|base|head|assignee|search|json)|-R)$/;
 // Whether the opaque value of `sub` is data where it stands in a fixed `gh` read: the whole word, double-quoted, and either
 // the value of a fixed option that takes one (`--branch "$(..)"`, `--branch="$(..)"`) or, when the inner command is an
 // `echo` of plain digits, a positional (`gh pr checks "$(echo 2275)"`). Output that starts with `-` would be an option.
+// The words before the substitution are walked: a value option takes the next word whatever it looks like, so a value slot
+// counts only when no earlier option consumed it, and any other option word makes the position unknown.
 function ghReadData(part, sub) {
   if (!sub.quoted || sub.proc || part.words[0] !== "gh") return false;
   const rest = part.words.slice(1);
@@ -243,9 +246,20 @@ function ghReadData(part, sub) {
   const word = part.words[at];
   const value = word.replace(/^--[a-z-]+=/, "");
   if (!new RegExp(MARK.source).test(value) || marks(value).length !== 1 || value.replace(MARK, "") !== "") return false;
-  if (value !== word) return GH_VALUE_OPTION.test(word.slice(0, word.indexOf("=")));
-  if (GH_VALUE_OPTION.test(part.words[at - 1])) return true;
-  return /^echo [0-9]+$/.test(sub.text.trim());
+  if (value !== word) return GH_VALUE_OPTION.test(word.slice(0, word.indexOf("="))) && walkGhOptions(part.words, at) !== null;
+  const slot = walkGhOptions(part.words, at);
+  return slot === "value" || (slot === "positional" && /^echo [0-9]+$/.test(sub.text.trim()));
+}
+// What the word at `at` is, after the words before it: "value" (the value of an option), "positional", or null when an
+// option the broker does not know comes first (it may take the next word, so the position is not known).
+function walkGhOptions(words, at) {
+  for (let i = 3; i < at; i++) {
+    const w = words[i];
+    if (GH_VALUE_OPTION.test(w)) {
+      if (++i === at) return "value";
+    } else if (/^--[a-z-]+=/.test(w) ? !GH_VALUE_OPTION.test(w.slice(0, w.indexOf("="))) : w.startsWith("-")) return null;
+  }
+  return "positional";
 }
 
 // Whether the substitution `sub` (value `value`) is safe where it stands: in an assignment value (never word-split) any
