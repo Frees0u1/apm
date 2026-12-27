@@ -353,7 +353,7 @@ export async function runTest({ command, cwd, testSlots = null, env = process.en
       ended = true;
       const s = pending ?? signal;
       try {
-        await box.finish({ copy: !s && !failure });
+        await box.finish({ copy: !s && !failure, warn: (t) => stderr.write(t) });
       } catch (e) {
         stderr.write(`test-slot: container clean-up: ${e.message}\n`);
       }

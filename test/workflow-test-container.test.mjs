@@ -116,7 +116,7 @@ test("prepareContainer: probe, sweep of dead wrappers, image build, run, outputs
   });
   assert.equal(box.ok, true);
   assert.equal(box.name, "apm-test-222");
-  assert.deepEqual(kinds(rt, "rm"), ["apm-test-111"], "only the container of a dead wrapper goes");
+  assert.deepEqual(kinds(rt, "rm"), ["apm-test-111", "apm-test-222"], "the container of a dead wrapper and a stale one with this pid go");
   assert.equal(kinds(rt, "build").length, 1);
   assert.equal(kinds(rt, "probe")[0].timeoutMs > 0, true, "the probe has a time limit");
   const child = box.start();
@@ -129,6 +129,20 @@ test("prepareContainer: probe, sweep of dead wrappers, image build, run, outputs
   await box2.finish({ copy: false });
   assert.deepEqual(kinds(rt2, "cp"), [], "no copy after a signal");
   assert.equal(kinds(rt2, "rm").length, 1, "but the container goes");
+});
+
+test("finish: an output that leaves the checkout through a link is not copied; the other outputs still are", async () => {
+  const root = tmp();
+  const outside = tmp();
+  fs.symlinkSync(outside, path.join(root, "linked"));
+  fs.symlinkSync(outside, path.join(root, "dirlink"));
+  const rt = fakeRuntime();
+  const box = await prepareContainer({ command: "x", cwd: root, cfg: { image: "i", outputs: ["linked", "dirlink/sub/file", "coverage"] }, env: {}, runtime: rt, dirs: NO_DIRS });
+  const warned = [];
+  await box.finish({ copy: true, warn: (t) => warned.push(t) });
+  assert.deepEqual(kinds(rt, "cp").map((c) => c.from), [`${box.name}:/tmp/apm-work/coverage`]);
+  assert.equal(warned.length, 2);
+  assert.deepEqual(fs.readdirSync(outside), [], "nothing was made outside the checkout");
 });
 
 test("prepareContainer: a configured image builds nothing; an unsafe output or a failed build is a reason, not a throw", async () => {

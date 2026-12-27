@@ -16,6 +16,8 @@ import { ignore } from "../../shared/ignore.mjs";
 import { safeRelPath } from "../../shared/safe-rel-path.mjs";
 import { neverFollow } from "./broker-vars.mjs";
 import { gitDirs } from "./git-dirs.mjs";
+import { isInside } from "./paths.mjs";
+import { isAlive } from "./test-slot.mjs";
 
 export const NAME_PREFIX = "apm-test-";
 export const CACHE_VOLUME = "apm-test-cache";
@@ -115,14 +117,22 @@ export function runArgs({ name, image, cwd, dirs = {}, env, script }) {
   return args;
 }
 
-const isAlive = (pid) => {
+// The folder of an output in the checkout, or null when the copy could leave the checkout: the checkout belongs to the
+// branch under test, so a link in it must not send `docker cp` to another place.
+function outputDest(cwd, out) {
+  const target = path.join(cwd, out);
   try {
-    process.kill(pid, 0);
-    return true;
+    if (fs.lstatSync(target).isSymbolicLink()) return null;
   } catch (e) {
-    return e.code === "EPERM";
+    ignore("the output does not exist in the checkout yet", e);
   }
-};
+  const parent = path.dirname(target);
+  let existing = parent;
+  while (!fs.existsSync(existing)) existing = path.dirname(existing);
+  if (!isInside(fs.realpathSync(existing), fs.realpathSync(cwd))) return null;
+  fs.mkdirSync(parent, { recursive: true });
+  return parent;
+}
 
 // Prepares one container run: asks the runtime, removes the containers of dead wrappers, gets the image. Returns
 // { ok: false, reason } when the run cannot happen in a container (the caller falls back to the host), else
@@ -141,7 +151,8 @@ export async function prepareContainer({ command, setup = "", cwd, cfg = {}, env
   try {
     for (const old of await runtime.list(NAME_PREFIX)) {
       const n = Number(old.slice(NAME_PREFIX.length));
-      if (Number.isInteger(n) && !alive(n)) await runtime.rm(old);
+      // The name of this wrapper is stale too: the pid belonged to an earlier run.
+      if (Number.isInteger(n) && (n === pid || !alive(n))) await runtime.rm(old);
     }
   } catch (e) {
     ignore("a failed sweep leaves an old container behind and never stops the run", e);
@@ -166,13 +177,17 @@ export async function prepareContainer({ command, setup = "", cwd, cfg = {}, env
     start: () => runtime.run({ args }),
     stop: () => runtime.stop(name),
     // After the run: copies the outputs back (not after a signal) and removes the container.
-    async finish({ copy }) {
+    async finish({ copy, warn }) {
       try {
         if (copy) {
           for (const out of cfg.outputs ?? []) {
-            const dest = path.dirname(path.join(cwd, out));
-            fs.mkdirSync(dest, { recursive: true });
-            await runtime.cp({ from: `${name}:${WORK}/${out}`, to: dest });
+            try {
+              const dest = outputDest(cwd, out);
+              if (!dest) throw new Error("the path leaves the checkout through a link");
+              await runtime.cp({ from: `${name}:${WORK}/${out}`, to: dest });
+            } catch (e) {
+              warn?.(`test-slot: output ${out} not copied back: ${e.message}\n`);
+            }
           }
         }
       } finally {
