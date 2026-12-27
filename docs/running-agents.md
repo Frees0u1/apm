@@ -117,8 +117,9 @@ Gemini models have no built-in prices; add them under `stats.prices` in your pro
 `apm-flow stats --flow [--since <d>] [--json]` reads only the engine's run registry (no GitHub calls). It prints, per PR and in total:
 
 - Implementer turns by kind.
-- Minutes from the first handover to the first verifier start (`p50`, `p90`).
-- Share of handovers that no verifier ran on.
+- Minutes from the first handover that no reviewer took to the first verifier start (`p50`, `p90`).
+- Handovers that went to reviewers first (`reviewed`).
+- Share of the other handovers that no verifier ran on.
 
 While a PR's reviewers are running, the engine holds a conflict's `sync-main` so it joins the `review-fix` turn instead of costing an extra turn and handover. Definitions: [workflow/spec/report.md](../workflow/spec/report.md) ("Flow metrics").
 
