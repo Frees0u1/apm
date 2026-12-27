@@ -8,6 +8,7 @@
 //   named(name, fn)                        runs fn under a named lock (throws BUSY when another process holds it)
 //   append(event, now) -> event            read({ since, run, kind }) -> [event]   (events, oldest first)   migrate() (optional)
 //   appendLine(name, record)  readLines(name) -> [record]   (an append-only line file that prune does not touch)
+//   appendTabOpen(record, now)  readTabOpens(sinceMs) -> [record]   (the board's tab open log, oldest first; prune does not touch it)
 //   eventDays() -> ["YYYY-MM-DD"] (days that hold events)   prune({ first, ms }) -> counts (optional: events and logs older than day `first`)
 // Spaces: "runs", "signals", "decisions", the keyed documents (KEYED) and the single documents (SINGLE, key null).
 import { utcDay } from "../../../../shared/helpers.mjs";
@@ -229,6 +230,13 @@ export function buildState(p, { store = null, now = () => Date.now() } = {}) {
     list: () => p.readLines("dead-letters"),
   };
 
+  // The board's tab open log (shared/tab-opens.mjs): one record per finished tab open, oldest first. The board server writes the
+  // files; this accessor reads them for `apm-flow stats --tabs`. `append` is for tests (the files backend writes the same layout).
+  const tabOpens = {
+    append: (record) => void p.appendTabOpen(clone(record), now()),
+    list: ({ since = null } = {}) => p.readTabOpens(since == null ? 0 : toMs(since)).map(clone),
+  };
+
   const signals = {
     put: (sig, at = now()) => lock("signals", () => {
       const r = planSignal(p.get("signals", sig.key), sig, at);
@@ -353,7 +361,7 @@ export function buildState(p, { store = null, now = () => Date.now() } = {}) {
   return {
     // True while a lock is held or a run-cache scope is open: the state cannot be dropped from stateOf's cache then.
     busy: () => held.size > 0 || scopes > 0,
-    runs, events, signals, decisions, pack, prune, range, deadLetters,
+    runs, events, signals, decisions, pack, prune, range, deadLetters, tabOpens,
     bindings: keyed("implementers"),
     reviews: keyed("reviews"),
     stalls: single("stalls"),
