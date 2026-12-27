@@ -3,7 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { acceptRefusal, requestChangesPayload, requestChangesRefusal, newestPhase, designSinceOf, designMayWait, blockerOf, bodyExcerpt, changesRequested, checksOf, cardVerdict, trustedLogins, verdictComment, verdictOf, ghErrorText, selfApproved, labelEdits, mergeRepos, parseRepos, placePr, prColumn, prLinkedIssues, renderTemplate, signedOut } from "../server/logic.ts";
-import { BLOCKED_TEMPLATE, breakdownOf, epicOf, activeImplementerRun, boardColumns, canMove, canMoveTo, columnOf, DEFAULT_STATES, DEFAULT_WORKFLOW, dropTarget, requestChangesPr, STALE_HEAD, ISSUE_CARD_ACTIONS_ORDER, issuePrimaryAction, issueStage, linkedPrForIssue, moveRefusal, importLegacy, closingWorkFor, issueSheetActions, pausedLine, pausedWorkFor, progressPercent, runWorkControls, workControls, markerRegex, settingsSchema, STALE_DESIGN, startWorkRefusal, unblockProblem, unblockTarget, uniqRepos, upgradeConfig, workflowSchema, workingRunForIssue, type EngineStatus, type Inbox, type Pr, type RepoEngineSnapshot, type RunRow, type RuntimeEntry } from "../shared/contracts.ts";
+import { splitTrackers } from "../shared/trackers.ts";
+import { BLOCKED_TEMPLATE, breakdownOf, epicOf, keyOf, type Issue, activeImplementerRun, boardColumns, canMove, canMoveTo, columnOf, DEFAULT_STATES, DEFAULT_WORKFLOW, dropTarget, requestChangesPr, STALE_HEAD, ISSUE_CARD_ACTIONS_ORDER, issuePrimaryAction, issueStage, linkedPrForIssue, moveRefusal, importLegacy, closingWorkFor, issueSheetActions, pausedLine, pausedWorkFor, progressPercent, runWorkControls, workControls, markerRegex, settingsSchema, STALE_DESIGN, startWorkRefusal, unblockProblem, unblockTarget, uniqRepos, upgradeConfig, workflowSchema, workingRunForIssue, type EngineStatus, type Inbox, type Pr, type RepoEngineSnapshot, type RunRow, type RuntimeEntry } from "../shared/contracts.ts";
 import { alreadyRunningDescription, waitForRunAgent } from "../client/startWorkFlow.ts";
 import { t as translate } from "../client/i18n/index.ts";
 import { parseLegacy } from "../server/config.ts";
@@ -896,4 +897,30 @@ test("designMayWait: only an idle, unblocked PendingDesign draft can show the de
   assert.equal(designMayWait({ ...base, binding: { wait: { on: "main-green" } } }), false, "a bound wait");
   assert.equal(designMayWait({ ...base, binding: { inbox: [{ kind: "revise" }] } }), false, "a queued message");
   assert.equal(designMayWait({ ...base, binding: { inbox: [] } }), true);
+});
+
+test("splitTrackers puts epics and standalone split parents in trackers, hides Backlog and Blocked epic items, and fails open without data (#2205 AC-1, AC-2, AC-4)", () => {
+  const card = (repo: string, number: number, state: string | null, over: Partial<Pick<Issue, "epic" | "breakdown">> = {}) => ({ repo, number, state, epic: null, breakdown: null, ...over });
+  const epicOn = (items: [number, string][]) => ({ done: 0, total: items.length, items: items.map(([number, state]) => ({ number, title: `T${number}`, state, breakdown: null })) });
+  const issues = [
+    card("b/r", 12, "Ready"), card("a/r", 30, "Backlog", { epic: epicOn([[12, "Ready"], [13, "Backlog"], [14, "Blocked"], [15, "Working"]]) }),
+    card("a/r", 13, "Backlog"), card("a/r", 14, "Blocked", { breakdown: { done: 0, total: 2 } }), card("a/r", 15, "Working"), card("a/r", 12, "Ready"),
+    card("a/r", 20, "Blocked", { breakdown: { done: 1, total: 2 } }), card("a/r", 21, "Ready"), card("a/r", 5, "Backlog", { epic: epicOn([]) }),
+    // The same numbers in another repository: its Backlog issue 13 is no item of the epic in a/r, so it stays.
+    card("b/r", 13, "Backlog"), card("b/r", 2, "Backlog", { epic: epicOn([[12, "Ready"]]) }),
+  ];
+  const { trackers, rest } = splitTrackers(issues, ["Blocked"]);
+  // Trackers: by repository, then number. The split item 14 is on the epic card, so it has no card of its own. Item 20 is standalone.
+  assert.deepEqual(trackers.map((i) => keyOf(i)), ["a/r#5", "a/r#20", "a/r#30", "b/r#2"]);
+  // Hidden: a/r 13 (Backlog item) and a/r 14 (Blocked item). Kept: Ready and Working items, and 13 of the other repository.
+  assert.deepEqual(rest.map((i) => keyOf(i)), ["b/r#12", "a/r#15", "a/r#12", "a/r#21", "b/r#13"]);
+  // The item's own state decides: a Ready item the board just moved to Blocked is hidden at once, and the epic row follows it.
+  const moved = splitTrackers([card("a/r", 1, "Backlog", { epic: epicOn([[2, "Ready"]]) }), card("a/r", 2, "Blocked")], ["Blocked"]);
+  assert.deepEqual(moved.rest, []);
+  assert.equal(moved.trackers[0].epic?.items[0].state, "Blocked");
+  // No tracker data: every issue stays where it is.
+  const plain = [card("a/r", 1, "Backlog"), card("a/r", 2, "Blocked"), card("a/r", 3, null)];
+  assert.deepEqual(splitTrackers(plain, ["Blocked"]), { trackers: [], rest: plain });
+  // An epic whose body lists no items hides nothing.
+  assert.deepEqual(splitTrackers([card("a/r", 1, "Backlog", { epic: epicOn([]) }), card("a/r", 2, "Backlog")], ["Blocked"]).rest.map((i) => i.number), [2]);
 });

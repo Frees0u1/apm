@@ -48,6 +48,8 @@ Component `Onboarding` in `client/SettingsView.tsx`.
 
 Component `TaskBoard` in `client/TaskBoard.tsx`.
 
+The Trackers section is the last column. It holds each epic and each standalone split parent, by repository and issue number. It is not a state: nothing drops in it and the Move sheet does not list it.
+
 | Name | Kind |
 |---|---|
 | Move sheet | view |

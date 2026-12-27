@@ -3,6 +3,7 @@ import { Icon, Markdown, TextInput, useToast } from "@getpaseo/plugin/client/ui"
 import { type QueryClient, useMutation, useMutationState, useQueryClient } from "@tanstack/react-query";
 import { useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
+import { splitTrackers } from "../shared/trackers";
 import { boardColumns, canMoveTo, DEFAULT_STATES, columnOf, commentIssue, dropTarget, issuePrimaryAction, issueStage, PRIMARY_ACTION_KEYS, refusalText, SHEET_ACTION_KEYS, keyOf, linkedPrForIssue, LIVE_RUN_STATES, closingWorkFor, issueSheetActions, pausedWorkFor, workControls, moveIssue, startWork, toggleManual, workPause, workResume, workingRunForIssue, type Issue, type Pr } from "../shared/contracts";
 import { applied } from "./applied";
 import { dragReducer, mustCloseSheets, noDrag, noOverlays, overlaysReducer } from "./task-overlays";
@@ -35,6 +36,8 @@ import { useT } from "./i18n";
 /* ---------- Tasks: columns are state labels; drag (web) or Move swaps the label ---------- */
 
 const NONE = "__none__";
+// The Trackers section: epics and standalone split parents, not a state column (it has no drop zone and no state mark).
+const TRACKERS = "__trackers__";
 const ISSUE_START = ["apm", "issue-start"];
 
 export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: string; onPick(k: string): void; openAgent?: (agentId: string) => void; prs: Pr[]; onOpenReview(pr: Pr | null): void }) {
@@ -110,7 +113,7 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
     // card, it did not go back anywhere: only the error shows.
     onError: (e, v, id) => {
       const back = applied.drop(id);
-      if (back) recordTravel(keyOf(v), directionOf(v.repo, v.to, v.from)); // the card travels back the way it came
+      if (back) recordTravel(keyOf(v), directionOf(v.repo, v.number, v.to, v.from)); // the card travels back the way it came
       if (!v.inDialog) toast.error(back ? t("tasks.move.failedBack", { number: v.number, from: v.from ?? t("tasks.state.none"), error: msg(e) }) : t("tasks.move.failed", { number: v.number, error: msg(e) }));
     },
     onSettled: () => refetchAfterLastWrite(qc),
@@ -156,14 +159,19 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
   }, [q.data, states]);
   const columns = useMemo(() => {
     const by = new Map<string, Issue[]>([[NONE, []], ...cols.map((s) => [s, []] as [string, Issue[]])]);
-    for (const i of q.data?.issues ?? []) by.get(i.state === null ? NONE : columnOf(i.state, q.data?.repoStates[i.repo] ?? states))?.push(i);
-    return [...by].filter(([s, items]) => s !== NONE || items.length > 0);
+    // Epics and standalone split parents leave the state columns for the Trackers section, the last one (splitTrackers).
+    const { trackers, rest } = splitTrackers(q.data?.issues ?? [], q.data?.blockedLabels ?? []);
+    for (const i of rest) by.get(i.state === null ? NONE : columnOf(i.state, q.data?.repoStates[i.repo] ?? states))?.push(i);
+    return [...by, [TRACKERS, trackers] as [string, Issue[]]].filter(([s, items]) => (s !== NONE && s !== TRACKERS) || items.length > 0);
   }, [q.data, states, cols]);
   const blockedLabels = useMemo(() => q.data?.blockedLabels ?? [], [q.data]);
   const families = useMemo(() => boardFamilies(cols, blockedLabels), [cols, blockedLabels]);
   // Drag and Move offer only the steps the issue's workflow allows from its state (shared/contracts.ts canMove).
   // Which way a move goes along the columns (null is the No state column).
-  const directionOf = (repo: string, from: string | null, to: string | null) => {
+  const trackerKeys = useMemo(() => new Set(columns.find(([s]) => s === TRACKERS)?.[1].map(keyOf)), [columns]);
+  // A tracker card stays in the Trackers section when its state changes, so it travels nowhere.
+  const directionOf = (repo: string, number: number, from: string | null, to: string | null) => {
+    if (trackerKeys.has(keyOf({ repo, number }))) return 0;
     const own = q.data?.repoStates[repo] ?? states;
     const at = (s: string | null) => columns.findIndex(([col]) => col === (s === null ? NONE : columnOf(s, own)));
     return moveDirection(at(from), at(to));
@@ -174,7 +182,7 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
     const cur = q.data?.issues.find((i) => keyOf(i) === k);
     if (!cur || !canMoveTo(cur.state, to, statesOf(cur)) || moving.includes(k)) return;
     const v = { repo: cur.repo, number: cur.number, from: cur.state };
-    recordTravel(k, directionOf(cur.repo, cur.state, to)); // where the card is now, so it can travel to its new place
+    recordTravel(k, directionOf(cur.repo, cur.number, cur.state, to)); // where the card is now, so it can travel to its new place
     // Entering the blocked state needs a reason and what is needed, posted as a comment before the move.
     if (to === blocked) dispatch({ type: "askBlock", target: v });
     else mut.mutate({ ...v, to });
@@ -194,7 +202,10 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
       <Board
         noun="issues" width={272} query={q} picked={picked} onPick={onPick} reveal={reveal}
         empty={<Empty title={t("tasks.empty")} />}
-        cols={columns.map(([state, items]) => ({
+        cols={columns.map(([state, items]) => state === TRACKERS ? {
+          // Not a state: every repository has it, nothing drops in it, and its header and pill carry no state mark.
+          key: state, title: t("tasks.trackers"), items, family: null, plain: true,
+        } : ({
           key: state, title: state === NONE ? t("tasks.state.none") : columnTitle(state, t), name: state === NONE ? t("tasks.state.none") : state, items, family: families.get(state) ?? null,
           shape: stateShape(state === NONE ? null : state, blockedLabels),
           // A state the repository's workflow lacks is not a cell there (No state is in every repository).
@@ -407,7 +418,7 @@ function IssueCard(p: {
           <View style={{ flex: 1 }}><TitleLink title={issue.title} url={issue.url} label={t("tasks.card.openIssue", { ref: refOf(issue, multi) })} /></View>
         </View>
         <IssueTags issue={issue} />
-        {issue.epic ? <><EpicLine epic={issue.epic} />{p.blocked && issue.blocker ? <BlockedPreview issue={issue} onOpen={p.onOpenBlocked} /> : null}</> : p.blocked && issue.breakdown ? <BreakdownLine breakdown={issue.breakdown} /> : p.blocked ? <BlockedPreview issue={issue} onOpen={p.onOpenBlocked} /> : null}
+        {issue.epic ? <><EpicLine epic={issue.epic} />{p.blocked && issue.blocker ? <BlockedPreview issue={issue} onOpen={p.onOpenBlocked} /> : null}</> : (p.blocked || p.readOnly) && issue.breakdown ? <BreakdownLine breakdown={issue.breakdown} /> : p.blocked ? <BlockedPreview issue={issue} onOpen={p.onOpenBlocked} /> : null}
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2], minHeight: 24 }}>
           <Meta shrink label={t("tasks.card.updated", { ref: refOf(issue, multi), age: age(issue.updatedAt) })}>#{issue.number}</Meta>
           {stage ? <Chip label={stage} /> : null}
