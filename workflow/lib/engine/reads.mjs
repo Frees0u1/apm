@@ -2,6 +2,7 @@
 // `usage: true` exits 2) when there is nothing to show, so the CLI only prints. The supervisor works from these
 // instead of reading the state directory by hand.
 import { readSession } from "../supervisor-session.mjs";
+import { formatDenials } from "../denial-shape.mjs";
 import { quiesceCommand } from "../quiesce-cli.mjs";
 import { attentionRuns, formatAsks, formatDecision, formatEngineStatus, formatRun, queuedList } from "./cli.mjs";
 import * as decisions from "./decisions.mjs";
@@ -133,7 +134,12 @@ export function engineRead(sub, dir, { flag, option, positional }, usageLine) {
     if (!r) throw fail(id ? `no run ${id}` : usageLine, !id);
     const events = stateOf(dir).events.read({ run: id });
     if (flag("--json")) return { out: json({ run: r, events }) };
-    return { out: `${formatRun(r)}\n${events.map((e) => `  ${e.at} ${e.kind}${e.to ? ` ${e.from ?? "-"} -> ${e.to}` : ""}${e.note ? ` (${e.note})` : ""}${e.by ? ` by ${e.by}` : ""}`).join("\n")}` };
+    // The denials of the broker and the `missing` list of a follow-up report, each only when not empty.
+    const refused = [
+      ...(r.denials?.length ? [`  denials: ${formatDenials(r.denials)}`] : []),
+      ...(r.missing ?? []).map((m) => `  missing: ${m.what} (${m.source}, ${m.provider}): ${m.reason}`),
+    ];
+    return { out: `${[formatRun(r), ...refused].join("\n")}\n${events.map((e) => `  ${e.at} ${e.kind}${e.to ? ` ${e.from ?? "-"} -> ${e.to}` : ""}${e.note ? ` (${e.note})` : ""}${e.by ? ` by ${e.by}` : ""}`).join("\n")}` };
   }
   // `engine line --at <iso>` the line at a time; `engine line --events [--since <iso>] [--issue <n>] [--since-merge <pr>]` its events.
   // Both read through the read-only state, so the directory is left as it is. Always JSON.

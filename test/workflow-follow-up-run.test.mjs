@@ -8,7 +8,8 @@ import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import { reask } from "../workflow/lib/engine/delivery.mjs";
-import { addFollowUp, getFollowUp, queueFollowUpReport, recordFollowUpReport, removeFollowUp, scheduleFollowUp } from "../workflow/lib/engine/follow-ups.mjs";
+import { engineRead } from "../workflow/lib/engine/reads.mjs";
+import { addFollowUp, formatFollowUp, getFollowUp, queueFollowUpReport, recordFollowUpReport, removeFollowUp, scheduleFollowUp } from "../workflow/lib/engine/follow-ups.mjs";
 import { capacityFor } from "../workflow/lib/engine/admit.mjs";
 import { continuationJobFromStopped, retryRun, stoppedSnapshot } from "../workflow/lib/engine/control.mjs";
 import { createLauncher, rolePrompt } from "../workflow/lib/engine/launcher.mjs";
@@ -143,6 +144,45 @@ test("answer: a v2 report, fenced or bare, on a record with v1 history is stored
   assert.deepEqual(notifyLog(s).map((e) => e.event), ["follow-up.needs-you", "follow-up.needs-you"]);
 });
 
+// `apm-flow engine run <id>` as text, through the read the CLI uses.
+const engineRun = (dir, id) => engineRead("run", dir, { flag: () => false, option: (n, d) => d, positional: () => [id] }, "usage").out;
+const MISSING = [{ what: "gh pr list", reason: "network is blocked", provider: "codex", source: "sandbox" }, { what: "git fetch", reason: "no permission rule", provider: "codex", source: "broker" }];
+const v3Body = (run) => ({ ...v2Body(run), v: 3, missing: MISSING });
+
+test("answer: a v3 report is stored with `missing`, the run record holds it next to denials, and `engine run` and `follow-up show` print it (AC-1, AC-4, AC-5)", async (t) => {
+  const s = setup(t);
+  const f = add(s);
+  await queueFollowUpReport(s.engine.state, f.id);
+  await tick(s.engine);
+  const r = liveRuns(s)[0];
+  runs.updateRun(s.engine.state, r.run, { denials: [{ shape: "gh pr list", rule: "no-rule" }] }, Date.now());
+  s.mem.finish(r.run, `\`\`\`apm-follow-up\n${JSON.stringify(v3Body(r.run))}\n\`\`\``);
+  for (let k = 0; k < 4; k++) { s.advance(31_000); await tick(s.engine); }
+  const rec = getFollowUp(s.engine.state, f.id);
+  assert.deepEqual([rec.reports[0].v, rec.reports[0].missing], [3, MISSING]);
+  const run = runs.readRun(s.dir, r.run);
+  assert.deepEqual(run.missing, MISSING);
+  assert.equal(run.denials.length, 1, "the denials stay");
+  const shown = engineRun(s.dir, r.run);
+  assert.match(shown, /denials: `gh pr list` \(no-rule\)/);
+  assert.match(shown, /missing: gh pr list \(sandbox, codex\): network is blocked/);
+  assert.match(shown, /missing: git fetch \(broker, codex\): no permission rule/);
+  assert.match(formatFollowUp(rec), /missing: git fetch \(broker, codex\): no permission rule/);
+});
+
+test("answer: a v1 or v2 report leaves `run.missing` empty and the entry has no `missing`", async (t) => {
+  const s = setup(t);
+  const f = add(s);
+  await queueFollowUpReport(s.engine.state, f.id);
+  await tick(s.engine);
+  const r = liveRuns(s)[0];
+  s.mem.finish(r.run, `\`\`\`apm-follow-up\n${JSON.stringify(v2Body(r.run))}\n\`\`\``);
+  for (let k = 0; k < 4; k++) { s.advance(31_000); await tick(s.engine); }
+  assert.equal("missing" in getFollowUp(s.engine.state, f.id).reports[0], false);
+  assert.deepEqual(runs.readRun(s.dir, r.run).missing, []);
+  assert.doesNotMatch(engineRun(s.dir, r.run), /missing:|denials:/);
+});
+
 test("answer: a v2 report over a limit is refused like any bad answer", async (t) => {
   const s = setup(t);
   const f = add(s);
@@ -218,7 +258,9 @@ test("brief: the prompt holds the question, subject, hints and last report; the 
   const prompt = rolePrompt({ role: "follow-up", followUp: "fu-1", followUpRecord, provider: "claude" }, "r1", config);
   for (const part of ["Did it merge?", "issue or PR #12", "check CI", "status on-track; Waiting for CI.; action: Re-run CI", "```apm-follow-up", '"run": "r1"', "Read only", "$schema"]) assert.ok(prompt.includes(part), part);
   assert.ok(!prompt.includes("apm-report"), "no apm-report envelope");
-  for (const part of ["format v2", "one line (no line break)", "at most 100 characters", "at most 5 things", "at most 12 issues or PRs", "at most 5 figures", "A report over a limit is refused", "v is 2"]) assert.ok(prompt.includes(part), part);
+  for (const part of ["format v3", "one line (no line break)", "at most 100 characters", "at most 5 things", "at most 12 issues or PRs", "at most 5 figures", "A report over a limit is refused", "v is 3"]) assert.ok(prompt.includes(part), part);
+  // AC-6: the `missing` list, the sandbox case and the run's provider.
+  for (const part of ["`missing` lists at most 10 things you could not read", "also a refusal by the sandbox of your provider", "`source`: `sandbox`", "give \"claude\""]) assert.ok(prompt.includes(part), part);
   const v2Last = rolePrompt({ role: "follow-up", followUp: "fu-1", followUpRecord: { ...followUpRecord, reports: [{ at: "2026-12-26T10:00:00.000Z", status: "needs-attention", summary: "Two wait.", needsYou: [{ ref: null, reason: "Approve #5", action: "approve" }], action: null }] }, provider: "claude" }, "r3", config);
   assert.ok(v2Last.includes("needs you: Approve #5"), "the last v2 report's Needs you reaches the next prompt");
   const first = rolePrompt({ role: "follow-up", followUp: "fu-2", followUpRecord: { ...followUpRecord, reports: [] }, provider: "claude" }, "r2", config);
@@ -236,9 +278,11 @@ test("launcher: build gives a follow-up job the record, a default-branch checkou
   assert.deepEqual(seen, [{ branch: "main" }]);
   assert.equal(built.cwd, "/tmp/co");
   assert.match(built.prompt, /Question: Q\?/);
-  assert.deepEqual(built.outputSchema.required, ["v", "run", "status", "summary", "needsYou", "items", "metrics", "changes", "action"]);
+  assert.deepEqual(built.outputSchema.required, ["v", "run", "status", "summary", "needsYou", "items", "metrics", "missing", "changes", "action"]);
   assert.deepEqual(built.outputSchema.properties.run.enum, ["r9"]);
-  assert.deepEqual(built.outputSchema.properties.v.enum, [2]);
+  assert.deepEqual(built.outputSchema.properties.v.enum, [3]);
+  assert.deepEqual(built.outputSchema.properties.missing.items.properties.source.enum, ["sandbox", "broker", "other"]);
+  assert.equal(built.outputSchema.properties.missing.maxItems, 10);
   assert.equal(built.outputSchema.additionalProperties, false);
   assert.equal(built.outputSchema.properties.summary.maxLength, 100);
   // Strict mode: every object of the schema lists all its properties as required.
