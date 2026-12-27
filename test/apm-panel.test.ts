@@ -1947,6 +1947,18 @@ test("engine chips: an over-limit fseventsd reading shows one warn chip with the
   assert.ok(engineStatusSchema.parse({ ...s, panel: { ...s.panel!, hostFseventsd } }).panel?.hostFseventsd, "the status contract keeps the field");
 });
 
+test("apm server: partOf keeps hostFseventsd in the status feed, full and compact, and the chip shows from it (#2264)", () => {
+  const hostFseventsd = { at: iso(0), rssMB: 9420, limitMB: 1024 };
+  const read = { checkout: "/src/widgets", panel: panel({ hostFseventsd }), error: null };
+  const host = { checkout: "/src/widgets", running: false, lastTick: NOW, error: null };
+  const full = partOf("acme/widgets", "status", read, host, NOW) as EngineStatus;
+  const compact = partOf("acme/widgets", "status", read, host, { now: NOW, compact: true }) as EngineStatus;
+  assert.deepEqual(full.panel?.hostFseventsd, hostFseventsd);
+  assert.deepEqual(compact.panel?.hostFseventsd, hostFseventsd);
+  assert.ok(engineChips(full, null, null, NOW).some((x) => x.key === "fseventsd"), "the board's status gives the chip");
+  assert.equal(status().panel?.hostFseventsd, null, "no reading: null in the feed");
+});
+
 test("engine chips: the header's facts all appear, none twice", () => {
   const until = new Date(NOW + 3600_000).toISOString();
   const s = status({ runs: [], runtime: [{ id: "pause-1", kind: "pause", at: iso(0), by: "alice", until, reason: "freeze" }] });
