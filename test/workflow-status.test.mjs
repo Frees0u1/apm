@@ -94,7 +94,7 @@ test("scan and summarize: an open epic lists its items with state and a split it
     { number: 6, title: "Done item", state: "closed", breakdown: null },
     { number: 7, title: "Ready item", state: "Ready", breakdown: null },
     { number: 8, title: "Split item", state: "Blocked", breakdown: { done: 1, total: 2 } },
-  ] }]);
+  ], parked: false, parkedIssues: [] }]);
   const lines = formatSummary(sum).split("\n");
   const at = lines.findIndex((l) => l.startsWith("Epics"));
   assert.equal(lines[at], "Epics        #5 Board redesign 1/3 items");
@@ -103,4 +103,24 @@ test("scan and summarize: an open epic lists its items with state and a split it
   // The epic is no blocked or awaiting item: it never makes the summary need the user.
   assert.equal(needsUser(sum), false);
   assert.ok(JSON.parse(JSON.stringify(sum)).epics.length === 1);
+});
+
+test("AC-4/AC-5: a parked epic names its open items and split children, takes them out of the Ready rank, and needs no user", () => {
+  const label = (n) => ({ name: n });
+  const line = (n, t, key) => `- [ ] #${n} ${t} <!-- apm:child ${key} -->`;
+  const issues = [
+    { number: 5, title: "Parked epic", labels: [label("Backlog"), label("Epic"), label("Epic:Parked")], body: ["Tracker", line(7, "Item", "a"), line(8, "Split item", "b")].join("\n") },
+    { number: 7, title: "Item", labels: [label("Ready")], body: "" },
+    { number: 8, title: "Split item", labels: [label("Blocked")], body: line(9, "Kid", "k") },
+    { number: 9, title: "Kid", labels: [label("Ready")], body: "" },
+    { number: 12, title: "Free", labels: [label("Ready")], body: "" },
+    { number: 13, title: "Open epic", labels: [label("Backlog"), label("Epic")], body: ["Tracker", line(14, "Not parked", "c")].join("\n") },
+    { number: 14, title: "Not parked", labels: [label("Ready")], body: "" },
+  ];
+  const config = { maintainers: ["m"], branchPrefix: "agent/issue-", dependsPattern: "Depends on #(\\d+)", labels: [] };
+  const sum = summarize(scan(config, { openIssues: () => issues, openPrs: () => [], issueItems: () => [] }));
+  assert.deepEqual(sum.nextUp.map((n) => n.number), [12, 14]);
+  assert.deepEqual(sum.epics.map((e) => [e.number, e.parked, e.parkedIssues.map((p) => p.number)]), [[5, true, [7, 8, 9]], [13, false, []]]);
+  assert.match(formatSummary(sum), /Epics {8}#5 Parked epic 0\/2 items \(parked: no new work on #7, #8, #9\)/);
+  assert.equal(needsUser(sum), false);
 });

@@ -20,6 +20,7 @@ import { bindingWaits, listBindings } from "./implementers.mjs";
 import { activeByRole, isActive, listRuns } from "./runs.mjs";
 import { allDecisions, openDecisions } from "./decisions.mjs";
 import { readWorks } from "./work.mjs";
+import { parkedReason, parkedWork } from "../parked.mjs";
 
 
 // When a maintainer last answered a planner's question about the issue (the engine's own record: an `ask` decision of
@@ -67,7 +68,9 @@ const whyCovered = (r) => (isActive(r) ? "planner running" : r.wait ? `planner w
 // routing owns) is its work, even while the snapshot still shows the old label. A tracker (a valid plan of the largest
 // size) is never ready: its child issues are the work. An issue still waiting for its plan stays in the list (it is
 // work the Backlog promotion waits for); fill starts no implementer on it (the plan gate).
-export function readyFromSnapshot(snap, config, runsList = [], { waiting = new Set() } = {}) {
+// Parked work (parked.mjs) takes no rank, except the issues in `bound`: an implementer already holds those, and its
+// turns go on.
+export function readyFromSnapshot(snap, config, runsList = [], { waiting = new Set(), bound = new Set() } = {}) {
   if (!snap) return [];
   const taken = (i) => runsList.some((r) => r.role === "implementer" && r.ref?.issue === i.number && !(Date.parse(i.updated_at) > Date.parse(r.times?.admitted)));
   const open = new Set(snap.issues.map((i) => i.number));
@@ -76,7 +79,8 @@ export function readyFromSnapshot(snap, config, runsList = [], { waiting = new S
     const st = planState(i, config);
     return st.ok && isSplit(st.plan, config);
   };
-  const pending = snap.issues.filter((i) => labelNames(i).includes("Ready") && !hasManualLabel(i) && !isEpic(i) && !linked.has(i.number) && !taken(i) && !tracker(i) && !waiting.has(i.number));
+  const parked = parkedWork(snap.issues);
+  const pending = snap.issues.filter((i) => labelNames(i).includes("Ready") && !hasManualLabel(i) && !isEpic(i) && (!parked.has(i.number) || bound.has(i.number)) && !linked.has(i.number) && !taken(i) && !tracker(i) && !waiting.has(i.number));
   return queueOrder(pending, { open, dependsPattern: config.dependsPattern, catalog: config.labels || [] }).ready.map((r) => r.issue);
 }
 
@@ -109,10 +113,19 @@ export const readySkipped = (engine, snap, ready, queuedJobs = []) => {
   const open = new Set(snap.issues.map((i) => i.number));
   const linked = new Set(snap.prs.map((p) => issueFromBranch(engine.config.branchPrefix, p.headRefName)).filter(Boolean));
   const inReady = new Set(ready.map((i) => i.number));
+  const parked = parkedWork(snap.issues);
   for (const i of snap.issues.filter((x) => labelNames(x).includes("Ready") && !inReady.has(x.number))) {
     const st = planState(i, engine.config);
     const dep = dependenciesOf(i, engine.config.dependsPattern, i.number).find((n) => open.has(n));
-    const reason = hasManualLabel(i) ? "Manual" : isEpic(i) ? "epic" : linked.has(i.number) ? "a PR is open" : st.ok && isSplit(st.plan, engine.config) ? "split tracker" : dep ? `waiting on #${dep}` : null;
+    // The park shows beside any other reason: the epic is named for every affected Ready issue.
+    const reasons = [
+      hasManualLabel(i) && "Manual",
+      isEpic(i) && "epic",
+      linked.has(i.number) && "a PR is open",
+      st.ok && isSplit(st.plan, engine.config) && "split tracker",
+      dep && `waiting on #${dep}`,
+    ].filter(Boolean);
+    const reason = [reasons[0], parkedReason(parked, i.number)].filter(Boolean).join("; ");
     if (reason) out.push({ issue: i.number, reason });
   }
   return out;
@@ -136,11 +149,13 @@ export function planJobs(engine, snap, runsList = listRuns(engineState(engine)),
   const open = new Set(snap.issues.map((i) => i.number));
   const linked = new Set(snap.prs.map((p) => issueFromBranch(config.branchPrefix, p.headRefName)).filter(Boolean));
   const bound = new Set(listBindings(engine.state).map((b) => b.issue));
-  const waiting = new Set(queued.filter((j) => j.role === "planner").map((j) => j.issue));
+  const parkedEpic = parkedWork(snap.issues);
+  // A queued planner for parked work will not start (admission refuses it), so it takes no planner slot.
+  const waiting = new Set(queued.filter((j) => j.role === "planner" && !parkedEpic.has(j.issue)).map((j) => j.issue));
   const parked = waitingIssues(engine, runsList);
   let room = capacityFor(config, "planner") - (activeByRole(runsList).planner || 0) - waiting.size;
   if (room <= 0) return [];
-  const skip = (i) => hasManualLabel(i) || isEpic(i) || held.has(i.number) || deferred.has(i.number) || bound.has(i.number) || linked.has(i.number) || waiting.has(i.number) || parked.has(i.number) ||
+  const skip = (i) => hasManualLabel(i) || isEpic(i) || parkedEpic.has(i.number) || held.has(i.number) || deferred.has(i.number) || bound.has(i.number) || linked.has(i.number) || waiting.has(i.number) || parked.has(i.number) ||
     dependenciesOf(i, config.dependsPattern, i.number).some((n) => open.has(n));
 
   const order = queueOrder(snap.issues.filter((i) => labelNames(i).includes("Ready") && !skip(i)), { open, dependsPattern: config.dependsPattern, catalog: config.labels || [] }).ready.map((r) => r.issue);

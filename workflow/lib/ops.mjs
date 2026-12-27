@@ -2,6 +2,7 @@
 import { checkIssues, describeStep, labelDrift, planSync } from "./labels.mjs";
 import { backlogTypeExclusions, branchFor, isEpic, issueFromBranch, marker, queueOrder, typeProblem, typeReasonText, typeRemedy, PR_STATES, STATES, tickChecklist } from "./protocol.mjs";
 import { backlogOf } from "./status.mjs";
+import { parkedReason, parkedWork } from "./parked.mjs";
 import { syncVerdict } from "./verdict.mjs";
 import { deferredIssues } from "./config/runtime.mjs";
 import { capacityFor } from "./engine/admit.mjs";
@@ -209,7 +210,9 @@ export function pool(config, gh, budget) {
   // Deferrals are runtime entries (apm-flow defer); a deferral whose label condition is met no longer counts.
   const skip = new Set(deferredIssues(config.root, { issues }));
   const epics = issues.filter((i) => labelNames(i).includes("Ready") && isEpic(i));
-  const pending = issues.filter((i) => labelNames(i).includes("Ready") && !isEpic(i) && !skip.has(i.number));
+  const parked = parkedWork(issues);
+  const pending = issues.filter((i) => labelNames(i).includes("Ready") && !isEpic(i) && !parked.has(i.number) && !skip.has(i.number));
+  const parkedReady = issues.filter((i) => labelNames(i).includes("Ready") && !isEpic(i) && !skip.has(i.number) && parked.has(i.number));
   // Queue order (priority, then lowest number); issues waiting on an open issue come last, marked.
   // Only dispatchable Ready issues hold capacity; one waiting on an open issue does not keep Backlog out.
   const open = new Set(issues.map((i) => i.number));
@@ -222,8 +225,9 @@ export function pool(config, gh, budget) {
   const free = Math.max(0, cap - working);
   const notes = [`capacity: ${free} of ${cap} free (${working} Working)`];
   for (const e of epics) notes.push(`Ready skipped: #${e.number}: epic`);
+  for (const p of parkedReady) notes.push(`Ready skipped: #${p.number}: ${parkedReason(parked, p.number)}`);
   const linkedForExcluded = new Set(gh.openPrs().map((p) => issueFromBranch(config.branchPrefix, p.headRefName)).filter(Boolean));
-  const excluded = (config.issueTypes?.length ? backlogTypeExclusions(issues, { open, skip, linked: linkedForExcluded, dependsPattern: config.dependsPattern, catalog: config.labels, issueTypes: config.issueTypes, exclude: config.dispatch.backlog.exclude, trust: config, labeler: typeof gh.labeler === "function" ? (n) => gh.labeler(n, "Backlog") : () => null }) : []);
+  const excluded = (config.issueTypes?.length ? backlogTypeExclusions(issues, { open, skip, linked: linkedForExcluded, parked, dependsPattern: config.dependsPattern, catalog: config.labels, issueTypes: config.issueTypes, exclude: config.dispatch.backlog.exclude, trust: config, labeler: typeof gh.labeler === "function" ? (n) => gh.labeler(n, "Backlog") : () => null }) : []);
   for (const e of excluded) notes.push(`Backlog excluded: #${e.issue.number} (${e.priority}): ${typeReasonText({ reason: e.reason, type: e.type }, config.issueTypes)}; ${e.remedy}`);
   const room = Math.min(config.dispatch.backlog.maxPerRun ?? cap, free - ready);
   if (!budget.ok) notes.push(`Backlog: not used, ${budget.note}`);
@@ -246,7 +250,9 @@ export function promote(config, gh, n, prefix = "") {
   if (!c) {
     const target = openIssues.find((i) => i.number === n);
     const problem = target && config.issueTypes?.length ? typeProblem(target, config.issueTypes) : null;
-    const typeNote = problem ? ` ${typeReasonText(problem, config.issueTypes)}; ${typeRemedy(config.issueTypes)}.` : "";
+    const parked = parkedWork(openIssues);
+    const parkedNote = target && parked.has(n) ? ` ${parkedReason(parked, n)}: remove Epic:Parked to release it.` : "";
+    const typeNote = parkedNote + (problem ? ` ${typeReasonText(problem, config.issueTypes)}; ${typeRemedy(config.issueTypes)}.` : "");
     throw new Error(`#${n} is not a Backlog candidate (apm-flow pool lists them; it must be open in Backlog, not deferred, handled, excluded, waiting on an open issue or linked to a PR, typed when issueTypes is set, and opened or put in Backlog by a maintainer or the trusted bot).${typeNote}`);
   }
   if (c.plan) throw new Error(`#${n} is the largest size: have a planner split it instead of promoting it`);

@@ -25,7 +25,7 @@ Every label belongs to a `group`. The kit reads labels by group, not by name, ex
 | `verdict` | `Verdict:Pass`, `Verdict:Fail` (exact names only) | Records the verifier verdict on a PR's current head. Synced and cleared by the workflow ([report.md](report.md#verdict-labels)). Remove both labels from the catalog to disable verdicts. | PRs only; at most one. |
 | `source` | None by default (for example, `Source:Ops`) | Used by automations to deduplicate their own issues. | Any number. Do not add to issues opened by people. |
 | `area` | None (repository-defined) | Ignored by the kit, except `dispatch.backlog.exclude`. | Any number. |
-| `custom` | None (repository-defined) | Ignored by the kit, except `dispatch.backlog.exclude`. | Any number. |
+| `custom` | None (repository-defined). The example catalogs add `Epic:Parked`. | Ignored by the kit, except `dispatch.backlog.exclude` and `Epic:Parked`. `Epic:Parked` on an open `Epic` stops new work on its items ([states.md](states.md#12-plans)). | Any number. |
 
 ## Kit-reserved vs. repository-owned
 

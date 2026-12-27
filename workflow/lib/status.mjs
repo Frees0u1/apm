@@ -4,6 +4,7 @@ import { backlogCandidates, backlogTypeExclusions, blockedReply, hasManualLabel,
 import { providerNames } from "./providers.mjs";
 import { ciState } from "./engine/snapshot.mjs";
 import { filedChildren } from "./engine/publisher.mjs";
+import { PARKED_LABEL, parkedWork } from "./parked.mjs";
 import { verifiedFor } from "./verdict.mjs";
 import { deferredIssues } from "./config/runtime.mjs";
 import { subscriptionOf, subscriptionText } from "./engine/subscription.mjs";
@@ -55,7 +56,7 @@ export function awaitsMaintainer({ pr = 0, headSha = null, isDraft = false, phas
 export function backlogOf(config, gh, issues, linked) {
   const skip = new Set(deferredIssues(config.root, { issues }));
   const open = new Set(issues.map((i) => i.number));
-  return backlogCandidates(issues, { open, skip, linked, dependsPattern: config.dependsPattern, catalog: config.labels, issueTypes: config.issueTypes, exclude: config.dispatch.backlog.exclude, trust: config, labeler: (n) => gh.labeler(n, "Backlog") });
+  return backlogCandidates(issues, { open, skip, linked, parked: parkedWork(issues), dependsPattern: config.dependsPattern, catalog: config.labels, issueTypes: config.issueTypes, exclude: config.dispatch.backlog.exclude, trust: config, labeler: (n) => gh.labeler(n, "Backlog") });
 }
 
 // gh: makeGh(root). withUnanswered reads comments of every open issue (slower).
@@ -95,7 +96,8 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
       const items = gh.issueItems(i.number);
       return { number: i.number, title: i.title, breakdown: Object.keys(filedChildren(i.body)).length > 0, pr: prByIssue.get(i.number)?.number ?? null, signal: resumeSignal(items, opts), reply: blockedReply(items, opts), buried: isBuried(items, opts) };
     });
-  const pending = issues.filter((i) => labelNames(i).includes("Ready") && !isManualIssue(i.number) && !isEpic(i) && !prByIssue.has(i.number));
+  const parked = parkedWork(issues);
+  const pending = issues.filter((i) => labelNames(i).includes("Ready") && !isManualIssue(i.number) && !isEpic(i) && !parked.has(i.number) && !prByIssue.has(i.number));
   const queue = queueOrder(pending, { open, dependsPattern: config.dependsPattern, catalog: config.labels });
   const ready = queue.ready.map((r) => r.issue);
   const ranks = new Map(queue.ready.map((r) => [r.issue.number, { rank: r.rank, why: r.why }]));
@@ -109,7 +111,7 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
         .map(({ i, items }) => ({ number: i.number, title: i.title, at: byTime(items).at(-1).at }))
     : [];
   const linked = new Set(rawPrs.map((p) => issueFromBranch(config.branchPrefix, p.headRefName)).filter(Boolean));
-  const backlogExcluded = (config.issueTypes?.length ? backlogTypeExclusions(issues, { open, skip: new Set(deferredIssues(config.root, { issues })), linked, dependsPattern: config.dependsPattern, catalog: config.labels, issueTypes: config.issueTypes, exclude: config.dispatch.backlog.exclude, trust: config, labeler: () => null }) : [])
+  const backlogExcluded = (config.issueTypes?.length ? backlogTypeExclusions(issues, { open, skip: new Set(deferredIssues(config.root, { issues })), linked, parked, dependsPattern: config.dependsPattern, catalog: config.labels, issueTypes: config.issueTypes, exclude: config.dispatch.backlog.exclude, trust: config, labeler: () => null }) : [])
     .map((e) => ({ number: e.issue.number, title: e.issue.title, priority: e.priority, reason: e.reason, type: e.type, remedy: e.remedy, detail: typeReasonText({ reason: e.reason, type: e.type }, config.issueTypes) }));
   return { prs, blocked, ready, ranks, waiting, waitingOn, open, unanswered, backlogExcluded, epics: epicsOf(issues) };
 }
@@ -117,8 +119,11 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
 // The open epics with their items, from the bodies and labels the open list already carries (no read). An item that is
 // not open counts as closed, as the tracker sweep ticks it. A split item shows how many of its own children are closed.
 const checklist = (body) => [...String(body || "").matchAll(/^\s*[-*] \[([ xX])\] #(\d+)\b\s*(.*?)\s*<!-- apm:child \S+ -->/gm)].map((m) => ({ number: Number(m[2]), title: m[3], ticked: m[1] !== " " }));
+// A parked epic (Epic:Parked, parked.mjs) names `parkedIssues`: its open items and their open split children, the work
+// that takes no new start until the label is removed.
 export function epicsOf(issues) {
   const byNumber = new Map(issues.map((i) => [i.number, i]));
+  const parked = parkedWork(issues);
   return issues.filter(isEpic).map((epic) => {
     const items = checklist(epic.body).map((line) => {
       const item = byNumber.get(line.number);
@@ -126,7 +131,8 @@ export function epicsOf(issues) {
       const kids = checklist(item.body);
       return { number: item.number, title: item.title, state: labelNames(item).find((n) => STATES.includes(n)) ?? "open", breakdown: kids.length ? { done: kids.filter((k) => k.ticked).length, total: kids.length } : null };
     });
-    return { number: epic.number, title: epic.title, done: items.filter((i) => i.state === "closed").length, total: items.length, items };
+    const parkedIssues = [...parked].filter(([, e]) => e === epic.number).map(([n]) => ({ number: n, title: byNumber.get(n)?.title ?? "" }));
+    return { number: epic.number, title: epic.title, done: items.filter((i) => i.state === "closed").length, total: items.length, items, parked: labelNames(epic).includes(PARKED_LABEL), parkedIssues };
   });
 }
 
@@ -208,7 +214,7 @@ export function formatSummary(sum) {
   if (sum.dependencyWait.length) lines.push(`Waiting on dependencies  ${(sum.dependencyWaitOn ?? sum.dependencyWait.map((number) => ({ number, on: [] }))).map((w) => `#${w.number}${w.on.length ? ` (waiting on ${w.on.map((n) => `#${n}`).join(", ")})` : ""}`).join(", ")}`);
   // Last, so the notification preview stays what it was.
   for (const e of sum.epics ?? []) {
-    lines.push(`Epics        #${e.number} ${e.title} ${e.done}/${e.total} items`);
+    lines.push(`Epics        #${e.number} ${e.title} ${e.done}/${e.total} items${e.parked ? ` (parked: no new work on ${e.parkedIssues?.length ? e.parkedIssues.map((p) => `#${p.number}`).join(", ") : "its open items"})` : ""}`);
     for (const it of e.items) lines.push(`  #${it.number} ${it.title}: ${it.state}${it.breakdown ? `, ${it.breakdown.done}/${it.breakdown.total} children` : ""}`);
   }
   return lines.join("\n");

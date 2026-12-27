@@ -6,9 +6,9 @@ import { firstLine } from "../../shared/helpers.mjs";
 import { labelNames } from "../../shared/queue-order.mjs";
 import { sizeLabel, sizesOf } from "./plan.mjs";
 
-const CHILD_LINE = /^\s*[-*] \[[ xX]\] #(\d+)\b.*<!-- apm:child (\S+) -->/gm;
-// The children already filed for a parent, from its tracker checklist: { key: number }.
-export const filedChildren = (body) => Object.fromEntries([...String(body || "").matchAll(CHILD_LINE)].map((m) => [m[2], Number(m[1])]));
+import { filedChildren } from "./child-marks.mjs";
+
+export { filedChildren };
 
 // Files a split's children in order (each depends only on earlier ones) and keeps the parent's tracker checklist,
 // `- [ ] #<n> <title> <!-- apm:child <key> -->`, up to date after each, so a publish that stops halfway resumes

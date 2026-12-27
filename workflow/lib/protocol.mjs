@@ -160,14 +160,14 @@ export function typeReasonText(problem, issueTypes) {
 // Backlog issues the type rule alone keeps out: the same base checks as backlogCandidates (Backlog, not Manual,
 // skip, linked, open dependency, exclude, trust), then only the issues typeProblem rejects, in queue order.
 // Each entry is { issue, priority, reason, remedy }. The admission result does not change.
-export function backlogTypeExclusions(issues, { open, skip = new Set(), linked = new Set(), dependsPattern, catalog, issueTypes = [], exclude = [], trust, labeler = () => null }) {
+export function backlogTypeExclusions(issues, { open, skip = new Set(), linked = new Set(), parked = new Map(), dependsPattern, catalog, issueTypes = [], exclude = [], trust, labeler = () => null }) {
   if (!Array.isArray(catalog)) throw new Error("backlogTypeExclusions needs the label catalog (config.labels)");
   if (!trust?.maintainers) throw new Error("backlogTypeExclusions needs trust: { maintainers, identity }");
   if (!issueTypes?.length) return [];
   const trusted = (u) => Boolean(u?.login) && isTrustedActor(u.login, u.bot, trust);
   const waits = dependsOnOpen(dependsPattern, open);
   return issues
-    .filter((i) => labelNames(i).includes("Backlog") && !hasManualLabel(i) && !isEpic(i) &&!skip.has(i.number) && !linked.has(i.number) && !waits(i))
+    .filter((i) => labelNames(i).includes("Backlog") && !hasManualLabel(i) && !isEpic(i) &&!skip.has(i.number) && !linked.has(i.number) && !parked.has(i.number) && !waits(i))
     .filter((i) => typeProblem(i, issueTypes))
     .filter((i) => !labelNames(i).some((n) => exclude.includes(n)))
     .filter((i) => trusted({ login: i.user?.login, bot: i.user?.type === "Bot" }) || trusted(labeler(i.number)))
@@ -185,14 +185,14 @@ export function backlogTypeExclusions(issues, { open, skip = new Set(), linked =
 // Only trusted work qualifies (trust: { maintainers, identity }): a maintainer or the trusted bot opened the issue, or
 // was the last to add Backlog to it. labeler(number) -> { login, bot } | null reads that, and is called only for
 // issues from anyone else that pass every other check, since it costs a GitHub call.
-export function backlogCandidates(issues, { open, skip = new Set(), linked = new Set(), dependsPattern, catalog, issueTypes = [], exclude = [], trust, labeler = () => null }) {
+export function backlogCandidates(issues, { open, skip = new Set(), linked = new Set(), parked = new Map(), dependsPattern, catalog, issueTypes = [], exclude = [], trust, labeler = () => null }) {
   if (!Array.isArray(catalog)) throw new Error("backlogCandidates needs the label catalog (config.labels)");
   if (!trust?.maintainers) throw new Error("backlogCandidates needs trust: { maintainers, identity }");
   const trusted = (u) => Boolean(u?.login) && isTrustedActor(u.login, u.bot, trust);
   const waits = dependsOnOpen(dependsPattern, open);
   const largest = catalog.filter((l) => l.group === "size").at(-1)?.name;
   return issues
-    .filter((i) => labelNames(i).includes("Backlog") && !hasManualLabel(i) && !isEpic(i) &&!skip.has(i.number) && !linked.has(i.number) && !waits(i))
+    .filter((i) => labelNames(i).includes("Backlog") && !hasManualLabel(i) && !isEpic(i) &&!skip.has(i.number) && !linked.has(i.number) && !parked.has(i.number) && !waits(i))
     .filter((i) => !typeProblem(i, issueTypes))
     .filter((i) => !labelNames(i).some((n) => exclude.includes(n)))
     .filter((i) => trusted({ login: i.user?.login, bot: i.user?.type === "Bot" }) || trusted(labeler(i.number)))

@@ -6,7 +6,15 @@ import path from "node:path";
 import test from "node:test";
 import { EPIC_LABEL, EPIC_LABEL_DEF } from "../shared/config-schema.mjs";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
-import { admit } from "../workflow/lib/engine/admit.mjs";
+import { admit, gatherAdmitContext } from "../workflow/lib/engine/admit.mjs";
+import { enqueueJobs, fill } from "../workflow/lib/engine/queue.mjs";
+import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
+import { openDecisions } from "../workflow/lib/engine/decisions.mjs";
+import * as runs from "../workflow/lib/engine/runs.mjs";
+import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
+import { readQueue, tick } from "../workflow/lib/engine/tick.mjs";
+import { readNotifyLog } from "../workflow/lib/notify.mjs";
+import { PARKED_LABEL, parkedReason, parkedWork } from "../workflow/lib/parked.mjs";
 import { unexplainedBlocked } from "../workflow/lib/engine/blocked.mjs";
 import { planJobs, readySkipped } from "../workflow/lib/engine/planning.mjs";
 import { trackerProblems, trackerSweep, TRACKER_DEPTH } from "../workflow/lib/engine/trackers.mjs";
@@ -82,6 +90,147 @@ test("AC-4: an item with the largest size gets a planner job; a PR-sized item wi
   const { engine, snap } = engineFor(t, [issue(1, ["Backlog", "Epic"], { body: `Epic.\n\n## Children\n\n${box(10, "a")}${box(11, "b")}` }), large, sized]);
   assert.deepEqual(planJobs(engine, snap, []).map((j) => j.issue), [10]);
   assert.deepEqual(readyFromSnapshot(snap, config).map((i) => i.number), [10, 11]);
+});
+
+const parkedTree = (epicLabels = ["Backlog", "Epic", "Epic:Parked"]) => [
+  issue(1, epicLabels, { body: `Epic.\n\n## Children\n\n${box(10, "a")}${box(11, "b")}` }),
+  issue(10, ["Ready"], { body: "Part of #1.\n" }),
+  issue(11, ["Backlog", "Size:L"], { body: `Part of #1.\n\n## Children\n\n${box(12, "c")}` }),
+  issue(12, ["Ready"], { body: "Part of #11.\n" }),
+  issue(20, ["Ready"]),
+  issue(21, ["Backlog"]),
+];
+
+test("AC-1: Epic:Parked is a custom label in both catalogs; only an open epic with both labels parks items and split children", () => {
+  for (const [name, raw] of [["template", template], [".github/apm.example.yml", repoExample]]) {
+    const { config: c, errors } = parseConfig(raw.replace("[octocat]", "[alice]"));
+    assert.deepEqual(errors, [], name);
+    assert.equal(c.labels.find((l) => l.name === PARKED_LABEL)?.group, "custom", name);
+  }
+  assert.deepEqual([...parkedWork(parkedTree())], [[10, 1], [11, 1], [12, 1]]);
+  assert.equal(parkedWork(parkedTree(["Backlog", "Epic"])).size, 0, "an epic without the label parks nothing");
+  assert.equal(parkedWork(parkedTree(["Backlog", "Epic:Parked"])).size, 0, "the label on a non-epic parks nothing");
+  assert.equal(parkedWork(parkedTree().slice(1)).size, 0, "a closed epic is not in the open list");
+  assert.deepEqual([...parkedWork(parkedTree().filter((i) => i.number !== 12))], [[10, 1], [11, 1]], "a closed child is left out");
+  assert.equal(parkedReason(parkedWork(parkedTree()), 12), "parked epic #1");
+  assert.equal(parkedReason(parkedWork(parkedTree()), 20), null);
+});
+
+test("AC-2: admission refuses new planner and implementer starts on parked work at both levels, also with force; turns and others go on", () => {
+  const parked = parkedWork(parkedTree());
+  const ctx = (n, extra = {}) => ({ config, active: {}, activeRuns: [], providerStatus: () => ({ available: true }), deferred: new Map(), held: [], issue: { number: n, labels: [{ name: "Ready" }], body: "" }, pr: null, openIssues: new Set(), plan: { ok: true }, parked, ...extra });
+  for (const role of ["planner", "implementer"]) {
+    for (const n of [10, 12]) {
+      for (const force of [false, true]) {
+        const d = admit({ role, issue: n, force }, ctx(n));
+        assert.equal(d.ok, false, `${role} #${n} force=${force}`);
+        assert.match(d.reasons.join("\n"), new RegExp(`parked epic #1: new work on #${n}`));
+      }
+    }
+    assert.equal(admit({ role, issue: 20 }, ctx(20)).ok, true, `${role} on unrelated work`);
+    assert.equal(admit({ role, issue: 10 }, ctx(10, { parked: new Map() })).ok, true, `${role} after release`);
+  }
+  assert.equal(admit({ role: "implementer", issue: 10, phase: "revise", turn: { kind: "revise", events: [] } }, ctx(10)).ok, true, "a bound turn is not new work");
+  const unknown = admit({ role: "planner", issue: 20 }, ctx(20, { parked: null, parkedUnknown: true }));
+  assert.match(unknown.reasons.join("\n"), /parked: cannot read the open issues/);
+});
+
+test("AC-2: live admission reads the open issues itself and reports a failed read", () => {
+  const live = (openIssues) => gatherAdmitContext(config, os.tmpdir(), { gh: { json: () => null, openIssues }, job: { role: "planner", issue: 10 }, issue: { number: 10, labels: [], body: "" }, providerStatus: () => ({ available: true }) });
+  assert.equal(live(() => parkedTree()).parked.get(10), 1);
+  const failed = live(() => { throw new Error("offline"); });
+  assert.equal(failed.parkedUnknown, true);
+  assert.equal(failed.parked, null);
+});
+
+test("AC-3: parked work takes no Ready rank, planner slot or Backlog promotion; readySkipped names the epic; release restores it", (t) => {
+  const tree = parkedTree();
+  const { engine, snap } = engineFor(t, tree);
+  assert.deepEqual(readyFromSnapshot(snap, config).map((i) => i.number), [20]);
+  assert.deepEqual(readyFromSnapshot(snap, config, [], { bound: new Set([10]) }).map((i) => i.number), [10, 20], "a bound issue keeps its place for its turns");
+  assert.deepEqual(planJobs(engine, snap, []).map((j) => j.issue), [20, 21], "the unrelated Ready and Backlog issues are planned; the parked ones are not");
+  assert.deepEqual(readySkipped(engine, snap, readyFromSnapshot(snap, config), []).map((s) => [s.issue, s.reason]), [[10, "parked epic #1"], [12, "parked epic #1"]]);
+  const opts = { open: new Set(tree.map((i) => i.number)), dependsPattern: config.dependsPattern, catalog: config.labels, issueTypes: config.issueTypes, exclude: [], trust: config };
+  assert.deepEqual(backlogCandidates(tree, { ...opts, parked: parkedWork(tree) }).map((c) => c.issue.number), [21], "the Backlog size L item is parked too");
+  assert.deepEqual(backlogTypeExclusions(tree, { ...opts, parked: parkedWork(tree) }).map((c) => c.issue.number), []);
+  // Restart: the state is the label alone. Release: remove it and the same code ranks the items again.
+  const released = engineFor(t, parkedTree(["Backlog", "Epic"]));
+  assert.deepEqual(readyFromSnapshot(released.snap, config).map((i) => i.number), [10, 12, 20]);
+  assert.deepEqual(readySkipped(released.engine, released.snap, readyFromSnapshot(released.snap, config), []), []);
+});
+
+test("AC-3: a queued planner for parked work takes no planner slot", (t) => {
+  const { engine, snap } = engineFor(t, parkedTree());
+  const queued = [{ role: "planner", issue: 10 }];
+  const small = { ...engine, config: { ...config, dispatch: { ...config.dispatch, capacity: { implementer: 2, planner: 1 } } } };
+  assert.deepEqual(planJobs(small, snap, [], queued).map((j) => j.issue), [20]);
+  const unrelated = [{ role: "planner", issue: 21 }];
+  assert.deepEqual(planJobs(small, snap, [], unrelated), []);
+});
+
+test("AC-2: fill refuses a queued start on parked work, with force too, and names the epic", async (t) => {
+  const { engine, snap } = engineFor(t, parkedTree());
+  const filled = await fill({ ...engine, dryRun: true }, [{ role: "planner", issue: 10, phase: "plan" }, { role: "implementer", issue: 12, phase: "implement", force: true }], { ...snap, at: "2026-03-01T00:00:00Z", prs: [] });
+  assert.deepEqual(filled.refused.map((r) => [r.job.issue, r.reasons.some((x) => x.startsWith("parked epic #1:"))]), [[10, true], [12, true]]);
+});
+
+test("review: a planner start with a PR is judged too, and with no snapshot and no reader eligibility is unknown", async (t) => {
+  const parked = parkedWork(parkedTree());
+  const ctx = { config, active: {}, activeRuns: [], providerStatus: () => ({ available: true }), deferred: new Map(), held: [], issue: { number: 10, labels: [{ name: "Ready" }], body: "" }, pr: null, openIssues: new Set(), plan: { ok: true }, parked };
+  assert.match(admit({ role: "planner", issue: 10, pr: 30 }, ctx).reasons.join("\n"), /parked epic #1/);
+  assert.equal(admit({ role: "implementer", issue: 10, pr: 30 }, ctx).ok, true, "an implementer attached to a PR is not new work");
+  const { engine } = engineFor(t, parkedTree());
+  const filled = await fill({ ...engine, dryRun: true }, [{ role: "planner", issue: 20, phase: "plan" }], null);
+  assert.match(filled.refused[0].reasons.join("\n"), /parked: cannot read the open issues/);
+  const live = await fill({ ...engine, dryRun: true, gh: { json: () => null, openIssues: () => parkedTree() } }, [{ role: "planner", issue: 10, phase: "plan" }], null);
+  assert.match(live.refused[0].reasons.join("\n"), /parked epic #1/);
+});
+
+test("review: a snapshot a verifier check refreshes gives the later jobs its own parked map", async (t) => {
+  const { engine } = engineFor(t, []);
+  const A = "a".repeat(40);
+  const B = "b".repeat(40);
+  const pr = (head) => ({ number: 30, title: "PR", headRefName: "agent/issue-5", headRefOid: head, labels: [], isDraft: false });
+  const before = { at: "2026-03-01T00:00:00Z", issues: parkedTree(["Backlog", "Epic"]), prs: [pr(A)] };
+  const after = { at: "2026-03-01T00:00:01Z", issues: parkedTree(), prs: [pr(B)] };
+  const e = { ...engine, dryRun: true, gh: { json: () => ({ headRefOid: B }) }, github: { refresh: async () => after } };
+  const filled = await fill(e, [{ role: "verifier", pr: 30, issue: 5, phase: "verify" }, { role: "planner", issue: 10, phase: "plan" }], before);
+  assert.match(filled.refused.find((r) => r.job.role === "planner").reasons.join("\n"), /parked epic #1/);
+});
+
+test("review: a Ready split child that is also Manual still names the parked epic in readySkipped", (t) => {
+  const tree = parkedTree().map((i) => (i.number === 10 ? { ...i, labels: [{ name: "Ready" }, { name: "Manual" }] } : i));
+  const { engine, snap } = engineFor(t, tree);
+  assert.deepEqual(readySkipped(engine, snap, readyFromSnapshot(snap, config), []).map((s) => [s.issue, s.reason]).find(([n]) => n === 10), [10, "Manual; parked epic #1"]);
+});
+
+test("AC-5: a tick on a parked epic leaves a running run alone and makes no decision card and no notification", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-parked-tick-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const clock = Date.parse("2026-12-06T10:00:00Z");
+  const mem = memoryBackend();
+  const handle = await mem.create({ run: "r-live", title: "Implementer", cwd: "/tmp/wt", prompt: "go", provider: "claude", model: "sonnet", labels: { "apm.repo": "acme/widgets", "apm.run": "r-live" } });
+  runs.createRun(dir, runs.newRun({ run: "r-live", repo: "acme/widgets", issue: 10, role: "implementer", backend: { ...handle, kind: "memory" } }, clock), clock);
+  runs.transition(dir, "r-live", "starting", {}, clock);
+  runs.transition(dir, "r-live", "running", {}, clock);
+  const tree = parkedTree().map((i) => (i.number === 10 ? { ...i, labels: [{ name: "Working" }] } : i));
+  const snap = { v: 1, repo: "acme/widgets", at: new Date(clock).toISOString(), defaultBranch: "main", issues: tree, prs: [] };
+  writeSnapshot(dir, snap);
+  // A queued planner for parked item 12: it waits, it does not start and it asks nobody.
+  enqueueJobs(dir, [{ role: "planner", issue: 12, phase: "plan" }], clock);
+  const engine = {
+    dir, state: filesState(dir), config, repo: "acme/widgets", now: () => clock, backends: { memory: mem },
+    launcher: { backend: "memory", build: (job) => ({ prompt: `work ${job.role}`, cwd: "/tmp/wt", title: "Work" }) },
+    github: { refresh: () => ({ ...snap }) },
+    gh: {},
+  };
+  const res = await tick(engine);
+  assert.equal(runs.readRun(dir, "r-live").state, "running", "the running run continues");
+  assert.equal(res.started.some((s) => s.job.issue === 12), false, "no new start on parked work");
+  assert.ok(res.refused.some((r) => r.job.issue === 12 && r.reasons.some((x) => x.startsWith("parked epic #1:"))));
+  assert.equal(readQueue(dir).length, 1, "the job stays queued for the release");
+  assert.deepEqual(openDecisions(engine.state), [], "parking alone opens no decision card");
+  assert.deepEqual(readNotifyLog(dir), [], "parking alone sends no notification");
 });
 
 function trackerGh(issues) {
