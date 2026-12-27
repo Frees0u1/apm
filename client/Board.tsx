@@ -25,6 +25,8 @@ type Col<T> = {
   key: string; title: string; items: T[]; family: Family | null;
   // name: the state label when the title is its plain name (shown as the tooltip); shape: the state icon's shape.
   name?: string; shape?: StateShape;
+  // A section that is not a state (Tasks: Trackers): no state mark in its header or pill. It has no zone, so nothing drops in it.
+  plain?: boolean;
   has?(repo: string): boolean; target?(repo: string): boolean; zone?(repo: string, children: ReactNode): ReactNode;
 };
 type BoardQuery = { isLoading: boolean; error: unknown; data: { errors: RepoError[] } | undefined; refetch(): unknown };
@@ -190,7 +192,7 @@ export function Board<T extends { repo: string; number: number }>(p: {
               // The state label is the tooltip when the title is its plain name; the title is the header either way.
               <Press key={col.key} disabled dim={false} hover={false} title={col.name && col.name !== col.title ? col.name : undefined} accessible={false} style={{ width: p.width }}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], paddingHorizontal: space[1] }}>
-                  <StateMark shape={col.shape ?? "ring"} family={col.family} />
+                  {col.plain ? null : <StateMark shape={col.shape ?? "ring"} family={col.family} />}
                   <Text accessibilityRole="header" accessibilityLabel={col.name} numberOfLines={1} style={{ flexShrink: 1, fontSize: type.section.fontSize, lineHeight: type.section.lineHeight, fontWeight: type.section.fontWeight, color: c.foreground }}>{col.title}</Text>
                   <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: muted, fontVariant: TABULAR }}>{count(col)}</Text>
                 </View>
@@ -254,7 +256,7 @@ function Pills<T>({ cols, selected, count, onPick }: { cols: Col<T>[]; selected?
                 height: 32, paddingHorizontal: space[3], borderRadius: radius.pill, flexDirection: "row", alignItems: "center", gap: space[1] + optical,
                 backgroundColor: on ? c.foreground : card, borderWidth: 1, borderColor: on ? c.foreground : c.border,
               }}>
-              <StateMark shape={col.shape ?? "ring"} family={col.family} size={14} color={on ? c.surface0 : undefined} />
+              {col.plain ? null : <StateMark shape={col.shape ?? "ring"} family={col.family} size={14} color={on ? c.surface0 : undefined} />}
               <Text style={{ fontSize: type.body.fontSize, fontWeight: on ? "600" : "500", color: fg }}>{col.title}</Text>
               <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: on ? c.surface0 : c.foregroundMuted, opacity: on ? 0.7 : 1, fontVariant: TABULAR }}>{count(col)}</Text>
             </Press>

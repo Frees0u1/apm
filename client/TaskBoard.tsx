@@ -3,6 +3,7 @@ import { Icon, Markdown, TextInput, useToast } from "@getpaseo/plugin/client/ui"
 import { type QueryClient, useMutation, useMutationState, useQueryClient } from "@tanstack/react-query";
 import { useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
+import { splitTrackers } from "../shared/trackers";
 import { boardColumns, canMoveTo, DEFAULT_STATES, columnOf, commentIssue, dropTarget, issuePrimaryAction, issueStage, PRIMARY_ACTION_KEYS, refusalText, SHEET_ACTION_KEYS, keyOf, linkedPrForIssue, LIVE_RUN_STATES, closingWorkFor, issueSheetActions, pausedWorkFor, workControls, moveIssue, startWork, toggleManual, workPause, workResume, workingRunForIssue, type Issue, type Pr } from "../shared/contracts";
 import { applied } from "./applied";
 import { dragReducer, mustCloseSheets, noDrag, noOverlays, overlaysReducer } from "./task-overlays";
@@ -35,6 +36,8 @@ import { useT } from "./i18n";
 /* ---------- Tasks: columns are state labels; drag (web) or Move swaps the label ---------- */
 
 const NONE = "__none__";
+// The Trackers section: epics and standalone split parents, not a state column (it has no drop zone and no state mark).
+const TRACKERS = "__trackers__";
 const ISSUE_START = ["apm", "issue-start"];
 
 export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: string; onPick(k: string): void; openAgent?: (agentId: string) => void; prs: Pr[]; onOpenReview(pr: Pr | null): void }) {
@@ -156,8 +159,10 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
   }, [q.data, states]);
   const columns = useMemo(() => {
     const by = new Map<string, Issue[]>([[NONE, []], ...cols.map((s) => [s, []] as [string, Issue[]])]);
-    for (const i of q.data?.issues ?? []) by.get(i.state === null ? NONE : columnOf(i.state, q.data?.repoStates[i.repo] ?? states))?.push(i);
-    return [...by].filter(([s, items]) => s !== NONE || items.length > 0);
+    // Epics and standalone split parents leave the state columns for the Trackers section, the last one (splitTrackers).
+    const { trackers, rest } = splitTrackers(q.data?.issues ?? [], q.data?.blockedLabels ?? []);
+    for (const i of rest) by.get(i.state === null ? NONE : columnOf(i.state, q.data?.repoStates[i.repo] ?? states))?.push(i);
+    return [...by, [TRACKERS, trackers] as [string, Issue[]]].filter(([s, items]) => (s !== NONE && s !== TRACKERS) || items.length > 0);
   }, [q.data, states, cols]);
   const blockedLabels = useMemo(() => q.data?.blockedLabels ?? [], [q.data]);
   const families = useMemo(() => boardFamilies(cols, blockedLabels), [cols, blockedLabels]);
@@ -194,7 +199,10 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
       <Board
         noun="issues" width={272} query={q} picked={picked} onPick={onPick} reveal={reveal}
         empty={<Empty title={t("tasks.empty")} />}
-        cols={columns.map(([state, items]) => ({
+        cols={columns.map(([state, items]) => state === TRACKERS ? {
+          // Not a state: every repository has it, nothing drops in it, and its header and pill carry no state mark.
+          key: state, title: t("tasks.trackers"), items, family: null, plain: true,
+        } : ({
           key: state, title: state === NONE ? t("tasks.state.none") : columnTitle(state, t), name: state === NONE ? t("tasks.state.none") : state, items, family: families.get(state) ?? null,
           shape: stateShape(state === NONE ? null : state, blockedLabels),
           // A state the repository's workflow lacks is not a cell there (No state is in every repository).

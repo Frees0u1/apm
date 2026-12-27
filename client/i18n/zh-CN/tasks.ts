@@ -8,6 +8,7 @@ const tasks: Partial<Record<MessageKey, Message>> = {
   "tasks.column.working": "进行中",
   "tasks.column.pendingreview": "评审中",
   "tasks.state.none": "无状态",
+  "tasks.trackers": "跟踪项",
   "tasks.empty": "没有未关闭的 issue",
   "tasks.feed.runsAndHolds": "运行与挂起",
   "tasks.snapshot.label": "来自本地快照的 issue",
