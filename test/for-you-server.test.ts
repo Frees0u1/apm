@@ -35,7 +35,7 @@ test("Both board readers respect workflow management and the Manual override", (
   const verdict = cardVerdict([{ group: "verdict" }], []);
   for (const facts of [{ states: ["PendingReview"], issues: [] }, { states: [], issues: [5] }]) {
     assert.equal(verdict, "none");
-    const fields = { state: facts.states[0] ?? null, issues: facts.issues, verdict };
+    const fields: Partial<Pr> = { state: facts.states[0] ?? null, issues: facts.issues, verdict };
     const managed = boardPrManaged(facts, ["PendingReview"]);
     assert.equal(managed, true);
     for (const record of [pr(fields), pr({ ...fields, managed })]) {
