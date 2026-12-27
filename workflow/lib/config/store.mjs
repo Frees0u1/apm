@@ -554,6 +554,81 @@ export class ConfigStore {
       return cur;
     });
   }
+
+  // Moves every grant of permissions.yml to an allow entry (apm-flow migrate). It reads the raw file, so an expired grant
+  // and a grant for another repository move too. A grant that equals an allow entry (role, pattern, scope, provider and
+  // expiry) is removed and adds no entry. Returns { items: [{ grant, id, action: "move"|"merge" }], skipped }.
+  // Without `apply` nothing is written. With it, the file is read again under the lock, checked and replaced once, and
+  // one event is recorded for each grant.
+  migrateGrants({ apply = false, by } = {}) {
+    const plan = (doc) => {
+      const grants = doc.get("grants");
+      const items = [];
+      const skipped = [];
+      if (!YAML.isSeq(grants)) return { items, skipped, grants: [] };
+      const entries = YAML.isSeq(doc.get("entries")) ? doc.get("entries").toJSON() : [];
+      const taken = new Set(entries.map((e) => e?.id).filter(Boolean));
+      const same = (a, b) => a.role === b.role && a.pattern === b.pattern && (a.scope?.repo ?? "") === (b.scope?.repo ?? "") && (a.provider ?? "") === (b.provider ?? "") && (a.until ?? "") === (b.until ?? "");
+      const allows = entries.filter((e) => e?.decision === "allow");
+      grants.toJSON().forEach((g, index) => {
+        if (!g || typeof g.role !== "string" || typeof g.pattern !== "string") {
+          skipped.push({ id: g?.id ?? `grants.${index}`, reason: "no role or pattern" });
+          return;
+        }
+        const twin = allows.find((e) => same(e, g));
+        if (twin) return items.push({ grant: g, id: twin.id ?? `perm-${crypto.createHash("sha256").update(JSON.stringify([twin.role, twin.pattern])).digest("hex").slice(0, 6)}`, action: "merge", index });
+        // A grant id never collides with an entry id in a valid file; a damaged file gets a fresh id.
+        let id = g.id;
+        while (!id || taken.has(id)) id = `perm-${crypto.randomBytes(3).toString("hex")}`;
+        const entry = {};
+        for (const [k, v] of Object.entries({ ...g, id })) {
+          entry[k] = v;
+          if (k === "pattern") entry.decision = "allow";
+        }
+        // A grant that the entry rules refuse (an `until` that is no ISO time, no `by`) stays a grant and is named here, so
+        // the dry run predicts it and the other grants still move.
+        const bad = [...validateValue(entry, PERMISSION_ENTRY, ["entry"]).errors, ...localEntryErrors(entry, "entry")];
+        if (bad.length) {
+          skipped.push({ id: g.id ?? `grants.${index}`, reason: bad.join("; ") });
+          return;
+        }
+        taken.add(id);
+        allows.push(entry);
+        items.push({ grant: g, id, action: "move", entry, index });
+      });
+      return { items, skipped };
+    };
+    const target = this.#entryTarget("entries");
+    const read = () => {
+      if (!fs.existsSync(target.file)) return null;
+      const doc = YAML.parseDocument(fs.readFileSync(target.file, "utf8"));
+      if (doc.errors.length) throw new Error(`${target.label} cannot be read: ${firstLine(doc.errors[0])}`);
+      return doc;
+    };
+    const show = (p) => ({ items: p.items.map(({ grant, id, action }) => ({ grant, id, action })), skipped: p.skipped });
+    if (!apply) {
+      const doc = read();
+      return doc ? show(plan(doc)) : { items: [], skipped: [] };
+    }
+    return withLock(this.dir, () => {
+      const doc = read();
+      if (!doc) return { items: [], skipped: [] };
+      const p = plan(doc);
+      if (!p.items.length) return show(p);
+      const grants = doc.get("grants");
+      const gone = new Set(p.items.map((i) => i.index));
+      grants.items = grants.items.filter((_, i) => !gone.has(i));
+      for (const i of p.items) {
+        if (i.action !== "move") continue;
+        const seq = doc.get("entries", true);
+        if (YAML.isSeq(seq)) seq.add(doc.createNode(i.entry));
+        else doc.set("entries", [i.entry]);
+      }
+      this.#writeEntryDoc(target, doc);
+      for (const i of p.items) this.event("permission.grant.migrate", { grant: i.grant, to: i.id, action: i.action, by });
+      return show(p);
+    });
+  }
 }
 
 // What the store does not write into a rule yet: the broker applies a rule with no expiry, and an older apm-flow
