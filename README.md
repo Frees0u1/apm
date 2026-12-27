@@ -28,7 +28,7 @@ You do not watch each agent session or copy prompts between them. Agents cannot 
 
 ## From issue to merged code
 
-![One issue on a progress bar from Ready to merged. The agents work below the bar. You and the supervisor are above it. In Idle the supervisor stands by at 0 tokens. In Copilot it suggests at each ask and approval. In Autopilot it approves on its own, and key calls stay with you](docs/assets/readme-delivery-flow-en.png)
+![One issue on a rail from Ready to Merge. The agents stand on the APM engine below the rail. You move the issue to Ready and approve it. In Idle the supervisor stands by at 0 tokens. In Copilot it suggests at each approval. In Autopilot it approves on its own, and key calls stay with you](docs/assets/readme-delivery-flow-en.png)
 
 1. **Dispatch.** Move an issue to `Ready`. The engine selects it by priority and dependencies and starts an agent.[^dispatch]
 2. **Build and review.** The agent writes code and runs tests in its own Git worktree, then opens a PR. Other agents review and verify the PR.

@@ -4,132 +4,152 @@
 <meta charset="utf-8">
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  html, body { width: 1600px; height: 960px; overflow: hidden; background: #F5F6F8; }
+  html, body { width: 1600px; height: 980px; overflow: hidden; background: #070D1F; }
   body { font-family: "Inter", -apple-system, "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", sans-serif; }
   svg text { font-family: inherit; }
 </style>
 </head>
 <body>
-<svg id="s" width="1600" height="960" viewBox="0 0 1600 960"></svg>
+<svg id="s" width="1600" height="980" viewBox="0 0 1600 980"></svg>
 <script>
-// Transit-map poster: one progress rail, the agents below it, you and the three supervisor modes above it.
+// Launch-event poster on a dark stage: you and the supervisor modes above one glowing rail,
+// the agents on it, and the engine as the platform that carries them.
 const C = window.COPY;
-const INK = "#0B1933", BODY = "#4A5468", FOOT = "#9097A6", NAVY = "#0F1F6B", BLUE = "#3B82F6";
+const WHITE = "#F4F7FF", BODY = "#A9B6D3", FAINT = "#6F7C99";
 const MODE = {
-  idle: { line: "#C3C9D4", tint: "#FFFFFF", text: "#6B7385", ring: "#D5DAE3" },
-  co: { line: "#F2A516", tint: "#FFF4DC", text: "#9A6200", ring: "#F7D58C" },
-  auto: { line: "#10B47E", tint: "#E2F7EE", text: "#07734F", ring: "#9EE2C6" },
+  idle: { line: "#56627D", fill: "rgba(255,255,255,.04)", ring: "rgba(255,255,255,.16)", text: "#8D99B5" },
+  co: { line: "#FFB020", fill: "rgba(255,176,32,.13)", ring: "rgba(255,176,32,.5)", text: "#FFD27A" },
+  auto: { line: "#22D39B", fill: "rgba(34,211,155,.13)", ring: "rgba(34,211,155,.5)", text: "#7CF1C9" },
 };
-const ROLE = { planner: "#E07A4F", impl: "#2BB3A3", reviewer: "#5B8DEF", verifier: "#8B5CF6" };
+const ROLE = { planner: "#F08A5D", impl: "#33C7B5", reviewer: "#6F9CFF", verifier: "#9F7BFF" };
 
 // geometry
-const X0 = 480, X1 = 1490, BAR = 690, R = 16, GAP = 7;
+const X0 = 520, X1 = 1480, BAR = 660, R = 18;
 const xs = C.stages.map((_, i) => X0 + (i * (X1 - X0)) / (C.stages.length - 1));
-const ASK = 2, APPROVE = 5;
-const D = [xs[ASK], xs[APPROVE]];
-const Y_YOU = 252, Y_IDLE = 352, Y_CO = 448, Y_AUTO = 544, FAN = BAR - 64;
-const LINE_X0 = 280;                  // where the mode lines leave their chips
-const OFF = { you: -16, co: 0, auto: 16 };
+const READY = 0, APPROVE = 5, MERGE = 6;
+const XA = xs[APPROVE];
+const Y_YOU = 262, Y_IDLE = 368, Y_CO = 448, Y_AUTO = 528, FAN = BAR - 70;
+const LINE_X0 = 290;
+const OFF = { you: -22, co: 0, auto: 22 };
+const PLAT = 842;                                  // top of the engine platform
 
 let g = "";
-const t = (x, y, s, size, w = 600, fill = INK, anchor = "start", extra = "") =>
+const t = (x, y, s, size, w = 600, fill = WHITE, anchor = "start", extra = "") =>
   `<text x="${x}" y="${y}" font-size="${size}" font-weight="${w}" fill="${fill}" text-anchor="${anchor}" ${extra}>${s}</text>`;
-const path = (d, col, w = 3, extra = "") => `<path d="${d}" fill="none" stroke="${col}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" ${extra}/>`;
-const robot = (cx, top, col, s = 42) => `<g transform="translate(${cx - s / 2} ${top}) scale(${s / 40})"><line x1="20" y1="2" x2="20" y2="9" stroke="${col}" stroke-width="2"/><circle cx="20" cy="3" r="3" fill="#10B981"/><rect x="4" y="9" width="32" height="22" rx="7" fill="${col}"/><rect x="9" y="14" width="22" height="11" rx="4" fill="#15161A"/><circle cx="15" cy="19.5" r="2.4" fill="#E8F1FF"/><circle cx="25" cy="19.5" r="2.4" fill="#E8F1FF"/><rect x="11" y="33" width="18" height="9" rx="3" fill="${col}" opacity=".75"/></g>`;
-const person = (cx, cy, s = 22, col = NAVY) => `<g transform="translate(${cx - s / 2} ${cy - s / 2}) scale(${s / 40})"><circle cx="20" cy="12" r="9" fill="${col}"/><path d="M3 40c0-10 7.6-17 17-17s17 7 17 17z" fill="${col}"/></g>`;
-const gear = (cx, top, s = 42) => `<g transform="translate(${cx} ${top + s / 2}) scale(${s / 46})"><path fill="url(#brand)" d="M-3.5-19h7l1.2 5.2 4.6 1.9 4.6-2.8 4.9 4.9-2.8 4.6 1.9 4.6 5.2 1.2v7l-5.2 1.2-1.9 4.6 2.8 4.6-4.9 4.9-4.6-2.8-4.6 1.9-1.2 5.2h-7l-1.2-5.2-4.6-1.9-4.6 2.8-4.9-4.9 2.8-4.6-1.9-4.6-5.2-1.2v-7l5.2-1.2 1.9-4.6-2.8-4.6 4.9-4.9 4.6 2.8 4.6-1.9z"/><circle r="6.5" fill="#fff"/></g>`;
-const avatar = (cx, cy) => `<circle cx="${cx}" cy="${cy}" r="21" fill="#fff" filter="url(#soft)"/><circle cx="${cx}" cy="${cy}" r="21" fill="none" stroke="#DCE3EE" stroke-width="1.5"/>` + person(cx, cy + 1, 24);
-const station = (cx, cy, m, glyph) => `<circle cx="${cx}" cy="${cy}" r="11" fill="#fff" stroke="${MODE[m].line}" stroke-width="3"/>` + glyph;
-const bang = (cx, cy, col) => `<rect x="${cx - 1.4}" y="${cy - 5.5}" width="2.8" height="7" rx="1.4" fill="${col}"/><circle cx="${cx}" cy="${cy + 4.2}" r="1.6" fill="${col}"/>`;
-const tick = (cx, cy, col) => `<path d="M${cx - 4.6} ${cy + 0.2}l3.1 3.1 6.1-6.4" fill="none" stroke="${col}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>`;
-
-// vertical segment from y1 to y2 at x, with gaps where it crosses the rows in `cross`
-function vert(x, y1, y2, cross) {
-  const cuts = cross.filter((y) => y > y1 + GAP && y < y2 - GAP).sort((a, b) => a - b);
-  let d = "", y = y1;
-  for (const c of cuts) { d += `M${x} ${y} V${c - GAP} `; y = c + GAP; }
-  return d + `M${x} ${y} V${y2}`;
-}
-// fan-in from a vertical at x+off down into the node top
-const fan = (x, off) => `M${x + off} ${FAN} C ${x + off} ${FAN + 26}, ${x + off * 0.25} ${BAR - 42}, ${x + off * 0.15} ${BAR - 22}`;
+// a crisp line over a soft glow of the same colour
+const neon = (d, col, w = 2.6, glow = true) => (glow ? `<path d="${d}" fill="none" stroke="${col}" stroke-width="${w * 4}" stroke-linecap="round" stroke-linejoin="round" opacity=".22" filter="url(#blur)"/>` : "") +
+  `<path d="${d}" fill="none" stroke="${col}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/>`;
+const robot = (cx, top, col, s = 44) => `<g transform="translate(${cx - s / 2} ${top}) scale(${s / 40})"><line x1="20" y1="2" x2="20" y2="9" stroke="${col}" stroke-width="2"/><circle cx="20" cy="3" r="3" fill="#22D39B"/><rect x="4" y="9" width="32" height="22" rx="7" fill="${col}"/><rect x="9" y="14" width="22" height="11" rx="4" fill="#0B1020"/><circle cx="15" cy="19.5" r="2.4" fill="#E8F1FF"/><circle cx="25" cy="19.5" r="2.4" fill="#E8F1FF"/><rect x="11" y="33" width="18" height="9" rx="3" fill="${col}" opacity=".75"/></g>`;
+const person = (cx, cy, s = 24, col = WHITE) => `<g transform="translate(${cx - s / 2} ${cy - s / 2}) scale(${s / 40})"><circle cx="20" cy="12" r="9" fill="${col}"/><path d="M3 40c0-10 7.6-17 17-17s17 7 17 17z" fill="${col}"/></g>`;
+const gearPath = "M-3.5-19h7l1.2 5.2 4.6 1.9 4.6-2.8 4.9 4.9-2.8 4.6 1.9 4.6 5.2 1.2v7l-5.2 1.2-1.9 4.6 2.8 4.6-4.9 4.9-4.6-2.8-4.6 1.9-1.2 5.2h-7l-1.2-5.2-4.6-1.9-4.6 2.8-4.9-4.9 2.8-4.6-1.9-4.6-5.2-1.2v-7l5.2-1.2 1.9-4.6-2.8-4.6 4.9-4.9 4.6 2.8 4.6-1.9z";
+const gear = (cx, cy, s = 30) => `<g transform="translate(${cx} ${cy}) scale(${s / 46})"><path fill="url(#ice)" d="${gearPath}"/><circle r="6.5" fill="#0B1533"/></g>`;
+const avatar = (cx, cy) => `<circle cx="${cx}" cy="${cy}" r="23" fill="url(#glass)" stroke="rgba(194,216,255,.35)" stroke-width="1.5"/>` + person(cx, cy + 1, 24);
+const tick = (cx, cy, col, w = 2.8, s = 1) => `<path d="M${cx - 4.8 * s} ${cy + 0.3 * s}l${3.2 * s} ${3.2 * s} ${6.4 * s}-${6.7 * s}" fill="none" stroke="${col}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/>`;
+const bulb = (cx, cy, col) => `<rect x="${cx - 1.5}" y="${cy - 6}" width="3" height="7.5" rx="1.5" fill="${col}"/><circle cx="${cx}" cy="${cy + 4.6}" r="1.7" fill="${col}"/>`;
+const station = (cx, cy, m, glyph) => `<circle cx="${cx}" cy="${cy}" r="12" fill="#0B1533" stroke="${MODE[m].line}" stroke-width="2.6"/>` + glyph;
+const fan = (x, off) => `M${x + off} ${FAN} C ${x + off} ${FAN + 30}, ${x + off * 0.25} ${BAR - 46}, ${x + off * 0.12} ${BAR - 26}`;
 
 g += `<defs>
-<linearGradient id="brand" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#0F1F6B"/><stop offset=".55" stop-color="#3B82F6"/><stop offset="1" stop-color="#69A5FF"/></linearGradient>
-<linearGradient id="youFade" gradientUnits="userSpaceOnUse" x1="0" y1="${Y_YOU}" x2="0" y2="${BAR}"><stop offset="0" stop-color="${NAVY}" stop-opacity=".55"/><stop offset="1" stop-color="${NAVY}" stop-opacity=".28"/></linearGradient>
-<radialGradient id="glow" cx="50%" cy="58%" r="60%"><stop offset="0" stop-color="#3B82F6" stop-opacity=".09"/><stop offset="1" stop-color="#3B82F6" stop-opacity="0"/></radialGradient>
-<filter id="soft" x="-50%" y="-50%" width="200%" height="200%"><feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#0F1F6B" flood-opacity=".12"/></filter>
-<filter id="barGlow" x="-5%" y="-200%" width="110%" height="500%"><feDropShadow dx="0" dy="6" stdDeviation="9" flood-color="#3B82F6" flood-opacity=".28"/></filter>
+<linearGradient id="rail" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#3159C7"/><stop offset=".6" stop-color="#69A5FF"/><stop offset="1" stop-color="#C2D8FF"/></linearGradient>
+<linearGradient id="ice" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#69A5FF"/><stop offset="1" stop-color="#C2D8FF"/></linearGradient>
+<linearGradient id="head" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#FFFFFF"/><stop offset=".45" stop-color="#C2D8FF"/><stop offset="1" stop-color="#69A5FF"/></linearGradient>
+<linearGradient id="glass" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="rgba(255,255,255,.14)"/><stop offset="1" stop-color="rgba(255,255,255,.04)"/></linearGradient>
+<linearGradient id="youFade" gradientUnits="userSpaceOnUse" x1="0" y1="${Y_YOU}" x2="0" y2="${BAR}"><stop offset="0" stop-color="#C2D8FF" stop-opacity=".7"/><stop offset="1" stop-color="#C2D8FF" stop-opacity=".35"/></linearGradient>
+<linearGradient id="plat" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="rgba(105,165,255,.30)"/><stop offset="1" stop-color="rgba(49,89,199,.08)"/></linearGradient>
+<linearGradient id="platEdge" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="rgba(194,216,255,0)"/><stop offset=".5" stop-color="rgba(194,216,255,.9)"/><stop offset="1" stop-color="rgba(194,216,255,0)"/></linearGradient>
+<radialGradient id="glowA" cx="78%" cy="8%" r="55%"><stop offset="0" stop-color="#3B82F6" stop-opacity=".40"/><stop offset="1" stop-color="#3B82F6" stop-opacity="0"/></radialGradient>
+<radialGradient id="glowB" cx="10%" cy="100%" r="55%"><stop offset="0" stop-color="#3159C7" stop-opacity=".45"/><stop offset="1" stop-color="#3159C7" stop-opacity="0"/></radialGradient>
+<radialGradient id="glowC" cx="58%" cy="70%" r="40%"><stop offset="0" stop-color="#69A5FF" stop-opacity=".14"/><stop offset="1" stop-color="#69A5FF" stop-opacity="0"/></radialGradient>
+<pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M40 0H0V40" fill="none" stroke="rgba(167,199,255,.06)" stroke-width="1"/></pattern>
+<radialGradient id="gridMask" cx="50%" cy="45%" r="60%"><stop offset="0" stop-color="#fff" stop-opacity="1"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+<mask id="m"><rect width="1600" height="980" fill="url(#gridMask)"/></mask>
+<filter id="blur" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="6"/></filter>
+<filter id="nodeGlow" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="10"/></filter>
 </defs>
-<rect width="1600" height="960" fill="url(#glow)"/>`;
+<rect width="1600" height="980" fill="#070D1F"/>
+<rect width="1600" height="980" fill="url(#glowA)"/><rect width="1600" height="980" fill="url(#glowB)"/><rect width="1600" height="980" fill="url(#glowC)"/>
+<rect width="1600" height="980" fill="url(#grid)" mask="url(#m)"/>`;
 
 // headline
-g += t(800, 86, C.label, 23, 600, BODY, "middle");
-g += t(800, 164, C.h1, 70, 800, "url(#brand)", "middle", `letter-spacing="${C.lang === "zh" ? 1 : -2.2}"`);
+g += t(800, 90, C.label, 22, 600, "#A7C7FF", "middle", `letter-spacing="${C.lang === "zh" ? 2 : 0.4}"`);
+g += t(800, 168, C.h1, 72, 800, "url(#head)", "middle", `letter-spacing="${C.lang === "zh" ? 1 : -2.2}"`);
 
-// left column labels
-g += avatar(117, Y_YOU) + t(152, Y_YOU + 8, C.you, 24, 800, INK);
-g += t(96, Y_IDLE - 46, C.sup, 14, 700, FOOT, "start", `letter-spacing="2.4"`);
-g += t(96, BAR + 9, C.agents, 24, 800, INK);
+// left column
+g += avatar(119, Y_YOU) + t(156, Y_YOU + 8, C.you, 24, 800, WHITE);
+g += t(96, Y_IDLE - 48, C.sup, 13.5, 700, FAINT, "start", `letter-spacing="2.6"`);
+g += t(96, BAR + 120, C.agents, 24, 800, WHITE);
 
-// mode chips with their one-line effect under each
 const chip = (y, m, label, lines) => {
   const st = MODE[m];
-  let s = `<rect x="96" y="${y - 20}" width="164" height="40" rx="20" fill="${st.tint}" stroke="${st.ring}" stroke-width="1.5" ${m === "idle" ? "" : 'filter="url(#soft)"'}/>`;
-  s += `<circle cx="120" cy="${y}" r="6" fill="${m === "idle" ? "#fff" : st.line}" stroke="${st.line}" stroke-width="${m === "idle" ? 2 : 0}"/>`;
-  s += t(136, y + 6.5, label, 18, 700, m === "idle" ? BODY : st.text);
-  lines.forEach((l, i) => { s += t(98, y + 44 + i * 21, l, 15.5, 500, st.text); });
+  let s = `<rect x="96" y="${y - 20}" width="168" height="40" rx="20" fill="${st.fill}" stroke="${st.ring}" stroke-width="1.4"/>`;
+  s += m === "idle" ? `<circle cx="120" cy="${y}" r="5.5" fill="none" stroke="${st.text}" stroke-width="1.8"/>` : `<circle cx="120" cy="${y}" r="9" fill="${st.line}" opacity=".25" filter="url(#blur)"/><circle cx="120" cy="${y}" r="5.5" fill="${st.line}"/>`;
+  s += t(136, y + 6.5, label, 18, 700, st.text);
+  lines.forEach((l, i) => { s += t(98, y + 43 + i * 21, l, 15, 500, m === "idle" ? FAINT : st.text, "start", 'opacity=".9"'); });
   return s;
 };
 g += chip(Y_IDLE, "idle", "Idle", [C.idle]);
 g += chip(Y_CO, "co", "Copilot", [C.co]);
 g += chip(Y_AUTO, "auto", "Autopilot", C.auto);
 
-// you: a drop from the top row into Ready, the ask and the approval
-const rows = [Y_CO, Y_AUTO];
-g += path(vert(xs[0], Y_YOU + 23, BAR - 18, rows), "url(#youFade)", 2.5);
-for (const x of D) g += path(vert(x + OFF.you, Y_YOU + 23, FAN, rows) + " " + fan(x, OFF.you), "url(#youFade)", 2.5);
-for (const x of [xs[0], ...D]) g += avatar(x === xs[0] ? x : x + OFF.you, Y_YOU);
+// you: into Ready (you move the issue) and into Approve (you approve one exact commit)
+const vYou = (x, y2, cross) => {
+  const cuts = cross.filter((y) => y > Y_YOU + 30 && y < y2).sort((a, b) => a - b);
+  let d = "", y = Y_YOU + 25;
+  for (const c of cuts) { d += `M${x} ${y} V${c - 8} `; y = c + 8; }
+  return d + `M${x} ${y} V${y2}`;
+};
+g += neon(vYou(xs[READY], BAR - 20, [Y_CO, Y_AUTO]), "url(#youFade)", 2.4, false);
+g += neon(vYou(XA + OFF.you, FAN, [Y_CO, Y_AUTO]) + " " + fan(XA, OFF.you), "url(#youFade)", 2.4, false);
+g += avatar(xs[READY], Y_YOU) + avatar(XA + OFF.you, Y_YOU);
 
-// copilot and autopilot: one line each, with a rounded fork down into each decision node
-function modeLine(m, y, cross) {
-  const off = OFF[m], col = MODE[m].line;
-  const [a, b] = D.map((x) => x + off);
-  let d = `M${LINE_X0} ${y} H${b - R} Q${b} ${y} ${b} ${y + R} ` + vert(b, y + R, FAN, cross).replace(/^M\S+ \S+ /, "") + " " + fan(D[1], off);
-  d += ` M${a - R} ${y} Q${a} ${y} ${a} ${y + R} ` + vert(a, y + R, FAN, cross) + " " + fan(D[0], off);
-  return path(d, col, 3);
+// copilot and autopilot run to the approval and bend down into it
+for (const [m, y] of [["co", Y_CO], ["auto", Y_AUTO]]) {
+  const x = XA + OFF[m];
+  const cross = m === "co" ? [Y_AUTO] : [];
+  let d = `M${LINE_X0} ${y} H${x - R} Q${x} ${y} ${x} ${y + R} `;
+  let yy = y + R;
+  for (const c of cross) { d += `V${c - 8} M${x} ${c + 8} `; yy = c + 8; }
+  d += `V${FAN} ` + fan(XA, OFF[m]);
+  g += neon(d, MODE[m].line, 2.8);
 }
-g += modeLine("co", Y_CO, [Y_AUTO]);
-g += modeLine("auto", Y_AUTO, []);
-// stations at each fork
-for (const x of D) {
-  g += station(x + OFF.co, Y_CO + 40, "co", bang(x + OFF.co, Y_CO + 40, MODE.co.line));
-  g += station(x + OFF.auto, Y_AUTO + 40, "auto", tick(x + OFF.auto, Y_AUTO + 40, MODE.auto.line));
-}
+g += station(XA + OFF.co, Y_CO + 44, "co", bulb(XA + OFF.co, Y_CO + 44, MODE.co.line));
+g += station(XA + OFF.auto, Y_AUTO + 44, "auto", tick(XA + OFF.auto, Y_AUTO + 44, MODE.auto.line, 2.6, 0.9));
 
-// progress rail
-g += `<rect x="${X0 - 34}" y="${BAR - 7}" width="${X1 - X0 + 68}" height="14" rx="7" fill="url(#brand)" filter="url(#barGlow)"/>`;
+// the rail
+g += `<rect x="${X0 - 40}" y="${BAR - 6}" width="${X1 - X0 + 80}" height="12" rx="6" fill="url(#rail)" opacity=".55" filter="url(#blur)"/>`;
+g += `<rect x="${X0 - 40}" y="${BAR - 4}" width="${X1 - X0 + 80}" height="8" rx="4" fill="url(#rail)"/>`;
 xs.forEach((x, i) => {
-  const dec = i === ASK || i === APPROVE;
-  if (dec) {
-    g += `<circle cx="${x}" cy="${BAR}" r="21" fill="#fff" filter="url(#soft)"/><circle cx="${x}" cy="${BAR}" r="19" fill="#fff" stroke="${NAVY}" stroke-width="4"/>`;
-    g += i === ASK ? t(x, BAR + 7, "?", 20, 800, NAVY, "middle") : tick(x, BAR, NAVY);
+  if (i === APPROVE) {
+    g += `<circle cx="${x}" cy="${BAR}" r="30" fill="#69A5FF" opacity=".55" filter="url(#nodeGlow)"/>`;
+    g += `<circle cx="${x}" cy="${BAR}" r="22" fill="#FFFFFF"/>` + tick(x, BAR, "#0F1F6B", 3.2, 1.25);
   } else {
-    g += `<circle cx="${x}" cy="${BAR}" r="12" fill="#fff" stroke="${BLUE}" stroke-width="3.5"/>`;
+    g += `<circle cx="${x}" cy="${BAR}" r="11" fill="#0B1533" stroke="#C2D8FF" stroke-width="3"/>`;
   }
-  g += t(x, BAR + 56, C.stages[i], 21, 700, INK, "middle");
+  g += t(x, BAR + 56, C.stages[i], 20, i === APPROVE ? 800 : 600, i === APPROVE ? WHITE : BODY, "middle");
 });
 
-// agents under the rail
+// the engine platform under every agent
+const PX0 = X0 - 64, PX1 = X1 + 64;
+g += `<rect x="${PX0}" y="${PLAT}" width="${PX1 - PX0}" height="64" rx="18" fill="url(#plat)" stroke="rgba(167,199,255,.28)" stroke-width="1.2"/>`;
+g += `<rect x="${PX0 + 40}" y="${PLAT}" width="${PX1 - PX0 - 80}" height="1.6" fill="url(#platEdge)"/>`;
+g += gear(PX0 + 42, PLAT + 32, 30) + `<text x="${PX0 + 70}" y="${PLAT + 39}" font-size="20" font-weight="800" fill="${WHITE}">${C.engine}<tspan dx="14" font-size="16" font-weight="500" fill="${BODY}">${C.engineSub}</tspan></text>`;
+
+// agents stand on the platform; the engine itself does the merge
 const under = [[1, "planner"], [2, "impl"], [3, "reviewer"], [4, "verifier"]];
 for (const [i, k] of under) {
-  g += `<ellipse cx="${xs[i]}" cy="${BAR + 136}" rx="${k === "reviewer" ? 40 : 22}" ry="4" fill="#0F1F6B" opacity=".07"/>`;
-  if (k === "reviewer") g += robot(xs[i] - 21, BAR + 86, ROLE[k], 38) + robot(xs[i] + 21, BAR + 86, ROLE[k], 38);
-  else g += robot(xs[i], BAR + 84, ROLE[k], 42);
-  g += t(xs[i], BAR + 164, C.roles[k], 16, 600, ROLE[k], "middle");
+  g += `<ellipse cx="${xs[i]}" cy="${PLAT - 2}" rx="${k === "reviewer" ? 44 : 26}" ry="5" fill="${ROLE[k]}" opacity=".28" filter="url(#blur)"/>`;
+  if (k === "reviewer") g += robot(xs[i] - 22, BAR + 98, ROLE[k], 40) + robot(xs[i] + 22, BAR + 98, ROLE[k], 40);
+  else g += robot(xs[i], BAR + 94, ROLE[k], 46);
+  g += t(xs[i], BAR + 168, C.roles[k], 15, 600, ROLE[k], "middle");
 }
-g += `<ellipse cx="${xs[6]}" cy="${BAR + 136}" rx="22" ry="4" fill="#0F1F6B" opacity=".07"/>` + gear(xs[6], BAR + 86, 42) + t(xs[6], BAR + 164, C.roles.engine, 16, 600, BLUE, "middle");
+// merge: the engine does it, so the merge slot shows a merge mark in the engine colours
+const xm = xs[MERGE], ym = BAR + 118;
+g += `<ellipse cx="${xm}" cy="${PLAT - 2}" rx="26" ry="5" fill="#69A5FF" opacity=".3" filter="url(#blur)"/>`;
+g += `<circle cx="${xm}" cy="${ym}" r="24" fill="url(#glass)" stroke="rgba(194,216,255,.45)" stroke-width="1.5"/>`;
+g += `<g transform="translate(${xm - 13} ${ym - 13}) scale(1.08)" fill="none" stroke="url(#ice)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/></g>`;
+g += t(xm, BAR + 168, C.roles.engine, 15, 600, "#9CC2FF", "middle");
 
-g += t(800, 928, C.foot, 16, 500, FOOT, "middle");
+g += t(800, 948, C.foot, 15.5, 500, FAINT, "middle");
 document.getElementById("s").innerHTML = g;
 </script>
 </body>
