@@ -170,7 +170,7 @@ export function kitReadPaths(config, providerName) {
     out.push(d.skills);
     if (d.agents) out.push(d.agents);
     // The shared `~/.agents/skills` (the directory Codex installs to; Antigravity looks there too) holds skills other
-    // tools install, such as oil-motion-effect: any provider may read and run them.
+    // tools install: any provider may read and run them.
     out.push(path.join(process.env.HOME || "", ".agents", "skills"));
   } catch (e) {
     ignore("unknown provider: the package only", e);
