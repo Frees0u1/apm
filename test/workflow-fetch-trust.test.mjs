@@ -131,6 +131,25 @@ const withProfile = (name, repoExtra = "", profileYaml = "balancer:\n  enabled: 
   return root;
 };
 
+for (const [name, key, value] of [["suffix", "trustedDomains", "[com]"], ["string", "trustedDomains", "bad"], ["port", "loopbackPorts", "[bad]"]]) {
+  test(`repository rejects permissions.${key} = ${value}`, () => {
+    const root = withProfile(name);
+    fs.appendFileSync(path.join(root, ".github", "apm.example.yml"), `\npermissions:\n  ${key}: ${value}\n`);
+    const field = `permissions.${key}`;
+    assert.ok(resolveConfig(storeFor(root)).errors.some((error) => error.includes(field)));
+    assert.throws(() => loadConfig(root), (e) => e.message.includes(field));
+  });
+}
+
+test("unknown and renamed repository keys still warn", () => {
+  const root = withProfile("warnings", "unknownKey: true\n");
+  const file = path.join(root, ".github", "apm.example.yml");
+  fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("dispatch:", "dispatch:\n  maxImplementers: 2"));
+  const { warnings } = resolveConfig(storeFor(root));
+  assert.ok(warnings.some((w) => w.includes("unknownKey")));
+  assert.ok(warnings.some((w) => w.includes("maxImplementers")));
+});
+
 test("fetch trust loadConfig: with no key in any layer, the list is the kit list (AC-1)", () => {
   const root = withProfile("trust-none");
   assert.deepEqual(loadConfig(root).permissions.trustedDomains, DEFAULT_TRUSTED_DOMAINS);

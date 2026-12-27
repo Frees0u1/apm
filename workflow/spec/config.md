@@ -27,6 +27,10 @@ After a GitHub repository rename, update the checkout's `origin` and the reposit
 
 The effective config is merged from these layers, in order; later layers win. Mappings merge key by key; lists and values replace. The schema is [`shared/config-schema.mjs`](../../shared/config-schema.mjs), shared by `apm-flow`, the engine and the board, and exported as [config.schema.json](config.schema.json) (`apm-flow config schema`).
 
+After the merge, `resolveConfig` reports schema errors in the effective config.
+`loadConfig` rejects these errors. Correct the source file or remove the override with `apm-flow runtime rm <id>`.
+An invalid active override alone gives a plain error. If APM cannot read `runtime.json`, it warns and skips all overrides.
+
 | # | Layer | Where | Committed | Holds |
 |---|---|---|---|---|
 | 0 | `kit` | the schema's defaults | yes (kit) | every default in the table below, plus `engine.intervalSeconds: 30`, `verifier.timeoutMinutes: 20` |
