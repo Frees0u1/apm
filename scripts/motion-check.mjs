@@ -66,14 +66,14 @@ function run(root, script, argv, emit) {
     } else {
       // The renderer keeps its build folder (.apm/tmp/shots-*/build) when APM_KEEP_BUILD is set. This run removes it.
       const before = new Set(shotsFolders(tmp));
-      const shots = spawnSync(process.execPath, [path.join(root, "scripts/screenshots/run.mjs"), "--views", "tasks", "--sizes", "wide", "--themes", "light", "--out", path.join(out, "shots")], { cwd: root, env: { ...process.env, APM_KEEP_BUILD: "1" }, encoding: "utf8" });
+      const shots = spawnSync(process.execPath, [path.join(root, "scripts/screenshots/run.mjs"), "--views", "tasks", "--sizes", "wide", "--themes", "light", "--out", path.join(out, "shots")], { cwd: root, env: { ...process.env, APM_KEEP_BUILD: "1" }, encoding: "utf8", maxBuffer: 1 << 26 });
       const made = shotsFolders(tmp).filter((n) => !before.has(n));
       if (made.length === 1) built = path.join(tmp, made[0]);
       if (shots.status !== 0) { show({ stderr: shots.stderr }); console.error("motion-check: the screenshot renderer failed."); return 2; }
       if (made.length !== 1) { console.error(`motion-check: expected one new renderer build, found ${made.length}; another renderer may run in this worktree.`); return 2; }
       page = path.join(built, "build", "index.html");
     }
-    const r = spawnSync(process.execPath, [script, page, "--out", out, ...rest], { cwd: root, encoding: "utf8" });
+    const r = spawnSync(process.execPath, [script, page, "--out", out, ...rest], { cwd: root, encoding: "utf8", maxBuffer: 1 << 26 });
     show(r);
     return r.status ?? 2;
   } finally {
