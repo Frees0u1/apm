@@ -18,14 +18,18 @@ Setup
                                             presets and permission entries (print only)
   init --checks                             add the proposed checks to ${EXAMPLE_PATH} when it has none
   init --ci [--force]                       write the proposed CI workflow when it is missing (--force replaces it)
-  config [--json] [--sources|--view]       the effective config: ${EXAMPLE_PATH}, then the active local profile,
-                                            then runtime overrides; --sources names the layer behind every value;
+  config [--json] [--sources|--view]       the effective config: .github/apm/config.yml (old path ${EXAMPLE_PATH}), settings.yml,
+                                            the selected profile, then runtime overrides; --sources names the layer
+                                            and the profile selection behind every value;
                                             --view --json: the sources, profiles and permission grants as one object
   config get <key> [--json]                 one effective value
-  config explain <key> [--json]             the chain of values for a key, layer by layer, and which one wins
-  config check [--json]                     schema and coherence check of every layer; exit 1 on an error
+  config explain <key> [--json]             the home file of a key, any runtime override and the chain of values,
+                                            layer by layer, and which one wins
+  config check [--json]                     schema and coherence check of every layer (settings.yml and each machine
+                                            profile by home); exit 1 on an error
   config schema                             the config's JSON Schema
-  profile ls|list [--json]                  local profiles (* active) and the repository's templates
+  profile ls|list [--json]                  local profiles (* active; the old layout, until apm-flow migrate) and the
+                                            repository's templates
   profile show [<name>|repo:<name>] [--json]
                                             a profile's or template's file (default: the active profile)
   profile use <name> [--drain] [--by <login>]
