@@ -17,6 +17,7 @@ function fakes(over: Partial<EpicParkDeps> = {}) {
       calls.push([checkout, ...args]);
       return JSON.stringify(outputs[args.join(" ")]);
     },
+    remoteOf: async (checkout) => (checkout === "/src/widgets" ? "Acme/Widgets" : null),
     nudge: (repo, opts) => void nudges.push([repo, opts]),
     ...over,
   };
@@ -57,6 +58,15 @@ test("setEpicParked refuses an unconfigured repository and a repository with no 
   await assert.rejects(setEpicParked(f.deps, "acme/empty", 40, true), /No checkout of acme\/empty/);
   assert.deepEqual(f.calls, []);
   assert.deepEqual(f.nudges, []);
+});
+
+test("setEpicParked refuses a checkout whose origin is another repository, or has none, and runs no CLI", async () => {
+  for (const remoteOf of [async () => "acme/gadgets", async () => null]) {
+    const f = fakes({ remoteOf });
+    await assert.rejects(setEpicParked(f.deps, "acme/widgets", 40, true), /Choose the checkout again/);
+    assert.deepEqual(f.calls, []);
+    assert.deepEqual(f.nudges, []);
+  }
 });
 
 test("the RPC input is validated: a positive integer number and a boolean", () => {

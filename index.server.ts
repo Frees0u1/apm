@@ -380,6 +380,7 @@ export default function contribute(server: PluginServerContext) {
   handle(epicPark, ({ repo, number, parked }) => setEpicParked({
     checkRepo,
     checkoutOf: async (r) => stats.checkout(await paseoApi(), r),
+    remoteOf,
     cli: async (checkout, args) => (await runCli(checkout, args)).stdout,
     nudge: (r, opts) => engines.nudge(r, opts),
   }, repo, number, parked));
