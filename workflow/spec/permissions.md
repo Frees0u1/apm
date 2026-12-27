@@ -1,5 +1,11 @@
 # Permissions, preflight
 
+## Held supervisor requests
+
+For a new pending request from the bound Autopilot supervisor, check the filing rules first. For other requests, store the card before sending a deny. The permission event includes `held` and `async: true`. The permission signal and card stay until the maintainer answers.
+
+Record the answer, brief and any command grant in one session update. Both `once` and `always` permit one retry of the original line by the same bound supervisor. Compare the full line before shell expansion. A deny takes priority. Reserve the grant during delivery. Release it on failure. It expires on success or 24 hours after approval.
+
 ## Edit a permission answer
 
 Use `apm-flow engine permission <run> <request> always` to save the usual grant.

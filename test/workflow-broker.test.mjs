@@ -980,6 +980,8 @@ test("pr-assets push: files land on the pr-assets branch under pr-<n>/, the push
   for (const name of ["a.png", "b.png"]) fs.writeFileSync(path.join(work, "shots", name), original);
   const read = (pr, name) => execFileSync("git", ["show", `pr-assets:pr-${pr}/${name}`], { cwd: remote });
   const marker = path.join(remote, "rejected");
+  // The test git config has an empty template, so a new repository has no hooks folder.
+  fs.mkdirSync(path.join(remote, "hooks"), { recursive: true });
   fs.writeFileSync(path.join(remote, "hooks/pre-receive"), `#!/bin/sh
 test -f rejected && exit 0
 touch rejected

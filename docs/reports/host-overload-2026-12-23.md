@@ -90,7 +90,8 @@ A worktree often has `node_modules` as a link to the dependencies of the main ch
 
 | Issue | PR | What changed |
 |---|---|---|
-| #1753 | #1754 | Tests write their temporary files in the system temporary folder, outside the worktree. |
+| #1753 | #1754 | Tests write their temporary files in the system temporary folder, outside the worktree. This keeps the events from the Paseo observer and the IDE watchers only. `fseventsd` still processes every event on the volume. |
+| #2265 | #2305 | The test git config sets an empty `init.templateDir`, so a `git init` or `git clone` in a fixture copies no sample hooks. One full `npm test` made 1,003,818 file events in the system temporary folder before, and 497,507 after. |
 | #1749 | #1750, #1756 | The engine holds new work while the load on the host is too high. A long overload gives one pause. |
 | #1765 | #1768 | The guard judges the CPU by its busy share over 5 minutes (default limit 85%). The load average is only a coarse second limit (default 4 for each core). A pause that holds 30 minutes on a host that is still over a limit tells the maintainer. |
 | #1751 | #1752, #1759 | The report job loads the plugin again when the engine has not ticked for 10 minutes. Doctor names a process with no name resolution. |
@@ -99,7 +100,7 @@ A worktree often has `node_modules` as a link to the dependencies of the main ch
 | #1773 | #1775 | The PR removes the link. `.gitignore` ignores a link of that name too. A test fails when git tracks `node_modules`. |
 | #1747 | #1755 | CI runs the tests in four shards. Not a cause of the incident: it made each fix faster to check. |
 
-**Results.** After #1754, one test run made no file events under the observed worktrees, and `fseventsd` used about 16 MB. After #1768, a host with a load average of 15 and a CPU that was 23% busy was not paused. After #1769, a `gh api` call through the wrapper took 1.05 seconds the first time and 0.48 seconds after that.
+**Results.** After #1754, one test run made no file events under the observed worktrees. The system temporary folder keeps the events from the Paseo observer and the IDE watchers only. `fseventsd` sees every event on the volume, so a later burst of events can still make it grow (#2265). At the time of the first check it used about 16 MB. After #1768, a host with a load average of 15 and a CPU that was 23% busy was not paused. After #1769, a `gh api` call through the wrapper took 1.05 seconds the first time and 0.48 seconds after that.
 
 ## Action items
 

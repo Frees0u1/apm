@@ -14,7 +14,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { ignore } from "../../shared/ignore.mjs";
-import { withMutex } from "./mutex.mjs";
+import { withFileLock, withMutex } from "./mutex.mjs";
 import { readJson, writeJson } from "./state.mjs";
 
 export { withMutex };
@@ -58,14 +58,24 @@ export const isEngineAgent = (lock, agentId) => Boolean(agentId) && (lock?.agent
 
 // Read-modify-write of supervisor-session.json under the claim mutex. edit(current) returns the new content, or undefined to
 // leave it. Returns { ok, value } or { ok: false, busy: true }.
-export function editSession(dir, edit, now = Date.now()) {
+export function editSession(dir, edit, now = Date.now(), tries = 1) {
   fs.mkdirSync(dir, { recursive: true });
-  return withMutex(dir, now, () => {
+  const apply = () => {
     const cur = readSession(dir);
     const next = edit(cur);
     if (next !== undefined) writeJson(lockFile(dir), next);
     return { ok: true, value: next ?? cur };
-  }, MUTEX);
+  };
+  if (tries > 1) return withFileLock(dir, MUTEX, apply, { now: () => now, tries });
+  return withMutex(dir, now, apply, MUTEX);
+}
+
+function engineFields(lock) {
+  const fields = {};
+  for (const key of ["agent", "previousAgent", "asyncCards", "briefQueue"]) {
+    if (lock?.[key]) fields[key] = lock[key];
+  }
+  return fields;
 }
 
 // {ok, lock, other?, resumed?, busy?}.
@@ -89,7 +99,7 @@ export function claimSession(dir, { force = false, mine = null, now = Date.now()
       return undefined;
     }
     // The engine's own supervisor agent stays recorded: a claim takes over the conversation, not the agent.
-    const lock = { id, host, since: at, seen: at, ...(paseoAgentId ? { paseoAgentId } : {}), ...(current?.agent ? { agent: current.agent } : {}), ...(current?.previousAgent ? { previousAgent: current.previousAgent } : {}) };
+    const lock = { id, host, since: at, seen: at, ...(paseoAgentId ? { paseoAgentId } : {}), ...engineFields(current) };
     result = { ok: true, lock, ...(other ? { other } : {}) };
     return lock;
   }, now);
@@ -109,7 +119,7 @@ export function releaseSession(dir, id, now = Date.now()) {
       err = `the claim belongs to supervisor ${lock.id}, not ${id}`;
       return undefined;
     }
-    return { ...(lock.agent ? { agent: lock.agent } : {}), ...(lock.previousAgent ? { previousAgent: lock.previousAgent } : {}) };
+    return { ...engineFields(lock) };
   }, now);
   return r.busy ? "another supervisor is claiming right now; try again" : err;
 }

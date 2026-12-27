@@ -81,7 +81,7 @@ export function checkAnswer(answer, resolutionBy = "maintainer") {
 
 // The cleaned answers of a question, or null for an ordinary request. A question takes only `answer`; an ordinary
 // request takes only deny, once or always.
-function answersFor(ask, answer, answers) {
+export function answersFor(ask, answer, answers) {
   if (isQuestionAsk(ask)) {
     if (answer !== "answer") throw invalid("native questions require structured answers, not deny, once, or always");
     return validateQuestionAnswers(ask, answers);

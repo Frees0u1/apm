@@ -72,6 +72,8 @@ test("a write shows as report.language from the host layer, and a profile still 
   const env = { ...envOf(), XDG_STATE_HOME: tmp("apm-pref-state-") };
   const store = new ConfigStore({ root, slug: "acme/widgets", env, now: () => Date.parse("2026-12-25T10:00:00Z") });
   fs.mkdirSync(store.profilesDir, { recursive: true });
+  // The host layer belongs to the old layout, which an `active` file selects.
+  fs.writeFileSync(store.activeFile, "");
   writePreferences(env, { language: "ja" });
   const withHost = resolveConfig(store);
   assert.equal(getIn(withHost.config, ["report", "language"]), "ja");

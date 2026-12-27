@@ -18,6 +18,7 @@ import { humanGhEnv, isAgentSession, parseGhLogin } from "./identity.mjs";
 import { isMaintainer } from "./protocol.mjs";
 import { repoSlug } from "./state.mjs";
 import { isAuthorizedAgent, supervisorModeOf } from "./supervisor-mode.mjs";
+import { approvedOnHead } from "./supervisor-approval.mjs";
 import { isNativeQuestion } from "./broker.mjs";
 import { answerPermission, bindingHandle, bindingRun, findBindingForPermission, freshDecision, isQuestionAsk, notePermission } from "./engine/permissions.mjs";
 
@@ -46,15 +47,15 @@ function defaultGhExec(root, args) {
 
 // True when a maintainer's newest Approve/Request-changes review on commit `head` is an approval (merge.mjs approvalOf).
 // Reads every page of the PR's reviews; a failed read throws, so the caller refuses (fail closed).
-function approvedOnHead(prNum, slug, head, maintainers, ghExec) {
+function liveApprovedOnHead(prNum, slug, head, maintainers, ghExec) {
   let out;
   try {
     out = ghExec(["api", `repos/${slug}/pulls/${prNum}/reviews`, "--paginate", "--jq", '.[] | [.user.login, .state, .commit_id] | @tsv']);
   } catch (e) {
     throw new Error(`PR #${prNum} reviews could not be read: ${firstLine(e)}`, { cause: e });
   }
-  const mine = String(out || "").split("\n").map((l) => l.split("\t")).filter(([login, state, commit]) => commit === head && ["APPROVED", "CHANGES_REQUESTED"].includes(state) && isMaintainer(login, maintainers));
-  return mine.at(-1)?.[1] === "APPROVED";
+  const reviews = String(out || "").split("\n").map((l) => l.split("\t")).map(([login, state, commit]) => ({ login, state, commit }));
+  return approvedOnHead(reviews, head, maintainers);
 }
 
 // Deterministically verifies every PR approval gate and submits an `automated review` APPROVE bound to `commit_id`.
@@ -104,7 +105,7 @@ export function approvePrGated({ dir, root, pr, head, maintainers = null, reason
     if (view.mergeable !== "MERGEABLE") throw new Error(`PR #${prNum} is not MERGEABLE (${view.mergeable})`);
     if (view.reviewDecision === "CHANGES_REQUESTED") throw new Error(`PR #${prNum} has unresolved change requests`);
     // `reviewDecision` keeps an older commit's approval after a push, so the head's own reviews decide (as the merge gate does).
-    if (approvedOnHead(prNum, slug, head, maintainers, ghExec)) throw new Error(`PR #${prNum} is already APPROVED on head ${shortSha(head)}`);
+    if (liveApprovedOnHead(prNum, slug, head, maintainers, ghExec)) throw new Error(`PR #${prNum} is already APPROVED on head ${shortSha(head)}`);
     if (!view.author?.login) throw new Error(`PR #${prNum} author could not be verified`);
     if (sameName(view.author.login, login)) {
       throw new Error(`maintainer account ${login} authored PR #${prNum}; cannot self-approve`);

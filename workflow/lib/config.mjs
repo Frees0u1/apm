@@ -14,6 +14,7 @@ import { firstLine } from "../../shared/helpers.mjs";
 import { DEFAULT_TRUSTED_DOMAINS } from "../../shared/trusted-domains.mjs";
 import { pickRepoConfig } from "../../shared/repo-config.mjs";
 import { baseInvalid, resolveConfig } from "./config/resolve.mjs";
+import { machineProfilesDir, settingsPath } from "./config/paths.mjs";
 import { readRepoBase } from "./config/repo-base.mjs";
 import { ConfigStore } from "./config/store.mjs";
 import { upgradeProfiles } from "./config/upgrade.mjs";
@@ -506,10 +507,10 @@ export function ensureIgnored(root, rel) {
 // The config store of a checkout (workflow/lib/config/store.mjs): local profiles, runtime layer, grants.
 export const configStore = (root, env = process.env) => new ConfigStore({ root, slug: repoSlug(root), env });
 
-// The active local profile's name, or null. Never throws.
+// The name of the profile this repository runs (the `active` file in the old layout, else settings.yml), or null. Never throws.
 export function activeProfile(root, env = process.env) {
   try {
-    return configStore(root, env).active();
+    return configStore(root, env).selection().name;
   } catch {
     return null;
   }
@@ -517,6 +518,8 @@ export function activeProfile(root, env = process.env) {
 
 // What to do on a machine without an active local profile.
 export const NO_PROFILE = `no active local profile for this repository: run apm-flow migrate (imports ${CONFIG_PATH} once; dry run first, then --apply), or apm-flow profile new <name> [--from repo:<template>] and apm-flow profile use <name>`;
+
+const noProfileInSettings = (slug, env) => `no profile is selected for ${slug}: set profiles.default or profiles.repos.${slug} in ${settingsPath(env)}, and put that profile in ${machineProfilesDir(env)}`;
 
 // Only the identity setting, read straight from the layers: no schema validation, so a newer or older config (an
 // unknown key or label group) never keeps a token from being minted. null when there is neither a repository config
@@ -535,8 +538,10 @@ export function identitySettings(root = repoRoot(), env = process.env) {
 export function loadConfig(root = repoRoot(), { fromBase = false, env = process.env } = {}) {
   const files = configFiles(root);
   const profile = activeProfile(root, env);
-  if (!profile) throw Object.assign(new Error(NO_PROFILE), { code: "NO_PROFILE" });
   const store = configStore(root, env);
+  // With a settings.yml and no selection in it, `profile use` would write `active` and move the repository to the old
+  // layout, where settings.yml stops applying. The message names the key to edit instead.
+  if (!profile) throw Object.assign(new Error(fs.existsSync(settingsPath(env)) && store.layout() === "machine" ? noProfileInSettings(store.slug, env) : NO_PROFILE), { code: "NO_PROFILE" });
   // Upgrade on restart: migrate supervisor -> supervisor and drop retired keys from local profiles.
   upgradeProfiles(store, Date.now(), { stateDir: statePath(root, env) });
   const r = resolveConfig(store, { includeKit: false, fromBase });
@@ -544,12 +549,13 @@ export function loadConfig(root = repoRoot(), { fromBase = false, env = process.
   if (repoSrc && !path.isAbsolute(repoSrc)) files.example = repoSrc;
   // Read from the recorded commit, which has no such file: the tree's file was never parsed, so it is not the source.
   else if (fromBase && !repoSrc) files.example = null;
-  const names = [repoSrc && (path.isAbsolute(repoSrc) ? path.relative(root, repoSrc) : repoSrc), `profile ${profile}`].filter(Boolean).join(" + ");
+  const machine = store.layout() === "machine";
+  const names = [repoSrc && (path.isAbsolute(repoSrc) ? path.relative(root, repoSrc) : repoSrc), machine && "settings.yml", `profile ${profile}`].filter(Boolean).join(" + ");
   // An invalid repository layer read from the recorded base commit gets a code and a hint: a fix that merges later
   // takes effect only when the record moves (config/repo-base.mjs, loadWithBaseRefresh). A valid layer with an invalid
   // profile gets neither: a newer commit cannot fix a profile.
   const repoLayerInvalid = () => {
-    const only = resolveConfig(store, { includeKit: true, profile: null, runtime: false, fromBase });
+    const only = resolveConfig(store, { includeKit: true, profile: null, runtime: false, fromBase, repoOnly: true });
     return only.errors.length > 0 || validateConfig(only.config).errors.length > 0;
   };
   const invalid = (list) => {
@@ -558,7 +564,8 @@ export function loadConfig(root = repoRoot(), { fromBase = false, env = process.
     return base && repoLayerInvalid() ? baseInvalid(message, base) : new Error(message);
   };
   if (r.errors.length) throw invalid(r.errors);
-  files.profile = store.profileFile(profile);
+  files.profile = store.selectedProfileFile();
+  if (machine) files.settings = settingsPath(env);
   const { config, errors, warnings: own } = validateConfig(r.config);
   if (errors.length) throw invalid(errors);
   const out = { ...config, maintainers: resolveMaintainers(config.maintainers, repoSlug(root)), root, files };
