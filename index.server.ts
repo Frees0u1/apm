@@ -14,6 +14,8 @@ import {
 import { readPreferences, writePreferences } from "./server/preferences.mjs";
 import * as board from "./server/board";
 import { readLegacy, readSettings, useStore } from "./server/config";
+import { epicPark } from "./shared/epic-park";
+import { setEpicParked } from "./server/epic-park";
 import { cachedLogin, checkRepo, gh, listAccounts, whoami as ghWhoami } from "./server/gh";
 import { valueAt } from "./shared/panel-settings";
 import { forgetWorkflow, readWorkflows, repoWorkflow, withEffectiveLanguage, withEffectiveLanguages } from "./server/workflow";
@@ -375,7 +377,13 @@ export default function contribute(server: PluginServerContext) {
   handle(followUpReport, ({ repo, id }) => apm.followUpReport(repo, id));
   handle(followUpRemove, ({ repo, id }) => apm.followUpRemove(repo, id));
   handle(followUpSeen, ({ repo, id }) => apm.followUpSeen(repo, id));
-  handle(workResume, ({ repo, issue }) => apm.resumeWork(repo, issue));
+  handle(epicPark, ({ repo, number, parked }) => setEpicParked({
+    checkRepo,
+    checkoutOf: async (r) => stats.checkout(await paseoApi(), r),
+    cli: async (checkout, args) => (await runCli(checkout, args)).stdout,
+    nudge: (r, opts) => engines.nudge(r, opts),
+  }, repo, number, parked));
+  handle(workResume,({ repo, issue }) => apm.resumeWork(repo, issue));
   handle(workClose, ({ repo, issue, reason }) => apm.closeWork(repo, issue, reason));
   handle(workHandbackCheck, ({ repo, number }) => apm.handbackCheck(repo, number));
   handle(workHandback, ({ repo, number, agent, anyway }) => apm.handback(repo, number, { agent, anyway }));
