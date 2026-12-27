@@ -33,8 +33,9 @@ export const reportsNewestFirst = (f: Pick<FollowUpRow, "reports">): FollowUpRep
   [...f.reports].sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, HISTORY_MAX);
 
 // A compact feed row carries only the latest report; the history loads with `apm.follow-up.reports`. A row with more than one
-// report came from an old server (or a full event) and already holds the history, so it needs no read.
-export const needsHistoryLoad = (f: Pick<FollowUpRow, "reports">): boolean => f.reports.length <= 1;
+// report came from an old server (or a full event) and already holds the history, so it needs no read. A row with no report
+// has no history either: the server keeps the newest report when one exists.
+export const needsHistoryLoad = (f: Pick<FollowUpRow, "reports">): boolean => f.reports.length === 1;
 // The reports to show: the loaded history, plus the feed's own reports (the feed is newer than a read in flight, and wins on a
 // shared `at`).
 export function mergeHistory(feed: readonly FollowUpReport[], loaded: readonly FollowUpReport[] | null): FollowUpReport[] {

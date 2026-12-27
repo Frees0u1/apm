@@ -362,13 +362,13 @@ test("AC-2 (#2255): followUpReports throws when the inbox read fails", async () 
   await assert.rejects(createApm(deps).followUpReports(REPO, "fu-1"), /engine unreachable/);
 });
 
-test("AC-3, AC-5 (#2255): the history loads only for a row with at most one report, and the feed's reports win over a loaded list", () => {
+test("AC-3, AC-5 (#2255): the history loads only for a row with exactly one report, and the feed's reports win over a loaded list", () => {
   const a = rep("on-track", "2026-12-27T09:00:00.000Z");
   const b = rep("needs-attention", "2026-12-26T09:00:00.000Z");
   const c = rep("done", "2026-12-25T09:00:00.000Z");
   // A new server sends one report: the latest shows at once, and the history loads.
   assert.equal(needsHistoryLoad({ reports: [a] }), true);
-  assert.equal(needsHistoryLoad({ reports: [] }), true);
+  assert.equal(needsHistoryLoad({ reports: [] }), false, "a follow-up with no report has no history to load");
   assert.equal(latestReport({ reports: [a] })?.at, a.at, "an old client reads the one report as the latest");
   // An old server sends the history in the feed: no RPC.
   assert.equal(needsHistoryLoad({ reports: [a, b, c] }), false);
@@ -397,4 +397,6 @@ test("AC-3 (#2255): the history view shows loading, then the loaded list, and on
   // A list loaded for another follow-up is never shown; an old server's feed row needs no load.
   assert.deepEqual(historyState({ ...base, loaded: { repo: REPO, id: "fu-2", key, reports: [b] } }).reports, [a]);
   assert.deepEqual(historyState({ ...base, f: { id: "fu-1", reports: [a, b] } }), { reports: [a, b], loading: false, error: null });
+  // A follow-up with no report shows no loading row and no error, also when the RPC would fail (an older server).
+  assert.deepEqual(historyState({ ...base, f: { id: "fu-1", reports: [] }, failed: { key, error: "no such RPC" } }), { reports: [], loading: false, error: null });
 });
