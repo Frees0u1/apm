@@ -41,7 +41,7 @@ test("each PR act reads the For you PR list again at once, and the shown model l
 
 test("For you, Tasks, Agents and APM open the runs and runtime feeds; Stats, Docs and the settings pages list none", () => {
   for (const t of ["For you", "Tasks", "Agents", "APM"]) assert.ok(tab(t).includes("runsFeed") && tab(t).includes("runtimeFeed"), t);
-  for (const t of ["Stats", "Docs", "APM config", "About"]) {
+  for (const t of ["Stats", "Docs", "APM config", "APM permissions", "About"]) {
     assert.ok(!tab(t).includes("runsFeed") && !tab(t).includes("runtimeFeed"), t);
   }
   // Status and inbox belong to the shell only, never to a tab.
@@ -114,4 +114,16 @@ test("one webhook status query: one hook, one key, one interval", () => {
     if (f !== "client/useWebhookStatus.ts" && f !== "client/refresh.ts") assert.doesNotMatch(s, /["']webhook-status["']/, `${f} names the query key`);
   }
   assert.equal(src("client/useWebhookStatus.ts").match(/refetchInterval/g)?.length, 1);
+});
+
+test("the permission lists load only when the panel opens, and every write reads page and lists again (AC-6)", () => {
+  const s = src("client/ApmSettings.tsx");
+  // The page read carries no lists; the group's own query starts on `opened`, which begins true only for Settings › Permissions.
+  assert.match(s, /useState\(startOpen\)/);
+  assert.match(s, /startOpen=\{focus === "permissions"\}/);
+  assert.match(s, /queryKey: PERMISSIONS_KEY\(repo\), queryFn: \(\) => get\(\{ repo \}\), enabled: opened/);
+  assert.match(s, /onPress=\{\(\) => setOpened\(true\)\}/);
+  assert.match(s, /invalidateQueries\(\{ queryKey: KEY\(repo\) \}\), qc\.invalidateQueries\(\{ queryKey: PERMISSIONS_KEY\(repo\) \}\)/);
+  assert.equal(s.match(/\buseRpc\(permissionsGet\)/g)?.length, 1);
+  for (const f of clientFiles) if (f !== "client/ApmSettings.tsx") assert.doesNotMatch(src(f), /\bpermissionsGet\b/, f);
 });
