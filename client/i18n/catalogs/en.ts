@@ -366,6 +366,7 @@ const clientMessages = {
 
   // tasks.*: the Tasks view, its sheets and toasts.
   "tasks.state.none": "No state",
+  "tasks.trackers": "Trackers",
   "tasks.empty": "No open issues",
   "tasks.feed.runsAndHolds": "the runs and holds",
   "tasks.snapshot.label": "Issues from the local snapshot",

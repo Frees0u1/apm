@@ -482,6 +482,49 @@ test("the Tasks list and the preview set planned from the snapshot's plan commen
   assert.equal(t.calls(/issue list/).length, 0);
 });
 
+test("the preview and the full list read the same epic and breakdown from the snapshot bodies, with no gh call (#2205 AC-3)", async () => {
+  const t = rig({ snapshot: true });
+  const file = path.join(t.dir, "state", "apm", t.repo.replace("/", "-"), "snapshot.json");
+  const at = new Date().toISOString();
+  const split = "- [x] #61 First <!-- apm:child A -->\n- [ ] #62 Second <!-- apm:child B -->";
+  const epic = "- [ ] #60 Split parent <!-- apm:child A -->\n- [ ] #63 Backlog item <!-- apm:child B -->\n- [x] #64 Gone <!-- apm:child C -->";
+  const issue = (number: number, body: string, ...labels: string[]) => ({ number, title: `Issue ${number}`, body, labels: labels.map((name) => ({ name })), updated_at: at, items: [], complete: true });
+  fs.writeFileSync(file, JSON.stringify({
+    v: 1, repo: t.repo, at, prs: [],
+    issues: [issue(59, epic, "Epic", "Backlog"), issue(60, split, "Blocked"), issue(63, "", "Backlog"), issue(65, "plain", "Ready")],
+  }));
+  t.put("contents", `${CONFIG("boss")}labels: []\n`);
+  const list = await listIssues();
+  const { preview } = await issuePreview(t.repo);
+  const tracker = (items: { number: number; epic: unknown; breakdown: unknown }[]) => items.map((i) => [i.number, i.epic, i.breakdown]);
+  assert.deepEqual(tracker(preview!.issues), tracker(list.items));
+  const byNum = (n: number) => preview!.issues.find((i) => i.number === n)!;
+  assert.deepEqual(byNum(60).breakdown, { done: 1, total: 2 });
+  assert.deepEqual(byNum(59).epic, { done: 1, total: 3, items: [
+    { number: 60, title: "Issue 60", state: "Blocked", breakdown: { done: 1, total: 2 } },
+    { number: 63, title: "Issue 63", state: "Backlog", breakdown: null },
+    { number: 64, title: "Gone", state: "closed", breakdown: null },
+  ] });
+  assert.equal(byNum(65).epic, null);
+  assert.equal(byNum(65).breakdown, null);
+  assert.equal(t.calls(/^issue /).length, 0);
+});
+
+test("a blocked epic item whose snapshot body is incomplete gets its breakdown from the full read, also on the epic row (#2205)", async () => {
+  const t = rig({ snapshot: true });
+  const file = path.join(t.dir, "state", "apm", t.repo.replace("/", "-"), "snapshot.json");
+  const at = new Date().toISOString();
+  const epic = "- [ ] #60 Split parent <!-- apm:child A -->";
+  const issue = (number: number, body: string, complete: boolean, ...labels: string[]) => ({ number, title: `Issue ${number}`, body, labels: labels.map((name) => ({ name })), updated_at: at, items: [], complete });
+  fs.writeFileSync(file, JSON.stringify({ v: 1, repo: t.repo, at, prs: [], issues: [issue(59, epic, true, "Epic", "Backlog"), issue(60, "", false, "Blocked")] }));
+  t.put("contents", `${CONFIG("boss")}labels: []\n`);
+  t.put("graphql", JSON.stringify({ data: { repository: { i60: { ...node("60"), body: "- [x] #61 First <!-- apm:child A -->\n- [ ] #62 Second <!-- apm:child B -->" } } } }));
+  const { items } = await listIssues();
+  const want = { done: 1, total: 2 };
+  assert.deepEqual(items.find((i) => i.number === 60)?.breakdown, want);
+  assert.deepEqual(items.find((i) => i.number === 59)?.epic?.items[0].breakdown, want);
+});
+
 test("the issue preview uses the last good workflow of the repository when one was read (AC-1)", async () => {
   const t = rig({ snapshot: true });
   t.put("contents", `${CONFIG("boss")}labels: []\n`);
