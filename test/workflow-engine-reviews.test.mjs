@@ -42,6 +42,7 @@ test("reviewers: the plan's reviewers start once on the PR's first head, on prov
   const { dir, engine, snap } = setup(t);
   const first = await reviewStep(engine, snap(), []);
   assert.deepEqual(first.jobs.map((j) => [j.role, j.review.slot, j.review.head, j.prefer, j.provider]), [["reviewer", 0, H0, "codex", undefined], ["reviewer", 1, H0, "codex", undefined]], "the pick is a preference, not a fixed provider (#2233)");
+  assert.deepEqual(first.jobs.map((j) => j.avoid), ["claude", "claude"], "the implementer's provider travels with the preference, so a fallback keeps the reviewer apart from it");
   assert.deepEqual(reviewSummary(readReview(filesState(dir), 30)), { planned: 2, returned: 0, skipped: 0, missing: 0, waiting: 2, released: null, head: H0 });
   // A later head starts nothing: reviewers run once per PR.
   const again = await reviewStep(engine, snap(pr(H1)), []);

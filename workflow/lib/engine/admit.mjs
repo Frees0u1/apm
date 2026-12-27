@@ -199,7 +199,9 @@ function namedProvider(job, ctx, { reasons, refuse }) {
 // writes. A job queued before `prefer` existed names the same pick as `provider`: with no `pinned`, no `force` and the
 // engine as its source it is a preference too. A maintainer's `start --provider` and a handoff's `pinned` job stay fixed.
 export function preferenceOf(job) {
-  if (job.role !== "reviewer" || job.force || job.pinned) return null;
+  // The start intent of an existing run (`continuation`, `resumeRun`) is admitted with the run's own provider: the
+  // agent is created on that provider, so it is never swapped.
+  if (job.role !== "reviewer" || job.force || job.pinned || job.continuation || job.resumeRun) return null;
   if (job.provider) return sourceOf(job) === "engine" ? job.provider : null;
   return job.prefer ?? null;
 }
@@ -212,11 +214,11 @@ function checkedProviders(job, ctx) {
 
 // A reviewer first tries a provider other than the implementer's (job.avoid), and only when none is available any of
 // them. Then balancer.enabled picks the one with the most headroom and least load; otherwise the first wins.
-function pickFrom(job, ctx, checked) {
+function pickFrom(job, ctx, checked, avoid) {
   const { config } = ctx;
   const role = job.role;
   const live = checked.filter((c) => c.st.available);
-  const apart = role === "reviewer" && job.avoid ? live.filter((c) => c.t !== job.avoid) : [];
+  const apart = role === "reviewer" && avoid ? live.filter((c) => c.t !== avoid) : [];
   const pool = apart.length ? apart : live;
   const startWork = role === "implementer" && isNewWork(job);
   const picked = balancing(config, role) && pool.length > 1
@@ -232,14 +234,17 @@ function pickedProvider(job, ctx, { refuse, notes }, prefer = null) {
   const checked = checkedProviders(job, ctx);
   const wanted = prefer ? checked.find((c) => c.t === prefer) ?? null : null;
   if (wanted?.st.available) return { provider: wanted.t, providerReason: null, pinWait: null };
-  const { apart, picked, hit } = pickFrom(job, ctx, checked);
+  // A job that carries no `avoid` (a preference queued before `avoid` was written with it) keeps the reviewer apart from
+  // the implementer's provider too: admission reads it from the issue's binding.
+  const avoid = job.avoid ?? (prefer ? ctx.implementerProvider ?? null : null);
+  const { apart, picked, hit } = pickFrom(job, ctx, checked, avoid);
   if (!hit) {
     refuse(`no ${role} provider available (${checked.map((c) => `${c.t} ${c.st.detail}`).join("; ")})`, checked.length > 0 && checked.every((c) => c.st.clears));
     return { provider: null, providerReason: null, pinWait: null };
   }
   const why = [];
   if (picked?.target) why.push(`balancer: ${picked.reason}`);
-  if (apart.length) why.push(`reviewer apart from ${job.avoid}`);
+  if (apart.length) why.push(`reviewer apart from ${avoid}`);
   why.push(...fallbackWhy(job, ctx, { checked, hit, prefer, wanted, plain: !picked?.target && !apart.length }));
   notes.push(...why);
   return { provider: hit.t, providerReason: why.length ? why.join("; ") : null, pinWait: null };
@@ -423,6 +428,9 @@ export function orphanSlots(state, runs, exceptIssue = null) {
   return listBindings(state).filter((b) => b.orphanLive && b.issue !== exceptIssue && !covered.has(b.issue)).map((b) => b.issue);
 }
 
+// The provider of the issue's bound implementer, for a reviewer job (a reviewer keeps apart from it); null otherwise.
+const reviewerAvoid = (state, job) => (job.role === "reviewer" && job.issue ? readBinding(state, job.issue)?.provider ?? null : null);
+
 // Everything admit() needs. config is the effective config, dir the state directory (run registry), store the
 // ConfigStore (runtime layer). opts: { gh, job, now, issue,
 // openIssues, providerStatus }. ctx.plan is the plan gate's input (plan.mjs planState, plus `split`) for a new
@@ -532,7 +540,7 @@ export function gatherAdmitContext(config, dir, { state = filesState(dir), store
     ? readWorks(state).find((w) => (w.action === "pause" || w.action === "close") && w.issue === job.issue) ?? null
     : null;
   return {
-    config, now, runs, activeRuns, reviewerProviders, active, orphanTurn, bound: new Set(listBindings(state).map((b) => b.issue)),
+    config, now, runs, activeRuns, reviewerProviders, implementerProvider: reviewerAvoid(state, job), active, orphanTurn, bound: new Set(listBindings(state).map((b) => b.issue)),
     activeBound: new Set(activeBindings(state, runs).map((b) => b.issue)), plan, openDecision, pendingPause,
     ...runtimeGates(store, { issue: iss && job.issue ? { ...iss, number: iss.number ?? job.issue } : null }),
     issue: iss ?? null, pr: prObj ?? null, openIssues: open ?? null,

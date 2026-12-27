@@ -116,3 +116,53 @@ test("a job that started or moved between the listing and the write is not chang
   assert.deepEqual(handOffQueued(engine, { pr: 30, by: "alice" }), [], "nothing is listed, nothing moves");
   assert.equal(filesState(dir).events.read({ kind: "queue.handoff" }).length, 0);
 });
+
+test("a hand-off clears the job's model and effort, which belong to the old provider", async (t) => {
+  const { engine, dir, pause } = await ready(t);
+  enqueueJobs(dir, [reviewer(0, { provider: "codex", cause: "start", model: "gpt-x", effort: "high" })], engine.now());
+  pause("codex");
+  assert.match(runHandoffCli(args(engine, { pr: "30", yes: true })).text, /: codex -> claude$/);
+  const [entry] = readQueue(dir);
+  assert.deepEqual([entry.job.provider, entry.job.model, entry.job.effort], ["claude", null, null]);
+});
+
+test("a maintainer's job whose provider left the role's list is listed, and --job moves it", async (t) => {
+  const { engine, dir } = await ready(t);
+  enqueueJobs(dir, [reviewer(0, { provider: "codex", cause: "start" })], engine.now());
+  assert.deepEqual(queuedHandoffs(engine, { pr: 30 }), [], "codex can take reviewer work");
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, roles: { reviewer: ["claude"] } } };
+  const [row] = queuedHandoffs(engine, { pr: 30 });
+  assert.deepEqual(row.reasons, ["not among reviewer's providers (claude)"]);
+  assert.equal(queuedHandoffs(engine, { job: row.key }).length, 1, "--job no longer says nothing is stuck");
+  assert.match(runHandoffCli(args(engine, { job: row.key, yes: true })).text, /: codex -> claude$/);
+});
+
+// The tick reads the queue, then awaits; a hand-off lands in that window (the clock is read once after the read).
+function handoffDuringFill(engine, dir) {
+  const clock = engine.now;
+  let calls = 0;
+  engine.now = () => {
+    if (++calls === 2) editQueue(dir, (q) => q.map((x) => ({ ...x, job: { ...x.job, provider: "claude" } })));
+    return clock();
+  };
+}
+
+test("a tick that read the queue before a hand-off does not write its refusal over the moved job", async (t) => {
+  const { engine, dir, pause } = await ready(t);
+  enqueueJobs(dir, [reviewer(0, { provider: "codex", pinned: true })], engine.now());
+  pause("codex");
+  handoffDuringFill(engine, dir);
+  await fill(engine, [], snap(engine));
+  const [entry] = readQueue(dir);
+  assert.equal(entry.job.provider, "claude");
+  assert.deepEqual(entry.reasons, [], "the hint for codex is not written on the job that moved to claude");
+});
+
+test("a tick does not start a job that a hand-off moved after the tick read it", async (t) => {
+  const { engine, dir } = await ready(t);
+  enqueueJobs(dir, [reviewer(0, { provider: "codex", pinned: true })], engine.now());
+  handoffDuringFill(engine, dir);
+  const out = await fill(engine, [], snap(engine));
+  assert.equal(out.admitted.length, 0, "admission judged codex; the job now names claude");
+  assert.equal(readQueue(dir)[0].job.provider, "claude", "the job stays queued");
+});

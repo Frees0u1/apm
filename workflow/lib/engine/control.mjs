@@ -419,6 +419,13 @@ export function handOffIssues(engine, { issue = null, from = null, to = null, by
   });
 }
 
+// Admission refuses a named provider that is not among the role's (unless the job is pinned or forced): the job waits
+// for ever. The reason as a list: empty when the job may use its provider.
+function outsideRole(engine, j) {
+  const allowed = roleProviders(engine.config, j.role);
+  return j.pinned || j.force || allowed.includes(j.provider) ? [] : [`not among ${j.role}'s providers (${allowed.join(", ")})`];
+}
+
 // The queued jobs (queue.json) with a fixed provider that cannot take work: `job` is one queue key, `pr` and `issue` keep
 // the jobs of one PR or issue. A fixed provider is a pinned job's, or one a maintainer named (`start --provider`); an
 // engine-queued reviewer's provider is a preference that admission swaps by itself, so it is never listed. `job` is an
@@ -442,7 +449,7 @@ export function queuedHandoffs(engine, { job = null, pr = null, issue = null }, 
       if (job) refuse(`${job} has no fixed provider: admission picks one by itself`, "NOT_STUCK");
       continue;
     }
-    const reasons = cannotTakeWork(engine, gates, status, j.provider);
+    const reasons = [...cannotTakeWork(engine, gates, status, j.provider), ...outsideRole(engine, j)];
     if (job && !reasons.length) refuse(`${job} is fixed to ${j.provider}, which can take work; nothing to hand off`, "NOT_STUCK");
     if (reasons.length) rows.push({ key: e.key, role: j.role, issue: j.issue ?? null, pr: j.pr ?? null, provider: j.provider, reasons });
   }
@@ -465,7 +472,8 @@ export function handOffQueued(engine, { job = null, pr = null, issue = null, to 
       editQueue(st, (q) => q.map((x) => {
         if (x.key !== row.key || x.job?.provider !== row.provider) return x;
         moved = true;
-        return { ...x, job: { ...x.job, provider: pick.target }, reasons: [], selfClearing: false };
+        // The model and effort belong to the old provider: the new one resolves its own, as a re-pinned binding does.
+        return { ...x, job: { ...x.job, provider: pick.target, model: null, effort: null }, reasons: [], selfClearing: false };
       }));
       if (!moved) throw new Error("the job started or changed meanwhile");
       st.events.append({ kind: "queue.handoff", key: row.key, role: row.role, issue: row.issue, pr: row.pr, by, from: row.provider, to: pick.target }, now);

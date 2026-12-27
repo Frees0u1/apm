@@ -175,6 +175,8 @@ export async function fill(engine, jobs, snap, { rateLimited = false, blocked, s
     return false;
   });
   const why = new Map();
+  // The provider of each queued job as this tick read it: a hand-off can rewrite it before the tick writes its result.
+  const readProvider = new Map(queued.map((e) => [e.key, e.job?.provider ?? null]));
   const open = snap ? new Set(snap.issues.map((i) => i.number)) : undefined;
   // Rebuilt whenever a job's check replaces the snapshot. Without a snapshot admission reads the open issues live
   // (engine.gh) and refuses a new start when it cannot.
@@ -263,6 +265,8 @@ export async function fill(engine, jobs, snap, { rateLimited = false, blocked, s
       if (key && d.reasons.some((r) => r.startsWith("already running") || r.startsWith("manual:"))) done.add(key);
       continue;
     }
+    // A hand-off moved this job after the tick read it: its admission judged the old provider. The next tick decides.
+    if (key && providerMoved(engine, key, readProvider.get(key))) continue;
     if (isNewWork(job)) newStarts += 1;
     if (engine.launcher && !engine.dryRun) {
       if (key) done.add(key);
@@ -275,8 +279,15 @@ export async function fill(engine, jobs, snap, { rateLimited = false, blocked, s
       out.admitted.push({ job, decision: d });
     }
   }
-  if (!engine.dryRun) editQueue(engineState(engine), (q) => q.filter((x) => !done.has(x.key)).map((x) => (why.has(x.key) ? { ...x, reasons: why.get(x.key).reasons, selfClearing: Boolean(why.get(x.key).selfClearing) } : x)));
+  if (!engine.dryRun) editQueue(engineState(engine), (q) => q.filter((x) => !done.has(x.key)).map((x) => (why.has(x.key) && (x.job?.provider ?? null) === readProvider.get(x.key) ? { ...x, reasons: why.get(x.key).reasons, selfClearing: Boolean(why.get(x.key).selfClearing) } : x)));
   return out;
+}
+
+// Whether the queued job `key` now has another provider than `provider`, the one the tick read (a hand-off in between).
+function providerMoved(engine, key, provider) {
+  if (engine.dryRun) return false;
+  const cur = readQueue(engineState(engine)).find((e) => e.key === key);
+  return Boolean(cur) && (cur.job?.provider ?? null) !== provider;
 }
 
 // The line a queued job gets when its fixed provider is why admit() refuses it (a pause, no quota, or out of the active

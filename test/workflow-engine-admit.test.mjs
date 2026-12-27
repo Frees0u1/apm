@@ -105,6 +105,20 @@ test("admit: an engine-queued reviewer names a preferred provider; a paused one 
   // The reviewer still keeps apart from the implementer's provider when the preferred one gives way.
   const apart = admit({ ...rev, prefer: "claude", avoid: "claude" }, ctxOf({ paused: { all: null, providers: { claude: "x" } } }));
   assert.equal(apart.provider, "codex");
+  // A job with no `avoid` (queued before it was written with `prefer`) takes it from the issue's binding.
+  const three = { ...config, dispatch: { ...config.dispatch, roles: { reviewer: ["codex", "claude", "agy:gemini"] } } };
+  const viaBinding = admit({ ...rev, prefer: "codex" }, ctxOf({ config: three, ...pausedCodex, implementerProvider: "claude" }));
+  assert.equal(viaBinding.provider, "agy:gemini", viaBinding.reasons.join("; "));
+  assert.match(viaBinding.providerReason, /reviewer apart from claude; fallback to agy:gemini: codex paused/);
+  assert.equal(admit({ ...rev, prefer: "codex" }, ctxOf({ config: three, ...pausedCodex })).provider, "claude", "without a binding the next provider of the list takes it");
+});
+
+test("admit: the start intent of a reviewer run keeps the run's provider: it is never swapped (#2233)", () => {
+  const intent = { role: "reviewer", issue: 9, pr: 41, cause: "review:pr-41:0:0", provider: "codex", continuation: true, resumeRun: "r1", review: { slot: 0, head: "a".repeat(40) } };
+  const d = admit(intent, ctxOf({ paused: { all: null, providers: { codex: "maintainer pause, by a" } } }));
+  assert.equal(d.ok, false);
+  assert.equal(d.provider, "codex");
+  assert.match(d.reasons.join(), /paused: codex/);
 });
 
 test("admit: a fallback that puts two reviewers of one PR on one provider says so (#2233)", () => {
