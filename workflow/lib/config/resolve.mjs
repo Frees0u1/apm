@@ -377,7 +377,11 @@ export function explain(resolved, key) {
 }
 
 // The badge of a layer record: kit, repo, settings, settings:<owner/repo>, host (old layout), profile:<name>, override.
-export const badge = (s) => (s.layer === "runtime" ? `override${s.until ? ` until ${s.until}` : ""}` : s.layer === "profile" ? `profile:${s.profile}` : s.layer === "settings" && s.repo ? `settings:${s.repo}` : s.layer);
+export function badge(s) {
+  if (s.layer === "runtime") return `override${s.until ? ` until ${s.until}` : ""}`;
+  if (s.layer === "profile") return `profile:${s.profile}`;
+  return s.layer === "settings" && s.repo ? `settings:${s.repo}` : s.layer;
+}
 
 // The key that selected the profile, as a reader sees it: the `active` file in the old layout, else a key of settings.yml.
 export const selectedByText = (selection) => (selection.layout === "legacy" ? "the active file" : `settings.yml ${selection.selectedBy}`);
@@ -397,25 +401,25 @@ function explainLeaf(store, resolved, key) {
   const chain = (resolved.sources.get(key) ?? []).filter((s) => !s.replaced);
   const winner = chain.filter((s) => s.layer !== "kit" && s.layer !== "runtime").at(-1) ?? null;
   const runtime = chain.at(-1)?.layer === "runtime" ? chain.at(-1) : null;
-  const selection = store.selection();
   const own = chain.filter((s) => LAYER_HOME[s.layer] === home).at(-1);
-  const out = { layer: home, set: Boolean(own), value: own ? own.value : null };
-  if (home === "repo") {
-    const layer = resolved.layers.find((l) => l.layer === "repo");
-    out.file = layer ? fileName(store, layer.file) : HOME_FILES.repo.file;
-  } else if (home === "settings") {
-    out.file = settingsPath(store.env);
-    if (own?.repo) out.section = `repos.${own.repo}`;
-    // The old layout does not read settings.yml for a key other than report.language.
-    if (selection.layout === "legacy") out.read = false;
-  } else if (home === "profile") {
-    out.file = store.selectedProfileFile();
-    out.profile = selection.name;
-    if (selection.selectedBy) out.selectedBy = selection.selectedBy;
-  }
+  const out = { layer: home, set: Boolean(own), value: own ? own.value : null, ...homeFileOf(store, resolved, home, own) };
   const source = winner && LAYER_HOME[winner.layer] !== home ? { layer: badge(winner), file: fileName(store, winner.file) ?? null, ...(winner.profile ? { profile: winner.profile } : {}) } : null;
   const override = runtime ? { id: runtime.id, until: runtime.until ?? null, by: runtime.by ?? null, reason: runtime.reason ?? "", value: runtime.value } : null;
   return { home: out, source, override };
+}
+
+// The file of a home for this repository, and what names it: the section of settings.yml, the profile and its selection.
+function homeFileOf(store, resolved, home, own) {
+  const selection = store.selection();
+  if (home === "repo") {
+    const layer = resolved.layers.find((l) => l.layer === "repo");
+    return { file: layer ? fileName(store, layer.file) : HOME_FILES.repo.file };
+  }
+  if (home === "settings") {
+    // The old layout does not read settings.yml for a key other than report.language.
+    return { file: settingsPath(store.env), ...(own?.repo ? { section: `repos.${own.repo}` } : {}), ...(selection.layout === "legacy" ? { read: false } : {}) };
+  }
+  return { file: store.selectedProfileFile(), profile: selection.name, ...(selection.selectedBy ? { selectedBy: selection.selectedBy } : {}) };
 }
 
 // The home and the override of a key, for `config explain`: a leaf gives one entry, a mapping gives one entry for each
