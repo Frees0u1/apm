@@ -392,7 +392,8 @@ test("for-you server: forwards autopilot supervisorMode, supervisorInbox, and mi
   assert.equal(pushed[0].forYou.needsYou.items.find((i) => i.key === "pr:10")?.supervisorStatus?.state, "pending");
   assert.equal(pushed[0].forYou.needsYou.items.find((i) => i.key === "pr:11")?.supervisorStatus?.state, "out-of-scope");
   assert.deepEqual(pushed[0].forYou.needsYou.handled?.map((h) => h.key), ["p:r1:q1"]);
-  assert.equal(pushed[0].forYou.needsYou.total, 2);
+  assert.equal(pushed[0].forYou.needsYou.items.length, 2);
+  assert.equal(pushed[0].forYou.needsYou.total, 1, "the pending PR is listed but not counted");
   ctl.abort();
 });
 

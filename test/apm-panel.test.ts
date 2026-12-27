@@ -9,6 +9,7 @@ import { panelSupervisorMode, type LiveSidebar } from "../shared/panel.ts";
 import { createLineReader } from "../server/line.ts";
 import { t } from "../client/i18n/index.ts";
 import { localDayStart, otherRepoNeeds, sidebarView } from "../client/sidebarView.ts";
+import { classifyForYou } from "../shared/for-you.mjs";
 import { createRunsTracker, type FetchRunsSections, type PageResult, type SectionsSnap } from "../client/runsSections.ts";
 import { configExplain, decideRpc, engineStatus, forYouFeed, inbox, notifyLog, outboxList, profileDiff, queuedJobsFor, quotaHistory, runsFeed, runtimeFeed, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume } from "../shared/contracts.ts";
 import {
@@ -2356,4 +2357,23 @@ test("apm server: with delta: true a feed pushes the first event full with seq 1
   }
   assert.equal(isDelta(delta.get("runs")![1]), true, "runs: a change of one run is a delta");
   ctl.abort();
+});
+
+test("the counted total flows from the For you model to byRepo, the sidebar sum and the other-repository counts (pending adds none, copilot counts)", () => {
+  const pendingPr = { pr: 10, headSha: "a".repeat(40), states: ["PendingReview"], checks: "pass", verdict: "pass", managed: true, mine: false };
+  const autopilot = classifyForYou({ prs: [pendingPr], supervisorMode: "autopilot", supervisorInbox: { byKey: {}, handled: [] } } as never);
+  const copilot = classifyForYou({ permissions: [{ run: "r1", request: "a1", rule: "Bash(x)" }], supervisorMode: "copilot" } as never);
+  assert.equal(autopilot.needsYou.items.length, 1);
+  assert.equal(autopilot.needsYou.items[0].supervisorStatus?.state, "pending");
+  assert.equal(copilot.needsYou.items.length, 1);
+  const a = panel({ supervisorMode: "autopilot" });
+  const b = panel({ supervisorMode: "copilot" });
+  const s = sidebarOf([
+    { repo: "acme/widgets", forYou: { ...autopilot, inFlight: [] } as never, read: side("/x", a), host: hostOf(false) },
+    { repo: "acme/gadgets", forYou: { ...copilot, inFlight: [] } as never, read: side("/y", b), host: hostOf(false) },
+  ], DAY);
+  assert.deepEqual(s.byRepo.map((r) => [r.repo, r.needsYou]), [["acme/widgets", 0], ["acme/gadgets", 1]], "a pending PR adds none; a copilot card counts");
+  assert.equal(s.needsYou, 1);
+  assert.deepEqual(otherRepoNeeds(s, false, ["acme/widgets", "acme/gadgets"], "acme/widgets"), { total: 1, counts: new Map([["acme/gadgets", 1]]) });
+  assert.deepEqual(otherRepoNeeds(s, false, ["acme/widgets", "acme/gadgets"], "acme/gadgets"), { total: 0, counts: new Map([["acme/widgets", 0]]) });
 });

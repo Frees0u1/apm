@@ -1,6 +1,7 @@
 // The quick filter of Needs you (docs/design.md 2.3): chips over the categories the server gives each item
 // (shared/for-you.mjs). Pure and node-importable, so test/needs-you.test.ts runs it. It counts and filters by the
 // server `category` only; it decides no category itself.
+import { countNeedsYou } from "../shared/for-you.mjs";
 import type { ForYou, ForYouItem, SupervisorCardState, SupervisorCardStatus } from "../shared/panel.ts";
 import type { PermissionDecision, PermissionScope } from "../shared/permission-panel.ts";
 import type { MessageKey, Translate } from "./i18n/index.ts";
@@ -44,13 +45,11 @@ export function needsFilter(counts: NeedsCounts, selected: NeedsFilter): { chips
 }
 
 // The model without the items `drop` names (an answered card, a PR the user just acted on). The counts and the total are
-// counted again from the server `category` of the items left. The same model when nothing goes.
+// counted again from the items left (`countNeedsYou`: a pending or handled supervisor card adds nothing). The same model when nothing goes.
 export function dropNeeds(model: NeedsYouModel, drop: (it: ForYouItem) => boolean): NeedsYouModel {
   const items = model.items.filter((it) => !drop(it));
   if (items.length === model.items.length) return model;
-  const counts = { ...NO_COUNTS };
-  for (const it of items) counts[it.category]++;
-  return { ...model, items, counts, total: items.length };
+  return { ...model, items, ...countNeedsYou(items) };
 }
 
 // The autopilot supervisor tag of one card (docs/design.md 9.3.1): the server derives the state (shared/for-you.mjs); the
