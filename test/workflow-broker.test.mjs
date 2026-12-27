@@ -1716,6 +1716,16 @@ test("broker: npm pkg edits and a worktree-installed tool run through npx are lo
   }
 });
 
+test("broker: a program word with a directory is a path word; outside the worktree or in .git it is not a local command (#2195)", () => {
+  const wt = "/h/.paseo/worktrees/x/agent-issue-1";
+  const lctx = { worktree: wt, repo: "/r", home: "/h", defaultBranch: "main", binExists: (p) => p === `${wt}/node_modules/.bin/tsc` };
+  const askl = (command) => decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), request: bash(command), ctx: lctx });
+  for (const c of ["/tmp/x/python3 x.md", "/opt/y/tool .apm/tmp/a", "~/bin/tool x.md", "../outside/tool x.md", ".git/hooks/x", "nice /tmp/x/tool x.md", "$PWD/../x docs/a.md"])
+    assert.notEqual(askl(c).rule, "rule:local-command", c);
+  for (const c of ["./scripts/x.sh docs/a.md", "node_modules/.bin/tsc --noEmit", "node .apm/tmp/fix.mjs", "$PWD/scripts/x.sh docs/a.md", "nice ./scripts/x.sh docs/a.md"])
+    assert.equal(askl(c).rule, "rule:local-command", c);
+});
+
 test("broker: a literal `$` (a regex anchor) is not an expansion; variables, `$'..'` and `$\"..\"` still are (#298)", () => {
   const wt = "/h/.paseo/worktrees/x/agent-issue-1";
   const lctx = { worktree: wt, repo: "/r", home: "/h", defaultBranch: "main", binExists: (p) => p === `${wt}/node_modules/.bin/eslint` };

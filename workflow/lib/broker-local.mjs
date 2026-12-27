@@ -140,6 +140,10 @@ function isLocal(part, all, ctx) {
   // variables (`UV_PYTHON`, `UV_INDEX`): one names a program to run, one an index to install from, and the data-variable
   // test does not know them.
   if (all[0] === "uv" && (part.words[0] !== "uv" || part.words.length !== all.length || part.env.length)) return false;
+  // The program word is a path word when it holds a directory (`/tmp/x/tool`, `~/bin/tool`, `../x/tool`): `all[0]` is its
+  // name with the directory removed (cmdName), so judge the raw word, the first of the words the wrappers leave.
+  const head = placeWords(part, part.words.slice(part.words.length - all.length), ctx);
+  if (!pathLocal(head.words[0], head.literal[0], treeOf(ctx, head.base))) return false;
   const program = localProgram(all, ctx);
   if (!program || blockedProgram(all, program)) return false;
   const { words, literal, base } = placeWords(part, program, ctx);
