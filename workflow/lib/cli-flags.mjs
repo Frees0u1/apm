@@ -58,7 +58,7 @@ export const FLAGS = {
   "hold list": { "--json": false },
   supervisor: { "--force": false, "--id": true },
   "supervisor say": { "--now": true, "--stuck": true, "--needs": true },
-  "supervisor watch": { "--json": false }, "supervisor dead-letters": { "--json": false }, "supervisor ack": { "--reason": true },
+  "supervisor watch": { "--json": false }, "supervisor dead-letters": { "--json": false }, "supervisor ack": { "--reason": true, "--skip-approval": true },
   "supervisor defect": { "--title": true }, "supervisor summary": { "--json": false, "--since": true },
   "supervisor mode": { "--by": true, "--json": false, "--authorize": false, "--bind-claim": false },
   "supervisor approve": { "--head": true, "--reason": true },

@@ -257,6 +257,8 @@ export default {
     "kit.panel.runs.source.overrideNoExpiry": "override · no expiry",
     "kit.panel.runs.source.profile": "profile: {profile}",
     "kit.panel.runs.source.host": "board settings",
+    "kit.panel.runs.source.settings": "settings.yml",
+    "kit.panel.runs.source.settingsRepo": "settings.yml · {repo}",
     "kit.panel.runs.event.created": "created",
     "kit.panel.runs.event.createdOn": "created on {target}",
     "kit.panel.runs.event.permission": "permission {decision}: {subject}",

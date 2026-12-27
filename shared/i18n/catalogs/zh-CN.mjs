@@ -256,6 +256,8 @@ export default {
     "kit.panel.runs.source.overrideNoExpiry": "覆盖 · 无期限",
     "kit.panel.runs.source.profile": "配置：{profile}",
     "kit.panel.runs.source.host": "看板设置",
+    "kit.panel.runs.source.settings": "settings.yml",
+    "kit.panel.runs.source.settingsRepo": "settings.yml · {repo}",
     "kit.panel.runs.event.created": "已创建",
     "kit.panel.runs.event.createdOn": "已在 {target} 上创建",
     "kit.panel.runs.event.permission": "权限 {decision}：{subject}",

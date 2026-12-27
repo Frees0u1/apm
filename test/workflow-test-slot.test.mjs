@@ -428,7 +428,8 @@ test("apm-flow test: an empty commands.test on the default branch prints the ski
   const r = await cliTest(tree);
   assert.equal(r.code, 0, r.stderr);
   // The repository still has the old config file, so W1 comes first (section P7 of workflow/spec/config.md).
-  assert.equal(r.stderr, `warning: ${W1}\n${SKIP_LINE}\n`);
+  // The keys of the old repository file outside their home (W7) warn too; only W1 and the skip line are checked here.
+  assert.equal(r.stderr.split("\n").filter((l) => !/ has its home in |old location of the profiles/.test(l)).join("\n"), `warning: ${W1}\n${SKIP_LINE}\n`);
   assert.equal(fs.existsSync(r.slotDir), false, "no slot folder");
   assert.equal(fs.existsSync(path.join(tree, "branch.ran")), false);
 });
