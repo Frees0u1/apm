@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { AGY_SETTINGS_PATH, commandValueWarnings, effectiveSpec, isAgy, renderProblems, settingsSource, wildcardRules } from "./agysettings.mjs";
-import { EXAMPLE_PATH, KIT_ROOT, loadConfig, memoryFile, repoRoot } from "./config.mjs";
+import { configFiles, EXAMPLE_PATH, KIT_ROOT, loadConfig, memoryFile, repoRoot } from "./config.mjs";
 import { isPrimaryCheckout } from "./config/resolve.mjs";
 import { buildCommit, stampStatus } from "./devversion.mjs";
 import { configuredWrapperLocations, GH_HELPER_RE, isAgentSession, isWrapperDir, LEVEL, appDir, missingPermissions, requiredPermissions } from "./identity.mjs";
@@ -364,7 +364,9 @@ export function configChecks(cwd) {
     config = loadConfig(repoRoot(cwd), { fromBase: true });
     const src = config.files.example;
     const fromTree = src && path.isAbsolute(src);
-    add(check("config", true, `${[src && `${EXAMPLE_PATH} (${fromTree ? "working tree" : src})`, `profile ${config.v2.profile.name}`].filter(Boolean).join(" + ")} valid`));
+    // The file that was read: the working-tree path, or the path inside the label `origin/<branch>@<sha>:<path>`.
+    const srcPath = src && (fromTree ? path.relative(config.root, src) : src.slice(src.indexOf(":") + 1));
+    add(check("config", true, `${[src && `${srcPath} (${fromTree ? "working tree" : src})`, `profile ${config.v2.profile.name}`].filter(Boolean).join(" + ")} valid`));
     // The base was recorded but could not be read: doctor judged the tree, say so.
     for (const w of config.v2.warnings.filter((x) => /recorded commit/.test(x))) add(check("config.base", false, w, "apm-flow fetches the default branch again on the next planner, reviewer or verifier start", "warn"));
     // Any other config warning (a renamed key is the usual one) shows here and never fails doctor.
@@ -374,7 +376,8 @@ export function configChecks(cwd) {
       try {
         loadConfig(config.root);
       } catch (e) {
-        add(check("config.tree", false, `this checkout's ${EXAMPLE_PATH} is invalid for the installed apm-flow; the PR changes the shared config, doctor checked the recorded default-branch copy instead: ${e.message.replace(/\s+/g, " ")}`, "CI tests the PR's config with the PR's code; no action here", "warn"));
+        const treeFile = configFiles(config.root).example;
+        add(check("config.tree", false, `this checkout's ${treeFile ? path.relative(config.root, treeFile) : EXAMPLE_PATH} is invalid for the installed apm-flow; the PR changes the shared config, doctor checked the recorded default-branch copy instead: ${e.message.replace(/\s+/g, " ")}`, "CI tests the PR's config with the PR's code; no action here", "warn"));
       }
     }
   } catch (e) {

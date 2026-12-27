@@ -4,13 +4,15 @@ import { applyRenamedKeys } from "../shared/config-schema.mjs";
 import { staleStateErrors } from "../shared/state-rename.mjs";
 import { ignore } from "../shared/ignore.mjs";
 import { firstLine } from "../shared/helpers.mjs";
+import { LEGACY_REPO_CONFIG_PATH, REPO_CONFIG_PATH, REPO_CONFIG_PATHS, W1, W2 } from "../shared/repo-config.mjs";
 import { gh } from "./gh.ts";
 import { ttlCache } from "./ttl-cache.ts";
 
-// The workflow kit's shared file, read from each repository's default branch (workflow/spec/config.md). Each
-// developer's own .github/apm.yml is git-ignored, so GitHub has only the example; a repository from before the
-// split may still have a committed .github/apm.yml, which is read when there is no example.
-export const WORKFLOW_FILES = [".github/apm.example.yml", ".github/apm.yml"];
+// The workflow kit's shared file, read from each repository's default branch (workflow/spec/config.md, section P6):
+// the new path first, the old path second. Each developer's own .github/apm.yml is git-ignored, so GitHub has only
+// the shared file; a repository from before the split may still have a committed .github/apm.yml, which is read last,
+// when there is no shared file.
+export const WORKFLOW_FILES = [...REPO_CONFIG_PATHS, ".github/apm.yml"];
 const WORKFLOW_FILE = "the APM config";
 // The kit's protocol fixes the blocked state's name and markers; only the comment template is configurable.
 const BLOCKED_LABEL = "Blocked";
@@ -195,6 +197,18 @@ export async function withEffectiveLanguage(w: RepoWorkflow, read: LanguageRead)
 }
 export const withEffectiveLanguages = (list: RepoWorkflow[], read: LanguageRead) => Promise.all(list.map((w) => withEffectiveLanguage(w, read)));
 
+// Whether the old shared file exists beside the new one, for W2 (one extra call). An error other than a 404 gives no
+// warning: W2 tells a maintainer to remove a file, so it needs an answer that says the file is there.
+async function oldFileExists(repo: string): Promise<boolean> {
+  try {
+    await gh(["api", `repos/${repo}/contents/${LEGACY_REPO_CONFIG_PATH}`, "-H", "Accept: application/vnd.github.raw+json"]);
+    return true;
+  } catch (e) {
+    ignore("a failed probe gives no W2: only an answer that says the file exists does", e);
+    return false;
+  }
+}
+
 async function fetchWorkflow(repo: string): Promise<RepoWorkflow> {
   for (const file of WORKFLOW_FILES) {
     let text: string;
@@ -204,8 +218,14 @@ async function fetchWorkflow(repo: string): Promise<RepoWorkflow> {
       if (!/^Not Found$|HTTP 404/.test((e as Error).message)) throw e;
       continue;
     }
-    const { workflow, error, warning } = resolveWorkflow(text);
-    return { repo, source: "file", file, url: `https://github.com/${repo}/blob/HEAD/${file}`, error, warning, workflow };
+    const resolved = resolveWorkflow(text);
+    // W1 for the old shared file, W2 when both shared files exist (section P6 and P7 of workflow/spec/config.md).
+    // The v1 file .github/apm.yml gets neither warning.
+    const layout: string[] = [];
+    if (file === LEGACY_REPO_CONFIG_PATH) layout.push(W1);
+    else if (file === REPO_CONFIG_PATH && (await oldFileExists(repo))) layout.push(W2);
+    const warning = [...layout, resolved.warning].filter(Boolean).join("; ") || null;
+    return { repo, source: "file", file, url: `https://github.com/${repo}/blob/HEAD/${file}`, error: resolved.error, warning, workflow: resolved.workflow };
   }
   const { workflow, error, warning } = resolveWorkflow(null);
   return { repo, source: "defaults", file: null, url: `https://github.com/${repo}`, error, warning, workflow };
