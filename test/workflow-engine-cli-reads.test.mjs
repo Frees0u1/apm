@@ -6,6 +6,7 @@ import * as runs from "../workflow/lib/engine/runs.mjs";
 import * as signals from "../workflow/lib/engine/signals.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { appendEvent } from "../workflow/lib/engine/store.mjs";
+import { buildAskRecord, permissionSignalText } from "../workflow/lib/engine/permissions.mjs";
 import { readOnlyState } from "../workflow/lib/engine/state/files.mjs";
 import { formatEngineStatus, formatQueuedJob, formatStatusSections, normalizeQueued } from "../workflow/lib/engine/cli.mjs";
 import { engineView, printedStateDir, readOut, scratch, stalled } from "./engine-cli-helper.mjs";
@@ -136,6 +137,39 @@ test("cli: engine asks lists pending permission requests of the active runs (#44
   const asks = JSON.parse(readOut("asks", dir, { flags: ["--json"] }));
   assert.deepEqual(asks.map((a) => [a.run, a.request, a.role, a.subject]), [["i5", "p1", "implementer", "node -e x"]]);
   assert.match(readOut("asks", dir), /^i5 p1 implementer · node -e x · rule rule:inline-script · since 2026-12-11/);
+});
+
+test("#2218: engine asks gives held and heldWhy on every row, and the held signal does not offer approval", (t) => {
+  const { dir } = scratch(t);
+  runs.createRun(dir, runs.newRun({ issue: 5, role: "implementer", run: "i5" }));
+  runs.transition(dir, "i5", "starting");
+  const at = "2026-12-11T10:00:00.000Z";
+  const asks = {
+    p1: { subject: "node x.mjs", rule: "needs:net", pattern: null, at },
+    p2: { subject: "for k in $(ls); do :; done", rule: "needs:x", pattern: null, at, held: "unreadable", heldWhy: "a for loop over a command substitution" },
+    p3: { subject: "touch /elsewhere", rule: "needs:x", pattern: null, at, held: "escapes-worktree" },
+  };
+  runs.transition(dir, "i5", "running", { backend: { kind: "paseo", agentId: "a5" }, permissions: { p1: "pending", p2: "pending", p3: "pending" }, asks });
+  const rows = JSON.parse(readOut("asks", dir, { flags: ["--json"] }));
+  const by = Object.fromEntries(rows.map((a) => [a.request, [a.held, a.heldWhy]]));
+  assert.deepEqual(by, { p1: [null, null], p2: ["unreadable", "a for loop over a command substitution"], p3: ["escapes-worktree", null] });
+  const text = readOut("asks", dir);
+  assert.match(text, /i5 p2 implementer .* · held unreadable: a for loop over a command substitution/);
+  assert.match(text, /i5 p3 implementer .* · held escapes-worktree$/m);
+  assert.doesNotMatch(text.split("\n").find((l) => l.includes(" p1 ")), /held/);
+});
+
+test("#2218: buildAskRecord keeps heldWhy; the held signal says only the maintainer can allow, a wait that is not held keeps its text", () => {
+  const q = { id: "p", name: "Bash", input: { command: "x" } };
+  const held = { subject: "x", rule: "needs:x", held: "unreadable", heldWhy: "a heredoc" };
+  const rec = buildAskRecord(q, held, "claude", Date.now());
+  assert.equal(rec.held, "unreadable");
+  assert.equal(rec.heldWhy, "a heredoc");
+  assert.equal("heldWhy" in buildAskRecord(q, { ...held, heldWhy: undefined }, "claude", Date.now()), false);
+  const text = permissionSignalText("the implementer", q, held);
+  assert.match(text, /held \(unreadable: a heredoc\): only the maintainer can allow/);
+  assert.doesNotMatch(text, /approve once or always/);
+  assert.equal(permissionSignalText("the implementer", q, { subject: "x", rule: "needs:x" }), "the implementer asks to run `x` (needs:x); approve once or always");
 });
 
 test("cli: engine status, runs, signals and ack read the registry; engine tick without refresh writes engine.json", (t) => {

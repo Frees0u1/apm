@@ -3,7 +3,8 @@ import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import { createI18n, t, type Catalog } from "../client/i18n/index.ts";
 import { mergeSharedCatalogs } from "../client/i18n/catalogs/index.ts";
-import { decisionOptionParts, decisionQuestion, decisionTitleText, displayOptionLabel, groupDecisionOptions, optionalNote, recAttribution } from "../client/recommendation.ts";
+import { CATALOGS } from "../client/i18n/catalogs/index.ts";
+import { decisionFactLines, decisionOptionParts, decisionQuestion, decisionTitleText, displayOptionLabel, groupDecisionOptions, optionalNote, recAttribution } from "../client/recommendation.ts";
 import sharedEn from "../shared/i18n/catalogs/en.mjs";
 import sharedZhCN from "../shared/i18n/catalogs/zh-CN.mjs";
 import { decisionSchema } from "../shared/panel.ts";
@@ -29,7 +30,28 @@ test("no recommendation: no option carries a mark", () => {
   for (const compact of [true, false]) assert.ok(decisionOptionParts(THREE, null, compact).every((p) => !p.parts.includes("mark")));
 });
 
-test("DecisionCard renders agent choices through decisionOptionParts and engine options in a compact button row with Info controls", () => {
+test("decisionFactLines: no line without a proposal or when the proposal equals the original", () => {
+  assert.deepEqual(decisionFactLines(null, "en", t), []);
+  assert.deepEqual(decisionFactLines({ original: "claude/sonnet", proposed: null, quota: "claude available" }, "en", t), []);
+  assert.deepEqual(decisionFactLines({ original: "claude/sonnet", proposed: "claude/sonnet", quota: "claude available" }, "en", t), []);
+});
+
+test("decisionFactLines: a model id shows on a board of any language, a list of ids with the localized joiner", () => {
+  const facts = { original: "agy:gemini", proposed: "claude/sonnet or codex", quota: null };
+  assert.deepEqual(decisionFactLines(facts, "en", t), ["original agy:gemini", "proposed claude/sonnet or codex"]);
+  const zh = createI18n(CATALOGS);
+  zh.setLanguage("zh-CN");
+  assert.deepEqual(decisionFactLines(facts, "zh-CN", zh.t), ["原值 agy:gemini", "建议值 claude/sonnet 或 codex"]);
+});
+
+test("decisionFactLines: engine prose shows on an English board and its line is left out on another language", () => {
+  const facts = { original: "the profile's choice when the run starts", proposed: "claude", quota: "codex available" };
+  assert.deepEqual(decisionFactLines(facts, "en", t), ["original the profile's choice when the run starts", "proposed claude", "quota codex available"]);
+  assert.deepEqual(decisionFactLines(facts, "zh-CN", t), ["proposed claude"]);
+  assert.deepEqual(decisionFactLines(facts, "en-GB", t), ["original the profile's choice when the run starts", "proposed claude", "quota codex available"]);
+});
+
+test("DecisionCard renders agent choices through decisionOptionParts and engine options in one row of quiet buttons with no toggle and no Info icon", () => {
   const src = readFileSync(new URL("../client/NeedsYou.tsx", import.meta.url), "utf8");
   const kit = readFileSync(new URL("../client/kit.tsx", import.meta.url), "utf8");
   assert.match(src, /renderOptions\(choices,/);
@@ -40,16 +62,28 @@ test("DecisionCard renders agent choices through decisionOptionParts and engine 
   // optionBody is the only place that skips the label on compact; the label moved to the heading part of renderOptions.
   assert.equal(src.match(/compact \? null : <Text[^>]*>\{optionLabel\(o\)\}/g)?.length, 1);
   assert.match(src, /case "heading": return <Text[^>]*>\{optionLabel\(o\)\}<\/Text>/);
-  // Engine options sit in a wrapping button row; each has an Info IconButton with accessible label and expanded state,
-  // while the action button's accessible label keeps its effect. The live region stays mounted while the row is shown
-  // so the first Info press is announced, and a recommended workflow option is named in the mark and highlighted.
-  assert.match(src, /<IconButton icon="Info" label=\{t\("needsYou\.decision\.whatDoes", \{ label: optionLabel\(o\) \}\)\} expanded=\{infoOpen\}/);
-  assert.doesNotMatch(src, /\{openedEngineOption \?\s*\(\s*<Text accessibilityLiveRegion="polite"/);
-  assert.match(src, /<Text accessibilityLiveRegion="polite"[^>]*>\s*\{openedEngineOption \? `\$\{optionLabel\(openedEngineOption\)\}: \$\{renderedEffect\(openedEngineOption\)\}` : ""\}/);
+  // Engine options sit in one wrapping row of quiet buttons with no toggle and no Info icon. Each keeps its effect in its
+  // accessible label and as a hover tooltip (Btn title). A recommended workflow option is named in the mark above the row.
+  assert.doesNotMatch(src, /openMenu|setOpenMenu|openInfo|showActions|hideActions|whatDoes|yoursOnly|name="Info"|icon="Info"/);
+  assert.match(src, /<Btn key=\{o\.id\} kind="quiet" tone=\{confirms \? "danger" : undefined\} label=\{optionLabel\(o\)\} a11y=\{answerA11y\(o, recommendedWorkflow\?\.id === o\.id\)\} title=\{renderedEffect\(o\)\}/);
   assert.match(src, /<RecommendedMark rec=\{marked\} marked option=\{optionLabel\(recommendedWorkflow\)\} \/>/);
-  assert.match(src, /const a11y = t\(isRec \? "needsYou\.decision\.answerRecA11y" : "needsYou\.decision\.answerA11y", \{ id: d\.id, label: optionLabel\(o\), effect: renderedEffect\(o\) \}\)/);
-  assert.match(src, /kind=\{isRec \? "accent" : "secondary"\}/);
-  assert.match(src, /a11y=\{t\("needsYou\.decision\.answerA11y", \{ id: d\.id, label: optionLabel\(o\), effect: renderedEffect\(o\) \}\)\}/);
+  // Only the primary choice is filled; the other choices are quiet.
+  assert.match(src, /kind=\{isPrimary \? "accent" : "quiet"\} full=\{full\}/);
+  // A tap on Give up or Close arms the confirm block, which replaces the row: the effect, a danger Confirm and Cancel.
+  assert.match(src, /\{armedOption \? confirmBlock\(armedOption\) : null\}/);
+  assert.match(src, /\{armedOption \? null : engineOptions\.map\(engineButton\)\}\s*\{discussBtn \|\| chatBtn \?/, "the agent buttons stay while the block is armed");
+  assert.match(src, /<View accessibilityLiveRegion="polite" style=\{\{ gap: space\[2\] \}\}>\s*<Text[^>]*>\{renderedEffect\(o\)\}/, "the confirm block is a live region");
+  assert.match(src, /const disarm = \(\) => \{ confirmDrop\.clear\(\); confirmClose\.clear\(\); \};\s*const answer = \(o: DecisionOption\) => \{[^]*?disarm\(\);/, "an answer drops an armed confirm");
+  assert.match(src, /refocusIfLost\(label, \(globalThis as \{ document\?: FocusDoc \}\)\.document, cssEscaper\(globalThis\)\)\?\.focus\(\)/, "focus moves to Cancel on arming and back to the option on disarming");
+  assert.match(src, /armedOption \? cancelConfirmA11y\(armedOption\) : answerA11y\(before!/);
+  assert.match(src, /<Btn kind="danger" label=\{t\("needsYou\.decision\.confirm"\)\}/);
+  // The agent buttons carry an icon and sit in the same row, and Details is the last control of the card.
+  assert.match(src, /icon="MessagesSquare"/);
+  assert.match(src, /icon="SquareArrowOutUpRight"/);
+  assert.ok(src.indexOf("{armedOption ? confirmBlock") < src.indexOf('t("needsYou.decision.details")'), "Details sits below every action");
+  assert.match(src, /const answerA11y = \(o: DecisionOption, recommended = false\) => withOwner\(o, t\(recommended \? "needsYou\.decision\.answerRecA11y" : "needsYou\.decision\.answerA11y"/);
+  assert.match(src, /needsYou\.decision\.onlyYouA11y/);
+  assert.match(kit, /title=\{p\.title\}/);
   assert.match(src, /const t = useT\(\)/);
   assert.match(src, /decisionQuestion\(d, t\.message\)/);
   assert.match(src, /t\.message\(o\.labelMsg, o\.label\)/);

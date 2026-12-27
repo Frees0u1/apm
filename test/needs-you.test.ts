@@ -105,11 +105,10 @@ test("showLegacySupervisorNote hides the older note only when the status already
 });
 
 test("hideNoteForMark hides the status note only when a visible mark shows the same reason", () => {
-  assert.equal(hideNoteForMark("same", { why: "same" }, false), true);
-  assert.equal(hideNoteForMark("same", { why: "other" }, false), false);
-  assert.equal(hideNoteForMark("same", null, false), false, "a close-option recommendation has no mark");
-  assert.equal(hideNoteForMark("same", { why: "same" }, true), false, "a workflow option sits under the closed Show actions");
-  assert.equal(hideNoteForMark(null, { why: null }, false), false);
+  assert.equal(hideNoteForMark("same", { why: "same" }), true);
+  assert.equal(hideNoteForMark("same", { why: "other" }), false);
+  assert.equal(hideNoteForMark("same", null), false, "a close-option recommendation has no mark");
+  assert.equal(hideNoteForMark(null, { why: null }), false);
 });
 
 // Reviewer finding 3: the classifier counts an ask as a question with the engine's own test (isQuestionAsk in

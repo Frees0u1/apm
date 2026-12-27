@@ -171,11 +171,15 @@ export function Btn(p: {
   icon?: string; iconRight?: string; disabled?: boolean; full?: boolean; expanded?: boolean; selected?: boolean; state?: "busy" | "done";
   /** The button gives way in a row that cannot wrap: its label cuts to one line with an ellipsis. */
   shrink?: boolean;
+  /** The hover tooltip on web. */
+  title?: string;
+  /** A quiet button in the danger text color, for a destructive choice that asks for a second press. */
+  tone?: "danger";
 }) {
   const { c, touch, reduceMotion } = useUi();
-  const fg = p.kind === "accent" ? c.accentForeground : p.kind === "primary" ? c.surface0 : p.kind === "warning" ? c.statusWarning : p.kind === "danger" ? c.statusDanger : p.kind === "quiet" ? c.foregroundMuted : c.foreground;
+  const fg = p.kind === "accent" ? c.accentForeground : p.kind === "primary" ? c.surface0 : p.kind === "warning" ? c.statusWarning : p.kind === "danger" || (p.kind === "quiet" && p.tone === "danger") ? c.statusDanger : p.kind === "quiet" ? c.foregroundMuted : c.foreground;
   return (
-    <Press accessibilityRole="button" accessibilityLabel={p.a11y} aria-expanded={p.expanded} accessibilityState={p.selected === undefined ? undefined : { selected: p.selected }} aria-busy={p.state === "busy"} accessibilityLiveRegion={p.state ? "polite" : undefined} disabled={p.disabled} onPress={p.onPress}
+    <Press accessibilityRole="button" accessibilityLabel={p.a11y} title={p.title} aria-expanded={p.expanded} accessibilityState={p.selected === undefined ? undefined : { selected: p.selected }} aria-busy={p.state === "busy"} accessibilityLiveRegion={p.state ? "polite" : undefined} disabled={p.disabled} onPress={p.onPress}
       hitSlop={touch ? undefined : 2}
       style={{
         minHeight: touch || p.full ? 44 : 32, paddingHorizontal: p.kind === "quiet" ? space[2] : space[3], borderRadius: radius.control, flexDirection: "row", alignItems: "center",

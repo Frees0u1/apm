@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-134 views, 387 sites.
+134 views, 384 sites.
 
 ## Board
 
@@ -446,14 +446,14 @@ Component `DecisionCard` in `client/NeedsYou.tsx`.
 
 | Name | Kind |
 |---|---|
-| Needs you › Answer (×2) | control |
-| Needs you › Workflow answer (×2) | control |
-| Needs you › Show or hide actions | control |
+| Needs you › Answer | control |
+| Needs you › Workflow answer | control |
 | Needs you › Details | control |
+| Needs you › Copy run ID | control |
 | Needs you › Start discussion | control |
 | Needs you › Open chat | control |
-| Needs you › Confirm (×2) | control |
-| Needs you › Action info | control |
+| Needs you › Confirm | control |
+| Needs you › Cancel confirm | control |
 | Needs you › Add note | control |
 | Needs you › Note | control |
 | Needs you › Send note | control |

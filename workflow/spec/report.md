@@ -112,8 +112,11 @@ Each `Check` cell names what now catches that mistake: `<kind>: <path or name>` 
 `apm-flow stats --flow [--since <d>] [--json]` measures handover-to-verifier latency from the engine's run registry alone ([`workflow/lib/flow-stats.mjs`](../lib/flow-stats.mjs); no GitHub, no transcripts). It counts PRs whose first handover (an implementer run reporting `awaiting-approval`) falls in the window:
 
 - **Implementer turns** per PR by kind (`implement`, `revise`, `review-fix`, `sync-main`, `ci-fix`) and mean per PR.
-- **First handover to first verifier start**: minutes from first handover to the first verifier run started after it (p50 and p90).
-- **Handovers no verifier ran on**: share of handovers with no verifier run started after them and before the next handover.
+- **First handover to first verifier start**: minutes from the first handover that no reviewer took to the first verifier run started after it (p50 and p90).
+- **Handovers to reviewers** (`reviewed`): handovers with a reviewer run of the same PR started after them and before the next handover. The engine sends such a head to the planned reviewers, not to a verifier, so it is not counted as unverified.
+- **Handovers no verifier ran on**: handovers with no verifier run started after them and before the next handover, leaving out the handovers to reviewers. The share divides by `handovers` minus `reviewed`, and is `null` when that is 0. `handovers` still counts every handover.
+
+The JSON output keeps its fields and adds `reviewed` (per PR and in `totals`). Before #2216 a handover to reviewers counted as unverified, and the wait to the verifier included the reviewer time.
 
 Baseline before the conflict hold (PRs first handed over on or after 2026-12-11 UTC): 120 PRs, 3.33 implementer turns per PR (121 implement, 98 revise, 91 review-fix, 60 sync-main, 30 ci-fix), first handover to first verifier p50 7.4 min and p90 29.0 min, 139 of 360 handovers (39%) unverified. Re-measure with `apm-flow stats --flow --since <date>`.
 
