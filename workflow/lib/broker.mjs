@@ -469,7 +469,8 @@ export function decide({ run, policy, grants = [], request, ctx = {} }) {
 // a fetch or another tool matches nothing. The pattern is matched against the request as the agent sent it.
 function viaDecisionGrant(res, { run, req, units, ctx }, out) {
   const grants = ctx.decisionGrants ?? [];
-  if (res.decision !== "pending" || !grants.length || (res.held && res.held !== "user-ask")) return null;
+  // `deniedBy`: the wait stands in for a kit deny (the `loopback-curl no-q` hint under a user `ask`); a deny is never settled.
+  if (res.decision !== "pending" || res.deniedBy || !grants.length || (res.held && res.held !== "user-ask")) return null;
   if (req.kind !== "command" || !isPlain(req.command) || units.length !== 1 || units[0].kind !== "command") return null;
   const g = grants.find((x) => typeof x.until === "number" && now(ctx) < x.until && covers({ pattern: x.pattern, role: "*" }, run, req));
   return g ? out("approve", `decision:${g.decision}`, { tier: 1, cap: res.cap ?? null }) : null;
@@ -495,7 +496,7 @@ function viaLocalLayer(hit, env, out) {
   const res = settle(env, out);
   // A user's ask waits for the maintainer: no unattended-allow settles it. A deny of one unit (a kit rule, the manifest) still wins,
   // except the `loopback-curl no-q` hint: its corrected command would wait on the same ask, so the ask stays.
-  if (hit && (res.decision !== "deny" || res.rule === `rule:${NO_Q_RULE}`)) return out("pending", `entry:${hit.id}`, { tier: 1, held: res.held ?? "user-ask", userAsk: true, ...(res.heldWhy ? { heldWhy: res.heldWhy } : {}) });
+  if (hit && (res.decision !== "deny" || res.rule === `rule:${NO_Q_RULE}`)) return out("pending", `entry:${hit.id}`, { tier: 1, held: res.held ?? "user-ask", userAsk: true, ...(res.decision === "deny" ? { deniedBy: res.rule } : {}), ...(res.heldWhy ? { heldWhy: res.heldWhy } : {}) });
   return res;
 }
 

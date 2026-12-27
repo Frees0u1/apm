@@ -82,8 +82,10 @@ export const ALLOWS_ROLES = ["implementer", "planner"];
 export const ALLOWS_RUN = "resume";
 export const ALLOWS_PATTERN_MAX = 160;
 const ALLOWS_KEYS = ["pattern", "run"];
-// The command word is literal: a pattern that starts with a wildcard (`*`, `n* x`) would match any plain command.
-export const ALLOWS_PATTERN = /^[^\s*]+(?:[ \t][^\n\r]*\S)?$/;
+// The command word is literal, and the whole pattern is printable ASCII. The broker matches a pattern as a glob (`*`, `?`,
+// `[…]`, `{a,b}`, `+(…)`), so a first word with glob syntax (`*`, `?? x`, `{rm,ls} x`, `+([a-z]) x`) would match many command
+// names. Control, bidi and zero-width characters would show the maintainer another command than the one that is matched.
+export const ALLOWS_PATTERN = /^[A-Za-z0-9._/:=%@+-]+(?: [ -~]*[!-~])?$/;
 export const validAllows = (a) =>
   Boolean(a) && typeof a === "object" && !Array.isArray(a) && Object.keys(a).length === ALLOWS_KEYS.length && ALLOWS_KEYS.every((k) => k in a) &&
   typeof a.pattern === "string" && a.pattern.length <= ALLOWS_PATTERN_MAX && ALLOWS_PATTERN.test(a.pattern) && a.run === ALLOWS_RUN;
@@ -123,7 +125,7 @@ export function optionErrors(r) {
         if (!x || typeof x !== "object" || Array.isArray(x) || OPTION_KEYS.some((k) => !str(x[k])) || Object.keys(x).some((k) => !OPTION_KEYS.includes(k) && !OPTION_LISTS.includes(k) && !(k === "subscribe" && OPTION_ROLES.includes(r.role)) && !(k === "allows" && ALLOWS_ROLES.includes(r.role))) || !OPTION_ID.test(x.id)) errors.push(`options[${i}] is { id (A-F), label, does }, all non-empty strings, and optionally pros, cons, subscribe and allows`);
         else if (OPTION_LISTS.some((k) => k in x && !tradeoffs(x[k]))) errors.push(`options[${i}].pros and .cons are lists of 1-${TRADEOFFS_MAX} non-empty strings`);
         else if ("subscribe" in x && !validSubscribe(x.subscribe)) errors.push(`options[${i}].subscribe is { signal (${SIGNALS.join(", ")}), target }: a positive integer target, none for main-green`);
-        else if ("allows" in x && !validAllows(x.allows)) errors.push(`options[${i}].allows is { pattern (one command line, at most ${ALLOWS_PATTERN_MAX} characters), run: "${ALLOWS_RUN}" }`);
+        else if ("allows" in x && !validAllows(x.allows)) errors.push(`options[${i}].allows is { pattern (one command line of printable ASCII, at most ${ALLOWS_PATTERN_MAX} characters, a first word with no glob syntax), run: "${ALLOWS_RUN}" }`);
         else if ("allows" in x && "subscribe" in x) errors.push(`options[${i}] cannot carry both allows and subscribe: a wait starts no run`);
         else if (ids.includes(x.id)) errors.push(`options[${i}] repeats id ${x.id}`);
         else ids.push(x.id);

@@ -150,7 +150,9 @@ export function describeDecision(d) {
     `quota now: ${f.quota ?? "unknown"}`,
   ].join("; ")}.`;
   const failure = f.failure ? ` What failed: ${failureText(f.failure)}.` : "";
-  const options = d.options.map((o) => `${o.id} (${o.label}${o.maintainerOnly && !d.maintainerOnly ? ", maintainer only" : ""}): ${o.effect}`).join(" | ");
+  // An option that allows a command names it in full, so the answer from the CLI or the supervisor's brief never allows a command unseen.
+  const allows = (o) => (o.allows ? `; allows \`${o.allows.pattern}\` for ${o.allows.run === "resume" ? "the run this answer starts" : `run ${o.allows.run}`}, until it ends or 24 hours pass` : "");
+  const options = d.options.map((o) => `${o.id} (${o.label}${o.maintainerOnly && !d.maintainerOnly ? ", maintainer only" : ""}): ${o.effect}${allows(o)}`).join(" | ");
   const rec = d.recommendation ? ` The supervisor recommends ${d.recommendation.option}: ${d.recommendation.why}.` : "";
   const who = d.maintainerOnly ? " Maintainer only; the supervisor may recommend with `apm-flow decide recommend " + d.id + " <option> --why <text>`."
     : d.options.some((o) => o.maintainerOnly) ? " Options marked maintainer only are the maintainer's; the supervisor may recommend one with `apm-flow decide recommend " + d.id + " <option> --why <text>`." : "";

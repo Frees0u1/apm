@@ -29,7 +29,7 @@ export function proposeGrant(st, { run, pattern, reason, by = null }, now = Date
   const rec = readRun(st, run);
   if (!rec) throw new Error(`no run ${run}`);
   if (isTerminal(rec)) throw new Error(`run ${run} is ${rec.state}: a grant needs a run that is still active`);
-  if (!validAllows({ pattern, run: ALLOWS_RUN })) throw new Error(`the pattern is one command line of at most ${ALLOWS_PATTERN_MAX} characters, with no line break`);
+  if (!validAllows({ pattern, run: ALLOWS_RUN })) throw new Error(`the pattern is one command line of printable ASCII, at most ${ALLOWS_PATTERN_MAX} characters, with a first word that has no glob syntax`);
   if (!String(reason ?? "").trim()) throw new Error("a proposal needs --reason: why this command, for this run");
   const issue = rec.ref?.issue ?? null;
   const pr = rec.ref?.pr ?? null;

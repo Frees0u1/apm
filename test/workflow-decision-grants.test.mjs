@@ -60,7 +60,8 @@ test("report: allows is { pattern, run: resume } on an option of the implementer
   for (const role of ["implementer", "planner"]) assert.deepEqual(validateReport(block(role, opt({ allows }))), [], role);
   assert.notDeepEqual(validateReport(block("verifier", opt({ allows }))), [], "the verifier has no allows");
   assert.notDeepEqual(validateReport(block("implementer", opt({ allows, subscribe: { signal: "main-green" } }))), []);
-  for (const bad of [{ pattern: WATCH, run: "r1" }, { pattern: "", run: "resume" }, { pattern: "a\nb", run: "resume" }, { pattern: ` ${WATCH}`, run: "resume" }, { pattern: "x".repeat(161), run: "resume" }, { pattern: "*", run: "resume" }, { pattern: "n* x", run: "resume" }, { pattern: `${WATCH} `, run: "resume" }, { pattern: WATCH }, { pattern: WATCH, run: "resume", extra: 1 }, "npm view"]) {
+  for (const bad of [{ pattern: WATCH, run: "r1" }, { pattern: "", run: "resume" }, { pattern: "a\nb", run: "resume" }, { pattern: ` ${WATCH}`, run: "resume" }, { pattern: "x".repeat(161), run: "resume" }, { pattern: "*", run: "resume" }, { pattern: "n* x", run: "resume" }, { pattern: "?? *", run: "resume" }, { pattern: "{rm,ls} *", run: "resume" }, { pattern: "+([a-z]) *", run: "resume" }, { pattern: "[a-z]m x", run: "resume" },
+    { pattern: "npm view \u202Eevil", run: "resume" }, { pattern: "npm\u200B view x", run: "resume" }, { pattern: "n\u200Bpm view x", run: "resume" }, { pattern: "npm\tview x", run: "resume" }, { pattern: "npm vièw", run: "resume" }, { pattern: `${WATCH} `, run: "resume" }, { pattern: WATCH }, { pattern: WATCH, run: "resume", extra: 1 }, "npm view"]) {
     assert.notDeepEqual(validateReport(block("implementer", opt({ allows: bad }))), [], JSON.stringify(bad));
   }
   // Old options keep their behavior.
@@ -182,7 +183,8 @@ test("a supervisor's proposal opens a maintainer-only card on its own target; on
 test("a proposal for a run that is gone or over, a refusal and a decline give no grant (AC-2)", async (t) => {
   const { dir, engine, run } = await proposed(t);
   assert.throws(() => proposeGrant(dir, { run: "no-such", pattern: WATCH, reason: "x" }), /no run/);
-  assert.throws(() => proposeGrant(dir, { run, pattern: "a\nb", reason: "x" }), /one command line/);
+  assert.throws(() => proposeGrant(dir, { run, pattern: "a\nb", reason: "x" }), /one command line of printable ASCII/);
+  assert.throws(() => proposeGrant(dir, { run, pattern: "?? x", reason: "x" }), /glob syntax/);
   assert.throws(() => proposeGrant(dir, { run, pattern: WATCH, reason: " " }), /--reason/);
   const { decision } = proposeGrant(dir, { run, pattern: WATCH, reason: "x" }, engine.now());
   decisions.decide(dir, decision.id, "decline", { by: "alice", maintainers: ["alice"], now: engine.now() });
@@ -194,6 +196,14 @@ test("a proposal for a run that is gone or over, a refusal and a decline give no
   dismissAsks(engine, { issues: [issue(12, ["Working"])], prs: [] });
   assert.equal(decisions.readDecision(dir, second.id).status, "dismissed");
   assert.throws(() => proposeGrant(dir, { run, pattern: WATCH, reason: "z" }), /still active/);
+});
+
+test("describeDecision names the full pattern and the scope of an option that allows a command", async (t) => {
+  const { dir, engine, run } = await proposed(t);
+  const worker = decisions.describeDecision({ id: "d-5", kind: "ask", target: "issue-12", question: "Run it?", ref: { issue: 12 }, options: [{ id: "A", label: "Run it", effect: "runs the watch", allows: { pattern: WATCH, run: "resume" } }, { id: "B", label: "Skip", effect: "skips" }] });
+  assert.match(worker, new RegExp(`A \\(Run it\\): runs the watch; allows \`${WATCH.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\` for the run this answer starts, until it ends or 24 hours pass \\| B \\(Skip\\): skips\\.`));
+  const { decision } = proposeGrant(dir, { run, pattern: WATCH, reason: "x" }, engine.now());
+  assert.match(decisions.describeDecision(decision), new RegExp(`allows \`.+\` for run ${run}, until it ends`));
 });
 
 test("a supervisor's answer cannot bind a proposal: the card refuses an agent and the engine refuses a non-maintainer", async (t) => {
