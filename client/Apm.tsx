@@ -62,6 +62,7 @@ function useFeed<T extends { repo: string }>(sub: Parameters<typeof useBoardSubs
     if ("resubscribe" in got) return "resubscribe";
     keptPut(key, name, got.event);
     setData({ key, value: got.event, keptAt: null });
+    return got.delta ? "delta" : undefined;
   }, { trackTiming: views, cachedAtStart: stale });
   const value = current.value;
   const g = feedGate(t, state, value !== null, stale);

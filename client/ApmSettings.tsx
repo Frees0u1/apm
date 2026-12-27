@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createRequestGuard } from "./requestGuard";
 import { Platform, Pressable, Text, View, type ScrollView as NativeScrollView } from "react-native";
 import {
-  canStepDown, capacityRows, changeErrors, CONFIG_GROUPS, configExplain, configGet, configRows, grantRevoke, OVERRIDE_FOR, overrideAdd, overrideUntil, parseValue, profileDiff, profileExport,
+  canStepDown, capacityRows, changeErrors, CONFIG_GROUPS, configExplain, configGet, configRows, grantRevoke, OVERRIDE_FOR, overrideAdd, overrideUntil, parseValue, permissionsGet, profileDiff, profileExport,
   profileNew, profileSave, profileUse, runtimeRelease, runtimeWhat, showValue, sourceBadge, stepMin, stepText, stepValue, untilText, valueAt,
   type ConfigGroup, type ConfigRow, type ConfigView, type OverrideFor, type RuntimeEntry, type Source,
 } from "../shared/contracts";
@@ -48,6 +48,7 @@ const GROUP_TITLE: Record<ConfigGroup, MessageKey> = {
   "From the repository": "settings.apm.group.repository",
 };
 const KEY = (repo: string) => ["apm", "config", repo];
+const PERMISSIONS_KEY = (repo: string) => ["apm", "permissions", repo];
 
 // The configuration page of one repository (opened from the APM view). `onDirty` reports the number of unsaved edits, which
 // the screen checks before anything leaves the page; Back asks through `onBack`, which the screen guards the same way.
@@ -72,7 +73,7 @@ export function ApmConfigPage({ repo, focus, onBack, onDirty }: { repo: string; 
   // The key being overridden and the draft value a stepper put there (undefined: the dialog starts from the current value).
   const [overriding, setOverriding] = useState<{ row: ConfigRow; initial?: unknown } | null>(null);
   const [explaining, setExplaining] = useState<string | null>(null);
-  const refresh = () => qc.invalidateQueries({ queryKey: KEY(repo) });
+  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: KEY(repo) }), qc.invalidateQueries({ queryKey: PERMISSIONS_KEY(repo) })]);
   const v = q.data;
   const rows = useMemo(() => (v ? configRows(v) : null), [v]);
   const pad = compact ? space[3] : space[6];
@@ -119,8 +120,7 @@ export function ApmConfigPage({ repo, focus, onBack, onDirty }: { repo: string; 
                 scroller.current.scrollTo({ y: e.nativeEvent.layout.y, animated: false });
               } : undefined}>
               <SettingGroup title={t(GROUP_TITLE[g])}>
-                {g === "Permissions" && v.permissionRules ? <PermissionSettings repo={repo} view={v} toast={toast} onChanged={refresh} /> : null}
-                {g === "Permissions" && !v.permissionRules ? <Grants repo={repo} view={v} toast={toast} onChanged={refresh} /> : null}
+                {g === "Permissions" ? <PermissionsGroup repo={repo} view={v} toast={toast} onChanged={refresh} startOpen={focus === "permissions"} /> : null}
                 {steppers.map((r) => (
                   <CapacityRow key={r.key} row={r} edit={r.key in edits ? edits[r.key] : undefined} onEdit={(val) => editKey(r, val)}
                     onMenu={(anchor) => setMenu({ row: r, anchor })} onOverride={() => setOverriding({ row: r, initial: r.key in edits ? edits[r.key] : undefined })} />
@@ -550,6 +550,20 @@ function ExplainSheet({ repo, k, onClose }: { repo: string; k: string | null; on
 }
 
 /* ---------- Grants (Permissions group) ---------- */
+
+// The Permissions group. The rule lists are read when the panel opens (`apm.permissions.get`), not with the page: at once
+// when the page opens on Settings › Permissions, else after a press on the row. A reply with no rules (an older apm-flow)
+// shows the grants list.
+function PermissionsGroup({ repo, view, toast, onChanged, startOpen }: { repo: string; view: ConfigView; toast: ToastApi; onChanged(): void; startOpen: boolean }) {
+  const t = useT();
+  const get = useRpc(permissionsGet);
+  const [opened, setOpened] = useState(startOpen);
+  const q = useQuery({ queryKey: PERMISSIONS_KEY(repo), queryFn: () => get({ repo }), enabled: opened });
+  if (!opened) return <SettingRow label={t("settings.perm.open")} trailing={<Btn kind="quiet" label={t("settings.perm.show")} a11y={t("settings.perm.open")} onPress={() => setOpened(true)} />} />;
+  if (q.error && !q.data) return <SettingRow label={t("settings.perm.open")}><InlineError text={msg(q.error)} onRetry={() => void q.refetch()} /></SettingRow>;
+  if (!q.data) return <Skeleton h={88} r={radius.panel} />;
+  return q.data.permissionRules ? <PermissionSettings repo={repo} view={view} perm={q.data} toast={toast} onChanged={onChanged} /> : <Grants repo={repo} view={view} toast={toast} onChanged={onChanged} />;
+}
 
 function Grants({ repo, view, toast, onChanged }: { repo: string; view: ConfigView; toast: ToastApi; onChanged(): void }) {
   const { c } = useUi();

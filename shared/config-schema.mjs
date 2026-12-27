@@ -625,6 +625,14 @@ export function misplacedByHome(value, home, n = SCHEMA, at = [], inherited = n.
   return out;
 }
 
+// The keys that a value reaches whose home is `home`, as dotted keys. `at` is where the value sits (a runtime override
+// of `dispatch.backlog` with {exclude: [x]} reaches `dispatch.backlog.exclude`).
+export function keysOfHome(value, home, at = "") {
+  const wrapped = splitKey(at).reduceRight((v, k) => ({ [k]: v }), value);
+  // The walk stops at the nearest node that has no child homes, which can be an ancestor of `at`: report `at` then.
+  return misplacedByHome(wrapped, "").filter((k) => homeOf(k) === home).map((k) => (at === k || at.startsWith(`${k}.`) ? at : k));
+}
+
 // The keys of a `repos.<owner/repo>` entry that REPO_SETTINGS_KEYS does not accept, as dotted keys.
 function offAllowlist(value, at = []) {
   const out = [];
@@ -852,7 +860,9 @@ export const RUNTIME_ENTRY = obj({
 // Per-kind required fields, beyond id, kind, at and by.
 export const RUNTIME_REQUIRED = { override: ["key", "value"], pause: [], hold: [], defer: ["issue"], rule: ["text"], "unattended-allow": ["until", "reason"], drain: ["provider"] };
 
-export function validateRuntimeEntry(e) {
+// repoFile (a new entry): the repository file of the checkout, in the order of P6. With it, an override of a key whose
+// home is `repo` is refused too (P7). An entry that is already recorded passes without it, so it can still be extended.
+export function validateRuntimeEntry(e, { repoFile } = {}) {
   const { errors } = validateValue(e, RUNTIME_ENTRY, ["runtime"]);
   if (!isObj(e)) return errors.length ? errors : ["runtime: an entry must be a mapping"];
   for (const k of ["id", "kind", "at", "by"]) if (e[k] === undefined) errors.push(`runtime.${k}: required`);
@@ -869,8 +879,13 @@ export function validateRuntimeEntry(e) {
     const n = nodeAt(e.key);
     if (STALE_KEYS[joinKey(splitKey(e.key))]) errors.push(`runtime override: ${STALE_KEYS[joinKey(splitKey(e.key))]}`);
     else if (!n) errors.push(`runtime override: "${e.key}" is not a config key`);
-    else if (n.scope === "repo") errors.push(`runtime override: "${e.key}" is a repository fact; change it in .github/apm.example.yml by PR`);
-    else errors.push(...validateValue(e.value, n, splitKey(e.key)).errors);
+    else if (n.scope === "repo") errors.push(`runtime override: "${e.key}" is a repository fact; change it in ${repoFile ?? ".github/apm.example.yml"} by PR`);
+    // A value that reaches a key of the home `repo` counts too, also when the key named is a parent (`dispatch.backlog`).
+    else {
+      const [hit] = repoFile ? keysOfHome(e.value, "repo", e.key) : [];
+      if (hit) errors.push(`runtime override: "${hit}" is a repository fact; change it in ${repoFile} by PR`);
+      else errors.push(...validateValue(e.value, n, splitKey(e.key)).errors);
+    }
   }
   return errors;
 }

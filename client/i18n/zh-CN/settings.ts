@@ -189,6 +189,8 @@ const settings: Partial<Record<MessageKey, Message>> = {
   "settings.perm.layer.entry": "条目",
   "settings.perm.layer.config": "仓库规则",
   "settings.perm.layer.profile": "配置档规则",
+  "settings.perm.open": "规则和条目",
+  "settings.perm.show": "展开",
   "settings.perm.add": "添加条目",
   "settings.perm.edit": "编辑",
   "settings.perm.editA11y": "编辑 {decision} {role}：{pattern}",

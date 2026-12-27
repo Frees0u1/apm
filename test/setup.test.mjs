@@ -39,6 +39,21 @@ test("test setup: git commits with the fixed identity and finds no repository ab
   assert.equal(git("symbolic-ref", "--short", "HEAD").stdout.trim(), "main");
 });
 
+test("test setup: git init and git clone copy no sample hooks (empty init.templateDir, #2265)", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "template-"));
+  const run = (cwd, ...args) => spawnSync("git", args, { cwd, encoding: "utf8" });
+  const origin = path.join(dir, "origin");
+  fs.mkdirSync(origin);
+  assert.equal(run(origin, "init", "-q").status, 0);
+  assert.equal(run(origin, "commit", "-q", "--allow-empty", "-m", "x").status, 0);
+  assert.equal(run(dir, "clone", "-q", origin, "copy").status, 0);
+  for (const repo of [origin, path.join(dir, "copy")]) {
+    const hooks = path.join(repo, ".git", "hooks");
+    const samples = fs.existsSync(hooks) ? fs.readdirSync(hooks).filter((f) => f.endsWith(".sample")) : [];
+    assert.deepEqual(samples, [], repo);
+  }
+});
+
 // The setup of a direct run sweeps the temporary folder, so these children keep this run's own TMPDIR: the sweep lists the
 // run's folder and never the host's system temporary folder.
 for (const signal of ["SIGTERM", "SIGHUP"])

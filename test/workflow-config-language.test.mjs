@@ -161,6 +161,8 @@ test("language: a submit that is not a mapping is an error to fix by hand, never
 
 test("host layer: preferences.json gives report.language between the repository and the profile", () => {
   const { store, env } = setup({ example: TEMPLATE.replace(/report:\n {2}language: en/, "report:\n  language: fr") });
+  // The host layer belongs to the old layout, which an `active` file selects.
+  fs.writeFileSync(store.activeFile, "");
   const layerOf = (r) => r.layers.map((l) => l.layer);
   const without = resolveConfig(store);
   assert.deepEqual(layerOf(without), ["kit", "repo"], "no file, no host layer");
@@ -181,6 +183,7 @@ test("host layer: preferences.json gives report.language between the repository 
 
 test("host layer: a change of preferences.json shows at once (the cache is stamped), and a bad file is ignored", () => {
   const { store, env } = setup();
+  fs.writeFileSync(store.activeFile, "");
   const file = preferencesPath(env);
   assert.equal(getIn(resolveConfig(store).config, ["report", "language"]), "en");
   fs.writeFileSync(file, JSON.stringify({ language: "ja" }));

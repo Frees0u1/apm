@@ -12,7 +12,7 @@ function harness(over: Partial<ApmWorkerDeps> = {}, version = "1.0.0") {
   const children: Fake[] = [];
   const timers = new Map<number, { fn: () => void; ms: number }>();
   let tid = 0;
-  const state = { cli: "/g/apm/bin/apm-flow.mjs", version, respond: true, bins: [] as string[], fallbackCalls: [] as string[][], fallbackOut: '{"from":"fallback"}' };
+  const state = { cli: "/g/apm/bin/apm-flow.mjs", version, respond: true, unknown: new Set<string>(), bins: [] as string[], fallbackCalls: [] as string[][], fallbackOut: '{"from":"fallback"}' };
   const deps: ApmWorkerDeps = {
     spawn: (bin) => {
       state.bins.push(bin);
@@ -33,6 +33,8 @@ function harness(over: Partial<ApmWorkerDeps> = {}, version = "1.0.0") {
           const req = JSON.parse(line);
           c.written.push(req);
           if (!state.respond) continue;
+          // An older `engine serve` answers an op it does not know with this error reply.
+          if (state.unknown.has(req.op)) { out.write(`${JSON.stringify({ id: req.id, ok: false, error: `unknown op ${req.op}` })}\n`); continue; }
           const json = req.op === "hello" ? { protocol: 4, version: state.version } : { op: req.op, args: req.args };
           out.write(`${JSON.stringify({ id: req.id, ok: true, json })}\n`);
         }
@@ -270,11 +272,36 @@ test("apm worker: the fallback takes JSON from a failed run's stdout (config --v
   await assert.rejects(g.worker.read("/c", "config-view"), /exit 1/);
 });
 
+test("apm worker: an older engine serve that does not know permission-view gets the one-shot config view, with no restart (AC-5)", async () => {
+  const h = harness();
+  h.state.unknown.add("permission-view");
+  h.state.fallbackOut = '{"permissionRules":[{"role":"implementer"}],"permissionEntries":[]}';
+  assert.deepEqual(await h.worker.read("/c", "permission-view"), { permissionRules: [{ role: "implementer" }], permissionEntries: [] });
+  assert.deepEqual(h.state.fallbackCalls, [["config", "--view", "--json"]]);
+  assert.equal(h.children.length, 1, "the worker stays; no restart");
+  // The worker still answers the ops it knows.
+  assert.equal(((await h.worker.read("/c", "config-view")) as { op: string }).op, "config-view");
+  assert.equal(h.state.fallbackCalls.length, 1);
+  h.worker.stop();
+});
+
+test("apm worker: an older engine serve that does not know config-page is read through config-view on the same worker (AC-5)", async () => {
+  const h = harness();
+  h.state.unknown.add("config-page");
+  assert.equal(((await h.worker.read("/c", "config-page")) as { op: string }).op, "config-view");
+  assert.equal(h.children.length, 1, "no restart");
+  assert.deepEqual(h.state.fallbackCalls, [], "no one-shot run");
+  assert.deepEqual(h.children[0].written.slice(1).map((r) => r.op), ["config-page", "config-view"]);
+  h.worker.stop();
+});
+
 test("apm worker: the fallback arguments match each worker op", () => {
   assert.deepEqual(fallbackArgs("panel-live"), ["engine", "panel", "--live", "--json"]);
   for (const part of ["status", "inbox", "runs", "runtime", "sidebar"] as const) assert.deepEqual(fallbackArgs(`panel-${part}`), ["engine", "panel", "--live", "--part", part, "--json"]);
   assert.deepEqual(fallbackArgs("merge-queue"), ["engine", "merge-queue", "--json"]);
   assert.deepEqual(fallbackArgs("config-view"), ["config", "--view", "--json"]);
+  assert.deepEqual(fallbackArgs("permission-view"), ["config", "--view", "--json"]);
+  assert.deepEqual(fallbackArgs("config-page"), ["config", "--view", "--json"]);
   assert.deepEqual(fallbackArgs("runs", { all: true, since: "24h", before: "f49", limit: 50 }), ["engine", "runs", "--rows", "--json", "--all", "--since", "24h", "--before", "f49", "--limit", "50"]);
   assert.deepEqual(fallbackArgs("runs", { attention: true, limit: 50 }), ["engine", "runs", "--rows", "--json", "--attention", "--limit", "50"]);
 });

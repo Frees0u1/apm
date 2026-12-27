@@ -616,7 +616,7 @@ export const runtimeFeedSchema = z.object({ repo: z.string(), entries: z.array(r
 
 // One link of a value's chain (`config --sources`, `config explain`): the layer and what qualifies it.
 export const sourceSchema = z.object({
-  layer: z.enum(["kit", "repo", "host", "profile", "runtime"]), file: z.string().optional(), profile: z.string().optional(), id: z.string().optional(),
+  layer: z.enum(["kit", "repo", "host", "settings", "profile", "runtime"]), file: z.string().optional(), profile: z.string().optional(), repo: z.string().optional(), id: z.string().optional(),
   until: untilSchema, by: z.string().optional(), reason: z.string().optional(), value: z.unknown().optional(), replaced: z.string().optional(),
 });
 export type Source = z.infer<typeof sourceSchema>;
@@ -636,10 +636,11 @@ export const configViewSchema = z.object({
   repo: z.string(), profile: z.string().nullable(), revision: z.string(), config: z.record(z.string(), z.unknown()),
   sources: z.record(z.string(), sourceSchema), warnings: z.array(z.string()), errors: z.array(z.string()),
   profiles: z.array(profileEntrySchema), grants: z.array(grantSchema), file: z.string().nullable(),
-  // The permission panel's data; an older apm-flow sends neither, and the page then shows the grants alone.
-  permissionRules: z.array(ruleListSchema).optional(), permissionEntries: z.array(permissionEntrySchema).optional(),
 });
 export type ConfigView = z.infer<typeof configViewSchema>;
+// The permission panel's data, read apart on open (`apm.permissions.get`); an older apm-flow sends neither key.
+export const permissionViewSchema = z.object({ permissionRules: z.array(ruleListSchema).optional(), permissionEntries: z.array(permissionEntrySchema).optional() });
+export type PermissionView = z.infer<typeof permissionViewSchema>;
 
 /* ---------- The engine header ---------- */
 
@@ -960,23 +961,8 @@ export const canCancel = (r: RunRow) => ["queued", "starting", "running", "waiti
 
 /* ---------- Settings: effective config with sources ---------- */
 
-// The source badge: kit, repo, profile: <name>, grant · all profiles, override · until 18:00.
-export type Badge = { text: string; kind: "kit" | "repo" | "host" | "profile" | "grant" | "override" };
-export function sourceBadge(s: Source | "grant", now: number, tr: Translate = ENGLISH): Badge {
-  if (s === "grant") return { text: say(tr, "kit.panel.runs.source.grant", "grant · all profiles"), kind: "grant" };
-  if (s.layer === "runtime") {
-    const text = s.until
-      ? say(tr, "kit.panel.runs.source.overrideUntil", `override · ${untilText(s.until, now)}`, { until: untilText(s.until, now, tr) })
-      : say(tr, "kit.panel.runs.source.overrideNoExpiry", "override · no expiry");
-    return { text, kind: "override" };
-  }
-  if (s.layer === "profile") {
-    const profile = s.profile ?? "?";
-    return { text: say(tr, "kit.panel.runs.source.profile", `profile: ${profile}`, { profile }), kind: "profile" };
-  }
-  if (s.layer === "host") return { text: say(tr, "kit.panel.runs.source.host", "board settings"), kind: "host" };
-  return { text: s.layer, kind: s.layer };
-}
+// The source badge (kit, repo, settings.yml, profile: <name>, grant · all profiles, override · until 18:00): shared/panel-settings.ts.
+export { sourceBadge, type Badge } from "./panel-settings.ts";
 
 /* ---------- Runtime entries ---------- */
 

@@ -8,7 +8,9 @@ import path from "node:path";
 import YAML from "yaml";
 import { applyRenamedKeys, GRANT, misplacedKeys, nodeAt, notAKey, PERMISSION_ENTRY, RULE_DECISIONS, RUNTIME_KINDS, STALE_KEYS, splitKey, validateRuntimeEntry, validateValue } from "../../../shared/config-schema.mjs";
 import { activeEntries, normalizeEntries, selectEntry, validateEntry } from "./permission-entries.mjs";
-import { KIT_TEMPLATES_DIR, PROFILE_NAME, TEMPLATES_DIR, repoConfigDir, stateDirOf } from "./paths.mjs";
+import { KIT_TEMPLATES_DIR, PROFILE_NAME, TEMPLATES_DIR, machineProfilesDir, repoConfigDir, stateDirOf } from "./paths.mjs";
+// A cycle with settings.mjs (it uses parseYamlFile), used only at call time.
+import { parseSettings, selectProfile } from "./settings.mjs";
 // A cycle with resolve.mjs, used only at call time: a profile write is checked against the effective config.
 import { EXAMPLE_PATH, repoLayer, resolveConfig } from "./resolve.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
@@ -147,10 +149,17 @@ export class ConfigStore {
     return PROFILE_NAME.test(name) && fs.existsSync(this.profileFile(name));
   }
   // A reference: "repo:<name>" (a template) or "<name>" (local). Returns { kind, name, file, raw }.
-  readRef(ref) {
+  // machine: read the machine profile (default: when the repository is in the new layout); false reads the old local profiles.
+  readRef(ref, { machine = this.layout() === "machine" } = {}) {
     const repo = ref.startsWith("repo:");
     const name = repo ? ref.slice(5) : ref;
     if (!repo && this.pending?.name === name) return { kind: "profile", name, file: this.profileFile(name), raw: this.pending.raw };
+    if (!repo && machine) {
+      const file = PROFILE_NAME.test(name) ? this.machineProfileFile(name) : null;
+      // No `profile use` hint: until the writers change, it would write `active` and move this repository to the old layout.
+      if (!file || !fs.existsSync(file)) throw new Error(`profile "${name}" has no file in ${machineProfilesDir(this.env)}: create ${name}.yml there, or select another profile with profiles.repos.${this.slug} or profiles.default in settings.yml`);
+      return { kind: "profile", name, file, raw: parseYamlFile(file, `profile ${name}`) };
+    }
     const file = repo ? this.templateFile(name) : this.hasProfile(name) ? this.profileFile(name) : null;
     if (!file) throw new Error(repo ? `no template "${name}" in ${TEMPLATES_DIR}` : `no local profile "${name}" (apm-flow profile ls)`);
     return { kind: repo ? "template" : "profile", name, file, raw: parseYamlFile(file, repo ? `${TEMPLATES_DIR}/${path.basename(file)}` : `profile ${name}`) };
@@ -162,6 +171,31 @@ export class ConfigStore {
     } catch {
       return null;
     }
+  }
+
+  // --- layout (P7): a repository with an `active` file is not migrated and loads the old layers; one without it loads the
+  // layers of section P5, with settings.yml and the machine profiles. A writer never moves a repository to the other layout.
+  layout() {
+    return fs.existsSync(this.activeFile) ? "legacy" : "machine";
+  }
+  // The profile this repository runs: { name, layout, selectedBy }. name is null with no selection. selectedBy is "active"
+  // in the old layout, else the key of settings.yml (`profiles.repos.<owner/repo>` or `profiles.default`).
+  selection() {
+    const layout = this.layout();
+    if (layout === "legacy") return { name: this.active(), layout, selectedBy: "active" };
+    const picked = selectProfile(parseSettings(this.env).raw, this.slug);
+    return { name: picked?.name ?? null, layout, selectedBy: picked?.selectedBy ?? null };
+  }
+  // A machine profile (`<config home>/profiles/<name>.yml`).
+  machineProfileFile(name) {
+    if (!PROFILE_NAME.test(name)) throw new Error(`profile name: letters, digits, ".", "_" and "-", not ${JSON.stringify(name)}`);
+    return path.join(machineProfilesDir(this.env), `${name}.yml`);
+  }
+  // The file of the selected profile in the current layout, or null with no selection.
+  selectedProfileFile() {
+    const { name, layout } = this.selection();
+    if (!name) return null;
+    return layout === "legacy" ? this.profileFile(name) : this.machineProfileFile(name);
   }
 
   use(name, by) {
@@ -301,7 +335,7 @@ export class ConfigStore {
     const entry = { id: fields.id || `${fields.kind}-${crypto.randomBytes(3).toString("hex")}`, at: new Date(this.now()).toISOString(), ...fields };
     for (const k of Object.keys(entry)) if (entry[k] === undefined) delete entry[k];
     if (!RUNTIME_KINDS.includes(entry.kind)) throw new Error(`runtime kind: one of ${RUNTIME_KINDS.join(", ")}`);
-    const errors = validateRuntimeEntry(entry);
+    const errors = validateRuntimeEntry(entry, { repoFile: this.#repoRulesTarget().label });
     if (errors.length) throw new Error(`not recorded:\n- ${errors.join("\n- ")}`);
     return this.#updateRuntime((all) => {
       const removed = replace ? all.filter(replace) : [];

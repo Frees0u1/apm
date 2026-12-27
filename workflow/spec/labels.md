@@ -12,6 +12,15 @@ Define all repository labels in `.github/apm.example.yml` under `labels:`. Agent
 
 Do not add spaces around the colon. These conventions apply to kit labels. Repository-defined `area` and `custom` labels can use any name.
 
+### Display on the board
+
+When text names a GitHub label, show its full name in every language.
+Keep the case, spaces and punctuation of literal names and names from runtime values.
+For example, show `Epic:Parked` and `Area:影视` in full.
+Keep the actual suffix and each custom name.
+Use `Ready` for the current state. Keep `PendingPick` when you quote the old label.
+Translate ordinary descriptions of readiness or design work.
+
 ## Groups
 
 Every label belongs to a `group`. The kit reads labels by group, not by name, except for the seven state names, the two verdict names, `Manual`, and `Epic`. The group determines how the kit uses the label and which rule `apm-flow labels check` enforces. Code: `KIT_GROUPS` in [`workflow/lib/config.mjs`](../lib/config.mjs); `planSync`, `checkIssues`, and `labelDrift` in [`workflow/lib/labels.mjs`](../lib/labels.mjs).
