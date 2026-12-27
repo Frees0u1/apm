@@ -14,6 +14,9 @@ import { forgetFormats, repoFormats } from "../server/formats.ts";
 
 const SCRIPT = `#!/bin/sh
 D="$FAKE_GH_DIR"
+# The repository has only the new config file: the board's probe of the old path (for W2) is a 404. It is answered
+# before the call is numbered and logged, so the counts and the holds below stay one per config read.
+case "$2" in repos/*/contents/.github/apm.example.yml) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;; esac
 # Take a number first, with an atomic mkdir, then log the call: counting the log after an append let two overlapping
 # calls swap numbers, so a held call could wait on the wrong hold file. No lock, so a killed call blocks nothing.
 n=1
