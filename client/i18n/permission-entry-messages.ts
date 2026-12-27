@@ -20,7 +20,6 @@ export const permissionEntryMessages = {
   "needsYou.permission.editEntry": "Edit",
   "needsYou.permission.editEntryA11y": "Edit entry: {pattern}",
   "needsYou.permission.entrySave": "Save",
-  "needsYou.permission.entrySaved": "Saved: {pattern}",
   "needsYou.permission.entryCounting": "Counting…",
   "needsYou.permission.entryCount": "{count} in 7 days",
   "needsYou.permission.entryCountFailed": "Could not count: {error}",

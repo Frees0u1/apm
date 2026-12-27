@@ -24,7 +24,7 @@ import { Group, Meta, Row, Title } from "./panel-kit";
 import { Btn, Chip, IconButton, INPUT_FONT_COMPACT, InlineError, MONO, Press, SettingInput, Skeleton, useUi } from "./kit";
 import { confirmKey, isArmed } from "./confirmKey";
 import { intakeButtonState } from "./intakeButtons";
-import { decisionOptionParts, decisionQuestion, decisionTitleText, displayOptionLabel, groupDecisionOptions, optionalNote, recAttribution, type OptionPart, type Rec } from "./recommendation";
+import { decisionOptionParts, decisionQuestion, decisionTitleText, displayOptionLabel, groupDecisionOptions, optionalNote, recAttribution, ruleGapDecideInput, ruleGapDraft, type OptionPart, type Rec } from "./recommendation";
 import { optical, radius, space, type } from "./tokens";
 import { useConfirm } from "./useConfirm";
 import { useNow } from "./useNow";
@@ -107,7 +107,8 @@ type CardEnv = Rpcs & {
   openFollowUp(repo: string, id: string, cardKey: string): void;
   // A card names its repository when the board lists several; every action passes its own repository explicitly.
   tagged(meta: string): string;
-  send(repo: string, key: string, fn: () => Promise<{ message?: string }>, done: string): Promise<boolean>;
+  // `done` is the success toast; without it the toast shows the engine's own message.
+  send(repo: string, key: string, fn: () => Promise<{ message?: string }>, done?: string): Promise<boolean>;
   failure(repo: string, key: string): ReactNode;
   strong(t: string): ReactNode;
   actions(children: ReactNode): ReactNode;
@@ -125,6 +126,7 @@ type CardEnv = Rpcs & {
   discussErrors: Record<string, string>; setDiscussErrors: Setter<Record<string, string>>; clearDiscussError(key: string): void;
   noteFor: { key: string; option: string } | null; setNoteFor: Setter<{ key: string; option: string } | null>;
   note: string; setNote: Setter<string>;
+  patterns: Record<string, { base: string; text: string }>; setPatterns: Setter<Record<string, { base: string; text: string }>>;
 };
 
 // The autopilot supervisor status of a card: a tag with an icon and its label, bordered in its color for the two states
@@ -467,7 +469,7 @@ function EntryEditorBody({ p, q, form }: { p: CardEnv; q: Ask; form: EntryForm }
   const group = (name: string, children: ReactNode) => <View accessibilityRole="radiogroup" accessibilityLabel={name} style={{ flexDirection: "row", flexWrap: "wrap", gap: space[1], alignSelf: "flex-start", backgroundColor: c.surface2, borderRadius: radius.card, padding: optical }}>{children}</View>;
   const style = { fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted } as const;
   const ready = entrySaveReady(form, match);
-  const save = () => void p.send(repo, key, () => p.respond({ repo, run: q.run, request: q.request, answer: "always", ...entryRespondFields(form) }), t("needsYou.permission.entrySaved", { pattern: form.pattern.trim() })).then((ok) => { if (ok) close(); });
+  const save = () => void p.send(repo, key, () => p.respond({ repo, run: q.run, request: q.request, answer: "always", ...entryRespondFields(form) })).then((ok) => { if (ok) close(); });
   let status: ReactNode = null;
   if (form.pattern.trim()) {
     if (!match) status = <Text accessibilityLiveRegion="polite" style={style}>{t("needsYou.permission.entryCounting")}</Text>;
@@ -506,7 +508,7 @@ function decisionTitle(d: Decision, refLabel: string, role: string | null, title
 function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
   const { c, compact } = useUi();
   const t = useT();
-  const { repo, busy, a, decide, discuss, openMenu, setOpenMenu, openDetails, setOpenDetails, confirmDrop, confirmClose, discussErrors, setDiscussErrors, clearDiscussError, noteFor, setNoteFor, note, setNote } = p;
+  const { repo, busy, a, decide, discuss, openMenu, setOpenMenu, openDetails, setOpenDetails, confirmDrop, confirmClose, discussErrors, setDiscussErrors, clearDiscussError, noteFor, setNoteFor, note, setNote, patterns, setPatterns } = p;
   const sup = useSupervisorRow(p.status);
   const [openInfo, setOpenInfo] = useState<string | null>(null);
   const key = p.cardKey;
@@ -530,7 +532,17 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
   type DecisionOption = (typeof d.options)[number];
   const renderedLabel = (o: DecisionOption) => t.message(o.labelMsg, o.label);
   const renderedEffect = (o: DecisionOption) => t.message(o.effectMsg, o.effect);
+  // A rule-gap card edits the proposed pattern before Allow; the pattern goes only with Allow (ruleGapDecideInput).
+  const ruleGap = d.kind === "rule-gap";
+  const proposed = d.context?.pattern ?? "";
+  const patternDraft = ruleGapDraft(d, patterns[key]);
   const answer = (o: DecisionOption) => {
+    if (ruleGap) {
+      const input = ruleGapDecideInput(d, o.id, patternDraft);
+      if (!input) return;
+      void p.send(repo, key, () => decide({ repo, id: d.id, ...input }), `${d.id}: ${renderedLabel(o)}`);
+      return;
+    }
     if (o.needsNote) {
       setNote("");
       return setNoteFor({ key, option: o.id });
@@ -643,9 +655,18 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
         <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{question}</Text>
         {d.refused ? <InlineError text={t("needsYou.decision.refused", { reason: d.refused })} /> : null}
         {f?.failure?.denials?.length ? <Meta text={t("needsYou.decision.brokerDenied", { list: f.failure.denials.map((x) => `${x.shape} (${x.rule})`).join(", ") })} /> : null}
+        {ruleGap ? (
+          <View style={{ gap: optical }}>
+            <Meta text={t("needsYou.decision.pattern")} />
+            <TextInput key={`${key}:pattern:${proposed}`} defaultValue={patternDraft} onChangeText={(text) => setPatterns((prev) => ({ ...prev, [key]: { base: proposed, text } }))}
+              accessibilityLabel={t("needsYou.decision.patternFor", { id: d.id })} placeholder={t("needsYou.decision.pattern")} autoCapitalize="none" autoCorrect={false}
+              style={{ padding: space[2] + optical, borderRadius: radius.control, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground, fontFamily: MONO, fontSize: compact ? INPUT_FONT_COMPACT : type.title.fontSize }} />
+            {typeof d.context?.count === "number" ? <Meta text={t("needsYou.decision.patternCount", { count: d.context.count })} /> : null}
+          </View>
+        ) : null}
         {renderOptions(choices, (o) => (
           <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: optical, maxWidth: "100%" }}>
-            <Btn kind={primary?.id === o.id ? "accent" : "secondary"} label={optionLabel(o)} a11y={t("needsYou.decision.answerA11y", { id: d.id, label: optionLabel(o), effect: renderedEffect(o) })} disabled={p.locked || !!busy}
+            <Btn kind={primary?.id === o.id ? "accent" : "secondary"} label={optionLabel(o)} a11y={t("needsYou.decision.answerA11y", { id: d.id, label: optionLabel(o), effect: renderedEffect(o) })} disabled={p.locked || !!busy || (ruleGap && !ruleGapDecideInput(d, o.id, patternDraft))}
               onPress={() => answer(o)} />
             {optionalNote(d, o) ? (
               <IconButton icon="MessageSquare" label={t("needsYou.decision.addNoteFor", { label: optionLabel(o) })} expanded={noting?.id === o.id} disabled={p.locked || !!busy}
@@ -829,6 +850,8 @@ export function NeedsYou(p: {
   // on a tab switch while the answer is still on its way (client/kept.ts, client/answered.ts).
   const [noteFor, setNoteFor] = useKept<{ key: string; option: string } | null>("needs:noteFor", null);
   const [note, setNote] = useKept("needs:note", "");
+  // The pattern a user edited on a rule-gap card, per card, with the proposal it was typed for.
+  const [patterns, setPatterns] = useKept<Record<string, { base: string; text: string }>>("needs:patterns", {});
   useSyncExternalStore(answered.subscribe, answered.version);
   // A held issue filing's card: which form is open (edit or decline), the edit fields, the decline note and whether the
   // whole body shows. Kept per card like the other answers.
@@ -881,7 +904,7 @@ export function NeedsYou(p: {
   const shown = compact && !more ? entries.slice(0, 2) : entries;
   const busy = a.busy;
   // An answer takes its card out of Needs you at once (client/answered.ts); a refusal brings the card back with the server's message.
-  const send = (repo: string, key: string, fn: () => Promise<{ message?: string }>, done: string) => {
+  const send = (repo: string, key: string, fn: () => Promise<{ message?: string }>, done?: string) => {
     const source = p.sources.find((s) => s.repo === repo);
     if (!source || actionsLocked(source)) return Promise.resolve(false);
     const id = answered.answer(repo, key.slice(repo.length + 1));
@@ -898,7 +921,7 @@ export function NeedsYou(p: {
     send, failure, strong, actions,
     qSel, setQSel, qText, setQText, qReset, setQReset, intake, setIntakeOf, confirm, entryForms, setEntryForms,
     openMenu, setOpenMenu, openDetails, setOpenDetails, confirmDrop, confirmClose,
-    discussErrors, setDiscussErrors, clearDiscussError, noteFor, setNoteFor, note, setNote,
+    discussErrors, setDiscussErrors, clearDiscussError, noteFor, setNoteFor, note, setNote, patterns, setPatterns,
   };
   const row = (e: NeedsEntry, i: number) => {
     const repo = "card" in e ? e.card.src.repo : e.repo;

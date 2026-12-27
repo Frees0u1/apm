@@ -5,6 +5,7 @@ import test from "node:test";
 import { APPLIED_TTL_MS, createApplied } from "../client/applied.ts";
 import { actionsLocked, CATEGORY_TAG, dropNeeds, entryFormOf, entryMatchKey, entryRespondFields, entryRoles, entrySaveReady, filterNeeds, patchEntryForm, hideNoteForMark, needsFilter, needsPrKeys, NO_COUNTS, prKey, showLegacySupervisorNote, SUPERVISOR_STATUS_TAG, sumCounts, supervisorTagLabel } from "../client/needs-you.ts";
 import { t } from "../client/i18n/index.ts";
+import { ruleGapDecideInput, ruleGapDraft } from "../client/recommendation.ts";
 import forYouZhCN from "../client/i18n/zh-CN/for-you.ts";
 import { classifyForYou } from "../shared/for-you.mjs";
 import type { ForYou } from "../shared/panel.ts";
@@ -207,11 +208,12 @@ test("Save sends all four fields with the pattern trimmed; Always allow sends no
   const src = readFileSync(new URL("../client/NeedsYou.tsx", import.meta.url), "utf8");
   assert.match(src, /p\.respond\(\{ repo, run: q\.run, request: q\.request, answer: "always" \}\), t\("needsYou\.permission\.allowedInAll"/);
   assert.match(src, /if \(confirm\.press\(key\) !== "confirm"\) return;/);
-  assert.match(src, /answer: "always", \.\.\.entryRespondFields\(form\)/);
+  // Save gives no fixed success text, so the toast shows the engine's line, which says when a user ask held the answer (#2174).
+  assert.match(src, /answer: "always", \.\.\.entryRespondFields\(form\) \}\)\)\.then\(/);
 });
 
 test("the entry editor strings exist in English and Chinese, terse and without placeholders the other side lacks (AC-5)", () => {
-  for (const k of ["editEntry", "editEntryA11y", "entrySave", "entrySaved", "entryCounting", "entryCount", "entryCountFailed", "entryNoCover"] as const) {
+  for (const k of ["editEntry", "editEntryA11y", "entrySave", "entryCounting", "entryCount", "entryCountFailed", "entryNoCover"] as const) {
     const key = `needsYou.permission.${k}` as const;
     const en = t(key, { pattern: "p", count: 3, error: "e" });
     assert.ok(en && en !== key, key);
@@ -219,4 +221,30 @@ test("the entry editor strings exist in English and Chinese, terse and without p
     assert.ok(en.length <= 40, `${key} stays short`);
   }
   assert.equal(t("needsYou.permission.entryCount", { count: 3 }), "3 in 7 days");
+});
+
+test("rule-gap card: the field is prefilled, Allow sends the trimmed pattern, Ignore and other cards send none", () => {
+  const gap = { kind: "rule-gap", context: { pattern: "uv run pytest *" } };
+  // Prefill, and a draft kept for the same proposal; a draft for an older proposal is dropped.
+  assert.equal(ruleGapDraft(gap, undefined), "uv run pytest *");
+  assert.equal(ruleGapDraft(gap, { base: "uv run pytest *", text: "uv run pytest tests/*" }), "uv run pytest tests/*");
+  assert.equal(ruleGapDraft(gap, { base: "old *", text: "edited" }), "uv run pytest *");
+  // Allow: trimmed edited pattern; a blank draft turns Allow off.
+  assert.deepEqual(ruleGapDecideInput(gap, "allow", "  uv run pytest tests/*  "), { option: "allow", pattern: "uv run pytest tests/*" });
+  assert.equal(ruleGapDecideInput(gap, "allow", "   "), null);
+  // An unedited draft (also with spaces around it) sends no pattern: the engine applies the pattern of the card, which it
+  // would refuse as an edit for a shape such as `npx tsc`.
+  assert.deepEqual(ruleGapDecideInput(gap, "allow", "uv run pytest *"), { option: "allow" });
+  assert.deepEqual(ruleGapDecideInput(gap, "allow", " uv run pytest * "), { option: "allow" });
+  // Ignore sends no pattern, even with a blank draft.
+  assert.deepEqual(ruleGapDecideInput(gap, "ignore", ""), { option: "ignore" });
+  // Another kind of card never sends a pattern.
+  assert.deepEqual(ruleGapDecideInput({ kind: "ask" }, "allow", "x *"), { option: "allow" });
+  assert.deepEqual(ruleGapDecideInput({ kind: "stalled" }, "retry", ""), { option: "retry" });
+});
+
+test("rule-gap card: the pattern field has labels in both catalogs", () => {
+  assert.equal(t("needsYou.decision.patternFor", { id: "d-9" }), "Pattern to allow for d-9");
+  assert.equal(t("needsYou.decision.patternCount", { count: 3 }), "Seen 3 times");
+  assert.ok(forYouZhCN["needsYou.decision.patternFor"] && forYouZhCN["needsYou.decision.pattern"] && forYouZhCN["needsYou.decision.patternCount"]);
 });

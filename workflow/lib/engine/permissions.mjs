@@ -331,6 +331,11 @@ export function parseDraftOption(raw, name = "--draft") {
 }
 
 export function formatPermissionAnswer(res, target) {
+  // A notice (an answer held by the user's own ask, so no entry was written) ends the line: the board shows the last line.
+  return res.notice ? `${formatAnswerLine(res, target)} ${res.notice}` : formatAnswerLine(res, target);
+}
+
+function formatAnswerLine(res, target) {
   if (res.filing) return res.answer === "deny" ? `declined the filing ${res.request} of ${target}` : `filed #${res.number}${res.again ? " (it was already filed)" : ""} for request ${res.request} of ${target}`;
   if (res.answer === "answer") return `answered question ${res.request} of ${target}`;
   const grantRole = res.grant ? (res.grant.role ?? "supervisor") : null;

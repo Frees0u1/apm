@@ -449,6 +449,15 @@ const inboxAll = inboxSchema.parse(scenario === "quiet" || scenario.startsWith("
     ],
     recommendation: null,
   }, {
+    id: "d-9b", kind: "rule-gap", title: "implementer: uv run pytest", question: "Allowed once 3 times in the last 24h (once). Allow `uv run pytest *`?",
+    facts: null, ref: null, run: null, agentId: null, at: ago(9 * minute), maintainerOnly: true,
+    context: { role: "implementer", shape: "uv run pytest", pattern: "uv run pytest *", count: 3, rule: "once" },
+    options: [
+      { id: "allow", label: "Allow", effect: "Add this permission grant" },
+      { id: "ignore", label: "Ignore", effect: "Close; do not ask again for this shape" },
+    ],
+    recommendation: null,
+  }, {
     id: "d-10", kind: "quota-handoff", title: "Fix flaky startup test", question: "The implementer run r2 has waited for agy:gemini quota for 2 hours; claude has quota now.",
     facts: { original: "agy:gemini", proposed: "claude", quota: "agy:gemini unavailable (quota exhausted); claude available", failure: null }, ref: { issue: 71, pr: null }, run: "r2", agentId: null, at: ago(3 * minute), maintainerOnly: true,
     options: [
