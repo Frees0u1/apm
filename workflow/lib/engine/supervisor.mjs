@@ -21,6 +21,7 @@ import { VERDICT_LABELS } from "../protocol.mjs";
 import { allParticipatingTargets } from "../providers.mjs";
 import { awaitsMaintainer } from "../status.mjs";
 import { verifiedFor } from "../verdict.mjs";
+import { approvedOnHead, snapshotReviews } from "../supervisor-approval.mjs";
 import { capacityFor } from "./admit.mjs";
 import { openDecisions } from "./decisions.mjs";
 import { listBindings } from "./implementers.mjs";
@@ -234,7 +235,7 @@ function reviewPrFor(r, snap) {
   return pr;
 }
 
-function reviewCandidate(r, { panel, snap, mqByPr, eligible }) {
+function reviewCandidate(r, { panel, snap, mqByPr, eligible, maintainers }) {
   const pr = reviewPrFor(r, snap);
   if (!pr) return null;
   const rows = (panel?.runs ?? []).filter((x) => x.ref?.pr === r.pr);
@@ -244,15 +245,19 @@ function reviewCandidate(r, { panel, snap, mqByPr, eligible }) {
     .sort((a, b) => Date.parse(b.times?.admitted ?? 0) - Date.parse(a.times?.admitted ?? 0))[0];
   const issue = latest?.ref?.issue ?? mqByPr.get(r.pr)?.issue ?? null;
   if (!eligible({ issue, pr: r.pr })) return null;
-  return makeEvent(`review:${r.pr}${pr.headRefOid}:${latest?.run ?? ""}`, `review PR #${r.pr} ${pr.headRefOid}`, "review", { pr: r.pr, head: pr.headRefOid });
+  // `approvedOnHead`: a maintainer's newest review on this very commit approves it (`reviewDecision` keeps an older
+  // commit's approval after a push). Left out when the snapshot lacks the reviews or the maintainers are unknown.
+  const known = Array.isArray(maintainers) && pr.complete !== false;
+  const fact = { pr: r.pr, head: pr.headRefOid, verdict: prApprovalProof(r.pr, pr.headRefOid, panel?.runs).verdict, ...(known ? { approvedOnHead: approvedOnHead(snapshotReviews(pr), pr.headRefOid, maintainers) } : {}) };
+  return makeEvent(`review:${r.pr}${pr.headRefOid}:${latest?.run ?? ""}`, `review PR #${r.pr} ${pr.headRefOid}`, "review", fact);
 }
 
-function reviewEvents(panel, snap, eligible, mode) {
+function reviewEvents(panel, snap, eligible, mode, maintainers) {
   if (mode !== "autopilot") return [];
   const mqByPr = new Map([...(panel?.mergeQueue?.prs ?? []), ...(panel?.mergeQueue?.holds ?? [])].map((e) => [e.pr, e]));
   const events = [];
   for (const r of panel?.toApprove ?? []) {
-    const event = reviewCandidate(r, { panel, snap, mqByPr, eligible });
+    const event = reviewCandidate(r, { panel, snap, mqByPr, eligible, maintainers });
     if (event) events.push(event);
   }
   return events;
@@ -271,7 +276,7 @@ function blockedEvents(snap, eligible) {
 
 // Selects supervisor events from the panel view and GitHub snapshot.
 // Pure function: takes (panel, snap, priorState, now, { mode }) and returns { quota, out, idleSince }.
-export function selectSupervisorEvents(panel, snap, prior = {}, now = Date.now(), { mode = "autopilot" } = {}) {
+export function selectSupervisorEvents(panel, snap, prior = {}, now = Date.now(), { mode = "autopilot", maintainers = null } = {}) {
   if (mode === "idle") {
     return { quota: prior?.quota ?? { mode: "active", until: 0 }, out: [], idleSince: null };
   }
@@ -288,7 +293,7 @@ export function selectSupervisorEvents(panel, snap, prior = {}, now = Date.now()
     ...permissionEvents(panel, eligible, now),
     ...decisionEvents(panel, eligible),
     ...stallEvents(panel, eligible),
-    ...reviewEvents(panel, snap, eligible, mode),
+    ...reviewEvents(panel, snap, eligible, mode, maintainers),
     ...blockedEvents(snap, eligible),
   ];
   return { quota, out, idleSince };
@@ -399,7 +404,12 @@ export function markEventsDelivered(ledger, events, now = Date.now(), briefId = 
 
 // Records an ack for each id. An id that is acked keeps its first ack. An id with no entry becomes a tombstone and is
 // listed in `unknown`, not in `acked`: it may be a mistyped id. Returns { acked, already, unknown } (ids).
-export function ackLedger(ledger, ids, { by, reason = "", now = Date.now() }) {
+// A live review entry of a verified PR (`verdict: "pass"`) whose head has no maintainer approval (`approvedOnHead: false`)
+// needs a skip reason to be acked. An entry without the field (an older engine) does not.
+export const needsSkipApproval = (item) => Boolean(item) && !item.acked && item.kind === "review" && item.subject?.verdict === "pass" && item.subject?.approvedOnHead === false;
+
+// With `skipApproval` (a reason text), each id that needs one records it in its ack; other ids keep their plain ack.
+export function ackLedger(ledger, ids, { by, reason = "", skipApproval = "", now = Date.now() }) {
   const acked = [];
   const already = [];
   const unknown = [];
@@ -408,7 +418,8 @@ export function ackLedger(ledger, ids, { by, reason = "", now = Date.now() }) {
     const item = ledger[id] ??= { id, kind: null, subject: null, deliveries: [], acked: null, first: now };
     if (item.acked) already.push(id);
     else {
-      item.acked = { at: iso(now), by, reason };
+      const skip = needsSkipApproval(item);
+      item.acked = { at: iso(now), by, reason, ...(skip ? { skipApproval } : {}) };
       (known ? acked : unknown).push(id);
     }
   }
@@ -416,14 +427,25 @@ export function ackLedger(ledger, ids, { by, reason = "", now = Date.now() }) {
 }
 
 // `apm-flow supervisor ack`: writes under the state lock of supervisor.json, so it cannot be lost to an engine write.
-export function ackSupervisorEvents(state, ids, { by, reason = "", now = Date.now() }) {
+// A new ack of a verified review with no approval on its head is refused unless `skipApproval` has a reason; the refusal
+// is decided for the whole batch before any write, so no id of the batch is acked.
+export function ackSupervisorEvents(state, ids, { by, reason = "", skipApproval = "", now = Date.now() }) {
   let result = { acked: [], already: [] };
+  let blocked = [];
+  const why = String(skipApproval ?? "").trim();
   state.doc("supervisor").update((cur) => {
     const next = { ...(cur ?? {}), ledger: structuredClone(ledgerOf(cur, now)) };
-    result = ackLedger(next.ledger, ids, { by, reason, now });
+    blocked = [...new Set(ids)].filter((id) => needsSkipApproval(next.ledger[id]));
+    if (blocked.length && !why) {
+      throw Object.assign(new Error(`${blocked.join(", ")}: a verified review with no maintainer approval on its head; run \`apm-flow supervisor approve <pr> --head <sha>\`, or ack with --skip-approval <reason>. Nothing was acked.`), { code: "SKIP_APPROVAL_REQUIRED", ids: blocked });
+    }
+    result = ackLedger(next.ledger, ids, { by, reason, skipApproval: why, now });
     return next;
   });
-  if (result.acked.length) state.events.append({ kind: "supervisor.ack", ids: result.acked, by, reason }, now);
+  if (result.acked.length) {
+    const skipped = blocked.filter((id) => result.acked.includes(id));
+    state.events.append({ kind: "supervisor.ack", ids: result.acked, by, reason, ...(skipped.length ? { skipApproval: why, skippedIds: skipped } : {}) }, now);
+  }
   return result;
 }
 
@@ -457,7 +479,7 @@ export function idleAckSupervisor(engine, { panel, snap, now = engine.now() }) {
   const st = engineState(engine);
   st.doc("supervisor").update((cur) => {
     const old = cur ?? {};
-    const { out } = selectSupervisorEvents(panel, snap, old, now, { mode: "autopilot" });
+    const { out } = selectSupervisorEvents(panel, snap, old, now, { mode: "autopilot", maintainers: engine.config?.maintainers });
     const { ledger, retired } = reconcileSupervisorEvents(out, ledgerOf(old, now), now, { delivery: deliveryOf(engine.config) });
     for (const item of Object.values(ledger)) item.acked ??= { at: iso(now), by: "engine", reason: "idle" };
     if (isDeepStrictEqual(ledger, old.ledger)) return undefined;
@@ -546,7 +568,7 @@ export function evaluateSupervisor(engine, { panel, snap, mode, now = engine.now
 }
 
 function evaluateLocked(engine, st, old, { panel, snap, mode, now, enqueueJob, notices, quietNow }) {
-  const { quota, out, idleSince } = selectSupervisorEvents(panel, snap, old, now, { mode });
+  const { quota, out, idleSince } = selectSupervisorEvents(panel, snap, old, now, { mode, maintainers: engine.config?.maintainers });
   // The quiet period: `since` stays while it lasts, `until` follows the reset time. When it ends, each entry's clock moves
   // by the time it lived through, once, here under the lock.
   let ledgerIn = ledgerOf(old, now);
@@ -562,7 +584,7 @@ function evaluateLocked(engine, st, old, { panel, snap, mode, now, enqueueJob, n
     quiet = null;
   }
   // Retirement follows the widest selection, so a copilot tick keeps the entries (and acks) of events only autopilot selects.
-  const live = mode === "autopilot" ? null : new Set(selectSupervisorEvents(panel, snap, old, now, { mode: "autopilot" }).out.map((x) => x.key));
+  const live = mode === "autopilot" ? null : new Set(selectSupervisorEvents(panel, snap, old, now, { mode: "autopilot", maintainers: engine.config?.maintainers }).out.map((x) => x.key));
   const delivery = deliveryOf(engine.config);
   const { ledger, due, alerts, dead, retired } = reconcileSupervisorEvents(out, ledgerIn, now, { live, delivery, quiet: Boolean(quiet) });
   for (const r of retired) st.events.append({ kind: "supervisor.retired", key: r.key, eventKind: r.kind }, now);
@@ -593,7 +615,9 @@ function evaluateLocked(engine, st, old, { panel, snap, mode, now, enqueueJob, n
     const allRuns = listRuns(st);
     for (const x of fresh) {
       if (x.kind !== "review" || !x.fact?.pr || !x.fact?.head) continue;
-      x.proof = prApprovalProof(x.fact.pr, x.fact.head, allRuns);
+      // The brief and the ledger subject carry the same verdict and `approvedOnHead` (the ack guard reads the subject).
+      x.proof = { ...prApprovalProof(x.fact.pr, x.fact.head, allRuns), ...(x.fact.approvedOnHead === undefined ? {} : { approvedOnHead: x.fact.approvedOnHead }) };
+      x.fact.verdict = x.proof.verdict; // the ledger entry's subject is this object
       const revKey = `${x.fact.pr}:${x.fact.head}`;
       if (!reverified[revKey] && recoverableStaleTarget(x.proof, panel, snap)) {
         reverified[revKey] = { run: x.proof.run, at: new Date(now).toISOString() };

@@ -17,7 +17,8 @@ import {
   evaluateSupervisor,
   formatEventLines,
 } from "../workflow/lib/engine/supervisor.mjs";
-import { stateOf } from "../workflow/lib/engine/state/index.mjs";
+import { createRun } from "../workflow/lib/engine/runs.mjs";
+import { filesState, stateOf } from "../workflow/lib/engine/state/index.mjs";
 import { recordSupervisorOutcome, SUPERVISOR_OUTCOME_KEEP_MS } from "../workflow/lib/engine/supervisor-status.mjs";
 import { runSupervisorCli } from "../workflow/lib/supervisor-cli.mjs";
 import { setMode } from "../workflow/lib/supervisor-mode.mjs";
@@ -695,4 +696,94 @@ test("evaluateSupervisor preserves fresh outcomes and prunes expired outcomes in
   const doc = stateOf(dir).doc("supervisor").get();
   assert.deepEqual(Object.keys(doc.outcomes ?? {}), ["p:r1:fresh"]);
   assert.equal(doc.outcomes["p:r1:fresh"].state, "handled");
+});
+
+// A review event says whether a maintainer approved this very commit; a plain ack of a verified review that is not
+// approved is refused, and `--skip-approval <reason>` records why it was acked anyway.
+const HEAD = "a".repeat(40);
+const OLDER = "b".repeat(40);
+const rv = (login, state, commit) => ({ login, approved: state === "APPROVED", changes: state === "CHANGES_REQUESTED", commit, at: `2026-12-15T09:0${rv.n++}:00Z` });
+rv.n = 0;
+const reviewSnap = (...reviewItems) => ({ issues: [{ number: 5, labels: ["Blocked"] }], prs: [{ number: 7, headRefOid: HEAD, isDraft: false, labels: [], complete: true, reviewDecision: "APPROVED", reviewItems }] });
+const reviewPanel = { ...panel, toApprove: [{ pr: 7, head: HEAD.slice(0, 7) }], runs: [] };
+const reviewEvent = (dir, snap, e = { ...engineOf(dir), config: { ...base, root: dir, maintainers: ["alice"] } }) => {
+  createRun(filesState(dir), { v: 2, run: "ver-1", ref: { issue: 5, pr: 7 }, times: { admitted: new Date(T0 - 1000).toISOString() }, role: "verifier", state: "recorded", targetHead: HEAD, result: { status: "pass", head: HEAD } }, T0 - 1000);
+  const out = evaluateSupervisor(e, { panel: reviewPanel, snap, mode: "autopilot", now: T0 });
+  return out.fresh.find((x) => x.kind === "review");
+};
+
+test("a review brief says approvedOnHead for the full head; reviewDecision APPROVED from an older commit is false (#2306)", (t) => {
+  const dir = tmp(t);
+  const x = reviewEvent(dir, reviewSnap(rv("alice", "APPROVED", OLDER)));
+  assert.equal(x.proof.approvedOnHead, false);
+  assert.equal(x.proof.verdict, "pass");
+  assert.deepEqual(ledgerOn(dir)[x.key].subject, { pr: 7, head: HEAD, verdict: "pass", approvedOnHead: false }, "the ledger subject matches the brief");
+  assert.match(formatEventLines([x], ledgerOn(dir))[0], /"approvedOnHead":false/);
+});
+
+test("approvedOnHead is true for a maintainer approval of the head, false after a later change request or for a non-maintainer (#2306)", (t) => {
+  const approved = reviewEvent(tmp(t), reviewSnap(rv("alice", "APPROVED", HEAD)));
+  assert.equal(approved.proof.approvedOnHead, true);
+  const changed = reviewEvent(tmp(t), reviewSnap(rv("alice", "APPROVED", HEAD), rv("alice", "CHANGES_REQUESTED", HEAD)));
+  assert.equal(changed.proof.approvedOnHead, false);
+  const stranger = reviewEvent(tmp(t), reviewSnap(rv("mallory", "APPROVED", HEAD)));
+  assert.equal(stranger.proof.approvedOnHead, false);
+});
+
+test("a plain ack of a verified review that is not approved on its head is refused; --skip-approval records the reason (#2306)", (t) => {
+  const dir = tmp(t);
+  const x = reviewEvent(dir, reviewSnap(rv("alice", "APPROVED", OLDER)));
+  const other = Object.values(ledgerOn(dir)).find((i) => i.kind === "blocked");
+  const st = stateOf(dir);
+  other.key = other.id;
+  const eventsBefore = readEvents(dir).length;
+
+  // The batch is refused as a whole: the unblocked id stays unacked too, and no supervisor.ack is written.
+  assert.throws(() => ackSupervisorEvents(st, [other.key, x.key], { by: "supervisor:a1", reason: "handled", now: T0 + 1 }), (e) => e.message.includes(x.key) && e.message.includes("--skip-approval"));
+  assert.throws(() => ackSupervisorEvents(st, [x.key], { by: "supervisor:a1", skipApproval: "   ", now: T0 + 1 }), /--skip-approval/);
+  assert.equal(ledgerOn(dir)[x.key].acked, null);
+  assert.equal(ledgerOn(dir)[other.key].acked, null);
+  assert.equal(readEvents(dir).filter((e) => e.kind === "supervisor.ack").length, 0);
+  assert.equal(readEvents(dir).length, eventsBefore);
+  // The refused review is delivered again.
+  assert.equal(evaluateSupervisor({ ...engineOf(dir, () => T0 + RETRY + 1), config: { ...base, root: dir, maintainers: ["alice"] } }, { panel: reviewPanel, snap: reviewSnap(rv("alice", "APPROVED", OLDER)), mode: "autopilot", now: T0 + RETRY + 1 }).fresh.some((y) => y.key === x.key), true);
+
+  // The skip reason is kept apart from `reason`, and only for the id that needed it.
+  assert.deepEqual(ackSupervisorEvents(st, [other.key, x.key, x.key], { by: "supervisor:a1", reason: "handled", skipApproval: "approve ran: already approved on aaaaaaa", now: T0 + 2 }).acked.sort(), [other.key, x.key].sort());
+  assert.equal(ledgerOn(dir)[x.key].acked.skipApproval, "approve ran: already approved on aaaaaaa");
+  assert.equal(ledgerOn(dir)[x.key].acked.reason, "handled");
+  assert.equal("skipApproval" in ledgerOn(dir)[other.key].acked, false);
+  const event = readEvents(dir).find((e) => e.kind === "supervisor.ack");
+  assert.equal(event.skipApproval, "approve ran: already approved on aaaaaaa");
+  assert.deepEqual(event.skippedIds, [x.key]);
+});
+
+test("an approved review, a non-pass review, an entry without the field and an acked entry keep the plain ack (#2306)", (t) => {
+  const dir = tmp(t);
+  const approved = reviewEvent(dir, reviewSnap(rv("alice", "APPROVED", HEAD)));
+  const st = stateOf(dir);
+  assert.deepEqual(ackSupervisorEvents(st, [approved.key], { by: "supervisor:a1", now: T0 + 1 }).acked, [approved.key]);
+  const entry = (id, kind, subject) => ({ id, kind, subject, deliveries: [], acked: null, first: T0 });
+  st.doc("supervisor").update((cur) => ({ ...cur, ledger: { ...cur.ledger,
+    legacy: entry("legacy", "review", { pr: 8, head: HEAD }),
+    failed: entry("failed", "review", { pr: 9, head: HEAD, verdict: "fail", approvedOnHead: false }),
+    notReview: entry("notReview", "blocked", { verdict: "pass", approvedOnHead: false }),
+  } }));
+  assert.deepEqual(ackSupervisorEvents(st, ["legacy", "failed", "notReview", approved.key, "unknown-id"], { by: "x", now: T0 + 2 }), { acked: ["legacy", "failed", "notReview"], already: [approved.key], unknown: ["unknown-id"] });
+});
+
+test("apm-flow supervisor ack refuses an unapproved verified review and takes --skip-approval as text, not an id (#2306)", (t) => {
+  const dir = tmp(t);
+  const x = reviewEvent(dir, reviewSnap(rv("alice", "APPROVED", OLDER)));
+  const out = [];
+  const run = (rest, skip = "") => runSupervisorCli({
+    sub: "ack", rest, root: dir, dir, paseoAgentId: "agent-1",
+    flag: () => false, option: (k, d) => (k === "--skip-approval" ? skip : d),
+    fail: (m) => { throw new Error(m); }, ctx: () => ({ config: base }), print: (s) => out.push(s), errPrint: () => {},
+  });
+  assert.throws(() => run([x.key]), (e) => e.message.includes(x.key) && e.message.includes("--skip-approval"));
+  assert.equal(ledgerOn(dir)[x.key].acked, null);
+  run([x.key, "--skip-approval", "the head is approved already"], "the head is approved already");
+  assert.equal(out[0], `acked: ${x.key}; already acked: none`);
+  assert.equal(ledgerOn(dir)[x.key].acked.skipApproval, "the head is approved already");
 });
