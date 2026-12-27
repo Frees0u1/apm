@@ -504,7 +504,7 @@ Each record holds only these fields. The server drops a record that fails one of
 - `cold`: `true` for the first open of a tab and repository after the board loads, `false` for a later open (warm). `npm run bench:tabs` uses the same terms.
 - `first`: `kept` when any part of the open was `cached`, else `live`.
 - `totalMs`, `lastDataMs` and `renderMs`: whole milliseconds, from 0 to 600000.
-- `rpcs` and `subs`: the name, the time and the status word of each read and each subscription.
+- `rpcs` and `subs`: the name, the time and the status word of each read and each subscription. A name must have the shape of a contract name (`apm.for-you`). Any other word makes the server drop the record.
 
 To read the log, run `apm-flow stats --tabs [--since <d>] [--json]`. The default for `--since` is `14d`. The command reads the state directory only. It reads no GitHub data and writes nothing. It prints, for each tab, the number of opens, the p50 and p90 of the total time, and the cold, warm, kept and live counts. With no records, it prints one line that says so. The follow-up role can run the command with no permission ask, so a follow-up can compare the figures over days.
 

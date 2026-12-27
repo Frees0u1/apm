@@ -17,7 +17,8 @@ const MODES = ["full", "lite"];
 const STATUSES = ["ok", "error", "stalled", "cached", "pending"];
 const FIRSTS = ["kept", "live"];
 const REPO = /^[\w.-]{1,100}\/[\w.-]{1,100}$/;
-const PART_NAME = /^[A-Za-z][\w.:-]{0,63}$/;
+// A part is a read or a subscription, always named by its contract (`apm.engine.status`, `apm.for-you`). Any other word is free text.
+const PART_NAME = /^apm(\.[a-z][a-z0-9-]{0,30}){1,5}$/;
 const DAY_FILE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/;
 
 const DAY_MS = 86_400_000;

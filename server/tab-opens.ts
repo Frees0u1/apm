@@ -45,19 +45,25 @@ export function createTabOpenLog(deps: TabOpenDeps) {
     const dir = path.join(state, TAB_OPENS_DIR);
     const name = dayFile(now);
     const file = path.join(dir, name);
-    deps.fs.mkdir(dir);
-    if (pruned.get(dir) !== name) {
-      for (const old of expiredDays(deps.fs.list(dir), now)) {
-        deps.fs.remove(path.join(dir, old));
-        counts.delete(path.join(dir, old));
+    // A write that fails (no permission, a read-only or full disk) is no log: the RPC still answers ok, and the next record tries again.
+    try {
+      deps.fs.mkdir(dir);
+      if (pruned.get(dir) !== name) {
+        for (const old of expiredDays(deps.fs.list(dir), now)) {
+          deps.fs.remove(path.join(dir, old));
+          counts.delete(path.join(dir, old));
+        }
+        pruned.set(dir, name);
       }
-      pruned.set(dir, name);
+      const n = counts.get(file) ?? deps.fs.lines(file);
+      if (n >= MAX_PER_DAY) { counts.set(file, n); return false; }
+      deps.fs.append(file, `${JSON.stringify({ at: new Date(now).toISOString(), ...record })}\n`);
+      counts.set(file, n + 1);
+      return true;
+    } catch (e) {
+      ignore("a failed tab open write is no log", e);
+      return false;
     }
-    const n = counts.get(file) ?? deps.fs.lines(file);
-    if (n >= MAX_PER_DAY) { counts.set(file, n); return false; }
-    deps.fs.append(file, `${JSON.stringify({ at: new Date(now).toISOString(), ...record })}\n`);
-    counts.set(file, n + 1);
-    return true;
   };
 }
 

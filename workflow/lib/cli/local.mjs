@@ -255,7 +255,7 @@ export async function stats(cli) {
     let tabsSince;
     try { tabsSince = runStats.parseSince(option("--since", "14d")); } catch (e) { fail(`apm-flow stats: ${e.message}`); }
     const [{ stateOf }, { tabsReport }] = await Promise.all([lib("engine/state/index"), lib("tab-stats")]);
-    return print(tabsReport(stateOf(stateDir(primaryRoot(config.root))), { since: tabsSince, json: flag("--json") }));
+    return print(tabsReport(stateOf(statePath(primaryRoot(config.root))), { since: tabsSince, json: flag("--json") }));
   }
   // --flow reads only the engine's run registry: turns per PR, handover to verifier, handovers no verifier ran on.
   if (flag("--flow")) return print(flowReport(listEngineRuns(stateDir(primaryRoot(config.root))), { since: since || 0, json: flag("--json") }));

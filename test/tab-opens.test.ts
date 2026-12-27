@@ -49,6 +49,14 @@ test("sanitizer: a home path, free text, extra keys and numbers out of bounds ne
   ]) assert.equal(sanitizeTabOpen(bad, REPO), null, JSON.stringify(bad));
 });
 
+test("sanitizer: a part name is a contract name; a token-shaped or personal word is refused", () => {
+  for (const name of ["ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8", "someone", "host.local", "apm", "apm.Upper", "apm..x", "apm.a.b.c.d.e.f", "apm.x/y"]) {
+    assert.equal(sanitizeTabOpen(good({ rpcs: [{ name, ms: 1, status: "ok" }] }), REPO), null, name);
+    assert.equal(sanitizeTabOpen(good({ subs: [{ name, ms: 1, status: "ok" }] }), REPO), null, name);
+  }
+  assert.ok(sanitizeTabOpen(good({ subs: [{ name: "apm.for-you", ms: 1, status: "ok" }, { name: "apm.engine.status", ms: null, status: "pending" }] }), REPO));
+});
+
 test("sanitizer: a record of another repository is refused, the case of the name does not matter", () => {
   assert.equal(sanitizeTabOpen(good({ repo: "other/repo" }), REPO), null);
   assert.ok(sanitizeTabOpen(good({ repo: "Acme/Board" }), REPO));
@@ -103,6 +111,21 @@ test("server: a record that fails the allowlist is dropped", () => {
   const { record, ffs } = writer({ t: T0 });
   assert.equal(record(REPO, good({ tab: "/Users/x" })), false);
   assert.equal(ffs.files.size, 0);
+});
+
+test("server: a failing mkdir, prune or append is no log and does not throw; the next record tries again", () => {
+  for (const op of ["mkdir", "list", "append"] as const) {
+    const now = { t: T0 };
+    const { record, ffs } = writer(now);
+    const real = ffs[op];
+    let fail = true;
+    (ffs as Record<string, unknown>)[op] = (...a: unknown[]) => { if (fail) throw Object.assign(new Error("EACCES"), { code: "EACCES" }); return (real as (...x: unknown[]) => unknown)(...a); };
+    assert.doesNotThrow(() => assert.equal(record(REPO, good()), false), op);
+    assert.equal(ffs.files.size, 0, op);
+    fail = false;
+    assert.equal(record(REPO, good()), true, op);
+    assert.equal(ffs.files.size, 1, op);
+  }
 });
 
 test("server: at most MAX_PER_DAY records a day, and a new day starts a new file", () => {

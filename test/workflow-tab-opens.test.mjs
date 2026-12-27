@@ -10,6 +10,8 @@ import { filesState } from "../workflow/lib/engine/state/files.mjs";
 import { memoryState } from "../workflow/lib/engine/state/memory.mjs";
 import { apmRules } from "../workflow/lib/manifest.mjs";
 import { NO_TAB_OPENS, tabsReport } from "../workflow/lib/tab-stats.mjs";
+import { PACKAGE_ROOT, cliIn } from "./workflow-cli-helper.mjs";
+import { useLocalProfile } from "./profile-helper.mjs";
 import { dayFile } from "../shared/tab-opens.mjs";
 
 const DAY = 86_400_000;
@@ -69,4 +71,18 @@ test("the follow-up role runs stats --tabs with no ask", () => {
   const { allow, ask } = apmRules("follow-up");
   assert.ok(allow.includes("stats"));
   assert.ok(!ask.includes("stats") && !ask.includes("stats --tabs"));
+});
+
+test("stats --tabs on a host with no engine state prints the empty line and creates no state directory", () => {
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), "tab-opens-state-"));
+  try {
+    useLocalProfile(PACKAGE_ROOT);
+    const r = cliIn(PACKAGE_ROOT, "stats", "--tabs", { XDG_STATE_HOME: state });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout.trim(), NO_TAB_OPENS);
+    assert.equal(r.calls, "");
+    assert.deepEqual(fs.readdirSync(state), []);
+  } finally {
+    fs.rmSync(state, { recursive: true, force: true });
+  }
 });
