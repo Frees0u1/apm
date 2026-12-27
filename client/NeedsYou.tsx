@@ -25,7 +25,8 @@ import { Group, Meta, Row, Title } from "./panel-kit";
 import { Btn, Chip, IconButton, INPUT_FONT_COMPACT, InlineError, MONO, Press, SettingInput, Skeleton, useUi } from "./kit";
 import { confirmKey, isArmed } from "./confirmKey";
 import { intakeButtonState } from "./intakeButtons";
-import { decisionFactLines, decisionOptionParts, decisionQuestion, decisionTitleText, displayOptionLabel, groupDecisionOptions, optionalNote, recAttribution, ruleGapDecideInput, ruleGapDraft, type OptionPart, type Rec } from "./recommendation";
+import { ChoiceBubbles, RecommendedMark } from "./ChoiceBubbles";
+import { choiceDecideInput, choiceLetters, clearsNote, decisionFactLines, decisionOptionParts, decisionQuestion, decisionTitleText, displayOptionLabel, groupDecisionOptions, usesChoiceBubbles, ruleGapDecideInput, ruleGapDraft, type OptionPart } from "./recommendation";
 import { optical, radius, space, type } from "./tokens";
 import { useConfirm } from "./useConfirm";
 import { useNow } from "./useNow";
@@ -34,26 +35,6 @@ type Confirmer = ReturnType<typeof useConfirm>;
 
 // Card titles per decision kind (an ask is titled by its worker in the card); the question stays as the body sentence.
 const KIND_TITLES: Record<string, MessageKey> = { "implementer-handoff": "needsYou.kind.implementerHandoff", stalled: "needsYou.kind.stalled", quota: "needsYou.kind.quota", "quota-handoff": "needsYou.kind.quotaHandoff", "rule-gap": "needsYou.kind.ruleGap", "host-fault": "needsYou.kind.hostFault" };
-
-// The recommendation mark of one decision option: the attribution and the reason, shown one time under the marked
-// option (or above the compact engine row with the option named). It renders nothing for any other option, and never for the close option.
-function RecommendedMark({ rec, marked, option }: { rec: Rec; marked: boolean; option?: string }) {
-  const { c } = useUi();
-  const t = useT();
-  if (!marked) return null;
-  const attr = recAttribution(rec.by, t);
-  const heading = option ? `${attr}${rec.by ? " " : ": "}${option}` : attr;
-  return (
-    <View accessible accessibilityLabel={`${heading}${rec.why ? `: ${rec.why}` : ""}`}
-      style={{ flexDirection: "row", gap: space[1], alignItems: "flex-start" }}>
-      <Icon name="Sparkles" size={14} color={c.accent} />
-      <View style={{ flex: 1, gap: optical }}>
-        <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, fontWeight: "600", color: c.foregroundMuted }}>{heading}</Text>
-        {rec.why ? <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{rec.why}</Text> : null}
-      </View>
-    </View>
-  );
-}
 
 // `seed`: the draft the edit form started from; the form is stale when the card's draft is no longer that one.
 type IntakeState = { form: "edit" | "decline" | null; full: boolean; title: string; labels: string; body: string; note: string; seed: string };
@@ -193,9 +174,8 @@ function QuestionCard({ p, q }: { p: CardEnv; q: Ask }) {
     setQSel((prev) => {
       const cur = prev[key] ?? {};
       const list = cur[prompt] ?? [];
-      const next = multiSelect
-        ? (list.includes(label) ? list.filter((x) => x !== label) : [...list, label])
-        : [label];
+      const toggled = list.includes(label) ? list.filter((x) => x !== label) : [...list, label];
+      const next = multiSelect ? toggled : [label];
       return { ...prev, [key]: { ...cur, [prompt]: next } };
     });
     if (!multiSelect) {
@@ -512,7 +492,6 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
   const t = useT();
   const toast = useToast();
   const { repo, busy, a, decide, discuss, openDetails, setOpenDetails, confirmDrop, confirmClose, discussErrors, setDiscussErrors, clearDiscussError, noteFor, setNoteFor, note, setNote, patterns, setPatterns } = p;
-  const sup = useSupervisorRow(p.status);
   const key = p.cardKey;
   const f = d.facts;
   const factLines = d.kind !== "rule-gap" && d.kind !== "host-fault" ? decisionFactLines(f, getLanguage(), t) : [];
@@ -522,13 +501,26 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
   // with its effect in its accessible label and as a hover tooltip. Give up and Close keep their own confirmation, and
   // Close is never the primary choice.
   const { choices, workflow, closeOption, primary } = groupDecisionOptions(d.options, rec?.option ?? null);
-  const engineOptions = closeOption ? [...workflow, closeOption] : workflow;
+  // Reply sits in the letter row of a card with bubbles, so the quiet row leaves it out there.
+  const engineOptions = [...workflow.filter((o) => !(usesChoiceBubbles(d, choices) && o.id === "reply")), ...(closeOption ? [closeOption] : [])];
   // The recommendation marks one rendered option and shows its reason one time under it, never on the close option.
   const marked = rec && rec.option !== closeOption?.id && [...choices, ...workflow].some((o) => o.id === rec.option) ? rec : null;
   const recommendedWorkflow = marked ? workflow.find((o) => o.id === marked.option) ?? null : null;
+  // The status note of an escalated card copies the reason of the recommendation. When a visible mark shows that reason,
+  // the status shows it no more, not in its line and not in the accessible name of its tag.
+  const noteShownByMark = hideNoteForMark(p.status?.note, marked);
+  const sup = useSupervisorRow(p.status && noteShownByMark ? { ...p.status, note: null } : p.status);
+  // A worker ask with choices shows lettered bubbles and one row of letter buttons. Its Reply moves into that row as Reply other.
+  const bubbles = usesChoiceBubbles(d, choices);
+  const letters = choiceLetters(choices);
+  const replyOption = bubbles ? workflow.find((o) => o.id === "reply") ?? null : null;
   const detailsOpen = Boolean(openDetails[key]);
-  // An option that needs a note opens a note field first; Send stays off until the note has text.
-  const noting = noteFor?.key === key ? d.options.find((o) => o.id === noteFor.option) : undefined;
+  // One note field serves the card. With an option in `noteFor`, the option needs a note first (Reply other, Use my session)
+  // and Send stays off until the note has text. With no option (`noteFor.option` empty), the field holds an optional note
+  // for the next letter that the maintainer taps.
+  const noteOpen = noteFor?.key === key;
+  const noting = noteOpen ? d.options.find((o) => o.id === noteFor.option) : undefined;
+  const noteOnly = bubbles && noteOpen && !noting;
   type DecisionOption = (typeof d.options)[number];
   const renderedLabel = (o: DecisionOption) => t.message(o.labelMsg, o.label);
   const renderedEffect = (o: DecisionOption) => t.message(o.effectMsg, o.effect);
@@ -547,21 +539,23 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
       return;
     }
     if (o.needsNote) {
-      setNote("");
+      // A note typed in the shared field becomes the start of the reply, so the text is never dropped.
+      if (!noteOnly) setNote("");
       return setNoteFor({ key, option: o.id });
     }
-    // A note typed for this option goes with a tap on its own button, so the text is never dropped.
-    const typed = noting?.id === o.id ? note.trim() : "";
-    void p.send(repo, key, () => decide({ repo, id: d.id, option: o.id, ...(typed ? { note: typed } : {}) }), `${d.id}: ${renderedLabel(o)}`).then((ok) => {
-      if (ok && noting?.id === o.id) { setNoteFor(null); setNote(""); }
+    // A note typed in the shared field goes with a tap on any letter. It stays when the answer is refused.
+    void p.send(repo, key, () => decide({ repo, id: d.id, ...choiceDecideInput(o.id, note, noteOnly) }), `${d.id}: ${renderedLabel(o)}`).then((ok) => {
+      if (clearsNote(ok, noteOnly)) { setNoteFor(null); setNote(""); }
     });
   };
   // One choice and its control: the identifier plus label (an A to F or number id reads as `C. label`),
   // the effect, and the pros and cons when the record has them. An old record shows its effect only.
-  const optionLabel = (o: DecisionOption) => displayOptionLabel(o.id, renderedLabel(o));
+  // A card with bubbles shows the display letter instead (choiceLetters); the answer still sends the original id.
+  const optionLabel = (o: DecisionOption) => (bubbles && letters.has(o.id) ? `${letters.get(o.id)}. ${renderedLabel(o)}` : displayOptionLabel(o.id, renderedLabel(o)));
   // A maintainer-only option on a card that is not maintainer-only says so in its accessible label, not in its visible one.
   const withOwner = (o: DecisionOption, a11y: string) => (o.maintainerOnly && !d.maintainerOnly ? `${a11y}. ${t("needsYou.decision.onlyYouA11y")}` : a11y);
-  const answerA11y = (o: DecisionOption, recommended = false) => withOwner(o, t(recommended ? "needsYou.decision.answerRecA11y" : "needsYou.decision.answerA11y", { id: d.id, label: optionLabel(o), effect: renderedEffect(o) }));
+  // `shown` is the visible text of the button when it differs from the option label (Reply other), so the name contains it.
+  const answerA11y = (o: DecisionOption, recommended = false, shown = optionLabel(o)) => withOwner(o, t(recommended ? "needsYou.decision.answerRecA11y" : "needsYou.decision.answerA11y", { id: d.id, label: shown, effect: renderedEffect(o) }));
   // On compact widths the control sits below the option body instead of squeezing beside it.
   const optionRow = compact ? "column" as const : "row" as const;
   // On compact widths the option shows its label as a heading of its own, so the body leaves out the bold label line.
@@ -606,7 +600,16 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
   // On the hand-back card, the note of "Use my session" is a Paseo agent ID.
   const agentId = handback && noting?.id === "mine";
   const notingLabel = noting ? renderedLabel(noting) : "";
-  const noteLabel = agentId ? t("needsYou.decision.agentId") : t("needsYou.decision.noteFor", { id: d.id, label: notingLabel });
+  const noteLabelText = () => {
+    if (!noting) return t("needsYou.decision.noteForCard", { id: d.id });
+    return agentId ? t("needsYou.decision.agentId") : t("needsYou.decision.noteFor", { id: d.id, label: notingLabel });
+  };
+  const noteLabel = noteLabelText();
+  const notePlaceholder = () => {
+    if (!noting) return t("needsYou.decision.notePlaceholder");
+    if (agentId) return t("needsYou.decision.agentId");
+    return t(noting.needsNote ? "needsYou.decision.yourAnswer" : "needsYou.decision.optionalNote", { label: notingLabel });
+  };
   const who = decisionTitle(d, refLabel, role, title, t);
   // The run shows one time in the details: the run of the decision, else the run that failed.
   const runId = d.run ?? f?.failure?.run ?? null;
@@ -675,7 +678,7 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
       title={p.strong(who)}
       meta={p.tagged([d.maintainerOnly ? t("needsYou.decision.maintainerOnly") : null, ago(d.at, p.now, t)].filter(Boolean).join(" · "))}>
       {/* An escalated status carries the recommendation's reason as its note. Hide it only when a visible choice shows the same reason. */}
-      {hideNoteForMark(p.status?.note, marked) ? null : <SupervisorNote p={p} />}
+      {noteShownByMark ? null : <SupervisorNote p={p} />}
       <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
         <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{question}</Text>
         {d.refused ? <InlineError text={t("needsYou.decision.refused", { reason: d.refused })} /> : null}
@@ -689,7 +692,24 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
             {typeof d.context?.count === "number" ? <Meta text={t("needsYou.decision.patternCount", { count: d.context.count })} /> : null}
           </View>
         ) : null}
-        {renderOptions(choices, (o) => {
+        {bubbles ? (
+          <>
+            <ChoiceBubbles choices={choices} marked={marked} labelOf={optionLabel} effectOf={renderedEffect} />
+            {marked && replyOption && recommendedWorkflow === replyOption ? <RecommendedMark rec={marked} marked option={optionLabel(replyOption)} /> : null}
+            <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2] }}>
+              {choices.map((o) => (
+                <Btn key={o.id} kind={primary?.id === o.id ? "accent" : "quiet"} label={letters.get(o.id) ?? o.id} a11y={answerA11y(o, marked?.option === o.id)} title={renderedEffect(o)} disabled={p.locked || !!busy}
+                  onPress={() => answer(o)} />
+              ))}
+              {replyOption ? (
+                <Btn kind="quiet" label={t("needsYou.decision.replyOther")} a11y={answerA11y(replyOption, recommendedWorkflow === replyOption, t("needsYou.decision.replyOther"))} title={renderedEffect(replyOption)} disabled={p.locked || !!busy}
+                  onPress={() => answer(replyOption)} />
+              ) : null}
+              <Btn kind="quiet" icon="MessageSquare" label={t("needsYou.decision.addNote")} a11y={t("needsYou.decision.addNoteA11y", { id: d.id })} expanded={noteOnly} disabled={p.locked || !!busy || !!noting}
+                onPress={() => { if (noteOnly) { setNoteFor(null); setNote(""); return; } setNote(""); setNoteFor({ key, option: "" }); }} />
+            </View>
+          </>
+        ) : renderOptions(choices, (o) => {
           // Only the primary choice is filled. On compact widths it is full width under its effect.
           const isPrimary = primary?.id === o.id;
           const full = compact && isPrimary;
@@ -697,10 +717,6 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
             <View style={{ flexDirection: full ? "column" : "row", flexWrap: full ? "nowrap" : "wrap", alignItems: full ? "stretch" : "center", gap: optical, maxWidth: "100%", alignSelf: compact ? "stretch" : undefined }}>
               <Btn kind={isPrimary ? "accent" : "quiet"} full={full} label={optionLabel(o)} a11y={answerA11y(o)} disabled={p.locked || !!busy || (ruleGap && !ruleGapDecideInput(d, o.id, patternDraft))}
                 onPress={() => answer(o)} />
-              {optionalNote(d, o) ? (
-                <IconButton icon="MessageSquare" label={t("needsYou.decision.addNoteFor", { label: optionLabel(o) })} expanded={noting?.id === o.id} disabled={p.locked || !!busy}
-                  onPress={() => { if (noting?.id === o.id) { setNoteFor(null); setNote(""); return; } setNote(""); setNoteFor({ key, option: o.id }); }} />
-              ) : null}
             </View>
           );
         })}
@@ -709,7 +725,7 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
       {discussErrors[key] ? <InlineError text={t("needsYou.decision.discussFailed", { error: discussErrors[key] })} /> : null}
       {hasRow ? (
         <View style={{ gap: space[2], paddingLeft: space[7] - space[1] }}>
-          {marked && recommendedWorkflow ? <RecommendedMark rec={marked} marked option={optionLabel(recommendedWorkflow)} /> : null}
+          {marked && recommendedWorkflow && recommendedWorkflow !== replyOption ? <RecommendedMark rec={marked} marked option={optionLabel(recommendedWorkflow)} /> : null}
           {armedOption ? confirmBlock(armedOption) : null}
           <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[1] }}>
             {armedOption ? null : engineOptions.map(engineButton)}
@@ -717,13 +733,15 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
           </View>
         </View>
       ) : null}
-      {noting ? (
+      {noting || noteOnly ? (
         <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
-          <TextInput key={`${key}:${noting.id}`} multiline autoFocus defaultValue={note} onChangeText={setNote} accessibilityLabel={noteLabel} placeholder={agentId ? t("needsYou.decision.agentId") : t(noting.needsNote ? "needsYou.decision.yourAnswer" : "needsYou.decision.optionalNote", { label: notingLabel })} textAlignVertical="top"
+          <TextInput key={`${key}:${noting?.id ?? "note"}`} multiline autoFocus defaultValue={note} onChangeText={setNote} accessibilityLabel={noteLabel} placeholder={notePlaceholder()} textAlignVertical="top"
             style={{ minHeight: 64, padding: space[2] + optical, borderRadius: radius.control, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground, fontSize: compact ? INPUT_FONT_COMPACT : type.title.fontSize }} />
           {p.actions(<>
-            <Btn kind="accent" label={t("needsYou.decision.send")} a11y={t("needsYou.decision.sendFor", { label: notingLabel, id: d.id })} disabled={p.locked || !!busy || (!!noting.needsNote && !note.trim())}
-              onPress={() => void p.send(repo, key, () => decide({ repo, id: d.id, option: noting.id, ...(note.trim() ? { note: note.trim() } : {}) }), `${d.id}: ${notingLabel}`).then((ok) => { if (ok) { setNoteFor(null); setNote(""); } })} />
+            {noting ? (
+              <Btn kind="accent" label={t("needsYou.decision.send")} a11y={t("needsYou.decision.sendFor", { label: notingLabel, id: d.id })} disabled={p.locked || !!busy || (!!noting.needsNote && !note.trim())}
+                onPress={() => void p.send(repo, key, () => decide({ repo, id: d.id, option: noting.id, ...(note.trim() ? { note: note.trim() } : {}) }), `${d.id}: ${notingLabel}`).then((ok) => { if (ok) { setNoteFor(null); setNote(""); } })} />
+            ) : null}
             <Btn kind="quiet" label={t("common.cancel")} a11y={t("needsYou.decision.cancelNote", { id: d.id })} onPress={() => { setNoteFor(null); setNote(""); }} />
           </>)}
         </View>

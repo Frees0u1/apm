@@ -442,6 +442,7 @@ const inboxAll = inboxSchema.parse(scenario === "quiet" || scenario.startsWith("
         pros: ["no caller changes"], cons: ["two stores can drift apart"] },
       { id: "C", label: "Keep the old store", effect: "the new store is removed and its callers move back",
         pros: ["smallest risk now"], cons: ["the new features need a rewrite"] },
+      { id: "reply", label: "Reply", needsNote: true, effect: "your answer (the note) is posted on the issue and the worker goes on with it" },
     ],
     recommendation: { option: "A", why: "one store removes the drift risk for good", by: "supervisor", at: ago(1 * minute) },
   }, {

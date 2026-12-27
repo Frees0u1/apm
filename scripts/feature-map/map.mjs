@@ -145,7 +145,7 @@ export const GROUPS = [
       ["Details", '{t(detailsOpen ? "needsYou.decision.hideDetailsFor" : "needsYou.decision.showDetailsFor", { id: d.id })}'], ["Copy run ID", '{t("needsYou.decision.copyRunA11y", { run: runId })}'],
       ["Start discussion", '{t("needsYou.decision.startDiscussionFor", { id: d.id })}'], ["Open chat", '{t("needsYou.openChatFor", { name: d.id })}'],
       ["Confirm", '{t("needsYou.decision.confirmA11y", { id: d.id, label: optionLabel(o) })}'], ["Cancel confirm", "{cancelConfirmA11y(o)}"],
-      ["Add note", '{t("needsYou.decision.addNoteFor", { label: optionLabel(o) })}'], ["Note", "{noteLabel}"], ["Send note", '{t("needsYou.decision.sendFor", { label: notingLabel, id: d.id })}'], ["Cancel note", '{t("needsYou.decision.cancelNote", { id: d.id })}'],
+      ["Add note", '{t("needsYou.decision.addNoteA11y", { id: d.id })}'], ["Reply other", '{answerA11y(replyOption, recommendedWorkflow === replyOption, t("needsYou.decision.replyOther"))}'], ["Letter answer", "{answerA11y(o, marked?.option === o.id)}"], ["Note", "{noteLabel}"], ["Send note", '{t("needsYou.decision.sendFor", { label: notingLabel, id: d.id })}'], ["Cancel note", '{t("needsYou.decision.cancelNote", { id: d.id })}'],
       ["Rule-gap pattern", '{t("needsYou.decision.patternFor", { id: d.id })}'],
     ],
   },

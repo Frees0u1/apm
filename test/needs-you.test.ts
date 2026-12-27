@@ -111,6 +111,16 @@ test("hideNoteForMark hides the status note only when a visible mark shows the s
   assert.equal(hideNoteForMark(null, { why: null }), false);
 });
 
+test("the status tag drops a note that the mark shows, and keeps a distinct note", () => {
+  // The card passes the status with note null to the tag when the mark shows the reason, so the accessible name has no second copy.
+  const status = { state: "escalated" as const, note: "one store removes the drift risk", at: null };
+  const mark = { why: "one store removes the drift risk" };
+  const shown = (s: typeof status, m: { why: string } | null) => (hideNoteForMark(s.note, m) ? { ...s, note: null } : s);
+  assert.equal(supervisorTagLabel(shown(status, mark), t), "Supervisor: Escalated");
+  assert.equal(supervisorTagLabel(shown({ ...status, note: "answer refused" }, mark), t), "Supervisor: Escalated. answer refused", "a distinct failure note stays");
+  assert.equal(supervisorTagLabel(shown(status, null), t), "Supervisor: Escalated. one store removes the drift risk", "no mark: the note stays");
+});
+
 // Reviewer finding 3: the classifier counts an ask as a question with the engine's own test (isQuestionAsk in
 // workflow/lib/engine/answer-target.mjs), so an older ask that carries only `rule: "question"` is tagged Question.
 test("an older ask with only rule question is a Question, as the engine counts it", () => {
