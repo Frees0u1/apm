@@ -5,6 +5,11 @@ type Messages = {
   readonly "kit.sample.title": string;
   readonly "kit.sample.greeting": string;
   readonly "kit.sample.items": Plural;
+  readonly "kit.decision.grant.question": string;
+  readonly "kit.decision.option.grantAllow.label": string;
+  readonly "kit.decision.option.grantAllow.effect": string;
+  readonly "kit.decision.option.grantDecline.label": string;
+  readonly "kit.decision.option.grantDecline.effect": string;
   readonly "kit.decision.option.block.label": string;
   readonly "kit.decision.option.block.effect": string;
   readonly "kit.decision.option.close.label": string;

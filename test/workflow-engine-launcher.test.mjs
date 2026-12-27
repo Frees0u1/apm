@@ -271,7 +271,7 @@ test("skillPreflight off keeps the prompt hashes and experimentVersion at their 
   // head, once more when the preflight gained the ponytail-review and remerge-diff lines, and once more when the prompt gained the
   // output-language rule, and once more when the report schema in the prompt gained the option `allows`; the switch itself
   // still changes nothing.
-  const PINNED = { template: "986d6d657f4ffe89", layout: "986d6d657f4ffe89", preflightTemplate: "9d5bdb28f61a4e65", preflight: "0b56ff8213fe0fbf" };
+  const PINNED = { template: "e0166f0023fe47e7", layout: "e0166f0023fe47e7", preflightTemplate: "6435ce1e43a25e04", preflight: "0b56ff8213fe0fbf" };
   const cfg = { ...config, skillPreflight: false, selfReview: { enabled: true } };
   const got = {
     template: promptHashes(cfg).template, layout: promptHashes(cfg).layout,
