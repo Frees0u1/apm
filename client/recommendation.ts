@@ -60,11 +60,28 @@ export function decisionOptionParts(
 
 const WORKFLOW_OPTION_IDS = new Set(["reply", "block", "park", "hold", "wait", "drop", "mine"]);
 
-// Whether an option takes an optional note beside its own button: a worker choice of an ask card. Workflow options,
-// the close option and an option that needs a note (it has its own note rule) never do, and neither does a card of
-// the engine, where a handler may use the note as a reason or ignore it.
-export function optionalNote(d: { kind: string }, o: { id: string; needsNote?: boolean }): boolean {
-  return d.kind === "ask" && o.id !== "close" && !WORKFLOW_OPTION_IDS.has(o.id) && !o.needsNote;
+// Whether a card shows its worker choices as lettered bubbles with one row of letter buttons: an ask of a worker that
+// has at least one comparable choice. A card of the engine keeps its own layout.
+export function usesChoiceBubbles(d: { kind: string }, choices: readonly unknown[]): boolean {
+  return d.kind === "ask" && choices.length > 0;
+}
+
+// The letter each choice shows on its bubble and its button. A record whose ids are all unique A to F ids keeps them, so the
+// letter is the identifier the report and `apm-flow decide` use. Any other record (number ids, named ids, more than six
+// choices) gets letters in display order, then a number after Z, so every label is unique. The letter is a display
+// label only: a button answers with the original id.
+export function choiceLetters(choices: readonly { id: string }[]): Map<string, string> {
+  const ids = choices.map((o) => o.id);
+  if (ids.every((id) => /^[A-F]$/.test(id)) && new Set(ids).size === ids.length) return new Map(ids.map((id) => [id, id]));
+  return new Map(choices.map((o, i) => [o.id, i < 26 ? String.fromCharCode(65 + i) : String(i + 1)]));
+}
+
+// The fields that a tap on a choice sends with `apm.decide`: the original option id, and the trimmed note when the shared
+// note field is open as a note field (`noteOpen`) and has text. The field of a reply or another required answer is that
+// answer itself, so the caller passes `noteOpen` false for it.
+export function choiceDecideInput(optionId: string, note: string, noteOpen: boolean): { option: string; note?: string } {
+  const typed = noteOpen ? note.trim() : "";
+  return typed ? { option: optionId, note: typed } : { option: optionId };
 }
 
 // The pattern a rule-gap card shows in its field: the draft the user typed for the same proposed pattern, else the proposal.

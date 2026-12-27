@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { createI18n, t, type Catalog } from "../client/i18n/index.ts";
 import { mergeSharedCatalogs } from "../client/i18n/catalogs/index.ts";
 import { CATALOGS } from "../client/i18n/catalogs/index.ts";
-import { decisionFactLines, decisionOptionParts, decisionQuestion, decisionTitleText, displayOptionLabel, groupDecisionOptions, optionalNote, recAttribution } from "../client/recommendation.ts";
+import { choiceDecideInput, choiceLetters, decisionFactLines, decisionOptionParts, decisionQuestion, decisionTitleText, displayOptionLabel, groupDecisionOptions, recAttribution, usesChoiceBubbles } from "../client/recommendation.ts";
 import sharedEn from "../shared/i18n/catalogs/en.mjs";
 import sharedZhCN from "../shared/i18n/catalogs/zh-CN.mjs";
 import { decisionSchema } from "../shared/panel.ts";
@@ -148,14 +148,47 @@ test("a stalled card keeps Retry as its choice and parks Park it apart", () => {
   assert.equal(grouped.primary?.id, "retry");
 });
 
-test("optionalNote: an ask choice takes a note; workflow, close, needsNote options and engine cards do not", () => {
-  const ask = { kind: "ask" };
-  assert.equal(optionalNote(ask, { id: "B" }), true);
-  assert.equal(optionalNote(ask, { id: "agent-7" }), true);
-  for (const id of ["reply", "block", "park", "hold", "wait", "drop", "mine", "close"]) assert.equal(optionalNote(ask, { id }), false, id);
-  assert.equal(optionalNote(ask, { id: "B", needsNote: true }), false);
-  assert.equal(optionalNote({ kind: "stalled" }, { id: "retry" }), false);
-  assert.equal(optionalNote({ kind: "quota" }, { id: "A" }), false);
+test("usesChoiceBubbles: only an ask of a worker with at least one choice", () => {
+  assert.equal(usesChoiceBubbles({ kind: "ask" }, [{ id: "A" }]), true);
+  assert.equal(usesChoiceBubbles({ kind: "ask" }, []), false, "a reply-only ask keeps its reply action");
+  assert.equal(usesChoiceBubbles({ kind: "stalled" }, [{ id: "retry" }]), false);
+  assert.equal(usesChoiceBubbles({ kind: "quota" }, [{ id: "A" }]), false);
+});
+
+test("choiceLetters: unique A to F ids keep their letters; any other record gets letters in display order", () => {
+  const map = (ids: string[]) => [...choiceLetters(ids.map((id) => ({ id })))];
+  assert.deepEqual(map(["A", "B", "C"]), [["A", "A"], ["B", "B"], ["C", "C"]]);
+  assert.deepEqual(map(["B", "D"]), [["B", "B"], ["D", "D"]], "a gap in the letters is kept: the letter is the id the report uses");
+  assert.deepEqual(map(["1", "2", "3"]), [["1", "A"], ["2", "B"], ["3", "C"]]);
+  assert.deepEqual(map(["alias", "agent-7"]), [["alias", "A"], ["agent-7", "B"]]);
+  assert.deepEqual(map(["A", "G"]), [["A", "A"], ["G", "B"]], "one id outside A to F makes the whole record display letters");
+  const six = map(["A", "B", "C", "D", "E", "F"]);
+  assert.deepEqual(six.map(([, l]) => l), ["A", "B", "C", "D", "E", "F"]);
+  const many = [...choiceLetters(Array.from({ length: 30 }, (_, i) => ({ id: `opt-${i}` })))].map(([, l]) => l);
+  assert.equal(new Set(many).size, 30, "every label is unique after Z");
+  assert.equal(many[25], "Z");
+  assert.equal(many[26], "27");
+});
+
+test("choiceDecideInput: the original id always, the trimmed note only from the note field", () => {
+  assert.deepEqual(choiceDecideInput("alias", "  keep it  ", true), { option: "alias", note: "keep it" });
+  assert.deepEqual(choiceDecideInput("alias", "   ", true), { option: "alias" });
+  assert.deepEqual(choiceDecideInput("alias", "", true), { option: "alias" });
+  assert.deepEqual(choiceDecideInput("alias", "a reply that is not a note", false), { option: "alias" });
+  assert.deepEqual(choiceDecideInput("3", "x", true), { option: "3", note: "x" }, "a number id goes as it is, never as its display letter");
+});
+
+test("DecisionCard shows worker choices as bubbles with one letter row, one note control and one Reply other", () => {
+  const src = readFileSync(new URL("../client/NeedsYou.tsx", import.meta.url), "utf8");
+  assert.match(src, /const bubbles = usesChoiceBubbles\(d, choices\)/);
+  assert.match(src, /label=\{letters\.get\(o\.id\) \?\? o\.id\} a11y=\{answerA11y\(o\)\}/, "a letter button answers with its option and names it");
+  assert.match(src, /decide\(\{ repo, id: d\.id, \.\.\.choiceDecideInput\(o\.id, note, noteOnly\) \}\)/, "the RPC carries the option id, never the letter");
+  assert.match(src, /label=\{t\("needsYou\.decision\.replyOther"\)\}/);
+  assert.equal(src.match(/needsYou\.decision\.addNote"/g)?.length, 1, "one Add note control");
+  assert.doesNotMatch(src, /addNoteFor|optionalNote\(/, "no per-option note icon");
+  assert.match(src, /usesChoiceBubbles\(d, choices\) && o\.id === "reply"/, "Reply moves into the letter row once");
+  assert.match(src, /useSupervisorRow\(p\.status && noteShownByMark \? \{ \.\.\.p\.status, note: null \} : p\.status\)/, "the status tag drops a note that the mark shows");
+  assert.match(src, /\{marked && recommendedWorkflow && recommendedWorkflow !== replyOption \? <RecommendedMark/, "a recommended Reply other shows its mark above the row, not again below");
 });
 
 test("a card with workflow options only has no primary choice", () => {

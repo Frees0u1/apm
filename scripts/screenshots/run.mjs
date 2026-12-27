@@ -225,7 +225,7 @@ async function recordFrames(browser, tmp, name, size, theme) {
     throw new Error("count is wide only: the phone layout has no Answer button in the fixture inbox");
   } else if (name === "count") {
     const answerRe = patternFromTemplate(
-      await tr(page, "needsYou.decision.answerA11y", "Answer d-7: Keep an alias, __ANY__", { id: "d-7", label: "Keep an alias", effect: "__ANY__" }),
+      await tr(page, "needsYou.decision.answerA11y", "Answer d-7: A. Keep an alias, __ANY__", { id: "d-7", label: "A. Keep an alias", effect: "__ANY__" }),
       { __ANY__: ".*" },
       false,
     );
