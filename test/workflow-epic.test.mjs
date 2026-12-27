@@ -7,7 +7,13 @@ import test from "node:test";
 import { EPIC_LABEL, EPIC_LABEL_DEF } from "../shared/config-schema.mjs";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { admit, gatherAdmitContext } from "../workflow/lib/engine/admit.mjs";
-import { fill } from "../workflow/lib/engine/queue.mjs";
+import { enqueueJobs, fill } from "../workflow/lib/engine/queue.mjs";
+import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
+import { openDecisions } from "../workflow/lib/engine/decisions.mjs";
+import * as runs from "../workflow/lib/engine/runs.mjs";
+import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
+import { readQueue, tick } from "../workflow/lib/engine/tick.mjs";
+import { readNotifyLog } from "../workflow/lib/notify.mjs";
 import { PARKED_LABEL, parkedReason, parkedWork } from "../workflow/lib/parked.mjs";
 import { unexplainedBlocked } from "../workflow/lib/engine/blocked.mjs";
 import { planJobs, readySkipped } from "../workflow/lib/engine/planning.mjs";
@@ -196,6 +202,35 @@ test("review: a Ready split child that is also Manual still names the parked epi
   const tree = parkedTree().map((i) => (i.number === 10 ? { ...i, labels: [{ name: "Ready" }, { name: "Manual" }] } : i));
   const { engine, snap } = engineFor(t, tree);
   assert.deepEqual(readySkipped(engine, snap, readyFromSnapshot(snap, config), []).map((s) => [s.issue, s.reason]).find(([n]) => n === 10), [10, "Manual; parked epic #1"]);
+});
+
+test("AC-5: a tick on a parked epic leaves a running run alone and makes no decision card and no notification", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-parked-tick-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const clock = Date.parse("2026-12-06T10:00:00Z");
+  const mem = memoryBackend();
+  const handle = await mem.create({ run: "r-live", title: "Implementer", cwd: "/tmp/wt", prompt: "go", provider: "claude", model: "sonnet", labels: { "apm.repo": "acme/widgets", "apm.run": "r-live" } });
+  runs.createRun(dir, runs.newRun({ run: "r-live", repo: "acme/widgets", issue: 10, role: "implementer", backend: { ...handle, kind: "memory" } }, clock), clock);
+  runs.transition(dir, "r-live", "starting", {}, clock);
+  runs.transition(dir, "r-live", "running", {}, clock);
+  const tree = parkedTree().map((i) => (i.number === 10 ? { ...i, labels: [{ name: "Working" }] } : i));
+  const snap = { v: 1, repo: "acme/widgets", at: new Date(clock).toISOString(), defaultBranch: "main", issues: tree, prs: [] };
+  writeSnapshot(dir, snap);
+  // A queued planner for parked item 12: it waits, it does not start and it asks nobody.
+  enqueueJobs(dir, [{ role: "planner", issue: 12, phase: "plan" }], clock);
+  const engine = {
+    dir, state: filesState(dir), config, repo: "acme/widgets", now: () => clock, backends: { memory: mem },
+    launcher: { backend: "memory", build: (job) => ({ prompt: `work ${job.role}`, cwd: "/tmp/wt", title: "Work" }) },
+    github: { refresh: () => ({ ...snap }) },
+    gh: {},
+  };
+  const res = await tick(engine);
+  assert.equal(runs.readRun(dir, "r-live").state, "running", "the running run continues");
+  assert.equal(res.started.some((s) => s.job.issue === 12), false, "no new start on parked work");
+  assert.ok(res.refused.some((r) => r.job.issue === 12 && r.reasons.some((x) => x.startsWith("parked epic #1:"))));
+  assert.equal(readQueue(dir).length, 1, "the job stays queued for the release");
+  assert.deepEqual(openDecisions(engine.state), [], "parking alone opens no decision card");
+  assert.deepEqual(readNotifyLog(dir), [], "parking alone sends no notification");
 });
 
 function trackerGh(issues) {
