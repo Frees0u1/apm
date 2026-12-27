@@ -337,6 +337,9 @@ test("planState: a trusted apm:stage-accepted comment makes a valid plan stale, 
   const stale = planState(withItem(accepted("apm-bot[bot]", true)), appConfig);
   assert.equal(stale.state, "stale");
   assert.equal(stale.since, "2026-02-01T00:00:00Z");
+  // The merge cleanup of a PR with `Refs #n` posts the marker alone, with no decision marker (merge.mjs).
+  const merged = { ...accepted("apm-bot[bot]", true), body: "<!-- apm:stage-accepted -->\nMerged stage PR #30 at abc by the APM engine." };
+  assert.equal(planState(withItem(merged), appConfig).state, "stale");
   assert.equal(planState(withItem(accepted("mallory", false)), appConfig).ok, true, "a stranger's marker does not count");
   // A plan posted after the acceptance is valid again.
   const replanned = issue(5, ["Ready"], { items: [accepted("apm-bot[bot]", true), planItem({ at: "2026-02-02T00:00:00Z" })] });

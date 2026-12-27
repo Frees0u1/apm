@@ -3,13 +3,199 @@
   "title": "APM follow-up report",
   "type": "object",
   "additionalProperties": false,
-  "required": ["v", "run", "status", "summary", "changes", "action"],
+  "required": [
+    "v",
+    "run",
+    "status",
+    "summary",
+    "needsYou",
+    "items",
+    "metrics",
+    "changes",
+    "action"
+  ],
   "properties": {
-    "v": { "const": 1 },
-    "run": { "type": "string", "pattern": "^[\\w.:-]{1,64}$" },
-    "status": { "enum": ["on-track", "needs-attention", "done", "unknown"] },
-    "summary": { "type": "string", "minLength": 1 },
-    "changes": { "type": "array", "items": { "type": "string" } },
-    "action": { "anyOf": [{ "type": "string" }, { "type": "null" }] }
+    "v": {
+      "const": 2
+    },
+    "run": {
+      "type": "string",
+      "pattern": "^[\\w.:-]{1,64}$"
+    },
+    "status": {
+      "enum": [
+        "on-track",
+        "needs-attention",
+        "done",
+        "unknown"
+      ]
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "pattern": "^[^\\r\\n]+$"
+    },
+    "needsYou": {
+      "type": "array",
+      "maxItems": 5,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ref",
+          "reason",
+          "action"
+        ],
+        "properties": {
+          "ref": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind",
+                  "number"
+                ],
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "issue",
+                      "pr"
+                    ]
+                  },
+                  "number": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "action": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    "items": {
+      "type": "array",
+      "maxItems": 12,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ref",
+          "title",
+          "stage",
+          "blocker",
+          "next"
+        ],
+        "properties": {
+          "ref": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "number"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "issue",
+                  "pr"
+                ]
+              },
+              "number": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "stage": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 24
+          },
+          "blocker": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "next": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    "metrics": {
+      "type": "array",
+      "maxItems": 5,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "label",
+          "value"
+        ],
+        "properties": {
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32
+          },
+          "value": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 24
+          }
+        }
+      }
+    },
+    "changes": {
+      "type": "array",
+      "maxItems": 5,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100
+      }
+    },
+    "action": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
   }
 }

@@ -8,7 +8,7 @@ import { compactForYou, forYouOf } from "../server/for-you.ts";
 import { partOf } from "../server/apm.ts";
 import { placePrReview } from "../shared/review-placement.mjs";
 import { hasIssueEngineWait } from "../shared/cards.ts";
-import { forYouFeedSchema, forYouSchema, inboxItems, inboxSchema, needsAttention, runsFeedSchema, runtimeFeedSchema, type Inbox, type RunRow } from "../shared/panel.ts";
+import { followUpReportSchema, forYouFeedSchema, forYouSchema, inboxItems, inboxSchema, needsAttention, runsFeedSchema, runtimeFeedSchema, type Inbox, type RunRow } from "../shared/panel.ts";
 
 const AT = "2026-12-24T10:00:00.000Z";
 const REPO = "acme/widgets";
@@ -219,4 +219,23 @@ test("compact for-you keeps an empty action of a follow-up report and drops only
   };
   assert.equal((card("").needsYou.items[0] as { report: { action: string | null } }).report.action, "");
   assert.equal((card(null).needsYou.items[0] as { report: { action: string | null } }).report.action, null);
+});
+
+test("compact for-you keeps every v2 part of the latest report and of the history, and leaves out empty groups", () => {
+  const model = forYouModel();
+  const v2 = {
+    at: AT, status: "needs-attention", v: 2, summary: "Two wait on you.", changes: ["PR 4 merged"], action: "Look at #9",
+    needsYou: [{ ref: { kind: "pr" as const, number: 5 }, reason: "Approval waits", action: "Approve" }, { ref: null, reason: "No ref", action: "Decide" }],
+    items: [{ ref: { kind: "issue" as const, number: 12 }, title: "Short", stage: "Working", blocker: null, next: "Review" }],
+    metrics: [{ label: "Asks", value: "4, down 2" }],
+  };
+  const older = { ...v2, at: "2026-12-23T10:00:00.000Z", needsYou: [], items: [], metrics: [], changes: [], action: null };
+  const legacy = { at: "2026-12-22T10:00:00.000Z", status: "on-track", summary: "old", changes: ["c"], action: null, needsYou: [], items: [], metrics: [] };
+  const compact = forYouSchema.parse(compactForYou({ ...model, followUps: [{ ...model.followUps![0], reports: [legacy, older, v2] }], needsYou: { ...model.needsYou, items: [] } }));
+  assert.deepEqual(compact.followUps![0].reports, [legacy, older, v2].map((r) => followUpReportSchema.parse(r)));
+  // An empty group is left out of the wire event, and the legacy entry carries no `v`.
+  const wire = compactForYou({ ...model, followUps: [{ ...model.followUps![0], reports: [legacy, older] }], needsYou: { ...model.needsYou, items: [] } }) as { followUps: { reports: Record<string, unknown>[] }[] };
+  const [l, o] = wire.followUps[0].reports;
+  assert.deepEqual(Object.keys(l).sort(), ["at", "changes", "status", "summary"]);
+  assert.deepEqual(Object.keys(o).sort(), ["at", "status", "summary", "v"]);
 });
