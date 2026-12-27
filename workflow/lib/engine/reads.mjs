@@ -2,7 +2,7 @@
 // `usage: true` exits 2) when there is nothing to show, so the CLI only prints. The supervisor works from these
 // instead of reading the state directory by hand.
 import { readSession } from "../supervisor-session.mjs";
-import { formatDenials } from "../denial-shape.mjs";
+import { formatDenials, formatMissing } from "../denial-shape.mjs";
 import { quiesceCommand } from "../quiesce-cli.mjs";
 import { attentionRuns, formatAsks, formatDecision, formatEngineStatus, formatRun, queuedList } from "./cli.mjs";
 import * as decisions from "./decisions.mjs";
@@ -137,7 +137,7 @@ export function engineRead(sub, dir, { flag, option, positional }, usageLine) {
     // The denials of the broker and the `missing` list of a follow-up report, each only when not empty.
     const refused = [
       ...(r.denials?.length ? [`  denials: ${formatDenials(r.denials)}`] : []),
-      ...(r.missing ?? []).map((m) => `  missing: ${m.what} (${m.source}, ${m.provider}): ${m.reason}`),
+      ...formatMissing(r.missing),
     ];
     return { out: `${[formatRun(r), ...refused].join("\n")}\n${events.map((e) => `  ${e.at} ${e.kind}${e.to ? ` ${e.from ?? "-"} -> ${e.to}` : ""}${e.note ? ` (${e.note})` : ""}${e.by ? ` by ${e.by}` : ""}`).join("\n")}` };
   }

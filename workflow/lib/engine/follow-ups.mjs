@@ -2,6 +2,7 @@
 // again and again (one record in the `follow-ups` state document). The record lives in the engine state only: nothing
 // here reads or writes GitHub, because the text can be private.
 import { utcDay } from "../../../shared/helpers.mjs";
+import { formatMissing } from "../denial-shape.mjs";
 import { listRuns, ownsTarget } from "./runs.mjs";
 import { readQueue } from "./store.mjs";
 import { engineState, stateOf } from "./state/index.mjs";
@@ -412,7 +413,7 @@ export function formatFollowUp(f) {
     ...(f.schedule && f.scheduleOn ? [`  next report: ${f.nextReportAt ?? "not set yet"}`] : []),
     ...(f.lastSkip ? [`  last skip: ${f.lastSkip.at} ${f.lastSkip.reason}`] : []),
     ...(f.seenAt ? [`  seen: ${f.seenAt}`] : []),
-    ...(f.reports?.at(-1)?.missing ?? []).map((m) => `  missing: ${m.what} (${m.source}, ${m.provider}): ${m.reason}`),
+    ...formatMissing(f.reports?.at(-1)?.missing),
   ].join("\n");
 }
 

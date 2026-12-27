@@ -82,7 +82,7 @@ test("the handler accepts only sub-commands the manifest scopes: writes are the 
 test("the library and the CLI handler import no GitHub module", async () => {
   const { readFileSync } = await import("node:fs");
   const lib = readFileSync(new URL("../workflow/lib/engine/follow-ups.mjs", import.meta.url), "utf8");
-  assert.deepEqual([...lib.matchAll(/^import .* from "(.*)"/gm)].map((m) => m[1]), ["../../../shared/helpers.mjs", "./runs.mjs", "./store.mjs", "./state/index.mjs"]);
+  assert.deepEqual([...lib.matchAll(/^import .* from "(.*)"/gm)].map((m) => m[1]), ["../../../shared/helpers.mjs", "../denial-shape.mjs", "./runs.mjs", "./store.mjs", "./state/index.mjs"]);
 });
 
 test("the report schema file is the engine's constant, and the validator agrees with it on samples (AC-4)", async () => {
@@ -153,6 +153,22 @@ test("record: a v3 report keeps `missing` and `v: 3`; v1 and v2 entries have no 
   assert.deepEqual([a.v, "missing" in a], [2, false]);
   assert.deepEqual([b.v, b.missing], [3, missing]);
   assert.match(formatFollowUp(getFollowUp(st, f.id)), /missing: gh pr list \(sandbox, codex\): network blocked/);
+});
+
+test("`missing:` lines hide a private path or a token in `what` and `reason`, in follow-up show and engine run (review finding 1)", async () => {
+  const { formatMissing } = await import("../workflow/lib/denial-shape.mjs");
+  const { recordFollowUpReport } = await import("../workflow/lib/engine/follow-ups.mjs");
+  const st = memoryState({ now: () => NOW });
+  const f = addFollowUp(st, { title: "t", question: "q" }, { by: "maintainer", now: NOW });
+  const base = { v: 3, status: "on-track", summary: "h", needsYou: [], items: [], metrics: [], changes: [], action: null };
+  const missing = [{ what: "cat /Users/alice/notes.txt", reason: "sandbox refused", provider: "codex", source: "sandbox" }, { what: "git fetch", reason: "no rule", provider: "codex", source: "broker" }];
+  recordFollowUpReport(st, f.id, { ...base, missing }, { run: "r1", now: NOW });
+  const shown = formatFollowUp(getFollowUp(st, f.id));
+  assert.doesNotMatch(shown, /alice|\/Users/);
+  assert.match(shown, /missing: \(redacted\) \(sandbox, codex\): sandbox refused/);
+  assert.match(shown, /missing: git fetch \(broker, codex\): no rule/);
+  assert.deepEqual(formatMissing(missing), shown.split("\n").filter((l) => l.startsWith("  missing:")));
+  assert.deepEqual(formatMissing(undefined), []);
 });
 
 test("the board schema reads a v3 entry with `missing` and a v2 entry as an empty list (AC-7)", async () => {
