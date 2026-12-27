@@ -263,14 +263,20 @@ test("migrateGrants --apply: a second run writes nothing and records no event", 
   assert.deepEqual(seen, []);
 });
 
-test("migrateGrants --apply: a failed validation leaves the file as it was", () => {
-  const { store } = withGrants(`grants:\n  - { id: g1, role: implementer, pattern: "cat *", until: "soon", by: alice, at: "2026-12-01T00:00:00Z" }\n`);
-  const before = read(store.permissionsFile);
+test("migrateGrants: a grant that the entry rules refuse is skipped by id in both modes, and the others still move", () => {
+  const { store } = withGrants(`grants:\n  - { id: g-soon, role: implementer, pattern: "cat *", until: "soon", by: alice, at: "2026-12-01T00:00:00Z" }\n  - { id: g-noby, role: implementer, pattern: "ls", at: "2026-12-01T00:00:00Z" }\n  - { id: g-ok, role: implementer, pattern: "git log", by: alice, at: "2026-12-01T00:00:00Z" }\n`);
+  const plan = store.migrateGrants();
+  assert.deepEqual(plan.items.map((i) => i.grant.id), ["g-ok"]);
+  assert.deepEqual(plan.skipped.map((s) => s.id), ["g-soon", "g-noby"]);
+  assert.match(plan.skipped[0].reason, /until/);
+  assert.match(plan.skipped[1].reason, /by/);
   const seen = [];
-  store.event = (type) => seen.push(type);
-  assert.throws(() => store.migrateGrants({ apply: true, by: "alice" }), /not written/);
-  assert.equal(read(store.permissionsFile), before);
-  assert.deepEqual(seen, []);
+  store.event = (type, fields) => seen.push(fields.grant.id);
+  store.migrateGrants({ apply: true, by: "alice" });
+  const file = YAML.parse(read(store.permissionsFile));
+  assert.deepEqual(file.grants.map((g) => g.id), ["g-soon", "g-noby"]);
+  assert.deepEqual(file.entries.map((e) => e.id), ["g-ok"]);
+  assert.deepEqual(seen, ["g-ok"]);
 });
 
 test("migrateGrants: a file that is not valid YAML is refused and left as it is", () => {
@@ -283,7 +289,7 @@ test("migrateGrants: a file that is not valid YAML is refused and left as it is"
 
 test("migrateGrants: a grant id that an entry uses gets a fresh id; a grant with no pattern stays", () => {
   const { store } = withGrants(`grants:\n  - { id: same, role: implementer, pattern: "cat *", by: alice, at: "2026-12-01T00:00:00Z" }\n  - { id: bad, role: implementer, by: alice, at: "2026-12-01T00:00:00Z" }\nentries:\n  - { id: same, role: planner, pattern: "ls", decision: deny, by: alice, at: "2026-12-02T00:00:00Z" }\n`);
-  assert.deepEqual(store.migrateGrants().skipped, ["bad"]);
+  assert.deepEqual(store.migrateGrants().skipped, [{ id: "bad", reason: "no role or pattern" }]);
   store.migrateGrants({ apply: true, by: "alice" });
   const file = YAML.parse(read(store.permissionsFile));
   assert.deepEqual(file.grants.map((g) => g.id), ["bad"]);
@@ -293,17 +299,24 @@ test("migrateGrants: a grant id that an entry uses gets a fresh id; a grant with
 test("migrateGrants: the broker decides the same for each pattern before and after, per provider, role and time", async () => {
   const { decide } = await import("../workflow/lib/broker.mjs");
   const { rolePolicy } = await import("../workflow/lib/policy.mjs");
-  const { store } = withGrants();
+  const { store, advance } = withGrants(GRANTS.replace("entries:\n", `  - { id: g-soon, role: implementer, pattern: "df *", until: "2026-12-26T11:00:00Z", by: alice, at: "2026-12-01T00:00:00Z" }\nentries:\n`));
   const ctx = { worktree: "/r/.worktrees/issue-1", repo: "/r", commands: { test: "npm test" }, checks: {}, verification: [] };
-  const commands = ["cat x", "ls /tmp", "npm view left-pad", "npm view other", "git log -1", "git diff", "git status", "git branch -a", "curl example.com"];
-  const decisions = (now) => ["claude", "codex"].flatMap((provider) => ["implementer", "planner"].flatMap((role) => commands.map((command) => {
-    const d = decide({ run: { role, provider }, policy: rolePolicy({}, role), grants: store.localPermissions(), request: { id: "p", provider, name: "Bash", kind: "tool", input: { command } }, ctx: { ...ctx, now } });
-    return `${provider} ${role} ${command}: ${d.decision} tier ${d.tier}`;
-  })));
-  const before = decisions();
-  assert.ok(new Set(before.map((l) => l.split(": ")[1])).size >= 3, "the fixture covers several decisions");
+  const commands = ["cat x", "ls /tmp", "npm view left-pad", "npm view other", "git log -1", "git diff", "git status", "git branch -a", "curl example.com", "df -h"];
+  // The store clock and the broker clock are set to the same time: one before the `until` of g-soon, one after it.
+  const inForce = Date.parse("2026-12-26T10:00:00Z");
+  const expired = Date.parse("2026-12-26T12:00:00Z");
+  const decisions = (now) => {
+    advance(now - store.now());
+    return ["claude", "codex"].flatMap((provider) => ["implementer", "planner"].flatMap((role) => commands.map((command) => {
+      const d = decide({ run: { role, provider }, policy: rolePolicy({}, role), grants: store.localPermissions(), request: { id: "p", provider, name: "Bash", kind: "tool", input: { command } }, ctx: { ...ctx, now } });
+      return `${provider} ${role} ${command}: ${d.decision} tier ${d.tier}`;
+    })));
+  };
+  const before = [decisions(inForce), decisions(expired)];
+  assert.notDeepEqual(before[0], before[1], "the grant with an until in force changes the decision when it expires");
+  assert.ok(new Set(before[0].map((l) => l.split(": ")[1])).size >= 3, "the fixture covers several decisions");
   store.migrateGrants({ apply: true, by: "alice" });
-  assert.deepEqual(decisions(), before);
+  assert.deepEqual([decisions(inForce), decisions(expired)], before);
 });
 
 test("migrateGrants: the grant warning names migrate --apply and stops after the move", () => {
@@ -325,6 +338,17 @@ test("migrateGrants: a rule with no id keeps its own guidance in the warning", (
   assert.match(rules, /^warning: old permission formats in use: 1 rule\(s\) with no id\./);
   assert.match(rules, /give each rule an `id:`/);
   assert.doesNotMatch(rules, /migrate --apply/);
+});
+
+test("migrate command: a repository with only skipped grants still prints its name and the reason", () => {
+  const { store } = withGrants(`grants:\n  - { id: g-soon, role: implementer, pattern: "cat *", until: "soon", by: alice, at: "2026-12-01T00:00:00Z" }\n`);
+  fs.mkdirSync(store.profilesDir, { recursive: true });
+  fs.writeFileSync(store.profileFile("main"), "# main\n");
+  fs.writeFileSync(path.join(store.dir, "active"), "main\n");
+  const out = migrate(store, { stateDir: store.stateDir, ghFor: () => null }).out;
+  assert.match(out, /acme\/widgets: permission grants: 0 to migrate/);
+  assert.match(out, /g-soon {2}skipped: .*until/);
+  assert.doesNotMatch(out, /before 0\.7\.4/, "nothing moves, so no version warning");
 });
 
 test("migrate command: dry run and --apply print each grant, the total and the 0.7.4 warning; JSON stays valid", () => {

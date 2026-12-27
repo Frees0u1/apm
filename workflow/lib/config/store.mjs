@@ -572,7 +572,7 @@ export class ConfigStore {
       const allows = entries.filter((e) => e?.decision === "allow");
       grants.toJSON().forEach((g, index) => {
         if (!g || typeof g.role !== "string" || typeof g.pattern !== "string") {
-          skipped.push(g?.id ?? `grants.${index}`);
+          skipped.push({ id: g?.id ?? `grants.${index}`, reason: "no role or pattern" });
           return;
         }
         const twin = allows.find((e) => same(e, g));
@@ -580,12 +580,19 @@ export class ConfigStore {
         // A grant id never collides with an entry id in a valid file; a damaged file gets a fresh id.
         let id = g.id;
         while (!id || taken.has(id)) id = `perm-${crypto.randomBytes(3).toString("hex")}`;
-        taken.add(id);
         const entry = {};
         for (const [k, v] of Object.entries({ ...g, id })) {
           entry[k] = v;
           if (k === "pattern") entry.decision = "allow";
         }
+        // A grant that the entry rules refuse (an `until` that is no ISO time, no `by`) stays a grant and is named here, so
+        // the dry run predicts it and the other grants still move.
+        const bad = [...validateValue(entry, PERMISSION_ENTRY, ["entry"]).errors, ...localEntryErrors(entry, "entry")];
+        if (bad.length) {
+          skipped.push({ id: g.id ?? `grants.${index}`, reason: bad.join("; ") });
+          return;
+        }
+        taken.add(id);
         allows.push(entry);
         items.push({ grant: g, id, action: "move", entry, index });
       });

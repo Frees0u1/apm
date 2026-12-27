@@ -606,7 +606,7 @@ function formatPermissions(p, { applied = false } = {}) {
   const merges = p.items.length - moves;
   const lines = p.items.map((i) => `  ${i.grant.id ?? "(no id)"}  ${i.action === "move" ? `${applied ? "moved" : "moves"} to entry ${i.id}` : `${applied ? "removed" : "removes"} (same as entry ${i.id})`}  ${i.grant.role}: ${i.grant.pattern}`);
   const head = `${p.repo}: permission grants: ${p.items.length} ${applied ? "migrated" : "to migrate"} (${moves} to allow entries, ${merges} already entries)`;
-  return [p.items.length ? head : null, ...lines, ...p.skipped.map((s) => `  ${s}  skipped: no role or pattern`), ...p.errors.map((e) => `  ${p.repo}: ${e}`), p.items.length ? GRANT_MIGRATION_WARNING : null].filter(Boolean).join("\n");
+  return [p.items.length || p.skipped.length ? head : null, ...lines, ...p.skipped.map((s) => `  ${s.id}  skipped: ${s.reason}`), ...p.errors.map((e) => `  ${p.repo}: ${e}`), p.items.length ? GRANT_MIGRATION_WARNING : null].filter(Boolean).join("\n");
 }
 const githubFor = (dir) => (repoSlug(dir).startsWith("local/") ? null : makeGh(dir));
 const storeOf = (r) => new ConfigStore({ root: r.path, slug: r.slug });
