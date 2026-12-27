@@ -45,6 +45,14 @@ export function imageKind(buffer, ext) {
 
 const inside = (root, file) => file === root || file.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
 
+function validPixels(data, pixels) {
+  const raw = zlib.inflateSync(Buffer.concat(pixels), { maxOutputLength: 128 * 1024 * 1024 });
+  const channels = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[data[25]];
+  const stride = 1 + Math.ceil(data.readUInt32BE(16) * channels * data[24] / 8);
+  if (data[28] === 1) return raw.length > 0;
+  return data[28] === 0 && raw.length === stride * data.readUInt32BE(20);
+}
+
 // Check the complete chunk stream, including the compressed data and the end marker.
 function validPng(data, original) {
   if (!imageKind(data, ".png") || data.length < 45 || original.length < 24 ||
@@ -62,18 +70,14 @@ function validPng(data, original) {
     if (type === "IDAT") pixels.push(data.subarray(offset + 8, end));
     if (type === "IEND") {
       if (size !== 0 || end + 4 !== data.length || !pixels.length) return false;
-      const raw = zlib.inflateSync(Buffer.concat(pixels), { maxOutputLength: 128 * 1024 * 1024 });
-      const channels = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[data[25]];
-      const stride = 1 + Math.ceil(data.readUInt32BE(16) * channels * data[24] / 8);
-      if (data[28] === 1) return raw.length > 0;
-      return data[28] === 0 && raw.length === stride * data.readUInt32BE(20);
+      return validPixels(data, pixels);
     }
     offset = end + 4;
   }
   return false;
 }
 
-function optimizePngs(contents, names, log, run) {
+function optimizePngs(contents, names, log, run = spawnSync) {
   let missing = false;
   return contents.map((original, index) => {
     const name = names[index];
@@ -103,8 +107,17 @@ function optimizePngs(contents, names, log, run) {
   });
 }
 
+function assetOrigin(cwd) {
+  const origin = git(cwd, ["remote", "get-url", "origin"]);
+  if (origin.status !== 0) throw new Error("this checkout has no `origin` remote");
+  const url = origin.stdout.trim();
+  const slug = slugOfUrl(url);
+  if (!slug) throw new Error("cannot read owner/name from origin");
+  return { url, slug };
+}
+
 // `root` is the worktree top level; it defaults to `git rev-parse --show-toplevel` in `cwd`.
-export function pushPrAssets({ cwd, pr, files, agent = "apm", attempts = 3, log = () => {}, root, runOptimizer = spawnSync }) {
+export function pushPrAssets({ cwd, pr, files, agent = "apm", attempts = 3, log = () => {}, root, runOptimizer }) {
   if (!Number.isInteger(pr) || pr < 1) throw new Error("pr-assets push <pr> <file...>: <pr> is a PR number");
   if (!files.length) throw new Error("pr-assets push <pr> <file...>: name at least one file");
   const sources = files.map((f) => path.resolve(cwd, f));
@@ -133,11 +146,7 @@ export function pushPrAssets({ cwd, pr, files, agent = "apm", attempts = 3, log 
     assertPublicText(path.basename(f));
     return data;
   });
-  const origin = git(cwd, ["remote", "get-url", "origin"]);
-  if (origin.status !== 0) throw new Error("this checkout has no `origin` remote");
-  const url = origin.stdout.trim();
-  const slug = slugOfUrl(url);
-  if (!slug) throw new Error(`cannot read owner/name from origin ${url}`);
+  const { url, slug } = assetOrigin(cwd);
   const names = sources.map((f) => path.basename(f));
   if (new Set(names).size !== names.length) throw new Error("two files share a name; rename one so neither overwrites the other");
   const contents = optimizePngs(originals, names, log, runOptimizer);
