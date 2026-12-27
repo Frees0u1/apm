@@ -953,7 +953,7 @@
       "count": 6
     },
     "no-nested-ternary": {
-      "count": 3
+      "count": 2
     }
   },
   "workflow/lib/engine/drop.mjs": {

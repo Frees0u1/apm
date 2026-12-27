@@ -66,12 +66,14 @@ const followUpReask = (run, rejected) =>
   `Your run ended without a valid answer${rejected ? ` (yours was rejected: ${rejected})` : ""}. Respond again with only your final answer: one \`\`\`${FOLLOW_UP_FENCE} fenced JSON block as your instructions describe, with "run": "${run}", nothing else. Do not write any file and do not post anything to GitHub.`;
 export const reask = (run, planProblem = null, rejected = null, role = null) =>
   role === "follow-up" ? followUpReask(run, rejected) : reportReask(run, planProblem, rejected, role);
-const reportReask = (run, planProblem, rejected, role) =>
-  planProblem
-    ? `Your plan was not accepted: ${planProblem}. Respond again with your whole report: the plan with its corrected \`\`\`${PLAN_FENCE} block, then the \`\`\`${FENCE} block, nothing after it. If it is too long for a message, write it to ${outboxRel(run)} in your worktree and still end with the block.`
-    : role === "verifier"
-      ? `Your run ended without a valid apm-report block${rejected ? ` (yours was rejected: ${rejected})` : ""}. Respond again with only your final report directly in your message: one \`\`\`${FENCE} fenced JSON block as the report contract in your instructions describes, nothing else. Do not write any report file.${schemaText()}`
-      : `Your run ended without a valid apm-report block${rejected ? ` (yours was rejected: ${rejected})` : ""}. Respond again with only your final report: one \`\`\`${FENCE} fenced JSON block as the report contract in your instructions describes, nothing else. If the details are too long for a message, write the whole report to ${outboxRel(run)} in your worktree and still end with the block.${schemaText()}`;
+const reportReask = (run, planProblem, rejected, role) => {
+  if (planProblem) return `Your plan was not accepted: ${planProblem}. Respond again with your whole report: the plan with its corrected \`\`\`${PLAN_FENCE} block, then the \`\`\`${FENCE} block, nothing after it. If it is too long for a message, write it to ${outboxRel(run)} in your worktree and still end with the block.`;
+  const lead = `Your run ended without a valid apm-report block${rejected ? ` (yours was rejected: ${rejected})` : ""}.`;
+  // A planner's report is the plan, then the block: only the whole report answers the re-ask.
+  if (role === "planner") return `${lead} A planner's report is the plan, then the block. Respond again with your whole report: the plan (goal, scope, non-goals, files and interfaces, risks, acceptance criteria) closed by one \`\`\`${PLAN_FENCE} block, then one \`\`\`${FENCE} fenced JSON block, nothing after it. If it is too long for a message, or your final message can only be the bare JSON report, write the whole report to ${outboxRel(run)} in your worktree and still end with the block.${schemaText()}`;
+  if (role === "verifier") return `${lead} Respond again with only your final report directly in your message: one \`\`\`${FENCE} fenced JSON block as the report contract in your instructions describes, nothing else. Do not write any report file.${schemaText()}`;
+  return `${lead} Respond again with only your final report: one \`\`\`${FENCE} fenced JSON block as the report contract in your instructions describes, nothing else. If the details are too long for a message, write the whole report to ${outboxRel(run)} in your worktree and still end with the block.${schemaText()}`;
+};
 
 // An implementer's `design-review` report on a PR that is no longer a draft: the design is accepted already, so the
 // handover is refused and asked again (null when it stands). Any gh failure lets the report stand.

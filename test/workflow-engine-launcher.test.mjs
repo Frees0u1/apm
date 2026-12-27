@@ -70,6 +70,10 @@ test("launcher: the prompt names the role's work and carries the report contract
   assert.doesNotMatch(v, /git fetch|git checkout|\.apm\/outbox\//);
   assert.match(rolePrompt({ role: "planner", issue: 12 }, "r", config), /apm-plan-issue skill to plan issue #12/);
   assert.match(rolePrompt({ role: "planner", issue: 12 }, "r", config), /"role": "planner".*status is one of planned, needs-user, failed/);
+  // Codex sends only the bare JSON report as its final message, so its planner prompt says to write the plan to the outbox; claude's does not change.
+  const outboxLine = /final message is only the bare JSON report/;
+  assert.match(rolePrompt({ role: "planner", issue: 12, provider: "codex" }, "r", config), outboxLine);
+  assert.doesNotMatch(rolePrompt({ role: "planner", issue: 12, provider: "claude" }, "r", config), outboxLine);
   // Roles without a report envelope get no prompt: their report could never be collected.
   const rv = rolePrompt({ role: "reviewer", issue: 12, pr: 30, review: { focus: "lease handling", paths: ["src/x.mjs"], head: "a".repeat(40), slot: 0 } }, "r", config);
   assert.match(rv, /Your focus: lease handling \(files: src\/x\.mjs/);

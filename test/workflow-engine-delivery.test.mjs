@@ -11,7 +11,7 @@ import { phaseOf } from "../shared/markers.mjs";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import { cliEngine } from "../workflow/lib/engine/cli.mjs";
-import { designHandoverRefusal, excludeOutbox, outboxDir, outboxReport, pendingReviewJobs, readOutbox, reask, verifierTimeouts } from "../workflow/lib/engine/delivery.mjs";
+import { designHandoverRefusal, excludeOutbox, outboxDir, outboxReport, pendingReviewJobs, readOutbox, reask, reportIn, verifierTimeouts } from "../workflow/lib/engine/delivery.mjs";
 import { reportContract } from "../workflow/lib/engine/launcher.mjs";
 import { archiveAfterPublish, botGh, COMMENT_MAX, commentBody, makePublisher, targetOf } from "../workflow/lib/engine/publisher.mjs";
 import * as impl from "../workflow/lib/engine/implementers.mjs";
@@ -105,6 +105,27 @@ test("contract: the prompt carries the schema and run id; implementers keep outb
   assert.match(ver, /Do not write any report file/);
   assert.doesNotMatch(reask("r-42", null, null, "verifier"), /\.apm\/outbox\//);
   assert.match(reask("r-42", null, null, "verifier"), /Do not write any report file/);
+});
+
+test("re-ask: a planner with no valid block is asked for the whole report (plan, then block); other roles keep the generic text", () => {
+  const planner = reask("r-46", null, null, "planner");
+  assert.match(planner, /the plan .*closed by one ```apm-plan block, then one ```apm-report fenced JSON block/);
+  assert.match(planner, /\.apm\/outbox\/r-46\/report\.md/);
+  assert.ok(planner.includes(JSON.stringify(reportSchema())), "the full schema");
+  assert.doesNotMatch(planner, /with only your final report/i);
+  for (const role of [null, "implementer", "reviewer"]) {
+    assert.match(reask("r-46", null, null, role), /Respond again with only your final report: one ```apm-report fenced JSON block/);
+    assert.doesNotMatch(reask("r-46", null, null, role), /apm-plan/);
+  }
+});
+
+test("collect: a bare JSON planned envelope is read as the report, and without a plan gives the plan re-ask", () => {
+  const envelope = { v: 1, role: "planner", issue: 12, pr: null, status: "planned", next: "dispatch", needs: null, summary: "planned", run: "r-47" };
+  const found = reportIn(JSON.stringify(envelope), { role: "planner", run: "r-47", session: "s", ref: { issue: 12, pr: null } });
+  assert.equal(found.report, null);
+  assert.doesNotMatch(found.why, /no ```apm-report block/);
+  assert.match(found.plan, /./);
+  assert.match(reask("r-47", found.plan, null, "planner"), /Your plan was not accepted/);
 });
 
 test("contract: a continued turn carries the envelope and outbox rule but no schema; the re-ask carries the schema", () => {

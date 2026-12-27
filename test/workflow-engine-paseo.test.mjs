@@ -412,6 +412,12 @@ test("paseo: helpers for turns, modes and agent views", () => {
   const plan = "```apm-plan\n{}\n```";
   assert.equal(finalTurn(say("progress", `The plan.\n\n${plan}`, "tool note", `Nothing changed.\n\n${blk}`)).text, `The plan.\n\n${plan}\n\ntool note\n\nNothing changed.\n\n${blk}`);
   assert.equal(finalTurn(say("one", "two")).text, "one\n\ntwo");
+  // A last message that is only a JSON object is the report (Codex under an outputSchema): earlier progress is dropped,
+  // an earlier plan stays, and a JSON object that is not the last message does not count.
+  const bare = '{"v":1,"role":"planner","status":"planned"}';
+  assert.equal(finalTurn(say("progress", "more progress", bare)).text, bare);
+  assert.equal(finalTurn(say("progress", `The plan.\n\n${plan}`, "tool note", bare)).text, `The plan.\n\n${plan}\n\ntool note\n\n${bare}`);
+  assert.equal(finalTurn(say(bare, "progress")).text, `${bare}\n\nprogress`);
   assert.equal(pickMode([{ id: "accept-edits" }], "accept-edits"), "accept-edits");
   assert.equal(pickMode([{ id: "plan" }], "auto"), null);
   assert.equal(pickMode([{ id: "plan" }], null), null);
