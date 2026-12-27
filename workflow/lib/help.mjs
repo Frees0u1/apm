@@ -110,7 +110,10 @@ Setup
   test                                      run commands.test of the default branch in the checkout root, inside a
                                             host-wide test slot (engine.hostLoad.testSlots); prints one wait line
                                             while it waits; exits with the command's code. With an empty
-                                            commands.test it prints the skip line, takes no slot and exits 0
+                                            commands.test it prints the skip line, takes no slot and exits 0.
+                                            With engine.hostLoad.testRunner: container it runs in a Linux container
+                                            on a copy of the checkout (testContainer sets the image); no runtime
+                                            that answers falls back to the host with one warning line
   cleanup --orphans [--force] [--json]      list and remove what APM made here that no open issue, running run or
                                             live request claims (worktrees, branches, agents, Paseo workspaces and
                                             projects, run checkouts, request folders); keeps anything with

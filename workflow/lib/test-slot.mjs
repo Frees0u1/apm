@@ -231,9 +231,31 @@ export function commandArgv(command) {
   return plain ? tree.words : ["/bin/sh", "-c", command];
 }
 
+// The prepared container, or null after one warning line that names why the run goes on the host.
+async function containerBox({ command, setup, cwd, container, env, runtime, stderr, signal }) {
+  let reason;
+  try {
+    const { prepareContainer, dockerRuntime } = await import("./test-container.mjs");
+    const prepared = await prepareContainer({ command, setup, cwd, cfg: container ?? {}, env, runtime: runtime ?? dockerRuntime, signal });
+    if (prepared.ok) return prepared;
+    reason = prepared.reason;
+  } catch (e) {
+    reason = e.message;
+  }
+  if (!signal.aborted) stderr.write(`test-slot: container runner unavailable: ${reason}; running on the host\n`);
+  return null;
+}
+
+// The exit code of `docker run` when the daemon or the client fails before the command starts.
+const CONTAINER_START_FAILED = 125;
+
 // Runs `command` in `cwd` inside a slot. Resolves with the exit code of the command (0 for an empty command, which prints
 // SKIP_LINE and takes no slot); when a signal ends the command, this process dies of that signal.
-export async function runTest({ command, cwd, testSlots = null, env = process.env, cores = os.availableParallelism(), stderr = process.stderr }) {
+// `runner: "container"` runs the command in a Linux container on a copy of the checkout (test-container.mjs): `container`
+// is the `testContainer` setting, `setup` the install command and `runtime` the container runtime (default: Docker CLI).
+// With no runtime that answers, or a container that does not start, one warning line names the reason and the command runs
+// on the host.
+export async function runTest({ command, cwd, testSlots = null, env = process.env, cores = os.availableParallelism(), stderr = process.stderr, runner = "host", container = {}, setup = "", runtime = null }) {
   if (!command || !command.trim()) {
     stderr.write(`${SKIP_LINE}\n`);
     return 0;
@@ -251,12 +273,21 @@ export async function runTest({ command, cwd, testSlots = null, env = process.en
   };
   let child = null;
   let pending = null;
+  let box = null;
+  const abort = new AbortController();
   const onSignal = (s) => {
     if (child && child.exitCode === null && child.signalCode === null) {
       pending ??= s;
+      // A container stops by name first (the client of the run may be gone), then the client of the run gets the signal.
+      try {
+        box?.stop();
+      } catch (e) {
+        ignore("the signal still reaches the client of the run", e);
+      }
       killGroup(child, s);
       return;
     }
+    abort.abort();
     release();
     die(s);
   };
@@ -274,10 +305,18 @@ export async function runTest({ command, cwd, testSlots = null, env = process.en
     }
   }
 
-  return new Promise((resolve) => {
-    // detached: the command leads its own process group, so a signal reaches the whole test tree (a shell does not pass a
-    // signal on to its children) before the slot is freed.
-    child = spawn(argv[0], argv.slice(1), { cwd, stdio: "inherit", env, detached: true });
+  if (runner === "container") {
+    box = await containerBox({ command: command.trim(), setup, cwd, container, env, runtime, stderr, signal: abort.signal });
+    // A signal during the preparation already ended this process.
+    if (abort.signal.aborted) await new Promise(() => {});
+  }
+
+  const cleanup = () => {
+    release();
+    process.removeListener("exit", release);
+    for (const [s, h] of handlers) process.removeListener(s, h);
+  };
+  const track = () => {
     if (marked && child.pid) writeMarker(cwd, { pid: process.pid, child: child.pid, at: Date.now() });
     if (held && child.pid)
       try {
@@ -285,11 +324,13 @@ export async function runTest({ command, cwd, testSlots = null, env = process.en
       } catch (e) {
         ignore("the slot keeps only the wrapper pid; it frees when the wrapper ends", e);
       }
-    const cleanup = () => {
-      release();
-      process.removeListener("exit", release);
-      for (const [s, h] of handlers) process.removeListener(s, h);
-    };
+  };
+
+  // Runs the command on the host. detached: the command leads its own process group, so a signal reaches the whole test
+  // tree (a shell does not pass a signal on to its children) before the slot is freed.
+  const onHost = () => new Promise((resolve) => {
+    child = spawn(argv[0], argv.slice(1), { cwd, stdio: "inherit", env, detached: true });
+    track();
     child.on("error", (e) => {
       stderr.write(`test-slot: ${argv[0]}: ${e.message}\n`);
       cleanup();
@@ -302,4 +343,41 @@ export async function runTest({ command, cwd, testSlots = null, env = process.en
       else resolve(code ?? 1);
     });
   });
+
+  // Runs it in the prepared container. Resolves with the code, or with null when the container did not start (the caller
+  // then runs on the host).
+  const inContainer = () => new Promise((resolve) => {
+    let ended = false;
+    const end = async (code, signal, failure) => {
+      if (ended) return;
+      ended = true;
+      const s = pending ?? signal;
+      try {
+        await box.finish({ copy: !s && !failure });
+      } catch (e) {
+        stderr.write(`test-slot: container clean-up: ${e.message}\n`);
+      }
+      if (failure) return resolve(failure);
+      cleanup();
+      if (s) die(s);
+      else resolve(code ?? 1);
+    };
+    try {
+      child = box.start();
+    } catch (e) {
+      return void end(null, null, `the container did not start (${e.message})`);
+    }
+    track();
+    child.on("error", (e) => end(null, null, `the container did not start (${e.message})`));
+    child.on("exit", (code, signal) => end(code, signal, code === CONTAINER_START_FAILED && !signal && !pending ? "the container did not start (docker run exit 125)" : null));
+  });
+
+  if (box) {
+    const r = await inContainer();
+    if (typeof r === "number") return r;
+    stderr.write(`test-slot: container runner unavailable: ${r}; running on the host\n`);
+    box = null;
+    child = null;
+  }
+  return onHost();
 }

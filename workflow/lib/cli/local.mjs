@@ -163,7 +163,11 @@ export async function test(cli) {
   // commit is recorded or the recorded one cannot be read: the command then could be one the branch chose.
   const example = config.files.example;
   if (primaryRoot(root) !== root && example && path.isAbsolute(example)) fail(`apm-flow test: no readable default-branch config is recorded for this repository, so it will not run ${path.relative(root, example)} of this branch. Wait for the engine to record the default branch, or ask a maintainer to run the tests.`);
-  return runTest({ command: config.commands.test, cwd: root, testSlots: config.engine?.hostLoad?.testSlots ?? null, env: cli.env, stderr: cli.stderr });
+  const container = config.testContainer ?? {};
+  return runTest({
+    command: config.commands.test, cwd: root, testSlots: config.engine?.hostLoad?.testSlots ?? null, env: cli.env, stderr: cli.stderr,
+    runner: config.engine?.hostLoad?.testRunner ?? "host", container, setup: container.setup ?? config.commands.setup ?? "npm ci",
+  });
 }
 
 export async function cleanup(cli) {

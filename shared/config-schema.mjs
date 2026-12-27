@@ -165,7 +165,7 @@ const providerBlock = obj({ ...providerBlockFields, pools: map(obj(providerBlock
 // `scope` still drives the current readers. These rows set `home` on the top-level nodes, and the rows below them on
 // the children whose home differs from the parent. The provider pool keys (models, roles, efforts) set it inline.
 const HOME_OF_TOP = {
-  repo: ["maintainers", "labels", "issueTypes", "commands", "checks", "verification", "docSkills", "designSkills", "selfReview", "submit", "intake", "branchPrefix", "worktreeDir", "worktreeSeeds", "dependsPattern", "nativeStatus", "approveCommand", "board", "verifierMemory", "agentPrefix", "handoverPreflight", "skillPreflight", "promptLayoutExperiment"],
+  repo: ["maintainers", "labels", "issueTypes", "commands", "checks", "verification", "docSkills", "designSkills", "selfReview", "submit", "intake", "branchPrefix", "worktreeDir", "worktreeSeeds", "dependsPattern", "nativeStatus", "approveCommand", "board", "verifierMemory", "agentPrefix", "handoverPreflight", "skillPreflight", "promptLayoutExperiment", "testContainer"],
   profile: ["dispatch", "balancer"],
   settings: ["identity", "appSlug", "notify", "notifications", "report", "engine", "state", "supervisor", "stats", "quota", "providers", "schedule", "followUps", "verifier"],
 };
@@ -189,6 +189,12 @@ export const SCHEMA = setHomes(obj({
   handoverPreflight: bool({ scope: "repo", default: true, doc: "Add the advisory handover preflight to implementer implementation and reviewer-findings turns" }),
   skillPreflight: bool({ scope: "repo", default: true, doc: "Add the skill pre-check to the advisory handover preflight; without handoverPreflight: true it has no effect" }),
   promptLayoutExperiment: bool({ scope: "repo", default: false, doc: "Retired no-op from the concluded stable prompt prefix experiment (original layout is always used)" }),
+  testContainer: obj({
+    image: str({ min: 1, doc: "the container image that runs `commands.test` when `engine.hostLoad.testRunner` is `container`; not together with `dockerfile`; with neither, the kit builds `node:<major>` (the major of `engines.node` in package.json) plus git and python3" }),
+    dockerfile: str({ min: 1, doc: "a repository-relative Dockerfile the kit builds for the test container; not together with `image`" }),
+    setup: str({ min: 1, doc: "the command that installs the dependencies in the container before `commands.test`; default `commands.setup`, else `npm ci`" }),
+    outputs: list(str({ min: 1 }), { default: [], doc: "repository-relative paths that the kit copies from the container back to the checkout after the run; nothing else is copied back" }),
+  }, { scope: "repo", doc: "the test container of `apm-flow test` (used when `engine.hostLoad.testRunner` is `container`)" }),
   branchPrefix: str({ scope: "repo", default: "agent/issue-", min: 1 }),
   worktreeDir: str({ scope: "repo", default: ".worktrees" }),
   worktreeSeeds: list(
@@ -310,6 +316,7 @@ export const SCHEMA = setHomes(obj({
       memoryPressure: oneOf(["warn", "critical", "off"], { default: "warn", doc: "the macOS kernel memory pressure level at or above which the engine starts no new work; off ignores memory pressure" }),
       holdMinutes: int({ default: 10, min: 1, doc: "how long the engine's host load pause lasts; the engine extends it while the host stays overloaded and removes it when the host recovers" }),
       testSlots: union([int({ min: 0 }), node("null")], { default: null, doc: "how many `apm-flow test` runs (the full test of an implementer) execute at one time on the host; 0 turns the slot off; null gives one slot for each 6 cores, at least 1" }),
+      testRunner: oneOf(["host", "container"], { default: "host", doc: "where `apm-flow test` runs `commands.test`: `host` runs it in the checkout; `container` runs it in a Linux container on a copy of the checkout (the repository setting `testContainer` tunes the image); a container runtime that does not answer falls back to the host with a warning" }),
     }, { doc: "the host load guard: no new work while the host is overloaded" }),
   }, { scope: "policy" }),
   state: obj({ keepDays: int({ default: 30, min: 1, doc: "how many UTC days of events, runs, closed decisions and logs the state directory keeps; the engine prunes older ones once a day" }) }, { scope: "policy" }),
@@ -729,6 +736,16 @@ export function coherence(config, env = process.env) {
         }
       }
     });
+  }
+  if (isObj(config?.testContainer)) {
+    const tc = config.testContainer;
+    if (tc.image !== undefined && tc.dockerfile !== undefined) errors.push("testContainer: set image or dockerfile, not both");
+    if (typeof tc.dockerfile === "string" && !safeRelPath(tc.dockerfile)) errors.push(`testContainer.dockerfile: "${tc.dockerfile}" must be a relative path inside the repository (no absolute paths, .., or .git)`);
+    if (Array.isArray(tc.outputs)) {
+      tc.outputs.forEach((p, i) => {
+        if (typeof p === "string" && !safeRelPath(p)) errors.push(`testContainer.outputs[${i}]: "${p}" must be a relative path inside the repository (no absolute paths, .., or .git)`);
+      });
+    }
   }
   if (Array.isArray(config?.permissions?.loopbackPorts)) {
     const reserved = new Set(reservedLoopbackPorts(env));
