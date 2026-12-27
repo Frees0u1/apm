@@ -2,6 +2,8 @@
 
 This guide explains how APM configuration works. Every key is documented in [workflow/spec/config.md](../workflow/spec/config.md). For installation and setup steps, see [setup.md](setup.md).
 
+A planned change gives each key one home file. It is not in effect yet. See [Planned layout: one home for each key](../workflow/spec/config.md#planned-layout-one-home-for-each-key-2188).
+
 ## Two-source configuration
 
 APM reads configuration from two sources and layers them together:
