@@ -160,6 +160,7 @@ const COMMAND_TABLE = {
   webhook: async (cli) => (await lib("cli/github")).webhook(cli),
   "pr-label": async (cli) => (await lib("cli/github")).prLabel(cli),
   "issue-state": async (cli) => (await lib("cli/github")).issueState(cli),
+  epic: async (cli) => (await lib("cli/github")).epic(cli),
   ci: async (cli) => (await lib("cli/github")).ci(cli),
   audit: async (cli) => (await lib("cli/github")).audit(cli),
   report: async (cli) => (await lib("cli/github")).report(cli),

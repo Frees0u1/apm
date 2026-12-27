@@ -65,6 +65,23 @@ export async function issueState(cli) {
   return print(`#${sub}: ${setIssueState(gh, Number(sub), rest[0], { held: rest[0] === "Working" ? heldReason(configStore(repoRoot()), gh, config, Number(sub)) : null, worker: ident.blockedWorker(cli.env, () => listEngineRuns(stateDir(primaryRoot(config.root)))) })}`); // a hold or pause refuses the claim
 }
 
+// `epic park|release <n> [--json]`: the maintainer's label operation of workflow/lib/epic-park.mjs, also run by the board.
+export async function epic(cli) {
+  const { sub, rest, flag, fail, kit, print } = cli;
+  const [{ ctx, stateDir, primaryRoot, repoRoot }, { setEpicParked }, ident] = await Promise.all([kit(), lib("epic-park"), lib("identity")]);
+  const target = rest.find((a) => !a.startsWith("-"));
+  if (!["park", "release"].includes(sub) || !/^\d+$/.test(target || "")) fail("epic park <n> [--json] | epic release <n> [--json]");
+  let r;
+  try {
+    const { config, gh } = ctx();
+    r = setEpicParked({ gh, config, issue: Number(target), parked: sub === "park", env: cli.env, loginOf: () => ident.resolveGhLogin({ cwd: repoRoot(), env: cli.env }), dir: stateDir(primaryRoot(config.root)) });
+  } catch (e) {
+    return fail(`epic ${sub}: ${e.message}`);
+  }
+  if (flag("--json")) return print(JSON.stringify(r));
+  return print(r.changed ? `#${r.issue}: ${r.parked ? "parked" : "released"}` : `#${r.issue}: already ${r.parked ? "parked" : "released"}, nothing changed`);
+}
+
 export async function ci(cli) {
   const { sub, flag, option, fail, kit, print } = cli;
   const [{ ctx }, checks] = await Promise.all([kit(), lib("ci")]);
