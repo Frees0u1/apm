@@ -17,11 +17,11 @@ npm install -g github:Frees0u1/apm#v0.7.4
 paseo plugin update apm --ref v0.7.4
 ```
 
-Then run `apm-flow doctor` in each repository. A 0.7.3 config loads with no change. Doctor and the board show a warning for each old item:
+Then run `apm-flow doctor` in each repository. A 0.7.3 config loads with no change. These old items give a warning:
 
-- `intake.language` is now `submit.language`. `dispatch.maxImplementers` is now `dispatch.capacity.implementer`. The engine uses the old value for the new key (#2099). `apm-flow migrate --apply` moves the keys and keeps the format and comments of the other YAML lines (#2111).
-- A grant or a permission rule with no `id` is an old format. `permissions grant | ls | list | revoke` keep their output (#2171).
-- These older items give a warning that names the fix, if the kit can read them safely: the state folder, installed skills, a running engine and a loaded plugin. Before, they stopped the engine (#2103).
+- `intake.language` is now `submit.language`. `dispatch.maxImplementers` is now `dispatch.capacity.implementer`. The engine uses the old value for the new key (#2099). Doctor, `apm-flow config check` and the board show the warning. `apm-flow migrate --apply` moves the keys and keeps the format and comments of the other YAML lines (#2111).
+- A grant or a permission rule with no `id` is an old format. `permissions entry` and `permissions ls | list` write one warning to stderr and change no file. `permissions grant | ls | list | revoke` keep their output (#2171).
+- An older state folder, older skills, an older engine or an older plugin give a warning that names the fix. This applies when the kit can read them safely. Before, they stopped the engine (#2103).
 
 Two defaults change. The bound supervisor now rotates at 20 briefs or 12 hours with no `supervisor` key, and after a kit version change (#2134). The engine host keeps at least `engine.minTickGapSeconds` (default 10 s) between two ticks of one repository (#2027).
 
@@ -51,7 +51,7 @@ Measured results from the PRs (one host, values from each PR body):
 | Open time, Tasks tab | 1,293 ms | 1,095 ms (−15%) | #2163 |
 | Open time, For you tab | 2,338 ms | 2,909 ms (+24%) | #2163 |
 
-After the first event, five board feeds send only the changed items and fields (#2189). The engine writes the activity history in day shards (#2029) and updates the hot projection from an index (#2046). On a history of 140,000 events (41 MB), the activity step of an unchanged tick takes a median of 89 ms.
+After the first event, five board feeds send only the changed items and fields (#2189). The engine writes the activity history in day shards (#2029) and updates the hot projection from an index (#2046). On a generated history of 140,000 events (41 MB), the activity step of an unchanged tick takes a median of 89 ms.
 
 ### Highlights
 
