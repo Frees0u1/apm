@@ -218,7 +218,8 @@ export function pendingPermissions(runs, lock, bindings = [], filings = []) {
     });
   }
   for (const f of filings) permissions.push(filingAsk(f));
-  return permissions;
+  // Every row names `held` and `heldWhy` (null when absent): the supervisor reads them before it answers.
+  return permissions.map((p) => ({ ...p, held: p.held ?? null, heldWhy: p.heldWhy ?? null }));
 }
 
 // The chat that holds the fresh claim, and whether autopilot is bound to it: the board offers "Bind this chat" while not bound.
