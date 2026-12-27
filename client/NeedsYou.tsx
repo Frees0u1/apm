@@ -702,7 +702,7 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
                 <Btn kind="quiet" label={t("needsYou.decision.replyOther")} a11y={answerA11y(replyOption, recommendedWorkflow === replyOption)} title={renderedEffect(replyOption)} disabled={p.locked || !!busy}
                   onPress={() => answer(replyOption)} />
               ) : null}
-              <Btn kind="quiet" icon="MessageSquare" label={t("needsYou.decision.addNote")} a11y={t("needsYou.decision.addNoteA11y", { id: d.id })} expanded={noteOnly} disabled={p.locked || !!busy}
+              <Btn kind="quiet" icon="MessageSquare" label={t("needsYou.decision.addNote")} a11y={t("needsYou.decision.addNoteA11y", { id: d.id })} expanded={noteOnly} disabled={p.locked || !!busy || !!noting}
                 onPress={() => { if (noteOnly) { setNoteFor(null); setNote(""); return; } setNote(""); setNoteFor({ key, option: "" }); }} />
             </View>
           </>
