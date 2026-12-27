@@ -21,7 +21,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { registryPath } from "../server/apm-paths.mjs";
-import { compileCacheDir, makeRunDir, REPO_PATTERN, repoBase, SYSTEM_PATTERN, sweepRunDirs } from "../scripts/test-tmp.mjs";
+import { compileCacheDir, makeRunDir, pruneCompileCache, REPO_PATTERN, repoBase, SYSTEM_PATTERN, sweepRunDirs } from "../scripts/test-tmp.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 // Engine state must never land in the repository root (an empty state folder once made a test write there). Note which of
@@ -74,7 +74,11 @@ process.on("exit", () => {
 // No usable folder: no cache. A value that is already set wins.
 if (!process.env.NODE_COMPILE_CACHE) {
   const cache = compileCacheDir();
-  if (cache) process.env.NODE_COMPILE_CACHE = cache;
+  if (cache) {
+    process.env.NODE_COMPILE_CACHE = cache;
+    // Only the folder that this file chose: a NODE_COMPILE_CACHE from the caller is the caller's. At most once an hour.
+    pruneCompileCache({ dir: cache });
+  }
 }
 if (process.env.NODE_COMPILE_CACHE) nodeModule.enableCompileCache?.(process.env.NODE_COMPILE_CACHE);
 if (!process.env.APM_TEST_TMP) {

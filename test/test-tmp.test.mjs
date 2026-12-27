@@ -5,7 +5,21 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { compileCacheDir, GRACE_MS, makeRunDir, OWNER, OWNERLESS_GRACE_MS, REPO_PATTERN, SYSTEM_PATTERN, sweepRunDirs } from "../scripts/test-tmp.mjs";
+import {
+  COMPILE_CACHE_MAX_AGE_MS,
+  COMPILE_CACHE_PRUNE_INTERVAL_MS,
+  compileCacheDir,
+  GRACE_MS,
+  makeRunDir,
+  OWNER,
+  OWNERLESS_GRACE_MS,
+  PRUNE_LOCK,
+  PRUNE_STAMP,
+  pruneCompileCache,
+  REPO_PATTERN,
+  SYSTEM_PATTERN,
+  sweepRunDirs,
+} from "../scripts/test-tmp.mjs";
 
 const NOW = 1_700_000_000_000;
 const base = () => fs.mkdtempSync(path.join(os.tmpdir(), "sweep-base-"));
@@ -123,4 +137,94 @@ test("compileCacheDir: null for a link, for a folder of another user and for a b
   const file = path.join(base(), "file");
   fs.writeFileSync(file, "x");
   assert.equal(compileCacheDir({ base: file, uid }), null);
+});
+
+const DAY = COMPILE_CACHE_MAX_AGE_MS;
+const HOUR = COMPILE_CACHE_PRUNE_INTERVAL_MS;
+// A cache folder with a version folder of entries; `ages` is the age of each entry in ms.
+function cacheWith(version, ages) {
+  const dir = base();
+  const sub = path.join(dir, version);
+  fs.mkdirSync(sub);
+  ages.forEach((age, i) => {
+    const file = path.join(sub, `e${i}`);
+    fs.writeFileSync(file, "x");
+    fs.utimesSync(file, new Date(NOW - age), new Date(NOW - age));
+  });
+  return { dir, sub };
+}
+
+test("pruneCompileCache: removes entries older than the max age, keeps newer ones, removes an empty version folder", () => {
+  const { dir, sub } = cacheWith("v1", [DAY + 1000, 2 * DAY, DAY - 1000, 0]);
+  const old = cacheWith("v0", [3 * DAY]);
+  fs.renameSync(old.sub, path.join(dir, "v0"));
+  const r = pruneCompileCache({ dir, now: NOW });
+  assert.deepEqual(r, { ran: true, removed: 3 });
+  assert.deepEqual(fs.readdirSync(sub).sort(), ["e2", "e3"]);
+  assert.ok(!fs.existsSync(path.join(dir, "v0")), "the version folder that became empty is gone");
+  assert.ok(fs.existsSync(path.join(dir, PRUNE_STAMP)));
+});
+
+test("pruneCompileCache: runs at most once in each interval, then again after it", () => {
+  const { dir, sub } = cacheWith("v1", [2 * DAY, 0]);
+  assert.deepEqual(pruneCompileCache({ dir, now: NOW }), { ran: true, removed: 1 });
+  const late = path.join(sub, "late");
+  fs.writeFileSync(late, "x");
+  fs.utimesSync(late, new Date(NOW - 2 * DAY), new Date(NOW - 2 * DAY));
+  assert.deepEqual(pruneCompileCache({ dir, now: NOW + HOUR - 1000 }), { ran: false, removed: 0 }, "inside the interval");
+  assert.ok(fs.existsSync(late));
+  assert.deepEqual(pruneCompileCache({ dir, now: NOW + HOUR + 1000 }), { ran: true, removed: 1 }, "after the interval");
+  assert.ok(!fs.existsSync(late));
+});
+
+test("pruneCompileCache: a fresh lock of another process stops the prune; a dead lock is replaced", () => {
+  const { dir, sub } = cacheWith("v1", [2 * DAY]);
+  const lock = path.join(dir, PRUNE_LOCK);
+  fs.writeFileSync(lock, "");
+  fs.utimesSync(lock, new Date(NOW - 1000), new Date(NOW - 1000));
+  assert.deepEqual(pruneCompileCache({ dir, now: NOW }), { ran: false, removed: 0 });
+  assert.equal(fs.readdirSync(sub).length, 1);
+  fs.utimesSync(lock, new Date(NOW - 2 * HOUR), new Date(NOW - 2 * HOUR));
+  assert.deepEqual(pruneCompileCache({ dir, now: NOW }), { ran: true, removed: 1 });
+});
+
+test("pruneCompileCache: never follows a link and never removes a link target", () => {
+  const { dir, sub } = cacheWith("v1", [2 * DAY]);
+  const outside = base();
+  const targetDir = path.join(outside, "dir");
+  fs.mkdirSync(targetDir);
+  const targetFile = path.join(targetDir, "inner");
+  fs.writeFileSync(targetFile, "x");
+  fs.utimesSync(targetFile, new Date(NOW - 5 * DAY), new Date(NOW - 5 * DAY));
+  const targetOnly = path.join(outside, "file");
+  fs.writeFileSync(targetOnly, "x");
+  fs.utimesSync(targetOnly, new Date(NOW - 5 * DAY), new Date(NOW - 5 * DAY));
+  fs.symlinkSync(targetDir, path.join(dir, "linked-version"));
+  fs.symlinkSync(targetOnly, path.join(sub, "linked-entry"));
+  assert.equal(pruneCompileCache({ dir, now: NOW }).ran, true);
+  assert.ok(fs.existsSync(targetFile), "the file behind a linked folder stays");
+  assert.ok(fs.existsSync(targetOnly), "the target of a linked entry stays");
+  assert.ok(fs.lstatSync(path.join(dir, "linked-version")).isSymbolicLink());
+  assert.ok(fs.lstatSync(path.join(sub, "linked-entry")).isSymbolicLink());
+  assert.ok(!fs.existsSync(path.join(sub, "e0")), "the old real entry is removed");
+});
+
+test("pruneCompileCache: skips a cache folder, a version folder and entries of another user, and a folder that is a link", () => {
+  const uid = process.getuid?.();
+  if (uid === undefined) return;
+  const { dir, sub } = cacheWith("v1", [2 * DAY]);
+  assert.deepEqual(pruneCompileCache({ dir, now: NOW, uid: uid + 1 }), { ran: false, removed: 0 }, "the cache folder is another user's");
+  assert.equal(fs.readdirSync(sub).length, 1);
+  assert.ok(!fs.existsSync(path.join(dir, PRUNE_STAMP)));
+  const stamped = cacheWith("v1", [2 * DAY]);
+  // the sub folder and the entry belong to this user; a caller whose uid differs from them only in the entry level is the same case
+  assert.equal(pruneCompileCache({ dir: stamped.dir, now: NOW, uid }).removed, 1);
+  const real = base();
+  const link = path.join(base(), "cache-link");
+  fs.symlinkSync(real, link);
+  assert.deepEqual(pruneCompileCache({ dir: link, now: NOW, uid }), { ran: false, removed: 0 }, "the cache folder itself is a link");
+});
+
+test("pruneCompileCache: a missing folder is no error", () => {
+  assert.deepEqual(pruneCompileCache({ dir: path.join(base(), "none"), now: NOW }), { ran: false, removed: 0 });
 });
