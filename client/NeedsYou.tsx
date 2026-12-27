@@ -4,9 +4,10 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { answered } from "./answered";
 import { copyText, Icon, TextInput, useToast } from "@getpaseo/plugin/client/ui";
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { cssEscaper, refocusIfLost, type FocusDoc } from "./focus-opener";
 import { useKept } from "./kept";
-import { Text, View } from "react-native";
+import { Platform, Text, View } from "react-native";
 import { actorText, age, ago, decideRpc, discussDecision, holdMeta, holdTitle, permissionMatch, permissionRespond, PERMISSION_DECISIONS, prCardMeta, refText, type PermissionDecision } from "../shared/contracts";
 import type { ForYouItem, SupervisorCardStatus, SupervisorHandled } from "../shared/panel.ts";
 import { useAct, type Act } from "./act";
@@ -534,7 +535,10 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
   const ruleGap = d.kind === "rule-gap";
   const proposed = d.context?.pattern ?? "";
   const patternDraft = ruleGapDraft(d, patterns[key]);
+  const disarm = () => { confirmDrop.clear(); confirmClose.clear(); };
   const answer = (o: DecisionOption) => {
+    // An answer made elsewhere drops an armed Give up or Close, so a refused answer never brings the card back armed.
+    disarm();
     if (ruleGap) {
       const input = ruleGapDecideInput(d, o.id, patternDraft);
       if (!input) return;
@@ -642,17 +646,28 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
   };
   // The armed option, when a tap on Give up or Close asked to confirm: the confirm block replaces the option row.
   const armedOption = engineOptions.find((o) => (o.id === "drop" ? isArmed(confirmDrop.armed, repo, d.id) : o.id === closeOption?.id && isArmed(confirmClose.armed, repo, d.id))) ?? null;
-  const disarm = () => { confirmDrop.clear(); confirmClose.clear(); };
+  const cancelConfirmA11y = (o: DecisionOption) => t("needsYou.decision.cancelConfirmA11y", { id: d.id, label: optionLabel(o) });
+  // The confirm block is a live region, so the effect sentence is announced when it appears.
   const confirmBlock = (o: DecisionOption) => (
-    <View style={{ gap: space[2] }}>
+    <View accessibilityLiveRegion="polite" style={{ gap: space[2] }}>
       <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foregroundMuted }}>{renderedEffect(o)}</Text>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
         <Btn kind="danger" label={t("needsYou.decision.confirm")} a11y={t("needsYou.decision.confirmA11y", { id: d.id, label: optionLabel(o) })} disabled={p.locked || !!busy}
           onPress={() => { disarm(); void p.send(repo, key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${renderedLabel(o)}`); }} />
-        <Btn kind="quiet" label={t("common.cancel")} a11y={t("needsYou.decision.cancelConfirmA11y", { id: d.id, label: optionLabel(o) })} onPress={disarm} />
+        <Btn kind="quiet" label={t("common.cancel")} a11y={cancelConfirmA11y(o)} onPress={disarm} />
       </View>
     </View>
   );
+  // The block replaces the pressed button, which unmounts and drops focus. Arming moves focus to Cancel, and disarming
+  // returns it to the option button, but only when focus was lost (refocusIfLost leaves focus that sits on a control).
+  const armedBefore = useRef<DecisionOption | null>(null);
+  useEffect(() => {
+    const before = armedBefore.current;
+    armedBefore.current = armedOption;
+    if (Platform.OS !== "web" || !!armedOption === !!before) return;
+    const label = armedOption ? cancelConfirmA11y(armedOption) : answerA11y(before!, recommendedWorkflow?.id === before!.id);
+    refocusIfLost(label, (globalThis as { document?: FocusDoc }).document, cssEscaper(globalThis))?.focus();
+  }, [armedOption?.id]); // eslint-disable-line react-hooks/exhaustive-deps -- the labels are read once, when the armed option changes
   const hasRow = Boolean(engineOptions.length || discussBtn || chatBtn);
   return (
     <Row first={p.first} icon={d.maintainerOnly ? "ShieldAlert" : "CircleHelp"} iconColor={d.maintainerOnly ? c.statusWarning : c.foreground} tag={p.tag} {...sup}
@@ -694,12 +709,11 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
       {hasRow ? (
         <View style={{ gap: space[2], paddingLeft: space[7] - space[1] }}>
           {marked && recommendedWorkflow ? <RecommendedMark rec={marked} marked option={optionLabel(recommendedWorkflow)} /> : null}
-          {armedOption ? confirmBlock(armedOption) : (
-            <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[1] }}>
-              {engineOptions.map(engineButton)}
-              {discussBtn || chatBtn ? <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[1], marginLeft: "auto" }}>{discussBtn}{chatBtn}</View> : null}
-            </View>
-          )}
+          {armedOption ? confirmBlock(armedOption) : null}
+          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[1] }}>
+            {armedOption ? null : engineOptions.map(engineButton)}
+            {discussBtn || chatBtn ? <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[1], marginLeft: "auto" }}>{discussBtn}{chatBtn}</View> : null}
+          </View>
         </View>
       ) : null}
       {noting ? (

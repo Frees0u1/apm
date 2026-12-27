@@ -70,7 +70,12 @@ test("DecisionCard renders agent choices through decisionOptionParts and engine 
   // Only the primary choice is filled; the other choices are quiet.
   assert.match(src, /kind=\{isPrimary \? "accent" : "quiet"\} full=\{full\}/);
   // A tap on Give up or Close arms the confirm block, which replaces the row: the effect, a danger Confirm and Cancel.
-  assert.match(src, /\{armedOption \? confirmBlock\(armedOption\) : \(/);
+  assert.match(src, /\{armedOption \? confirmBlock\(armedOption\) : null\}/);
+  assert.match(src, /\{armedOption \? null : engineOptions\.map\(engineButton\)\}\s*\{discussBtn \|\| chatBtn \?/, "the agent buttons stay while the block is armed");
+  assert.match(src, /<View accessibilityLiveRegion="polite" style=\{\{ gap: space\[2\] \}\}>\s*<Text[^>]*>\{renderedEffect\(o\)\}/, "the confirm block is a live region");
+  assert.match(src, /const disarm = \(\) => \{ confirmDrop\.clear\(\); confirmClose\.clear\(\); \};\s*const answer = \(o: DecisionOption\) => \{[^]*?disarm\(\);/, "an answer drops an armed confirm");
+  assert.match(src, /refocusIfLost\(label, \(globalThis as \{ document\?: FocusDoc \}\)\.document, cssEscaper\(globalThis\)\)\?\.focus\(\)/, "focus moves to Cancel on arming and back to the option on disarming");
+  assert.match(src, /armedOption \? cancelConfirmA11y\(armedOption\) : answerA11y\(before!/);
   assert.match(src, /<Btn kind="danger" label=\{t\("needsYou\.decision\.confirm"\)\}/);
   // The agent buttons carry an icon and sit in the same row, and Details is the last control of the card.
   assert.match(src, /icon="MessagesSquare"/);
