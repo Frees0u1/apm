@@ -26,13 +26,6 @@ const labelNames = {
   "engine.pause.intro.noNew": ["Ready", "Backlog"],
   "review.epic.chip": ["Epic"],
   "review.epic.summary": ["Epic"],
-  "tasks.epic.switch": ["Epic"],
-  "tasks.epic.value": ["Epic"],
-  "tasks.epic.parkedDone": ["Epic"],
-  "tasks.epic.releasedDone": ["Epic"],
-  "tasks.epic.unchanged": ["Epic"],
-  "tasks.epic.parkFailed": ["Epic"],
-  "tasks.epic.releaseFailed": ["Epic"],
   "kit.decision.option.block.effect": ["Blocked"],
   "kit.decision.option.giveUpWorker.effect": ["Triage"],
   "kit.decision.stalled.dropIssuePr.effect": ["Triage"],
@@ -77,8 +70,19 @@ test("label checks reject missing names, changed case and partial matches", () =
   assert.throws(() => checkLabels({ ...zhMessages, "review.epic.chip": "Epic:Parked" }), /review\.epic\.chip: expected Epic/);
 });
 
-test("ordinary ready and design text can use Chinese", () => {
-  checkLabels({ ...zhMessages, "requests.row.draftReady": "草稿已就绪", "kit.cards.action.reviewDesign": "评审设计" });
+test("ordinary ready, design and epic text can use Chinese", () => {
+  checkLabels({
+    ...zhMessages,
+    "requests.row.draftReady": "草稿已就绪",
+    "kit.cards.action.reviewDesign": "评审设计",
+    "tasks.epic.switch": "史诗 #{n} 的派发",
+    "tasks.epic.value": "史诗 #{n} 派发：{value}",
+    "tasks.epic.parkedDone": "已暂停史诗 #{number}",
+    "tasks.epic.releasedDone": "已放行史诗 #{number}",
+    "tasks.epic.unchanged": "史诗 #{number} 已是该状态",
+    "tasks.epic.parkFailed": "无法暂停史诗 #{number}。{error}",
+    "tasks.epic.releaseFailed": "无法放行史诗 #{number}。{error}",
+  });
 });
 
 // The English keys of the board client: all of them, minus the shared `kit.*` keys that the board server and engine own.
