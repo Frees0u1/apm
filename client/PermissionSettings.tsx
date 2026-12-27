@@ -8,7 +8,7 @@ import { Pressable, Text, View } from "react-native";
 import { permissionEntryAdd, permissionEntryEdit, permissionEntryRemove, permissionReplay, PERMISSION_DECISIONS, type ConfigView, type PermissionDecision, type PermissionEntry, type PermissionEntryInput, type ReplayPreview } from "../shared/contracts";
 import { useT, type MessageKey } from "./i18n";
 import { Btn, InlineError, msg, SettingInput, Sheet, useUi } from "./kit";
-import { addInput, canSave, choices, editChanges, emptyForm, formErrors, formOf, groupRules, limits, patchForm, previewable, byOwner, runtimeExpiry, type Expiry, type Form, type PanelRow } from "./permission-settings";
+import { addInput, canSave, choices, editChanges, emptyForm, formErrors, formOf, groupRules, limits, patchForm, previewable, byOwner, kitCount, runtimeExpiry, type Expiry, type Form, type PanelRow } from "./permission-settings";
 import { createRequestGuard } from "./requestGuard";
 import { optical, radius, space, type } from "./tokens";
 import { useConfirm } from "./useConfirm";
@@ -43,7 +43,7 @@ export function PermissionSettings({ repo, view, toast, onChanged }: { repo: str
     setBusy(e.id);
     remove({ repo, id: e.id }).then(() => { toast.show(t("settings.perm.removed"), { variant: "success" }); onChanged(); }, (err) => toast.error(msg(err))).finally(() => setBusy(null));
   };
-  const hidden = Object.values(grouped).flat().filter(({ row }) => row.source === "kit").length;
+  const hidden = kitCount(grouped);
   return (
     <View style={{ gap: space[3], paddingVertical: space[3] }}>
       <View accessibilityRole="radiogroup" accessibilityLabel={t("settings.perm.roles")} style={{ flexDirection: "row", flexWrap: "wrap", gap: space[1], backgroundColor: c.surface2, borderRadius: radius.card, padding: optical, alignSelf: "flex-start", marginHorizontal: space[3] }}>

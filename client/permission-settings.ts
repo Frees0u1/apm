@@ -12,8 +12,8 @@ const USER_LAYERS = new Set(["entry", "grant", "config"]);
 // The entry behind a row. A local row names its entry in `note` (`<id>; …`). A rule row of the repository or a profile has no id
 // in the list, so it is found by its role, decision and match; two equal rules share a selector, and the store refuses the edit
 // with a message, so the first one is enough here.
-export const owners = ["repo", "local", "runtime", "kit", "unknown"] as const;
-export function ownerOf(row: RuleRow) {
+const owners = ["repo", "local", "runtime", "kit", "unknown"] as const;
+function ownerOf(row: RuleRow) {
   switch (row.source) {
     case "entry": case "grant": case "profile": return "local";
     case "repo": case "runtime": case "kit": return row.source;
@@ -55,7 +55,7 @@ export function runtimeExpiry(row: RuleRow, role: string, sources: Record<string
   if (row.layer === "config" && source?.layer === "runtime" && row.file && source.file === row.file) return typeof source.until === "string" ? source.until : source.until?.labelled;
 }
 
-export const readOnlyCount = (lists: RoleLists) => PERMISSION_DECISIONS.reduce((n, d) => n + lists[d].filter((r) => !r.entry).length, 0);
+export const kitCount = (lists: RoleLists) => PERMISSION_DECISIONS.reduce((n, d) => n + lists[d].filter((r) => r.row.source === "kit").length, 0);
 
 export type Expiry = "keep" | "none" | "1h" | "1d" | "7d";
 export type Form = { role: string; scope: PermissionScope; decision: PermissionDecision; match: string; reason: string; expiry: Expiry };

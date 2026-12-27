@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { runtimeExpiry, byOwner, addInput, canSave, choices, editChanges, emptyForm, formErrors, formOf, groupRules, limits, patchForm, previewable, readOnlyCount } from "../client/permission-settings.ts";
+import { runtimeExpiry, byOwner, addInput, canSave, choices, editChanges, emptyForm, formErrors, formOf, groupRules, limits, patchForm, previewable, kitCount } from "../client/permission-settings.ts";
 import type { PermissionEntry, RuleList } from "../shared/permission-panel.ts";
 
 const entry = (o: Partial<PermissionEntry>): PermissionEntry => ({ id: "perm-1", role: "implementer", match: "npm pack *", grammar: "glob", decision: "ask", scope: "local", source: "entries", ...o });
@@ -54,12 +54,12 @@ test("groupRules: three lists in broker order; kit, Tier 0, capability and runti
   assert.deepEqual(editable("deny"), ["perm-9"]);
   assert.deepEqual(editable("ask"), ["perm-1", "rule-repo-any-b"]);
   assert.deepEqual(editable("allow"), ["grant-1", "rule-repo-implementer-a"]);
-  assert.equal(readOnlyCount(g), 4);
+  assert.equal(kitCount(g), 3);
 });
 
 test("groupRules: a rule row whose entry is missing stays read-only; the order of a shuffled list is restored", () => {
   const g = groupRules({ ...list, entries: [...list.entries].reverse() }, []);
-  assert.equal(readOnlyCount(g), 9);
+  assert.equal(kitCount(g), 3);
   assert.deepEqual(g.allow.map((r) => r.row.order), [4, 5, 7, 9]);
 });
 
