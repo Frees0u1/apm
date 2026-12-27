@@ -502,6 +502,18 @@ test("config store: several profile keys in one validated write; runtime extend 
   assert.throws(() => store.extendRuntime("nope", later), /no runtime entry nope/);
 });
 
+test("runtime extend refuses an end earlier than the stored one and leaves the entry unchanged; a later end still extends (#2253 AC-4)", (t) => {
+  const { store } = setup(t);
+  const stored = new Date(T0 + 3600_000).toISOString();
+  const e = store.addRuntime({ kind: "pause", until: stored, by: "alice" });
+  const earlier = new Date(T0 + 1800_000).toISOString();
+  assert.throws(() => store.extendRuntime(e.id, earlier, { by: "alice" }), (err) => err.message.includes(stored) && err.message.includes(`runtime rm ${e.id}`));
+  assert.equal(store.runtime({ kind: "pause" })[0].until, stored, "the refused extend changes nothing");
+  assert.equal(store.extendRuntime(e.id, stored, { by: "alice" }).until, stored, "the same end is no shortening");
+  const later = new Date(T0 + 7200_000).toISOString();
+  assert.equal(store.extendRuntime(e.id, later, { by: "engine" }).until, later, "the engine's host-load extend always moves the end later");
+});
+
 test("permissions: a pending request is decided again each tick; a grant added since settles it without the maintainer (live acceptance)", async (t) => {
   const { dir, store, config, backend, engine, start } = setup(t);
   const r = start({ issue: 171, role: "implementer" });

@@ -893,7 +893,7 @@ export function createApm(deps: ApmDeps) {
       return { ok: true as const, message, queued: parsed.queued, ...(parsed.why ? { why: parsed.why } : {}) };
     },
     followUpRemove: (repo: string, id: string) => write(repo, ["follow-up", "remove", id]),
-    followUpSeen: (repo: string, id: string) => write(repo, ["follow-up", "seen", id]),
+    followUpSeen: (repo: string, id: string, at?: string) => write(repo, ["follow-up", "seen", id, ...(at ? ["--at", at] : [])]),
     // "Start now" on a Ready card: check admission first so a refusal returns the exact
     // `apm-flow admit` reasons without queueing, then queue `apm-flow start implementer <n>` and nudge the engine.
     // When `admit` refuses solely because the same implementer run is already active, return the live run's metadata

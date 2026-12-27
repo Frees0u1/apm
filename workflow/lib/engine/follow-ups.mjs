@@ -87,12 +87,21 @@ export const listFollowUps = (state) => read(state).followUps.map(withDefaults);
 export const getFollowUp = (state, id) => listFollowUps(state).find((f) => f.id === id) ?? null;
 
 // Marks the maintainer's read of the record: sets `seenAt`, inside the document's lock. Writes no event.
-export function markFollowUpSeen(state, id, { now = Date.now() } = {}) {
+// With `at` (the time of the report on the maintainer's screen), `seenAt` becomes the later of the stored value and `at`: a report
+// that is newer than `at` stays unseen, and a read never moves `seenAt` back. Without `at`, `seenAt` is the current time.
+export function markFollowUpSeen(state, id, { now = Date.now(), at } = {}) {
+  let seenAt = now;
+  if (at !== undefined) {
+    seenAt = Date.parse(at);
+    if (!Number.isFinite(seenAt)) throw invalid(`--at needs an ISO time, got ${JSON.stringify(at)}`);
+  }
   let out;
   edit(state, (doc) => {
     const cur = doc.followUps.find((f) => f.id === id);
     if (!cur) throw missing(id);
-    out = { ...cur, seenAt: new Date(now).toISOString() };
+    const stored = cur.seenAt ? Date.parse(cur.seenAt) : NaN;
+    const next = at !== undefined && Number.isFinite(stored) ? Math.max(stored, seenAt) : seenAt;
+    out = { ...cur, seenAt: new Date(next).toISOString() };
     return { ...doc, followUps: doc.followUps.map((f) => (f.id === id ? out : f)) };
   });
   return out;

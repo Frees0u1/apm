@@ -195,6 +195,30 @@ test("seen does not lose a report stored before it, and a report after it stays 
   assert.equal(rec.seenAt, "2026-12-26T10:00:01.000Z");
 });
 
+test("seen --at marks the report on screen only: a newer report stays unseen and seenAt never moves back (#2253 AC-3)", async () => {
+  const { recordFollowUpReport } = await import("../workflow/lib/engine/follow-ups.mjs");
+  const st = memoryState({ now: () => NOW });
+  addFollowUp(st, input);
+  const report = (n) => recordFollowUpReport(st, "fu-1", { status: "done", summary: `s${n}`, changes: [], action: null }, { run: `r${n}`, now: NOW + n * 1000 });
+  report(1);
+  // The user opened report 1; report 2 arrived before the board read, with the read at NOW + 9000.
+  report(2);
+  const at = new Date(NOW + 1000).toISOString();
+  assert.equal(markFollowUpSeen(st, "fu-1", { now: NOW + 9000, at }).seenAt, at, "seenAt is the report time, not the current time");
+  const rec = getFollowUp(st, "fu-1");
+  assert.ok(Date.parse(rec.reports.at(-1).at) > Date.parse(rec.seenAt), "the newer report stays unseen");
+  // An older --at never moves seenAt back.
+  assert.equal(markFollowUpSeen(st, "fu-1", { now: NOW + 9000, at: new Date(NOW).toISOString() }).seenAt, at);
+  // A later --at moves it forward.
+  const later = new Date(NOW + 2000).toISOString();
+  assert.equal(markFollowUpSeen(st, "fu-1", { now: NOW + 9000, at: later }).seenAt, later);
+  // Without --at the current time stands, as before.
+  assert.equal(markFollowUpSeen(st, "fu-1", { now: NOW + 9000 }).seenAt, new Date(NOW + 9000).toISOString());
+  // An invalid time is refused and stores nothing.
+  assert.throws(() => markFollowUpSeen(st, "fu-1", { at: "not a time" }), code("INVALID_FOLLOW_UP"));
+  assert.equal(getFollowUp(st, "fu-1").seenAt, new Date(NOW + 9000).toISOString());
+});
+
 test("the CLI: seen and add --at/--days (#2146 AC-1, AC-2)", async () => {
   const { readFileSync } = await import("node:fs");
   const src = readFileSync(new URL("../workflow/lib/cli/local.mjs", import.meta.url), "utf8");

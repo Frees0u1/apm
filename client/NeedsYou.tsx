@@ -104,8 +104,9 @@ type CardEnv = Rpcs & {
   openAgent?: (agentId: string) => void;
   canOpenReview(repo: string, pr: number): boolean;
   onOpenReview(repo: string, pr: number): void;
-  // Report on a follow-up card: marks the report as read (the card leaves) and opens it in the follow-up list.
-  openFollowUp(repo: string, id: string, cardKey: string): void;
+  // Report on a follow-up card: marks the report as read, up to `at` (the card leaves), and opens it in the follow-up list.
+  // On kept data it only opens the report: the read is stored when the report is opened on live data.
+  openFollowUp(repo: string, id: string, cardKey: string, at: string): void;
   // A card names its repository when the board lists several; every action passes its own repository explicitly.
   tagged(meta: string): string;
   // `done` is the success toast; without it the toast shows the engine's own message.
@@ -771,7 +772,7 @@ function FollowUpCard({ p, it }: { p: CardEnv; it: FollowUpItem }) {
   const t = useT();
   const done = it.report.status === "done";
   const sup = useSupervisorRow(p.status);
-  const open = <Btn kind="secondary" label={t("needsYou.followUp.report")} a11y={t("needsYou.followUp.reportA11y", { title: it.followUp.title })} onPress={() => p.openFollowUp(p.repo, it.followUp.id, it.key)} />;
+  const open = <Btn kind="secondary" label={t("needsYou.followUp.report")} a11y={t("needsYou.followUp.reportA11y", { title: it.followUp.title })} onPress={() => p.openFollowUp(p.repo, it.followUp.id, it.key, it.report.at)} />;
   return (
     <Row first={p.first} icon={done ? "CircleCheck" : "TriangleAlert"} iconColor={done ? c.statusSuccess : c.statusWarning} tag={p.tag} {...sup} title={p.strong(it.followUp.title)}
       meta={p.tagged([statusText(it.report.status, t), ago(it.report.at, p.now, t)].join(" · "))} right={open}>
@@ -933,7 +934,11 @@ export function NeedsYou(p: {
   // The one busy flag, the kept answers and their setters go to every card; the card brings its own repository and key.
   const shared = {
     decide, discuss, respond, now, busy, a, openAgent: p.openAgent, canOpenReview: p.canOpenReview, onOpenReview: p.onOpenReview,
-    openFollowUp: (repo: string, id: string, cardKey: string) => { markSeen(repo, id, cardKey); p.onOpenFollowUp(repo, id); },
+    openFollowUp: (repo: string, id: string, cardKey: string, at: string) => {
+      const locked = () => { const s = p.sources.find((x) => x.repo === repo); return !s || actionsLocked(s); };
+      markSeen(repo, id, cardKey, at, locked);
+      p.onOpenFollowUp(repo, id);
+    },
     send, failure, strong, actions,
     qSel, setQSel, qText, setQText, qReset, setQReset, intake, setIntakeOf, confirm, entryForms, setEntryForms,
     openDetails, setOpenDetails, confirmDrop, confirmClose,

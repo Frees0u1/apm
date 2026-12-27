@@ -333,6 +333,10 @@ export class ConfigStore {
       const entry = { ...cur, until };
       const errors = validateRuntimeEntry(entry);
       if (errors.length) throw new Error(`not extended:\n- ${errors.join("\n- ")}`);
+      // An extend never shortens an entry (a stale end time from the board would): `runtime rm` ends one sooner.
+      if (typeof cur.until === "string" && Date.parse(until) < Date.parse(cur.until)) {
+        throw new Error(`not extended: ${until} is earlier than the stored end ${cur.until}; use \`runtime rm ${id}\` to end the entry sooner`);
+      }
       this.#writeRuntime(entries.map((e) => (e.id === id ? entry : e)));
       this.event("runtime.extend", { id, until, by });
       return entry;

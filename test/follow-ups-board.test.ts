@@ -175,6 +175,12 @@ test("AC-1: every follow-up action runs `apm-flow follow-up` through write(), an
   assert.deepEqual(await apm.followUpSeen(REPO, "fu-1"), { ok: true, message: "ok" });
   await apm.followUpRemove(REPO, "fu-1");
   assert.deepEqual(calls.slice(2).map((a) => a.slice(0, 3)), [["follow-up", "seen", "fu-1"], ["follow-up", "remove", "fu-1"]]);
+  // The time of the report on screen goes to the engine as `--at`; without it no flag is added.
+  await apm.followUpSeen(REPO, "fu-1", "2026-12-27T09:00:00.000Z");
+  assert.deepEqual(calls.at(-1)?.slice(0, 5), ["follow-up", "seen", "fu-1", "--at", "2026-12-27T09:00:00.000Z"]);
+  assert.equal(calls[2].includes("--at"), false);
+  assert.equal(followUpSeen.input.safeParse({ repo: REPO, id: "fu-1", at: "2026-12-27T09:00:00.000Z" }).success, true);
+  assert.equal(followUpSeen.input.safeParse({ repo: REPO, id: "fu-1", at: "--json" }).success, false);
   // The RPC input takes a follow-up id only, so no flag reaches the command.
   for (const rpc of [followUpReport, followUpRemove, followUpSeen]) {
     assert.equal(rpc.input.safeParse({ repo: REPO, id: "--json" }).success, false);
