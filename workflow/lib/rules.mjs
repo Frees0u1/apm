@@ -186,6 +186,26 @@ const cmdName = (word = "") => {
 // (`--sy`, `--sym`, …; `--s` is ambiguous with `--suffix`).
 export const symbolicLn = (words) => cmdName(words[0]) === "ln" && words.slice(1).some((w) => /^-[A-Za-z]*s/.test(w) || (w.length >= 4 && "--symbolic".startsWith(w)));
 
+// The program words that `withoutWrappers` looks at, as the number of words left from each one to the end of the line
+// (the raw word of a level is `words[words.length - n]`), and whether an `env` level changes the directory (`-C`, `--chdir`,
+// also joined to its value or in an option cluster): a relative program word then names a file in another directory.
+export function wrapperChain(words) {
+  const left = [];
+  let chdir = false;
+  let w = words;
+  while (w.length) {
+    left.push(w.length);
+    const head = cmdName(w[0]);
+    const skip = WRAPPERS[head];
+    if (!skip) break;
+    const next = skip(w);
+    if (next.length === w.length) break;
+    if (head === "env" && w.slice(1, w.length - next.length).some((x) => /^(?:-[A-Za-z]*C|--chdir)/.test(x))) chdir = true;
+    w = next;
+  }
+  return { left, chdir };
+}
+
 export function withoutWrappers(words) {
   let w = words;
   if (!w.length) return w;
