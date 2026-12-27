@@ -224,12 +224,37 @@ function subValues(part, ctx, scope, extras, depth) {
   });
 }
 
+// The `gh` read shapes (the same two as READ_SHAPES) whose argument may be a substituted value, and the options that consume
+// the next word as their value. `gh api` is not here: an argument of it can change the HTTP method. -q/--jq and -t/--template
+// are not here either: a dynamic filter or template can read the environment. -w/--web opens a browser.
+const GH_SUB_COMMAND = /^gh (?:(?:pr|issue) (?:view|list|diff|checks|status)|run (?:view|list)|repo view)$/;
+const GH_VALUE_OPTION = /^(?:--branch|-b|--repo|-R|--limit|-L|--status|-s|--state|--event|-e|--commit|-c|--user|-u|--author|-A|--label|-l|--base|-B|--head|-H|--assignee|-a|--search|-S|--json)$/;
+// Whether the opaque value of `sub` is data where it stands in a fixed `gh` read: the whole word, double-quoted, and either
+// the value of a fixed option that takes one (`--branch "$(..)"`, `--branch="$(..)"`) or, when the inner command is an
+// `echo` of plain digits, a positional (`gh pr checks "$(echo 2275)"`). Output that starts with `-` would be an option.
+function ghReadData(part, sub) {
+  if (!sub.quoted || sub.proc || part.words[0] !== "gh") return false;
+  const rest = part.words.slice(1);
+  if (rest.length < 2 || !GH_SUB_COMMAND.test(`gh ${rest[0]} ${rest[1]}`)) return false;
+  // The substitution appears in exactly one word, and no other word is a web, filter or template option.
+  const marks = (w) => [...w.matchAll(MARK)].map((m) => Number(m[1]));
+  const at = part.words.findIndex((w) => marks(w).includes(sub.n));
+  if (at < 3 || part.words.some((w, i) => i !== at && marks(w).length)) return false;
+  const word = part.words[at];
+  const value = word.replace(/^--[a-z-]+=/, "");
+  if (!new RegExp(MARK.source).test(value) || marks(value).length !== 1 || value.replace(MARK, "") !== "") return false;
+  if (value !== word) return GH_VALUE_OPTION.test(word.slice(0, word.indexOf("=")));
+  if (GH_VALUE_OPTION.test(part.words[at - 1])) return true;
+  return /^echo [0-9]+$/.test(sub.text.trim());
+}
+
 // Whether the substitution `sub` (value `value`) is safe where it stands: in an assignment value (never word-split) any
 // read; in a word of `echo`/`printf` (text only) any read; in a word of a program that takes paths, a worktree path
 // inside double quotes (unquoted, the output is split into words).
 function subSafe(part, sub, value, inWord) {
   if (!value) return false;
   if (!inWord || /^(?:echo|printf)$/.test(part.words[0] ?? "")) return true;
+  if (!value.path && ghReadData(part, sub)) return true;
   if (!takesPaths(part) || !value.path) return false;
   return Boolean(sub.quoted || (sub.proc && !/^(?:node|python3?)$/.test(path.basename(part.words[0]))));
 }
@@ -243,7 +268,8 @@ function placeSubs(part, values) {
   const inWords = new Set(part.words.flatMap((w) => [...w.matchAll(MARK)].map((m) => at(m[1]))));
   const safe = part.subsReadable && part.subs.every((sub, i) => subSafe(part, sub, values[i], inWords.has(i)));
   if (!safe) return { ...part, words: part.words.map(text), env: part.env.map((e) => ({ ...e, value: text(e.value) })) };
-  const fill = (s) => s.replace(MARK, (m, n) => values[at(n)]?.path ?? m);
+  // An opaque value that ghReadData accepted is data the broker never reads: a plain `0` stands for it in the checks that follow.
+  const fill = (s) => s.replace(MARK, (m, n) => values[at(n)]?.path ?? (ghReadData(part, part.subs[at(n)]) ? "0" : m));
   return { ...part, hasSubstitution: false, rewritten: true, words: part.words.map(fill), env: part.env.map((e) => ({ ...e, value: fill(e.value) })) };
 }
 

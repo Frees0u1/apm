@@ -2470,6 +2470,35 @@ test("broker: a gh-read substitution settles echo and assignments; a narrow awk 
   assert.notEqual(d(loop, "supervisor", noGh).decision, "approve");
 });
 
+test("broker: a gh read with an all-read $(..) argument is judged like the assignment form (#2285)", () => {
+  const d = (cmd, role = "supervisor", policy = rolePolicy({}, role)) => decide({ run: { role, provider: "claude" }, policy, request: bash(cmd), ctx });
+  const branch = 'gh run list --branch "$(gh pr view 1796 --json headRefName -q .headRefName)"';
+  const checks = 'gh pr checks "$(echo 2275)"';
+  // AC-1: every default role that has gh-read approves both forms, with a worktree (implementer) and without (supervisor).
+  let seen = 0;
+  for (const role of ["supervisor", "planner", "implementer", "reviewer", "verifier", "setup"]) {
+    const policy = rolePolicy({}, role);
+    if (!policy.caps?.includes("gh-read")) continue;
+    seen++;
+    for (const cmd of [branch, checks, 'gh run list --branch="$(gh pr view 1 --json headRefName -q .headRefName)"']) assert.equal(d(cmd, role).decision, "approve", `${role}: ${cmd}`);
+  }
+  assert.ok(seen >= 2, "at least the supervisor and the implementer have gh-read");
+  // AC-2: the assignment and echo forms still pass; a policy without gh-read approves none of the reads.
+  for (const cmd of ['B=$(gh pr view 1796 --json headRefName -q .headRefName); gh run list --branch "$B"', 'echo "$(gh pr view 2275 --json headRefName -q .headRefName)"']) assert.equal(d(cmd).decision, "approve", cmd);
+  const noGh = { role: "supervisor", policy: "supervisor", caps: ["read", "state"] };
+  for (const cmd of [branch, checks]) assert.notEqual(d(cmd, "supervisor", noGh).decision, "approve", cmd);
+  // AC-3: an inner write, a mixed pipeline, a dynamic command, subcommand, filter or template, and an option-shaped value are not settled.
+  for (const cmd of [
+    'gh run list --branch "$(rm x)"', 'gh run list --branch "$(gh pr comment 1 -b x)"', 'gh run list --branch "$(gh pr view 1 --json headRefName -q .headRefName | sh)"',
+    'gh pr checks "$(gh pr view 1 --json number -q .number)"', 'gh pr checks "$(echo --web)"', 'gh pr checks $(echo 2275)', 'gh run list --branch $(echo main)',
+    'gh "$(echo pr)" checks 1', 'gh pr "$(echo checks)" 1', 'gh run list --jq "$(echo .)"', 'gh pr view 1 --json title -q "$(echo env)"', 'gh pr view 1 --json title --template "$(echo x)"',
+    'gh pr view 1 --web "$(echo 2)"', 'gh run list --branch "$(echo a)" --branch "$(echo b)"', 'gh pr create --title "$(echo x)"', 'gh pr checks "$(echo 1)x"', 'gh run list "$(echo -R)" o/r',
+  ]) assert.notEqual(d(cmd).decision, "approve", cmd);
+  // AC-4: gh api keeps its decision, a substituted method too, and a POST inside a substitution is never settled.
+  for (const cmd of ['gh api "repos/o/r/issues/$(echo 1)"', 'gh api -X "$(echo POST)" repos/o/r/issues/1/comments', 'gh api "repos/o/r/pulls/$(echo 1)/merge" -X PUT',
+    'gh run list --branch "$(gh api -X POST repos/o/r/issues/1/comments -f body=x)"']) assert.notEqual(d(cmd).decision, "approve", cmd);
+});
+
 test("paseo read tools: the supervisor may list, get and inspect; control and write tools, other servers and other roles are unchanged", () => {
   const req = (server, tool) => ({ id: "m", name: `mcp__${server}__${tool}`, kind: "tool", input: {} });
   for (const tool of ["list_providers", "get_agent_status", "inspect_workspace"]) {
