@@ -145,8 +145,9 @@ export function createKeptData(deps: { storage?: KeptStorage; now?(): number; li
   // A live whoami answer with a login that differs from the one kept for the repository (or with none kept) deletes every
   // entry of that repository, so data of the old gh account is never shown to the new one. Repositories are compared in
   // lower case, as the feeds and the reads name the same repository in both cases.
-  function switchLogin(repo: string, answer: unknown) {
-    const user = (answer as { user?: unknown } | null)?.user;
+  // The board shell calls it with each live whoami answer (client/Screen.tsx), so the check does not depend on a view that
+  // stores the answer; storing a whoami answer calls it too.
+  function keptLogin(repo: string, user: unknown) {
     if (typeof user !== "string" || user === "") return;
     const marker = `${KEPT_LOGIN_PREFIX}${repo.toLowerCase()}`;
     if (raw(marker) === user) return;
@@ -156,6 +157,7 @@ export function createKeptData(deps: { storage?: KeptStorage; now?(): number; li
   }
 
   return {
+    keptLogin,
     keptGet<T>(repo: string, name: string, schema: ZodType<T>): { value: T; savedAt: number } | null {
       const entry = load(repo, name, schema);
       return entry ? { value: entry.value as T, savedAt: entry.savedAt } : null;
@@ -164,7 +166,7 @@ export function createKeptData(deps: { storage?: KeptStorage; now?(): number; li
     // and a value over the entry cap are refused; a refused value also deletes an older entry under its key.
     keptPut(repo: string, name: string, value: unknown): boolean {
       if (!isKeptName(name)) return false;
-      if (name === "whoami") switchLogin(repo, value);
+      if (name === "whoami") keptLogin(repo, (value as { user?: unknown } | null)?.user);
       const key = keyOf(repo, name);
       const at = now();
       let text: string | undefined;
@@ -185,4 +187,4 @@ export function createKeptData(deps: { storage?: KeptStorage; now?(): number; li
   };
 }
 
-export const { keptGet, keptPut, keptAge } = createKeptData();
+export const { keptGet, keptPut, keptAge, keptLogin } = createKeptData();

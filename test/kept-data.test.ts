@@ -239,6 +239,22 @@ test("a live whoami with another login clears that repository's entries, and onl
   assert.equal(storage.getItem("apm.kept.login:c/d"), "other");
 });
 
+test("the shell's login check clears a repository with no whoami put, as the Reviews, Tasks, Docs and APM views never store one (#2256)", () => {
+  const { storage, kept } = make();
+  kept.keptLogin("a/b", "me");
+  kept.keptPut("a/b", "inbox", { repo: "a/b" });
+  kept.keptPut("c/d", "inbox", { repo: "c/d" });
+  kept.keptLogin("A/B", "me");
+  assert.ok(kept.keptGet("a/b", "inbox", z.unknown()), "the same login clears nothing");
+  kept.keptLogin("a/b", null);
+  kept.keptLogin("a/b", "");
+  assert.ok(kept.keptGet("a/b", "inbox", z.unknown()), "no login clears nothing");
+  kept.keptLogin("A/B", "you");
+  assert.equal(kept.keptGet("a/b", "inbox", z.unknown()), null);
+  assert.equal(storage.getItem("apm.kept.login:a/b"), "you");
+  assert.ok(kept.keptGet("c/d", "inbox", z.unknown()), "another repository stays");
+});
+
 test("a repository with entries of an older build and no login marker is cleared once by its first live whoami (#2256)", () => {
   const { k, storage } = make();
   storage.setItem(`${KEPT_PREFIX}a/b:inbox`, JSON.stringify({ savedAt: k.now(), value: { repo: "a/b" } }));
