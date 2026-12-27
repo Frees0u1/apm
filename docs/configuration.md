@@ -4,6 +4,17 @@ This guide explains how APM configuration works. Every key is documented in [wor
 
 A planned change gives each key one home file. It is not in effect yet. See [Planned layout: one home for each key](../workflow/spec/config.md#planned-layout-one-home-for-each-key-2188). The schema reference (`apm-flow config schema`) already shows the planned home of each key in the field `x-apm-home`. APM does not use this field yet.
 
+## Two layouts for each repository
+
+The loader reads each repository in one of two layouts. The `active` file of the repository decides which one.
+
+- **Old layout.** The repository has the file `<config home>/repos/<owner>/<repo>/active`. The loader reads the layers that the next section describes. It gives warning W3 on each load. The `host` layer gives W4 while `preferences.json` exists. When `preferences.json` does not exist, the `host` layer takes `report.language` from `settings.yml`. A problem in `settings.yml` is only a warning in this layout. A key of the old profile whose home is another file gives W5, and its value still applies. The folder `.github/apm/profiles` in the checkout gives W6.
+- **New layout.** The repository has no `active` file. The layers are `kit`, `repo`, `settings`, `settings:<owner/repo>`, `profile:<name>` and `runtime`. The loader reads `<config home>/settings.yml`, the section `repos.<owner/repo>` of that file, and the machine profile in `<config home>/profiles/` that `profiles` selects. `profiles.repos.<owner/repo>` selects first, then `profiles.default`. The loader does not read `preferences.json`. An error in `settings.yml` or in the profile stops the load of this repository only. Two repositories can use one profile. Each repository applies the caps of the profile on its own.
+
+Both layouts give W7 for each key of `.github/apm.example.yml` whose home is another file. The value still applies. In the new layout, a value in `settings.yml` or in the profile wins over it. A runtime override of a key whose home is the repository file (`submit`, `docSkills`, `designSkills`, `selfReview`, `dispatch.backlog.exclude`, `permissions.rules` and `permissions.trustedDomains`) still applies and gives W8. `apm-flow override add` refuses a new override of such a key. The message names the repository file of the checkout. Each warning names `apm-flow migrate`. The texts are in [section P7 of the spec](../workflow/spec/config.md#p7-migration-and-compatibility).
+
+The writers do not change yet. `apm-flow profile new` and `apm-flow profile use` still write the old files, and `profile use` creates the `active` file. So a repository that runs them loads in the old layout. No command writes `settings.yml` yet.
+
 ## Two-source configuration
 
 APM checks the merged configuration against the schema after it applies active overrides.

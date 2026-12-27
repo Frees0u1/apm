@@ -832,7 +832,9 @@ export const RUNTIME_ENTRY = obj({
 // Per-kind required fields, beyond id, kind, at and by.
 export const RUNTIME_REQUIRED = { override: ["key", "value"], pause: [], hold: [], defer: ["issue"], rule: ["text"], "unattended-allow": ["until", "reason"], drain: ["provider"] };
 
-export function validateRuntimeEntry(e) {
+// repoFile (a new entry): the repository file of the checkout, in the order of P6. With it, an override of a key whose
+// home is `repo` is refused too (P7). An entry that is already recorded passes without it, so it can still be extended.
+export function validateRuntimeEntry(e, { repoFile } = {}) {
   const { errors } = validateValue(e, RUNTIME_ENTRY, ["runtime"]);
   if (!isObj(e)) return errors.length ? errors : ["runtime: an entry must be a mapping"];
   for (const k of ["id", "kind", "at", "by"]) if (e[k] === undefined) errors.push(`runtime.${k}: required`);
@@ -849,7 +851,7 @@ export function validateRuntimeEntry(e) {
     const n = nodeAt(e.key);
     if (STALE_KEYS[joinKey(splitKey(e.key))]) errors.push(`runtime override: ${STALE_KEYS[joinKey(splitKey(e.key))]}`);
     else if (!n) errors.push(`runtime override: "${e.key}" is not a config key`);
-    else if (n.scope === "repo") errors.push(`runtime override: "${e.key}" is a repository fact; change it in .github/apm.example.yml by PR`);
+    else if (n.scope === "repo" || (repoFile && n.home === "repo")) errors.push(`runtime override: "${e.key}" is a repository fact; change it in ${repoFile ?? ".github/apm.example.yml"} by PR`);
     else errors.push(...validateValue(e.value, n, splitKey(e.key)).errors);
   }
   return errors;

@@ -613,7 +613,7 @@ export const runtimeFeedSchema = z.object({ repo: z.string(), entries: z.array(r
 
 // One link of a value's chain (`config --sources`, `config explain`): the layer and what qualifies it.
 export const sourceSchema = z.object({
-  layer: z.enum(["kit", "repo", "host", "profile", "runtime"]), file: z.string().optional(), profile: z.string().optional(), id: z.string().optional(),
+  layer: z.enum(["kit", "repo", "host", "settings", "profile", "runtime"]), file: z.string().optional(), profile: z.string().optional(), repo: z.string().optional(), id: z.string().optional(),
   until: untilSchema, by: z.string().optional(), reason: z.string().optional(), value: z.unknown().optional(), replaced: z.string().optional(),
 });
 export type Source = z.infer<typeof sourceSchema>;
@@ -958,7 +958,7 @@ export const canCancel = (r: RunRow) => ["queued", "starting", "running", "waiti
 /* ---------- Settings: effective config with sources ---------- */
 
 // The source badge: kit, repo, profile: <name>, grant · all profiles, override · until 18:00.
-export type Badge = { text: string; kind: "kit" | "repo" | "host" | "profile" | "grant" | "override" };
+export type Badge = { text: string; kind: "kit" | "repo" | "host" | "settings" | "profile" | "grant" | "override" };
 export function sourceBadge(s: Source | "grant", now: number, tr: Translate = ENGLISH): Badge {
   if (s === "grant") return { text: say(tr, "kit.panel.runs.source.grant", "grant · all profiles"), kind: "grant" };
   if (s.layer === "runtime") {
@@ -970,6 +970,10 @@ export function sourceBadge(s: Source | "grant", now: number, tr: Translate = EN
   if (s.layer === "profile") {
     const profile = s.profile ?? "?";
     return { text: say(tr, "kit.panel.runs.source.profile", `profile: ${profile}`, { profile }), kind: "profile" };
+  }
+  if (s.layer === "settings") {
+    const repo = s.repo;
+    return { text: repo ? say(tr, "kit.panel.runs.source.settingsRepo", `settings.yml · ${repo}`, { repo }) : say(tr, "kit.panel.runs.source.settings", "settings.yml"), kind: "settings" };
   }
   if (s.layer === "host") return { text: say(tr, "kit.panel.runs.source.host", "board settings"), kind: "host" };
   return { text: s.layer, kind: s.layer };
