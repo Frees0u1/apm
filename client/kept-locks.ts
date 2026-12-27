@@ -6,7 +6,7 @@ import { actionsLocked } from "./needs-you.ts";
 export const KEPT_LOCKED_SURFACES = [
   "followUpSeen", "followUpList", "runtime", "enginePanel", "engineBanners", "prManual",
 ] as const;
-export type KeptSurface = (typeof KEPT_LOCKED_SURFACES)[number];
+type KeptSurface = (typeof KEPT_LOCKED_SURFACES)[number];
 
 type Gate = { stale?: boolean } | null | undefined;
 export type KeptState = {
