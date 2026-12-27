@@ -54,6 +54,20 @@ test("launcher: one worktree per issue; checkout-pr for PR roles, checkout-branc
   assert.deepEqual(worktreeFor({ role: "verifier", issue: null, pr: 31 }, config), { key: "pr-31", spec: { mode: "checkout-pr", prNumber: 31 } });
 });
 
+test("launcher: the implementer prompt names the declared loopback ports and the curl -q form; no ports, no line; other roles never (#2229)", () => {
+  const withPorts = { ...config, permissions: { loopbackPorts: [8080, 6767, 8080] } };
+  for (const phase of ["implement", "revise"]) {
+    const lines = rolePrompt({ role: "implementer", issue: 12, pr: phase === "revise" ? 30 : null, phase }, "run-1", withPorts).split("\n").filter((l) => l.includes("loopback port"));
+    assert.equal(lines.length, 1, phase);
+    assert.match(lines[0], /port 8080, put `-q` first: `curl -q -s http:\/\/127\.0\.0\.1:8080\/…`/);
+    assert.doesNotMatch(lines[0], /6767/);
+  }
+  for (const c of [config, { ...config, permissions: { loopbackPorts: [] } }, { ...config, permissions: { loopbackPorts: [6767] } }]) {
+    assert.doesNotMatch(rolePrompt({ role: "implementer", issue: 12, pr: null, phase: "implement" }, "run-1", c), /loopback port/);
+  }
+  assert.doesNotMatch(rolePrompt({ role: "verifier", issue: 12, pr: 30, verify: { head: "b".repeat(40) } }, "run-2", withPorts), /loopback port/);
+});
+
 test("launcher: the prompt names the role's work and carries the report contract with the run id (S3)", () => {
   const p = rolePrompt({ role: "implementer", issue: 12, pr: null, phase: "implement" }, "run-1", config);
   assert.match(p, /apm-work-issue skill and run its "implement" phase for issue #12/);
