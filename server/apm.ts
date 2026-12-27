@@ -777,7 +777,8 @@ export function createApm(deps: ApmDeps) {
       return { text: await deps.cli(checkout, ["profile", "export", name]) };
     },
 
-    decide: (repo: string, id: string, option: string, note?: string) => write(repo, ["decide", id, option, ...(note ? ["--note", note] : [])]),
+    decide: (repo: string, id: string, option: string, note?: string, pattern?: string) =>
+      write(repo, ["decide", id, option, ...(note ? ["--note", note] : []), ...(pattern ? ["--pattern", pattern] : [])]),
     permission: (repo: string, run: string, request: string, answer: "deny" | "once" | "always" | "answer", answers?: Record<string, string>, note?: string, draft?: IntakeDraftEdit, shown?: AskDraft) =>
       write(repo, ["engine", "permission", run, request, answer, ...(answer === "answer" ? ["--answers", JSON.stringify(answers ?? {})] : []), ...(note ? ["--note", note] : []), ...(draft ? ["--draft", JSON.stringify(draft)] : []), ...(shown ? ["--shown", JSON.stringify(shown)] : [])]),
     retry: (repo: string, run: string) => write(repo, ["engine", "retry", run]),
