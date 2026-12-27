@@ -26,6 +26,10 @@ export type FeedWatchState = {
   notifyOnly: boolean;
   seenHeartbeat: boolean;
   failures: number;
+  // Deltas that did not fit since the last delta that did (a full event does not reset it), and whether the pending backoff
+  // belongs to one: a live subscription keeps pushing events and heartbeats, which must not cancel that wait.
+  resyncs: number;
+  resyncing: boolean;
   stallAt: number | null;
   backoffAt: number | null;
   livenessAt: number | null;
@@ -40,7 +44,11 @@ export type FeedWatchInput =
   | { type: "error"; error: Error }
   | { type: "timer" }
   | { type: "host-online" }
-  | { type: "retry" };
+  | { type: "retry" }
+  // A delta did not fit the state: open a new subscription after the backoff, as for a dropped feed.
+  | { type: "resync" }
+  // A delta fitted: the resync backoff starts again from its base.
+  | { type: "applied" };
 
 export type FeedWatchAction =
   | { type: "subscribe"; attempt: number }
@@ -96,6 +104,8 @@ export function initialFeedWatch(now: number, opts?: FeedWatchOptions): FeedWatc
     notifyOnly: Boolean(opts?.notifyOnly),
     seenHeartbeat: false,
     failures: 0,
+    resyncs: 0,
+    resyncing: false,
     stallAt,
     backoffAt: null,
     livenessAt: null,
@@ -133,6 +143,7 @@ function stepTimer(state: FeedWatchState, now: number, actions: FeedWatchAction[
     stalled,
     stallAt,
     backoffAt: null,
+    resyncing: false,
     livenessAt: state.seenHeartbeat ? now + LIVENESS_MS : null,
   };
 }
@@ -149,11 +160,15 @@ function stepResubscribe(state: FeedWatchState, now: number, actions: FeedWatchA
     error: null,
     stalled: resetStall ? false : state.stalled,
     failures: 0,
+    resyncing: false,
     stallAt,
     backoffAt: null,
     livenessAt: state.seenHeartbeat ? now + LIVENESS_MS : null,
   };
 }
+
+// While a resync waits, the open subscription's events, heartbeats and opening leave its backoff alone.
+const waiting = (s: FeedWatchState) => (s.resyncing ? s.backoffAt : null);
 
 // Pure step function: (state, input, now) -> { state, actions }.
 // Keeps at most one pending timer (the earliest of stall, backoff, and liveness).
@@ -170,15 +185,15 @@ export function feedWatch(state: FeedWatchState, input: FeedWatchInput, now: num
         error: null,
         stalled: state.notifyOnly ? false : state.stalled,
         stallAt: state.notifyOnly ? null : state.stallAt,
-        backoffAt: null,
+        backoffAt: waiting(state),
         livenessAt: liveness,
       };
       break;
     case "event":
-      next = { ...state, status: "live", error: null, hasEvent: true, stalled: false, failures: 0, stallAt: null, backoffAt: null, livenessAt: liveness };
+      next = { ...state, status: "live", error: null, hasEvent: true, stalled: false, failures: 0, stallAt: null, backoffAt: waiting(state), livenessAt: liveness };
       break;
     case "heartbeat":
-      next = { ...state, status: "live", error: null, seenHeartbeat: true, backoffAt: null, livenessAt: now + LIVENESS_MS };
+      next = { ...state, status: "live", error: null, seenHeartbeat: true, backoffAt: waiting(state), livenessAt: now + LIVENESS_MS };
       break;
     case "closed":
     case "error":
@@ -187,9 +202,17 @@ export function feedWatch(state: FeedWatchState, input: FeedWatchInput, now: num
         status: input.type === "error" ? "error" : "closed",
         error: input.type === "error" ? input.error : null,
         failures: state.failures + 1,
+        resyncing: false,
         backoffAt: now + backoffMs(state.failures),
         livenessAt: null,
       };
+      break;
+    case "resync":
+      // A resync that comes while one waits changes nothing: the wait is already running.
+      next = state.resyncing ? state : { ...state, resyncs: state.resyncs + 1, resyncing: true, backoffAt: now + backoffMs(state.resyncs) };
+      break;
+    case "applied":
+      next = state.resyncs ? { ...state, resyncs: 0 } : state;
       break;
     case "timer":
       next = stepTimer(state, now, actions);
@@ -220,7 +243,8 @@ export type DriverObserver = {
 // Framework-free driver used by tests (and matching the hook's semantics) with a fake subscribe and fake clock.
 export function createBoardSubscriptionDriver(opts: {
   subscribe(attempt: number, observer: DriverObserver): () => void;
-  // Returns "resubscribe" for an event that does not fit the feed's state, as the hook's onEvent does.
+  // Returns "resubscribe" for an event that does not fit the feed's state, and "delta" for a delta that was applied, as the
+  // hook's onEvent does.
   onEvent(event: unknown): unknown;
   onState?(state: FeedWatchState): void;
   clock: DriverClock;
@@ -272,7 +296,9 @@ export function createBoardSubscriptionDriver(opts: {
               return;
             }
             dispatch({ type: "event" });
-            if (opts.onEvent(e) === "resubscribe") dispatch({ type: "retry" });
+            const result = opts.onEvent(e);
+            if (result === "resubscribe") dispatch({ type: "resync" });
+            else if (result === "delta") dispatch({ type: "applied" });
           },
           closed: (error) => {
             if (stopped || activeAttempt !== attempt) return;
