@@ -152,7 +152,7 @@ test("answer: a v2 report over a limit is refused like any bad answer", async (t
   s.mem.finish(r.run, `\`\`\`apm-follow-up\n${JSON.stringify({ ...v2Body(r.run), summary: "x".repeat(101) })}\n\`\`\``);
   for (let i = 0; i < 6; i++) { s.advance(131_000); await tick(s.engine); }
   assert.equal(s.mem.sent.length, 1, "one re-ask");
-  assert.match(s.mem.sent[0].text, /summary must be 1 to 100 characters/);
+  assert.match(s.mem.sent[0].text, /summary must be one line of 1 to 100 characters/);
 });
 
 test("answer: on-track sends the info event", async (t) => {
@@ -218,7 +218,7 @@ test("brief: the prompt holds the question, subject, hints and last report; the 
   const prompt = rolePrompt({ role: "follow-up", followUp: "fu-1", followUpRecord, provider: "claude" }, "r1", config);
   for (const part of ["Did it merge?", "issue or PR #12", "check CI", "status on-track; Waiting for CI.; action: Re-run CI", "```apm-follow-up", '"run": "r1"', "Read only", "$schema"]) assert.ok(prompt.includes(part), part);
   assert.ok(!prompt.includes("apm-report"), "no apm-report envelope");
-  for (const part of ["format v2", "at most 100 characters", "at most 5 things", "at most 12 issues or PRs", "at most 5 figures", "A report over a limit is refused", "v is 2"]) assert.ok(prompt.includes(part), part);
+  for (const part of ["format v2", "one line (no line break)", "at most 100 characters", "at most 5 things", "at most 12 issues or PRs", "at most 5 figures", "A report over a limit is refused", "v is 2"]) assert.ok(prompt.includes(part), part);
   const v2Last = rolePrompt({ role: "follow-up", followUp: "fu-1", followUpRecord: { ...followUpRecord, reports: [{ at: "2026-12-26T10:00:00.000Z", status: "needs-attention", summary: "Two wait.", needsYou: [{ ref: null, reason: "Approve #5", action: "approve" }], action: null }] }, provider: "claude" }, "r3", config);
   assert.ok(v2Last.includes("needs you: Approve #5"), "the last v2 report's Needs you reaches the next prompt");
   const first = rolePrompt({ role: "follow-up", followUp: "fu-2", followUpRecord: { ...followUpRecord, reports: [] }, provider: "claude" }, "r2", config);

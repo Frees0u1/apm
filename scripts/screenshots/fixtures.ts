@@ -287,10 +287,10 @@ const v2Latest = {
     { ref: null, reason: "The permission asks rise: nine new asks since Tuesday.", action: "Decide which rule to keep in the Permissions view." },
   ],
   items: [
-    { ref: issueRef(211), title: "Queued PR missing from the board after a very long wait in the queue", stage: "Working", blocker: "No issue link on the PR; the queue skips it.", next: "Add the issue link." },
+    { ref: issueRef(211), title: "Queued PR missing from the board after a long queue wait", stage: "Working", blocker: "No issue link on the PR; the queue skips it.", next: "Add the issue link." },
     { ref: prRef(203), title: "Board: queue rows", stage: "PendingReview", blocker: null, next: "Verifier pass, then merge." },
   ],
-  metrics: [{ label: "Permission asks", value: "9, up 4" }, { label: "Open PRs", value: "3" }, { label: "Merged today", value: "2" }],
+  metrics: [{ label: "Permission asks since Tuesday", value: "9 new, up 4 vs last wk" }, { label: "Open PRs waiting on a verifier", value: "3, oldest 2 days" }, { label: "Merged today", value: "2" }],
 };
 const stillWaiting = scenario === "follow-ups-paused" || scenario === "follow-ups-resumed";
 const nextAt = (hoursAhead: number) => new Date(Date.now() + (stillWaiting ? -3 : hoursAhead) * hour).toISOString();

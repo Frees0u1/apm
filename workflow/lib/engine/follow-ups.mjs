@@ -159,7 +159,7 @@ export const FOLLOW_UP_SCHEMA = {
     v: { const: 2 },
     run: { type: "string", pattern: "^[\\w.:-]{1,64}$" },
     status: { enum: FOLLOW_UP_STATUSES },
-    summary: str(L.summary),
+    summary: { ...str(L.summary), pattern: "^[^\\r\\n]+$" },
     needsYou: list(shape(["ref", "reason", "action"], { ref: { anyOf: [REF, { type: "null" }] }, reason: str(L.reason), action: str(L.action) }), L.needsYou),
     items: list(shape(["ref", "title", "stage", "blocker", "next"], { ref: REF, title: str(L.title), stage: str(L.stage), blocker: nullableStr(L.blocker), next: str(L.next) }), L.items),
     metrics: list(shape(["label", "value"], { label: str(L.label), value: str(L.value) }), L.metrics),
@@ -298,7 +298,7 @@ const V2_LISTS = {
   metrics: [L.metrics, { label: within("label", L.label), value: within("value", L.value) }],
 };
 function v2Problems(report) {
-  const scalar = { v: [(x) => x === 2, "v must be 2"], run: V1_CHECKS.run, status: V1_CHECKS.status, summary: within("summary", L.summary), action: orNullWithin("action", L.action) };
+  const scalar = { v: [(x) => x === 2, "v must be 2"], run: V1_CHECKS.run, status: V1_CHECKS.status, summary: [(x) => textOf(L.summary)(x) && !/[\r\n]/.test(x), `summary must be one line of 1 to ${L.summary} characters`], action: orNullWithin("action", L.action) };
   return [
     ...Object.keys(report).filter((k) => !V2_FIELDS.includes(k)).map((k) => `unknown field ${k}`),
     ...V2_FIELDS.filter((k) => !(k in report)).map((k) => `${k} is required`),

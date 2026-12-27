@@ -95,6 +95,8 @@ test("the report schema file is the engine's constant, and the validator agrees 
   assert.deepEqual(file.required, ["v", "run", "status", "summary", "needsYou", "items", "metrics", "changes", "action"]);
   const limits = [file.properties.summary.maxLength, file.properties.needsYou.maxItems, file.properties.items.maxItems, file.properties.metrics.maxItems, file.properties.changes.maxItems];
   assert.deepEqual(limits, [100, 5, 12, 5, 5]);
+  assert.equal(file.properties.summary.pattern, "^[^\\r\\n]+$", "the schema file refuses a line break in the headline");
+  assert.ok(new RegExp(file.properties.summary.pattern).test("one line") && !new RegExp(file.properties.summary.pattern).test("a\nb"));
   const ok = { v: 2, run: "r1", status: "on-track", summary: "s", needsYou: [], items: [], metrics: [], changes: [], action: null };
   const ref = { kind: "pr", number: 7 };
   const full = { ...ok, status: "needs-attention", needsYou: [{ ref, reason: "r", action: "a" }, { ref: null, reason: "r", action: "a" }], items: [{ ref: { kind: "issue", number: 2 }, title: "t", stage: "Working", blocker: null, next: "n" }], metrics: [{ label: "Asks", value: "3 up" }], changes: ["c"], action: "x" };
@@ -103,7 +105,7 @@ test("the report schema file is the engine's constant, and the validator agrees 
   const accepted = [ok, full, atLimit, { ...ok, summary: "😀".repeat(100) }, { ...ok, status: "unknown" }];
   const item = full.items[0];
   const refused = [
-    { ...ok, status: "fine" }, { ...ok, summary: "" }, { ...ok, summary: 3 }, { ...ok, summary: n(101) }, { ...ok, summary: "😀".repeat(101) },
+    { ...ok, status: "fine" }, { ...ok, summary: "" }, { ...ok, summary: 3 }, { ...ok, summary: n(101) }, { ...ok, summary: "😀".repeat(101) }, { ...ok, summary: "PR 4 merged\nPR 5 waits" }, { ...ok, summary: "a\r\nb" }, { ...ok, summary: "line\n" },
     { ...ok, changes: "a" }, { ...ok, changes: [1] }, { ...ok, changes: Array(6).fill("c") }, { ...ok, changes: [n(101)] }, { ...ok, action: 1 }, { ...ok, action: "" }, { ...ok, action: n(101) },
     { ...ok, needsYou: Array(6).fill(full.needsYou[0]) }, { ...ok, needsYou: [{ ref, reason: n(101), action: "a" }] }, { ...ok, needsYou: [{ ref, reason: "r", action: n(101) }] }, { ...ok, needsYou: [{ reason: "r", action: "a" }] },
     { ...ok, needsYou: [{ ref, reason: "r", action: "a", extra: 1 }] }, { ...ok, needsYou: [{ ref: { kind: "task", number: 1 }, reason: "r", action: "a" }] }, { ...ok, needsYou: [{ ref: { kind: "pr", number: 0 }, reason: "r", action: "a" }] },
