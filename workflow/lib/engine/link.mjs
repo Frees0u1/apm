@@ -4,6 +4,14 @@
 
 import { hasManualLabel, issueFromBranch } from "../protocol.mjs";
 
+// Whether a PR's title or body refers to the issue without closing it: `Refs #n`, `References #n`, `Part of #n`,
+// `Follow-up to #n` in either, or `(#n)` in the title.
+export function refersTo(text, n, { title = "" } = {}) {
+  const num = String(n);
+  const ref = new RegExp(`\\b(?:refs?|references?|part of|follow[- ]?up to)\\s*:?\\s+(?:#\\d+\\s*(?:,|and|&)\\s*)*#${num}\\b`, "i");
+  return ref.test(`${title}\n${text ?? ""}`) || new RegExp(`\\(#${num}\\)`).test(title);
+}
+
 // { issue, via: "branch" | "closes" | null } for one PR of the snapshot.
 //   branch: the branch is `<branchPrefix><n>` (the issue need not be open or in the snapshot);
 //   closes: the branch maps to no issue, and the PR closes exactly one open issue that no other open PR links (by its
