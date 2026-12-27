@@ -574,7 +574,7 @@ test("AC-1, AC-2, AC-5 (#1910): autopilot attaches supervisorStatus and handled 
 
   const auto = classifyForYou(input);
   assert.deepEqual(forYouSchema.parse(auto), auto);
-  assert.equal(auto.needsYou.total, 5, "handled cards never inflate needsYou.total");
+  assert.equal(auto.needsYou.total, 4, "a handled card adds no count");
   assert.equal(auto.needsYou.items.every((it) => Boolean(it.supervisorStatus)), true);
   assert.equal(auto.needsYou.items.find((it) => it.key === "p:r1:a1")?.supervisorStatus?.state, "escalated");
   assert.equal(auto.needsYou.items.find((it) => it.key === "d:d-1")?.supervisorStatus?.state, "failed");

@@ -394,6 +394,18 @@ function filterHandled(isAutopilot, supervisorInbox, items) {
   );
 }
 
+// The supervisor states that still wait on the supervisor or are done: such a card stays in the list but adds no count
+// (workflow/spec/merge.md, section 3b). A card with no supervisor status (idle, copilot, older feed) counts.
+const UNCOUNTED_STATES = new Set(["pending", "handled"]);
+
+// The per-category counts and the total of Needs you items: one pass, used by the server feed and the client after a local drop.
+export function countNeedsYou(items) {
+  const counts = Object.fromEntries(FOR_YOU_CATEGORIES.map((c) => [c, 0]));
+  for (const it of items) if (!UNCOUNTED_STATES.has(it.supervisorStatus?.state)) counts[it.category]++;
+  const total = FOR_YOU_CATEGORIES.reduce((n, c) => n + counts[c], 0);
+  return { counts, total };
+}
+
 export function classifyForYou(input = {}) {
   const {
     prs = [],
@@ -438,14 +450,7 @@ export function classifyForYou(input = {}) {
     ...prItems,
     ...followUpItems,
   ];
-  const counts = {
-    question: questionItems.length,
-    approval: approvalItems.length,
-    run: runItems.length,
-    pr: prItems.length,
-    followUp: followUpItems.length,
-  };
-  const total = counts.question + counts.approval + counts.run + counts.pr + counts.followUp;
+  const { counts, total } = countNeedsYou(items);
   const handled = filterHandled(isAutopilot, supervisorInbox, items);
 
   // The 2 newest merges of the record's tail. A PR in this list never shows in In flight.
