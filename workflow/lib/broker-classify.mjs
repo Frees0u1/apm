@@ -228,7 +228,7 @@ function subValues(part, ctx, scope, extras, depth) {
 // the next word as their value. `gh api` is not here: an argument of it can change the HTTP method. -q/--jq and -t/--template
 // are not here either: a dynamic filter or template can read the environment. -w/--web opens a browser.
 const GH_SUB_COMMAND = /^gh (?:(?:pr|issue) (?:view|list|diff|checks|status)|run (?:view|list)|repo view)$/;
-const GH_VALUE_OPTION = /^(?:--branch|-b|--repo|-R|--limit|-L|--status|-s|--state|--event|-e|--commit|-c|--user|-u|--author|-A|--label|-l|--base|-B|--head|-H|--assignee|-a|--search|-S|--json)$/;
+const GH_VALUE_OPTION = /^(?:--branch|-b|--repo|-R|--limit|-L|--status|-s|--state|--event|-e|--commit|--user|-u|--author|-A|--label|-l|--base|-B|--head|-H|--assignee|-a|--search|-S|--json)$/;
 // Whether the opaque value of `sub` is data where it stands in a fixed `gh` read: the whole word, double-quoted, and either
 // the value of a fixed option that takes one (`--branch "$(..)"`, `--branch="$(..)"`) or, when the inner command is an
 // `echo` of plain digits, a positional (`gh pr checks "$(echo 2275)"`). Output that starts with `-` would be an option.

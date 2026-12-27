@@ -2492,7 +2492,7 @@ test("broker: a gh read with an all-read $(..) argument is judged like the assig
     'gh run list --branch "$(rm x)"', 'gh run list --branch "$(gh pr comment 1 -b x)"', 'gh run list --branch "$(gh pr view 1 --json headRefName -q .headRefName | sh)"',
     'gh pr checks "$(gh pr view 1 --json number -q .number)"', 'gh pr checks "$(echo --web)"', 'gh pr checks $(echo 2275)', 'gh run list --branch $(echo main)',
     'gh "$(echo pr)" checks 1', 'gh pr "$(echo checks)" 1', 'gh run list --jq "$(echo .)"', 'gh pr view 1 --json title -q "$(echo env)"', 'gh pr view 1 --json title --template "$(echo x)"',
-    'gh pr view 1 --web "$(echo 2)"', 'gh run list --branch "$(echo a)" --branch "$(echo b)"', 'gh pr create --title "$(echo x)"', 'gh pr checks "$(echo 1)x"', 'gh run list "$(echo -R)" o/r',
+    'gh pr view 1 --web "$(echo 2)"', 'gh run list --branch "$(echo a)" --branch "$(echo b)"', 'gh pr create --title "$(echo x)"', 'gh pr checks "$(echo 1)x"', 'gh pr view 1 -c "$(echo x)"', 'gh pr view 1 --comments "$(echo x)"', 'gh run list "$(echo -R)" o/r',
   ]) assert.notEqual(d(cmd).decision, "approve", cmd);
   // AC-4: gh api keeps its decision, a substituted method too, and a POST inside a substitution is never settled.
   for (const cmd of ['gh api "repos/o/r/issues/$(echo 1)"', 'gh api -X "$(echo POST)" repos/o/r/issues/1/comments', 'gh api "repos/o/r/pulls/$(echo 1)/merge" -X PUT',
