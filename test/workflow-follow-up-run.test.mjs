@@ -8,7 +8,7 @@ import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import { reask } from "../workflow/lib/engine/delivery.mjs";
-import { addFollowUp, getFollowUp, queueFollowUpReport, removeFollowUp, scheduleFollowUp } from "../workflow/lib/engine/follow-ups.mjs";
+import { addFollowUp, getFollowUp, queueFollowUpReport, recordFollowUpReport, removeFollowUp, scheduleFollowUp } from "../workflow/lib/engine/follow-ups.mjs";
 import { capacityFor } from "../workflow/lib/engine/admit.mjs";
 import { continuationJobFromStopped, retryRun, stoppedSnapshot } from "../workflow/lib/engine/control.mjs";
 import { createLauncher, rolePrompt } from "../workflow/lib/engine/launcher.mjs";
@@ -120,6 +120,41 @@ test("answer: a valid answer is stored, notifies once, and makes no GitHub call 
   assert.ok(filesState(s.dir).events.read({ kind: "follow-up.reported" }).length === 1);
 });
 
+const v2Body = (run) => ({ v: 2, run, status: "needs-attention", summary: "Two PRs wait on you.", needsYou: [{ ref: { kind: "pr", number: 5 }, reason: "Approval waits", action: "Approve the head" }], items: [{ ref: { kind: "issue", number: 12 }, title: "Short title", stage: "PendingReview", blocker: null, next: "Merge" }], metrics: [{ label: "Permission asks", value: "4, down 2" }], changes: ["PR 4 merged"], action: null });
+
+test("answer: a v2 report, fenced or bare, on a record with v1 history is stored whole, and the next prompt reads it (AC-5)", async (t) => {
+  const s = setup(t);
+  const f = add(s);
+  recordFollowUpReport(s.engine.state, f.id, { v: 1, status: "on-track", summary: "old", changes: [], action: null }, { run: "r0", now: Date.parse("2026-12-25T10:00:00Z") });
+  for (const [i, wrap] of [(b) => `Looked.\n\n\`\`\`apm-follow-up\n${JSON.stringify(b)}\n\`\`\`\n`, (b) => JSON.stringify(b)].entries()) {
+    await queueFollowUpReport(s.engine.state, f.id);
+    await tick(s.engine);
+    const r = liveRuns(s).find((x) => x.state !== "recorded" && x.state !== "reported");
+    s.mem.finish(r.run, wrap(v2Body(r.run)));
+    for (let k = 0; k < 4; k++) { s.advance(31_000); await tick(s.engine); }
+    const reports = getFollowUp(s.engine.state, f.id).reports;
+    assert.equal(reports.length, i + 2);
+    const last = reports.at(-1);
+    assert.deepEqual([last.v, last.needsYou.length, last.items.length, last.metrics.length, last.changes, last.action], [2, 1, 1, 1, ["PR 4 merged"], null]);
+    assert.equal("needsYou" in reports[0], false, "the v1 entry stays as it was");
+  }
+  const prompt = rolePrompt({ role: "follow-up", followUp: f.id, followUpRecord: getFollowUp(s.engine.state, f.id), provider: "claude" }, "rN", config);
+  assert.ok(prompt.includes("needs you: Approval waits"));
+  assert.deepEqual(notifyLog(s).map((e) => e.event), ["follow-up.needs-you", "follow-up.needs-you"]);
+});
+
+test("answer: a v2 report over a limit is refused like any bad answer", async (t) => {
+  const s = setup(t);
+  const f = add(s);
+  await queueFollowUpReport(s.engine.state, f.id);
+  await tick(s.engine);
+  const r = liveRuns(s)[0];
+  s.mem.finish(r.run, `\`\`\`apm-follow-up\n${JSON.stringify({ ...v2Body(r.run), summary: "x".repeat(101) })}\n\`\`\``);
+  for (let i = 0; i < 6; i++) { s.advance(131_000); await tick(s.engine); }
+  assert.equal(s.mem.sent.length, 1, "one re-ask");
+  assert.match(s.mem.sent[0].text, /summary must be 1 to 100 characters/);
+});
+
 test("answer: on-track sends the info event", async (t) => {
   const s = setup(t);
   const f = add(s);
@@ -183,6 +218,9 @@ test("brief: the prompt holds the question, subject, hints and last report; the 
   const prompt = rolePrompt({ role: "follow-up", followUp: "fu-1", followUpRecord, provider: "claude" }, "r1", config);
   for (const part of ["Did it merge?", "issue or PR #12", "check CI", "status on-track; Waiting for CI.; action: Re-run CI", "```apm-follow-up", '"run": "r1"', "Read only", "$schema"]) assert.ok(prompt.includes(part), part);
   assert.ok(!prompt.includes("apm-report"), "no apm-report envelope");
+  for (const part of ["format v2", "at most 100 characters", "at most 5 things", "at most 12 issues or PRs", "at most 5 figures", "A report over a limit is refused", "v is 2"]) assert.ok(prompt.includes(part), part);
+  const v2Last = rolePrompt({ role: "follow-up", followUp: "fu-1", followUpRecord: { ...followUpRecord, reports: [{ at: "2026-12-26T10:00:00.000Z", status: "needs-attention", summary: "Two wait.", needsYou: [{ ref: null, reason: "Approve #5", action: "approve" }], action: null }] }, provider: "claude" }, "r3", config);
+  assert.ok(v2Last.includes("needs you: Approve #5"), "the last v2 report's Needs you reaches the next prompt");
   const first = rolePrompt({ role: "follow-up", followUp: "fu-2", followUpRecord: { ...followUpRecord, reports: [] }, provider: "claude" }, "r2", config);
   assert.match(first, /Last report: none/);
 });
@@ -198,8 +236,14 @@ test("launcher: build gives a follow-up job the record, a default-branch checkou
   assert.deepEqual(seen, [{ branch: "main" }]);
   assert.equal(built.cwd, "/tmp/co");
   assert.match(built.prompt, /Question: Q\?/);
-  assert.deepEqual(built.outputSchema.required, ["v", "run", "status", "summary", "changes", "action"]);
+  assert.deepEqual(built.outputSchema.required, ["v", "run", "status", "summary", "needsYou", "items", "metrics", "changes", "action"]);
   assert.deepEqual(built.outputSchema.properties.run.enum, ["r9"]);
+  assert.deepEqual(built.outputSchema.properties.v.enum, [2]);
+  assert.equal(built.outputSchema.additionalProperties, false);
+  assert.equal(built.outputSchema.properties.summary.maxLength, 100);
+  // Strict mode: every object of the schema lists all its properties as required.
+  const strict = (o) => { if (o && typeof o === "object") { if (o.type === "object") assert.deepEqual(Object.keys(o.properties).sort(), [...o.required].sort()); Object.values(o).forEach(strict); } };
+  strict(built.outputSchema);
 });
 
 test("lost: a follow-up run whose agent is gone stores `unknown`: no stall card, no retry job", async (t) => {

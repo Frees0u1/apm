@@ -92,12 +92,52 @@ test("the report schema file is the engine's constant, and the validator agrees 
   assert.deepEqual(file, JSON.parse(JSON.stringify(FOLLOW_UP_SCHEMA)));
   assert.equal(file.additionalProperties, false);
   assert.deepEqual(file.properties.status.enum, ["on-track", "needs-attention", "done", "unknown"]);
-  const ok = { v: 1, run: "r1", status: "on-track", summary: "s", changes: [], action: null };
-  const accepted = [ok, { ...ok, status: "done", changes: ["a"], action: "x" }, { ...ok, status: "unknown" }, { ...ok, status: "needs-attention" }];
-  const refused = [{ ...ok, v: 2 }, { ...ok, status: "fine" }, { ...ok, summary: "" }, { ...ok, summary: 3 }, { ...ok, changes: "a" }, { ...ok, changes: [1] }, { ...ok, action: 1 }, { ...ok, extra: 1 }, { ...ok, run: "bad run" }, { v: 1, run: "r1", status: "done", summary: "s", changes: [] }, [], null];
-  for (const s of accepted) assert.deepEqual(validateFollowUpReport(s), [], JSON.stringify(s));
-  for (const s of refused) assert.ok(validateFollowUpReport(s).length > 0, JSON.stringify(s));
+  assert.deepEqual(file.required, ["v", "run", "status", "summary", "needsYou", "items", "metrics", "changes", "action"]);
+  const limits = [file.properties.summary.maxLength, file.properties.needsYou.maxItems, file.properties.items.maxItems, file.properties.metrics.maxItems, file.properties.changes.maxItems];
+  assert.deepEqual(limits, [100, 5, 12, 5, 5]);
+  const ok = { v: 2, run: "r1", status: "on-track", summary: "s", needsYou: [], items: [], metrics: [], changes: [], action: null };
+  const ref = { kind: "pr", number: 7 };
+  const full = { ...ok, status: "needs-attention", needsYou: [{ ref, reason: "r", action: "a" }, { ref: null, reason: "r", action: "a" }], items: [{ ref: { kind: "issue", number: 2 }, title: "t", stage: "Working", blocker: null, next: "n" }], metrics: [{ label: "Asks", value: "3 up" }], changes: ["c"], action: "x" };
+  const n = (k) => "x".repeat(k);
+  const atLimit = { ...ok, summary: n(100), needsYou: Array(5).fill({ ref, reason: n(100), action: n(100) }), items: Array(12).fill({ ref, title: n(60), stage: n(24), blocker: n(100), next: n(100) }), metrics: Array(5).fill({ label: n(32), value: n(24) }), changes: Array(5).fill(n(100)), action: n(100) };
+  const accepted = [ok, full, atLimit, { ...ok, summary: "😀".repeat(100) }, { ...ok, status: "unknown" }];
+  const item = full.items[0];
+  const refused = [
+    { ...ok, status: "fine" }, { ...ok, summary: "" }, { ...ok, summary: 3 }, { ...ok, summary: n(101) }, { ...ok, summary: "😀".repeat(101) },
+    { ...ok, changes: "a" }, { ...ok, changes: [1] }, { ...ok, changes: Array(6).fill("c") }, { ...ok, changes: [n(101)] }, { ...ok, action: 1 }, { ...ok, action: "" }, { ...ok, action: n(101) },
+    { ...ok, needsYou: Array(6).fill(full.needsYou[0]) }, { ...ok, needsYou: [{ ref, reason: n(101), action: "a" }] }, { ...ok, needsYou: [{ ref, reason: "r", action: n(101) }] }, { ...ok, needsYou: [{ reason: "r", action: "a" }] },
+    { ...ok, needsYou: [{ ref, reason: "r", action: "a", extra: 1 }] }, { ...ok, needsYou: [{ ref: { kind: "task", number: 1 }, reason: "r", action: "a" }] }, { ...ok, needsYou: [{ ref: { kind: "pr", number: 0 }, reason: "r", action: "a" }] },
+    { ...ok, needsYou: [{ ref: { kind: "pr", number: 1.5 }, reason: "r", action: "a" }] }, { ...ok, needsYou: [{ ref: { kind: "pr", number: 1, url: "u" }, reason: "r", action: "a" }] },
+    { ...ok, items: Array(13).fill(item) }, { ...ok, items: [{ ...item, ref: null }] }, { ...ok, items: [{ ...item, title: n(61) }] }, { ...ok, items: [{ ...item, stage: n(25) }] }, { ...ok, items: [{ ...item, blocker: n(101) }] },
+    { ...ok, items: [{ ...item, blocker: undefined }] }, { ...ok, items: [{ ...item, next: n(101) }] }, { ...ok, items: [{ ...item, extra: 1 }] },
+    { ...ok, metrics: Array(6).fill(full.metrics[0]) }, { ...ok, metrics: [{ label: n(33), value: "v" }] }, { ...ok, metrics: [{ label: "l", value: n(25) }] }, { ...ok, metrics: [{ label: "l" }] },
+    { ...ok, extra: 1 }, { ...ok, run: "bad run" }, { ...ok, v: 3 }, ...["needsYou", "items", "metrics"].map((k) => Object.fromEntries(Object.entries(ok).filter(([f]) => f !== k))), [], null,
+  ];
+  for (const s of accepted) assert.deepEqual(validateFollowUpReport(s), [], JSON.stringify(s).slice(0, 80));
+  for (const s of refused) assert.ok(validateFollowUpReport(s).length > 0, JSON.stringify(s).slice(0, 120));
   assert.ok(validateFollowUpReport(ok, { run: "r2" }).length > 0, "a report of another run is refused");
+});
+
+test("a report of format v1 stays valid (backward compatibility)", async () => {
+  const { validateFollowUpReport } = await import("../workflow/lib/engine/follow-ups.mjs");
+  const v1 = { v: 1, run: "r1", status: "on-track", summary: "s", changes: [], action: null };
+  const accepted = [v1, { ...v1, status: "done", changes: ["a"], action: "x" }, { ...v1, summary: "s".repeat(300) }, { ...v1, changes: ["c".repeat(300)] }];
+  const refused = [{ ...v1, status: "fine" }, { ...v1, summary: "" }, { ...v1, changes: [1] }, { ...v1, action: 1 }, { ...v1, extra: 1 }, { ...v1, needsYou: [] }, { v: 1, run: "r1", status: "done", summary: "s", changes: [] }];
+  for (const s of accepted) assert.deepEqual(validateFollowUpReport(s), [], JSON.stringify(s).slice(0, 80));
+  for (const s of refused) assert.ok(validateFollowUpReport(s).length > 0, JSON.stringify(s).slice(0, 80));
+  assert.ok(validateFollowUpReport(v1, { run: "r2" }).length > 0);
+});
+
+test("record: a v2 report keeps its parts; a v1 report and an old entry keep the v1 fields", async () => {
+  const { recordFollowUpReport } = await import("../workflow/lib/engine/follow-ups.mjs");
+  const st = memoryState({ now: () => NOW });
+  const f = addFollowUp(st, { title: "t", question: "q" }, { by: "maintainer", now: NOW });
+  const v2 = { v: 2, status: "needs-attention", summary: "h", needsYou: [{ ref: { kind: "pr", number: 3 }, reason: "r", action: "a" }], items: [{ ref: { kind: "issue", number: 4 }, title: "t", stage: "s", blocker: null, next: "n" }], metrics: [{ label: "l", value: "v" }], changes: ["c"], action: "x" };
+  recordFollowUpReport(st, f.id, { v: 1, status: "on-track", summary: "old", changes: [], action: null }, { run: "r1", now: NOW });
+  recordFollowUpReport(st, f.id, v2, { run: "r2", now: NOW + 1000 });
+  const [a, b] = getFollowUp(st, f.id).reports;
+  assert.equal("needsYou" in a, false, "a v1 entry has no v2 parts");
+  assert.deepEqual({ ...b, at: undefined }, { at: undefined, run: "r2", ...v2 });
 });
 
 test("record: reports append, the last 20 stay, lastReportAt is set, and a removed record drops the report (AC-6)", async () => {

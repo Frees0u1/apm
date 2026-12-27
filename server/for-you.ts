@@ -68,14 +68,18 @@ function compactMerge(stage: string, m: InFlightMerge | null): InFlightMerge | n
   return Object.keys(out).length ? (out as InFlightMerge) : null;
 }
 
-// A follow-up row without its null fields and without the report fields no view reads (`run`, `error`, an empty change list
-// and a null action). Every report stays: the report view lists the history.
+// A follow-up row without its null fields and without the report fields no view reads (`run`, `error`, `v`, each empty list
+// and a null action). Every report stays: the report view lists the history, and each report keeps all its v2 parts.
 function compactFollowUp(f: FollowUpRow): Obj {
   const { reports, ...rest } = f;
   const row = Object.fromEntries(Object.entries(rest).filter(([k, v]) => v !== null && !(k === "scheduleOn" && v === false)));
   return {
     ...row,
-    reports: reports.map((r) => ({ at: r.at, status: r.status, summary: r.summary, ...(r.changes.length ? { changes: r.changes } : {}), ...(r.action !== null ? { action: r.action } : {}) })),
+    reports: reports.map((r) => ({
+      at: r.at, status: r.status, summary: r.summary, ...(r.v ? { v: r.v } : {}),
+      ...(r.needsYou.length ? { needsYou: r.needsYou } : {}), ...(r.items.length ? { items: r.items } : {}), ...(r.metrics.length ? { metrics: r.metrics } : {}),
+      ...(r.changes.length ? { changes: r.changes } : {}), ...(r.action !== null ? { action: r.action } : {}),
+    })),
   };
 }
 

@@ -137,21 +137,34 @@ export const FOLLOW_UP_STATUSES = ["on-track", "needs-attention", "done", "unkno
 export const REPORTS_KEPT = 20;
 const RUN_ID = /^[\w.:-]{1,64}$/;
 
-// The report's JSON Schema. workflow/spec/follow-up-report.schema.json is this object (a test compares them); the prompt
-// carries it, and Codex enforces it as the output schema (launcher.mjs).
+// The limits of a v2 report, in characters (code points). The schema, the validator, the prompt and the board read them.
+export const REPORT_LIMITS = { summary: 100, needsYou: 5, items: 12, metrics: 5, changes: 5, reason: 100, action: 100, title: 60, stage: 24, blocker: 100, next: 100, label: 32, value: 24, change: 100 };
+const L = REPORT_LIMITS;
+const str = (max) => ({ type: "string", minLength: 1, maxLength: max });
+const nullableStr = (max) => ({ anyOf: [str(max), { type: "null" }] });
+const REF = { type: "object", additionalProperties: false, required: ["kind", "number"], properties: { kind: { enum: ["issue", "pr"] }, number: { type: "integer", minimum: 1 } } };
+const list = (item, max) => ({ type: "array", maxItems: max, items: item });
+const shape = (required, properties) => ({ type: "object", additionalProperties: false, required, properties });
+
+// The report's JSON Schema (format v2). workflow/spec/follow-up-report.schema.json is this object (a test compares them);
+// the prompt carries it, and Codex enforces it as the output schema (launcher.mjs). A report of format v1 (`v: 1`: summary,
+// changes and action only) is still read and stored (validateFollowUpReport); an agent is asked for v2.
 export const FOLLOW_UP_SCHEMA = {
   $schema: "https://json-schema.org/draft/2020-12/schema",
   title: "APM follow-up report",
   type: "object",
   additionalProperties: false,
-  required: ["v", "run", "status", "summary", "changes", "action"],
+  required: ["v", "run", "status", "summary", "needsYou", "items", "metrics", "changes", "action"],
   properties: {
-    v: { const: 1 },
+    v: { const: 2 },
     run: { type: "string", pattern: "^[\\w.:-]{1,64}$" },
     status: { enum: FOLLOW_UP_STATUSES },
-    summary: { type: "string", minLength: 1 },
-    changes: { type: "array", items: { type: "string" } },
-    action: { anyOf: [{ type: "string" }, { type: "null" }] },
+    summary: str(L.summary),
+    needsYou: list(shape(["ref", "reason", "action"], { ref: { anyOf: [REF, { type: "null" }] }, reason: str(L.reason), action: str(L.action) }), L.needsYou),
+    items: list(shape(["ref", "title", "stage", "blocker", "next"], { ref: REF, title: str(L.title), stage: str(L.stage), blocker: nullableStr(L.blocker), next: str(L.next) }), L.items),
+    metrics: list(shape(["label", "value"], { label: str(L.label), value: str(L.value) }), L.metrics),
+    changes: list(str(L.change), L.changes),
+    action: nullableStr(L.action),
   },
 };
 
@@ -243,8 +256,9 @@ export async function scheduleStep(engine) {
   return out;
 }
 
-// The problems of a follow-up report (empty when it is valid). The same rules as workflow/spec/follow-up-report.schema.json.
-const FIELD_CHECKS = {
+// The problems of a follow-up report (empty when it is valid). A report of format v2 follows
+// workflow/spec/follow-up-report.schema.json. A report of format v1 (summary, changes, action) is still valid.
+const V1_CHECKS = {
   v: [(x) => x === 1, "v must be 1"],
   run: [(x) => typeof x === "string" && RUN_ID.test(x), "run must be a run id"],
   status: [(x) => FOLLOW_UP_STATUSES.includes(x), `status must be one of ${FOLLOW_UP_STATUSES.join(", ")}`],
@@ -253,14 +267,59 @@ const FIELD_CHECKS = {
   action: [(x) => x === null || typeof x === "string", "action must be a string or null"],
 };
 
-export function validateFollowUpReport(report, { run = null } = {}) {
-  if (report === null || typeof report !== "object" || Array.isArray(report)) return ["the report must be a JSON object"];
-  const fields = Object.keys(FIELD_CHECKS);
-  const errors = [
+const isObject = (x) => x !== null && typeof x === "object" && !Array.isArray(x);
+// A string of 1..max characters (code points, as the schema counts them).
+const textOf = (max) => (x) => typeof x === "string" && [...x].length >= 1 && [...x].length <= max;
+const orNull = (check) => (x) => x === null || check(x);
+const refOk = (x) => isObject(x) && Object.keys(x).every((k) => k === "kind" || k === "number") && (x.kind === "issue" || x.kind === "pr") && Number.isInteger(x.number) && x.number >= 1;
+const REF_MSG = "ref must be { kind: issue or pr, number: a positive integer }";
+const within = (name, max) => [textOf(max), `${name} must be 1 to ${max} characters`];
+const orNullWithin = (name, max) => [orNull(textOf(max)), `${name} must be null or 1 to ${max} characters`];
+
+// Problems of one object of a list: exactly the fields of `checks`, each with its own check.
+function objectProblems(o, name, checks) {
+  if (!isObject(o)) return [`${name} must be an object`];
+  const fields = Object.keys(checks);
+  return [
+    ...Object.keys(o).filter((k) => !fields.includes(k)).map((k) => `${name}: unknown field ${k}`),
+    ...fields.filter((k) => !(k in o)).map((k) => `${name}: ${k} is required`),
+    ...fields.filter((k) => k in o && !checks[k][0](o[k])).map((k) => `${name}: ${checks[k][1]}`),
+  ];
+}
+function listProblems(x, name, max, each) {
+  if (!Array.isArray(x)) return [`${name} must be an array`];
+  return [...(x.length > max ? [`${name} has at most ${max} entries`] : []), ...x.flatMap((e, i) => each(e, `${name}[${i}]`))];
+}
+
+const V2_FIELDS = ["v", "run", "status", "summary", "needsYou", "items", "metrics", "changes", "action"];
+const V2_LISTS = {
+  needsYou: [L.needsYou, { ref: [orNull(refOk), REF_MSG], reason: within("reason", L.reason), action: within("action", L.action) }],
+  items: [L.items, { ref: [refOk, REF_MSG], title: within("title", L.title), stage: within("stage", L.stage), blocker: orNullWithin("blocker", L.blocker), next: within("next", L.next) }],
+  metrics: [L.metrics, { label: within("label", L.label), value: within("value", L.value) }],
+};
+function v2Problems(report) {
+  const scalar = { v: [(x) => x === 2, "v must be 2"], run: V1_CHECKS.run, status: V1_CHECKS.status, summary: within("summary", L.summary), action: orNullWithin("action", L.action) };
+  return [
+    ...Object.keys(report).filter((k) => !V2_FIELDS.includes(k)).map((k) => `unknown field ${k}`),
+    ...V2_FIELDS.filter((k) => !(k in report)).map((k) => `${k} is required`),
+    ...Object.keys(scalar).filter((k) => k in report && !scalar[k][0](report[k])).map((k) => scalar[k][1]),
+    ...Object.entries(V2_LISTS).filter(([k]) => k in report).flatMap(([k, [max, checks]]) => listProblems(report[k], k, max, (e, n) => objectProblems(e, n, checks))),
+    ...("changes" in report ? listProblems(report.changes, "changes", L.changes, (e, n) => (textOf(L.change)(e) ? [] : [`${n} must be 1 to ${L.change} characters`])) : []),
+  ];
+}
+
+function v1Problems(report) {
+  const fields = Object.keys(V1_CHECKS);
+  return [
     ...Object.keys(report).filter((k) => !fields.includes(k)).map((k) => `unknown field ${k}`),
     ...fields.filter((k) => !(k in report)).map((k) => `${k} is required`),
-    ...fields.filter((k) => k in report && !FIELD_CHECKS[k][0](report[k])).map((k) => FIELD_CHECKS[k][1]),
+    ...fields.filter((k) => k in report && !V1_CHECKS[k][0](report[k])).map((k) => V1_CHECKS[k][1]),
   ];
+}
+
+export function validateFollowUpReport(report, { run = null } = {}) {
+  if (!isObject(report)) return ["the report must be a JSON object"];
+  const errors = report.v === 1 ? v1Problems(report) : v2Problems(report);
   if (run && typeof report.run === "string" && RUN_ID.test(report.run) && report.run !== run) errors.push(`run must be ${run}`);
   return errors;
 }
@@ -305,7 +364,10 @@ export function recordFollowUpReport(state, id, report, { run, now = Date.now() 
       return doc;
     }
     const at = new Date(now).toISOString();
-    stored = { at, run: run ?? report.run ?? null, status: report.status, summary: report.summary, changes: report.changes ?? [], action: report.action ?? null, ...(report.error ? { error: report.error } : {}) };
+    // A v2 report keeps all its fields. A v1 report and the `unknown` report of a failed run keep the v1 fields only. A stored
+    // entry with no `v` is read as v1: an old record is never rewritten.
+    const v2 = report.v === 2 ? { v: 2, needsYou: report.needsYou, items: report.items, metrics: report.metrics } : {};
+    stored = { at, run: run ?? report.run ?? null, ...v2, status: report.status, summary: report.summary, changes: report.changes ?? [], action: report.action ?? null, ...(report.error ? { error: report.error } : {}) };
     st.events.append({ kind: "follow-up.reported", id, run: stored.run, status: stored.status }, now);
     return { ...doc, followUps: doc.followUps.map((f) => (f.id === id ? { ...cur, reports: [...cur.reports, stored].slice(-REPORTS_KEPT), lastReportAt: at } : f)) };
   });
