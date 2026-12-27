@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-129 views, 359 sites.
+132 views, 378 sites.
 
 ## Board
 
@@ -180,6 +180,7 @@ Component `MergedRowView` in `client/RecentlyMerged.tsx`.
 | Name | Kind |
 |---|---|
 | Recently merged row › Open merged PR on GitHub | control |
+| Recently merged row › Follow-up | control |
 
 ## For you
 
@@ -197,6 +198,7 @@ Component `FollowUps` in `client/FollowUps.tsx`.
 |---|---|
 | Report sheet | view |
 | Follow-up › Needs you | control |
+| Follow-up › Add (×2) | control |
 | Follow-up › Pause all | control |
 | Follow-up › Resume all | control |
 
@@ -229,6 +231,43 @@ Component `ReportPane` in `client/FollowUps.tsx`.
 | Report › Report now | control |
 | Report › Latest report | control |
 | Report › History | control |
+| Report › Schedule | control |
+| Report › Edit schedule | control |
+
+## Schedule
+
+Component `ScheduleFields` in `client/FollowUpForms.tsx`.
+
+| Name | Kind |
+|---|---|
+| Schedule › Schedule | control |
+| Schedule › Days | control |
+| Schedule › Daily | control |
+| Schedule › Weekdays | control |
+| Schedule › Local time | control |
+
+## Add follow-up
+
+Component `AddFollowUpSheet` in `client/FollowUpForms.tsx`.
+
+| Name | Kind |
+|---|---|
+| Add follow-up sheet | view |
+| Add follow-up › Cancel | control |
+| Add follow-up › Add | control |
+| Add follow-up › Title | control |
+| Add follow-up › Issue or PR | control |
+| Add follow-up › Question | control |
+
+## Schedule
+
+Component `EditScheduleSheet` in `client/FollowUpForms.tsx`.
+
+| Name | Kind |
+|---|---|
+| Edit schedule sheet | view |
+| Schedule › Cancel | control |
+| Schedule › Save | control |
 
 ## PR preview
 
@@ -1268,23 +1307,3 @@ Component `CheckoutRow` in `client/Stats.tsx`.
 | Stats checkout › Save | control |
 | Stats checkout › Use found | control |
 | Stats checkout › Cancel | control |
-
-## Proposed controls for Follow-up (#2059)
-
-These names apply to the [prototype](design/follow-ups.html) only. Move them to the live map in #2063.
-
-- Recently merged row › Follow-up
-- Follow-up › Add
-- Add follow-up › Title
-- Add follow-up › Issue or PR
-- Add follow-up › Question
-- Add follow-up › Add
-- Schedule › Schedule
-- Schedule › Days
-- Schedule › Daily
-- Schedule › Weekdays
-- Schedule › Local time
-- Schedule › Save
-- Schedule › Cancel
-- Report › Schedule
-- Report › Edit schedule

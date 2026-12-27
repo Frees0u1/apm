@@ -13,6 +13,7 @@ import {
 import { keptGet, keptPut, type KEPT_CONTRACTS } from "./kept-data";
 import type { ZodType } from "zod";
 import { engineStatusSchema, inboxSchema, runsFeedSchema, runtimeFeedSchema, forYouFeedSchema } from "../shared/contracts";
+import { createFeedReceiver } from "../shared/feed-delta";
 import { feedGate, mergeGates, matchesRepo, savedFeed } from "./feed-gate";
 import { useT } from "./i18n";
 import { useAct, type Act } from "./act";
@@ -50,12 +51,16 @@ function useFeed<T extends { repo: string }>(sub: Parameters<typeof useBoardSubs
   if (current !== data) setData(current);
   const keptAt = current.keptAt;
   const stale = keptAt !== null;
-  // Every feed of the shell and the tabs asks for the compact event (server/compact.ts).
-  const input = useMemo(() => ({ repo, compact: true }), [repo]);
-  const state = useBoardSubscription(sub, input, (e) => {
-    if (!matchesRepo(key, e as T)) return;
-    keptPut(key, name, e);
-    setData({ key, value: e as T, keptAt: null });
+  // Every feed of the shell and the tabs asks for the compact event (server/compact.ts) and, after the first event, for
+  // deltas (shared/feed-delta.ts). The receiver rebuilds the full state; a delta that does not fit asks for a new subscription.
+  const input = useMemo(() => ({ repo, compact: true, delta: true }), [repo]);
+  const [receiver] = useState(() => createFeedReceiver<T>((x) => { const r = schema.safeParse(x); return r.success ? r.data : null; }));
+  const state = useBoardSubscription(sub, input, (raw) => {
+    if (!matchesRepo(key, raw as T)) return;
+    const got = receiver.receive(key, raw);
+    if ("resubscribe" in got) return "resubscribe";
+    keptPut(key, name, got.event);
+    setData({ key, value: got.event, keptAt: null });
   }, { trackTiming: views, cachedAtStart: stale });
   const value = current.value;
   const g = feedGate(t, state, value !== null, stale);
