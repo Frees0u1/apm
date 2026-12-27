@@ -1516,6 +1516,9 @@ test("broker: a skill script and a listing find are decided the same in every ro
         "/tmp/x/python3 ~/.claude/skills/s/scripts/x.py a.md", "scripts/python3 ~/.claude/skills/s/scripts/x.py a.md",
         "./node ~/.claude/skills/s/scripts/x.mjs a.md", "/usr/bin/python3 ~/.claude/skills/s/scripts/x.py a.md",
         "./python ~/.claude/skills/s/scripts/x.py a.md",
+        // A variable in front of the interpreter: NODE_PATH makes the script load a module from the worktree.
+        "NODE_PATH=. node ~/.claude/skills/s/scripts/x.mjs a.md", "NODE_PATH=$PWD node ~/.claude/skills/s/scripts/x.mjs a.md",
+        "CI=1 python3 ~/.claude/skills/s/scripts/x.py a.md",
       ]) assert.notEqual(askr(role, c).decision, "approve", `${role}: ${c}`);
     }
     // AC-4: a find that only lists names is a read in every role; any form that writes, runs, follows links or leaves is not.
