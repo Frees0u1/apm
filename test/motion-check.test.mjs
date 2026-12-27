@@ -1,7 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
-import { skillCandidates, findSkillScript, MISSING_MESSAGE } from "../scripts/motion-check.mjs";
+import { skillCandidates, findSkillScript, repoRelative, MISSING_MESSAGE } from "../scripts/motion-check.mjs";
+
+test("repoRelative: the root as a path and as a file URL, and the home folder, never appear (#2190)", () => {
+  const text = "page file:///r/w/.apm/tmp/x.html\nsheet /r/w/.apm/tmp/motion/a.png\nreport /r/w/.apm/tmp/motion/report.json\nskill /h/.agents/skills/s\nroot /r/w";
+  const out = repoRelative(text, "/r/w", "/h");
+  assert.equal(out, "page .apm/tmp/x.html\nsheet .apm/tmp/motion/a.png\nreport .apm/tmp/motion/report.json\nskill ~/.agents/skills/s\nroot .");
+  assert.ok(!out.includes("/r/w") && !out.includes("/h/"));
+});
 
 const home = "/h";
 const script = (dir) => path.join(dir, "scripts", "motion_check.mjs");
