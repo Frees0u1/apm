@@ -460,7 +460,7 @@ When both files exist, the reader uses the new file and gives warning W2. A read
 
 **Old or new, for each repository.** The loader decides for each repository:
 
-- When `<config home>/repos/<owner>/<repo>/active` exists, the repository is not migrated. The loader reads the old layers in the old order (`kit`, `repo`, `host`, `profile` from `repos/<owner>/<repo>/profiles/`, `runtime`) and gives warning W3. A key in the old profile keeps its old effect. A key in the old profile whose new home is not `profile` gives warning W5.
+- When `<config home>/repos/<owner>/<repo>/active` exists, the repository is not migrated. The loader reads the old layers in the old order (`kit`, `repo`, `host`, `profile` from `repos/<owner>/<repo>/profiles/`, `runtime`) and gives warning W3. A key in the old profile keeps its old effect. A key in the old profile whose new home is not `profile` gives warning W5. The old `host` layer reads `preferences.json` and gives warning W4. When `preferences.json` does not exist, the `host` layer reads `report.language` from `settings.yml`. So a repository that `migrate` did not convert keeps its report language after step 9 moves `preferences.json`.
 - In the other case, the loader reads the layers of section P5.
 
 **Steps of `apm-flow migrate`.** The command is a dry run unless `--apply`. The steps that exist now do not change. The new step `layout` does this:
