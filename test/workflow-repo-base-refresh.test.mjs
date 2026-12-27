@@ -113,6 +113,24 @@ test("AC-3: a dispatch-wide resume refreshes the record, a provider resume does 
   assert.equal(store.runtime({ kind: "pause" }).length, 0, "the resume still happened");
 });
 
+test("only an invalid recorded layer triggers refresh for invalid trusted domains", (t) => {
+  const fx = fixture(t);
+  const store = configStore(fx.root);
+  const entry = { id: "bad", kind: "override", key: "permissions.trustedDomains", value: ["com"] };
+  const write = () => fs.writeFileSync(store.runtimeFile, JSON.stringify({ version: 1, entries: [entry] }));
+  write();
+  assert.ok(resolveConfig(store).errors.some((error) => error.includes(entry.key)));
+  assert.throws(() => loadConfig(fx.root), (e) => !e.code && e.message.includes(entry.key));
+  entry.until = "2000-01-01T00:00:00Z";
+  write();
+  assert.ok(!loadConfig(fx.root).permissions.trustedDomains.includes("com"));
+
+  const sha = fx.push(BASE + "\npermissions: { trustedDomains: [com] }\n");
+  writeRepoBase(fx.dir, { branch: "main", sha });
+  assert.throws(() => loadConfig(fx.root), (e) =>
+    e.code === "REPO_BASE_INVALID" && e.message.includes(entry.key) && e.message.includes("apm-flow resume"));
+});
+
 // The tick's config step (loadWithBaseRefresh) moves an invalid recorded base.
 const BAD = "intake: [unclosed\n";
 function invalidBase(t) {

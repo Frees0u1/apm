@@ -6,6 +6,11 @@ A planned change gives each key one home file. It is not in effect yet. See [Pla
 
 ## Two-source configuration
 
+APM checks the merged configuration against the schema after it applies active overrides.
+If a value fails this check, APM stops the load. Correct the value in its source file.
+For an override, you can run `apm-flow runtime rm <id>`.
+If APM cannot read `runtime.json`, it warns you and skips the overrides.
+
 APM reads configuration from two sources and layers them together:
 
 1. **`.github/apm.example.yml` (committed):** Repository facts and shared settings read by CI, the board, and every clone.
