@@ -914,6 +914,10 @@ test("splitTrackers puts epics and standalone split parents in trackers, hides B
   assert.deepEqual(trackers.map((i) => keyOf(i)), ["a/r#5", "a/r#20", "a/r#30", "b/r#2"]);
   // Hidden: a/r 13 (Backlog item) and a/r 14 (Blocked item). Kept: Ready and Working items, and 13 of the other repository.
   assert.deepEqual(rest.map((i) => keyOf(i)), ["b/r#12", "a/r#15", "a/r#12", "a/r#21", "b/r#13"]);
+  // The item's own state decides: a Ready item the board just moved to Blocked is hidden at once, and the epic row follows it.
+  const moved = splitTrackers([card("a/r", 1, "Backlog", { epic: epicOn([[2, "Ready"]]) }), card("a/r", 2, "Blocked")], ["Blocked"]);
+  assert.deepEqual(moved.rest, []);
+  assert.equal(moved.trackers[0].epic?.items[0].state, "Blocked");
   // No tracker data: every issue stays where it is.
   const plain = [card("a/r", 1, "Backlog"), card("a/r", 2, "Blocked"), card("a/r", 3, null)];
   assert.deepEqual(splitTrackers(plain, ["Blocked"]), { trackers: [], rest: plain });
