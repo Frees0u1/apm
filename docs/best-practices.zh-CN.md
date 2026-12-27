@@ -125,6 +125,7 @@ node scripts/context-experiment.mjs report
 **你可以运行的检查。**
 
 - `apm-flow doctor`：`engine` 检查给出最后一次 tick 的时间。守护进程无法解析域名时，`host.dns` 会失败。
+- `apm-flow doctor`：文件事件守护进程 `fseventsd` 占用的内存超过 `engine.hostLoad.fseventsdMaxMB`（默认 1024）时，`host.fseventsd` 给出警告。看板用一个标签显示同一警告。该守护进程不会自行恢复。请运行 `sudo killall fseventsd`。它需要 root 权限，所以由你来运行。macOS 会立即重新启动该守护进程。
 - `apm-flow runtime ls`：`host:` 暂停会给出原因和测量值。
 - `git ls-files node_modules`：输出必须为空。
 

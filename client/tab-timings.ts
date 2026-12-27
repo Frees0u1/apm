@@ -1,8 +1,10 @@
 // Tab open timings (docs/board.md "Tab opens"). Each tab open of the board records the time from the open to the first drawn
 // content, divided into three parts: the round trip of each read the open starts (RPC), the time to the first push of each
 // subscription the open starts, and the render time from the last data to the first drawn content. The records stay in
-// memory (the last MAX_TAB_OPENS opens) and Settings › About shows them. The store is free of React so Node tests can drive
-// it with a fake clock. It makes no request and sets no state in a tab: only About listens to it.
+// memory (the last MAX_TAB_OPENS opens) and Settings › About shows them. Each open that draws its first content also goes to
+// the `onFinished` listeners: the shell sends it to the board server's log (client/useTabOpenLog.ts). The store is free of React
+// so Node tests can drive it with a fake clock. It makes no request and sets no state in a tab.
+import { ignore } from "../shared/ignore.mjs";
 
 export const MAX_TAB_OPENS = 20;
 
@@ -11,6 +13,7 @@ export const TAB = {
   reviews: "For you", agents: "Agents", tasks: "Tasks", stats: "Stats", docs: "Docs", apm: "APM",
   full: "Agents · Full flow", lite: "Agents · Lite",
 } as const;
+const MODES: Record<string, "full" | "lite"> = { [TAB.full]: "full", [TAB.lite]: "lite" };
 // Every view of the board, for a read or a feed that only a tab body starts (the runs feed, say).
 export const ALL_VIEWS = ["reviews", "agents", "tasks", "stats", "docs", "apm"] as const;
 // A bound for an open that never draws (an error state keeps polling): further reads are not recorded.
@@ -20,7 +23,7 @@ type PartStatus = "ok" | "error" | "stalled" | "cached" | "pending";
 type PartKind = "rpc" | "sub";
 
 type Part = { kind: PartKind; name: string; startedAt: number; endedAt: number | null; status: PartStatus };
-type Open = { id: number; tab: string; repo: string; view: string; openedAt: number; readyAt: number | null; drawnAt: number | null; parts: Part[] };
+type Open = { id: number; tab: string; repo: string; view: string; cold: boolean; openedAt: number; readyAt: number | null; drawnAt: number | null; parts: Part[] };
 
 type PartView = { name: string; ms: number | null; status: PartStatus };
 export type TabOpenRecord = {
@@ -34,6 +37,12 @@ export type TabOpenRecord = {
   renderMs: number | null;
   rpcs: PartView[];
   subs: PartView[];
+  // Agents only: which flow the open shows.
+  mode: "full" | "lite" | null;
+  // The first open of a tab and repository after the board loads (a later open is warm; `npm run bench:tabs` uses the same terms).
+  cold: boolean;
+  // `kept` when any part of the open is cached (data the board already held), else `live`.
+  first: "kept" | "live";
 };
 
 // What a read or a subscription reports when it ends. A handle belongs to the open that started it: it never writes to a newer one.
@@ -48,13 +57,19 @@ export function createTabTimings(deps: { now(): number } = { now: () => performa
   let version = 0;
   let cache: { version: number; records: TabOpenRecord[] } = { version: -1, records: [] };
   const listeners = new Set<() => void>();
+  const finishedListeners = new Set<(r: TabOpenRecord) => void>();
+  // The tab and repository pairs this board load has opened already: an open of a pair in the set is warm.
+  const seen = new Set<string>();
 
   // A change that no one is told about (begin runs while a screen renders, where a listener must not set state).
   const touch = () => { version++; };
   const emit = () => { touch(); for (const l of [...listeners]) l(); };
 
   const begin = (tab: string, repo: string, view = ""): number => {
-    const open: Open = { id: nextId++, tab, repo, view, openedAt: deps.now(), readyAt: null, drawnAt: null, parts: [] };
+    const pair = `${tab}|${repo}`;
+    const cold = !seen.has(pair);
+    seen.add(pair);
+    const open: Open = { id: nextId++, tab, repo, view, cold, openedAt: deps.now(), readyAt: null, drawnAt: null, parts: [] };
     opens.push(open);
     if (opens.length > MAX_TAB_OPENS) opens.shift();
     current = open;
@@ -107,6 +122,9 @@ export function createTabTimings(deps: { now(): number } = { now: () => performa
     const drawn = o.drawnAt !== null;
     return {
       id: o.id, tab: o.tab, repo: o.repo,
+      mode: MODES[o.tab] ?? null,
+      cold: o.cold,
+      first: o.parts.some((p) => p.status === "cached") ? "kept" : "live",
       totalMs: drawn ? o.drawnAt! - o.openedAt : null,
       lastDataMs: drawn ? lastDataAt - o.openedAt : null,
       renderMs: drawn ? Math.max(0, o.drawnAt! - lastDataAt) : null,
@@ -159,6 +177,16 @@ export function createTabTimings(deps: { now(): number } = { now: () => performa
       open.drawnAt = deps.now();
       open.readyAt ??= open.drawnAt;
       emit();
+      // Once for each open: the first mark sets drawnAt. A listener that throws never reaches the board.
+      const done = record(open);
+      for (const l of [...finishedListeners]) {
+        try { l(done); } catch (e) { ignore("a failed listener changes nothing in the board", e); }
+      }
+    },
+    // A listener hears each open once, when it draws its first content. An open that never draws sends nothing.
+    onFinished(listener: (r: TabOpenRecord) => void): () => void {
+      finishedListeners.add(listener);
+      return () => { finishedListeners.delete(listener); };
     },
     // The opens, newest first. The same array until something changes (useSyncExternalStore).
     snapshot(): TabOpenRecord[] {

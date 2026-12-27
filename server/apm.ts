@@ -21,8 +21,9 @@ import { parseCliJson, type ReadArgs, type WorkerOp } from "./apm-worker.ts";
 import { compactInbox, compactRuns, compactRuntime } from "./compact.ts";
 import { compactForYou, forYouOf, type ForYouRecords } from "./for-you.ts";
 import { lineAtSchema, lineBriefSchema } from "../shared/agents-line.ts";
-import { windowSpeedSample, type QuotaWindow, type UsageSample } from "../shared/burn-rate.ts";
-import { attentionPageSchema, changeErrors, configViewSchema, engineStatusSchema, forYouFeedSchema, handbackCheckSchema, inboxSchema, runsFeedSchema, runtimeFeedSchema, inboxItems, liveInboxSchema, liveRunsSchema, liveRuntimeSchema, liveSidebarSchema, liveStatusSchema, mergedPageSchema, MERGED_PAGE, notifyLogSchema, panelSupervisorMode, parseNonBlockingWait, RUNS_PAGE, runsPageSchema, type ConfigView, type EngineStatus, type AskDraft, type ForYou, type ForYouFeed, type HostState, type Inbox, type IntakeDraftEdit, type LiveSidebar, type Panel, type ProviderBlock } from "../shared/panel.ts";
+import { attentionPageSchema, changeErrors, configViewSchema, engineStatusSchema, forYouFeedSchema, handbackCheckSchema, inboxSchema, runsFeedSchema, runtimeFeedSchema, inboxItems, liveInboxSchema, liveRunsSchema, liveRuntimeSchema, liveSidebarSchema, liveStatusSchema, mergedPageSchema, MERGED_PAGE, notifyLogSchema, panelSupervisorMode, parseNonBlockingWait, permissionViewSchema, RUNS_PAGE, runsPageSchema, type ConfigView, type EngineStatus, type AskDraft, type ForYou, type ForYouFeed, type HostState, type Inbox, type IntakeDraftEdit, type LiveSidebar, type Panel, type PermissionView, type ProviderBlock } from "../shared/panel.ts";
+import { windowSpeedSample, type QuotaWindow } from "../shared/burn-rate.ts";
+import { quotaWindowsOf } from "./quota-history.ts";
 
 export type ApmDeps = {
   // The repository's checkout on this host, or null.
@@ -159,14 +160,14 @@ export function partOf(repo: string, part: Part, r: Read, host: HostState | null
     if (compact) {
       const outbox = p.outbox ?? [];
       statusPanel = {
-        health: p.health, stale: p.stale, alerts: p.alerts, supervisorMode: panelSupervisorMode(p), supervisorDeadLetters: p.supervisorDeadLetters ?? 0, supervisor: p.supervisor ?? p.overseer ?? null, nonBlocking: p.nonBlocking, hostThrottle: p.hostThrottle ?? null, preflight: p.preflight, profile: p.profile,
+        health: p.health, stale: p.stale, alerts: p.alerts, supervisorMode: panelSupervisorMode(p), supervisorDeadLetters: p.supervisorDeadLetters ?? 0, supervisor: p.supervisor ?? p.overseer ?? null, nonBlocking: p.nonBlocking, hostThrottle: p.hostThrottle ?? null, hostFseventsd: p.hostFseventsd ?? null, preflight: p.preflight, profile: p.profile,
         providers: p.providers ? p.providers.map(compactProvider) : p.providers,
         capacity: p.capacity, attention: p.attention, queue: p.queue, narrative: p.narrative ?? null,
         outboxSummary: { count: outbox.length, newestAt: outbox[0]?.at ?? null },
         watch: p.watch,
       } as EngineStatus["panel"];
     } else {
-      statusPanel = { health: p.health, stale: p.stale, alerts: p.alerts, supervisorMode: panelSupervisorMode(p), supervisorDeadLetters: p.supervisorDeadLetters ?? 0, supervisor: p.supervisor ?? p.overseer ?? null, nonBlocking: p.nonBlocking, hostThrottle: p.hostThrottle ?? null, preflight: p.preflight, profile: p.profile, providers: p.providers, capacity: p.capacity, attention: p.attention, queue: p.queue, narrative: p.narrative ?? null, outbox: p.outbox ?? [], watch: p.watch, models: p.models ?? [] } as EngineStatus["panel"];
+      statusPanel = { health: p.health, stale: p.stale, alerts: p.alerts, supervisorMode: panelSupervisorMode(p), supervisorDeadLetters: p.supervisorDeadLetters ?? 0, supervisor: p.supervisor ?? p.overseer ?? null, nonBlocking: p.nonBlocking, hostThrottle: p.hostThrottle ?? null, hostFseventsd: p.hostFseventsd ?? null, preflight: p.preflight, profile: p.profile, providers: p.providers, capacity: p.capacity, attention: p.attention, queue: p.queue, narrative: p.narrative ?? null, outbox: p.outbox ?? [], watch: p.watch, models: p.models ?? [] } as EngineStatus["panel"];
     }
   }
   const status: EngineStatus = {
@@ -700,15 +701,16 @@ export function createApm(deps: ApmDeps) {
     forgetRepo,
     read,
     async config(repo: string): Promise<ConfigView> {
-      const view = (await pollRead(repo, "config-view")) as { sources: unknown; profiles: unknown; grants: unknown; permissionRules?: unknown; permissionEntries?: unknown };
-      const { profiles, grants, permissionRules, permissionEntries } = view;
+      const view = (await pollRead(repo, "config-page")) as { sources: unknown; profiles: unknown; grants: unknown };
+      const { profiles, grants } = view;
       const s = view.sources as { profile: { name: string } | null; revision: string; config: Record<string, unknown>; sources: Record<string, unknown>; warnings: string[]; errors: string[] };
       const list = (profiles as { profiles: { name: string; kind: string; active: boolean; file: string }[] }).profiles;
       return configViewSchema.parse({
-        repo, profile: s.profile?.name ?? null, revision: s.revision, config: s.config, sources: s.sources, warnings: s.warnings, errors: s.errors,
-        profiles: list, grants, file: list.find((p) => p.active)?.file ?? null, permissionRules, permissionEntries,
+        repo, profile: s.profile?.name ?? null, revision: s.revision, config: s.config, sources: s.sources, warnings: s.warnings, errors: s.errors, profiles: list, grants, file: list.find((p) => p.active)?.file ?? null,
       });
     },
+    // The permission panel's lists. The one-shot fallback prints the whole config view, so only the two keys are taken.
+    permissions: async (repo: string): Promise<PermissionView> => { const { permissionRules, permissionEntries } = (await pollRead(repo, "permission-view")) as PermissionView; return permissionViewSchema.parse({ permissionRules, permissionEntries }); },
     explain: async (repo: string, key: string) => (await readOnly(repo, ["config", "explain", key, "--json"])).json as { key: string; value?: unknown },
     // The notification log, newest first (`notify log --json`): read when the page opens, so the one-shot CLI is enough.
     notifyLog: async (repo: string) => ({ entries: notifyLogSchema.parse((await readOnly(repo, ["notify", "log", "--json"])).json) }),
@@ -719,28 +721,20 @@ export function createApm(deps: ApmDeps) {
       if (snap.error) throw new Error(snap.error);
       return { messages: snap.panel?.outbox ?? [] };
     },
+    // On-demand stored reports of one follow-up from the cached inbox part (starts no new engine read within READ_TTL_MS).
+    // A compact For you event carries only the latest report. An unknown id gives an empty list.
+    async followUpReports(repo: string, id: string) {
+      await deps.checkRepo(repo);
+      const snap = await read(repo, "inbox");
+      if (snap.error) throw new Error(snap.error);
+      return { reports: snap.panel?.followUps?.find((f) => f.id === id)?.reports ?? [] };
+    },
     // On-demand 12-hour quota window history for one provider from the cached status part (starts no new engine read within READ_TTL_MS).
     async quotaHistory(repo: string, provider: string) {
       await deps.checkRepo(repo);
       const snap = await read(repo, "status");
       if (snap.error) throw new Error(snap.error);
-      const prov = snap.panel?.providers?.find((p) => p.name === provider);
-      if (!prov?.quota) return { windows: [] };
-      const seen = new Set<string>();
-      const windows: { id: string | null; name: string; pool: string | null; history: UsageSample[] }[] = [];
-      const add = (w: QuotaWindow) => {
-        const id = w.id ?? null;
-        const pool = w.pool ?? null;
-        const key = `${id ?? ""}\0${w.name}\0${pool ?? ""}`;
-        if (seen.has(key)) return;
-        seen.add(key);
-        windows.push({ id, name: w.name, pool, history: w.history ?? [] });
-      };
-      for (const w of prov.quota.windows) add(w);
-      for (const ws of Object.values(prov.quota.poolWindows ?? {})) {
-        for (const w of ws) add(w);
-      }
-      return { windows };
+      return { windows: quotaWindowsOf(snap.panel?.providers?.find((p) => p.name === provider)) };
     },
     // The first history page reads with no `before`; a `before` that names no stored run restarts at the first page.
     runsPage: async (repo: string, before?: string) => runsPageSchema.parse(await pollRead(repo, "runs", { all: true, since: "24h", ...(before ? { before } : {}), limit: RUNS_PAGE })),
@@ -893,7 +887,7 @@ export function createApm(deps: ApmDeps) {
       return { ok: true as const, message, queued: parsed.queued, ...(parsed.why ? { why: parsed.why } : {}) };
     },
     followUpRemove: (repo: string, id: string) => write(repo, ["follow-up", "remove", id]),
-    followUpSeen: (repo: string, id: string) => write(repo, ["follow-up", "seen", id]),
+    followUpSeen: (repo: string, id: string, at?: string) => write(repo, ["follow-up", "seen", id, ...(at ? ["--at", at] : [])]),
     // "Start now" on a Ready card: check admission first so a refusal returns the exact
     // `apm-flow admit` reasons without queueing, then queue `apm-flow start implementer <n>` and nudge the engine.
     // When `admit` refuses solely because the same implementer run is already active, return the live run's metadata

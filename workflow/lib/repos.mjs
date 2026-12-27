@@ -6,7 +6,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { atomicWrite } from "./atomic-write.mjs";
-import { CONFIG_PATH, EXAMPLE_PATH } from "./config.mjs";
+import { CONFIG_PATH } from "./config.mjs";
+import { REPO_CONFIG_PATHS } from "../../shared/repo-config.mjs";
 import { withFileLock } from "./mutex.mjs";
 import { registryPath } from "../../server/apm-paths.mjs";
 import { realPath } from "./paths.mjs";
@@ -117,7 +118,7 @@ export function withRegistryLock(target, fn, opts = {}) {
 export { registryPath };
 
 export function hasApmConfig(dir) {
-  return isFile(path.join(dir, EXAMPLE_PATH)) || isFile(path.join(dir, CONFIG_PATH));
+  return REPO_CONFIG_PATHS.some((rel) => isFile(path.join(dir, rel))) || isFile(path.join(dir, CONFIG_PATH));
 }
 
 export function readRegistry({ file, env = process.env } = {}) {

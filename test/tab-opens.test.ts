@@ -1,0 +1,260 @@
+// The tab open log: the sanitizer and the summary (shared/tab-opens.mjs), the board server's writer with a fake file system and
+// clock (server/tab-opens.ts) and the client's send (client/tab-open-log.ts). The kit side is in test/workflow-tab-opens.test.mjs.
+// Nothing here opens a port, a socket or a real state directory.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { logTabOpens, tabOpenPayload } from "../client/tab-open-log.ts";
+import { createTabTimings, TAB } from "../client/tab-timings.ts";
+import { createTabOpenLog, type TabOpenFs } from "../server/tab-opens.ts";
+import { dayFile, expiredDays, KEEP_DAYS, MAX_PER_DAY, sanitizeTabOpen, summarizeTabOpens, TAB_LABELS } from "../shared/tab-opens.mjs";
+import { tabOpenRecord } from "../shared/tab-open-contract.ts";
+
+const REPO = "acme/board";
+const DAY = 86_400_000;
+const T0 = Date.UTC(2026, 11, 20, 12, 0, 0);
+
+const good = (over: Record<string, unknown> = {}) => ({
+  tab: "Tasks", mode: null, repo: REPO, cold: true, first: "live", totalMs: 420, lastDataMs: 300, renderMs: 120,
+  rpcs: [{ name: "apm.board.prs", ms: 250, status: "ok" }], subs: [{ name: "apm.runs.feed", ms: 300, status: "ok" }], ...over,
+});
+
+test("the RPC has a name that the plugin accepts (lower case only) and is wired on both sides", () => {
+  assert.equal(tabOpenRecord.name, "apm.tab-opens.record");
+  assert.match(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "index.server.ts"), "utf8"), /handle\(tabOpenRecord,/);
+});
+
+test("the tab labels of the log are the tab names of the client", () => {
+  assert.deepEqual([...TAB_LABELS].sort(), Object.values(TAB).sort());
+});
+
+test("sanitizer: a good record passes with the allowlisted fields only", () => {
+  const r = sanitizeTabOpen({ ...good(), extra: "x", id: 7 }, REPO);
+  assert.deepEqual(r, good());
+});
+
+test("sanitizer: a home path, free text, extra keys and numbers out of bounds never reach the line", () => {
+  const home = "/Users/someone/private/project";
+  // Extra keys and a long string in an unknown field are dropped, the rest is kept.
+  const kept = JSON.stringify(sanitizeTabOpen({ ...good(), note: home, path: home, rpcs: [{ name: "apm.board.prs", ms: 1, status: "ok", detail: home }] }, REPO));
+  assert.ok(!kept.includes("someone") && !kept.includes("private"), kept);
+  // A record with free text in an allowlisted field is dropped as a whole.
+  for (const bad of [
+    good({ tab: home }), good({ mode: home }), good({ first: home }), good({ repo: home }), good({ rpcs: [{ name: home, ms: 1, status: "ok" }] }),
+    good({ subs: [{ name: "a".repeat(200), ms: 1, status: "ok" }] }), good({ rpcs: [{ name: "x", ms: 1, status: home }] }),
+    good({ totalMs: -1 }), good({ totalMs: 600_001 }), good({ renderMs: Number.NaN }), good({ lastDataMs: "5" }), good({ cold: "yes" }),
+    good({ rpcs: Array.from({ length: 41 }, () => ({ name: "x", ms: 1, status: "ok" })) }), good({ rpcs: "x" }), null, "text", 5,
+  ]) assert.equal(sanitizeTabOpen(bad, REPO), null, JSON.stringify(bad));
+});
+
+test("sanitizer: a part name is a contract name; a token-shaped or personal word is refused", () => {
+  for (const name of ["ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8", "someone", "host.local", "apm", "apm.Upper", "apm..x", "apm.a.b.c.d.e.f", "apm.x/y"]) {
+    assert.equal(sanitizeTabOpen(good({ rpcs: [{ name, ms: 1, status: "ok" }] }), REPO), null, name);
+    assert.equal(sanitizeTabOpen(good({ subs: [{ name, ms: 1, status: "ok" }] }), REPO), null, name);
+  }
+  assert.ok(sanitizeTabOpen(good({ subs: [{ name: "apm.for-you", ms: 1, status: "ok" }, { name: "apm.engine.status", ms: null, status: "pending" }] }), REPO));
+});
+
+test("sanitizer: a record of another repository is refused, the case of the name does not matter", () => {
+  assert.equal(sanitizeTabOpen(good({ repo: "other/repo" }), REPO), null);
+  assert.ok(sanitizeTabOpen(good({ repo: "Acme/Board" }), REPO));
+});
+
+test("sanitizer: numbers are rounded and a pending part has no time", () => {
+  const r = sanitizeTabOpen(good({ totalMs: 420.6, rpcs: [{ name: "apm.x", ms: null, status: "pending" }] }), REPO);
+  assert.equal(r?.totalMs, 421);
+  assert.equal(r?.rpcs[0].ms, null);
+});
+
+function fakeFs(dirs: string[]) {
+  const files = new Map<string, string>();
+  const dirSet = new Set(dirs);
+  const ops: TabOpenFs & { files: Map<string, string>; mkdirs: string[] } = {
+    files, mkdirs: [],
+    isDir: (d) => dirSet.has(d),
+    mkdir: (d) => { ops.mkdirs.push(d); dirSet.add(d); },
+    list: (d) => [...files.keys()].filter((f) => path.dirname(f) === d).map((f) => path.basename(f)),
+    lines: (f) => (files.get(f) ?? "").split("\n").filter(Boolean).length,
+    append: (f, line) => void files.set(f, (files.get(f) ?? "") + line),
+    remove: (f) => void files.delete(f),
+  };
+  return ops;
+}
+
+function writer(now: { t: number }, ffs = fakeFs(["/state/acme-board"])) {
+  const record = createTabOpenLog({ stateDir: (repo) => (repo === REPO ? "/state/acme-board" : null), fs: ffs, now: () => now.t });
+  return { record, ffs };
+}
+
+test("server: an accepted record is one line in the day file with a server time", () => {
+  const now = { t: T0 };
+  const { record, ffs } = writer(now);
+  assert.equal(record(REPO, good()), true);
+  const file = `/state/acme-board/tab-opens/${dayFile(T0)}`;
+  const lines = (ffs.files.get(file) ?? "").trim().split("\n");
+  assert.equal(lines.length, 1);
+  assert.deepEqual(JSON.parse(lines[0]), { at: new Date(T0).toISOString(), ...good() });
+});
+
+test("server: no state directory means no log, and none is created", () => {
+  const now = { t: T0 };
+  const { record, ffs } = writer(now, fakeFs([]));
+  assert.equal(record(REPO, good()), false);
+  assert.equal(record("other/repo", good({ repo: "other/repo" })), false);
+  assert.deepEqual(ffs.mkdirs, []);
+  assert.equal(ffs.files.size, 0);
+});
+
+test("server: a record that fails the allowlist is dropped", () => {
+  const { record, ffs } = writer({ t: T0 });
+  assert.equal(record(REPO, good({ tab: "/Users/x" })), false);
+  assert.equal(ffs.files.size, 0);
+});
+
+test("server: a failing mkdir, prune or append is no log and does not throw; the next record tries again", () => {
+  for (const op of ["mkdir", "list", "append"] as const) {
+    const now = { t: T0 };
+    const { record, ffs } = writer(now);
+    const real = ffs[op];
+    let fail = true;
+    (ffs as Record<string, unknown>)[op] = (...a: unknown[]) => { if (fail) throw Object.assign(new Error("EACCES"), { code: "EACCES" }); return (real as (...x: unknown[]) => unknown)(...a); };
+    assert.doesNotThrow(() => assert.equal(record(REPO, good()), false), op);
+    assert.equal(ffs.files.size, 0, op);
+    fail = false;
+    assert.equal(record(REPO, good()), true, op);
+    assert.equal(ffs.files.size, 1, op);
+  }
+});
+
+test("server: at most MAX_PER_DAY records a day, and a new day starts a new file", () => {
+  const now = { t: T0 };
+  const { record, ffs } = writer(now);
+  for (let i = 0; i < MAX_PER_DAY; i++) assert.equal(record(REPO, good()), true);
+  assert.equal(record(REPO, good()), false);
+  assert.equal(ffs.lines(`/state/acme-board/tab-opens/${dayFile(T0)}`), MAX_PER_DAY);
+  now.t += DAY;
+  assert.equal(record(REPO, good()), true);
+  assert.equal(ffs.files.size, 2);
+});
+
+test("server: the count survives a restart (it counts the lines of the file)", () => {
+  const now = { t: T0 };
+  const first = writer(now);
+  for (let i = 0; i < MAX_PER_DAY - 1; i++) first.record(REPO, good());
+  const second = writer(now, first.ffs);
+  assert.equal(second.record(REPO, good()), true);
+  assert.equal(second.record(REPO, good()), false);
+});
+
+test("server: the first write of a day deletes day files older than the keep window", () => {
+  const now = { t: T0 };
+  const { record, ffs } = writer(now);
+  const dir = "/state/acme-board/tab-opens";
+  for (let d = 0; d < KEEP_DAYS + 3; d++) ffs.files.set(`${dir}/${dayFile(T0 - (d + 1) * DAY)}`, "{}\n");
+  ffs.files.set(`${dir}/notes.txt`, "keep");
+  record(REPO, good());
+  const names = ffs.list(dir).sort();
+  // Today and the KEEP_DAYS - 1 days before it stay; the older day files and none else are gone.
+  assert.equal(names.filter((n) => n.endsWith(".jsonl")).length, KEEP_DAYS);
+  assert.ok(names.includes(dayFile(T0)) && names.includes(dayFile(T0 - (KEEP_DAYS - 1) * DAY)) && !names.includes(dayFile(T0 - KEEP_DAYS * DAY)));
+  assert.ok(names.includes("notes.txt"));
+});
+
+test("expiredDays: only day files past the window", () => {
+  const names = [dayFile(T0), dayFile(T0 - 30 * DAY), "x.jsonl", "2026-12-01.json"];
+  assert.deepEqual(expiredDays(names, T0), [dayFile(T0 - 30 * DAY)]);
+});
+
+function drawnOpen(tt: ReturnType<typeof createTabTimings>, clock: { t: number }, key: string, tab: string, repo: string, cached = false) {
+  tt.ensure(key, tab, repo, key.split("|")[0]);
+  const id = tt.currentId()!;
+  if (cached) tt.markCached(id, "apm.runs.feed");
+  clock.t += 100;
+  tt.markReady(id);
+  tt.markDrawn(id);
+  return id;
+}
+
+test("client: onFinished fires once for each open that draws, with cold and first", () => {
+  const clock = { t: 1000 };
+  const tt = createTabTimings({ now: () => clock.t });
+  const seen: ReturnType<typeof tt.snapshot> = [];
+  tt.onFinished((r) => seen.push(r));
+  const id = drawnOpen(tt, clock, "tasks|a/b", TAB.tasks, "a/b");
+  tt.markDrawn(id);
+  tt.markReady(id);
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].cold, true);
+  assert.equal(seen[0].first, "live");
+  assert.equal(seen[0].mode, null);
+  assert.equal(seen[0].totalMs, 100);
+  // Another tab is cold too; the same tab and repository again is warm; kept data makes the first content kept.
+  drawnOpen(tt, clock, "docs|a/b", TAB.docs, "a/b", true);
+  tt.ensure("tasks|a/b|2", TAB.tasks, "a/b", "tasks");
+  tt.markDrawn(tt.currentId()!);
+  assert.deepEqual(seen.map((r) => [r.tab, r.cold, r.first]), [["Tasks", true, "live"], ["Docs", true, "kept"], ["Tasks", false, "live"]]);
+  // An open that never draws sends nothing, and the agents flows carry their mode.
+  tt.ensure("stats|a/b", TAB.stats, "a/b", "stats");
+  assert.equal(seen.length, 3);
+  tt.begin(TAB.lite, "a/b", "agents");
+  tt.markDrawn(tt.currentId()!);
+  assert.equal(seen[3].mode, "lite");
+});
+
+test("client: a throwing listener does not reach the board", () => {
+  const clock = { t: 0 };
+  const tt = createTabTimings({ now: () => clock.t });
+  tt.onFinished(() => { throw new Error("boom"); });
+  assert.doesNotThrow(() => drawnOpen(tt, clock, "tasks|a/b", TAB.tasks, "a/b"));
+  assert.equal(tt.snapshot().length, 1);
+});
+
+test("client: each finished open is sent once; a rejected or throwing send changes nothing", async () => {
+  const clock = { t: 0 };
+  const tt = createTabTimings({ now: () => clock.t });
+  const sent: unknown[] = [];
+  const stop = logTabOpens(tt, async (input) => { sent.push(input); throw new Error("offline"); });
+  const before = tt.snapshot();
+  drawnOpen(tt, clock, "tasks|a/b", TAB.tasks, "a/b");
+  await new Promise((r) => setImmediate(r));
+  assert.equal(sent.length, 1);
+  const { repo, record } = sent[0] as { repo: string; record: Record<string, unknown> };
+  assert.equal(repo, "a/b");
+  assert.deepEqual(Object.keys(record).sort(), ["cold", "first", "lastDataMs", "mode", "renderMs", "repo", "rpcs", "subs", "tab", "totalMs"]);
+  assert.equal(tt.snapshot().length, 1);
+  assert.notEqual(before, tt.snapshot());
+  stop();
+  const throwing = logTabOpens(tt, () => { throw new Error("sync"); });
+  assert.doesNotThrow(() => drawnOpen(tt, clock, "docs|a/b", TAB.docs, "a/b"));
+  throwing();
+  drawnOpen(tt, clock, "stats|a/b", TAB.stats, "a/b");
+  assert.equal(sent.length, 1);
+  // What the client sends passes the server's allowlist.
+  assert.ok(sanitizeTabOpen(tabOpenPayload(tt.snapshot()[0]), "a/b"));
+});
+
+test("summary: p50 and p90 per tab, cold, warm, kept and live counts, in tab order", () => {
+  const rec = (tab: string, totalMs: number, cold = false, first = "live") => sanitizeTabOpen(good({ tab, totalMs, cold, first }), REPO)!;
+  const records = [
+    ...Array.from({ length: 10 }, (_, i) => rec("Tasks", (i + 1) * 100, i === 0, i < 3 ? "kept" : "live")),
+    rec("For you", 50, true),
+  ];
+  const s = summarizeTabOpens(records);
+  assert.equal(s.count, 11);
+  assert.deepEqual(s.tabs.map((t) => t.tab), ["For you", "Tasks"]);
+  assert.deepEqual(s.tabs[1], { tab: "Tasks", count: 10, p50Ms: 500, p90Ms: 900, cold: 1, warm: 9, kept: 3, live: 7 });
+  assert.deepEqual(summarizeTabOpens([]), { count: 0, tabs: [] });
+});
+
+test("the plugin sources of the log import only client, server and shared; the shared module uses no Node built-in", () => {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const shared = fs.readFileSync(path.join(root, "shared/tab-opens.mjs"), "utf8");
+  assert.ok(!/from "node:|require\(/.test(shared));
+  for (const file of ["client/tab-open-log.ts", "client/tab-timings.ts", "server/tab-opens.ts"]) {
+    for (const m of fs.readFileSync(path.join(root, file), "utf8").matchAll(/from "(\.[^"]+)"/g)) {
+      assert.match(m[1], /^\.\.?\/(?:\.\.\/shared\/|shared\/|client\/|server\/|[^/]+$)|^\.\.\/shared\//, `${file} imports ${m[1]}`);
+    }
+  }
+});

@@ -9,7 +9,7 @@ import os from "node:os";
 const need = (spec) => loadChecked(() => import(spec));
 const lib = (name) => need(`../${name}.mjs`);
 
-const USAGE = "engine broker --paseo [--agent <id>] [--json] | tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json] | quiesce [--for <dur>] [--reason <text>] [--wait [--timeout <dur>]] | quiesce --off | non-blocking [--on|--off] [--wait <duration|minutes>] [--by <who>] [--json] | status [--json] | panel [--live] [--json] | runs [--all] [--state <s,...>] [--json] [--rows [--attention] [--since <ISO|24h>] [--before <run>] [--limit <n>]] | asks [--json] | serve --stdio | run <id> [--json] | signals [--all] [--json] | line --at <ISO> [--json] | line --events [--since <ISO>] [--issue <n>] [--since-merge <pr>] [--json] | line --brief --issue <n> [--json] | project | ack <key>... [--by <who>] | cancel <run> [--by <who>] | retry <run> [--by <who>] | handoff <run> [--to <provider>] [--json] [--by <who>] | handoff --issue <n> | --from <provider> [--to <provider>] [--yes] [--json] [--by <who>] | permission <run|supervisor> <request> deny|once|always [--by <who>] [--note <text>] [--draft '<json>' (once, a held issue filing: the edited title, type, labels, body)] [--shown '<json>' (a held issue filing: the draft the answer was read against)] [--pattern <glob>] [--decision allow|ask|deny] [--role <role|*>] [--scope local|repo]";
+const USAGE = "engine broker --paseo [--agent <id>] [--json] | tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json] | quiesce [--for <dur>] [--reason <text>] [--wait [--timeout <dur>]] | quiesce --off | non-blocking [--on|--off] [--wait <duration|minutes>] [--by <who>] [--json] | status [--json] | panel [--live] [--json] | runs [--all] [--state <s,...>] [--json] [--rows [--attention] [--since <ISO|24h>] [--before <run>] [--limit <n>]] | asks [--json] | serve --stdio | run <id> [--json] | signals [--all] [--json] | line --at <ISO> [--json] | line --events [--since <ISO>] [--issue <n>] [--since-merge <pr>] [--json] | line --brief --issue <n> [--json] | project | ack <key>... [--by <who>] | cancel <run> [--by <who>] | retry <run> [--by <who>] | handoff <run> [--to <provider>] [--json] [--by <who>] | handoff --issue <n> | --from <provider> | --job <queue key> | --pr <n> [--to <provider>] [--yes] [--json] [--by <who>] | permission <run|supervisor> <request> deny|once|always [--by <who>] [--note <text>] [--draft '<json>' (once, a held issue filing: the edited title, type, labels, body)] [--shown '<json>' (a held issue filing: the draft the answer was read against)] [--pattern <glob>] [--decision allow|ask|deny] [--role <role|*>] [--scope local|repo]";
 
 async function nonBlocking(cli, { primaryRoot, stateDir }) {
   const [{ ctx, byLogin }, { runNonBlockingCli }] = await Promise.all([cli.kit(), lib("engine/cli")]);
@@ -119,12 +119,13 @@ async function runAction(cli, { repoRoot, loadConfig, configStore }, dir) {
   return cli.print(await runEngineActionCli({ sub, id, request, answer, dir, root, by: byLogin(root), option: cli.option, flag: cli.flag, fail: cli.fail, withBackend, loadConfig, store: configStore(root) }));
 }
 
-// handoff --issue <n> or --from <provider> moves bound work to another provider; handoff <run> acts on one run.
+// handoff --issue <n>, --from <provider>, --job <key> or --pr <n> moves bound work or a queued job to another provider;
+// handoff <run> acts on one run.
 async function handoff(cli, base, dir) {
   const { repoRoot, loadConfig, configStore } = base;
-  if (!cli.parsed.values.has("--issue") && !cli.parsed.values.has("--from")) return runAction(cli, base, dir);
+  if (!["--issue", "--from", "--job", "--pr"].some((f) => cli.parsed.values.has(f))) return runAction(cli, base, dir);
   const { option, flag } = cli;
-  const { text, code } = (await lib("engine/cli")).runHandoffCli({ issue: option("--issue", null), from: option("--from", null), to: option("--to", null), yes: flag("--yes"), json: flag("--json"), runId: cli.positional(2)[0], engine: { dir, config: loadConfig(repoRoot()), store: configStore(repoRoot()), now: () => Date.now() }, by: (await cli.kit()).byLogin(repoRoot()), fail: cli.fail });
+  const { text, code } = (await lib("engine/cli")).runHandoffCli({ issue: option("--issue", null), from: option("--from", null), job: option("--job", null), pr: option("--pr", null), to: option("--to", null), yes: flag("--yes"), json: flag("--json"), runId: cli.positional(2)[0], engine: { dir, config: loadConfig(repoRoot()), store: configStore(repoRoot()), now: () => Date.now() }, by: (await cli.kit()).byLogin(repoRoot()), fail: cli.fail });
   cli.print(text);
   return code;
 }

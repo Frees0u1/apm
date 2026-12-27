@@ -12,6 +12,7 @@ import { Banner, Btn, IconButton, LoadError, msg, Tabs, UiContext, useUi, type U
 import { ApmConfigPage, DiscardEditsDialog } from "./ApmSettings";
 import { AGENTS_MODE_KEY, agentsFullOn, agentsFullPlace, DEFAULT_AGENTS_MODE, retryLite } from "./agents-line";
 import { keptRead } from "./kept";
+import { keptLogin } from "./kept-data";
 import { useLegacyImport } from "./useLegacyImport";
 import { ApmView } from "./Apm";
 import { RepoTitle } from "./RepoTitle";
@@ -35,6 +36,8 @@ import { ReviewBoard } from "./ReviewBoard";
 import { refreshSupervisorDay, SUPERVISOR_DAY_KEY } from "./SupervisorDay";
 import { initialNav, navReducer, type BoardView } from "./screen-nav";
 import { TAB, tabTimings } from "./tab-timings.ts";
+import { logTabOpens } from "./tab-open-log.ts";
+import { tabOpenRecord } from "../shared/tab-open-contract";
 import { useBoardLanguage } from "./language";
 import { useT } from "./i18n";
 
@@ -58,6 +61,10 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   const multi = repos.length > 1;
   // The repository the title selects; every view under it shows and changes this one only (docs/design.md 7).
   const { repo, choose } = useRepoChoice(repos);
+  // Kept data of a repository belongs to the gh login that read it: a live login that differs clears it (client/kept-data.ts).
+  // The shell reads whoami for every view, so the check runs wherever the user is.
+  const liveUser = who.data?.user ?? null;
+  useEffect(() => { if (repo && liveUser) keptLogin(repo, liveUser); }, [repo, liveUser]);
   const scope = useMemo(() => (repo ? [repo] : []), [repo]);
   const ui = useMemo<Ui>(
     () => ({ c: theme.colors, base: theme.colors, compact: layout.compact, touch: layout.compact || layout.platform !== "web", reduceMotion, multi }),
@@ -150,6 +157,9 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   useEffect(() => () => merger.cancel(), [merger]);
   // Leaving the board screen ends the recording, so the next entry to the same tab is a new open.
   useEffect(() => () => tabTimings.reset(), []);
+  // Each tab open that draws goes to the server's log (client/tab-open-log.ts); the send is not timed and changes no state.
+  const sendTabOpen = useRpc(tabOpenRecord);
+  useEffect(() => logTabOpens(tabTimings, sendTabOpen), [sendTabOpen]);
   useBoardSubscription(boardChanges, {}, (event) => {
     setLive(event.live);
     if (lastChangeVersion.current !== null && event.version > lastChangeVersion.current) merger.push(webhookScopes(event.events));

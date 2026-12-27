@@ -65,9 +65,12 @@ export const GROUPS = [
     view: "Report", file: "FollowUps.tsx", component: "ReportPane",
     controls: [
       ["Close", '{t("followUp.closeA11y", { title: f.title })}'], ["Report now", '{t("followUp.reportNowA11y", { title: f.title })}'], ["Latest report", '{t("followUp.latestA11y")}'],
-      ["History", '{t("followUp.historyOpen", { time: whenText(r.at), status: statusText(r.status, t) })}'],
-      ["Schedule", '{t("followUp.scheduleSwitchA11y", { title: f.title })}'], ["Edit schedule", '{t("followUp.editScheduleA11y", { title: f.title })}'],
     ],
+  },
+  { view: "Report", file: "FollowUps.tsx", component: "HistoryList", controls: [["History", '{t("followUp.historyOpen", { time: whenText(r.at), status: statusText(r.status, t) })}']] },
+  {
+    view: "Report", file: "FollowUps.tsx", component: "ScheduleRow",
+    controls: [["Schedule", '{t("followUp.scheduleSwitchA11y", { title: f.title })}'], ["Edit schedule", '{t("followUp.editScheduleA11y", { title: f.title })}']],
   },
   {
     view: "Schedule", file: "FollowUpForms.tsx", component: "ScheduleFields",
@@ -142,7 +145,7 @@ export const GROUPS = [
       ["Details", '{t(detailsOpen ? "needsYou.decision.hideDetailsFor" : "needsYou.decision.showDetailsFor", { id: d.id })}'], ["Copy run ID", '{t("needsYou.decision.copyRunA11y", { run: runId })}'],
       ["Start discussion", '{t("needsYou.decision.startDiscussionFor", { id: d.id })}'], ["Open chat", '{t("needsYou.openChatFor", { name: d.id })}'],
       ["Confirm", '{t("needsYou.decision.confirmA11y", { id: d.id, label: optionLabel(o) })}'], ["Cancel confirm", "{cancelConfirmA11y(o)}"],
-      ["Add note", '{t("needsYou.decision.addNoteFor", { label: optionLabel(o) })}'], ["Note", "{noteLabel}"], ["Send note", '{t("needsYou.decision.sendFor", { label: notingLabel, id: d.id })}'], ["Cancel note", '{t("needsYou.decision.cancelNote", { id: d.id })}'],
+      ["Add note", '{t("needsYou.decision.addNoteA11y", { id: d.id })}'], ["Reply other", '{answerA11y(replyOption, recommendedWorkflow === replyOption, t("needsYou.decision.replyOther"))}'], ["Letter answer", "{answerA11y(o, marked?.option === o.id)}"], ["Note", "{noteLabel}"], ["Send note", '{t("needsYou.decision.sendFor", { label: notingLabel, id: d.id })}'], ["Cancel note", '{t("needsYou.decision.cancelNote", { id: d.id })}'],
       ["Rule-gap pattern", '{t("needsYou.decision.patternFor", { id: d.id })}'],
     ],
   },
@@ -296,6 +299,7 @@ export const GROUPS = [
     ],
   },
   { view: "Explain sheet", file: "ApmSettings.tsx", component: "ExplainSheet", sheets: [["Explain sheet", '{k ? t("settings.apm.explainKey", { key: k }) : t("settings.apm.explain")}']] },
+  { view: "Permissions group", file: "ApmSettings.tsx", component: "PermissionsGroup", note: "Reads the rules when it opens: at once from Settings › Permissions, else on a press.", controls: [["Show rules", '{t("settings.perm.open")}']] },
   { view: "Grants", file: "ApmSettings.tsx", component: "Grants", controls: [["Revoke", '{t("settings.apm.revokeA11y", { role: g.role, pattern: g.pattern })}']] },
   {
     view: "Permission settings", file: "PermissionSettings.tsx", component: "PermissionSettings", note: "One role at a time: the Allow, Ask and Deny lists in broker order. Each owner group keeps broker order. Kit starts collapsed.",

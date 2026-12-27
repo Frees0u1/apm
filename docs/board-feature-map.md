@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-135 views, 385 sites.
+138 views, 388 sites.
 
 ## Board
 
@@ -241,7 +241,21 @@ Component `ReportPane` in `client/FollowUps.tsx`.
 | Report › Close | control |
 | Report › Report now | control |
 | Report › Latest report | control |
+
+## Report
+
+Component `HistoryList` in `client/FollowUps.tsx`.
+
+| Name | Kind |
+|---|---|
 | Report › History | control |
+
+## Report
+
+Component `ScheduleRow` in `client/FollowUps.tsx`.
+
+| Name | Kind |
+|---|---|
 | Report › Schedule | control |
 | Report › Edit schedule | control |
 
@@ -463,6 +477,8 @@ Component `DecisionCard` in `client/NeedsYou.tsx`.
 | Needs you › Confirm | control |
 | Needs you › Cancel confirm | control |
 | Needs you › Add note | control |
+| Needs you › Reply other | control |
+| Needs you › Letter answer | control |
 | Needs you › Note | control |
 | Needs you › Send note | control |
 | Needs you › Cancel note | control |
@@ -1052,6 +1068,16 @@ Component `ExplainSheet` in `client/ApmSettings.tsx`.
 | Name | Kind |
 |---|---|
 | Explain sheet | view |
+
+## Permissions group
+
+Component `PermissionsGroup` in `client/ApmSettings.tsx`.
+
+Reads the rules when it opens: at once from Settings › Permissions, else on a press.
+
+| Name | Kind |
+|---|---|
+| Permissions group › Show rules | control |
 
 ## Grants
 

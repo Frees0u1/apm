@@ -5,7 +5,7 @@ import { repoSlug } from "../state.mjs";
 import { failures, runDoctor, skillsDrift } from "../doctor.mjs";
 import { engineVersionCheck, stateWarningCheck } from "../preflight.mjs";
 import { VERSION } from "../skills.mjs";
-import { cancelRun, handOffIssues, handOffRun, pickHandoffTarget, pinnedHandoffs } from "./control.mjs";
+import { cancelRun, handOffIssues, handOffQueued, handOffRun, pickHandoffTarget, pinnedHandoffs, queuedHandoffs } from "./control.mjs";
 import { DEFAULT_BACKEND_KIND, isBackendKind, withBackend } from "./backends/factory.mjs";
 import { answerSupervisorPermission } from "./supervisor-agent.mjs";
 import { answerPermission, formatPermissionAnswer, parseAnswersOption, parseDraftOption, resolvePermissionTarget } from "./permissions.mjs";
@@ -21,7 +21,7 @@ import { ghMergedFacts } from "./merge.mjs";
 import { createLauncher } from "./launcher.mjs";
 import { freshSnapshot, refreshSnapshot } from "./snapshot.mjs";
 import { filesState, stateOf } from "./state/index.mjs";
-import { readHostLoad } from "./host-load.mjs";
+import { readFseventsdRss, readHostLoad } from "./host-load.mjs";
 import { quiesced } from "./quiesce.mjs";
 export { filesState, stateOf };
 import { exportAll, formatRange } from "./state/common.mjs";
@@ -57,6 +57,7 @@ export function cliEngine(config, gh, dir, { store = null, refresh = true, snaps
     cleanup: Boolean(backend),
     // And only the engine host reads the host load (host-load.mjs).
     hostReading: backend ? readHostLoad : null,
+    fseventsdReading: backend ? readFseventsdRss : null,
     github: refresh ? {
       refresh: () => (snapshotMaxAgeMs > 0 ? freshSnapshot(dir, { repo, maxAgeMs: snapshotMaxAgeMs, now: now() }) : null) ?? refreshSnapshot(dir, gh, config.root, { now, identity }),
     } : null,
@@ -286,40 +287,75 @@ export function runNonBlockingCli({ on, off, wait, by, json, loadCtx, stateDirOf
   return json ? JSON.stringify(nb) : formatNonBlocking(nb);
 }
 
-// `engine handoff --issue <n> | --from <provider> [--to <provider>] [--yes] [--json]`: lists the issues pinned to a provider
-// that cannot take work, or with `yes` re-pins them. It moves bindings only (no agent is archived), so it needs no Paseo
-// connection. Returns the text to print and the exit code: a failed move gives 1.
+// `engine handoff --issue <n> | --from <provider> | --job <key> | --pr <n> [--to <provider>] [--yes] [--json]`: lists the
+// issues pinned to a provider that cannot take work (--issue, --from) and the queued jobs fixed to one (--job, --pr, and
+// --issue too), or with `yes` moves them. It moves bindings and queue entries only (no agent is archived), so it needs
+// no Paseo connection. Returns the text to print and the exit code: a failed move gives 1.
 export function runHandoffCli(args) {
   const code = { value: 0 };
   const text = handoffText(args, code);
   return { text, code: code.value };
 }
 
-function handoffText({ issue, from, to, yes, json, runId, engine, by, fail }, code) {
-  if ((issue ? 1 : 0) + (from ? 1 : 0) + (runId ? 1 : 0) !== 1) fail("engine handoff takes exactly one of <run>, --issue <n> and --from <provider>");
+const HANDOFF_ERRORS = ["NO_BINDING", "NOT_STUCK", "NO_TARGET", "PAUSED", "NO_JOB"];
+
+// The checked selectors of `engine handoff` and the line for "nothing is stuck".
+function handoffSelection({ issue, from, runId, job, pr, fail }) {
+  if ([issue, from, runId, job, pr].filter(Boolean).length !== 1) fail("engine handoff takes exactly one of <run>, --issue <n>, --from <provider>, --job <key> and --pr <n>");
   const n = issue ? Number(issue) : null;
   if (issue && !(Number.isInteger(n) && n > 0)) fail(`--issue takes an issue number, not "${issue}"`);
-  const none = `no issue pinned to ${from} is stuck`;
+  const prNum = pr ? Number(pr) : null;
+  if (pr && !(Number.isInteger(prNum) && prNum > 0)) fail(`--pr takes a PR number, not "${pr}"`);
+  const nones = { from: `no issue pinned to ${from} is stuck`, job: `${job} is not stuck`, issue: `no issue or queued job of #${n} is stuck`, pr: `no issue or queued job of PR #${prNum} is stuck` };
+  return { n, prNum, none: nones[["from", "job", "issue", "pr"].find((k) => ({ from, job, issue, pr })[k])] };
+}
+
+// What `--yes` did, one line each: a binding by its issue, a queued job by its key.
+const handoffMoved = (res) => res.map((r) => {
+  const name = r.key ?? `#${r.issue}`;
+  return r.error ? `${name}: not moved (${r.error})` : `${name}: ${r.from} -> ${r.to}${r.available ? "" : " (it cannot take work yet either; the work waits there)"}`;
+}).join("\n");
+
+// The listing without --yes: the bindings, then the queued jobs, each with where it would move to.
+function handoffListing({ shown, shownJobs }) {
+  const would = (r) => `Would move to ${r.target ?? "nothing (no other provider has quota and no pause)"}`;
+  return [
+    ...shown.map((r) => `#${r.issue} on ${r.provider}: ${r.reasons.join("; ")}. Waiting: ${r.runs.length} suspended run(s), ${r.inbox} queued event(s)${r.stall ? `, stalled (${r.stall})` : ""}. ${r.delivering ? "Not movable now: a resume message of its suspended run may have been delivered." : would(r)}`),
+    ...shownJobs.map((r) => `${r.key} on ${r.provider}: ${r.reasons.join("; ")}. Queued ${r.role}${r.pr ? ` for PR #${r.pr}` : ""}. ${would(r)}`),
+    `Nothing changed. Add --yes to ${shown.length ? "re-pin" : "move"}.`,
+  ].join("\n");
+}
+
+function handoffText(args, code) {
+  const { issue, from, to, yes, json, job = null, pr = null, engine, by, fail } = args;
+  const { n, prNum, none } = handoffSelection({ ...args, job, pr });
   try {
+    // --issue covers the bindings of the issue and its queued jobs; --job and --pr only the queued jobs. With --issue, a
+    // missing binding is no error while a queued job of the issue is stuck.
+    const queuedRows = job || pr || issue ? queuedHandoffs(engine, { job, pr: prNum, issue: n }) : [];
+    const viaBindings = (read) => {
+      if (job || pr) return [];
+      try { return read(); } catch (e) { if (issue && queuedRows.length && ["NO_BINDING", "NOT_STUCK"].includes(e.code)) return []; throw e; }
+    };
     if (yes) {
-      const res = handOffIssues(engine, { issue: n, from, to, by });
+      const res = [...viaBindings(() => handOffIssues(engine, { issue: n, from, to, by })), ...(queuedRows.length ? handOffQueued(engine, { job, pr: prNum, issue: n, to, by }) : [])];
       if (res.some((r) => r.error)) code.value = 1;
       if (json) return JSON.stringify(res);
-      if (!res.length) return none;
-      return res.map((r) => r.error ? `#${r.issue}: not moved (${r.error})` : `#${r.issue}: ${r.from} -> ${r.to}${r.available ? "" : " (it cannot take work yet either; the work waits there)"}`).join("\n");
+      return res.length ? handoffMoved(res) : none;
     }
-    const rows = pinnedHandoffs(engine, { issue: n, from });
+    const rows = viaBindings(() => pinnedHandoffs(engine, { issue: n, from }));
     // The same refusal as --yes: a --to nobody can take fails here too, with the same message.
-    if (to && rows.length) pickHandoffTarget(engine, rows[0], to);
+    const first = rows[0] ?? queuedRows[0];
+    if (to && first) pickHandoffTarget(engine, first, to);
     const target = (r) => {
       try { return pickHandoffTarget(engine, r, to).target; } catch (e) { if (e.code === "NO_TARGET") return null; throw e; }
     };
     const shown = rows.map((r) => ({ ...r, target: target(r) }));
-    if (json) return JSON.stringify(shown);
-    if (!shown.length) return none;
-    return [...shown.map((r) => `#${r.issue} on ${r.provider}: ${r.reasons.join("; ")}. Waiting: ${r.runs.length} suspended run(s), ${r.inbox} queued event(s)${r.stall ? `, stalled (${r.stall})` : ""}. ${r.delivering ? "Not movable now: a resume message of its suspended run may have been delivered." : `Would move to ${r.target ?? "nothing (no other provider has quota and no pause)"}`}`), "Nothing changed. Add --yes to re-pin."].join("\n");
+    const shownJobs = queuedRows.map((r) => ({ ...r, target: target(r) }));
+    if (json) return JSON.stringify([...shown, ...shownJobs]);
+    return shown.length || shownJobs.length ? handoffListing({ shown, shownJobs }) : none;
   } catch (e) {
-    if (["NO_BINDING", "NOT_STUCK", "NO_TARGET", "PAUSED"].includes(e.code)) fail(e.message);
+    if (HANDOFF_ERRORS.includes(e.code)) fail(e.message);
     throw e;
   }
 }

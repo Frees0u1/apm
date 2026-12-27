@@ -69,6 +69,11 @@ export const TABS = [
   { tab: "APM config", reads: [
     { name: "configGet", kind: "rpc", token: "configGet", file: "client/ApmSettings.tsx", startedBy: "client/Screen.tsx" },
   ] },
+  // The permission panel of the same page: it reads the lists when it opens (Settings › Permissions opens it at once,
+  // the APM view opens it on a press), so the APM config row stays small.
+  { tab: "APM permissions", reads: [
+    { name: "permissionsGet", kind: "rpc", token: "permissionsGet", file: "client/ApmSettings.tsx", startedBy: "client/Screen.tsx" },
+  ] },
   { tab: "About", reads: [
     { name: "repoWorkflows", kind: "rpc", token: "repoWorkflows", file: "client/About.tsx", startedBy: "client/SettingsView.tsx" },
   ] },
@@ -81,7 +86,7 @@ export const FIRST_CONTENT = { Tasks: ["boardIssuePreview", "boardIssues"] };
 
 // The reads that go through the warm worker (server/apm.ts `deps.read`). After a cold pass that ran one of them, a live
 // worker must exist; if it does not, the reads fell back to one CLI run each and the run says so.
-export const WORKER_READS = new Set(["engineStatus", "inbox", "forYouFeed", "runsFeed", "runtimeFeed", "sidebarSummary", "attentionPage", "runsPage", "configGet"]);
+export const WORKER_READS = new Set(["engineStatus", "inbox", "forYouFeed", "runsFeed", "runtimeFeed", "sidebarSummary", "attentionPage", "runsPage", "configGet", "permissionsGet"]);
 
 // Reads that a tab starts and the script does not time, each with its reason. They are listed so the list stays whole.
 export const NOT_TIMED = [

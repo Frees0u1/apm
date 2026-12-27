@@ -410,6 +410,9 @@ export const panelSchema = z.object({
   // The host start budget (workflow/lib/engine/host-load.mjs hostThrottle): little CPU headroom, one new start per
   // window. null or absent: no limit (or a panel from an older engine).
   hostThrottle: z.object({ at: z.string(), cpuPercent: z.number(), limit: z.number(), left: z.number(), reason: z.string() }).nullable().optional(),
+  // The fseventsd memory while it is over its limit (host-load.mjs hostFseventsd): a signal, no pause. null or absent:
+  // none (or a panel from an older engine).
+  hostFseventsd: z.object({ at: z.string(), rssMB: z.number(), limitMB: z.number() }).nullable().optional(),
   preflight: z.object({ at: z.string().nullable(), failed: z.array(z.object({ id: z.string(), level: z.string(), detail: z.string(), fix: z.string().nullable(), command: z.string().nullable().optional() })) }).nullable(),
   profile: z.object({ name: z.string().nullable(), overrides: z.number() }),
   runtime: z.array(runtimeEntrySchema),
@@ -453,7 +456,7 @@ export type OutboxSummary = z.infer<typeof outboxSummarySchema>;
 // apm.engine.status: the header, providers and capacity. error: the panel could not be read (the CLI failed).
 export const engineStatusSchema = z.object({
   repo: z.string(), at: z.string(), host: hostSchema.nullable(), error: z.string().nullable(),
-  panel: panelSchema.pick({ health: true, stale: true, alerts: true, supervisorMode: true, supervisorDeadLetters: true, supervisor: true, nonBlocking: true, hostThrottle: true, preflight: true, profile: true, providers: true, capacity: true, attention: true, queue: true, narrative: true, outbox: true, watch: true, models: true }).extend({ outboxSummary: outboxSummarySchema.optional() }).nullable(),
+  panel: panelSchema.pick({ health: true, stale: true, alerts: true, supervisorMode: true, supervisorDeadLetters: true, supervisor: true, nonBlocking: true, hostThrottle: true, hostFseventsd: true, preflight: true, profile: true, providers: true, capacity: true, attention: true, queue: true, narrative: true, outbox: true, watch: true, models: true }).extend({ outboxSummary: outboxSummarySchema.optional() }).nullable(),
   pauses: z.array(runtimeEntrySchema),
   overrides: z.array(runtimeEntrySchema),
   openDecisions: z.number(), // only the decisions routed to the supervisor (notifySupervisor is not false)
@@ -484,7 +487,7 @@ export const livePanelSchema = panelSchema.extend({ live: z.literal(true).option
 export type LivePanel = z.infer<typeof livePanelSchema>;
 // The parts of the live panel (`engine panel --live --part <name>`, the `panel-<name>` ops of `engine serve`): the fields
 // of `livePanelState` that one subscription reads. `liveRuns` counts the live runs (the status part carries no run rows).
-export const liveStatusSchema = panelSchema.pick({ at: true, health: true, stale: true, alerts: true, supervisorMode: true, supervisorDeadLetters: true, supervisor: true, nonBlocking: true, hostThrottle: true, preflight: true, profile: true, runtime: true, narrative: true, outbox: true, watch: true, models: true, decisions: true, permissions: true, mergeQueue: true, attention: true, capacity: true, providers: true, queue: true }).extend({ liveRuns: z.number() });
+export const liveStatusSchema = panelSchema.pick({ at: true, health: true, stale: true, alerts: true, supervisorMode: true, supervisorDeadLetters: true, supervisor: true, nonBlocking: true, hostThrottle: true, hostFseventsd: true, preflight: true, profile: true, runtime: true, narrative: true, outbox: true, watch: true, models: true, decisions: true, permissions: true, mergeQueue: true, attention: true, capacity: true, providers: true, queue: true }).extend({ liveRuns: z.number() });
 export const liveInboxSchema = panelSchema.pick({ at: true, followUps: true, decisions: true, permissions: true, noVerdict: true, mergeQueue: true, supervisorMode: true, supervisorInbox: true });
 export const inFlightStageSchema = z.enum(IN_FLIGHT_STAGES as [typeof IN_FLIGHT_STAGES[number], ...typeof IN_FLIGHT_STAGES[number][]]);
 export const forYouItemSchema = z.discriminatedUnion("kind", [
@@ -633,10 +636,11 @@ export const configViewSchema = z.object({
   repo: z.string(), profile: z.string().nullable(), revision: z.string(), config: z.record(z.string(), z.unknown()),
   sources: z.record(z.string(), sourceSchema), warnings: z.array(z.string()), errors: z.array(z.string()),
   profiles: z.array(profileEntrySchema), grants: z.array(grantSchema), file: z.string().nullable(),
-  // The permission panel's data; an older apm-flow sends neither, and the page then shows the grants alone.
-  permissionRules: z.array(ruleListSchema).optional(), permissionEntries: z.array(permissionEntrySchema).optional(),
 });
 export type ConfigView = z.infer<typeof configViewSchema>;
+// The permission panel's data, read apart on open (`apm.permissions.get`); an older apm-flow sends neither key.
+export const permissionViewSchema = z.object({ permissionRules: z.array(ruleListSchema).optional(), permissionEntries: z.array(permissionEntrySchema).optional() });
+export type PermissionView = z.infer<typeof permissionViewSchema>;
 
 /* ---------- The engine header ---------- */
 

@@ -7,7 +7,7 @@ import { AGENT_ROLES } from "./agents.ts";
 import { sameName } from "./helpers.mjs";
 import { WATCHED_EVENT_LIST } from "./webhook-events.mjs";
 import { isoTimeSchema, lineAtSchema, lineBriefSchema } from "./agents-line.ts";
-import { askDraftSchema, attentionPageSchema, configViewSchema, engineStatusSchema, forYouFeedSchema, handbackCheckResultSchema, inboxSchema, intakeDraftEditSchema, mergedPageSchema, narrativeSchema, notifyLogSchema, runsFeedSchema, runsPageSchema, runtimeFeedSchema, sourceSchema, usageSampleSchema } from "./panel.ts";
+import { askDraftSchema, attentionPageSchema, configViewSchema, engineStatusSchema, forYouFeedSchema, handbackCheckResultSchema, inboxSchema, intakeDraftEditSchema, mergedPageSchema, narrativeSchema, notifyLogSchema, permissionViewSchema, runsFeedSchema, runsPageSchema, runtimeFeedSchema, sourceSchema, usageSampleSchema } from "./panel.ts";
 import { permissionAnswerEntryShape, permissionEntryInput, permissionMatchShape, permissionMatchSchema, replayPreviewSchema } from "./permission-panel.ts";
 import { daysNeedAt, followUpAddShape, followUpAtDays, followUpId } from "./follow-up-panel.ts";
 import { intakeSchema, submitSchema, labelSchema, MAX_IMAGES, requestIdPattern, requestImageSchema, requestRowSchema, typeDiscrepancySchema } from "./request.ts";
@@ -16,10 +16,10 @@ export * from "./request.ts";
 export * from "./stats.ts";
 export * from "./panel.ts";
 export * from "./permission-panel.ts";
+export * from "./follow-up-reports-rpc.ts";
 export * from "./engine-chips.ts";
 export * from "./cards.ts";
 export * from "./waiting.ts";
-
 // A blocker comment's first line must start with the marker, so a comment merely quoting it does not count.
 export const markerRegex = (pattern: string) => new RegExp(`^(?:${pattern})`, "i");
 
@@ -231,6 +231,7 @@ export const sidebarSummarySchema = z.object({
 export type SidebarSummary = z.infer<typeof sidebarSummarySchema>;
 export const sidebarSummary = defineSubscription({ name: "apm.sidebar", input: z.object({ dayStart: z.number() }), event: withHeartbeat(sidebarSummarySchema) });
 export const configGet = defineRpc({ name: "apm.config.get", input: repoIn, output: configViewSchema });
+export const permissionsGet = defineRpc({ name: "apm.permissions.get", input: repoIn, output: permissionViewSchema });
 export const configExplain = defineRpc({ name: "apm.config.explain", input: repoIn.extend({ key: z.string().min(1) }), output: z.object({ key: z.string(), value: z.unknown().optional(), chain: z.array(sourceSchema).optional(), leaves: z.record(z.string(), z.array(sourceSchema)).optional() }) });
 export const notifyLog = defineRpc({ name: "apm.notify.log", input: repoIn, output: z.object({ entries: notifyLogSchema }) });
 export const outboxList = defineRpc({ name: "apm.outbox.list", input: repoIn, output: z.object({ messages: z.array(narrativeSchema) }) });
@@ -320,8 +321,7 @@ export const engineTickNow = defineRpc({ name: "apm.engine.tick", input: repoIn,
 // work, or returns alreadyRunning with the live run's metadata when the same implementer run is already active.
 export const startWork = defineRpc({ name: "apm.work.start", input: repoIn.extend({ issue: z.number().int().positive() }), output: startWorkResultSchema });
 // Pause, resume and close one piece of work (an issue and its PR) through `apm-flow work`. Close is for good, so it needs a reason.
-// The follow-up actions through `apm-flow follow-up add|schedule|report|remove|seen`. Report answers `queued: false`
-// with the engine's reason when a job or a live run for the item exists: that is no error, the item already shows Queued or Running.
+// The follow-up actions through `apm-flow follow-up add|schedule|report|remove|seen`. Report answers `queued: false` with the engine's reason when a job or a live run exists: no error, the item shows Queued or Running.
 const followUpIn = repoIn.extend({ id: followUpId });
 export const followUpAdd = defineRpc({ name: "apm.follow-up.add", input: repoIn.extend(followUpAddShape).refine(daysNeedAt, { message: "days needs at", path: ["days"] }), output: ok.extend({ id: followUpId }) });
 export const followUpSchedule = defineRpc({
@@ -331,7 +331,7 @@ export const followUpSchedule = defineRpc({
 });
 export const followUpReport = defineRpc({ name: "apm.follow-up.report", input: followUpIn, output: ok.extend({ queued: z.boolean(), why: z.string().optional() }) });
 export const followUpRemove = defineRpc({ name: "apm.follow-up.remove", input: followUpIn, output: ok });
-export const followUpSeen = defineRpc({ name: "apm.follow-up.seen", input: followUpIn, output: ok });
+export const followUpSeen = defineRpc({ name: "apm.follow-up.seen", input: followUpIn.extend({ at: isoTimeSchema.optional() }), output: ok });
 export const workPause = defineRpc({ name: "apm.work.pause", input: repoIn.extend({ issue: z.number().int().positive(), reason: z.string().optional() }), output: ok });
 export const workResume = defineRpc({ name: "apm.work.resume", input: repoIn.extend({ issue: z.number().int().positive() }), output: ok });
 export const workClose = defineRpc({ name: "apm.work.close", input: repoIn.extend({ issue: z.number().int().positive(), reason: z.string().trim().min(1) }), output: ok });
@@ -582,9 +582,9 @@ export const legacyConfig = defineRpc({
 });
 export const repoWorkflowSchema = z.object({
   repo: z.string(),
-  // file: read from the repository; defaults: neither .github/apm.example.yml nor .github/apm.yml on its default branch.
+  // file: read from the repository; defaults: none of .github/apm/config.yml, .github/apm.example.yml and .github/apm.yml on its default branch.
   source: z.enum(["file", "defaults"]),
-  // The file read, e.g. ".github/apm.example.yml"; null with defaults.
+  // The file read, in this order: ".github/apm/config.yml", ".github/apm.example.yml", ".github/apm.yml"; null with defaults.
   file: z.string().nullable(),
   url: z.string(),
   // Problems in the file; the values in effect fall back to defaults for the keys named here.

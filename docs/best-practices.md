@@ -125,6 +125,7 @@ The engine, its agents and their test runs share one computer. An overloaded hos
 **Checks you can run.**
 
 - `apm-flow doctor`: the `engine` check gives the time of the last tick. `host.dns` fails when the daemon has no name resolution.
+- `apm-flow doctor`: `host.fseventsd` warns when the file event daemon `fseventsd` uses more than `engine.hostLoad.fseventsdMaxMB` (default 1024) of memory. The board shows the same warning as a chip. The daemon does not recover by itself. Run `sudo killall fseventsd`. It needs root, so you run it. macOS starts the daemon again at once.
 - `apm-flow runtime ls`: a `host:` pause gives its reason and the measured values.
 - `git ls-files node_modules`: the output must be empty.
 

@@ -1766,7 +1766,7 @@ test("apm server: a repository the engine host serves waits FALLBACK_MS between 
   ctl.abort();
 });
 
-test("apm server: config() is one config-view read and no CLI run (#1489)", async () => {
+test("apm server: config() is one config-page read and no CLI run (#1489)", async () => {
   const reads: [string, string][] = [];
   const f = fakes({
     read: async (checkout, op) => {
@@ -1779,22 +1779,37 @@ test("apm server: config() is one config-view read and no CLI run (#1489)", asyn
     },
   });
   const view = await createApm(f.deps).config("acme/widgets");
-  assert.deepEqual(reads, [["/src/widgets", "config-view"]]);
+  assert.deepEqual(reads, [["/src/widgets", "config-page"]]);
   assert.deepEqual(f.calls, []);
   assert.deepEqual([view.repo, view.profile, view.revision, view.file], ["acme/widgets", "fast", "r1", "profiles/fast.yml"]);
 });
 
-test("apm server: config() passes the permission lists, and leaves them out for an older apm-flow", async () => {
+test("apm server: config() carries no permission lists, also when an older worker sends them (AC-4)", async () => {
   const base = {
     sources: { profile: { name: "fast" }, revision: "r1", config: {}, sources: {}, warnings: [], errors: [] },
     profiles: { profiles: [{ name: "fast", kind: "local", active: true, file: "profiles/fast.yml" }] }, grants: [],
   };
   const rules = [{ role: "implementer", policy: "implement", provider: null, entries: [{ order: 1, layer: "tier0", decision: "deny", pattern: "invariant:credentials", source: "kit", file: "workflow/lib/rules.mjs" }] }];
   const entries = [{ id: "perm-1", role: "*", match: "npm pack *", grammar: "glob", decision: "ask", scope: "local", source: "entries", locator: { list: "entries", index: 0 } }];
-  const withLists = await createApm(fakes({ read: async () => ({ ...base, permissionRules: rules, permissionEntries: entries }) }).deps).config("acme/widgets");
-  assert.equal(withLists.permissionRules?.[0].entries[0].pattern, "invariant:credentials");
-  assert.deepEqual(withLists.permissionEntries?.map((e) => e.id), ["perm-1"]);
-  const older = await createApm(fakes({ read: async () => base }).deps).config("acme/widgets");
+  const old = await createApm(fakes({ read: async () => ({ ...base, permissionRules: rules, permissionEntries: entries }) }).deps).config("acme/widgets");
+  assert.equal("permissionRules" in old, false);
+  assert.equal("permissionEntries" in old, false);
+  const current = await createApm(fakes({ read: async () => base }).deps).config("acme/widgets");
+  assert.equal("permissionRules" in current, false);
+});
+
+test("apm server: permissions() is one permission-view read that gives the two lists, and leaves them out for an older apm-flow (AC-4)", async () => {
+  const reads: [string, string][] = [];
+  const rules = [{ role: "implementer", policy: "implement", provider: null, entries: [{ order: 1, layer: "tier0", decision: "deny", pattern: "invariant:credentials", source: "kit", file: "workflow/lib/rules.mjs" }] }];
+  const entries = [{ id: "perm-1", role: "*", match: "npm pack *", grammar: "glob", decision: "ask", scope: "local", source: "entries", locator: { list: "entries", index: 0 } }];
+  const f = fakes({ read: async (checkout, op) => { reads.push([checkout, op]); return { permissionRules: rules, permissionEntries: entries, sources: {}, grants: [] }; } });
+  const view = await createApm(f.deps).permissions("acme/widgets");
+  assert.deepEqual(reads, [["/src/widgets", "permission-view"]]);
+  assert.deepEqual(f.calls, []);
+  assert.equal(view.permissionRules?.[0].entries[0].pattern, "invariant:credentials");
+  assert.deepEqual(view.permissionEntries?.map((e) => e.id), ["perm-1"]);
+  assert.deepEqual(Object.keys(view).sort(), ["permissionEntries", "permissionRules"]);
+  const older = await createApm(fakes({ read: async () => ({}) }).deps).permissions("acme/widgets");
   assert.equal(older.permissionRules, undefined);
   assert.equal(older.permissionEntries, undefined);
 });
@@ -1931,6 +1946,32 @@ test("engine chips: the host start budget shows one warn chip while the engine r
   assert.deepEqual(throttled.map((x) => [x.key, x.label, x.tone]), [["host", "CPU 78%: slow starts", "warn"], ["tick", "Tick 12 s ago", "muted"]]);
   assert.equal(engineChips({ ...s, panel: { ...s.panel!, hostThrottle: null } }, null, null, NOW).some((x) => x.key === "host"), false, "no budget: no chip");
   assert.ok(engineStatusSchema.parse({ ...s, panel: { ...s.panel!, hostThrottle } }).panel?.hostThrottle, "the status contract keeps the field");
+});
+
+test("engine chips: an over-limit fseventsd reading shows one warn chip with the fix, also during a pause (#2264)", () => {
+  const s = status();
+  const hostFseventsd = { at: iso(0), rssMB: 9420, limitMB: 1024 };
+  const withChip = (st: EngineStatus) => engineChips(st, null, null, NOW).find((x) => x.key === "fseventsd");
+  const normal = withChip({ ...s, panel: { ...s.panel!, hostFseventsd } });
+  assert.deepEqual([normal?.label, normal?.tone], ["fseventsd 9.2 GB: run sudo killall fseventsd", "warn"]);
+  const pause = { id: "p", kind: "pause" as const, at: iso(0), by: "alice", noNew: true };
+  const paused = status({ runtime: [pause] });
+  assert.ok(withChip({ ...paused, panel: { ...paused.panel!, hostFseventsd } }), "the chip also shows during a pause");
+  assert.equal(withChip({ ...s, panel: { ...s.panel!, hostFseventsd: null } }), undefined, "no reading over the limit: no chip");
+  assert.equal(withChip(s), undefined, "a panel from an older engine has no field: no chip");
+  assert.ok(engineStatusSchema.parse({ ...s, panel: { ...s.panel!, hostFseventsd } }).panel?.hostFseventsd, "the status contract keeps the field");
+});
+
+test("apm server: partOf keeps hostFseventsd in the status feed, full and compact, and the chip shows from it (#2264)", () => {
+  const hostFseventsd = { at: iso(0), rssMB: 9420, limitMB: 1024 };
+  const read = { checkout: "/src/widgets", panel: panel({ hostFseventsd }), error: null };
+  const host = { checkout: "/src/widgets", running: false, lastTick: NOW, error: null };
+  const full = partOf("acme/widgets", "status", read, host, NOW) as EngineStatus;
+  const compact = partOf("acme/widgets", "status", read, host, { now: NOW, compact: true }) as EngineStatus;
+  assert.deepEqual(full.panel?.hostFseventsd, hostFseventsd);
+  assert.deepEqual(compact.panel?.hostFseventsd, hostFseventsd);
+  assert.ok(engineChips(full, null, null, NOW).some((x) => x.key === "fseventsd"), "the board's status gives the chip");
+  assert.equal(status().panel?.hostFseventsd, null, "no reading: null in the feed");
 });
 
 test("engine chips: the header's facts all appear, none twice", () => {

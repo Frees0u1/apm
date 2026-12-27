@@ -4,7 +4,11 @@ import type { Message } from "../../shared/i18n/catalogs/en.mjs";
 
 export const decisionNoteMessages = {
   "needsYou.decision.optionalNote": "{label}: note (optional)",
-  "needsYou.decision.addNoteFor": "Add a note to {label}",
+  "needsYou.decision.addNote": "Add note",
+  "needsYou.decision.addNoteA11y": "Add a note to the answer for {id}",
+  "needsYou.decision.noteForCard": "Note for {id}",
+  "needsYou.decision.notePlaceholder": "Note (optional); a letter sends it",
+  "needsYou.decision.replyOther": "Reply other",
   // The pattern field of a rule-gap card.
   "needsYou.decision.pattern": "Pattern to allow",
   "needsYou.decision.patternFor": "Pattern to allow for {id}",

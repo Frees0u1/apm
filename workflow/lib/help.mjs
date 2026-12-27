@@ -69,7 +69,7 @@ Setup
   follow-up add --title <t> --question <q> [--subject <n>] [--hint <text>]... [--until <YYYY-MM-DD>]
                 [--at <HH:MM> [--days daily|mon,tue,...]] [--by <who>]
   follow-up list [--json] | show <id> [--json] | remove <id> [--by <who>]
-  follow-up seen <id> [--by <who>]          mark the latest report as read
+  follow-up seen <id> [--at <report time>] [--by <who>]   mark the report as read (up to --at; default now)
   follow-up schedule <id> --at <HH:MM> [--days daily|mon,tue,...] | --off | --on
   follow-up report <id> [--json]            queue one read-only run that answers the question and stores its report
                                             questions the maintainer wants answered again; kept in the engine state,
@@ -110,7 +110,10 @@ Setup
   test                                      run commands.test of the default branch in the checkout root, inside a
                                             host-wide test slot (engine.hostLoad.testSlots); prints one wait line
                                             while it waits; exits with the command's code. With an empty
-                                            commands.test it prints the skip line, takes no slot and exits 0
+                                            commands.test it prints the skip line, takes no slot and exits 0.
+                                            With engine.hostLoad.testRunner: container it runs in a Linux container
+                                            on a copy of the checkout (testContainer sets the image); no runtime
+                                            that answers falls back to the host with one warning line
   cleanup --orphans [--force] [--json]      list and remove what APM made here that no open issue, running run or
                                             live request claims (worktrees, branches, agents, Paseo workspaces and
                                             projects, run checkouts, request folders); keeps anything with
@@ -326,7 +329,7 @@ Work
   engine asks [--json]                      pending permission requests of every run and of the supervisor
   engine serve --stdio                      one read-only worker for the board's poll reads: JSON requests {id, op, args}
                                             on stdin, one JSON reply per line on stdout (ops: hello, panel-live,
-                                            merge-queue, runs, config-view, and one panel-<part> op for each part of
+                                            merge-queue, runs, config-view, config-page, permission-view, and one panel-<part> op for each part of
                                             the live panel: status, inbox, runs, runtime, sidebar)
   engine signals [--all] [--json]           pending signals in the durable queue (--all: acked ones too)
   engine panel [--live [--part <name>]]   the board's status panel as JSON: health, supervisor, preflight, profile,
@@ -347,9 +350,10 @@ Work
   engine handoff <run> [--to <provider>] [--json] [--by <login>]
                                             hand a run waiting for quota to another provider of the profile (default:
                                             the first with quota); an implementer's issue is re-pinned there
-  engine handoff --issue <n> | --from <provider> [--to <provider>] [--yes] [--json] [--by <login>]
-                                            list the issues pinned to a provider that cannot take work and why; with
-                                            --yes, re-pin them to another provider of the profile
+  engine handoff --issue <n> | --from <provider> | --job <queue key> | --pr <n> [--to <provider>] [--yes] [--json] [--by <login>]
+                                            list the issues pinned to a provider that cannot take work, and the
+                                            queued jobs fixed to one (--issue also lists them), and why; with --yes,
+                                            re-pin them to another provider of the profile
   engine permission <run|supervisor> <request> deny|once|always|answer [--note <text>] [--answers '<json>'] [--draft '<json>'] [--shown '<json>'] [--by <login>]
                                             always: [--pattern <glob>] [--decision allow|ask|deny] [--role <role|*>] [--scope local|repo]
                                             always saves a grant without these flags, or an entry with them.
@@ -422,7 +426,7 @@ Work
                                             additions; print the file to pass as agy --settings <file>
   state                                     print this repository's state directory
   state export                              print every state record kind and the runtime entries as one JSON document
-  stats [--since <7d|12h|date|all>] [--by role|issue|provider|model|run] [--quality [--limit <n>]] [--flow] [--json]
+  stats [--since <7d|12h|date|all>] [--by role|issue|provider|model|run] [--quality [--limit <n>]] [--flow] [--tabs] [--json]
                                             runs, active time, tokens and an API-equivalent cost per agent role
                                             (default --since 30d --by role), read from the Claude Code and Codex
                                             transcripts on this machine; nothing is recorded. --json lists every run.
@@ -431,6 +435,9 @@ Work
                                             --flow instead reports, from the run registry only, implementer turns
                                             per PR by kind, first handover to first verifier start (p50, p90) and the
                                             share of handovers no verifier ran on
+                                            --tabs instead prints the board's tab open log (state directory, no GitHub):
+                                            p50 and p90 of the total time per tab, and the cold, warm, kept and live
+                                            counts (default --since 14d)
 
 Maintenance
   lint                                      lint the kit's own skills and agents
