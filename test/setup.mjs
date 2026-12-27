@@ -83,9 +83,11 @@ if (!process.env.NODE_COMPILE_CACHE) {
 if (process.env.NODE_COMPILE_CACHE) nodeModule.enableCompileCache?.(process.env.NODE_COMPILE_CACHE);
 if (!process.env.APM_TEST_TMP) {
   // No folder given by a caller: first remove the folders of dead runs, then make one with an owner record.
-  // The system temporary folder first: a full run makes about 350 000 file events, and inside the repository each one
-  // reaches every file watcher of the worktree (the Paseo workspace observer, an IDE) and fseventsd. A sandbox
-  // that refuses that folder gets the folder in the repository, as before.
+  // The system temporary folder first: a full run makes many file events, and inside the repository each one
+  // reaches every file watcher of the worktree (the Paseo workspace observer, an IDE). The system folder keeps them
+  // from those watchers only: fseventsd processes every event on the volume, so the empty git template below
+  // (and fewer fixtures) is what cuts that load. A sandbox that refuses that folder gets the folder in the
+  // repository, as before.
   const system = (() => {
     try {
       return fs.realpathSync(os.tmpdir());
@@ -124,7 +126,12 @@ const tmp = fs.mkdtempSync(path.join(run, "p"));
 process.env.TMPDIR = process.env.TMP = process.env.TEMP = tmp;
 
 const gitconfig = path.join(tmp, "gitconfig");
-fs.writeFileSync(gitconfig, "[init]\n\tdefaultBranch = main\n");
+// An empty template folder: `git init` and `git clone` then copy no hooks/*.sample, info/exclude or description into each
+// fixture repository. Those copies are one of the largest groups of the file events of a full run. It sits in the
+// process's own folder, so the cleanup removes it and parallel test files never share it.
+const gitTemplate = path.join(tmp, "git-template");
+fs.mkdirSync(gitTemplate);
+fs.writeFileSync(gitconfig, `[init]\n\tdefaultBranch = main\n\ttemplateDir = ${gitTemplate}\n`);
 Object.assign(process.env, {
   GIT_CONFIG_GLOBAL: gitconfig,
   GIT_CONFIG_NOSYSTEM: "1",
