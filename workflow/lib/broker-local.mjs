@@ -165,10 +165,13 @@ function skillRun(part, all, ctx) {
   // The part's own command: a wrapper (`xargs`, `env`) adds arguments from stdin or changes the directory, and neither
   // isLocal nor kitScript sees them. The script is the word right after the interpreter: an option before it
   // (`python3 -i`, `node --import=./x.mjs`, `--inspect=`) can run other code or open a port.
-  if (fileWrites(part).length || all.length !== part.words.length) return false;
+  // A variable in front (`NODE_PATH=.`) can make the script load a module from the worktree under review.
+  if (fileWrites(part).length || all.length !== part.words.length || part.env.length) return false;
   if (!isLocal(part, all, ctx)) return false;
   const program = localProgram(all, ctx);
-  if (!program || program.length !== all.length || !INTERPRETER.test(path.basename(program[0]))) return false;
+  // The raw program word: `cmdName` removed its directory from `all`, and a file named `python3` in any directory is not
+  // the interpreter (`/tmp/x/python3`, `./node`).
+  if (!program || program.length !== all.length || !INTERPRETER.test(part.words[0])) return false;
   return kitScript(program[1] ?? "", ctx);
 }
 // A plain read (not git) whose path words include one known to lie outside every readable directory. Option words are
