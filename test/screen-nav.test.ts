@@ -8,6 +8,10 @@ const run = (s: NavState, ...actions: NavAction[]) => actions.reduce(navReducer,
 test("Permissions opens the selected repository and returns to Settings", () => {
   const state = run(initialNav, { type: "openPanel", panel: "settings" }, { type: "openPanel", panel: "apm-config", focus: "permissions", repo: "a/b" });
   assert.equal(state.configRepo, "a/b");
+  const switched = run(state, { type: "switchRepo" });
+  assert.equal(switched.configRepo, undefined);
+  assert.equal(switched.panel, "apm-config");
+  assert.equal(run(switched, { type: "closePanel" }).panel, "settings");
   assert.equal(state.configFocus, "permissions");
   assert.equal(run(state, { type: "closePanel" }).panel, "settings");
 });

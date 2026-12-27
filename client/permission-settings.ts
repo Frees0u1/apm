@@ -9,9 +9,9 @@ type RoleLists = Record<PermissionDecision, PanelRow[]>;
 // Only these layers hold what a user wrote. The kit's rules, the Tier 0 invariants, the capability rows and the runtime rows are read-only.
 const USER_LAYERS = new Set(["entry", "grant", "config"]);
 
-// The entry behind a row. A local row names its entry in `note` (`<id>; …`). A rule row of the repository or a profile has no id
-// in the list, so it is found by its role, decision and match; two equal rules share a selector, and the store refuses the edit
-// with a message, so the first one is enough here.
+// Config rows lack IDs. Only a unique selector identifies an editable entry.
+
+
 const owners = ["repo", "local", "runtime", "kit", "unknown"] as const;
 function ownerOf(row: RuleRow) {
   switch (row.source) {
@@ -20,6 +20,8 @@ function ownerOf(row: RuleRow) {
     default: return "unknown";
   }
 }
+
+export const appliesToAll = ({ row, entry }: PanelRow) => entry?.role === "*" || !!row.note?.includes("any role");
 
 export function byOwner(rows: PanelRow[]) {
   return owners.map((owner) => ({ owner, rows: rows.filter(({ row }) => ownerOf(row) === owner) })).filter((g) => g.rows.length);
@@ -36,7 +38,8 @@ function entryOf(row: RuleRow, role: string, entries: PermissionEntry[], profile
   const source = row.source === "repo" ? "repo" : profileSource;
   if (!source) return null;
   const anyRole = row.note?.includes("any role") ?? false;
-  return entries.find((e) => e.source === source && e.grammar === "rule" && e.match === row.pattern && e.decision === row.decision && e.role === (anyRole ? "*" : role)) ?? null;
+  const matches = entries.filter((e) => e.source === source && e.grammar === "rule" && e.match === row.pattern && e.decision === row.decision && e.role === (anyRole ? "*" : role));
+  return matches.length === 1 ? matches[0] : null;
 }
 
 // The three lists of one role, each in broker order (the order of the list).
@@ -46,13 +49,14 @@ export function groupRules(list: RuleList, entries: PermissionEntry[], profile?:
   return out;
 }
 
-export function runtimeExpiry(row: RuleRow, role: string, sources: Record<string, { layer: string; file?: string; until?: string | { labelled: string } | null }>) {
+// Overrides share a file. Only the row note identifies its own expiry.
+export function runtimeExpiry(row: RuleRow) {
   if (row.source !== "runtime") return;
-  const until = row.note?.match(/(?:^|; )until ([^;]+)/)?.[1];
-  if (until) return until;
-  const key = row.note?.includes("any role") ? "*" : role;
-  const source = sources[`permissions.rules.${key}`];
-  if (row.layer === "config" && source?.layer === "runtime" && row.file && source.file === row.file) return typeof source.until === "string" ? source.until : source.until?.labelled;
+  return row.note?.match(/(?:^|; )until ([^;]+)/)?.[1];
+
+
+
+
 }
 
 export const kitCount = (lists: RoleLists) => PERMISSION_DECISIONS.reduce((n, d) => n + lists[d].filter((r) => r.row.source === "kit").length, 0);

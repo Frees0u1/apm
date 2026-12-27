@@ -64,7 +64,7 @@ const transitions: { [K in NavAction["type"]]: (s: NavState, a: Extract<NavActio
   openNeeds: (s) => ({ ...s, view: "reviews", panel: null, needsNonce: s.needsNonce + 1 }),
   // A repository switch drops the requests aimed at the old repository, so they cannot fire when it is chosen again.
   // These clears return the same state when there is nothing to clear, so React renders nothing again.
-  switchRepo: (s) => (s.focusPr === null && s.apmRun === null ? s : { ...s, focusPr: null, apmRun: null }),
+  switchRepo: (s) => (s.focusPr === null && s.apmRun === null && !s.configRepo ? s : { ...s, focusPr: null, apmRun: null, configRepo: undefined }),
   consumeFocus: (s) => (s.focusPr === null ? s : { ...s, focusPr: null }),
   consumeRun: (s) => (s.apmRun === null ? s : { ...s, apmRun: null }),
   clearHighlight: (s) => (s.highlight === null ? s : { ...s, highlight: null }),

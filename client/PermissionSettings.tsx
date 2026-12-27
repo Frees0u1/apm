@@ -8,7 +8,7 @@ import { Pressable, Text, View } from "react-native";
 import { permissionEntryAdd, permissionEntryEdit, permissionEntryRemove, permissionReplay, PERMISSION_DECISIONS, type ConfigView, type PermissionDecision, type PermissionEntry, type PermissionEntryInput, type ReplayPreview } from "../shared/contracts";
 import { useT, type MessageKey } from "./i18n";
 import { Btn, InlineError, msg, SettingInput, Sheet, useUi } from "./kit";
-import { addInput, canSave, choices, editChanges, emptyForm, formErrors, formOf, groupRules, limits, patchForm, previewable, byOwner, kitCount, runtimeExpiry, type Expiry, type Form, type PanelRow } from "./permission-settings";
+import { addInput, canSave, choices, editChanges, emptyForm, formErrors, formOf, groupRules, limits, patchForm, previewable, byOwner, appliesToAll, kitCount, runtimeExpiry, type Expiry, type Form, type PanelRow } from "./permission-settings";
 import { createRequestGuard } from "./requestGuard";
 import { optical, radius, space, type } from "./tokens";
 import { useConfirm } from "./useConfirm";
@@ -61,7 +61,7 @@ export function PermissionSettings({ repo, view, toast, onChanged }: { repo: str
                 </Text>
                 {owner === "repo" ? <Text style={{ color: c.foregroundMuted }}>{t("settings.perm.shared")}</Text> : null}
                 {owner !== "kit" || showBuiltIn ? rows.map((r) => (
-                  <RuleLine key={r.row.order} item={r} expiry={runtimeExpiry(r.row, current.role, view.sources)} decision={d} roleText={roleText} busyId={busy} armed={confirm.armed === r.entry?.id}
+                  <RuleLine key={r.row.order} item={r} expiry={runtimeExpiry(r.row)} decision={d} roleText={roleText} busyId={busy} armed={confirm.armed === r.entry?.id}
                     onEdit={(e) => setSheet({ entry: e })} onRemove={drop} />
                 )) : null}
               </View>
@@ -99,6 +99,7 @@ function RuleLine({ item, expiry, decision, roleText, busyId, armed, onEdit, onR
   const decisionText = t(DECISION_TEXT[decision]);
   const [expanded, setExpanded] = useState(false);
   const unavailable = t("settings.perm.unavailable");
+  const allRoles = appliesToAll(item);
   const who = entry ? roleText(entry.role) : "";
   const runtimeNote = row.source === "runtime" ? t("settings.perm.until", { time: expiry ?? unavailable }) : row.note;
   const note = entry ? [entry.reason, entry.until ? `→ ${entry.until.slice(0, 16).replace("T", " ")}` : null, entry.by].filter(Boolean).join(" · ") : runtimeNote;
@@ -106,9 +107,11 @@ function RuleLine({ item, expiry, decision, roleText, busyId, armed, onEdit, onR
     <View style={{ gap: space[1], paddingVertical: space[2] }}>
       <Pressable style={{ minWidth: 0 }} accessibilityRole="button" accessibilityLabel={row.pattern} accessibilityState={{ expanded }} onPress={() => setExpanded(!expanded)}>
         <Text style={{ color: c.foreground, fontSize: type.body.fontSize }}>{expanded ? "▾" : "▸"} {row.pattern}</Text>
+        {allRoles ? <Text style={{ color: c.foregroundMuted }}>{roleText("*")}</Text> : null}
         {note ? <Text style={{ color: c.foregroundMuted }}>{note}</Text> : null}
         {expanded ? <Text style={{ color: c.foregroundMuted }}>
           #{row.order} · {row.source || unavailable} · {row.layer}{"\n"}{row.file || unavailable}
+          {row.note && row.note !== note ? `\n${row.note}` : null}
         </Text> : null}
       </Pressable>
       {entry ? (
