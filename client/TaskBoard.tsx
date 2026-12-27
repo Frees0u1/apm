@@ -113,7 +113,7 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
     // card, it did not go back anywhere: only the error shows.
     onError: (e, v, id) => {
       const back = applied.drop(id);
-      if (back) recordTravel(keyOf(v), directionOf(v.repo, v.to, v.from)); // the card travels back the way it came
+      if (back) recordTravel(keyOf(v), directionOf(v.repo, v.number, v.to, v.from)); // the card travels back the way it came
       if (!v.inDialog) toast.error(back ? t("tasks.move.failedBack", { number: v.number, from: v.from ?? t("tasks.state.none"), error: msg(e) }) : t("tasks.move.failed", { number: v.number, error: msg(e) }));
     },
     onSettled: () => refetchAfterLastWrite(qc),
@@ -168,7 +168,10 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
   const families = useMemo(() => boardFamilies(cols, blockedLabels), [cols, blockedLabels]);
   // Drag and Move offer only the steps the issue's workflow allows from its state (shared/contracts.ts canMove).
   // Which way a move goes along the columns (null is the No state column).
-  const directionOf = (repo: string, from: string | null, to: string | null) => {
+  const trackerKeys = useMemo(() => new Set(columns.find(([s]) => s === TRACKERS)?.[1].map(keyOf)), [columns]);
+  // A tracker card stays in the Trackers section when its state changes, so it travels nowhere.
+  const directionOf = (repo: string, number: number, from: string | null, to: string | null) => {
+    if (trackerKeys.has(keyOf({ repo, number }))) return 0;
     const own = q.data?.repoStates[repo] ?? states;
     const at = (s: string | null) => columns.findIndex(([col]) => col === (s === null ? NONE : columnOf(s, own)));
     return moveDirection(at(from), at(to));
@@ -179,7 +182,7 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
     const cur = q.data?.issues.find((i) => keyOf(i) === k);
     if (!cur || !canMoveTo(cur.state, to, statesOf(cur)) || moving.includes(k)) return;
     const v = { repo: cur.repo, number: cur.number, from: cur.state };
-    recordTravel(k, directionOf(cur.repo, cur.state, to)); // where the card is now, so it can travel to its new place
+    recordTravel(k, directionOf(cur.repo, cur.number, cur.state, to)); // where the card is now, so it can travel to its new place
     // Entering the blocked state needs a reason and what is needed, posted as a comment before the move.
     if (to === blocked) dispatch({ type: "askBlock", target: v });
     else mut.mutate({ ...v, to });

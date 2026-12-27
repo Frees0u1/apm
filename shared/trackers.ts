@@ -7,7 +7,7 @@ import { keyOf, type Issue } from "./contracts.ts";
 // its epic by repository first, since numbers repeat across repositories. With no epic and no breakdown data, nothing is a
 // tracker and nothing is hidden, so older data stays in its state columns.
 export function splitTrackers<T extends Pick<Issue, "repo" | "number" | "state" | "epic" | "breakdown">>(
-  issues: readonly T[], blockedLabels: readonly string[], backlog = "Backlog",
+  issues: readonly T[], blockedLabels: readonly string[],
 ): { trackers: T[]; rest: T[] } {
   const items = new Set<string>();
   const hidden = new Set<string>();
@@ -15,7 +15,7 @@ export function splitTrackers<T extends Pick<Issue, "repo" | "number" | "state" 
     for (const it of i.epic?.items ?? []) {
       const k = keyOf({ repo: i.repo, number: it.number });
       items.add(k);
-      if (it.state === backlog || blockedLabels.includes(it.state)) hidden.add(k);
+      if (it.state === "Backlog" || blockedLabels.includes(it.state)) hidden.add(k);
     }
   }
   const trackers: T[] = [];
