@@ -406,7 +406,7 @@ export function markEventsDelivered(ledger, events, now = Date.now(), briefId = 
 // listed in `unknown`, not in `acked`: it may be a mistyped id. Returns { acked, already, unknown } (ids).
 // A live review entry of a verified PR (`verdict: "pass"`) whose head has no maintainer approval (`approvedOnHead: false`)
 // needs a skip reason to be acked. An entry without the field (an older engine) does not.
-export const needsSkipApproval = (item) => Boolean(item) && !item.acked && item.kind === "review" && item.subject?.verdict === "pass" && item.subject?.approvedOnHead === false;
+const needsSkipApproval = (item) => Boolean(item) && !item.acked && item.kind === "review" && item.subject?.verdict === "pass" && item.subject?.approvedOnHead === false;
 
 // With `skipApproval` (a reason text), each id that needs one records it in its ack; other ids keep their plain ack.
 export function ackLedger(ledger, ids, { by, reason = "", skipApproval = "", now = Date.now() }) {
