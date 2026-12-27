@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { coherence, kitDefaults, misplacedKeys, nodeAt, scopeOf, SCHEMA, suggest, toJsonSchema, validateRuntimeEntry, validateValue } from "../shared/config-schema.mjs";
+import { coherence, HOMES, homeOf, kitDefaults, misplacedByHome, misplacedKeys, nodeAt, REPO_SETTINGS_KEYS, scopeOf, SCHEMA, suggest, toJsonSchema, validateHomeFile, validateRuntimeEntry, validateValue } from "../shared/config-schema.mjs";
+import type { Home, SchemaNode } from "../shared/config-schema.mjs";
 import { safeRelPath } from "../shared/safe-rel-path.mjs";
 
 // The kit's CLI module has no type declarations; only parseConfig is needed here.
@@ -193,5 +194,144 @@ test("config schema: workflow/spec/config.schema.json is generated from the sche
   const file = JSON.parse(fs.readFileSync(path.join(ROOT, "workflow", "spec", "config.schema.json"), "utf8")) as { properties: Record<string, Record<string, unknown>> };
   assert.deepEqual(file, toJsonSchema(), "regenerate workflow/spec/config.schema.json from toJsonSchema()");
   assert.equal(file.properties.maintainers["x-apm-scope"], "repo");
+  assert.equal(file.properties.maintainers["x-apm-home"], "repo");
+  assert.equal(file.properties.notify["x-apm-home"], "settings");
+  assert.equal(file.properties.review["x-apm-home"], undefined);
   assert.equal(SCHEMA.t, "object");
+});
+
+// A copy of the table in section P2 of workflow/spec/config.md. A leaf takes the row with the longest matching prefix.
+const P2: Record<string, Home> = {
+  maintainers: "repo", labels: "repo", issueTypes: "repo", commands: "repo", checks: "repo", verification: "repo",
+  docSkills: "repo", designSkills: "repo", selfReview: "repo", submit: "repo", intake: "repo",
+  branchPrefix: "repo", worktreeDir: "repo", worktreeSeeds: "repo", dependsPattern: "repo", nativeStatus: "repo",
+  approveCommand: "repo", board: "repo", verifierMemory: "repo", agentPrefix: "repo",
+  handoverPreflight: "repo", skillPreflight: "repo", promptLayoutExperiment: "repo",
+  "review.domains": "repo", "review.criticalPaths": "repo", "review.providers": "profile", "review.maxReviewers": "profile",
+  dispatch: "profile", "dispatch.backlog.exclude": "repo", "dispatch.permissionMode": "settings", "dispatch.nonBlocking": "settings",
+  balancer: "profile",
+  identity: "settings", appSlug: "settings", notify: "settings", notifications: "settings", report: "settings",
+  engine: "settings", state: "settings", supervisor: "settings", stats: "settings", quota: "settings",
+  providers: "settings", "providers.<name>.models": "profile", "providers.<name>.roles": "profile", "providers.<name>.efforts": "profile",
+  "providers.<name>.pools.<pool>.models": "profile", "providers.<name>.pools.<pool>.roles": "profile", "providers.<name>.pools.<pool>.efforts": "profile",
+  schedule: "settings", followUps: "settings", verifier: "settings",
+  "permissions.rules": "repo", "permissions.trustedDomains": "repo", "permissions.readable": "settings", "permissions.loopbackPorts": "settings",
+  "permissions.policies": "settings", "permissions.askTimeout": "settings", "permissions.askTimeoutFatal": "settings",
+  "permissions.repeatedDenials": "settings", "permissions.repeatedAllows": "settings",
+};
+
+// Every leaf of the schema as { path, home }: map values and provider pools included; a list is one leaf.
+function leaves(n: SchemaNode, at: string[] = [], inherited?: Home): { path: string; home?: Home }[] {
+  const home = n.home ?? inherited;
+  if (n.t === "union") return (n.variants ?? []).filter((v) => v.t === "object" || v.t === "map").flatMap((v) => leaves(v, at, home));
+  if (n.t === "object" && n.fields) return Object.entries(n.fields).flatMap(([k, f]) => leaves(f, [...at, k], home));
+  if (n.t === "map" && n.values) {
+    const name = { pools: "<pool>", providers: "<name>" }[at.at(-1) ?? ""] ?? "<key>";
+    return leaves(n.values as unknown as SchemaNode, [...at, name], home);
+  }
+  return [{ path: at.join("."), home }];
+}
+const p2Home = (leaf: string): Home | undefined => {
+  const parts = leaf.split(".");
+  for (let i = parts.length; i > 0; i--) {
+    const h = P2[parts.slice(0, i).join(".")];
+    if (h) return h;
+  }
+  return undefined;
+};
+
+test("config schema: every leaf has the home of the P2 table (#2234)", () => {
+  const all = leaves(SCHEMA);
+  assert.ok(all.length > 100);
+  for (const leaf of all) {
+    assert.ok(leaf.home, `${leaf.path} has no home`);
+    assert.equal(leaf.home, p2Home(leaf.path), `${leaf.path}: home differs from the P2 table`);
+  }
+  assert.ok(all.some((l) => l.path === "providers.<name>.pools.<pool>.efforts.<key>"));
+  assert.ok(all.some((l) => l.path === "dispatch.backlog.exclude"));
+});
+
+test("config schema: homeOf follows the nearest ancestor; review and permissions have none of their own (#2234)", () => {
+  assert.deepEqual([HOMES, homeOf("review"), homeOf("permissions")], [["repo", "settings", "profile"], undefined, undefined]);
+  assert.equal(homeOf("review.domains"), "repo");
+  assert.equal(homeOf("dispatch.capacity.implementer"), "profile");
+  assert.equal(homeOf("dispatch.backlog.exclude"), "repo");
+  assert.equal(homeOf("dispatch.nonBlocking.waitMinutes"), "settings");
+  assert.equal(homeOf("providers.claude.command"), "settings");
+  assert.equal(homeOf("providers.claude.efforts.high"), "profile");
+  assert.equal(homeOf("providers.claude.pools.fast.models"), "profile");
+  assert.equal(homeOf("providers.claude.pools.fast.tiers"), "settings");
+  assert.equal(homeOf("docSkills.en"), "repo");
+  assert.equal(homeOf("no.such.key"), undefined);
+  assert.equal(scopeOf("docSkills"), "any");
+});
+
+test("config schema: misplacedByHome walks into mixed parents and provider pools (#2234)", () => {
+  const mixed = { dispatch: { providers: ["codex"], permissionMode: "auto", nonBlocking: { enabled: true }, backlog: { enabled: true, exclude: ["x"] } }, review: { providers: [], domains: [] }, permissions: { rules: {}, readable: [] } };
+  assert.deepEqual(misplacedByHome(mixed, "profile"), ["dispatch.permissionMode", "dispatch.nonBlocking", "dispatch.backlog.exclude", "review.domains", "permissions.rules", "permissions.readable"]);
+  assert.deepEqual(misplacedByHome(mixed, "repo"), ["dispatch.providers", "dispatch.permissionMode", "dispatch.nonBlocking", "dispatch.backlog.enabled", "review.providers", "permissions.readable"]);
+  const pools = { providers: { claude: { models: { M: "x" }, command: ["claude"], pools: { fast: { models: {}, efforts: {}, quotaGroup: "a" } } } } };
+  assert.deepEqual(misplacedByHome(pools, "profile"), ["providers.claude.command", "providers.claude.pools.fast.quotaGroup"]);
+  assert.deepEqual(misplacedByHome(pools, "settings"), ["providers.claude.models", "providers.claude.pools.fast.models", "providers.claude.pools.fast.efforts"]);
+  assert.deepEqual(misplacedByHome({ unknownKey: 1 }, "repo"), []);
+});
+
+test("config schema: validateHomeFile names the file, the key, the home file and the writer (#2234)", () => {
+  const inProfile = validateHomeFile({ docSkills: { en: "asd-ste100" }, notify: ["x"], dispatch: { capacity: { implementer: 2 } } }, { home: "profile", label: "profile top3" });
+  assert.deepEqual(inProfile.errors, [
+    "profile top3: docSkills has its home in .github/apm/config.yml. Change it there by PR.",
+    "profile top3: notify has its home in settings.yml. Use apm-flow settings set notify <value>.",
+  ]);
+  const inRepo = validateHomeFile({ maintainers: ["a"], dispatch: { providers: ["codex"] }, quota: { enabled: true }, review: { domains: [], maxReviewers: 2 } }, { home: "repo", label: ".github/apm/config.yml" });
+  assert.deepEqual(inRepo.errors, [
+    ".github/apm/config.yml: dispatch.providers has its home in a machine profile. Use apm-flow profile set dispatch.providers <value>.",
+    ".github/apm/config.yml: quota has its home in settings.yml. Use apm-flow settings set quota <value>.",
+    ".github/apm/config.yml: review.maxReviewers has its home in a machine profile. Use apm-flow profile set review.maxReviewers <value>.",
+  ]);
+  const inSettings = validateHomeFile({ notify: ["x"], providers: { claude: { command: ["c"], models: {} } }, verifierMemory: "x" }, { home: "settings", label: "settings.yml" });
+  assert.deepEqual(inSettings.errors, [
+    "settings.yml: providers.claude.models has its home in a machine profile. Use apm-flow profile set providers.claude.models <value>.",
+    "settings.yml: verifierMemory has its home in .github/apm/config.yml. Change it there by PR.",
+  ]);
+  assert.deepEqual(validateHomeFile({ maintainers: ["a"], review: { domains: [] } }, { home: "repo", label: "r" }), { errors: [], warnings: [] });
+  assert.match(validateHomeFile({ maintainers: "a" }, { home: "repo", label: "r" }).errors[0], /^r: maintainers: a list/);
+  assert.match(validateHomeFile([], { home: "repo", label: "r" }).errors[0], /^r: a mapping/);
+});
+
+test("config schema: settings.yml accepts profiles and repos with the P4 allowlist only (#2234)", () => {
+  const label = "settings.yml";
+  const allowed: Record<string, unknown> = {
+    identity: "app", appSlug: "x", notifications: { mergeWindow: "5m" },
+    engine: { intervalSeconds: 60, minTickGapSeconds: 1, slowTickSeconds: 90, cleanupArchivesPerTick: 2, startRetry: { count: 1 }, transportFault: { failures: 2 } },
+    verifier: { timeoutMinutes: 30 }, schedule: { jobs: ["report"] }, followUps: { schedule: false }, state: { keepDays: 60 },
+    dispatch: { nonBlocking: { enabled: true } },
+    permissions: { readable: ["/x"], loopbackPorts: [3000], policies: { read: ["read"] } },
+  };
+  const ok = validateHomeFile({ profiles: { default: "top3", repos: { "o/r": "frugal" } }, repos: { "o/r": allowed } }, { home: "settings", label });
+  assert.deepEqual(ok, { errors: [], warnings: [] });
+  for (const [key, value] of [["providers", { claude: {} }], ["quota", { enabled: true }], ["stats", { prices: {} }], ["notify", ["x"]], ["engine", { hostLoad: { enabled: false } }], ["supervisor", { provider: "x" }], ["report", { language: "en" }], ["state", { other: 1 }], ["dispatch", { permissionMode: "auto" }], ["permissions", { askTimeout: "1m" }], ["maintainers", ["a"]]] as const) {
+    const bad = validateHomeFile({ repos: { "o/r": { [key]: value } } }, { home: "settings", label });
+    const named = key === "engine" ? "engine.hostLoad" : key === "state" ? "state.other" : key === "dispatch" ? "dispatch.permissionMode" : key === "permissions" ? "permissions.askTimeout" : key;
+    assert.ok(bad.errors.some((e) => e.startsWith(`${label}: repos.o/r.${named} is not a key that a repository can change`)), `${key}: ${bad.errors.join(" | ")}`);
+  }
+  assert.ok(validateHomeFile({ repos: { "o/r": { engine: { intervalSeconds: "x" } } } }, { home: "settings", label }).errors.some((e) => e.startsWith("settings.yml: repos.o/r: ")));
+  assert.ok(validateHomeFile({ repos: { notARepo: {} } }, { home: "settings", label }).errors.length);
+  assert.ok(validateHomeFile({ profiles: { repos: { "o/r": "" } } }, { home: "settings", label }).errors.length);
+  for (const home of ["repo", "profile"] as const) {
+    const bad = validateHomeFile({ profiles: { default: "a" }, repos: {} }, { home, label: "f" });
+    assert.deepEqual(bad.errors, [
+      "f: profiles has its home in settings.yml. Use apm-flow profile use <name>.",
+      "f: repos has its home in settings.yml. Use apm-flow settings set repos.<owner/repo>.<key> <value>.",
+    ]);
+  }
+  assert.deepEqual(REPO_SETTINGS_KEYS.filter((k) => !nodeAt(k)), []);
+  assert.ok(REPO_SETTINGS_KEYS.every((k) => homeOf(k) === "settings" || k === "dispatch.nonBlocking"));
+});
+
+test("config schema: the home attribute leaves the legacy scope behavior as it was (#2234)", () => {
+  assert.deepEqual(misplacedKeys({ maintainers: [], dispatch: { provider: "claude" }, quota: {}, review: { domains: [], providers: [] }, docSkills: {} }, ["policy"]), ["maintainers", "review.domains"]);
+  assert.equal(scopeOf("quota.enabled"), "policy");
+  assert.equal(scopeOf("submit.language"), "any");
+  assert.ok(validateRuntimeEntry({ id: "a", kind: "override", at: "t", by: "x", key: "maintainers", value: [] }).some((e) => /repository fact/.test(e)));
+  assert.deepEqual(validateRuntimeEntry({ id: "a", kind: "override", at: "t", by: "x", key: "docSkills.en", value: "s" }), []);
 });
