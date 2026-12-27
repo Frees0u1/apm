@@ -134,6 +134,17 @@ function outputDest(cwd, out) {
   return parent;
 }
 
+// Copies one output path out of the container; a failure is a warning line, and the next output still gets its turn.
+async function copyOutput({ runtime, name, cwd, out, warn }) {
+  try {
+    const dest = outputDest(cwd, out);
+    if (!dest) throw new Error("the path leaves the checkout through a link");
+    await runtime.cp({ from: `${name}:${WORK}/${out}`, to: dest });
+  } catch (e) {
+    warn?.(`test-slot: output ${out} not copied back: ${e.message}\n`);
+  }
+}
+
 // Prepares one container run: asks the runtime, removes the containers of dead wrappers, gets the image. Returns
 // { ok: false, reason } when the run cannot happen in a container (the caller falls back to the host), else
 // { ok: true, name, start(), finish(code), stop() }. `start()` returns the child process of the run, with `pid`,
@@ -179,17 +190,7 @@ export async function prepareContainer({ command, setup = "", cwd, cfg = {}, env
     // After the run: copies the outputs back (not after a signal) and removes the container.
     async finish({ copy, warn }) {
       try {
-        if (copy) {
-          for (const out of cfg.outputs ?? []) {
-            try {
-              const dest = outputDest(cwd, out);
-              if (!dest) throw new Error("the path leaves the checkout through a link");
-              await runtime.cp({ from: `${name}:${WORK}/${out}`, to: dest });
-            } catch (e) {
-              warn?.(`test-slot: output ${out} not copied back: ${e.message}\n`);
-            }
-          }
-        }
+        if (copy) for (const out of cfg.outputs ?? []) await copyOutput({ runtime, name, cwd, out, warn });
       } finally {
         await runtime.rm(name);
       }
