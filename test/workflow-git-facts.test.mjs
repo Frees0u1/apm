@@ -14,6 +14,7 @@ import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { writeRepoBase } from "../workflow/lib/config/repo-base.mjs";
 import { stateDirOf } from "../workflow/lib/config/paths.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
+import { W1 } from "../shared/repo-config.mjs";
 import { useLocalProfile } from "./profile-helper.mjs";
 
 const real = (cwd, args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -197,7 +198,8 @@ test("config cache: a repository layer that fell back is not kept (review 2)", (
   assert.match(r1.warnings.join("\n"), /cannot be read/);
   fail = false;
   const r2 = resolveConfig(s, { includeKit: false });
-  assert.deepEqual(r2.warnings, []);
+  // Only W1 remains: the repository has the old config file. The "cannot be read" warning is gone.
+  assert.deepEqual(r2.warnings, [W1]);
   assert.deepEqual(r2.config.maintainers, ["tree"]);
 });
 

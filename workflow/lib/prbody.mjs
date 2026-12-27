@@ -7,8 +7,23 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import YAML from "yaml";
 import * as review from "./review.mjs";
+import { readRepoConfigText, REPO_CONFIG_PATHS } from "../../shared/repo-config.mjs";
 
-const CONFIG = ".github/apm.example.yml";
+// The config of the base, in the order of section P6 (spec config.md): a missing path falls through, any other error stops.
+const missingInGit = (e) => /exists on disk, but not in|does not exist in|path '.*' does not exist/.test(String(e?.stderr));
+const missingOnGitHub = (e) => /\b404\b|Not Found/i.test(String(e?.stderr ?? e?.message ?? e));
+function readConfigText(read, missing) {
+  const found = readRepoConfigText((rel) => {
+    try {
+      return read(rel);
+    } catch (e) {
+      if (missing(e)) return null;
+      throw e;
+    }
+  });
+  if (!found) throw new Error(`neither ${REPO_CONFIG_PATHS.join(" nor ")} exists on the base`);
+  return found.text;
+}
 
 // The `verification` entries and the `checks` of one config file's text.
 const entriesOf = (raw) => {
@@ -22,7 +37,7 @@ const entriesOf = (raw) => {
 export function readPrInputs({ root, gh, sub, bodyFile, base, usage, withEntries = false }) {
   if (bodyFile) {
     const ref = base || review.defaultBase(root);
-    const entries = withEntries ? entriesOf(execFileSync("git", ["show", `${ref}:${CONFIG}`], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] })) : { verification: [], checks: {} };
+    const entries = withEntries ? entriesOf(readConfigText((rel) => execFileSync("git", ["show", `${ref}:${rel}`], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }), missingInGit)) : { verification: [], checks: {} };
     return { body: fs.readFileSync(path.resolve(bodyFile), "utf8"), files: review.changedFiles(root, ref), ...entries };
   }
   if (!/^\d+$/.test(sub || "")) throw new Error(usage);
@@ -30,8 +45,12 @@ export function readPrInputs({ root, gh, sub, bodyFile, base, usage, withEntries
   const files = gh.list(`repos/{owner}/{repo}/pulls/${sub}/files?per_page=100`).map((f) => f.filename);
   let entries = { verification: [], checks: {} };
   if (withEntries) {
-    const file = gh.json("api", `repos/{owner}/{repo}/contents/${CONFIG}?ref=${encodeURIComponent(pr.baseRefName)}`);
-    entries = entriesOf(Buffer.from(file?.content || "", "base64").toString("utf8"));
+    entries = entriesOf(
+      readConfigText((rel) => {
+        const file = gh.json("api", `repos/{owner}/{repo}/contents/${rel}?ref=${encodeURIComponent(pr.baseRefName)}`);
+        return Buffer.from(file?.content || "", "base64").toString("utf8");
+      }, missingOnGitHub),
+    );
   }
   return { body: pr.body || "", files, ...entries };
 }

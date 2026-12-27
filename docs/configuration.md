@@ -60,7 +60,17 @@ designSkills: {primary: oil-ui, secondary: [oil-motion-effect]}
 docSkills: {en: asd-ste100, zh-CN: my-zh-writing-skill}
 ```
 
-### Which copy of `.github/apm.example.yml` is read
+### Which copy of the repository config is read
+
+Every reader looks for `.github/apm/config.yml` first and `.github/apm.example.yml` second. It reads one commit or one working tree. It never merges the two files.
+
+- When only `.github/apm.example.yml` exists, it loads with this warning: `.github/apm.example.yml: old location of the repository config. Rename it to .github/apm/config.yml with apm-flow migrate, then merge the change by PR. The old location loads until the next formal release.`
+- When both files exist, the new file is used. The warning is: `.github/apm.example.yml: ignored, because .github/apm/config.yml exists. Remove the old file by PR.`
+- An invalid `.github/apm/config.yml` is an error that names that file. The old file is not read as a fallback. A key in the new file must have its home in the repository config.
+- The board in board-only mode reads `.github/apm/config.yml`, then `.github/apm.example.yml`, then `.github/apm.yml`. The two warnings above apply to the first two files only.
+- `apm-flow repos --scan` finds a checkout that has `.github/apm/config.yml`, `.github/apm.example.yml` or `.github/apm.yml`.
+
+The rest of this section names the old path. Read it as the path that the checkout has, in the order above.
 
 In the primary checkout, the engine and broker read `.github/apm.example.yml` at the default-branch commit the engine last fetched (recorded in `repo-base.json` in the state directory whenever a planner, reviewer, or verifier checkout is created, and by `apm-flow migrate --apply` and a dispatch-wide `apm-flow resume`, which fetch the default branch first). A primary checkout that fell behind still runs the current repository config. `apm-flow config explain` shows `origin/main@<sha>:.github/apm.example.yml` as the source.
 
@@ -183,6 +193,8 @@ apm-flow profile use claude-only            # switch in one step; providers it d
 apm-flow profile use claude-only --drain    # ... or let them finish their remaining work (no new work)
                                             # both name the issues still pinned to a dropped provider
 apm-flow engine handoff --from codex        # move the issues pinned to codex to another provider
+apm-flow engine handoff --pr 30             # list the queued jobs of PR 30 that wait for a provider that cannot take work
+                                            # (--job <queue key> and --issue <n> do the same; add --yes to move them)
 apm-flow profile drain codex --yes          # later: let one finish (without --yes it only explains)
 apm-flow profile drop-provider codex        # remove codex from the active profile everywhere, in one checked write
 apm-flow profile set claude-only dispatch.capacity.implementer 3
@@ -212,7 +224,7 @@ apm-flow permissions entry remove <id>
 
 Every write is validated before saving. A repository fact in a profile, or a role targeting a provider the profile does not allow, is refused with a reason. Writes happen atomically under a lock and are recorded in the state directory's event log.
 
-To remove a provider from a profile, use `apm-flow profile drop-provider <provider> [<profile>]`. Without a profile name, it uses the active profile. The command removes the provider from `dispatch.provider`, `dispatch.providers`, every `dispatch.roles.*` entry and `review.providers` in one checked write. A model suffix does not matter: `agy` also removes `agy:gemini`. If `dispatch.provider` names the provider, it becomes the first remaining provider in `dispatch.providers`. If no provider remains, the command refuses and writes nothing. It also refuses when a role or review provider comes from the repository config and not from the profile. Change that value in the repository config by PR. The command keeps the `providers.<name>` and `quota.providers.<name>` blocks. It prints one `apm-flow profile edit` command that restores the old values. The command does not move issues that are pinned to the provider. To move them, see the [rule for issues pinned to a provider that cannot take work](workflow.md#quota-waits-and-handoff) and run `apm-flow engine handoff --from <provider>`.
+To remove a provider from a profile, use `apm-flow profile drop-provider <provider> [<profile>]`. Without a profile name, it uses the active profile. The command removes the provider from `dispatch.provider`, `dispatch.providers`, every `dispatch.roles.*` entry and `review.providers` in one checked write. A model suffix does not matter: `agy` also removes `agy:gemini`. If `dispatch.provider` names the provider, it becomes the first remaining provider in `dispatch.providers`. If no provider remains, the command refuses and writes nothing. It also refuses when a role or review provider comes from the repository config and not from the profile. Change that value in the repository config by PR. The command keeps the `providers.<name>` and `quota.providers.<name>` blocks. It prints one `apm-flow profile edit` command that restores the old values. The command does not move issues that are pinned to the provider, and it does not move queued jobs with a fixed provider. A queued reviewer that the engine started with a preferred provider starts on another provider of the list by itself. `dispatch.roles.reviewer` outranks `review.providers`: while a role list for the reviewer is set, an override of `review.providers` has no effect. To move pinned issues, see the [rule for issues pinned to a provider that cannot take work](workflow.md#quota-waits-and-handoff) and run `apm-flow engine handoff --from <provider>`.
 
 A damaged `runtime.json` is never overwritten: writes stop with the reason, read-only commands continue without runtime entries and warn, and the engine starts nothing until you fix or move the file aside. See [workflow/spec/config.md](../workflow/spec/config.md#layers-profiles-and-the-runtime-layer-config-v2).
 
@@ -315,7 +327,7 @@ The [notification spec](../workflow/spec/notify.md) gives the rule order and the
 
 `apm-flow init` and `apm-flow setup` record the repository slug, canonical primary checkout path, and last-seen timestamp in `${APM_CONFIG_HOME:-${XDG_CONFIG_HOME:-~/.config}/apm}/repositories.json` (no secrets). A relative `XDG_CONFIG_HOME` or `XDG_STATE_HOME` resolves against the current directory. APM does not ignore it. One exception applies: the location of the local permission profile ignores a relative `XDG_CONFIG_HOME`. Repo-scoped CLI commands refresh the entry on use, and linked worktrees normalize to their primary checkout path.
 
-Run `apm-flow repos [list] [--json] [--scan <dir>]...` from any directory to list every APM repository on the machine. It combines the registry with an optional read-only scan of one or more root directories (repeat `--scan <dir>` for multiple roots) for checkouts containing `.github/apm.example.yml` or `.github/apm.yml`, deduplicated by slug (registry wins over scan). Missing, moved, non-git, or unconfigured checkouts are reported as skipped. A checkout where git cannot run is also skipped, with the reason `git could not run (<code>)`. Git is tried again one time first when the host is out of processes or memory. The scan never modifies a discovered repository.
+Run `apm-flow repos [list] [--json] [--scan <dir>]...` from any directory to list every APM repository on the machine. It combines the registry with an optional read-only scan of one or more root directories (repeat `--scan <dir>` for multiple roots) for checkouts containing `.github/apm/config.yml`, `.github/apm.example.yml` or `.github/apm.yml`, deduplicated by slug (registry wins over scan). Missing, moved, non-git, or unconfigured checkouts are reported as skipped. A checkout where git cannot run is also skipped, with the reason `git could not run (<code>)`. Git is tried again one time first when the host is out of processes or memory. The scan never modifies a discovered repository.
 
 Run `apm-flow repos prune [--dry-run] [--json]` to remove stale registry entries. It removes only an entry whose checkout path does not exist on disk. It keeps an entry whose path exists, even when the path is not a git checkout or has no APM config, because the checkout can be mounted again. The command holds the registry lock while it reads and writes. With `--dry-run`, it lists the entries it would remove and writes nothing. With `--json`, it prints `{ removed, kept, dryRun }`, where `kept` is the count of entries that stay. No other command removes entries automatically.
 

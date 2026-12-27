@@ -4,7 +4,7 @@ import { labelNames } from "../../../shared/queue-order.mjs";
 import { conditionMet } from "../config/runtime.mjs";
 import { backlogCandidates, issueFromBranch, marker, STATES } from "../protocol.mjs";
 import { parseTarget, roleProviders } from "../providers.mjs";
-import { admit, capacityFor, isNewWork, orphanSlots, pinnedStallReason, gatherAdmitContext, maxOpenIssuesFor, runtimeGates } from "./admit.mjs";
+import { admit, capacityFor, isNewWork, orphanSlots, pinnedStallReason, gatherAdmitContext, maxOpenIssuesFor, preferenceOf, runtimeGates } from "./admit.mjs";
 import { hostStartsLeft, recordHostStart } from "./host-load.mjs";
 import { checkVerifierStartHead, startHold } from "./delivery.mjs";
 import { openDecisions } from "./decisions.mjs";
@@ -175,6 +175,8 @@ export async function fill(engine, jobs, snap, { rateLimited = false, blocked, s
     return false;
   });
   const why = new Map();
+  // The provider of each queued job as this tick read it: a hand-off can rewrite it before the tick writes its result.
+  const readProvider = new Map(queued.map((e) => [e.key, e.job?.provider ?? null]));
   const open = snap ? new Set(snap.issues.map((i) => i.number)) : undefined;
   // Rebuilt whenever a job's check replaces the snapshot. Without a snapshot admission reads the open issues live
   // (engine.gh) and refuses a new start when it cannot.
@@ -254,13 +256,17 @@ export async function fill(engine, jobs, snap, { rateLimited = false, blocked, s
     for (const [role, n] of Object.entries(extra)) ctx.active[role] = (ctx.active[role] || 0) + n;
     if (hostStarts) ctx.hostStarts = { ...hostStarts, left: hostStarts.left - newStarts };
     const d = admit(job, ctx);
-    if (key) why.set(key, { reasons: d.reasons, selfClearing: d.selfClearing }); // an admitted job that stays queued (no launcher) keeps no stale refusal
+    // An admitted job that stays queued (no launcher) keeps no stale refusal. A job fixed to a provider that cannot take
+    // work names the provider and the command that moves it.
+    if (key) why.set(key, { reasons: [...d.reasons, ...handoffHint(key, job, d.reasons)], selfClearing: d.selfClearing });
     if (!d.ok) {
       flushQuotaRefusal(blocked, probed, d);
       out.refused.push({ job, reasons: d.reasons });
       if (key && d.reasons.some((r) => r.startsWith("already running") || r.startsWith("manual:"))) done.add(key);
       continue;
     }
+    // A hand-off moved this job after the tick read it: its admission judged the old provider. The next tick decides.
+    if (key && providerMoved(engine, key, readProvider.get(key))) continue;
     if (isNewWork(job)) newStarts += 1;
     if (engine.launcher && !engine.dryRun) {
       if (key) done.add(key);
@@ -273,8 +279,23 @@ export async function fill(engine, jobs, snap, { rateLimited = false, blocked, s
       out.admitted.push({ job, decision: d });
     }
   }
-  if (!engine.dryRun) editQueue(engineState(engine), (q) => q.filter((x) => !done.has(x.key)).map((x) => (why.has(x.key) ? { ...x, reasons: why.get(x.key).reasons, selfClearing: Boolean(why.get(x.key).selfClearing) } : x)));
+  if (!engine.dryRun) editQueue(engineState(engine), (q) => q.filter((x) => !done.has(x.key)).map((x) => (why.has(x.key) && (x.job?.provider ?? null) === readProvider.get(x.key) ? { ...x, reasons: why.get(x.key).reasons, selfClearing: Boolean(why.get(x.key).selfClearing) } : x)));
   return out;
+}
+
+// Whether the queued job `key` now has another provider than `provider`, the one the tick read (a hand-off in between).
+function providerMoved(engine, key, provider) {
+  if (engine.dryRun) return false;
+  const cur = readQueue(engineState(engine)).find((e) => e.key === key);
+  return Boolean(cur) && (cur.job?.provider ?? null) !== provider;
+}
+
+// The line a queued job gets when its fixed provider is why admit() refuses it (a pause, no quota, or out of the active
+// profile): who it waits for and how the maintainer moves it (`engine handoff --job`, control.mjs).
+function handoffHint(key, job, reasons) {
+  if (!job.provider || preferenceOf(job)) return [];
+  const waits = reasons.some((r) => r.startsWith(`paused: ${job.provider}`) || r.startsWith(`quota: ${job.provider}`) || r.startsWith("provider policy:"));
+  return waits ? [`waits for ${job.provider}; move it: apm-flow engine handoff --job ${key}`] : [];
 }
 
 // The pools a running-turn estimate held back during one job's admission probe go to the tick's refresh set only when

@@ -376,7 +376,7 @@ export default function contribute(server: PluginServerContext) {
   handle(followUpSchedule, (input) => apm.followUpSchedule(input.repo, input.id, "on" in input ? { on: input.on } : { at: input.at, days: input.days }));
   handle(followUpReport, ({ repo, id }) => apm.followUpReport(repo, id));
   handle(followUpRemove, ({ repo, id }) => apm.followUpRemove(repo, id));
-  handle(followUpSeen, ({ repo, id }) => apm.followUpSeen(repo, id));
+  handle(followUpSeen, ({ repo, id, at }) => apm.followUpSeen(repo, id, at));
   handle(epicPark, ({ repo, number, parked }) => setEpicParked({
     checkRepo,
     checkoutOf: async (r) => stats.checkout(await paseoApi(), r),
