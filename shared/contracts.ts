@@ -16,6 +16,7 @@ export * from "./request.ts";
 export * from "./stats.ts";
 export * from "./panel.ts";
 export * from "./permission-panel.ts";
+export * from "./follow-up-reports-rpc.ts";
 export * from "./engine-chips.ts";
 export * from "./cards.ts";
 export * from "./waiting.ts";
@@ -320,8 +321,7 @@ export const engineTickNow = defineRpc({ name: "apm.engine.tick", input: repoIn,
 // work, or returns alreadyRunning with the live run's metadata when the same implementer run is already active.
 export const startWork = defineRpc({ name: "apm.work.start", input: repoIn.extend({ issue: z.number().int().positive() }), output: startWorkResultSchema });
 // Pause, resume and close one piece of work (an issue and its PR) through `apm-flow work`. Close is for good, so it needs a reason.
-// The follow-up actions through `apm-flow follow-up add|schedule|report|remove|seen`. Report answers `queued: false`
-// with the engine's reason when a job or a live run for the item exists: that is no error, the item already shows Queued or Running.
+// The follow-up actions through `apm-flow follow-up add|schedule|report|remove|seen`. Report answers `queued: false` with the engine's reason when a job or a live run exists: no error, the item shows Queued or Running.
 const followUpIn = repoIn.extend({ id: followUpId });
 export const followUpAdd = defineRpc({ name: "apm.follow-up.add", input: repoIn.extend(followUpAddShape).refine(daysNeedAt, { message: "days needs at", path: ["days"] }), output: ok.extend({ id: followUpId }) });
 export const followUpSchedule = defineRpc({
