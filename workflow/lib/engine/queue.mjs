@@ -236,7 +236,7 @@ export async function fill(engine, jobs, snap, { rateLimited = false, blocked, s
     if (job.role === "verifier" && job.pr && pr?.headRefOid) {
       const checked = await checkVerifierStartHead(engine, job, pr, snap, { rateLimited });
       ({ snap, pr } = checked);
-      if (snap) parked = parkedWork(snap.issues);
+      parked = snap ? parkedWork(snap.issues) : undefined;
       if (checked.defer) { out.refused.push({ job, reasons: [checked.defer] }); if (key) why.set(key, { reasons: [checked.defer] }); continue; }
     }
     const hold = (job.role === "verifier" || job.role === "reviewer") && snap ? startHold(engine, snap, job) : null;
