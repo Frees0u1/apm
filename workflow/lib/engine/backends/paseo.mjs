@@ -124,13 +124,21 @@ export function finalTurn(entries = []) {
   // the message before it and stay. A plan's block and text (an earlier message) stay too. No message with a block (a
   // re-ask is coming): all of them, as before.
   const holds = (fence) => (e) => new RegExp("```" + fence).test(e.item.text ?? "");
-  const last = said.findLastIndex(holds("apm-report"));
+  let last = said.findLastIndex(holds("apm-report"));
+  // A last message that is only a JSON object is the report too (a provider under an outputSchema, Codex, sends the bare
+  // envelope as its final message). It starts the delivered text: the progress lines before it are dropped.
+  const bare = last < 0 && /^\{[\s\S]*\}$/.test((said.at(-1).item.text ?? "").trim());
+  if (bare) last = said.length - 1;
   const outside = (t) => t.replace(/```apm-(?:report|plan)[ \t]*\n[\s\S]*?\n?```/g, "").trim();
-  let from = last > 0 && outside(said[last].item.text).length >= LEAD_IN_MAX ? last : Math.max(last - 1, 0);
+  let from = bare || (last > 0 && outside(said[last].item.text).length >= LEAD_IN_MAX) ? last : Math.max(last - 1, 0);
   if (last < 0) from = 0;
   const plan = said.findIndex(holds("apm-plan"));
   if (plan >= 0 && plan < from) from = plan;
-  return { id, text: said.slice(from).map((e) => e.item.text).join("\n\n"), at: said.at(-1).timestamp ?? null };
+  const texts = said.slice(from).map((e) => e.item.text);
+  // A bare envelope joined to an earlier plan message is no longer the whole text, which the lenient parse needs to
+  // read bare JSON. The fence makes it a block (a planner's plan, then its report).
+  if (bare && from < last) texts[texts.length - 1] = "```apm-report\n" + texts.at(-1).trim() + "\n```";
+  return { id, text: texts.join("\n\n"), at: said.at(-1).timestamp ?? null };
 }
 
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

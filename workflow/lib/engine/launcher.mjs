@@ -8,6 +8,7 @@ import { shortSha } from "../../../shared/helpers.mjs";
 import { labelNames } from "../../../shared/queue-order.mjs";
 import { KIT_ROOT } from "../config.mjs";
 import { parseTarget } from "../providers.mjs";
+import { providerFor } from "../providers/index.mjs";
 import { branchFor, isMaintainer } from "../protocol.mjs";
 import { allDecisions } from "./decisions.mjs";
 import { OPTION_IDS, OPTION_ROLES, reportSchema, ROUTES, SUBSCRIBE_ROLES } from "../report.mjs";
@@ -160,6 +161,8 @@ function taskLines(job, config) {
         `Use the apm-plan-issue skill to plan issue #${job.issue}: read the issue, every maintainer comment and the code it touches, then end with the plan (goal, scope, non-goals, files and interfaces, risks, the acceptance criteria and the review requirement, closed by one \`\`\`apm-plan block) followed by your report.`,
         ...(job.issueType === "Bug" ? ["This is a Bug issue: the plan's apm-plan block must carry `check`, the deterministic check that would have caught the bug (`<lint|type|test|doctor|api>: …`) or `none: <reason>`."] : []),
         "You are in your own checkout of the default branch, not the issue's worktree. Read only: change no code, start no worker. The engine posts your plan on the issue and sets its Size label; for a split you create the child issues yourself, as the skill says.",
+        // A provider that enforces an outputSchema can send only the bare JSON report as its final message, so the plan goes through the outbox.
+        ...(providerFor(parseTarget(job.provider ?? "").provider)?.outputSchema === true ? [`Your final message is only the bare JSON report, so it cannot hold the plan. Write the whole report first, the plan with its \`\`\`apm-plan block and then the \`\`\`apm-report block, to the outbox file that your report section names. Then send the bare JSON report as your final message.`] : []),
       ];
     case "reviewer": {
       const r = job.review ?? {};
