@@ -2,7 +2,7 @@
 // nothing else. The label is the only record (parked.mjs). The CLI and the board use this one operation, so both make the
 // same checks. It never creates a label and never touches another label of the issue.
 import { ignore } from "../../shared/ignore.mjs";
-import { firstLine } from "../../shared/helpers.mjs";
+import { firstLine, sameName } from "../../shared/helpers.mjs";
 import { labelNames } from "../../shared/queue-order.mjs";
 import { hasAgentMarkers, resolveGhLogin } from "./identity.mjs";
 import { PARKED_LABEL } from "./parked.mjs";
@@ -37,16 +37,14 @@ function patchSnapshot(dir, repo, issue, labels) {
   });
 }
 
-// { gh, config, issue, parked, env, loginOf, dir } -> { issue, parked, changed }; throws an Error that names the cause.
-// loginOf() reads the gh login (only called outside an agent session). `dir` is the engine state directory.
-export function setEpicParked({ gh, config, issue, parked, env = process.env, loginOf = () => resolveGhLogin({ cwd: config?.root, env }), dir = null }) {
-  const refused = authorize({ config, env, loginOf });
-  if (refused) throw new Error(refused);
-  if (!Number.isInteger(issue) || issue <= 0) throw new Error("the target is an issue number (a positive integer)");
-  // gh follows GH_REPO over the checkout. The maintainer check and the snapshot belong to the checkout's repository.
-  const repo = repoSlug(config.root);
+// gh follows GH_REPO over the checkout, but the maintainer check and the snapshot belong to the checkout's repository.
+function checkRepo(env, repo) {
   const override = String(env.GH_REPO ?? "").trim().replace(/^https?:\/\/[^/]+\//, "").replace(/\.git$/, "");
-  if (override && override.toLowerCase() !== repo.toLowerCase()) throw new Error(`GH_REPO names ${override}, but this checkout is ${repo}; unset GH_REPO`);
+  if (override && !sameName(override, repo)) throw new Error(`GH_REPO names ${override}, but this checkout is ${repo}; unset GH_REPO`);
+}
+
+// The labels of an open issue that has the label Epic; throws an Error that names why it is not one.
+function epicLabels(gh, issue) {
   let view;
   try {
     view = gh.json("issue", "view", String(issue), "--json", "number,state,labels");
@@ -57,6 +55,18 @@ export function setEpicParked({ gh, config, issue, parked, env = process.env, lo
   if (view.state !== "OPEN") throw new Error(`#${issue} is ${String(view.state).toLowerCase()}`);
   const have = labelNames(view);
   if (!have.includes("Epic")) throw new Error(`#${issue} is not an epic (no Epic label)`);
+  return have;
+}
+
+// { gh, config, issue, parked, env, loginOf, dir } -> { issue, parked, changed }; throws an Error that names the cause.
+// loginOf() reads the gh login (only called outside an agent session). `dir` is the engine state directory.
+export function setEpicParked({ gh, config, issue, parked, env = process.env, loginOf = () => resolveGhLogin({ cwd: config?.root, env }), dir = null }) {
+  const refused = authorize({ config, env, loginOf });
+  if (refused) throw new Error(refused);
+  if (!Number.isInteger(issue) || issue <= 0) throw new Error("the target is an issue number (a positive integer)");
+  const repo = repoSlug(config.root);
+  checkRepo(env, repo);
+  const have = epicLabels(gh, issue);
   const was = have.includes(PARKED_LABEL);
   if (was === parked) return { issue, parked, changed: false };
   try {

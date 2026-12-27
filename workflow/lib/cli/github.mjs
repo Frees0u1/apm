@@ -68,7 +68,7 @@ export async function issueState(cli) {
 // `epic park|release <n> [--json]`: the maintainer's label operation of workflow/lib/epic-park.mjs, also run by the board.
 export async function epic(cli) {
   const { sub, rest, flag, fail, kit, print } = cli;
-  // Exactly one target, checked before anything loads: `epic park -5 6` is an error, never a park of #6.
+  // Exactly one target, checked before anything loads: a leading `-5 6` is an error, never a park of 6.
   const targets = rest.filter((a) => a !== "--json");
   if (!["park", "release"].includes(sub) || targets.length !== 1 || !/^\d+$/.test(targets[0])) fail("epic park <n> [--json] | epic release <n> [--json]");
   const [{ loadRepoConfig, makeGh, stateDir, primaryRoot, repoRoot }, { setEpicParked }, ident] = await Promise.all([kit(), lib("epic-park"), lib("identity")]);
