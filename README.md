@@ -1,5 +1,5 @@
 <p align="center">
-  <strong>English</strong> | <a href="README.zh-CN.md">简体中文</a>
+  <strong>English</strong> | <a href="README.zh-CN.md">简体中文</a> | <a href="https://frees0u1.github.io/apm-community/home/">Homepage</a>
 </p>
 
 <p align="center">
@@ -34,13 +34,7 @@ You do not watch each agent session or copy prompts between them. Agents cannot 
 2. **Build and review.** The agent writes code and runs tests in its own Git worktree, then opens a PR. Other agents review and verify the PR.
 3. **Merge.** You approve on the board, or the supervisor approves in Autopilot mode. The engine merges the PR, closes the issue and cleans up. When an agent needs a decision, it asks on the board. Other work continues.
 
-## Highlights
-
-| | |
-|---|---|
-| <img alt="Roles, not prompts: each agent gets a role and only the permissions of that role" src="docs/assets/readme-feature-roles-en.jpg"> | <img alt="Approved, merged, cleaned up: the engine lands each PR on a fresh main, one at a time" src="docs/assets/readme-feature-ship-en.jpg"> |
-| <img alt="Every agent, one pool: six agent CLIs share the work, and the next one continues when one runs out of quota" src="docs/assets/readme-feature-pool-en.jpg"> | <img alt="It runs while you sleep: the supervisor modes Idle, Copilot and Autopilot, with an Autopilot log" src="docs/assets/readme-feature-supervisor-en.jpg"> |
-| <img alt="It learns: a fix ships with the check that catches it, and the verifier remembers the lesson" src="docs/assets/readme-feature-learns-en.jpg"> | <img alt="Your skills, enforced: the config names the skills each job must use, and the verifier checks the evidence" src="docs/assets/readme-feature-skills-en.jpg"> |
+For the details of each feature, see the [APM homepage](https://frees0u1.github.io/apm-community/home/).
 
 ## The board
 
@@ -97,5 +91,5 @@ To contribute, read [Contributing](CONTRIBUTING.md), [Agent instructions](AGENTS
 [^permissions]: The permission rules apply whatever the prompt says. Agents write to GitHub through a GitHub App, not through your personal account. Each GitHub post passes a privacy check.
 [^supervisor]: The supervisor has three modes: `idle` (off), `copilot` (advice only) and `autopilot` (it answers routine permission requests and approves qualified PRs under strict rules).
 [^dispatch]: The engine reads queue priority, dependencies, free capacity and provider quota. It sends a large issue to a planner agent first.
-[^screenshots]: `npm run screenshots` makes the screenshots from fixture data. `scripts/readme-hero/render.mjs` makes the top image, and `scripts/readme-flow/render.mjs` makes the delivery image. The Highlights images are frames of the APM promo video.
+[^screenshots]: `npm run screenshots` makes the screenshots from fixture data. `scripts/readme-hero/render.mjs` makes the top image, and `scripts/readme-flow/render.mjs` makes the delivery image.
 [^setup]: If `apm-flow setup` prints `STOP`, do its instruction and run it again. Then ask your agent to run the `apm-setup` skill. To update the plugin, run `paseo plugin update apm --ref v<version>`.

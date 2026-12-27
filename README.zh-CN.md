@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="README.md">English</a> | <strong>简体中文</strong>
+  <a href="README.md">English</a> | <strong>简体中文</strong> | <a href="https://frees0u1.github.io/apm-community/home/zh-CN/">主页</a>
 </p>
 
 <p align="center">
@@ -34,13 +34,7 @@
 2. **开发与评审**：智能体在独立的 Git worktree 里写代码、跑测试、开 PR，再由其他智能体评审和验证。
 3. **合入**：你在看板上批准，或在 Autopilot 模式下由 supervisor 批准。引擎自动合入、关闭 Issue、清理现场。中途需要你拍板时，智能体会在看板上提问，其他工作不受影响。
 
-## 功能亮点
-
-| | |
-|---|---|
-| <img alt="靠角色，不靠提示词：每个智能体都有角色，只拿这个角色需要的权限" src="docs/assets/readme-feature-roles-zh-CN.jpg"> | <img alt="批准、合并、清理：引擎把每个 PR 依次合进最新的 main" src="docs/assets/readme-feature-ship-zh-CN.jpg"> |
-| <img alt="所有智能体，一个工作池：六种智能体 CLI 共享工作，一个额度用完，下一个接上" src="docs/assets/readme-feature-pool-zh-CN.jpg"> | <img alt="你睡觉，它照常运转：supervisor 的 Idle、Copilot、Autopilot 三种模式和 Autopilot 日志" src="docs/assets/readme-feature-supervisor-zh-CN.jpg"> |
-| <img alt="它会学习：修复和能抓住它的检查一起合入，verifier 记住教训" src="docs/assets/readme-feature-learns-zh-CN.jpg"> | <img alt="你的 skill，强制执行：配置每类工作必须用的 skill，verifier 检查运行证据" src="docs/assets/readme-feature-skills-zh-CN.jpg"> |
+各项功能的详细介绍见 [APM 主页](https://frees0u1.github.io/apm-community/home/zh-CN/)。
 
 ## 看板一览
 
@@ -99,5 +93,5 @@ APM 仍处于早期开发阶段，欢迎试用、提 Issue、提 PR，一起共�
 [^permissions]: 权限规则不受提示词影响。智能体以 GitHub App 身份写入 GitHub，不使用你的个人账号；所有发到 GitHub 的内容都会先做隐私检查。
 [^supervisor]: Supervisor 有三种模式：`idle`（关闭）、`copilot`（只给建议）、`autopilot`（在严格规则下处理常规权限请求并批准合格的 PR）。
 [^dispatch]: 引擎会综合队列优先级、依赖关系、空闲并发和各服务商额度来派工。较大的需求先交给规划智能体拆解。
-[^screenshots]: 截图由 `npm run screenshots` 基于模拟数据生成；首图由 `scripts/readme-hero/render.mjs` 生成，交付流程图由 `scripts/readme-flow/render.mjs` 生成。功能亮点图取自 APM 宣传片。
+[^screenshots]: 截图由 `npm run screenshots` 基于模拟数据生成；首图由 `scripts/readme-hero/render.mjs` 生成，交付流程图由 `scripts/readme-flow/render.mjs` 生成。
 [^setup]: 如果 `apm-flow setup` 输出 `STOP`，按提示处理后重新运行；之后让你的智能体运行 `apm-setup` 技能完成校验。升级插件：`paseo plugin update apm --ref v<版本号>`。
