@@ -8,7 +8,10 @@ import { EPIC_ITEM_LABEL, INTAKE_STATES, REQUEST_ID, appendRequestMarker, marker
 import { sameName } from "../../shared/helpers.mjs";
 import { labelNames } from "../../shared/queue-order.mjs";
 import { fileChildren, filedChildren } from "./children.mjs";
+import YAML from "yaml";
+import { applyRenamedKeys, validateHomeFile } from "../../shared/config-schema.mjs";
 import { EXAMPLE_PATH, loadConfig, parseConfig } from "./config.mjs";
+import { pickRepoConfig, readRepoConfigText, REPO_CONFIG_PATH, REPO_CONFIG_PATHS, W1 } from "../../shared/repo-config.mjs";
 
 const DEFAULT_DEPENDS_PATTERN = "Depends on #(\\d+)";
 const SLUG_RE = /^[\w.-]+\/[\w.-]+$/;
@@ -40,18 +43,39 @@ export function withEnvironment(body, lines) {
   return [String(body ?? "").trim(), section].filter(Boolean).join("\n\n");
 }
 
+// parseConfig, plus the home check that the loader runs for a file of the new layout (section P7): a key outside the
+// home `repo` is an error there. The old file keeps its current checks.
+function parseRepoConfigText(text, rel, legacy) {
+  const parsed = parseConfig(text);
+  if (!parsed.config || legacy) return parsed;
+  const raw = applyRenamedKeys(YAML.parse(text) ?? {}).raw;
+  const home = validateHomeFile(raw, { home: "repo", label: rel });
+  return home.errors.length ? { ...parsed, config: null, errors: [...parsed.errors, ...home.errors] } : parsed;
+}
+
 // The kit repository's own shared config, read through gh: its labels and issue types decide the check, not the
 // local repository's. Throws before any write when the file cannot be read or parsed.
 export function loadUpstreamConfig(gh, repo, root) {
-  let text;
+  // The new path first; only a 404 falls through to the old path (section P6). Any other failure names the path it hit.
+  let at = REPO_CONFIG_PATH;
+  let found;
   try {
-    text = gh(["api", `repos/${repo}/contents/${EXAMPLE_PATH}`, "-H", "Accept: application/vnd.github.raw"]);
+    found = readRepoConfigText((rel) => {
+      at = rel;
+      try {
+        return String(gh(["api", `repos/${repo}/contents/${rel}`, "-H", "Accept: application/vnd.github.raw"]));
+      } catch (e) {
+        if (/\b404\b|Not Found/i.test(String(e?.stderr ?? e?.message ?? e))) return null;
+        throw e;
+      }
+    });
   } catch (e) {
-    throw new Error(`cannot read ${EXAMPLE_PATH} of ${repo}: ${e.message}`);
+    throw new Error(`cannot read ${at} of ${repo}: ${e.message}`);
   }
-  const { config, errors, warnings } = parseConfig(String(text));
-  if (!config || errors.length) throw new Error(`invalid ${EXAMPLE_PATH} of ${repo}: ${errors.join("; ") || "no config"}`);
-  return withWarnings({ ...config, root }, warnings.map((w) => `${repo}: ${w}`));
+  if (!found) throw new Error(`cannot read ${REPO_CONFIG_PATHS.join(" or ")} of ${repo}: neither exists`);
+  const { config, errors, warnings } = parseRepoConfigText(found.text, found.path, found.legacy);
+  if (!config || errors.length) throw new Error(`invalid ${found.path} of ${repo}: ${errors.join("; ") || "no config"}`);
+  return withWarnings({ ...config, root }, [...(found.legacy ? [`${repo}: ${W1}`] : []), ...warnings.map((w) => `${repo}: ${w}`)]);
 }
 
 // The config warnings ride on a non-enumerable property, the way loadConfig carries them (config.v2.warnings).
@@ -535,11 +559,11 @@ export function loadRequestConfig(root, env = process.env) {
   try {
     return loadConfig(root, { env });
   } catch {
-    const exampleFile = path.join(root, EXAMPLE_PATH);
-    if (!fs.existsSync(exampleFile)) throw new Error(`missing ${EXAMPLE_PATH}`);
-    const { config, errors, warnings } = parseConfig(fs.readFileSync(exampleFile, "utf8"));
-    if (!config || errors.length) throw new Error(errors.join("; ") || `invalid ${EXAMPLE_PATH}`);
-    return withWarnings({ ...config, root }, warnings.map((w) => `${EXAMPLE_PATH}: ${w}`));
+    const pick = pickRepoConfig((rel) => fs.existsSync(path.join(root, rel)));
+    if (!pick.path) throw new Error(`missing ${REPO_CONFIG_PATH} (or the old ${EXAMPLE_PATH})`);
+    const { config, errors, warnings } = parseRepoConfigText(fs.readFileSync(path.join(root, pick.path), "utf8"), pick.path, pick.legacy);
+    if (!config || errors.length) throw new Error(errors.join("; ") || `invalid ${pick.path}`);
+    return withWarnings({ ...config, root }, [...pick.warnings, ...warnings.map((w) => `${pick.path}: ${w}`)]);
   }
 }
 

@@ -175,7 +175,8 @@ test("cli v2: submit.language is the repository default; a profile and an overri
   ok(profile(root, "new", ["plain"], { from: "repo:claude-only" }));
   ok(profile(root, "use", ["plain"]));
   assert.equal(loadConfig(root).submit.language, "en");
-  assert.equal(ok(config(root, "check")).includes("warning"), false);
+  // The repository has the old config file, so W1 shows; nothing warns about submit.language.
+  assert.doesNotMatch(ok(config(root, "check")), /submit|intake/);
   assert.match(ok(config(root, "explain", "submit.language")), /\* repo\s+"en"/);
   // A profile value wins over the repository value, and the role brief states it.
   ok(profile(root, "set", ["plain", "submit.language", "zh-CN"]));
