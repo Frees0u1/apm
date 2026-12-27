@@ -244,7 +244,7 @@ function resolveFresh(store, { includeKit = true, profile, runtime = true, fromB
 
   const effective = validateValue(config);
   warnings.push(...effective.warnings.filter((w) => !warnings.some((x) => x.endsWith(w))));
-  errors.push(...coherence(config));
+  errors.push(...effective.errors, ...coherence(config));
   return { config, sources, layers, profile: profileInfo, warnings: [...new Set(warnings)], errors: [...new Set(errors)], revision: revisionOf(config) };
 }
 
