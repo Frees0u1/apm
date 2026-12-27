@@ -295,7 +295,7 @@ const v2Latest = {
 };
 const stillWaiting = scenario === "follow-ups-paused" || scenario === "follow-ups-resumed";
 const nextAt = (hoursAhead: number) => new Date(Date.now() + (stillWaiting ? -3 : hoursAhead) * hour).toISOString();
-const followUpRows = followUpScenario ? [
+const followUpStored = followUpScenario ? [
   {
     id: "fu-1", title: "Do all queued PRs appear on the board?", subject: 58, schedule: { time: "09:00", days: ["daily"] }, scheduleOn: true, nextReportAt: nextAt(20), lastSkip: null, seenAt: null,
     reports: [
@@ -319,7 +319,9 @@ const followUpRows = followUpScenario ? [
   },
   { id: "fu-5", title: "Docs search usage", subject: null, schedule: null, scheduleOn: false, nextReportAt: null, lastSkip: null, seenAt: null, reports: [] },
 ] : [];
-const followUpRun = scenario === "follow-ups-running" || scenario === "follow-ups-queued" ? [{
+// The compact feed carries only the latest report of each row (the last one here); `apm.follow-up.reports` returns the stored history.
+const followUpRows = followUpStored.map((f) => ({ ...f, reports: f.reports.slice(-1) }));
+const followUpRun =scenario === "follow-ups-running" || scenario === "follow-ups-queued" ? [{
   run: "r9", role: "follow-up", phase: "follow-up", ref: { issue: null, pr: null, followUp: scenario === "follow-ups-queued" ? "fu-3" : "fu-1" }, state: "running", attempt: 1, provider: "claude", model: "sonnet", startedBy: { kind: "maintainer" },
   times: { admitted: ago(minute), updated: ago(4_000) }, note: null, agentId: "a9", title: null, slot: true, result: null, delivery: null, routed: null,
 }] : [];
@@ -442,6 +444,7 @@ const inboxAll = inboxSchema.parse(scenario === "quiet" || scenario.startsWith("
         pros: ["no caller changes"], cons: ["two stores can drift apart"] },
       { id: "C", label: "Keep the old store", effect: "the new store is removed and its callers move back",
         pros: ["smallest risk now"], cons: ["the new features need a rewrite"] },
+      { id: "reply", label: "Reply", needsNote: true, effect: "your answer (the note) is posted on the issue and the worker goes on with it" },
     ],
     recommendation: { option: "A", why: "one store removes the drift risk for good", by: "supervisor", at: ago(1 * minute) },
   }, {
@@ -806,6 +809,7 @@ export const fixtureFor = (method: string, input?: unknown): unknown => {
   // Docs states: no checkout on this host, and a checkout with no tracked Markdown file.
   if (method === "apm.docs.list" && scenario === "docs-nocheckout") return { status: "no-checkout" };
   if (method === "apm.docs.list" && scenario === "docs-empty") return { status: "ok", files: [] };
+  if (method === "apm.follow-up.reports") return { reports: followUpStored.find((f) => f.id === (input as { id?: string } | undefined)?.id)?.reports ?? [] };
   if (method === "apm.docs.read") { const path = String((input as { path?: string } | undefined)?.path ?? ""); return { path, text: docText(path) }; }
   // The on-demand Runs sections read one page at a time: attention from the live feed's waiting runs, history from
   // the ended rows. The names stay strings (as `apm.supervisor.summary` above does): a --ref run bundles the base's

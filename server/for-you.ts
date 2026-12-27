@@ -70,13 +70,15 @@ function compactMerge(stage: string, m: InFlightMerge | null): InFlightMerge | n
 }
 
 // A follow-up row without its null fields and without the report fields no view reads (`run`, `error`, `v`, each empty list
-// and a null action). Every report stays: the report view lists the history, and each report keeps all its v2 parts.
+// and a null action). Only the newest report stays, chosen by `at` and not by position, with all its v2 parts: the list and
+// Needs you read the latest report, and the report view loads the history with `apm.follow-up.reports`.
 function compactFollowUp(f: FollowUpRow): Obj {
   const { reports, ...rest } = f;
   const row = Object.fromEntries(Object.entries(rest).filter(([k, v]) => v !== null && !(k === "scheduleOn" && v === false)));
+  const newest = reports.reduce<FollowUpRow["reports"][number] | null>((best, r) => (best === null || Date.parse(r.at) > Date.parse(best.at) ? r : best), null);
   return {
     ...row,
-    reports: reports.map((r) => ({
+    reports: (newest ? [newest] : []).map((r) => ({
       at: r.at, status: r.status, summary: r.summary, ...(r.v ? { v: r.v } : {}),
       ...(r.needsYou.length ? { needsYou: r.needsYou } : {}), ...(r.items.length ? { items: r.items } : {}), ...(r.metrics.length ? { metrics: r.metrics } : {}),
       ...(r.changes.length ? { changes: r.changes } : {}), ...(r.action !== null ? { action: r.action } : {}),

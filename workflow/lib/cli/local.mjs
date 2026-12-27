@@ -57,7 +57,7 @@ export async function followUp(cli) {
   if (sub === "seen") {
     // Marks the report as read by the maintainer. `--by` is accepted like on the other writes and is not stored.
     return run(() => {
-      const f = fu.markFollowUpSeen(state, needId());
+      const f = fu.markFollowUpSeen(state, needId(), { at: option("--at") });
       return json ? { json: f } : { out: `seen ${f.id}  ${f.title}` };
     });
   }

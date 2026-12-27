@@ -8,7 +8,8 @@ import {
 } from "../shared/contracts";
 import { sameName } from "../shared/helpers.mjs";
 import { answered } from "./answered";
-import type { Act } from "./act";
+import { useLockedAct, type Act } from "./act";
+import { surfaceLocked } from "./kept-locks";
 import { useBoardSubscription } from "./board-subscription";
 import { FeedGate } from "./FeedGate";
 import { OldDataMark } from "./OldDataMark";
@@ -21,9 +22,11 @@ import { useWebhookStatus } from "./useWebhookStatus";
 
 // Runtime (9.3.6): pauses, holds, deferrals, rules and overrides, with reason, author and expiry. Expired entries stay
 // ten minutes, struck through, without actions.
-export function Runtime({ repo, entries: serverEntries, error, gate, a }: { repo: string; entries: RuntimeEntry[] | null; error: string | null; gate?: FeedGateState; a: Act }) {
+export function Runtime({ repo, entries: serverEntries, error, gate, a: actIn }: { repo: string; entries: RuntimeEntry[] | null; error: string | null; gate?: FeedGateState; a: Act }) {
   const { c } = useUi();
   const t = useT();
+  // On kept data +1 h and Release are off: the end time is computed from a kept `until` (client/kept-locks.ts).
+  const a = useLockedAct(actIn, surfaceLocked("runtime", { runtime: gate }));
   const release = useRpc(runtimeRelease);
   const extend = useRpc(runtimeExtend);
   const now = useNow();
@@ -35,9 +38,9 @@ export function Runtime({ repo, entries: serverEntries, error, gate, a }: { repo
   const { holds, rest: entries } = splitHolds(all);
   const actions = (e: RuntimeEntry) => (
     <>
-      {typeof e.until === "string" ? <Btn kind="quiet" label={t("engine.runtime.extendHour")} a11y={t("engine.runtime.extendHourA11y", { what: runtimeWhat(e, t) })} disabled={!!a.busy} onPress={() => { const to = new Date(Date.parse(e.until as string) + 3600_000).toISOString(); const id = answered.extend(repo, e.id, to); void a.act(e.id, () => extend({ repo, id: e.id, for: to }), undefined, () => answered.drop(id)); }} /> : null}
-      <Btn kind="quiet" label={runtimeAction(e, t)} a11y={`${runtimeAction(e, t)}: ${runtimeWhat(e, t)}`} disabled={!!a.busy}
-        onPress={() => { const id = answered.release(repo, e.id); void a.act(e.id, () => release({ repo, id: e.id }), undefined, () => answered.drop(id)); }} />
+      {typeof e.until === "string" ? <Btn kind="quiet" label={t("engine.runtime.extendHour")} a11y={t("engine.runtime.extendHourA11y", { what: runtimeWhat(e, t) })} disabled={!!a.busy || a.locked} onPress={() => { if (a.stillLocked()) return; const to = new Date(Date.parse(e.until as string) + 3600_000).toISOString(); const id = answered.extend(repo, e.id, to); void a.act(e.id, () => extend({ repo, id: e.id, for: to }), undefined, () => answered.drop(id)); }} /> : null}
+      <Btn kind="quiet" label={runtimeAction(e, t)} a11y={`${runtimeAction(e, t)}: ${runtimeWhat(e, t)}`} disabled={!!a.busy || a.locked}
+        onPress={() => { if (a.stillLocked()) return; const id = answered.release(repo, e.id); void a.act(e.id, () => release({ repo, id: e.id }), undefined, () => answered.drop(id)); }} />
     </>
   );
   return (

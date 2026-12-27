@@ -14,6 +14,7 @@ import { Banner, Btn, Chip, InlineError, LoadError, MONO, MoreLink, msg, open, S
 import { Meta } from "./Marks";
 import { NeedsYou } from "./NeedsYou";
 import { needsPrKeys } from "./needs-you";
+import { surfaceLocked } from "./kept-locks";
 import { InFlight } from "./InFlight";
 import { inFlightShown } from "./in-flight";
 import { RecentlyMerged } from "./RecentlyMerged";
@@ -142,7 +143,7 @@ export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent
           : loginFailed ? <Banner text={t("review.loginFailed")} onRetry={retry} /> : null}
         {errors.map((e) => <Banner key={e.repo} text={t("review.repoLoadFailed", { repo: e.repo })} detail={e.message} onRetry={retry} />)}
         {followOpen ? (
-          <FollowUps repo={repo} rows={followUps} selectedId={follow.id} addOpen={addDraft !== null} onSelect={(id) => setFollow({ open: true, id })} onAdd={() => setAddDraft({})} onBack={() => setFollow({ open: false, id: null })} />
+          <FollowUps repo={repo} rows={followUps} locked={surfaceLocked("followUpList", { forYou: forYou.get(key) })} selectedId={follow.id} addOpen={addDraft !== null} onSelect={(id) => setFollow({ open: true, id })} onAdd={() => setAddDraft({})} onBack={() => setFollow({ open: false, id: null })} />
         ) : (
           <>
             <View style={{ flexDirection: "row", justifyContent: "flex-end" }}>
@@ -240,6 +241,12 @@ function ReviewSheet({ pr, listed, canSend, onClose }: { pr: Pr; listed: boolean
     },
   });
   const handBack = useHandBack({ onFallback: () => manualMut.mutate(false) });
+  // Take over / Hand back write the PR's Manual state: they ask the list again at the press, like `send` below.
+  const onManual = () => {
+    if (!canSend()) return;
+    if (pr.manual) handBack.begin({ repo: pr.repo, number: pr.number, kind: "pr" });
+    else manualMut.mutate(true);
+  };
   const own = pr.mine;
   const design = pr.draft;
   // The head commit the first press pinned (the armed id): the confirming press approves that commit, not a newer head.
@@ -350,10 +357,10 @@ function ReviewSheet({ pr, listed, canSend, onClose }: { pr: Pr; listed: boolean
       <View style={{ flexDirection: compact ? "column" : "row", justifyContent: "flex-end", alignItems: compact ? "stretch" : "center", gap: space[2] }}>
         {boxOpen || pending || confirming ? null : (
           <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: compact ? "flex-start" : "flex-end", alignItems: "center", gap: space[2] }}>
-            <Btn kind="quiet" icon="Hand" disabled={manualMut.isPending || handBack.checking}
+            <Btn kind="quiet" icon="Hand" disabled={manualMut.isPending || handBack.checking || !canSend()}
               label={manualMut.isPending ? t("review.manual.saving") : pr.manual ? t("review.manual.handBack") : t("review.manual.takeOver")}
               a11y={pr.manual ? t("review.manual.handBackA11y", { n: pr.number }) : t("review.manual.takeOverA11y", { n: pr.number })}
-              onPress={() => pr.manual ? handBack.begin({ repo: pr.repo, number: pr.number, kind: "pr" }) : manualMut.mutate(true)} />
+              onPress={onManual} />
             <Btn kind="secondary" icon="ExternalLink" label={t("review.sheet.openGithub")} a11y={t("review.sheet.openGithubA11y", { n: pr.number })} onPress={() => open(pr.url)} />
           </View>
         )}

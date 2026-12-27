@@ -69,7 +69,7 @@ Setup
   follow-up add --title <t> --question <q> [--subject <n>] [--hint <text>]... [--until <YYYY-MM-DD>]
                 [--at <HH:MM> [--days daily|mon,tue,...]] [--by <who>]
   follow-up list [--json] | show <id> [--json] | remove <id> [--by <who>]
-  follow-up seen <id> [--by <who>]          mark the latest report as read
+  follow-up seen <id> [--at <report time>] [--by <who>]   mark the report as read (up to --at; default now)
   follow-up schedule <id> --at <HH:MM> [--days daily|mon,tue,...] | --off | --on
   follow-up report <id> [--json]            queue one read-only run that answers the question and stores its report
                                             questions the maintainer wants answered again; kept in the engine state,

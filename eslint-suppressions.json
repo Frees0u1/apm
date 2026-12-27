@@ -75,9 +75,6 @@
   "client/NeedsYou.tsx": {
     "complexity": {
       "count": 1
-    },
-    "no-nested-ternary": {
-      "count": 1
     }
   },
   "client/NotificationsView.tsx": {
