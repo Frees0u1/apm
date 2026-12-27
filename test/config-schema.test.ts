@@ -14,7 +14,9 @@ const ROOT = path.resolve(import.meta.dirname, "..");
 test("config schema: kit defaults equal the defaults the old validator fills in", () => {
   const legacy = parseConfig("maintainers: [alice]\nlabels: []\n").config;
   const kit = kitDefaults();
-  for (const key of Object.keys(legacy).filter((k) => !["maintainers", "labels"].includes(k))) assert.deepEqual(kit[key], legacy[key], key);
+  // The old validator fills only permissions.trustedDomains (the one permissions default with no code fallback, #2135); the other permissions keys have code fallbacks.
+  for (const key of Object.keys(legacy).filter((k) => !["maintainers", "labels", "permissions"].includes(k))) assert.deepEqual(kit[key], legacy[key], key);
+  assert.deepEqual(legacy.permissions, { trustedDomains: (kit.permissions as { trustedDomains: string[] }).trustedDomains });
   assert.deepEqual((kit.engine as { intervalSeconds: number }).intervalSeconds, 30);
   assert.equal((kit.verifier as { timeoutMinutes: number }).timeoutMinutes, 20);
   assert.deepEqual((kit.engine as { startRetry: unknown }).startRetry, { count: 2, delaysSeconds: [30, 120] });
