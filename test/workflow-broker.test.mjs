@@ -1512,6 +1512,10 @@ test("broker: a skill script and a listing find are decided the same in every ro
         "echo -delete | xargs find . -name '*.md'", "xargs -I{} find {} -name x", "env -C /etc find . -name x",
         // An unquoted glob is expanded by the shell: a file named `-delete` would become a predicate.
         "find . -name *", "find * -name x", "find ~/.claude/skills/s -name *.py",
+        // An interpreter word with a directory is a file the broker cannot name.
+        "/tmp/x/python3 ~/.claude/skills/s/scripts/x.py a.md", "scripts/python3 ~/.claude/skills/s/scripts/x.py a.md",
+        "./node ~/.claude/skills/s/scripts/x.mjs a.md", "/usr/bin/python3 ~/.claude/skills/s/scripts/x.py a.md",
+        "./python ~/.claude/skills/s/scripts/x.py a.md",
       ]) assert.notEqual(askr(role, c).decision, "approve", `${role}: ${c}`);
     }
     // AC-4: a find that only lists names is a read in every role; any form that writes, runs, follows links or leaves is not.

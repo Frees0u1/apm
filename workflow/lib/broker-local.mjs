@@ -168,7 +168,9 @@ function skillRun(part, all, ctx) {
   if (fileWrites(part).length || all.length !== part.words.length) return false;
   if (!isLocal(part, all, ctx)) return false;
   const program = localProgram(all, ctx);
-  if (!program || program.length !== all.length || !INTERPRETER.test(path.basename(program[0]))) return false;
+  // The raw program word: `cmdName` removed its directory from `all`, and a file named `python3` in any directory is not
+  // the interpreter (`/tmp/x/python3`, `./node`).
+  if (!program || program.length !== all.length || !INTERPRETER.test(part.words[0])) return false;
   return kitScript(program[1] ?? "", ctx);
 }
 // A plain read (not git) whose path words include one known to lie outside every readable directory. Option words are
