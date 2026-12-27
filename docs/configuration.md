@@ -105,6 +105,18 @@ The key `dispatch.maxImplementers` is renamed. Use `dispatch.capacity.implemente
 - It drops a runtime override on the old key. Add a new override on `dispatch.capacity.implementer` if you still need one.
 - A second run changes nothing. `--apply` for this step needs no pause.
 
+### Migrating permission grants
+
+Since 0.7.4, a grant in `permissions.yml` is an old permission format. `apm-flow migrate` moves each grant to an `allow` item in `entries` of the same file. Run it as a dry run first, then with `--apply`:
+
+- The dry run lists each grant with its ID, role and pattern, and says if the grant moves or only goes away. It lists the total for each repository. It changes no file and records no event.
+- A moved item keeps the ID, role, pattern, scope, provider, `until`, `reason`, `by` and `at` of the grant. The step also moves an expired grant and a grant for another repository.
+- If an `allow` entry already has the same role, pattern, scope, provider and `until`, the step removes the grant and adds no second entry. A grant with another provider or `until` moves, because it limits the allow in another way. The step never changes an `ask` or `deny` entry. A grant that an entry cannot hold (no `by`, or an `until` that is no ISO time) stays a grant. Both modes list it as skipped with its ID and the reason, and the other grants still move.
+- `--apply` reads the file again under the store lock, checks the result and replaces the file once. If the check fails, the file stays as it was. It records one `permission.grant.migrate` event for each grant that it removes.
+- The broker decides in the same way as before for each moved pattern. After the move, list the items with `apm-flow permissions entry list` and remove one with `apm-flow permissions entry remove <id>`. `permissions ls` and `permissions revoke` manage only the grants that remain.
+- A second run changes nothing. `--apply` for this step needs no pause. With `--all`, each repository reports its own result or failure.
+- **Warning:** apm-flow versions before 0.7.4 read only `grants` and ignore `entries`. They lose the moved allows. The dry run and `--apply` warn about this. Update every machine that reads the file before you run `--apply`.
+
 ## Start retries (`engine.startRetry`)
 
 A worker start can fail for a short time when the connection to the Paseo host drops. The engine retries the start itself before it opens a `stalled` decision card.
@@ -195,7 +207,7 @@ apm-flow permissions entry edit <id> --decision ask
 apm-flow permissions entry remove <id>
 ```
 
-`permissions entry` is for the maintainer only. No agent role can run it. Use `--scope repo` on `add` to write a rule into `.github/apm.example.yml`. The default scope is `local` (`permissions.yml`). `--for` and `--until` work for a local entry only. `edit` cannot change the role or the scope. To move an entry, remove it and add another. `rm` is an alias of `remove`. When your files hold old formats (a grant, or a rule with no `id`), `permissions entry` and `permissions ls` write one migration warning to stderr. The old formats keep working and no file changes. To migrate, give each rule an `id:` and add new ask and deny entries with `permissions entry add`.
+`permissions entry` is for the maintainer only. No agent role can run it. Use `--scope repo` on `add` to write a rule into `.github/apm.example.yml`. The default scope is `local` (`permissions.yml`). `--for` and `--until` work for a local entry only. `edit` cannot change the role or the scope. To move an entry, remove it and add another. `rm` is an alias of `remove`. When your files hold old formats (a grant, or a rule with no `id`), `permissions entry` and `permissions ls` write one migration warning to stderr. The old formats keep working and no file changes. To migrate the grants, run `apm-flow migrate --apply` (see "Migrating permission grants"). To migrate the rules, give each rule an `id:`. Add new ask and deny entries with `permissions entry add`. After `--apply`, the warning for grants stops.
 
 Every write is validated before saving. A repository fact in a profile, or a role targeting a provider the profile does not allow, is refused with a reason. Writes happen atomically under a lock and are recorded in the state directory's event log.
 

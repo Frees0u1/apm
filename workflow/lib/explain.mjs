@@ -61,8 +61,14 @@ export function explain({ config, grants = [], role, provider = "claude", comman
     decision: d.decision === "approve" ? "allow" : d.decision === "pending" ? "ask" : "deny",
     tier: TIERS[d.tier ?? 3], rule: d.rule, held: d.held ?? null, heldWhy: d.heldWhy ?? null, subject: d.subject, parsed,
     capability: cap ? `${cap} (${rolePolicy(config, role).caps.includes(cap) ? "in" : "not in"} policy: ${policy.policy})` : null,
-    hint: d.decision === "pending" && req.kind === "command" ? hintFor(d.rule, patternFor(request, provider), role) : null,
+    hint: hintOf(d, req, request, { provider, role }),
   };
+}
+
+// The hint of a decision: the pending-line hint for a command that waits, the broker's deny message for a deny.
+function hintOf(d, req, request, { provider, role }) {
+  if (d.decision === "deny") return d.response?.message ?? null;
+  return d.decision === "pending" && req.kind === "command" ? hintFor(d.rule, patternFor(request, provider), role) : null;
 }
 
 // The pending-line hint. A line with no grant pattern (patternFor is null) proposes `command <program> *` when the rule

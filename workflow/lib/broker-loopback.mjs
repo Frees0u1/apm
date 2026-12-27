@@ -122,6 +122,20 @@ const validPart = (part, ctx) =>
   (part.words[1] === "-q" || part.words[1] === "--disable") &&
   !part.env.length && !part.redirects.length && !part.hasSubstitution && !part.hasBrace && !part.subs.length;
 
+const SAFE_WORD = /^[\w@%+=:,./-]+$/;
+const quoted = (w) => (SAFE_WORD.test(w) ? w : `'${w.replace(/'/g, "'\\''")}'`);
+const withDisableFirst = (a) => (Array.isArray(a) ? [a[0], false, ...a.slice(1)] : a);
+
+// The text of a `curl` that fails `loopback-curl` only because `-q` or `--disable` is not its first argument, written with
+// `-q` first; null for every other curl. It reuses `loopbackCurl` on the same part with `-q` inserted, so every other
+// check (port, flag, file, setter, redirect, substitution) is the same one. Shell quotes of the original are not kept:
+// a word with a character outside the plain set is shown in single quotes.
+export function loopbackCurlFix(part, ctx) {
+  if (part?.kind !== "simple" || part.words?.[0] !== "curl" || part.words[1] === "-q" || part.words[1] === "--disable") return null;
+  const fixed = { ...part, words: ["curl", "-q", ...part.words.slice(1)], single: withDisableFirst(part.single), plain: withDisableFirst(part.plain) };
+  return loopbackCurl(fixed, ctx) ? fixed.words.map(quoted).join(" ") : null;
+}
+
 export function loopbackCurl(part, ctx) {
   if (!validPart(part, ctx) || !Array.isArray(ctx.loopbackPorts) || !ctx.loopbackPorts.length) return false;
   const allowed = new Set(ctx.loopbackPorts.filter((p) => Number.isInteger(p) && p >= 1 && p <= 65535));

@@ -13,7 +13,7 @@ import { trackDirs } from "./broker-dirs.mjs";
 import { SHELL_SETTERS } from "./broker-vars.mjs";
 import { unquoted } from "./broker-text.mjs";
 import { figmaUpload } from "./broker-figma.mjs";
-import { loopbackCurl } from "./broker-loopback.mjs";
+import { loopbackCurl, loopbackCurlFix } from "./broker-loopback.mjs";
 import { SPAWN_IN_CODE, escapes, isLocal, outsideRead, ownProcess, skillRun, treeFiles, treeLink } from "./broker-local.mjs";
 import { bypassesGithubPrivacyWrapper } from "./broker-privacy.mjs";
 import { SPAWN_AGENT, SPAWN_AGENT_TEXT, apmFlowCommand, classify, classifyPart, ghApiCap, outputOutside, prepare, redirectedRead, tempRead, unsafePart } from "./broker-classify.mjs";
@@ -153,7 +153,7 @@ function commandUnit(part, partCtx, f, figma) {
     leaves: !!partCtx.leaves,
     envCmds: optionCommands([], part.env), envNames: part.env.map((entry) => entry.name),
     rawScan: opts.includes(UNREADABLE_COMMAND),
-    unsafe: (bad || !git || opts.length > 0) && !local, figma, loopback: !!f.loopback,
+    unsafe: (bad || !git || opts.length > 0) && !local, figma, loopback: !!f.loopback, loopbackNoQ: f.loopbackNoQ ?? null,
     redirectOutside: !!f.redirectOutside, tempRead: !!f.tempRead,
   };
 }
@@ -198,7 +198,8 @@ function unitIn(part, idx, cand, cands, env) {
   const outputOut = !bad && !!git && !opts.length && outputOutside(git, partCtx);
   const saved = savedReads(part, partCtx, { bad, unnamed, git, local, opts });
   const loopback = loopbackCurl(part, partCtx);
-  return commandUnit(part, partCtx, { c, media, opts, files, proc, link, local, skill, outside, words, bad, git, outputOutside: outputOut, loopback, ...saved }, figma);
+  const loopbackNoQ = loopbackCurlFix(part, partCtx);
+  return commandUnit(part, partCtx, { c, media, opts, files, proc, link, local, skill, outside, words, bad, git, outputOutside: outputOut, loopback, loopbackNoQ, ...saved }, figma);
 }
 
 const rank = (u) => (!u.c && !u.local && !u.treeFiles && !u.ownProcess && !u.treeLink && !u.scratch ? 3 : u.unsafe ? 2 : u.cap === "read" ? 0 : 1);
@@ -208,7 +209,7 @@ function hiddenOf(a, b) {
   if (a.escapes && b.escapes) return a.hidden && b.hidden ? a.hidden : null;
   return (a.escapes ? a.hidden : b.hidden) || null;
 }
-const worstUnit = (us) => us.reduce((a, b) => ({ ...(rank(b) > rank(a) ? b : a), hidden: hiddenOf(a, b), escapes: a.escapes || b.escapes, outside: a.outside || b.outside, outputOutside: a.outputOutside || b.outputOutside, leaves: a.leaves || b.leaves, memory: a.memory && b.memory, loopback: a.loopback && b.loopback, redirectOutside: a.redirectOutside && b.redirectOutside, tempRead: a.tempRead && b.tempRead }));
+const worstUnit = (us) => us.reduce((a, b) => ({ ...(rank(b) > rank(a) ? b : a), hidden: hiddenOf(a, b), escapes: a.escapes || b.escapes, outside: a.outside || b.outside, outputOutside: a.outputOutside || b.outputOutside, leaves: a.leaves || b.leaves, memory: a.memory && b.memory, loopback: a.loopback && b.loopback, loopbackNoQ: a.loopbackNoQ && b.loopbackNoQ, redirectOutside: a.redirectOutside && b.redirectOutside, tempRead: a.tempRead && b.tempRead }));
 
 // A line of commands that ends in `echo $?` and whose other parts only read: the echo is marked `echoExitOk`.
 const isEchoExit = (u) => u.kind === "command" && u.words[0] === "echo" && !u.unsafe && u.words.some((w) => w.includes("$?")) &&
@@ -284,11 +285,14 @@ export function unitsOf(req, ctx) {
 // engine/permissions.mjs).
 const outsideHint = (ctx) => `${DENY_HINTS["read-outside"]}${ctx.worktree ? ` Read inside the worktree (${ctx.worktree}).` : ""}${ownProjectDir(ctx) ? ` Your own Claude tool-results live under ${ownProjectDir(ctx)}.` : ""}${ownTaskDirs(ctx).length ? ` Your own background task output lives under ${ownTaskDirs(ctx)[0]}.` : ""}`;
 
+const NO_Q_RULE = "loopback-curl no-q";
 // The Paseo answer for an approve or a deny; null for a wait.
-function responseFor(decision, rule, request, run, ctx) {
+// env: { ctx, fix } where fix is the corrected command of a near miss (rule `loopback-curl no-q`), else undefined.
+function responseFor(decision, rule, request, run, env) {
   if (decision === "approve") return { behavior: "allow", ...actionFor(request, "allow") };
   if (decision !== "deny") return null;
-  const hint = rule === "rule:read-outside" ? outsideHint(ctx) : DENY_HINTS[rule.replace(/^(?:rule|invariant):/, "")] ?? "Say so in your report instead of working around it.";
+  const base = rule === "rule:read-outside" ? outsideHint(env.ctx) : DENY_HINTS[rule.replace(/^(?:rule|invariant):/, "")] ?? "Say so in your report instead of working around it.";
+  const hint = env.fix && rule === `rule:${NO_Q_RULE}` ? `${base} Run this instead: ${env.fix}` : base;
   return { behavior: "deny", ...actionFor(request, "deny"), message: `APM denied this for the ${run.role} (rule ${rule}). ${hint}` };
 }
 
@@ -368,7 +372,7 @@ function unitDecision(u, rules, run, policy) {
   if (u.unsafe && r?.decision !== "deny" && !figma && !loopback && !memory && !intake) r = null;
   r = narrowed(r, u, figma || loopback, policy);
   if (!r) return { ...judge(u, run, policy), tier: 3 };
-  return { decision: RULE_DECISION.get(r.decision) ?? "deny", rule: `rule:${r.match}`, cap: u.cap || null, tier: r.tier };
+  return { decision: RULE_DECISION.get(r.decision) ?? "deny", rule: `rule:${r.match}`, cap: u.cap || null, tier: r.tier, fix: u.loopbackNoQ };
 }
 
 // A command unit that starts a provider CLI: a line the broker could not read that names one, or a word it runs.
@@ -398,11 +402,15 @@ function heldWait(worst, { invariantText, spawn, escaping, intake }) {
 
 const hasUserAsk = (ds) => ds.some((d) => d.decision === "pending" && d.tier === 1);
 
+// The kit rules of a role, as tier 2. The no-`-q` deny needs the policy's `write`, as the allow it corrects does:
+// without `write` the unit is judged as before.
+const kitRulesFor = (role, policy) => (KIT_RULES[role] || []).filter((r) => r.match !== NO_Q_RULE || policy.caps.includes("write")).map((r) => ({ ...r, tier: 2 }));
+
 // The rules and the manifest settle the units; the strictest part decides: a deny beats a wait, a wait beats an approval.
 function settle(env, out) {
   const { run, policy, req, units, ctx, invariantText } = env;
   // A configured rule past its `until` has no effect, whatever list the caller built (the clock is read for each decision).
-  const rules = [...(ctx.rules || []).filter((r) => isActive(r, now(ctx))).map((r) => ({ ...r, tier: 1 })), ...(KIT_RULES[run.role] || []).map((r) => ({ ...r, tier: 2 }))];
+  const rules = [...(ctx.rules || []).filter((r) => isActive(r, now(ctx))).map((r) => ({ ...r, tier: 1 })), ...kitRulesFor(run.role, policy)];
   const ds = units.map((u) => unitDecision(u, rules, run, policy));
   const worst = ds.find((d) => d.decision === "deny") || ds.find((d) => d.decision === "pending");
   // An unattended-allow entry settles what would wait for the maintainer; a deny (Tier 0, a rule, a manifest) never yields.
@@ -416,7 +424,7 @@ function settle(env, out) {
   const userAsk = pending && hasUserAsk(ds);
   if (pending && ctx.unattended && !spawn && !escaping.length && !intake && !userAsk) return out("approve", "unattended-allow", { cap: worst.cap, tier: 3 });
   const held = { ...(heldWait(worst, { invariantText, spawn, escaping, intake }) ?? (userAsk ? { held: "user-ask" } : {})), ...(userAsk ? { userAsk: true } : {}) };
-  if (worst) return out(worst.decision, worst.rule, { cap: worst.cap, tier: worst.tier, ...held });
+  if (worst) return out(worst.decision, worst.rule, { cap: worst.cap, tier: worst.tier, fix: worst.fix, ...held });
   return out("approve", [...new Set(ds.map((d) => d.rule))].join(" + "), { cap: ds[0].cap, tier: Math.max(...ds.map((d) => d.tier)) });
 }
 
@@ -428,9 +436,9 @@ const trustedFetch = (url, domains = []) => {
 
 export function decide({ run, policy, grants = [], request, ctx = {} }) {
   const req = normalize(request, run.provider);
-  const out = (decision, rule, extra = {}) => ({
+  const out = (decision, rule, { fix, ...extra } = {}) => ({
     decision, rule, subject: req.subject, cap: null, grant: null, tier: 3, ...extra,
-    response: responseFor(decision, rule, request, run, ctx),
+    response: responseFor(decision, rule, request, run, { ctx, fix }),
   });
   if (reportQuestion(run, request)) {
     return { ...out("deny", "report-question"), response: { behavior: "deny", message: "Ask the maintainer through your needs-user report." } };
@@ -471,8 +479,9 @@ function viaLocalLayer(hit, env, out) {
   if (hit?.decision === "allow") return out("approve", `entry:${hit.id}`, { tier: 1 });
   if (hit?.decision === "deny") return out("deny", `entry:${hit.id}`, { tier: 1 });
   const res = settle(env, out);
-  // A user's ask waits for the maintainer: no unattended-allow settles it. A deny of one unit (a kit rule, the manifest) still wins.
-  if (hit && res.decision !== "deny") return out("pending", `entry:${hit.id}`, { tier: 1, held: res.held ?? "user-ask", userAsk: true, ...(res.heldWhy ? { heldWhy: res.heldWhy } : {}) });
+  // A user's ask waits for the maintainer: no unattended-allow settles it. A deny of one unit (a kit rule, the manifest) still wins,
+  // except the `loopback-curl no-q` hint: its corrected command would wait on the same ask, so the ask stays.
+  if (hit && (res.decision !== "deny" || res.rule === `rule:${NO_Q_RULE}`)) return out("pending", `entry:${hit.id}`, { tier: 1, held: res.held ?? "user-ask", userAsk: true, ...(res.heldWhy ? { heldWhy: res.heldWhy } : {}) });
   return res;
 }
 
