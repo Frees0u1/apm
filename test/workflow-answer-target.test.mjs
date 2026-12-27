@@ -359,6 +359,8 @@ test("#2122 AC-7: always on a request held by a user ask is answered once and wr
   const held = await answerPermission(engine, r.run, "req-held", "always", { by: "alice", backend });
   assert.equal(held.grant, null);
   assert.match(held.notice, /no grant was written/);
+  // The CLI line (the last line the board shows) ends with the notice, so the maintainer is not told an entry exists.
+  assert.match(formatPermissionAnswer(held, "run"), /^allowed request req-held of run .*no grant was written/);
   assert.equal(store.grants().length, 0);
   assert.equal(backend.sent.at(-1).response.behavior, "allow");
   // A user ask that is held for another reason too (`held` names that reason) carries the `userAsk` flag.

@@ -7,22 +7,24 @@ import { Icon, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useKept } from "./kept";
 import { Text, View } from "react-native";
-import { actorText, age, ago, decideRpc, discussDecision, holdMeta, holdTitle, permissionRespond, prCardMeta, refText } from "../shared/contracts";
+import { actorText, age, ago, decideRpc, discussDecision, holdMeta, holdTitle, permissionMatch, permissionRespond, PERMISSION_DECISIONS, prCardMeta, refText, type PermissionDecision } from "../shared/contracts";
 import type { ForYouItem, SupervisorCardStatus, SupervisorHandled } from "../shared/panel.ts";
 import { useAct, type Act } from "./act";
 import { useT, type MessageKey, type Translate, type Translator } from "./i18n";
 import { FeedRetry } from "./FeedGate";
 import { OldDataMark } from "./OldDataMark";
 import { mergeGates } from "./feed-gate";
-import { actionsLocked, CATEGORY_TAG, filterNeeds, hideNoteForMark, needsFilter, showLegacySupervisorNote, SUPERVISOR_STATUS_TAG, sumCounts, supervisorTagLabel, type NeedsFilter } from "./needs-you";
+import { actionsLocked, CATEGORY_TAG, entryFormOf, entryMatchKey, entryRespondFields, entryRoles, entrySaveReady, filterNeeds, hideNoteForMark, needsFilter, patchEntryForm, showLegacySupervisorNote, SUPERVISOR_STATUS_TAG, sumCounts, supervisorTagLabel, type EntryForm, type EntryMatch, type NeedsFilter } from "./needs-you";
+import { Chip as ChoiceChip } from "./PermissionSettings";
+import { createRequestGuard } from "./requestGuard";
 import { useMarkSeen } from "./FollowUps";
 import { statusText } from "./follow-ups";
 import type { ForYouShown } from "./RepoEngines";
 import { Group, Meta, Row, Title } from "./panel-kit";
-import { Btn, Chip, IconButton, INPUT_FONT_COMPACT, InlineError, MONO, Press, Skeleton, useUi } from "./kit";
+import { Btn, Chip, IconButton, INPUT_FONT_COMPACT, InlineError, MONO, Press, SettingInput, Skeleton, useUi } from "./kit";
 import { confirmKey, isArmed } from "./confirmKey";
 import { intakeButtonState } from "./intakeButtons";
-import { decisionOptionParts, decisionQuestion, decisionTitleText, displayOptionLabel, groupDecisionOptions, optionalNote, recAttribution, type OptionPart, type Rec } from "./recommendation";
+import { decisionOptionParts, decisionQuestion, decisionTitleText, displayOptionLabel, groupDecisionOptions, optionalNote, recAttribution, ruleGapDecideInput, ruleGapDraft, type OptionPart, type Rec } from "./recommendation";
 import { optical, radius, space, type } from "./tokens";
 import { useConfirm } from "./useConfirm";
 import { useNow } from "./useNow";
@@ -105,7 +107,8 @@ type CardEnv = Rpcs & {
   openFollowUp(repo: string, id: string, cardKey: string): void;
   // A card names its repository when the board lists several; every action passes its own repository explicitly.
   tagged(meta: string): string;
-  send(repo: string, key: string, fn: () => Promise<{ message?: string }>, done: string): Promise<boolean>;
+  // `done` is the success toast; without it the toast shows the engine's own message.
+  send(repo: string, key: string, fn: () => Promise<{ message?: string }>, done?: string): Promise<boolean>;
   failure(repo: string, key: string): ReactNode;
   strong(t: string): ReactNode;
   actions(children: ReactNode): ReactNode;
@@ -114,6 +117,8 @@ type CardEnv = Rpcs & {
   qReset: Record<string, Record<string, number>>; setQReset: Setter<Record<string, Record<string, number>>>;
   intake: Record<string, IntakeState>; setIntakeOf(key: string, patch: Partial<IntakeState> | null): void;
   confirm: Confirmer;
+  // The open entry editors of permission cards, by card key. It outlives the card, which leaves for a moment while its answer is sent.
+  entryForms: Record<string, EntryForm>; setEntryForms: Setter<Record<string, EntryForm>>;
   openMenu: string | null; setOpenMenu: Setter<string | null>;
   openDetails: Record<string, boolean>; setOpenDetails: Setter<Record<string, boolean>>;
   confirmDrop: Confirmer;
@@ -121,6 +126,7 @@ type CardEnv = Rpcs & {
   discussErrors: Record<string, string>; setDiscussErrors: Setter<Record<string, string>>; clearDiscussError(key: string): void;
   noteFor: { key: string; option: string } | null; setNoteFor: Setter<{ key: string; option: string } | null>;
   note: string; setNote: Setter<string>;
+  patterns: Record<string, { base: string; text: string }>; setPatterns: Setter<Record<string, { base: string; text: string }>>;
 };
 
 // The autopilot supervisor status of a card: a tag with an icon and its label, bordered in its color for the two states
@@ -402,8 +408,91 @@ function PermissionCard({ p, q }: { p: CardEnv; q: Ask }) {
             }} />
         )}
         {always ? <Btn kind="quiet" label={t("common.cancel")} a11y={t("common.cancel")} onPress={() => confirm.clear()} /> : null}
+        <EditEntryButton p={p} q={q} hidden={always} />
       </>)}
+      <EntryEditor p={p} q={q} />
     </Row>
+  );
+}
+
+// Edit next to Always allow: it opens or closes the entry editor. A command with no pattern has none.
+function EditEntryButton({ p, q, hidden }: { p: CardEnv; q: Ask; hidden: boolean }) {
+  const t = useT();
+  const key = p.cardKey;
+  if (q.pattern === null || hidden) return null;
+  return (
+    <Btn kind="quiet" label={t("needsYou.permission.editEntry")} a11y={t("needsYou.permission.editEntryA11y", { pattern: q.pattern })} expanded={!!p.entryForms[key]} disabled={p.locked || !!p.busy}
+      onPress={() => p.setEntryForms((all) => { const { [key]: open, ...rest } = all; return open ? rest : { ...rest, [key]: entryFormOf(q) }; })} />
+  );
+}
+
+const DECISION_LABEL: Record<PermissionDecision, MessageKey> = { allow: "settings.perm.d.allow", ask: "settings.perm.d.ask", deny: "settings.perm.d.deny" };
+const MATCH_DELAY_MS = 400;
+
+// The match count of the edited pattern over the last 7 days, with whether it covers the pending request. It waits for a pause in
+// typing. An answer counts only for the key it was asked for, and a change of the key drops the answer still in flight.
+function useEntryMatch(repo: string, q: Ask, form: EntryForm): EntryMatch | null {
+  const read = useRpc(permissionMatch);
+  const [answer, setAnswer] = useState<EntryMatch | null>(null);
+  const [guard] = useState(createRequestGuard);
+  const { role, pattern, decision } = form;
+  const key = entryMatchKey(form);
+  useEffect(() => {
+    if (!pattern.trim()) return undefined;
+    const timer = setTimeout(() => {
+      const token = guard.begin();
+      read({ repo, role, pattern: pattern.trim(), decision, run: q.run, request: q.request }).then(
+        (r) => { if (guard.isCurrent(token)) setAnswer({ key, count: r.count, coversRequest: r.coversRequest }); },
+        (e) => { if (guard.isCurrent(token)) setAnswer({ key, error: e instanceof Error ? e.message : String(e) }); },
+      );
+    }, MATCH_DELAY_MS);
+    return () => { clearTimeout(timer); guard.cancel(); };
+  }, [key, guard, read, repo, role, pattern, decision, q.run, q.request]);
+  return answer?.key === key ? answer : null;
+}
+
+// The inline editor of "Always allow": the pattern, the decision, the role and where it is saved, with the 7-day match count.
+// Save stays off until the engine-side check says the pattern covers this request; a refusal of the engine shows on the card.
+function EntryEditor({ p, q }: { p: CardEnv; q: Ask }) {
+  const form = p.entryForms[p.cardKey];
+  return form ? <EntryEditorBody p={p} q={q} form={form} /> : null;
+}
+
+function EntryEditorBody({ p, q, form }: { p: CardEnv; q: Ask; form: EntryForm }) {
+  const { c } = useUi();
+  const t = useT();
+  const { repo, busy } = p;
+  const key = p.cardKey;
+  const match = useEntryMatch(repo, q, form);
+  const set = (patch: Partial<EntryForm>) => p.setEntryForms((all) => ({ ...all, [key]: patchEntryForm(form, patch) }));
+  const close = () => p.setEntryForms((all) => { const { [key]: _open, ...rest } = all; return rest; });
+  const group = (name: string, children: ReactNode) => <View accessibilityRole="radiogroup" accessibilityLabel={name} style={{ flexDirection: "row", flexWrap: "wrap", gap: space[1], alignSelf: "flex-start", backgroundColor: c.surface2, borderRadius: radius.card, padding: optical }}>{children}</View>;
+  const style = { fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted } as const;
+  const ready = entrySaveReady(form, match);
+  const save = () => void p.send(repo, key, () => p.respond({ repo, run: q.run, request: q.request, answer: "always", ...entryRespondFields(form) })).then((ok) => { if (ok) close(); });
+  let status: ReactNode = null;
+  if (form.pattern.trim()) {
+    if (!match) status = <Text accessibilityLiveRegion="polite" style={style}>{t("needsYou.permission.entryCounting")}</Text>;
+    else if ("error" in match) status = <InlineError text={t("needsYou.permission.entryCountFailed", { error: match.error })} />;
+    else status = (
+      <View accessibilityLiveRegion="polite" style={{ gap: space[1] }}>
+        <Text style={{ ...style, color: c.foreground }}>{t("needsYou.permission.entryCount", { count: match.count })}</Text>
+        {match.coversRequest === true ? null : <InlineError text={t("needsYou.permission.entryNoCover")} />}
+      </View>
+    );
+  }
+  return (
+    <View style={{ gap: space[2], paddingLeft: space[7] - space[1] }}>
+      <SettingInput value={form.pattern} onChangeText={(v) => set({ pattern: v })} label={t("settings.perm.pattern")} mono autoFocus />
+      {group(t("settings.perm.decision"), PERMISSION_DECISIONS.map((d) => <ChoiceChip key={d} on={form.decision === d} label={t(DECISION_LABEL[d])} onPress={() => set({ decision: d })} />))}
+      {group(t("settings.perm.roles"), entryRoles(q.role).map((r) => <ChoiceChip key={r} on={form.role === r} label={r === "*" ? t("settings.perm.allRoles") : r} onPress={() => set({ role: r })} />))}
+      {group(t("settings.perm.scope"), (["local", "repo"] as const).map((s) => <ChoiceChip key={s} on={form.scope === s} label={t(s === "local" ? "settings.perm.scopeLocal" : "settings.perm.scopeRepo")} disabled={s === "repo" && form.role === "*"} onPress={() => set({ scope: s })} />))}
+      {status}
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
+        <Btn kind="accent" label={t("needsYou.permission.entrySave")} a11y={t("needsYou.permission.entrySave")} disabled={p.locked || !!busy || !ready} onPress={save} />
+        <Btn kind="quiet" label={t("common.cancel")} a11y={t("common.cancel")} onPress={close} />
+      </View>
+    </View>
   );
 }
 
@@ -419,7 +508,7 @@ function decisionTitle(d: Decision, refLabel: string, role: string | null, title
 function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
   const { c, compact } = useUi();
   const t = useT();
-  const { repo, busy, a, decide, discuss, openMenu, setOpenMenu, openDetails, setOpenDetails, confirmDrop, confirmClose, discussErrors, setDiscussErrors, clearDiscussError, noteFor, setNoteFor, note, setNote } = p;
+  const { repo, busy, a, decide, discuss, openMenu, setOpenMenu, openDetails, setOpenDetails, confirmDrop, confirmClose, discussErrors, setDiscussErrors, clearDiscussError, noteFor, setNoteFor, note, setNote, patterns, setPatterns } = p;
   const sup = useSupervisorRow(p.status);
   const [openInfo, setOpenInfo] = useState<string | null>(null);
   const key = p.cardKey;
@@ -443,7 +532,17 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
   type DecisionOption = (typeof d.options)[number];
   const renderedLabel = (o: DecisionOption) => t.message(o.labelMsg, o.label);
   const renderedEffect = (o: DecisionOption) => t.message(o.effectMsg, o.effect);
+  // A rule-gap card edits the proposed pattern before Allow; the pattern goes only with Allow (ruleGapDecideInput).
+  const ruleGap = d.kind === "rule-gap";
+  const proposed = d.context?.pattern ?? "";
+  const patternDraft = ruleGapDraft(d, patterns[key]);
   const answer = (o: DecisionOption) => {
+    if (ruleGap) {
+      const input = ruleGapDecideInput(d, o.id, patternDraft);
+      if (!input) return;
+      void p.send(repo, key, () => decide({ repo, id: d.id, ...input }), `${d.id}: ${renderedLabel(o)}`);
+      return;
+    }
     if (o.needsNote) {
       setNote("");
       return setNoteFor({ key, option: o.id });
@@ -556,9 +655,18 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
         <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{question}</Text>
         {d.refused ? <InlineError text={t("needsYou.decision.refused", { reason: d.refused })} /> : null}
         {f?.failure?.denials?.length ? <Meta text={t("needsYou.decision.brokerDenied", { list: f.failure.denials.map((x) => `${x.shape} (${x.rule})`).join(", ") })} /> : null}
+        {ruleGap ? (
+          <View style={{ gap: optical }}>
+            <Meta text={t("needsYou.decision.pattern")} />
+            <TextInput key={`${key}:pattern:${proposed}`} defaultValue={patternDraft} onChangeText={(text) => setPatterns((prev) => ({ ...prev, [key]: { base: proposed, text } }))}
+              accessibilityLabel={t("needsYou.decision.patternFor", { id: d.id })} placeholder={t("needsYou.decision.pattern")} autoCapitalize="none" autoCorrect={false}
+              style={{ padding: space[2] + optical, borderRadius: radius.control, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground, fontFamily: MONO, fontSize: compact ? INPUT_FONT_COMPACT : type.title.fontSize }} />
+            {typeof d.context?.count === "number" ? <Meta text={t("needsYou.decision.patternCount", { count: d.context.count })} /> : null}
+          </View>
+        ) : null}
         {renderOptions(choices, (o) => (
           <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: optical, maxWidth: "100%" }}>
-            <Btn kind={primary?.id === o.id ? "accent" : "secondary"} label={optionLabel(o)} a11y={t("needsYou.decision.answerA11y", { id: d.id, label: optionLabel(o), effect: renderedEffect(o) })} disabled={p.locked || !!busy}
+            <Btn kind={primary?.id === o.id ? "accent" : "secondary"} label={optionLabel(o)} a11y={t("needsYou.decision.answerA11y", { id: d.id, label: optionLabel(o), effect: renderedEffect(o) })} disabled={p.locked || !!busy || (ruleGap && !ruleGapDecideInput(d, o.id, patternDraft))}
               onPress={() => answer(o)} />
             {optionalNote(d, o) ? (
               <IconButton icon="MessageSquare" label={t("needsYou.decision.addNoteFor", { label: optionLabel(o) })} expanded={noting?.id === o.id} disabled={p.locked || !!busy}
@@ -742,9 +850,12 @@ export function NeedsYou(p: {
   // on a tab switch while the answer is still on its way (client/kept.ts, client/answered.ts).
   const [noteFor, setNoteFor] = useKept<{ key: string; option: string } | null>("needs:noteFor", null);
   const [note, setNote] = useKept("needs:note", "");
+  // The pattern a user edited on a rule-gap card, per card, with the proposal it was typed for.
+  const [patterns, setPatterns] = useKept<Record<string, { base: string; text: string }>>("needs:patterns", {});
   useSyncExternalStore(answered.subscribe, answered.version);
   // A held issue filing's card: which form is open (edit or decline), the edit fields, the decline note and whether the
   // whole body shows. Kept per card like the other answers.
+  const [entryForms, setEntryForms] = useKept<Record<string, EntryForm>>("needs:entryForms", {});
   const [intake, setIntake] = useKept<Record<string, IntakeState>>("needs:intake", {});
   const setIntakeOf = (key: string, patch: Partial<IntakeState> | null) => setIntake((prev) => {
     const next = { ...prev };
@@ -793,7 +904,7 @@ export function NeedsYou(p: {
   const shown = compact && !more ? entries.slice(0, 2) : entries;
   const busy = a.busy;
   // An answer takes its card out of Needs you at once (client/answered.ts); a refusal brings the card back with the server's message.
-  const send = (repo: string, key: string, fn: () => Promise<{ message?: string }>, done: string) => {
+  const send = (repo: string, key: string, fn: () => Promise<{ message?: string }>, done?: string) => {
     const source = p.sources.find((s) => s.repo === repo);
     if (!source || actionsLocked(source)) return Promise.resolve(false);
     const id = answered.answer(repo, key.slice(repo.length + 1));
@@ -808,9 +919,9 @@ export function NeedsYou(p: {
     decide, discuss, respond, now, busy, a, openAgent: p.openAgent, canOpenReview: p.canOpenReview, onOpenReview: p.onOpenReview,
     openFollowUp: (repo: string, id: string, cardKey: string) => { markSeen(repo, id, cardKey); p.onOpenFollowUp(repo, id); },
     send, failure, strong, actions,
-    qSel, setQSel, qText, setQText, qReset, setQReset, intake, setIntakeOf, confirm,
+    qSel, setQSel, qText, setQText, qReset, setQReset, intake, setIntakeOf, confirm, entryForms, setEntryForms,
     openMenu, setOpenMenu, openDetails, setOpenDetails, confirmDrop, confirmClose,
-    discussErrors, setDiscussErrors, clearDiscussError, noteFor, setNoteFor, note, setNote,
+    discussErrors, setDiscussErrors, clearDiscussError, noteFor, setNoteFor, note, setNote, patterns, setPatterns,
   };
   const row = (e: NeedsEntry, i: number) => {
     const repo = "card" in e ? e.card.src.repo : e.repo;

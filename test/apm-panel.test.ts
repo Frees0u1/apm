@@ -10,7 +10,7 @@ import { createLineReader } from "../server/line.ts";
 import { t } from "../client/i18n/index.ts";
 import { localDayStart, otherRepoNeeds, sidebarView } from "../client/sidebarView.ts";
 import { createRunsTracker, type FetchRunsSections, type PageResult, type SectionsSnap } from "../client/runsSections.ts";
-import { configExplain, engineStatus, forYouFeed, inbox, notifyLog, outboxList, profileDiff, queuedJobsFor, quotaHistory, runsFeed, runtimeFeed, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume } from "../shared/contracts.ts";
+import { configExplain, decideRpc, engineStatus, forYouFeed, inbox, notifyLog, outboxList, profileDiff, queuedJobsFor, quotaHistory, runsFeed, runtimeFeed, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume } from "../shared/contracts.ts";
 import {
   canCancel, canStepDown, capacityOverride, capacityRows, stepMin, stepText, stepValue, eventText, changeErrors, attentionLabelCount, clock, configRows, engineHeader, filterRuns, formatNonBlockingWait, isCurrent, joinPage, livePanelSchema, needsAttention, panelSchema, parseNonBlockingWait, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeEntrySchema, runtimeWhat, holdRelease, holdWho, splitHolds, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, runSlots, slotRuns, endedRuns, runCaption, slotWhere, cellPlan, runsEmpty, sourceBadge, userWaitSuspendedRuns,
   decisionSchema, engineStatusSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, mergeEntrySchema, prCardMeta, mergeQueueSchema, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
@@ -123,6 +123,20 @@ test("apm server: every write checks the repository, runs the CLI in the checkou
   ]);
   assert.equal(f.nudges(), 5);
   await assert.rejects(apm.cancel("acme/empty", "r1"), /No checkout of acme\/empty/);
+});
+
+test("apm server: decide adds --pattern only when a pattern is set, and decideRpc takes it as optional", async () => {
+  assert.equal(decideRpc.input.safeParse({ repo: "acme/widgets", id: "d-1", option: "allow" }).success, true);
+  assert.deepEqual(decideRpc.input.parse({ repo: "acme/widgets", id: "d-1", option: "allow", pattern: "git fetch *" }).pattern, "git fetch *");
+  const f = fakes();
+  const apm = createApm(f.deps);
+  await apm.decide("acme/widgets", "d-1", "allow", undefined, "uv run pytest *");
+  await apm.decide("acme/widgets", "d-1", "ignore");
+  assert.deepEqual(f.calls.map((c) => c.args), [
+    ["decide", "d-1", "allow", "--pattern", "uv run pytest *", "--by", "alice"],
+    ["decide", "d-1", "ignore", "--by", "alice"],
+  ]);
+  for (const c of f.calls) for (const a of c.args.filter((x) => x.startsWith("--"))) assert.ok(a in FLAGS.decide, `decide does not accept ${a}`);
 });
 
 test("apm server: pause, resume and close run `apm-flow work` with --by; close needs a reason", async () => {
@@ -2274,6 +2288,32 @@ test("apm server: compact status event omits outbox, models and window histories
   await assert.rejects(apm.quotaHistory("evil/repo", "agy"), /not one of the configured repositories/);
   ctl1.abort();
   ctl2.abort();
+});
+
+test("apm server: Always allow sends no entry flag; the card's editor sends --pattern, --decision, --role and --scope; the match count is a read", async () => {
+  const f = fakes();
+  f.outputs["permissions match --role implementer --pattern npm pack * --decision allow --run r1 --request q1 --json"] = { count: 2, window: "7d", coversRequest: true };
+  f.outputs["permissions match --role * --pattern npm * --json"] = { count: 0, window: "7d", coversRequest: null };
+  const apm = createApm(f.deps);
+  await apm.permission("acme/widgets", "r1", "q1", "always");
+  await apm.permission("acme/widgets", "r1", "q1", "always", undefined, undefined, undefined, undefined, {});
+  await apm.permission("acme/widgets", "r1", "q1", "always", undefined, undefined, undefined, undefined, { pattern: "npm pack *", decision: "deny", role: "*", scope: "local" });
+  for (const c of f.calls) {
+    for (const a of c.args.filter((x) => x.startsWith("--"))) assert.ok(a in FLAGS["engine permission"], `engine permission does not accept ${a}`);
+  }
+  assert.deepEqual(f.calls.map((c) => c.args), [
+    ["engine", "permission", "r1", "q1", "always", "--by", "alice"],
+    ["engine", "permission", "r1", "q1", "always", "--by", "alice"],
+    ["engine", "permission", "r1", "q1", "always", "--pattern", "npm pack *", "--decision", "deny", "--role", "*", "--scope", "local", "--by", "alice"],
+  ]);
+  f.calls.length = 0;
+  assert.deepEqual(await apm.permissionMatch("acme/widgets", { role: "implementer", pattern: "npm pack *", decision: "allow", run: "r1", request: "q1" }), { count: 2, window: "7d", coversRequest: true });
+  assert.deepEqual(await apm.permissionMatch("acme/widgets", { role: "*", pattern: "npm *" }), { count: 0, window: "7d", coversRequest: null });
+  assert.equal(f.calls.every((c) => !c.args.includes("--by")), true, "the count is a read");
+  for (const c of f.calls) {
+    for (const a of c.args.filter((x) => x.startsWith("--"))) assert.ok(a in FLAGS["permissions match"], `permissions match does not accept ${a}`);
+  }
+  await assert.rejects(apm.permissionMatch("acme/other", { role: "*", pattern: "x" }), /not one of the configured repositories/);
 });
 
 test("apm server: with delta: true a feed pushes the first event full with seq 1, then only what changed; without it every push is full (#2145)", async () => {

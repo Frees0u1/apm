@@ -176,6 +176,8 @@ const out = {
   "apm.follow-up.seen": { ok: true, message: "ok" },
   // The match count of the Add permission entry sheet. The names are strings so a --ref run still builds against a base without the RPC.
   "apm.permissions.replay": { matched: 3, total: 41, unjudged: 0, skipped: 0 },
+  // The match count of the entry editor on a permission card (`--open "Edit entry"` shows it open).
+  "apm.permissions.match": { count: 4, window: "7d", coversRequest: true },
   "apm.permissions.entry.add": { ok: true, message: "added" },
   // The review sheet of the first PR to review: a long summary, so the pinned footer is visible, and the actions it can take.
   [prSummary.name]: {
@@ -441,6 +443,15 @@ const inboxAll = inboxSchema.parse(scenario === "quiet" || scenario.startsWith("
     id: "d-9", kind: "rule-gap", title: "implementer: git fetch", question: "Denied 3 times in the last 24h (policy:default-deny). Allow `git fetch *`?",
     facts: null, ref: null, run: null, agentId: null, at: ago(12 * minute), maintainerOnly: true,
     context: { role: "implementer", shape: "git fetch", pattern: "git fetch *", count: 3, rule: "policy:default-deny" },
+    options: [
+      { id: "allow", label: "Allow", effect: "Add this permission grant" },
+      { id: "ignore", label: "Ignore", effect: "Close; do not ask again for this shape" },
+    ],
+    recommendation: null,
+  }, {
+    id: "d-9b", kind: "rule-gap", title: "implementer: uv run pytest", question: "Allowed once 3 times in the last 24h (once). Allow `uv run pytest *`?",
+    facts: null, ref: null, run: null, agentId: null, at: ago(9 * minute), maintainerOnly: true,
+    context: { role: "implementer", shape: "uv run pytest", pattern: "uv run pytest *", count: 3, rule: "once" },
     options: [
       { id: "allow", label: "Allow", effect: "Add this permission grant" },
       { id: "ignore", label: "Ignore", effect: "Close; do not ask again for this shape" },
