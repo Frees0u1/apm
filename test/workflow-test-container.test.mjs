@@ -353,8 +353,9 @@ const note = (t) => fs.appendFileSync(log, t + "\\n");
 const runtime = {
   probe: async () => ({ ok: true }),
   list: async () => [],
-  // mode "build": the image build waits until a signal ends the wrapper
-  build: async () => (note("build"), mode === "build" ? new Promise(() => {}) : { ok: true }),
+  // mode "build": the image build waits until a signal ends the wrapper. A timer keeps the event loop alive, as the real
+  // build process does; without it Node ends a program that waits on a promise that never settles.
+  build: async () => (note("build"), mode === "build" ? new Promise(() => setInterval(() => {}, 1000)) : { ok: true }),
   cp: async () => note("cp"),
   rm: async (n) => note("rm " + n),
   stop: (n) => note("stop " + n),
