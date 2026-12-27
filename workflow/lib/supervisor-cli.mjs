@@ -202,7 +202,7 @@ function ack({ dir, rest, paseoAgentId, option, fail, print }) {
   const by = paseoAgentId ? `supervisor:${paseoAgentId}` : (process.env.USER || "maintainer");
   let res;
   try {
-    res = ackSupervisorEvents(stateOf(dir), ids, { by, reason: option("--reason", ""), skipApproval: option("--skip-approval", "") });
+    res = ackSupervisorEvents(stateOf(dir), ids, { by, reason: option("--reason", ""), skipApproval: option("--skip-approval", ""), enforceApproval: true });
   } catch (e) {
     if (e?.code === "SKIP_APPROVAL_REQUIRED") return fail(e.message);
     throw e;

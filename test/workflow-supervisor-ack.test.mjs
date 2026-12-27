@@ -12,6 +12,7 @@ import { recordQuotaRejection } from "../workflow/lib/engine/recovery.mjs";
 import { briefSupervisor, supervisorChoice } from "../workflow/lib/engine/supervisor-agent.mjs";
 import {
   ACK_TOMBSTONE_MS,
+  ackQuietPeriod,
   ackSupervisorEvents,
   commitSupervisorDelivery,
   evaluateSupervisor,
@@ -706,7 +707,8 @@ const rv = (login, state, commit) => ({ login, approved: state === "APPROVED", c
 rv.n = 0;
 const reviewSnap = (...reviewItems) => ({ issues: [{ number: 5, labels: ["Blocked"] }], prs: [{ number: 7, headRefOid: HEAD, isDraft: false, labels: [], complete: true, reviewDecision: "APPROVED", reviewItems }] });
 const reviewPanel = { ...panel, toApprove: [{ pr: 7, head: HEAD.slice(0, 7) }], runs: [] };
-const reviewEvent = (dir, snap, e = { ...engineOf(dir), config: { ...base, root: dir, maintainers: ["alice"] } }) => {
+const cliAck = (st, ids, opts) => ackSupervisorEvents(st, ids, { enforceApproval: true, ...opts });
+const reviewEvent = (dir, snap, e ={ ...engineOf(dir), config: { ...base, root: dir, maintainers: ["alice"] } }) => {
   createRun(filesState(dir), { v: 2, run: "ver-1", ref: { issue: 5, pr: 7 }, times: { admitted: new Date(T0 - 1000).toISOString() }, role: "verifier", state: "recorded", targetHead: HEAD, result: { status: "pass", head: HEAD } }, T0 - 1000);
   const out = evaluateSupervisor(e, { panel: reviewPanel, snap, mode: "autopilot", now: T0 });
   return out.fresh.find((x) => x.kind === "review");
@@ -739,8 +741,8 @@ test("a plain ack of a verified review that is not approved on its head is refus
   const eventsBefore = readEvents(dir).length;
 
   // The batch is refused as a whole: the unblocked id stays unacked too, and no supervisor.ack is written.
-  assert.throws(() => ackSupervisorEvents(st, [other.key, x.key], { by: "supervisor:a1", reason: "handled", now: T0 + 1 }), (e) => e.message.includes(x.key) && e.message.includes("--skip-approval"));
-  assert.throws(() => ackSupervisorEvents(st, [x.key], { by: "supervisor:a1", skipApproval: "   ", now: T0 + 1 }), /--skip-approval/);
+  assert.throws(() => cliAck(st, [other.key, x.key], { by: "supervisor:a1", reason: "handled", now: T0 + 1 }), (e) => e.message.includes(x.key) && e.message.includes("--skip-approval"));
+  assert.throws(() => cliAck(st, [x.key], { by: "supervisor:a1", skipApproval: "   ", now: T0 + 1 }), /--skip-approval/);
   assert.equal(ledgerOn(dir)[x.key].acked, null);
   assert.equal(ledgerOn(dir)[other.key].acked, null);
   assert.equal(readEvents(dir).filter((e) => e.kind === "supervisor.ack").length, 0);
@@ -749,7 +751,7 @@ test("a plain ack of a verified review that is not approved on its head is refus
   assert.equal(evaluateSupervisor({ ...engineOf(dir, () => T0 + RETRY + 1), config: { ...base, root: dir, maintainers: ["alice"] } }, { panel: reviewPanel, snap: reviewSnap(rv("alice", "APPROVED", OLDER)), mode: "autopilot", now: T0 + RETRY + 1 }).fresh.some((y) => y.key === x.key), true);
 
   // The skip reason is kept apart from `reason`, and only for the id that needed it.
-  assert.deepEqual(ackSupervisorEvents(st, [other.key, x.key, x.key], { by: "supervisor:a1", reason: "handled", skipApproval: "approve ran: already approved on aaaaaaa", now: T0 + 2 }).acked.sort(), [other.key, x.key].sort());
+  assert.deepEqual(cliAck(st, [other.key, x.key, x.key], { by: "supervisor:a1", reason: "handled", skipApproval: "approve ran: already approved on aaaaaaa", now: T0 + 2 }).acked.sort(), [other.key, x.key].sort());
   assert.equal(ledgerOn(dir)[x.key].acked.skipApproval, "approve ran: already approved on aaaaaaa");
   assert.equal(ledgerOn(dir)[x.key].acked.reason, "handled");
   assert.equal("skipApproval" in ledgerOn(dir)[other.key].acked, false);
@@ -786,4 +788,34 @@ test("apm-flow supervisor ack refuses an unapproved verified review and takes --
   run([x.key, "--skip-approval", "the head is approved already"], "the head is approved already");
   assert.equal(out[0], `acked: ${x.key}; already acked: none`);
   assert.equal(ledgerOn(dir)[x.key].acked.skipApproval, "the head is approved already");
+});
+
+test("the engine's quiet-period ack of an unapproved verified review is never refused (#2306 review finding 1)", (t) => {
+  const dir = tmp(t);
+  const x = reviewEvent(dir, reviewSnap(rv("alice", "APPROVED", OLDER)));
+  assert.equal(ledgerOn(dir)[x.key].subject.approvedOnHead, false);
+  const res = ackQuietPeriod(engineOf(dir), [x.key], T0 + 1);
+  assert.deepEqual(res.acked, [x.key]);
+  assert.equal(ledgerOn(dir)[x.key].acked.reason, "quiet-period");
+  assert.equal("skipApproval" in ledgerOn(dir)[x.key].acked, false);
+});
+
+test("the ledger subject keeps the verdict of the full run list on later ticks, when the panel's own run list is empty (#2306 review finding 2)", (t) => {
+  const dir = tmp(t);
+  const e = { ...engineOf(dir), config: { ...base, root: dir, maintainers: ["alice"] } };
+  const x = reviewEvent(dir, reviewSnap(rv("alice", "APPROVED", OLDER)), e);
+  evaluateSupervisor(e, { panel: reviewPanel, snap: reviewSnap(rv("alice", "APPROVED", OLDER)), mode: "autopilot", now: T0 + 1 });
+  assert.equal(ledgerOn(dir)[x.key].subject.verdict, "pass");
+  assert.throws(() => cliAck(stateOf(dir), [x.key], { by: "supervisor:a1", now: T0 + 2 }), /--skip-approval/);
+});
+
+test("approvedOnHead depends on the reviews being complete, not on a long comment thread (#2306 review finding 3)", (t) => {
+  const withFlags = (flags) => {
+    const snap = reviewSnap(rv("alice", "APPROVED", OLDER));
+    Object.assign(snap.prs[0], flags);
+    return reviewEvent(tmp(t), snap);
+  };
+  assert.equal(withFlags({ complete: false, reviewsComplete: true }).proof.approvedOnHead, false);
+  assert.equal("approvedOnHead" in withFlags({ complete: false, reviewsComplete: false }).proof, false);
+  assert.equal("approvedOnHead" in withFlags({ complete: false }).proof, false, "an older snapshot falls back to complete");
 });
