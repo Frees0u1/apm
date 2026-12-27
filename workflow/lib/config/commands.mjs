@@ -519,7 +519,8 @@ export function legacyWarning(store) {
   const rules = old.length - grants;
   if (!old.length) return undefined;
   const parts = [grants ? `${grants} grant(s) in permissions.yml` : "", rules ? `${rules} rule(s) with no id` : ""].filter(Boolean);
-  return `warning: old permission formats in use: ${parts.join(" and ")}. They keep working and no file was changed. To migrate: give each rule an \`id:\` in its file, and add new ask and deny entries with \`apm-flow permissions entry add\`.`;
+  const how = [grants ? "run `apm-flow migrate --apply` to move the grants to allow entries" : "", rules ? "give each rule an `id:` in its file" : ""].filter(Boolean).join(", and ");
+  return `warning: old permission formats in use: ${parts.join(" and ")}. They keep working and no file was changed. To migrate: ${how}. Add new ask and deny entries with \`apm-flow permissions entry add\`.`;
 }
 
 // --- permission entries (permissions entry add|list|edit|remove)
@@ -589,6 +590,24 @@ export function grantRevoke(store, id, { by } = {}) {
 }
 
 // --- migrate
+// The permission step: grants of permissions.yml to allow entries. Both modes warn about the older versions.
+export const GRANT_MIGRATION_WARNING = "warning: apm-flow before 0.7.4 reads only `grants` and ignores `entries`, so it loses the moved allows. Update every machine that reads this permissions.yml first.";
+function planPermissions(store) {
+  try {
+    return { repo: store.slug, ...store.migrateGrants(), errors: [] };
+  } catch (e) {
+    return { repo: store.slug, items: [], skipped: [], errors: [firstLine(e)] };
+  }
+}
+const permissionsIsEmpty = (p) => !p.items.length && !p.skipped.length && !p.errors.length;
+function formatPermissions(p, { applied = false } = {}) {
+  if (permissionsIsEmpty(p)) return "";
+  const moves = p.items.filter((i) => i.action === "move").length;
+  const merges = p.items.length - moves;
+  const lines = p.items.map((i) => `  ${i.grant.id ?? "(no id)"}  ${i.action === "move" ? `${applied ? "moved" : "moves"} to entry ${i.id}` : `${applied ? "removed" : "removes"} (same as entry ${i.id})`}  ${i.grant.role}: ${i.grant.pattern}`);
+  const head = `${p.repo}: permission grants: ${p.items.length} ${applied ? "migrated" : "to migrate"} (${moves} to allow entries, ${merges} already entries)`;
+  return [p.items.length ? head : null, ...lines, ...p.skipped.map((s) => `  ${s}  skipped: no role or pattern`), ...p.errors.map((e) => `  ${p.repo}: ${e}`), p.items.length ? GRANT_MIGRATION_WARNING : null].filter(Boolean).join("\n");
+}
 const githubFor = (dir) => (repoSlug(dir).startsWith("local/") ? null : makeGh(dir));
 const storeOf = (r) => new ConfigStore({ root: r.path, slug: r.slug });
 // Two independent parts. The v1 import (profile, runtime, runs) runs unless a profile is active and no v1 file exists:
@@ -612,6 +631,8 @@ export function migrate(store, { apply = false, force = false, name = "default",
   const capacity = ready.map((r, i) => planCapacity(targets[i].store, { gh: r.ctx.gh }));
   // The language key (migrate-language.mjs): the example file only.
   const language = ready.map((r, i) => planLanguage(targets[i].store, { gh: r.ctx.gh }));
+  // The grants of permissions.yml (store.migrateGrants): a dry run reads the file and writes nothing.
+  const permissions = targets.map((t) => planPermissions(t.store));
   if (!apply) {
     const v1 = wantV1 ? planMigration(store, { name, primary, stateDir }) : null;
     // The config of this checkout still names the old state until the rename ran, so the v1 check cannot pass yet.
@@ -619,8 +640,8 @@ export function migrate(store, { apply = false, force = false, name = "default",
       v1.blockers = [];
       v1.notes.push("the v1 import checks the config after the other migration steps");
     }
-    const out = [v1 ? formatMigration(v1) : null, ...ready.map((r) => formatReady(r.plan)), ...capacity.map((c) => formatCapacity(c)), ...language.map((l) => formatLanguage(l))].filter(Boolean).join("\n");
-    return json ? { json: { applied: false, ...(v1 ?? {}), ready: ready.map((r) => r.plan), capacity, language } } : { out };
+    const out = [v1 ? formatMigration(v1) : null, ...ready.map((r) => formatReady(r.plan)), ...capacity.map((c) => formatCapacity(c)), ...language.map((l) => formatLanguage(l)), ...permissions.map((p) => formatPermissions(p))].filter(Boolean).join("\n");
+    return json ? { json: { applied: false, ...(v1 ?? {}), ready: ready.map((r) => r.plan), capacity, language, permissions, ...(permissions.some((p) => p.items.length) ? { warnings: [GRANT_MIGRATION_WARNING] } : {}) } } : { out };
   }
   // The state rename first: the v1 import checks the config, which is invalid until the rename ran, and one failure
   // never stops the other.
@@ -648,6 +669,21 @@ export function migrate(store, { apply = false, force = false, name = "default",
       lines.push(formatLanguage(language[i], { applied: true }));
     } catch (e) {
       failed.push(String(e.message));
+    }
+  });
+  const permissionsDone = [];
+  targets.forEach((t, i) => {
+    if (permissionsIsEmpty(permissions[i])) return;
+    if (permissions[i].errors.length) {
+      failed.push(`${permissions[i].repo}: permission grants: ${permissions[i].errors[0]}`);
+      return;
+    }
+    try {
+      const done = { repo: permissions[i].repo, ...t.store.migrateGrants({ apply: true, by }), errors: [] };
+      permissionsDone.push(done);
+      lines.push(formatPermissions(done, { applied: true }));
+    } catch (e) {
+      failed.push(`${permissions[i].repo}: permission grants: ${firstLine(e)}`);
     }
   });
   for (const r of ready) {
@@ -680,5 +716,5 @@ export function migrate(store, { apply = false, force = false, name = "default",
   if (!failed.length) lines.push("Next: apm-flow doctor, restart the agent sessions (they hold the old skills), then apm-flow resume (in each repository you paused).");
   else lines.push(`${failed.length} repository step(s) failed: fix the cause and run again; do not resume dispatch yet.`);
   const exit = failed.length ? 1 : 0;
-  return json ? { json: { applied: true, ...(v1 ?? {}), done, ready: results, capacity: capacityDone, language: languageDone, failed }, exit } : { out: lines.join("\n"), exit };
+  return json ? { json: { applied: true, ...(v1 ?? {}), done, ready: results, capacity: capacityDone, language: languageDone, permissions: permissionsDone, ...(permissionsDone.some((p) => p.items.length) ? { warnings: [GRANT_MIGRATION_WARNING] } : {}), failed }, exit } : { out: lines.join("\n"), exit };
 }
