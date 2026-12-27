@@ -69,15 +69,20 @@ function claimPrune(dir, opts) {
     if (e.code === "EEXIST" && opts.now - fs.lstatSync(lock).mtimeMs >= opts.intervalMs) fs.unlinkSync(lock);
     return false;
   }
-  if (stampFresh(stamp, opts)) {
-    fs.unlinkSync(lock);
-    return false;
+  try {
+    if (stampFresh(stamp, opts)) {
+      fs.unlinkSync(lock);
+      return false;
+    }
+    const at = new Date(opts.now);
+    fs.rmSync(stamp, { force: true }); // a link or a stale file: remove the name, never write through it
+    fs.writeFileSync(stamp, "", { flag: "wx" });
+    fs.utimesSync(stamp, at, at);
+    return true;
+  } catch (e) {
+    fs.rmSync(lock, { force: true }); // the claim failed: release the lock now, not after the dead-lock time
+    throw e;
   }
-  const at = new Date(opts.now);
-  fs.rmSync(stamp, { force: true }); // a link or a stale file: remove the name, never write through it
-  fs.writeFileSync(stamp, "", { flag: "wx" });
-  fs.utimesSync(stamp, at, at);
-  return true;
 }
 
 // Removes the entries of the compile cache `dir` that are older than `maxAgeMs` (by mtime: Node writes an entry once), then

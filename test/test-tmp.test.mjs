@@ -204,6 +204,14 @@ test("pruneCompileCache: a stamp that is a link is replaced, and its target is n
   assert.notEqual(fs.statSync(target).mtimeMs, NOW, "the target times are not set");
 });
 
+test("pruneCompileCache: a claim that fails after the lock was taken releases the lock and is no error", () => {
+  const { dir, sub } = cacheWith("v1", [2 * DAY]);
+  fs.mkdirSync(path.join(dir, PRUNE_STAMP)); // a folder where the stamp belongs: the stamp cannot be replaced
+  assert.deepEqual(pruneCompileCache({ dir, now: NOW }), { ran: false, removed: 0 });
+  assert.ok(!fs.existsSync(path.join(dir, PRUNE_LOCK)), "no lock is left behind");
+  assert.equal(fs.readdirSync(sub).length, 1);
+});
+
 test("pruneCompileCache: never follows a link and never removes a link target", () => {
   const { dir, sub } = cacheWith("v1", [2 * DAY]);
   const outside = base();
