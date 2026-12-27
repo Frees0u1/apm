@@ -68,10 +68,9 @@ function claimPrune(dir, { now, intervalMs, uid }) {
     }
   }
   const at = new Date(now);
-  for (const file of [lock, stamp]) {
-    if (file === stamp) fs.writeFileSync(file, "");
-    fs.utimesSync(file, at, at);
-  }
+  fs.writeFileSync(stamp, "");
+  fs.utimesSync(lock, at, at);
+  fs.utimesSync(stamp, at, at);
   return true;
 }
 

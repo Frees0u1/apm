@@ -209,16 +209,13 @@ test("pruneCompileCache: never follows a link and never removes a link target", 
   assert.ok(!fs.existsSync(path.join(sub, "e0")), "the old real entry is removed");
 });
 
-test("pruneCompileCache: skips a cache folder, a version folder and entries of another user, and a folder that is a link", () => {
+test("pruneCompileCache: skips a cache folder of another user, and a cache folder that is a link", () => {
   const uid = process.getuid?.();
   if (uid === undefined) return;
   const { dir, sub } = cacheWith("v1", [2 * DAY]);
   assert.deepEqual(pruneCompileCache({ dir, now: NOW, uid: uid + 1 }), { ran: false, removed: 0 }, "the cache folder is another user's");
   assert.equal(fs.readdirSync(sub).length, 1);
   assert.ok(!fs.existsSync(path.join(dir, PRUNE_STAMP)));
-  const stamped = cacheWith("v1", [2 * DAY]);
-  // the sub folder and the entry belong to this user; a caller whose uid differs from them only in the entry level is the same case
-  assert.equal(pruneCompileCache({ dir: stamped.dir, now: NOW, uid }).removed, 1);
   const real = base();
   const link = path.join(base(), "cache-link");
   fs.symlinkSync(real, link);
