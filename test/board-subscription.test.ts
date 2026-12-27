@@ -97,7 +97,7 @@ test("heartbeat helpers identify heartbeats and withHeartbeat accepts both paylo
   assert.throws(() => schema.parse({ wrong: true }));
 });
 
-test("an onEvent that returns resubscribe opens the next attempt at once, and that attempt's first event is delivered (#2145)", () => {
+test("an onEvent that returns resubscribe opens the next attempt after the backoff, and that attempt's first event is delivered (#2145, #2256)", () => {
   const fc = createFakeClock();
   const transport = createFakeTransport();
   const received: unknown[] = [];
@@ -110,12 +110,56 @@ test("an onEvent that returns resubscribe opens the next attempt at once, and th
   transport.current().observer.event({ n: 1 });
   assert.equal(transport.handles.length, 1);
   transport.current().observer.event({ bad: true });
-  assert.equal(transport.handles.length, 2, "a new subscription opens with no backoff");
+  assert.equal(transport.handles.length, 1, "the new subscription waits for the backoff");
+  fc.advance(BACKOFF_BASE_MS - 1);
+  assert.equal(transport.handles.length, 1);
+  fc.advance(1);
+  assert.equal(transport.handles.length, 2);
   assert.equal(transport.handles[0].closed, true);
   transport.current().observer.opened();
   transport.current().observer.event({ n: 2 });
   assert.deepEqual(received, [{ n: 1 }, { bad: true }, { n: 2 }]);
   assert.equal(driver.getState().status, "live");
+});
+
+test("a delta that does not fit backs off like a dropped feed: full events do not reset it, an applied delta does, retry stays immediate (#2256)", () => {
+  const fc = createFakeClock();
+  const transport = createFakeTransport();
+  const driver = createBoardSubscriptionDriver({
+    subscribe: transport.subscribe,
+    onEvent: (e) => ((e as { kind?: string }).kind === "bad" ? "resubscribe" : (e as { kind?: string }).kind === "delta" ? "delta" : undefined),
+    clock: fc.clock,
+  });
+  const live = () => { transport.current().observer.opened(); transport.current().observer.event({ kind: "full" }); };
+  live();
+  const waits = [1_000, 2_000, 4_000, 8_000, 16_000, BACKOFF_CAP_MS, BACKOFF_CAP_MS];
+  for (const [i, wait] of waits.entries()) {
+    const before = transport.handles.length;
+    transport.current().observer.event({ kind: "bad" });
+    // A resync while the wait runs, a heartbeat and a full event of the open subscription change nothing.
+    transport.current().observer.event({ kind: "bad" });
+    transport.current().observer.event(heartbeatEvent());
+    transport.current().observer.event({ kind: "full" });
+    fc.advance(wait - 1);
+    assert.equal(transport.handles.length, before, `step ${i} still waits at ${wait - 1} ms`);
+    fc.advance(1);
+    assert.equal(transport.handles.length, before + 1, `step ${i} subscribes after ${wait} ms`);
+    live();
+  }
+  transport.current().observer.event({ kind: "delta" });
+  const before = transport.handles.length;
+  transport.current().observer.event({ kind: "bad" });
+  fc.advance(BACKOFF_BASE_MS - 1);
+  assert.equal(transport.handles.length, before);
+  fc.advance(1);
+  assert.equal(transport.handles.length, before + 1, "an applied delta starts the backoff from its base");
+  live();
+  transport.current().observer.event({ kind: "bad" });
+  driver.retry();
+  assert.equal(transport.handles.length, before + 2, "a manual retry opens at once");
+  fc.advance(LIVENESS_MS - 1);
+  assert.equal(transport.handles.length, before + 2, "and the wait of the resync is gone");
+  driver.stop();
 });
 
 test("close without error resubscribes with backoff and delivers again without reload", () => {
