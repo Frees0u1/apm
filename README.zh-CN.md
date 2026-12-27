@@ -28,7 +28,7 @@
 
 ## 一条需求怎么变成合入的代码
 
-![一条需求从 Ready 到合入：规划、开发、评审、验证四个角色接力，引擎驱动每一步，你批准一个确定的提交。下方：Idle 模式下由你回答所有请求，Copilot 模式下 supervisor 给建议，Autopilot 模式下 supervisor 处理常规请求](docs/assets/readme-delivery-flow-zh-CN.png)
+![一条需求的进度条，从就绪到合入。进度条下方是各个 Agent，上方是你和 supervisor。Idle 模式下 supervisor 待命、不耗 token；Copilot 模式下它在询问和审批节点给建议；Autopilot 模式下它自动审批，重要事项仍由你决定](docs/assets/readme-delivery-flow-zh-CN.png)
 
 1. **派工**：把 Issue 放进 `Ready`，引擎按优先级和依赖关系挑选，并为它启动智能体。[^dispatch]
 2. **开发与评审**：智能体在独立的 Git worktree 里写代码、跑测试、开 PR，再由其他智能体评审和验证。
