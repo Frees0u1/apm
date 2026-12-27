@@ -700,7 +700,7 @@ export function createApm(deps: ApmDeps) {
     forgetRepo,
     read,
     async config(repo: string): Promise<ConfigView> {
-      const view = (await pollRead(repo, "config-view")) as { sources: unknown; profiles: unknown; grants: unknown };
+      const view = (await pollRead(repo, "config-page")) as { sources: unknown; profiles: unknown; grants: unknown };
       const { profiles, grants } = view;
       const s = view.sources as { profile: { name: string } | null; revision: string; config: Record<string, unknown>; sources: Record<string, unknown>; warnings: string[]; errors: string[] };
       const list = (profiles as { profiles: { name: string; kind: string; active: boolean; file: string }[] }).profiles;

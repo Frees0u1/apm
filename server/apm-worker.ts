@@ -11,7 +11,7 @@ import { ignore } from "../shared/ignore.mjs";
 import { isLoadFailure } from "./engine-host.ts";
 
 type PanelPartOp = "panel-status" | "panel-inbox" | "panel-runs" | "panel-runtime" | "panel-sidebar";
-export type WorkerOp = "panel-live" | PanelPartOp | "merge-queue" | "runs" | "config-view" | "permission-view";
+export type WorkerOp = "panel-live" | PanelPartOp | "merge-queue" | "runs" | "config-view" | "config-page" | "permission-view";
 export type RunsArgs = { all?: boolean; attention?: boolean; since?: string; before?: string; limit?: number };
 export type ReadArgs = RunsArgs | Record<string, never>;
 
@@ -41,7 +41,7 @@ export function fallbackArgs(op: WorkerOp, args: ReadArgs = {}): string[] {
   if (op === "panel-live") return ["engine", "panel", "--live", "--json"];
   if (op.startsWith("panel-")) return ["engine", "panel", "--live", "--part", op.slice("panel-".length), "--json"];
   if (op === "merge-queue") return ["engine", "merge-queue", "--json"];
-  if (op === "config-view" || op === "permission-view") return ["config", "--view", "--json"];
+  if (op === "config-view" || op === "config-page" || op === "permission-view") return ["config", "--view", "--json"];
   const a = args as RunsArgs;
   return [
     "engine", "runs", "--rows", "--json",
@@ -217,6 +217,28 @@ export function createApmWorker(deps: ApmWorkerDeps) {
     return send(w, op, args);
   }
 
+  async function read(checkout: string, op: WorkerOp, args: ReadArgs = {}): Promise<unknown> {
+    if (!stopped) {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          return await viaWorker(checkout, op, args);
+        } catch (e) {
+          // An older `engine serve` does not know a newer op, and a restart would not help. The page read of such a worker is
+          // `config-view`, which also carries the lists (the schema drops them). Any other new op takes the one-shot CLI.
+          const unknownOp = e instanceof WorkerReply && e.message === `unknown op ${op}`;
+          if (unknownOp && op === "config-page") return read(checkout, "config-view", args);
+          if (unknownOp) {
+            deps.log(`apm worker: ${(e as Error).message}; one-shot run`);
+            break;
+          }
+          if (!(e instanceof WorkerGone)) throw e;
+          deps.log(`apm worker: ${e.message}${attempt ? "; one-shot run" : "; restarting"}`);
+        }
+      }
+    }
+    return parseCliJson(() => deps.fallback(checkout, fallbackArgs(op, args)));
+  }
+
   return {
     // Starts a worker for each checkout ahead of the first read and ends the worker of any checkout not listed.
     // A failure is logged and never thrown: the next read starts the worker again or takes the one-shot run.
@@ -237,24 +259,7 @@ export function createApmWorker(deps: ApmWorkerDeps) {
         }
       }));
     },
-    async read(checkout: string, op: WorkerOp, args: ReadArgs = {}): Promise<unknown> {
-      if (!stopped) {
-        for (let attempt = 0; attempt < 2; attempt++) {
-          try {
-            return await viaWorker(checkout, op, args);
-          } catch (e) {
-            // An older `engine serve` does not know a newer op: the one-shot CLI answers it, and a restart would not help.
-            if (e instanceof WorkerReply && e.message === `unknown op ${op}`) {
-              deps.log(`apm worker: ${e.message}; one-shot run`);
-              break;
-            }
-            if (!(e instanceof WorkerGone)) throw e;
-            deps.log(`apm worker: ${e.message}${attempt ? "; one-shot run" : "; restarting"}`);
-          }
-        }
-      }
-      return parseCliJson(() => deps.fallback(checkout, fallbackArgs(op, args)));
-    },
+    read,
     // Ends every worker; a later read uses the one-shot fallback and spawns none.
     stop() {
       stopped = true;

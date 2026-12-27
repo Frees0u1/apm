@@ -285,12 +285,23 @@ test("apm worker: an older engine serve that does not know permission-view gets 
   h.worker.stop();
 });
 
+test("apm worker: an older engine serve that does not know config-page is read through config-view on the same worker (AC-5)", async () => {
+  const h = harness();
+  h.state.unknown.add("config-page");
+  assert.equal(((await h.worker.read("/c", "config-page")) as { op: string }).op, "config-view");
+  assert.equal(h.children.length, 1, "no restart");
+  assert.deepEqual(h.state.fallbackCalls, [], "no one-shot run");
+  assert.deepEqual(h.children[0].written.slice(1).map((r) => r.op), ["config-page", "config-view"]);
+  h.worker.stop();
+});
+
 test("apm worker: the fallback arguments match each worker op", () => {
   assert.deepEqual(fallbackArgs("panel-live"), ["engine", "panel", "--live", "--json"]);
   for (const part of ["status", "inbox", "runs", "runtime", "sidebar"] as const) assert.deepEqual(fallbackArgs(`panel-${part}`), ["engine", "panel", "--live", "--part", part, "--json"]);
   assert.deepEqual(fallbackArgs("merge-queue"), ["engine", "merge-queue", "--json"]);
   assert.deepEqual(fallbackArgs("config-view"), ["config", "--view", "--json"]);
   assert.deepEqual(fallbackArgs("permission-view"), ["config", "--view", "--json"]);
+  assert.deepEqual(fallbackArgs("config-page"), ["config", "--view", "--json"]);
   assert.deepEqual(fallbackArgs("runs", { all: true, since: "24h", before: "f49", limit: 50 }), ["engine", "runs", "--rows", "--json", "--all", "--since", "24h", "--before", "f49", "--limit", "50"]);
   assert.deepEqual(fallbackArgs("runs", { attention: true, limit: 50 }), ["engine", "runs", "--rows", "--json", "--attention", "--limit", "50"]);
 });

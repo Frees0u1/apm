@@ -55,6 +55,7 @@ test("serve: each op answers the same JSON as its one-shot command (AC-1, AC-4, 
     { id: 7, op: "config-view" },
     ...["status", "inbox", "runs", "runtime", "sidebar"].map((part, i) => ({ id: 8 + i, op: `panel-${part}` })),
     { id: 13, op: "permission-view" },
+    { id: 14, op: "config-page" },
   ];
   const r = cli(["engine", "serve", "--stdio"], requests.map((q) => JSON.stringify(q)).join("\n") + "\n");
   assert.equal(r.status, 0, r.stderr);
@@ -73,20 +74,22 @@ test("serve: each op answers the same JSON as its one-shot command (AC-1, AC-4, 
   assert.deepEqual(by[4], one("engine", "runs", "--rows", "--limit", "1", "--json"));
   assert.deepEqual(by[5], one("engine", "runs", "--rows", "--before", "v5", "--limit", "5", "--json"));
   assert.deepEqual(by[6], one("engine", "runs", "--rows", "--attention", "--json"));
-  // The `config-view` op carries no permission lists (AC-1); `config --view --json` keeps both for the CLI (AC-3).
+  // The `config-page` op carries no permission lists (AC-1). `config-view` and `config --view --json` keep both (AC-3):
+  // an older board reads `config-view` and still shows its permission panel.
   const view = one("config", "--view", "--json");
   const { permissionRules, permissionEntries, ...old } = view;
   assert.deepEqual(old, { sources: one("config", "--sources", "--json"), profiles: one("profile", "ls", "--json"), grants: one("permissions", "ls", "--json") });
-  assert.deepEqual(by[7], old);
-  assert.equal(Object.hasOwn(by[7], "permissionRules"), false);
-  assert.equal(Object.hasOwn(by[7], "permissionEntries"), false);
+  assert.deepEqual(by[7], view);
+  assert.deepEqual(by[14], old);
+  assert.equal(Object.hasOwn(by[14], "permissionRules"), false);
+  assert.equal(Object.hasOwn(by[14], "permissionEntries"), false);
   // The `permission-view` op (AC-2): the effective list of every role, and the entries `permissions entry list` prints.
   assert.deepEqual(by[13], { permissionRules, permissionEntries });
   assert.deepEqual(permissionRules, one("permissions", "rules", "--json"));
   assert.deepEqual(permissionEntries, one("permissions", "entry", "list", "--json"));
 });
 
-test("serve: config-view loads no config and computes no rules; permission-view gives {} when the config does not load (AC-1, AC-2)", () => {
+test("serve: config-page loads no config and computes no rules; config-view still passes the config; permission-view gives {} when the config does not load (AC-1, AC-2)", () => {
   const seen = [];
   const deps = {
     configStore: () => "store",
@@ -96,8 +99,12 @@ test("serve: config-view loads no config and computes no rules; permission-view 
     permissionPanel: () => { seen.push("permissionPanel"); return { permissionRules: [] }; },
   };
   const ask = (op) => handleRequest(JSON.stringify({ id: 1, op }), { root: "/unused", deps });
-  assert.deepEqual(ask("config-view"), { id: 1, ok: true, json: { sources: {}, profiles: {}, grants: [] } });
+  assert.deepEqual(ask("config-page"), { id: 1, ok: true, json: { sources: {}, profiles: {}, grants: [] } });
   assert.deepEqual(seen, [["configView", "store", { primary: "/primary" }]], "no loadConfig, no permissionPanel");
+  seen.length = 0;
+  // `config-view` loads the config and hands it to `configView`, which adds the lists; a config that does not load only loses them.
+  assert.equal(ask("config-view").ok, true);
+  assert.deepEqual(seen, ["loadConfig", ["configView", "store", { primary: "/primary", config: undefined }]]);
   seen.length = 0;
   assert.deepEqual(ask("permission-view"), { id: 1, ok: true, json: {} });
   assert.deepEqual(seen, ["loadConfig"], "no rules for a config that does not load");
@@ -117,7 +124,7 @@ test("serve: a bad line gets an ok:false reply and the worker goes on (AC-2)", (
   assert.match(badKey.error, /unknown arg state/);
   assert.match(ask('{"id":8,"op":"runs","args":{"toString":"x"}}').error, /unknown arg toString/);
   assert.match(ask('{"id":9,"op":"constructor"}').error, /unknown op/);
-  for (const op of ["hello", "panel-live", "panel-status", "panel-inbox", "panel-runs", "panel-runtime", "panel-sidebar", "merge-queue", "config-view", "permission-view"]) assert.deepEqual(ask(`{"id":10,"op":"${op}","args":{"foo":true}}`), { id: 10, ok: false, error: `${op}: unknown arg foo` });
+  for (const op of ["hello", "panel-live", "panel-status", "panel-inbox", "panel-runs", "panel-runtime", "panel-sidebar", "merge-queue", "config-view", "config-page", "permission-view"]) assert.deepEqual(ask(`{"id":10,"op":"${op}","args":{"foo":true}}`), { id: 10, ok: false, error: `${op}: unknown arg foo` });
   assert.equal(ask('{"id":11,"op":"hello","args":{}}').ok, true);
   assert.equal(ask("[1]").ok, false);
   assert.equal(ask('{"id":7,"op":"hello"}').ok, true);

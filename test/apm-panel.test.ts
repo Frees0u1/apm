@@ -1766,7 +1766,7 @@ test("apm server: a repository the engine host serves waits FALLBACK_MS between 
   ctl.abort();
 });
 
-test("apm server: config() is one config-view read and no CLI run (#1489)", async () => {
+test("apm server: config() is one config-page read and no CLI run (#1489)", async () => {
   const reads: [string, string][] = [];
   const f = fakes({
     read: async (checkout, op) => {
@@ -1779,7 +1779,7 @@ test("apm server: config() is one config-view read and no CLI run (#1489)", asyn
     },
   });
   const view = await createApm(f.deps).config("acme/widgets");
-  assert.deepEqual(reads, [["/src/widgets", "config-view"]]);
+  assert.deepEqual(reads, [["/src/widgets", "config-page"]]);
   assert.deepEqual(f.calls, []);
   assert.deepEqual([view.repo, view.profile, view.revision, view.file], ["acme/widgets", "fast", "r1", "profiles/fast.yml"]);
 });

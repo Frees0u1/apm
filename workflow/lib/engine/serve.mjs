@@ -62,7 +62,18 @@ const OPS = {
     return JSON.parse(d.engineRead("runs", d.stateDir(d.primaryRoot(root)), shim, "engine runs").out);
   },
   // The config page's read: no resolved config, so no permission lists (`permission-view` gives those).
-  "config-view": (_args, { d, root }) => d.configView(d.configStore(root), { primary: d.primaryRoot(root) }).json,
+  "config-page": (_args, { d, root }) => d.configView(d.configStore(root), { primary: d.primaryRoot(root) }).json,
+  // `config --view --json` as before, with both permission lists: an older board reads this op and still shows its panel.
+  "config-view": (_args, { d, root }) => {
+    // A config that does not load is what this page reports (`sources` carries the errors): it only loses the permission lists.
+    let config;
+    try {
+      config = d.loadConfig(root);
+    } catch {
+      config = undefined;
+    }
+    return d.configView(d.configStore(root), { primary: d.primaryRoot(root), config }).json;
+  },
   // The permission panel's lists, read when the panel opens. A config that does not load gives `{}`, as `config-view` carries none then.
   "permission-view": (_args, { d, root }) => {
     let config;
