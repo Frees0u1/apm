@@ -5,10 +5,10 @@ import { useRpc } from "@getpaseo/plugin/client";
 import { type ToastApi } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
-import { permissionEntryAdd, permissionEntryEdit, permissionEntryRemove, permissionReplay, PERMISSION_DECISIONS, type ConfigView, type PermissionDecision, type PermissionEntry, type PermissionEntryInput, type ReplayPreview, type RuleRow } from "../shared/contracts";
+import { permissionEntryAdd, permissionEntryEdit, permissionEntryRemove, permissionReplay, PERMISSION_DECISIONS, type ConfigView, type PermissionDecision, type PermissionEntry, type PermissionEntryInput, type ReplayPreview } from "../shared/contracts";
 import { useT, type MessageKey } from "./i18n";
-import { Btn, InlineError, msg, SettingInput, SettingRow, Sheet, useUi } from "./kit";
-import { addInput, canSave, choices, editChanges, emptyForm, formErrors, formOf, groupRules, limits, patchForm, previewable, readOnlyCount, type Expiry, type Form, type PanelRow } from "./permission-settings";
+import { Btn, InlineError, msg, SettingInput, Sheet, useUi } from "./kit";
+import { addInput, canSave, choices, editChanges, emptyForm, formErrors, formOf, groupRules, limits, patchForm, previewable, byOwner, appliesToAll, kitCount, runtimeExpiry, type Expiry, type Form, type PanelRow } from "./permission-settings";
 import { createRequestGuard } from "./requestGuard";
 import { optical, radius, space, type } from "./tokens";
 import { useConfirm } from "./useConfirm";
@@ -16,10 +16,10 @@ import { REVOKE_CONFIRM_MS } from "./apm-config-actions";
 
 const LIST_TITLE: Record<PermissionDecision, MessageKey> = { allow: "settings.perm.allow", ask: "settings.perm.ask", deny: "settings.perm.deny" };
 const DECISION_TEXT: Record<PermissionDecision, MessageKey> = { allow: "settings.perm.d.allow", ask: "settings.perm.d.ask", deny: "settings.perm.d.deny" };
-const LAYER_TEXT: Record<RuleRow["layer"], MessageKey> = {
-  tier0: "settings.perm.layer.tier0", kit: "settings.perm.layer.kit", capability: "settings.perm.layer.capability", runtime: "settings.perm.layer.runtime",
-  grant: "settings.perm.layer.grant", entry: "settings.perm.layer.entry", config: "settings.perm.layer.config",
-};
+const OWNER_TEXT = {
+  repo: "settings.perm.repository", local: "settings.perm.machine", runtime: "settings.perm.temporary",
+  kit: "settings.perm.layer.kit", unknown: "settings.perm.unavailable",
+} as const;
 const EXPIRY_TEXT: Record<Exclude<Expiry, "keep">, MessageKey> = { none: "settings.perm.expiryNone", "1h": "settings.perm.expiry1h", "1d": "settings.perm.expiry1d", "7d": "settings.perm.expiry7d" };
 const PREVIEW_DELAY_MS = 400;
 
@@ -35,7 +35,7 @@ export function PermissionSettings({ repo, view, toast, onChanged }: { repo: str
   const [busy, setBusy] = useState<string | null>(null);
   const confirm = useConfirm(REVOKE_CONFIRM_MS);
   const current = lists.find((l) => l.role === role) ?? lists[0];
-  const grouped = useMemo(() => (current ? groupRules(current, entries) : null), [current, entries]);
+  const grouped = useMemo(() => (current ? groupRules(current, entries, view.profile) : null), [current, entries, view.profile]);
   if (!current || !grouped) return null;
   const roleText = (r: string) => (r === "*" ? t("settings.perm.allRoles") : r);
   const drop = (e: PermissionEntry) => {
@@ -43,22 +43,30 @@ export function PermissionSettings({ repo, view, toast, onChanged }: { repo: str
     setBusy(e.id);
     remove({ repo, id: e.id }).then(() => { toast.show(t("settings.perm.removed"), { variant: "success" }); onChanged(); }, (err) => toast.error(msg(err))).finally(() => setBusy(null));
   };
-  const hidden = readOnlyCount(grouped);
+  const hidden = kitCount(grouped);
   return (
     <View style={{ gap: space[3], paddingVertical: space[3] }}>
       <View accessibilityRole="radiogroup" accessibilityLabel={t("settings.perm.roles")} style={{ flexDirection: "row", flexWrap: "wrap", gap: space[1], backgroundColor: c.surface2, borderRadius: radius.card, padding: optical, alignSelf: "flex-start", marginHorizontal: space[3] }}>
         {lists.map((l) => <Chip key={l.role} on={l.role === current.role} label={l.role} onPress={() => { setRole(l.role); confirm.clear(); }} />)}
       </View>
       {PERMISSION_DECISIONS.map((d) => {
-        const rows = grouped[d].filter((r) => r.entry || showBuiltIn);
+
         return (
           <View key={d} style={{ gap: space[1] }}>
             <Text accessibilityRole="header" style={{ fontSize: type.body.fontSize, fontWeight: "600", color: c.foreground, paddingHorizontal: space[3] }}>{t(LIST_TITLE[d], { n: grouped[d].length })}</Text>
-            {rows.map((r) => (
-              <RuleLine key={r.row.order} item={r} decision={d} roleText={roleText} busyId={busy} armed={confirm.armed === r.entry?.id}
-                onEdit={(e) => setSheet({ entry: e })} onRemove={drop} />
+            {byOwner(grouped[d]).map(({ owner, rows }) => (
+              <View key={owner} style={{ gap: space[1], paddingHorizontal: space[3] }}>
+                <Text accessibilityRole="header" style={{ color: c.foregroundMuted, fontSize: type.meta.fontSize }}>
+                  {t(OWNER_TEXT[owner])} · {rows.length}
+                </Text>
+                {owner === "repo" ? <Text style={{ color: c.foregroundMuted }}>{t("settings.perm.shared")}</Text> : null}
+                {owner !== "kit" || showBuiltIn ? rows.map((r) => (
+                  <RuleLine key={r.row.order} item={r} expiry={runtimeExpiry(r.row)} decision={d} roleText={roleText} busyId={busy} armed={confirm.armed === r.entry?.id}
+                    onEdit={(e) => setSheet({ entry: e })} onRemove={drop} />
+                )) : null}
+              </View>
             ))}
-            {rows.length ? null : <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted, paddingHorizontal: space[3] }}>{grouped[d].length ? t("settings.perm.hiddenRules", { n: grouped[d].length }) : t("settings.perm.empty")}</Text>}
+            {!grouped[d].length ? <Text style={{ color: c.foregroundMuted, paddingHorizontal: space[3] }}>{t("settings.perm.empty")}</Text> : null}
           </View>
         );
       })}
@@ -83,26 +91,37 @@ export function Chip({ on, label, onPress, disabled }: { on: boolean; label: str
 }
 
 // While any remove runs, no row can start another one: a second confirm on a row whose remove is still running would send it twice.
-function RuleLine({ item, decision, roleText, busyId, armed, onEdit, onRemove }: { item: PanelRow; decision: PermissionDecision; roleText(r: string): string; busyId: string | null; armed: boolean; onEdit(e: PermissionEntry): void; onRemove(e: PermissionEntry): void }) {
+function RuleLine({ item, expiry, decision, roleText, busyId, armed, onEdit, onRemove }: { item: PanelRow; expiry?: string; decision: PermissionDecision; roleText(r: string): string; busyId: string | null; armed: boolean; onEdit(e: PermissionEntry): void; onRemove(e: PermissionEntry): void }) {
   const { c } = useUi();
   const t = useT();
   const { row, entry } = item;
   const busy = busyId !== null;
   const decisionText = t(DECISION_TEXT[decision]);
-  const layer = row.layer === "config" && row.source.startsWith("profile") ? "settings.perm.layer.profile" : LAYER_TEXT[row.layer];
+  const [expanded, setExpanded] = useState(false);
+  const unavailable = t("settings.perm.unavailable");
+  const allRoles = appliesToAll(item);
   const who = entry ? roleText(entry.role) : "";
-  const note = entry ? [entry.reason, entry.until ? `→ ${entry.until.slice(0, 16).replace("T", " ")}` : null, entry.by].filter(Boolean).join(" · ") : row.note;
+  const runtimeNote = row.source === "runtime" ? t("settings.perm.until", { time: expiry ?? unavailable }) : row.note;
+  const note = entry ? [entry.reason, entry.until ? `→ ${entry.until.slice(0, 16).replace("T", " ")}` : null, entry.by].filter(Boolean).join(" · ") : runtimeNote;
   return (
-    <SettingRow label={row.pattern} mono wrapLabel
-      badge={<Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{t(layer)}{entry && entry.role === "*" ? ` · ${who}` : ""}</Text>}
-      trailing={entry ? (
-        <>
+    <View style={{ gap: space[1], paddingVertical: space[2] }}>
+      <Pressable style={{ minWidth: 0 }} accessibilityRole="button" accessibilityLabel={row.pattern} accessibilityState={{ expanded }} onPress={() => setExpanded(!expanded)}>
+        <Text style={{ color: c.foreground, fontSize: type.body.fontSize }}>{expanded ? "▾" : "▸"} {row.pattern}</Text>
+        {allRoles ? <Text style={{ color: c.foregroundMuted }}>{roleText("*")}</Text> : null}
+        {note ? <Text style={{ color: c.foregroundMuted }}>{note}</Text> : null}
+        {expanded ? <Text style={{ color: c.foregroundMuted }}>
+          #{row.order} · {row.source || unavailable} · {row.layer}{"\n"}{row.file || unavailable}
+          {row.note && row.note !== note ? `\n${row.note}` : null}
+        </Text> : null}
+      </Pressable>
+      {entry ? (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[1] }}>
           <Btn kind="quiet" label={t("settings.perm.edit")} a11y={t("settings.perm.editA11y", { decision: decisionText, role: who, pattern: row.pattern })} disabled={busy} onPress={() => onEdit(entry)} />
           <Btn kind={armed ? "secondary" : "quiet"} label={armed ? t("settings.perm.confirmRemove") : t("settings.perm.remove")} a11y={t("settings.perm.removeA11y", { decision: decisionText, role: who, pattern: row.pattern })}
             state={busyId === entry.id ? "busy" : undefined} disabled={busy} onPress={() => onRemove(entry)} />
-        </>
-      ) : undefined}
-      note={note ? <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{note}</Text> : undefined} />
+        </View>
+      ) : null}
+    </View>
   );
 }
 
@@ -167,7 +186,7 @@ function EntrySheet(p: { repo: string; role: string; entry: PermissionEntry | nu
     <Sheet title={t(editing ? "settings.perm.editTitle" : "settings.perm.addTitle")} open onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ gap: space[3] }} footer={(
       <>
         {error ? <InlineError text={t("settings.perm.notSaved", { error })} onRetry={() => void submit()} /> : null}
-        <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2] }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: space[2] }}>
           <Btn kind="secondary" label={t("common.cancel")} a11y={t("common.cancel")} onPress={p.onClose} />
           <Btn kind="accent" label={t(editing ? "settings.perm.saveChanges" : "settings.perm.save")} a11y={t(editing ? "settings.perm.saveChanges" : "settings.perm.save")} disabled={busy || !canSave(form, p.entry)} state={busy ? "busy" : undefined} onPress={() => void submit()} />
         </View>

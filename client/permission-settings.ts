@@ -9,27 +9,57 @@ type RoleLists = Record<PermissionDecision, PanelRow[]>;
 // Only these layers hold what a user wrote. The kit's rules, the Tier 0 invariants, the capability rows and the runtime rows are read-only.
 const USER_LAYERS = new Set(["entry", "grant", "config"]);
 
-// The entry behind a row. A local row names its entry in `note` (`<id>; …`). A rule row of the repository or a profile has no id
-// in the list, so it is found by its role, decision and match; two equal rules share a selector, and the store refuses the edit
-// with a message, so the first one is enough here.
-function entryOf(row: RuleRow, role: string, entries: PermissionEntry[]): PermissionEntry | null {
+// Config rows lack IDs. Only a unique selector identifies an editable entry.
+
+
+const owners = ["repo", "local", "runtime", "kit", "unknown"] as const;
+function ownerOf(row: RuleRow) {
+  switch (row.source) {
+    case "entry": case "grant": case "profile": return "local";
+    case "repo": case "runtime": case "kit": return row.source;
+    default: return "unknown";
+  }
+}
+
+export const appliesToAll = ({ row, entry }: PanelRow) => entry?.role === "*" || !!row.note?.includes("any role");
+
+export function byOwner(rows: PanelRow[]) {
+  return owners.map((owner) => ({ owner, rows: rows.filter(({ row }) => ownerOf(row) === owner) })).filter((g) => g.rows.length);
+}
+
+function entryOf(row: RuleRow, role: string, entries: PermissionEntry[], profile?: string | null): PermissionEntry | null {
   if (!USER_LAYERS.has(row.layer)) return null;
   if (row.layer !== "config") {
     const id = row.note?.split("; ")[0];
-    return entries.find((e) => e.id === id) ?? null;
+    if (row.source !== row.layer || !id) return null;
+    return entries.find((e) => e.id === id && e.source === (row.layer === "grant" ? "grants" : "entries")) ?? null;
   }
+  const profileSource = row.source === "profile" && profile ? `profile:${profile}` : null;
+  const source = row.source === "repo" ? "repo" : profileSource;
+  if (!source) return null;
   const anyRole = row.note?.includes("any role") ?? false;
-  return entries.find((e) => e.grammar === "rule" && e.match === row.pattern && e.decision === row.decision && e.role === (anyRole ? "*" : role)) ?? null;
+  const matches = entries.filter((e) => e.source === source && e.grammar === "rule" && e.match === row.pattern && e.decision === row.decision && e.role === (anyRole ? "*" : role));
+  return matches.length === 1 ? matches[0] : null;
 }
 
 // The three lists of one role, each in broker order (the order of the list).
-export function groupRules(list: RuleList, entries: PermissionEntry[]): RoleLists {
+export function groupRules(list: RuleList, entries: PermissionEntry[], profile?: string | null): RoleLists {
   const out: RoleLists = { allow: [], ask: [], deny: [] };
-  for (const row of [...list.entries].sort((a, b) => a.order - b.order)) out[row.decision].push({ row, entry: entryOf(row, list.role, entries) });
+  for (const row of [...list.entries].sort((a, b) => a.order - b.order)) out[row.decision].push({ row, entry: entryOf(row, list.role, entries, profile) });
   return out;
 }
 
-export const readOnlyCount = (lists: RoleLists) => PERMISSION_DECISIONS.reduce((n, d) => n + lists[d].filter((r) => !r.entry).length, 0);
+// Overrides share a file. Only the row note identifies its own expiry.
+export function runtimeExpiry(row: RuleRow) {
+  if (row.source !== "runtime") return;
+  return row.note?.match(/(?:^|; )until ([^;]+)/)?.[1];
+
+
+
+
+}
+
+export const kitCount = (lists: RoleLists) => PERMISSION_DECISIONS.reduce((n, d) => n + lists[d].filter((r) => r.row.source === "kit").length, 0);
 
 export type Expiry = "keep" | "none" | "1h" | "1d" | "7d";
 export type Form = { role: string; scope: PermissionScope; decision: PermissionDecision; match: string; reason: string; expiry: Expiry };

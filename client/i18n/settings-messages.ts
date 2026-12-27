@@ -178,8 +178,16 @@ export const settingsMessages = {
   "settings.perm.d.allow": "Allow",
   "settings.perm.d.ask": "Ask",
   "settings.perm.d.deny": "Deny",
-  "settings.perm.showBuiltIn": "Show {n} built-in rules",
-  "settings.perm.hideBuiltIn": "Hide built-in rules",
+  "settings.perm.repository": "Repository",
+  "settings.perm.machine": "This machine",
+  "settings.perm.until": "Expires {time}",
+  "settings.perm.temporary": "Temporary",
+  "settings.perm.unavailable": "Unavailable",
+  "settings.perm.shared": "Changes update the shared repository file.",
+  "settings.perm.hideBuiltIn": "Hide Kit rules",
+  "settings.perm.showBuiltIn": "Show {n} Kit rules",
+
+
   "settings.perm.layer.tier0": "Tier 0",
   "settings.perm.layer.kit": "Kit",
   "settings.perm.layer.capability": "Capability",

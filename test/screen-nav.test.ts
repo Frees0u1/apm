@@ -5,6 +5,17 @@ import { initialNav, navReducer, type NavAction, type NavState } from "../client
 
 const run = (s: NavState, ...actions: NavAction[]) => actions.reduce(navReducer, s);
 
+test("Permissions opens the selected repository and returns to Settings", () => {
+  const state = run(initialNav, { type: "openPanel", panel: "settings" }, { type: "openPanel", panel: "apm-config", focus: "permissions", repo: "a/b" });
+  assert.equal(state.configRepo, "a/b");
+  const switched = run(state, { type: "switchRepo" });
+  assert.equal(switched.configRepo, undefined);
+  assert.equal(switched.panel, "apm-config");
+  assert.equal(run(switched, { type: "closePanel" }).panel, "settings");
+  assert.equal(state.configFocus, "permissions");
+  assert.equal(run(state, { type: "closePanel" }).panel, "settings");
+});
+
 test("showView shows a view in place of any open page", () => {
   const s = run(initialNav, { type: "openPanel", panel: "settings" }, { type: "showView", view: "stats" });
   assert.equal(s.view, "stats");

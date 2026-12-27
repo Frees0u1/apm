@@ -51,7 +51,7 @@ const KEY = (repo: string) => ["apm", "config", repo];
 
 // The configuration page of one repository (opened from the APM view). `onDirty` reports the number of unsaved edits, which
 // the screen checks before anything leaves the page; Back asks through `onBack`, which the screen guards the same way.
-export function ApmConfigPage({ repo, focus, onBack, onDirty }: { repo: string; focus?: "profile"; onBack(): void; onDirty(n: number): void }) {
+export function ApmConfigPage({ repo, focus, onBack, onDirty }: { repo: string; focus?: "profile" | "permissions"; onBack(): void; onDirty(n: number): void }) {
   const { c, compact } = useUi();
   const t = useT();
   const scroller = useRef<NativeScrollView | null>(null);
@@ -79,6 +79,8 @@ export function ApmConfigPage({ repo, focus, onBack, onDirty }: { repo: string; 
   const column = { width: "100%", maxWidth: contentWidth.panel, alignSelf: "center" } as const;
   if (q.error && !v) return <View style={{ padding: pad }}><View style={column}><Banner text={t("settings.apm.readFailed", { repo, error: msg(q.error) })} onRetry={() => void q.refetch()} /></View></View>;
   if (!v || !rows) return <View style={{ padding: pad }}><View style={{ ...column, gap: space[3] }}>{[0, 1, 2].map((i) => <Skeleton key={i} h={88} r={radius.panel} />)}</View></View>;
+  const backLabel = focus === "profile" ? t("settings.apm.backForYou") : t("settings.apm.backApm");
+  const backA11y = focus === "profile" ? t("settings.apm.backForYouA11y") : t("settings.apm.backApmA11y");
   const changed = Object.keys(edits);
   const editKey = (r: ConfigRow, val: unknown) => setEdits((e) => {
     const next = { ...e };
@@ -90,12 +92,14 @@ export function ApmConfigPage({ repo, focus, onBack, onDirty }: { repo: string; 
   const groups = CONFIG_GROUPS.filter((g) => g !== REPOSITORY_GROUP && ((rows.get(g)?.length ?? 0) > 0 || g === "Permissions"));
   return (
     <View style={{ flex: 1 }}>
+      <View style={{ paddingHorizontal: pad, paddingTop: space[2] }}>
+        <View style={{ ...column, flexDirection: "row", alignItems: "center", gap: space[3] }}>
+            <Btn kind="quiet" icon="ChevronLeft" label={focus === "permissions" ? t("settings.board.title") : backLabel} a11y={focus === "permissions" ? t("settings.about.backA11y") : backA11y} onPress={onBack} />
+            <Text accessibilityRole="header" accessibilityLabel={t("settings.apm.pageTitle", { repo })} numberOfLines={1} style={{ flex: 1, fontSize: type.heading.fontSize, lineHeight: type.heading.lineHeight, fontWeight: type.heading.fontWeight, color: c.foreground }}>{compact ? repo : t("settings.apm.pageTitle", { repo })}</Text>
+        </View>
+      </View>
       <ScrollView ref={scroller} style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: space[2], paddingBottom: space[7] }}>
         <View style={{ ...column, gap: space[6] }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: space[3] }}>
-            <Btn kind="quiet" icon="ChevronLeft" label={focus === "profile" ? t("settings.apm.backForYou") : t("settings.apm.backApm")} a11y={focus === "profile" ? t("settings.apm.backForYouA11y") : t("settings.apm.backApmA11y")} onPress={onBack} />
-            <Text accessibilityRole="header" accessibilityLabel={t("settings.apm.pageTitle", { repo })} numberOfLines={1} style={{ flex: 1, fontSize: type.heading.fontSize, lineHeight: type.heading.lineHeight, fontWeight: type.heading.fontWeight, color: c.foreground }}>{compact ? repo : t("settings.apm.pageTitle", { repo })}</Text>
-          </View>
           {v.errors.map((e) => <Banner key={e} text={e} />)}
           {v.warnings.filter((w) => / renamed to /.test(w)).map((w) => <Banner key={w} text={w} tone="warning" />)}
           <View onLayout={focus === "profile" ? (e) => {
@@ -109,7 +113,12 @@ export function ApmConfigPage({ repo, focus, onBack, onDirty }: { repo: string; 
           {groups.map((g) => {
             const { steppers, rest } = g === "Capacity" ? capacityRows(rows.get(g) ?? []) : { steppers: [], rest: rows.get(g) ?? [] };
             return (
-              <SettingGroup key={g} title={t(GROUP_TITLE[g])}>
+              <View key={g} onLayout={focus === "permissions" && g === "Permissions" ? (e) => {
+                if (didFocus.current || !scroller.current) return;
+                didFocus.current = true;
+                scroller.current.scrollTo({ y: e.nativeEvent.layout.y, animated: false });
+              } : undefined}>
+              <SettingGroup title={t(GROUP_TITLE[g])}>
                 {g === "Permissions" && v.permissionRules ? <PermissionSettings repo={repo} view={v} toast={toast} onChanged={refresh} /> : null}
                 {g === "Permissions" && !v.permissionRules ? <Grants repo={repo} view={v} toast={toast} onChanged={refresh} /> : null}
                 {steppers.map((r) => (
@@ -121,6 +130,7 @@ export function ApmConfigPage({ repo, focus, onBack, onDirty }: { repo: string; 
                     onMenu={(anchor) => setMenu({ row: r, anchor })} />
                 ))}
               </SettingGroup>
+              </View>
             );
           })}
         </View>

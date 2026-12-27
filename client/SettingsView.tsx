@@ -96,7 +96,7 @@ const FIELDS = ["repos", "ghUser", "ghPath"] as const;
 
 // Settings (docs/design.md 9.1): the host's preferences, saved together. What belongs to one repository lives with it: the
 // checkout in Stats, the run configuration on the APM configuration page.
-export function SettingsView({ data, onRetry, repo, onStats, onNotifications }: { data: ConfigData; onRetry(): void; repo: string; onStats(): void; onNotifications(): void }) {
+export function SettingsView({ data, onRetry, repo, onStats, onNotifications, onPermissions }: { data: ConfigData; onRetry(): void; repo: string; onStats(): void; onNotifications(): void; onPermissions(repo: string): void }) {
   const { c, compact } = useUi();
   const t = useT();
   const pad = compact ? space[3] : space[6];
@@ -119,7 +119,7 @@ export function SettingsView({ data, onRetry, repo, onStats, onNotifications }: 
           <Btn kind="quiet" icon="Info" label={t("settings.board.about")} a11y={t("settings.board.aboutA11y")} onPress={() => { remember(); setAbout(true); }} />
         </View>
       </View>
-      <View style={{ flex: 1 }}><BoardSettings data={data} onRetry={onRetry} pad={pad} repo={repo} onNotifications={onNotifications} showGitHub={showGitHub} onShownGitHub={() => setShowGitHub(false)} showWeb={showWeb} onShownWeb={() => setShowWeb(false)} onLive={() => { remember(); setLive(true); }} /></View>
+      <View style={{ flex: 1 }}><BoardSettings onPermissions={onPermissions} data={data} onRetry={onRetry} pad={pad} repo={repo} onNotifications={onNotifications} showGitHub={showGitHub} onShownGitHub={() => setShowGitHub(false)} showWeb={showWeb} onShownWeb={() => setShowWeb(false)} onLive={() => { remember(); setLive(true); }} /></View>
       </View>
     </View>
   );
@@ -127,7 +127,7 @@ export function SettingsView({ data, onRetry, repo, onStats, onNotifications }: 
 
 // Plugin settings only. Workflow rules are each repository's shared .github/apm.example.yml, shown read-only below them.
 // Save is off until something differs from what is saved; it shows Saving, then Saved, and the pane stays open.
-function BoardSettings({ data, onRetry, pad, repo, onNotifications, onLive, showGitHub, onShownGitHub, showWeb, onShownWeb }: { data: ConfigData; onRetry(): void; pad: number; repo: string; onNotifications(): void; onLive(): void; showGitHub: boolean; onShownGitHub(): void; showWeb: boolean; onShownWeb(): void }) {
+function BoardSettings({ data, onRetry, pad, repo, onNotifications, onPermissions, onLive, showGitHub, onShownGitHub, showWeb, onShownWeb }: { data: ConfigData; onRetry(): void; pad: number; repo: string; onNotifications(): void; onPermissions(repo: string): void; onLive(): void; showGitHub: boolean; onShownGitHub(): void; showWeb: boolean; onShownWeb(): void }) {
   const { c } = useUi();
   const t = useT();
   // The GitHub and Web board groups' wrappers: their layout offsets to scroll to and elements to focus (web), once Settings shows again.
@@ -159,6 +159,8 @@ function BoardSettings({ data, onRetry, pad, repo, onNotifications, onLive, show
   const save = useSaveSettings(data);
   // The edited values, their errors and the key of the uncontrolled text fields (client/settings-draft.ts).
   const [form, dispatch] = useReducer(draftReducer, data.settings, initialDraft);
+  const [pickingPermissions, setPickingPermissions] = useState(false);
+  const savedRepos = data.settings.repos;
   const { ghUser, ghPath, repos, requests, notify, sidebar, web, gen, errors } = form;
   const webhook = { ...data.settings.webhook, notify };
   const draft = { repos, ghUser, ghPath, requests, webhook, sidebar, web };
@@ -222,6 +224,14 @@ function BoardSettings({ data, onRetry, pad, repo, onNotifications, onLive, show
               {errors.repos ? <InlineError text={errors.repos} /> : null}
             </View>
           </SettingGroup>
+          <Btn kind="secondary" label={t("settings.apm.group.permissions")} a11y={t("settings.apm.group.permissions")} disabled={!savedRepos.length}
+            onPress={() => savedRepos.length === 1 ? onPermissions(savedRepos[0]) : setPickingPermissions(true)} />
+          <Sheet title={t("settings.board.chooseRepos")} open={pickingPermissions} onOpenChange={setPickingPermissions}>
+            {savedRepos.map((name) => <Btn key={name} full kind="quiet" label={name} a11y={name} onPress={() => {
+              setPickingPermissions(false);
+              onPermissions(name);
+            }} />)}
+          </Sheet>
           <SettingGroup title={t("settings.board.sidebar")}>
             <SettingRow label={t("settings.board.richSidebar")} inline>
               <Switch label={t("settings.board.richSidebar")} value={sidebar === "rich"} onValueChange={(v) => dispatch({ type: "edit", field: "sidebar", value: v ? "rich" : "lite" })} />

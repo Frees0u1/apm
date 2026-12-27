@@ -1,9 +1,36 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addInput, canSave, choices, editChanges, emptyForm, formErrors, formOf, groupRules, limits, patchForm, previewable, readOnlyCount } from "../client/permission-settings.ts";
+import { runtimeExpiry, appliesToAll, byOwner, addInput, canSave, choices, editChanges, emptyForm, formErrors, formOf, groupRules, limits, patchForm, previewable, kitCount } from "../client/permission-settings.ts";
 import type { PermissionEntry, RuleList } from "../shared/permission-panel.ts";
 
 const entry = (o: Partial<PermissionEntry>): PermissionEntry => ({ id: "perm-1", role: "implementer", match: "npm pack *", grammar: "glob", decision: "ask", scope: "local", source: "entries", ...o });
+test("Equal selectors use the active source and preserve order within each owner", () => {
+  const rule = { order: 1, layer: "config", pattern: "npm test", decision: "ask", file: null } as const;
+  const rows = ["runtime", "repo", "profile", "unknown", "repo"].map((source, i) => ({ ...rule, source, order: i + 1 }));
+  const repo = entry({ grammar: "rule", match: rule.pattern, source: "repo", scope: "repo" });
+  const profile = entry({ ...repo, id: "profile", source: "profile:fast", scope: "local" });
+  const groups = byOwner(groupRules({ ...list, entries: rows }, [repo, profile], "fast").ask);
+  assert.deepEqual(groups.map((g) => [g.owner, g.rows.map((r) => r.entry?.id)]), [
+    ["repo", [repo.id, repo.id]], ["local", [profile.id]], ["runtime", [undefined]], ["unknown", [undefined]],
+  ]);
+  assert.equal(groupRules({ ...list, entries: rows }, [repo], "fast").ask[2].entry, null);
+});
+
+test("Equal repository rules with distinct IDs stay read-only", () => {
+  const first = entries[3];
+  const second = { ...first, id: "second" };
+  const rules = [list.entries[4], { ...list.entries[4], order: 10 }];
+  assert.deepEqual(groupRules({ ...list, entries: rules }, [first, second]).allow.map((r) => r.entry), [null, null]);
+});
+
+test("Runtime rules in one file cannot borrow the latest override expiry", () => {
+  const row = { ...list.entries[4], source: "runtime", file: "runtime.yml" };
+
+  assert.equal(runtimeExpiry(row), undefined);
+  assert.equal(runtimeExpiry({ ...row, order: 10, pattern: "npm view" }), undefined);
+  assert.equal(runtimeExpiry({ ...row, note: "until 2026-12-31" }), "2026-12-31");
+});
+
 const list: RuleList = {
   role: "implementer", policy: "implement",
   entries: [
@@ -34,12 +61,16 @@ test("groupRules: three lists in broker order; kit, Tier 0, capability and runti
   assert.deepEqual(editable("deny"), ["perm-9"]);
   assert.deepEqual(editable("ask"), ["perm-1", "rule-repo-any-b"]);
   assert.deepEqual(editable("allow"), ["grant-1", "rule-repo-implementer-a"]);
-  assert.equal(readOnlyCount(g), 4);
+  assert.equal(appliesToAll(g.ask[1]), true);
+  assert.equal(appliesToAll(g.allow[1]), false);
+  assert.equal(kitCount(g), 3);
 });
 
 test("groupRules: a rule row whose entry is missing stays read-only; the order of a shuffled list is restored", () => {
   const g = groupRules({ ...list, entries: [...list.entries].reverse() }, []);
-  assert.equal(readOnlyCount(g), 9);
+  assert.equal(appliesToAll(g.ask[1]), true);
+  assert.equal(appliesToAll(g.allow[1]), false);
+  assert.equal(kitCount(g), 3);
   assert.deepEqual(g.allow.map((r) => r.row.order), [4, 5, 7, 9]);
 });
 

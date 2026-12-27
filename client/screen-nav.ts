@@ -10,7 +10,8 @@ export type NavState = {
   // Settings, the notifications page and the APM configuration page replace the view while open; null when closed.
   panel: Panel | null;
   // What the configuration page scrolls to when it opens.
-  configFocus: "profile" | undefined;
+  configRepo?: string;
+  configFocus: "profile" | "permissions" | undefined;
   // The run the Runs panel opens. The nonce makes a second request for the same run fire again.
   apmRun: { run: string; nonce: number } | null;
   // A request to show Agents in Lite (a nonce).
@@ -25,7 +26,7 @@ export type NavState = {
 
 export type NavAction =
   | { type: "showView"; view: BoardView }
-  | { type: "openPanel"; panel: Panel; focus?: "profile" }
+  | { type: "openPanel"; panel: Panel; focus?: "profile" | "permissions"; repo?: string }
   | { type: "closePanel" }
   | { type: "openReview"; key?: string }
   | { type: "openApm" }
@@ -46,8 +47,8 @@ const transitions: { [K in NavAction["type"]]: (s: NavState, a: Extract<NavActio
   // A view shows in place of any open page.
   showView: (s, a) => ({ ...s, view: a.view, panel: null }),
   // The configuration page opens with the focus it was asked for; the other pages keep the last one.
-  openPanel: (s, a) => ({ ...s, panel: a.panel, configFocus: a.panel === "apm-config" ? a.focus : s.configFocus }),
-  closePanel: (s) => ({ ...s, panel: null }),
+  openPanel: (s, a) => ({ ...s, panel: a.panel, configRepo: a.repo, configFocus: a.panel === "apm-config" ? a.focus : s.configFocus }),
+  closePanel: (s) => ({ ...s, panel: s.panel === "apm-config" && s.configFocus === "permissions" ? "settings" : null, configRepo: undefined }),
   // For you; with a pull request, its card is outlined and focused.
   openReview: (s, a) => (a.key === undefined
     ? { ...s, view: "reviews", panel: null }
@@ -63,7 +64,7 @@ const transitions: { [K in NavAction["type"]]: (s: NavState, a: Extract<NavActio
   openNeeds: (s) => ({ ...s, view: "reviews", panel: null, needsNonce: s.needsNonce + 1 }),
   // A repository switch drops the requests aimed at the old repository, so they cannot fire when it is chosen again.
   // These clears return the same state when there is nothing to clear, so React renders nothing again.
-  switchRepo: (s) => (s.focusPr === null && s.apmRun === null ? s : { ...s, focusPr: null, apmRun: null }),
+  switchRepo: (s) => (s.focusPr === null && s.apmRun === null && !s.configRepo ? s : { ...s, focusPr: null, apmRun: null, configRepo: undefined }),
   consumeFocus: (s) => (s.focusPr === null ? s : { ...s, focusPr: null }),
   consumeRun: (s) => (s.apmRun === null ? s : { ...s, apmRun: null }),
   clearHighlight: (s) => (s.highlight === null ? s : { ...s, highlight: null }),
