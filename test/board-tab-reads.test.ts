@@ -41,7 +41,7 @@ test("each PR act reads the For you PR list again at once, and the shown model l
 
 test("For you, Tasks, Agents and APM open the runs and runtime feeds; Stats, Docs and the settings pages list none", () => {
   for (const t of ["For you", "Tasks", "Agents", "APM"]) assert.ok(tab(t).includes("runsFeed") && tab(t).includes("runtimeFeed"), t);
-  for (const t of ["Stats", "Docs", "APM config", "About"]) {
+  for (const t of ["Stats", "Docs", "APM config", "APM permissions", "About"]) {
     assert.ok(!tab(t).includes("runsFeed") && !tab(t).includes("runtimeFeed"), t);
   }
   // Status and inbox belong to the shell only, never to a tab.

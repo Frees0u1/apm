@@ -1784,17 +1784,32 @@ test("apm server: config() is one config-view read and no CLI run (#1489)", asyn
   assert.deepEqual([view.repo, view.profile, view.revision, view.file], ["acme/widgets", "fast", "r1", "profiles/fast.yml"]);
 });
 
-test("apm server: config() passes the permission lists, and leaves them out for an older apm-flow", async () => {
+test("apm server: config() carries no permission lists, also when an older worker sends them (AC-4)", async () => {
   const base = {
     sources: { profile: { name: "fast" }, revision: "r1", config: {}, sources: {}, warnings: [], errors: [] },
     profiles: { profiles: [{ name: "fast", kind: "local", active: true, file: "profiles/fast.yml" }] }, grants: [],
   };
   const rules = [{ role: "implementer", policy: "implement", provider: null, entries: [{ order: 1, layer: "tier0", decision: "deny", pattern: "invariant:credentials", source: "kit", file: "workflow/lib/rules.mjs" }] }];
   const entries = [{ id: "perm-1", role: "*", match: "npm pack *", grammar: "glob", decision: "ask", scope: "local", source: "entries", locator: { list: "entries", index: 0 } }];
-  const withLists = await createApm(fakes({ read: async () => ({ ...base, permissionRules: rules, permissionEntries: entries }) }).deps).config("acme/widgets");
-  assert.equal(withLists.permissionRules?.[0].entries[0].pattern, "invariant:credentials");
-  assert.deepEqual(withLists.permissionEntries?.map((e) => e.id), ["perm-1"]);
-  const older = await createApm(fakes({ read: async () => base }).deps).config("acme/widgets");
+  const old = await createApm(fakes({ read: async () => ({ ...base, permissionRules: rules, permissionEntries: entries }) }).deps).config("acme/widgets");
+  assert.equal("permissionRules" in old, false);
+  assert.equal("permissionEntries" in old, false);
+  const current = await createApm(fakes({ read: async () => base }).deps).config("acme/widgets");
+  assert.equal("permissionRules" in current, false);
+});
+
+test("apm server: permissions() is one permission-view read that gives the two lists, and leaves them out for an older apm-flow (AC-4)", async () => {
+  const reads: [string, string][] = [];
+  const rules = [{ role: "implementer", policy: "implement", provider: null, entries: [{ order: 1, layer: "tier0", decision: "deny", pattern: "invariant:credentials", source: "kit", file: "workflow/lib/rules.mjs" }] }];
+  const entries = [{ id: "perm-1", role: "*", match: "npm pack *", grammar: "glob", decision: "ask", scope: "local", source: "entries", locator: { list: "entries", index: 0 } }];
+  const f = fakes({ read: async (checkout, op) => { reads.push([checkout, op]); return { permissionRules: rules, permissionEntries: entries, sources: {}, grants: [] }; } });
+  const view = await createApm(f.deps).permissions("acme/widgets");
+  assert.deepEqual(reads, [["/src/widgets", "permission-view"]]);
+  assert.deepEqual(f.calls, []);
+  assert.equal(view.permissionRules?.[0].entries[0].pattern, "invariant:credentials");
+  assert.deepEqual(view.permissionEntries?.map((e) => e.id), ["perm-1"]);
+  assert.deepEqual(Object.keys(view).sort(), ["permissionEntries", "permissionRules"]);
+  const older = await createApm(fakes({ read: async () => ({}) }).deps).permissions("acme/widgets");
   assert.equal(older.permissionRules, undefined);
   assert.equal(older.permissionEntries, undefined);
 });

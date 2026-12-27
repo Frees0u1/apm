@@ -296,6 +296,7 @@ export const GROUPS = [
     ],
   },
   { view: "Explain sheet", file: "ApmSettings.tsx", component: "ExplainSheet", sheets: [["Explain sheet", '{k ? t("settings.apm.explainKey", { key: k }) : t("settings.apm.explain")}']] },
+  { view: "Permissions group", file: "ApmSettings.tsx", component: "PermissionsGroup", note: "Reads the rules when it opens: at once from Settings › Permissions, else on a press.", controls: [["Show rules", '{t("settings.perm.open")}']] },
   { view: "Grants", file: "ApmSettings.tsx", component: "Grants", controls: [["Revoke", '{t("settings.apm.revokeA11y", { role: g.role, pattern: g.pattern })}']] },
   {
     view: "Permission settings", file: "PermissionSettings.tsx", component: "PermissionSettings", note: "One role at a time: the Allow, Ask and Deny lists in broker order. Each owner group keeps broker order. Kit starts collapsed.",

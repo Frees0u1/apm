@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-135 views, 385 sites.
+136 views, 386 sites.
 
 ## Board
 
@@ -1052,6 +1052,16 @@ Component `ExplainSheet` in `client/ApmSettings.tsx`.
 | Name | Kind |
 |---|---|
 | Explain sheet | view |
+
+## Permissions group
+
+Component `PermissionsGroup` in `client/ApmSettings.tsx`.
+
+Reads the rules when it opens: at once from Settings › Permissions, else on a press.
+
+| Name | Kind |
+|---|---|
+| Permissions group › Show rules | control |
 
 ## Grants
 

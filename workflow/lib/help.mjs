@@ -326,7 +326,7 @@ Work
   engine asks [--json]                      pending permission requests of every run and of the supervisor
   engine serve --stdio                      one read-only worker for the board's poll reads: JSON requests {id, op, args}
                                             on stdin, one JSON reply per line on stdout (ops: hello, panel-live,
-                                            merge-queue, runs, config-view, and one panel-<part> op for each part of
+                                            merge-queue, runs, config-view, permission-view, and one panel-<part> op for each part of
                                             the live panel: status, inbox, runs, runtime, sidebar)
   engine signals [--all] [--json]           pending signals in the durable queue (--all: acked ones too)
   engine panel [--live [--part <name>]]   the board's status panel as JSON: health, supervisor, preflight, profile,

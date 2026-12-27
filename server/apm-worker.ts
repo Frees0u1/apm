@@ -11,7 +11,7 @@ import { ignore } from "../shared/ignore.mjs";
 import { isLoadFailure } from "./engine-host.ts";
 
 type PanelPartOp = "panel-status" | "panel-inbox" | "panel-runs" | "panel-runtime" | "panel-sidebar";
-export type WorkerOp = "panel-live" | PanelPartOp | "merge-queue" | "runs" | "config-view";
+export type WorkerOp = "panel-live" | PanelPartOp | "merge-queue" | "runs" | "config-view" | "permission-view";
 export type RunsArgs = { all?: boolean; attention?: boolean; since?: string; before?: string; limit?: number };
 export type ReadArgs = RunsArgs | Record<string, never>;
 
@@ -35,12 +35,13 @@ export async function parseCliJson(run: () => Promise<string>): Promise<unknown>
   }
 }
 
-// The CLI arguments that print the same JSON as the worker op: the one-shot fallback.
+// The CLI arguments that print the same JSON as the worker op: the one-shot fallback. `permission-view` falls back to the
+// whole config view, which carries the same two keys in every kit that has the panel (the caller takes the keys it needs).
 export function fallbackArgs(op: WorkerOp, args: ReadArgs = {}): string[] {
   if (op === "panel-live") return ["engine", "panel", "--live", "--json"];
   if (op.startsWith("panel-")) return ["engine", "panel", "--live", "--part", op.slice("panel-".length), "--json"];
   if (op === "merge-queue") return ["engine", "merge-queue", "--json"];
-  if (op === "config-view") return ["config", "--view", "--json"];
+  if (op === "config-view" || op === "permission-view") return ["config", "--view", "--json"];
   const a = args as RunsArgs;
   return [
     "engine", "runs", "--rows", "--json",
@@ -242,6 +243,11 @@ export function createApmWorker(deps: ApmWorkerDeps) {
           try {
             return await viaWorker(checkout, op, args);
           } catch (e) {
+            // An older `engine serve` does not know a newer op: the one-shot CLI answers it, and a restart would not help.
+            if (e instanceof WorkerReply && e.message === `unknown op ${op}`) {
+              deps.log(`apm worker: ${e.message}; one-shot run`);
+              break;
+            }
             if (!(e instanceof WorkerGone)) throw e;
             deps.log(`apm worker: ${e.message}${attempt ? "; one-shot run" : "; restarting"}`);
           }

@@ -8,7 +8,7 @@
 import readline from "node:readline";
 import { firstLine } from "../../../shared/helpers.mjs";
 import { configStore, loadConfig, primaryRoot } from "../config.mjs";
-import { configView } from "../config/commands.mjs";
+import { configView, permissionPanel } from "../config/commands.mjs";
 import { assertKitIntact } from "../kit-intact.mjs";
 import { stateDir, statePath } from "../state.mjs";
 import { LIVE_PARTS, livePanelState } from "./panel.mjs";
@@ -33,6 +33,7 @@ const defaults = () => ({
   readQueueView,
   engineRead,
   configView,
+  permissionPanel,
   assertKitIntact,
   version: "",
 });
@@ -60,16 +61,17 @@ const OPS = {
     const shim = runsShim(args);
     return JSON.parse(d.engineRead("runs", d.stateDir(d.primaryRoot(root)), shim, "engine runs").out);
   },
-  "config-view": (_args, { d, root }) => {
-    const primary = d.primaryRoot(root);
-    // A config that does not load is what this page reports (`sources` carries the errors): it only loses the permission lists.
+  // The config page's read: no resolved config, so no permission lists (`permission-view` gives those).
+  "config-view": (_args, { d, root }) => d.configView(d.configStore(root), { primary: d.primaryRoot(root) }).json,
+  // The permission panel's lists, read when the panel opens. A config that does not load gives `{}`, as `config-view` carries none then.
+  "permission-view": (_args, { d, root }) => {
     let config;
     try {
       config = d.loadConfig(root);
     } catch {
-      config = undefined;
+      return {};
     }
-    return d.configView(d.configStore(root), { primary, config }).json;
+    return d.permissionPanel(d.configStore(root), config);
   },
 };
 
