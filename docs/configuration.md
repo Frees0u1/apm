@@ -60,7 +60,17 @@ designSkills: {primary: oil-ui, secondary: [oil-motion-effect]}
 docSkills: {en: asd-ste100, zh-CN: my-zh-writing-skill}
 ```
 
-### Which copy of `.github/apm.example.yml` is read
+### Which copy of the repository config is read
+
+Every reader looks for `.github/apm/config.yml` first and `.github/apm.example.yml` second. It reads one commit or one working tree. It never merges the two files.
+
+- When only `.github/apm.example.yml` exists, it loads with this warning: `.github/apm.example.yml: old location of the repository config. Rename it to .github/apm/config.yml with apm-flow migrate, then merge the change by PR. The old location loads until the next formal release.`
+- When both files exist, the new file is used. The warning is: `.github/apm.example.yml: ignored, because .github/apm/config.yml exists. Remove the old file by PR.`
+- An invalid `.github/apm/config.yml` is an error that names that file. The old file is not read as a fallback. A key in the new file must have its home in the repository config.
+- The board in board-only mode reads `.github/apm/config.yml`, then `.github/apm.example.yml`, then `.github/apm.yml`. The two warnings above apply to the first two files only.
+- `apm-flow repos --scan` finds a checkout that has `.github/apm/config.yml`, `.github/apm.example.yml` or `.github/apm.yml`.
+
+The rest of this section names the old path. Read it as the path that the checkout has, in the order above.
 
 In the primary checkout, the engine and broker read `.github/apm.example.yml` at the default-branch commit the engine last fetched (recorded in `repo-base.json` in the state directory whenever a planner, reviewer, or verifier checkout is created, and by `apm-flow migrate --apply` and a dispatch-wide `apm-flow resume`, which fetch the default branch first). A primary checkout that fell behind still runs the current repository config. `apm-flow config explain` shows `origin/main@<sha>:.github/apm.example.yml` as the source.
 
@@ -300,7 +310,7 @@ The [notification spec](../workflow/spec/notify.md) gives the rule order and the
 
 `apm-flow init` and `apm-flow setup` record the repository slug, canonical primary checkout path, and last-seen timestamp in `${APM_CONFIG_HOME:-${XDG_CONFIG_HOME:-~/.config}/apm}/repositories.json` (no secrets). A relative `XDG_CONFIG_HOME` or `XDG_STATE_HOME` resolves against the current directory. APM does not ignore it. One exception applies: the location of the local permission profile ignores a relative `XDG_CONFIG_HOME`. Repo-scoped CLI commands refresh the entry on use, and linked worktrees normalize to their primary checkout path.
 
-Run `apm-flow repos [list] [--json] [--scan <dir>]...` from any directory to list every APM repository on the machine. It combines the registry with an optional read-only scan of one or more root directories (repeat `--scan <dir>` for multiple roots) for checkouts containing `.github/apm.example.yml` or `.github/apm.yml`, deduplicated by slug (registry wins over scan). Missing, moved, non-git, or unconfigured checkouts are reported as skipped. A checkout where git cannot run is also skipped, with the reason `git could not run (<code>)`. Git is tried again one time first when the host is out of processes or memory. The scan never modifies a discovered repository.
+Run `apm-flow repos [list] [--json] [--scan <dir>]...` from any directory to list every APM repository on the machine. It combines the registry with an optional read-only scan of one or more root directories (repeat `--scan <dir>` for multiple roots) for checkouts containing `.github/apm/config.yml`, `.github/apm.example.yml` or `.github/apm.yml`, deduplicated by slug (registry wins over scan). Missing, moved, non-git, or unconfigured checkouts are reported as skipped. A checkout where git cannot run is also skipped, with the reason `git could not run (<code>)`. Git is tried again one time first when the host is out of processes or memory. The scan never modifies a discovered repository.
 
 Run `apm-flow repos prune [--dry-run] [--json]` to remove stale registry entries. It removes only an entry whose checkout path does not exist on disk. It keeps an entry whose path exists, even when the path is not a git checkout or has no APM config, because the checkout can be mounted again. The command holds the registry lock while it reads and writes. With `--dry-run`, it lists the entries it would remove and writes nothing. With `--json`, it prints `{ removed, kept, dryRun }`, where `kept` is the count of entries that stay. No other command removes entries automatically.
 
