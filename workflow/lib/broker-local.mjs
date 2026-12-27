@@ -5,14 +5,14 @@ import { FOLLOW_LINKS, PLAIN_READS, READ_UNSAFE, SORT_WRITE, cdTarget, dataEnv, 
 import { sedScripts } from "./broker-sed.mjs";
 import { fileUrlInTree, isUrlWord } from "./broker-vars.mjs";
 import { fileReads, fileWrites } from "./parse-cmd.mjs";
-import { symbolicLn, throughXargs, withoutWrappers, wrapsCodeString } from "./rules.mjs";
+import { symbolicLn, throughXargs, withoutWrappers, wrapperChain, wrapsCodeString } from "./rules.mjs";
 import { isInside } from "./paths.mjs";
 
 // A local command: one the broker cannot classify, run by a writer (implementer, setup) inside its own worktree,
 // such as `python3 - <<'EOF'`, `node .apm/tmp/fix.mjs`, `sed -i`, `cp a b` or `cat >> file <<'EOF'`. It is local when it is
 // none of the programs below (network, privilege, installers, system control, shells and wrappers that hide another
 // command, and the tools other rules judge).
-export const NOT_LOCAL = /^(?:sudo|su|doas|ssh|scp|sftp|rsync|curl|wget|nc|ncat|telnet|ftp|open|osascript|launchctl|systemctl|kill|pkill|killall|shutdown|reboot|brew|apt|apt-get|yum|dnf|port|pip|pip3|pipx|uv|gem|cargo|go|npm|npx|pnpm|yarn|bun|bunx|deno|docker|podman|kubectl|git|gh|apm-flow|paseo|security|defaults|crontab|chsh|chmod|chown|dd|mkfs|diskutil|sh|bash|zsh|fish|eval|exec|env|command|nohup|time|timeout|nice|stdbuf|xargs|source|\.|claude|codex|agy|antigravity|opencode|gemini|codebuddy|muse)$/;
+export const NOT_LOCAL = /^(?:sudo|su|doas|ssh|scp|sftp|rsync|curl|wget|nc|ncat|telnet|ftp|open|osascript|launchctl|systemctl|kill|pkill|killall|shutdown|reboot|brew|apt|apt-get|yum|dnf|port|pip|pip3|pipx|uv|gem|cargo|go|npm|npx|pnpm|yarn|bun|bunx|deno|docker|podman|kubectl|git|gh|apm-flow|paseo|security|defaults|crontab|chsh|chmod|chown|dd|mkfs|diskutil|sh|bash|zsh|fish|eval|exec|env|command|nohup|time|timeout|nice|stdbuf|xargs|busybox|toybox|parallel|source|\.|claude|codex|agy|antigravity|opencode|gemini|codebuddy|muse)$/;
 // A provider CLI started from inside code (`os.system('claude -p ...')`, `spawn("codex", ["exec", ...])`): the name, in
 // quotes or after a separator, followed by an option or a run verb.
 export const SPAWN_IN_CODE = /(?:^|[\s;&|(`'"[,])(?:\S*\/)?(?:claude|codex|agy|antigravity|opencode|gemini|codebuddy|muse)['"]?(?:\s*,\s*\[?\s*['"])?\s*(?:-{1,2}[a-z]|exec\b|run\b|chat\b|agent\b)/;
@@ -131,6 +131,46 @@ function argsLocal(words, env, ctx) {
   return true;
 }
 
+// Whether every program word of the line stays in the worktree. A program word is a path word when it holds a directory
+// (`/tmp/x/tool`, `~/bin/tool`, `../x/tool`): `cmdName` removed the directory from the word the rules compare, so judge the
+// raw words: each wrapper's (`/tmp/nice ./x.sh`) and the command's. A word with a `/` is a path even when it starts with `-`
+// (`-dir/../../tool`). An `env -C dir` wrapper makes a relative word name a file in another directory. The `$PWD` of a
+// directory with white space splits in two words when it is not quoted, and the shell runs the first. A program that
+// exists must resolve, by ctx.realpath, to a file inside the real worktree and outside its `.git`.
+const realOrNull = (ctx, p) => {
+  try { return ctx.realpath(p); } catch { return null; }
+};
+function programWordsLocal(part, ctx) {
+  const { left, chdir } = wrapperChain(part.words);
+  for (const n of left) {
+    const raw = part.words[part.words.length - n];
+    const { words: [w], literal: [lit], base } = placeWords(part, part.words.slice(part.words.length - n), ctx);
+    if (chdir && (w.includes("/") || w.startsWith("."))) return false;
+    if (w !== raw && /\s/.test(w)) return false;
+    if (w.includes("~") || (!lit && expands(w))) return false;
+    if (!(w.includes("/") || w.startsWith("."))) continue;
+    if (!treeOf(ctx, base)(w, lit)) return false;
+    if (!ctx.realpath || !base) continue;
+    // `..` after a link walks out of the link's target, not out of the link's directory: no `..` in a program path.
+    if (w.split("/").includes("..")) return false;
+    const real = realPlace(ctx, path.resolve(base, w));
+    const root = realOrNull(ctx, ctx.worktree);
+    if (!real || !root || !isInside(real, root) || inGitDir(real, { worktree: root })) return false;
+  }
+  return true;
+}
+// The real path of a file, or, for a file that does not exist, of its nearest directory that does, with the missing names
+// after it: `link/tool` with `link` pointing out of the worktree is outside even when `tool` is missing.
+function realPlace(ctx, abs) {
+  const rest = [];
+  for (let p = abs; ; p = path.dirname(p)) {
+    const real = realOrNull(ctx, p);
+    if (real) return path.join(real, ...rest.reverse());
+    if (path.dirname(p) === p) return null;
+    rest.push(path.basename(p));
+  }
+}
+
 function isLocal(part, all, ctx) {
   // A wrapper can add file operands to fold after the broker checks the arguments.
   if (all[0] === "fold" && part.words[0] !== "fold") return false;
@@ -140,6 +180,7 @@ function isLocal(part, all, ctx) {
   // variables (`UV_PYTHON`, `UV_INDEX`): one names a program to run, one an index to install from, and the data-variable
   // test does not know them.
   if (all[0] === "uv" && (part.words[0] !== "uv" || part.words.length !== all.length || part.env.length)) return false;
+  if (!programWordsLocal(part, ctx)) return false;
   const program = localProgram(all, ctx);
   if (!program || blockedProgram(all, program)) return false;
   const { words, literal, base } = placeWords(part, program, ctx);
@@ -197,8 +238,9 @@ const GLOBAL_FLAG = /^(?:-g|--global|--system)$/;
 // target, a program with an implicit target, and, for a command that is not a plain read, a path word (also an option's
 // or `key=`'s value, quoted or not) that is not inside the worktree or that expands. A plain read may name any readable
 // path and keeps its `$VAR` paths; one that names a path outside every readable directory escapes too (the role's
-// `read-outside` rule denies it, but setup and the supervisor have none). A part behind `xargs` escapes too: xargs adds
-// operands from stdin that no visible word shows. So does a wrapper's code string (`eval '…'`, `env -S '…'`).
+// `read-outside` rule denies it, but setup and the supervisor have none). A part behind `xargs`, `busybox xargs`,
+// `toybox xargs` or GNU `parallel` escapes too: they add operands from stdin that no visible word shows. So does a
+// wrapper's code string (`eval '…'`, `env -S '…'`, also behind `busybox` or `toybox`).
 function escapes(part, ctx) {
   if (partEscapes(part, ctx) || throughXargs(part.words) || wrapsCodeString(part.words)) return true;
   const words = withoutWrappers(part.words);
