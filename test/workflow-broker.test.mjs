@@ -2205,6 +2205,74 @@ test("broker: unattended-allow does not settle a command behind xargs: its stdin
   for (const extra of [{}, { unattended: true }]) assert.equal(d("git ls-files | xargs -I{} sh -c 'wc -l {}'", "implementer", extra).decision, "approve");
 });
 
+test("broker: busybox/toybox xargs and GNU parallel are never local-command, escape under unattended-allow, and hit Tier 0 (#2199)", () => {
+  const c = { ...ctx, home: "/h", kit: ["/h/.agents/skills"] };
+  const d = (cmd, role, extra = {}) => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request: bash(cmd), ctx: { ...c, ...extra } });
+  // AC-1: busybox, toybox and parallel are not local commands for writers, including non-xargs applets.
+  for (const role of ["implementer", "setup"]) {
+    for (const cmd of [
+      "busybox ash -c 'id'",
+      "busybox httpd",
+      "/bin/busybox ash -c 'id'",
+      "env busybox ash -c 'id'",
+      "toybox sh -c 'id'",
+      "parallel echo ::: a",
+    ]) {
+      const r = d(cmd, role);
+      assert.notEqual(r.decision, "approve", `${role}: ${cmd}`);
+      assert.notEqual(r.rule, "rule:local-command", `${role}: ${cmd}`);
+    }
+  }
+  // AC-2 & AC-3: busybox/toybox xargs, GNU parallel, and code strings behind busybox/toybox are not approved for writers
+  // and stay pending with held: "escapes-worktree" under ctx.unattended for implementer, setup and supervisor.
+  const stdinAdders = [
+    "echo /etc/hosts | busybox xargs cat",
+    "echo /etc/hosts | toybox xargs cat",
+    "echo /etc/hosts | parallel cat",
+    "echo /etc/hosts | /bin/busybox xargs cat",
+    "echo /etc/hosts | busybox -- xargs cat",
+    "echo /etc/hosts | toybox -- xargs cat",
+    "echo /etc/hosts | env busybox xargs cat",
+    "echo /etc/hosts | busybox env xargs cat",
+    "echo /etc/hosts | /usr/bin/parallel -j4 cat",
+    "echo /etc/hosts | env parallel -j4 cat",
+    "echo /etc/hosts | busybox env -S 'xargs cat'",
+    "echo /etc/hosts | toybox -- eval 'xargs cat'",
+  ];
+  for (const role of ["implementer", "setup"]) {
+    for (const cmd of stdinAdders) {
+      const r = d(cmd, role);
+      assert.notEqual(r.decision, "approve", `${role}: ${cmd}`);
+      assert.notEqual(r.rule, "rule:local-command", `${role}: ${cmd}`);
+    }
+  }
+  for (const role of ["implementer", "setup", "supervisor"]) {
+    for (const cmd of stdinAdders) {
+      const r = d(cmd, role, { unattended: true });
+      assert.equal(r.decision, "pending", `${role}: ${cmd}`);
+      assert.equal(r.held, "escapes-worktree", `${role}: ${cmd}`);
+    }
+  }
+  // AC-2: Tier 0 wrapper scan denies forbidden commands behind busybox, toybox and parallel.
+  for (const cmd of [
+    "busybox xargs gh pr merge 1",
+    "toybox xargs gh pr merge 1",
+    "parallel gh pr merge ::: 1",
+    "/bin/busybox xargs git push origin main",
+    "parallel git push origin main ::: x",
+  ]) {
+    const r = d(cmd, "implementer");
+    assert.equal(r.decision, "deny", cmd);
+    assert.equal(r.tier, 0, cmd);
+  }
+  // AC-4: the approved xargs sh -c pipeline over worktree paths stays approved for writers.
+  for (const role of ["implementer", "setup"]) {
+    for (const extra of [{}, { unattended: true }]) {
+      assert.equal(d("git ls-files | xargs -I{} sh -c 'wc -l {}'", role, extra).decision, "approve", `${role}: unattended=${!!extra.unattended}`);
+    }
+  }
+});
+
 test("broker: xargs sh -c over worktree paths with an all-read script is a local command for a writer; [ and test are reads (#509)", () => {
   const c = { ...ctx, home: "/h", kit: ["/h/.agents/skills"] };
   const d = (cmd, role = "implementer") => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request: bash(cmd), ctx: c });

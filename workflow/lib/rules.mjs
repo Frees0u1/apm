@@ -199,14 +199,21 @@ export function withoutWrappers(words) {
   }
 }
 
-// Whether a wrapper of the chain is `xargs`: it adds words from stdin to the command, and the broker cannot see them.
+// Multi-call binaries (`busybox`, `toybox`) stay out of WRAPPERS so `withoutWrappers` never exposes raw applets such as
+// `busybox ash` or `busybox httpd` to `isLocal` or `classifyPart`. Wrapper scans walk past them to reach `xargs`,
+// `parallel`, `eval` or `env -S`.
+const MULTI_CALL = /^(?:busybox|toybox)$/;
+const skipMultiCall = (w) => w.slice(w[1] === "--" ? 2 : 1);
+
+// Whether a wrapper of the chain is `xargs` or GNU `parallel` (also behind `busybox` or `toybox`): they add words from
+// stdin to the command, and the broker cannot see them.
 export function throughXargs(words) {
   let w = words;
   while (w.length) {
     const head = cmdName(w[0]);
-    const skip = WRAPPERS[head];
+    if (head === "xargs" || head === "parallel") return true;
+    const skip = MULTI_CALL.test(head) ? skipMultiCall : WRAPPERS[head];
     if (!skip) return false;
-    if (head === "xargs") return true;
     const next = skip(w);
     if (next.length === w.length) return false;
     w = next;
@@ -215,12 +222,13 @@ export function throughXargs(words) {
 }
 
 // Whether a wrapper of the chain reads a code string that the word split does not show: `eval '<code>'` and `env -S '<code>'`
-// (`--split-string`). The string can hold `xargs`, a path or any other command that `withoutWrappers` does not reach.
+// (`--split-string`), also behind `busybox` or `toybox`. The string can hold `xargs`, `parallel`, a path or any other
+// command that `withoutWrappers` does not reach.
 export function wrapsCodeString(words) {
   let w = words;
   while (w.length) {
     const head = cmdName(w[0]);
-    const skip = WRAPPERS[head];
+    const skip = MULTI_CALL.test(head) ? skipMultiCall : WRAPPERS[head];
     if (!skip) return false;
     if (head === "eval" && w.length > 1) return true;
     if (head === "env") {
@@ -453,7 +461,7 @@ export function invariant(unit, role, ctx = {}) {
   if (unit.kind === "command") {
     // A line the parser could not read (not one that merely has `$(...)` or a redirect: its words are real), or one led by a wrapper or a shell (`env -u X git push`, `bash -lc '...'`, a
     // subshell), is scanned as text: better a deny than a push or a merge slipping through unread.
-    if (unit.unparsed || /^(env|command|nohup|time|exec|nice|stdbuf|timeout|sh|bash|zsh|eval|xargs|sudo|\(|`|\$)/.test(cmdName(unit.words[0]) || unit.words[0] || "")) {
+    if (unit.unparsed || /^(env|command|nohup|time|exec|nice|stdbuf|timeout|sh|bash|zsh|eval|xargs|busybox|toybox|parallel|sudo|\(|`|\$)/.test(cmdName(unit.words[0]) || unit.words[0] || "")) {
       const def = [...DEFAULT_BRANCHES, ctx.defaultBranch].filter(Boolean).map((b) => b.replace(/[.+*?^${}()|[\]\\]/g, "\\$&")).join("|");
       const t = unit.cmd || unit.words.join(" ");
       if (/\bgit\b[^\n]*\bpush\b/.test(t) && (/--mirror|--all\b/.test(t) || new RegExp(`(?:^|[\\s:+'"]|heads/)(?:${def})(?=$|[\\s'")])`).test(t))) return "push-default-branch";

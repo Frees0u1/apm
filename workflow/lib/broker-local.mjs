@@ -12,7 +12,7 @@ import { isInside } from "./paths.mjs";
 // such as `python3 - <<'EOF'`, `node .apm/tmp/fix.mjs`, `sed -i`, `cp a b` or `cat >> file <<'EOF'`. It is local when it is
 // none of the programs below (network, privilege, installers, system control, shells and wrappers that hide another
 // command, and the tools other rules judge).
-export const NOT_LOCAL = /^(?:sudo|su|doas|ssh|scp|sftp|rsync|curl|wget|nc|ncat|telnet|ftp|open|osascript|launchctl|systemctl|kill|pkill|killall|shutdown|reboot|brew|apt|apt-get|yum|dnf|port|pip|pip3|pipx|uv|gem|cargo|go|npm|npx|pnpm|yarn|bun|bunx|deno|docker|podman|kubectl|git|gh|apm-flow|paseo|security|defaults|crontab|chsh|chmod|chown|dd|mkfs|diskutil|sh|bash|zsh|fish|eval|exec|env|command|nohup|time|timeout|nice|stdbuf|xargs|source|\.|claude|codex|agy|antigravity|opencode|gemini|codebuddy|muse)$/;
+export const NOT_LOCAL = /^(?:sudo|su|doas|ssh|scp|sftp|rsync|curl|wget|nc|ncat|telnet|ftp|open|osascript|launchctl|systemctl|kill|pkill|killall|shutdown|reboot|brew|apt|apt-get|yum|dnf|port|pip|pip3|pipx|uv|gem|cargo|go|npm|npx|pnpm|yarn|bun|bunx|deno|docker|podman|kubectl|git|gh|apm-flow|paseo|security|defaults|crontab|chsh|chmod|chown|dd|mkfs|diskutil|sh|bash|zsh|fish|eval|exec|env|command|nohup|time|timeout|nice|stdbuf|xargs|busybox|toybox|parallel|source|\.|claude|codex|agy|antigravity|opencode|gemini|codebuddy|muse)$/;
 // A provider CLI started from inside code (`os.system('claude -p ...')`, `spawn("codex", ["exec", ...])`): the name, in
 // quotes or after a separator, followed by an option or a run verb.
 export const SPAWN_IN_CODE = /(?:^|[\s;&|(`'"[,])(?:\S*\/)?(?:claude|codex|agy|antigravity|opencode|gemini|codebuddy|muse)['"]?(?:\s*,\s*\[?\s*['"])?\s*(?:-{1,2}[a-z]|exec\b|run\b|chat\b|agent\b)/;
@@ -197,8 +197,9 @@ const GLOBAL_FLAG = /^(?:-g|--global|--system)$/;
 // target, a program with an implicit target, and, for a command that is not a plain read, a path word (also an option's
 // or `key=`'s value, quoted or not) that is not inside the worktree or that expands. A plain read may name any readable
 // path and keeps its `$VAR` paths; one that names a path outside every readable directory escapes too (the role's
-// `read-outside` rule denies it, but setup and the supervisor have none). A part behind `xargs` escapes too: xargs adds
-// operands from stdin that no visible word shows. So does a wrapper's code string (`eval '…'`, `env -S '…'`).
+// `read-outside` rule denies it, but setup and the supervisor have none). A part behind `xargs`, `busybox xargs`,
+// `toybox xargs` or GNU `parallel` escapes too: they add operands from stdin that no visible word shows. So does a
+// wrapper's code string (`eval '…'`, `env -S '…'`, also behind `busybox` or `toybox`).
 function escapes(part, ctx) {
   if (partEscapes(part, ctx) || throughXargs(part.words) || wrapsCodeString(part.words)) return true;
   const words = withoutWrappers(part.words);
