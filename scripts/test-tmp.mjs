@@ -44,32 +44,38 @@ export const PRUNE_LOCK = ".prune-lock";
 
 const ours = (st, uid) => uid === undefined || st.uid === uid;
 
-// Takes the right to prune: true for one process in each interval. The stamp tells when the last prune began. The lock (an
-// exclusive create) lets only one of several processes that start together go on. A lock older than the interval is a
-// dead claim and is replaced.
-function claimPrune(dir, { now, intervalMs, uid }) {
-  const stamp = path.join(dir, PRUNE_STAMP);
-  const lock = path.join(dir, PRUNE_LOCK);
+const stampFresh = (stamp, { now, intervalMs, uid }) => {
   try {
     const st = fs.lstatSync(stamp);
-    if (st.isFile() && ours(st, uid) && now - st.mtimeMs < intervalMs) return false;
+    return st.isFile() && ours(st, uid) && now - st.mtimeMs < intervalMs;
   } catch (e) {
     ignore("no stamp yet: nothing pruned so far", e);
+    return false;
   }
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      fs.writeFileSync(lock, "", { flag: "wx" });
-      break;
-    } catch (e) {
-      if (e.code !== "EEXIST" || attempt > 0) return false;
-      const st = fs.lstatSync(lock);
-      if (now - st.mtimeMs < intervalMs) return false; // another process holds the claim
-      fs.unlinkSync(lock); // a dead claim: replace it
-    }
+};
+
+// Takes the right to prune: true for one process in each interval. The stamp tells when the last prune began. The lock (an
+// exclusive create) lets only one of several processes that start together go on; the caller removes it when the prune ends.
+// A lock that is older than the interval is a dead claim (a crash): this call removes it and returns false, so the next
+// process takes the claim with an exclusive create. After the lock is taken, the stamp is read again, because a process that
+// finished in between has already written it. The stamp is replaced, never written through, so a link there is not followed.
+function claimPrune(dir, opts) {
+  const stamp = path.join(dir, PRUNE_STAMP);
+  const lock = path.join(dir, PRUNE_LOCK);
+  if (stampFresh(stamp, opts)) return false;
+  try {
+    fs.writeFileSync(lock, "", { flag: "wx" });
+  } catch (e) {
+    if (e.code === "EEXIST" && opts.now - fs.lstatSync(lock).mtimeMs >= opts.intervalMs) fs.unlinkSync(lock);
+    return false;
   }
-  const at = new Date(now);
-  fs.writeFileSync(stamp, "");
-  fs.utimesSync(lock, at, at);
+  if (stampFresh(stamp, opts)) {
+    fs.unlinkSync(lock);
+    return false;
+  }
+  const at = new Date(opts.now);
+  fs.rmSync(stamp, { force: true }); // a link or a stale file: remove the name, never write through it
+  fs.writeFileSync(stamp, "", { flag: "wx" });
   fs.utimesSync(stamp, at, at);
   return true;
 }
@@ -81,17 +87,21 @@ function claimPrune(dir, { now, intervalMs, uid }) {
 // Returns { ran, removed }. `now`, `maxAgeMs`, `intervalMs` and `uid` are parameters for the tests.
 export function pruneCompileCache({ dir, now = Date.now(), maxAgeMs = COMPILE_CACHE_MAX_AGE_MS, intervalMs = COMPILE_CACHE_PRUNE_INTERVAL_MS, uid = process.getuid?.() }) {
   let removed = 0;
+  let claimed = false;
   try {
     const root = fs.lstatSync(dir);
     if (!root.isDirectory() || !ours(root, uid)) return { ran: false, removed };
-    if (!claimPrune(dir, { now, intervalMs, uid })) return { ran: false, removed };
+    claimed = claimPrune(dir, { now, intervalMs, uid });
+    if (!claimed) return { ran: false, removed };
     for (const name of fs.readdirSync(dir)) {
       if (name !== PRUNE_STAMP && name !== PRUNE_LOCK) removed += pruneVersionDir(path.join(dir, name), { now, maxAgeMs, uid });
     }
     return { ran: true, removed };
   } catch (e) {
     ignore("the prune never blocks a run", e);
-    return { ran: false, removed };
+    return { ran: claimed, removed };
+  } finally {
+    if (claimed) fs.rmSync(path.join(dir, PRUNE_LOCK), { force: true });
   }
 }
 

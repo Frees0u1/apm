@@ -177,15 +177,31 @@ test("pruneCompileCache: runs at most once in each interval, then again after it
   assert.ok(!fs.existsSync(late));
 });
 
-test("pruneCompileCache: a fresh lock of another process stops the prune; a dead lock is replaced", () => {
+test("pruneCompileCache: a fresh lock of another process stops the prune; a dead lock is removed, and the next call prunes", () => {
   const { dir, sub } = cacheWith("v1", [2 * DAY]);
   const lock = path.join(dir, PRUNE_LOCK);
   fs.writeFileSync(lock, "");
   fs.utimesSync(lock, new Date(NOW - 1000), new Date(NOW - 1000));
   assert.deepEqual(pruneCompileCache({ dir, now: NOW }), { ran: false, removed: 0 });
   assert.equal(fs.readdirSync(sub).length, 1);
+  assert.ok(fs.existsSync(lock), "a fresh lock stays");
   fs.utimesSync(lock, new Date(NOW - 2 * HOUR), new Date(NOW - 2 * HOUR));
+  assert.deepEqual(pruneCompileCache({ dir, now: NOW }), { ran: false, removed: 0 }, "the dead lock is removed with no prune in the same call");
+  assert.ok(!fs.existsSync(lock));
   assert.deepEqual(pruneCompileCache({ dir, now: NOW }), { ran: true, removed: 1 });
+  assert.ok(!fs.existsSync(lock), "the lock is released when the prune ends");
+});
+
+test("pruneCompileCache: a stamp that is a link is replaced, and its target is not written", () => {
+  const { dir } = cacheWith("v1", [2 * DAY]);
+  const outside = base();
+  const target = path.join(outside, "target");
+  fs.writeFileSync(target, "keep");
+  fs.symlinkSync(target, path.join(dir, PRUNE_STAMP));
+  assert.equal(pruneCompileCache({ dir, now: NOW }).ran, true);
+  assert.equal(fs.readFileSync(target, "utf8"), "keep", "the target keeps its content");
+  assert.ok(fs.lstatSync(path.join(dir, PRUNE_STAMP)).isFile(), "the stamp is a regular file now");
+  assert.notEqual(fs.statSync(target).mtimeMs, NOW, "the target times are not set");
 });
 
 test("pruneCompileCache: never follows a link and never removes a link target", () => {
