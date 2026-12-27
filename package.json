@@ -30,6 +30,7 @@
     "lint:skills": "node bin/apm-flow.mjs lint",
     "lint": "eslint . && node scripts/check-links.mjs",
     "screenshots": "node scripts/screenshots/run.mjs",
+    "motion-check": "node scripts/motion-check.mjs",
     "eva:report": "node scripts/eva/report.mjs",
     "eva:snapshot": "node scripts/eva/snapshot.mjs",
     "bench:tabs": "node --experimental-strip-types --no-warnings scripts/bench-tabs/run.mjs",
