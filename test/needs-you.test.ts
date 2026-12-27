@@ -208,7 +208,7 @@ test("Save sends all four fields with the pattern trimmed; Always allow sends no
   const src = readFileSync(new URL("../client/NeedsYou.tsx", import.meta.url), "utf8");
   assert.match(src, /p\.respond\(\{ repo, run: q\.run, request: q\.request, answer: "always" \}\), t\("needsYou\.permission\.allowedInAll"/);
   assert.match(src, /if \(confirm\.press\(key\) !== "confirm"\) return;/);
-  // Save gives no fixed success text, so the toast shows the engine's line, which says when a user ask held the answer (#2174).
+  // Save gives no fixed success text, so the toast shows the engine's line, which says when a user ask held the answer.
   assert.match(src, /answer: "always", \.\.\.entryRespondFields\(form\) \}\)\)\.then\(/);
 });
 
