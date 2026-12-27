@@ -2,6 +2,7 @@
 // A value is a string or a plural object ({ one, other, ... }); `{name}` marks a value from `t(key, values)`.
 import sharedEn, { type KitMessageKey, type Message } from "../../../shared/i18n/catalogs/en.mjs";
 import { decisionNoteMessages } from "../decision-note-messages.ts";
+import { permissionEntryMessages } from "../permission-entry-messages.ts";
 import { settingsMessages } from "../settings-messages.ts";
 import { shellMessages } from "../shell-messages.ts";
 
@@ -10,6 +11,7 @@ const clientMessages = {
   ...settingsMessages,
   ...shellMessages,
   ...decisionNoteMessages,
+  ...permissionEntryMessages,
   "i18n.sample.title": "Board",
   "i18n.sample.greeting": "Hello, {name}",
   "i18n.sample.items": { one: "{count} item", other: "{count} items" },
@@ -742,20 +744,6 @@ const clientMessages = {
   "needsYou.intake.edit": "Edit",
   "needsYou.intake.editA11y": "Edit {who}'s issue before filing",
   "needsYou.intake.decline": "Decline",
-  "needsYou.permission.asks": "{who} asks to run",
-  "needsYou.permission.rule": "rule {rule}",
-  "needsYou.permission.deny": "Deny",
-  "needsYou.permission.denyA11y": "Deny: {subject}",
-  "needsYou.permission.denied": "Denied",
-  "needsYou.permission.allowOnce": "Allow once",
-  "needsYou.permission.allowOnceA11y": "Allow once: {subject}",
-  "needsYou.permission.allowedOnce": "Allowed once",
-  "needsYou.permission.alwaysAllow": "Always allow",
-  "needsYou.permission.alwaysAllowDomain": "Always allow {domain}",
-  "needsYou.permission.allowInAll": "Allow {what} in all profiles",
-  "needsYou.permission.alwaysConfirmA11y": "Confirm: always allow {pattern} for the {role} in all profiles",
-  "needsYou.permission.alwaysA11y": "Always allow: {pattern}",
-  "needsYou.permission.allowedInAll": "Allowed for {role} in all profiles",
   "needsYou.decision.worker": "worker",
   "needsYou.decision.handBack": "Hand back",
   "needsYou.decision.asks": "{who} asks",
