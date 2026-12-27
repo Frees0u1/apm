@@ -5,9 +5,10 @@ import { useContext, useState } from "react";
 import { Animated, Text, View } from "react-native";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { issueWaiting, pausedLine, progressPercent, queuedJobsFor, type Issue, type StartRefusal, type Waiting } from "../shared/contracts";
+import type { epicSwitchMode } from "../shared/epic-park";
 import { age } from "./format";
 import { useT } from "./i18n";
-import { Chip, useUi } from "./kit";
+import { Chip, Segmented, useUi } from "./kit";
 import { useEnter } from "./motion";
 import { RepoEnginesContext } from "./RepoEngines";
 import { edgeOn } from "./tint";
@@ -49,24 +50,42 @@ export function useIssueWaiting(
 // An epic's card block: the "Epic" chip with how many items are closed, their percent and a progress bar, then one row
 // per item: a done or not-done mark (closed is done), number, title, state and, for a split item, how many of its
 // children are closed and their percent. Each mark is an icon, never color alone.
-export function EpicLine({ epic }: { epic: NonNullable<Issue["epic"]> }) {
+// The dispatch switch (Released or Parked) sits on the same row. It is a two-value control for a maintainer, and an inert
+// chip with the same words in the read-only preview (`mode` is epicSwitchMode). The value is what the list says: a write
+// changes it only when the list is read again.
+export function EpicLine({ epic, number, mode, onPark }: { epic: NonNullable<Issue["epic"]>; number: number; mode: ReturnType<typeof epicSwitchMode>; onPark(parked: boolean): void }) {
   const { c } = useUi();
   const t = useT();
   const text = { fontSize: type.caption.fontSize, lineHeight: type.caption.lineHeight, color: c.foregroundMuted } as const;
   const pct = progressPercent(epic.done, epic.total);
+  const value = epic.parked ? "parked" : "released";
   return (
     <View style={{ gap: space[1] }}>
-      <View accessible accessibilityLabel={pct === null ? t("review.epic.chip") : t("review.epic.summary", { done: epic.done, total: epic.total, pct })} style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
-        <Chip label={t("review.epic.chip")} />
-        {pct === null ? null : (
-          <>
-            <Text style={text}>{epic.done}/{epic.total} · {pct}%</Text>
-            {/* The theme's border is near the card color: move the track until it reads at 3:1 on the card (WCAG 1.4.11). */}
-            <View style={{ width: 64, height: 4, borderRadius: radius.pill, backgroundColor: edgeOn(c.border, c.foregroundMuted, [c.surface1]), overflow: "hidden" }}>
-              <View style={{ width: `${pct}%`, height: "100%", backgroundColor: c.statusSuccess }} />
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2] }}>
+        <View accessible accessibilityLabel={pct === null ? t("review.epic.chip") : t("review.epic.summary", { done: epic.done, total: epic.total, pct })} style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+          <Chip label={t("review.epic.chip")} />
+          {pct === null ? null : (
+            <>
+              <Text style={text}>{epic.done}/{epic.total} · {pct}%</Text>
+              {/* The theme's border is near the card color: move the track until it reads at 3:1 on the card (WCAG 1.4.11). */}
+              <View style={{ width: 64, height: 4, borderRadius: radius.pill, backgroundColor: edgeOn(c.border, c.foregroundMuted, [c.surface1]), overflow: "hidden" }}>
+                <View style={{ width: `${pct}%`, height: "100%", backgroundColor: c.statusSuccess }} />
+              </View>
+            </>
+          )}
+        </View>
+        <View style={{ marginLeft: "auto" }}>
+          {mode !== "inert" ? (
+            <View style={{ width: 168 }}>
+              <Segmented value={value} disabled={mode === "disabled"} a11y={t("tasks.epic.switch", { n: number })} onChange={(v) => { if (v !== value) onPark(v === "parked"); }}
+                options={[{ value: "released", label: t("tasks.epic.released") }, { value: "parked", label: t("tasks.epic.parked") }]} />
             </View>
-          </>
-        )}
+          ) : (
+            <View accessible accessibilityLabel={t("tasks.epic.value", { n: number, value: t(epic.parked ? "tasks.epic.parked" : "tasks.epic.released") })}>
+              <Chip icon={epic.parked ? "Pause" : "Play"} label={t(epic.parked ? "tasks.epic.parked" : "tasks.epic.released")} />
+            </View>
+          )}
+        </View>
       </View>
       {epic.items.map((it) => {
         const done = it.state === "closed";

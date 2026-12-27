@@ -491,7 +491,7 @@ test("the preview and the full list read the same epic and breakdown from the sn
   const issue = (number: number, body: string, ...labels: string[]) => ({ number, title: `Issue ${number}`, body, labels: labels.map((name) => ({ name })), updated_at: at, items: [], complete: true });
   fs.writeFileSync(file, JSON.stringify({
     v: 1, repo: t.repo, at, prs: [],
-    issues: [issue(59, epic, "Epic", "Backlog"), issue(60, split, "Blocked"), issue(63, "", "Backlog"), issue(65, "plain", "Ready")],
+    issues: [issue(59, epic, "Epic", "Backlog"), issue(60, split, "Blocked"), issue(63, "", "Backlog"), issue(65, "plain", "Ready"), issue(66, "", "Epic", "Epic:Parked", "Backlog")],
   }));
   t.put("contents", `${CONFIG("boss")}labels: []\n`);
   const list = await listIssues();
@@ -500,7 +500,10 @@ test("the preview and the full list read the same epic and breakdown from the sn
   assert.deepEqual(tracker(preview!.issues), tracker(list.items));
   const byNum = (n: number) => preview!.issues.find((i) => i.number === n)!;
   assert.deepEqual(byNum(60).breakdown, { done: 1, total: 2 });
-  assert.deepEqual(byNum(59).epic, { done: 1, total: 3, items: [
+  // The Epic:Parked label sets parked, on the preview and the full list alike; an epic without it is released.
+  assert.equal(byNum(66).epic?.parked, true);
+  assert.equal(list.items.find((i) => i.number === 66)?.epic?.parked, true);
+  assert.deepEqual(byNum(59).epic, { parked: false, done: 1, total: 3, items: [
     { number: 60, title: "Issue 60", state: "Blocked", breakdown: { done: 1, total: 2 } },
     { number: 63, title: "Issue 63", state: "Backlog", breakdown: null },
     { number: 64, title: "Gone", state: "closed", breakdown: null },
@@ -642,6 +645,16 @@ test("the notifier read makes no view call for the open items of an epic and sti
   const snap = await noticeSnapshot(t.repo);
   assert.equal(t.calls(/^issue view/).length, 0);
   assert.deepEqual(snap.blocked.map((b) => b.number), [53]);
+});
+
+test("the live list marks an epic with the Epic:Parked label as parked and one without as released (#2206 AC-1)", async () => {
+  const t = epicRig();
+  const at = "2026-01-01T00:00:00Z";
+  const issue = (number: number, ...labels: string[]) => ({ number, title: `Issue ${number}`, url: `https://example.test/${number}`, labels: labels.map((name) => ({ name })), updatedAt: at });
+  t.put("issues", JSON.stringify([issue(50, "Epic", "Epic:Parked", "Backlog"), issue(54, "Epic", "Backlog"), issue(51, "Ready"), issue(52, "Ready")]));
+  t.put("graphql", JSON.stringify({ data: { repository: { i50: { ...node("50"), body: "" }, i54: { ...node("54"), body: "" } } } }));
+  const { items } = await listIssues();
+  assert.deepEqual(items.filter((i) => i.epic).map((i) => [i.number, i.epic?.parked]), [[50, true], [54, false]]);
 });
 
 test("the board list still reads the body of each open epic item (#2023 AC-3)", async () => {

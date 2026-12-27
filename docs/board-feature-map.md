@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-134 views, 382 sites.
+134 views, 383 sites.
 
 ## Board
 
@@ -89,6 +89,7 @@ Component `EpicLine` in `client/WaitingChip.tsx`.
 
 | Name | Kind |
 |---|---|
+| Epic line › Epic switch | control |
 
 ## Blocked preview
 

@@ -3,6 +3,7 @@ import { ignore } from "../shared/ignore.mjs";
 import { sameName } from "../shared/helpers.mjs";
 import { labelNames } from "../shared/queue-order.mjs";
 import { blockedLabel, breakdownOf, epicItemNumbers, epicOf, EPIC_LABEL, MANUAL_LABEL, markerRegex, moveRefusal, STALE_DESIGN, STALE_HEAD, unblockTarget, DEFAULT_WORKFLOW, type Issue, type IssuePreview, type Pr, type Repo, type RepoWorkflow, type Workflow } from "../shared/contracts.ts";
+import { EPIC_PARKED_LABEL } from "../shared/epic-park.ts";
 import { MANUAL_LABEL_DEF } from "../shared/config-schema.mjs";
 import { BLOCKED_STATE, hasCurrentPlan, requestChangesPayload, requestChangesRefusal, acceptRefusal, blockerOf, bodyExcerpt, changesRequested, designMayWait, designSinceOf, type Check, checksOf, REVIEW_STATE, labelEdits, mergeRepos, orderQueueColumns, parseRepos, placePr, type PrDetail, prLinkedIssues, WORKING_STATE, renderTemplate, result, cardVerdict, trustedLogins, verdictComment } from "./logic.ts";
 import { cachedLogin, checkRepo, gh, ghJson, reposOf, whoami } from "./gh.ts";
@@ -59,7 +60,7 @@ const fillTrackers = (issues: Issue[], snapIssues: CachedSnapshotIssue[], blocke
   const epics = issues.filter((i) => byNum.get(i.number)?.labels.some((l) => l.name === EPIC_LABEL));
   if (!epics.length) return;
   const open = new Map(issues.map((i) => [i.number, { title: i.title, state: i.state, breakdown: i.breakdown ?? breakdownOf(byNum.get(i.number)?.body) }]));
-  for (const i of epics) i.epic = epicOf(byNum.get(i.number)?.body, open);
+  for (const i of epics) i.epic = epicOf(byNum.get(i.number)?.body, open, byNum.get(i.number)?.labels.some((l) => l.name === EPIC_PARKED_LABEL));
 };
 
 // A repository's workflow file problems are shown with the board errors; its cards still load with defaults.
@@ -201,7 +202,7 @@ async function repoIssues(repo: string, config: Workflow, live = false, epicItem
       split.set(n, item.state === blocked ? item.breakdown : breakdownOf((await issueView(details, repo, n)).body));
     }));
     const open = new Map(issues.map((i) => [i.number, { title: i.title, state: i.state, breakdown: split.get(i.number) ?? null }]));
-    for (const i of epicIssues) i.epic = epicOf(epicBodies.get(i.number), open);
+    for (const i of epicIssues) i.epic = epicOf(epicBodies.get(i.number), open, raw.find((r) => r.number === i.number)?.labels.some((l) => l.name === EPIC_PARKED_LABEL));
   }
   return issues;
 }
