@@ -273,6 +273,14 @@ test("migrateGrants --apply: a failed validation leaves the file as it was", () 
   assert.deepEqual(seen, []);
 });
 
+test("migrateGrants: a file that is not valid YAML is refused and left as it is", () => {
+  const { store } = withGrants("grants: [\n  - { id: g1\n");
+  const before = read(store.permissionsFile);
+  assert.throws(() => store.migrateGrants(), /cannot be read/);
+  assert.throws(() => store.migrateGrants({ apply: true, by: "alice" }), /cannot be read/);
+  assert.equal(read(store.permissionsFile), before);
+});
+
 test("migrateGrants: a grant id that an entry uses gets a fresh id; a grant with no pattern stays", () => {
   const { store } = withGrants(`grants:\n  - { id: same, role: implementer, pattern: "cat *", by: alice, at: "2026-12-01T00:00:00Z" }\n  - { id: bad, role: implementer, by: alice, at: "2026-12-01T00:00:00Z" }\nentries:\n  - { id: same, role: planner, pattern: "ls", decision: deny, by: alice, at: "2026-12-02T00:00:00Z" }\n`);
   assert.deepEqual(store.migrateGrants().skipped, ["bad"]);

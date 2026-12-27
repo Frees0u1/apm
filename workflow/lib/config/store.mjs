@@ -592,7 +592,12 @@ export class ConfigStore {
       return { items, skipped };
     };
     const target = this.#entryTarget("entries");
-    const read = () => (fs.existsSync(target.file) ? YAML.parseDocument(fs.readFileSync(target.file, "utf8")) : null);
+    const read = () => {
+      if (!fs.existsSync(target.file)) return null;
+      const doc = YAML.parseDocument(fs.readFileSync(target.file, "utf8"));
+      if (doc.errors.length) throw new Error(`${target.label} cannot be read: ${firstLine(doc.errors[0])}`);
+      return doc;
+    };
     const show = (p) => ({ items: p.items.map(({ grant, id, action }) => ({ grant, id, action })), skipped: p.skipped });
     if (!apply) {
       const doc = read();
