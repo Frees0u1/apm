@@ -968,7 +968,7 @@ test("pr-assets push: files land on the pr-assets branch under pr-<n>/, the push
   fs.mkdirSync(path.join(work, "shots"), { recursive: true });
   sh(work, "init", "-q");
   sh(work, "remote", "add", "origin", remote);
-  const { crc32 } = await import("node:zlib");
+  const { crc32, deflateSync } = await import("node:zlib");
   const png = fs.readFileSync(new URL("../docs/design/brief-phone.png", import.meta.url));
   // A removable text chunk leaves every pixel in the screenshot intact.
   const chunk = Buffer.alloc(4096);
@@ -993,6 +993,7 @@ exit 1
       calls++;
       assert.equal(tool, "oxipng");
       assert.deepEqual(args, ["-o", "2", "--stdout", "-"]);
+      assert.deepEqual(options.stdio, ["pipe", "pipe", "ignore"]);
       assert.deepEqual(options.input, original);
       return { status: 0, stdout: png };
     },
@@ -1018,7 +1019,18 @@ exit 1
   const resized = Buffer.from(png);
   resized.writeUInt32BE(1, 16);
   resized.writeUInt32BE(crc32(resized.subarray(12, 29)), 29);
-  for (const stdout of [png.subarray(0, 33), resized, Buffer.concat([original, png]), png]) {
+  // A valid zlib stream with only one scanline cannot fill the interlaced image.
+  const header = Buffer.from(png.subarray(0, 33));
+  header[28] = 1;
+  header.writeUInt32BE(crc32(header.subarray(12, 29)), 29);
+  const compressed = deflateSync(Buffer.alloc(1 + 3 * header.readUInt32BE(16)));
+  const idat = Buffer.alloc(12 + compressed.length);
+  idat.writeUInt32BE(compressed.length);
+  idat.write("IDAT", 4);
+  compressed.copy(idat, 8);
+  idat.writeUInt32BE(crc32(idat.subarray(4, -4)), idat.length - 4);
+  const interlaced = Buffer.concat([header, idat, png.subarray(-12)]);
+  for (const stdout of [png.subarray(0, 33), resized, interlaced, Buffer.concat([original, png]), png]) {
     const pr = stdout === png ? 12 : 9;
     const status = stdout === png ? 1 : 0;
     pushPrAssets({ cwd: work, pr, files: ["shots/b.png", "shots/icon.svg"], runOptimizer: () => ({ status, stdout }) });

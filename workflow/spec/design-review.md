@@ -42,7 +42,7 @@ apm-flow pr-assets push <n> .apm/tmp/<short sha>-before-tasks.png .apm/tmp/<shor
   counts on stderr. Stdout contains the URLs.
 - The command uses a smaller PNG only if it passes the image, dimension and
   privacy checks. It keeps the original if the tool fails, takes more than
-  15 seconds, or returns an invalid, unsafe or larger file. If the tool is
+  15 seconds, or returns an invalid, unsafe, interlaced or larger file. If the tool is
   missing, the command warns once and uploads the original PNG files.
   Check the visible text for private information before upload.
 - `pr-assets` stores screenshots only, shares no history with the default branch, is never merged, and needs no PR. Never force-push `pr-assets`, never modify another PR's folder, and keep folders after merge so closed PRs continue to render.

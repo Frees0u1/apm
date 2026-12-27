@@ -46,11 +46,12 @@ export function imageKind(buffer, ext) {
 const inside = (root, file) => file === root || file.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
 
 function validPixels(data, pixels) {
+  // The row length check only covers non-interlaced output.
+  if (data[28] !== 0) return false;
   const raw = zlib.inflateSync(Buffer.concat(pixels), { maxOutputLength: 128 * 1024 * 1024 });
   const channels = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[data[25]];
   const stride = 1 + Math.ceil(data.readUInt32BE(16) * channels * data[24] / 8);
-  if (data[28] === 1) return raw.length > 0;
-  return data[28] === 0 && raw.length === stride * data.readUInt32BE(20);
+  return raw.length === stride * data.readUInt32BE(20);
 }
 
 // Check the complete chunk stream, including the compressed data and the end marker.
@@ -86,6 +87,7 @@ function optimizePngs(contents, names, log, run = spawnSync) {
     try {
       if (!missing) {
         const result = run("oxipng", ["-o", "2", "--stdout", "-"], {
+          stdio: ["pipe", "pipe", "ignore"],
           input: original, timeout: 15_000, killSignal: "SIGKILL", maxBuffer: original.length,
         });
         if (result.error?.code === "ENOENT") {
