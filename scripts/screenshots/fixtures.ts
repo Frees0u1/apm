@@ -3,6 +3,7 @@
 import { acceptDesign, approvePr, requestChangesPr, boardIssues, boardPrs, prSummary, selfApprovePr, configGet, DEFAULT_STATES, DEFAULT_WORKFLOW, engineStatusSchema, inboxSchema, legacyConfig, listRepos, prSchema, repoFormats, repoWorkflows, requestProviders, runsFeedSchema, runtimeFeedSchema, settingsSchema, webhookStatus, whoami } from "../../shared/contracts.ts";
 // The shared classifier, not server/for-you.ts: a --ref run copies only client/ and shared/ of the base.
 import { classifyForYou } from "../../shared/for-you.mjs";
+import * as placement from "../../shared/review-placement.mjs";
 // The GitHub group of Settings. Method names are strings, so a --ref run still builds against a base without the RPC.
 const GH_ACCOUNTS = "apm.gh.accounts";
 import { lineBriefSchema } from "../../shared/agents-line.ts";
@@ -644,7 +645,9 @@ const forYouEvent = () => {
     const states = p.state ? [p.state] : [];
     return {
       repo: p.repo, pr: p.number, title: p.title, headSha: p.headSha, isDraft: p.draft, states, blocked: p.blocked, manual: p.manual,
-      managed: !p.manual && (states.length > 0 || p.issues.length > 0 || p.verdict !== null), checks: p.checks, conflicting: p.conflicting,
+      // A --ref build can use a base that predates boardPrManaged.
+      managed: placement.boardPrManaged?.({ ...p, states }) ?? (!p.manual && (states.length > 0 || p.issues.length > 0)),
+      checks: p.checks, conflicting: p.conflicting,
       verdict: p.verdict, approved: p.approved, changesRequested: p.changes, issues: p.issues, updatedAt: p.updatedAt,
     };
   });

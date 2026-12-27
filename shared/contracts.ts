@@ -505,6 +505,8 @@ export const VERDICT_LABELS = { pass: "Verdict:Pass", fail: "Verdict:Fail" } as 
 // Mode label for maintainer-managed lifecycles: the APM engine starts no automatic workers on items carrying it.
 export const MANUAL_LABEL = "Manual";
 export const prSchema = z.object({
+  // Older board records omit this workflow decision.
+  managed: z.boolean().optional(),
   repo: z.string(),
   number: z.number(),
   title: z.string(),

@@ -4,6 +4,7 @@
 import { classifyForYou, type ForYouBindingLike, type ForYouInput, type ForYouPrInput, type ForYouReviewLike } from "../shared/for-you.mjs";
 import { forYouSchema, type ForYou, type FollowUpRow, type ForYouItem, type InFlightMerge, type Panel } from "../shared/panel.ts";
 import type { Pr } from "../shared/contracts.ts";
+import { boardPrManaged } from "../shared/review-placement.mjs";
 
 // The engine records the classifier reads per PR: the implementer bindings by issue, the review records by PR.
 export type ForYouRecords = {
@@ -27,7 +28,7 @@ export function forYouPr(p: Pr): ForYouPrInput {
     states,
     blocked: p.blocked,
     manual: p.manual,
-    managed: !p.manual && (states.length > 0 || p.issues.length > 0 || p.verdict !== null),
+    managed: boardPrManaged({ ...p, states }),
     checks: p.checks,
     conflicting: p.conflicting,
     verdict: p.verdict,
