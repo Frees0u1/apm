@@ -2,6 +2,7 @@
 // (shared/for-you.mjs). Pure and node-importable, so test/needs-you.test.ts runs it. It counts and filters by the
 // server `category` only; it decides no category itself.
 import type { ForYou, ForYouItem, SupervisorCardState, SupervisorCardStatus } from "../shared/panel.ts";
+import type { PermissionDecision, PermissionScope } from "../shared/permission-panel.ts";
 import type { MessageKey, Translate } from "./i18n/index.ts";
 
 export function actionsLocked(source: { stale?: boolean; inboxStale?: boolean }) {
@@ -88,3 +89,25 @@ export const needsPrKeys = (sources: readonly { repo: string; needsYou: NeedsYou
 // The items of the active filter, in the server order. `categoryOf` reads the server category of one item.
 export const filterNeeds = <T>(items: readonly T[], active: NeedsFilter, categoryOf: (item: T) => NeedsCategory): T[] =>
   active === "all" ? [...items] : items.filter((i) => categoryOf(i) === active);
+
+// The entry editor of a permission card ("Always allow", edited before it saves). The form starts at what Always allow saves
+// (the proposed pattern, an allow for the run's role, kept on this machine). Pure, so the Save gate is testable.
+export type EntryForm = { pattern: string; decision: PermissionDecision; role: string; scope: PermissionScope };
+export const entryFormOf = (q: { pattern: string | null; role: string }): EntryForm => ({ pattern: q.pattern ?? "", decision: "allow", role: q.role, scope: "local" });
+// The run's role, then every role. A run of the role `*` has the one choice.
+export const entryRoles = (role: string): string[] => (role === "*" ? ["*"] : [role, "*"]);
+// The engine refuses a repository entry for every role, so choosing every role moves a repository scope back to local.
+export const patchEntryForm = (f: EntryForm, patch: Partial<EntryForm>): EntryForm => {
+  const next = { ...f, ...patch };
+  return next.role === "*" && next.scope === "repo" ? { ...next, scope: "local" } : next;
+};
+// What the match count depends on. The scope does not change it.
+export const entryMatchKey = (f: EntryForm) => `${f.role}\u0000${f.pattern.trim()}\u0000${f.decision}`;
+// The last answer of the match read, with the key it was asked for.
+export type EntryMatch = { key: string; coversRequest: boolean | null; count: number } | { key: string; error: string };
+// Save needs a pattern and an answer for the current key that says the pattern covers the request. A late answer for an older
+// key, a failed read and a count still loading all keep it off.
+export const entrySaveReady = (f: EntryForm, match: EntryMatch | null): boolean =>
+  !!f.pattern.trim() && match?.key === entryMatchKey(f) && "coversRequest" in match && match.coversRequest === true;
+// The respond fields of Save: all four, with the pattern trimmed.
+export const entryRespondFields = (f: EntryForm) => ({ pattern: f.pattern.trim(), decision: f.decision, role: f.role, scope: f.scope });
