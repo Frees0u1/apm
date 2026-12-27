@@ -107,11 +107,13 @@ async function processFirst(ctx, q) {
   if (d.response) {
     try {
       await backend.respondToPermission(target.handle, q.id, d.response);
-      state.decided[q.id] = d.decision;
-      return 0;
     } catch {
+      d.finishClaim?.(false);
       return 1;
     }
+    d.finishClaim?.(true);
+    state.decided[q.id] = d.decision;
+    return 0;
   }
   const at = now();
   state.decided[q.id] = "pending";

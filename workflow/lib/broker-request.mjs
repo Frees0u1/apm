@@ -79,6 +79,13 @@ function byName(tool, input, request) {
   return { kind: "other", subject: `${tool}${request.title ? `: ${request.title}` : ""}` };
 }
 
+// Preserve whitespace and wrappers. An argument array has no literal shell line.
+export function literalCommand(request, provider) {
+  if (normalize(request, provider).kind !== "command") return null;
+  const raw = pick(request.input || {}, ["command", "CommandLine"]) ?? request.detail?.command;
+  return typeof raw === "string" && raw.trim() ? raw : null;
+}
+
 export function normalize(request = {}, provider = null) {
   const tools = toolsFor(provider);
   const tool = String(request.name || "");

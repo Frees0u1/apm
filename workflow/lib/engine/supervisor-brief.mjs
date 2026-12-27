@@ -17,6 +17,10 @@ export const BRIEF_RETRY_MAX = 5;
 export const BRIEF_RETRY_BASE_MS = 60_000;
 
 export const briefQueueOf = (lock) => (Array.isArray(lock?.briefQueue) ? lock.briefQueue : []);
+export function permissionBrief(agentId, request, text, now) {
+  return { agentId, id: messageId(agentId, `permission:${request}`), text, createdAt: now, ids: [], events: [], attempts: 0, deliveries: [] };
+}
+
 const briefIntentOf = (lock) => lock?.briefIntent ?? null;
 export const clearBriefs = (cur) => ({ ...(cur || {}), briefIntent: null, briefQueue: [] });
 
