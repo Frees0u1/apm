@@ -10,6 +10,7 @@ import { grantCovers } from "../config/store.mjs";
 import { localLayer } from "./permissions.mjs";
 import { confineWorktree, launchChanged } from "./confine.mjs";
 import { prepareWorktree } from "./seed.mjs";
+import { bindDecisionGrants } from "./decision-grants.mjs";
 import { cancelStaleVerifierLaunch, excludeOutbox } from "./delivery.mjs";
 import { plannerStartFields } from "./planning.mjs";
 import { alignMode, dispatchContinuation, liveSession, messageId, quotaRejection, recordVersion, sessionModeMatches, sessionPolicy, suspendRun } from "./recovery.mjs";
@@ -86,6 +87,8 @@ export async function launch(engine, job, decision, snap = null, { rateLimited =
   if (job.review) record = updateRun(engineState(engine), record.run, { review: job.review, targetHead: job.review.head ?? record.targetHead ?? null }, now);
   try {
     if (turnOf) ({ job, record } = prepareImplementerTurn(engine.state, job, record, phase, targetPr?.headRefOid, engine.config, now));
+    // A maintainer's answer that allows one command binds its grant to this run, the run that the answer starts.
+    record = bindDecisionGrants(engine, record, job, now);
     // The start intent is set before build, so a build that fails on the connection is retried by reconcile.
     if (!turnOf) record = updateRun(engineState(engine), record.run, { sessionPolicy: sessionPolicy(engine.config, decision, record.role), startIntent: { job, decision } }, now);
     const built = await engine.launcher.build(job, decision, record);

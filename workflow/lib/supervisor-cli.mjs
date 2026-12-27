@@ -7,13 +7,14 @@ import * as supervisorMode from "./supervisor-mode.mjs";
 import { allowWorkerGated, answerPermissionGated, approvePrGated } from "./supervisor-gates.mjs";
 import { checkpoint, supervisorStart } from "./engine/session.mjs";
 import { ackSupervisorEvents } from "./engine/supervisor.mjs";
+import { proposeGrant } from "./engine/decision-grants.mjs";
 import { stateOf } from "./engine/state/index.mjs";
 import { parseSince, supervisorDay, SUPERVISOR_LOOKBACK_MS } from "./stats.mjs";
 import { readEvents } from "./engine/store.mjs";
 import { withBackend } from "./engine/backends/factory.mjs";
 import { readNarrative, readWatch, writeNarrative } from "./engine/watch.mjs";
 
-const USAGE = "supervisor start [--force] | mode [idle|copilot|autopilot] [--authorize] | approve <pr> --head <sha> [--reason <t>] | allow --role <worker> [--for <dur>] [--reason <t>] | answer <run> <request> allow|deny|ask --reason <t> | checkpoint | claim [--id <yours>] [--force] | release <id> | status | ack <id...> [--reason <t>] | say --now <t> --stuck <t> --needs <t> | defect <issue> --title <t> | summary [--json] [--since <iso>] | dead-letters [--json] | watch [--json]";
+const USAGE = "supervisor start [--force] | mode [idle|copilot|autopilot] [--authorize] | approve <pr> --head <sha> [--reason <t>] | allow --role <worker> [--for <dur>] [--reason <t>] | answer <run> <request> allow|deny|ask --reason <t> | grant <run> --pattern <command> --reason <t> | checkpoint | claim [--id <yours>] [--force] | release <id> | status | ack <id...> [--reason <t>] | say --now <t> --stuck <t> --needs <t> | defect <issue> --title <t> | summary [--json] [--since <iso>] | dead-letters [--json] | watch [--json]";
 
 function readConfigSafe(ctx) {
   try {
@@ -105,6 +106,21 @@ async function answer({ dir, root, rest, paseoAgentId, option, fail, ctx, config
       if (res.answer === "ask") return print(`noted request ${res.request} of ${run} for the maintainer`);
       return print(`${res.answer === "deny" ? "denied" : "allowed once"} request ${res.request} of ${run}`);
     });
+  } catch (e) {
+    return fail(e.message);
+  }
+}
+
+// `grant <run> --pattern <command> --reason <t>`: a proposal to the maintainer to let one active run run one command
+// without asking again. It opens a maintainer-only card; the supervisor's own answer never binds it. Idle: refused.
+function grant({ dir, rest, paseoAgentId, option, fail, print }) {
+  const run = rest.find((a, i) => !a.startsWith("--") && !["--pattern", "--reason"].includes(rest[i - 1]));
+  if (!run) return fail("supervisor grant <run> --pattern <command> --reason <text>");
+  if (supervisorMode.supervisorModeOf(null, dir) === "idle") return fail("the supervisor is idle: it proposes nothing");
+  try {
+    const by = paseoAgentId ? `supervisor:${paseoAgentId}` : (process.env.USER || null);
+    const { decision, created } = proposeGrant(stateOf(dir), { run, pattern: option("--pattern", ""), reason: option("--reason", ""), by });
+    return print(`${created ? "proposed" : "already proposed"} decision ${decision.id} for run ${run}; only the maintainer can answer it`);
   } catch (e) {
     return fail(e.message);
   }
@@ -228,6 +244,7 @@ const SUB_COMMANDS = {
   approve,
   allow,
   answer,
+  grant,
   start,
   checkpoint: checkpointSub,
   claim,

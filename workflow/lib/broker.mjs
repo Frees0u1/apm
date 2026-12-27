@@ -20,7 +20,7 @@ import { SPAWN_AGENT, SPAWN_AGENT_TEXT, apmFlowCommand, classify, classifyPart, 
 import { cdTarget, expands, inMemoryDir, inRecordedWorktree, inTree, knownOutside, ownProjectDir, readTarget, readable } from "./broker-paths.mjs";
 import { sedScripts } from "./broker-sed.mjs";
 import { isActive } from "./config/permission-entries.mjs";
-import { covers, isNativeQuestion, normalize, reportQuestion } from "./broker-request.mjs";
+import { covers, isNativeQuestion, isPlain, normalize, reportQuestion } from "./broker-request.mjs";
 import { ownTaskDirs } from "./task-dir.mjs";
 import { cleanHost, hostIn } from "./fetch-host.mjs";
 import { allows } from "./manifest.mjs";
@@ -458,7 +458,21 @@ export function decide({ run, policy, grants = [], request, ctx = {} }) {
   // Leaving plan mode only hands the plan back to the user: no side effect, allowed for every role.
   if (req.kind === "other" && req.subject === "plan: ExitPlanMode") return out("approve", "kit:exit-plan-mode");
   const hit = req.kind === "other" ? null : strictest(grants.filter((g) => isActive(g, now(ctx)) && coversEntry(g, run, req, units)));
-  return viaLocalLayer(hit, { run, policy, req, units, ctx, invariantText: text.invariantText }, out);
+  const res = viaLocalLayer(hit, { run, policy, req, units, ctx, invariantText: text.invariantText }, out);
+  return viaDecisionGrant(res, { run, req, units, ctx }, out) ?? res;
+}
+
+// Tier 1b, after every deny: a decision grant (a maintainer's answer that allows one command for this run, engine/decision-grants.mjs)
+// settles a wait, never a deny. Tier 0, a deny entry or rule, the kit's and the manifest's denies, and every held wait
+// except the user's own `ask` (the answer is the maintainer's newer decision for this run) stay as they are. It covers
+// one plain command only: a line that joins commands, redirects or hides one (`$(...)`, a backtick), an edit, a read,
+// a fetch or another tool matches nothing. The pattern is matched against the request as the agent sent it.
+function viaDecisionGrant(res, { run, req, units, ctx }, out) {
+  const grants = ctx.decisionGrants ?? [];
+  if (res.decision !== "pending" || !grants.length || (res.held && res.held !== "user-ask")) return null;
+  if (req.kind !== "command" || !isPlain(req.command) || units.length !== 1 || units[0].kind !== "command") return null;
+  const g = grants.find((x) => typeof x.until === "number" && now(ctx) < x.until && covers({ pattern: x.pattern, role: "*" }, run, req));
+  return g ? out("approve", `decision:${g.decision}`, { tier: 1, cap: res.cap ?? null }) : null;
 }
 
 export function coversEntry(entry, run, req, units) {

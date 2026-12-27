@@ -75,6 +75,16 @@ export const validSubscribe = (s) => {
   if (!s || typeof s !== "object" || Array.isArray(s) || Object.keys(s).some((k) => !SUBSCRIBE_KEYS.includes(k)) || !SIGNALS.includes(s.signal)) return false;
   return TARGET_KIND[s.signal] ? Number.isInteger(s.target) && s.target > 0 : s.target == null;
 };
+// A planner's or implementer's option may carry `allows` { pattern, run: "resume" }: picking it lets the run that the
+// answer starts run the one command that matches `pattern`, without a second permission card (workflow/spec/permissions.md,
+// "Decision grants"). It excludes `subscribe`: a wait starts no run.
+export const ALLOWS_ROLES = ["implementer", "planner"];
+export const ALLOWS_RUN = "resume";
+export const ALLOWS_PATTERN_MAX = 160;
+const ALLOWS_KEYS = ["pattern", "run"];
+export const validAllows = (a) =>
+  Boolean(a) && typeof a === "object" && !Array.isArray(a) && Object.keys(a).length === ALLOWS_KEYS.length && ALLOWS_KEYS.every((k) => k in a) &&
+  str(a.pattern) && a.pattern === a.pattern.trim() && a.pattern.length <= ALLOWS_PATTERN_MAX && !/[\n\r]/.test(a.pattern) && a.run === ALLOWS_RUN;
 // A `failed` report of a planner, reviewer or verifier may carry a top-level `subscribe`: "I cannot finish until X; run
 // this role again then". The engine stores it as a wait on the run instead of a stall (engine/waits.mjs).
 export const SUBSCRIBE_ROLES = ["planner", "reviewer", "verifier"];
@@ -108,9 +118,11 @@ export function optionErrors(r) {
     if (!Array.isArray(o) || o.length < OPTIONS_MIN || o.length > OPTIONS_MAX) errors.push(`options is a list of ${OPTIONS_MIN}-${OPTIONS_MAX} { id, label, does }`);
     else
       o.forEach((x, i) => {
-        if (!x || typeof x !== "object" || Array.isArray(x) || OPTION_KEYS.some((k) => !str(x[k])) || Object.keys(x).some((k) => !OPTION_KEYS.includes(k) && !OPTION_LISTS.includes(k) && !(k === "subscribe" && OPTION_ROLES.includes(r.role))) || !OPTION_ID.test(x.id)) errors.push(`options[${i}] is { id (A-F), label, does }, all non-empty strings, and optionally pros, cons and subscribe`);
+        if (!x || typeof x !== "object" || Array.isArray(x) || OPTION_KEYS.some((k) => !str(x[k])) || Object.keys(x).some((k) => !OPTION_KEYS.includes(k) && !OPTION_LISTS.includes(k) && !(k === "subscribe" && OPTION_ROLES.includes(r.role)) && !(k === "allows" && ALLOWS_ROLES.includes(r.role))) || !OPTION_ID.test(x.id)) errors.push(`options[${i}] is { id (A-F), label, does }, all non-empty strings, and optionally pros, cons, subscribe and allows`);
         else if (OPTION_LISTS.some((k) => k in x && !tradeoffs(x[k]))) errors.push(`options[${i}].pros and .cons are lists of 1-${TRADEOFFS_MAX} non-empty strings`);
         else if ("subscribe" in x && !validSubscribe(x.subscribe)) errors.push(`options[${i}].subscribe is { signal (${SIGNALS.join(", ")}), target }: a positive integer target, none for main-green`);
+        else if ("allows" in x && !validAllows(x.allows)) errors.push(`options[${i}].allows is { pattern (one command line, at most ${ALLOWS_PATTERN_MAX} characters), run: "${ALLOWS_RUN}" }`);
+        else if ("allows" in x && "subscribe" in x) errors.push(`options[${i}] cannot carry both allows and subscribe: a wait starts no run`);
         else if (ids.includes(x.id)) errors.push(`options[${i}] repeats id ${x.id}`);
         else ids.push(x.id);
       });
@@ -178,8 +190,8 @@ export function completeReport(r) {
   // none, and so is an empty options list or recommend string, which Codex may send instead of null. The same holds for an
   // option's null or empty subscribe, pros and cons.
   const set = (k, v) => (v === null || v === undefined || (k === "options" && Array.isArray(v) && !v.length) || ((k === "recommend" || k === "recommendWhy") && v === "") ? {} : { [k]: v });
-  const absent = (k, v) => v == null || (k === "subscribe" ? false : Array.isArray(v) ? !v.length : v === "");
-  const cleanOption = (o) => (o && typeof o === "object" && !Array.isArray(o) ? Object.fromEntries(Object.entries(o).filter(([k, v]) => !(["subscribe", ...OPTION_LISTS].includes(k) && absent(k, v)))) : o);
+  const absent = (k, v) => v == null || (k === "subscribe" || k === "allows" ? false : Array.isArray(v) ? !v.length : v === "");
+  const cleanOption = (o) => (o && typeof o === "object" && !Array.isArray(o) ? Object.fromEntries(Object.entries(o).filter(([k, v]) => !(["subscribe", "allows", ...OPTION_LISTS].includes(k) && absent(k, v)))) : o);
   return { v: 1, ...(route ? { next: route.next } : {}), ...rest, ...set("head", head), ...set("focus", focus), ...set("findings", findings), ...set("options", Array.isArray(options) ? options.map(cleanOption) : options), ...set("recommend", recommend), ...set("recommendWhy", recommendWhy), ...set("subscribe", subscribe) };
 }
 
@@ -370,12 +382,16 @@ export function reportSchema() {
       options: {
         type: "array", minItems: OPTIONS_MIN, maxItems: OPTIONS_MAX,
         items: {
-          type: "object", additionalProperties: false, required: OPTION_KEYS,
+          type: "object", additionalProperties: false, required: OPTION_KEYS, not: { required: ["allows", "subscribe"] },
           properties: { id: { type: "string", pattern: OPTION_ID.source }, label: { type: "string", minLength: 1 }, does: { type: "string", minLength: 1 },
             pros: tradeoffList, cons: tradeoffList,
             subscribe: {
               type: "object", additionalProperties: false, required: ["signal"],
               properties: { signal: { enum: SIGNALS }, target: { anyOf: [{ type: "integer", minimum: 1 }, { type: "null" }] } },
+            },
+            allows: {
+              type: "object", additionalProperties: false, required: ALLOWS_KEYS,
+              properties: { pattern: { type: "string", minLength: 1, maxLength: ALLOWS_PATTERN_MAX, pattern: "^\\S(?:[^\\n\\r]*\\S)?$" }, run: { const: ALLOWS_RUN } },
             },
           },
         },
@@ -391,7 +407,10 @@ export function reportSchema() {
     allOf: ROLES.map((role) => ({
       if: { properties: { role: { const: role } } },
       then: {
-        ...(OPTION_ROLES.includes(role) ? {} : { properties: { options: { items: { not: { required: ["subscribe"] } } } } }),
+        ...(() => {
+          const barred = [...(OPTION_ROLES.includes(role) ? [] : ["subscribe"]), ...(ALLOWS_ROLES.includes(role) ? [] : ["allows"])];
+          return barred.length ? { properties: { options: { items: { not: { anyOf: barred.map((k) => ({ required: [k] })) } } } } } : {};
+        })(),
         ...(role === "reviewer" ? {} : { not: { anyOf: [{ required: ["head"] }, { required: ["focus"] }, { required: ["findings"] }].slice(HEAD_ROLES.includes(role) ? 1 : 0) } }),
         oneOf: Object.entries(ROUTES[role]).map(([status, r]) => ({
           properties: { status: { const: status }, next: { const: r.next }, needs: status === "needs-user" ? { type: "string", minLength: 1 } : { type: "null" } },

@@ -12,7 +12,7 @@ import { parseTarget } from "../providers.mjs";
 import { providerFor } from "../providers/index.mjs";
 import { branchFor, isMaintainer } from "../protocol.mjs";
 import { allDecisions } from "./decisions.mjs";
-import { OPTION_IDS, OPTION_ROLES, reportSchema, ROUTES, SUBSCRIBE_ROLES } from "../report.mjs";
+import { ALLOWS_ROLES, ALLOWS_RUN, OPTION_IDS, OPTION_ROLES, reportSchema, ROUTES, SUBSCRIBE_ROLES } from "../report.mjs";
 import { jobProblems } from "./admit.mjs";
 import { workspaceTitle } from "./backend.mjs";
 import { outboxRel } from "./delivery.mjs";
@@ -329,6 +329,8 @@ export function codexOutputSchema(job, run) {
   const routes = ROUTES[job.role];
   const nullable = (type) => ({ type: [type, "null"] });
   const subscribe = { type: ["object", "null"], additionalProperties: false, required: ["signal", "target"], properties: { signal: { type: "string", enum: SIGNALS }, target: nullable("integer") } };
+  // A planner's or implementer's option may name one command the resumed run may repeat (report.mjs, validAllows).
+  const allows = ALLOWS_ROLES.includes(job.role) ? { type: ["object", "null"], additionalProperties: false, required: ["pattern", "run"], properties: { pattern: { type: "string" }, run: { type: "string", enum: [ALLOWS_RUN] } } } : null;
   const properties = {
     v: { type: "integer", enum: [1] },
     role: { type: "string", enum: [job.role] },
@@ -341,9 +343,10 @@ export function codexOutputSchema(job, run) {
     run: job.role === "implementer" ? { type: "string" } : { type: "string", enum: [run] },
     ...(["verifier", "implementer", "reviewer"].includes(job.role) ? { head: nullable("string") } : {}),
     ...(OPTION_ROLES.includes(job.role) ? {
-      options: { type: ["array", "null"], items: { type: "object", additionalProperties: false, required: ["id", "label", "does", "pros", "cons", "subscribe"], properties: {
+      options: { type: ["array", "null"], items: { type: "object", additionalProperties: false, required: ["id", "label", "does", "pros", "cons", "subscribe", ...(allows ? ["allows"] : [])], properties: {
         id: { type: "string", enum: OPTION_IDS }, label: { type: "string" }, does: { type: "string" },
         pros: { type: ["array", "null"], items: { type: "string" } }, cons: { type: ["array", "null"], items: { type: "string" } }, subscribe,
+        ...(allows ? { allows } : {}),
       } } },
       recommend: { type: ["string", "null"], enum: [...OPTION_IDS, null] },
       recommendWhy: nullable("string"),
