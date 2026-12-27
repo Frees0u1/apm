@@ -198,8 +198,9 @@ test("config cache: a repository layer that fell back is not kept (review 2)", (
   assert.match(r1.warnings.join("\n"), /cannot be read/);
   fail = false;
   const r2 = resolveConfig(s, { includeKit: false });
-  // Only W1 remains: the repository has the old config file. The "cannot be read" warning is gone.
-  assert.deepEqual(r2.warnings, [W1]);
+  // Only W1 remains of the repository layer: the repository has the old config file. The "cannot be read" warning is gone.
+  // The warnings of the old layout (W3, W5) come from the profile, not from the repository layer.
+  assert.deepEqual(r2.warnings.filter((w) => !/old location of the profiles| has its home in /.test(w)), [W1]);
   assert.deepEqual(r2.config.maintainers, ["tree"]);
 });
 
@@ -228,7 +229,7 @@ test("config cache: a caller that edits its config does not change the next read
   const b = resolveConfig(s, { includeKit: false });
   assert.equal(b.config.report.language, "en");
   assert.ok(b.sources.size > 0);
-  assert.deepEqual(b.warnings, []);
+  assert.deepEqual(b.warnings.filter((w) => !/old location of the profiles| has its home in /.test(w)), []);
 });
 
 test("warm worker: a second panel-live, merge-queue and config-view read starts no git (AC-1)", (t) => {

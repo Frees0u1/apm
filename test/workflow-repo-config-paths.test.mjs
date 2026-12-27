@@ -193,7 +193,8 @@ test("loadConfig and doctor name the path that was read, and apm-flow test's loa
   const line = results.find((x) => x.id === "config");
   assert.equal(line.ok, true);
   assert.match(line.detail, /^\.github\/apm\/config\.yml \(origin\/main@/);
-  assert.equal(results.some((x) => x.id === "config.warn"), false);
+  // The repository has the new path: no warning names the old repository file. The old profile layout may still warn.
+  assert.equal(results.some((x) => x.id === "config.warn" && /apm\.example\.yml/.test(x.detail)), false);
   const old = repo({ [OLD]: cfg("old-test") });
   const oldChecks = configChecks(old.root).results;
   assert.match(oldChecks.find((x) => x.id === "config").detail, /^\.github\/apm\.example\.yml \(origin\/main@/);
