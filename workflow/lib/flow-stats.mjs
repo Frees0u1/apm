@@ -18,6 +18,26 @@ export function percentile(values, p) {
   return sorted[Math.min(sorted.length - 1, Math.ceil((p / 100) * sorted.length) - 1)];
 }
 
+const startsOf = (runs) => runs.map((r) => ms(r.times?.started ?? r.times?.admitted)).filter(Number.isFinite).sort((a, b) => a - b);
+
+// One PR's flow numbers, or null when it has no handover on or after `since`.
+function prFlow(p, since) {
+  const handovers = p.impl.filter((r) => r.result?.status === "awaiting-approval" && Number.isFinite(handoverAt(r))).map(handoverAt).sort((a, b) => a - b);
+  if (!handovers.length || handovers[0] < since) return null;
+  const starts = startsOf(p.ver);
+  const revStarts = startsOf(p.rev);
+  const inWindow = (times, h, i) => times.some((t) => t >= h && (i + 1 >= handovers.length || t < handovers[i + 1]));
+  const reviewedAt = handovers.map((h, i) => inWindow(revStarts, h, i));
+  const base = handovers[reviewedAt.indexOf(false)];
+  const firstStart = base == null ? undefined : starts.find((t) => t >= base);
+  return {
+    pr: p.pr, issue: p.issue, turns: Object.fromEntries(TURN_KINDS.map((k) => [k, p.impl.filter((r) => r.phase === k).length])),
+    implementerTurns: p.impl.length, handovers: handovers.length, reviewed: reviewedAt.filter(Boolean).length,
+    unverified: handovers.filter((h, i) => !reviewedAt[i] && !inWindow(starts, h, i)).length,
+    firstHandoverToVerifierMin: firstStart == null ? null : Number(((firstStart - base) / 60_000).toFixed(1)),
+  };
+}
+
 // runs: the registry's run records. since: epoch ms (0 = all): only PRs whose first handover is on or after it count.
 export function flowStats(runs, { since = 0 } = {}) {
   const byPr = new Map();
@@ -29,24 +49,7 @@ export function flowStats(runs, { since = 0 } = {}) {
     byPr.get(pr).issue ??= r.ref?.issue ?? null;
     byPr.get(pr)[{ implementer: "impl", verifier: "ver", reviewer: "rev" }[r.role]].push(r);
   }
-  const prs = [];
-  for (const p of byPr.values()) {
-    const handovers = p.impl.filter((r) => r.result?.status === "awaiting-approval" && Number.isFinite(handoverAt(r))).map(handoverAt).sort((a, b) => a - b);
-    if (!handovers.length || handovers[0] < since) continue;
-    const starts = p.ver.map((r) => ms(r.times?.started ?? r.times?.admitted)).filter(Number.isFinite).sort((a, b) => a - b);
-    const turns = Object.fromEntries(TURN_KINDS.map((k) => [k, p.impl.filter((r) => r.phase === k).length]));
-    const revStarts = p.rev.map((r) => ms(r.times?.started ?? r.times?.admitted)).filter(Number.isFinite);
-    const inWindow = (times, h, i) => times.some((t) => t >= h && (i + 1 >= handovers.length || t < handovers[i + 1]));
-    const reviewedAt = handovers.map((h, i) => inWindow(revStarts, h, i));
-    const reviewed = reviewedAt.filter(Boolean).length;
-    const unverified = handovers.filter((h, i) => !reviewedAt[i] && !inWindow(starts, h, i)).length;
-    const base = handovers[reviewedAt.indexOf(false)];
-    const firstStart = base == null ? undefined : starts.find((t) => t >= base);
-    prs.push({
-      pr: p.pr, issue: p.issue, turns, implementerTurns: p.impl.length, handovers: handovers.length, reviewed, unverified,
-      firstHandoverToVerifierMin: firstStart == null ? null : Number(((firstStart - base) / 60_000).toFixed(1)),
-    });
-  }
+  const prs = [...byPr.values()].map((p) => prFlow(p, since)).filter(Boolean);
   prs.sort((a, b) => a.pr - b.pr);
   const waits = prs.map((p) => p.firstHandoverToVerifierMin).filter((v) => v != null);
   const handovers = prs.reduce((n, p) => n + p.handovers, 0);
