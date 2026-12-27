@@ -8,7 +8,7 @@ import { engineState, stateOf } from "./state/index.mjs";
 import { stateVersionWarning } from "./state/version.mjs";
 import { COMMIT, CONTRACT, PACKAGE_ROOT, VERSION } from "../skills.mjs";
 import { allParticipatingTargets, parseTarget, roleProviders } from "../providers.mjs";
-import { providerDropped, runtimeGates } from "./admit.mjs";
+import { preferenceOf, providerDropped, runtimeGates } from "./admit.mjs";
 import { approveReplacement, listBindings, moveImplementer, readBinding } from "./implementers.mjs";
 import { clearQuotaRejection, deliveryOf, recoveryProviderStatus } from "./recovery.mjs";
 import { freshSession, postEvent, requeueTurn, refusalOf } from "./implementers.mjs";
@@ -18,7 +18,7 @@ import { dismissDecisions } from "./decisions.mjs";
 import { relinkReviewer } from "./reviews.mjs";
 import { ACTIVE_STATES, hasHandle, listRuns, ownsTarget, readRun, transition, updateRun } from "./runs.mjs";
 import { filesState } from "./state/index.mjs";
-import { appendEvent } from "./store.mjs";
+import { appendEvent, readQueue } from "./store.mjs";
 import { editQueue, enqueueJobs } from "./queue.mjs";
 import { activeDispatchPause } from "./work-stops.mjs";
 
@@ -151,7 +151,7 @@ export function requeueStoppedRuns(dir, stopped = [], { by, drop = [], now = Dat
       const t = targetOf(x.job);
       if (!targets.has(t)) return true;
       // Preserve an existing continuation or a hand-queued job with an explicit provider choice.
-      if (x.job.continuation || x.job.provider) {
+      if (x.job.continuation || x.job.provider || x.job.prefer) {
         preserved.add(t);
         return true;
       }
@@ -344,6 +344,17 @@ export function pinnedTo(dir, dropped) {
   }
 }
 
+// Why a provider cannot take work: the profile dropped it, a pause names it, or its quota is out. Empty when it can.
+function cannotTakeWork(engine, gates, status, provider) {
+  const reasons = [];
+  if (providerDropped(engine.config, { draining: gates.draining }, provider)) reasons.push("not in the active profile");
+  const paused = pausesOn(gates, provider);
+  if (paused) reasons.push(`paused: ${paused}`);
+  const q = status(provider, { startWork: false });
+  if (q && !q.available && q.detail !== "waiting for the quota recovery probe") reasons.push(`out of quota: ${q.detail ?? "no quota"}`);
+  return reasons;
+}
+
 // [{ issue, provider, pr, reasons, runs, inbox, stall, delivering }]; `delivering`: a resume message of a suspended run
 // may have been delivered, so the run never gives way.
 export function pinnedHandoffs(engine, { issue = null, from = null }, now = engine.now()) {
@@ -356,12 +367,7 @@ export function pinnedHandoffs(engine, { issue = null, from = null }, now = engi
   for (const b of listBindings(st)) {
     if (b.split) continue;
     if (issue ? b.issue !== issue : b.provider !== from && parseTarget(b.provider ?? "").provider !== from) continue;
-    const reasons = [];
-    if (providerDropped(engine.config, { draining: gates.draining }, b.provider)) reasons.push("not in the active profile");
-    const paused = pausesOn(gates, b.provider);
-    if (paused) reasons.push(`paused: ${paused}`);
-    const q = status(b.provider, { startWork: false });
-    if (q && !q.available && q.detail !== "waiting for the quota recovery probe") reasons.push(`out of quota: ${q.detail ?? "no quota"}`);
+    const reasons = cannotTakeWork(engine, gates, status, b.provider);
     const mine = suspended.filter((r) => r.ref?.issue === b.issue);
     const turn = b.turn?.run ? readRun(st, b.turn.run) : null;
     const row = { issue: b.issue, provider: b.provider ?? null, pr: b.pr ?? null, reasons, runs: mine.map((r) => r.run), inbox: b.inbox?.length ?? 0, stall: b.stall?.reason ?? null, delivering: mine.some((r) => r.suspension?.intent) };
@@ -378,7 +384,7 @@ export function pinnedHandoffs(engine, { issue = null, from = null }, now = engi
 // target nobody can take throws NO_TARGET.
 export function pickHandoffTarget(engine, row, to = null, now = engine.now()) {
   const gates = runtimeGates(engine.store ?? null);
-  const targets = handoffTargets(engine, { provider: row.provider, role: "implementer" }, now).map((t) => {
+  const targets = handoffTargets(engine, { provider: row.provider, role: row.role ?? "implementer" }, now).map((t) => {
     const paused = pausesOn(gates, t.target);
     return paused ? { ...t, available: false, detail: `paused: ${paused}` } : t;
   });
@@ -409,6 +415,71 @@ export function handOffIssues(engine, { issue = null, from = null, to = null, by
       return { issue: row.issue, from: row.provider, to: pick.target, available: pick.available };
     } catch (e) {
       return { issue: row.issue, from: row.provider, error: e.message };
+    }
+  });
+}
+
+// Admission refuses a named provider that is not among the role's (unless the job is pinned or forced): the job waits
+// for ever. The reason as a list: empty when the job may use its provider.
+function outsideRole(engine, j) {
+  const allowed = roleProviders(engine.config, j.role);
+  return j.pinned || j.force || allowed.includes(j.provider) ? [] : [`not among ${j.role}'s providers (${allowed.join(", ")})`];
+}
+
+// The queued jobs (queue.json) with a fixed provider that cannot take work: `job` is one queue key, `pr` and `issue` keep
+// the jobs of one PR or issue. A fixed provider is a pinned job's, or one a maintainer named (`start --provider`); an
+// engine-queued reviewer's provider is a preference that admission swaps by itself, so it is never listed. `job` is an
+// error when the key is not queued, has no fixed provider, or its provider can take work.
+// [{ key, role, issue, pr, provider, reasons }]
+export function queuedHandoffs(engine, { job = null, pr = null, issue = null }, now = engine.now()) {
+  const gates = handoffGates(engine);
+  const status = recoveryProviderStatus(engine, now);
+  const refuse = (message, code) => { throw Object.assign(new Error(message), { code }); };
+  const entries = readQueue(engineState(engine));
+  if (job && !entries.some((e) => e.key === job)) refuse(`no queued job ${job}`, "NO_JOB");
+  const rows = [];
+  const selected = (e) => {
+    if (job) return e.key === job;
+    return pr ? e.job?.pr === pr : e.job?.issue === issue;
+  };
+  for (const e of entries) {
+    const j = e.job ?? {};
+    if (!selected(e)) continue;
+    if (!j.provider || preferenceOf(j)) {
+      if (job) refuse(`${job} has no fixed provider: admission picks one by itself`, "NOT_STUCK");
+      continue;
+    }
+    const reasons = [...cannotTakeWork(engine, gates, status, j.provider), ...outsideRole(engine, j)];
+    if (job && !reasons.length) refuse(`${job} is fixed to ${j.provider}, which can take work; nothing to hand off`, "NOT_STUCK");
+    if (reasons.length) rows.push({ key: e.key, role: j.role, issue: j.issue ?? null, pr: j.pr ?? null, provider: j.provider, reasons });
+  }
+  return rows;
+}
+
+// Moves the jobs queuedHandoffs lists to `to` (default: the first other provider of the role with quota and no pause):
+// the job's provider is rewritten in the queue (under the state lock, only while the job is still queued with that
+// provider) and its refusal text is cleared, so the next tick admits it again. [{ key, from, to, available } | { key, from, error }]
+export function handOffQueued(engine, { job = null, pr = null, issue = null, to = null, by }) {
+  const now = engine.now();
+  const rows = queuedHandoffs(engine, { job, pr, issue }, now);
+  const st = engineState(engine);
+  // A target nobody can take is refused once, before any move.
+  if (to && rows.length) pickHandoffTarget(engine, rows[0], to, now);
+  return rows.map((row) => {
+    try {
+      const pick = pickHandoffTarget(engine, row, to, now);
+      let moved = false;
+      editQueue(st, (q) => q.map((x) => {
+        if (x.key !== row.key || x.job?.provider !== row.provider) return x;
+        moved = true;
+        // The model and effort belong to the old provider: the new one resolves its own, as a re-pinned binding does.
+        return { ...x, job: { ...x.job, provider: pick.target, model: null, effort: null }, reasons: [], selfClearing: false };
+      }));
+      if (!moved) throw new Error("the job started or changed meanwhile");
+      st.events.append({ kind: "queue.handoff", key: row.key, role: row.role, issue: row.issue, pr: row.pr, by, from: row.provider, to: pick.target }, now);
+      return { key: row.key, from: row.provider, to: pick.target, available: pick.available };
+    } catch (e) {
+      return { key: row.key, from: row.provider, error: e.message };
     }
   });
 }

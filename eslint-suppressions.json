@@ -1127,7 +1127,7 @@
       "count": 1
     },
     "no-nested-ternary": {
-      "count": 2
+      "count": 1
     }
   },
   "workflow/lib/engine/rule-gaps.mjs": {

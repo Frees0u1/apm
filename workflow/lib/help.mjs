@@ -347,9 +347,10 @@ Work
   engine handoff <run> [--to <provider>] [--json] [--by <login>]
                                             hand a run waiting for quota to another provider of the profile (default:
                                             the first with quota); an implementer's issue is re-pinned there
-  engine handoff --issue <n> | --from <provider> [--to <provider>] [--yes] [--json] [--by <login>]
-                                            list the issues pinned to a provider that cannot take work and why; with
-                                            --yes, re-pin them to another provider of the profile
+  engine handoff --issue <n> | --from <provider> | --job <queue key> | --pr <n> [--to <provider>] [--yes] [--json] [--by <login>]
+                                            list the issues pinned to a provider that cannot take work, and the
+                                            queued jobs fixed to one (--issue also lists them), and why; with --yes,
+                                            re-pin them to another provider of the profile
   engine permission <run|supervisor> <request> deny|once|always|answer [--note <text>] [--answers '<json>'] [--draft '<json>'] [--shown '<json>'] [--by <login>]
                                             always: [--pattern <glob>] [--decision allow|ask|deny] [--role <role|*>] [--scope local|repo]
                                             always saves a grant without these flags, or an entry with them.
