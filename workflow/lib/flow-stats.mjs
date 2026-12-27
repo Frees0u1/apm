@@ -26,6 +26,7 @@ export function flowStats(runs, { since = 0 } = {}) {
     const pr = r.role === "reviewer" ? Number(reviewerPr(r)) : r.ref?.pr;
     if (!pr) continue;
     if (!byPr.has(pr)) byPr.set(pr, { pr, issue: r.ref?.issue ?? null, impl: [], ver: [], rev: [] });
+    byPr.get(pr).issue ??= r.ref?.issue ?? null;
     byPr.get(pr)[{ implementer: "impl", verifier: "ver", reviewer: "rev" }[r.role]].push(r);
   }
   const prs = [];
