@@ -134,7 +134,11 @@ export function finalTurn(entries = []) {
   if (last < 0) from = 0;
   const plan = said.findIndex(holds("apm-plan"));
   if (plan >= 0 && plan < from) from = plan;
-  return { id, text: said.slice(from).map((e) => e.item.text).join("\n\n"), at: said.at(-1).timestamp ?? null };
+  const texts = said.slice(from).map((e) => e.item.text);
+  // A bare envelope joined to an earlier plan message is no longer the whole text, which the lenient parse needs to
+  // read bare JSON. The fence makes it a block (a planner's plan, then its report).
+  if (bare && from < last) texts[texts.length - 1] = "```apm-report\n" + texts.at(-1).trim() + "\n```";
+  return { id, text: texts.join("\n\n"), at: said.at(-1).timestamp ?? null };
 }
 
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

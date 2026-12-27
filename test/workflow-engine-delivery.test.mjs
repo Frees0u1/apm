@@ -12,6 +12,7 @@ import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import { cliEngine } from "../workflow/lib/engine/cli.mjs";
 import { designHandoverRefusal, excludeOutbox, outboxDir, outboxReport, pendingReviewJobs, readOutbox, reask, reportIn, verifierTimeouts } from "../workflow/lib/engine/delivery.mjs";
+import { finalTurn } from "../workflow/lib/engine/backends/test-support.mjs";
 import { reportContract } from "../workflow/lib/engine/launcher.mjs";
 import { archiveAfterPublish, botGh, COMMENT_MAX, commentBody, makePublisher, targetOf } from "../workflow/lib/engine/publisher.mjs";
 import * as impl from "../workflow/lib/engine/implementers.mjs";
@@ -126,6 +127,20 @@ test("collect: a bare JSON planned envelope is read as the report, and without a
   assert.doesNotMatch(found.why, /no ```apm-report block/);
   assert.match(found.plan, /./);
   assert.match(reask("r-47", found.plan, null, "planner"), /Your plan was not accepted/);
+});
+
+test("collect: an earlier plan message plus a bare JSON envelope, as finalTurn joins them, is read as the plan and the report", () => {
+  const envelope = { v: 1, role: "planner", issue: 12, pr: null, status: "planned", next: "dispatch", needs: null, summary: "planned", run: "r-48" };
+  const say = (...texts) => texts.map((text, i) => ({ turnId: "t", timestamp: String(i), item: { type: "assistant_message", text } }));
+  const run = { role: "planner", run: "r-48", session: "s", ref: { issue: 12, pr: null } };
+  const joined = finalTurn(say("progress", planText(), "tool note", JSON.stringify(envelope))).text;
+  const found = reportIn(joined, run);
+  assert.equal(found.why, null);
+  assert.equal(found.report.status, "planned");
+  // The same shape with no valid plan reaches the plan check, not "no apm-report block".
+  const noPlan = reportIn(finalTurn(say("progress", "Some text with no plan.", JSON.stringify(envelope))).text, run);
+  assert.equal(noPlan.report, null);
+  assert.match(noPlan.plan, /./);
 });
 
 test("contract: a continued turn carries the envelope and outbox rule but no schema; the re-ask carries the schema", () => {
