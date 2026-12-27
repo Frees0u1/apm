@@ -60,6 +60,7 @@ export const GROUPS = [
   },
   { view: "Follow-up", file: "FollowUps.tsx", component: "ItemRow", controls: [["Open subject", '{t("followUp.openSubject", { n: f.subject })}'], ["Open report", '{t("followUp.openReport", { title: f.title })}']] },
   { view: "Report", file: "FollowUps.tsx", component: "RemoveRow", controls: [["Remove", '{t("followUp.removeA11y", { title })}'], ["Yes, remove", '{t("followUp.yesRemoveA11y", { title })}'], ["Keep", '{t("followUp.keepA11y", { title })}']] },
+  { view: "Report", file: "FollowUps.tsx", component: "RefLink", controls: [["Open issue or PR", "{t(REF_LABEL[target.kind], { n: target.number })}"]] },
   {
     view: "Report", file: "FollowUps.tsx", component: "ReportPane",
     controls: [

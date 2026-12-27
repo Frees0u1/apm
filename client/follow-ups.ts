@@ -2,7 +2,7 @@
 // rows. No React and no Node imports, so test/follow-ups-board.test.ts runs it. The board keeps no follow-up record of its
 // own: every row, every time and every state comes from the For you feed, the live runs and the queue.
 import { LIVE_RUN_STATES } from "../shared/cards.ts";
-import type { FollowUpRow } from "../shared/panel.ts";
+import type { FollowUpRef, FollowUpRow } from "../shared/panel.ts";
 import type { MessageKey, Translate } from "./i18n/index.ts";
 
 export type FollowUpReport = FollowUpRow["reports"][number];
@@ -14,6 +14,13 @@ export function scheduleState(f: Pick<FollowUpRow, "schedule" | "scheduleOn">): 
   return f.scheduleOn ? "on" : "off";
 }
 export const SCHEDULE_LABEL: Record<ScheduleState, MessageKey> = { manual: "followUp.schedule.manual", on: "followUp.schedule.on", off: "followUp.schedule.off" };
+
+// The GitHub page of a report reference in the selected repository: /issues/ for an issue, /pull/ for a PR.
+export const refUrl = (repo: string, ref: FollowUpRef): string => `https://github.com/${repo}/${ref.kind === "pr" ? "pull" : "issues"}/${ref.number}`;
+export const REF_LABEL: Record<FollowUpRef["kind"], MessageKey> = { issue: "followUp.openIssue", pr: "followUp.openPr" };
+// A report of format v2 hides each empty group. An entry of format v1, or one stored before v2, keeps its summary, changes and action
+// with a None for an empty list or action.
+export const isV2Report = (r: FollowUpReport): boolean => r.v === 2;
 
 // The status of a report as its tag says it.
 const STATUS_LABEL: Record<string, MessageKey> = {

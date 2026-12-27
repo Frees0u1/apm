@@ -2,7 +2,7 @@
 
 This guide explains how APM configuration works. Every key is documented in [workflow/spec/config.md](../workflow/spec/config.md). For installation and setup steps, see [setup.md](setup.md).
 
-A planned change gives each key one home file. It is not in effect yet. See [Planned layout: one home for each key](../workflow/spec/config.md#planned-layout-one-home-for-each-key-2188).
+A planned change gives each key one home file. It is not in effect yet. See [Planned layout: one home for each key](../workflow/spec/config.md#planned-layout-one-home-for-each-key-2188). The schema reference (`apm-flow config schema`) already shows the planned home of each key in the field `x-apm-home`. APM does not use this field yet.
 
 ## Two-source configuration
 

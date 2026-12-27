@@ -1,8 +1,10 @@
 // Types for config-schema.mjs, so the board's TypeScript (server/, client/) can import the one config schema.
 export type Scope = "repo" | "policy" | "any";
+export type Home = "repo" | "settings" | "profile";
 export interface SchemaNode {
   t: "string" | "boolean" | "integer" | "number" | "enum" | "list" | "object" | "map" | "any" | "union" | "null";
   scope?: Scope;
+  home?: Home;
   default?: unknown;
   doc?: string;
   min?: number;
@@ -98,8 +100,16 @@ export function applyRenamedKeys<T>(raw: T): { raw: T; warnings: string[]; found
 export function notAKey(key: string, hint?: string): string;
 export function joinKey(parts: string[]): string;
 export function isBelow(child: string | string[], parent: string | string[]): boolean;
-export function nodeAt(key: string | string[], root?: SchemaNode): (SchemaNode & { scope?: Scope }) | null;
+export function nodeAt(key: string | string[], root?: SchemaNode): (SchemaNode & { scope?: Scope; home?: Home }) | null;
 export function scopeOf(key: string | string[]): Scope;
+export const HOMES: Home[];
+export const HOME_FILES: Record<Home, { file: string; writer: string }>;
+export function homeOf(key: string | string[]): Home | undefined;
+export const REPO_SETTINGS_KEYS: string[];
+export const SETTINGS_PROFILES: SchemaNode;
+export const SETTINGS_REPOS: SchemaNode;
+export function misplacedByHome(value: unknown, home: Home, n?: SchemaNode, at?: string[], inherited?: Home): string[];
+export function validateHomeFile(raw: unknown, opts: { home: Home; label: string }): Checked;
 export function kitDefaults(n?: SchemaNode): Record<string, unknown>;
 export function suggest(word: string, candidates: string[]): string | null;
 export function validateValue(value: unknown, n?: SchemaNode, at?: string[]): Checked;
