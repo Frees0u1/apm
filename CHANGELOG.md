@@ -4,6 +4,121 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [0.7.4] - 2026-12-27
+
+0.7.4 collects 131 merged changes since 0.7.3.
+
+> **Use 0.7.4. This release deprecates all earlier versions.** We do not support or fix 0.7.3 or any earlier release. Update the CLI and the Paseo plugin to `v0.7.4` (see [Upgrade](#upgrade-to-074)).
+
+### Upgrade to 0.7.4
+
+```sh
+npm install -g github:Frees0u1/apm#v0.7.4
+paseo plugin update apm --ref v0.7.4
+```
+
+Then run `apm-flow doctor` in each repository. A 0.7.3 config loads with no change. These old items give a warning:
+
+- `intake.language` is now `submit.language`. `dispatch.maxImplementers` is now `dispatch.capacity.implementer`. The engine uses the old value for the new key (#2099). Doctor, `apm-flow config check` and the board show the warning. `apm-flow migrate --apply` moves the keys and keeps the format and comments of the other YAML lines (#2111).
+- A grant or a permission rule with no `id` is an old format. `permissions entry` and `permissions ls | list` write one warning to stderr and change no file. `permissions grant | ls | list | revoke` keep their output (#2171).
+- An older state folder, older skills, an older engine or an older plugin give a warning that names the fix. This applies when the kit can read them safely. Before, they stopped the engine (#2103).
+
+Two defaults change. The bound supervisor now rotates at 20 briefs or 12 hours with no `supervisor` key, and after a kit version change (#2134). The engine host keeps at least `engine.minTickGapSeconds` (default 10 s) between two ticks of one repository (#2027).
+
+### By the numbers
+
+| Measure | 0.7.3 | 0.7.4 |
+|---|---|---|
+| Merged changes since the previous release | 154 | 131, in about 43 hours |
+| Merged changes by agent | — | Claude 98, Antigravity 21, Codex 10, no agent tag 2 |
+| Issues closed in the release window | — | 155 |
+| Change size | — | 579 files, +40,875 and −5,115 lines |
+| Test files | 335 | 389 |
+| Full test suite (`apm-flow test`) | 4,232 pass | 5,048 pass, 0 fail |
+| Board messages in the text catalog | 0 | 2,027 (English), with a Simplified Chinese catalog |
+
+Measured results from the PRs (one host, values from each PR body):
+
+| What | Before | After | PR |
+|---|---|---|---|
+| First `apm.inbox` event | 31.9 KB | 499 B (−98%) | #2178 |
+| First `apm.runs` event | 26.7 KB | 3.2 KB (−88%) | #2178 |
+| First `apm.for-you` event | 11.4 KB | 10.4 KB (−9%) | #2178 |
+| First `apm.engine.status` event | 40.6 KB | 8.1 KB (−80%) | #2170 |
+| All first events of the board shell | 76.4 KB | 43.8 KB (−43%) | #2170 |
+| Open time, APM tab | 7,714 ms | 6,710 ms (−13%) | #2163 |
+| Open time, Agents tab | 3,905 ms | 3,477 ms (−11%) | #2163 |
+| Open time, Tasks tab | 1,293 ms | 1,095 ms (−15%) | #2163 |
+| Open time, For you tab | 2,338 ms | 2,909 ms (+24%) | #2163 |
+
+After the first event, five board feeds send only the changed items and fields (#2189). The engine writes the activity history in day shards (#2029) and updates the hot projection from an index (#2046). On a generated history of 140,000 events (41 MB), the activity step of an unchanged tick takes a median of 89 ms.
+
+### Highlights
+
+- **Permission entries** (#2132, #2155, #2126, #2171, #2179, #2180, #2186, #2191, #2193, #2215). Repository rules, profile rules, grants and local entries are one list of entries. Each entry has a role, a match, a decision (`allow`, `ask` or `deny`), a scope and an optional expiry. Your entries apply before the kit rules, and the strictest match wins. Manage them with `apm-flow permissions entry add | list | edit | remove` or on the board (**Settings** > **Permissions**). `apm-flow permissions rules [<role>]` shows the effective list in broker order. When one role gets the same safe request answered `once` 3 times in 24 hours, the engine proposes an `allow` entry. You can edit the pattern on the card.
+- **Follow-ups** (#2077, #2091, #2102, #2162, #2172, #2183, #2085). A follow-up is a question about a subject that a read-only agent answers on request or on a schedule. `apm-flow follow-up add | list | show | schedule | report | remove` manages them. The engine runs scheduled reports when quota allows and keeps the last 20 reports. The board has a follow-up list, a report view, **Report now**, pause and resume, and an add form.
+- **Board in Simplified Chinese** (#1959, #1983, #2051 and 22 more). **Settings** > **Language** sets the board language with no reload. The same choice sets `report.language` for every repository on the host. Engine text, decision cards, notifications and server results use the board language. CI checks that each catalog is complete, and a lint rule stops new literal UI strings (#1978, #1980).
+- **Board web page** (#2050, #2067, #2082). With `web.enabled` on, the plugin serves the real board to a browser on `web.host:web.port`. The server guards the address and the origin. The setting is off by default.
+- **Park an epic** (#2210, #2213, #2217, #2211). `apm-flow epic park <n>` and `apm-flow epic release <n>` add or remove the `Epic:Parked` label. The engine starts no new work on the items of a parked epic. Each epic card on Tasks has a **Released / Parked** switch. Epics and split parents show in a separate **Trackers** section.
+- **Smaller and faster board feeds** (#2154, #2163, #2169, #2170, #2178, #2189). See [By the numbers](#by-the-numbers). A tab shows its kept answer first, with an old-data mark, and allows no PR action from kept data.
+
+### Added
+
+- Config: `submit.language` sets the language of GitHub text and repository documents (default `en`). A profile or the board can replace the repository value (#1971, #2133).
+- Config: `quota.providers.<p>.startWorkPercent` and `weeklyAskPercent` for each provider (#1987).
+- Config: a `motion` verification entry for UI changes (#2194). `apm-flow init --propose` proposes a `screenshots` entry for a web UI, and doctor warns when it is missing (#2081).
+- `apm-flow init --propose` prints suggested implementer rules for the detected stack. It writes no entries (#2177).
+- `apm-flow quota restored <provider>` restarts waiting work with fresh agents after an account change (#2110).
+- `apm-flow repos prune` removes old entries from the repository registry (#1989).
+- Doctor: the `codex.userRules` check lists user-level Codex `allow` rules that the broker does not approve (#2185).
+- Request: a draft and an epic item can set the Design or Explore mode (#2076).
+- Board: a worker option on a decision card can carry a note (#2184). An approval card shows the supervisor status of a PR that the maintainer account wrote (#1951).
+- Board: client open time of each tab, divided into RPC round trip, first push and render (#1988). `bench:tabs` reports the bytes of each read and first event (#2153). Each tick step records the number and the wall time of its `gh` calls (#2052).
+- Docs: a roadmap for APM without Paseo (#2090) and an exploration of batched merges for slow CI (#1998).
+
+### Changed
+
+- Board: the view tabs are in the order For you, Agents, Tasks, Stats, Docs, APM (#1961). Decision cards show engine options in one row, with one filled button and the details at the bottom (#2221).
+- Board: an In flight card always shows why it is stuck and what clears it. A `Working` label that no agent can clear is a Needs you card (#1954). The sidebar and the board title count Needs you and In flight over all repositories (#2065).
+- Engine: every worker agent has the name `#<issue>/PR<pr>/<role> <task>` (#1956). Request agents start in the `APM/draft-request` workspace (#1955).
+- Engine: an implementer run stays open during its own test, and gets one more turn when its commits are not pushed (#2008).
+- Quota: the engine counts a started turn until a later usage read, and refreshes a blocked pool itself (#2165). A quota failure while fresh usage shows the provider available goes to a **stale credentials** state (#2152). `apm-flow resume --provider` refreshes usage before it clears the pause (#2087).
+- Every brief and skill gets the resolved output languages (#1986). The profile and config templates have a profile for each provider and a `top3` profile (#1979).
+- `apm-flow stats --flow` does not count a handover that planned reviewers took as unverified (#2219).
+- Board notifier: no epic item reads and at least 10 s between live reads (#2026).
+
+### Fixed
+
+- Config: with no `permissions.trustedDomains` key, the broker trusts the kit list of documentation hosts. With the key, it trusts the kit list plus the entries (#2200). A schema error in the merged config stops the load before the broker uses it (#2208).
+- Engine: the engine asks a planner with no plan again for the whole report (#2201). A handover with no PR in the report finds the open PR of the issue (#2139). The review step no longer skips the planned reviewer (#2057). The engine covers or stops a live bound implementer session with no run (#2054).
+- Engine: a tick records the newest default-branch commit when the config at the recorded base is invalid (#2097). Hot update checks the config of every registered repository before any change (#2096).
+- Codex: the worktree git folder is writable in the sandbox, so `git commit` works with no user-level allow rule (#2168).
+- Board: feeds keep their errors during subscription start (#2086). The shell shares its engine feeds and opens no duplicate subscriptions (#2163).
+- Privacy check: a generic temp path passes, and the engine checks a filing when it holds it (#2104). A decision note with a URL path segment named `home` no longer makes the engine retry without end (#1981).
+- Supervisor: a `--file` filing inside the checkout needs no card (#1941). The supervisor reads `held` and `heldWhy` before it answers a permission wait (#2220).
+
+### Security
+
+- Permissions: `xargs`, busybox or toybox `xargs` and GNU `parallel` can add stdin operands that the broker cannot see. These commands no longer pass as reads or as unattended allows (#2149, #2196, #2209).
+- Permissions: a read saved to a file outside every worktree gets `deny` with a pipe hint (#2136). The broker holds an unreadable line with its reason (#2056).
+- Permissions: a network request in the supervisor skill goes to `ask`. A page fetch of a trusted domain runs with no question (#2049). The implementer may `curl` its own server on a loopback address (#2129).
+- Permissions: `.apm/tmp` is the scratch folder of a run. The system temp area stays held (#2084).
+- Permissions, smaller fixes:
+  - A program word with a folder part (#2159, #2197, #2207).
+  - `uv run python` (#2125).
+  - npm with no root `package.json` (#2048), and registry queries for go, pip and npm (#2151).
+  - `fold` filters and version queries (#2106).
+  - `base64` decode is a read (#2095).
+
+### Internal
+
+- Engine: one factory opens the backend, and no code outside `backends/` imports Paseo (#2078). The backend contract is a set of types with a shared conformance suite (#2055).
+- Engine: the activity history is in day shards with incremental writes (#2029), and the hot projection reads a per-shard index (#2046). The engine host combines nudges and keeps a minimum gap between ticks (#2027).
+- Board: a kept-data store for tab feeds and reads (#2154). Delta pushes after the first event (#2189).
+- Kit rule: the docs and each role state backward compatibility (#2098).
+- Tests never write the real repository registry (#1989).
+- Board i18n: a catalog format and a glossary of kept terms (#1959, #1982). The strings of every view moved into the English catalog (#1990, #1997, #1999, #2012, #2019 and more).
+
 ## [0.7.3] - 2026-12-25
 
 0.7.3 collects 154 merged changes since 0.7.2.
