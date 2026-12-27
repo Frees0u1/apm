@@ -113,7 +113,7 @@ node scripts/context-experiment.mjs report
 
 **实践。**
 
-1. **大量写入不要放在被监视的文件夹里。** Paseo 会监视每个 worktree 的文件变化。写很多文件的测试、构建和缓存必须写到 worktree 之外，例如系统临时文件夹。APM 的测试设置就是这样做的（`test/setup.mjs`）。理由：worktree 里的一次测试运行产生了约 345,000 个文件事件，系统的文件事件服务涨到了 15.9 GB。
+1. **大量写入不要放在被监视的文件夹里，并且要少产生事件。** Paseo 会监视每个 worktree 的文件变化。写很多文件的测试、构建和缓存必须写到 worktree 之外，例如系统临时文件夹。worktree 之外的文件夹只能让 Paseo 观察器和 IDE 的监视器收不到这些事件；`fseventsd` 仍会处理整个卷上的每个事件。所以还要少产生事件，例如在测试夹具里使用空的 git 模板（`init.templateDir`）。APM 的测试设置两样都做了（`test/setup.mjs`）。理由：worktree 里的一次测试运行产生了约 345,000 个文件事件，系统的文件事件服务涨到了 15.9 GB。
 2. **保持主机负载保护开启。** 让 `engine.hostLoad.enabled` 保持开启。主要上限是 CPU 忙碌占比（`maxCpuPercent`，默认 85）。负载均值只是一个粗略的第二道上限。不要把 `maxLoadPerCore` 设得太低：测试运行会起很多短进程，在 CPU 没满的时候也会把负载均值顶高。见 [configuration.md](configuration.md)。
 3. **每个保护机制都要能自己恢复，并且要告诉你。** 停掉工作的保护，必须在原因消失后自动解除；持续时间长时，必须通知维护者。开启之前，先用贴近真实的读数测试它。
 4. **安装 report 任务。** `schedule.jobs: [report]` 从插件外部检查引擎。引擎 10 分钟没有 tick 时，它会重新加载插件并通知你。
