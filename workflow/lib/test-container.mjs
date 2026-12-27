@@ -59,6 +59,16 @@ export function defaultDockerfile(major) {
 
 const tagOf = (text) => `apm-test:${crypto.createHash("sha256").update(text).digest("hex").slice(0, 12)}`;
 
+// The path of the Dockerfile: a regular file that is no link, inside the checkout. The checkout belongs to the branch under
+// test, so a link must not make the kit read another file (a credential, or a device that never ends).
+function dockerfilePath(root, rel) {
+  const file = path.join(root, rel);
+  const st = fs.lstatSync(file);
+  if (!st.isFile()) throw new Error(`testContainer.dockerfile "${rel}" is not a regular file (a link or a device is refused)`);
+  if (!isInside(fs.realpathSync(file), fs.realpathSync(root))) throw new Error(`testContainer.dockerfile "${rel}" is outside the checkout`);
+  return file;
+}
+
 // What image to use: { image } for a configured image, or { dockerfile (text), tag } to build. The tag is a hash of the
 // text, so a later run finds the image again. A `testContainer.dockerfile` is read from the checkout.
 export function imageSpec(root, cfg = {}) {
@@ -66,7 +76,7 @@ export function imageSpec(root, cfg = {}) {
   let text;
   if (cfg.dockerfile) {
     if (!safeRelPath(cfg.dockerfile)) throw new Error(`testContainer.dockerfile "${cfg.dockerfile}" is not a safe repository path`);
-    text = fs.readFileSync(path.join(root, cfg.dockerfile), "utf8");
+    text = fs.readFileSync(dockerfilePath(root, cfg.dockerfile), "utf8");
   } else text = defaultDockerfile(nodeMajor(root));
   return { dockerfile: text, tag: tagOf(text) };
 }
@@ -187,6 +197,8 @@ export async function prepareContainer({ command, setup = "", cwd, cfg = {}, env
     name,
     start: () => runtime.run({ args }),
     stop: () => runtime.stop(name),
+    // Whether the container ever ran: tells a start failure of `docker run` from a command that exits with 125.
+    started: async () => Boolean(await runtime.started(name)),
     // After the run: copies the outputs back (not after a signal) and removes the container.
     async finish({ copy, warn }) {
       try {
@@ -237,6 +249,11 @@ export function makeDockerRuntime({ io = { spawn, spawnSync }, env = process.env
     },
     rm: (name) => {
       sync(["rm", "-f", name]);
+    },
+    // A container that was created but never started has the zero time `0001-01-01...`; a missing one fails the call.
+    async started(name) {
+      const r = sync(["inspect", "-f", "{{.State.StartedAt}}", name]);
+      return r.status === 0 && !String(r.stdout).startsWith("0001-");
     },
     async list(prefix) {
       const r = sync(["ps", "-a", "--filter", `name=^${prefix}`, "--format", "{{.Names}}"]);

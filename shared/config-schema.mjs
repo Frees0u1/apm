@@ -740,6 +740,8 @@ export function coherence(config, env = process.env) {
   if (isObj(config?.testContainer)) {
     const tc = config.testContainer;
     if (tc.image !== undefined && tc.dockerfile !== undefined) errors.push("testContainer: set image or dockerfile, not both");
+    // A value with a leading dash would be read as an option of `docker run`, not as the image.
+    if (typeof tc.image === "string" && tc.image && !/^[A-Za-z0-9][^\s]*$/.test(tc.image)) errors.push(`testContainer.image: "${tc.image}" must be an image reference (no leading "-", no whitespace)`);
     if (typeof tc.dockerfile === "string" && !safeRelPath(tc.dockerfile)) errors.push(`testContainer.dockerfile: "${tc.dockerfile}" must be a relative path inside the repository (no absolute paths, .., or .git)`);
     if (Array.isArray(tc.outputs)) {
       tc.outputs.forEach((p, i) => {

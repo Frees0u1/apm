@@ -6,7 +6,7 @@
 // crash loses no slot). The count is the profile setting `engine.hostLoad.testSlots` (0 turns the slot off); `null` gives
 // one slot for each CORES_PER_RUN cores. `CI` set turns the slot off. A folder that cannot be made or written gives one
 // warning line and the command runs without a slot: the slot never blocks a run.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -78,7 +78,9 @@ function readSlot(file) {
 
 // Under the lock: removes the slots whose owners are gone and counts the rest. A slot that names `self` as its wrapper
 // is a leftover of a dead wrapper whose pid this process got again: only its command can keep it alive.
-function liveSlots(dir, alive, self) {
+// A slot that names a container (`container`) and is freed has its container removed: a tree kill ends the wrapper and the
+// `docker run` client, but not the container, which would run on beyond the slot count.
+function liveSlots(dir, alive, self, reap) {
   let live = 0;
   for (const name of fs.readdirSync(dir)) {
     const tmp = TMP.exec(name);
@@ -88,17 +90,29 @@ function liveSlots(dir, alive, self) {
     const slot = readSlot(file);
     if (!slot) continue;
     if ((slot.pid !== self && alive(slot.pid)) || alive(slot.child)) live++;
-    else fs.rmSync(file, { force: true });
+    else {
+      if (slot.container) reap(slot.container);
+      fs.rmSync(file, { force: true });
+    }
   }
   return live;
 }
 
+// Removes a container by name with the Docker CLI; a failure leaves it for the sweep of the next container run.
+function reapContainer(name) {
+  try {
+    spawnSync("docker", ["rm", "-f", name], { stdio: "ignore", timeout: 15_000 });
+  } catch (e) {
+    ignore("a container that stays is removed by the sweep of the next container run", e);
+  }
+}
+
 // Takes a slot for `pid` when fewer than n are in use. Returns { taken, inUse }. A lock held too long counts as a full
 // house for this round; any other error (the folder cannot be written) is thrown.
-export function acquireSlot(dir, n, { pid = process.pid, alive = isAlive, now = Date.now } = {}) {
+export function acquireSlot(dir, n, { pid = process.pid, alive = isAlive, now = Date.now, reap = reapContainer } = {}) {
   try {
     return withFileLock(dir, LOCK, () => {
-      const inUse = liveSlots(dir, alive, pid);
+      const inUse = liveSlots(dir, alive, pid, reap);
       if (inUse >= n) return { taken: false, inUse };
       writeSlot(dir, pid, { pid, child: null, at: now() });
       return { taken: true, inUse: inUse + 1 };
@@ -109,11 +123,12 @@ export function acquireSlot(dir, n, { pid = process.pid, alive = isAlive, now = 
   }
 }
 
-// Records the command's pid in the slot, so a slot of a wrapper killed with SIGKILL stays taken while its tests run.
-export function recordChild(dir, pid, child) {
+// Records the command's pid in the slot, so a slot of a wrapper killed with SIGKILL stays taken while its tests run. A
+// container run also records the container name, which goes with the slot.
+export function recordChild(dir, pid, child, container = null) {
   withFileLock(dir, LOCK, () => {
     const slot = readSlot(slotPath(dir, pid));
-    if (slot?.pid === pid) writeSlot(dir, pid, { ...slot, child });
+    if (slot?.pid === pid) writeSlot(dir, pid, { ...slot, child, ...(container ? { container } : {}) });
   }, { timeoutMs: 5_000 });
 }
 
@@ -231,6 +246,13 @@ export function commandArgv(command) {
   return plain ? tree.words : ["/bin/sh", "-c", command];
 }
 
+// The container options of `runTest` from a resolved config. The config fills `commands.setup` with "", so an empty value
+// counts as not set: the install command is `testContainer.setup`, else `commands.setup`, else `npm ci`.
+export function containerSettings(config) {
+  const container = config.testContainer ?? {};
+  return { runner: config.engine?.hostLoad?.testRunner ?? "host", container, setup: container.setup || config.commands?.setup || "npm ci" };
+}
+
 // The prepared container, or null after one warning line that names why the run goes on the host.
 async function containerBox({ command, setup, cwd, container, env, runtime, stderr, signal }) {
   let reason;
@@ -320,7 +342,7 @@ export async function runTest({ command, cwd, testSlots = null, env = process.en
     if (marked && child.pid) writeMarker(cwd, { pid: process.pid, child: child.pid, at: Date.now() });
     if (held && child.pid)
       try {
-        recordChild(dir, process.pid, child.pid);
+        recordChild(dir, process.pid, child.pid, box?.name);
       } catch (e) {
         ignore("the slot keeps only the wrapper pid; it frees when the wrapper ends", e);
       }
@@ -369,7 +391,11 @@ export async function runTest({ command, cwd, testSlots = null, env = process.en
     }
     track();
     child.on("error", (e) => end(null, null, `the container did not start (${e.message})`));
-    child.on("exit", (code, signal) => end(code, signal, code === CONTAINER_START_FAILED && !signal && !pending ? "the container did not start (docker run exit 125)" : null));
+    // 125 is also a code a test command can give: only a container that never started is a start failure.
+    child.on("exit", async (code, signal) => {
+      const maybe = code === CONTAINER_START_FAILED && !signal && !pending;
+      end(code, signal, maybe && !(await box.started()) ? "the container did not start (docker run exit 125)" : null);
+    });
   });
 
   if (box) {

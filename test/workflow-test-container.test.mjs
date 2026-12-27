@@ -13,7 +13,7 @@ import { neverFollow } from "../workflow/lib/broker-vars.mjs";
 import {
   containerEnv, containerScript, defaultDockerfile, ENV_ALLOW, imageSpec, makeDockerRuntime, nodeMajor, prepareContainer, runArgs,
 } from "../workflow/lib/test-container.mjs";
-import { runTest } from "../workflow/lib/test-slot.mjs";
+import { acquireSlot, containerSettings, recordChild, runTest } from "../workflow/lib/test-slot.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "apm-ctr-")));
@@ -46,6 +46,7 @@ function fakeRuntime(over = {}) {
     build: async (o) => (note("build", o), over.build ?? { ok: true }),
     run: ({ args }) => (note("run", args), over.run ? over.run(args) : endingChild(0)),
     stop: (n) => note("stop", n),
+    started: async (n) => (note("started", n), over.started ?? true),
     cp: async (o) => note("cp", o),
   };
 }
@@ -79,6 +80,32 @@ test("nodeMajor and imageSpec: the major comes from engines.node, a configured i
   fs.writeFileSync(path.join(root, "ci", "Dockerfile"), "FROM scratch\n");
   assert.equal(imageSpec(root, { dockerfile: "ci/Dockerfile" }).dockerfile, "FROM scratch\n");
   assert.throws(() => imageSpec(root, { dockerfile: "../Dockerfile" }), /safe repository path/);
+});
+
+test("imageSpec: a Dockerfile that is a link, a device or outside the checkout is refused, and the run gets a reason", async () => {
+  const root = tmp();
+  const outside = tmp();
+  fs.writeFileSync(path.join(outside, "secret"), "token\n");
+  fs.symlinkSync(path.join(outside, "secret"), path.join(root, "Dockerfile.link"));
+  fs.symlinkSync("/dev/zero", path.join(root, "Dockerfile.zero"));
+  fs.symlinkSync(outside, path.join(root, "dirlink"));
+  fs.writeFileSync(path.join(outside, "Dockerfile"), "FROM scratch\n");
+  for (const df of ["Dockerfile.link", "Dockerfile.zero", "dirlink/Dockerfile", "missing"]) {
+    assert.throws(() => imageSpec(root, { dockerfile: df }), Error, df);
+    const rt = fakeRuntime();
+    const r = await prepareContainer({ command: "x", cwd: root, cfg: { dockerfile: df }, env: {}, runtime: rt, dirs: NO_DIRS });
+    assert.equal(r.ok, false, df);
+    assert.deepEqual(kinds(rt, "build"), [], `${df}: nothing reaches docker build`);
+    assert.equal(JSON.stringify(r).includes("token"), false);
+  }
+});
+
+test("containerSettings: an empty commands.setup of the resolved config gives npm ci; testContainer.setup and commands.setup win in that order", () => {
+  assert.deepEqual(containerSettings({ commands: { setup: "" } }), { runner: "host", container: {}, setup: "npm ci" });
+  assert.equal(containerSettings({ commands: { setup: "make deps" } }).setup, "make deps");
+  assert.equal(containerSettings({ commands: { setup: "make deps" }, testContainer: { setup: "pnpm i" } }).setup, "pnpm i");
+  assert.equal(containerSettings({ commands: { setup: "" }, testContainer: { setup: "" } }).setup, "npm ci");
+  assert.equal(containerSettings({ commands: {}, engine: { hostLoad: { testRunner: "container" } } }).runner, "container");
 });
 
 test("containerScript: copies without node_modules and .apm, then runs setup, then the command; a linked worktree gets a repository of its own", () => {
@@ -194,6 +221,8 @@ test("makeDockerRuntime: the CLI calls carry no build argument, no host variable
   assert.deepEqual(await rt.probe({ timeoutMs: 1000 }), { ok: true });
   assert.deepEqual(await rt.build({ tag: "apm-test:abc", dockerfile: "FROM x\n" }), { ok: true });
   assert.deepEqual(await rt.list("apm-test-"), ["apm-test-5", "apm-test-9"]);
+  assert.equal(await rt.started("n"), true);
+  assert.deepEqual(calls.findLast((c) => c.args?.[0] === "inspect").args, ["inspect", "-f", "{{.State.StartedAt}}", "n"]);
   rt.stop("n");
   rt.rm("n");
   await rt.cp({ from: "n:/a", to: "/b" });
@@ -274,7 +303,7 @@ test("runTest, container: a container that does not start (exit 125, or no docke
     return e;
   }]) {
     const dir = tmp();
-    const rt = fakeRuntime({ run: start });
+    const rt = fakeRuntime({ run: start, started: false });
     const r = await runBox({ cwd: dir, command: hostCommand(dir), runtime: rt, container: { image: "i", outputs: ["coverage"] } });
     assert.equal(r.code, 3);
     assert.equal(r.err.split("\n").filter((l) => /container runner unavailable/.test(l)).length, 1);
@@ -282,6 +311,30 @@ test("runTest, container: a container that does not start (exit 125, or no docke
     assert.deepEqual(kinds(rt, "cp"), [], "nothing is copied back after a failed start");
     assert.equal(kinds(rt, "rm").length, 1, "the container is removed");
   }
+});
+
+test("runTest, container: a command that exits with 125 in a container that started is the result, with no second run on the host", async () => {
+  const rt = fakeRuntime({ run: () => endingChild(125), started: true });
+  const r = await runBox({ runtime: rt, container: { image: "i", outputs: ["coverage"] } });
+  assert.equal(r.code, 125);
+  assert.equal(r.err, "", "no fallback warning");
+  assert.equal(kinds(rt, "started").length, 1);
+  assert.equal(kinds(rt, "cp").length, 1, "the outputs are copied back");
+});
+
+test("a slot that names a container removes the container when its owners are gone, so the slot count holds after a tree kill", () => {
+  const dir = tmp();
+  const live = new Set([1, 20]);
+  const alive = (p) => live.has(p);
+  const reaped = [];
+  assert.equal(acquireSlot(dir, 1, { pid: 1, alive, reap: (n) => reaped.push(n) }).taken, true);
+  recordChild(dir, 1, 20, "apm-test-1");
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "slot-1.json"), "utf8")).container, "apm-test-1");
+  assert.equal(acquireSlot(dir, 1, { pid: 2, alive, reap: (n) => reaped.push(n) }).taken, false, "the client lives: the slot is taken");
+  assert.deepEqual(reaped, []);
+  live.clear();
+  assert.equal(acquireSlot(dir, 1, { pid: 2, alive, reap: (n) => reaped.push(n) }).taken, true, "wrapper and client are gone: the slot frees");
+  assert.deepEqual(reaped, ["apm-test-1"], "and its container goes with it");
 });
 
 test("runTest, container: a failed image build falls back to the host with one warning line", async () => {
@@ -295,56 +348,77 @@ test("runTest, container: a failed image build falls back to the host with one w
 const HARNESS = `import fs from "node:fs";
 import { spawn } from "node:child_process";
 import { runTest } from ${JSON.stringify(pathToFileURL(path.join(ROOT, "workflow", "lib", "test-slot.mjs")).href)};
-const { log, slotDir, cwd } = JSON.parse(process.env.HARNESS);
+const { log, slotDir, cwd, mode } = JSON.parse(process.env.HARNESS);
 const note = (t) => fs.appendFileSync(log, t + "\\n");
 const runtime = {
   probe: async () => ({ ok: true }),
   list: async () => [],
-  build: async () => ({ ok: true }),
+  // mode "build": the image build waits until a signal ends the wrapper
+  build: async () => (note("build"), mode === "build" ? new Promise(() => {}) : { ok: true }),
   cp: async () => note("cp"),
   rm: async (n) => note("rm " + n),
   stop: (n) => note("stop " + n),
+  started: async () => true,
   run: () => {
     const c = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore" });
     note("run " + c.pid);
     return c;
   },
 };
-process.exit(await runTest({ command: "npm test", cwd, testSlots: 1, cores: 12, runner: "container", container: { image: "i" }, runtime, env: { ...process.env, APM_TEST_SLOT_DIR: slotDir } }));
+process.exit(await runTest({ command: "npm test", cwd, testSlots: 1, cores: 12, runner: "container", container: mode === "build" ? {} : { image: "i" }, runtime, env: { ...process.env, APM_TEST_SLOT_DIR: slotDir } }));
 `;
 
-test("runTest, container: SIGTERM stops the container by name, frees the slot and the marker, and the wrapper dies of the signal", async () => {
+// Starts the harness, waits until the log matches `ready`, sends `signal` and returns what happened.
+async function signalRun({ mode, ready, signal }) {
   const dir = tmp();
   const harness = path.join(dir, "harness.mjs");
   fs.writeFileSync(harness, HARNESS);
   const log = path.join(dir, "log");
   const slotDir = path.join(dir, "slots");
-  const env = { ...process.env, HARNESS: JSON.stringify({ log, slotDir, cwd: dir }) };
+  const env = { ...process.env, HARNESS: JSON.stringify({ log, slotDir, cwd: dir, mode }) };
   delete env.CI;
   const p = spawn(process.execPath, [harness], { env, stdio: "ignore" });
-  const done = new Promise((resolve) => p.on("exit", (code, signal) => resolve({ code, signal })));
+  const done = new Promise((resolve) => p.on("exit", (code, sig) => resolve({ code, signal: sig })));
   const end = Date.now() + 10_000;
-  while (!(fs.existsSync(log) && /^run \d+$/m.test(fs.readFileSync(log, "utf8")))) {
-    if (Date.now() > end) throw new Error("the container never started");
+  while (!(fs.existsSync(log) && ready.test(fs.readFileSync(log, "utf8")))) {
+    if (Date.now() > end) throw new Error(`the wrapper never reached ${ready}`);
     await new Promise((r) => setTimeout(r, 25));
   }
-  const containerPid = Number(/^run (\d+)$/m.exec(fs.readFileSync(log, "utf8"))[1]);
-  p.kill("SIGTERM");
+  const containerPid = Number(/^run (\d+)$/m.exec(fs.readFileSync(log, "utf8"))?.[1]);
+  p.kill(signal);
   const r = await done;
-  try {
-    assert.equal(r.signal, "SIGTERM", "the wrapper dies of the signal");
-    const lines = fs.readFileSync(log, "utf8");
-    assert.match(lines, new RegExp(`^stop apm-test-${p.pid}$`, "m"));
-    assert.match(lines, new RegExp(`^rm apm-test-${p.pid}$`, "m"));
-    assert.doesNotMatch(lines, /^cp$/m, "no copy after a signal");
-    assert.deepEqual(fs.readdirSync(slotDir).filter((f) => /^slot-/.test(f)), []);
-    const runs = path.join(dir, ".apm", "test-runs");
-    assert.deepEqual(fs.existsSync(runs) ? fs.readdirSync(runs) : [], []);
-  } finally {
+  if (containerPid)
     try {
       process.kill(-containerPid, "SIGKILL");
     } catch (e) {
       ignore("the fake container is already gone", e);
     }
-  }
+  const runs = path.join(dir, ".apm", "test-runs");
+  return {
+    ...r,
+    pid: p.pid,
+    lines: fs.readFileSync(log, "utf8"),
+    slots: fs.readdirSync(slotDir).filter((f) => /^slot-/.test(f)),
+    markers: fs.existsSync(runs) ? fs.readdirSync(runs) : [],
+  };
+}
+
+for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"]) {
+  test(`runTest, container: ${signal} stops the container by name, frees the slot and the marker, and the wrapper dies of the signal`, async () => {
+    const r = await signalRun({ mode: "run", ready: /^run \d+$/m, signal });
+    assert.equal(r.signal, signal, "the wrapper dies of the signal");
+    assert.match(r.lines, new RegExp(`^stop apm-test-${r.pid}$`, "m"));
+    assert.match(r.lines, new RegExp(`^rm apm-test-${r.pid}$`, "m"));
+    assert.doesNotMatch(r.lines, /^cp$/m, "no copy after a signal");
+    assert.deepEqual(r.slots, []);
+    assert.deepEqual(r.markers, []);
+  });
+}
+
+test("runTest, container: a signal during the image build ends the wrapper, frees the slot and the marker, and starts no container", async () => {
+  const r = await signalRun({ mode: "build", ready: /^build$/m, signal: "SIGTERM" });
+  assert.equal(r.signal, "SIGTERM");
+  assert.doesNotMatch(r.lines, /^run /m, "no container started");
+  assert.deepEqual(r.slots, []);
+  assert.deepEqual(r.markers, []);
 });
