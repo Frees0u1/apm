@@ -160,14 +160,14 @@ export function partOf(repo: string, part: Part, r: Read, host: HostState | null
     if (compact) {
       const outbox = p.outbox ?? [];
       statusPanel = {
-        health: p.health, stale: p.stale, alerts: p.alerts, supervisorMode: panelSupervisorMode(p), supervisorDeadLetters: p.supervisorDeadLetters ?? 0, supervisor: p.supervisor ?? p.overseer ?? null, nonBlocking: p.nonBlocking, hostThrottle: p.hostThrottle ?? null, preflight: p.preflight, profile: p.profile,
+        health: p.health, stale: p.stale, alerts: p.alerts, supervisorMode: panelSupervisorMode(p), supervisorDeadLetters: p.supervisorDeadLetters ?? 0, supervisor: p.supervisor ?? p.overseer ?? null, nonBlocking: p.nonBlocking, hostThrottle: p.hostThrottle ?? null, hostFseventsd: p.hostFseventsd ?? null, preflight: p.preflight, profile: p.profile,
         providers: p.providers ? p.providers.map(compactProvider) : p.providers,
         capacity: p.capacity, attention: p.attention, queue: p.queue, narrative: p.narrative ?? null,
         outboxSummary: { count: outbox.length, newestAt: outbox[0]?.at ?? null },
         watch: p.watch,
       } as EngineStatus["panel"];
     } else {
-      statusPanel = { health: p.health, stale: p.stale, alerts: p.alerts, supervisorMode: panelSupervisorMode(p), supervisorDeadLetters: p.supervisorDeadLetters ?? 0, supervisor: p.supervisor ?? p.overseer ?? null, nonBlocking: p.nonBlocking, hostThrottle: p.hostThrottle ?? null, preflight: p.preflight, profile: p.profile, providers: p.providers, capacity: p.capacity, attention: p.attention, queue: p.queue, narrative: p.narrative ?? null, outbox: p.outbox ?? [], watch: p.watch, models: p.models ?? [] } as EngineStatus["panel"];
+      statusPanel = { health: p.health, stale: p.stale, alerts: p.alerts, supervisorMode: panelSupervisorMode(p), supervisorDeadLetters: p.supervisorDeadLetters ?? 0, supervisor: p.supervisor ?? p.overseer ?? null, nonBlocking: p.nonBlocking, hostThrottle: p.hostThrottle ?? null, hostFseventsd: p.hostFseventsd ?? null, preflight: p.preflight, profile: p.profile, providers: p.providers, capacity: p.capacity, attention: p.attention, queue: p.queue, narrative: p.narrative ?? null, outbox: p.outbox ?? [], watch: p.watch, models: p.models ?? [] } as EngineStatus["panel"];
     }
   }
   const status: EngineStatus = {
