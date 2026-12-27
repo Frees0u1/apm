@@ -115,3 +115,15 @@ test("one webhook status query: one hook, one key, one interval", () => {
   }
   assert.equal(src("client/useWebhookStatus.ts").match(/refetchInterval/g)?.length, 1);
 });
+
+test("the permission lists load only when the panel opens, and every write reads page and lists again (AC-6)", () => {
+  const s = src("client/ApmSettings.tsx");
+  // The page read carries no lists; the group's own query starts on `opened`, which begins true only for Settings › Permissions.
+  assert.match(s, /useState\(startOpen\)/);
+  assert.match(s, /startOpen=\{focus === "permissions"\}/);
+  assert.match(s, /queryKey: PERMISSIONS_KEY\(repo\), queryFn: \(\) => get\(\{ repo \}\), enabled: opened/);
+  assert.match(s, /onPress=\{\(\) => setOpened\(true\)\}/);
+  assert.match(s, /invalidateQueries\(\{ queryKey: KEY\(repo\) \}\), qc\.invalidateQueries\(\{ queryKey: PERMISSIONS_KEY\(repo\) \}\)/);
+  assert.equal(s.match(/\buseRpc\(permissionsGet\)/g)?.length, 1);
+  for (const f of clientFiles) if (f !== "client/ApmSettings.tsx") assert.doesNotMatch(src(f), /\bpermissionsGet\b/, f);
+});
