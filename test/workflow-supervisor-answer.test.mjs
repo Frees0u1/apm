@@ -261,6 +261,13 @@ test("review: allow on a wait that no allowance may settle is refused (invariant
   assert.equal(answers(s.dir).length, 0);
 });
 
+test("#2218: the refusal of allow on a held wait says not to send allow again", async (t) => {
+  const s = setup(t);
+  const [q] = heldCases().find(([c]) => c.id === "p-out");
+  s.seedRun([q]);
+  await assert.rejects(s.call({ request: q.id }), /do not send allow again, deny with the fix or answer ask/);
+});
+
 test("#1809: deny answers a held or broker-error wait with the reason; deny on a filing is still refused", async (t) => {
   const s = setup(t);
   const cases = heldCases();

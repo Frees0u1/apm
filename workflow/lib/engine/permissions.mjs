@@ -292,7 +292,7 @@ export function buildAskRecord(q, d, provider, now, existing = null, where = {})
     at,
     ...(intake ? { held: d.held, draft: intakeDraft(q, provider, where) } : {}),
     // A user's own ask: "Always allow" answers once (answer-target.mjs).
-    ...(!intake && d.held ? { held: d.held } : {}),
+    ...(!intake && d.held ? { held: d.held, ...(d.heldWhy ? { heldWhy: d.heldWhy } : {}) } : {}),
     ...(d.userAsk ? { userAsk: true } : {}),
     ...(existing?.deliveryError ? { deliveryError: existing.deliveryError } : {}),
   };
@@ -306,6 +306,9 @@ export function permissionSignalText(who, q, d) {
   if (isNativeQuestion(q)) {
     const first = extractQuestion(q).questions[0]?.question ?? d.subject ?? "a question";
     return `${who} asks a question (${first}); answer in APM`;
+  }
+  if (d.held && d.held !== "intake-file") {
+    return `${who} asks to run \`${d.subject}\` (${d.rule}); held (${d.held}${d.heldWhy ? `: ${d.heldWhy}` : ""}): only the maintainer can allow; deny with a fix or leave it`;
   }
   return `${who} asks to run \`${d.subject}\` (${d.rule}); approve once or always`;
 }
