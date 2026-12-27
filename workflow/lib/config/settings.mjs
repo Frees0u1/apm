@@ -8,16 +8,23 @@ import { parseYamlFile } from "./store.mjs";
 
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
+// The parsed mapping without the schema check, for the callers that run on every read (the selection of a profile).
+// Returns { raw, file, error }. raw is null when the file does not exist or is not a valid mapping.
+export function parseSettings(env = process.env) {
+  const file = settingsPath(env);
+  if (!fs.existsSync(file)) return { raw: null, file, error: null };
+  try {
+    return { raw: parseYamlFile(file, "settings.yml"), file, error: null };
+  } catch (e) {
+    return { raw: null, file, error: e.message };
+  }
+}
+
 // Returns { raw, file, errors, warnings }. raw is null when the file does not exist or is not a valid mapping.
 export function readSettings(env = process.env) {
-  const file = settingsPath(env);
-  if (!fs.existsSync(file)) return { raw: null, file, errors: [], warnings: [] };
-  let raw;
-  try {
-    raw = parseYamlFile(file, "settings.yml");
-  } catch (e) {
-    return { raw: null, file, errors: [e.message], warnings: [] };
-  }
+  const { raw, file, error } = parseSettings(env);
+  if (error) return { raw: null, file, errors: [error], warnings: [] };
+  if (!raw) return { raw: null, file, errors: [], warnings: [] };
   const checked = validateHomeFile(raw, { home: "settings", label: "settings.yml" });
   return { raw, file, errors: checked.errors, warnings: checked.warnings };
 }

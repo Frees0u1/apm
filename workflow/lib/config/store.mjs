@@ -10,7 +10,7 @@ import { applyRenamedKeys, GRANT, misplacedKeys, nodeAt, notAKey, PERMISSION_ENT
 import { activeEntries, normalizeEntries, selectEntry, validateEntry } from "./permission-entries.mjs";
 import { KIT_TEMPLATES_DIR, PROFILE_NAME, TEMPLATES_DIR, machineProfilesDir, repoConfigDir, stateDirOf } from "./paths.mjs";
 // A cycle with settings.mjs (it uses parseYamlFile), used only at call time.
-import { readSettings, selectProfile } from "./settings.mjs";
+import { parseSettings, selectProfile } from "./settings.mjs";
 // A cycle with resolve.mjs, used only at call time: a profile write is checked against the effective config.
 import { EXAMPLE_PATH, repoLayer, resolveConfig } from "./resolve.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
@@ -182,7 +182,7 @@ export class ConfigStore {
   selection() {
     const layout = this.layout();
     if (layout === "legacy") return { name: this.active(), layout, selectedBy: "active" };
-    const picked = selectProfile(readSettings(this.env).raw, this.slug);
+    const picked = selectProfile(parseSettings(this.env).raw, this.slug);
     return { name: picked?.name ?? null, layout, selectedBy: picked?.selectedBy ?? null };
   }
   // A machine profile (`<config home>/profiles/<name>.yml`).
