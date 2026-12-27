@@ -7,6 +7,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { crc32 } from "node:zlib";
 import { imageKind, pushPrAssets } from "../workflow/lib/prassets.mjs";
 
 const options = { home: "/Users/example", hostname: "machine.example.local", user: "alice", uid: 501 };
@@ -179,6 +180,49 @@ test("credential rule covers common key formats and not look-alikes", () => {
   ]) assert.deepEqual(privateContent(input, options), ["credential"]);
   for (const input of ["npm_config_cache", "akia" + "a".repeat(16), "xoxb-1", "the private key is secret", "npm_" + "a".repeat(10)]) assert.deepEqual(privateContent(input, options), []);
 });
+test("pr-assets checks all inputs first and rejects private metadata from the optimizer", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-assets-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const remote = path.join(dir, "acme", "repo.git");
+  const git = (...args) => {
+    const result = spawnSync("git", args, { cwd: dir });
+    assert.equal(result.status, 0);
+    return result.stdout;
+  };
+  git("init", "-q");
+  git("init", "-q", "--bare", remote);
+  git("remote", "add", "origin", remote);
+  const png = fs.readFileSync(new URL("../docs/design/brief-phone.png", import.meta.url));
+  const withMetadata = text => {
+    const chunk = Buffer.alloc(12 + text.length);
+    chunk.writeUInt32BE(text.length);
+    chunk.write("tEXt" + text, 4);
+    chunk.writeUInt32BE(crc32(chunk.subarray(4, -4)), chunk.length - 4);
+    return Buffer.concat([png.subarray(0, 33), chunk, png.subarray(33)]);
+  };
+  const original = withMetadata("Comment\0" + " ".repeat(1024));
+  fs.writeFileSync(path.join(dir, "shot.png"), original);
+  const secret = "metadata /Users/example/private/file";
+  const unsafe = withMetadata("Comment\0" + secret);
+  fs.writeFileSync(path.join(dir, "bad.png"), unsafe);
+  const logs = [];
+  let calls = 0;
+  const push = files => pushPrAssets({
+    cwd: dir, pr: 1, files, log: message => logs.push(message),
+    runOptimizer: () => {
+      calls++;
+      return { status: 0, stdout: unsafe };
+    },
+  });
+  assert.throws(() => push(["shot.png", "bad.png"]), /publication refused/);
+  assert.equal(calls, 0);
+  push(["shot.png"]);
+  assert.equal(calls, 1);
+  assert.ok(logs.some(message => message.includes("unsafe PNG")));
+  assert.ok(!logs.join("").includes(secret));
+  assert.deepEqual(git("--git-dir", remote, "show", "pr-assets:pr-1/shot.png"), original);
+});
+
 test("pr-assets accepts a screenshot inside the worktree and stops only at the missing origin", (t) => {
   const dir = tmpDir(t);
   fs.mkdirSync(path.join(dir, ".apm/tmp"), { recursive: true });
