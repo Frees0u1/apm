@@ -5,7 +5,7 @@ import { FOLLOW_LINKS, PLAIN_READS, READ_UNSAFE, SORT_WRITE, cdTarget, dataEnv, 
 import { sedScripts } from "./broker-sed.mjs";
 import { fileUrlInTree, isUrlWord } from "./broker-vars.mjs";
 import { fileReads, fileWrites } from "./parse-cmd.mjs";
-import { symbolicLn, throughXargs, withoutWrappers, wrapsCodeString } from "./rules.mjs";
+import { symbolicLn, throughXargs, withoutWrappers, wrapperChain, wrapsCodeString } from "./rules.mjs";
 import { isInside } from "./paths.mjs";
 
 // A local command: one the broker cannot classify, run by a writer (implementer, setup) inside its own worktree,
@@ -131,6 +131,34 @@ function argsLocal(words, env, ctx) {
   return true;
 }
 
+// Whether every program word of the line stays in the worktree. A program word is a path word when it holds a directory
+// (`/tmp/x/tool`, `~/bin/tool`, `../x/tool`): `cmdName` removed the directory from the word the rules compare, so judge the
+// raw words: each wrapper's (`/tmp/nice ./x.sh`) and the command's. A word with a `/` is a path even when it starts with `-`
+// (`-dir/../../tool`). An `env -C dir` wrapper makes a relative word name a file in another directory. The `$PWD` of a
+// directory with white space splits in two words when it is not quoted, and the shell runs the first. A program that
+// exists must resolve, by ctx.realpath, to a file inside the real worktree and outside its `.git`.
+const realOrNull = (ctx, p) => {
+  try { return ctx.realpath(p); } catch { return null; }
+};
+function programWordsLocal(part, ctx) {
+  const { left, chdir } = wrapperChain(part.words);
+  for (const n of left) {
+    const raw = part.words[part.words.length - n];
+    const { words: [w], literal: [lit], base } = placeWords(part, part.words.slice(part.words.length - n), ctx);
+    if (chdir && (w.includes("/") || w.startsWith("."))) return false;
+    if (w !== raw && /\s/.test(w)) return false;
+    if (w.includes("~") || (!lit && expands(w))) return false;
+    if (!(w.includes("/") || w.startsWith("."))) continue;
+    if (!treeOf(ctx, base)(w, lit)) return false;
+    if (!ctx.realpath || !base) continue;
+    // A missing file has no real path: it names nothing to follow, so only the spelling is judged.
+    const real = realOrNull(ctx, path.resolve(base, w));
+    const root = realOrNull(ctx, ctx.worktree);
+    if (real && (!root || !isInside(real, root) || inGitDir(real, { worktree: root }))) return false;
+  }
+  return true;
+}
+
 function isLocal(part, all, ctx) {
   // A wrapper can add file operands to fold after the broker checks the arguments.
   if (all[0] === "fold" && part.words[0] !== "fold") return false;
@@ -140,10 +168,7 @@ function isLocal(part, all, ctx) {
   // variables (`UV_PYTHON`, `UV_INDEX`): one names a program to run, one an index to install from, and the data-variable
   // test does not know them.
   if (all[0] === "uv" && (part.words[0] !== "uv" || part.words.length !== all.length || part.env.length)) return false;
-  // The program word is a path word when it holds a directory (`/tmp/x/tool`, `~/bin/tool`, `../x/tool`): `all[0]` is its
-  // name with the directory removed (cmdName), so judge the raw word, the first of the words the wrappers leave.
-  const head = placeWords(part, part.words.slice(part.words.length - all.length), ctx);
-  if (!pathLocal(head.words[0], head.literal[0], treeOf(ctx, head.base))) return false;
+  if (!programWordsLocal(part, ctx)) return false;
   const program = localProgram(all, ctx);
   if (!program || blockedProgram(all, program)) return false;
   const { words, literal, base } = placeWords(part, program, ctx);
