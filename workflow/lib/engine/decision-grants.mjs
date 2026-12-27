@@ -35,10 +35,17 @@ export function proposeGrant(st, { run, pattern, reason, by = null }, now = Date
   const pr = rec.ref?.pr ?? null;
   const { decision, created } = requestDecision(st, {
     kind: "ask", key: `grant:${run}:${pattern}`, target: `run-${run}`, ref: { issue, pr }, maintainerOnly: true, notifySupervisor: false,
-    question: `Allow run ${run} (${rec.role}${issue ? `, #${issue}` : ""}) to run \`${pattern}\`?`,
+    question: `Allow run ${run} to run \`${pattern}\`?`, questionMsg: { key: "kit.decision.grant.question", vars: { run, pattern } },
     options: [
-      { id: "allow", label: "Allow this command for this run", effect: `the run may run \`${pattern}\` without asking again; the grant ends with the run or in 24 hours`, allows: { pattern, run }, needsNote: false },
-      { id: "decline", label: "Decline", effect: "no grant; the run keeps waiting for its own permission answer" },
+      {
+        id: "allow", label: "Allow this command for this run", labelMsg: { key: "kit.decision.option.grantAllow.label" },
+        effect: `the run may run \`${pattern}\` without asking again; the grant ends with the run or in 24 hours`, effectMsg: { key: "kit.decision.option.grantAllow.effect", vars: { pattern } },
+        allows: { pattern, run },
+      },
+      {
+        id: "decline", label: "Decline", labelMsg: { key: "kit.decision.option.grantDecline.label" },
+        effect: "no grant; the run keeps waiting for its own permission answer", effectMsg: { key: "kit.decision.option.grantDecline.effect" },
+      },
     ],
     context: { role: "grant", grant: { run, pattern }, issue, pr, proposedBy: by },
   }, now);
