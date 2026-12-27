@@ -8,7 +8,7 @@ import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import { reask } from "../workflow/lib/engine/delivery.mjs";
-import { addFollowUp, getFollowUp, queueFollowUpReport, recordFollowUpReport, removeFollowUp, scheduleFollowUp } from "../workflow/lib/engine/follow-ups.mjs";
+import { addFollowUp, getFollowUp, queueFollowUpReport, recordFollowUpReport, removeFollowUp, scheduleFollowUp, tryFollowUpReport } from "../workflow/lib/engine/follow-ups.mjs";
 import { capacityFor } from "../workflow/lib/engine/admit.mjs";
 import { continuationJobFromStopped, retryRun, stoppedSnapshot } from "../workflow/lib/engine/control.mjs";
 import { createLauncher, rolePrompt } from "../workflow/lib/engine/launcher.mjs";
@@ -71,6 +71,18 @@ test("start: the tick starts the job as a follow-up run with the follow-up id (A
   assert.deepEqual([s.built[0].job.role, s.built[0].job.followUp, s.built[0].job.issue ?? null], ["follow-up", f.id, null]);
   const r = liveRuns(s)[0];
   assert.deepEqual([r.role, r.phase, r.ref.followUp, r.ref.issue], ["follow-up", "follow-up", f.id, null]);
+});
+
+test("trial: a trial job starts as a normal follow-up run and its report is stored like any other (#2314 AC-3)", async (t) => {
+  const s = setup(t);
+  const f = add(s);
+  assert.equal((await tryFollowUpReport(s.engine, f.id, { by: "maintainer", now: s.engine.now() })).queued, true);
+  assert.equal((await tick(s.engine)).started.length, 1);
+  const r = liveRuns(s)[0];
+  assert.deepEqual([r.role, r.ref.followUp], ["follow-up", f.id]);
+  s.mem.finish(r.run, answer(r.run, { summary: "Trial." }));
+  await tick(s.engine);
+  assert.deepEqual(getFollowUp(s.engine.state, f.id).reports.map((x) => x.summary), ["Trial."]);
 });
 
 test("schedule: the tick sets the time, then starts one run when the time is due (#2062)", async (t) => {

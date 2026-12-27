@@ -67,11 +67,12 @@ Setup
   rules add <text> [--for <dur>|--until <time>] [--scope <text>] | ls [--json] | rm|done <id>
                                             standing maintainer instructions
   follow-up add --title <t> --question <q> [--subject <n>] [--hint <text>]... [--until <YYYY-MM-DD>]
-                [--at <HH:MM> [--days daily|mon,tue,...]] [--by <who>]
+                [--at <HH:MM> [--days daily|mon,tue,...]] [--try] [--by <who>]
   follow-up list [--json] | show <id> [--json] | remove <id> [--by <who>]
   follow-up seen <id> [--at <report time>] [--by <who>]   mark the report as read (up to --at; default now)
   follow-up schedule <id> --at <HH:MM> [--days daily|mon,tue,...] | --off | --on
   follow-up report <id> [--json]            queue one read-only run that answers the question and stores its report
+  follow-up try <id> [--json] [--by <who>]  one trial run now: queues it, or says why not (a pause, no quota, a run live or queued)
                                             questions the maintainer wants answered again; kept in the engine state,
                                             never written to GitHub
   runtime ls [--json] [--all] | prune     every runtime entry with its expiry; prune drops expired ones

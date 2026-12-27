@@ -74,9 +74,18 @@ test("the handler accepts only sub-commands the manifest scopes: writes are the 
   const src = readFileSync(new URL("../workflow/lib/cli/local.mjs", import.meta.url), "utf8");
   const body = src.slice(src.indexOf("export async function followUp"), src.indexOf("export async function mcp"));
   const subs = [...body.matchAll(/sub === "([a-z-]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(subs.sort(), ["add", "list", "remove", "report", "schedule", "seen", "show"]);
-  for (const sub of ["add", "schedule", "remove", "report"]) assert.deepEqual(lookup("follow-up", sub).roles, ["supervisor"], sub);
+  assert.deepEqual(subs.sort(), ["add", "list", "remove", "report", "schedule", "seen", "show", "try"]);
+  for (const sub of ["add", "schedule", "remove", "report", "try"]) assert.deepEqual(lookup("follow-up", sub).roles, ["supervisor"], sub);
   for (const sub of ["list", "show"]) assert.ok(lookup("follow-up", sub).roles.includes("implementer"), sub);
+});
+
+test("the CLI: try and add --try are listed in the flags and the help (#2314 AC-4)", async () => {
+  const { readFileSync } = await import("node:fs");
+  const flags = readFileSync(new URL("../workflow/lib/cli-flags.mjs", import.meta.url), "utf8");
+  assert.match(flags, /"follow-up": \{[^\n]*"--try": false/);
+  const help = readFileSync(new URL("../workflow/lib/help.mjs", import.meta.url), "utf8");
+  assert.match(help, /follow-up try <id>/);
+  assert.match(help, /\[--try\]/);
 });
 
 test("the library and the CLI handler import no GitHub module", async () => {
@@ -226,7 +235,7 @@ test("the CLI: seen and add --at/--days (#2146 AC-1, AC-2)", async () => {
   const src = readFileSync(new URL("../workflow/lib/cli/local.mjs", import.meta.url), "utf8");
   const body = src.slice(src.indexOf("export async function followUp"), src.indexOf("export async function mcp"));
   assert.match(body, /sub === "seen"/);
-  assert.match(body, /--days needs --at/);
+  assert.match(src, /--days needs --at/);
   const { lookup } = await import("../workflow/lib/manifest.mjs");
   assert.deepEqual(lookup("follow-up", "seen").roles, [], "no worker role marks a report as seen");
   assert.deepEqual(lookup("follow-up", "seen").caps, ["state"]);

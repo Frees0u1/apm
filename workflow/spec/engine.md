@@ -361,15 +361,16 @@ A follow-up is a question that the maintainer wants answered again and again. Th
 
 | Command | Does |
 |---|---|
-| `apm-flow follow-up add --title <t> --question <q> [--subject <n>] [--hint <text>]... [--until <YYYY-MM-DD>] [--at <HH:MM> [--days daily\|mon,tue,...]] [--by <who>]` | checks the fields and prints the new id. It refuses an empty title or question, a `--subject` that is not a positive integer and an `--until` that is not a real date. With `--at`, it also sets the schedule with the same checks as `schedule`, and sets `scheduleOn` to true. `--days` without `--at` exits 1. Without `--at`, the record has no schedule |
+| `apm-flow follow-up add --title <t> --question <q> [--subject <n>] [--hint <text>]... [--until <YYYY-MM-DD>] [--at <HH:MM> [--days daily\|mon,tue,...]] [--try] [--by <who>]` | checks the fields and prints the new id. It refuses an empty title or question, a `--subject` that is not a positive integer and an `--until` that is not a real date. With `--at`, it also sets the schedule with the same checks as `schedule`, and sets `scheduleOn` to true. `--days` without `--at` exits 1. Without `--at`, the record has no schedule. With `--try`, it then runs one trial (see `try`). A refused trial keeps the record and the exit code stays 0. With `--json`, the output is the record plus `trial: { queued, why? }`. As text, it prints the id and then the result of the trial |
 | `apm-flow follow-up seen <id> [--at <time>] [--by <who>] [--json]` | sets `seenAt` to the current time, inside the lock. With `--at <ISO time>` (the time of the report that the maintainer opened), `seenAt` becomes the later of the stored `seenAt` and `<time>`: a report that is newer than `<time>` stays unseen, and a read never moves `seenAt` back. An invalid `--at`, or an `--at` later than the current time, exits 1 and stores nothing: a report is never newer than now, and a wrong year would hide every report. An unknown id exits 1. `--by` is accepted and not stored. The manifest gives the command to no worker role, so only the maintainer (by hand or from the board) marks a report as read |
 | `apm-flow follow-up list [--json]`, `show <id> [--json]` | print the records. An unknown id exits 1 |
 | `apm-flow follow-up schedule <id> --at <HH:MM> [--days daily\|mon,tue,...]` | sets the time and the days (default `daily`) and sets `scheduleOn` to true |
 | `apm-flow follow-up schedule <id> --off \| --on` | changes `scheduleOn` only. `--on` fails when the record has no schedule |
 | `apm-flow follow-up remove <id> [--by <who>]` | removes the record and writes the event |
 | `apm-flow follow-up report <id> [--json]` | queues one `follow-up` job. An unknown id exits 1. It queues nothing, and says why, while a job or a live run for the same id exists |
+| `apm-flow follow-up try <id> [--json] [--by <who>]` | runs one trial: one report now, before or without the schedule. It follows the quota rules of a scheduled report. It queues nothing, and says why, while a pause or a quota gate stops every provider of the role. Then it applies the refusals of `report`. The output has the shape of `report`: `{ queued, followUp, why? }`. An unknown id exits 1. A trial job is a normal `follow-up` job, and its report is stored like any other report |
 
-Every role can run `list` and `show`. Only the supervisor and the maintainer run `add`, `schedule`, `remove` and `report` ([permissions.md](permissions.md)).
+Every role can run `list` and `show`. Only the supervisor and the maintainer run `add`, `schedule`, `remove`, `report` and `try` ([permissions.md](permissions.md)).
 
 ### Follow-up run
 
@@ -397,7 +398,7 @@ The word "follow-up" has a second meaning in this spec: an event in the inbox of
 
 The tick step `follow-up-schedule` queues the reports of follow-ups that have a schedule. It runs after planning and before fill, so fill admits the queued job in the same tick. An error in the step does not stop the tick. The step does nothing in a dry run.
 
-- **Switch.** `followUps.schedule: false` in the config stops all scheduled reports. `apm-flow follow-up report <id>` still queues a report ([config.md](config.md)).
+- **Switch.** `followUps.schedule: false` in the config stops all scheduled reports. `apm-flow follow-up report <id>` and `apm-flow follow-up try <id>` still queue a report ([config.md](config.md)).
 - **Records.** The step skips a record with no `schedule` or with `scheduleOn: false`.
 - **First time.** When `nextReportAt` is `null`, the step sets it to the next time of the schedule after now. It queues no report at that point.
 - **Due.** A record is due when `nextReportAt` is now or earlier. The step sets `nextReportAt` to the first time of the schedule after now. It does this first, in the lock of the document. A due time is therefore never used twice. Times that passed while the engine was stopped give one report, not one for each time.

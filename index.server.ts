@@ -376,9 +376,9 @@ export default function contribute(server: PluginServerContext) {
   handle(engineTickNow, ({ repo }) => apm.tickNow(repo));
   handle(startWork, ({ repo, issue }) => apm.startWork(repo, issue));
   handle(workPause, ({ repo, issue, reason }) => apm.pauseWork(repo, issue, reason));
-  handle(followUpAdd, ({ repo, title, question, subject, at, days }) => apm.followUpAdd(repo, { title, question, subject, at, days }));
+  handle(followUpAdd, ({ repo, title, question, subject, at, days, try: tryNow }) => apm.followUpAdd(repo, { title, question, subject, at, days, try: tryNow }));
   handle(followUpSchedule, (input) => apm.followUpSchedule(input.repo, input.id, "on" in input ? { on: input.on } : { at: input.at, days: input.days }));
-  handle(followUpReport, ({ repo, id }) => apm.followUpReport(repo, id));
+  handle(followUpReport, ({ repo, id, try: tryNow }) => apm.followUpReport(repo, id, tryNow));
   handle(followUpReports, ({ repo, id }) => apm.followUpReports(repo, id));
   handle(followUpRemove, ({ repo, id }) => apm.followUpRemove(repo, id));
   handle(followUpSeen, ({ repo, id, at }) => apm.followUpSeen(repo, id, at));

@@ -64,7 +64,7 @@ export const GROUPS = [
   {
     view: "Report", file: "FollowUps.tsx", component: "ReportPane",
     controls: [
-      ["Close", '{t("followUp.closeA11y", { title: f.title })}'], ["Report now", '{t("followUp.reportNowA11y", { title: f.title })}'], ["Latest report", '{t("followUp.latestA11y")}'],
+      ["Close", '{t("followUp.closeA11y", { title: f.title })}'], ["Report now", "{reportA11y}"], ["Latest report", '{t("followUp.latestA11y")}'],
     ],
   },
   { view: "Report", file: "FollowUps.tsx", component: "HistoryList", controls: [["History", '{t("followUp.historyOpen", { time: whenText(r.at), status: statusText(r.status, t) })}']] },
@@ -83,7 +83,7 @@ export const GROUPS = [
     view: "Add follow-up", file: "FollowUpForms.tsx", component: "AddFollowUpSheet",
     sheets: [["Add follow-up sheet", '{t("followUp.add.title")}']],
     controls: [
-      ["Cancel", '{t("common.cancel")}'], ["Add", '{t("followUp.add.submitA11y")}'],
+      ["Cancel", '{t("common.cancel")}'], ["Add", '{t("followUp.add.submitA11y")}'], ["Add and try now", '{t("followUp.add.tryNowA11y")}'],
       ["Title", '{t("followUp.form.title")}'], ["Issue or PR", '{t("followUp.form.subject")}'], ["Question", '{t("followUp.form.question")}'],
     ],
   },

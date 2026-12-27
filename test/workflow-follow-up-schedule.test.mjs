@@ -2,7 +2,7 @@
 // The expected times are built with local Date values, so the test holds in any time zone.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addFollowUp, formatFollowUp, getFollowUp, nextOccurrence, queueFollowUpReport, scheduleFollowUp, scheduleStep } from "../workflow/lib/engine/follow-ups.mjs";
+import { addFollowUp, formatFollowUp, getFollowUp, nextOccurrence, queueFollowUpReport, scheduleFollowUp, scheduleStep, tryFollowUpReport } from "../workflow/lib/engine/follow-ups.mjs";
 import { readQueue } from "../workflow/lib/engine/store.mjs";
 import { memoryState } from "../workflow/lib/engine/state/index.mjs";
 
@@ -118,6 +118,26 @@ test("a provider pause and a dispatch-wide pause skip with a reason (AC-2)", asy
   engine.clock = local(2026, 12, 30, 9, 5);
   entries.splice(0, entries.length, { kind: "pause", by: "maintainer", reason: "stop" });
   assert.match((await scheduleStep(engine))[0].reason, /^paused: stop/);
+});
+
+test("trial: one job, or the reason for none: a queued job, a pause, no quota; an unknown id throws (#2314 AC-1)", async () => {
+  const entries = [];
+  const { state, engine } = setup({ store: { runtime: () => entries } });
+  await assert.rejects(() => tryFollowUpReport(engine, "fu-9"), (e) => e.code === "NO_FOLLOW_UP");
+  const first = await tryFollowUpReport(engine, "fu-1", { by: "maintainer", now: NOW });
+  assert.equal(first.queued, true);
+  assert.equal(queued(state).length, 1);
+  assert.equal(queued(state)[0].job.by, "maintainer");
+  assert.match((await tryFollowUpReport(engine, "fu-1", { now: NOW })).why, /already queued/);
+  assert.equal(queued(state).length, 1, "a second trial queues nothing");
+  addFollowUp(state, { title: "u", question: "q" });
+  entries.push({ kind: "pause", provider: "claude", by: "maintainer", reason: "holiday" });
+  assert.match((await tryFollowUpReport(engine, "fu-2", { now: NOW })).why, /claude paused: holiday/);
+  entries.splice(0, entries.length, { kind: "pause", by: "engine", reason: "quota: all providers", noNew: true });
+  assert.match((await tryFollowUpReport(engine, "fu-2", { now: NOW })).why, /^no quota: every provider is out of quota/);
+  entries.splice(0, entries.length, { kind: "pause", by: "maintainer", reason: "stop" });
+  assert.match((await tryFollowUpReport(engine, "fu-2", { now: NOW })).why, /^paused: stop/);
+  assert.equal(queued(state).length, 1, "a refused trial queues nothing");
 });
 
 test("many missed times give one report (AC-3)", async () => {

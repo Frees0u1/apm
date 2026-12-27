@@ -14,7 +14,11 @@ export const followUpAddShape = {
   subject: z.number().int().positive().optional(),
   at: followUpTime.optional(),
   days: followUpDays.optional(),
+  // Also queue one trial report run after the add (`follow-up add --try`).
+  try: z.boolean().optional(),
 };
+// The outcome of that trial: the record stays whatever the outcome is.
+export const followUpTrial = z.object({ queued: z.boolean(), why: z.string().optional() });
 // `days` needs `at`: the CLI refuses a day set without a time.
 export const daysNeedAt = (v: { at?: string; days?: string }) => v.days === undefined || v.at !== undefined;
 export const followUpAtDays = { at: followUpTime, days: followUpDays };

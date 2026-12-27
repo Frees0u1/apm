@@ -211,10 +211,10 @@ function scheduleHeading(f: FollowUpRow, t: Translate): string {
     : t("followUp.scheduleLine", { state: t(SCHEDULE_LABEL[scheduleState(f)]) });
 }
 
-function reportActionLabel(state: "running" | "queued" | null, t: Translate): string {
+function reportActionLabel(state: "running" | "queued" | null, noReport: boolean, t: Translate): string {
   if (state === "running") return t("followUp.running");
   if (state === "queued") return t("followUp.queued");
-  return t("followUp.reportNow");
+  return t(noReport ? "followUp.tryNow" : "followUp.reportNow");
 }
 
 // The earlier reports. A compact feed has only the latest, so the list shows a loading row, or the error with Retry, while the history loads.
@@ -274,6 +274,7 @@ function ReportPane({ f, env, busy, locked, failure, onReport, onRemove, onToggl
   const shown = reports.find((r) => r.at === picked) ?? reports[0] ?? null;
   const earlier = shown !== null && shown !== reports[0];
   const state = env.stateOf(f);
+  const reportA11y = t(f.reports.length === 0 ? "followUp.tryNowA11y" : "followUp.reportNowA11y", { title: f.title });
   const activity = activityText(f, state, t);
   const next = nextText(nextShown(f, env.paused, env.now), t);
   const head = { fontSize: type.section.fontSize, lineHeight: type.section.lineHeight, fontWeight: type.section.fontWeight, color: c.foreground } as const;
@@ -287,8 +288,8 @@ function ReportPane({ f, env, busy, locked, failure, onReport, onRemove, onToggl
         {f.subject !== null ? <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>#{f.subject}</Text> : null}
       </View>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2], alignItems: "center" }}>
-        <Btn kind="primary" disabled={state !== null || busy || locked} label={reportActionLabel(state, t)}
-          a11y={t("followUp.reportNowA11y", { title: f.title })} onPress={onReport} />
+        <Btn kind="primary" disabled={state !== null || busy || locked} label={reportActionLabel(state, f.reports.length === 0, t)}
+          a11y={reportA11y} onPress={onReport} />
         {!state && activity ? <Text accessibilityLiveRegion="polite" style={{ fontSize: type.meta.fontSize, color: c.statusWarning }}>{activity}</Text> : null}
       </View>
       <View style={{ gap: space[1] }}>
@@ -338,9 +339,10 @@ function useFollowUpActions(repo: string, profile: string | null, stillLocked: (
     }
   };
   const reportNow = (f: FollowUpRow) => stillLocked() ? Promise.resolve() : runWrite(f.id, async () => {
-    const r = await report({ repo, id: f.id });
+    // An item with no report yet is a trial: the engine also applies the quota rules, and a refusal gives its reason.
+    const r = await report({ repo, id: f.id, ...(f.reports.length === 0 ? { try: true } : {}) });
     setAsked((a) => ({ ...a, [f.id]: Date.now() }));
-    toast.show(t(r.queued ? "followUp.reportQueued" : "followUp.reportBusy", { title: f.title }), { variant: "success" });
+    toast.show(r.queued || !r.why ? t(r.queued ? "followUp.reportQueued" : "followUp.reportBusy", { title: f.title }) : t("followUp.trialRefused", { why: r.why }), { variant: "success" });
   });
   const removeRow = (f: FollowUpRow) => stillLocked() ? Promise.resolve() : runWrite(f.id, async () => {
     await remove({ repo, id: f.id });
