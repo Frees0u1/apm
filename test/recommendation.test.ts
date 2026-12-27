@@ -81,7 +81,7 @@ test("DecisionCard renders agent choices through decisionOptionParts and engine 
   assert.match(src, /icon="MessagesSquare"/);
   assert.match(src, /icon="SquareArrowOutUpRight"/);
   assert.ok(src.indexOf("{armedOption ? confirmBlock") < src.indexOf('t("needsYou.decision.details")'), "Details sits below every action");
-  assert.match(src, /const answerA11y = \(o: DecisionOption, recommended = false\) => withOwner\(o, t\(recommended \? "needsYou\.decision\.answerRecA11y" : "needsYou\.decision\.answerA11y"/);
+  assert.match(src, /const answerA11y = \(o: DecisionOption, recommended = false, shown = optionLabel\(o\)\) => withOwner\(o, t\(recommended \? "needsYou\.decision\.answerRecA11y" : "needsYou\.decision\.answerA11y"/);
   assert.match(src, /needsYou\.decision\.onlyYouA11y/);
   assert.match(kit, /title=\{p\.title\}/);
   assert.match(src, /const t = useT\(\)/);
