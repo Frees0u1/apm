@@ -19,8 +19,8 @@ import { gitDirs } from "./git-dirs.mjs";
 import { isInside } from "./paths.mjs";
 import { isAlive } from "./test-slot.mjs";
 
-export const NAME_PREFIX = "apm-test-";
-export const CACHE_VOLUME = "apm-test-cache";
+const NAME_PREFIX = "apm-test-";
+const CACHE_VOLUME = "apm-test-cache";
 // The variables the kit may pass to the container: output and CI switches only. Never a credential, never a loader name.
 export const ENV_ALLOW = ["CI", "FORCE_COLOR", "NO_COLOR"];
 const SRC = "/src";
