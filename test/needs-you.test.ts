@@ -280,5 +280,5 @@ test("dropNeeds: a pending card keeps its place and adds no count; dropping a co
   assert.equal(dropPending.items.length, 2);
   const onlyPending = dropNeeds(model, (it) => it.key === "b");
   assert.equal(onlyPending.items.length, 2, "a list with only pending cards still shows them");
-  assert.deepEqual(needsFilter(onlyPending.counts, "pr"), { chips: [], active: "all" }, "no counted category: no row, All is active");
+  assert.deepEqual(needsFilter({ ...NO_COUNTS, ...onlyPending.counts }, "pr"), { chips: [], active: "all" }, "no counted category: no row, All is active");
 });
