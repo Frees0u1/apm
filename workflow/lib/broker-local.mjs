@@ -151,12 +151,24 @@ function programWordsLocal(part, ctx) {
     if (!(w.includes("/") || w.startsWith("."))) continue;
     if (!treeOf(ctx, base)(w, lit)) return false;
     if (!ctx.realpath || !base) continue;
-    // A missing file has no real path: it names nothing to follow, so only the spelling is judged.
-    const real = realOrNull(ctx, path.resolve(base, w));
+    // `..` after a link walks out of the link's target, not out of the link's directory: no `..` in a program path.
+    if (w.split("/").includes("..")) return false;
+    const real = realPlace(ctx, path.resolve(base, w));
     const root = realOrNull(ctx, ctx.worktree);
-    if (real && (!root || !isInside(real, root) || inGitDir(real, { worktree: root }))) return false;
+    if (!real || !root || !isInside(real, root) || inGitDir(real, { worktree: root })) return false;
   }
   return true;
+}
+// The real path of a file, or, for a file that does not exist, of its nearest directory that does, with the missing names
+// after it: `link/tool` with `link` pointing out of the worktree is outside even when `tool` is missing.
+function realPlace(ctx, abs) {
+  const rest = [];
+  for (let p = abs; ; p = path.dirname(p)) {
+    const real = realOrNull(ctx, p);
+    if (real) return path.join(real, ...rest.reverse());
+    if (path.dirname(p) === p) return null;
+    rest.push(path.basename(p));
+  }
 }
 
 function isLocal(part, all, ctx) {

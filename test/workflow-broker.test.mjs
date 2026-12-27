@@ -1727,10 +1727,11 @@ test("broker: a program word with a directory is a path word; outside the worktr
   // Review findings: a wrapper's own path, `env -C`, a word that starts with `-`, a link out of the worktree, `$PWD` with white space.
   for (const c of ["/tmp/nice ./scripts/x.sh", "nice /tmp/nice ./scripts/x.sh", "env -C /tmp ./tool", "env --chdir=/tmp ./tool", "env -C/tmp ./tool", "-dir/../../tool x.md"])
     assert.notEqual(askl(c).rule, "rule:local-command", c);
-  const real = { "/h/.paseo/worktrees/x/agent-issue-1": wt, [`${wt}/scripts/tool`]: "/tmp/tool", [`${wt}/scripts/hook`]: `${wt}/.git/hooks/x` };
-  const rctx = { ...lctx, realpath: (p) => real[p] ?? p };
+  const real = { "/h/.paseo/worktrees/x/agent-issue-1": wt, [`${wt}/scripts/tool`]: "/tmp/tool", [`${wt}/scripts/hook`]: `${wt}/.git/hooks/x`, [`${wt}/linkdir`]: "/tmp/out" };
+  // Only a name under `linkdir` is missing; every other path is its own real path.
+  const rctx = { ...lctx, realpath: (p) => real[p] ?? (p.startsWith(`${wt}/linkdir/`) ? null : p) };
   const askr = (command, ctx = rctx) => decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), request: bash(command), ctx });
-  for (const c of ["./scripts/tool x.md", "./scripts/hook x.md"]) assert.notEqual(askr(c).rule, "rule:local-command", c);
+  for (const c of ["./scripts/tool x.md", "./scripts/hook x.md", "./linkdir/missing x.md", "./scripts/../scripts/x.sh x.md"]) assert.notEqual(askr(c).rule, "rule:local-command", c);
   assert.equal(askr("./scripts/x.sh docs/a.md").rule, "rule:local-command");
   const sp = { ...lctx, worktree: "/h/build area" };
   assert.notEqual(askr("$PWD/scripts/x.sh docs/a.md", sp).rule, "rule:local-command");
