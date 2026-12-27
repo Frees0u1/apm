@@ -66,7 +66,7 @@ const LABEL_KEY = { tasks: "shell.tab.tasks", reviews: "shell.tab.reviews", apm:
 const FRAMES = list(args.frames, "");
 // The page states of the exit frames (agents-harness.tsx, ?then=).
 const EXIT_STATE = { "exit-ship": "live&then=ship", "exit-plan": "planned-shut&then=plan" };
-const MOTIONS = ["normal", "reduce"], FRAME_NAMES = ["press", "view", "sheet", "move", "move-sheet", "count", "settings", "agents", "exit-ship", "exit-plan"];
+const MOTIONS = ["normal", "reduce"], FRAME_NAMES = ["press", "view", "sheet", "move", "move-sheet", "count", "settings", "permissions", "agents", "exit-ship", "exit-plan"];
 if (args.motion && !MOTIONS.includes(args.motion)) { console.error(`--motion takes ${MOTIONS.join(" or ")}, not "${args.motion}".`); process.exit(1); }
 const parsedLang = parseLangArg(args);
 if (!parsedLang.ok) { console.error(parsedLang.error); process.exit(1); }
@@ -76,7 +76,25 @@ const badFrames = FRAMES.filter((n) => !FRAME_NAMES.includes(n));
 if (badFrames.length) { console.error(`Unknown --frames ${badFrames.join(",")}; use ${FRAME_NAMES.join(",")}.`); process.exit(1); }
 const reduce = args.motion === "reduce";
 const SHEETS = ["review-sheet", "review-sheet-confirm", "review-sheet-approved", "review-sheet-revise"];
-const SETTINGS = new Set(["settings", "settings-about", "settings-live", "settings-notifications"]);
+const PERMISSIONS = new Set(["settings-picker", "settings-permissions", "settings-details", "settings-add", "settings-edit", "settings-remove"]);
+const SETTINGS = new Set(["settings", "settings-about", "settings-live", "settings-notifications", ...PERMISSIONS]);
+
+async function openPermissions(page, view, scenario) {
+  const click = (name) => page.getByRole("button", { name, exact: true }).first().click({ timeout: 3000 });
+  await click(await tr(page, "settings.apm.group.permissions", "Permissions"));
+  await page.waitForTimeout(400);
+  if (view !== "settings-picker") {
+    if (scenario === "repos") await click("acme/docs-site");
+    await page.waitForTimeout(600);
+    if (view === "settings-details") await click("command npm test");
+    if (view === "settings-add") await click(await tr(page, "settings.perm.add", "Add entry"));
+    if (view === "settings-edit" || view === "settings-remove") {
+      const action = view === "settings-edit" ? "edit" : "remove";
+      await page.getByRole("button", { name: new RegExp(await tr(page, `settings.perm.${action}`, action), "i") }).first().click({ timeout: 3000 });
+    }
+    await page.waitForTimeout(500);
+  }
+}
 
 const chrome = process.env.CHROME_PATH || ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium"].find((p) => fs.existsSync(p));
 if (!chrome) { console.error("No Chrome found: install Google Chrome or set CHROME_PATH."); process.exit(1); }
@@ -147,6 +165,12 @@ async function recordFrames(browser, tmp, name, size, theme) {
     const to = args.to ?? "Stats";
     if (args.from) { await tab(args.from); await page.waitForTimeout(900); }
     await shoot(1); await tab(to); await shoot(12);
+  } else if (name === "permissions") {
+    await page.getByLabel(await tr(page, "settings.board.title", "Settings"), { exact: true }).first().click({ timeout: 3000 });
+    await page.waitForTimeout(500);
+    await shoot(1);
+    await page.getByRole("button", { name: await tr(page, "settings.apm.group.permissions", "Permissions"), exact: true }).click({ timeout: 3000 });
+    await shoot(12);
   } else if (name === "settings") {
     await shoot(1); await page.getByLabel(await tr(page, "settings.board.title", "Settings"), { exact: true }).first().click({ timeout: 3000 }); await shoot(12);
   } else if (name === "sheet") {
@@ -351,6 +375,7 @@ try {
         }
         await page.waitForTimeout(400);
       } else if (SETTINGS.has(view)) {
+        if (PERMISSIONS.has(view)) await page.reload();
         const settingsTitle = await tr(page, "settings.board.title", "Settings");
         // A previous About view left its page open; Back shows the Settings form again.
         await page.getByLabel(await tr(page, "settings.about.backA11y", "Back to Settings")).first().click({ timeout: 1000 }).catch(optionalStep);
@@ -366,6 +391,7 @@ try {
           await page.getByLabel(notifRe).first().click({ timeout: 3000 }).catch(optionalStep);
           await page.waitForTimeout(600);
         }
+        if (PERMISSIONS.has(view)) await openPermissions(page, view, scenario);
         if (view === "settings-about") { await page.getByLabel(await tr(page, "settings.board.aboutA11y", "Open About")).first().click({ timeout: 3000 }); await page.waitForTimeout(400); }
       } else await page.getByText(await tr(page, LABEL_KEY[view], LABEL[view]), { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
       for (const text of openText ? openText.split(">") : []) {

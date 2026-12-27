@@ -171,8 +171,16 @@ const settings: Partial<Record<MessageKey, Message>> = {
   "settings.perm.d.allow": "允许",
   "settings.perm.d.ask": "询问",
   "settings.perm.d.deny": "拒绝",
-  "settings.perm.showBuiltIn": "显示 {n} 条内置规则",
-  "settings.perm.hideBuiltIn": "隐藏内置规则",
+  "settings.perm.repository": "仓库",
+  "settings.perm.machine": "本机",
+  "settings.perm.until": "到期时间 {time}",
+  "settings.perm.temporary": "临时",
+  "settings.perm.unavailable": "暂无信息",
+  "settings.perm.shared": "更改会写入仓库共享文件。",
+  "settings.perm.hideBuiltIn": "隐藏套件规则",
+  "settings.perm.showBuiltIn": "显示 {n} 条套件规则",
+
+
   "settings.perm.layer.tier0": "Tier 0",
   "settings.perm.layer.kit": "套件",
   "settings.perm.layer.capability": "能力",

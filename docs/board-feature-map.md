@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-134 views, 382 sites.
+134 views, 386 sites.
 
 ## Board
 
@@ -1056,12 +1056,12 @@ Component `Grants` in `client/ApmSettings.tsx`.
 
 Component `PermissionSettings` in `client/PermissionSettings.tsx`.
 
-One role at a time: the Allow, Ask and Deny lists in broker order. Built-in rows stay hidden until shown.
+One role at a time: the Allow, Ask and Deny lists in broker order. Each owner group keeps broker order. Kit starts collapsed.
 
 | Name | Kind |
 |---|---|
 | Permission settings › Add entry | control |
-| Permission settings › Show or hide built-in rules | control |
+| Permission settings › Show or hide Kit rules | control |
 
 ## Permission chip
 
@@ -1079,6 +1079,7 @@ Component `RuleLine` in `client/PermissionSettings.tsx`.
 
 | Name | Kind |
 |---|---|
+| Permission rule › Rule details | control |
 | Permission rule › Edit | control |
 | Permission rule › Remove | control |
 
@@ -1145,6 +1146,9 @@ Component `BoardSettings` in `client/SettingsView.tsx`.
 
 | Name | Kind |
 |---|---|
+| Permission repository | view |
+| Settings › Permissions | control |
+| Settings › Select repository | control |
 | Settings › Rich sidebar | control |
 | Settings › Notifications | control |
 | Settings › Open the notification events | control |

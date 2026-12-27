@@ -229,9 +229,9 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
     const showView = (v: BoardView) => guard(() => dispatch({ type: "showView", view: v }));
     // The page of one repository: a switch remounts it, and the guard has asked about its edits before that.
     const panelPages: Record<NonNullable<typeof panel>, () => ReactNode> = {
-      settings: () => <SettingsView data={data} onRetry={retry} repo={repo} onStats={() => showView("stats")} onNotifications={() => openNotifications()} />,
+      settings: () => <SettingsView onPermissions={(selected) => guard(() => { rememberApmOpener(); dispatch({ type: "openPanel", panel: "apm-config", focus: "permissions", repo: selected }); })} data={data} onRetry={retry} repo={repo} onStats={() => showView("stats")} onNotifications={() => openNotifications()} />,
       notifications: () => <NotificationsView key={repo} repo={repo} onBack={() => dispatch({ type: "openPanel", panel: "settings" })} onShowIssue={showIssue} />,
-      "apm-config": () => <ApmConfigPage key={repo} repo={repo} focus={configFocus} onBack={() => guard(() => dispatch({ type: "closePanel" }))} onDirty={reportDirty} />,
+      "apm-config": () => <ApmConfigPage key={nav.configRepo ?? repo} repo={nav.configRepo ?? repo} focus={configFocus} onBack={() => guard(() => dispatch({ type: "closePanel" }))} onDirty={reportDirty} />,
     };
     // A switch remounts the repository views, so no sheet, draft or focus request of the old repository survives it.
     const viewPages: Record<BoardView, () => ReactNode> = {
@@ -264,7 +264,11 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
           <FocusPrContext.Provider value={focusValue}>
           <OpenNeedsContext.Provider value={needsValue}>
           <Animated.View style={[{ flex: 1 }, enter]}>
-          {panel ? panelPages[panel]() : viewPages[view]()}
+          {panel === "settings" || (panel === "apm-config" && configFocus === "permissions") ? (
+            <View style={{ flex: 1, display: panel === "settings" ? "flex" : "none" }}>{panelPages.settings()}</View>
+          ) : null}
+          {panel && panel !== "settings" ? panelPages[panel]() : null}
+          {!panel ? viewPages[view]() : null}
           </Animated.View>
           </OpenNeedsContext.Provider>
           </FocusPrContext.Provider>

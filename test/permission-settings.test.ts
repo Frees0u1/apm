@@ -1,9 +1,29 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addInput, canSave, choices, editChanges, emptyForm, formErrors, formOf, groupRules, limits, patchForm, previewable, readOnlyCount } from "../client/permission-settings.ts";
+import { runtimeExpiry, byOwner, addInput, canSave, choices, editChanges, emptyForm, formErrors, formOf, groupRules, limits, patchForm, previewable, readOnlyCount } from "../client/permission-settings.ts";
 import type { PermissionEntry, RuleList } from "../shared/permission-panel.ts";
 
 const entry = (o: Partial<PermissionEntry>): PermissionEntry => ({ id: "perm-1", role: "implementer", match: "npm pack *", grammar: "glob", decision: "ask", scope: "local", source: "entries", ...o });
+test("Equal selectors use the active source and preserve order within each owner", () => {
+  const rule = { order: 1, layer: "config", pattern: "npm test", decision: "ask", file: null } as const;
+  const rows = ["runtime", "repo", "profile", "unknown", "repo"].map((source, i) => ({ ...rule, source, order: i + 1 }));
+  const repo = entry({ grammar: "rule", match: rule.pattern, source: "repo", scope: "repo" });
+  const profile = entry({ ...repo, id: "profile", source: "profile:fast", scope: "local" });
+  const groups = byOwner(groupRules({ ...list, entries: rows }, [repo, profile], "fast").ask);
+  assert.deepEqual(groups.map((g) => [g.owner, g.rows.map((r) => r.entry?.id)]), [
+    ["repo", [repo.id, repo.id]], ["local", [profile.id]], ["runtime", [undefined]], ["unknown", [undefined]],
+  ]);
+  assert.equal(groupRules({ ...list, entries: rows }, [repo], "fast").ask[2].entry, null);
+});
+
+test("Runtime expiry uses the matching override only", () => {
+  const row = { ...list.entries[4], source: "runtime", file: "runtime.yml" };
+  const sources = { "permissions.rules.implementer": { layer: "runtime", file: row.file, until: "2027-01-01" } };
+  assert.equal(runtimeExpiry(row, "implementer", sources), "2027-01-01");
+  assert.equal(runtimeExpiry(row, "planner", sources), undefined);
+  assert.equal(runtimeExpiry({ ...row, note: "until 2026-12-31" }, "implementer", sources), "2026-12-31");
+});
+
 const list: RuleList = {
   role: "implementer", policy: "implement",
   entries: [

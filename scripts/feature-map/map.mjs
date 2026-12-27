@@ -260,7 +260,7 @@ export const GROUPS = [
   },
 
   // ── APM settings ─────────────────────────────────────────────
-  { view: "APM configuration", file: "ApmSettings.tsx", component: "ApmConfigPage", controls: [["Back", '{focus === "profile" ? t("settings.apm.backForYouA11y") : t("settings.apm.backApmA11y")}'], ["Discard", '{t("settings.apm.discardA11y")}'], ["Review and save", '{t("settings.apm.reviewA11y")}']] },
+  { view: "APM configuration", file: "ApmSettings.tsx", component: "ApmConfigPage", controls: [["Back", '{focus === "permissions" ? t("settings.about.backA11y") : backA11y}'], ["Discard", '{t("settings.apm.discardA11y")}'], ["Review and save", '{t("settings.apm.reviewA11y")}']] },
   {
     view: "Discard edits dialog", file: "ApmSettings.tsx", component: "DiscardEditsDialog", sheets: [["Discard edits dialog", '{t("settings.apm.discardTitle", { count: leaving?.n ?? 0 })}']],
     controls: [["Keep editing", '{t("settings.apm.keepEditing")}'], ["Discard", '{action ?? t("settings.apm.discardLeave")}']],
@@ -297,13 +297,13 @@ export const GROUPS = [
   { view: "Explain sheet", file: "ApmSettings.tsx", component: "ExplainSheet", sheets: [["Explain sheet", '{k ? t("settings.apm.explainKey", { key: k }) : t("settings.apm.explain")}']] },
   { view: "Grants", file: "ApmSettings.tsx", component: "Grants", controls: [["Revoke", '{t("settings.apm.revokeA11y", { role: g.role, pattern: g.pattern })}']] },
   {
-    view: "Permission settings", file: "PermissionSettings.tsx", component: "PermissionSettings", note: "One role at a time: the Allow, Ask and Deny lists in broker order. Built-in rows stay hidden until shown.",
-    controls: [["Add entry", '{t("settings.perm.add")}'], ["Show or hide built-in rules", '{showBuiltIn ? t("settings.perm.hideBuiltIn") : t("settings.perm.showBuiltIn", { n: hidden })}']],
+    view: "Permission settings", file: "PermissionSettings.tsx", component: "PermissionSettings", note: "One role at a time: the Allow, Ask and Deny lists in broker order. Each owner group keeps broker order. Kit starts collapsed.",
+    controls: [["Add entry", '{t("settings.perm.add")}'], ["Show or hide Kit rules", '{showBuiltIn ? t("settings.perm.hideBuiltIn") : t("settings.perm.showBuiltIn", { n: hidden })}']],
   },
   { view: "Permission chip", file: "PermissionSettings.tsx", component: "Chip", note: "A role, decision, scope or expiry choice.", controls: [["Choice", "{label}"]] },
   {
     view: "Permission rule", file: "PermissionSettings.tsx", component: "RuleLine",
-    controls: [["Edit", '{t("settings.perm.editA11y", { decision: decisionText, role: who, pattern: row.pattern })}'], ["Remove", '{t("settings.perm.removeA11y", { decision: decisionText, role: who, pattern: row.pattern })}']],
+    controls: [["Rule details", "{row.pattern}"], ["Edit", '{t("settings.perm.editA11y", { decision: decisionText, role: who, pattern: row.pattern })}'], ["Remove", '{t("settings.perm.removeA11y", { decision: decisionText, role: who, pattern: row.pattern })}']],
   },
   {
     view: "Permission entry sheet", file: "PermissionSettings.tsx", component: "EntrySheet", sheets: [["Permission entry sheet", '{t(editing ? "settings.perm.editTitle" : "settings.perm.addTitle")}']],
@@ -330,8 +330,9 @@ export const GROUPS = [
     controls: [["Open About", '{t("settings.board.aboutA11y")}']],
   },
   {
-    view: "Settings", file: "SettingsView.tsx", component: "BoardSettings",
+    view: "Settings", file: "SettingsView.tsx", component: "BoardSettings", sheets: [["Permission repository", '{t("settings.board.chooseRepos")}']],
     controls: [
+      ["Permissions", '{t("settings.apm.group.permissions")}'], ["Select repository", "{name}"],
       ["Rich sidebar", '{t("settings.board.richSidebar")}'], ["Notifications", '{t("settings.board.notifications")}'], ["Open the notification events", '{t("settings.board.openNotifications", { repo })}'],
       ["Web board", '{t("settings.web.enable")}'], ["Web board listen address", '{t("settings.web.listenAddress")}'], ["Web board port", '{t("settings.web.port")}'], ["Allow public address", '{t("settings.web.allowPublic")}'], ["Copy web board URL", '{t("settings.web.copyUrlA11y")}'],
       ["Discard", '{t("settings.board.discardA11y")}'], ["Save", '{t("settings.board.saveA11y")}'],
