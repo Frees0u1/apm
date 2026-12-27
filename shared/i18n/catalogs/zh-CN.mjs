@@ -94,6 +94,7 @@ export default {
     "kit.decision.merge.reply.effect": "将你的备注发布到该 PR，移除 Blocked 标签，引擎重新尝试合并",
     "kit.decision.merge.drop.effect": "关闭该 PR 并保留其分支",
     "kit.decision.ruleGap.question": "最近 {window} 内被拒绝 {count} 次（{rule}）。是否允许 `{pattern}`？",
+    "kit.decision.ruleGap.once.question": "最近 {window} 内单次允许了 {count} 次（{rule}）。是否允许 `{pattern}`？",
     "kit.decision.ruleGap.allow.label": "允许",
     "kit.decision.ruleGap.allow.effect": "添加此权限授权",
     "kit.decision.ruleGap.ignore.label": "忽略",

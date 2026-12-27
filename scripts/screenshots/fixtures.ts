@@ -171,6 +171,9 @@ const out = {
     ],
   },
   "apm.profile.save": { ok: true },
+  "apm.follow-up.add": { ok: true, id: "fu-6", message: "Added fu-6." },
+  "apm.follow-up.schedule": { ok: true, message: "Updated schedule." },
+  "apm.follow-up.seen": { ok: true, message: "ok" },
   // The match count of the Add permission entry sheet. The names are strings so a --ref run still builds against a base without the RPC.
   "apm.permissions.replay": { matched: 3, total: 41, unjudged: 0, skipped: 0 },
   "apm.permissions.entry.add": { ok: true, message: "added" },
@@ -274,7 +277,7 @@ const followUpRows = followUpScenario ? [
     reports: [followUpReport("done", 3, "All 24 clients use the new flow.", ["The last two clients switched today."], "Remove this follow-up.")],
   },
   {
-    id: "fu-3", title: "Weekly agent cost", subject: null, schedule: { time: "14:30", days: ["mon"] }, scheduleOn: false, nextReportAt: null, lastSkip: null, seenAt: null,
+    id: "fu-3", title: "Weekly agent cost", subject: null, schedule: { time: "14:30", days: ["mon", "thu"] }, scheduleOn: false, nextReportAt: null, lastSkip: null, seenAt: null,
     reports: [followUpReport("on-track", 30, "This week's total is $54.", ["Costs fell by $6."], null)],
   },
   {
@@ -438,6 +441,15 @@ const inboxAll = inboxSchema.parse(scenario === "quiet" || scenario.startsWith("
     id: "d-9", kind: "rule-gap", title: "implementer: git fetch", question: "Denied 3 times in the last 24h (policy:default-deny). Allow `git fetch *`?",
     facts: null, ref: null, run: null, agentId: null, at: ago(12 * minute), maintainerOnly: true,
     context: { role: "implementer", shape: "git fetch", pattern: "git fetch *", count: 3, rule: "policy:default-deny" },
+    options: [
+      { id: "allow", label: "Allow", effect: "Add this permission grant" },
+      { id: "ignore", label: "Ignore", effect: "Close; do not ask again for this shape" },
+    ],
+    recommendation: null,
+  }, {
+    id: "d-9b", kind: "rule-gap", title: "implementer: uv run pytest", question: "Allowed once 3 times in the last 24h (once). Allow `uv run pytest *`?",
+    facts: null, ref: null, run: null, agentId: null, at: ago(9 * minute), maintainerOnly: true,
+    context: { role: "implementer", shape: "uv run pytest", pattern: "uv run pytest *", count: 3, rule: "once" },
     options: [
       { id: "allow", label: "Allow", effect: "Add this permission grant" },
       { id: "ignore", label: "Ignore", effect: "Close; do not ask again for this shape" },

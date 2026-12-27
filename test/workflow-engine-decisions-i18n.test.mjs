@@ -593,6 +593,10 @@ test("AC-1 (#1974): quota, quota-waits, merge, rule-gaps, stage-accept, verifier
   assert.equal(rgCards.length, 1);
   assert.equal("titleMsg" in rgCards[0], false, "rule-gap data title must have no titleMsg");
   assertCardMessagesMatch(rgCards[0], "rule-gap");
+  const once = makeEngine(makeDir(t), { config: { permissions: { repeatedAllows: { threshold: 1 } } } });
+  once.state.events.append({ kind: "permission.answer", answer: "once", role: "implementer", subject: "uv run pytest", rule: "needs:command/uv", tier: 3 }, T0 - 1000);
+  const [id] = openRuleGapDecisions(once, T0);
+  assertCardMessagesMatch(readDecision(once.state, id), "rule-gap once");
 
   // stage-accept.mjs (with titles and without titles; issue title carries no titleMsg)
   const { cards: saCards } = await openStageAcceptCards(t);

@@ -2,12 +2,14 @@ import { defineRpc, defineSettings, defineSubscription } from "@getpaseo/plugin"
 import { z } from "zod";
 import { progressSchema } from "./progress.ts";
 import { withHeartbeat } from "./heartbeat.ts";
+import { withDelta } from "./feed-delta.ts";
 import { AGENT_ROLES } from "./agents.ts";
 import { sameName } from "./helpers.mjs";
 import { WATCHED_EVENT_LIST } from "./webhook-events.mjs";
 import { isoTimeSchema, lineAtSchema, lineBriefSchema } from "./agents-line.ts";
 import { askDraftSchema, attentionPageSchema, configViewSchema, engineStatusSchema, forYouFeedSchema, handbackCheckResultSchema, inboxSchema, intakeDraftEditSchema, mergedPageSchema, narrativeSchema, notifyLogSchema, runsFeedSchema, runsPageSchema, runtimeFeedSchema, sourceSchema, usageSampleSchema } from "./panel.ts";
 import { permissionEntryInput, replayPreviewSchema } from "./permission-panel.ts";
+import { daysNeedAt, followUpAddShape, followUpAtDays, followUpId } from "./follow-up-panel.ts";
 import { intakeSchema, submitSchema, labelSchema, MAX_IMAGES, requestIdPattern, requestImageSchema, requestRowSchema, typeDiscrepancySchema } from "./request.ts";
 
 export * from "./request.ts";
@@ -182,6 +184,8 @@ export const apmView = defineSettings({ id: "apm-view", scope: "host", version: 
 
 const repoIn = z.object({ repo: z.string() });
 const compactRepoIn = repoIn.extend({ compact: z.boolean().optional() });
+// The five feeds also take `delta`: after the first event, push only what changed (shared/feed-delta.ts).
+const feedIn = compactRepoIn.extend({ delta: z.boolean().optional() });
 // A result message in the board language: a `kit.*` catalog key and its values; the English `message` stays beside it.
 const wireMessageSchema = z.object({ key: z.string(), vars: z.record(z.string(), z.union([z.string(), z.number()])).optional() });
 const ok = z.object({ ok: z.literal(true), message: z.string(), msg: wireMessageSchema.optional() });
@@ -206,13 +210,13 @@ export type StartWorkResult = z.infer<typeof startWorkResultSchema>;
 // Reads: one subscription per part, each pushed again after a write and every few seconds while the panel is open.
 // Every subscription's event schema accepts the heartbeat too (`withHeartbeat`, docs/board.md "Subscription heartbeat"):
 // the server sends one every HEARTBEAT_MS and test/board-heartbeat.test.ts refuses a subscription without it.
-export const engineStatus = defineSubscription({ name: "apm.engine.status", input: compactRepoIn, event: withHeartbeat(engineStatusSchema) });
-export const inbox = defineSubscription({ name: "apm.inbox", input: compactRepoIn, event: withHeartbeat(inboxSchema) });
-export const runsFeed = defineSubscription({ name: "apm.runs", input: compactRepoIn, event: withHeartbeat(runsFeedSchema) });
-export const runtimeFeed = defineSubscription({ name: "apm.runtime", input: compactRepoIn, event: withHeartbeat(runtimeFeedSchema) });
+export const engineStatus = defineSubscription({ name: "apm.engine.status", input: feedIn, event: withHeartbeat(withDelta(engineStatusSchema)) });
+export const inbox = defineSubscription({ name: "apm.inbox", input: feedIn, event: withHeartbeat(withDelta(inboxSchema)) });
+export const runsFeed = defineSubscription({ name: "apm.runs", input: feedIn, event: withHeartbeat(withDelta(runsFeedSchema)) });
+export const runtimeFeed = defineSubscription({ name: "apm.runtime", input: feedIn, event: withHeartbeat(withDelta(runtimeFeedSchema)) });
 // The For you model (Needs you and In flight) of one repository: the PR list joined with the inbox and runs parts. An
 // engine change pushes it again from the kept PR list; only its timer and a board change read the PR list again.
-export const forYouFeed = defineSubscription({ name: "apm.for-you", input: compactRepoIn, event: withHeartbeat(forYouFeedSchema) });
+export const forYouFeed = defineSubscription({ name: "apm.for-you", input: feedIn, event: withHeartbeat(withDelta(forYouFeedSchema)) });
 // The rich sidebar (docs/board.md "Sidebar"): the board repositories' panels, totalled. dayStart: the client's local midnight (epoch ms).
 export const sidebarSummarySchema = z.object({
   repos: z.number(),
@@ -271,7 +275,7 @@ export const docsList = defineRpc({
 export const docsRead = defineRpc({ name: "apm.docs.read", input: repoIn.extend({ path: z.string().min(1) }), output: z.object({ path: z.string(), text: z.string() }) });
 // Writes: each checks the repository is selected in board settings, validates with the shared schema, and is recorded
 // in the event log with the maintainer's gh login.
-export const decideRpc = defineRpc({ name: "apm.decide", input: repoIn.extend({ id: z.string(), option: z.string(), note: z.string().optional() }), output: ok });
+export const decideRpc = defineRpc({ name: "apm.decide", input: repoIn.extend({ id: z.string(), option: z.string(), note: z.string().optional(), pattern: z.string().optional() }), output: ok });
 export const discussDecision = defineRpc({
   name: "apm.decision.discuss",
   input: repoIn.extend({ id: z.string().min(1) }),
@@ -314,9 +318,15 @@ export const engineTickNow = defineRpc({ name: "apm.engine.tick", input: repoIn,
 // work, or returns alreadyRunning with the live run's metadata when the same implementer run is already active.
 export const startWork = defineRpc({ name: "apm.work.start", input: repoIn.extend({ issue: z.number().int().positive() }), output: startWorkResultSchema });
 // Pause, resume and close one piece of work (an issue and its PR) through `apm-flow work`. Close is for good, so it needs a reason.
-// The follow-up actions through `apm-flow follow-up report|remove|seen`. Report answers `queued: false` with the engine's
-// reason when a job or a live run for the item exists: that is no error, the item already shows Queued or Running.
-const followUpIn = repoIn.extend({ id: z.string().regex(/^fu-\d+$/) });
+// The follow-up actions through `apm-flow follow-up add|schedule|report|remove|seen`. Report answers `queued: false`
+// with the engine's reason when a job or a live run for the item exists: that is no error, the item already shows Queued or Running.
+const followUpIn = repoIn.extend({ id: followUpId });
+export const followUpAdd = defineRpc({ name: "apm.follow-up.add", input: repoIn.extend(followUpAddShape).refine(daysNeedAt, { message: "days needs at", path: ["days"] }), output: ok.extend({ id: followUpId }) });
+export const followUpSchedule = defineRpc({
+  name: "apm.follow-up.schedule",
+  input: z.union([followUpIn.extend(followUpAtDays).strict(), followUpIn.extend({ on: z.boolean() }).strict()]),
+  output: ok,
+});
 export const followUpReport = defineRpc({ name: "apm.follow-up.report", input: followUpIn, output: ok.extend({ queued: z.boolean(), why: z.string().optional() }) });
 export const followUpRemove = defineRpc({ name: "apm.follow-up.remove", input: followUpIn, output: ok });
 export const followUpSeen = defineRpc({ name: "apm.follow-up.seen", input: followUpIn, output: ok });

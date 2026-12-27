@@ -97,6 +97,27 @@ test("heartbeat helpers identify heartbeats and withHeartbeat accepts both paylo
   assert.throws(() => schema.parse({ wrong: true }));
 });
 
+test("an onEvent that returns resubscribe opens the next attempt at once, and that attempt's first event is delivered (#2145)", () => {
+  const fc = createFakeClock();
+  const transport = createFakeTransport();
+  const received: unknown[] = [];
+  const driver = createBoardSubscriptionDriver({
+    subscribe: transport.subscribe,
+    onEvent: (e) => { received.push(e); return (e as { bad?: boolean }).bad ? "resubscribe" : undefined; },
+    clock: fc.clock,
+  });
+  transport.current().observer.opened();
+  transport.current().observer.event({ n: 1 });
+  assert.equal(transport.handles.length, 1);
+  transport.current().observer.event({ bad: true });
+  assert.equal(transport.handles.length, 2, "a new subscription opens with no backoff");
+  assert.equal(transport.handles[0].closed, true);
+  transport.current().observer.opened();
+  transport.current().observer.event({ n: 2 });
+  assert.deepEqual(received, [{ n: 1 }, { bad: true }, { n: 2 }]);
+  assert.equal(driver.getState().status, "live");
+});
+
 test("close without error resubscribes with backoff and delivers again without reload", () => {
   const fc = createFakeClock();
   const transport = createFakeTransport();

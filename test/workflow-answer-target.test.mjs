@@ -225,6 +225,11 @@ test("#1670 AC-1/AC-2: a run's ordinary answer that cannot be sent keeps deliver
   const last = answerEvents(engine).at(-1);
   assert.equal(last.run, r.run);
   assert.equal(last.resolution, "maintainer:always");
+  assert.equal(last.role, r.role);
+  assert.equal(last.provider, r.provider);
+  assert.equal(last.rule, askOf("always").rule);
+  assert.equal(last.tier, null);
+  assert.equal(last.held, null);
 });
 
 test("#1670 review: a run answer whose send fails after another answer settled the request writes nothing to the run", async (t) => {

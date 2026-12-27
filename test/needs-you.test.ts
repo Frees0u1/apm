@@ -5,6 +5,7 @@ import test from "node:test";
 import { APPLIED_TTL_MS, createApplied } from "../client/applied.ts";
 import { actionsLocked, CATEGORY_TAG, dropNeeds, filterNeeds, hideNoteForMark, needsFilter, needsPrKeys, NO_COUNTS, prKey, showLegacySupervisorNote, SUPERVISOR_STATUS_TAG, sumCounts, supervisorTagLabel } from "../client/needs-you.ts";
 import { t } from "../client/i18n/index.ts";
+import { ruleGapDecideInput, ruleGapDraft } from "../client/recommendation.ts";
 import forYouZhCN from "../client/i18n/zh-CN/for-you.ts";
 import { classifyForYou } from "../shared/for-you.mjs";
 import type { ForYou } from "../shared/panel.ts";
@@ -171,4 +172,30 @@ test("a fetch permission card names the domain on Always allow, in English and C
   // The zh-CN part is not a registered catalog yet: read its messages directly.
   assert.equal(forYouZhCN["needsYou.permission.alwaysAllowDomain"], "始终允许 {domain}");
   assert.equal(forYouZhCN["needsYou.permission.alwaysAllow"], "始终允许");
+});
+
+test("rule-gap card: the field is prefilled, Allow sends the trimmed pattern, Ignore and other cards send none", () => {
+  const gap = { kind: "rule-gap", context: { pattern: "uv run pytest *" } };
+  // Prefill, and a draft kept for the same proposal; a draft for an older proposal is dropped.
+  assert.equal(ruleGapDraft(gap, undefined), "uv run pytest *");
+  assert.equal(ruleGapDraft(gap, { base: "uv run pytest *", text: "uv run pytest tests/*" }), "uv run pytest tests/*");
+  assert.equal(ruleGapDraft(gap, { base: "old *", text: "edited" }), "uv run pytest *");
+  // Allow: trimmed edited pattern; a blank draft turns Allow off.
+  assert.deepEqual(ruleGapDecideInput(gap, "allow", "  uv run pytest tests/*  "), { option: "allow", pattern: "uv run pytest tests/*" });
+  assert.equal(ruleGapDecideInput(gap, "allow", "   "), null);
+  // An unedited draft (also with spaces around it) sends no pattern: the engine applies the pattern of the card, which it
+  // would refuse as an edit for a shape such as `npx tsc`.
+  assert.deepEqual(ruleGapDecideInput(gap, "allow", "uv run pytest *"), { option: "allow" });
+  assert.deepEqual(ruleGapDecideInput(gap, "allow", " uv run pytest * "), { option: "allow" });
+  // Ignore sends no pattern, even with a blank draft.
+  assert.deepEqual(ruleGapDecideInput(gap, "ignore", ""), { option: "ignore" });
+  // Another kind of card never sends a pattern.
+  assert.deepEqual(ruleGapDecideInput({ kind: "ask" }, "allow", "x *"), { option: "allow" });
+  assert.deepEqual(ruleGapDecideInput({ kind: "stalled" }, "retry", ""), { option: "retry" });
+});
+
+test("rule-gap card: the pattern field has labels in both catalogs", () => {
+  assert.equal(t("needsYou.decision.patternFor", { id: "d-9" }), "Pattern to allow for d-9");
+  assert.equal(t("needsYou.decision.patternCount", { count: 3 }), "Seen 3 times");
+  assert.ok(forYouZhCN["needsYou.decision.patternFor"] && forYouZhCN["needsYou.decision.pattern"] && forYouZhCN["needsYou.decision.patternCount"]);
 });
