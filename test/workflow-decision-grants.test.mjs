@@ -60,7 +60,7 @@ test("report: allows is { pattern, run: resume } on an option of the implementer
   for (const role of ["implementer", "planner"]) assert.deepEqual(validateReport(block(role, opt({ allows }))), [], role);
   assert.notDeepEqual(validateReport(block("verifier", opt({ allows }))), [], "the verifier has no allows");
   assert.notDeepEqual(validateReport(block("implementer", opt({ allows, subscribe: { signal: "main-green" } }))), []);
-  for (const bad of [{ pattern: WATCH, run: "r1" }, { pattern: "", run: "resume" }, { pattern: "a\nb", run: "resume" }, { pattern: ` ${WATCH}`, run: "resume" }, { pattern: "x".repeat(161), run: "resume" }, { pattern: WATCH }, { pattern: WATCH, run: "resume", extra: 1 }, "npm view"]) {
+  for (const bad of [{ pattern: WATCH, run: "r1" }, { pattern: "", run: "resume" }, { pattern: "a\nb", run: "resume" }, { pattern: ` ${WATCH}`, run: "resume" }, { pattern: "x".repeat(161), run: "resume" }, { pattern: "*", run: "resume" }, { pattern: "n* x", run: "resume" }, { pattern: `${WATCH} `, run: "resume" }, { pattern: WATCH }, { pattern: WATCH, run: "resume", extra: 1 }, "npm view"]) {
     assert.notDeepEqual(validateReport(block("implementer", opt({ allows: bad }))), [], JSON.stringify(bad));
   }
   // Old options keep their behavior.

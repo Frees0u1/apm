@@ -221,7 +221,7 @@
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 160,
-                "pattern": "^\\S(?:[^\\n\\r]*\\S)?$"
+                "pattern": "^[^\\s*]+(?:[ \\t][^\\n\\r]*\\S)?$"
               },
               "run": {
                 "const": "resume"

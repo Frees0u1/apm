@@ -82,9 +82,11 @@ export const ALLOWS_ROLES = ["implementer", "planner"];
 export const ALLOWS_RUN = "resume";
 export const ALLOWS_PATTERN_MAX = 160;
 const ALLOWS_KEYS = ["pattern", "run"];
+// The command word is literal: a pattern that starts with a wildcard (`*`, `n* x`) would match any plain command.
+export const ALLOWS_PATTERN = /^[^\s*]+(?:[ \t][^\n\r]*\S)?$/;
 export const validAllows = (a) =>
   Boolean(a) && typeof a === "object" && !Array.isArray(a) && Object.keys(a).length === ALLOWS_KEYS.length && ALLOWS_KEYS.every((k) => k in a) &&
-  str(a.pattern) && a.pattern === a.pattern.trim() && a.pattern.length <= ALLOWS_PATTERN_MAX && !/[\n\r]/.test(a.pattern) && a.run === ALLOWS_RUN;
+  typeof a.pattern === "string" && a.pattern.length <= ALLOWS_PATTERN_MAX && ALLOWS_PATTERN.test(a.pattern) && a.run === ALLOWS_RUN;
 // A `failed` report of a planner, reviewer or verifier may carry a top-level `subscribe`: "I cannot finish until X; run
 // this role again then". The engine stores it as a wait on the run instead of a stall (engine/waits.mjs).
 export const SUBSCRIBE_ROLES = ["planner", "reviewer", "verifier"];
@@ -391,7 +393,7 @@ export function reportSchema() {
             },
             allows: {
               type: "object", additionalProperties: false, required: ALLOWS_KEYS,
-              properties: { pattern: { type: "string", minLength: 1, maxLength: ALLOWS_PATTERN_MAX, pattern: "^\\S(?:[^\\n\\r]*\\S)?$" }, run: { const: ALLOWS_RUN } },
+              properties: { pattern: { type: "string", minLength: 1, maxLength: ALLOWS_PATTERN_MAX, pattern: ALLOWS_PATTERN.source }, run: { const: ALLOWS_RUN } },
             },
           },
         },
