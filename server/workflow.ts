@@ -197,13 +197,15 @@ export async function withEffectiveLanguage(w: RepoWorkflow, read: LanguageRead)
 }
 export const withEffectiveLanguages = (list: RepoWorkflow[], read: LanguageRead) => Promise.all(list.map((w) => withEffectiveLanguage(w, read)));
 
-// Whether the old shared file exists beside the new one: any answer but a 404 counts, so W2 shows (one extra call).
+// Whether the old shared file exists beside the new one, for W2 (one extra call). An error other than a 404 gives no
+// warning: W2 tells a maintainer to remove a file, so it needs an answer that says the file is there.
 async function oldFileExists(repo: string): Promise<boolean> {
   try {
     await gh(["api", `repos/${repo}/contents/${LEGACY_REPO_CONFIG_PATH}`, "-H", "Accept: application/vnd.github.raw+json"]);
     return true;
   } catch (e) {
-    return !/^Not Found$|HTTP 404/.test((e as Error).message);
+    ignore("a failed probe gives no W2: only an answer that says the file exists does", e);
+    return false;
   }
 }
 

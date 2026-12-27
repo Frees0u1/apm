@@ -49,6 +49,16 @@ test("add: allow, ask and deny entries go to permissions.yml entries; --for and 
   assert.match(add(store, { role: "planner", match: "ls", decision: "allow" }).out, /^added perm-/);
 });
 
+test("add: repo scope writes into the file the working tree has, in the order of section P6 (the new path first)", () => {
+  const { store, exampleFile } = setup(CLEAN);
+  const newFile = path.join(store.root, ".github", "apm", "config.yml");
+  fs.writeFileSync(newFile, CLEAN);
+  const before = read(exampleFile);
+  const e = add(store, { role: "implementer", match: "command npm view *", decision: "ask", scope: "repo", json: true }).json;
+  assert.deepEqual(YAML.parse(read(newFile)).permissions.rules.implementer.map((r) => r.id), [e.id]);
+  assert.equal(read(exampleFile), before, "the old file is not touched when the new file exists");
+});
+
 test("add: repo scope writes the rule into .github/apm.example.yml; a bad value writes nothing", () => {
   const { store, exampleFile } = setup(CLEAN);
   const e = add(store, { role: "implementer", match: "command npm view *", decision: "ask", scope: "repo", json: true }).json;
