@@ -123,7 +123,7 @@ process.env.TMPDIR = process.env.TMP = process.env.TEMP = tmp;
 
 const gitconfig = path.join(tmp, "gitconfig");
 // An empty template folder: `git init` and `git clone` then copy no hooks/*.sample, info/exclude or description into each
-// fixture repository. Those copies are one of the largest groups of the file events of a full run (#2265). It sits in the
+// fixture repository. Those copies are one of the largest groups of the file events of a full run. It sits in the
 // process's own folder, so the cleanup removes it and parallel test files never share it.
 const gitTemplate = path.join(tmp, "git-template");
 fs.mkdirSync(gitTemplate);
