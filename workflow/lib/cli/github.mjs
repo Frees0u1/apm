@@ -65,6 +65,26 @@ export async function issueState(cli) {
   return print(`#${sub}: ${setIssueState(gh, Number(sub), rest[0], { held: rest[0] === "Working" ? heldReason(configStore(repoRoot()), gh, config, Number(sub)) : null, worker: ident.blockedWorker(cli.env, () => listEngineRuns(stateDir(primaryRoot(config.root)))) })}`); // a hold or pause refuses the claim
 }
 
+// `epic park|release <n> [--json]`: the maintainer's label operation of workflow/lib/epic-park.mjs, also run by the board.
+export async function epic(cli) {
+  const { sub, rest, flag, fail, kit, print } = cli;
+  // Exactly one target, checked before anything loads: a leading `-5 6` is an error, never a park of 6.
+  const targets = rest.filter((a) => a !== "--json");
+  if (!["park", "release"].includes(sub) || targets.length !== 1 || !/^\d+$/.test(targets[0])) fail("epic park <n> [--json] | epic release <n> [--json]");
+  const [{ loadRepoConfig, makeGh, stateDir, primaryRoot, repoRoot }, { setEpicParked }, ident] = await Promise.all([kit(), lib("epic-park"), lib("identity")]);
+  let r;
+  try {
+    const config = loadRepoConfig();
+    // The login check and the gh calls run as the same person: the bot token of the environment is dropped for both.
+    const env = ident.humanGhEnv(cli.env);
+    r = setEpicParked({ gh: makeGh(config.root, { env }), config, issue: Number(targets[0]), parked: sub === "park", env: cli.env, loginOf: () => ident.resolveGhLogin({ cwd: repoRoot(), env: cli.env }), dir: stateDir(primaryRoot(config.root)) });
+  } catch (e) {
+    return fail(`epic ${sub}: ${e.message}`);
+  }
+  if (flag("--json")) return print(JSON.stringify(r));
+  return print(r.changed ? `#${r.issue}: ${r.parked ? "parked" : "released"}` : `#${r.issue}: already ${r.parked ? "parked" : "released"}, nothing changed`);
+}
+
 export async function ci(cli) {
   const { sub, flag, option, fail, kit, print } = cli;
   const [{ ctx }, checks] = await Promise.all([kit(), lib("ci")]);

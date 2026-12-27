@@ -372,6 +372,11 @@ Work
                                             <pr>, every open PR that carries a verdict label
   issue-state <issue> <state>               move an issue to one state label and drop its other state labels (the
                                             only way to change an issue's state; never add or remove them by hand)
+  epic park <n> [--json]                    maintainer only: add the label Epic:Parked to an open epic (no new work
+                                            starts on its items); a repeat call changes nothing (exit 0). Errors:
+                                            not a number, closed, no Epic label, caller not a maintainer, no
+                                            Epic:Parked label in the repository (run labels sync)
+  epic release <n> [--json]                 maintainer only: remove the label Epic:Parked; same checks and errors
   ci <pr> [--timeout <minutes>] [--head <sha>] [--json]
                                             wait for CI on the PR's head commit (default 30 min); exit 0 pass or
                                             no CI (seen after 3 min), 1 failed, 3 still running. For maintainers;

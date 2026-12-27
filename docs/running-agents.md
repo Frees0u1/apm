@@ -28,6 +28,7 @@ Your standing instructions and temporary controls live in the runtime layer that
 - **Follow-ups**: Keep a question that you want answered again with `apm-flow follow-up add --title <t> --question <q> [--subject <n>] [--hint <text>] [--until <date>] [--at HH:MM [--days daily|mon,tue,...]]`. Add `--at` to set the schedule in the same command. `--days` needs `--at`. Run `follow-up list`, `follow-up show <id>`, `follow-up schedule <id> --at HH:MM [--days daily|mon,tue,...]` (or `--off`, `--on`) `follow-up seen <id>` (marks the latest report as read) and `follow-up remove <id>`. The records stay in the engine state. The panel `inbox` part holds them as `followUps`. No command writes to GitHub. You can also ask the supervisor in chat. It runs `follow-up add` for you and shows the id and the schedule.
 - **Inspect**: Run `apm-flow runtime ls` to list all active runtime entries with their expiry.
 - **State labels**: Change an issue's state only through `apm-flow issue-state <issue> <state>`, and a PR's state through `apm-flow pr-label <pr> <state>`.
+- **Park an epic**: Run `apm-flow epic park <n>` to stop new work on the items of an open epic. Run `apm-flow epic release <n>` to start it again. Only a maintainer can run them. A repeat call changes nothing. Add `--json` for `{issue, parked, changed}`.
 
 ### Holding a stall until a signal
 

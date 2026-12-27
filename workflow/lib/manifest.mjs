@@ -65,6 +65,8 @@ export const MANIFEST = {
   engine: e(["read"], ALL, { tick: e(["state", "gh-read"], SUPERVISOR), ack: e(["state"], SUPERVISOR), cancel: admin, retry: admin, handoff: admin, permission: admin, quiesce: admin }),
   // The engine merges; by hand only the maintainer (Tier 0 denies it to every agent).
   merge: e(["gh-read", "gh-write"], NONE),
+  // Parks or releases an epic: the maintainer only (the command also refuses an agent session and a non-maintainer login).
+  epic: e(["gh-write", "state"], []),
   "pr-label": e(["gh-write"], [...WRITERS, "supervisor"]),
   "issue-state": e(["gh-write"], [...WRITERS, "supervisor"]),
   // Screenshots to the pr-assets branch (the design draft's Before/After images); no shell script of the agent's own.
