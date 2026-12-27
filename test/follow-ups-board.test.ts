@@ -9,9 +9,9 @@ import { createAnswered } from "../client/answered.ts";
 import { dropNeeds } from "../client/needs-you.ts";
 import {
   applyDayPreset, editScheduleTurnsOn, expandDays, followUpCardKey, formatScheduleDays, isCliFlagText, isV2Report, latestReport, REF_LABEL, refUrl, nextShown, normalizeLocalTime, parseSubjectNumber,
-  reportRunState, reportsNewestFirst, scheduleState, selectedRow, serializeDays, skipKind, toggleDay, unseenCardKey, HISTORY_MAX,
+  historyState, mergeHistory, needsHistoryLoad, reportRunState, reportsNewestFirst, scheduleState, selectedRow, serializeDays, skipKind, toggleDay, unseenCardKey, HISTORY_MAX,
 } from "../client/follow-ups.ts";
-import { followUpAdd, followUpRemove, followUpReport, followUpSchedule, followUpSeen, forYouFeedSchema, queuedJobSchema, runRowSchema, type ForYouFeed } from "../shared/contracts.ts";
+import { followUpAdd, followUpRemove, followUpReport, followUpReports, followUpSchedule, followUpSeen, forYouFeedSchema, queuedJobSchema, runRowSchema, type ForYouFeed } from "../shared/contracts.ts";
 import { createI18n } from "../client/i18n/index.ts";
 import { CATALOGS } from "../client/i18n/catalogs/index.ts";
 import { forYouSchema, type FollowUpRow } from "../shared/panel.ts";
@@ -325,4 +325,78 @@ test("report parts: reference links point at the selected repository, labels exi
   assert.equal(isV2Report(legacy), false);
   assert.equal(isV2Report({ ...legacy, v: 1 }), false);
   assert.equal(isV2Report({ ...legacy, v: 2 }), true);
+});
+
+// A compact For you event carries only the latest report of each follow-up; the report view reads the history on demand.
+const historyDeps = (inbox: () => unknown) => {
+  const reads: string[] = [];
+  const deps = {
+    checkoutOf: async () => "/src/widgets", host: () => null, cli: async () => "done",
+    read: async (_c: string, op: string) => {
+      reads.push(op);
+      if (op === "panel-inbox") return inbox();
+      throw new Error(`unexpected read ${op}`);
+    },
+    checkRepo: async (r: string) => { if (r !== REPO) throw new Error(`${r} is not one of the configured repositories`); return r; },
+    login: async () => "alice", nudge: () => {}, now: () => Date.parse(AT), setTimer: () => 0, clearTimer: () => {}, line: { forgetRepo: () => {} }, prs: async () => [],
+    records: () => ({ bindings: new Map(), reviews: new Map() }), language: () => null,
+  } as unknown as ApmDeps;
+  return { deps, reads };
+};
+
+test("AC-2 (#2255): followUpReports returns the stored reports of one follow-up from the cached inbox part, and an unknown id gives none", async () => {
+  const stored = [rep("on-track", "2026-12-27T09:00:00.000Z"), rep("needs-attention", "2026-12-26T09:00:00.000Z")];
+  const { deps, reads } = historyDeps(() => ({ at: AT, followUps: [row({ reports: stored }), row({ id: "fu-2", reports: [] })], decisions: [], permissions: [], noVerdict: [], mergeQueue: null }));
+  const apm = createApm(deps);
+  const got = followUpReports.output.parse(await apm.followUpReports(REPO, "fu-1"));
+  assert.deepEqual(got.reports.map((r) => r.at), stored.map((r) => r.at));
+  assert.deepEqual((await apm.followUpReports(REPO, "fu-2")).reports, []);
+  assert.deepEqual((await apm.followUpReports(REPO, "fu-9")).reports, []);
+  assert.equal(reads.length, 1, "the three reads share one cached inbox read");
+  await assert.rejects(apm.followUpReports("evil/repo", "fu-1"), /not one of the configured repositories/);
+  assert.equal(followUpReports.input.safeParse({ repo: REPO, id: "bad" }).success, false);
+});
+
+test("AC-2 (#2255): followUpReports throws when the inbox read fails", async () => {
+  const { deps } = historyDeps(() => { throw new Error("engine unreachable"); });
+  await assert.rejects(createApm(deps).followUpReports(REPO, "fu-1"), /engine unreachable/);
+});
+
+test("AC-3, AC-5 (#2255): the history loads only for a row with exactly one report, and the feed's reports win over a loaded list", () => {
+  const a = rep("on-track", "2026-12-27T09:00:00.000Z");
+  const b = rep("needs-attention", "2026-12-26T09:00:00.000Z");
+  const c = rep("done", "2026-12-25T09:00:00.000Z");
+  // A new server sends one report: the latest shows at once, and the history loads.
+  assert.equal(needsHistoryLoad({ reports: [a] }), true);
+  assert.equal(needsHistoryLoad({ reports: [] }), false, "a follow-up with no report has no history to load");
+  assert.equal(latestReport({ reports: [a] })?.at, a.at, "an old client reads the one report as the latest");
+  // An old server sends the history in the feed: no RPC.
+  assert.equal(needsHistoryLoad({ reports: [a, b, c] }), false);
+  assert.deepEqual(reportsNewestFirst({ reports: mergeHistory([a, b, c], null) }).map((r) => r.at), [a, b, c].map((r) => r.at));
+  // While the load runs only the feed's report shows; after it the history follows, newest first, with no duplicate.
+  assert.deepEqual(mergeHistory([a], null).map((r) => r.at), [a.at]);
+  assert.deepEqual(reportsNewestFirst({ reports: mergeHistory([a], [c, b, a]) }).map((r) => r.at), [a, b, c].map((r) => r.at));
+  // A report newer than the loaded list (a push while the read ran) stays the latest.
+  const fresh = rep("on-track", "2026-12-27T11:00:00.000Z");
+  assert.deepEqual(reportsNewestFirst({ reports: mergeHistory([fresh], [a, b]) }).map((r) => r.at), [fresh, a, b].map((r) => r.at));
+});
+
+test("AC-3 (#2255): the history view shows loading, then the loaded list, and on a failed load the error with the latest report kept", () => {
+  const a = rep("on-track", "2026-12-27T09:00:00.000Z");
+  const b = rep("needs-attention", "2026-12-26T09:00:00.000Z");
+  const f = { id: "fu-1", reports: [a] };
+  const key = `${REPO}\0fu-1\0${a.at}\0${0}`;
+  const base = { repo: REPO, f, key, loaded: null, failed: null };
+  assert.deepEqual(historyState(base), { reports: [a], loading: true, error: null });
+  const loaded = historyState({ ...base, loaded: { repo: REPO, id: "fu-1", key, reports: [a, b] } });
+  assert.deepEqual(loaded, { reports: [a, b], loading: false, error: null });
+  const failed = historyState({ ...base, failed: { key, error: "engine unreachable" } });
+  assert.deepEqual(failed, { reports: [a], loading: false, error: "engine unreachable" });
+  // Retry changes the attempt, so the old failure no longer counts and the load shows again.
+  assert.deepEqual(historyState({ ...base, key: `${key}1`, failed: { key, error: "engine unreachable" } }), { reports: [a], loading: true, error: null });
+  // A list loaded for another follow-up is never shown; an old server's feed row needs no load.
+  assert.deepEqual(historyState({ ...base, loaded: { repo: REPO, id: "fu-2", key, reports: [b] } }).reports, [a]);
+  assert.deepEqual(historyState({ ...base, f: { id: "fu-1", reports: [a, b] } }), { reports: [a, b], loading: false, error: null });
+  // A follow-up with no report shows no loading row and no error, also when the RPC would fail (an older server).
+  assert.deepEqual(historyState({ ...base, f: { id: "fu-1", reports: [] }, failed: { key, error: "no such RPC" } }), { reports: [], loading: false, error: null });
 });

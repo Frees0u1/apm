@@ -1948,6 +1948,32 @@ test("engine chips: the host start budget shows one warn chip while the engine r
   assert.ok(engineStatusSchema.parse({ ...s, panel: { ...s.panel!, hostThrottle } }).panel?.hostThrottle, "the status contract keeps the field");
 });
 
+test("engine chips: an over-limit fseventsd reading shows one warn chip with the fix, also during a pause (#2264)", () => {
+  const s = status();
+  const hostFseventsd = { at: iso(0), rssMB: 9420, limitMB: 1024 };
+  const withChip = (st: EngineStatus) => engineChips(st, null, null, NOW).find((x) => x.key === "fseventsd");
+  const normal = withChip({ ...s, panel: { ...s.panel!, hostFseventsd } });
+  assert.deepEqual([normal?.label, normal?.tone], ["fseventsd 9.2 GB: run sudo killall fseventsd", "warn"]);
+  const pause = { id: "p", kind: "pause" as const, at: iso(0), by: "alice", noNew: true };
+  const paused = status({ runtime: [pause] });
+  assert.ok(withChip({ ...paused, panel: { ...paused.panel!, hostFseventsd } }), "the chip also shows during a pause");
+  assert.equal(withChip({ ...s, panel: { ...s.panel!, hostFseventsd: null } }), undefined, "no reading over the limit: no chip");
+  assert.equal(withChip(s), undefined, "a panel from an older engine has no field: no chip");
+  assert.ok(engineStatusSchema.parse({ ...s, panel: { ...s.panel!, hostFseventsd } }).panel?.hostFseventsd, "the status contract keeps the field");
+});
+
+test("apm server: partOf keeps hostFseventsd in the status feed, full and compact, and the chip shows from it (#2264)", () => {
+  const hostFseventsd = { at: iso(0), rssMB: 9420, limitMB: 1024 };
+  const read = { checkout: "/src/widgets", panel: panel({ hostFseventsd }), error: null };
+  const host = { checkout: "/src/widgets", running: false, lastTick: NOW, error: null };
+  const full = partOf("acme/widgets", "status", read, host, NOW) as EngineStatus;
+  const compact = partOf("acme/widgets", "status", read, host, { now: NOW, compact: true }) as EngineStatus;
+  assert.deepEqual(full.panel?.hostFseventsd, hostFseventsd);
+  assert.deepEqual(compact.panel?.hostFseventsd, hostFseventsd);
+  assert.ok(engineChips(full, null, null, NOW).some((x) => x.key === "fseventsd"), "the board's status gives the chip");
+  assert.equal(status().panel?.hostFseventsd, null, "no reading: null in the feed");
+});
+
 test("engine chips: the header's facts all appear, none twice", () => {
   const until = new Date(NOW + 3600_000).toISOString();
   const s = status({ runs: [], runtime: [{ id: "pause-1", kind: "pause", at: iso(0), by: "alice", until, reason: "freeze" }] });

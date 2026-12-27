@@ -6,13 +6,15 @@ import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useContext, useEffect, useState, type ReactNode } from "react";
-import { Animated, Text, View } from "react-native";
+import { Animated, Text, View, type TextStyle } from "react-native";
 import { configGet, followUpRemove, followUpReport, followUpSchedule, followUpSeen, profileSave } from "../shared/contracts";
 import { valueAt, type FollowUpRef, type FollowUpRow } from "../shared/panel.ts";
 import { answered } from "./answered";
 import { RepoEnginesContext } from "./RepoEngines";
 import { useT, type Translate } from "./i18n";
-import { Btn, Empty, InlineError, msg, open, Press, Sheet, Switch, useUi } from "./kit";
+import { FeedRetry } from "./FeedGate";
+import { Btn, Empty, InlineError, msg, open, Press, Sheet, Skeleton, Switch, useUi } from "./kit";
+import { useFollowUpHistory } from "./useFollowUpHistory";
 import {
   clockText, formatScheduleDays, isV2Report, latestReport, nextShown, REF_LABEL, refUrl, reportRunState, reportsNewestFirst, scheduleState, SCHEDULE_LABEL, selectedRow, skipKind, SKIP_LABEL, statusText, unseenCardKey, whenText,
   type FollowUpReport, type NextShown,
@@ -215,6 +217,31 @@ function reportActionLabel(state: "running" | "queued" | null, t: Translate): st
   return t("followUp.reportNow");
 }
 
+// The earlier reports. A compact feed has only the latest, so the list shows a loading row, or the error with Retry, while the history loads.
+function HistoryList({ reports, shown, history, onPick, head }: {
+  reports: FollowUpReport[]; shown: FollowUpReport | null; history: { loading: boolean; error: string | null; retry(): void }; onPick(at: string): void; head: TextStyle;
+}) {
+  const { c } = useUi();
+  const t = useT();
+  if (reports.length <= 1 && !history.loading && !history.error) return null;
+  return (
+    <View style={{ gap: space[1] }}>
+      <Text accessibilityRole="header" style={head}>{t("followUp.history")}</Text>
+      {history.error ? <FeedRetry text={t("common.loadFailed", { what: t("followUp.history"), error: history.error })} what={t("followUp.history")} onRetry={history.retry} /> : null}
+      {history.loading && reports.length <= 1 ? <Skeleton h={36} r={radius.control} /> : null}
+      {reports.slice(1).map((r) => (
+        <Press key={r.at} accessibilityRole="button" accessibilityLabel={t("followUp.historyOpen", { time: whenText(r.at), status: statusText(r.status, t) })} accessibilityState={{ selected: shown === r }}
+          onPress={() => onPick(r.at)} style={{ minHeight: 36, justifyContent: "center", paddingHorizontal: space[2], borderRadius: radius.control, backgroundColor: shown === r ? c.surface2 : "transparent" }}>
+          <View style={{ flexDirection: "row", gap: space[2] }}>
+            <Text style={{ fontSize: type.body.fontSize, color: c.foreground }}>{whenText(r.at)}</Text>
+            <StatusTag status={r.status} />
+          </View>
+        </Press>
+      ))}
+    </View>
+  );
+}
+
 // The schedule line of one item: its summary, the on/off switch, Edit schedule and the next time. `off` turns the writes off.
 function ScheduleRow({ f, next, off, onToggle, onEdit }: { f: FollowUpRow; next: string | null; off: boolean; onToggle(on: boolean): void; onEdit(): void }) {
   const { c } = useUi();
@@ -242,7 +269,8 @@ function ReportPane({ f, env, busy, locked, failure, onReport, onRemove, onToggl
   const t = useT();
   const [picked, setPicked] = useState<string | null>(null);
   const enter = useEnter(true, { appear: !!onClose, distance: 12, reduceMotion });
-  const reports = reportsNewestFirst(f);
+  const history = useFollowUpHistory(env.repo, f);
+  const reports = reportsNewestFirst({ reports: history.reports });
   const shown = reports.find((r) => r.at === picked) ?? reports[0] ?? null;
   const earlier = shown !== null && shown !== reports[0];
   const state = env.stateOf(f);
@@ -271,20 +299,7 @@ function ReportPane({ f, env, busy, locked, failure, onReport, onRemove, onToggl
         </View>
         {shown ? <ReportBody r={shown} repo={env.repo} /> : <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{t("followUp.noReports")}</Text>}
       </View>
-      {reports.length > 1 ? (
-        <View style={{ gap: space[1] }}>
-          <Text accessibilityRole="header" style={head}>{t("followUp.history")}</Text>
-          {reports.slice(1).map((r) => (
-            <Press key={r.at} accessibilityRole="button" accessibilityLabel={t("followUp.historyOpen", { time: whenText(r.at), status: statusText(r.status, t) })} accessibilityState={{ selected: shown === r }}
-              onPress={() => setPicked(r.at)} style={{ minHeight: 36, justifyContent: "center", paddingHorizontal: space[2], borderRadius: radius.control, backgroundColor: shown === r ? c.surface2 : "transparent" }}>
-              <View style={{ flexDirection: "row", gap: space[2] }}>
-                <Text style={{ fontSize: type.body.fontSize, color: c.foreground }}>{whenText(r.at)}</Text>
-                <StatusTag status={r.status} />
-              </View>
-            </Press>
-          ))}
-        </View>
-      ) : null}
+      <HistoryList reports={reports} shown={shown} history={history} onPick={setPicked} head={head} />
       <ScheduleRow f={f} next={next} off={busy || locked} onToggle={onToggleSchedule} onEdit={onEditSchedule} />
       {failure ? <InlineError text={failure} /> : null}
       <RemoveRow title={f.title} busy={busy} locked={locked} onRemove={onRemove} />
