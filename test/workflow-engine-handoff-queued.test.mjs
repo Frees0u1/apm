@@ -3,6 +3,8 @@
 // `engine handoff --job|--pr|--issue` and moved with --yes. Temp state directories only, no network.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { FLAGS } from "../workflow/lib/cli-flags.mjs";
+import { HELP } from "../workflow/lib/help.mjs";
 import { formatQueuedJob, queuedList, runHandoffCli } from "../workflow/lib/engine/cli.mjs";
 import { handOffQueued, queuedHandoffs } from "../workflow/lib/engine/control.mjs";
 import { editQueue, enqueueJobs, fill } from "../workflow/lib/engine/queue.mjs";
@@ -95,6 +97,12 @@ test("--yes rewrites the provider in the queue, clears the stale reasons and rec
   assert.equal(runHandoffCli(args(engine, { pr: "30" })).text, "no issue or queued job of PR #30 is stuck");
   const out = await fill(engine, [], snap(engine));
   assert.deepEqual(out.admitted.map((a) => a.decision.provider), ["claude"], "the next tick admits it on the new provider");
+});
+
+test("the CLI accepts --job and --pr with a value, and the help and usage name them", () => {
+  assert.equal(FLAGS["engine handoff"]["--job"], true);
+  assert.equal(FLAGS["engine handoff"]["--pr"], true);
+  assert.match(HELP, /engine handoff --issue <n> \| --from <provider> \| --job <queue key> \| --pr <n>/);
 });
 
 test("a job that started or moved between the listing and the write is not changed", async (t) => {
