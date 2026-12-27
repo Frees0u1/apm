@@ -38,8 +38,16 @@ const itemKey = (x: { repo: string; number: number }) => `${x.repo}#${x.number}`
 const actVal = (p: Pr) => `${p.column}|${p.draft}`;
 const read = (field: Field, x: Issue | Pr): Val =>
   field === "state" ? (x as Issue).state : field === "manual" ? x.manual : actVal(x as Pr);
-const apply = <T extends Issue | Pr>(field: Field, x: T, r: Rec): T =>
-  field === "state" ? { ...x, state: r.to as string | null } : field === "manual" ? { ...x, manual: r.to as boolean } : ({ ...optimisticPr(x as Pr, r.kind!), optimistic: r.kind! } as unknown as T);
+const apply = <T extends Issue | Pr>(field: Field, x: T, r: Rec): T => {
+  if (field === "state") return { ...x, state: r.to as string | null };
+  if (field === "manual") {
+    const next = { ...x, manual: r.to as boolean };
+    // The server computed managed with the previous Manual flag.
+    if ("managed" in next) delete next.managed;
+    return next;
+  }
+  return { ...optimisticPr(x as Pr, r.kind!), optimistic: r.kind! } as unknown as T;
+};
 
 // The records still to be shown over what the server shows now (`s`): the server showing a record's result settles it and
 // every older one; showing neither the start nor a result means it moved on by itself, so nothing is shown; an expired

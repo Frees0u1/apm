@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { APPLIED_TTL_MS, createApplied, optimisticPr, type PrList } from "../client/applied.ts";
+import { reconcileReviews } from "../client/format.ts";
 import type { Issue, Pr } from "../shared/contracts.ts";
 
 const mkPr = (number: number, over: Partial<Pr> = {}): Pr => ({
@@ -34,6 +35,18 @@ test("revise: shows under Agents revising at once, settles when the server moves
   assert.equal(b.drop(rid), true);
   assert.equal(col(b.overlayPrs(list(mkPr(1)), T + 10), 1), "review");
   assert.ok(id > 0);
+});
+
+test("Hand back restores the verification wait before the server refreshes", () => {
+  const a = createApplied();
+  const server = mkPr(1, { manual: true, managed: false, verdict: "none" });
+  const id = a.prManual(server, false, T);
+  const reconcile = () => reconcileReviews(a.overlayPrs(list(server), T + 10).prs, new Map())[0];
+  assert.equal(reconcile().reason, "Awaiting verification");
+  a.drop(id);
+  assert.equal(reconcile().column, "review");
+  assert.equal(server.manual, true);
+  assert.equal(server.managed, false);
 });
 
 test("optimisticPr: approve and own go to Pending merge, accept readies the draft in Working", () => {
