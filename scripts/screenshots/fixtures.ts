@@ -150,7 +150,9 @@ const out = {
     },
     profiles: [{ name: activeProfile, kind: "local", active: true, file: `${activeProfile}.yml` }, { name: "repo:fast", kind: "template", active: false, file: "fast.yml" }],
     grants: [{ id: "g1", role: "implementer", pattern: "npm test", by: "maintainer", at: "2026-12-09T10:00:00Z" }],
-    // The permission panel: the effective list of two roles and the user entries behind some of its rows. A base without the panel ignores both.
+  },
+  // The permission panel: the effective list of two roles and the user entries behind some of its rows. The name is a string so a --ref run still builds against a base without the RPC.
+  "apm.permissions.get": {
     permissionRules: ["implementer", "planner"].map((role) => ({
       role, policy: role === "planner" ? "read" : "implement",
       entries: [

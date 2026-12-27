@@ -5,7 +5,7 @@ import { useRpc } from "@getpaseo/plugin/client";
 import { type ToastApi } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
-import { permissionEntryAdd, permissionEntryEdit, permissionEntryRemove, permissionReplay, PERMISSION_DECISIONS, type ConfigView, type PermissionDecision, type PermissionEntry, type PermissionEntryInput, type ReplayPreview } from "../shared/contracts";
+import { permissionEntryAdd, permissionEntryEdit, permissionEntryRemove, permissionReplay, PERMISSION_DECISIONS, type ConfigView, type PermissionDecision, type PermissionEntry, type PermissionEntryInput, type PermissionView, type ReplayPreview } from "../shared/contracts";
 import { useT, type MessageKey } from "./i18n";
 import { Btn, InlineError, msg, SettingInput, Sheet, useUi } from "./kit";
 import { addInput, canSave, choices, editChanges, emptyForm, formErrors, formOf, groupRules, limits, patchForm, previewable, byOwner, appliesToAll, kitCount, runtimeExpiry, type Expiry, type Form, type PanelRow } from "./permission-settings";
@@ -23,12 +23,12 @@ const OWNER_TEXT = {
 const EXPIRY_TEXT: Record<Exclude<Expiry, "keep">, MessageKey> = { none: "settings.perm.expiryNone", "1h": "settings.perm.expiry1h", "1d": "settings.perm.expiry1d", "7d": "settings.perm.expiry7d" };
 const PREVIEW_DELAY_MS = 400;
 
-export function PermissionSettings({ repo, view, toast, onChanged }: { repo: string; view: ConfigView; toast: ToastApi; onChanged(): void }) {
+export function PermissionSettings({ repo, view, perm, toast, onChanged }: { repo: string; view: ConfigView; perm: PermissionView; toast: ToastApi; onChanged(): void }) {
   const { c } = useUi();
   const t = useT();
   const remove = useRpc(permissionEntryRemove);
-  const lists = useMemo(() => view.permissionRules ?? [], [view.permissionRules]);
-  const entries = useMemo(() => view.permissionEntries ?? [], [view.permissionEntries]);
+  const lists = useMemo(() => perm.permissionRules ?? [], [perm.permissionRules]);
+  const entries = useMemo(() => perm.permissionEntries ?? [], [perm.permissionEntries]);
   const [role, setRole] = useState(() => lists.find((l) => l.role === "implementer")?.role ?? lists[0]?.role ?? "implementer");
   const [showBuiltIn, setShowBuiltIn] = useState(false);
   const [sheet, setSheet] = useState<{ entry: PermissionEntry | null } | null>(null);

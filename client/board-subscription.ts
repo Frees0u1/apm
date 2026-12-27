@@ -51,8 +51,9 @@ export function useBoardSubscription<InputSchema extends ZodType, EventSchema ex
   contract: PluginSubscriptionContract<InputSchema, EventSchema>,
   input: WireInput<ZodInput<InputSchema>>,
   // Returns "resubscribe" for an event that does not fit the feed's state (a delta, shared/feed-delta.ts): the hook then
-  // opens a new subscription, whose first event is full.
-  onEvent: (event: Exclude<ZodOutput<EventSchema>, HeartbeatEvent>) => void | "resubscribe",
+  // opens a new subscription after the backoff, whose first event is full. It returns "delta" for a delta that fitted,
+  // which starts that backoff again from its base.
+  onEvent: (event: Exclude<ZodOutput<EventSchema>, HeartbeatEvent>) => void | "resubscribe" | "delta",
   options?: FeedWatchOptions,
 ): BoardSubscriptionState {
   const onEventRef = useLatest(onEvent);
@@ -163,7 +164,9 @@ export function useBoardSubscription<InputSchema extends ZodType, EventSchema ex
       dispatch({ type: "event" });
       firstPushRef.current?.end("ok");
       firstPushRef.current = null;
-      if (onEventRef.current(raw as Exclude<ZodOutput<EventSchema>, HeartbeatEvent>) === "resubscribe") dispatch({ type: "retry" });
+      const result = onEventRef.current(raw as Exclude<ZodOutput<EventSchema>, HeartbeatEvent>);
+      if (result === "resubscribe") dispatch({ type: "resync" });
+      else if (result === "delta") dispatch({ type: "applied" });
     },
     [dispatch, onEventRef],
   );

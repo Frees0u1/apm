@@ -13,7 +13,8 @@ type Rec = Record<string, unknown>;
 type Patch = { v: unknown } | { o: Record<string, Patch>; d?: string[] } | { i: Record<string, Patch>; a?: string[]; k: string };
 
 const isObj = (x: unknown): x is Rec => typeof x === "object" && x !== null && !Array.isArray(x);
-const defined = (o: Rec, k: string) => o[k] !== undefined;
+// Own keys only: `constructor` or `toString` of a plain object is not a key of the feed.
+const defined = (o: Rec, k: string) => Object.hasOwn(o, k) && o[k] !== undefined;
 
 // How an item of a list is told apart from the others, in the order tried: the first one that gives each item of both
 // lists its own key wins. Whatever wins, the patch is exact: a key that is not unique is never used.
@@ -88,7 +89,7 @@ export function applyPatch(base: unknown, patch: Patch): unknown {
     for (const k of patch.d ?? []) delete out[k];
     for (const [k, s] of Object.entries(patch.o)) {
       if (k === "__proto__") throw new Error("patch: bad key");
-      out[k] = applyPatch(out[k], s);
+      out[k] = applyPatch(Object.hasOwn(out, k) ? out[k] : undefined, s);
     }
     return out;
   }
@@ -158,7 +159,8 @@ export function deltaSequencer(schema: ZodType | null): (event: unknown) => unkn
 
 /* ---------- Client: one receiver for each feed ---------- */
 
-type Received<T> = { event: T } | { resubscribe: true };
+// `delta` is true when the event was rebuilt from a patch.
+type Received<T> = { event: T; delta: boolean } | { resubscribe: true };
 
 // Rebuilds the full state of one feed. `parse` is the feed's schema (null on failure): the rebuilt state goes through it,
 // so its defaults are those of a full push. A full event replaces the baseline, also one with no `seq` (an old server).
@@ -176,7 +178,7 @@ export function createFeedReceiver<T extends { repo: string }>(parse: (x: unknow
         const { seq, ...rest } = raw as Rec;
         const event = rest as unknown as T;
         base = { key, seq: typeof seq === "number" ? seq : null, event };
-        return { event };
+        return { event, delta: false };
       }
       const { seq, baseSeq, ops } = raw.__delta;
       let event: T | null = null;
@@ -192,7 +194,7 @@ export function createFeedReceiver<T extends { repo: string }>(parse: (x: unknow
         return { resubscribe: true };
       }
       base = { key, seq, event };
-      return { event };
+      return { event, delta: true };
     },
   };
 }
