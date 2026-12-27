@@ -217,6 +217,9 @@ export function pendingPermissions(runs, lock, bindings = [], filings = []) {
       ...(ask ?? noAsk(b.orphanLive?.at ?? null)),
     });
   }
+  for (const [request, card] of Object.entries(lock?.asyncCards ?? {})) {
+    if (!card.answer) permissions.push({ run: "supervisor", request, role: "supervisor", model: null, ref: null, agentId: card.agentId, ...card.ask });
+  }
   for (const f of filings) permissions.push(filingAsk(f));
   // Every row names `held` and `heldWhy` (null when absent): the supervisor reads them before it answers.
   return permissions.map((p) => ({ ...p, held: p.held ?? null, heldWhy: p.heldWhy ?? null }));

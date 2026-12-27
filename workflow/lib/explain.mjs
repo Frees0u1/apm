@@ -68,7 +68,14 @@ export function explain({ config, grants = [], role, provider = "claude", comman
 // The hint of a decision: the pending-line hint for a command that waits, the broker's deny message for a deny.
 function hintOf(d, req, request, { provider, role }) {
   if (d.decision === "deny") return d.response?.message ?? null;
-  return d.decision === "pending" && req.kind === "command" ? hintFor(d.rule, patternFor(request, provider), role) : null;
+  return d.decision === "pending" && req.kind === "command" ? pendingHint(d, req.command, request, provider, role) : null;
+}
+
+export function pendingHint(d, command, request, provider, role) {
+  if (/\$\(gh (?:pr|issue|run) (?:view|list)\b/.test(command)) {
+    return "Run the gh read separately. Assign its result to a variable and use the variable in the next command.";
+  }
+  return hintFor(d.rule, patternFor(request, provider), role);
 }
 
 // The pending-line hint. A line with no grant pattern (patternFor is null) proposes `command <program> *` when the rule
