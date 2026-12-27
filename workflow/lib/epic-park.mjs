@@ -1,6 +1,7 @@
 // Park or release an epic (`apm-flow epic park|release <n>`): add or remove the label Epic:Parked on an open epic and
 // nothing else. The label is the only record (parked.mjs). The CLI and the board use this one operation, so both make the
 // same checks. It never creates a label and never touches another label of the issue.
+import { ignore } from "../../shared/ignore.mjs";
 import { firstLine } from "../../shared/helpers.mjs";
 import { labelNames } from "../../shared/queue-order.mjs";
 import { hasAgentMarkers, resolveGhLogin } from "./identity.mjs";
@@ -59,6 +60,12 @@ export function setEpicParked({ gh, config, issue, parked, env = process.env, lo
   } catch (e) {
     throw new Error(`could not ${parked ? "add" : "remove"} ${PARKED_LABEL} on #${issue}: ${msg(e)}${/not found|does not exist|could not add label/i.test(msg(e)) ? `; the repository may have no ${PARKED_LABEL} label (run apm-flow labels sync)` : ""}`);
   }
-  if (dir) patchSnapshot(dir, repoSlug(config.root), issue, parked ? [...have, PARKED_LABEL] : have.filter((l) => l !== PARKED_LABEL));
+  if (dir) {
+    try {
+      patchSnapshot(dir, repoSlug(config.root), issue, parked ? [...have, PARKED_LABEL] : have.filter((l) => l !== PARKED_LABEL));
+    } catch (e) {
+      ignore("the label is written on GitHub; a busy or unreadable snapshot is refetched at the next refresh", e);
+    }
+  }
   return { issue, parked, changed: true };
 }

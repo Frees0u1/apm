@@ -129,6 +129,15 @@ test("the snapshot of another repository, or one without the issue, is left alon
   run(fakeGh(epicView()), { dir: tmpDir(t) }); // no snapshot at all
 });
 
+test("a snapshot that cannot be updated does not fail a write that already succeeded", (t) => {
+  const dir = tmpDir(t);
+  const file = path.join(dir, "not-a-state-dir");
+  fs.writeFileSync(file, "x");
+  const gh = fakeGh(epicView());
+  assert.deepEqual(run(gh, { dir: file }), { issue: 5, parked: true, changed: true });
+  assert.equal(writes(gh).length, 1);
+});
+
 test("the manifest gives epic to no role", () => {
   assert.deepEqual(MANIFEST.epic.roles, []);
   assert.deepEqual(MANIFEST.epic.caps, ["gh-write", "state"]);
