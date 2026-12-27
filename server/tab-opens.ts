@@ -16,9 +16,9 @@ export type TabOpenFs = {
   append(file: string, line: string): void;
   remove(file: string): void;
 };
-export type TabOpenDeps = { stateDir(repo: string): string | null; fs: TabOpenFs; now(): number };
+type TabOpenDeps = { stateDir(repo: string): string | null; fs: TabOpenFs; now(): number };
 
-export const nodeTabOpenFs: TabOpenFs = {
+const nodeTabOpenFs: TabOpenFs = {
   isDir: (dir) => { try { return fs.statSync(dir).isDirectory(); } catch (e) { ignore("a missing state directory is no log", e); return false; } },
   mkdir: (dir) => void fs.mkdirSync(dir, { recursive: true }),
   list: (dir) => { try { return fs.readdirSync(dir); } catch (e) { ignore("a missing log folder lists nothing", e); return []; } },

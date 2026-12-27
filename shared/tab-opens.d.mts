@@ -1,7 +1,6 @@
 export const TAB_OPENS_DIR: string;
 export const KEEP_DAYS: number;
 export const MAX_PER_DAY: number;
-export const MAX_MS: number;
 export const TAB_LABELS: string[];
 
 export type TabOpenPart = { name: string; ms: number | null; status: "ok" | "error" | "stalled" | "cached" | "pending" };

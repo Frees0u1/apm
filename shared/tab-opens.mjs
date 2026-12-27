@@ -8,7 +8,7 @@ export const TAB_OPENS_DIR = "tab-opens";
 export const KEEP_DAYS = 14;
 export const MAX_PER_DAY = 2000;
 // The longest time a record may hold, in ms. A longer one is a stalled open, not a measure.
-export const MAX_MS = 600_000;
+const MAX_MS = 600_000;
 const MAX_PARTS = 40;
 
 // The tab names the client records (client/tab-timings.ts TAB). A test keeps the two lists equal.
