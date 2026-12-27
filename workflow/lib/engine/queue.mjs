@@ -4,7 +4,7 @@ import { labelNames } from "../../../shared/queue-order.mjs";
 import { conditionMet } from "../config/runtime.mjs";
 import { backlogCandidates, issueFromBranch, marker, STATES } from "../protocol.mjs";
 import { parseTarget, roleProviders } from "../providers.mjs";
-import { admit, capacityFor, isNewWork, orphanSlots, pinnedStallReason, gatherAdmitContext, maxOpenIssuesFor, runtimeGates } from "./admit.mjs";
+import { admit, capacityFor, isNewWork, orphanSlots, pinnedStallReason, gatherAdmitContext, maxOpenIssuesFor, preferenceOf, runtimeGates } from "./admit.mjs";
 import { hostStartsLeft, recordHostStart } from "./host-load.mjs";
 import { checkVerifierStartHead, startHold } from "./delivery.mjs";
 import { openDecisions } from "./decisions.mjs";
@@ -254,7 +254,9 @@ export async function fill(engine, jobs, snap, { rateLimited = false, blocked, s
     for (const [role, n] of Object.entries(extra)) ctx.active[role] = (ctx.active[role] || 0) + n;
     if (hostStarts) ctx.hostStarts = { ...hostStarts, left: hostStarts.left - newStarts };
     const d = admit(job, ctx);
-    if (key) why.set(key, { reasons: d.reasons, selfClearing: d.selfClearing }); // an admitted job that stays queued (no launcher) keeps no stale refusal
+    // An admitted job that stays queued (no launcher) keeps no stale refusal. A job fixed to a provider that cannot take
+    // work names the provider and the command that moves it.
+    if (key) why.set(key, { reasons: [...d.reasons, ...handoffHint(key, job, d.reasons)], selfClearing: d.selfClearing });
     if (!d.ok) {
       flushQuotaRefusal(blocked, probed, d);
       out.refused.push({ job, reasons: d.reasons });
@@ -275,6 +277,14 @@ export async function fill(engine, jobs, snap, { rateLimited = false, blocked, s
   }
   if (!engine.dryRun) editQueue(engineState(engine), (q) => q.filter((x) => !done.has(x.key)).map((x) => (why.has(x.key) ? { ...x, reasons: why.get(x.key).reasons, selfClearing: Boolean(why.get(x.key).selfClearing) } : x)));
   return out;
+}
+
+// The line a queued job gets when its fixed provider is why admit() refuses it (a pause, no quota, or out of the active
+// profile): who it waits for and how the maintainer moves it (`engine handoff --job`, control.mjs).
+function handoffHint(key, job, reasons) {
+  if (!job.provider || preferenceOf(job)) return [];
+  const waits = reasons.some((r) => r.startsWith(`paused: ${job.provider}`) || r.startsWith(`quota: ${job.provider}`) || r.startsWith("provider policy:"));
+  return waits ? [`waits for ${job.provider}; move it: apm-flow engine handoff --job ${key}`] : [];
 }
 
 // The pools a running-turn estimate held back during one job's admission probe go to the tick's refresh set only when

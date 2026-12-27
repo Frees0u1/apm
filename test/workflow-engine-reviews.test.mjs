@@ -35,13 +35,13 @@ function setup(t, plan = TWO) {
   bindAgent(filesState(dir), 12, { agent: { kind: "memory", agentId: "impl" }, provider: "claude", model: "opus", pr: 30 }, "new", clock);
   return { dir, engine, snap: (p = pr()) => ({ issues: [issue(plan)], prs: [p] }), advance: (ms) => (clock += ms) };
 }
-const run = (job, state, result = null) => ({ run: `r-${job.review.slot}-${job.attempt}`, role: "reviewer", ref: { issue: 12, pr: 30 }, state, startedBy: { kind: "engine", cause: job.cause }, provider: job.provider, result });
+const run = (job, state, result = null) => ({ run: `r-${job.review.slot}-${job.attempt}`, role: "reviewer", ref: { issue: 12, pr: 30 }, state, startedBy: { kind: "engine", cause: job.cause }, provider: job.provider ?? job.prefer, result });
 const reviewed = (findings) => ({ v: 1, role: "reviewer", issue: 12, pr: 30, status: "reviewed", next: "review", needs: null, summary: "ok", head: H0, findings });
 
 test("reviewers: the plan's reviewers start once on the PR's first head, on providers other than the implementer's", async (t) => {
   const { dir, engine, snap } = setup(t);
   const first = await reviewStep(engine, snap(), []);
-  assert.deepEqual(first.jobs.map((j) => [j.role, j.review.slot, j.review.head, j.provider]), [["reviewer", 0, H0, "codex"], ["reviewer", 1, H0, "codex"]]);
+  assert.deepEqual(first.jobs.map((j) => [j.role, j.review.slot, j.review.head, j.prefer, j.provider]), [["reviewer", 0, H0, "codex", undefined], ["reviewer", 1, H0, "codex", undefined]], "the pick is a preference, not a fixed provider (#2233)");
   assert.deepEqual(reviewSummary(readReview(filesState(dir), 30)), { planned: 2, returned: 0, skipped: 0, missing: 0, waiting: 2, released: null, head: H0 });
   // A later head starts nothing: reviewers run once per PR.
   const again = await reviewStep(engine, snap(pr(H1)), []);
