@@ -309,6 +309,8 @@ The local provider permission profiles and `.github/apm/agy-settings.json` ([per
 
 The table gives the home of each top-level key of `SCHEMA` in [`shared/config-schema.mjs`](../../shared/config-schema.mjs). A child key has its own row only when its home is not the home of its parent. The homes are `repo` (`.github/apm/config.yml`), `settings` (`settings.yml`) and `profile` (a machine profile). No key has the scope `any`. The schema replaces the attribute `scope` with `home`, which has these three values.
 
+**State of the schema (#2234).** Each node of `SCHEMA` now has the attribute `home`, as this table gives it. A node without its own `home` takes the home of its nearest ancestor. `review` and `permissions` have no home. The reference [config.schema.json](config.schema.json) shows `home` as `x-apm-home`, next to `x-apm-scope`. The shared function `validateHomeFile` in `shared/config-schema.mjs` checks the raw mapping of a file against these homes. It also checks `profiles` and `repos` (section P4) in `settings.yml`. Nothing calls it yet. The loader does not enforce `home`. This is a departure from "the schema replaces `scope`": `scope`, `scopeOf`, `misplacedKeys` and `x-apm-scope` stay for the window of section P7, so that the current readers keep working. They go away when the loader and the writers use `home`.
+
 | Key | Home | Reason, for a key that the table of the issue does not place |
 |---|---|---|
 | `maintainers`, `labels`, `issueTypes` | repo | |
