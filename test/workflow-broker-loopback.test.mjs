@@ -268,3 +268,14 @@ test("loopback-curl no-q: other roles and an implementer without write keep thei
   assert.notEqual(d.rule, NO_Q);
   assert.notEqual(d.decision, "approve");
 });
+
+test("loopback-curl no-q: a user ask entry for curl keeps its wait; a user deny entry still denies (review finding)", () => {
+  const run = (entry, cmd) => decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), grants: [{ id: "e1", role: "implementer", pattern: "curl *", source: "entries", ...entry }], request: req(cmd), ctx: { worktree: WORKTREE, repo: REPO, loopbackPorts: [3000], reservedPorts: reservedLoopbackPorts({}) } });
+  const ask = run({ decision: "ask" }, "curl -s http://127.0.0.1:3000/x");
+  assert.equal(ask.decision, "pending");
+  assert.equal(ask.rule, "entry:e1");
+  const fixed = run({ decision: "ask" }, "curl -q -s http://127.0.0.1:3000/x");
+  assert.equal(fixed.decision, "pending");
+  assert.equal(fixed.rule, "entry:e1");
+  assert.equal(run({ decision: "deny" }, "curl -s http://127.0.0.1:3000/x").rule, "entry:e1");
+});

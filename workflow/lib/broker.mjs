@@ -479,8 +479,9 @@ function viaLocalLayer(hit, env, out) {
   if (hit?.decision === "allow") return out("approve", `entry:${hit.id}`, { tier: 1 });
   if (hit?.decision === "deny") return out("deny", `entry:${hit.id}`, { tier: 1 });
   const res = settle(env, out);
-  // A user's ask waits for the maintainer: no unattended-allow settles it. A deny of one unit (a kit rule, the manifest) still wins.
-  if (hit && res.decision !== "deny") return out("pending", `entry:${hit.id}`, { tier: 1, held: res.held ?? "user-ask", userAsk: true, ...(res.heldWhy ? { heldWhy: res.heldWhy } : {}) });
+  // A user's ask waits for the maintainer: no unattended-allow settles it. A deny of one unit (a kit rule, the manifest) still wins,
+  // except the `loopback-curl no-q` hint: its corrected command would wait on the same ask, so the ask stays.
+  if (hit && (res.decision !== "deny" || res.rule === `rule:${NO_Q_RULE}`)) return out("pending", `entry:${hit.id}`, { tier: 1, held: res.held ?? "user-ask", userAsk: true, ...(res.heldWhy ? { heldWhy: res.heldWhy } : {}) });
   return res;
 }
 
