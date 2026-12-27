@@ -72,9 +72,9 @@ export const supervisorTagLabel = (status: SupervisorCardStatus, t: Translate): 
 };
 
 // A decision card hides the status note only when a visible choice shows the same reason in its recommendation mark. The mark
-// is not visible for the close option (`mark` is null) or for a workflow option under the closed Show actions panel.
-export const hideNoteForMark = (note: string | null | undefined, mark: { why?: string | null } | null, inWorkflowPanel: boolean): boolean =>
-  !!note && !!mark && !inWorkflowPanel && note === mark.why;
+// is not visible for the close option (`mark` is null).
+export const hideNoteForMark = (note: string | null | undefined, mark: { why?: string | null } | null): boolean =>
+  !!note && !!mark && note === mark.why;
 
 // The older `Supervisor: <note>` line of a held ask shows only when the status does not already show that note.
 export const showLegacySupervisorNote = (askNote: string | null | undefined, status: SupervisorCardStatus | undefined): boolean =>

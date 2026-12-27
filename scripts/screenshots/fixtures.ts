@@ -449,6 +449,16 @@ const inboxAll = inboxSchema.parse(scenario === "quiet" || scenario.startsWith("
     facts: { original: "claude/sonnet", proposed: "claude/sonnet", quota: "claude available", failure: { summary: "tests would not start", error: "Process exited with code 1", run: "r3", report: "https://github.com/acme/widgets/issues/71#issuecomment-1", denials: [{ shape: "git fetch", rule: "policy:read-only/no-git" }] } }, ref: { issue: 71, pr: null }, run: "r3", agentId: null, at: ago(20 * minute), maintainerOnly: false,
     options: [{ id: "retry", label: "Retry", effect: "resumes the current session on claude/sonnet for #71 to try again" }, { id: "hold", label: "Park it", effect: "pauses #71 so nothing runs on it until you release it (or until a chosen signal fires)" }], recommendation: null,
   }, {
+    id: "d-426", kind: "stalled", title: "Board: decision card shows engine options in one row", question: "The verifier stopped on PR #2102: it ended without a verdict.",
+    facts: { original: "the profile's choice when the run starts", proposed: "the profile's choice when the run starts", quota: "codex available", failure: { summary: "verifier ended without a verdict", error: null, run: "9f4304321f82", report: null, denials: [] } },
+    ref: { issue: 2214, pr: 2102 }, run: "9f4304321f82", agentId: "a6", at: ago(12 * minute), maintainerOnly: false,
+    options: [
+      { id: "retry", label: "Rerun verifier", maintainerOnly: true, effect: "starts a new verifier run on the current head of PR #2102" },
+      { id: "hold", label: "Park", effect: "pauses #2214 so nothing runs on it until you release it" },
+      { id: "drop", label: "Give up", maintainerOnly: true, effect: "the work is given up: its runs stop, its PR closes and the issue goes back to Triage" },
+    ],
+    recommendation: null,
+  }, {
     id: "d-9", kind: "rule-gap", title: "implementer: git fetch", question: "Denied 3 times in the last 24h (policy:default-deny). Allow `git fetch *`?",
     facts: null, ref: null, run: null, agentId: null, at: ago(12 * minute), maintainerOnly: true,
     context: { role: "implementer", shape: "git fetch", pattern: "git fetch *", count: 3, rule: "policy:default-deny" },
@@ -481,9 +491,10 @@ const inboxAll = inboxSchema.parse(scenario === "quiet" || scenario.startsWith("
   // queue-paused: the queue is paused with a long reason, and its In flight rows say so.
   mergeQueue: scenario === "queue-paused" ? { ...mergeQueue, paused: "main is red: the Release workflow failed on the last merge; fix main, then resume the queue" } : mergeQueue,
 });
-// The scenario "decision-card": one decision card with all four actions (Show actions, Details, Start discussion, Open chat) and no other card.
+// The scenario "decision-card": one stalled-verifier decision card (the primary choice, Park and Give up, Start discussion, Open chat, Details) and no other card.
+// `--open Details` shows its details, `--open "Give up"` its confirm block. The scenario "kept" keeps the card of an ask.
 const inbox = scenario === "decision-card" || scenario === "kept"
-  ? { ...inboxAll, permissions: [], decisions: inboxAll.decisions.filter((d) => d.id === "d-7"), noVerdict: [], toApprove: [] }
+  ? { ...inboxAll, permissions: [], decisions: inboxAll.decisions.filter((d) => d.id === (scenario === "kept" ? "d-7" : "d-426")), noVerdict: [], toApprove: [] }
   : inboxAll;
 // The scenario "failed": two failed requests (an agent failure and a GitHub failure); Clear removes one.
 const failedRow = (id: string, text: string, error: string, retry: "agent" | "github") => requestRowSchema.parse({

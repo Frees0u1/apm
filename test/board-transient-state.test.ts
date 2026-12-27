@@ -110,11 +110,11 @@ test("confirmations are armed per repository and id", () => {
   assert.equal(isArmed(armed, "acme/b", "d1"), false, "the same decision id in another repository stays unarmed");
   assert.equal(isArmed(null, "acme/a", "d1"), false);
   const needs = src("NeedsYou.tsx");
-  assert.match(needs, /\{ confirmDrop\.clear\(\); confirmClose\.clear\(\); setOpenMenu\(/, "every Show or Hide actions press clears both confirmations");
-  assert.match(needs, /confirmDrop\.clear\(\); void p\.send\(/, "sending clears the drop confirmation");
-  assert.match(needs, /confirmClose\.clear\(\); void p\.send\(/, "sending clears the close confirmation");
-  assert.match(needs, /confirmDrop\.press\(confirmKey\(repo, d\.id\)\)/, "the drop confirmation arms per repository and id");
-  assert.match(needs, /confirmClose\.press\(confirmKey\(repo, d\.id\)\)/, "the close confirmation arms per repository and id");
+  assert.match(needs, /const disarm = \(\) => \{ confirmDrop\.clear\(\); confirmClose\.clear\(\); \};/, "one helper clears both confirmations");
+  assert.match(needs, /onPress=\{\(\) => \{ disarm\(\); void p\.send\(/, "sending clears the confirmations");
+  assert.match(needs, /onPress=\{disarm\}/, "Cancel clears the confirmations and brings the option row back");
+  assert.match(needs, /if \(o\.id === "drop"\) return confirmDrop;\s*return o\.id === closeOption\?\.id \? confirmClose : null;/, "Give up and Close each arm their own confirmation");
+  assert.match(needs, /confirms\.press\(confirmKey\(repo, d\.id\)\)/, "the confirmation arms per repository and id");
   assert.doesNotMatch(needs, /confirmDrop !== d\.id|confirmClose !== d\.id/);
 });
 

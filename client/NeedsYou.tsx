@@ -3,14 +3,14 @@
 // RPC that names the card's own repository. The items, their order and their categories are the server's.
 import { useRpc } from "@getpaseo/plugin/client";
 import { answered } from "./answered";
-import { Icon, TextInput, useToast } from "@getpaseo/plugin/client/ui";
+import { copyText, Icon, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useKept } from "./kept";
 import { Text, View } from "react-native";
 import { actorText, age, ago, decideRpc, discussDecision, holdMeta, holdTitle, permissionMatch, permissionRespond, PERMISSION_DECISIONS, prCardMeta, refText, type PermissionDecision } from "../shared/contracts";
 import type { ForYouItem, SupervisorCardStatus, SupervisorHandled } from "../shared/panel.ts";
 import { useAct, type Act } from "./act";
-import { useT, type MessageKey, type Translate, type Translator } from "./i18n";
+import { getLanguage, useT, type MessageKey, type Translate, type Translator } from "./i18n";
 import { FeedRetry } from "./FeedGate";
 import { OldDataMark } from "./OldDataMark";
 import { mergeGates } from "./feed-gate";
@@ -24,7 +24,7 @@ import { Group, Meta, Row, Title } from "./panel-kit";
 import { Btn, Chip, IconButton, INPUT_FONT_COMPACT, InlineError, MONO, Press, SettingInput, Skeleton, useUi } from "./kit";
 import { confirmKey, isArmed } from "./confirmKey";
 import { intakeButtonState } from "./intakeButtons";
-import { decisionOptionParts, decisionQuestion, decisionTitleText, displayOptionLabel, groupDecisionOptions, optionalNote, recAttribution, ruleGapDecideInput, ruleGapDraft, type OptionPart, type Rec } from "./recommendation";
+import { decisionFactLines, decisionOptionParts, decisionQuestion, decisionTitleText, displayOptionLabel, groupDecisionOptions, optionalNote, recAttribution, ruleGapDecideInput, ruleGapDraft, type OptionPart, type Rec } from "./recommendation";
 import { optical, radius, space, type } from "./tokens";
 import { useConfirm } from "./useConfirm";
 import { useNow } from "./useNow";
@@ -119,7 +119,6 @@ type CardEnv = Rpcs & {
   confirm: Confirmer;
   // The open entry editors of permission cards, by card key. It outlives the card, which leaves for a moment while its answer is sent.
   entryForms: Record<string, EntryForm>; setEntryForms: Setter<Record<string, EntryForm>>;
-  openMenu: string | null; setOpenMenu: Setter<string | null>;
   openDetails: Record<string, boolean>; setOpenDetails: Setter<Record<string, boolean>>;
   confirmDrop: Confirmer;
   confirmClose: Confirmer;
@@ -504,28 +503,27 @@ function decisionTitle(d: Decision, refLabel: string, role: string | null, title
   return [t(KIND_TITLES[d.kind] ?? "needsYou.kind.decision"), refText(d.ref), title].filter(Boolean).join(" · ");
 }
 
-// A decision of the engine or an ask of a worker: the choices, then Show actions with a compact row of engine options.
+// A decision of the engine or an ask of a worker: the choices, one row of quiet engine options with the agent buttons at
+// its right end, the note field, and Details at the bottom.
 function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
   const { c, compact } = useUi();
   const t = useT();
-  const { repo, busy, a, decide, discuss, openMenu, setOpenMenu, openDetails, setOpenDetails, confirmDrop, confirmClose, discussErrors, setDiscussErrors, clearDiscussError, noteFor, setNoteFor, note, setNote, patterns, setPatterns } = p;
+  const toast = useToast();
+  const { repo, busy, a, decide, discuss, openDetails, setOpenDetails, confirmDrop, confirmClose, discussErrors, setDiscussErrors, clearDiscussError, noteFor, setNoteFor, note, setNote, patterns, setPatterns } = p;
   const sup = useSupervisorRow(p.status);
-  const [openInfo, setOpenInfo] = useState<string | null>(null);
   const key = p.cardKey;
   const f = d.facts;
-  const facts = d.kind !== "rule-gap" && d.kind !== "host-fault" && f ? [t("needsYou.decision.original", { value: f.original ?? "-" }), t("needsYou.decision.proposed", { value: f.proposed ?? "-" }), t("needsYou.decision.quota", { value: f.quota ?? t("common.unknown") })].join(" · ") : null;
+  const factLines = d.kind !== "rule-gap" && d.kind !== "host-fault" ? decisionFactLines(f, getLanguage(), t) : [];
   const rec = d.recommendation;
   // Comparable choices stay open with their effect, pros and cons beside their own control. Fixed engine options
-  // (Reply, Park, Give up, Use my session, Close issue as not planned) sit in one compact wrapping row under Show
-  // actions, each with an Info button that reveals its effect line below the row. Close keeps its own confirmation
-  // and is never the primary choice.
+  // (Reply, Park, Give up, Use my session, Close issue as not planned) sit in one wrapping row of quiet buttons, each
+  // with its effect in its accessible label and as a hover tooltip. Give up and Close keep their own confirmation, and
+  // Close is never the primary choice.
   const { choices, workflow, closeOption, primary } = groupDecisionOptions(d.options, rec?.option ?? null);
   const engineOptions = closeOption ? [...workflow, closeOption] : workflow;
-  const openedEngineOption = openInfo ? engineOptions.find((o) => o.id === openInfo) ?? null : null;
   // The recommendation marks one rendered option and shows its reason one time under it, never on the close option.
   const marked = rec && rec.option !== closeOption?.id && [...choices, ...workflow].some((o) => o.id === rec.option) ? rec : null;
   const recommendedWorkflow = marked ? workflow.find((o) => o.id === marked.option) ?? null : null;
-  const menuOpen = openMenu === key;
   const detailsOpen = Boolean(openDetails[key]);
   // An option that needs a note opens a note field first; Send stays off until the note has text.
   const noting = noteFor?.key === key ? d.options.find((o) => o.id === noteFor.option) : undefined;
@@ -555,10 +553,10 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
   };
   // One choice and its control: the identifier plus label (an A to F or number id reads as `C. label`),
   // the effect, and the pros and cons when the record has them. An old record shows its effect only.
-  const optionLabel = (o: DecisionOption) => {
-    const label = displayOptionLabel(o.id, renderedLabel(o));
-    return o.maintainerOnly && !d.maintainerOnly ? t("needsYou.decision.yoursOnly", { label }) : label;
-  };
+  const optionLabel = (o: DecisionOption) => displayOptionLabel(o.id, renderedLabel(o));
+  // A maintainer-only option on a card that is not maintainer-only says so in its accessible label, not in its visible one.
+  const withOwner = (o: DecisionOption, a11y: string) => (o.maintainerOnly && !d.maintainerOnly ? `${a11y}. ${t("needsYou.decision.onlyYouA11y")}` : a11y);
+  const answerA11y = (o: DecisionOption, recommended = false) => withOwner(o, t(recommended ? "needsYou.decision.answerRecA11y" : "needsYou.decision.answerA11y", { id: d.id, label: optionLabel(o), effect: renderedEffect(o) }));
   // On compact widths the control sits below the option body instead of squeezing beside it.
   const optionRow = compact ? "column" as const : "row" as const;
   // On compact widths the option shows its label as a heading of its own, so the body leaves out the bold label line.
@@ -605,12 +603,14 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
   const notingLabel = noting ? renderedLabel(noting) : "";
   const noteLabel = agentId ? t("needsYou.decision.agentId") : t("needsYou.decision.noteFor", { id: d.id, label: notingLabel });
   const who = decisionTitle(d, refLabel, role, title, t);
-  const idLine = [t("needsYou.decision.id", { id: d.id }), d.run ? t("needsYou.decision.run", { run: d.run }) : null].filter(Boolean).join(" · ");
-  const failureLine = f?.failure ? [t("needsYou.decision.failed"), f.failure.summary, f.failure.error, f.failure.run ? t("needsYou.decision.run", { run: f.failure.run }) : null, f.failure.report].filter(Boolean).join(" · ") : null;
-  // Built once; on compact widths these two sit under Show actions, on wide widths in the action row.
+  // The run shows one time in the details: the run of the decision, else the run that failed.
+  const runId = d.run ?? f?.failure?.run ?? null;
+  const reasonLine = f?.failure ? [f.failure.summary, f.failure.error].filter(Boolean).join(" · ") : "";
+  // The two agent buttons sit at the right end of the option row on every width.
   const discussBtn = p.openAgent ? (
     <Btn
       kind="quiet"
+      icon="MessagesSquare"
       label={t("needsYou.decision.startDiscussion")}
       a11y={t("needsYou.decision.startDiscussionFor", { id: d.id })}
       disabled={p.locked || !!busy}
@@ -626,31 +626,40 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
       }}
     />
   ) : null;
-  const chatBtn = d.agentId && p.openAgent ? <Btn kind="quiet" label={t("needsYou.openChat")} a11y={t("needsYou.openChatFor", { name: d.id })} onPress={() => p.openAgent!(d.agentId!)} /> : null;
-  const hasPanel = Boolean(workflow.length || closeOption || (compact && (discussBtn || chatBtn)));
-  // The control of a workflow option: Give up asks to confirm first, then closes and releases everything.
-  const workflowButton = (o: DecisionOption) => {
-    const isRec = recommendedWorkflow?.id === o.id;
-    const a11y = t(isRec ? "needsYou.decision.answerRecA11y" : "needsYou.decision.answerA11y", { id: d.id, label: optionLabel(o), effect: renderedEffect(o) });
-    if (o.id !== "drop") return <Btn kind={isRec ? "accent" : "secondary"} label={optionLabel(o)} a11y={a11y} disabled={p.locked || !!busy} onPress={() => answer(o)} />;
-    if (!isArmed(confirmDrop.armed, repo, d.id)) return <Btn kind={isRec ? "accent" : "quiet"} label={optionLabel(o)} a11y={a11y} disabled={p.locked || !!busy} onPress={() => confirmDrop.press(confirmKey(repo, d.id))} />;
+  const chatBtn = d.agentId && p.openAgent ? <Btn kind="quiet" icon="SquareArrowOutUpRight" label={t("needsYou.openChat")} a11y={t("needsYou.openChatFor", { name: d.id })} onPress={() => p.openAgent!(d.agentId!)} /> : null;
+  // One engine option as a quiet button: its effect is the accessible description and the web tooltip. Give up and Close
+  // use the danger text color and ask to confirm first; a tap arms the confirm block that takes the row's place.
+  const confirmerOf = (o: DecisionOption) => {
+    if (o.id === "drop") return confirmDrop;
+    return o.id === closeOption?.id ? confirmClose : null;
+  };
+  const engineButton = (o: DecisionOption) => {
+    const confirms = confirmerOf(o);
     return (
-      <Btn kind="danger" label={t("needsYou.decision.dropConfirm", { label: optionLabel(o) })} a11y={t("needsYou.decision.confirmA11y", { id: d.id, label: optionLabel(o) })} disabled={p.locked || !!busy}
-        onPress={() => { confirmDrop.clear(); void p.send(repo, key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${renderedLabel(o)}`); }} />
+      <Btn key={o.id} kind="quiet" tone={confirms ? "danger" : undefined} label={optionLabel(o)} a11y={answerA11y(o, recommendedWorkflow?.id === o.id)} title={renderedEffect(o)} disabled={p.locked || !!busy}
+        onPress={() => (confirms ? confirms.press(confirmKey(repo, d.id)) : answer(o))} />
     );
   };
-  // The control of Close issue as not planned: asks to confirm first, then sends the close decision.
-  const closeButton = (o: DecisionOption) =>
-    !isArmed(confirmClose.armed, repo, d.id)
-      ? <Btn kind="quiet" label={optionLabel(o)} a11y={t("needsYou.decision.answerA11y", { id: d.id, label: optionLabel(o), effect: renderedEffect(o) })} disabled={p.locked || !!busy} onPress={() => confirmClose.press(confirmKey(repo, d.id))} />
-      : <Btn kind="danger" label={t("needsYou.decision.confirm", { label: optionLabel(o) })} a11y={t("needsYou.decision.confirmA11y", { id: d.id, label: optionLabel(o) })} disabled={p.locked || !!busy}
-        onPress={() => { confirmClose.clear(); void p.send(repo, key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${renderedLabel(o)}`); }} />;
+  // The armed option, when a tap on Give up or Close asked to confirm: the confirm block replaces the option row.
+  const armedOption = engineOptions.find((o) => (o.id === "drop" ? isArmed(confirmDrop.armed, repo, d.id) : o.id === closeOption?.id && isArmed(confirmClose.armed, repo, d.id))) ?? null;
+  const disarm = () => { confirmDrop.clear(); confirmClose.clear(); };
+  const confirmBlock = (o: DecisionOption) => (
+    <View style={{ gap: space[2] }}>
+      <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foregroundMuted }}>{renderedEffect(o)}</Text>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
+        <Btn kind="danger" label={t("needsYou.decision.confirm")} a11y={t("needsYou.decision.confirmA11y", { id: d.id, label: optionLabel(o) })} disabled={p.locked || !!busy}
+          onPress={() => { disarm(); void p.send(repo, key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${renderedLabel(o)}`); }} />
+        <Btn kind="quiet" label={t("common.cancel")} a11y={t("needsYou.decision.cancelConfirmA11y", { id: d.id, label: optionLabel(o) })} onPress={disarm} />
+      </View>
+    </View>
+  );
+  const hasRow = Boolean(engineOptions.length || discussBtn || chatBtn);
   return (
     <Row first={p.first} icon={d.maintainerOnly ? "ShieldAlert" : "CircleHelp"} iconColor={d.maintainerOnly ? c.statusWarning : c.foreground} tag={p.tag} {...sup}
       title={p.strong(who)}
       meta={p.tagged([d.maintainerOnly ? t("needsYou.decision.maintainerOnly") : null, ago(d.at, p.now, t)].filter(Boolean).join(" · "))}>
       {/* An escalated status carries the recommendation's reason as its note. Hide it only when a visible choice shows the same reason. */}
-      {hideNoteForMark(p.status?.note, marked, !!recommendedWorkflow) ? null : <SupervisorNote p={p} />}
+      {hideNoteForMark(p.status?.note, marked) ? null : <SupervisorNote p={p} />}
       <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
         <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{question}</Text>
         {d.refused ? <InlineError text={t("needsYou.decision.refused", { reason: d.refused })} /> : null}
@@ -664,54 +673,33 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
             {typeof d.context?.count === "number" ? <Meta text={t("needsYou.decision.patternCount", { count: d.context.count })} /> : null}
           </View>
         ) : null}
-        {renderOptions(choices, (o) => (
-          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: optical, maxWidth: "100%" }}>
-            <Btn kind={primary?.id === o.id ? "accent" : "secondary"} label={optionLabel(o)} a11y={t("needsYou.decision.answerA11y", { id: d.id, label: optionLabel(o), effect: renderedEffect(o) })} disabled={p.locked || !!busy || (ruleGap && !ruleGapDecideInput(d, o.id, patternDraft))}
-              onPress={() => answer(o)} />
-            {optionalNote(d, o) ? (
-              <IconButton icon="MessageSquare" label={t("needsYou.decision.addNoteFor", { label: optionLabel(o) })} expanded={noting?.id === o.id} disabled={p.locked || !!busy}
-                onPress={() => { if (noting?.id === o.id) { setNoteFor(null); setNote(""); return; } setNote(""); setNoteFor({ key, option: o.id }); }} />
-            ) : null}
-          </View>
-        ))}
+        {renderOptions(choices, (o) => {
+          // Only the primary choice is filled. On compact widths it is full width under its effect.
+          const isPrimary = primary?.id === o.id;
+          const full = compact && isPrimary;
+          return (
+            <View style={{ flexDirection: full ? "column" : "row", flexWrap: full ? "nowrap" : "wrap", alignItems: full ? "stretch" : "center", gap: optical, maxWidth: "100%", alignSelf: compact ? "stretch" : undefined }}>
+              <Btn kind={isPrimary ? "accent" : "quiet"} full={full} label={optionLabel(o)} a11y={answerA11y(o)} disabled={p.locked || !!busy || (ruleGap && !ruleGapDecideInput(d, o.id, patternDraft))}
+                onPress={() => answer(o)} />
+              {optionalNote(d, o) ? (
+                <IconButton icon="MessageSquare" label={t("needsYou.decision.addNoteFor", { label: optionLabel(o) })} expanded={noting?.id === o.id} disabled={p.locked || !!busy}
+                  onPress={() => { if (noting?.id === o.id) { setNoteFor(null); setNote(""); return; } setNote(""); setNoteFor({ key, option: o.id }); }} />
+              ) : null}
+            </View>
+          );
+        })}
       </View>
       {p.failure(repo, key)}
       {discussErrors[key] ? <InlineError text={t("needsYou.decision.discussFailed", { error: discussErrors[key] })} /> : null}
-      {p.actions(<>
-        {hasPanel ? <Btn kind="secondary" label={t(menuOpen ? "needsYou.decision.hideActions" : "needsYou.decision.showActions")} a11y={t(menuOpen ? "needsYou.decision.hideActionsFor" : "needsYou.decision.showActionsFor", { id: d.id })} onPress={() => { confirmDrop.clear(); confirmClose.clear(); setOpenMenu(menuOpen ? null : key); setOpenInfo(null); }} /> : null}
-        <Btn kind="quiet" label={t(detailsOpen ? "needsYou.decision.hideDetails" : "needsYou.decision.details")} a11y={t(detailsOpen ? "needsYou.decision.hideDetailsFor" : "needsYou.decision.showDetailsFor", { id: d.id })} onPress={() => setOpenDetails((prev) => ({ ...prev, [key]: !prev[key] }))} />
-        {compact ? null : discussBtn}
-        {compact ? null : chatBtn}
-      </>)}
-      {detailsOpen ? (
-        <View style={{ paddingLeft: space[7] - space[1], gap: optical }}>
-          <Meta text={idLine} />
-          {facts ? <Meta text={facts} /> : null}
-          {failureLine ? <Meta text={failureLine} /> : null}
-        </View>
-      ) : null}
-      {menuOpen ? (
-        <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
-          {engineOptions.length ? (
-            <View>
-              {marked && recommendedWorkflow ? <View style={{ marginBottom: space[2] }}><RecommendedMark rec={marked} marked option={optionLabel(recommendedWorkflow)} /></View> : null}
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2], alignItems: "center" }}>
-                {engineOptions.map((o) => {
-                  const infoOpen = openInfo === o.id;
-                  return (
-                    <View key={o.id} style={{ flexDirection: "row", alignItems: "center", gap: optical }}>
-                      {o.id === closeOption?.id ? closeButton(o) : workflowButton(o)}
-                      <IconButton icon="Info" label={t("needsYou.decision.whatDoes", { label: optionLabel(o) })} expanded={infoOpen} onPress={() => setOpenInfo(infoOpen ? null : o.id)} />
-                    </View>
-                  );
-                })}
-              </View>
-              <Text accessibilityLiveRegion="polite" style={openedEngineOption ? { fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foregroundMuted, marginTop: space[2] } : { height: 0, overflow: "hidden" }}>
-                {openedEngineOption ? `${optionLabel(openedEngineOption)}: ${renderedEffect(openedEngineOption)}` : ""}
-              </Text>
+      {hasRow ? (
+        <View style={{ gap: space[2], paddingLeft: space[7] - space[1] }}>
+          {marked && recommendedWorkflow ? <RecommendedMark rec={marked} marked option={optionLabel(recommendedWorkflow)} /> : null}
+          {armedOption ? confirmBlock(armedOption) : (
+            <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[1] }}>
+              {engineOptions.map(engineButton)}
+              {discussBtn || chatBtn ? <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[1], marginLeft: "auto" }}>{discussBtn}{chatBtn}</View> : null}
             </View>
-          ) : null}
-          {compact && (discussBtn || chatBtn) ? <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>{discussBtn}{chatBtn}</View> : null}
+          )}
         </View>
       ) : null}
       {noting ? (
@@ -723,6 +711,21 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
               onPress={() => void p.send(repo, key, () => decide({ repo, id: d.id, option: noting.id, ...(note.trim() ? { note: note.trim() } : {}) }), `${d.id}: ${notingLabel}`).then((ok) => { if (ok) { setNoteFor(null); setNote(""); } })} />
             <Btn kind="quiet" label={t("common.cancel")} a11y={t("needsYou.decision.cancelNote", { id: d.id })} onPress={() => { setNoteFor(null); setNote(""); }} />
           </>)}
+        </View>
+      ) : null}
+      {p.actions(<Btn kind="quiet" iconRight={detailsOpen ? "ChevronDown" : "ChevronRight"} expanded={detailsOpen} label={t("needsYou.decision.details")} a11y={t(detailsOpen ? "needsYou.decision.hideDetailsFor" : "needsYou.decision.showDetailsFor", { id: d.id })} onPress={() => setOpenDetails((prev) => ({ ...prev, [key]: !prev[key] }))} />)}
+      {detailsOpen ? (
+        <View style={{ paddingLeft: space[7] - space[1], gap: optical }}>
+          <Meta text={t("needsYou.decision.id", { id: d.id })} />
+          {runId ? (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: optical }}>
+              <Meta text={t("needsYou.decision.run", { run: runId })} />
+              <IconButton icon="Copy" label={t("needsYou.decision.copyRunA11y", { run: runId })} onPress={() => void copyText(runId).then(() => toast.show(t("common.copied")), () => toast.error(t("common.copyFailed")))} />
+            </View>
+          ) : null}
+          {reasonLine ? <Meta text={t("needsYou.decision.reason", { reason: reasonLine })} /> : null}
+          {f?.failure?.report ? <Meta text={f.failure.report} /> : null}
+          {factLines.map((line) => <Meta key={line} text={line} />)}
         </View>
       ) : null}
     </Row>
@@ -835,7 +838,6 @@ export function NeedsYou(p: {
   const respond = useRespondRpc();
   const confirm = useConfirm(null);
   const [more, setMore] = useState(false);
-  const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [openDetails, setOpenDetails] = useState<Record<string, boolean>>({});
   const confirmDrop = useConfirm(null);
   const confirmClose = useConfirm(null);
@@ -920,7 +922,7 @@ export function NeedsYou(p: {
     openFollowUp: (repo: string, id: string, cardKey: string) => { markSeen(repo, id, cardKey); p.onOpenFollowUp(repo, id); },
     send, failure, strong, actions,
     qSel, setQSel, qText, setQText, qReset, setQReset, intake, setIntakeOf, confirm, entryForms, setEntryForms,
-    openMenu, setOpenMenu, openDetails, setOpenDetails, confirmDrop, confirmClose,
+    openDetails, setOpenDetails, confirmDrop, confirmClose,
     discussErrors, setDiscussErrors, clearDiscussError, noteFor, setNoteFor, note, setNote, patterns, setPatterns,
   };
   const row = (e: NeedsEntry, i: number) => {
