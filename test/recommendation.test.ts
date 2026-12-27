@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { createI18n, t, type Catalog } from "../client/i18n/index.ts";
 import { mergeSharedCatalogs } from "../client/i18n/catalogs/index.ts";
 import { CATALOGS } from "../client/i18n/catalogs/index.ts";
-import { choiceDecideInput, choiceLetters, decisionFactLines, decisionOptionParts, decisionQuestion, decisionTitleText, displayOptionLabel, groupDecisionOptions, recAttribution, usesChoiceBubbles } from "../client/recommendation.ts";
+import { choiceDecideInput, choiceLetters, clearsNote, decisionFactLines, decisionOptionParts, decisionQuestion, decisionTitleText, displayOptionLabel, groupDecisionOptions, recAttribution, usesChoiceBubbles } from "../client/recommendation.ts";
 import sharedEn from "../shared/i18n/catalogs/en.mjs";
 import sharedZhCN from "../shared/i18n/catalogs/zh-CN.mjs";
 import { decisionSchema } from "../shared/panel.ts";
@@ -178,10 +178,19 @@ test("choiceDecideInput: the original id always, the trimmed note only from the 
   assert.deepEqual(choiceDecideInput("3", "x", true), { option: "3", note: "x" }, "a number id goes as it is, never as its display letter");
 });
 
+test("clearsNote: a sent answer from the note field clears it; a refused one or another field keeps it", () => {
+  assert.equal(clearsNote(true, true), true);
+  assert.equal(clearsNote(false, true), false, "a refusal keeps the note");
+  assert.equal(clearsNote(true, false), false, "a reply draft is not the note");
+});
+
 test("DecisionCard shows worker choices as bubbles with one letter row, one note control and one Reply other", () => {
   const src = readFileSync(new URL("../client/NeedsYou.tsx", import.meta.url), "utf8");
   assert.match(src, /const bubbles = usesChoiceBubbles\(d, choices\)/);
-  assert.match(src, /label=\{letters\.get\(o\.id\) \?\? o\.id\} a11y=\{answerA11y\(o\)\}/, "a letter button answers with its option and names it");
+  assert.match(src, /label=\{letters\.get\(o\.id\) \?\? o\.id\} a11y=\{answerA11y\(o, marked\?\.option === o\.id\)\}/, "a letter button answers with its option, names it and says when it is recommended");
+  assert.match(src, /a11y=\{answerA11y\(replyOption, recommendedWorkflow === replyOption, t\("needsYou\.decision\.replyOther"\)\)\}/, "the name of Reply other contains its visible text");
+  assert.match(src, /\.then\(\(ok\) => \{\s*if \(clearsNote\(ok, noteOnly\)\)/, "the note clears only after a sent answer");
+  assert.match(src, /if \(!noteOnly\) setNote\(""\);\s*return setNoteFor\(\{ key, option: o\.id \}\)/, "Reply other keeps the typed note as the start of the reply");
   assert.match(src, /decide\(\{ repo, id: d\.id, \.\.\.choiceDecideInput\(o\.id, note, noteOnly\) \}\)/, "the RPC carries the option id, never the letter");
   assert.match(src, /label=\{t\("needsYou\.decision\.replyOther"\)\}/);
   assert.equal(src.match(/needsYou\.decision\.addNote"/g)?.length, 1, "one Add note control");

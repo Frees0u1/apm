@@ -26,7 +26,7 @@ import { Btn, Chip, IconButton, INPUT_FONT_COMPACT, InlineError, MONO, Press, Se
 import { confirmKey, isArmed } from "./confirmKey";
 import { intakeButtonState } from "./intakeButtons";
 import { ChoiceBubbles, RecommendedMark } from "./ChoiceBubbles";
-import { choiceDecideInput, choiceLetters, decisionFactLines, decisionOptionParts, decisionQuestion, decisionTitleText, displayOptionLabel, groupDecisionOptions, usesChoiceBubbles, ruleGapDecideInput, ruleGapDraft, type OptionPart } from "./recommendation";
+import { choiceDecideInput, choiceLetters, clearsNote, decisionFactLines, decisionOptionParts, decisionQuestion, decisionTitleText, displayOptionLabel, groupDecisionOptions, usesChoiceBubbles, ruleGapDecideInput, ruleGapDraft, type OptionPart } from "./recommendation";
 import { optical, radius, space, type } from "./tokens";
 import { useConfirm } from "./useConfirm";
 import { useNow } from "./useNow";
@@ -538,12 +538,13 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
       return;
     }
     if (o.needsNote) {
-      setNote("");
+      // A note typed in the shared field becomes the start of the reply, so the text is never dropped.
+      if (!noteOnly) setNote("");
       return setNoteFor({ key, option: o.id });
     }
     // A note typed in the shared field goes with a tap on any letter. It stays when the answer is refused.
     void p.send(repo, key, () => decide({ repo, id: d.id, ...choiceDecideInput(o.id, note, noteOnly) }), `${d.id}: ${renderedLabel(o)}`).then((ok) => {
-      if (ok && noteOnly) { setNoteFor(null); setNote(""); }
+      if (clearsNote(ok, noteOnly)) { setNoteFor(null); setNote(""); }
     });
   };
   // One choice and its control: the identifier plus label (an A to F or number id reads as `C. label`),
@@ -552,7 +553,8 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
   const optionLabel = (o: DecisionOption) => (bubbles && letters.has(o.id) ? `${letters.get(o.id)}. ${renderedLabel(o)}` : displayOptionLabel(o.id, renderedLabel(o)));
   // A maintainer-only option on a card that is not maintainer-only says so in its accessible label, not in its visible one.
   const withOwner = (o: DecisionOption, a11y: string) => (o.maintainerOnly && !d.maintainerOnly ? `${a11y}. ${t("needsYou.decision.onlyYouA11y")}` : a11y);
-  const answerA11y = (o: DecisionOption, recommended = false) => withOwner(o, t(recommended ? "needsYou.decision.answerRecA11y" : "needsYou.decision.answerA11y", { id: d.id, label: optionLabel(o), effect: renderedEffect(o) }));
+  // `shown` is the visible text of the button when it differs from the option label (Reply other), so the name contains it.
+  const answerA11y = (o: DecisionOption, recommended = false, shown = optionLabel(o)) => withOwner(o, t(recommended ? "needsYou.decision.answerRecA11y" : "needsYou.decision.answerA11y", { id: d.id, label: shown, effect: renderedEffect(o) }));
   // On compact widths the control sits below the option body instead of squeezing beside it.
   const optionRow = compact ? "column" as const : "row" as const;
   // On compact widths the option shows its label as a heading of its own, so the body leaves out the bold label line.
@@ -695,11 +697,11 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
             {marked && replyOption && recommendedWorkflow === replyOption ? <RecommendedMark rec={marked} marked option={optionLabel(replyOption)} /> : null}
             <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2] }}>
               {choices.map((o) => (
-                <Btn key={o.id} kind={primary?.id === o.id ? "accent" : "quiet"} label={letters.get(o.id) ?? o.id} a11y={answerA11y(o)} title={renderedEffect(o)} disabled={p.locked || !!busy}
+                <Btn key={o.id} kind={primary?.id === o.id ? "accent" : "quiet"} label={letters.get(o.id) ?? o.id} a11y={answerA11y(o, marked?.option === o.id)} title={renderedEffect(o)} disabled={p.locked || !!busy}
                   onPress={() => answer(o)} />
               ))}
               {replyOption ? (
-                <Btn kind="quiet" label={t("needsYou.decision.replyOther")} a11y={answerA11y(replyOption, recommendedWorkflow === replyOption)} title={renderedEffect(replyOption)} disabled={p.locked || !!busy}
+                <Btn kind="quiet" label={t("needsYou.decision.replyOther")} a11y={answerA11y(replyOption, recommendedWorkflow === replyOption, t("needsYou.decision.replyOther"))} title={renderedEffect(replyOption)} disabled={p.locked || !!busy}
                   onPress={() => answer(replyOption)} />
               ) : null}
               <Btn kind="quiet" icon="MessageSquare" label={t("needsYou.decision.addNote")} a11y={t("needsYou.decision.addNoteA11y", { id: d.id })} expanded={noteOnly} disabled={p.locked || !!busy || !!noting}

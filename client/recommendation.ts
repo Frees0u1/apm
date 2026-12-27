@@ -84,6 +84,12 @@ export function choiceDecideInput(optionId: string, note: string, noteOpen: bool
   return typed ? { option: optionId, note: typed } : { option: optionId };
 }
 
+// Whether a finished answer clears the shared note: only a sent answer (`sent` true) that took the note from the field.
+// A refused answer keeps the text, so the maintainer can send it again.
+export function clearsNote(sent: boolean, noteOnly: boolean): boolean {
+  return sent && noteOnly;
+}
+
 // The pattern a rule-gap card shows in its field: the draft the user typed for the same proposed pattern, else the proposal.
 // A draft typed for an older proposal is dropped when the engine proposes a new pattern.
 export function ruleGapDraft(d: { context?: { pattern?: string | null } | null }, kept: { base: string; text: string } | undefined): string {
