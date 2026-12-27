@@ -419,7 +419,14 @@ function homeFileOf(store, resolved, home, own) {
     // The old layout does not read settings.yml for a key other than report.language.
     return { file: settingsPath(store.env), ...(own?.repo ? { section: `repos.${own.repo}` } : {}), ...(selection.layout === "legacy" ? { read: false } : {}) };
   }
-  return { file: store.selectedProfileFile(), profile: selection.name, ...(selection.selectedBy ? { selectedBy: selection.selectedBy } : {}) };
+  // A selected name that is no profile name has no file (the load reports it as an error); explain still answers.
+  let file = null;
+  try {
+    file = store.selectedProfileFile();
+  } catch (e) {
+    ignore("a name that is no profile name has no file", e);
+  }
+  return { file, profile: selection.name, ...(selection.selectedBy ? { selectedBy: selection.selectedBy } : {}) };
 }
 
 // The home and the override of a key, for `config explain`: a leaf gives one entry, a mapping gives one entry for each

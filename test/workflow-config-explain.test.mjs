@@ -167,6 +167,15 @@ test("check: a misplaced key in a machine profile, and a selected profile with n
   assert.equal(configCheck(m.store).exit, 0);
 });
 
+test("explain: a selected name that is no profile name still explains, with no file", () => {
+  const m = setup();
+  m.settings("profiles:\n  default: bad name!\n");
+  const { json } = configExplain(m.store, "dispatch.capacity.implementer", { json: true });
+  assert.equal(json.home.file, null);
+  assert.equal(json.home.profile, "bad name!");
+  assert.match(text(configExplain(m.store, "dispatch.capacity.implementer")), /home: {5}a machine profile, and none is selected/);
+});
+
 test("check: the old layout keeps its checks", () => {
   const m = setup({ repoPath: ".github/apm.example.yml" });
   fs.mkdirSync(m.store.profilesDir, { recursive: true });
