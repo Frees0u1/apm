@@ -617,6 +617,14 @@ export function misplacedByHome(value, home, n = SCHEMA, at = [], inherited = n.
   return out;
 }
 
+// The keys that a value reaches whose home is `home`, as dotted keys. `at` is where the value sits (a runtime override
+// of `dispatch.backlog` with {exclude: [x]} reaches `dispatch.backlog.exclude`).
+export function keysOfHome(value, home, at = "") {
+  const wrapped = splitKey(at).reduceRight((v, k) => ({ [k]: v }), value);
+  // The walk stops at the nearest node that has no child homes, which can be an ancestor of `at`: report `at` then.
+  return misplacedByHome(wrapped, "").filter((k) => homeOf(k) === home).map((k) => (at === k || at.startsWith(`${k}.`) ? at : k));
+}
+
 // The keys of a `repos.<owner/repo>` entry that REPO_SETTINGS_KEYS does not accept, as dotted keys.
 function offAllowlist(value, at = []) {
   const out = [];
@@ -851,7 +859,9 @@ export function validateRuntimeEntry(e, { repoFile } = {}) {
     const n = nodeAt(e.key);
     if (STALE_KEYS[joinKey(splitKey(e.key))]) errors.push(`runtime override: ${STALE_KEYS[joinKey(splitKey(e.key))]}`);
     else if (!n) errors.push(`runtime override: "${e.key}" is not a config key`);
-    else if (n.scope === "repo" || (repoFile && n.home === "repo")) errors.push(`runtime override: "${e.key}" is a repository fact; change it in ${repoFile ?? ".github/apm.example.yml"} by PR`);
+    else if (n.scope === "repo") errors.push(`runtime override: "${e.key}" is a repository fact; change it in ${repoFile ?? ".github/apm.example.yml"} by PR`);
+    // A value that reaches a key of the home `repo` counts too, also when the key named is a parent (`dispatch.backlog`).
+    else if (repoFile && keysOfHome(e.value, "repo", e.key).length) errors.push(`runtime override: "${keysOfHome(e.value, "repo", e.key)[0]}" is a repository fact; change it in ${repoFile} by PR`);
     else errors.push(...validateValue(e.value, n, splitKey(e.key)).errors);
   }
   return errors;

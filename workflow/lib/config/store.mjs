@@ -156,7 +156,8 @@ export class ConfigStore {
     if (!repo && this.pending?.name === name) return { kind: "profile", name, file: this.profileFile(name), raw: this.pending.raw };
     if (!repo && machine) {
       const file = PROFILE_NAME.test(name) ? this.machineProfileFile(name) : null;
-      if (!file || !fs.existsSync(file)) throw new Error(`profile "${name}" has no file in ${machineProfilesDir(this.env)} (apm-flow profile use <name> selects another profile)`);
+      // No `profile use` hint: until the writers change, it would write `active` and move this repository to the old layout.
+      if (!file || !fs.existsSync(file)) throw new Error(`profile "${name}" has no file in ${machineProfilesDir(this.env)}: create ${name}.yml there, or select another profile with profiles.repos.${this.slug} or profiles.default in settings.yml`);
       return { kind: "profile", name, file, raw: parseYamlFile(file, `profile ${name}`) };
     }
     const file = repo ? this.templateFile(name) : this.hasProfile(name) ? this.profileFile(name) : null;

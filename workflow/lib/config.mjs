@@ -14,7 +14,7 @@ import { firstLine } from "../../shared/helpers.mjs";
 import { DEFAULT_TRUSTED_DOMAINS } from "../../shared/trusted-domains.mjs";
 import { pickRepoConfig } from "../../shared/repo-config.mjs";
 import { baseInvalid, resolveConfig } from "./config/resolve.mjs";
-import { settingsPath } from "./config/paths.mjs";
+import { machineProfilesDir, settingsPath } from "./config/paths.mjs";
 import { readRepoBase } from "./config/repo-base.mjs";
 import { ConfigStore } from "./config/store.mjs";
 import { upgradeProfiles } from "./config/upgrade.mjs";
@@ -519,6 +519,8 @@ export function activeProfile(root, env = process.env) {
 // What to do on a machine without an active local profile.
 export const NO_PROFILE = `no active local profile for this repository: run apm-flow migrate (imports ${CONFIG_PATH} once; dry run first, then --apply), or apm-flow profile new <name> [--from repo:<template>] and apm-flow profile use <name>`;
 
+const noProfileInSettings = (slug, env) => `no profile is selected for ${slug}: set profiles.default or profiles.repos.${slug} in ${settingsPath(env)}, and put that profile in ${machineProfilesDir(env)}`;
+
 // Only the identity setting, read straight from the layers: no schema validation, so a newer or older config (an
 // unknown key or label group) never keeps a token from being minted. null when there is neither a repository config
 // nor an active profile; throws when a file is not valid YAML.
@@ -536,8 +538,10 @@ export function identitySettings(root = repoRoot(), env = process.env) {
 export function loadConfig(root = repoRoot(), { fromBase = false, env = process.env } = {}) {
   const files = configFiles(root);
   const profile = activeProfile(root, env);
-  if (!profile) throw Object.assign(new Error(NO_PROFILE), { code: "NO_PROFILE" });
   const store = configStore(root, env);
+  // With a settings.yml and no selection in it, `profile use` would write `active` and move the repository to the old
+  // layout, where settings.yml stops applying. The message names the key to edit instead.
+  if (!profile) throw Object.assign(new Error(fs.existsSync(settingsPath(env)) && store.layout() === "machine" ? noProfileInSettings(store.slug, env) : NO_PROFILE), { code: "NO_PROFILE" });
   // Upgrade on restart: migrate supervisor -> supervisor and drop retired keys from local profiles.
   upgradeProfiles(store, Date.now(), { stateDir: statePath(root, env) });
   const r = resolveConfig(store, { includeKit: false, fromBase });
@@ -551,7 +555,7 @@ export function loadConfig(root = repoRoot(), { fromBase = false, env = process.
   // takes effect only when the record moves (config/repo-base.mjs, loadWithBaseRefresh). A valid layer with an invalid
   // profile gets neither: a newer commit cannot fix a profile.
   const repoLayerInvalid = () => {
-    const only = resolveConfig(store, { includeKit: true, profile: null, runtime: false, fromBase });
+    const only = resolveConfig(store, { includeKit: true, profile: null, runtime: false, fromBase, repoOnly: true });
     return only.errors.length > 0 || validateConfig(only.config).errors.length > 0;
   };
   const invalid = (list) => {

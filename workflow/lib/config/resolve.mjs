@@ -8,7 +8,7 @@ import { firstLine, shortSha } from "../../../shared/helpers.mjs";
 import fs from "node:fs";
 import YAML from "yaml";
 import path from "node:path";
-import { applyRenamedKeys, coherence, HOME_FILES, homeOf, isBelow, joinKey, kitDefaults, misplacedByHome, misplacedKeys, nodeAt, RENAMED_KEYS, splitKey, validateHomeFile, validateValue } from "../../../shared/config-schema.mjs";
+import { applyRenamedKeys, coherence, HOME_FILES, homeOf, isBelow, joinKey, keysOfHome, kitDefaults, misplacedByHome, misplacedKeys, nodeAt, RENAMED_KEYS, splitKey, validateHomeFile, validateValue } from "../../../shared/config-schema.mjs";
 import { LEGACY_REPO_CONFIG_PATH, pickRepoConfig, REPO_CONFIG_PATHS } from "../../../shared/repo-config.mjs";
 import { fileStamp, git, immutable, isPrimaryCheckout } from "../git-facts.mjs";
 import { machineProfilesDir, preferencesPath, settingsPath, stateDirOf, TEMPLATES_DIR } from "./paths.mjs";
@@ -184,12 +184,12 @@ function sourcesOf(store, active, layout, { runtime }) {
 }
 
 export function resolveConfig(store, opts = {}) {
-  const { includeKit = true, profile, runtime = true, fromBase = false } = opts;
+  const { includeKit = true, profile, runtime = true, fromBase = false, repoOnly = false } = opts;
   // An unsaved profile under validation (store.pending) is in no file, so it is never cached.
   if (store.pending) return resolveFresh(store, opts);
   const selection = store.selection();
   const active = profile === undefined ? selection.name : profile;
-  const key = JSON.stringify([store.root, store.dir, store.slug, includeKit, runtime, fromBase, active, selection.layout, selection.selectedBy]);
+  const key = JSON.stringify([store.root, store.dir, store.slug, includeKit, runtime, fromBase, repoOnly, active, selection.layout, selection.selectedBy]);
   const stamp = sourcesOf(store, active, profile === undefined ? selection.layout : "legacy", { runtime });
   const now = store.now();
   const hit = resolved.get(key);
@@ -285,7 +285,9 @@ function addProfileLayer({ store, add, warnings, errors }, ref, from) {
   }
 }
 
-function resolveFresh(store, { includeKit = true, profile, runtime = true, fromBase = false } = {}, note = {}) {
+// repoOnly: the kit and the repository layer, with no machine layer (settings.yml, preferences.json), so the caller
+// judges the repository file alone.
+function resolveFresh(store, { includeKit = true, profile, runtime = true, fromBase = false, repoOnly = false } = {}, note = {}) {
   const config = {};
   const sources = new Map();
   const layers = [];
@@ -303,8 +305,7 @@ function resolveFresh(store, { includeKit = true, profile, runtime = true, fromB
   addRepoLayer(ctx, repo);
 
   const selection = store.selection();
-  if (selection.layout === "legacy") addLegacyLayers(ctx);
-  else addSettingsLayers(ctx);
+  if (!repoOnly) (selection.layout === "legacy" ? addLegacyLayers : addSettingsLayers)(ctx);
   // With no selection the layers hold no profile, as a repository with no active profile always did; loadConfig
   // refuses that case with NO_PROFILE, which names apm-flow profile use.
   const active = profile === undefined ? selection.name : profile;
@@ -353,7 +354,7 @@ export function applyOverrides(store, config, { sources = new Map(), layers = []
       continue;
     }
     // W8: an override that an older kit accepted, for a key whose home is the repository file. It still applies.
-    if (n.home === "repo") warnings.push(`runtime ${e.id}: ${key} has its home in .github/apm/config.yml. The override applies until the next formal release. Change the key there by PR, then run apm-flow override rm ${e.id}.`);
+    for (const k of keysOfHome(e.value, "repo", key)) warnings.push(`runtime ${e.id}: ${k} has its home in .github/apm/config.yml. The override applies until the next formal release. Change the key there by PR, then run apm-flow override rm ${e.id}.`);
     const src = { layer: "runtime", id: e.id, until: e.until ?? null, by: e.by, reason: e.reason ?? "" };
     layers.push(src);
     const wrapped = {};

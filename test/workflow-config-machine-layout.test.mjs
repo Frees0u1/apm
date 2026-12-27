@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { sourceBadge, sourceSchema } from "../shared/panel.ts";
-import { identitySettings } from "../workflow/lib/config.mjs";
+import { identitySettings, loadConfig } from "../workflow/lib/config.mjs";
 import { machineProfilesDir, preferencesPath, settingsPath } from "../workflow/lib/config/paths.mjs";
 import { clearResolvedConfig, resolveConfig } from "../workflow/lib/config/resolve.mjs";
 import { readSettings, selectProfile } from "../workflow/lib/config/settings.mjs";
@@ -110,7 +110,7 @@ test("layers: kit, repo, settings, settings of the repository, profile, runtime,
   assert.match(resolveConfig(store, { runtime: false }).errors.join(), /profile top3: identity has its home in settings\.yml/);
 });
 
-test("selection errors: no profile, or a selected profile with no file, fail that repository only and name profile use", () => {
+test("selection errors: no profile, or a selected profile with no file, fail that repository only and name the settings key, not profile use", () => {
   const m = machine();
   m.settings("profiles:\n  default: top3\n  repos:\n    acme/gone: missing\n");
   m.profile("top3", "dispatch:\n  capacity:\n    implementer: 2\n");
@@ -119,9 +119,16 @@ test("selection errors: no profile, or a selected profile with no file, fail tha
   assert.deepEqual(resolveConfig(ok, { runtime: false }).errors, []);
   const e = resolveConfig(gone, { runtime: false }).errors.join();
   assert.match(e, /profile "missing" has no file/);
-  assert.match(e, /apm-flow profile use/);
-  // No selection at all: the layers hold no profile, and the load refuses with NO_PROFILE, which names profile use.
+  assert.match(e, /profiles\.repos\.acme\/gone or profiles\.default in settings\.yml/);
+  assert.doesNotMatch(e, /profile use/, "profile use would write active and move the repository to the old layout");
+  // No selection in an existing settings.yml: the load refuses with NO_PROFILE and names the key to edit.
+  m.settings("identity: app\n");
+  const root = tmp("apm-ml-git-");
+  spawnSync("git", ["init", "-q"], { cwd: root });
+  assert.throws(() => loadConfig(root, { env: m.env }), (err) => err.code === "NO_PROFILE" && /profiles\.default/.test(err.message) && !/profile use/.test(err.message));
+  // No selection and no settings.yml: the old message stays, because profile new and profile use are the way to a profile.
   fs.rmSync(settingsPath(m.env));
+  assert.throws(() => loadConfig(root, { env: m.env }), (err) => err.code === "NO_PROFILE" && /apm-flow profile use <name>/.test(err.message));
   assert.equal(ok.selection().name, null);
   assert.equal(resolveConfig(ok, { runtime: false }).profile, null);
 });
@@ -213,6 +220,33 @@ test("W8: an old override of a key whose home is the repository file applies; a 
   // A key of another home is still accepted, and an entry that is already there can be extended.
   assert.ok(store.addRuntime({ kind: "override", key: "dispatch.capacity.implementer", value: 1, by: "alice" }));
   assert.ok(store.extendRuntime("rt-0", "2999-01-01T00:00:00Z", { by: "alice" }));
+});
+
+test("W8 and the refusal also cover a value that reaches a repo-home key through a parent key", () => {
+  const m = machine();
+  m.settings("profiles:\n  default: top3\n");
+  m.profile("top3", "{}\n");
+  const { store } = m.repo("acme/widgets");
+  assert.throws(() => store.addRuntime({ kind: "override", key: "dispatch.backlog", value: { exclude: ["foo"] }, by: "alice" }), /"dispatch\.backlog\.exclude" is a repository fact/);
+  assert.throws(() => store.addRuntime({ kind: "override", key: "permissions", value: { trustedDomains: ["example.org"] }, by: "alice" }), /"permissions\.trustedDomains" is a repository fact/);
+  // A parent value that reaches only keys of another home is still accepted.
+  assert.ok(store.addRuntime({ kind: "override", key: "dispatch.backlog", value: { enabled: false }, by: "alice" }));
+  // An entry recorded by an older kit applies and warns for the key it reaches.
+  fs.writeFileSync(store.runtimeFile, JSON.stringify({ version: 1, entries: [{ id: "rt-p", kind: "override", key: "dispatch.backlog", value: { exclude: ["foo"] }, at: "2026-12-06T10:00:00Z", by: "alice" }] }));
+  const r = resolveConfig(store);
+  assert.deepEqual(r.config.dispatch.backlog.exclude, ["foo"]);
+  assert.ok(r.warnings.some((w) => w.startsWith("runtime rt-p: dispatch.backlog.exclude has its home in .github/apm/config.yml.")));
+});
+
+test("repoOnly leaves out the machine layers, so an invalid settings.yml is no fault of the repository file", () => {
+  const m = machine();
+  m.settings("identity: robot\nprofiles:\n  default: top3\n");
+  m.profile("top3", "{}\n");
+  const { store } = m.repo("acme/widgets");
+  assert.ok(resolveConfig(store, { runtime: false }).errors.length > 0);
+  const only = resolveConfig(store, { profile: null, runtime: false, repoOnly: true });
+  assert.deepEqual(only.errors, []);
+  assert.deepEqual(only.layers.map((l) => l.layer), ["kit", "repo"]);
 });
 
 test("cache: the layout, settings.yml and the selected profile file each make the next load fresh", () => {
