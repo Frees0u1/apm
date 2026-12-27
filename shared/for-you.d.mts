@@ -168,6 +168,9 @@ export type ForYouModel = {
 };
 
 export declare const FOR_YOU_CATEGORIES: readonly ForYouCategory[];
+
+/** The counts and the total of Needs you items. A card with a supervisor state `pending` or `handled` adds nothing. */
+export declare function countNeedsYou(items: readonly { category: ForYouCategory; supervisorStatus?: { state: string } }[]): { counts: ForYouCounts; total: number };
 export declare const IN_FLIGHT_STAGES: readonly InFlightStage[];
 
 export declare function queueCompare(
