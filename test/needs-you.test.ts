@@ -7,7 +7,7 @@ import { actionsLocked, CATEGORY_TAG, dropNeeds, entryFormOf, entryMatchKey, ent
 import { t } from "../client/i18n/index.ts";
 import { ruleGapDecideInput, ruleGapDraft } from "../client/recommendation.ts";
 import forYouZhCN from "../client/i18n/zh-CN/for-you.ts";
-import { classifyForYou } from "../shared/for-you.mjs";
+import { classifyForYou, countNeedsYou } from "../shared/for-you.mjs";
 import type { ForYou } from "../shared/panel.ts";
 
 test("either saved feed locks answers until both feeds are fresh", () => {
@@ -246,4 +246,39 @@ test("rule-gap card: the pattern field has labels in both catalogs", () => {
   assert.equal(t("needsYou.decision.patternFor", { id: "d-9" }), "Pattern to allow for d-9");
   assert.equal(t("needsYou.decision.patternCount", { count: 3 }), "Seen 3 times");
   assert.ok(forYouZhCN["needsYou.decision.patternFor"] && forYouZhCN["needsYou.decision.pattern"] && forYouZhCN["needsYou.decision.patternCount"]);
+});
+
+// A pending or handled supervisor card stays in the list and adds no count.
+const supItem = (key: string, category: string, state?: string) => ({ key, category, ...(state ? { supervisorStatus: { state } } : {}) });
+
+test("countNeedsYou: only escalated, failed, out-of-scope and no-status cards count; the total is the sum of the counts", () => {
+  const items = [supItem("a", "pr", "pending"), supItem("b", "pr", "handled"), supItem("c", "pr", "escalated"), supItem("d", "question", "failed"), supItem("e", "run", "out-of-scope"), supItem("f", "approval")];
+  const { counts, total } = countNeedsYou(items as never);
+  assert.deepEqual(counts, { pr: 1, question: 1, approval: 1, run: 1, followUp: 0 });
+  assert.equal(total, 4);
+  assert.deepEqual(countNeedsYou(items as never), { counts, total }, "the same input gives the same counts");
+  assert.equal(countNeedsYou(items.filter((i) => i.supervisorStatus?.state !== "pending" && i.supervisorStatus?.state !== "handled") as never).total, 4, "idle and copilot: every card counts");
+});
+
+test("countNeedsYou: a pending card that turns escalated, failed or out-of-scope adds one to its category and the total", () => {
+  const base = countNeedsYou([supItem("a", "pr", "pending")] as never);
+  assert.equal(base.total, 0);
+  for (const state of ["escalated", "failed", "out-of-scope"]) {
+    const next = countNeedsYou([supItem("a", "pr", state)] as never);
+    assert.equal(next.counts.pr, base.counts.pr + 1, state);
+    assert.equal(next.total, base.total + 1, state);
+  }
+});
+
+test("dropNeeds: a pending card keeps its place and adds no count; dropping a counted card lowers the total by one, dropping a pending one by none", () => {
+  const items = [supItem("a", "pr", "pending"), supItem("b", "pr", "escalated"), supItem("c", "question", "pending")];
+  const model = { items, handled: [], ...countNeedsYou(items as never) } as unknown as ForYou["needsYou"];
+  assert.equal(model.total, 1);
+  assert.equal(dropNeeds(model, (it) => it.key === "b").total, 0);
+  const dropPending = dropNeeds(model, (it) => it.key === "a");
+  assert.equal(dropPending.total, 1);
+  assert.equal(dropPending.items.length, 2);
+  const onlyPending = dropNeeds(model, (it) => it.key === "b");
+  assert.equal(onlyPending.items.length, 2, "a list with only pending cards still shows them");
+  assert.deepEqual(needsFilter(onlyPending.counts, "pr"), { chips: [], active: "all" }, "no counted category: no row, All is active");
 });
