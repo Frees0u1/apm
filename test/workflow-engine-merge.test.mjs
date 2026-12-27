@@ -190,7 +190,7 @@ test("merge step: a cleanup retry posts the stage comment once", async (t) => {
 });
 
 test("merge step: a PR with Closes, or with no reference to the issue, still closes it", async (t) => {
-  for (const [body, closes] of [["Closes #12", [12]], ["Refs #12\n\nCloses #12", [12]], ["Does a thing.", []]]) {
+  for (const [body, closes] of [["Closes #12", [12]], ["Refs #12\n\nCloses #12", [12]], ["Does a thing.", []], ["Closes #12 (lagging closing references)", []]]) {
     const gh = fakeGh({ body, closes });
     const { engine } = engineFor(t, gh);
     await mergeStep(engine, snapOf([prOf()]));

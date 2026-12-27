@@ -464,7 +464,9 @@ async function cleanUp(engine, gh, rec, facts) {
   let issue = null;
   // A merge of a stage: the PR refers to the issue (`Refs #n`) and does not close it, so the issue stays open and a
   // planner plans what is left (the same `apm:stage-accepted` record a stage card writes).
-  const stage = Boolean(rec.issue) && !(facts.closes || []).includes(rec.issue) && refersTo(facts.body, rec.issue, { title: facts.title ?? "" });
+  // A closing keyword in the body counts too, so a lagging GitHub read of the closing references never keeps a finished issue open.
+  const closing = rec.issue && ((facts.closes || []).includes(rec.issue) || new RegExp(`\\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\\s*:?\\s+#${rec.issue}\\b`, "i").test(facts.body ?? ""));
+  const stage = Boolean(rec.issue) && !closing && refersTo(facts.body, rec.issue, { title: facts.title ?? "" });
   if (rec.issue && stage) {
     await step(`keep issue #${rec.issue} open for the next stage`, () => {
       issue = gh.json("api", `repos/{owner}/{repo}/issues/${rec.issue}`) ?? null;
