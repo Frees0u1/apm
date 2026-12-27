@@ -670,6 +670,18 @@ if (scenario === "repos") {
     byRepo: [{ repo: REPO, needsYou, inFlight }, { repo: REPO2, needsYou: 2, inFlight: 1 }],
   };
 }
+// The autopilot scenario has one repository: its sidebar and byRepo carry the counted total of the For you model, so
+// the sidebar and the heading agree (a pending or handled card adds nothing).
+if (scenario === "autopilot") {
+  const { forYou } = initialForYou;
+  const needsYou = forYou.needsYou.total;
+  const inFlight = forYou.inFlight.length;
+  apmEvents["apm.sidebar"] = {
+    ...apmEvents["apm.sidebar"] as object,
+    repos: 1, engine: { running: 1, stopped: 0, error: 0 }, supervisor: { idle: 0, copilot: 0, autopilot: 1, offline: 0 },
+    needsYou, inFlight, byRepo: [{ repo: REPO, needsYou, inFlight }],
+  };
+}
 // The on-demand Runs sections (client/useRunsPaging.ts): the attention page holds the live feed's waiting run, and
 // the history pages the ended runs the live feed no longer carries. The first page reads with no `before`; a page
 // with a `before` reads older than it, and an unknown one restarts at the first page.
