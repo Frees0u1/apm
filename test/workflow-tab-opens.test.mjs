@@ -1,0 +1,72 @@
+// The kit side of the tab open log: the state's tabOpens accessor on both backends, `apm-flow stats --tabs`
+// (workflow/lib/tab-stats.mjs) and the follow-up role's permission for it. The records come from the board server
+// (server/tab-opens.ts, tested in test/tab-opens.test.ts). The memory backend opens no port, socket or directory.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { filesState } from "../workflow/lib/engine/state/files.mjs";
+import { memoryState } from "../workflow/lib/engine/state/memory.mjs";
+import { apmRules } from "../workflow/lib/manifest.mjs";
+import { NO_TAB_OPENS, tabsReport } from "../workflow/lib/tab-stats.mjs";
+import { dayFile } from "../shared/tab-opens.mjs";
+
+const DAY = 86_400_000;
+const T0 = Date.UTC(2026, 11, 20, 12, 0, 0);
+const good = (over = {}) => ({
+  tab: "Tasks", mode: null, repo: "acme/board", cold: true, first: "live", totalMs: 420, lastDataMs: 300, renderMs: 120,
+  rpcs: [{ name: "apm.board.prs", ms: 250, status: "ok" }], subs: [], ...over,
+});
+const totals = (rs) => rs.map((r) => r.totalMs);
+
+test("state: tabOpens lists the records since a time, oldest first, on the in-memory backend", () => {
+  const now = { t: T0 };
+  const state = memoryState({ now: () => now.t });
+  assert.deepEqual(state.tabOpens.list(), []);
+  state.tabOpens.append(good({ totalMs: 1 }));
+  now.t += 2 * DAY;
+  state.tabOpens.append(good({ totalMs: 2 }));
+  assert.deepEqual(totals(state.tabOpens.list()), [1, 2]);
+  assert.deepEqual(totals(state.tabOpens.list({ since: T0 + DAY })), [2]);
+});
+
+test("state: the files backend reads the day files the server wrote, skips a torn line and a missing folder", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tab-opens-"));
+  try {
+    const state = filesState(dir);
+    assert.deepEqual(state.tabOpens.list(), []);
+    const folder = path.join(dir, "tab-opens");
+    fs.mkdirSync(folder);
+    const line = (at, totalMs) => `${JSON.stringify({ at: new Date(at).toISOString(), ...good({ totalMs }) })}\n`;
+    fs.writeFileSync(path.join(folder, dayFile(T0 - DAY)), `${line(T0 - DAY, 1)}{"at":"torn`);
+    fs.writeFileSync(path.join(folder, dayFile(T0)), line(T0, 2));
+    fs.writeFileSync(path.join(folder, "notes.txt"), "x");
+    assert.deepEqual(totals(state.tabOpens.list()), [1, 2]);
+    assert.deepEqual(totals(state.tabOpens.list({ since: T0 })), [2]);
+    state.tabOpens.append(good({ totalMs: 3 }));
+    assert.equal(state.tabOpens.list().length, 3);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("stats --tabs: a text table, json, and one line with no records", () => {
+  const state = memoryState({ now: () => T0 });
+  assert.equal(tabsReport(state), NO_TAB_OPENS);
+  assert.deepEqual(JSON.parse(tabsReport(state, { json: true })), { since: null, count: 0, tabs: [] });
+  for (const ms of [100, 200, 300, 400]) state.tabOpens.append(good({ totalMs: ms, cold: ms === 100 }));
+  const text = tabsReport(state);
+  assert.match(text, /4 recorded/);
+  assert.match(text, /^Tasks\s+4\s+200\s+400\s+1\s+3\s+0\s+4$/m);
+  const json = JSON.parse(tabsReport(state, { json: true, since: T0 - DAY }));
+  assert.equal(json.since, new Date(T0 - DAY).toISOString());
+  assert.equal(json.tabs[0].p50Ms, 200);
+  assert.equal(tabsReport(state, { since: T0 + DAY }), NO_TAB_OPENS);
+});
+
+test("the follow-up role runs stats --tabs with no ask", () => {
+  const { allow, ask } = apmRules("follow-up");
+  assert.ok(allow.includes("stats"));
+  assert.ok(!ask.includes("stats") && !ask.includes("stats --tabs"));
+});

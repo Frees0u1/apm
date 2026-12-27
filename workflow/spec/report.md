@@ -120,6 +120,10 @@ The JSON output keeps its fields and adds `reviewed` (per PR and in `totals`). B
 
 Baseline before the conflict hold (PRs first handed over on or after 2026-12-11 UTC): 120 PRs, 3.33 implementer turns per PR (121 implement, 98 revise, 91 review-fix, 60 sync-main, 30 ci-fix), first handover to first verifier p50 7.4 min and p90 29.0 min, 139 of 360 handovers (39%) unverified. Re-measure with `apm-flow stats --flow --since <date>`.
 
+## Tab open metrics
+
+`apm-flow stats --tabs [--since <d>] [--json]` prints the board's tab open log ([`workflow/lib/tab-stats.mjs`](../lib/tab-stats.mjs)). The board server writes the log in `tab-opens/` of the state directory ([engine.md](engine.md)). The command reads only that folder: no GitHub data, no transcripts and no write. The default for `--since` is `14d`. For each tab, the text output gives the number of opens, the p50 and p90 of `totalMs`, and the counts of cold, warm, kept and live opens. The p50 and p90 use the nearest-rank method. `--json` prints `{ since, count, tabs }` with the same figures (`p50Ms`, `p90Ms`, `cold`, `warm`, `kept`, `live`). With no records, the text output is one line and `tabs` is empty. `stats` without `--tabs` prints what it printed before. `stats` is a read command for every worker role, so the follow-up role runs `stats --tabs` with no permission ask.
+
 ## Delivery metrics
 
 `apm-flow stats --json` includes a `delivery` block. Text output adds a "Delivery" section. With `--since all`, `delivery` is `null`.

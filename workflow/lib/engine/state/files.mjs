@@ -5,6 +5,7 @@ import path from "node:path";
 import { appendEvent, eventDayFiles, fileKey, listSourceDir, locked, migrateEvents, readEvents, readJson, readMigratedEvents, readRecords, writeJson } from "../store.mjs";
 import { utcDay } from "../../../../shared/helpers.mjs";
 import { ignore } from "../../../../shared/ignore.mjs";
+import { TAB_OPENS_DIR, dayFile, firstDayFile, isDayFile } from "../../../../shared/tab-opens.mjs";
 import { activitySource } from "./activity.mjs";
 import { buildState, byAdmitted, indexed, packable, runDay } from "./common.mjs";
 import { assertStateVersion, STATE_VERSION } from "./version.mjs";
@@ -559,6 +560,38 @@ export function filesState(dir, { store = null, now = () => Date.now(), lockTrie
         }
       }
       return out;
+    },
+    // The board server is the writer (server/tab-opens.ts, same layout); this one is for the interface's parity and tests.
+    appendTabOpen: (record, at) => {
+      check();
+      const folder = path.join(dir, TAB_OPENS_DIR);
+      fs.mkdirSync(folder, { recursive: true });
+      fs.appendFileSync(path.join(folder, dayFile(at)), `${JSON.stringify({ at: new Date(at).toISOString(), ...record })}\n`);
+    },
+    // Reads nothing it does not need: day files from the day of `sinceMs`. A torn line is skipped; a missing folder is no records.
+    readTabOpens: (sinceMs) => {
+      check();
+      const folder = path.join(dir, TAB_OPENS_DIR);
+      let names = [];
+      try {
+        names = fs.readdirSync(folder);
+      } catch (e) {
+        if (e.code !== "ENOENT") throw e;
+      }
+      const first = firstDayFile(sinceMs);
+      const out = [];
+      for (const name of names.filter((n) => isDayFile(n) && n >= first).sort()) {
+        for (const line of fs.readFileSync(path.join(folder, name), "utf8").split("\n")) {
+          if (!line.trim()) continue;
+          try {
+            const r = JSON.parse(line);
+            if (r && typeof r.at === "string" && Date.parse(r.at) >= sinceMs) out.push(r);
+          } catch (e) {
+            ignore("a torn tab open line is skipped", e);
+          }
+        }
+      }
+      return out.sort((a, b) => a.at.localeCompare(b.at));
     },
     migrate: () => {
       check();

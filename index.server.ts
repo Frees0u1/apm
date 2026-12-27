@@ -39,6 +39,8 @@ import { connectBoard } from "./server/paseo-connection";
 import { stateDirOf } from "./server/apm-paths.mjs";
 import { draftRequestSpec, ensureDraftWorkspace } from "./server/paseo-workspace.mjs";
 import { createWebhook, newWebhookSecret } from "./server/webhook";
+import { recordTabOpen } from "./server/tab-opens";
+import { tabOpenRecord } from "./shared/tab-open-contract";
 import { settingsRpc } from "@getpaseo/plugin";
 import { createWebBoard, type WebHandler, type WebHandlerDef, type WebSettingsStore } from "./server/web-board";
 import { webBuilder } from "./server/web-build";
@@ -338,6 +340,7 @@ export default function contribute(server: PluginServerContext) {
   handle(configGet, ({ repo }) => apm.config(repo));
   handle(configExplain, ({ repo, key }) => apm.explain(repo, key));
   handle(notifyLog, ({ repo }) => apm.notifyLog(repo));
+  handle(tabOpenRecord, ({ repo, record }) => { recordTabOpen(repo, record); return { ok: true as const }; });
   handle(outboxList, ({ repo }) => apm.outboxList(repo));
   handle(quotaHistory, ({ repo, provider }) => apm.quotaHistory(repo, provider));
   handle(runGet,({ repo, run }) => apm.run(repo, run));

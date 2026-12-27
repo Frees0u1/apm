@@ -478,7 +478,7 @@ The view adds no dependency.
 
 ### Tab opens
 
-The board records the time of each tab open in the client. Use these times to find where a slow open spends its time. `npm run bench:tabs` times the server reads only. The recorded times also cover the Paseo transport and the render.
+The board records the time of each tab open in the client. Use these times to find where a slow open spends its time. `npm run bench:tabs` times the server reads only. The recorded times also cover the Paseo transport and the render. The board server keeps the times over days (see Server log below).
 
 To read the times, press **Settings**, then **About**. The last group, **Tab opens**, lists the last 20 opens of this session, newest first. A row names the tab and the repository. Agents shows **Agents · Full flow** or **Agents · Lite**. A switch between the two modes starts a new open. A tab switch, a switch to another repository, a return from a page such as Settings and a return to the board screen also start a new open. The first open of the board is recorded too.
 
@@ -491,7 +491,22 @@ An open starts when the view or the repository changes. It ends when the first c
 
 A row lists only the reads and subscriptions that the tab of the open waits for. A read that the shell starts for every tab, such as the poll of the pull request list while Docs is open, is not listed. A subscription that was already running before the open began is not listed either, because the open did not start it. The one exception is the For you feed: when it already held data at the open, the row shows `cached`. When it was still in flight or had failed, the row does not show `cached`, and the wait counts as render time. A read or a subscription that starts after the first drawn content, such as a background refresh, is not recorded. A read that answers late stays in the row of the open that started it. An open without drawn content shows `not drawn`, and its unfinished reads show `pending`.
 
-To copy the times, press **Copy diagnostics** in About. The text ends with the same list. It holds tab names, repository names, numbers, read names and status words only. The times stay in memory. A reload of the board clears them. The recording adds no request to the server and changes no state in a tab.
+To copy the times, press **Copy diagnostics** in About. The text ends with the same list. It holds tab names, repository names, numbers, read names and status words only. The list in About stays in memory. A reload of the board clears it. The recording changes no state in a tab.
+
+**Server log.** The board also sends each finished open to the board server. An open is finished when it draws its first content. An open that never draws sends nothing. A failed send changes nothing in the board. The send is not part of any open. The server keeps the records for later reading. It writes one JSON line for each open in `tab-opens/<UTC day>.jsonl` in the state directory of the repository. A repository with no state directory on this host keeps no log, and the server never creates the directory. The log keeps at most 14 days and at most 2000 records for each day. On the first write of a UTC day, the server deletes the day files that are older than 14 days.
+
+Each record holds only these fields. The server drops a record that fails one of them. It also drops a record of another repository.
+
+- `at`: the time that the server stores the record.
+- `tab`: the tab name, as in About.
+- `mode`: `full` or `lite` for Agents, else `null`.
+- `repo`: the repository name.
+- `cold`: `true` for the first open of a tab and repository after the board loads, `false` for a later open (warm). `npm run bench:tabs` uses the same terms.
+- `first`: `kept` when any part of the open was `cached`, else `live`.
+- `totalMs`, `lastDataMs` and `renderMs`: whole milliseconds, from 0 to 600000.
+- `rpcs` and `subs`: the name, the time and the status word of each read and each subscription.
+
+To read the log, run `apm-flow stats --tabs [--since <d>] [--json]`. The default for `--since` is `14d`. The command reads the state directory only. It reads no GitHub data and writes nothing. It prints, for each tab, the number of opens, the p50 and p90 of the total time, and the cold, warm, kept and live counts. With no records, it prints one line that says so. The follow-up role can run the command with no permission ask, so a follow-up can compare the figures over days.
 
 ### Kept data
 
