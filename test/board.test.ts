@@ -4,7 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { acceptRefusal, requestChangesPayload, requestChangesRefusal, newestPhase, designSinceOf, designMayWait, blockerOf, bodyExcerpt, changesRequested, checksOf, cardVerdict, trustedLogins, verdictComment, verdictOf, ghErrorText, selfApproved, labelEdits, mergeRepos, parseRepos, placePr, prColumn, prLinkedIssues, renderTemplate, signedOut } from "../server/logic.ts";
 import { splitTrackers } from "../shared/trackers.ts";
-import { BLOCKED_TEMPLATE, breakdownOf, epicOf, keyOf, type Issue, activeImplementerRun, boardColumns, canMove, canMoveTo, columnOf, DEFAULT_STATES, DEFAULT_WORKFLOW, dropTarget, requestChangesPr, STALE_HEAD, ISSUE_CARD_ACTIONS_ORDER, issuePrimaryAction, issueStage, linkedPrForIssue, moveRefusal, importLegacy, closingWorkFor, issueSheetActions, pausedLine, pausedWorkFor, progressPercent, runWorkControls, workControls, markerRegex, settingsSchema, STALE_DESIGN, startWorkRefusal, unblockProblem, unblockTarget, uniqRepos, upgradeConfig, workflowSchema, workingRunForIssue, type EngineStatus, type Inbox, type Pr, type RepoEngineSnapshot, type RunRow, type RuntimeEntry } from "../shared/contracts.ts";
+import { BLOCKED_TEMPLATE, breakdownOf, epicOf, issueSchema, keyOf, type Issue, activeImplementerRun, boardColumns, canMove, canMoveTo, columnOf, DEFAULT_STATES, DEFAULT_WORKFLOW, dropTarget, requestChangesPr, STALE_HEAD, ISSUE_CARD_ACTIONS_ORDER, issuePrimaryAction, issueStage, linkedPrForIssue, moveRefusal, importLegacy, closingWorkFor, issueSheetActions, pausedLine, pausedWorkFor, progressPercent, runWorkControls, workControls, markerRegex, settingsSchema, STALE_DESIGN, startWorkRefusal, unblockProblem, unblockTarget, uniqRepos, upgradeConfig, workflowSchema, workingRunForIssue, type EngineStatus, type Inbox, type Pr, type RepoEngineSnapshot, type RunRow, type RuntimeEntry } from "../shared/contracts.ts";
 import { alreadyRunningDescription, waitForRunAgent } from "../client/startWorkFlow.ts";
 import { t as translate } from "../client/i18n/index.ts";
 import { parseLegacy } from "../server/config.ts";
@@ -636,20 +636,23 @@ test("Tasks card primary button: state-to-button table, custom states, Blocked w
   assert.equal(breakdownOf(null), null);
 
   // An epic has no primary button, in any state; epicOf lists its items from the tracker checklist.
-  const epic = { done: 0, total: 1, items: [{ number: 11, title: "A", state: "Ready", breakdown: null }] };
+  const epic = { parked: false, done: 0, total: 1, items: [{ number: 11, title: "A", state: "Ready", breakdown: null }] };
   assert.equal(issuePrimaryAction({ ...issue("Backlog"), epic }, K, engine()), null);
   assert.equal(issuePrimaryAction({ ...issue("Blocked", { blocker }), epic }, K, engine()), null);
   const open = new Map([[11, { title: "A now", state: "Ready", breakdown: null }], [12, { title: "B", state: "Blocked", breakdown: { done: 1, total: 2 } }]]);
   assert.deepEqual(epicOf(`${checklist}- [x] #14 Gone <!-- apm:child D -->\n`, open), {
-    done: 1, total: 3, items: [
+    parked: false, done: 1, total: 3, items: [
       { number: 11, title: "A now", state: "Ready", breakdown: null },
       { number: 12, title: "B", state: "Blocked", breakdown: { done: 1, total: 2 } },
       { number: 14, title: "Gone", state: "closed", breakdown: null },
     ],
   });
   // A hand-filed epic has no checklist: it is still an epic (no button), with no items.
-  assert.deepEqual(epicOf("No checklist.", open), { done: 0, total: 0, items: [] });
-  assert.deepEqual(epicOf(null, open), { done: 0, total: 0, items: [] });
+  assert.deepEqual(epicOf("No checklist.", open), { parked: false, done: 0, total: 0, items: [] });
+  assert.deepEqual(epicOf(null, open), { parked: false, done: 0, total: 0, items: [] });
+  // The Epic:Parked label sets parked; an issue with no such label, and data with no field, read as released.
+  assert.equal(epicOf(checklist, open, true).parked, true);
+  assert.equal(issueSchema.shape.epic.parse({ done: 0, total: 0, items: [] })?.parked, false);
   assert.equal(issuePrimaryAction({ ...issue("Backlog"), epic: epicOf("No checklist.", open) }, K, engine()), null);
   // The epic card's percent: rounded, and none for an epic with no items.
   assert.deepEqual([[0, 3], [1, 3], [2, 3], [3, 3], [0, 0]].map(([d, t]) => progressPercent(d, t)), [0, 33, 67, 100, null]);
@@ -901,7 +904,7 @@ test("designMayWait: only an idle, unblocked PendingDesign draft can show the de
 
 test("splitTrackers puts epics and standalone split parents in trackers, hides Backlog and Blocked epic items, and fails open without data (#2205 AC-1, AC-2, AC-4)", () => {
   const card = (repo: string, number: number, state: string | null, over: Partial<Pick<Issue, "epic" | "breakdown">> = {}) => ({ repo, number, state, epic: null, breakdown: null, ...over });
-  const epicOn = (items: [number, string][]) => ({ done: 0, total: items.length, items: items.map(([number, state]) => ({ number, title: `T${number}`, state, breakdown: null })) });
+  const epicOn = (items: [number, string][]) => ({ parked: false, done: 0, total: items.length, items: items.map(([number, state]) => ({ number, title: `T${number}`, state, breakdown: null })) });
   const issues = [
     card("b/r", 12, "Ready"), card("a/r", 30, "Backlog", { epic: epicOn([[12, "Ready"], [13, "Backlog"], [14, "Blocked"], [15, "Working"]]) }),
     card("a/r", 13, "Backlog"), card("a/r", 14, "Blocked", { breakdown: { done: 0, total: 2 } }), card("a/r", 15, "Working"), card("a/r", 12, "Ready"),

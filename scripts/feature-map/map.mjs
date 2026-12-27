@@ -29,8 +29,8 @@ export const GROUPS = [
     view: "Task card", file: "TaskBoard.tsx", component: "IssueCard",
     controls: [["Move", "{t(\"tasks.card.moveA11y\", { number: issue.number })}"], ["Primary action", "{primaryA11y}"]],
   },
-  // The epic's block on a task card: progress and item rows only, no control.
-  { view: "Epic line", file: "WaitingChip.tsx", component: "EpicLine", controls: [] },
+  // The epic's block on a task card: progress and item rows, and the Released or Parked switch (a chip with no write on the read-only preview).
+  { view: "Epic line", file: "WaitingChip.tsx", component: "EpicLine", controls: [["Epic switch", '{t("tasks.epic.switch", { n: number })}']] },
   { view: "Blocked preview", file: "TaskBoard.tsx", component: "BlockedPreview", controls: [["Open blocked reason", "{t(\"tasks.blockedPreview.a11y\", { ref: refOf(issue, multi) })}"]] },
   {
     view: "Blocked sheet", file: "TaskBoard.tsx", component: "BlockedSheet", sheets: [["Blocked sheet", "{issue ? `${issue.title} ${refOf(issue, multi)}` : t(\"tasks.blocked.title\")}"]],

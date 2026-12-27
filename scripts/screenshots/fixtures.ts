@@ -204,11 +204,16 @@ const out = {
       issue(47, "Webhook retries during the release freeze", "Blocked"),
       issue(48, "Rework the notification settings", "Blocked", { breakdown: { done: 1, total: 3 } }),
       // An epic is in Backlog and shows in the Trackers section. Its Backlog and Blocked items show on its card only. Its Ready item also stays in Ready.
-      issue(40, "Board redesign", "Backlog", { epic: { done: 1, total: 4, items: [
+      // A released epic (the first) and a parked one (the second): the epic switch shows each value.
+      issue(40, "Board redesign", "Backlog", { epic: { parked: false, done: 1, total: 4, items: [
         { number: 36, title: "Group cards by repository", state: "closed", breakdown: null },
         { number: 41, title: "Export the board as CSV", state: "Backlog", breakdown: null },
         { number: 43, title: "Retry a failed webhook delivery", state: "Ready", breakdown: null },
         { number: 48, title: "Rework the notification settings", state: "Blocked", breakdown: { done: 1, total: 3 } },
+      ] } }),
+      issue(56, "Permissions rework", "Backlog", { epic: { parked: true, done: 0, total: 2, items: [
+        { number: 57, title: "Group allow rules by program", state: "Backlog", breakdown: null },
+        { number: 58, title: "Explain a refused command", state: "Backlog", breakdown: null },
       ] } }),
       // A standalone split parent (no epic): Blocked, with its child progress, in the Trackers section.
       issue(50, "Split the import pipeline", "Blocked", { breakdown: { done: 0, total: 2 } }),
@@ -588,6 +593,7 @@ const apmEvents = {
     { id: "h1", kind: "hold", at: ago(2 * 3600_000), by: "maintainer", reason: "release freeze", issue: 47, paused: true },
     { id: "h2", kind: "hold", at: ago(40 * minute), by: "supervisor", reason: "stall hold (decision d-245) held until pr-merged #951", pr: 930, title: "Board: show held PRs in their own section", decision: "d-245", release: { signal: "pr-merged", target: 951, since: ago(40 * minute) } },
   ], error: null }),
+  "apm.epic.park": { issue: 40, parked: true, changed: true },
   "apm.work.pause": { ok: true, message: "pause recorded; the engine stops its runs at its next tick" },
   "apm.work.resume": { ok: true, message: "resume recorded" },
   "apm.work.close": { ok: true, message: "close recorded" },

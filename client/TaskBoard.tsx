@@ -16,6 +16,7 @@ import { moveDirection, recordTravel } from "./motion";
 import { Btn, Chip, INPUT_FONT_COMPACT, InlineError, MONO, msg, open, PickRow, Sheet, useLastValue, useUi, Press, Card, Empty } from "./kit";
 import { useLatest } from "./useLatest";
 import { Meta, StateMark } from "./Marks";
+import { epicPark as epicParkRpc, epicSwitchMode } from "../shared/epic-park";
 import { BreakdownLine, EpicLine, useIssueWaiting, WaitingChip } from "./WaitingChip";
 import { OpenApmContext, OpenRunsContext, RepoEnginesContext } from "./RepoEngines";
 import { AgentRow, AgentsProvider, useLiveAgentId } from "./Agents";
@@ -56,6 +57,7 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
   const move = useRpc(moveIssue);
   const start = useRpc(startWork);
   const manualToggle = useRpc(toggleManual);
+  const epicPark = useRpc(epicParkRpc);
   const pauseWork = useRpc(workPause);
   const resumeWork = useRpc(workResume);
   // Pause and Resume only record the request: the engine acts at its next tick, and the CLI's words say so.
@@ -103,6 +105,18 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
   const handBack = useHandBack({ onFallback: (target) => manualMut.mutate({ repo: target.repo, number: target.number, manual: false }) });
   const togglingManual = useMutationState({
     filters: { mutationKey: ISSUE_MANUAL, status: "pending" },
+    select: (m) => keyOf(m.state.variables as { repo: string; number: number }),
+  });
+  // The epic switch is never optimistic: the card shows the value the list reports, so a refusal leaves it unchanged.
+  const parkMut = useMutation({
+    mutationKey: EPIC_PARK,
+    mutationFn: (v: { repo: string; number: number; parked: boolean }) => epicPark(v),
+    onSuccess: (r, v) => toast.show(t(epicDoneKey(r.changed, v.parked), { number: v.number }), { variant: "success" }),
+    onError: (e, v) => toast.error(t(v.parked ? "tasks.epic.parkFailed" : "tasks.epic.releaseFailed", { number: v.number, error: msg(e) })),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["apm", "issues"] }),
+  });
+  const parkingEpics = useMutationState({
+    filters: { mutationKey: EPIC_PARK, status: "pending" },
     select: (m) => keyOf(m.state.variables as { repo: string; number: number }),
   });
   const mut = useMutation({
@@ -227,6 +241,7 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
         render={(i: Issue) => (
           <IssueCard issue={i} icon={{ shape: stateShape(i.state === null ? null : columnOf(i.state, statesOf(i)), blockedLabels), family: i.state === null ? null : families.get(columnOf(i.state, statesOf(i))) ?? null, label: i.state === null ? t("tasks.state.none") : columnTitle(columnOf(i.state, statesOf(i)), t) }} states={statesOf(i)} stage={issueStage(i.state, statesOf(i))} working={i.state !== null && columnOf(i.state, statesOf(i)) === "Working"} blocked={!readOnly && !!blocked && i.state === blocked} readOnly={readOnly}
             pausing={pausing.includes(keyOf(i))} onResume={() => workWrite(i, "Resume")}
+            parking={parkingEpics.includes(keyOf(i))} onPark={(parked) => parkMut.mutate({ repo: i.repo, number: i.number, parked })}
             moving={moving.includes(keyOf(i))} starting={starting.includes(keyOf(i))} prs={prs} openAgent={openAgent}
             onMove={() => dispatch({ type: "openMove", key: keyOf(i) })} onReady={() => moveTo(keyOf(i), "Ready")} onStart={() => startMut.mutate({ repo: i.repo, issue: i.number, from: i.state })}
             onOpenBlocked={() => dispatch({ type: "openBlocked", key: keyOf(i) })} onOpenReview={onOpenReview}
@@ -286,6 +301,12 @@ export const NO_SUPERVISORS: { repo: string; agentId: string }[] = [];
 const ISSUE_MOVE = ["apm", "issue-write", "move"];
 const ISSUE_REPLY = ["apm", "issue-write", "reply"];
 const ISSUE_MANUAL = ["apm", "issue-write", "manual"];
+// Not under "issue-write": the epic switch is not optimistic, so it refetches after each write by itself.
+const EPIC_PARK = ["apm", "epic-park"];
+function epicDoneKey(changed: boolean, parked: boolean) {
+  if (!changed) return "tasks.epic.unchanged";
+  return parked ? "tasks.epic.parkedDone" : "tasks.epic.releasedDone";
+}
 const refetchAfterLastWrite = (qc: QueryClient) =>
   qc.isMutating({ mutationKey: ["apm", "issue-write"] }) <= 1 ? qc.invalidateQueries({ queryKey: ["apm", "issues"] }) : undefined;
 type MoveVars = { repo: string; number: number; to: string; from: string | null; reason?: string; needed?: string; inDialog?: boolean };
@@ -348,6 +369,9 @@ function IssueCard(p: {
   prs: Pr[]; openAgent?: (agentId: string) => void; pausing: boolean;
   // The card comes from the local preview: no drag, Move or primary action; the title link still opens GitHub.
   readOnly: boolean;
+  // An epic's park or release is being written: its switch is disabled until the list is read again.
+  parking: boolean;
+  onPark(parked: boolean): void;
   onResume(): void;
   onMove(): void; onReady(): void; onStart(): void; onOpenBlocked(): void; onOpenReview(pr: Pr | null): void; onDragStart(): void; onDragEnd(): void;
 }) {
@@ -418,7 +442,7 @@ function IssueCard(p: {
           <View style={{ flex: 1 }}><TitleLink title={issue.title} url={issue.url} label={t("tasks.card.openIssue", { ref: refOf(issue, multi) })} /></View>
         </View>
         <IssueTags issue={issue} />
-        {issue.epic ? <><EpicLine epic={issue.epic} />{p.blocked && issue.blocker ? <BlockedPreview issue={issue} onOpen={p.onOpenBlocked} /> : null}</> : (p.blocked || p.readOnly) && issue.breakdown ? <BreakdownLine breakdown={issue.breakdown} /> : p.blocked ? <BlockedPreview issue={issue} onOpen={p.onOpenBlocked} /> : null}
+        {issue.epic ? <><EpicLine epic={issue.epic} number={issue.number} mode={epicSwitchMode(p.readOnly, p.parking)} onPark={p.onPark} />{p.blocked && issue.blocker ? <BlockedPreview issue={issue} onOpen={p.onOpenBlocked} /> : null}</> : (p.blocked || p.readOnly) && issue.breakdown ? <BreakdownLine breakdown={issue.breakdown} /> : p.blocked ? <BlockedPreview issue={issue} onOpen={p.onOpenBlocked} /> : null}
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2], minHeight: 24 }}>
           <Meta shrink label={t("tasks.card.updated", { ref: refOf(issue, multi), age: age(issue.updatedAt) })}>#{issue.number}</Meta>
           {stage ? <Chip label={stage} /> : null}

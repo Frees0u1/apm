@@ -453,6 +453,7 @@ export const issueSchema = z.object({
   breakdown: z.object({ done: z.number().int().min(0), total: z.number().int().min(1) }).nullable().default(null),
   // An open Epic (the Epic label): its items and how many are closed, each item with its state and its own children's progress.
   epic: z.object({
+    parked: z.boolean().default(false), // the Epic:Parked label; older data has no field and reads as released
     done: z.number().int().min(0),
     total: z.number().int().min(0), // 0: a hand-filed epic whose body has no tracker checklist
     items: z.array(z.object({
@@ -478,10 +479,11 @@ const epicLines = (body: string | null | undefined) => [...String(body ?? "").ma
 // Mode label of a tracker above split items: the engine starts no workers on it (workflow/lib/protocol.mjs EPIC_LABEL).
 export const EPIC_LABEL = "Epic";
 export const epicItemNumbers = (body: string | null | undefined): number[] => epicLines(body).map((m) => Number(m[1]));
-// Call it for an issue with the Epic label only: the label makes the epic, so a body with no checklist gives no items.
+// Call it for an issue with the Epic label only: the label makes the epic, so a body with no checklist gives no items. parked: it also has Epic:Parked.
 export function epicOf(
   body: string | null | undefined,
   open: ReadonlyMap<number, { title: string; state: string | null; breakdown: Issue["breakdown"] }>,
+  parked = false,
 ): NonNullable<Issue["epic"]> {
   const items = epicLines(body).map((m) => {
     const n = Number(m[1]);
@@ -490,7 +492,7 @@ export function epicOf(
       ? { number: n, title: o.title, state: o.state ?? "open", breakdown: o.breakdown }
       : { number: n, title: m[2], state: "closed", breakdown: null };
   });
-  return { done: items.filter((i) => i.state === "closed").length, total: items.length, items };
+  return { parked, done: items.filter((i) => i.state === "closed").length, total: items.length, items };
 }
 // The share of done items as a whole percent, for an epic's progress; null when there are no items.
 export const progressPercent = (done: number, total: number): number | null => total ? Math.round((100 * done) / total) : null;
