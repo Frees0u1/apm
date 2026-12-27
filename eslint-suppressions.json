@@ -169,7 +169,7 @@
   },
   "client/applied.ts": {
     "no-nested-ternary": {
-      "count": 3
+      "count": 2
     }
   },
   "client/engine-text.ts": {
