@@ -77,10 +77,13 @@ export function ruleGapDraft(d: { context?: { pattern?: string | null } | null }
 // The fields a card sends with `apm.decide` besides the id: the option, and for Allow on a rule-gap card the trimmed
 // pattern from the field. Returns null when Allow has a blank pattern (the card keeps Allow off). Ignore and every
 // other card send no pattern.
-export function ruleGapDecideInput(d: { kind: string }, optionId: string, draft: string): { option: string; pattern?: string } | null {
+// An unedited Allow sends no pattern, so the engine applies the pattern of the card as before (it refuses a pattern
+// that it would not propose itself, for example one for `npx`).
+export function ruleGapDecideInput(d: { kind: string; context?: { pattern?: string | null } | null }, optionId: string, draft: string): { option: string; pattern?: string } | null {
   if (d.kind !== "rule-gap" || optionId !== "allow") return { option: optionId };
   const pattern = draft.trim();
-  return pattern ? { option: optionId, pattern } : null;
+  if (!pattern) return null;
+  return pattern === (d.context?.pattern ?? "").trim() ? { option: optionId } : { option: optionId, pattern };
 }
 
 // How the decision card groups its options: the comparable choices stay open, the workflow controls (Reply, Park,

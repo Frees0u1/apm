@@ -183,6 +183,10 @@ test("rule-gap card: the field is prefilled, Allow sends the trimmed pattern, Ig
   // Allow: trimmed edited pattern; a blank draft turns Allow off.
   assert.deepEqual(ruleGapDecideInput(gap, "allow", "  uv run pytest tests/*  "), { option: "allow", pattern: "uv run pytest tests/*" });
   assert.equal(ruleGapDecideInput(gap, "allow", "   "), null);
+  // An unedited draft (also with spaces around it) sends no pattern: the engine applies the pattern of the card, which it
+  // would refuse as an edit for a shape such as `npx tsc`.
+  assert.deepEqual(ruleGapDecideInput(gap, "allow", "uv run pytest *"), { option: "allow" });
+  assert.deepEqual(ruleGapDecideInput(gap, "allow", " uv run pytest * "), { option: "allow" });
   // Ignore sends no pattern, even with a blank draft.
   assert.deepEqual(ruleGapDecideInput(gap, "ignore", ""), { option: "ignore" });
   // Another kind of card never sends a pattern.
