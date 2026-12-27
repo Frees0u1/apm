@@ -71,11 +71,12 @@ export function PermissionSettings({ repo, view, toast, onChanged }: { repo: str
   );
 }
 
-function Chip({ on, label, onPress }: { on: boolean; label: string; onPress(): void }) {
+// A radio chip: the role tabs and the choice groups of the entry sheet, and the editor of a permission card (client/NeedsYou.tsx).
+export function Chip({ on, label, onPress, disabled }: { on: boolean; label: string; onPress(): void; disabled?: boolean }) {
   const { c } = useUi();
   return (
-    <Pressable accessibilityRole="radio" accessibilityLabel={label} aria-checked={on} onPress={onPress}
-      style={{ height: 28, paddingHorizontal: space[3], borderRadius: radius.control, borderWidth: 1, justifyContent: "center", borderColor: on ? c.border : "transparent", backgroundColor: on ? c.surface0 : "transparent" }}>
+    <Pressable accessibilityRole="radio" accessibilityLabel={label} aria-checked={on} accessibilityState={{ checked: on, disabled: !!disabled }} disabled={disabled} onPress={onPress}
+      style={{ height: 28, paddingHorizontal: space[3], borderRadius: radius.control, borderWidth: 1, justifyContent: "center", opacity: disabled ? 0.4 : 1, borderColor: on ? c.border : "transparent", backgroundColor: on ? c.surface0 : "transparent" }}>
       <Text style={{ fontSize: type.body.fontSize, fontWeight: on ? "600" : "500", color: on ? c.foreground : c.foregroundMuted }}>{label}</Text>
     </Pressable>
   );

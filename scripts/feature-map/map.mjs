@@ -129,6 +129,11 @@ export const GROUPS = [
       ["Cancel", '{t("common.cancel")}'],
     ],
   },
+  { view: "Needs you", file: "NeedsYou.tsx", component: "EditEntryButton", controls: [["Edit entry", '{t("needsYou.permission.editEntryA11y", { pattern: q.pattern })}']] },
+  {
+    view: "Needs you", file: "NeedsYou.tsx", component: "EntryEditorBody",
+    controls: [["Entry pattern", '{t("settings.perm.pattern")}'], ["Save entry", '{t("needsYou.permission.entrySave")}'], ["Cancel entry", '{t("common.cancel")}']],
+  },
   {
     view: "Needs you", file: "NeedsYou.tsx", component: "DecisionCard",
     controls: [
