@@ -14,7 +14,7 @@ import { askSchema } from "../shared/panel.ts";
 import { engineRead } from "../workflow/lib/engine/reads.mjs";
 import { createRun, readRun } from "../workflow/lib/engine/runs.mjs";
 import { answerSupervisorPermission, brokerSupervisor } from "../workflow/lib/engine/supervisor-agent.mjs";
-import { readSession } from "../workflow/lib/supervisor-session.mjs";
+import { editSession, readSession } from "../workflow/lib/supervisor-session.mjs";
 import { pendingPermissions } from "../workflow/lib/engine/panel.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
@@ -226,21 +226,65 @@ test("held answers give a brief and at most one exact retry", async (t) => {
   assert.equal(s.responses.at(-1).response.behavior, "deny");
 });
 
+test("a repeated request keeps its allow and a later deny cancels an unused grant", async (t) => {
+  const s = setup(t);
+  const engine = { ...s, now: () => T0 };
+  const run = (id, backend = s.backend) => brokerSupervisor(engine, {
+    handle: { agentId: AUTH }, view: { labels: { "apm.role": "supervisor" }, requests: [{ ...HOOK, id }] },
+  }, backend);
+  const answer = (id, word) => answerSupervisorPermission(engine, id, word, { by: "alice" });
+  await run("a");
+  await answer("a", "once");
+  await Promise.all([run("retry"), run("retry")]);
+  assert.ok(s.responses.slice(1).every((r) => r.response.behavior === "allow"));
+  assert.equal(readSession(s.dir).asyncCards.retry, undefined);
+  editSession(s.dir, (cur) => ({ ...cur, permissions: null }), T0);
+  await run("retry");
+  assert.equal(s.responses.at(-1).response.behavior, "allow");
+  await run("b");
+  await run("c");
+  await answer("b", "always");
+  await answer("c", "deny");
+  await run("d");
+  assert.equal(s.responses.at(-1).response.behavior, "deny");
+});
+
+test("a busy lock after delivery keeps the reservation and does not abort the pass", async (t) => {
+  const s = setup(t);
+  const engine = { ...s, now: () => T0 };
+  const run = (id, backend) => brokerSupervisor(engine, {
+    handle: { agentId: AUTH }, view: { labels: { "apm.role": "supervisor" }, requests: [{ ...HOOK, id }] },
+  }, backend);
+  await run("a", s.backend);
+  await answerSupervisorPermission(engine, "a", "once", {});
+  const mutex = path.join(s.dir, "supervisor.claiming");
+  assert.equal(await run("retry", { async respondToPermission() {
+    fs.writeFileSync(mutex, `${T0} 1 busy`);
+  } }), 0);
+  fs.rmSync(mutex);
+  await run("retry", s.backend);
+  await run("another", s.backend);
+  assert.deepEqual(s.responses.map((r) => r.response.behavior), ["deny", "allow", "deny"]);
+});
+
 test("held questions and tools give answers without shell grants", async (t) => {
   const s = setup(t);
   const engine = { ...s, now: () => T0 };
   const requests = [
     { id: "question", name: "AskUserQuestion", input: { questions: [{ question: "Which?", options: [] }] } },
     { id: "tool", name: "mcp__example__send", input: {} },
+    { id: "array", name: "Bash", input: { command: ["curl", "https://example.com"] } },
   ];
   assert.equal(await brokerSupervisor(engine, { handle: { agentId: AUTH }, view: { labels: { "apm.role": "supervisor" }, requests } }, s.backend), 0);
-  assert.deepEqual(s.responses.map((r) => r.response.behavior), ["deny", "deny"]);
+  assert.deepEqual(s.responses.map((r) => r.response.behavior), ["deny", "deny", "deny"]);
   await assert.rejects(answerSupervisorPermission(engine, "question", "once", {}), { code: "INVALID_ANSWER" });
   await answerSupervisorPermission(engine, "question", "answer", { answers: { "Which?": "Blue" } });
   await answerSupervisorPermission(engine, "tool", "always", {});
+  await answerSupervisorPermission(engine, "array", "once", {});
   const lock = readSession(s.dir);
   assert.match(lock.briefQueue[0].text, /Blue/);
-  assert.match(lock.briefQueue[1].text, /example.*send/);
+  assert.match(lock.briefQueue[1].text, /example.*send.*no retry permission/);
+  assert.match(lock.briefQueue[2].text, /no retry permission/);
   assert.ok(Object.values(lock.asyncCards).every((card) => !card.expires));
 });
 

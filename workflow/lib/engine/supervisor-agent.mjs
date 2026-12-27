@@ -367,8 +367,7 @@ function supervisorDecider(engine, { supMode, authorized, agentId, running, prov
 const GRANT_MS = 24 * 60 * 60 * 1000;
 
 function updateCards(engine, change) {
-  const result = editSession(engine.dir, change, engine.now());
-  if (!result.ok) throw new Error("Supervisor session is busy. Retry the request.");
+  editSession(engine.dir, change, engine.now(), 20);
 }
 
 // Reserve a literal line before the asynchronous send. Only the sender can release it.
@@ -378,10 +377,11 @@ function claimCommand(engine, agentId, q, command, d) {
   updateCards(engine, (cur) => {
     if (!isAuthorizedAgent(engine.dir, agentId)) return;
     const cards = cur?.asyncCards ?? {};
-    id = Object.keys(cards).find((key) => {
-      const c = cards[key];
-      return c.agentId === agentId && c.command === command && c.expires > engine.now() && !c.claim;
-    });
+    const matchesLine = (c) => c.agentId === agentId && c.command === command;
+    const keys = Object.keys(cards);
+    id = keys.find((key) => matchesLine(cards[key]) && (cards[key].claim === q.id || cards[key].used === q.id));
+    if (id || Object.hasOwn(cards, q.id)) return;
+    id = keys.find((key) => matchesLine(cards[key]) && cards[key].expires > engine.now() && !cards[key].claim);
     if (!id) return;
     return { ...cur, asyncCards: { ...cards, [id]: { ...cards[id], claim: q.id } } };
   });
@@ -389,11 +389,22 @@ function claimCommand(engine, agentId, q, command, d) {
   return {
     ...d, decision: "approve", rule: "supervisor-once", response: { behavior: "allow", ...actionFor(q, "allow") },
     finishClaim(sent) {
-      updateCards(engine, (cur) => {
-        const card = cur.asyncCards?.[id];
-        if (card?.claim !== q.id) return;
-        return { ...cur, asyncCards: { ...cur.asyncCards, [id]: { ...card, claim: null, expires: sent ? null : card.expires } } };
-      });
+      try {
+        updateCards(engine, (cur) => {
+          const card = cur.asyncCards?.[id];
+          if (card?.claim !== q.id) return;
+          const next = { ...card, claim: null };
+          if (sent || cur.permissions?.seen?.[q.id] === "approve") {
+            next.expires = null;
+            next.used = q.id;
+          }
+          return { ...cur, asyncCards: { ...cur.asyncCards, [id]: next } };
+        });
+      } catch (error) {
+        if (error.code !== "BUSY") throw error;
+        // The durable claim still reserves this ID. A later pass can replay it.
+        ignore("supervisor grant settlement is busy", error);
+      }
     },
   };
 }
@@ -472,8 +483,7 @@ export async function brokerSupervisor(engine, found, backend) {
       const command = authorized ? literalCommand(q, running) : null;
       let d = decideSup(q);
       if (authorized && d.decision === "pending" && !holdsFiling(d)) {
-        const prior = readSession(engine.dir)?.asyncCards?.[q.id];
-        const grant = prior ? null : claimCommand(engine, agentId, q, command, d);
+        const grant = claimCommand(engine, agentId, q, command, d);
         d = grant ?? holdRequest(engine, { agentId, provider: running, now }, q, d);
       }
       appendEvent(q, d, false);
@@ -485,7 +495,13 @@ export async function brokerSupervisor(engine, found, backend) {
       editSession(engine.dir, (cur) => {
         const curPerms = cur?.permissions?.agentId === agentId ? cur.permissions : { agentId, seen: {}, asks: {} };
         const { permissions: nextSeen, asks: nextAsks } = apply(curPerms.seen, curPerms.asks);
-        return { ...(cur || {}), permissions: { agentId, seen: nextSeen, asks: nextAsks } };
+        const asyncCards = { ...cur?.asyncCards };
+        for (const [id, card] of Object.entries(asyncCards)) {
+          if (card.agentId === agentId && card.claim && nextSeen[card.claim] === "approve") {
+            asyncCards[id] = { ...card, used: card.claim, claim: null, expires: null };
+          }
+        }
+        return { ...cur, ...(cur?.asyncCards ? { asyncCards } : {}), permissions: { agentId, seen: nextSeen, asks: nextAsks } };
       }, now);
     },
     result: (left) => left,
@@ -506,10 +522,21 @@ function answerHeldRequest(engine, request, answer, opts) {
     const allowed = answer !== "deny" && !answers;
     let text = `The maintainer denied ${subject}. ${opts.note ?? ""}`.trim();
     if (answers) text = `The maintainer answered request ${request}. ${JSON.stringify(answers)}`;
-    if (allowed) text = `The maintainer allowed ${subject}. Run it again now if you still need it.`;
+    if (allowed) {
+      const retry = card.command ? "Run it again now if you still need it." : "This approval gives no retry permission.";
+      text = `The maintainer allowed ${subject}. ${retry}`;
+    }
     const brief = permissionBrief(card.agentId, request, text, now);
     const expires = allowed && card.command ? now + GRANT_MS : null;
-    return { ...cur, asyncCards: { ...cur.asyncCards, [request]: { ...card, answer, answers, expires } },
+    const asyncCards = { ...cur.asyncCards, [request]: { ...card, answer, answers, expires } };
+    if (answer === "deny" && card.command) {
+      for (const [id, other] of Object.entries(asyncCards)) {
+        if (other.agentId === card.agentId && other.command === card.command && other.expires) {
+          asyncCards[id] = { ...other, expires: null };
+        }
+      }
+    }
+    return { ...cur, asyncCards,
       briefQueue: [...briefQueueOf(cur), brief] };
   });
   const result = { request, answer, ...(answers ? { answers } : {}), grant: null };
@@ -760,7 +787,8 @@ async function resolveAutopilotBinding(ctx) {
 }
 
 function hasAnyDueWork(ctx) {
-  return Boolean(ctx.open.length || ctx.watchDue || ctx.supFresh.length || ctx.authorizePending || briefQueueOf(ctx.lock).length);
+  const agentId = ctx.found?.handle.agentId ?? ctx.lock?.agent?.agentId;
+  return Boolean(ctx.open.length || ctx.watchDue || ctx.supFresh.length || ctx.authorizePending || briefQueueOf(ctx.lock).some((q) => q.agentId === agentId));
 }
 
 async function archivePendingRotated(ctx) {
@@ -772,9 +800,21 @@ async function archivePendingRotated(ctx) {
   }
 }
 
+function discardStaleAnswers(ctx) {
+  const bound = ctx.modeRec?.authorizedAgentId;
+  const stale = (q) => q.permission && q.agentId !== bound;
+  if (briefQueueOf(ctx.lock).some(stale)) {
+    if (!ctx.stored((cur) => ({ ...cur, briefQueue: briefQueueOf(cur).filter((q) => !stale(q)) }))) return { result: { waiting: bound ?? null } };
+    ctx.lock = readSession(ctx.engine.dir);
+  }
+  return null;
+}
+
 async function findAndBrokerStep(ctx) {
   const reset = await resetForAuthorizePending(ctx);
   if (reset) return reset;
+  const stale = discardStaleAnswers(ctx);
+  if (stale) return stale;
   const quiet = await evaluateAndCheckQuiet(ctx);
   if (quiet) return quiet;
   const binding = await resolveAutopilotBinding(ctx);

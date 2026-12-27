@@ -451,13 +451,35 @@ test("a busy supervisor receives the held answer when idle", async (t) => {
   agent.status = "running";
   agent.requests.push({ id: "tool", name: "mcp__example__send", input: {} });
   await briefSupervisor(engine);
+  const claim = claimSession(dir, { now: T0, force: true, paseoAgentId: agentId });
+  assert.ok(readSession(dir).asyncCards.tool);
   await answerSupervisorPermission(engine, "tool", "deny", { by: "alice" });
+  releaseSession(dir, claim.lock.id, T0);
+  assert.ok(readSession(dir).asyncCards.tool);
   await briefSupervisor(engine);
   assert.equal(readSession(dir).briefQueue.length, 1);
   idle(mem, agentId);
   await briefSupervisor(engine);
   assert.equal(readSession(dir).briefQueue.length, 0);
   assert.ok(mem.sent.some((s) => s.text?.includes("The maintainer denied")));
+});
+
+test("quota preserves permission briefs and replacement removes the old agent's brief", async (t) => {
+  const { dir, engine, mem } = setup(t);
+  setMode(dir, "autopilot", { authorize: true, now: T0 });
+  const { agentId } = await briefSupervisor(engine);
+  idle(mem, agentId);
+  const agent = mem.agents.get(agentId);
+  agent.requests.push({ id: "tool", name: "mcp__example__send", input: {} });
+  await briefSupervisor(engine);
+  await answerSupervisorPermission(engine, "tool", "deny", {});
+  mem.send = () => { throw new Error("quota exceeded"); };
+  await briefSupervisor(engine);
+  assert.equal(readSession(dir).briefQueue.length, 1);
+  editSession(dir, (cur) => ({ ...cur, quota: null }), T0);
+  setMode(dir, "autopilot", { now: T0 });
+  await briefSupervisor(engine);
+  assert.equal(readSession(dir).briefQueue.length, 0);
 });
 
 test("bound supervisor holds a read substitution before sending the deny and retries the same card", async (t) => {
