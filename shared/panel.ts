@@ -638,8 +638,7 @@ export const configViewSchema = z.object({
   profiles: z.array(profileEntrySchema), grants: z.array(grantSchema), file: z.string().nullable(),
 });
 export type ConfigView = z.infer<typeof configViewSchema>;
-// The permission panel's data, read apart when the panel opens (`apm.permissions.get`); an older apm-flow sends neither
-// key, and the page then shows the grants alone.
+// The permission panel's data, read apart on open (`apm.permissions.get`); an older apm-flow sends neither key.
 export const permissionViewSchema = z.object({ permissionRules: z.array(ruleListSchema).optional(), permissionEntries: z.array(permissionEntrySchema).optional() });
 export type PermissionView = z.infer<typeof permissionViewSchema>;
 
