@@ -19,8 +19,10 @@ export const REPO_PATTERN = /^test-[A-Za-z0-9]{6}$/;
 
 // The Node compile cache of the test processes: `<system temporary folder>/apm-test-compile-cache-<uid>`. It stays between
 // runs, so the name does not match SYSTEM_PATTERN and the sweep never removes it. Node checks each entry against the source
-// and the V8 flags, so a stale entry is only a miss. Returns null when the folder cannot be used (the run then has no cache).
-// `base` and `uid` are parameters for the tests.
+// and the V8 flags, so a stale entry is only a miss. But Node keys each entry by the absolute path of the source file, so
+// each new checkout path adds a full set of entries: pruneCompileCache removes the entries that are older than
+// COMPILE_CACHE_MAX_AGE_MS, at most once in each COMPILE_CACHE_PRUNE_INTERVAL_MS.
+// Returns null when the folder cannot be used (the run then has no cache). `base` and `uid` are parameters for the tests.
 export function compileCacheDir({ base, uid = process.getuid?.() } = {}) {
   try {
     const who = uid ?? os.userInfo().username;
@@ -32,6 +34,108 @@ export function compileCacheDir({ base, uid = process.getuid?.() } = {}) {
     return dir;
   } catch {
     return null;
+  }
+}
+
+export const COMPILE_CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+export const COMPILE_CACHE_PRUNE_INTERVAL_MS = 60 * 60 * 1000;
+export const PRUNE_STAMP = ".prune-stamp";
+export const PRUNE_LOCK = ".prune-lock";
+
+const ours = (st, uid) => uid === undefined || st.uid === uid;
+
+const stampFresh = (stamp, { now, intervalMs, uid }) => {
+  try {
+    const st = fs.lstatSync(stamp);
+    return st.isFile() && ours(st, uid) && now - st.mtimeMs < intervalMs;
+  } catch (e) {
+    ignore("no stamp yet: nothing pruned so far", e);
+    return false;
+  }
+};
+
+// Takes the right to prune: true for one process in each interval. The stamp tells when the last prune began. The lock (an
+// exclusive create) lets only one of several processes that start together go on; the caller removes it when the prune ends.
+// A lock that is older than the interval is a dead claim (a crash): this call removes it and returns false, so the next
+// process takes the claim with an exclusive create. After the lock is taken, the stamp is read again, because a process that
+// finished in between has already written it. The stamp is replaced, never written through, so a link there is not followed.
+function claimPrune(dir, opts) {
+  const stamp = path.join(dir, PRUNE_STAMP);
+  const lock = path.join(dir, PRUNE_LOCK);
+  if (stampFresh(stamp, opts)) return false;
+  try {
+    fs.writeFileSync(lock, "", { flag: "wx" });
+  } catch (e) {
+    if (e.code === "EEXIST" && opts.now - fs.lstatSync(lock).mtimeMs >= opts.intervalMs) fs.unlinkSync(lock);
+    return false;
+  }
+  try {
+    if (stampFresh(stamp, opts)) {
+      fs.unlinkSync(lock);
+      return false;
+    }
+    const at = new Date(opts.now);
+    fs.rmSync(stamp, { force: true }); // a link or a stale file: remove the name, never write through it
+    fs.writeFileSync(stamp, "", { flag: "wx" });
+    fs.utimesSync(stamp, at, at);
+    return true;
+  } catch (e) {
+    fs.rmSync(lock, { force: true }); // the claim failed: release the lock now, not after the dead-lock time
+    throw e;
+  }
+}
+
+// Removes the entries of the compile cache `dir` that are older than `maxAgeMs` (by mtime: Node writes an entry once), then
+// the version folders that are empty. Runs at most once in each `intervalMs`, for all processes together. It deletes in a
+// folder that every user of the host shares, so it uses lstat only and removes a file only when all of these hold: the
+// folder and the file are real (never a link) and belong to `uid`. Each error is skipped: the prune never blocks a run.
+// Returns { ran, removed }. `now`, `maxAgeMs`, `intervalMs` and `uid` are parameters for the tests.
+export function pruneCompileCache({ dir, now = Date.now(), maxAgeMs = COMPILE_CACHE_MAX_AGE_MS, intervalMs = COMPILE_CACHE_PRUNE_INTERVAL_MS, uid = process.getuid?.() }) {
+  let removed = 0;
+  let claimed = false;
+  try {
+    const root = fs.lstatSync(dir);
+    if (!root.isDirectory() || !ours(root, uid)) return { ran: false, removed };
+    claimed = claimPrune(dir, { now, intervalMs, uid });
+    if (!claimed) return { ran: false, removed };
+    for (const name of fs.readdirSync(dir)) {
+      if (name !== PRUNE_STAMP && name !== PRUNE_LOCK) removed += pruneVersionDir(path.join(dir, name), { now, maxAgeMs, uid });
+    }
+    return { ran: true, removed };
+  } catch (e) {
+    ignore("the prune never blocks a run", e);
+    return { ran: claimed, removed };
+  } finally {
+    if (claimed) fs.rmSync(path.join(dir, PRUNE_LOCK), { force: true });
+  }
+}
+
+// One version folder: removes its old entry files, then the folder when it is empty. Returns the number of removed files.
+function pruneVersionDir(sub, { now, maxAgeMs, uid }) {
+  let removed = 0;
+  try {
+    const st = fs.lstatSync(sub);
+    if (!st.isDirectory() || !ours(st, uid)) return 0;
+    for (const entry of fs.readdirSync(sub)) {
+      if (pruneEntry(path.join(sub, entry), { now, maxAgeMs, uid })) removed++;
+    }
+    if (fs.readdirSync(sub).length === 0) fs.rmdirSync(sub);
+  } catch (e) {
+    ignore("gone already, or not ours to remove; the prune never blocks a run", e);
+  }
+  return removed;
+}
+
+// Removes one entry file when it is a real file of `uid` that is older than `maxAgeMs`. Returns true when it removed it.
+function pruneEntry(file, { now, maxAgeMs, uid }) {
+  try {
+    const st = fs.lstatSync(file);
+    if (!st.isFile() || !ours(st, uid) || now - st.mtimeMs <= maxAgeMs) return false;
+    fs.unlinkSync(file);
+    return true;
+  } catch (e) {
+    ignore("gone already, or not ours to remove; the prune never blocks a run", e);
+    return false;
   }
 }
 

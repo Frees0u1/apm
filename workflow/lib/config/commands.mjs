@@ -481,7 +481,8 @@ export function unattendedAllow(store, opts = {}) {
 
 // `config --view --json`: what the board's config view needs from one process (the sources, the profiles, the grants).
 // With `config` (the resolved config) it also carries the permission panel's data: the effective rule list of every
-// role and the user entries, so one read loads the whole Permissions group. An older reader ignores both keys.
+// role and the user entries, so the CLI read has the whole Permissions group. An older reader ignores both keys. The
+// board's `config-view` worker op passes no `config` and reads the permission lists apart (`permission-view`).
 export function configView(store, { primary, config } = {}) {
   const json = { sources: configSources(store, { json: true, primary }).json, profiles: profileCommand(store, "ls", [], { json: true, primary }).json, grants: grantsList(store, { json: true }).json };
   if (config) Object.assign(json, permissionPanel(store, config));
@@ -490,7 +491,7 @@ export function configView(store, { primary, config } = {}) {
 
 // { permissionRules: [{ role, policy, entries }], permissionEntries: [entry] }. A repository file that cannot be read
 // leaves the panel out (the grants list stays), as legacyWarning does.
-function permissionPanel(store, config) {
+export function permissionPanel(store, config) {
   try {
     const shared = { config, layers: ruleLayers(store), grants: store.localPermissions(), unattended: store.runtime({ kind: "unattended-allow" }), files: { grants: store.permissionsFile, runtime: store.runtimeFile } };
     return { permissionRules: POLICY_ROLES.map((role) => effectiveRules({ ...shared, role })), permissionEntries: entryList(store, { json: true }).json };

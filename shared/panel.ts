@@ -636,10 +636,11 @@ export const configViewSchema = z.object({
   repo: z.string(), profile: z.string().nullable(), revision: z.string(), config: z.record(z.string(), z.unknown()),
   sources: z.record(z.string(), sourceSchema), warnings: z.array(z.string()), errors: z.array(z.string()),
   profiles: z.array(profileEntrySchema), grants: z.array(grantSchema), file: z.string().nullable(),
-  // The permission panel's data; an older apm-flow sends neither, and the page then shows the grants alone.
-  permissionRules: z.array(ruleListSchema).optional(), permissionEntries: z.array(permissionEntrySchema).optional(),
 });
 export type ConfigView = z.infer<typeof configViewSchema>;
+// The permission panel's data, read apart on open (`apm.permissions.get`); an older apm-flow sends neither key.
+export const permissionViewSchema = z.object({ permissionRules: z.array(ruleListSchema).optional(), permissionEntries: z.array(permissionEntrySchema).optional() });
+export type PermissionView = z.infer<typeof permissionViewSchema>;
 
 /* ---------- The engine header ---------- */
 

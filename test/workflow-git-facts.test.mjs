@@ -247,10 +247,10 @@ test("warm worker: a second panel-live, merge-queue and config-view read starts 
   clearResolvedConfig();
   const calls = counting(t);
   const ask = (op) => handleRequest(JSON.stringify({ id: 1, op }), { root: repo });
-  for (const op of ["panel-live", "merge-queue", "config-view"]) assert.equal(ask(op).ok, true, JSON.stringify(ask(op)));
+  for (const op of ["panel-live", "merge-queue", "config-view", "config-page"]) assert.equal(ask(op).ok, true, JSON.stringify(ask(op)));
   assert.ok(calls.length > 0, "the first read asks git");
   calls.length = 0;
-  for (const op of ["panel-live", "merge-queue", "config-view"]) assert.equal(ask(op).ok, true, op);
+  for (const op of ["panel-live", "merge-queue", "config-view", "config-page"]) assert.equal(ask(op).ok, true, op);
   assert.deepEqual(calls, []);
 });
 

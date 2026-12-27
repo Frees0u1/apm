@@ -196,6 +196,8 @@ export const settingsMessages = {
   "settings.perm.layer.entry": "Entry",
   "settings.perm.layer.config": "Repo rule",
   "settings.perm.layer.profile": "Profile rule",
+  "settings.perm.open": "Rules and entries",
+  "settings.perm.show": "Show",
   "settings.perm.add": "Add entry",
   "settings.perm.edit": "Edit",
   "settings.perm.editA11y": "Edit {decision} {role}: {pattern}",

@@ -113,6 +113,27 @@ test("diff: a removed key, a key that is undefined and a __proto__ key are exact
   assert.deepEqual(Object.getOwnPropertyDescriptor(out, "__proto__")?.value, { x: 2 });
 });
 
+test("diff: keys named like members of Object.prototype are own keys only (added, changed, removed) (#2256)", () => {
+  for (const name of ["constructor", "toString", "hasOwnProperty", "valueOf"]) {
+    const cases: Array<[string, unknown, unknown]> = [
+      ["removed", { a: { [name]: 1, x: 1 } }, { a: { x: 2 } }],
+      ["added", { a: { x: 1 } }, { a: { [name]: 1, x: 2 } }],
+      ["changed", { a: { [name]: 1 } }, { a: { [name]: 2 } }],
+      ["added as an object", { a: { x: 1 } }, { a: { [name]: { y: 1 } } }],
+      ["removed from the root", { [name]: 1, a: 1 }, { a: 1 }],
+    ];
+    for (const [what, prev, next] of cases) {
+      const patch = diffValue(prev, next);
+      assert.ok(patch, `${name} ${what}: the change is seen`);
+      assert.deepEqual(applyPatch(prev, patch), next, `${name} ${what}`);
+      assert.deepEqual(applyPatch(JSON.parse(JSON.stringify(prev)), JSON.parse(JSON.stringify(patch))), next, `${name} ${what} over the wire`);
+    }
+  }
+  // A patch for a key the base does not have as its own never reads the inherited member: it does not fit.
+  assert.throws(() => applyPatch({}, { o: { toString: { o: { x: { v: 1 } } } } }), /not an object/);
+  assert.equal(diffValue({ a: 1 }, { a: 1 }), null);
+});
+
 test("sequencer: the first event is full with seq 1; a delta names the seq it is made from", () => {
   const next = deltaSequencer(runsFeedSchema);
   const big = { repo, runs: Array.from({ length: 20 }, (_, i) => row(`r${i}`)) };
