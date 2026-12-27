@@ -86,9 +86,33 @@ export function ruleGapDecideInput(d: { kind: string; context?: { pattern?: stri
   return pattern === (d.context?.pattern ?? "").trim() ? { option: optionId } : { option: optionId, pattern };
 }
 
+// A value of the facts that reads the same in every language: a model id (`provider` or `provider/model`).
+const MODEL_ID = /^[^\s/]+(\/[^\s/]+)?$/;
+const MODEL_JOIN = " or ";
+const neutralValue = (v: string): boolean => v.split(MODEL_JOIN).every((part) => MODEL_ID.test(part));
+
+// The fact lines of the details of a decision card (original, proposed, quota). No line shows when the proposal is
+// absent or equals the original. A value shows when it is language-neutral (a model id, or a list of model ids that
+// the engine joined with " or ", which shows with the localized joiner) or when the board language is English. Engine
+// prose has no translation, so on another language its line is left out.
+export function decisionFactLines(
+  facts: { original?: string | null; proposed?: string | null; quota?: string | null } | null | undefined,
+  lang: string,
+  t: Translate,
+): string[] {
+  if (!facts || !facts.proposed || facts.proposed === facts.original) return [];
+  const english = lang.split("-")[0].toLowerCase() === "en";
+  const line = (key: "needsYou.decision.original" | "needsYou.decision.proposed" | "needsYou.decision.quota", value: string | null | undefined): string[] => {
+    if (!value) return [];
+    if (neutralValue(value)) return [t(key, { value: value.split(MODEL_JOIN).join(t("needsYou.decision.listOr")) })];
+    return english ? [t(key, { value })] : [];
+  };
+  return [...line("needsYou.decision.original", facts.original), ...line("needsYou.decision.proposed", facts.proposed), ...line("needsYou.decision.quota", facts.quota)];
+}
+
 // How the decision card groups its options: the comparable choices stay open, the workflow controls (Reply, Park,
-// Give up, Use my session) sit apart under the actions disclosure, and Close issue as not planned stands alone with
-// its confirmation. The primary choice is the recommended choice when the recommendation names one, else the first
+// Give up, Use my session) sit in one row of quiet buttons, and Close issue as not planned joins that row with its
+// confirmation. The primary choice is the recommended choice when the recommendation names one, else the first
 // choice; workflow controls and the close option are never primary.
 export function groupDecisionOptions<T extends { id: string }>(
   options: readonly T[],
