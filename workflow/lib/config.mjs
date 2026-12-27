@@ -11,6 +11,7 @@ import { DEFAULT_DOMAINS } from "./review.mjs";
 import { applyRenamedKeys, DEFAULT_CRITICAL_PATHS, KNOWN_PROVIDERS } from "../../shared/config-schema.mjs";
 import { staleStateErrors } from "../../shared/state-rename.mjs";
 import { firstLine } from "../../shared/helpers.mjs";
+import { DEFAULT_TRUSTED_DOMAINS } from "../../shared/trusted-domains.mjs";
 import { baseInvalid, resolveConfig } from "./config/resolve.mjs";
 import { readRepoBase } from "./config/repo-base.mjs";
 import { ConfigStore } from "./config/store.mjs";
@@ -118,6 +119,15 @@ export function parseConfig(text) {
   return validateConfig(raw);
 }
 
+// loadConfig resolves the layers without the kit layer, so the kit trust list is added here: kit list first, then the
+// configured entries, no duplicates. Running it twice gives the same list. A value of another type is left for the schema check.
+function withKitTrustedDomains(permissions) {
+  if (permissions !== undefined && !isObj(permissions)) return permissions;
+  const own = permissions?.trustedDomains;
+  if (own !== undefined && !strList(own)) return permissions;
+  return { ...permissions, trustedDomains: [...new Set([...DEFAULT_TRUSTED_DOMAINS, ...(own || [])])] };
+}
+
 export function validateConfig(input) {
   const { raw, warnings } = applyRenamedKeys(input);
   const c ={ ...DEFAULTS, ...raw };
@@ -128,6 +138,7 @@ export function validateConfig(input) {
   c.dispatch.roles = isObj(raw.dispatch?.roles) ? { ...raw.dispatch.roles } : {};
   c.dispatch.capacity = { ...DEFAULTS.dispatch.capacity, ...(isObj(raw.dispatch?.capacity) ? raw.dispatch.capacity : {}) };
   c.quota.providers = isObj(raw.quota?.providers) ? { ...raw.quota.providers } : {};
+  c.permissions = withKitTrustedDomains(raw.permissions);
   const errors = [];
   const targets = providerTargets(c);
   for (const check of SECTION_CHECKS) check(c, raw, errors, targets);

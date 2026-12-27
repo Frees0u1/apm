@@ -1,4 +1,6 @@
 // A page fetch of a trusted domain is allowed for every role; any other fetch waits (workflow/spec/permissions.md, web fetch).
+// The helper comes first: it points the config and state homes at temporary folders before any config module loads.
+import { BY, loadConfig, repo, storeFor } from "./config-v2-cli-helper.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -8,7 +10,7 @@ import { covers, decide, patternFor } from "../workflow/lib/broker.mjs";
 import { rolePolicy } from "../workflow/lib/policy.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { resolveConfig } from "../workflow/lib/config/resolve.mjs";
-import { nodeAt, validateValue } from "../shared/config-schema.mjs";
+import { SCHEMA, kitDefaults, nodeAt, validateValue } from "../shared/config-schema.mjs";
 import { DEFAULT_TRUSTED_DOMAINS } from "../shared/trusted-domains.mjs";
 
 const ROLES = ["implementer", "setup", "verifier", "reviewer", "planner", "supervisor"];
@@ -116,4 +118,58 @@ test("fetch trust config: an entry with a scheme, a path, a port, a wildcard, ca
   for (const bad of ["https://example.com", "example.com/docs", "example.com:443", "*.example.com", "Example.com", "1.2.3.4", "localhost", ""]) {
     assert.ok(validateValue([bad], node).errors.length > 0, bad);
   }
+});
+
+// loadConfig reads the layers without the kit layer, so validateConfig must add the kit trust list itself.
+const withProfile = (name, repoExtra = "", profileYaml = "balancer:\n  enabled: false\n") => {
+  const root = repo(name);
+  const file = path.join(root, ".github", "apm.example.yml");
+  fs.writeFileSync(file, `${fs.readFileSync(file, "utf8")}\n${repoExtra}`);
+  const store = storeFor(root);
+  store.writeProfileText("mine", profileYaml, { by: BY });
+  store.use("mine", BY);
+  return root;
+};
+
+test("fetch trust loadConfig: with no key in any layer, the list is the kit list (AC-1)", () => {
+  const root = withProfile("trust-none");
+  assert.deepEqual(loadConfig(root).permissions.trustedDomains, DEFAULT_TRUSTED_DOMAINS);
+});
+
+test("fetch trust loadConfig: repository and profile entries come after the kit list, without duplicates (AC-2)", () => {
+  const root = withProfile("trust-both", "permissions:\n  trustedDomains: [example.com]\n", "permissions:\n  trustedDomains: [docs.example.org, example.com, nodejs.org]\n");
+  const list = loadConfig(root).permissions.trustedDomains;
+  assert.deepEqual(list, [...new Set([...DEFAULT_TRUSTED_DOMAINS, "example.com", "docs.example.org"])]);
+  assert.equal(new Set(list).size, list.length);
+});
+
+test("fetch trust loadConfig: every additive schema list with a kit default reaches the loaded config (AC-3)", () => {
+  const found = [];
+  const walk = (n, at) => {
+    if (n.t === "object") for (const [k, f] of Object.entries(n.fields)) walk(f, [...at, k]);
+    else if (n.t === "list" && n.additive && Array.isArray(n.default) && n.default.length) found.push(at);
+  };
+  walk(SCHEMA, []);
+  assert.ok(found.some((at) => at.join(".") === "permissions.trustedDomains"));
+  const root = withProfile("trust-guard");
+  const loaded = loadConfig(root);
+  const defaults = kitDefaults();
+  for (const at of found) {
+    const read = (o) => at.reduce((v, k) => v?.[k], o);
+    assert.deepEqual(read(loaded), read(defaults), at.join("."));
+  }
+});
+
+test("fetch trust loadConfig: the loaded list lets the broker allow a kit host and still hold any other (AC-4)", () => {
+  const root = withProfile("trust-broker");
+  const c = { ...ctx, trustedDomains: loadConfig(root).permissions.trustedDomains };
+  assert.deepEqual([ask("implementer", fetchOf("https://nodejs.org/x"), [], c).decision, ask("implementer", fetchOf("https://nodejs.org/x"), [], c).rule], ["approve", "rule:fetch trusted"]);
+  assert.equal(ask("implementer", fetchOf("https://example.com/x"), [], c).rule, "needs:fetch");
+});
+
+test("fetch trust loadConfig: the other permissions keys stay as given (AC-5)", () => {
+  const root = withProfile("trust-keys", "permissions:\n  loopbackPorts: [3000]\n  askTimeout: 5m\n");
+  const p = loadConfig(root).permissions;
+  assert.deepEqual(p.loopbackPorts, [3000]);
+  assert.equal(p.askTimeout, "5m");
 });
