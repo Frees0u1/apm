@@ -176,15 +176,19 @@ test("cli v2: submit.language is the repository default; a profile and an overri
   ok(profile(root, "use", ["plain"]));
   assert.equal(loadConfig(root).submit.language, "en");
   // The repository has the old config file, so W1 shows; nothing warns about submit.language.
-  assert.doesNotMatch(ok(config(root, "check")), /submit|intake/);
+  // The warning about the old profile folder names the repository, whose name here holds "submit".
+  assert.doesNotMatch(ok(config(root, "check")).split("\n").filter((l) => !/old location of the profiles/.test(l)).join("\n"), /submit|intake/);
   assert.match(ok(config(root, "explain", "submit.language")), /\* repo\s+"en"/);
   // A profile value wins over the repository value, and the role brief states it.
   ok(profile(root, "set", ["plain", "submit.language", "zh-CN"]));
   assert.equal(loadConfig(root).submit.language, "zh-CN");
   assert.match(ok(config(root, "explain", "submit.language")), /repo\s+"en"[\s\S]*\* profile:plain\s+"zh-CN"/);
   assert.match(languageRule(loadConfig(root)), /`submit.language` = `zh-CN`/);
-  // A runtime override wins over the profile.
-  ok(cli(root, "override", "add", "submit.language", "ja", "--for", "2h", "--reason", "test"));
+  // A new override of this key is refused: its home is the repository file (P7). One that an older kit recorded still applies.
+  assert.match(cli(root, "override", "add", "submit.language", "ja", "--for", "2h", "--reason", "test").stderr, /"submit\.language" is a repository fact; change it in \.github\/apm\.example\.yml by PR/);
+  const recorded = storeFor(root);
+  fs.mkdirSync(recorded.dir, { recursive: true });
+  fs.writeFileSync(recorded.runtimeFile, JSON.stringify({ version: 1, entries: [{ id: "old-1", kind: "override", key: "submit.language", value: "ja", at: new Date().toISOString(), by: BY, until: new Date(Date.now() + 36e5).toISOString() }] }));
   assert.equal(loadConfig(root).submit.language, "ja");
   assert.match(ok(config(root, "explain", "submit.language")), /\* runtime\s+"ja" /);
   assert.match(languageRule(loadConfig(root)), /`submit.language` = `ja`/);

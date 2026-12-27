@@ -1,7 +1,33 @@
 // Settings helpers for the APM status panel (effective config with sources).
 // Extracted from shared/panel.ts and re-exported there so panel.ts stays within the line limit.
 import { DISPATCH_ROLES, nodeAt, notAKey, splitKey, validateValue } from "./config-schema.mjs";
-import type { ConfigView, Source } from "./panel.ts";
+import { ENGLISH, type Translate, type Values } from "./i18n/render.mjs";
+import type { KitMessageKey } from "./i18n/catalogs/en.mjs";
+import { untilText, type ConfigView, type Source } from "./panel.ts";
+
+const say = (tr: Translate, key: KitMessageKey, fallback: string, vars?: Values) => tr.message({ key, vars }, fallback);
+
+// The source badge: kit, repo, settings.yml, profile: <name>, grant · all profiles, override · until 18:00.
+export type Badge = { text: string; kind: "kit" | "repo" | "host" | "settings" | "profile" | "grant" | "override" };
+export function sourceBadge(s: Source | "grant", now: number, tr: Translate = ENGLISH): Badge {
+  if (s === "grant") return { text: say(tr, "kit.panel.runs.source.grant", "grant · all profiles"), kind: "grant" };
+  if (s.layer === "runtime") {
+    const text = s.until
+      ? say(tr, "kit.panel.runs.source.overrideUntil", `override · ${untilText(s.until, now)}`, { until: untilText(s.until, now, tr) })
+      : say(tr, "kit.panel.runs.source.overrideNoExpiry", "override · no expiry");
+    return { text, kind: "override" };
+  }
+  if (s.layer === "profile") {
+    const profile = s.profile ?? "?";
+    return { text: say(tr, "kit.panel.runs.source.profile", `profile: ${profile}`, { profile }), kind: "profile" };
+  }
+  if (s.layer === "settings") {
+    const repo = s.repo;
+    return { text: repo ? say(tr, "kit.panel.runs.source.settingsRepo", `settings.yml · ${repo}`, { repo }) : say(tr, "kit.panel.runs.source.settings", "settings.yml"), kind: "settings" };
+  }
+  if (s.layer === "host") return { text: say(tr, "kit.panel.runs.source.host", "board settings"), kind: "host" };
+  return { text: s.layer, kind: s.layer };
+}
 
 export const CONFIG_GROUPS = ["Providers and policy", "Roles and models", "Capacity", "Quota", "Review", "Permissions", "Engine and notify", "From the repository"] as const;
 export type ConfigGroup = (typeof CONFIG_GROUPS)[number];

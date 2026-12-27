@@ -30,6 +30,14 @@ export function preferencesPath(env = process.env) {
   return path.join(configHome(env), "preferences.json");
 }
 
+// The machine settings (settings.yml) and the machine profiles of the planned layout (P1).
+export function settingsPath(env = process.env) {
+  return path.join(configHome(env), "settings.yml");
+}
+export function machineProfilesDir(env = process.env) {
+  return path.join(configHome(env), "profiles");
+}
+
 export function stateBase(env = process.env) {
   return path.join(xdgStateBase(env), "apm");
 }

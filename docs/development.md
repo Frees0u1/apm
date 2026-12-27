@@ -87,6 +87,55 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
 
 ### Board i18n
 
+#### Simplified Chinese translation guide
+
+1. **Find every use before translation.** Record each key, component and control type.
+   Trace direct calls, key maps and shared messages to the control that displays the text.
+   For example, follow `PRIMARY_ACTION_KEYS` from `shared/cards.ts` to the button in `TaskBoard.tsx`.
+   Translate the user's action in context. If a key serves different purposes, use separate keys.
+2. **Fit the control.** Use two to four Chinese characters for navigation, tabs and buttons where possible.
+   Reserve full sentences for hints, dialogs and errors. Check that short labels fit without wrapping or truncation.
+
+   | Control | Length | Example |
+   |---|---|---|
+   | Navigation | 2–4 characters | 需要你 |
+   | Tab | 2–4 characters | 任务 |
+   | Primary button | 2–4 characters | 起草 |
+   | Placeholder | Short phrase | Issue 编号 |
+   | Empty state | One short line | 流水线上没有工作 |
+   | Tooltip | One short phrase | 监督者，{mode} |
+   | Accessibility label | Short phrase with action and target | 清除失败的请求 |
+   | Hint | One sentence | 请选择检出目录。 |
+   | Dialog | One sentence per question | 是否放弃草稿？ |
+   | Error | Short sentences with cause and recovery | 无法起草请求。请重试。 |
+
+3. **Use one term for each meaning.** Check all uses on the same screen.
+
+   | English | zh-CN | Context |
+   |---|---|---|
+   | Workspace | 工作区 | Paseo checkout source |
+   | Pipeline | 流水线 | The Agents view calls this a line in English |
+   | Token | Token | Usage count in Stats |
+   | Draft | 草稿 | A request or PR in draft form |
+   | Draft | 起草 | Create a draft |
+   | Archive | 归档 | Archive a session |
+   | Reset | 重置 | Restore a setting or reset a quota |
+   | Clear | 清除 | Remove an entry, such as a failed request |
+
+   A hold that ends is a status change. Describe it as 挂起已解除.
+4. **Preserve technical text.** Keep commands and CLI flags such as `apm-flow engine quiesce --wait`.
+   Keep environment variables such as `APM_CONFIG_HOME`, API fields such as `stateLabels` and shortcuts such as `Ctrl+Enter`.
+   Preserve paths, placeholders, brand names (Paseo, GitHub, APM) and the glossary terms AI, Agent, PR and Rebase.
+   Follow the [label rules](../workflow/spec/labels.md) for literal and runtime names.
+   Keep `Backlog`, `Triage`, `Ready`, `Working`, `PendingDesign`, `PendingReview`, `Blocked`,
+   `Explore`, `Design`, `Manual`, `Epic` and `Epic:Parked` exactly as written.
+   Keep the full names for `Priority:*`, `Size:*`, `Area:*`, `Verdict:*`, `Source:*` and repository labels.
+   Use the actual suffix in place of `*`. Keep `PendingPick` only in historical quotes. The current name is `Ready`.
+   Translate ordinary words such as ready in 草稿已就绪 and design in 评审设计.
+   Add each corrected label reference to `labelNames` in `test/i18n-zh-CN.test.ts` in the same change.
+
+#### Catalogs and lookup
+
 `client/i18n/` is the only i18n module of the board. Client code gets each string by a key from the catalog of the active language. The default language is English (`en`).
 
 - **Catalog format**: Each language has one TypeScript file in `client/i18n/catalogs/`, named by the language tag (`en.ts`, `zh-CN.ts`). The file default-exports `{ meta: { tag, name }, messages }`. `name` is the name of the language in that language, for example `English`. A message is a string or a plural object `{ zero?, one?, two?, few?, many?, other }`. `other` is required. The catalog is a TypeScript file and not JSON, because the Paseo build of `client/` takes only relative TypeScript imports.
@@ -387,6 +436,7 @@ Start the real CLI (`spawnSync` of `bin/apm-flow.mjs`) when the test must cover 
 - **Active-test marker (#1984).** `apm-flow test` writes `.apm/test-runs/test-<pid>.json` in the checkout before it waits for a slot, and removes it when the run ends. This happens also with `testSlots` 0 or `CI` set. The engine reads the marker to see that an implementer still waits for its own test run. Cause of the failed runs of #1958 and #1965: the implementer ended its turn and waited for a background test. The agent was idle with no active turn, so the engine ended the run, re-asked for a report after 30 seconds, and stalled the issue when the agent answered `failed`. Now the run stays `running` while the marker is live, and the engine never re-asks an agent that works again. Run `apm-flow test` in the foreground: wait for its exit code before the turn ends. A run that still ends with commits on no remote gets one automatic turn before a stall card opens. The spec is in [engine.md](../workflow/spec/engine.md), section "Implementer binding" and "Tick", step Collect.
 - **Run folder.** `apm-flow test` makes no temporary folder of its own. Each test file process makes its folder in `test/setup.mjs` (#1855): one `apm-test-XXXXXX` folder in the system temporary folder, with the owner record `owner.json` (the process pid, the test pid and the start time). The process removes it when it ends, and on SIGINT, SIGTERM or SIGHUP. A caller that sets `APM_TEST_TMP` shares one folder between processes, and keeps it. Each process works in its own `pXXXXXX` folder inside it, made with `mkdtemp`, so files that run in parallel do not see each other's files.
 - **Sweep.** Each test file process first removes the folders of dead runs, in the system temporary folder (`apm-test-XXXXXX`) and in `.apm/tmp` (`test-XXXXXX`). The sweep removes a folder only when all of these are true: the name has exactly that form (it does not match `apm-test-slots-<uid>`), the entry is a real folder of the same user, neither the owner pid nor the test pid is alive, and the start time is more than 60 seconds ago. A folder with no owner record comes from an older version of the code. The sweep removes it only when its modification time is more than 24 hours ago. A run killed with SIGKILL thus leaves its folder only until the next run. A direct run of one file (`node … --test test/<file>`) does the same. `APM_TEST_REPO_TMP` replaces the `.apm/tmp` base (the tests of the setup use it, so they never list the real folder of the checkout). Folders in the system temporary folder with other names, from versions before the setup moved `TMPDIR`, stay. Remove them by hand once.
+- **Compile cache.** Node can keep compiled code between runs (#1866). The folder is `apm-test-compile-cache-<uid>` in the system temporary folder. It has mode 0700. `test/setup.mjs` sets `NODE_COMPILE_CACHE` to this folder with `??=`, for the processes that a test file starts, and it turns the cache on for the modules that the test file process loads after the setup (`module.enableCompileCache`). `apm-flow test` does not set the variable, so the runner process itself starts without the cache. The setup reads the system temporary folder before it changes `TMPDIR`, so the folder is outside the repository and outside the run folder. A value that is already set stays. The cache is never test state: Node checks each entry against the source and the V8 flags, so an old entry gives only a miss. Node keys each entry by the absolute path of the source file, so each new checkout path adds a full set of entries (about 450 000 files a day on a busy host). The limit: after it chooses the folder, `test/setup.mjs` calls `pruneCompileCache` (`scripts/test-tmp.mjs`). It removes the entry files that are older than 24 hours (by mtime, because Node writes an entry once) and the version folders that become empty. It runs at most once in each hour for all test file processes together: a stamp file and an exclusive-create lock file in the folder decide which process prunes. It uses `lstat` only, never follows a link, and skips folders and files of another user. It ignores each error. It never prunes a `NODE_COMPILE_CACHE` that the caller set. A second run within a day in the same checkout still hits the cache. A checkout with no run for more than a day gets one cold run. A test that needs a cold start sets its own `NODE_COMPILE_CACHE`. When the folder cannot be made, is a link, or belongs to another user, no cache is set and the run goes on without it. The sweep never removes the folder, because its name does not match `apm-test-XXXXXX`. Delete it by hand to start cold.
 - **Container runner.** Set `engine.hostLoad.testRunner: container` in a local profile (policy scope) to run `commands.test` in a Linux container (`workflow/lib/test-container.mjs`). The slot, the active-test marker, the exit code and the signal behavior do not change.
   - **Copy.** The container mounts the checkout read-only at `/src`. It copies the checkout to a folder inside the container, without `node_modules` and `.apm`. In a linked worktree it also mounts the git common dir and the worktree git dir read-only, and it makes the copy a git repository of its own, so git works there. It runs `testContainer.setup` (default `commands.setup`, else `npm ci`) and then `commands.test`, as the user `1000:1000`. A named volume `apm-test-cache` keeps the npm cache between runs.
   - **Outputs.** After the run, the kit copies only the `testContainer.outputs` paths back with `docker cp` and removes the container. The run writes nothing to the checkout through a mount.
@@ -395,7 +445,6 @@ Start the real CLI (`spawnSync` of `bin/apm-flow.mjs`) when the test must cover 
   - **Signals.** On SIGINT, SIGTERM or SIGHUP, `apm-flow test` stops the container by name (`docker stop`), frees the slot and dies of the signal. A container `apm-test-<pid>` whose `apm-flow test` process is dead is removed before the next container run starts. The slot records the pid of the `docker run` client and the container name. A SIGKILL of `apm-flow test` alone keeps the slot taken while the container runs. When a tree kill ends both the wrapper and the client, the container goes on. The next run that frees that slot also removes the container (`docker rm -f`), so the slot count holds. Until then the active-test marker is already gone, so the engine does not see that test run.
   - **Fallback.** With no runtime that answers (`docker version` has a 5 second limit), a failed image build, or a container that does not start (`docker run` exit code 125 and `docker inspect` shows that the container never ran; a test command that exits with 125 is the result of the run), `apm-flow test` prints one `test-slot:` line that names the reason and runs the command on the host.
   - **Tests.** Every test of this path injects a fake runtime. No test starts a container.
-- **Compile cache.** Node can keep compiled code between runs (#1866). The folder is `apm-test-compile-cache-<uid>` in the system temporary folder. It has mode 0700. `test/setup.mjs` sets `NODE_COMPILE_CACHE` to this folder with `??=`, for the processes that a test file starts, and it turns the cache on for the modules that the test file process loads after the setup (`module.enableCompileCache`). `apm-flow test` does not set the variable, so the runner process itself starts without the cache. The setup reads the system temporary folder before it changes `TMPDIR`, so the folder is outside the repository and outside the run folder. A value that is already set stays. The cache is never test state: Node checks each entry against the source and the V8 flags, so an old entry gives only a miss. A test that needs a cold start sets its own `NODE_COMPILE_CACHE`. When the folder cannot be made, is a link, or belongs to another user, no cache is set and the run goes on without it. The sweep never removes the folder, because its name does not match `apm-test-XXXXXX`. Delete it by hand to start cold.
 - **No slot.** `npm test`, a test of one file (`node … --test test/<file>`), `npm run test:scans` and CI take no slot. CI runs `npm test` directly, and `apm-flow test` takes no slot when `CI` is set (and is not `false`). A maintainer who runs `npm test` by hand takes no slot either.
 
 ## Measuring Claude implementer context costs
