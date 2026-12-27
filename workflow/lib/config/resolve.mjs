@@ -8,11 +8,12 @@ import { firstLine, shortSha } from "../../../shared/helpers.mjs";
 import fs from "node:fs";
 import YAML from "yaml";
 import path from "node:path";
-import { applyRenamedKeys, coherence, isBelow, joinKey, kitDefaults, misplacedKeys, nodeAt, RENAMED_KEYS, splitKey, validateHomeFile, validateValue } from "../../../shared/config-schema.mjs";
+import { applyRenamedKeys, coherence, HOME_FILES, homeOf, isBelow, joinKey, keysOfHome, kitDefaults, misplacedByHome, misplacedKeys, nodeAt, RENAMED_KEYS, splitKey, validateHomeFile, validateValue } from "../../../shared/config-schema.mjs";
 import { LEGACY_REPO_CONFIG_PATH, pickRepoConfig, REPO_CONFIG_PATHS } from "../../../shared/repo-config.mjs";
 import { fileStamp, git, immutable, isPrimaryCheckout } from "../git-facts.mjs";
-import { preferencesPath, stateDirOf } from "./paths.mjs";
-import { readPreferences } from "../../../server/preferences.mjs";
+import { machineProfilesDir, preferencesPath, settingsPath, stateDirOf, TEMPLATES_DIR } from "./paths.mjs";
+import { isLanguageTag, readPreferences } from "../../../server/preferences.mjs";
+import { readSettings, repoSettings, settingsValues } from "./settings.mjs";
 import { MemoMap } from "../memo-map.mjs";
 import { readRepoBase } from "./repo-base.mjs";
 import { parseYamlFile, validateProfile } from "./store.mjs";
@@ -161,27 +162,35 @@ export function baseInvalid(message, base) {
 const RESOLVED_MAX = 256;
 const resolved = new MemoMap(RESOLVED_MAX);
 
-function sourcesOf(store, active, { runtime }) {
+// The stamp also holds the files that decide the layout and the selection (P7): the `active` file, settings.yml, the
+// selected profile file of the current layout and the folder of the retired repository templates (W6).
+function profileFileOf(store, ref, layout) {
+  if (ref.startsWith("repo:")) return store.templateFile(ref.slice(5));
+  return layout === "legacy" ? store.profileFile(ref) : store.machineProfileFile(ref);
+}
+
+function sourcesOf(store, active, layout, { runtime }) {
   let profileFile = "-";
   if (active) {
     try {
-      const f = active.startsWith("repo:") ? store.templateFile(active.slice(5)) : store.profileFile(active);
+      const f = profileFileOf(store, active, layout);
       profileFile = f ? fileStamp(f) : "-";
     } catch (e) {
       ignore("a name that is no profile name has no file: the resolve reports it", e);
     }
   }
   const base = readRepoBase(stateDirOf(store.slug, store.env));
-  return [...REPO_CONFIG_PATHS.map((rel) => fileStamp(path.join(store.root, rel))), fileStamp(preferencesPath(store.env)), profileFile, runtime ? fileStamp(store.runtimeFile) : "-", base ? `${base.branch}@${base.sha}` : "-"].join("|");
+  return [...REPO_CONFIG_PATHS.map((rel) => fileStamp(path.join(store.root, rel))), fileStamp(preferencesPath(store.env)), fileStamp(store.activeFile), fileStamp(settingsPath(store.env)), fileStamp(path.join(store.root, TEMPLATES_DIR)), profileFile, runtime ? fileStamp(store.runtimeFile) : "-", base ? `${base.branch}@${base.sha}` : "-"].join("|");
 }
 
 export function resolveConfig(store, opts = {}) {
-  const { includeKit = true, profile, runtime = true, fromBase = false } = opts;
+  const { includeKit = true, profile, runtime = true, fromBase = false, repoOnly = false } = opts;
   // An unsaved profile under validation (store.pending) is in no file, so it is never cached.
   if (store.pending) return resolveFresh(store, opts);
-  const active = profile === undefined ? store.active() : profile;
-  const key = JSON.stringify([store.root, store.dir, store.slug, includeKit, runtime, fromBase, active]);
-  const stamp = sourcesOf(store, active, { runtime });
+  const selection = store.selection();
+  const active = profile === undefined ? selection.name : profile;
+  const key = JSON.stringify([store.root, store.dir, store.slug, includeKit, runtime, fromBase, repoOnly, active, selection.layout, selection.selectedBy]);
+  const stamp = sourcesOf(store, active, profile === undefined ? selection.layout : "legacy", { runtime });
   const now = store.now();
   const hit = resolved.get(key);
   if (hit && hit.stamp === stamp && now >= hit.at && now < hit.until) return structuredClone(hit.value);
@@ -199,13 +208,86 @@ export const clearResolvedConfig = () => resolved.clear();
 
 // The host preferences (preferences.json in the config home): { language, file }, or null when the file is absent or
 // holds no valid language tag. A corrupt file is a warning, never an error: the layer is left out.
-function hostLayer(env, warnings) {
-  const { language, file, error } = readPreferences(env);
+// W4 names the old location. When preferences.json does not exist, report.language of settings.yml is the fallback
+// (P7); a problem in settings.yml is only a warning in this layout.
+function hostLayer(store, warnings) {
+  const { language, file, error } = readPreferences(store.env);
   if (error) warnings.push(`preferences.json: not valid JSON (${error}); ignored`);
-  return language ? { language, file } : null;
+  if (language) {
+    warnings.push(`${file}: old location of report.language. Run apm-flow migrate to move it to settings.yml. The old location loads until the next formal release.`);
+    return { language, file };
+  }
+  if (fs.existsSync(file)) return null;
+  const st = readSettings(store.env);
+  warnings.push(...st.errors, ...st.warnings);
+  const fallback = st.raw?.report?.language;
+  return isLanguageTag(fallback) ? { language: fallback, file: st.file } : null;
 }
 
-function resolveFresh(store, { includeKit = true, profile, runtime = true, fromBase = false } = {}, note = {}) {
+const homeFile = (key) => HOME_FILES[homeOf(key)].file;
+
+function addRepoLayer({ add, warnings, errors }, repo) {
+  if (repo.warning) warnings.push(repo.warning);
+  if (!repo.raw) return;
+  warnings.push(...(repo.warnings ?? []));
+  // A renamed key moves to its new name before the layers merge; the warning names the file.
+  const renamed = applyRenamedKeys(repo.raw);
+  // The working-tree layer's file is an absolute path: name it relative, as loadConfig and checkAll do.
+  const name = path.isAbsolute(repo.file) ? repo.rel : repo.file;
+  warnings.push(...renamed.warnings.map((w) => `${name}: ${w}`));
+  if (repo.legacy) {
+    // W7: a key of the old repository file whose home is another file. It still applies, in the position of this layer.
+    for (const key of misplacedByHome(renamed.raw, "repo")) warnings.push(`${name}: ${key} has its home in ${homeFile(key)}. The value applies until the next formal release. Run apm-flow migrate to move it, then remove it from the repository file by PR.`);
+  } else {
+    // A file of the new layout holds only keys of the home `repo` (section P2). The old file keeps its current checks.
+    const home = validateHomeFile(renamed.raw, { home: "repo", label: name });
+    errors.push(...home.errors);
+    warnings.push(...home.warnings);
+  }
+  add(renamed.raw, { layer: "repo", file: repo.file });
+}
+
+// The old layout (P7): the host layer, with W3, W4 and W6.
+function addLegacyLayers({ store, add, warnings }) {
+  warnings.push(`${store.profilesDir}: old location of the profiles. Run apm-flow migrate (a dry run first, then --apply) to move the machine settings to settings.yml and the profiles to ${machineProfilesDir(store.env)}. The old location loads until the next formal release.`);
+  // W6: the retired repository templates folder of the checkout.
+  if (fs.existsSync(path.join(store.root, TEMPLATES_DIR))) warnings.push(`${TEMPLATES_DIR}: repository profile templates are retired. Use a kit template (apm-flow profile ls). The folder loads until the next formal release.`);
+  // The host layer: the language the board's Settings chose, between the repository and the profile.
+  const host = hostLayer(store, warnings);
+  if (host) add({ report: { language: host.language } }, { layer: "host", file: host.file });
+}
+
+// The new layout (P5): the settings, then the section of this repository.
+function addSettingsLayers({ store, add, warnings, errors }) {
+  const st = readSettings(store.env);
+  errors.push(...st.errors);
+  warnings.push(...st.warnings);
+  if (!st.raw) return;
+  add(applyRenamedKeys(settingsValues(st.raw)).raw, { layer: "settings", file: st.file });
+  const own = repoSettings(st.raw, store.slug);
+  if (Object.keys(own).length) add(applyRenamedKeys(own).raw, { layer: "settings", repo: store.slug, file: st.file });
+}
+
+// The profile layer. from "machine" reads a machine profile and checks it by its home; "legacy" reads a local profile
+// of the old layout, with the old checks and W5 for a key of another home (it keeps its effect). A template keeps the old checks.
+function addProfileLayer({ store, add, warnings, errors }, ref, from) {
+  try {
+    const p = store.readRef(ref, { machine: from === "machine" });
+    const own = p.kind === "template" || from === "legacy";
+    const label = p.kind === "template" ? `template ${p.name}` : `profile ${p.name}`;
+    const v = own ? validateProfile(p.raw, label) : validateHomeFile(p.raw, { home: "profile", label });
+    errors.push(...v.errors);
+    warnings.push(...v.warnings);
+    if (own && p.kind !== "template") for (const key of misplacedByHome(p.raw, "profile")) warnings.push(`${label}: ${key} has its home in ${homeFile(key)}. The value applies until the next formal release. Run apm-flow migrate to move it.`);
+    add(applyRenamedKeys(p.raw).raw, { layer: "profile", profile: p.kind === "template" ? `repo:${p.name}` : p.name, file: p.file });
+  } catch (e) {
+    errors.push(e.message);
+  }
+}
+
+// repoOnly: the kit and the repository layer, with no machine layer (settings.yml, preferences.json), so the caller
+// judges the repository file alone.
+function resolveFresh(store, { includeKit = true, profile, runtime = true, fromBase = false, repoOnly = false } = {}, note = {}) {
   const config = {};
   const sources = new Map();
   const layers = [];
@@ -215,46 +297,22 @@ function resolveFresh(store, { includeKit = true, profile, runtime = true, fromB
     layers.push(src);
     mergeInto(config, sources, raw, src);
   };
+  const ctx = { store, add, warnings, errors };
   if (includeKit) add(kitDefaults(), { layer: "kit" });
 
   const repo = repoLayer(store.root, stateDirOf(store.slug, store.env), { fromBase });
   note.transient = repo.transient === true;
-  if (repo.warning) warnings.push(repo.warning);
-  if (repo.raw) {
-    warnings.push(...(repo.warnings ?? []));
-    // A renamed key moves to its new name before the layers merge; the warning names the file.
-    const renamed = applyRenamedKeys(repo.raw);
-    // The working-tree layer's file is an absolute path: name it relative, as loadConfig and checkAll do.
-    const name = path.isAbsolute(repo.file) ? repo.rel : repo.file;
-    warnings.push(...renamed.warnings.map((w) => `${name}: ${w}`));
-    // A file of the new layout holds only keys of the home `repo` (section P2). The old file keeps its current checks.
-    if (!repo.legacy) {
-      const home = validateHomeFile(renamed.raw, { home: "repo", label: name });
-      errors.push(...home.errors);
-      warnings.push(...home.warnings);
-    }
-    add(renamed.raw, { layer: "repo", file: repo.file });
-  }
+  addRepoLayer(ctx, repo);
 
-  // The host layer: the language the board's Settings chose, between the repository and the profile.
-  const host = hostLayer(store.env, warnings);
-  if (host) add({ report: { language: host.language } }, { layer: "host", file: host.file });
-
-  const active = profile === undefined ? store.active() : profile;
-  let profileInfo = null;
-  if (active) {
-    try {
-      const p = store.readRef(active);
-      const label = p.kind === "template" ? `template ${p.name}` : `profile ${p.name}`;
-      const v = validateProfile(p.raw, label);
-      errors.push(...v.errors);
-      warnings.push(...v.warnings);
-      add(applyRenamedKeys(p.raw).raw, { layer: "profile", profile: p.kind === "template" ? `repo:${p.name}` : p.name, file: p.file });
-    } catch (e) {
-      errors.push(e.message);
-    }
-    profileInfo = { name: active };
-  }
+  const selection = store.selection();
+  if (!repoOnly) (selection.layout === "legacy" ? addLegacyLayers : addSettingsLayers)(ctx);
+  // With no selection the layers hold no profile, as a repository with no active profile always did; loadConfig
+  // refuses that case with NO_PROFILE, which names apm-flow profile use.
+  const active = profile === undefined ? selection.name : profile;
+  // A name that a caller gives (a writer that checks a profile before `profile use`, a check of every local profile)
+  // is a local profile of the old layout, because the writers still write those.
+  if (active) addProfileLayer(ctx, active, profile === undefined ? selection.layout : "legacy");
+  const profileInfo = active ? { name: active } : null;
 
   if (runtime) applyOverrides(store, config, { sources, layers, warnings });
   followHandoverPreflight(config, sources);
@@ -295,6 +353,8 @@ export function applyOverrides(store, config, { sources = new Map(), layers = []
       warnings.push(`runtime ${e.id}: ${e.key} cannot be overridden; ignored`);
       continue;
     }
+    // W8: an override that an older kit accepted, for a key whose home is the repository file. It still applies.
+    for (const k of keysOfHome(e.value, "repo", key)) warnings.push(`runtime ${e.id}: ${k} has its home in .github/apm/config.yml. The override applies until the next formal release. Change the key there by PR, then run apm-flow override rm ${e.id}.`);
     const src = { layer: "runtime", id: e.id, until: e.until ?? null, by: e.by, reason: e.reason ?? "" };
     layers.push(src);
     const wrapped = {};

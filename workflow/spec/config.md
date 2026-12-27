@@ -325,7 +325,7 @@ The local provider permission profiles and `.github/apm/agy-settings.json` ([per
 
 The table gives the home of each top-level key of `SCHEMA` in [`shared/config-schema.mjs`](../../shared/config-schema.mjs). A child key has its own row only when its home is not the home of its parent. The homes are `repo` (`.github/apm/config.yml`), `settings` (`settings.yml`) and `profile` (a machine profile). No key has the scope `any`. The schema replaces the attribute `scope` with `home`, which has these three values.
 
-**State of the schema (#2234).** Each node of `SCHEMA` now has the attribute `home`, as this table gives it. A node without its own `home` takes the home of its nearest ancestor. `review` and `permissions` have no home. The reference [config.schema.json](config.schema.json) shows `home` as `x-apm-home`, next to `x-apm-scope`. The shared function `validateHomeFile` in `shared/config-schema.mjs` checks the raw mapping of a file against these homes. It also checks `profiles` and `repos` (section P4) in `settings.yml`. Nothing calls it yet. The loader does not enforce `home`. This is a departure from "the schema replaces `scope`": `scope`, `scopeOf`, `misplacedKeys` and `x-apm-scope` stay for the window of section P7, so that the current readers keep working. They go away when the loader and the writers use `home`.
+**State of the schema (#2234).** Each node of `SCHEMA` now has the attribute `home`, as this table gives it. A node without its own `home` takes the home of its nearest ancestor. `review` and `permissions` have no home. The reference [config.schema.json](config.schema.json) shows `home` as `x-apm-home`, next to `x-apm-scope`. The shared function `validateHomeFile` in `shared/config-schema.mjs` checks the raw mapping of a file against these homes. It also checks `profiles` and `repos` (section P4) in `settings.yml`. The loader calls it for `settings.yml`, for a machine profile and for the new repository file (#2236). It does not enforce `home` for the old files: they keep their old checks, and a key outside its home gives warning W5 or W7 (section P7). This is a departure from "the schema replaces `scope`": `scope`, `scopeOf`, `misplacedKeys` and `x-apm-scope` stay for the window of section P7, so that the current readers keep working. They go away when the loader and the writers use `home`.
 
 | Key | Home | Reason, for a key that the table of the issue does not place |
 |---|---|---|
@@ -381,6 +381,8 @@ Two new keys live only in `settings.yml`: `profiles` (section P3) and `repos` (s
 
 `settings.yml` selects the profile of each repository. Two profiles cannot claim one repository, because the map has one entry for each repository.
 
+**State (#2236): the loader does this.** `ConfigStore.selection()` takes `profiles.repos.<owner/repo>` first, then `profiles.default`. It records which key selected the profile. The loader reads a machine profile from `<config home>/profiles/<name>.yml` for a repository that has no `active` file. With no selection, `loadConfig` refuses the load with `NO_PROFILE`. With a selected profile that has no file, the resolve reports an error that names the file. When `settings.yml` exists, both messages name the key to edit (`profiles.repos.<owner/repo>` or `profiles.default`) and the profiles folder, and not `apm-flow profile use`. Until #2239, `profile use` writes `active` and moves the repository to the old layout, where `settings.yml` stops applying. Both errors apply to that repository only. The writers still write the old files, and the rest of this section stays planned (#2239).
+
 ```yaml
 profiles:
   default: top3                 # every repository that has no entry below
@@ -403,6 +405,8 @@ profiles:
 ### P4. The `repos` section of `settings.yml`
 
 `repos.<owner/repo>` holds the few machine values that one repository must change. A value there replaces the top-level value of `settings.yml` for that repository only. The merge rules of all layers apply (section P5):
+
+**State (#2236): the loader does this.** The loader adds the section of the repository as the layer `settings:<owner/repo>`, after the layer `settings`. The writers (`apm-flow settings`) are not in effect yet (#2238).
 
 - A mapping merges key by key.
 - A list that the schema marks `additive` (`permissions.readable`, `permissions.loopbackPorts`) joins the top-level list. So a repository can add a folder or a port. It cannot remove a folder or a port that the top level gives.
@@ -438,6 +442,8 @@ The effective config merges these layers. A later layer wins.
 | 5 | `runtime` | the `override` entries of `runtime.json` |
 
 Layers 1, 2 and 4 never set the same key, because each key has one home. Layer 3 sets only the keys of layer 2 that section P4 accepts. So the order matters only for the kit defaults, for layer 3 over layer 2, and for the runtime overrides. The layers merge as now (`mergeInto` in `workflow/lib/config/resolve.mjs`). A mapping merges key by key. A list that the schema marks `additive` joins the list of the layers before it. Another list or value replaces. There is no other merge step. The `host` layer goes away. `preferences.json` goes away, and `report.language` lives in `settings.yml`.
+
+**State (#2236): the loader does this.** A repository without an `active` file loads these layers. In the output of the loader, `settings` and `settings:<owner/repo>` are both the layer `settings`, and the second one has the field `repo`. The cache of a load holds the `active` file, `settings.yml`, the selected profile file and the folder `.github/apm/profiles`, so a change of any of them gives a new load. `config explain` and `config --sources` do not name the new layers yet (#2237).
 
 After the window, a runtime override of a key with the home `repo` is refused. In the window, an override of such a key that an older kit accepted still applies (section P7).
 
@@ -499,6 +505,8 @@ When both files exist, the reader uses the new file and gives warning W2. A read
 ### P7. Migration and compatibility
 
 **The window.** For one formal release after the release of the new loader, the old locations still load, with a warning that names `apm-flow migrate`. The next formal release removes the reads of the old locations. After that, a load that finds only an old location fails closed with error E1. `apm-flow migrate` keeps the conversion after the window.
+
+**State (#2236): the loader does this.** `ConfigStore.layout()` returns `legacy` while the `active` file exists, and `machine` in the other case. The loader gives W3 to W8 as the texts below give them, with the real path in place of `<config home>`. W3, W4, W5 and W6 apply to the old layout only. W7 applies to the old repository file in both layouts. W8 applies to both layouts. `apm-flow override add` refuses a new override of a key whose home is `repo`, and an override that exists keeps its effect. The writers do not move a repository from one layout to the other. `profile use` still writes `active`. So a repository that runs `profile use` loads in the old layout until `apm-flow migrate` (#2241, #2242) converts it. The rest of this section stays planned.
 
 **Old or new, for each repository.** The loader decides for each repository:
 

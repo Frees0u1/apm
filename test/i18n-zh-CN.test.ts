@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import en, { type Message } from "../client/i18n/catalogs/en.ts";
 import sharedEn from "../shared/i18n/catalogs/en.mjs";
+import sharedZh from "../shared/i18n/catalogs/zh-CN.mjs";
 import apm from "../client/i18n/zh-CN/apm.ts";
 import forYou from "../client/i18n/zh-CN/for-you.ts";
 import settings from "../client/i18n/zh-CN/settings.ts";
@@ -20,6 +21,69 @@ const PARTS: Record<string, { messages: object; prefixes: string[] }> = {
 };
 // The parts that have every English key of their prefixes. A child adds its part here when it is done.
 const complete = ["settings", "tasks", "for-you", "apm", "shell"];
+
+const labelNames = {
+  "engine.pause.intro.noNew": ["Ready", "Backlog"],
+  "review.epic.chip": ["Epic"],
+  "review.epic.summary": ["Epic"],
+  "kit.decision.option.block.effect": ["Blocked"],
+  "kit.decision.option.giveUpWorker.effect": ["Triage"],
+  "kit.decision.stalled.dropIssuePr.effect": ["Triage"],
+  "kit.decision.stalled.dropIssue.effect": ["Triage"],
+  "kit.decision.blocked.question": ["Blocked"],
+  "kit.decision.blocked.unblock.effect": ["Blocked"],
+  "kit.decision.blocked.drop.effect": ["Triage"],
+  "kit.decision.handback.manual.effect": ["Manual"],
+  "kit.decision.merge.reply.effect": ["Blocked"],
+  "kit.decision.stageAccept.question": ["PendingReview"],
+  "kit.decision.stageAccept.accept.effect": ["Ready"],
+  "kit.cards.action.ready": ["Ready"],
+};
+
+function checkLabels(messages: Partial<Record<string, Message>>) {
+  for (const [key, names] of Object.entries(labelNames)) {
+    const message = messages[key];
+    assert.ok(message, `${key}: missing message for ${names.join(", ")}`);
+    const forms = typeof message === "string" ? [message] : Object.values(message);
+    for (const name of names) {
+      const literal = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const exact = new RegExp(`(?<![A-Za-z0-9_])${literal}(?![A-Za-z0-9_]|:[A-Za-z0-9_])`);
+      for (const form of forms) assert.match(form, exact, `${key}: expected ${name}`);
+    }
+  }
+}
+
+const zhMessages: Partial<Record<string, Message>> = { ...sharedZh.messages };
+for (const part of Object.values(PARTS)) Object.assign(zhMessages, part.messages);
+
+test("each zh-CN label reference keeps the exact GitHub name in every form", () => {
+  checkLabels(zhMessages);
+});
+
+test("label checks reject missing names, changed case and partial matches", () => {
+  const key = "engine.pause.intro.noNew";
+  for (const other of ["Backlog", "ready和Backlog", "NotReady和Backlog"]) {
+    assert.throws(() => checkLabels({ ...zhMessages, [key]: { one: "Ready和Backlog", other } }),
+      /engine\.pause\.intro\.noNew: expected Ready/);
+  }
+  assert.throws(() => checkLabels({ ...zhMessages, [key]: undefined }), /engine\.pause\.intro\.noNew:.*Ready/);
+  assert.throws(() => checkLabels({ ...zhMessages, "review.epic.chip": "Epic:Parked" }), /review\.epic\.chip: expected Epic/);
+});
+
+test("ordinary ready, design and epic text can use Chinese", () => {
+  checkLabels({
+    ...zhMessages,
+    "requests.row.draftReady": "草稿已就绪",
+    "kit.cards.action.reviewDesign": "评审设计",
+    "tasks.epic.switch": "史诗 #{n} 的派发",
+    "tasks.epic.value": "史诗 #{n} 派发：{value}",
+    "tasks.epic.parkedDone": "已暂停史诗 #{number}",
+    "tasks.epic.releasedDone": "已放行史诗 #{number}",
+    "tasks.epic.unchanged": "史诗 #{number} 已是该状态",
+    "tasks.epic.parkFailed": "无法暂停史诗 #{number}。{error}",
+    "tasks.epic.releaseFailed": "无法放行史诗 #{number}。{error}",
+  });
+});
 
 // The English keys of the board client: all of them, minus the shared `kit.*` keys that the board server and engine own.
 const sharedKeys = new Set(Object.keys(sharedEn.messages));
