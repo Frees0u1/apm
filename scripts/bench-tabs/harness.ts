@@ -211,6 +211,7 @@ export async function openSession(t: Target): Promise<Session> {
       return { status: "ok", files: await docsList(checkout) };
     },
     configGet: async () => aw("config")(t.repo),
+    permissionsGet: async () => aw("permissions")(t.repo),
     // The handler reads the workflow cache: the first open reads GitHub, a warm open does not. A ref from before
     // `readWorkflows` cleared the cache on every open, so it keeps that path and a `--ref` run times its real cost.
     repoWorkflows: async () => {

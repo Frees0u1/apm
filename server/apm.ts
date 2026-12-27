@@ -21,9 +21,9 @@ import { parseCliJson, type ReadArgs, type WorkerOp } from "./apm-worker.ts";
 import { compactInbox, compactRuns, compactRuntime } from "./compact.ts";
 import { compactForYou, forYouOf, type ForYouRecords } from "./for-you.ts";
 import { lineAtSchema, lineBriefSchema } from "../shared/agents-line.ts";
+import { attentionPageSchema, changeErrors, configViewSchema, engineStatusSchema, forYouFeedSchema, handbackCheckSchema, inboxSchema, runsFeedSchema, runtimeFeedSchema, inboxItems, liveInboxSchema, liveRunsSchema, liveRuntimeSchema, liveSidebarSchema, liveStatusSchema, mergedPageSchema, MERGED_PAGE, notifyLogSchema, panelSupervisorMode, parseNonBlockingWait, permissionViewSchema, RUNS_PAGE, runsPageSchema, type ConfigView, type EngineStatus, type AskDraft, type ForYou, type ForYouFeed, type HostState, type Inbox, type IntakeDraftEdit, type LiveSidebar, type Panel, type PermissionView, type ProviderBlock } from "../shared/panel.ts";
 import { windowSpeedSample, type QuotaWindow } from "../shared/burn-rate.ts";
 import { quotaWindowsOf } from "./quota-history.ts";
-import { attentionPageSchema, changeErrors, configViewSchema, engineStatusSchema, forYouFeedSchema, handbackCheckSchema, inboxSchema, runsFeedSchema, runtimeFeedSchema, inboxItems, liveInboxSchema, liveRunsSchema, liveRuntimeSchema, liveSidebarSchema, liveStatusSchema, mergedPageSchema, MERGED_PAGE, notifyLogSchema, panelSupervisorMode, parseNonBlockingWait, RUNS_PAGE, runsPageSchema, type ConfigView, type EngineStatus, type AskDraft, type ForYou, type ForYouFeed, type HostState, type Inbox, type IntakeDraftEdit, type LiveSidebar, type Panel, type ProviderBlock } from "../shared/panel.ts";
 
 export type ApmDeps = {
   // The repository's checkout on this host, or null.
@@ -701,15 +701,16 @@ export function createApm(deps: ApmDeps) {
     forgetRepo,
     read,
     async config(repo: string): Promise<ConfigView> {
-      const view = (await pollRead(repo, "config-view")) as { sources: unknown; profiles: unknown; grants: unknown; permissionRules?: unknown; permissionEntries?: unknown };
-      const { profiles, grants, permissionRules, permissionEntries } = view;
+      const view = (await pollRead(repo, "config-page")) as { sources: unknown; profiles: unknown; grants: unknown };
+      const { profiles, grants } = view;
       const s = view.sources as { profile: { name: string } | null; revision: string; config: Record<string, unknown>; sources: Record<string, unknown>; warnings: string[]; errors: string[] };
       const list = (profiles as { profiles: { name: string; kind: string; active: boolean; file: string }[] }).profiles;
       return configViewSchema.parse({
-        repo, profile: s.profile?.name ?? null, revision: s.revision, config: s.config, sources: s.sources, warnings: s.warnings, errors: s.errors,
-        profiles: list, grants, file: list.find((p) => p.active)?.file ?? null, permissionRules, permissionEntries,
+        repo, profile: s.profile?.name ?? null, revision: s.revision, config: s.config, sources: s.sources, warnings: s.warnings, errors: s.errors, profiles: list, grants, file: list.find((p) => p.active)?.file ?? null,
       });
     },
+    // The permission panel's lists. The one-shot fallback prints the whole config view, so only the two keys are taken.
+    permissions: async (repo: string): Promise<PermissionView> => { const { permissionRules, permissionEntries } = (await pollRead(repo, "permission-view")) as PermissionView; return permissionViewSchema.parse({ permissionRules, permissionEntries }); },
     explain: async (repo: string, key: string) => (await readOnly(repo, ["config", "explain", key, "--json"])).json as { key: string; value?: unknown },
     // The notification log, newest first (`notify log --json`): read when the page opens, so the one-shot CLI is enough.
     notifyLog: async (repo: string) => ({ entries: notifyLogSchema.parse((await readOnly(repo, ["notify", "log", "--json"])).json) }),
