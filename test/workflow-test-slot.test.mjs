@@ -9,6 +9,7 @@ import { EXAMPLE_PATH } from "../workflow/lib/config.mjs";
 import { stateDirOf } from "../workflow/lib/config/paths.mjs";
 import { writeRepoBase } from "../workflow/lib/config/repo-base.mjs";
 import { validateValue } from "../shared/config-schema.mjs";
+import { W1 } from "../shared/repo-config.mjs";
 import { MANIFEST } from "../workflow/lib/manifest.mjs";
 import {
   acquireSlot, activeTestsIn, commandArgv, CORES_PER_RUN, hasActiveTest, isAlive, MARKER_MAX_AGE_MS, recordChild, releaseSlot, runTest, SKIP_LINE, slotCount, waitReporter,
@@ -426,7 +427,8 @@ test("apm-flow test: an empty commands.test on the default branch prints the ski
   const { tree } = repo({ baseCmd: "", treeCmd: "node mark.mjs branch 1" });
   const r = await cliTest(tree);
   assert.equal(r.code, 0, r.stderr);
-  assert.equal(r.stderr, `${SKIP_LINE}\n`);
+  // The repository still has the old config file, so W1 comes first (section P7 of workflow/spec/config.md).
+  assert.equal(r.stderr, `warning: ${W1}\n${SKIP_LINE}\n`);
   assert.equal(fs.existsSync(r.slotDir), false, "no slot folder");
   assert.equal(fs.existsSync(path.join(tree, "branch.ran")), false);
 });

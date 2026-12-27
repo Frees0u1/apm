@@ -12,6 +12,7 @@ import { KIT_TEMPLATES_DIR, PROFILE_NAME, TEMPLATES_DIR, repoConfigDir, stateDir
 // A cycle with resolve.mjs, used only at call time: a profile write is checked against the effective config.
 import { EXAMPLE_PATH, repoLayer, resolveConfig } from "./resolve.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
+import { pickRepoConfig } from "../../../shared/repo-config.mjs";
 import { firstLine, sameName } from "../../../shared/helpers.mjs";
 import { atomicWrite } from "../atomic-write.mjs";
 import { appendEventLine } from "../engine/store.mjs";
@@ -436,15 +437,19 @@ export class ConfigStore {
   }
   // A write selects from the working tree's repository file, the file it edits.
   #treeEntries() {
-    const file = this.#repoRulesFile();
-    return this.#permissionList({ repoRaw: fs.existsSync(file) ? parseYamlFile(file, EXAMPLE_PATH) : {}, includeExpired: true });
+    const { file, label } = this.#repoRulesTarget();
+    return this.#permissionList({ repoRaw: fs.existsSync(file) ? parseYamlFile(file, label) : {}, includeExpired: true });
   }
-  #repoRulesFile() {
-    return path.join(this.root, EXAMPLE_PATH);
+  // The repository file of the working tree, in the order of section P6 (the new path, else the old path). With neither
+  // file, the old path stays the one that a write creates, as before.
+  #repoRulesTarget() {
+    const { path: rel } = pickRepoConfig((p) => fs.existsSync(path.join(this.root, p)));
+    const label = rel ?? EXAMPLE_PATH;
+    return { file: path.join(this.root, label), label };
   }
   // The file, its label and its validator for the source of an entry.
   #entryTarget(source) {
-    if (source === "repo") return { file: this.#repoRulesFile(), label: EXAMPLE_PATH, kind: "config" };
+    if (source === "repo") return { ...this.#repoRulesTarget(), kind: "config" };
     if (source.startsWith("profile:")) {
       const name = source.slice(8);
       return { file: this.profileFile(name), label: `profile ${name}`, kind: "profile" };

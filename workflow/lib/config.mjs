@@ -12,6 +12,7 @@ import { applyRenamedKeys, DEFAULT_CRITICAL_PATHS, KNOWN_PROVIDERS } from "../..
 import { staleStateErrors } from "../../shared/state-rename.mjs";
 import { firstLine } from "../../shared/helpers.mjs";
 import { DEFAULT_TRUSTED_DOMAINS } from "../../shared/trusted-domains.mjs";
+import { pickRepoConfig } from "../../shared/repo-config.mjs";
 import { baseInvalid, resolveConfig } from "./config/resolve.mjs";
 import { readRepoBase } from "./config/repo-base.mjs";
 import { ConfigStore } from "./config/store.mjs";
@@ -466,8 +467,8 @@ export const memoryFile = (root, rel) => localFile(root, rel) ?? path.join(root,
 
 // The repository config file of this checkout, or null.
 export function configFiles(root) {
-  const example = path.join(root, EXAMPLE_PATH);
-  return { example: fs.existsSync(example) ? example : null };
+  const { path: rel } = pickRepoConfig((p) => fs.existsSync(path.join(root, p)));
+  return { example: rel ? path.join(root, rel) : null };
 }
 
 // The names under `checks` of the shared config. A repository fact (scope repo: a profile cannot set it), so it is read
@@ -543,7 +544,7 @@ export function loadConfig(root = repoRoot(), { fromBase = false, env = process.
   if (repoSrc && !path.isAbsolute(repoSrc)) files.example = repoSrc;
   // Read from the recorded commit, which has no such file: the tree's file was never parsed, so it is not the source.
   else if (fromBase && !repoSrc) files.example = null;
-  const names = [repoSrc && (path.isAbsolute(repoSrc) ? EXAMPLE_PATH : repoSrc), `profile ${profile}`].filter(Boolean).join(" + ");
+  const names = [repoSrc && (path.isAbsolute(repoSrc) ? path.relative(root, repoSrc) : repoSrc), `profile ${profile}`].filter(Boolean).join(" + ");
   // An invalid repository layer read from the recorded base commit gets a code and a hint: a fix that merges later
   // takes effect only when the record moves (config/repo-base.mjs, loadWithBaseRefresh). A valid layer with an invalid
   // profile gets neither: a newer commit cannot fix a profile.

@@ -8,7 +8,8 @@ import { firstLine, shortSha } from "../../../shared/helpers.mjs";
 import fs from "node:fs";
 import YAML from "yaml";
 import path from "node:path";
-import { applyRenamedKeys, coherence, isBelow, joinKey, kitDefaults, misplacedKeys, nodeAt, RENAMED_KEYS, splitKey, validateValue } from "../../../shared/config-schema.mjs";
+import { applyRenamedKeys, coherence, isBelow, joinKey, kitDefaults, misplacedKeys, nodeAt, RENAMED_KEYS, splitKey, validateHomeFile, validateValue } from "../../../shared/config-schema.mjs";
+import { LEGACY_REPO_CONFIG_PATH, pickRepoConfig, REPO_CONFIG_PATHS } from "../../../shared/repo-config.mjs";
 import { fileStamp, git, immutable, isPrimaryCheckout } from "../git-facts.mjs";
 import { preferencesPath, stateDirOf } from "./paths.mjs";
 import { readPreferences } from "../../../server/preferences.mjs";
@@ -16,7 +17,7 @@ import { MemoMap } from "../memo-map.mjs";
 import { readRepoBase } from "./repo-base.mjs";
 import { parseYamlFile, validateProfile } from "./store.mjs";
 
-export const EXAMPLE_PATH = ".github/apm.example.yml";
+export const EXAMPLE_PATH = LEGACY_REPO_CONFIG_PATH;
 // The v1 personal file: read only by apm-flow migrate.
 export const CONFIG_PATH = ".github/apm.yml";
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -90,32 +91,41 @@ export { isPrimaryCheckout };
 // tree is read instead in a linked worktree (an implementer's branch may change the config in its PR), in a primary
 // checkout where nothing is recorded yet, and, with a warning, when the recorded commit cannot be read.
 // fromBase (doctor and `apm-flow test`) reads the recorded commit in a linked worktree too, so a PR's own config never judges the machine.
+// The file is chosen by the shared rule of section P6 (shared/repo-config.mjs): the new path, else the old path, at one
+// commit or in one working tree. The result names the path it read (`rel`) and carries W1 or W2 in `warnings`.
 export function repoLayer(root, stateDir, { fromBase = false } = {}) {
-  const file = path.join(root, EXAMPLE_PATH);
-  const fromTree = () => (fs.existsSync(file) ? { raw: parseYamlFile(file, EXAMPLE_PATH), file } : { raw: null });
+  const fromTree = () => {
+    const pick = pickRepoConfig((rel) => fs.existsSync(path.join(root, rel)));
+    if (!pick.path) return { raw: null };
+    const file = path.join(root, pick.path);
+    return { raw: parseYamlFile(file, pick.path), file, rel: pick.path, legacy: pick.legacy, warnings: pick.warnings };
+  };
   const primary = fromBase ? true : isPrimaryCheckout(root);
   const base = primary === true ? readRepoBase(stateDir) : null;
   // transient: the layer fell back because a git question failed, so a later read may differ with no file change.
   if (!base) return primary === null && readRepoBase(stateDir) ? { ...fromTree(), transient: true } : fromTree();
-  const label = `origin/${base.branch}@${shortSha(base.sha, 12)}:${EXAMPLE_PATH}`;
-  let text;
+  let texts;
   try {
-    // The file at a commit never changes, so it is read once for each (checkout, commit); a failed read is not kept.
-    const read = immutable(`${root}\0${base.sha}`, () => {
-      // No replace refs: refs/replace/* is shared by every worktree, so an agent could swap the recorded commit's content.
-      git(root, ["--no-replace-objects", "cat-file", "-e", `${base.sha}^{commit}`]);
-      try {
-        return { text: git(root, ["--no-replace-objects", "show", `${base.sha}:${EXAMPLE_PATH}`]) };
-      } catch (e) {
-        if (/exists on disk, but not in|does not exist in|path '.*' does not exist/.test(String(e.stderr))) return { text: null };
-        throw e;
-      }
-    });
-    if (read.text === null) return { raw: null };
-    text = read.text;
+    // The file at a commit never changes, so it is read once for each (checkout, commit, path); a failed read is not kept.
+    const readAt = (rel) =>
+      immutable(`${root}\0${base.sha}\0${rel}`, () => {
+        // No replace refs: refs/replace/* is shared by every worktree, so an agent could swap the recorded commit's content.
+        git(root, ["--no-replace-objects", "cat-file", "-e", `${base.sha}^{commit}`]);
+        try {
+          return { text: git(root, ["--no-replace-objects", "show", `${base.sha}:${rel}`]) };
+        } catch (e) {
+          if (/exists on disk, but not in|does not exist in|path '.*' does not exist/.test(String(e.stderr))) return { text: null };
+          throw e;
+        }
+      }).text;
+    texts = Object.fromEntries(REPO_CONFIG_PATHS.map((rel) => [rel, readAt(rel)]));
   } catch (e) {
     return { ...fromTree(), transient: true, warning: `recorded commit ${shortSha(base.sha, 12)} of ${base.branch} cannot be read (${firstLine(e.stderr || e.message)}); the repository config comes from the working tree` };
   }
+  const pick = pickRepoConfig((rel) => texts[rel] !== null);
+  if (!pick.path) return { raw: null };
+  const label = `origin/${base.branch}@${shortSha(base.sha, 12)}:${pick.path}`;
+  const text = texts[pick.path];
   let raw;
   try {
     raw = YAML.parse(text) ?? {};
@@ -123,7 +133,7 @@ export function repoLayer(root, stateDir, { fromBase = false } = {}) {
     throw baseInvalid(`${label}: not valid YAML: ${firstLine(e)}`, base);
   }
   if (!isObj(raw)) throw baseInvalid(`${label}: the file must be a mapping`, base);
-  return { raw, file: label };
+  return { raw, file: label, rel: pick.path, legacy: pick.legacy, warnings: pick.warnings };
 }
 
 // The error of a repository config that is invalid at the recorded base commit. The hint is on the first line (a reader
@@ -162,7 +172,7 @@ function sourcesOf(store, active, { runtime }) {
     }
   }
   const base = readRepoBase(stateDirOf(store.slug, store.env));
-  return [fileStamp(path.join(store.root, EXAMPLE_PATH)), fileStamp(preferencesPath(store.env)), profileFile, runtime ? fileStamp(store.runtimeFile) : "-", base ? `${base.branch}@${base.sha}` : "-"].join("|");
+  return [...REPO_CONFIG_PATHS.map((rel) => fileStamp(path.join(store.root, rel))), fileStamp(preferencesPath(store.env)), profileFile, runtime ? fileStamp(store.runtimeFile) : "-", base ? `${base.branch}@${base.sha}` : "-"].join("|");
 }
 
 export function resolveConfig(store, opts = {}) {
@@ -211,11 +221,18 @@ function resolveFresh(store, { includeKit = true, profile, runtime = true, fromB
   note.transient = repo.transient === true;
   if (repo.warning) warnings.push(repo.warning);
   if (repo.raw) {
+    warnings.push(...(repo.warnings ?? []));
     // A renamed key moves to its new name before the layers merge; the warning names the file.
     const renamed = applyRenamedKeys(repo.raw);
     // The working-tree layer's file is an absolute path: name it relative, as loadConfig and checkAll do.
-    const name = path.isAbsolute(repo.file) ? EXAMPLE_PATH : repo.file;
+    const name = path.isAbsolute(repo.file) ? repo.rel : repo.file;
     warnings.push(...renamed.warnings.map((w) => `${name}: ${w}`));
+    // A file of the new layout holds only keys of the home `repo` (section P2). The old file keeps its current checks.
+    if (!repo.legacy) {
+      const home = validateHomeFile(renamed.raw, { home: "repo", label: name });
+      errors.push(...home.errors);
+      warnings.push(...home.warnings);
+    }
     add(renamed.raw, { layer: "repo", file: repo.file });
   }
 
@@ -304,13 +321,15 @@ export const badge = (s) => (s.layer === "runtime" ? `override${s.until ? ` unti
 export function checkAll(store) {
   const errors = [];
   const warnings = [];
-  const example = path.join(store.root, EXAMPLE_PATH);
-  if (fs.existsSync(example)) {
+  const pick = pickRepoConfig((rel) => fs.existsSync(path.join(store.root, rel)));
+  if (pick.path) {
     try {
-      const raw = parseYamlFile(example, EXAMPLE_PATH);
-      const v = validateValue(raw);
-      errors.push(...v.errors.map((e) => `${EXAMPLE_PATH}: ${e}`));
-      warnings.push(...v.warnings.map((e) => `${EXAMPLE_PATH}: ${e}`));
+      const raw = parseYamlFile(path.join(store.root, pick.path), pick.path);
+      const v = pick.legacy ? validateValue(raw) : validateHomeFile(raw, { home: "repo", label: pick.path });
+      // validateHomeFile names the file itself; validateValue does not.
+      const named = (e) => (pick.legacy ? `${pick.path}: ${e}` : e);
+      errors.push(...v.errors.map(named));
+      warnings.push(...v.warnings.map(named));
     } catch (e) {
       errors.push(e.message);
     }
