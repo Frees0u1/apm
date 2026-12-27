@@ -5,7 +5,7 @@ import { FOLLOW_LINKS, PLAIN_READS, READ_UNSAFE, SORT_WRITE, cdTarget, dataEnv, 
 import { sedScripts } from "./broker-sed.mjs";
 import { fileUrlInTree, isUrlWord } from "./broker-vars.mjs";
 import { fileReads, fileWrites } from "./parse-cmd.mjs";
-import { symbolicLn, withoutWrappers } from "./rules.mjs";
+import { symbolicLn, throughXargs, withoutWrappers, wrapsCodeString } from "./rules.mjs";
 import { isInside } from "./paths.mjs";
 
 // A local command: one the broker cannot classify, run by a writer (implementer, setup) inside its own worktree,
@@ -165,10 +165,13 @@ function skillRun(part, all, ctx) {
   // The part's own command: a wrapper (`xargs`, `env`) adds arguments from stdin or changes the directory, and neither
   // isLocal nor kitScript sees them. The script is the word right after the interpreter: an option before it
   // (`python3 -i`, `node --import=./x.mjs`, `--inspect=`) can run other code or open a port.
-  if (fileWrites(part).length || all.length !== part.words.length) return false;
+  // A variable in front (`NODE_PATH=.`) can make the script load a module from the worktree under review.
+  if (fileWrites(part).length || all.length !== part.words.length || part.env.length) return false;
   if (!isLocal(part, all, ctx)) return false;
   const program = localProgram(all, ctx);
-  if (!program || program.length !== all.length || !INTERPRETER.test(path.basename(program[0]))) return false;
+  // The raw program word: `cmdName` removed its directory from `all`, and a file named `python3` in any directory is not
+  // the interpreter (`/tmp/x/python3`, `./node`).
+  if (!program || program.length !== all.length || !INTERPRETER.test(part.words[0])) return false;
   return kitScript(program[1] ?? "", ctx);
 }
 // A plain read (not git) whose path words include one known to lie outside every readable directory. Option words are
@@ -194,9 +197,10 @@ const GLOBAL_FLAG = /^(?:-g|--global|--system)$/;
 // target, a program with an implicit target, and, for a command that is not a plain read, a path word (also an option's
 // or `key=`'s value, quoted or not) that is not inside the worktree or that expands. A plain read may name any readable
 // path and keeps its `$VAR` paths; one that names a path outside every readable directory escapes too (the role's
-// `read-outside` rule denies it, but setup and the supervisor have none).
+// `read-outside` rule denies it, but setup and the supervisor have none). A part behind `xargs` escapes too: xargs adds
+// operands from stdin that no visible word shows. So does a wrapper's code string (`eval '…'`, `env -S '…'`).
 function escapes(part, ctx) {
-  if (partEscapes(part, ctx)) return true;
+  if (partEscapes(part, ctx) || throughXargs(part.words) || wrapsCodeString(part.words)) return true;
   const words = withoutWrappers(part.words);
   if (!words.length) return false;
   // A shell's `-c` string, also behind a wrapper (`xargs sh -c '…'`), is code this check does not read.

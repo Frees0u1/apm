@@ -214,6 +214,28 @@ export function throughXargs(words) {
   return false;
 }
 
+// Whether a wrapper of the chain reads a code string that the word split does not show: `eval '<code>'` and `env -S '<code>'`
+// (`--split-string`). The string can hold `xargs`, a path or any other command that `withoutWrappers` does not reach.
+export function wrapsCodeString(words) {
+  let w = words;
+  while (w.length) {
+    const head = cmdName(w[0]);
+    const skip = WRAPPERS[head];
+    if (!skip) return false;
+    if (head === "eval" && w.length > 1) return true;
+    if (head === "env") {
+      for (let i = 1; i < w.length && w[i] !== "--" && (w[i].startsWith("-") || /^[A-Za-z_]\w*=/.test(w[i])); i += 1) {
+        if (/^(?:-[A-Za-z]*S|--split-string)/.test(w[i])) return true;
+        if (/^(?:-u|--unset|-C|--chdir)$/.test(w[i])) i += 1; // the value word is not an option
+      }
+    }
+    const next = skip(w);
+    if (next.length === w.length) return false;
+    w = next;
+  }
+  return false;
+}
+
 // Whether every `time` of the wrapper chain has no option or only `-p`. `withoutWrappers` looks through any one option
 // (so the deny rules see the command behind it); the classification approves only the plain forms: `-o file` writes a
 // file and `-v` or `--` are not known to do less.

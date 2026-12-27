@@ -1512,6 +1512,13 @@ test("broker: a skill script and a listing find are decided the same in every ro
         "echo -delete | xargs find . -name '*.md'", "xargs -I{} find {} -name x", "env -C /etc find . -name x",
         // An unquoted glob is expanded by the shell: a file named `-delete` would become a predicate.
         "find . -name *", "find * -name x", "find ~/.claude/skills/s -name *.py",
+        // An interpreter word with a directory is a file the broker cannot name.
+        "/tmp/x/python3 ~/.claude/skills/s/scripts/x.py a.md", "scripts/python3 ~/.claude/skills/s/scripts/x.py a.md",
+        "./node ~/.claude/skills/s/scripts/x.mjs a.md", "/usr/bin/python3 ~/.claude/skills/s/scripts/x.py a.md",
+        "./python ~/.claude/skills/s/scripts/x.py a.md",
+        // A variable in front of the interpreter: NODE_PATH makes the script load a module from the worktree.
+        "NODE_PATH=. node ~/.claude/skills/s/scripts/x.mjs a.md", "NODE_PATH=$PWD node ~/.claude/skills/s/scripts/x.mjs a.md",
+        "CI=1 python3 ~/.claude/skills/s/scripts/x.py a.md",
       ]) assert.notEqual(askr(role, c).decision, "approve", `${role}: ${c}`);
     }
     // AC-4: a find that only lists names is a read in every role; any form that writes, runs, follows links or leaves is not.
@@ -2180,6 +2187,22 @@ test("broker: no command behind xargs gets a class from its visible words (#2101
   for (const cmd of ["sort a.txt", "cat a.txt", "git status"]) assert.equal(d(cmd, "implementer").decision, "approve", cmd);
   // The sh -c form that xargsScript reads keeps its decision.
   assert.equal(d("git ls-files | xargs -I{} sh -c 'wc -l {}'", "implementer").decision, "approve");
+});
+
+test("broker: unattended-allow does not settle a command behind xargs: its stdin operands are unseen (#2150)", () => {
+  const c = { ...ctx, home: "/h", kit: ["/h/.agents/skills"] };
+  const d = (cmd, role, extra = {}) => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request: bash(cmd), ctx: { ...c, ...extra } });
+  for (const role of ["implementer", "setup", "supervisor"]) {
+    for (const cmd of ["echo -o /path/x | xargs sort", "echo /etc/hosts | xargs cat", "cat paths.txt | xargs rm", "echo x | env xargs cat",
+      "echo /etc/hosts | eval 'xargs cat'", "echo /etc/hosts | env -S 'xargs cat'", "echo /etc/hosts | env --split-string='xargs cat'",
+      "echo /etc/hosts | env -u FOO -S 'xargs cat'", "echo /etc/hosts | env -C . -S 'xargs cat'", "echo /etc/hosts | env --unset FOO FOO2=1 -S 'xargs cat'"]) {
+      const r = d(cmd, role, { unattended: true });
+      assert.equal(r.decision, "pending", `${role}: ${cmd}`);
+      assert.equal(r.held, "escapes-worktree", `${role}: ${cmd}`);
+    }
+  }
+  // The xargs sh -c form over worktree paths stays approved for a writer, unattended or not.
+  for (const extra of [{}, { unattended: true }]) assert.equal(d("git ls-files | xargs -I{} sh -c 'wc -l {}'", "implementer", extra).decision, "approve");
 });
 
 test("broker: xargs sh -c over worktree paths with an all-read script is a local command for a writer; [ and test are reads (#509)", () => {
