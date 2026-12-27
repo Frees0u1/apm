@@ -6,6 +6,8 @@
 //   repo    a repository fact: the same for everyone, set in .github/apm.example.yml; an error in a profile;
 //   policy  run policy: chosen per machine in a local profile; the repository config may recommend a value;
 //   any     either (e.g. designSkills, which a repository recommends and a maintainer may change).
+// A node also has a `home` (repo, settings or profile): the file of the planned one-home layout that holds the key
+// (workflow/spec/config.md, P2). Nothing reads `home` at run time yet; `scope` stays for the current readers.
 // Lists replace on merge unless the node is marked `additive` (then the layers' items are concatenated, deduplicated)
 // or `prepend` (the later layer's items come first, for ordered rules where the first match wins).
 
@@ -143,13 +145,12 @@ const any = (o) => node("any", o);
 const union = (variants, o) => node("union", { variants, ...o });
 
 const strOrList = union([str({ min: 1 }), list(str({ min: 1 }), { min: 1 })]);
-const strOrListMap = map(strOrList);
 const providerBlockFields = {
   command: list(str(), { doc: "the CLI and its arguments; placeholders {prompt} {model} {cwd}" }),
   tiers: map(str({ min: 1 }), { doc: "tier name to model id" }),
-  models: strOrListMap,
-  roles: map(strOrList, { keys: MODEL_ROLES }),
-  efforts: map(oneOf(EFFORT_LEVELS)),
+  models: map(strOrList, { home: "profile" }),
+  roles: map(strOrList, { keys: MODEL_ROLES, home: "profile" }),
+  efforts: map(oneOf(EFFORT_LEVELS), { home: "profile" }),
   quotaGroup: str(),
   review: any(),
   skillsDir: obj({ user: str({ min: 1 }), project: str({ min: 1 }) }, { doc: "where the kit's skills are installed: user (~ allowed) and project (relative to the checkout)" }),
@@ -158,7 +159,29 @@ const providerBlockFields = {
 };
 const providerBlock = obj({ ...providerBlockFields, pools: map(obj(providerBlockFields, { open: true })) }, { open: true });
 
-export const SCHEMA = obj({
+// The home of each key (workflow/spec/config.md, P2): the file that holds it in the planned layout. `repo` is
+// .github/apm/config.yml, `settings` is settings.yml, `profile` is a machine profile. A node inherits the home of
+// its nearest ancestor; `review` and `permissions` have none of their own. The loader does not enforce `home` yet:
+// `scope` still drives the current readers. These rows set `home` on the top-level nodes, and the rows below them on
+// the children whose home differs from the parent. The provider pool keys (models, roles, efforts) set it inline.
+const HOME_OF_TOP = {
+  repo: ["maintainers", "labels", "issueTypes", "commands", "checks", "verification", "docSkills", "designSkills", "selfReview", "submit", "intake", "branchPrefix", "worktreeDir", "worktreeSeeds", "dependsPattern", "nativeStatus", "approveCommand", "board", "verifierMemory", "agentPrefix", "handoverPreflight", "skillPreflight", "promptLayoutExperiment"],
+  profile: ["dispatch", "balancer"],
+  settings: ["identity", "appSlug", "notify", "notifications", "report", "engine", "state", "supervisor", "stats", "quota", "providers", "schedule", "followUps", "verifier"],
+};
+const HOME_OF_CHILD = {
+  review: { domains: "repo", criticalPaths: "repo", providers: "profile", maxReviewers: "profile" },
+  permissions: { rules: "repo", trustedDomains: "repo", readable: "settings", loopbackPorts: "settings", policies: "settings", askTimeout: "settings", askTimeoutFatal: "settings", repeatedDenials: "settings", repeatedAllows: "settings" },
+  dispatch: { permissionMode: "settings", nonBlocking: "settings" },
+};
+function setHomes(root) {
+  for (const [home, keys] of Object.entries(HOME_OF_TOP)) for (const k of keys) root.fields[k].home = home;
+  for (const [parent, kids] of Object.entries(HOME_OF_CHILD)) for (const [k, home] of Object.entries(kids)) root.fields[parent].fields[k].home = home;
+  root.fields.dispatch.fields.backlog.fields.exclude.home = "repo";
+  return root;
+}
+
+export const SCHEMA = setHomes(obj({
   maintainers: list(str({ min: 1 }), { scope: "repo", default: [], doc: "GitHub logins whose signals count; @owner is the origin owner" }),
   identity: oneOf(["human", "app"], { scope: "policy", default: "human" }),
   appSlug: str({ scope: "policy", default: "" }),
@@ -333,7 +356,7 @@ export const SCHEMA = obj({
     obj({ name: str({ min: 1 }), group: oneOf(LABEL_GROUPS), color: str({ pattern: "^[0-9a-fA-F]{6}$" }), description: str(), aliases: list(str()) }, { required: ["name"] }),
     { scope: "repo", default: [] },
   ),
-});
+}));
 
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
@@ -390,19 +413,44 @@ export function isBelow(child, parent) {
 export function nodeAt(key, root = SCHEMA) {
   let n = root;
   let scope = root.scope;
+  let home = root.home;
   for (const part of splitKey(key)) {
     if (n.t === "union") n = n.variants.find((v) => v.t === "object" || v.t === "map") || n;
     if (n.t === "object" && n.fields[part]) n = n.fields[part];
     else if (n.t === "object" && n.open) n = any();
     else if (n.t === "map") n = n.values;
-    else if (n.t === "any") return { ...n, scope: n.scope ?? scope };
+    else if (n.t === "any") return { ...n, scope: n.scope ?? scope, home: n.home ?? home };
     else return null;
     if (n.scope) scope = n.scope;
+    if (n.home) home = n.home;
   }
-  return { ...n, scope: n.scope ?? scope };
+  return { ...n, scope: n.scope ?? scope, home: n.home ?? home };
 }
 
 export const scopeOf = (key) => nodeAt(key)?.scope ?? "any";
+
+export const HOMES = ["repo", "settings", "profile"];
+// For each home, the file and the command that changes a key there (P2). `<key>` is replaced in the message.
+export const HOME_FILES = {
+  repo: { file: ".github/apm/config.yml", writer: "Change it there by PR." },
+  settings: { file: "settings.yml", writer: "Use apm-flow settings set <key> <value>." },
+  profile: { file: "a machine profile", writer: "Use apm-flow profile set <key> <value>." },
+};
+// The home of a key: its own, or the home of the nearest ancestor that has one. undefined for a key that is not in
+// the schema, and for `review` and `permissions` themselves (each of their children has a home).
+export const homeOf = (key) => nodeAt(key)?.home;
+
+// The keys of `repos.<owner/repo>` in settings.yml (P4). A leaf entry takes its whole subtree.
+export const REPO_SETTINGS_KEYS = [
+  "identity", "appSlug", "notifications",
+  "engine.intervalSeconds", "engine.minTickGapSeconds", "engine.slowTickSeconds", "engine.cleanupArchivesPerTick", "engine.startRetry", "engine.transportFault",
+  "verifier", "schedule", "followUps", "state.keepDays", "dispatch.nonBlocking",
+  "permissions.readable", "permissions.loopbackPorts", "permissions.policies",
+];
+const REPO_NAME_PATTERN = "^[^/\\s]+/[^/\\s]+$";
+// The two keys that only settings.yml has (P3, P4); they are not keys of the effective config.
+export const SETTINGS_PROFILES = obj({ default: str({ min: 1 }), repos: map(str({ min: 1 }), { keyPattern: REPO_NAME_PATTERN }) }, { doc: "profile selection: the default profile and one profile for each repository" });
+export const SETTINGS_REPOS = map(obj({}, { open: true }), { keyPattern: REPO_NAME_PATTERN, doc: "repos.<owner/repo>: the keys of REPO_SETTINGS_KEYS, with a value for one repository" });
 
 // Layer 0: every default the schema declares, nested.
 export function kitDefaults(n = SCHEMA) {
@@ -545,6 +593,87 @@ export function misplacedKeys(value, allowed, n = SCHEMA, at = [], inherited = n
   return out;
 }
 
+// True when a node below this one sets its own home, so a value of this node needs a walk into its children.
+function hasChildHomes(n) {
+  if (n.t === "union") return n.variants.some(hasChildHomes);
+  const children = { object: () => Object.values(n.fields), map: () => [n.values] }[n.t]?.() ?? [];
+  return children.some((f) => f.home || hasChildHomes(f));
+}
+
+// Keys present in a file of one home that belong to another home (P2). It goes into a mixed parent (`review`,
+// `permissions`, `dispatch`), into a map (`providers`) and into a provider pool, as far as a child has its own home.
+// Returns the dotted keys. Keys that are not in the schema are not its concern: validateValue reports them.
+export function misplacedByHome(value, home, n = SCHEMA, at = [], inherited = n.home) {
+  const out = [];
+  if (n.t === "union") n = n.variants.find((v) => v.t === "object" || v.t === "map") ?? n;
+  if (!isObj(value) || (n.t !== "object" && n.t !== "map")) return out;
+  for (const [k, v] of Object.entries(value)) {
+    const f = n.t === "object" ? n.fields[k] : n.values;
+    if (!f) continue;
+    const h = f.home ?? inherited;
+    if (isObj(v) && hasChildHomes(f)) out.push(...misplacedByHome(v, home, f, [...at, k], h));
+    else if (h && h !== home) out.push(joinKey([...at, k]));
+  }
+  return out;
+}
+
+// The keys of a `repos.<owner/repo>` entry that REPO_SETTINGS_KEYS does not accept, as dotted keys.
+function offAllowlist(value, at = []) {
+  const out = [];
+  if (!isObj(value)) return out;
+  for (const [k, v] of Object.entries(value)) {
+    const key = joinKey([...at, k]);
+    if (REPO_SETTINGS_KEYS.includes(key)) continue;
+    if (REPO_SETTINGS_KEYS.some((a) => a.startsWith(`${key}.`)) && isObj(v)) out.push(...offAllowlist(v, [...at, k]));
+    else out.push(key);
+  }
+  return out;
+}
+
+const homeMessage = (label, key, home) => {
+  const { file, writer } = HOME_FILES[home];
+  return `${label}: ${key} has its home in ${file}. ${writer.replace("<key>", key)}`;
+};
+
+// Checks the raw mapping of one file of the planned layout (P2, P3, P4). `home` is the home the file holds and
+// `label` names the file in each message (for example "profile top3" or "settings.yml"). It runs validateValue, then
+// refuses each key whose home is another file, naming that file and the command that writes it. `profiles` and
+// `repos` belong to settings.yml only: there they are checked on their own, in any other file they are errors.
+// Returns { errors, warnings }. Nothing calls it yet; the loader and the writers join it in later changes.
+export function validateHomeFile(raw, { home, label }) {
+  const errors = [];
+  const warnings = [];
+  if (!isObj(raw)) return { errors: [`${label}: a mapping`], warnings };
+  const { profiles, repos, ...rest } = raw;
+  const r = validateValue(rest);
+  errors.push(...r.errors.map((e) => `${label}: ${e}`));
+  warnings.push(...r.warnings.map((w) => `${label}: ${w}`));
+  for (const key of misplacedByHome(rest, home)) errors.push(homeMessage(label, key, homeOf(key)));
+  if (home !== "settings") {
+    if (profiles !== undefined) errors.push(`${label}: profiles has its home in settings.yml. Use apm-flow profile use <name>.`);
+    if (repos !== undefined) errors.push(`${label}: repos has its home in settings.yml. Use apm-flow settings set repos.<owner/repo>.<key> <value>.`);
+    return { errors, warnings };
+  }
+  if (profiles !== undefined) {
+    const p = validateValue(profiles, SETTINGS_PROFILES, ["profiles"]);
+    errors.push(...p.errors.map((e) => `${label}: ${e}`));
+    warnings.push(...p.warnings.map((w) => `${label}: ${w}`));
+  }
+  if (repos !== undefined) {
+    const p = validateValue(repos, SETTINGS_REPOS, ["repos"]);
+    errors.push(...p.errors.map((e) => `${label}: ${e}`));
+    warnings.push(...p.warnings.map((w) => `${label}: ${w}`));
+    if (isObj(repos))
+      for (const [repo, entry] of Object.entries(repos)) {
+        const e = validateValue(entry);
+        errors.push(...e.errors.map((m) => `${label}: repos.${repo}: ${m}`));
+        warnings.push(...e.warnings.map((m) => `${label}: repos.${repo}: ${m}`));
+        for (const key of offAllowlist(entry)) errors.push(`${label}: repos.${repo}.${key} is not a key that a repository can change. Set ${key} at the top level of settings.yml, or in the home of ${key}.`);
+      }
+  }
+  return { errors, warnings };
+}
+
 // Run-policy coherence (4.3): a role's provider is allowed; review providers are allowed; parseOnly providers never
 // receive work. `config` is the merged config (defaults filled or not). Returns error strings.
 export function coherence(config, env = process.env) {
@@ -626,6 +755,7 @@ export function toJsonSchema(n = SCHEMA, top = true) {
   if (n.default !== undefined) meta.default = n.default;
   const out = JSON_SCHEMAS[n.t]?.(n);
   if (n.scope) out["x-apm-scope"] = n.scope;
+  if (n.home) out["x-apm-home"] = n.home;
   const res = { ...out, ...meta };
   return top ? { $schema: "https://json-schema.org/draft/2020-12/schema", $id: "https://github.com/Frees0u1/apm/workflow/spec/config.schema.json", title: "APM configuration (one layer)", ...res } : res;
 }

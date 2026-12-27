@@ -51,7 +51,7 @@ stateDiagram-v2
   Ready --> Triage: dropped
   PendingDesign --> Triage: dropped
   PendingReview --> Triage: dropped, or /reject
-  PendingReview --> Ready: a merged stage accepted, plan the next one (section 1.3)
+  PendingReview --> Ready: a merged stage accepted, or merged with Refs, plan the next one (section 1.3)
   Blocked --> Triage: dropped
   PendingReview --> [*]: approved, merged, verified, closed
   Triage --> [*]: recovered, closed
@@ -146,6 +146,8 @@ A PR on a branch outside `branchPrefix` that merges with `Refs #n` (not a closin
 | `close` | Closes the issue as completed, clears its state label and finishes a tracker whose children are closed. |
 
 An answer is applied only while the issue is still open in `PendingReview` and still a candidate (no PR, job or run appeared since the card opened); otherwise the decision comment says nothing changed and no marker is posted. Each step is recorded, so a retry repeats none. The card is dismissed when the issue closes, leaves `PendingReview`, or gets an open PR, a queued job or a live run. A plain maintainer comment does not dismiss it. The engine does not read acceptance from chat or from a comment's text.
+
+**A merge on an APM branch with `Refs`.** The same rule applies to a PR on the issue's own branch (`<branchPrefix><n>`), for example a design PR whose accepted design still asks for implementation. When the engine merges such a PR, and its title or body refers to #n (`Refs`, `References`, `Part of`, `Follow-up to` before `#n`, or `(#n)` in the title) and GitHub lists no closing reference to #n, the cleanup does not close #n. It posts one `<!-- apm:stage-accepted -->` comment that names the PR and the merged commit, posts no `apm:done` comment, and moves the issue to `Ready` (lifecycle edge `merge-stage`). The cleanup retires the implementer binding as it does for every merge. The old plan is stale, so a planner plans the work that is left (a plan of the largest size splits it). A retry posts the comment only once. With `Closes #n`, or with no reference to #n, the cleanup closes the issue as before ([merge.md](merge.md#3-after-the-merge)). No card is opened, because the engine already knows the answer.
 
 ### 1.4 A handed-back PR with no implementer agent
 
