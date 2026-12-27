@@ -40,8 +40,9 @@ import { firstLine, shortSha } from "../../shared/helpers.mjs";
 import { labelNames } from "../../shared/queue-order.mjs";
 import { repoSlug, stateDir } from "./state.mjs";
 import { checksCheck, commandsTestCheck, listWorkflows, reviewPathsCheck, trackedFiles, verificationUiCheck } from "./doctor-commands.mjs";
+import { providerUserRulesCheck, providerUserRulesChecks } from "./doctor-user-rules.mjs";
 
-export { checksCheck, commandsTestCheck, reviewPathsCheck, verificationUiCheck };
+export { checksCheck, commandsTestCheck, providerUserRulesCheck, reviewPathsCheck, verificationUiCheck };
 
 const SETUP = "run the apm-setup skill";
 
@@ -329,7 +330,7 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
   const { config, results: configResults } = configChecks(cwd);
   if (!config) return [...tools, ...configResults].filter(Boolean);
   const root = config.root;
-  const ctx = { offline, root, slug: repoSlug(root), read: p.read || ((f) => (fs.existsSync(f) ? fs.readFileSync(f, "utf8") : null)), dir: dir || stateDir(root), now };
+  const ctx = { offline, root, slug: repoSlug(root), exists: p.exists, readdir: p.readdir, read: p.read || ((f) => (fs.existsSync(f) ? fs.readFileSync(f, "utf8") : null)), dir: dir || stateDir(root), now };
   return [...tools, ...configResults, ...repoChecks(config, p, ctx), ...providerChecks(config, p, ctx), ...scheduleChecks(config, ctx), ...quotaChecks(config, ctx), ...rulesChecks(config, ctx), ...toolingChecks(config, p, ctx)].filter(Boolean);
 }
 
@@ -598,18 +599,20 @@ function quotaChecks(config, { dir, now }) {
 }
 
 // The rules and the provider confinement (design 7.5).
-function rulesChecks(config, { root, slug, dir }) {
+function rulesChecks(config, { root, slug, dir, exists, readdir, read }) {
   const results = [];
   const add = (r) => r && results.push(r);
   try {
     const store = new ConfigStore({ root, slug });
-    add(rulesGapsCheck(config, { grants: store.localPermissions(), cwd: root, state: dir }));
+    const grants = store.localPermissions();
+    add(rulesGapsCheck(config, { grants, cwd: root, state: dir }));
     add(grantsCheck(store.grants()));
     add(readableCheck(config));
     add(notifyCheck(config));
     const live = listRuns(dir).filter((r) => ACTIVE_STATES.includes(r.state));
     add(providerConfineCheck(config, { runs: live, entries: store.runtime() }));
     add(confineStaleCheck(config, { runs: live, supervisor: readSession(dir)?.agent ?? null, root }));
+    for (const r of providerUserRulesChecks(config, { grants, cwd: root, state: dir, exists, ...(readdir ? { readdir } : {}), read })) add(r);
   } catch (e) {
     add(check("rules.gaps", false, `could not evaluate the rules: ${firstLine(e)}`, "apm-flow config check", "warn"));
   }

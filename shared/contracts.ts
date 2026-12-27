@@ -2,6 +2,7 @@ import { defineRpc, defineSettings, defineSubscription } from "@getpaseo/plugin"
 import { z } from "zod";
 import { progressSchema } from "./progress.ts";
 import { withHeartbeat } from "./heartbeat.ts";
+import { withDelta } from "./feed-delta.ts";
 import { AGENT_ROLES } from "./agents.ts";
 import { sameName } from "./helpers.mjs";
 import { WATCHED_EVENT_LIST } from "./webhook-events.mjs";
@@ -183,6 +184,8 @@ export const apmView = defineSettings({ id: "apm-view", scope: "host", version: 
 
 const repoIn = z.object({ repo: z.string() });
 const compactRepoIn = repoIn.extend({ compact: z.boolean().optional() });
+// The five feeds also take `delta`: after the first event, push only what changed (shared/feed-delta.ts).
+const feedIn = compactRepoIn.extend({ delta: z.boolean().optional() });
 // A result message in the board language: a `kit.*` catalog key and its values; the English `message` stays beside it.
 const wireMessageSchema = z.object({ key: z.string(), vars: z.record(z.string(), z.union([z.string(), z.number()])).optional() });
 const ok = z.object({ ok: z.literal(true), message: z.string(), msg: wireMessageSchema.optional() });
@@ -207,13 +210,13 @@ export type StartWorkResult = z.infer<typeof startWorkResultSchema>;
 // Reads: one subscription per part, each pushed again after a write and every few seconds while the panel is open.
 // Every subscription's event schema accepts the heartbeat too (`withHeartbeat`, docs/board.md "Subscription heartbeat"):
 // the server sends one every HEARTBEAT_MS and test/board-heartbeat.test.ts refuses a subscription without it.
-export const engineStatus = defineSubscription({ name: "apm.engine.status", input: compactRepoIn, event: withHeartbeat(engineStatusSchema) });
-export const inbox = defineSubscription({ name: "apm.inbox", input: compactRepoIn, event: withHeartbeat(inboxSchema) });
-export const runsFeed = defineSubscription({ name: "apm.runs", input: compactRepoIn, event: withHeartbeat(runsFeedSchema) });
-export const runtimeFeed = defineSubscription({ name: "apm.runtime", input: compactRepoIn, event: withHeartbeat(runtimeFeedSchema) });
+export const engineStatus = defineSubscription({ name: "apm.engine.status", input: feedIn, event: withHeartbeat(withDelta(engineStatusSchema)) });
+export const inbox = defineSubscription({ name: "apm.inbox", input: feedIn, event: withHeartbeat(withDelta(inboxSchema)) });
+export const runsFeed = defineSubscription({ name: "apm.runs", input: feedIn, event: withHeartbeat(withDelta(runsFeedSchema)) });
+export const runtimeFeed = defineSubscription({ name: "apm.runtime", input: feedIn, event: withHeartbeat(withDelta(runtimeFeedSchema)) });
 // The For you model (Needs you and In flight) of one repository: the PR list joined with the inbox and runs parts. An
 // engine change pushes it again from the kept PR list; only its timer and a board change read the PR list again.
-export const forYouFeed = defineSubscription({ name: "apm.for-you", input: compactRepoIn, event: withHeartbeat(forYouFeedSchema) });
+export const forYouFeed = defineSubscription({ name: "apm.for-you", input: feedIn, event: withHeartbeat(withDelta(forYouFeedSchema)) });
 // The rich sidebar (docs/board.md "Sidebar"): the board repositories' panels, totalled. dayStart: the client's local midnight (epoch ms).
 export const sidebarSummarySchema = z.object({
   repos: z.number(),

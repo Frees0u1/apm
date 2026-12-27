@@ -15,8 +15,10 @@ import { bash, checkCommands, hasOption, ruleLists } from "./common.mjs";
 // Left out, for the broker to judge: git diff, log, show, diff-tree (--output, --ext-diff, --textconv), git ls-remote
 // (--upload-pack) and every gh read (--jq, --template, --web). A deny rule cannot close the gap: git accepts a unique
 // prefix of a long option, an option can follow any argument, and :* is only a trailing wildcard.
+export const SAFE_READ_PREFIXES = ["git status", "git rev-parse", "git merge-base", "git ls-files"];
+
 const TOOL_RULES = {
-  read: ["Read", "Grep", "Glob", "LS", ...bash("git status", "git rev-parse", "git merge-base", "git ls-files")],
+  read: ["Read", "Grep", "Glob", "LS", ...bash(...SAFE_READ_PREFIXES)],
   test: bash("{test}", "{setup}"),
   write: ["Edit(/{worktree}/**)"],
   git: bash("git add", "git commit", "git fetch", "git pull", "git merge", "git rebase", "git cherry-pick", "git revert", "git stash", "git checkout", "git switch", "git reset", "git restore", "git rm", "git mv", "git branch", "git worktree"),

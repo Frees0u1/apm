@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { blockedCheck, checksCheck, commandsTestCheck, depsCheck, depsState, pluginPinCheck, reviewPathsCheck, runDoctor, verificationUiCheck } from "../workflow/lib/doctor.mjs";
+import { blockedCheck, checksCheck, commandsTestCheck, depsCheck, depsState, pluginPinCheck, providerUserRulesCheck, reviewPathsCheck, runDoctor, verificationUiCheck } from "../workflow/lib/doctor.mjs";
 import { DEFAULT_DOMAINS } from "../shared/config-schema.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
 import { useLocalProfile } from "./profile-helper.mjs";
@@ -306,4 +306,132 @@ test("reviewPathsCheck: no line for the built-in domains, no globs, or an unread
   assert.equal(reviewPathsCheck({ criticalPaths: [], domains: DEFAULT_DOMAINS }, ["src/app.py"]), null);
   assert.equal(reviewPathsCheck({}, ["src/app.py"]), null);
   assert.equal(reviewPathsCheck({ criticalPaths: ["nothing/**"] }, null), null);
+});
+
+test("codex.userRules: asks the broker per Codex role, warns on unapproved allow rules across stacks, and never modifies the file", (t) => {
+  const repo = orderRepo("apm-doctor-codex-rules-");
+  useLocalProfile(repo, { text: "dispatch:\n  provider: codex\n" });
+  const rulesDir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-codex-rules-"));
+  t.after(() => {
+    fs.rmSync(repo, { recursive: true, force: true });
+    fs.rmSync(rulesDir, { recursive: true, force: true });
+  });
+  const rulesFile = path.join(rulesDir, "default.rules");
+  const content = [
+    'prefix_rule(pattern=["git", "status"], decision="allow")',
+    'prefix_rule(pattern=["git", "diff"], decision="allow")',
+    'prefix_rule(pattern=["git", "push"], decision="allow")',
+    'prefix_rule(pattern=["git", "commit", "-m"], decision="allow")',
+    'prefix_rule(pattern=["npm", "publish"], decision="allow")',
+    'prefix_rule(pattern=["cargo", "publish"], decision="allow")',
+    'prefix_rule(pattern=["docker", "push"], decision="allow")',
+    'prefix_rule(pattern=["gh", "pr", "merge"], decision="forbidden")',
+    'prefix_rule(pattern=["apm-flow", "request", "file"], decision="prompt")',
+  ].join("\n");
+  fs.writeFileSync(rulesFile, content);
+
+  // Skipped when Codex is not configured.
+  const claudeOnly = { root: repo, dispatch: { provider: "claude", providers: ["claude"], roles: {} }, review: { providers: ["claude"] }, permissions: {} };
+  assert.equal(providerUserRulesCheck(claudeOnly, "codex", { rulesDir }), null);
+
+  // When Codex runs all roles, warns on every rule the broker does not approve and names the roles.
+  const allCodex = { root: repo, dispatch: { provider: "codex", providers: ["codex"], roles: {} }, review: { providers: ["codex"] }, permissions: {} };
+  const warn = providerUserRulesCheck(allCodex, "codex", { rulesDir, cwd: repo });
+  assert.equal(warn.id, "codex.userRules");
+  assert.equal(warn.ok, false);
+  assert.equal(warn.level, "warn");
+  assert.doesNotMatch(warn.detail, /`git status`/);
+  assert.doesNotMatch(warn.detail, /`gh pr merge`/);
+  assert.doesNotMatch(warn.detail, /`apm-flow request file`/);
+  // `git diff` is approved by the broker as a bare command, but a prefix also allows `--output=<path>` outside the sandbox.
+  assert.match(warn.detail, /`git diff` \([^)]*implementer[^)]*\)/);
+  assert.match(warn.detail, /`git push` \([^)]*planner[^)]*reviewer[^)]*verifier[^)]*\)/);
+  assert.match(warn.detail, /`npm publish` \([^)]*implementer[^)]*\)/);
+  assert.match(warn.detail, /`cargo publish` \([^)]*implementer[^)]*\)/);
+  assert.match(warn.detail, /`docker push` \([^)]*implementer[^)]*\)/);
+  // `git commit -m` is approved for implementer and setup, so only the non-git roles are named.
+  const commitMatch = /`git commit -m` \(([^)]+)\)/.exec(warn.detail);
+  assert.ok(commitMatch, "git commit -m is listed for read-only roles");
+  assert.match(commitMatch[1], /planner/);
+  assert.match(commitMatch[1], /reviewer/);
+  assert.match(commitMatch[1], /verifier/);
+  assert.doesNotMatch(commitMatch[1], /\bimplementer\b/);
+  assert.doesNotMatch(commitMatch[1], /\bsetup\b/);
+  // Fix text states the cost and that APM never edits the rules file; no private path leaks.
+  assert.match(warn.fix, /Codex asks again for that command in every project, also outside APM/);
+  assert.match(warn.fix, /APM never edits the rules file/);
+  assert.doesNotMatch(warn.detail, new RegExp(rulesDir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  assert.doesNotMatch(warn.fix, new RegExp(rulesDir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  // AC-4: fixture rules file stays untouched.
+  assert.equal(fs.readFileSync(rulesFile, "utf8"), content);
+  assert.deepEqual(fs.readdirSync(rulesDir), ["default.rules"]);
+
+  // Per-role config: when only reviewer uses Codex (plus supervisor fallback), only those roles are named.
+  const reviewerOnly = { root: repo, dispatch: { provider: "claude", providers: ["claude"], roles: { reviewer: ["codex"] } }, review: { providers: ["codex"] }, supervisor: { provider: "claude" }, permissions: {} };
+  const revWarn = providerUserRulesCheck(reviewerOnly, "codex", { rulesDir, cwd: repo });
+  assert.equal(revWarn.ok, false);
+  assert.match(revWarn.detail, /`git push` \(reviewer, supervisor\)/);
+  assert.doesNotMatch(revWarn.detail, /\b(?:implementer|planner|verifier|setup|follow-up)\b/);
+
+  // Local grant approving a rule clears it for the granted role.
+  const granted = providerUserRulesCheck(reviewerOnly, "codex", {
+    rulesDir,
+    cwd: repo,
+    grants: [{ id: "g1", role: "reviewer", pattern: "docker push", decision: "allow" }],
+  });
+  assert.match(granted.detail, /`docker push` \(supervisor\)/);
+
+  // Rules file with only safe read prefixes passes.
+  const safeDir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-codex-safe-"));
+  t.after(() => fs.rmSync(safeDir, { recursive: true, force: true }));
+  fs.writeFileSync(
+    path.join(safeDir, "default.rules"),
+    [
+      'prefix_rule(pattern=["git", "status"], decision="allow")',
+      'prefix_rule(pattern=["git", "rev-parse"], decision="allow")',
+      'prefix_rule(pattern=["git", "merge-base"], decision="allow")',
+      'prefix_rule(pattern=["git", "ls-files"], decision="allow")',
+    ].join("\n") + "\n",
+  );
+  const ok = providerUserRulesCheck(allCodex, "codex", { rulesDir: safeDir, cwd: repo });
+  assert.deepEqual([ok.id, ok.ok, ok.level, ok.fix], ["codex.userRules", true, "warn", null]);
+
+  // An unreadable .rules file warns and names the file instead of reporting ok.
+  const unreadable = providerUserRulesCheck(allCodex, "codex", {
+    rulesDir: safeDir,
+    cwd: repo,
+    read: () => { throw new Error("EACCES"); },
+  });
+  assert.equal(unreadable.id, "codex.userRules");
+  assert.equal(unreadable.ok, false);
+  assert.equal(unreadable.level, "warn");
+  assert.match(unreadable.detail, /could not read 1 file\(s\) in \$CODEX_HOME\/rules: default\.rules/);
+});
+
+test("runDoctor emits codex.userRules when Codex is configured", (t) => {
+  const repo = orderRepo("apm-doctor-codex-run-");
+  useLocalProfile(repo, { text: "dispatch:\n  provider: codex\n" });
+  const codexHome = fs.mkdtempSync(path.join(os.tmpdir(), "apm-codex-home-"));
+  const rulesDir = path.join(codexHome, "rules");
+  fs.mkdirSync(rulesDir, { recursive: true });
+  fs.writeFileSync(path.join(rulesDir, "default.rules"), 'prefix_rule(pattern=["docker", "push"], decision="allow")\n');
+  const prev = process.env.CODEX_HOME;
+  process.env.CODEX_HOME = codexHome;
+  t.after(() => {
+    if (prev === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = prev;
+    fs.rmSync(repo, { recursive: true, force: true });
+    fs.rmSync(codexHome, { recursive: true, force: true });
+  });
+  const probe = {
+    ...orderProbe,
+    exists: (f) => f === rulesDir || f === path.join(rulesDir, "default.rules"),
+    read: (f) => (fs.existsSync(f) ? fs.readFileSync(f, "utf8") : null),
+  };
+  const r = runDoctor({ cwd: repo, offline: true, probe });
+  const c = byId(r, "codex.userRules");
+  assert.ok(c, "codex.userRules is included in runDoctor output");
+  assert.equal(c.ok, false);
+  assert.equal(c.level, "warn");
+  assert.match(c.detail, /`docker push`/);
 });

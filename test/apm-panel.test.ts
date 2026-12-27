@@ -18,6 +18,9 @@ import {
 
 import { engineChips, parseProviderReason } from "../shared/engine-chips.ts";
 import { HEARTBEAT_MS } from "../shared/heartbeat.ts";
+import { createFeedReceiver, isDelta } from "../shared/feed-delta.ts";
+import { forYouFeedSchema } from "../shared/panel.ts";
+import type { ZodType } from "zod";
 
 // The flag table has no type declarations; only the flags of `engine permission` are needed here.
 const flagsModule: string = "../workflow/lib/cli-flags.mjs";
@@ -2297,4 +2300,46 @@ test("apm server: Always allow sends no entry flag; the card's editor sends --pa
     for (const a of c.args.filter((x) => x.startsWith("--"))) assert.ok(a in FLAGS["permissions match"], `permissions match does not accept ${a}`);
   }
   await assert.rejects(apm.permissionMatch("acme/other", { role: "*", pattern: "x" }), /not one of the configured repositories/);
+});
+
+test("apm server: with delta: true a feed pushes the first event full with seq 1, then only what changed; without it every push is full (#2145)", async () => {
+  const f = fakes();
+  const apm = createApm(f.deps);
+  const ctl = new AbortController();
+  const parts = [["status", engineStatus, engineStatusSchema], ["inbox", inbox, inboxSchema], ["runs", runsFeed, runsFeedSchema], ["runtime", runtimeFeed, runtimeFeedSchema]] as const;
+  const delta = new Map<string, unknown[]>();
+  const plain = new Map<string, unknown[]>();
+  for (const [part, contract] of parts) {
+    delta.set(part, []);
+    plain.set(part, []);
+    await apm.watch("acme/widgets", part, (e) => void delta.get(part)!.push(contract.event.parse(e)), ctl.signal, { compact: true, delta: true });
+    await apm.watch("acme/widgets", part, (e) => void plain.get(part)!.push(contract.event.parse(e)), ctl.signal, { compact: true });
+  }
+  const forYouDelta: unknown[] = [];
+  const forYouPlain: unknown[] = [];
+  await apm.watchForYou("acme/widgets", (e) => void forYouDelta.push(forYouFeed.event.parse(e)), ctl.signal, { compact: true, delta: true });
+  await apm.watchForYou("acme/widgets", (e) => void forYouPlain.push(forYouFeed.event.parse(e)), ctl.signal, { compact: true });
+
+  f.outputs["engine panel --live --json"] = panel({
+    live: true,
+    decisions: [{ id: "d-2", kind: "stalled", question: "Retry?", facts: null, options: [{ id: "retry", label: "Retry", effect: "runs again" }], ref: { pr: 42 }, run: null, at: iso(0), maintainerOnly: false, recommendation: null }],
+    runs: [run({ run: "r1" }), run({ run: "r2", ref: { issue: 99, pr: null } }), run({ run: "r3" })],
+    runtime: [{ id: "rt-1", kind: "pause", provider: "codebuddy", reason: "test", by: "alice", at: iso(0), until: null }],
+  });
+  apm.changed("acme/widgets");
+  await new Promise((r) => setTimeout(r, 10));
+
+  const all: Array<[string, unknown[], unknown[], ZodType]> = [...parts.map(([part, , schema]): [string, unknown[], unknown[], ZodType] => [part, delta.get(part)!, plain.get(part)!, schema]), ["for-you", forYouDelta, forYouPlain, forYouFeedSchema]];
+  for (const [name, got, want, schema] of all) {
+    assert.equal(got.length, 2, `${name}: two data events`);
+    assert.equal((got[0] as { seq?: number }).seq, 1, `${name}: the first event is full with seq 1`);
+    assert.equal(isDelta(got[0]), false);
+    assert.ok(want.every((e) => !isDelta(e) && !("seq" in (e as object))), `${name}: a subscriber without delta gets plain full events`);
+    const rx = createFeedReceiver<{ repo: string }>((x) => schema.parse(x) as { repo: string });
+    const rebuilt = got.map((e) => rx.receive("acme/widgets", e));
+    assert.ok(rebuilt.every((r) => "event" in r), `${name}: every event applies`);
+    assert.deepEqual(schema.parse((rebuilt[1] as { event: unknown }).event), schema.parse(want[1]), `${name}: the state after a delta equals the state of a full push`);
+  }
+  assert.equal(isDelta(delta.get("runs")![1]), true, "runs: a change of one run is a delta");
+  ctl.abort();
 });

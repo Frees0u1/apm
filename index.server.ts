@@ -325,13 +325,13 @@ export default function contribute(server: PluginServerContext) {
   });
   // A feed that cannot start rejects its handler, so the subscriber hears the error and the hook retries.
   const watchPart = (part: Part) =>
-    feedHandler<{ repo: string; compact?: boolean }, unknown>(({ repo, compact }, push, signal) =>
-      apm.watch(repo, part, push, signal, compact ? { compact: true } : undefined));
+    feedHandler<{ repo: string; compact?: boolean; delta?: boolean }, unknown>(({ repo, compact, delta }, push, signal) =>
+      apm.watch(repo, part, push, signal, { compact: compact === true, delta: delta === true }));
   handle(engineStatus, watchPart("status"));
   handle(inbox, watchPart("inbox"));
   handle(runsFeed, watchPart("runs"));
   handle(runtimeFeed, watchPart("runtime"));
-  handle(forYouFeed, feedHandler(({ repo, compact }: { repo: string; compact?: boolean }, push, signal) => apm.watchForYou(repo, push, signal, compact ? { compact: true } : undefined)));
+  handle(forYouFeed, feedHandler(({ repo, compact, delta }: { repo: string; compact?: boolean; delta?: boolean }, push, signal) => apm.watchForYou(repo, push, signal, { compact: compact === true, delta: delta === true })));
   handle(sidebarSummary, sidebarHandler(async () => (await readSettings()).repos, apm.watchSidebar));
   handle(configGet, ({ repo }) => apm.config(repo));
   handle(configExplain, ({ repo, key }) => apm.explain(repo, key));
