@@ -9,9 +9,12 @@ import { optical, radius, space, type } from "./tokens";
 export interface BannerAct {
   act(key: string, fn: () => Promise<unknown>, ok?: string): void;
 }
+// The writes of the banners (Create supervisor, Bind chat) go through `writes`: off while the status feed is kept data, and
+// checked again at press time (client/act.ts useLockedAct). Copy is no write and stays on `a`.
+type BannerWrites = { locked: boolean; stillLocked(): boolean; act(key: string, fn: () => Promise<unknown>, ok?: string): unknown };
 
 // Banners above the columns: the engine's error and every failed preflight check (prose fix + optional copyable command).
-export function EngineBanners({ data, a, repo, onCreateSupervisor, onBindClaim }: { data: EngineStatus | null; a: BannerAct; repo?: string; onCreateSupervisor?: () => Promise<unknown>; onBindClaim?: () => Promise<unknown> }) {
+export function EngineBanners({ data, a, writes, repo, onCreateSupervisor, onBindClaim }: { data: EngineStatus | null; a: BannerAct; writes: BannerWrites; repo?: string; onCreateSupervisor?: () => Promise<unknown>; onBindClaim?: () => Promise<unknown> }) {
   const { c, compact } = useUi();
   const t = useT();
   const now = useNow(1000);
@@ -49,7 +52,7 @@ export function EngineBanners({ data, a, repo, onCreateSupervisor, onBindClaim }
             <Icon name="TriangleAlert" size={16} color={c.statusWarning} />
             <Text style={{ fontSize: type.body.fontSize, color: c.foreground }}>{t("engine.banner.noAutopilotRights")}</Text>
           </View>
-          <Btn kind="accent" label={t("engine.banner.createSupervisor")} a11y={t("engine.banner.createSupervisorA11y")} onPress={() => void a.act("create-supervisor", onCreateSupervisor)} />
+          <Btn kind="accent" label={t("engine.banner.createSupervisor")} a11y={t("engine.banner.createSupervisorA11y")} disabled={writes.locked} onPress={() => { if (!writes.stillLocked()) void writes.act("create-supervisor", onCreateSupervisor); }} />
         </View>
       ) : null}
       {data.panel?.supervisorMode === "autopilot" && data.panel.supervisor?.claim && !data.panel.supervisor.claim.bound && repo && onBindClaim ? (
@@ -58,7 +61,7 @@ export function EngineBanners({ data, a, repo, onCreateSupervisor, onBindClaim }
             <Icon name="TriangleAlert" size={16} color={c.statusWarning} />
             <Text style={{ fontSize: type.body.fontSize, color: c.foreground }}>{t("engine.banner.claimNoAutopilot")}</Text>
           </View>
-          <Btn kind="accent" label={t("engine.banner.bindChat")} a11y={t("engine.banner.bindChatA11y")} onPress={() => void a.act("bind-claim", onBindClaim)} />
+          <Btn kind="accent" label={t("engine.banner.bindChat")} a11y={t("engine.banner.bindChatA11y")} disabled={writes.locked} onPress={() => { if (!writes.stillLocked()) void writes.act("bind-claim", onBindClaim); }} />
         </View>
       ) : null}
       {failed.map((f) => {

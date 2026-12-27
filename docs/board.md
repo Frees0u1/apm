@@ -86,7 +86,7 @@ The title names the repository the board shows. With several repositories it is 
 
 - **Saved data.** The view shows the last saved event and its age. If the feed fails or stalls, the error and **Retry** appear above the data. The first live event replaces the saved event and clears the mark and error.
 
-In **Needs you**, the board disables decisions, discussion, questions, intake and permission answers while either the inbox or For you shows saved data. Both feeds must deliver a live event to enable these actions.
+In **Needs you**, the board disables decisions, discussion, questions, intake and permission answers while either the inbox or For you shows saved data. Both feeds must deliver a live event to enable these actions. Saved data locks other writes too: see [Actions that kept data locks](#actions-that-kept-data-locks).
 
 The views and their feeds:
 
@@ -371,7 +371,8 @@ A follow-up is a question that the engine answers again and again (`apm-flow fol
 - **Skip line.** After a skipped scheduled report, the row shows the skip time and a label: **No quota**, **Paused**, **Already queued** or **No provider**. The label comes from the category of `lastSkip.reason`. When the reason joins several targets with `; `, the first part decides. The next due time shows apart, in the meta line.
 - **Pause all** and **Resume all** write `followUps.schedule` (`false` or `true`) to the active profile with the profile save. During a pause, each active next time shows **Paused**. After **Resume all**, an enabled item whose stored next time has passed shows **Due now**. The engine then gives it one catch-up report. Without an active profile, both buttons are off and a line says why.
 - **Remove** asks first. **Yes, remove** runs `apm-flow follow-up remove <id>`. **Keep** cancels. The confirmation fades in place. While a write for the item runs, **Remove**, **Yes, remove**, **Keep**, **Report now**, **Schedule** and **Edit schedule** are off. A failed write shows its error inside the phone sheet. The sheet closes when its item leaves the list.
-- **Open report.** When you open a report from the list or from the **Needs you** card, the board runs `apm-flow follow-up seen <id>`. The card leaves **Needs you** at once. A refusal brings it back with the message.
+- **Open report.** When you open a report from the list or from the **Needs you** card, the board runs `apm-flow follow-up seen <id> --at <report time>`. The report time is the time of the report on screen. The engine never marks a newer report as read. The card leaves **Needs you** at once. A refusal brings it back with the message. While the list shows saved data, the report opens but the board runs no `seen` command. The card stays until you open the report on live data.
+- **Saved data.** While For you shows saved data, **Report now**, **Remove**, **Yes, remove**, the schedule switch and **Edit schedule** are off. **Pause all**, **Resume all** and **Add** write to the profile, not from saved data, so they stay on.
 
 The [feature map](board-feature-map.md) names each control.
 
@@ -533,6 +534,24 @@ The kept state ends with the first fresh answer of that read. It also ends when 
 **Old-data mark.** A view that draws kept data shows one muted line, `Old data from 3m ago` (`client/KeptMark.tsx`). It shows on For you, Tasks, Agents › Full flow, Agents › Lite (above the Runs panel), Stats (in place of the Updated time), Docs and the Supervisor today section of For you. The mark goes with the first fresh answer. It stays while a fresh read fails. The signed-in name (`whoami`) has no mark. It is a label only.
 
 **PR actions.** The For you list can show kept PR rows. The review sheet opens on them to read. The sheet offers no **Approve**, **Approve own PR**, **Accept design** or **Request changes** from kept rows. The actions return after the first fresh read of the list for the repository in this session. The sheet checks this again when you press an action. This check also covers the **Retry** of a failed action and the **Send** of a revise message. Tasks shows kept issues as cards without actions, as it shows the local snapshot. What you did earlier is settled only against a fresh list.
+
+### Actions that kept data locks
+
+No write runs from kept data. A control is off while its source shows kept data. Its press handler checks the lock again at the moment of the press and does nothing when the lock holds (`client/kept-locks.ts`). A live event clears the lock. Reading, navigation, copy and **Open supervisor** stay on. This is the full list:
+
+| Surface | Source that locks it | Writes that are off |
+|---|---|---|
+| Needs you | inbox or For you | decisions, discussion, questions, intake, permission answers |
+| For you PR sheet | PR list | **Approve**, **Approve own PR**, **Accept design**, **Request changes**, **Retry**, **Send**, **Take over**, **Hand back** |
+| Follow-up report open (**Needs you** card and list row) | For you | the `follow-up seen` write. The report still opens |
+| Follow-up list | For you | **Report now**, **Remove**, **Yes, remove**, the schedule switch, **Edit schedule** |
+| Runtime | runtime feed | **+1 h**, **Release** |
+| Engine panel | status or runs feed | the mode switch, **Non-blocking**, the control menu (pause, resume, drain), **Retry now**, **Start supervisor** |
+| Engine banners | status feed | **Create supervisor**, **Bind chat** |
+
+**Pause all**, **Resume all** and **Add follow-up** write to the profile and the config, not from kept data. They are not locked. The Tasks cards offer no action on kept issues.
+
+Two actions send the value that is on screen, so the engine can refuse a stale one. `follow-up seen` takes `--at <report time>`. `runtime extend` refuses an end time that is earlier than the stored end, and **+1 h** sends the kept end plus one hour.
 
 **Tab opens.** A kept read that supplied the open is one `cached` entry. The fresh read that follows does not add a second entry for the same read.
 
