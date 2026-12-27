@@ -59,7 +59,6 @@ test("loopback-curl: approves the issue examples and all three loopback host for
 
 test("loopback-curl: keeps today's decision for undeclared/missing/reserved ports, other hosts, userinfo, schemes, globs, bad flags, redirects and substitutions (AC-2)", () => {
   const cases = [
-    ["missing -q or --disable", "curl -s http://127.0.0.1:3000/", {}],
     ["-q not first option", "curl -s -q http://127.0.0.1:3000/", {}],
     ["undeclared port", "curl -q -s http://127.0.0.1:4000/", {}],
     ["empty loopbackPorts", "curl -q -s http://127.0.0.1:3000/", { loopbackPorts: [] }],
@@ -201,4 +200,71 @@ test("loopback-curl: permissions explain names rule:loopback-curl for an AC-1 co
   assert.equal(e.decision, "allow");
   assert.equal(e.rule, "rule:loopback-curl");
   assert.match(formatExplain(e), /rule:\s+rule:loopback-curl/);
+});
+
+const NO_Q = "rule:loopback-curl no-q";
+
+test("loopback-curl no-q: a curl without -q first is denied with the corrected command, which is approved (AC-2)", () => {
+  for (const [cmd, fixed] of [
+    ["curl -s http://127.0.0.1:3000/x", "curl -q -s http://127.0.0.1:3000/x"],
+    ["curl -fsS http://localhost:3000/", "curl -q -fsS http://localhost:3000/"],
+    ["curl -s -H 'Accept: a b' http://127.0.0.1:3000/", "curl -q -s -H 'Accept: a b' http://127.0.0.1:3000/"],
+    ['curl -s -d "a=b" http://127.0.0.1:3000/', "curl -q -s -d a=b http://127.0.0.1:3000/"],
+    ["curl -s http://127.0.0.1:3000/ok | jq .", "curl -q -s http://127.0.0.1:3000/ok"],
+  ]) {
+    const d = decision("implementer", cmd);
+    assert.equal(d.decision, "deny", cmd);
+    assert.equal(d.rule, NO_Q, cmd);
+    assert.match(d.response.message, /`-q` \(or `--disable`\) as its first argument/);
+    assert.ok(d.response.message.includes(`Run this instead: ${fixed}`), d.response.message);
+    const ok = decision("implementer", fixed.replace(/ \| jq \./, ""));
+    assert.equal(ok.decision, "approve", fixed);
+    assert.equal(ok.rule, "rule:loopback-curl", fixed);
+  }
+});
+
+test("loopback-curl no-q: the permissions explain shows the rule and the hint (AC-3)", () => {
+  const config = { root: REPO, permissions: { loopbackPorts: [3000] } };
+  const e = explain({ config, role: "implementer", command: "curl -s http://127.0.0.1:3000/x", cwd: WORKTREE });
+  assert.equal(e.decision, "deny");
+  assert.equal(e.rule, NO_Q);
+  assert.match(e.hint, /Run this instead: curl -q -s http:\/\/127\.0\.0\.1:3000\/x/);
+  assert.match(formatExplain(e), /hint:\s+APM denied this for the implementer \(rule rule:loopback-curl no-q\)/);
+});
+
+test("loopback-curl no-q: a curl that fails for another reason keeps its decision (AC-4)", () => {
+  for (const cmd of [
+    "curl -s http://127.0.0.1:4000/",
+    "curl -s http://127.0.0.1:6767/",
+    "curl -s http://example.com:3000/",
+    "curl -s -L http://127.0.0.1:3000/",
+    "curl -s -K .apm/tmp/c.cfg http://127.0.0.1:3000/",
+    "curl -s -o /tmp/x http://127.0.0.1:3000/",
+    "curl -s -o ../x http://127.0.0.1:3000/",
+    "curl -s http://127.0.0.1:3000/ > .apm/tmp/out.txt",
+    'curl -s "http://127.0.0.1:3000/$(echo x)"',
+    "FOO=1 curl -s http://127.0.0.1:3000/",
+    "export CURL_HOME=.; curl -s http://127.0.0.1:3000/",
+    "curl",
+    "curl -s",
+  ]) {
+    const d = decision("implementer", cmd, { loopbackPorts: [3000, 6767] });
+    assert.notEqual(d.rule, NO_Q, cmd);
+    assert.notEqual(d.decision, "approve", cmd);
+  }
+  assert.notEqual(decision("implementer", "curl -s http://127.0.0.1:3000/", { loopbackPorts: [] }).rule, NO_Q);
+  // -q after another flag: the -q form with -q first would fail too, so the line keeps its wait.
+  assert.equal(decision("implementer", "curl -s -q http://127.0.0.1:3000/").rule, "needs:command/curl");
+});
+
+test("loopback-curl no-q: other roles and an implementer without write keep their decision (AC-5)", () => {
+  for (const role of ["verifier", "reviewer", "planner", "setup", "supervisor"]) {
+    const d = decision(role, "curl -s http://127.0.0.1:3000/");
+    assert.notEqual(d.rule, NO_Q, role);
+    assert.doesNotMatch(d.response?.message ?? "", /Run this instead/, role);
+  }
+  const noWrite = { policy: "implement", caps: ["read", "test"] };
+  const d = decision("implementer", "curl -s http://127.0.0.1:3000/", { policy: noWrite });
+  assert.notEqual(d.rule, NO_Q);
+  assert.notEqual(d.decision, "approve");
 });
