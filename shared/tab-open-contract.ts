@@ -3,4 +3,4 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 
-export const tabOpenRecord = defineRpc({ name: "apm.tabOpens.record", input: z.object({ repo: z.string(), record: z.unknown() }), output: z.object({ ok: z.literal(true) }) });
+export const tabOpenRecord = defineRpc({ name: "apm.tab-opens.record", input: z.object({ repo: z.string(), record: z.unknown() }), output: z.object({ ok: z.literal(true) }) });

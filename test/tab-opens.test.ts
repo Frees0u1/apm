@@ -10,6 +10,7 @@ import { logTabOpens, tabOpenPayload } from "../client/tab-open-log.ts";
 import { createTabTimings, TAB } from "../client/tab-timings.ts";
 import { createTabOpenLog, type TabOpenFs } from "../server/tab-opens.ts";
 import { dayFile, expiredDays, KEEP_DAYS, MAX_PER_DAY, sanitizeTabOpen, summarizeTabOpens, TAB_LABELS } from "../shared/tab-opens.mjs";
+import { tabOpenRecord } from "../shared/tab-open-contract.ts";
 
 const REPO = "acme/board";
 const DAY = 86_400_000;
@@ -18,6 +19,11 @@ const T0 = Date.UTC(2026, 11, 20, 12, 0, 0);
 const good = (over: Record<string, unknown> = {}) => ({
   tab: "Tasks", mode: null, repo: REPO, cold: true, first: "live", totalMs: 420, lastDataMs: 300, renderMs: 120,
   rpcs: [{ name: "apm.board.prs", ms: 250, status: "ok" }], subs: [{ name: "apm.runs.feed", ms: 300, status: "ok" }], ...over,
+});
+
+test("the RPC has a name that the plugin accepts (lower case only) and is wired on both sides", () => {
+  assert.equal(tabOpenRecord.name, "apm.tab-opens.record");
+  assert.match(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "index.server.ts"), "utf8"), /handle\(tabOpenRecord,/);
 });
 
 test("the tab labels of the log are the tab names of the client", () => {
