@@ -348,7 +348,7 @@ The table gives the home of each top-level key of `SCHEMA` in [`shared/config-sc
 | `permissions.loopbackPorts` | settings | The ports are services on this machine. The reserved ports are facts of this machine. |
 | `permissions.policies` | settings | It is the trust of the maintainer in the agents. |
 | `permissions.askTimeout`, `permissions.askTimeoutFatal` | settings | They set when the maintainer gets a notification. |
-| `permissions.repeatedDenials` | settings | It sets when the maintainer gets a rule-gap card. The threshold keys of #2119 get the same home. |
+| `permissions.repeatedDenials`, `permissions.repeatedAllows` | settings | They set when the maintainer gets a rule-gap card. |
 
 Two new keys live only in `settings.yml`: `profiles` (section P3) and `repos` (section P4). They are not keys of the effective config.
 
@@ -379,7 +379,13 @@ profiles:
 
 ### P4. The `repos` section of `settings.yml`
 
-`repos.<owner/repo>` holds the few machine values that one repository must change. A value there replaces the top-level value of `settings.yml` for that repository only. A list there replaces the top-level list. It does not add to it. The section accepts these keys only:
+`repos.<owner/repo>` holds the few machine values that one repository must change. A value there replaces the top-level value of `settings.yml` for that repository only. The merge rules of all layers apply (section P5):
+
+- A mapping merges key by key.
+- A list that the schema marks `additive` (`permissions.readable`, `permissions.loopbackPorts`) joins the top-level list. So a repository can add a folder or a port. It cannot remove a folder or a port that the top level gives.
+- Another list or value replaces the top-level value.
+
+The section accepts these keys only:
 
 | Key | Why one repository can need its own value |
 |---|---|
@@ -408,7 +414,11 @@ The effective config merges these layers. A later layer wins.
 | 4 | `profile:<name>` | the profile that section P3 selects |
 | 5 | `runtime` | the `override` entries of `runtime.json` |
 
-Layers 1, 2 and 4 never set the same key, because each key has one home. Layer 3 sets only the keys of layer 2 that section P4 accepts. So the order matters only for the kit defaults, for layer 3 over layer 2, and for the runtime overrides. The `host` layer goes away. `preferences.json` goes away, and `report.language` lives in `settings.yml`. A runtime override of a key with the home `repo` stays refused.
+Layers 1, 2 and 4 never set the same key, because each key has one home. Layer 3 sets only the keys of layer 2 that section P4 accepts. So the order matters only for the kit defaults, for layer 3 over layer 2, and for the runtime overrides. The layers merge as now (`mergeInto` in `workflow/lib/config/resolve.mjs`). A mapping merges key by key. A list that the schema marks `additive` joins the list of the layers before it. Another list or value replaces. There is no other merge step. The `host` layer goes away. `preferences.json` goes away, and `report.language` lives in `settings.yml`.
+
+After the window, a runtime override of a key with the home `repo` is refused. In the window, an override of such a key that an older kit accepted still applies (section P7).
+
+In the window, layer 1 can also be the old repository file `.github/apm.example.yml`. A key in that file whose home is not `repo` still applies there, under layers 2 to 5, with warning W7 (section P7).
 
 `apm-flow config explain <key>` prints the value, the home file of the key and any runtime override:
 
@@ -454,7 +464,12 @@ When both files exist, the reader uses the new file and gives warning W2. A read
 | Board-only mode (`WORKFLOW_FILES` in `server/workflow.ts`) | The old path, then `.github/apm.yml` | The new path first. |
 | A linked worktree, and a primary checkout with no record | The working tree | Both paths in the working tree. |
 
-**Rollout order.** A kit from before the change reads only `.github/apm.example.yml`. So the rename PR of a repository waits for one condition. Every machine and every CI job of the repository must run a kit that reads both paths. `apm-flow migrate` prints this rule. `apm-flow doctor` warns `config.layout` while the old path is in use.
+**Rollout order.** A kit from before the change reads only `.github/apm.example.yml`. So the rename PR of a repository waits for two conditions:
+
+1. Every machine and every CI job of the repository runs a kit that reads both paths.
+2. Every machine that runs the engine for the repository ran `apm-flow migrate --apply`. The rename PR removes the keys whose home is not `repo` (step 9 of section P7). A machine that did not migrate loses the values of these keys.
+
+`apm-flow migrate` prints this rule. `apm-flow doctor` warns `config.layout` while the old path is in use.
 
 ### P7. Migration and compatibility
 
@@ -462,34 +477,52 @@ When both files exist, the reader uses the new file and gives warning W2. A read
 
 **Old or new, for each repository.** The loader decides for each repository:
 
-- When `<config home>/repos/<owner>/<repo>/active` exists, the repository is not migrated. The loader reads the old layers in the old order (`kit`, `repo`, `host`, `profile` from `repos/<owner>/<repo>/profiles/`, `runtime`) and gives warning W3. A key in the old profile keeps its old effect. A key in the old profile whose new home is not `profile` gives warning W5. The old `host` layer reads `preferences.json` and gives warning W4. When `preferences.json` does not exist, the `host` layer reads `report.language` from `settings.yml`. So a repository that `migrate` did not convert keeps its report language after step 9 moves `preferences.json`.
+- When `<config home>/repos/<owner>/<repo>/active` exists, the repository is not migrated. The loader reads the old layers in the old order (`kit`, `repo`, `host`, `profile` from `repos/<owner>/<repo>/profiles/`, `runtime`) and gives warning W3. A key in the old profile keeps its old effect. A key in the old profile whose new home is not `profile` gives warning W5. The old `host` layer reads `preferences.json` and gives warning W4. When `preferences.json` does not exist, the `host` layer reads `report.language` from `settings.yml`. So a repository that `migrate` did not convert keeps its report language after step 11 moves `preferences.json`.
 - In the other case, the loader reads the layers of section P5.
+
+In both cases, these rules apply in the window:
+
+- **A key in the old repository file outside its home.** `.github/apm.example.yml` can set keys whose home is not `repo`, because the repo layer applies every key of the file now. Examples are `identity`, `report`, `dispatch`, `schedule`, `quota`, `review.providers`, `providers` and `notify`. Such a key keeps its old effect. For a repository that is not migrated, it applies in the old order. For a migrated repository, it applies under layers 2 to 5. Each key gives warning W7. In `.github/apm/config.yml`, the same key is a validation error (section P2).
+- **A runtime override of a key whose home becomes `repo`.** Today a runtime override can set a key with the scope `any` or `policy`. Some of these keys get the home `repo`: `submit`, `docSkills`, `designSkills`, `selfReview`, `dispatch.backlog.exclude`, `permissions.rules` and `permissions.trustedDomains`. An override of such a key that is in `runtime.json` keeps its effect until its `until` time or the end of the window, and gives warning W8. `apm-flow override add` refuses a new override of such a key, with the message that it gives now for a repository fact and the new path. After the window, the loader ignores such an override and gives warning W9.
 
 **Steps of `apm-flow migrate`.** The command is a dry run unless `--apply`. The steps that exist now do not change. The new step `layout` does this:
 
-1. Collect the sources. These are every repository in `repositories.json` and the current repository. For each one, the sources are its profiles in `repos/<owner>/<repo>/profiles/` and the name in its `active` file. `preferences.json` is a source for `report.language`. A v1 `.github/apm.yml` is a source when no profile is active, as the v1 import is now.
-2. Split each old profile by the table of section P2 into a settings part, a profile part, a repo part and its local rules (`permissions.rules`).
-3. Merge the settings parts of the active profiles of all repositories, and `preferences.json`, into one `settings.yml`. The conflict rules are below. The settings part of a profile that is not active was not in force. When it differs from the merged value, the dry run lists it as dropped.
-4. Write each profile part to `<config home>/profiles/<name>.yml`. A name with the same profile part in two repositories gives one file. A name with another profile part in two repositories is a conflict.
-5. Write `profiles`. `default` is the active profile of most repositories. The dry run prints it, and `--default <name>` changes it. When two or more profiles have the same highest count, the dry run lists them as a conflict, and `--apply` needs `--default <name>`. Each repository with another active profile gets an entry in `profiles.repos`.
-6. Move the `permissions.rules` of the active profile of each repository into the `rules` map of the `permissions.yml` of that repository (section P10). The rules of the other profiles were not in force. The dry run lists them and does not copy them.
-7. List the repo part. For each key with the home `repo` in a profile, the dry run prints the value of the profile and the value of the repository file. An equal value is dropped with a note. For another value, the note says: change `.github/apm/config.yml` by PR, or drop the value. `migrate` never writes a profile value into the repository file.
-8. In the current checkout, rename `.github/apm.example.yml` to `.github/apm/config.yml` in the working tree. The command does not commit. It prints the rollout order of section P6. The dry run names the open PRs whose branch still has the old path.
-9. With `--apply`, back up each old file under `backup/<time>/` next to it, then move the old `profiles/` folder, the `active` file and `preferences.json` into that backup. Then write the new files. Each write is atomic and holds the lock of its folder. A second run changes nothing.
+1. Collect the sources. These are every repository in `repositories.json` and the current repository. For each one, the sources are:
+   - its repository file, read as the `repo` layer reads it now
+   - `preferences.json`
+   - its profiles in `repos/<owner>/<repo>/profiles/` and the name in its `active` file
+   - a v1 `.github/apm.yml` when no profile is active, as the v1 import is now
+2. Get the old values. For each repository and each of its profiles, merge the sources in the order of the old loader. The order is the kit defaults, the repository file, `preferences.json`, then the profile. The runtime overrides are not part of the merge. The merge rules are the rules of the old loader, so an `additive` list joins. The result is the config that the repository has today with this profile. A value that only the repository file sets is in the result.
+3. Split each result by the table of section P2 into a settings part, a profile part and a repo part. Also keep the `permissions.rules` that the profile file itself sets. These are the local rules of the profile.
+4. Merge the settings parts of the active profiles of all repositories into one `settings.yml`, by the conflict rules below. The settings part of a profile that is not active was not in force. When it differs from the merged value, the dry run lists it as dropped. The file holds only the values that differ from the kit defaults.
+5. Write each profile part to `<config home>/profiles/<name>.yml`. The file holds only the values that differ from the kit defaults. A name with the same profile part in two repositories gives one file. A name with another profile part in two repositories is a conflict. A profile part includes the values that the repository file gives. So two repositories with other repository files can give a conflict for one profile name.
+6. Write `profiles`. `default` is the active profile of most repositories. The dry run prints it, and `--default <name>` changes it. When two or more profiles have the same highest count, the dry run lists them as a conflict, and `--apply` needs `--default <name>`. Each repository with another active profile gets an entry in `profiles.repos`.
+7. Move the local rules of the active profile of each repository into the `rules` map of the `permissions.yml` of that repository (section P10). The rules of the other profiles were not in force. The dry run lists them and does not copy them.
+8. List the repo part of each profile. A profile file can itself set a key with the home `repo`. For each such key, the dry run prints the value of the profile and the value of the repository file. An equal value is dropped with a note. For another value, the note says: change `.github/apm/config.yml` by PR, or drop the value. `migrate` never writes a profile value into the repository file.
+9. In the current checkout, rename `.github/apm.example.yml` to `.github/apm/config.yml` in the working tree. Remove each key whose home is not `repo` from the renamed file. Step 2 already put the value of each such key into the new files. The dry run lists each removed key with its new home. The command does not commit. It prints the rollout order of section P6. The dry run names the open PRs whose branch still has the old path.
+10. List the runtime overrides of each repository that W8 names. The command does not remove them.
+11. With `--apply`, do these steps in this order:
+    1. Check that each repository loads a valid config from the new files. The command does this before it writes. When a check fails, the command writes nothing and lists the errors.
+    2. Copy each old file into `backup/<time>/` next to it.
+    3. Write `settings.yml`, the machine profiles and the `rules` maps. Each write is atomic and holds the lock of its folder.
+    4. Load each repository again from the written files. When a load fails, the command stops and lists the errors.
+    5. For each repository, move its `active` file into the backup, then its old `profiles/` folder.
+    6. After the last repository, move `preferences.json` into the backup.
 
-Before it writes, the command checks that each repository loads a valid config from the new files. When a check fails, the command writes nothing and lists the errors.
+**The switch of a repository.** The move of the `active` file is the switch from the old layout to the new layout. Until that move, the loader reads the old files of that repository, and the new files do not change its config. So an engine tick during the command always finds a complete layout. A failure before the move leaves the old layout in effect for that repository. A second run continues where the first run stopped. After a full run, a second run changes nothing.
 
-**Conflict rules of the merge.** The merge compares leaf keys. Mappings merge key by key. A list or a value compares as a whole.
+**Conflict rules of the merge.** The merge compares the leaf keys of the old values of each repository. Mappings merge key by key. A list or a value compares as a whole. A repository that sets no value for a key has the kit default, because step 2 starts from the kit defaults. So a missing value is the value "kit default".
 
-- A value that only some sources set is taken. The dry run names its sources. A missing value is not a conflict.
-- An equal value in all sources that set it is taken.
-- Different values are a conflict. The dry run lists each conflict with each value and its source (`<owner/repo>:<profile>` or `preferences.json`). `migrate` never picks a value without a message. `--apply` writes nothing while one conflict has no answer.
+- An equal value in all repositories is taken. When it is the kit default, the file does not hold it.
+- Different values are a conflict. The dry run lists each conflict with each value and its source (`<owner/repo>:<profile>`, `<owner/repo>:<repository file>`, `preferences.json` or `kit default`). `migrate` never picks a value without a message. `--apply` writes nothing while one conflict has no answer.
+
+Example: repository X sets `identity: app` and repository Y sets no `identity`. The values are `app` and the kit default `human`, so this is a conflict. Without this rule, Y would get `identity: app` after the step.
 
 The maintainer answers each conflict in one of these ways:
 
-- `--pick <key>=<owner/repo>:<profile>` puts that value into `settings.yml`.
-- `--per-repo <key>` puts the value of the active profile of each repository into `repos.<owner/repo>`. This answer is possible only for a key that section P4 accepts.
-- Change the old profiles until the values agree, then run the command again.
+- `--pick <key>=<source>` puts the value of that source into `settings.yml`. `<source>` is a source that the dry run names, or `kit`. The dry run names each repository whose value changes with this answer.
+- `--per-repo <key>` keeps the kit default at the top level. It puts the value of each repository whose value differs from the kit default into `repos.<owner/repo>`. With the kit default at the top level, an `additive` list in `repos.<owner/repo>` gives the value of that repository exactly. This answer is possible only for a key that section P4 accepts.
+- Change the old files until the values agree, then run the command again.
 - For two profiles with one name and different profile parts: `--rename <owner/repo>:<name>=<new name>`. The dry run proposes `<name>-<repo>`. The rename also changes the entry in `profiles`.
 
 **Warnings and the error.** `apm-flow`, the engine, doctor and the board give the same text:
@@ -500,6 +533,9 @@ The maintainer answers each conflict in one of these ways:
 - W4: `<config home>/preferences.json: old location of report.language. Run apm-flow migrate to move it to settings.yml. The old location loads until the next formal release.`
 - W5: `profile <name>: <key> has its home in <home file>. The value applies until the next formal release. Run apm-flow migrate to move it.`
 - W6: `.github/apm/profiles: repository profile templates are retired. Use a kit template (apm-flow profile ls). The folder loads until the next formal release.`
+- W7: `.github/apm.example.yml: <key> has its home in <home file>. The value applies until the next formal release. Run apm-flow migrate to move it, then remove it from the repository file by PR.`
+- W8: `runtime <id>: <key> has its home in .github/apm/config.yml. The override applies until the next formal release. Change the key there by PR, then run apm-flow override rm <id>.`
+- W9: `runtime <id>: <key> has its home in .github/apm/config.yml and cannot be overridden; ignored. Change the key there by PR, then run apm-flow override rm <id>.`
 - E1: `<old location>: old config location, no longer read. Run apm-flow migrate.`
 
 **Other APM repositories.** For each other APM repository that the change breaks, file a migration issue in that repository first. The issue asks for the `apm-flow migrate` run on each machine and for the rename PR after the rollout order of section P6. When the maintainer does the change by hand, the issue gets `Manual`, and the PR closes it.
@@ -539,7 +575,8 @@ The maintainer answers each conflict in one of these ways:
 | `skills/apm-work-issue/SKILL.md` | "Put shared settings in `.github/apm.example.yml`" | The new path. |
 | `agents/apm-verifier.md` | `git show` of the old path | Section P6. |
 | `docs/configuration.md`, `docs/setup.md`, `docs/board.md` | The model with two sources, `preferences.json`, board-only mode | Rewrite for the new files. |
-| `workflow/templates/apm.example.yml`, `workflow/templates/apm.personal.yml`, `workflow/templates/profiles/*.yml` | The repository template, the personal profile template and the kit profile templates | `apm.example.yml` becomes the template of `.github/apm/config.yml`. `apm.personal.yml` becomes a template of `settings.yml` and a template of a profile. The kit profile templates keep only profile keys. Their `quota` and `providers.<name>.tiers` move to the template of `settings.yml`. |
+| `workflow/templates/apm.example.yml`, `workflow/templates/apm.personal.yml`, `workflow/templates/profiles/*.yml` | The repository template, the personal profile template and the kit profile templates. `init` copies `apm.example.yml` into each new repository. It sets `identity`, `report`, `dispatch`, `schedule`, `quota`, `review.providers`, `review.maxReviewers`, `providers` and `notify`. | `apm.example.yml` becomes the template of `.github/apm/config.yml` and keeps only keys with the home `repo`. Each other key moves to the template of `settings.yml` or of a profile, by the table of section P2. `apm.personal.yml` becomes a template of `settings.yml` and a template of a profile. The kit profile templates keep only profile keys. Their `quota` and `providers.<name>.tiers` move to the template of `settings.yml`. |
+| `.github/apm.example.yml` (this repository) | Sets `identity`, `report`, `dispatch`, `schedule`, `quota`, `review.providers`, `review.maxReviewers`, `providers` and `notify` | The rename PR removes each key whose home is not `repo` (step 9 of section P7), after the rollout order of section P6. |
 | `.github/workflows/ci.yml` (this repository) | The step "Labels and issues follow .github/apm.example.yml" | The new path. |
 | `.github/apm/post-merge.md` (this repository) | The rollout order | Adds the rollout of the step `layout`. |
 | `workflow/spec/config.md`, `permissions.md`, `engine.md`, `states.md`, `labels.md`, `memory.md`, `report.md` | Name the old path and the old layers | Each item changes the text of the code that it changes. |
@@ -563,15 +600,15 @@ The maintainer answers each conflict in one of these ways:
 - **The other `permissions.*` keys** have the homes of section P2.
 - **Scopes of `workflow/lib/config/permission-entries.mjs`.** Scope `repo` is a rule in `.github/apm/config.yml`. Scope `local` is an item in `permissions.yml`: a grant, an entry or a rule. The source `profile:<name>` goes away after the step `layout`. In the window, it still reads an old profile. The new source `local-rules` names an item of the `rules` list.
 - **Order for the broker.** The items of the `rules` list join the first-match rule list of the role (`roleRules`). They come before the rules of the repository, as the rules of a profile do now (`prepend`). They never join `localPermissions()`, where the strictest item wins. So the step `layout` does not change a decision. Example: a profile rule `allow` before a repository rule `deny` for the same command gives `allow` now, and it gives `allow` after the step.
-- **#2118 and #2119.** The card answer of #2173 writes `entries` (scope `local`) or the repository file (scope `repo`). Only the name of the repository file changes, and the order of section P6 finds it. The proposal of #2175 writes the same `entries`. Its threshold and window keys get the home `settings`, as `permissions.repeatedDenials` does. The path of `permissions.yml` and the forms of `grants` and `entries` do not change.
+- **#2118 and #2119.** The card answer of #2173 writes `entries` (scope `local`) or the repository file (scope `repo`). Only the name of the repository file changes, and the order of section P6 finds it. The proposal of #2175 writes the same `entries`. Its keys `permissions.repeatedAllows` get the home `settings`, as `permissions.repeatedDenials` does. The path of `permissions.yml` and the forms of `grants` and `entries` do not change.
 
 ### P11. Proposed items (a proposal only)
 
 After the maintainer accepts this draft, a planner splits the work. This order is a proposal:
 
-1. **Schema and loader.** The attribute `home` in the schema, the files `settings.yml` and `<config home>/profiles/`, and the layers of section P5. Both paths of section P6 for each reader, the old layers in the window with W1 to W6, and `config explain`.
+1. **Schema and loader.** The attribute `home` in the schema, the files `settings.yml` and `<config home>/profiles/`, and the layers of section P5. Both paths of section P6 for each reader, the old layers in the window with W1 to W8, and `config explain`.
 2. **CLI writers.** `profile use --repo` and `--clear`, `apm-flow settings`, `quota set` and `identity keys` to `settings.yml`, refusals of keys outside their home, permission entries of scope `repo` to the new path. Depends on 1.
-3. **`apm-flow migrate`, step `layout`.** The split, the merge, the conflict answers, the move of the local rules, the rename in the working tree and the backup. Depends on 2.
+3. **`apm-flow migrate`, step `layout`.** The old values with the repository file, the split, the merge and the conflict answers. The move of the local rules. The rename and the cleanup of the repository file in the working tree. The order of the writes, with the switch at the move of `active`. Depends on 2.
 4. **The board.** Settings to `settings.yml`, the APM configuration page by home, the profile switch for each repository, the profile list. Depends on 2.
 5. **Docs, skills, templates and other repositories.** The docs and skills of section P8, the templates, and the migration issues in the other APM repositories. The rename PR of this repository, after the rollout order. Depends on 3 and 4.
-6. **After the next formal release.** Remove the reads of the old locations. The loader gives E1.
+6. **After the next formal release.** Remove the reads of the old locations. The loader gives E1, and W9 for an old override.
