@@ -10,7 +10,7 @@
 // test/apm-panel.test.ts drives it with fakes.
 import { LIVE_RUN_STATES } from "../shared/cards.ts";
 import { ignore } from "../shared/ignore.mjs";
-import { replayPreviewSchema, type PermissionEntryInput } from "../shared/permission-panel.ts";
+import { permissionMatchSchema, replayPreviewSchema, type PermissionAnswerEntry, type PermissionEntryInput } from "../shared/permission-panel.ts";
 import { firstLine as textFirstLine } from "../shared/helpers.mjs";
 import { renderMessage } from "../shared/i18n/render.mjs";
 import type { LineChanged, Pr, SidebarSummary } from "../shared/contracts.ts";
@@ -779,8 +779,10 @@ export function createApm(deps: ApmDeps) {
 
     decide: (repo: string, id: string, option: string, note?: string, pattern?: string) =>
       write(repo, ["decide", id, option, ...(note ? ["--note", note] : []), ...(pattern ? ["--pattern", pattern] : [])]),
-    permission: (repo: string, run: string, request: string, answer: "deny" | "once" | "always" | "answer", answers?: Record<string, string>, note?: string, draft?: IntakeDraftEdit, shown?: AskDraft) =>
-      write(repo, ["engine", "permission", run, request, answer, ...(answer === "answer" ? ["--answers", JSON.stringify(answers ?? {})] : []), ...(note ? ["--note", note] : []), ...(draft ? ["--draft", JSON.stringify(draft)] : []), ...(shown ? ["--shown", JSON.stringify(shown)] : [])]),
+    permission: (repo: string, run: string, request: string, answer: "deny" | "once" | "always" | "answer", answers?: Record<string, string>, note?: string, draft?: IntakeDraftEdit, shown?: AskDraft, entry?: PermissionAnswerEntry) =>
+      write(repo, ["engine", "permission", run, request, answer, ...(answer === "answer" ? ["--answers", JSON.stringify(answers ?? {})] : []), ...(note ? ["--note", note] : []), ...(draft ? ["--draft", JSON.stringify(draft)] : []), ...(shown ? ["--shown", JSON.stringify(shown)] : []),
+        // The edited entry of Always allow: a flag only for a field that is set, so the default answer sends none.
+        ...(["pattern", "decision", "role", "scope"] as const).flatMap((k) => (entry?.[k] ? [`--${k}`, entry[k]] : []))]),
     retry: (repo: string, run: string) => write(repo, ["engine", "retry", run]),
     cancel: (repo: string, run: string) => write(repo, ["engine", "cancel", run]),
     handoff: (repo: string, run: string, to?: string) => write(repo, ["engine", "handoff", run, ...(to ? ["--to", to] : [])]),
@@ -847,6 +849,12 @@ export function createApm(deps: ApmDeps) {
     async permissionReplay(repo: string, e: Pick<PermissionEntryInput, "role" | "match" | "decision" | "scope">) {
       const { json } = await readOnly(repo, ["permissions", "replay", "--match", e.match, "--role", e.role, "--decision", e.decision, "--scope", e.scope, "--since", "7d", "--json"]);
       return replayPreviewSchema.parse(json);
+    },
+    // The match count of the card's editor: a read of `permissions match` over the last 7 days. With `run` and `request` it also
+    // says whether the pattern covers the pending request.
+    async permissionMatch(repo: string, m: { role: string; pattern: string; decision?: string; run?: string; request?: string }) {
+      const { json } = await readOnly(repo, ["permissions", "match", "--role", m.role, "--pattern", m.pattern, ...(m.decision ? ["--decision", m.decision] : []), ...(m.run ? ["--run", m.run] : []), ...(m.request ? ["--request", m.request] : []), "--json"]);
+      return permissionMatchSchema.parse(json);
     },
     // The follow-up actions: each runs `apm-flow follow-up`. The board keeps no follow-up record of its own.
     // `add` and `schedule` pass `--json` and return concise messages so raw CLI text never leaves the server.

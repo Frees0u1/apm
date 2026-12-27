@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-132 views, 378 sites.
+134 views, 382 sites.
 
 ## Board
 
@@ -418,6 +418,24 @@ Component `PermissionCard` in `client/NeedsYou.tsx`.
 | Needs you › Allow once | control |
 | Needs you › Always allow | control |
 | Needs you › Cancel | control |
+
+## Needs you
+
+Component `EditEntryButton` in `client/NeedsYou.tsx`.
+
+| Name | Kind |
+|---|---|
+| Needs you › Edit entry | control |
+
+## Needs you
+
+Component `EntryEditorBody` in `client/NeedsYou.tsx`.
+
+| Name | Kind |
+|---|---|
+| Needs you › Entry pattern | control |
+| Needs you › Save entry | control |
+| Needs you › Cancel entry | control |
 
 ## Needs you
 
